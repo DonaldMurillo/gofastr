@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"maps"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,6 +38,7 @@ func (c *Registry) lint(strict bool) []Finding {
 	}
 	l.checkSharedOwnership(owners)
 	l.checkGoOwners(owners)
+	l.checkSourceOwners(owners)
 	for _, ns := range c.NorthStars {
 		l.northStar(ns)
 	}
@@ -49,8 +51,10 @@ func (c *Registry) lint(strict bool) []Finding {
 
 func (c *Registry) newLinter() *linter {
 	l := &linter{c: c, tests: map[string]map[string]bool{}}
-	l.goLines = sync.OnceValues(func() (goLineCounts, error) { return countGoLines(c.fsys) })
-	l.comments = sync.OnceValues(func() (productionComments, error) { return scanProductionComments(c.fsys) })
+	l.goLines = sync.OnceValues(func() (goLineCounts, error) { return countGoLines(c.fsys, c.config.directivePrefixes...) })
+	l.comments = sync.OnceValues(func() (productionComments, error) {
+		return scanProductionComments(c.fsys, c.config.directivePrefixes...)
+	})
 	l.markdown = sync.OnceValues(func() ([]string, error) { return markdownFiles(c.fsys) })
 	return l
 }
@@ -67,6 +71,7 @@ func (l *linter) lintPrimitive(p *Primitive, owners map[string][]*Primitive) {
 			l.errf(ref.Line, "docs %q is not a file", ref.Value)
 		}
 	}
+	l.lintObligations(p)
 	l.imports(p)
 	for _, twin := range p.Twins {
 		l.twin(twin)
@@ -227,12 +232,13 @@ func (l *linter) twin(twin Twin) {
 func (l *linter) invariants(p *Primitive) {
 	seen := map[string]bool{}
 	for _, inv := range p.Invariants {
-		l.checkInvariantBase(inv, seen)
+		l.checkInvariantBase(p, inv, seen)
 		l.checkInvariantApplies(p, inv)
 	}
 }
 
-func (l *linter) checkInvariantBase(inv Invariant, seen map[string]bool) {
+// checkInvariantBase checks an invariant of p, or of a north star if p is nil.
+func (l *linter) checkInvariantBase(p *Primitive, inv Invariant, seen map[string]bool) {
 	if seen[inv.ID] {
 		l.errf(inv.Line, "invariant %q is declared twice", inv.ID)
 	}
@@ -243,8 +249,25 @@ func (l *linter) checkInvariantBase(inv Invariant, seen map[string]bool) {
 	if inv.Judge != "" && !strings.HasSuffix(inv.Judge, "?") {
 		l.errf(inv.Line, "judge for %q must be a yes/no question where yes means a violation", inv.ID)
 	}
+	if inv.Where != "" {
+		l.checkInvariantWhere(inv)
+	}
 	for _, e := range inv.EnforcedBy {
+		if e.Kind == KindCheck {
+			l.lintCheckEnforcer(e, p, inv)
+			continue
+		}
 		l.enforcer(e)
+	}
+}
+
+func (l *linter) checkInvariantWhere(inv Invariant) {
+	if inv.Judge == "" {
+		l.errf(inv.Line, "where for %q requires a judge question", inv.ID)
+		return
+	}
+	if _, err := regexp.Compile(inv.Where); err != nil {
+		l.errf(inv.Line, "where for %q is not a valid regular expression: %v", inv.ID, err)
 	}
 }
 
@@ -270,6 +293,8 @@ func (l *linter) enforcer(e Enforcer) {
 		l.checkGoTestRef(e, false)
 	case KindProperty:
 		l.checkGoTestRef(e, true)
+	case KindTestFile:
+		l.checkTestFileRef(e)
 	case KindMaxMarkdownFiles:
 		l.markdownLimit(e)
 	case KindMaxGoCommentPercent:
@@ -292,7 +317,7 @@ func (l *linter) enforcer(e Enforcer) {
 
 func (l *linter) configuredSources() {
 	cfg := l.c.config
-	l.file = ConfigFile
+	l.file = cfg.file
 	if cfg.dir.Line != 0 {
 		if info, err := fs.Stat(l.c.fsys, cfg.dir.Value); err != nil || !info.IsDir() {
 			l.errf(cfg.dir.Line, "analyzer root %q is not a directory", cfg.dir.Value)
@@ -309,6 +334,49 @@ func (l *linter) configuredSources() {
 			l.errf(cfg.catalog.Line, "cannot read contract catalog %q: %v", cfg.catalog.Value, err)
 		}
 	}
+	l.lintConfigRefs(cfg)
+}
+
+func (l *linter) lintConfigRefs(cfg projectConfig) {
+	for _, cr := range cfg.concepts {
+		l.lintConceptRef(cr)
+	}
+	for _, pa := range cfg.pathAliases {
+		l.lintConfigPaths(max(1, pa.Line), "path_alias", pa.Paths)
+	}
+}
+
+func (l *linter) lintConceptRef(cr ConceptRule) {
+	line := max(1, cr.Line)
+	if cr.Rule != "" {
+		owner, id, ok := strings.Cut(cr.Rule, "/")
+		if !ok || !l.c.hasRule(owner, id) {
+			l.errf(line, "concept %q rule %q does not name an invariant of a primitive or north star", cr.Effect, cr.Rule)
+		}
+	}
+	for _, pid := range cr.Primitives {
+		if l.c.Primitive(pid) == nil {
+			l.errf(line, "concept %q primitive %q does not exist", cr.Effect, pid)
+		}
+	}
+	l.lintConfigPaths(line, "concept "+strconv.Quote(cr.Effect), cr.Paths)
+}
+
+func (l *linter) lintConfigPaths(line int, label string, paths []string) {
+	for _, p := range paths {
+		clean := strings.TrimRight(p, "/")
+		if !projectPath(clean) || !l.pathExists(clean) {
+			l.errf(line, "%s path %q does not exist", label, p)
+		}
+	}
+}
+
+func (l *linter) pathExists(rel string) bool {
+	if l.c.fsys == nil || !fs.ValidPath(rel) {
+		return false
+	}
+	_, err := fs.Stat(l.c.fsys, rel)
+	return err == nil
 }
 
 func (l *linter) checkAnalyzer(e Enforcer) {
@@ -407,6 +475,42 @@ func (l *linter) checkGoTestRef(e Enforcer, allowFuzz bool) {
 	}
 	if !allowFuzz && !isTestName(name) {
 		l.errf(e.Line, "%s %s is a Fuzz function; only property accepts Fuzz*", e.Kind, name)
+	}
+}
+
+// checkTestFileRef checks a test in a language other than Go: the file is
+// a test file of its language, and a test named after "::" is one the
+// file declares and its runner runs.
+func (l *linter) checkTestFileRef(e Enforcer) {
+	file, name, named := strings.Cut(e.Ref, "::")
+	ad := adapterForPath(l.c.languages, file)
+	switch {
+	case !fs.ValidPath(file) || file == ".":
+		l.errf(e.Line, "%s %q must be <test file> or <test file>::<test name>", e.Kind, e.Ref)
+	case ad != nil && ad.Name() == "go":
+		l.errf(e.Line, "%s %q names a Go file: use test with <package dir>.<TestName>", e.Kind, e.Ref)
+	case !l.isFile(file):
+		l.errf(e.Line, "%s %s is not a file", e.Kind, file)
+	case ad == nil || !ad.IsTestFile(file):
+		l.errf(e.Line, "%s %s is not a test file of a language the registry reads", e.Kind, file)
+	case named:
+		l.checkTestFileName(e, ad, file, name)
+	}
+}
+
+func (l *linter) checkTestFileName(e Enforcer, ad LanguageAdapter, file, name string) {
+	lister, ok := ad.(TestLister)
+	if !ok {
+		l.errf(e.Line, "%s %q names a test, and tests in %s files cannot be listed: name the file alone", e.Kind, e.Ref, ad.Name())
+		return
+	}
+	src, err := fs.ReadFile(l.c.fsys, file)
+	if err != nil {
+		l.errf(e.Line, "cannot read %s: %v", file, err)
+		return
+	}
+	if name == "" || !namesTest(lister.TestNames(file, src), name) {
+		l.errf(e.Line, "%s %q does not run in %s", e.Kind, name, file)
 	}
 }
 

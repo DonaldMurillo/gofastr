@@ -9,19 +9,27 @@ import (
 	"iter"
 	"log/slog"
 	"maps"
-	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	coremig "github.com/DonaldMurillo/gofastr/core/migrate"
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
 
-var jsonNumberLiteral = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`)
+var (
+	jsonNumberLiteral = lazyre.Pattern{Expr: `^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`}
+	reWord            = lazyre.Pattern{Expr: `\w+`}
+	connErrFrags      = []string{
+		"unable to open database file", "connection refused", "connection reset",
+		"no such host", "dial tcp", "i/o timeout", "broken pipe",
+		"admin shutdown", "server closed the connection",
+	}
+	deterministicProbeFrags = []string{"no such function", "unknown function", "syntax error"}
+)
 
 // Dialect identifies the SQL dialect the migrator emits for.
 type Dialect = coremig.Dialect
@@ -32,6 +40,17 @@ const (
 	DialectPostgres = coremig.DialectPostgres
 )
 
+func pgOr(dialect Dialect, pg, sqlite string) string {
+	if dialect == DialectPostgres {
+		return pg
+	}
+	return sqlite
+}
+
+func isManagedEntity(ent *entity.Entity) bool {
+	return !ent.Config.Unmanaged && len(ent.GetFields()) > 0
+}
+
 // DetectDialect returns the dialect of an open *sql.DB, Postgres when
 // SELECT version() names it and SQLite otherwise. When the probe cannot
 // reach the database it logs and returns SQLite; a caller that decides
@@ -39,8 +58,7 @@ const (
 func DetectDialect(db *sql.DB) Dialect {
 	d, err := DetectDialectStrict(db)
 	if err != nil {
-		slog.Default().Warn("migrate: dialect probe failed; assuming SQLite for best-effort caller",
-			"err", err)
+		slog.Default().Warn("migrate: dialect probe failed; assuming SQLite for best-effort caller", "err", err)
 		return DialectSQLite
 	}
 	return d
@@ -70,22 +88,7 @@ func isConnectionErr(err error) bool {
 		return false
 	}
 	msg := strings.ToLower(err.Error())
-	for _, frag := range []string{
-		"unable to open database file",
-		"connection refused",
-		"connection reset",
-		"no such host",
-		"dial tcp",
-		"i/o timeout",
-		"broken pipe",
-		"admin shutdown",
-		"server closed the connection",
-	} {
-		if strings.Contains(msg, frag) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(connErrFrags, func(f string) bool { return strings.Contains(msg, f) })
 }
 
 func wrapConnErr(err error) error {
@@ -154,12 +157,12 @@ func AutoMigratePlanContext(ctx context.Context, db *sql.DB, plan Plan) error {
 	return nil
 }
 
-func planEntities(reg entity.Registry) (ordered []*entity.Entity, all map[string]*entity.Entity, err error) {
+func planEntities(reg entity.Registry) ([]*entity.Entity, map[string]*entity.Entity, error) {
 	if reg == nil {
 		return nil, map[string]*entity.Entity{}, nil
 	}
-	all = tableEntities(reg)
-	ordered, err = topoSortEntities(all)
+	all := tableEntities(reg)
+	ordered, err := topoSortEntities(all)
 	return ordered, all, err
 }
 
@@ -177,23 +180,22 @@ func (b *bootRun) logSkippedRoutines() {
 	if len(b.skipped) == 0 {
 		return
 	}
-	names := make([]string, 0, len(b.skipped))
-	for _, r := range b.skipped {
-		names = append(names, r.Name)
+	names := make([]string, len(b.skipped))
+	for i, r := range b.skipped {
+		names[i] = r.Name
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	slog.Info("migrate: skipping routines declared for a different dialect",
 		"declared", DialectLabel(b.skipped[0].Dialect),
 		"running", DialectLabel(b.dialect),
 		"routines", strings.Join(names, ","),
-		"count", len(names),
-	)
+		"count", len(names))
 }
 
 func (b *bootRun) readTables(ctx context.Context, q queryer) error {
 	var tables []string
 	for _, ent := range b.ordered {
-		if !ent.Config.Unmanaged && len(ent.GetFields()) > 0 {
+		if isManagedEntity(ent) {
 			tables = append(tables, ent.GetTable())
 		}
 	}
@@ -236,7 +238,7 @@ func (b *bootRun) rebuildsAhead() (bool, error) {
 	rebuilt, ready := map[*entity.Entity]bool{}, map[*entity.Entity]bool{}
 	for _, ent := range b.ordered {
 		there := !ent.Config.Unmanaged && len(b.live[ent.GetTable()]) > 0
-		rebuilt[ent] = there && b.changesKey(ent)
+		rebuilt[ent] = there && !sameKey(uncutKey(ent, b.keys[ent.GetTable()].cols, b.dialect), ent.KeyColumns())
 		ready[ent] = there && !rebuilt[ent]
 	}
 	for _, ent := range b.ordered {
@@ -253,10 +255,6 @@ func (b *bootRun) rebuildsAhead() (bool, error) {
 		ready[ent] = true
 	}
 	return false, nil
-}
-
-func (b *bootRun) changesKey(ent *entity.Entity) bool {
-	return !sameKey(uncutKey(ent, b.keys[ent.GetTable()].cols, b.dialect), ent.KeyColumns())
 }
 
 func (b *bootRun) applyPlan(ctx context.Context, conn *sql.Conn, refuseOrphans bool) error {
@@ -337,17 +335,13 @@ func (b *bootRun) applyObjects(ctx context.Context, tx *sql.Tx) error {
 		}
 	}
 	slog.Info("migrate: routine apply summary",
-		"applied", len(b.applies),
-		"changed", changed,
-		"first_time", firstTime,
-		"skipped", len(b.skipped),
-		"orphaned", b.warnOrphanedRoutines(prevLedger),
-	)
+		"applied", len(b.applies), "changed", changed, "first_time", firstTime,
+		"skipped", len(b.skipped), "orphaned", b.warnOrphanedRoutines(prevLedger))
 	return nil
 }
 
 func (b *bootRun) warnOrphanedRoutines(ledger map[string]string) int {
-	registered := map[string]bool{}
+	registered := make(map[string]bool, len(b.plan.Routines))
 	for _, r := range b.plan.Routines {
 		registered[r.Name] = true
 	}
@@ -359,8 +353,7 @@ func (b *bootRun) warnOrphanedRoutines(ledger map[string]string) int {
 		orphaned++
 		slog.Warn("migrate: previously applied routine is no longer registered; not dropped (additive-only)",
 			"routine", name,
-			"hint", "drop via Routine.Down in a versioned migration, or remove the ledger row manually",
-		)
+			"hint", "drop via Routine.Down in a versioned migration, or remove the ledger row manually")
 	}
 	return orphaned
 }
@@ -372,23 +365,19 @@ func warnStaleOwnerKeys(ctx context.Context, db *sql.DB, reg entity.Registry) {
 	}
 	for _, s := range stale {
 		slog.Warn("migrate: table carries a foreign key on the column its entity declares as Scope.OwnerField; creates that stamp it from the session fail unless the referenced table holds those ids",
-			"table", s.Table,
-			"column", s.Column,
-			"references", s.References,
-			"fix", "gofastr migrate repair --from=<gofastr.yml> --db-url=<url> --apply",
-		)
+			"table", s.Table, "column", s.Column, "references", s.References,
+			"fix", "gofastr migrate repair --from=<gofastr.yml> --db-url=<url> --apply")
 	}
 }
 
 func partitionRoutinesByDialect(routines []Routine, running Dialect) (applies, skipped []Routine) {
-	applies = make([]Routine, 0, len(routines))
-	skipped = make([]Routine, 0)
+	applies, skipped = make([]Routine, 0, len(routines)), make([]Routine, 0)
 	for _, r := range routines {
 		if r.Dialect == "" || r.Dialect == running {
 			applies = append(applies, r)
-			continue
+		} else {
+			skipped = append(skipped, r)
 		}
-		skipped = append(skipped, r)
 	}
 	return applies, skipped
 }
@@ -410,7 +399,7 @@ func MigrateEntityDialect(db *sql.DB, ent *entity.Entity, dialect Dialect) error
 }
 
 func migrateEntity(ctx context.Context, exec execQueryer, ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect, live map[string]string, lk *liveKey, deferred *[]SchemaChange) error {
-	if ent.Config.Unmanaged || len(ent.GetFields()) == 0 {
+	if !isManagedEntity(ent) {
 		return nil
 	}
 	if len(live) == 0 && all != nil {
@@ -503,8 +492,7 @@ func addMissingColumns(ctx context.Context, exec execQueryer, ent *entity.Entity
 	if len(liveNow) == 0 {
 		return nil
 	}
-	adds, err = additiveChanges(ent, all, dialect, liveNow)
-	if err != nil {
+	if adds, err = additiveChanges(ent, all, dialect, liveNow); err != nil {
 		return err
 	}
 	for _, c := range adds {
@@ -520,14 +508,7 @@ func additiveChanges(ent *entity.Entity, all map[string]*entity.Entity, dialect 
 	if err != nil {
 		return nil, err
 	}
-	adds := changes[:0]
-	for _, c := range changes {
-		if c.Destructive || isRenameChange(c.SQL) {
-			continue
-		}
-		adds = append(adds, c)
-	}
-	return adds, nil
+	return slices.DeleteFunc(changes, func(c SchemaChange) bool { return c.Destructive || isRenameChange(c.SQL) }), nil
 }
 
 func isRenameChange(sql string) bool {
@@ -605,7 +586,7 @@ func (fk declaredFK) clause(dialect Dialect) string {
 
 func declaredForeignKeys(ent *entity.Entity, all map[string]*entity.Entity) ([]declaredFK, error) {
 	var out []declaredFK
-	seen := make(map[string]bool)
+	seen := map[string]bool{}
 	for _, rel := range ent.Config.Relations {
 		dedup := strings.Join(rel.ForeignKey, ",")
 		if rel.Type != entity.RelManyToOne || dedup == "" || seen[dedup] {
@@ -681,9 +662,9 @@ func typeFamily(t string) string {
 		t = t[:i]
 	}
 	switch t {
-	case "SMALLINT", "INTEGER", "INT", "BIGINT":
+	case "SMALLINT", "INTEGER", "INT", "INT2", "INT4", "INT8", "BIGINT":
 		return "INTEGER"
-	case "TEXT", "VARCHAR", "CHAR", "CHARACTER VARYING":
+	case "TEXT", "VARCHAR", "CHAR", "CHARACTER", "CHARACTER VARYING":
 		return "TEXT"
 	}
 	return t
@@ -733,9 +714,9 @@ func UnionEntities(reg entity.Registry) map[string]*entity.Entity {
 	for name, versions := range byName {
 		if len(versions) == 1 {
 			out[name] = versions[0]
-			continue
+		} else {
+			out[name] = mergeVersions(versions)
 		}
-		out[name] = mergeVersions(versions)
 	}
 	return out
 }
@@ -769,8 +750,8 @@ func shareTable(sharing []*entity.Entity, all map[string]*entity.Entity) {
 		relations = append(relations, ent.Config.Relations...)
 		indices = append(indices, ent.Config.Indices...)
 	}
-	relations = slices.DeleteFunc(relations, func(rel entity.Relation) bool { return rel.Type != entity.RelManyToOne })
-	relations = firstOf(relations, func(rel entity.Relation) string { return strings.Join(rel.ForeignKey, ",") })
+	relations = firstOf(slices.DeleteFunc(relations, func(rel entity.Relation) bool { return rel.Type != entity.RelManyToOne }),
+		func(rel entity.Relation) string { return strings.Join(rel.ForeignKey, ",") })
 	indices = firstOf(indices, func(idx entity.Index) string {
 		return cmp.Or(idx.Name, defaultIndexName(table, idx.Columns)+idx.Expression)
 	})
@@ -802,8 +783,6 @@ func spelledBy(ent *entity.Entity, cols []string) []string {
 	return out
 }
 
-var reWord = regexp.MustCompile(`\w+`)
-
 func indexColumns(idx entity.Index, fields []schema.Field) []string {
 	words := reWord.FindAllString(idx.Expression, -1)
 	return append(slices.DeleteFunc(words, func(word string) bool {
@@ -831,11 +810,8 @@ func sameTable(a, b *entity.Entity) bool {
 
 func mergeVersions(versions []*entity.Entity) *entity.Entity {
 	base := versions[0]
-	for _, e := range versions {
-		if e.Version == "" {
-			base = e
-			break
-		}
+	if i := slices.IndexFunc(versions, func(e *entity.Entity) bool { return e.Version == "" }); i >= 0 {
+		base = versions[i]
 	}
 	merged := *base
 	merged.Config = mergeEntityConfig(base.Config, versions)
@@ -863,88 +839,89 @@ func mergeEntityConfig(base entity.EntityConfig, versions []*entity.Entity) enti
 			}
 			return fmt.Sprintf("%d %s %s", rel.Type, rel.Entity, strings.Join(rel.ForeignKey, ","))
 		})
-
 	for _, v := range versions {
 		if v.Config.Seed != nil {
-			cfg.Seed = v.Config.Seed
-			cfg.SeedFS = v.Config.SeedFS
-			cfg.SeedPath = v.Config.SeedPath
+			cfg.Seed, cfg.SeedFS, cfg.SeedPath = v.Config.Seed, v.Config.SeedFS, v.Config.SeedPath
 		}
 	}
-
 	return cfg
 }
 
 func unionBy[T any](versions []*entity.Entity, items func(entity.EntityConfig) []T, key func(entity.EntityConfig, T) string) []T {
-	seen := make(map[string]bool)
+	seen := map[string]bool{}
 	var out []T
 	for _, v := range versions {
 		for _, item := range items(v.Config) {
-			k := key(v.Config, item)
-			if k != "" && seen[k] {
+			if k := key(v.Config, item); k != "" && seen[k] {
 				continue
+			} else {
+				seen[k] = true
 			}
-			seen[k] = true
 			out = append(out, item)
 		}
 	}
 	return out
 }
 
-func topoSortEntities(all map[string]*entity.Entity) ([]*entity.Entity, error) {
-	names := make([]string, 0, len(all))
-	for n := range all {
-		names = append(names, n)
+func validateEntityRelation(name string, ent *entity.Entity, rel entity.Relation, all map[string]*entity.Entity) error {
+	if err := entity.CheckRelationKeys(ent, rel, all[rel.Entity]); err != nil {
+		return fmt.Errorf("entity %q relation %q: %w", name, rel.Name, err)
 	}
-	sort.Strings(names)
+	if err := checkForeignKeyTypes(ent, rel, all); err != nil {
+		return fmt.Errorf("entity %q relation %q: %w", name, rel.Name, err)
+	}
+	if rel.Type == entity.RelManyToMany {
+		return checkPivotEntity(ent, rel, all)
+	}
+	if rel.Type == entity.RelManyToOne {
+		if _, ok := all[rel.Entity]; !ok {
+			return fmt.Errorf("entity %q has BelongsTo to unknown entity %q", name, rel.Entity)
+		}
+	}
+	return nil
+}
 
-	visited := make(map[string]bool)
-	tempMark := make(map[string]bool)
-	out := make([]*entity.Entity, 0, len(all))
+type entityTopoSorter struct {
+	all      map[string]*entity.Entity
+	visited  map[string]bool
+	tempMark map[string]bool
+	out      []*entity.Entity
+}
 
-	var visit func(name string) error
-	visit = func(name string) error {
-		if visited[name] {
-			return nil
-		}
-		if tempMark[name] {
-			return nil
-		}
-		ent := all[name]
-		tempMark[name] = true
-		for _, rel := range ent.Config.Relations {
-			if err := entity.CheckRelationKeys(ent, rel, all[rel.Entity]); err != nil {
-				return fmt.Errorf("entity %q relation %q: %w", name, rel.Name, err)
-			}
-			if err := checkForeignKeyTypes(ent, rel, all); err != nil {
-				return fmt.Errorf("entity %q relation %q: %w", name, rel.Name, err)
-			}
-			if rel.Type == entity.RelManyToMany {
-				if err := checkPivotEntity(ent, rel, all); err != nil {
-					return err
-				}
-			}
-			if rel.Type == entity.RelManyToOne {
-				if _, ok := all[rel.Entity]; !ok {
-					return fmt.Errorf("entity %q has BelongsTo to unknown entity %q", name, rel.Entity)
-				}
-				if err := visit(rel.Entity); err != nil {
-					return err
-				}
-			}
-		}
-		tempMark[name] = false
-		visited[name] = true
-		out = append(out, ent)
+func (s *entityTopoSorter) visit(name string) error {
+	if s.visited[name] || s.tempMark[name] {
 		return nil
 	}
+	ent := s.all[name]
+	s.tempMark[name] = true
+	for _, rel := range ent.Config.Relations {
+		if err := validateEntityRelation(name, ent, rel, s.all); err != nil {
+			return err
+		}
+		if rel.Type == entity.RelManyToOne {
+			if err := s.visit(rel.Entity); err != nil {
+				return err
+			}
+		}
+	}
+	s.tempMark[name], s.visited[name] = false, true
+	s.out = append(s.out, ent)
+	return nil
+}
 
-	for _, n := range names {
-		if err := visit(n); err != nil {
+func topoSortEntities(all map[string]*entity.Entity) ([]*entity.Entity, error) {
+	s := entityTopoSorter{
+		all:      all,
+		visited:  map[string]bool{},
+		tempMark: map[string]bool{},
+		out:      make([]*entity.Entity, 0, len(all)),
+	}
+	for _, n := range slices.Sorted(maps.Keys(all)) {
+		if err := s.visit(n); err != nil {
 			return nil, err
 		}
 	}
-	return out, nil
+	return s.out, nil
 }
 
 // SQLType maps a field to its SQL column type for dialect; a RawType is
@@ -960,47 +937,23 @@ func SQLType(f schema.Field, dialect Dialect) string {
 			return fmt.Sprintf("VARCHAR(%d)", n)
 		}
 		return "TEXT"
-	case schema.Text:
-		return "TEXT"
 	case schema.Int:
-		if dialect == DialectPostgres {
-			if f.AutoGenerate == schema.AutoIncrement {
-				return "BIGSERIAL"
-			}
-			return "BIGINT"
+		if dialect == DialectPostgres && f.AutoGenerate == schema.AutoIncrement {
+			return "BIGSERIAL"
 		}
-		return "INTEGER"
+		return pgOr(dialect, "BIGINT", "INTEGER")
 	case schema.Float:
-		if dialect == DialectPostgres {
-			return "DOUBLE PRECISION"
-		}
-		return "REAL"
+		return pgOr(dialect, "DOUBLE PRECISION", "REAL")
 	case schema.Bool:
 		return "BOOLEAN"
 	case schema.Decimal:
 		return schema.DecimalColumnType
-	case schema.Enum:
-		return "TEXT"
-	case schema.UUID:
-		return "TEXT"
 	case schema.Timestamp:
-		if dialect == DialectPostgres {
-			return "TIMESTAMPTZ"
-		}
-		return "DATETIME"
+		return pgOr(dialect, "TIMESTAMPTZ", "DATETIME")
 	case schema.Date:
 		return "DATE"
 	case schema.JSON:
-		if dialect == DialectPostgres {
-			return "JSONB"
-		}
-		return "TEXT"
-	case schema.Relation:
-		return "TEXT"
-	case schema.Image:
-		return "TEXT"
-	case schema.File:
-		return "TEXT"
+		return pgOr(dialect, "JSONB", "TEXT")
 	default:
 		return "TEXT"
 	}
@@ -1034,7 +987,7 @@ func SQLDefault(f schema.Field, dialect Dialect) string {
 	case string:
 		return quoteSQLLiteral(v)
 	case int:
-		return fmt.Sprintf("%d", v)
+		return strconv.Itoa(v)
 	case int64:
 		return strconv.FormatInt(v, 10)
 	case json.Number:
@@ -1045,43 +998,34 @@ func SQLDefault(f schema.Field, dialect Dialect) string {
 	case float64:
 		return strconv.FormatFloat(v, 'g', -1, 64)
 	case bool:
-		if dialect == DialectPostgres {
-			if v {
-				return "TRUE"
-			}
-			return "FALSE"
-		}
 		if v {
-			return "1"
+			return pgOr(dialect, "TRUE", "1")
 		}
-		return "0"
+		return pgOr(dialect, "FALSE", "0")
 	default:
 		return quoteSQLLiteral(fmt.Sprintf("%v", v))
 	}
 }
 
-func quoteSQLLiteral(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
-}
+func quoteSQLLiteral(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
 func fkColumnSQLType(ent *entity.Entity, pkName string, all map[string]*entity.Entity, dialect Dialect) string {
 	return keyColumnType(ent, pkName, all, dialect, map[columnRef]bool{})
 }
 
 func keyColumnType(ent *entity.Entity, pkName string, all map[string]*entity.Entity, dialect Dialect, seen map[columnRef]bool) string {
-	for _, f := range ent.GetFields() {
-		if strings.EqualFold(f.Name, pkName) {
-			t := relationColumnType(ent, f, all, dialect, seen)
-			if dialect == DialectPostgres {
-				switch strings.ToLower(strings.TrimSpace(t)) {
-				case "serial", "bigserial", "smallserial":
-					return integerFKType(t, dialect)
-				}
-			}
-			return t
+	f, ok := declaredField(ent, pkName)
+	if !ok {
+		return "TEXT"
+	}
+	t := relationColumnType(ent, f, all, dialect, seen)
+	if dialect == DialectPostgres {
+		switch strings.ToLower(strings.TrimSpace(t)) {
+		case "serial", "bigserial", "smallserial":
+			return integerFKType(t, dialect)
 		}
 	}
-	return "TEXT"
+	return t
 }
 
 func columnSQLType(ent *entity.Entity, f schema.Field, all map[string]*entity.Entity, dialect Dialect) string {
@@ -1135,21 +1079,15 @@ func integerFKType(keyType string, dialect Dialect) string {
 
 func generatedPivots(ordered []*entity.Entity, all map[string]*entity.Entity) iter.Seq2[*entity.Entity, entity.Relation] {
 	return func(yield func(*entity.Entity, entity.Relation) bool) {
-		seen := make(map[string]bool)
+		seen := map[string]bool{}
 		for _, ent := range ordered {
 			for _, rel := range ent.Config.Relations {
-				if rel.Type != entity.RelManyToMany || rel.Through == "" {
-					continue
-				}
 				key := strings.ToLower(rel.Through)
-				if seen[key] {
+				if rel.Type != entity.RelManyToMany || key == "" || seen[key] {
 					continue
 				}
 				seen[key] = true
-				if pivotHasEntity(rel.Through, all) {
-					continue
-				}
-				if !yield(ent, rel) {
+				if !pivotHasEntity(rel.Through, all) && !yield(ent, rel) {
 					return
 				}
 			}
@@ -1167,7 +1105,7 @@ func checkPivotEntity(ent *entity.Entity, rel entity.Relation, all map[string]*e
 			continue
 		}
 		for _, col := range []string{rel.LocalKey, rel.ForeignKeyTarget} {
-			if !slices.ContainsFunc(e.GetFields(), func(f schema.Field) bool { return strings.EqualFold(f.Name, col) }) {
+			if _, ok := declaredField(e, col); !ok {
 				return fmt.Errorf("entity %q relation %q: join entity %q declares no column %q", ent.GetName(), rel.Name, e.GetName(), col)
 			}
 		}
@@ -1198,50 +1136,48 @@ type pivotSpec struct {
 	links        *entity.Entity // an entity holding only the link columns
 }
 
-func buildPivotSpec(ent *entity.Entity, rel entity.Relation, all map[string]*entity.Entity, dialect Dialect) (pivotSpec, error) {
-	safeThrough, err := query.SafeIdent(rel.Through)
+func safeRelIdent(relName, kind, raw string) (string, error) {
+	safe, err := query.SafeIdent(raw)
 	if err != nil {
-		return pivotSpec{}, fmt.Errorf("relation %q: invalid through table %q: %w", rel.Name, rel.Through, err)
+		return "", fmt.Errorf("relation %q: invalid %s %q: %w", relName, kind, raw, err)
+	}
+	return safe, nil
+}
+
+func buildPivotSpec(ent *entity.Entity, rel entity.Relation, all map[string]*entity.Entity, dialect Dialect) (pivotSpec, error) {
+	safeThrough, err := safeRelIdent(rel.Name, "through table", rel.Through)
+	if err != nil {
+		return pivotSpec{}, err
 	}
 	target, ok := all[rel.Entity]
 	if !ok {
 		return pivotSpec{}, fmt.Errorf("relation %q references unknown entity %q", rel.Name, rel.Entity)
 	}
-	safeLocalKey, err := query.SafeIdent(rel.LocalKey)
-	if err != nil {
-		return pivotSpec{}, fmt.Errorf("relation %q: invalid local key %q: %w", rel.Name, rel.LocalKey, err)
-	}
-	safeTargetKey, err := query.SafeIdent(rel.ForeignKeyTarget)
-	if err != nil {
-		return pivotSpec{}, fmt.Errorf("relation %q: invalid foreign key target %q: %w", rel.Name, rel.ForeignKeyTarget, err)
-	}
-	safeSourceTable, err := query.SafeIdent(ent.GetTable())
-	if err != nil {
-		return pivotSpec{}, fmt.Errorf("relation %q: invalid source table %q: %w", rel.Name, ent.GetTable(), err)
-	}
-	safeTargetTable, err := query.SafeIdent(target.GetTable())
-	if err != nil {
-		return pivotSpec{}, fmt.Errorf("relation %q: invalid target table %q: %w", rel.Name, target.GetTable(), err)
-	}
 	sourcePK, err := ent.KeyColumn()
 	if err != nil {
 		return pivotSpec{}, fmt.Errorf("relation %q: %w", rel.Name, err)
-	}
-	safeSourcePK, err := query.SafeIdent(sourcePK)
-	if err != nil {
-		return pivotSpec{}, fmt.Errorf("relation %q: invalid source PK %q: %w", rel.Name, sourcePK, err)
 	}
 	targetPK, err := target.KeyColumn()
 	if err != nil {
 		return pivotSpec{}, fmt.Errorf("relation %q: %w", rel.Name, err)
 	}
-	safeTargetPK, err := query.SafeIdent(targetPK)
-	if err != nil {
-		return pivotSpec{}, fmt.Errorf("relation %q: invalid target PK %q: %w", rel.Name, targetPK, err)
+	var safeLocalKey, safeTargetKey, safeSourceTable, safeTargetTable, safeSourcePK, safeTargetPK string
+	for _, c := range []struct {
+		dst       *string
+		kind, raw string
+	}{
+		{&safeLocalKey, "local key", rel.LocalKey},
+		{&safeTargetKey, "foreign key target", rel.ForeignKeyTarget},
+		{&safeSourceTable, "source table", ent.GetTable()},
+		{&safeTargetTable, "target table", target.GetTable()},
+		{&safeSourcePK, "source PK", sourcePK},
+		{&safeTargetPK, "target PK", targetPK},
+	} {
+		if *c.dst, err = safeRelIdent(rel.Name, c.kind, c.raw); err != nil {
+			return pivotSpec{}, err
+		}
 	}
-
-	sourcePKType := fkColumnSQLType(ent, sourcePK, all, dialect)
-	targetPKType := fkColumnSQLType(target, targetPK, all, dialect)
+	sourcePKType, targetPKType := fkColumnSQLType(ent, sourcePK, all, dialect), fkColumnSQLType(target, targetPK, all, dialect)
 	idxName := defaultIndexName(safeThrough, []string{safeTargetKey})
 	return pivotSpec{
 		Safe: safeThrough,
@@ -1253,8 +1189,7 @@ func buildPivotSpec(ent *entity.Entity, rel entity.Relation, all map[string]*ent
 			ddlIdent(safeTargetKey), targetPKType,
 			ddlIdent(safeLocalKey), ddlIdent(safeTargetKey),
 			ddlIdent(safeLocalKey), referencedTable(dialect, safeSourceTable), ddlIdent(safeSourcePK),
-			ddlIdent(safeTargetKey), referencedTable(dialect, safeTargetTable), ddlIdent(safeTargetPK),
-		),
+			ddlIdent(safeTargetKey), referencedTable(dialect, safeTargetTable), ddlIdent(safeTargetPK)),
 		DropDDL:      fmt.Sprintf("DROP TABLE IF EXISTS %s", ddlIdent(safeThrough)),
 		IndexDDL:     createIndexSQL(dialect, false, idxName, safeThrough, ddlIdent(safeTargetKey)),
 		DropIndexDDL: dropIndexSQL(safeThrough, idxName),

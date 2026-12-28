@@ -4,7 +4,8 @@ package csscolor
 import (
 	"encoding/hex"
 	"math"
-	"regexp"
+
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"strconv"
 	"strings"
 )
@@ -121,7 +122,7 @@ func colorArgs(args string) (comps []string, alpha float64, commas, ok bool) {
 	return comps, alpha, commas, ok && !(commas && alphaPart == "none")
 }
 
-var number = regexp.MustCompile(`^[+-]?(\d*\.)?\d+(e[+-]?\d+)?$`)
+var number = lazyre.Pattern{Expr: `^[+-]?(\d*\.)?\d+(e[+-]?\d+)?$`}
 
 func cssNumber(s string, full float64) (float64, bool) {
 	if s == "none" {

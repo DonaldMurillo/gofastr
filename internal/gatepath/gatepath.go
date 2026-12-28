@@ -6,13 +6,14 @@ import (
 	"fmt"
 	"net/http"
 	"path"
-	"regexp"
+
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 )
 
-var rePrefix = regexp.MustCompile(`^(?:/[A-Za-z0-9._~-]+)+$`)
+var rePrefix = lazyre.Pattern{Expr: `^(?:/[A-Za-z0-9._~-]+)+$`}
 
 // Validate refuses a prefix the gate cannot match safely; field names the
 // setting in the error.

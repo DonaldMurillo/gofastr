@@ -34,12 +34,13 @@ type DBQueue struct {
 	dialect dbDialect
 	logger  *slog.Logger
 
-	handlers       map[string]Handler
-	workers        int
-	lease          time.Duration
-	handlerTimeout time.Duration
-	stop           chan struct{}
-	stopped        chan struct{}
+	schedulerLegacy map[string]bool
+	handlers        map[string]Handler
+	workers         int
+	lease           time.Duration
+	handlerTimeout  time.Duration
+	stop            chan struct{}
+	stopped         chan struct{}
 
 	started bool
 
@@ -324,7 +325,10 @@ func (q *DBQueue) ensureIndexes() error {
 		{"_sequence_claim_idx", "(sequence_key) WHERE sequence_key <> '' AND status = 'claimed'", true},
 	}
 	for _, ix := range specs {
-		name := q.indexName(ix.suffix)
+		name, err := q.indexNameFor(ix.suffix)
+		if err != nil {
+			return fmt.Errorf("queue: probe index %s: %w", ix.suffix, err)
+		}
 		safeIdx, err := query.SafeIdent(name)
 		if err != nil {
 			return fmt.Errorf("queue: invalid index name %q: %w", name, err)
@@ -344,14 +348,73 @@ func (q *DBQueue) ensureIndexes() error {
 
 const maxIdentLen = 63
 
-func (q *DBQueue) indexName(suffix string) string {
-	name := q.table + suffix
-	if len(name) <= maxIdentLen {
-		return name
+// indexNameFor is the name ensureIndexes creates: the pre-upgrade name when a
+// schema-qualified Postgres queue already has that index and not the current
+// one, so an upgrade never builds a second copy of it beside the first.
+func (q *DBQueue) indexNameFor(suffix string) (string, error) {
+	name := q.indexName(suffix)
+	schema, _ := splitSchemaTable(q.table)
+	legacy := legacyIndexName(q.table, suffix)
+	_, legacyBase := splitSchemaTable(legacy)
+	if q.dialect != dialectPostgres || schema == "" || legacyBase == "" ||
+		query.QuoteIndexName(legacy) == query.QuoteIndexName(name) {
+		return name, nil
 	}
-	sum := sha256.Sum256([]byte(q.table))
+	if has, err := q.pgRelExists(schema, legacy); err != nil || !has {
+		return name, err
+	}
+	if has, err := q.pgRelExists(schema, name); err != nil || has {
+		return name, err
+	}
+	return legacy, nil
+}
+
+// pgRelExists reports whether schema holds a table or index named by name's
+// last segment, as CREATE INDEX and CREATE TABLE would name it. An empty
+// schema looks along the search path.
+func (q *DBQueue) pgRelExists(schema, name string) (bool, error) {
+	rel := query.QuoteIndexName(name)
+	if schema != "" {
+		rel = query.QuoteFolded(schema) + "." + rel
+	}
+	var ok bool
+	err := q.db.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, rel).Scan(&ok)
+	return ok, err
+}
+
+func splitSchemaTable(name string) (schema, base string) {
+	if i := strings.LastIndexByte(name, '.'); i >= 0 {
+		return name[:i], name[i+1:]
+	}
+	return "", name
+}
+
+func joinSchemaTable(schema, base string) string {
+	if schema == "" {
+		return base
+	}
+	return schema + "." + base
+}
+
+func (q *DBQueue) indexName(suffix string) string {
+	if q.dialect != dialectPostgres {
+		return legacyIndexName(q.table, suffix)
+	}
+	schema, base := splitSchemaTable(q.table)
+	name := base + suffix
+	if len(name) <= maxIdentLen {
+		return joinSchemaTable(schema, name)
+	}
+	sum := sha256.Sum256([]byte(base))
 	tag := "_" + hex.EncodeToString(sum[:4])
-	return q.table[:maxIdentLen-len(suffix)-len(tag)] + tag + suffix
+	prefixLen := maxIdentLen - len(suffix) - len(tag)
+	if prefixLen < 0 {
+		prefixLen = 0
+	}
+	if prefixLen > len(base) {
+		prefixLen = len(base)
+	}
+	return joinSchemaTable(schema, base[:prefixLen]+tag+suffix)
 }
 
 const liveUniqueKey = "unique_key <> '' AND status IN ('pending', 'claimed')"
@@ -369,17 +432,21 @@ func (q *DBQueue) addTextColumn(column string) error {
 }
 
 func (q *DBQueue) addColumn(column, def string) error {
+	return q.addTableColumn(q.qt(), column, def)
+}
+
+func (q *DBQueue) addTableColumn(quotedTable, column, def string) error {
 	ident, err := query.SafeIdent(column)
 	if err != nil {
 		return fmt.Errorf("queue: add column %q: %w", column, err)
 	}
 	if q.dialect == dialectPostgres {
-		_, err := q.db.Exec(fmt.Sprintf(
-			"ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s %s", q.qt(), ident, def))
+		_, err = q.db.Exec(fmt.Sprintf(
+			"ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s %s", quotedTable, ident, def))
 		return err
 	}
 	_, err = q.db.Exec(fmt.Sprintf(
-		"ALTER TABLE %s ADD COLUMN %s %s", q.qt(), ident, def))
+		"ALTER TABLE %s ADD COLUMN %s %s", quotedTable, ident, def))
 	if err != nil && isDuplicateColumnErr(err) {
 		return nil
 	}

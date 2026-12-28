@@ -12,12 +12,47 @@
 
   const armed = new WeakSet();
   const owners = new WeakMap();
+  const cleanups = new WeakMap();
+  const lockers = new Set();
+  let detachWatcher = null;
   let seq = 0;
 
   function lockOwner(root) {
     let id = owners.get(root);
     if (!id) { id = 'fullscreen:' + (++seq); owners.set(root, id); }
     return id;
+  }
+
+  function lock(root) {
+    lockers.add(root);
+    NS.doc?.lockScroll(lockOwner(root));
+    syncDetachWatcher();
+  }
+
+  function unlock(root) {
+    lockers.delete(root);
+    NS.doc?.unlockScroll(lockOwner(root));
+    syncDetachWatcher();
+  }
+
+  function releaseDetached() {
+    for (const root of Array.from(lockers)) {
+      if (!root.isConnected) {
+        const cleanup = cleanups.get(root);
+        if (cleanup) cleanup();
+        else unlock(root);
+      }
+    }
+  }
+
+  function syncDetachWatcher() {
+    if (lockers.size > 0 && !detachWatcher && typeof MutationObserver === 'function' && document.body) {
+      detachWatcher = new MutationObserver(releaseDetached);
+      detachWatcher.observe(document.body, { childList: true, subtree: true });
+    } else if (lockers.size === 0 && detachWatcher) {
+      detachWatcher.disconnect();
+      detachWatcher = null;
+    }
   }
 
   function within(root, sel) {
@@ -46,7 +81,8 @@
       root.setAttribute('data-hui-fullscreen-open', '');
       content.setAttribute('data-hui-fullscreen-open', '');
       trigger.setAttribute('aria-expanded', 'true');
-      NS.doc?.lockScroll(lockOwner(root));
+      lock(root);
+      dialog.returnValue = '';
       try {
         dialog.showModal();
       } catch {
@@ -55,20 +91,37 @@
       window.dispatchEvent(new Event('resize'));
     }
 
-    function restore() {
+    function teardownState() {
       if (!triggerOnly && content.parentNode !== slot) slot.appendChild(content);
       root.removeAttribute('data-hui-fullscreen-open');
       content.removeAttribute('data-hui-fullscreen-open');
       trigger.setAttribute('aria-expanded', 'false');
-      NS.doc?.unlockScroll(lockOwner(root));
+      unlock(root);
+    }
+
+    function restore() {
+      if (dialog.open) return;
+      teardownState();
       window.dispatchEvent(new Event('resize'));
       try { trigger.focus({ preventScroll: true }); } catch {}
     }
+
+    cleanups.set(root, () => {
+      if (dialog.open) {
+        if (typeof dialog.close === 'function') dialog.close();
+        else dialog.removeAttribute('open');
+      }
+      teardownState();
+    });
 
     function close() {
       if (!dialog.open) return;
       dialog.close();
     }
+
+    // History copies the open attribute, but cannot restore the top layer.
+    // The value tells a nested pane host that no reader closed this.
+    if (dialog.open && !dialog.matches(':modal')) dialog.close('restored');
 
     trigger.addEventListener('click', open);
     closeBtn.addEventListener('click', close);
@@ -87,6 +140,8 @@
   function scan(scope) {
     for (const r of within(scope || document, '[data-hui-fullscreen]')) arm(r);
   }
+
+  window.addEventListener('gofastr:navigate', releaseDetached);
 
   scan(document);
   NS._moduleScanners = NS._moduleScanners || {};

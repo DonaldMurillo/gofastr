@@ -5,8 +5,6 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -43,16 +41,15 @@ type ResizableConfig struct {
 	Ctx        context.Context
 }
 
-var resizableClasses = headless.Classes{
-	headless.PartRoot:               "fui-resizable",
-	headless.PartResizableBar:       "fui-resizable__bar",
-	headless.PartResizablePreset:    "fui-resizable__preset",
-	headless.PartResizableSize:      "fui-resizable__size",
-	headless.PartResizableStage:     "fui-resizable__stage",
-	headless.PartResizablePane:      "fui-resizable__pane",
-	headless.PartResizableSecondary: "fui-resizable__secondary",
-	headless.PartResizableHandle:    "fui-resizable__handle",
-}
+var resizableClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot: "fui-resizable", headless.PartResizableBar: "fui-resizable__bar",
+		headless.PartResizablePreset: "fui-resizable__preset", headless.PartResizableSize: "fui-resizable__size",
+		headless.PartResizableStage: "fui-resizable__stage", headless.PartResizablePane: "fui-resizable__pane",
+		headless.PartResizableSecondary: "fui-resizable__secondary",
+		headless.PartResizableHandle:    "fui-resizable__handle",
+	}
+}}
 
 // Resizable renders a container that users can drag horizontally or vertically
 // (mouse, touch, or keyboard arrows on the separator handle), either as a single
@@ -70,10 +67,7 @@ func Resizable(cfg ResizableConfig, children ...render.HTML) render.HTML {
 	default:
 		panic("ui: Resizable unknown Axis " + string(cfg.Axis) + ` — use ResizableHorizontal or ResizableVertical`)
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 
 	var handleContent render.HTML
 	if cfg.HandleIcon != "" {
@@ -116,12 +110,8 @@ func Resizable(cfg ResizableConfig, children ...render.HTML) render.HTML {
 		ShowSize:      cfg.ShowSize,
 		ExtraAttrs:    headless.Safe(cfg.ExtraAttrs, "class", "id"),
 		Parts:         headless.Parts{Attrs: partAttrs},
-		Strings:       StringsFor(ctx),
-	}, resizableClasses, children...))
+		Strings:       stringsForReadOnly(ctx),
+	}, resizableClasses.get(), children...))
 }
 
-var resizableStyle = registry.RegisterStyle("ui-resizable", resizableCSS)
-
-func resizableCSS(_ style.Theme) string {
-	return staticCSS("resizable.css")
-}
+var resizableStyle = registerStaticCSS("ui-resizable", "resizable.css")

@@ -9,19 +9,14 @@ import (
 	"time"
 )
 
-// A FIFO named AGENTS.md is skipped; opening it would block the turn
-// until something writes to it.
+// A FIFO named AGENTS.md is skipped so opening it never blocks a turn.
 func TestReadSkipsFIFO(t *testing.T) {
 	dir := repoDir(t)
 	if err := syscall.Mkfifo(filepath.Join(dir, "AGENTS.md"), 0o600); err != nil {
 		t.Skip("mkfifo:", err)
 	}
 	done := make(chan []Section, 1)
-	go func() {
-		r := &Reader{WorkingDir: dir, Sources: []string{"AGENTS.md"}}
-		s, _ := r.Read()
-		done <- s
-	}()
+	go func() { s, _ := (&Reader{WorkingDir: dir, Sources: []string{"AGENTS.md"}}).Read(); done <- s }()
 	select {
 	case s := <-done:
 		if len(s) != 0 {

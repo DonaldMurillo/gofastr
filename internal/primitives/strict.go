@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -115,7 +116,7 @@ func ruleRefs(guide string) [][2]string {
 }
 
 func (l *linter) checkGoOwners(owners map[string][]*Primitive) {
-	l.file = ConfigFile
+	l.file = l.c.config.file
 	for _, ref := range l.c.config.ownedGo {
 		err := walkGoSources(l.c.fsys, ref.Value, skipProseDir, func(file string) {
 			if len(owners[file]) == 0 {
@@ -128,7 +129,61 @@ func (l *linter) checkGoOwners(owners map[string][]*Primitive) {
 	}
 }
 
+// checkSourceOwners requires an owner for every non-test file a language
+// adapter reads below owned_source. A Go file that the owned_go scan
+// reads is left to it, so it is not reported twice.
+func (l *linter) checkSourceOwners(owners map[string][]*Primitive) {
+	l.file = l.c.config.file
+	for _, ref := range l.c.config.ownedSource {
+		err := walkSources(l.c.fsys, ref.Value, skipOwnedDir, l.c.IsSourceFile, func(file string) {
+			if len(owners[file]) == 0 && !l.underOwnedGo(file) {
+				l.errf(ref.Line, "%s has no owner: add it to a primitive's code list", file)
+			}
+		})
+		if err != nil {
+			l.errf(ref.Line, "cannot scan owned_source %q: %v", ref.Value, err)
+		}
+	}
+}
+
+func (l *linter) underOwnedGo(file string) bool {
+	if !strings.HasSuffix(file, ".go") {
+		return false
+	}
+	dir := path.Dir(file)
+	return slices.ContainsFunc(l.c.config.ownedGo, func(ref Ref) bool {
+		return containsTree(ref.Value, dir) && !goScanSkips(ref.Value, dir)
+	})
+}
+
+// goScanSkips reports a directory below root that the owned_go scan does
+// not read, so a file in it is left to owned_source.
+func goScanSkips(root, dir string) bool {
+	below := strings.TrimPrefix(strings.TrimPrefix(dir, root), "/")
+	if root == "." {
+		below = dir
+	}
+	return below != "." && slices.ContainsFunc(strings.Split(below, "/"), skipProseDir)
+}
+
+// skipOwnedDir leaves out what no project writes by hand. A directory that
+// starts with an underscore stays in: Go ignores it, other languages do not.
+func skipOwnedDir(name string) bool {
+	return strings.HasPrefix(name, ".") || name == "testdata" || name == "node_modules" || name == "vendor" || name == "dist"
+}
+
 func walkGoSources(tree fs.FS, root string, skip func(string) bool, visit func(string)) error {
+	isGo := func(file string) bool { return strings.HasSuffix(file, ".go") && !strings.HasSuffix(file, "_test.go") }
+	err := walkSources(tree, root, skip, isGo, visit)
+	if errors.Is(err, errNoSource) {
+		return fmt.Errorf("%q contains no Go source outside tests", root)
+	}
+	return err
+}
+
+var errNoSource = errors.New("no source")
+
+func walkSources(tree fs.FS, root string, skip func(string) bool, source func(string) bool, visit func(string)) error {
 	found := false
 	err := fs.WalkDir(tree, root, func(file string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -143,14 +198,14 @@ func walkGoSources(tree fs.FS, root string, skip func(string) bool, visit func(s
 		if file == root {
 			return fmt.Errorf("%q must name a directory", root)
 		}
-		if strings.HasSuffix(file, ".go") && !strings.HasSuffix(file, "_test.go") {
+		if source(file) {
 			found = true
 			visit(file)
 		}
 		return nil
 	})
 	if !found && err == nil {
-		return fmt.Errorf("%q contains no Go source outside tests", root)
+		return fmt.Errorf("%q contains %w outside tests", root, errNoSource)
 	}
 	return err
 }

@@ -151,7 +151,7 @@ What `OwnerField` enforces automatically:
 | --- | --- | --- |
 | Default (no `OwnerField`, `Access`, `Public`) | `401` | Full CRUD on all rows |
 | `Scope.OwnerField` set | `401` (and **401 until an owner extractor is registered**) | Full CRUD on own rows only |
-| `Exposure.Access` set | `401` (or `403` for missing permission) | Checked per verb (`Read`, `Create`, `Update`, `Delete`) |
+| `Exposure.Access` set (at least one verb non-empty; an empty `AccessControl{}` has `Declared() == false` and leaves the default session gate active) | Disables the `401` session gate: gated verbs return `403` (unless a `Decider` allows), blank `Read` is open (`200`), and blank write verbs return `403` to everyone | Checked per verb (`Read`, `Create`, `Update`, `Delete`); blank `Read` is allowed, blank write verbs return `403` |
 | `Exposure.Public: true` | Allowed on every CRUD verb | Allowed on every CRUD verb |
 
 Combine `Scope.OwnerField` with `Exposure.Access` when you need both per-user isolation and role/permission gates, or set `Scope.CrossOwnerRead` (`cross_owner_read:` in YAML) to let staff/admin roles read across owners while keeping writes owner-scoped:
@@ -211,6 +211,14 @@ Offset pagination is bounded to prevent deep-scan DoS: requests whose `?offset=`
 
 Direct calls to `ServeStreamingList` use its `page` and `limit` arguments for this check. A valid request `?offset=` takes precedence.
 
+## Strict input mode (`StrictInput`)
+
+By default, CRUD routes ignore unknown keys in write bodies and fall back to default pagination values when `?page=`, `?limit=`, `?per_page=`, or `?offset=` are malformed. Opt in to strict input validation with `framework.WithStrictInput()` (`AppConfig.StrictInput`) for every entity on the app, `EntityConfig.StrictInput: true` (`strict_input: true` in JSON/YAML declarations) for one entity, or `(*crud.CrudHandler).WithStrictInput()` on a standalone handler. Strict input applies to HTTP and MCP routes; in-process Go methods (`CreateOne`, `UpdateOne`, `UpsertOne`, `BatchCreateMany`, `BatchUpdateMany`) stay lenient.
+
+- **Write bodies (`POST`, `PUT`, `PATCH`, `_batch`, multipart, and cascade children):** any top-level key that is not a declared visible field (exact wire name, or column name when `WireName` is unset), a visible `CascadeWrite` relation, or the top-level `_csrf` form token is rejected with `400`. Single writes and multipart forms answer `reason: "unknown_field"`; `_batch` answers `reason: "batch_item"` naming the offending item; nested cascade children answer `reason: "validation_failed"` with `field_reasons.<relation>: ["unknown_field"]`. `Hidden` columns and hidden `CascadeWrite` relations are refused identically to unknown fields so callers cannot probe for them. When enabled on an entity without visible `CascadeWrite` relations, MCP create/update schemas also set `additionalProperties: false`, so the tools take only the names their schema lists (the column name, or `WireName` when set), not the camelCase form HTTP accepts too.
+- **Pagination parameters (`GET` list and `ServeStreamingList`):** malformed or non-positive `?page=`, `?limit=`, or `?per_page=` returns `400 invalid_pagination`, and a malformed or negative `?offset=` returns `400 invalid_offset`. Very large positive integers that reach the offset ceiling still return `400 offset_too_large`; overflowing `?page=` alongside `?offset=` or `?cursor=` returns `400 invalid_pagination`.
+- **Filter parameters:** unknown filter keys are already refused by default unless `EntityConfig.LenientFilters` is set.
+
 ## Screen hints (`display`)
 
 `Display` (`*framework.DisplayConfig`) tells `framework/entityui`, `battery/admin`, and generated screens how to render an entity without coupling schema to HTML:
@@ -258,7 +266,7 @@ Entities can declare custom HTTP + MCP actions in `Endpoints: []entity.Endpoint{
 
 Attach an idempotent per-entity seed hook directly on `EntityConfig` instead of hand-rolling startup `db.Exec` helpers:
 
-- `Seed`: `func(ctx context.Context, db *sql.DB) error` — runs after auto-migrate (under a migration lock on Postgres/SQLite).
+- `Seed`: `func(ctx context.Context, db *sql.DB) error` — runs once per entity after auto-migrate (tracked in `_gofastr_seeded`, under a Postgres advisory lock unless `MaxOpenConns(1)`, or a SQLite lease row; a failed seed is not rolled back and retries on the next boot).
 - `SeedFS` + `SeedPath`: an optional `fs.FS` (for example an `embed.FS`) and file path within it; setting `SeedFS` requires a non-empty `SeedPath`. Inside `Seed`, call `entity.SeedDataFromContext(ctx)` to read the file's bytes.
 - For cross-entity or bootstrap seeds (such as an initial admin user), register `app.WithSeed(fn)` on the `framework.App`.
 

@@ -29,10 +29,7 @@ func holdsSignIns(plugin AuthPlugin) bool {
 }
 
 func (p *PasskeyPlugin) checkSecondStep(mgr *AuthManager) error {
-	if err := checkTwoFactorURL("passkey", "PasskeyConfig.TwoFactorURL", p.config.TwoFactorURL); err != nil {
-		return err
-	}
-	if err := requireTwoFactorURL(mgr, "passkey", "PasskeyConfig.TwoFactorURL", p.config.TwoFactorURL, "a passkey sign-in", "OnSuccessURL"); err != nil {
+	if err := initTwoFactorRedirect(mgr, "passkey", "PasskeyConfig.TwoFactorURL", "PasskeyConfig.TwoFactorURL", p.config.TwoFactorURL, "a passkey sign-in", "OnSuccessURL"); err != nil {
 		return err
 	}
 	if p.config.RequiredFor == nil {
@@ -105,6 +102,9 @@ func (p *PasskeyPlugin) registerSession(w http.ResponseWriter, r *http.Request) 
 		if sess != nil {
 			return sess, true, true
 		}
+	}
+	if status < 400 || status > 599 {
+		status = http.StatusInternalServerError
 	}
 	writeAuthError(w, r, status, reason)
 	return nil, false, false

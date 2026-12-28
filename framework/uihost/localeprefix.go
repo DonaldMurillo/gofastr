@@ -14,9 +14,7 @@ import (
 // URL prefix: pages get generated hreflang alternates (absolute on the
 // WithSitemap BaseURL), prefixed canonical and og:url, one sitemap entry
 // per locale, and the runtime gets the set. Call it before the first request.
-func (ds *UIHost) SetPathLocales(set i18n.PathLocales) {
-	ds.pathLocales = &set
-}
+func (ds *UIHost) SetPathLocales(set i18n.PathLocales) { ds.pathLocales = &set }
 
 // PathLocales returns the set SetPathLocales installed; ok is false without one.
 func (ds *UIHost) PathLocales() (set i18n.PathLocales, ok bool) {
@@ -39,8 +37,7 @@ func (ds *UIHost) localeAlternates(ctx context.Context, pagePath string) []Hrefl
 		return nil
 	}
 	basePath, _ := ctx.Value(staticBasePathKey{}).(string)
-	base = joinBaseURL(base, basePath)
-	return localeLinks(*ds.pathLocales, base, pagePath)
+	return localeLinks(*ds.pathLocales, joinBaseURL(base, basePath), pagePath)
 }
 
 type staticBasePathKey struct{}
@@ -99,9 +96,5 @@ func (ds *UIHost) localesJSON(basePath string) []byte {
 }
 
 func (ds *UIHost) localesJSONScript() string {
-	b := ds.localesJSON("")
-	if b == nil {
-		return ""
-	}
-	return `<script type="application/json" id="gofastr-locales">` + escapeJSONForScript(b) + `</script>`
+	return jsonScript("gofastr-locales", ds.localesJSON(""))
 }

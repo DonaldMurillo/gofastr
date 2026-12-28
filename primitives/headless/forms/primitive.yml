@@ -14,6 +14,13 @@ code:
   - framework/headless/carry_behavior.go
   - framework/headless/when_behavior.go
 invariants:
+  - id: upload-validates-replacements
+    rule: Each pick or drop replaces the list and checks size and accepted types. Only the replaced field loses its error.
+    enforced_by:
+      - test: examples/site.TestUploadPickAndDrop
+    applies:
+      - framework/headless/upload.js
+      - framework/headless/behavior.js
   - id: form-action-is-required-and-safe
     rule: Form panics when Action is empty or is a URL the anchor policy refuses.
     enforced_by:
@@ -36,6 +43,12 @@ invariants:
     rule: A Multipart form renders enctype="multipart/form-data".
     enforced_by:
       - test: framework/headless.TestMultipartFormSaysSo
+  - id: discard-waits-for-the-undo
+    rule: After Back or Forward on a page with unsaved edits, Discard makes the move again only once the browser has undone the first one, however early the answer comes. Two history moves under way at once cancel out and leave the reader on the page.
+    enforced_by:
+      - test: core-ui/runtime.TestNavGuardHistoryThemedDiscard
+    applies:
+      - framework/headless/leaveguard.js
   - id: form-leave-guard-needs-its-sentence
     rule: Only a non-empty LeaveGuard renders data-hui-leave-guard and its message, and LeaveGuardTitle and LeaveGuardAccept render only when set beside it.
     enforced_by:

@@ -8,18 +8,27 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 )
 
 var (
 	stringsMu  sync.RWMutex
-	sayPhrases = map[string]i18n.Phrase{}
+	sayPhrases map[string]i18n.Phrase
 )
 
 // RegisterStrings declares phrases a runtime module says through __gofastr.say.
 func RegisterStrings(phrases ...i18n.Phrase) {
+	ensureBuiltinStrings()
+	registerStringsDirect(phrases...)
+}
+
+func registerStringsDirect(phrases ...i18n.Phrase) {
 	stringsMu.Lock()
 	defer stringsMu.Unlock()
+	if sayPhrases == nil {
+		sayPhrases = make(map[string]i18n.Phrase, len(phrases))
+	}
 	for _, p := range phrases {
 		if p.IsZero() {
 			panic("runtime.RegisterStrings: a zero Phrase (define it with i18n.Define)")
@@ -33,6 +42,8 @@ func RegisterStrings(phrases ...i18n.Phrase) {
 
 // RegisteredStrings returns the registered phrases by key.
 func RegisteredStrings() map[string]i18n.Phrase {
+	registry.Prepare()
+	ensureBuiltinStrings()
 	stringsMu.RLock()
 	defer stringsMu.RUnlock()
 	return maps.Clone(sayPhrases)
@@ -43,6 +54,8 @@ func StringsJSON(ctx context.Context) []byte {
 	if ctx == nil {
 		return nil
 	}
+	registry.Prepare()
+	ensureBuiltinStrings()
 	stringsMu.RLock()
 	keys := slices.Sorted(maps.Keys(sayPhrases))
 	phrases := maps.Clone(sayPhrases)

@@ -1,12 +1,17 @@
 package packcmd
 
 import (
+	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +19,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/appgen"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/appspec"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
+	_ "github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/packcmd/testdata/pluginreceivers"
 	"github.com/DonaldMurillo/gofastr/core/settings"
 	"github.com/DonaldMurillo/gofastr/framework"
 )
@@ -59,23 +65,10 @@ func TestPack_SerializerRoundTrip(t *testing.T) {
 		t.Fatal("no example app specs found")
 	}
 	for _, path := range matches {
-		path := path
 		t.Run(filepath.Base(filepath.Dir(path)), func(t *testing.T) {
 			a, err := appspec.DecodeAppSpecFile(path)
-			if err != nil {
-				t.Fatalf("parse %s: %v", path, err)
-			}
-			yml, err := encodeAppSpecYAML(a)
-			if err != nil {
-				t.Fatalf("serialize: %v", err)
-			}
-			b, err := decodeAppSpecString(yml)
-			if err != nil {
-				t.Fatalf("re-parse serialized yaml: %v\n--- yaml ---\n%s", err, yml)
-			}
-			if !reflect.DeepEqual(a, b) {
-				t.Errorf("round-trip mismatch.\n%s\n--- serialized yaml ---\n%s", clitest.FirstAppSpecDiff(a, b), yml)
-			}
+			mustNoErr(t, err, "parse "+path)
+			assertYAMLRoundTrip(t, a)
 		})
 	}
 }
@@ -85,23 +78,12 @@ func TestPack_SerializerRoundTrip(t *testing.T) {
 // equal. No committed example sets a stub description, so the example-driven
 // round-trip above cannot see this path.
 func TestPack_StubDescriptionRoundTrips(t *testing.T) {
-	a := appspec.AppSpec{
+	assertYAMLRoundTrip(t, appspec.AppSpec{
 		App:        appspec.AppSpecApp{Name: "probe"},
 		Middleware: []appspec.AppSpecNamedStub{{Name: "logger", Description: "logs each request"}},
 		Plugins:    []appspec.AppSpecNamedStub{{Name: "metrics", Description: "counts things"}},
 		Helpers:    []appspec.AppSpecNamedStub{{Name: "slugify", Description: "makes slugs"}},
-	}
-	yml, err := encodeAppSpecYAML(a)
-	if err != nil {
-		t.Fatalf("serialize: %v", err)
-	}
-	b, err := decodeAppSpecString(yml)
-	if err != nil {
-		t.Fatalf("re-parse serialized yaml: %v\n--- yaml ---\n%s", err, yml)
-	}
-	if !reflect.DeepEqual(a, b) {
-		t.Errorf("stub description round-trip mismatch.\n%s\n--- serialized yaml ---\n%s", clitest.FirstAppSpecDiff(a, b), yml)
-	}
+	})
 }
 
 // TestPack_SeedCountWeightsRoundTrips guards the #330 fix: seed count and
@@ -110,66 +92,22 @@ func TestPack_StubDescriptionRoundTrips(t *testing.T) {
 // shape as #318. No committed example uses count/weights, which is exactly how
 // the omission stayed invisible to the example round-trip.
 func TestPack_SeedCountWeightsRoundTrips(t *testing.T) {
-	yml := `seed:
-  - entity: ticket
-    count: 7
-    weights:
-      status:
-        open: 5
-        closed: 1
-    rows:
-      - title: first
-`
-	a, err := decodeAppSpecString(yml)
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
+	a := mustDecodeSpec(t, "seed:\n  - entity: ticket\n    count: 7\n    weights:\n      status:\n        open: 5\n        closed: 1\n    rows:\n      - title: first\n")
 	if len(a.Seed) != 1 || a.Seed[0].Count != 7 || a.Seed[0].Weights["status"]["open"] != 5 {
 		t.Fatalf("fixture does not exercise the fix: %+v", a.Seed)
 	}
-	out, err := encodeAppSpecYAML(a)
-	if err != nil {
-		t.Fatalf("serialize: %v", err)
-	}
-	b, err := decodeAppSpecString(out)
-	if err != nil {
-		t.Fatalf("re-parse serialized yaml: %v\n--- yaml ---\n%s", err, out)
-	}
-	if !reflect.DeepEqual(a, b) {
-		t.Errorf("seed count/weights round-trip mismatch.\n%s\n--- serialized yaml ---\n%s", clitest.FirstAppSpecDiff(a, b), out)
-	}
+	assertYAMLRoundTrip(t, a)
 }
 
 // TestPack_EntityRenamesRoundTrip guards the other omission the construct
 // guard caught: entities.<name>.renames is decoded into
 // EntityDeclaration.Renames and was never emitted back.
 func TestPack_EntityRenamesRoundTrip(t *testing.T) {
-	yml := `entities:
-  - name: posts
-    fields:
-      - name: title
-        type: string
-    renames:
-      title: heading
-`
-	a, err := decodeAppSpecString(yml)
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
+	a := mustDecodeSpec(t, "entities:\n  - name: posts\n    fields:\n      - name: title\n        type: string\n    renames:\n      title: heading\n")
 	if len(a.Entities) != 1 || a.Entities[0].Renames["title"] != "heading" {
 		t.Fatalf("fixture does not exercise the fix: %+v", a.Entities)
 	}
-	out, err := encodeAppSpecYAML(a)
-	if err != nil {
-		t.Fatalf("serialize: %v", err)
-	}
-	b, err := decodeAppSpecString(out)
-	if err != nil {
-		t.Fatalf("re-parse serialized yaml: %v\n--- yaml ---\n%s", err, out)
-	}
-	if !reflect.DeepEqual(a, b) {
-		t.Errorf("entity renames round-trip mismatch.\n%s\n--- serialized yaml ---\n%s", clitest.FirstAppSpecDiff(a, b), out)
-	}
+	assertYAMLRoundTrip(t, a)
 }
 
 // TestPack_QuotedValuesRoundTripExactBytes guards the #330 quoting fix:
@@ -180,34 +118,13 @@ func TestPack_EntityRenamesRoundTrip(t *testing.T) {
 // does), so the serializer refuses it rather than write a value that
 // decodes as another string; see TestPack_InvalidUTF8ValueRefused.
 func TestPack_QuotedValuesRoundTripExactBytes(t *testing.T) {
-	values := []string{
-		"x\x01y'",             // non-printable control rune
-		"d\x7fe'",             // DEL
-		"n\u00a0m'",           // NBSP: non-printable per unicode.IsPrint, needs \uNNNN
-		"caf\u00e9'",          // printable multi-byte: must pass through literally
-		"\u65e5\u672c\u8a9e'", // CJK: same
-	}
+	values := []string{"x\x01y'", "d\x7fe'", "n\u00a0m'", "caf\u00e9'", "\u65e5\u672c\u8a9e'"}
 	rows := make([]map[string]any, len(values))
 	for i, v := range values {
 		rows[i] = map[string]any{"note": v}
 	}
-	a := appspec.AppSpec{Seed: []appspec.AppSpecSeedEntity{{Entity: "notes", Rows: rows}}}
-	yml, err := encodeAppSpecYAML(a)
-	if err != nil {
-		t.Fatalf("serialize: %v", err)
-	}
-	for _, lit := range []string{"café", "日本語"} {
-		if !strings.Contains(yml, lit) {
-			t.Errorf("serialized yaml escaped the printable multi-byte rune %q instead of emitting it literally:\n%s", lit, yml)
-		}
-	}
-	b, err := decodeAppSpecString(yml)
-	if err != nil {
-		t.Fatalf("re-parse serialized yaml: %v\n--- yaml ---\n%s", err, yml)
-	}
-	if !reflect.DeepEqual(a, b) {
-		t.Errorf("quoted-value round-trip mismatch.\n%s\n--- serialized yaml ---\n%s", clitest.FirstAppSpecDiff(a, b), yml)
-	}
+	yml := assertYAMLRoundTrip(t, appspec.AppSpec{Seed: []appspec.AppSpecSeedEntity{{Entity: "notes", Rows: rows}}})
+	assertContains(t, yml, "café", "日本語")
 }
 
 // TestPackSerializerCoversEveryAppSpecField is the durable half of the
@@ -282,89 +199,77 @@ func TestPackSerializerCoversEveryAppField(t *testing.T) {
 // (SerializerRoundTrip) stood in the way — coverage by accident.
 func TestPackSerializerCoversEveryConstructField(t *testing.T) {
 	for _, spec := range constructSpecs() {
-		t.Run(spec.name, func(t *testing.T) {
-			zbp, zeroElem := spec.build()
-			// base is what every field probe is compared against. Slice
-			// constructs probe one field alone and compare against the
-			// zero element's output — the empty construct container is
-			// already present on both sides, so only the probed field's
-			// emission can differ. Nested structs cannot work that way:
-			// their container only emits when a gate sibling is set (pwa
-			// needs Enabled, screen access needs Auth or Role, auth needs
-			// any of four fields), so probing jwt_secret alone never opens
-			// the container and the guard would fail a healthy serializer.
-			// Nested specs invert the probe: every leaf set — container
-			// guaranteed open — then exactly one field zeroed per probe.
-			// The zeroed field's absence must be visible in the output; a
-			// dropped emission line makes the probe identical to base,
-			// which is the red.
-			base := appSpecToMap(*zbp)
-			if spec.leaveOneOut {
-				probeLeafValue(t, zeroElem)
-				base = appSpecToMap(*zbp)
-			}
-			emitted := map[string]bool{}
-			rt := zeroElem.Type()
-			for i := range rt.NumField() {
-				bp, elem := spec.build()
-				if spec.leaveOneOut {
-					probeLeafValue(t, elem)
-					elem.Field(i).Set(reflect.Zero(rt.Field(i).Type))
-				} else {
-					probeLeafValue(t, elem.Field(i))
-				}
-				out := appSpecToMap(*bp)
-				field := spec.name + "." + rt.Field(i).Name
-				if reason, ok := constructOmissions[field]; ok {
-					// The exemption must be total: the probed field may not
-					// leak into the output either.
-					if !reflect.DeepEqual(base, out) {
-						t.Errorf("%s is exempted (%s) but probing it changes the output: an exempted field must be dropped completely", field, reason)
-					}
-					continue
-				}
-				assertFieldMovesOutput(t, field, base, out, "appSpecToMap")
-				if !spec.leaveOneOut {
-					if m := spec.at(out); m != nil {
-						for k := range m {
-							emitted[k] = true
-						}
-					}
-				}
-			}
-			if spec.leaveOneOut {
-				if m := spec.at(base); m != nil {
-					for k := range m {
-						emitted[k] = true
-					}
-				}
-			}
-			switch {
-			case spec.order == nil:
-				if got := orderFor(spec.key); got != nil {
-					t.Errorf("orderFor(%q) = %v but the %s spec carries no order list; pass it so emitted keys are checked against it", spec.key, got, spec.name)
-				}
-			case spec.orderSubset:
-				// accessOrder spans two constructs (screen access emits
-				// auth/role, entity access emits read/create/update/delete),
-				// so set equality cannot hold per construct. The inverse
-				// direction — every listed key emitted by SOME construct —
-				// is pinned by the per-field probes above: each list key
-				// maps to a struct field, and a field that stops emitting
-				// fails its own leave-one-out probe.
-				ordered := map[string]bool{}
-				for _, k := range spec.order {
-					ordered[k] = true
-				}
-				for k := range emitted {
-					if !ordered[k] {
-						t.Errorf("%s does not order %q, which the serializer emits; keys outside the order ship unsorted", spec.orderName, k)
-					}
-				}
-			default:
-				assertOrderMatchesEmitted(t, emitted, spec.order, spec.orderName)
-			}
-		})
+		t.Run(spec.name, func(t *testing.T) { checkConstructSpecCoverage(t, spec) })
+	}
+}
+
+func checkConstructSpecCoverage(t *testing.T, spec constructSpec) {
+	t.Helper()
+	zbp, zeroElem := spec.build()
+	if spec.leaveOneOut {
+		probeLeafValue(t, zeroElem)
+	}
+	base := appSpecToMap(*zbp)
+	emitted := map[string]bool{}
+	rt := zeroElem.Type()
+	for i := range rt.NumField() {
+		checkConstructFieldProbe(t, spec, rt, i, base, emitted)
+	}
+	if spec.leaveOneOut {
+		recordMapKeys(emitted, spec.at(base))
+	}
+	checkConstructOrder(t, spec, emitted)
+}
+
+func checkConstructFieldProbe(t *testing.T, spec constructSpec, rt reflect.Type, i int, base map[string]any, emitted map[string]bool) {
+	t.Helper()
+	bp, elem := spec.build()
+	if spec.leaveOneOut {
+		probeLeafValue(t, elem)
+		elem.Field(i).Set(reflect.Zero(rt.Field(i).Type))
+	} else {
+		probeLeafValue(t, elem.Field(i))
+	}
+	out := appSpecToMap(*bp)
+	field := spec.name + "." + rt.Field(i).Name
+	if reason, ok := constructOmissions[field]; ok {
+		if !reflect.DeepEqual(base, out) {
+			t.Errorf("%s is exempted (%s) but probing it changes the output", field, reason)
+		}
+		return
+	}
+	assertFieldMovesOutput(t, field, base, out, "appSpecToMap")
+	if !spec.leaveOneOut {
+		recordMapKeys(emitted, spec.at(out))
+	}
+}
+
+func recordMapKeys(dst map[string]bool, m map[string]any) {
+	for k := range m {
+		dst[k] = true
+	}
+}
+
+func checkConstructOrder(t *testing.T, spec constructSpec, emitted map[string]bool) {
+	t.Helper()
+	if spec.order == nil {
+		if got := orderFor(spec.key); got != nil {
+			t.Errorf("orderFor(%q) = %v but %s spec carries no order list", spec.key, got, spec.name)
+		}
+		return
+	}
+	if !spec.orderSubset {
+		assertOrderMatchesEmitted(t, emitted, spec.order, spec.orderName)
+		return
+	}
+	ordered := map[string]bool{}
+	for _, k := range spec.order {
+		ordered[k] = true
+	}
+	for k := range emitted {
+		if !ordered[k] {
+			t.Errorf("%s does not order %q, which the serializer emits", spec.orderName, k)
+		}
 	}
 }
 
@@ -467,14 +372,10 @@ func nestedStruct[T any](spec constructSpec, plant func(bp *appspec.AppSpec) *T,
 
 func constructSpecs() []constructSpec {
 	return []constructSpec{
-		{
-			name: "entities", order: entityOrder, orderName: "entityOrder",
-			build: func() (*appspec.AppSpec, reflect.Value) {
-				bp := &appspec.AppSpec{Entities: []framework.EntityDeclaration{{}}}
-				return bp, reflect.ValueOf(&bp.Entities[0]).Elem()
-			},
-			at: func(out map[string]any) map[string]any { return digEmitted(out, "entities", 0) },
-		},
+		nestedSpec("entities", entityOrder, "entityOrder", func(bp *appspec.AppSpec) *framework.EntityDeclaration {
+			bp.Entities = []framework.EntityDeclaration{{}}
+			return &bp.Entities[0]
+		}, "entities"),
 		nestedSpec("fields", fieldOrder, "fieldOrder", func(bp *appspec.AppSpec) *framework.FieldDeclaration {
 			bp.Entities = []framework.EntityDeclaration{{Fields: []framework.FieldDeclaration{{}}}}
 			return &bp.Entities[0].Fields[0]
@@ -487,145 +388,80 @@ func constructSpecs() []constructSpec {
 			bp.Entities = []framework.EntityDeclaration{{Indices: []framework.Index{{}}}}
 			return &bp.Entities[0].Indices[0]
 		}, "entities", 0, "indices"),
-		{
-			name: "screens", order: screenOrder, orderName: "screenOrder",
-			build: func() (*appspec.AppSpec, reflect.Value) {
-				bp := &appspec.AppSpec{Screens: []appspec.AppSpecScreen{{}}}
-				return bp, reflect.ValueOf(&bp.Screens[0]).Elem()
-			},
-			at: func(out map[string]any) map[string]any { return digEmitted(out, "screens", 0) },
-		},
+		nestedSpec("screens", screenOrder, "screenOrder", func(bp *appspec.AppSpec) *appspec.AppSpecScreen {
+			bp.Screens = []appspec.AppSpecScreen{{}}
+			return &bp.Screens[0]
+		}, "screens"),
 		nestedSpec("body", blockOrder, "blockOrder", func(bp *appspec.AppSpec) *appspec.AppSpecBlock {
 			bp.Screens = []appspec.AppSpecScreen{{Body: []appspec.AppSpecBlock{{}}}}
 			return &bp.Screens[0].Body[0]
 		}, "screens", 0, "body"),
 		nestedSpec("children", blockOrder, "blockOrder", func(bp *appspec.AppSpec) *appspec.AppSpecBlock {
-			bp.Screens = []appspec.AppSpecScreen{{Body: []appspec.AppSpecBlock{{}}}}
-			b := &bp.Screens[0].Body[0]
-			b.Children = []appspec.AppSpecBlock{{}}
-			return &b.Children[0]
+			bp.Screens = []appspec.AppSpecScreen{{Body: []appspec.AppSpecBlock{{Children: []appspec.AppSpecBlock{{}}}}}}
+			return &bp.Screens[0].Body[0].Children[0]
 		}, "screens", 0, "body", 0, "children"),
 		nestedSpec("actions", actionOrder, "actionOrder", func(bp *appspec.AppSpec) *appspec.AppSpecAction {
-			bp.Screens = []appspec.AppSpecScreen{{Body: []appspec.AppSpecBlock{{}}}}
-			b := &bp.Screens[0].Body[0]
-			b.Actions = []appspec.AppSpecAction{{}}
-			return &b.Actions[0]
+			bp.Screens = []appspec.AppSpecScreen{{Body: []appspec.AppSpecBlock{{Actions: []appspec.AppSpecAction{{}}}}}}
+			return &bp.Screens[0].Body[0].Actions[0]
 		}, "screens", 0, "body", 0, "actions"),
-		{
-			name: "nav", order: navOrder, orderName: "navOrder",
-			build: func() (*appspec.AppSpec, reflect.Value) {
-				bp := &appspec.AppSpec{Nav: []appspec.AppSpecNavItem{{}}}
-				return bp, reflect.ValueOf(&bp.Nav[0]).Elem()
-			},
-			at: func(out map[string]any) map[string]any { return digEmitted(out, "nav", 0) },
-		},
+		nestedSpec("nav", navOrder, "navOrder", func(bp *appspec.AppSpec) *appspec.AppSpecNavItem {
+			bp.Nav = []appspec.AppSpecNavItem{{}}
+			return &bp.Nav[0]
+		}, "nav"),
 		nestedSpec("items", navOrder, "navOrder", func(bp *appspec.AppSpec) *appspec.AppSpecNavItem {
 			bp.Nav = []appspec.AppSpecNavItem{{Items: []appspec.AppSpecNavItem{{}}}}
 			return &bp.Nav[0].Items[0]
 		}, "nav", 0, "items"),
-		{
-			name: "seed", order: seedOrder, orderName: "seedOrder",
-			build: func() (*appspec.AppSpec, reflect.Value) {
-				bp := &appspec.AppSpec{Seed: []appspec.AppSpecSeedEntity{{}}}
-				return bp, reflect.ValueOf(&bp.Seed[0]).Elem()
-			},
-			at: func(out map[string]any) map[string]any { return digEmitted(out, "seed", 0) },
-		},
-		{
-			name: "endpoints", order: endpointOrder, orderName: "endpointOrder",
-			build: func() (*appspec.AppSpec, reflect.Value) {
-				bp := &appspec.AppSpec{Endpoints: []settings.Endpoint{{}}}
-				return bp, reflect.ValueOf(&bp.Endpoints[0]).Elem()
-			},
-			at: func(out map[string]any) map[string]any { return digEmitted(out, "endpoints", 0) },
-		},
-		{
-			name: "stubs", order: stubOrder, orderName: "stubOrder",
-			build: func() (*appspec.AppSpec, reflect.Value) {
-				bp := &appspec.AppSpec{Middleware: []appspec.AppSpecNamedStub{{}}}
-				return bp, reflect.ValueOf(&bp.Middleware[0]).Elem()
-			},
-			at: func(out map[string]any) map[string]any { return digEmitted(out, "middleware", 0) },
-		},
+		nestedSpec("seed", seedOrder, "seedOrder", func(bp *appspec.AppSpec) *appspec.AppSpecSeedEntity {
+			bp.Seed = []appspec.AppSpecSeedEntity{{}}
+			return &bp.Seed[0]
+		}, "seed"),
+		nestedSpec("endpoints", endpointOrder, "endpointOrder", func(bp *appspec.AppSpec) *settings.Endpoint {
+			bp.Endpoints = []settings.Endpoint{{}}
+			return &bp.Endpoints[0]
+		}, "endpoints"),
+		nestedSpec("stubs", stubOrder, "stubOrder", func(bp *appspec.AppSpec) *appspec.AppSpecNamedStub {
+			bp.Middleware = []appspec.AppSpecNamedStub{{}}
+			return &bp.Middleware[0]
+		}, "middleware"),
 		// ----- nested structs, probed leave-one-out (see constructSpec) -----
 		nestedStruct(constructSpec{name: "auth", order: authOrder, orderName: "authOrder", key: "auth"}, func(bp *appspec.AppSpec) *appspec.AppSpecAuth {
-			bp.App = appspec.AppSpecApp{Auth: appspec.AppSpecAuth{}}
 			return &bp.App.Auth
 		}, "app", "auth"),
 		nestedStruct(constructSpec{name: "admin", order: adminOrder, orderName: "adminOrder", key: "admin"}, func(bp *appspec.AppSpec) *appspec.AppSpecAdmin {
-			bp.App = appspec.AppSpecApp{Admin: appspec.AppSpecAdmin{}}
 			return &bp.App.Admin
 		}, "app", "admin"),
-		// No order list exists for pwa: orderFor("pwa") is nil and the
-		// writer sorts its keys alphabetically.
 		nestedStruct(constructSpec{name: "pwa", key: "pwa"}, func(bp *appspec.AppSpec) *appspec.AppSpecPWA {
-			bp.App = appspec.AppSpecApp{PWA: appspec.AppSpecPWA{}}
 			return &bp.App.PWA
 		}, "app", "pwa"),
-		{
-			// accessOrder is shared with exposure.access below: subset check.
-			name: "access", order: accessOrder, orderName: "accessOrder", key: "access",
-			leaveOneOut: true, orderSubset: true,
-			build: func() (*appspec.AppSpec, reflect.Value) {
-				bp := &appspec.AppSpec{Screens: []appspec.AppSpecScreen{{Access: appspec.AppSpecAccess{}}}}
-				return bp, reflect.ValueOf(&bp.Screens[0].Access).Elem()
-			},
-			at: func(out map[string]any) map[string]any { return digEmitted(out, "screens", 0, "access") },
-		},
-		// orderFor("scope") is nil: sorted
+		nestedStruct(constructSpec{name: "access", order: accessOrder, orderName: "accessOrder", key: "access", orderSubset: true}, func(bp *appspec.AppSpec) *appspec.AppSpecAccess {
+			bp.Screens = []appspec.AppSpecScreen{{}}
+			return &bp.Screens[0].Access
+		}, "screens", 0, "access"),
 		nestedStruct(constructSpec{name: "scope", key: "scope"}, func(bp *appspec.AppSpec) *framework.ScopeDeclaration {
 			bp.Entities = []framework.EntityDeclaration{{Scope: &framework.ScopeDeclaration{}}}
 			return bp.Entities[0].Scope
 		}, "entities", 0, "scope"),
-		// orderFor("pagination") is nil: sorted
 		nestedStruct(constructSpec{name: "pagination", key: "pagination"}, func(bp *appspec.AppSpec) *framework.PaginationDeclaration {
 			bp.Entities = []framework.EntityDeclaration{{Pagination: &framework.PaginationDeclaration{}}}
 			return bp.Entities[0].Pagination
 		}, "entities", 0, "pagination"),
-		// orderFor("exposure") is nil: sorted
 		nestedStruct(constructSpec{name: "exposure", key: "exposure"}, func(bp *appspec.AppSpec) *framework.ExposureDeclaration {
 			bp.Entities = []framework.EntityDeclaration{{Exposure: &framework.ExposureDeclaration{}}}
 			return bp.Entities[0].Exposure
 		}, "entities", 0, "exposure"),
-		{
-			name: "exposure.access", order: accessOrder, orderName: "accessOrder", key: "access",
-			leaveOneOut: true, orderSubset: true,
-			build: func() (*appspec.AppSpec, reflect.Value) {
-				bp := &appspec.AppSpec{Entities: []framework.EntityDeclaration{{
-					Exposure: &framework.ExposureDeclaration{Access: &framework.AccessDeclaration{}},
-				}}}
-				return bp, reflect.ValueOf(bp.Entities[0].Exposure.Access).Elem()
-			},
-			at: func(out map[string]any) map[string]any {
-				return digEmitted(out, "entities", 0, "exposure", "access")
-			},
-		},
-		{
-			name: "read_scope", order: readScopeOrder, orderName: "readScopeOrder", key: "read_scope", leaveOneOut: true,
-			build: func() (*appspec.AppSpec, reflect.Value) {
-				bp := &appspec.AppSpec{Entities: []framework.EntityDeclaration{{
-					Exposure: &framework.ExposureDeclaration{ReadScope: &framework.ReadScopeDeclaration{}},
-				}}}
-				return bp, reflect.ValueOf(bp.Entities[0].Exposure.ReadScope).Elem()
-			},
-			at: func(out map[string]any) map[string]any {
-				return digEmitted(out, "entities", 0, "exposure", "read_scope")
-			},
-		},
-		{
-			name: "filter", order: predicateOrder, orderName: "predicateOrder", key: "filter", leaveOneOut: true,
-			build: func() (*appspec.AppSpec, reflect.Value) {
-				bp := &appspec.AppSpec{Entities: []framework.EntityDeclaration{{
-					Exposure: &framework.ExposureDeclaration{
-						ReadScope: &framework.ReadScopeDeclaration{Filter: []framework.RowPredicateDeclaration{{}}},
-					},
-				}}}
-				return bp, reflect.ValueOf(&bp.Entities[0].Exposure.ReadScope.Filter[0]).Elem()
-			},
-			at: func(out map[string]any) map[string]any {
-				return digEmitted(out, "entities", 0, "exposure", "read_scope", "filter", 0)
-			},
-		},
+		nestedStruct(constructSpec{name: "exposure.access", order: accessOrder, orderName: "accessOrder", key: "access", orderSubset: true}, func(bp *appspec.AppSpec) *framework.AccessDeclaration {
+			bp.Entities = []framework.EntityDeclaration{{Exposure: &framework.ExposureDeclaration{Access: &framework.AccessDeclaration{}}}}
+			return bp.Entities[0].Exposure.Access
+		}, "entities", 0, "exposure", "access"),
+		nestedStruct(constructSpec{name: "read_scope", order: readScopeOrder, orderName: "readScopeOrder", key: "read_scope"}, func(bp *appspec.AppSpec) *framework.ReadScopeDeclaration {
+			bp.Entities = []framework.EntityDeclaration{{Exposure: &framework.ExposureDeclaration{ReadScope: &framework.ReadScopeDeclaration{}}}}
+			return bp.Entities[0].Exposure.ReadScope
+		}, "entities", 0, "exposure", "read_scope"),
+		nestedStruct(constructSpec{name: "filter", order: predicateOrder, orderName: "predicateOrder", key: "filter"}, func(bp *appspec.AppSpec) *framework.RowPredicateDeclaration {
+			bp.Entities = []framework.EntityDeclaration{{Exposure: &framework.ExposureDeclaration{ReadScope: &framework.ReadScopeDeclaration{Filter: []framework.RowPredicateDeclaration{{}}}}}}
+			return &bp.Entities[0].Exposure.ReadScope.Filter[0]
+		}, "entities", 0, "exposure", "read_scope", "filter", 0),
 	}
 }
 
@@ -762,24 +598,18 @@ func assertOrderMatchesEmitted(t *testing.T, emitted map[string]bool, order []st
 
 func TestPack_ReadSeedAndNav(t *testing.T) {
 	a, err := appspec.DecodeAppSpecFile(clitest.MeridianYML())
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
+	mustNoErr(t, err, "parse")
 	entityIndex := make(map[string]framework.EntityDeclaration, len(a.Entities))
 	for _, d := range a.Entities {
 		entityIndex[d.Name] = d
 	}
 	seed, err := packReadSeed(clitest.MeridianDir(), entityIndex)
-	if err != nil {
-		t.Fatalf("packReadSeed: %v", err)
-	}
+	mustNoErr(t, err, "packReadSeed")
 	if !reflect.DeepEqual(a.Seed, seed) {
 		t.Errorf("seed mismatch:\n%s", clitest.FirstAppSpecDiff(a.Seed, seed))
 	}
 	nav, err := packReadNav(clitest.MeridianDir())
-	if err != nil {
-		t.Fatalf("packReadNav: %v", err)
-	}
+	mustNoErr(t, err, "packReadNav")
 	if !reflect.DeepEqual(a.Nav, nav) {
 		t.Errorf("nav mismatch:\n%s", clitest.FirstAppSpecDiff(a.Nav, nav))
 	}
@@ -788,9 +618,7 @@ func TestPack_ReadSeedAndNav(t *testing.T) {
 func TestPack_ReadScreens(t *testing.T) {
 	a, _ := appspec.DecodeAppSpecFile(clitest.MeridianYML())
 	got, err := packReadScreens(clitest.MeridianDir())
-	if err != nil {
-		t.Fatalf("packReadScreens: %v", err)
-	}
+	mustNoErr(t, err, "packReadScreens")
 	if !reflect.DeepEqual(a.Screens, got) {
 		t.Errorf("screens mismatch:\n%s", clitest.FirstAppSpecDiff(a.Screens, got))
 	}
@@ -801,65 +629,31 @@ func TestPack_ReadScreens(t *testing.T) {
 // in main.go. As features are added, this catches generator/pack divergence.
 func TestPack_MeridianRoundTrip(t *testing.T) {
 	a, err := appspec.DecodeAppSpecFile(clitest.MeridianYML())
-	if err != nil {
-		t.Fatalf("parse meridian.yml: %v", err)
-	}
+	mustNoErr(t, err, "parse meridian.yml")
 	a.App.Description = "Meridian is the revenue console for modern SaaS: customers, subscriptions, invoices, and live MRR in one calm place."
-	dir := meridianWithEnv(t, a)
-	b, err := packAppSpec(dir)
-	if err != nil {
-		t.Fatalf("packAppSpec: %v", err)
-	}
+	b := mustPackDir(t, meridianWithEnv(t, a))
 	a.App.Admin.Path, a.App.Admin.Role = "", ""
-	if !reflect.DeepEqual(a, b) {
-		t.Errorf("round-trip mismatch:\n%s", clitest.FirstAppSpecDiff(a, b))
-	}
+	assertSpecEqual(t, b, a)
 }
 
 // TestPackSelfReferentialHelperNoHang verifies the hop-depth bound in
 // reverseEntityResource: a self-referential or mutually-recursive zero-arg
 // helper must break the walk, not loop forever.
 func TestPackSelfReferentialHelperNoHang(t *testing.T) {
-	src := `package screens
-func a() interface{} { return a() }
-func b() interface{} { return c() }
-func c() interface{} { return b() }
-`
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "screens.go", src, 0)
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
+	f, err := parser.ParseFile(token.NewFileSet(), "screens.go", "package screens\nfunc a() interface{} { return a() }\nfunc b() interface{} { return c() }\nfunc c() interface{} { return b() }\n", 0)
+	mustNoErr(t, err, "parse")
 	helpers := packHelperReturns(f)
-
-	// Construct a().List(ctx): the call shape reverseEntityResource walks.
-	selfRef := &ast.CallExpr{
-		Fun: &ast.SelectorExpr{
-			X:   &ast.CallExpr{Fun: &ast.Ident{Name: "a"}},
-			Sel: &ast.Ident{Name: "List"},
-		},
-		Args: []ast.Expr{&ast.Ident{Name: "ctx"}},
-	}
-	// Mutually recursive: b() → c() → b() → …
-	mutual := &ast.CallExpr{
-		Fun: &ast.SelectorExpr{
-			X:   &ast.CallExpr{Fun: &ast.Ident{Name: "b"}},
-			Sel: &ast.Ident{Name: "List"},
-		},
-		Args: []ast.Expr{&ast.Ident{Name: "ctx"}},
-	}
-
-	for name, call := range map[string]*ast.CallExpr{"self-ref": selfRef, "mutual": mutual} {
+	for name, src := range map[string]string{"self-ref": "a().List(ctx)", "mutual": "b().List(ctx)"} {
+		call := mustParseExpr(t, src).(*ast.CallExpr)
 		done := make(chan struct{})
-		go func(call *ast.CallExpr) {
+		go func() {
 			defer close(done)
 			if _, ok := reverseBlock(call, helpers); ok {
 				t.Errorf("%s: expected not-reversible", name)
 			}
-		}(call)
+		}()
 		select {
 		case <-done:
-			// returned: bound works
 		case <-time.After(3 * time.Second):
 			t.Fatalf("%s: reverseBlock hung (hop-depth bound missing)", name)
 		}
@@ -874,18 +668,10 @@ func materializeAppSpec(t *testing.T, bp appspec.AppSpec) string {
 	if err == nil {
 		files, err = appgen.StampGeneratedFiles("app", files)
 	}
-	if err != nil {
-		t.Fatalf("render app spec: %v", err)
-	}
+	mustNoErr(t, err, "render app spec")
 	dir := t.TempDir()
 	for _, f := range files {
-		p := filepath.Join(dir, f.Name)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(f.Content), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		mustWriteFile(t, filepath.Join(dir, f.Name), f.Content)
 	}
 	return dir
 }
@@ -896,26 +682,12 @@ func materializeAppSpec(t *testing.T, bp appspec.AppSpec) string {
 // wrapper to recover the fields. Otherwise the whole entity config is lost.
 func TestPack_TimestampsEntityRoundTrips(t *testing.T) {
 	ts := true
-	bp := appspec.AppSpec{
-		App: appspec.AppSpecApp{Name: "TS", Module: "example.com/ts", DBDriver: "sqlite", DBURL: "file:x.db"},
-		Entities: []framework.EntityDeclaration{{
-			Name:       "posts",
-			Timestamps: &ts,
-			Fields: []framework.FieldDeclaration{
-				{Name: "title", Type: "string", Required: true},
-			},
-		}},
-	}
-	dir := materializeAppSpec(t, bp)
-	got, err := appgen.PackReadEntities(dir)
-	if err != nil {
-		t.Fatalf("packReadEntities: %v", err)
-	}
-	if len(got) != 1 {
-		t.Fatalf("recovered %d entities, want 1", len(got))
-	}
-	if got[0].Timestamps == nil || !*got[0].Timestamps {
-		t.Errorf("timestamps lost: %+v", got[0].Timestamps)
+	got := mustPackEntities(t, entityPackApp("TS", framework.EntityDeclaration{
+		Name: "posts", Timestamps: &ts,
+		Fields: []framework.FieldDeclaration{{Name: "title", Type: "string", Required: true}},
+	}))
+	if len(got) != 1 || got[0].Timestamps == nil || !*got[0].Timestamps {
+		t.Fatalf("timestamps lost: %#v", got)
 	}
 	if len(got[0].Fields) != 1 || got[0].Fields[0].Name != "title" {
 		t.Fatalf("fields lost through the WithTimestamps wrapper: %+v", got[0].Fields)
@@ -924,20 +696,12 @@ func TestPack_TimestampsEntityRoundTrips(t *testing.T) {
 
 func TestPack_GroupedEntityConfigsRoundTrip(t *testing.T) {
 	crud := false
-	bp := appspec.AppSpec{
-		App: appspec.AppSpecApp{Name: "Grouped", Module: "example.com/grouped", DBDriver: "sqlite", DBURL: "file:x.db"},
-		Entities: []framework.EntityDeclaration{{
-			Name: "notes", Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}},
-			Scope:      &framework.ScopeDeclaration{OwnerField: "user_id", SoftDelete: true},
-			Pagination: &framework.PaginationDeclaration{CursorFields: []string{"created_at", "id"}, MaxListLimit: 50},
-			Exposure:   &framework.ExposureDeclaration{CRUD: &crud, MCP: true, Access: &framework.AccessDeclaration{Read: "notes:read"}},
-		}},
-	}
-	dir := materializeAppSpec(t, bp)
-	got, err := appgen.PackReadEntities(dir)
-	if err != nil {
-		t.Fatalf("packReadEntities: %v", err)
-	}
+	got := mustPackEntities(t, entityPackApp("Grouped", framework.EntityDeclaration{
+		Name: "notes", Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}},
+		Scope:      &framework.ScopeDeclaration{OwnerField: "user_id", SoftDelete: true},
+		Pagination: &framework.PaginationDeclaration{CursorFields: []string{"created_at", "id"}, MaxListLimit: 50},
+		Exposure:   &framework.ExposureDeclaration{CRUD: &crud, MCP: true, Access: &framework.AccessDeclaration{Read: "notes:read"}},
+	}))
 	if len(got) != 1 || got[0].Scope == nil || got[0].Pagination == nil || got[0].Exposure == nil {
 		t.Fatalf("grouped configs lost: %#v", got)
 	}
@@ -948,20 +712,12 @@ func TestPack_GroupedEntityConfigsRoundTrip(t *testing.T) {
 		t.Fatalf("grouped exposure changed: %#v", got[0].Exposure)
 	}
 	m := entityToMap(got[0])
-	if _, ok := m["scope"]; !ok {
-		t.Fatalf("packed YAML map flattened scope: %#v", m)
+	for _, group := range []string{"scope", "pagination", "exposure"} {
+		if _, ok := m[group]; !ok {
+			t.Fatalf("packed YAML map flattened %s: %#v", group, m)
+		}
 	}
-	if _, ok := m["pagination"]; !ok {
-		t.Fatalf("packed YAML map flattened pagination: %#v", m)
-	}
-	if _, ok := m["exposure"]; !ok {
-		t.Fatalf("packed YAML map flattened exposure: %#v", m)
-	}
-	for _, flat := range []string{
-		"soft_delete", "multi_tenant", "tenant_field", "owner_field",
-		"cross_owner_read", "cursor_field", "cursor_fields", "max_list_limit",
-		"crud", "mcp", "public", "reader", "access",
-	} {
+	for _, flat := range []string{"soft_delete", "multi_tenant", "tenant_field", "owner_field", "cross_owner_read", "cursor_field", "cursor_fields", "max_list_limit", "crud", "mcp", "public", "reader", "access"} {
 		if _, ok := m[flat]; ok {
 			t.Errorf("packed YAML map contains removed flat key %q: %#v", flat, m)
 		}
@@ -971,28 +727,45 @@ func TestPack_GroupedEntityConfigsRoundTrip(t *testing.T) {
 // TestPack_PublicEntityRoundTrips guards that a public entity survives
 // generate and pack without moving exposure.public back to a flat key.
 func TestPack_PublicEntityRoundTrips(t *testing.T) {
+	got := mustPackEntities(t, entityPackApp("Pub", framework.EntityDeclaration{
+		Scope: &framework.ScopeDeclaration{}, Pagination: &framework.PaginationDeclaration{},
+		Name: "posts", Exposure: &framework.ExposureDeclaration{Public: true},
+		Fields: []framework.FieldDeclaration{{Name: "title", Type: "string", Required: true}},
+	}))
+	if len(got) != 1 || !got[0].Exposure.Public {
+		t.Fatalf("public flag lost on read-back: %#v", got)
+	}
+	m := entityToMap(got[0])
+	if exposure, ok := m["exposure"].(map[string]any); !ok || exposure["public"] != true {
+		t.Errorf("entityToMap exposure = %#v, want public: true", m["exposure"])
+	}
+	if _, ok := m["public"]; ok {
+		t.Errorf("entityToMap emitted removed flat public key: %#v", m)
+	}
+}
+
+// TestPack_StrictInputRoundTrips guards that strict_input survives YAML decode,
+// code generation, AST read-back, and pack serialization.
+func TestPack_StrictInputRoundTrips(t *testing.T) {
 	bp := appspec.AppSpec{
-		App:      appspec.AppSpecApp{Name: "Pub", Module: "example.com/pub", DBDriver: "sqlite", DBURL: "file:x.db"},
-		Entities: []framework.EntityDeclaration{{Scope: &framework.ScopeDeclaration{}, Pagination: &framework.PaginationDeclaration{}, Name: "posts", Exposure: &framework.ExposureDeclaration{Public: true}, Fields: []framework.FieldDeclaration{{Name: "title", Type: "string", Required: true}}}},
+		App: appspec.AppSpecApp{Name: "Strict", Module: "example.com/strict", DBDriver: "sqlite", DBURL: "file:x.db"},
+		Entities: []framework.EntityDeclaration{{
+			Name:        "posts",
+			StrictInput: true,
+			Fields:      []framework.FieldDeclaration{{Name: "title", Type: "string", Required: true}},
+		}},
 	}
 	dir := materializeAppSpec(t, bp)
 	got, err := appgen.PackReadEntities(dir)
 	if err != nil {
 		t.Fatalf("packReadEntities: %v", err)
 	}
-	if len(got) != 1 {
-		t.Fatalf("recovered %d entities, want 1", len(got))
-	}
-	if !got[0].Exposure.Public {
-		t.Errorf("public flag lost on read-back: Public=%v", got[0].Exposure.Public)
+	if len(got) != 1 || !got[0].StrictInput {
+		t.Fatalf("strict_input lost on read-back: %#v", got)
 	}
 	m := entityToMap(got[0])
-	exposure, ok := m["exposure"].(map[string]any)
-	if !ok || exposure["public"] != true {
-		t.Errorf("entityToMap exposure = %#v, want public: true", m["exposure"])
-	}
-	if _, ok := m["public"]; ok {
-		t.Errorf("entityToMap emitted removed flat public key: %#v", m)
+	if m["strict_input"] != true {
+		t.Errorf("entityToMap strict_input = %#v, want true", m["strict_input"])
 	}
 }
 
@@ -1001,13 +774,13 @@ func TestPack_PublicEntityRoundTrips(t *testing.T) {
 // entity the app opened to a crud.Reader.
 func TestPack_ReaderEntityRoundTrips(t *testing.T) {
 	off := false
-	bp := appspec.AppSpec{
-		App:      appspec.AppSpecApp{Name: "Rdr", Module: "example.com/rdr", DBDriver: "sqlite", DBURL: "file:x.db"},
-		Entities: []framework.EntityDeclaration{{Scope: &framework.ScopeDeclaration{}, Pagination: &framework.PaginationDeclaration{}, Name: "ledger", Exposure: &framework.ExposureDeclaration{CRUD: &off, Reader: true}, Fields: []framework.FieldDeclaration{{Name: "title", Type: "string", Required: true}}}},
-	}
-	got, err := appgen.PackReadEntities(materializeAppSpec(t, bp))
-	if err != nil || len(got) != 1 {
-		t.Fatalf("packReadEntities = %d entities, %v", len(got), err)
+	got := mustPackEntities(t, entityPackApp("Rdr", framework.EntityDeclaration{
+		Scope: &framework.ScopeDeclaration{}, Pagination: &framework.PaginationDeclaration{},
+		Name: "ledger", Exposure: &framework.ExposureDeclaration{CRUD: &off, Reader: true},
+		Fields: []framework.FieldDeclaration{{Name: "title", Type: "string", Required: true}},
+	}))
+	if len(got) != 1 {
+		t.Fatalf("packReadEntities = %d entities", len(got))
 	}
 	if x := got[0].Exposure; x == nil || !x.Reader || x.CRUD == nil || *x.CRUD {
 		t.Errorf("reader flag or crud: false lost on read-back: %#v", got[0].Exposure)
@@ -1016,8 +789,7 @@ func TestPack_ReaderEntityRoundTrips(t *testing.T) {
 	if _, ok := m["reader"]; ok {
 		t.Errorf("entityToMap emitted a flat reader key: %#v", m)
 	}
-	exposure, ok := m["exposure"].(map[string]any)
-	if !ok || exposure["reader"] != true || exposure["crud"] != false {
+	if exposure, ok := m["exposure"].(map[string]any); !ok || exposure["reader"] != true || exposure["crud"] != false {
 		t.Errorf("entityToMap exposure = %#v, want crud: false and reader: true", exposure)
 	}
 }
@@ -1025,23 +797,12 @@ func TestPack_ReaderEntityRoundTrips(t *testing.T) {
 // TestPack_ScreenlessAppRoundTrips guards that packing a valid generated app
 // with entities but no screens does not error on a missing screens.go.
 func TestPack_ScreenlessAppRoundTrips(t *testing.T) {
-	bp := appspec.AppSpec{
-		App: appspec.AppSpecApp{Name: "NoScreens", Module: "example.com/noscreens", DBDriver: "sqlite", DBURL: "file:x.db"},
-		Entities: []framework.EntityDeclaration{{
-			Name:   "posts",
-			Fields: []framework.FieldDeclaration{{Name: "title", Type: "string", Required: true}},
-		}},
-	}
-	dir := materializeAppSpec(t, bp)
-	packed, err := packAppSpec(dir)
-	if err != nil {
-		t.Fatalf("packAppSpec on a screenless app errored: %v", err)
-	}
-	if len(packed.Screens) != 0 {
-		t.Errorf("recovered %d screens, want 0", len(packed.Screens))
-	}
-	if len(packed.Entities) != 1 {
-		t.Errorf("recovered %d entities, want 1", len(packed.Entities))
+	bp := entityPackApp("NoScreens", framework.EntityDeclaration{
+		Name: "posts", Fields: []framework.FieldDeclaration{{Name: "title", Type: "string", Required: true}},
+	})
+	packed, _ := packRoundTripBP(t, bp)
+	if len(packed.Screens) != 0 || len(packed.Entities) != 1 {
+		t.Errorf("recovered %d screens, %d entities; want 0, 1", len(packed.Screens), len(packed.Entities))
 	}
 }
 
@@ -1057,29 +818,11 @@ func TestPack_ScreenlessAppRoundTrips(t *testing.T) {
 // once meridian was edited to match. This drives the GENERATOR's output
 // directly, which is the shape every app spec actually ships.
 func TestPackReadsNavFromAGeneratedAuthApp(t *testing.T) {
-	bp := appspec.AppSpec{
-		App: appspec.AppSpecApp{
-			Name: "Navy", Module: "example.com/navy",
-			DBDriver: "sqlite", DBURL: "file:navy.db",
-			// Auth on is what makes the generator emit the per-request
-			// builder, the shape that broke the reader.
-			Auth: appspec.AppSpecAuth{Enabled: true},
-		},
-		Entities: []framework.EntityDeclaration{{
-			Name:   "notes",
-			Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}},
-		}},
-		Nav: []appspec.AppSpecNavItem{
-			{Label: "Notes", Href: "/notes"},
-			{Label: "Admin Console", Href: "/admin", Role: "admin"},
-		},
-	}
-	dir := materializeAppSpec(t, bp)
-
-	nav, err := packReadNav(dir)
-	if err != nil {
-		t.Fatalf("packReadNav: %v", err)
-	}
+	bp := entityPackApp("Navy", framework.EntityDeclaration{Name: "notes", Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}}})
+	bp.App.Auth = appspec.AppSpecAuth{Enabled: true}
+	bp.Nav = []appspec.AppSpecNavItem{{Label: "Notes", Href: "/notes"}, {Label: "Admin Console", Href: "/admin", Role: "admin"}}
+	nav, err := packReadNav(materializeAppSpec(t, bp))
+	mustNoErr(t, err, "packReadNav")
 	if len(nav) != len(bp.Nav) {
 		t.Fatalf("packReadNav returned %d items, want %d — the reader lost the generator's sidebar shape:\n%#v", len(nav), len(bp.Nav), nav)
 	}
@@ -1096,78 +839,45 @@ func TestPackReadsNavFromAGeneratedAuthApp(t *testing.T) {
 // a hand-rolled <input> string through render.Raw — and pack reads the
 // expression back. It is the only shape pack reads; examples/meridian
 // (the hand-maintained auth screens) emits the same expression.
-func TestPack_RoundTripsAuthNextThroughHtmlInput(t *testing.T) {
-	bp := appspec.AppSpec{
-		App: appspec.AppSpecApp{Name: "Authy", Module: "example.com/authy", DBDriver: "sqlite", DBURL: "file:authy.db"},
-		Entities: []framework.EntityDeclaration{{
-			Name:   "notes",
-			Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}},
-		}},
-		Screens: []appspec.AppSpecScreen{
-			{Name: "login", Route: "/login", Body: []appspec.AppSpecBlock{
-				{Kind: "login_form", Props: map[string]any{"action": "/auth/login", "next": "/app", "register_href": "/signup"}},
-			}},
-			{Name: "signup", Route: "/signup", Body: []appspec.AppSpecBlock{
-				{Kind: "signup_form", Props: map[string]any{"action": "/auth/register", "next": "/app", "login_href": "/login"}},
-			}},
-		},
-	}
-	dir := materializeAppSpec(t, bp)
-
-	// Pin the emitted shape first: if the emitter drifts back to a raw
-	// string, the parser's html.Input arm goes dead and this test is
-	// the one that says so.
-	screensSrc, err := os.ReadFile(filepath.Join(dir, "screen_login.go"))
-	if err != nil {
-		t.Fatalf("read generated login screen: %v", err)
-	}
-	if !strings.Contains(string(screensSrc), `html.Input(html.InputConfig{Type: "hidden", Name: "next", Value: handler.SafeRelativePathOr(app.QueryFromContext(ctx).Get("next"), "/app")})`) {
-		t.Fatalf("the hidden next input is not emitted through html.Input:\n%s", screensSrc)
-	}
-	if strings.Contains(string(screensSrc), "render.Raw(") {
-		t.Fatalf("the auth form still carries raw markup:\n%s", screensSrc)
-	}
-
-	packed, err := packAppSpec(dir)
-	if err != nil {
-		t.Fatalf("packAppSpec: %v", err)
-	}
-	var login, signup appspec.AppSpecBlock
-	var haveLogin, haveSignup bool
-	for _, screen := range packed.Screens {
+func findPackedBlockByKind(screens []appspec.AppSpecScreen, kind string) (appspec.AppSpecBlock, bool) {
+	for _, screen := range screens {
 		for _, b := range screen.Body {
-			switch b.Kind {
-			case "login_form":
-				login, haveLogin = b, true
-			case "signup_form":
-				signup, haveSignup = b, true
+			if b.Kind == kind {
+				return b, true
 			}
 		}
 	}
+	return appspec.AppSpecBlock{}, false
+}
+
+func TestPack_RoundTripsAuthNextThroughHtmlInput(t *testing.T) {
+	bp := entityPackApp("Authy", framework.EntityDeclaration{Name: "notes", Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}}})
+	bp.Screens = []appspec.AppSpecScreen{
+		{Name: "login", Route: "/login", Body: []appspec.AppSpecBlock{{Kind: "login_form", Props: map[string]any{"action": "/auth/login", "next": "/app", "register_href": "/signup"}}}},
+		{Name: "signup", Route: "/signup", Body: []appspec.AppSpecBlock{{Kind: "signup_form", Props: map[string]any{"action": "/auth/register", "next": "/app", "login_href": "/login"}}}},
+	}
+	dir := materializeAppSpec(t, bp)
+	screensSrc := clitest.ReadFile(t, dir, "screen_login.go")
+	assertContains(t, screensSrc, `html.Input(html.InputConfig{Type: "hidden", Name: "next", Value: handler.SafeRelativePathOr(app.QueryFromContext(ctx).Get("next"), "/app")})`)
+	assertNotContains(t, screensSrc, "render.Raw(")
+	packed := mustPackDir(t, dir)
+	login, haveLogin := findPackedBlockByKind(packed.Screens, "login_form")
+	signup, haveSignup := findPackedBlockByKind(packed.Screens, "signup_form")
 	if !haveLogin || !haveSignup {
 		t.Fatalf("auth screens lost in round-trip: %#v", packed.Screens)
 	}
-	if got, _ := login.Props["next"].(string); got != "/app" {
-		t.Errorf("login next = %q, want /app — the parser lost the configured fallback", got)
+	if login.Props["next"] != "/app" || login.Props["register_href"] != "/signup" {
+		t.Errorf("login props = %#v", login.Props)
 	}
-	if got, _ := login.Props["register_href"].(string); got != "/signup" {
-		t.Errorf("login register_href = %q, want /signup", got)
-	}
-	if got, _ := signup.Props["next"].(string); got != "/app" {
-		t.Errorf("signup next = %q, want /app", got)
-	}
-	if got, _ := signup.Props["login_href"].(string); got != "/login" {
-		t.Errorf("signup login_href = %q, want /login", got)
+	if signup.Props["next"] != "/app" || signup.Props["login_href"] != "/login" {
+		t.Errorf("signup props = %#v", signup.Props)
 	}
 }
 
 func TestPackRefusesExpressionIndex(t *testing.T) {
 	spec := appspec.AppSpec{Entities: []framework.EntityDeclaration{{
-		Name: "customers",
-		Indices: []framework.Index{
-			{Name: "by_status", Columns: []string{"status"}},
-			{Name: "lower_email", Expression: "lower(email)", Unique: true},
-		},
+		Name:    "customers",
+		Indices: []framework.Index{{Name: "by_status", Columns: []string{"status"}}, {Name: "lower_email", Expression: "lower(email)", Unique: true}},
 	}}}
 	out, err := encodeAppSpecYAML(spec)
 	if err == nil || !strings.Contains(err.Error(), "customers") || !strings.Contains(err.Error(), "lower_email") || !strings.Contains(err.Error(), "Expression") {
@@ -1178,40 +888,509 @@ func TestPackRefusesExpressionIndex(t *testing.T) {
 	}
 }
 
-// A value holding a byte that is not UTF-8 cannot be written as YAML: the
-// "\xff" escape the serializer used to write decodes, per YAML 1.2, as
-// U+00FF, so "a\xffb" came back as "aÿb" with no error. The serializer
-// refuses it and names where it sits.
 func TestPack_InvalidUTF8ValueRefused(t *testing.T) {
 	a := appspec.AppSpec{Seed: []appspec.AppSpecSeedEntity{{Entity: "notes", Rows: []map[string]any{{"note": "a\xffb'"}}}}}
-	_, err := encodeAppSpecYAML(a)
-	if err == nil || !strings.Contains(err.Error(), "not UTF-8") || !strings.Contains(err.Error(), "note") {
-		t.Fatalf("encodeAppSpecYAML of an invalid UTF-8 value: %v, want a refusal naming the field", err)
+	if _, err := encodeAppSpecYAML(a); err == nil || !strings.Contains(err.Error(), "not UTF-8") || !strings.Contains(err.Error(), "note") {
+		t.Fatalf("encodeAppSpecYAML of invalid UTF-8: %v", err)
 	}
 }
 
-// print.Config carries a PathPrefix too. A main.go that wires it after the
-// admin battery must still pack the admin path from admin.Config.
 func TestPackAdminIgnoresPrintConfig(t *testing.T) {
 	a, err := appspec.DecodeAppSpecFile(clitest.MeridianYML())
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
+	mustNoErr(t, err, "parse")
 	dir := meridianWithEnv(t, a)
 	mainGo := filepath.Join(dir, "main.go")
-	src, err := os.ReadFile(mainGo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	src = append(src, "\nvar printBattery = print.New(print.Config{PathPrefix: \"/print\"})\n"...)
-	if err := os.WriteFile(mainGo, src, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustWriteFile(t, mainGo, mustReadFile(t, mainGo)+"\nvar printBattery = print.New(print.Config{PathPrefix: \"/print\"})\n")
 	app, err := packReadApp(dir)
-	if err != nil {
-		t.Fatalf("packReadApp: %v", err)
-	}
+	mustNoErr(t, err, "packReadApp")
 	if !app.Admin.Enabled || app.Admin.Path != "" {
-		t.Fatalf("admin = %+v, want enabled at the default path", app.Admin)
+		t.Fatalf("admin = %+v, want enabled at default path", app.Admin)
+	}
+}
+
+func TestPackedEndpointKeepsHints(t *testing.T) {
+	e := settings.Endpoint{
+		Name: "clear", Entity: "posts", Method: "DELETE", Path: "{id}/cache", Handler: "entities/posts.go#Clear", MCP: true,
+		Hints: settings.EndpointHints{Title: "Clear the cache", Destructive: settings.HintFalse, OpenWorld: settings.HintTrue},
+	}
+	want := map[string]any{"title": "Clear the cache", "destructive": false, "open_world": true}
+	if got := endpointToMap(e)["hints"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("packed hints = %#v, want %#v", got, want)
+	}
+	e.Hints = settings.EndpointHints{}
+	if _, present := endpointToMap(e)["hints"]; present {
+		t.Fatal("endpoint with no hints packs a hints key")
+	}
+}
+
+func TestPackReadStubsRecoversPointerAndGenericPlugins(t *testing.T) {
+	bp := &appspec.AppSpec{}
+	mustNoErr(t, packReadStubs(filepath.Join("testdata", "pluginreceivers"), bp), "packReadStubs")
+	names := make([]string, len(bp.Plugins))
+	for i, plugin := range bp.Plugins {
+		names[i] = plugin.Name
+	}
+	if want := []string{"admin", "report", "export"}; !slices.Equal(names, want) {
+		t.Fatalf("packed plugins = %v, want %v", names, want)
+	}
+}
+
+func TestPack_AccessAnyoneRoundTrips(t *testing.T) {
+	want := framework.AccessDeclaration{Read: "contacts:read", Create: framework.Anyone, Update: "contacts:write", Delete: "contacts:admin"}
+	bp := entityPackApp("Contact", framework.EntityDeclaration{
+		Name: "contacts", Exposure: &framework.ExposureDeclaration{Access: &want},
+		Fields: []framework.FieldDeclaration{{Name: "email", Type: "string", Required: true}},
+	})
+	got, _ := packRoundTripBP(t, bp)
+	if len(got.Entities) != 1 || got.Entities[0].Exposure == nil || got.Entities[0].Exposure.Access == nil {
+		t.Fatalf("access lost on read-back: %#v", got.Entities)
+	}
+	if *got.Entities[0].Exposure.Access != want {
+		t.Errorf("access = %+v, want %+v", *got.Entities[0].Exposure.Access, want)
+	}
+}
+
+func TestPack_SectionLabelClassIDRoundTrip(t *testing.T) {
+	e := mustParseExpr(t, `ui.Section(ui.SectionConfig{Ctx: ctx, Heading: "", Eyebrow: "", Description: "", Label: "Featured Courses", Class: "featured-courses", ID: "featured"}, ui.Stack(ui.StackConfig{Align: ui.AlignStart}))`)
+	b, ok := reverseBlock(e.(*ast.CallExpr), nil)
+	if !ok || b.Kind != "section" {
+		t.Fatalf("reverseBlock = %+v, %v", b, ok)
+	}
+	if want := map[string]any{"label": "Featured Courses", "class": "featured-courses", "id": "featured"}; !maps.Equal(b.Props, want) {
+		t.Errorf("section props = %v, want %v", b.Props, want)
+	}
+}
+
+func TestPack_DarkThemeOverlayRoundTrips(t *testing.T) {
+	dark := map[string]string{"background": "#15141B", "primary": "#8B80F2", "text": "#ECEAF3"}
+	bp := entityPackApp("Dark", framework.EntityDeclaration{Name: "posts", Fields: []framework.FieldDeclaration{{Name: "title", Type: "string", Required: true}}})
+	bp.App.Theme, bp.App.ThemeDark = map[string]string{"primary": "#4338CA"}, dark
+	got, _ := packRoundTripBP(t, bp)
+	if !maps.Equal(got.App.ThemeDark, dark) {
+		t.Errorf("theme.dark = %v, want %v", got.App.ThemeDark, dark)
+	}
+}
+
+const ownedTasks = "app:\n  name: p\nentities:\n  - name: tasks\n    table: tasks\n    scope:\n      owner_field: user_id\n    fields:\n      - name: title\n        type: string\n"
+
+func TestPackDropsTheSynthesizedOwnerColumn(t *testing.T) {
+	bp := mustDecodeSpec(t, ownedTasks)
+	owner := bp.Entities[0].Fields[0]
+	owner.Name, owner.Hidden = "user_id", true
+	bp.Entities[0].Fields = append(bp.Entities[0].Fields, owner)
+	assertNotContains(t, mustEncodeSpec(t, bp), "name: user_id")
+	owner.Hidden = false
+	bp.Entities[0].Fields[1] = owner
+	assertContains(t, mustEncodeSpec(t, bp), "name: user_id")
+}
+
+func TestPackFloatStaysAFloat(t *testing.T) {
+	bp := mustDecodeSpec(t, ownedTasks)
+	bp.Entities[0].Properties = map[string]any{"price": float64(99), "list": []any{map[string]any{"a": "b"}, float64(2)}}
+	out := mustEncodeSpec(t, bp)
+	back := mustDecodeSpec(t, out)
+	if v, ok := back.Entities[0].Properties["price"].(float64); !ok || v != 99 {
+		t.Fatalf("99.0 came back as %#v (%T)\n%s", back.Entities[0].Properties["price"], back.Entities[0].Properties["price"], out)
+	}
+}
+
+func TestReverseEntityUIStopsOnARecursiveHelper(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), "screens.go", "package screens\nfunc a() interface{} { return a() }\n", 0)
+	mustNoErr(t, err)
+	helpers := packHelperReturns(f)
+	done := make(chan bool)
+	go func() {
+		_, ok := reverseEntityUI(&ast.CallExpr{Fun: &ast.Ident{Name: "a"}}, helpers)
+		done <- ok
+	}()
+	select {
+	case ok := <-done:
+		if ok {
+			t.Fatal("self-referential helper reversed to a block")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("reverseEntityUI followed a self-referential helper forever")
+	}
+}
+
+func buildHelperChain(t *testing.T, n int, last string) map[string]ast.Expr {
+	t.Helper()
+	var src strings.Builder
+	src.WriteString("package screens\n")
+	for i := 1; i < n; i++ {
+		fmt.Fprintf(&src, "func h%d() interface{} { return h%d() }\n", i, i+1)
+	}
+	fmt.Fprintf(&src, "func h%d() interface{} { return %s }\n", n, last)
+	f, err := parser.ParseFile(token.NewFileSet(), "screens.go", src.String(), 0)
+	mustNoErr(t, err)
+	return packHelperReturns(f)
+}
+
+func TestHelperHopsStopAfter32(t *testing.T) {
+	h1 := &ast.CallExpr{Fun: &ast.Ident{Name: "h1"}}
+	for _, n := range []int{32, 33} {
+		want := n <= 32
+		if _, ok := reverseEntityUI(h1, buildHelperChain(t, n, `appUI.List("note")`)); ok != want {
+			t.Errorf("appUI list behind %d helpers: reversed %v, want %v", n, ok, want)
+		}
+		if _, ok := reverseEntityUI(h1, buildHelperChain(t, n-1, `appUI.List("note").Bulk()`)); ok != want {
+			t.Errorf("appUI list+chain behind %d helpers: reversed %v, want %v", n-1, ok, want)
+		}
+		resource := &ast.CallExpr{Fun: &ast.SelectorExpr{X: h1, Sel: &ast.Ident{Name: "List"}}, Args: []ast.Expr{&ast.Ident{Name: "ctx"}}}
+		if _, ok := reverseEntityResource(resource, buildHelperChain(t, n, `appResources["note"]`)); ok != want {
+			t.Errorf("resource list behind %d helpers: reversed %v, want %v", n, ok, want)
+		}
+	}
+}
+
+func cleanupPackSpec() appspec.AppSpec {
+	return entityPackApp("Pack probe", framework.EntityDeclaration{Name: "notes", Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}}})
+}
+
+func checkRecoveredScreenTypes(t *testing.T, kinds []string, got []appspec.AppSpecScreen, err error) {
+	t.Helper()
+	if err != nil || len(got) != len(kinds) {
+		t.Fatalf("recovered screens = %v, error = %v", got, err)
+	}
+	for i, kind := range kinds {
+		actual, err := appspec.ScreenTypeConst(got[i].Type)
+		want, _ := appspec.ScreenTypeConst(kind)
+		if err != nil || actual != want {
+			t.Errorf("%s screen recovered with type %q, want %q", got[i].Name, got[i].Type, kind)
+		}
+	}
+}
+
+func buildLegacyScreenTypesDir(t *testing.T, kinds []string) string {
+	t.Helper()
+	legacy := t.TempDir()
+	var register, screens strings.Builder
+	register.WriteString("package main\nfunc RegisterGenerated() {\n")
+	screens.WriteString("package main\n")
+	for _, kind := range kinds {
+		screen := appspec.ToCamelCase(kind) + "Screen"
+		constant, err := appspec.ScreenTypeConst(kind)
+		mustNoErr(t, err)
+		fmt.Fprintf(&screens, "func (%s) ScreenType() app.ScreenType { return %s }\n", screen, constant)
+		fmt.Fprintf(&register, "site.Register(%q, &%s{}, layout)\n", "/"+kind, screen)
+	}
+	register.WriteString("}\n")
+	mustWriteFile(t, filepath.Join(legacy, "app.go"), register.String())
+	mustWriteFile(t, filepath.Join(legacy, "screens.go"), screens.String())
+	return legacy
+}
+
+func TestPackRecoversScreenTypes(t *testing.T) {
+	bp := cleanupPackSpec()
+	kinds := []string{"drawer", "sheet", "dialog", "page"}
+	for _, kind := range kinds {
+		bp.Screens = append(bp.Screens, appspec.AppSpecScreen{Name: kind, Route: "/" + kind, Type: kind, Body: []appspec.AppSpecBlock{{Type: "paragraph", Text: "screen body"}}})
+	}
+	dir := materializeAppSpec(t, bp)
+	t.Run("per-screen", func(t *testing.T) {
+		got, err := packReadScreens(dir)
+		checkRecoveredScreenTypes(t, kinds, got, err)
+	})
+	t.Run("aggregated", func(t *testing.T) {
+		got, err := packReadScreens(buildLegacyScreenTypesDir(t, kinds))
+		checkRecoveredScreenTypes(t, kinds, got, err)
+	})
+}
+
+func TestPackAuthFormUsesActionPath(t *testing.T) {
+	bp := cleanupPackSpec()
+	bp.App.Auth = appspec.AppSpecAuth{Enabled: true, DevMode: true, BasePath: "/register-area"}
+	bp.Screens = []appspec.AppSpecScreen{{
+		Name: "sign_in", Route: "/sign-in",
+		Body: []appspec.AppSpecBlock{{Kind: "login_form", Props: map[string]any{"action": "/register-area/login?next=/register", "register_href": "/sign-up"}}},
+	}}
+	got, _ := packRoundTripBP(t, bp)
+	if len(got.Screens) != 1 || len(got.Screens[0].Body) != 1 {
+		t.Fatalf("pack screens = %v", got.Screens)
+	}
+	if block := got.Screens[0].Body[0]; block.Kind != "login_form" || block.Props["register_href"] != "/sign-up" {
+		t.Fatalf("packed login block = %#v", block)
+	}
+	mustNoErr(t, appspec.ValidateAppSpec(got), "validate packed app spec")
+}
+
+func mustRunPackStdout(t *testing.T, bp appspec.AppSpec) string {
+	t.Helper()
+	dir := materializeAppSpec(t, bp)
+	var out string
+	if code := expectExit(t, func() { out = clitest.CovT_capStdout(t, func() { RunPack([]string{dir}) }) }); code != -1 && code != 0 {
+		t.Fatalf("pack exited %d", code)
+	}
+	return out
+}
+
+func TestPackWritesDecodableNumericStrings(t *testing.T) {
+	bp := cleanupPackSpec()
+	bp.Seed = []appspec.AppSpecSeedEntity{{Entity: "notes", Rows: []map[string]any{{"title": "1e999"}}}}
+	got := mustDecodeSpec(t, mustRunPackStdout(t, bp))
+	if len(got.Seed) != 1 || len(got.Seed[0].Rows) != 1 || got.Seed[0].Rows[0]["title"] != "1e999" {
+		t.Fatalf("packed seed = %#v", got.Seed)
+	}
+}
+
+func TestPackRefusesYAMLThatCannotDecode(t *testing.T) {
+	dir := materializeAppSpec(t, cleanupPackSpec())
+	mustWriteFile(t, filepath.Join(dir, "stubs.go"), "package main\nfunc seedData() []seedEntity { return []seedEntity{{Rows: []map[string]any{{\"title\": \"a row without an entity\"}}}} }\n")
+	out := filepath.Join(t.TempDir(), "snapshot.yml")
+	if code := expectExit(t, func() { RunPack([]string{dir, "-o", out}) }); code != 1 {
+		t.Errorf("pack with undecodable seed exited %d, want 1", code)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Errorf("pack wrote undecodable YAML, stat error = %v", err)
+	}
+}
+
+func TestPackEntityRecoverySkipsTestFiles(t *testing.T) {
+	dir := materializeAppSpec(t, cleanupPackSpec())
+	mustWriteFile(t, filepath.Join(dir, "entities", "broken_test.go"), "no valid Go source")
+	got, err := appgen.PackReadEntities(dir)
+	if err != nil || len(got) != 1 || got[0].Name != "notes" {
+		t.Fatalf("packed entities = %v, error = %v", got, err)
+	}
+}
+
+func checkSymlinkedGoLeaf(t *testing.T, bp appspec.AppSpec, leaf string) {
+	t.Helper()
+	dir := materializeAppSpec(t, bp)
+	path := filepath.Join(dir, leaf)
+	target := path + ".txt"
+	mustNoErr(t, os.Rename(path, target))
+	mustNoErr(t, os.Symlink(filepath.Base(target), path))
+	got, err := packAppSpec(dir)
+	if leaf == "app.go" {
+		if err == nil || !strings.Contains(err.Error(), leaf) || !strings.Contains(err.Error(), "regular") {
+			t.Fatalf("required symlink %s must be reported, got %v", leaf, err)
+		}
+		return
+	}
+	mustNoErr(t, err)
+	assertSymlinkedLeafSkipped(t, leaf, got)
+	check, err := checkPack(dir, got)
+	mustNoErr(t, err)
+	if !slices.ContainsFunc(check.Unread, func(note packFileNote) bool {
+		return note.Path == leaf && strings.Contains(note.Note, "a symlink")
+	}) {
+		t.Errorf("check did not report skipping %s: %v", leaf, check.Unread)
+	}
+}
+
+func assertSymlinkedLeafSkipped(t *testing.T, leaf string, got appspec.AppSpec) {
+	t.Helper()
+	switch {
+	case leaf == "main.go" && got.App.LLMMD:
+		t.Error("packed LLM setting came from symlinked main.go")
+	case leaf == "stubs.go" && len(got.Seed) != 0:
+		t.Errorf("seed came from symlinked stubs.go: %v", got.Seed)
+	case leaf == "entities/notes.go" && len(got.Entities) != 0:
+		t.Errorf("entity came from symlinked source: %v", got.Entities)
+	case leaf == "screen_notes.go" && len(got.Screens) != 0:
+		t.Errorf("screen came from symlinked source: %v", got.Screens)
+	}
+}
+
+func TestPackRecoverySkipsSymlinkedGo(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	bp := cleanupPackSpec()
+	bp.App.LLMMD = true
+	bp.Screens = []appspec.AppSpecScreen{{Name: "notes", Route: "/notes", Body: []appspec.AppSpecBlock{{Type: "paragraph", Text: "linked screen"}}}}
+	bp.Seed = []appspec.AppSpecSeedEntity{{Entity: "notes", Rows: []map[string]any{{"title": "linked seed"}}}}
+	for _, leaf := range []string{"stubs.go", "app.go", "main.go", "entities/notes.go", "screen_notes.go"} {
+		t.Run(leaf, func(t *testing.T) { checkSymlinkedGoLeaf(t, bp, leaf) })
+	}
+}
+
+func TestPackRejectsExtraAppDirectory(t *testing.T) {
+	dir := materializeAppSpec(t, cleanupPackSpec())
+	out := filepath.Join(t.TempDir(), "snapshot.yml")
+	if code := expectExit(t, func() { RunPack([]string{t.TempDir(), "-o", out, dir}) }); code != 2 {
+		t.Errorf("pack with two app directories exited %d, want 2", code)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Errorf("pack with two app directories wrote output, stat error = %v", err)
+	}
+}
+
+func TestPackUsageErrorsExit2(t *testing.T) {
+	for _, arg := range []string{"-zzz", "-o", "--out=", ""} {
+		t.Run(arg, func(t *testing.T) {
+			if code := expectExit(t, func() { RunPack([]string{arg}) }); code != 2 {
+				t.Errorf("pack %q exited %d, want 2", arg, code)
+			}
+		})
+	}
+}
+
+func TestPackLineChartCallShapes(t *testing.T) {
+	for _, tc := range []struct{ expr, title string }{
+		{`lineChart(ctx, "notes", "title")`, ""},
+		{`ui.Card(ui.CardConfig{Heading: "By title"}, lineChart(ctx, "notes", "title"))`, "By title"},
+		{`render.Tag("div", nil, html.Heading(2, render.Text("By title")), appUI.LineChart(ctx, "notes", "title"))`, "By title"},
+	} {
+		t.Run(tc.expr, func(t *testing.T) {
+			got, ok := reverseBlock(mustParseExpr(t, tc.expr), nil)
+			source, _ := got.Props["source"].(map[string]any)
+			title, _ := got.Props["title"].(string)
+			if !ok || got.Kind != "line_chart" || source["entity"] != "notes" || source["group_by"] != "title" || title != tc.title {
+				t.Fatalf("reversed block = %#v, ok = %t", got, ok)
+			}
+		})
+	}
+}
+
+func TestPackWritesQuotedEntityPropertyKey(t *testing.T) {
+	bp := cleanupPackSpec()
+	bp.Entities[0].Properties = map[string]any{"host:port": "localhost"}
+	got := mustDecodeSpec(t, mustRunPackStdout(t, bp))
+	if len(got.Entities) != 1 || got.Entities[0].Properties["host:port"] != "localhost" {
+		t.Fatalf("packed entities = %#v", got.Entities)
+	}
+}
+
+const gatedAppSpec = `app:
+  name: Gate
+  module: example.com/gate
+  entity_llm_md: false
+  auth:
+    enabled: true
+    dev_mode: true
+  admin:
+    enabled: true
+    role: boss
+    login_path: /login
+entities:
+  - name: notes
+    fields:
+      - name: title
+        type: string
+screens:
+  - name: reports
+    route: /reports
+    title: Reports
+    access:
+      role: boss
+    body:
+      - kind: text
+        text: Hi
+  - name: notes
+    route: /notes
+    title: Notes
+    access:
+      role: boss
+    body:
+      - kind: entity_list
+        entity: notes
+        create: true
+        fields:
+          - title
+  - name: note_detail
+    route: "/notes/{id}"
+    title: Note
+    access:
+      role: boss
+    body:
+      - kind: entity_detail
+        entity: notes
+nav:
+  - label: Notes
+    href: /notes
+    role: boss
+  - label: Office
+    items:
+      - label: Admin
+        href: /admin
+        role: boss
+`
+
+func editGatedApp(t *testing.T, file, old, replacement string) (dir, at string) {
+	t.Helper()
+	dir = materializeAppSpec(t, mustLoadSpecYAML(t, gatedAppSpec))
+	src := clitest.ReadFile(t, dir, file)
+	before, after, found := strings.Cut(src, old)
+	if !found {
+		t.Fatalf("%s holds no %q", file, old)
+	}
+	mustWriteFile(t, filepath.Join(dir, file), before+replacement+after)
+	return dir, fmt.Sprintf("read %s:%d:", file, strings.Count(before, "\n")+1)
+}
+
+func TestPackRefusesAccessItCannotRead(t *testing.T) {
+	const (
+		reports     = `.WithPolicy(authPolicy("/login", "boss"))`
+		create      = `&NotesCreateScreen{}).WithTitle("New Note").WithPolicy(authPolicy("/login", "boss"))`
+		record      = "site.RegisterScreen(record, appLayout)"
+		nav         = `{Label: chromeTextNotes.Text(ctx), Href: "/notes", Roles: []string{"boss"}}`
+		childRoles  = `Href: "/admin", Roles: []string{"boss"}`
+		adminHooks  = "applyAdminBatteryConfigurators(&adminCfg)"
+		returnNav   = "return cfg"
+		authLiteral = "auth.AuthConfig{DevMode: true"
+	)
+	for _, tc := range []struct{ file, old, replacement, subject, key string }{
+		{"screen_reports.go", reports, `.WithPolicy(authPolicy("/login", bossRole))`, `screen "reports"`, "authPolicy role"},
+		{"screen_reports.go", reports, `.WithPolicy(authPolicy("/login", bossRole()))`, `screen "reports"`, "authPolicy role"},
+		{"screen_reports.go", reports, `.WithPolicy(authPolicy("/login", "bo"+"ss"))`, `screen "reports"`, "authPolicy role"},
+		{"screen_reports.go", reports, `.WithPolicy(authPolicy("boss"))`, `screen "reports"`, "WithPolicy"},
+		{"screen_reports.go", reports, `.WithPolicy(authPolicy("/login", "boss", "staff"))`, `screen "reports"`, "WithPolicy"},
+		{"screen_reports.go", reports, `.WithPolicy(bossOnly)`, `screen "reports"`, "WithPolicy"},
+		{"screen_reports.go", reports, `.WithPolicy(app.PolicyFunc(bossOnly))`, `screen "reports"`, "WithPolicy"},
+		{"screen_reports.go", reports, `.WithPolicy(requireAll("staff", "boss"))`, `screen "reports"`, "WithPolicy"},
+		{"screen_reports.go", reports, reports + `.WithPolicy(authPolicy("/login", "chief"))`, `screen "reports"`, "WithPolicy"},
+		{"screen_notes_crud.go", record, "record.WithPolicy(bossOnly); " + record, `screen "note_detail"`, "WithPolicy"},
+		{"screen_notes_crud.go", record, record + `; record = record.WithTitle("Note").WithPolicy(authPolicy("/login", chief))`, `screen "note_detail"`, "authPolicy role"},
+		{"screen_notes_crud.go", create, strings.Replace(create, "boss", "chief", 1), `screen "notes_create"`, "WithPolicy"},
+		{"app.go", nav, strings.Replace(nav, `"boss"`, "bossRole", 1), `nav item "Notes"`, "Roles"},
+		{"app.go", nav, strings.Replace(nav, `[]string{"boss"}`, "bossRoles", 1), `nav item "Notes"`, "Roles"},
+		{"app.go", nav, strings.Replace(nav, `"boss"`, `"boss", "staff"`, 1), `nav item "Notes"`, "Roles"},
+		{"app.go", childRoles, strings.Replace(childRoles, `"boss"`, "bossRole", 1), `nav item "Admin"`, "Roles"},
+		{"app.go", nav, `navLink("Notes", "/notes", "boss")`, "nav", "Items"},
+		{"app.go", nav, `{"Notes", "/notes", "", nil, []string{"boss"}, false, "", "", false}`, "nav", "Items"},
+		{"app.go", returnNav, `cfg.Items[1].Roles = []string{"boss"}; ` + returnNav, "nav", "Roles"},
+		{"app.go", authLiteral, authLiteral + ", InviteOnly: true", "AuthConfig", "InviteOnly"},
+		{"app.go", authLiteral, authLiteral + `, DefaultRoles: []string{"pending"}`, "AuthConfig", "DefaultRoles"},
+		{"main.go", "NoLLMMD: true", "NoLLMMD: hideDocs", "AppConfig", "NoLLMMD"},
+		{"main.go", `AdminRole: "boss"`, "AdminRole: bossRole", "admin.Config", "AdminRole"},
+		{"main.go", "AllEntities: true", `Entities: []string{"notes"}`, "admin.Config", "Entities"},
+		{"main.go", "AllEntities: true", "AllEntities: false", "admin.Config", "AllEntities"},
+		{"main.go", adminHooks, "adminCfg.Authorize = bossOnly", "admin.Config", "Authorize"},
+	} {
+		dir, at := editGatedApp(t, tc.file, tc.old, tc.replacement)
+		got, err := packAppSpec(dir)
+		ue, ok := errors.AsType[*appspec.UnreadableError](err)
+		if !ok || ue.Subject != tc.subject || ue.Key != tc.key || !strings.HasPrefix(err.Error(), at) {
+			t.Errorf("%s: %s packed with err %v and screens %+v; want %q for %s at %q", tc.file, tc.replacement, err, got.Screens, tc.key, tc.subject, at)
+		}
+	}
+}
+
+func TestPackKeepsTheRoleOfEveryPolicy(t *testing.T) {
+	const reports = `.WithPolicy(authPolicy("/login", "boss"))`
+	const record = `&NoteDetailScreen{}).WithTitle("Note")`
+	want := mustPackDir(t, materializeAppSpec(t, mustLoadSpecYAML(t, gatedAppSpec)))
+	for _, tc := range [][3]string{
+		{"screen_reports.go", reports, `.WithPolicy(authPolicy("/login", ""))` + reports},
+		{"screen_reports.go", reports, reports + `.WithPolicy(authPolicy("/login", ""))`},
+		{"screen_reports.go", reports, reports + `.WithPolicy(guestPolicy(home))`},
+		{"screen_reports.go", reports, strings.Replace(reports, `"/login"`, "loginPath", 1)},
+		{"screen_notes_crud.go", record + reports, record + "\n\trecord.WithPolicy(authPolicy(\"/login\", \"boss\"))"},
+		{"app.go", "auth.AuthConfig{DevMode: true", "auth.AuthConfig{DevMode: true, InviteOnly: false, DefaultRoles: nil"},
+	} {
+		dir, _ := editGatedApp(t, tc[0], tc[1], tc[2])
+		assertSpecEqual(t, mustPackDir(t, dir), want)
+	}
+}
+
+func TestPackRefusesALegacyScreenPolicy(t *testing.T) {
+	dir := t.TempDir()
+	mustWriteFile(t, filepath.Join(dir, "screens.go"), "package main\n\ntype HomeScreen struct{}\n")
+	mustWriteFile(t, filepath.Join(dir, "app.go"), "package main\n\nfunc RegisterGenerated() {\n\tsite.RegisterScreen(app.NewScreen(\"/\", &HomeScreen{}).WithPolicy(membersOnly), nil)\n}\n")
+	got, err := packReadScreens(dir)
+	if err == nil || !strings.HasPrefix(err.Error(), `read app.go:4:67: screen "home": WithPolicy: `) {
+		t.Errorf("packed %+v, %v; want the policy refused where it stands", got, err)
 	}
 }

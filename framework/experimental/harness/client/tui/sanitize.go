@@ -7,17 +7,16 @@ import (
 )
 
 func sanitizeModalText(s string) string {
-	s = textsafe.StripANSI(s)
 	return strings.Map(func(r rune) rune {
-		if r == '\n' {
+		switch {
+		case r == '\n':
 			return ' '
-		}
-		if r == '\t' {
+		case r == '\t':
+			return r
+		case textsafe.IsUnsafe(r):
+			return -1
+		default:
 			return r
 		}
-		if textsafe.IsUnsafe(r) {
-			return -1
-		}
-		return r
-	}, s)
+	}, textsafe.StripANSI(s))
 }

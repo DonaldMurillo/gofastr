@@ -3,11 +3,11 @@ package ownstyle
 import (
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/names"
 )
 
@@ -162,7 +162,7 @@ func RepeatedLiteralsIn(sheets []SheetSource, tokens map[string]string) []Repeat
 	return out
 }
 
-var zeroLength = regexp.MustCompile(`^[+-]?0*\.?0+([a-z]+|%)?$`)
+var zeroLength = lazyre.Pattern{Expr: `^[+-]?0*\.?0+([a-z]+|%)?$`}
 
 func structuralLiteral(prop, lv string) bool {
 	switch lv {

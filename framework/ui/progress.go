@@ -2,8 +2,6 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -31,10 +29,8 @@ type ProgressConfig struct {
 // Progress renders a native <progress> bar for one quantity.
 func Progress(cfg ProgressConfig) render.HTML {
 	classes := headless.Classes{
-		headless.PartRoot:          "fui-progress",
-		headless.PartLabel:         "fui-progress__label",
-		headless.PartProgressValue: "fui-progress__bar",
-		headless.PartDesc:          "fui-progress__desc",
+		headless.PartRoot: "fui-progress", headless.PartLabel: "fui-progress__label",
+		headless.PartProgressValue: "fui-progress__bar", headless.PartDesc: "fui-progress__desc",
 	}
 	if cfg.Class != "" {
 		classes[headless.PartRoot] += " " + cfg.Class
@@ -51,8 +47,4 @@ func Progress(cfg ProgressConfig) render.HTML {
 	return progressStyle.WrapHTML(out)
 }
 
-var progressStyle = registry.RegisterStyle("ui-progress", progressCSS)
-
-func progressCSS(_ style.Theme) string {
-	return staticCSS("progress.css")
-}
+var progressStyle = registerStaticCSS("ui-progress", "progress.css")

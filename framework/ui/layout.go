@@ -59,14 +59,14 @@ func layoutModifierClasses(root string) headless.Classes {
 }
 
 var (
-	stackClasses   = layoutModifierClasses("fui-stack")
-	clusterClasses = func() headless.Classes {
+	stackClasses   = lazyClasses{fn: func() headless.Classes { return layoutModifierClasses("fui-stack") }}
+	clusterClasses = lazyClasses{fn: func() headless.Classes {
 		c := layoutModifierClasses("fui-cluster")
 		c["root--wrap-none"] = "fui-cluster--nowrap"
 		return c
-	}()
-	gridClasses   = layoutModifierClasses("fui-grid")
-	spacerClasses = headless.Classes{headless.PartRoot: "fui-layout fui-spacer"}
+	}}
+	gridClasses   = lazyClasses{fn: func() headless.Classes { return layoutModifierClasses("fui-grid") }}
+	spacerClasses = lazyClasses{fn: func() headless.Classes { return headless.Classes{headless.PartRoot: "fui-layout fui-spacer"} }}
 )
 
 // StackConfig configures a vertical stack.
@@ -77,6 +77,7 @@ type StackConfig struct {
 	ID      string
 	Class   string
 	// TrimMargins drops direct children's block margins so Gap owns the vertical rhythm.
+	// On touch a dismissible Tag keeps the margin that holds its touch target.
 	TrimMargins bool
 	// Screen makes the stack the page column, at least one viewport tall with its
 	// last child at the bottom. Put the site header inside it; never nest two.
@@ -91,23 +92,7 @@ type StackConfig struct {
 
 // Stack renders children in a vertical column with a consistent gap.
 func Stack(cfg StackConfig, children ...render.HTML) render.HTML {
-	if cfg.TrimMargins {
-		cfg.Class = cls(cfg.Class, "fui-stack--trim-margins")
-	}
-	if cfg.Screen {
-		cfg.Class = cls(cfg.Class, "fui-stack--screen")
-	}
-	if cfg.StickyHeader {
-		cfg.Class = cls(cfg.Class, "fui-stack--sticky-header")
-	}
-	return layoutStyle.WrapHTML(headless.Stack(headless.StackProps{
-		Gap:        string(cfg.Gap),
-		Align:      string(cfg.Align),
-		Justify:    string(cfg.Justify),
-		ID:         cfg.ID,
-		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id"),
-		Parts:      rootClassParts(cfg.Class),
-	}, stackClasses, children...))
+	return render.Render(StackNode(cfg, htmlNodes(children)...))
 }
 
 // ClusterConfig configures a horizontal cluster.
@@ -129,15 +114,7 @@ type ClusterConfig struct {
 
 // Cluster renders children in a horizontal row that wraps when narrow.
 func Cluster(cfg ClusterConfig, children ...render.HTML) render.HTML {
-	return layoutStyle.WrapHTML(headless.Cluster(headless.ClusterProps{
-		Gap:        string(cfg.Gap),
-		Align:      string(cfg.Align),
-		Justify:    string(cfg.Justify),
-		NoWrap:     cfg.NoWrap,
-		ID:         cfg.ID,
-		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id"),
-		Parts:      rootClassParts(clusterClass(cfg)),
-	}, clusterClasses, children...))
+	return render.Render(ClusterNode(cfg, htmlNodes(children)...))
 }
 
 func clusterClass(cfg ClusterConfig) string {
@@ -163,27 +140,7 @@ type GridConfig struct {
 
 // Grid renders children in an auto-fitting CSS grid.
 func Grid(cfg GridConfig, children ...render.HTML) render.HTML {
-	min := cfg.Min
-	if min == "" {
-		min = "16rem"
-	}
-	attrs := headless.Safe(cfg.ExtraAttrs, "class", "id", "data-min")
-	if attrs == nil {
-		attrs = html.Attrs{}
-	}
-	attrs["data-min"] = min
-	class := cfg.Class
-	if cfg.Fill {
-		class = strings.TrimSpace("fui-grid--fill " + class)
-	}
-	if class != "" {
-		attrs["class"] = class
-	}
-	return layoutStyle.WrapHTML(headless.Grid(headless.GridProps{
-		Gap:   string(cfg.Gap),
-		ID:    cfg.ID,
-		Parts: headless.Parts{Attrs: headless.PartAttrs{headless.PartRoot: attrs}},
-	}, gridClasses, children...))
+	return render.Render(GridNode(cfg, htmlNodes(children)...))
 }
 
 // CenterConfig configures a centered region.
@@ -219,7 +176,7 @@ func Center(cfg CenterConfig, children ...render.HTML) render.HTML {
 
 // Spacer renders an aria-hidden filler that grows to push a sibling to the far edge.
 func Spacer() render.HTML {
-	return layoutStyle.WrapHTML(headless.Spacer(headless.SpacerProps{Grow: 1}, spacerClasses))
+	return layoutStyle.WrapHTML(headless.Spacer(headless.SpacerProps{Grow: 1}, spacerClasses.get()))
 }
 
 // BoxPad selects a named padding value. "" is no padding.

@@ -24,22 +24,17 @@ import (
 type RedactLevel int
 
 const (
-	// RedactStrict replaces every payload with {"redacted":"strict"}.
-	RedactStrict RedactLevel = iota
-	// RedactStandard exports payloads as stored, after the store's on-write redaction.
-	RedactStandard
-	// RedactMaintainer runs the deep secret patterns over stored payloads and adds redactions.json.
-	RedactMaintainer
+	RedactStrict     RedactLevel = iota // replaces every payload with {"redacted":"strict"}
+	RedactStandard                      // exports payloads as stored, after on-write redaction
+	RedactMaintainer                    // runs deep secret patterns over payloads and adds redactions.json
 )
 
 // ExportBundle writes one session as a zip of events.jsonl, a bundle.json manifest and, at RedactMaintainer, redactions.json.
 type ExportBundle struct {
-	Store   Store
-	Session ids.SessionID
-	Profile string
-	Model   string
-	Level   RedactLevel
-	OutPath string
+	Store                   Store
+	Session                 ids.SessionID
+	Profile, Model, OutPath string
+	Level                   RedactLevel
 }
 
 const exportPage = 1000
@@ -53,8 +48,7 @@ func (e *ExportBundle) Write(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	tmp := f.Name()
-	committed := false
+	tmp, committed := f.Name(), false
 	defer func() {
 		if !committed {
 			_ = f.Close()
@@ -78,36 +72,27 @@ func (e *ExportBundle) Write(ctx context.Context) (string, error) {
 }
 
 func (e *ExportBundle) writeArchive(ctx context.Context, f *os.File) error {
-	zw := zip.NewWriter(f)
-	report := newRedactionReport()
-	skipped, err := e.writeEvents(ctx, zw, report)
+	zw, counts := zip.NewWriter(f), map[string]int{}
+	skipped, err := e.writeEvents(ctx, zw, counts)
+	if err == nil {
+		err = writeJSON(zw, "bundle.json", map[string]any{
+			"schema_version": 1, "session_id": string(e.Session), "profile": e.Profile, "model": e.Model,
+			"redact_level": levelString(e.Level), "exported_at": time.Now().UTC().Format(time.RFC3339), "skipped_events": skipped,
+		})
+	}
+	if err == nil && e.Level == RedactMaintainer {
+		err = writeJSON(zw, "redactions.json", struct {
+			Counts map[string]int `json:"counts"`
+		}{Counts: counts})
+	}
 	if err != nil {
 		_ = zw.Close()
 		return err
 	}
-	manifest := map[string]any{
-		"schema_version": 1,
-		"session_id":     string(e.Session),
-		"profile":        e.Profile,
-		"model":          e.Model,
-		"redact_level":   levelString(e.Level),
-		"exported_at":    time.Now().UTC().Format(time.RFC3339),
-		"skipped_events": skipped,
-	}
-	if err := writeJSON(zw, "bundle.json", manifest); err != nil {
-		_ = zw.Close()
-		return err
-	}
-	if e.Level == RedactMaintainer {
-		if err := writeJSON(zw, "redactions.json", report); err != nil {
-			_ = zw.Close()
-			return err
-		}
-	}
 	return zw.Close()
 }
 
-func (e *ExportBundle) writeEvents(ctx context.Context, zw *zip.Writer, report *redactionReport) (int, error) {
+func (e *ExportBundle) writeEvents(ctx context.Context, zw *zip.Writer, counts map[string]int) (int, error) {
 	jsonl, err := zw.Create("events.jsonl")
 	if err != nil {
 		return 0, err
@@ -119,7 +104,7 @@ func (e *ExportBundle) writeEvents(ctx context.Context, zw *zip.Writer, report *
 		if err != nil || len(events) == 0 {
 			return skipped, err
 		}
-		n, err := e.writeEventPage(jsonl, events, report)
+		n, err := e.writeEventPage(jsonl, events, counts)
 		skipped += n
 		if err != nil {
 			return skipped, err
@@ -132,10 +117,10 @@ func (e *ExportBundle) writeEvents(ctx context.Context, zw *zip.Writer, report *
 	}
 }
 
-func (e *ExportBundle) writeEventPage(jsonl io.Writer, events []control.EventEnvelope, report *redactionReport) (int, error) {
+func (e *ExportBundle) writeEventPage(jsonl io.Writer, events []control.EventEnvelope, counts map[string]int) (int, error) {
 	skipped := 0
 	for _, env := range events {
-		body, err := json.Marshal(applyExportRedaction(env, e.Level, report))
+		body, err := json.Marshal(applyExportRedaction(env, e.Level, counts))
 		if err != nil {
 			skipped++
 			continue
@@ -157,30 +142,22 @@ func writeJSON(zw *zip.Writer, name string, body any) error {
 	return enc.Encode(body)
 }
 
+var levelNames = [...]string{RedactStrict: "strict", RedactStandard: "standard", RedactMaintainer: "maintainer"}
+
 func levelString(l RedactLevel) string {
-	switch l {
-	case RedactStrict:
-		return "strict"
-	case RedactStandard:
-		return "standard"
-	case RedactMaintainer:
-		return "maintainer"
+	if l >= 0 && int(l) < len(levelNames) {
+		return levelNames[l]
 	}
 	return "unknown"
 }
 
-func applyExportRedaction(env control.EventEnvelope, level RedactLevel, report *redactionReport) control.EventEnvelope {
-	if level == RedactStrict {
+func applyExportRedaction(env control.EventEnvelope, level RedactLevel, counts map[string]int) control.EventEnvelope {
+	switch level {
+	case RedactStrict:
 		env.Payload = []byte(`{"redacted":"strict"}`)
-		return env
-	}
-	if level == RedactMaintainer {
+	case RedactMaintainer:
 		redact := func(text string) string {
-			out, hits := deepRedact(text)
-			for k, v := range hits {
-				report.Counts[k] += v
-			}
-			return out
+			return secretpat.Redact(text, deepPatterns, func(kind string) { counts[kind]++ })
 		}
 		if out, ok := jsonredact.Strings(env.Payload, redact); ok {
 			env.Payload = out
@@ -191,21 +168,8 @@ func applyExportRedaction(env control.EventEnvelope, level RedactLevel, report *
 	return env
 }
 
-type redactionReport struct {
-	Counts map[string]int `json:"counts"`
-}
-
-func newRedactionReport() *redactionReport {
-	return &redactionReport{Counts: make(map[string]int)}
-}
-
 var deepPatterns = append(slices.Clone(secretpat.Secrets),
 	secretpat.Pattern{Kind: "harness-token", Re: regexp.MustCompile(`eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{40,}`), Repl: "«redacted:harness-token»"},
 	secretpat.Pattern{Kind: "email", Re: regexp.MustCompile(`(?i)[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}`), Repl: "«redacted:email»"},
 	secretpat.Pattern{Kind: "hex-token", Re: regexp.MustCompile(`(?i)[a-f0-9]{64,}`), Repl: "«redacted:hex-token»"},
 )
-
-func deepRedact(text string) (string, map[string]int) {
-	hits := make(map[string]int)
-	return secretpat.Redact(text, deepPatterns, func(kind string) { hits[kind]++ }), hits
-}

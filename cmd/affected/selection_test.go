@@ -27,6 +27,14 @@ func TestTestReadsMatchSelectsOnlyTheReader(t *testing.T) {
 	want(t, run(t, options{root: root, files: []string{"README.md"}}), "w")
 }
 
+// -direct leaves out importers and test-reads, and nothing widens it.
+func TestDirectSelectsOnlyChangedPackages(t *testing.T) {
+	root := newRepo(t)
+	want(t, run(t, options{root: root, direct: true, files: []string{"c/c.go", "go.mod"}}), "c")
+	want(t, run(t, options{root: root, direct: true, allIfChanged: []string{"c/"}, files: []string{"c/testdata/x.txt"}}), "c")
+	want(t, run(t, options{root: root, direct: true, files: []string{"README.md"}}))
+}
+
 func TestWorkspaceFilesWidenToEverything(t *testing.T) {
 	root := newRepo(t)
 	for _, f := range []string{"go.work", "go.work.sum"} {

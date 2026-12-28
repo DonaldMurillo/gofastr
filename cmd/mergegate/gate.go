@@ -12,7 +12,12 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
 
-const ready = "ready-to-merge"
+const (
+	ready = "ready-to-merge"
+	// review is the check that the review started by ready sets on a commit.
+	review   = "GoFastr Agent Review"
+	reviewed = "donaldmurillo/gofastr"
+)
 
 var (
 	blocking = []string{"agent-working", "changes-needed", "needs-owner"}
@@ -50,17 +55,14 @@ func (g gate) hold(m merge) []string {
 		return nil
 	}
 	if m.repo == "" || m.number == "" {
-		return []string{"write the repository (-R owner/name) and pull request number out in the command, without variables, and use REST rather than GraphQL, so the labels can be checked first"}
+		return []string{"write the repository (-R owner/name) and pull request number out in the command or the merge tool's input, without variables, and use REST rather than GraphQL, so the labels can be checked first"}
 	}
 	if m.permitted {
 		return nil
 	}
-	numbers := []string{m.number}
-	if m.stack {
-		var err error
-		if numbers, err = g.stackUpTo(m); err != nil {
-			return []string{err.Error()}
-		}
+	numbers, err := g.lands(m)
+	if err != nil {
+		return []string{err.Error()}
 	}
 	var reasons []string
 	for _, n := range numbers {
@@ -75,12 +77,77 @@ func (g gate) hold(m merge) []string {
 	return reasons
 }
 
+// advice says what the review of each pull request that a merge lands still
+// needs from the agent. It never holds a merge: a state that cannot be read
+// gives no advice.
+func (g gate) advice(payload []byte) []string {
+	ev, err := readEvent(payload)
+	if err != nil {
+		return nil
+	}
+	var advice []string
+	for _, m := range merges(ev, g.origin) {
+		if !strings.EqualFold(m.repo, reviewed) || m.number == "" {
+			continue
+		}
+		numbers, err := g.lands(m)
+		if err != nil {
+			continue
+		}
+		for _, n := range numbers {
+			if next := g.afterMerge(m.repo, n); next != "" {
+				advice = append(advice, fmt.Sprintf("%s#%s: %s", m.repo, n, next))
+			}
+		}
+	}
+	return advice
+}
+
+func (g gate) afterMerge(repo, number string) string {
+	var pr struct {
+		Head struct {
+			SHA string `json:"sha"`
+		} `json:"head"`
+	}
+	var checks struct {
+		Statuses []struct {
+			Context string `json:"context"`
+			State   string `json:"state"`
+		} `json:"statuses"`
+	}
+	if g.get(&pr, "repos/"+repo+"/pulls/"+number) != nil ||
+		g.get(&checks, "repos/"+repo+"/commits/"+pr.Head.SHA+"/status?per_page=100") != nil {
+		return ""
+	}
+	const start = "comment \"@gofastr-agent-review review\" on the pull request"
+	for _, s := range checks.Statuses {
+		switch {
+		case s.Context != review:
+		case s.State == "success":
+			return ""
+		case s.State == "error":
+			return "the " + review + " of this commit broke off. To start it again, also after the merge, " + start + "."
+		default:
+			return "the " + review + " did not approve this commit. Read its summary comment, and fix what must be fixed in a new pull request."
+		}
+	}
+	return "the " + review + " of this commit has not finished. It goes on after the merge: read its summary comment in a few minutes, and fix what must be fixed in a new pull request. If no review is running, " + start + "."
+}
+
 func (g gate) get(into any, path string) error {
 	out, err := g.gh("api", path)
 	if err != nil {
 		return err
 	}
 	return json.Unmarshal(out, into)
+}
+
+// lands lists the pull requests that a merge lands.
+func (g gate) lands(m merge) ([]string, error) {
+	if m.stack {
+		return g.stackUpTo(m)
+	}
+	return []string{m.number}, nil
 }
 
 // stackUpTo lists the open pull requests a stack merge lands.
@@ -105,6 +172,9 @@ func (g gate) stackUpTo(m merge) ([]string, error) {
 				return numbers, nil
 			}
 		}
+	}
+	if m.layered {
+		return nil, fmt.Errorf("%s#%s: GitHub lists no stack for it, so the layers below it cannot be checked; merge it without the stack option", m.repo, m.number)
 	}
 	return []string{m.number}, nil
 }

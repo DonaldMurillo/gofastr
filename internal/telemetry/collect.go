@@ -62,6 +62,9 @@ type Collector struct {
 	open  map[string]*openTrace
 	order *list.List
 	bytes int64
+	// live holds, for each span that has started and not ended, the root
+	// it runs under, up to maxLiveSpans spans.
+	live map[liveSpan]string
 
 	kept, sampledOut, dropped, spansDropped, writeErrs atomic.Int64
 
@@ -102,6 +105,7 @@ type CollectorStats struct {
 
 type bufferedSpan struct {
 	span  Span
+	owner string // the root it started under, "" when not known
 	start time.Time
 	cost  int64
 	err   string
@@ -112,6 +116,7 @@ const (
 	maxOverflowErrors = 64
 	maxLogErrors      = 32
 	maxDroppedParents = 4096
+	maxLiveSpans      = 1 << 16
 )
 
 type overflowErrItem struct {
@@ -188,6 +193,40 @@ func spanCost(s Span) int64 {
 	return int64(n)
 }
 
+type liveSpan struct{ trace, span string }
+
+// SpanStarted notes which root a span runs under: itself when it is a root,
+// else its parent's. A root that ends takes the spans that started under it,
+// also those under a span of its own that is still open, and no span of
+// another root of its trace. A span whose start was not seen, or whose
+// parent's was not, goes by its chain of finished parents.
+func (c *Collector) SpanStarted(traceID, spanID, parentID string, root bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	owner := spanID
+	if !root {
+		if owner = c.live[liveSpan{traceID, parentID}]; owner == "" {
+			return
+		}
+	}
+	if len(c.live) >= maxLiveSpans {
+		return
+	}
+	if c.live == nil {
+		c.live = map[liveSpan]string{}
+	}
+	c.live[liveSpan{traceID, spanID}] = owner
+}
+
+// endedOwnerLocked returns the root a span that just ended started under,
+// "" when its start was not seen.
+func (c *Collector) endedOwnerLocked(traceID, spanID string) string {
+	k := liveSpan{traceID, spanID}
+	owner := c.live[k]
+	delete(c.live, k)
+	return owner
+}
+
 // SpanEnded records one finished span.
 func (c *Collector) SpanEnded(e SpanEnd) {
 	s := trimSpan(e)
@@ -249,11 +288,12 @@ func (c *Collector) recordSpan(e SpanEnd, s Span, cost int64, now time.Time) (*e
 		ot.elem = c.order.PushBack(ot)
 		c.open[e.TraceID] = ot
 	}
+	owner := c.endedOwnerLocked(e.TraceID, s.SpanID)
 	if e.Root {
 		ext := c.extractRootLocked(ot, e, s)
 		return ext, c.makeRoom(now)
 	}
-	c.bufferChildLocked(ot, e, s, cost)
+	c.bufferChildLocked(ot, e, s, cost, owner)
 	return nil, c.makeRoom(now)
 }
 
@@ -264,7 +304,7 @@ func trimStack(stack string) string {
 	return strings.ToValidUTF8(stack[:min(len(stack), maxStackLen)], "")
 }
 
-func (c *Collector) bufferChildLocked(ot *openTrace, e SpanEnd, s Span, cost int64) {
+func (c *Collector) bufferChildLocked(ot *openTrace, e SpanEnd, s Span, cost int64, owner string) {
 	var errText, stack string
 	if e.Error {
 		errText = summaryText(e.Err, maxErrLen)
@@ -272,7 +312,7 @@ func (c *Collector) bufferChildLocked(ot *openTrace, e SpanEnd, s Span, cost int
 	}
 	if len(ot.items) < maxSpansPerTrace {
 		itemCost := cost + int64(len(errText)+len(stack))
-		ot.items = append(ot.items, bufferedSpan{span: s, start: e.Start, cost: itemCost, err: errText, stack: stack})
+		ot.items = append(ot.items, bufferedSpan{span: s, owner: owner, start: e.Start, cost: itemCost, err: errText, stack: stack})
 		ot.bytes += itemCost
 		c.bytes += itemCost
 		return
@@ -328,6 +368,11 @@ func (c *Collector) recordDroppedFailureLocked(ot *openTrace, parentID string) {
 
 func ownedSpanSet(ot *openTrace, rootID string) map[string]bool {
 	owned := map[string]bool{rootID: true}
+	for _, it := range ot.items {
+		if it.owner == rootID && it.span.SpanID != "" {
+			owned[it.span.SpanID] = true
+		}
+	}
 	for growOwnedSpans(ot, owned) {
 	}
 	return owned
@@ -336,7 +381,7 @@ func ownedSpanSet(ot *openTrace, rootID string) map[string]bool {
 func growOwnedSpans(ot *openTrace, owned map[string]bool) bool {
 	changed := false
 	for _, it := range ot.items {
-		if addOwnedSpan(owned, it.span.SpanID, it.span.ParentID) {
+		if it.owner == "" && addOwnedSpan(owned, it.span.SpanID, it.span.ParentID) {
 			changed = true
 		}
 	}
@@ -364,6 +409,14 @@ func addOwnedSpan(owned map[string]bool, spanID, parentID string) bool {
 	return true
 }
 
+// belongsTo goes by the root the span started under when that is known.
+func (it bufferedSpan) belongsTo(rootID string, owned map[string]bool) bool {
+	if it.owner != "" && rootID != "" {
+		return it.owner == rootID
+	}
+	return belongsToRoot(it.span, rootID, owned)
+}
+
 func belongsToRoot(sp Span, rootID string, owned map[string]bool) bool {
 	if rootID == "" || sp.ParentID == "" {
 		return true
@@ -372,19 +425,20 @@ func belongsToRoot(sp Span, rootID string, owned map[string]bool) bool {
 }
 
 func (c *Collector) extractRootLocked(ot *openTrace, e SpanEnd, root Span) *extractedTrace {
-	owned := ownedSpanSet(ot, root.SpanID)
+	rootID := root.SpanID
+	owned := ownedSpanSet(ot, rootID)
 	ext := &extractedTrace{
 		spans:  make([]Span, 1, len(ot.items)+1),
 		starts: make([]time.Time, 1, len(ot.items)+1),
 	}
 	ext.spans[0], ext.starts[0] = root, e.Start
-	rest, extractedBytes := partitionOwnedSpans(ot.items, root.SpanID, owned, ext)
-	restOv, ovBytes := partitionOwnedOverflow(ot.overflow, root.SpanID, owned, ext)
-	dfCount, dfBytes := consumeOwnedDroppedFailures(ot.droppedFailed, root.SpanID, owned)
+	rest, extractedBytes := partitionOwnedSpans(ot.items, rootID, owned, ext)
+	restOv, ovBytes := partitionOwnedOverflow(ot.overflow, rootID, owned, ext)
+	dfCount, dfBytes := consumeOwnedDroppedFailures(ot.droppedFailed, rootID, owned)
 	ext.failed += dfCount
-	dpBytes := pruneOwnedDroppedParents(ot.droppedParents, owned)
+	dpBytes := pruneOwnedDroppedParents(ot.droppedParents, rootID, owned)
 	hasOther := ot.multiRoot || len(rest) > 0 || len(restOv) > 0 || len(ot.droppedParents) > 0 || len(ot.droppedFailed) > 0
-	restLogs, logBytes := partitionOwnedLogs(ot.logErrs, root.SpanID, owned, hasOther, ext)
+	restLogs, logBytes := partitionOwnedLogs(ot.logErrs, rootID, owned, hasOther, ext)
 	extractedBytes += ovBytes + logBytes + dpBytes + dfBytes
 	if len(rest) == 0 && len(restOv) == 0 && len(restLogs) == 0 && len(ot.droppedParents) == 0 && len(ot.droppedFailed) == 0 {
 		c.remove(ot)
@@ -418,13 +472,13 @@ func consumeOwnedDroppedFailures(df map[string]int, rootID string, owned map[str
 	return count, freed
 }
 
-func pruneOwnedDroppedParents(dp map[string]string, owned map[string]bool) int64 {
+func pruneOwnedDroppedParents(dp map[string]string, rootID string, owned map[string]bool) int64 {
 	if len(dp) == 0 {
 		return 0
 	}
 	var freed int64
 	for sid, pid := range dp {
-		if owned[sid] {
+		if rootID == "" || owned[sid] {
 			freed += int64(32 + len(sid) + len(pid))
 			delete(dp, sid)
 		}
@@ -459,7 +513,7 @@ func partitionOwnedSpans(items []bufferedSpan, rootID string, owned map[string]b
 	var rest []bufferedSpan
 	var extractedBytes int64
 	for _, it := range items {
-		if !belongsToRoot(it.span, rootID, owned) {
+		if !it.belongsTo(rootID, owned) {
 			rest = append(rest, it)
 			continue
 		}

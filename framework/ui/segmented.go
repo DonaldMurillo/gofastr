@@ -4,8 +4,6 @@ import (
 	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
@@ -121,8 +119,4 @@ func SegmentedControl(cfg SegmentedControlConfig) render.HTML {
 	return segmentedStyle.WrapHTML(render.Tag("div", flattenAttrs(wrapAttrs), items...))
 }
 
-var segmentedStyle = registry.RegisterStyle("ui-segmented", segmentedCSS)
-
-func segmentedCSS(_ style.Theme) string {
-	return staticCSS("segmented.css")
-}
+var segmentedStyle = registerStaticCSS("ui-segmented", "segmented.css")

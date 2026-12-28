@@ -85,17 +85,8 @@ func (c *CorePlugin) changePasswordSession(w http.ResponseWriter, r *http.Reques
 	if !c.mgr.requireSessionUser(w, r, sess.UserID) {
 		return nil, false
 	}
-	if sess.PendingTwoFactor {
-		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
-		return nil, false
-	}
-	twoFA, err := c.mgr.twoFactorEnabled(ctx, sess.UserID)
-	if err != nil {
-		writeAuthError(w, r, http.StatusInternalServerError, reasonTwoFactorStateLookupFailed)
-		return nil, false
-	}
-	if twoFA && !sess.TwoFactorVerified {
-		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
+	if status, reason, ok := c.mgr.checkSecondFactor(ctx, sess, reasonTwoFactorStateLookupFailed); !ok {
+		writeAuthError(w, r, status, reason)
 		return nil, false
 	}
 	return sess, true
@@ -269,7 +260,10 @@ func (c *CorePlugin) remint(ctx context.Context, old *Session, email, newHash st
 	return fresh, true
 }
 
-func (m *AuthManager) twoFactorEnabled(ctx context.Context, userID string) (bool, error) {
+// TwoFactorEnabled reports whether any plugin of the manager asks userID for a
+// second step: TwoFAPlugin, a PasskeyPlugin with RequiredFor, or an app's own
+// TwoFactorChecker. A page that needs the step asks this, not one plugin.
+func (m *AuthManager) TwoFactorEnabled(ctx context.Context, userID string) (bool, error) {
 	for _, name := range m.order {
 		checker, ok := m.plugins[name].(TwoFactorChecker)
 		if !ok {

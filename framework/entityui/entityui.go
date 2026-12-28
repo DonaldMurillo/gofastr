@@ -10,10 +10,12 @@ import (
 	"slices"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
 // Host is one app's view of its entities; App.EntityUI implements it.
@@ -65,6 +67,7 @@ type UI struct {
 // built-in tab or action key, an action with no Run, a Kind with neither
 // Input nor Cell, and Jobs on a Host that is not a BulkHost.
 func New(h Host, ext Extensions) (*UI, error) {
+	ui.EnsureCoreRegistered()
 	if h == nil {
 		return nil, fmt.Errorf("entityui: New needs a Host")
 	}
@@ -120,11 +123,10 @@ func (u *UI) WithCreatePath(path func(e *entity.Entity) (string, bool)) *UI {
 
 func (u *UI) createScreenPath(e *entity.Entity, base string) string {
 	if u.createPath != nil {
-		path, ok := u.createPath(e)
-		if !ok {
-			return ""
+		if p, ok := u.createPath(e); ok {
+			return p
 		}
-		return path
+		return ""
 	}
 	return under(base, "create")
 }
@@ -180,6 +182,15 @@ func (u *UI) entityFor(name string) (*entity.Entity, error) {
 	return e, nil
 }
 
+func (u *UI) targetMeta(name string) (*entity.Entity, *meta, bool) {
+	other, err := u.entityFor(name)
+	if err != nil {
+		return nil, nil, false
+	}
+	om, err := u.meta(other.GetName())
+	return other, om, err == nil
+}
+
 var builtinTabs = []string{"edit", "related", "activity", "api"}
 
 func isBuiltinTab(key string) bool { return slices.Contains(builtinTabs, key) }
@@ -192,12 +203,26 @@ func contain(ctx context.Context, entityName, slot string, build func() (render.
 			out = slotFailed(ctx)
 		}
 	}()
-	html, err := build()
+	h, err := build()
 	if err != nil {
 		slog.ErrorContext(ctx, "entityui: slot failed", "entity", entityName, "slot", slot, "error", err)
 		return slotFailed(ctx)
 	}
-	return html
+	return h
+}
+
+func containComponent(ctx context.Context, entityName, slot, nilMsg string, build func(context.Context) (component.Component, error)) render.HTML {
+	return contain(ctx, entityName, slot, func() (render.HTML, error) {
+		cctx := asCaller(ctx)
+		c, err := build(cctx)
+		if err != nil {
+			return "", err
+		}
+		if c == nil {
+			return "", fmt.Errorf("%s", nilMsg)
+		}
+		return renderComponent(cctx, c), nil
+	})
 }
 
 func kindText(ctx context.Context, entityName, field string, text func() string) (out string) {

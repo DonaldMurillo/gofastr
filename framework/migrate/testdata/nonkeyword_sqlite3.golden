@@ -124,6 +124,9 @@ CREATE INDEX IF NOT EXISTS idx_author_tags_tag_id ON author_tags (tag_id);
 }
 ---
 ALTER TABLE lines DROP COLUMN legacy;
+CREATE TEMP TABLE gofastr_rebuild_guard (n INTEGER CONSTRAINT "a table the migrations did not make holds an ON DELETE CASCADE, SET NULL or SET DEFAULT foreign key to lines, and rebuilding lines would delete or unlink its rows, so write this migration by hand" CHECK (n = 0));
+INSERT INTO gofastr_rebuild_guard SELECT count(*) FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type = 'table' AND lower(f."table") = 'lines' AND upper(f.on_delete) IN ('CASCADE', 'SET NULL', 'SET DEFAULT') AND lower(m.name) NOT IN ('authors', 'author_tags', 'lines', 'posts', 'tags');
+DROP TABLE gofastr_rebuild_guard;
 CREATE TABLE lines__rebuild (
 	post_id INTEGER NOT NULL,
 	seq INTEGER NOT NULL,

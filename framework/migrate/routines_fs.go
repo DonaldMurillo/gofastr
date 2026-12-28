@@ -4,11 +4,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"github.com/DonaldMurillo/gofastr/core/bom"
 	"io/fs"
+	"maps"
 	"path"
-	"sort"
+	"slices"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/core/bom"
 )
 
 // RoutineChecksum returns the lowercase-hex sha256 of a routine's Up body, the
@@ -25,6 +27,54 @@ const (
 	dialectPostgres = ".pg"
 	dialectSQLite   = ".sqlite"
 )
+
+type routineFile struct {
+	body    string
+	dialect Dialect
+}
+
+func parseRoutineFile(fsys fs.FS, dir, name string) (routineName string, isDown bool, rf routineFile, err error) {
+	base := strings.TrimSuffix(name, sqlExt)
+	if strings.HasSuffix(base, downPart) {
+		isDown = true
+		base = strings.TrimSuffix(base, downPart)
+	}
+	routineName, dialect, dsuffix := splitDialectSuffix(base)
+	if strings.HasSuffix(routineName, downPart) {
+		return "", false, rf, fmt.Errorf("migrate.RoutinesFS: %q: .down must follow the dialect suffix, immediately before .sql", name)
+	}
+	if dsuffix != "" && dialect == "" {
+		return "", false, rf, fmt.Errorf("migrate.RoutinesFS: %q: unknown dialect suffix %q (want %s or %s)", name, dsuffix, dialectPostgres, dialectSQLite)
+	}
+	body, err := fs.ReadFile(fsys, path.Join(dir, name))
+	if err != nil {
+		return "", false, rf, fmt.Errorf("migrate.RoutinesFS: read %q: %w", name, err)
+	}
+	trimmed := strings.TrimSpace(string(bom.TrimBytes(body)))
+	if trimmed == "" {
+		if isDown {
+			return "", false, rf, fmt.Errorf("migrate.RoutinesFS: %q: down file is empty", name)
+		}
+		return "", false, rf, fmt.Errorf("migrate.RoutinesFS: %q: up file is empty (whitespace only)", name)
+	}
+	return routineName, isDown, routineFile{body: trimmed, dialect: dialect}, nil
+}
+
+func recordRoutineFile(ups, downs map[string]routineFile, name string, isDown bool, rf routineFile) error {
+	if isDown {
+		if _, exists := downs[name]; exists {
+			return fmt.Errorf("migrate.RoutinesFS: routine %q has more than one down file", name)
+		}
+		downs[name] = rf
+		return nil
+	}
+	if _, exists := ups[name]; exists {
+		return fmt.Errorf("migrate.RoutinesFS: routine %q has multiple up definitions (declare exactly one of plain/%s%s/%s%s)",
+			name, dialectPostgres, sqlExt, dialectSQLite, sqlExt)
+	}
+	ups[name] = rf
+	return nil
+}
 
 // RoutinesFS parses the top-level .sql files of dir into routines, sorted by
 // name. The grammar:
@@ -43,90 +93,34 @@ func RoutinesFS(fsys fs.FS, dir string) ([]Routine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("migrate.RoutinesFS: read %q: %w", dir, err)
 	}
-
-	type routineFile struct {
-		body    string
-		dialect Dialect
-	}
-	ups := make(map[string]routineFile, len(entries))
-	downs := make(map[string]routineFile, len(entries))
-
+	ups, downs := make(map[string]routineFile, len(entries)), make(map[string]routineFile, len(entries))
 	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
 		name := e.Name()
-		if strings.HasPrefix(name, ".") {
+		if e.IsDir() || strings.HasPrefix(name, ".") || !strings.HasSuffix(name, sqlExt) {
 			continue
 		}
-		if !strings.HasSuffix(name, sqlExt) {
-			continue
-		}
-
-		base := strings.TrimSuffix(name, sqlExt)
-
-		isDown := false
-		if strings.HasSuffix(base, downPart) {
-			isDown = true
-			base = strings.TrimSuffix(base, downPart)
-		}
-
-		routineName, dialect, dsuffix := splitDialectSuffix(base)
-		if strings.HasSuffix(routineName, downPart) {
-			return nil, fmt.Errorf("migrate.RoutinesFS: %q: .down must follow the dialect suffix, immediately before .sql", name)
-		}
-		if dsuffix != "" && dialect == "" {
-			return nil, fmt.Errorf("migrate.RoutinesFS: %q: unknown dialect suffix %q (want %s or %s)",
-				name, dsuffix, dialectPostgres, dialectSQLite)
-		}
-
-		body, err := fs.ReadFile(fsys, path.Join(dir, name))
+		rname, isDown, rf, err := parseRoutineFile(fsys, dir, name)
 		if err != nil {
-			return nil, fmt.Errorf("migrate.RoutinesFS: read %q: %w", name, err)
+			return nil, err
 		}
-		body = bom.TrimBytes(body)
-		trimmed := strings.TrimSpace(string(body))
-
-		if isDown {
-			if trimmed == "" {
-				return nil, fmt.Errorf("migrate.RoutinesFS: %q: down file is empty", name)
-			}
-			if _, exists := downs[routineName]; exists {
-				return nil, fmt.Errorf("migrate.RoutinesFS: routine %q has more than one down file", routineName)
-			}
-			downs[routineName] = routineFile{body: trimmed, dialect: dialect}
-			continue
+		if err := recordRoutineFile(ups, downs, rname, isDown, rf); err != nil {
+			return nil, err
 		}
-
-		if trimmed == "" {
-			return nil, fmt.Errorf("migrate.RoutinesFS: %q: up file is empty (whitespace only)", name)
-		}
-		_, collision := ups[routineName]
-		if collision {
-			return nil, fmt.Errorf("migrate.RoutinesFS: routine %q has multiple up definitions (declare exactly one of plain/%s%s/%s%s)",
-				routineName, dialectPostgres, sqlExt, dialectSQLite, sqlExt)
-		}
-		ups[routineName] = routineFile{body: trimmed, dialect: dialect}
 	}
-
 	if len(ups) == 0 {
 		return nil, fmt.Errorf("migrate.RoutinesFS: no .sql up files found in %q", dir)
 	}
+	return assembleRoutines(ups, downs)
+}
 
+func assembleRoutines(ups, downs map[string]routineFile) ([]Routine, error) {
 	for name := range downs {
 		if _, ok := ups[name]; !ok {
 			return nil, fmt.Errorf("migrate.RoutinesFS: routine %q has a down file but no up file", name)
 		}
 	}
-
-	names := make([]string, 0, len(ups))
-	for n := range ups {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-
-	out := make([]Routine, 0, len(names))
-	for _, n := range names {
+	out := make([]Routine, 0, len(ups))
+	for _, n := range slices.Sorted(maps.Keys(ups)) {
 		u := ups[n]
 		r := Routine{Name: n, Up: u.body, Dialect: u.dialect}
 		if d, ok := downs[n]; ok {

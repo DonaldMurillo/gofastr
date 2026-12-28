@@ -79,50 +79,55 @@ func CheckStylePrograms(p *contracts.Pass, sheets, tokensFiles []SheetInput) Sty
 	}
 }
 
+type sheetDiagKey struct {
+	rule      string
+	line, col int
+	severity  ownstyle.Severity
+	message   string
+}
+
 func sheetFindings(groups []StyleGroup, srcOf map[string]string) map[string][]ownstyle.Diagnostic {
-	type key struct {
-		rule      string
-		line, col int
-		severity  ownstyle.Severity
-		message   string
-	}
-	seen := map[string]map[key]bool{}
+	seen := map[string]map[sheetDiagKey]bool{}
 	out := map[string][]ownstyle.Diagnostic{}
 	for _, g := range groups {
 		for _, rel := range g.Sheets {
-			src, ok := srcOf[rel]
-			if !ok {
-				continue
-			}
-			for _, d := range ownstyle.Check(rel, src, styleKindFor(rel), g.Tokens) {
-				k := key{d.Rule, d.Line, d.Col, d.Severity, d.Message}
-				if seen[rel][k] {
-					continue
-				}
-				if seen[rel] == nil {
-					seen[rel] = map[key]bool{}
-				}
-				seen[rel][k] = true
-				out[rel] = append(out[rel], d)
+			if src, ok := srcOf[rel]; ok {
+				addSheetDiagnostics(rel, ownstyle.Check(rel, src, styleKindFor(rel), g.Tokens), seen, out)
 			}
 		}
 	}
 	for rel, ds := range out {
-		slices.SortStableFunc(ds, func(a, b ownstyle.Diagnostic) int {
-			if a.Line != b.Line {
-				return a.Line - b.Line
-			}
-			if a.Col != b.Col {
-				return a.Col - b.Col
-			}
-			if a.Rule != b.Rule {
-				return strings.Compare(a.Rule, b.Rule)
-			}
-			return strings.Compare(a.Message, b.Message)
-		})
+		slices.SortStableFunc(ds, compareOwnstyleDiag)
 		out[rel] = ds
 	}
 	return out
+}
+
+func addSheetDiagnostics(rel string, ds []ownstyle.Diagnostic, seen map[string]map[sheetDiagKey]bool, out map[string][]ownstyle.Diagnostic) {
+	for _, d := range ds {
+		k := sheetDiagKey{d.Rule, d.Line, d.Col, d.Severity, d.Message}
+		if seen[rel][k] {
+			continue
+		}
+		if seen[rel] == nil {
+			seen[rel] = map[sheetDiagKey]bool{}
+		}
+		seen[rel][k] = true
+		out[rel] = append(out[rel], d)
+	}
+}
+
+func compareOwnstyleDiag(a, b ownstyle.Diagnostic) int {
+	if a.Line != b.Line {
+		return a.Line - b.Line
+	}
+	if a.Col != b.Col {
+		return a.Col - b.Col
+	}
+	if a.Rule != b.Rule {
+		return strings.Compare(a.Rule, b.Rule)
+	}
+	return strings.Compare(a.Message, b.Message)
 }
 
 func styleKindFor(rel string) ownstyle.Kind {
@@ -135,33 +140,39 @@ func styleKindFor(rel string) ownstyle.Kind {
 func duplicateStyleNames(groups []StyleGroup) map[string][]string {
 	byFile := map[string]map[string]bool{}
 	for _, g := range groups {
-		byName := map[string][]string{}
-		for _, rel := range g.Sheets {
-			name := strings.TrimSuffix(path.Base(rel), ".style.css")
-			byName[name] = append(byName[name], rel)
-		}
-		for _, name := range slices.Sorted(maps.Keys(byName)) {
-			rels := byName[name]
-			if len(rels) < 2 {
-				continue
-			}
-			for _, rel := range rels {
-				if byFile[rel] == nil {
-					byFile[rel] = map[string]bool{}
-				}
-				for _, o := range rels {
-					if o != rel {
-						byFile[rel][o] = true
-					}
-				}
-			}
-		}
+		addGroupDuplicateNames(g.Sheets, byFile)
 	}
 	out := make(map[string][]string, len(byFile))
 	for _, rel := range slices.Sorted(maps.Keys(byFile)) {
 		out[rel] = slices.Sorted(maps.Keys(byFile[rel]))
 	}
 	return out
+}
+
+func addGroupDuplicateNames(sheets []string, byFile map[string]map[string]bool) {
+	byName := map[string][]string{}
+	for _, rel := range sheets {
+		name := strings.TrimSuffix(path.Base(rel), ".style.css")
+		byName[name] = append(byName[name], rel)
+	}
+	for _, name := range slices.Sorted(maps.Keys(byName)) {
+		if rels := byName[name]; len(rels) >= 2 {
+			linkDuplicateSheets(rels, byFile)
+		}
+	}
+}
+
+func linkDuplicateSheets(rels []string, byFile map[string]map[string]bool) {
+	for _, rel := range rels {
+		if byFile[rel] == nil {
+			byFile[rel] = map[string]bool{}
+		}
+		for _, o := range rels {
+			if o != rel {
+				byFile[rel][o] = true
+			}
+		}
+	}
 }
 
 func repeatedLiterals(groups []StyleGroup, srcOf map[string]string) []ownstyle.FileDiagnostic {
@@ -171,12 +182,7 @@ func repeatedLiterals(groups []StyleGroup, srcOf map[string]string) []ownstyle.F
 	}
 	found := map[site]*ownstyle.RepeatedLiteral{}
 	for _, g := range groups {
-		srcs := make([]ownstyle.SheetSource, 0, len(g.Sheets))
-		for _, rel := range g.Sheets {
-			if src, ok := srcOf[rel]; ok {
-				srcs = append(srcs, ownstyle.SheetSource{File: rel, Src: src})
-			}
-		}
+		srcs := groupSheetSources(g.Sheets, srcOf)
 		for _, r := range ownstyle.RepeatedLiteralsIn(srcs, g.Tokens) {
 			k := site{r.File, r.Pos.Line, r.Pos.Col}
 			if prev, ok := found[k]; ok {
@@ -187,11 +193,7 @@ func repeatedLiterals(groups []StyleGroup, srcOf map[string]string) []ownstyle.F
 			found[k] = &r
 		}
 	}
-	keys := make([]site, 0, len(found))
-	for k := range found {
-		keys = append(keys, k)
-	}
-	slices.SortFunc(keys, func(a, b site) int {
+	keys := slices.SortedFunc(maps.Keys(found), func(a, b site) int {
 		if a.file != b.file {
 			return strings.Compare(a.file, b.file)
 		}
@@ -205,6 +207,16 @@ func repeatedLiterals(groups []StyleGroup, srcOf map[string]string) []ownstyle.F
 		out = append(out, found[k].FileDiagnostic())
 	}
 	return out
+}
+
+func groupSheetSources(sheets []string, srcOf map[string]string) []ownstyle.SheetSource {
+	srcs := make([]ownstyle.SheetSource, 0, len(sheets))
+	for _, rel := range sheets {
+		if src, ok := srcOf[rel]; ok {
+			srcs = append(srcs, ownstyle.SheetSource{File: rel, Src: src})
+		}
+	}
+	return srcs
 }
 
 func mergeSortedUnique(a, b []string) []string {
@@ -228,36 +240,43 @@ func inTestdataPath(rel string) bool {
 func OwnedStyleGroups(p *contracts.Pass, sheets, tokensFiles []SheetInput) []StyleGroup {
 	sortInputs(sheets)
 	sortInputs(tokensFiles)
-
 	programs := stylePrograms(p)
 	groups := make([]StyleGroup, 0, len(programs)+1)
 	reachedSheet := make([]bool, len(sheets))
 	reachedToken := make([]bool, len(tokensFiles))
 	for _, prog := range programs {
-		g := StyleGroup{
-			GOOS: prog.platform.GOOS, GOARCH: prog.platform.GOARCH,
-			MainDir: prog.mainDir,
-			Dirs:    slices.Sorted(maps.Keys(prog.dirs)),
+		groups = append(groups, buildProgramGroup(prog, sheets, tokensFiles, reachedSheet, reachedToken))
+	}
+	if rest, ok := buildUnreachedGroup(sheets, tokensFiles, reachedSheet, reachedToken); ok {
+		groups = append(groups, rest)
+	}
+	return groups
+}
+
+func buildProgramGroup(prog styleProgram, sheets, tokensFiles []SheetInput, reachedSheet, reachedToken []bool) StyleGroup {
+	g := StyleGroup{
+		GOOS: prog.platform.GOOS, GOARCH: prog.platform.GOARCH,
+		MainDir: prog.mainDir, Dirs: slices.Sorted(maps.Keys(prog.dirs)),
+	}
+	for i, s := range sheets {
+		if prog.dirs[path.Dir(s.Path)] {
+			g.Sheets = append(g.Sheets, s.Path)
+			reachedSheet[i] = true
 		}
-		for i, s := range sheets {
-			if prog.dirs[path.Dir(s.Path)] {
-				g.Sheets = append(g.Sheets, s.Path)
-				reachedSheet[i] = true
-			}
-		}
-		srcs := []ownstyle.SheetSource{}
-		for i, t := range tokensFiles {
-			if !prog.dirs[path.Dir(t.Path)] {
-				continue
-			}
+	}
+	srcs := []ownstyle.SheetSource{}
+	for i, t := range tokensFiles {
+		if prog.dirs[path.Dir(t.Path)] {
 			g.TokensFiles = append(g.TokensFiles, t.Path)
 			reachedToken[i] = true
 			srcs = append(srcs, ownstyle.SheetSource{File: t.Path, Src: t.Src})
 		}
-		g.ParsedTokens, g.AppTokens, g.TokenFindings = ownstyle.CheckTokenFiles(srcs, ownedStyleTokens())
-		g.Tokens = ownstyle.CheckTokens(ownedStyleTokens(), g.AppTokens)
-		groups = append(groups, g)
 	}
+	finalizeTokenGroup(&g, srcs)
+	return g
+}
+
+func buildUnreachedGroup(sheets, tokensFiles []SheetInput, reachedSheet, reachedToken []bool) (StyleGroup, bool) {
 	var rest StyleGroup
 	srcs := []ownstyle.SheetSource{}
 	for i, s := range sheets {
@@ -266,18 +285,21 @@ func OwnedStyleGroups(p *contracts.Pass, sheets, tokensFiles []SheetInput) []Sty
 		}
 	}
 	for i, t := range tokensFiles {
-		if reachedToken[i] {
-			continue
+		if !reachedToken[i] {
+			rest.TokensFiles = append(rest.TokensFiles, t.Path)
+			srcs = append(srcs, ownstyle.SheetSource{File: t.Path, Src: t.Src})
 		}
-		rest.TokensFiles = append(rest.TokensFiles, t.Path)
-		srcs = append(srcs, ownstyle.SheetSource{File: t.Path, Src: t.Src})
 	}
-	if len(rest.Sheets) > 0 || len(rest.TokensFiles) > 0 {
-		rest.ParsedTokens, rest.AppTokens, rest.TokenFindings = ownstyle.CheckTokenFiles(srcs, ownedStyleTokens())
-		rest.Tokens = ownstyle.CheckTokens(ownedStyleTokens(), rest.AppTokens)
-		groups = append(groups, rest)
+	if len(rest.Sheets) == 0 && len(rest.TokensFiles) == 0 {
+		return StyleGroup{}, false
 	}
-	return groups
+	finalizeTokenGroup(&rest, srcs)
+	return rest, true
+}
+
+func finalizeTokenGroup(g *StyleGroup, srcs []ownstyle.SheetSource) {
+	g.ParsedTokens, g.AppTokens, g.TokenFindings = ownstyle.CheckTokenFiles(srcs, ownedStyleTokens())
+	g.Tokens = ownstyle.CheckTokens(ownedStyleTokens(), g.AppTokens)
 }
 
 func sortInputs(in []SheetInput) {
@@ -293,6 +315,21 @@ type styleProgram struct {
 }
 
 func stylePrograms(p *contracts.Pass) []styleProgram {
+	filesOfDir, dirOfImport := indexStyleDirs(p)
+	mains := styleMainDirs(filesOfDir)
+	var out []styleProgram
+	for _, mainDir := range slices.Sorted(maps.Keys(mains)) {
+		for _, plat := range stylePlatforms {
+			if dirBuildsMain(filesOfDir[mainDir], plat) {
+				dirs := reachableStyleDirs(p, mainDir, plat, filesOfDir, dirOfImport)
+				out = append(out, styleProgram{platform: plat, mainDir: mainDir, dirs: dirs})
+			}
+		}
+	}
+	return out
+}
+
+func indexStyleDirs(p *contracts.Pass) (map[string][]styleGoFile, map[string]string) {
 	resolver := newStyleModuleResolver()
 	filesOfDir := map[string][]styleGoFile{}
 	dirOfImport := map[string]string{}
@@ -313,13 +350,14 @@ func stylePrograms(p *contracts.Pass) []styleProgram {
 		absOfDir[dir] = filepath.Dir(f.Abs)
 	}
 	for _, dir := range slices.Sorted(maps.Keys(filesOfDir)) {
-		if ip := resolver.importPathFor(absOfDir[dir]); ip != "" {
-			if _, known := dirOfImport[ip]; !known {
-				dirOfImport[ip] = dir
-			}
+		if ip := resolver.importPathFor(absOfDir[dir]); ip != "" && dirOfImport[ip] == "" {
+			dirOfImport[ip] = dir
 		}
 	}
+	return filesOfDir, dirOfImport
+}
 
+func styleMainDirs(filesOfDir map[string][]styleGoFile) map[string]bool {
 	mains := map[string]bool{}
 	for dir, files := range filesOfDir {
 		for _, sf := range files {
@@ -329,46 +367,45 @@ func stylePrograms(p *contracts.Pass) []styleProgram {
 			}
 		}
 	}
-	var out []styleProgram
-	for _, mainDir := range slices.Sorted(maps.Keys(mains)) {
-		for _, plat := range stylePlatforms {
-			buildsMain := false
-			for _, sf := range filesOfDir[mainDir] {
-				if sf.pkg == "main" && sf.build.buildsOn(plat) {
-					buildsMain = true
-					break
-				}
-			}
-			if !buildsMain {
-				continue
-			}
-			dirs := map[string]bool{mainDir: true}
-			queue := []string{mainDir}
-			for len(queue) > 0 {
-				d := queue[0]
-				queue = queue[1:]
-				for _, sf := range filesOfDir[d] {
-					if !sf.build.buildsOn(plat) {
-						continue
-					}
-					file, ok := p.AST(sf.rel)
-					if !ok {
-						continue
-					}
-					for _, imp := range importsOf(file) {
-						target, resolves := dirOfImport[imp]
-						if !resolves || dirs[target] {
-							continue
-						}
-						dirs[target] = true
-						queue = append(queue, target)
-					}
-				}
-			}
-			out = append(out, styleProgram{platform: plat, mainDir: mainDir, dirs: dirs})
+	return mains
+}
+
+func dirBuildsMain(files []styleGoFile, plat stylePlatform) bool {
+	for _, sf := range files {
+		if sf.pkg == "main" && sf.build.buildsOn(plat) {
+			return true
 		}
 	}
-	return out
+	return false
+}
+
+func reachableStyleDirs(p *contracts.Pass, mainDir string, plat stylePlatform, filesOfDir map[string][]styleGoFile, dirOfImport map[string]string) map[string]bool {
+	dirs := map[string]bool{mainDir: true}
+	for queue := []string{mainDir}; len(queue) > 0; {
+		d := queue[0]
+		queue = queue[1:]
+		queue = expandStyleDirImports(p, filesOfDir[d], plat, dirOfImport, dirs, queue)
+	}
+	return dirs
+}
+
+func expandStyleDirImports(p *contracts.Pass, files []styleGoFile, plat stylePlatform, dirOfImport map[string]string, dirs map[string]bool, queue []string) []string {
+	for _, sf := range files {
+		if !sf.build.buildsOn(plat) {
+			continue
+		}
+		file, ok := p.AST(sf.rel)
+		if !ok {
+			continue
+		}
+		for _, imp := range importsOf(file) {
+			if target, resolves := dirOfImport[imp]; resolves && !dirs[target] {
+				dirs[target] = true
+				queue = append(queue, target)
+			}
+		}
+	}
+	return queue
 }
 
 type styleGoFile struct {
@@ -392,9 +429,7 @@ func renderDuplicateStyleNames(dups map[string][]string) []contracts.Diagnostic 
 	for _, rel := range slices.Sorted(maps.Keys(dups)) {
 		name := strings.TrimSuffix(path.Base(rel), ".style.css")
 		out = append(out, contracts.Diagnostic{
-			RuleID: contracts.RuleDuplicateStyleName,
-			File:   rel,
-			Line:   1,
+			RuleID: contracts.RuleDuplicateStyleName, File: rel, Line: 1,
 			Message: fmt.Sprintf("an owned style named %q also lives at %s; owned style names are unique within one program (the second ownstyle.Must panics at init)",
 				name, strings.Join(dups[rel], ", ")),
 		})

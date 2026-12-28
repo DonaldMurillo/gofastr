@@ -67,7 +67,7 @@ func rowsRefusal(op journal.Op, err error) (Result, bool) {
 		constraint, columns := m[len(m)-1][1], m[len(m)-1][2]
 		if constraint == "UNIQUE" {
 			return invalid("the edit was refused: rows repeat a value in %s, which must be unique", columns).
-				withHint("change or delete the repeating rows, or send the edit without the unique"), true
+				withHint(uniqueConstraintHint(op)), true
 		}
 		return invalid("the edit was refused: a row has no value for %s, which is required", columns).
 			withHint("give every row a value, or make the field optional, then send the edit again"), true
@@ -86,4 +86,11 @@ func rowsRefusal(op journal.Op, err error) (Result, bool) {
 	}
 	return invalid("the edit was refused: a row points at a related row that does not exist").
 		withHint("add the related row first, or fix the id"), true
+}
+
+func uniqueConstraintHint(op journal.Op) string {
+	if op == journal.OpAddSeed {
+		return "give each seed row a distinct value that is not already in the table, then send add_seed again"
+	}
+	return "change or delete the repeating rows, or send the edit without the unique"
 }

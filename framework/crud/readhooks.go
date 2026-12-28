@@ -185,9 +185,7 @@ func hookScopeSubquery(qualifier, table string, key []string, clauses []hook.Whe
 		return "1 = 0", nil
 	}
 	qb := query.Select(key...).From(table)
-	for _, c := range clauses {
-		qb.Where(c.SQL, c.Args...)
-	}
+	applyWhereClauses(qb, clauses)
 	sub, args := qb.Build()
 	lhs := make([]string, len(key))
 	for i, k := range key {
@@ -275,62 +273,72 @@ func (ch *CrudHandler) applyChildReadHooksUnder(ctx context.Context, nodes []*In
 		return nil
 	}
 	for _, node := range mergeHookRelations(nodes) {
-		if node == nil || node.Target == nil {
-			continue
+		if err := ch.applyChildNodeReadHooks(ctx, node, rows, keyOf); err != nil {
+			return err
 		}
-		childKeyOf := ch.wireConverterOf(node.Target)
-		childRows := attachedRows(rows, keyOf(node.Relation.Name))
-		if len(childRows) == 0 {
-			continue
+	}
+	return nil
+}
+
+func (ch *CrudHandler) applyChildNodeReadHooks(ctx context.Context, node *IncludeNode, rows []map[string]any, keyOf func(string) string) error {
+	if node == nil || node.Target == nil {
+		return nil
+	}
+	childKeyOf := ch.wireConverterOf(node.Target)
+	childRows := attachedRows(rows, keyOf(node.Relation.Name))
+	if len(childRows) == 0 {
+		return nil
+	}
+	maskRows(hookCtx(ctx), node.Target, childKeyOf, childRows)
+	var reg *hook.HookRegistry
+	if ch.ChildHooks != nil {
+		reg = ch.ChildHooks(node.Target.GetName())
+	}
+	if reg != nil {
+		var err error
+		if childRows, err = ch.runChildAfterList(ctx, reg, node, childKeyOf, childRows); err != nil {
+			return err
 		}
-		maskRows(hookCtx(ctx), node.Target, childKeyOf, childRows)
-		var reg *hook.HookRegistry
-		if ch.ChildHooks != nil {
-			reg = ch.ChildHooks(node.Target.GetName())
+		if err := ch.runChildAfterGet(ctx, reg, node, childKeyOf, childRows); err != nil {
+			return err
 		}
-		if reg == nil {
-			if err := ch.applyChildReadHooksUnder(ctx, node.Children, childRows, childKeyOf); err != nil {
-				return err
-			}
-			continue
+	}
+	return ch.applyChildReadHooksUnder(ctx, node.Children, childRows, childKeyOf)
+}
+
+func (ch *CrudHandler) runChildAfterList(ctx context.Context, reg *hook.HookRegistry, node *IncludeNode, conv func(string) string, childRows []map[string]any) ([]map[string]any, error) {
+	if len(reg.HooksFor(hook.AfterList)) == 0 {
+		return childRows, nil
+	}
+	before := append([]map[string]any(nil), childRows...)
+	payload := &hook.ListPayload{Request: ch.requestFrom(ctx), Results: childRows}
+	if err := runHooks(reg, hookCtx(ctx), hook.AfterList, payload); err != nil {
+		return nil, fmt.Errorf("include %s: after-list hook: %w", node.Relation.Name, err)
+	}
+	keys := node.Target.KeyColumns()
+	wire := make([]string, len(keys))
+	for i, k := range keys {
+		wire[i] = conv(k)
+	}
+	if err := reattachHookResults(node.Relation.Name, wire, before, payload.Results); err != nil {
+		return nil, err
+	}
+	return before, nil
+}
+
+func (ch *CrudHandler) runChildAfterGet(ctx context.Context, reg *hook.HookRegistry, node *IncludeNode, conv func(string) string, childRows []map[string]any) error {
+	toOne := node.Relation.Type == entity.RelHasOne || node.Relation.Type == entity.RelManyToOne
+	if !toOne || len(reg.HooksFor(hook.AfterGet)) == 0 {
+		return nil
+	}
+	req, keys := ch.requestFrom(ctx), node.Target.KeyColumns()
+	for i, child := range childRows {
+		id, _ := entity.RowKey(child, keys, conv)
+		payload := &hook.GetPayload{Request: req, ID: id, Result: child}
+		if err := runHooks(reg, hookCtx(ctx), hook.AfterGet, payload); err != nil {
+			return fmt.Errorf("include %s: after-get hook: %w", node.Relation.Name, err)
 		}
-		if len(reg.HooksFor(hook.AfterList)) > 0 {
-			before := append([]map[string]any(nil), childRows...)
-			payload := &hook.ListPayload{
-				Request: ch.requestFrom(ctx),
-				Results: childRows,
-			}
-			if err := runHooks(reg, hookCtx(ctx), hook.AfterList, payload); err != nil {
-				return fmt.Errorf("include %s: after-list hook: %w", node.Relation.Name, err)
-			}
-			conv := ch.wireConverterOf(node.Target)
-			keys := node.Target.KeyColumns()
-			wire := make([]string, len(keys))
-			for i, k := range keys {
-				wire[i] = conv(k)
-			}
-			if err := reattachHookResults(node.Relation.Name, wire, before, payload.Results); err != nil {
-				return err
-			}
-			childRows = before
-		}
-		toOne := node.Relation.Type == entity.RelHasOne || node.Relation.Type == entity.RelManyToOne
-		if toOne && len(reg.HooksFor(hook.AfterGet)) > 0 {
-			req := ch.requestFrom(ctx)
-			keys := node.Target.KeyColumns()
-			conv := ch.wireConverterOf(node.Target)
-			for i, child := range childRows {
-				id, _ := entity.RowKey(child, keys, conv)
-				payload := &hook.GetPayload{Request: req, ID: id, Result: child}
-				if err := runHooks(reg, hookCtx(ctx), hook.AfterGet, payload); err != nil {
-					return fmt.Errorf("include %s: after-get hook: %w", node.Relation.Name, err)
-				}
-				if err := foldHookRow(node.Relation.Name, i, child, payload.Result); err != nil {
-					return err
-				}
-			}
-		}
-		if err := ch.applyChildReadHooksUnder(ctx, node.Children, childRows, childKeyOf); err != nil {
+		if err := foldHookRow(node.Relation.Name, i, child, payload.Result); err != nil {
 			return err
 		}
 	}
@@ -359,32 +367,8 @@ func mergeHookRelations(nodes []*IncludeNode) []*IncludeNode {
 func attachedRows(rows []map[string]any, key string) []map[string]any {
 	seen := map[uintptr]bool{}
 	var out []map[string]any
-	add := func(m map[string]any) {
-		if m == nil {
-			return
-		}
-		p := reflect.ValueOf(m).Pointer()
-		if seen[p] {
-			return
-		}
-		seen[p] = true
-		out = append(out, m)
-	}
 	for _, row := range rows {
-		switch v := row[key].(type) {
-		case map[string]any:
-			add(v)
-		case []map[string]any:
-			for _, m := range v {
-				add(m)
-			}
-		case []any:
-			for _, e := range v {
-				if m, ok := e.(map[string]any); ok {
-					add(m)
-				}
-			}
-		}
+		out = appendUniqueMaps(row[key], seen, out)
 	}
 	return out
 }
@@ -410,31 +394,60 @@ func (ch *CrudHandler) runResponseHooks(r *http.Request, result map[string]any) 
 	return payload.Result, nil
 }
 
-func reattachHookResults(relation string, pkKeys []string, original, returned []map[string]any) error {
-	pkKey := strings.Join(pkKeys, ", ")
-	if len(returned) != len(original) {
-		return fmt.Errorf(
-			"include %s: after-list hook changed the row count (%d → %d); "+
-				"an eager-loaded relation cannot drop or add rows because each is already "+
-				"keyed to its parent: filter in the child's own BeforeList, or use Hidden",
-			relation, len(original), len(returned))
-	}
-	origAt := make(map[uintptr]int, len(original))
-	byPK := make(map[string][]int, len(original))
-	pkUsable := len(pkKeys) > 0
-	for i, row := range original {
-		origAt[reflect.ValueOf(row).Pointer()] = i
-		if !pkUsable {
-			continue
-		}
-		id, ok := entity.RowKey(row, pkKeys, nil)
-		if !ok {
-			pkUsable = false
-			continue
-		}
-		byPK[id] = append(byPK[id], i)
-	}
+type hookRowIndex struct {
+	origAt   map[uintptr]int
+	byPK     map[string][]int
+	pkKeys   []string
+	pkKey    string
+	pkUsable bool
+}
 
+func indexHookRows(pkKeys []string, original []map[string]any) hookRowIndex {
+	idx := hookRowIndex{
+		origAt:   make(map[uintptr]int, len(original)),
+		byPK:     make(map[string][]int, len(original)),
+		pkKeys:   pkKeys,
+		pkKey:    strings.Join(pkKeys, ", "),
+		pkUsable: len(pkKeys) > 0,
+	}
+	for i, row := range original {
+		idx.origAt[reflect.ValueOf(row).Pointer()] = i
+		if !idx.pkUsable {
+			continue
+		}
+		if id, ok := entity.RowKey(row, pkKeys, nil); ok {
+			idx.byPK[id] = append(idx.byPK[id], i)
+		} else {
+			idx.pkUsable = false
+		}
+	}
+	return idx
+}
+
+func (idx hookRowIndex) matchByPK(relation string, want map[string]any, claimed map[int]bool) (int, error) {
+	if !idx.pkUsable {
+		return -1, fmt.Errorf("include %s: after-list hook replaced a row, but these rows carry no %q to match it against: mutate the row in place instead", relation, idx.pkKey)
+	}
+	v, has := entity.RowKey(want, idx.pkKeys, nil)
+	if !has {
+		return -1, fmt.Errorf("include %s: after-list hook returned a row without its %q, so it cannot be matched to the parent that references it: keep the id when projecting", relation, idx.pkKey)
+	}
+	for _, cand := range idx.byPK[v] {
+		if !claimed[cand] {
+			return cand, nil
+		}
+	}
+	if _, known := idx.byPK[v]; known {
+		return -1, fmt.Errorf("include %s: after-list hook returned %s=%v more often than the query did; each eager-loaded row is keyed to its parent and must appear once", relation, idx.pkKey, v)
+	}
+	return -1, fmt.Errorf("include %s: after-list hook returned a row (%s=%v) that was not among the eager-loaded rows; an include cannot introduce rows", relation, idx.pkKey, v)
+}
+
+func reattachHookResults(relation string, pkKeys []string, original, returned []map[string]any) error {
+	if len(returned) != len(original) {
+		return fmt.Errorf("include %s: after-list hook changed the row count (%d → %d); an eager-loaded relation cannot drop or add rows because each is already keyed to its parent: filter in the child's own BeforeList, or use Hidden", relation, len(original), len(returned))
+	}
+	idx := indexHookRows(pkKeys, original)
 	type replacement struct {
 		at   int
 		want map[string]any
@@ -445,47 +458,16 @@ func reattachHookResults(relation string, pkKeys []string, original, returned []
 		if want == nil {
 			return fmt.Errorf("include %s: after-list hook nil'd row %d", relation, i)
 		}
-		at, ok := origAt[reflect.ValueOf(want).Pointer()]
+		at, ok := idx.origAt[reflect.ValueOf(want).Pointer()]
 		if !ok {
-			if !pkUsable {
-				return fmt.Errorf(
-					"include %s: after-list hook replaced a row, but these rows carry no %q to "+
-						"match it against: mutate the row in place instead",
-					relation, pkKey)
-			}
-			v, has := entity.RowKey(want, pkKeys, nil)
-			if !has {
-				return fmt.Errorf(
-					"include %s: after-list hook returned a row without its %q, so it cannot be "+
-						"matched to the parent that references it: keep the id when projecting",
-					relation, pkKey)
-			}
-			at, ok = -1, false
-			for _, cand := range byPK[v] {
-				if !claimed[cand] {
-					at, ok = cand, true
-					break
-				}
-			}
-			if !ok {
-				if _, known := byPK[v]; known {
-					return fmt.Errorf(
-						"include %s: after-list hook returned %s=%v more often than the query did; "+
-							"each eager-loaded row is keyed to its parent and must appear once",
-						relation, pkKey, v)
-				}
-				return fmt.Errorf(
-					"include %s: after-list hook returned a row (%s=%v) that was not among the "+
-						"eager-loaded rows; an include cannot introduce rows",
-					relation, pkKey, v)
+			var err error
+			if at, err = idx.matchByPK(relation, want, claimed); err != nil {
+				return err
 			}
 			folds = append(folds, replacement{at: at, want: want})
 		}
 		if claimed[at] {
-			return fmt.Errorf(
-				"include %s: after-list hook returned the same row twice; each eager-loaded row "+
-					"is keyed to its parent and must appear once",
-				relation)
+			return fmt.Errorf("include %s: after-list hook returned the same row twice; each eager-loaded row is keyed to its parent and must appear once", relation)
 		}
 		claimed[at] = true
 	}
@@ -504,9 +486,7 @@ func foldHookRow(relation string, i int, row, want map[string]any) error {
 	if sameMap(row, want) {
 		return nil
 	}
-	for k := range row {
-		delete(row, k)
-	}
+	clear(row)
 	maps.Copy(row, want)
 	return nil
 }
@@ -554,9 +534,7 @@ func (ch *CrudHandler) cascadeNodes(ent *entity.Entity, keyOf func(string) strin
 			continue
 		}
 		nodes = append(nodes, &IncludeNode{
-			Name:     rel.Name,
-			Relation: rel,
-			Target:   target,
+			Name: rel.Name, Relation: rel, Target: target,
 			Children: ch.cascadeNodes(target, ch.wireConverterOf(target), childRows),
 		})
 	}

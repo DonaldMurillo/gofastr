@@ -12,12 +12,10 @@ package headless
 // itself serves.
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -25,158 +23,9 @@ import (
 
 	"github.com/chromedp/chromedp"
 
-	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
-
-// behaviorBrowserCtx opens a warm pooled window in the test binary's shared
-// Chrome (chromedptest keeps one per allocator option set, isolates each test
-// in its own BrowserContext while checked out, and resets state on return)
-// and gates concurrent top-level tests through chromedptest.Parallel.
-func behaviorBrowserCtx(t *testing.T) context.Context {
-	t.Helper()
-	chromedptest.Parallel(t)
-	execPath := chromedptest.BrowserPath(t)
-	return chromedptest.Context(t, chromedptest.Reusable(), chromedptest.AllocatorOptions(chromedp.ExecPath(execPath)))
-}
-
-// freshBehaviorBrowserCtx opens a non-reusable isolated BrowserContext for
-// tests that install irreversible target hooks (such as
-// page.AddScriptToEvaluateOnNewDocument).
-func freshBehaviorBrowserCtx(t *testing.T) context.Context {
-	t.Helper()
-	chromedptest.Parallel(t)
-	execPath := chromedptest.BrowserPath(t)
-	return chromedptest.Context(t, chromedptest.AllocatorOptions(chromedp.ExecPath(execPath)))
-}
-
-// behaviorServer serves the runtime, the headless module (counting
-// every fetch), every other module by name, and one page built from
-// body. The page carries the inline #gofastr-behaviors block in the
-// head, the shape an export or the embed frame ships.
-type behaviorServer struct {
-	srv  *httptest.Server
-	hits atomic.Int32
-}
-
-func startBehaviorServer(t *testing.T, body string, extra ...func(mux *http.ServeMux)) *behaviorServer {
-	t.Helper()
-	chromedptest.Parallel(t)
-	js, err := runtime.RuntimeJS()
-	if err != nil {
-		t.Fatal(err)
-	}
-	mod, ok := runtime.Module(BehaviorName)
-	if !ok {
-		t.Fatalf("%s is not served by runtime.Module: the registration is not live in this binary", BehaviorName)
-	}
-	block := runtime.BehaviorsJSON()
-	if block == nil {
-		t.Fatal("runtime.BehaviorsJSON returned nil: the headless behaviour is not registered in this binary")
-	}
-	b := &behaviorServer{}
-	mux := http.NewServeMux()
-	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/javascript")
-		w.Write([]byte(js))
-	})
-	// Mutation endpoints for the action tests: a real 204 commits, a
-	// real 422 rolls back. The action primitive forwards these the
-	// way it forwards any app endpoint, so the announcement is driven
-	// by a genuine response, not a synthetic event.
-	mux.HandleFunc("/__hui/ok", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	})
-	mux.HandleFunc("/__hui/fail", func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "no", http.StatusUnprocessableEntity)
-	})
-	mux.HandleFunc("/__gofastr/runtime/headless.js", func(w http.ResponseWriter, r *http.Request) {
-		b.hits.Add(1)
-		w.Header().Set("Content-Type", "application/javascript")
-		w.Write([]byte(mod))
-	})
-	// Any other module the kernel decides to load must get JavaScript,
-	// not page HTML: an HTML body in a <script> is an uncaught
-	// SyntaxError with nothing to do with the behaviour under test.
-	mux.HandleFunc("/__gofastr/runtime/", func(w http.ResponseWriter, r *http.Request) {
-		name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/__gofastr/runtime/"), ".js")
-		w.Header().Set("Content-Type", "application/javascript")
-		if src, ok := runtime.Module(name); ok {
-			w.Write([]byte(src))
-			return
-		}
-		http.NotFound(w, r)
-	})
-	for _, add := range extra {
-		add(mux)
-	}
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, `<!doctype html><html><head><title>headless</title>`+
-			`<script type="application/json" id="gofastr-behaviors">%s</script></head><body>`+
-			`<main role="main"><span id="ready">ready</span>%s</main>`+
-			`<script src="/__gofastr/runtime.js"></script></body></html>`, block, body)
-	})
-	b.srv = httptest.NewServer(mux)
-	t.Cleanup(b.srv.Close)
-	return b
-}
-
-// behaviorPage navigates and waits for the parsed page.
-func behaviorPage(t *testing.T, b *behaviorServer) context.Context {
-	t.Helper()
-	ctx := behaviorBrowserCtx(t)
-	if err := chromedp.Do(ctx,
-		chromedp.Navigate(b.srv.URL+"/"),
-		chromedp.WaitVisible(chromedp.ID(`ready`)),
-	); err != nil {
-		t.Fatalf("chromedp: %v", err)
-	}
-	return ctx
-}
-
-// pollTrue evaluates js (a boolean expression) until it is true or the
-// bounded budget runs out. Polls instead of sleeping a fixed settle.
-func pollTrue(ctx context.Context, js string) bool {
-	for range 40 {
-		var v bool
-		if err := chromedp.Do(ctx, chromedptest.EvalInto(js, &v)); err == nil && v {
-			return true
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	return false
-}
-
-// readMenuRadioStates reads every menuitemradio matching selector into a
-// label → aria-checked map, the read the menu radio-group tests share.
-func readMenuRadioStates(t *testing.T, ctx context.Context, selector string) map[string]string {
-	t.Helper()
-	var state string
-	if err := chromedp.Do(ctx, chromedptest.EvalInto(`JSON.stringify(Array.from(
-		document.querySelectorAll('`+selector+`')
-	).map(r => [r.textContent.trim(), r.getAttribute('aria-checked')]))`, &state)); err != nil {
-		t.Fatal(err)
-	}
-	var pairs [][2]string
-	if err := json.Unmarshal([]byte(state), &pairs); err != nil {
-		t.Fatal(err)
-	}
-	out := map[string]string{}
-	for _, p := range pairs {
-		out[p[0]] = p[1]
-	}
-	return out
-}
-
-const moduleLoadedExpr = `!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.headless)`
-
-// bootSettledExpr is true once the kernel's initial pass has run:
-// readyState left "loading" means DOMContentLoaded fired, and the
-// module scan it triggers is synchronous, so a marker on the page has
-// started its fetch by the time this flips.
-const bootSettledExpr = `(document.readyState === 'interactive' || document.readyState === 'complete') && !!window.__gofastr`
 
 // A page whose DOM carries a marker fetches the module exactly once,
 // and a page without one never does. The second half is the waste the
@@ -484,7 +333,7 @@ func TestE2E_DropListsFilesAndSaysHowMany(t *testing.T) {
 	b := startBehaviorServer(t, string(FileUpload(FileUploadProps{
 		Name: "backup", ID: "backup", Multiple: true,
 		Label: "Drag archives here, or ", CTA: "choose files",
-		Hint: ".tar.gz up to 2 GB", Accept: ".tar.gz",
+		Hint: "Text files", Accept: ".txt, text/csv, text/markdown",
 	}, nil))+string(FileUpload(FileUploadProps{
 		Name: "single", ID: "single",
 		Label: "Drag one archive here, or ", CTA: "choose a file",
@@ -622,6 +471,75 @@ func TestE2E_DropRefusesALargeFileAndTakesOneBack(t *testing.T) {
 		if got := pick(step.name, step.size); got != step.want {
 			t.Errorf("after %q: %q, want %q", step.name, got, step.want)
 		}
+	}
+}
+
+// A file chosen before the module loads is checked as it arrives, and a
+// refusal tells the page's other change listeners the field is empty.
+func TestE2E_LateUploadCheckAnnouncesTheEmptyField(t *testing.T) {
+	b := startBehaviorServer(t, `<div data-hui-field>`+string(FileUpload(FileUploadProps{
+		Name: "backup", ID: "backup", Label: "Drag an archive here", Accept: ".zip", Clearable: true,
+	}, nil))+`</div><script>{
+		const dt = new DataTransfer(), input = document.getElementById('backup');
+		dt.items.add(new File(['a'], 'notes.txt', {type: 'text/plain'}));
+		input.files = dt.files;
+		document.addEventListener('change', e => { window.__heard = e.target.files.length; });
+	}</script>`)
+	ctx := behaviorPage(t, b)
+	if !pollTrue(ctx, moduleLoadedExpr+` && !!window.__gofastr.loadedModules['headless-upload']`) {
+		t.Fatal("the modules never loaded")
+	}
+	got := evalString(t, ctx, `[document.getElementById('backup').files.length, window.__heard,
+		document.querySelectorAll('[data-hui-drop-error]').length, document.querySelector('[data-hui-drop-list]').children.length].join('|')`)
+	if got != "0|0|1|0" {
+		t.Errorf("files|files other listeners saw|errors|names = %s, want 0|0|1|0", got)
+	}
+}
+
+// Every refused file holds its form back, not only the first one's: a
+// field with no Remove button cannot, and the next one still does.
+func TestE2E_EveryRefusedFileHoldsTheForm(t *testing.T) {
+	field := func(id string, clearable bool) string {
+		return `<div data-hui-field>` + string(FileUpload(FileUploadProps{
+			Name: id, ID: id, Label: "Drag " + id, Accept: ".zip", Clearable: clearable,
+		}, nil)) + `</div>`
+	}
+	// The third field belongs to the form from outside it.
+	outside := strings.Replace(field("three", true), `<input `, `<input form="f" `, 1)
+	b := startBehaviorServer(t, `<form id="f" onsubmit="event.preventDefault(); window.__sent = 1">`+field("one", false)+field("two", true)+`<button>Send</button></form>`+outside)
+	ctx := behaviorPage(t, b)
+	// formerrors clears a field's error as the reader changes it, and must
+	// leave the one this pick just caused.
+	if !pollTrue(ctx, `(window.__gofastr.loadModule('formerrors'), true)`) ||
+		!pollTrue(ctx, moduleLoadedExpr+` && !!window.__gofastr.loadedModules['headless-upload'] && !!window.__gofastr.loadedModules.formerrors`) {
+		t.Fatal("the modules never loaded")
+	}
+	got := evalString(t, ctx, `(() => {
+		window.__sent = 0;
+		const pick = (id) => {
+			const dt = new DataTransfer(), input = document.getElementById(id);
+			dt.items.add(new File(['a'], 'notes.txt', {type: 'text/plain'}));
+			input.files = dt.files;
+			input.dispatchEvent(new Event('change', {bubbles: true}));
+			return input;
+		};
+		pick('one');
+		pick('two');
+		const f = document.getElementById('f');
+		f.requestSubmit();
+		const errors = document.querySelectorAll('[data-hui-drop-error]').length;
+		document.querySelector('#f [data-hui-drop-clear]:not([hidden])')?.click();
+		pick('three');
+		f.requestSubmit();
+		const held = errors + '|' + window.__sent;
+		// A release behind this module never sent the type sentence.
+		document.getElementById('one').closest('[data-hui-drop]').removeAttribute('data-hui-drop-type');
+		let threw = '';
+		window.addEventListener('error', e => { threw = e.message; });
+		return [held, pick('one').files.length, threw].join('|');
+	})()`)
+	if got != "2|0|1|" {
+		t.Errorf("errors|sent|files kept by a field with no type sentence|its error = %s, want 2|0|1|", got)
 	}
 }
 

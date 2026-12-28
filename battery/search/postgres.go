@@ -8,11 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
-	"regexp"
+
 	"sort"
 	"strings"
 	"unicode"
 
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
@@ -49,7 +50,7 @@ type PostgresConfig struct {
 	WeightedFields map[string]byte
 }
 
-var langRe = regexp.MustCompile(`^[a-z_]+$`)
+var langRe = lazyre.Pattern{Expr: `^[a-z_]+$`}
 
 // NewPostgres constructs a PostgresSearch, validating the table
 // identifier (via the same core/query.SafeIdent used across the
@@ -103,11 +104,26 @@ func NewPostgres(db *sql.DB, cfg PostgresConfig) (*PostgresSearch, error) {
 	}, nil
 }
 
-func pgName(s string) string {
-	if len(s) > 63 {
-		return s[:63]
+func splitPGIdent(s string) (schema, base string) {
+	if i := strings.LastIndexByte(s, '.'); i >= 0 {
+		return s[:i], s[i+1:]
 	}
-	return s
+	return "", s
+}
+
+func joinPGIdent(schema, base string) string {
+	if schema == "" {
+		return base
+	}
+	return schema + "." + base
+}
+
+func pgName(s string) string {
+	schema, base := splitPGIdent(s)
+	if len(base) > 63 {
+		base = base[:63]
+	}
+	return joinPGIdent(schema, base)
 }
 
 func storedTriggerName(s string) string {
@@ -117,25 +133,34 @@ func storedTriggerName(s string) string {
 	return strings.ToLower(s)
 }
 
-func pgTsvIndexName(base string) string {
+func pgTsvIndexName(s string) string {
+	schema, base := splitPGIdent(s)
 	name := base + "_tsv_idx"
 	if len(name) > 63 {
 		name = name[:63]
 	}
-	if name == base {
-		return pgRelName(base, "_tsv_idx")
+	if name == base[:min(len(base), 63)] { // the name Postgres stores the table under
+		return pgRelName(s, "_tsv_idx")
 	}
-	return name
+	return joinPGIdent(schema, name)
 }
 
-func pgRelName(base, suffix string) string {
+func pgRelName(s, suffix string) string {
+	schema, base := splitPGIdent(s)
 	if len(base)+len(suffix) <= 63 {
-		return base + suffix
+		return joinPGIdent(schema, base+suffix)
 	}
 	h := fnv.New32a()
 	h.Write([]byte(base))
 	tag := fmt.Sprintf("_%08x", h.Sum32())
-	return base[:63-len(tag)-len(suffix)] + tag + suffix
+	prefixLen := 63 - len(tag) - len(suffix)
+	if prefixLen < 0 {
+		prefixLen = 0
+	}
+	if prefixLen > len(base) {
+		prefixLen = len(base)
+	}
+	return joinPGIdent(schema, base[:prefixLen]+tag+suffix)
 }
 
 // EnsureSchema creates the table and its GIN index if they do not already
@@ -164,6 +189,12 @@ func (p *PostgresSearch) EnsureSchema(ctx context.Context) error {
 	if err := p.ensurePrefixColumn(ctx); err != nil {
 		return err
 	}
+	if err := p.dropLegacyPrefixTrigger(ctx); err != nil {
+		return err
+	}
+	if err := p.adoptLegacyIndexNames(ctx); err != nil {
+		return err
+	}
 	for _, idx := range [][2]string{{p.quotedIndex, "tsv"}, {p.prefixIndex, "tsv_prefix"}} {
 		createIndex := fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s USING GIN (%s)`,
 			idx[0], p.quotedTable, idx[1])
@@ -178,9 +209,19 @@ var afterPrefixBatch func(filled int64)
 
 var prefixBackfillBatch = 1000
 
-const prefixFilledComment = "gofastr search: tsv_prefix filled"
+// The comment on tsv_prefix says how far a table's vectors are.
+// prefixFilledComment is what releases before the hyphen became a word
+// boundary left: every row filled, split the old way.
+const (
+	prefixFilledComment   = "gofastr search: tsv_prefix filled"
+	vectorsStaleComment   = "gofastr search: vectors being split again"
+	vectorsCurrentComment = "gofastr search: vectors split at hyphens"
+)
 
-const gluedPunctuation = `'./@+<&~', '       '`
+// gluedPunctuation turns each mark Postgres would keep inside a word into a
+// space, as the query's terms are split. The hyphen is one of them: the parser
+// reads "INV-1234" as inv and the signed number -1234.
+const gluedPunctuation = `'./@+<&~-', '        '`
 
 const prefixTriggerBody = `
 BEGIN
@@ -193,13 +234,9 @@ END
 `
 
 func (p *PostgresSearch) ensurePrefixColumn(ctx context.Context) error {
-	var has bool
-	var comment sql.NullString
-	if err := p.db.QueryRowContext(ctx, `SELECT
-		EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = 'tsv_prefix' AND NOT attisdropped),
-		(SELECT col_description(attrelid, attnum) FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = 'tsv_prefix' AND NOT attisdropped)`,
-		p.quotedTable).Scan(&has, &comment); err != nil {
-		return fmt.Errorf("search: probe tsv_prefix: %w", err)
+	has, comment, err := p.prefixColumn(ctx)
+	if err != nil {
+		return err
 	}
 	if !has {
 		if _, err := p.db.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS tsv_prefix TSVECTOR`, p.quotedTable)); err != nil {
@@ -209,15 +246,98 @@ func (p *PostgresSearch) ensurePrefixColumn(ctx context.Context) error {
 	if err := p.ensurePrefixTrigger(ctx); err != nil {
 		return err
 	}
-	if has && comment.String == prefixFilledComment {
+	if comment == vectorsCurrentComment {
 		return nil
 	}
-	backfill := fmt.Sprintf(`UPDATE %[1]s SET text = text
+	// A column that was already there may hold vectors an older release
+	// split, whatever its comment says: a first fill cut short left none.
+	if has {
+		if err := p.resplitVectors(ctx); err != nil {
+			return err
+		}
+	}
+	if err := p.fillVectors(ctx); err != nil {
+		return err
+	}
+	return p.commentPrefix(ctx, vectorsCurrentComment)
+}
+
+func (p *PostgresSearch) prefixColumn(ctx context.Context) (has bool, comment string, err error) {
+	var c sql.NullString
+	if err := p.db.QueryRowContext(ctx, `SELECT
+		EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = 'tsv_prefix' AND NOT attisdropped),
+		(SELECT col_description(attrelid, attnum) FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = 'tsv_prefix' AND NOT attisdropped)`,
+		p.quotedTable).Scan(&has, &c); err != nil {
+		return false, "", fmt.Errorf("search: probe tsv_prefix: %w", err)
+	}
+	return has, c.String, nil
+}
+
+func (p *PostgresSearch) commentPrefix(ctx context.Context, comment string) error {
+	if _, err := p.db.ExecContext(ctx, fmt.Sprintf(`COMMENT ON COLUMN %s.tsv_prefix IS '%s'`, p.quotedTable, comment)); err != nil {
+		return fmt.Errorf("search: mark tsv_prefix: %w", err)
+	}
+	return nil
+}
+
+// resplitVectors writes tsv and tsv_prefix again for every row an older
+// release filled, a batch at a time in id order, and says so on the column
+// first. No row is emptied, so each stays as findable as it was until its
+// turn comes. It ends when no id is left to pick, not when a batch writes
+// nothing, since another session may delete the rows a batch picked. A start
+// that is cut short begins again at the first row.
+func (p *PostgresSearch) resplitVectors(ctx context.Context) error {
+	if err := p.commentPrefix(ctx, vectorsStaleComment); err != nil {
+		return err
+	}
+	tsv, args := p.tsvFromRow()
+	args = append(args, "")
+	resplit := fmt.Sprintf(`WITH picked AS (
+			SELECT id FROM %[1]s WHERE id > $%[3]d AND tsv_prefix IS NOT NULL ORDER BY id LIMIT $1),
+		done AS (
+			UPDATE %[1]s SET text = text, tsv = %[2]s WHERE id IN (SELECT id FROM picked) RETURNING id)
+		SELECT (SELECT count(*) FROM picked), coalesce((SELECT max(id) FROM picked), ''), (SELECT count(*) FROM done)`,
+		p.quotedTable, tsv, len(args))
+	for {
+		args[0] = prefixBackfillBatch
+		var picked, written int64
+		if err := p.db.QueryRowContext(ctx, resplit, args...).Scan(&picked, &args[len(args)-1], &written); err != nil {
+			return fmt.Errorf("search: split the vectors again: %w", err)
+		}
+		if picked == 0 {
+			return nil
+		}
+		if afterPrefixBatch != nil {
+			afterPrefixBatch(written)
+		}
+	}
+}
+
+// tsvFromRow is the SQL that computes a row's tsv as Index splits it today,
+// with its arguments: $1 is left for the caller and $2 is the language.
+func (p *PostgresSearch) tsvFromRow() (string, []any) {
+	args := []any{nil, p.language}
+	var tsv strings.Builder
+	fmt.Fprintf(&tsv, "setweight(to_tsvector($2::regconfig, translate(text, %s)), 'A')", gluedPunctuation)
+	for _, key := range p.weightedFieldOrder {
+		args = append(args, key)
+		fmt.Fprintf(&tsv, " || setweight(to_tsvector($2::regconfig, translate(coalesce(fields->>$%d, ''), %s)), '%c')",
+			len(args), gluedPunctuation, p.weightedFields[key])
+	}
+	return tsv.String(), args
+}
+
+// fillVectors writes tsv again, split as Index splits it today, for every row
+// whose tsv_prefix is empty; the trigger fills tsv_prefix on the same write.
+func (p *PostgresSearch) fillVectors(ctx context.Context) error {
+	tsv, args := p.tsvFromRow()
+	backfill := fmt.Sprintf(`UPDATE %[1]s SET text = text, tsv = %[2]s
 		WHERE tsv_prefix IS NULL AND id IN (SELECT id FROM %[1]s WHERE tsv_prefix IS NULL LIMIT $1)`,
-		p.quotedTable)
+		p.quotedTable, tsv)
 	remaining := fmt.Sprintf(`SELECT EXISTS (SELECT 1 FROM %s WHERE tsv_prefix IS NULL)`, p.quotedTable)
 	for {
-		res, err := p.db.ExecContext(ctx, backfill, prefixBackfillBatch)
+		args[0] = prefixBackfillBatch
+		res, err := p.db.ExecContext(ctx, backfill, args...)
 		if err != nil {
 			return fmt.Errorf("search: backfill tsv_prefix: %w", err)
 		}
@@ -236,13 +356,9 @@ func (p *PostgresSearch) ensurePrefixColumn(ctx context.Context) error {
 			return fmt.Errorf("search: backfill tsv_prefix: %w", err)
 		}
 		if !left {
-			break
+			return nil
 		}
 	}
-	if _, err := p.db.ExecContext(ctx, fmt.Sprintf(`COMMENT ON COLUMN %s.tsv_prefix IS '%s'`, p.quotedTable, prefixFilledComment)); err != nil {
-		return fmt.Errorf("search: mark tsv_prefix filled: %w", err)
-	}
-	return nil
 }
 
 func (p *PostgresSearch) ensurePrefixTrigger(ctx context.Context) error {
@@ -300,6 +416,85 @@ func (p *PostgresSearch) ensurePrefixTrigger(ctx context.Context) error {
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("search: tsv_prefix trigger: %w", err)
+	}
+	return nil
+}
+
+// legacyPgName, legacyPgTsvIndexName and legacyPgRelName name objects the
+// way releases before the schema-aware names did: by cutting the whole
+// schema.table+suffix string to 63 bytes.
+func legacyPgName(s string) string {
+	return s[:min(len(s), 63)]
+}
+
+func legacyPgTsvIndexName(s string) string {
+	name := legacyPgName(s + "_tsv_idx")
+	if name == s {
+		return legacyPgRelName(s, "_tsv_idx")
+	}
+	return name
+}
+
+func legacyPgRelName(s, suffix string) string {
+	if len(s)+len(suffix) <= 63 {
+		return s + suffix
+	}
+	h := fnv.New32a()
+	h.Write([]byte(s))
+	tag := fmt.Sprintf("_%08x", h.Sum32())
+	return s[:min(max(63-len(tag)-len(suffix), 0), len(s))] + tag + suffix
+}
+
+// adoptLegacyIndexNames keeps a schema-qualified table's GIN indexes under
+// their pre-upgrade names when they exist and the current names do not, so
+// an upgrade never builds a second pair beside them.
+func (p *PostgresSearch) adoptLegacyIndexNames(ctx context.Context) error {
+	schema, _ := splitPGIdent(p.table)
+	if schema == "" {
+		return nil
+	}
+	legacyTsv := legacyQuotedIndex(legacyPgTsvIndexName(p.table), p.quotedIndex)
+	legacyPrefix := legacyQuotedIndex(legacyPgRelName(p.table, "_tsv_prefix_idx"), p.prefixIndex)
+	if legacyTsv == p.quotedIndex && legacyPrefix == p.prefixIndex {
+		return nil
+	}
+	qs := query.QuoteFolded(schema) + "."
+	var hasLegacyTsv, hasTsv, hasLegacyPrefix, hasPrefix bool
+	if err := p.db.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL, to_regclass($2) IS NOT NULL,
+		to_regclass($3) IS NOT NULL, to_regclass($4) IS NOT NULL`,
+		qs+legacyTsv, qs+p.quotedIndex, qs+legacyPrefix, qs+p.prefixIndex,
+	).Scan(&hasLegacyTsv, &hasTsv, &hasLegacyPrefix, &hasPrefix); err != nil {
+		return fmt.Errorf("search: probe index names: %w", err)
+	}
+	if hasLegacyTsv && !hasTsv {
+		p.quotedIndex = legacyTsv
+	}
+	if hasLegacyPrefix && !hasPrefix {
+		p.prefixIndex = legacyPrefix
+	}
+	return nil
+}
+
+// legacyQuotedIndex quotes a pre-upgrade index name as CREATE INDEX spelled
+// it, or returns current when the old cut left no name.
+func legacyQuotedIndex(legacy, current string) string {
+	if _, base := splitPGIdent(legacy); base == "" {
+		return current
+	}
+	return query.QuoteIndexName(legacy)
+}
+
+// dropLegacyPrefixTrigger drops the tsv_prefix trigger a release before the
+// schema-aware names created under the old cut name, so a row write fires one
+// trigger after the upgrade, not two.
+func (p *PostgresSearch) dropLegacyPrefixTrigger(ctx context.Context) error {
+	legacy := storedTriggerName(legacyPgName(p.table + "_tsv_prefix"))
+	if legacy == "" || legacy == p.prefixTrg {
+		return nil
+	}
+	if _, err := p.db.ExecContext(ctx, fmt.Sprintf(`DROP TRIGGER IF EXISTS %s ON %s`,
+		query.QuoteIndexName(legacy), p.quotedTable)); err != nil {
+		return fmt.Errorf("search: drop pre-upgrade tsv_prefix trigger: %w", err)
 	}
 	return nil
 }
@@ -539,11 +734,11 @@ func sanitizeTsTerm(s string) string {
 			b.WriteRune(unicode.ToLower(r))
 		}
 	}
-	return strings.Trim(b.String(), "-_")
+	return strings.Trim(b.String(), "_")
 }
 
 func termRune(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsNumber(r) || r == '_' || r == '-'
+	return unicode.IsLetter(r) || unicode.IsNumber(r) || r == '_'
 }
 
 var _ Backend = (*PostgresSearch)(nil)

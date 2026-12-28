@@ -6,6 +6,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"fmt"
 	"io"
 	"io/fs"
 	"path"
@@ -37,14 +38,21 @@ func String(gz []byte) string {
 	return string(Bytes(gz))
 }
 
+type tarSpan struct {
+	off int
+	end int
+}
+
 // TarFS is a lazy, read-only fs.FS backed by an embedded .tar.gz archive.
 type TarFS struct {
 	Data    []byte
 	DataPtr *[]byte
 
-	once  sync.Once
-	files map[string][]byte
-	dirs  map[string][]string
+	once    sync.Once
+	arena   string
+	files   map[string]tarSpan
+	dirs    map[string][]string
+	loadErr error
 }
 
 func (t *TarFS) load() {
@@ -53,47 +61,70 @@ func (t *TarFS) load() {
 		if len(raw) == 0 && t.DataPtr != nil {
 			raw = *t.DataPtr
 		}
-		zr, err := gzip.NewReader(bytes.NewReader(raw))
-		if err != nil {
-			panic("gzembed: tar.gz header: " + err.Error())
-		}
-		defer zr.Close()
-		files, dirSet := readTarEntries(tar.NewReader(zr))
-		t.files = files
-		t.dirs = sortDirIndex(dirSet)
+		t.arena, t.files, t.dirs, t.loadErr = loadTarGZ(raw)
 	})
+	if t.loadErr != nil {
+		panic(t.loadErr.Error())
+	}
 }
 
-func readTarEntries(tr *tar.Reader) (map[string][]byte, map[string]map[string]struct{}) {
-	files := map[string][]byte{}
+func loadTarGZ(raw []byte) (string, map[string]tarSpan, map[string][]string, error) {
+	zr, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		return "", nil, nil, fmt.Errorf("gzembed: tar.gz header: %w", err)
+	}
+	arena, files, dirSet, err := readTarEntries(tar.NewReader(zr))
+	if err != nil {
+		_ = zr.Close()
+		return "", nil, nil, err
+	}
+	if _, err := io.Copy(io.Discard, zr); err != nil {
+		_ = zr.Close()
+		return "", nil, nil, fmt.Errorf("gzembed: tar.gz trailer: %w", err)
+	}
+	if err := zr.Close(); err != nil {
+		return "", nil, nil, fmt.Errorf("gzembed: tar.gz close: %w", err)
+	}
+	return arena, files, sortDirIndex(dirSet), nil
+}
+
+func readTarEntries(tr *tar.Reader) (string, map[string]tarSpan, map[string]map[string]struct{}, error) {
+	files := map[string]tarSpan{}
 	dirSet := map[string]map[string]struct{}{".": {}}
+	var buf bytes.Buffer
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
-			return files, dirSet
+			return string(buf.Bytes()), files, dirSet, nil
 		}
 		if err != nil {
-			panic("gzembed: tar entry: " + err.Error())
+			return "", nil, nil, fmt.Errorf("gzembed: tar entry: %w", err)
 		}
 		if hdr.Typeflag != tar.TypeReg {
 			continue
 		}
-		name := cleanTarPath(hdr.Name)
-		data, err := io.ReadAll(tr)
+		name, err := cleanTarPath(hdr.Name)
 		if err != nil {
-			panic("gzembed: read tar entry " + name + ": " + err.Error())
+			return "", nil, nil, err
 		}
-		files[name] = data
+		off := buf.Len()
+		if hdr.Size > 0 {
+			buf.Grow(int(hdr.Size))
+		}
+		if _, err := io.Copy(&buf, tr); err != nil {
+			return "", nil, nil, fmt.Errorf("gzembed: read tar entry %s: %w", name, err)
+		}
+		files[name] = tarSpan{off: off, end: buf.Len()}
 		recordAncestors(dirSet, name)
 	}
 }
 
-func cleanTarPath(raw string) string {
+func cleanTarPath(raw string) (string, error) {
 	name := strings.TrimPrefix(path.Clean(raw), "./")
 	if name == "" || name == "." || !fs.ValidPath(name) {
-		panic("gzembed: invalid tar entry path: " + raw)
+		return "", fmt.Errorf("gzembed: invalid tar entry path: %s", raw)
 	}
-	return name
+	return name, nil
 }
 
 func sortDirIndex(dirSet map[string]map[string]struct{}) map[string][]string {
@@ -131,8 +162,8 @@ func (t *TarFS) Open(name string) (fs.File, error) {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
 	}
 	t.load()
-	if data, ok := t.files[name]; ok {
-		return &memFile{name: path.Base(name), data: data}, nil
+	if sp, ok := t.files[name]; ok {
+		return &memFile{name: path.Base(name), data: t.arena[sp.off:sp.end]}, nil
 	}
 	if entries, ok := t.dirs[name]; ok {
 		return &memDir{name: path.Base(name), dirPath: name, t: t, children: entries}, nil
@@ -140,28 +171,36 @@ func (t *TarFS) Open(name string) (fs.File, error) {
 	return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
 }
 
-// ReadFile implements fs.ReadFileFS.
-func (t *TarFS) ReadFile(name string) ([]byte, error) {
+func (t *TarFS) lookupFile(op, name string) (string, error) {
 	if !fs.ValidPath(name) {
-		return nil, &fs.PathError{Op: "read", Path: name, Err: fs.ErrInvalid}
+		return "", &fs.PathError{Op: op, Path: name, Err: fs.ErrInvalid}
 	}
 	t.load()
-	if data, ok := t.files[name]; ok {
-		return slices.Clone(data), nil
+	if sp, ok := t.files[name]; ok {
+		return t.arena[sp.off:sp.end], nil
 	}
 	if _, ok := t.dirs[name]; ok {
-		return nil, &fs.PathError{Op: "read", Path: name, Err: fs.ErrInvalid}
+		return "", &fs.PathError{Op: op, Path: name, Err: fs.ErrInvalid}
 	}
-	return nil, &fs.PathError{Op: "read", Path: name, Err: fs.ErrNotExist}
+	return "", &fs.PathError{Op: op, Path: name, Err: fs.ErrNotExist}
+}
+
+// ReadFile implements fs.ReadFileFS.
+func (t *TarFS) ReadFile(name string) ([]byte, error) {
+	data, err := t.lookupFile("read", name)
+	if err != nil {
+		return nil, err
+	}
+	return []byte(data), nil
 }
 
 // MustString returns the contents of name as a string, panicking if missing or invalid.
 func (t *TarFS) MustString(name string) string {
-	b, err := t.ReadFile(name)
+	data, err := t.lookupFile("read", name)
 	if err != nil {
 		panic("gzembed: read " + name + ": " + err.Error())
 	}
-	return string(b)
+	return data
 }
 
 // ReadDir implements fs.ReadDirFS.
@@ -186,8 +225,8 @@ func (t *TarFS) Stat(name string) (fs.FileInfo, error) {
 		return nil, &fs.PathError{Op: "stat", Path: name, Err: fs.ErrInvalid}
 	}
 	t.load()
-	if data, ok := t.files[name]; ok {
-		return memFileInfo{name: path.Base(name), size: int64(len(data))}, nil
+	if sp, ok := t.files[name]; ok {
+		return memFileInfo{name: path.Base(name), size: int64(sp.end - sp.off)}, nil
 	}
 	if _, ok := t.dirs[name]; ok {
 		return memFileInfo{name: path.Base(name), isDir: true}, nil
@@ -202,8 +241,8 @@ func (t *TarFS) dirEntries(dirPath string, children []string) []fs.DirEntry {
 		if dirPath != "." {
 			full = dirPath + "/" + child
 		}
-		if data, ok := t.files[full]; ok {
-			out[i] = memFileInfo{name: child, size: int64(len(data))}
+		if sp, ok := t.files[full]; ok {
+			out[i] = memFileInfo{name: child, size: int64(sp.end - sp.off)}
 		} else {
 			out[i] = memFileInfo{name: child, isDir: true}
 		}
@@ -213,7 +252,7 @@ func (t *TarFS) dirEntries(dirPath string, children []string) []fs.DirEntry {
 
 type memFile struct {
 	name string
-	data []byte
+	data string
 	off  int
 }
 

@@ -20,7 +20,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/casing"
 )
 
-// syntheticRequest is an in-process call's placeholder request.
 func syntheticRequest(ctx context.Context, method, path string) *http.Request {
 	r := &http.Request{
 		Method: method, URL: &url.URL{Path: path}, RequestURI: path,
@@ -31,10 +30,6 @@ func syntheticRequest(ctx context.Context, method, path string) *http.Request {
 	return r.WithContext(context.WithValue(ctx, inProcessKey{}, true))
 }
 
-// bodyColumns renames, in place, each key of an in-process body to the
-// column it names: a wire key, or a key MarshalEntity derived, by its
-// camel then its snake form. Two keys naming one column are refused. A
-// Date column's Go midnight becomes its YYYY-MM-DD, a whole-float key its integer.
 func (ch *CrudHandler) bodyColumns(body map[string]any) error {
 	snap := ch.snapshot()
 	named := make(map[string]string, len(body))
@@ -65,7 +60,6 @@ func (ch *CrudHandler) bodyColumns(body map[string]any) error {
 	return nil
 }
 
-// goDate is v as YYYY-MM-DD when v is a Go time at midnight, else v.
 func goDate(v any) any {
 	var t time.Time
 	switch x := v.(type) {
@@ -88,10 +82,83 @@ func goDate(v any) any {
 
 type inProcessKey struct{}
 
-// inProcess reports whether r was built by syntheticRequest.
 func inProcess(r *http.Request) bool {
 	v, _ := r.Context().Value(inProcessKey{}).(bool)
 	return v
+}
+
+func (ch *CrudHandler) runInProcessWrite(ctx context.Context, method string, body map[string]any, eventType string, mayStandAlone bool, writeFn func(ctx context.Context, ch *CrudHandler, req *http.Request) (map[string]any, error)) (map[string]any, error) {
+	ctx = withEventStamps(ctx)
+	if err := ch.checkInProcessScope(ctx); err != nil {
+		return nil, err
+	}
+	if err := ch.bodyColumns(body); err != nil {
+		return nil, err
+	}
+	req := syntheticRequest(ctx, method, "/")
+	var result, out map[string]any
+	err := ch.runWrite(ctx, mayStandAlone, body, func(ctx context.Context, ch *CrudHandler) error {
+		res, err := writeFn(ctx, ch, req)
+		if err != nil {
+			return err
+		}
+		result = res
+		out, err = ch.scopedReadBack(ctx, res)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	ch.EmitEvent(ctx, eventType, result)
+	return out, nil
+}
+
+func (ch *CrudHandler) runInProcessBatchWrite(ctx context.Context, method string, bodies []map[string]any, eventType string, writeItem func(ctx context.Context, ch *CrudHandler, req *http.Request, i int) (map[string]any, error)) ([]map[string]any, error) {
+	ctx = withEventStamps(ctx)
+	if err := ch.checkInProcessScope(ctx); err != nil {
+		return nil, err
+	}
+	for _, body := range bodies {
+		if err := ch.bodyColumns(body); err != nil {
+			return nil, err
+		}
+	}
+	results := make([]map[string]any, len(bodies))
+	out := make([]map[string]any, len(bodies))
+	req := syntheticRequest(ctx, method, "/")
+	if err := ch.inTx(ctx, func(ctx context.Context, ch *CrudHandler) error {
+		for i := range bodies {
+			res, err := writeItem(ctx, ch, req, i)
+			if err != nil {
+				return err
+			}
+			results[i] = res
+			if out[i], err = ch.scopedReadBack(ctx, res); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	for _, res := range results {
+		ch.EmitEvent(ctx, eventType, res)
+	}
+	return out, nil
+}
+
+func (ch *CrudHandler) applyNamedIncludes(ctx context.Context, rows []map[string]any, includes []string) error {
+	if len(includes) == 0 {
+		return nil
+	}
+	nodes, err := buildIncludeNodesFromNames(ch.Entity, ch.Registry, includes)
+	if err != nil {
+		return err
+	}
+	if err := ch.applyIncludeTree(ctx, rows, nodes); err != nil {
+		return fmt.Errorf("include: %w", err)
+	}
+	return nil
 }
 
 // CreateOne creates a record through the full Create pipeline in one
@@ -104,80 +171,30 @@ func (ch *CrudHandler) CreateOne(ctx context.Context, body map[string]any) (map[
 }
 
 func (ch *CrudHandler) createOne(ctx context.Context, body map[string]any, given map[string]string) (map[string]any, error) {
-	ctx = withEventStamps(ctx)
-	if err := ch.requireOwnerContext(ctx); err != nil {
-		return nil, err
-	}
-	if err := ch.requireTenantContext(ctx); err != nil {
-		return nil, err
-	}
-	if err := ch.bodyColumns(body); err != nil {
-		return nil, err
-	}
-	req := syntheticRequest(ctx, http.MethodPost, "/")
-	var result, out map[string]any
-	err := ch.inTx(ctx, func(ctx context.Context, ch *CrudHandler) error {
-		res, err := ch.doCreate(context.WithValue(ctx, givenKeyKey{}, given), req, body)
-		if err != nil {
-			return err
-		}
-		result = res
-		out, err = ch.scopedReadBack(ctx, res)
-		return err
+	return ch.runInProcessWrite(ctx, http.MethodPost, body, event.EntityCreated, given == nil, func(ctx context.Context, ch *CrudHandler, req *http.Request) (map[string]any, error) {
+		return ch.doCreate(context.WithValue(ctx, givenKeyKey{}, given), req, body)
 	})
-	if err != nil {
-		return nil, err
-	}
-	ch.EmitEvent(ctx, event.EntityCreated, result)
-	return out, nil
 }
 
 // UpdateOne patches record id as the HTTP Update does and returns the row
 // as CreateOne does. The owner and tenant columns are never written from
 // body.
 func (ch *CrudHandler) UpdateOne(ctx context.Context, id string, body map[string]any) (map[string]any, error) {
-	ctx = withEventStamps(ctx)
-	if err := ch.requireOwnerContext(ctx); err != nil {
-		return nil, err
-	}
-	if err := ch.requireTenantContext(ctx); err != nil {
-		return nil, err
-	}
-	if err := ch.bodyColumns(body); err != nil {
-		return nil, err
-	}
-	req := syntheticRequest(ctx, http.MethodPut, "/")
-	var result, out map[string]any
-	err := ch.inTx(ctx, func(ctx context.Context, ch *CrudHandler) error {
-		res, err := ch.doUpdate(ctx, req, id, body)
-		if err != nil {
-			return err
-		}
-		result = res
-		out, err = ch.scopedReadBack(ctx, res)
-		return err
+	return ch.runInProcessWrite(ctx, http.MethodPut, body, event.EntityUpdated, false, func(ctx context.Context, ch *CrudHandler, req *http.Request) (map[string]any, error) {
+		return ch.doUpdate(ctx, req, id, body)
 	})
-	if err != nil {
-		return nil, err
-	}
-	ch.EmitEvent(ctx, event.EntityUpdated, result)
-	return out, nil
 }
 
 // DeleteOne deletes (or soft-deletes) a record by id.
 func (ch *CrudHandler) DeleteOne(ctx context.Context, id string) error {
 	ctx = withEventStamps(ctx)
-	if err := ch.requireOwnerContext(ctx); err != nil {
-		return err
-	}
-	if err := ch.requireTenantContext(ctx); err != nil {
+	if err := ch.checkInProcessScope(ctx); err != nil {
 		return err
 	}
 	req := syntheticRequest(ctx, http.MethodDelete, "/")
-	err := ch.inTx(ctx, func(ctx context.Context, ch *CrudHandler) error {
+	if err := ch.inTx(ctx, func(ctx context.Context, ch *CrudHandler) error {
 		return ch.doDelete(ctx, req, id)
-	})
-	if err != nil {
+	}); err != nil {
 		return err
 	}
 	ch.EmitEvent(ctx, event.EntityDeleted, ch.keyPayload(id))
@@ -188,29 +205,19 @@ func (ch *CrudHandler) DeleteOne(ctx context.Context, id string) error {
 // includes and the AfterGet hooks. A missing or hidden record answers
 // errNotFound.
 func (ch *CrudHandler) GetOne(ctx context.Context, id string, includes []string) (map[string]any, error) {
-	if err := ch.requireOwnerContext(ctx); err != nil {
-		return nil, err
-	}
-	if err := ch.requireTenantContext(ctx); err != nil {
+	if err := ch.checkInProcessScope(ctx); err != nil {
 		return nil, err
 	}
 	cols := ch.visibleFields()
 	kc, ka := ch.keyWhere(id)
-	qb := query.Select(ch.keyedCols(cols)...).
-		From(ch.Entity.GetTable()).
-		Where(kc, ka...)
+	qb := query.Select(ch.keyedCols(cols)...).From(ch.Entity.GetTable()).Where(kc, ka...)
 	req := syntheticRequest(ctx, http.MethodGet, "/")
-	ch.ApplyTenantScope(qb, req)
-	ch.ApplyOwnerScope(qb, req)
-	ch.ApplyReadScope(qb, req)
-	ch.ApplySoftDeleteFilter(qb, req)
+	applyReadScopes(ch, qb, req)
 	hookWheres, err := ch.runBeforeGet(ctx, req, id)
 	if err != nil {
 		return nil, err
 	}
-	for _, c := range hookWheres {
-		qb.Where(c.SQL, c.Args...)
-	}
+	applyWhereClauses(qb, hookWheres)
 
 	sqlStr, args := qb.Build()
 	result, err := ch.scanOwn(ctx, id, cols, sqlStr, args)
@@ -220,17 +227,9 @@ func (ch *CrudHandler) GetOne(ctx context.Context, id string, includes []string)
 		}
 		return nil, fmt.Errorf("get %s: %w", ch.Entity.GetName(), err)
 	}
-
-	if len(includes) > 0 {
-		nodes, err := buildIncludeNodesFromNames(ch.Entity, ch.Registry, includes)
-		if err != nil {
-			return nil, err
-		}
-		if err := ch.applyIncludeTree(ctx, []map[string]any{result}, nodes); err != nil {
-			return nil, fmt.Errorf("include: %w", err)
-		}
+	if err := ch.applyNamedIncludes(ctx, []map[string]any{result}, includes); err != nil {
+		return nil, err
 	}
-
 	return ch.runAfterGet(ctx, req, id, result)
 }
 
@@ -268,8 +267,7 @@ func (ch *CrudHandler) ListAll(ctx context.Context, opts ListOptions) ([]map[str
 	cols := ch.visibleFields()
 	if len(opts.Fields) > 0 {
 		var err error
-		cols, err = ch.projectListFields(opts.Fields)
-		if err != nil {
+		if cols, err = ch.projectListFields(opts.Fields); err != nil {
 			return nil, fmt.Errorf("ListAll: %w", err)
 		}
 	}
@@ -295,195 +293,125 @@ func (ch *CrudHandler) ListAll(ctx context.Context, opts ListOptions) ([]map[str
 	if err != nil {
 		return nil, err
 	}
-
-	if len(opts.Includes) > 0 {
-		nodes, err := buildIncludeNodesFromNames(ch.Entity, ch.Registry, opts.Includes)
-		if err != nil {
-			return nil, err
-		}
-		if err := ch.applyIncludeTree(ctx, results, nodes); err != nil {
-			return nil, fmt.Errorf("include: %w", err)
-		}
+	if err := ch.applyNamedIncludes(ctx, results, opts.Includes); err != nil {
+		return nil, err
 	}
-
 	return ch.runAfterList(ctx, req, results)
 }
 
-// scopedSelect builds SELECT cols under every scope and filter a list
-// read runs; op names the caller in refusals.
-func (ch *CrudHandler) scopedSelect(ctx context.Context, op string, opts ListOptions, cols []string) (*query.QueryBuilder, *http.Request, error) {
-	if err := ch.requireOwnerContext(ctx); err != nil {
-		return nil, nil, err
+type validatedListOpts struct {
+	nested      []nestedFilter
+	where       *filter.Predicate
+	filters     []filter.ParsedFilter
+	searchConds []filter.Condition
+}
+
+func (ch *CrudHandler) validateListOptions(ctx context.Context, op string, opts ListOptions) (validatedListOpts, error) {
+	var out validatedListOpts
+	var err error
+	if out.nested, err = resolveNestedFilters(ch.Entity, ch.Registry, opts.NestedFilters); err != nil {
+		return out, err
 	}
-	if err := ch.requireTenantContext(ctx); err != nil {
+	if err = ch.scopeNestedFiltersInProcess(ctx, out.nested); err != nil {
+		return out, err
+	}
+	if opts.Search != "" && len(ch.Entity.Config.SearchFields) == 0 {
+		return out, fmt.Errorf("%s: Search set on entity %q without SearchFields", op, ch.Entity.GetName())
+	}
+	if out.where, err = ch.validateWherePredicate(opts.Where); err != nil {
+		return out, fmt.Errorf("%s: %w", op, err)
+	}
+	if out.filters, err = ch.validateFilters(opts.Filters); err != nil {
+		return out, fmt.Errorf("%s: %w", op, err)
+	}
+	if err = ch.refuseLegacyTimestampComparisons(ctx, out.filters, out.where); err != nil {
+		return out, fmt.Errorf("%s: %w", op, err)
+	}
+	if out.searchConds, err = filter.SearchConditions(ch.Entity.Config.SearchFields, opts.Search); err != nil {
+		return out, fmt.Errorf("%s: %w", op, err)
+	}
+	return out, nil
+}
+
+func (ch *CrudHandler) scopedSelect(ctx context.Context, op string, opts ListOptions, cols []string) (*query.QueryBuilder, *http.Request, error) {
+	if err := ch.checkInProcessScope(ctx); err != nil {
 		return nil, nil, err
 	}
 	if opts.Deleted && !ch.Entity.Config.Scope.SoftDelete {
 		return nil, nil, ErrNoSoftDelete
 	}
-	nested, err := resolveNestedFilters(ch.Entity, ch.Registry, opts.NestedFilters)
+	v, err := ch.validateListOptions(ctx, op, opts)
 	if err != nil {
 		return nil, nil, err
-	}
-	if err := ch.scopeNestedFiltersInProcess(ctx, nested); err != nil {
-		return nil, nil, err
-	}
-	if opts.Search != "" && len(ch.Entity.Config.SearchFields) == 0 {
-		return nil, nil, fmt.Errorf("%s: Search set on entity %q without SearchFields", op, ch.Entity.GetName())
-	}
-	where, err := ch.validateWherePredicate(opts.Where)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", op, err)
-	}
-	filters, err := ch.validateFilters(opts.Filters)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", op, err)
-	}
-	if err := ch.refuseLegacyTimestampComparisons(ctx, filters, where); err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", op, err)
-	}
-	searchConds, err := filter.SearchConditions(ch.Entity.Config.SearchFields, opts.Search)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", op, err)
 	}
 	qb := query.Select(cols...).From(ch.Entity.GetTable())
-	filter.ApplyToQuery(qb, filters)
-	if c := filter.BuildPredicate(where); c.SQL != "" {
+	filter.ApplyToQuery(qb, v.filters)
+	if c := filter.BuildPredicate(v.where); c.SQL != "" {
 		qb.Where(c.SQL, c.Args...)
 	}
 	req := syntheticRequest(ctx, http.MethodGet, "/")
-	ch.ApplyTenantScope(qb, req)
-	ch.ApplyOwnerScope(qb, req)
-	ch.ApplyReadScope(qb, req)
+	applyTenantScope(ch, qb, req)
+	applyOwnerScope(ch, qb, req, true)
+	applyReadScope(ch, qb, ctx)
 	if opts.Deleted {
 		qb.Where("deleted_at IS NOT NULL")
 	} else {
-		ch.ApplySoftDeleteFilter(qb, req)
+		applySoftDelete(ch, qb, nil, ctx)
 	}
-	applyNestedFilters(
-		func(sql string, args ...any) { qb.Where(sql, args...) },
-		ch.Entity.GetTable(), ch.keyCols(), nested,
-	)
-	for _, c := range searchConds {
+	applyNestedTo(ch, qb, v.nested)
+	for _, c := range v.searchConds {
 		qb.Where(c.SQL, c.Args...)
 	}
 	hookWheres, err := ch.runBeforeList(ctx, req)
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, c := range hookWheres {
-		qb.Where(c.SQL, c.Args...)
-	}
+	applyWhereClauses(qb, hookWheres)
 	return qb, req, nil
 }
 
 // BatchCreateMany creates each body as CreateOne does, all in one
 // transaction: any error rolls back the batch. Events go out after commit.
 func (ch *CrudHandler) BatchCreateMany(ctx context.Context, bodies []map[string]any) ([]map[string]any, error) {
-	ctx = withEventStamps(ctx)
-	if err := ch.requireOwnerContext(ctx); err != nil {
-		return nil, err
-	}
-	if err := ch.requireTenantContext(ctx); err != nil {
-		return nil, err
-	}
-	for _, body := range bodies {
-		if err := ch.bodyColumns(body); err != nil {
-			return nil, err
-		}
-	}
-	results := make([]map[string]any, len(bodies))
-	out := make([]map[string]any, len(bodies))
-	req := syntheticRequest(ctx, "POST", "/")
-	txErr := ch.inTx(ctx, func(ctx context.Context, ch *CrudHandler) error {
-		for i, body := range bodies {
-			res, err := ch.doCreate(ctx, req, body)
-			if err != nil {
-				return err
-			}
-			results[i] = res
-			if out[i], err = ch.scopedReadBack(ctx, res); err != nil {
-				return err
-			}
-		}
-		return nil
+	return ch.runInProcessBatchWrite(ctx, "POST", bodies, event.EntityCreated, func(ctx context.Context, ch *CrudHandler, req *http.Request, i int) (map[string]any, error) {
+		return ch.doCreate(ctx, req, bodies[i])
 	})
-	if txErr != nil {
-		return nil, txErr
-	}
-	for _, res := range results {
-		ch.EmitEvent(ctx, event.EntityCreated, res)
-	}
-	return out, nil
 }
 
 // BatchUpdateMany patches each (id, body) pair as UpdateOne does, in one
 // transaction.
 func (ch *CrudHandler) BatchUpdateMany(ctx context.Context, ids []string, bodies []map[string]any) ([]map[string]any, error) {
-	ctx = withEventStamps(ctx)
-	if err := ch.requireOwnerContext(ctx); err != nil {
-		return nil, err
-	}
-	if err := ch.requireTenantContext(ctx); err != nil {
+	if err := ch.checkInProcessScope(ctx); err != nil {
 		return nil, err
 	}
 	if len(ids) != len(bodies) {
 		return nil, fmt.Errorf("BatchUpdateMany: ids and bodies length mismatch (%d vs %d)", len(ids), len(bodies))
 	}
-	for _, body := range bodies {
-		if err := ch.bodyColumns(body); err != nil {
-			return nil, err
-		}
-	}
-	results := make([]map[string]any, len(ids))
-	out := make([]map[string]any, len(ids))
-	req := syntheticRequest(ctx, "PATCH", "/")
-	txErr := ch.inTx(ctx, func(ctx context.Context, ch *CrudHandler) error {
-		for i, id := range ids {
-			res, err := ch.doUpdate(ctx, req, id, bodies[i])
-			if err != nil {
-				return err
-			}
-			results[i] = res
-			if out[i], err = ch.scopedReadBack(ctx, res); err != nil {
-				return err
-			}
-		}
-		return nil
+	return ch.runInProcessBatchWrite(ctx, "PATCH", bodies, event.EntityUpdated, func(ctx context.Context, ch *CrudHandler, req *http.Request, i int) (map[string]any, error) {
+		return ch.doUpdate(ctx, req, ids[i], bodies[i])
 	})
-	if txErr != nil {
-		return nil, txErr
-	}
-	for _, res := range results {
-		ch.EmitEvent(ctx, event.EntityUpdated, res)
-	}
-	return out, nil
 }
 
 // BatchDeleteMany deletes, or soft-deletes, each id in one transaction
 // and returns the ids.
 func (ch *CrudHandler) BatchDeleteMany(ctx context.Context, ids []string) ([]string, error) {
 	ctx = withEventStamps(ctx)
-	if err := ch.requireOwnerContext(ctx); err != nil {
-		return nil, err
-	}
-	if err := ch.requireTenantContext(ctx); err != nil {
+	if err := ch.checkInProcessScope(ctx); err != nil {
 		return nil, err
 	}
 	if slices.Contains(ids, "") {
 		return nil, i18n.NewError(reasonMissingID)
 	}
 	req := syntheticRequest(ctx, "DELETE", "/")
-	txErr := ch.inTx(ctx, func(ctx context.Context, ch *CrudHandler) error {
+	if err := ch.inTx(ctx, func(ctx context.Context, ch *CrudHandler) error {
 		for _, id := range ids {
 			if err := ch.doDelete(ctx, req, id); err != nil {
 				return err
 			}
 		}
 		return nil
-	})
-	if txErr != nil {
-		return nil, txErr
+	}); err != nil {
+		return nil, err
 	}
 	for _, id := range ids {
 		ch.EmitEvent(ctx, event.EntityDeleted, ch.keyPayload(id))
@@ -506,6 +434,19 @@ func (ch *CrudHandler) CountAll(ctx context.Context, opts ListOptions) (int, err
 	return total, nil
 }
 
+// TableEmpty reports whether the entity's table holds no row at all, whoever
+// asks: it counts rows ReadScope, an owner, a tenant or a soft delete hides
+// from the other reads.
+func (ch *CrudHandler) TableEmpty(ctx context.Context) (bool, error) {
+	stmt, args := query.Select(ch.keyCols()[:1]...).From(ch.Entity.GetTable()).Limit(1).Build()
+	var one int
+	err := ch.conn(ctx).QueryRowContext(ctx, "SELECT 1 WHERE EXISTS ("+stmt+")", args...).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	return false, err
+}
+
 func (ch *CrudHandler) countSelect(ctx context.Context, op string, opts ListOptions) (*query.QueryBuilder, error) {
 	if len(opts.Fields) > 0 {
 		if _, err := ch.projectListFields(opts.Fields); err != nil {
@@ -522,13 +463,10 @@ func (ch *CrudHandler) countSelect(ctx context.Context, op string, opts ListOpti
 	return qb, nil
 }
 
-// validateWherePredicate returns a validated, resolved copy of p.
 func (ch *CrudHandler) validateWherePredicate(p *filter.Predicate) (*filter.Predicate, error) {
 	return filter.ValidatePredicate(p, ch.queryFields())
 }
 
-// validateFilters checks hand-built filters as ParseFilters checks URL
-// ones and returns a copy keyed by column.
 func (ch *CrudHandler) validateFilters(filters []filter.ParsedFilter) ([]filter.ParsedFilter, error) {
 	if len(filters) == 0 {
 		return nil, nil
@@ -563,15 +501,10 @@ func (ch *CrudHandler) validateFilters(filters []filter.ParsedFilter) ([]filter.
 	return out, nil
 }
 
-// projectListFields resolves ListOptions.Fields through the ?fields=
-// parser.
 func (ch *CrudHandler) projectListFields(names []string) ([]string, error) {
-	q := url.Values{"fields": {joinNonEmpty(names, ",")}}
-	return ch.projectFromRequestQ(q)
+	return ch.projectFromRequestQ(url.Values{"fields": {joinNonEmpty(names, ",")}})
 }
 
-// buildIncludeNodesFromNames parses include names through the ?include=
-// parser.
 func buildIncludeNodesFromNames(ent *entity.Entity, registry entity.Registry, names []string) ([]*IncludeNode, error) {
 	if len(names) == 0 {
 		return nil, nil
@@ -579,7 +512,6 @@ func buildIncludeNodesFromNames(ent *entity.Entity, registry entity.Registry, na
 	return parseIncludeTreeQ(url.Values{"include": {joinNonEmpty(names, ",")}}, ent, registry)
 }
 
-// joinNonEmpty is strings.Join dropping empty parts.
 func joinNonEmpty(parts []string, sep string) string {
 	out := ""
 	for _, p := range parts {

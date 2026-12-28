@@ -157,6 +157,10 @@ trusted internal handle: they skip the route gates and, without
 `crud.WithReadHooks`, the read hooks. Use them for jobs and
 read-modify-write; use a Reader wherever rows reach a user.
 
+`CrudHandler.TableEmpty(ctx)` reports whether the table holds no row at all.
+It also counts the rows that `ReadScope`, an owner, a tenant or a soft delete
+hides from the reads above, so use it to decide whether to seed a table.
+
 A Reader cannot sort or filter by a relation count before pagination. To
 keep rows that have a matching related row, use `ListOptions.NestedFilters`,
 which the Reader scopes to the related rows the caller may read.
@@ -193,6 +197,7 @@ err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 ```
 
 - **Ambient join & savepoints:** CRUD reads (`GetOne`, `ListAll`, `CountAll`, `TypedQuery`) and writes (`CreateOne`, `UpdateOne`, `DeleteOne`, `softdelete` helpers) automatically join the `InTx` transaction. Calling `App.InTx` (or a CRUD write) inside an existing transaction uses a **savepoint**, so a failed inner operation rolls back cleanly without poisoning the outer Postgres transaction.
+- **Single-statement create fast path:** A single-row create (the `Create` handler or `CreateOne`) on a handler built with `crud.NewCrudHandler` skips opening a transaction when there is no ambient transaction, no `BeforeCreate`/`AfterCreate` hooks (including audit logging), no uploaded files, no cascade writes, no `BelongsTo` reference lookups, no outbox or live change sink, no `OwnerField`/`MultiTenant` stamping, no `ReadScope` filter, and every primary-key column is a UUID the framework generates (not one given to `CreateWithID`). It runs as one auto-committed `INSERT ... RETURNING` statement directly through the statement cache. Once it starts, canceling the request does not stop it for another 5 seconds. If it is stopped after that, the framework looks the row up by its key and answers with it when it was stored, so a canceled create is not reported as failed after its row was stored. When that lookup fails too, the error says the row may be stored. A create hook registered while it runs applies from the next create. An entity registered on a `framework.App` always has a live change sink, so its creates keep the transaction.
 - **Options:** Pass `framework.TxIsolation(sql.LevelSerializable)` or `framework.TxReadOnly()` on the outermost `App.InTx` (passing options on a nested `InTx` returns `framework.ErrTxOptionsNested`).
 - On SQLite, `App.InTx` releases the read-only connection before running after-commit callbacks. A callback can use the database even when the pool has a single connection.
 - **Events on commit:** Lifecycle events emitted inside `App.InTx` are queued and published only after the outer transaction commits. If you manage a `*sql.Tx` manually instead of `App.InTx`, attach a commit queue with `ctx, q := db.WithTxQueue(ctx, tx)` and call `q.RunAfterCommit()` after `tx.Commit()`.
@@ -212,13 +217,13 @@ transaction has already committed.
 | Operation | Hooks behavior |
 |---|---|
 | `_batch` requests | One transaction; per-item `Before*`/`After*` fire in order; any error rolls back the entire batch; events publish after commit. |
-| `TypedQuery.UpdateAll` / `DeleteAll` | Skips `Before*`/`After*` hooks and lifecycle events (bulk SQL), but joins the ambient transaction. |
+| `TypedQuery.UpdateAll` / `DeleteAll` | Skips `Before*`/`After*` hooks and lifecycle events (bulk SQL), joins the ambient transaction, and enforces tenant and owner scoping (failing closed when `ctx` has no owner on an `OwnerField` entity unless wrapped with `owner.AllowCrossOwner(ctx)`). |
 | `UpsertOne` | **Refuses entities with any `BeforeUpdate` hook** (prevents TOCTOU—use `CreateOne` or `UpdateOne`). Without `BeforeUpdate`: `BeforeCreate` prepares the body; inserts run `AfterCreate`, conflict updates run `AfterUpdate`, no-op conflicts run no after-hooks. |
 | `CrudHandler.Copy()`: `Get`, `Put`, `Delete` | Skips hooks, validation, permissions, scopes and lifecycle events, and keeps the ids and timestamps it is given. For a second copy of rows that were accepted elsewhere, as [`battery/localfirst`](local-first.md) keeps. Pages on live data still refresh. |
 | `?include=` children | Runs the child entity's `BeforeList`/`AfterList` (and `BeforeGet`/`AfterGet` for to-one relations). |
 | `_events` SSE deliveries | Evaluates each subscriber's `BeforeList`/`BeforeGet` and redacts with `AfterGet` at delivery time. |
-| Create/update HTTP responses | Runs `BeforeGet`/`AfterGet` on the returned body (if `BeforeGet` hides the written row, responds with its ID only). |
-| In-process reads (`ListAll`, `CountAll`, `GetOne`, `TypedQuery.Find`/`First`/`Count`) | Skips read hooks by default so background code and read-modify-write see stored values. Pass `crud.WithReadHooks(ctx)` whenever rows reach an end user (generated `entityui` screens opt in automatically), or read through `App.Reader`, which also runs the route gates. A hook's own reads are not opted in. In such a call `p.Request` is an empty `GET /` with no headers, cookies or address. Pass `crud.WithRequest(ctx, r)` as well when you make the call for a request `r`, and the hooks get `r`. |
+| Create/update HTTP responses | Runs `Exposure.ReadScope`, `BeforeGet`, and `AfterGet` on the returned body after commit (if `ReadScope` or `BeforeGet` hides the written row, or `BeforeGet`/`AfterGet` errors, responds with its primary key ID only without rolling back the write). |
+| In-process reads (`ListAll`, `CountAll`, `GetOne`, `TypedQuery.Find`/`First`/`Count`) | Skips read hooks by default so background code and read-modify-write see stored values. Owner-scoped `TypedQuery` calls (`Find`, `First`, `Count`, `Exists`) fail closed when `ctx` carries no owner unless opted in with `owner.AllowCrossOwner(ctx)`. Pass `crud.WithReadHooks(ctx)` whenever rows reach an end user (generated `entityui` screens opt in automatically), or read through `App.Reader`, which also runs the route gates. A hook's own reads are not opted in. In such a call `p.Request` is an empty `GET /` with no headers, cookies or address. Pass `crud.WithRequest(ctx, r)` as well when you make the call for a request `r`, and the hooks get `r`. |
 
 `SumAll` and `GroupCountAll` accept a column name or its configured JSON
 name. For example, with default casing, `total_cents` and `totalCents`

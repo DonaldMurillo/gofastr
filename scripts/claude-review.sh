@@ -12,8 +12,10 @@
 #   earlier.txt      line comments by bots and maintainers, each after the ID of
 #                    the comment that opened its thread
 #   previous.txt     the summary comment of the last review
-#   rules.txt        the registry's review questions for the changed files
-#   lines.tsv        path and number of every line that can take a comment
+#   rules.txt        the registry's review questions for the changed files, after
+#                    a line that says so if the checkout has the merged change in it
+#   lines.tsv        path and number of every line that can take a comment, and
+#                    its row in diff.patch, once for each row of a long line
 #   parts.json       the line ranges of diff.patch that one session each reads
 # It prints head=<sha>, the commit the diff was taken from, fork=<bool> and
 # parts=<parts.json>.
@@ -49,8 +51,9 @@ head_now() {
 prepare() {
   mkdir -p "$OUT"
   gh api "repos/$REPO/pulls/$PR" >"$OUT/pull.json"
-  local base fork
+  local base fork merged from
   base=$(jq -r .base.ref "$OUT/pull.json")
+  merged=$(jq -r 'if .merged then .merge_commit_sha else "" end' "$OUT/pull.json")
   fork=$(jq -r '.head.repo.full_name != .base.repo.full_name' "$OUT/pull.json")
   jq -r '"\(.title)\n\n\(.body // "")"' "$OUT/pull.json" >"$OUT/description.txt"
   rm "$OUT/pull.json"
@@ -62,9 +65,13 @@ prepare() {
   gh api --paginate "repos/$REPO/issues/$PR/comments" --jq \
     '.[] | select(.user.type == "Bot" and (.body | startswith("'"$SUMMARY"'"))) | .body' >"$OUT/previous.txt"
 
+  from=${merged:-refs/heads/$base}
   git fetch --quiet --no-tags origin \
-    "+refs/heads/$base:refs/claude-review/base" \
+    "+$from:refs/claude-review/base" \
     "+refs/pull/$PR/head:refs/claude-review/head"
+  if [ -n "$merged" ]; then
+    git update-ref refs/claude-review/base "$merged^1"
+  fi
   # The label comes after the last edit of the description, which CI may not have seen.
   "$(dirname "$0")/session-links.sh" body <"$OUT/description.txt"
   "$(dirname "$0")/session-links.sh" commits refs/claude-review/base..refs/claude-review/head
@@ -91,7 +98,7 @@ prepare() {
       !hunk && /^\+\+\+ b\// { path = substr($0, 7); sub(/\t$/, "", path) }
       !hunk { print; out++; next }
       /^[-\\]/ { show("       "); next }
-      { show(sprintf("%6d ", n)); if (path != "") print path "\t" n > lines; n++ }
+      { row = out; show(sprintf("%6d ", n)); if (path != "") while (row++ < out) print path "\t" n "\t" row > lines; n++ }
     ' >"$OUT/diff.patch"
   if [ ! -s "$OUT/files.txt" ]; then
     echo "pull request $PR changes nothing against $base, so there is nothing to review" >&2
@@ -107,12 +114,16 @@ prepare() {
     jq -Rnc '[inputs | split(" ") | map(tonumber)] | to_entries | map({part: (.key + 1), from: .value[0], to: .value[1]})' \
       >"$OUT/parts.json"
 
+  : >"$OUT/rules.txt"
+  if [ -n "$merged" ] && git merge-base --is-ancestor "$merged" HEAD; then
+    echo "This pull request is merged already: the checkout here is not from before the change, it has the change in it." >"$OUT/rules.txt"
+  fi
   # This checkout's tool and registry, asked about the changed paths by name.
   git diff --name-only -z --no-renames refs/claude-review/base...refs/claude-review/head |
     xargs -0 printf './%s\0' |
     xargs -0 go run ./cmd/primitives judge --json |
     jq -rs 'add // [] | unique_by([.primitive, .invariant])[]
-      | "\(.primitive)/\(.invariant)\n  rule: \(.rule)\n  ask:  \(.question)"' >"$OUT/rules.txt"
+      | "\(.primitive)/\(.invariant)\n  rule: \(.rule)\n  ask:  \(.question)"' >>"$OUT/rules.txt"
 
   echo "head=$(git rev-parse refs/claude-review/head)"
   echo "fork=$fork"
@@ -120,7 +131,9 @@ prepare() {
 }
 
 # joined prints the answers of all parts as one review. It fails without an
-# answer for each part, so that nothing unread is approved.
+# answer for each part, so that nothing unread is approved. The Read tool numbers
+# the rows of diff.patch, and a session may give that number for the line's own:
+# if the file has no such line in the diff, the row says which line is meant.
 joined() {
   local parts part answers=()
   parts=$(jq length "$OUT/parts.json")
@@ -131,14 +144,18 @@ joined() {
     fi
     answers+=("$OUT/review-$part.json")
   done
-  jq -s '
-    max_by({low: 0, medium: 1, high: 2}[.risk]) as $riskiest
+  jq -s --rawfile lines "$OUT/lines.tsv" '
+    [$lines | split("\n")[] | select(. != "") | split("\t")] as $rows
+    | INDEX($rows[]; "\(.[0])\t\(.[1])") as $commentable
+    | INDEX($rows[]; "\(.[0])\t\(.[2])") as $at_row
+    | max_by({low: 0, medium: 1, high: 2}[.risk]) as $riskiest
     | min_by(.confidence) as $weakest
     | {
         risk: $riskiest.risk, risk_why: $riskiest.risk_why,
         confidence: $weakest.confidence, confidence_why: $weakest.confidence_why,
         summary: (if length == 1 then .[0].summary else map("- " + (.summary | gsub("\\s+"; " "))) | join("\n") end),
-        findings: map(.findings[]),
+        findings: map(.findings[] | "\(.path)\t\(.line)" as $at
+          | if $commentable | has($at) then . else .line = ($at_row[$at][1] // .line | tonumber) end),
         unread: (map(.unread[]) | unique)
       }' "${answers[@]:?the diff has no parts}"
 }
@@ -225,7 +242,7 @@ post() {
 
   verdict=$(jq --rawfile lines "$OUT/lines.tsv" --rawfile earlier "$OUT/earlier.txt" \
     --arg head "$HEAD_SHA" --arg now "$now" --arg fork "$FORK" '
-    INDEX($lines | split("\n")[]; .) as $commentable
+    INDEX($lines | split("\n")[] | split("\t")[:2] | join("\t"); .) as $commentable
     | INDEX($earlier | split("\n")[] | split(" ")[0]; .) as $threads
     | .must = (.findings | map(select(.severity != "nit")
         | .known = (.earlier as $id | $threads | has("\($id)"))

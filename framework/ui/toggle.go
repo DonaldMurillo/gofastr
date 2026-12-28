@@ -58,7 +58,7 @@ func Switch(cfg ToggleConfig) render.HTML {
 		panic("ui: Switch requires Label")
 	}
 	id := choiceID(cfg.Ctx, cfg.ID, "checkbox", cfg.Name, cfg.Value)
-	classes := withRootClass(switchClasses, cfg.Class)
+	classes := withRootClass(switchClasses.get(), cfg.Class)
 	if cfg.Error == "" && cfg.Help == "" {
 		return toggleStyle.WrapHTML(headless.Switch(switchProps(cfg, id), classes))
 	}
@@ -130,9 +130,9 @@ func renderToggle(inputType string, cfg ToggleConfig) render.HTML {
 
 func choiceTextClasses(hidden bool) headless.Classes {
 	if !hidden {
-		return choiceClasses
+		return choiceClasses.get()
 	}
-	out := maps.Clone(choiceClasses)
+	out := maps.Clone(choiceClasses.get())
 	out[headless.PartText] += " fui-visually-hidden"
 	return out
 }
@@ -319,7 +319,7 @@ func renderToggleGroup(spec toggleGroupSpec) render.HTML {
 			Type: spec.leafType, Name: spec.name, Value: opt.value, Label: opt.label,
 			Checked: opt.checked, Disabled: opt.disabled, ID: optID,
 			Extra: choiceLeafExtra(spec.required),
-		}, withRootClass(choiceClasses, "fui-choice--"+spec.leafType)))
+		}, withRootClass(choiceClasses.get(), "fui-choice--"+spec.leafType)))
 		items = append(items, leaf)
 	}
 	var msg string
@@ -350,7 +350,7 @@ func renderToggleGroup(spec toggleGroupSpec) render.HTML {
 		Required: spec.required,
 		ID:       id,
 		Extra:    extra,
-	}, withRootClass(choiceGroupClasses, spec.class), items...))
+	}, withRootClass(choiceGroupClasses.get(), spec.class), items...))
 }
 
 func choiceLeafExtra(required bool) html.Attrs {

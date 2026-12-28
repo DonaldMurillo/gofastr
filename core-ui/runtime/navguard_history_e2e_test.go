@@ -782,13 +782,24 @@ func TestNavGuardHistoryLeaveGuard(t *testing.T) {
 // guard asks asynchronously, after the public guard allowed the Back
 // and the engine let it through. Cancel keeps everything; Discard
 // makes the move again, which the public guard is asked about once
-// more (two calls for one Back, one dialog), and lands on /a.
+// more (two calls for one Back, one dialog), and lands on /a, also
+// when the answer comes before the Back it undoes has been undone.
 func TestNavGuardHistoryThemedDiscard(t *testing.T) {
 	t.Parallel()
+	for name, answer := range map[string]string{
+		"answered later":   "new Promise((r) => setTimeout(() => r(window.__discard), 100))",
+		"answered at once": "Promise.resolve(window.__discard)",
+	} {
+		t.Run(name, func(t *testing.T) { nhThemedDiscard(t, answer) })
+	}
+}
+
+func nhThemedDiscard(t *testing.T, answer string) {
+	t.Helper()
 	nhModes(t, func(t *testing.T, noAPI bool) {
 		r := newNHLeaveRig(t, true)
 		ctx := nhOpenRig(t, r.ngRig, noAPI, "allow")
-		ngEval(t, ctx, `(async () => { await __gofastr.loadModule('confirm'); window.__asks = 0; __gofastr.askWords = () => { __asks++; return new Promise((r) => setTimeout(() => r(window.__discard), 100)); }; return true; })()`, nil)
+		ngEval(t, ctx, `(async () => { await __gofastr.loadModule('confirm'); window.__asks = 0; __gofastr.askWords = () => { __asks++; return `+answer+`; }; return true; })()`, nil)
 		ngGo(t, ctx, "/b")
 		h0 := nhHist(t, ctx)
 		ngMode(t, ctx, "later")

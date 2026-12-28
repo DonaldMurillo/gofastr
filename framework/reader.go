@@ -26,9 +26,21 @@ func (a *App) Reader(ctx context.Context, name string) (*crud.Reader, error) {
 }
 
 func (a *App) readHandler(ent *entity.Entity) *crud.CrudHandler {
-	if ch, ok := a.readHandlers.Load(ent); ok {
-		return ch.(*crud.CrudHandler)
+	a.readHandlersMu.RLock()
+	ch := a.readHandlers[ent]
+	a.readHandlersMu.RUnlock()
+	if ch != nil {
+		return ch
 	}
-	ch, _ := a.readHandlers.LoadOrStore(ent, a.wireCrudHandler(ent))
-	return ch.(*crud.CrudHandler)
+	wired := a.wireCrudHandler(ent)
+	a.readHandlersMu.Lock()
+	defer a.readHandlersMu.Unlock()
+	if existing := a.readHandlers[ent]; existing != nil {
+		return existing
+	}
+	if a.readHandlers == nil {
+		a.readHandlers = make(map[*entity.Entity]*crud.CrudHandler)
+	}
+	a.readHandlers[ent] = wired
+	return wired
 }

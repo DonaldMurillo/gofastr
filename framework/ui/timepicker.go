@@ -2,7 +2,6 @@ package ui
 
 import (
 	"strconv"
-	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
@@ -35,16 +34,14 @@ type TimePickerConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var timePickerClasses = headless.Classes{
-	headless.PartRoot:  "fui-time-picker",
-	headless.PartLabel: "fui-time-picker__label",
-	headless.PartHint:  "fui-time-picker__help",
-	headless.PartError: "fui-time-picker__error",
-}
+var timePickerClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot: "fui-time-picker", headless.PartLabel: "fui-time-picker__label",
+		headless.PartHint: "fui-time-picker__help", headless.PartError: "fui-time-picker__error",
+	}
+}}
 
-var timePickerInputClasses = headless.Classes{
-	headless.PartRoot: "fui-time-picker__input",
-}
+var timePickerInputClasses = lazyClasses{fn: func() headless.Classes { return headless.Classes{headless.PartRoot: "fui-time-picker__input"} }}
 
 // TimePicker renders a styled native time input with a label.
 func TimePicker(cfg TimePickerConfig) render.HTML {
@@ -58,11 +55,7 @@ func TimePicker(cfg TimePickerConfig) render.HTML {
 	if id == "" {
 		id = cfg.Name
 	}
-	parts := headless.Parts{}
-	if rootClass := strings.TrimSpace(modifierClass("is-error", cfg.Error != "") +
-		" " + modifierClass("is-disabled", cfg.Disabled) + " " + cfg.Class); rootClass != "" {
-		parts.Attrs = headless.PartAttrs{headless.PartRoot: {"class": strings.TrimSpace(rootClass)}}
-	}
+	parts := fieldStateParts(cfg.Error != "", cfg.Disabled, cfg.Class)
 
 	owned := html.Attrs{}
 	if cfg.Min != "" {
@@ -83,7 +76,7 @@ func TimePicker(cfg TimePickerConfig) render.HTML {
 		Required:   cfg.Required,
 		Parts:      parts,
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id"),
-	}, timePickerClasses, func(c headless.FieldControl) render.HTML {
+	}, timePickerClasses.get(), func(c headless.FieldControl) render.HTML {
 		return headless.Own(headless.Input(headless.InputProps{
 			Type:        "time",
 			Name:        cfg.Name,
@@ -95,11 +88,11 @@ func TimePicker(cfg TimePickerConfig) render.HTML {
 			DescribedBy: c.DescribedBy,
 			AriaLabel:   cfg.Label,
 			Owned:       owned,
-		}, timePickerInputClasses))
+		}, timePickerInputClasses.get()))
 	}))
 }
 
-var timePickerStyle = registry.RegisterStyle("ui-time-picker", timePickerCSS)
+var timePickerStyle = registry.LazyStyle{Name: "ui-time-picker", CSS: timePickerCSS}
 
 func timePickerCSS(theme style.Theme) string {
 	return staticCSS("timePicker.css") + style.TextControlCSS(`[data-cui-comp="ui-time-picker"] .fui-time-picker__input`, theme) + staticCSS("timePicker_2.css")

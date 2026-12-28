@@ -1,6 +1,7 @@
 package migrate
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -8,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
+	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
@@ -31,11 +33,10 @@ func snapshotUniques(prev SchemaSnapshot) map[string][]string {
 		out = map[string][]string{}
 	}
 	for table, ddl := range prev.TableDDL {
-		if _, ok := lookupKeyCase(out, table); ok {
-			continue
-		}
-		if cols, ok := recordedUniqueColumns(ddl); ok {
-			out[table] = cols
+		if _, ok := lookupFold(out, table); !ok {
+			if cols, ok := recordedUniqueColumns(ddl); ok {
+				out[table] = cols
+			}
 		}
 	}
 	return out
@@ -69,7 +70,7 @@ func (d *entityDiff) renameUniqueIndex(oldName, newName, qcol string) error {
 	if f, _ := declaredField(d.ent, newName); !f.Unique || d.env == nil {
 		return nil
 	}
-	if prev, known := lookupKeyCase(d.env.uniques, d.ent.GetTable()); known && !keyHas(prev, oldName) {
+	if prev, known := lookupFold(d.env.uniques, d.ent.GetTable()); known && !keyHas(prev, oldName) {
 		return nil
 	}
 	from, err := uniqueIndexName(d.ent, oldName)
@@ -80,11 +81,11 @@ func (d *entityDiff) renameUniqueIndex(oldName, newName, qcol string) error {
 	if err != nil {
 		return err
 	}
-	move := func(from, to string) string {
+	move := func(a, b string) string {
 		if d.dialect == DialectSQLite {
-			return dropIndexSQL(d.qtable, from) + ";\n" + createNewUniqueIndexSQL(d.dialect, to, d.qtable, qcol)
+			return dropIndexSQL(d.qtable, a) + ";\n" + createNewUniqueIndexSQL(d.dialect, b, d.qtable, qcol)
 		}
-		return renameIndexSQL(d.qtable, from, to)
+		return renameIndexSQL(d.qtable, a, b)
 	}
 	d.changes = append(d.changes, SchemaChange{
 		Summary: fmt.Sprintf("%s: rename unique index %s → %s", d.ent.GetName(), from, to),
@@ -94,77 +95,83 @@ func (d *entityDiff) renameUniqueIndex(oldName, newName, qcol string) error {
 	return nil
 }
 
+func uniqueFlipChange(ent *entity.Entity, dialect Dialect, qtable string, f schema.Field, src string) (add, drop *SchemaChange, cleared bool, err error) {
+	qcol, err := query.SafeIdent(f.Name)
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("invalid column name %q: %w", f.Name, err)
+	}
+	if f.Unique {
+		name, err := uniqueIndexName(ent, f.Name)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		return &SchemaChange{
+			Summary: fmt.Sprintf("%s: unique index %s", ent.GetName(), name),
+			SQL:     createIndexSQL(dialect, true, name, qtable, ddlIdent(qcol)),
+			Down:    dropIndexSQL(qtable, name),
+		}, nil, false, nil
+	}
+	if dialect == DialectSQLite {
+		return nil, nil, true, nil
+	}
+	name, err := uniqueIndexName(ent, src)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	return nil, &SchemaChange{
+		Summary: fmt.Sprintf("%s: drop unique on %s", ent.GetName(), f.Name),
+		SQL:     dropUniqueConstraintSQL(qtable, src, f.Name) + ";\n" + dropIndexSQL(qtable, name),
+		Down:    createIndexSQL(dialect, true, name, qtable, ddlIdent(qcol)),
+	}, true, nil
+}
+
 // uniqueFlipChanges compares ent's unique columns with prevUnique for the
 // columns live already holds; cleared names the columns no longer Unique.
 func uniqueFlipChanges(ent *entity.Entity, dialect Dialect, qtable string, liveLower, renameOldByNew map[string]string, prevUnique []string) (adds, drops []SchemaChange, cleared []string, err error) {
 	for _, f := range ent.GetFields() {
-		src := f.Name
-		if old, ok := renameOldByNew[strings.ToLower(f.Name)]; ok {
-			src = old
-		}
-		if _, ok := liveLower[strings.ToLower(src)]; !ok {
+		src := cmp.Or(renameOldByNew[strings.ToLower(f.Name)], f.Name)
+		if _, ok := liveLower[strings.ToLower(src)]; !ok || f.Unique == keyHas(prevUnique, src) {
 			continue
 		}
-		was := slices.ContainsFunc(prevUnique, func(c string) bool { return strings.EqualFold(c, src) })
-		if f.Unique == was {
-			continue
-		}
-		qcol, err := query.SafeIdent(f.Name)
-		if err != nil {
-			return nil, nil, nil, fmt.Errorf("invalid column name %q: %w", f.Name, err)
-		}
-		if f.Unique {
-			name, err := uniqueIndexName(ent, f.Name)
-			if err != nil {
-				return nil, nil, nil, err
-			}
-			adds = append(adds, SchemaChange{
-				Summary: fmt.Sprintf("%s: unique index %s", ent.GetName(), name),
-				SQL:     createIndexSQL(dialect, true, name, qtable, ddlIdent(qcol)),
-				Down:    dropIndexSQL(qtable, name),
-			})
-			continue
-		}
-		cleared = append(cleared, f.Name)
-		if dialect == DialectSQLite {
-			continue
-		}
-		name, err := uniqueIndexName(ent, src)
+		add, drop, isCleared, err := uniqueFlipChange(ent, dialect, qtable, f, src)
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		drops = append(drops, SchemaChange{
-			Summary: fmt.Sprintf("%s: drop unique on %s", ent.GetName(), f.Name),
-			SQL:     dropUniqueConstraintSQL(qtable, src, f.Name) + ";\n" + dropIndexSQL(qtable, name),
-			Down:    createIndexSQL(dialect, true, name, qtable, ddlIdent(qcol)),
-		})
+		if add != nil {
+			adds = append(adds, *add)
+		}
+		if drop != nil {
+			drops = append(drops, *drop)
+		}
+		if isCleared {
+			cleared = append(cleared, f.Name)
+		}
 	}
 	return adds, drops, cleared, nil
+}
+
+func pgDropUniqueConstraintLoop(tableLit, colCond string) string {
+	return fmt.Sprintf(`	FOR r IN SELECT con.conname FROM pg_constraint con
+		JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = con.conkey[1]
+		WHERE con.conrelid = %[1]s::regclass AND con.contype = 'u' AND cardinality(con.conkey) = 1
+			AND %[2]s
+	LOOP
+		EXECUTE format('ALTER TABLE %%s DROP CONSTRAINT %%I', %[1]s::regclass, r.conname);
+	END LOOP;`, tableLit, colCond)
 }
 
 // dropUniqueConstraintSQL renders a Postgres block that drops each UNIQUE
 // constraint on qtable covering oldCol or col alone, whatever its name.
 func dropUniqueConstraintSQL(qtable, oldCol, col string) string {
-	return fmt.Sprintf(`DO $$
-DECLARE r record;
-BEGIN
-	FOR r IN SELECT con.conname FROM pg_constraint con
-		JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = con.conkey[1]
-		WHERE con.conrelid = %[1]s::regclass AND con.contype = 'u' AND cardinality(con.conkey) = 1
-			AND a.attname IN (%[2]s, %[3]s)
-	LOOP
-		EXECUTE format('ALTER TABLE %%s DROP CONSTRAINT %%I', %[1]s::regclass, r.conname);
-	END LOOP;
-END $$`, quoteSQLLiteral(qtable), quoteSQLLiteral(asciicase.Lower(oldCol)), quoteSQLLiteral(asciicase.Lower(col)))
+	colCond := fmt.Sprintf("a.attname IN (%s, %s)", quoteSQLLiteral(pgIdentCut(asciicase.Lower(oldCol))), quoteSQLLiteral(pgIdentCut(asciicase.Lower(col))))
+	return "DO $$\nDECLARE r record;\nBEGIN\n" + pgDropUniqueConstraintLoop(quoteSQLLiteral(qtable), colCond) + "\nEND $$"
 }
 
 func createNewUniqueIndexSQL(dialect Dialect, name, qtable, qcol string) string {
 	return createNewSQL(createIndexSQL(dialect, true, name, qtable, ddlIdent(qcol)))
 }
 
-func createNewSQL(ddl string) string {
-	return strings.Replace(ddl, " IF NOT EXISTS", "", 1)
-}
+func createNewSQL(ddl string) string { return strings.Replace(ddl, " IF NOT EXISTS", "", 1) }
 
 // ensureUniqueIndexes gives every Unique column of an existing table that
 // no single-column unique index covers a unique index.
@@ -254,11 +261,10 @@ func staleUniqueColumns(ent *entity.Entity, liveUnique map[string]bool, dialect 
 		}
 		for _, c := range idx.Columns {
 			low := strings.ToLower(c)
-			if alone[low] || !holdsColumn(liveUnique, c, dialect) {
-				continue
+			if !alone[low] && holdsColumn(liveUnique, c, dialect) {
+				alone[low] = true
+				out = append(out, c)
 			}
-			alone[low] = true
-			out = append(out, c)
 		}
 	}
 	return out
@@ -291,26 +297,21 @@ func refuseStaleUniques(ctx context.Context, q queryer, ent *entity.Entity, dial
 // UNIQUE constraint and non-partial unique index on qtable covering col
 // alone, the primary key left.
 func dropSingleColumnUniquesSQL(qtable, col string) string {
+	tableLit, colLit := quoteSQLLiteral(qtable), quoteSQLLiteral(pgIdentCut(asciicase.Lower(col)))
 	return fmt.Sprintf(`DO $$
 DECLARE r record;
 BEGIN
-	FOR r IN SELECT con.conname FROM pg_constraint con
-		JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = con.conkey[1]
-		WHERE con.conrelid = %[1]s::regclass AND con.contype = 'u' AND cardinality(con.conkey) = 1
-			AND a.attname = %[2]s
-	LOOP
-		EXECUTE format('ALTER TABLE %%s DROP CONSTRAINT %%I', %[1]s::regclass, r.conname);
-	END LOOP;
+%s
 	FOR r IN SELECT n.nspname, ic.relname FROM pg_index i
 		JOIN pg_class ic ON ic.oid = i.indexrelid
 		JOIN pg_namespace n ON n.oid = ic.relnamespace
 		JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
-		WHERE i.indrelid = %[1]s::regclass AND i.indisunique AND NOT i.indisprimary
+		WHERE i.indrelid = %[2]s::regclass AND i.indisunique AND NOT i.indisprimary
 			AND i.indnkeyatts = 1 AND i.indpred IS NULL AND i.indexprs IS NULL
-			AND a.attname = %[2]s
+			AND a.attname = %[3]s
 			AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = i.indexrelid)
 	LOOP
 		EXECUTE format('DROP INDEX %%I.%%I', r.nspname, r.relname);
 	END LOOP;
-END $$`, quoteSQLLiteral(qtable), quoteSQLLiteral(asciicase.Lower(col)))
+END $$`, pgDropUniqueConstraintLoop(tableLit, "a.attname = "+colLit), tableLit, colLit)
 }

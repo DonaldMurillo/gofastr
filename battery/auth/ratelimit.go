@@ -2,6 +2,7 @@ package auth
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework/ratelimit"
 )
@@ -24,6 +25,19 @@ func newScopedRateLimiter(cfg RateLimiterConfig, scope string) *RateLimiter {
 		cfg.Scope = scope
 	}
 	return NewRateLimiter(cfg)
+}
+
+func defaultRateLimit(cfg **RateLimiterConfig, maxAttempts int, window, block time.Duration) {
+	if *cfg == nil {
+		*cfg = &RateLimiterConfig{MaxAttempts: maxAttempts, Window: window, BlockDuration: block}
+	}
+}
+
+func defaultScopedLimiter(cfg *RateLimiterConfig, scope string, maxAttempts int, window, block time.Duration) *RateLimiter {
+	if cfg == nil {
+		return newScopedRateLimiter(RateLimiterConfig{MaxAttempts: maxAttempts, Window: window, BlockDuration: block}, scope)
+	}
+	return newScopedRateLimiter(*cfg, scope)
 }
 
 // Middleware limits by client IP, answering 429 with Retry-After.

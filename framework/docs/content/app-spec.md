@@ -74,7 +74,7 @@ app:
   admin:
     enabled: true
     path: /admin
-    roles: [admin]
+    role: admin
   theme:
     primary: "#2563eb"
     font_heading: Bricolage Grotesque
@@ -272,7 +272,7 @@ By default, `gofastr generate app` writes a flat `package main` at the module ro
 
 ## Seed data (`seed:`)
 
-The generated app inserts a `seed:` block's rows the first time it starts with an empty table, through the same checks as a create request. One refused row stops the start, so `gofastr validate` refuses such a row first, naming the entity and the field. Each entity's rows are written in one transaction, so a start that stops partway leaves none of them and the next start tries again. A `before_create` hook of yours that reads through the app's own database does not see the rows before it in that transaction.
+The generated app inserts a `seed:` block's rows the first time it starts with an empty table, through the same checks as a create request. A table is empty when it holds no row at all: soft-deleted rows and the rows a `read_scope` hides count, so a start never seeds over them. One refused row stops the start, so `gofastr validate` refuses such a row first, naming the entity and the field. Each entity's rows are written in one transaction, so a start that stops partway leaves none of them and the next start tries again. A `before_create` hook of yours that reads through the app's own database does not see the rows before it in that transaction.
 
 ```yaml
 seed:
@@ -289,7 +289,8 @@ seed:
 ```
 
 - `rows:` are written by hand. Each row sets every required field that has no default. An entity's state field that a row leaves out starts at the first of its `initial` values. A `null` counts as no value, even where the field has a default. A unique value appears once, compared as the app stores it: the decimals `1` and `"1.0"` are one value, and so are two timestamps that name one moment. `min` and `max` hold for a whole number in quotes too. An `image` or `file` value is an `http` or `https` URL with no `..` in it, since a seed uploads nothing. On SQLite a decimal with a fraction has at most 15 significant digits.
-- A relation names a row that is seeded before it, by a value the row holds: `plan_id: "@plans.name=Team"`. The app puts that row's id in its place. A read-only field holds its default there, whatever the row says, unless it is the entity's state field or a stamp of it; a hidden field finds no row. A plain id works too, when the other row sets its own `id`. `gofastr validate` refuses a value that no earlier row holds, unless a hook on that entity or an `after_create` hook may supply the row.
+- A relation names a row that is seeded before it, by a value the row holds: `plan_id: "@plans.name=Team"`. The app puts that row's id in its place. A read-only field holds its default there, whatever the row says, unless it is the entity's state field or a stamp of it; a hidden field finds no row. A plain key value works too, when the other entity declares its own `primary_key`. It does not for the generated `id`: the app gives each row an id of its own, whatever the row says. `gofastr validate` refuses a value that no earlier row holds, unless a hook on that entity or an `after_create` hook may supply the row.
+- A relation cannot name a row the target's `read_scope` hides, by value or by id: the seed runs without a signed-in user, so the app refuses the row, and `gofastr validate` names the hidden row and the filter. When the app seeds as its admin (see `owner_field` below), a `read_scope` without `unrestricted` hides nothing; one with `unrestricted` still does, since the seed holds no permission.
 - `count:` generates that many rows. Text, numbers and enums stay inside the field's `min` and `max`, and a unique field gets a different value on each row. An optional field that no generated value fits (a `pattern`, or a unique field with no values left) stays blank.
 - `count:` fills no relation, date, timestamp, JSON or file field. If one is required and has no default, write `rows:` instead.
 - Rows of an entity with an `owner_field` belong to the admin the app creates, so seeding one needs `app.auth.enabled: true`, `app.admin.seed_email` and `app.admin.seed_password`.
@@ -320,7 +321,7 @@ To scaffold new entities, screens, or endpoints into an app you have already edi
 gofastr generate app new-billing.yml --add
 ```
 
-`--add` merges new `endpoints:` into `gofastr.settings.yml`, writes new entity/screen files, and rebuilds derived generated files without clobbering your existing hand-edited files. It refuses when it cannot read an existing entity declaration back, rather than treating the project as empty. That happens with an `Exposure` written in a form pack cannot read in full (a flag that is not the literal `true` or `false`, `CRUD: &off` instead of `boolPtr(false)`, a permission or row filter held in a variable or constant, a helper or method call, unnamed fields), an entity config held in a variable, or a field key the spec cannot hold, such as `WireName`. The error names the entity and the key. Fix the declaration, or generate the new pieces into a scratch directory, with the existing entities they reference so the spec validates, and copy only the new code in.
+`--add` merges new `endpoints:` into `gofastr.settings.yml`, writes new entity/screen files, and rebuilds derived generated files without clobbering your existing hand-edited files. It refuses when it cannot read an existing entity declaration back, rather than treating the project as empty. That happens with any entity setting [`gofastr pack`](cli.md) cannot read: a value held in your own constant or variable (`OwnerField: ownerColumn`), an expression, a helper or method call other than `boolPtr(false)` and bounds like `floatPtr(80)`, `CRUD: &off` instead of `boolPtr(false)`, unnamed fields, or a field key the spec cannot hold, such as `WireName`. The error names the entity, the setting, and the file, line and column. Fix the declaration, or generate the new pieces into a scratch directory, with the existing entities they reference so the spec validates, and copy only the new code in.
 
 An added screen renders against the project it joins: the project's API prefix, auth base path, login route, app home and app layout, read off its generated source. `--add` refuses a screen that would mount through a helper no Go file in the project declares: a gated screen (`access.auth`) in a project with no gated screen yet, which has no `authPolicy`, or a `layout: marketing` screen in a project with no marketing screen. Generate the app spec with the screen in it into a scratch directory, copy the helper and its imports from that `app.go` into yours, then retry `--add`. A signup or login screen added to a project without one gets no signed-in redirect, since that project's `app.go` has no `guestPolicy`.
 

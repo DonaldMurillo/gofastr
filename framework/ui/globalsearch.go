@@ -77,10 +77,7 @@ func globalSearchShortcut(cfg GlobalSearchConfig) (string, bool) {
 // GlobalSearch renders the search bar.
 func GlobalSearch(cfg GlobalSearchConfig) render.HTML {
 	validateGlobalSearchConfig(cfg)
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	placeholder := cfg.Placeholder
 	if placeholder == "" {
 		placeholder = i18nui.SearchPlaceholder.Text(ctx)
@@ -92,15 +89,13 @@ func GlobalSearch(cfg GlobalSearchConfig) render.HTML {
 	}
 
 	classes := headless.Classes{
-		headless.PartLabel:           "fui-visually-hidden",
-		headless.PartComboboxForm:    "fui-global-search__field",
+		headless.PartLabel: "fui-visually-hidden", headless.PartComboboxForm: "fui-global-search__field",
 		headless.PartComboboxInput:   "fui-global-search__input",
 		headless.PartComboboxListbox: "fui-global-search__listbox",
-		headless.PartComboboxOption:  globalSearchRowClasses[headless.PartComboboxOption],
-		headless.PartComboboxEmpty:   "fui-global-search__empty",
-		headless.PartComboboxStatus:  "fui-visually-hidden",
-		headless.PartText:            globalSearchRowClasses[headless.PartText],
-		headless.PartComboboxMeta:    globalSearchRowClasses[headless.PartComboboxMeta],
+		headless.PartComboboxOption:  globalSearchRowClasses.get()[headless.PartComboboxOption],
+		headless.PartComboboxEmpty:   "fui-global-search__empty", headless.PartComboboxStatus: "fui-visually-hidden",
+		headless.PartText:         globalSearchRowClasses.get()[headless.PartText],
+		headless.PartComboboxMeta: globalSearchRowClasses.get()[headless.PartComboboxMeta],
 	}
 
 	box := headless.Combobox(headless.ComboboxProps{
@@ -111,7 +106,7 @@ func GlobalSearch(cfg GlobalSearchConfig) render.HTML {
 		Island:         &headless.Island{Endpoint: cfg.RPCPath, Signal: cfg.SignalName},
 		NoScriptAction: cfg.NoScriptAction,
 		DebounceMS:     debounceMs,
-		Strings:        StringsFor(ctx),
+		Strings:        stringsForReadOnly(ctx),
 	}, classes)
 	box = headless.Own(box)
 
@@ -139,11 +134,13 @@ func GlobalSearch(cfg GlobalSearchConfig) render.HTML {
 	return globalSearchStyle.WrapHTML(boxWrapped)
 }
 
-var globalSearchRowClasses = headless.Classes{
-	headless.PartComboboxOption: "fui-global-search__option",
-	headless.PartText:           "fui-global-search__option-label",
-	headless.PartComboboxMeta:   "fui-global-search__option-meta",
-}
+var globalSearchRowClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartComboboxOption: "fui-global-search__option",
+		headless.PartText:           "fui-global-search__option-label",
+		headless.PartComboboxMeta:   "fui-global-search__option-meta",
+	}
+}}
 
 // GlobalSearchRows renders the suggestion rows a GlobalSearch endpoint
 // answers for the search input whose ID is id.
@@ -151,7 +148,7 @@ func GlobalSearchRows(id string, opts []ComboboxOption) render.HTML {
 	if id == "" {
 		panic("ui: GlobalSearchRows requires id")
 	}
-	return headless.ComboboxRows(id+"-listbox", opts, globalSearchRowClasses)
+	return headless.ComboboxRows(id+"-listbox", opts, globalSearchRowClasses.get())
 }
 
 // Rows renders the suggestion rows for this search bar's listbox.
@@ -159,7 +156,7 @@ func (cfg GlobalSearchConfig) Rows(opts []ComboboxOption) render.HTML {
 	return GlobalSearchRows(cfg.ID, opts)
 }
 
-var globalSearchStyle = registry.RegisterStyle("ui-global-search", globalSearchCSS)
+var globalSearchStyle = registry.LazyStyle{Name: "ui-global-search", CSS: globalSearchCSS}
 
 func globalSearchCSS(theme style.Theme) string {
 	return staticCSS("globalSearch.css") + style.TextControlCSS(`[data-cui-comp="ui-global-search"] .fui-global-search__input`, theme) + staticCSS("globalSearch_2.css")

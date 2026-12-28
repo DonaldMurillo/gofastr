@@ -1,14 +1,3 @@
-// =============================================================================
-// examples/site, the GoFastr product site AND the canonical feature gallery.
-// The single example app: the product/marketing pages, the docs, and a
-// one-page-per-primitive component showcase plus SEO / wizard / print demos.
-//
-// Boot: core-ui app + typed v2 theme + StyleSheet DSL output + UIHost on :8083.
-// Plus a global ui.CommandPalette wired into the nav, a ui.ThemeToggle in the
-// chrome, and a custom 404 screen rendered through the same layout. Dev
-// livereload + SSE come for free via framework.NewApp.
-// =============================================================================
-
 package main
 
 import (
@@ -27,6 +16,7 @@ import (
 	gflog "github.com/DonaldMurillo/gofastr/battery/log"
 	"github.com/DonaldMurillo/gofastr/battery/sitesearch"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core-ui/island"
@@ -55,10 +45,6 @@ import (
 
 func main() {
 	fwApp := setupServer()
-
-	// `site --export <dir>` renders the whole site to static HTML + assets
-	// and exits. Declaration-driven (no crawling), and it dumps the split
-	// runtime modules. See framework.App.ExportStatic.
 	if dir := exportDir(os.Args[1:]); dir != "" {
 		if err := fwApp.ExportStatic(context.Background(), dir, exportBase(os.Args[1:])); err != nil {
 			fmt.Fprintf(os.Stderr, "export: %v\n", err)
@@ -67,27 +53,18 @@ func main() {
 		fmt.Printf("static site exported to %s\n", dir)
 		return
 	}
-
-	// $PORT wins (gofastr dev, dev-watch, and PaaS runtimes inject it, as a
-	// bare port or host:port); default 8083 for plain `go run .`.
 	addr, err := isolation.ListenAddr(".", ":8083")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "listen address: %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Println("━─────────────────────────────────────────────")
-	fmt.Println("  GoFastr product site (v2)")
-	fmt.Println("  " + siteURL(addr))
-	fmt.Println("━─────────────────────────────────────────────")
+	fmt.Printf("━─────────────────────────────────────────────\n  GoFastr product site (v2)\n  %s\n━─────────────────────────────────────────────\n", siteURL(addr))
 	if err := fwApp.Start(addr); err != nil {
 		fmt.Fprintf(os.Stderr, "Server error: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-// siteURL is the browser URL for a listen address: one that binds every
-// interface (":8083", "0.0.0.0:8083", "[::]:8083") is opened as
-// localhost, any other host:port as given.
 func siteURL(addr string) string {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -99,122 +76,57 @@ func siteURL(addr string) string {
 	return "http://" + addr
 }
 
-// exportDir scans args for `--export <dir>` or `--export=<dir>`, returning
-// the target directory or "" when the flag is absent. Used by main to switch
-// between serving and one-shot static export.
-func exportDir(args []string) string {
+func flagValue(args []string, name string) string {
 	for i := range args {
 		switch {
-		case args[i] == "--export" && i+1 < len(args):
+		case args[i] == name && i+1 < len(args):
 			return args[i+1]
-		case strings.HasPrefix(args[i], "--export="):
-			return strings.TrimPrefix(args[i], "--export=")
+		case strings.HasPrefix(args[i], name+"="):
+			return strings.TrimPrefix(args[i], name+"=")
 		}
 	}
 	return ""
 }
 
-// exportBase extracts the --export-base <path> flag (the URL subpath the
-// static site is served under, e.g. "/gofastr" for a GitHub Pages project
-// site). Returns "" when absent (apex deploy). Paired with --export.
-func exportBase(args []string) string {
-	for i := range args {
-		switch {
-		case args[i] == "--export-base" && i+1 < len(args):
-			return args[i+1]
-		case strings.HasPrefix(args[i], "--export-base="):
-			return strings.TrimPrefix(args[i], "--export-base=")
-		}
+func exportDir(args []string) string  { return flagValue(args, "--export") }
+func exportBase(args []string) string { return flagValue(args, "--export-base") }
+
+func mustRegisterBattery(fwApp *framework.App, b framework.Battery) {
+	if err := fwApp.Batteries.Register(b); err != nil {
+		panic(err)
 	}
-	return ""
 }
 
-// setupServer wires the whole site and returns the framework.App without
-// binding a port, main() calls Start, tests drive app.Router() directly so
-// the site is testable end-to-end.
 func setupServer() *framework.App {
 	site := app.NewApp("GoFastr")
+	site.WithTheme(createTheme().Extend(siteheader.Tokens, sitefooter.Tokens, docpage.Tokens))
 
-	// The site's chrome packages bring their own tokens (type-ramp
-	// steps, the colophon's 64px, the doc page's 96px, the banner
-	// hairline); Extend adds them to the theme.
-	t := createTheme().Extend(siteheader.Tokens, sitefooter.Tokens, docpage.Tokens)
-	site.WithTheme(t)
-
-	// CommandPalette, the global ⌘K palette. We only need the widget
-	// definition; the header's own search button opens it and binds the
-	// shortcut, so the returned trigger is discarded. Search runs every
-	// query over the full-text index battery/sitesearch builds from the
-	// rendered pages (registered below); the Commands are the
-	// short list a reader sees before typing.
 	_, paletteBuilder := ui.CommandPalette(ui.CommandPaletteConfig{
-		Name:        "site-command-palette",
-		Placeholder: "Search docs, examples, components…",
-		Commands:    paletteCommands(),
-		Search:      true,
-		// The search page the results end on ("See all results"), and
-		// the trigger's no-script destination: the same page, answering
-		// through its GET form.
-		SearchPage:   "/search",
-		FallbackHref: "/search",
+		Name: "site-command-palette", Placeholder: "Search docs, examples, components…",
+		Commands: paletteCommands(), Search: true, SearchPage: "/search", FallbackHref: "/search",
 	})
-
-	// Full-text search over every rendered page: the palette's results
-	// and the /search page live, and the index files the static export
-	// writes for both to search with no server.
 	search := sitesearch.New(siteSearchConfig())
-
 	docsLink := app.NewOutlet("docs-link")
 	site.SetDefaultLayout(mainLayout(docsLink))
 	registerHome(site, docsLink, siteheader.HomeDocs())
 	presence := &PresenceScreen{}
 	registerScreens(site, search, presence)
 
-	// allowAIBots is the *bool passed into WithAgentReady below so the
-	// robots.txt advertises explicit AI-crawler rules.
-	allowAIBots := true
-	// markdownNeg turns on Accept: text/markdown content negotiation (paired
-	// with WithPublicLLMMD above), lights up the scanner's Markdown check.
-	markdownNeg := true
-
+	allowAIBots, markdownNeg := true, true
 	host := uihost.New(site,
 		uihost.WithNotFoundScreen(&NotFoundScreen{}),
-		// Per-screen markdown surface (/llm-pages.md + /<screen>/llm.md). The
-		// site has no per-user data shapes to leak, so publishing it is safe.
-		// Content negotiation itself is turned on by the bundle's
-		// ContentNegotiation field below.
 		uihost.WithPublicLLMMD(),
 		uihost.WithAppIcons(fwimage.AppIcons(brand.IconPNG())),
 		uihost.WithDescription("Full-stack web apps in Go for one developer working with coding agents. Write the UI and server in plain Go and ship one binary, with no separate frontend build."),
-		// No site-wide og:url: one fixed URL made every shared link unfurl
-		// as the home page. The host copies each page's description into
-		// og:description, and the card image is the same everywhere.
-		uihost.WithOpenGraph(uihost.OG{
-			Title: "GoFastr",
-			Image: publicURL() + shareImagePath,
-			Type:  "website",
-		}),
+		uihost.WithOpenGraph(uihost.OG{Title: "GoFastr", Image: publicURL() + shareImagePath, Type: "website"}),
 		uihost.WithTwitterCard(uihost.TwitterCard{Card: "summary_large_image"}),
-		// No global WithCanonicalURL, a fixed canonical on every page would
-		// declare the homepage canonical site-wide. Pages that need one
-		// implement ScreenCanonical (see /seo); the rest omit it.
-		// Sitewide SEO endpoints backing the /seo demo page.
 		uihost.WithSitemap(uihost.SitemapConfig{BaseURL: publicURL()}),
-		// Open to crawlers but keep internal runtime endpoints out of the index.
 		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}),
-		// Agent-readiness bundle: /llms.txt + A2A agent card + AI-bot
-		// robots rules + Link response headers on every HTML page.
-		// BaseURL is intentionally omitted, resolveBaseURL reuses the
-		// sitemap's canonical origin above, so one origin drives all
-		// discovery URLs.
 		uihost.WithAgentReady(uihost.AgentReadyConfig{
-			Title:   "GoFastr",
-			Summary: "Full-stack web apps in Go for one developer working with coding agents. Write the UI and server in plain Go, start small with progressive hydration and shared layouts, and ship one binary with SQLite or Postgres, auth, and MCP.",
-			// Tiered docs index (llmstxt.org): every embedded framework
-			// doc as a raw-markdown link, grouped by the /docs/ reading
-			// intents; /llms-full.txt is the whole corpus in one file.
+			Title:              "GoFastr",
+			Summary:            "Full-stack web apps in Go for one developer working with coding agents. Write the UI and server in plain Go, start small with progressive hydration and shared layouts, and ship one binary with SQLite or Postgres, auth, and MCP.",
 			Sections:           llmsSections(),
-			FullText:           llmsFullText(),
+			FullTextFunc:       llmsFullText,
 			AllowAIBots:        &allowAIBots,
 			ContentNegotiation: &markdownNeg,
 			ContentSignals:     "ai-train=no, search=yes, ai-input=yes",
@@ -224,32 +136,18 @@ func setupServer() *framework.App {
 				MCPEndpoint: "/mcp",
 			},
 		}),
-		// Live-dashboard demo: ship the computed-slice reducer as an
-		// external script (CSP-safe, no inline JS). Must load AFTER
-		// runtime.js, which is the WithExtraScripts order. The reducer
-		// mirrors dashStatusLabel in screen_livedash.go.
 		uihost.WithExtraScripts("/__site/livedash-reducers.js"),
 	)
 	host.SetStaticFS(homeAssets)
 
-	// ── Presence demo wiring (additive) ────────────────────────────
-	// Expose the island manager to the presence screen and wire the live
-	// roster push: when a topic's roster changes (join/leave), re-render the
-	// AvatarGroup and push it to every session on that topic via the existing
-	// island SSE lane. This reuses PushUpdate, no new transport.
 	presence.islands = host.Islands
 	host.Islands.SetOnPresenceChange(func(topic string) {
 		rosterHTML := string(renderPresenceRoster(host.Islands.PresenceRoster(topic)))
 		for _, sid := range host.Islands.PresenceSessions(topic) {
-			host.Islands.PushUpdate(island.IslandUpdate{
-				IslandID: "presence-roster-" + topic,
-				HTML:     rosterHTML,
-			}, sid)
+			host.Islands.PushUpdate(island.IslandUpdate{IslandID: "presence-roster-" + topic, HTML: rosterHTML}, sid)
 		}
 	})
 
-	// The public station plays tracks from media.gofastr.dev, so its
-	// policy allows that source for audio and video.
 	publicRadio := siteOrigin == defaultOrigin && siteradio.ConfigFromEnv().BaseURL == ""
 	var securityHeaders middleware.SecurityHeadersConfig
 	if publicRadio {
@@ -257,27 +155,12 @@ func setupServer() *framework.App {
 	}
 	fwApp := framework.NewUIHostApp(host,
 		framework.WithConfig(framework.AppConfig{Name: "site", SecurityHeaders: securityHeaders}),
-		// Expose the framework's own docs + app introspection as MCP tools
-		// (the site is its own origin), and auto-mount /mcp so the agent card
-		// above advertises a live endpoint. Under `gofastr dev` /
-		// dev-watch the framework auto-adds the mutating control tools;
-		// the deployed site never sets GOFASTR_DEV, so its public /mcp
-		// stays read-only.
 		framework.WithMCPIntrospection(),
 		framework.WithMCPTools(mcptools.Register),
 		framework.WithMCP(),
 	)
-
-	// Structured logging (battery/log). Its MCP debug tools (log_recent,
-	// log_filter, …) auto-register in the dev loop only, access logs
-	// carry client IPs and the deployed site's /mcp is public by design.
 	fwApp.RegisterPlugin(gflog.New(gflog.Config{}))
-
-	// The site's own readiness: the embedded docs corpus it serves (both as
-	// pages and as framework_docs_* MCP tools) must load. Zero registered
-	// checks would make app_readiness report ready=false ("unconfirmed"),
-	// which reads as an outage to a connecting agent.
-	fwApp.RegisterReadiness("docs-embed", func(ctx context.Context) error {
+	fwApp.RegisterReadiness("docs-embed", func(context.Context) error {
 		topics, err := docs.List()
 		if err != nil {
 			return err
@@ -288,486 +171,341 @@ func setupServer() *framework.App {
 		return nil
 	})
 
-	// Mount the palette widget AFTER the host so its routes land on the
-	// same router instance.
-	widget.MountBuilder(fwApp.Router(), paletteBuilder)
-
-	if err := fwApp.Batteries.Register(search); err != nil {
-		panic(err)
+	r := fwApp.Router()
+	widget.MountBuilder(r, paletteBuilder)
+	for _, b := range []framework.Battery{
+		search,
+		&llmsExport{handler: r},
+		exportedFiles{"site-canvas-pictures", docsPictures},
+		siteradio.StaticExport(),
+	} {
+		mustRegisterBattery(fwApp, b)
 	}
-	// The static export writes /llms.txt, /llms-full.txt and /docs/<name>.md.
-	if err := fwApp.Batteries.Register(&llmsExport{handler: fwApp.Router()}); err != nil {
-		panic(err)
-	}
-	// The link-preview card, served live and written by the static export.
 	mountShareImage(fwApp)
-	// The pictures /examples/canvas links to.
-	if err := fwApp.Batteries.Register(exportedFiles{"site-canvas-pictures", docsPictures}); err != nil {
-		panic(err)
-	}
-	// The static export writes the embedded GoFastr FM MP3 tracks at /radio/*.
-	if err := fwApp.Batteries.Register(siteradio.StaticExport()); err != nil {
-		panic(err)
-	}
-
 	if publicRadio {
 		siteradio.MountMedia(fwApp)
 	} else {
-		siteradio.Mount(fwApp.Router())
+		siteradio.Mount(r)
 	}
 
-	// Raw markdown for every embedded doc at /docs/<name>.md, the URLs
-	// /llms.txt indexes. The HTML page stays at /docs/<name>.
-	registerDocMarkdownRoutes(fwApp.Router())
+	registerDocMarkdownRoutes(r)
 	registerGuideSuggestions(fwApp)
 	registerGuidePalette(fwApp)
 	registerGuideFilters(fwApp)
 	registerGuideLightbox(fwApp)
+	registerDemoEndpoints(fwApp, host)
+	mountDemoWidgets(r)
+	registerPrintDemos(fwApp)
+	mountCanvasDemo(r)
+	mountWorkflowDemo(r)
+	fwApp.Use(siteRequests.middleware)
+	startLiveDashTicker(fwApp, host)
+	wireFakeAnalytics(host, fwApp)
+	return fwApp
+}
 
-	widget.MountBuilder(fwApp.Router(), interactive.SectionMenuDrawer(docsSectionMenuConfig()))
-	widget.MountBuilder(fwApp.Router(), interactive.SectionMenuDrawer(demoSectionMenuConfig()))
-	guideMountSectionMenu(fwApp.Router())
-	// The notification bell guide's popover, the same Setup its page shows.
-	guideSetupNotificationBell(fwApp.Router())
-	// Kiln panel approve/reject, no-op endpoints. The OptimisticAction
-	// runtime needs a real 2xx response to keep the optimistic label;
-	// these record nothing because the page is a demo, but the round-trip
-	// is genuine (network panel will show the POST).
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/kiln/approve", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/kiln/reject", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	// Tag demo: the dismiss button posts here and swaps in the re-rendered demo.
-	//gofastr:allow(GOFASTR1902) stateless gallery dismissal returns only demo HTML and changes no user data
-	fwApp.Router().Post("/components/tag", http.HandlerFunc(guideServeTagDismiss))
-	// ToggleAction demo, same deal: the toggle runtime keeps the
-	// committed (or reverted) state only on a real 2xx, so the demo
-	// buttons round-trip through this no-op. The GET twin answers the
-	// FilterChipBar's no-script dismiss links: 204 leaves the page in place.
-	fwApp.Router().Get("/__site/toggle/noop", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/toggle/noop", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	// Headless landing demo endpoints (screen_headless_landing.go): the
-	// newsletter round trip (island JSON with the runtime, urlencoded
-	// full page without it) and the cold LoadAuto fragment. Same
-	// caveat as the rest of the /__site/* family: demo-only, no CSRF,
-	// no rate limit, no auth, bodies capped in the handlers.
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/headless/subscribe", http.HandlerFunc(serveHeadlessSubscribe))
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/headless/settings", http.HandlerFunc(serveHeadlessSettings))
-	// The dashboard's invoice table island (screen_headless_dashboard.go):
-	// a GET per theme, the re-rendered table back. Theme rides the path
-	// so the no-script sort hrefs stay clean.
-	fwApp.Router().Get("/__site/headless/invoices/{theme}", http.HandlerFunc(serveHeadlessInvoices))
-	fwApp.Router().Get("/__site/headless/late", http.HandlerFunc(serveHeadlessLate))
-	// Optimistic UI demo endpoints. See framework/docs/content/optimistic-ui.md
-	// and the four /components/optimistic-* demos. Each endpoint is a
-	// demo-only no-op or in-memory mutation; same caveat as the rest of
-	// the /__site/* family: no CSRF, no rate limit, no auth.
+// postDemo mounts an unauthenticated docs-site demo endpoint (no state or per-visitor demo state).
+func postDemo(r *router.Router, path string, h http.HandlerFunc) {
+	r.Post(path, h)
+}
 
-	// Recipe 2 (inline edit): one endpoint returns 2xx so the
-	// OptimisticAction commits; the other returns 422 so it shakes and
-	// reverts. Neither reads a body, the OptimisticAction runtime is
-	// fire-and-forget.
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/optimistic/edit/ok", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/optimistic/edit/fail", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "validation failed", http.StatusUnprocessableEntity)
-	}))
+func noContentHandler(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }
 
-	// Recipe 7 (slow / failure): one delays then succeeds, one fails
-	// immediately. The slow endpoint exercises the pending window
-	// (aria-busy + disabled) before commit; the fail endpoint exercises
-	// the shake-and-revert path.
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/optimistic/slow", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		// Long enough to show the pending window (aria-busy + disabled),
-		// short enough not to be a cheap connection-amplification lever on
-		// a public origin.
-		time.Sleep(500 * time.Millisecond)
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/optimistic/fail", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "save failed", http.StatusUnprocessableEntity)
-	}))
+func errorHandler(code int, msg string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) { http.Error(w, msg, code) }
+}
 
-	// Recipe 3 (create): append a row to THIS VISITOR's create list and
-	// return the fresh authoritative list HTML. The runtime swaps the list
-	// region's innerHTML with the response body. Per-session (demo_state.go)
-	// and capped at demoMaxCreateNotes so an Add loop can't grow a bucket
-	// without bound. The create list is independent of the delete list so a
-	// created n4 never reaches /components/optimisticdelete (whose modals are
-	// mounted only for the initial n1–n3).
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/optimistic/create", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sess := demoStateWrite(w, r)
-		sess.mu.Lock()
-		if len(sess.createNotes) < demoMaxCreateNotes {
-			id := fmt.Sprintf("n%d", sess.createNext)
-			sess.createNext++
-			sess.createNotes = append(sess.createNotes, optimisticNote{
-				ID:    id,
-				Title: fmt.Sprintf("Note #%d (created %s)", sess.createNext-1, time.Now().Format("15:04:05")),
-			})
-		}
-		body := gallery.RenderOptimisticCreateList(sess.createNotes)
-		sess.mu.Unlock()
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, string(body))
-	}))
-
-	// Recipe 4 (delete): remove the row whose id matches ?id= from THIS
-	// VISITOR's delete list, then return the fresh authoritative list HTML.
-	// The runtime swaps the list region's innerHTML with the response body.
-	// A missing or unknown id leaves the list unchanged.
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/optimistic/delete", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id := r.URL.Query().Get("id")
-		sess := demoStateWrite(w, r)
-		sess.mu.Lock()
-		if id != "" {
-			next := sess.deleteNotes[:0]
-			for _, n := range sess.deleteNotes {
-				if n.ID != id {
-					next = append(next, n)
-				}
-			}
-			sess.deleteNotes = append([]optimisticNote(nil), next...)
-		}
-		body := gallery.RenderOptimisticDeleteList(sess.deleteNotes)
-		sess.mu.Unlock()
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, string(body))
-	}))
-
-	// Recipe 4 failure path: the demo's "Delete n1 (will fail)" trigger
-	// posts here. Always 422, never mutates the store, exercised by
-	// TestE2E_Optimistic_Delete_Fail_LeavesListUnchanged to pin the
-	// "failed delete leaves the list/row unchanged" invariant. The
-	// runtime broadcasts the auto-built error object into opt-delete-list
-	// and the html-mode region ignores the non-string value (no swap).
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/optimistic/delete/fail", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "delete rejected (demo)", http.StatusUnprocessableEntity)
-	}))
-
-	// ConfirmAction modals for the optimistic-delete demo, one per row
-	// in the current notes list, mounted once at startup. After a
-	// delete the matching trigger is gone from the rendered list, so a
-	// stale modal is simply unreachable; reload re-renders without it.
-	for _, b := range gallery.OptimisticDeleteModals() {
-		widget.MountBuilder(fwApp.Router(), b)
+func registerDemoEndpoints(fwApp *framework.App, host *uihost.UIHost) {
+	r := fwApp.Router()
+	for _, route := range []struct {
+		path string
+		h    http.HandlerFunc
+	}{
+		{"/__site/kiln/approve", noContentHandler},
+		{"/__site/kiln/reject", noContentHandler},
+		{"/components/tag", guideServeTagDismiss},
+		{"/__site/toggle/noop", noContentHandler},
+		{"/__site/headless/subscribe", serveHeadlessSubscribe},
+		{"/__site/headless/settings", serveHeadlessSettings},
+		{"/__site/optimistic/edit/ok", noContentHandler},
+		{"/__site/optimistic/edit/fail", errorHandler(http.StatusUnprocessableEntity, "validation failed")},
+		{"/__site/optimistic/slow", func(w http.ResponseWriter, _ *http.Request) {
+			time.Sleep(500 * time.Millisecond)
+			w.WriteHeader(http.StatusNoContent)
+		}},
+		{"/__site/optimistic/fail", errorHandler(http.StatusUnprocessableEntity, "save failed")},
+		{"/__site/optimistic/create", serveOptimisticCreate},
+		{"/__site/optimistic/delete", serveOptimisticDelete},
+		{"/__site/optimistic/delete/fail", errorHandler(http.StatusUnprocessableEntity, "delete rejected (demo)")},
+		{"/__site/interactive/counter", serveInteractiveCounter},
+		{"/__site/interactive/open-drawer", noContentHandler},
+		{"/__site/interactive/submit", serveInteractiveSubmit},
+		{"/__site/interactive/navigate", noContentHandler},
+		{"/__site/interactive/error", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			fmt.Fprint(w, "something went wrong")
+		}},
+		{"/__site/textarea/summary", textareaSummaryDemo},
+		{"/__site/textfield/workspace", textFieldDemo},
+		{"/__site/password/check", passwordCheckDemo},
+		{"/__site/onetimecode/verify", echoDemoField(oneTimeCodeField, "✓ Received verbatim: ")},
+		{"/__site/inputgroup/subdomain", echoDemoField(subdomainField, "✓ Received: ")},
+		{"/__site/numberfield/seats", numberFieldSeatsDemo},
+		{"/__site/checkbox/terms", checkboxTermsDemo},
+		{"/__site/switch/mfa", switchMFADemo},
+		{"/__site/select/region", selectRegionDemo},
+		{"/__site/form/project", formProjectDemo},
+		{"/__site/sortable/move", serveSortableMove},
+		{"/__site/toast/push", func(w http.ResponseWriter, _ *http.Request) {
+			ui.AddToastSuccess(w, "Saved", "Pushed from the server via the X-Gofastr-Toast header.", 5000)
+			w.WriteHeader(http.StatusNoContent)
+		}},
+	} {
+		postDemo(r, route.path, route.h)
 	}
+	r.Post(wizardDemoPath, wizardDemoPost(host))
 
-	// Interactive demo endpoints, each returns JSON the runtime pushes
-	// into a signal or triggers a widget open / SPA navigate.
-	//
-	// NOTE: The endpoints below are unauthenticated demo handlers for the
-	// interactive examples. They have no CSRF protection, rate limiting,
-	// or input sanitization. Do NOT copy these as a template for
-	// production code.
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/interactive/counter", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sess := demoStateWrite(w, r)
-		sess.mu.Lock()
-		sess.counter++
-		n := sess.counter
-		sess.mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `%d`, n)
-	}))
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/interactive/open-drawer", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/interactive/submit", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Cap the body: this handler buffers the decoded message, so an
-		// uncapped POST is a memory lever on a public origin. 4 KiB is far
-		// more than the demo's one short field needs.
-		r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
-		var body struct {
-			Message string `json:"message"`
-		}
-		if err := handler.DecodeStrict(r.Body, &body); err != nil {
-			if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
-				return
-			}
-			http.Error(w, "invalid JSON body", http.StatusBadRequest)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		msg := "✓ Received: " + body.Message
-		json.NewEncoder(w).Encode(msg)
-	}))
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/interactive/navigate", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/textarea/summary", textareaSummaryDemo)
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/textfield/workspace", textFieldDemo)
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/password/check", passwordCheckDemo)
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/onetimecode/verify", echoDemoField(oneTimeCodeField, "✓ Received verbatim: "))
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/inputgroup/subdomain", echoDemoField(subdomainField, "✓ Received: "))
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/numberfield/seats", numberFieldSeatsDemo)
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/checkbox/terms", checkboxTermsDemo)
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/switch/mfa", switchMFADemo)
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/select/region", selectRegionDemo)
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/form/project", formProjectDemo)
+	for _, route := range []struct {
+		path string
+		h    http.HandlerFunc
+	}{
+		{"/__site/toggle/noop", noContentHandler},
+		{"/__site/headless/invoices/{theme}", serveHeadlessInvoices},
+		{"/__site/headless/late", serveHeadlessLate},
+		{"/__site/sortable/conflict", serveSortableConflict},
+		{"/__site/workspace/ticket", serveWorkspaceTicket},
+		{"/__site/workspace/customer", serveWorkspaceCustomer},
+		{gallery.DatePickerDemoEndpoint, serveDatePickerDemo},
+		{"/__site/datepicker/single-month", serveGuideSingleDateMonth},
+		{"/__site/livedash-reducers.js", serveLiveDashReducers},
+		{"/__site/livedash/health", noContentHandler},
+		{"/__site/livedash/poll-fragment", serveLiveDashPoll},
+		{"/__site/livedash/refresh", serveLiveDashRefresh},
+	} {
+		r.Get(route.path, route.h)
+	}
+}
 
-	// Sortable kanban demo (/components/sortablelist): a 3-column board held
-	// per visitor in demoState (see demo_state.go). The move endpoint accepts
-	// order/moved/container/version and renews the board's version on the
-	// 204; the conflict endpoint returns fresh <li> HTML for 409
-	// reconciliation with the version those rows were read at. Each visitor
-	// moves their own board, no shared global to vandalize.
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/sortable/move", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Cap the body, a move carries a handful of short card ids; without
-		// this an attacker could POST a 10 MiB order=k1,k1,k1,… and inflate
-		// the persisted board. Handle the parse error rather than swallow it.
-		r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
-		if err := r.ParseForm(); err != nil {
-			if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
-				return
-			}
-			http.Error(w, "bad request", http.StatusBadRequest)
-			return
-		}
-		if r.URL.Query().Get("list") == "priorities" {
-			savePriorities(w, r)
-			return
-		}
-		container := r.FormValue("container")
-		moved := r.FormValue("moved")
-		orderStr := r.FormValue("order")
-		version := r.FormValue("version")
+func serveDatePickerDemo(w http.ResponseWriter, r *http.Request) {
+	render.RespondHTML(w, ui.DatePickerMonth(gallery.DatePickerDemoFor(r.Context(), r.URL.Query().Get("month"))))
+}
 
-		sess := demoStateWrite(w, r)
-		sess.mu.Lock()
-		defer sess.mu.Unlock()
+func serveLiveDashPoll(w http.ResponseWriter, _ *http.Request) {
+	render.RespondHTML(w, renderDashPollCards(liveDash.snapshot()))
+}
 
-		// Optimistic-concurrency check (only when version is sent).
-		if version != "" {
-			if version != fmt.Sprintf("v%d", sess.kanbanVer) {
-				w.WriteHeader(http.StatusConflict)
-				return
-			}
-		}
-
-		destIdx, destCol := sess.columnByID(container)
-		if destCol == nil {
-			http.Error(w, "unknown container", http.StatusBadRequest)
-			return
-		}
-
-		// Build a card lookup across all columns.
-		cardMap := map[string]kanbanCard{}
-		for _, col := range sess.kanban {
-			for _, c := range col.Cards {
-				cardMap[c.Key] = c
-			}
-		}
-
-		// Parse the new destination order. Dedup by key so a repeated id
-		// (order=k1,k1,k1,…) can't inflate the column past the real card
-		// count, each known card lands at most once.
-		var newCards []kanbanCard
-		seen := make(map[string]bool, len(cardMap))
-		for k := range strings.SplitSeq(orderStr, ",") {
-			k = strings.TrimSpace(k)
-			if k == "" || seen[k] {
-				continue
-			}
-			if c, ok := cardMap[k]; ok {
-				seen[k] = true
-				newCards = append(newCards, c)
-			}
-		}
-
-		// Cross-container: remove the moved card from its source column.
-		if moved != "" {
-			for i := range sess.kanban {
-				if i == destIdx {
-					continue
-				}
-				for j, c := range sess.kanban[i].Cards {
-					if c.Key == moved {
-						sess.kanban[i].Cards = append(
-							sess.kanban[i].Cards[:j],
-							sess.kanban[i].Cards[j+1:]...)
-						break
-					}
-				}
-			}
-		}
-
-		sess.kanban[destIdx].Cards = newCards
-		sess.kanbanVer++
-		ui.RenewSortableVersion(w, fmt.Sprintf("v%d", sess.kanbanVer))
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	fwApp.Router().Get("/__site/sortable/conflict", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		container := r.URL.Query().Get("container")
-		// Read path: a 409 reconciliation GET only ever follows a move that
-		// already created the session, so it reads state and never mints a
-		// cookie or creates one. A cookieless edge case reconciles to the seed.
-		w.Header().Set("Cache-Control", "no-store")
-		sess := demoStateForRequest(r)
-		sess.mu.Lock()
-		defer sess.mu.Unlock()
-		_, col := sess.columnByID(container)
-		if col == nil {
-			http.Error(w, "unknown container", http.StatusNotFound)
-			return
-		}
-		cfg := col.SortableConfig(sess.kanbanVer)
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		ui.RenewSortableVersion(w, cfg.Version)
-		fmt.Fprint(w, string(ui.SortableListItems(cfg)))
-	}))
-
-	// Workspace example (/examples/workspace): GET handlers returning the
-	// detail HTML fragment the pane-host's data-cui-signal (mode=html)
-	// regions swap in. The runtime uses r.text() for non-JSON responses,
-	// so we return trusted server-rendered HTML with a text/html type.
-	// Read-only demo lookups, no CSRF needed (see the note above).
-	fwApp.Router().Get("/__site/workspace/ticket", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t, ok := wsTicketByID(r.URL.Query().Get("id"))
-		if !ok {
-			http.Error(w, "unknown ticket", http.StatusNotFound)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, string(renderTicketDetail(t)))
-	}))
-	fwApp.Router().Get("/__site/workspace/customer", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c, ok := wsCustomers[r.URL.Query().Get("id")]
-		if !ok {
-			http.Error(w, "unknown customer", http.StatusNotFound)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, string(renderCustomerDetail(c)))
-	}))
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/interactive/error", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-		fmt.Fprint(w, "something went wrong")
-	}))
-	// Modal for the "RPC → Open Widget" demo.
-	// Hidden by default, only appears when data-cui-rpc-open triggers it.
+func mountDemoWidgets(r *router.Router) {
+	widget.MountBuilder(r, interactive.SectionMenuDrawer(docsSectionMenuConfig()))
+	widget.MountBuilder(r, interactive.SectionMenuDrawer(demoSectionMenuConfig()))
+	guideMountSectionMenu(r)
+	guideSetupNotificationBell(r)
+	for _, b := range gallery.OptimisticDeleteModals() {
+		widget.MountBuilder(r, b)
+	}
 	modalBody := ui.Stack(ui.StackConfig{Gap: ui.GapMD},
 		ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyBetween, Align: ui.AlignCenter, NoWrap: true, Gap: ui.GapMD},
 			html.Heading(html.HeadingConfig{Level: 3, ID: "demo-modal-heading"}, render.Text("Action confirmed")),
-			ui.Button(ui.ButtonConfig{
-				Label:      "Close",
-				Icon:       icons.X,
-				IconOnly:   true,
-				Variant:    ui.ButtonGhost,
-				ExtraAttrs: html.Attrs{"data-cui-action": "close"},
-			}),
+			ui.Button(ui.ButtonConfig{Label: "Close", Icon: icons.X, IconOnly: true, Variant: ui.ButtonGhost, ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
 		),
 		html.Paragraph(html.TextConfig{}, render.Text("The server accepted the request (2xx) and opened this dialog in place.")),
 		ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyEnd, Gap: ui.GapSM},
-			ui.Button(ui.ButtonConfig{
-				Label:      "Done",
-				Variant:    ui.ButtonPrimary,
-				ExtraAttrs: html.Attrs{"data-cui-action": "close"},
-			}),
+			ui.Button(ui.ButtonConfig{Label: "Done", Variant: ui.ButtonPrimary, ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
 		),
 	)
-	widget.MountBuilder(fwApp.Router(), preset.Modal("demo-result-modal").
-		LabelledBy("demo-modal-heading").
-		Slot("body", app.NewStaticComponent(modalBody)).
-		Hidden())
-
-	mountHomeDemo(fwApp.Router())
-	gallery.MountDemoWidgets(fwApp.Router(), gallery.DemoWidgetPages{
+	widget.MountBuilder(r, preset.Modal("demo-result-modal").LabelledBy("demo-modal-heading").Slot("body", app.NewStaticComponent(modalBody)).Hidden())
+	mountHomeDemo(r)
+	gallery.MountDemoWidgets(r, gallery.DemoWidgetPages{
 		Modal:       []string{"/components/modal"},
 		Drawer:      []string{"/components/drawer"},
 		BottomSheet: []string{"/components/bottomsheet"},
 		Popover:     []string{"/components/popover"},
 		Sidebar:     []string{"/components/sidebardrawertrigger", "/headless/sidebardrawertrigger"},
 	})
-	ui.MountSidebar(widgetMounter{fwApp.Router()}, guideSidebarConfig(), "/components/sidebar")
-	ui.MountSidebar(widgetMounter{fwApp.Router()}, guideSidebarCompactConfig(), "/components/sidebar")
-	ui.MountSidebar(widgetMounter{fwApp.Router()}, guideSidebarBrandRailConfig(), "/components/sidebarbrand")
-	gallery.MountDemoFormRoute(fwApp.Router(), func(slug string) string { return "/components/" + slug })
+	ui.MountSidebar(widgetMounter{r}, guideSidebarConfig(), "/components/sidebar")
+	ui.MountSidebar(widgetMounter{r}, guideSidebarCompactConfig(), "/components/sidebar")
+	ui.MountSidebar(widgetMounter{r}, guideSidebarBrandRailConfig(), "/components/sidebarbrand")
+	gallery.MountDemoFormRoute(r, func(slug string) string { return "/components/" + slug })
+	widget.MountBuilder(r, preset.ToastStack("site-toasts").Mount(widget.TopRight))
+}
 
-	// Toast stack anchored top-right; auto-mount so every page can fire one.
-	widget.MountBuilder(fwApp.Router(), preset.ToastStack("site-toasts").Mount(widget.TopRight))
-	// Server-path toast demo: any data-cui-rpc handler can attach the toast
-	// header on a 2xx and the runtime fires it (no SSE, no extra request).
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/toast/push", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		ui.AddToastSuccess(w, "Saved", "Pushed from the server via the X-Gofastr-Toast header.", 5000)
-		w.WriteHeader(http.StatusNoContent)
-	}))
+func startLiveDashTicker(fwApp *framework.App, host *uihost.UIHost) {
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		ticker := time.NewTicker(700 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				liveDash.tick()
+				liveDash.pushAll(host.Islands)
+			}
+		}
+	}()
+	fwApp.OnStop(func() error { cancel(); return nil })
+}
 
-	// DatePicker demo (/components/datepicker): a month change GETs the
-	// calendar for the month in the query, built from the same config the
-	// gallery tile renders, so the page and the island agree on the days.
-	// A read with no state, like the workspace lookups below.
-	fwApp.Router().Get(gallery.DatePickerDemoEndpoint, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		cfg := gallery.DatePickerDemoFor(r.Context(), r.URL.Query().Get("month"))
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, string(ui.DatePickerMonth(cfg)))
-	}))
-	fwApp.Router().Get("/__site/datepicker/single-month", http.HandlerFunc(serveGuideSingleDateMonth))
+func serveOptimisticCreate(w http.ResponseWriter, r *http.Request) {
+	sess := demoStateWrite(w, r)
+	sess.mu.Lock()
+	if len(sess.createNotes) < demoMaxCreateNotes {
+		id := fmt.Sprintf("n%d", sess.createNext)
+		sess.createNext++
+		sess.createNotes = append(sess.createNotes, optimisticNote{
+			ID: id, Title: fmt.Sprintf("Note #%d (created %s)", sess.createNext-1, time.Now().Format("15:04:05")),
+		})
+	}
+	body := gallery.RenderOptimisticCreateList(sess.createNotes)
+	sess.mu.Unlock()
+	render.RespondHTML(w, body)
+}
 
-	// Multi-step wizard demo: the screen (registerScreens) answers GET,
-	// this route answers each step's POST (screen_wizard.go).
-	fwApp.Router().Post(wizardDemoPath, wizardDemoPost(host))
+func serveOptimisticDelete(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	sess := demoStateWrite(w, r)
+	sess.mu.Lock()
+	if id != "" {
+		next := sess.deleteNotes[:0]
+		for _, n := range sess.deleteNotes {
+			if n.ID != id {
+				next = append(next, n)
+			}
+		}
+		sess.deleteNotes = append([]optimisticNote(nil), next...)
+	}
+	body := gallery.RenderOptimisticDeleteList(sess.deleteNotes)
+	sess.mu.Unlock()
+	render.RespondHTML(w, body)
+}
 
-	// battery/print demo documents under /print/*.
-	registerPrintDemos(fwApp)
+func serveInteractiveCounter(w http.ResponseWriter, r *http.Request) {
+	sess := demoStateWrite(w, r)
+	sess.mu.Lock()
+	sess.counter++
+	n := sess.counter
+	sess.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	fmt.Fprintf(w, `%d`, n)
+}
 
-	mountCanvasDemo(fwApp.Router())
-	mountWorkflowDemo(fwApp.Router())
-	fwApp.Use(siteRequests.middleware)
+func serveInteractiveSubmit(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Message string `json:"message"`
+	}
+	if !decodeStrictJSON(w, r, 4<<10, &body) {
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode("✓ Received: " + body.Message)
+}
 
-	// ── Live-dashboard demo wiring (additive) ───────────────────
-	// /examples/live-dashboard, a queue
-	// ops dashboard fed by SSE island push. The demo state lives in
-	// the package-level liveDash value (screen_livedash.go); this block
-	// starts the ticker that advances it, registers the four island
-	// regions for reconnect/refresh, and serves the reducer JS that
-	// backs the store.Computed status pill.
+func serveSortableMove(w http.ResponseWriter, r *http.Request) {
+	if !parseCappedForm(w, r, 4<<10, "bad request") {
+		return
+	}
+	if r.URL.Query().Get("list") == "priorities" {
+		savePriorities(w, r)
+		return
+	}
+	container, moved, orderStr, version := r.FormValue("container"), r.FormValue("moved"), r.FormValue("order"), r.FormValue("version")
+	sess := demoStateWrite(w, r)
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	if version != "" && version != fmt.Sprintf("v%d", sess.kanbanVer) {
+		w.WriteHeader(http.StatusConflict)
+		return
+	}
+	destIdx, destCol := sess.columnByID(container)
+	if destCol == nil {
+		http.Error(w, "unknown container", http.StatusBadRequest)
+		return
+	}
+	applyKanbanMove(sess.kanban, destIdx, moved, orderStr)
+	sess.kanbanVer++
+	ui.RenewSortableVersion(w, fmt.Sprintf("v%d", sess.kanbanVer))
+	w.WriteHeader(http.StatusNoContent)
+}
 
-	// Reducer JS for dash.status (the store.Computed pill). External
-	// script via WithExtraScripts, CSP-clean, loaded AFTER runtime.js
-	// so window.__gofastr._reducers isn't clobbered on boot. The body
-	// mirrors dashStatusLabel in screen_livedash.go, keep them in
-	// sync or the SSR label flashes on hydration.
-	fwApp.Router().Get("/__site/livedash-reducers.js", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-		fmt.Fprint(w, `(function(){
+func applyKanbanMove(cols []kanbanColumn, destIdx int, moved, orderStr string) {
+	cardMap := make(map[string]kanbanCard)
+	for _, col := range cols {
+		for _, c := range col.Cards {
+			cardMap[c.Key] = c
+		}
+	}
+	cols[destIdx].Cards = orderedKanbanCards(cardMap, orderStr)
+	if moved == "" {
+		return
+	}
+	for i := range cols {
+		if i != destIdx {
+			cols[i].Cards = removeKanbanCard(cols[i].Cards, moved)
+		}
+	}
+}
+
+func orderedKanbanCards(cardMap map[string]kanbanCard, orderStr string) []kanbanCard {
+	var out []kanbanCard
+	seen := make(map[string]bool, len(cardMap))
+	for k := range strings.SplitSeq(orderStr, ",") {
+		k = strings.TrimSpace(k)
+		if k == "" || seen[k] {
+			continue
+		}
+		if c, ok := cardMap[k]; ok {
+			seen[k] = true
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func removeKanbanCard(cards []kanbanCard, key string) []kanbanCard {
+	for i, c := range cards {
+		if c.Key == key {
+			return append(cards[:i], cards[i+1:]...)
+		}
+	}
+	return cards
+}
+
+func serveSortableConflict(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	sess := demoStateForRequest(r)
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	_, col := sess.columnByID(r.URL.Query().Get("container"))
+	if col == nil {
+		http.Error(w, "unknown container", http.StatusNotFound)
+		return
+	}
+	cfg := col.SortableConfig(sess.kanbanVer)
+	ui.RenewSortableVersion(w, cfg.Version)
+	render.RespondHTML(w, ui.SortableListItems(cfg))
+}
+
+func serveWorkspaceTicket(w http.ResponseWriter, r *http.Request) {
+	t, ok := wsTicketByID(r.URL.Query().Get("id"))
+	if !ok {
+		http.Error(w, "unknown ticket", http.StatusNotFound)
+		return
+	}
+	render.RespondHTML(w, renderTicketDetail(t))
+}
+
+func serveWorkspaceCustomer(w http.ResponseWriter, r *http.Request) {
+	c, ok := wsCustomers[r.URL.Query().Get("id")]
+	if !ok {
+		http.Error(w, "unknown customer", http.StatusNotFound)
+		return
+	}
+	render.RespondHTML(w, renderCustomerDetail(c))
+}
+
+func serveLiveDashReducers(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	fmt.Fprint(w, `(function(){
   var G = window.__gofastr = window.__gofastr || {};
   G._reducers = G._reducers || {};
   // Mirrors dashStatusLabel(open, ackd) in screen_livedash.go.
@@ -779,83 +517,25 @@ func setupServer() *framework.App {
   };
 })();
 `)
-	}))
-
-	// Health endpoint for the NetworkRetryBanner's Retry button. The
-	// runtime probes it on click AND on a gofastr:sse-status reconnect.
-	// 204 = healthy; anything else keeps the banner up.
-	fwApp.Router().Get("/__site/livedash/health", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	}))
-
-	// Rung-3 demo fragment: the polled StatCards on /examples/live-dashboard.
-	// A plain GET returning server-rendered HTML, the data-cui-poll region
-	// swaps it in every 5s. Stateless by construction: no stream, no fanout,
-	// any replica serves it.
-	fwApp.Router().Get("/__site/livedash/poll-fragment", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, string(renderDashPollCards(liveDash.snapshot())))
-	}))
-
-	// Reconnect/refresh endpoint. SSE is lossy, a dropped frame is
-	// gone. This endpoint returns the CURRENT rendered island HTML so
-	// an app can reconcile after the SSE stream reconnects. The runtime
-	// does NOT call this automatically; the doc shows the one-line
-	// listener an app adds on gofastr:sse-status.
-	fwApp.Router().Get("/__site/livedash/refresh", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		islandID := r.URL.Query().Get("island")
-		snap := liveDash.snapshot()
-		var body string
-		switch islandID {
-		case "stats":
-			body = string(renderDashStats(snap))
-		case "feed":
-			body = string(renderDashFeed(snap))
-		case "jobs":
-			body = string(renderDashJobs(snap))
-		default:
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, body)
-	}))
-
-	// Ticker goroutine: advance the demo state and push fresh island
-	// HTML to every session on liveDashTopic. The push targets are
-	// presence sessions, only viewers who joined the topic receive
-	// updates. To isolate tenants, push per-tenant topics with per-tenant
-	// state (a fixed topic broadcasts identical HTML to all viewers; see
-	// docs/live-dashboards "Tenant isolation").
-	liveDashCtx, stopLiveDash := context.WithCancel(context.Background())
-	go func() {
-		ticker := time.NewTicker(700 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-liveDashCtx.Done():
-				return
-			case <-ticker.C:
-				liveDash.tick()
-				liveDash.pushAll(host.Islands)
-			}
-		}
-	}()
-	// Stop the ticker on shutdown so RunWithSignals / SIGTERM drains
-	// cleanly, no orphaned goroutine pushing into a closed manager.
-	fwApp.OnStop(func() error {
-		stopLiveDash()
-		return nil
-	})
-	// Fake first-party analytics wiring (test/demo only; inert unless
-	// SITE_ANALYTICS_FAKE=1). See analytics_demo.go.
-	wireFakeAnalytics(host, fwApp)
-
-	return fwApp
 }
 
-// paletteCommands is what the ⌘K palette lists before a reader types:
-// the site's entry points. Everything else is a search away.
+func serveLiveDashRefresh(w http.ResponseWriter, r *http.Request) {
+	snap := liveDash.snapshot()
+	var body render.HTML
+	switch r.URL.Query().Get("island") {
+	case "stats":
+		body = renderDashStats(snap)
+	case "feed":
+		body = renderDashFeed(snap)
+	case "jobs":
+		body = renderDashJobs(snap)
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	render.RespondHTML(w, body)
+}
+
 func paletteCommands() []ui.PaletteCommand {
 	return []ui.PaletteCommand{
 		{Label: "Get started", Href: "/get-started", Meta: "/get-started"},
@@ -869,10 +549,8 @@ func paletteCommands() []ui.PaletteCommand {
 	}
 }
 
-// siteSearchConfig labels results by section and indexes the headless
-// showcase once: its other themes render the default's text.
 func siteSearchConfig() sitesearch.Config {
-	var exclude []string
+	exclude := make([]string, 0, len(landingRoutes)-1)
 	for _, r := range landingRoutes[1:] {
 		exclude = append(exclude, "/examples/headless/"+r.Segment)
 	}
@@ -889,12 +567,8 @@ func siteSearchConfig() sitesearch.Config {
 	}
 }
 
-// registerScreens wires every route, the main pages plus the per-
-// component showcase pages. Lives in main.go so the route catalog and
-// the palette seed stay editable side by side.
 func registerScreens(site *app.App, search *sitesearch.Battery, presence *PresenceScreen) {
 	group, out := docsGroup()
-	group.Screen(groupScreen("/search", sitesearch.Screen(search)), nil)
 	for _, hub := range hubScreens() {
 		group.Screen(guideScreen(hub.Path, hub.Screen, out).Fill(out.Rail, hub.Screen.TOC()), nil)
 	}
@@ -907,69 +581,57 @@ func registerScreens(site *app.App, search *sitesearch.Battery, presence *Presen
 	for _, page := range sitePages {
 		group.Screen(guideScreen(page.Path, page, out).Fill(out.Rail, app.NewStaticComponent(page.TOC())), nil)
 	}
-	group.Screen(groupScreen("/examples", &ExamplesScreen{}), nil)
-	// Advanced, full-page interactive example: a master-detail workspace
-	// on ui.PaneHost. Its /__site/workspace/* detail endpoints are mounted
-	// in setupServer.
-	group.Screen(groupScreen("/examples/workspace", &WorkspaceScreen{}), nil)
-	// Intercepting route: the detail is a normal page registration, and
-	// InterceptFrom only changes how a soft nav that STARTED on the list
-	// presents it. Hard load, refresh, or an external link still render
-	// the full page, the deep link stays the canonical render.
-	group.Screen(groupScreen("/examples/catalog", &CatalogScreen{}), nil)
-	group.Screen(groupScreen("/examples/catalog/:id", &CatalogItemScreen{},
-		app.InterceptFrom("/examples/catalog", app.ScreenDrawer, "/components/drawerbar")), nil)
-	// ── Presence demo ──────────────────────────────────────────────
-	// /examples/presence, a live avatar roster. The screen declares its
-	// topic (PresenceTopics), and handlePage signs it into the SSE <meta>
-	// tag so the connection joins it.
-	group.Screen(groupScreen("/examples/presence", presence), nil)
-	// ── Live-dashboard demo ────────────────────────────────────────
-	// /examples/live-dashboard, an ops
-	// dashboard fed by SSE island push. The ticker that advances the
-	// demo state is wired in setupServer; see screen_livedash.go.
-	group.Screen(groupScreen("/examples/live-dashboard", &LiveDashboardScreen{}), nil)
-	group.Screen(groupScreen("/examples/canvas", &CanvasScreen{}), nil)
-	// An edit changes the page and its address, so Back must ask the server.
-	group.Screen(groupScreen("/examples/workflow", &WorkflowScreen{}, app.NoScreenCache()), nil)
-
-	// The headless showcases stay out of the docs layer on purpose:
-	// each renders a whole themed product page (its own theme scope), so a
-	// site nav column beside it would misrepresent the page it demos.
-	// ── Headless landing, the theme-layer showcase (additive) ──────
-	// /examples/headless/{theme}/landing: one screen parameterised by
-	// the theme segment, its content scoped by the route's
-	// boot-registered theme (screen_headless_landing.go). Its
-	// /__site/headless/* endpoints are mounted in setupServer.
-	site.Register("/examples/headless/:theme/landing", &HeadlessLandingScreen{}, nil)
-	// The form family's dashboard: same parameterised shape, scoped by
-	// the theme segment (screen_headless_dashboard.go).
-	site.Register("/examples/headless/:theme/dashboard", &HeadlessDashboardScreen{}, nil)
-	group.Screen(groupScreen("/plugins", &PluginsScreen{}), nil)
-	group.Screen(groupScreen("/plugins/:name", &PluginScreen{}), nil)
 	group.Screen(guideScreen("/kiln", &KilnScreen{}, out), nil)
-	// /reader: a reader-ready article, the simple way. This is a normal
-	// screen; app.AsArticle() on its registration is the whole reader-mode
-	// switch (wraps content in <article>, emits Article JSON-LD +
-	// og:type=article, derives the headline from ScreenTitle). Load it in
-	// Safari or Firefox and the browser's Reader icon lights up.
-	site.Register("/reader", &ArticleScreen{}, nil, app.AsArticle())
-	// SEO demo pages (per-concern interfaces + the ScreenSEO bundle).
-	site.Register("/seo", &SEOScreen{}, nil)
-	site.Register("/seo-bundle", &SEOBundleScreen{}, nil)
-	site.Register(wizardDemoPath, &WizardDemoScreen{}, nil)
 
-	group.Screen(groupScreen("/components/", &ComponentsIndexScreen{}), nil)
+	for _, s := range []struct {
+		path string
+		comp component.Component
+		opts []app.ScreenOption
+	}{
+		{"/search", sitesearch.Screen(search), nil},
+		{"/examples", &ExamplesScreen{}, nil},
+		{"/examples/workspace", &WorkspaceScreen{}, nil},
+		{"/examples/catalog", &CatalogScreen{}, nil},
+		{"/examples/catalog/:id", &CatalogItemScreen{}, []app.ScreenOption{app.InterceptFrom("/examples/catalog", app.ScreenDrawer, "/components/drawerbar")}},
+		{"/examples/presence", presence, nil},
+		{"/examples/live-dashboard", &LiveDashboardScreen{}, nil},
+		{"/examples/canvas", &CanvasScreen{}, nil},
+		{"/examples/workflow", &WorkflowScreen{}, []app.ScreenOption{app.NoScreenCache()}},
+		{"/plugins", &PluginsScreen{}, nil},
+		{"/plugins/:name", &PluginScreen{}, nil},
+		{"/components/", &ComponentsIndexScreen{}, nil},
+	} {
+		group.Screen(groupScreen(s.path, s.comp, s.opts...), nil)
+	}
 	for _, entry := range componentCatalog {
 		showcase := &ComponentShowcaseScreen{Entry: entry}
-		detail := groupScreen("/components/"+entry.Slug, showcase).
-			Fill(out.Crumbs, app.NewContextComponent(showcase.crumbs))
+		detail := groupScreen("/components/"+entry.Slug, showcase).Fill(out.Crumbs, app.NewContextComponent(showcase.crumbs))
 		if guide := componentGuides[entry.Slug]; guide.published() && !guide.Wide {
-			detail.Fill(out.Rail, app.NewStaticComponent(guide.outline(entry.Slug, entry.Name)))
+			detail.Fill(out.Rail, app.NewContextComponent(func(ctx context.Context) render.HTML {
+				if sitesearch.Indexing(ctx) {
+					return ""
+				}
+				return guide.outline(entry.Slug, entry.Name)
+			}))
 		}
 		group.Screen(detail, nil)
 	}
 	site.Router.ScreenGroup(group)
+
+	for _, s := range []struct {
+		path string
+		comp component.Component
+		opts []app.ScreenOption
+	}{
+		{"/examples/headless/:theme/landing", &HeadlessLandingScreen{}, nil},
+		{"/examples/headless/:theme/dashboard", &HeadlessDashboardScreen{}, nil},
+		{"/reader", &ArticleScreen{}, []app.ScreenOption{app.AsArticle()}},
+		{"/seo", &SEOScreen{}, nil},
+		{"/seo-bundle", &SEOBundleScreen{}, nil},
+		{wizardDemoPath, &WizardDemoScreen{}, nil},
+	} {
+		site.Register(s.path, s.comp, nil, s.opts...)
+	}
 
 	hFrame, hOut := headlessLayout()
 	hGroup := app.NewScreenGroup("/headless", hFrame)
@@ -978,21 +640,21 @@ func registerScreens(site *app.App, search *sitesearch.Battery, presence *Presen
 		prim := &HeadlessPrimitiveScreen{Spec: spec}
 		detail := groupScreen(headlessPath(spec.Name), prim).
 			Fill(hOut.Crumbs, app.NewContextComponent(prim.crumbs)).
-			Fill(hOut.Rail, app.NewStaticComponent(prim.outline()))
+			Fill(hOut.Rail, app.NewContextComponent(func(ctx context.Context) render.HTML {
+				if sitesearch.Indexing(ctx) {
+					return ""
+				}
+				return prim.outline()
+			}))
 		hGroup.Screen(detail, nil)
 	}
 	site.Router.ScreenGroup(hGroup)
 }
 
-// widgetMounter adapts the router to ui.WidgetMounter for the guide
-// pages that mount a sidebar's own widgets.
 type widgetMounter struct{ r *router.Router }
 
 func (m widgetMounter) MountWidget(def *widget.Definition) { widget.Mount(m.r, def) }
 
-// The component guides' island forms post their fields here. Each demo
-// declares its rules as schema fields and schema.ValidateAll checks
-// them, so a reply carries the same field reasons auto-CRUD would send.
 var (
 	textareaSummaryDemo  = demoValidator(schema.Field{Name: "incident_summary", Type: schema.Text, Required: true, Min: new(20.0)})
 	passwordCheckDemo    = demoValidator(schema.Field{Name: "passphrase", Type: schema.String, Required: true, Min: new(12.0)})
@@ -1004,27 +666,40 @@ var (
 		schema.Field{Name: "workspace_slug", Type: schema.String, Required: true, Min: new(3.0), Max: new(32.0), Pattern: "^[a-z]+(-[a-z]+)*$"},
 		schema.Field{Name: "custom_domain", Type: schema.String, Required: true, Max: new(253.0), Pattern: `^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$`},
 	)
-	formProjectDemo = demoValidator(
-		projectSlugField,
-		schema.Field{Name: "seat_limit", Type: schema.Int, Required: true, Min: new(1.0)},
-	)
+	projectSlugField = schema.Field{Name: "project_slug", Type: schema.String, Required: true, Pattern: "^[a-z0-9-]{3,}$"}
+	formProjectDemo  = demoValidator(projectSlugField, schema.Field{Name: "seat_limit", Type: schema.Int, Required: true, Min: new(1.0)})
+	subdomainField   = schema.Field{Name: "subdomain", Type: schema.String, Required: true, Max: new(63.0), Pattern: "^(?:" + subdomainPattern + ")$"}
+	oneTimeCodeField = schema.Field{Name: "code", Type: schema.String, Required: true, Pattern: "^[0-9]{6}$"}
 )
 
-// projectSlugField is the slug rule every guide form that takes a
-// project slug or handle shares.
-var projectSlugField = schema.Field{Name: "project_slug", Type: schema.String, Required: true, Pattern: "^[a-z0-9-]{3,}$"}
-
-// isSlugToken reports whether s passes projectSlugField.
 func isSlugToken(s string) bool { return schema.Validate(projectSlugField, s) == nil }
 
-// subdomainField is the InputGroup guide's pattern with the ends
-// anchored, as the browser anchors it.
-var subdomainField = schema.Field{Name: "subdomain", Type: schema.String, Required: true, Max: new(63.0), Pattern: "^(?:" + subdomainPattern + ")$"}
+func decodeStrictJSON(w http.ResponseWriter, r *http.Request, limit int64, dst any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	if err := handler.DecodeStrict(r.Body, dst); err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+		} else {
+			http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		}
+		return false
+	}
+	return true
+}
 
-var oneTimeCodeField = schema.Field{Name: "code", Type: schema.String, Required: true, Pattern: "^[0-9]{6}$"}
+func parseCappedForm(w http.ResponseWriter, r *http.Request, limit int64, errMsg string) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	if err := r.ParseForm(); err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+		} else {
+			http.Error(w, errMsg, http.StatusBadRequest)
+		}
+		return false
+	}
+	return true
+}
 
-// demoValidator answers a guide form's island POST: 204 when every
-// field passes, 400 with each failing field's violations otherwise.
 func demoValidator(fields ...schema.Field) http.HandlerFunc {
 	s := schema.Schema{Fields: fields}
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -1040,17 +715,14 @@ func demoValidator(fields ...schema.Field) http.HandlerFunc {
 	}
 }
 
-// decodeDemoBody reads a demo's JSON body under a 4 KiB cap with
-// duplicate keys refused and numbers kept exact, answering 413 or 400
-// itself when it cannot.
 func decodeDemoBody(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<10))
 	if err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
-			return nil, false
+		} else {
+			http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		}
-		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return nil, false
 	}
 	var values map[string]any
@@ -1061,9 +733,6 @@ func decodeDemoBody(w http.ResponseWriter, r *http.Request) (map[string]any, boo
 	return values, true
 }
 
-// echoDemoField answers prefix and field's value once it is a string that
-// passes field's rules, so a guide can show what arrived, and the field's
-// violations otherwise.
 func echoDemoField(field schema.Field, prefix string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		values, ok := decodeDemoBody(w, r)
@@ -1072,10 +741,9 @@ func echoDemoField(field schema.Field, prefix string) http.HandlerFunc {
 		}
 		value, isString := values[field.Name].(string)
 		if !isString {
-			delete(values, field.Name) // a number would pass as its digits
+			delete(values, field.Name)
 		}
-		res := schema.ValidateAll(schema.Schema{Fields: []schema.Field{field}}, values)
-		if !res.Valid {
+		if res := schema.ValidateAll(schema.Schema{Fields: []schema.Field{field}}, values); !res.Valid {
 			handler.WriteError(w, r, handler.ValidationError(res.Errors))
 			return
 		}

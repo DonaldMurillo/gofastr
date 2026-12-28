@@ -21,7 +21,8 @@ type Route struct {
 	// Group is the receiver identifier, "" for a direct router call.
 	Group string
 	// Guarded is true when the route's group was given access or middleware,
-	// or its handler is wrapped in a guard (wrappedInGuard).
+	// its handler is wrapped in a guard (wrappedInGuard), or a guard was
+	// passed to Use on its router or one above it (guardUses).
 	Guarded bool
 	// Handler is the handler expression, for evidence.
 	Handler string
@@ -241,6 +242,8 @@ func routerish(scope *routerScope, recv ast.Expr) (name string, prefix string, g
 
 func collectRegistrations(p *contracts.Pass, src contracts.SourceFile, file *ast.File, scope *routerScope, table *RouteTable) {
 	imports := importAliases(file)
+	uses := collectGuardUses(file, imports)
+	screenPolicies, screenRegistered := collectScreenPolicies(file)
 	ast.Inspect(file, func(n ast.Node) bool {
 		recv, method, call, ok := selectorCall(n)
 		if !ok {
@@ -252,9 +255,9 @@ func collectRegistrations(p *contracts.Pass, src contracts.SourceFile, file *ast
 		case "GroupEntity":
 			appendEntity(p, table, src.Rel, call, 1)
 		case "NewScreen":
-			appendScreen(p, table, src, call)
+			appendScreen(p, table, src, call, screenPolicies[call] || !screenRegistered[call])
 		default:
-			collectRoute(p, table, src, imports, scope, recv, method, call)
+			collectRoute(p, table, src, uses, scope, recv, method, call)
 		}
 		return true
 	})
@@ -280,7 +283,7 @@ func appendEntity(p *contracts.Pass, table *RouteTable, rel string, call *ast.Ca
 	table.Registered = true
 }
 
-func appendScreen(p *contracts.Pass, table *RouteTable, src contracts.SourceFile, call *ast.CallExpr) {
+func appendScreen(p *contracts.Pass, table *RouteTable, src contracts.SourceFile, call *ast.CallExpr, hasPolicy bool) {
 	if len(call.Args) == 0 {
 		return
 	}
@@ -295,14 +298,627 @@ func appendScreen(p *contracts.Pass, table *RouteTable, src contracts.SourceFile
 		File:    src.Rel, Line: pos.Line, Col: pos.Column, Pos: call.Pos(),
 		Package: src.Package,
 		Screen:  true,
-		Guarded: true, // screens run through the host's policy chain
+		Guarded: hasPolicy,
 	})
 	table.Registered = true
 }
 
+type screenGroupState struct {
+	screens map[string]*ast.CallExpr
+	policy  map[string]bool
+	known   map[string]bool
+	parent  map[string]string
+}
+
+func newScreenGroupState() *screenGroupState {
+	return &screenGroupState{
+		screens: map[string]*ast.CallExpr{},
+		policy:  map[string]bool{},
+		known:   map[string]bool{},
+		parent:  map[string]string{},
+	}
+}
+
+func (g *screenGroupState) cloneExcluding(shadowed map[string]bool) *screenGroupState {
+	out := newScreenGroupState()
+	for k, v := range g.screens {
+		if !shadowed[k] {
+			out.screens[k] = v
+		}
+	}
+	for k, v := range g.policy {
+		if !shadowed[k] {
+			out.policy[k] = v
+		}
+	}
+	for k, v := range g.known {
+		if !shadowed[k] {
+			out.known[k] = v
+		}
+	}
+	for k, v := range g.parent {
+		if !shadowed[k] && !shadowed[v] {
+			out.parent[k] = v
+		}
+	}
+	return out
+}
+
+func (g *screenGroupState) drop(name string) {
+	delete(g.screens, name)
+	delete(g.policy, name)
+	delete(g.known, name)
+	delete(g.parent, name)
+	for child, parent := range g.parent {
+		if parent == name {
+			delete(g.parent, child)
+		}
+	}
+}
+
+func (g *screenGroupState) replaceBinding(name string, src *screenGroupState) {
+	g.drop(name)
+	g.known[name] = src.known[name]
+	g.policy[name] = src.policy[name]
+	g.screens[name] = src.screens[name]
+}
+
+func (g *screenGroupState) propagate() {
+	for changed := true; changed; {
+		changed = false
+		for child, parent := range g.parent {
+			if g.policy[parent] && !g.policy[child] {
+				g.policy[child] = true
+				changed = true
+			}
+			if g.known[parent] && !g.known[child] {
+				g.known[child] = true
+				changed = true
+			}
+		}
+	}
+}
+
+func walkLexicalStmts(v *screenScopeWalker, stmts []ast.Stmt) {
+	for _, stmt := range stmts {
+		walkLexicalStmt(v, stmt)
+	}
+}
+
+func walkLexicalStmt(v *screenScopeWalker, stmt ast.Stmt) {
+	if stmt == nil {
+		return
+	}
+	switch s := stmt.(type) {
+	case *ast.BlockStmt:
+		walkLexicalStmts(v.cloneVisitor(false), s.List)
+	case *ast.DeclStmt:
+		v.onDecl(s)
+	case *ast.AssignStmt:
+		v.onAssign(s)
+	case *ast.IfStmt, *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+		walkLexicalControlStmt(v.cloneVisitor(true), s)
+	case *ast.CaseClause:
+		walkLexicalExprs(v, s.List)
+		walkLexicalStmts(v.cloneVisitor(true), s.Body)
+	case *ast.CommClause:
+		child := v.cloneVisitor(true)
+		walkLexicalStmt(child, s.Comm)
+		walkLexicalStmts(child, s.Body)
+	default:
+		v.onNode(s)
+	}
+}
+
+func walkLexicalControlStmt(child *screenScopeWalker, stmt ast.Stmt) {
+	switch s := stmt.(type) {
+	case *ast.IfStmt:
+		walkLexicalStmt(child, s.Init)
+		child.onNode(s.Cond)
+		walkLexicalStmt(child, s.Body)
+		walkLexicalStmt(child, s.Else)
+	case *ast.ForStmt:
+		walkLexicalStmt(child, s.Init)
+		child.onNode(s.Cond)
+		walkLexicalStmt(child, s.Post)
+		walkLexicalStmt(child, s.Body)
+	case *ast.RangeStmt:
+		child.onNode(s.X)
+		child.onRange(s)
+		walkLexicalStmt(child, s.Body)
+	case *ast.SwitchStmt:
+		walkLexicalStmt(child, s.Init)
+		child.onNode(s.Tag)
+		walkLexicalStmt(child, s.Body)
+	case *ast.TypeSwitchStmt:
+		walkLexicalStmt(child, s.Init)
+		walkLexicalStmt(child, s.Assign)
+		walkLexicalStmt(child, s.Body)
+	case *ast.SelectStmt:
+		walkLexicalStmt(child, s.Body)
+	}
+}
+
+func walkLexicalExprs(v *screenScopeWalker, exprs []ast.Expr) {
+	for _, e := range exprs {
+		v.onNode(e)
+	}
+}
+
+func collectScreenPolicies(file *ast.File) (policies, registered map[*ast.CallExpr]bool) {
+	policies = map[*ast.CallExpr]bool{}
+	registered = map[*ast.CallExpr]bool{}
+	pkgGroups := collectPkgScreenGroups(file)
+	markChainedScreenPolicies(file, policies)
+	for _, decl := range file.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			if d.Body != nil {
+				w := &screenScopeWalker{
+					state:      pkgGroups.cloneExcluding(funcSigShadows(d.Recv, d.Type)),
+					policies:   policies,
+					registered: registered,
+				}
+				walkLexicalStmts(w, d.Body.List)
+			}
+		case *ast.GenDecl:
+			inspectGenDeclScreenLits(d, pkgGroups, policies, registered)
+		}
+	}
+	return policies, registered
+}
+
+func inspectGenDeclScreenLits(
+	gd *ast.GenDecl,
+	pkgGroups *screenGroupState,
+	policies, registered map[*ast.CallExpr]bool,
+) {
+	ast.Inspect(gd, func(n ast.Node) bool {
+		fl, ok := n.(*ast.FuncLit)
+		if !ok {
+			return true
+		}
+		if fl.Body != nil {
+			w := &screenScopeWalker{
+				state:      pkgGroups.cloneExcluding(funcSigShadows(nil, fl.Type)),
+				policies:   policies,
+				registered: registered,
+			}
+			walkLexicalStmts(w, fl.Body.List)
+		}
+		return false
+	})
+}
+
+type screenScopeWalker struct {
+	outer       *screenScopeWalker
+	declared    map[string]bool
+	written     map[string]bool
+	conditional bool
+	state       *screenGroupState
+	policies    map[*ast.CallExpr]bool
+	registered  map[*ast.CallExpr]bool
+}
+
+func (w *screenScopeWalker) cloneVisitor(conditional bool) *screenScopeWalker {
+	child := w.cloneExcluding(nil)
+	child.outer = w
+	child.declared = map[string]bool{}
+	child.conditional = conditional
+	return child
+}
+
+func (w *screenScopeWalker) cloneExcluding(shadowed map[string]bool) *screenScopeWalker {
+	return &screenScopeWalker{
+		state:      w.state.cloneExcluding(shadowed),
+		policies:   w.policies,
+		registered: w.registered,
+	}
+}
+
+func (w *screenScopeWalker) onRange(rs *ast.RangeStmt) {
+	var key, value ast.Expr
+	if lit, ok := unparen(rs.X).(*ast.CompositeLit); ok {
+		for _, item := range lit.Elts {
+			if kv, ok := item.(*ast.KeyValueExpr); ok {
+				key = w.rangeCandidate(key, kv.Key)
+				item = kv.Value
+			}
+			value = w.rangeCandidate(value, item)
+		}
+	}
+	w.bindExprs(rs.Tok, []ast.Expr{rs.Key, rs.Value}, []ast.Expr{key, value})
+}
+
+func (w *screenScopeWalker) rangeCandidate(prev, next ast.Expr) ast.Expr {
+	if prev == nil || (exprHasKnownGroupOrigin(next, w.state.known) && !exprHasGroupPolicy(next, w.state.policy)) {
+		return next
+	}
+	return prev
+}
+
+func (w *screenScopeWalker) onDecl(ds *ast.DeclStmt) {
+	gd, ok := ds.Decl.(*ast.GenDecl)
+	if !ok {
+		return
+	}
+	for _, spec := range gd.Specs {
+		vs, ok := spec.(*ast.ValueSpec)
+		if !ok {
+			continue
+		}
+		walkLexicalExprs(w, vs.Values)
+		w.bindValueSpec(vs)
+	}
+}
+
+func (w *screenScopeWalker) bindValueSpec(vs *ast.ValueSpec) {
+	for i, id := range vs.Names {
+		if id.Name == "_" {
+			continue
+		}
+		w.bind(id.Name, token.DEFINE, vs.Values, i)
+	}
+}
+
+func (w *screenScopeWalker) onAssign(as *ast.AssignStmt) {
+	walkLexicalExprs(w, as.Rhs)
+	w.bindExprs(as.Tok, as.Lhs, as.Rhs)
+}
+
+func (w *screenScopeWalker) bindExprs(tok token.Token, lhs, rhs []ast.Expr) {
+	for i, e := range lhs {
+		if id, ok := e.(*ast.Ident); ok && id.Name != "_" {
+			w.bind(id.Name, tok, rhs, i)
+		}
+	}
+}
+
+func (w *screenScopeWalker) bind(name string, tok token.Token, rhs []ast.Expr, i int) {
+	w.state.drop(name)
+	if i < len(rhs) && rhs[i] != nil {
+		recordScreenBinding(name, rhs[i], w.state)
+		w.state.propagate()
+	}
+	if tok == token.DEFINE {
+		if w.declared != nil {
+			w.declared[name] = true
+		}
+		return
+	}
+	w.writeOuter(name)
+}
+
+func (w *screenScopeWalker) writeOuter(name string) {
+	for scope := w; !scope.declared[name]; scope = scope.outer {
+		if scope.outer == nil {
+			if scope.written != nil {
+				scope.written[name] = true
+			}
+			return
+		}
+		dst := scope.outer.state
+		if scope.conditional && dst.known[name] && !dst.policy[name] {
+			break
+		}
+		dst.replaceBinding(name, w.state)
+	}
+}
+
+func (w *screenScopeWalker) onNode(root ast.Node) {
+	if root == nil {
+		return
+	}
+	ast.Inspect(root, func(n ast.Node) bool {
+		if fl, ok := n.(*ast.FuncLit); ok {
+			if fl.Body != nil {
+				shadows := funcSigShadows(nil, fl.Type)
+				child := w.cloneExcluding(shadows)
+				child.outer = w
+				child.declared = shadows
+				child.conditional = true
+				walkLexicalStmts(child, fl.Body.List)
+			}
+			return false
+		}
+		recv, method, call, ok := selectorCall(n)
+		if !ok {
+			return true
+		}
+		w.recordScreenCall(recv, method, call)
+		return true
+	})
+}
+
+func (w *screenScopeWalker) recordScreenCall(recv ast.Expr, method string, call *ast.CallExpr) {
+	state, policies, registered := w.state, w.policies, w.registered
+	if method == "WithPolicy" && hasNonNilPolicyArg(call.Args) {
+		w.recordWithPolicy(recv)
+		return
+	}
+	if len(call.Args) < 1 {
+		return
+	}
+	root := resolveScreenExpr(call.Args[0], state.screens)
+	if root == nil {
+		return
+	}
+	switch method {
+	case "RegisterScreen":
+		registered[root] = true
+	case "Screen":
+		if exprHasGroupPolicy(recv, state.policy) {
+			policies[root] = true
+			registered[root] = true
+		} else if exprHasKnownGroupOrigin(recv, state.known) {
+			registered[root] = true
+		}
+	}
+}
+
+func (w *screenScopeWalker) recordWithPolicy(recv ast.Expr) {
+	state, policies := w.state, w.policies
+	if root := lookupScreenVar(recv, state.screens); root != nil {
+		policies[root] = true
+	}
+	if id, ok := unparen(recv).(*ast.Ident); ok {
+		state.policy[id.Name] = true
+		state.known[id.Name] = true
+		state.propagate()
+		w.writeOuter(id.Name)
+	}
+}
+
+func resolveScreenExpr(e ast.Expr, screenVars map[string]*ast.CallExpr) *ast.CallExpr {
+	if root := rootNewScreenCall(e); root != nil {
+		return root
+	}
+	return lookupScreenVar(e, screenVars)
+}
+
+func collectPkgScreenGroups(file *ast.File) *screenGroupState {
+	state := newScreenGroupState()
+	pkgVars := map[string]bool{}
+	for _, decl := range file.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.VAR {
+			continue
+		}
+		recordPkgGroupVarDecl(gd, pkgVars, state)
+	}
+	state.propagate()
+	if len(pkgVars) == 0 {
+		return state
+	}
+	initialized := collectGroupWrites(file, state, pkgVars, true)
+	return collectGroupWrites(file, initialized, pkgVars, false)
+}
+
+func collectGroupWrites(file *ast.File, state *screenGroupState, pkgVars map[string]bool, initializing bool) *screenGroupState {
+	result := state.cloneExcluding(nil)
+	for _, decl := range file.Decls {
+		fd, ok := decl.(*ast.FuncDecl)
+		if !ok || fd.Body == nil || (fd.Recv == nil && fd.Name.Name == "init") != initializing {
+			continue
+		}
+		shadows := funcSigShadows(fd.Recv, fd.Type)
+		w := &screenScopeWalker{
+			declared:   shadows,
+			written:    map[string]bool{},
+			state:      state.cloneExcluding(shadows),
+			policies:   map[*ast.CallExpr]bool{},
+			registered: map[*ast.CallExpr]bool{},
+		}
+		walkLexicalStmts(w, fd.Body.List)
+		w.mergePackageWrites(result, pkgVars, initializing)
+		if initializing {
+			state = result
+		}
+	}
+	return result
+}
+
+func (w *screenScopeWalker) mergePackageWrites(dst *screenGroupState, pkgVars map[string]bool, initializing bool) {
+	for name := range w.written {
+		if !pkgVars[name] || w.declared[name] {
+			continue
+		}
+		if !initializing && dst.known[name] && !dst.policy[name] {
+			continue
+		}
+		dst.replaceBinding(name, w.state)
+	}
+	dst.propagate()
+}
+
+func recordPkgGroupVarDecl(gd *ast.GenDecl, pkgVars map[string]bool, state *screenGroupState) {
+	for _, spec := range gd.Specs {
+		vs, ok := spec.(*ast.ValueSpec)
+		if !ok {
+			continue
+		}
+		for i, id := range vs.Names {
+			if id.Name == "_" {
+				continue
+			}
+			pkgVars[id.Name] = true
+			if i < len(vs.Values) {
+				recordScreenBinding(id.Name, vs.Values[i], state)
+			}
+		}
+	}
+}
+
+func recordScreenBinding(name string, rhs ast.Expr, state *screenGroupState) {
+	if screen := resolveScreenExpr(rhs, state.screens); screen != nil {
+		state.screens[name] = screen
+		return
+	}
+	if chainHasMethodPolicy(rhs) {
+		state.policy[name] = true
+		state.known[name] = true
+		return
+	}
+	recv, method, call, ok := rootScreenGroupCall(rhs)
+	if !ok {
+		if parent := rootGroupIdent(rhs); parent != "" && parent != name {
+			state.parent[name] = parent
+		}
+		return
+	}
+	if method == "NewScreenGroup" {
+		state.known[name] = true
+		if hasNonNilPolicyArg(call.Args[min(2, len(call.Args)):]) {
+			state.policy[name] = true
+		}
+		return
+	}
+	if method == "SubGroup" {
+		recordSubGroupBinding(name, recv, call, state)
+	}
+}
+
+func recordSubGroupBinding(name string, recv ast.Expr, call *ast.CallExpr, state *screenGroupState) {
+	if exprHasGroupPolicy(recv, state.policy) || hasNonNilPolicyArg(call.Args[min(2, len(call.Args)):]) {
+		state.policy[name] = true
+		state.known[name] = true
+		return
+	}
+	if parent := rootGroupIdent(recv); parent != "" {
+		state.parent[name] = parent
+		return
+	}
+	if exprHasKnownGroupOrigin(recv, state.known) {
+		state.known[name] = true
+	}
+}
+
+func markChainedScreenPolicies(file *ast.File, out map[*ast.CallExpr]bool) {
+	ast.Inspect(file, func(n ast.Node) bool {
+		_, method, call, ok := selectorCall(n)
+		if !ok || method != "WithPolicy" || !hasNonNilPolicyArg(call.Args) {
+			return true
+		}
+		if root := rootNewScreenCall(call); root != nil {
+			out[root] = true
+		}
+		return true
+	})
+}
+
+func lookupScreenVar(e ast.Expr, screenVars map[string]*ast.CallExpr) *ast.CallExpr {
+	id, ok := unparen(e).(*ast.Ident)
+	if !ok {
+		return nil
+	}
+	return screenVars[id.Name]
+}
+
+func exprHasKnownGroupOrigin(e ast.Expr, knownGroups map[string]bool) bool {
+	if id := rootGroupIdent(e); id != "" {
+		return knownGroups[id]
+	}
+	recv, method, _, ok := rootScreenGroupCall(e)
+	if !ok {
+		return false
+	}
+	if method == "NewScreenGroup" {
+		return true
+	}
+	if method == "SubGroup" {
+		return exprHasKnownGroupOrigin(recv, knownGroups)
+	}
+	return false
+}
+
+func exprHasGroupPolicy(e ast.Expr, policyGroups map[string]bool) bool {
+	if id := rootGroupIdent(e); id != "" && policyGroups[id] {
+		return true
+	}
+	if chainHasMethodPolicy(e) {
+		return true
+	}
+	recv, method, call, ok := rootScreenGroupCall(e)
+	if !ok {
+		return false
+	}
+	if hasNonNilPolicyArg(call.Args[min(2, len(call.Args)):]) {
+		return true
+	}
+	if method == "SubGroup" {
+		return exprHasGroupPolicy(recv, policyGroups)
+	}
+	return false
+}
+
+func rootGroupIdent(e ast.Expr) string {
+	for cur := unparen(e); cur != nil; {
+		if id, ok := cur.(*ast.Ident); ok {
+			return id.Name
+		}
+		recv, method, _, ok := selectorCall(cur)
+		if !ok || method == "NewScreenGroup" {
+			return ""
+		}
+		cur = unparen(recv)
+	}
+	return ""
+}
+
+func rootScreenGroupCall(e ast.Expr) (ast.Expr, string, *ast.CallExpr, bool) {
+	for cur := unparen(e); cur != nil; {
+		recv, method, call, ok := selectorCall(cur)
+		if !ok {
+			return nil, "", nil, false
+		}
+		if method == "NewScreenGroup" || method == "SubGroup" {
+			return recv, method, call, true
+		}
+		cur = unparen(recv)
+	}
+	return nil, "", nil, false
+}
+
+func chainHasMethodPolicy(e ast.Expr) bool {
+	for cur := unparen(e); cur != nil; {
+		recv, method, call, ok := selectorCall(cur)
+		if !ok {
+			return false
+		}
+		if method == "WithPolicy" && hasNonNilPolicyArg(call.Args) {
+			return true
+		}
+		cur = unparen(recv)
+	}
+	return false
+}
+
+func rootNewScreenCall(e ast.Expr) *ast.CallExpr {
+	for cur := unparen(e); cur != nil; {
+		recv, method, call, ok := selectorCall(cur)
+		if !ok {
+			return nil
+		}
+		if method == "NewScreen" {
+			return call
+		}
+		cur = unparen(recv)
+	}
+	return nil
+}
+
+func hasNonNilPolicyArg(args []ast.Expr) bool {
+	for _, a := range args {
+		if !isNil(unparen(a)) {
+			return true
+		}
+	}
+	return false
+}
+
 // collectRoute records a route a router or a group registers under a
 // literal verb and pattern.
-func collectRoute(p *contracts.Pass, table *RouteTable, src contracts.SourceFile, imports map[string]string, scope *routerScope, recv ast.Expr, method string, call *ast.CallExpr) {
+func collectRoute(p *contracts.Pass, table *RouteTable, src contracts.SourceFile, uses *guardUses, scope *routerScope, recv ast.Expr, method string, call *ast.CallExpr) {
 	name, prefix, guarded, isRouter := routerish(scope, recv)
 	if !isRouter {
 		return
@@ -322,7 +938,8 @@ func collectRoute(p *contracts.Pass, table *RouteTable, src contracts.SourceFile
 	if !patOK {
 		return
 	}
-	appendRoute(p, table, src.Rel, src.Package, call, name, verb, pattern, prefix, guarded || wrappedInGuard(imports, args[1:]), handlerText(args[1:]))
+	guarded = guarded || wrappedInGuard(uses.imports, args[1:]) || uses.covers(recv)
+	appendRoute(p, table, src.Rel, src.Package, call, name, verb, pattern, prefix, guarded, handlerText(args[1:]))
 }
 
 // guardConstructors return middleware that refuses a caller who is not

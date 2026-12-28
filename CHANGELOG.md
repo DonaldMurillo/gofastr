@@ -27,6 +27,68 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **A registry rule can name a test in TypeScript, JavaScript or Python.**
+  `enforced_by` takes `test_file: <file>` or `<file>::<test name>`, and
+  lint refuses a name the file does not run, such as a skipped test. The
+  new `owned_source` setting requires an owner for every source file of
+  any language the registry reads. See
+  [the registry format](primitives/README.md#tests-in-other-languages).
+
+## [0.104.0] - 2026-12-28
+
+### Added
+
+- **People can approve an agent to act for them.** `auth.AgentPlugin` serves
+  `/auth/agent/*`: a registered client asks for one HTTPS resource, such as an
+  MCP endpoint, the person signs in and allows or denies it, and the client
+  gets a token for that resource alone. It takes an authorization code with
+  PKCE or a device code. The answer reaches a client on another origin under
+  the default security headers, and a required passkey still applies. See
+  [Delegated agent access](framework/docs/content/auth.md#delegated-agent-access).
+
+- **`battery/agentpermissions` lets a person choose what their agent may do.**
+  You list the actions, a company policy narrows them, and the owner ticks the
+  ones to delegate on a permissions page. `Check` allows an action only when
+  the policy, the owner's own authority and the owner's consent all do. The
+  pages ask for the second sign-in step first, a required passkey included.
+  `AuthManager.TwoFactorEnabled` reports whether an account has one. See
+  [Agent permissions](framework/docs/content/agent-permissions.md).
+
+- **Strict input for CRUD routes.** `framework.WithStrictInput()`, or
+  `StrictInput: true` on one entity (`strict_input: true` in a declaration),
+  answers 400 to a write with an unknown key and to a malformed `?page=`,
+  `?limit=`, `?per_page=` or `?offset=`. Without it both are ignored as before.
+  See [Strict input mode](framework/docs/content/entity-declarations.md#strict-input-mode-strictinput).
+
+- **`gofastr audit ui` checks a running app in headless Chrome.** It finds sideways
+  scrolling, layout shifts after a form submit, sidebars that scroll away, stacked
+  filter rows, clipped text and broken images at four screen sizes. Add your own
+  rules under `ui_audit:` in `gofastr.settings.yml`, and accept today's findings
+  with `--write-baseline`. It exits 1 on a blocking defect and lists every check it
+  could not run. See [UI audit](framework/docs/content/audit-ui.md).
+
+- **`gofastr audit code` points out hand-written code the framework already
+  covers**, such as sessions, uploads, webhooks and HTML pages. These notes do not
+  fail the run; blocking errors exit 1. `gofastr verify --audit` runs it with the
+  contracts, and `gofastr audit code recipes` prints the packages to use. New apps
+  run it after each agent edit.
+
+- **`gofastr verify` has 11 new rules.** `GOFASTR1905` is an error (see Changed).
+  `GOFASTR1906` (sensitive GET with no guard) and `GOFASTR1907` (webhook with no
+  signature check) warn. `GOFASTR1111` and `GOFASTR2007` to `GOFASTR2013` are notes.
+
+- **`CrudHandler.TableEmpty` reports whether a table holds no row**, counting
+  the rows the caller cannot read: soft-deleted ones, and those a `read_scope`
+  or an owner field hides. A generated app's seed uses it. See
+  [Hooks and transactions](framework/docs/content/hooks-and-transactions.md).
+
+- **`embed.Surface.Components` names extra components whose actions a frame
+  gets.** See Changed, and
+  [Embeddable surfaces](framework/docs/content/embed.md).
+
+- **Contributors: `scripts/required-checks-live.sh` names each release check
+  that `main`'s branch protection does not require.** Run it before a release.
+
 - **Require a passkey for the accounts you name.** `PasskeyConfig.RequiredFor`
   leaves a password, magic link, emailed code or OAuth sign-in of those accounts
   pending at `TwoFactorURL` until a passkey finishes it. The first one is added
@@ -52,7 +114,49 @@ few lines, and link the PR or the docs page for the rest.
   `desktoptest` can click a notification and the Dock icon. See
   [desktop](framework/docs/content/desktop.md#notifications-and-what-a-click-opens).
 
+- **`gofastr primitives plan <task>` writes a work plan before an edit.** It
+  finds the paths, primitives and symbols the task names in the repository and
+  stops on a declared import ban. `gofastr primitives compile-rule` turns a
+  rule written in English into the YAML of a `check:`, which `lint`,
+  `check --staged` and `stop` then run. A repository with no `go.mod` can keep
+  a registry too, with a `primitives.yml` at its root. See
+  [Building with agents](framework/docs/content/building-with-agents.md).
+
 ### Changed
+
+- **BREAKING: `gofastr verify` fails on incomplete multi-tenant setup**
+  (`GOFASTR1905`). It reports an exposed entity with a `tenant_id`, `org_id` or
+  `workspace_id` field and no `Scope.MultiTenant`, and a multi-tenant entity in an
+  app that mounts no tenant middleware. Set the scope and mount
+  `tenant.ResolveMiddleware`, or write why not with
+  `//gofastr:allow(GOFASTR1905) <why>`.
+
+- **An embedded frame's script carries only the actions of the screens it
+  shows.** `/__gofastr/embed-runtime.js` used to carry every compiled action in
+  the app, an admin screen's included. A component that a surface's screen
+  builds inside `Render` is no longer among them, so its buttons do nothing in
+  the frame until you name its `CompileActions` id in `Surface.Components`. The
+  host logs each compiled component no surface reaches or names.
+
+- **An anonymous rtc peer cannot take over a `PeerID` that is in use.** A join
+  with an empty `User` and a `PeerID` another socket holds closes with 4409,
+  where it used to replace that socket. A guest whose connection drops without
+  a close frame stays out until the server notices the dead socket. Return a
+  `User` with a fixed `PeerID`, or leave `PeerID` empty for anonymous joins. See
+  [rtc](framework/docs/content/rtc.md).
+
+- **Postgres search splits words at a hyphen.** `INV-1042` is indexed as `inv`
+  and `1042`, so a search for `1042` finds it, as it does on SQLite and in
+  memory. The first start after the upgrade writes the vectors of existing
+  rows again, in batches, so old documents are found the same way.
+
+- **BREAKING: the query builders refuse a malformed table or column name.**
+  `query.Select`, `Insert`, `Update`, `Delete`, `Count`, joins, `Order` and
+  `Cursor` used to remove the bad characters and run with the rest, so
+  `Delete("po-sts")` deleted from `posts`. The statement now fails with a
+  database syntax error. If you pass an expression such as `COUNT(*)` or
+  `lower(name)` as a name, write that query in SQL. See
+  [names the builders accept](framework/docs/content/query-dsl.md#table-column-sort-and-cursor-names).
 
 - **Admin and telemetry pages write times in the reader's browser zone**
   instead of UTC. To keep UTC as the default, set
@@ -63,7 +167,327 @@ few lines, and link the PR or the docs page for the rest.
   `i18nui.TelemetryZoned`, `{{time}} {{zone}}`, instead, and write
   `{{zone}}` for UTC in your translation of `ui.telemetry.chartPeak`.
 
+- **BREAKING:** `TypedQuery` (`Find`, `First`, `Count`, `Exists`, `UpdateAll`,
+  `DeleteAll`) on owner-scoped entities (`Scope.OwnerField`) now fails closed
+  with an error when `ctx` carries no owner instead of reading or mutating
+  across all owners. Wrap `ctx` with `owner.AllowCrossOwner(ctx)` in background
+  jobs or admin Go callers when cross-owner access is intended. See
+  [Row-level filtering, OpenAPI & in-process reads](framework/docs/content/access-control.md#row-level-filtering-openapi-in-process-reads)
+  (PR #1279).
+
+- **BREAKING:** An API token that holds only `admin:access` no longer reads or
+  writes, through the admin, an entity that declares `Access`. Give the token
+  the permissions those entities name in `Access` too, such as `posts:read`. A
+  create, update or delete the entity leaves blank needs `<table>:write`.
+  Browser sessions are unaffected.
+  See [Admin](framework/docs/content/admin.md) (PR #1279).
+
+- **Tools wrapped with `mcp.Gated` no longer show their name to callers they
+  refuse.** `tools/list` and `list_changed` leave them out, as they already did
+  for `mcp.WithToolGate`. To show the name on purpose, check permission inside
+  the tool's handler instead of gating it. See
+  [MCP](framework/docs/content/mcp.md).
+
+- **Contributors: this repository's git hooks run no tests.** Pre-commit takes
+  seconds. Pre-push runs vet, the analyzers and the contracts on what you
+  changed, in about half a minute. CI runs the tests. The three-run model
+  review, its skill and the `GOFASTR_SKIP_COMMIT_*` and `GOFASTR_SKIP_PUSH_TESTS`
+  variables are gone.
+
+- **`gofastr build` writes a stripped binary.** It runs
+  `go build -trimpath -ldflags="-s -w"`, as `gofastr deploy` and
+  `gofastr release` already did. The file has no symbol table and no debug
+  information, so a debugger such as Delve cannot read it: build with
+  `go build` when you need one. `--ldflags` adds your own linker flags, and an
+  `-ldflags` in `GOFLAGS` is kept. See [CLI](framework/docs/content/cli.md).
+
+- **Apps are smaller.** A stripped linux/amd64 build of the minimal benchmark
+  app went from 32.3 to 13.3 MiB, the CRUD one from 36.1 to 20.1 MiB and the
+  docs site from 42.5 to 26.7 MiB. The framework's embedded files are
+  compressed and read on first use, and the parts an app does not turn on stay
+  out of its binary. Nothing to change.
+
+- **Outside dev mode, an app runs with a smaller heap.** `NewApp` sets the GC
+  percent to 50 instead of Go's 100 and, on Linux, a memory limit of 80% of the
+  container's cgroup limit. Both are left alone when `GOGC` or `GOMEMLIMIT` is
+  set, or when the app set them before `NewApp`. In the comparison benchmark
+  the same app idles at 16.9 MiB and peaks at 37.4, where the run of
+  2026-12-11 measured 31.6 and 67.2. Set `GOGC=100` and `GOMEMLIMIT=off` for
+  Go's own settings. See
+  [Memory limits and garbage collection](framework/docs/content/deploy.md#memory-limits-and-garbage-collection).
+
+- **MCP and rtc refuse a browser request that names another site.** A request
+  with `Sec-Fetch-Site: cross-site` or `same-site` gets 403. On an MCP server,
+  pass the page's origin to `SetAllowedOrigins` to let it in. An rtc signaler
+  with its own `WS.CheckOrigin` is unchanged. Requests with no `Sec-Fetch-Site`
+  header, such as those from a CLI or an agent, pass as before.
+
+- **A create through a handler you build with `crud.NewCrudHandler` can run as
+  one statement with no transaction.** That holds for one row on an entity
+  with no create hooks, uploads, cascade writes, relations to check, owner or
+  tenant field or `ReadScope`. An entity registered on a `framework.App` keeps
+  its transaction. See
+  [Hooks and transactions](framework/docs/content/hooks-and-transactions.md).
+
+- **A request signed in with a JWT reads its user in one query instead of
+  two** when the user store is `EntityUserStore`.
+
 ### Fixed
+
+- **Security fixes in sign-in and the admin** (#1279):
+  - The admin's permissions page refuses a change to a role the caller could
+    not assign, with 403 `grant-refused` and an audit record. A sub-admin could
+    grant permissions to a role that had none and then take that role, or
+    change the grants of a role above their own.
+  - A person who proves an email address takes over the unverified account
+    made with it. The authenticator app an earlier holder set up on that
+    account is now removed, as their sessions already were.
+  - `/auth/tokens` answers 401 to a bearer JWT that comes without a session
+    cookie. It took one on an account with no second sign-in step.
+  - Finishing the second sign-in step gives the browser a new session. A
+    cookie copied before that step stops working.
+  - `/auth/send-verification` and `/auth/verify-email` wait for the second
+    sign-in step on an account that has one.
+  - An API token cannot queue a background bulk job in the admin. It gets 403.
+  - The MCP tools that take a record id refuse `.`, `..`, `_events`, `_batch`
+    and `llm.md`, which reached the route beside the record, and report a
+    redirect as an error.
+  - On SQLite, `SQLOAuthTokenStore` binds its parameters in the right order
+    when it refreshes a token, and its table set-up no longer hangs on a pool
+    of one connection.
+
+- **Security fixes in webhooks, Web Bot Auth, queues and migrations** (#1280):
+  - Matching an event name against a webhook's pattern takes time in line with
+    their lengths. A pattern with many wildcards could take exponential time.
+  - Web Bot Auth checks a signature's length and form before it looks up the
+    agent's key directory, and looks the directory's host up only when it has
+    to fetch. A refused request gets one fixed body; internal host names, IP
+    addresses and network errors go to the server log only.
+  - A `RedisQueue` job past its `MaxAge`, or out of attempts, goes to the
+    dead-letter queue when it is reclaimed from a worker that died. A dequeue
+    that fails puts the job back as it was.
+  - On Postgres, changing a column's type writes a `USING` cast from text to a
+    boolean, number, date, JSON or UUID column and between integer and
+    boolean, and rolling the change back restores the column's old default.
+  - On Postgres, a migration drops a unique constraint whose name is over 63
+    bytes by the name Postgres cut it to.
+  - A search word over 2047 bytes is left out of a `PgVectorStore` keyword
+    query instead of failing it.
+  - On Windows, an upload path under a drive or share root no longer loops
+    forever while the store resolves it.
+
+- **Fixes in the browser runtime and static export** (#1281):
+  - `WithHeadHTML` keeps `<meta>`, `<link>` and `<title>` tags and drops the
+    rest. An unclosed `<script>`, a `</script x>` and an `http-equiv` written
+    with character references got past the old filter.
+  - In a static export, a link to a redirected path goes to the target without
+    fetching the redirect's stub page first. The targets in the exported route
+    list carry the base path and the trailing slash of the exported pages.
+  - A page scrolls again after an open dialog or fullscreen element is removed
+    from it. The scroll lock used to stay.
+  - A prefetched page that names a slot the current page lacks is loaded in
+    full. Its content used to be dropped.
+  - A signal named like a method of `Object`, such as `toString`, is seeded
+    and read like any other.
+  - A plain form whose request fails on the network shows the error toast, and
+    a screen reader announces the fallback error toast at once.
+
+- **A store that keeps its rows in SQL stops at its start when the database
+  does not answer.** The database queue, the outbox, the webhook stores, the
+  admin's saved views, the A2A store, the SQL idempotency and feature-flag
+  stores and `access.EnsureSchema` asked once whether the database was
+  Postgres. A first query that failed was read as "not Postgres" and kept, so
+  every later statement was written for SQLite. They now try three times and
+  return the error. `query.ProbePostgresStrict` makes the same check for your
+  own code. See [Migrations](framework/docs/content/migrations.md).
+
+- **`framework.TestHandler` serves the routes an app adds when it starts**,
+  such as `/healthz`, `/readyz`, `/openapi.json` and `/.well-known/*`. They
+  answered 404 in a test. See [Testkit](framework/docs/content/testkit.md).
+
+- **On SQLite, `gofastr migrate generate` no longer writes a rebuild that
+  empties or unlinks a child table it has no record of.** A table that a new
+  entity points at, created in the same migration, was treated as empty. If it
+  already existed with rows (made by an earlier boot or by hand), rebuilding
+  its parent deleted those rows under `ON DELETE CASCADE` or cleared their keys
+  under `SET NULL`. The migration now stops before the rebuild when the child
+  holds rows, and names the table. It also stops when a table the
+  migrations did not make, one written by hand, by a battery or for an
+  `Unmanaged` entity, holds such a key. If
+  you ran a v0.103.0 migration that rebuilt a parent table, check
+  its child tables against a backup. See
+  [Migrations](framework/docs/content/migrations.md).
+
+- **A SQLite table rebuild keeps an index you made by hand.** `ApplySchemaDiff`
+  dropped it with the old table, a unique one included, and said nothing. An
+  index over an expression or with a `WHERE` that no longer fits the rebuilt
+  table is left out with a warning.
+
+- **`battery/localfirst` refuses an entity whose table name has a schema**
+  (`main.memos`) at registration, whether or not it is in `Entities`. The server used to start, and the browser
+  copy then failed on its first boot with "The app stopped".
+
+- **Web Bot Auth no longer verifies against lapsed keys while its resolver is
+  busy.** When a directory's cache time had run out and every fetch slot was
+  taken, the old keys still verified the request, so slow origins filling the
+  slots could keep a removed key working. That signature is now unverified and
+  retryable (`503` with `Retry-After: 1` in Require mode, unless another
+  signature on the request verifies or is invalid). The same holds when the
+  caller leaves before a slot frees up. A refetch that ran and failed still
+  keeps the held keys.
+
+- **One busy moment no longer makes Web Bot Auth refuse an agent's rotated key
+  for five minutes.** A key lookup that found the resolver busy was remembered
+  as a failed one.
+
+- **A form with a leave guard notices an added or removed tag.** `ui.TagInput`
+  now counts as changed when a tag is added or removed with ×, so leaving the
+  page asks first and the tag is not lost.
+
+- **`ui.RecordSummary` and `ui.ListDetail` fill the row in a `Stack` with
+  `AlignStart` or in a `Cluster`.** The record summary shrank to a strip there
+  and the list-detail to zero width. `ui.CommentThread`, `ui.Waterfall`,
+  `ui.FilterRows` and `ui.FilterToolbar` had the same fault and fill the row
+  too.
+
+- **`LineChart.Reference` is drawn when it lies above or below the data.** The
+  chart's range now takes the reference value in.
+
+- **A kept trace has the steps that finished under a span still open when the
+  request ended**, their SQL and their error with them. After a request
+  timeout the trace held the request's span alone, and its error was the bare
+  "Gateway Timeout". Requests that continue one trace each keep their own
+  steps.
+
+- **A generated app no longer seeds a table again when `read_scope`, a soft
+  delete or an owner field hides its rows.** A later start added the seed rows
+  a second time, or stopped on a unique column.
+
+- **`gofastr validate` refuses two seed references the app would fail on:** one
+  to a row the target's `read_scope` hides, and one that names a generated
+  `id`, which the app replaces.
+
+- **`gofastr verify` counts a guard added with `Use`** for the routes and groups
+  under it, so `GOFASTR1902` no longer reports them. A `Use` written after a
+  route counts only when no `return` lies between the two.
+
+- **Contributors: the merge gate checks T3 Code's `pull_request_merge` tool**,
+  and the CI package shard script fails when its partition step fails or drops
+  a package.
+
+- **`gofastr pack` and `--add` stop on any entity setting they cannot read**
+  instead of leaving it out. `MultiTenant`, `TenantField`, `SoftDelete`,
+  `OwnerField` or `CrossOwnerRead` held in a constant or variable came back
+  unset, so an app generated from that spec showed every tenant's or owner's
+  rows. `Hidden`, state move permissions and every other setting had the same
+  gap. The error names the entity, the setting, and the file, line and column:
+  write the value inline. Entity files from before settings were grouped
+  (`OwnerField` directly on `EntityConfig`) are refused too. If you packed an
+  app that holds settings in constants, check that spec against the app. See
+  [`gofastr pack`](framework/docs/content/cli.md).
+
+- **`gofastr pack` stops on a screen role or other access limit it cannot
+  read.** `authPolicy("/login", bossRole)` packed without the role, and a screen
+  with any other policy, such as `WithPolicy(membersOnly)`, packed as public. A
+  nav item's `Roles` and the admin's `AdminRole` in a constant came back unset.
+  Pack also stops on `Authorize`, `Entities`, `InviteOnly` and `DefaultRoles`,
+  which the app spec cannot hold, and on `WithPublicOpenAPI()` under an `if`. The
+  error gives the file, line and column. If you packed an app that uses any of
+  these, check that spec against the app. See
+  [`gofastr pack`](framework/docs/content/cli.md).
+
+- **A Mac desktop app with updates turned on no longer opens ten seconds
+  late.** With `Config.Update` set, the window waited out a ten-second timeout
+  on every launch, and the version an update replaced stayed beside the app as
+  `<Name>.app.old`. The window now opens at once and the next launch removes
+  that copy. Rebuild your app to get this.
+
+- **A click pressed while a page was still animating in is no longer lost.** With
+  view transitions on, pressing the mouse during the animation and letting go
+  after it did nothing. The click now reaches what is under the pointer.
+
+- **Discard after Back always leaves the page.** If the reader answered the
+  unsaved-changes dialog before the browser had put the page back, usually on a
+  slow device, Discard dropped the edits but stayed where it was.
+
+- **A refused reorder no longer leaves a wrong order on screen.** If a
+  `SortableList` save failed, or a conflict refreshed the rows, while the
+  keyboard held another row, the list went back to the refused order. It now
+  shows the order the server has. After a failed save you still hold the row.
+
+- **`ShowFolder` works on an `.app` on macOS.** It answered `internal`
+  instead of opening the folder in Finder.
+
+- **Seven component fixes from manual testing** (#1217):
+  - `ui.DetailList` wraps long values such as URLs instead of running past its box.
+  - `ui.Tag` keeps one height on touch screens, dismissible or not. The × still takes
+    a 44px tap, and that area no longer changes the chip's size.
+  - `ui.Gauge` keeps its reading clear of the arc. A reading too long to fit goes
+    below the dial.
+  - `ui.Lightbox` has a close button, and a click anywhere beside the image, caption
+    or toolbar closes it. The caption is white, so it reads on the backdrop in light
+    mode; `--ui-lightbox-caption-fg` changes it.
+  - `ui.Gallery` overlay captions let a click on the empty part of the bar open the
+    image. The words stay selectable.
+  - `ui.CommentThread` keeps its indent and thread line visible on phones.
+  - `ui.DrawerBar` puts its close button after its other controls, before `Actions`.
+
+  `headless.Gallery` now wraps each caption's text in a `<span>`, and
+  `headless.LightboxViewerProps` gains `Close` and `CloseIcon`.
+
+- **Component fixes from a second round of manual testing** (#1200):
+  - `ui.TagInput` splits typed and pasted commas into tags, on phone keyboards too.
+  - `ui.FileUpload` and `ui.FileDropzone` refuse a file outside `Accept`, picked or
+    dropped. If you list only MIME types, add the extensions (`.csv,text/csv`):
+    Windows can report a CSV as a spreadsheet. A file the browser cannot name a
+    type for passes a MIME type, so the server must still check files.
+    The message is a new phrase, `ui.fileUpload.wrongType`: add it to your own
+    translations.
+  - Choosing another file clears the error the server left on the field. The message
+    about a refused file now stays on a form the server has refused before.
+  - Going back to a page left in fullscreen shows it closed and lets it scroll.
+    `ui.Workbench` scrolls by touch in fullscreen, and a `ui.PaneHost` drawer no
+    longer covers the exit button.
+  - `ui.BackToTop` keeps working after Back and Forward.
+  - `ui.Resizable` marks only the preset you chose when several hit the same limit.
+  - The Selection and DataTable guides use `ui.ButtonSecondary` in the floating bar.
+    Do the same in yours: a primary button there can have the bar's own colour.
+  - `ui.TabNav` no longer shows a stray scrollbar.
+
+- **A generated app's tests no longer fail when another program takes their
+  port.** The server in `e2e_test.go` and `axe_test.go` now picks its own. Your
+  copies are yours to keep: `gofastr generate app gofastr.yml --force` rewrites
+  them along with the rest of the scaffold, so commit first.
+
+- **`gofastr verify` gives advice that compiles, and misses less.** Its rule
+  texts named functions that do not exist, such as `auth.BFF` and `ui.Toast`.
+  An app that wires auth with `auth.WithBFFPosture` is no longer told that auth
+  is not wired. `GOFASTR2002` now recognises the svix SDK and the `/v2` and later
+  versions of the modules it knows. Importing `battery/email` turns off only
+  the HTML page check (`GOFASTR2007`) in that file, so a file that also handles
+  sessions or uploads by hand can report new findings.
+
+- **A metric band of five or six items on a phone has no border on its outer
+  edge.**
+
+- **Two copies of one inbound webhook that arrive together run once, not twice.**
+  This needs a `Queue`, a `DedupeKeyFunc` and `SQLInboundStore` or
+  `MemoryInboundStore`. A delivery for which `DedupeKeyFunc` returns an empty
+  key is not checked for copies. A second delivery that arrives while the first is still
+  being queued now gets a 503 with `Retry-After`, and so does a first delivery
+  whose dedupe claim could not be committed. Senders that retry on 5xx need no
+  change. A custom `InboundStore` works as before, so two copies that arrive
+  together can still both run. Older replicas do not know these claims, so
+  replace them all in one deploy. Before a downgrade, pause the sender, let open
+  requests finish, and let the newer workers empty the inbound queue. After one,
+  do not replay inbound jobs that failed on the newer version. The older version
+  can run a delivery that a retry already replaced.
+
+- **A Postgres queue in a named schema keeps its scheduler tables on upgrade.**
+  Long `schema.table` names were cut differently before. Existing schedules,
+  occurrences, leases and indexes stay under the names they have. A new install
+  uses the new names, so rolling it back to an older release starts that
+  release's scheduler on empty tables.
 
 - On macOS, a click on the Dock icon shows a desktop app's hidden main window or restores a
   minimised one. It did nothing while the window was hidden, which is where
@@ -83,8 +507,6 @@ few lines, and link the PR or the docs page for the rest.
   redirect to another page still starts at its top. Nothing to change. See
   [Server redirects](framework/docs/content/runtime-contract.md#server-redirects-after-intercept).
 
-- A click pressed while a page transition plays and released just after it ends now
-  follows the link under it. It was lost before.
 - A nav link with `data-cui-match-prefix="true"` now stays current on the pages under
   its href, the same as with an empty value. The runtime read `true` as the path to
   match, so a Blog link lit up on `/blog` but on no post under it.
@@ -97,6 +519,12 @@ few lines, and link the PR or the docs page for the rest.
 - A `ui.Themed` section inside `ui.ColorScheme(ui.SchemeLight, ...)` paints its light
   colours on a dark page. It took the dark ones from any dark ancestor, even with a
   light one nearer. The rule uses CSS `@scope`; a browser without it paints as before.
+
+- `@media (--dark)` rules in an owned style (`*.style.css`) stop at a
+  `ui.ColorScheme(ui.SchemeLight, ...)` section on a dark page. They applied inside it.
+  The app's style now also applies them in a dark section on a light page, as a layout's,
+  screen's or component's style did for owners inside one. For a dark section within an
+  owner's own markup, see "Dark mode" in [Theming](framework/docs/content/theming.md).
 
 - `gofastr validate` refuses a string or text field whose `pattern` is not a Go regular
   expression, such as one with a look-ahead, and names the field. The app used to start

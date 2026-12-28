@@ -1,46 +1,39 @@
 package appgen
 
 import (
-	"os"
-	"path/filepath"
-	"strings"
-	"testing"
-
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"github.com/DonaldMurillo/gofastr/core-ui/ownstyle"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
 )
 
-// The gen-styles fixtures. issuecard.style.css is the full-vocabulary
-// sheet (plain class, base with flag, value group, :scope root flag,
-// doc comments); issuecard_style.gen.go.golden is the byte-exact
-// output the generator must reproduce.
 const styleGenFixtureDir = "testdata/stylegen"
 
-// styleGenSeed writes files into dir; an empty body means "seed from
-// the committed fixture".
+const acmeTokensFixture = `/* Space above and below the home hero. */
+@property --size-hero-gap { syntax: "<length>"; inherits: true; initial-value: clamp(2rem, 6vw, 5rem); }
+@property --color-highlight { syntax: "<color>"; inherits: true; initial-value: #0F766E; }
+@property --font-weight-display { syntax: "<number>"; inherits: true; initial-value: 800; }
+@property --duration-unroll { syntax: "<time>"; inherits: true; initial-value: 260ms; }
+
+@media (--dark) {
+  :root { --color-highlight: #5EEAD4; }
+}
+`
+
 func styleGenSeed(t *testing.T, dir string, files map[string]string) {
 	t.Helper()
 	for name, body := range files {
 		if body == "" {
-			b, err := os.ReadFile(filepath.Join(styleGenFixtureDir, name))
-			if err != nil {
-				t.Fatal(err)
-			}
-			body = string(b)
+			body = mustReadFile(t, filepath.Join(styleGenFixtureDir, name))
 		}
-		full := filepath.Join(dir, name)
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		mustWriteFile(t, filepath.Join(dir, name), body)
 	}
 }
 
-// runStylesCase seeds dir, runs `generate styles` there, and returns
-// the exit code and captured output. wantNoFile names a file the
-// failed run must NOT have written.
 func runStylesCase(t *testing.T, files map[string]string, wantNoFile string) (dir string, code int, printed string) {
 	t.Helper()
 	dir = t.TempDir()
@@ -57,109 +50,69 @@ func runStylesCase(t *testing.T, files map[string]string, wantNoFile string) (di
 	return dir, code, printed
 }
 
-// TestGenerateStylesGolden pins the generated file byte for byte: the
-// same CSS must always produce the same bytes (headers, order, docs).
-func TestGenerateStylesGolden(t *testing.T) {
-	// The golden is read before the run: the run chdirs into its
-	// temp tree, and the fixture path is package-relative.
-	want, err := os.ReadFile(filepath.Join(styleGenFixtureDir, "issuecard_style.gen.go.golden"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir, code, _ := runStylesCase(t, map[string]string{
-		"issuecard.style.css": "",
-		"ui.go":               "",
-	}, "")
+func assertStylesOK(t *testing.T, code int, printed string) {
+	t.Helper()
 	if code != -1 && code != 0 {
-		t.Fatalf("exit %d, want success (no exit)", code)
+		t.Fatalf("exit %d:\n%s", code, printed)
 	}
-	got, err := os.ReadFile(filepath.Join(dir, "issuecard_style.gen.go"))
-	if err != nil {
-		t.Fatalf("generated file not written: %v", err)
+}
+
+func assertStylesFailed(t *testing.T, code int, printed, wantPrint string) {
+	t.Helper()
+	if code != 1 {
+		t.Errorf("exit %d, want 1:\n%s", code, printed)
 	}
-	if string(got) != string(want) {
+	assertContains(t, printed, wantPrint)
+}
+
+func TestGenerateStylesGolden(t *testing.T) {
+	want := mustReadFile(t, filepath.Join(styleGenFixtureDir, "issuecard_style.gen.go.golden"))
+	dir, code, printed := runStylesCase(t, map[string]string{"issuecard.style.css": "", "ui.go": ""}, "")
+	assertStylesOK(t, code, printed)
+	if got := mustReadFile(t, filepath.Join(dir, "issuecard_style.gen.go")); got != want {
 		t.Fatalf("generated file drifted from the golden:\n--- got ---\n%s\n--- want ---\n%s", got, want)
 	}
 }
 
-// The app generator stamps a provenance marker on the sheets it copies.
-// gen styles leaves the marker out of what it embeds and hashes, the way
-// GOFASTR1814 reads the pair, so a stamped sheet regenerates to the same
-// bytes as the unmarked one.
 func TestGenerateStylesIgnoresMarker(t *testing.T) {
-	want, err := os.ReadFile(filepath.Join(styleGenFixtureDir, "issuecard_style.gen.go.golden"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	sheet, err := os.ReadFile(filepath.Join(styleGenFixtureDir, "issuecard.style.css"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	want := mustReadFile(t, filepath.Join(styleGenFixtureDir, "issuecard_style.gen.go.golden"))
+	sheet := mustReadFile(t, filepath.Join(styleGenFixtureDir, "issuecard.style.css"))
 	const marker = "/* gofastr:generated generator=app kind=scaffold version=dev sum=0123456789abcdef */\n"
 	dir, code, printed := runStylesCase(t, map[string]string{
-		"issuecard.style.css": marker + string(sheet),
+		"issuecard.style.css": marker + sheet,
 		"ui.go":               "",
-		"acme.tokens.css":     "/* gofastr:generated generator=app kind=scaffold version=dev sum=0123456789abcdef */\n" + acmeTokensFixture,
+		"acme.tokens.css":     marker + acmeTokensFixture,
 	}, "")
-	if code != -1 && code != 0 {
-		t.Fatalf("exit %d:\n%s", code, printed)
-	}
-	got, err := os.ReadFile(filepath.Join(dir, "issuecard_style.gen.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != string(want) {
+	assertStylesOK(t, code, printed)
+	if got := mustReadFile(t, filepath.Join(dir, "issuecard_style.gen.go")); got != want {
 		t.Errorf("a marked sheet generated different bytes:\n--- got ---\n%s\n--- want ---\n%s", got, want)
 	}
-	tokens, err := os.ReadFile(filepath.Join(dir, "acme_tokens.gen.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(tokens), "gofastr:generated generator=app") {
-		t.Errorf("the sheet's marker leaked into the tokens file:\n%s", tokens)
-	}
-	if hash := "Source hash: sha256:" + ownstyle.SourceHash(acmeTokensFixture); !strings.Contains(string(tokens), hash) {
-		t.Errorf("tokens file does not hash the unmarked sheet (want %s):\n%s", hash, tokens)
-	}
+	tokens := mustReadFile(t, filepath.Join(dir, "acme_tokens.gen.go"))
+	assertNotContains(t, tokens, "gofastr:generated generator=app")
+	assertContains(t, tokens, "Source hash: sha256:"+ownstyle.SourceHash(acmeTokensFixture))
 }
 
-// TestGenerateStylesDeterministic proves the determinism the golden
-// and GOFASTR1814 both stand on: run twice over the same tree, the
-// bytes are identical.
 func TestGenerateStylesDeterministic(t *testing.T) {
 	dir := t.TempDir()
-	styleGenSeed(t, dir, map[string]string{
-		"issuecard.style.css": "",
-		"ui.go":               "",
-	})
+	styleGenSeed(t, dir, map[string]string{"issuecard.style.css": "", "ui.go": ""})
 	clitest.CovT_chdir(t, dir)
 	for i := range 2 {
 		if code := clitest.CovT_capExit(t, func() { runGenerateStyles(nil) }); code != -1 && code != 0 {
 			t.Fatalf("run %d exit %d", i, code)
 		}
 	}
-	first, err := os.ReadFile(filepath.Join(dir, "issuecard_style.gen.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	clitest.CovT_chdir(t, dir) // ReadFile above is absolute-safe; re-run needs the cwd
+	first := mustReadFile(t, filepath.Join(dir, "issuecard_style.gen.go"))
+	clitest.CovT_chdir(t, dir)
 	if code := clitest.CovT_capExit(t, func() { runGenerateStyles(nil) }); code != -1 && code != 0 {
 		t.Fatalf("third run exit %d", code)
 	}
-	second, err := os.ReadFile(filepath.Join(dir, "issuecard_style.gen.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(first) != string(second) {
+	if second := mustReadFile(t, filepath.Join(dir, "issuecard_style.gen.go")); first != second {
 		t.Fatal("two runs over identical CSS produced different bytes")
 	}
 }
 
-// A package holding more than one style file exports each handle as
-// <Owner>Style instead of Style, and the handle types derive from the
-// owner so the two files coexist in one package.
 func TestGenerateStylesSharedPackageVarNames(t *testing.T) {
-	dir, code, _ := runStylesCase(t, map[string]string{
+	dir, code, printed := runStylesCase(t, map[string]string{
 		"issuecard.style.css": "",
 		"ui.go":               "",
 		"board.style.css": ":scope { display: grid; gap: var(--spacing-lg); }\n" +
@@ -167,106 +120,39 @@ func TestGenerateStylesSharedPackageVarNames(t *testing.T) {
 			".column.over-limit .count { color: var(--color-warning); }\n" +
 			".count { font-size: var(--text-xs); }\n",
 	}, "")
-	if code != -1 && code != 0 {
-		t.Fatalf("exit %d, want success (no exit)", code)
-	}
-	for _, tc := range []struct{ file, want string }{
-		{"issuecard_style.gen.go", `var IssuecardStyle = issuecardStyle{ownstyle.Must("issuecard", ownstyle.KindScoped, issuecardCSS)}`},
-		{"board_style.gen.go", `var BoardStyle = boardStyle{ownstyle.Must("board", ownstyle.KindScoped, boardCSS)}`},
-	} {
-		body, err := os.ReadFile(filepath.Join(dir, tc.file))
-		if err != nil {
-			t.Fatalf("%s: %v", tc.file, err)
-		}
-		if !strings.Contains(string(body), tc.want) {
-			t.Errorf("%s does not declare %s", tc.file, tc.want)
-		}
-	}
+	assertStylesOK(t, code, printed)
+	assertPathContains(t, filepath.Join(dir, "issuecard_style.gen.go"), `var IssuecardStyle = issuecardStyle{ownstyle.Must("issuecard", ownstyle.KindScoped, issuecardCSS)}`)
+	assertPathContains(t, filepath.Join(dir, "board_style.gen.go"), `var BoardStyle = boardStyle{ownstyle.Must("board", ownstyle.KindScoped, boardCSS)}`)
 }
 
-// Error cases: each must write nothing for the failing file, print a
-// message naming it, and exit non-zero.
 func TestGenerateStylesErrorCases(t *testing.T) {
 	goodCSS := ":scope { display: grid; gap: var(--spacing-xs); }\n.key { color: var(--color-text-muted); }\n"
-
-	assertFailed := func(t *testing.T, code int, printed, wantPrint string) {
-		t.Helper()
-		if code != 1 {
-			t.Errorf("exit %d, want 1", code)
-		}
-		if !strings.Contains(printed, wantPrint) {
-			t.Errorf("output does not contain %q:\n%s", wantPrint, printed)
-		}
+	cases := []struct {
+		name      string
+		files     map[string]string
+		noFile    string
+		wantPrint string
+		wantFile  string
+	}{
+		{"error diagnostic", map[string]string{"bad.style.css": ".card { border-radius: var(--radii-zz); }\n", "ui.go": ""}, "bad_style.gen.go", "bad.style.css:1:28: error GOFASTR1806", ""},
+		{"identifier collision", map[string]string{"coll.style.css": ".a-b { color: var(--color-text); }\n.a_b { color: var(--color-border); }\n", "ui.go": ""}, "coll_style.gen.go", "both become the method", ""},
+		{"class shadows Sheet method", map[string]string{"sh.style.css": ".scope { color: var(--color-text); }\n", "ui.go": ""}, "sh_style.gen.go", "the embedded *ownstyle.Sheet's Scope method", ""},
+		{"duplicate owner names", map[string]string{"a/dup.style.css": goodCSS, "a/a.go": "package a\n", "b/dup.style.css": goodCSS, "b/b.go": "package b\n"}, "a/dup_style.gen.go", `an owned style named "dup" already exists`, ""},
+		{"invalid file name", map[string]string{"ui-card.style.css": goodCSS, "ui.go": ""}, "", `"ui-card" is not a valid owned style name`, ""},
+		{"directory with no Go package", map[string]string{"loose.style.css": goodCSS}, "loose_style.gen.go", "holds a style sheet but no non-test Go files", ""},
+		{"one bad file does not stop the others", map[string]string{"bad.style.css": ".card { border-radius: var(--radii-zz); }\n", "good.style.css": goodCSS, "ui.go": ""}, "bad_style.gen.go", "bad.style.css:1:28: error GOFASTR1806", "good_style.gen.go"},
 	}
-
-	t.Run("error diagnostic", func(t *testing.T) {
-		_, code, printed := runStylesCase(t, map[string]string{
-			"bad.style.css": ".card { border-radius: var(--radii-zz); }\n",
-			"ui.go":         "",
-		}, "bad_style.gen.go")
-		assertFailed(t, code, printed, "bad.style.css:1:28: error GOFASTR1806")
-	})
-
-	t.Run("identifier collision", func(t *testing.T) {
-		_, code, printed := runStylesCase(t, map[string]string{
-			"coll.style.css": ".a-b { color: var(--color-text); }\n.a_b { color: var(--color-border); }\n",
-			"ui.go":          "",
-		}, "coll_style.gen.go")
-		assertFailed(t, code, printed, "both become the method")
-	})
-
-	t.Run("class shadows Sheet method", func(t *testing.T) {
-		_, code, printed := runStylesCase(t, map[string]string{
-			"sh.style.css": ".scope { color: var(--color-text); }\n",
-			"ui.go":        "",
-		}, "sh_style.gen.go")
-		assertFailed(t, code, printed, "the embedded *ownstyle.Sheet's Scope method")
-	})
-
-	t.Run("duplicate owner names", func(t *testing.T) {
-		_, code, printed := runStylesCase(t, map[string]string{
-			"a/dup.style.css": goodCSS,
-			"a/a.go":          "package a\n",
-			"b/dup.style.css": goodCSS,
-			"b/b.go":          "package b\n",
-		}, "a/dup_style.gen.go")
-		assertFailed(t, code, printed, `an owned style named "dup" already exists`)
-	})
-
-	t.Run("invalid file name", func(t *testing.T) {
-		_, code, printed := runStylesCase(t, map[string]string{
-			"ui-card.style.css": goodCSS,
-			"ui.go":             "",
-		}, "")
-		assertFailed(t, code, printed, `"ui-card" is not a valid owned style name`)
-	})
-
-	t.Run("directory with no Go package", func(t *testing.T) {
-		_, code, printed := runStylesCase(t, map[string]string{
-			"loose.style.css": goodCSS,
-		}, "loose_style.gen.go")
-		assertFailed(t, code, printed, "holds a style sheet but no non-test Go files")
-	})
-
-	// One bad file fails the run at the END, not in the middle: the
-	// good sibling is still generated, so a single run reports every
-	// problem.
-	t.Run("one bad file does not stop the others", func(t *testing.T) {
-		dir, code, printed := runStylesCase(t, map[string]string{
-			"bad.style.css":  ".card { border-radius: var(--radii-zz); }\n",
-			"good.style.css": goodCSS,
-			"ui.go":          "",
-		}, "bad_style.gen.go")
-		assertFailed(t, code, printed, "bad.style.css:1:28: error GOFASTR1806")
-		if _, err := os.Stat(filepath.Join(dir, "good_style.gen.go")); err != nil {
-			t.Errorf("good file not written while the bad one failed: %v", err)
-		}
-	})
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, code, printed := runStylesCase(t, tc.files, tc.noFile)
+			assertStylesFailed(t, code, printed, tc.wantPrint)
+			if tc.wantFile != "" {
+				assertPathExists(t, filepath.Join(dir, tc.wantFile))
+			}
+		})
+	}
 }
 
-// App tokens: a tokens file generates typed Go, its tokens are known to
-// every owned sheet, its mistakes block only its own Go, and an allow
-// marker is the one way past GOFASTR1806.
 func TestGenerateStylesTokensFiles(t *testing.T) {
 	t.Run("generates and shares its tokens", func(t *testing.T) {
 		dir, code, printed := runStylesCase(t, map[string]string{
@@ -274,32 +160,34 @@ func TestGenerateStylesTokensFiles(t *testing.T) {
 			"ui/hero.style.css":  ":scope { padding-block: var(--size-hero-gap); }\n",
 			"ui/ui.go":           "package ui\n",
 		}, "")
-		if code != -1 && code != 0 {
-			t.Fatalf("exit %d:\n%s", code, printed)
-		}
-		gen, err := os.ReadFile(filepath.Join(dir, "ui", "acme_tokens.gen.go"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(gen), "var Tokens = acmeTokens{") {
-			t.Errorf("generated tokens file:\n%s", gen)
-		}
-		completion, _ := os.ReadFile(filepath.Join(dir, ".gofastr", "tokens.css"))
-		if !strings.Contains(string(completion), "--color-highlight: #0F766E; /* dark: #5EEAD4 */") {
-			t.Errorf("completion file is missing the app token:\n%s", completion)
-		}
+		assertStylesOK(t, code, printed)
+		assertPathContains(t, filepath.Join(dir, "ui", "acme_tokens.gen.go"), "var Tokens = acmeTokens{")
+		assertPathContains(t, filepath.Join(dir, ".gofastr", "tokens.css"), "--color-highlight: #0F766E; /* dark: #5EEAD4 */")
 	})
-
-	t.Run("a bad tokens file writes no Go", func(t *testing.T) {
-		_, code, printed := runStylesCase(t, map[string]string{
+	failCases := []struct {
+		name  string
+		files map[string]string
+		want  string
+	}{
+		{"a bad tokens file writes no Go", map[string]string{
 			"ui/acme.tokens.css": "@property --size-x { syntax: \"<color>\"; inherits: true; initial-value: red; }\n",
 			"ui/ui.go":           "package ui\n",
-		}, "ui/acme_tokens.gen.go")
-		if code != 1 || !strings.Contains(printed, `ui/acme.tokens.css:1:11: error tokens-file --size-x is a Size token`) {
-			t.Errorf("exit %d:\n%s", code, printed)
-		}
-	})
-
+		}, `ui/acme.tokens.css:1:11: error tokens-file --size-x is a Size token`},
+		{"a built-in name is refused", map[string]string{
+			"ui/acme.tokens.css": "@property --color-primary { syntax: \"<color>\"; inherits: true; initial-value: #000; }\n",
+			"ui/ui.go":           "package ui\n",
+		}, "--color-primary is a built-in theme token"},
+		{"a value another token holds is GOFASTR1821", map[string]string{
+			"ui/acme.tokens.css": "@property --color-brand { syntax: \"<color>\"; inherits: true; initial-value: #2563EB; }\n",
+			"ui/ui.go":           "package ui\n",
+		}, "GOFASTR1821 --color-brand has the value of --color-accent"},
+	}
+	for _, tc := range failCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, code, printed := runStylesCase(t, tc.files, "ui/acme_tokens.gen.go")
+			assertStylesFailed(t, code, printed, tc.want)
+		})
+	}
 	t.Run("a failed file's tokens still count", func(t *testing.T) {
 		dir, code, printed := runStylesCase(t, map[string]string{
 			"ui/acme.tokens.css": "@property --color-highlight { syntax: \"<color>\"; inherits: true; initial-value: #0F766E; }\n" +
@@ -307,105 +195,50 @@ func TestGenerateStylesTokensFiles(t *testing.T) {
 			"ui/hero.style.css": ":scope { color: var(--color-highlight); }\n",
 			"ui/ui.go":          "package ui\n",
 		}, "ui/acme_tokens.gen.go")
-		if code != 1 || strings.Contains(printed, "GOFASTR1806") {
-			t.Fatalf("exit %d, want 1 with no GOFASTR1806 on the sheet:\n%s", code, printed)
+		if code != 1 {
+			t.Fatalf("exit %d, want 1:\n%s", code, printed)
 		}
-		if _, err := os.Stat(filepath.Join(dir, "ui", "hero_style.gen.go")); err != nil {
-			t.Errorf("the sheet using a parsed token generated no Go: %v", err)
-		}
-		completion, _ := os.ReadFile(filepath.Join(dir, ".gofastr", "tokens.css"))
-		if !strings.Contains(string(completion), "--color-highlight: #0F766E;") {
-			t.Errorf("completion file dropped the failed file's parsed token:\n%s", completion)
-		}
+		assertNotContains(t, printed, "GOFASTR1806")
+		assertPathExists(t, filepath.Join(dir, "ui", "hero_style.gen.go"))
+		assertPathContains(t, filepath.Join(dir, ".gofastr", "tokens.css"), "--color-highlight: #0F766E;")
 	})
-
-	t.Run("a built-in name is refused", func(t *testing.T) {
-		_, code, printed := runStylesCase(t, map[string]string{
-			"ui/acme.tokens.css": "@property --color-primary { syntax: \"<color>\"; inherits: true; initial-value: #000; }\n",
-			"ui/ui.go":           "package ui\n",
-		}, "ui/acme_tokens.gen.go")
-		if code != 1 || !strings.Contains(printed, "--color-primary is a built-in theme token") {
-			t.Errorf("exit %d:\n%s", code, printed)
-		}
-	})
-
-	t.Run("a value another token holds is GOFASTR1821", func(t *testing.T) {
-		_, code, printed := runStylesCase(t, map[string]string{
-			"ui/acme.tokens.css": "@property --color-brand { syntax: \"<color>\"; inherits: true; initial-value: #2563EB; }\n",
-			"ui/ui.go":           "package ui\n",
-		}, "ui/acme_tokens.gen.go")
-		if code != 1 || !strings.Contains(printed, "GOFASTR1821 --color-brand has the value of --color-accent") {
-			t.Errorf("exit %d:\n%s", code, printed)
-		}
-	})
-
 	t.Run("an allow marker waives GOFASTR1806", func(t *testing.T) {
 		dir, code, printed := runStylesCase(t, map[string]string{
 			"ui/embed.style.css": ":scope {\n  /* gofastr:allow(GOFASTR1806) the embedding page sets --host-ink */\n  color: var(--host-ink);\n}\n",
 			"ui/ui.go":           "package ui\n",
 		}, "")
-		if code != -1 && code != 0 {
-			t.Fatalf("exit %d:\n%s", code, printed)
-		}
-		if _, err := os.Stat(filepath.Join(dir, "ui", "embed_style.gen.go")); err != nil {
-			t.Errorf("the waived sheet generated no Go: %v", err)
-		}
+		assertStylesOK(t, code, printed)
+		assertPathExists(t, filepath.Join(dir, "ui", "embed_style.gen.go"))
 	})
-
 	t.Run("a literal in two sheets is a GOFASTR1822 warning", func(t *testing.T) {
 		_, code, printed := runStylesCase(t, map[string]string{
 			"ui/a.style.css": ":scope { max-width: 37rem; }\n",
 			"ui/b.style.css": ":scope { width: 37rem; }\n",
 			"ui/ui.go":       "package ui\n",
 		}, "")
-		if code != -1 && code != 0 {
-			t.Fatalf("a warning failed the run: exit %d:\n%s", code, printed)
-		}
-		if !strings.Contains(printed, "ui/a.style.css:1:21: warn GOFASTR1822 37rem is also written in ui/b.style.css") {
-			t.Errorf("output:\n%s", printed)
-		}
+		assertStylesOK(t, code, printed)
+		assertContains(t, printed, "ui/a.style.css:1:21: warn GOFASTR1822 37rem is also written in ui/b.style.css")
 	})
 }
 
-// tokens.css carries every theme token, light value first, dark value
-// in a comment, and is refreshed on every run.
 func TestGenerateStylesWritesTokensCSS(t *testing.T) {
-	dir, code, _ := runStylesCase(t, map[string]string{
-		"issuecard.style.css": "",
-		"ui.go":               "",
-	}, "")
-	if code != -1 && code != 0 {
-		t.Fatalf("exit %d, want success (no exit)", code)
-	}
-	body, err := os.ReadFile(filepath.Join(dir, ".gofastr", "tokens.css"))
-	if err != nil {
-		t.Fatalf("tokens.css not written: %v", err)
-	}
-	css := string(body)
-	for _, want := range []string{
+	dir, code, printed := runStylesCase(t, map[string]string{"issuecard.style.css": "", "ui.go": ""}, "")
+	assertStylesOK(t, code, printed)
+	assertPathContains(t, filepath.Join(dir, ".gofastr", "tokens.css"),
 		":root {",
 		"--color-primary: #18181B; /* dark: #FAFAFA */",
 		"--spacing-md: 8px;",
 		"--breakpoint-md: 768px;",
-	} {
-		if !strings.Contains(css, want) {
-			t.Errorf("tokens.css missing %q", want)
-		}
-	}
+	)
 }
 
-// The program grouping gen styles shares with verify: two binaries in
-// one module may each carry their own siteheader copy — the documented
-// `generate package siteheader` layout — and generate; inside ONE
-// binary's import closure the duplicate is still refused.
 func TestGenerateStylesPerProgram(t *testing.T) {
 	const css = ":scope { display: grid; gap: var(--spacing-xs); }\n.brand { color: var(--color-text-muted); }\n"
-	pkgGo := "package siteheader\n"
 	siteheaders := map[string]string{
 		"go.mod":                                "module test.example/app\n\ngo 1.26\n",
-		"alpha/siteheader/ui.go":                pkgGo,
+		"alpha/siteheader/ui.go":                "package siteheader\n",
 		"alpha/siteheader/siteheader.style.css": css,
-		"beta/siteheader/ui.go":                 pkgGo,
+		"beta/siteheader/ui.go":                 "package siteheader\n",
 		"beta/siteheader/siteheader.style.css":  css,
 	}
 	mains := func(alpha, beta string) map[string]string {
@@ -414,37 +247,20 @@ func TestGenerateStylesPerProgram(t *testing.T) {
 			"cmd/beta/main.go":  "package main\n\nimport (\n" + beta + "\t_ \"test.example/app/beta/siteheader\"\n)\n\nfunc main() {}\n",
 		}
 	}
-
 	t.Run("two binaries each generate", func(t *testing.T) {
 		dir, code, printed := runStylesCase(t, merge2(siteheaders, mains("", "")), "")
-		if code != -1 && code != 0 {
-			t.Fatalf("exit %d:\n%s", code, printed)
-		}
-		for _, f := range []string{
-			filepath.Join("alpha", "siteheader", "siteheader_style.gen.go"),
-			filepath.Join("beta", "siteheader", "siteheader_style.gen.go"),
-		} {
-			if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
-				t.Errorf("%s not written: %v", f, err)
-			}
-		}
+		assertStylesOK(t, code, printed)
+		assertPathExists(t, filepath.Join(dir, "alpha", "siteheader", "siteheader_style.gen.go"))
+		assertPathExists(t, filepath.Join(dir, "beta", "siteheader", "siteheader_style.gen.go"))
 	})
-
 	t.Run("one binary's duplicate is refused", func(t *testing.T) {
 		_, code, printed := runStylesCase(t, merge2(siteheaders, mains(
 			"\t_ \"test.example/app/beta/siteheader\"\n", "",
 		)), filepath.Join("alpha", "siteheader", "siteheader_style.gen.go"))
-		if code != 1 {
-			t.Fatalf("exit %d, want 1:\n%s", code, printed)
-		}
-		if !strings.Contains(printed, `an owned style named "siteheader"`) {
-			t.Errorf("output does not name the duplicate:\n%s", printed)
-		}
+		assertStylesFailed(t, code, printed, `an owned style named "siteheader"`)
 	})
 }
 
-// merge2 folds two file maps (the cmd/gofastr twin of the analyzers
-// package's merge).
 func merge2(a, b map[string]string) map[string]string {
 	out := map[string]string{}
 	for k, v := range a {
@@ -456,24 +272,14 @@ func merge2(a, b map[string]string) map[string]string {
 	return out
 }
 
-// gen styles writes and reads under the working directory only: a
-// planted symlink (a generated leaf, the .gofastr dir, a source
-// sheet) pointing outside it is refused, never followed.
 func TestGenStylesRefusesSymlinkEscape(t *testing.T) {
 	base := t.TempDir()
 	proj := filepath.Join(base, "proj")
 	outside := filepath.Join(base, "outside")
-	if err := os.MkdirAll(outside, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	victim := filepath.Join(outside, "victim.txt")
-	if err := os.WriteFile(victim, []byte("untouched\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	secret := filepath.Join(outside, "secret.style.css")
-	if err := os.WriteFile(secret, []byte(":scope { display: grid; } /* SECRET */\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	mustWriteFile(t, victim, "untouched\n")
+	mustWriteFile(t, secret, ":scope { display: grid; } /* SECRET */\n")
 	styleGenSeed(t, proj, map[string]string{
 		"card/card.style.css": ":scope { display: grid; }\n",
 		"card/card.go":        "package card\n",
@@ -484,9 +290,7 @@ func TestGenStylesRefusesSymlinkEscape(t *testing.T) {
 		".gofastr":               outside,
 		"leak/leak.style.css":    secret,
 	} {
-		if err := os.Symlink(target, filepath.Join(proj, link)); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.Symlink(target, filepath.Join(proj, link)))
 	}
 	clitest.CovT_chdir(t, proj)
 	var code int
@@ -496,7 +300,7 @@ func TestGenStylesRefusesSymlinkEscape(t *testing.T) {
 	if code != 1 {
 		t.Errorf("exit %d, want 1:\n%s", code, printed)
 	}
-	if b, _ := os.ReadFile(victim); string(b) != "untouched\n" {
+	if b := mustReadFile(t, victim); b != "untouched\n" {
 		t.Errorf("the symlinked leaf was followed outside the project:\n%s", b)
 	}
 	if _, err := os.Stat(filepath.Join(outside, "tokens.css")); err == nil {
@@ -507,16 +311,11 @@ func TestGenStylesRefusesSymlinkEscape(t *testing.T) {
 	}
 }
 
-// A package pattern whose directory links outside the working directory
-// is refused, single or recursive (#665): it used to pass an
-// EvalSymlinks existence check and be walked wherever it led.
 func TestStylePatternLinkedDirRefused(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()
 	outside := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(outside, "pkg"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.MkdirAll(filepath.Join(outside, "pkg"), 0o755))
 	if err := os.Symlink(outside, filepath.Join(base, "out")); err != nil {
 		t.Skipf("symlink creation refused: %v", err)
 	}
@@ -525,15 +324,133 @@ func TestStylePatternLinkedDirRefused(t *testing.T) {
 			t.Errorf("pattern %q followed the link outside: %v", pat, dirs)
 		}
 	}
-	if err := os.MkdirAll(filepath.Join(base, "in", "sub"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.MkdirAll(filepath.Join(base, "in", "sub"), 0o755))
 	dirs, err := stylePatternDirsAt(base, []string{"in/..."})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	want := []string{filepath.Join(base, "in"), filepath.Join(base, "in", "sub")}
 	if strings.Join(dirs, "|") != strings.Join(want, "|") {
 		t.Errorf("dirs = %v, want %v", dirs, want)
 	}
+}
+
+func TestStylePatternsSkipTheTreesGoSkips(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	for _, d := range []string{"web", "vendor/x", "testdata/x", "node_modules/x", ".hidden", "_draft", "web/sub"} {
+		mustNoErr(t, os.MkdirAll(filepath.Join(base, d), 0o755))
+	}
+	dirs, err := stylePatternDirsAt(base, []string{"./..."})
+	mustNoErr(t, err)
+	var rel []string
+	for _, d := range dirs {
+		r, _ := filepath.Rel(base, d)
+		rel = append(rel, filepath.ToSlash(r))
+	}
+	if want := []string{".", "web", "web/sub"}; !slices.Equal(rel, want) {
+		t.Fatalf("dirs = %v, want %v", rel, want)
+	}
+	for _, pat := range []string{"../...", "../x", "/abs"} {
+		_, err := stylePatternDirsAt(base, []string{pat})
+		assertErrContains(t, err, "pattern "+pat, "working directory")
+	}
+}
+
+const styleBehaviorTestSrc = `package ui
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/ownstyle"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
+	"github.com/DonaldMurillo/gofastr/core/render"
+)
+
+func TestGeneratedStyleBehavior(t *testing.T) {
+	if got := Style.ColumnWith(ColumnVariants{OverLimit: true}); got != "column over-limit" {
+		t.Errorf("ColumnWith(over-limit) = %q, want %q", got, "column over-limit")
+	}
+	if got := Style.Column(); got != "column" {
+		t.Errorf("Column() = %q", got)
+	}
+	if p, ok := ParsePriority("urgent"); !ok || p != PriorityUrgent || string(p) != "priority--urgent" {
+		t.Errorf("ParsePriority(urgent) = %q, %v", p, ok)
+	}
+	if p, ok := ParsePriority("unknown"); ok || p != "" {
+		t.Errorf("ParsePriority(unknown) = %q, %v, want empty false", p, ok)
+	}
+	if got := Style.RootWith(RootVariants{Fresh: true, Priority: PriorityLow}); got != "fresh priority--low" {
+		t.Errorf("RootWith = %q", got)
+	}
+	if got := Style.Root(); got != "" {
+		t.Errorf("Root() = %q, want empty base", got)
+	}
+	if got := Style.Key(); got != "key" {
+		t.Errorf("Key() = %q", got)
+	}
+	if Style.Name() != "issuecard" || Style.Kind() != ownstyle.KindScoped {
+		t.Errorf("handle surface: %s %v", Style.Name(), Style.Kind())
+	}
+	entry, ok := registry.Lookup("issuecard")
+	if !ok || entry.CSSFor(style.DefaultTheme()) == "" {
+		t.Error("the sheet is not registered with compiled CSS")
+	}
+	th := style.DefaultTheme()
+	th.DarkColors = map[string]string{"primary": "#818CF8", "primary-fg": "#1E1B4B"}
+	th = th.Extend(Tokens)
+	if err := th.Validate(); err != nil {
+		t.Fatalf("theme with the app tokens: %v", err)
+	}
+	root := th.CSSCustomProperties()
+	for _, want := range []string{"--size-hero-gap: clamp(2rem, 6vw, 5rem);", "--color-highlight: #0F766E;", "--font-weight-display: 800;", "--duration-unroll: 260ms;"} {
+		if !strings.Contains(root, want) {
+			t.Errorf("theme CSS is missing %q", want)
+		}
+	}
+	if th.DarkColors["highlight"] != "#5EEAD4" {
+		t.Errorf("dark value not merged: %v", th.DarkColors)
+	}
+	if got := Tokens.Sizes.HeroGap.CSS(); got != "var(--size-hero-gap)" {
+		t.Errorf("Tokens.Sizes.HeroGap.CSS() = %q", got)
+	}
+	scoped := Style.Scope(render.HTML("<div class=\"wrap\">"))
+	if !strings.Contains(string(scoped), "data-cui-scope=") || !strings.Contains(string(scoped), "issuecard") {
+		t.Errorf("Scope did not stamp the marker: %s", scoped)
+	}
+}
+`
+
+//gofastr:test-reads internal/analyzers/ cmd/vettool/
+func TestGeneratedStylesPassRepoVettool(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skipf("no go toolchain to vet the generated module: %v", err)
+	}
+	dir := t.TempDir()
+	repoRoot := initLocalGoMod(t, dir, "example.com/app")
+	mustNoErr(t, clitest.CopyGoSum(repoRoot, dir), "copy go.sum")
+	css := mustReadFile(t, filepath.Join(styleGenFixtureDir, "issuecard.style.css"))
+	styleGenSeed(t, dir, map[string]string{
+		"ui/issuecard.style.css": css,
+		"ui/ui.go":               "package ui\n\n// Hello is here so the directory is a Go package the generated file joins.\nfunc Hello() string { return \"hi\" }\n",
+		"ui/acme.tokens.css":     acmeTokensFixture,
+		"hero/hero.go":           "package hero\n",
+		"hero/hero.style.css":    ":scope { padding-block: var(--size-hero-gap); color: var(--color-highlight); font-weight: var(--font-weight-display); }\n",
+	})
+	clitest.CovT_chdir(t, dir)
+	clitest.CovT_capStdout(t, func() {
+		if code := clitest.CovT_capExit(t, func() { runGenerateStyles(nil) }); code != -1 && code != 0 {
+			t.Fatalf("generator exited %d", code)
+		}
+	})
+	for _, name := range []string{"ui/issuecard_style.gen.go", "ui/acme_tokens.gen.go", "hero/hero_style.gen.go", ".gofastr/tokens.css"} {
+		assertPathExists(t, filepath.Join(dir, filepath.FromSlash(name)))
+	}
+	mustWriteFile(t, filepath.Join(dir, "ui", "generated_behavior_test.go"), styleBehaviorTestSrc)
+	test := exec.Command("go", "test", "./...")
+	test.Env = append(os.Environ(), "GOFLAGS=-mod=mod")
+	if out, err := test.CombinedOutput(); err != nil {
+		t.Fatalf("generated style package does not build or behave:\n%s", out)
+	}
+	runRepoVettool(t, dir, "generated styles")
 }

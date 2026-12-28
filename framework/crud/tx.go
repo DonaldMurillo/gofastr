@@ -3,11 +3,126 @@ package crud
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"sync"
+	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/db"
+	"github.com/DonaldMurillo/gofastr/framework/hook"
 )
+
+// runWrite runs the write of body in inTx, or through runCreate when mayStandAlone.
+func (ch *CrudHandler) runWrite(ctx context.Context, mayStandAlone bool, body map[string]any, fn func(ctx context.Context, ch *CrudHandler) error) error {
+	if mayStandAlone {
+		return ch.runCreate(ctx, body, fn)
+	}
+	return ch.inTx(ctx, fn)
+}
+
+// runCreate runs fn inside inTx unless canSkipCreateTx allows a standalone
+// single-statement create directly on the pool.
+func (ch *CrudHandler) runCreate(ctx context.Context, body map[string]any, fn func(ctx context.Context, ch *CrudHandler) error) error {
+	if !ch.canSkipCreateTx(ctx, body) {
+		return ch.inTx(ctx, fn)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	alone := *ch
+	alone.noRollback = true
+	if ch.Hooks != nil {
+		alone.Hooks = &hook.HookRegistry{}
+	}
+	settled, stop := outliveCancel(withoutAuditOperation(ctx), createSettleTime)
+	defer stop()
+	return fn(settled, &alone)
+}
+
+// createSettleTime is how long a create without a transaction may run on
+// after its caller cancels, and how long confirmCreate may look for its row.
+const createSettleTime = 5 * time.Second
+
+// outliveCancel is ctx, canceled grace after ctx is or by the returned stop.
+func outliveCancel(ctx context.Context, grace time.Duration) (context.Context, context.CancelFunc) {
+	out, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	unwatch := context.AfterFunc(ctx, func() {
+		select {
+		case <-out.Done():
+		case <-time.After(grace):
+			cancel()
+		}
+	})
+	return out, func() {
+		unwatch()
+		cancel()
+	}
+}
+
+// confirmCreate settles what a create without a transaction answers when err
+// came of a cancel: its row when that was stored all the same, else err.
+func (ch *CrudHandler) confirmCreate(ctx context.Context, body map[string]any, cols []string, err error) (map[string]any, error) {
+	if !ch.noRollback || ctx.Err() == nil {
+		return nil, err
+	}
+	ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), createSettleTime)
+	defer stop()
+	where, key := ch.keyCond(ch.colKeyVals(body))
+	sqlStr, args := query.Select(cols...).From(ch.Entity.GetTable()).Where(where, key...).Build()
+	row, lookupErr := ch.scanOne(ch.conn(ctx).QueryRowContext(ctx, sqlStr, args...), cols)
+	if errors.Is(lookupErr, sql.ErrNoRows) {
+		return nil, err
+	}
+	if lookupErr != nil {
+		return nil, fmt.Errorf("%w (the row may be stored; looking for it failed: %w)", err, lookupErr)
+	}
+	return row, nil
+}
+
+// canSkipCreateTx reports whether a single-row create needs no enclosing
+// transaction: no ambient tx, no BeforeCreate/AfterCreate hooks (audit logs
+// register AfterCreate), no cascade writes, no belongs_to reference lookups,
+// no uploaded files (whose cleanup relies on rollback if scanning the insert
+// fails), no transactional outbox or live change sink, no owner/tenant
+// row-stamping or read-scope re-query after INSERT, and every key column is a
+// UUID made here, so refuseNullKey cannot roll back after INSERT and
+// confirmCreate finds no row but this one.
+func (ch *CrudHandler) canSkipCreateTx(ctx context.Context, body map[string]any) bool {
+	if ch.inTransaction(ctx) || ch.hasTxCreateExtras() || ch.hasCreateHooks() {
+		return false
+	}
+	if len(uploadedKeys(ctx)) > 0 || ch.hasCascadeWrites(body) || !ch.snapshot().autoKeys {
+		return false
+	}
+	return !ch.needsCreateScopeReads(ctx)
+}
+
+func (ch *CrudHandler) hasTxCreateExtras() bool {
+	if ch.Outbox != nil || ch.changes != nil || ch.Entity == nil {
+		return true
+	}
+	sc := ch.Entity.Config.Scope
+	return sc != nil && (sc.OwnerField != "" || sc.MultiTenant)
+}
+
+func (ch *CrudHandler) hasCreateHooks() bool {
+	if ch.Hooks == nil {
+		return false
+	}
+	return len(ch.Hooks.HooksFor(hook.BeforeCreate)) > 0 || len(ch.Hooks.HooksFor(hook.AfterCreate)) > 0
+}
+
+func (ch *CrudHandler) needsCreateScopeReads(ctx context.Context) bool {
+	if serverWrites(ctx) {
+		return false
+	}
+	if ch.Registry != nil && len(ch.referenceRelations()) > 0 {
+		return true
+	}
+	nobody := context.Background() // exempt from no scope
+	return len(readScopeFilters(nobody, ch.Entity, ch.Registry)) > 0
+}
 
 // conn is the transaction ctx carries, else ch.DB, through the cache.
 func (ch *CrudHandler) conn(ctx context.Context) DBExecutor {

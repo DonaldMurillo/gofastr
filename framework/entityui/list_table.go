@@ -1,8 +1,10 @@
 package entityui
 
 import (
+	"cmp"
 	"context"
 	"net/url"
+	"slices"
 	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -16,16 +18,13 @@ import (
 
 func (b *ListBuilder) table(ctx context.Context, s *listState, lb *listBulk, rows []map[string]any, total int, known bool, page int) render.HTML {
 	t := tableShape{
-		s:       s,
-		lb:      lb,
-		labels:  b.ui.resolveRowLabels(ctx, s, rows, s.columns),
-		linkCol: linkColumn(s),
-		noLinks: b.noLinks || s.deletedView,
+		s: s, lb: lb, labels: b.ui.resolveRowLabels(ctx, s, rows, s.columns),
+		linkCol: linkColumn(s), noLinks: b.noLinks || s.deletedView,
 	}
 	cols := b.tableColumns(ctx, t)
-	uiRows := make([]ui.Row, 0, len(rows))
+	uiRows := make([]ui.Row, len(rows))
 	for i, row := range rows {
-		uiRows = append(uiRows, b.tableRow(ctx, t, row, i))
+		uiRows[i] = b.tableRow(ctx, t, row, i)
 	}
 	return ui.DataTableRows(b.tableConfig(ctx, s, len(rows), total, known, page), cols, uiRows)
 }
@@ -49,15 +48,14 @@ func (b *ListBuilder) tableColumns(ctx context.Context, t tableShape) []ui.Colum
 	}
 	for _, name := range s.columns {
 		f, _ := s.m.field(name)
-		col := ui.Column{Key: name, Header: s.m.label(ctx, name), Sortable: s.sortable(name) && !b.top, Phone: phone[name]}
+		col := ui.Column{Key: name, Header: s.m.label(ctx, name), Sortable: s.sortable(name) && !b.top, Phone: phone[name], Wrap: f.Type == schema.Text}
 		if numericField(f) {
 			col.Align = "end"
 		}
-		col.Wrap = f.Type == schema.Text
 		cols = append(cols, col)
 	}
 	if (!t.noLinks && !b.top) || s.deletedView {
-		cols = append(cols, ui.Column{Key: "_a", Header: "", Align: "end", Fit: true, Phone: ui.PhoneEnd})
+		cols = append(cols, ui.Column{Key: "_a", Align: "end", Fit: true, Phone: ui.PhoneEnd})
 	}
 	return cols
 }
@@ -93,50 +91,32 @@ func (b *ListBuilder) tableCell(ctx context.Context, t tableShape, row map[strin
 	if name != t.linkCol || t.noLinks {
 		return cell
 	}
-	text := b.ui.plainText(ctx, s, t.labels, f, row, name)
-	if text == "" {
-		text = id
+	text := cmp.Or(b.ui.plainText(ctx, s, t.labels, f, row, name), id)
+	return ui.Link(ui.LinkConfig{Href: s.recordHref(id), Text: text, Variant: ui.LinkTitle})
+}
+
+func (b *ListBuilder) paginationConfig(ctx context.Context, s *listState, total int, known bool, page int) *ui.PaginationConfig {
+	pages := pagesFor(total, s.limit)
+	if !known || pages <= 1 || b.top {
+		return nil
 	}
-	return ui.Link(ui.LinkConfig{
-		Href:    s.recordHref(id),
-		Text:    text,
-		Variant: ui.LinkTitle,
-	})
+	return &ui.PaginationConfig{
+		Pages: pages, Page: page, Path: s.path, Query: s.pagerQuery(), PageParam: s.p.page, Ctx: ctx,
+	}
 }
 
 func (b *ListBuilder) tableConfig(ctx context.Context, s *listState, shown, total int, known bool, page int) ui.DataTableConfig {
 	dt := ui.DataTableConfig{
-		Responsive:    ui.ResponsiveRows,
-		Flush:         b.flush,
-		SortBy:        s.sortField,
-		SortDir:       ui.SortDir(sortDir(s.sortDesc)),
-		Path:          s.path,
-		Query:         s.carry(),
-		SortParam:     s.p.sort,
-		DirParam:      s.p.dir,
-		Empty:         b.emptyState(ctx, s),
-		Ctx:           ctx,
-		Caption:       b.title(ctx, s.m),
-		CaptionHidden: true,
-	}
-	if known && pagesFor(total, s.limit) > 1 && !b.top {
-		dt.Pagination = &ui.PaginationConfig{
-			Pages:     pagesFor(total, s.limit),
-			Page:      page,
-			Path:      s.path,
-			Query:     s.pagerQuery(),
-			PageParam: s.p.page,
-			Ctx:       ctx,
-		}
+		Responsive: ui.ResponsiveRows, Flush: b.flush,
+		SortBy: s.sortField, SortDir: ui.SortDir(sortDir(s.sortDesc)),
+		Path: s.path, Query: s.carry(), SortParam: s.p.sort, DirParam: s.p.dir,
+		Empty: b.emptyState(ctx, s), Ctx: ctx, Caption: b.title(ctx, s.m), CaptionHidden: true,
+		Pagination: b.paginationConfig(ctx, s, total, known, page),
 	}
 	if known && total > 0 && shown > 0 && !b.top {
 		//gofastr:allow(intwrap) page is clampPage'd to the total's page count before table runs (list_render.go), and s.limit is one of the offered page sizes under maxListLimit (list_query.go)
 		from := (page-1)*s.limit + 1
-		dt.Summary = i18nui.EntityRange.Text(ctx, map[string]any{
-			"from":  from,
-			"to":    from + shown - 1,
-			"total": total,
-		})
+		dt.Summary = i18nui.EntityRange.Text(ctx, map[string]any{"from": from, "to": from + shown - 1, "total": total})
 		dt.FooterTools = b.perPageMenu(ctx, s, total)
 	}
 	if s.inlineDrawn {
@@ -156,14 +136,11 @@ func (b *ListBuilder) perPageMenu(ctx context.Context, s *listState, total int) 
 		q.Set(s.p.per, strconv.Itoa(n))
 		items[i] = ui.MenuItem{Label: i18n.Number(ctx, n), Href: listHref(s.path, q)}
 	}
-	label := i18nui.EntityPageSize.Text(ctx)
 	return ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM, Align: ui.AlignCenter, NoWrap: true},
-		ui.Muted(render.Text(label)),
+		ui.Muted(render.Text(i18nui.EntityPageSize.Text(ctx))),
 		ui.Menu(ui.MenuConfig{
-			ID:       "eui-" + listIDSafe(s.key, s.m.name) + "-per",
-			Label:    i18n.Number(ctx, s.limit),
-			Items:    items,
-			Position: ui.MenuTopEnd,
+			ID: "eui-" + listIDSafe(s.key, s.m.name) + "-per", Label: i18n.Number(ctx, s.limit),
+			Items: items, Position: ui.MenuTopEnd,
 		}),
 	)
 }
@@ -195,11 +172,8 @@ func (b *ListBuilder) inlineEditor(ctx context.Context, s *listState, f schema.F
 	return ui.InlineEdit(ui.InlineEditConfig{
 		Display: display,
 		Label:   i18nui.EntityInlineEdit.Text(ctx, map[string]any{"field": label, "title": s.rowTitle(ctx, row)}),
-		Control: control,
-		Action:  s.m.api + "/" + s.m.idPath(id),
-		Return:  listHref(s.path, s.q),
-		Saved:   i18nui.EntitySaved.Text(ctx),
-		Ctx:     ctx,
+		Control: control, Action: s.m.api + "/" + s.m.idPath(id),
+		Return: listHref(s.path, s.q), Saved: i18nui.EntitySaved.Text(ctx), Ctx: ctx,
 	})
 }
 
@@ -207,11 +181,7 @@ func (s *listState) pagerQuery() map[string][]string {
 	q := s.carry(s.p.page)
 	if s.sortField != "" {
 		q.Set(s.p.sort, s.sortField)
-		if s.sortDesc {
-			q.Set(s.p.dir, "desc")
-		} else {
-			q.Set(s.p.dir, "asc")
-		}
+		q.Set(s.p.dir, sortDir(s.sortDesc))
 	}
 	return q
 }
@@ -223,34 +193,34 @@ func phoneSlots(s *listState, linkCol string) map[string]ui.PhoneSlot {
 	}
 	out[linkCol] = ui.PhoneTitle
 	card := cardFieldsOf(s)
-	free := func(name string) bool { _, used := out[name]; return !used && s.shownColumn(name) }
-	pick := func(slot ui.PhoneSlot, prefer string, ok func(schema.Field) bool) {
-		if prefer != "" && free(prefer) {
-			out[prefer] = slot
-			return
-		}
-		for _, pass := range []bool{true, false} {
-			for _, name := range s.columns {
-				f, _ := s.m.field(name)
-				if free(name) && (!pass || ok(f)) {
-					out[name] = slot
-					return
-				}
-			}
-			if slot == ui.PhoneMeta {
-				return
-			}
-		}
-	}
-	pick(ui.PhoneMeta, card.badge, func(f schema.Field) bool { return f.Type == schema.Enum })
-	pick(ui.PhoneSubtitle, card.subtitle, func(f schema.Field) bool { return !numericField(f) && f.Type != schema.Text })
-	pick(ui.PhoneDetail, "", numericField)
+	pickPhoneSlot(s, out, ui.PhoneMeta, card.badge, func(f schema.Field) bool { return f.Type == schema.Enum })
+	pickPhoneSlot(s, out, ui.PhoneSubtitle, card.subtitle, func(f schema.Field) bool { return !numericField(f) && f.Type != schema.Text })
+	pickPhoneSlot(s, out, ui.PhoneDetail, "", numericField)
 	return out
 }
 
+func pickPhoneSlot(s *listState, out map[string]ui.PhoneSlot, slot ui.PhoneSlot, prefer string, match func(schema.Field) bool) {
+	free := func(name string) bool { _, used := out[name]; return !used && s.shownColumn(name) }
+	if prefer != "" && free(prefer) {
+		out[prefer] = slot
+		return
+	}
+	for _, pass := range []bool{true, false} {
+		for _, name := range s.columns {
+			f, _ := s.m.field(name)
+			if free(name) && (!pass || match(f)) {
+				out[name] = slot
+				return
+			}
+		}
+		if slot == ui.PhoneMeta {
+			return
+		}
+	}
+}
+
 func linkColumn(s *listState) string {
-	tf := s.m.titleField()
-	if tf != "" && s.shownColumn(tf) {
+	if tf := s.m.titleField(); tf != "" && s.shownColumn(tf) {
 		return tf
 	}
 	if len(s.columns) > 0 {
@@ -259,14 +229,7 @@ func linkColumn(s *listState) string {
 	return ""
 }
 
-func (s *listState) shownColumn(name string) bool {
-	for _, c := range s.columns {
-		if c == name {
-			return true
-		}
-	}
-	return false
-}
+func (s *listState) shownColumn(name string) bool { return slices.Contains(s.columns, name) }
 
 func (u *UI) resolveRowLabels(ctx context.Context, s *listState, rows []map[string]any, cols []string) labelResolver {
 	out := labelResolver{}
@@ -299,21 +262,29 @@ func (u *UI) cellHTML(ctx context.Context, s *listState, labels labelResolver, f
 	raw := m.rowValue(row, name)
 	val := fieldtext.Cell(raw)
 	if f.Type == schema.Relation {
-		if val == "" {
-			return muted()
-		}
-		if t, ok := labels.title(name, val); ok {
-			if base, ok := s.relBase[name]; ok {
-				return ui.Tag(ui.TagConfig{Ctx: ctx, Label: t, Href: under(base, url.PathEscape(val))})
-			}
-			return render.Text(t)
-		}
-		return render.Text(val)
+		return relationCellHTML(ctx, s, labels, name, val)
 	}
 	text := m.fieldText(ctx, f, raw)
 	if text == "" {
 		return muted()
 	}
+	return u.typedCellHTML(ctx, m, f, name, val, text)
+}
+
+func relationCellHTML(ctx context.Context, s *listState, labels labelResolver, name, val string) render.HTML {
+	if val == "" {
+		return muted()
+	}
+	if t, ok := labels.title(name, val); ok {
+		if base, ok := s.relBase[name]; ok {
+			return ui.Tag(ui.TagConfig{Ctx: ctx, Label: t, Href: under(base, url.PathEscape(val))})
+		}
+		return render.Text(t)
+	}
+	return render.Text(val)
+}
+
+func (u *UI) typedCellHTML(ctx context.Context, m *meta, f schema.Field, name, val, text string) render.HTML {
 	switch f.Type {
 	case schema.Bool:
 		variant := ui.StatusNeutral
@@ -324,13 +295,10 @@ func (u *UI) cellHTML(ctx context.Context, s *listState, labels labelResolver, f
 	case schema.Enum:
 		return ui.StatusBadge(ui.StatusBadgeConfig{Label: text, Variant: enumVariant(val), Dot: true})
 	case schema.Image, schema.File:
-		if t := u.fileValue(f, m.label(ctx, name), val, ui.ThumbnailSM); t != "" {
-			return t
-		}
-		return muted()
+		return cmp.Or(u.fileValue(f, m.label(ctx, name), val, ui.ThumbnailSM), muted())
 	default:
+		return render.Text(text)
 	}
-	return render.Text(text)
 }
 
 func (u *UI) plainText(ctx context.Context, s *listState, labels labelResolver, f schema.Field, row map[string]any, name string) string {
@@ -382,8 +350,8 @@ func (m *meta) fieldText(ctx context.Context, f schema.Field, raw any) string {
 	case schema.Timestamp:
 		return formatDate(ctx, raw, true)
 	default:
+		return val
 	}
-	return val
 }
 
 func (u *UI) kindCell(m *meta, f schema.Field) (Kind, bool) {
@@ -407,12 +375,7 @@ func (u *UI) kindOf(m *meta, f schema.Field) (Kind, bool) {
 }
 
 func numericField(f schema.Field) bool {
-	switch f.Type {
-	case schema.Int, schema.Float, schema.Decimal:
-		return true
-	default:
-		return false
-	}
+	return f.Type == schema.Int || f.Type == schema.Float || f.Type == schema.Decimal
 }
 
 func sortDir(desc bool) string {
@@ -425,96 +388,53 @@ func sortDir(desc bool) string {
 func (b *ListBuilder) rowActions(ctx context.Context, s *listState, row map[string]any, i int) render.HTML {
 	m := s.m
 	id := m.rowID(row)
-	href := s.recordHref(id)
-	title := s.rowTitle(ctx, row)
-
+	href, title := s.recordHref(id), s.rowTitle(ctx, row)
 	spanID := "eui-url-" + listIDSafe(s.key, m.name) + "-" + strconv.Itoa(i)
 	urlSpan := html.Span(html.TextConfig{
 		Class:      "fui-visually-hidden",
 		ExtraAttrs: html.Attrs{"aria-hidden": "true", "id": spanID, "data-cui-internal": ""},
 	}, render.Text(href))
-
 	items := []ui.MenuItem{
 		{Label: i18nui.EntityView.Text(ctx), Href: href},
 		{Label: i18nui.EntityCopyLink.Text(ctx), Copy: &ui.MenuCopy{Target: spanID, Toast: i18nui.CopyCopied.Text(ctx)}},
 	}
 	if b.dup && s.createPath != "" && !m.d.NoDuplicate && canCreate(ctx, m) {
-		items = append(items, ui.MenuItem{
-			Label: i18nui.EntityDuplicate.Text(ctx),
-			Href:  s.createPath + "?duplicate=" + url.QueryEscape(id),
-		})
+		items = append(items, ui.MenuItem{Label: i18nui.EntityDuplicate.Text(ctx), Href: s.createPath + "?duplicate=" + url.QueryEscape(id)})
 	}
 	if b.delete && canDelete(ctx, m, id) {
 		del := deleteAction(ctx, m, id, listHref(s.path, s.q), b.undo)
-		items = append(items, ui.MenuItem{Separator: true}, ui.MenuItem{
-			Label:  i18nui.EntityDelete.Text(ctx),
-			Danger: true,
-			Do:     &del,
-		})
+		items = append(items, ui.MenuItem{Separator: true}, ui.MenuItem{Label: i18nui.EntityDelete.Text(ctx), Danger: true, Do: &del})
 	}
 	return render.Join(urlSpan, ui.Menu(ui.MenuConfig{
 		ID:       "eui-" + listIDSafe(s.key, m.name) + "-actions-" + strconv.Itoa(i),
 		Label:    i18nui.EntityRowActions.Text(ctx, map[string]any{"title": title}),
-		IconOnly: true,
-		Items:    items,
-		Position: ui.MenuBottomEnd,
+		IconOnly: true, Items: items, Position: ui.MenuBottomEnd,
 	}))
 }
 
-func listIDSafe(key, entity string) string {
-	if key != "" {
-		return key
-	}
-	return entity
-}
+func listIDSafe(key, entity string) string { return cmp.Or(key, entity) }
 
 func (b *ListBuilder) emptyState(ctx context.Context, s *listState) ui.EmptyStateConfig {
-	var title, desc string
-	noun := map[string]any{"entity": s.m.noun(ctx, true)}
-	if b.embedded {
+	noun, level := map[string]any{"entity": s.m.noun(ctx, true)}, b.headingLevel()+1
+	switch {
+	case b.embedded:
+		return ui.EmptyStateConfig{Title: i18nui.EntityEmpty.Text(ctx, noun), HeadingLevel: level, Compact: true}
+	case s.deletedView:
+		return ui.EmptyStateConfig{Title: i18nui.EntityDeletedEmpty.Text(ctx, noun), Description: i18nui.EntityDeletedEmptyBody.Text(ctx), HeadingLevel: level}
+	case s.searchedOrFiltered():
 		return ui.EmptyStateConfig{
-			Title:        i18nui.EntityEmpty.Text(ctx, noun),
-			HeadingLevel: b.headingLevel() + 1,
-			Compact:      true,
+			Title: i18nui.EntityNoMatch.Text(ctx, noun), Description: i18nui.EntityNoMatchBody.Text(ctx), HeadingLevel: level,
+			Action: ui.LinkButton(ui.LinkButtonConfig{Label: i18nui.EntityClearSearch.Text(ctx), Href: s.clearSearchHref(), Variant: ui.ButtonSecondary}),
 		}
-	}
-	if s.deletedView {
-		title = i18nui.EntityDeletedEmpty.Text(ctx, noun)
-		desc = i18nui.EntityDeletedEmptyBody.Text(ctx)
-		return ui.EmptyStateConfig{Title: title, Description: desc, HeadingLevel: b.headingLevel() + 1}
-	}
-	if s.searchedOrFiltered() {
-		return ui.EmptyStateConfig{
-			Title:        i18nui.EntityNoMatch.Text(ctx, noun),
-			Description:  i18nui.EntityNoMatchBody.Text(ctx),
-			HeadingLevel: b.headingLevel() + 1,
-			Action: ui.LinkButton(ui.LinkButtonConfig{
-				Label:   i18nui.EntityClearSearch.Text(ctx),
-				Href:    s.clearSearchHref(),
-				Variant: ui.ButtonSecondary,
-			}),
-		}
-	}
-	if s.viewPred != nil {
-		return ui.EmptyStateConfig{
-			Title:        i18nui.EntityViewEmpty.Text(ctx, noun),
-			Description:  i18nui.EntityViewEmptyBody.Text(ctx),
-			HeadingLevel: b.headingLevel() + 1,
-		}
-	}
-	desc = b.empty
-	if desc == "" {
-		desc = i18nui.EntityEmptyBody.Text(ctx)
+	case s.viewPred != nil:
+		return ui.EmptyStateConfig{Title: i18nui.EntityViewEmpty.Text(ctx, noun), Description: i18nui.EntityViewEmptyBody.Text(ctx), HeadingLevel: level}
 	}
 	cfg := ui.EmptyStateConfig{
-		Title:        i18nui.EntityEmpty.Text(ctx, noun),
-		Description:  desc,
-		HeadingLevel: b.headingLevel() + 1,
+		Title: i18nui.EntityEmpty.Text(ctx, noun), Description: cmp.Or(b.empty, i18nui.EntityEmptyBody.Text(ctx)), HeadingLevel: level,
 	}
 	if b.mayCreate() && s.createPath != "" && canCreate(ctx, s.m) {
 		cfg.Action = ui.LinkButton(ui.LinkButtonConfig{
-			Label: i18nui.EntityNew.Text(ctx, map[string]any{"entity": s.m.singular(ctx)}),
-			Href:  s.createHref(),
+			Label: i18nui.EntityNew.Text(ctx, map[string]any{"entity": s.m.singular(ctx)}), Href: s.createHref(),
 		})
 	}
 	return cfg

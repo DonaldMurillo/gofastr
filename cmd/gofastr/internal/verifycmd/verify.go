@@ -1,6 +1,8 @@
 package verifycmd
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	goversion "go/version"
@@ -15,8 +17,10 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
+	"github.com/DonaldMurillo/gofastr/core/settings"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 	_ "github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
+	"github.com/DonaldMurillo/gofastr/internal/codeaudit"
 	"github.com/DonaldMurillo/gofastr/internal/contractsrun"
 	"golang.org/x/mod/modfile"
 )
@@ -51,12 +55,13 @@ func RunVerify(args []string) {
 
 // verifyRun is one run over a tree: each step reads what the one before left.
 type verifyRun struct {
-	opts    verifyOptions
-	cfg     *contracts.Config
-	pass    *contracts.Pass
-	vet     *contracts.VetResult
-	report  *contracts.Report
-	waivers []contracts.Waiver
+	opts      verifyOptions
+	cfg       *contracts.Config
+	pass      *contracts.Pass
+	vet       *contracts.VetResult
+	report    *contracts.Report
+	codeAudit *codeaudit.CodeGraph
+	waivers   []contracts.Waiver
 	// changed is nil when the report covers every file.
 	changed map[string]bool
 	notices []string
@@ -91,7 +96,118 @@ func (v *verifyRun) run() (int, error) {
 		return 0, err
 	}
 	v.narrow()
+	if v.opts.audit {
+		if err := v.runCodeAudit(); err != nil {
+			return 0, fmt.Errorf("--audit: %w", err)
+		}
+	}
+	v.report.Notices = v.notices
 	return v.print()
+}
+
+func (v *verifyRun) runCodeAudit() error {
+	cfg, err := v.buildCodeAuditConfig()
+	if err != nil {
+		return err
+	}
+	g, err := codeaudit.Run(context.Background(), cfg)
+	if err != nil {
+		return err
+	}
+	v.narrowCodeAudit(g)
+	v.codeAudit = g
+	return nil
+}
+
+// auditBlocks reports whether --audit found a blocking error. The audit has
+// rules the contract run does not, so this can be true when every contract holds.
+func (v *verifyRun) auditBlocks() bool {
+	return v.codeAudit != nil && v.codeAudit.HasBlockingFailures()
+}
+
+func (v *verifyRun) buildCodeAuditConfig() (codeaudit.RunConfig, error) {
+	cfg := codeaudit.RunConfig{
+		Root:            v.opts.root,
+		ContractsConfig: v.cfg,
+		Analyzers:       v.opts.analyzers,
+		BaselinePath:    v.baselineFile(),
+	}
+	if v.opts.configPath == "" {
+		return cfg, nil
+	}
+	auditCfg, err := loadSelectedCodeAuditConfig(v.cfg.Path)
+	if err != nil {
+		return cfg, err
+	}
+	cfg.AuditConfig = auditCfg
+	return cfg, nil
+}
+
+func loadSelectedCodeAuditConfig(path string) (*codeaudit.CodeAuditConfig, error) {
+	if path == "" {
+		return &codeaudit.CodeAuditConfig{}, nil
+	}
+	f, err := settings.Load(path)
+	if err != nil {
+		return nil, err
+	}
+	if f.Section("code_audit") == nil {
+		return &codeaudit.CodeAuditConfig{}, nil
+	}
+	return codeaudit.LoadConfigFile(path)
+}
+
+func (v *verifyRun) narrowCodeAudit(g *codeaudit.CodeGraph) {
+	if v.changed == nil && len(v.opts.rules) == 0 && len(v.opts.capabilities) == 0 && v.opts.configPath == "" {
+		return
+	}
+	g.VerifyFindings = v.filterCodeFindings(g.VerifyFindings)
+	g.AuditFindings = v.filterCodeFindings(g.AuditFindings)
+	g.Escalations = v.filterCodeEscalations(g.Escalations)
+	g.HygieneScore, g.RecipeScore = codeaudit.ComputeScores(g)
+}
+
+func (v *verifyRun) filterCodeFindings(in []codeaudit.CodeFinding) []codeaudit.CodeFinding {
+	out := make([]codeaudit.CodeFinding, 0, len(in))
+	for _, f := range in {
+		if v.matchesCodeFinding(f) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func (v *verifyRun) matchesCodeFinding(f codeaudit.CodeFinding) bool {
+	if v.changed != nil && !v.changed[f.File] && !v.changed[filepath.ToSlash(f.File)] {
+		return false
+	}
+	if len(v.opts.rules) > 0 && !v.opts.wantsRule(f.RuleID) {
+		return false
+	}
+	rule, ok := contracts.LookupRule(f.RuleID)
+	if ok && v.opts.configPath != "" && (!v.cfg.Enabled(rule) || v.cfg.ExemptFor(rule, f.File)) {
+		return false
+	}
+	if len(v.opts.capabilities) > 0 && (!ok || !slices.Contains(v.opts.capabilities, rule.Capability)) {
+		return false
+	}
+	return true
+}
+
+func (v *verifyRun) filterCodeEscalations(in []codeaudit.CodeEscalation) []codeaudit.CodeEscalation {
+	if len(v.opts.rules) > 0 || len(v.opts.capabilities) > 0 {
+		return nil
+	}
+	if v.changed == nil {
+		return in
+	}
+	out := make([]codeaudit.CodeEscalation, 0, len(in))
+	for _, e := range in {
+		if v.changed[e.File] || v.changed[filepath.ToSlash(e.File)] {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 func (o verifyOptions) conflict() error {
@@ -102,6 +218,8 @@ func (o verifyOptions) conflict() error {
 		return errors.New("--baseline-write and --sarif cannot be combined; record the baseline and export SARIF in separate runs")
 	case o.report:
 		return errors.New("--baseline-write and --report cannot be combined; record the baseline and read the report in separate runs")
+	case o.audit:
+		return errors.New("--baseline-write and --audit cannot be combined; record the baseline and run the code audit in separate runs")
 	case len(o.rules) > 0 || len(o.capabilities) > 0 || len(o.analyzers) > 0:
 		return errors.New("--baseline-write records the whole tree's accepted debt; combined with --rule or a capability filter it would erase every other rule's entries. Run it without filters")
 	}
@@ -339,7 +457,7 @@ func (v *verifyRun) print() (int, error) {
 		}
 	case v.opts.report:
 		printReport(newChoiceReport(v.pass, v.report, v.waivers), v.report, v.opts.verbose)
-		printVerdict(v.report)
+		v.printVerdict()
 	case v.opts.sarifPath != "":
 		if !v.report.Passed() {
 			cli.Fail("%d error(s), %d warning(s): details in %s",
@@ -351,7 +469,14 @@ func (v *verifyRun) print() (int, error) {
 			Verbose: v.opts.verbose,
 			Timings: v.opts.timings,
 		}))
-		printVerifyOutcome(v.report, v.opts.fix)
+		v.printVerifyOutcome()
+	}
+	if !v.opts.json && v.codeAudit != nil {
+		fmt.Println()
+		cli.Print(codeaudit.FormatReport(v.codeAudit))
+	}
+	if v.auditBlocks() {
+		return 1, nil
 	}
 	return v.report.ExitCode(), nil
 }
@@ -375,6 +500,12 @@ func (v *verifyRun) printJSON() error {
 	if err == nil && v.opts.report {
 		data, err = withReport(data, newChoiceReport(v.pass, v.report, v.waivers))
 	}
+	if err == nil && v.codeAudit != nil {
+		data, err = withJSONField(data, "code_audit", v.codeAudit)
+		if v.auditBlocks() {
+			data = bytes.Replace(data, []byte("\n  \"passed\": true"), []byte("\n  \"passed\": false"), 1)
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -382,23 +513,31 @@ func (v *verifyRun) printJSON() error {
 	return nil
 }
 
-func printVerdict(report *contracts.Report) {
-	if report.Passed() {
-		cli.Success("Contracts verified.")
+func (v *verifyRun) printVerdict() {
+	if v.report.Passed() {
+		v.printPassed()
 		return
 	}
-	cli.Fail("%d error(s), %d warning(s).", report.Counts.Errors, report.Counts.Warnings)
+	cli.Fail("%d error(s), %d warning(s).", v.report.Counts.Errors, v.report.Counts.Warnings)
 }
 
-func printVerifyOutcome(report *contracts.Report, fixed bool) {
-	if report.Passed() {
-		fmt.Println()
-		cli.Success("Contracts verified.")
+func (v *verifyRun) printPassed() {
+	if v.auditBlocks() {
+		cli.Fail("The code audit found blocking errors: see below.")
 		return
 	}
+	cli.Success("Contracts verified.")
+}
+
+func (v *verifyRun) printVerifyOutcome() {
+	report := v.report
 	fmt.Println()
+	if report.Passed() {
+		v.printPassed()
+		return
+	}
 	cli.Fail("%d error(s), %d warning(s): see above.", report.Counts.Errors, report.Counts.Warnings)
-	if n := len(report.Fixable()); n > 0 && !fixed {
+	if n := len(report.Fixable()); n > 0 && !v.opts.fix {
 		cli.Info("%d finding(s) can be fixed mechanically: gofastr verify --fix", n)
 	}
 	if len(report.Diagnostics) > 0 {
@@ -591,6 +730,7 @@ type verifyOptions struct {
 	timings       bool
 	noVet         bool
 	report        bool
+	audit         bool
 	help          bool
 }
 
@@ -626,7 +766,8 @@ func (o *verifyOptions) switches() map[string]*bool {
 	return map[string]*bool{
 		"--help": &o.help, "-h": &o.help, "--json": &o.json, "--list": &o.list, "--fix": &o.fix,
 		"--strict": &o.strict, "--verbose": &o.verbose, "-v": &o.verbose, "--timings": &o.timings,
-		"--no-vet": &o.noVet, "--baseline-write": &o.baselineWrite, "--changed": &o.changed, "--report": &o.report,
+		"--no-vet": &o.noVet, "--baseline-write": &o.baselineWrite, "--changed": &o.changed,
+		"--report": &o.report, "--audit": &o.audit,
 	}
 }
 
@@ -695,6 +836,10 @@ severity unless a gofastr.settings.yml relaxes it, or a
                      by hand or protection it turned off, and print the reasons
                      already in the code. Exit codes stay the same; with --json
                      it adds a "report" field.
+  --audit            Also run the optional GoFastr code/recipe/hygiene audit
+                     (same engine as 'gofastr audit code'). A blocking audit
+                     finding exits 1 and a bad code_audit section exits 2;
+                     advisory notes do not. With --json it adds "code_audit".
   --sarif <file>     Write SARIF 2.1.0 for code scanning / IDE integration
   --fix              Apply the mechanical fixes, then re-verify
   --baseline-write   Write current gating findings as accepted debt to the

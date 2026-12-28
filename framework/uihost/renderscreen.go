@@ -1,6 +1,7 @@
 package uihost
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -46,7 +47,6 @@ func (ds *UIHost) RenderScreen(w http.ResponseWriter, r *http.Request, comp comp
 	if status < 100 || status > 999 {
 		status = http.StatusInternalServerError
 	}
-
 	if comp == nil {
 		w.Header().Set("Cache-Control", cacheControl)
 		i18n.HTTPError(w, r, status, i18n.StatusPhrase(status))
@@ -57,7 +57,7 @@ func (ds *UIHost) RenderScreen(w http.ResponseWriter, r *http.Request, comp comp
 	body, err := component.SafeRenderCtx(ctx, comp)
 	if err != nil {
 		w.Header().Set("Cache-Control", cacheControl)
-		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		writeInternalErr(w, r)
 		return
 	}
 	if resp.Status == 0 && status == http.StatusOK {
@@ -80,7 +80,6 @@ func (ds *UIHost) RenderScreen(w http.ResponseWriter, r *http.Request, comp comp
 		ds.writeRenderScreenPartial(w, r, ctx, path, lang, title, comp, body, status)
 		return
 	}
-
 	if ds.App != nil && ds.App.Router != nil {
 		if layout := ds.App.Router.GetDefaultLayout(); layout != nil {
 			body = layout.WrapCtx(ctx, body)
@@ -97,21 +96,11 @@ func screenResponseConfig(comp component.Component, resp ScreenResponse) (int, s
 			status = sc.ScreenStatusCode()
 		}
 	}
-	if status == 0 {
-		status = http.StatusOK
-	}
-	cacheControl := resp.CacheControl
-	if cacheControl == "" {
-		cacheControl = screenCacheControlDefault
-	}
-	return status, cacheControl
+	return cmp.Or(status, http.StatusOK), cmp.Or(resp.CacheControl, screenCacheControlDefault)
 }
 
 func (ds *UIHost) screenTitle(ctx context.Context, comp component.Component, status int) string {
-	appName := "GoFastr"
-	if ds.App != nil && ds.App.Name != "" {
-		appName = ds.App.Name
-	}
+	appName := ds.appName()
 	title := fmt.Sprintf("%d: %s", status, appName)
 	if status == http.StatusOK {
 		title = appName

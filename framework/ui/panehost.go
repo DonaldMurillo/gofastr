@@ -2,11 +2,11 @@ package ui
 
 import (
 	"context"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"net/url"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -65,10 +65,7 @@ func PaneHost(cfg PaneHostConfig) render.HTML {
 		rootCls += " " + cfg.Class
 	}
 
-	classes := headless.Classes{
-		headless.PartRoot: rootCls,
-		headless.PartPane: "fui-pane-host__pane",
-	}
+	classes := headless.Classes{headless.PartRoot: rootCls, headless.PartPane: "fui-pane-host__pane"}
 	classes[headless.Part("pane--secondary")] = "fui-pane-host__pane--secondary"
 	classes[headless.Part("pane--primary")] = "fui-pane-host__pane--primary"
 	classes[headless.Part("pane--tertiary")] = "fui-pane-host__pane--tertiary"
@@ -84,7 +81,7 @@ func PaneHost(cfg PaneHostConfig) render.HTML {
 		DeepLinkParam:  cfg.DeepLinkParam,
 		ID:             cfg.ID,
 		ExtraAttrs:     headless.Safe(cfg.ExtraAttrs, "class"),
-		Strings:        StringsFor(cfg.Ctx),
+		Strings:        stringsForReadOnly(cfg.Ctx),
 	}, classes)
 	return paneHostStyle.WrapHTML(out)
 }
@@ -107,7 +104,7 @@ func PaneDeepLink(q url.Values, param string) (slot, key string, ok bool) {
 	return slot, key, true
 }
 
-var paneHostStyle = registry.RegisterStyle("ui-pane-host", paneHostCSS)
+var paneHostStyle = registry.LazyStyle{Name: "ui-pane-host", CSS: paneHostCSS}
 
 func paneHostCSS(_ style.Theme) string {
 	return staticCSS("paneHost.css") + style.OverlayEdgeDrawerCSS("    ", "end", "min(85vw, var(--fui-pane-host-drawer-w, var(--ui-overlay-drawer-width, 400px)))") + staticCSS("paneHost_2.css") + style.OverlayEnterDuration + ` ` + style.OverlayEnterEasing + `,

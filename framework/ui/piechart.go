@@ -7,8 +7,6 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
@@ -52,24 +50,11 @@ func PieChart(cfg PieChartConfig) render.HTML {
 		return chartEmpty(cfg.Ctx, cfg.ID, cfg.LabelledBy, cfg.Class, "", cfg.ExtraAttrs)
 	}
 
-	size := cfg.Size
-	if size == 0 {
-		size = 160
-	}
-	g := pieGeom{
-		cx: float64(size) / 2,
-		cy: float64(size) / 2,
-		r:  float64(size)/2 - 2,
-		ir: min(max(cfg.InnerRadius, 0), 0.95),
-	}
-
-	cls := "fui-pie-chart"
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
+	size := defaultSize(cfg.Size, 160)
+	g := pieGeom{cx: float64(size) / 2, cy: float64(size) / 2, r: float64(size)/2 - 2, ir: min(max(cfg.InnerRadius, 0), 0.95)}
 
 	var sb strings.Builder
-	chartRoot{w: size, h: size, class: cls, id: cfg.ID, labelledBy: cfg.LabelledBy, comp: "ui-pie-chart", extra: html.SafeExtraAttrs(cfg.ExtraAttrs, chartRootKeys...)}.write(&sb)
+	chartRoot{w: size, h: size, class: cls("fui-pie-chart", cfg.Class), id: cfg.ID, labelledBy: cfg.LabelledBy, comp: "ui-pie-chart", extra: html.SafeExtraAttrs(cfg.ExtraAttrs, chartRootKeys...)}.write(&sb)
 	g.writeSlices(&sb, cfg.Slices, total)
 	if g.ir > 0 && cfg.CenterLabel != "" {
 		g.writeCenterText(&sb, 0, "fui-pie-chart__center-label", cfg.CenterLabel)
@@ -96,12 +81,8 @@ func pieTotal(slices []PieSlice) float64 {
 	return total
 }
 
-// pieGeom is a pie of radius r centred on (cx, cy), with a hole of ir
-// times r.
 type pieGeom struct{ cx, cy, r, ir float64 }
 
-// writeSlices draws each non-zero finite slice clockwise from 12
-// o'clock; a raw-colored slice does not use up a palette step.
 func (g pieGeom) writeSlices(sb *strings.Builder, slices []PieSlice, total float64) {
 	start := -math.Pi / 2
 	paletteIdx := 0
@@ -115,35 +96,19 @@ func (g pieGeom) writeSlices(sb *strings.Builder, slices []PieSlice, total float
 		if tone.palette != "" && tone.palette != s.Color {
 			paletteIdx++
 		}
-		sb.WriteString(`<path d="`)
-		sb.WriteString(g.slicePath(start, end, frac))
-		sb.WriteString(`" class="`)
-		sb.WriteString(tone.class("fui-pie-chart__slice"))
-		sb.WriteString(`" data-cui-internal=""`)
-		tone.writePaint(sb, "fill")
-		if s.Label != "" {
-			sb.WriteString(`><title>`)
-			sb.WriteString(render.Escape(s.Label))
-			sb.WriteString(`</title></path>`)
-		} else {
-			sb.WriteString(`/>`)
-		}
+		writeChartPath(sb, g.slicePath(start, end, frac), tone.class("fui-pie-chart__slice"), tone, "fill", s.Label)
 		start = end
 	}
 }
 
-// slicePath is the path data of the slice from angle start to end, a
-// full ring when the slice closes on itself.
 func (g pieGeom) slicePath(start, end, frac float64) string {
-	large := 0
+	large := "0"
 	if frac > 0.5 {
-		large = 1
+		large = "1"
 	}
-	x1 := g.cx + g.r*math.Cos(start)
-	y1 := g.cy + g.r*math.Sin(start)
-	x2 := g.cx + g.r*math.Cos(end)
-	y2 := g.cy + g.r*math.Sin(end)
-	outer := " A" + ftoa(g.r) + "," + ftoa(g.r) + " 0 " + strconv.Itoa(large) + " 1 " + ftoa(x2) + "," + ftoa(y2)
+	x1, y1 := g.cx+g.r*math.Cos(start), g.cy+g.r*math.Sin(start)
+	x2, y2 := g.cx+g.r*math.Cos(end), g.cy+g.r*math.Sin(end)
+	outer := " A" + ftoa(g.r) + "," + ftoa(g.r) + " 0 " + large + " 1 " + ftoa(x2) + "," + ftoa(y2)
 
 	switch {
 	case frac > 0.5 && ftoa(x1) == ftoa(x2) && ftoa(y1) == ftoa(y2):
@@ -154,30 +119,19 @@ func (g pieGeom) slicePath(start, end, frac float64) string {
 		return d
 	case g.ir > 0:
 		rin := g.r * g.ir
-		ix1 := g.cx + rin*math.Cos(start)
-		iy1 := g.cy + rin*math.Sin(start)
-		ix2 := g.cx + rin*math.Cos(end)
-		iy2 := g.cy + rin*math.Sin(end)
+		ix1, iy1 := g.cx+rin*math.Cos(start), g.cy+rin*math.Sin(start)
+		ix2, iy2 := g.cx+rin*math.Cos(end), g.cy+rin*math.Sin(end)
 		return "M" + ftoa(x1) + "," + ftoa(y1) + outer +
 			" L" + ftoa(ix2) + "," + ftoa(iy2) +
-			" A" + ftoa(rin) + "," + ftoa(rin) + " 0 " + strconv.Itoa(large) + " 0 " + ftoa(ix1) + "," + ftoa(iy1) + " Z"
+			" A" + ftoa(rin) + "," + ftoa(rin) + " 0 " + large + " 0 " + ftoa(ix1) + "," + ftoa(iy1) + " Z"
 	default:
 		return "M" + ftoa(g.cx) + "," + ftoa(g.cy) + " L" + ftoa(x1) + "," + ftoa(y1) + outer + " Z"
 	}
 }
 
-// writeCenterText writes body centred in the donut's hole, dy below its
-// middle.
 func (g pieGeom) writeCenterText(sb *strings.Builder, dy float64, class, body string) {
-	sb.WriteString(`<text x="`)
-	sb.WriteString(ftoa(g.cx))
-	sb.WriteString(`" y="`)
-	sb.WriteString(ftoa(g.cy + dy))
-	sb.WriteString(`" class="`)
-	sb.WriteString(class)
-	sb.WriteString(`" data-cui-internal="" text-anchor="middle" dominant-baseline="central">`)
-	sb.WriteString(render.Escape(body))
-	sb.WriteString(`</text>`)
+	openChartShape(sb, "text", svgNum{"x", g.cx}, svgNum{"y", g.cy + dy})
+	sb.WriteString(` class="` + class + `" data-cui-internal="" text-anchor="middle" dominant-baseline="central">` + render.Escape(body) + `</text>`)
 }
 
 // pieFullCircle is a circle as two half arcs from 12 o'clock, clockwise
@@ -188,8 +142,4 @@ func pieFullCircle(cx, cy, r float64, sweep int) string {
 	return "M" + top + arc + ftoa(cx) + "," + ftoa(cy+r) + arc + top + " Z"
 }
 
-var pieChartStyle = registry.RegisterStyle("ui-pie-chart", pieChartCSS)
-
-func pieChartCSS(_ style.Theme) string {
-	return staticCSS("pieChart.css")
-}
+var pieChartStyle = registerStaticCSS("ui-pie-chart", "pieChart.css")

@@ -3,6 +3,7 @@ package runtime
 import (
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
@@ -39,13 +40,21 @@ var demandLoadMarkers = []demandLoadMarker{
 	{"data-cui-vt-kinds", "transition"},
 }
 
-var demandMarkerByAttr = func() map[string]string {
-	m := make(map[string]string, len(demandLoadMarkers))
-	for _, d := range demandLoadMarkers {
-		m[d.Marker] = d.Module
-	}
-	return m
-}()
+var (
+	demandMarkerOnce   sync.Once
+	demandMarkerByAttr map[string]string
+)
+
+func demandMarkerAttrMap() map[string]string {
+	demandMarkerOnce.Do(func() {
+		m := make(map[string]string, len(demandLoadMarkers))
+		for _, d := range demandLoadMarkers {
+			m[d.Marker] = d.Module
+		}
+		demandMarkerByAttr = m
+	})
+	return demandMarkerByAttr
+}
 
 // NeededModules returns the sorted demand modules whose markers appear in pageHTML, with their requirements.
 func NeededModules(pageHTML string) []string {
@@ -71,6 +80,7 @@ func NeededModules(pageHTML string) []string {
 }
 
 func scanDataMarkers(pageHTML string, behByAttr map[string][]registry.BehaviorMarkerMatch, add func(string)) {
+	markers := demandMarkerAttrMap()
 	for pos := 0; pos < len(pageHTML); {
 		rel := strings.Index(pageHTML[pos:], "data-")
 		if rel < 0 {
@@ -82,7 +92,7 @@ func scanDataMarkers(pageHTML string, behByAttr map[string][]registry.BehaviorMa
 			end++
 		}
 		attr := pageHTML[start:end]
-		if mod, ok := demandMarkerByAttr[attr]; ok && isMarkerBoundary(pageHTML, end) {
+		if mod, ok := markers[attr]; ok && isMarkerBoundary(pageHTML, end) {
 			add(mod)
 		}
 		if targets := behByAttr[attr]; len(targets) > 0 {

@@ -134,7 +134,7 @@ func ExportIndexLink(dir *os.Root, name, target, platform string, link func(stri
 	const windowsPrivilegeNotHeld = syscall.Errno(1314)
 	err := link(target, name)
 	if platform == "windows" && errors.Is(err, windowsPrivilegeNotHeld) {
-		if name == ConfigFile {
+		if name == ConfigFile || name == NeutralConfigFile {
 			return dir.Mkdir(name, 0o700)
 		}
 		return writeIndexFile(dir, name, strings.NewReader(target), int64(len(target)))

@@ -48,12 +48,9 @@ func (b *Battery) mount() {
 	b.mountEmails(r)
 	r.Post(b.cfg.PathPrefix+"/_palette", http.HandlerFunc(b.handlePalette))
 
-	mounter := adminMounter{r: r, under: b.underPrefix, listed: b.offered}
-	ui.MountSidebarFunc(mounter, b.sidebar)
-	palette := ui.CommandPaletteFunc(b.paletteConfig)
-	widget.MountBuilder(r, palette.PagesMatch(b.underPrefix).ListedFor(b.offered))
-	keys := ui.ShortcutSheetFunc(b.keysConfig)
-	widget.MountBuilder(r, keys.PagesMatch(b.underPrefix).ListedFor(b.offered))
+	ui.MountSidebarFunc(adminMounter{r: r, under: b.underPrefix, listed: b.offered}, b.sidebar)
+	widget.MountBuilder(r, ui.CommandPaletteFunc(b.paletteConfig).PagesMatch(b.underPrefix).ListedFor(b.offered))
+	widget.MountBuilder(r, ui.ShortcutSheetFunc(b.keysConfig).PagesMatch(b.underPrefix).ListedFor(b.offered))
 }
 
 type opsPage struct {
@@ -66,25 +63,29 @@ type opsPage struct {
 
 func (b *Battery) mountOpsPages(group *appui.ScreenGroup) {
 	b.ops = nil
-	mount := func(enabled bool, p opsPage) {
-		if !enabled {
-			return
+	for _, spec := range []struct {
+		on bool
+		p  opsPage
+	}{
+		{b.cfg.Queue != nil, opsPage{"/queue", "layers", i18nui.AdminQueue, b.renderQueue, true, true}},
+		{b.db != nil, opsPage{"/audit", "activity", i18nui.AdminAudit, b.renderAudit, false, true}},
+		{b.cfg.Policy != nil, opsPage{"/rbac/roles", "shield", i18nui.AdminRoles, b.renderRoles, true, false}},
+		{b.cfg.Auth != nil, opsPage{"/rbac/users", "users", i18nui.AdminUserRoles, b.renderUsers, true, false}},
+		{b.cfg.ProcessModules != nil, opsPage{"/modules", "cpu", i18nui.AdminModules, b.renderModules, true, true}},
+		{len(b.cfg.EmailPreviews) > 0, opsPage{"/emails", "mail", i18nui.AdminEmails, b.renderEmails, false, false}},
+	} {
+		if !spec.on {
+			continue
 		}
-		s := b.screen(group, p.path, p.title, false, p.draw)
-		if p.noCache {
+		s := b.screen(group, spec.p.path, spec.p.title, false, spec.p.draw)
+		if spec.p.noCache {
 			s.WithNoScreenCache()
 		}
-		if p.platform {
+		if spec.p.platform {
 			s.WithPolicy(platformPolicy())
 		}
-		b.ops = append(b.ops, p)
+		b.ops = append(b.ops, spec.p)
 	}
-	mount(b.cfg.Queue != nil, opsPage{"/queue", "layers", i18nui.AdminQueue, b.renderQueue, true, true})
-	mount(b.db != nil, opsPage{"/audit", "activity", i18nui.AdminAudit, b.renderAudit, false, true})
-	mount(b.cfg.Policy != nil, opsPage{"/rbac/roles", "shield", i18nui.AdminRoles, b.renderRoles, true, false})
-	mount(b.cfg.Auth != nil, opsPage{"/rbac/users", "users", i18nui.AdminUserRoles, b.renderUsers, true, false})
-	mount(b.cfg.ProcessModules != nil, opsPage{"/modules", "cpu", i18nui.AdminModules, b.renderModules, true, true})
-	mount(len(b.cfg.EmailPreviews) > 0, opsPage{"/emails", "mail", i18nui.AdminEmails, b.renderEmails, false, false})
 }
 
 func (b *Battery) offered(r *http.Request) bool { return b.authorized(r.Context()) }
@@ -133,12 +134,7 @@ func (b *Battery) screenNamed(group *appui.ScreenGroup, path string, title i18n.
 	if name == nil {
 		name = func(ctx context.Context, _ map[string]string) string { return title.Text(ctx) }
 	}
-	s := appui.NewScreen(b.cfg.PathPrefix+path, &adminScreen{
-		b:       b,
-		title:   name,
-		draw:    draw,
-		elevate: elevate,
-	}).WithTitle(title.Text(context.Background()))
+	s := appui.NewScreen(b.cfg.PathPrefix+path, &adminScreen{b: b, title: name, draw: draw, elevate: elevate}).WithTitle(title.Text(context.Background()))
 	group.Screen(s, nil)
 	return s
 }
@@ -156,7 +152,6 @@ type adminScreen struct {
 
 func (s *adminScreen) SetParams(p map[string]string) { s.params = p }
 
-// Load resolves the page title in the caller's locale.
 func (s *adminScreen) Load(ctx context.Context) error {
 	if s.b.authorized(ctx) {
 		ctx = s.ctx(ctx)
@@ -166,7 +161,7 @@ func (s *adminScreen) Load(ctx context.Context) error {
 	return nil
 }
 
-func (s *adminScreen) ScreenTitle(ctx context.Context) string { return s.loaded }
+func (s *adminScreen) ScreenTitle(context.Context) string { return s.loaded }
 
 func (s *adminScreen) ctx(ctx context.Context) context.Context {
 	if !s.b.authorized(ctx) {
@@ -196,44 +191,31 @@ func (b *Battery) layout() *appui.Layout {
 	}
 	return appui.NewLayout("gofastr-admin", spec, func(ctx context.Context, l *appui.LayoutTree) render.HTML {
 		cfg := b.sidebarWith(ctx, func(e *entity.Entity) render.HTML {
-			return l.RouteArea(navCountArea(e), func(ctx context.Context, _ appui.Match) render.HTML {
-				return b.navCount(ctx, e)
-			})
+			return l.RouteArea(navCountArea(e), func(ctx context.Context, _ appui.Match) render.HTML { return b.navCount(ctx, e) })
 		})
 		nav, _ := component.SafeRenderCtx(ctx, ui.Sidebar(cfg))
-		crumbs := l.RouteArea("crumbs", func(ctx context.Context, m appui.Match) render.HTML {
-			return b.crumbs(ctx, m)
-		})
-		trigger := ui.CommandPaletteTrigger(ctx, b.paletteConfig(ctx))
-		keys := ui.ShortcutSheetTrigger(ctx, b.keysConfig(ctx))
+		crumbs := l.RouteArea("crumbs", func(ctx context.Context, m appui.Match) render.HTML { return b.crumbs(ctx, m) })
 		toolbar := ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyBetween, Align: ui.AlignCenter, NoWrap: true},
-			ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM, Align: ui.AlignCenter, NoWrap: true, Shrink: true},
-				ui.SidebarDrawerTrigger(cfg), crumbs),
+			ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM, Align: ui.AlignCenter, NoWrap: true, Shrink: true}, ui.SidebarDrawerTrigger(cfg), crumbs),
 			ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM, Align: ui.AlignCenter, NoWrap: true},
-				trigger, keys,
+				ui.CommandPaletteTrigger(ctx, b.paletteConfig(ctx)),
+				ui.ShortcutSheetTrigger(ctx, b.keysConfig(ctx)),
 				ui.ThemeToggle(ui.ThemeToggleConfig{Variant: ui.ThemeToggleIcon, Ctx: ctx}),
 				b.accountMenu(ctx)),
 		)
 		return ui.Stack(ui.StackConfig{Screen: true, Gap: ui.GapNone},
 			ui.ContentRow(ui.ContentRowConfig{
-				Ctx:          ctx,
-				Sidebar:      nav,
-				NavLabel:     i18nui.AdminSidebar.Text(ctx),
-				Toolbar:      toolbar,
-				ToolbarLabel: i18nui.AdminToolbar.Text(ctx),
-				Sticky:       true, PhoneNavFlush: true, Dense: true,
+				Ctx: ctx, Sidebar: nav, NavLabel: i18nui.AdminSidebar.Text(ctx),
+				Toolbar: toolbar, ToolbarLabel: i18nui.AdminToolbar.Text(ctx),
+				Sticky: true, PhoneNavFlush: true, Dense: true,
 			}, l.Primary()))
 	})
 }
 
 func (b *Battery) paletteConfig(ctx context.Context) ui.CommandPaletteConfig {
 	return ui.CommandPaletteConfig{
-		Name:         paletteName,
-		RPCPath:      b.cfg.PathPrefix + "/_palette",
-		Placeholder:  i18nui.AdminSearch.Text(ctx),
-		Trigger:      ui.PaletteTriggerField,
-		FallbackHref: b.cfg.PathPrefix + "/search",
-		Ctx:          ctx,
+		Name: paletteName, RPCPath: b.cfg.PathPrefix + "/_palette", Placeholder: i18nui.AdminSearch.Text(ctx),
+		Trigger: ui.PaletteTriggerField, FallbackHref: b.cfg.PathPrefix + "/search", Ctx: ctx,
 	}
 }
 
@@ -245,12 +227,7 @@ func (b *Battery) themePicker(ctx context.Context, fill bool) render.HTML {
 }
 
 func (b *Battery) keysConfig(ctx context.Context) ui.ShortcutSheetConfig {
-	return ui.ShortcutSheetConfig{
-		Name:         keysName,
-		FallbackHref: b.cfg.PathPrefix + "/shortcuts",
-		Items:        b.shortcuts(ctx),
-		Ctx:          ctx,
-	}
+	return ui.ShortcutSheetConfig{Name: keysName, FallbackHref: b.cfg.PathPrefix + "/shortcuts", Items: b.shortcuts(ctx), Ctx: ctx}
 }
 
 func (b *Battery) shortcuts(ctx context.Context) []ui.ShortcutItem {
@@ -270,10 +247,7 @@ func (b *Battery) renderShortcuts(ctx context.Context, _ map[string]string) rend
 }
 
 func (b *Battery) title(ctx context.Context) string {
-	if b.cfg.Title != "" {
-		return b.cfg.Title
-	}
-	return i18nui.AdminTitle.Text(ctx)
+	return cmp.Or(b.cfg.Title, i18nui.AdminTitle.Text(ctx))
 }
 
 type navItem struct {
@@ -285,40 +259,26 @@ type navItem struct {
 	count render.HTML
 }
 
-func (b *Battery) sidebar(ctx context.Context) ui.SidebarConfig {
-	return b.sidebarWith(ctx, nil)
-}
+func (b *Battery) sidebar(ctx context.Context) ui.SidebarConfig { return b.sidebarWith(ctx, nil) }
 
 func (b *Battery) sidebarWith(ctx context.Context, count func(*entity.Entity) render.HTML) ui.SidebarConfig {
 	path := ""
 	if r := appui.RequestFromContext(ctx); r != nil && r.URL != nil {
 		path = r.URL.Path
 	}
-	items := []ui.SidebarItem{{
-		Label: i18nui.AdminDashboard.Text(ctx),
-		Href:  b.cfg.PathPrefix,
-		Icon:  ui.Icon("home", ui.IconConfig{}),
-	}}
+	items := []ui.SidebarItem{{Label: i18nui.AdminDashboard.Text(ctx), Href: b.cfg.PathPrefix, Icon: ui.Icon("home", ui.IconConfig{})}}
 	items = append(items, b.navGroups(ctx, count)...)
 	if ops := b.opsItems(ctx); len(ops) > 0 {
 		items = append(items, ui.SidebarItem{Label: i18nui.AdminSystemNav.Text(ctx), Children: ops, Open: true})
 	}
 	return ui.SidebarConfig{
-		Ctx:                   ctx,
-		NavLabel:              i18nui.AdminNav.Text(ctx),
-		Items:                 items,
-		CurrentPath:           path,
-		Variant:               ui.SidebarCollapsible,
-		SectionLabels:         true,
-		RaisedCurrent:         true,
-		DrawerName:            navDrawer,
-		DrawerTitle:           b.title(ctx),
-		Prepend:               brand{b: b},
-		SuppressDrawerTrigger: true,
+		Ctx: ctx, NavLabel: i18nui.AdminNav.Text(ctx), Items: items, CurrentPath: path,
+		Variant: ui.SidebarCollapsible, SectionLabels: true, RaisedCurrent: true,
+		DrawerName: navDrawer, DrawerTitle: b.title(ctx), Prepend: brand{b: b}, SuppressDrawerTrigger: true,
 	}
 }
 
-func (b *Battery) navGroups(ctx context.Context, count func(*entity.Entity) render.HTML) []ui.SidebarItem {
+func (b *Battery) collectNavItems(ctx context.Context, count func(*entity.Entity) render.HTML) []navItem {
 	var all []navItem
 	for _, e := range b.ents {
 		n := navOf(e)
@@ -335,18 +295,20 @@ func (b *Battery) navGroups(ctx context.Context, count func(*entity.Entity) rend
 		all = append(all, it)
 	}
 	for _, p := range b.cfg.Pages {
-		if p.Nav == nil || p.Nav.Hide || !b.pageAllows(ctx, p) {
-			continue
+		if p.Nav != nil && !p.Nav.Hide && b.pageAllows(ctx, p) {
+			all = append(all, navItem{group: p.Nav.Group, order: p.Nav.Order, label: p.Title.Text(ctx), href: b.cfg.PathPrefix + p.Path, icon: p.Nav.Icon})
 		}
-		all = append(all, navItem{group: p.Nav.Group, order: p.Nav.Order, label: p.Title.Text(ctx),
-			href: b.cfg.PathPrefix + p.Path, icon: p.Nav.Icon})
 	}
 	for _, l := range b.cfg.Links {
 		all = append(all, navItem{group: l.Group, label: l.Label.Text(ctx), href: l.Href, icon: l.Icon})
 	}
+	return all
+}
+
+func (b *Battery) navGroups(ctx context.Context, count func(*entity.Entity) render.HTML) []ui.SidebarItem {
 	var order []string
 	byGroup := map[string][]navItem{}
-	for _, it := range all {
+	for _, it := range b.collectNavItems(ctx, count) {
 		if _, seen := byGroup[it.group]; !seen {
 			order = append(order, it.group)
 		}
@@ -362,11 +324,7 @@ func (b *Battery) navGroups(ctx context.Context, count func(*entity.Entity) rend
 		for i, it := range entries {
 			children[i] = ui.SidebarItem{Label: it.label, Href: it.href, MatchPath: it.href, Icon: navIcon(it.icon), Count: it.count}
 		}
-		label := i18nui.AdminEntities.Text(ctx)
-		if g != "" {
-			label = i18nui.NavGroupLabel(ctx, nil, g, "")
-		}
-		out = append(out, ui.SidebarItem{Label: label, Children: children, Open: true})
+		out = append(out, ui.SidebarItem{Label: groupLabel(ctx, g), Children: children, Open: true})
 	}
 	return out
 }
@@ -401,11 +359,10 @@ func (b *Battery) navCount(ctx context.Context, e *entity.Entity) render.HTML {
 	if !b.authorized(ctx) {
 		return ""
 	}
-	n, ok := b.ui.Count(b.elevate(ctx), e.GetName(), "")
-	if !ok {
-		return ""
+	if n, ok := b.ui.Count(b.elevate(ctx), e.GetName(), ""); ok {
+		return render.Text(n)
 	}
-	return render.Text(n)
+	return ""
 }
 
 func navOf(e *entity.Entity) *entity.EntityNav {
@@ -421,11 +378,7 @@ type brand struct {
 }
 
 func (s brand) RenderCtx(ctx context.Context) render.HTML {
-	return ui.SidebarBrand(ui.SidebarBrandConfig{
-		Name: s.b.title(ctx),
-		Sub:  i18nui.AdminBrandSub.Text(ctx),
-		Logo: s.b.cfg.Logo,
-	})
+	return ui.SidebarBrand(ui.SidebarBrandConfig{Name: s.b.title(ctx), Sub: i18nui.AdminBrandSub.Text(ctx), Logo: s.b.cfg.Logo})
 }
 
 func (b *Battery) accountMenu(ctx context.Context) render.HTML {
@@ -449,8 +402,7 @@ func (b *Battery) accountMenu(ctx context.Context) render.HTML {
 	}
 	parts := []render.HTML{
 		ui.Stack(ui.StackConfig{Gap: ui.GapNone, ExtraAttrs: html.Attrs{
-			"role":       "group",
-			"aria-label": i18nui.AdminSignedInAs.Text(ctx, map[string]any{"name": name}),
+			"role": "group", "aria-label": i18nui.AdminSignedInAs.Text(ctx, map[string]any{"name": name}),
 		}}, head...),
 		ui.Divider(ui.DividerConfig{}),
 		section(i18nui.AdminThemeLabel.Text(ctx), ui.ThemeToggle(ui.ThemeToggleConfig{Variant: ui.ThemeTogglePill, Fill: true, Ctx: ctx})),
@@ -458,26 +410,15 @@ func (b *Battery) accountMenu(ctx context.Context) render.HTML {
 	if look := b.themePicker(ctx, true); look != "" {
 		parts = append(parts, section(i18nui.AdminLook.Text(ctx), look))
 	}
-	rows := []ui.ActionListItem{{
-		Label: i18nui.AdminAccountSettings.Text(ctx),
-		Href:  b.cfg.PathPrefix + "/account",
-		Icon:  "user",
-	}}
+	rows := []ui.ActionListItem{{Label: i18nui.AdminAccountSettings.Text(ctx), Href: b.cfg.PathPrefix + "/account", Icon: "user"}}
 	if b.cfg.SignOutPath != "" {
-		dest := b.cfg.LoginPath
-		if dest == "" {
-			dest = "/"
-		}
-		out := interactive.Post(b.cfg.SignOutPath).OnSuccess(interactive.Navigate(dest))
+		out := interactive.Post(b.cfg.SignOutPath).OnSuccess(interactive.Navigate(cmp.Or(b.cfg.LoginPath, "/")))
 		rows = append(rows, ui.ActionListItem{Label: i18nui.SignOut.Text(ctx), Action: &out, Icon: "log-out"})
 	}
 	parts = append(parts, ui.Divider(ui.DividerConfig{}), ui.ActionList(ui.ActionListConfig{Items: rows}))
 	return ui.Dropdown(ui.DropdownConfig{
-		Ctx:     ctx,
-		Label:   i18nui.AdminAccount.Text(ctx),
-		Avatar:  &ui.AvatarConfig{Ctx: ctx, Name: name},
-		Align:   ui.DropdownEnd,
-		Content: ui.Stack(ui.StackConfig{Gap: ui.GapMD}, parts...),
+		Ctx: ctx, Label: i18nui.AdminAccount.Text(ctx), Avatar: &ui.AvatarConfig{Ctx: ctx, Name: name},
+		Align: ui.DropdownEnd, Content: ui.Stack(ui.StackConfig{Gap: ui.GapMD}, parts...),
 	})
 }
 
@@ -494,8 +435,7 @@ func handlerUser(ctx context.Context) any {
 }
 
 func (b *Battery) crumbs(ctx context.Context, m appui.Match) render.HTML {
-	items := []ui.Crumb{{Text: b.title(ctx), Href: b.cfg.PathPrefix}}
-	items = append(items, b.trail(ctx, m)...)
+	items := append([]ui.Crumb{{Text: b.title(ctx), Href: b.cfg.PathPrefix}}, b.trail(ctx, m)...)
 	items[len(items)-1].Current = true
 	items[len(items)-1].Href = ""
 	return ui.Breadcrumbs(ui.BreadcrumbsConfig{CompactMobile: true, Ctx: ctx}, items...)
@@ -529,14 +469,11 @@ func (b *Battery) trail(ctx context.Context, m appui.Match) []ui.Crumb {
 		case "create":
 			return []ui.Crumb{list, {Text: i18nui.AdminPaletteNew.Text(ctx, map[string]any{"entity": b.singular(ctx, e)})}}
 		}
-		title, ok := "", false
+		title := ""
 		if b.authorized(ctx) {
-			title, ok = b.ui.RecordTitle(b.elevate(ctx), e.GetName(), id)
+			title, _ = b.ui.RecordTitle(b.elevate(ctx), e.GetName(), id)
 		}
-		if !ok {
-			title = b.singular(ctx, e)
-		}
-		return []ui.Crumb{list, {Text: title}}
+		return []ui.Crumb{list, {Text: cmp.Or(title, b.singular(ctx, e))}}
 	}
 	return nil
 }

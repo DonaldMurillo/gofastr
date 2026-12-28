@@ -4,8 +4,6 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -56,23 +54,17 @@ func Picker(cfg PickerConfig) render.HTML {
 	if cfg.Name == "" || cfg.Label == "" || cfg.Endpoint == "" {
 		panic("ui: Picker requires Name, Label and Endpoint")
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	id := cfg.ID
 	if id == "" {
 		id = "pick-" + cfg.Name
 	}
 	classes := headless.Classes{
-		headless.PartComboboxForm:    "fui-combobox__form",
-		headless.PartComboboxInput:   "fui-combobox__input",
-		headless.PartComboboxListbox: "fui-combobox__listbox",
-		headless.PartComboboxOption:  "fui-combobox__option",
-		headless.PartComboboxEmpty:   "fui-combobox__empty",
-		headless.PartComboboxStatus:  "fui-visually-hidden",
-		headless.PartText:            "fui-combobox__option-label",
-		headless.PartComboboxMeta:    "fui-combobox__option-meta",
+		headless.PartComboboxForm: "fui-combobox__form", headless.PartComboboxInput: "fui-combobox__input",
+		headless.PartComboboxListbox: "fui-combobox__listbox", headless.PartComboboxOption: "fui-combobox__option",
+		headless.PartComboboxEmpty: "fui-combobox__empty", headless.PartComboboxStatus: "fui-visually-hidden",
+		headless.PartText:         "fui-combobox__option-label",
+		headless.PartComboboxMeta: "fui-combobox__option-meta",
 	}
 	control := func(c headless.FieldControl) render.HTML {
 		box := headless.Own(headless.Combobox(headless.ComboboxProps{
@@ -86,7 +78,7 @@ func Picker(cfg PickerConfig) render.HTML {
 			Control:     &c,
 			EmptyText:   cfg.EmptyText,
 			ExtraAttrs:  headless.Safe(cfg.ExtraAttrs),
-			Strings:     StringsFor(ctx),
+			Strings:     stringsForReadOnly(ctx),
 		}, classes))
 		box = headless.Own(comboboxStyle.WrapHTML(render.Tag("div", map[string]string{"class": "fui-combobox fui-combobox--fill"}, box)))
 		if cfg.Action == "" {
@@ -101,16 +93,15 @@ func Picker(cfg PickerConfig) render.HTML {
 		Error:    cfg.Error,
 		Required: cfg.Required,
 		Parts:    rootClassParts(cfg.Class),
-	}, fieldClasses, control))
+	}, fieldClasses.get(), control))
 }
 
 // PickerRows renders a picker endpoint's answer for the picker whose ID
 // is id: one row per option, then the More note when set.
 func PickerRows(id string, opts []PickerOption, more string) render.HTML {
 	return headless.ComboboxRows(id+"-listbox", pickerOptions(opts, more), headless.Classes{
-		headless.PartComboboxOption: "fui-combobox__option",
-		headless.PartText:           "fui-combobox__option-label",
-		headless.PartComboboxMeta:   "fui-combobox__option-meta",
+		headless.PartComboboxOption: "fui-combobox__option", headless.PartText: "fui-combobox__option-label",
+		headless.PartComboboxMeta: "fui-combobox__option-meta",
 	})
 }
 
@@ -125,13 +116,5 @@ func pickerOptions(opts []PickerOption, more string) []headless.ComboboxOption {
 	return out
 }
 
-var pickerStyle = registry.RegisterStyle("ui-picker", pickerCSS)
-
-func pickerCSS(_ style.Theme) string {
-	return `.fui-picker {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-sm, 4px);
-}
-.fui-picker > :where(.fui-combobox) { flex: 1; min-inline-size: 0; }`
-}
+var pickerStyle = registerStaticStyle("ui-picker", `.fui-picker { display: flex; align-items: center; gap: var(--spacing-sm, 4px); }
+.fui-picker > :where(.fui-combobox) { flex: 1; min-inline-size: 0; }`)

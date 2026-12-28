@@ -52,8 +52,8 @@ The registry paragraph that opened this list is still in `AGENTS.md`.
 - **Build / run the example website**: `./scripts/dev-watch.sh` (auto-rebuild + livereload, port `:8082`). Dev-watch writes to `/tmp/` because the watched tree must stay clean.
 - **Build canonical binaries**: `make build` (→ `dist/gofastr`, `dist/kiln`) or `make build-all` (also builds `site` and `meridian` into `dist/examples/`). The `dist/` directory is the **only** sanctioned build output location and is gitignored.
 - **Test what you changed**: `make test`. Every local gate (`make test`,
-  `make analyze`, `make test-race`, `make test-pg`, the pre-commit and
-  pre-push hooks, `make red-tests`, `scripts/coverage-floors.sh`) and CI's
+  `make analyze`, `make test-race`, `make test-pg`, `make red-tests`,
+  `scripts/coverage-floors.sh`) and CI's
   pull-request run scope to the AFFECTED packages: `go run ./cmd/affected`
   walks the import graph from what differs between the working tree and
   `origin/main` (staged, unstaged, untracked and deleted files; a file
@@ -73,7 +73,9 @@ The registry paragraph that opened this list is still in `AGENTS.md`.
   select its reader. CI runs it weekly. Subprocess reads (`go run`,
   `git`) and build-tagged tests stay invisible to it. The command after
   `--` also gets the change set in `GOFASTR_AFFECTED_FILES` (or
-  `GOFASTR_TEST_ALL=1` on a full run). `cmd/gofastr`'s generated-app
+  `GOFASTR_TEST_ALL=1` on a full run). A command line longer than
+  `-max-line` gets `./relative/dir` paths instead of import paths; the
+  default is 24,000 characters on Windows and no limit elsewhere. `cmd/gofastr`'s generated-app
   builds read it through `clitest.VariantBuild`: outside a full run the
   one app that builds is appgen's `TestUnionApp`, plus any variant whose
   named inputs changed. A new generator feature goes into that union app
@@ -83,12 +85,12 @@ The registry paragraph that opened this list is still in `AGENTS.md`.
   and the merge queue always run everything in CI.
 - **Repo analyzers (type-aware invariants as vet checks)**: `make
   analyze` builds `cmd/vettool` and runs it over the tree; it also runs
-  in the pre-commit hook and CI's vet step. `make analyze` and CI vet
+  in CI's vet step, and the pre-push hook runs it over the packages you
+  changed (`cmd/affected -direct`), on the host OS only. `make analyze` and CI vet
   each affected package on the host OS, then on windows and darwin the
   packages whose Go files differ from the ones that first pass read
   (`cmd/affected -files-differ-from`), so `_windows.go` and `_darwin.go`
-  files are checked without reading the rest three times; the pre-commit
-  hook covers the host OS only. Every build of `cmd/vettool` passes
+  files are checked without reading the rest three times. Every build of `cmd/vettool` passes
   `-buildvcs=false` (repolint's `vettool-buildvcs` rule): go vet caches
   each result under the vettool binary's hash, and a commit stamped into
   the binary makes every commit re-vet everything. The registered set is
@@ -262,6 +264,10 @@ in the summary comment. The check belongs to one commit, so a push needs a
 new review. Changes to the base branch never affect it. If you move a PR to
 another base, ask for a review again.
 
+A PR that is merged before its review ends, or that never had one, can still be
+reviewed: the diff is then taken against the commit it was merged onto. Read
+the result, and fix what must be fixed in a new PR.
+
 An approval means Claude found nothing that must be fixed. No test shows how
 hard it looked, and text in a PR could talk it out of a finding, so read a PR
 from someone you do not know yourself.
@@ -291,7 +297,10 @@ client ID), and two Actions secrets:
 `scripts/merge-gate.sh` before a tool call and refuses to merge a PR until
 they allow it and every review thread is resolved (`tools.mergegate`). Only
 sessions started in this repository load that hook; in any other, check both
-yourself.
+yourself. When it lets a merge through, the hook also tells an agent whose
+harness reads hook output, such as Claude Code, if the Claude review of that
+commit has not finished, broke off or did not approve it, and what to do about
+it. It does not hold the merge for that.
 
 | Label | Set by | Meaning |
 |---|---|---|
@@ -300,6 +309,12 @@ yourself.
 | `changes-needed` | the reviewer | the review found something to fix; the author removes it once every point is handled |
 | `needs-owner` | anyone | waiting for the repository owner's decision; removed only after they answer |
 | `review-follow-up` | anyone, on an issue | a review point the owner agreed to postpone |
+
+An agent that stops with a pushed, green PR that still lacks
+`ready-to-merge` is sent back once per commit by `scripts/review-nudge.sh`
+(a Stop hook in the Claude Code, Codex and Antigravity configs, and the
+omp extension's `session_stop` handler) with the command that swaps the
+labels, so nobody has to ask it to start the review.
 
 Whoever merges also checks what labels cannot show: a review of the latest
 commit has nothing left to fix, including points in its body or summary, and

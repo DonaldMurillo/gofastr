@@ -3,14 +3,375 @@ package ratelimit
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
 )
+
+// Behind an appending proxy the leftmost X-Forwarded-For entry is whatever
+// the client sent. ClientIP feeds the auth login and register limiters, so
+// keying on it let one client rotate a fresh budget per request.
+
+func xffRequest(peer string, xff ...string) *http.Request {
+	r := httptest.NewRequest(http.MethodPost, "/login", nil)
+	r.RemoteAddr = peer
+	for _, v := range xff {
+		r.Header.Add("X-Forwarded-For", v)
+	}
+	return r
+}
+
+func TestClientIPIgnoresClientXFFPrefix(t *testing.T) {
+	r := trustingProxies(xffRequest("10.0.0.1:5555", "198.51.100.1, 203.0.113.7"), "10.0.0.1")
+	if got := ClientIP(r); got != "203.0.113.7" {
+		t.Fatalf("ClientIP = %q, want the hop the proxy wrote, 203.0.113.7", got)
+	}
+}
+
+func trustingProxies(r *http.Request, entries ...string) *http.Request {
+	return r.WithContext(clientip.WithTrusted(r.Context(), clientip.ParseProxies(entries)))
+}
+
+// A peer that is not a trusted proxy cannot name its own rate-limit key:
+// every X-Forwarded-For it makes up still counts against its address.
+func TestClientIPIgnoresXFFFromUntrustedPeer(t *testing.T) {
+	for _, r := range []*http.Request{
+		xffRequest("203.0.113.5:1", "1.2.3.4"),
+		trustingProxies(xffRequest("203.0.113.5:1", "1.2.3.4"), "10.0.0.0/8"),
+	} {
+		if got := ClientIP(r); got != "203.0.113.5" {
+			t.Fatalf("ClientIP = %q, want the untrusted peer 203.0.113.5", got)
+		}
+	}
+	rl := NewLimiter(Config{MaxAttempts: 2, Window: time.Minute, BlockDuration: time.Minute})
+	h := rl.MiddlewareByKey(func(r *http.Request) string {
+		return IPKey(ClientIP(r))
+	})(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	allowed := 0
+	for i := 1; i <= 10; i++ {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, xffRequest("203.0.113.5:1", fmt.Sprintf("1.2.3.%d", i)))
+		if rec.Code == http.StatusOK {
+			allowed++
+		}
+	}
+	if allowed > 2 {
+		t.Fatalf("SECURITY: rotating X-Forwarded-For from an untrusted peer got %d of 10 through, cap 2", allowed)
+	}
+}
+
+func TestLimiterAppendedXFFRotationCapped(t *testing.T) {
+	rl := NewLimiter(Config{MaxAttempts: 2, Window: time.Minute, BlockDuration: time.Minute, TrustForwardedFor: true})
+	h := rl.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	allowed := 0
+	for i := 1; i <= 10; i++ {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, xffRequest("10.0.0.1:5555", fmt.Sprintf("198.51.100.%d, 203.0.113.7", i)))
+		if rec.Code == http.StatusOK {
+			allowed++
+		}
+	}
+	if allowed > 2 {
+		t.Fatalf("rotating the XFF prefix got %d of 10 through, cap 2", allowed)
+	}
+}
+
+// With TrustedProxies set, inner tiers are skipped and only a listed peer
+// may speak for the header at all.
+func TestLimiterClientIPSkipsTrustedTiers(t *testing.T) {
+	rl := NewLimiter(Config{TrustForwardedFor: true, TrustedProxies: []string{"10.0.0.0/8"}})
+	r := xffRequest("10.0.0.1:5555", "198.51.100.1, 203.0.113.7, 10.2.3.4")
+	if got := rl.ClientIP(r); got != "203.0.113.7" {
+		t.Fatalf("Limiter.ClientIP = %q, want 203.0.113.7", got)
+	}
+	direct := xffRequest("203.0.113.50:1234", "198.51.100.1")
+	if got := rl.ClientIP(direct); got != "203.0.113.50" {
+		t.Fatalf("untrusted peer spoke for XFF: got %q, want the peer", got)
+	}
+}
+
+func TestLimiterBoundsRetainedKeyBytes(t *testing.T) {
+	rl := NewLimiter(Config{
+		MaxAttempts:   3,
+		Window:        time.Hour,
+		BlockDuration: time.Hour,
+	})
+	key := strings.Repeat("x", 1<<20)
+
+	if allowed, _ := rl.Allow(key); !allowed {
+		t.Fatal("first request was denied")
+	}
+
+	rl.mu.Lock()
+	_, retainedRawKey := rl.states[key]
+	rl.mu.Unlock()
+	if retainedRawKey {
+		t.Fatalf("limiter retained an attacker-controlled %d-byte map key", len(key))
+	}
+}
+
+func TestKeyFloodKeepsActiveBlocks(t *testing.T) {
+	rl := NewLimiter(Config{
+		MaxAttempts:   1,
+		Window:        time.Hour,
+		BlockDuration: time.Hour,
+	})
+
+	if allowed, _ := rl.Allow("victim"); !allowed {
+		t.Fatal("victim's first request was denied")
+	}
+	if allowed, _ := rl.Allow("victim"); allowed {
+		t.Fatal("victim was not blocked")
+	}
+
+	for i := range maxKeys - 1 {
+		key := uniqueKey(i)
+		rl.Allow(key)
+		rl.Allow(key)
+	}
+
+	if allowed, _ := rl.Allow("victim"); allowed {
+		t.Fatal("key flood evicted the victim's active block")
+	}
+}
+
+// A block whose duration has elapsed is not a lockout, but it keeps a
+// non-zero blockedUntil until that key is touched again. AllowContext
+// clears it lazily, and a key nobody touches again is never cleared.
+//
+// That stale timestamp is read twice by eviction, and it was wrong both
+// times: the entry survived the idle sweep (its attempts are still inside
+// Window, so it looks busy) and then sorted among the ACTIVE blocks, where
+// its older timestamp ranked it as more protected than a live lockout.
+//
+// Driving this through Allow would need two different BlockDurations in one
+// limiter, which the config cannot express, so the state is built directly
+// and evictLocked called once. That also keeps the test off the 100k-key
+// flood path.
+func TestElapsedBlockIsReclaimed(t *testing.T) {
+	rl := NewLimiter(Config{
+		MaxAttempts:   1,
+		Window:        time.Hour,
+		BlockDuration: time.Hour,
+	})
+	now := time.Now()
+
+	// Elapsed block, but with an attempt still inside Window so the idle
+	// sweep sees a busy key rather than an idle one.
+	rl.states["stale"] = &rlState{
+		attempts:     []time.Time{now.Add(-time.Minute)},
+		blockedUntil: now.Add(-time.Minute),
+		blockOrder:   1,
+	}
+	// A genuinely live lockout.
+	rl.states["victim"] = &rlState{
+		attempts:     []time.Time{now},
+		blockedUntil: now.Add(time.Hour),
+		blockOrder:   2,
+	}
+
+	rl.mu.Lock()
+	rl.evictLocked(now)
+	rl.mu.Unlock()
+
+	if _, ok := rl.states["stale"]; ok {
+		t.Error("an elapsed block was retained and ranked among active blocks")
+	}
+	if _, ok := rl.states["victim"]; !ok {
+		t.Error("eviction dropped a live block")
+	}
+}
+
+// These tests travel with the limiter internals (the map cap + eviction
+// machinery): they poke the unexported mu/states fields directly. They moved
+// here from battery/auth when the limiter was promoted to framework/ratelimit.
+
+// Property: the rate limiter must not let attacker-chosen keys grow process
+// memory without bound. Distinct non-existent login emails (or rotated IPs)
+// each insert a state; without eviction the map grows until OOM.
+func TestLimiter_BoundedUnderKeyFlood(t *testing.T) {
+	rl := NewLimiter(Config{
+		MaxAttempts:   3,
+		Window:        50 * time.Millisecond,
+		BlockDuration: 50 * time.Millisecond,
+	})
+
+	// Flood with far more distinct keys than the cap allows.
+	const flood = maxKeys * 3
+	for i := range flood {
+		rl.Allow(uniqueKey(i))
+	}
+
+	rl.mu.Lock()
+	n := len(rl.states)
+	rl.mu.Unlock()
+
+	if n >= flood {
+		t.Fatalf("limiter map grew unbounded: %d entries for %d distinct keys", n, flood)
+	}
+	if n > maxKeys {
+		t.Fatalf("limiter map exceeded cap: %d entries, cap %d", n, maxKeys)
+	}
+}
+
+// Idle states (block elapsed, attempts aged out of the window) must be
+// reclaimed rather than pinned forever, one-shot probes shouldn't leak.
+func TestLimiter_EvictsIdleStates(t *testing.T) {
+	rl := NewLimiter(Config{
+		MaxAttempts:   3,
+		Window:        20 * time.Millisecond,
+		BlockDuration: 20 * time.Millisecond,
+	})
+
+	for i := range 1000 {
+		rl.Allow(uniqueKey(i))
+	}
+	// Let every attempt age out of the window.
+	time.Sleep(40 * time.Millisecond)
+
+	// A single fresh call triggers the lazy sweep; the stale singletons go.
+	rl.Allow("trigger-sweep")
+
+	rl.mu.Lock()
+	n := len(rl.states)
+	rl.mu.Unlock()
+
+	if n > 50 {
+		t.Fatalf("idle states not reclaimed: %d entries remain after window elapsed", n)
+	}
+}
+
+// An active block must still be honoured even while the limiter is shedding
+// idle keys, eviction must not become a block-bypass primitive.
+func TestLimiter_BlockSurvivesEviction(t *testing.T) {
+	rl := NewLimiter(Config{
+		MaxAttempts:   2,
+		Window:        time.Hour,
+		BlockDuration: time.Hour,
+	})
+
+	// Trip the block for the victim key.
+	rl.Allow("victim")
+	rl.Allow("victim")
+	if allowed, _ := rl.Allow("victim"); allowed {
+		t.Fatalf("victim key should be blocked after exceeding MaxAttempts")
+	}
+
+	// Flood with unrelated keys to drive eviction.
+	for i := range 100_000 {
+		rl.Allow(uniqueKey(i))
+	}
+
+	// The victim must remain blocked, not silently freed by the sweep.
+	if allowed, _ := rl.Allow("victim"); allowed {
+		t.Fatalf("eviction released an active block — DoS-control bypass")
+	}
+}
+
+func uniqueKey(i int) string {
+	// Deterministic distinct keys; readability over micro-optimisation.
+	const hex = "0123456789abcdef"
+	var b [8]byte
+	for j := range 8 {
+		b[j] = hex[(i>>(uint(j)*4))&0xF]
+	}
+	return "account:" + string(b[:])
+}
+
+// Per-IP limits keyed IPv6 clients by their full address. One subscriber
+// is routinely handed a /64, so a single client rotated past every per-IP
+// limit with a fresh source address per request (2026-11-01 battery/auth
+// bug bash). Keys collapse IPv6 to its /64.
+func TestIPKeyCollapsesIPv6ToSlash64(t *testing.T) {
+	for in, want := range map[string]string{
+		"203.0.113.9":              "203.0.113.9",
+		"::ffff:203.0.113.9":       "203.0.113.9",
+		"2001:db8:1:2::1":          "2001:db8:1:2::/64",
+		"2001:db8:1:2:ffff:ffff::": "2001:db8:1:2::/64",
+		"fe80::1%eth0":             "fe80::/64",
+		"not-an-ip":                "not-an-ip",
+	} {
+		if got := IPKey(in); got != want {
+			t.Errorf("IPKey(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestMiddlewareLimitsAWholeSlash64(t *testing.T) {
+	rl := NewLimiter(Config{MaxAttempts: 3, Window: time.Minute, BlockDuration: time.Minute})
+	h := rl.Middleware()(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	allowed := 0
+	for i := range 10 {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = fmt.Sprintf("[2001:db8:1:2::%x]:443", i+1)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != http.StatusTooManyRequests {
+			allowed++
+		}
+	}
+	if allowed != 3 {
+		t.Errorf("SECURITY: one /64 rotating its source address got %d requests through a 3-per-minute limit", allowed)
+	}
+	// Another /64 has its own budget.
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "[2001:db8:9:9::1]:443"
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code == http.StatusTooManyRequests {
+		t.Error("a different /64 was limited")
+	}
+}
+
+func TestLimiterDeployShape(t *testing.T) {
+	cases := []struct {
+		scope string
+		shape deploy.Shape
+		says  []string // one entry per finding, each a warning
+	}{
+		{"login", deploy.Shape{Replicas: 1, Disk: deploy.Ephemeral}, nil},
+		{"login", deploy.Shape{Replicas: 2}, []string{"The login rate limiter counts attempts in memory, so each of the 2 replicas"}},
+		{"login", deploy.Shape{Replicas: 1, ScaleToZero: true}, []string{"The login rate limiter counts attempts in memory and forgets them"}},
+		{"", deploy.Shape{Replicas: 3, ScaleToZero: true}, []string{"A rate limiter counts", "A rate limiter counts"}},
+	}
+	for _, tc := range cases {
+		got := NewLimiter(Config{Scope: tc.scope}).CheckDeployShape(tc.shape)
+		if len(got) != len(tc.says) {
+			t.Fatalf("%q on %v: got %+v, want %d findings", tc.scope, tc.shape, got, len(tc.says))
+		}
+		for i, f := range got {
+			if f.Refuse || f.Fix == "" || !strings.HasPrefix(f.Problem, tc.says[i]) {
+				t.Errorf("%q on %v: finding %d = %+v, want a warning starting %q", tc.scope, tc.shape, i, f, tc.says[i])
+			}
+		}
+	}
+}
+
+type sharedStore struct{ Store }
+
+func TestLimiterWithAStoreFitsAnyShape(t *testing.T) {
+	shape := deploy.Shape{Replicas: 3, ScaleToZero: true}
+	for name, cfg := range map[string]Config{"store": {Store: sharedStore{}}, "dev mode": {DevMode: true}} {
+		l := NewLimiter(cfg)
+		if !l.Shared() {
+			t.Fatalf("%s: Shared() = false", name)
+		}
+		if got := l.CheckDeployShape(shape); len(got) != 0 {
+			t.Fatalf("%s: %+v", name, got)
+		}
+	}
+	if NewLimiter(Config{}).Shared() {
+		t.Fatal("a limiter counting in memory reports Shared")
+	}
+}
 
 func TestRetryAfterRoundsUpToNextSecond(t *testing.T) {
 	limiter := NewLimiter(Config{MaxAttempts: 1, BlockDuration: 200 * time.Millisecond})
@@ -259,4 +620,199 @@ type errorStore struct{}
 
 func (errorStore) Allow(_ context.Context, _ string, _ Config) (bool, time.Duration, error) {
 	return false, 0, fmt.Errorf("backend down")
+}
+
+// #669 (was #657): the generic limiter middleware formatted Retry-After
+// with %.0f, which rounds to nearest, so a block with under half a
+// second left answered "Retry-After: 0" — telling a still-blocked
+// client to retry at once. The header must round up: while the caller
+// is limited, at least one whole second is the honest answer.
+func TestMiddlewareRetryAfterNeverZeroWhileLimited(t *testing.T) {
+	rl := NewLimiter(Config{
+		MaxAttempts:   1,
+		Window:        time.Second,
+		BlockDuration: 400 * time.Millisecond,
+	})
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	h := rl.Middleware()(next)
+	first := httptest.NewRecorder()
+	h.ServeHTTP(first, httptest.NewRequest(http.MethodPost, "/x", nil))
+	if first.Code != http.StatusOK {
+		t.Fatalf("first attempt not allowed: %d", first.Code)
+	}
+	blocked := httptest.NewRecorder()
+	h.ServeHTTP(blocked, httptest.NewRequest(http.MethodPost, "/x", nil))
+	if blocked.Code != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want 429", blocked.Code)
+	}
+	if got := blocked.Header().Get("Retry-After"); got != "1" {
+		t.Errorf("SECURITY: [retry-after-zero] Retry-After under a half-second block = %q, want \"1\"", got)
+	}
+	// A huge configured block must not overflow the ceiling into a
+	// negative wait (review finding: d+time.Second-1 overflows near
+	// MaxInt64 and printed a negative Retry-After).
+	if got := RetryAfterSeconds(time.Duration(1)<<62 + 750*time.Millisecond); got != "4611686020" {
+		t.Errorf("RetryAfterSeconds near the duration ceiling = %q", got)
+	}
+}
+
+// A client-chosen key a SQL store cannot hold (invalid UTF-8, a NUL) is
+// digested before it reaches the store: Postgres answers such a bind with
+// 22021, which the limiter reads as an outage and turns into a 429 for
+// that client plus an outage warning. Each such key keeps its own bucket.
+func TestStoreKeyUnstorableIsDigested(t *testing.T) {
+	var seen []string
+	store := recordingStore{allow: true, seen: &seen}
+	rl := NewLimiter(Config{MaxAttempts: 5, Window: time.Hour, BlockDuration: time.Hour, Store: store, Scope: "api"})
+
+	for _, key := range []string{"key-\xff", "key-\x00", "key-\xfe", "key-\xff"} {
+		rl.Allow(key)
+	}
+	rl.Allow("ordinary-key")
+	for _, k := range seen {
+		if !utf8.ValidString(k) || strings.ContainsRune(k, 0) {
+			t.Fatalf("store saw unstorable key %q", k)
+		}
+	}
+	if seen[0] != seen[3] {
+		t.Errorf("one key digested two ways: %q vs %q", seen[0], seen[3])
+	}
+	if seen[0] == seen[1] || seen[0] == seen[2] {
+		t.Errorf("distinct unstorable keys share a bucket: %q", seen[:3])
+	}
+	if seen[4] != "api|ordinary-key" {
+		t.Errorf("a storable key changed: %q", seen[4])
+	}
+}
+
+func TestDigestNamespaceDoesNotAliasCallerKeys(t *testing.T) {
+	for _, key := range []string{"key-\xff", "key-\x00", strings.Repeat("long", maxKeyLen)} {
+		digest := foldKey(key)
+		if digest == foldKey(digest) {
+			t.Errorf("caller key %q aliases digest identity %q", key, digest)
+		}
+		limiter := NewLimiter(Config{MaxAttempts: 1, Window: time.Hour, BlockDuration: time.Hour})
+		if allowed, _ := limiter.Allow(key); !allowed {
+			t.Fatal("first attempt denied")
+		}
+		if allowed, _ := limiter.Allow(digest); !allowed {
+			t.Error("a distinct caller's literal digest key shared the exhausted bucket")
+		}
+		if allowed, _ := limiter.Allow(key); allowed {
+			t.Error("original caller's budget was not retained")
+		}
+	}
+}
+
+// StoreKey is the key a Limiter hands its Store, for a key stored as
+// written and for one folded: a caller that erases a store's rows by key
+// derives the key the limiter used.
+func TestStoreKeyIsTheKeyTheStoreSees(t *testing.T) {
+	var seen []string
+	store := recordingStore{allow: true, seen: &seen}
+	rl := NewLimiter(Config{MaxAttempts: 5, Window: time.Hour, BlockDuration: time.Hour, Store: store, Scope: "a|b%c"})
+	keys := []string{"plain", strings.Repeat("long", maxKeyLen), "key-\xff"}
+	for _, key := range keys {
+		rl.Allow(key)
+		if got, want := seen[len(seen)-1], StoreKey("a|b%c", key); got != want {
+			t.Errorf("the store saw %q for %q, want StoreKey %q", got, key, want)
+		}
+	}
+	if !strings.Contains(seen[1], "|sha256:") || seen[0] != "a%7Cb%25c|plain" {
+		t.Errorf("StoreKey folded %q or left %q in the wrong form", keys[1], keys[0])
+	}
+}
+
+func TestRetryAfterSecondsEdges(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		-1500 * time.Millisecond:     "0",
+		0:                            "0",
+		time.Nanosecond:              "1",
+		time.Duration(math.MaxInt64): "9223372037",
+	} {
+		if got := RetryAfterSeconds(d); got != want {
+			t.Errorf("RetryAfterSeconds(%v) = %q, want %q", d, got, want)
+		}
+	}
+}
+
+func TestWindowDropsOnlyStaleAttempts(t *testing.T) {
+	rl := NewLimiter(Config{MaxAttempts: 2, Window: 100 * time.Millisecond, BlockDuration: time.Hour})
+	rl.Allow("k")
+	time.Sleep(60 * time.Millisecond)
+	rl.Allow("k")
+	time.Sleep(60 * time.Millisecond)
+	if ok, _ := rl.Allow("k"); !ok {
+		t.Fatal("an attempt older than Window still counted")
+	}
+}
+
+func TestEvictKeepsBlockOutlastingWindow(t *testing.T) {
+	rl := NewLimiter(Config{MaxAttempts: 1, Window: time.Minute, BlockDuration: time.Hour})
+	now := time.Now()
+	rl.states["victim"] = &rlState{attempts: []time.Time{now.Add(-time.Hour)}, blockedUntil: now.Add(time.Hour), blockOrder: 1}
+	rl.mu.Lock()
+	rl.evictLocked(now)
+	rl.mu.Unlock()
+	if _, ok := rl.states["victim"]; !ok {
+		t.Fatal("eviction dropped an active block whose attempts left the window")
+	}
+}
+
+func TestShedBreaksExpiryTiesNewestFirstDownToLowWater(t *testing.T) {
+	rl := NewLimiter(Config{MaxAttempts: 1, Window: time.Minute, BlockDuration: time.Hour})
+	now := time.Now()
+	until := now.Add(time.Hour)
+	for i := range maxKeys {
+		rl.states[uniqueKey(i)] = &rlState{blockedUntil: until, blockOrder: uint64(i + 2)}
+	}
+	rl.states[uniqueKey(0)].blockOrder = 1
+	rl.mu.Lock()
+	rl.evictLocked(now)
+	rl.mu.Unlock()
+	if _, ok := rl.states[uniqueKey(0)]; !ok {
+		t.Fatal("a same-tick tie shed the oldest block")
+	}
+	if got := len(rl.states); got != maxKeys*9/10 {
+		t.Fatalf("shed left %d entries, want the low-water mark %d", got, maxKeys*9/10)
+	}
+}
+
+func TestNewLimiterFillsDefaults(t *testing.T) {
+	rl := NewLimiter(Config{})
+	if rl.cfg.MaxAttempts != 10 || rl.cfg.Window != 15*time.Minute || rl.cfg.BlockDuration != 30*time.Minute {
+		t.Fatalf("defaults = %d/%v/%v, want 10/15m/30m", rl.cfg.MaxAttempts, rl.cfg.Window, rl.cfg.BlockDuration)
+	}
+}
+
+func TestAdmitReportsStoreErrorAndDenies(t *testing.T) {
+	rl := NewLimiter(Config{Store: errorStore{}})
+	ok, retry, err := rl.Admit(context.Background(), "k")
+	if ok || err == nil || retry != storeErrRetryAfter {
+		t.Fatalf("Admit on a failing store = %v, %v, %v; want false, %v, an error", ok, retry, err, storeErrRetryAfter)
+	}
+}
+
+func TestMiddlewareSendsNoBudgetHeaders(t *testing.T) {
+	rl := NewLimiter(Config{MaxAttempts: 1, Window: time.Hour, BlockDuration: time.Hour})
+	h := rl.MiddlewareByKey(nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	for i, step := range []struct {
+		addr string
+		code int
+	}{{"1.2.3.4:1", 200}, {"1.2.3.4:1", 429}, {"5.6.7.8:1", 200}} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = step.addr
+		h.ServeHTTP(rec, req)
+		for _, name := range []string{"RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset", "X-RateLimit-Remaining"} {
+			if rec.Header().Get(name) != "" {
+				t.Fatalf("response %d carries %s", i, name)
+			}
+		}
+		if rec.Code != step.code {
+			t.Fatalf("a nil keyFunc must key on the client IP; request %d from %s got %d, want %d", i, step.addr, rec.Code, step.code)
+		}
+	}
 }

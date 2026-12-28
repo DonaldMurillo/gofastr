@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"reflect"
-	"regexp"
 	"sort"
 	"strings"
 )
@@ -31,23 +30,67 @@ func CSSFingerprint(css string) string {
 	return hex.EncodeToString(sum[:6])
 }
 
-var tokenRefRe = regexp.MustCompile(`\{([a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+)\}`)
+func isTokenRefChar(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
+}
 
 // ResolveAll replaces {category.name} references with their CSS-var
 // equivalents.
 func (t Theme) ResolveAll(s string) string {
-	return tokenRefRe.ReplaceAllStringFunc(s, func(match string) string {
-		inner := match[1 : len(match)-1]
-		parts := strings.SplitN(inner, ".", 2)
-		if len(parts) != 2 {
-			return match
+	if strings.IndexByte(s, '{') < 0 {
+		return s
+	}
+	var b strings.Builder
+	last := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] != '{' {
+			continue
 		}
-		prefix := categoryPrefix(parts[0])
+		prefix, name, end, matched := parseTokenRef(s, i)
+		if !matched {
+			continue
+		}
 		if prefix == "" {
-			return match
+			i = end
+			continue
 		}
-		return "var(--" + prefix + "-" + parts[1] + ")"
-	})
+		if b.Cap() == 0 {
+			b.Grow(len(s) + 16)
+		}
+		b.WriteString(s[last:i])
+		b.WriteString("var(--")
+		b.WriteString(prefix)
+		b.WriteByte('-')
+		b.WriteString(name)
+		b.WriteByte(')')
+		last = end + 1
+		i = end
+	}
+	if last == 0 {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+func parseTokenRef(s string, start int) (prefix, name string, end int, matched bool) {
+	j := scanTokenRefSpan(s, start+1)
+	if j == start+1 || j >= len(s) || s[j] != '.' {
+		return "", "", 0, false
+	}
+	dot := j
+	j = scanTokenRefSpan(s, dot+1)
+	if j == dot+1 || j >= len(s) || s[j] != '}' {
+		return "", "", 0, false
+	}
+	return categoryPrefix(s[start+1 : dot]), s[dot+1 : j], j, true
+}
+
+func scanTokenRefSpan(s string, i int) int {
+	for i < len(s) && isTokenRefChar(s[i]) {
+		i++
+	}
+	return i
 }
 
 func categoryPrefix(category string) string {

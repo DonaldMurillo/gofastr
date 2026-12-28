@@ -192,6 +192,10 @@ invariants:
       - test: framework/ui.TestForcedColorsFallbacks
       - test: framework/ui.TestProgressIndeterminateSweepsAndHoldsStillUnderReducedMotion
       - test: framework/ui.TestProgressNegativeValueIsIndeterminate
+  - id: gauge-text-clears-the-arc
+    rule: A Gauge's reading never touches its arc; one too long to fit inside at a readable size is drawn below the dial.
+    enforced_by:
+      - test: framework/ui.TestGaugeTextNeverOverlapsArc
 decisions:
   - id: empty-data-renders-a-placeholder
     date: 2026-11-16

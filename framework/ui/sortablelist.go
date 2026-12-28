@@ -6,6 +6,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -45,10 +46,8 @@ type SortableListConfig struct {
 // entry points share. The caller that renders the wrapper appends cfg.Class.
 func sortableListParts(cfg SortableListConfig) (headless.SortableListProps, headless.Classes) {
 	classes := headless.Classes{
-		headless.PartRoot:         "fui-sortablelist",
-		headless.PartSortableItem: "fui-sortablelist__item",
-		headless.PartSortableGrip: "fui-sortablelist__grip",
-		headless.PartLabel:        "fui-sortablelist__label",
+		headless.PartRoot: "fui-sortablelist", headless.PartSortableItem: "fui-sortablelist__item",
+		headless.PartSortableGrip: "fui-sortablelist__grip", headless.PartLabel: "fui-sortablelist__label",
 	}
 	if cfg.InteractiveItems {
 		classes[headless.PartRoot] += " fui-sortablelist--interactive"
@@ -65,7 +64,7 @@ func sortableListParts(cfg SortableListConfig) (headless.SortableListProps, head
 		ConflictRPC:      cfg.ConflictRPC,
 		ID:               cfg.ID,
 		ExtraAttrs:       headless.Safe(cfg.ExtraAttrs, "class", "id", "aria-label"),
-		Strings:          StringsFor(cfg.Ctx),
+		Strings:          stringsForReadOnly(cfg.Ctx),
 	}, classes
 }
 
@@ -92,7 +91,7 @@ func RenewSortableVersion(w http.ResponseWriter, version string) {
 	headless.RenewSortableVersion(w, version)
 }
 
-var sortablelistStyle = registry.RegisterStyle("ui-sortablelist", sortablelistCSS)
+var sortablelistStyle = registry.LazyStyle{Name: "ui-sortablelist", CSS: sortablelistCSS}
 
 func sortablelistCSS(theme style.Theme) string {
 	return staticCSS("sortablelist.css") + style.BelowMD(theme) + staticCSS("sortablelist_2.css")

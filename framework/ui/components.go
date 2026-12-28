@@ -35,15 +35,17 @@ type PageHeaderConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var pageHeaderClasses = headless.Classes{
-	headless.PartRoot:         "fui-page-header",
-	headless.PartPageEyebrow:  "fui-page-header__eyebrow",
-	headless.PartTitle:        "fui-page-header__title",
-	headless.PartPageSubtitle: "fui-page-header__subtitle",
-	headless.PartPageText:     "fui-page-header__text",
-	headless.PartPageActions:  "fui-page-header__actions",
-	headless.PartPageTitleRow: "fui-page-header__title-row",
-}
+var pageHeaderClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:         "fui-page-header",
+		headless.PartPageEyebrow:  "fui-page-header__eyebrow",
+		headless.PartTitle:        "fui-page-header__title",
+		headless.PartPageSubtitle: "fui-page-header__subtitle",
+		headless.PartPageText:     "fui-page-header__text",
+		headless.PartPageActions:  "fui-page-header__actions",
+		headless.PartPageTitleRow: "fui-page-header__title-row",
+	}
+}}
 
 // PageHeader renders a page-top header: title, qualifying text and the page's actions.
 func PageHeader(cfg PageHeaderConfig) render.HTML {
@@ -60,7 +62,7 @@ func PageHeader(cfg PageHeaderConfig) render.HTML {
 		ID:         cfg.ID,
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id", "role"),
 		Parts:      rootClassParts(cfg.Class),
-	}, pageHeaderClasses))
+	}, pageHeaderClasses.get()))
 }
 
 // SectionConfig configures a content section. With no ID, the id is the
@@ -86,14 +88,16 @@ type SectionConfig struct {
 	Ctx context.Context
 }
 
-var sectionClasses = headless.Classes{
-	headless.PartRoot:        "fui-section",
-	headless.PartSectionBrow: "fui-section__eyebrow",
-	headless.PartTitle:       "fui-section__heading",
-	headless.PartDesc:        "fui-section__description",
-	headless.PartHeader:      "fui-section__head",
-	headless.PartSectionBody: "fui-section__body",
-}
+var sectionClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:        "fui-section",
+		headless.PartSectionBrow: "fui-section__eyebrow",
+		headless.PartTitle:       "fui-section__heading",
+		headless.PartDesc:        "fui-section__description",
+		headless.PartHeader:      "fui-section__head",
+		headless.PartSectionBody: "fui-section__body",
+	}
+}}
 
 // Section renders a content section named by its heading or Label.
 func Section(cfg SectionConfig, body ...render.HTML) render.HTML {
@@ -123,7 +127,7 @@ func Section(cfg SectionConfig, body ...render.HTML) render.HTML {
 		ExtraAttrs:      headless.Safe(cfg.ExtraAttrs, "class", "id", "role", "aria-label", "aria-labelledby"),
 		Parts:           rootClassParts(cfg.Class),
 		Ctx:             cfg.Ctx,
-	}, sectionClasses, body...))
+	}, sectionClasses.get(), body...))
 }
 
 // FormFieldConfig configures a single form field row.
@@ -162,7 +166,7 @@ func FormField(cfg FormFieldConfig) render.HTML {
 		ReserveError: cfg.ReserveError,
 		Parts:        rootClassParts(cfg.Class),
 		ExtraAttrs:   html.SafeExtraAttrs(cfg.ExtraAttrs),
-	}, fieldClasses, cfg.Input))
+	}, fieldClasses.get(), cfg.Input))
 }
 
 // FormSectionConfig groups related fields under a heading + description.
@@ -177,13 +181,15 @@ type FormSectionConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var formSectionClasses = headless.Classes{
-	headless.PartRoot:       "fui-form-section",
-	headless.PartLegend:     "fui-form-section__heading",
-	headless.PartGroupDesc:  "fui-form-section__description",
-	headless.PartFields:     "fui-form-section__fields",
-	headless.PartGroupError: "fui-form-section__error",
-}
+var formSectionClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:       "fui-form-section",
+		headless.PartLegend:     "fui-form-section__heading",
+		headless.PartGroupDesc:  "fui-form-section__description",
+		headless.PartFields:     "fui-form-section__fields",
+		headless.PartGroupError: "fui-form-section__error",
+	}
+}}
 
 // FormSection groups FormFields: a fieldset and legend with a Heading, a div without.
 func FormSection(cfg FormSectionConfig, fields ...render.HTML) render.HTML {
@@ -193,7 +199,7 @@ func FormSection(cfg FormSectionConfig, fields ...render.HTML) render.HTML {
 		ID:          cfg.ID,
 		ExtraAttrs:  headless.Safe(cfg.ExtraAttrs, "class", "id"),
 		Parts:       rootClassParts(cfg.Class),
-	}, formSectionClasses, fields...))
+	}, formSectionClasses.get(), fields...))
 }
 
 // ButtonVariant is a Button's semantic variant. Apps extend the set with
@@ -207,8 +213,8 @@ const (
 	ButtonGhost     ButtonVariant = "ghost"
 )
 
-// ButtonSize is the rendered size. The default keeps the touch-target
-// floor; ButtonSizeSmall drops it for rows that provide the tap area.
+// ButtonSize is the rendered size. ButtonSizeSmall stays compact on fine
+// pointers and keeps the touch-target floor on coarse pointers.
 type ButtonSize string
 
 const (
@@ -290,7 +296,7 @@ func Button(cfg ButtonConfig) render.HTML {
 		Action:     action,
 		ExtraAttrs: extra,
 		Parts:      rootClassParts(cls),
-	}, buttonClasses))
+	}, buttonClasses.get()))
 }
 
 // LinkButtonConfig configures a button-styled <a> for navigation; use
@@ -339,7 +345,7 @@ func LinkButton(cfg LinkButtonConfig) render.HTML {
 		Action:     action,
 		ExtraAttrs: extra,
 		Parts:      rootClassParts(cfg.Class),
-	}, buttonClasses))
+	}, buttonClasses.get()))
 }
 
 func buttonIcon(comp, label, name string, only bool, aria *string) (string, render.HTML) {
@@ -368,60 +374,85 @@ func rootClassParts(class string) headless.Parts {
 	}}
 }
 
-func splitButtonAttrs(extra html.Attrs) (action, plain html.Attrs) {
+func bgCtx(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
+}
+
+func rootAttrs(safe html.Attrs, id, class string) html.Attrs {
+	if safe == nil {
+		safe = html.Attrs{}
+	}
+	if class != "" {
+		safe["class"] = class
+	}
+	if id != "" {
+		safe["id"] = id
+	}
+	return safe
+}
+
+const (
+	attrPlain   = 0
+	attrSpecial = 1
+	attrDrop    = 2
+)
+
+func splitPrefixedAttrs(extra html.Attrs, classify func(lk string) int) (special, plain html.Attrs) {
 	if len(extra) == 0 {
 		return nil, nil
 	}
-	action, plain = make(html.Attrs, len(extra)), make(html.Attrs, len(extra))
+	special, plain = make(html.Attrs, len(extra)), make(html.Attrs, len(extra))
 	for k, v := range extra {
 		lk := strings.ToLower(k)
-		if _, dup := action[lk]; dup {
+		if _, dup := special[lk]; dup {
 			panic("ui: ExtraAttrs carries " + lk + " under two spellings; one attribute, one spelling")
 		}
 		if _, dup := plain[lk]; dup {
 			panic("ui: ExtraAttrs carries " + lk + " under two spellings; one attribute, one spelling")
 		}
+		switch classify(lk) {
+		case attrSpecial:
+			special[lk] = v
+		case attrPlain:
+			plain[lk] = v
+		}
+	}
+	return special, plain
+}
+
+func splitButtonAttrs(extra html.Attrs) (action, plain html.Attrs) {
+	return splitPrefixedAttrs(extra, func(lk string) int {
 		switch {
 		case lk == "disabled":
 			panic("ui: Button ExtraAttrs carries disabled — use ButtonConfig.Disabled, the field owns the state")
 		case lk == "aria-label":
-		case strings.HasPrefix(lk, "data-cui-"), strings.HasPrefix(lk, "data-fui-"):
-			action[lk] = v
-		case strings.HasPrefix(lk, "data-hui-pane-"):
-			action[lk] = v
+			return attrDrop
+		case strings.HasPrefix(lk, "data-cui-"), strings.HasPrefix(lk, "data-fui-"), strings.HasPrefix(lk, "data-hui-pane-"):
+			return attrSpecial
 		default:
-			plain[lk] = v
+			return attrPlain
 		}
-	}
-	return action, plain
+	})
 }
 
 func splitLinkAttrs(extra html.Attrs) (action, plain html.Attrs) {
-	if len(extra) == 0 {
-		return nil, nil
-	}
-	action, plain = make(html.Attrs, len(extra)), make(html.Attrs, len(extra))
-	for k, v := range extra {
-		lk := strings.ToLower(k)
-		if _, dup := action[lk]; dup {
-			panic("ui: ExtraAttrs carries " + lk + " under two spellings; one attribute, one spelling")
-		}
-		if _, dup := plain[lk]; dup {
-			panic("ui: ExtraAttrs carries " + lk + " under two spellings; one attribute, one spelling")
-		}
+	return splitPrefixedAttrs(extra, func(lk string) int {
 		switch {
 		case lk == "data-cui-push-state", lk == "data-cui-prefetch",
 			lk == "data-cui-open", lk == "data-cui-ctx",
 			lk == "data-cui-popover-anchor", lk == "data-cui-deeplink",
 			lk == "data-cui-intercept-page", lk == "data-cui-intercept-swap",
 			lk == "data-cui-intercept-panel", lk == "data-cui-nav":
-			action[lk] = v
+			return attrSpecial
 		case strings.HasPrefix(lk, "data-cui-"), strings.HasPrefix(lk, "data-fui-"):
+			return attrDrop
 		default:
-			plain[lk] = v
+			return attrPlain
 		}
-	}
-	return action, plain
+	})
 }
 
 func stripURLControls(href string) string {
@@ -497,29 +528,7 @@ type StatusBadgeConfig struct {
 
 // StatusBadge renders a small inline pill whose label carries the state.
 func StatusBadge(cfg StatusBadgeConfig) render.HTML {
-	if cfg.Label == "" {
-		panic("ui: StatusBadge requires Label")
-	}
-	v := cfg.Variant
-	if v == "" {
-		v = StatusNeutral
-	}
-	checkStatusVariant("StatusBadge", v)
-	cls := "fui-badge--" + string(v)
-	if cfg.Dot {
-		cls += " fui-badge--dot"
-	}
-	cls = joinNonEmpty(cls, cfg.Class)
-	return statusBadgeStyle.WrapHTML(headless.Badge(headless.BadgeProps{
-		Label:      cfg.Label,
-		ID:         cfg.ID,
-		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id"),
-		Parts:      rootClassParts(cls),
-	}, badgeClasses))
-}
-
-var badgeClasses = headless.Classes{
-	headless.PartRoot: "fui-badge",
+	return render.Render(StatusBadgeNode(cfg))
 }
 
 // EmptyStateConfig configures an empty-state surface.
@@ -537,12 +546,14 @@ type EmptyStateConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var emptyStateClasses = headless.Classes{
-	headless.PartRoot:       "fui-empty-state",
-	headless.PartEmptyTitle: "fui-empty-state__title",
-	headless.PartEmptyDesc:  "fui-empty-state__description",
-	headless.PartEmptyAct:   "fui-empty-state__action",
-}
+var emptyStateClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:       "fui-empty-state",
+		headless.PartEmptyTitle: "fui-empty-state__title",
+		headless.PartEmptyDesc:  "fui-empty-state__description",
+		headless.PartEmptyAct:   "fui-empty-state__action",
+	}
+}}
 
 // EmptyState renders a nothing-here region named by its own heading.
 func EmptyState(cfg EmptyStateConfig) render.HTML {
@@ -557,7 +568,7 @@ func EmptyState(cfg EmptyStateConfig) render.HTML {
 		ID:          cfg.ID,
 		ExtraAttrs:  headless.Safe(cfg.ExtraAttrs, "class", "id", "role", "aria-label", "aria-labelledby"),
 		Parts:       rootClassParts(cfg.Class),
-	}, emptyStateClasses))
+	}, emptyStateClasses.get()))
 }
 
 // CalloutConfig configures a persistent informational block.
@@ -573,14 +584,16 @@ type CalloutConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var calloutClasses = headless.Classes{
-	headless.PartRoot:   "fui-callout",
-	headless.PartHeader: "fui-callout__head",
-	headless.PartTitle:  "fui-callout__title",
-	headless.PartDesc:   "fui-callout__desc",
-	headless.PartBody:   "fui-callout__body",
-	headless.PartFooter: "fui-callout__footer",
-}
+var calloutClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:   "fui-callout",
+		headless.PartHeader: "fui-callout__head",
+		headless.PartTitle:  "fui-callout__title",
+		headless.PartDesc:   "fui-callout__desc",
+		headless.PartBody:   "fui-callout__body",
+		headless.PartFooter: "fui-callout__footer",
+	}
+}}
 
 // Callout renders a persistent inline message. Danger and warning
 // callouts carry role=alert unless Standing.
@@ -607,7 +620,7 @@ func Callout(cfg CalloutConfig, body ...render.HTML) render.HTML {
 		ID:         cfg.ID,
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id", "role"),
 		Parts:      rootClassParts(cls),
-	}, calloutClasses))
+	}, calloutClasses.get()))
 }
 
 // TrendDirection indicates the direction of a stat trend.
@@ -639,19 +652,21 @@ type StatCardConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var statCardClasses = headless.Classes{
-	headless.PartRoot:      "fui-stat-card",
-	headless.PartHeader:    "fui-stat-card__head",
-	headless.PartIcon:      "fui-stat-card__icon",
-	headless.PartLabel:     "fui-stat-card__label",
-	headless.PartStatValue: "fui-stat-card__value",
-	headless.PartStatTrend: "fui-stat-card__trend",
-	headless.PartStatLink:  "fui-stat-card__link",
+var statCardClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:      "fui-stat-card",
+		headless.PartHeader:    "fui-stat-card__head",
+		headless.PartIcon:      "fui-stat-card__icon",
+		headless.PartLabel:     "fui-stat-card__label",
+		headless.PartStatValue: "fui-stat-card__value",
+		headless.PartStatTrend: "fui-stat-card__trend",
+		headless.PartStatLink:  "fui-stat-card__link",
 
-	headless.Part("stat-trend--up"):   "fui-stat-card__trend--up",
-	headless.Part("stat-trend--down"): "fui-stat-card__trend--down",
-	headless.Part("stat-trend--flat"): "fui-stat-card__trend--flat",
-}
+		headless.Part("stat-trend--up"):   "fui-stat-card__trend--up",
+		headless.Part("stat-trend--down"): "fui-stat-card__trend--down",
+		headless.Part("stat-trend--flat"): "fui-stat-card__trend--flat",
+	}
+}}
 
 // StatCard renders a metric card: label, value and an optional trend.
 func StatCard(cfg StatCardConfig) render.HTML {
@@ -680,7 +695,7 @@ func StatCard(cfg StatCardConfig) render.HTML {
 		ID:         cfg.ID,
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id"),
 		Parts:      rootClassParts(statCardExtraClass(cfg)),
-	}, statCardClasses))
+	}, statCardClasses.get()))
 }
 
 func statCardExtraClass(cfg StatCardConfig) string {

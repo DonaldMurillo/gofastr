@@ -223,6 +223,11 @@ invariants:
       - test: framework/uihost.TestSweepPageCatalogFreezesTheRegistry
   - id: inline-json-cannot-close-its-script
     rule: No JSON block the host inlines into a script element holds the two bytes "</".
+    enforced_by:
+      - check: "symbol_pin(func: escapeJSONForScript) in framework/uihost/headdata.go"
+      - check: "require_call(escapeJSONForScript) in framework/uihost/headdata.go"
+      - check: "require_call(escapeJSONForScript) in framework/uihost/routescript.go"
+      - check: "require_call(escapeJSONForScript) in framework/uihost/localeprefix.go"
     judge: Does this change write JSON into a script element without escapeJSONForScript, relying on an encoder that may not escape the less-than sign?
   - id: page-seed-names-its-page-keys
     rule: "A full page's #gofastr-signals-page block lists, sorted, exactly the seed keys that are not app-global."

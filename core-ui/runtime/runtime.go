@@ -61,11 +61,9 @@ func mustReadScript(files fs.FS, path string) string {
 }
 
 var (
-	bundleOnce  sync.Once
-	bundleData  string
-	bundleErr   error
-	modulesOnce sync.Once
-	modulesData map[string]string
+	bundleOnce sync.Once
+	bundleData string
+	bundleErr  error
 )
 
 const iifeHeader = "// GoFastr Core-UI Runtime v0.4, ES2020+ (composed: full = kernel+signals+nav+widgets-boot)\n" +
@@ -76,7 +74,7 @@ const iifeHeader = "// GoFastr Core-UI Runtime v0.4, ES2020+ (composed: full = k
 
 const iifeFooter = "\n})();\n"
 
-var fullFragmentOrder = []string{"kernel", "signals", "nav", "widgets-boot", "boot"}
+var fullFragmentOrder = []string{"kernel", "signals", "nav", "widgets-delegators", "widgets-boot", "boot"}
 
 func readFragment(name string) (string, error) {
 	if name == "nav" {
@@ -137,14 +135,14 @@ func RuntimeSize() int {
 	return len(js)
 }
 
-const staticIifeHeader = "// GoFastr Core-UI Runtime v0.4, ES2020+ (composed: static = kernel+rpc-stub+signals+nav+widgets-boot-static)\n" +
+const staticIifeHeader = "// GoFastr Core-UI Runtime v0.4, ES2020+ (composed: static = kernel+rpc-stub+signals+nav+widgets-delegators+widgets-boot-static)\n" +
 	"// Assembled by the Go composer (core-ui/runtime/runtime.go composeStatic) from\n" +
 	"// core-ui/runtime/frag/*.js. Served only by the static exporter\n" +
 	"// (framework/static.Builder) for serverless SSG output.\n" +
 	"(() => {\n" +
 	"  'use strict';\n"
 
-var staticFragmentOrder = []string{"kernel", "rpc-stub", "signals", "nav", "widgets-boot-static", "boot"}
+var staticFragmentOrder = []string{"kernel", "rpc-stub", "signals", "nav", "widgets-delegators", "widgets-boot-static", "boot"}
 
 func composeStatic() (string, error) {
 	return composeFragments(staticIifeHeader, staticFragmentOrder)
@@ -178,14 +176,14 @@ func MustStaticJS() string {
 	return js
 }
 
-const embedIifeHeader = "// GoFastr Core-UI Runtime v0.4, ES2020+ (composed: embed = kernel+signals+widgets-boot+boot-embed)\n" +
+const embedIifeHeader = "// GoFastr Core-UI Runtime v0.4, ES2020+ (composed: embed = kernel+signals+widgets-delegators+widgets-boot+boot-embed)\n" +
 	"// Assembled by the Go composer (core-ui/runtime/runtime.go composeEmbed) from\n" +
 	"// core-ui/runtime/frag/*.js. Served at /__gofastr/embed-runtime.js and loaded\n" +
 	"// only inside an embed frame.\n" +
 	"(() => {\n" +
 	"  'use strict';\n"
 
-var embedFragmentOrder = []string{"kernel", "signals", "widgets-boot", "boot", "boot-embed"}
+var embedFragmentOrder = []string{"kernel", "signals", "widgets-delegators", "widgets-boot", "boot", "boot-embed"}
 
 func composeEmbed() (string, error) {
 	return composeFragments(embedIifeHeader, embedFragmentOrder)
@@ -278,33 +276,18 @@ func Module(name string) (string, bool) {
 	return registeredModule(name)
 }
 
-func loadModules() {
-	entries, err := fs.ReadDir(runtimeAssetsFS, "src")
+func readEmbeddedModuleSource(name string) (string, bool) {
+	switch name {
+	case "rpc":
+		return rpcSource(), true
+	case "envelope":
+		return envelopeSource(), true
+	}
+	raw, err := fs.ReadFile(runtimeAssetsFS, "src/"+name+".js")
 	if err != nil {
-		modulesData = map[string]string{}
-		return
+		return "", false
 	}
-	modulesData = make(map[string]string, len(entries))
-	for _, e := range entries {
-		n := e.Name()
-		if !strings.HasSuffix(n, ".js") {
-			continue
-		}
-		name := strings.TrimSuffix(n, ".js")
-		switch name {
-		case "rpc":
-			modulesData[name] = minify.ServedJS(rpcSource())
-			continue
-		case "envelope":
-			modulesData[name] = minify.ServedJS(envelopeSource())
-			continue
-		}
-		raw, err := fs.ReadFile(runtimeAssetsFS, "src/"+n)
-		if err != nil {
-			continue
-		}
-		modulesData[name] = minify.ServedJS(string(raw))
-	}
+	return string(raw), true
 }
 
 // ModuleSize returns the byte size of a module, or 0.

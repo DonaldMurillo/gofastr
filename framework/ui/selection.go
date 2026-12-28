@@ -6,8 +6,6 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/internal/idslug"
@@ -19,7 +17,9 @@ type SelectionConfig struct {
 	Bar render.HTML
 	// Body holds the selectable rows. Required.
 	Body render.HTML
-	// Floating pins the bar to the screen's bottom with a count.
+	// Floating pins the bar to the screen's bottom with a count. The bar takes
+	// the text colour, so give its buttons ButtonSecondary: a primary one can
+	// have the bar's own colour.
 	Floating bool
 	// CustomBar, with Floating, renders Bar alone inside the floating pill
 	// without the built-in count, copy or clear chrome.
@@ -53,16 +53,13 @@ func Selection(cfg SelectionConfig) render.HTML {
 	if strings.TrimSpace(string(cfg.Body)) == "" {
 		panic("ui: Selection requires Body — the rows the bar acts on")
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	w := StringsFor(ctx)
+	ctx := bgCtx(cfg.Ctx)
+	w := stringsForReadOnly(ctx)
 	var copyBtn render.HTML
 	if cfg.Copy != "" && cfg.Floating && !cfg.CustomBar {
 		copyBtn = headless.Own(Button(ButtonConfig{
 			Ctx:     ctx,
-			Label:   w.Resolve().SelectionCopy,
+			Label:   w.SelectionCopy,
 			Icon:    "copy",
 			Variant: ButtonSecondary,
 		}))
@@ -85,7 +82,7 @@ func Selection(cfg SelectionConfig) render.HTML {
 		ExtraAttrs: html.SafeExtraAttrs(cfg.ExtraAttrs, "class", "id"),
 		Parts:      rootClassParts(rootClass),
 		Strings:    w,
-	}, selectionClasses))
+	}, selectionClasses.get()))
 }
 
 // SelectAll returns a DataTable column whose header checkbox toggles every
@@ -138,7 +135,7 @@ func (cfg SelectionConfig) Item(value, label string, content render.HTML) render
 		Form:    cfg.Form,
 		ID:      id,
 		Content: content,
-	}, selectionItemClasses))
+	}, selectionItemClasses.get()))
 }
 
 func unscopedSelectionIDPart(s string) string {
@@ -197,23 +194,19 @@ func (cfg SelectionConfig) checkbox(value, label string, hidden bool) render.HTM
 	})
 }
 
-var selectionClasses = headless.Classes{
-	headless.PartRoot:          "fui-selection",
-	headless.PartBody:          "fui-selection__body",
-	headless.PartActions:       "fui-selection__bar",
-	headless.PartStatus:        "fui-selection__count",
-	headless.PartControl:       "fui-selection__clear",
-	headless.PartSelectionCopy: "fui-selection__copy",
-}
+var selectionClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot: "fui-selection", headless.PartBody: "fui-selection__body",
+		headless.PartActions: "fui-selection__bar", headless.PartStatus: "fui-selection__count",
+		headless.PartControl: "fui-selection__clear", headless.PartSelectionCopy: "fui-selection__copy",
+	}
+}}
 
-var selectionItemClasses = headless.Classes{
-	headless.PartRoot:    "fui-selection__item",
-	headless.PartControl: "fui-selection__item-input",
-	headless.PartBody:    "fui-selection__item-content",
-}
+var selectionItemClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot: "fui-selection__item", headless.PartControl: "fui-selection__item-input",
+		headless.PartBody: "fui-selection__item-content",
+	}
+}}
 
-var selectionStyle = registry.RegisterStyle("ui-selection", selectionCSS)
-
-func selectionCSS(_ style.Theme) string {
-	return staticCSS("selection.css")
-}
+var selectionStyle = registerStaticCSS("ui-selection", "selection.css")

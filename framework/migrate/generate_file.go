@@ -1,6 +1,7 @@
 package migrate
 
 import (
+	"cmp"
 	"crypto/rand"
 	"fmt"
 	"os"
@@ -44,20 +45,9 @@ func GenerateMigrationFile(plan Plan, name string, opts MigrationFileOptions) (s
 // GenerateMigrationFile and reports its path, destructive drops and whether
 // it includes a Down section.
 func GenerateMigrationReport(plan Plan, name string, opts MigrationFileOptions) (MigrationReport, error) {
-	if err := validateMigrationGroup(opts.Group); err != nil {
+	snapPath, up, down, next, err := planNextMigration(plan, opts)
+	if err != nil {
 		return MigrationReport{}, err
-	}
-	snapPath := resolveSnapshotPath(opts)
-	prev, err := LoadSnapshot(snapPath)
-	if err != nil {
-		return MigrationReport{}, fmt.Errorf("read snapshot %s: %w", snapPath, err)
-	}
-	if err := prev.takeByHand(plan, opts.Dialect, opts.ByHand); err != nil {
-		return MigrationReport{}, fmt.Errorf("generate: %w", err)
-	}
-	up, down, next, err := GeneratePlan(plan, prev, opts.Dialect)
-	if err != nil {
-		return MigrationReport{}, fmt.Errorf("generate: %w", err)
 	}
 	if up == "" && len(opts.ByHand) == 0 {
 		return MigrationReport{}, nil // schema is up to date
@@ -71,7 +61,6 @@ func GenerateMigrationReport(plan Plan, name string, opts MigrationFileOptions) 
 	if repaired, err := reconcileLastCommitted(opts.MigrationsDir, snapPath, up, down, next); err != nil || repaired {
 		return MigrationReport{}, err
 	}
-
 	version := nextMigrationVersion(opts.MigrationsDir)
 	slug := sanitizeMigrationName(name)
 	filename := fmt.Sprintf("%04d_%s.sql", version, slug)
@@ -89,25 +78,28 @@ func GenerateMigrationReport(plan Plan, name string, opts MigrationFileOptions) 
 	if err := SaveSnapshot(snapPath, next); err != nil {
 		return MigrationReport{}, fmt.Errorf("snapshot update failed (migration written): %w", err)
 	}
-	return MigrationReport{
-		Path:       path,
-		Drops:      DestructiveDrops(content),
-		Reversible: strings.TrimSpace(down) != "",
-	}, nil
+	return MigrationReport{Path: path, Drops: DestructiveDrops(content), Reversible: strings.TrimSpace(down) != ""}, nil
 }
 
-func validateMigrationGroup(group string) error {
-	if group == "" {
-		return nil
+func planNextMigration(plan Plan, opts MigrationFileOptions) (snapPath, up, down string, next SchemaSnapshot, err error) {
+	if opts.Group != "" {
+		if err := coremig.ValidateGroupName(opts.Group); err != nil {
+			return "", "", "", SchemaSnapshot{}, err
+		}
 	}
-	return coremig.ValidateGroupName(group)
-}
-
-func resolveSnapshotPath(opts MigrationFileOptions) string {
-	if opts.SnapshotPath != "" {
-		return opts.SnapshotPath
+	snapPath = cmp.Or(opts.SnapshotPath, filepath.Join(opts.MigrationsDir, "schema.snapshot.json"))
+	prev, err := LoadSnapshot(snapPath)
+	if err != nil {
+		return "", "", "", SchemaSnapshot{}, fmt.Errorf("read snapshot %s: %w", snapPath, err)
 	}
-	return filepath.Join(opts.MigrationsDir, "schema.snapshot.json")
+	if err := prev.takeByHand(plan, opts.Dialect, opts.ByHand); err != nil {
+		return "", "", "", SchemaSnapshot{}, fmt.Errorf("generate: %w", err)
+	}
+	up, down, next, err = GeneratePlan(plan, prev, opts.Dialect)
+	if err != nil {
+		return "", "", "", SchemaSnapshot{}, fmt.Errorf("generate: %w", err)
+	}
+	return snapPath, up, down, next, nil
 }
 
 func reconcileLastCommitted(dir, snapPath, up, down string, next SchemaSnapshot) (bool, error) {
@@ -126,14 +118,10 @@ func reconcileLastCommitted(dir, snapPath, up, down string, next SchemaSnapshot)
 
 func renderMigrationContent(version uint64, slug, up, down, group string) (string, error) {
 	content, err := RenderMigrationFileChecked(version, slug, up, down)
-	if err != nil {
-		return "", err
+	if err != nil || group == "" {
+		return content, err
 	}
-	if group == "" {
-		return content, nil
-	}
-	stamped := strings.Replace(content, "-- +migrate Up\n",
-		"-- +migrate Group "+group+"\n-- +migrate Up\n", 1)
+	stamped := strings.Replace(content, "-- +migrate Up\n", "-- +migrate Group "+group+"\n-- +migrate Up\n", 1)
 	if stamped == content {
 		return "", fmt.Errorf("could not stamp group %q: no -- +migrate Up directive in the rendered migration", group)
 	}
@@ -141,27 +129,27 @@ func renderMigrationContent(version uint64, slug, up, down, group string) (strin
 }
 
 func writeMigrationFile(dir, filename, path, content string) error {
-	root, oerr := os.OpenRoot(dir)
-	if oerr != nil {
-		return fmt.Errorf("open %s: %w", dir, oerr)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", dir, err)
 	}
 	defer root.Close()
 	temporary := ".gofastr-migration-" + rand.Text() + ".tmp"
-	w, werr := root.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
-	if werr != nil {
-		return fmt.Errorf("write %s: %w", path, werr)
+	w, err := root.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
 	}
 	defer root.Remove(temporary)
-	if _, werr = w.Write([]byte(content)); werr != nil {
+	if _, err := w.Write([]byte(content)); err != nil {
 		w.Close()
-		return fmt.Errorf("write %s: %w", path, werr)
+		return fmt.Errorf("write %s: %w", path, err)
 	}
-	if werr = w.Sync(); werr != nil {
+	if err := w.Sync(); err != nil {
 		w.Close()
-		return fmt.Errorf("sync %s: %w", path, werr)
+		return fmt.Errorf("sync %s: %w", path, err)
 	}
-	if werr = w.Close(); werr != nil {
-		return fmt.Errorf("write %s: %w", path, werr)
+	if err := w.Close(); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
 	}
 	if err := root.Link(temporary, filename); err != nil {
 		return fmt.Errorf("publish %s: %w", path, err)
@@ -189,38 +177,35 @@ func fileVersion(e os.DirEntry) (uint64, bool) {
 	return v, err == nil
 }
 
-func nextMigrationVersion(dir string) uint64 {
+func latestMigrationFile(dir string) (best uint64, bestName string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return 1
+		return 0, ""
 	}
-	var max uint64
 	for _, e := range entries {
-		if v, ok := fileVersion(e); ok && v > max {
-			max = v
+		if v, ok := fileVersion(e); ok && (v > best || (v == best && (bestName == "" || e.Name() > bestName))) {
+			best, bestName = v, e.Name()
 		}
 	}
-	return max + 1
+	return best, bestName
+}
+
+func nextMigrationVersion(dir string) uint64 {
+	v, _ := latestMigrationFile(dir)
+	return v + 1
 }
 
 func lastCommittedSections(dir string) (up, down string, ok bool) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return "", "", false
-	}
-	var best uint64
-	var bestName string
-	for _, e := range entries {
-		v, numbered := fileVersion(e)
-		if !numbered || v < best || (v == best && e.Name() <= bestName && bestName != "") {
-			continue
-		}
-		best, bestName = v, e.Name()
-	}
+	_, bestName := latestMigrationFile(dir)
 	if bestName == "" {
 		return "", "", false
 	}
-	data, err := os.ReadFile(filepath.Join(dir, bestName))
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", "", false
+	}
+	defer root.Close()
+	data, err := root.ReadFile(bestName)
 	if err != nil {
 		return "", "", false
 	}
@@ -232,7 +217,7 @@ func parseMigrationSections(content string) (up, down string, ok bool) {
 		return "", "", false
 	}
 	var cur *string
-	for _, ln := range strings.Split(content, "\n") {
+	for ln := range strings.SplitSeq(content, "\n") {
 		trimmed := strings.TrimSpace(ln)
 		if strings.HasPrefix(trimmed, "-- +migrate") {
 			switch trimmed {
@@ -246,8 +231,7 @@ func parseMigrationSections(content string) (up, down string, ok bool) {
 			continue
 		}
 		if cur != nil {
-			*cur += ln
-			*cur += "\n"
+			*cur += ln + "\n"
 		}
 	}
 	return up, down, true
@@ -265,9 +249,5 @@ func sanitizeMigrationName(name string) string {
 			lastUnderscore = true
 		}
 	}
-	out := strings.Trim(b.String(), "_")
-	if out == "" {
-		out = "migration"
-	}
-	return out
+	return cmp.Or(strings.Trim(b.String(), "_"), "migration")
 }

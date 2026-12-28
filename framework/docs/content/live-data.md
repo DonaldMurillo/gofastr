@@ -617,10 +617,10 @@ show an older value for one sync.
 ## How a page stays current
 
 1. The page renders regions, fields and feeds as usual. Each carries the
-   addresses it follows in `data-cui-live-ch`. `framework/live` imports
-   `core-ui/live`, which registers the `live`, `live-region`,
+   addresses it follows in `data-cui-live-ch`. Declaring a channel,
+   region or field registers `core-ui/live`'s `live`, `live-region`,
    `live-field`, `live-value` and `live-write` browser modules, so a page
-   that renders one loads them.
+   that renders one loads them and an app without live data ships none.
 2. The `/__gofastr/sse` stream opens with `j`, the base64url JSON array
    of the addresses the page follows. The server runs each channel's
    join as the viewer, then sends the ready frame first:

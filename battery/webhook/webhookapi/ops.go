@@ -42,9 +42,7 @@ func (a *API) Limit(s webhook.Scope) int {
 	return a.cfg.MaxPerOwner
 }
 
-// OwnerScope is the scope the owner routes act in for r: the signed-in
-// caller's own webhooks in their tenant, once Config.Authorize allows act.
-// A page that manages webhooks outside these routes takes its scope here.
+// OwnerScope is the scope the owner routes act in for r.
 func (a *API) OwnerScope(r *http.Request, act Action) (webhook.Scope, error) {
 	ctx := r.Context()
 	id, ok := callerID(ctx)
@@ -62,11 +60,7 @@ func (a *API) OwnerScope(r *http.Request, act Action) (webhook.Scope, error) {
 }
 
 // Create makes a webhook in scope s for url and events, paused if asked,
-// with a generated secret it returns this once. It applies the create
-// route's rules: catalog names only (ErrBadEvents), at most Limit(s)
-// webhooks (ErrLimit), an https URL unless Config.AllowHTTP (ErrNeedHTTPS),
-// and Subscribe's URL checks (webhook.ErrRefused). The signed-in caller in
-// ctx is recorded as the webhook's CreatedBy.
+// with a generated secret it returns this once.
 func (a *API) Create(ctx context.Context, s webhook.Scope, url string, events []string, paused bool) (webhook.Subscriber, string, error) {
 	events, ok := a.checkEvents(events)
 	if !ok {
@@ -88,8 +82,7 @@ func (a *API) Create(ctx context.Context, s webhook.Scope, url string, events []
 		return webhook.Subscriber{}, "", err
 	}
 	creator, _ := callerID(ctx)
-	sub, err := mgr.SubscribeIn(ctx, s, webhook.Subscriber{URL: url, Secret: secret, Events: events, Paused: paused,
-		CreatedBy: creator})
+	sub, err := mgr.SubscribeIn(ctx, s, webhook.Subscriber{URL: url, Secret: secret, Events: events, Paused: paused, CreatedBy: creator})
 	if err != nil {
 		return webhook.Subscriber{}, "", err
 	}
@@ -118,9 +111,7 @@ func setPaused(sub *webhook.Subscriber, paused bool) {
 	}
 }
 
-// RotateSecret gives webhook id of scope s a generated secret, returned
-// this once; the old one keeps signing for overlap, from 0 to MaxOverlap
-// (ErrBadOverlap outside it).
+// RotateSecret gives webhook id of scope s a generated secret, returned this once.
 func (a *API) RotateSecret(ctx context.Context, s webhook.Scope, id string, overlap time.Duration) (webhook.Subscriber, string, error) {
 	if overlap < 0 || overlap > MaxOverlap {
 		return webhook.Subscriber{}, "", ErrBadOverlap
@@ -136,9 +127,7 @@ func (a *API) RotateSecret(ctx context.Context, s webhook.Scope, id string, over
 	return sub, secret, nil
 }
 
-// Replay re-queues delivery deliveryID of webhook webhookID in scope s:
-// webhook.ErrNotFound when the delivery is not that webhook's, ErrNotDead
-// unless it is dead.
+// Replay re-queues delivery deliveryID of webhook webhookID in scope s.
 func (a *API) Replay(ctx context.Context, s webhook.Scope, webhookID, deliveryID string) error {
 	mgr := a.cfg.Manager
 	d, err := mgr.DeliveryIn(ctx, s, deliveryID)

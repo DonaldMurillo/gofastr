@@ -8,6 +8,13 @@ docs:
   - framework/docs/content/building-with-agents.md
 on_change:
   - A new key, or a new rule lint enforces, changes the format section or the list under What lint refuses in primitives/README.md in the same commit, and gets a case in TestLintRefuses.
+obligations:
+  - kind: co_change
+    when: exported_api_changed
+    targets:
+      - primitives/README.md
+      - framework/docs/content/building-with-agents.md
+    why: New exported registry types, keys, or lint rules update primitives/README.md and framework/docs/content/building-with-agents.md in the same commit.
 invariants:
   - id: import-test-package-name
     rule: A tagged main helper beside a library cannot determine the package of its generated test. Conflicting ordinary package declarations fail generation.
@@ -60,6 +67,12 @@ invariants:
       - test: internal/primitives.TestProjectEnforcerSources
       - test: internal/primitives.TestProjectConfigRefusals
       - test: internal/primitives.TestProjectGoOwnership
+  - id: source-ownership-covers-every-language
+    rule: owned_source requires an owner for every non-test file a language adapter reads below its roots, in directories that start with an underscore too, and reports a Go file that owned_go also covers once. Dropping one of its roots is a reviewable registry edit.
+    enforced_by:
+      - test: internal/primitives.TestProjectSourceOwnership
+      - test: internal/primitives.TestProjectConfigRefusals
+      - test: internal/primitives.TestSourceOwnershipEdits
   - id: project-policy-review
     rule: Disabling strict mode, dropping an ownership requirement or changing configured analyzer or contract sources is a reviewable registry edit.
     enforced_by:
@@ -98,6 +111,10 @@ invariants:
       - test: internal/primitives.TestACommentedOutTestEnforcesNothing
       - test: internal/primitives.TestAHelperNamedLikeATestEnforcesNothing
       - test: internal/primitives.TestLintTestFilenamePolicy
+  - id: a-test-file-names-a-test-its-runner-runs
+    rule: An enforced_by test_file counts only when it names a test file of a language other than Go, and a test named after its file is one the file declares outside comments and strings that is not skipped, not a todo and not inside a skipped group.
+    enforced_by:
+      - test: internal/primitives.TestATestFileEnforcerNamesATestThatRuns
   - id: a-trailing-slash-is-a-tree
     rule: A code or applies entry ending in a slash covers the files of the directory tree below it and never a file of that name; any other entry is a path.Match pattern.
     enforced_by:
@@ -142,6 +159,10 @@ invariants:
     rule: Non-generated Go comment ratios across the repository and each top-level tree stay at or below their locked code and test ceilings, directing rules and rationale into primitives/ instead of code comments.
     enforced_by:
       - test: internal/primitives.TestCommentRatioStaysUnderCeiling
+  - id: test-to-prod-ratio-stays-under-ceiling
+    rule: Non-generated Go test-to-production line ratios across the repository and each top-level tree, plus the total non-generated *_test.go file count, stay at or below their locked ceilings, steering authors toward table-driven tests and shared fixtures instead of test bloat.
+    enforced_by:
+      - test: internal/primitives.TestTestToProdRatioStaysUnderCeiling
   - id: no-new-non-website-docs
     rule: Non-website markdown files outside framework/docs/content/ and examples/site/ (and under docs/) stay at or below their locked ceilings, keeping new documentation on the website and architectural rules in primitives/.
     enforced_by:
@@ -156,6 +177,46 @@ invariants:
     rule: Pinned invariant claims across crud.scope, stream.hub, and readscopebuilder stay at or above their required formal or property verification tier.
     enforced_by:
       - test: internal/primitives.TestFormalAssuranceFloor
+  - id: check-dsl-evaluates-and-catches-bypasses
+    rule: Declarative check enforcers parse and evaluate all nine bounded operations through fs.FS, rank in the formal assurance tier, follow same-package helpers and import aliases, and catch func-value indirection, defer/go call-order bypasses, escaped/branch lock orders, and wrapped type assertions.
+    enforced_by:
+      - test: internal/primitives.TestParseCheckSpec
+      - test: internal/primitives.TestCheckForbidCallAndAdversarialBypasses
+      - test: internal/primitives.TestCheckRequireCall
+      - test: internal/primitives.TestCheckForbidTypeAssertAndAdversarialBypasses
+      - test: internal/primitives.TestCheckCallOrderAndAdversarialBypasses
+      - test: internal/primitives.TestCheckLockOrderAndNoCallUnderLock
+      - test: internal/primitives.TestCheckSymbolPinForbidPatternAndFileParity
+  - id: check-scopes-reach-the-violation
+    rule: The checks for lock order, write routes, module toggles, MCP stdout, the scratch root and fixture writes still report known violations made outside the function or call they first named.
+    enforced_by:
+      - test: internal/primitives.TestChecksReachTheViolation
+  - id: a-check-reads-every-go-file-and-names-a-real-lock
+    rule: A check evaluates a file whose functions have no Go body, as an assembly declaration has none, and reports a lock it names that nothing in its scope takes.
+    enforced_by:
+      - test: internal/primitives.TestCheckDSLFunctionsWithoutABody
+      - test: internal/primitives.TestCheckDSLReportsALockNobodyTakes
+      - test: internal/primitives.TestLintRefuses
+  - id: typed-obligations-and-where-selectors
+    rule: Typed obligations validate in lint, resolve extra_tests and run_gen packages, evaluate AST-diff co_change triggers, surface manual_gate notices, track removals in DiffRules, and where site selectors narrow judged invariants while skipping Go comments.
+    enforced_by:
+      - test: internal/primitives.TestExtraTestPackagesAndManualGates
+      - test: internal/primitives.TestEvaluateCoChangeTriggers
+      - test: internal/primitives.TestDiffRulesDetectsObligationAndWhereEdits
+      - test: internal/primitives.TestWhereSiteSelectorFiltersAndSkipsComments
+      - test: internal/primitives.TestLintRefuses
+  - id: where-selectors-reach-the-violation
+    rule: A where selector matches the code that would break its rule, not only the helper that keeps it, and a changed file that cannot be read, a deleted one included, keeps its question.
+    enforced_by:
+      - test: internal/primitives.TestWhereSelectorsReachTheViolation
+      - test: internal/primitives.TestWhereSelectorKeepsTheQuestionForADeletedFile
+  - id: intent-graph-plan-and-compile-rule
+    rule: PlanWork builds a deterministic Pass-1 IntentGraph that blocks import bans and forbidden patterns while respecting negations and read-only prompts, discovers cross-package sibling symbols, and CompileRule lowers English rules into live-verified canonical check or obligation YAML.
+    enforced_by:
+      - test: internal/primitives.TestPlanWorkImportBanAndStyling
+      - test: internal/primitives.TestPlanWorkSiblingsSplitAndNeedsInfo
+      - test: internal/primitives.TestCompileRuleChecks
+      - test: internal/primitives.TestCompileRuleObligationsAndJudge
 decisions:
   - id: a-twin-is-marked-apart-by-status
     date: 2026-11-29
@@ -192,3 +253,16 @@ decisions:
         why: Historical overlays in evals/primitives carry older entries from before this rule, so putting it in Lint() would break replay eval cells unrelated to the task.
     revisit_if: Historical replay overlays in evals/primitives are updated or retired so Lint() can enforce primitive decision hygiene directly as well as north-star decision hygiene.
     upholds: [superseded-decisions-are-retired, accepted-decisions-record-date-and-rejected]
+  - id: call-checks-stop-at-simple-callbacks
+    date: 2026-12-28
+    status: accepted
+    decision: The call checks (call_order, require_call, no_call_under_lock) follow direct calls, same-package helpers and most callbacks set on the path they check. primitives/README.md gives examples of what they miss, and one more missed callback pattern is a known limit, not a defect that blocks a change.
+    rejected:
+      - option: Add each callback pattern a review finds.
+        why: Every review round found another pattern, while one registry rule uses no_call_under_lock.
+      - option: Report every call the check cannot resolve.
+        why: Calls through interfaces, channels and other packages are ordinary code, so most reports would name nothing wrong and the checks would be switched off.
+      - option: Use a type-checked pointer analysis.
+        why: It needs a tree that compiles, and these checks also run on staged files and on repositories without Go modules.
+    revisit_if: A registry rule misses a real violation because of a callback the checks do not follow.
+    upholds: [check-dsl-evaluates-and-catches-bypasses]

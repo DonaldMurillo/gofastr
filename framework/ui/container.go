@@ -4,10 +4,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
-	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
 
 // ContainerWidth picks the max-inline-size cap.
@@ -61,14 +58,6 @@ type ContainerConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var containerClasses = headless.Classes{
-	headless.PartRoot:                "fui-container",
-	headless.Part("root--size-sm"):   "fui-container--narrow",
-	headless.Part("root--size-lg"):   "fui-container--wide",
-	headless.Part("root--size-page"): "fui-container--page",
-	headless.Part("root--size-full"): "fui-container--full",
-}
-
 func containerModifierClass(cfg ContainerConfig) string {
 	class := strings.TrimSpace(cfg.Class)
 	switch cfg.Pad {
@@ -90,33 +79,7 @@ func containerModifierClass(cfg ContainerConfig) string {
 
 // Container renders a max-width wrapper.
 func Container(cfg ContainerConfig, children ...render.HTML) render.HTML {
-	size := ""
-	switch cfg.Width {
-	case ContainerNarrow:
-		size = "sm"
-	case ContainerDefault:
-	case ContainerPage:
-		size = "page"
-	case ContainerWide:
-		size = "lg"
-	case ContainerFull:
-		size = "full"
-	default:
-		panic("ui: Container unknown Width " + string(cfg.Width) +
-			`. Pick one of: narrow, "" (default), page, wide, full`)
-	}
-	class := containerModifierClass(cfg)
-	return containerStyle.WrapHTML(headless.Container(headless.ContainerProps{
-		Size:       size,
-		Tag:        cfg.As,
-		ID:         cfg.ID,
-		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id"),
-		Parts:      rootClassParts(class),
-	}, containerClasses, children...))
+	return render.Render(ContainerNode(cfg, htmlNodes(children)...))
 }
 
-var containerStyle = registry.RegisterStyle("ui-container", containerCSS)
-
-func containerCSS(_ style.Theme) string {
-	return staticCSS("container.css")
-}
+var containerStyle = registerStaticCSS("ui-container", "container.css")

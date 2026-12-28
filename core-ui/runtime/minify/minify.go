@@ -92,34 +92,54 @@ const (
 	pkFuncExpr
 )
 
-var regexKeywords = map[string]bool{
-	"return": true, "typeof": true, "instanceof": true, "in": true, "of": true,
-	"new": true, "delete": true, "void": true, "throw": true, "case": true,
-	"do": true, "else": true, "if": true, "while": true, "for": true,
-	"var": true, "let": true, "const": true, "yield": true, "await": true,
-	"switch": true,
+func isRegexKeyword(s string) bool {
+	switch s {
+	case "return", "typeof", "instanceof", "in", "of",
+		"new", "delete", "void", "throw", "case",
+		"do", "else", "if", "while", "for",
+		"var", "let", "const", "yield", "await",
+		"switch":
+		return true
+	}
+	return false
 }
 
-var asiKeywords = map[string]bool{
-	"return": true, "throw": true, "break": true, "continue": true, "yield": true,
+func isASIKeyword(s string) bool {
+	switch s {
+	case "return", "throw", "break", "continue", "yield":
+		return true
+	}
+	return false
 }
 
-var nonEndingKeywords = map[string]bool{
-	"else": true, "do": true, "try": true, "finally": true, "case": true,
-	"typeof": true, "instanceof": true, "in": true, "new": true, "delete": true,
-	"void": true, "var": true, "const": true, "if": true, "while": true,
-	"for": true, "switch": true, "with": true, "function": true, "class": true,
-	"extends": true, "import": true, "export": true, "catch": true,
+func isNonEndingKeyword(s string) bool {
+	switch s {
+	case "else", "do", "try", "finally", "case",
+		"typeof", "instanceof", "in", "new", "delete",
+		"void", "var", "const", "if", "while",
+		"for", "switch", "with", "function", "class",
+		"extends", "import", "export", "catch":
+		return true
+	}
+	return false
 }
 
-var objectAfterKeyword = map[string]bool{
-	"return": true, "typeof": true, "instanceof": true, "in": true, "of": true,
-	"new": true, "delete": true, "void": true, "throw": true, "case": true,
-	"yield": true, "await": true,
+func isObjectAfterKeyword(s string) bool {
+	switch s {
+	case "return", "typeof", "instanceof", "in", "of",
+		"new", "delete", "void", "throw", "case",
+		"yield", "await":
+		return true
+	}
+	return false
 }
 
-var controlKeywords = map[string]bool{
-	"if": true, "while": true, "for": true, "with": true,
+func isControlKeyword(s string) bool {
+	switch s {
+	case "if", "while", "for", "with":
+		return true
+	}
+	return false
 }
 
 func isIdentStart(c byte) bool {
@@ -234,7 +254,7 @@ func (m *minifier) prevAllowsRegex() bool {
 	}
 	switch m.lastKind {
 	case tkIdent:
-		return !m.lastProp && regexKeywords[m.lastIdent]
+		return !m.lastProp && isRegexKeyword(m.lastIdent)
 	case tkNumber, tkString, tkRegex:
 		return false
 	case tkPunct:
@@ -260,7 +280,7 @@ func (m *minifier) endsExpr() bool {
 		if m.lastProp || m.inClassBody() {
 			return true
 		}
-		return !asiKeywords[m.lastIdent] && !nonEndingKeywords[m.lastIdent]
+		return !isASIKeyword(m.lastIdent) && !isNonEndingKeyword(m.lastIdent)
 	case tkNumber, tkString, tkRegex:
 		return true
 	case tkPunct:
@@ -325,7 +345,7 @@ func (m *minifier) emitSep(firstByte byte) {
 		return
 	}
 	if m.sawNewline {
-		if m.lastKind == tkIdent && !m.lastProp && asiKeywords[m.lastIdent] {
+		if m.lastKind == tkIdent && !m.lastProp && isASIKeyword(m.lastIdent) {
 			m.out.WriteByte('\n')
 			return
 		}
@@ -350,13 +370,26 @@ func (m *minifier) emitIdent() {
 	}
 	stmt := m.atStatementStart()
 	afterAsync := m.lastKind == tkIdent && !m.lastProp && m.lastIdent == "async"
-	ctrl := controlKeywords[kw] || (kw == "await" && m.ctrlPending && m.lastIdent == "for")
+	ctrl := isControlKeyword(kw) || (kw == "await" && m.ctrlPending && m.lastIdent == "for")
 	if kw == "const" && m.constIsDeclaration() && m.nextStartsBinding() {
 		ident = "let"
 	}
 	m.emitSep(ident[0])
 	m.out.WriteString(ident)
+	m.updateIdentPending(kw, stmt, afterAsync)
+	m.ctrlPending = ctrl
+	m.lastArrow = false
+	m.lastColonCase = false
+	m.lastIdentStmt = stmt && !prop
+	m.lastProp = prop
+	m.lastKind = tkIdent
+	m.lastByte = ident[len(ident)-1]
+	m.lastIdent = ident
+	m.lastWasIncDec = false
+	m.hasEmitted = true
+}
 
+func (m *minifier) updateIdentPending(kw string, stmt, afterAsync bool) {
 	switch {
 	case kw == "function":
 		m.funcPending = pkFuncExpr
@@ -376,16 +409,6 @@ func (m *minifier) emitIdent() {
 	case (kw == "case" || kw == "default") && m.topBrace() != bkObject:
 		m.casePending = true
 	}
-	m.ctrlPending = ctrl
-	m.lastArrow = false
-	m.lastColonCase = false
-	m.lastIdentStmt = stmt && !prop
-	m.lastProp = prop
-	m.lastKind = tkIdent
-	m.lastByte = ident[len(ident)-1]
-	m.lastIdent = ident
-	m.lastWasIncDec = false
-	m.hasEmitted = true
 }
 
 func scanIdent(src string, i int) int {
@@ -478,31 +501,35 @@ func (m *minifier) openBraceKind() braceKind {
 	}
 	switch m.lastKind {
 	case tkPunct:
-		switch m.lastByte {
-		case ')':
-			if m.lastParen == pkFuncExpr {
-				return bkFuncExpr
-			}
-			return bkBlock
-		case '>':
-			if m.lastArrow {
-				return bkArrow
-			}
-		case ';', '{', '}', ']':
-			return bkBlock
-		case ':':
-			if m.lastColonCase {
-				return bkBlock
-			}
-		}
-		return bkObject
+		return m.openBraceAfterPunct()
 	case tkIdent:
-		if !m.lastProp && objectAfterKeyword[m.lastIdent] &&
-			!(asiKeywords[m.lastIdent] && m.sawNewline) {
+		if !m.lastProp && isObjectAfterKeyword(m.lastIdent) &&
+			!(isASIKeyword(m.lastIdent) && m.sawNewline) {
 			return bkObject
 		}
 	}
 	return bkBlock
+}
+
+func (m *minifier) openBraceAfterPunct() braceKind {
+	switch m.lastByte {
+	case ')':
+		if m.lastParen == pkFuncExpr {
+			return bkFuncExpr
+		}
+		return bkBlock
+	case '>':
+		if m.lastArrow {
+			return bkArrow
+		}
+	case ';', '{', '}', ']':
+		return bkBlock
+	case ':':
+		if m.lastColonCase {
+			return bkBlock
+		}
+	}
+	return bkObject
 }
 
 func (m *minifier) nextStartsBinding() bool {

@@ -3,10 +3,11 @@ package migrate
 import (
 	"fmt"
 	"maps"
-	"regexp"
+
 	"slices"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
@@ -66,7 +67,7 @@ func sqlitePragma(fn, table string) (string, error) {
 
 func sqliteMaster(table string) string {
 	if s, _ := splitTable(table); s != "" {
-		return s + ".sqlite_master"
+		return ddlIdent(s) + ".sqlite_master"
 	}
 	return "sqlite_master"
 }
@@ -74,8 +75,7 @@ func sqliteMaster(table string) string {
 // pgTableRefs renders a catalog-join VALUES list t(i, s, n): position,
 // folded schema (NULL for the search path) and folded name, from $1.
 func pgTableRefs(tables []string) (string, []any) {
-	rows := make([]string, len(tables))
-	args := make([]any, 0, 3*len(tables))
+	rows, args := make([]string, len(tables)), make([]any, 0, 3*len(tables))
 	for i, t := range tables {
 		s, n := splitTable(t)
 		var schema any
@@ -145,7 +145,7 @@ func uncutKey(ent *entity.Entity, cols []string, dialect Dialect) []string {
 	return out
 }
 
-var reCreateObject = regexp.MustCompile(`(?is)^\s*CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX|TRIGGER)\s+(?:IF\s+NOT\s+EXISTS\s+)?`)
+var reCreateObject = lazyre.Pattern{Expr: `(?is)^\s*CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX|TRIGGER)\s+(?:IF\s+NOT\s+EXISTS\s+)?`}
 
 func inSchema(ddl, schema string) string {
 	if schema == "" {

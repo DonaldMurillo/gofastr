@@ -161,40 +161,58 @@ func (m *MemoryStore) UpdateDeliveryApplied(_ context.Context, d Delivery) (bool
 	return true, nil
 }
 
-func (m *MemoryStore) ListDeliveries(_ context.Context, subscriberID string, limit int) ([]Delivery, error) {
+func (m *MemoryStore) listDeliveriesWhere(keep func(Delivery) bool, less func(Delivery, Delivery) bool, limit int) []Delivery {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	out := []Delivery{}
 	for _, d := range m.deliveries {
-		if subscriberID != "" && d.SubscriberID != subscriberID {
+		if !keep(d) {
 			continue
 		}
 		d.Payload = cloneBytes(d.Payload)
 		out = append(out, d)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	sort.Slice(out, func(i, j int) bool { return less(out[i], out[j]) })
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
 	}
-	return out, nil
+	return out
+}
+
+func newestFirst(a, b Delivery) bool { return a.CreatedAt.After(b.CreatedAt) }
+
+func isDeliveryDue(d Delivery, now time.Time) bool {
+	return d.Status == StatusPending && (d.NextAttemptAt.IsZero() || !d.NextAttemptAt.After(now))
+}
+
+func (m *MemoryStore) ListDeliveries(_ context.Context, subscriberID string, limit int) ([]Delivery, error) {
+	return m.listDeliveriesWhere(func(d Delivery) bool {
+		return subscriberID == "" || d.SubscriberID == subscriberID
+	}, newestFirst, limit), nil
+}
+
+// LastDeliveryForEvent returns the most recently created delivery for
+// subscriberID with the exact event name, or (nil, nil) if none exists.
+func (m *MemoryStore) LastDeliveryForEvent(_ context.Context, subscriberID, event string) (*Delivery, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var latest *Delivery
+	for _, d := range m.deliveries {
+		if d.SubscriberID != subscriberID || d.Event != event {
+			continue
+		}
+		if latest == nil || d.CreatedAt.After(latest.CreatedAt) {
+			cp := d
+			cp.Payload = cloneBytes(d.Payload)
+			latest = &cp
+		}
+	}
+	return latest, nil
 }
 
 // ListDeadDeliveries implements ReplayableStore.
 func (m *MemoryStore) ListDeadDeliveries(_ context.Context, limit int) ([]Delivery, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	out := []Delivery{}
-	for _, d := range m.deliveries {
-		if d.Status == StatusDead {
-			d.Payload = cloneBytes(d.Payload)
-			out = append(out, d)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
-	if limit > 0 && len(out) > limit {
-		out = out[:limit]
-	}
-	return out, nil
+	return m.listDeliveriesWhere(func(d Delivery) bool { return d.Status == StatusDead }, newestFirst, limit), nil
 }
 
 // ResetDelivery implements ReplayableStore.
@@ -205,9 +223,7 @@ func (m *MemoryStore) ResetDelivery(_ context.Context, id string) error {
 	if !ok || d.Status != StatusDead {
 		return nil
 	}
-	d.Status = StatusPending
-	d.Attempts = 0
-	d.LastError = ""
+	d.Status, d.Attempts, d.LastError = StatusPending, 0, ""
 	d.NextAttemptAt = time.Now().UTC()
 	d.UpdatedAt = d.NextAttemptAt
 	m.deliveries[id] = d
@@ -215,24 +231,7 @@ func (m *MemoryStore) ResetDelivery(_ context.Context, id string) error {
 }
 
 func (m *MemoryStore) DueDeliveries(_ context.Context, now time.Time, limit int) ([]Delivery, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	out := []Delivery{}
-	for _, d := range m.deliveries {
-		if d.Status != StatusPending {
-			continue
-		}
-		if !d.NextAttemptAt.IsZero() && d.NextAttemptAt.After(now) {
-			continue
-		}
-		d.Payload = cloneBytes(d.Payload)
-		out = append(out, d)
-	}
-	sort.Slice(out, func(i, j int) bool { return dueDeliveryLess(out[i], out[j]) })
-	if limit > 0 && len(out) > limit {
-		out = out[:limit]
-	}
-	return out, nil
+	return m.listDeliveriesWhere(func(d Delivery) bool { return isDeliveryDue(d, now) }, dueDeliveryLess, limit), nil
 }
 
 func dueDeliveryLess(a, b Delivery) bool {
@@ -247,26 +246,17 @@ func dueDeliveryLess(a, b Delivery) bool {
 
 // ClaimDueDeliveries implements LeasedStore under the store's lock.
 func (m *MemoryStore) ClaimDueDeliveries(_ context.Context, now time.Time, limit int, leasePeriod time.Duration) ([]Delivery, error) {
-	if leasePeriod < 0 {
-		return nil, fmt.Errorf("webhook: MemoryStore.ClaimDueDeliveries: leasePeriod must be >= 0 (got %v)", leasePeriod)
-	}
-	if leasePeriod == 0 {
-		leasePeriod = 30 * time.Second
-	}
-	if limit <= 0 {
-		limit = 32
+	leasePeriod, limit, err := normalizeClaimArgs("MemoryStore", limit, leasePeriod)
+	if err != nil {
+		return nil, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	candidates := make([]Delivery, 0)
 	for _, d := range m.deliveries {
-		if d.Status != StatusPending {
-			continue
+		if isDeliveryDue(d, now) {
+			candidates = append(candidates, d)
 		}
-		if !d.NextAttemptAt.IsZero() && d.NextAttemptAt.After(now) {
-			continue
-		}
-		candidates = append(candidates, d)
 	}
 	sort.Slice(candidates, func(i, j int) bool { return dueDeliveryLess(candidates[i], candidates[j]) })
 	if len(candidates) > limit {
@@ -276,13 +266,25 @@ func (m *MemoryStore) ClaimDueDeliveries(_ context.Context, now time.Time, limit
 	for i := range candidates {
 		d := &candidates[i]
 		d.Attempts++
-		d.NextAttemptAt = leaseUntil
-		d.UpdatedAt = leaseUntil
+		d.NextAttemptAt, d.UpdatedAt = leaseUntil, leaseUntil
 		m.deliveries[d.ID] = *d
 		d.Payload = cloneBytes(d.Payload)
 		d.claimedUntil = leaseUntil
 	}
 	return candidates, nil
+}
+
+func normalizeClaimArgs(storeName string, limit int, leasePeriod time.Duration) (time.Duration, int, error) {
+	if leasePeriod < 0 {
+		return 0, 0, fmt.Errorf("webhook: %s.ClaimDueDeliveries: leasePeriod must be >= 0 (got %v)", storeName, leasePeriod)
+	}
+	if leasePeriod == 0 {
+		leasePeriod = 30 * time.Second
+	}
+	if limit <= 0 {
+		limit = 32
+	}
+	return leasePeriod, limit, nil
 }
 
 func (m *MemoryStore) releaseClaim(_ context.Context, d Delivery, now time.Time) error {
@@ -293,8 +295,7 @@ func (m *MemoryStore) releaseClaim(_ context.Context, d Delivery, now time.Time)
 		return nil
 	}
 	cur.Attempts--
-	cur.NextAttemptAt = now
-	cur.UpdatedAt = now
+	cur.NextAttemptAt, cur.UpdatedAt = now, now
 	m.deliveries[d.ID] = cur
 	return nil
 }
@@ -320,24 +321,23 @@ func reapMatching[K comparable, V any](m map[K]V, match func(V) bool) int64 {
 	return n
 }
 
+func memoryDeployFindings(shape deploy.Shape, repProblem, scaleProblem, fix string) []deploy.Finding {
+	var out []deploy.Finding
+	if shape.Replicated() {
+		out = append(out, deploy.Finding{Refuse: true, Problem: repProblem, Fix: fix})
+	}
+	if shape.ScaleToZero {
+		out = append(out, deploy.Finding{Refuse: true, Problem: scaleProblem, Fix: fix})
+	}
+	return out
+}
+
 // CheckDeployShape refuses replicas, which each keep their own subscribers
 // and deliveries, and a host that stops the app, which loses pending
 // retries.
 func (m *MemoryStore) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
-	var out []deploy.Finding
-	if shape.Replicated() {
-		out = append(out, deploy.Finding{
-			Refuse:  true,
-			Problem: "The in-memory webhook store keeps subscribers and deliveries in one process, so a subscriber added on one replica gets no events another replica sends.",
-			Fix:     "Use webhook.NewSQLStore.",
-		})
-	}
-	if shape.ScaleToZero {
-		out = append(out, deploy.Finding{
-			Refuse:  true,
-			Problem: "The in-memory webhook store loses every subscriber and pending retry each time the host stops the idle app.",
-			Fix:     "Use webhook.NewSQLStore.",
-		})
-	}
-	return out
+	return memoryDeployFindings(shape,
+		"The in-memory webhook store keeps subscribers and deliveries in one process, so a subscriber added on one replica gets no events another replica sends.",
+		"The in-memory webhook store loses every subscriber and pending retry each time the host stops the idle app.",
+		"Use webhook.NewSQLStore.")
 }

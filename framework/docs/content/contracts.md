@@ -8,7 +8,7 @@ gofastr verify
 
 ## Capabilities & CLI flags
 
-Run all rules, or pass one or more capabilities (or short aliases like `a11y`, `sec`, `perf`, `arch`, `test`, `perms`, `entity`, `route`, `ui`, `db`, `guidance`):
+Run all rules, or pass one or more capabilities (or short aliases like `a11y`, `sec`, `perf`, `arch`, `test`, `tests`, `coverage`, `perms`, `authz`, `entity`, `route`, `routes`, `render`, `ui`, `db`, `guidance`, `idiomatic`, plus `meta`):
 
 ```bash
 gofastr verify routing security
@@ -35,10 +35,29 @@ gofastr verify --report                   # what the project uses, and why it wr
 | `performance` | Per-call `regexp.Compile`, N+1 queries, reflection on the request path |
 | `testing` | Routes, permissions, roles, entity ops, hooks, and event subscribers unexercised by tests; coverage floor |
 | `ai` | Hand-rolled CRUD, write routes by hand for a declared entity (`GOFASTR2004`), components and JavaScript the framework already has (`GOFASTR2005`, `GOFASTR2006`), reimplementing built-in batteries, raw SQL bypassing entity scoping |
+| `meta` | Suppression directive checks: missing reasons (`GOFASTR0001`), stale suppressions (`GOFASTR0002`), unknown rules (`GOFASTR0003`), and file-level waivers on vet analyzers (`GOFASTR0004`) |
 
 The entity rules read `CRUD` from source: a literal such as `boolPtr(false)`, or `&noCRUD` when `noCRUD` is a local variable, or an unexported variable of the same package, that only ever holds `true` or only ever holds `false`. Taking the variable's address anywhere outside an `app.Entity` or `app.GroupEntity` call makes it unreadable. When a value cannot be read, such as `Exposure: headless()` or a variable set from the environment, `GOFASTR1901` still reports unscoped personal data and says it could not read the setting. `GOFASTR1701` and `GOFASTR1703` stay quiet, because they state that the routes are off or on.
 
 `GOFASTR1902` accepts any middleware on the route's group, or a guard around its handler. It also finds the guard inside `http.HandlerFunc`, or another `net/http` function that takes only the handler, and inside a middleware a framework package returned, such as `middleware.Timeout(d)`. A guarded handler inside your own wrapper is still reported, because the rule does not read whether the wrapper calls it. Put the guard outside: `auth.RequireSession()(logged(h))`, not `logged(auth.RequireSession()(h))`. In `middleware.Chain`, list the guard before your own middleware.
+
+For `GOFASTR1902` and `GOFASTR1906`, a guard passed to `Use` on the app, a router, or a group covers every route on it and on the groups made from it, registered before the call, or after it when no `return`, `goto`, or `break` or `continue` out of the block lies between the two: `admin.Use(auth.RequireSession())`. The guards verify recognizes are `RequirePermission` from `framework` or `framework/access`, and `RequireAuth`, `RequireRole` and `RequireSession` from `battery/auth`, alone or in a `middleware.Chain`. The `Use` call has to stand in the same block as the variable's declaration, or directly in the function body when the router is a parameter. A `Use` inside an `if`, in another function, or on a variable that is assigned again later does not count.
+
+A local `Scope` binding takes precedence over a package variable of the same name. When verify cannot read the local value, for example a parameter or helper result, `GOFASTR1905` skips the missing-scope check. `GOFASTR1901` still reports exposed personal data without a visible isolation policy.
+
+`GOFASTR1905` also recognizes `tenant.WithMultiTenant` and `framework.WithMultiTenant` on a registered entity. `app.Entity` returns the app. To identify the entity, verify follows a local pointer from `app.Registry.Get("projects")` after `app.Entity("projects", …)` in the same block. Use the same app and literal name and apply the wrapper unconditionally. A separate `entity.Define` creates a different pointer. A wrapped entity still needs tenant middleware.
+
+When a registry lookup uses a dynamic name in a loop or a helper applies the wrapper, verify may be unable to identify the affected entity. It then treats that scope as unreadable. This skips the missing-scope error for possible matches while keeping the personal-data check active. A lookup for a different literal name does not excuse a missing scope.
+
+Verify follows direct calls to functions and methods in the scanned module, including a caller that passes the same app first to registration and then to wrapping. For example, after `app.Entity("projects", …)`, both `tenancy.Scope(app)` and `m.Register(app)` can supply an indirect wrapper. Verify matches imported packages by path, including aliases and dot imports. Inside a nested block, it uses the local declaration visible at the call to identify the app and method receiver. Use an explicit type, a composite literal, or `new` for the receiver. In a method expression such as `(*tenancy.Module).Register(m, app)`, verify treats the first argument as the receiver. A method name alone cannot establish a match. The check ignores unused helpers, deferred calls, and calls inside conditional branches. It counts initializer calls before the condition of an if, switch, or for statement, then stops at a possible early return or branch that could skip a later call.
+
+For `GOFASTR1905`, you can install `tenant.ResolveMiddleware` or `tenant.TenantMiddleware` directly, through a variable in the same package, or through an exported variable from another package in the module. Importing the package alone does not install the middleware. Within a function the check also follows a field, indexed element, or pointer when the same expression is used to store and install the middleware, for example `srv.tenantMW = tenant.ResolveMiddleware(resolve)` followed by `app.Use(srv.tenantMW)`. Storing a handler or passing it directly to a recognized standard logging call does not count as installation. Changing the index between storage and use invalidates the match. Calls into application helpers can install middleware, so the analyzer counts a handler passed to one as used without inspecting the helper body.
+
+`GOFASTR1906` checks sensitive GET screens registered with `RegisterScreen` or on a group whose construction it can trace in the same file. If several functions assign a package variable, a visible assignment without a policy can trigger a warning even when another function assigns a guarded group. The check skips groups with unknown origins, such as parameters, fields, or variables defined in another file.
+
+A sensitive path segment such as `admin`, `users` or `billing` is reported unless `docs`, `health`, `metrics`, `public`, `register` or `signup` comes before it: `/docs/admin` is quiet, `/admin/docs` is not. `login`, `signin` and `logout` make a path quiet wherever they stand, because `/admin/login` has to be open.
+
+`GOFASTR2008` reads a cookie's name as words split at `_`, `-` and `.`, and reports it when one word names a session or token, such as `session`, `sid`, `auth` or `sessionid`. `app_session` is reported; `sidebar_collapsed` and `author_filter` are not.
 
 `gofastr build` also runs contracts and fails on error-severity findings (`--no-contracts` skips it).
 
@@ -114,6 +133,15 @@ The question then moves to "Answered in the code" with your reason beside it.
 
 `--report` reads the source without running it. When a variable that sets `CRUD` changes, or a function returns the value, the report says "set CRUD in a way verify cannot read" and does not guess.
 
+## Verify with the code audit
+
+`gofastr verify --audit` also runs [`gofastr audit code`](audit-ui.md) and prints its report after the contracts.
+
+- **Exit 1** when either one has a blocking finding. The audit can block when every contract holds, through your own `code_audit.rules` or a promoted rule.
+- **Exit 2** when the `code_audit:` section of `gofastr.settings.yml` cannot be read.
+- **Nudges do not change the exit code.**
+- **`--json` adds `code_audit`**, and `passed` is false when the audit blocks.
+
 ## Suppressions, config & baselines
 
 Every rule runs at its declared severity by default. Relaxations must leave a written trace:
@@ -160,7 +188,7 @@ Record existing debt once so CI fails only on *new* findings:
 gofastr verify --strict --baseline-write
 ```
 
-This atomically writes `.gofastr-contracts-baseline.json` (keyed by `(rule, file)`, not line numbers, so formatting edits don't churn it). Commit it to the repo—`gofastr verify`, `gofastr build`, `gofastr dev`, and MCP `contracts_verify` all read that conventional path. When you fix baselined debt, verify nudges you to re-record so the ratchet tightens. (`--baseline-write` refuses `--sarif` or filtered runs so you never accidentally drop accepted debt.)
+This atomically writes `.gofastr-contracts-baseline.json` (keyed by `(rule, file)`, not line numbers, so formatting edits don't churn it). Commit it to the repo—`gofastr verify`, `gofastr build`, `gofastr dev`, and MCP `contracts_verify` all read that conventional path. When you fix baselined debt, verify nudges you to re-record so the ratchet tightens. (`--baseline-write` refuses `--sarif`, `--report`, and `--rule` / capability / `--analyzer` filters so you never accidentally drop accepted debt; `--changed` is not refused and is ignored during `--baseline-write`, which always writes the full-tree baseline before change narrowing.)
 
 ## Owned-style rules (`*.style.css`)
 

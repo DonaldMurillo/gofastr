@@ -6,6 +6,7 @@ code:
   - cmd/primitives/assurance.go
   - cmd/primitives/check.go
   - cmd/primitives/index.go
+  - cmd/primitives/plan.go
   - cmd/primitives/enforcement_test.go
   - cmd/primitives/main_test.go
   - cmd/primitives/about_test.go
@@ -73,7 +74,6 @@ invariants:
       - test: cmd/primitives.TestPreCommitPrimitivesGateUsesCommitIndex
       - test: cmd/primitives.TestAntigravityHookAndStopWireFormat
       - test: cmd/primitives.TestCodexHookAndStopWireFormat
-      - test: internal/reviewgate.TestPromptIncludesPrimitivesCheckPacket
   - id: check-and-stop-flag-rule-edits
     rule: check and stop flag diffs that edit, remove, or supersede an existing invariant or accepted decision in a primitive.yml or northstar file, so rule weakening is escalated rather than slipped past lint.
     enforced_by:
@@ -131,3 +131,9 @@ invariants:
     rule: assurance reports the verification tier breakdown (formal, property, example, judged) for the whole registry, a north star, or a primitive subtree, as text or JSON, and exits 2 on unknown targets or flags.
     enforced_by:
       - test: cmd/primitives.TestAssuranceCommand
+  - id: plan-compile-rule-and-obligations-cli
+    rule: plan and compile-rule emit WorkPlan and CompiledRule text or JSON (plan exiting 1 when blocked), check --staged enforces check DSL and co_change obligations from index blobs, judge prints matched where sites, and stop runs extra_tests packages from changed primitives.
+    enforced_by:
+      - test: cmd/primitives.TestPlanAndCompileRuleCLI
+      - test: cmd/primitives.TestCheckStagedBlocksCheckDSLAndCoChange
+      - test: cmd/primitives.TestStopRunsExtraTestsAndJudgePrintsWhereSites

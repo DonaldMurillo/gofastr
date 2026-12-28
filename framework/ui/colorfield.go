@@ -6,6 +6,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -77,10 +78,7 @@ func ColorField(cfg ColorFieldConfig) render.HTML {
 
 	rootAttrs := html.SafeExtraAttrs(cfg.ExtraAttrs)
 
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 
 	return colorFieldStyle.WrapHTML(headless.Color(headless.ColorProps{
 		Name:        cfg.Name,
@@ -97,11 +95,11 @@ func ColorField(cfg ColorFieldConfig) render.HTML {
 				headless.PartAffixSwatch: swatchAttrs,
 			},
 		},
-		Strings: StringsFor(ctx),
-	}, withRootClass(colorClasses, cfg.Class)))
+		Strings: stringsForReadOnly(ctx),
+	}, withRootClass(colorClasses.get(), cfg.Class)))
 }
 
-var colorFieldStyle = registry.RegisterStyle("ui-color-field", colorFieldCSS)
+var colorFieldStyle = registry.LazyStyle{Name: "ui-color-field", CSS: colorFieldCSS}
 
 func colorFieldCSS(theme style.Theme) string {
 	return staticCSS("colorField.css") + style.TextControlCSS(".fui-color__text", theme) + staticCSS("colorField_2.css")

@@ -17,6 +17,7 @@ import (
 type merge struct {
 	repo, number string
 	stack        bool // lands the pull requests below it too
+	layered      bool // finds those layers itself, so GitHub has to list them
 	permitted    bool // quotes the user's permission
 }
 
@@ -62,7 +63,7 @@ func (in input) script() string {
 }
 
 var (
-	mergeTool  = regexp.MustCompile(`(?i)merge_pull_request|enable_(?:pr_)?auto_merge`)
+	mergeTool  = regexp.MustCompile(`(?i)merge_pull_request|pull_request_merge$|enable_(?:pr_)?auto_merge`)
 	apiMerge   = regexp.MustCompile(`^(.*?)pulls/([^/]+)/(merge-async|merge|ccr/auto_merge)(?:[?#].*)?$`)
 	graphMerge = regexp.MustCompile(`\b(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b`)
 	putFlag    = regexp.MustCompile(`(?i)^(?:-X|--method=|--request=)["']?PUT$`)
@@ -105,13 +106,16 @@ func merges(ev event, origin func(dir string) string) []merge {
 		tool, in = ev.ToolCall.Name, ev.ToolCall.Args
 	}
 	if mergeTool.MatchString(tool) {
-		repo := in.text("repository_full_name")
+		repo := in.text("repository_full_name", "repository")
 		if repo == "" {
 			repo = in.text("owner") + "/" + in.text("repo")
 		}
+		stack := in["stack"] != nil && in["stack"] != false
 		return []merge{{
-			repo:   cleanRepo(repo),
-			number: cleanNumber(in.text("pullNumber", "pull_number", "pr_number", "number")),
+			repo:    cleanRepo(repo),
+			number:  cleanNumber(in.text("pullNumber", "pull_number", "pr_number", "number")),
+			stack:   stack,
+			layered: stack,
 		}}
 	}
 	s := shell{place: place{dir: ev.CWD}, origin: origin}

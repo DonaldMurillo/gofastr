@@ -95,19 +95,7 @@ func renderOASDKJSFiles(spec oaSDKSpec) []GeneratedFile {
 	fmt.Fprintf(&js, "/** APIPrefix is the path the document's servers[0].url puts before every operation's path. */\nexport const APIPrefix = %s;\n\n", jsQuote(spec.API.APIPrefix))
 	js.WriteString(jsOAClientHead)
 	for _, op := range spec.Ops {
-		desc, err := json.Marshal(oaJSDescribe(op))
-		if err != nil {
-			panic(fmt.Sprintf("appgen: encode the %s descriptor: %v", op.JSName, err))
-		}
-		var args []string
-		params, body := "{}", "undefined"
-		if op.ParamsType != "" {
-			args, params = append(args, "params"), "params"
-		}
-		if op.Body != nil || op.BodyKind == "binary" {
-			args, body = append(args, "body"), "body"
-		}
-		fmt.Fprintf(&js, "  /** %s */\n  async %s(%s) {\n    return this._call(%s, %s, %s);\n  }\n\n", jsOADoc(op), op.JSName, strings.Join(args, ", "), desc, params, body)
+		writeOASDKJSMethod(&js, op)
 	}
 	js.WriteString(jsOAClientTail)
 
@@ -115,58 +103,11 @@ func renderOASDKJSFiles(spec oaSDKSpec) []GeneratedFile {
 	dts.WriteString("export declare const APIPrefix: string;\n\n")
 	spec.Types.renderTS(&dts)
 	for _, op := range spec.Ops {
-		if !token.IsIdentifier(op.ParamsType) {
-			continue
-		}
-		fmt.Fprintf(&dts, "export interface %s {\n", op.ParamsType)
-		for _, p := range slices.Concat(op.PathParams, op.QueryParams, op.HeaderParams) {
-			opt := "?"
-			if p.Required {
-				opt = ""
-			}
-			fmt.Fprintf(&dts, "  %s%s: %s;\n", jsQuote(p.Name), opt, oaTSParamType(p))
-		}
-		dts.WriteString("}\n\n")
+		writeOASDKTSParams(&dts, op)
 	}
 	dts.WriteString("export declare class Client {\n  constructor(opts: { baseURL: string; token?: string; fetch?: typeof fetch; maxBlobBytes?: number });\n  baseURL: string;\n  token: string;\n  /** The most bytes a binary answer is read into a Blob from (default 32 MiB). */\n  maxBlobBytes: number;\n")
 	for _, op := range spec.Ops {
-		var args []string
-		bodyRequired := op.BodyRequired && (op.Body != nil || op.BodyKind == "binary")
-		switch {
-		case op.ParamsType == "":
-		case oaHasRequiredParam(op):
-			args = append(args, "params: "+op.ParamsType)
-		case bodyRequired:
-			args = append(args, "params: "+op.ParamsType+" | undefined")
-		default:
-			args = append(args, "params?: "+op.ParamsType)
-		}
-		switch {
-		case op.Body != nil:
-			opt := "?"
-			if op.BodyRequired {
-				opt = ""
-			}
-			bodyType := op.Body.tsExpr()
-			if op.BodyNullable && bodyType != "unknown" {
-				bodyType += " | null"
-			}
-			args = append(args, "body"+opt+": "+bodyType)
-		case op.BodyKind == "binary":
-			opt := "?"
-			if op.BodyRequired {
-				opt = ""
-			}
-			args = append(args, "body"+opt+": Blob | ArrayBuffer | ArrayBufferView")
-		}
-		result := "null"
-		switch op.Result {
-		case "json":
-			result = op.ResultType.tsExpr() + " | null"
-		case "binary":
-			result = "Blob"
-		}
-		fmt.Fprintf(&dts, "  /** %s */\n  %s(%s): Promise<%s>;\n", jsOADoc(op), op.JSName, strings.Join(args, ", "), result)
+		writeOASDKTSMethod(&dts, op)
 	}
 	dts.WriteString("  /** Raw escape hatch: same base URL, token header and error handling. Returns the parsed JSON body (or null). */\n  do(method: string, path: string, body?: unknown): Promise<unknown>;\n}\n")
 
@@ -175,6 +116,80 @@ func renderOASDKJSFiles(spec oaSDKSpec) []GeneratedFile {
 		{Name: "client.d.ts", Content: dts.String()},
 		{Name: "README.md", Content: renderOASDKJSReadme(spec)},
 	}
+}
+
+func writeOASDKJSMethod(js *strings.Builder, op oaSDKOp) {
+	desc, err := json.Marshal(oaJSDescribe(op))
+	if err != nil {
+		panic(fmt.Sprintf("appgen: encode the %s descriptor: %v", op.JSName, err))
+	}
+	var args []string
+	params, body := "{}", "undefined"
+	if op.ParamsType != "" {
+		args, params = append(args, "params"), "params"
+	}
+	if op.Body != nil || op.BodyKind == "binary" {
+		args, body = append(args, "body"), "body"
+	}
+	fmt.Fprintf(js, "  /** %s */\n  async %s(%s) {\n    return this._call(%s, %s, %s);\n  }\n\n", jsOADoc(op), op.JSName, strings.Join(args, ", "), desc, params, body)
+}
+
+func writeOASDKTSParams(dts *strings.Builder, op oaSDKOp) {
+	if !token.IsIdentifier(op.ParamsType) {
+		return
+	}
+	fmt.Fprintf(dts, "export interface %s {\n", op.ParamsType)
+	for _, p := range slices.Concat(op.PathParams, op.QueryParams, op.HeaderParams) {
+		opt := "?"
+		if p.Required {
+			opt = ""
+		}
+		fmt.Fprintf(dts, "  %s%s: %s;\n", jsQuote(p.Name), opt, oaTSParamType(p))
+	}
+	dts.WriteString("}\n\n")
+}
+
+func writeOASDKTSMethod(dts *strings.Builder, op oaSDKOp) {
+	var args []string
+	bodyRequired := op.BodyRequired && (op.Body != nil || op.BodyKind == "binary")
+	switch {
+	case op.ParamsType == "":
+	case oaHasRequiredParam(op):
+		args = append(args, "params: "+op.ParamsType)
+	case bodyRequired:
+		args = append(args, "params: "+op.ParamsType+" | undefined")
+	default:
+		args = append(args, "params?: "+op.ParamsType)
+	}
+	if arg := oaTSBodyArg(op); arg != "" {
+		args = append(args, arg)
+	}
+	result := "null"
+	switch op.Result {
+	case "json":
+		result = op.ResultType.tsExpr() + " | null"
+	case "binary":
+		result = "Blob"
+	}
+	fmt.Fprintf(dts, "  /** %s */\n  %s(%s): Promise<%s>;\n", jsOADoc(op), op.JSName, strings.Join(args, ", "), result)
+}
+
+func oaTSBodyArg(op oaSDKOp) string {
+	opt := "?"
+	if op.BodyRequired {
+		opt = ""
+	}
+	if op.Body != nil {
+		bodyType := op.Body.tsExpr()
+		if op.BodyNullable && bodyType != "unknown" {
+			bodyType += " | null"
+		}
+		return "body" + opt + ": " + bodyType
+	}
+	if op.BodyKind == "binary" {
+		return "body" + opt + ": Blob | ArrayBuffer | ArrayBufferView"
+	}
+	return ""
 }
 
 func oaHasRequiredParam(op oaSDKOp) bool {

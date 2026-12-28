@@ -5,17 +5,17 @@ import (
 	"go/token"
 	"go/types"
 	"iter"
-	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
+
+	"golang.org/x/tools/go/analysis"
+	"golang.org/x/tools/go/types/typeutil"
 
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/astx"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/dominance"
-	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/pathflow"
-	"golang.org/x/tools/go/analysis"
-	"golang.org/x/tools/go/types/typeutil"
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/facts"
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/localflow"
 )
 
 type rawJSONErr struct{}
@@ -46,204 +46,195 @@ type fnOrigins struct {
 	*originCtx
 	fd     *ast.FuncDecl
 	params map[types.Object]bool
-	defs   map[types.Object][]errDef
+	defs   *localflow.DefIndex
 	busy   map[types.Object]bool
 	args   map[types.Object]origin
 }
 
-type errDef struct {
-	pos token.Pos
-	rhs ast.Expr
-}
-
 func (c *originCtx) forFunc(fd *ast.FuncDecl) *fnOrigins {
-	f := &fnOrigins{originCtx: c, fd: fd, params: map[types.Object]bool{}, defs: map[types.Object][]errDef{}, busy: map[types.Object]bool{}}
-	if fd.Type.Params != nil {
-		for _, field := range fd.Type.Params.List {
-			for _, n := range field.Names {
-				f.params[c.pass.TypesInfo.Defs[n]] = true
-			}
-		}
+	return &fnOrigins{
+		originCtx: c,
+		fd:        fd,
+		params:    astx.ParamObjects(c.pass, fd.Type),
+		defs:      localflow.Defs(c.pass, fd.Body),
+		busy:      map[types.Object]bool{},
 	}
-	info := c.pass.TypesInfo
-	ast.Inspect(fd.Body, func(n ast.Node) bool {
-		switch x := n.(type) {
-		case *ast.AssignStmt:
-			for i, l := range x.Lhs {
-				id, ok := l.(*ast.Ident)
-				if !ok {
-					continue
-				}
-				obj := info.Defs[id]
-				if obj == nil {
-					obj = info.Uses[id]
-				}
-				if obj == nil {
-					continue
-				}
-				var rhs ast.Expr
-				if len(x.Rhs) == len(x.Lhs) {
-					rhs = x.Rhs[i]
-				} else if len(x.Rhs) == 1 {
-					rhs = x.Rhs[0]
-				}
-				f.defs[obj] = append(f.defs[obj], errDef{x.Pos(), rhs})
-			}
-		case *ast.ValueSpec:
-			for i, n := range x.Names {
-				var rhs ast.Expr
-				if i < len(x.Values) {
-					rhs = x.Values[i]
-				} else if len(x.Values) == 1 {
-					rhs = x.Values[0]
-				}
-				f.defs[info.Defs[n]] = append(f.defs[info.Defs[n]], errDef{x.Pos(), rhs})
-			}
-		}
-		return true
-	})
-	return f
 }
 
 func (f *fnOrigins) of(e ast.Expr, pos token.Pos) origin {
-	info := f.pass.TypesInfo
 	switch x := ast.Unparen(e).(type) {
 	case *ast.Ident:
-		obj := info.ObjectOf(x)
-		if obj == nil || f.busy[obj] {
-			return 0
-		}
-		var best *errDef
-		for i := range f.defs[obj] {
-			d := &f.defs[obj][i]
-			if d.pos < pos && (best == nil || d.pos > best.pos) {
-				best = d
-			}
-		}
-		if best == nil {
-			if argument, ok := f.args[obj]; ok {
-				return argument
-			}
-			if f.params[obj] {
-				return fromParam
-			}
-			return 0
-		}
-		if best.rhs == nil {
-			return 0
-		}
-		f.busy[obj] = true
-		defer delete(f.busy, obj)
-		return f.of(best.rhs, best.pos)
+		return f.identOrigin(x, pos)
 	case *ast.CallExpr:
 		return f.callOrigin(x, pos)
 	case *ast.IndexExpr:
 		return f.of(x.X, pos)
 	case *ast.CompositeLit:
-		var combined origin
-		for _, element := range x.Elts {
-			if entry, ok := element.(*ast.KeyValueExpr); ok {
-				element = entry.Value
-			}
-			combined |= f.of(element, pos)
-		}
-		return combined
+		return f.litOrigin(x, pos)
 	}
 	return 0
+}
+
+func (f *fnOrigins) identOrigin(id *ast.Ident, pos token.Pos) origin {
+	obj := f.pass.TypesInfo.ObjectOf(id)
+	if obj == nil || f.busy[obj] {
+		return 0
+	}
+	best, ok := f.defs.LatestDefBefore(obj, pos)
+	if !ok {
+		if arg, has := f.args[obj]; has {
+			return arg
+		}
+		if f.params[obj] {
+			return fromParam
+		}
+		return 0
+	}
+	if best.Expr == nil {
+		return 0
+	}
+	f.busy[obj] = true
+	defer delete(f.busy, obj)
+	return f.of(best.Expr, best.Pos)
+}
+
+func (f *fnOrigins) litOrigin(lit *ast.CompositeLit, pos token.Pos) origin {
+	var combined origin
+	for _, element := range lit.Elts {
+		if entry, ok := element.(*ast.KeyValueExpr); ok {
+			element = entry.Value
+		}
+		combined |= f.of(element, pos)
+	}
+	return combined
 }
 
 func (f *fnOrigins) callOrigin(call *ast.CallExpr, pos token.Pos) origin {
-	info := f.pass.TypesInfo
-	var obj types.Object
-	switch fun := ast.Unparen(call.Fun).(type) {
-	case *ast.Ident:
-		obj = info.Uses[fun]
-	case *ast.SelectorExpr:
-		obj = info.Uses[fun.Sel]
-	case *ast.IndexExpr:
-		if s, ok := fun.X.(*ast.SelectorExpr); ok {
-			obj = info.Uses[s.Sel]
-		} else if id, ok := fun.X.(*ast.Ident); ok {
-			obj = info.Uses[id]
-		}
-	case *ast.FuncLit:
-		return f.litReturns(fun, call.Args, pos)
-	default:
-		return 0
+	fun := ast.Unparen(call.Fun)
+	if lit, ok := fun.(*ast.FuncLit); ok {
+		return f.litReturns(lit, call.Args, pos)
 	}
-	switch ob := obj.(type) {
-	case *types.Var:
-		if _, ok := ob.Type().Underlying().(*types.Signature); !ok {
-			return 0
-		}
-		if ds := f.defs[ob]; len(ds) > 0 {
-			own := true
-			for _, d := range ds {
-				if _, lit := ast.Unparen(d.rhs).(*ast.FuncLit); !lit {
-					own = false
-				}
-			}
-			if own {
-				if f.busy[ob] {
-					return 0
-				}
-				f.busy[ob] = true
-				defer delete(f.busy, ob)
-				var o origin
-				for _, d := range ds {
-					o |= f.litReturns(ast.Unparen(d.rhs).(*ast.FuncLit), call.Args, pos)
-				}
-				return o
-			}
-		}
-		return fromForeign
-	case *types.Func:
-		fn := ob.Origin()
-		if fn.Pkg() != nil && fn.Pkg().Path() == "encoding/json" {
-			switch fn.Name() {
-			case "Unmarshal", "Decode":
-				return fromJSON
-			}
-			return 0
-		}
-		if fn.Pkg() != nil && fn.Pkg().Path() == "fmt" && fn.Name() == "Errorf" {
-			if len(call.Args) == 0 {
-				return 0
-			}
-			format, ok := astx.StringConstant(f.pass, call.Args[0])
-			if !ok || !strings.Contains(format, "%w") {
-				return 0
-			}
-			var o origin
-			for _, a := range call.Args[1:] {
-				o |= f.of(a, pos)
-			}
-			return o &^ fromParam
-		}
-		if fn.Pkg() != nil && fn.Pkg().Path() == "errors" && fn.Name() == "Join" {
-			var o origin
-			for _, a := range call.Args {
-				o |= f.of(a, pos)
-			}
-			return o &^ fromParam
-		}
-		var o origin
-		if f.json[fn] || f.importFact(fn, &rawJSONErr{}) {
-			o |= fromJSON
-		}
-		if f.foreig[fn] || f.importFact(fn, &foreignErr{}) {
-			o |= fromForeign
-		}
-		return o
+	if fn := astx.Callee(f.pass, fun); fn != nil {
+		return f.funcCallOrigin(fn.Origin(), call, pos)
+	}
+	if v, ok := calleeVarObj(f.pass, fun); ok {
+		return f.varCallOrigin(v, call.Args, pos)
 	}
 	return 0
 }
 
-func (f *fnOrigins) importFact(fn *types.Func, fact analysis.Fact) bool {
+func calleeVarObj(pass *analysis.Pass, fun ast.Expr) (*types.Var, bool) {
+	var obj types.Object
+	switch x := fun.(type) {
+	case *ast.Ident:
+		obj = pass.TypesInfo.Uses[x]
+	case *ast.SelectorExpr:
+		obj = pass.TypesInfo.Uses[x.Sel]
+	case *ast.IndexExpr:
+		return calleeVarObj(pass, x.X)
+	}
+	v, ok := obj.(*types.Var)
+	if !ok {
+		return nil, false
+	}
+	_, isSig := v.Type().Underlying().(*types.Signature)
+	return v, isSig
+}
+
+func (f *fnOrigins) varCallOrigin(v *types.Var, args []ast.Expr, pos token.Pos) origin {
+	ds := f.defs.All(v)
+	if len(ds) == 0 || !allFuncLitDefs(ds) {
+		return fromForeign
+	}
+	if f.busy[v] {
+		return 0
+	}
+	f.busy[v] = true
+	defer delete(f.busy, v)
+	var o origin
+	for _, d := range ds {
+		o |= f.litReturns(ast.Unparen(d.Expr).(*ast.FuncLit), args, pos)
+	}
+	return o
+}
+
+func allFuncLitDefs(ds []localflow.Def) bool {
+	for _, d := range ds {
+		if d.Expr == nil {
+			return false
+		}
+		if _, ok := ast.Unparen(d.Expr).(*ast.FuncLit); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func (f *fnOrigins) funcCallOrigin(fn *types.Func, call *ast.CallExpr, pos token.Pos) origin {
+	if fn.Pkg() != nil {
+		switch fn.Pkg().Path() {
+		case "encoding/json":
+			if fn.Name() == "Unmarshal" || fn.Name() == "Decode" {
+				return fromJSON
+			}
+			return 0
+		case "fmt":
+			if fn.Name() == "Errorf" {
+				return f.errorfOrigin(call, pos)
+			}
+		case "errors":
+			if fn.Name() == "Join" {
+				return f.combineArgsOrigin(call.Args, pos) &^ fromParam
+			}
+		}
+	}
+	return f.factOrigin(fn)
+}
+
+func (f *fnOrigins) errorfOrigin(call *ast.CallExpr, pos token.Pos) origin {
+	if len(call.Args) == 0 {
+		return 0
+	}
+	format, ok := astx.StringConstant(f.pass, call.Args[0])
+	if !ok || !strings.Contains(format, "%w") {
+		return 0
+	}
+	return f.combineArgsOrigin(call.Args[1:], pos) &^ fromParam
+}
+
+func (f *fnOrigins) combineArgsOrigin(args []ast.Expr, pos token.Pos) origin {
+	var o origin
+	for _, a := range args {
+		o |= f.of(a, pos)
+	}
+	return o
+}
+
+func (f *fnOrigins) factOrigin(fn *types.Func) origin {
+	var o origin
+	if f.json[fn] || f.hasImportedJSON(fn) {
+		o |= fromJSON
+	}
+	if f.foreig[fn] || f.hasImportedForeign(fn) {
+		o |= fromForeign
+	}
+	return o
+}
+
+func (f *fnOrigins) hasImportedJSON(fn *types.Func) bool {
 	if fn.Pkg() == nil || fn.Pkg() == f.pass.Pkg {
 		return false
 	}
-	return f.pass.ImportObjectFact(fn, fact)
+	_, ok := facts.HasFact[rawJSONErr](f.pass, fn)
+	return ok
+}
+
+func (f *fnOrigins) hasImportedForeign(fn *types.Func) bool {
+	if fn.Pkg() == nil || fn.Pkg() == f.pass.Pkg {
+		return false
+	}
+	_, ok := facts.HasFact[foreignErr](f.pass, fn)
+	return ok
 }
 
 func (f *fnOrigins) litReturns(lit *ast.FuncLit, args []ast.Expr, pos token.Pos) origin {
@@ -251,120 +242,128 @@ func (f *fnOrigins) litReturns(lit *ast.FuncLit, args []ast.Expr, pos token.Pos)
 		return 0
 	}
 	invocation := *f
-	invocation.args = make(map[types.Object]origin, len(f.args)+len(args))
-	for obj, argument := range f.args {
-		invocation.args[obj] = argument
-	}
-	argument := 0
-	if lit.Type.Params != nil {
-		for _, field := range lit.Type.Params.List {
-			if len(field.Names) == 0 {
-				argument++
-				continue
-			}
-			for _, name := range field.Names {
-				if argument < len(args) {
-					boundOrigin := f.of(args[argument], pos)
-					if _, variadic := field.Type.(*ast.Ellipsis); variadic {
-						for _, actual := range args[argument+1:] {
-							boundOrigin |= f.of(actual, pos)
-						}
-					}
-					invocation.args[f.pass.TypesInfo.ObjectOf(name)] = boundOrigin
-				}
-				argument++
-			}
-		}
-	}
+	invocation.args = f.bindLitArgs(lit, args, pos)
 	var o origin
 	ast.Inspect(lit.Body, func(n ast.Node) bool {
-		switch x := n.(type) {
-		case *ast.FuncLit:
+		if _, nested := n.(*ast.FuncLit); nested {
 			return false
-		case *ast.ReturnStmt:
-			if len(x.Results) == 0 && lit.Type.Results != nil {
-				for _, field := range lit.Type.Results.List {
-					for _, name := range field.Names {
-						if isErrorType(f.pass.TypesInfo.TypeOf(name)) {
-							o |= invocation.of(name, x.Pos())
-						}
-					}
-				}
-			}
-			for _, r := range x.Results {
-				if isErrorType(f.pass.TypesInfo.TypeOf(r)) {
-					o |= invocation.of(r, x.Pos())
-				}
-			}
+		}
+		if ret, ok := n.(*ast.ReturnStmt); ok {
+			o |= invocation.returnOrigin(ret, lit.Type.Results)
 		}
 		return true
 	})
+	return o
+}
+
+func (f *fnOrigins) bindLitArgs(lit *ast.FuncLit, args []ast.Expr, pos token.Pos) map[types.Object]origin {
+	bound := make(map[types.Object]origin, len(f.args)+len(args))
+	for obj, arg := range f.args {
+		bound[obj] = arg
+	}
+	if lit.Type.Params == nil {
+		return bound
+	}
+	idx := 0
+	for _, field := range lit.Type.Params.List {
+		idx = f.bindParamField(field, args, pos, idx, bound)
+	}
+	return bound
+}
+
+func (f *fnOrigins) bindParamField(field *ast.Field, args []ast.Expr, pos token.Pos, idx int, bound map[types.Object]origin) int {
+	if len(field.Names) == 0 {
+		return idx + 1
+	}
+	_, variadic := field.Type.(*ast.Ellipsis)
+	for _, name := range field.Names {
+		if idx < len(args) {
+			o := f.of(args[idx], pos)
+			if variadic {
+				o |= f.combineArgsOrigin(args[idx+1:], pos)
+			}
+			bound[f.pass.TypesInfo.ObjectOf(name)] = o
+		}
+		idx++
+	}
+	return idx
+}
+
+func (f *fnOrigins) returnOrigin(ret *ast.ReturnStmt, results *ast.FieldList) origin {
+	var o origin
+	if len(ret.Results) == 0 && results != nil {
+		for _, field := range results.List {
+			for _, name := range field.Names {
+				if astx.IsErrorType(f.pass.TypesInfo.TypeOf(name)) {
+					o |= f.of(name, ret.Pos())
+				}
+			}
+		}
+		return o
+	}
+	for _, r := range ret.Results {
+		if astx.IsErrorType(f.pass.TypesInfo.TypeOf(r)) {
+			o |= f.of(r, ret.Pos())
+		}
+	}
 	return o
 }
 
 func (f *fnOrigins) returnsOrigin() origin {
 	var o origin
 	ast.Inspect(f.fd.Body, func(n ast.Node) bool {
-		switch x := n.(type) {
-		case *ast.FuncLit:
+		if _, nested := n.(*ast.FuncLit); nested {
 			return false
-		case *ast.ReturnStmt:
-			for _, r := range x.Results {
-				if isErrorType(f.pass.TypesInfo.TypeOf(r)) {
-					o |= f.of(r, x.Pos())
-				}
-			}
+		}
+		if ret, ok := n.(*ast.ReturnStmt); ok {
+			o |= f.returnOrigin(ret, nil)
 		}
 		return true
 	})
 	return o
 }
 
-func isErrorType(t types.Type) bool {
-	return t != nil && types.Implements(t, errorInterface)
-}
-
 func summarize(pass *analysis.Pass, decls []*ast.FuncDecl) *originCtx {
 	c := &originCtx{pass: pass, json: map[*types.Func]bool{}, foreig: map[*types.Func]bool{}}
-	for round := 0; round < 16; round++ {
+	facts.Fixpoint(16, func() bool {
 		changed := false
 		for _, fd := range decls {
-			fn, ok := pass.TypesInfo.Defs[fd.Name].(*types.Func)
-			if !ok {
-				continue
-			}
-			o := c.forFunc(fd).returnsOrigin()
-			if o&fromJSON != 0 && !c.json[fn] {
-				c.json[fn], changed = true, true
-			}
-			if o&fromForeign != 0 && !c.foreig[fn] {
-				c.foreig[fn], changed = true, true
+			if c.summarizeOne(fd) {
+				changed = true
 			}
 		}
-		if !changed {
-			break
-		}
-	}
-	if isStdlib(pass) {
+		return changed
+	})
+	if astx.IsStdlib(pass) {
 		return c
 	}
-	for fn := range c.json {
-		pass.ExportObjectFact(fn, &rawJSONErr{})
-	}
-	for fn := range c.foreig {
-		pass.ExportObjectFact(fn, &foreignErr{})
-	}
+	exportBoolFacts(pass, c.json, func() *rawJSONErr { return &rawJSONErr{} })
+	exportBoolFacts(pass, c.foreig, func() *foreignErr { return &foreignErr{} })
 	return c
 }
 
-func isStdlib(pass *analysis.Pass) bool {
-	if strings.Contains(strings.SplitN(pass.Pkg.Path(), "/", 2)[0], ".") {
+func (c *originCtx) summarizeOne(fd *ast.FuncDecl) bool {
+	fn, ok := c.pass.TypesInfo.Defs[fd.Name].(*types.Func)
+	if !ok {
 		return false
 	}
-	for _, f := range pass.Files {
-		return !strings.Contains(filepath.ToSlash(pass.Fset.Position(f.Pos()).Filename), "/testdata/")
+	o := c.forFunc(fd).returnsOrigin()
+	changed := false
+	if o&fromJSON != 0 && !c.json[fn] {
+		c.json[fn], changed = true, true
 	}
-	return false
+	if o&fromForeign != 0 && !c.foreig[fn] {
+		c.foreig[fn], changed = true, true
+	}
+	return changed
+}
+
+func exportBoolFacts[F analysis.Fact](pass *analysis.Pass, set map[*types.Func]bool, makeFact func() F) {
+	items := make(map[*types.Func]F, len(set))
+	for fn := range set {
+		items[fn] = makeFact()
+	}
+	facts.ExportSorted(pass, items)
 }
 
 func errorTexts(pass *analysis.Pass, e ast.Node) iter.Seq2[*ast.CallExpr, ast.Expr] {
@@ -374,38 +373,45 @@ func errorTexts(pass *analysis.Pass, e ast.Node) iter.Seq2[*ast.CallExpr, ast.Ex
 			if !ok {
 				continue
 			}
-			sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
-			if !ok {
-				continue
-			}
-			if sel.Sel.Name == "Error" && len(call.Args) == 0 && isErrorType(pass.TypesInfo.TypeOf(sel.X)) {
-				if !yield(call, sel.X) {
-					return
-				}
-				continue
-			}
-			args := call.Args
-			switch pathflow.QualifiedFunc(pass, sel) {
-			case "fmt.Sprint", "fmt.Sprintln":
-			case "fmt.Sprintf":
-				if len(args) < 2 {
-					continue
-				}
-				format, ok := astx.StringConstant(pass, args[0])
-				if !ok {
-					continue
-				}
-				args = formattedTextArgs(format, args[1:])
-			default:
-				continue
-			}
-			for _, arg := range args {
-				if isErrorType(pass.TypesInfo.TypeOf(arg)) && !yield(call, arg) {
+			for _, target := range callErrorTextArgs(pass, call) {
+				if !yield(call, target) {
 					return
 				}
 			}
 		}
 	}
+}
+
+func callErrorTextArgs(pass *analysis.Pass, call *ast.CallExpr) []ast.Expr {
+	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+	if !ok {
+		return nil
+	}
+	if sel.Sel.Name == "Error" && len(call.Args) == 0 && astx.IsErrorType(pass.TypesInfo.TypeOf(sel.X)) {
+		return []ast.Expr{sel.X}
+	}
+	args := fmtErrorArgs(pass, sel, call.Args)
+	var out []ast.Expr
+	for _, arg := range args {
+		if astx.IsErrorType(pass.TypesInfo.TypeOf(arg)) {
+			out = append(out, arg)
+		}
+	}
+	return out
+}
+
+func fmtErrorArgs(pass *analysis.Pass, sel *ast.SelectorExpr, args []ast.Expr) []ast.Expr {
+	switch astx.QualifiedFunc(pass, sel) {
+	case "fmt.Sprint", "fmt.Sprintln":
+		return args
+	case "fmt.Sprintf":
+		if len(args) >= 2 {
+			if format, ok := astx.StringConstant(pass, args[0]); ok {
+				return formattedTextArgs(format, args[1:])
+			}
+		}
+	}
+	return nil
 }
 
 func formattedTextArgs(format string, args []ast.Expr) []ast.Expr {
@@ -429,7 +435,7 @@ var rpcCodeName = regexp.MustCompile(`^(Err|Code)[A-Z]\w*$`)
 
 func hasStatusArg(pass *analysis.Pass, args []ast.Expr) bool {
 	for _, a := range args {
-		if n, ok := intConst(pass, a); ok && n >= 400 && n <= 599 {
+		if n, ok := astx.IntConst(pass, a); ok && astx.IsIntType(pass.TypesInfo.TypeOf(a)) && n >= 400 && n <= 599 {
 			return true
 		}
 	}
@@ -438,34 +444,15 @@ func hasStatusArg(pass *analysis.Pass, args []ast.Expr) bool {
 
 func hasRPCCodeArg(pass *analysis.Pass, args []ast.Expr) bool {
 	for _, a := range args {
-		var id *ast.Ident
-		switch x := ast.Unparen(a).(type) {
-		case *ast.Ident:
-			id = x
-		case *ast.SelectorExpr:
-			id = x.Sel
-		}
-		if id == nil || !rpcCodeName.MatchString(id.Name) {
+		name := astx.CalleeName(ast.Unparen(a))
+		if name == "" || !rpcCodeName.MatchString(name) {
 			continue
 		}
-		if _, ok := intConst(pass, a); ok {
+		if _, ok := astx.IntConst(pass, a); ok && astx.IsIntType(pass.TypesInfo.TypeOf(a)) {
 			return true
 		}
 	}
 	return false
-}
-
-func intConst(pass *analysis.Pass, e ast.Expr) (int64, bool) {
-	tv, ok := pass.TypesInfo.Types[e]
-	if !ok || tv.Value == nil {
-		return 0, false
-	}
-	b, ok := tv.Type.Underlying().(*types.Basic)
-	if !ok || b.Info()&types.IsInteger == 0 {
-		return 0, false
-	}
-	n, err := strconv.ParseInt(tv.Value.ExactString(), 10, 64)
-	return n, err == nil
 }
 
 func codeMessageStruct(t types.Type) bool {
@@ -474,7 +461,7 @@ func codeMessageStruct(t types.Type) bool {
 		return false
 	}
 	var code, message bool
-	for i := 0; i < s.NumFields(); i++ {
+	for i := range s.NumFields() {
 		switch s.Field(i).Name() {
 		case "Code":
 			code = true
@@ -489,53 +476,51 @@ const decodeMsg = "sends encoding/json's error text to the client: it names the 
 
 func checkDecode(pass *analysis.Pass, c *originCtx, fd *ast.FuncDecl, reported map[*ast.CallExpr]bool) {
 	f := c.forFunc(fd)
-	check := func(args []ast.Expr) bool {
-		for _, a := range args {
-			for _, x := range errorTexts(pass, a) {
-				if f.of(x, x.Pos())&fromJSON != 0 {
-					pass.Reportf(x.Pos(), decodeMsg)
-					return true
-				}
-			}
-		}
-		return false
-	}
 	ast.Inspect(fd.Body, func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.CallExpr:
-			if reported[x] {
-				return true
-			}
-			if hasStatusArg(pass, x.Args) || hasRPCCodeArg(pass, x.Args) {
-				check(x.Args)
+			if !reported[x] && (hasStatusArg(pass, x.Args) || hasRPCCodeArg(pass, x.Args)) {
+				reportDecodeArgs(pass, f, x.Args)
 			}
 		case *ast.CompositeLit:
-			if t := pass.TypesInfo.TypeOf(x); t != nil && codeMessageStruct(t) {
-				for _, el := range x.Elts {
-					if kv, ok := el.(*ast.KeyValueExpr); ok {
-						if k, ok := kv.Key.(*ast.Ident); ok && k.Name == "Message" {
-							check([]ast.Expr{kv.Value})
-						}
-					}
-				}
-			}
+			checkDecodeLit(pass, f, x)
 		}
 		return true
 	})
 }
 
-func errorTypeOf(t types.Type) *types.Named {
-	if p, ok := t.(*types.Pointer); ok {
-		t = p.Elem()
+func checkDecodeLit(pass *analysis.Pass, f *fnOrigins, lit *ast.CompositeLit) {
+	t := pass.TypesInfo.TypeOf(lit)
+	if t == nil || !codeMessageStruct(t) {
+		return
 	}
-	n, ok := types.Unalias(t).(*types.Named)
+	for field, val := range astx.StructLitFields(pass, lit) {
+		if field.Name() == "Message" {
+			reportDecodeArgs(pass, f, []ast.Expr{val})
+		}
+	}
+}
+
+func reportDecodeArgs(pass *analysis.Pass, f *fnOrigins, args []ast.Expr) {
+	for _, a := range args {
+		for _, x := range errorTexts(pass, a) {
+			if f.of(x, x.Pos())&fromJSON != 0 {
+				pass.Reportf(x.Pos(), decodeMsg)
+				return
+			}
+		}
+	}
+}
+
+func errorTypeOf(t types.Type) *types.Named {
+	n, ok := types.Unalias(astx.Deref(t)).(*types.Named)
 	if !ok {
 		return nil
 	}
 	if _, isStruct := n.Underlying().(*types.Struct); !isStruct {
 		return nil
 	}
-	if types.Implements(n, errorInterface) || types.Implements(types.NewPointer(n), errorInterface) {
+	if astx.IsErrorType(n) || astx.IsErrorType(types.NewPointer(n)) {
 		return n
 	}
 	return nil
@@ -549,7 +534,7 @@ func carriedErrorType(t types.Type) *types.Named {
 	if !ok {
 		return nil
 	}
-	for i := 0; i < s.NumFields(); i++ {
+	for i := range s.NumFields() {
 		if n := errorTypeOf(s.Field(i).Type()); n != nil {
 			return n
 		}
@@ -560,214 +545,270 @@ func carriedErrorType(t types.Type) *types.Named {
 func checkRewrap(pass *analysis.Pass, c *originCtx, fd *ast.FuncDecl) {
 	f := c.forFunc(fd)
 	parents := dominance.Parents(fd.Body)
-	report := func(t *types.Named, args []ast.Expr) {
-		for _, a := range args {
-			for _, x := range errorTexts(pass, a) {
-				tv := pass.TypesInfo.Types[x]
-				if _, isIface := tv.Type.Underlying().(*types.Interface); !isIface {
-					continue
-				}
-				if f.of(x, x.Pos())&(fromForeign|fromParam) == 0 {
-					continue
-				}
-				if f.preservesTypedError(t, x, parents) {
-					continue
-				}
-				pass.Reportf(x.Pos(), "rebuilds a *%s from an error's text: an error that already is a *%s loses its code and fields (a gate's own refusal answered -32602); pass it through first: if e, ok := errors.AsType[*%s](err); ok { return e }",
-					t.Obj().Name(), t.Obj().Name(), t.Obj().Name())
-				return
-			}
-		}
-	}
 	ast.Inspect(fd.Body, func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.CompositeLit:
-			t := errorTypeOf(pass.TypesInfo.TypeOf(x))
-			if t == nil {
-				return true
+			if t := errorTypeOf(pass.TypesInfo.TypeOf(x)); t != nil {
+				reportRewrap(pass, f, parents, t, litValues(x))
 			}
-			var vals []ast.Expr
-			for _, el := range x.Elts {
-				if kv, ok := el.(*ast.KeyValueExpr); ok {
-					vals = append(vals, kv.Value)
-				} else {
-					vals = append(vals, el)
-				}
-			}
-			report(t, vals)
 		case *ast.CallExpr:
-			tv, ok := pass.TypesInfo.Types[x]
-			if !ok || tv.IsType() {
-				return true
-			}
-			if _, isTuple := tv.Type.(*types.Tuple); isTuple {
-				return true
-			}
-			if t := carriedErrorType(tv.Type); t != nil {
-				report(t, x.Args)
+			if t := callErrorType(pass, x); t != nil {
+				reportRewrap(pass, f, parents, t, x.Args)
 			}
 		}
 		return true
 	})
 }
 
-func (f *fnOrigins) preservesTypedError(t *types.Named, err ast.Expr, parents map[ast.Node]ast.Node) bool {
-	pass := f.pass
-	body := f.fd.Body
-	ptr := types.NewPointer(t)
-	object := func(e ast.Expr) types.Object {
-		if id, ok := ast.Unparen(e).(*ast.Ident); ok && id.Name != "_" {
-			return pass.TypesInfo.ObjectOf(id)
+func litValues(lit *ast.CompositeLit) []ast.Expr {
+	vals := make([]ast.Expr, 0, len(lit.Elts))
+	for _, el := range lit.Elts {
+		if kv, ok := el.(*ast.KeyValueExpr); ok {
+			vals = append(vals, kv.Value)
+		} else {
+			vals = append(vals, el)
 		}
+	}
+	return vals
+}
+
+func callErrorType(pass *analysis.Pass, call *ast.CallExpr) *types.Named {
+	tv, ok := pass.TypesInfo.Types[call]
+	if !ok || tv.IsType() {
 		return nil
 	}
-	sameError := func(tested ast.Expr) bool {
-		obj := object(tested)
-		if obj == nil || obj != object(err) {
+	if _, isTuple := tv.Type.(*types.Tuple); isTuple {
+		return nil
+	}
+	return carriedErrorType(tv.Type)
+}
+
+func reportRewrap(pass *analysis.Pass, f *fnOrigins, parents map[ast.Node]ast.Node, t *types.Named, args []ast.Expr) {
+	for _, a := range args {
+		for _, x := range errorTexts(pass, a) {
+			if shouldReportRewrap(pass, f, parents, t, x) {
+				pass.Reportf(x.Pos(), "rebuilds a *%s from an error's text: an error that already is a *%s loses its code and fields (a gate's own refusal answered -32602); pass it through first: if e, ok := errors.AsType[*%s](err); ok { return e }",
+					t.Obj().Name(), t.Obj().Name(), t.Obj().Name())
+				return
+			}
+		}
+	}
+}
+
+func shouldReportRewrap(pass *analysis.Pass, f *fnOrigins, parents map[ast.Node]ast.Node, t *types.Named, x ast.Expr) bool {
+	if _, isIface := pass.TypesInfo.Types[x].Type.Underlying().(*types.Interface); !isIface {
+		return false
+	}
+	if f.of(x, x.Pos())&(fromForeign|fromParam) == 0 {
+		return false
+	}
+	return !f.preservesTypedError(t, x, parents)
+}
+
+type preserveChecker struct {
+	f       *fnOrigins
+	t       *types.Named
+	ptr     *types.Pointer
+	err     ast.Expr
+	parents map[ast.Node]ast.Node
+}
+
+func (f *fnOrigins) preservesTypedError(t *types.Named, err ast.Expr, parents map[ast.Node]ast.Node) bool {
+	pc := &preserveChecker{f: f, t: t, ptr: types.NewPointer(t), err: err, parents: parents}
+	return pc.prefixPreserves() || pc.enclosingPreserves()
+}
+
+func (pc *preserveChecker) object(e ast.Expr) types.Object {
+	if id, ok := ast.Unparen(e).(*ast.Ident); ok && id.Name != "_" {
+		return pc.f.pass.TypesInfo.ObjectOf(id)
+	}
+	return nil
+}
+
+func (pc *preserveChecker) sameError(tested ast.Expr) bool {
+	obj := pc.object(tested)
+	if obj == nil || obj != pc.object(pc.err) {
+		return false
+	}
+	for _, d := range pc.f.defs.All(obj) {
+		if tested.Pos() < d.Pos && d.Pos < pc.err.Pos() {
 			return false
 		}
-		for _, d := range f.defs[obj] {
-			if tested.Pos() < d.pos && d.pos < err.Pos() {
-				return false
-			}
-		}
-		return true
 	}
-	isT := func(e ast.Expr) bool {
-		tt := pass.TypesInfo.TypeOf(e)
-		return types.Identical(tt, ptr) || types.Identical(tt, t)
+	return true
+}
+
+func (pc *preserveChecker) isT(e ast.Expr) bool {
+	tt := pc.f.pass.TypesInfo.TypeOf(e)
+	return types.Identical(tt, pc.ptr) || types.Identical(tt, pc.t)
+}
+
+func (pc *preserveChecker) switchInput(sw *ast.TypeSwitchStmt) ast.Expr {
+	var guard ast.Expr
+	switch bind := sw.Assign.(type) {
+	case *ast.ExprStmt:
+		guard = bind.X
+	case *ast.AssignStmt:
+		guard = bind.Rhs[0]
 	}
-	switchInput := func(sw *ast.TypeSwitchStmt) ast.Expr {
-		var guard ast.Expr
-		switch bind := sw.Assign.(type) {
-		case *ast.ExprStmt:
-			guard = bind.X
-		case *ast.AssignStmt:
-			guard = bind.Rhs[0]
-		}
-		if assertion, ok := ast.Unparen(guard).(*ast.TypeAssertExpr); ok && sameError(assertion.X) {
-			return assertion.X
-		}
-		return nil
+	if assertion, ok := ast.Unparen(guard).(*ast.TypeAssertExpr); ok && pc.sameError(assertion.X) {
+		return assertion.X
 	}
-	asCall := func(e ast.Expr, name string) (*ast.CallExpr, bool) {
-		call, ok := ast.Unparen(e).(*ast.CallExpr)
-		if !ok || len(call.Args) == 0 || !sameError(call.Args[0]) {
-			return nil, false
-		}
-		fn := typeutil.StaticCallee(pass.TypesInfo, call)
-		return call, fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "errors" && fn.Name() == name
-	}
-	typedOnSuccess := func(iff *ast.IfStmt) (types.Object, bool) {
-		cond := ast.Unparen(iff.Cond)
-		wantTrue := true
-		for {
-			not, ok := cond.(*ast.UnaryExpr)
-			if !ok || not.Op != token.NOT {
-				break
-			}
-			cond = ast.Unparen(not.X)
-			wantTrue = !wantTrue
-		}
-		if call, ok := asCall(cond, "As"); ok && len(call.Args) == 2 {
-			if addr, ok := ast.Unparen(call.Args[1]).(*ast.UnaryExpr); ok && addr.Op == token.AND && isT(addr.X) {
-				return object(addr.X), wantTrue
-			}
-		}
-		verdict := object(cond)
-		if verdict == nil {
-			return nil, false
-		}
-		var lookup ast.Expr
-		var result types.Object
-		for i := len(f.defs[verdict]) - 1; i >= 0; i-- {
-			d := f.defs[verdict][i]
-			if d.pos >= cond.Pos() {
-				continue
-			}
-			as, ok := parents[d.rhs].(*ast.AssignStmt)
-			if !ok || len(as.Rhs) != 1 || len(as.Lhs) != 2 || object(as.Lhs[1]) != verdict {
-				return nil, false
-			}
-			if as == iff.Init || statementPrecedes(as, iff, body, parents) {
-				lookup, result = as.Rhs[0], object(as.Lhs[0])
-			}
-			break
-		}
-		if result == nil {
-			return nil, false
-		}
-		if assertion, ok := ast.Unparen(lookup).(*ast.TypeAssertExpr); ok && assertion.Type != nil && isT(assertion.Type) && sameError(assertion.X) {
-			return result, wantTrue
-		}
-		if call, ok := asCall(lookup, "AsType"); ok {
-			if tuple, ok := pass.TypesInfo.TypeOf(call).(*types.Tuple); ok && (types.Identical(tuple.At(0).Type(), ptr) || types.Identical(tuple.At(0).Type(), t)) {
-				return result, wantTrue
-			}
-		}
+	return nil
+}
+
+func (pc *preserveChecker) asCall(e ast.Expr, name string) (*ast.CallExpr, bool) {
+	call, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok || len(call.Args) == 0 || !pc.sameError(call.Args[0]) {
 		return nil, false
 	}
+	fn := typeutil.StaticCallee(pc.f.pass.TypesInfo, call)
+	return call, fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "errors" && fn.Name() == name
+}
 
-	for _, stmts := range dominance.Prefix(err, parents, body) {
-		for _, st := range stmts {
-			if iff := dominance.IfStmtOf(st); iff != nil {
-				result, success := typedOnSuccess(iff)
-				arm := iff.Else
-				if success {
-					arm = iff.Body
-				}
-				if preservesOnReturn(pass, arm, result) {
-					return true
-				}
-			}
-			sw, ok := st.(*ast.TypeSwitchStmt)
-			if !ok {
-				continue
-			}
-			input := switchInput(sw)
-			if input == nil {
-				continue
-			}
-			for _, stmt := range sw.Body.List {
-				cc := stmt.(*ast.CaseClause)
-				result := pass.TypesInfo.Implicits[cc]
-				if result == nil {
-					result = object(input)
-				}
-				if slices.ContainsFunc(cc.List, isT) && preservesOnReturn(pass, &ast.BlockStmt{List: cc.Body}, result) {
-					return true
-				}
-			}
+func (pc *preserveChecker) typedOnSuccess(iff *ast.IfStmt) (types.Object, bool) {
+	cond, wantTrue := stripNot(iff.Cond)
+	if call, ok := pc.asCall(cond, "As"); ok && len(call.Args) == 2 {
+		if addr, ok := ast.Unparen(call.Args[1]).(*ast.UnaryExpr); ok && addr.Op == token.AND && pc.isT(addr.X) {
+			return pc.object(addr.X), wantTrue
 		}
 	}
-	for child, parent := ast.Node(err), parents[err]; parent != nil; child, parent = parent, parents[parent] {
-		switch arm := parent.(type) {
-		case *ast.IfStmt:
-			if child == arm.Body || child == arm.Else {
-				result, success := typedOnSuccess(arm)
-				if result != nil && success != (child == arm.Body) {
-					return true
-				}
-			}
-		case *ast.CaseClause:
-			sw, ok := parents[parents[arm]].(*ast.TypeSwitchStmt)
-			if !ok {
-				continue
-			}
-			input := switchInput(sw)
-			if input == nil {
-				continue
-			}
-			inputType := pass.TypesInfo.TypeOf(input)
-			excludes := func(candidate types.Type) bool {
-				return !types.AssignableTo(candidate, inputType) || typeSwitchArm(pass, sw, candidate) != arm
-			}
-			if excludes(ptr) && excludes(t) {
+	return pc.verdictLookup(iff, cond, wantTrue)
+}
+
+func stripNot(e ast.Expr) (ast.Expr, bool) {
+	cond, wantTrue := ast.Unparen(e), true
+	for {
+		not, ok := cond.(*ast.UnaryExpr)
+		if !ok || not.Op != token.NOT {
+			return cond, wantTrue
+		}
+		cond, wantTrue = ast.Unparen(not.X), !wantTrue
+	}
+}
+
+func (pc *preserveChecker) verdictLookup(iff *ast.IfStmt, cond ast.Expr, wantTrue bool) (types.Object, bool) {
+	verdict := pc.object(cond)
+	if verdict == nil {
+		return nil, false
+	}
+	lookup, result := pc.findVerdictAssign(iff, verdict, cond.Pos())
+	if result == nil {
+		return nil, false
+	}
+	if pc.lookupMatchesT(lookup) {
+		return result, wantTrue
+	}
+	return nil, false
+}
+
+func (pc *preserveChecker) findVerdictAssign(iff *ast.IfStmt, verdict types.Object, condPos token.Pos) (ast.Expr, types.Object) {
+	d, ok := pc.f.defs.LatestDefBefore(verdict, condPos)
+	if !ok {
+		return nil, nil
+	}
+	as, ok := d.Stmt.(*ast.AssignStmt)
+	if !ok || len(as.Rhs) != 1 || len(as.Lhs) != 2 || pc.object(as.Lhs[1]) != verdict {
+		return nil, nil
+	}
+	if as == iff.Init || statementPrecedes(as, iff, pc.f.fd.Body, pc.parents) {
+		return as.Rhs[0], pc.object(as.Lhs[0])
+	}
+	return nil, nil
+}
+
+func (pc *preserveChecker) lookupMatchesT(lookup ast.Expr) bool {
+	if assertion, ok := ast.Unparen(lookup).(*ast.TypeAssertExpr); ok {
+		return assertion.Type != nil && pc.isT(assertion.Type) && pc.sameError(assertion.X)
+	}
+	if call, ok := pc.asCall(lookup, "AsType"); ok {
+		tuple, ok := pc.f.pass.TypesInfo.TypeOf(call).(*types.Tuple)
+		return ok && (types.Identical(tuple.At(0).Type(), pc.ptr) || types.Identical(tuple.At(0).Type(), pc.t))
+	}
+	return false
+}
+
+func (pc *preserveChecker) prefixPreserves() bool {
+	for _, stmts := range dominance.Prefix(pc.err, pc.parents, pc.f.fd.Body) {
+		for _, st := range stmts {
+			if pc.prefixStmtPreserves(st) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func (pc *preserveChecker) prefixStmtPreserves(st ast.Stmt) bool {
+	if iff := dominance.IfStmtOf(st); iff != nil {
+		result, success := pc.typedOnSuccess(iff)
+		arm := iff.Else
+		if success {
+			arm = iff.Body
+		}
+		return preservesOnReturn(pc.f.pass, arm, result)
+	}
+	sw, ok := st.(*ast.TypeSwitchStmt)
+	if !ok {
+		return false
+	}
+	return pc.typeSwitchPreserves(sw)
+}
+
+func (pc *preserveChecker) typeSwitchPreserves(sw *ast.TypeSwitchStmt) bool {
+	input := pc.switchInput(sw)
+	if input == nil {
+		return false
+	}
+	for _, stmt := range sw.Body.List {
+		cc := stmt.(*ast.CaseClause)
+		result := pc.f.pass.TypesInfo.Implicits[cc]
+		if result == nil {
+			result = pc.object(input)
+		}
+		if slices.ContainsFunc(cc.List, pc.isT) && preservesOnReturn(pc.f.pass, &ast.BlockStmt{List: cc.Body}, result) {
+			return true
+		}
+	}
+	return false
+}
+
+func (pc *preserveChecker) enclosingPreserves() bool {
+	for child, parent := ast.Node(pc.err), pc.parents[pc.err]; parent != nil; child, parent = parent, pc.parents[parent] {
+		if pc.enclosingNodePreserves(child, parent) {
+			return true
+		}
+	}
+	return false
+}
+
+func (pc *preserveChecker) enclosingNodePreserves(child, parent ast.Node) bool {
+	switch arm := parent.(type) {
+	case *ast.IfStmt:
+		if child == arm.Body || child == arm.Else {
+			result, success := pc.typedOnSuccess(arm)
+			return result != nil && success != (child == arm.Body)
+		}
+	case *ast.CaseClause:
+		return pc.caseExcludesT(arm)
+	}
+	return false
+}
+
+func (pc *preserveChecker) caseExcludesT(arm *ast.CaseClause) bool {
+	sw, ok := pc.parents[pc.parents[arm]].(*ast.TypeSwitchStmt)
+	if !ok {
+		return false
+	}
+	input := pc.switchInput(sw)
+	if input == nil {
+		return false
+	}
+	inputType := pc.f.pass.TypesInfo.TypeOf(input)
+	excludes := func(candidate types.Type) bool {
+		return !types.AssignableTo(candidate, inputType) || typeSwitchArm(pc.f.pass, sw, candidate) != arm
+	}
+	return excludes(pc.ptr) && excludes(pc.t)
 }
 
 func typeSwitchArm(pass *analysis.Pass, sw *ast.TypeSwitchStmt, dynamic types.Type) *ast.CaseClause {
@@ -801,21 +842,7 @@ func preservesOnReturn(pass *analysis.Pass, st ast.Stmt, result types.Object) bo
 	}
 	switch st := st.(type) {
 	case *ast.ReturnStmt:
-		var carries func(ast.Expr) bool
-		carries = func(expr ast.Expr) bool {
-			switch ex := ast.Unparen(expr).(type) {
-			case *ast.Ident:
-				return pass.TypesInfo.Uses[ex] == result
-			case *ast.CompositeLit:
-				return slices.ContainsFunc(ex.Elts, carries)
-			case *ast.KeyValueExpr:
-				return carries(ex.Value)
-			case *ast.UnaryExpr:
-				return ex.Op == token.AND && carries(ex.X)
-			}
-			return false
-		}
-		return slices.ContainsFunc(st.Results, carries)
+		return slices.ContainsFunc(st.Results, func(expr ast.Expr) bool { return carriesObj(pass, expr, result) })
 	case *ast.BlockStmt:
 		for _, stmt := range st.List {
 			if dominance.Diverges(stmt) {
@@ -824,6 +851,20 @@ func preservesOnReturn(pass *analysis.Pass, st ast.Stmt, result types.Object) bo
 		}
 	case *ast.IfStmt:
 		return preservesOnReturn(pass, st.Body, result) && preservesOnReturn(pass, st.Else, result)
+	}
+	return false
+}
+
+func carriesObj(pass *analysis.Pass, expr ast.Expr, result types.Object) bool {
+	switch ex := ast.Unparen(expr).(type) {
+	case *ast.Ident:
+		return pass.TypesInfo.Uses[ex] == result
+	case *ast.CompositeLit:
+		return slices.ContainsFunc(ex.Elts, func(el ast.Expr) bool { return carriesObj(pass, el, result) })
+	case *ast.KeyValueExpr:
+		return carriesObj(pass, ex.Value, result)
+	case *ast.UnaryExpr:
+		return ex.Op == token.AND && carriesObj(pass, ex.X, result)
 	}
 	return false
 }

@@ -92,7 +92,7 @@ func TestPanel(t *testing.T) {
 	h.Answer(desktop.DecisionAllow)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(15*time.Second))
 	cookie := h.SessionCookie()
-	if err := chromedp.Do(ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedptest.Send(network.SetCookie, network.SetCookieParams{Name: cookie.Name, Value: cookie.Value, URL: h.URL("/"), HTTPOnly: new(true)}),
 		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 			_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: desktop.BootstrapJS("main", false)})
@@ -104,11 +104,9 @@ func TestPanel(t *testing.T) {
 		chromedp.Click("#connect"),
 		chromedp.WaitEnabled("#run"),
 		chromedp.Click("#run"),
-	); err != nil {
-		t.Fatal(err)
-	}
+	)
 	event := h.WaitEvent("ticket_delta")
-	if err := chromedp.Do(ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Poll[chromedp.Void](`(window.__gofastr.desktop._dispatch('ticket_delta', `+string(event.Payload)+`),document.getElementById('answer').textContent.includes('Map pins'))`),
 		chromedp.Poll[chromedp.Void](`(window.__gofastr.desktop._dispatch('ticket_delta', {operation:'previous',text:'stale'}), !document.getElementById('answer').textContent.includes('stale'))`),
 		chromedp.WaitEnabled("#cancel"),
@@ -122,7 +120,5 @@ func TestPanel(t *testing.T) {
 		chromedp.Poll[chromedp.Void](`document.getElementById('answer').textContent.includes('Test pin persistence')`),
 		chromedp.Click("#disconnect"),
 		chromedp.WaitEnabled("#connect"),
-	); err != nil {
-		t.Fatal(err)
-	}
+	)
 }

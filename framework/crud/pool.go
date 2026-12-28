@@ -7,7 +7,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 )
 
-// maxPooledMapEntries is the largest map or slice put back in a pool.
 const maxPooledMapEntries = 4096
 
 var rowSlicePool = sync.Pool{
@@ -75,19 +74,6 @@ func returnPtrSlice(s *[]any) {
 	ptrSlicePool.Put(s)
 }
 
-// scanRowsPooled scans rows into pooled maps; the caller returns the result with returnRowSlice.
-func scanRowsPooled(rows *sql.Rows, cols []string, keyFunc func(string) string) (*[]map[string]any, error) {
-	return scanRowsPooledForEntity(rows, cols, keyFunc, nil)
-}
-
-func scanRowsPooledWithKeys(rows *sql.Rows, cols, keys []string) (*[]map[string]any, error) {
-	return scanRowsPooledWithKeysForEntity(rows, cols, keys, nil)
-}
-
-func scanRowsPooledForEntity(rows *sql.Rows, cols []string, keyFunc func(string) string, fields []schema.Field) (*[]map[string]any, error) {
-	return scanRowsPooledWithKeysForEntity(rows, cols, convertedKeys(cols, keyFunc), fields)
-}
-
 func scanRowsPooledWithKeysForEntity(rows *sql.Rows, cols, keys []string, fields []schema.Field) (*[]map[string]any, error) {
 	results := borrowRowSlice()
 	var err error
@@ -101,7 +87,6 @@ func scanRowsPooledWithKeysForEntity(rows *sql.Rows, cols, keys []string, fields
 	return results, nil
 }
 
-// scanEntityRows is the one scan loop: each row becomes a map from newRow keyed by keys, bool columns typed.
 func scanEntityRows(rows *sql.Rows, cols, keys []string, fields []schema.Field, results []map[string]any, newRow func() map[string]any) ([]map[string]any, error) {
 	ncol := len(cols)
 	boolCols := databaseBoolColumnsForEntity(rows, ncol, fields, cols)

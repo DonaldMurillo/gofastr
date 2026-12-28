@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"strconv"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
@@ -17,7 +18,13 @@ import (
 //go:embed searchinput.js
 var searchInputJS string
 
-var _ = registry.RegisterBehavior("searchinput", searchInputJS, registry.Markers(`[data-cui-comp="ui-search-input"]`))
+var searchInputBehOnce sync.Once
+
+func ensureSearchInputBehavior() {
+	registry.RegisterBuiltinsOnce(&searchInputBehOnce, func() {
+		_ = registry.RegisterBehavior("searchinput", searchInputJS, registry.Markers(`[data-cui-comp="ui-search-input"]`))
+	})
+}
 
 // SearchInputConfig configures a SearchInput.
 type SearchInputConfig struct {
@@ -50,16 +57,14 @@ type SearchInputConfig struct {
 
 // SearchInput renders a search field with icon prefix and clear button.
 func SearchInput(cfg SearchInputConfig) render.HTML {
+	ensureSearchInputBehavior()
 	if cfg.Name == "" {
 		panic("ui: SearchInput requires Name")
 	}
 	if cfg.ID == "" {
 		panic("ui: SearchInput requires ID")
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 
 	placeholder := cfg.Placeholder
 	if placeholder == "" {
@@ -76,10 +81,7 @@ func SearchInput(cfg SearchInputConfig) render.HTML {
 		panic("ui: SearchInput Method must be GET or POST, got " + method)
 	}
 
-	cls := "fui-search"
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
+	cls := cls("fui-search", cfg.Class)
 
 	label := cfg.Label
 	if label == "" {
@@ -167,7 +169,7 @@ func searchInputAttrs(cfg SearchInputConfig) html.Attrs {
 	return safe
 }
 
-var searchInputStyle = registry.RegisterStyle("ui-search-input", searchInputCSS)
+var searchInputStyle = registry.LazyStyle{Name: "ui-search-input", CSS: searchInputCSS}
 
 func searchInputCSS(theme style.Theme) string {
 	return staticCSS("searchInput.css") + style.TextControlCSS(".fui-search .fui-search__input", theme) + staticCSS("searchInput_2.css")

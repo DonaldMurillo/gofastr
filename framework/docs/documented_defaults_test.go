@@ -19,6 +19,7 @@ import (
 //gofastr:test-reads /core-ui/live/
 //gofastr:test-reads /framework/
 //gofastr:test-reads /internal/telemetry/
+//gofastr:test-reads /internal/uiaudit/
 func TestDocumentedDefaultsMatchTheCode(t *testing.T) {
 	space := regexp.MustCompile(`\s+`)
 	squash := func(s string) string { return space.ReplaceAllString(s, " ") }
@@ -54,6 +55,9 @@ func TestDocumentedDefaultsMatchTheCode(t *testing.T) {
 		{"observability", "with 5s deadline", "framework/health.go", "const defaultReadinessTimeout = 5 * time.Second", "framework.TestReadinessChecksHave5Seconds"},
 		{"deploy", "`framework.WithReadinessDrain`, default 5s", "framework/health.go", "const productionReadinessDrain = 5 * time.Second", "framework.TestReadinessDrainIs5SecondsInProduction"},
 		{"deploy", "`AppConfig.ShutdownTimeout` (default 15s", "framework/app.go", "const defaultShutdownTimeout = 15 * time.Second", "framework.TestShutdownHas15Seconds"},
+		{"deploy", "`50` instead of Go's `100`", "framework/prodmem.go", "prodDefaultGCPercent = 50", "framework.TestProdMemoryPolicyCollectsAt50Percent"},
+		{"deploy", "80% of the container's cgroup limit", "framework/prodmem.go", "prodCgroupMemFractionNum = 4 prodCgroupMemFractionDen = 5", "framework.TestProdMemoryLimitIs80PercentOfAContainerOf64MiBOrMore"},
+		{"deploy", "when that limit is 64 MiB or more", "framework/prodmem.go", "minCgroupMemoryLimit = 64 << 20", "framework.TestProdMemoryLimitIs80PercentOfAContainerOf64MiBOrMore"},
 		{"data-export", "`WithExportPageSize`, default 1000", "framework/export_data.go", "cfg := exportConfig{pageSize: 1000}", "framework.TestExportReads1000RowsAPage"},
 		{"data-export", "at startup and once an hour", "framework/erase_retention.go", "const retentionSweepEvery = time.Hour", "framework.TestRetentionIsSweptHourly"},
 		{"presence", "after ~45 seconds (3× heartbeat)", "core-ui/island/presence_fanout.go", "defaultPresenceHeartbeat = 15 * time.Second defaultPresenceTTL = 45 * time.Second", "core-ui/island.TestDefaultPresenceTimes"},
@@ -61,6 +65,8 @@ func TestDocumentedDefaultsMatchTheCode(t *testing.T) {
 		{"live-data", "| Sync and mutation body | 64 KiB", "framework/internal/livehub/hub.go", "MaxSyncBody = 64 << 10", "framework/internal/livehub.TestSyncAndMutationBodiesAreUpTo64KiB"},
 		{"live-data", "most 30 KiB of it", "core-ui/live/live.js", "BUD = 60 << 10, RB = BUD >> 1", "core-ui/live.TestLiveRecordsTakeUpTo30KiB"},
 		{"runtime-contract", "1024 in all and 30 KiB of them", "core-ui/live/livefield.js", "ALL = 1024", "core-ui/live.TestLiveRecordsPerSyncAreBoundedAcrossEntities"},
+		{"audit-ui", "table_clip_min_viewport_px: 768 # default 1024;", "internal/uiaudit/custom_rules.go", "if t.TableClipMinViewportPx > 0 { return t.TableClipMinViewportPx } return 1024", "internal/uiaudit.TestDefaultAuditThresholds"},
+		{"audit-ui", "max_controls_fold_ratio: 0.35 # default 0.42", "internal/uiaudit/custom_rules.go", "if t.MaxControlsFoldRatio > 0 { return t.MaxControlsFoldRatio } return 0.42", "internal/uiaudit.TestDefaultAuditThresholds"},
 	} {
 		body, err := Get(c.page)
 		if err != nil {

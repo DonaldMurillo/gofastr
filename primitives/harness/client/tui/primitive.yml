@@ -74,6 +74,10 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness/client/tui.TestScrollbackSearch_EmptyQueryReturnsNothing
       - test: framework/experimental/harness/client/tui.TestScrollbackSearch_FindsCaseInsensitive
+  - id: search-keeps-the-quit-keys
+    rule: While Ctrl-R search is open it takes only Esc, Enter, backspace and printable keys, and every other key, Ctrl-C and Ctrl-D included, does what it does outside search.
+    enforced_by:
+      - test: framework/experimental/harness/client/tui.TestSearchLeavesTheQuitKeysWorking
   - id: wrap-at-last-space
     rule: wrapLine breaks a line at the last space or tab that fits the width and breaks inside a word only when the word alone is wider than the line.
     enforced_by:

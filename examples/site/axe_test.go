@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
@@ -104,8 +105,18 @@ const defaultMaxAxeWorkers = 4
 
 var (
 	axePageTimeout    = 30 * time.Second
+	axeDocsTimeout    = 2 * time.Minute
 	axeCleanupTimeout = 10 * time.Second
 )
+
+// axeTimeoutFor bounds one page's scan under both schemes. A docs page can hold
+// over 200 KB of markdown, and axe's time grows with the page.
+func axeTimeoutFor(path string) time.Duration {
+	if strings.HasPrefix(path, "/docs/") {
+		return axeDocsTimeout
+	}
+	return axePageTimeout
+}
 
 // parseAxeWorkers accepts "" (default min(4, max(1, procs))) or a positive
 // integer. Any other value is an error so a mistyped CI env fails loudly.
@@ -195,7 +206,7 @@ func scanAxeItemInContext(browser context.Context, session *chromedp.Browser, bc
 	if it.viewport != "desktop" {
 		w, h = 390, 844
 	}
-	deadline := time.Now().Add(axePageTimeout)
+	deadline := time.Now().Add(axeTimeoutFor(it.path))
 	createCtx, createCancel := context.WithDeadline(browser, deadline)
 	created, err := cdp.Call(createCtx, session, target.CreateTarget, target.CreateTargetParams{
 		URL:              "about:blank",
@@ -345,10 +356,8 @@ func parseAxeShard(v string) (shard, shards int, err error) {
 // TestAxe_AllPagesAreClean is the gate. It prints every page's violations
 // before failing so the full slate is visible, not just the first.
 func TestAxe_AllPagesAreClean(t *testing.T) {
-	if testing.Short() {
-		t.Skip("axe e2e: -short")
-	}
-	base := startE2EServer(t)
+	skipShort(t)
+	base := siteE2EServer(t)
 	pages := axePages(t)
 	if len(pages) == 0 {
 		t.Fatal("no pages discovered — axe gate is misconfigured")
@@ -356,9 +365,7 @@ func TestAxe_AllPagesAreClean(t *testing.T) {
 	browser := axetest.NewBrowser(t)
 	// Start Chrome on the LONG-LIVED browser context (a short-lived timeout
 	// child would kill the browser when it expires → later pages cancel).
-	if err := chromedp.Do(browser, chromedp.Navigate("about:blank")); err != nil {
-		t.Fatalf("chrome warm-up failed: %v", err)
-	}
+	chromedptest.MustDof(t, browser, "chrome warm-up failed", chromedp.Navigate("about:blank"))
 	items := axeWorkList(pages)
 	shard, shards := axeShard(t)
 	selected, err := shardItems(items, shard, shards)

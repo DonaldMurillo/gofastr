@@ -38,32 +38,22 @@ type TooltipProps struct {
 // module raises it into the top layer as a manual popover, keeps it open
 // while the pointer is over it and closes it on Escape.
 func Tooltip(p TooltipProps, s Classes) render.HTML {
-	if strings.TrimSpace(p.Text) == "" {
-		panic("headless: Tooltip requires Text")
-	}
+	ensureTooltipBehavior()
+	requireTrimmed("Tooltip", "Text", p.Text, "")
 	if strings.TrimSpace(string(p.Trigger)) == "" {
 		panic("headless: Tooltip requires Trigger: a tooltip describes an element")
 	}
 	checkFragmentID("Tooltip", "ID", p.ID)
-	placement := p.Placement
-	if placement == "" {
-		placement = "top"
-	}
+	placement := orDefault(p.Placement, "top")
 	checkEnum("Tooltip", "Placement", placement, "top", "bottom", "left", "right")
 	b := p.Parts.Box(s)
-	own := Safe(p.ExtraAttrs, "role")
-	Mark(own, "data-hui-tooltip")
-	own["data-hui-tooltip-placement"] = placement
+	own := Mark(putKV(Safe(p.ExtraAttrs, "role"), "data-hui-tooltip-placement", placement), "data-hui-tooltip")
 	trigger, err := uiregistry.AddAttributeToken(p.Trigger, "aria-describedby", p.ID)
 	if err != nil {
 		warnUndescribedTrigger(p.ID, err)
 	}
-	popAttrs := Internal(Attrs(map[string]string{"id": p.ID, "role": "tooltip"}))
-	Mark(popAttrs, "data-hui-tooltip-pop")
-	return b.El("span", PartRoot, own,
-		trigger,
-		b.El("span", PartTooltipPop, popAttrs, render.Text(scrubControlBytes(p.Text))),
-	)
+	popAttrs := Mark(internalKV("id", p.ID, "role", "tooltip"), "data-hui-tooltip-pop")
+	return b.El("span", PartRoot, own, trigger, b.El("span", PartTooltipPop, popAttrs, render.Text(scrubControlBytes(p.Text))))
 }
 
 // warnedTriggers holds the tooltip ids already warned about, so a page
@@ -80,28 +70,19 @@ func warnUndescribedTrigger(id string, err error) {
 
 func registerSpec_tooltip_1() {
 	registerBuiltin(Spec{
-		Name:    "Tooltip",
-		Anatomy: []Part{PartRoot, PartTooltipPop},
-		Hooks:   []string{"data-hui-tooltip", "data-hui-tooltip-placement", "data-hui-tooltip-pop"},
+		Name: "Tooltip", Anatomy: []Part{PartRoot, PartTooltipPop},
+		Hooks: []string{"data-hui-tooltip", "data-hui-tooltip-placement", "data-hui-tooltip-pop"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
-			return Tooltip(TooltipProps{
-				Text: "Copies the link", ID: "tip-parts",
-				Trigger: Button(ButtonProps{Label: "Share", Variant: "secondary"}, nil), Parts: parts,
-			}, s)
+			return Tooltip(TooltipProps{Text: "Copies the link", ID: "tip-parts", Trigger: Button(ButtonProps{Label: "Share", Variant: "secondary"}, nil), Parts: parts}, s)
 		},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "a tooltip on a button",
-				Why:  "the pop is a description, not a name: the trigger keeps its own label and points at the pop with aria-describedby, so a screen reader says both and a sighted reader sees the pop on hover or focus",
-				HTML: Tooltip(TooltipProps{Text: "Saves without closing", ID: "tip-save",
-					Trigger: Button(ButtonProps{Label: "Save", Variant: "primary"}, k.For("Button"))}, s),
-			}, {
-				Name: "a preferred side",
-				Why:  "the placement is a preference, not a promise: the pop flips to the opposite side when the preferred one has no room, so the hook says where to try first",
-				HTML: Tooltip(TooltipProps{Text: "Opens the guide beside the page", ID: "tip-docs", Placement: "bottom",
-					Trigger: Button(ButtonProps{Label: "Guide", Variant: "secondary"}, k.For("Button"))}, s),
-			}}
+			return []Case{
+				specCase("a tooltip on a button", "the pop is a description, not a name: the trigger keeps its own label and points at the pop with aria-describedby, so a screen reader says both and a sighted reader sees the pop on hover or focus",
+					Tooltip(TooltipProps{Text: "Saves without closing", ID: "tip-save", Trigger: Button(ButtonProps{Label: "Save", Variant: "primary"}, k.For("Button"))}, s)),
+				specCase("a preferred side", "the placement is a preference, not a promise: the pop flips to the opposite side when the preferred one has no room, so the hook says where to try first",
+					Tooltip(TooltipProps{Text: "Opens the guide beside the page", ID: "tip-docs", Placement: "bottom", Trigger: Button(ButtonProps{Label: "Guide", Variant: "secondary"}, k.For("Button"))}, s)),
+			}
 		},
 	})
 }

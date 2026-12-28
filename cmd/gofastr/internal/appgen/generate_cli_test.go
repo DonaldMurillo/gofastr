@@ -1,11 +1,10 @@
 package appgen
 
 import (
-	"strings"
-	"testing"
-
 	"github.com/DonaldMurillo/gofastr/framework"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
+	"strings"
+	"testing"
 )
 
 // cliFixtureDecls is the entity set the render tests run against: one plain
@@ -37,9 +36,7 @@ func cliFixtureDecls() []framework.EntityDeclaration {
 func cliFixtureSpec(t *testing.T, opts CliOptions) cliSpec {
 	t.Helper()
 	spec, err := buildCLISpec(cliFixtureDecls(), opts, "example.com/app/entities/client")
-	if err != nil {
-		t.Fatalf("buildCLISpec: %v", err)
-	}
+	mustNoErr(t, err, "buildCLISpec")
 	return spec
 }
 
@@ -62,7 +59,6 @@ func defaultCLIOptions() CliOptions {
 func TestRenderCLI_CommandTreePerEntity(t *testing.T) {
 	t.Parallel()
 	files := renderedCLI(t, defaultCLIOptions())
-
 	main := files["main.gen.go"]
 	for _, w := range []string{
 		"type command struct",
@@ -72,14 +68,12 @@ func TestRenderCLI_CommandTreePerEntity(t *testing.T) {
 		`apiPrefix  = "/api"`,
 	} {
 		if !strings.Contains(main, w) && !strings.Contains(files["custom.go"], w) {
-			t.Errorf("main.go/custom.go missing %q", w)
+			t.Errorf("generated CLI missing %q", w)
 		}
 	}
-
 	if !strings.Contains(files["main.gen.go"], "func groupUsage(") {
 		t.Errorf("main.go missing groupUsage helper")
 	}
-
 	posts := files["posts.gen.go"]
 	for _, w := range []string{
 		`{name: "posts",`, // bare entity command → group help
@@ -96,9 +90,7 @@ func TestRenderCLI_CommandTreePerEntity(t *testing.T) {
 		"func runPostsList(",
 		"func runPostsCreate(",
 	} {
-		if !strings.Contains(posts, w) {
-			t.Errorf("posts.go missing %q", w)
-		}
+		assertContains(t, posts, w)
 	}
 	if _, ok := files["documents.gen.go"]; !ok {
 		t.Errorf("documents.go not rendered")
@@ -117,9 +109,8 @@ func TestRenderCLI_CommandTreePerEntity(t *testing.T) {
 // in verbs.go.
 func TestRenderCLI_FlagsFromSchema(t *testing.T) {
 	files := renderedCLI(t, defaultCLIOptions())
-
-	posts := files["posts.gen.go"]
-	for _, w := range []string{
+	posts, verbs, docs := files["posts.gen.go"], files["verbs.gen.go"], files["documents.gen.go"]
+	assertContains(t, posts,
 		`{flag: "title", param: "title"`,
 		`{flag: "views", param: "views"`,
 		`{flag: "views-gt", param: "views_gt"`,
@@ -127,75 +118,32 @@ func TestRenderCLI_FlagsFromSchema(t *testing.T) {
 		`{flag: "title-like", param: "title_like"`,
 		`{flag: "title-ne", param: "title_ne"`,
 		`{flag: "views-ne", param: "views_ne"`,
-		// Text columns are ordered too: the server accepts ?title_gt=,
-		// so the flag ships (the old hardcoded Comparable list hid an
-		// operator the parser accepts).
 		`{flag: "title-gt", param: "title_gt"`,
-	} {
-		if !strings.Contains(posts, w) {
-			t.Errorf("posts.go filter table missing %q", w)
-		}
-	}
-	// A Bool column refuses every ordered and LIKE operator: none of
-	// those flags may ship for `published`.
-	for _, absent := range []string{`{flag: "q"`, `{flag: "trashed"`, `{flag: "published-gt"`, `{flag: "published-like"`, `{flag: "published-lt"`} {
-		if strings.Contains(posts, absent) {
-			t.Errorf("posts.go should not have %q", absent)
-		}
-	}
-
-	verbs := files["verbs.gen.go"]
-	for _, w := range []string{
-		`fs.String("sort"`,
-		`fs.String("page"`,
-		`fs.String("cursor"`,
-		`fs.String("include"`,
-		`fs.String("fields"`,
-		`fs.String(f.flag, "", f.help)`,
-		`fs.Bool(f.flag, false, f.help)`,
-	} {
-		if !strings.Contains(verbs, w) {
-			t.Errorf("verbs.go shared list flags missing %q", w)
-		}
-	}
-
-	// The mutation verbs are table-driven the same way: one row per
-	// writable field in <entity>.go, one shared body per verb in verbs.go.
-	for _, w := range []string{
 		`var postsMutationFields = []mutationField{`,
 		`{flag: "title", wire: "title", kind: fieldString, usage: "title (string)"}`,
 		`{flag: "views", wire: "views", kind: fieldInt, usage: "views (int)"}`,
 		`{flag: "published", wire: "published", kind: fieldBool, usage: "published (bool)"}`,
-	} {
-		if !strings.Contains(posts, w) {
-			t.Errorf("posts.go mutation table missing %q", w)
-		}
-	}
-	for _, w := range []string{
-		`fs.Int(f.flag, 0, f.usage)`,
-		`fs.Float64(f.flag, 0, f.usage)`,
-		`fs.Bool(f.flag, false, f.usage)`,
-		`fs.String(f.flag, "", f.usage)`,
+	)
+	assertNotContains(t, posts, `{flag: "q"`, `{flag: "trashed"`, `{flag: "published-gt"`, `{flag: "published-like"`, `{flag: "published-lt"`)
+	assertContains(t, verbs,
+		`fs.String("sort"`, `fs.String("page"`, `fs.String("cursor"`,
+		`fs.String("include"`, `fs.String("fields"`,
+		`fs.String(f.flag, "", f.help)`, `fs.Bool(f.flag, false, f.help)`,
+	)
+	combined := posts + "\n" + verbs
+	assertContains(t, combined,
+		`fs.Int(f.flag, 0, f.usage)`, `fs.Float64(f.flag, 0, f.usage)`,
+		`fs.Bool(f.flag, false, f.usage)`, `fs.String(f.flag, "", f.usage)`,
 		`body[f.wire] = *strVals[i]`,
 		`runCreateVerb("posts create", "/posts", postsMutationFields, args)`,
 		`runUpdateVerb("posts update", "/posts", []string{"id"}, postsMutationFields, args)`,
 		`runPatchVerb("posts patch", "/posts", []string{"id"}, postsMutationFields, args)`,
-	} {
-		if !strings.Contains(posts, w) && !strings.Contains(verbs, w) {
-			t.Errorf("mutation table wiring missing %q", w)
-		}
-	}
-
-	docs := files["documents.gen.go"]
-	for _, w := range []string{
+	)
+	assertContains(t, docs,
 		`{flag: "q", param: "q"`,
 		`{flag: "trashed", param: "trashed", help: "include soft-deleted rows", isBool: true}`,
 		`{flag: "published-at-gt"`,
-	} {
-		if !strings.Contains(docs, w) {
-			t.Errorf("documents.go missing %q", w)
-		}
-	}
+	)
 }
 
 // A field whose flag name collides with a reserved flag (sort, json, page,
@@ -212,9 +160,7 @@ func TestRenderCLI_ReservedFlagCollision(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected reserved-flag collision error, got nil")
 	}
-	if !strings.Contains(err.Error(), "events") || !strings.Contains(err.Error(), "sort") {
-		t.Errorf("error should name entity and field: %v", err)
-	}
+	assertContains(t, err.Error(), "events", "sort")
 }
 
 // The API prefix is baked into the client construction so customers pass a
@@ -225,7 +171,6 @@ func TestRenderCLI_BakesAPIPrefix(t *testing.T) {
 	if !strings.Contains(files["main.gen.go"], `apiPrefix  = "/api"`) {
 		t.Errorf("main.go should bake apiPrefix constant")
 	}
-
 	bare := renderedCLI(t, CliOptions{OutDir: "cli", Binary: "myapp", ApiPrefix: ""})
 	if !strings.Contains(bare["main.gen.go"], `apiPrefix  = ""`) {
 		t.Errorf("empty --api-prefix should bake an empty prefix")
@@ -241,7 +186,6 @@ func TestRenderCLI_EntityOnlyExclude(t *testing.T) {
 	if _, ok := files["documents.gen.go"]; ok {
 		t.Errorf("--only=posts must not render documents.gen.go")
 	}
-
 	opts = defaultCLIOptions()
 	opts.exclude = []string{"posts"}
 	files = renderedCLI(t, opts)
@@ -251,7 +195,6 @@ func TestRenderCLI_EntityOnlyExclude(t *testing.T) {
 	if _, ok := files["documents.gen.go"]; !ok {
 		t.Errorf("--exclude=posts must keep documents.gen.go")
 	}
-
 	opts = defaultCLIOptions()
 	opts.only = []string{"nope"}
 	if _, err := buildCLISpec(cliFixtureDecls(), opts, "x"); err == nil {
@@ -271,11 +214,8 @@ func TestRenderCLI_VerbAllowList(t *testing.T) {
 		t.Errorf("global --verbs should keep list/get")
 	}
 	for _, absent := range []string{`{name: "posts create"`, `{name: "posts watch"`, "func runPostsCreate("} {
-		if strings.Contains(posts, absent) {
-			t.Errorf("global --verbs=list,get should drop %q", absent)
-		}
+		assertNotContains(t, posts, absent)
 	}
-
 	opts = defaultCLIOptions()
 	opts.verbs = "posts=list;documents=*"
 	files = renderedCLI(t, opts)
@@ -285,7 +225,6 @@ func TestRenderCLI_VerbAllowList(t *testing.T) {
 	if !strings.Contains(files["documents.gen.go"], `{name: "documents watch"`) {
 		t.Errorf("per-entity verbs: documents=* should keep watch")
 	}
-
 	opts = defaultCLIOptions()
 	opts.verbs = "posts=frobnicate"
 	if _, err := buildCLISpec(cliFixtureDecls(), opts, "x"); err == nil {
@@ -305,18 +244,14 @@ func TestRenderCLI_NarrowVerbImports(t *testing.T) {
 	files := renderedCLI(t, opts)
 	posts := files["posts.gen.go"]
 	for _, w := range []string{"runPostsDelete(", `runDeleteVerb("posts delete", "/posts", []string{"id"}, args)`} {
-		if !strings.Contains(posts, w) {
-			t.Errorf("delete-only posts.go missing %q\n%s", w, posts)
-		}
+		assertContains(t, posts, w)
 	}
 	if strings.Contains(posts, "import (") {
 		t.Errorf("delete-only posts.go should need no imports:\n%s", posts)
 	}
 	verbs := files["verbs.gen.go"]
 	for _, w := range []string{`"fmt"`, `"net/http"`, "takeKey(cmd, keys, args)"} {
-		if !strings.Contains(verbs, w) {
-			t.Errorf("delete-only verbs.go missing %q\n%s", w, verbs)
-		}
+		assertContains(t, verbs, w)
 	}
 	if strings.Contains(verbs, `"context"`) {
 		t.Errorf("delete-only verbs.go should not import context (no watch verb)")
@@ -340,23 +275,17 @@ func TestRenderCLI_MutationOnlyImports(t *testing.T) {
 		`runUpdateVerb("posts update", "/posts", []string{"id"}, postsMutationFields, args)`,
 		`runPatchVerb("posts patch", "/posts", []string{"id"}, postsMutationFields, args)`,
 	} {
-		if !strings.Contains(posts, w) {
-			t.Errorf("mutation-only posts.go missing %q\n%s", w, posts)
-		}
+		assertContains(t, posts, w)
 	}
 	if strings.Contains(posts, "import (") {
 		t.Errorf("mutation-only posts.go should need no imports:\n%s", posts)
 	}
 	verbs := files["verbs.gen.go"]
 	for _, w := range []string{`"fmt"`, `"net/http"`, "func runMutationVerb("} {
-		if !strings.Contains(verbs, w) {
-			t.Errorf("mutation-only verbs.go missing %q\n%s", w, verbs)
-		}
+		assertContains(t, verbs, w)
 	}
 	for _, absent := range []string{`"context"`, `"encoding/json"`, "func runListVerb(", "func runWatchVerb("} {
-		if strings.Contains(verbs, absent) {
-			t.Errorf("mutation-only verbs.go should not carry %q", absent)
-		}
+		assertNotContains(t, verbs, absent)
 	}
 }
 
@@ -375,9 +304,7 @@ func TestRenderCLI_PathEscapesIDs(t *testing.T) {
 	if got := strings.Count(files["verbs.gen.go"], "takeKey("); got != 3 { // get + delete + mutation
 		t.Errorf("want 3 takeKey uses in verbs.go (get/delete/mutation), got %d", got)
 	}
-	if !strings.Contains(files["output.gen.go"], "segs[i] = url.PathEscape(args[i])") {
-		t.Error("takeKey does not escape each key value as its own segment")
-	}
+	assertContains(t, files["output.gen.go"], "segs[i] = url.PathEscape(args[i])")
 }
 
 // An entity whose command form collides with a CLI built-in (config,

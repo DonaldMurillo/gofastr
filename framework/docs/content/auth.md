@@ -70,7 +70,8 @@ All plugins mount under `AuthConfig.BasePath` (default `/auth`). Built-in auth r
 | Plugin | Routes | Purpose |
 |---|---|---|
 | `CorePlugin` | `POST /auth/{login,register,logout,password}`, `GET /auth/me` | Base password login/register/logout, `/me`, and self-service password change. Always register first. Requires `WithTwoFactorURL` when `TwoFAPlugin` is present. `/auth/me` and `/auth/logout` refuse API tokens and embed grants (`401`) and act only on the context principal's sessions when one is set. Logout sends `Clear-Site-Data: "cache", "storage"` (customize via `WithLogoutClearSiteData`). |
-| `MagicLinkPlugin` | `POST /auth/magic-link/send`, `GET/POST /auth/magic-link/verify` | Passwordless email links with a confirmation screen (`POST` redeems, `GET` never does). Auto-creates verified users or claims unverified ones. Requires `EmailSender` (unless `DevMode`) and `TwoFactorURL` next to 2FA. |
+| [`agentpermissions.Plugin`](agent-permissions.md) | `GET/POST /auth/agents/policy`, `GET/POST /auth/agents/{id}/permissions`, activity feeds | Company limits, owner consent and an audit trail for user-controlled agents. |
+| `MagicLinkPlugin` | `POST /auth/magic-link/send`, `GET/POST /auth/magic-link/verify` | Passwordless email links with a confirmation screen (`POST` redeems, `GET` never does). Auto-creates verified users or claims unverified ones. Requires `EmailSender` (unless `MagicLinkConfig.DevMode` is set) and `TwoFactorURL` next to 2FA. |
 | `EmailCodePlugin` | `POST /auth/email-code/{send,verify}` | 8-digit emailed sign-in code bound to an `HttpOnly` challenge cookie in the requesting browser. |
 | `OAuth2Plugin` | `GET /auth/oauth/{provider}`, `GET/POST /auth/oauth/{provider}/callback`, `GET /auth/oauth/{provider}/link` | Google, GitHub, Apple, and generic `OIDCProvider`. Requires `OAuthLinker` in prod and `TwoFactorURL` next to 2FA. |
 | `TwoFAPlugin` | `POST /auth/2fa/{enroll,verify,challenge,disable,backup-codes}` | TOTP (6 digits, 30s default `Period`) + 8-char backup codes + `RequireTwoFA` middleware. |
@@ -78,6 +79,7 @@ All plugins mount under `AuthConfig.BasePath` (default `/auth`). Built-in auth r
 | `EmailVerificationPlugin` | `POST /auth/send-verification`, `GET /auth/verify-email` | Mails a verification token; redemption requires an active session of the requesting account. |
 | `PasswordResetPlugin` | `POST /auth/forgot-password`, `POST /auth/reset-password` | Anti-enumeration async mail queue (200 for any address). Reset revokes all sessions, passkeys (unless [required](#requiring-a-passkey)), OAuth links/tokens, API tokens, magic links, and email codes, then emails a security notice. |
 | `PasskeyPlugin` | `POST /auth/passkey/{login,register,reauth}/options`, `POST /auth/passkey/{login,register,rename,delete,reauth}`, `GET /auth/passkey/list` | WebAuthn passkeys, conditional autofill, silent upgrade, step-up reauth, and [accounts that must use one](#requiring-a-passkey). |
+| `AgentPlugin` | `/auth/agent/*` | [Delegated agent access](#delegated-agent-access) through authorization code with PKCE or device authorization. |
 | `TokensPlugin` | `POST/GET /auth/tokens`, `DELETE /auth/tokens/{id}` | Self-service scoped personal API tokens (`gfsk_...`) for logged-in browser sessions. |
 
 Link-minting plugins (`MagicLinkPlugin`, `EmailVerificationPlugin`, `PasswordResetPlugin`) validate `BaseURL` at `Init` (must be absolute `http`/`https` or empty). Their `BodyTemplate` callbacks and `EmailSender.Send` receive the requester's locale context.
@@ -115,7 +117,7 @@ mgr.SetSessionStore(auth.NewEntitySessionStore(db, "sessions"))
 
 - `auth.HashPassword(pw)` returns a hash from `auth.DefaultHasher` (`auth.ErrPasswordEmpty` on an empty password); `auth.CheckPassword(pw, hash)` returns a bool. Use them for seeds and custom stores instead of calling bcrypt.
 - `auth.DefaultHasher` defaults to `auth.BcryptHasher{}`. Switch to `auth.Argon2Hasher{}` (64 MiB, t=3, p=2) before `Init`; `CheckPassword` checks the `$argon2id$` prefix so legacy bcrypt rows continue working.
-- `ValidatePasswordStrength` enforces at least `RecommendedMinPasswordBytes` (8) characters. The built-in handlers also refuse a password over 128 bytes; the function itself has no upper limit.
+- `ValidatePasswordStrength` enforces at least `RecommendedMinPasswordBytes` (8) characters. `POST /auth/password` and `POST /auth/reset-password` also refuse passwords over 128 bytes; `/auth/register`, `/auth/login`, and `ValidatePasswordStrength` itself enforce no upper limit.
 - `POST /auth/password` (`{"current_password", "password"}`, optional `"confirm_password"`) requires an interactive non-pending cookie session (never API tokens or embed grants) and refuses cross-site requests, missing sessions, and non-JSON content types (`415`) before counting against the shared per-IP login limiter. On success it rotates the caller's session cookie, revokes all other sessions, purges reset/magic-link tokens, and invalidates older JWTs (JWTs embed a tag derived from the password hash). API tokens stay active.
 
 ### Canonical emails
@@ -306,6 +308,71 @@ app.Use(auth.RequireAPIScopes("/api")) // enforces <resource>:read / <resource>:
 - **Scopes narrow capabilities:** Scopes follow `resource:verb` with `*` wildcards (`posts:*`, `*:read`, `*:*`; max 32 scopes). Sessions and JWTs pass `auth.RequireScope` / `auth.RequireAPIScopes` unscoped; API tokens must hold the required scope on the route, on any `?include=` / `?rel.field=` / cascade target, and `"role:<name>"` for role gates (`RequireRole`, `MCPRole`). Without `RequireAPIScopes` or `RequireScope`, scopes still limit what declared `Access` permissions, role gates and relation reads allow, but a route with no permission of its own does not check them.
 - **Self-service (`TokensPlugin`):** `POST/GET /auth/tokens` and `DELETE /auth/tokens/{id}` require an interactive browser session (and completed 2FA if enrolled)—an API token or embed grant cannot mint or list tokens (`401`). Omitted `ttl_seconds` mints a non-expiring token.
 - **Generated clients:** Set `client.Token = plaintext`; Bearer requests skip CSRF automatically.
+
+## Delegated agent access
+
+Use `auth.AgentPlugin` to let a person approve a registered client for one HTTPS resource, such as an MCP endpoint. The person remains the owner of their data. A public client ID identifies a software registration. It cannot prove the identity of an individual agent or device. Use a [service account](#service-accounts--scoped-api-tokens) for a job that needs its own permissions.
+
+This example adds delegation to an existing manager before initialization. It uses a SQL database, an existing UI host, and a dedicated secret of at least 32 random bytes shared by all replicas.
+
+```go
+tokens, err := auth.NewSQLAPITokenStore(db)
+if err != nil {
+    return err
+}
+agents := &auth.AgentPlugin{
+    DB: db, Key: agentKey,
+    Resource:  "https://app.example.com/mcp",
+    LoginPath: "/login",
+    MaxTTL:    time.Hour,
+    Render:    authui.AgentPages(host),
+    Clients: map[string]auth.AgentClient{
+        "notebook": {
+            Name:         "Notebook",
+            RedirectURIs: []string{"https://notebook.example.org/callback"},
+            Device:       true,
+            Scopes:       []string{"notes:read", "notes:write"},
+        },
+    },
+}
+mgr.Use(auth.NewTokensPlugin(tokens)).Use(agents)
+if err := mgr.Init(nil); err != nil {
+    return err
+}
+opts := append(agents.Discovery(), framework.WithDB(db),
+    framework.WithAPIPrefix("/api"), framework.WithMCP())
+app := framework.NewUIHostApp(host, opts...)
+app.AddDeployShapeChecker(mgr)
+app.Use(auth.SessionMiddleware(mgr), agents.Protect("notes:read"),
+    auth.CSRF(agents.CSRFOption()), auth.RequireAPIScopes("/api"))
+mgr.RegisterRoutes(app.Router())
+```
+
+Import `github.com/DonaldMurillo/gofastr/battery/auth/authui` for the built-in pages. Add `authui.ConnectAgent(ctx, mgr)` to an account screen for device code entry. For browser authorization the client opens the authorization endpoint itself. An optional same-origin `LoginPath` receives a relative `next` query parameter. Without it an unauthenticated request gets 401. Validate the return path when completing sign-in.
+
+The middleware order matters. `Protect` reserves the exact resource path for agent tokens with the named scope. It returns a Bearer challenge with the resource metadata URL. Install it after session resolution and before CSRF so a client can discover the authorization server on its first POST. `CSRFOption()` exempts the two machine POST endpoints. Approval and code entry require the CSRF middleware, a live browser session, and completed two-factor authentication when enrolled. Serve the configured origin over HTTPS and preserve its Host header at the proxy.
+
+Check every tool's permissions. In this example even a writer needs `notes:read` to enter MCP. `RequireAPIScopes` checks the underlying entity routes, including MCP calls that dispatch to those routes. A custom tool must check its own scope with `auth.HasScope` and enforce its ownership policy. A token for `/mcp` cannot be used directly on `/api/notes`.
+
+To enforce [company and owner permissions](agent-permissions.md), check the current policy in each tool before acting. The OAuth plugin handles the user’s delegation to a registered client. It does not map a client ID to a specific agent or company. The [audit log](audit-log.md) records `agent.allow` and `agent.deny` with the client ID, resource and requested scope when an audit sink is configured.
+
+### Client requests
+
+All routes below use the default `BasePath`. Send POST bodies as `application/x-www-form-urlencoded`. Scopes are space-separated, explicit permissions from that client's list. Wildcards and role scopes are refused. The default grant window is ten minutes. The access token lifetime starts at approval and defaults to one hour. Set `MaxTTL` in whole seconds up to 24 hours.
+
+| Route | Client or browser action |
+|---|---|
+| `GET /auth/agent/authorize` | Send `response_type=code`, `client_id`, an exact registered HTTPS `redirect_uri` without query or fragment, `resource`, `scope`, `state`, `code_challenge`, and `code_challenge_method=S256` (RFC 7636). Check the returned state. Denial returns `error=access_denied`. |
+| `POST /auth/agent/device` | For a client with `Device: true`, send `client_id` and `scope`. Show the returned `user_code` and `verification_uri` to the user. Keep the `device_code` private (RFC 8628). |
+| `GET/POST /auth/agent/activate` | The person enters `user_code` from their own device and reviews the client, account, permissions and lifetime. |
+| `POST /auth/agent/decision` | The consent form submits the session-bound `ticket` and `decision=allow` or `decision=deny` once. A custom `Render` function receives `auth.AgentPage`. Include the CSRF field in both browser forms. |
+| `POST /auth/agent/token` | For `grant_type=authorization_code`, send `client_id`, `code`, `code_verifier`, `redirect_uri` and the same `resource`. For `grant_type=urn:ietf:params:oauth:grant-type:device_code`, send `client_id` and `device_code`. Device requests default to the single configured resource. |
+
+Poll at the returned interval. On `authorization_pending` keep waiting. On `slow_down` add five seconds to subsequent intervals. Stop on denial or expiry. A successful exchange returns `access_token`, `token_type`, `scope` and `expires_in`. Send the token as an Authorization Bearer header. Repeat authorization after expiry. Clients must be pre-registered and cannot request refresh tokens.
+
+Direct calls to `SQLAPITokenStore.Create` return `ErrInvalidTokenSpec` for a name containing NUL or invalid UTF-8, just like `IssueToken`.
+
+Users can list and revoke approvals through `GET /auth/tokens` and `DELETE /auth/tokens/{id}`. Approval creates a token even if the client never finishes the exchange. The SQL grant table temporarily holds encrypted delivery data. Exchange deletes the row. A token digest recorded before creation lets the server revoke an interrupted issuance after its one-minute deadline. Startup, new grants and polling an expired issuance trigger cleanup. If a timed-out write is still missing, cleanup retries on later runs until the token expires. Replicas serving the same resource must share both grant and token stores. The server emits `token.created` after the grant is ready. Use shared PostgreSQL for multiple replicas. `RateLimit` configures the per-IP limiter across agent endpoints (60 requests per minute by default). Configure a shared limiter store for multiple replicas.
 
 ## The 2FA flow
 
@@ -639,7 +706,7 @@ See [audit-log.md](audit-log.md#auth-security-events) for the full event taxonom
 
 - **Replacing the token store on only one plugin.** `MagicLinkPlugin`, `EmailVerificationPlugin`, and `PasswordResetPlugin` each default to an independent in-memory store (which fails `Init` in production). Wire a shared durable store (e.g., `NewSQLMagicLinkTokenStore`) on every link/code plugin you use.
 - **Forgetting `DevMode: true` over non-localhost plain HTTP.** Production defaults to `__Host-session` (`Secure=true`), which browsers reject over non-localhost plain HTTP—login returns 200, then `/auth/me` returns 401. (`gofastr dev` sets `dev.Enabled()` automatically; Chrome and Firefox treat `localhost` as a secure context, while Safari or plain-HTTP LAN hosts need `DevMode: true` or HTTPS.)
-- **Leaving `EmailSender` nil in production.** Magic-link and email-verification return 503; password-reset still returns 200 to prevent enumeration, silently dropping reset emails. Never set `DevMode: true` in production to work around it.
+- **Leaving `EmailSender` nil in production.** `MagicLinkPlugin`, `EmailCodePlugin`, and `EmailVerificationPlugin` return 503 unless their own plugin `DevMode` is set; `PasswordResetPlugin` still returns 200 to prevent enumeration, silently dropping reset emails. Note that `MagicLinkConfig.DevMode`, `EmailCodeConfig.DevMode`, `EmailVerificationConfig.DevMode`, and `PasswordResetConfig.DevMode` are checked per plugin (independent of `AuthConfig.DevMode`)—never set `DevMode: true` in production to work around a missing sender.
 - **Trusting `X-Forwarded-For` without a controlled proxy.** Clients can spoof headers and bypass every per-IP rate limit.
 - **Treating `/auth/login` 200 as fully authenticated.** Users with 2FA enabled hold a `PendingTwoFactor` session until `/auth/2fa/challenge` succeeds.
 - **Losing or leaking the 2FA encryption key.** `NewEntityTwoFAStore` seals TOTP secrets with AES-GCM under `EncryptionKey`. Unsealed legacy plaintext rows only verify if encoded as **unpadded uppercase base32**; Lowercase-base32 seeds and other legacy encodings fail closed. Migrate offline by decoding with the original encoding, re-encoding as unpadded uppercase base32, and rewriting through the store (if the original encoding is unknown, require re-enrollment). Rotate keys with `PreviousEncryptionKeys` and store keys outside the database.

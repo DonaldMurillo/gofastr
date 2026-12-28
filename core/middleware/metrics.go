@@ -2,11 +2,13 @@ package middleware
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,9 +26,8 @@ type Metrics struct {
 }
 
 type metricKey struct {
-	Method string
-	Route  string
-	Status int
+	Method, Route string
+	Status        int
 }
 
 type latencyHistogram struct {
@@ -65,14 +66,9 @@ func (m *Metrics) RegisterCollector(name string, fn CollectorFunc) {
 func MetricsMiddleware(m *Metrics) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			start := time.Now()
-			ww := newStatusWriter(w)
+			start, ww := time.Now(), newStatusWriter(w)
 			record := func(status int) {
-				route := r.Pattern
-				if route == "" {
-					route = "unmatched"
-				}
-				m.record(boundMethod(r.Method), route, status, time.Since(start))
+				m.record(boundMethod(r.Method), cmp.Or(r.Pattern, "unmatched"), status, time.Since(start))
 			}
 			defer func() {
 				if v := recover(); v != nil {
@@ -89,10 +85,10 @@ func MetricsMiddleware(m *Metrics) Middleware {
 func panickedStatus(w http.ResponseWriter, committed bool, status int) int {
 	for cur := w; cur != nil; {
 		if rw, ok := cur.(*recoveryWriter); ok {
-			switch {
-			case !rw.started():
+			if !rw.started() {
 				return http.StatusInternalServerError
-			case rw.wroteHeader:
+			}
+			if rw.wroteHeader {
 				return rw.status
 			}
 			break
@@ -109,35 +105,25 @@ func panickedStatus(w http.ResponseWriter, committed bool, status int) int {
 	return http.StatusInternalServerError
 }
 
-var knownMethods = map[string]struct{}{
-	http.MethodGet:     {},
-	http.MethodHead:    {},
-	http.MethodPost:    {},
-	http.MethodPut:     {},
-	http.MethodPatch:   {},
-	http.MethodDelete:  {},
-	http.MethodConnect: {},
-	http.MethodOptions: {},
-	http.MethodTrace:   {},
-}
-
 func boundMethod(method string) string {
-	if _, ok := knownMethods[method]; ok {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodConnect, http.MethodOptions, http.MethodTrace:
 		return method
 	}
 	return "other"
 }
 
 func (m *Metrics) record(method, route string, status int, dur time.Duration) {
-	key := metricKey{Method: method, Route: route, Status: status}
+	key := metricKey{method, route, status}
 	m.mu.Lock()
-	c, ok := m.counters[key]
-	if !ok {
+	c := m.counters[key]
+	if c == nil {
 		c = new(atomic.Uint64)
 		m.counters[key] = c
 	}
-	h, ok := m.durations[route]
-	if !ok {
+	h := m.durations[route]
+	if h == nil {
 		h = &latencyHistogram{}
 		m.durations[route] = h
 	}
@@ -160,72 +146,62 @@ func (h *latencyHistogram) observe(ms float64) {
 	h.buckets[len(h.buckets)-1]++
 }
 
+type namedCollector struct {
+	name string
+	fn   CollectorFunc
+}
+
+func (m *Metrics) snapshotCollectorsLocked() []namedCollector {
+	names := slices.Sorted(maps.Keys(m.collectors))
+	out := make([]namedCollector, len(names))
+	for i, name := range names {
+		out[i] = namedCollector{name, m.collectors[name]}
+	}
+	return out
+}
+
+func (m *Metrics) writeMetricsLocked(sb *strings.Builder) {
+	sb.WriteString("# HELP http_requests_total Number of HTTP requests served.\n# TYPE http_requests_total counter\n")
+	keys := slices.SortedFunc(maps.Keys(m.counters), func(a, b metricKey) int {
+		return cmp.Or(cmp.Compare(a.Method, b.Method), cmp.Compare(a.Route, b.Route), cmp.Compare(a.Status, b.Status))
+	})
+	for _, k := range keys {
+		fmt.Fprintf(sb, "http_requests_total{method=%q,route=%q,status=\"%d\"} %d\n", k.Method, k.Route, k.Status, m.counters[k].Load())
+	}
+	sb.WriteString("# HELP http_request_duration_ms Request latency in ms.\n# TYPE http_request_duration_ms histogram\n")
+	for _, r := range slices.Sorted(maps.Keys(m.durations)) {
+		m.durations[r].writePrometheus(sb, r)
+	}
+}
+
+func (h *latencyHistogram) writePrometheus(sb *strings.Builder, route string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var cumulative uint64
+	for i, b := range histogramBoundsMS {
+		cumulative += h.buckets[i]
+		fmt.Fprintf(sb, "http_request_duration_ms_bucket{route=%q,le=\"%g\"} %d\n", route, b, cumulative)
+	}
+	cumulative += h.buckets[len(h.buckets)-1]
+	fmt.Fprintf(sb, "http_request_duration_ms_bucket{route=%q,le=\"+Inf\"} %d\n", route, cumulative)
+	fmt.Fprintf(sb, "http_request_duration_ms_sum{route=%q} %g\n", route, h.sumMS)
+	fmt.Fprintf(sb, "http_request_duration_ms_count{route=%q} %d\n", route, h.count)
+}
+
 // MetricsHandler serves m in Prometheus text exposition format.
 func MetricsHandler(m *Metrics) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 		var sb strings.Builder
-
-		sb.WriteString("# HELP http_requests_total Number of HTTP requests served.\n")
-		sb.WriteString("# TYPE http_requests_total counter\n")
-
 		m.mu.Lock()
-		keys := make([]metricKey, 0, len(m.counters))
-		for k := range m.counters {
-			keys = append(keys, k)
-		}
-		sort.Slice(keys, func(i, j int) bool {
-			if keys[i].Method != keys[j].Method {
-				return keys[i].Method < keys[j].Method
-			}
-			if keys[i].Route != keys[j].Route {
-				return keys[i].Route < keys[j].Route
-			}
-			return keys[i].Status < keys[j].Status
-		})
-		for _, k := range keys {
-			n := m.counters[k].Load()
-			fmt.Fprintf(&sb, "http_requests_total{method=%q,route=%q,status=\"%d\"} %d\n",
-				k.Method, k.Route, k.Status, n)
-		}
-
-		sb.WriteString("# HELP http_request_duration_ms Request latency in ms.\n")
-		sb.WriteString("# TYPE http_request_duration_ms histogram\n")
-		routes := make([]string, 0, len(m.durations))
-		for r := range m.durations {
-			routes = append(routes, r)
-		}
-		sort.Strings(routes)
-		for _, r := range routes {
-			h := m.durations[r]
-			h.mu.Lock()
-			cumulative := uint64(0)
-			for i, b := range histogramBoundsMS {
-				cumulative += h.buckets[i]
-				fmt.Fprintf(&sb, "http_request_duration_ms_bucket{route=%q,le=\"%g\"} %d\n", r, b, cumulative)
-			}
-			cumulative += h.buckets[len(h.buckets)-1]
-			fmt.Fprintf(&sb, "http_request_duration_ms_bucket{route=%q,le=\"+Inf\"} %d\n", r, cumulative)
-			fmt.Fprintf(&sb, "http_request_duration_ms_sum{route=%q} %g\n", r, h.sumMS)
-			fmt.Fprintf(&sb, "http_request_duration_ms_count{route=%q} %d\n", r, h.count)
-			h.mu.Unlock()
-		}
-		type namedCollector struct {
-			name string
-			fn   CollectorFunc
-		}
-		snapshot := make([]namedCollector, 0, len(m.collectors))
-		for name, fn := range m.collectors {
-			snapshot = append(snapshot, namedCollector{name, fn})
-		}
+		m.writeMetricsLocked(&sb)
+		snapshot := m.snapshotCollectorsLocked()
 		m.mu.Unlock()
-		sort.Slice(snapshot, func(i, j int) bool { return snapshot[i].name < snapshot[j].name })
 		for _, c := range snapshot {
 			if out := runCollectorSafely(c.name, c.fn); out != nil {
 				sb.Write(out)
 			}
 		}
-
 		w.Write([]byte(sb.String()))
 	})
 }
@@ -234,10 +210,7 @@ func runCollectorSafely(name string, fn CollectorFunc) (out []byte) {
 	defer func() {
 		if r := recover(); r != nil {
 			out = nil
-			slog.Error("metrics collector panic isolated",
-				"collector", name,
-				"error", textsafe.Recovered(r),
-			)
+			slog.Error("metrics collector panic isolated", "collector", name, "error", textsafe.Recovered(r))
 		}
 	}()
 	var buf bytes.Buffer

@@ -1,0 +1,626 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/chromedp/chromedp"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+)
+
+const (
+	wizNextBtn  = `button[name="wizard_action"][value="next"]:not([hidden])`
+	wizBackBtn  = `button[name="wizard_action"][value="back"]:not([hidden])`
+	wizStepAttr = `document.querySelector('input[type="hidden"][name="_step"]')?.value`
+	wizConfJS   = `(() => {
+		const values = {};
+		document.querySelectorAll('#wd-done dt').forEach(dt => {
+			const dd = dt.nextElementSibling;
+			values[dt.textContent.trim()] = dd ? dd.textContent.trim() : '';
+		});
+		return {samePage: window.__wdSamePage === true, location: location.href, values};
+	})()`
+)
+
+func TestE2E_PasswordInput_RendersAndToggles(t *testing.T) {
+	skipShort(t)
+	ctx, _ := e2eVisit(t, "/components/passwordinput")
+	got := evalInto[struct {
+		Type, Label, BtnText string
+	}](t, ctx, `(() => {
+		const shell = document.querySelector('[data-hui-affix]');
+		if (!shell) return {type:'',label:'',btnText:''};
+		const input = shell.querySelector('[data-hui-affix-input]'), btn = shell.querySelector('[data-hui-reveal]');
+		return {type: input?.type || '', label: btn?.getAttribute('aria-label') || '', btnText: btn?.textContent || ''};
+	})()`)
+	if got.Type != "password" {
+		t.Errorf("expected initial type=password, got %q", got.Type)
+	}
+	if !strings.Contains(strings.ToLower(got.Label), "show") {
+		t.Errorf("expected aria-label containing 'show', got %q", got.Label)
+	}
+	if strings.TrimSpace(got.BtnText) == "" {
+		t.Errorf("reveal button has no visible word: %q", got.BtnText)
+	}
+	after := evalInto[struct {
+		Type, Label, Text string
+		HasPressed        bool
+	}](t, ctx, `(() => {
+		const btn = document.querySelector('[data-hui-reveal]');
+		btn?.click();
+		const input = document.querySelector('[data-hui-affix-input]');
+		return {type: input?.type || '', label: btn?.getAttribute('aria-label') || '', text: btn?.textContent || '', hasPressed: !!btn?.hasAttribute('aria-pressed')};
+	})()`)
+	if after.Type != "text" {
+		t.Errorf("expected type=text after reveal, got %q", after.Type)
+	}
+	if after.HasPressed {
+		t.Errorf("expected no aria-pressed on Show/Hide action button")
+	}
+	if !strings.Contains(strings.ToLower(after.Label), "hide") {
+		t.Errorf("expected aria-label containing 'hide' after reveal, got %q", after.Label)
+	}
+	if strings.TrimSpace(after.Text) != "Hide" {
+		t.Errorf("expected visible word Hide after reveal, got %q", after.Text)
+	}
+}
+
+func TestE2E_SearchInput_ClearButton(t *testing.T) {
+	skipShort(t)
+	ctx, _ := e2eVisit(t, "/components/searchinput")
+	got := evalInto[struct {
+		Value       string
+		ClearHidden bool
+	}](t, ctx, `(() => {
+		const input = document.querySelector('[data-cui-comp="ui-search-input"] input');
+		if (!input) return {value: '', clearHidden: true};
+		input.value = 'hello';
+		input.dispatchEvent(new Event('input', {bubbles: true}));
+		const btn = document.querySelector('[data-cui-comp="ui-search-input"] .fui-search__clear');
+		return {value: input.value, clearHidden: btn ? btn.hasAttribute('hidden') : true};
+	})()`)
+	if got.Value != "hello" {
+		t.Errorf("expected search value 'hello', got %q", got.Value)
+	}
+	if got.ClearHidden {
+		t.Error("clear button should be visible when input has value")
+	}
+	after := evalStr(t, ctx, `(() => {
+		document.querySelector('[data-cui-comp="ui-search-input"] .fui-search__clear')?.click();
+		return document.querySelector('[data-cui-comp="ui-search-input"] input')?.value || '';
+	})()`)
+	if after != "" {
+		t.Errorf("expected empty value after clear, got %q", after)
+	}
+}
+
+func TestE2E_InputGroup_Renders(t *testing.T) {
+	skipShort(t)
+	ctx, _ := e2eVisit(t, "/components/inputgroup")
+	if !evalBool(t, ctx, `!!document.querySelector('[data-cui-comp="ui-input-group"] .fui-input-group__prepend')`) {
+		t.Error("expected prepend element in input group")
+	}
+	if !evalBool(t, ctx, `!!document.querySelector('[data-cui-comp="ui-input-group"] .fui-input-group__append')`) {
+		t.Error("expected append element in input group")
+	}
+}
+
+func TestE2E_ValidationSummary_RendersLinks(t *testing.T) {
+	skipShort(t)
+	ctx, _ := e2eVisit(t, "/components/validationsummary")
+	got := evalInto[struct {
+		Links     int
+		Anchor    bool
+		MinHeight float64
+	}](t, ctx, `(() => {
+		const sums = document.querySelectorAll('[data-cui-comp="ui-validation-summary"]:not([hidden])');
+		if (!sums.length) return {links: 0, anchor: false, minHeight: 0};
+		const links = sums[sums.length - 1].querySelectorAll('a[href^="#"]');
+		return {links: links.length, anchor: links.length > 0 && links[0].getAttribute('href').startsWith('#'), minHeight: Math.min(...Array.from(links, a => a.getBoundingClientRect().height))};
+	})()`)
+	if got.Links < 2 {
+		t.Errorf("expected at least 2 validation summary links, got %d", got.Links)
+	}
+	if !got.Anchor {
+		t.Error("expected anchor links in validation summary")
+	}
+	if got.MinHeight < 24 {
+		t.Errorf("validation summary link height = %.1fpx, want >= 24px", got.MinHeight)
+	}
+}
+
+func TestE2EFieldOrderAndTitle(t *testing.T) {
+	skipShort(t)
+	ctx, _ := e2eVisit(t, "/components/validationsummary")
+	got := evalInto[struct {
+		Found     bool
+		TitleText string
+		Hrefs     []string
+	}](t, ctx, `(() => {
+		const sums = document.querySelectorAll('[data-cui-comp="ui-validation-summary"]:not([hidden])');
+		if (!sums.length) return {found: false};
+		const last = sums[sums.length - 1];
+		return {found: true, titleText: last.querySelector('.fui-validation-summary__title')?.textContent || '', hrefs: Array.from(last.querySelectorAll('a[href^="#"]'), a => a.getAttribute('href'))};
+	})()`)
+	if !got.Found {
+		t.Fatal("no ui-validation-summary on /components/validationsummary")
+	}
+	if len(got.Hrefs) < 2 {
+		t.Fatalf("expected ≥2 anchor links, got %v", got.Hrefs)
+	}
+	titleIdx, budgetIdx := -1, -1
+	for i, h := range got.Hrefs {
+		if strings.Contains(h, "title") {
+			titleIdx = i
+		}
+		if strings.Contains(h, "budget") {
+			budgetIdx = i
+		}
+	}
+	if titleIdx < 0 {
+		t.Errorf("no title anchor found in hrefs %v", got.Hrefs)
+	}
+	if budgetIdx < 0 {
+		t.Errorf("no budget anchor found in hrefs %v", got.Hrefs)
+	}
+	if titleIdx >= 0 && budgetIdx >= 0 && titleIdx > budgetIdx {
+		t.Errorf("FieldOrder violated: title (%d) should come before budget (%d), hrefs=%v", titleIdx, budgetIdx, got.Hrefs)
+	}
+}
+
+func TestE2E_CheckboxRadio_PrimitivesPresent(t *testing.T) {
+	skipShort(t)
+	ctx, base := e2eVisit(t, "/components/checkbox")
+	if evalInt(t, ctx, `document.querySelectorAll('input[type="checkbox"]').length`) < 1 {
+		t.Error("expected at least one checkbox on /components/checkbox")
+	}
+	mustDo(t, ctx, chromedp.Navigate(base+"/components/radio"), pageReady())
+	if evalInt(t, ctx, `document.querySelectorAll('input[type="radio"]').length`) < 1 {
+		t.Error("expected at least one radio on /components/radio")
+	}
+}
+
+func TestE2E_FormsPage_LoadsQuickly(t *testing.T) {
+	skipShort(t)
+	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
+	start := time.Now()
+	mustDo(t, ctx, chromedp.Navigate(base+"/components/passwordinput"), pageReady())
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("page took %v to load (expected <5s)", elapsed)
+	}
+}
+
+func TestE2E_Pagination_FirstPagePrevDisabled(t *testing.T) {
+	ctx, _ := e2eVisit(t, "/components/pagination")
+	if n := evalInt(t, ctx, `document.querySelectorAll('.pagination a[aria-disabled="true"]').length`); n < 1 {
+		t.Errorf("expected at least one disabled boundary control on the demo page, got %d", n)
+	}
+}
+
+func TestE2E_Pagination_PageLinkPointsAtCorrectURL(t *testing.T) {
+	ctx, _ := e2eVisit(t, "/components/pagination")
+	for _, h := range evalInto[[]string](t, ctx, `Array.from(document.querySelectorAll('.pagination a[aria-current="page"]'), a => a.getAttribute('href'))`) {
+		if !strings.HasPrefix(h, "?page=") {
+			t.Errorf("aria-current href should match pattern '?page=N', got %q", h)
+		}
+	}
+}
+
+func TestE2E_Breadcrumbs_AriaCurrentIsExactlyOne(t *testing.T) {
+	ctx, _ := e2eVisit(t, "/components/breadcrumbs")
+	perTrail := evalInto[[]int](t, ctx, `Array.from(document.querySelectorAll('[data-cui-comp="ui-breadcrumbs"]'), tr => tr.querySelectorAll('.fui-breadcrumbs__link[aria-current="page"]').length)`)
+	if len(perTrail) < 2 {
+		t.Fatalf("expected the page's own crumbs and the demo trail, got %d trails", len(perTrail))
+	}
+	for i, n := range perTrail {
+		if n != 1 {
+			t.Errorf("trail %d: expected exactly 1 aria-current=\"page\", got %d", i, n)
+		}
+	}
+}
+
+func TestE2E_ConditionalField_HiddenUntilTheWatchedControlMatches(t *testing.T) {
+	skipShort(t)
+	ctx, _ := e2eVisit(t, "/components/conditionalfield",
+		waitFor(`document.querySelector('[data-hui-when]').hidden && document.querySelector('input[name="guide-host"]').disabled`),
+	)
+	if !evalBool(t, ctx, `document.querySelector('[data-hui-when]')?.hidden || false`) {
+		t.Errorf("the region should be hidden while the watched radio is on cloud")
+	}
+	if !evalBool(t, ctx, `document.querySelector('input[name="guide-host"]')?.disabled || false`) {
+		t.Errorf("the control inside the hidden region should be disabled, so nothing hidden submits")
+	}
+	mustDo(t, ctx,
+		evalVoid(`document.querySelector('input[name="guide-target"][value="self"]')?.click()`),
+		waitFor(`!document.querySelector('[data-hui-when]').hidden && !document.querySelector('input[name="guide-host"]').disabled`),
+	)
+	if !evalBool(t, ctx, `!document.querySelector('[data-hui-when]').hidden`) {
+		t.Error("choosing the watched value never showed the region")
+	}
+	if !evalBool(t, ctx, `!document.querySelector('input[name="guide-host"]').disabled`) {
+		t.Error("the control stayed disabled after the region showed")
+	}
+}
+
+func TestE2E_FileDropzone_PreviewStripRendersThumbnails(t *testing.T) {
+	skipShort(t)
+	ctx, _ := e2eVisit(t, "/components/dropzone",
+		waitMod("filedropzone", "headless"),
+		evalVoid(`(() => {
+			const input = document.querySelector('input[data-fui-dropzone-preview]');
+			if (!input) return;
+			const dt = new DataTransfer();
+			input.multiple = true;
+			input.accept += ',text/plain';
+			dt.items.add(new File(['x'], '"><img src=x onerror="window.__stripXSS=1">.png', {type: 'image/png'}));
+			dt.items.add(new File(['y'], 'notes.txt', {type: 'text/plain'}));
+			input.files = dt.files;
+			input.dispatchEvent(new Event('change', {bubbles: true}));
+		})()`),
+		waitFor(`(() => {
+			const img = document.querySelector('[data-fui-dropzone-preview-for] img');
+			const list = document.querySelector('[data-cui-comp="ui-dropzone"] [data-hui-drop-list]');
+			return !!img && img.src.startsWith('data:image') && !!list && list.textContent.includes('notes.txt');
+		})()`),
+	)
+	state := evalInto[struct {
+		Count  int
+		Alts   []string
+		Srcs   []string
+		List   string
+		Stray  int
+		Canary string
+	}](t, ctx, `(() => {
+		const strip = document.querySelector('[data-fui-dropzone-preview-for]');
+		const imgs = strip ? [...strip.querySelectorAll('img')] : [];
+		return {
+			count: imgs.length,
+			alts: imgs.map(i => i.alt),
+			srcs: imgs.map(i => i.src.slice(0, 10)),
+			list: document.querySelector('[data-cui-comp="ui-dropzone"] [data-hui-drop-list]')?.textContent || '',
+			stray: strip ? strip.querySelectorAll('img[src="x"], script, iframe').length : 0,
+			canary: String(window.__stripXSS || 'clean'),
+		};
+	})()`)
+	if state.Count != 1 {
+		t.Fatalf("expected 1 preview img for the image file among two chosen, got %d", state.Count)
+	}
+	const hostile = `"><img src=x onerror="window.__stripXSS=1">.png`
+	if len(state.Alts) != 1 || state.Alts[0] != hostile {
+		t.Errorf("preview alt should be the raw filename, got %v", state.Alts)
+	}
+	if state.Stray != 0 {
+		t.Errorf("the filename parsed %d element(s) into the strip — the alt is an HTML sink", state.Stray)
+	}
+	if state.Canary != "clean" {
+		t.Fatal("onerror executed from a filename in the preview strip")
+	}
+	if len(state.Srcs) != 1 || !strings.HasPrefix(state.Srcs[0], "data:image") {
+		t.Errorf("preview src should be a data: URL from FileReader, got %v", state.Srcs)
+	}
+	if !strings.Contains(state.List, hostile) || !strings.Contains(state.List, "notes.txt") {
+		t.Errorf("the chosen-files list should name both files, got %q", state.List)
+	}
+}
+
+func TestE2E_Wizard_HappyPath(t *testing.T) {
+	skipShort(t)
+	ctx, base := e2eVisit(t, "/forms/wizard",
+		chromedp.WaitVisible(chromedp.CSS(`#wd-name`)),
+		evalVoid(`window.__wdSamePage = true`),
+		setCSS(`#wd-name`, "Ada Lovelace"), setCSS(`#wd-email`, "ada@example.com"),
+		clickCSS(wizNextBtn), chromedp.WaitVisible(chromedp.CSS(`input[name="wd-theme"]`)),
+	)
+	s2 := evalInto[struct{ Heading, Step0, Step1 string }](t, ctx, `(() => {
+		const dots = document.querySelectorAll('.fui-step-wizard__step-dot');
+		return {heading: document.querySelector('.fui-step-wizard__heading')?.textContent.trim() || '', step0: dots[0]?.getAttribute('data-state') || '', step1: dots[1]?.getAttribute('data-state') || ''};
+	})()`)
+	if !strings.Contains(s2.Heading, "Preferences") {
+		t.Errorf("expected step 2 heading 'Preferences', got %q", s2.Heading)
+	}
+	if s2.Step0 != "done" || s2.Step1 != "current" {
+		t.Errorf("step dots = (%q, %q), want (done, current)", s2.Step0, s2.Step1)
+	}
+	mustDo(t, ctx,
+		evalVoid(`const r = document.querySelector('input[name="wd-theme"][value="dark"]'); if (r) r.checked = true;`),
+		clickCSS(wizNextBtn), chromedp.WaitVisible(chromedp.CSS(`#wd-comments`)),
+	)
+	s3 := evalInto[struct {
+		Heading string
+		Labels  []string
+	}](t, ctx, `({heading: document.querySelector('.fui-step-wizard__heading')?.textContent.trim() || '', labels: Array.from(document.querySelectorAll('button[name="wizard_action"]'), b => b.textContent.trim())})`)
+	if !strings.Contains(s3.Heading, "Review") {
+		t.Errorf("expected step 3 heading 'Review', got %q", s3.Heading)
+	}
+	if !slices.Contains(s3.Labels, "Submit") {
+		t.Errorf("expected Submit button on final step, got labels %v", s3.Labels)
+	}
+	mustDo(t, ctx, setCSS(`#wd-comments`, "Looks good!"), clickCSS(wizNextBtn), chromedp.WaitVisible(chromedp.CSS(`#wd-done`)))
+	got := evalInto[struct {
+		SamePage bool
+		Location string
+		Values   map[string]string
+	}](t, ctx, wizConfJS)
+	if !got.SamePage {
+		t.Error("a step reloaded the document; with the runtime each step must be an island swap")
+	}
+	if got.Location != base+wizardDemoPath {
+		t.Errorf("the address moved to %q; the steps must not put values in the URL", got.Location)
+	}
+	for k, v := range map[string]string{"Full name": "Ada Lovelace", "Email": "ada@example.com", "Theme": "dark", "Comments": "Looks good!"} {
+		if got.Values[k] != v {
+			t.Errorf("confirmation %s: want %q, got %q (all: %v)", k, v, got.Values[k], got.Values)
+		}
+	}
+}
+
+func TestE2E_Wizard_NoScriptFlow(t *testing.T) {
+	skipShort(t)
+	base, ctx := siteE2EServer(t), freshSiteBrowserCtx(t)
+	var afterEmpty string
+	var emptySummary bool
+	mustDo(t, ctx,
+		blockRuntime(),
+		chromedp.Navigate(base+wizardDemoPath), chromedp.WaitVisible(chromedp.CSS(`#wd-name`)),
+		clickCSS(wizNextBtn), chromedp.WaitVisible(chromedp.ID(`wd-form-errors`)),
+		chromedptest.Into(&afterEmpty, chromedp.Location()),
+		chromedptest.EvalInto(`!!document.getElementById('wd-form-errors')`, &emptySummary),
+		setCSS(`#wd-name`, "Grace Hopper"), setCSS(`#wd-email`, "grace@example.com"),
+		clickCSS(wizNextBtn), chromedp.WaitVisible(chromedp.CSS(`input[name="wd-theme"][value="light"]`)),
+		clickCSS(`input[name="wd-theme"][value="light"]`),
+		clickCSS(wizNextBtn), chromedp.WaitVisible(chromedp.CSS(`#wd-comments`)),
+		setCSS(`#wd-comments`, "No script"),
+		clickCSS(wizNextBtn), chromedp.WaitVisible(chromedp.CSS(`#wd-done`)),
+	)
+	if !emptySummary {
+		t.Error("no-script empty submit: the error summary never rendered")
+	}
+	got := evalInto[struct {
+		Location string
+		Values   map[string]string
+	}](t, ctx, wizConfJS)
+	for _, loc := range []string{afterEmpty, got.Location} {
+		if loc != base+wizardDemoPath {
+			t.Errorf("no-script submit landed on %q, want %s with no query", loc, base+wizardDemoPath)
+		}
+	}
+	for k, v := range map[string]string{"Full name": "Grace Hopper", "Email": "grace@example.com", "Theme": "light", "Comments": "No script"} {
+		if got.Values[k] != v {
+			t.Errorf("no-script confirmation %s: want %q, got %q (all: %v)", k, v, got.Values[k], got.Values)
+		}
+	}
+}
+
+func TestE2E_Wizard_EmptySubmitStaysOnStepOne(t *testing.T) {
+	skipShort(t)
+	ctx, _ := e2eVisit(t, "/forms/wizard",
+		clickCSS(wizNextBtn),
+		waitFor(`document.readyState === 'complete' && document.getElementById('wd-form-errors') !== null`),
+	)
+	got := evalInto[struct {
+		Heading, Summary, NameErr, EmailErr string
+		NameInvalid, Confirmed              bool
+	}](t, ctx, `({
+		heading: document.querySelector('.fui-step-wizard__heading')?.textContent.trim() || '',
+		summary: document.querySelector('[data-hui-form-errors] [role="alert"], #wd-form-errors')?.textContent.trim() || '',
+		nameErr: document.getElementById('wd-name-error')?.textContent.trim() || '',
+		emailErr: document.getElementById('wd-email-error')?.textContent.trim() || '',
+		nameInvalid: document.getElementById('wd-name')?.getAttribute('aria-invalid') === 'true',
+		confirmed: !!document.getElementById('wd-done'),
+	})`)
+	if !strings.Contains(got.Heading, "Personal info") {
+		t.Errorf("an empty submit left step one (heading %q)", got.Heading)
+	}
+	if !strings.Contains(got.Summary, "Please fix") {
+		t.Errorf("the validation summary is missing (summary %q)", got.Summary)
+	}
+	if !strings.Contains(got.NameErr, "full name is required") {
+		t.Errorf("the name message is missing (nameErr %q)", got.NameErr)
+	}
+	if !strings.Contains(got.EmailErr, "email is required") {
+		t.Errorf("the email message is missing (emailErr %q)", got.EmailErr)
+	}
+	if !got.NameInvalid {
+		t.Error("the name control is not marked aria-invalid after the failed submit")
+	}
+	if got.Confirmed {
+		t.Error("an empty submit reached the confirmation")
+	}
+}
+
+func TestE2E_Wizard_BackPreservesState(t *testing.T) {
+	skipShort(t)
+	ctx, _ := e2eVisit(t, "/forms/wizard",
+		setCSS(`#wd-name`, "Grace"), setCSS(`#wd-email`, "grace@example.com"),
+		clickCSS(wizNextBtn), waitFor(wizStepAttr+` === '1'`), pageReady(),
+		evalVoid(`const r = document.querySelector('input[name="wd-theme"][value="light"]'); if (r) r.checked = true;`),
+		clickCSS(wizNextBtn), waitFor(wizStepAttr+` === '2'`), pageReady(),
+		clickCSS(wizBackBtn), waitFor(wizStepAttr+` === '1'`), pageReady(),
+	)
+	res := evalInto[struct{ Heading, ThemeValue string }](t, ctx, `({
+		heading: document.querySelector('.fui-step-wizard__heading')?.textContent.trim() || '',
+		themeValue: document.querySelector('input[name="wd-theme"]:checked')?.value || '',
+	})`)
+	if !strings.Contains(res.Heading, "Preferences") {
+		t.Errorf("expected to be back on step 2 (Preferences), got %q", res.Heading)
+	}
+	if res.ThemeValue != "light" {
+		t.Errorf("expected wd-theme=light preserved on Back, got %q", res.ThemeValue)
+	}
+}
+
+func TestE2E_Wizard_FinalStepNoOverflow(t *testing.T) {
+	skipShort(t)
+	ctx, _ := e2eVisit(t, "/forms/wizard",
+		setCSS(`#wd-name`, "Ada Lovelace"), setCSS(`#wd-email`, "ada@example.com"),
+		clickCSS(wizNextBtn), waitFor(wizStepAttr+` === '1'`), pageReady(),
+		clickCSS(wizNextBtn), waitFor(wizStepAttr+` === '2'`), pageReady(),
+	)
+	dotJS := `(() => {
+		const dots = document.querySelectorAll('.fui-step-wizard__step-dot');
+		let current = -1;
+		dots.forEach((d, i) => { if (d.getAttribute('data-state') === 'current') current = i; });
+		return {confirm: !!document.getElementById('wd-done'), dots: dots.length, current, hiddenStep: document.querySelector('input[type="hidden"][name="_step"]')?.value || ''};
+	})()`
+	probe := evalInto[struct {
+		Confirm    bool
+		Dots       int
+		Current    int
+		HiddenStep string
+	}](t, ctx, dotJS)
+	if probe.Current != 2 || probe.Dots != 3 {
+		t.Fatalf("expected on final step 2/3, got current=%d dots=%d", probe.Current, probe.Dots)
+	}
+	mustDo(t, ctx, clickCSS(wizNextBtn), waitFor(`!!document.getElementById('wd-done')`), pageReady())
+	after := evalInto[struct {
+		Confirm bool
+		Dots    int
+		Current int
+	}](t, ctx, dotJS)
+	if !after.Confirm && after.Current > 2 {
+		t.Errorf("Submit on final step pushed current past 2 (overflow): got current=%d, dots=%d, confirm=%v", after.Current, after.Dots, after.Confirm)
+	}
+	if !after.Confirm {
+		t.Errorf("expected confirmation page after final Submit, got current=%d dots=%d", after.Current, after.Dots)
+	}
+}
+
+func TestE2E_PasswordInputToggle(t *testing.T) {
+	skipShort(t)
+	ctx, _ := e2eVisit(t, "/components/passwordinput")
+	type snap struct{ Type, Text, Label, Pressed string }
+	r := evalInto[struct {
+		OK                            bool
+		Initial, AfterShow, AfterHide snap
+	}](t, ctx, `(() => {
+		const btn = document.querySelector('[data-hui-reveal]'), input = document.querySelector('[data-hui-affix-input]');
+		if (!btn || !input) return {ok: false};
+		const s = () => ({type: input.type, text: btn.textContent, label: btn.getAttribute('aria-label') || '', pressed: btn.getAttribute('aria-pressed') || ''});
+		const initial = s(); btn.click(); const afterShow = s(); btn.click(); const afterHide = s();
+		return {ok: true, initial, afterShow, afterHide};
+	})()`)
+	if !r.OK {
+		t.Fatal("password input or toggle missing")
+	}
+	wantShow := snap{"password", "Show", "Show password", ""}
+	wantHide := snap{"text", "Hide", "Hide password", ""}
+	if r.Initial != wantShow {
+		t.Errorf("initial: want %+v, got %+v", wantShow, r.Initial)
+	}
+	if r.AfterShow != wantHide {
+		t.Errorf("after show: want %+v, got %+v", wantHide, r.AfterShow)
+	}
+	if r.AfterHide != wantShow {
+		t.Errorf("after hide: want %+v, got %+v", wantShow, r.AfterHide)
+	}
+}
+
+func TestE2E_SearchInputClearOnEsc(t *testing.T) {
+	skipShort(t)
+	ctx, _ := e2eVisit(t, "/components/searchinput")
+	got := evalStr(t, ctx, `(() => {
+		const input = document.querySelector('[data-cui-comp="ui-search-input"] input');
+		if (!input) return 'missing';
+		input.focus();
+		input.value = 'pizza';
+		input.dispatchEvent(new Event('input', {bubbles: true}));
+		input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+		return input.value;
+	})()`)
+	if got != "" {
+		t.Errorf("expected SearchInput cleared on Escape, got %q", got)
+	}
+}
+
+func TestSearchInputActionVariantPixels(t *testing.T) {
+	skipShort(t)
+	entry, ok := registry.Lookup("ui-search-input")
+	if !ok {
+		t.Fatal("ui-search-input style not registered")
+	}
+	page := `<!doctype html><html><head><style>` + entry.CSSFor(style.Theme{}) +
+		`.fui-search__form { inline-size: 1000px; }</style></head><body style="margin:0;width:1440px">` +
+		string(ui.SearchInput(ui.SearchInputConfig{Name: "q", ID: "q", Action: "/search", Placeholder: "a placeholder long enough to clip"})) +
+		`</body></html>`
+	file := filepath.Join(t.TempDir(), "page.html")
+	if err := os.WriteFile(file, []byte(page), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx := siteBrowserCtx(t)
+	mustDo(t, ctx, chromedp.EmulateViewport(1440, 900), chromedp.Navigate("file://"+file))
+	widths := evalInto[[]float64](t, ctx, `['form', 'label', 'input'].map(s => document.querySelector(s).getBoundingClientRect().width)`)
+	formW, labelW, inputW := widths[0], widths[1], widths[2]
+	if labelW < formW*0.9 {
+		t.Errorf("label (%vpx) does not span the form (%vpx): the box style is not on the label", labelW, formW)
+	}
+	if inputW < labelW*0.5 {
+		t.Errorf("input (%vpx) is not flexing inside the label (%vpx)", inputW, labelW)
+	}
+	fmt.Printf("measured: form=%.0f label=%.0f input=%.0f\n", formW, labelW, inputW)
+}
+
+func TestUploadPickAndDrop(t *testing.T) {
+	skipShort(t)
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	for _, slug := range []string{"fileupload", "dropzone"} {
+		mustDo(t, ctx, chromedp.Navigate(base+"/components/"+slug), pageReady(), waitMod("headless-upload", "headless"))
+		if got := evalStr(t, ctx, uploadPickAndDropJS); got != "ok" {
+			t.Errorf("%s: %s", slug, got)
+		}
+	}
+}
+
+const uploadPickAndDropJS = `(() => {
+	const input = document.querySelector('#guide-upload-err,#guide-dz-err'), root = input.closest('[data-hui-drop]');
+	const other = Object.assign(document.createElement('p'), {id: 'other-error', textContent: 'unrelated'});
+	other.setAttribute('data-hui-field-error', '');
+	input.closest('[data-hui-field]').append(other);
+	const files = (name, type, size = 1) => {
+		const dt = new DataTransfer();
+		dt.items.add(new File([new Uint8Array(size)], name, {type}));
+		return dt;
+	};
+	const pick = (el, dt) => { el.files = dt.files; el.dispatchEvent(new Event('change', {bubbles: true})); };
+	const choose = (drop, ...file) => drop ? root.dispatchEvent(new DragEvent('drop', {bubbles: true, dataTransfer: files(...file)})) : pick(input, files(...file));
+	const error = () => document.getElementById(input.id + '-error');
+	const name = input.multiple ? 'image.png' : 'cert.PEM';
+	if (!error()) return 'missing server error';
+	choose(false, name, 'image/png');
+	if (error() || !other.isConnected) return 'wrong server error cleared';
+	for (const drop of [true, false]) {
+		for (const args of [['wrong.exe', 'application/octet-stream'], ['large.pem', 'image/png', 6*1048576]]) {
+			choose(drop, ...args);
+			if (input.files.length || !error()?.hasAttribute('data-hui-drop-error') || root.querySelector('li')) return 'accepted ' + args[0];
+		}
+		choose(drop, name, 'image/png');
+		const refs = input.getAttribute('aria-describedby') || '';
+		if (!other.isConnected || error() || input.getAttribute('aria-invalid') === 'true' || refs.includes('-error')) return 'stale error';
+		if (input.multiple && !refs.includes('-help')) return 'lost help';
+		if (root.querySelectorAll('li').length !== 1 || root.querySelector('li').textContent !== name) return 'wrong list';
+		if (getComputedStyle(root.querySelector('[data-hui-drop-status]')).clipPath === 'none') return 'announcement duplicates the visible list';
+	}
+	for (const [accept, name, type, kept] of [
+		['.tar.gz, text/csv, image/*', 'backup.TAR.GZ', '', true], ['.tar.gz, text/csv, image/*', 'backup.gz', 'application/gzip', false],
+		['image/*', 'photo.heic', '', true], ['image/*', 'notes.txt', 'text/plain', false], ['.pdf', 'notes', '', false],
+		['*/*', 'notes.txt', 'text/plain', true], ['pdf', 'notes.txt', 'text/plain', true], ['pdf, .png', 'notes.txt', 'text/plain', false],
+	]) {
+		input.accept = accept;
+		choose(false, name, type);
+		if (!!input.files.length !== kept) return accept + ' with ' + name + ' kept ' + !kept;
+	}
+	input.accept = 'text/csv';
+	const fresh = input.cloneNode();
+	input.replaceWith(fresh);
+	pick(fresh, files('test.csv', 'text/csv'));
+	return fresh.files.length && other.isConnected && !error() ? 'ok' : 'replacement input';
+})()`

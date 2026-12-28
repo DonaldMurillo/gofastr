@@ -18,59 +18,53 @@ import (
 )
 
 func decodeAppSpecSeed(node *coreyaml.Node) ([]AppSpecSeedEntity, error) {
-	list, err := expectList(node, "seed")
+	return decodeListOf(node, "seed", decodeAppSpecSeedEntry)
+}
+
+func decodeAppSpecSeedEntry(item *coreyaml.Node, label string) (AppSpecSeedEntity, error) {
+	m, err := expectAllowedMap(item, label, "entity", "rows", "count", "weights")
 	if err != nil {
-		return nil, err
+		return AppSpecSeedEntity{}, err
 	}
-	out := make([]AppSpecSeedEntity, 0, len(list))
-	for i, item := range list {
-		m, err := expectMap(item, fmt.Sprintf("seed[%d]", i))
+	entity := stringValue(m["entity"])
+	if entity == "" {
+		return AppSpecSeedEntity{}, fmt.Errorf("%s: entity is required", label)
+	}
+	rows, err := decodeSeedRows(m["rows"], label+".rows")
+	if err != nil {
+		return AppSpecSeedEntity{}, err
+	}
+	count := 0
+	if cn := m["count"]; cn != nil {
+		if count, err = strictIntValue(cn, label+".count"); err != nil {
+			return AppSpecSeedEntity{}, err
+		}
+		if count < 0 {
+			return AppSpecSeedEntity{}, fmt.Errorf("%s.count must be >= 0", label)
+		}
+	}
+	weights, err := decodeSeedWeights(m["weights"], label+".weights")
+	if err != nil {
+		return AppSpecSeedEntity{}, err
+	}
+	return AppSpecSeedEntity{Entity: entity, Rows: rows, Count: count, Weights: weights}, nil
+}
+
+func decodeSeedRows(node *coreyaml.Node, label string) ([]map[string]any, error) {
+	if node == nil {
+		return nil, nil
+	}
+	return decodeListOf(node, label, func(rowNode *coreyaml.Node, rowLabel string) (map[string]any, error) {
+		rowMap, err := expectMap(rowNode, rowLabel)
 		if err != nil {
 			return nil, err
 		}
-		if err := rejectUnknownKeys(m, map[string]bool{"entity": true, "rows": true, "count": true, "weights": true}, fmt.Sprintf("seed[%d]", i)); err != nil {
-			return nil, err
+		row := make(map[string]any, len(rowMap))
+		for k, v := range rowMap {
+			row[k] = codegen.AnyValue(v)
 		}
-		entity := stringValue(m["entity"])
-		if entity == "" {
-			return nil, fmt.Errorf("seed[%d]: entity is required", i)
-		}
-		var rows []map[string]any
-		if rowsNode := m["rows"]; rowsNode != nil {
-			rowList, err := expectList(rowsNode, fmt.Sprintf("seed[%d].rows", i))
-			if err != nil {
-				return nil, err
-			}
-			for j, rowNode := range rowList {
-				rowMap, err := expectMap(rowNode, fmt.Sprintf("seed[%d].rows[%d]", i, j))
-				if err != nil {
-					return nil, err
-				}
-				row := make(map[string]any, len(rowMap))
-				for k, v := range rowMap {
-					row[k] = codegen.AnyValue(v)
-				}
-				rows = append(rows, row)
-			}
-		}
-		count := 0
-		if cn := m["count"]; cn != nil {
-			var err error
-			count, err = strictIntValue(cn, fmt.Sprintf("seed[%d].count", i))
-			if err != nil {
-				return nil, err
-			}
-			if count < 0 {
-				return nil, fmt.Errorf("seed[%d].count must be >= 0", i)
-			}
-		}
-		weights, err := decodeSeedWeights(m["weights"], fmt.Sprintf("seed[%d].weights", i))
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, AppSpecSeedEntity{Entity: entity, Rows: rows, Count: count, Weights: weights})
-	}
-	return out, nil
+		return row, nil
+	})
 }
 
 func decodeSeedWeights(node *coreyaml.Node, label string) (map[string]map[string]int, error) {
@@ -305,9 +299,14 @@ func appSpecEnumDistribution(seedKey, col string, values []string, weights map[s
 	if len(values) == 0 || n <= 0 {
 		return nil
 	}
+	w, total := enumSeedWeights(seedKey, col, values, weights)
+	counts := apportionCounts(w, total, n)
+	return interleaveEnumValues(values, counts, n)
+}
+
+func enumSeedWeights(seedKey, col string, values []string, weights map[string]int) ([]int, int) {
 	w := make([]int, len(values))
-	total := 0
-	explicit := len(weights) > 0
+	total, explicit := 0, len(weights) > 0
 	for i, v := range values {
 		if explicit {
 			w[i] = weights[v]
@@ -320,30 +319,23 @@ func appSpecEnumDistribution(seedKey, col string, values []string, weights map[s
 		for i := range w {
 			w[i] = 1
 		}
-		total = len(w)
+		return w, len(w)
 	}
-	if !explicit && len(w) > 1 {
-		allEqual := true
-		for i := 1; i < len(w); i++ {
-			if w[i] != w[0] {
-				allEqual = false
-				break
-			}
-		}
-		if allEqual {
-			w[0]++
-			total++
-		}
+	if !explicit && len(w) > 1 && !slices.ContainsFunc(w[1:], func(x int) bool { return x != w[0] }) {
+		w[0]++
+		total++
 	}
-	counts := make([]int, len(values))
+	return w, total
+}
+
+func apportionCounts(w []int, total, n int) []int {
 	type rem struct {
 		idx  int
 		frac float64
 	}
-	rems := make([]rem, len(values))
-	assigned := 0
-	for i := range values {
-		q := float64(n) * float64(w[i]) / float64(total)
+	counts, rems, assigned := make([]int, len(w)), make([]rem, len(w)), 0
+	for i, weight := range w {
+		q := float64(n) * float64(weight) / float64(total)
 		counts[i] = int(math.Floor(q))
 		rems[i] = rem{i, q - math.Floor(q)}
 		assigned += counts[i]
@@ -353,19 +345,23 @@ func appSpecEnumDistribution(seedKey, col string, values []string, weights map[s
 		counts[rems[k%len(rems)].idx]++
 		assigned++
 	}
+	return counts
+}
+
+func interleaveEnumValues(values []string, counts []int, n int) []string {
 	out := make([]string, 0, n)
-	remaining := make([]int, len(counts))
-	copy(remaining, counts)
+	remaining := slices.Clone(counts)
 	for len(out) < n {
 		progressed := false
-		for i := range values {
-			if remaining[i] > 0 {
-				out = append(out, values[i])
-				remaining[i]--
-				progressed = true
-				if len(out) == n {
-					break
-				}
+		for i, v := range values {
+			if remaining[i] <= 0 {
+				continue
+			}
+			out = append(out, v)
+			remaining[i]--
+			progressed = true
+			if len(out) == n {
+				return out
 			}
 		}
 		if !progressed {
@@ -420,61 +416,82 @@ func ValidateAppSpecSeedStructure(bp AppSpec, entitiesByName map[string]framewor
 	var errs schemaErrors
 	seeded := map[string]bool{}
 	for _, seed := range bp.Seed {
-		decl, known := entitiesByName[seed.Entity]
 		if seeded[seed.Entity] {
 			errs.add(fmt.Errorf("app spec: duplicate seed blocks for entity %q: the generated seed hook skips later blocks once the entity has rows, so only the first block's rows would land; merge them into one block", seed.Entity))
 		}
 		seeded[seed.Entity] = true
+		decl, known := entitiesByName[seed.Entity]
 		if !known {
 			continue
 		}
 		if seed.Count > 0 {
-			keyCols := AppSpecKeyColNames(decl)
-			fits := true
-			for _, f := range decl.Fields {
-				isKey := slices.Contains(keyCols, f.Name)
-				if isKey && strings.EqualFold(strings.TrimSpace(f.Type), "relation") {
-					fits = false
-				}
-				if strings.EqualFold(strings.TrimSpace(f.Type), "relation") && (f.Required || isKey) {
-					errs.add(fmt.Errorf("app spec: seed count for entity %q cannot fabricate the required relation %q: every generated row would lack it and fail CreateOne's required check, aborting startup. Seed explicit rows instead (reference a row seeded earlier with %q)", seed.Entity, f.Name, "@"+strings.TrimSpace(f.To)+"."+appSpecSeedRefFieldHint(entitiesByName, f.To)+"=<value>"))
-				}
-			}
-			if key := appSpecSeedEnumKey(decl); key != nil {
-				combos, enough := 1, false
-				for _, f := range key {
-					if combos > seed.Count/len(f.Values) {
-						enough = true
-						break
-					}
-					combos *= len(f.Values)
-				}
-				if !enough && seed.Count > combos-1 {
-					fits = false
-					errs.add(fmt.Errorf("app spec: seed count %d for entity %q exceeds its key: (%s) has %d values, one of them kept for the generated e2e test, so a generated row would repeat a key and abort startup. Lower the count to %d or seed explicit rows", seed.Count, seed.Entity, strings.Join(decl.PrimaryKey, ", "), combos, combos-1))
-				}
-			}
-			if fits {
-				if err := appSpecCheckSeedKeys(decl, seed); err != nil {
-					errs.add(err)
-				}
-			}
+			validateSeedCount(&errs, decl, seed, entitiesByName)
 		}
 		for i, row := range seed.Rows {
-			for _, name := range slices.Sorted(maps.Keys(row)) {
-				if _, ok := appSpecSeedFieldKind(decl, name); !ok {
-					errs.add(fmt.Errorf("app spec: seed row %d for entity %q sets %q, which matches no declared column: the value would be silently dropped at boot. Fix the key, or declare the column on the entity", i+1, seed.Entity, name))
-					continue
-				}
-				if ref, ok := appSpecSeedRefTarget(fmt.Sprint(row[name])); ok {
-					if _, isAppSpecEntity := entitiesByName[ref]; isAppSpecEntity && !seeded[ref] {
-						errs.add(fmt.Errorf("app spec: seed row %d for entity %q references %q, but %s is seeded later (or never): resolveSeedRefs runs at boot in block order and leaves unresolvable references as-is, so the shipped app aborts on a fresh database. Seed %s first, or in the same block", i+1, seed.Entity, fmt.Sprint(row[name]), ref, ref))
-					}
-				}
-			}
+			validateSeedRowStructure(&errs, decl, seed.Entity, i+1, row, entitiesByName, seeded)
 		}
 	}
 	return errs.err()
+}
+
+func validateSeedCount(errs *schemaErrors, decl framework.EntityDeclaration, seed AppSpecSeedEntity, entitiesByName map[string]framework.EntityDeclaration) {
+	keyCols := AppSpecKeyColNames(decl)
+	fits := true
+	for _, f := range decl.Fields {
+		if !strings.EqualFold(strings.TrimSpace(f.Type), "relation") {
+			continue
+		}
+		isKey := slices.Contains(keyCols, f.Name)
+		if isKey {
+			fits = false
+		}
+		if f.Required || isKey {
+			errs.add(fmt.Errorf("app spec: seed count for entity %q cannot fabricate the required relation %q: every generated row would lack it and fail CreateOne's required check, aborting startup. Seed explicit rows instead (reference a row seeded earlier with %q)", seed.Entity, f.Name, "@"+strings.TrimSpace(f.To)+"."+appSpecSeedRefFieldHint(entitiesByName, f.To)+"=<value>"))
+		}
+	}
+	if !checkSeedEnumKeyCapacity(errs, decl, seed) {
+		fits = false
+	}
+	if fits {
+		if err := appSpecCheckSeedKeys(decl, seed); err != nil {
+			errs.add(err)
+		}
+	}
+}
+
+func checkSeedEnumKeyCapacity(errs *schemaErrors, decl framework.EntityDeclaration, seed AppSpecSeedEntity) bool {
+	key := appSpecSeedEnumKey(decl)
+	if key == nil {
+		return true
+	}
+	combos := 1
+	for _, f := range key {
+		if combos > seed.Count/len(f.Values) {
+			return true
+		}
+		combos *= len(f.Values)
+	}
+	if seed.Count <= combos-1 {
+		return true
+	}
+	errs.add(fmt.Errorf("app spec: seed count %d for entity %q exceeds its key: (%s) has %d values, one of them kept for the generated e2e test, so a generated row would repeat a key and abort startup. Lower the count to %d or seed explicit rows", seed.Count, seed.Entity, strings.Join(decl.PrimaryKey, ", "), combos, combos-1))
+	return false
+}
+
+func validateSeedRowStructure(errs *schemaErrors, decl framework.EntityDeclaration, entity string, n int, row map[string]any, entitiesByName map[string]framework.EntityDeclaration, seeded map[string]bool) {
+	for _, name := range slices.Sorted(maps.Keys(row)) {
+		if _, ok := appSpecSeedFieldKind(decl, name); !ok {
+			errs.add(fmt.Errorf("app spec: seed row %d for entity %q sets %q, which matches no declared column: the value would be silently dropped at boot. Fix the key, or declare the column on the entity", n, entity, name))
+			continue
+		}
+		ref, ok := appSpecSeedRefTarget(fmt.Sprint(row[name]))
+		if !ok {
+			continue
+		}
+		if _, isAppSpecEntity := entitiesByName[ref]; isAppSpecEntity && !seeded[ref] {
+			errs.add(fmt.Errorf("app spec: seed row %d for entity %q references %q, but %s is seeded later (or never): resolveSeedRefs runs at boot in block order and leaves unresolvable references as-is, so the shipped app aborts on a fresh database. Seed %s first, or in the same block", n, entity, fmt.Sprint(row[name]), ref, ref))
+		}
+	}
 }
 
 func appSpecSeedRefTarget(v string) (entity string, ok bool) {
@@ -504,7 +521,7 @@ func appSpecSeedFieldKind(decl framework.EntityDeclaration, name string) (framew
 		}
 	}
 	if name == "id" {
-		return framework.FieldDeclaration{Name: "id", Type: "uuid"}, true
+		return framework.FieldDeclaration{Name: "id", Type: "uuid", AutoGenerate: "uuid"}, true
 	}
 	return framework.FieldDeclaration{}, false
 }
@@ -513,43 +530,27 @@ func seedValueRejection(field framework.FieldDeclaration, value any) string {
 	if value == nil {
 		return ""
 	}
+	if reason := seedTypeRejection(field, value); reason != "" {
+		return reason
+	}
+	return seedConstraintRejection(field, value)
+}
+
+func seedTypeRejection(field framework.FieldDeclaration, value any) string {
 	switch strings.ToLower(strings.TrimSpace(field.Type)) {
 	case "relation", "uuid":
 		if _, ok := value.(string); !ok {
 			return "must be a string reference"
 		}
 	case "string", "text", "enum", "timestamp", "date", "image", "file":
-		s, ok := value.(string)
-		if !ok {
-			return "must be a string"
-		}
-		if strings.EqualFold(strings.TrimSpace(field.Type), "enum") && len(field.Values) > 0 {
-			for _, allowed := range field.Values {
-				if s == allowed {
-					return ""
-				}
-			}
-			return fmt.Sprintf("must be one of %v", field.Values)
-		}
+		return seedStringOrEnumRejection(field, value)
 	case "int", "integer":
-		switch v := value.(type) {
-		case int64:
-		case float64:
-			if v != math.Trunc(v) {
-				return "must be an integer"
-			}
-		case string:
-			if _, err := strconv.ParseInt(v, 10, 64); err != nil {
-				return "must be an integer"
-			}
-		default:
-			return "must be an integer"
-		}
+		return seedIntRejection(value)
 	case "float", "number":
-		switch value.(type) {
-		case int64, float64:
-		default:
-			return "must be a number"
+		if _, ok := value.(int64); !ok {
+			if _, ok := value.(float64); !ok {
+				return "must be a number"
+			}
 		}
 	case "decimal":
 		switch value.(type) {
@@ -558,28 +559,56 @@ func seedValueRejection(field framework.FieldDeclaration, value any) string {
 			return "must be a decimal string"
 		}
 	case "bool", "boolean":
-		switch v := value.(type) {
-		case bool:
-		case int64:
-			if v != 0 && v != 1 {
-				return "must be true or false"
-			}
-		case float64:
-			if v != 0 && v != 1 {
-				return "must be true or false"
-			}
-		case string:
-			switch strings.ToLower(v) {
-			case "true", "false", "1", "0":
-			default:
-				return "must be true or false"
-			}
-		default:
-			return "must be true or false"
-		}
-	case "json":
+		return seedBoolRejection(value)
 	}
-	return seedConstraintRejection(field, value)
+	return ""
+}
+
+func seedStringOrEnumRejection(field framework.FieldDeclaration, value any) string {
+	s, ok := value.(string)
+	if !ok {
+		return "must be a string"
+	}
+	if strings.EqualFold(strings.TrimSpace(field.Type), "enum") && len(field.Values) > 0 && !slices.Contains(field.Values, s) {
+		return fmt.Sprintf("must be one of %v", field.Values)
+	}
+	return ""
+}
+
+func seedIntRejection(value any) string {
+	switch v := value.(type) {
+	case int64:
+		return ""
+	case float64:
+		if v == math.Trunc(v) {
+			return ""
+		}
+	case string:
+		if _, err := strconv.ParseInt(v, 10, 64); err == nil {
+			return ""
+		}
+	}
+	return "must be an integer"
+}
+
+func seedBoolRejection(value any) string {
+	switch v := value.(type) {
+	case bool:
+		return ""
+	case int64:
+		if v == 0 || v == 1 {
+			return ""
+		}
+	case float64:
+		if v == 0 || v == 1 {
+			return ""
+		}
+	case string:
+		if slices.Contains([]string{"true", "false", "1", "0"}, strings.ToLower(v)) {
+			return ""
+		}
+	}
+	return "must be true or false"
 }
 
 func seedConstraintRejection(field framework.FieldDeclaration, value any) string {

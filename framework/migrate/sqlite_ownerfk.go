@@ -37,11 +37,8 @@ func FindStaleOwnerForeignKeys(ctx context.Context, db *sql.DB, registry entity.
 		return nil, nil
 	}
 	dialect, err := DetectDialectStrictContext(ctx, db)
-	if err != nil {
+	if err != nil || dialect != DialectSQLite {
 		return nil, err
-	}
-	if dialect != DialectSQLite {
-		return nil, nil
 	}
 	var out []StaleOwnerFK
 	for _, ent := range UnionEntities(registry) {
@@ -54,15 +51,38 @@ func FindStaleOwnerForeignKeys(ctx context.Context, db *sql.DB, registry entity.
 			return nil, err
 		}
 		for _, ref := range found {
-			out = append(out, StaleOwnerFK{
-				Entity:     ent.GetName(),
-				Table:      ent.GetTable(),
-				Column:     owner,
-				References: ref,
-			})
+			out = append(out, StaleOwnerFK{Entity: ent.GetName(), Table: ent.GetTable(), Column: owner, References: ref})
 		}
 	}
 	return out, nil
+}
+
+func scanPragmaMaps(ctx context.Context, q queryer, pragma string) ([]map[string]string, error) {
+	rows, err := q.QueryContext(ctx, pragma)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	cols, err := rows.Columns()
+	if err != nil {
+		return nil, err
+	}
+	var out []map[string]string
+	for rows.Next() {
+		vals, ptrs := make([]any, len(cols)), make([]any, len(cols))
+		for i := range vals {
+			ptrs[i] = &vals[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			return nil, err
+		}
+		m := make(map[string]string, len(cols))
+		for i, c := range cols {
+			m[strings.ToLower(c)] = fmt.Sprintf("%v", vals[i])
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
 }
 
 func staleOwnerKeysForTable(ctx context.Context, db *sql.DB, table, ownerCol string) ([]string, error) {
@@ -70,46 +90,21 @@ func staleOwnerKeysForTable(ctx context.Context, db *sql.DB, table, ownerCol str
 	if err != nil {
 		return nil, fmt.Errorf("repair scan: invalid table name %q: %w", table, err)
 	}
-	rows, err := db.QueryContext(ctx, pragma)
+	records, err := scanPragmaMaps(ctx, db, pragma)
 	if err != nil {
 		return nil, fmt.Errorf("read foreign keys of %s: %w", table, err)
 	}
-	defer rows.Close()
-	cols, err := rows.Columns()
-	if err != nil {
-		return nil, err
+	byKey, refOf := map[string][]string{}, map[string]string{}
+	var order []string
+	for _, rec := range records {
+		id := rec["id"]
+		if _, seen := refOf[id]; !seen {
+			order = append(order, id)
+		}
+		byKey[id], refOf[id] = append(byKey[id], rec["from"]), rec["table"]
 	}
 	var out []string
-	byKey := map[string][]string{}
-	refOf := map[string]string{}
-	var order []string
-	for rows.Next() {
-		vals := make([]any, len(cols))
-		ptrs := make([]any, len(cols))
-		for i := range vals {
-			ptrs[i] = &vals[i]
-		}
-		if err := rows.Scan(ptrs...); err != nil {
-			return nil, err
-		}
-		byName := map[string]string{}
-		for i, c := range cols {
-			byName[strings.ToLower(c)] = fmt.Sprintf("%v", vals[i])
-		}
-		id := byName["id"]
-		byKey[id] = append(byKey[id], byName["from"])
-		refOf[id] = byName["table"]
-		order = append(order, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	seen := map[string]bool{}
 	for _, id := range order {
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
 		if len(byKey[id]) == 1 && strings.EqualFold(byKey[id][0], ownerCol) {
 			out = append(out, refOf[id])
 		}
@@ -127,13 +122,11 @@ func RepairStaleOwnerForeignKeys(ctx context.Context, db *sql.DB, stale []StaleO
 	tables := make([]StaleOwnerFK, 0, len(stale))
 	seen := map[string]bool{}
 	for _, s := range stale {
-		if seen[s.Table] {
-			continue
+		if !seen[s.Table] {
+			seen[s.Table] = true
+			tables = append(tables, s)
 		}
-		seen[s.Table] = true
-		tables = append(tables, s)
 	}
-
 	return withSQLiteRebuildConn(ctx, db, func(conn *sql.Conn) error {
 		for _, s := range tables {
 			if err := rebuildWithoutOwnerFK(ctx, conn, s); err != nil {
@@ -170,13 +163,12 @@ func withSQLiteRebuildConn(ctx context.Context, db *sql.DB, fn func(conn *sql.Co
 
 func withoutForeignKeys(ctx context.Context, conn *sql.Conn, fn func() error) (err error) {
 	defer func() {
-		rerr := enforceForeignKeys(context.WithoutCancel(ctx), conn)
-		switch {
-		case rerr == nil:
-		case err == nil:
-			err = rerr
-		default:
-			err = fmt.Errorf("%w; additionally: %v", err, rerr)
+		if rerr := enforceForeignKeys(context.WithoutCancel(ctx), conn); rerr != nil {
+			if err == nil {
+				err = rerr
+			} else {
+				err = fmt.Errorf("%w; additionally: %v", err, rerr)
+			}
 		}
 	}()
 	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys=off"); err != nil {
@@ -250,136 +242,129 @@ func foreignKeyViolations(ctx context.Context, q queryer, byRow bool) ([]string,
 }
 
 func appendViolations(ctx context.Context, q queryer, violations []string, schema string, byRow bool) ([]string, error) {
-	//gofastr:allow(quoteident) schema was read from PRAGMA database_list with its case kept
-	rows, err := q.QueryContext(ctx, "PRAGMA "+query.QuoteIdent(schema)+".foreign_key_check")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	prefix := ""
 	if schema != "main" {
 		prefix = schema + "."
 	}
-	for rows.Next() {
+	//gofastr:allow(quoteident) schema was read from PRAGMA database_list with its case kept
+	err := forEachRow(ctx, q, "PRAGMA "+query.QuoteIdent(schema)+".foreign_key_check", nil, func(rows *sql.Rows) error {
 		var table, rowid, parent, fkid any
 		if err := rows.Scan(&table, &rowid, &parent, &fkid); err != nil {
-			return nil, err
+			return err
 		}
 		violation := fmt.Sprintf("%s%v → %v", prefix, table, parent)
 		if byRow && rowid != nil {
 			violation += fmt.Sprintf(" (row %v)", rowid)
 		}
 		violations = append(violations, violation)
-	}
-	return violations, rows.Err()
+		return nil
+	})
+	return violations, err
 }
 
 func sqliteSchemas(ctx context.Context, q queryer) ([]string, error) {
-	rows, err := q.QueryContext(ctx, "PRAGMA database_list")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	var out []string
-	for rows.Next() {
+	err := forEachRow(ctx, q, "PRAGMA database_list", nil, func(rows *sql.Rows) error {
 		var seq int
 		var name string
 		var file sql.NullString
 		if err := rows.Scan(&seq, &name, &file); err != nil {
-			return nil, err
+			return err
 		}
 		out = append(out, name)
-	}
-	return out, rows.Err()
+		return nil
+	})
+	return out, err
 }
 
-func rebuildWithoutOwnerFK(ctx context.Context, conn *sql.Conn, s StaleOwnerFK) error {
-	if _, err := query.SafeIdent(s.Table); err != nil {
-		return fmt.Errorf("invalid table name %q: %w", s.Table, err)
-	}
-	schema, base := splitTable(s.Table)
-	master, seqTable, prefix := "sqlite_master", "sqlite_sequence", ""
-	if schema != "" {
-		//gofastr:allow(quoteident) schema is split from the SafeIdent-checked SQLite table name being rebuilt and keeps its supplied spelling for the attached schema
-		master, seqTable, prefix = query.QuoteIdent(schema)+".sqlite_master", query.QuoteIdent(schema)+".sqlite_sequence", query.QuoteIdent(schema)+"."
-	}
-
-	var stored, createSQL string
-	err := conn.QueryRowContext(ctx,
-		"SELECT name, sql FROM "+master+" WHERE type='table' AND name = ? COLLATE NOCASE", base).Scan(&stored, &createSQL)
-	if err == sql.ErrNoRows {
-		return fmt.Errorf("table not found")
-	}
-	if err != nil {
-		return err
-	}
-	//gofastr:allow(quoteident) stored was read from sqlite_master with its case kept
-	qualified := prefix + query.QuoteIdent(stored)
-
+func sqliteTableObjects(ctx context.Context, conn *sql.Conn, master, schema, stored string) ([]string, error) {
 	var replays []string
-	objRows, err := conn.QueryContext(ctx,
-		"SELECT sql FROM "+master+" WHERE tbl_name = ? COLLATE NOCASE AND type IN ('index','trigger') AND sql IS NOT NULL", stored)
-	if err != nil {
-		return err
-	}
-	for objRows.Next() {
+	stmt := "SELECT sql FROM " + master + " WHERE tbl_name = ? COLLATE NOCASE AND type IN ('index','trigger') AND sql IS NOT NULL"
+	err := forEachRow(ctx, conn, stmt, []any{stored}, func(rows *sql.Rows) error {
 		var ddl string
-		if err := objRows.Scan(&ddl); err != nil {
-			objRows.Close()
+		if err := rows.Scan(&ddl); err != nil {
 			return err
 		}
 		replays = append(replays, inSchema(ddl, schema))
-	}
-	objRows.Close()
-	if err := objRows.Err(); err != nil {
-		return err
-	}
+		return nil
+	})
+	return replays, err
+}
 
+func sqliteRebuildPlan(ctx context.Context, conn *sql.Conn, s StaleOwnerFK, schema, master string) (stored string, stmts []string, err error) {
+	var createSQL string
+	err = conn.QueryRowContext(ctx, "SELECT name, sql FROM "+master+" WHERE type='table' AND name = ? COLLATE NOCASE", tableBase(s.Table)).Scan(&stored, &createSQL)
+	if err == sql.ErrNoRows {
+		return "", nil, fmt.Errorf("table not found")
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	replays, err := sqliteTableObjects(ctx, conn, master, schema, stored)
+	if err != nil {
+		return "", nil, err
+	}
 	newTable := stored + "__gofastr_repair"
 	newDDL, removed, err := ddlWithoutForeignKeyOn(createSQL, s.Column, newTable)
 	if err != nil {
-		return err
+		return "", nil, err
 	}
 	if !removed {
-		return fmt.Errorf("found a foreign key on %q via PRAGMA foreign_key_list but could not locate it in the stored DDL; "+
-			"rebuild this table by hand:\n%s", s.Column, createSQL)
+		return "", nil, fmt.Errorf("found a foreign key on %q via PRAGMA foreign_key_list but could not locate it in the stored DDL; rebuild this table by hand:\n%s", s.Column, createSQL)
 	}
-
-	newDDL = inSchema(newDDL, schema)
 	cols, err := tableColumnNames(ctx, conn, s.Table)
 	if err != nil {
-		return err
+		return "", nil, err
 	}
 	if len(cols) == 0 {
-		return fmt.Errorf("no columns found")
+		return "", nil, fmt.Errorf("no columns found")
 	}
 	quoted := make([]string, len(cols))
 	for i, c := range cols {
 		//gofastr:allow(quoteident) c was read from PRAGMA table_info with its case kept
 		quoted[i] = query.QuoteIdent(c)
 	}
-	colList := strings.Join(quoted, ", ")
-
-	seq, hasSeq, err := autoincrementSeq(ctx, conn, seqTable, stored)
-	if err != nil {
-		return err
+	prefix := ""
+	if schema != "" {
+		//gofastr:allow(quoteident) schema is split from the SafeIdent-checked SQLite table name being rebuilt and keeps its supplied spelling for the attached schema
+		prefix = query.QuoteIdent(schema) + "."
 	}
-
-	tx, err := conn.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	stmts := []string{
-		newDDL,
+	//gofastr:allow(quoteident) stored was read from sqlite_master with its case kept
+	qualified, colList := prefix+query.QuoteIdent(stored), strings.Join(quoted, ", ")
+	stmts = append([]string{
+		inSchema(newDDL, schema),
 		//gofastr:allow(quoteident) newTable is the sqlite_master name plus a literal repair suffix
 		fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM %s", prefix+query.QuoteIdent(newTable), colList, colList, qualified),
 		fmt.Sprintf("DROP TABLE %s", qualified),
 		//gofastr:allow(quoteident) newTable is the sqlite_master name plus a literal repair suffix, stored came from sqlite_master
 		fmt.Sprintf("ALTER TABLE %s RENAME TO %s", prefix+query.QuoteIdent(newTable), query.QuoteIdent(stored)),
+	}, replays...)
+	return stored, stmts, nil
+}
+
+func rebuildWithoutOwnerFK(ctx context.Context, conn *sql.Conn, s StaleOwnerFK) error {
+	if _, err := query.SafeIdent(s.Table); err != nil {
+		return fmt.Errorf("invalid table name %q: %w", s.Table, err)
 	}
-	stmts = append(stmts, replays...)
+	schema, _ := splitTable(s.Table)
+	master, seqTable := "sqlite_master", "sqlite_sequence"
+	if schema != "" {
+		//gofastr:allow(quoteident) schema is split from the SafeIdent-checked SQLite table name being rebuilt and keeps its supplied spelling for the attached schema
+		master, seqTable = query.QuoteIdent(schema)+".sqlite_master", query.QuoteIdent(schema)+".sqlite_sequence"
+	}
+	stored, stmts, err := sqliteRebuildPlan(ctx, conn, s, schema, master)
+	if err != nil {
+		return err
+	}
+	seq, hasSeq, err := autoincrementSeq(ctx, conn, seqTable, stored)
+	if err != nil {
+		return err
+	}
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
 	for _, stmt := range stmts {
 		if _, err := tx.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("%w\nwhile running: %s", err, stmt)
@@ -399,9 +384,7 @@ func autoincrementSeq(ctx context.Context, conn *sql.Conn, seqTable, table strin
 	switch {
 	case err == nil:
 		return seq, true, nil
-	case errors.Is(err, sql.ErrNoRows):
-		return 0, false, nil
-	case strings.Contains(strings.ToLower(err.Error()), "no such table"):
+	case errors.Is(err, sql.ErrNoRows), strings.Contains(strings.ToLower(err.Error()), "no such table"):
 		return 0, false, nil
 	default:
 		return 0, false, err
@@ -425,32 +408,17 @@ func tableColumnNames(ctx context.Context, conn *sql.Conn, table string) ([]stri
 	if err != nil {
 		return nil, err
 	}
-	rows, err := conn.QueryContext(ctx, pragma)
+	records, err := scanPragmaMaps(ctx, conn, pragma)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	cols, err := rows.Columns()
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for rows.Next() {
-		vals := make([]any, len(cols))
-		ptrs := make([]any, len(cols))
-		for i := range vals {
-			ptrs[i] = &vals[i]
-		}
-		if err := rows.Scan(ptrs...); err != nil {
-			return nil, err
-		}
-		for i, c := range cols {
-			if strings.EqualFold(c, "name") {
-				out = append(out, fmt.Sprintf("%v", vals[i]))
-			}
+	out := make([]string, 0, len(records))
+	for _, rec := range records {
+		if name, ok := rec["name"]; ok {
+			out = append(out, name)
 		}
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // ddlWithoutForeignKeyOn rewrites a stored CREATE TABLE, removing the foreign
@@ -465,12 +433,8 @@ func ddlWithoutForeignKeyOn(createSQL, ownerCol, newName string) (string, bool, 
 	if closeIdx < 0 {
 		return "", false, fmt.Errorf("stored DDL has an unbalanced column list:\n%s", createSQL)
 	}
-	body := createSQL[open+1 : closeIdx]
-	tail := createSQL[closeIdx+1:] // WITHOUT ROWID, STRICT, …
-
-	items := splitTopLevel(body)
-	kept := make([]string, 0, len(items))
-	removed := false
+	items := splitTopLevel(createSQL[open+1 : closeIdx])
+	kept, removed := make([]string, 0, len(items)), false
 	for _, item := range items {
 		trimmed := strings.TrimSpace(item)
 		if trimmed == "" {
@@ -481,55 +445,57 @@ func ddlWithoutForeignKeyOn(createSQL, ownerCol, newName string) (string, bool, 
 			continue
 		}
 		if rewritten, dropped := columnDefWithoutReferences(trimmed, ownerCol); dropped {
-			removed = true
-			kept = append(kept, rewritten)
-			continue
+			removed, kept = true, append(kept, rewritten)
+		} else {
+			kept = append(kept, trimmed)
 		}
-		kept = append(kept, trimmed)
 	}
 	if !removed {
 		return "", false, nil
 	}
-	ddl := fmt.Sprintf("CREATE TABLE %q (\n  %s\n)%s", newName, strings.Join(kept, ",\n  "), tail)
-	return ddl, true, nil
+	return fmt.Sprintf("CREATE TABLE %q (\n  %s\n)%s", newName, strings.Join(kept, ",\n  "), createSQL[closeIdx+1:]), true, nil
 }
+
+func isSQLSpace(b byte) bool { return b == ' ' || b == '\t' || b == '\n' || b == '\r' }
 
 // skipComment returns the index just past a comment beginning at i, or i.
 // A line comment stops at the newline, leaving it in place: it separates
 // tokens.
 func skipComment(s string, i int) int {
-	if i >= len(s) {
+	if i+1 >= len(s) {
 		return i
 	}
-	if s[i] == '-' && i+1 < len(s) && s[i+1] == '-' {
+	if s[i] == '-' && s[i+1] == '-' {
 		if nl := strings.IndexByte(s[i:], '\n'); nl >= 0 {
 			return i + nl
 		}
 		return len(s)
 	}
-	if s[i] == '/' && i+1 < len(s) && s[i+1] == '*' {
+	if s[i] == '/' && s[i+1] == '*' {
 		if end := strings.Index(s[i+2:], "*/"); end >= 0 {
-			return i + 2 + end + 2
+			return i + 4 + end
 		}
 		return len(s)
 	}
 	return i
 }
 
-func stripLeadingComments(item string) string {
-	for {
-		trimmed := strings.TrimLeft(item, " \t\n\r")
-		next := skipComment(trimmed, 0)
-		if next == 0 || trimmed == "" {
-			return trimmed
+func trimLeadingInert(s string) string {
+	i := 0
+	for i < len(s) {
+		if isSQLSpace(s[i]) {
+			i++
+		} else if j := skipComment(s, i); j > i {
+			i = j
+		} else {
+			break
 		}
-		item = trimmed[next:]
 	}
+	return s[i:]
 }
 
 func isTableLevelFKOn(item, ownerCol string) bool {
-	rest := stripLeadingComments(item)
-	tok, after := nextSQLToken(rest)
+	tok, after := nextSQLToken(trimLeadingInert(item))
 	if strings.EqualFold(tok, "CONSTRAINT") {
 		_, after = nextSQLToken(after)
 		tok, after = nextSQLToken(after)
@@ -540,24 +506,43 @@ func isTableLevelFKOn(item, ownerCol string) bool {
 	if tok, after = nextSQLToken(after); !strings.EqualFold(tok, "KEY") {
 		return false
 	}
-	rest = trimLeadingInert(after)
-	open := strings.IndexByte(rest, '(')
-	if open != 0 {
+	rest := trimLeadingInert(after)
+	if !strings.HasPrefix(rest, "(") {
 		return false
 	}
-	closeIdx := matchingParen(rest, open)
+	closeIdx := matchingParen(rest, 0)
 	if closeIdx < 0 {
 		return false
 	}
-	cols := splitTopLevel(rest[open+1 : closeIdx])
-	if len(cols) != 1 {
-		return false
+	cols := splitTopLevel(rest[1:closeIdx])
+	return len(cols) == 1 && strings.EqualFold(unquoteIdent(strings.TrimSpace(cols[0])), ownerCol)
+}
+
+func fkClauseTokenCount(toks []sqlToken) int {
+	tok := func(i int) string {
+		if i < len(toks) {
+			return toks[i].up
+		}
+		return ""
 	}
-	return strings.EqualFold(unquoteIdent(strings.TrimSpace(cols[0])), ownerCol)
+	switch {
+	case tok(0) == "ON" && (tok(1) == "DELETE" || tok(1) == "UPDATE"):
+		if tok(2) == "SET" || tok(2) == "NO" {
+			return 4
+		}
+		return 3
+	case tok(0) == "NOT" && tok(1) == "DEFERRABLE":
+		return 2
+	case tok(0) == "DEFERRABLE":
+		return 1
+	case tok(0) == "INITIALLY", tok(0) == "MATCH":
+		return 2
+	}
+	return 0
 }
 
 func columnDefWithoutReferences(item, ownerCol string) (string, bool) {
-	fields := strings.Fields(stripLeadingComments(item))
+	fields := strings.Fields(trimLeadingInert(item))
 	if len(fields) == 0 || !strings.EqualFold(unquoteIdent(fields[0]), ownerCol) {
 		return item, false
 	}
@@ -566,9 +551,7 @@ func columnDefWithoutReferences(item, ownerCol string) (string, bool) {
 		return item, false
 	}
 	head := strings.TrimRight(item[:idx], " \t\r")
-	rest := item[idx+len("REFERENCES"):]
-	rest = trimLeadingInert(rest)
-	_, rest = nextSQLToken(rest)
+	_, rest := nextSQLToken(item[idx+len("REFERENCES"):])
 	rest = trimLeadingInert(rest)
 	if strings.HasPrefix(rest, "(") {
 		if end := matchingParen(rest, 0); end >= 0 {
@@ -578,35 +561,13 @@ func columnDefWithoutReferences(item, ownerCol string) (string, bool) {
 	rest = trimLeadingInert(rest)
 	for {
 		toks := sqlTokens(rest)
-		tok := func(i int) string {
-			if i < len(toks) {
-				return toks[i].up
-			}
-			return ""
-		}
-		var n int
-		switch {
-		case tok(0) == "ON" && (tok(1) == "DELETE" || tok(1) == "UPDATE"):
-			n = 3
-			if tok(2) == "SET" || tok(2) == "NO" {
-				n = 4
-			}
-		case tok(0) == "NOT" && tok(1) == "DEFERRABLE":
-			n = 2
-		case tok(0) == "DEFERRABLE":
-			n = 1
-		case tok(0) == "INITIALLY", tok(0) == "MATCH":
-			n = 2
-		default:
-			n = 0
-		}
+		n := fkClauseTokenCount(toks)
 		if n == 0 || n > len(toks) {
 			break
 		}
 		rest = rest[toks[n-1].end:]
 	}
-	rest = strings.TrimRight(rest, " \t\n\r")
-	if rest != "" {
+	if rest = strings.TrimRight(rest, " \t\n\r"); rest != "" {
 		return terminateLineComment(head + " " + rest), true
 	}
 	return terminateLineComment(head), true
@@ -617,12 +578,28 @@ type sqlToken struct {
 	start, end int
 }
 
-func sqlTokens(s string) []sqlToken {
-	space := func(b byte) bool { return b == ' ' || b == '\t' || b == '\n' || b == '\r' }
-	var out []sqlToken
-	i := 0
+func scanSQLWordEnd(s string, start int) int {
+	i := start
 	for i < len(s) {
-		if space(s[i]) {
+		if j := skipQuoted(s, i); j > i {
+			i = j
+			continue
+		}
+		if isSQLSpace(s[i]) || s[i] == '(' || s[i] == ',' || skipComment(s, i) > i {
+			break
+		}
+		i++
+	}
+	if i == start {
+		i++
+	}
+	return i
+}
+
+func sqlTokens(s string) []sqlToken {
+	var out []sqlToken
+	for i := 0; i < len(s); {
+		if isSQLSpace(s[i]) {
 			i++
 			continue
 		}
@@ -633,24 +610,8 @@ func sqlTokens(s string) []sqlToken {
 		start := i
 		if s[i] == '(' || s[i] == ',' {
 			i++
-			out = append(out, sqlToken{up: strings.ToUpper(s[start:i]), start: start, end: i})
-			continue
-		}
-		for i < len(s) {
-			if j := skipQuoted(s, i); j > i {
-				i = j
-				continue
-			}
-			if space(s[i]) || s[i] == '(' || s[i] == ',' {
-				break
-			}
-			if j := skipComment(s, i); j > i {
-				break
-			}
-			i++
-		}
-		if i == start {
-			i++
+		} else {
+			i = scanSQLWordEnd(s, start)
 		}
 		out = append(out, sqlToken{up: strings.ToUpper(s[start:i]), start: start, end: i})
 	}
@@ -659,47 +620,21 @@ func sqlTokens(s string) []sqlToken {
 
 // terminateLineComment appends a newline when s ends inside a comment.
 func terminateLineComment(s string) string {
-	i := 0
-	for i < len(s) {
+	for i := 0; i < len(s); {
 		if j := skipQuoted(s, i); j > i {
 			i = j
 			continue
 		}
-		if s[i] == '-' && i+1 < len(s) && s[i+1] == '-' {
-			nl := strings.IndexByte(s[i:], '\n')
-			if nl < 0 {
+		if j := skipComment(s, i); j > i {
+			if j == len(s) && !(s[i] == '/' && strings.HasSuffix(s, "*/")) {
 				return s + "\n"
 			}
-			i += nl
-			continue
-		}
-		if s[i] == '/' && i+1 < len(s) && s[i+1] == '*' {
-			e := strings.Index(s[i+2:], "*/")
-			if e < 0 {
-				return s + "\n"
-			}
-			i += 2 + e + 2
+			i = j
 			continue
 		}
 		i++
 	}
 	return s
-}
-
-func trimLeadingInert(s string) string {
-	i := 0
-	for i < len(s) {
-		if s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r' {
-			i++
-			continue
-		}
-		if j := skipComment(s, i); j > i {
-			i = j
-			continue
-		}
-		break
-	}
-	return s[i:]
 }
 
 func nextSQLToken(s string) (string, string) {
@@ -716,7 +651,7 @@ func nextSQLToken(s string) (string, string) {
 			i = j
 			continue
 		}
-		if s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r' || s[i] == '(' {
+		if isSQLSpace(s[i]) || s[i] == '(' {
 			break
 		}
 		i++
@@ -726,11 +661,7 @@ func nextSQLToken(s string) (string, string) {
 
 // skipQuoted returns the index just past the quoted run opening at i, or i.
 func skipQuoted(s string, i int) int {
-	if i >= len(s) {
-		return i
-	}
-	switch s[i] {
-	case '"', '\'', '`', '[':
+	if i < len(s) && (s[i] == '"' || s[i] == '\'' || s[i] == '`' || s[i] == '[') {
 		return skipInert(s, i)
 	}
 	return i
@@ -754,102 +685,83 @@ func unquoteIdent(s string) string {
 	return s
 }
 
-func indexAtDepthZero(s string, c byte) int {
+func walkSQLDepth(s string, start int, fn func(i, depth int) bool) {
 	depth := 0
-	for i := 0; i < len(s); i++ {
+	for i := start; i < len(s); i++ {
 		if skip := skipInert(s, i); skip > i {
 			i = skip - 1
 			continue
 		}
 		switch s[i] {
 		case '(':
-			if depth == 0 && c == '(' {
-				return i
+			if fn(i, depth) {
+				return
 			}
 			depth++
 		case ')':
 			depth--
+			if fn(i, depth) {
+				return
+			}
 		default:
-			if depth == 0 && s[i] == c {
-				return i
+			if fn(i, depth) {
+				return
 			}
 		}
 	}
-	return -1
+}
+
+func indexAtDepthZero(s string, c byte) int {
+	found := -1
+	walkSQLDepth(s, 0, func(i, depth int) bool {
+		if depth == 0 && s[i] == c {
+			found = i
+			return true
+		}
+		return false
+	})
+	return found
 }
 
 func matchingParen(s string, open int) int {
-	depth := 0
-	for i := open; i < len(s); i++ {
-		if skip := skipInert(s, i); skip > i {
-			i = skip - 1
-			continue
+	found := -1
+	walkSQLDepth(s, open, func(i, depth int) bool {
+		if s[i] == ')' && depth == 0 {
+			found = i
+			return true
 		}
-		switch s[i] {
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth == 0 {
-				return i
-			}
-		}
-	}
-	return -1
+		return false
+	})
+	return found
 }
 
 func splitTopLevel(body string) []string {
 	var out []string
-	start, depth := 0, 0
-	for i := 0; i < len(body); i++ {
-		if skip := skipInert(body, i); skip > i {
-			i = skip - 1
-			continue
+	start := 0
+	walkSQLDepth(body, 0, func(i, depth int) bool {
+		if depth == 0 && body[i] == ',' {
+			out = append(out, body[start:i])
+			start = i + 1
 		}
-		switch body[i] {
-		case '(':
-			depth++
-		case ')':
-			depth--
-		case ',':
-			if depth == 0 {
-				out = append(out, body[start:i])
-				start = i + 1
-			}
-		}
-	}
-	out = append(out, body[start:])
-	return out
+		return false
+	})
+	return append(out, body[start:])
 }
 
 func indexKeywordAtDepthZero(s, keyword string) int {
-	depth := 0
-	for i := 0; i < len(s); i++ {
-		if skip := skipInert(s, i); skip > i {
-			i = skip - 1
-			continue
-		}
-		switch s[i] {
-		case '(':
-			depth++
-			continue
-		case ')':
-			depth--
-			continue
-		}
+	found := -1
+	walkSQLDepth(s, 0, func(i, depth int) bool {
 		end := i + len(keyword)
-		if depth != 0 || end > len(s) || !asciicase.EqualFold(s[i:end], keyword) {
-			continue
+		if depth != 0 || s[i] == '(' || s[i] == ')' || end > len(s) || !asciicase.EqualFold(s[i:end], keyword) {
+			return false
 		}
-		if i > 0 && isIdentByte(s[i-1]) {
-			continue
+		if (i > 0 && isIdentByte(s[i-1])) || (end < len(s) && isIdentByte(s[end])) {
+			return false
 		}
-		if end < len(s) && isIdentByte(s[end]) {
-			continue
-		}
-		return i
-	}
-	return -1
+		found = i
+		return true
+	})
+	return found
 }
 
 func isIdentByte(c byte) bool {

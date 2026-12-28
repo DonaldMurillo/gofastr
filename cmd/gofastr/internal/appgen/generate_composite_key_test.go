@@ -1,12 +1,15 @@
 package appgen
 
 import (
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"go/format"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
-
-	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 )
 
 // compositeKeySpec declares an entity keyed on two columns, with a state
@@ -273,60 +276,198 @@ func TestCompositeKeyRoundTrip(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a generated module; skipped under -short")
 	}
-	// The source this test compiles reads the generated structs field by
-	// field, so a change to what the emitters write breaks its build. Run
-	// it when one of them or this file changes, not only on a full run:
-	// v0.97's pointer read shapes left it red on main because the pull
-	// request never built it.
 	clitest.VariantBuild(t, "cmd/gofastr/internal/appgen/generate.go", "cmd/gofastr/internal/appgen/generate_typed.go",
 		"cmd/gofastr/internal/appgen/generate_repo.go", "cmd/gofastr/internal/appgen/generate_keys.go", "cmd/gofastr/internal/appgen/generate_client.go",
 		"cmd/gofastr/internal/appgen/generate_composite_key_test.go")
 	repoRoot, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	dir := t.TempDir()
 	goVersion, err := clitest.RepoGoVersion(repoRoot)
-	if err != nil {
-		t.Fatalf("repoGoVersion: %v", err)
-	}
+	mustNoErr(t, err, "repoGoVersion")
 	goMod := "module example.com/keys\n\ngo " + goVersion + "\n\nrequire github.com/DonaldMurillo/gofastr v0.0.0\n\nreplace github.com/DonaldMurillo/gofastr => " + repoRoot + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := clitest.CopyGoSum(repoRoot, dir); err != nil {
-		t.Fatalf("copy go.sum: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "gofastr.yml"), []byte(compositeKeySpec), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	mustWriteFile(t, filepath.Join(dir, "go.mod"), goMod)
+	mustNoErr(t, clitest.CopyGoSum(repoRoot, dir), "copy go.sum")
+	mustWriteFile(t, filepath.Join(dir, "gofastr.yml"), compositeKeySpec)
 	oldWD, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer os.Chdir(oldWD)
-	if err := os.Chdir(dir); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Chdir(dir))
 	RunGenerateApp([]string{"gofastr.yml", "--out=gen"})
-	if err := os.Chdir(filepath.Join(dir, "gen")); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Chdir(filepath.Join(dir, "gen")))
 	RunGenerateCLI([]string{"--binary=keys"})
-	if err := os.Chdir(dir); err != nil {
-		t.Fatal(err)
-	}
-
-	itDir := filepath.Join(dir, "integration")
-	if err := os.MkdirAll(itDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(itDir, "keys_integration_test.go"), []byte(compositeKeyTestSource), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Chdir(dir))
+	mustWriteFile(t, filepath.Join(dir, "integration", "keys_integration_test.go"), compositeKeyTestSource)
 	cmd := exec.Command("go", "test", "-mod=mod", "-count=1", "./integration/...")
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("generated composite-key integration failed: %v\n%s", err, out)
+	}
+}
+
+func stageDecls() []framework.EntityDeclaration {
+	return []framework.EntityDeclaration{{
+		Name:  "visits",
+		Table: "visits",
+		Fields: []framework.FieldDeclaration{
+			{Name: "stage", Type: "string"},
+			{Name: "stage_in", Type: "string"},
+			{Name: "title", Type: "string"},
+		},
+	}}
+}
+
+func TestRenderCLI_CollidingInFlagRefused(t *testing.T) {
+	t.Parallel()
+	_, err := buildCLISpec(stageDecls(), CliOptions{OutDir: "cli", Binary: "myapp", verbs: "list"}, "example.com/app/entities/client")
+	assertErrContains(t, err, "buildCLISpec", `fields "stage" and "stage_in" both derive CLI flag --stage-in`)
+}
+
+func TestSDKReadmesNameCollidingKeys(t *testing.T) {
+	t.Parallel()
+	spec, err := buildSDKSpec(stageDecls(), &SdkOptions{name: "app"})
+	mustNoErr(t, err)
+	for _, md := range []string{renderSDKGoReadme(spec), renderSDKJSReadme(spec)} {
+		assertContains(t, md, "`stage_in` on `visits`: send `stage_in[eq]`", "or `stage[in]`")
+	}
+	plain, err := buildSDKSpec([]framework.EntityDeclaration{{
+		Name: "posts", Table: "posts",
+		Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}},
+	}}, &SdkOptions{name: "app"})
+	mustNoErr(t, err)
+	for _, md := range []string{renderSDKGoReadme(plain), renderSDKJSReadme(plain)} {
+		assertNotContains(t, md, "operator word in")
+	}
+}
+
+func TestOAKebabSplitsBracketOperator(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{"x[in]": "x-in", "x_in[eq]": "x-in-eq", "created_at[gte]": "created-at-gte"} {
+		if got := oaKebab(in); got != want || !oaValidFlag(got) {
+			t.Errorf("oaKebab(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSDKReadmesNameControlNamedFields(t *testing.T) {
+	t.Parallel()
+	spec, err := buildSDKSpec([]framework.EntityDeclaration{{
+		Name: "transfers", Table: "transfers",
+		Fields: []framework.FieldDeclaration{{Name: "direction", Type: "string"}, {Name: "title", Type: "string"}},
+	}}, &SdkOptions{name: "app"})
+	mustNoErr(t, err)
+	for _, md := range []string{renderSDKGoReadme(spec), renderSDKJSReadme(spec)} {
+		assertContains(t, md, "- `direction` on `transfers`: send `direction[eq]`")
+	}
+	live, err := buildSDKSpec([]framework.EntityDeclaration{{
+		Name: "feeds", Table: "feeds",
+		Fields: []framework.FieldDeclaration{{Name: "stream", Type: "bool"}},
+	}}, &SdkOptions{name: "app"})
+	mustNoErr(t, err)
+	assertContains(t, renderSDKJSReadme(live), `[feedsFields.stream + "[eq]"]`)
+}
+
+func TestSDKReadmesSkipNoQueryControlField(t *testing.T) {
+	t.Parallel()
+	spec, err := buildSDKSpec([]framework.EntityDeclaration{{
+		Name: "transfers", Table: "transfers",
+		Fields: []framework.FieldDeclaration{{Name: "direction", Type: "string", NoQuery: true}},
+	}}, &SdkOptions{name: "app"})
+	mustNoErr(t, err)
+	assertNotContains(t, renderSDKGoReadme(spec), "direction[eq]")
+}
+
+func counterDecl() framework.EntityDeclaration {
+	return framework.EntityDeclaration{
+		Name:  "counters",
+		Table: "counters",
+		Fields: []framework.FieldDeclaration{
+			{Name: "id", Type: "int", AutoGenerate: "increment"},
+			{Name: "label", Type: "string", Required: true},
+		},
+	}
+}
+
+func TestClientTypesIntID(t *testing.T) {
+	t.Parallel()
+	src, err := format.Source([]byte(renderClient([]framework.EntityDeclaration{counterDecl()})))
+	mustNoErr(t, err)
+	if !regexp.MustCompile("\tID +int +`json:\"id\"`").Match(src) {
+		t.Errorf("client does not type the id int:\n%s", src)
+	}
+	assertContains(t, string(src),
+		"func (c *Client) GetCounters(ctx context.Context, id int) (Counters, error)",
+		"func (c *Client) DeleteCounters(ctx context.Context, id int) error",
+		`"/counters/"+strconv.Itoa(id)`,
+		"func (c *Client) BatchDeleteCounters(ctx context.Context, ids []int)",
+		"\t\"strconv\"\n",
+	)
+	assertContains(t, renderEntityModel(counterDecl()), "ID int `json:\"id\"`")
+
+	opts := SdkOptions{name: "myapp", sdkVersion: "1.0.0"}
+	spec, err := buildSDKSpec([]framework.EntityDeclaration{counterDecl()}, &opts)
+	mustNoErr(t, err)
+	assertFileContains(t, filesByName(renderSDKJSFiles(spec)), "client.d.ts",
+		"  id: number | string;\n",
+		"Resource<Counters, CountersInput, CountersPatch, number | string, { id: number | string }>",
+	)
+}
+
+// goStructBody returns the field lines of `type name struct { ... }` in
+// src, or "" when src declares no such struct.
+func goStructBody(src, name string) string {
+	_, rest, ok := strings.Cut(src, "type "+name+" struct {\n")
+	if !ok {
+		return ""
+	}
+	body, _, _ := strings.Cut(rest, "\n}")
+	return body
+}
+
+func TestCompositeKeyWriteShapes(t *testing.T) {
+	t.Parallel()
+	decl := framework.EntityDeclaration{
+		Name:       "enrollments",
+		PrimaryKey: []string{"student_id", "course_id"},
+		Fields: []framework.FieldDeclaration{
+			{Name: "student_id", Type: "string", Required: true},
+			{Name: "course_id", Type: "string", Required: true},
+			{Name: "grade", Type: "string"},
+		},
+	}
+	client := renderClient([]framework.EntityDeclaration{decl})
+	typed := renderEntityWriteShapes(decl, nil)
+	for _, c := range []struct{ src, name, want string }{
+		{client, "EnrollmentsPatch", "\tGrade *string `json:\"grade,omitempty\"`"},
+		{typed, "EnrollmentsPatch", "\tGrade *string `json:\"grade,omitempty\"`"},
+		{client, "EnrollmentsInput", "\tStudentId string `json:\"studentId\"`\n\tCourseId string `json:\"courseId\"`\n\tGrade *string `json:\"grade,omitempty\"`"},
+		{typed, "EnrollmentsInput", "\tStudentId string `json:\"studentId\"`\n\tCourseId string `json:\"courseId\"`\n\tGrade *string `json:\"grade,omitempty\"`"},
+		{client, "EnrollmentsBatchPatch", "\tStudentId string `json:\"studentId\"`\n\tCourseId string `json:\"courseId\"`\n\tGrade *string `json:\"grade,omitempty\"`"},
+	} {
+		if got := goStructBody(c.src, c.name); got != c.want {
+			t.Errorf("%s =\n%s\nwant\n%s", c.name, got, c.want)
+		}
+	}
+	spec := sdkSpec{
+		App: "app", SDKVersion: "0.0.0", GofastrVersion: "dev", Module: "local/app-sdk",
+		Decls:    []framework.EntityDeclaration{decl},
+		Entities: []cliEntity{buildEntityModel(decl, cliVerbs)},
+	}
+	assertFileContains(t, filesByName(renderSDKJSFiles(spec)), "client.d.ts",
+		`export type EnrollmentsPatch = Partial<Omit<EnrollmentsInput, "studentId" | "courseId">>;`,
+		`Resource<Enrollments, EnrollmentsInput, EnrollmentsPatch, readonly [studentId: string, courseId: string], { studentId: string; courseId: string }>`,
+	)
+}
+
+func TestKeyParamsDistinct(t *testing.T) {
+	t.Parallel()
+	for key, want := range map[string]string{
+		"framework,slug": "frameworkKey string, slug string",
+		"ctx,ctx_key":    "ctxKey string, ctxKeyKey string",
+		"a_b,aB":         "aB string, aBKey string",
+	} {
+		decl := framework.EntityDeclaration{Name: "things", PrimaryKey: strings.Split(key, ",")}
+		if got := goKeyParams(decl); got != want {
+			t.Errorf("key %s: params %q, want %q", key, got, want)
+		}
 	}
 }

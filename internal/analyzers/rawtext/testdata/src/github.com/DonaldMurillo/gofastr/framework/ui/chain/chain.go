@@ -1,0 +1,76 @@
+package chain
+
+import "github.com/DonaldMurillo/gofastr/core/render"
+
+func Page() any { return f0("Something went wrong here") } // want `f0's s parameter writes`
+
+func f0(s string) any  { return f1(s) }
+func f1(s string) any  { return f2(s) }
+func f2(s string) any  { return f3(s) }
+func f3(s string) any  { return f4(s) }
+func f4(s string) any  { return f5(s) }
+func f5(s string) any  { return f6(s) }
+func f6(s string) any  { return f7(s) }
+func f7(s string) any  { return f8(s) }
+func f8(s string) any  { return f9(s) }
+func f9(s string) any  { return f10(s) }
+func f10(s string) any { return f11(s) }
+func f11(s string) any { return f12(s) }
+func f12(s string) any { return f13(s) }
+func f13(s string) any { return f14(s) }
+func f14(s string) any { return f15(s) }
+func f15(s string) any { return f16(s) }
+func f16(s string) any { return f17(s) }
+func f17(s string) any { return f18(s) }
+func f18(s string) any { return f19(s) }
+func f19(s string) any { return f20(s) }
+func f20(s string) any { return f21(s) }
+func f21(s string) any { return f22(s) }
+func f22(s string) any { return f23(s) }
+func f23(s string) any { return f24(s) }
+func f24(s string) any { return f25(s) }
+func f25(s string) any { return f26(s) }
+func f26(s string) any { return f27(s) }
+func f27(s string) any { return f28(s) }
+func f28(s string) any { return f29(s) }
+func f29(s string) any { return f30(s) }
+func f30(s string) any { return f31(s) }
+func f31(s string) any { return f32(s) }
+func f32(s string) any { return f33(s) }
+func f33(s string) any { return f34(s) }
+func f34(s string) any { return f35(s) }
+func f35(s string) any { return f36(s) }
+func f36(s string) any { return f37(s) }
+func f37(s string) any { return f38(s) }
+func f38(s string) any { return f39(s) }
+func f39(s string) any { return f40(s) }
+func f40(s string) any { return f41(s) }
+func f41(s string) any { return f42(s) }
+func f42(s string) any { return f43(s) }
+func f43(s string) any { return f44(s) }
+func f44(s string) any { return f45(s) }
+func f45(s string) any { return f46(s) }
+func f46(s string) any { return f47(s) }
+func f47(s string) any { return f48(s) }
+func f48(s string) any { return f49(s) }
+func f49(s string) any { return f50(s) }
+func f50(s string) any { return f51(s) }
+func f51(s string) any { return f52(s) }
+func f52(s string) any { return f53(s) }
+func f53(s string) any { return f54(s) }
+func f54(s string) any { return f55(s) }
+func f55(s string) any { return f56(s) }
+func f56(s string) any { return f57(s) }
+func f57(s string) any { return f58(s) }
+func f58(s string) any { return f59(s) }
+func f59(s string) any { return f60(s) }
+func f60(s string) any { return f61(s) }
+func f61(s string) any { return f62(s) }
+func f62(s string) any { return f63(s) }
+func f63(s string) any { return f64(s) }
+func f64(s string) any { return f65(s) }
+func f65(s string) any { return f66(s) }
+func f66(s string) any { return f67(s) }
+func f67(s string) any { return f68(s) }
+func f68(s string) any { return f69(s) }
+func f69(s string) any { return render.Text(s) }

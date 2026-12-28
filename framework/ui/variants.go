@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -34,19 +35,15 @@ type StatusVariantCSS struct {
 // empty or odd Props, Hover or Focus, or after the ui-button sheet was built.
 func RegisterButtonVariant(name string, css VariantCSS) ButtonVariant {
 	buttonMods.register("RegisterButtonVariant", name, kindVariant, css)
-	registerButtonClass(name)
+	buttonClasses.get()[headless.Part("root--"+name)] = "fui-button--" + name
 	return ButtonVariant(name)
 }
 
 // RegisterButtonSize is RegisterButtonVariant for a ButtonSize.
 func RegisterButtonSize(name string, css VariantCSS) ButtonSize {
 	buttonMods.register("RegisterButtonSize", name, kindSize, css)
-	registerButtonClass(name)
+	buttonClasses.get()[headless.Part("root--"+name)] = "fui-button--" + name
 	return ButtonSize(name)
-}
-
-func registerButtonClass(name string) {
-	buttonClasses[headless.Part("root--"+name)] = "fui-button--" + name
 }
 
 // RegisterCardVariant registers a CardVariant, with RegisterButtonVariant's panics.
@@ -62,11 +59,14 @@ func RegisterStatusVariant(name string, css StatusVariantCSS) StatusVariant {
 	if css.Color == "" {
 		panic("ui: RegisterStatusVariant(" + name + "): Color is required")
 	}
-	if strings.ContainsAny(css.Icon, `"\`) || strings.ContainsAny(css.Icon, "\n\r") {
+	if strings.ContainsAny(css.Icon, "\"\\\n\r") {
 		panic("ui: RegisterStatusVariant(" + name + `): Icon must not contain '"', '\' or newlines`)
 	}
 	statusMods.register("RegisterStatusVariant", name, kindVariant, VariantCSS{})
 	statusMods.mu.Lock()
+	if statusMods.status == nil {
+		statusMods.status = map[string]StatusVariantCSS{}
+	}
 	statusMods.status[name] = css
 	statusMods.version.Add(1)
 	statusMods.mu.Unlock()
@@ -82,7 +82,7 @@ const (
 
 type variantSet struct {
 	sheet    string
-	reserved map[string]bool
+	reserved []string
 
 	mu      sync.RWMutex
 	sealed  bool
@@ -94,144 +94,89 @@ type variantSet struct {
 
 var (
 	buttonMods = &variantSet{
-		sheet: "ui-button",
-		reserved: map[string]bool{
-			"primary": true, "secondary": true, "danger": true, "ghost": true,
-			"small": true, "large": true,
-		},
+		sheet:    "ui-button",
+		reserved: []string{"primary", "secondary", "danger", "ghost", "small", "large"},
 	}
 	cardMods = &variantSet{
-		sheet: "ui-card",
-		reserved: map[string]bool{
-			"outlined": true, "flat": true, "row": true, "interactive": true,
-		},
+		sheet:    "ui-card",
+		reserved: []string{"outlined", "flat", "row", "interactive"},
 	}
 	statusMods = &variantSet{
 		sheet: "ui-badge, ui-tag, ui-callout, ui-notification",
-		reserved: map[string]bool{
-			"success": true, "warning": true, "danger": true, "info": true,
-			"neutral": true, "interactive": true, "floating": true,
-			"at-top-right": true, "at-top-left": true,
-			"at-bottom-right": true, "at-bottom-left": true,
+		reserved: []string{
+			"success", "warning", "danger", "info",
+			"neutral", "interactive", "floating",
+			"at-top-right", "at-top-left",
+			"at-bottom-right", "at-bottom-left",
 		},
-		status: map[string]StatusVariantCSS{},
 	}
 )
 
-var buttonClasses = headless.Classes{
-	headless.PartRoot: "fui-button",
-	"root--primary":   "fui-button--primary",
-	"root--secondary": "fui-button--secondary",
-	"root--danger":    "fui-button--danger",
-	"root--ghost":     "fui-button--ghost",
-	"root--small":     "fui-button--small",
-	"root--large":     "fui-button--large",
-	"root--icon":      "fui-button--icon",
-	headless.PartIcon: "fui-button__icon",
-}
+var (
+	buttonClasses = lazyClasses{fn: func() headless.Classes {
+		return headless.Classes{
+			headless.PartRoot: "fui-button", headless.PartIcon: "fui-button__icon",
+			"root--primary": "fui-button--primary", "root--secondary": "fui-button--secondary",
+			"root--danger": "fui-button--danger", "root--ghost": "fui-button--ghost",
+			"root--small": "fui-button--small", "root--large": "fui-button--large", "root--icon": "fui-button--icon",
+		}
+	}}
+	fieldClasses = lazyClasses{fn: func() headless.Classes {
+		return headless.Classes{headless.PartRoot: "fui-field", headless.PartLabel: "fui-field__label", headless.PartHint: "fui-field__hint", headless.PartError: "fui-field__error"}
+	}}
+	formClasses = lazyClasses{fn: func() headless.Classes {
+		return headless.Classes{headless.PartRoot: "fui-form", headless.PartFormBody: "fui-form__body", headless.PartFormActions: "fui-form__actions"}
+	}}
+	inputClasses  = lazyClasses{fn: func() headless.Classes { return headless.Classes{headless.PartRoot: "fui-input"} }}
+	selectClasses = lazyClasses{fn: func() headless.Classes {
+		return headless.Classes{headless.PartRoot: "fui-select", headless.PartOption: "fui-select__option"}
+	}}
+	inputGroupClasses        = lazyClasses{fn: func() headless.Classes { return headless.Classes{headless.PartRoot: "fui-input-group"} }}
+	validationSummaryClasses = lazyClasses{fn: func() headless.Classes {
+		return headless.Classes{
+			headless.PartRoot: "fui-validation-summary", headless.PartTitle: "fui-validation-summary__title",
+			headless.PartErrorList: "fui-validation-summary__list", headless.PartErrorItem: "fui-validation-summary__item", headless.PartErrorLink: "fui-validation-summary__link",
+		}
+	}}
+	choiceClasses = lazyClasses{fn: func() headless.Classes {
+		return headless.Classes{headless.PartRoot: "fui-choice", headless.PartControl: "fui-choice__input", headless.PartText: "fui-choice__text", headless.PartHint: "fui-choice__hint"}
+	}}
+	switchClasses = lazyClasses{fn: func() headless.Classes {
+		return headless.Classes{headless.PartRoot: "fui-switch", headless.PartControl: "fui-switch__input", headless.PartText: "fui-switch__text"}
+	}}
+	choiceGroupClasses = lazyClasses{fn: func() headless.Classes {
+		return headless.Classes{headless.PartRoot: "fui-choice-group", headless.PartLabel: "fui-choice-group__legend"}
+	}}
+	passwordClasses = lazyClasses{fn: func() headless.Classes {
+		return headless.Classes{headless.PartRoot: "fui-password", headless.PartControl: "fui-password__input", headless.PartAffixButton: "fui-password__reveal"}
+	}}
+	oneTimeCodeClasses = lazyClasses{fn: func() headless.Classes {
+		return headless.Classes{
+			headless.PartRoot: "fui-otp", headless.PartOneTimeCodeCells: "fui-otp__cells",
+			headless.PartOneTimeCodeCell: "fui-otp__cell", headless.PartOneTimeCodeSeparator: "fui-otp__sep", headless.PartControl: "fui-otp__input",
+		}
+	}}
+	colorClasses = lazyClasses{fn: func() headless.Classes {
+		return headless.Classes{headless.PartRoot: "fui-color", headless.PartControl: "fui-color__text", headless.PartAffixSwatch: "fui-color__swatch"}
+	}}
+	uploadClasses = lazyClasses{fn: func() headless.Classes {
+		return headless.Classes{
+			headless.PartRoot: "fui-upload", headless.PartDropZone: "fui-upload__zone", headless.PartText: "fui-upload__label",
+			headless.PartDropCTA: "fui-upload__cta", headless.PartDropHint: "fui-upload__hint", headless.PartDropInput: "fui-upload__input",
+			headless.PartDropList: "fui-upload__list", headless.PartDropClear: "fui-upload__clear", headless.PartStatus: "fui-upload__status",
+		}
+	}}
+	textAreaClasses = lazyClasses{fn: func() headless.Classes { return headless.Classes{headless.PartRoot: "fui-textarea"} }}
+	whenClasses     = lazyClasses{fn: func() headless.Classes { return headless.Classes{headless.PartRoot: "fui-when"} }}
+)
 
 func buttonClassTokens(variant ButtonVariant, size ButtonSize) string {
 	variant = orPrimary(variant)
-	out := buttonClasses.Class(headless.PartRoot)
-	if c := buttonClasses.Variant(headless.PartRoot, string(variant)); c != "" {
-		out += " " + c
-	}
-	if c := buttonClasses.Variant(headless.PartRoot, string(size)); c != "" {
-		out += " " + c
-	}
-	return out
-}
-
-var fieldClasses = headless.Classes{
-	headless.PartRoot:  "fui-field",
-	headless.PartLabel: "fui-field__label",
-	headless.PartHint:  "fui-field__hint",
-	headless.PartError: "fui-field__error",
-}
-
-var formClasses = headless.Classes{
-	headless.PartRoot:        "fui-form",
-	headless.PartFormBody:    "fui-form__body",
-	headless.PartFormActions: "fui-form__actions",
-}
-
-var inputClasses = headless.Classes{
-	headless.PartRoot: "fui-input",
-}
-
-var selectClasses = headless.Classes{
-	headless.PartRoot:   "fui-select",
-	headless.PartOption: "fui-select__option",
-}
-
-var inputGroupClasses = headless.Classes{
-	headless.PartRoot: "fui-input-group",
-}
-
-var validationSummaryClasses = headless.Classes{
-	headless.PartRoot:      "fui-validation-summary",
-	headless.PartTitle:     "fui-validation-summary__title",
-	headless.PartErrorList: "fui-validation-summary__list",
-	headless.PartErrorItem: "fui-validation-summary__item",
-	headless.PartErrorLink: "fui-validation-summary__link",
-}
-
-var choiceClasses = headless.Classes{
-	headless.PartRoot:    "fui-choice",
-	headless.PartControl: "fui-choice__input",
-	headless.PartText:    "fui-choice__text",
-	headless.PartHint:    "fui-choice__hint",
-}
-
-var switchClasses = headless.Classes{
-	headless.PartRoot:    "fui-switch",
-	headless.PartControl: "fui-switch__input",
-	headless.PartText:    "fui-switch__text",
-}
-
-var choiceGroupClasses = headless.Classes{
-	headless.PartRoot:  "fui-choice-group",
-	headless.PartLabel: "fui-choice-group__legend",
-}
-
-var passwordClasses = headless.Classes{
-	headless.PartRoot:        "fui-password",
-	headless.PartControl:     "fui-password__input",
-	headless.PartAffixButton: "fui-password__reveal",
-}
-
-var oneTimeCodeClasses = headless.Classes{
-	headless.PartRoot:                 "fui-otp",
-	headless.PartOneTimeCodeCells:     "fui-otp__cells",
-	headless.PartOneTimeCodeCell:      "fui-otp__cell",
-	headless.PartOneTimeCodeSeparator: "fui-otp__sep",
-	headless.PartControl:              "fui-otp__input",
-}
-
-var colorClasses = headless.Classes{
-	headless.PartRoot:        "fui-color",
-	headless.PartControl:     "fui-color__text",
-	headless.PartAffixSwatch: "fui-color__swatch",
-}
-
-var uploadClasses = headless.Classes{
-	headless.PartRoot:      "fui-upload",
-	headless.PartDropZone:  "fui-upload__zone",
-	headless.PartText:      "fui-upload__label",
-	headless.PartDropCTA:   "fui-upload__cta",
-	headless.PartDropHint:  "fui-upload__hint",
-	headless.PartDropInput: "fui-upload__input",
-	headless.PartDropList:  "fui-upload__list",
-	headless.PartDropClear: "fui-upload__clear",
-	headless.PartStatus:    "fui-upload__status",
-}
-
-var textAreaClasses = headless.Classes{
-	headless.PartRoot: "fui-textarea",
-}
-
-var whenClasses = headless.Classes{
-	headless.PartRoot: "fui-when",
+	return joinNonEmpty(
+		buttonClasses.get().Class(headless.PartRoot),
+		buttonClasses.get().Variant(headless.PartRoot, string(variant)),
+		buttonClasses.get().Variant(headless.PartRoot, string(size)),
+	)
 }
 
 func (s *variantSet) register(api, name string, kind variantKind, css VariantCSS) {
@@ -239,21 +184,11 @@ func (s *variantSet) register(api, name string, kind variantKind, css VariantCSS
 		panic("ui: " + api + "(" + name + "): name must be non-empty lowercase letters, digits, or hyphens")
 	}
 	if api != "RegisterStatusVariant" {
-		if len(css.Props) == 0 {
-			panic("ui: " + api + "(" + name + "): Props must be non-empty")
-		}
-		for label, pairs := range map[string][]string{
-			"Props": css.Props, "Hover": css.Hover, "Focus": css.Focus,
-		} {
-			if len(pairs)%2 != 0 {
-				panic("ui: " + api + "(" + name + "): " + label +
-					" expects prop, value pairs; got an odd count")
-			}
-		}
+		validateVariantCSS(api, name, css)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.reserved[name] {
+	if slices.Contains(s.reserved, name) {
 		panic("ui: " + api + "(" + name + "): name collides with a built-in " + s.sheet + " class")
 	}
 	if _, dup := s.kinds[name]; dup {
@@ -271,6 +206,17 @@ func (s *variantSet) register(api, name string, kind variantKind, css VariantCSS
 	s.entries[name] = css
 }
 
+func validateVariantCSS(api, name string, css VariantCSS) {
+	if len(css.Props) == 0 {
+		panic("ui: " + api + "(" + name + "): Props must be non-empty")
+	}
+	for label, pairs := range map[string][]string{"Props": css.Props, "Hover": css.Hover, "Focus": css.Focus} {
+		if len(pairs)%2 != 0 {
+			panic("ui: " + api + "(" + name + "): " + label + " expects prop, value pairs; got an odd count")
+		}
+	}
+}
+
 func (s *variantSet) has(name string, kind variantKind) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -278,32 +224,46 @@ func (s *variantSet) has(name string, kind variantKind) bool {
 }
 
 func (s *variantSet) sealAndSnapshot() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.sealed = true
-	names := make([]string, 0, len(s.kinds))
-	for n := range s.kinds {
-		names = append(names, n)
-	}
-	sort.Strings(names)
+	names, _, _ := s.snapshotAll()
 	return names
 }
 
-func validVariantName(name string) bool {
-	if name == "" {
-		return false
+func (s *variantSet) snapshotAll() ([]string, map[string]VariantCSS, map[string]StatusVariantCSS) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sealed = true
+	if len(s.kinds) == 0 {
+		return nil, nil, nil
 	}
-	for i := 0; i < len(name); i++ {
-		c := name[i]
-		if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' {
-			continue
+	names := make([]string, 0, len(s.kinds))
+	entries := make(map[string]VariantCSS, len(s.entries))
+	status := make(map[string]StatusVariantCSS, len(s.status))
+	for n := range s.kinds {
+		names = append(names, n)
+		if e, ok := s.entries[n]; ok {
+			entries[n] = e
 		}
-		return false
+		if st, ok := s.status[n]; ok {
+			status[n] = st
+		}
 	}
-	return name[0] != '-'
+	sort.Strings(names)
+	return names, entries, status
 }
 
-// orPrimary is the one default every button family uses for an empty variant.
+func validVariantName(name string) bool {
+	if name == "" || name[0] == '-' {
+		return false
+	}
+	for i := range len(name) {
+		c := name[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 func orPrimary(v ButtonVariant) ButtonVariant {
 	if v == "" {
 		return ButtonPrimary
@@ -311,60 +271,37 @@ func orPrimary(v ButtonVariant) ButtonVariant {
 	return v
 }
 
-// buttonVariant resolves an empty variant to primary and panics on an
-// unregistered one.
 func buttonVariant(component string, v ButtonVariant) ButtonVariant {
 	v = orPrimary(v)
 	checkButtonVariant(component, v)
 	return v
 }
 
+func checkVariant[T ~string](component, label string, v T, builtIn []T, mods *variantSet, kind variantKind, hint string) {
+	if slices.Contains(builtIn, v) || mods.has(string(v), kind) {
+		return
+	}
+	panic("ui: " + component + " unknown " + label + " " + string(v) + ". Pick one of: " + hint)
+}
+
 func checkButtonVariant(component string, v ButtonVariant) {
-	switch v {
-	case ButtonPrimary, ButtonSecondary, ButtonDanger, ButtonGhost:
-		return
-	}
-	if buttonMods.has(string(v), kindVariant) {
-		return
-	}
-	panic("ui: " + component + " unknown Variant " + string(v) +
-		". Pick one of: primary, secondary, danger, ghost, or register it via ui.RegisterButtonVariant")
+	checkVariant(component, "Variant", v, []ButtonVariant{ButtonPrimary, ButtonSecondary, ButtonDanger, ButtonGhost},
+		buttonMods, kindVariant, "primary, secondary, danger, ghost, or register it via ui.RegisterButtonVariant")
 }
 
 func checkButtonSize(component string, s ButtonSize) {
-	switch s {
-	case ButtonSizeDefault, ButtonSizeSmall, ButtonSizeLarge:
-		return
-	}
-	if buttonMods.has(string(s), kindSize) {
-		return
-	}
-	panic("ui: " + component + " unknown Size " + string(s) +
-		". Pick one of: \"\" (default), small, large, or register it via ui.RegisterButtonSize")
+	checkVariant(component, "Size", s, []ButtonSize{ButtonSizeDefault, ButtonSizeSmall, ButtonSizeLarge},
+		buttonMods, kindSize, "\"\" (default), small, large, or register it via ui.RegisterButtonSize")
 }
 
 func checkStatusVariant(component string, v StatusVariant) {
-	switch v {
-	case StatusSuccess, StatusWarning, StatusDanger, StatusInfo, StatusNeutral:
-		return
-	}
-	if statusMods.has(string(v), kindVariant) {
-		return
-	}
-	panic("ui: " + component + " unknown Variant " + string(v) +
-		". Pick one of: success, warning, danger, info, neutral, or register it via ui.RegisterStatusVariant")
+	checkVariant(component, "Variant", v, []StatusVariant{StatusSuccess, StatusWarning, StatusDanger, StatusInfo, StatusNeutral},
+		statusMods, kindVariant, "success, warning, danger, info, neutral, or register it via ui.RegisterStatusVariant")
 }
 
 func checkCardVariant(v CardVariant) {
-	switch v {
-	case CardElevated, CardOutlined, CardFlat, CardRow:
-		return
-	}
-	if cardMods.has(string(v), kindVariant) {
-		return
-	}
-	panic("ui: Card unknown Variant " + string(v) +
-		". Pick one of: \"\" (elevated), outlined, flat, row, or register it via ui.RegisterCardVariant")
+	checkVariant("Card", "Variant", v, []CardVariant{CardElevated, CardOutlined, CardFlat, CardRow},
+		cardMods, kindVariant, "\"\" (elevated), outlined, flat, row, or register it via ui.RegisterCardVariant")
 }
 
 func registeredStatusIcon(v StatusVariant) string {
@@ -384,17 +321,10 @@ func registeredStatusColor(name string) (color string, ok bool) {
 }
 
 func customModsCSS(set *variantSet, sheet, classPrefix string, t style.Theme) string {
-	names := set.sealAndSnapshot()
+	names, entries, _ := set.snapshotAll()
 	if len(names) == 0 {
 		return ""
 	}
-	set.mu.RLock()
-	entries := make(map[string]VariantCSS, len(names))
-	for _, n := range names {
-		entries[n] = set.entries[n]
-	}
-	set.mu.RUnlock()
-
 	cs := style.NewComponentSheet(sheet, t)
 	for _, n := range names {
 		e := entries[n]
@@ -411,17 +341,10 @@ func customModsCSS(set *variantSet, sheet, classPrefix string, t style.Theme) st
 }
 
 func buttonModsCSS(t style.Theme) string {
-	names := buttonMods.sealAndSnapshot()
+	names, entries, _ := buttonMods.snapshotAll()
 	if len(names) == 0 {
 		return ""
 	}
-	buttonMods.mu.RLock()
-	entries := make(map[string]VariantCSS, len(names))
-	for _, n := range names {
-		entries[n] = buttonMods.entries[n]
-	}
-	buttonMods.mu.RUnlock()
-
 	ss := style.NewStyleSheet(t)
 	for _, n := range names {
 		e := entries[n]
@@ -438,48 +361,29 @@ func buttonModsCSS(t style.Theme) string {
 }
 
 func customStatusCSS(sheet, classPrefix string, t style.Theme) string {
-	names := statusMods.sealAndSnapshot()
+	names, _, entries := statusMods.snapshotAll()
 	if len(names) == 0 {
 		return ""
 	}
-	statusMods.mu.RLock()
-	entries := make(map[string]StatusVariantCSS, len(names))
-	for _, n := range names {
-		entries[n] = statusMods.status[n]
-	}
-	statusMods.mu.RUnlock()
-
 	cs := style.NewComponentSheet(sheet, t)
 	for _, n := range names {
 		e := entries[n]
-		c := e.Color
-		icon := e.Icon
+		c, icon := e.Color, e.Icon
 		if icon == "" {
 			icon = "•"
 		}
 		switch sheet {
 		case "ui-badge", "ui-tag":
-			cs.Rule("&."+classPrefix+"--"+n).Set(
-				"background", statusTint(c, "15%", "85%"),
-				"color", c,
-				"border-color", statusTint(c, "30%", "70%"),
-			).End()
+			cs.Rule("&."+classPrefix+"--"+n).Set("background", statusTint(c, "15%", "85%"), "color", c, "border-color", statusTint(c, "30%", "70%")).End()
 		case "ui-callout":
-			cs.Rule("&."+classPrefix+"--"+n).Set(
-				"--ui-callout-accent", c,
-				"--ui-callout-icon", `"`+icon+`"`,
-			).End()
+			cs.Rule("&."+classPrefix+"--"+n).Set("--ui-callout-accent", c, "--ui-callout-icon", `"`+icon+`"`).End()
 		case "ui-notification":
-			cs.Rule("&."+classPrefix+"--"+n).
-				Set("border-inline-start-color", c).
-				Child("."+classPrefix+"__icon", "background", c).
-				End()
+			cs.Rule("&."+classPrefix+"--"+n).Set("border-inline-start-color", c).Child("."+classPrefix+"__icon", "background", c).End()
 		}
 	}
 	return "\n" + cs.MustBuild()
 }
 
 func statusTint(color, accentPct, surfacePct string) string {
-	return "color-mix(in oklab, " + color + " " + accentPct +
-		", var(--color-surface, #fff) " + surfacePct + ")"
+	return "color-mix(in oklab, " + color + " " + accentPct + ", var(--color-surface, #fff) " + surfacePct + ")"
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -15,6 +16,12 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/tracing"
 )
 
+func injectTraceParent(ctx context.Context) string {
+	carrier := propagation.MapCarrier{}
+	propagation.TraceContext{}.Inject(ctx, carrier)
+	return carrier.Get("traceparent")
+}
+
 // captureTraceParent validates and canonicalizes any caller-supplied
 // job.TraceParent (clearing malformed values) and otherwise stamps it from
 // ctx's active span.
@@ -25,21 +32,12 @@ func captureTraceParent(ctx context.Context, job *Job) {
 			job.TraceParent = ""
 			return
 		}
-		carrier := propagation.MapCarrier{}
-		propagation.TraceContext{}.Inject(trace.ContextWithSpanContext(context.Background(), link.SpanContext), carrier)
-		job.TraceParent = carrier.Get("traceparent")
+		job.TraceParent = injectTraceParent(trace.ContextWithSpanContext(context.Background(), link.SpanContext))
 		return
 	}
-	if ctx == nil {
-		return
+	if ctx != nil && trace.SpanContextFromContext(ctx).IsValid() {
+		job.TraceParent = injectTraceParent(ctx)
 	}
-	sc := trace.SpanContextFromContext(ctx)
-	if !sc.IsValid() {
-		return
-	}
-	carrier := propagation.MapCarrier{}
-	propagation.TraceContext{}.Inject(ctx, carrier)
-	job.TraceParent = carrier.Get("traceparent")
 }
 
 func producerSpanLink(traceParent string) (trace.Link, bool) {
@@ -47,11 +45,10 @@ func producerSpanLink(traceParent string) (trace.Link, bool) {
 		return trace.Link{}, false
 	}
 	extracted := propagation.TraceContext{}.Extract(context.Background(), propagation.MapCarrier{"traceparent": traceParent})
-	sc := trace.SpanContextFromContext(extracted)
-	if !sc.IsValid() {
-		return trace.Link{}, false
+	if sc := trace.SpanContextFromContext(extracted); sc.IsValid() {
+		return trace.Link{SpanContext: sc}, true
 	}
-	return trace.Link{SpanContext: sc}, true
+	return trace.Link{}, false
 }
 
 func invokeRecovering(ctx context.Context, log *slog.Logger, h Handler, job Job) (err error) {
@@ -77,9 +74,7 @@ func invokeRecovering(ctx context.Context, log *slog.Logger, h Handler, job Job)
 	defer func() {
 		if r := recover(); r != nil {
 			textsafe.LogRecovered(ctx, log, "queue: job handler panicked", r, nil,
-				"job_type", jobType,
-				"job_id", textsafe.ScrubControlBytes(job.ID),
-			)
+				"job_type", jobType, "job_id", textsafe.ScrubControlBytes(job.ID))
 			err = fmt.Errorf("queue: handler for %q panicked (%T)", jobType, r)
 			span.SetAttributes(attribute.String("error.type", tracing.ErrorTypePanic))
 			span.SetStatus(codes.Error, "")
@@ -90,6 +85,29 @@ func invokeRecovering(ctx context.Context, log *slog.Logger, h Handler, job Job)
 		span.End()
 	}()
 	return h(ctx, job)
+}
+
+func invokeWithTimeout(ctx context.Context, log *slog.Logger, h Handler, job Job, timeout time.Duration, timeoutFmt string) error {
+	done := make(chan error, 1)
+	go func() { done <- invokeRecovering(ctx, log, h, job) }()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-timer.C:
+		return fmt.Errorf(timeoutFmt, job.Type, timeout)
+	}
+}
+
+func resetTimer(timer *time.Timer, d time.Duration) {
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
+	timer.Reset(d)
 }
 
 func scrubErr(err error) string {

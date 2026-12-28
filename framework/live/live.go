@@ -8,7 +8,7 @@ import (
 	"fmt"
 
 	// The browser modules that read what this package renders.
-	_ "github.com/DonaldMurillo/gofastr/core-ui/live"
+	corelive "github.com/DonaldMurillo/gofastr/core-ui/live"
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/internal/livehub"
@@ -16,12 +16,11 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/liveseam"
 )
 
-func init() {
-	livehub.NewLive = func(h *livehub.Hub) any { return &Live{h: h} }
-}
+// NewFromHub wraps h in a Live handle for package framework's App.Live.
+func NewFromHub(h *livehub.Hub) *Live { return &Live{h: h} }
 
 // ErrConflict, returned from a mutation, answers 409 with the current record.
-var ErrConflict = livehub.ErrConflict
+var ErrConflict error = livehub.ErrConflict
 
 // Live is one App's live data registry; App.Live returns it.
 type Live struct{ h *livehub.Hub }
@@ -43,6 +42,7 @@ type Channel struct {
 
 // Channel registers pattern with join, which admits the viewer or refuses.
 func (l *Live) Channel(pattern string, join func(ctx context.Context, p Params) (Audience, error)) *Channel {
+	corelive.EnsureRegistered()
 	if join == nil {
 		panic("live: channel " + pattern + " needs a join function")
 	}
@@ -183,6 +183,7 @@ type Region struct {
 
 // Region registers region name, rendered by fn as the viewer, following channels.
 func (l *Live) Region(name string, fn func(ctx context.Context, p Params) (render.HTML, error), channels ...*Channel) *Region {
+	corelive.EnsureRegistered()
 	spec := &livehub.RegionSpec{
 		Name:   name,
 		Render: func(ctx context.Context, p map[string]string) (render.HTML, error) { return fn(ctx, p) },
@@ -216,6 +217,7 @@ type Field struct {
 
 // Field registers the rendering of entity's column.
 func (l *Live) Field(entity, column string, fn func(ctx context.Context, row map[string]any) render.HTML) *Field {
+	corelive.EnsureRegistered()
 	spec := &livehub.FieldSpec{Entity: entity, Column: column, Render: fn}
 	l.h.RegisterField(spec)
 	return &Field{h: l.h, spec: spec}

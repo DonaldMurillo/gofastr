@@ -135,3 +135,41 @@ func TestConsumerRegistry(t *testing.T) {
 		t.Errorf("generated import test requires a private copy or uses the wrong module:\n%s", src)
 	}
 }
+
+func TestPublicIntentGraphConstants(t *testing.T) {
+	reg, parse, err := primitives.Load(consumerProject(t))
+	if err != nil || len(parse) != 0 {
+		t.Fatalf("Load: err=%v parse=%v", err, parse)
+	}
+	defer reg.Close()
+
+	blocked := reg.PlanWork("Import db inside api/api.go", nil)
+	if blocked.Status != primitives.StatusBlocked {
+		t.Fatalf("blocked status = %q, want %q", blocked.Status, primitives.StatusBlocked)
+	}
+	if blocked.Graph == nil || blocked.Graph.Version != primitives.GraphVersion {
+		t.Fatalf("graph version = %+v, want %q", blocked.Graph, primitives.GraphVersion)
+	}
+	settled := reg.PlanWork("Why does api not import db? Read-only question, change no file.", nil)
+	if settled.Status != primitives.StatusSettled {
+		t.Fatalf("read-only import question status = %q, want %q", settled.Status, primitives.StatusSettled)
+	}
+	kinds := []primitives.NodeKind{
+		primitives.NodeTask, primitives.NodePath, primitives.NodeSymbol,
+		primitives.NodePrimitive, primitives.NodeNorthStar, primitives.NodeRule,
+		primitives.NodeDecision, primitives.NodeObligation, primitives.NodeTwin,
+		primitives.NodeConflict, primitives.NodeGap,
+	}
+	statuses := []primitives.NodeStatus{
+		primitives.StatusSettled, primitives.StatusBlocked, primitives.StatusGuarded,
+		primitives.StatusNeedsInfo, primitives.StatusAmbiguous, primitives.StatusSubjective,
+	}
+	edges := []primitives.EdgeKind{
+		primitives.EdgeContains, primitives.EdgeOwns, primitives.EdgeAppliesTo,
+		primitives.EdgeDecidedBy, primitives.EdgeBlocks, primitives.EdgeGuards,
+		primitives.EdgeFlowsTo, primitives.EdgeSiblingSymbol, primitives.EdgeParityWith,
+	}
+	if slices.Contains(kinds, "") || slices.Contains(statuses, "") || slices.Contains(edges, "") {
+		t.Fatalf("empty graph constant exported: kinds=%v statuses=%v edges=%v", kinds, statuses, edges)
+	}
+}

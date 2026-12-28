@@ -3,7 +3,7 @@
 package names
 
 import (
-	"regexp"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"slices"
 	"strings"
 	"unicode"
@@ -31,6 +31,7 @@ var Analyzers = []string{
 	"fieldtypeswitch",
 	"fixedtmp",
 	"floatnum",
+	"fmtformat",
 	"growmap",
 	"intwrap",
 	"iounderlock",
@@ -110,7 +111,7 @@ func SplitRuleList(list string) []string {
 	})
 }
 
-var marker = regexp.MustCompile(`^(?://|/\*)\s*gofastr:allow(-file)?\(([^)]*)\)([^\n]*)`)
+var marker = lazyre.Pattern{Expr: `^(?://|/\*)\s*gofastr:allow(-file)?\(([^)]*)\)([^\n]*)`}
 
 // Marker is a parsed directive; the caller validates it and picks its lines.
 type Marker struct {

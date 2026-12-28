@@ -8,11 +8,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
+
 	"slices"
 	"strings"
 
 	coreapp "github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
@@ -44,31 +45,45 @@ func stampStatic(page string) string {
 	return page
 }
 
-var baseAttrURL = regexp.MustCompile(`(?i)([\s])(src|href|poster|action|formaction|data-cui-push-state|data-cui-match-prefix|data-cui-poll-src|data-hui-action-endpoint|data-hui-action-untoggle|data-cui-rpc|data-cui-rpc-navigate|data-cui-intercept-panel|data-search-page)="/([^/])`)
+var baseAttrURL = lazyre.Pattern{Expr: `(?i)([\s])(src|href|poster|action|formaction|data-cui-push-state|data-cui-match-prefix|data-cui-poll-src|data-hui-action-endpoint|data-hui-action-untoggle|data-cui-rpc|data-cui-rpc-navigate|data-cui-intercept-panel|data-search-page)="/([^/])`}
 
-var pageLinkAttr = regexp.MustCompile(`(?i)([\s](?:href|action|data-cui-push-state)=")(/[^"?#]*)([?#][^"]*)?"`)
+var pageLinkAttr = lazyre.Pattern{Expr: `(?i)([\s](?:href|action|data-cui-push-state)=")(/[^"?#]*)([?#][^"]*)?"`}
 
 func (b *Builder) slashPageLinks(page string, pages map[string]bool) string {
 	return pageLinkAttr.ReplaceAllStringFunc(page, func(m string) string {
 		sub := pageLinkAttr.FindStringSubmatch(m)
-		p := sub[2]
-		rel := p
-		if b.BasePath != "" {
-			var ok bool
-			if rel, ok = strings.CutPrefix(p, b.BasePath); !ok || (rel != "" && rel[0] != '/') {
-				return m
-			}
-		}
-		if rel == "" {
-			rel = "/"
-		} else if strings.HasSuffix(rel, "/") {
+		norm := b.slashTargetURL(sub[2]+sub[3], pages)
+		if norm == sub[2]+sub[3] {
 			return m
 		}
-		if key := coreapp.RoutePath(rel); !pages[key] && !pages[key+"/"] {
-			return m
-		}
-		return sub[1] + slashed(p) + sub[3] + `"`
+		return sub[1] + norm + `"`
 	})
+}
+
+func (b *Builder) slashTargetURL(target string, pages map[string]bool) string {
+	p, rest := target, ""
+	if i := strings.IndexAny(target, "?#"); i >= 0 {
+		p, rest = target[:i], target[i:]
+	}
+	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") {
+		return target
+	}
+	rel := p
+	if b.BasePath != "" {
+		var ok bool
+		if rel, ok = strings.CutPrefix(p, b.BasePath); !ok || (rel != "" && rel[0] != '/') {
+			return target
+		}
+	}
+	if rel == "" {
+		rel = "/"
+	} else if strings.HasSuffix(rel, "/") {
+		return target
+	}
+	if key := coreapp.RoutePath(rel); !pages[key] && !pages[key+"/"] {
+		return target
+	}
+	return slashed(p) + rest
 }
 
 func slashed(p string) string {
@@ -100,7 +115,7 @@ func (b *Builder) slashLinks(res Result, exportedRoutes map[string]bool) error {
 		if err != nil {
 			return fmt.Errorf("static: slash page links: %w", err)
 		}
-		out := b.filterRouteGraph(b.slashPageLinks(string(page), pages), exportedRoutes)
+		out := b.filterRouteGraph(b.slashPageLinks(string(page), pages), exportedRoutes, pages)
 		if out != string(page) {
 			if err := b.writeGenerated(f, []byte(out)); err != nil {
 				return err
@@ -110,7 +125,7 @@ func (b *Builder) slashLinks(res Result, exportedRoutes map[string]bool) error {
 	return nil
 }
 
-func (b *Builder) filterRouteGraph(page string, exportedRoutes map[string]bool) string {
+func (b *Builder) filterRouteGraph(page string, exportedRoutes, pages map[string]bool) string {
 	if exportedRoutes == nil {
 		return page
 	}
@@ -123,7 +138,7 @@ func (b *Builder) filterRouteGraph(page string, exportedRoutes map[string]bool) 
 		kept := make([]json.RawMessage, 0, len(entries))
 		for _, raw := range entries {
 			if b.routeEntryExported(raw, exportedRoutes) {
-				kept = append(kept, raw)
+				kept = append(kept, b.slashRouteEntryRedirect(raw, pages))
 			}
 		}
 		body, err := marshalScriptJSON(kept)
@@ -132,6 +147,38 @@ func (b *Builder) filterRouteGraph(page string, exportedRoutes map[string]bool) 
 		}
 		return m[1] + body + m[3]
 	})
+}
+
+func (b *Builder) slashRouteEntryRedirect(raw json.RawMessage, pages map[string]bool) json.RawMessage {
+	if len(pages) == 0 {
+		return raw
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return raw
+	}
+	redirRaw, ok := obj["redirect"]
+	if !ok {
+		return raw
+	}
+	var target string
+	if err := json.Unmarshal(redirRaw, &target); err != nil || target == "" {
+		return raw
+	}
+	norm := b.slashTargetURL(target, pages)
+	if norm == target {
+		return raw
+	}
+	encoded, err := json.Marshal(norm)
+	if err != nil {
+		return raw
+	}
+	obj["redirect"] = encoded
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 func (b *Builder) routeEntryExported(raw json.RawMessage, exportedRoutes map[string]bool) bool {
@@ -238,7 +285,7 @@ func prefixRoot(p, base string) string {
 	return p
 }
 
-var baseSrcsetAttr = regexp.MustCompile(`(?i)([\s](?:srcset|imagesrcset)=")([^"]*)"`)
+var baseSrcsetAttr = lazyre.Pattern{Expr: `(?i)([\s](?:srcset|imagesrcset)=")([^"]*)"`}
 
 func prefixSrcset(v, base string) string {
 	space := func(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' }
@@ -271,9 +318,9 @@ func prefixSrcset(v, base string) string {
 	return sb.String()
 }
 
-var baseLocales = regexp.MustCompile(`(<script type="application/json" id="gofastr-locales">[^<]*?)"base":""`)
+var baseLocales = lazyre.Pattern{Expr: `(<script type="application/json" id="gofastr-locales">[^<]*?)"base":""`}
 
-var baseRouteGraph = regexp.MustCompile(`(?s)(<script type="application/json" id="gofastr-routes">)(.*?)(</script>)`)
+var baseRouteGraph = lazyre.Pattern{Expr: `(?s)(<script type="application/json" id="gofastr-routes">)(.*?)(</script>)`}
 
 func (b *Builder) keepUnprefixed(p string) bool {
 	dec, err := url.PathUnescape(p)

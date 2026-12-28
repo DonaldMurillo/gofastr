@@ -19,7 +19,7 @@ import (
 )
 
 // ErrNoCommitQueue refuses a change staged in a transaction with no commit queue.
-var ErrNoCommitQueue = errors.New("live: Changed inside a transaction with no commit queue; carry the transaction with db.WithTxQueue and run the queue after Commit")
+const ErrNoCommitQueue sentinelError = "live: Changed inside a transaction with no commit queue; carry the transaction with db.WithTxQueue and run the queue after Commit"
 
 const (
 	MaxPatch      = 4 << 10  // bytes of one encoded Send patch

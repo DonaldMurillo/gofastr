@@ -8,8 +8,6 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -98,10 +96,15 @@ type FilterToolbarConfig struct {
 	ApplyLabel string
 	ResetLabel string
 	HideReset  bool
-	// Compact keeps search and actions on one row in a narrow list.
+	// Compact keeps search and actions on one row in a narrow list, while
+	// keeping a 10rem floor on the search input so trailing Tools wrap cleanly.
 	Compact bool
 	// Dropdown moves the facets, sort, Extra and Apply/Reset into a
 	// Filters dropdown whose badge counts the facets set plus Applied.
+	// Set Dropdown: true (with Compact: true when Search is present)
+	// whenever a list has 2 or more facets or a sort control so mobile
+	// viewports do not stack a tall vertical tower of filter controls
+	// above the data.
 	Dropdown bool
 	// Extra are more controls of the form, drawn after the facets.
 	Extra []render.HTML
@@ -183,10 +186,7 @@ func validateFilterToolbar(cfg *FilterToolbarConfig) (context.Context, string) {
 	if cfg.SortName == "" {
 		cfg.SortName = "sort"
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	if cfg.ID != "" {
 		ctx = render.WithIDNamespace(ctx, cfg.ID)
 	}
@@ -473,8 +473,4 @@ func cls(base, extra string) string {
 	return base + " " + extra
 }
 
-var filterToolbarStyle = registry.RegisterStyle("ui-filter-toolbar", filterToolbarCSS)
-
-func filterToolbarCSS(_ style.Theme) string {
-	return staticCSS("filterToolbar.css")
-}
+var filterToolbarStyle = registerStaticCSS("ui-filter-toolbar", "filterToolbar.css")

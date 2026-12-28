@@ -17,7 +17,6 @@ type RequestMiddleware func(ctx context.Context, req *provider.Request, next Req
 func ChainRequest(base RequestHandler, ms ...RequestMiddleware) RequestHandler {
 	h := base
 	for _, m := range slices.Backward(ms) {
-
 		next := h
 		h = func(ctx context.Context, req *provider.Request) (<-chan provider.StreamEvent, error) {
 			return m(ctx, req, next)

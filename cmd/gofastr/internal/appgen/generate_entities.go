@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -150,6 +149,9 @@ func RenderEntityRegistration(decl framework.EntityDeclaration) (string, error) 
 	if len(decl.SearchFields) > 0 {
 		sb.WriteString("\t\tSearchFields: []string{" + stringSliceLiteral(decl.SearchFields) + "},\n")
 	}
+	if decl.StrictInput {
+		sb.WriteString("\t\tStrictInput: true,\n")
+	}
 	writeExposureConfig(&sb, decl.Exposure)
 	writePaginationConfig(&sb, decl.Pagination)
 	if err := writeEntityExtras(&sb, decl); err != nil {
@@ -190,69 +192,95 @@ func writeEntityColumns(sb *strings.Builder, decl framework.EntityDeclaration) e
 	return nil
 }
 
+type goLit struct{ parts []string }
+
+func (g *goLit) raw(name, expr string) {
+	if expr != "" {
+		g.parts = append(g.parts, name+": "+expr)
+	}
+}
+
+func (g *goLit) str(name, v string) {
+	if v != "" {
+		g.parts = append(g.parts, fmt.Sprintf("%s: %q", name, v))
+	}
+}
+
+func (g *goLit) strReq(name, v string) { g.parts = append(g.parts, fmt.Sprintf("%s: %q", name, v)) }
+
+func (g *goLit) flag(name string, v bool) {
+	if v {
+		g.parts = append(g.parts, name+": true")
+	}
+}
+
+func (g *goLit) nonzero(name string, v int) {
+	if v != 0 {
+		g.parts = append(g.parts, fmt.Sprintf("%s: %d", name, v))
+	}
+}
+
+func (g *goLit) strs(name string, v []string) {
+	if len(v) > 0 {
+		g.parts = append(g.parts, name+": []string{"+stringSliceLiteral(v)+"}")
+	}
+}
+
+func (g *goLit) inline(prefix string) string { return prefix + "{" + strings.Join(g.parts, ", ") + "}" }
+
+func (g *goLit) inlineNonEmpty(prefix string) string {
+	if len(g.parts) == 0 {
+		return ""
+	}
+	return g.inline(prefix)
+}
+
+func (g *goLit) writeBlock(sb *strings.Builder, indent, header string) {
+	sb.WriteString(indent + header + "{\n")
+	for _, p := range g.parts {
+		sb.WriteString(indent + "\t" + p + ",\n")
+	}
+	sb.WriteString(indent + "},\n")
+}
+
 func writeScopeConfig(sb *strings.Builder, scope *framework.ScopeDeclaration) {
 	if !scopeDeclHasContent(scope) {
 		return
 	}
-	sb.WriteString("\t\tScope: &framework.ScopeConfig{\n")
-	if scope.SoftDelete {
-		sb.WriteString("\t\t\tSoftDelete: true,\n")
-	}
-	if scope.MultiTenant {
-		sb.WriteString("\t\t\tMultiTenant: true,\n")
-	}
-	if scope.TenantField != "" {
-		sb.WriteString(fmt.Sprintf("\t\t\tTenantField: %q,\n", scope.TenantField))
-	}
-	if scope.OwnerField != "" {
-		sb.WriteString(fmt.Sprintf("\t\t\tOwnerField: %q,\n", scope.OwnerField))
-	}
-	if scope.CrossOwnerRead != "" {
-		sb.WriteString(fmt.Sprintf("\t\t\tCrossOwnerRead: %q,\n", scope.CrossOwnerRead))
-	}
-	sb.WriteString("\t\t},\n")
+	var g goLit
+	g.flag("SoftDelete", scope.SoftDelete)
+	g.flag("MultiTenant", scope.MultiTenant)
+	g.str("TenantField", scope.TenantField)
+	g.str("OwnerField", scope.OwnerField)
+	g.str("CrossOwnerRead", scope.CrossOwnerRead)
+	g.writeBlock(sb, "\t\t", "Scope: &framework.ScopeConfig")
 }
 
 func writeExposureConfig(sb *strings.Builder, x *framework.ExposureDeclaration) {
 	if !exposureDeclHasContent(x) {
 		return
 	}
-	sb.WriteString("\t\tExposure: &framework.ExposureConfig{\n")
+	var g goLit
 	if x.CRUD != nil {
-		sb.WriteString(fmt.Sprintf("\t\t\tCRUD: boolPtr(%t),\n", *x.CRUD))
+		g.raw("CRUD", fmt.Sprintf("boolPtr(%t)", *x.CRUD))
 	}
-	for _, flag := range []struct {
-		on   bool
-		name string
-	}{{x.MCP, "MCP"}, {x.Public, "Public"}, {x.Reader, "Reader"}} {
-		if flag.on {
-			sb.WriteString("\t\t\t" + flag.name + ": true,\n")
-		}
-	}
-	if literal := renderAccessLiteral(x.Access); literal != "" {
-		sb.WriteString("\t\t\tAccess: " + literal + ",\n")
-	}
-	if literal := renderReadScopeLiteral(x.ReadScope); literal != "" {
-		sb.WriteString("\t\t\tReadScope: " + literal + ",\n")
-	}
-	sb.WriteString("\t\t},\n")
+	g.flag("MCP", x.MCP)
+	g.flag("Public", x.Public)
+	g.flag("Reader", x.Reader)
+	g.raw("Access", renderAccessLiteral(x.Access))
+	g.raw("ReadScope", renderReadScopeLiteral(x.ReadScope))
+	g.writeBlock(sb, "\t\t", "Exposure: &framework.ExposureConfig")
 }
 
 func writePaginationConfig(sb *strings.Builder, p *framework.PaginationDeclaration) {
 	if !paginationDeclHasContent(p) {
 		return
 	}
-	sb.WriteString("\t\tPagination: &framework.PaginationConfig{\n")
-	if p.CursorField != "" {
-		sb.WriteString(fmt.Sprintf("\t\t\tCursorField: %q,\n", p.CursorField))
-	}
-	if len(p.CursorFields) > 0 {
-		sb.WriteString("\t\t\tCursorFields: []string{" + stringSliceLiteral(p.CursorFields) + "},\n")
-	}
-	if p.MaxListLimit != 0 {
-		sb.WriteString(fmt.Sprintf("\t\t\tMaxListLimit: %d,\n", p.MaxListLimit))
-	}
-	sb.WriteString("\t\t},\n")
+	var g goLit
+	g.str("CursorField", p.CursorField)
+	g.strs("CursorFields", p.CursorFields)
+	g.nonzero("MaxListLimit", p.MaxListLimit)
+	g.writeBlock(sb, "\t\t", "Pagination: &framework.PaginationConfig")
 }
 
 func writeEntityExtras(sb *strings.Builder, decl framework.EntityDeclaration) error {
@@ -283,213 +311,123 @@ func renderDisplayLiteral(d *fwentity.DisplayConfig) string {
 	if d == nil {
 		return ""
 	}
-	var sb strings.Builder
-	sb.WriteString("&framework.DisplayConfig{")
-	first := true
-	str := func(name, v string) {
-		if v == "" {
-			return
-		}
-		if !first {
-			sb.WriteString(", ")
-		}
-		first = false
-		fmt.Fprintf(&sb, "%s: %q", name, v)
-	}
-	str("Singular", d.Singular)
-	str("Plural", d.Plural)
-	if len(d.TitleFields) > 0 {
-		if !first {
-			sb.WriteString(", ")
-		}
-		first = false
-		sb.WriteString("TitleFields: []string{" + stringSliceLiteral(d.TitleFields) + "}")
-	}
-	str("Description", d.Description)
-	if len(d.Columns) > 0 {
-		if !first {
-			sb.WriteString(", ")
-		}
-		first = false
-		sb.WriteString("Columns: []string{" + stringSliceLiteral(d.Columns) + "}")
-	}
-	if d.Nav != nil && *d.Nav != (fwentity.EntityNav{}) {
-		if !first {
-			sb.WriteString(", ")
-		}
-		first = false
-		sb.WriteString("Nav: &framework.EntityNav{")
-		var parts []string
-		if d.Nav.Group != "" {
-			parts = append(parts, fmt.Sprintf("Group: %q", d.Nav.Group))
-		}
-		if d.Nav.Icon != "" {
-			parts = append(parts, fmt.Sprintf("Icon: %q", d.Nav.Icon))
-		}
-		if d.Nav.Order != 0 {
-			parts = append(parts, fmt.Sprintf("Order: %d", d.Nav.Order))
-		}
-		if d.Nav.Hide {
-			parts = append(parts, "Hide: true")
-		}
-		if d.Nav.HideCount {
-			parts = append(parts, "HideCount: true")
-		}
-		sb.WriteString(strings.Join(parts, ", "))
-		sb.WriteString("}")
-	}
-	if len(d.Views) > 0 {
-		if !first {
-			sb.WriteString(", ")
-		}
-		first = false
-		var parts []string
-		for _, v := range d.Views {
-			var fields []string
-			fields = append(fields, fmt.Sprintf("Key: %q", v.Key))
-			if v.Label != "" {
-				fields = append(fields, fmt.Sprintf("Label: %q", v.Label))
-			}
-			if v.Where != "" {
-				fields = append(fields, fmt.Sprintf("Where: %q", v.Where))
-			}
-			if v.Sort != "" {
-				fields = append(fields, fmt.Sprintf("Sort: %q", v.Sort))
-			}
-			if v.As != "" {
-				fields = append(fields, fmt.Sprintf("As: %q", v.As))
-			}
-			if v.Default {
-				fields = append(fields, "Default: true")
-			}
-			parts = append(parts, "{"+strings.Join(fields, ", ")+"}")
-		}
-		sb.WriteString("Views: []framework.ListView{" + strings.Join(parts, ", ") + "}")
-	}
-	if len(d.Facets) > 0 {
-		if !first {
-			sb.WriteString(", ")
-		}
-		first = false
-		sb.WriteString("Facets: []string{" + stringSliceLiteral(d.Facets) + "}")
-	}
-	if d.Form != nil && (len(d.Form.Main) > 0 || len(d.Form.Side) > 0) {
-		if !first {
-			sb.WriteString(", ")
-		}
-		first = false
-		sb.WriteString("Form: &framework.EntityForm{")
-		var parts []string
-		if len(d.Form.Main) > 0 {
-			parts = append(parts, "Main: "+formItemsLiteral(d.Form.Main))
-		}
-		if len(d.Form.Side) > 0 {
-			parts = append(parts, "Side: "+formItemsLiteral(d.Form.Side))
-		}
-		sb.WriteString(strings.Join(parts, ", "))
-		sb.WriteString("}")
-	}
-	if d.Card != nil && (d.Card.Title != "" || d.Card.Subtitle != "" || d.Card.Badge != "" || len(d.Card.Meta) > 0) {
-		if !first {
-			sb.WriteString(", ")
-		}
-		first = false
-		var parts []string
-		if d.Card.Title != "" {
-			parts = append(parts, fmt.Sprintf("Title: %q", d.Card.Title))
-		}
-		if d.Card.Subtitle != "" {
-			parts = append(parts, fmt.Sprintf("Subtitle: %q", d.Card.Subtitle))
-		}
-		if d.Card.Badge != "" {
-			parts = append(parts, fmt.Sprintf("Badge: %q", d.Card.Badge))
-		}
-		if len(d.Card.Meta) > 0 {
-			parts = append(parts, "Meta: []string{"+stringSliceLiteral(d.Card.Meta)+"}")
-		}
-		sb.WriteString("Card: &framework.CardFields{" + strings.Join(parts, ", ") + "}")
-	}
-	if len(d.Fields) > 0 {
-		if !first {
-			sb.WriteString(", ")
-		}
-		first = false
-		var parts []string
-		for _, name := range slices.Sorted(maps.Keys(d.Fields)) {
-			h := d.Fields[name]
-			var fields []string
-			if h.Label != "" {
-				fields = append(fields, fmt.Sprintf("Label: %q", h.Label))
-			}
-			if h.Help != "" {
-				fields = append(fields, fmt.Sprintf("Help: %q", h.Help))
-			}
-			if h.Placeholder != "" {
-				fields = append(fields, fmt.Sprintf("Placeholder: %q", h.Placeholder))
-			}
-			if h.Locked {
-				fields = append(fields, "Locked: true")
-			}
-			if h.Omit {
-				fields = append(fields, "Omit: true")
-			}
-			if h.ShowWhen != "" {
-				fields = append(fields, fmt.Sprintf("ShowWhen: %q", h.ShowWhen))
-			}
-			if h.Input != "" {
-				fields = append(fields, fmt.Sprintf("Input: %q", h.Input))
-			}
-			parts = append(parts, fmt.Sprintf("%q: {%s}", name, strings.Join(fields, ", ")))
-		}
-		sb.WriteString("Fields: map[string]framework.FieldDisplay{" + strings.Join(parts, ", ") + "}")
-	}
+	var g goLit
+	g.str("Singular", d.Singular)
+	g.str("Plural", d.Plural)
+	g.strs("TitleFields", d.TitleFields)
+	g.str("Description", d.Description)
+	g.strs("Columns", d.Columns)
+	g.raw("Nav", renderDisplayNavLiteral(d.Nav))
+	g.raw("Views", renderDisplayViewsLiteral(d.Views))
+	g.strs("Facets", d.Facets)
+	g.raw("Form", renderDisplayFormLiteral(d.Form))
+	g.raw("Card", renderDisplayCardLiteral(d.Card))
+	g.raw("Fields", renderDisplayFieldsLiteral(d.Fields))
 	if len(d.PageSizes) > 0 {
-		if !first {
-			sb.WriteString(", ")
-		}
-		first = false
-		fmt.Fprintf(&sb, "PageSizes: []int{%s}", intsLiteral(d.PageSizes))
+		g.raw("PageSizes", "[]int{"+intsLiteral(d.PageSizes)+"}")
 	}
-	if d.NoDuplicate {
-		if !first {
-			sb.WriteString(", ")
-		}
-		first = false
-		sb.WriteString("NoDuplicate: true")
+	g.flag("NoDuplicate", d.NoDuplicate)
+	g.flag("NoBulk", d.NoBulk)
+	return g.inline("&framework.DisplayConfig")
+}
+
+func renderDisplayNavLiteral(nav *fwentity.EntityNav) string {
+	if nav == nil {
+		return ""
 	}
-	if d.NoBulk {
-		if !first {
-			sb.WriteString(", ")
-		}
-		first = false
-		sb.WriteString("NoBulk: true")
+	var g goLit
+	g.str("Group", nav.Group)
+	g.str("Icon", nav.Icon)
+	g.nonzero("Order", nav.Order)
+	g.flag("Hide", nav.Hide)
+	g.flag("HideCount", nav.HideCount)
+	return g.inlineNonEmpty("&framework.EntityNav")
+}
+
+func renderDisplayViewsLiteral(views []fwentity.ListView) string {
+	if len(views) == 0 {
+		return ""
 	}
-	sb.WriteString("}")
-	return sb.String()
+	parts := make([]string, len(views))
+	for i, v := range views {
+		var g goLit
+		g.strReq("Key", v.Key)
+		g.str("Label", v.Label)
+		g.str("Where", v.Where)
+		g.str("Sort", v.Sort)
+		g.str("As", v.As)
+		g.flag("Default", v.Default)
+		parts[i] = g.inline("")
+	}
+	return "[]framework.ListView{" + strings.Join(parts, ", ") + "}"
+}
+
+func renderDisplayFormLiteral(form *fwentity.EntityForm) string {
+	if form == nil {
+		return ""
+	}
+	var g goLit
+	if len(form.Main) > 0 {
+		g.raw("Main", formItemsLiteral(form.Main))
+	}
+	if len(form.Side) > 0 {
+		g.raw("Side", formItemsLiteral(form.Side))
+	}
+	return g.inlineNonEmpty("&framework.EntityForm")
+}
+
+func renderDisplayCardLiteral(card *fwentity.CardFields) string {
+	if card == nil {
+		return ""
+	}
+	var g goLit
+	g.str("Title", card.Title)
+	g.str("Subtitle", card.Subtitle)
+	g.str("Badge", card.Badge)
+	g.strs("Meta", card.Meta)
+	return g.inlineNonEmpty("&framework.CardFields")
+}
+
+func renderDisplayFieldsLiteral(fields map[string]fwentity.FieldDisplay) string {
+	if len(fields) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(fields))
+	for _, name := range slices.Sorted(maps.Keys(fields)) {
+		h := fields[name]
+		var g goLit
+		g.str("Label", h.Label)
+		g.str("Help", h.Help)
+		g.str("Placeholder", h.Placeholder)
+		g.flag("Locked", h.Locked)
+		g.flag("Omit", h.Omit)
+		g.str("ShowWhen", h.ShowWhen)
+		g.str("Input", h.Input)
+		parts = append(parts, fmt.Sprintf("%q: %s", name, g.inline("")))
+	}
+	return "map[string]framework.FieldDisplay{" + strings.Join(parts, ", ") + "}"
 }
 
 func formItemsLiteral(items []fwentity.FormItem) string {
 	var parts []string
 	for _, it := range items {
+		var g goLit
 		switch {
 		case it.Field != "":
-			parts = append(parts, fmt.Sprintf("{Field: %q}", it.Field))
+			g.strReq("Field", it.Field)
 		case len(it.Row) > 0:
-			parts = append(parts, "{Row: []string{"+stringSliceLiteral(it.Row)+"}}")
+			g.strs("Row", it.Row)
 		case it.Section != "":
-			var fields []string
-			fields = append(fields, fmt.Sprintf("Section: %q", it.Section))
-			if it.Help != "" {
-				fields = append(fields, fmt.Sprintf("Help: %q", it.Help))
-			}
-			if it.Collapsed {
-				fields = append(fields, "Collapsed: true")
-			}
+			g.strReq("Section", it.Section)
+			g.str("Help", it.Help)
+			g.flag("Collapsed", it.Collapsed)
 			if len(it.Items) > 0 {
-				fields = append(fields, "Items: "+formItemsLiteral(it.Items))
+				g.raw("Items", formItemsLiteral(it.Items))
 			}
-			parts = append(parts, "{"+strings.Join(fields, ", ")+"}")
+		default:
+			continue
 		}
+		parts = append(parts, g.inline(""))
 	}
 	return "[]framework.FormItem{" + strings.Join(parts, ", ") + "}"
 }
@@ -498,46 +436,27 @@ func renderStatesLiteral(s *fwentity.StatesConfig) string {
 	if s == nil {
 		return ""
 	}
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "&framework.StatesConfig{Field: %q", s.Field)
-	if len(s.Initial) > 0 {
-		sb.WriteString(", Initial: []string{" + stringSliceLiteral(s.Initial) + "}")
-	}
+	var g goLit
+	g.strReq("Field", s.Field)
+	g.strs("Initial", s.Initial)
 	if len(s.Transitions) > 0 {
-		var parts []string
-		for _, tr := range s.Transitions {
-			var fields []string
-			fields = append(fields, fmt.Sprintf("Key: %q", tr.Key))
-			if tr.Label != "" {
-				fields = append(fields, fmt.Sprintf("Label: %q", tr.Label))
-			}
-			if len(tr.From) > 0 {
-				fields = append(fields, "From: []string{"+stringSliceLiteral(tr.From)+"}")
-			}
-			if tr.To != "" {
-				fields = append(fields, fmt.Sprintf("To: %q", tr.To))
-			}
-			if tr.Stamp != "" {
-				fields = append(fields, fmt.Sprintf("Stamp: %q", tr.Stamp))
-			}
-			if tr.Variant != "" {
-				fields = append(fields, fmt.Sprintf("Variant: %q", tr.Variant))
-			}
-			if tr.Permission != "" {
-				fields = append(fields, fmt.Sprintf("Permission: %q", tr.Permission))
-			}
-			if tr.System {
-				fields = append(fields, "System: true")
-			}
-			parts = append(parts, "{"+strings.Join(fields, ", ")+"}")
+		parts := make([]string, len(s.Transitions))
+		for i, tr := range s.Transitions {
+			var t goLit
+			t.strReq("Key", tr.Key)
+			t.str("Label", tr.Label)
+			t.strs("From", tr.From)
+			t.str("To", tr.To)
+			t.str("Stamp", tr.Stamp)
+			t.str("Variant", tr.Variant)
+			t.str("Permission", tr.Permission)
+			t.flag("System", tr.System)
+			parts[i] = t.inline("")
 		}
-		sb.WriteString(", Transitions: []framework.Transition{" + strings.Join(parts, ", ") + "}")
+		g.raw("Transitions", "[]framework.Transition{"+strings.Join(parts, ", ")+"}")
 	}
-	if s.Advisory {
-		sb.WriteString(", Advisory: true")
-	}
-	sb.WriteString("}")
-	return sb.String()
+	g.flag("Advisory", s.Advisory)
+	return g.inline("&framework.StatesConfig")
 }
 
 func stringSliceLiteral(values []string) string {
@@ -576,76 +495,47 @@ func renderAccessLiteral(access *fwentity.AccessDeclaration) string {
 	if access == nil {
 		return ""
 	}
-	var parts []string
+	var g goLit
 	for _, op := range []struct{ key, perm string }{
 		{"Read", access.Read}, {"Create", access.Create}, {"Update", access.Update}, {"Delete", access.Delete},
 	} {
-		switch op.perm {
-		case "":
-		case fwentity.Anyone:
-			parts = append(parts, op.key+": framework.Anyone")
-		default:
-			parts = append(parts, fmt.Sprintf("%s: %q", op.key, op.perm))
+		if op.perm == fwentity.Anyone {
+			g.raw(op.key, "framework.Anyone")
+		} else {
+			g.str(op.key, op.perm)
 		}
 	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return "framework.AccessControl{" + strings.Join(parts, ", ") + "}"
+	return g.inlineNonEmpty("framework.AccessControl")
 }
 
 func renderReadScopeLiteral(rs *fwentity.ReadScopeDeclaration) string {
 	if !readScopeDeclHasContent(rs) {
 		return ""
 	}
-	var parts []string
-	if rs.Unrestricted != "" {
-		parts = append(parts, fmt.Sprintf("Unrestricted: %q", rs.Unrestricted))
-	}
+	var g goLit
+	g.str("Unrestricted", rs.Unrestricted)
 	if len(rs.Filter) > 0 {
-		var preds []string
-		for _, p := range rs.Filter {
-			var pv []string
-			pv = append(pv, fmt.Sprintf("Field: %q", p.Field))
-			if p.Op != "" {
-				pv = append(pv, fmt.Sprintf("Op: %q", p.Op))
-			}
-			if p.Value != "" {
-				pv = append(pv, fmt.Sprintf("Value: %q", p.Value))
-			}
-			if len(p.Values) > 0 {
-				vals := make([]string, 0, len(p.Values))
-				for _, v := range p.Values {
-					vals = append(vals, fmt.Sprintf("%q", v))
-				}
-				pv = append(pv, "Values: []string{"+strings.Join(vals, ", ")+"}")
-			}
-			preds = append(preds, "framework.RowPredicate{"+strings.Join(pv, ", ")+"}")
+		preds := make([]string, len(rs.Filter))
+		for i, p := range rs.Filter {
+			var pg goLit
+			pg.strReq("Field", p.Field)
+			pg.str("Op", p.Op)
+			pg.str("Value", p.Value)
+			pg.strs("Values", p.Values)
+			preds[i] = pg.inline("framework.RowPredicate")
 		}
-		parts = append(parts, "Filter: []framework.RowPredicate{"+strings.Join(preds, ", ")+"}")
+		g.raw("Filter", "[]framework.RowPredicate{"+strings.Join(preds, ", ")+"}")
 	}
-	return "&framework.ReadScopeConfig{" + strings.Join(parts, ", ") + "}"
+	return g.inline("&framework.ReadScopeConfig")
 }
 
 func renderIndexLiteral(idx framework.Index) string {
-	var parts []string
-	if idx.Name != "" {
-		parts = append(parts, fmt.Sprintf("Name: %q", idx.Name))
-	}
-	if len(idx.Columns) > 0 {
-		quoted := make([]string, len(idx.Columns))
-		for i, column := range idx.Columns {
-			quoted[i] = fmt.Sprintf("%q", column)
-		}
-		parts = append(parts, "Columns: []string{"+strings.Join(quoted, ", ")+"}")
-	}
-	if idx.Unique {
-		parts = append(parts, "Unique: true")
-	}
-	if idx.Expression != "" {
-		parts = append(parts, fmt.Sprintf("Expression: %q", idx.Expression))
-	}
-	return "{" + strings.Join(parts, ", ") + "}"
+	var g goLit
+	g.str("Name", idx.Name)
+	g.strs("Columns", idx.Columns)
+	g.flag("Unique", idx.Unique)
+	g.str("Expression", idx.Expression)
+	return g.inline("")
 }
 
 func renderFieldLiteral(field framework.FieldDeclaration) (string, error) {
@@ -657,105 +547,66 @@ func renderFieldLiteral(field framework.FieldDeclaration) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var parts []string
-	parts = append(parts, fmt.Sprintf("Name: %q", field.Name))
-	parts = append(parts, fmt.Sprintf("Type: schema.%s", typeConst))
-	if field.Required {
-		parts = append(parts, "Required: true")
-	}
-	if field.Unique {
-		parts = append(parts, "Unique: true")
-	}
-	if field.ReadOnly {
-		parts = append(parts, "ReadOnly: true")
-	}
-	if field.Hidden {
-		parts = append(parts, "Hidden: true")
-	}
-	if field.NoQuery {
-		parts = append(parts, "NoQuery: true")
-	}
+	var g goLit
+	g.strReq("Name", field.Name)
+	g.raw("Type", "schema."+typeConst)
+	g.flag("Required", field.Required)
+	g.flag("Unique", field.Unique)
+	g.flag("ReadOnly", field.ReadOnly)
+	g.flag("Hidden", field.Hidden)
+	g.flag("NoQuery", field.NoQuery)
 	if field.Default != nil {
 		literal, err := renderGoLiteral(field.Default)
 		if err != nil {
 			return "", fmt.Errorf("default value: %w", err)
 		}
-		parts = append(parts, "Default: "+literal)
+		g.raw("Default", literal)
 	}
 	if autoConst != "AutoNone" {
-		parts = append(parts, "AutoGenerate: schema."+autoConst)
+		g.raw("AutoGenerate", "schema."+autoConst)
 	}
 	if field.Max != nil {
-		parts = append(parts, fmt.Sprintf("Max: floatPtr(%g)", *field.Max))
+		g.raw("Max", fmt.Sprintf("floatPtr(%g)", *field.Max))
 	}
 	if field.Min != nil {
-		parts = append(parts, fmt.Sprintf("Min: floatPtr(%g)", *field.Min))
+		g.raw("Min", fmt.Sprintf("floatPtr(%g)", *field.Min))
 	}
-	if field.Pattern != "" {
-		parts = append(parts, fmt.Sprintf("Pattern: %q", field.Pattern))
-	}
-	if len(field.Values) > 0 {
-		quoted := make([]string, len(field.Values))
-		for i, value := range field.Values {
-			quoted[i] = fmt.Sprintf("%q", value)
-		}
-		parts = append(parts, "Values: []string{"+strings.Join(quoted, ", ")+"}")
-	}
-	if field.To != "" {
-		parts = append(parts, fmt.Sprintf("To: %q", field.To))
-	}
-	if field.Many {
-		parts = append(parts, "Many: true")
-	}
-	return "{" + strings.Join(parts, ", ") + "}", nil
+	g.str("Pattern", field.Pattern)
+	g.strs("Values", field.Values)
+	g.str("To", field.To)
+	g.flag("Many", field.Many)
+	return g.inline(""), nil
 }
 
 func renderRelationLiteral(rel framework.Relation) string {
-	var parts []string
-	parts = append(parts, fmt.Sprintf("Type: framework.%s", relationTypeConst(rel.Type)))
-	parts = append(parts, fmt.Sprintf("Name: %q", rel.Name))
-	parts = append(parts, fmt.Sprintf("Entity: %q", rel.Entity))
-	if len(rel.ForeignKey) > 0 {
-		quoted := make([]string, len(rel.ForeignKey))
-		for i, c := range rel.ForeignKey {
-			quoted[i] = fmt.Sprintf("%q", c)
-		}
-		parts = append(parts, "ForeignKey: []string{"+strings.Join(quoted, ", ")+"}")
-	}
-	if rel.Through != "" {
-		parts = append(parts, fmt.Sprintf("Through: %q", rel.Through))
-	}
-	if rel.LocalKey != "" {
-		parts = append(parts, fmt.Sprintf("LocalKey: %q", rel.LocalKey))
-	}
-	if rel.ForeignKeyTarget != "" {
-		parts = append(parts, fmt.Sprintf("ForeignKeyTarget: %q", rel.ForeignKeyTarget))
-	}
+	var g goLit
+	g.raw("Type", "framework."+relationTypeConst(rel.Type))
+	g.strReq("Name", rel.Name)
+	g.strReq("Entity", rel.Entity)
+	g.strs("ForeignKey", rel.ForeignKey)
+	g.str("Through", rel.Through)
+	g.str("LocalKey", rel.LocalKey)
+	g.str("ForeignKeyTarget", rel.ForeignKeyTarget)
 	if rel.OnDelete != "" {
-		parts = append(parts, fmt.Sprintf("OnDelete: framework.%s", onDeleteConstName(rel.OnDelete)))
+		g.raw("OnDelete", "framework."+onDeleteConstName(rel.OnDelete))
 	}
-	if rel.CascadeWrite {
-		parts = append(parts, "CascadeWrite: true")
-	}
-	if rel.Hidden {
-		parts = append(parts, "Hidden: true")
-	}
-	return "{" + strings.Join(parts, ", ") + "}"
+	g.flag("CascadeWrite", rel.CascadeWrite)
+	g.flag("Hidden", rel.Hidden)
+	return g.inline("")
+}
+
+var onDeleteConstNames = map[framework.OnDeleteAction]string{
+	framework.OnDeleteCascade:  "OnDeleteCascade",
+	framework.OnDeleteSetNull:  "OnDeleteSetNull",
+	framework.OnDeleteRestrict: "OnDeleteRestrict",
+	framework.OnDeleteNoAction: "OnDeleteNoAction",
 }
 
 func onDeleteConstName(action framework.OnDeleteAction) string {
-	switch action {
-	case framework.OnDeleteCascade:
-		return "OnDeleteCascade"
-	case framework.OnDeleteSetNull:
-		return "OnDeleteSetNull"
-	case framework.OnDeleteRestrict:
-		return "OnDeleteRestrict"
-	case framework.OnDeleteNoAction:
-		return "OnDeleteNoAction"
-	default:
-		return "OnDeleteNoAction"
+	if name, ok := onDeleteConstNames[action]; ok {
+		return name
 	}
+	return "OnDeleteNoAction"
 }
 
 // RelationKindFor returns the kind of t, belongs_to for one it does not know.
@@ -792,48 +643,51 @@ func renderGoLiteral(value any) (string, error) {
 	case int, int32, int64:
 		return fmt.Sprintf("%d", v), nil
 	case json.Number:
-		if i, err := v.Int64(); err == nil {
-			return fmt.Sprintf("%d", i), nil
-		}
-		f, err := v.Float64()
-		if err != nil {
-			return "", fmt.Errorf("default literal %q: %w", v.String(), err)
-		}
-		return renderGoLiteral(f)
+		return renderJSONNumberLiteral(v)
 	case map[string]any:
-		keys := make([]string, 0, len(v))
-		for key := range v {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		parts := make([]string, 0, len(keys))
-		for _, key := range keys {
-			literal, err := renderGoLiteral(v[key])
-			if err != nil {
-				return "", err
-			}
-			parts = append(parts, fmt.Sprintf("%q: %s", key, literal))
-		}
-		return "map[string]any{" + strings.Join(parts, ", ") + "}", nil
+		return renderGoMapLiteral(v)
 	case []any:
-		parts := make([]string, 0, len(v))
-		for _, item := range v {
-			literal, err := renderGoLiteral(item)
-			if err != nil {
-				return "", err
-			}
-			parts = append(parts, literal)
-		}
-		return "[]any{" + strings.Join(parts, ", ") + "}", nil
+		return renderGoSliceLiteral(v)
 	case []string:
-		parts := make([]string, len(v))
-		for i, item := range v {
-			parts[i] = fmt.Sprintf("%q", item)
-		}
-		return "[]string{" + strings.Join(parts, ", ") + "}", nil
+		return "[]string{" + stringSliceLiteral(v) + "}", nil
 	default:
 		return "", fmt.Errorf("unsupported default literal of type %T", value)
 	}
+}
+
+func renderJSONNumberLiteral(v json.Number) (string, error) {
+	if i, err := v.Int64(); err == nil {
+		return fmt.Sprintf("%d", i), nil
+	}
+	f, err := v.Float64()
+	if err != nil {
+		return "", fmt.Errorf("default literal %q: %w", v.String(), err)
+	}
+	return renderGoLiteral(f)
+}
+
+func renderGoMapLiteral(m map[string]any) (string, error) {
+	parts := make([]string, 0, len(m))
+	for _, key := range slices.Sorted(maps.Keys(m)) {
+		literal, err := renderGoLiteral(m[key])
+		if err != nil {
+			return "", err
+		}
+		parts = append(parts, fmt.Sprintf("%q: %s", key, literal))
+	}
+	return "map[string]any{" + strings.Join(parts, ", ") + "}", nil
+}
+
+func renderGoSliceLiteral(items []any) (string, error) {
+	parts := make([]string, 0, len(items))
+	for _, item := range items {
+		literal, err := renderGoLiteral(item)
+		if err != nil {
+			return "", err
+		}
+		parts = append(parts, literal)
+	}
+	return "[]any{" + strings.Join(parts, ", ") + "}", nil
 }
 
 func renderEntityModel(decl framework.EntityDeclaration) string {

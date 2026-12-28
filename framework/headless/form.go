@@ -1,7 +1,6 @@
 package headless
 
 import (
-	"maps"
 	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -53,29 +52,26 @@ type FormProps struct {
 
 // Form renders the form; it panics on an empty or unsafe Action.
 func Form(p FormProps, s Classes, fields ...render.HTML) render.HTML {
-	if p.Action == "" {
-		panic("headless: Form requires Action — with none the form posts to the page it is on, and a failed submit quietly renders the same page again")
-	}
+	ensureBehavior()
+	ensureReadyBehavior()
+	requireNonEmpty("Form", "Action", p.Action, "with none the form posts to the page it is on, and a failed submit quietly renders the same page again")
 	if urlsafe.CleanAnchor(p.Action) == "" {
 		panic("headless: Form Action " + strconv.Quote(p.Action) + " is not a URL the anchor policy allows")
 	}
-	own := Merge(Safe(p.ExtraAttrs, "method", "action"), Attrs(map[string]string{
-		"id": p.ID, "action": p.Action, "aria-label": p.Label,
-		"method": orDefault(p.Method, "post"),
-	}))
+	method := orDefault(p.Method, "post")
+	own := putKV(rootAttrs(p.ExtraAttrs, p.ID, "method", "action"), "action", p.Action, "aria-label", p.Label, "method", method)
 	if !p.Island.zero() {
 		if len(p.Request) > 0 {
 			panic("headless: Form carries both Island and Request — two ways of saying the submit is an RPC; pick one")
 		}
-		own = Merge(own, p.Island.attrs("", orDefault(p.Method, "post")))
+		own = Merge(own, p.Island.attrs("", method))
 	} else if len(p.Request) > 0 {
 		own = Merge(own, formRequestAttrs(p.Request))
 	}
 	if p.Multipart {
 		own["enctype"] = "multipart/form-data"
 	}
-	Flag(own, "data-cui-spa", p.SPA)
-	Flag(own, "novalidate", p.NoValidate)
+	Flag(Flag(own, "data-cui-spa", p.SPA), "novalidate", p.NoValidate)
 	markLeaveGuard(own, p)
 
 	b := p.Parts.Box(s)
@@ -92,15 +88,14 @@ func Form(p FormProps, s Classes, fields ...render.HTML) render.HTML {
 }
 
 func markLeaveGuard(own html.Attrs, p FormProps) {
+	ensureLeaveGuardBehavior()
+	ensureCarryBehavior()
 	if p.LeaveGuard == "" {
 		return
 	}
-	Mark(own, "data-hui-leave-guard")
-	Flag(own, "data-hui-carry", p.LeaveGuardAnyQuery)
-	maps.Copy(own, Attrs(map[string]string{
-		"data-hui-leave-guard-message": p.LeaveGuard, "data-hui-leave-guard-title": p.LeaveGuardTitle,
-		"data-hui-leave-guard-accept": p.LeaveGuardAccept, "data-hui-leave-guard-cancel": p.LeaveGuardCancel,
-	}))
+	Flag(Mark(own, "data-hui-leave-guard"), "data-hui-carry", p.LeaveGuardAnyQuery)
+	putKV(own, "data-hui-leave-guard-message", p.LeaveGuard, "data-hui-leave-guard-title", p.LeaveGuardTitle,
+		"data-hui-leave-guard-accept", p.LeaveGuardAccept, "data-hui-leave-guard-cancel", p.LeaveGuardCancel)
 }
 
 func formRequestAttrs(a html.Attrs) html.Attrs {
@@ -181,96 +176,64 @@ type InputGroupProps struct {
 
 // InputGroup renders the joined row, a plain div unless Label is set.
 func InputGroup(p InputGroupProps, s Classes, children ...render.HTML) render.HTML {
-	own := Merge(Safe(p.ExtraAttrs), Attrs(map[string]string{"id": p.ID}))
+	own := rootAttrs(p.ExtraAttrs, p.ID)
 	if p.Label != "" {
-		own["role"] = "group"
-		own["aria-label"] = p.Label
+		putKV(own, "role", "group", "aria-label", p.Label)
 	}
 	return El("div", s, PartRoot, own, children...)
 }
 
 func registerSpec_form_1() {
 	registerBuiltin(Spec{
-		Name:    "Form",
-		Anatomy: []Part{PartRoot, PartFormBody, PartFormActions},
-		Hooks:   []string{"data-hui-form-errors"},
-		WithParts: func(s Classes, parts Parts) render.HTML {
-			return Form(FormProps{Action: "/apps", Parts: parts}, s)
-		},
+		Name: "Form", Anatomy: []Part{PartRoot, PartFormBody, PartFormActions}, Hooks: []string{"data-hui-form-errors"},
+		WithParts: func(s Classes, parts Parts) render.HTML { return Form(FormProps{Action: "/apps", Parts: parts}, s) },
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			appName := Field(FieldProps{Label: "App name", For: "new-app-name"}, k.For("Field"),
-				func(c FieldControl) render.HTML {
-					return Input(InputProps{Name: "app-name", ID: c.ID, Required: c.Required}, k.For("Input"))
-				})
-			return []Case{{
-				Name: "a create form",
-				Why:  "the fields land in the body and the submits in the actions row, and the method defaults to post so a create never rides a GET a browser may repeat on its own",
-				HTML: Form(FormProps{
-					Action:  "/apps",
-					Label:   "Create an app",
-					Actions: Button(ButtonProps{Label: "Create app", Type: "submit", Variant: "primary"}, k.For("Button")),
-				}, s, appName),
-			}, {
-				Name: "after a failed submit",
-				Why:  "errors set the hook that moves focus to the summary, so a screen reader hears what went wrong instead of sitting on an unchanged-looking page",
-				HTML: Form(FormProps{
-					Action:     "/apps",
-					NoValidate: true,
-					Errors: ValidationSummary(ValidationSummaryProps{ID: "form-dup-errors", Errors: []FieldError{
-						{For: "dup-app-name", Message: "That name is taken."},
-					}}, k.For("ValidationSummary")),
-					Actions: Button(ButtonProps{Label: "Create app", Type: "submit", Variant: "primary"}, k.For("Button")),
-				}, s, Field(FieldProps{
-					Label: "App name", For: "dup-app-name", Error: "That name is taken.",
-				}, k.For("Field"), func(c FieldControl) render.HTML {
-					return Input(InputProps{
-						Name: "app-name", ID: c.ID, Invalid: c.Invalid,
-						DescribedBy: c.DescribedBy, Required: c.Required,
-					}, k.For("Input"))
-				})),
-			}, {
-				Name: "with a file upload",
-				Why:  "multipart sets the encoding a file input needs, because without it the browser submits the file's name and no contents, which looks like a server bug and is not one",
-				HTML: Form(FormProps{
-					Action:    "/apps/definition",
-					Multipart: true,
-					Actions:   Button(ButtonProps{Label: "Upload", Type: "submit", Variant: "primary"}, k.For("Button")),
-				}, s, FileUpload(FileUploadProps{
-					Name: "definition", ID: "definition-file",
-					Label: "Captain definition", CTA: "Choose a file",
-				}, k.For("FileUpload"))),
-			}}
+			appName := Field(FieldProps{Label: "App name", For: "new-app-name"}, k.For("Field"), func(c FieldControl) render.HTML {
+				return Input(InputProps{Name: "app-name", ID: c.ID, Required: c.Required}, k.For("Input"))
+			})
+			return []Case{
+				specCase("a create form",
+					"the fields land in the body and the submits in the actions row, and the method defaults to post so a create never rides a GET a browser may repeat on its own",
+					Form(FormProps{Action: "/apps", Label: "Create an app", Actions: Button(ButtonProps{Label: "Create app", Type: "submit", Variant: "primary"}, k.For("Button"))}, s, appName)),
+				specCase("after a failed submit",
+					"errors set the hook that moves focus to the summary, so a screen reader hears what went wrong instead of sitting on an unchanged-looking page",
+					Form(FormProps{
+						Action: "/apps", NoValidate: true,
+						Errors:  ValidationSummary(ValidationSummaryProps{ID: "form-dup-errors", Errors: []FieldError{{For: "dup-app-name", Message: "That name is taken."}}}, k.For("ValidationSummary")),
+						Actions: Button(ButtonProps{Label: "Create app", Type: "submit", Variant: "primary"}, k.For("Button")),
+					}, s, Field(FieldProps{Label: "App name", For: "dup-app-name", Error: "That name is taken."}, k.For("Field"), func(c FieldControl) render.HTML {
+						return Input(InputProps{Name: "app-name", ID: c.ID, Invalid: c.Invalid, DescribedBy: c.DescribedBy, Required: c.Required}, k.For("Input"))
+					}))),
+				specCase("with a file upload",
+					"multipart sets the encoding a file input needs, because without it the browser submits the file's name and no contents, which looks like a server bug and is not one",
+					Form(FormProps{Action: "/apps/definition", Multipart: true, Actions: Button(ButtonProps{Label: "Upload", Type: "submit", Variant: "primary"}, k.For("Button"))}, s,
+						FileUpload(FileUploadProps{Name: "definition", ID: "definition-file", Label: "Captain definition", CTA: "Choose a file"}, k.For("FileUpload")))),
+			}
 		},
 	})
-
 	registerBuiltin(Spec{
-		Name:    "InputGroup",
-		Anatomy: []Part{PartRoot},
+		Name: "InputGroup", Anatomy: []Part{PartRoot},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "an input with a button",
-				Why:  "with no label the group is a plain div, because wrapping labelled controls in a group with a third name makes a screen reader read the group name before each one",
-				HTML: InputGroup(InputGroupProps{}, s,
-					Field(FieldProps{Label: "Jump to app", For: "jump-app", Hint: "Jump to an app in this cluster."}, k.For("Field"),
-						func(c FieldControl) render.HTML {
+			return []Case{
+				specCase("an input with a button",
+					"with no label the group is a plain div, because wrapping labelled controls in a group with a third name makes a screen reader read the group name before each one",
+					InputGroup(InputGroupProps{}, s,
+						Field(FieldProps{Label: "Jump to app", For: "jump-app", Hint: "Jump to an app in this cluster."}, k.For("Field"), func(c FieldControl) render.HTML {
 							return Input(InputProps{Name: "app", ID: c.ID, Value: "registry app"}, k.For("Input"))
 						}),
-					Button(ButtonProps{Label: "Go", Type: "submit", Variant: "secondary"}, k.For("Button"))),
-			}, {
-				Name: "two focusable things",
-				Why:  "a group holding more than one focusable control takes a role and a name, so it appears in the landmark list as one identifiable control",
-				HTML: InputGroup(InputGroupProps{Label: "Webhook URL and port"}, s,
-					Field(FieldProps{Label: "Host", For: "hook-host"}, k.For("Field"),
-						func(c FieldControl) render.HTML {
+						Button(ButtonProps{Label: "Go", Type: "submit", Variant: "secondary"}, k.For("Button")))),
+				specCase("two focusable things",
+					"a group holding more than one focusable control takes a role and a name, so it appears in the landmark list as one identifiable control",
+					InputGroup(InputGroupProps{Label: "Webhook URL and port"}, s,
+						Field(FieldProps{Label: "Host", For: "hook-host"}, k.For("Field"), func(c FieldControl) render.HTML {
 							return Input(InputProps{Name: "host", ID: c.ID, Value: "app.example.com"}, k.For("Input"))
 						}),
-					Field(FieldProps{Label: "Port", For: "hook-port"}, k.For("Field"),
-						func(c FieldControl) render.HTML {
+						Field(FieldProps{Label: "Port", For: "hook-port"}, k.For("Field"), func(c FieldControl) render.HTML {
 							return Input(InputProps{Name: "port", ID: c.ID, Value: "30000"}, k.For("Input"))
-						})),
-			}}
+						}))),
+			}
 		},
 	})
 }

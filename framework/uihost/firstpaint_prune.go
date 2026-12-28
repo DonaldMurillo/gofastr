@@ -3,6 +3,7 @@ package uihost
 import (
 	_ "embed"
 	"strings"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
@@ -10,7 +11,13 @@ import (
 //go:embed fullbundle.js
 var fullBundleJS string
 
-var _ = registry.RegisterBehavior("fullbundle", fullBundleJS, registry.Markers("[data-cui-bundle-href]"))
+var fullBundleRegOnce sync.Once
+
+func ensureFullBundleRegistered() {
+	fullBundleRegOnce.Do(func() {
+		registry.RegisterBehavior("fullbundle", fullBundleJS, registry.Markers("[data-cui-bundle-href]"))
+	})
+}
 
 const subsetPrefix = "fui-"
 
@@ -407,32 +414,8 @@ func isClassByte(c byte) bool {
 	return c == '-' || c == '_' || '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
 }
 
-func droppableClasses(css string) []string {
-	plan := compileCSSPrunePlan(css)
-	if plan == nil {
-		return nil
-	}
-	return plan.droppable
-}
-
 var groupAtRules = map[string]bool{
 	"@media": true, "@supports": true, "@container": true, "@layer": true, "@scope": true,
-}
-
-func pruneCSS(css string, has func(string) bool) (string, bool) {
-	plan := compileCSSPrunePlan(css)
-	if plan == nil {
-		return "", false
-	}
-	present := make([]byte, len(plan.droppable))
-	for i, cls := range plan.droppable {
-		if has(cls) {
-			present[i] = '1'
-		} else {
-			present[i] = '0'
-		}
-	}
-	return plan.prune(present), true
 }
 
 func scanPrelude(css string, i int) (int, bool) {

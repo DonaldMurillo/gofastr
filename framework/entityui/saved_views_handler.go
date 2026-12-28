@@ -26,47 +26,39 @@ import (
 // naming the field). A JSON caller gets a status and a toast, a form post
 // a 303 back to the list.
 func (u *UI) SavedViewsHandler(entityName string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
-			writeBulkError(w, r, http.StatusMethodNotAllowed, i18n.StatusPhrase(http.StatusMethodNotAllowed))
-			return
-		}
-		if refuseCrossSitePost(w, r, i18n.StatusPhrase(http.StatusForbidden)) {
-			return
-		}
-		ctx := r.Context()
-		m, err := u.meta(entityName)
-		if err != nil || !m.hasAPI || u.views == nil {
-			writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
-			return
-		}
-		if m.tr != nil {
-			ctx = i18n.WithTranslator(ctx, m.tr)
-		}
-		if access.UserID(ctx) == "" {
-			writeBulkError(w, r, http.StatusForbidden, reasonViewSignIn)
-			return
-		}
-		if !requireRead(w, r, ctx, m) {
-			return
-		}
-		body, jsonCall, ok := decodeSavedViewBody(w, r)
-		if !ok {
-			return
-		}
-		back, ok := scrubBackPath(body.Back)
-		if !jsonCall && !ok {
-			writeBulkError(w, r, http.StatusBadRequest, reasonMissingReturnPath)
-			return
-		}
-		if strings.HasSuffix(r.URL.Path, "/_views/_delete") {
-			u.deleteSavedView(ctx, w, r, m, body, back, ok, jsonCall)
-			return
-		}
-		u.createSavedView(ctx, w, r, m, body, back, ok, jsonCall)
+	return postFormHandler(i18n.StatusPhrase(http.StatusForbidden), func(w http.ResponseWriter, r *http.Request) {
+		u.serveSavedViews(w, r, entityName)
 	})
+}
+
+func (u *UI) serveSavedViews(w http.ResponseWriter, r *http.Request, entityName string) {
+	m, err := u.meta(entityName)
+	if err != nil || !m.hasAPI || u.views == nil {
+		writeStatusError(w, r, http.StatusNotFound)
+		return
+	}
+	ctx := m.withTranslator(r.Context())
+	if access.UserID(ctx) == "" {
+		writeBulkError(w, r, http.StatusForbidden, reasonViewSignIn)
+		return
+	}
+	if !requireRead(w, r, ctx, m) {
+		return
+	}
+	body, jsonCall, ok := decodeSavedViewBody(w, r)
+	if !ok {
+		return
+	}
+	back, backOK := scrubBackPath(body.Back)
+	if !jsonCall && !backOK {
+		writeBulkError(w, r, http.StatusBadRequest, reasonMissingReturnPath)
+		return
+	}
+	if strings.HasSuffix(r.URL.Path, "/_views/_delete") {
+		u.deleteSavedView(ctx, w, r, m, body, back, backOK, jsonCall)
+		return
+	}
+	u.createSavedView(ctx, w, r, m, body, back, backOK, jsonCall)
 }
 
 const savedViewBodyLimit = 16 << 10
@@ -90,20 +82,12 @@ func decodeSavedViewBody(w http.ResponseWriter, r *http.Request) (body savedView
 		return savedViewBody{}, false, false
 	}
 	f := r.PostForm
-	body = savedViewBody{
-		Name:   f.Get("name"),
-		Filter: f.Get("filter"),
-		Cols:   f.Get("cols"),
-		Back:   f.Get("back"),
-		Key:    f.Get("key"),
-	}
-	return body, false, true
+	return savedViewBody{Name: f.Get("name"), Filter: f.Get("filter"), Cols: f.Get("cols"), Back: f.Get("back"), Key: f.Get("key")}, false, true
 }
 
 func (u *UI) createSavedView(ctx context.Context, w http.ResponseWriter, r *http.Request, m *meta, body savedViewBody, back string, backOK, jsonCall bool) {
-	name := strings.TrimSpace(body.Name)
-	filter := strings.TrimSpace(body.Filter)
-	if !textsafe.Storable(name) || !textsafe.Storable(filter) {
+	name, filt := strings.TrimSpace(body.Name), strings.TrimSpace(body.Filter)
+	if !textsafe.Storable(name) || !textsafe.Storable(filt) {
 		writeBulkError(w, r, http.StatusBadRequest, reasonSavedBadText)
 		return
 	}
@@ -115,8 +99,8 @@ func (u *UI) createSavedView(ctx context.Context, w http.ResponseWriter, r *http
 		}
 	}
 	s := &listState{m: m, key: body.Key, p: listParamsFor(body.Key)}
-	if filter != "" {
-		if _, err := dsl.ParsePredicate(filter, u.queryableFields(ctx, m, nil)); err != nil {
+	if filt != "" {
+		if _, err := dsl.ParsePredicate(filt, u.queryableFields(ctx, m, nil)); err != nil {
 			writeBulkError(w, r, http.StatusBadRequest, reasonSavedBadFilter)
 			return
 		}
@@ -125,7 +109,7 @@ func (u *UI) createSavedView(ctx context.Context, w http.ResponseWriter, r *http
 		writeBulkError(w, r, http.StatusBadRequest, reasonSavedBadCols)
 		return
 	}
-	v, err := u.views.Create(ctx, SavedView{Entity: m.name, Name: name, Filter: filter, Columns: cols})
+	v, err := u.views.Create(ctx, SavedView{Entity: m.name, Name: name, Filter: filt, Columns: cols})
 	if err != nil {
 		writeSavedViewError(w, r, err)
 		return
@@ -135,26 +119,18 @@ func (u *UI) createSavedView(ctx context.Context, w http.ResponseWriter, r *http
 		writeBulkJSON(w, http.StatusOK, map[string]any{"id": v.ID})
 		return
 	}
-	if !backOK {
-		writeBulkError(w, r, http.StatusBadRequest, reasonMissingReturnPath)
-		return
-	}
-	loc, locOK := scrubBackPath(withSavedParam(back, body.Key, v.ID))
-	if !locOK {
-		loc = back
-	}
-	http.Redirect(w, r, loc, http.StatusSeeOther)
+	redirectSavedBack(w, r, back, backOK, withSavedParam(back, body.Key, v.ID))
 }
 
 func (u *UI) deleteSavedView(ctx context.Context, w http.ResponseWriter, r *http.Request, m *meta, body savedViewBody, back string, backOK, jsonCall bool) {
 	id := r.URL.Query().Get("id")
 	if id == "" || !textsafe.Storable(id) {
-		writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
+		writeStatusError(w, r, http.StatusNotFound)
 		return
 	}
 	if err := u.views.Delete(ctx, m.name, id); err != nil {
 		if errors.Is(err, ErrSavedViewNotFound) {
-			writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
+			writeStatusError(w, r, http.StatusNotFound)
 			return
 		}
 		slog.ErrorContext(ctx, "entityui: saved view delete", "entity", m.name, "error", err)
@@ -166,11 +142,15 @@ func (u *UI) deleteSavedView(ctx context.Context, w http.ResponseWriter, r *http
 		writeBulkJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
 	}
+	redirectSavedBack(w, r, back, backOK, withoutSavedParam(back, body.Key))
+}
+
+func redirectSavedBack(w http.ResponseWriter, r *http.Request, back string, backOK bool, target string) {
 	if !backOK {
 		writeBulkError(w, r, http.StatusBadRequest, reasonMissingReturnPath)
 		return
 	}
-	loc, locOK := scrubBackPath(withoutSavedParam(back, body.Key))
+	loc, locOK := scrubBackPath(target)
 	if !locOK {
 		loc = back
 	}
@@ -188,20 +168,16 @@ func writeSavedViewError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, ErrSavedViewTooLong):
 		writeBulkError(w, r, http.StatusBadRequest, reasonViewTooLong)
 	case errors.Is(err, ErrSavedViewNotFound):
-		writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
+		writeStatusError(w, r, http.StatusNotFound)
 	default:
 		writeBulkError(w, r, http.StatusInternalServerError, reasonSaveFailed)
 	}
 }
 
 func withSavedParam(back, key, id string) string {
-	return handler.WithQuery(back, func(q url.Values) {
-		q.Set(param(key, "saved"), id)
-	})
+	return handler.WithQuery(back, func(q url.Values) { q.Set(param(key, "saved"), id) })
 }
 
 func withoutSavedParam(back, key string) string {
-	return handler.WithQuery(back, func(q url.Values) {
-		q.Del(param(key, "saved"))
-	})
+	return handler.WithQuery(back, func(q url.Values) { q.Del(param(key, "saved")) })
 }

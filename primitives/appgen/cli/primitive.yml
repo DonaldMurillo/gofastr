@@ -63,6 +63,10 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestCLIModeSwitchRefusesStaleCustom
       - test: cmd/gofastr/internal/appgen.TestCLIModeSwitchKeepsOldBackup
       - test: cmd/gofastr/internal/appgen.TestStaleCustomClientBothModes
+  - id: refused-run-leaves-custom-go
+    rule: A run whose file set is refused, two outputs of one name for instance, fails before it moves custom.go to its backup.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestCLIRefusedFileSetLeavesCustomInPlace
   - id: derived-files-are-rebuilt-and-pruned
     rule: Every run rewrites the *.gen.go files, removes files carrying the cli marker that it no longer produces and the pre-derived layout's files a .gen.go now replaces, refuses an edited or unmarked legacy file without --force, and never deletes anything else or anything through a symlinked directory.
     enforced_by:

@@ -4,6 +4,8 @@ import (
 	"context"
 	"reflect"
 	"strings"
+	"sync"
+	"unsafe"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/internal/uiaction"
@@ -59,6 +61,8 @@ type Strings struct {
 	FilesSelected string
 	// FileTooBig refuses a file over the size limit; the runtime fills {{name}} and {{size}}.
 	FileTooBig string
+	// FileWrongType names the refused file and the accepted types.
+	FileWrongType string
 	// FileClear is the button that takes the chosen files back. A verb.
 	FileClear string
 
@@ -320,6 +324,7 @@ var defaultStrings = Strings{
 	ToneDanger:    "Error",
 	FileSelected:  "{{name}} selected.",
 	FilesSelected: "{{n}} files selected: {{names}}.",
+	FileWrongType: "{{name}} is not an accepted file type. Choose {{accept}}.",
 	FileTooBig:    "{{name}} is {{size}} MB, which is too large. Choose a smaller file.",
 	FileClear:     "Remove",
 
@@ -446,24 +451,41 @@ func DefaultStrings() *Strings {
 	return &w
 }
 
+var stringsFieldOffsets = sync.OnceValue(func() []uintptr {
+	t := reflect.TypeOf(Strings{})
+	offs := make([]uintptr, 0, t.NumField())
+	for i := range t.NumField() {
+		f := t.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		if f.Type.Kind() != reflect.String {
+			panic("headless: Strings." + f.Name + " is not settable — every field of Strings must be an exported string")
+		}
+		offs = append(offs, f.Offset)
+	}
+	return offs
+})
+
+func (w *Strings) hasEmptyField() bool {
+	base := unsafe.Pointer(w)
+	for _, off := range stringsFieldOffsets() {
+		if *(*string)(unsafe.Add(base, off)) == "" {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *Strings) withDefaults() *Strings {
 	out := DefaultStrings()
 	out.ctx = w.ctx
-	src := reflect.ValueOf(w).Elem()
-	dst := reflect.ValueOf(out).Elem()
-	for i := 0; i < src.NumField(); i++ {
-		if !src.Type().Field(i).IsExported() {
-			continue
+	srcBase := unsafe.Pointer(w)
+	dstBase := unsafe.Pointer(out)
+	for _, off := range stringsFieldOffsets() {
+		if v := *(*string)(unsafe.Add(srcBase, off)); v != "" {
+			*(*string)(unsafe.Add(dstBase, off)) = v
 		}
-		v := src.Field(i).String()
-		if v == "" {
-			continue
-		}
-		f := dst.Field(i)
-		if !f.CanSet() {
-			panic("headless: Strings." + src.Type().Field(i).Name + " is not settable — every field of Strings must be an exported string")
-		}
-		f.SetString(v)
 	}
 	return out
 }
@@ -534,4 +556,19 @@ func (s *Strings) Resolve() *Strings {
 		return stringsProbe
 	}
 	return DefaultStrings()
+}
+
+// readOnly returns a read-only resolved dictionary without copying when s is
+// nil (default English / active probe) or already has every field populated.
+func (s *Strings) readOnly() *Strings {
+	if s == nil {
+		if stringsProbe != nil {
+			return stringsProbe
+		}
+		return &defaultStrings
+	}
+	if !s.hasEmptyField() {
+		return s
+	}
+	return s.withDefaults()
 }

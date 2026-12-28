@@ -30,7 +30,9 @@ Every stack seeds an identical SQLite database at startup (`WAL` mode, `synchron
 
 ## Committed Results
 
-- Latest 4-stack constrained run (1 vCPU / 1 GiB RAM, no swap, Docker `linux/amd64`): [`results/2026-12-12-docker-1vcpu-1gib/REPORT.md`](results/2026-12-12-docker-1vcpu-1gib/REPORT.md) (with raw `*.load.json` captures alongside it). That run used Astro 5.9.3 with `@astrojs/node` 9.2.2; the app has since moved to Astro 7.4.7 with `@astrojs/node` 11.1.12.
+- Latest 4-stack run on current `main` (1 vCPU / 1 GiB RAM, no swap, Docker `linux/arm64`, Astro 7.4.7): raw JSON in [`results/2026-12-28-docker-1vcpu-1gib/`](results/2026-12-28-docker-1vcpu-1gib/), summarized in [`../RESULTS.md` section 3.6](../RESULTS.md#36-current-main-2026-12-28-docker-linuxarm64).
+- Memory-pass run (1 vCPU / 1 GiB RAM, no swap, Docker `linux/amd64`, Astro 7.4.7): [`../RESULTS.md` section 3.5](../RESULTS.md#35-production-memory--runtime-footprint-pass-2026-12-27-docker-linuxamd64) (raw `*.load.json` captures in [`results/2026-12-27-docker-1vcpu-1gib/`](results/2026-12-27-docker-1vcpu-1gib/)).
+- Earlier baseline run (Astro 5.9.3 / `@astrojs/node` 9.2.2): [`results/2026-12-12-docker-1vcpu-1gib/REPORT.md`](results/2026-12-12-docker-1vcpu-1gib/REPORT.md).
 - Unified results across all three suites: [`../RESULTS.md`](../RESULTS.md).
 
 ## Reproducing

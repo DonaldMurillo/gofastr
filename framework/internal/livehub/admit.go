@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"net/url"
 	"slices"
 	"strings"
@@ -25,7 +24,7 @@ const (
 	admitTries     = 3
 )
 
-var errJoinQuery = errors.New("live: malformed j parameter")
+const errJoinQuery sentinelError = "live: malformed j parameter"
 
 func decodeJoin(raw string) ([]string, error) {
 	if raw == "" {

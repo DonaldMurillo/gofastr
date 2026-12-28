@@ -34,7 +34,6 @@ func (ch *CrudHandler) doCreate(ctx context.Context, r *http.Request, body map[s
 			return nil, &beforeHookError{err: err}
 		}
 	}
-
 	belongsToResults, err := ch.processBelongsToCascadeWrites(ctx, r, body, false)
 	if err != nil {
 		return nil, err
@@ -52,23 +51,56 @@ func (ch *CrudHandler) doCreate(ctx context.Context, r *http.Request, body map[s
 	}
 	maps.Copy(result, belongsToResults)
 	maps.Copy(result, depResults)
-
-	if ch.Hooks != nil {
-		if err := ch.afterRow(ctx, hook.AfterCreate, result); err != nil {
-			return nil, fmt.Errorf("after-create hook: %w", err)
-		}
-	}
-	if err := ch.StageEvent(ctx, event.EntityCreated, result); err != nil {
-		return nil, fmt.Errorf("stage event: %w", err)
+	if err := ch.finishRowWrite(ctx, hook.AfterCreate, "after-create hook", event.EntityCreated, result); err != nil {
+		return nil, err
 	}
 	return result, nil
 }
 
-func (ch *CrudHandler) fillCreate(ctx context.Context, body map[string]any) (context.Context, error) {
-	if ch.Entity != nil && ch.Entity.Config.Scope.OwnerField != "" && !serverWrites(ctx) {
-		if err := ch.requireOwnerContext(ctx); err != nil {
-			return nil, err
+func (ch *CrudHandler) finishRowWrite(ctx context.Context, afterHook hook.HookType, hookLabel, eventType string, result map[string]any) error {
+	if ch.Hooks != nil {
+		if err := ch.afterRow(ctx, afterHook, result); err != nil {
+			return fmt.Errorf("%s: %w", hookLabel, err)
 		}
+	}
+	if err := ch.StageEvent(ctx, eventType, result); err != nil {
+		return fmt.Errorf("stage event: %w", err)
+	}
+	return nil
+}
+
+func (ch *CrudHandler) finishDeleteWrite(ctx context.Context, id string) error {
+	if ch.Hooks != nil {
+		if err := runHooks(ch.Hooks, ctx, hook.AfterDelete, id); err != nil {
+			return fmt.Errorf("after-delete hook: %w", err)
+		}
+	}
+	if err := ch.StageEvent(ctx, event.EntityDeleted, ch.keyPayload(id)); err != nil {
+		return fmt.Errorf("stage event: %w", err)
+	}
+	return nil
+}
+
+func (ch *CrudHandler) validateBodyValues(ctx context.Context, s schema.Schema, body map[string]any, validate func(schema.Schema, map[string]any) schema.ValidationResult) error {
+	if err := ch.coerceNumberColumnValues(body); err != nil {
+		return err
+	}
+	if vr := validate(s, body); !vr.Valid {
+		return &ValidationError{fields: vr.Errors}
+	}
+	return ch.refuseInexactDecimals(ctx, body)
+}
+
+func (ch *CrudHandler) requireWriteOwner(ctx context.Context) error {
+	if ch.Entity != nil && ch.Entity.Config.Scope.OwnerField != "" && !serverWrites(ctx) {
+		return ch.requireOwnerContext(ctx)
+	}
+	return nil
+}
+
+func (ch *CrudHandler) fillCreate(ctx context.Context, body map[string]any) (context.Context, error) {
+	if err := ch.requireWriteOwner(ctx); err != nil {
+		return nil, err
 	}
 	if err := ch.checkMediaProvenance(ctx, body, nil); err != nil {
 		return nil, err
@@ -93,13 +125,7 @@ func (ch *CrudHandler) checkCreate(ctx context.Context, r *http.Request, body ma
 		return err
 	}
 	dropEmptyFormValues(ch.entitySchema(), body, false)
-	if err := ch.coerceNumberColumnValues(body); err != nil {
-		return err
-	}
-	if vr := schema.ValidateAll(ch.entitySchema(), body); !vr.Valid {
-		return &ValidationError{fields: vr.Errors}
-	}
-	if err := ch.refuseInexactDecimals(ctx, body); err != nil {
+	if err := ch.validateBodyValues(ctx, ch.entitySchema(), body, schema.ValidateAll); err != nil {
 		return err
 	}
 	if err := ch.refuseBlankKeyParts(body); err != nil {
@@ -111,17 +137,38 @@ func (ch *CrudHandler) checkCreate(ctx context.Context, r *http.Request, body ma
 	return ch.checkStateCreate(ctx, body)
 }
 
-func (ch *CrudHandler) createValue(ctx context.Context, f schema.Field, body map[string]any) (any, bool) {
+func (ch *CrudHandler) isScopeColumn(name string) bool {
+	if ownerField := ch.Entity.Config.Scope.OwnerField; ownerField != "" && name == ownerField {
+		return true
+	}
+	return ch.Entity.Config.Scope.MultiTenant && name == ch.Entity.Config.TenantColumn()
+}
+
+func (ch *CrudHandler) createFieldWritable(ctx context.Context, f schema.Field) bool {
 	scope := ch.Entity.Config.Scope
 	switch {
 	case f.AutoGenerate == schema.AutoIncrement:
-		return nil, false
+		return false
 	case f.AutoGenerate != schema.AutoNone:
-		return body[f.Name], true
+		return true
 	case scope.MultiTenant && f.Name == ch.Entity.Config.TenantColumn():
+		return false
+	case (f.ReadOnly || f.Hidden) && f.Name != scope.OwnerField:
+		return serverWrites(ctx) || ch.stateOverrideColumn(ctx, f.Name)
+	}
+	return true
+}
+
+func (ch *CrudHandler) createValue(ctx context.Context, f schema.Field, body map[string]any) (any, bool) {
+	if !ch.createFieldWritable(ctx, f) {
+		if (f.ReadOnly || f.Hidden) && f.AutoGenerate == schema.AutoNone &&
+			!(ch.Entity.Config.Scope.MultiTenant && f.Name == ch.Entity.Config.TenantColumn()) {
+			return f.Default, ch.writesStateDefault(f)
+		}
 		return nil, false
-	case (f.ReadOnly || f.Hidden) && f.Name != scope.OwnerField && !serverWrites(ctx) && !ch.stateOverrideColumn(ctx, f.Name):
-		return f.Default, ch.writesStateDefault(f)
+	}
+	if f.AutoGenerate != schema.AutoNone {
+		return body[f.Name], true
 	}
 	if val, ok := body[f.Name]; ok {
 		return val, true
@@ -155,7 +202,10 @@ func (ch *CrudHandler) insertRow(ctx context.Context, body map[string]any) (map[
 		Build()
 	result, err := ch.scanOne(ch.conn(ctx).QueryRowContext(ctx, sqlStr, args...), visFields)
 	if err != nil {
-		return nil, fmt.Errorf("insert: %w", err)
+		result, err = ch.confirmCreate(ctx, body, visFields, fmt.Errorf("insert: %w", err))
+	}
+	if err != nil {
+		return nil, err
 	}
 	if err := ch.refuseNullKey(result); err != nil {
 		return nil, err
@@ -172,78 +222,110 @@ func (ch *CrudHandler) doUpdate(ctx context.Context, r *http.Request, id string,
 	if body == nil {
 		body = map[string]any{}
 	}
-	if ch.Entity != nil && ch.Entity.Config.Scope.OwnerField != "" && !serverWrites(ctx) {
-		if err := ch.requireOwnerContext(ctx); err != nil {
-			return nil, err
-		}
+	idKey, _ := ch.idVals(id)
+	ctx, err := ch.prepareUpdate(ctx, r, id, idKey, body)
+	if err != nil {
+		return nil, err
+	}
+	belongsToResults, err := ch.processBelongsToCascadeWrites(ctx, r, body, true)
+	if err != nil {
+		return nil, err
+	}
+	ctx, err = ch.validateUpdate(ctx, r, id, body)
+	if err != nil {
+		return nil, err
+	}
+	result, err := ch.applyUpdate(ctx, r, id, idKey, body)
+	if err != nil {
+		return nil, err
+	}
+	depResults, err := ch.processDependentCascadeWrites(ctx, r, id, body, true)
+	if err != nil {
+		return nil, err
+	}
+	maps.Copy(result, belongsToResults)
+	maps.Copy(result, depResults)
+	if err := ch.finishRowWrite(ctx, hook.AfterUpdate, "after-update hook", event.EntityUpdated, result); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func (ch *CrudHandler) prepareUpdate(ctx context.Context, r *http.Request, id string, idKey []any, body map[string]any) (context.Context, error) {
+	if err := ch.requireWriteOwner(ctx); err != nil {
+		return ctx, err
 	}
 	if err := ch.refuseHiddenTarget(ctx, r, id, targetLive, hook.BeforeUpdate); err != nil {
-		return nil, err
+		return ctx, err
 	}
-	idKey, _ := ch.idVals(id)
 	if err := ch.checkMediaProvenance(ctx, body, ch.currentMediaKeys(ctx, r, id, idKey)); err != nil {
-		return nil, err
+		return ctx, err
 	}
-	pre, preErr := ch.selectPreImage(ctx, r, id)
-	if preErr != nil {
+	pre, err := ch.selectPreImage(ctx, r, id)
+	if err != nil {
 		pre = nil
 	}
 	if pre != nil {
 		ctx = WithAuditPreImage(ctx, pre)
 	}
 	if err := ch.dropMaskedEchoes(ctx, r, id, body, pre); err != nil {
-		return nil, err
+		return ctx, err
 	}
 	if ch.Entity != nil {
 		ctx = withRecordWrite(ctx, ch.Entity.GetName(), id)
 	}
-
 	if ch.Hooks != nil {
 		ch.coerceBeforeHooks(ch.entitySchema(), body, true)
 		if err := runHooks(ch.Hooks, ctx, hook.BeforeUpdate, body); err != nil {
-			return nil, &beforeHookError{err: err}
+			return ctx, &beforeHookError{err: err}
 		}
 	}
+	return ctx, nil
+}
 
-	belongsToResults, err := ch.processBelongsToCascadeWrites(ctx, r, body, true)
-	if err != nil {
-		return nil, err
-	}
-
+func (ch *CrudHandler) validateUpdate(ctx context.Context, r *http.Request, id string, body map[string]any) (context.Context, error) {
 	if err := ch.validateMediaURLs(body); err != nil {
-		return nil, err
+		return ctx, err
 	}
-
 	dropEmptyFormValues(ch.entitySchema(), body, true)
-	if err := ch.coerceNumberColumnValues(body); err != nil {
-		return nil, err
+	if err := ch.validateBodyValues(ctx, ch.entitySchema(), body, schema.ValidatePartial); err != nil {
+		return ctx, err
 	}
-	vr := schema.ValidatePartial(ch.entitySchema(), body)
-	if !vr.Valid {
-		return nil, &ValidationError{fields: vr.Errors}
-	}
-	if err := ch.refuseInexactDecimals(ctx, body); err != nil {
-		return nil, err
-	}
-
-	ctx, err = ch.checkStateUpdate(ctx, r, id, body)
+	ctx, err := ch.checkStateUpdate(ctx, r, id, body)
 	if err != nil {
-		return nil, err
+		return ctx, err
 	}
 	w, err := ch.updateWrite(ctx, r, id, body)
 	if err != nil {
-		return nil, err
+		return ctx, err
 	}
 	if err := ch.checkBelongsToScope(ctx, r, w); err != nil {
-		return nil, err
+		return ctx, err
 	}
+	return ctx, nil
+}
+
+func (ch *CrudHandler) applyUpdateSets(ub *query.UpdateBuilder, body map[string]any, allowed func(schema.Field) bool) bool {
+	anySet := false
+	for _, f := range ch.Entity.GetFields() {
+		if !allowed(f) {
+			continue
+		}
+		if val, ok := body[f.Name]; ok {
+			ub.Set(f.Name, ch.bindJSONValue(f.Name, val))
+			anySet = true
+		}
+	}
+	return anySet
+}
+
+func (ch *CrudHandler) applyUpdate(ctx context.Context, r *http.Request, id string, idKey []any, body map[string]any) (map[string]any, error) {
 	clearedDerived, imageSources, err := ch.resetImageDerived(ctx, r, idKey, body, func(field schema.Field) bool {
 		return ch.updateSets(ctx, field, true)
 	})
 	if err != nil {
 		return nil, err
 	}
-
 	if err := ch.stampRow(ctx, id); err != nil {
 		return nil, err
 	}
@@ -251,93 +333,54 @@ func (ch *CrudHandler) doUpdate(ctx context.Context, r *http.Request, id string,
 	if err != nil {
 		return nil, err
 	}
-
 	ub := query.Update(ch.Entity.GetTable())
-	anySet := false
-	for _, f := range ch.Entity.GetFields() {
-		if !ch.updateSets(ctx, f, true) && !clearedDerived[f.Name] {
-			continue
-		}
-		val, ok := body[f.Name]
-		if !ok {
-			continue
-		}
-		ub.Set(f.Name, ch.bindJSONValue(f.Name, val))
-		anySet = true
-	}
-
-	var result map[string]any
+	anySet := ch.applyUpdateSets(ub, body, func(f schema.Field) bool {
+		return ch.updateSets(ctx, f, true) || clearedDerived[f.Name]
+	})
 	if !anySet {
-		if !ch.hasCascadeWrites(body) {
-			return nil, errNoFieldsToUpdate
+		return ch.selectCascadeOnlyTarget(ctx, r, id, body)
+	}
+	return ch.execUpdateRow(ctx, r, id, idKey, ub, imageSources, objs)
+}
+
+func (ch *CrudHandler) selectCascadeOnlyTarget(ctx context.Context, r *http.Request, id string, body map[string]any) (map[string]any, error) {
+	if !ch.hasCascadeWrites(body) {
+		return nil, errNoFieldsToUpdate
+	}
+	result, err := ch.selectWriteTarget(ctx, r, id)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && result == nil) {
+		return nil, errNotFound
+	}
+	return result, err
+}
+
+func (ch *CrudHandler) execUpdateRow(ctx context.Context, r *http.Request, id string, idKey []any, ub *query.UpdateBuilder, imageSources []imageSource, objs []storedObject) (map[string]any, error) {
+	if col := autoUpdatedAtColumn(ch.Entity); col != "" {
+		ub.Set(col, generateFieldValue(schema.AutoTimestamp))
+	}
+	kc, ka := ch.keyWhere(id)
+	ub.Where(kc, ka...)
+	for _, source := range imageSources {
+		column := query.QuoteKeyword(source.column)
+		if source.value == nil {
+			ub.Where(column + " IS NULL")
+		} else {
+			ub.Where(column+" = $1", source.value)
 		}
-		var selErr error
-		result, selErr = ch.selectWriteTarget(ctx, r, id)
-		if selErr != nil {
-			if errors.Is(selErr, sql.ErrNoRows) {
-				return nil, errNotFound
-			}
-			return nil, selErr
-		}
-		if result == nil {
+	}
+	applyLiveWriteScopes(ch, ub, r)
+	visFields := ch.visibleFields()
+	ub.Returning(ch.keyedCols(visFields)...)
+	sqlStr, args := ub.Build()
+	result, err := ch.writeOwn(ctx, id, visFields, sqlStr, args)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, errNotFound) {
 			return nil, errNotFound
 		}
-	} else {
-		if col := autoUpdatedAtColumn(ch.Entity); col != "" {
-			ub.Set(col, generateFieldValue(schema.AutoTimestamp))
-		}
-
-		kc, ka := ch.keyWhere(id)
-		ub.Where(kc, ka...)
-		for _, source := range imageSources {
-			column := query.QuoteKeyword(source.column)
-			if source.value == nil {
-				ub.Where(column + " IS NULL")
-			} else {
-				ub.Where(column+" = $1", source.value)
-			}
-		}
-		ch.ApplyTenantScopeUpdate(ub, r)
-		ch.ApplyOwnerScopeUpdate(ub, r)
-		if ch.Entity.Config.Scope.SoftDelete {
-			ub.Where("deleted_at IS NULL")
-		}
-		visFields := ch.visibleFields()
-		ub.Returning(ch.keyedCols(visFields)...)
-
-		sqlStr, args := ub.Build()
-		var scanErr error
-		result, scanErr = ch.writeOwn(ctx, id, visFields, sqlStr, args)
-		if scanErr != nil {
-			if errors.Is(scanErr, sql.ErrNoRows) || errors.Is(scanErr, errNotFound) {
-				return nil, errNotFound
-			}
-			return nil, fmt.Errorf("update: %w", scanErr)
-		}
-		if err := ch.releaseObjects(ctx, r, id, idKey, objs, false); err != nil {
-			return nil, fmt.Errorf("update: %w", err)
-		}
+		return nil, fmt.Errorf("update: %w", err)
 	}
-
-	depResults, err := ch.processDependentCascadeWrites(ctx, r, id, body, true)
-	if err != nil {
-		return nil, err
-	}
-
-	for k, v := range belongsToResults {
-		result[k] = v
-	}
-	for k, v := range depResults {
-		result[k] = v
-	}
-
-	if ch.Hooks != nil {
-		if err := ch.afterRow(ctx, hook.AfterUpdate, result); err != nil {
-			return nil, fmt.Errorf("after-update hook: %w", err)
-		}
-	}
-	if err := ch.StageEvent(ctx, event.EntityUpdated, result); err != nil {
-		return nil, fmt.Errorf("stage event: %w", err)
+	if err := ch.releaseObjects(ctx, r, id, idKey, objs, false); err != nil {
+		return nil, fmt.Errorf("update: %w", err)
 	}
 	return result, nil
 }
@@ -443,25 +486,18 @@ func (ch *CrudHandler) referenceRelations() []entity.Relation {
 		}
 	}
 	for _, f := range ch.Entity.Config.Fields {
-		if f.Type != schema.Relation || !f.Many || f.To == "" {
-			continue
+		if f.Type == schema.Relation && f.Many && f.To != "" {
+			out = append(out, entity.BelongsTo(f.Name, f.To, f.Name))
 		}
-		out = append(out, entity.BelongsTo(f.Name, f.To, f.Name))
 	}
 	return out
 }
 
 func (ch *CrudHandler) updateSets(ctx context.Context, f schema.Field, overrides bool) bool {
-	if ch.isKeyCol(f.Name) || f.AutoGenerate != schema.AutoNone {
+	if ch.isKeyCol(f.Name) || f.AutoGenerate != schema.AutoNone || ch.isScopeColumn(f.Name) {
 		return false
 	}
-	if (f.ReadOnly || f.Hidden) && !serverWrites(ctx) && !(overrides && ch.stateOverrideColumn(ctx, f.Name)) {
-		return false
-	}
-	if owner := ch.Entity.Config.Scope.OwnerField; owner != "" && f.Name == owner {
-		return false
-	}
-	return !ch.Entity.Config.Scope.MultiTenant || f.Name != ch.Entity.Config.TenantColumn()
+	return !(f.ReadOnly || f.Hidden) || serverWrites(ctx) || (overrides && ch.stateOverrideColumn(ctx, f.Name))
 }
 
 type fkWrite struct {
@@ -513,19 +549,7 @@ func (ch *CrudHandler) scopedHeld(ctx context.Context) func(string) (any, bool) 
 func (ch *CrudHandler) createWrite(ctx context.Context, body map[string]any) fkWrite {
 	return fkWrite{
 		body: body,
-		sets: func(f schema.Field) bool {
-			switch {
-			case f.AutoGenerate == schema.AutoIncrement:
-				return false
-			case f.AutoGenerate != schema.AutoNone:
-				return true
-			case ch.Entity.Config.Scope.MultiTenant && f.Name == ch.Entity.Config.TenantColumn():
-				return false
-			case (f.ReadOnly || f.Hidden) && f.Name != ch.Entity.Config.Scope.OwnerField:
-				return serverWrites(ctx) || ch.stateOverrideColumn(ctx, f.Name)
-			}
-			return true
-		},
+		sets: func(f schema.Field) bool { return ch.createFieldWritable(ctx, f) },
 		holds: func(c string) (any, bool) {
 			if ch.Entity.Config.Scope.MultiTenant && c == ch.Entity.Config.TenantColumn() {
 				return tenant.GetTenantID(ctx), true
@@ -545,17 +569,7 @@ func (ch *CrudHandler) updateWrite(ctx context.Context, r *http.Request, id stri
 		sets:  func(f schema.Field) bool { return ch.updateSets(ctx, f, true) },
 		holds: unknownHeld,
 	}
-	var read []string
-	for _, rel := range ch.referenceRelations() {
-		if _, named := w.tuple(ch, rel); !named {
-			continue
-		}
-		for _, c := range rel.ForeignKey {
-			if !slices.Contains(read, c) {
-				read = append(read, c)
-			}
-		}
-	}
+	read := ch.namedRefColumns(w)
 	if len(read) == 0 {
 		return w, nil
 	}
@@ -571,15 +585,34 @@ func (ch *CrudHandler) updateWrite(ctx context.Context, r *http.Request, id stri
 		return v, ok
 	}
 	w.kept = func(rel entity.Relation, raws []any) bool {
-		for i, c := range rel.ForeignKey {
-			v, _ := w.holds(c)
-			if v == nil || fmt.Sprint(v) != fmt.Sprint(raws[i]) {
-				return false
-			}
-		}
-		return true
+		return keptFKTuple(rel, raws, w.holds)
 	}
 	return w, nil
+}
+
+func (ch *CrudHandler) namedRefColumns(w fkWrite) []string {
+	var read []string
+	for _, rel := range ch.referenceRelations() {
+		if _, named := w.tuple(ch, rel); !named {
+			continue
+		}
+		for _, c := range rel.ForeignKey {
+			if !slices.Contains(read, c) {
+				read = append(read, c)
+			}
+		}
+	}
+	return read
+}
+
+func keptFKTuple(rel entity.Relation, raws []any, holds func(string) (any, bool)) bool {
+	for i, c := range rel.ForeignKey {
+		v, _ := holds(c)
+		if v == nil || fmt.Sprint(v) != fmt.Sprint(raws[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 func (ch *CrudHandler) checkForeignKeyTuples(w fkWrite) error {
@@ -591,55 +624,58 @@ func (ch *CrudHandler) checkForeignKeyTuples(w fkWrite) error {
 		fields[c] = append(fields[c], v)
 	}
 	for _, rel := range ch.Entity.Config.Relations {
-		fks := rel.ForeignKey
-		if rel.Type != entity.RelManyToOne || len(fks) < 2 {
-			continue
-		}
-		var settable, named, null int
-		var kept []string
-		for _, c := range fks {
-			switch {
-			case w.takes(ch, c):
-				named++
-				settable++
-				if w.body[c] == nil {
-					null++
-				}
-			case w.sets(ch.fieldByName(c)):
-				settable++
-			default:
-				if _, known := w.holds(c); !known {
-					kept = append(kept, c)
-				}
-			}
-		}
-		if named == 0 {
-			continue
-		}
-		if named != settable || (null != 0 && null != named) {
-			for _, c := range fks {
-				add(c, schema.Violation{Reason: reasonPartialKey, Params: map[string]any{
-					"relation": rel.Name,
-					"columns":  strings.Join(fks, ", "),
-				}})
-			}
-			continue
-		}
-		if len(kept) > 0 {
-			for _, c := range fks {
-				if w.takes(ch, c) {
-					add(c, schema.Violation{Reason: reasonKeptKey, Params: map[string]any{
-						"relation": rel.Name,
-						"kept":     strings.Join(kept, ", "),
-					}})
-				}
-			}
+		if rel.Type == entity.RelManyToOne && len(rel.ForeignKey) >= 2 {
+			ch.checkOneFKTuple(w, rel, add)
 		}
 	}
 	if fields != nil {
 		return &ValidationError{fields: fields}
 	}
 	return nil
+}
+
+func (ch *CrudHandler) checkOneFKTuple(w fkWrite, rel entity.Relation, add func(string, schema.Violation)) {
+	fks := rel.ForeignKey
+	settable, named, null, kept := ch.classifyFKTuple(w, fks)
+	if named == 0 {
+		return
+	}
+	if named != settable || (null != 0 && null != named) {
+		v := schema.Violation{Reason: reasonPartialKey, Params: map[string]any{"relation": rel.Name, "columns": strings.Join(fks, ", ")}}
+		for _, c := range fks {
+			add(c, v)
+		}
+		return
+	}
+	if len(kept) == 0 {
+		return
+	}
+	v := schema.Violation{Reason: reasonKeptKey, Params: map[string]any{"relation": rel.Name, "kept": strings.Join(kept, ", ")}}
+	for _, c := range fks {
+		if w.takes(ch, c) {
+			add(c, v)
+		}
+	}
+}
+
+func (ch *CrudHandler) classifyFKTuple(w fkWrite, fks []string) (settable, named, null int, kept []string) {
+	for _, c := range fks {
+		switch {
+		case w.takes(ch, c):
+			named++
+			settable++
+			if w.body[c] == nil {
+				null++
+			}
+		case w.sets(ch.fieldByName(c)):
+			settable++
+		default:
+			if _, known := w.holds(c); !known {
+				kept = append(kept, c)
+			}
+		}
+	}
+	return settable, named, null, kept
 }
 
 func (ch *CrudHandler) readScopeHidesRow(ctx context.Context, row map[string]any) (bool, error) {
@@ -655,9 +691,7 @@ func (ch *CrudHandler) readScopeHidesRow(ctx context.Context, row map[string]any
 		return true, nil
 	}
 	kc, ka := ch.keyCond(vals)
-	qb := query.Select(ch.keyCols()[0]).
-		From(ch.Entity.GetTable()).
-		Where(kc, ka...)
+	qb := query.Select(ch.keyCols()[0]).From(ch.Entity.GetTable()).Where(kc, ka...)
 	applyReadScopeWhere(func(sql string, args ...any) { qb.Where(sql, args...) }, preds)
 	sqlStr, args := qb.Build()
 	var hit any
@@ -709,20 +743,16 @@ func (ch *CrudHandler) doDelete(ctx context.Context, r *http.Request, id string)
 	if pre, err := ch.selectPreImage(ctx, r, id); err == nil && pre != nil {
 		ctx = WithAuditPreImage(ctx, pre)
 	}
-
 	if ch.Hooks != nil {
 		if err := runHooks(ch.Hooks, ctx, hook.BeforeDelete, id); err != nil {
 			return &beforeHookError{err: err}
 		}
 	}
-
 	if err := ch.stampRow(ctx, id); err != nil {
 		return err
 	}
-	var (
-		affected int64
-		err      error
-	)
+	var affected int64
+	var err error
 	if ch.Entity.Config.Scope.SoftDelete {
 		affected, err = ch.execSoftDelete(ctx, r, id)
 	} else {
@@ -734,25 +764,13 @@ func (ch *CrudHandler) doDelete(ctx context.Context, r *http.Request, id string)
 	if affected == 0 {
 		return errNotFound
 	}
-
-	if ch.Hooks != nil {
-		if err := runHooks(ch.Hooks, ctx, hook.AfterDelete, id); err != nil {
-			return fmt.Errorf("after-delete hook: %w", err)
-		}
-	}
-	if err := ch.StageEvent(ctx, event.EntityDeleted, ch.keyPayload(id)); err != nil {
-		return fmt.Errorf("stage event: %w", err)
-	}
-	return nil
+	return ch.finishDeleteWrite(ctx, id)
 }
 
 func (ch *CrudHandler) execSoftDelete(ctx context.Context, r *http.Request, id string) (int64, error) {
 	kc, ka := ch.keyWhere(id)
-	ub := query.Update(ch.Entity.GetTable()).
-		Set("deleted_at", schema.FormatTimestamp(time.Now())).
-		Where(kc, ka...)
-	ch.ApplyTenantScopeUpdate(ub, r)
-	ch.ApplyOwnerScopeUpdate(ub, r)
+	ub := query.Update(ch.Entity.GetTable()).Set("deleted_at", schema.FormatTimestamp(time.Now())).Where(kc, ka...)
+	applyWriteScopes(ch, ub, r)
 	ub.Where("deleted_at IS NULL")
 	n, err := ch.execOwn(ctx, id, ub.Matching, func(returning []string) (string, []any) {
 		return ub.Returning(returning...).Build()
@@ -770,10 +788,8 @@ func (ch *CrudHandler) execHardDelete(ctx context.Context, r *http.Request, id s
 	if err != nil {
 		return 0, fmt.Errorf("delete: %w", err)
 	}
-	db := query.Delete(ch.Entity.GetTable()).
-		Where(kc, ka...)
-	ch.ApplyTenantScopeDelete(db, r)
-	ch.ApplyOwnerScopeDelete(db, r)
+	db := query.Delete(ch.Entity.GetTable()).Where(kc, ka...)
+	applyWriteScopes(ch, db, r)
 	n, err := ch.execOwn(ctx, id, db.Matching, func(returning []string) (string, []any) {
 		return db.Returning(returning...).Build()
 	})
@@ -791,11 +807,9 @@ func (ch *CrudHandler) execHardDelete(ctx context.Context, r *http.Request, id s
 func (ch *CrudHandler) selectPreImage(ctx context.Context, r *http.Request, id string) (map[string]any, error) {
 	cols := ch.visibleFields()
 	kc, ka := ch.keyWhere(id)
-	qb := query.Select(ch.keyedCols(cols)...).
-		From(ch.Entity.GetTable()).
-		Where(kc, ka...)
-	ch.ApplyTenantScope(qb, r)
-	ch.ApplyOwnerScope(qb, r)
+	qb := query.Select(ch.keyedCols(cols)...).From(ch.Entity.GetTable()).Where(kc, ka...)
+	applyTenantScope(ch, qb, r)
+	applyOwnerScope(ch, qb, r, true)
 	ch.ApplySoftDeleteFilter(qb, r)
 	sqlStr, args := qb.Build()
 	if ch.onPostgres(ctx) {
@@ -810,14 +824,8 @@ func (ch *CrudHandler) selectWriteTarget(ctx context.Context, r *http.Request, i
 
 func (ch *CrudHandler) selectStored(ctx context.Context, r *http.Request, id string, cols []string) (map[string]any, error) {
 	kc, ka := ch.keyWhere(id)
-	qb := query.Select(ch.keyedCols(cols)...).
-		From(ch.Entity.GetTable()).
-		Where(kc, ka...)
-	ch.ApplyTenantScope(qb, r)
-	applyOwnerScope(ch, qb, r, false)
-	if ch.Entity.Config.Scope.SoftDelete {
-		qb.Where("deleted_at IS NULL")
-	}
+	qb := query.Select(ch.keyedCols(cols)...).From(ch.Entity.GetTable()).Where(kc, ka...)
+	applyLiveWriteScopes(ch, qb, r)
 	sqlStr, args := qb.Build()
 	return ch.scanOwn(ctx, id, cols, sqlStr, args)
 }

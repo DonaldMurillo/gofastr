@@ -6,6 +6,11 @@ docs:
   - framework/docs/content/live-dashboards.md
 on_change:
   - The envelope's field names and the strictly-greater sequence rule are read by core-ui/runtime/src/ws.js createSequencedReducer; change both together.
+obligations:
+  - kind: co_change
+    when: struct_field_changed
+    targets: [core-ui/runtime/src/ws.js]
+    why: StateChannel envelope struct fields are consumed directly by createSequencedReducer in core-ui/runtime/src/ws.js.
 invariants:
   - id: snapshot-sorts-above-sent-events
     rule: A snapshot goes out at the larger of the source's version and one above every sequence the channel sent, from one SnapshotFor call, and later events sort above it.

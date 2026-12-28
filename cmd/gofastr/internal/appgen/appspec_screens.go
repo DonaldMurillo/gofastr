@@ -72,59 +72,30 @@ func emitsPkgRef(code, pkg string) bool {
 }
 
 func writeScreenImportBlock(sb *strings.Builder, needs screenImportNeeds, withMount, hasScreens bool) {
-	sb.WriteString("import (\n")
-	if hasScreens {
-		sb.WriteString("\t\"context\"\n")
-		if needs.url {
-			sb.WriteString("\t\"net/url\"\n")
-		}
-		sb.WriteString("\n")
-	}
-	if withMount {
-		sb.WriteString("\t\"database/sql\"\n")
-	}
-	sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/core-ui/app\"\n")
-	if hasScreens {
-		sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/core-ui/component\"\n")
-	}
-	if hasScreens && needs.island {
-		sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/core-ui/island\"\n")
-	}
-	if hasScreens && needs.html {
-		sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/core-ui/html\"\n")
-	}
-	if hasScreens && needs.interactive {
-		sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/core-ui/interactive\"\n")
-	}
-	if hasScreens && needs.handler {
-		sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/core/handler\"\n")
-	}
-	if hasScreens && needs.i18n {
-		sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/core/i18n\"\n")
-	}
-	if hasScreens {
-		sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/core/render\"\n")
-	}
-	if hasScreens && needs.ui {
-		sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/framework/ui\"\n")
-	}
-	if hasScreens && needs.i18nui {
-		sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/framework/i18nui\"\n")
-	}
-	if hasScreens && needs.headless {
-		sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/framework/headless\"\n")
-	}
-	if hasScreens && needs.uihost {
-		sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/framework/uihost\"\n")
-	}
-	if hasScreens && needs.node {
-		sb.WriteString("\tnoderender \"github.com/DonaldMurillo/gofastr/core-ui/noderender\"\n")
-		sb.WriteString("\tuinode \"github.com/DonaldMurillo/gofastr/core-ui/node\"\n")
-	}
-	if withMount || needs.framework {
-		sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/framework\"\n")
-	}
-	sb.WriteString(")\n\n")
+	writeImportGroups(sb,
+		[]importSpec{
+			impIf(hasScreens, "context"),
+			impIf(hasScreens && needs.url, "net/url"),
+		},
+		[]importSpec{
+			impIf(withMount, "database/sql"),
+			imp("github.com/DonaldMurillo/gofastr/core-ui/app"),
+			impIf(hasScreens, "github.com/DonaldMurillo/gofastr/core-ui/component"),
+			impIf(hasScreens && needs.island, "github.com/DonaldMurillo/gofastr/core-ui/island"),
+			impIf(hasScreens && needs.html, "github.com/DonaldMurillo/gofastr/core-ui/html"),
+			impIf(hasScreens && needs.interactive, "github.com/DonaldMurillo/gofastr/core-ui/interactive"),
+			impIf(hasScreens && needs.handler, "github.com/DonaldMurillo/gofastr/core/handler"),
+			impIf(hasScreens && needs.i18n, "github.com/DonaldMurillo/gofastr/core/i18n"),
+			impIf(hasScreens, "github.com/DonaldMurillo/gofastr/core/render"),
+			impIf(hasScreens && needs.ui, "github.com/DonaldMurillo/gofastr/framework/ui"),
+			impIf(hasScreens && needs.i18nui, "github.com/DonaldMurillo/gofastr/framework/i18nui"),
+			impIf(hasScreens && needs.headless, "github.com/DonaldMurillo/gofastr/framework/headless"),
+			impIf(hasScreens && needs.uihost, "github.com/DonaldMurillo/gofastr/framework/uihost"),
+			impAs(hasScreens && needs.node, "noderender", "github.com/DonaldMurillo/gofastr/core-ui/noderender"),
+			impAs(hasScreens && needs.node, "uinode", "github.com/DonaldMurillo/gofastr/core-ui/node"),
+			impIf(withMount || needs.framework, "github.com/DonaldMurillo/gofastr/framework"),
+		},
+	)
 }
 
 func appSpecScreenBody(bp appspec.AppSpec, screen appspec.AppSpecScreen, entityMap map[string]framework.EntityDeclaration, apiBase string, starter bool) string {
@@ -825,49 +796,38 @@ func appSpecScreensImportNeeds(bp appspec.AppSpec, screens []appspec.AppSpecScre
 		if screenHasActions(screen, entityMap, apiBase) {
 			needs.component = true
 		}
-		var scan func([]appspec.AppSpecBlock, bool)
-		scan = func(blocks []appspec.AppSpecBlock, top bool) {
-			for _, block := range blocks {
-				if isLoginFormBlock(block) || isSignupFormBlock(block) {
-					needs.ui = true
-					needs.headless = true
-					continue
-				}
-				if appspec.IsEditFormBlock(block) {
-					continue
-				}
-				if appspec.IsEntityFormBlock(block) {
-					needs.ui = true
-					needs.interactive = true
-					needs.headless = true
-					continue
-				}
-				if appspec.IsEntityListBlock(block) || appspec.IsEntityDetailBlock(block) || appspec.IsEntityCreateBlock(block) {
-					continue
-				}
-				if appspec.AppSpecCatalogKind(block.Kind) {
-					needs.ui = true
-					scan(block.Children, false)
-					continue
-				}
-				if appspec.AppSpecBlockUsesNodeRenderer(block) {
-					needs.node = true
-					if block.Island != "" {
-						needs.island = true
-					}
-					if block.Widget != "" {
-						needs.component = true
-					}
-					continue
-				}
-				if strings.EqualFold(strings.TrimSpace(block.Type), "link") {
-					needs.ui = true
-				}
-			}
-		}
-		scan(screen.Body, true)
+		scanScreenBlockImports(screen.Body, &needs)
 	}
 	return needs
+}
+
+func scanScreenBlockImports(blocks []appspec.AppSpecBlock, needs *screenImportNeeds) {
+	for _, block := range blocks {
+		scanOneScreenBlockImport(block, needs)
+	}
+}
+
+func scanOneScreenBlockImport(block appspec.AppSpecBlock, needs *screenImportNeeds) {
+	switch {
+	case isLoginFormBlock(block) || isSignupFormBlock(block):
+		needs.ui, needs.headless = true, true
+	case appspec.IsEditFormBlock(block), appspec.IsEntityListBlock(block), appspec.IsEntityDetailBlock(block), appspec.IsEntityCreateBlock(block):
+	case appspec.IsEntityFormBlock(block):
+		needs.ui, needs.interactive, needs.headless = true, true, true
+	case appspec.AppSpecCatalogKind(block.Kind):
+		needs.ui = true
+		scanScreenBlockImports(block.Children, needs)
+	case appspec.AppSpecBlockUsesNodeRenderer(block):
+		needs.node = true
+		if block.Island != "" {
+			needs.island = true
+		}
+		if block.Widget != "" {
+			needs.component = true
+		}
+	case strings.EqualFold(strings.TrimSpace(block.Type), "link"):
+		needs.ui = true
+	}
 }
 
 func screenHasActions(screen appspec.AppSpecScreen, entityMap map[string]framework.EntityDeclaration, apiBase string) bool {

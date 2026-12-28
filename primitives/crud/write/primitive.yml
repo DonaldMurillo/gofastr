@@ -167,6 +167,10 @@ invariants:
     rule: ListAll and CountAll refuse a hand-built filter on a Hidden or NoQuery field or with a value its column's type does not take, a Search on an entity without SearchFields and a legacy-layout timestamp comparison, each the same as the other.
     enforced_by:
       - test: framework/crud.TestCountAllRefusesWhatListAllRefuses
+  - id: table-empty-counts-hidden-rows
+    rule: TableEmpty answers whether the table holds any row, whoever asks, so a row a read scope, an owner, a tenant or a soft delete hides from the other reads counts.
+    enforced_by:
+      - test: framework/crud.TestTableEmptySeesHiddenRows
   - id: link-target-reachable
     rule: A many-to-many link onto a target the request cannot reach through a relation, or with an Int key given as an inexact float, is refused, the former with the not-found an unreadable row answers.
     enforced_by:
@@ -200,6 +204,19 @@ invariants:
     rule: BatchDeleteMany refuses a list containing an empty ID without deleting any rows.
     enforced_by:
       - test: framework/crud.TestBatchDeleteManyMissingIDRollsBack
+  - id: simple-create-skips-tx
+    rule: A single-row create whose key columns are all UUIDs generated for it, none given by CreateWithID, and with no ambient transaction, create hooks, uploaded files, cascade writes, belongs_to reference lookups, outbox, live change sink, owner or tenant scope, or declared ReadScope filter (even for a caller exempt from it, whose permission can be revoked while the create runs) runs as one statement without BeginTx; any of those requirements keeps the write inside inTx. A framework.App gives every entity a live change sink, so only a handler built outside one takes this path.
+    enforced_by:
+      - test: framework/crud.TestSimpleCreateSkipsTransaction
+      - test: framework/crud.TestComplexCreateUsesTransaction
+      - test: framework.TestAppCreateKeepsTheTransaction
+  - id: simple-create-settles
+    rule: A create that skips the transaction has no rollback, so once started it runs on for createSettleTime after its caller cancels, and one stopped after that is looked up by its key, which no other row can hold; it answers with the row when that was stored and says the row may be stored when the lookup fails. It runs no hook registered after the path was chosen. Neither can report a plain failure for a row that is stored.
+    enforced_by:
+      - test: framework/crud.TestSimpleCreateOutlivesCancel
+      - test: framework/crud.TestCreateCanceledPastTheGraceTellsTheTruth
+      - test: framework/crud.TestSimpleCreateIgnoresAHookRegisteredMidway
+      - test: framework/crud.TestOutliveCancelStopsAfterTheGrace
 decisions:
   - id: foreign-key-skips-relation-reachable
     date: 2026-11-14

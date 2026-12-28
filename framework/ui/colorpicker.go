@@ -2,8 +2,6 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
@@ -76,8 +74,4 @@ func ColorPicker(cfg ColorPickerConfig) render.HTML {
 	))
 }
 
-var colorPickerStyle = registry.RegisterStyle("ui-color-picker", colorPickerCSS)
-
-func colorPickerCSS(_ style.Theme) string {
-	return staticCSS("colorPicker.css")
-}
+var colorPickerStyle = registerStaticCSS("ui-color-picker", "colorPicker.css")

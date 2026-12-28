@@ -7,6 +7,10 @@ docs:
 on_change:
   - App.Start remaps the listen address through this package (app holds isolation-remap-warning-only-when-active); run the root framework package's start tests too.
   - The env built by Runtime.Env becomes the whole environment of the `gofastr dev` child (cmd/gofastr/internal/devcmd), which holds the operator's sessions and secrets; treat a change to it as a security change.
+obligations:
+  - kind: extra_tests
+    targets: [framework]
+    why: framework App.Start listen-address remapping tests exercise isolation directly.
 invariants:
   - id: active-only-in-a-linked-worktree
     rule: By default isolation is active only in a linked worktree. GOFASTR_ISOLATION on, true, 1 or always only lets the configured mode decide - mode worktree still needs a linked worktree and mode off stays off - and off, false, 0 or disabled turns it off; mode always turns it on anywhere.

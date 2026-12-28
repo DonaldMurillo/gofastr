@@ -1,0 +1,31 @@
+primitive: auth.agentoauth
+summary: Registered public clients request user consent for one HTTPS resource by authorization code with PKCE or device authorization.
+code:
+  - battery/auth/agent_consent.go
+  - battery/auth/agent_grants.go
+  - battery/auth/agent_oauth.go
+  - battery/auth/agent_resource.go
+docs:
+  - framework/docs/content/auth.md
+  - framework/docs/content/agent-ready.md
+invariants:
+  - id: explicit-client-permissions
+    rule: Clients request explicit scopes from their registration. Browser callbacks must match a registered HTTPS URL and the code exchange requires S256 PKCE.
+    enforced_by:
+      - test: battery/auth.TestAgentOAuthRegistration
+      - test: battery/auth.TestAgentOAuthCode
+  - id: live-consent
+    rule: Approval requires the same live browser session that reviewed the request, a verified CSRF submission and completed second factor when enrolled.
+    enforced_by:
+      - test: battery/auth.TestAgentOAuthConsent
+      - test: battery/auth.TestAgentOAuthRequiresStepUpAtDecision
+  - id: single-use-grants
+    rule: Only an approved grant can deliver a token and exchange consumes the grant once. A polling device must respect the server's interval.
+    enforced_by:
+      - test: battery/auth.TestAgentOAuthCode
+      - test: battery/auth.TestAgentOAuthDevice
+  - id: scoped-resource
+    rule: The configured resource requires an agent token with its entry scope. The token only reaches underlying entity routes through MCP dispatch.
+    enforced_by:
+      - test: battery/auth.TestAgentOAuthRejectsWrongScope
+      - test: battery/auth/authui.TestAgentDeviceToMCP

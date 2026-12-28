@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"fmt"
 	"html"
-	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -14,6 +13,8 @@ import (
 
 	nethtml "golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 )
 
 const (
@@ -28,54 +29,50 @@ var blockTags = []string{
 	"footer", "form", "header", "hgroup", "legend", "main", "nav", "search", "section",
 }
 
-// Pre-compiled regexes, compiled once, reused per request.
+var blockAlt = strings.Join(blockTags, "|")
+
 var (
-	reScript   = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	reStyle    = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	reCode     = regexp.MustCompile(`(?is)<code` + tagRest + `(.*?)</code>`)
-	reStrong   = regexp.MustCompile(`(?is)<strong` + tagRest + `(.*?)</strong>`)
-	reB        = regexp.MustCompile(`(?is)<b` + tagRest + `(.*?)</b>`)
-	reEm       = regexp.MustCompile(`(?is)<em` + tagRest + `(.*?)</em>`)
-	reI        = regexp.MustCompile(`(?is)<i` + tagRest + `(.*?)</i>`)
-	reLink     = regexp.MustCompile(`(?is)(<a` + tagEnd + `)(.*?)</a>`)
-	reImg      = regexp.MustCompile(`(?is)<img` + tagEnd)
-	reHR       = regexp.MustCompile(`(?is)<hr` + tagRest)
-	reListTag  = regexp.MustCompile(`(?is)<(/?)(?:(ol)|(ul|menu)|li)` + tagRest)
-	reItemLead = regexp.MustCompile(`(?is)^(?:\s|<(?:p|` + strings.Join(blockTags, "|") + `)` + tagRest + `)+`)
-	rePOpen    = regexp.MustCompile(`(?is)<p` + tagRest + `[ \t]*`)
-	rePClose   = regexp.MustCompile(`(?is)</p>`)
-	reBlockTag = regexp.MustCompile(`(?is)</?(?:` + strings.Join(blockTags, "|") + `)` + tagRest + `[ \t]*`)
-	reBR       = regexp.MustCompile(`(?is)<br` + tagRest)
-	reAnyTag   = regexp.MustCompile(`</?[a-zA-Z!?][^>]*>`)
-	// reQuotedTag is reAnyTag that reads past a > inside a quoted attribute.
-	reQuotedTag = regexp.MustCompile(`</?[a-zA-Z!?][^\s<>"'/]*` + tagEnd + `|</?[a-zA-Z!?][^>]*>`)
-	reStripTag  = regexp.MustCompile(`<[^>]+>`)
-
-	reTable     = regexp.MustCompile(`(?is)<table` + tagRest + `(.*?)</table>`)
-	reCaption   = regexp.MustCompile(`(?is)<caption` + tagRest + `(.*?)</caption>`)
-	reRow       = regexp.MustCompile(`(?is)<tr` + tagRest + `(.*?)</tr>`)
-	reCell      = regexp.MustCompile(`(?is)<t[hd]` + tagRest + `(.*?)</t[hd]>`)
-	reLineBreak = regexp.MustCompile(`(?is)(?:\s*</?(?:br|p|ol|ul|menu|li|dl|dt|dd|` + strings.Join(blockTags, "|") + `)` + tagRest + `)+`)
-
-	reDtDd     = regexp.MustCompile(`(?is)</dt>\s*<dd(?:\s[^>]*)?>`)
-	reDlBreak  = regexp.MustCompile(`(?is)<d[td](?:\s[^>]*)?>|</d[td]>`)
-	reCellSlot = regexp.MustCompile(slotOpen + "a([0-9]+)" + slotClose)
-
-	rePreBlock      = regexp.MustCompile(`(?is)<pre[^>]*>\s*<code[^>]*>(.*?)</code>\s*</pre>`)
-	rePreBare       = regexp.MustCompile(`(?is)<pre(?:\s[^>]*)?>(.*?)</pre>`)
-	reCodeBlockLine = regexp.MustCompile(`(?i)<span\s[^>]*class="[^"]*\bfui-code-block__line\b`)
-	reFenceSlot     = regexp.MustCompile(slotOpen + "f([0-9]+)" + slotClose)
-	reTagStart      = regexp.MustCompile(`<([a-zA-Z!/?` + slotOpen + `])`)
-	reEntityAmp     = regexp.MustCompile(`&(#[0-9]+;|#[xX][0-9a-fA-F]+;|[a-zA-Z][a-zA-Z0-9]*;)`)
+	reScript        = lazyre.Pattern{Expr: `(?is)<script[^>]*>.*?</script>`}
+	reStyle         = lazyre.Pattern{Expr: `(?is)<style[^>]*>.*?</style>`}
+	reCode          = lazyre.Pattern{Expr: `(?is)<code` + tagRest + `(.*?)</code>`}
+	reStrong        = lazyre.Pattern{Expr: `(?is)<strong` + tagRest + `(.*?)</strong>`}
+	reB             = lazyre.Pattern{Expr: `(?is)<b` + tagRest + `(.*?)</b>`}
+	reEm            = lazyre.Pattern{Expr: `(?is)<em` + tagRest + `(.*?)</em>`}
+	reI             = lazyre.Pattern{Expr: `(?is)<i` + tagRest + `(.*?)</i>`}
+	reLink          = lazyre.Pattern{Expr: `(?is)(<a` + tagEnd + `)(.*?)</a>`}
+	reImg           = lazyre.Pattern{Expr: `(?is)<img` + tagEnd}
+	reHR            = lazyre.Pattern{Expr: `(?is)<hr` + tagRest}
+	reListTag       = lazyre.Pattern{Expr: `(?is)<(/?)(?:(ol)|(ul|menu)|li)` + tagRest}
+	reItemLead      = lazyre.Pattern{Expr: `(?is)^(?:\s|<(?:p|` + blockAlt + `)` + tagRest + `)+`}
+	rePOpen         = lazyre.Pattern{Expr: `(?is)<p` + tagRest + `[ \t]*`}
+	rePClose        = lazyre.Pattern{Expr: `(?is)</p>`}
+	reBlockTag      = lazyre.Pattern{Expr: `(?is)</?(?:` + blockAlt + `)` + tagRest + `[ \t]*`}
+	reBR            = lazyre.Pattern{Expr: `(?is)<br` + tagRest}
+	reAnyTag        = lazyre.Pattern{Expr: `</?[a-zA-Z!?][^>]*>`}
+	reQuotedTag     = lazyre.Pattern{Expr: `</?[a-zA-Z!?][^\s<>"'/]*` + tagEnd + `|</?[a-zA-Z!?][^>]*>`}
+	reStripTag      = lazyre.Pattern{Expr: `<[^>]+>`}
+	reTable         = lazyre.Pattern{Expr: `(?is)<table` + tagRest + `(.*?)</table>`}
+	reCaption       = lazyre.Pattern{Expr: `(?is)<caption` + tagRest + `(.*?)</caption>`}
+	reRow           = lazyre.Pattern{Expr: `(?is)<tr` + tagRest + `(.*?)</tr>`}
+	reCell          = lazyre.Pattern{Expr: `(?is)<t[hd]` + tagRest + `(.*?)</t[hd]>`}
+	reLineBreak     = lazyre.Pattern{Expr: `(?is)(?:\s*</?(?:br|p|ol|ul|menu|li|dl|dt|dd|` + blockAlt + `)` + tagRest + `)+`}
+	reDtDd          = lazyre.Pattern{Expr: `(?is)</dt>\s*<dd(?:\s[^>]*)?>`}
+	reDlBreak       = lazyre.Pattern{Expr: `(?is)<d[td](?:\s[^>]*)?>|</d[td]>`}
+	reCellSlot      = lazyre.Pattern{Expr: slotOpen + "a([0-9]+)" + slotClose}
+	rePreBlock      = lazyre.Pattern{Expr: `(?is)<pre[^>]*>\s*<code[^>]*>(.*?)</code>\s*</pre>`}
+	rePreBare       = lazyre.Pattern{Expr: `(?is)<pre(?:\s[^>]*)?>(.*?)</pre>`}
+	reCodeBlockLine = lazyre.Pattern{Expr: `(?i)<span\s[^>]*class="[^"]*\bfui-code-block__line\b`}
+	reFenceSlot     = lazyre.Pattern{Expr: slotOpen + "f([0-9]+)" + slotClose}
+	reTagStart      = lazyre.Pattern{Expr: `<([a-zA-Z!/?` + slotOpen + `])`}
+	reEntityAmp     = lazyre.Pattern{Expr: `&(#[0-9]+;|#[xX][0-9a-fA-F]+;|[a-zA-Z][a-zA-Z0-9]*;)`}
+	headingRes      [7]lazyre.Pattern // index 1-6 used
+	reHeadingMark   = lazyre.Pattern{Expr: `\n(?:#{1,6} )?`}
 
 	textWS = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ")
 
 	mdTextEscaper     = strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`)
 	mdLinkTextEscaper = strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`, `(`, `\(`, `)`, `\)`)
 	mdCellEscaper     = strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`, `(`, `\(`, `)`, `\)`, `|`, `\|`)
-
-	headingRes    [7]*regexp.Regexp // index 1-6 used
-	reHeadingMark = regexp.MustCompile(`\n(?:#{1,6} )?`)
 
 	angleParker = strings.NewReplacer("<", parkedLT, ">", parkedGT)
 )
@@ -90,7 +87,7 @@ const (
 func init() {
 	for i := 1; i <= 6; i++ {
 		tag := string(rune('0' + i))
-		headingRes[i] = regexp.MustCompile(`(?is)<h` + tag + tagRest + `(.*?)</h` + tag + `>`)
+		headingRes[i].Expr = `(?is)<h` + tag + tagRest + `(.*?)</h` + tag + `>`
 	}
 	for _, name := range blockTags {
 		blockBoundaries[name] = true
@@ -110,7 +107,7 @@ func htmlToMarkdown(h string) string {
 	s, fences := extractFencedBlocks(s)
 	var inlineCode []string
 	s = reCode.ReplaceAllStringFunc(s, func(match string) string {
-		inlineCode = append(inlineCode, textWS.Replace(decodeEntities(stripTags(submatch(match, reCode, 1)))))
+		inlineCode = append(inlineCode, textWS.Replace(decodeEntities(stripTags(submatch(match, &reCode, 1)))))
 		return "<code></code>"
 	})
 
@@ -125,24 +122,24 @@ func htmlToMarkdown(h string) string {
 
 	for i := 6; i >= 1; i-- {
 		prefix := strings.Repeat("#", i)
-		res := headingRes[i]
+		res := &headingRes[i]
 		s = res.ReplaceAllStringFunc(s, func(m string) string {
 			return "\n" + prefix + " " + mdInlineText(oneLine(submatch(m, res, 1))) + "\n"
 		})
 	}
 
 	s = reStrong.ReplaceAllStringFunc(s, func(m string) string {
-		return "**" + mdInlineText(submatch(m, reStrong, 1)) + "**"
+		return "**" + mdInlineText(submatch(m, &reStrong, 1)) + "**"
 	})
 	s = reB.ReplaceAllStringFunc(s, func(m string) string {
-		return "**" + mdInlineText(submatch(m, reB, 1)) + "**"
+		return "**" + mdInlineText(submatch(m, &reB, 1)) + "**"
 	})
 
 	s = reEm.ReplaceAllStringFunc(s, func(m string) string {
-		return "*" + mdInlineText(submatch(m, reEm, 1)) + "*"
+		return "*" + mdInlineText(submatch(m, &reEm, 1)) + "*"
 	})
 	s = reI.ReplaceAllStringFunc(s, func(m string) string {
-		return "*" + mdInlineText(submatch(m, reI, 1)) + "*"
+		return "*" + mdInlineText(submatch(m, &reI, 1)) + "*"
 	})
 
 	s = convertTables(s, fences)
@@ -681,7 +678,14 @@ func oneLine(s string) string {
 }
 
 func stripTags(s string) string {
-	return reStripTag.ReplaceAllString(s, "")
+	for range 8 {
+		next := reStripTag.ReplaceAllString(s, "")
+		if next == s {
+			return s
+		}
+		s = next
+	}
+	return ""
 }
 
 func collapseWhitespace(s string) string {
@@ -952,6 +956,6 @@ func longestBacktickRun(s string) int {
 	return best
 }
 
-func submatch(m string, re *regexp.Regexp, n int) string {
+func submatch(m string, re *lazyre.Pattern, n int) string {
 	return re.FindStringSubmatch(m)[n]
 }
