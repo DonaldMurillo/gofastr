@@ -1,131 +1,215 @@
 package main
 
-// =============================================================================
-// Home, top-level outline:
-//
-//   HERO        status pill · h1 · lede · CTAs · install command · verification · agent lede
-//               RHS: ui.CodeTabs with the three README Quickstart programs
-//   §01         the numbers: countable claims, measured or test-gated
-//   §02         server-rendered UI: the SSR/islands model beside a sample
-//               list screen built from real kit components
-//   §03         explore grid, 6 route cards into the main areas of the site
-//   §04         built with gofastr, production app + the Meridian flagship
-//
-// Everything is composed from framework/ui on the stock theme: HeroSplit,
-// Section, Container, Stack, Cluster, Grid, Card, StatCard, DataTable,
-// CodeTabs, CodeBlock, InlineCode. The page ships no CSS and no class of
-// its own; the top bar and colophon are the site's owned siteheader /
-// sitefooter packages.
-// =============================================================================
-
 import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"embed"
 	"fmt"
 	"strconv"
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
+	"github.com/DonaldMurillo/gofastr/core-ui/widget"
+	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/framework/contracts"
 	"github.com/DonaldMurillo/gofastr/framework/docs"
+	"github.com/DonaldMurillo/gofastr/framework/gallery"
+	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
+//go:embed flight.svg
+var homeAssets embed.FS
+
+//go:embed behavior_runtime_demo.js
+var runtimeDemoJS string
+
+var _ = registry.RegisterBehavior("site-runtime-demo", runtimeDemoJS, registry.Markers("[data-site-runtime-demo]"))
+
+const (
+	tourCounterPath = "/tour/counter/"
+	tourLayoutPath  = "/tour/layout/"
+	homeTitle       = "Full-stack web apps in Go"
+	homeDescription = "GoFastr is a web framework for one developer working with coding agents. Write the UI and server in Go and ship one binary. No separate frontend build."
+	tourLayoutSrc   = `frame := app.NewLayout("tour", app.LayoutSpec{},
+    func(ctx context.Context, tree *app.LayoutTree) render.HTML {
+        return tourDemo(tree.Primary())
+    },
+)`
+)
+
 type HomeScreen struct{}
+type TourScreen struct{ showLayout bool }
 
-// ScreenTitle returns the bare page name; core-ui/app appends " — GoFastr"
-// (the app name) to form the <title>, so it must NOT be repeated here.
-func (s *HomeScreen) ScreenTitle(ctx context.Context) string {
-	return "Full-stack Go that doesn't get in your way"
-}
-func (s *HomeScreen) ScreenDescription(ctx context.Context) string {
-	return "An early (v0.x) full-stack Go framework that stays out of your way. Declare your domain in Go and get server-rendered screens, a REST API, MCP tools, migrations, and a typed query builder. It stays plain Go that you and your agents can read, edit, and own."
-}
-func (s *HomeScreen) ScreenType() app.ScreenType { return app.ScreenPage }
-
-func (s *HomeScreen) Render() render.HTML {
-	// One wide container owns the page column and its rhythm under the
-	// header and above the footer; the Stack owns the space between
-	// sections.
-	return ui.Container(ui.ContainerConfig{Width: ui.ContainerPage, Pad: ui.ContainerPadPage},
-		ui.Stack(ui.StackConfig{Gap: ui.Gap2XL},
-			heroSection(),
-			numbersSection(),
-			realAppSection(),
-			exploreSection(),
-			builtWithSection(),
-		))
+func registerHome(site *app.App, docsLink *app.Outlet, intro render.HTML) {
+	fill := app.NewStaticComponent(intro)
+	site.Router.Screen(groupScreen("/", &HomeScreen{}).Fill(docsLink, fill), nil)
+	frame := app.NewLayout("tour", app.LayoutSpec{}, func(_ context.Context, tree *app.LayoutTree) render.HTML { return tourDemo(tree.Primary()) })
+	group := app.NewScreenGroup("/tour", frame)
+	for _, path := range []string{tourCounterPath, tourLayoutPath} {
+		group.Screen(groupScreen(path, &TourScreen{showLayout: path == tourLayoutPath}).Fill(docsLink, fill), nil)
+	}
+	site.Router.ScreenGroup(group)
 }
 
-// container is the site's max-width wrapper: ui.Container at the theme's
-// wide width (the stock Layout.WideWidth).
+func (*HomeScreen) ScreenTitle(context.Context) string       { return homeTitle }
+func (*HomeScreen) ScreenDescription(context.Context) string { return homeDescription }
+func (*HomeScreen) ScreenType() app.ScreenType               { return app.ScreenPage }
+
+func (*HomeScreen) Render() render.HTML {
+	d := ui.Divider(ui.DividerConfig{})
+	body := ui.Container(ui.ContainerConfig{Width: ui.ContainerPage, Pad: ui.ContainerPadEnd},
+		ui.Stack(ui.StackConfig{Gap: ui.Gap2XL}, d, tourHTML(), d, tourHydration(), d, tourNavigation(), d, tourDevelopment()))
+	return ui.Stack(ui.StackConfig{Gap: ui.Gap2XL}, heroSection(), body)
+}
+
+func (screen *TourScreen) ScreenTitle(context.Context) string {
+	if screen.showLayout {
+		return "Shared layout demo: layout.go"
+	}
+	return "Shared layout demo: counter.go"
+}
+func (*TourScreen) ScreenDescription(context.Context) string {
+	return "Increment a counter inside a shared GoFastr layout, switch code samples, and watch the counter keep its value."
+}
+func (*TourScreen) ScreenType() app.ScreenType { return app.ScreenPage }
+func (screen *TourScreen) Render() render.HTML {
+	if screen.showLayout {
+		return tourCode("layout.go", tourLayoutSrc)
+	}
+	return tourCode("counter.go", "ui.Counter(ui.CounterConfig{\n    SignalName: \"count\",\n})")
+}
+
+func tourDemo(sample render.HTML) render.HTML {
+	return ui.Container(ui.ContainerConfig{Width: ui.ContainerPage, Pad: ui.ContainerPadEnd},
+		ui.Stack(ui.StackConfig{Gap: ui.GapXL},
+			tourLink("← Back to home", "/"),
+			ui.Section(ui.SectionConfig{ID: "tour-navigation", Label: "Shared layout demo", Compact: true}, tourStack(
+				html.Heading(html.HeadingConfig{Level: 1}, render.Text("Shared layout demo")),
+				hubP("Change the counter. A local signal updates its value without a request. Now switch files. The URL changes, but the counter stays right where you left it."),
+				ui.Cluster(ui.ClusterConfig{Gap: ui.GapXL, Align: ui.AlignCenter},
+					ui.Counter(ui.CounterConfig{SignalName: "count"}),
+					ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
+						ui.LinkButton(ui.LinkButtonConfig{Label: "counter.go", Href: tourCounterPath + "#tour-navigation", Variant: ui.ButtonSecondary}),
+						ui.LinkButton(ui.LinkButtonConfig{Label: "layout.go", Href: tourLayoutPath + "#tour-navigation", Variant: ui.ButtonSecondary}))),
+				sample,
+				html.Paragraph(html.TextConfig{}, render.Text("These two routes share a "), ui.Link(ui.LinkConfig{Text: "layout", Href: "/docs/layouts"}), render.Text(". The counter lives in that layout. Only the code sample changes. On a live server, delta navigation sends just the new sample. A static host serves a full HTML file."))))))
+}
+
 func container(children ...render.HTML) render.HTML {
 	return ui.Container(ui.ContainerConfig{Width: ui.ContainerWide}, children...)
 }
 
-// installCommand is the hero's one-line install, pinned to this build's
-// release tag (or main on a development build).
 func installCommand() string {
 	return "go install github.com/DonaldMurillo/gofastr/cmd/gofastr@" + siteInstallTarget()
 }
 
-// -----------------------------------------------------------------------------
-// HERO: ui.HeroSplit, copy on the left, the Quickstart programs on the right.
-// -----------------------------------------------------------------------------
-
 func heroSection() render.HTML {
-	// The install line is a real code block: copyable, keyboard
-	// scrollable on a phone, and escaped like any other sample.
-	install := ui.CodeBlock(ui.CodeBlockConfig{
-		Code:     installCommand(),
-		Language: "shell",
-		Filename: "terminal",
-		ShowCopy: true,
-	})
-	agents := html.Paragraph(html.TextConfig{},
-		render.Text("During development, "),
-		ui.InlineCode("gofastr dev"),
-		render.Text(" gives Claude Code or Codex the app's routes, config, and logs over MCP. In production, user agents call the same data under the same permissions."),
-	)
-
-	// Keep the primary path before the deeper agent story: the actions
-	// sit right under the lede, so on phones the CTA lands in the first
-	// viewport; the install line and the agent note follow.
 	return ui.Hero(ui.HeroConfig{
-		Eyebrow: "early · " + versionLabel(),
-		Title:   "Full-stack Go that doesn't get in the way of you or your agents.",
-		Lede: render.Join(
-			html.Strong(html.TextConfig{}, render.Text("GoFastr")),
-			render.Text(" is a full-stack Go framework. Declare your domain in Go and get "),
-			html.Strong(html.TextConfig{}, render.Text("server-rendered screens")),
-			render.Text(", REST endpoints, MCP tools, migrations, and typed queries. It stays plain Go on disk that you own."),
-		),
+		Centered: true, Title: homeTitle, Subtitle: homeDescription, AriaLabel: "Hero",
 		Actions: []render.HTML{
-			ui.LinkButton(ui.LinkButtonConfig{Label: "Get started", Href: "/get-started", Variant: ui.ButtonPrimary, Size: ui.ButtonSizeLarge}),
-			ui.LinkButton(ui.LinkButtonConfig{Label: "Read the docs", Href: "/docs/", Variant: ui.ButtonGhost, Size: ui.ButtonSizeLarge}),
+			ui.LinkButton(ui.LinkButtonConfig{Label: "Get started", Href: "/get-started"}),
+			ui.LinkButton(ui.LinkButtonConfig{Label: "Why GoFastr?", Href: "/philosophy", Variant: ui.ButtonGhost}),
 		},
-		Footer: render.Join(install, html.Paragraph(html.TextConfig{},
-			render.Text("Before you push, run "), ui.InlineCode("gofastr verify"),
-			render.Text(" to see which routes, permissions and entities your tests cover. Chrome checks public pages for accessibility, SEO and Core Web Vitals. Defer a decision in "),
-			ui.InlineCode("gofastr.settings.yml"),
-			render.Text(" and the production build will flag it until it passes. "),
-			ui.Link(ui.LinkConfig{Href: "/docs/contracts", Text: "See what blocks a build"}),
-		), agents),
-		Media:     heroCodeTabs(),
-		AriaLabel: "Hero",
+		Footer: ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+			ui.CodeBlock(ui.CodeBlockConfig{Code: installCommand(), Language: "shell", Filename: "terminal", ShowCopy: true, Wrap: true}),
+			html.Paragraph(html.TextConfig{}, render.Text("Before you push, run "), codeText("gofastr verify"), render.Text(" to check tests, permissions, accessibility, SEO and Core Web Vitals. "), ui.Link(ui.LinkConfig{Href: "/docs/contracts", Text: "See what gets checked"})),
+		),
+		Media: html.Image(html.ImageConfig{Src: "/flight.svg", Alt: "", ExtraAttrs: html.Attrs{"width": "1200", "height": "200"}}),
 	})
 }
 
-// The three hero programs: core-only (stdlib primitives), framework +
-// one entity, and the fuller "Donald's Way" (screens + SEO + MCP + auth).
-// All three are byte-identical to the README Quickstart programs, which
-// CI extracts, compiles, boots, and curls
-// (cmd/gofastr/readme_quickstart_test.go), so the homepage never teaches
-// an API that doesn't exist or a program that doesn't run.
-// TestHeroTabsMatchReadmeQuickstart pins the identity.
+func tourCode(file, source string) render.HTML {
+	return ui.CodeBlock(ui.CodeBlockConfig{Filename: file, Lines: ui.HighlightLines(source, "go"), Wrap: true, ShowCopy: true})
+}
+func tourLink(text, path string) render.HTML {
+	return ui.Link(ui.LinkConfig{Href: path, Text: text, Variant: ui.LinkAction})
+}
+func tourStep(id, title string, body ...render.HTML) render.HTML {
+	return ui.Section(ui.SectionConfig{ID: id, Heading: title, Compact: true, Band: true}, tourStack(body...))
+}
+func tourStack(body ...render.HTML) render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapLG, TrimMargins: true}, body...)
+}
+
+func tourHTML() render.HTML {
+	return tourStep("tour-html", "A tour of GoFastr",
+		hubP("This site is built with GoFastr. Take the link below. Go counts the components in our gallery when it renders this page. View the page source and you’ll see the number in the HTML."),
+		tourCode("gallery.go", "total := len(gallery.Catalog)\nlabel := fmt.Sprintf(\"Browse %d components →\", total)\nreturn ui.Link(ui.LinkConfig{Text: label, Href: \"/components/\"})"),
+		ui.Cluster(ui.ClusterConfig{}, ui.Link(ui.LinkConfig{Text: fmt.Sprintf("Browse %d components →", len(gallery.Catalog)), Href: "/components/"})))
+}
+
+func tourHydration() render.HTML {
+	return tourStep("tour-hydration", "Progressive hydration",
+		hubP("Open the slider, then the stepper. Watch the same JavaScript module load once and get reused for the second control."),
+		homeRuntimeDemo(),
+		html.Paragraph(html.TextConfig{}, render.Text("The shared runtime reads markers in the HTML and attaches behavior to the controls Go rendered. Only the modules those controls need get downloaded. We call this "), ui.Link(ui.LinkConfig{Text: "runtime tree shaking", Href: "/docs/browser-runtime"}), render.Text(".")))
+}
+
+func tourNavigation() render.HTML {
+	return tourStep("tour-navigation", "Shared layouts",
+		hubP("A shared layout keeps surrounding controls mounted while navigation swaps only the screen inside tree.Primary()."),
+		ui.Cluster(ui.ClusterConfig{Gap: ui.GapXL}, tourLink("Try the shared layout demo →", tourCounterPath+"#tour-navigation"), tourLink("Read layouts guide →", "/docs/layouts")),
+		tourCode("layout.go", tourLayoutSrc),
+		hubP("Open the live demo to increment a counter inside a shared layout, switch between counter.go and layout.go, and watch the counter keep its value. On a live server, delta navigation sends just the new sample. A static host serves a full HTML file."))
+}
+
+func tourDevelopment() render.HTML {
+	return tourStep("tour-dev", "Working with agents",
+		html.Paragraph(html.TextConfig{}, render.Text("Still deciding what to ship? Record a test gap or SEO decision and its reason in "), codeText("gofastr.settings.yml"), render.Text(". Production builds block until the check passes.")),
+		html.Paragraph(html.TextConfig{}, render.Text("An agent reading these docs can fetch "), ui.Link(ui.LinkConfig{Href: "/philosophy", Text: "Why GoFastr?"}), render.Text(" as "), ui.Link(ui.LinkConfig{Href: "/philosophy/llm.md", Text: "Markdown", ExtraAttrs: html.Attrs{"target": "_blank", "rel": "noopener"}}), render.Text(". An agent editing this site can inspect the routes and logs through "), codeText("gofastr dev"), render.Text(" and check its changes with "), codeText("gofastr verify"), render.Text(".")),
+		ui.Cluster(ui.ClusterConfig{Gap: ui.GapXL}, tourLink("Working with coding agents →", "/docs/building-with-agents"), tourLink("Build your first app →", "/get-started")),
+		ui.Collapsible(ui.CollapsibleConfig{Summary: "Go examples: core, framework, full-stack"}, ui.CodeTabs(
+			ui.CodeTabsConfig{Name: "hero-examples", Label: "Example apps", LineNumbers: true, Scroll: true},
+			ui.CodeSample{Label: "core", Language: "go", Filename: "main.go", Code: heroCoreSrc},
+			ui.CodeSample{Label: "framework", Language: "go", Filename: "main.go", Code: heroFrameworkSrc},
+			ui.CodeSample{Label: "full-stack", Language: "go", Filename: "main.go", Code: heroDonaldSrc},
+		)))
+}
+
+func homeRuntimeRow(label, value render.HTML) render.HTML {
+	return ui.Grid(ui.GridConfig{Min: "12rem", Gap: ui.GapXS}, ui.Cluster(ui.ClusterConfig{}, label), value)
+}
+
+func homeModuleStatus() render.HTML {
+	return homeRuntimeRow(codeText(headless.ControlsBehaviorName+".js"),
+		html.Span(html.TextConfig{ExtraAttrs: html.Attrs{"role": "status", "data-site-runtime-demo": headless.ControlsBehaviorName}}, render.Text("…")))
+}
+
+func homeRuntimeDemo() render.HTML {
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Surface: true, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapLG, TrimMargins: true},
+			homeRuntimeRow(html.Strong(html.TextConfig{}, render.Text("Shared core")), ui.Muted(render.Text(measuredRuntimeGz()+" gzip"))),
+			ui.Divider(ui.DividerConfig{}), homeModuleStatus(),
+			ui.Cluster(ui.ClusterConfig{Gap: ui.GapMD},
+				interactive.OpenOnClick(ui.Button(ui.ButtonConfig{Label: "Open slider", Variant: ui.ButtonSecondary}), "home-slider"),
+				interactive.OpenOnClick(ui.Button(ui.ButtonConfig{Label: "Open stepper", Variant: ui.ButtonSecondary}), "home-stepper"),
+			),
+		))
+}
+
+func mountHomeDemo(routes *router.Router) {
+	mount := func(name, title string, control render.HTML) {
+		heading := name + "-heading"
+		body := ui.Stack(ui.StackConfig{Gap: ui.GapXL, TrimMargins: true},
+			html.Heading(html.HeadingConfig{Level: 2, ID: heading}, render.Text(title)),
+			control, homeModuleStatus(),
+			ui.Button(ui.ButtonConfig{Label: "Close", ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
+		)
+		widget.MountBuilder(routes, preset.Modal(name).LabelledBy(heading).Slot("body", app.NewStaticComponent(body)).Hidden().Pages("/"))
+	}
+	mount("home-slider", "Slider", ui.Slider(ui.SliderConfig{ID: "home-volume", Name: "volume", Label: "Volume", Value: 40, ShowValue: true}))
+	mount("home-stepper", "Stepper", ui.NumberInput(ui.NumberInputConfig{ID: "home-quantity", Name: "quantity", Label: "Quantity", Value: 1, Min: 1}))
+}
+
+// Byte-identical to the README Quickstart programs (pinned by TestHeroTabsMatchReadmeQuickstart).
 var heroCoreSrc = `package main
 
 import (
@@ -160,28 +244,51 @@ func main() {
 var heroFrameworkSrc = `package main
 
 import (
-	"database/sql"
+	"context"
 	"log"
 
-	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/mcp"
+	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework"
-	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
 
+type HomeScreen struct{}
+
+func (s *HomeScreen) ScreenTitle(context.Context) string { return "Hello" }
+func (s *HomeScreen) Render() render.HTML {
+	return ui.Card(ui.CardConfig{Heading: "Ship faster"},
+		html.Paragraph(html.TextConfig{}, render.Text("Server-rendered HTML in Go, zero JS build step.")),
+	)
+}
+
+type Greeting struct {
+	Message string ` + "`" + `json:"message"` + "`" + `
+}
+
 func main() {
-	db, _ := sql.Open("sqlite3", "app.db")
-	app := framework.NewApp(framework.WithDB(db), framework.WithMCP()) // WithMCP serves the tools at /mcp
+	site := app.NewApp("Demo")
+	site.Register("/", &HomeScreen{}, nil)
 
-	// CRUD is auto-on when a DB is set (CRUD *bool: nil = auto).
-	app.Entity("posts", framework.EntityConfig{
-		Exposure: &framework.ExposureConfig{
-			Public: true, // anonymous read AND write; omit it and CRUD requires a session (secure by default)
-			MCP:    true, // emit posts_list/get/create/update/delete MCP tools
-		},
-		Fields: []schema.Field{{Name: "title", Type: schema.String, Required: true}},
-	})
+	fwApp := framework.NewApp(
+		framework.WithMCP(),
+		framework.WithMCPTools(func(s *mcp.Server) error {
+			return s.RegisterTool("greet", "Return a greeting", nil, func(ctx context.Context, _ map[string]any) (any, error) {
+				return Greeting{Message: "hello from mcp"}, nil
+			})
+		}),
+	)
+	fwApp.Mount(uihost.New(site))
 
-	log.Fatal(app.Start(":8080")) // GET/POST /posts, /openapi.json, MCP: all live
+	fwApp.Router().Get("/api/hello", handler.HandlerAdapter(func(ctx context.Context, _ struct{}) (Greeting, error) {
+		return Greeting{Message: "hello from go"}, nil
+	}))
+
+	log.Fatal(fwApp.Start(":8080")) // HTML at /, JSON at /api/hello, MCP at /mcp
 }`
 
 var heroDonaldSrc = `package main
@@ -212,20 +319,20 @@ func (s *HomeScreen) Render() render.HTML {
 func main() {
 	db, _ := sql.Open("sqlite3", "notes.db")
 
-	// Server-rendered screens. Each also serves an auto llm.md.
-	ui := app.NewApp("Notes")
-	ui.Register("/", &HomeScreen{}, nil)
+	// Server-rendered screens.
+	site := app.NewApp("Notes")
+	site.Register("/", &HomeScreen{}, nil)
 
-	// SEO for those pages.
-	host := uihost.New(ui,
+	// SEO and per-screen llm.md for those pages.
+	host := uihost.New(site,
+		uihost.WithPublicLLMMD(),
 		uihost.WithDescription("A tiny notes app."),
 		uihost.WithOpenGraph(uihost.OG{Title: "Notes", Type: "website"}),
-		uihost.WithSitemap(uihost.SitemapConfig{BaseURL: "https://notes.example", AutoCanonical: true}),
-		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}),
+		uihost.WithSitemap(uihost.SitemapConfig{BaseURL: "https://notes.example"}),
 	)
 
 	// MCP for agents.
-	fwApp := framework.NewUIHostApp(host,
+	fwApp := framework.NewApp(
 		framework.WithDB(db),
 		framework.WithAPIPrefix("/api"),
 		framework.WithMCP(),
@@ -240,7 +347,7 @@ func main() {
 
 	// Login + sessions.
 	authMgr := auth.New(auth.AuthConfig{
-		DevMode:      true, // dev only: mints a per-process JWT secret; set JWTSecret in prod
+		DevMode:      true, // local demo only: in production use DevMode: dev.Enabled() + JWTSecret
 		UserStore:    auth.NewEntityUserStore(db, "auth_users"),
 		SessionStore: auth.NewEntitySessionStore(db, "auth_sessions"),
 	})
@@ -249,31 +356,11 @@ func main() {
 		log.Fatal(err)
 	}
 	fwApp.Use(auth.SessionMiddleware(authMgr))
+	fwApp.Mount(host)
 
 	log.Fatal(fwApp.Start(":8080"))
 }`
 
-func heroCodeTabs() render.HTML {
-	return ui.CodeTabs(
-		ui.CodeTabsConfig{Name: "hero-examples", Label: "Example apps", LineNumbers: true},
-		ui.CodeSample{Label: "core only", Language: "go", Filename: "main.go", Code: heroCoreSrc},
-		ui.CodeSample{Label: "framework", Language: "go", Filename: "main.go", Code: heroFrameworkSrc},
-		ui.CodeSample{Label: "full-stack app", Language: "go", Filename: "main.go", Code: heroDonaldSrc},
-	)
-}
-
-// -----------------------------------------------------------------------------
-// §01: The numbers. A strip of countable claims, each one either measured by
-// this running binary (runtime size, doc count) or pinned by a test in the
-// repo (numbers_gate_test.go). No adjectives, a skeptical reader can verify
-// every value.
-// -----------------------------------------------------------------------------
-
-// measuredRuntimeGz is the gzipped size of the core client runtime,
-// measured at first render from the same embedded source this site
-// serves, e.g. "12.0 KB". DefaultCompression matches the size-budget
-// test (core-ui/runtime/budget_test.go), so the page and the gate report
-// the same number.
 var runtimeGzBytes = sync.OnceValue(func() int {
 	src, err := runtime.RuntimeJS()
 	if err != nil {
@@ -284,29 +371,19 @@ var runtimeGzBytes = sync.OnceValue(func() int {
 	if err != nil {
 		return 0
 	}
-	if _, err := zw.Write([]byte(src)); err != nil {
-		return 0
-	}
-	if err := zw.Close(); err != nil {
+	if _, err := zw.Write([]byte(src)); err != nil || zw.Close() != nil {
 		return 0
 	}
 	return buf.Len()
 })
 
-// The byte count is kept separate from its rendering because the two levels
-// this could be measured at differ by only 30 bytes, and both round to
-// "12.0 KB", so a parity test written against the STRING cannot tell them
-// apart. numbers_gate_test.go compares runtimeGzBytes directly.
 var measuredRuntimeGz = sync.OnceValue(func() string {
-	n := runtimeGzBytes()
-	if n == 0 {
-		return "n/a"
+	if n := runtimeGzBytes(); n > 0 {
+		return fmt.Sprintf("%.1f KB", float64(n)/1024)
 	}
-	return fmt.Sprintf("%.1f KB", float64(n)/1024)
+	return "n/a"
 })
 
-// embeddedDocCount counts the docs corpus this binary carries, minus the
-// folder's own README (not a page). Same source as /docs and /llms.txt.
 var embeddedDocCount = sync.OnceValue(func() string {
 	topics, err := docs.List()
 	if err != nil {
@@ -321,230 +398,37 @@ var embeddedDocCount = sync.OnceValue(func() string {
 	return strconv.Itoa(n)
 })
 
-// numberClaim is one countable claim: the value, what it counts, and how a
-// reader can check it.
-type numberClaim struct{ value, label, check string }
+var contractRuleCount = sync.OnceValue(func() string { return strconv.Itoa(len(contracts.AllRules())) })
 
-func numberClaims() []numberClaim {
-	return []numberClaim{
-		{measuredRuntimeGz(), "of client JavaScript, gzipped",
-			"The core runtime, measured from this running binary. Feature modules load on demand; a size-budget test fails the build if any of them grows."},
-		{embeddedDocCount(), "docs embedded in every binary",
-			"gofastr docs reads them offline. This site serves the same files under /docs and /llms.txt; agents query them over MCP."},
-		{"5", "MCP tools per entity",
-			"list, get, create, update, delete. Each dispatches through the app router, so the caller's login and permissions apply."},
-		{"2", "databases",
-			"SQLite and Postgres. No MySQL, no Mongo."},
-		{"1", "binary to deploy",
-			"go build emits it. No Node, no platform, no telemetry."},
-		{"0", "npm packages",
-			"There is no package.json in the repo. The client runtime is checked-in JS the binary serves."},
-	}
-}
-
-// numbersSection: the six claims as three ui.MetricBands of two, each
-// signal a label, its value, and the sentence that says how to check it.
-// Pairs keep every band even: one row on a desktop, two columns on a
-// phone, no odd signal spanning a row.
 func numbersSection() render.HTML {
-	claims := numberClaims()
-	band := func(label string, cs []numberClaim) render.HTML {
-		items := make([]ui.MetricBandItem, 0, len(cs))
-		for _, c := range cs {
-			items = append(items, ui.MetricBandItem{Label: c.label, Value: c.value, Hint: c.check})
-		}
+	band := func(label string, items ...ui.MetricBandItem) render.HTML {
 		return ui.MetricBand(ui.MetricBandConfig{Label: label, Items: items})
 	}
 	bands := ui.Stack(ui.StackConfig{Gap: ui.GapLG},
-		band("Measured by this binary", claims[:2]),
-		band("Agents and databases", claims[2:4]),
-		band("Deploy and dependencies", claims[4:]),
+		band("Measured by this binary",
+			ui.MetricBandItem{Label: "of client JavaScript, gzipped", Value: measuredRuntimeGz(), Hint: "The core runtime, measured from this running binary. Feature modules load on demand; a size-budget test fails the build when one outgrows its budget."},
+			ui.MetricBandItem{Label: "docs embedded in the CLI and docs site", Value: embeddedDocCount(), Hint: "gofastr docs reads them offline. This site serves raw Markdown at /docs/<name>.md indexed by /llms.txt; agents query them over MCP."},
+		),
+		band("Guardrails and databases",
+			ui.MetricBandItem{Label: "contract rules in gofastr verify", Value: contractRuleCount(), Hint: "Static and semantic checks covering routing, permissions, security, rendering, and accessibility—built to catch human and agent mistakes early."},
+			ui.MetricBandItem{Label: "databases", Value: "2", Hint: "SQLite (pure Go, CGO_ENABLED=0) and Postgres. No MySQL, no Mongo."},
+		),
+		band("Deploy and dependencies",
+			ui.MetricBandItem{Label: "binary to deploy", Value: "1", Hint: "go build emits it. No Node, no platform, no telemetry."},
+			ui.MetricBandItem{Label: "npm packages", Value: "0", Hint: "The framework, the CLI and the apps it scaffolds have no package.json. The only ones in the repo belong to the apps we benchmark against and the script that drives a browser at them."},
+		),
 	)
-
-	head := sectionHead(
-		"Numbers you can check.",
-		render.Text("Each value is measured by this running binary or enforced by a test in the repo. Nothing here is an adjective."),
-	)
-
-	return sectionWrap("01 / the numbers", "The numbers", head, bands)
+	return sectionWrap("01 / the numbers", "The numbers",
+		sectionHead("Numbers you can check.", render.Text("Each value is measured by this running binary or enforced by a test in the repo. Nothing here is an adjective.")),
+		bands)
 }
 
-// -----------------------------------------------------------------------------
-// §02: Server-rendered UI. Most Go frameworks stop at the API; GoFastr renders
-// the pages too, on the server, with a small JS runtime that hydrates in place
-// and turns in-page changes into island calls. The sample screen shows the
-// shape; the left column explains the model.
-// -----------------------------------------------------------------------------
-
-func realAppSection() render.HTML {
-	li := func(children ...render.HTML) render.HTML { return html.ListItem(html.ListItemConfig{}, children...) }
-
-	left := ui.Stack(ui.StackConfig{Gap: ui.GapMD},
-		html.Paragraph(html.TextConfig{},
-			render.Text("Most Go frameworks stop at the API. GoFastr renders the pages too: on the server, in Go, with no React or Vue on the client."),
-		),
-		html.UnorderedList(html.ListConfig{},
-			li(render.Text("Every page is full HTML on first load: fast and readable by crawlers and agents.")),
-			li(render.Text("A small JS runtime hydrates that HTML in place with no re-render. Cross-page nav swaps content client-side with a route cache; you never write the router.")),
-			li(render.Text("In-page changes such as sort, paginate, or add a row are island calls. The server returns new HTML and the runtime swaps one part.")),
-			li(render.Text("You write screens in Go, composed from framework/ui components.")),
-		),
-	)
-
-	head := sectionHead(
-		"Server-rendered screens, not just an API.",
-		render.Text("Below is the shape of a server-rendered screen: a data table with status badges and a create button, built from framework/ui components and served as plain HTML."),
-	)
-
-	return sectionWrap("02 / server-rendered UI", "Server-rendered UI", head,
-		ui.Grid(ui.GridConfig{Min: "24rem", Gap: ui.GapXL}, left, screenMock()))
-}
-
-// screenMock is a sample of a server-rendered list screen (Meridian's
-// /customers), composed from the same kit components the real screen
-// uses: a Card framing a static DataTable with formatted cells and
-// status badges. It is not wired to live data, so the homepage shows
-// the SHAPE of a real screen without standing up the entity + RPC a
-// live DataTable island requires.
-func screenMock() render.HTML {
-	badge := func(label string, tone ui.StatusVariant) render.HTML {
-		return ui.StatusBadge(ui.StatusBadgeConfig{Label: label, Variant: tone})
-	}
-	row := func(name, plan, mrr, status string, tone ui.StatusVariant) ui.Row {
-		return ui.Row{Cells: map[string]render.HTML{
-			"name":   render.Text(name),
-			"plan":   render.Text(plan),
-			"mrr":    render.Text(mrr),
-			"status": badge(status, tone),
-		}}
-	}
-
-	table := ui.DataTable(ui.DataTableConfig{
-		Caption:       "Customers",
-		CaptionHidden: true,
-		Flush:         true,
-		Responsive:    ui.ResponsiveRows,
-		Columns: []ui.Column{
-			{Key: "name", Header: "Name", Phone: ui.PhoneTitle},
-			{Key: "plan", Header: "Plan", Phone: ui.PhoneSubtitle},
-			{Key: "mrr", Header: "MRR", Align: "end", Phone: ui.PhoneDetail},
-			{Key: "status", Header: "Status", Phone: ui.PhoneEnd},
-		},
-		Rows: []ui.Row{
-			row("Acme Corp", "pro", "$1,240", "active", ui.StatusSuccess),
-			row("Globex", "enterprise", "$8,900", "active", ui.StatusSuccess),
-			row("Initech", "free", "$0", "churned", ui.StatusNeutral),
-			row("Umbrella", "pro", "$2,150", "active", ui.StatusSuccess),
-		},
-	})
-
-	return ui.Card(ui.CardConfig{
-		Heading:     "Customers",
-		Description: "meridian.local/customers",
-		Action:      ui.Button(ui.ButtonConfig{Label: "New customer", Variant: ui.ButtonPrimary, Size: ui.ButtonSizeSmall, Disabled: true}),
-		Footer:      ui.Muted(render.Text("/customers: a server-rendered screen from framework/ui, in plain Go you own.")),
-	}, table)
-}
-
-// -----------------------------------------------------------------------------
-// §03: Explore the framework. A routing grid into the main areas: core
-// primitives, composed patterns, the agentic/AI surface, the interactivity
-// model, the code generator, and the example apps. Each card links to a real
-// route on the site.
-// -----------------------------------------------------------------------------
-
-// routeCard is one linked card: the whole outlined Card is the link, its
-// heading the destination, the body what is there, and the footer the
-// packages or path it covers.
-func routeCard(href, eyebrow, title string, desc render.HTML, external bool) render.HTML {
-	var attrs html.Attrs
-	if external {
-		attrs = html.Attrs{"rel": "external"}
-	}
-	return ui.Card(ui.CardConfig{
-		Href:       href,
-		Heading:    title,
-		Variant:    ui.CardOutlined,
-		Footer:     ui.Muted(render.Text(eyebrow)),
-		ExtraAttrs: attrs,
-	}, ui.Stack(ui.StackConfig{TrimMargins: true}, html.Paragraph(html.TextConfig{}, desc)))
-}
-
-func exploreSection() render.HTML {
-	code := ui.InlineCode
-	grid := ui.Grid(ui.GridConfig{Min: "20rem", Gap: ui.GapLG},
-		routeCard("/primitives", "core · core-ui", "The primitives",
-			render.Join(render.Text("Router, query builder, schema, "), code("render"), render.Text(", the MCP server, HTML primitives, and signals. These are stdlib-first Go packages you can use on their own.")), false,
-		),
-		routeCard("/framework", "framework · framework/ui", "Framework",
-			render.Text("The opinionated layer: entities and CRUD, auth, access control, migrations, framework/ui components, and theming."), false,
-		),
-		routeCard("/agents", "mcp · llm.md · well-known", "Agent-ready",
-			render.Join(render.Text("Per-entity MCP tools, auto "), code("llm.md"), render.Text(", tools that read the running app, and the agent-discovery endpoints your app serves.")), false,
-		),
-		routeCard("/interactivity", "ssr · islands · signals", "Interactivity",
-			render.Text("The server-driven model: full SSR, island RPC, optimistic UI, and signals + SSE. There is no client framework to ship."), false,
-		),
-		routeCard("/generator", "generate", "The code generator",
-			render.Text("Scaffold a Go app from a declaration when you want a head start. It writes plain Go you own and edit."), false,
-		),
-		routeCard("/examples", "examples/", "The example apps",
-			render.Text(fmt.Sprintf("%d runnable reference apps, including a blog, a SaaS console, a storefront, an API tour, an entity admin, a process-isolated module, a WebMCP support console, and this site. Each includes a verification command.", runnableExampleCount())), false,
-		),
-	)
-
-	head := sectionHead(
-		"Explore the framework.",
-		render.Text("Six ways in. Pick the one that matches what you're building."),
-	)
-
-	return sectionWrap("03 / explore", "Explore the framework", head, grid)
-}
-
-// -----------------------------------------------------------------------------
-// §04: Built with GoFastr. Real apps running on the framework: a production
-// tool (external) and the generated flagship. Proof it ships real software,
-// not just demos. Same route cards as the explore grid.
-// -----------------------------------------------------------------------------
-
-func builtWithSection() render.HTML {
-	grid := ui.Grid(ui.GridConfig{Min: "18rem", Gap: ui.GapLG},
-		routeCard("https://barcode.donaldmurillo.com/", "in production", "Barcode & QR Code Maker",
-			render.Text("A live tool, no signup required, to generate and read barcodes and QR codes as PNG, SVG, or PDF, with CSV/Excel batch export, a REST API, and an MCP server."), true),
-		routeCard("/examples#meridian", "examples/meridian", "Meridian: SaaS console",
-			render.Text("The flagship is a billing console with customers, subscriptions, invoices, MRR, and charts, plus its marketing site, auth, and admin. It was seeded from one gofastr.yml and has been hand-evolved since."), false),
-	)
-
-	head := sectionHead(
-		"Built with GoFastr.",
-		render.Text("A real app in production, and the flagship the framework is proven against."),
-	)
-
-	return sectionWrap("04 / built with gofastr", "Built with GoFastr", head, grid)
-}
-
-// -----------------------------------------------------------------------------
-// Shared section helpers.
-// -----------------------------------------------------------------------------
-
-// sectionHead is a section's h2 over its lede, stacked with the kit's
-// small gap. Base typography styles both; the lede reads muted.
 func sectionHead(title string, lede render.HTML) render.HTML {
 	return ui.Stack(ui.StackConfig{Gap: ui.GapSM, TrimMargins: true},
 		html.Heading(html.HeadingConfig{Level: 2}, render.Text(title)),
-		html.Paragraph(html.TextConfig{}, ui.Muted(lede)),
-	)
+		html.Paragraph(html.TextConfig{}, ui.Muted(lede)))
 }
 
-// sectionWrap is a compact ui.Section: it owns the <section> landmark
-// (named by ariaLabel), the decorative numeric eyebrow, and the scroll
-// margin that keeps an anchored section clear of the sticky header. The
-// caller's page container and Stack own the column and the spacing
-// between sections.
 func sectionWrap(num, ariaLabel string, head, body render.HTML) render.HTML {
-	return ui.Section(ui.SectionConfig{
-		Eyebrow: num,
-		Label:   ariaLabel,
-		Compact: true,
-	}, head, body)
+	return ui.Section(ui.SectionConfig{Eyebrow: num, Label: ariaLabel, Compact: true}, head, body)
 }

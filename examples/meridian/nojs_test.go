@@ -15,9 +15,7 @@ import (
 //
 //	go test ./examples/meridian/ -run TestNoJSMeridianWorks
 func TestNoJSMeridianWorks(t *testing.T) {
-	if testing.Short() {
-		t.Skip("no-JS e2e: builds + boots the binary")
-	}
+	skipShort(t)
 	base := e2eBootApp(t)
 	browser := axetest.NewBrowser(t)
 	tab, cancel := nojstest.NewTab(t, browser)

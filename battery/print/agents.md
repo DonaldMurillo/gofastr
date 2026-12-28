@@ -52,12 +52,19 @@ pb.PrintLink(r.Context(), "invoice", map[string]string{"id": inv.ID}, "Print inv
 // → <a href="/print/invoice/42" target="_blank" rel="noopener">Print invoice</a>
 ```
 
+**A document as a file** (ZIP, mail attachment), styles inside, no script:
+```go
+html, err := pb.File(ctx, "invoice", map[string]string{"id": inv.ID})
+```
+The access policy decides for the user in `ctx`.
+
 **Why a `Build` closure (not a registered component):** a battery cannot
 reach the UI app's DI container or render pipeline (`framework.App` holds
 no core-ui app). The host already holds its services, so `Build` reads
 route params, loads data, and returns the body component, which the
 battery renders panic-safely. Return `print.ErrNotFound` /
 `print.ErrForbidden` for clean 404/403 status pages (never a stack trace).
+`Config.Refuse` answers a 401, 403 or 404 with the app's own page instead. `File` never calls it.
 
 **Access is safe-by-default:** `DefaultAccess` is `RequireAuth`, so a
 per-user document (`/print/invoice/42`) is **never world-readable** unless
@@ -69,7 +76,7 @@ the DB.
 **PDF is opt-in and dependency-isolated:** only `battery/print/chromepdf`
 imports chromedp. It opens about:blank in headless Chromium, sets the
 shelled HTML as the page's content (no temp file, no URL length cap) and
-honors the shell's CSS `@page` via `WithPreferCSSPageSize`. Containers
+honors the shell's CSS `@page` via the `PreferCSSPageSize` print option. Containers
 usually need `Options{ExtraFlags: []string{"no-sandbox"}}`. For PDF token
 fidelity set `Config.BaseURL` to the app's canonical origin (used to make
 the app.css link absolute on the PDF path, and added to the PDF

@@ -2,30 +2,21 @@ package markdown
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
-// parser is a tiny line-cursor used by the block-level renderers.
 type parser struct {
-	lines []string
-	pos   int
-	// depth is the current blockquote nesting level. It bounds the
-	// O(n)-per-level re-parse in renderBlockquote so deeply nested
-	// blockquotes can't drive O(n^2) CPU work.
-	depth int
-	// headingIDs tracks generated heading IDs for the current document. It is
-	// shared with recursive blockquote parsers so IDs stay unique document-wide.
-	headingIDs map[string]int
-	// headingUsed records every emitted ID, including IDs that are natural
-	// slugs for a different heading (e.g. "setup-2").
+	lines       []string
+	pos         int
+	depth       int
+	headingIDs  map[string]int
 	headingUsed map[string]bool
-	// closeLine caches the index of the first line below some earlier
-	// comment opener that holds "-->" (len(lines) when none does),
-	// closeClean whether that line ends at its "-->", and closeKnown that
-	// the cache is filled. See commentEnd.
-	closeLine  int
-	closeClean bool
-	closeKnown bool
+	closeLine   int
+	closeClean  bool
+	closeKnown  bool
 }
 
 func (p *parser) eof() bool    { return p.pos >= len(p.lines) }
@@ -38,34 +29,15 @@ func (p *parser) peek(n int) string {
 	return p.lines[p.pos+n]
 }
 
-// ---------------------------------------------------------------------------
-// Block detection
-// ---------------------------------------------------------------------------
-
 func (p *parser) atFence() bool {
 	_, ok := openFence(p.line())
 	return ok
 }
 
-// atComment reports whether an HTML comment block starts here: a line
-// opening with "<!--" (up to three spaces of indent) and a later or same
-// line ending in "-->". The block renders as nothing, the way a browser
-// hides a comment; this package never passes raw HTML through, so the
-// alternative is the escaped comment showing up as page text. Docs carry
-// tooling directives this way (<!-- gofastr:compile … --> above a fence).
-// An unclosed opener, or text after the closing "-->", stays an escaped
-// paragraph so no content is swallowed.
 func (p *parser) atComment() bool {
 	return p.commentEnd() >= 0
 }
 
-// commentEnd returns the index of the line that closes the comment block
-// starting at p.pos, or -1. The block ends at the first line below the
-// opener holding "-->", and that line is cached: no line between an
-// opener and it holds "-->", so every later opener above it ends at the
-// same line, and the next scan starts below it. Each line is scanned
-// once, so a document of openers stays linear whether its close is
-// missing or carries trailing text.
 func (p *parser) commentEnd() int {
 	t := p.line()
 	if indent := len(t) - len(strings.TrimLeft(t, " ")); indent > 3 {
@@ -96,8 +68,6 @@ func (p *parser) commentEnd() int {
 	return -1
 }
 
-// closesAtEnd reports whether the first "-->" on line is its last text,
-// so nothing after the comment's close is dropped with it.
 func closesAtEnd(line string) bool {
 	t := strings.TrimRight(line, " \t")
 	return strings.Index(t, "-->") == len(t)-len("-->")
@@ -107,8 +77,10 @@ func (p *parser) skipComment() {
 	p.pos = p.commentEnd() + 1
 }
 
-func (p *parser) atHR() bool {
-	t := strings.TrimSpace(p.line())
+func (p *parser) atHR() bool { return isRule(p.line()) }
+
+func isRule(line string) bool {
+	t := strings.TrimSpace(line)
 	if len(t) < 3 {
 		return false
 	}
@@ -133,12 +105,8 @@ func (p *parser) atHeading() bool {
 }
 
 func (p *parser) atBlockquote() bool {
-	// Use space-only trimming to match renderBlockquote's line consumer.
-	// TrimSpace here would classify e.g. "\f>" as a blockquote while the
-	// consumer (HasPrefix on a space-trimmed line) refuses to strip it,
-	// leaving the parser unable to advance, an infinite-loop DoS.
 	trimmed := strings.TrimLeft(p.line(), " ")
-	return strings.HasPrefix(trimmed, "> ") || trimmed == ">"
+	return strings.HasPrefix(trimmed, ">")
 }
 
 func (p *parser) atUnorderedList() bool {
@@ -150,15 +118,18 @@ func (p *parser) atUnorderedList() bool {
 }
 
 func (p *parser) atOrderedList() bool {
-	t := strings.TrimLeft(p.line(), " ")
+	_, _, ok := splitListItem(p.line(), true)
+	return ok
+}
+
+const maxOrdinalDigits = 9
+
+func ordinalDigits(t string) int {
 	i := 0
 	for i < len(t) && t[i] >= '0' && t[i] <= '9' {
 		i++
 	}
-	if i == 0 || i+1 >= len(t) {
-		return false
-	}
-	return t[i] == '.' && t[i+1] == ' '
+	return i
 }
 
 func (p *parser) atTable() bool {
@@ -174,7 +145,7 @@ func (p *parser) atTable() bool {
 			return false
 		}
 	}
-	return true
+	return len(splitTableRow(p.line())) == len(splitTableRow(sep))
 }
 
 func isAllChar(s string, ch rune) bool {
@@ -189,15 +160,15 @@ func isAllChar(s string, ch rune) bool {
 	return strings.Count(s, string(ch)) >= 3
 }
 
-// ---------------------------------------------------------------------------
-// Block renderers
-// ---------------------------------------------------------------------------
-
 func parseHeading(line string) (level int, text string) {
 	for level < len(line) && line[level] == '#' {
 		level++
 	}
-	return level, strings.TrimSpace(strings.TrimLeft(line, "# "))
+	text = strings.TrimSpace(line[level:])
+	if t := strings.TrimRight(text, "#"); t != text && (t == "" || strings.HasSuffix(t, " ") || strings.HasSuffix(t, "\t")) {
+		text = strings.TrimSpace(t)
+	}
+	return level, text
 }
 
 func (p *parser) headingID(text string) string {
@@ -226,8 +197,6 @@ func headingHTML(level int, text, id string) string {
 func renderFence(p *parser, sb *strings.Builder) {
 	d, ok := openFence(p.line())
 	if !ok {
-		// atFence gates this call; advance anyway so a classifier/handler
-		// disagreement can never spin the block loop.
 		p.advance()
 		return
 	}
@@ -241,28 +210,27 @@ func renderFence(p *parser, sb *strings.Builder) {
 			p.advance()
 			break
 		}
-		body.WriteString(line)
+		indent := len(line) - len(strings.TrimLeft(line, " "))
+		body.WriteString(line[min(indent, d.indent):])
 		body.WriteByte('\n')
 		p.advance()
 	}
 
 	sb.WriteString(`<pre tabindex="0"><code`)
 	if info.Lang != "" {
-		// %q is NOT HTML-attribute-safe: it escapes " as \" (a literal
-		// backslash + quote in HTML, so the quote terminates the value)
-		// and leaves > untouched, letting an attacker-controlled info
-		// string break out into element context. HTML-escape instead.
-		fmt.Fprintf(sb, " class=\"%s\"", escapeAttr("language-"+info.Lang))
+		fmt.Fprintf(sb, " class=\"%s\"", render.Escape("language-"+info.Lang))
 	}
 	if info.Meta != "" {
-		// Fence options ride in their own attribute. Folding them into the
-		// class is what used to emit class="language-go title=&quot;x&quot;",
-		// a class no highlighter matches.
-		fmt.Fprintf(sb, " data-meta=\"%s\"", escapeAttr(info.Meta))
+		fmt.Fprintf(sb, " data-meta=\"%s\"", render.Escape(info.Meta))
 	}
 	sb.WriteString(">")
-	sb.WriteString(escapeHTML(body.String()))
+	sb.WriteString(render.Escape(body.String()))
 	sb.WriteString("</code></pre>\n")
+}
+
+func (p *parser) atBlockStart() bool {
+	return p.atFence() || p.atComment() || p.atHR() || p.atHeading() || p.atBlockquote() ||
+		p.atUnorderedList() || p.atOrderedList() || p.atTable()
 }
 
 func renderParagraph(p *parser, sb *strings.Builder) {
@@ -272,8 +240,7 @@ func renderParagraph(p *parser, sb *strings.Builder) {
 		if strings.TrimSpace(raw) == "" {
 			break
 		}
-		if p.atFence() || p.atComment() || p.atHR() || p.atHeading() || p.atBlockquote() ||
-			p.atUnorderedList() || p.atOrderedList() || p.atTable() {
+		if p.atBlockStart() {
 			break
 		}
 		lines = append(lines, raw)
@@ -302,10 +269,6 @@ func renderBlockquote(p *parser, sb *strings.Builder) {
 	sb.WriteString("<blockquote>\n")
 	joined := strings.Join(inner, "\n")
 	if p.depth+1 >= maxBlockquoteDepth {
-		// Depth cap reached: stop recursing into renderBody (which would
-		// re-scan the whole remaining string for every further level) and
-		// emit the inner text as an escaped paragraph. Fails closed against
-		// the nested-blockquote CPU-DoS without dropping content.
 		sb.WriteString("<p>")
 		sb.WriteString(renderInline(joined))
 		sb.WriteString("</p>\n")
@@ -321,49 +284,110 @@ func renderList(p *parser, sb *strings.Builder, ordered bool) {
 	if ordered {
 		tag = "ol"
 	}
-	sb.WriteString("<" + tag + ">\n")
+	need := leadingSpaces(p.line()) + 2
+	if n, ok := listStart(p.line()); ordered && ok && n != 1 {
+		fmt.Fprintf(sb, "<ol start=\"%d\">\n", n)
+	} else {
+		sb.WriteString("<" + tag + ">\n")
+	}
 	for !p.eof() {
-		marker, content, ok := splitListItem(p.line(), ordered)
+		line := p.line()
+		_, content, ok := splitListItem(line, ordered)
 		if !ok {
 			break
 		}
-		_ = marker
-		// Continuation lines: indented text under the same item.
-		var item []string
-		item = append(item, content)
 		p.advance()
-		for !p.eof() {
-			next := p.line()
-			// A comment block under the item hides as it would at the
-			// top level; the item's text continues after it.
-			if strings.HasPrefix(next, "  ") {
-				if end := p.commentEnd(); end >= 0 {
-					p.pos = end + 1
-					continue
-				}
-			}
-			if strings.HasPrefix(next, "  ") && strings.TrimSpace(next) != "" {
-				item = append(item, strings.TrimPrefix(next, "  "))
-				p.advance()
-				continue
-			}
-			break
-		}
+		item := p.itemLines(content, need, len(line)-len(content))
 		sb.WriteString("  <li>")
-		sb.WriteString(renderInline(strings.Join(item, "\n")))
+		writeListItem(p, sb, item)
 		sb.WriteString("</li>\n")
+		if j := p.nextText(); j > p.pos && j < len(p.lines) && leadingSpaces(p.lines[j]) < need {
+			if _, _, sibling := splitListItem(p.lines[j], ordered); sibling {
+				p.pos = j
+			}
+		}
 	}
 	sb.WriteString("</" + tag + ">\n")
+}
+
+func (p *parser) nextText() int {
+	j := p.pos
+	for j < len(p.lines) && strings.TrimSpace(p.lines[j]) == "" {
+		j++
+	}
+	return j
+}
+
+func (p *parser) itemLines(first string, need, width int) []string {
+	item := []string{first}
+	var fence itemFence
+	fence.read(first)
+	for {
+		j := p.nextText()
+		if j == len(p.lines) || leadingSpaces(p.lines[j]) < need {
+			return item
+		}
+		for ; p.pos < j; p.advance() {
+			item = append(item, "")
+		}
+		line := stripIndent(p.line(), width)
+		if end := p.commentEnd(); end >= 0 && !fence.holds(leadingSpaces(line)) {
+			if fence.open {
+				fence.read(line)
+				item = append(item, line[:leadingSpaces(line)]+"<!---->")
+			}
+			p.pos = end + 1
+			continue
+		}
+		fence.read(line)
+		item = append(item, line)
+		p.advance()
+	}
+}
+
+func writeListItem(p *parser, sb *strings.Builder, item []string) {
+	ip := &parser{lines: item}
+	for !ip.eof() && (ip.pos == 0 || strings.TrimSpace(ip.line()) != "") && !ip.atBlockStart() {
+		ip.advance()
+	}
+	if ip.eof() || p.depth+1 >= maxBlockquoteDepth {
+		sb.WriteString(renderInline(strings.Join(item, "\n")))
+		return
+	}
+	if ip.pos > 0 {
+		sb.WriteString(renderInline(strings.Join(item[:ip.pos], "\n")))
+		sb.WriteByte('\n')
+	}
+	sub, _ := renderBodyDepth(strings.Join(item[ip.pos:], "\n"), p.depth+1, p.headingIDs, p.headingUsed)
+	sb.WriteString(string(sub))
+}
+
+func leadingSpaces(line string) int {
+	return len(line) - len(strings.TrimLeft(line, " "))
+}
+
+func stripIndent(line string, n int) string {
+	if lead := leadingSpaces(line); lead < n {
+		n = lead
+	}
+	return line[n:]
+}
+
+func listStart(line string) (int, bool) {
+	t := strings.TrimLeft(line, " ")
+	i := ordinalDigits(t)
+	if i == 0 || i > maxOrdinalDigits {
+		return 0, false
+	}
+	n, err := strconv.Atoi(t[:i])
+	return n, err == nil
 }
 
 func splitListItem(line string, ordered bool) (marker, content string, ok bool) {
 	t := strings.TrimLeft(line, " ")
 	if ordered {
-		i := 0
-		for i < len(t) && t[i] >= '0' && t[i] <= '9' {
-			i++
-		}
-		if i == 0 || i+1 >= len(t) || t[i] != '.' || t[i+1] != ' ' {
+		i := ordinalDigits(t)
+		if i == 0 || i > maxOrdinalDigits || i+1 >= len(t) || t[i] != '.' || t[i+1] != ' ' {
 			return "", "", false
 		}
 		return t[:i+1], t[i+2:], true
@@ -374,15 +398,19 @@ func splitListItem(line string, ordered bool) (marker, content string, ok bool) 
 	return string(t[0]), t[2:], true
 }
 
+func nestedItem(line string) (content string, ok bool) {
+	if _, content, ok = splitListItem(line, false); !ok {
+		_, content, ok = splitListItem(line, true)
+	}
+	return content, ok
+}
+
 func renderTable(p *parser, sb *strings.Builder) {
 	header := splitTableRow(p.line())
-	p.advance() // header
+	p.advance()
 	sepCells := splitTableRow(p.line())
 	aligns := make([]string, len(header))
 	for i, c := range sepCells {
-		// A malformed table can have more separator cells than header
-		// cells ("|\n||:"); aligns is sized to the header, so ignore the
-		// surplus rather than indexing out of range (panic → request DoS).
 		if i >= len(aligns) {
 			break
 		}
@@ -396,7 +424,7 @@ func renderTable(p *parser, sb *strings.Builder) {
 			aligns[i] = "left"
 		}
 	}
-	p.advance() // separator
+	p.advance()
 
 	sb.WriteString("<table>\n<thead>\n<tr>")
 	for i, c := range header {
@@ -418,20 +446,28 @@ func renderTable(p *parser, sb *strings.Builder) {
 func splitTableRow(line string) []string {
 	t := strings.TrimSpace(line)
 	t = strings.TrimPrefix(t, "|")
-	t = strings.TrimSuffix(t, "|")
-	parts := strings.Split(t, "|")
-	for i, p := range parts {
-		parts[i] = strings.TrimSpace(p)
+	if strings.HasSuffix(t, "|") && !strings.HasSuffix(t, `\|`) {
+		t = strings.TrimSuffix(t, "|")
 	}
-	return parts
+	var parts []string
+	var cell strings.Builder
+	for i := 0; i < len(t); i++ {
+		switch {
+		case t[i] == '\\' && i+1 < len(t) && t[i+1] == '|':
+			cell.WriteByte('|')
+			i++
+		case t[i] == '|':
+			parts = append(parts, strings.TrimSpace(cell.String()))
+			cell.Reset()
+		default:
+			cell.WriteByte(t[i])
+		}
+	}
+	return append(parts, strings.TrimSpace(cell.String()))
 }
 
 func writeCell(sb *strings.Builder, tag, text, align string) {
 	if align != "" {
-		// Emit `class="md-align-<dir>"` instead of inline style so the
-		// markdown output stays compatible with strict-CSP hosts (the
-		// framework default). Host stylesheets / a future markdown
-		// preset map .md-align-{left,right,center} → text-align.
 		fmt.Fprintf(sb, "<%s class=\"md-align-%s\">%s</%s>", tag, align, renderInline(text), tag)
 		return
 	}

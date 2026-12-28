@@ -1,0 +1,251 @@
+primitive: crud.scope
+summary: Who may read or write a row, decided by the owner, tenant, session, RBAC and ReadScope gates and their SQL predicates.
+code:
+  - framework/crud/owner.go
+  - framework/crud/read_scope.go
+  - framework/crud/hook_scope.go
+  - framework/crud/write_gate.go
+  - framework/crud/elevation.go
+docs:
+  - framework/docs/content/access-control.md
+  - framework/docs/content/entity-declarations.md
+invariants:
+  - id: gate-before-shape-checks
+    rule: Every generated write route and the event stream answer the scope gate before the media-type check, the body limit and the no-bus refusal, so a caller the gate refuses gets the gate's answer whatever Content-Type or bus state it meets.
+    enforced_by:
+      - test: framework/crud.TestScopeGateRunsBeforeShapeChecks
+      - test: framework/crud.TestEventsGatePrecedesBusCheck
+  - id: one-read-scope-builder
+    rule: readScopeFilters is the only builder of ReadScope predicates, and every read sink renders its output.
+    enforced_by:
+      - test: framework/crud.TestReadScope_CountMatchesFilteredRows
+      - test: framework/crud.TestReadScope_CursorAgreesWithBufferedList
+      - test: framework/crud.TestReadScope_StreamAgreesWithBufferedList
+      - test: framework/crud.TestReadScope_IncludeHidesScopedRows
+      - test: framework/crud.TestReadScope_EagerLoadHidesScopedRows
+      - test: framework/crud.TestReadScope_InProcessAPIScopes
+      - test: framework/crud.TestReadScope_TypedQueryScopes
+    judge: Does this change build or render a ReadScope predicate anywhere other than readScopeFilters and renderReadScope?
+    applies:
+      - framework/crud/eager.go
+      - framework/crud/include.go
+  - id: unknown-operator-matches-nothing
+    rule: A read-scope operator the renderer does not know renders as a predicate that matches no row.
+    enforced_by:
+      - test: framework/crud.TestRenderReadScopeOps
+      - test: framework/crud.TestReadScope_EveryOperatorFiltersRealRows
+  - id: hidden-row-write-answers-404
+    rule: A record write on a row the caller's BeforeGet hooks hide answers 404 and writes nothing, and a hook error counts as hidden.
+    enforced_by:
+      - test: framework/crud.TestHiddenRowRecordWritesAnswer404
+      - test: framework/crud.TestHiddenRowWriteHookErrorFailsClosed
+      - test: framework/crud.TestHiddenRowBatchWritesFailLikeMissing
+  - id: unscoped-entity-requires-session
+    rule: An entity with no OwnerField, no Access block and no Public flag requires an authenticated session for every operation, the event stream included.
+    enforced_by:
+      - test: framework/crud.TestAnonymousCreateRejectedByDefault
+      - test: framework/crud.TestAnonymousListRejectedByDefault
+      - test: framework/crud.TestEventStream_EntityWithoutOwnerFieldStillRejectsAnonymous
+      - exhaustive: framework/crud.TestExhaustiveScopeGatePostures
+  - id: per-user-entity-is-scoped
+    rule: An entity holding per-user data that auto-CRUD exposes sets Scope.OwnerField.
+    enforced_by:
+      - contract: GOFASTR1901
+    judge: Does this change expose through auto-CRUD an entity whose rows belong to one user without setting Scope.OwnerField, whatever its field names or Access block?
+    applies:
+      - framework/entity/
+      - battery/
+      - examples/
+      - internal/testapps/
+      - cmd/gofastr/
+  - id: one-scope-gate
+    rule: The routes and the Can*Scoped predicates for an entity's own surface take one decision, scopeGate, so a screen and the route it mirrors give the same answer for every posture; a read reached through a relation also applies relationReachable.
+    enforced_by:
+      - test: framework/crud.TestCanReadScoped_PostureMatrix
+      - test: framework/crud.TestRequireReadRefusesAsListRoute
+      - test: framework/crud.TestWriteGatesRequireScope
+      - test: framework/crud.TestAnonymousListRejectedByDefault
+  - id: write-read-back-hidden-by-scope
+    rule: A write whose resulting row the caller's ReadScope would hide answers with the primary key only, and the write stands.
+    enforced_by:
+      - test: framework/crud.TestUpdateHidesReadScopedRowAnon
+      - test: framework/crud.TestCreateHidesReadScopedRow
+      - test: framework/crud.TestBatchUpdateHidesReadScopedRow
+  - id: blank-write-refused
+    rule: A write a declared Access block leaves blank is refused to every caller, a wildcard role included, except under WithElevation.
+    enforced_by:
+      - test: framework/crud.TestBlankWriteRefused
+      - test: framework/crud.TestElevationLiftsBlankWrite
+      - exhaustive: framework/crud.TestExhaustiveScopeGatePostures
+  - id: gates-ignore-cross-owner-marker
+    rule: The routes' owner gate and the Can*Scoped predicates do not honour owner.AllowCrossOwner; only the in-process requireOwnerContext does.
+    enforced_by:
+      - test: framework/crud.TestCanReadScoped_IgnoresCrossOwnerMarker
+      - exhaustive: framework/crud.TestExhaustiveScopeGatePostures
+  - id: gate-order
+    rule: scopeGate answers owner, tenant, the baseline session and then the permission, so a caller with no owner on an owner-scoped, Access-gated entity gets 401, not 403.
+    enforced_by:
+      - test: framework/crud.TestScopeGateOrderOwnerBeforePermission
+      - exhaustive: framework/crud.TestExhaustiveScopeGatePostures
+  - id: missing-owner-or-tenant-is-401
+    rule: A request with no owner on an OwnerField entity, or no tenant and no cross-tenant grant on a MultiTenant entity, is refused 401 by the routes and false by the Can*Scoped predicates.
+    enforced_by:
+      - test: framework/crud.TestOwnerScope_AnonymousListIsRejected
+      - test: framework/crud.TestOwnerScope_AnonymousCreateIsRejected
+      - test: framework/crud.TestCanReadScopedRefusesMissingTenant
+      - exhaustive: framework/crud.TestExhaustiveScopeGatePostures
+  - id: in-process-scope-fails-closed
+    rule: An in-process call on an OwnerField entity with no owner (and no AllowCrossOwner), or on a MultiTenant entity with no tenant, errors instead of running unscoped.
+    enforced_by:
+      - test: framework/crud.TestCrud_MissingOwnerContextRejects
+      - test: framework/crud.TestUpsert_AnonymousCallerRejectedOnOwnerScopedEntity
+      - test: framework/crud.TestCrud_MissingTenantContextRejects
+      - test: framework/crud.TestTypedQuery_FindFailsClosedNoTenant
+  - id: decider-asked-per-record
+    rule: The record-level gates ask a Decider about the record id, the batch update and delete routes ask it about every item, and CanReadScoped asks about the collection only.
+    enforced_by:
+      - test: framework/crud.TestCanReadRecordScoped_ConsultsThePerRecordDecider
+      - test: framework/crud.TestWriteGatesAskDeciderPerRecord
+      - test: framework/crud.TestBatchUpdateAsksDeciderPerItem
+      - test: framework/crud.TestBatchDeleteAsksDeciderPerItem
+  - id: relation-reach
+    rule: An entity with Exposure.CRUD=false is unreachable through another entity's relations (include, nested filter, cascade, related screens), and a scope-restricted request reaches it only holding "<table>:<verb>".
+    enforced_by:
+      - test: battery/auth.TestCRUDOffTargetRefusedOnRelations
+      - test: battery/auth.TestReaderRefusesCRUDOffTargetOnRelations
+      - test: battery/auth.TestCRUDOffTargetRefusedOnCascade
+      - test: battery/auth.TestScopedTokenIncludeNeedsTargetScope
+      - test: battery/auth.TestScopedTokenCascadeNeedsTargetScope
+      - test: battery/auth.TestEmbedGrantIncludeNeedsTargetScope
+      - test: framework/entityui.TestPickerRefusesCRUDOffTarget
+      - test: framework/entityui.TestPickerRefusesTokenWithoutScope
+  - id: cascade-write-runs-child-gates
+    rule: A cascade write into a child runs the child's owner, tenant, baseline session and RBAC gates unless WithServerWrites is set; only the in-process API skips the session gate and relation reach.
+    enforced_by:
+      - test: framework.TestCascadeWriteHonorsSessionGate
+      - test: battery/auth.TestScopedTokenCascadeNeedsTargetScope
+  - id: entity-gate-only-beside-row-scope
+    rule: canReadEntityGate, which leaves out owner and tenant, is called only where the rows it admits are owner- and tenant-scoped separately.
+    enforced_by:
+      - test: framework.TestIncludeGateRefusesADefaultPostureTarget
+    judge: Does this change call canReadEntityGate on a path that does not itself apply owner and tenant scope to the rows it returns or counts?
+  - id: cross-owner-read-is-read-only
+    rule: Scope.CrossOwnerRead lifts owner scope on reads only, is asked of the Decider, is never granted by WithElevation, and never applies to a call stamped WithBrokeredCall.
+    enforced_by:
+      - test: framework/crud.TestCrossOwnerReadWritesStayScoped
+      - test: framework/crud.TestCrossOwnerReadCannotPurgeForeign
+      - test: framework/crud.TestCrossOwnerReadHonorsDecider
+      - test: framework/crud.TestElevationKeepsOwnerScope
+      - test: framework/crud.TestBrokeredCallKeepsOwnerScope
+      - exhaustive: framework/crud.TestExhaustiveCrossOwnerRead
+  - id: elevation-lifts-access-only
+    rule: WithElevation lifts the Exposure.Access checks of the entities it names and nothing else; a Decider's deny still refuses, lifecycle hooks run without it, and a later call replaces the set.
+    enforced_by:
+      - test: framework/crud.TestElevationLiftsAccess
+      - test: framework/crud.TestElevationNamesItsEntities
+      - test: framework/crud.TestElevationKeepsDeciderDeny
+      - test: framework/crud.TestElevationSkipsHooks
+      - test: framework/crud.TestElevationReplacesItsSet
+  - id: read-scope-lift
+    rule: A ReadScope with Unrestricted set is lifted only for a caller the Decider-aware access check grants; with Unrestricted empty any signed-in caller lifts it and an anonymous caller is filtered.
+    enforced_by:
+      - test: framework/crud.TestReadScopeHonorsDecider
+      - test: framework/crud.TestReadScope_AnonymousFilteredSignedInFull
+  - id: read-scope-renders-safely
+    rule: A ReadScope value binds as its column's type, two declared in predicates on one column render as two ANDed lists, an unsafe column or qualifier renders a predicate matching no row, and an entity with no Exposure block has no scope.
+    enforced_by:
+      - test: framework/crud.TestReadScopeEqBindsBoolTyped
+      - test: framework/crud.TestReadScopeTwoInPredicatesStayApart
+      - test: framework/crud.TestRenderReadScopeUnsafeIdentifierMatchesNothing
+      - test: framework/crud.TestReadScopeNilExposure
+      - property: framework/crud.TestPropertyReadScopeSQLMatchesEvents
+      - property: framework/crud.FuzzReadScopeSQLMatchesEvents
+  - id: events-read-scope-fails-closed
+    rule: The _events read-scope evaluator excludes a record it cannot evaluate (not a map, a missing column, an unknown operator) and a NULL value under every operator, finds a column under its wire key, and compares values as the SQL side binds them.
+    enforced_by:
+      - test: framework/crud.TestReadScopeAllowsRecordEveryBranch
+      - test: framework/crud.TestReadScopeAllowsRecordFindsTheWireKey
+      - test: framework/crud.TestReadScopeAllowsRecordComparesTyped
+      - property: framework/crud.TestPropertyReadScopeSQLMatchesEvents
+      - property: framework/crud.FuzzReadScopeSQLMatchesEvents
+  - id: before-hook-check-fails-closed
+    rule: The Before-hook visibility check reads a row as hidden when its key does not fit, the table or key is unsafe, the query fails, or a hook errors.
+    enforced_by:
+      - test: framework/crud.TestBeforeScopeCheckFailsClosed
+      - test: framework/crud.TestWriteResponseHookErrorHidesRow
+      - test: framework/crud.TestUpsertHookErrorRefuses
+      - test: framework/crud.TestHiddenRowWriteHookErrorFailsClosed
+      - test: framework/crud.TestCascadeChildHookErrorHidesReadBack
+  - id: hook-hidden-rows-stay-hidden
+    rule: A write response, a cascade read-back and an upsert onto an existing row treat a row the caller's own Before hooks hide as hidden.
+    enforced_by:
+      - test: framework/crud.TestWriteResponseRunsBeforeGetScope
+      - test: framework/crud.TestTransitionResponseRunsBeforeGetScope
+      - test: framework/crud.TestCascadeHonoursChildBeforeHookScope
+      - test: framework/crud.TestCascadeReadBackHonoursChildBeforeHookScope
+      - test: framework/crud.TestHiddenRowUpsertRefusedAsForeign
+  - id: guarded-hooks-see-touchable-ids
+    rule: With a BeforeUpdate or BeforeDelete hook registered, a record write answers 404 for an id outside its owner, tenant and soft-delete scope before the hook runs, under WithServerWrites too.
+    enforced_by:
+      - test: framework/crud.TestBeforeWriteHooksSkipUntouchableIDs
+      - test: framework/crud.TestHiddenRowCheckKeepsWriteScope
+      - test: framework/crud.TestServerWritesStillProbeGuardedTarget
+  - id: hook-binding-request
+    rule: Before hooks bind a check made for an HTTP request always and an in-process one only under WithReadHooks, a route that runs its write in process passes its own request to them, and WithServerWrites skips the BeforeGet clauses.
+    enforced_by:
+      - test: framework/crud.TestHiddenRowInProcessWritesHonourReadHooks
+      - test: framework/crud.TestHiddenRowTransitionAnswers404
+      - test: framework/crud.TestStateRefusalHidesFromBeforeGetScope
+      - test: framework/crud.TestServerWritesSkipBeforeGetScope
+decisions:
+  - id: entity-gate-leaves-out-row-scope
+    date: 2026-11-15
+    status: accepted
+    decision: canReadEntityGate checks RBAC and (for non-owner-scoped entities) the baseline session, leaving owner and tenant checks out because the include and pivot loaders scope rows per node and a caller scoped to nothing gets zero rows (see crud.relations/anonymous-owner-scoped-include-is-200).
+    rejected:
+      - option: Fold owner and tenant into the gate.
+        why: It turns an empty, scoped result into a 403 for callers legitimately scoped to nothing.
+    upholds: [entity-gate-only-beside-row-scope]
+  - id: scope-text-compares-as-text
+    date: 2026-11-14
+    status: accepted
+    decision: The _events evaluator compares a value as text after the coercion the SQL side applies, with Decimals as exact rationals.
+    rejected:
+      - option: Compare typed Go values.
+        why: A record's numbers are int64 in process and float64 after the fanout bridge's JSON round trip.
+    upholds: [events-read-scope-fails-closed]
+  - id: read-scope-identifiers-validated-not-quoted
+    date: 2026-11-14
+    status: accepted
+    decision: Read-scope columns are validated and written as the DDL wrote them, quoting only keywords.
+    rejected:
+      - option: Quote every identifier.
+        why: A quoted mixed-case name misses the case-folded column on Postgres.
+    upholds: [read-scope-renders-safely]
+  - id: predicates-ask-the-route-gate
+    date: 2026-11-14
+    status: accepted
+    decision: The boolean predicates report whether scopeGate refuses, and the routes write that refusal.
+    rejected:
+      - option: A separate boolean implementation beside the HTTP gates.
+        why: It was a second copy of the access rule, and its own comment said it would drift.
+    upholds: [one-scope-gate]
+  - id: read-scope-binds-reads-only
+    date: 2026-11-14
+    status: accepted
+    decision: ReadScope filters reads only; update, delete and upsert statements do not carry it, and the read-back of a write is cut to the primary key instead.
+    rejected:
+      - option: Filter writes by the read posture.
+        why: It strands rows their own editor cannot save.
+    revisit_if: Writes ever need read-scope gating.
+    upholds: [write-read-back-hidden-by-scope]
+  - id: own-read-scope-renderer
+    date: 2026-11-14
+    status: accepted
+    decision: Read-scope predicates have their own SQL renderer and their own Go evaluator for the event stream.
+    rejected:
+      - option: Reuse renderFilterClause or filter.ApplyToQuery.
+        why: The first renders an unknown operator as equality, so neq would become eq, and the second skips unknown operators.
+      - option: Evaluate the flattened ParsedFilters in Go.
+        why: A list such as in [a, b] would read as a AND b.
+    upholds: [unknown-operator-matches-nothing]

@@ -1,23 +1,30 @@
 {
   "schema": 1,
-  "generated": "2026-10-18T01:21:52Z",
+  "generated": "2026-12-25T21:58:04Z",
   "note": "recorded by gofastr verify --baseline-write",
   "counts": {
     "GOFASTR1003": {
-      "examples/backoffice/main.go": 1,
-      "examples/blog/main.go": 1,
-      "examples/site/main.go": 16,
-      "kiln/chat/server.go": 2
+      "examples/site/main.go": 15,
+      "kiln/chat/server.go": 1
     },
     "GOFASTR1502": {
-      "battery/auth/entity_store.go": 1,
-      "examples/backoffice/main.go": 1,
-      "framework/experimental/harness/session/sqlite/sqlite.go": 1,
-      "framework/migrate/bulk.go": 1
+      "framework/experimental/harness/session/sqlite/sqlite.go": 1
     },
-    "GOFASTR1702": {
-      "examples/api-tour/main.go": 2,
-      "examples/spa/main.go": 2
+    "GOFASTR1812": {
+      "core-ui/app/layout_css.go": 1,
+      "framework/ui/content_row.go": 3,
+      "framework/ui/record_summary.go": 2,
+      "framework/ui/styles/barChart.css": 1,
+      "framework/ui/styles/commandPaletteTrigger.css": 1,
+      "framework/ui/styles/commandPalette_2.css": 1,
+      "framework/ui/styles/container.css": 2,
+      "framework/ui/styles/formField.css": 1,
+      "framework/ui/styles/paneHost.css": 1,
+      "framework/ui/styles/responsive.css": 4,
+      "framework/ui/styles/selection.css": 1,
+      "framework/ui/styles/sidebar.css": 6,
+      "framework/ui/styles/statCard.css": 1,
+      "framework/ui/styles/workbench.css": 1
     },
     "GOFASTR1901": {
       "evals/upgrade-fixtures/fixtures/v0.38.0-app/entities/users.go": 1,
@@ -25,9 +32,8 @@
     },
     "GOFASTR1902": {
       "cmd/kiln/agent_http.go": 2,
-      "examples/ecommerce/app/app.go": 2,
       "examples/meridian/main.go": 1,
-      "framework/uihost/uihost.go": 2,
+      "framework/uihost/mount.go": 2,
       "kiln/chat/server.go": 2
     }
   }

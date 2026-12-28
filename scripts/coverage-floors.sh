@@ -39,7 +39,7 @@
 # main-branch code measured lower under it (core/openapi 87.4 -> 85.4,
 # core/upload 80.6 -> 77.6, kiln/acp 80.2 -> 78.7), so eight floors were
 # re-baselined from CI's 1.27.2 run at measured - 1.5: core/openapi,
-# core/upload, examples/backoffice, framework (nomatch processmodule),
+# core/upload, examples/backoffice (since deleted), framework (nomatch processmodule),
 # framework/axecov, harness/provider/internal/openai, harness/session and
 # kiln/acp. framework/sdk followed (90.4 -> 86.8 on the same code). No
 # test was removed.
@@ -106,6 +106,8 @@ FLOORS="
 ./battery/admin/ 90.0
 ./battery/auth/ 77.5
 ./battery/cache/ 80.1
+./battery/consent/ 94.0
+./battery/localfirst/ 84.5
 ./battery/log/ 78.1
 ./battery/notify/ 81.7
 ./battery/print/ 87.6
@@ -161,7 +163,6 @@ FLOORS="
 ./core/textsafe/ 97.0
 ./core/upload/ 76.4
 ./core/yaml/ 84.1
-./examples/backoffice/ 69.6
 ./framework/ 80.3 match:/processmodule
 ./framework/ 93.8 nomatch:/processmodule
 ./framework/access/ 80.5
@@ -177,6 +178,9 @@ FLOORS="
 ./framework/embed/ 87.0
 ./framework/entity/ 86.5
 ./framework/event/ 80.5
+./framework/experimental/canvas/ 97.5
+./framework/experimental/canvas/board/ 96.0
+./framework/experimental/canvas/canvaspng/ 95.5
 ./framework/experimental/harness/ 79.5
 ./framework/experimental/harness/client/tui/ 68.9
 ./framework/experimental/harness/context/ 78.2
@@ -273,12 +277,20 @@ if [ -n "${COVERPROFILE:-}" ]; then
   module_path=$(go list -m)
 fi
 if [ "${GOFASTR_TEST_ALL:-}" != "1" ]; then
-  affected=$(go run ./cmd/affected -format dir)
+  # CI computes the same scope alongside the test shards, so the final
+  # runner can check the merged profile without restoring the build cache.
+  if [ "${1:-}" = --affected-file ]; then
+    affected=$(cat "${2:?missing affected file}")
+  else
+    affected=$(go run ./cmd/affected -format dir)
+  fi
+  # Match whole lines in Bash instead of starting grep for every floor.
+  affected=$'\n'"$affected"$'\n'
 fi
 skipped=0
 is_affected() {
   [ "${GOFASTR_TEST_ALL:-}" = "1" ] && return 0
-  printf '%s\n' "$affected" | grep -Fxq -- "${1%/}"
+  [[ "$affected" == *$'\n'"${1%/}"$'\n'* ]]
 }
 
 # slice_profile PKG → path to PKG's slice of $COVERPROFILE: the mode header
@@ -375,7 +387,7 @@ while read -r pkg floor filter; do
     if ! out=$(go test -cover "$pkg" 2>&1); then
       echo "$out"; echo "FAIL  $label — tests failed (no coverage measurement)"; fail=1; continue
     fi
-    cov=$(echo "$out" | grep -Eo 'coverage: [0-9.]+%' | tail -1 | grep -Eo '[0-9.]+')
+    cov=$(echo "$out" | grep -Eo 'coverage: [0-9.]+%' | tail -1 | grep -Eo '[0-9.]+') || true
   else
     # File-filtered bucket: compute from a cached coverprofile.
     if ! prof=$(profile_for "$pkg"); then

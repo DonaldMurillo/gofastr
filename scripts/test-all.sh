@@ -82,8 +82,8 @@ PARALLEL=${TEST_PARALLELISM:-2}
 
 # The heavy set: the chromedp/browser packages CI isolates one suite per
 # runner in its browser-e2e job. Import-path regex; the same spelling
-# .githooks/pre-push and .github/workflows/ci.yml use. Keep in sync.
-HEAVY_RE='gofastr/(examples/site|examples/meridian|examples/tracker|examples/layoutlab|kiln/integration|core-ui/runtime(/hosttest)?|core-ui/widget|evals/ui-quality/internal/evalrunner|framework/headless)$'
+# .github/workflows/ci.yml uses. Keep in sync.
+HEAVY_RE='gofastr/(examples/site|examples/meridian|internal/testapps/layoutlab|kiln/integration|core-ui/runtime(/hosttest)?|core-ui/widget|evals/ui-quality/internal/evalrunner|framework/headless)$'
 # The four cmd/gofastr tests CI runs serialized in its browser-e2e
 # gofastr-cli shard: three (main package) drive a real Chrome over the dev
 # livereload websocket, one (internal/devcmd) builds and boots every
@@ -97,8 +97,10 @@ FLAGS=(-count=1 -timeout=20m)
 
 dryrun() { [ "${GOFASTR_TESTALL_DRYRUN:-0}" = "1" ]; }
 
+# With no -o and one main package in scope, go build writes the program into
+# the repository root, or stops when a folder there has its name.
 echo "==> go build $PKGS"
-dryrun || go build $PKGS
+dryrun || go build -o /dev/null $PKGS
 
 echo "==> go vet $PKGS"
 dryrun || go vet $PKGS

@@ -14,6 +14,8 @@ entities, edit records, ops dashboard, view queue, browse audit log,
 **Shape:**
 ```go
 site := appui.NewApp("My App")
+// Mount a UIHost either via NewUIHostApp(...) or fwApp.Mount(uihost.New(site, ...))
+// (as gofastr init does) before startup/InitPlugins.
 app := framework.NewUIHostApp(uihost.New(site), framework.WithDB(db))
 app.Use(auth.SessionMiddleware(mgr)) // sets the request user
 
@@ -25,12 +27,13 @@ app.RegisterBattery(admin.New(admin.Config{
     Queue:    myQueue,                             // optional Jobs page
     Pages:    []admin.Page{...},                   // optional app pages
     Cards:    []admin.Card{...},                   // optional dashboard cards
+    Time:     browserzone.Display{},               // default zone and clock; readers change theirs on /account
 }))
 ```
 
 **Pages:** `{prefix}` dashboard, `/search`, `/entities/<name>`,
 `/entities/<name>/create`, `/entities/<name>/:id`, `/queue`, `/audit`,
-`/rbac/roles`, `/rbac/users`, `/modules`. Writes go to
+`/rbac/roles`, `/rbac/users`, `/modules`, `/emails`. Writes go to
 `{prefix}/api/<name>` through the app's own CRUD handler (hooks, audit,
 scope apply).
 
@@ -47,4 +50,4 @@ unelevated.
 **Don't:** add CSS, hand-roll markup, or re-implement CRUD here; a
 missing piece goes into `framework/ui` or `framework/entityui`.
 
-**Docs:** `gofastr docs admin`. **Example:** `examples/backoffice`.
+**Docs:** `gofastr docs admin`. **Example:** `examples/meridian`.

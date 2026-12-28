@@ -1,0 +1,76 @@
+primitive: harness.session.sqlite.encryption
+summary: At-rest encryption of the SQLite session log - the whole file is AES-GCM encrypted to <path>.enc while closed, under a random data key (DEK) wrapped by a key-encryption key (KEK) in <path>.dek.
+code:
+  - framework/experimental/harness/session/sqlite/encrypted.go
+  - framework/experimental/harness/session/sqlite/dek.go
+docs:
+  - framework/docs/content/harness-architecture.md
+invariants:
+  - id: one-dek-header-writer
+    rule: LoadOrCreateDEK, RotateKEK, ImportDEK and ExportDEK write a DEK header only through writeDEKHeader, which refuses a wrapping key that is not 32 bytes and writes owner-only through a temp file and rename.
+    enforced_by:
+      - test: framework/experimental/harness/session/sqlite.TestDEKWritersRefuseAKeyThatCannotUnwrap
+      - test: framework/experimental/harness/session/sqlite.TestExportDEKRedOwnerOnly
+  - id: dek-created-only-when-missing
+    rule: LoadOrCreateDEK writes a fresh DEK only when <path>.dek does not exist; any other read error is returned and the header path is left as it is, so a transient failure cannot replace the key a database is encrypted under.
+    enforced_by:
+      - test: framework/experimental/harness/session/sqlite.TestLoadOrCreateDEKCreatesOnlyWhenMissing
+  - id: closed-log-is-ciphertext-only
+    rule: CloseEncrypted writes <path>.enc owner-only through a temp file and rename, then removes the plaintext database.
+    enforced_by:
+      - test: framework/experimental/harness/session/sqlite.TestEncryptedRoundTrip
+      - test: framework/experimental/harness/session/sqlite.TestEncryptedFileIsOwnerOnly
+  - id: decrypted-log-owner-only
+    rule: OpenEncrypted writes the decrypted database owner-only through a temp file and rename, so a leftover world-readable plaintext path is tightened before the transcript lands in it.
+    enforced_by:
+      - test: framework/experimental/harness/session/sqlite.TestDecryptRedOwnerOnlyAtomic
+  - id: wrong-key-refuses-to-open
+    rule: OpenEncrypted fails when the key does not authenticate <path>.enc, and rejects a key that is not 32 bytes.
+    enforced_by:
+      - test: framework/experimental/harness/session/sqlite.TestEncryptedWrongKeyFails
+      - test: framework/experimental/harness/session/sqlite.TestEncryptedRejectsBadKeyLength
+  - id: rotation-rewraps-only
+    rule: RotateKEK rewrites only the .dek header, leaves <path>.enc untouched, and afterwards the old KEK no longer unwraps the DEK.
+    enforced_by:
+      - test: framework/experimental/harness/session/sqlite.TestRotateKEKDoesNotRewriteDB
+  - id: exported-dek-owner-only
+    rule: ExportDEK writes the exported DEK owner-only through a temp file and rename, tightening an existing weaker export, and ImportDEK with the same recipient key recovers a database that opens.
+    enforced_by:
+      - test: framework/experimental/harness/session/sqlite.TestExportDEKRedOwnerOnly
+      - test: framework/experimental/harness/session/sqlite.TestExportImportDEK
+decisions:
+  - id: whole-file-encryption
+    date: 2026-11-18
+    status: accepted
+    decision: EncryptionAtRest encrypts the whole database file on close and decrypts it on open.
+    rejected:
+      - option: Page-level encryption through a custom SQLite VFS.
+        why: A VFS is a much larger project, and whole-file encryption already defends a stolen laptop.
+    revisit_if: Session logs grow large enough that rewriting the whole file on every close is too slow.
+    upholds: [closed-log-is-ciphertext-only]
+  - id: dek-wrapped-by-kek
+    date: 2026-11-18
+    status: accepted
+    decision: The database is encrypted under a random DEK, and only the DEK is wrapped under the passphrase- or machine-derived KEK.
+    rejected:
+      - option: Encrypt the database directly under the KEK.
+        why: Rotating the KEK would re-encrypt the whole database instead of rewriting a small header.
+    upholds: [rotation-rewraps-only]
+  - id: symmetric-escrow-key
+    date: 2026-11-18
+    status: accepted
+    decision: ExportDEK wraps the DEK under a 32-byte symmetric recipient key with AES-GCM.
+    rejected:
+      - option: X25519 or age public-key recipients.
+        why: The harness stays standard-library only, and no age integration exists.
+    revisit_if: Escrow must work for a recipient who shares only a public key.
+  - id: export-through-the-header-writer
+    date: 2026-11-30
+    status: accepted
+    decision: ExportDEK calls writeDEKHeader with the recipient key; its own copy of the AES-GCM wrap and the owner-only temp-and-rename write was removed, and writeDEKHeader now refuses a key that is not 32 bytes.
+    rejected:
+      - option: Keep ExportDEK's own wrap-and-write body.
+        why: It was writeDEKHeader line for line with another key, path and metadata, and an earlier copy had already drifted to a plain WriteFile that kept a stale 0644 mode.
+      - option: Leave the key length to aes.NewCipher.
+        why: AES accepts 16 and 24 byte keys, so RotateKEK and ImportDEK wrapped the DEK under a short KEK that unwrap, which demands 32 bytes, could never open again.
+    upholds: [one-dek-header-writer]

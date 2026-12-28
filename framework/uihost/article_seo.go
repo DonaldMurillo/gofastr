@@ -5,16 +5,19 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/seo"
 )
 
-// ensureArticleSchema appends an Article JSON-LD item derived from meta
-// when the resolved schema doesn't already include one. An explicit
-// ScreenSchema declaration (which may carry richer publisher/author data)
-// wins. Only the gap is filled. The Article carries headline/author/date,
-// which Safari Reader reads to populate its reader-view title, byline, and
-// date.
 func ensureArticleSchema(schema []seo.Thing, meta app.ArticleMeta) []seo.Thing {
 	for _, s := range schema {
-		if _, ok := s.(seo.Article); ok {
+		switch a := s.(type) {
+		case seo.Article, seo.BlogPosting:
 			return schema
+		case *seo.Article:
+			if a != nil {
+				return schema
+			}
+		case *seo.BlogPosting:
+			if a != nil {
+				return schema
+			}
 		}
 	}
 	a := seo.NewArticle()
@@ -31,24 +34,25 @@ func ensureArticleSchema(schema []seo.Thing, meta app.ArticleMeta) []seo.Thing {
 	return append(schema, a)
 }
 
-// mergeArticleOG fills og:type=article and any empty OG field from the
-// article metadata. A nil og (the screen declared no OG) becomes a minimal
-// article OG. Values the screen declared explicitly through ScreenSEO are
-// preserved. Only empty fields inherit from the article meta.
-func mergeArticleOG(og *OG, meta app.ArticleMeta) *OG {
-	if og == nil {
-		og = &OG{}
+// mergeArticleOG fills og's empty fields from the article, leaving out the
+// ones the screen's own HeadHTML sets (own). It never writes to the
+// screen's value, which requests may share.
+func mergeArticleOG(og *OG, meta app.ArticleMeta, own map[string]bool) *OG {
+	out := OG{}
+	if og != nil {
+		out = *og
 	}
-	if og.Type == "" {
+	og = &out
+	if og.Type == "" && !own["og:type"] {
 		og.Type = "article"
 	}
-	if og.Title == "" && meta.Headline != "" {
+	if og.Title == "" && !own["og:title"] && meta.Headline != "" {
 		og.Title = meta.Headline
 	}
-	if og.Description == "" && meta.Description != "" {
+	if og.Description == "" && !own["og:description"] && meta.Description != "" {
 		og.Description = meta.Description
 	}
-	if og.Image == "" && meta.Image != "" {
+	if og.Image == "" && !own["og:image"] && meta.Image != "" {
 		og.Image = meta.Image
 	}
 	return og

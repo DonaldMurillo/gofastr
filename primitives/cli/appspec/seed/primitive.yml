@@ -1,0 +1,118 @@
+primitive: cli.appspec.seed
+summary: An app spec's seed section, its decoding, the demo rows a seed count generates, and the checks that keep a seed which generates green from aborting the shipped app's first boot.
+code:
+  - cmd/gofastr/internal/appspec/seed.go
+  - cmd/gofastr/internal/appspec/seed_boot.go
+  - cmd/gofastr/internal/appspec/seed_refs.go
+  - cmd/gofastr/internal/appspec/seed_scope.go
+  - cmd/gofastr/internal/appspec/seed_values.go
+docs:
+  - framework/docs/content/app-spec.md
+on_change:
+  - A change to how the generated seed hook inserts, orders or resolves rows changes the matching check here, since each check mirrors what the hook does at boot.
+invariants:
+  - id: seed-decodes-strictly
+    rule: A seed block names its entity, and its count and every weight are whole numbers that are not negative; a number with a zero fraction such as 3.0, the form every number in a .json spec takes, is accepted, and a string, a fraction or a list there is refused.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestSeedIntegralFloatCountIsAccepted
+      - test: cmd/gofastr/internal/appspec.TestSeedRefusals
+      - test: cmd/gofastr/internal/appspec.TestDecodeRefusals
+      - test: cmd/gofastr/internal/appspec.TestSeedCountWeightsDecode
+  - id: generated-rows-skip-server-columns
+    rule: Count seeding leaves out system, hidden, read-only and auto-generated columns, and fills no relation, date, timestamp or json column that is not a key.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestSeedRowsSkipServerColumnsAndMixEnums
+  - id: enum-spread-is-weighted-and-mixed
+    rule: An enum column's generated values follow its weights exactly by largest remainder, are skewed and never uniform without weights, and are interleaved rather than grouped.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestSeedWeightsRespected
+      - test: cmd/gofastr/internal/appspec.TestSeedDefaultDistributionNotUniform
+      - test: cmd/gofastr/internal/appspec.TestSeedDefaultSkewSurvivesEqualWeights
+      - test: cmd/gofastr/internal/appspec.TestSeedRowsSkipServerColumnsAndMixEnums
+  - id: generated-keys-leave-the-e2e-row-free
+    rule: A key made only of enums takes one value combination per generated row starting from the second, an integer key starts at 1001 or the lowest value its min allows above 1, and a uuid key takes one value per row from a block apart from the e2e test's.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestSeedCountKeysDistinct
+      - test: cmd/gofastr/internal/appspec.TestSeedUUIDKeyTakesOneValuePerRow
+      - test: cmd/gofastr/internal/appspec.TestSeedRefusals
+  - id: seed-values-can-satisfy-their-field
+    rule: A seed value is refused when the field's boot validator, with its own coercions, can never accept it, a numeric literal on a relation column included, and every bad value of a row is reported in sorted key order.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestSeedRejectsNumericRelationValue
+      - test: cmd/gofastr/internal/appspec.TestSeedRejectsUnsatisfiableValueTypes
+      - test: cmd/gofastr/internal/appspec.TestSeedAcceptsSatisfiableValueTypes
+      - test: cmd/gofastr/internal/appspec.TestSeedErrorsReportEveryField
+      - test: cmd/gofastr/internal/packcmd.TestSeedVerdictMatchesBootValidator
+  - id: constraints-judged-in-final-form
+    rule: A seed value's pattern, bounds and enum membership are judged by the boot validator itself, and only when the value already has the Go type the generated code stores.
+    enforced_by:
+      - test: cmd/gofastr/internal/packcmd.TestSeedVerdictMatchesBootValidator
+      - test: cmd/gofastr/internal/appspec.TestSeedAcceptsSatisfiableValueTypes
+  - id: seed-runs-at-boot
+    rule: A seed names a declared entity, no entity has two seed blocks, every row key names a declared column, a count neither needs a required relation nor exceeds an enum key's combinations, a generated key is fillable, unseeded and inside its bounds, and an @entity.field=value reference points at an entity seeded earlier.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestSeedRefusals
+      - test: cmd/gofastr/internal/appspec.TestSeedRefusesDuplicateEntityBlocks
+      - test: cmd/gofastr/internal/appspec.TestSeedRowUnknownColumnRefused
+      - test: cmd/gofastr/internal/appgen.TestSeedCountKeysDistinct
+  - id: generated-values-fit-their-field
+    rule: A generated value stays inside its field's min and max and repeats nothing in a unique field, a value that already fits stays the one earlier releases generated so pack still finds the count, and an optional field no generated value fits is left blank.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestSeedCountFitsBoundsAndUniqueColumns
+      - test: cmd/gofastr/internal/appspec.TestSeedCountKeepsValuesThatFit
+      - test: cmd/gofastr.TestAppSpecSeed_OwnerScopedRowsOnFreshDB
+  - id: validate-refuses-rows-the-first-start-refuses
+    rule: Validate refuses, naming the entity and the field, a written or generated seed row that leaves a required field without a value, repeats a unique value, or names an uploaded file; a field with a default, one the server fills, the owner field and any entity with a before_create hook are left alone. A hidden or read-only field counts as its default, because a create skips the value a row gives it.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestSeedRefusesWhatTheFirstStartRefuses
+      - test: cmd/gofastr/internal/appspec.TestSeedAcceptsWhatTheFirstStartAccepts
+  - id: a-relation-names-an-earlier-row
+    rule: Validate refuses, naming the row, the field and the value, a written seed row whose relation names an "@entity.field=value" or an id that no row seeded before it holds; it leaves alone a target the spec does not seed, one a hook may fill, and a value whose stored form the spec does not show.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestSeedRefusesAReferenceNoRowAnswers
+      - test: cmd/gofastr/internal/appspec.TestSeedAcceptsAReferenceARowMayAnswer
+  - id: a-reference-reads-the-stored-value
+    rule: The value an "@entity.field=value" reference is compared with is the one a create stores, so a read-only field holds its default whatever the row gives, a state field or its stamp holds the row's value unless the states are advisory, and a reference by a hidden field is always refused, because the lookup cannot filter on it.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestSeedReferenceReadsTheStoredValue
+  - id: a-generated-key-names-no-row
+    rule: A seeded relation by an id or another field the app fills itself is refused even when a row sets that value, because a create replaces it; the message names a field to refer to the row by.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestSeedRefusesAReferenceNoRowAnswers
+  - id: a-reference-reads-through-read-scope
+    rule: Validate refuses a seeded relation, by value or by key, to a row the target's read_scope hides from the seed, naming that row and the filter, and judges a row as the framework does; a scope with no unrestricted permission hides nothing when the app seeds as its admin, and a row whose stored value the spec does not show is left alone.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestSeedRefusesAReferenceToAHiddenRow
+      - test: cmd/gofastr/internal/appspec.TestSeedScopeVerdictMatchesTheApp
+  - id: a-blank-state-field-holds-its-first-state
+    rule: A state field a seed row leaves out holds the first of the states' initial values when the spec gives it no default, for a required field, a unique value and a reference alike, because the app registers the field with that default.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestSeedAcceptsWhatTheFirstStartAccepts
+      - test: cmd/gofastr/internal/appspec.TestSeedReferenceReadsTheStoredValue
+      - test: cmd/gofastr/internal/appspec.TestSeedRefusesWhatTheFirstStartRefuses
+  - id: seed-values-judged-as-stored
+    rule: Validate judges a seed value as the app stores it, so a whole number in quotes meets min and max, two spellings of one decimal, float, bool, date or moment repeat a unique value, an image or file address passes only if urlsafe.Media admits it, and on SQLite a decimal its column would round is refused; TestSeedVerdictMatchesTheFirstStart asks the framework for the same rows on each engine.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestSeedVerdictMatchesTheFirstStart
+  - id: owned-seed-rows-need-the-admin
+    rule: Validate refuses a seed block for an entity with an owner field unless auth is on and the spec sets the admin's seed email and seed password, and names the settings that are missing; a fragment without an app section is not judged.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestSeedOfOwnedRowsNeedsAnAdmin
+      - test: cmd/gofastr.TestAppSpecSeed_OwnerScopedRowsOnFreshDB
+decisions:
+  - id: mirror-the-boot-coercions
+    date: 2026-11-28
+    status: accepted
+    decision: The seed type check accepts exactly what the runtime's coercions accept (a string 42 on an int column passes, a fraction does not).
+    rejected:
+      - option: A stricter check of the literal YAML type.
+        why: It would refuse seeds that boot, so validate and the shipped app would disagree.
+    upholds: [seed-values-can-satisfy-their-field, constraints-judged-in-final-form]
+  - id: count-seeding-fabricates-no-relations
+    date: 2026-11-28
+    status: accepted
+    decision: Count seeding generates scalar and enum values only; rows with relations are written as explicit rows.
+    rejected:
+      - option: Invent relation values.
+        why: A made-up id points at no row, and a failed seed row aborts startup.
+    upholds: [generated-rows-skip-server-columns]

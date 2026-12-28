@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
@@ -14,7 +15,7 @@ import (
 func init() {
 	contracts.Register(&contracts.Analyzer{
 		Name: "security",
-		Doc:  "Injection, CSRF, cookie attributes, committed secrets, reflected proxy headers, raw body and frame decodes, cross-site predicate copies, URL-attribute escaping, Vary writes, queue SQL safety, dialect twin drift, erase/export coverage, inline DDL constraints, and status-update stamps.",
+		Doc:  "Injection, CSRF, cookie attributes, committed secrets, reflected proxy headers, raw body and frame decodes, cross-site predicate copies, URL-attribute escaping, Vary writes, queue SQL safety, dialect twin drift, erase/export coverage, inline DDL constraints, status-update stamps, and primary keys that accept NULL.",
 		Rules: []string{
 			contracts.RuleSQLStringConcat,
 			contracts.RuleFormWithoutCSRF,
@@ -33,6 +34,7 @@ func init() {
 			contracts.RuleEraseCover,
 			contracts.RuleDDLConstraint,
 			contracts.RuleSettleStamp,
+			contracts.RuleNullableKey,
 		},
 		Run: runSecurity,
 	})
@@ -44,6 +46,22 @@ func init() {
 	})
 }
 
+var fileSecurityRules = []func(*contracts.Pass, string, *ast.File) []contracts.Diagnostic{
+	ruleForwardedProto,
+	ruleRawJSONBody,
+	ruleAbsoluteAttempts,
+	ruleUnfencedClaim,
+	ruleFoldedKey,
+	ruleFetchMetadata,
+	ruleURLAttrEscape,
+	ruleVarySet,
+	ruleDialectDrift,
+	ruleEraseCover,
+	ruleDDLConstraint,
+	ruleSettleStamp,
+	ruleNullableKey,
+}
+
 func runSecurity(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 	var out []contracts.Diagnostic
 	for _, f := range p.AppFiles() {
@@ -51,56 +69,47 @@ func runSecurity(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 		if !ok {
 			continue
 		}
-		lines := strings.Split(string(body), "\n")
-		out = append(out, ruleSQLConcat(p, f.Rel, string(body), lines)...)
-		htmlConcat := ruleHTMLConcat(p, f.Rel, lines)
-		out = append(out, htmlConcat...)
-		out = append(out, ruleFormCSRF(p, f.Rel, string(body), lines)...)
-		if file, parsed := p.AST(f.Rel); parsed {
-			out = append(out, ruleHTMLBuiltAST(p, f.Rel, file, lines, htmlConcat)...)
-			out = append(out, ruleInsecureCookie(p, f.Rel, file, lines)...)
-			out = append(out, ruleHardcodedSecret(p, f.Rel, file, lines)...)
-			out = append(out, ruleForwardedProto(p, f.Rel, file)...)
-			out = append(out, ruleRawJSONBody(p, f.Rel, file)...)
-			out = append(out, ruleAbsoluteAttempts(p, f.Rel, file)...)
-			out = append(out, ruleUnfencedClaim(p, f.Rel, file)...)
-			out = append(out, ruleFoldedKey(p, f.Rel, file)...)
-			out = append(out, ruleFetchMetadata(p, f.Rel, file)...)
-			out = append(out, ruleURLAttrEscape(p, f.Rel, file)...)
-			out = append(out, ruleVarySet(p, f.Rel, file)...)
-			out = append(out, ruleDialectDrift(p, f.Rel, file)...)
-			out = append(out, ruleEraseCover(p, f.Rel, file)...)
-			out = append(out, ruleDDLConstraint(p, f.Rel, file)...)
-			out = append(out, ruleSettleStamp(p, f.Rel, file)...)
+		file, _ := p.AST(f.Rel)
+		src := newLintSource(f.Rel, string(body), p.FileSet(), file)
+		out = append(out, sharedSecurityRules(src)...)
+		if file == nil {
+			continue
+		}
+		out = append(out, ruleInsecureCookie(p, src)...)
+		out = append(out, ruleHardcodedSecret(p, src)...)
+		for _, fn := range fileSecurityRules {
+			out = append(out, fn(p, f.Rel, file)...)
 		}
 	}
 	return out, nil
 }
 
-// ----------------------------------------------------------------------
+func sharedSecurityRules(src lintSource) []contracts.Diagnostic {
+	waivers := sqlWaiverSpans(src)
+	sql := ruleSQLConcat(src, waivers)
+	html := ruleHTMLConcat(src)
+	out := append(ruleFormCSRF(src), sql...)
+	out = append(out, html...)
+	if src.file != nil {
+		out = append(out, ruleSQLConcatAST(src, sql, waivers)...)
+		out = append(out, ruleHTMLBuiltAST(src, html)...)
+	}
+	return out
+}
+
 // GOFASTR1401: SQL built by concatenation.
-// ----------------------------------------------------------------------
 
 var (
-	// The INSERT anchor accepts SQLite's `INSERT OR IGNORE/REPLACE INTO`
-	// and MySQL's `INSERT IGNORE INTO`, all real statement forms.
 	sqlVerb            = `(?:SELECT\s|INSERT\s+(?:(?:OR\s+\w+|IGNORE)\s+)?INTO\s|UPDATE\s|DELETE\s+FROM\s)`
 	reSQLConcatLiteral = regexp.MustCompile(`(?i)"[^"]*\b` + sqlVerb + `[^"]*"\s*\+\s*\w+`)
 	reSQLSprintf       = regexp.MustCompile(`(?i)fmt\.S?(?:print|printf)\(\s*"[^"]*\b(?:` + sqlVerb + `|WHERE\s|HAVING\s)[^"]*%[sv]`)
 	reSQLBuilderConcat = regexp.MustCompile(`\.(?:Where|Having|OrderBy|GroupBy)\(\s*"[^"]*"\s*\+\s*\w+`)
-	// Quote-adjacent interpolation: the variable or directive sits inside
-	// SQL single-quotes. That is a VALUE position. A dynamic identifier
-	// is never quoted, so it is suspicious whatever the variable is named.
-	// An escaped `%%s` (SQLite's strftime('%%s', ...)) is a literal, not
-	// a directive, so the closing-quote arm needs a non-% before it.
+	// A value inside SQL quotes; an escaped %%s is a literal, not a directive.
 	reSQLQuotedInterp = regexp.MustCompile(`'"\s*\+\s*\w+|'%[sv]|(?:^|[^%])%[sv]'`)
+	reSQLVerbText     = regexp.MustCompile(`(?i)\b` + sqlVerb)
 )
 
-// taintMarkers are substrings that advertise request-derived data. An
-// unquoted interpolation is only reported when one appears, because
-// dynamic table and column identifiers are legitimate and cannot use
-// placeholders. Flagging every one of those would train people to
-// ignore the rule.
+// taintMarkers advertise request-derived data; an unquoted interpolation without one is a dynamic identifier and stays quiet.
 var taintMarkers = []string{
 	"userinput", "user_input", "request.", "req.", "form.",
 	"params", "queryparam", "query_param", "filtervalue",
@@ -108,54 +117,169 @@ var taintMarkers = []string{
 	"pathvalue", "formvalue",
 }
 
-func ruleSQLConcat(p *contracts.Pass, rel, body string, lines []string) []contracts.Diagnostic {
-	var out []contracts.Diagnostic
-	for i, line := range strings.Split(stripComments(body), "\n") {
-		if !reSQLConcatLiteral.MatchString(line) &&
-			!reSQLSprintf.MatchString(line) &&
-			!reSQLBuilderConcat.MatchString(line) {
-			continue
+func hasSQLTaint(text, exprLower string) bool {
+	if reSQLQuotedInterp.MatchString(text) {
+		return true
+	}
+	for _, marker := range taintMarkers {
+		if strings.Contains(exprLower, marker) {
+			return true
 		}
-		if hasLegacyAnnotation(lines, i+1, "safe-sql:") {
-			continue
-		}
-		lower := strings.ToLower(line)
-		suspicious := reSQLQuotedInterp.MatchString(line)
-		for _, marker := range taintMarkers {
-			if strings.Contains(lower, marker) {
-				suspicious = true
-				break
+	}
+	return false
+}
+
+func maskSpans(body string, spans []sourceSpan) string {
+	if len(spans) == 0 {
+		return body
+	}
+	masked := []byte(body)
+	for _, span := range spans {
+		for i := span.start; i < span.end; i++ {
+			if masked[i] != '\n' {
+				masked[i] = ' '
 			}
 		}
-		if !suspicious {
+	}
+	return string(masked)
+}
+
+func inSpans(offset int, spans []sourceSpan) bool {
+	for _, span := range spans {
+		if span.start <= offset && offset < span.end {
+			return true
+		}
+	}
+	return false
+}
+
+func ruleSQLConcat(src lintSource, waivers []sourceSpan) []contracts.Diagnostic {
+	var out []contracts.Diagnostic
+	body := maskSpans(src.body, waivers)
+	for i, line := range strings.Split(stripComments(body), "\n") {
+		if !reSQLConcatLiteral.MatchString(line) && !reSQLSprintf.MatchString(line) && !reSQLBuilderConcat.MatchString(line) {
+			continue
+		}
+		if !hasSQLTaint(line, strings.ToLower(line)) {
 			continue
 		}
 		out = append(out, contracts.Diagnostic{
-			RuleID: contracts.RuleSQLStringConcat, File: rel, Line: i + 1,
+			RuleID: contracts.RuleSQLStringConcat, File: src.rel, Line: i + 1,
 			Message: "request-derived value concatenated into a SQL statement",
-			Snippet: strings.TrimSpace(lines[min(i, len(lines)-1)]),
+			Snippet: strings.TrimSpace(src.lines[min(i, len(src.lines)-1)]),
 		})
 	}
 	return out
 }
 
-// ----------------------------------------------------------------------
+var sqlCallNames = map[string]bool{
+	"Query": true, "QueryRow": true, "QueryContext": true, "QueryRowContext": true,
+	"Exec": true, "ExecContext": true,
+	"Where": true, "Having": true, "OrderBy": true, "GroupBy": true,
+}
+
+func linesSeen(diags []contracts.Diagnostic) map[int]bool {
+	seen := make(map[int]bool, len(diags))
+	for _, d := range diags {
+		seen[d.Line] = true
+	}
+	return seen
+}
+
+func anyLineSeen(seen map[int]bool, start, end, maxLine int) bool {
+	for ln := start; ln <= end && ln <= maxLine; ln++ {
+		if seen[ln] {
+			return true
+		}
+	}
+	return false
+}
+
+// ruleSQLConcatAST covers what the line scan cannot see: raw-string literals and concatenations split across lines.
+func ruleSQLConcatAST(src lintSource, already []contracts.Diagnostic, waivers []sourceSpan) []contracts.Diagnostic {
+	seen := linesSeen(already)
+	var out []contracts.Diagnostic
+	ast.Inspect(src.file, func(n ast.Node) bool {
+		_, method, call, ok := selectorCall(n)
+		if !ok || len(call.Args) == 0 || !sqlCallNames[method] {
+			return true
+		}
+		if inSpans(src.fset.PositionFor(call.Pos(), false).Offset, waivers) {
+			return true
+		}
+		for _, arg := range call.Args {
+			if d, ok := sqlConcatArgDiag(src, arg, seen); ok {
+				out = append(out, d)
+			}
+		}
+		return true
+	})
+	return out
+}
+
+func sqlConcatArgDiag(src lintSource, arg ast.Expr, seen map[int]bool) (contracts.Diagnostic, bool) {
+	text, isConcat := sqlConcatText(arg)
+	if !isConcat || !reSQLVerbText.MatchString(text) {
+		return contracts.Diagnostic{}, false
+	}
+	start, end := src.fset.Position(arg.Pos()), src.fset.Position(arg.End())
+	if anyLineSeen(seen, start.Line, end.Line, len(src.lines)) {
+		return contracts.Diagnostic{}, false
+	}
+	if !hasSQLTaint(text, strings.ToLower(src.body[start.Offset:end.Offset])) {
+		return contracts.Diagnostic{}, false
+	}
+	return contracts.Diagnostic{
+		RuleID: contracts.RuleSQLStringConcat, File: src.rel, Line: start.Line,
+		Message: "request-derived value concatenated into a SQL statement",
+		Snippet: strings.TrimSpace(src.lines[min(start.Line-1, len(src.lines)-1)]),
+	}, true
+}
+
+// sqlConcatText renders e with each non-literal operand as %s; ok is false when e is no string concatenation.
+func sqlConcatText(e ast.Expr) (string, bool) {
+	var sb strings.Builder
+	lit, concat := false, false
+	var walk func(ast.Expr)
+	walk = func(e ast.Expr) {
+		switch v := ast.Unparen(e).(type) {
+		case *ast.BasicLit:
+			if v.Kind == token.STRING {
+				if s, err := strconv.Unquote(v.Value); err == nil {
+					sb.WriteString(s)
+					lit = true
+					return
+				}
+			}
+			sb.WriteString("%s")
+		case *ast.BinaryExpr:
+			if v.Op == token.ADD {
+				concat = true
+				walk(v.X)
+				walk(v.Y)
+				return
+			}
+			sb.WriteString("%s")
+		default:
+			sb.WriteString("%s")
+		}
+	}
+	walk(e)
+	return sb.String(), lit && concat
+}
+
 // GOFASTR1403: render.HTML on a concatenation.
-// ----------------------------------------------------------------------
 
 var reRenderHTMLConcat = regexp.MustCompile(`render\.HTML\([^)]*\+[^)]*\)`)
 
-func ruleHTMLConcat(p *contracts.Pass, rel string, lines []string) []contracts.Diagnostic {
+func ruleHTMLConcat(src lintSource) []contracts.Diagnostic {
 	var out []contracts.Diagnostic
-	for i, line := range lines {
-		if !reRenderHTMLConcat.MatchString(line) {
-			continue
-		}
-		if hasLegacyAnnotation(lines, i+1, "safe-html:") {
+	for i, line := range src.lines {
+		if !reRenderHTMLConcat.MatchString(line) || hasLegacyAnnotation(src.lines, src.comments, i+1, "safe-html:") {
 			continue
 		}
 		out = append(out, contracts.Diagnostic{
-			RuleID: contracts.RuleHTMLConcat, File: rel, Line: i + 1,
+			RuleID: contracts.RuleHTMLConcat, File: src.rel, Line: i + 1,
 			Message: "render.HTML receives a concatenated string: the interpolated half is not escaped",
 			Snippet: strings.TrimSpace(line),
 		})
@@ -163,110 +287,124 @@ func ruleHTMLConcat(p *contracts.Pass, rel string, lines []string) []contracts.D
 	return out
 }
 
-// ruleHTMLBuiltAST reports the render.HTML calls the line regex above
-// cannot see: a string built by fmt.Sprintf/Sprint/Sprintln (a
-// non-literal Sprintf format counts as a variable operand) or
-// strings.Join, a concatenation split over lines, one whose first operand
-// is itself a call (render.HTML(esc(a) + b): the regex stops at the first
-// `)`), and a local variable the same function assigned such a build
-// (s := "<p>" + name + "</p>"; render.HTML(s)). Each puts a variable into
-// markup unescaped exactly as the one-line `+` does. It resolves
-// core/render under any alias, and reports only a build with a
-// non-literal operand, so a constant split for width stays quiet. A line
-// the regex already reported is not reported twice.
-func ruleHTMLBuiltAST(p *contracts.Pass, rel string, file *ast.File, lines []string, already []contracts.Diagnostic) []contracts.Diagnostic {
-	seen := map[int]bool{}
-	for _, d := range already {
-		seen[d.Line] = true
-	}
-	aliases := importAliases(file)
+// ruleHTMLBuiltAST covers Sprintf/Sprint/Join builds, split or call-led concatenations and locals assigned such a build.
+func ruleHTMLBuiltAST(src lintSource, already []contracts.Diagnostic) []contracts.Diagnostic {
+	seen := linesSeen(already)
+	aliases := importAliases(src.file)
 	var out []contracts.Diagnostic
-	for _, decl := range file.Decls {
-		// The file parses without object resolution, so a local is
-		// matched by name across its function: the builds any assignment
-		// in the function gave it.
+	for _, decl := range src.file.Decls {
 		var locals map[string][]ast.Expr
 		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil {
 			locals = localAssignments(fn.Body)
 		}
 		ast.Inspect(decl, func(n ast.Node) bool {
-			call, ok := qualifiedCall(n, aliases, "core/render", "HTML")
-			if !ok || len(call.Args) != 1 {
-				return true
+			if d, ok := htmlBuiltCallDiag(src, n, aliases, locals, seen); ok {
+				out = append(out, d)
 			}
-			how := htmlBuild(call.Args[0], aliases)
-			if id, isIdent := unparen(call.Args[0]).(*ast.Ident); how == "" && isIdent {
-				for _, rhs := range locals[id.Name] {
-					if b := htmlBuild(rhs, aliases); b != "" {
-						how = b + " (assigned to " + id.Name + ")"
-						break
-					}
-				}
-			}
-			if how == "" {
-				return true
-			}
-			line := p.Position(call.Pos()).Line
-			if seen[line] || hasLegacyAnnotation(lines, line, "safe-html:") {
-				return true
-			}
-			seen[line] = true
-			d := diag(p, contracts.RuleHTMLConcat, rel, call.Pos(),
-				"render.HTML receives a string built by "+how+": the interpolated value is not escaped")
-			out = append(out, d)
 			return true
 		})
 	}
 	return out
 }
 
-// localAssignments maps each name assigned in body (name := e, name = e,
-// var name = e, one value per name) to the values assigned to it.
+func htmlBuiltCallDiag(src lintSource, n ast.Node, aliases map[string]string, locals map[string][]ast.Expr, seen map[int]bool) (contracts.Diagnostic, bool) {
+	call, ok := qualifiedCall(n, aliases, "core/render", "HTML")
+	if !ok || len(call.Args) != 1 {
+		return contracts.Diagnostic{}, false
+	}
+	how := htmlBuildOrLocal(call.Args[0], aliases, locals)
+	if how == "" {
+		return contracts.Diagnostic{}, false
+	}
+	line := src.fset.Position(call.Pos()).Line
+	if seen[line] || hasLegacyAnnotation(src.lines, src.comments, line, "safe-html:") {
+		return contracts.Diagnostic{}, false
+	}
+	seen[line] = true
+	return src.diagnostic(contracts.RuleHTMLConcat, call.Pos(),
+		"render.HTML receives a string built by "+how+": the interpolated value is not escaped"), true
+}
+
+func htmlBuildOrLocal(arg ast.Expr, aliases map[string]string, locals map[string][]ast.Expr) string {
+	if how := htmlBuild(arg, aliases); how != "" {
+		return how
+	}
+	id, ok := ast.Unparen(arg).(*ast.Ident)
+	if !ok {
+		return ""
+	}
+	for _, rhs := range locals[id.Name] {
+		if b := htmlBuild(rhs, aliases); b != "" {
+			return b + " (assigned to " + id.Name + ")"
+		}
+	}
+	return ""
+}
+
 func localAssignments(body *ast.BlockStmt) map[string][]ast.Expr {
 	locals := map[string][]ast.Expr{}
 	ast.Inspect(body, func(n ast.Node) bool {
 		switch v := n.(type) {
 		case *ast.AssignStmt:
-			if len(v.Lhs) == len(v.Rhs) {
-				for i, lhs := range v.Lhs {
-					if id, ok := lhs.(*ast.Ident); ok {
-						locals[id.Name] = append(locals[id.Name], v.Rhs[i])
-					}
-				}
-			}
+			addAssignLocals(locals, v)
 		case *ast.ValueSpec:
-			if len(v.Names) == len(v.Values) {
-				for i, id := range v.Names {
-					locals[id.Name] = append(locals[id.Name], v.Values[i])
-				}
-			}
+			addSpecLocals(locals, v)
 		}
 		return true
 	})
 	return locals
 }
 
-func unparen(e ast.Expr) ast.Expr {
-	for {
-		paren, ok := e.(*ast.ParenExpr)
-		if !ok {
-			return e
+func addAssignLocals(locals map[string][]ast.Expr, v *ast.AssignStmt) {
+	if len(v.Lhs) != len(v.Rhs) {
+		return
+	}
+	for i, lhs := range v.Lhs {
+		if id, ok := lhs.(*ast.Ident); ok {
+			locals[id.Name] = append(locals[id.Name], v.Rhs[i])
 		}
-		e = paren.X
 	}
 }
 
-// htmlBuild names how e builds a string around a non-literal value
-// ("concatenation", "fmt.Sprintf", "strings.Join"), or "" when it does
-// not.
+func addSpecLocals(locals map[string][]ast.Expr, v *ast.ValueSpec) {
+	if len(v.Names) != len(v.Values) {
+		return
+	}
+	for i, id := range v.Names {
+		locals[id.Name] = append(locals[id.Name], v.Values[i])
+	}
+}
+
+// isOSStdin reports whether v reads os's Stdin under any import
+// spelling: the package name, an alias, or a suffixed path.
+func isOSStdin(v *ast.SelectorExpr, aliases map[string]string) bool {
+	if v.Sel == nil || v.Sel.Name != "Stdin" {
+		return false
+	}
+	id, ok := v.X.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	p := aliases[id.Name]
+	return p == "os" || strings.HasSuffix(p, "/os") || id.Name == "os"
+}
+
+// htmlBuild names how e builds a string around a non-literal value, or "".
 func htmlBuild(e ast.Expr, aliases map[string]string) string {
-	e = unparen(e)
+	e = ast.Unparen(e)
 	if bin, ok := e.(*ast.BinaryExpr); ok && bin.Op == token.ADD {
 		if !constantString(bin) {
 			return "concatenation"
 		}
 		return ""
 	}
+	if how := fmtBuildCall(e, aliases); how != "" {
+		return how
+	}
+	return joinBuildCall(e, aliases)
+}
+
+func fmtBuildCall(e ast.Expr, aliases map[string]string) string {
 	for _, fn := range []string{"Sprintf", "Sprint", "Sprintln"} {
 		call, ok := qualifiedCall(e, aliases, "fmt", fn)
 		if !ok {
@@ -278,23 +416,27 @@ func htmlBuild(e ast.Expr, aliases map[string]string) string {
 			}
 		}
 	}
-	if call, ok := qualifiedCall(e, aliases, "strings", "Join"); ok && len(call.Args) == 2 {
-		if elems, isLit := unparen(call.Args[0]).(*ast.CompositeLit); isLit {
-			for _, el := range elems.Elts {
-				if !constantString(el) {
-					return "strings.Join"
-				}
-			}
-			if constantString(call.Args[1]) {
-				return ""
-			}
-		}
-		return "strings.Join"
-	}
 	return ""
 }
 
-// constantString reports whether e is built from string literals only.
+func joinBuildCall(e ast.Expr, aliases map[string]string) string {
+	call, ok := qualifiedCall(e, aliases, "strings", "Join")
+	if !ok || len(call.Args) != 2 {
+		return ""
+	}
+	if elems, isLit := ast.Unparen(call.Args[0]).(*ast.CompositeLit); isLit {
+		for _, el := range elems.Elts {
+			if !constantString(el) {
+				return "strings.Join"
+			}
+		}
+		if constantString(call.Args[1]) {
+			return ""
+		}
+	}
+	return "strings.Join"
+}
+
 func constantString(e ast.Expr) bool {
 	switch v := e.(type) {
 	case *ast.BasicLit:
@@ -307,9 +449,7 @@ func constantString(e ast.Expr) bool {
 	return false
 }
 
-// ----------------------------------------------------------------------
 // GOFASTR1402: POST form without a CSRF input.
-// ----------------------------------------------------------------------
 
 var (
 	reFormPOST   = regexp.MustCompile(`(?i)<form\b[^>]*method=["']?POST["']?`)
@@ -318,21 +458,13 @@ var (
 	reCSRFExempt = regexp.MustCompile(`(?i)csrf-exempt:\s*\S`)
 )
 
-// ruleFormCSRF counts POST forms against CSRF wirings in the same file
-// rather than doing a file-level "does it mention CSRF anywhere" grep,
-// so one correct form does not appear to protect four others beside it.
-// Which specific form is unprotected needs real template parsing; naming
-// the file and the count is the honest limit of a text pass.
-func ruleFormCSRF(p *contracts.Pass, rel, body string, lines []string) []contracts.Diagnostic {
-	stripped := stripComments(body)
+func ruleFormCSRF(src lintSource) []contracts.Diagnostic {
+	stripped := stripComments(src.body)
 	protections := len(reCSRFCall.FindAllString(stripped, -1)) +
 		len(reCSRFField.FindAllString(stripped, -1)) +
-		// The exempt annotation lives in a comment by design, so it is
-		// counted on the raw body.
-		len(reCSRFExempt.FindAllString(body, -1))
-
+		len(reCSRFExempt.FindAllString(src.body, -1))
 	var formLines []int
-	for i, line := range lines {
+	for i, line := range src.lines {
 		if reFormPOST.MatchString(line) {
 			formLines = append(formLines, i)
 		}
@@ -343,207 +475,137 @@ func ruleFormCSRF(p *contracts.Pass, rel, body string, lines []string) []contrac
 	var out []contracts.Diagnostic
 	for _, idx := range formLines[:len(formLines)-protections] {
 		out = append(out, contracts.Diagnostic{
-			RuleID: contracts.RuleFormWithoutCSRF, File: rel, Line: idx + 1,
-			Message: fmt.Sprintf("this file renders %d POST form(s) but wires CSRF %d time(s)",
-				len(formLines), protections),
-			Snippet:  strings.TrimSpace(lines[idx]),
+			RuleID: contracts.RuleFormWithoutCSRF, File: src.rel, Line: idx + 1,
+			Message:  fmt.Sprintf("this file renders %d POST form(s) but wires CSRF %d time(s)", len(formLines), protections),
+			Snippet:  strings.TrimSpace(src.lines[idx]),
 			Evidence: map[string]string{"forms": fmt.Sprint(len(formLines)), "protections": fmt.Sprint(protections)},
 		})
 	}
 	return out
 }
 
-// ----------------------------------------------------------------------
 // GOFASTR1404: http.Cookie without security attributes.
-// ----------------------------------------------------------------------
 
-func ruleInsecureCookie(p *contracts.Pass, rel string, file *ast.File, lines []string) []contracts.Diagnostic {
+func ruleInsecureCookie(p *contracts.Pass, src lintSource) []contracts.Diagnostic {
 	var out []contracts.Diagnostic
-	aliases := importAliases(file)
-	ast.Inspect(file, func(n ast.Node) bool {
-		lit, ok := n.(*ast.CompositeLit)
-		if !ok {
-			return true
+	aliases := importAliases(src.file)
+	ast.Inspect(src.file, func(n ast.Node) bool {
+		if lit, alias, ok := cookieLiteral(n, aliases); ok {
+			out = append(out, insecureCookie(p, src, lit, alias)...)
 		}
-		sel, ok := lit.Type.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "Cookie" {
-			return true
-		}
-		// net/http under any alias: `nethttp.Cookie{...}` is the same
-		// cookie, and keying on the spelling "http" let an aliased import
-		// past the rule. A bare `http` the file never imports stays in, for
-		// the snippets the catalog checks.
-		pkg, isIdent := sel.X.(*ast.Ident)
-		if !isIdent || (aliases[pkg.Name] != "net/http" && (pkg.Name != "http" || aliases["http"] != "")) {
-			return true
-		}
-		set := map[string]bool{}
-		emptyValue, negativeMaxAge := false, false
-		for _, elt := range lit.Elts {
-			kv, isKV := elt.(*ast.KeyValueExpr)
-			if !isKV {
-				continue
-			}
-			key, isIdent := kv.Key.(*ast.Ident)
-			if !isIdent {
-				continue
-			}
-			switch key.Name {
-			case "Value":
-				if s, litOK := stringLit(kv.Value); litOK && s == "" {
-					emptyValue = true
-				}
-			case "MaxAge":
-				if unary, isUnary := kv.Value.(*ast.UnaryExpr); isUnary && unary.Op == token.SUB {
-					negativeMaxAge = true
-				}
-			}
-			// A field present but explicitly false is not protection.
-			if val, isBool := kv.Value.(*ast.Ident); isBool && val.Name == "false" {
-				continue
-			}
-			set[key.Name] = true
-		}
-		// A cookie carrying nothing has nothing to protect. The two shapes
-		// are an unset cookie and the standard deletion, an empty value
-		// with a negative MaxAge. Reporting either is pure noise.
-		if !set["Value"] || (emptyValue && negativeMaxAge) {
-			return true
-		}
-		var missing []string
-		for _, want := range []string{"HttpOnly", "Secure", "SameSite"} {
-			if !set[want] {
-				missing = append(missing, want)
-			}
-		}
-		if len(missing) == 0 {
-			return true
-		}
-		pos := p.Position(lit.Pos())
-		if hasLegacyAnnotation(lines, pos.Line, "insecure-cookie:") {
-			return true
-		}
-		d := diag(p, contracts.RuleInsecureCookie, rel, lit.Pos(),
-			fmt.Sprintf("cookie is missing %s", strings.Join(missing, ", ")))
-		d.Evidence = map[string]string{"missing": strings.Join(missing, ",")}
-		d.Fix = cookieFix(p, rel, lit, missing, httpAlias(sel))
-		out = append(out, d)
 		return true
 	})
 	return out
 }
 
-// httpAlias recovers the import alias the file uses for net/http, so the
-// generated `SameSite:` value names the same package the literal does.
-func httpAlias(sel *ast.SelectorExpr) string {
-	if id, ok := sel.X.(*ast.Ident); ok {
-		return id.Name
+func cookieLiteral(n ast.Node, aliases map[string]string) (lit *ast.CompositeLit, alias string, ok bool) {
+	if lit, ok = n.(*ast.CompositeLit); !ok {
+		return nil, "", false
 	}
-	return "http"
+	sel, ok := lit.Type.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Cookie" {
+		return nil, "", false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok || aliases[pkg.Name] != "net/http" {
+		return nil, "", false
+	}
+	return lit, pkg.Name, true
 }
 
-// cookieFix inserts the missing security attributes just before the
-// literal's closing brace.
-//
-// It does not try to match the surrounding indentation: [contracts.Report.Apply]
-// runs the result through gofmt, so the edit only has to be syntactically
-// correct. That is what makes inserting into a multi-line composite
-// literal safe rather than a formatting guess.
-func cookieFix(p *contracts.Pass, rel string, lit *ast.CompositeLit, missing []string, alias string) *contracts.SuggestedFix {
-	if len(lit.Elts) == 0 || !lit.Rbrace.IsValid() {
+func insecureCookie(p *contracts.Pass, src lintSource, lit *ast.CompositeLit, alias string) []contracts.Diagnostic {
+	fields := cookieFields(lit)
+	var missing []string
+	for _, want := range []string{"HttpOnly", "Secure", "SameSite"} {
+		if kv := fields[want]; kv == nil || isFalse(kv.Value) {
+			missing = append(missing, want)
+		}
+	}
+	if len(missing) == 0 || fields["Value"] == nil || deletesCookie(fields) ||
+		hasLegacyAnnotation(src.lines, src.comments, p.Position(lit.Pos()).Line, "insecure-cookie:") {
 		return nil
 	}
-	values := map[string]string{
-		"HttpOnly": "true",
-		"Secure":   "true",
-		"SameSite": alias + ".SameSiteLaxMode",
-	}
-	var b strings.Builder
-	// A literal whose last element has no trailing comma needs one before
-	// the additions; gofmt cannot repair a missing separator.
-	last := lit.Elts[len(lit.Elts)-1]
-	if !hasTrailingComma(p, rel, last.End(), lit.Rbrace) {
-		b.WriteString(",")
-	}
-	for _, field := range missing {
-		b.WriteString("\n" + field + ": " + values[field] + ",")
-	}
-	b.WriteString("\n")
+	d := diag(p, contracts.RuleInsecureCookie, src.rel, lit.Pos(), fmt.Sprintf("cookie is missing %s", strings.Join(missing, ", ")))
+	d.Evidence = map[string]string{"missing": strings.Join(missing, ",")}
+	d.Fix = cookieFix(p, src.rel, lit, fields, missing, alias)
+	return []contracts.Diagnostic{d}
+}
 
-	offset := p.Position(lit.Rbrace).Offset
-	if offset <= 0 {
-		return nil
+func cookieFields(lit *ast.CompositeLit) map[string]*ast.KeyValueExpr {
+	fields := map[string]*ast.KeyValueExpr{}
+	eachKeyValue(lit, func(k string, kv *ast.KeyValueExpr) { fields[k] = kv })
+	return fields
+}
+
+func isFalse(e ast.Expr) bool {
+	id, ok := e.(*ast.Ident)
+	return ok && id.Name == "false"
+}
+
+func deletesCookie(fields map[string]*ast.KeyValueExpr) bool {
+	maxAge := fields["MaxAge"]
+	if maxAge == nil {
+		return false
 	}
-	// The edit consumes the literal's tail, from the end of its last
-	// element through the closing brace, and re-emits it around the
-	// insertions. Same output as inserting before the brace, but it gives
-	// Apply's staleness check a span worth verifying: a lone "}" is the
-	// most common byte in Go source, so after a concurrent edit shifted
-	// the offsets, a one-byte Old matched a coincidental brace and the
-	// fields landed inside whatever now lived there. The exact whitespace
-	// run between the last element and the brace is discriminating in a
-	// way one byte never is.
+	value, isLit := stringLit(fields["Value"].Value)
+	unary, isUnary := maxAge.Value.(*ast.UnaryExpr)
+	return isLit && value == "" && isUnary && unary.Op == token.SUB
+}
+
+// cookieFix sets an attribute written as false in place and adds the absent ones before the closing brace; Apply gofmts the result.
+func cookieFix(p *contracts.Pass, rel string, lit *ast.CompositeLit, fields map[string]*ast.KeyValueExpr, missing []string, alias string) *contracts.SuggestedFix {
 	src, ok := p.Source(rel)
-	anchorStart := p.Position(last.End()).Offset
-	if !ok || anchorStart <= 0 || anchorStart > offset || offset+1 > len(src) {
+	if !ok || !lit.Rbrace.IsValid() {
 		return nil
 	}
-	tail := string(src[anchorStart : offset+1])
-	return &contracts.SuggestedFix{
-		Description: fmt.Sprintf("add %s to the cookie", strings.Join(missing, ", ")),
-		Edits: []contracts.TextEdit{{
-			File: rel, Start: anchorStart, End: offset + 1, Old: tail,
-			New: strings.TrimSuffix(tail, "}") + b.String() + "}",
-		}},
+	values := map[string]string{"HttpOnly": "true", "Secure": "true", "SameSite": alias + ".SameSiteLaxMode"}
+	var edits []contracts.TextEdit
+	var absent strings.Builder
+	for _, name := range missing {
+		kv := fields[name]
+		if kv == nil {
+			absent.WriteString("\n" + name + ": " + values[name] + ",")
+			continue
+		}
+		start, value, end := p.Position(kv.Pos()).Offset, p.Position(kv.Value.Pos()).Offset, p.Position(kv.End()).Offset
+		edits = append(edits, contracts.TextEdit{
+			File: rel, Start: start, End: end, Old: string(src[start:end]), New: string(src[start:value]) + values[name],
+		})
 	}
+	if absent.Len() > 0 {
+		tail := cookieTailEdit(p, rel, src, lit, absent.String())
+		if tail == nil {
+			return nil
+		}
+		edits = append(edits, *tail)
+	}
+	return &contracts.SuggestedFix{Description: fmt.Sprintf("add %s to the cookie", strings.Join(missing, ", ")), Edits: edits}
 }
 
-// hasTrailingComma reports whether a comma already separates the last
-// element from the closing brace.
-func hasTrailingComma(p *contracts.Pass, rel string, from, to token.Pos) bool {
-	body, ok := p.Source(rel)
-	if !ok {
-		return false
+func cookieTailEdit(p *contracts.Pass, rel string, src []byte, lit *ast.CompositeLit, fields string) *contracts.TextEdit {
+	start, end := p.Position(lit.Elts[len(lit.Elts)-1].End()).Offset, p.Position(lit.Rbrace).Offset+1
+	if start <= 0 || start >= end || end > len(src) {
+		return nil
 	}
-	start, end := p.Position(from).Offset, p.Position(to).Offset
-	if start < 0 || end > len(body) || start >= end {
-		return false
+	tail := string(src[start:end])
+	comma := ","
+	if strings.Contains(stripComments(tail), ",") {
+		comma = ""
 	}
-	return strings.Contains(string(body[start:end]), ",")
+	return &contracts.TextEdit{File: rel, Start: start, End: end, Old: tail, New: strings.TrimSuffix(tail, "}") + comma + fields + "\n}"}
 }
 
-// ----------------------------------------------------------------------
 // GOFASTR1405: secret assigned from a literal.
-// ----------------------------------------------------------------------
 
-var reSecretName = regexp.MustCompile(`(?i)(secret|password|passwd|api_?key|apikey|token|private_?key|credential|client_?secret)`)
+var (
+	reSecretName    = regexp.MustCompile(`(?i)(secret|password|passwd|api_?key|apikey|token|private_?key|credential|client_?secret)`)
+	secretPrefixes  = []string{"sk_live_", "sk-live-", "sk-ant-", "ghp_", "gho_", "AKIA", "xoxb-", "xoxp-", "AIza"}
+	reIdentifierish = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)*$`)
+)
 
-// secretPrefixes are vendor key formats. A literal starting with one is
-// reported whatever the variable is called. The shape *is* the evidence.
-var secretPrefixes = []string{"sk_live_", "sk-live-", "sk-ant-", "ghp_", "gho_", "AKIA", "xoxb-", "xoxp-", "AIza"}
-
-// reIdentifierish matches a value that is a *name* rather than a secret:
-// a column ("password_hash"), an enum ("TokenExpired"), an i18n key
-// ("ui.auth.password"), an env var ("STRIPE_API_KEY"), a header. These
-// are what a name-only heuristic drowns in. Every one of them lives in
-// a variable called something like `PasswordHash`, and none of them is
-// a credential.
-var reIdentifierish = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)*$`)
-
-// looksLikeCredential is the entropy gate. A real key is long and mixes
-// character classes; an identifier, a path, a sentence, or a format
-// string does not. Being strict here is the whole point. A secret
-// detector that cries wolf is one people switch off, and then it catches
-// nothing at all.
+// looksLikeCredential is the entropy gate: long, and three character classes with a digit.
 func looksLikeCredential(v string) bool {
-	if len(v) < 16 {
-		return false
-	}
-	// Paths, URLs, sentences, and format strings are configuration.
-	if strings.ContainsAny(v, " \t/\\%<>{}()") {
-		return false
-	}
-	if reIdentifierish.MatchString(v) {
+	if len(v) < 16 || strings.ContainsAny(v, " \t/\\%<>{}()") || reIdentifierish.MatchString(v) {
 		return false
 	}
 	var upper, lower, digit, symbol int
@@ -565,70 +627,47 @@ func looksLikeCredential(v string) bool {
 			classes++
 		}
 	}
-	// Three character classes with digits present: the shape of a
-	// generated key, and not the shape of anything typed by hand.
 	return classes >= 3 && digit > 0
 }
 
-func ruleHardcodedSecret(p *contracts.Pass, rel string, file *ast.File, lines []string) []contracts.Diagnostic {
-	var out []contracts.Diagnostic
-
-	report := func(name string, value ast.Expr) {
-		lit, ok := stringLit(value)
-		if !ok {
-			return
+func hasSecretPrefix(lit string) bool {
+	for _, prefix := range secretPrefixes {
+		if strings.HasPrefix(lit, prefix) {
+			return true
 		}
-		byShape := false
-		for _, prefix := range secretPrefixes {
-			if strings.HasPrefix(lit, prefix) {
-				byShape = true
-				break
-			}
-		}
-		if !byShape {
-			// Name alone is nowhere near enough. A variable called
-			// PasswordHash holds the string "password_hash" far more often
-			// than it holds a password, so the value has to look like a
-			// credential too: long, and drawn from a mixed alphabet no
-			// human-written identifier uses.
-			if !reSecretName.MatchString(name) || !looksLikeCredential(lit) {
-				return
-			}
-		}
-		pos := p.Position(value.Pos())
-		if hasLegacyAnnotation(lines, pos.Line, "not-a-secret:") {
-			return
-		}
-		d := diag(p, contracts.RuleHardcodedSecret, rel, value.Pos(),
-			fmt.Sprintf("%s is assigned a literal value", name))
-		d.Evidence = map[string]string{"name": name, "length": fmt.Sprint(len(lit))}
-		// The report must not print the secret back out into a terminal,
-		// a CI log, or a SARIF artifact. That would spread it further
-		// than the commit already did.
-		d.Snippet, d.RedactSnippet = "", true
-		out = append(out, d)
 	}
+	return false
+}
 
-	ast.Inspect(file, func(n ast.Node) bool {
-		switch v := n.(type) {
-		case *ast.AssignStmt:
-			for i, lhs := range v.Lhs {
-				if i >= len(v.Rhs) {
-					break
-				}
-				if id, ok := lhs.(*ast.Ident); ok {
-					report(id.Name, v.Rhs[i])
-				}
-			}
-		case *ast.ValueSpec:
-			for i, name := range v.Names {
-				if i < len(v.Values) {
-					report(name.Name, v.Values[i])
-				}
-			}
-		case *ast.KeyValueExpr:
-			if id, ok := v.Key.(*ast.Ident); ok {
-				report(id.Name, v.Value)
+func hardcodedSecretDiag(p *contracts.Pass, src lintSource, name string, value ast.Expr) (contracts.Diagnostic, bool) {
+	lit, ok := stringLit(value)
+	if !ok {
+		return contracts.Diagnostic{}, false
+	}
+	if !hasSecretPrefix(lit) && (!reSecretName.MatchString(name) || !looksLikeCredential(lit)) {
+		return contracts.Diagnostic{}, false
+	}
+	if hasLegacyAnnotation(src.lines, src.comments, p.Position(value.Pos()).Line, "not-a-secret:") {
+		return contracts.Diagnostic{}, false
+	}
+	d := diag(p, contracts.RuleHardcodedSecret, src.rel, value.Pos(), fmt.Sprintf("%s is assigned a literal value", name))
+	d.Evidence = map[string]string{"name": name, "length": fmt.Sprint(len(lit))}
+	d.Snippet, d.RedactSnippet = "", true
+	return d, true
+}
+
+func ruleHardcodedSecret(p *contracts.Pass, src lintSource) []contracts.Diagnostic {
+	var out []contracts.Diagnostic
+	report := func(name string, value ast.Expr) {
+		if d, ok := hardcodedSecretDiag(p, src, name, value); ok {
+			out = append(out, d)
+		}
+	}
+	ast.Inspect(src.file, func(n ast.Node) bool {
+		eachIdentBinding(n, report)
+		if kv, ok := n.(*ast.KeyValueExpr); ok {
+			if id, ok := kv.Key.(*ast.Ident); ok {
+				report(id.Name, kv.Value)
 			}
 		}
 		return true
@@ -636,56 +675,14 @@ func ruleHardcodedSecret(p *contracts.Pass, rel string, file *ast.File, lines []
 	return out
 }
 
-// ----------------------------------------------------------------------
 // GOFASTR1406: X-Forwarded-Proto used as a scheme without an enum check.
-// ----------------------------------------------------------------------
 
-// Bug class: a reverse-proxy scheme header read with Header.Get and
-// spliced into output as a URL scheme. framework/uihost/agentready.go
-// resolveBaseURL shipped it (probe TestDiscoveryURLsIgnoreForwardedProto,
-// fixed a24928c1): the raw value reached the agent card's service URL
-// and the Link header, so one forged `X-Forwarded-Proto:
-// https://evil.example/p` painted an attacker-named origin into cacheable
-// discovery output. The fix — and framework/pluginhost/assets.go, which
-// never had the bug — is an exact "http"/"https" enum.
-//
-// The read is Get("X-Forwarded-Proto") on any receiver ending in .Header
-// AND on any bare identifier (h http.Header: the map handed to a helper
-// is the same header). The argument literal is the whole scope gate; the
-// reflection sink carries the precision, so a read that never reaches
-// output stays quiet.
-//
-// Deliberately silent on:
-//   - any function that compares THE VALUE — the get itself or one of
-//     its holders — against "http"/"https", however spelled: == / !=,
-//     strings.EqualFold, or a switch on the value. The enum is the
-//     contract; its position is not. A scheme comparison on any OTHER
-//     value (an outbound target.Scheme) is not a gate for this header
-//     and does not silence the rule;
-//   - Header.Set (writing the header outbound, as battery/relay does)
-//     and reads that are never reflected (a log line, a boolean);
-//   - values compared against any other literal ("", "HTTPS,http"):
-//     only the two legal schemes silence the rule;
-//   - _test.go and generated files (AppFiles already excludes both).
 func ruleForwardedProto(p *contracts.Pass, rel string, file *ast.File) []contracts.Diagnostic {
 	var out []contracts.Diagnostic
 	for _, fn := range functionsIn(file) {
-		var gets []*ast.CallExpr
-		ast.Inspect(fn.body, func(n ast.Node) bool {
-			if call, ok := forwardedProtoGet(n); ok {
-				gets = append(gets, call)
-			}
-			return true
-		})
-		if len(gets) == 0 {
-			continue
-		}
-		for _, get := range gets {
+		for _, get := range forwardedProtoGets(fn.body) {
 			holders := assignedIdents(fn.body, get)
-			if protoEnumChecked(fn.body, get, holders) {
-				continue
-			}
-			if !reflectedScheme(fn.body, get, holders) {
+			if protoEnumChecked(fn.body, get, holders) || !reflectedScheme(fn.body, get, holders) {
 				continue
 			}
 			d := diag(p, contracts.RuleForwardedProtoEnum, rel, get.Pos(),
@@ -697,23 +694,20 @@ func ruleForwardedProto(p *contracts.Pass, rel string, file *ast.File) []contrac
 	return out
 }
 
-// forwardedProtoGet matches Get("X-Forwarded-Proto") on a receiver
-// expression ending in .Header (r.Header) or on any bare identifier
-// (h http.Header: the header map as a helper parameter).
+func forwardedProtoGets(body ast.Node) []*ast.CallExpr {
+	var gets []*ast.CallExpr
+	ast.Inspect(body, func(n ast.Node) bool {
+		if call, ok := forwardedProtoGet(n); ok {
+			gets = append(gets, call)
+		}
+		return true
+	})
+	return gets
+}
+
 func forwardedProtoGet(n ast.Node) (*ast.CallExpr, bool) {
 	recv, method, call, ok := selectorCall(n)
-	if !ok || method != "Get" || len(call.Args) != 1 {
-		return nil, false
-	}
-	switch r := recv.(type) {
-	case *ast.SelectorExpr:
-		if r.Sel == nil || r.Sel.Name != "Header" {
-			return nil, false
-		}
-	case *ast.Ident:
-		// h.Get("X-Forwarded-Proto"): the map passed as a parameter.
-		// The reflection sink keeps this precise.
-	default:
+	if !ok || method != "Get" || len(call.Args) != 1 || !headerish(recv) {
 		return nil, false
 	}
 	lit, ok := call.Args[0].(*ast.BasicLit)
@@ -721,17 +715,9 @@ func forwardedProtoGet(n ast.Node) (*ast.CallExpr, bool) {
 		return nil, false
 	}
 	v, ok := stringLit(lit)
-	if !ok || !strings.EqualFold(v, "x-forwarded-proto") {
-		return nil, false
-	}
-	return call, true
+	return call, ok && strings.EqualFold(v, "x-forwarded-proto")
 }
 
-// protoEnumChecked reports whether the function body compares the header
-// value — the get call itself or one of its holders — against the
-// literal "http" or "https": == / !=, strings.EqualFold, or a switch
-// whose tag is the value. A scheme comparison on any other value does
-// not count: the gate must gate this value, not a neighbouring one.
 func protoEnumChecked(body ast.Node, call *ast.CallExpr, holders map[string]bool) bool {
 	touches := func(e ast.Expr) bool { return exprTouches(e, call, holders) }
 	checked := false
@@ -741,66 +727,69 @@ func protoEnumChecked(body ast.Node, call *ast.CallExpr, holders map[string]bool
 		}
 		switch v := n.(type) {
 		case *ast.BinaryExpr:
-			if v.Op != token.EQL && v.Op != token.NEQ {
-				return true
-			}
-			if lit, ok := v.X.(*ast.BasicLit); ok && isSchemeLit(lit) && touches(v.Y) {
-				checked = true
-			}
-			if lit, ok := v.Y.(*ast.BasicLit); ok && isSchemeLit(lit) && touches(v.X) {
-				checked = true
-			}
+			checked = isSchemeCompare(v, touches)
 		case *ast.CallExpr:
-			if sel, ok := v.Fun.(*ast.SelectorExpr); ok && sel.Sel != nil &&
-				strings.EqualFold(sel.Sel.Name, "EqualFold") {
-				for i, a := range v.Args {
-					lit, ok := a.(*ast.BasicLit)
-					if !ok || !isSchemeLit(lit) {
-						continue
-					}
-					for j, b := range v.Args {
-						if j != i && touches(b) {
-							checked = true
-						}
-					}
-				}
-			}
+			checked = isSchemeEqualFold(v, touches)
 		case *ast.SwitchStmt:
-			if !touches(v.Tag) {
-				return true
-			}
-			for _, cl := range v.Body.List {
-				cc, ok := cl.(*ast.CaseClause)
-				if !ok {
-					continue
-				}
-				for _, e := range cc.List {
-					if lit, ok := e.(*ast.BasicLit); ok && isSchemeLit(lit) {
-						checked = true
-					}
-				}
-			}
+			checked = isSchemeSwitch(v, touches)
 		}
 		return !checked
 	})
 	return checked
 }
 
-func isSchemeLit(lit *ast.BasicLit) bool {
-	if lit.Kind != token.STRING {
+func isSchemeCompare(v *ast.BinaryExpr, touches func(ast.Expr) bool) bool {
+	if v.Op != token.EQL && v.Op != token.NEQ {
+		return false
+	}
+	return isSchemeExpr(v.X) && touches(v.Y) || isSchemeExpr(v.Y) && touches(v.X)
+}
+
+func isSchemeEqualFold(v *ast.CallExpr, touches func(ast.Expr) bool) bool {
+	_, method, _, ok := selectorCall(v)
+	if !ok || !strings.EqualFold(method, "EqualFold") {
+		return false
+	}
+	for i, a := range v.Args {
+		if !isSchemeExpr(a) {
+			continue
+		}
+		for j, b := range v.Args {
+			if j != i && touches(b) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isSchemeSwitch(v *ast.SwitchStmt, touches func(ast.Expr) bool) bool {
+	if !touches(v.Tag) {
+		return false
+	}
+	for _, cl := range v.Body.List {
+		if cc, ok := cl.(*ast.CaseClause); ok {
+			for _, e := range cc.List {
+				if isSchemeExpr(e) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func isSchemeExpr(e ast.Expr) bool {
+	lit, ok := e.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
 		return false
 	}
 	v, ok := stringLit(lit)
 	return ok && (v == "http" || v == "https")
 }
 
-// reSchemeVar is the reflection sink the probe actually exploited: a
-// variable that ends up spliced where a scheme belongs.
 var reSchemeVar = regexp.MustCompile(`(?i)scheme|proto`)
 
-// assignedIdents collects the identifiers this call's result is assigned
-// to anywhere in the function, including `if u := Get(...)` inits, so the
-// one-hop `u := Get(...); scheme = u` shape is tracked too.
 func assignedIdents(body ast.Node, call *ast.CallExpr) map[string]bool {
 	holders := map[string]bool{}
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -820,12 +809,7 @@ func assignedIdents(body ast.Node, call *ast.CallExpr) map[string]bool {
 	return holders
 }
 
-// reflectedScheme reports whether the header value reaches output: the
-// call itself inside a concatenation, an assignment into a scheme-named
-// variable (directly or one hop through a holder), an argument to a URL
-// builder / the Scheme field of a composite literal, or an argument of
-// fmt.Sprintf/fmt.Fprintf whose format literal splices a scheme
-// position ("%s://%s") — the most common spelling of a built origin.
+// reflectedScheme reports whether the header value reaches output as a scheme.
 func reflectedScheme(body ast.Node, call *ast.CallExpr, holders map[string]bool) bool {
 	touches := func(e ast.Expr) bool { return exprTouches(e, call, holders) }
 	reflected := false
@@ -835,71 +819,67 @@ func reflectedScheme(body ast.Node, call *ast.CallExpr, holders map[string]bool)
 		}
 		switch v := n.(type) {
 		case *ast.BinaryExpr:
-			if v.Op == token.ADD && (touches(v.X) || touches(v.Y)) {
-				reflected = true
-			}
+			reflected = v.Op == token.ADD && (touches(v.X) || touches(v.Y))
 		case *ast.AssignStmt:
-			for i, lhs := range v.Lhs {
-				id, ok := lhs.(*ast.Ident)
-				if !ok || !reSchemeVar.MatchString(id.Name) {
-					continue
-				}
-				rhs := v.Rhs
-				if len(rhs) == i {
-					rhs = nil
-				} else if len(rhs) == len(v.Lhs) {
-					rhs = rhs[i : i+1]
-				}
-				for _, r := range rhs {
-					if touches(r) {
-						reflected = true
-					}
-				}
-			}
+			reflected = reflectedAssign(v, touches)
 		case *ast.CallExpr:
-			name := exprText(v.Fun)
-			if strings.Contains(strings.ToLower(name), "url") {
-				for _, a := range v.Args {
-					if touches(a) {
-						reflected = true
-					}
-				}
-			}
-			// fmt.Sprintf("%s://%s", u, host): the concatenation
-			// bug's most common spelling. Only scheme-bearing formats
-			// count — a format that merely logs the value is not a
-			// reflection. fmt.Fprintf(w, ...) included: the w first
-			// argument is never the value.
-			if fun, ok := callFunName(v); ok && (fun == "Sprintf" || fun == "Fprintf") && len(v.Args) > 1 {
-				if lit, ok := v.Args[0].(*ast.BasicLit); ok {
-					if f, ok := stringLit(lit); ok && strings.Contains(f, "://") {
-						for _, a := range v.Args[1:] {
-							if touches(a) {
-								reflected = true
-							}
-						}
-					}
-				}
-			}
+			reflected = reflectedCall(v, touches)
 		case *ast.CompositeLit:
-			for _, e := range v.Elts {
-				kv, ok := e.(*ast.KeyValueExpr)
-				if !ok {
-					continue
-				}
-				if key, ok := kv.Key.(*ast.Ident); ok && key.Name == "Scheme" && touches(kv.Value) {
-					reflected = true
-				}
-			}
+			eachKeyValue(v, func(k string, kv *ast.KeyValueExpr) {
+				reflected = reflected || (k == "Scheme" && touches(kv.Value))
+			})
 		}
 		return !reflected
 	})
 	return reflected
 }
 
-// callFunName returns the callee name of a call expression: the selector
-// method (fmt.Sprintf → Sprintf) or the bare identifier, honouring
-// import aliases. Dot-imported calls read the same either way.
+func reflectedAssign(v *ast.AssignStmt, touches func(ast.Expr) bool) bool {
+	for i, lhs := range v.Lhs {
+		id, ok := lhs.(*ast.Ident)
+		if !ok || !reSchemeVar.MatchString(id.Name) {
+			continue
+		}
+		rhs := v.Rhs
+		if len(rhs) == i {
+			rhs = nil
+		} else if len(rhs) == len(v.Lhs) {
+			rhs = rhs[i : i+1]
+		}
+		for _, r := range rhs {
+			if touches(r) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func anyExprTouches(args []ast.Expr, touches func(ast.Expr) bool) bool {
+	for _, a := range args {
+		if touches(a) {
+			return true
+		}
+	}
+	return false
+}
+
+func reflectedCall(v *ast.CallExpr, touches func(ast.Expr) bool) bool {
+	if strings.Contains(strings.ToLower(exprText(v.Fun)), "url") && anyExprTouches(v.Args, touches) {
+		return true
+	}
+	fun, ok := callFunName(v)
+	if !ok || (fun != "Sprintf" && fun != "Fprintf") || len(v.Args) <= 1 {
+		return false
+	}
+	lit, ok := v.Args[0].(*ast.BasicLit)
+	if !ok {
+		return false
+	}
+	f, ok := stringLit(lit)
+	return ok && strings.Contains(f, "://") && anyExprTouches(v.Args[1:], touches)
+}
+
 func callFunName(call *ast.CallExpr) (string, bool) {
 	switch fun := call.Fun.(type) {
 	case *ast.SelectorExpr:
@@ -912,8 +892,6 @@ func callFunName(call *ast.CallExpr) (string, bool) {
 	return "", false
 }
 
-// exprTouches reports whether e contains the call node or one of the
-// holder identifiers (in plain identifier position, not as a selector).
 func exprTouches(e ast.Expr, call *ast.CallExpr, holders map[string]bool) bool {
 	switch v := e.(type) {
 	case *ast.Ident:
@@ -927,10 +905,10 @@ func exprTouches(e ast.Expr, call *ast.CallExpr, holders map[string]bool) bool {
 				return true
 			}
 		}
-	case *ast.SelectorExpr:
-		return exprTouches(v.X, call, holders)
 	case *ast.BinaryExpr:
 		return exprTouches(v.X, call, holders) || exprTouches(v.Y, call, holders)
+	case *ast.SelectorExpr:
+		return exprTouches(v.X, call, holders)
 	case *ast.ParenExpr:
 		return exprTouches(v.X, call, holders)
 	case *ast.UnaryExpr:
@@ -943,80 +921,10 @@ func exprTouches(e ast.Expr, call *ast.CallExpr, holders map[string]bool) bool {
 	return false
 }
 
-// ----------------------------------------------------------------------
-// GOFASTR1407: raw JSON decoding of a request body outside the binder.
-// ----------------------------------------------------------------------
+// GOFASTR1407: raw JSON decoding of a request body or client frame outside the binder.
 
-// Bug class: client-controlled JSON decoded with encoding/json's
-// default semantics anywhere other than core/handler, which owns the
-// strict binder. battery/auth decoded login and register bodies with
-// json.NewDecoder (probe TestLoginJSONStrictTopLevelKeys, fixed
-// 4b7a25d2): stdlib keeps the LAST duplicate key and folds key case,
-// while form parsing keeps the FIRST, so {"email":A,"EMAIL":B}
-// authenticated a different identity depending on Content-Type. The
-// smuggled body resolves by parser accident, which is the whole
-// attack. A websocket frame decoded the same way (control/ws
-// handleText, probes TestHarnessWsRedRejectsDuplicateKeys /
-// TestHarnessMcpRedRejectsDuplicateKeys) dispatches a frame a
-// first-read intermediary parsed differently.
-//
-// Taint is computed package-wide (one directory), because both real
-// sites ferry the bytes across files: the harness mcpserver buffers
-// r.Body in http.go handlePOST, hands the reader to Server.WithIO in
-// server.go, which stores it in a field Server.Serve scans line by
-// line into Server.handle's json.Unmarshal; control/ws Conn.run reads
-// a frame and passes the payload to Conn.handleText's json.Unmarshal.
-// A fixpoint over every function in the package propagates: a request
-// body read (io.ReadAll(r.Body), http.MaxBytesReader chains), a
-// websocket frame read (wsFrameReads), a body-derived argument at a
-// call to a same-package function or method (tainting that callee's
-// parameter), a body-derived value stored into a struct field
-// (tainting that field name), and bare-name helper FUNCTIONS whose
-// return expressions are body-derived (readBody(r) taints its result
-// at every call in the package). Taint reaches a call's RESULT only
-// through readerWrapper calls and that helper ferry: an arbitrary call
-// that merely receives tainted arguments (the module proxy's
-// peer.CallWithID) returns its own output, not the body. A helper
-// whose return calls another helper is not followed further.
-//
-// Deliberately silent on:
-//   - core/handler/**, which owns handler.Bind and its duplicate-key
-//     walk — the strict binder itself decodes raw bytes by design;
-//   - decodes whose bytes never came from a request body or client
-//     frame: resp.Body of an outbound call, queue and pub-sub
-//     payloads, files, JWT segments;
-//   - a decoder used only as a strict top-level key walk: Token/More
-//     iteration whose only Decode targets a json.RawMessage skip
-//     value (battery/auth rejectAmbiguousTopLevelKeys, crud
-//     checkEnvelopeKeys). The walk IS the fix posture, not the bug;
-//     the Unmarshal of the vetted bytes that follows it carries an
-//     allow directive naming why, the repo's recorded convention for
-//     that decision;
-//   - other packages: taint stops at the directory edge, and methods
-//     are matched by name only within it;
-//   - frame sources beyond the spellings this repo actually uses: the
-//     list is deliberately closed. It now covers, besides control/ws
-//     Conn.readFrame, the three spellings the round-5 probes found: a
-//     zero-argument Read() in a file that imports core/stream (whose
-//     (*WebSocketConn).Read returns one inbound frame — battery/rtc,
-//     examples/webmcp-remote-assist), the child stdout of a spawned
-//     process (cmd.StdoutPipe(), whose result may be ferried through a
-//     struct field — harness mcpclient), os.Stdin, and a bufio.Scanner
-//     built over an io.Reader/net.Conn parameter of a framing
-//     constructor and stored in a field (core/moduleproto Codec.scan,
-//     transport-neutral by contract: the supervisor wires stdin, a
-//     net.Conn, or a pipe into that parameter). A list of guessed
-//     library names would taint by coincidence;
-//   - a call that merely RECEIVES tainted arguments returning its own
-//     output, with one exception: a method whose receiver type holds a
-//     tainted field returns bytes from that source (mcpclient
-//     Client.Call sits on Client.stdout, so its result is the child's
-//     response). The receiver type's OWN fields are the evidence, not
-//     the call's arguments;
-//   - _test.go and generated files (AppFiles already excludes both);
-//   - any site annotated //gofastr:allow(GOFASTR1407) <why>, which is
-//     how a transport that accepts a JSON-RPC envelope object as-is
-//     records that decision.
+const jsonexactPath = "github.com/DonaldMurillo/gofastr/internal/jsonexact"
+
 func ruleRawJSONBody(p *contracts.Pass, rel string, file *ast.File) []contracts.Diagnostic {
 	if rel == "core/handler" || strings.HasPrefix(rel, "core/handler/") {
 		return nil
@@ -1026,30 +934,11 @@ func ruleRawJSONBody(p *contracts.Pass, rel string, file *ast.File) []contracts.
 	var out []contracts.Diagnostic
 	for _, fn := range functionsIn(file) {
 		reqs := httpRequestParamNames(fn.node, aliases)
-		var seeds map[string]taintKind
-		if decl, ok := fn.node.(*ast.FuncDecl); ok {
-			seeds = pkg.paramTaint[decl]
-		}
-		tainted := taintFromBody(fn.body, reqs, pkg.helpers, seeds, pkg.fields, aliases, pkg)
+		tainted := taintFromBody(fn.body, reqs, pkg.helpers, pkg.seedsFor(fn.node), pkg.fields, aliases, pkg)
 		ast.Inspect(fn.body, func(n ast.Node) bool {
-			if call, ok := qualifiedCall(n, aliases, "encoding/json", "NewDecoder"); ok && len(call.Args) == 1 {
-				if k := exprFromRequestBody(call.Args[0], tainted, reqs, pkg.fields, aliases); k != 0 && !isKeyWalk(fn.body, call, aliases) {
-					out = append(out, rawJSONDiag(p, rel, call, k))
-				}
-			}
-			if call, ok := qualifiedCall(n, aliases, "encoding/json", "Unmarshal"); ok && len(call.Args) > 0 {
+			if call, ok := rawJSONSinkCall(n, fn.body, aliases); ok {
 				if k := exprFromRequestBody(call.Args[0], tainted, reqs, pkg.fields, aliases); k != 0 {
 					out = append(out, rawJSONDiag(p, rel, call, k))
-				}
-			}
-			// jsonexact keeps numbers exact and nothing more: it is a
-			// json.Decoder underneath, with the same last-duplicate-wins
-			// and case-folded keys, so it is the same sink.
-			for _, name := range []string{"Unmarshal", "Decode"} {
-				if call, ok := qualifiedCall(n, aliases, jsonexactPath, name); ok && len(call.Args) > 0 {
-					if k := exprFromRequestBody(call.Args[0], tainted, reqs, pkg.fields, aliases); k != 0 {
-						out = append(out, rawJSONDiag(p, rel, call, k))
-					}
 				}
 			}
 			return true
@@ -1058,9 +947,20 @@ func ruleRawJSONBody(p *contracts.Pass, rel string, file *ast.File) []contracts.
 	return out
 }
 
-// jsonexactPath is the lossless-number decoder the floatnum analyzer
-// recommends; GOFASTR1407 treats its byte decoders like json.Unmarshal.
-const jsonexactPath = "github.com/DonaldMurillo/gofastr/internal/jsonexact"
+func rawJSONSinkCall(n ast.Node, body ast.Node, aliases map[string]string) (*ast.CallExpr, bool) {
+	if call, ok := qualifiedCall(n, aliases, "encoding/json", "NewDecoder"); ok && len(call.Args) == 1 && !isKeyWalk(body, call, aliases) {
+		return call, true
+	}
+	if call, ok := qualifiedCall(n, aliases, "encoding/json", "Unmarshal"); ok && len(call.Args) > 0 {
+		return call, true
+	}
+	for _, name := range []string{"Unmarshal", "Decode"} {
+		if call, ok := qualifiedCall(n, aliases, jsonexactPath, name); ok && len(call.Args) > 0 {
+			return call, true
+		}
+	}
+	return nil, false
+}
 
 func rawJSONDiag(p *contracts.Pass, rel string, call *ast.CallExpr, k taintKind) contracts.Diagnostic {
 	const fix = "decode via handler.Bind or a strict top-level key walk (battery/auth decodeJSONLimitedStrict is the model)"
@@ -1079,15 +979,11 @@ func rawJSONDiag(p *contracts.Pass, rel string, call *ast.CallExpr, k taintKind)
 	return d
 }
 
-// funcScope is one function declaration or literal with a body.
 type funcScope struct {
 	node ast.Node
 	body *ast.BlockStmt
 }
 
-// functionsIn returns every function and function literal in the file.
-// Literals are included because handlers are closures more often than
-// named methods.
 func functionsIn(file *ast.File) []*funcScope {
 	var out []*funcScope
 	ast.Inspect(file, func(n ast.Node) bool {
@@ -1104,51 +1000,43 @@ func functionsIn(file *ast.File) []*funcScope {
 	return out
 }
 
-// httpRequestParamNames returns the names of parameters typed
-// *http.Request, honouring the file's import alias for net/http.
-func httpRequestParamNames(fn ast.Node, aliases map[string]string) map[string]bool {
-	httpAlias := map[string]bool{}
-	for name, path := range aliases {
-		if path == "net/http" {
-			httpAlias[name] = true
-		}
-	}
-	if len(httpAlias) == 0 {
-		return nil
-	}
-	var ft *ast.FuncType
+func funcTypeOf(fn ast.Node) *ast.FuncType {
 	switch v := fn.(type) {
 	case *ast.FuncDecl:
-		ft = v.Type
+		return v.Type
 	case *ast.FuncLit:
-		ft = v.Type
-	default:
-		return nil
+		return v.Type
 	}
+	return nil
+}
+
+func httpRequestParamNames(fn ast.Node, aliases map[string]string) map[string]bool {
+	ft := funcTypeOf(fn)
 	if ft == nil || ft.Params == nil {
 		return nil
 	}
 	names := map[string]bool{}
-	for _, param := range ft.Params.List {
-		star, ok := param.Type.(*ast.StarExpr)
-		if !ok {
-			continue
+	eachParam(ft.Params, func(_ int, name string, typ ast.Expr) {
+		if isHTTPRequestPtr(typ, aliases) {
+			names[name] = true
 		}
-		sel, ok := star.X.(*ast.SelectorExpr)
-		if !ok || sel.Sel == nil || sel.Sel.Name != "Request" {
-			continue
-		}
-		if pkg, ok := sel.X.(*ast.Ident); ok && httpAlias[pkg.Name] {
-			for _, name := range param.Names {
-				names[name.Name] = true
-			}
-		}
-	}
+	})
 	return names
 }
 
-// taintKind says which client-controlled source bytes carry: a request
-// body, an inbound websocket frame, or both.
+func isHTTPRequestPtr(typ ast.Expr, aliases map[string]string) bool {
+	star, ok := typ.(*ast.StarExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := star.X.(*ast.SelectorExpr)
+	if !ok || sel.Sel == nil || sel.Sel.Name != "Request" {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	return ok && aliases[pkg.Name] == "net/http"
+}
+
 type taintKind uint8
 
 const (
@@ -1156,229 +1044,186 @@ const (
 	taintFrame
 )
 
-// rawJSONPkg is the package-wide taint context for one Go package (one
-// directory of app files): the parsed files, their import aliases, the
-// bare-name body-reading helpers, the fixpoint-derived taint of
-// function parameters and struct field names, and the type-shape index
-// (struct field names by type, receiver type by method name) the frame
-// ferries need. Computed once per pass, shared by every file of the
-// package.
+// rawJSONPkg is the package-wide taint context for one directory, computed once per pass.
 type rawJSONPkg struct {
-	files      map[string]*ast.File
-	aliases    map[string]map[string]string
-	helpers    map[string]bool
-	paramTaint map[*ast.FuncDecl]map[string]taintKind
-	fields     map[string]taintKind
-	// structFields maps each declared struct type name to its field
-	// names; methodRecv maps a method name to its receivers' base type
-	// names. Both are name-based (no types here), which suffices
-	// because the sink keeps a coincidence cheap.
+	files        map[string]*ast.File
+	aliases      map[string]map[string]string
+	helpers      map[string]bool
+	paramTaint   map[*ast.FuncDecl]map[string]taintKind
+	fields       map[string]taintKind
 	structFields map[string]map[string]bool
 	methodRecv   map[string][]string
-	// sourceFields names the fields that hold a client-controlled
-	// SOURCE directly (a child's stdout, os.Stdin, a seeded scanner),
-	// populated before the general fixpoint and never fed by it. The
-	// method-result ferry reads only these: letting it read the general
-	// field map made every literal built from a decoded frame taint
-	// error-struct field names (Message, cause, fatal…), which made
-	// every method of every such type return taint — one round of
-	// amplification fanned moduleproto Peer.Call and framework
-	// fanout.Unwrap into findings neither site earned.
+	// sourceFields hold a client-controlled source directly; only they feed methodResultTaint.
 	sourceFields map[string]bool
 }
 
-// rawJSONPackageTaint returns the package context for rel's directory,
-// computing it once per pass. The fixpoint: taint originates at
-// request-body reads, frame reads, tainted parameters, and tainted
-// fields; it flows through local assignments (taintFromBody), into the
-// parameters of same-package callees when a tainted value is passed at
-// a call site, and into struct field names when a tainted value is
-// stored in a field. Methods are matched by method name within the
-// package; two types sharing one method name is rare, and the sink (a
-// stdlib json decode of the parameter) keeps a coincidence cheap.
+func (pkg *rawJSONPkg) seedsFor(node ast.Node) map[string]taintKind {
+	if decl, ok := node.(*ast.FuncDecl); ok {
+		return pkg.paramTaint[decl]
+	}
+	return nil
+}
+
 func rawJSONPackageTaint(p *contracts.Pass, rel string) *rawJSONPkg {
 	dir := path.Dir(rel)
-	v := p.Memo("rawjsonbody.package:"+dir, func() any {
+	return memoVal(p, "rawjsonbody.package:"+dir, func() *rawJSONPkg {
 		pkg := &rawJSONPkg{
-			files:      map[string]*ast.File{},
-			aliases:    map[string]map[string]string{},
-			paramTaint: map[*ast.FuncDecl]map[string]taintKind{},
-			fields:     map[string]taintKind{},
+			files: map[string]*ast.File{}, aliases: map[string]map[string]string{},
+			paramTaint: map[*ast.FuncDecl]map[string]taintKind{}, fields: map[string]taintKind{},
 		}
-		for _, f := range p.AppFiles() {
-			if path.Dir(f.Rel) != dir {
-				continue
-			}
-			af, ok := p.AST(f.Rel)
-			if !ok {
-				continue
-			}
-			pkg.files[f.Rel] = af
-			pkg.aliases[f.Rel] = importAliases(af)
+		for _, pf := range pkgAppFiles(p, dir) {
+			pkg.files[pf.rel] = pf.file
+			pkg.aliases[pf.rel] = importAliases(pf.file)
 		}
 		pkg.indexTypes()
 		seedSourceFields(pkg)
 		seedScannerFields(pkg)
 		pkg.helpers = packageBodyReaders(pkg)
-		targets := packageCallTargets(pkg)
-		for changed := true; changed; {
-			changed = false
-			for fileRel, af := range pkg.files {
-				aliases := pkg.aliases[fileRel]
-				for _, fn := range functionsIn(af) {
-					reqs := httpRequestParamNames(fn.node, aliases)
-					var seeds map[string]taintKind
-					if decl, ok := fn.node.(*ast.FuncDecl); ok {
-						seeds = pkg.paramTaint[decl]
-					}
-					tainted := taintFromBody(fn.body, reqs, pkg.helpers, seeds, pkg.fields, aliases, pkg)
-					// A tainted argument at a call site taints the
-					// same-package callee's parameter: s.WithIO(in)
-					// with body-derived in, c.handleText(payload)
-					// with frame-derived payload.
-					ast.Inspect(fn.body, func(n ast.Node) bool {
-						call, ok := n.(*ast.CallExpr)
-						if !ok {
-							return true
-						}
-						var name string
-						isMethod := false
-						switch fun := call.Fun.(type) {
-						case *ast.Ident:
-							name = fun.Name
-						case *ast.SelectorExpr:
-							if fun.Sel != nil {
-								name, isMethod = fun.Sel.Name, true
-							}
-						}
-						if name == "" {
-							return true
-						}
-						for _, decl := range targets[name] {
-							if (decl.Recv != nil) != isMethod || decl.Type == nil || decl.Type.Params == nil {
-								continue
-							}
-							for i, arg := range call.Args {
-								if i >= len(decl.Type.Params.List) {
-									break
-								}
-								k := exprFromRequestBody(arg, tainted, reqs, pkg.fields, aliases)
-								if k == 0 {
-									continue
-								}
-								if pkg.paramTaint[decl] == nil {
-									pkg.paramTaint[decl] = map[string]taintKind{}
-								}
-								for _, param := range decl.Type.Params.List[i].Names {
-									if pkg.paramTaint[decl][param.Name]&k != k {
-										pkg.paramTaint[decl][param.Name] |= k
-										changed = true
-									}
-								}
-							}
-						}
-						return true
-					})
-					// A tainted value stored in a field taints that
-					// field name for the whole package: s.in = in is
-					// how the buffered body reaches another file. The
-					// request's OWN Body swap (r.Body = MaxBytesReader)
-					// is not a byte-holding field: recording it would
-					// taint every X.Body read in the package, and an
-					// outbound resp.Body is not a request body.
-					ast.Inspect(fn.body, func(n ast.Node) bool {
-						a, ok := n.(*ast.AssignStmt)
-						if !ok || len(a.Lhs) != len(a.Rhs) {
-							return true
-						}
-						for i, lhs := range a.Lhs {
-							sel, ok := lhs.(*ast.SelectorExpr)
-							if !ok || sel.Sel == nil {
-								continue
-							}
-							if id, ok := sel.X.(*ast.Ident); ok && reqs[id.Name] && sel.Sel.Name == "Body" {
-								continue
-							}
-							k := exprFromRequestBody(a.Rhs[i], tainted, reqs, pkg.fields, aliases)
-							if k == 0 {
-								continue
-							}
-							if pkg.fields[sel.Sel.Name]&k != k {
-								pkg.fields[sel.Sel.Name] |= k
-								changed = true
-							}
-						}
-						return true
-					})
-					// The composite-literal spelling of the same store:
-					// cl := &Client{stdout: pipe} taints field stdout
-					// exactly like cl.stdout = pipe would. Both real
-					// frame sites (harness mcpclient Client, moduleproto
-					// Codec) ferry the source through a constructor
-					// literal, so the ferry has to see both spellings.
-					ast.Inspect(fn.body, func(n ast.Node) bool {
-						lit, ok := n.(*ast.CompositeLit)
-						if !ok {
-							return true
-						}
-						for _, elt := range lit.Elts {
-							kv, ok := elt.(*ast.KeyValueExpr)
-							if !ok {
-								continue
-							}
-							key, ok := kv.Key.(*ast.Ident)
-							if !ok {
-								continue // a map literal keys by value
-							}
-							k := exprFromRequestBody(kv.Value, tainted, reqs, pkg.fields, aliases)
-							if k == 0 {
-								continue
-							}
-							if pkg.fields[key.Name]&k != k {
-								pkg.fields[key.Name] |= k
-								changed = true
-							}
-						}
-						return true
-					})
+		pkg.propagateFixpoint(packageCallTargets(pkg))
+		return pkg
+	})
+}
+
+func (pkg *rawJSONPkg) propagateFixpoint(targets map[string][]*ast.FuncDecl) {
+	for changed := true; changed; {
+		changed = false
+		for fileRel, af := range pkg.files {
+			aliases := pkg.aliases[fileRel]
+			for _, fn := range functionsIn(af) {
+				if pkg.propagateFunc(fn, aliases, targets) {
+					changed = true
 				}
 			}
 		}
-		return pkg
-	})
-	pkg, _ := v.(*rawJSONPkg)
-	return pkg
+	}
 }
 
-// packageCallTargets indexes the package's function declarations by
-// name. Bare functions and methods share the index; a call site picks
-// the side its shape can reach.
+func (pkg *rawJSONPkg) propagateFunc(fn *funcScope, aliases map[string]string, targets map[string][]*ast.FuncDecl) bool {
+	reqs := httpRequestParamNames(fn.node, aliases)
+	tainted := taintFromBody(fn.body, reqs, pkg.helpers, pkg.seedsFor(fn.node), pkg.fields, aliases, pkg)
+	changed := false
+	ast.Inspect(fn.body, func(n ast.Node) bool {
+		switch v := n.(type) {
+		case *ast.CallExpr:
+			if pkg.propagateCallArgs(v, targets, tainted, reqs, aliases) {
+				changed = true
+			}
+		case *ast.AssignStmt:
+			if pkg.propagateFieldAssign(v, tainted, reqs, aliases) {
+				changed = true
+			}
+		case *ast.CompositeLit:
+			if pkg.propagateCompositeFields(v, tainted, reqs, aliases) {
+				changed = true
+			}
+		}
+		return true
+	})
+	return changed
+}
+
+func (pkg *rawJSONPkg) propagateCallArgs(call *ast.CallExpr, targets map[string][]*ast.FuncDecl, tainted map[string]taintKind, reqs map[string]bool, aliases map[string]string) bool {
+	name, isMethod := callNameAndKind(call)
+	if name == "" {
+		return false
+	}
+	changed := false
+	for _, decl := range targets[name] {
+		if (decl.Recv != nil) == isMethod && decl.Type != nil && decl.Type.Params != nil {
+			if pkg.taintTargetArgs(decl, call.Args, tainted, reqs, aliases) {
+				changed = true
+			}
+		}
+	}
+	return changed
+}
+
+func (pkg *rawJSONPkg) taintTargetArgs(decl *ast.FuncDecl, args []ast.Expr, tainted map[string]taintKind, reqs map[string]bool, aliases map[string]string) bool {
+	changed := false
+	for i, arg := range args {
+		if i >= len(decl.Type.Params.List) {
+			break
+		}
+		if k := exprFromRequestBody(arg, tainted, reqs, pkg.fields, aliases); k != 0 {
+			if pkg.taintParamGroup(decl, decl.Type.Params.List[i], k) {
+				changed = true
+			}
+		}
+	}
+	return changed
+}
+
+func (pkg *rawJSONPkg) taintParamGroup(decl *ast.FuncDecl, group *ast.Field, k taintKind) bool {
+	if pkg.paramTaint[decl] == nil {
+		pkg.paramTaint[decl] = map[string]taintKind{}
+	}
+	changed := false
+	for _, param := range group.Names {
+		if pkg.paramTaint[decl][param.Name]&k != k {
+			pkg.paramTaint[decl][param.Name] |= k
+			changed = true
+		}
+	}
+	return changed
+}
+
+func (pkg *rawJSONPkg) propagateFieldAssign(a *ast.AssignStmt, tainted map[string]taintKind, reqs map[string]bool, aliases map[string]string) bool {
+	if len(a.Lhs) != len(a.Rhs) {
+		return false
+	}
+	changed := false
+	for i, lhs := range a.Lhs {
+		sel, ok := lhs.(*ast.SelectorExpr)
+		if !ok || sel.Sel == nil {
+			continue
+		}
+		if id, ok := sel.X.(*ast.Ident); ok && reqs[id.Name] && sel.Sel.Name == "Body" {
+			continue
+		}
+		if k := exprFromRequestBody(a.Rhs[i], tainted, reqs, pkg.fields, aliases); k != 0 && pkg.fields[sel.Sel.Name]&k != k {
+			pkg.fields[sel.Sel.Name] |= k
+			changed = true
+		}
+	}
+	return changed
+}
+
+func (pkg *rawJSONPkg) propagateCompositeFields(lit *ast.CompositeLit, tainted map[string]taintKind, reqs map[string]bool, aliases map[string]string) bool {
+	changed := false
+	eachKeyValue(lit, func(k string, kv *ast.KeyValueExpr) {
+		if tk := exprFromRequestBody(kv.Value, tainted, reqs, pkg.fields, aliases); tk != 0 && pkg.fields[k]&tk != tk {
+			pkg.fields[k] |= tk
+			changed = true
+		}
+	})
+	return changed
+}
+
+func callNameAndKind(call *ast.CallExpr) (string, bool) {
+	switch fun := call.Fun.(type) {
+	case *ast.Ident:
+		return fun.Name, false
+	case *ast.SelectorExpr:
+		if fun.Sel != nil {
+			return fun.Sel.Name, true
+		}
+	}
+	return "", false
+}
+
 func packageCallTargets(pkg *rawJSONPkg) map[string][]*ast.FuncDecl {
 	targets := map[string][]*ast.FuncDecl{}
 	for _, af := range pkg.files {
 		for _, fn := range functionsIn(af) {
-			decl, ok := fn.node.(*ast.FuncDecl)
-			if !ok || decl.Name == nil {
-				continue
+			if decl, ok := fn.node.(*ast.FuncDecl); ok && decl.Name != nil {
+				targets[decl.Name.Name] = append(targets[decl.Name.Name], decl)
 			}
-			targets[decl.Name.Name] = append(targets[decl.Name.Name], decl)
 		}
 	}
 	return targets
 }
 
-// taintFromBody computes which local identifiers hold client-controlled
-// bytes, to a fixpoint: body := MaxBytesReader(w, r.Body, n) then
-// raw, err := io.ReadAll(body) leaves both body and raw tainted. Plain
-// assignments are tracked, plus package-wide helper ferries (helpers,
-// from packageBodyReaders): raw, err := readBody(r) taints raw when
-// readBody's returns are body-derived. seeds carries parameters that
-// arrived tainted at a call site in this package; fields carries
-// struct field names holding tainted bytes somewhere in the package.
-// aliases and pkg carry the frame arms: the import gate for the
-// zero-argument Read() spelling, and the receiver-shape index behind
-// methodResultTaint (pkg may be nil while the package context is still
-// being built).
+// taintFromBody returns the locals holding client-controlled bytes, to a fixpoint.
 func taintFromBody(body ast.Node, reqs map[string]bool, helpers map[string]bool, seeds map[string]taintKind, fields map[string]taintKind, aliases map[string]string, pkg *rawJSONPkg) map[string]taintKind {
 	var assigns []*ast.AssignStmt
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -1394,70 +1239,59 @@ func taintFromBody(body ast.Node, reqs map[string]bool, helpers map[string]bool,
 	for changed := true; changed; {
 		changed = false
 		for _, a := range assigns {
-			var k taintKind
-			for _, rhs := range a.Rhs {
-				k |= exprFromRequestBody(rhs, tainted, reqs, fields, aliases)
-				if call, ok := rhs.(*ast.CallExpr); ok {
-					if len(helpers) > 0 {
-						k |= helperCallTainted(call, tainted, reqs, fields, helpers, aliases)
-					}
-					k |= frameReadKind(call, aliases)
-					if pkg != nil {
-						k |= pkg.methodResultTaint(call)
-					}
-				}
-			}
-			if k == 0 {
-				continue
-			}
-			for _, lhs := range a.Lhs {
-				if id, ok := lhs.(*ast.Ident); ok && tainted[id.Name]&k != k {
-					tainted[id.Name] |= k
-					changed = true
-				}
+			if k := assignRHSTaint(a.Rhs, tainted, reqs, helpers, fields, aliases, pkg); k != 0 && taintAssignLHS(a.Lhs, k, tainted) {
+				changed = true
 			}
 		}
 	}
 	return tainted
 }
 
-// indexTypes fills the type-shape index: every struct type's field
-// names, and every method's receiver base type name. Name-based on
-// purpose — the sink keeps a coincidence cheap, and this spares the
-// analyzer a type check it cannot do.
+func taintAssignLHS(lhs []ast.Expr, k taintKind, tainted map[string]taintKind) bool {
+	changed := false
+	for _, e := range lhs {
+		if id, ok := e.(*ast.Ident); ok && tainted[id.Name]&k != k {
+			tainted[id.Name] |= k
+			changed = true
+		}
+	}
+	return changed
+}
+
+func assignRHSTaint(rhs []ast.Expr, tainted map[string]taintKind, reqs, helpers map[string]bool, fields map[string]taintKind, aliases map[string]string, pkg *rawJSONPkg) taintKind {
+	var k taintKind
+	for _, r := range rhs {
+		k |= exprFromRequestBody(r, tainted, reqs, fields, aliases)
+		if call, ok := r.(*ast.CallExpr); ok {
+			if len(helpers) > 0 {
+				k |= helperCallTainted(call, tainted, reqs, fields, helpers, aliases)
+			}
+			k |= frameReadKind(call, aliases)
+			if pkg != nil {
+				k |= pkg.methodResultTaint(call)
+			}
+		}
+	}
+	return k
+}
+
 func (pkg *rawJSONPkg) indexTypes() {
 	pkg.structFields = map[string]map[string]bool{}
 	pkg.methodRecv = map[string][]string{}
 	pkg.sourceFields = map[string]bool{}
 	for _, af := range pkg.files {
-		for _, decl := range af.Decls {
-			gen, ok := decl.(*ast.GenDecl)
-			if !ok {
-				continue
-			}
-			for _, spec := range gen.Specs {
-				ts, ok := spec.(*ast.TypeSpec)
-				if !ok || ts.Name == nil {
-					continue
-				}
-				st, ok := ts.Type.(*ast.StructType)
-				if !ok || st.Fields == nil {
-					continue
-				}
-				fields := map[string]bool{}
-				for _, fld := range st.Fields.List {
-					for _, name := range fld.Names {
-						fields[name.Name] = true
-					}
-				}
-				pkg.structFields[ts.Name.Name] = fields
-			}
+		pkg.indexFileTypes(af)
+	}
+}
+
+func (pkg *rawJSONPkg) indexFileTypes(af *ast.File) {
+	for _, decl := range af.Decls {
+		if gen, ok := decl.(*ast.GenDecl); ok {
+			pkg.indexStructSpecs(gen)
 		}
-		for _, fn := range functionsIn(af) {
-			d, ok := fn.node.(*ast.FuncDecl)
-			if !ok || d.Recv == nil || d.Name == nil || len(d.Recv.List) == 0 {
-				continue
-			}
+	}
+	for _, fn := range functionsIn(af) {
+		if d, ok := fn.node.(*ast.FuncDecl); ok && d.Recv != nil && d.Name != nil && len(d.Recv.List) > 0 {
 			if base := recvBaseName(d); base != "" {
 				pkg.methodRecv[d.Name.Name] = append(pkg.methodRecv[d.Name.Name], base)
 			}
@@ -1465,16 +1299,22 @@ func (pkg *rawJSONPkg) indexTypes() {
 	}
 }
 
-// methodResultTaint reports the taint a call's RESULT carries when the
-// callee is a method of a type that holds a client-controlled SOURCE in
-// a field: mcpclient Client stores the child's stdout, so Client.Call's
-// result is the child's response — bytes as client-controlled as a
-// frame. Only sourceFields (seeded before the fixpoint, never fed by
-// it) qualify: the general field map holds decoded values too, and
-// feeding those back made every literal-built error struct taint its
-// field names and every method of every such type return taint.
-// Methods are matched by name within the package, the existing
-// convention; the receiver type's own fields are the evidence.
+func (pkg *rawJSONPkg) indexStructSpecs(gen *ast.GenDecl) {
+	for _, spec := range gen.Specs {
+		ts, ok := spec.(*ast.TypeSpec)
+		if !ok || ts.Name == nil {
+			continue
+		}
+		st, ok := ts.Type.(*ast.StructType)
+		if !ok || st.Fields == nil {
+			continue
+		}
+		fields := map[string]bool{}
+		eachParam(st.Fields, func(_ int, name string, _ ast.Expr) { fields[name] = true })
+		pkg.structFields[ts.Name.Name] = fields
+	}
+}
+
 func (pkg *rawJSONPkg) methodResultTaint(call *ast.CallExpr) taintKind {
 	if len(pkg.sourceFields) == 0 || pkg.structFields == nil {
 		return 0
@@ -1493,120 +1333,89 @@ func (pkg *rawJSONPkg) methodResultTaint(call *ast.CallExpr) taintKind {
 	return 0
 }
 
-// seedSourceFields records the struct fields that hold a frame source
-// DIRECTLY, before the general fixpoint runs: pipe, err := c.StdoutPipe()
-// then &Client{stdout: pipe} (or cl.stdout = pipe), and a scanner built
-// over os.Stdin stored the same way. One bounded pass over local
-// assignments per function; nothing from the general field map or the
-// method ferry feeds back in.
-func seedSourceFields(pkg *rawJSONPkg) {
-	var direct func(e ast.Expr, tainted map[string]bool, aliases map[string]string) bool
-	direct = func(e ast.Expr, tainted map[string]bool, aliases map[string]string) bool {
-		switch v := e.(type) {
-		case *ast.Ident:
-			return tainted[v.Name]
-		case *ast.CallExpr:
-			if frameReadKind(v, aliases) != 0 {
-				return true
-			}
-			if sel, ok := v.Fun.(*ast.SelectorExpr); ok && sel.Sel != nil && readerWrapper[sel.Sel.Name] {
-				if direct(sel.X, tainted, aliases) {
-					return true
-				}
-				for _, a := range v.Args {
-					if direct(a, tainted, aliases) {
-						return true
-					}
-				}
-			}
-		case *ast.SelectorExpr:
-			if v.Sel != nil && v.Sel.Name == "Stdin" {
-				if id, ok := v.X.(*ast.Ident); ok {
-					if p := aliases[id.Name]; p == "os" || strings.HasSuffix(p, "/os") || id.Name == "os" {
-						return true
-					}
-				}
-			}
-		case *ast.ParenExpr:
-			return direct(v.X, tainted, aliases)
-		case *ast.UnaryExpr:
-			return direct(v.X, tainted, aliases)
-		}
+func directSourceExpr(e ast.Expr, tainted map[string]bool, aliases map[string]string) bool {
+	switch v := e.(type) {
+	case *ast.Ident:
+		return tainted[v.Name]
+	case *ast.CallExpr:
+		return directSourceCall(v, tainted, aliases)
+	case *ast.SelectorExpr:
+		return isOSStdin(v, aliases)
+	case *ast.ParenExpr:
+		return directSourceExpr(v.X, tainted, aliases)
+	case *ast.UnaryExpr:
+		return directSourceExpr(v.X, tainted, aliases)
+	}
+	return false
+}
+
+func directSourceCall(v *ast.CallExpr, tainted map[string]bool, aliases map[string]string) bool {
+	if frameReadKind(v, aliases) != 0 {
+		return true
+	}
+	sel, ok := v.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel == nil || !readerWrapper[sel.Sel.Name] {
 		return false
 	}
-	mark := func(fieldName string) {
-		if fieldName != "" {
-			pkg.sourceFields[fieldName] = true
+	if directSourceExpr(sel.X, tainted, aliases) {
+		return true
+	}
+	for _, a := range v.Args {
+		if directSourceExpr(a, tainted, aliases) {
+			return true
 		}
 	}
+	return false
+}
+
+func visitFieldWrites(body ast.Node, fn func(field string, rhs ast.Expr)) {
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch v := n.(type) {
+		case *ast.AssignStmt:
+			for i, lhs := range v.Lhs {
+				if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel != nil && i < len(v.Rhs) {
+					fn(sel.Sel.Name, v.Rhs[i])
+				}
+			}
+		case *ast.CompositeLit:
+			eachKeyValue(v, func(k string, kv *ast.KeyValueExpr) { fn(k, kv.Value) })
+		}
+		return true
+	})
+}
+
+func seedSourceFields(pkg *rawJSONPkg) {
 	for rel, af := range pkg.files {
 		aliases := pkg.aliases[rel]
 		for _, fn := range functionsIn(af) {
-			// Locals holding a direct source, to a local fixpoint.
-			tainted := map[string]bool{}
-			for changed := true; changed; {
-				changed = false
-				ast.Inspect(fn.body, func(n ast.Node) bool {
-					a, ok := n.(*ast.AssignStmt)
-					if !ok {
-						return true
-					}
-					for i, rhs := range a.Rhs {
-						if !direct(rhs, tainted, aliases) {
-							continue
-						}
-						if i < len(a.Lhs) {
-							if id, ok := a.Lhs[i].(*ast.Ident); ok && !tainted[id.Name] {
-								tainted[id.Name] = true
-								changed = true
-							}
-						}
-					}
-					return true
-				})
-			}
-			// The source (or a local holding it) escaping into a field.
-			ast.Inspect(fn.body, func(n ast.Node) bool {
-				switch v := n.(type) {
-				case *ast.AssignStmt:
-					for i, lhs := range v.Lhs {
-						if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel != nil && i < len(v.Rhs) {
-							if direct(v.Rhs[i], tainted, aliases) {
-								mark(sel.Sel.Name)
-							}
-						}
-					}
-				case *ast.CompositeLit:
-					for _, elt := range v.Elts {
-						kv, ok := elt.(*ast.KeyValueExpr)
-						if !ok {
-							continue
-						}
-						key, ok := kv.Key.(*ast.Ident)
-						if !ok {
-							continue
-						}
-						if direct(kv.Value, tainted, aliases) {
-							mark(key.Name)
-						}
-					}
+			tainted := directTaintedLocals(fn.body, aliases)
+			visitFieldWrites(fn.body, func(field string, rhs ast.Expr) {
+				if field != "" && directSourceExpr(rhs, tainted, aliases) {
+					pkg.sourceFields[field] = true
 				}
-				return true
 			})
 		}
 	}
 }
 
-// seedScannerFields seeds frame taint into struct fields that hold a
-// bufio.Scanner built over the framing constructor's own transport
-// parameter: NewCodec(r io.Reader, …) does s := bufio.NewScanner(r)
-// and returns &Codec{scan: s}, transport-neutral by contract — the
-// supervisor wires os.Stdin, a net.Conn, or a pipe into r (the module
-// protocol's documented v1/v2 story). The codec cannot see its
-// transport, so the parameter itself is the source, and ONLY when the
-// scanner escapes into a field: a scanner kept local over an io.Reader
-// parameter (core/mcp ServeStdio, core/acp) reads whatever the CALLER
-// declared, which this rule refuses to guess at.
+func directTaintedLocals(body ast.Node, aliases map[string]string) map[string]bool {
+	tainted := map[string]bool{}
+	for changed := true; changed; {
+		changed = false
+		ast.Inspect(body, func(n ast.Node) bool {
+			if a, ok := n.(*ast.AssignStmt); ok {
+				eachIdentBinding(a, func(name string, rhs ast.Expr) {
+					if !tainted[name] && directSourceExpr(rhs, tainted, aliases) {
+						tainted[name], changed = true, true
+					}
+				})
+			}
+			return true
+		})
+	}
+	return tainted
+}
+
 func seedScannerFields(pkg *rawJSONPkg) {
 	for rel, af := range pkg.files {
 		aliases := pkg.aliases[rel]
@@ -1615,105 +1424,66 @@ func seedScannerFields(pkg *rawJSONPkg) {
 			if !ok || fd.Type == nil || fd.Type.Params == nil {
 				continue
 			}
-			// Transport parameters: io.Reader / io.ReadCloser /
-			// net.Conn, resolved through the file's import aliases.
-			transport := map[string]bool{}
-			for _, param := range fd.Type.Params.List {
-				sel, ok := param.Type.(*ast.SelectorExpr)
-				if !ok || sel.Sel == nil {
-					continue
-				}
-				pkgIdent, ok := sel.X.(*ast.Ident)
-				if !ok {
-					continue
-				}
-				switch aliases[pkgIdent.Name] {
-				case "io", "net":
-					switch sel.Sel.Name {
-					case "Reader", "ReadCloser", "Conn":
-						for _, name := range param.Names {
-							transport[name.Name] = true
-						}
-					}
-				}
-			}
-			if len(transport) == 0 {
-				continue
-			}
-			// scanner := bufio.NewScanner(<transport param>)
-			scanners := map[string]bool{}
-			ast.Inspect(fn.body, func(n ast.Node) bool {
-				a, ok := n.(*ast.AssignStmt)
-				if !ok {
-					return true
-				}
-				for i, rhs := range a.Rhs {
-					call, ok := rhs.(*ast.CallExpr)
-					if !ok {
-						continue
-					}
-					if sel, ok := call.Fun.(*ast.SelectorExpr); !ok || sel.Sel == nil || sel.Sel.Name != "NewScanner" || len(call.Args) == 0 {
-						continue
-					}
-					if id, ok := call.Args[0].(*ast.Ident); ok && transport[id.Name] {
-						if i < len(a.Lhs) {
-							if lhs, ok := a.Lhs[i].(*ast.Ident); ok {
-								scanners[lhs.Name] = true
-							}
-						}
-					}
-				}
-				return true
-			})
+			scanners := transportScanners(fn.body, transportParams(fd.Type.Params, aliases))
 			if len(scanners) == 0 {
 				continue
 			}
-			// The scanner escaping into a field is what makes the
-			// parameter a framing source: y.scan = s, or &Codec{scan: s}.
-			mark := func(fieldName string) {
-				if fieldName != "" {
-					pkg.sourceFields[fieldName] = true
-					pkg.fields[fieldName] |= taintFrame
+			visitFieldWrites(fn.body, func(field string, rhs ast.Expr) {
+				if id, ok := rhs.(*ast.Ident); ok && field != "" && scanners[id.Name] {
+					pkg.sourceFields[field] = true
+					pkg.fields[field] |= taintFrame
 				}
-			}
-			ast.Inspect(fn.body, func(n ast.Node) bool {
-				switch v := n.(type) {
-				case *ast.AssignStmt:
-					for i, lhs := range v.Lhs {
-						if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel != nil && i < len(v.Rhs) {
-							if id, ok := v.Rhs[i].(*ast.Ident); ok && scanners[id.Name] {
-								mark(sel.Sel.Name)
-							}
-						}
-					}
-				case *ast.CompositeLit:
-					for _, elt := range v.Elts {
-						kv, ok := elt.(*ast.KeyValueExpr)
-						if !ok {
-							continue
-						}
-						key, ok := kv.Key.(*ast.Ident)
-						if !ok {
-							continue
-						}
-						if id, ok := kv.Value.(*ast.Ident); ok && scanners[id.Name] {
-							mark(key.Name)
-						}
-					}
-				}
-				return true
 			})
 		}
 	}
 }
 
-// packageBodyReaders returns the package's FUNCTIONS (bare-name calls
-// only; a method's receiver expression cannot be matched by name)
-// whose return expressions are body-derived given their own
-// *http.Request parameters: readBody(r) { return io.ReadAll(r.Body) }.
-// Functions in every file of the package qualify — the pass parses
-// them all — and a helper whose own return calls another helper is not
-// followed further.
+func transportParams(params *ast.FieldList, aliases map[string]string) map[string]bool {
+	transport := map[string]bool{}
+	eachParam(params, func(_ int, name string, typ ast.Expr) {
+		sel, ok := typ.(*ast.SelectorExpr)
+		if !ok || sel.Sel == nil {
+			return
+		}
+		pkgIdent, ok := sel.X.(*ast.Ident)
+		if !ok {
+			return
+		}
+		if ip := aliases[pkgIdent.Name]; (ip == "io" || ip == "net") &&
+			(sel.Sel.Name == "Reader" || sel.Sel.Name == "ReadCloser" || sel.Sel.Name == "Conn") {
+			transport[name] = true
+		}
+	})
+	return transport
+}
+
+func isTransportScannerCall(rhs ast.Expr, transport map[string]bool) bool {
+	_, method, call, ok := selectorCall(rhs)
+	if !ok || method != "NewScanner" || len(call.Args) == 0 {
+		return false
+	}
+	id, ok := call.Args[0].(*ast.Ident)
+	return ok && transport[id.Name]
+}
+
+func transportScanners(body ast.Node, transport map[string]bool) map[string]bool {
+	if len(transport) == 0 {
+		return nil
+	}
+	scanners := map[string]bool{}
+	ast.Inspect(body, func(n ast.Node) bool {
+		if a, ok := n.(*ast.AssignStmt); ok {
+			eachIdentBinding(a, func(name string, rhs ast.Expr) {
+				if isTransportScannerCall(rhs, transport) {
+					scanners[name] = true
+				}
+			})
+		}
+		return true
+	})
+	return scanners
+}
+
 func packageBodyReaders(pkg *rawJSONPkg) map[string]bool {
 	out := map[string]bool{}
 	for rel, af := range pkg.files {
@@ -1724,25 +1494,7 @@ func packageBodyReaders(pkg *rawJSONPkg) map[string]bool {
 				continue // methods are not bare-name callable
 			}
 			reqs := httpRequestParamNames(fn.node, aliases)
-			if len(reqs) == 0 {
-				continue
-			}
-			tainted := taintFromBody(fn.body, reqs, nil, nil, nil, aliases, pkg)
-			derived := false
-			ast.Inspect(fn.body, func(n ast.Node) bool {
-				ret, ok := n.(*ast.ReturnStmt)
-				if !ok {
-					return true
-				}
-				for _, r := range ret.Results {
-					if exprFromRequestBody(r, tainted, reqs, nil, aliases) != 0 {
-						derived = true
-						return false
-					}
-				}
-				return true
-			})
-			if derived {
+			if len(reqs) > 0 && returnsRequestBody(fn.body, reqs, aliases, pkg) {
 				out[decl.Name.Name] = true
 			}
 		}
@@ -1750,10 +1502,25 @@ func packageBodyReaders(pkg *rawJSONPkg) map[string]bool {
 	return out
 }
 
-// helperCallTainted reports the taint of a call to a known package
-// helper whose arguments actually carry this request (the request
-// itself, its body, or an already-tainted value): the ferry must carry
-// bytes, not a coincidental name.
+func returnsRequestBody(body ast.Node, reqs map[string]bool, aliases map[string]string, pkg *rawJSONPkg) bool {
+	tainted := taintFromBody(body, reqs, nil, nil, nil, aliases, pkg)
+	derived := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		ret, ok := n.(*ast.ReturnStmt)
+		if !ok {
+			return true
+		}
+		for _, r := range ret.Results {
+			if exprFromRequestBody(r, tainted, reqs, nil, aliases) != 0 {
+				derived = true
+				return false
+			}
+		}
+		return true
+	})
+	return derived
+}
+
 func helperCallTainted(call *ast.CallExpr, tainted map[string]taintKind, reqs map[string]bool, fields map[string]taintKind, helpers map[string]bool, aliases map[string]string) taintKind {
 	id, ok := call.Fun.(*ast.Ident)
 	if !ok || !helpers[id.Name] {
@@ -1763,56 +1530,33 @@ func helperCallTainted(call *ast.CallExpr, tainted map[string]taintKind, reqs ma
 		if k := exprFromRequestBody(a, tainted, reqs, fields, aliases); k != 0 {
 			return k
 		}
-		touches := false
-		ast.Inspect(a, func(n ast.Node) bool {
-			if arg, ok := n.(*ast.Ident); ok && reqs[arg.Name] {
-				touches = true
-			}
-			return !touches
-		})
-		if touches {
+		if exprMentionsAny(a, reqs) {
 			return taintBody
 		}
 	}
 	return 0
 }
 
-// readerWrapper names the calls whose RESULT is the same client bytes:
-// the reader constructors and readers of the wrapped spellings
-// (NopCloser/TeeReader/NewReader/NewScanner return a reader over the
-// SAME bytes — bufio.NewReader(r.Body), bytes.NewReader(raw),
-// bufio.NewScanner(src)), the byte-preserving transforms (append,
-// TrimSpace), and the receiver-preserving reads (buf.Bytes(),
-// scanner.Bytes()). That is what distinguishes them from a call that
-// returns its own output (peer.CallWithID).
-var readerWrapper = map[string]bool{
-	"ReadAll":        true,
-	"MaxBytesReader": true,
-	"LimitReader":    true,
-	"NopCloser":      true,
-	"TeeReader":      true,
-	"NewReader":      true,
-	"NewScanner":     true,
-	"append":         true,
-	"TrimSpace":      true,
-	"Bytes":          true,
+func exprMentionsAny(e ast.Expr, names map[string]bool) bool {
+	found := false
+	ast.Inspect(e, func(n ast.Node) bool {
+		if arg, ok := n.(*ast.Ident); ok && names[arg.Name] {
+			found = true
+		}
+		return !found
+	})
+	return found
 }
 
-// wsFrameReads names the calls whose RESULT bytes are one inbound
-// client frame. The list holds the reader spellings this repo actually
-// uses: control/ws Conn.readFrame, which this package writes itself.
-// The other inbound-frame spellings are structured and live in
-// [frameReadKind]: a zero-argument Read() (core/stream's
-// (*WebSocketConn).Read) and a child's StdoutPipe. No websocket library
-// appears anywhere else in the tree, and a list of guessed library
-// names would taint by coincidence.
-var wsFrameReads = map[string]bool{"readFrame": true}
+// readerWrapper names the calls whose result is the same client bytes as their argument or receiver.
+var (
+	readerWrapper = map[string]bool{
+		"ReadAll": true, "MaxBytesReader": true, "LimitReader": true, "NopCloser": true,
+		"TeeReader": true, "NewReader": true, "NewScanner": true, "append": true, "TrimSpace": true, "Bytes": true,
+	}
+	wsFrameReads = map[string]bool{"readFrame": true}
+)
 
-// importsStream reports whether the file's import aliases resolve
-// core/stream. The gate keeps the zero-argument Read() arm honest:
-// `conn.Read()` is the websocket frame read only where the file speaks
-// core/stream; every other zero-argument Read in the tree (journal,
-// xcontext, harness Context, widget signals) returns something else.
 func importsStream(aliases map[string]string) bool {
 	for _, p := range aliases {
 		if p == "core/stream" || strings.HasSuffix(p, "/core/stream") {
@@ -1822,122 +1566,39 @@ func importsStream(aliases map[string]string) bool {
 	return false
 }
 
-// frameReadKind reports the taint a call carries as an inbound frame
-// read: a websocket/frame reader call on any receiver — a name in
-// wsFrameReads, or the zero-argument Read()/StdoutPipe() spellings
-// (core/stream's frame read; a spawned child's stdout, which is the
-// peer's side of the wire and just as client-controlled).
 func frameReadKind(call *ast.CallExpr, aliases map[string]string) taintKind {
-	var name string
-	selector := false
-	switch fn := call.Fun.(type) {
-	case *ast.Ident:
-		name = fn.Name
-	case *ast.SelectorExpr:
-		if fn.Sel != nil {
-			name, selector = fn.Sel.Name, true
-		}
-	}
+	name, selector := callNameAndKind(call)
 	if name == "" {
 		return 0
 	}
 	if wsFrameReads[name] {
 		return taintFrame
 	}
-	if selector && len(call.Args) == 0 {
-		switch name {
-		case "Read":
-			if importsStream(aliases) {
-				return taintFrame
-			}
-		case "StdoutPipe":
-			return taintFrame
-		}
+	if selector && len(call.Args) == 0 && (name == "StdoutPipe" || name == "Read" && importsStream(aliases)) {
+		return taintFrame
 	}
 	return 0
 }
 
-// isKeyWalk reports whether this json.NewDecoder call is a strict
-// top-level KEY walk rather than a value decode: the decoder is held
-// in a local, every use of it is Token/More iteration or a Decode into
-// a json.RawMessage skip value, and nothing else touches it. That is
-// the shape of battery/auth rejectAmbiguousTopLevelKeys and crud
-// checkEnvelopeKeys — the fix posture this rule points at — so it
-// stays quiet even when the walked bytes are tainted.
+// isKeyWalk reports whether this decoder only walks top-level keys (Token/More, Decode into json.RawMessage).
 func isKeyWalk(body ast.Node, call *ast.CallExpr, aliases map[string]string) bool {
-	decoders := map[string]bool{}
-	ast.Inspect(body, func(n ast.Node) bool {
-		switch v := n.(type) {
-		case *ast.AssignStmt:
-			for i, rhs := range v.Rhs {
-				if rhs == call && i < len(v.Lhs) {
-					if id, ok := v.Lhs[i].(*ast.Ident); ok {
-						decoders[id.Name] = true
-					}
-				}
-			}
-		case *ast.ValueSpec:
-			for i, val := range v.Values {
-				if val == call && i < len(v.Names) {
-					decoders[v.Names[i].Name] = true
-				}
-			}
-		}
-		return true
-	})
+	decoders := assignedDecoderNames(body, call)
 	if len(decoders) == 0 {
 		return false
 	}
-	// Skip values: locals declared json.RawMessage, the only thing a
-	// walk decodes into (capturing one value's raw bytes to step past
-	// it never binds attacker keys onto fields).
-	skips := map[string]bool{}
-	ast.Inspect(body, func(n ast.Node) bool {
-		spec, ok := n.(*ast.ValueSpec)
-		if !ok || len(spec.Values) > 0 || len(spec.Names) == 0 {
-			return true
-		}
-		sel, ok := spec.Type.(*ast.SelectorExpr)
-		if !ok || sel.Sel == nil || sel.Sel.Name != "RawMessage" {
-			return true
-		}
-		if id, ok := sel.X.(*ast.Ident); ok && aliases[id.Name] == "encoding/json" {
-			skips[spec.Names[0].Name] = true
-		}
-		return true
-	})
+	skips := rawMessageVars(body, aliases)
 	walked, clean := false, true
 	ast.Inspect(body, func(n ast.Node) bool {
-		use, ok := n.(*ast.CallExpr)
+		recv, method, use, ok := selectorCall(n)
 		if !ok {
 			return true
 		}
-		sel, ok := use.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel == nil {
+		if id, ok := recv.(*ast.Ident); !ok || !decoders[id.Name] {
 			return true
 		}
-		id, ok := sel.X.(*ast.Ident)
-		if !ok || !decoders[id.Name] {
-			return true
-		}
-		switch sel.Sel.Name {
-		case "Token", "More":
+		if method == "Token" || method == "More" || method == "Decode" && isRawMessageDecode(use, skips) {
 			walked = true
-		case "Decode":
-			if len(use.Args) != 1 {
-				clean = false
-				return true
-			}
-			arg := use.Args[0]
-			if u, ok := arg.(*ast.UnaryExpr); ok && u.Op == token.AND {
-				arg = u.X
-			}
-			if skip, ok := arg.(*ast.Ident); ok && skips[skip.Name] {
-				walked = true
-				return true
-			}
-			clean = false
-		default:
+		} else {
 			clean = false
 		}
 		return true
@@ -1945,55 +1606,57 @@ func isKeyWalk(body ast.Node, call *ast.CallExpr, aliases map[string]string) boo
 	return clean && walked
 }
 
-// exprFromRequestBody reports which client-controlled taint e carries:
-// a request <req>.Body selector, a tainted identifier (in plain
-// identifier position), a read of a tainted field name, os.Stdin (the
-// process's own inbound wire), or any of those under a readerWrapper
-// call (whose receiver counts too: scanner.Bytes()).
+func assignedDecoderNames(body ast.Node, call *ast.CallExpr) map[string]bool {
+	decoders := map[string]bool{}
+	ast.Inspect(body, func(n ast.Node) bool {
+		eachIdentBinding(n, func(name string, rhs ast.Expr) {
+			if rhs == call {
+				decoders[name] = true
+			}
+		})
+		return true
+	})
+	return decoders
+}
+
+func rawMessageVars(body ast.Node, aliases map[string]string) map[string]bool {
+	skips := map[string]bool{}
+	ast.Inspect(body, func(n ast.Node) bool {
+		spec, ok := n.(*ast.ValueSpec)
+		if !ok || len(spec.Values) > 0 || len(spec.Names) == 0 {
+			return true
+		}
+		sel, ok := spec.Type.(*ast.SelectorExpr)
+		if ok && sel.Sel != nil && sel.Sel.Name == "RawMessage" {
+			if id, ok := sel.X.(*ast.Ident); ok && aliases[id.Name] == "encoding/json" {
+				skips[spec.Names[0].Name] = true
+			}
+		}
+		return true
+	})
+	return skips
+}
+
+func isRawMessageDecode(use *ast.CallExpr, skips map[string]bool) bool {
+	if len(use.Args) != 1 {
+		return false
+	}
+	arg := use.Args[0]
+	if u, ok := arg.(*ast.UnaryExpr); ok && u.Op == token.AND {
+		arg = u.X
+	}
+	skip, ok := arg.(*ast.Ident)
+	return ok && skips[skip.Name]
+}
+
 func exprFromRequestBody(e ast.Expr, tainted map[string]taintKind, reqs map[string]bool, fields map[string]taintKind, aliases map[string]string) taintKind {
 	switch v := e.(type) {
 	case *ast.Ident:
 		return tainted[v.Name]
 	case *ast.CallExpr:
-		// Only reader-wrapping calls propagate taint to their RESULT
-		// (io.ReadAll, MaxBytesReader, LimitReader, and kin): the
-		// result of an arbitrary call that merely receives tainted
-		// arguments is not the body (the module proxy's
-		// peer.CallWithID(ctx, params) returns the child's response).
-		var k taintKind
-		switch fn := v.Fun.(type) {
-		case *ast.SelectorExpr:
-			if fn.Sel != nil && readerWrapper[fn.Sel.Name] {
-				k = exprFromRequestBody(fn.X, tainted, reqs, fields, aliases)
-				for _, a := range v.Args {
-					k |= exprFromRequestBody(a, tainted, reqs, fields, aliases)
-				}
-			}
-		case *ast.Ident:
-			if readerWrapper[fn.Name] {
-				for _, a := range v.Args {
-					k |= exprFromRequestBody(a, tainted, reqs, fields, aliases)
-				}
-			}
-		}
-		return k
+		return callFromRequestBody(v, tainted, reqs, fields, aliases)
 	case *ast.SelectorExpr:
-		if id, ok := v.X.(*ast.Ident); ok && reqs[id.Name] && v.Sel != nil && v.Sel.Name == "Body" {
-			return taintBody
-		}
-		if v.Sel != nil && v.Sel.Name == "Stdin" {
-			if id, ok := v.X.(*ast.Ident); ok {
-				if p := aliases[id.Name]; p == "os" || strings.HasSuffix(p, "/os") || id.Name == "os" {
-					return taintFrame
-				}
-			}
-		}
-		if v.Sel != nil {
-			if k := fields[v.Sel.Name]; k != 0 {
-				return k
-			}
-		}
-		return exprFromRequestBody(v.X, tainted, reqs, fields, aliases)
+		return selectorFromRequestBody(v, tainted, reqs, fields, aliases)
 	case *ast.BinaryExpr:
 		return exprFromRequestBody(v.X, tainted, reqs, fields, aliases) | exprFromRequestBody(v.Y, tainted, reqs, fields, aliases)
 	case *ast.ParenExpr:
@@ -2005,22 +1668,54 @@ func exprFromRequestBody(e ast.Expr, tainted map[string]taintKind, reqs map[stri
 	case *ast.IndexExpr:
 		return exprFromRequestBody(v.X, tainted, reqs, fields, aliases)
 	case *ast.CompositeLit:
-		var k taintKind
-		for _, elt := range v.Elts {
-			if kv, ok := elt.(*ast.KeyValueExpr); ok {
-				k |= exprFromRequestBody(kv.Value, tainted, reqs, fields, aliases)
-				continue
-			}
-			k |= exprFromRequestBody(elt, tainted, reqs, fields, aliases)
-		}
-		return k
+		return compositeFromRequestBody(v, tainted, reqs, fields, aliases)
 	}
 	return 0
 }
 
-// ----------------------------------------------------------------------
+func callFromRequestBody(v *ast.CallExpr, tainted map[string]taintKind, reqs map[string]bool, fields map[string]taintKind, aliases map[string]string) taintKind {
+	name, isSel := callNameAndKind(v)
+	if !readerWrapper[name] {
+		return 0
+	}
+	var k taintKind
+	if isSel {
+		k = exprFromRequestBody(v.Fun.(*ast.SelectorExpr).X, tainted, reqs, fields, aliases)
+	}
+	for _, a := range v.Args {
+		k |= exprFromRequestBody(a, tainted, reqs, fields, aliases)
+	}
+	return k
+}
+
+func selectorFromRequestBody(v *ast.SelectorExpr, tainted map[string]taintKind, reqs map[string]bool, fields map[string]taintKind, aliases map[string]string) taintKind {
+	if id, ok := v.X.(*ast.Ident); ok && reqs[id.Name] && v.Sel != nil && v.Sel.Name == "Body" {
+		return taintBody
+	}
+	if isOSStdin(v, aliases) {
+		return taintFrame
+	}
+	if v.Sel != nil {
+		if k := fields[v.Sel.Name]; k != 0 {
+			return k
+		}
+	}
+	return exprFromRequestBody(v.X, tainted, reqs, fields, aliases)
+}
+
+func compositeFromRequestBody(v *ast.CompositeLit, tainted map[string]taintKind, reqs map[string]bool, fields map[string]taintKind, aliases map[string]string) taintKind {
+	var k taintKind
+	for _, elt := range v.Elts {
+		if kv, ok := elt.(*ast.KeyValueExpr); ok {
+			k |= exprFromRequestBody(kv.Value, tainted, reqs, fields, aliases)
+		} else {
+			k |= exprFromRequestBody(elt, tainted, reqs, fields, aliases)
+		}
+	}
+	return k
+}
+
 // GOFASTR1601: discarded Exec result.
-// ----------------------------------------------------------------------
 
 var reIgnoredExec = regexp.MustCompile(`(?:^|[\s;{])_,\s*_\s*=\s*\S+\.Exec(?:Context)?\b`)
 
@@ -2031,48 +1726,46 @@ func runData(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 		if !ok {
 			continue
 		}
-		lines := strings.Split(string(body), "\n")
-		flagged := map[int]bool{}
-		report := func(lineNo int) {
-			if flagged[lineNo] || hasLegacyAnnotation(lines, lineNo, "best-effort", "ignore the error", "errors here") {
-				return
-			}
-			flagged[lineNo] = true
-			out = append(out, contracts.Diagnostic{
-				RuleID: contracts.RuleIgnoredExec, File: f.Rel, Line: lineNo,
-				Message: "both the result and the error of this write are discarded",
-				Snippet: strings.TrimSpace(lines[lineNo-1]),
-			})
-		}
-		for i, line := range lines {
-			if reIgnoredExec.MatchString(line) {
-				report(i + 1)
-			}
-		}
-		if file, parsed := p.AST(f.Rel); parsed {
-			for _, pos := range bareExecStatements(file) {
-				if line := p.Position(pos).Line; line >= 1 && line <= len(lines) {
-					report(line)
-				}
-			}
-		}
+		file, _ := p.AST(f.Rel)
+		out = append(out, ruleIgnoredExec(newLintSource(f.Rel, string(body), p.FileSet(), file))...)
 	}
 	return out, nil
 }
 
-// bareExecStatements returns the position of every Exec or ExecContext
-// call that stands as a statement of its own (plain, deferred or in a
-// goroutine): the result and the error both go nowhere, exactly as with
-// `_, _ =`. The line matcher above only knew the assignment.
+func ruleIgnoredExec(src lintSource) []contracts.Diagnostic {
+	var out []contracts.Diagnostic
+	flagged := map[int]bool{}
+	report := func(lineNo int) {
+		if flagged[lineNo] || hasLegacyAnnotation(src.lines, src.comments, lineNo, "best-effort", "ignore the error", "errors here") {
+			return
+		}
+		flagged[lineNo] = true
+		out = append(out, contracts.Diagnostic{
+			RuleID: contracts.RuleIgnoredExec, File: src.rel, Line: lineNo,
+			Message: "both the result and the error of this write are discarded",
+			Snippet: strings.TrimSpace(src.lines[lineNo-1]),
+		})
+	}
+	for i, line := range src.lines {
+		if reIgnoredExec.MatchString(line) {
+			report(i + 1)
+		}
+	}
+	if src.file != nil {
+		for _, pos := range bareExecStatements(src.file) {
+			if line := src.fset.Position(pos).Line; line >= 1 && line <= len(src.lines) {
+				report(line)
+			}
+		}
+	}
+	return out
+}
+
 func bareExecStatements(file *ast.File) []token.Pos {
 	var out []token.Pos
 	isExec := func(e ast.Expr) bool {
-		call, ok := e.(*ast.CallExpr)
-		if !ok {
-			return false
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		return ok && (sel.Sel.Name == "Exec" || sel.Sel.Name == "ExecContext")
+		_, method, _, ok := selectorCall(e)
+		return ok && (method == "Exec" || method == "ExecContext")
 	}
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch s := n.(type) {

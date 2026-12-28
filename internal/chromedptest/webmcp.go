@@ -2,11 +2,9 @@ package chromedptest
 
 import "fmt"
 
-// WebMCPExecuteExpr builds an async browser expression that looks up a
-// registered tool by name and executes it with a trusted input object literal.
-// It accepts browsers requiring an object or a JSON string: only the native
-// input-parsing refusal retries as a string, never an execution error.
-// The browser returns the tool result as JSON text.
+// WebMCPExecuteExpr builds an async expression that executes the WebMCP
+// tool name with inputLiteral, retrying as a JSON string only on the
+// browser's input-parsing refusal, and returns the result as JSON text.
 func WebMCPExecuteExpr(name, inputLiteral string) string {
 	return fmt.Sprintf(`(async () => {
 		const mc = document.modelContext || navigator.modelContext;

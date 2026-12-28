@@ -9,9 +9,7 @@ import (
 )
 
 // RestrictDirectoryTree applies Restrict to path and every directory up to
-// root. MkdirAll can create several new components in one call; restricting
-// only the leaf would leave an intermediate tenant/app directory inheriting a
-// broader DACL.
+// root, and refuses a path outside root.
 func RestrictDirectoryTree(path, root string) error {
 	return restrictDirectoryTree(path, root, Restrict)
 }

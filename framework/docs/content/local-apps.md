@@ -46,9 +46,9 @@ On first run Open mints the secret and the identity and publishes each
 one atomically: it writes an owner-only temporary file, then hard-links
 it into place, which fails if the file already exists. Two processes
 racing the first boot read the same values, and neither ever sees an
-empty file. A secret file other users can read (restored from a
-backup, say) is tightened to 0600 when Open reads it. A secret that is
-a symlink is refused instead, because tightening through it would
+empty file. A secret or identity file other users can read (restored from a
+backup, say) is tightened to 0600 when Open reads it. A secret or identity
+file that is a symlink is refused instead, because tightening through it would
 change a file outside the data directory.
 A damaged file is refused, never replaced. A new secret would sign
 every session out, and a new identity would hide every row the old
@@ -80,6 +80,20 @@ extractor that reads it back:
 
 `localapp.Valid(id)` checks the id grammar, and `localapp.ForID(id)`
 builds a `User` for a test.
+
+## Running with no server
+
+A local app whose UI calls the App in-process, such as a native screen
+reading entities directly, needs no HTTP server at all.
+`app.Run(ctx, framework.ServicesHost())` boots the App from the same
+data directory and opens no listener. Call `localapp.Install()` first,
+as a host that serves requests does, and stop if it returns `true`:
+without the extractor every owner-scoped call fails with "owner context
+required". Wait on `app.ServicesReady()`, then call
+`app.MustCrudHandler(name)` with `handler.SetUser(ctx, data.User)` in
+the context. Owner scoping applies exactly as it does to a request. See
+[Application hosts](application-hosts.md) for the lifecycle rules and a
+compiled example.
 
 ## Common mistakes
 

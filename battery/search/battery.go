@@ -4,21 +4,11 @@ import (
 	"context"
 	"io"
 
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/framework"
 )
 
-// Battery is the framework.Battery adapter for the search battery.  It
-// participates in the App's dependency-resolved lifecycle so host apps can
-// declare that other batteries depend on the search index being available.
-//
-// Construct via [NewBattery] and register:
-//
-//	idx := search.NewMemory()
-//	app.Batteries.Register(search.NewBattery(idx))
-//
-// The battery's Init is a no-op, the backend is fully configured before
-// registration. OnStop closes a backend that implements io.Closer:
-// search.Memory's Close unregisters its store eraser.
+// Battery is the framework.Battery adapter for the search battery.
 type Battery struct {
 	b Backend
 }
@@ -35,15 +25,14 @@ func (bat *Battery) Backend() Backend { return bat.b }
 // Name implements framework.Battery.
 func (bat *Battery) Name() string { return "search" }
 
-// Init implements framework.Battery.  The backend is fully constructed by
-// the caller before registration so Init is a no-op.
+// Init implements framework.Battery.
 func (bat *Battery) Init(_ *framework.App) error { return nil }
 
-// OnStart implements framework.BatteryLifecycle. A no-op.
+// OnStart implements framework.BatteryLifecycle.
 func (bat *Battery) OnStart(_ context.Context) error { return nil }
 
-// OnStop implements framework.BatteryLifecycle: it closes the backend when
-// the backend implements io.Closer.
+// OnStop implements framework.BatteryLifecycle: it closes the backend
+// when the backend implements io.Closer.
 func (bat *Battery) OnStop(_ context.Context) error {
 	if c, ok := bat.b.(io.Closer); ok {
 		return c.Close()
@@ -51,5 +40,9 @@ func (bat *Battery) OnStop(_ context.Context) error {
 	return nil
 }
 
-// Compile-time interface check.
+// CheckDeployShape asks the backend.
+func (bat *Battery) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	return deploy.Ask(bat.b, shape)
+}
+
 var _ framework.BatteryLifecycle = (*Battery)(nil)

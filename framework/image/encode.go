@@ -15,17 +15,8 @@ import (
 	"golang.org/x/image/tiff"
 )
 
-// Encoder is a configured terminal of an image pipeline. It captures the
-// chosen output format and any per-format options. Call Bytes, Write,
-// Base64, or DataURL to materialise the encoded image. Repeat calls
-// against the same Encoder reuse the first encode's bytes instead of
-// re-running the codec, even across multiple goroutines.
-//
-// Note: the cache is keyed by *Encoder identity, not by source pixels.
-// Mutating the underlying image.Image via Image.GoImage() after the
-// first terminal call will not invalidate the cache; the second call
-// returns the original encoded bytes. Build a fresh Encoder after
-// any direct pixel mutation.
+// Encoder is a pipeline's output format; its codec runs once, on the
+// first of Bytes, Write, Base64 or DataURL.
 type Encoder struct {
 	img    *Image
 	format Format
@@ -43,21 +34,19 @@ func (e *Encoder) Format() Format { return e.format }
 // MIME returns the Content-Type for the chosen format.
 func (e *Encoder) MIME() string { return e.format.MIME() }
 
-// Write encodes the image to w. Goroutine-safe; the underlying codec
-// runs at most once across all terminal calls on this Encoder.
+// Write encodes the image to w.
 func (e *Encoder) Write(w io.Writer) error {
 	if err := e.ensureEncoded(); err != nil {
 		return err
 	}
-	_, err := w.Write(e.cached)
+	n, err := w.Write(e.cached)
+	if err == nil && n != len(e.cached) {
+		return io.ErrShortWrite
+	}
 	return err
 }
 
-// Bytes returns a freshly-allocated copy of the encoded image. The codec
-// runs at most once across all terminal calls (goroutine-safe), but each
-// Bytes call hands the caller its own slice so in-place mutation of the
-// returned bytes cannot corrupt the shared cache or another caller's
-// view. Use Write to avoid the copy when streaming to an io.Writer.
+// Bytes returns the encoded image in a slice of the caller's own.
 func (e *Encoder) Bytes() ([]byte, error) {
 	if err := e.ensureEncoded(); err != nil {
 		return nil, err
@@ -67,9 +56,6 @@ func (e *Encoder) Bytes() ([]byte, error) {
 	return out, nil
 }
 
-// ensureEncoded runs the codec once across all goroutines. Returns the
-// codec's error (cached) or any construction-time error captured at
-// builder time.
 func (e *Encoder) ensureEncoded() error {
 	if e.err != nil {
 		return e.err
@@ -83,7 +69,7 @@ func (e *Encoder) ensureEncoded() error {
 	return e.cachedErr
 }
 
-// Base64 returns the encoded image as a raw base64 string (no MIME prefix).
+// Base64 returns the encoded image as base64.
 func (e *Encoder) Base64() (string, error) {
 	data, err := e.Bytes()
 	if err != nil {
@@ -109,23 +95,25 @@ type JPEGOptions struct {
 
 // JPEG selects JPEG output.
 func (i *Image) JPEG(opts ...JPEGOptions) *Encoder {
-	o := JPEGOptions{}
+	quality := clampInt(firstOption(opts).Quality, 80, 1, 100)
+	return i.encoder(FormatJPEG, func(w io.Writer, img stdimage.Image) error {
+		return jpeg.Encode(w, img, &jpeg.Options{Quality: quality})
+	})
+}
+
+// firstOption returns opts[0], or the zero options when none are given.
+func firstOption[O any](opts []O) O {
+	var o O
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	o.Quality = clampInt(o.Quality, 80, 1, 100)
-	return &Encoder{
-		img:    i,
-		format: FormatJPEG,
-		encode: func(w io.Writer, img stdimage.Image) error {
-			return jpeg.Encode(w, img, &jpeg.Options{Quality: o.Quality})
-		},
-	}
+	return o
 }
 
-// clampInt applies the options-defaulting staircase JPEG (Quality) and
-// GIF (NumColors) used to duplicate inline: 0 becomes def, then the
-// value is clamped into [lo, hi].
+func (i *Image) encoder(f Format, encode func(io.Writer, stdimage.Image) error) *Encoder {
+	return &Encoder{img: i, format: f, encode: encode}
+}
+
 func clampInt(v, def, lo, hi int) int {
 	if v == 0 {
 		v = def
@@ -141,33 +129,18 @@ func clampInt(v, def, lo, hi int) int {
 
 // PNGOptions configures PNG encoding.
 type PNGOptions struct {
-	// Compression maps to image/png.CompressionLevel. Zero is
-	// png.DefaultCompression.
+	// Compression is a png.CompressionLevel, -3..0.
 	Compression png.CompressionLevel
 }
 
 // PNG selects PNG output.
 func (i *Image) PNG(opts ...PNGOptions) *Encoder {
-	o := PNGOptions{}
-	if len(opts) > 0 {
-		o = opts[0]
-	}
-	// image/png defines CompressionLevel in [-3, 0]; values outside
-	// that range are silently treated as DefaultCompression by
-	// stdlib, which hides config bugs. Reject up front.
+	o := firstOption(opts)
 	if o.Compression < -3 || o.Compression > 0 {
-		return &Encoder{
-			img:    i,
-			format: FormatPNG,
-			err:    fmt.Errorf("image: PNGOptions.Compression %d out of valid range [-3, 0]", o.Compression),
-		}
+		return &Encoder{img: i, format: FormatPNG, err: fmt.Errorf("image: PNGOptions.Compression %d out of valid range [-3, 0]", o.Compression)}
 	}
 	enc := png.Encoder{CompressionLevel: o.Compression}
-	return &Encoder{
-		img:    i,
-		format: FormatPNG,
-		encode: func(w io.Writer, img stdimage.Image) error { return enc.Encode(w, img) },
-	}
+	return i.encoder(FormatPNG, func(w io.Writer, img stdimage.Image) error { return enc.Encode(w, img) })
 }
 
 // GIFOptions configures GIF encoding.
@@ -178,27 +151,15 @@ type GIFOptions struct {
 
 // GIF selects GIF output.
 func (i *Image) GIF(opts ...GIFOptions) *Encoder {
-	o := GIFOptions{}
-	if len(opts) > 0 {
-		o = opts[0]
-	}
-	o.NumColors = clampInt(o.NumColors, 256, 1, 256)
-	return &Encoder{
-		img:    i,
-		format: FormatGIF,
-		encode: func(w io.Writer, img stdimage.Image) error {
-			return gif.Encode(w, img, &gif.Options{NumColors: o.NumColors})
-		},
-	}
+	colors := clampInt(firstOption(opts).NumColors, 256, 1, 256)
+	return i.encoder(FormatGIF, func(w io.Writer, img stdimage.Image) error {
+		return gif.Encode(w, img, &gif.Options{NumColors: colors})
+	})
 }
 
 // BMP selects BMP output.
 func (i *Image) BMP() *Encoder {
-	return &Encoder{
-		img:    i,
-		format: FormatBMP,
-		encode: func(w io.Writer, img stdimage.Image) error { return bmp.Encode(w, img) },
-	}
+	return i.encoder(FormatBMP, bmp.Encode)
 }
 
 // TIFFOptions configures TIFF encoding.
@@ -209,45 +170,22 @@ type TIFFOptions struct {
 
 // TIFF selects TIFF output.
 func (i *Image) TIFF(opts ...TIFFOptions) *Encoder {
-	o := TIFFOptions{}
-	if len(opts) > 0 {
-		o = opts[0]
-	}
-	return &Encoder{
-		img:    i,
-		format: FormatTIFF,
-		encode: func(w io.Writer, img stdimage.Image) error {
-			return tiff.Encode(w, img, &tiff.Options{Compression: o.Compression, Predictor: o.Predictor})
-		},
-	}
+	o := firstOption(opts)
+	return i.encoder(FormatTIFF, func(w io.Writer, img stdimage.Image) error {
+		return tiff.Encode(w, img, &tiff.Options{Compression: o.Compression, Predictor: o.Predictor})
+	})
 }
 
-// WebPOptions configures WebP encoding. The zero value selects
-// lossless (VP8L), the only mode currently implemented.
+// WebPOptions configures WebP encoding. The zero value is lossless.
 type WebPOptions struct {
-	// Lossy requests VP8 lossy WebP. Not implemented. Setting this
-	// to true returns ErrFormatUnsupported on terminal calls. The
-	// zero value (false) selects lossless.
+	// Lossy is not implemented and returns ErrFormatUnsupported.
 	Lossy bool
 }
 
-// WebP selects WebP output. The default mode is lossless; setting
-// WebPOptions.Lossy = true returns ErrFormatUnsupported.
+// WebP selects lossless WebP output.
 func (i *Image) WebP(opts ...WebPOptions) *Encoder {
-	var o WebPOptions
-	if len(opts) > 0 {
-		o = opts[0]
+	if firstOption(opts).Lossy {
+		return &Encoder{img: i, format: FormatWebP, err: fmt.Errorf("%w: lossy WebP is not implemented", ErrFormatUnsupported)}
 	}
-	if o.Lossy {
-		return &Encoder{
-			img:    i,
-			format: FormatWebP,
-			err:    fmt.Errorf("%w: lossy WebP is not implemented", ErrFormatUnsupported),
-		}
-	}
-	return &Encoder{
-		img:    i,
-		format: FormatWebP,
-		encode: encodeWebPLossless,
-	}
+	return i.encoder(FormatWebP, encodeWebPLossless)
 }

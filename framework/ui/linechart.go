@@ -2,361 +2,383 @@ package ui
 
 import (
 	"context"
-	"slices"
+	"math"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
 )
 
-// ─── LineChart ──────────────────────────────────────────────────────
-//
-// Multi-series time-series SVG line chart. Pure render, no JS. Each
-// series is a {Name, Values} pair; values share an x-axis indexed
-// by position (i.e. uniform sampling). Colors cycle through the
-// theme palette.
+// ChartMarker marks one x-index on a LineChart with a vertical dashed line and
+// optional short label (e.g., a deployment or release boundary).
+type ChartMarker struct {
+	Index int
+	Label string
+	Color string
+}
+
+// ChartReference draws a horizontal dashed threshold line on a LineChart
+// (e.g., a slow-request threshold or SLO target).
+type ChartReference struct {
+	Value float64
+	Label string
+	Color string
+}
 
 // LineSeries is one series.
 type LineSeries struct {
-	// Name is the legend label (required).
-	Name string
-	// Values are the y-values in order.
+	// Name is the legend label. Required.
+	Name   string
 	Values []float64
-	// Color overrides the default palette pick. Optional palette key
-	// or raw CSS color.
+	// Color is a palette token, a registered status variant or a CSS color; anything else cycles the palette.
 	Color string
-	// Area, when true, fills under the line.
+	// Area fills under the line.
 	Area bool
+	// Dashed strokes the line as a dashed comparison curve (e.g., prior period).
+	Dashed bool
 }
 
 // LineChartConfig configures a LineChart.
 type LineChartConfig struct {
-	// Series are the lines (≥1, each with ≥2 finite Values). A NaN or
-	// Inf value is a reading that never arrived: the line joins the
-	// points either side of it.
+	// Series are the lines, each with at least two finite Values; value
+	// i sits at the same x in every series.
 	Series []LineSeries
-	// Labels are optional x-axis tick labels. Label i sits over point i
-	// of the longest series; labels past its last point are dropped.
+	// Labels are optional x-axis labels, label i over point i.
 	Labels []string
-	// Width / Height in CSS pixels. Default 360×200.
+	// Width and Height in CSS pixels. Default 360×200.
 	Width  int
 	Height int
-	// ShowLegend renders a small legend strip below the chart.
+	// FullWidth stretches the SVG cleanly to its container width while
+	// preserving aspect ratio.
+	FullWidth bool
+	// ShowAxis draws Y-axis tick labels down a left gutter.
+	ShowAxis bool
+	// FormatY formats Y-axis tick values when ShowAxis is set; defaults to chartNumber.
+	FormatY func(float64) string
+	// Max fixes the top of the Y-axis scale (e.g. 100 for percentages); zero
+	// derives bounds from the data.
+	Max float64
+	// Markers draw vertical dashed lines at specific point indices (e.g., deploys).
+	Markers []ChartMarker
+	// Reference draws an optional horizontal dashed threshold line.
+	Reference  *ChartReference
 	ShowLegend bool
-	// LabelledBy is the id of an element naming the chart for AT.
+	// LabelledBy names the chart; without it the chart is aria-hidden.
 	LabelledBy string
 	ID         string
 	Class      string
-
-	// ExtraAttrs forwards additional attributes (data-* test hooks,
-	// analytics markers, ARIA overrides) to the chart's root <svg>
-	// element, or to the shared zero-data placeholder when there is
-	// nothing to draw. Keys the component owns are dropped: class and id
-	// (use Class / ID), data-cui-*, and the geometry / accessibility
-	// keys the chart derives (width, height, viewBox, xmlns, role,
-	// aria-labelledby, aria-hidden).
+	// ExtraAttrs go on the root <svg>, less the keys the chart derives.
 	ExtraAttrs html.Attrs
-	// Ctx carries the request: the chart's numbers and words follow the
-	// reader's locale. Nil writes English.
+	// Ctx sets the locale of numbers and words; nil is English.
 	Ctx context.Context
 }
 
 // LineChart renders a multi-series line chart.
 func LineChart(cfg LineChartConfig) render.HTML {
+	if msg, empty := lineChartGap(cfg); empty {
+		return chartEmpty(cfg.Ctx, cfg.ID, cfg.LabelledBy, cfg.Class, msg, cfg.ExtraAttrs)
+	}
+	formatY := cfg.FormatY
+	if formatY == nil {
+		formatY = func(v float64) string { return chartNumber(cfg.Ctx, v) }
+	}
+	lay := computeLineChartLayout(cfg, formatY)
+
+	var sb strings.Builder
+	chartRoot{
+		w: lay.w, h: lay.h, class: lineChartClass(cfg),
+		id: cfg.ID, labelledBy: cfg.LabelledBy, comp: "ui-line-chart",
+		extra: html.SafeExtraAttrs(cfg.ExtraAttrs, chartRootKeys...),
+	}.write(&sb)
+	lay.plot.writeGrid(&sb)
+	if cfg.ShowAxis {
+		lay.plot.writeAxis(&sb, formatY)
+	}
+	if cfg.Reference != nil && finite(cfg.Reference.Value) {
+		lay.plot.writeReference(&sb, *cfg.Reference)
+	}
+	for i, s := range cfg.Series {
+		lay.plot.writeSeries(&sb, s, seriesTone(s.Color, i))
+	}
+	lay.plot.writeMarkers(&sb, cfg.Markers)
+	lay.plot.writeLabels(&sb, cfg.Labels)
+	if cfg.ShowLegend {
+		writeLineLegend(&sb, cfg.Series, lay.legendSlots, lay.plot.h+float64(lay.bottomGutter)+14)
+	}
+	sb.WriteString(`</svg>`)
+	return lineChartStyle.WrapHTML(render.HTML(sb.String()))
+}
+
+type lineChartLayout struct {
+	w, h         int
+	bottomGutter int
+	legendSlots  []chartLegendSlot
+	plot         linePlot
+}
+
+func computeLineChartLayout(cfg LineChartConfig, formatY func(float64) string) lineChartLayout {
+	w, h := defaultSize(cfg.Width, 360), defaultSize(cfg.Height, 200)
+	bottomGutter := 0
+	if len(cfg.Labels) > 0 {
+		bottomGutter = 16
+	}
+	var legendSlots []chartLegendSlot
+	legendGutter := 0
+	if cfg.ShowLegend {
+		names := make([]string, len(cfg.Series))
+		for i, s := range cfg.Series {
+			names[i] = s.Name
+		}
+		var lines int
+		legendSlots, lines = wrapLegendSlots(names, 0, float64(w), 7, 12, 12)
+		legendGutter = lines * 22
+	}
+	lo, hi, longest := lineChartBounds(cfg)
+	leftGutter := lineChartLeftGutter(cfg.ShowAxis, lo, hi, formatY)
+	topPad := linePad
+	if cfg.ShowAxis || len(cfg.Markers) > 0 {
+		topPad = 14
+	}
+	h = max(h, bottomGutter+legendGutter+int(topPad+linePad)+1)
+	w = max(w, int(math.Ceil(leftGutter))+16)
+	return lineChartLayout{
+		w: w, h: h, bottomGutter: bottomGutter, legendSlots: legendSlots,
+		plot: linePlot{
+			x0: leftGutter, topPad: topPad,
+			w: max(float64(w)-leftGutter, 16), h: float64(h - bottomGutter - legendGutter),
+			lo: lo, hi: hi, longest: longest,
+		},
+	}
+}
+
+func lineChartBounds(cfg LineChartConfig) (lo, hi float64, longest int) {
+	lo, hi, longest = lineSeriesBounds(cfg.Series)
+	hasMax := finite(cfg.Max) && cfg.Max > 0
+	// The scale takes in the reference line, or a limit the data has not
+	// reached would fall outside the chart and not be drawn.
+	ref, hasRef := math.NaN(), cfg.Reference != nil && finite(cfg.Reference.Value)
+	if hasRef {
+		ref = cfg.Reference.Value
+		lo = math.Min(lo, ref)
+	}
+	if !cfg.ShowAxis && !hasMax {
+		if hasRef {
+			hi = math.Max(hi, ref)
+		}
+		return lo, hi, longest
+	}
+	lo = math.Min(lo, 0)
+	if hasMax {
+		hi = math.Max(cfg.Max, hi)
+	} else if hi > 0 {
+		hi = paddedTop(hi/0.9, hi)
+	}
+	if hasRef && ref > hi {
+		hi = paddedTop(ref*1.1, ref)
+	}
+	return lo, hi, longest
+}
+
+// paddedTop is v rounded up to a round number, or fallback when that overflows.
+func paddedTop(v, fallback float64) float64 {
+	if padded := niceCeil(v); finite(padded) {
+		return padded
+	}
+	return fallback
+}
+
+func lineChartLeftGutter(showAxis bool, lo, hi float64, formatY func(float64) string) float64 {
+	if !showAxis {
+		return 0
+	}
+	leftGutter := 32.0
+	for _, tv := range []float64{lo, lo/2 + hi/2, hi} {
+		need := float64(utf8.RuneCountInString(formatY(tv)))*7 + 10
+		leftGutter = max(leftGutter, math.Ceil(need))
+	}
+	return leftGutter
+}
+
+func lineChartClass(cfg LineChartConfig) string {
+	extra := cfg.Class
+	if cfg.FullWidth {
+		extra = cls("fui-line-chart--full", extra)
+	}
+	return cls("fui-line-chart", extra)
+}
+
+func lineChartGap(cfg LineChartConfig) (msg string, empty bool) {
 	if len(cfg.Series) == 0 {
-		return chartEmpty(cfg.Ctx, cfg.ID, cfg.LabelledBy, cfg.Class, "", cfg.ExtraAttrs)
+		return "", true
 	}
 	for _, s := range cfg.Series {
 		if s.Name == "" {
 			panic("ui: LineChart Series.Name required")
 		}
-		// A line needs ≥2 points to draw a trend; with fewer there's simply
-		// not enough data yet. A calm empty state, not a crash.
 		if _, _, n := finiteRange(s.Values); n < 2 {
-			return chartEmpty(cfg.Ctx, cfg.ID, cfg.LabelledBy, cfg.Class, i18nui.ChartNotEnoughData.Text(cfg.Ctx), cfg.ExtraAttrs)
+			return i18nui.ChartNotEnoughData.Text(cfg.Ctx), true
 		}
 	}
-	w := cfg.Width
-	if w == 0 {
-		w = 360
-	}
-	h := cfg.Height
-	if h == 0 {
-		h = 200
-	}
-	bottomGutter := 0
-	if len(cfg.Labels) > 0 {
-		bottomGutter = 16
-	}
-	legendGutter := 0
-	if cfg.ShowLegend {
-		legendGutter = 22
-	}
-	plotW := float64(w)
-	plotH := float64(h - bottomGutter - legendGutter)
-
-	// Global min/max over the finite readings.
-	var min, max float64
-	for i, s := range cfg.Series {
-		lo, hi, _ := finiteRange(s.Values)
-		if i == 0 || lo < min {
-			min = lo
-		}
-		if i == 0 || hi > max {
-			max = hi
-		}
-	}
-
-	cls := "fui-line-chart"
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
-
-	var sb strings.Builder
-	sb.WriteString(`<svg width="`)
-	sb.WriteString(strconv.Itoa(w))
-	sb.WriteString(`" height="`)
-	sb.WriteString(strconv.Itoa(h))
-	sb.WriteString(`" viewBox="0 0 `)
-	sb.WriteString(strconv.Itoa(w))
-	sb.WriteString(` `)
-	sb.WriteString(strconv.Itoa(h))
-	sb.WriteString(`" class="`)
-	sb.WriteString(escapeXML(cls))
-	sb.WriteString(`" xmlns="http://www.w3.org/2000/svg"`)
-	if cfg.ID != "" {
-		sb.WriteString(` id="`)
-		sb.WriteString(escapeXML(cfg.ID))
-		sb.WriteString(`"`)
-	}
-	if cfg.LabelledBy != "" {
-		sb.WriteString(` role="img" aria-labelledby="`)
-		sb.WriteString(escapeXML(cfg.LabelledBy))
-		sb.WriteString(`"`)
-	} else {
-		sb.WriteString(` aria-hidden="true"`)
-	}
-	sb.WriteString(` data-cui-comp="ui-line-chart"`)
-	sb.WriteString(serializeExtraAttrs(html.SafeExtraAttrs(cfg.ExtraAttrs, "width", "height",
-		"viewBox", "xmlns", "role", "aria-labelledby", "aria-hidden")))
-	sb.WriteString(`>`)
-
-	// The line keeps a stroke's width clear of the top and bottom edges
-	// so its peaks and troughs are not shaved by the viewBox, and three
-	// hairlines (top, middle, base) give the trend a scale to read
-	// against, the same grid BarChart draws.
-	const linePad = 4.0
-	inner := plotH - 2*linePad
-	for _, gy := range []float64{linePad, linePad + inner/2, plotH - linePad} {
-		sb.WriteString(`<line x1="0" y1="`)
-		sb.WriteString(ftoa(gy))
-		sb.WriteString(`" x2="`)
-		sb.WriteString(ftoa(plotW))
-		sb.WriteString(`" y2="`)
-		sb.WriteString(ftoa(gy))
-		sb.WriteString(`" class="fui-line-chart__grid" data-cui-internal=""/>`)
-	}
-
-	for i, s := range cfg.Series {
-		color := s.Color
-		isPalette := slices.Contains(chartPalette, color)
-		if color == "" {
-			color = chartPalette[i%len(chartPalette)]
-			isPalette = true
-		}
-
-		n := len(s.Values)
-		pts := make([]string, 0, n)
-		firstX, lastX := -1.0, 0.0
-		for j, v := range s.Values {
-			if !finite(v) {
-				continue
-			}
-			x := float64(j) * plotW / float64(n-1)
-			y := linePad + inner - chartFrac(v, min, max)*inner
-			pts = append(pts, ftoa(x)+","+ftoa(y))
-			if firstX < 0 {
-				firstX = x
-			}
-			lastX = x
-		}
-		var pathD strings.Builder
-		pathD.WriteString("M" + pts[0])
-		for j := 1; j < len(pts); j++ {
-			pathD.WriteString(" L" + pts[j])
-		}
-
-		seriesCls := "fui-line-chart__line"
-		if isPalette {
-			seriesCls += " fui-line-chart__line--" + color
-		}
-
-		if s.Area {
-			// The fill closes under the first and last drawn points: a
-			// reading that never arrived at either end leaves no slab.
-			areaD := pathD.String() + " L" + ftoa(lastX) + "," + ftoa(plotH) +
-				" L" + ftoa(firstX) + "," + ftoa(plotH) + " Z"
-			areaCls := "fui-line-chart__area"
-			if isPalette {
-				areaCls += " fui-line-chart__area--" + color
-			}
-			sb.WriteString(`<path d="`)
-			sb.WriteString(areaD)
-			sb.WriteString(`" class="`)
-			sb.WriteString(areaCls)
-			sb.WriteString(`"`)
-			if !isPalette {
-				sb.WriteString(` fill="`)
-				sb.WriteString(escapeXML(color))
-				sb.WriteString(`"`)
-			}
-			sb.WriteString(`/>`)
-		}
-
-		sb.WriteString(`<path d="`)
-		sb.WriteString(pathD.String())
-		sb.WriteString(`" class="`)
-		sb.WriteString(seriesCls)
-		sb.WriteString(`"`)
-		if !isPalette {
-			sb.WriteString(` stroke="`)
-			sb.WriteString(escapeXML(color))
-			sb.WriteString(`"`)
-		}
-		sb.WriteString(`><title>`)
-		sb.WriteString(escapeXML(s.Name))
-		sb.WriteString(`</title></path>`)
-	}
-
-	// X-axis labels.
-	if len(cfg.Labels) > 0 {
-		ny := plotH + 12
-		// Use the longest series length to map labels to positions.
-		var longest int
-		for _, s := range cfg.Series {
-			if len(s.Values) > longest {
-				longest = len(s.Values)
-			}
-		}
-		// Label i sits over point i, so a short list lines up with its
-		// points instead of stretching, and one label never divides by
-		// zero. A label past the last point has no point to name.
-		for i, lbl := range cfg.Labels {
-			if i >= longest {
-				break
-			}
-			x := float64(i) * plotW / float64(longest-1)
-			// Anchor the edge labels inward so they don't clip against the
-			// SVG boundary (the first/last tick sit exactly on x=0 / x=plotW).
-			anchor := "middle"
-			switch i {
-			case 0:
-				anchor = "start"
-			case longest - 1:
-				anchor = "end"
-			}
-			sb.WriteString(`<text x="`)
-			sb.WriteString(ftoa(x))
-			sb.WriteString(`" y="`)
-			sb.WriteString(ftoa(ny))
-			sb.WriteString(`" class="fui-line-chart__label" text-anchor="`)
-			sb.WriteString(anchor)
-			sb.WriteString(`">`)
-			sb.WriteString(escapeXML(lbl))
-			sb.WriteString(`</text>`)
-		}
-	}
-
-	// Legend.
-	if cfg.ShowLegend {
-		legY := plotH + float64(bottomGutter) + 14
-		x := 0.0
-		for i, s := range cfg.Series {
-			color := s.Color
-			isPalette := slices.Contains(chartPalette, color)
-			if color == "" {
-				color = chartPalette[i%len(chartPalette)]
-				isPalette = true
-			}
-			swatchCls := "fui-line-chart__legend-swatch"
-			if isPalette {
-				swatchCls += " fui-line-chart__legend-swatch--" + color
-			}
-			sb.WriteString(`<circle cx="`)
-			sb.WriteString(ftoa(x + 4))
-			sb.WriteString(`" cy="`)
-			sb.WriteString(ftoa(legY))
-			sb.WriteString(`" r="4" class="`)
-			sb.WriteString(swatchCls)
-			sb.WriteString(`"`)
-			if !isPalette {
-				sb.WriteString(` fill="`)
-				sb.WriteString(escapeXML(color))
-				sb.WriteString(`"`)
-			}
-			sb.WriteString(`/>`)
-			sb.WriteString(`<text x="`)
-			sb.WriteString(ftoa(x + 12))
-			sb.WriteString(`" y="`)
-			sb.WriteString(ftoa(legY + 4))
-			sb.WriteString(`" class="fui-line-chart__legend">`)
-			sb.WriteString(escapeXML(s.Name))
-			sb.WriteString(`</text>`)
-			x += float64(len(s.Name))*7 + 24
-		}
-	}
-
-	sb.WriteString(`</svg>`)
-	return lineChartStyle.WrapHTML(render.HTML(sb.String()))
+	return "", false
 }
 
-var lineChartStyle = registry.RegisterStyle("ui-line-chart", lineChartCSS)
+func lineSeriesBounds(series []LineSeries) (lo, hi float64, longest int) {
+	for i, s := range series {
+		slo, shi, _ := finiteRange(s.Values)
+		if i == 0 || slo < lo {
+			lo = slo
+		}
+		if i == 0 || shi > hi {
+			hi = shi
+		}
+		longest = max(longest, len(s.Values))
+	}
+	return lo, hi, longest
+}
 
-func lineChartCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-line-chart"] {
-  display: block;
-  max-inline-size: 100%;
-}
-[data-cui-comp="ui-line-chart"] .fui-line-chart__line {
-  fill: none;
-  stroke-width: 2;
-  stroke-linejoin: round;
-  stroke-linecap: round;
-}
-.fui-line-chart__line--primary { stroke: var(--color-primary, #18181B); }
-.fui-line-chart__line--info    { stroke: var(--color-info, #1D4ED8); }
-.fui-line-chart__line--success { stroke: var(--color-success, #166534); }
-.fui-line-chart__line--warning { stroke: var(--color-warning, #854D0E); }
-.fui-line-chart__line--danger  { stroke: var(--color-danger, #B91C1C); }
+const linePad = 4.0
 
-[data-cui-comp="ui-line-chart"] .fui-line-chart__grid {
-  stroke: var(--color-border, #E4E4E7);
-  stroke-width: 1;
-  opacity: var(--opacity-muted, 0.6);
+type linePlot struct {
+	x0, topPad, w, h, lo, hi float64
+	longest                  int
 }
-[data-cui-comp="ui-line-chart"] .fui-line-chart__area { opacity: var(--opacity-faint, 0.2); stroke: none; }
-.fui-line-chart__area--primary { fill: var(--color-primary, #18181B); }
-.fui-line-chart__area--info    { fill: var(--color-info, #1D4ED8); }
-.fui-line-chart__area--success { fill: var(--color-success, #166534); }
-.fui-line-chart__area--warning { fill: var(--color-warning, #854D0E); }
-.fui-line-chart__area--danger  { fill: var(--color-danger, #B91C1C); }
 
-[data-cui-comp="ui-line-chart"] .fui-line-chart__label {
-  font-size: var(--text-xs, 0.75rem);
-  fill: var(--color-text-muted, #52525B);
+func (p linePlot) inner() float64 { return p.h - p.topPad - linePad }
+
+func (p linePlot) yFor(v float64) float64 {
+	if p.hi <= p.lo {
+		return p.h - linePad
+	}
+	return p.topPad + (1-chartFrac(v, p.lo, p.hi))*p.inner()
 }
-[data-cui-comp="ui-line-chart"] .fui-line-chart__legend {
-  font-size: var(--text-xs, 0.75rem);
-  fill: var(--color-text, #09090B);
-  font-weight: var(--font-weight-medium);
+
+func (p linePlot) writeGrid(sb *strings.Builder) {
+	for _, gy := range []float64{p.topPad, p.topPad + p.inner()/2, p.h - linePad} {
+		writeChartLine(sb, p.x0, gy, p.x0+p.w, gy, "fui-line-chart__grid")
+	}
 }
-.fui-line-chart__legend-swatch--primary { fill: var(--color-primary, #18181B); }
-.fui-line-chart__legend-swatch--info    { fill: var(--color-info, #1D4ED8); }
-.fui-line-chart__legend-swatch--success { fill: var(--color-success, #166534); }
-.fui-line-chart__legend-swatch--warning { fill: var(--color-warning, #854D0E); }
-.fui-line-chart__legend-swatch--danger  { fill: var(--color-danger, #B91C1C); }`
+
+func (p linePlot) writeAxis(sb *strings.Builder, format func(float64) string) {
+	ticks := [3]struct{ v, y float64 }{
+		{p.lo, p.h - linePad},
+		{p.lo/2 + p.hi/2, p.topPad + p.inner()/2},
+		{p.hi, p.topPad},
+	}
+	for _, tk := range ticks {
+		writeChartText(sb, p.x0-5, tk.y+3, "end", "fui-line-chart__axis-label", format(tk.v))
+	}
 }
+
+func (p linePlot) writeReference(sb *strings.Builder, ref ChartReference) {
+	if ref.Value < p.lo || ref.Value > p.hi {
+		return
+	}
+	ry := p.yFor(ref.Value)
+	tone := seriesTone(ref.Color, 3)
+	writeChartToneLine(sb, p.x0, ry, p.x0+p.w, ry, tone.class("fui-line-chart__ref"), tone)
+	if ref.Label != "" {
+		writeChartText(sb, p.x0+p.w-2, max(ry-4, 10), "end", "fui-line-chart__ref-label", ref.Label)
+	}
+}
+
+func (p linePlot) writeMarkers(sb *strings.Builder, markers []ChartMarker) {
+	if len(markers) == 0 || p.longest < 2 {
+		return
+	}
+	labeled := make([]bool, len(markers))
+	lastX := math.Inf(1)
+	for i := len(markers) - 1; i >= 0; i-- {
+		m := markers[i]
+		if m.Index < 0 || m.Index >= p.longest || m.Label == "" {
+			continue
+		}
+		mx := p.x0 + float64(m.Index)*p.w/float64(p.longest-1)
+		if math.Abs(lastX-mx) >= 64 {
+			labeled[i] = true
+			lastX = mx
+		}
+	}
+	for i, m := range markers {
+		if !labeled[i] {
+			m.Label = ""
+		}
+		p.writeMarker(sb, m)
+	}
+}
+
+func (p linePlot) writeMarker(sb *strings.Builder, m ChartMarker) {
+	if m.Index < 0 || p.longest < 2 || m.Index >= p.longest {
+		return
+	}
+	mx := p.x0 + float64(m.Index)*p.w/float64(p.longest-1)
+	tone := seriesTone(m.Color, 3)
+	writeChartToneLine(sb, mx, p.topPad, mx, p.h-linePad, tone.class("fui-line-chart__marker"), tone)
+	if m.Label != "" {
+		anchor, lx := "start", mx+4
+		if mx > p.x0+p.w*0.75 {
+			anchor, lx = "end", mx-4
+		}
+		writeChartText(sb, lx, p.topPad-3, anchor, "fui-line-chart__marker-label", m.Label)
+	}
+}
+
+func (p linePlot) writeSeries(sb *strings.Builder, s LineSeries, tone chartTone) {
+	pts, firstX, lastX := chartPoints(s.Values, p.longest-1, p.w, p.topPad, p.inner(), p.lo, p.hi)
+	if p.x0 > 0 {
+		firstX += p.x0
+		lastX += p.x0
+		for i, pt := range pts {
+			if xs, ys, ok := strings.Cut(pt, ","); ok {
+				if xv, err := strconv.ParseFloat(xs, 64); err == nil {
+					pts[i] = ftoa(xv+p.x0) + "," + ys
+				}
+			}
+		}
+	}
+	pathD := "M" + strings.Join(pts, " L")
+	if s.Area {
+		areaD := pathD + " L" + ftoa(lastX) + "," + ftoa(p.h) + " L" + ftoa(firstX) + "," + ftoa(p.h) + " Z"
+		writeChartPath(sb, areaD, tone.class("fui-line-chart__area"), tone, "fill", "")
+	}
+	lineCls := tone.class("fui-line-chart__line")
+	if s.Dashed {
+		lineCls += " fui-line-chart__line--dashed"
+	}
+	writeChartPath(sb, pathD, lineCls, tone, "stroke", s.Name)
+}
+
+func (p linePlot) writeLabels(sb *strings.Builder, labels []string) {
+	ny := p.h + 12
+	for i, lbl := range labels {
+		if i >= p.longest {
+			break
+		}
+		x := p.x0 + float64(i)*p.w/float64(p.longest-1)
+		anchor := "middle"
+		switch i {
+		case 0:
+			anchor = "start"
+		case p.longest - 1:
+			anchor = "end"
+		}
+		writeChartText(sb, x, ny, anchor, "fui-line-chart__label", lbl)
+	}
+}
+
+func writeLineLegend(sb *strings.Builder, series []LineSeries, slots []chartLegendSlot, top float64) {
+	for i, s := range series {
+		x, legY := slots[i].x, top+float64(slots[i].line)*22
+		tone := seriesTone(s.Color, i)
+		if s.Dashed {
+			writeChartToneLine(sb, x, legY, x+8, legY, tone.class("fui-line-chart__line")+" fui-line-chart__line--dashed", tone)
+		} else {
+			writeChartCircle(sb, x+4, legY, 4, "fui-line-chart__legend-swatch", tone, "")
+		}
+		writeChartText(sb, x+12, legY+4, "start", "fui-line-chart__legend", s.Name)
+	}
+}
+
+var lineChartStyle = registerStaticCSS("ui-line-chart", "lineChart.css")

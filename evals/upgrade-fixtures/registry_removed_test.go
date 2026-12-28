@@ -12,9 +12,11 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/internal/semver"
@@ -41,7 +43,54 @@ const removalGateFloor = "v0.86.0"
 // removalExempt lists removed exported identifiers no note needs: ones no
 // app could have reached. Each entry says why. Keep it short; a symbol an
 // app could name belongs in a note.
-var removalExempt = map[string]string{}
+var removalExempt = map[string]string{
+	"github.com/DonaldMurillo/gofastr/core-ui/interactive.ToastAction.Label": "ToastAction is now a defined type over internal/uiaction.ToastAction, which keeps the Label field",
+	"github.com/DonaldMurillo/gofastr/core-ui/interactive.ToastAction.Attrs": "ToastAction is now a defined type over internal/uiaction.ToastAction, which keeps the Attrs field",
+}
+
+// loadExportedAPIs loads each unique git ref once in parallel so consecutive
+// release pairs reuse the parsed API instead of parsing every tag twice.
+func loadExportedAPIs(root string, pairs []removalPair) (map[string]exportedAPI, error) {
+	unique := make([]string, 0, len(pairs)+1)
+	seen := make(map[string]struct{}, len(pairs)+1)
+	add := func(ref string) {
+		if _, ok := seen[ref]; !ok {
+			seen[ref] = struct{}{}
+			unique = append(unique, ref)
+		}
+	}
+	for _, p := range pairs {
+		add(p.from)
+		add(p.to)
+	}
+	apis := make(map[string]exportedAPI, len(unique))
+	var mu sync.Mutex
+	var firstErr error
+	jobs := make(chan string, len(unique))
+	for _, ref := range unique {
+		jobs <- ref
+	}
+	close(jobs)
+	var wg sync.WaitGroup
+	for range min(len(unique), max(2, runtime.GOMAXPROCS(0))) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for ref := range jobs {
+				api, err := loadExportedAPI(root, ref)
+				mu.Lock()
+				if err != nil && firstErr == nil {
+					firstErr = err
+				} else if err == nil {
+					apis[ref] = api
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	return apis, firstErr
+}
 
 // TestRemovedExportsHaveNotes runs gate 2 over every release from
 // removalGateFloor on, plus the working tree against the newest tag
@@ -50,6 +99,7 @@ func TestRemovedExportsHaveNotes(t *testing.T) {
 	if os.Getenv("GOFASTR_UPGRADE_FIXTURES") != "1" {
 		t.Skip("set GOFASTR_UPGRADE_FIXTURES=1 to run the removed-export gate (reads git history at the release tags)")
 	}
+	t.Parallel()
 	reg, err := upgrade.Load()
 	if err != nil {
 		t.Fatalf("load the migration registry: %v", err)
@@ -60,16 +110,12 @@ func TestRemovedExportsHaveNotes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	apis, err := loadExportedAPIs(root, pairs)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, p := range pairs {
-		from, err := loadExportedAPI(root, p.from)
-		if err != nil {
-			t.Fatal(err)
-		}
-		to, err := loadExportedAPI(root, p.to)
-		if err != nil {
-			t.Fatal(err)
-		}
-		removed := diffExportedAPI(from, to)
+		removed := diffExportedAPI(apis[p.from], apis[p.to])
 		notes := notesBetween(reg, p.from, p.release)
 		missing := uncoveredRemovals(removed, notes, removalExempt)
 		t.Logf("%s..%s: %d removed exported identifiers, %d notes in range, %d without a note",
@@ -99,15 +145,32 @@ type unexported struct{ X int }
 		"core-ui/patterns/tabs": parseAPI(t, `package tabs
 func New() {}
 `),
+		"battery/storage": parseAPI(t, `package storage
+type Local struct{ BaseDir, Mode string }
+func (*Local) Save() error { return nil }
+func (*Local) Close() error { return nil }
+`),
 	}
 	to := exportedAPI{
 		"framework/ui": parseAPI(t, `package ui
 type CopyConfig struct{ Target string }
 func Kept() {}
 `),
+		// An alias to a type of the module has that type's members:
+		// BaseDir, Save and Close survive, Mode does not.
+		"battery/storage": parseAPI(t, `package storage
+import "`+mod+`/core/upload"
+type Local = upload.Local
+`),
+		"core/upload": parseAPI(t, `package upload
+type Local struct{ BaseDir string }
+func (*Local) Save() error { return nil }
+func (*Local) Close() error { return nil }
+`),
 	}
 	removed := diffExportedAPI(from, to)
 	want := []string{
+		mod + "/battery/storage.Local.Mode",
 		"import " + mod + "/core-ui/patterns/tabs",
 		mod + "/framework/ui.CopyConfig.Label",
 		mod + "/framework/ui.Dropped",
@@ -135,6 +198,7 @@ releases:
             - gofastr/framework/ui.Gone
           fields:
             - field: gofastr/framework/ui.CopyConfig.Label
+            - field: gofastr/battery/storage.Local.Mode
 `)
 	if err != nil {
 		t.Fatal(err)
@@ -262,13 +326,38 @@ func diffExportedAPI(from, to exportedAPI) []removal {
 				continue
 			}
 			for _, m := range slices.Sorted(mapKeys(old.members[name])) {
-				if ast.IsExported(m) && !cur.hasMember(name, m) {
+				if ast.IsExported(m) && !to.hasMember(dir, name, m) {
 					out = append(out, removal{upgrade.Symbol{Pkg: pkg, Name: name, Member: m}})
 				}
 			}
 		}
 	}
 	return out
+}
+
+// hasMember reports whether type name of package dir has member m,
+// following a type alias to a type of this module: the alias is that
+// type, so it has that type's members.
+func (api exportedAPI) hasMember(dir, name, m string) bool {
+	for range 8 {
+		p := api[dir]
+		if p == nil {
+			return false
+		}
+		if p.hasMember(name, m) {
+			return true
+		}
+		target, ok := p.aliases[name]
+		if !ok {
+			return false
+		}
+		dir, ok = strings.CutPrefix(target.Pkg, upgrade.ModulePath+"/")
+		if !ok {
+			return false
+		}
+		name = target.Name
+	}
+	return false
 }
 
 func hasExported(p *pkgSymbols) bool {

@@ -1,20 +1,24 @@
 package auth
 
 import (
+	"cmp"
+	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync/atomic"
+	"unicode"
 
+	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"golang.org/x/text/unicode/norm"
 )
 
-// bareContentType returns the Content-Type with any parameters stripped,
-// lowercased. Empty when the header is absent.
 func bareContentType(r *http.Request) string {
 	ct := r.Header.Get("Content-Type")
 	if i := strings.IndexByte(ct, ';'); i >= 0 {
@@ -23,94 +27,43 @@ func bareContentType(r *http.Request) string {
 	return strings.TrimSpace(strings.ToLower(ct))
 }
 
-// isFormRequest reports whether the request body is form-encoded (HTML
-// form POST). True when Content-Type starts with
-// "application/x-www-form-urlencoded" or "multipart/form-data".
-//
-// This answers "how should I decode the body and shape the response",
-// NOT "may a cross-site page have sent this". Use
-// core/handler.IsForgeableRequest for the latter, the two sets differ,
-// and conflating them is what let a text/plain login CSRF through.
 func isFormRequest(r *http.Request) bool {
 	ct := bareContentType(r)
 	return ct == "application/x-www-form-urlencoded" || ct == "multipart/form-data"
 }
 
-// decodeAuthCredentials reads either a JSON {email, password} body or an
-// HTML form body with the same fields. Returns the populated values and
-// a bool indicating whether the request was form-encoded (so the handler
-// can pick a form-friendly response shape).
-//
-// On a body that exceeds the size cap, writes 413 and returns ok=false.
-// On any other decode error, writes 400 and returns ok=false.
-//
-// SECURITY: this intentionally does NOT decode a "roles" field.
-// /auth/register is an anonymous endpoint, honoring client-supplied
-// roles would let any visitor self-promote to admin via a single POST
-// (or a CSRF-style cross-origin form submission). Roles are assigned
-// server-side in the handler from a configured default.
 func decodeAuthCredentials(w http.ResponseWriter, r *http.Request, canonicalize func(string) (string, error)) (email, password string, form bool, ok bool) {
+	var rawEmail string
 	if isFormRequest(r) {
-		r.Body = http.MaxBytesReader(w, r.Body, maxAuthBodyBytes)
-		if !parseAuthFormOrRefuse(w, r) {
-			return "", "", true, false
-		}
-		// SECURITY: net/url and the multipart reader keep the FIRST
-		// value of a duplicated form field while the JSON surface keeps
-		// the LAST — one body naming email (or password) twice would
-		// authenticate a different account depending on Content-Type.
-		// Reject the ambiguity at decode instead of letting the parser
-		// pick, mirroring the strict top-level key rule
-		// decodeJSONLimited enforces for the JSON surface and
-		// core/handler.Bind enforces for every bound handler. PostForm
-		// holds the multipart values too once parseAuthForm ran.
-		for _, field := range []string{"email", "password"} {
-			if len(r.PostForm[field]) > 1 {
-				writeAuthError(w, r, http.StatusBadRequest, i18n.ReasonInvalidForm)
-				return "", "", true, false
-			}
-		}
-		email, ok = canonicalizeDecodedEmail(w, r, canonicalize, r.PostFormValue("email"))
+		v, ok := decodeFormFields(w, r, "email", "password")
 		if !ok {
 			return "", "", true, false
 		}
-		password = r.PostFormValue("password")
-		return email, password, true, true
+		rawEmail, password, form = v["email"], v["password"], true
+	} else {
+		var body struct {
+			Email    string `json:"email"`
+			Password string `json:"password"`
+		}
+		if !decodeJSONLimited(w, r, &body) {
+			return "", "", false, false
+		}
+		rawEmail, password = body.Email, body.Password
 	}
-
-	var body struct {
-		Email    string `json:"email"`
-		Password string `json:"password"`
-	}
-	if !decodeJSONLimited(w, r, &body) {
-		return "", "", false, false
-	}
-	email, ok = canonicalizeDecodedEmail(w, r, canonicalize, body.Email)
+	email, ok = canonicalizeDecodedEmail(w, r, canonicalize, rawEmail)
 	if !ok {
-		return "", "", false, false
+		return "", "", form, false
 	}
-	return email, body.Password, false, true
+	return email, password, form, true
 }
 
-// errAuthFormFile refuses a multipart auth body that carries a file part:
-// no auth form takes one.
 var errAuthFormFile = errors.New("auth: form carries a file part")
 
-// parseAuthForm parses the body into r.PostForm, urlencoded or multipart.
-// The caller caps r.Body with http.MaxBytesReader(w, r.Body,
-// maxAuthBodyBytes) first, on its own path, where the unboundedbody
-// analyzer looks for it. ParseForm alone never reads a multipart body,
-// so a multipart login used to arrive with no fields at all. Multipart
-// values land in r.PostForm too (ParseMultipartForm copies them there),
-// so the duplicate-field check and PostFormValue read both encodings the
-// same way. A file part is refused and its temporary files removed: no
-// auth form takes a file, and with the body capped at maxAuthBodyBytes,
-// which is also the in-memory budget, nothing reaches disk anyway.
 func parseAuthForm(r *http.Request) error {
 	if bareContentType(r) != "multipart/form-data" {
 		return r.ParseForm()
 	}
-	if err := r.ParseMultipartForm(maxAuthBodyBytes); err != nil {
+	if err := r.ParseMultipartForm(bodylimit.MaxJSONBodyBytes); err != nil {
 		return err
 	}
 	if r.MultipartForm != nil && len(r.MultipartForm.File) > 0 {
@@ -120,28 +73,36 @@ func parseAuthForm(r *http.Request) error {
 	return nil
 }
 
-// parseAuthFormOrRefuse runs parseAuthForm and, on failure, writes 413
-// for an over-cap body and 400 otherwise. The caller caps r.Body first.
 func parseAuthFormOrRefuse(w http.ResponseWriter, r *http.Request) bool {
 	err := parseAuthForm(r)
 	if err == nil {
 		return true
 	}
-	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		writeAuthError(w, r, http.StatusRequestEntityTooLarge, i18n.StatusPhrase(http.StatusRequestEntityTooLarge))
-		return false
-	}
-	writeAuthError(w, r, http.StatusBadRequest, i18n.ReasonInvalidForm)
+	status, phrase := bodylimit.FormRefusal(err)
+	writeAuthError(w, r, status, phrase)
 	return false
 }
 
-// canonicalizeDecodedEmail is the shared tail of both decode branches:
-// canonicalize (refusing decomposed Unicode), then bound the length so
-// the limiter key / user-table value stays finite.
+func decodeFormFields(w http.ResponseWriter, r *http.Request, fields ...string) (map[string]string, bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, bodylimit.MaxJSONBodyBytes)
+	if !parseAuthFormOrRefuse(w, r) {
+		return nil, false
+	}
+	out := make(map[string]string, len(fields))
+	for _, field := range fields {
+		if len(r.PostForm[field]) > 1 {
+			writeAuthError(w, r, http.StatusBadRequest, i18n.ReasonInvalidForm)
+			return nil, false
+		}
+		out[field] = r.PostFormValue(field)
+	}
+	return out, true
+}
+
 func canonicalizeDecodedEmail(w http.ResponseWriter, r *http.Request, canonicalize func(string) (string, error), raw string) (string, bool) {
 	email, err := canonicalizeEmailWith(canonicalize, raw)
 	if err != nil {
-		writeAuthError(w, r, http.StatusBadRequest, reasonComposedEmail)
+		writeAuthErrorFor(w, r, http.StatusBadRequest, err, reasonComposedEmail)
 		return "", false
 	}
 	if !emailWithinLimit(w, r, email) {
@@ -150,60 +111,84 @@ func canonicalizeDecodedEmail(w http.ResponseWriter, r *http.Request, canonicali
 	return email, true
 }
 
-// ErrEmailNotComposed is the error an AuthConfig.CanonicalizeEmail
-// override returns to refuse an address it will not fold (the default
-// canonicalizer normalizes to NFC and never returns it); every email-
-// ingesting handler surfaces it as 400.
+func decodeCanonicalEmail(w http.ResponseWriter, r *http.Request, canonicalize func(string) (string, error)) (string, bool) {
+	var body struct {
+		Email string `json:"email"`
+	}
+	if isFormRequest(r) {
+		v, ok := decodeFormFields(w, r, "email")
+		if !ok {
+			return "", false
+		}
+		body.Email = v["email"]
+	} else if !decodeJSONLimited(w, r, &body) {
+		return "", false
+	}
+	return canonicalizeDecodedEmail(w, r, canonicalize, body.Email)
+}
+
+// ErrEmailNotComposed is the error a CanonicalizeEmail override returns to refuse an address; handlers answer it with 400.
 var ErrEmailNotComposed = errors.New("auth: email address is not in composed Unicode form (NFC)")
 
 // CanonicalEmail is the battery's single definition of email identity.
-// Every flow that looks an email up or stores one (login, registration,
-// magic links, OAuth matching, password reset, the login rate-limiter
-// key) canonicalizes at its ingestion point, so custom UserStore
-// implementations always receive canonical input and the limiter key
-// and the lookup key agree by construction (#270). Hosts wrapping
-// UserStore should use it too when they accept emails from their own
-// surfaces.
-//
-// Identity is: invisible/bidi codepoints and C1 controls stripped, then
-// NFC-normalized, then trimmed, then lowercased (maintainer decision,
-// 2026-09-04 red-probe round 3): the composed and decomposed spellings
-// of one mailbox (macOS and iOS clipboards decompose copied text)
-// canonicalize to the same string, and a zero-width or bidi twin
-// (ow\u200Bner@example.com, owner@example.com\uFEFF) folds to the base
-// address instead of becoming a second, visually identical account —
-// NFC cannot fold those codepoints, only stripping can.
-// golang.org/x/text/unicode/norm is a Go-team module already in the
-// dependency graph.
-//
-// Deployments with other rules (a provider that treats dots or plus
-// tags as insignificant, a legacy store keyed on the raw bytes) install
-// AuthConfig.CanonicalizeEmail; it replaces this default at every
-// ingestion point, and the strip lives in THIS default — an override
-// owns its own invisible-character policy. An override that wants to
-// refuse an address returns [ErrEmailNotComposed] (or any error); the
-// handlers surface it as 400.
 func CanonicalEmail(email string) (string, error) {
 	return canonicalizeEmailWith(nil, email)
 }
 
-// canonicalizeEmailWith applies canonicalize when non-nil (the
-// AuthConfig.CanonicalizeEmail override) and the package default
-// otherwise, so the override is total.
 func canonicalizeEmailWith(canonicalize func(string) (string, error), email string) (string, error) {
-	if canonicalize != nil {
-		return canonicalize(email)
+	if !textsafe.Storable(email) {
+		return "", i18n.NewError(reasonInvalidEmail)
 	}
-	return norm.NFC.String(strings.ToLower(strings.TrimSpace(stripInvisibleEmailRunes(email)))), nil
+	if canonicalize != nil {
+		canonical, err := canonicalize(email)
+		if err != nil {
+			return "", err
+		}
+		if !textsafe.Storable(canonical) {
+			return "", i18n.NewError(reasonInvalidEmail)
+		}
+		if again, err := canonicalize(canonical); err != nil || again != canonical {
+			slog.Error("auth: AuthConfig.CanonicalizeEmail is not idempotent; refusing the address")
+			return "", i18n.NewError(reasonInvalidEmail)
+		}
+		return canonical, nil
+	}
+	canonical := norm.NFC.String(strings.ToLower(strings.TrimSpace(stripInvisibleEmailRunes(email))))
+	if canonical != "" && !addressShaped(canonical) {
+		return "", i18n.NewError(reasonInvalidEmail)
+	}
+	return canonical, nil
 }
 
-// stripInvisibleEmailRunes removes the zero-width/bidi set and the C1
-// control block from an address before identity folding. core/textsafe
-// owns the predicate; this is the one strip every email ingestion point
-// shares. Stripping (not refusing) means an address pasted with a
-// trailing BOM or a buried zero-width space still logs in as the base
-// account, and the register flow folds the twin onto the existing row
-// instead of minting a visually identical second identity.
+var canonicalizerProbes = []string{
+	"Alice@Example.COM", "  bob@example.org ", "first.last+news@gmail.com", "F.I.R.S.T@GoogleMail.com",
+	"zoe\u0308@example.com", "ow\u200bner@example.com", "user@xn--bcher-kva.example", "MiXeD.Case+Tag@Sub.Example.co.uk",
+}
+
+func checkCanonicalizerIdempotent(canonicalize func(string) (string, error)) error {
+	if canonicalize == nil {
+		return nil
+	}
+	for _, in := range canonicalizerProbes {
+		once, err := canonicalize(in)
+		if err != nil {
+			continue
+		}
+		twice, err := canonicalize(once)
+		if err != nil || twice != once {
+			return fmt.Errorf("auth: AuthConfig.CanonicalizeEmail is not idempotent: %q canonicalizes to %q, and that to %q (err %v); a canonical address must map to itself, since erasure and password reset canonicalize the stored address again", in, once, twice, err)
+		}
+	}
+	return nil
+}
+
+func addressShaped(email string) bool {
+	local, domain, ok := strings.Cut(email, "@")
+	return ok && local != "" && domain != "" &&
+		!strings.Contains(domain, "@") &&
+		!strings.ContainsFunc(email, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
+}
+
 func stripInvisibleEmailRunes(email string) string {
 	if !strings.ContainsFunc(email, func(r rune) bool { return textsafe.IsInvisible(r) || textsafe.IsC1(r) }) {
 		return email
@@ -216,17 +201,8 @@ func stripInvisibleEmailRunes(email string) string {
 	}, email)
 }
 
-// maxEmailLen is RFC 5321's 254-octet ceiling on a forward-path address.
 const maxEmailLen = 254
 
-// emailWithinLimit rejects an address longer than any real one can be.
-//
-// This is not cosmetic validation. The submitted address becomes the
-// per-account rate-limiter key in the login handler and a user-table
-// value in register, so without a bound here maxAuthBodyBytes (1 MiB)
-// is the only limit on how much state one unauthenticated request can
-// park in either. Length does not depend on whether the account exists,
-// so rejecting here opens no account-existence oracle.
 func emailWithinLimit(w http.ResponseWriter, r *http.Request, email string) bool {
 	if len(email) > maxEmailLen {
 		writeAuthError(w, r, http.StatusBadRequest, reasonInvalidEmail)
@@ -235,84 +211,75 @@ func emailWithinLimit(w http.ResponseWriter, r *http.Request, email string) bool
 	return true
 }
 
-// successRedirect returns the redirect target for a form-based auth
-// flow. A trusted ?next= override is honored only when it parses as a
-// safe same-origin relative path, defending against open-redirect via
-//   - protocol-relative ("//evil.example")
-//   - absolute URLs ("https://evil.example", "javascript:...")
-//   - backslash bypass ("/\evil.example", browsers normalise \ to /)
-//   - control chars / CRLF (header injection)
-//
-// Anything not matching the safe-relative shape falls back to `fallback`.
-//
-// The POST-body next lookup parses the form, so the body is capped first:
-// an uncapped ParseForm reads up to the stdlib's 10 MiB floor into
-// memory. A body that fails the cap (or any parse error) just yields the
-// fallback — next is an optional convenience field the handler never
-// depends on, and the routes that DO consume the form cap and reject it
-// themselves at decode time.
 func successRedirect(w http.ResponseWriter, r *http.Request, fallback string) string {
 	next := r.URL.Query().Get("next")
 	if next == "" {
-		r.Body = http.MaxBytesReader(w, r.Body, maxAuthBodyBytes)
+		r.Body = http.MaxBytesReader(w, r.Body, bodylimit.MaxJSONBodyBytes)
 		if err := parseAuthForm(r); err == nil {
 			next = r.PostFormValue("next")
 		}
 	}
-	if handler.IsSafeRelativePath(next) {
-		return next
-	}
-	return fallback
+	return handler.SafeRelativePathOr(next, fallback)
 }
 
-// defaultLoginErrorPath is the operator-configured fallback used by
-// writeFormAuthError when no usable same-origin Referer is on the
-// request. Empty (the default) preserves the legacy behaviour of
-// emitting JSON. Set via SetDefaultLoginErrorPath at startup.
-//
-// atomic.Pointer wrapping makes concurrent writers (multi-app processes,
-// test-parallelism toggles) race-free per the Go memory model. A bare
-// string assignment is NOT atomic in Go, torn-string reads can panic
-// on bounds-check when the length is updated before the data pointer.
-var defaultLoginErrorPath atomic.Pointer[string]
+var (
+	defaultLoginErrorPath    atomic.Pointer[string]
+	defaultRegisterErrorPath atomic.Pointer[string]
+)
 
-// SetDefaultLoginErrorPath configures the path that form-encoded auth
-// errors redirect to when the request has no usable Referer (e.g.
-// browser with Referrer-Policy: no-referrer, or a CSRF-stripping
-// proxy). Without this, those flows fall through to a JSON 4xx body
-// the user sees as a raw blob in their browser. Set to your login
-// page (e.g. "/login") so users get bounced back to retry.
-//
-// Pass "" to disable and restore the JSON-fallback behaviour. Safe
-// to call concurrently and from package init.
-func SetDefaultLoginErrorPath(path string) {
-	if path == "" {
-		defaultLoginErrorPath.Store(nil)
+func storeOptionalString(dst *atomic.Pointer[string], s string) {
+	if s == "" {
+		dst.Store(nil)
 		return
 	}
-	defaultLoginErrorPath.Store(&path)
+	dst.Store(&s)
 }
 
-// getDefaultLoginErrorPath is the atomic-pointer read mirror.
-func getDefaultLoginErrorPath() string {
-	if p := defaultLoginErrorPath.Load(); p != nil {
+func loadOptionalString(src *atomic.Pointer[string]) string {
+	if p := src.Load(); p != nil {
 		return *p
 	}
 	return ""
 }
 
-// writeFormAuthError responds to a form-encoded auth request with a 303
-// redirect back to the referring page with an ?error= query string.
-// Only same-origin Referers are honored, a cross-origin Referer would
-// otherwise turn the auth endpoint into a phishing relay.
-//
-// When no usable Referer is available, falls back to
-// defaultLoginErrorPath (if configured via SetDefaultLoginErrorPath)
-// or JSON otherwise.
+// SetDefaultLoginErrorPath sets where a form auth error with no usable same-origin Referer redirects; empty answers JSON.
+func SetDefaultLoginErrorPath(path string) { storeOptionalString(&defaultLoginErrorPath, path) }
+func getDefaultLoginErrorPath() string     { return loadOptionalString(&defaultLoginErrorPath) }
+
+// SetDefaultRegisterErrorPath is SetDefaultLoginErrorPath for the register form.
+func SetDefaultRegisterErrorPath(path string) { storeOptionalString(&defaultRegisterErrorPath, path) }
+
+type registerFormKey struct{}
+
+func asRegisterForm(r *http.Request) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), registerFormKey{}, true))
+}
+
+func errorFallbackPath(r *http.Request) string {
+	if on, _ := r.Context().Value(registerFormKey{}).(bool); on {
+		if p := loadOptionalString(&defaultRegisterErrorPath); p != "" {
+			return p
+		}
+	}
+	return loadOptionalString(&defaultLoginErrorPath)
+}
+
 func writeFormAuthError(w http.ResponseWriter, r *http.Request, status int, reason i18n.Phrase) {
+	redirectFormAuthError(w, r, status, reason, "")
+}
+
+func writeLoginFormError(w http.ResponseWriter, r *http.Request, status int, reason i18n.Phrase) {
+	redirectFormAuthError(w, r, status, reason, formNext(r))
+}
+
+func formNext(r *http.Request) string {
+	return handler.SafeRelativePathOr(cmp.Or(r.URL.Query().Get("next"), r.PostForm.Get("next")), "")
+}
+
+func redirectFormAuthError(w http.ResponseWriter, r *http.Request, status int, reason i18n.Phrase, next string) {
 	target := safeReferer(r)
 	if target == "" {
-		fallback := getDefaultLoginErrorPath()
+		fallback := errorFallbackPath(r)
 		if fallback != "" && handler.IsSafeRelativePath(fallback) {
 			target = fallback
 		}
@@ -321,21 +288,19 @@ func writeFormAuthError(w http.ResponseWriter, r *http.Request, status int, reas
 		writeAuthError(w, r, status, reason)
 		return
 	}
-	sep := "?"
-	if strings.Contains(target, "?") {
-		sep = "&"
-	}
-	http.Redirect(w, r, target+sep+"error="+sanitiseErr(reason.Code()), http.StatusSeeOther)
+	redirectAuthError(w, r, target, reason, next)
 }
 
-// safeReferer returns the request's Referer when its host matches the
-// request's own Host (same-origin), otherwise "". The Referer's query
-// string is dropped, propagating attacker-controlled query params
-// from the Referer into the redirect Location is a state-confusion
-// vector (the attacker plants `?return=evil` on the referring page,
-// the auth-error redirect echoes it, the login page reads `?return=`
-// and uses it as the next form action). The error context the caller
-// passes via msg is the only query value the redirect carries.
+func redirectAuthError(w http.ResponseWriter, r *http.Request, target string, reason i18n.Phrase, next string) {
+	target = handler.WithQuery(target, func(q url.Values) {
+		q.Set("error", sanitiseErr(reason.Code()))
+		if next != "" {
+			q.Set("next", next)
+		}
+	})
+	http.Redirect(w, r, target, http.StatusSeeOther)
+}
+
 func safeReferer(r *http.Request) string {
 	ref := r.Referer()
 	if ref == "" {
@@ -345,17 +310,12 @@ func safeReferer(r *http.Request) string {
 	if err != nil {
 		return ""
 	}
-	// The path stays escaped: the decoded u.Path turns
-	// /login%3Fnext=/admin into /login?next=/admin, a query the
-	// redirect then extends. IsSafeRelativePath checks it decoded too.
-	// Relative Referer (rare but possible): keep its path only.
 	if u.Host == "" {
 		if !handler.IsSafeRelativePath(u.EscapedPath()) {
 			return ""
 		}
 		return u.EscapedPath()
 	}
-	// Absolute Referer: must match the request's own Host.
 	if !strings.EqualFold(u.Host, r.Host) {
 		return ""
 	}
@@ -372,15 +332,6 @@ func safeReferer(r *http.Request) string {
 	return out
 }
 
-// sanitiseErr makes an error message safe to embed in a URL query value
-// AND to read back from server-rendered error pages. Whitespace,
-// control characters, URL-special characters, and HTML-special
-// characters (<, >, ", ') are all replaced with '+'. Full URL escaping
-// would be overkill for the short tags we use ("invalid_credentials"
-// etc.); the substitution keeps the message a single round-trippable
-// token while neutralising every byte that could break out of the
-// surrounding context (CRLF in redirect headers, `<script>` in a flash
-// message, `&` in a query string).
 func sanitiseErr(s string) string {
 	b := make([]byte, 0, len(s))
 	for i := 0; i < len(s); i++ {
@@ -400,14 +351,6 @@ func sanitiseErr(s string) string {
 	return string(b)
 }
 
-// writeCredentialHeaders marks a response whose body carries a live
-// credential: a JWT, a TOTP secret, plaintext backup codes, an API token
-// shown exactly once.
-//
-// Without no-store an intermediary may keep the body, and the browser's
-// back/forward cache retains responses to POSTs too — so "shown once"
-// becomes "shown once, and again to whoever presses Back". Pragma and
-// Expires are for HTTP/1.0 intermediaries that ignore Cache-Control.
 func writeCredentialHeaders(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate, private")
 	w.Header().Set("Pragma", "no-cache")

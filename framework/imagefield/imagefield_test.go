@@ -3,15 +3,24 @@ package imagefield_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"image"
+	"image/color"
+	"image/gif"
+	"image/jpeg"
 	"io"
+	"path"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core/upload"
 	"github.com/DonaldMurillo/gofastr/framework/file"
 	fwimage "github.com/DonaldMurillo/gofastr/framework/image"
 	"github.com/DonaldMurillo/gofastr/framework/imagefield"
+	"github.com/DonaldMurillo/gofastr/internal/teststorage"
 )
 
 // memStore is a minimal upload.Storage recording what got written.
@@ -223,6 +232,7 @@ func TestNewRejectsBadConfig(t *testing.T) {
 		{"blurhash out of range", imagefield.Config{BlurHashX: 10, BlurHashY: 10}},
 		{"variant without width", imagefield.Config{Variants: []fwimage.Variant{{Format: fwimage.FormatJPEG}}}},
 		{"variant without format", imagefield.Config{Variants: []fwimage.Variant{{Width: 100}}}},
+		{"variant with unsupported format", imagefield.Config{Variants: []fwimage.Variant{{Width: 100, Format: fwimage.Format(100)}}}},
 		{"variants with one name", imagefield.Config{Variants: []fwimage.Variant{
 			{Width: 100, Suffix: "sm", Format: fwimage.FormatJPEG},
 			{Width: 200, Suffix: "sm", Format: fwimage.FormatJPEG},
@@ -267,5 +277,257 @@ func TestDerivedVariantsJSONShape(t *testing.T) {
 		if !bytes.Contains(raw, []byte(`"`+key+`"`)) {
 			t.Errorf("JSON missing %q key: %s", key, raw)
 		}
+	}
+}
+
+func TestNewSnapshotsDeriverOptions(t *testing.T) {
+	cfg := imagefield.Config{
+		Variants:    []fwimage.Variant{{Width: 4, Format: fwimage.FormatPNG}},
+		Placeholder: &fwimage.PlaceholderOptions{Width: 4},
+	}
+	d, err := imagefield.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Variants[0].Width = -1
+	cfg.Placeholder.Width = 1 << 20
+	out, err := d.DeriveImage(t.Context(), newMemStore(), testPNG(t, 8, 8), "primary.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Variants) != 1 || out.Variants[0].Width != 4 || out.Placeholder == "" {
+		t.Fatalf("got %+v, want original configuration", out)
+	}
+}
+
+// sidewaysJPEG is a 64x32 (landscape) JPEG whose EXIF orientation 6
+// says "rotate 90 CW to display": a phone photo taken in portrait.
+func sidewaysJPEG(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 64, 32))
+	for y := range 32 {
+		for x := range 64 {
+			img.Set(x, y, color.RGBA{uint8(x * 4), 80, 160, 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 90}); err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	enc := buf.Bytes()
+	tiff := []byte{
+		'I', 'I', 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00, // little-endian TIFF, IFD0 at 8
+		0x01, 0x00, // one entry
+		0x12, 0x01, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, // Orientation = 6
+		0x00, 0x00, 0x00, 0x00, // no next IFD
+	}
+	exif := append([]byte("Exif\x00\x00"), tiff...)
+	segLen := len(exif) + 2
+	out := append([]byte{0xFF, 0xD8, 0xFF, 0xE1, byte(segLen >> 8), byte(segLen)}, exif...)
+	return append(out, enc[2:]...)
+}
+
+// TestRenditionsFollowOrientation: an EXIF-aware viewer shows the
+// original upright, so its renditions and placeholder must be upright
+// too. They came out sideways because the decoded source was never
+// auto-oriented.
+func TestRenditionsFollowOrientation(t *testing.T) {
+	t.Parallel()
+	d, err := imagefield.New(imagefield.Config{
+		Variants:    []fwimage.Variant{{Width: 16, Format: fwimage.FormatJPEG, Suffix: "sm"}},
+		Placeholder: &fwimage.PlaceholderOptions{Width: 8},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	store := newMemStore()
+	got, err := d.DeriveImage(context.Background(), store, sidewaysJPEG(t), "uploads/posts/photo/p_1_ab.jpg")
+	if err != nil {
+		t.Fatalf("DeriveImage: %v", err)
+	}
+	v := got.Variants[0]
+	if v.Height <= v.Width {
+		t.Errorf("rendition is %dx%d, want portrait (source 64x32 with orientation 6)", v.Width, v.Height)
+	}
+	stored, err := jpeg.DecodeConfig(bytes.NewReader(store.objects[v.StorageRef]))
+	if err != nil {
+		t.Fatalf("stored rendition does not decode: %v", err)
+	}
+	if stored.Height <= stored.Width {
+		t.Errorf("stored rendition is %dx%d, want portrait", stored.Width, stored.Height)
+	}
+	_, b64, ok := strings.Cut(got.Placeholder, ";base64,")
+	if !ok {
+		t.Fatalf("placeholder %.40q is not a base64 data URL", got.Placeholder)
+	}
+	raw, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		t.Fatalf("placeholder base64: %v", err)
+	}
+	ph, _, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("placeholder does not decode: %v", err)
+	}
+	if ph.Height <= ph.Width {
+		t.Errorf("placeholder is %dx%d, want portrait", ph.Width, ph.Height)
+	}
+}
+
+// TestRenditionNamesFitFilenameLimit: the original's key is sized to
+// upload.MaxFilenameBytes, so appending "-<suffix>.<ext>" pushed every
+// rendition name past it and local storage failed the upload.
+func TestRenditionNamesFitFilenameLimit(t *testing.T) {
+	t.Parallel()
+	if fwimage.MaxVariantNameBytes != upload.MaxFilenameBytes {
+		t.Fatalf("image.MaxVariantNameBytes = %d, upload.MaxFilenameBytes = %d: keep them equal",
+			fwimage.MaxVariantNameBytes, upload.MaxFilenameBytes)
+	}
+	key := "uploads/posts/photo/" + upload.UniqueFilename(strings.Repeat("a", 400)+".png")
+	if n := len(path.Base(key)); n < upload.MaxFilenameBytes-4 {
+		t.Fatalf("setup broken: original name is %d bytes, want near %d", n, upload.MaxFilenameBytes)
+	}
+	d, err := imagefield.New(landscapeConfig())
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	got, err := d.DeriveImage(context.Background(), newMemStore(), testPNG(t, 800, 600), key)
+	if err != nil {
+		t.Fatalf("DeriveImage: %v", err)
+	}
+	token := strings.TrimSuffix(path.Base(key), ".png")
+	token = token[strings.LastIndexByte(token, '_'):]
+	for _, v := range got.Variants {
+		name := path.Base(v.StorageRef)
+		if len(name) > upload.MaxFilenameBytes {
+			t.Errorf("rendition name is %d bytes, over upload.MaxFilenameBytes=%d", len(name), upload.MaxFilenameBytes)
+		}
+		if !strings.Contains(name, token+"-") {
+			t.Errorf("rendition %q lost the original's random token %q", name, token)
+		}
+	}
+}
+
+func TestRenditionsSurviveDeletionOfSameNamedUpload(t *testing.T) {
+	store := newMemStore()
+	d := imagefield.MustNew(imagefield.Config{
+		Variants: []fwimage.Variant{{Width: 8, Format: fwimage.FormatPNG}},
+	})
+	save := func(width int) *file.FileField {
+		t.Helper()
+		src := bytes.NewReader(testPNG(t, width, 16))
+		ff, err := file.ProcessFileField(t.Context(), store, src, "cover.v2.", "posts", "photo", file.WithImageDeriver(d))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ff
+	}
+	first, second := save(16), save(32)
+	if keys := store.keys(); len(keys) != 4 {
+		t.Errorf("want two originals and two renditions, got %q", keys)
+	}
+	if err := file.DeleteFileField(t.Context(), store, first); err != nil {
+		t.Fatal(err)
+	}
+	ref := second.Image.Variants[0].StorageRef
+	if ok, err := store.Exists(t.Context(), ref); err != nil || !ok {
+		t.Fatalf("deleting %q removed %q's rendition %q (err %v)", first.StorageRef, second.StorageRef, ref, err)
+	}
+}
+
+// Property: derived rendition keys produced from any client filename are
+// writable by LocalStorage (never exposing a reserved Windows device name or
+// hidden leading dot when VariantSet trims a long BaseName).
+func TestLongNameRenditionKeysWritable(t *testing.T) {
+	t.Parallel()
+
+	png := testPNG(t, 64, 48)
+	d, err := imagefield.New(imagefield.Config{
+		Variants: []fwimage.Variant{
+			{Width: 32, Format: fwimage.FormatWebP},
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	cases := []struct {
+		name     string
+		filename string
+	}{
+		{"happy short", "photo.png"},
+		{"front-cut exposes reserved device name", "xxxxcon." + strings.Repeat("a", 210) + ".png"},
+		{"front-cut exposes leading dot", "xxxx." + strings.Repeat("a", 210) + ".png"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assertRenditionKeysWritable(t, d, png, tc.filename)
+		})
+	}
+}
+
+func assertRenditionKeysWritable(t *testing.T, d *imagefield.Deriver, png []byte, filename string) {
+	t.Helper()
+	store := teststorage.New(t, t.TempDir())
+	ff, err := file.ProcessFileField(
+		context.Background(),
+		store,
+		bytes.NewReader(png),
+		filename,
+		"posts",
+		"cover",
+		file.WithImageDeriver(d),
+	)
+	if err != nil {
+		t.Fatalf("ProcessFileField failed: %v", err)
+	}
+	for _, v := range ff.Image.Variants {
+		base := path.Base(v.StorageRef)
+		if strings.HasPrefix(base, ".") {
+			t.Errorf("rendition %q is a hidden dotfile", base)
+		}
+		if err := upload.CheckKeySegment(base); err != nil {
+			t.Errorf("rendition %q fails CheckKeySegment: %v", base, err)
+		}
+	}
+}
+
+func TestSweepImagefieldNewRefusesTooManyVariants(t *testing.T) {
+	vs := make([]fwimage.Variant, fwimage.MaxVariantsPerSet+1)
+	for i := range vs {
+		vs[i] = fwimage.Variant{Width: i + 1, Format: fwimage.FormatPNG}
+	}
+	if _, err := imagefield.New(imagefield.Config{Variants: vs}); err == nil {
+		t.Fatal("New accepted more than MaxVariantsPerSet variants")
+	}
+}
+
+func TestSweepImagefieldPassesSetOptionsThrough(t *testing.T) {
+	ctx := context.Background()
+	webp := []fwimage.Variant{{Width: 64, Format: fwimage.FormatWebP, Suffix: "a"}, {Width: 16, Format: fwimage.FormatWebP, Suffix: "b"}}
+
+	up := imagefield.MustNew(imagefield.Config{Variants: webp, AllowUpscale: true})
+	out, err := up.DeriveImage(ctx, newMemStore(), testPNG(t, 32, 32), "x/p.png")
+	if err != nil || len(out.Variants) != 2 || out.Variants[0].Width != 16 || out.Variants[1].Width != 64 {
+		t.Fatalf("AllowUpscale: %+v, %v; want widths 16 then 64", out, err)
+	}
+	if !strings.HasSuffix(out.Variants[0].StorageRef, "x/p-b.webp") {
+		t.Fatalf("rendition key %q, want x/p-b.webp", out.Variants[0].StorageRef)
+	}
+
+	capped := imagefield.MustNew(imagefield.Config{Variants: webp, MaxPixels: 100})
+	if _, err := capped.DeriveImage(ctx, newMemStore(), testPNG(t, 32, 32), "x/p.png"); !errors.Is(err, fwimage.ErrDecompressionBomb) {
+		t.Fatalf("MaxPixels 100 on a 32x32 upload: %v, want ErrDecompressionBomb", err)
+	}
+
+	var anim bytes.Buffer
+	pal := color.Palette{color.Black, color.White}
+	frames := &gif.GIF{Image: []*image.Paletted{image.NewPaletted(image.Rect(0, 0, 4, 4), pal), image.NewPaletted(image.Rect(0, 0, 4, 4), pal)}, Delay: []int{1, 1}}
+	if err := gif.EncodeAll(&anim, frames); err != nil {
+		t.Fatal(err)
+	}
+	strict := imagefield.MustNew(imagefield.Config{Variants: webp, RejectAnimated: true})
+	if _, err := strict.DeriveImage(ctx, newMemStore(), anim.Bytes(), "x/a.gif"); !errors.Is(err, fwimage.ErrAnimatedSource) {
+		t.Fatalf("RejectAnimated on a two-frame GIF: %v, want ErrAnimatedSource", err)
 	}
 }

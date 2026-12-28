@@ -3,100 +3,75 @@ package ui
 import (
 	"context"
 	_ "embed"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
 
-// ─── Lightbox ───────────────────────────────────────────────────────
-//
-// Standalone zoom overlay. Composes preset.Modal: ESC, click-outside,
-// focus-trap, return-focus all come free. Lightbox does NOT render any
-// trigger surface itself; any element on the page can open it via
-// `data-cui-open="<lightbox-name>" data-cui-deeplink="src=…&alt=…&caption=…&group=<id>"`.
-//
-// Pairs cleanly with framework/ui.Gallery (set its Lightbox field to
-// this Lightbox's Name and each gallery item becomes a trigger) but
-// works equally well standalone: markdown-content authors, inline
-// figures, custom photo feeds, etc. can all trigger the same overlay.
-//
-// Optional features:
-//   - NavArrows:      Prev/Next buttons + ArrowLeft/Right keyboard nav
-//                     across siblings sharing `data-fui-lightbox-group`.
-//   - ShowCaption:    `<figcaption>` slot bound to a "caption" signal.
-//   - AllowDownload:  visible Download button bound to current src.
-//
-// The markup is headless.LightboxViewer dressed with the fui-lightbox
-// class map; the behaviour — gallery stepping, adjacent-image
-// preloading, pinch-to-zoom — is the lightbox module this file
-// registers below, which auto-loads when the viewer's
-// [data-fui-lightbox] marker is in the DOM. The module needs the
-// widgets runtime (it re-opens the widget to re-fire the deeplink
-// signals), which its registration declares as Requires; its prev/next
-// clicks and arrow keys are retained through the module's cold-cache
-// fetch by the kernel's interaction bridge, from the interactions the
-// registration declares — the kernel itself names no lightbox.
-
 //go:embed lightbox.js
 var lightboxJS string
 
-var _ = registry.RegisterBehavior("lightbox", lightboxJS,
-	registry.Markers("[data-fui-lightbox]"),
-	registry.Requires("widgets"),
-	registry.Interactions(
-		registry.Interaction{
-			Event:    "click",
-			Selector: "[data-fui-lightbox-prev],[data-fui-lightbox-next]",
-		},
-		registry.Interaction{
-			Event: "keydown",
-			Scope: "[data-cui-widget]:not([hidden]) [data-fui-lightbox]",
-			Keys:  []string{"ArrowLeft", "ArrowRight"},
-		},
-	),
-)
+//go:embed lightbox-zoom.js
+var lightboxZoomJS string
+
+var lightboxBehOnce sync.Once
+
+func ensureLightboxBehavior() {
+	registry.RegisterBuiltinsOnce(&lightboxBehOnce, func() {
+		_ = registry.RegisterBehavior("lightbox", lightboxJS,
+			registry.Markers("[data-fui-lightbox]"),
+			registry.Requires("widgets", "lightbox-zoom"),
+			registry.Interactions(
+				registry.Interaction{
+					Event:    "click",
+					Selector: "[data-fui-lightbox-prev],[data-fui-lightbox-next]",
+				},
+				registry.Interaction{
+					Event: "keydown",
+					Scope: "[data-cui-widget]:not([hidden]) [data-fui-lightbox]",
+					Keys:  []string{"ArrowLeft", "ArrowRight"},
+				},
+				registry.Interaction{
+					Event: "keydown",
+					Scope: "[data-cui-widget]:not([hidden]) [data-fui-lightbox-viewport]:focus",
+					Keys:  []string{"Enter"},
+				},
+			),
+		)
+		_ = registry.RegisterBehavior("lightbox-zoom", lightboxZoomJS, registry.OnRequest())
+	})
+}
 
 // LightboxConfig configures a Lightbox.
 type LightboxConfig struct {
-	// Name is the unique widget name (required) used as the
-	// preset.Modal name. Page-unique. Any element with
-	// data-cui-open="<this Name>" opens the overlay.
+	// Name is the page-unique modal name (required) that data-cui-open names.
 	Name string
-	// Label is the accessible name for the open modal. Defaults to
-	// "Image viewer" (i18nui.LightboxLabel through the strings
-	// bridge).
+	// Label names the open modal. Default "Image viewer".
 	Label string
-	// NavArrows renders Prev/Next buttons inside the modal AND wires
-	// ArrowLeft/Right keyboard nav over siblings sharing the same
-	// data-fui-lightbox-group attribute.
+	// NavArrows adds Prev/Next buttons and arrow keys over triggers
+	// sharing one data-fui-lightbox-group.
 	NavArrows bool
-	// ShowCaption adds a <figcaption> bound to the "caption" signal.
-	// Triggers pass caption=<text> in their data-cui-deeplink.
+	// ShowCaption adds a <figcaption> bound to the deeplink's caption.
 	ShowCaption bool
-	// AllowDownload renders a visible "Download" anchor inside the
-	// modal whose href is bound to the current src signal.
+	// AllowDownload adds a Download anchor bound to the current src.
 	AllowDownload bool
 	// Pages, when non-empty, scopes the modal mount to those routes.
 	Pages []string
-
-	// ExtraAttrs forwards additional attributes (data-* test hooks,
-	// analytics markers, ARIA overrides) onto the lightbox's own root
-	// (the fui-lightbox viewer panel; the modal chrome is widget
-	// machinery, and triggers are caller-owned elements). Keys the
-	// component owns are dropped: class, id, data-cui-* (the viewer and
-	// nav wiring) and data-hui-* (the headless anatomy's hooks).
+	// ExtraAttrs lands on the viewer panel; class, id, data-cui-* and data-hui-* are dropped.
 	ExtraAttrs html.Attrs
 }
 
-// Lightbox returns a *widget.Builder for the zoom-overlay modal.
-// Mount once at app startup; trigger from anywhere via data-cui-open.
+// Lightbox returns the zoom-overlay modal, opened by any element with
+// data-cui-open="<Name>" and a data-cui-deeplink of src, alt, caption
+// and group. It panics without Name.
 func Lightbox(cfg LightboxConfig) *widget.Builder {
+	ensureLightboxBehavior()
 	if cfg.Name == "" {
 		panic("ui: Lightbox requires Name")
 	}
@@ -128,7 +103,6 @@ func Lightbox(cfg LightboxConfig) *widget.Builder {
 	return mb
 }
 
-// lightboxSlot renders the open-modal contents.
 type lightboxSlot struct {
 	name          string
 	label         string
@@ -138,120 +112,43 @@ type lightboxSlot struct {
 	extraAttrs    html.Attrs
 }
 
-// lightboxClasses dresses headless.LightboxViewer's parts in this
-// package's own vocabulary. The pinch-zoom module and the stylesheet
-// key off the data-fui-lightbox* attributes, never off these classes.
-var lightboxClasses = headless.Classes{
-	headless.PartRoot:           "fui-lightbox cui-slot-bare",
-	headless.PartVisuallyHidden: "fui-visually-hidden",
-	headless.PartFigure:         "fui-lightbox__figure",
-	headless.PartImage:          "fui-lightbox__full",
-	headless.PartCaption:        "fui-lightbox__caption",
-	headless.PartToolbar:        "fui-lightbox__toolbar",
-	headless.PartPrev:           "fui-lightbox__nav fui-lightbox__nav--prev",
-	headless.PartNext:           "fui-lightbox__nav fui-lightbox__nav--next",
-	headless.PartDownload:       "fui-lightbox__download",
+var lightboxClasses = lazyClasses{fn: lightboxClassTable}
+
+func lightboxClassTable() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot: "fui-lightbox cui-slot-bare", headless.PartVisuallyHidden: "fui-visually-hidden",
+		headless.PartFigure: "fui-lightbox__figure", headless.PartViewport: "fui-lightbox__viewport",
+		headless.PartImage: "fui-lightbox__full", headless.PartStatus: "fui-visually-hidden",
+		headless.PartCaption: "fui-lightbox__caption", headless.PartToolbar: "fui-lightbox__toolbar",
+		headless.PartPrev: "fui-lightbox__nav fui-lightbox__nav--prev",
+		headless.PartNext: "fui-lightbox__nav fui-lightbox__nav--next", headless.PartDownload: "fui-lightbox__download",
+		headless.PartDismiss: "fui-lightbox__close",
+	}
 }
 
 // Render is RenderCtx with no reader: the English viewer.
 func (s *lightboxSlot) Render() render.HTML { return s.RenderCtx(context.Background()) }
 
-// RenderCtx draws the viewer with its words (the Prev/Next and Download
-// labels) in the request's locale. The modal is mounted once, so the
-// locale comes from each render, never from the mount.
+// RenderCtx draws the viewer with its words in the request's locale.
 func (s *lightboxSlot) RenderCtx(ctx context.Context) render.HTML {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx = bgCtx(ctx)
 	return lightboxStyle.WrapHTML(headless.LightboxViewer(headless.LightboxViewerProps{
 		Name:         s.name,
 		Label:        s.label,
 		Nav:          s.navArrows,
 		Caption:      s.showCaption,
 		Download:     s.allowDownload,
+		Close:        true,
 		PrevIcon:     Icon("chevron-left", IconConfig{Size: "22"}),
 		NextIcon:     Icon("chevron-right", IconConfig{Size: "22"}),
 		DownloadIcon: Icon("download", IconConfig{Size: "22"}),
+		CloseIcon:    Icon("close", IconConfig{Size: "22"}),
 		Wiring:       headless.LightboxWiring{Viewer: s.name, Nav: s.navArrows},
 		ExtraAttrs:   s.extraAttrs,
-		Strings:      StringsFor(ctx),
-	}, lightboxClasses))
+		Strings:      stringsForReadOnly(ctx),
+	}, lightboxClasses.get()))
 }
 
 var _ component.ContextComponent = (*lightboxSlot)(nil)
 
-var lightboxStyle = registry.RegisterStyle("ui-lightbox", lightboxCSS)
-
-func lightboxCSS(_ style.Theme) string {
-	// Knobs: --ui-lightbox-max-width (1200px) caps the viewer column.
-	return `[data-cui-comp="ui-lightbox"] {
-  display: grid;
-  gap: var(--spacing-md, 8px);
-  place-items: center;
-  inline-size: min(90vw, var(--ui-lightbox-max-width, 1200px));
-}
-[data-cui-comp="ui-lightbox"] .fui-lightbox__figure {
-  margin: 0;
-  display: grid;
-  gap: var(--spacing-sm, 4px);
-  place-items: center;
-}
-[data-cui-comp="ui-lightbox"] .fui-lightbox__full {
-  display: block;
-  max-inline-size: 100%;
-  max-block-size: min(75vh, 80vh);
-  object-fit: contain;
-  border-radius: var(--radii-md, 8px);
-  /* touch-action: none lets the pinch-zoom runtime own all gestures
-     on the image without the browser claiming pinch as a page zoom. */
-  touch-action: none;
-  user-select: none;
-  -webkit-user-drag: none;
-  will-change: transform;
-  cursor: zoom-in;
-}
-[data-cui-comp="ui-lightbox"] .fui-lightbox__full[data-fui-zoomed] {
-  cursor: grab;
-}
-[data-cui-comp="ui-lightbox"] .fui-lightbox__full[data-fui-zoomed]:active {
-  cursor: grabbing;
-}
-[data-cui-comp="ui-lightbox"] .fui-lightbox__caption {
-  margin: 0;
-  font-size: var(--text-sm, 0.875rem);
-  text-align: center;
-  color: var(--color-text-muted, #52525B);
-  max-inline-size: 60ch;
-}
-[data-cui-comp="ui-lightbox"] .fui-lightbox__caption:empty { display: none; }
-
-[data-cui-comp="ui-lightbox"] .fui-lightbox__toolbar {
-  display: flex;
-  gap: var(--spacing-sm, 4px);
-  align-items: center;
-  justify-content: center;
-}
-[data-cui-comp="ui-lightbox"] .fui-lightbox__nav,
-[data-cui-comp="ui-lightbox"] .fui-lightbox__download {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-block-size: var(--spacing-touch-target, 44px);
-  min-inline-size: var(--spacing-touch-target, 44px);
-  border-radius: var(--radii-full, 9999px);
-  border: 0;
-  background: var(--color-surface-soft, #F4F4F5);
-  color: var(--color-text, #09090B);
-  cursor: pointer;
-  text-decoration: none;
-}
-[data-cui-comp="ui-lightbox"] .fui-lightbox__nav:hover,
-[data-cui-comp="ui-lightbox"] .fui-lightbox__download:hover {
-  background: var(--color-border, #E4E4E7);
-}
-[data-cui-comp="ui-lightbox"] .fui-lightbox__nav:focus-visible,
-[data-cui-comp="ui-lightbox"] .fui-lightbox__download:focus-visible {
-  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
-  outline-offset: var(--stroke-focus-offset, 2px);
-}`
-}
+var lightboxStyle = registerStaticCSS("ui-lightbox", "lightbox.css")

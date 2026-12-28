@@ -2,35 +2,44 @@ package i18nui
 
 import "github.com/DonaldMurillo/gofastr/core/i18n"
 
-// The entity screens' chrome (framework/entityui): headings, buttons,
-// notices and toasts. The record data and the entity, field, view and
-// transition names come from the entity.* keys the Entity* helpers read.
-//
-// Each screen area keeps its phrases in its own file (entity_list.go,
-// entity_record.go, entity_bulk.go, admin.go), so the areas grow without
-// touching one another.
 var (
-	EntityAccessDenied   = i18n.Define("ui.entity.accessDenied", "You do not have permission to view {{entity}}.")
-	EntitySlotFailed     = i18n.Define("ui.entity.slotFailed", "Couldn't load this section")
-	EntitySlotFailedBody = i18n.Define("ui.entity.slotFailedBody", "See server logs.")
-	EntityLoadFailed     = i18n.Define("ui.entity.loadFailed", "Couldn't load {{entity}}")
-	EntityNotFound       = i18n.Define("ui.entity.notFound", "Not found")
-	EntityNotFoundBody   = i18n.Define("ui.entity.notFoundBody", "This {{entity}} does not exist.")
-	EntityNew            = i18n.Define("ui.entity.new", "New {{entity}}")
-	EntityView           = i18n.Define("ui.entity.view", "View")
-	EntityCancel         = i18n.Define("ui.entity.cancel", "Cancel")
-	EntityDelete         = i18n.Define("ui.entity.delete", "Delete")
-	EntityDeleteTitle    = i18n.Define("ui.entity.deleteTitle", "Delete this {{entity}}?")
-	EntityDeleteConfirm  = i18n.Define("ui.entity.deleteConfirm", "This cannot be undone.")
-	EntityDeleteSoft     = i18n.Define("ui.entity.deleteSoft", "It can be restored afterwards.")
-	EntityUndo           = i18n.Define("ui.entity.undo", "Undo")
-	EntityDeleteFailed   = i18n.Define("ui.entity.deleteFailed", "Could not delete this {{entity}}.")
-	EntityDeleted        = i18n.Define("ui.entity.deleted", "{{entity}} deleted")
-	EntityDuplicate      = i18n.Define("ui.entity.duplicate", "Duplicate")
-	EntityCopyLink       = i18n.Define("ui.entity.copyLink", "Copy link")
-	EntityOpen           = i18n.Define("ui.entity.open", "Open {{entity}}")
-	EntitySelect         = i18n.Define("ui.entity.select", "— Select —")
-	EntityYes            = i18n.Define("ui.entity.yes", "Yes")
-	EntityNo             = i18n.Define("ui.entity.no", "No")
-	EntityCurrency       = i18n.Define("ui.entity.currency", "$")
+	EntityAccessDenied, EntitySlotFailed, EntitySlotFailedBody i18n.Phrase
+	EntityLoadFailed, EntityNotFound, EntityNotFoundBody       i18n.Phrase
+	EntityNew, EntityView, EntityCancel, EntityDelete          i18n.Phrase
+	EntityDeleteTitle, EntityDeleteConfirm, EntityDeleteSoft   i18n.Phrase
+	EntityUndo, EntityDeleteFailed, EntityDeleted              i18n.Phrase
+	EntityDuplicate, EntityCopyLink, EntityOpen, EntitySelect  i18n.Phrase
+	EntityYes, EntityNo, EntityCurrency                        i18n.Phrase
 )
+
+func init() {
+	i18n.DefineTable(phraseDsts_entity[:], packedPhrases_entity)
+}
+
+var phraseDsts_entity = [...]*i18n.Phrase{
+	&EntityAccessDenied,
+	&EntitySlotFailed,
+	&EntitySlotFailedBody,
+	&EntityLoadFailed,
+	&EntityNotFound,
+	&EntityNotFoundBody,
+	&EntityNew,
+	&EntityView,
+	&EntityCancel,
+	&EntityDelete,
+	&EntityDeleteTitle,
+	&EntityDeleteConfirm,
+	&EntityDeleteSoft,
+	&EntityUndo,
+	&EntityDeleteFailed,
+	&EntityDeleted,
+	&EntityDuplicate,
+	&EntityCopyLink,
+	&EntityOpen,
+	&EntitySelect,
+	&EntityYes,
+	&EntityNo,
+	&EntityCurrency,
+}
+
+const packedPhrases_entity = "\x1fui.entity.accessDenied\x00You do not have permission to view {{entity}}.\x1fui.entity.slotFailed\x00Couldn't load this section\x1fui.entity.slotFailedBody\x00See server logs.\x1fui.entity.loadFailed\x00Couldn't load {{entity}}\x1fui.entity.notFound\x00Not found\x1fui.entity.notFoundBody\x00This {{entity}} does not exist.\x1fui.entity.new\x00New {{entity}}\x1fui.entity.view\x00View\x1fui.entity.cancel\x00Cancel\x1fui.entity.delete\x00Delete\x1fui.entity.deleteTitle\x00Delete this {{entity}}?\x1fui.entity.deleteConfirm\x00This cannot be undone.\x1fui.entity.deleteSoft\x00It can be restored afterwards.\x1fui.entity.undo\x00Undo\x1fui.entity.deleteFailed\x00Could not delete this {{entity}}.\x1fui.entity.deleted\x00{{entity}} deleted\x1fui.entity.duplicate\x00Duplicate\x1fui.entity.copyLink\x00Copy link\x1fui.entity.open\x00Open {{entity}}\x1fui.entity.select\x00— Select —\x1fui.entity.yes\x00Yes\x1fui.entity.no\x00No\x1fui.entity.currency\x00$\x1f"

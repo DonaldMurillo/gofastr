@@ -1,0 +1,58 @@
+primitive: harness.control.multiplex
+summary: The multiplexer between the control transports and the session engines - it tracks the clients attached to each session, runs one turn at a time per session, routes CancelTurn to the running turn, and lets only an allowed client answer a permission prompt.
+code:
+  - framework/experimental/harness/control/multiplex/
+docs:
+  - framework/docs/content/harness-architecture.md
+invariants:
+  - id: one-turn-per-session
+    rule: A SendInput that arrives while a turn runs on the session is refused with *TurnInProgressError, whatever transport either came from; its OriginatorID is the connection that started the turn, and its message names neither that connection nor its token's JTI, since the refused sender may hold another token.
+    enforced_by:
+      - test: framework/experimental/harness/control/multiplex.TestSendInputRejectsMidTurn
+      - test: framework/experimental/harness/control/multiplex.TestTurnOwnerIsThePrincipal
+      - test: framework/experimental/harness/control/mcpserver.TestHTTPToolCallsDispatchAsTokenPrincipal
+      - test: framework/experimental/harness/control/rest.TestRestHeldTurnRefusesSecondInputOfToken
+  - id: slot-free-before-turn-ended
+    rule: The turn slot is released through the engine's OnTurnEnd hook before TurnEnded is published, so a client that sends on seeing TurnEnded is never refused as mid-turn.
+    enforced_by:
+      - test: framework/experimental/harness/control/multiplex.TestSlotFreeWhenTurnEndedArrives
+  - id: turn-outlives-its-request
+    rule: A turn runs on a context derived from the engine's cancel tree, not the Dispatch context, so the end of the HTTP request or MCP call that started it does not end the turn.
+    enforced_by:
+      - test: framework/experimental/harness/control/multiplex.TestTurnOutlivesDispatchContext
+  - id: cancel-ends-only-that-turn
+    rule: CancelTurn cancels only the context of the turn that is running, so the next turn, and one after a CancelTurn sent while idle, run to completion.
+    enforced_by:
+      - test: framework/experimental/harness/control/multiplex.TestCancelEndsOnlyThatTurn
+  - id: agent-cannot-self-approve
+    rule: An agent-class client cannot answer a permission prompt raised in a turn its principal started, from that connection or any other; Dispatch returns ErrAgentCannotSelfApprove.
+    enforced_by:
+      - test: framework/experimental/harness/control/multiplex.TestAnswerPermissionAgentCannotSelfApprove
+      - test: framework/experimental/harness/control/multiplex.TestAgentCannotSelfApproveFromSecondConnection
+      - test: framework/experimental/harness/control/rest.TestRestAgentTokenCannotApproveItsOwnPrompt
+  - id: human-answers-prompts
+    rule: A permission prompt is answered only by a human-class client, so any other agent gets ErrHumanAnswerRequired.
+    enforced_by:
+      - test: framework/experimental/harness/control/multiplex.TestOtherAgentNeedsHumanToAnswer
+      - test: framework/experimental/harness/control/multiplex.TestAnswerPermissionHumanAllowed
+  - id: unique-pending-call-id
+    rule: Subscribe returns a channel and an unsubscribe func bound to the exact pending entry it created, failing closed with a closed channel and no-op unsubscribe when CallID is already pending so a rejected duplicate neither overwrites the active prompt nor leaves a stale entry when the owner unsubscribes first.
+    enforced_by:
+      - test: framework/experimental/harness/control/multiplex.TestDuplicateCallIDCannotHijackApproval
+decisions:
+  - id: mux-runs-per-turn-commands-only
+    date: 2026-11-18
+    status: accepted
+    decision: Dispatch runs SendInput, CancelTurn and AnswerPermission and returns ErrUnhandledCommand for every other command, leaving session lifecycle and model changes to the harness composition.
+    rejected:
+      - option: Route every Command through the Mux.
+        why: Session creation needs the session store, profiles and providers, which the Mux does not hold.
+    revisit_if: SetModel, EnterPlanMode or ExitPlanMode get a handler; today rest, ws and mcpserver accept them and the Mux refuses each one.
+  - id: originator-is-atomic
+    date: 2026-11-18
+    status: accepted
+    decision: The running turn's originator is an atomic.Value, read without a lock by the mid-turn refusal and the permission path.
+    rejected:
+      - option: A plain field guarded only by turnBusy.
+        why: The turn goroutine clears it on release while other goroutines read it, which is a data race; a slightly stale originator in a refusal is acceptable, a torn read is not.
+    upholds: [one-turn-per-session, agent-cannot-self-approve]

@@ -141,3 +141,51 @@ func p10(s seat, now time.Time) seat {
 	}
 	return s
 }
+
+// p11: rejecting one duration field of a struct does not reject
+// another — the fields are keyed separately.
+type window2 struct {
+	TTL     time.Duration
+	Timeout time.Duration
+}
+
+func p11(s window2) window2 {
+	if s.TTL < 0 {
+		return s
+	}
+	if s.Timeout <= 0 { // want `Timeout <= 0 folds a NEGATIVE`
+		s.Timeout = time.Hour
+	}
+	return s
+}
+
+// p12: the same field, rejected then defaulted, stays quiet.
+func p12(s window2) window2 {
+	if s.TTL < 0 {
+		return s
+	}
+	if s.TTL <= 0 {
+		s.TTL = time.Hour
+	}
+	return s
+}
+
+func defaultSpan() time.Duration { return time.Hour }
+
+// A default-named call extends the lifetime as a default-named value does.
+func viaCall(span time.Duration) time.Duration {
+	if span <= 0 { // want `span <= 0 folds a NEGATIVE`
+		span = defaultSpan()
+	}
+	return span
+}
+
+type listener struct{ listenTimeout time.Duration }
+
+// An option that overrides only when positive keeps its default on the
+// skipped arm: a timeout field is not an expiry arm.
+func (l *listener) setTimeout(d time.Duration) {
+	if d > 0 {
+		l.listenTimeout = d
+	}
+}

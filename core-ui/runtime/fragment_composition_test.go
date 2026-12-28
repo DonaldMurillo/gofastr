@@ -62,12 +62,12 @@ func fragmentSymbolIndex(t *testing.T) string {
 		if !strings.HasSuffix(e.Name(), ".js") {
 			continue
 		}
-		src, err := fs.ReadFile(fragFS, "frag/"+e.Name())
+		frag := strings.TrimSuffix(e.Name(), ".js")
+		src, err := readFragment(frag)
 		if err != nil {
 			t.Fatalf("read fragment %q: %v", e.Name(), err)
 		}
-		frag := strings.TrimSuffix(e.Name(), ".js")
-		for _, m := range fragmentSymbolDecl.FindAllStringSubmatch(string(src), -1) {
+		for _, m := range fragmentSymbolDecl.FindAllStringSubmatch(src, -1) {
 			lines = append(lines, frag+"\t"+strconv.Itoa(len(m[1]))+"\t"+m[2])
 		}
 	}
@@ -84,11 +84,11 @@ func TestEveryFragmentHasSymbols(t *testing.T) {
 		if !strings.HasSuffix(e.Name(), ".js") {
 			continue
 		}
-		src, err := fs.ReadFile(fragFS, "frag/"+e.Name())
+		src, err := readFragment(strings.TrimSuffix(e.Name(), ".js"))
 		if err != nil {
 			t.Fatalf("read fragment %q: %v", e.Name(), err)
 		}
-		if len(declaredSymbols(string(src))) == 0 {
+		if len(declaredSymbols(src)) == 0 {
 			t.Errorf("%s contributes no symbols, so the manifest gate would pass vacuously", e.Name())
 		}
 	}
@@ -100,7 +100,7 @@ const symbolManifestHeader = `# Symbol manifest for core-ui/runtime/frag/*.js �
 #
 # This file is the gate's whole point: it is checked in, so DELETING a
 # declaration from a fragment shows up here as a removed line that a human
-# had to write. Regenerating runtime.js does not touch it.
+# had to write.
 #
 # Regenerate (only when the change to the fragments is intentional):
 #   GOFASTR_UPDATE_RUNTIME_SYMBOLS=1 go test ./core-ui/runtime/ -run TestComposedRuntimeIsSymbolComplete
@@ -112,23 +112,15 @@ const symbolManifestHeader = `# Symbol manifest for core-ui/runtime/frag/*.js �
 // indentation depth, and name in a checked-in manifest.
 //
 // What it catches: deleting or typo-renaming a declaration in any frag/*.js,
-// including declarations nested inside functions or callbacks. Regenerating
-// runtime.js with GOFASTR_UPDATE_RUNTIME_JS=1 does not launder that away, the
-// manifest is a separate artifact with a separate regeneration flag, so the
-// loss stays visible as a removed line in the diff that a reviewer has to
-// accept.
+// including declarations nested inside functions or callbacks. The manifest
+// is a checked-in artifact with its own regeneration flag, so the loss stays
+// visible as a removed line in the diff that a reviewer has to accept.
 //
 // What it does NOT catch, and never claimed to: deleting the BODY of a
 // declaration while keeping its name; object-literal method shorthand on the
 // namespace (the attr/doc parity gate covers those); or any semantic
 // regression. It is a "nothing vanished" check, not a behaviour check, the
 // chromedp e2e suite is what covers behaviour.
-//
-// Its previous reference was `git show HEAD:core-ui/runtime/runtime.js`, which
-// stopped meaning anything the moment runtime.js became a generated artifact
-// that TestComposedRuntimeMatchesOnDiskFile pins byte-for-byte to
-// composeFull(): the gate was comparing the composition against itself and
-// could not fail.
 func TestComposedRuntimeIsSymbolComplete(t *testing.T) {
 	have := fragmentSymbolIndex(t)
 	wantRaw, err := os.ReadFile(symbolManifestPath)
@@ -198,49 +190,6 @@ func manifestLines(s string) []string {
 	return out
 }
 
-// TestComposedRuntimeMatchesOnDiskFile is the drift guard. The gate tests in
-// fragment_map_test.go, integrity_test.go and internal/treegate's
-// attrdoc_test.go scan `runtime.js` on DISK (os.ReadFile),
-// while RuntimeJS() serves the Go composition (composeFull → minify). If the
-// two drift apart, the gates would be certifying content users never receive.
-//
-// This test fails the moment a fragment file is edited without re-assembling
-// runtime.js, keeping the on-disk canonical form honest with the actual
-// composition the binary ships.
-func TestComposedRuntimeMatchesOnDiskFile(t *testing.T) {
-	raw, err := composeFull()
-	if err != nil {
-		t.Fatalf("composeFull: %v", err)
-	}
-	onDisk, err := os.ReadFile("runtime.js")
-	if err != nil {
-		t.Fatalf("read runtime.js: %v", err)
-	}
-	if raw == string(onDisk) {
-		return
-	}
-	// Regenerate on request. Without this the only instruction a developer who
-	// edited a fragment gets is "re-assemble it somehow", there is no
-	// generator, no go:generate, and hand-copying the composition is absurd.
-	// The env var keeps the default behaviour a hard failure (CI must never
-	// silently rewrite a checked-in artifact) while giving the fix a name.
-	if os.Getenv("GOFASTR_UPDATE_RUNTIME_JS") != "" {
-		if err := os.WriteFile("runtime.js", []byte(raw), 0o644); err != nil {
-			t.Fatalf("rewrite runtime.js: %v", err)
-		}
-		t.Logf("runtime.js regenerated from frag/*.js (%d bytes) — re-run without "+
-			"GOFASTR_UPDATE_RUNTIME_JS to verify.", len(raw))
-		return
-	}
-	t.Errorf("composeFull() output does NOT match on-disk runtime.js — the gate "+
-		"tests scan a file that drifted from the served composition.\n"+
-		"  composeFull: %d bytes\n  runtime.js: %d bytes\n"+
-		"runtime.js is GENERATED from frag/*.js; edit the fragments, not this file.\n"+
-		"Regenerate with:\n"+
-		"  GOFASTR_UPDATE_RUNTIME_JS=1 go test ./core-ui/runtime/ -run TestComposedRuntimeMatchesOnDiskFile",
-		len(raw), len(onDisk))
-}
-
 // TestEmbedCompositionOmitsNav is the structural half of "SPA navigation is
 // disabled inside frames". The design decision was to enforce it by ABSENCE,
 // the nav fragment is not composed, rather than by a runtime flag, precisely
@@ -248,11 +197,11 @@ func TestComposedRuntimeMatchesOnDiskFile(t *testing.T) {
 // the absence is real: not one of nav.js's top-level symbols may appear in the
 // embed bundle.
 func TestEmbedCompositionOmitsNav(t *testing.T) {
-	navSrc, err := fs.ReadFile(fragFS, "frag/nav.js")
+	navSrc, err := readFragment("nav")
 	if err != nil {
 		t.Fatalf("read nav fragment: %v", err)
 	}
-	navSymbols := iifeBodySymbols(string(navSrc))
+	navSymbols := iifeBodySymbols(navSrc)
 	if len(navSymbols) == 0 {
 		t.Fatal("no symbols parsed out of nav.js — the guard below would pass vacuously")
 	}
@@ -365,11 +314,11 @@ func TestCompositionsShareByteIdenticalFragments(t *testing.T) {
 
 	for name, order := range compositions {
 		for _, frag := range order {
-			data, err := fs.ReadFile(fragFS, "frag/"+frag+".js")
+			data, err := readFragment(frag)
 			if err != nil {
 				t.Fatalf("read fragment %q: %v", frag, err)
 			}
-			body := strings.TrimRight(string(data), "\n")
+			body := strings.TrimRight(data, "\n")
 			if !strings.Contains(built[name], body) {
 				t.Errorf("composition %q does not contain fragment %q verbatim — the bundles have started to diverge", name, frag)
 			}
@@ -498,9 +447,10 @@ func TestWidgetRPCListenersRecoverFromMissingModule(t *testing.T) {
 	if !ok {
 		t.Fatal("widgets module not embedded")
 	}
-	// Each await of the rpc module must be followed by a catch that calls
-	// one of the recovery helpers rather than discarding the error.
-	const await = "await NS.loadModule('rpc')"
+	// Each await of the rpc module (through core's page-checked _rpc
+	// bridge) must be followed by a catch that calls one of the recovery
+	// helpers rather than discarding the error.
+	const await = "await NS._rpc("
 	if n := strings.Count(src, await); n == 0 {
 		t.Fatalf("no %q in the widgets module — did the delegation change?", await)
 	}
@@ -511,9 +461,9 @@ func TestWidgetRPCListenersRecoverFromMissingModule(t *testing.T) {
 		if end >= 0 {
 			window = seg[:min(len(seg), end+220)]
 		}
-		if !strings.Contains(window, "_rpcUnavailable") && !strings.Contains(window, "_rpcFormFallback") {
+		if !strings.Contains(window, "_rpcFormFallback") {
 			t.Errorf("rpc await #%d in src/widgets.js swallows a module-load failure — "+
-				"call NS._rpcUnavailable()/NS._rpcFormFallback() so the action is not lost silently:\n%s",
+				"call NS._rpcFormFallback() so the action is not lost silently:\n%s",
 				i+1, window)
 		}
 	}
@@ -522,9 +472,18 @@ func TestWidgetRPCListenersRecoverFromMissingModule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read boot fragment: %v", err)
 	}
-	for _, sym := range []string{"__gofastr._rpcUnavailable", "__gofastr._rpcFormFallback"} {
+	for _, sym := range []string{"__gofastr._rpc =", "__gofastr._rpcClick =", "__gofastr._rpcFormFallback"} {
 		if !strings.Contains(string(boot), sym) {
 			t.Errorf("boot.js does not expose %s — the widgets module cannot recover without it", sym)
 		}
+	}
+	// Clicks go through core's _rpcClick, whose own catch is the recovery.
+	if !strings.Contains(src, "NS._rpcClick(") {
+		t.Error("src/widgets.js does not dispatch clicks through NS._rpcClick, whose catch reports a missing module")
+	}
+	_, click, _ := strings.Cut(string(boot), "__gofastr._rpcClick =")
+	click, _, _ = strings.Cut(click, "\n  };")
+	if _, recovery, _ := strings.Cut(click, "_rpc(n, 0, { on: n.checked }).catch(async () => {"); !strings.Contains(recovery, "await _warnModuleUnavailable('RPC');") {
+		t.Errorf("_rpcClick swallows a module-load failure:\n%s", click)
 	}
 }

@@ -1,13 +1,8 @@
 package rtc
 
-// wsclient_test.go is a minimal RFC 6455 client for driving the
-// signaling server end to end without a browser: handshake, masked
-// client frames, server frame reads, close detection. Modeled on
-// core/stream's connid_test.go raw dialer; kept in-package because
-// core/stream's own client helpers are unexported.
-
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
@@ -15,48 +10,110 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/fanout"
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 )
 
-// wireEnvelope is the StateChannel wire shape the tests decode.
 type wireEnvelope struct {
 	Type     string          `json:"type"`
 	Sequence uint64          `json:"sequence"`
 	Payload  json.RawMessage `json:"payload"`
 }
 
-// errClosed is returned when the server sends a close frame.
-var errClosed = errors.New("ws client: server closed the connection")
+var (
+	errClosed              = errors.New("ws client: server closed the connection")
+	testReasonNo           = i18n.Define("rtc_test.no", "no")
+	testReasonSessionEnded = i18n.Define("rtc_test.session_ended", "session ended")
+	testReasonNoSession    = i18n.Define("rtc_test.no_session", "no session")
+)
+
+func mustNoErr(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mustIf(t testing.TB, cond bool, format string, args ...any) {
+	t.Helper()
+	if cond {
+		t.Fatalf(format, args...)
+	}
+}
+
+func mustLogIf(t testing.TB, cond bool, format string, args ...any) {
+	t.Helper()
+	if cond {
+		t.Errorf(format, args...)
+	}
+}
+
+func mustPanic(t *testing.T, what string, fn func()) {
+	t.Helper()
+	defer func() {
+		r := recover()
+		msg, ok := r.(string)
+		mustIf(t, r == nil || !ok || !strings.HasPrefix(msg, "rtc:"),
+			"%s: panic = %#v, want an \"rtc:\"-prefixed message", what, r)
+	}()
+	fn()
+}
+
+func expectHTTPStatus(t *testing.T, url string, want int) {
+	t.Helper()
+	res, err := http.Get(url)
+	mustNoErr(t, err)
+	res.Body.Close()
+	mustIf(t, res.StatusCode != want, "GET %s: got %d, want %d", url, res.StatusCode, want)
+}
 
 type wsClient struct {
-	closeCode uint16 // status code of the last close frame read, 0 if none
+	closeCode uint16
 	t         *testing.T
 	conn      net.Conn
 	br        *bufio.Reader
-
-	mu sync.Mutex // serializes frame writes
+	mu        sync.Mutex
 }
 
-// wsDial performs a real WebSocket handshake against url (host/path).
 func wsDial(t *testing.T, url string) *wsClient {
 	t.Helper()
 	c, err := wsConnect(url)
-	if err != nil {
-		t.Fatalf("ws dial %s: %v", url, err)
-	}
+	mustIf(t, err != nil, "ws dial %s: %v", url, err)
 	c.t = t
 	return c
 }
 
-// wsConnect performs the client half of the RFC 6455 handshake against
-// a test server URL containing /ws/. The connection is closed on every
-// failure, so neither dialer can leak a socket.
+func wsTryDial(url string) (*wsClient, bool) {
+	c, err := wsConnect(url)
+	return c, err == nil
+}
+
+func readWSResponseHeaders(br *bufio.Reader) error {
+	status, err := br.ReadString('\n')
+	if err != nil || !strings.Contains(status, "101") {
+		return fmt.Errorf("expected 101, got %q err %v", status, err)
+	}
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			return fmt.Errorf("headers: %w", err)
+		}
+		if line == "\r\n" {
+			return nil
+		}
+	}
+}
+
 func wsConnect(url string) (*wsClient, error) {
 	host, p, ok := strings.Cut(url, "/ws/")
 	if !ok {
@@ -72,41 +129,31 @@ func wsConnect(url string) (*wsClient, error) {
 	if _, err := rand.Read(keyBytes[:]); err != nil {
 		return fail(fmt.Errorf("key: %w", err))
 	}
-	req := "GET /ws/" + p + " HTTP/1.1\r\n" +
-		"Host: " + addr + "\r\n" +
-		"Upgrade: websocket\r\n" +
-		"Connection: Upgrade\r\n" +
-		"Sec-WebSocket-Key: " + base64.StdEncoding.EncodeToString(keyBytes[:]) + "\r\n" +
-		"Sec-WebSocket-Version: 13\r\n\r\n"
+	req := "GET /ws/" + p + " HTTP/1.1\r\nHost: " + addr +
+		"\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " +
+		base64.StdEncoding.EncodeToString(keyBytes[:]) + "\r\nSec-WebSocket-Version: 13\r\n\r\n"
 	if _, err := conn.Write([]byte(req)); err != nil {
 		return fail(fmt.Errorf("write: %w", err))
 	}
 	c := &wsClient{conn: conn, br: bufio.NewReader(conn)}
-	c.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	status, err := c.br.ReadString('\n')
-	if err != nil || !strings.Contains(status, "101") {
-		return fail(fmt.Errorf("expected 101, got %q err %v", status, err))
+	_ = c.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if err := readWSResponseHeaders(c.br); err != nil {
+		return fail(err)
 	}
-	for {
-		line, err := c.br.ReadString('\n')
-		if err != nil {
-			return fail(fmt.Errorf("headers: %w", err))
-		}
-		if line == "\r\n" {
-			break
-		}
-	}
-	c.conn.SetReadDeadline(time.Time{})
+	_ = c.conn.SetReadDeadline(time.Time{})
 	return c, nil
 }
 
-// writeFrame writes one masked client frame (clients must mask).
 func (c *wsClient) writeFrame(opcode byte, payload []byte) {
+	mustIf(c.t, c.tryWriteFrame(opcode, payload) != nil, "ws write failed")
+}
+
+func (c *wsClient) tryWriteFrame(opcode byte, payload []byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var mask [4]byte
 	if _, err := rand.Read(mask[:]); err != nil {
-		c.t.Fatalf("ws write: mask: %v", err)
+		return fmt.Errorf("mask: %w", err)
 	}
 	header := []byte{0x80 | opcode}
 	n := len(payload)
@@ -125,62 +172,87 @@ func (c *wsClient) writeFrame(opcode byte, payload []byte) {
 	for i := range n {
 		masked[i] = payload[i] ^ mask[i%4]
 	}
-	if _, err := c.conn.Write(append(header, masked...)); err != nil {
-		c.t.Fatalf("ws write: %v", err)
-	}
+	_, err := c.conn.Write(append(header, masked...))
+	return err
 }
 
-// send marshals v and writes it as one text frame.
-func (c *wsClient) send(v any) {
+func (c *wsClient) trySend(v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
-		c.t.Fatalf("ws send: %v", err)
+		return err
 	}
+	return c.tryWriteFrame(0x1, data)
+}
+
+func (c *wsClient) send(v any) {
+	data, err := json.Marshal(v)
+	mustIf(c.t, err != nil, "ws send: %v", err)
 	c.writeFrame(0x1, data)
 }
 
-// recv reads one message. Returns errClosed on a server close frame,
-// and a net error (timeout/EOF) when the connection dies without one.
+func (c *wsClient) sendSignal(to, typ string, data any) {
+	c.send(map[string]any{"kind": "signal", "to": to, "type": typ, "data": data})
+}
+
+func (c *wsClient) sendStatus(data any) {
+	c.send(map[string]any{"kind": "status", "data": data})
+}
+
+func readFrameLength(br *bufio.Reader, b byte) (int, error) {
+	length := int(b & 0x7f)
+	switch length {
+	case 126:
+		var ext [2]byte
+		if _, err := io.ReadFull(br, ext[:]); err != nil {
+			return 0, err
+		}
+		return int(binary.BigEndian.Uint16(ext[:])), nil
+	case 127:
+		var ext [8]byte
+		if _, err := io.ReadFull(br, ext[:]); err != nil {
+			return 0, err
+		}
+		return int(binary.BigEndian.Uint64(ext[:])), nil
+	default:
+		return length, nil
+	}
+}
+
+func readFramePayload(br *bufio.Reader, length int, masked bool) ([]byte, error) {
+	var mask [4]byte
+	if masked {
+		if _, err := io.ReadFull(br, mask[:]); err != nil {
+			return nil, err
+		}
+	}
+	payload := make([]byte, length)
+	if _, err := io.ReadFull(br, payload); err != nil {
+		return nil, err
+	}
+	if masked {
+		for i := range payload {
+			payload[i] ^= mask[i%4]
+		}
+	}
+	return payload, nil
+}
+
 func (c *wsClient) recv(timeout time.Duration) ([]byte, error) {
-	c.conn.SetReadDeadline(time.Now().Add(timeout))
+	_ = c.conn.SetReadDeadline(time.Now().Add(timeout))
 	for {
 		var hdr [2]byte
 		if _, err := io.ReadFull(c.br, hdr[:]); err != nil {
 			return nil, err
 		}
-		opcode := hdr[0] & 0x0f
-		masked := hdr[1]&0x80 != 0
-		length := int(hdr[1] & 0x7f)
-		switch length {
-		case 126:
-			var ext [2]byte
-			if _, err := io.ReadFull(c.br, ext[:]); err != nil {
-				return nil, err
-			}
-			length = int(binary.BigEndian.Uint16(ext[:]))
-		case 127:
-			var ext [8]byte
-			if _, err := io.ReadFull(c.br, ext[:]); err != nil {
-				return nil, err
-			}
-			length = int(binary.BigEndian.Uint64(ext[:]))
-		}
-		var mask [4]byte
-		if masked {
-			if _, err := io.ReadFull(c.br, mask[:]); err != nil {
-				return nil, err
-			}
-		}
-		payload := make([]byte, length)
-		if _, err := io.ReadFull(c.br, payload); err != nil {
+		length, err := readFrameLength(c.br, hdr[1])
+		if err != nil {
 			return nil, err
 		}
-		if masked {
-			for i := range payload {
-				payload[i] ^= mask[i%4]
-			}
+		payload, err := readFramePayload(c.br, length, hdr[1]&0x80 != 0)
+		if err != nil {
+			return nil, err
 		}
-		switch opcode {
+		switch hdr[0] & 0x0f {
 		case 0x1, 0x2:
 			return payload, nil
 		case 0x8:
@@ -188,13 +260,12 @@ func (c *wsClient) recv(timeout time.Duration) ([]byte, error) {
 				c.closeCode = binary.BigEndian.Uint16(payload[:2])
 			}
 			return nil, errClosed
-		case 0x9: // ping: answer pong and keep reading
+		case 0x9:
 			c.writeFrame(0xA, payload)
 		}
 	}
 }
 
-// recvEnv reads and decodes one envelope.
 func (c *wsClient) recvEnv(timeout time.Duration) (wireEnvelope, error) {
 	var env wireEnvelope
 	data, err := c.recv(timeout)
@@ -207,105 +278,234 @@ func (c *wsClient) recvEnv(timeout time.Duration) (wireEnvelope, error) {
 	return env, nil
 }
 
-// expectEnv reads the next envelope and requires its type.
 func (c *wsClient) expectEnv(t *testing.T, typ string) wireEnvelope {
 	t.Helper()
 	env, err := c.recvEnv(5 * time.Second)
-	if err != nil {
-		t.Fatalf("expected %s envelope: %v", typ, err)
-	}
-	if env.Type != typ {
-		t.Fatalf("expected %s envelope, got %s (%s)", typ, env.Type, env.Payload)
-	}
+	mustIf(t, err != nil, "expected %s envelope: %v", typ, err)
+	mustIf(t, env.Type != typ, "expected %s envelope, got %s (%s)", typ, env.Type, env.Payload)
 	return env
 }
 
-// expectSilence asserts no envelope arrives within d on a socket that
-// stays open: a close frame or a dead connection is not silence, it is
-// a socket that could not have spoken.
+func (c *wsClient) expectLeave(t *testing.T, id string) wireEnvelope {
+	t.Helper()
+	env := c.expectEnv(t, "leave")
+	var lp leavePayload
+	mustIf(t, json.Unmarshal(env.Payload, &lp) != nil || lp.ID != id, "leave envelope = %s, want %s", env.Payload, id)
+	return env
+}
+
+func (c *wsClient) expectJoin(t *testing.T, id string) (wireEnvelope, PeerInfo) {
+	t.Helper()
+	env := c.expectEnv(t, "join")
+	var jp PeerInfo
+	mustIf(t, json.Unmarshal(env.Payload, &jp) != nil || jp.ID != id, "join envelope = %s, want %s", env.Payload, id)
+	return env, jp
+}
+
+func (c *wsClient) expectStatus(t *testing.T, id string) statusPayload {
+	t.Helper()
+	env := c.expectEnv(t, "status")
+	var sp statusPayload
+	mustIf(t, json.Unmarshal(env.Payload, &sp) != nil || sp.ID != id, "status envelope = %s, want %s", env.Payload, id)
+	return sp
+}
+
+func (c *wsClient) expectSignal(t *testing.T, from, to, typ string) signalPayload {
+	t.Helper()
+	env := c.expectEnv(t, "signal")
+	var sig signalPayload
+	mustIf(t, json.Unmarshal(env.Payload, &sig) != nil || sig.From != from || sig.To != to || sig.Type != typ,
+		"signal envelope = %s, want from=%s to=%s type=%s", env.Payload, from, to, typ)
+	return sig
+}
+
 func (c *wsClient) expectSilence(t *testing.T, d time.Duration) {
 	t.Helper()
 	env, err := c.recvEnv(d)
-	if err == nil {
-		t.Fatalf("expected silence, got %s envelope (%s)", env.Type, env.Payload)
-	}
-	var ne net.Error
-	if !errors.As(err, &ne) || !ne.Timeout() {
-		t.Fatalf("expected silence on an open socket, but the socket died: %v", err)
-	}
+	mustIf(t, err == nil, "expected silence, got %s envelope (%s)", env.Type, env.Payload)
+	mustIf(t, !isTimeout(err), "expected silence on open socket, but socket died: %v", err)
 }
 
-// close tears the TCP connection down. A close frame is not needed:
-// the server's read loop sees the disconnect either way, and writing
-// a frame on an already-dead conn would turn a cleanup into a fatal.
+func (c *wsClient) expectClosed(t *testing.T, d time.Duration) {
+	t.Helper()
+	_, closed := closedWithin(c, d)
+	mustIf(t, !closed, "socket never received close frame within %v", d)
+}
+
+func (c *wsClient) alive(d time.Duration) bool {
+	_, err := c.recv(d)
+	return err == nil || isTimeout(err)
+}
+
 func (c *wsClient) close() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.conn.Close()
+	_ = c.conn.Close()
 }
 
-// serveJoin is the Serve wrapper every test uses: room from the path,
-// identity from the query string (the host's stand-in). In production
-// these fields come from the host's own auth; Serve trusts what it is
-// handed.
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
+
+func closedWithin(c *wsClient, d time.Duration) (uint16, bool) {
+	deadline := time.Now().Add(d)
+	for {
+		left := time.Until(deadline)
+		if left <= 0 {
+			return 0, false
+		}
+		_, err := c.recv(left)
+		if errors.Is(err, errClosed) {
+			return c.closeCode, true
+		}
+		if err != nil {
+			return 0, false
+		}
+	}
+}
+
+func waitSocketClosed(b *wsClient, d time.Duration) bool {
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		if _, err := b.recv(time.Until(deadline)); err != nil {
+			return errors.Is(err, errClosed) || !isTimeout(err)
+		}
+	}
+	return false
+}
+
+func collectEnvs(c *wsClient, d time.Duration) []wireEnvelope {
+	var out []wireEnvelope
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		env, err := c.recvEnv(time.Until(deadline))
+		if err != nil {
+			return out
+		}
+		out = append(out, env)
+	}
+	return out
+}
+
+func joinLeaveCounts(t *testing.T, envs []wireEnvelope) (joins, leaves map[string]int) {
+	t.Helper()
+	joins, leaves = map[string]int{}, map[string]int{}
+	for _, env := range envs {
+		switch env.Type {
+		case "join":
+			var p PeerInfo
+			mustNoErr(t, json.Unmarshal(env.Payload, &p))
+			joins[p.ID]++
+		case "leave":
+			var l leavePayload
+			mustNoErr(t, json.Unmarshal(env.Payload, &l))
+			leaves[l.ID]++
+		}
+	}
+	return joins, leaves
+}
+
+func nextLeave(t *testing.T, c *wsClient) string {
+	t.Helper()
+	for {
+		env, err := c.recvEnv(3 * time.Second)
+		if err != nil {
+			return ""
+		}
+		if _, leaves := joinLeaveCounts(t, []wireEnvelope{env}); len(leaves) > 0 {
+			return slices.Sorted(maps.Keys(leaves))[0]
+		}
+	}
+}
+
+func decodeSnapshot(t *testing.T, env wireEnvelope) roomSnapshot {
+	t.Helper()
+	var view roomSnapshot
+	mustNoErr(t, json.Unmarshal(env.Payload, &view))
+	return view
+}
+
 func serveJoin(s *Signaler, w http.ResponseWriter, r *http.Request) {
 	room, _ := strings.CutPrefix(r.URL.Path, "/ws/")
 	q := r.URL.Query()
 	s.Serve(w, r, Join{
-		Room:        room,
-		PeerID:      q.Get("peer"),
-		Role:        q.Get("role"),
-		User:        q.Get("user"),
-		DisplayName: q.Get("name"),
+		Room: room, PeerID: q.Get("peer"), Role: q.Get("role"),
+		User: q.Get("user"), DisplayName: q.Get("name"),
 	})
 }
 
-// startSignaler runs one Signaler behind an httptest server routing
-// /ws/{room} to Serve. Returns the base URL. Closes the Signaler on
-// cleanup.
 func startSignaler(t *testing.T, s *Signaler) string {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		serveJoin(s, w, r)
-	}))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serveJoin(s, w, r) }))
 	t.Cleanup(srv.Close)
 	t.Cleanup(s.Close)
 	return srv.URL
 }
 
-// newTestSignaler builds a Signaler with an Authorize stub so the
-// ServeHTTP path is exercisable.
+func startRawSignaler(t *testing.T, s *Signaler) string {
+	t.Helper()
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	t.Cleanup(s.Close)
+	return srv.URL
+}
+
 func newTestSignaler(t *testing.T, cfg Config) *Signaler {
 	t.Helper()
 	if cfg.Authorize == nil {
-		cfg.Authorize = func(r *http.Request) (Join, error) {
-			return Join{Room: "room1"}, nil
-		}
+		cfg.Authorize = func(*http.Request) (Join, error) { return Join{Room: "room1"}, nil }
 	}
-	// serveJoin and most fixtures join with no Join.User. A test that
-	// needs the refusal builds its Signaler with New.
 	if cfg.AnonymousSeats == AnonymousRefused {
 		cfg.AnonymousSeats = AnonymousPerSocket
 	}
 	return New(cfg)
 }
 
-// join dials /ws/{room}, consumes the snapshot, and returns the
-// client plus the snapshot envelope.
+func newBusSignaler(t *testing.T, cfg Config, beat, ttl time.Duration) (*Signaler, string, fanout.Fanout) {
+	t.Helper()
+	bus := fanout.NewInProcess()
+	s := newTestSignaler(t, cfg)
+	s.heartbeatEvery, s.remoteTTL = beat, ttl
+	_, err := s.SetFanout(bus)
+	mustNoErr(t, err)
+	return s, startSignaler(t, s), bus
+}
+
+func twoReplicas(t *testing.T, cfg func() Config) (string, string, *Signaler, *Signaler) {
+	t.Helper()
+	return twoReplicasTTL(t, cfg, 300*time.Millisecond)
+}
+
+func twoReplicasTTL(t *testing.T, cfg func() Config, ttl time.Duration) (string, string, *Signaler, *Signaler) {
+	t.Helper()
+	return twoReplicasSchedule(t, cfg, 60*time.Millisecond, ttl)
+}
+
+func twoReplicasSchedule(t *testing.T, cfg func() Config, beat, ttl time.Duration) (string, string, *Signaler, *Signaler) {
+	t.Helper()
+	f := fanout.NewInProcess()
+	s1, s2 := newTestSignaler(t, cfg()), newTestSignaler(t, cfg())
+	for _, s := range []*Signaler{s1, s2} {
+		s.heartbeatEvery, s.remoteTTL = beat, ttl
+		_, err := s.SetFanout(f)
+		mustNoErr(t, err)
+	}
+	return startSignaler(t, s1), startSignaler(t, s2), s1, s2
+}
+
 func join(t *testing.T, base, room, peer string) (*wsClient, wireEnvelope) {
 	t.Helper()
 	c := wsDial(t, base+"/ws/"+room+"?peer="+peer)
 	return c, c.expectEnv(t, "snapshot")
 }
 
-// joinAs is join for a socket whose Join.User is user.
 func joinAs(t *testing.T, base, room, peer, user string) (*wsClient, wireEnvelope) {
 	t.Helper()
 	c := wsDial(t, base+"/ws/"+room+"?peer="+peer+"&user="+user)
 	return c, c.expectEnv(t, "snapshot")
 }
 
-// waitFor polls cond until it holds or the deadline expires.
 func waitFor(t *testing.T, d time.Duration, cond func() bool, what string) {
 	t.Helper()
 	deadline := time.Now().Add(d)
@@ -316,4 +516,35 @@ func waitFor(t *testing.T, d time.Duration, cond func() bool, what string) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for %s", what)
+}
+
+func hasPeer(s *Signaler, room, id string) bool {
+	return slices.ContainsFunc(s.Peers(room), func(p PeerInfo) bool { return p.ID == id })
+}
+
+func (s *Signaler) remoteHasPeer(room, id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.remoteHasPeerLocked(room, id)
+}
+
+func fakeReplica(t *testing.T, bus fanout.Fanout, node string, msg fanoutMsg) {
+	t.Helper()
+	msg.Node = node
+	body, err := json.Marshal(msg)
+	mustNoErr(t, err)
+	mustNoErr(t, bus.Publish(context.Background(), rtcFanoutTopic, fanout.Wrap(node, body)))
+}
+
+func forgedBeat(t *testing.T, f fanout.Fanout, room string, members []PeerInfo) {
+	t.Helper()
+	fakeReplica(t, f, fanout.NewNodeID(), fanoutMsg{Kind: evRoster, Room: room, Members: members})
+}
+
+func beatAs(bus fanout.Fanout, node string, members []PeerInfo) error {
+	body, err := json.Marshal(fanoutMsg{Node: node, Kind: evRoster, Room: "room1", Members: members})
+	if err != nil {
+		return err
+	}
+	return bus.Publish(context.Background(), rtcFanoutTopic, fanout.Wrap(node, body))
 }

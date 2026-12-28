@@ -1,10 +1,12 @@
 package buildcmd
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/cmd/check-embed/embedcheck"
@@ -14,8 +16,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/seoaudit"
 	"github.com/DonaldMurillo/gofastr/codegen"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
+	"github.com/DonaldMurillo/gofastr/internal/contractsrun"
 )
 
+// RunBuild runs `gofastr build` and exits non-zero when a step fails.
 func RunBuild(args []string) {
 	if cli.HasHelpFlag(args) {
 		printBuildUsage()
@@ -28,144 +32,354 @@ func RunBuild(args []string) {
 	opts, err := parseBuildOptions(args)
 	if err != nil {
 		cli.Fail("%v", err)
-		cli.OsExit(1)
+		cli.OsExit(2)
+		return
 	}
-
-	if err := project.ValidateBuildTarget(opts.pkg); err != nil {
+	if !canWriteWasm(opts) || !opts.noGenerate && !opts.check && !generate() {
+		cli.OsExit(1)
+		return
+	}
+	if err := project.ValidateBuildTarget(context.Background(), opts.pkg, opts.env()...); err != nil {
 		cli.Fail("Build target %q is invalid: %v", opts.pkg, err)
 		cli.OsExit(1)
+		return
 	}
-
-	// Step 1: run the codegen extension protocol when a gofastr.settings.yml
-	// is present, and rebuild entities/client and entities/endpoints.gen.go
-	// when the app has them. App generation (gofastr generate app) is an
-	// explicit, separate step: `gofastr build` does not guess an app spec.
-	if !opts.noGenerate {
-		discovery, err := codegen.DiscoverConfig(".")
-		if err != nil {
-			cli.Fail("Failed to load codegen config: %v", err)
+	if opts.check {
+		if compileWasm(opts) == nil {
 			cli.OsExit(1)
 		}
-		// Same gate as `gofastr generate`: a discovered config's command
-		// extension runs a binary this build never asked for.
-		if err := codegen.CheckCommandExtensions(discovery); err != nil {
-			cli.Fail("%v", err)
-			cli.OsExit(1)
-		}
-		if buildGenerates(discovery.Found, ".") {
-			cli.Info("Generating code...")
-			appgen.GenerateProject(nil)
-		}
+		return
 	}
-
-	// Step 2: go vet
-	cli.Info("Running go vet...")
-	vetCmd := exec.Command("go", "vet", "./...")
-	vetCmd.Stdout = os.Stdout
-	vetCmd.Stderr = os.Stderr
-	if err := vetCmd.Run(); err != nil {
-		cli.Fail("go vet found issues")
+	if !passesGates(opts) || !compile(opts) {
 		cli.OsExit(1)
+		return
 	}
-	cli.Success("go vet passed")
-
-	// Step 3: static accessibility lint. Enforced by default. The rules
-	// are the WCAG floor the type system can already see (Alt on images,
-	// Label on buttons/landmarks, …) and every finding ships with a fix
-	// hint, so failing here is cheaper than failing a real user.
-	// --no-a11y skips the gate for genuinely blocked builds.
-	if !opts.noA11y {
-		cli.Info("Checking accessibility...")
-		if !buildA11yGate(".") {
-			cli.Fail("Accessibility lint failed. Fix the findings above (guided), or skip once with --no-a11y")
-			cli.OsExit(1)
-		}
-		cli.Success("accessibility lint passed")
-	}
-
-	// Step 3b: .ui.go hydration-sandbox lint. The sandbox rules forbid
-	// goroutines, channels, type switches, and imports outside the safe
-	// allow-list in client-hydrated .ui.go files: they break hydration at
-	// runtime. This is a correctness floor (not a WCAG nicety), so unlike
-	// a11y it is NOT skippable: no valid .ui.go violates it.
-	cli.Info("Checking .ui.go sandbox...")
-	if !buildSandboxGate(".") {
-		cli.Fail(".ui.go sandbox lint failed. Move goroutines/channels/IO out of .ui.go (see findings above)")
-		cli.OsExit(1)
-	}
-	cli.Success(".ui.go sandbox lint passed")
-
-	// Step 4: embed surface server-action gate. G.serverAction is refused inside
-	// a frame (the action registry is app-global, so honouring an embed grant
-	// would let one surface's credential invoke any action), and framework/uihost
-	// panics at boot when a surface's screen registers one. This catches it at
-	// build time, with the same signal the boot walk uses. --no-embed-check
-	// skips it for genuinely blocked builds.
-
-	if !opts.noEmbedCheck {
-		cli.Info("Checking embed surfaces for server actions...")
-		if !buildEmbedGate("./...", opts.allowUnverifiedEmbeds) {
-			cli.Fail("check-embed failed: an embeddable surface registers a G.serverAction, which is refused inside a frame. Fix the findings above, or skip once with --no-embed-check")
-			cli.OsExit(1)
-		}
-		cli.Success("no embeddable surface registers a server action")
-	}
-
-	// Step 4b: enforce the configured threshold and all pending deferrals.
-	if opts.noContracts {
-		// Skipping the ordinary contract scan cannot release deferred work.
-		cfg, err := contracts.LoadConfig(".", "")
-		if err != nil {
-			cli.Fail("contracts: %v", err)
-			cli.OsExit(1)
-			return
-		}
-		if len(cfg.Deferrals) > 0 && !checkBuildContracts(".", cfg, true) {
-			cli.OsExit(1)
-			return
-		}
-	} else {
-		cli.Info("Verifying contracts...")
-		if !buildContractsGate(".") {
-			cli.Fail("Contract verification failed. Run `gofastr verify` for the full report.")
-			cli.OsExit(1)
-			return
-		}
-		cli.Success("contracts verified")
-	}
-
-	// Step 5: go build
-	cli.Info("Compiling %s...", opts.pkg)
-	buildCmd := exec.Command("go", "build", "-o", opts.output, opts.pkg)
-	buildCmd.Stdout = os.Stdout
-	buildCmd.Stderr = os.Stderr
-	if err := buildCmd.Run(); err != nil {
-		cli.Fail("Build target %q failed", opts.pkg)
-		cli.OsExit(1)
-	}
-
-	elapsed := time.Since(start)
-	cli.Success("Build completed in %s", elapsed.Round(time.Millisecond))
-	cli.Printf("  Binary: "+cli.Bold("%s")+"\n", opts.output)
+	cli.Success("Build completed in %s", time.Since(start).Round(time.Millisecond))
+	cli.Printf("  Output: "+cli.Bold("%s")+"\n", opts.output)
 }
 
-// buildContractsGate runs the contract analyzers for `gofastr build` and
-// reports whether the build may proceed. It prints the same report
-// `gofastr verify` does, so a developer who has only ever run `build`
-// still learns the rule and the fix rather than a bare rejection.
-func buildContractsGate(root string) bool {
-	cfg, err := contracts.LoadConfig(root, "")
+func generate() bool {
+	plan, err := appgen.PlanGenerate(appgen.GenerateOptions{})
 	if err != nil {
-		cli.Fprintf(os.Stderr, "contracts: %v\n", err)
+		if errors.Is(err, codegen.ErrCommandExtensionNotAllowed) {
+			cli.Fail("%s", buildCommandExtRefusal(plan.Discovery))
+		} else {
+			cli.Fail("Failed to load codegen config: %v", err)
+		}
 		return false
 	}
-	return checkBuildContracts(root, cfg, false)
+	if plan.HasWork() {
+		cli.Info("Generating code...")
+		plan.Run()
+	}
+	return true
+}
+
+type gate struct {
+	skip                  bool
+	start, passed, failed string
+	run                   func() bool
+}
+
+func passesGates(opts buildOptions) bool {
+	for _, g := range []gate{
+		{
+			skip: opts.target == "", start: "Checking that every package compiles for WebAssembly...", passed: "every package compiles",
+			failed: "The app does not build for WebAssembly. See `gofastr docs wasm`",
+			run:    func() bool { return loadWasm(&opts) },
+		},
+		{
+			start: "Running go vet...", passed: "go vet passed", failed: "go vet found issues",
+			run: func() bool { return vet(opts) },
+		},
+		{
+			skip: opts.noA11y, start: "Checking accessibility...", passed: "accessibility lint passed",
+			failed: "Accessibility lint failed. Fix the findings above (guided), or skip once with --no-a11y",
+			run:    func() bool { return buildA11yGate(".") },
+		},
+		{
+			start: "Checking .ui.go sandbox...", passed: ".ui.go sandbox lint passed",
+			failed: ".ui.go sandbox lint failed. Move goroutines/channels/IO out of .ui.go (see findings above)",
+			run:    func() bool { return buildSandboxGate(".") },
+		},
+		{
+			skip: opts.noEmbedCheck, start: "Checking embed surfaces for server actions...", passed: "no embeddable surface registers a server action",
+			failed: "check-embed failed: an embeddable surface registers a G.serverAction, which is refused inside a frame. Fix the findings above, or skip once with --no-embed-check",
+			run:    func() bool { return buildEmbedGate(opts.allowUnverifiedEmbeds, opts.env(), opts.packages()...) },
+		},
+		{
+			start: "Verifying contracts...", passed: "contracts verified",
+			failed: "Contract verification failed. Run `gofastr verify` for the full report",
+			run:    func() bool { return buildContractChecks(".", opts.noContracts) },
+		},
+	} {
+		if g.skip {
+			continue
+		}
+		cli.Info("%s", g.start)
+		if !g.run() {
+			cli.Fail("%s", g.failed)
+			return false
+		}
+		cli.Success("%s", g.passed)
+	}
+	return true
+}
+
+func compile(opts buildOptions) bool {
+	if opts.target != "" {
+		compiled := compileWasm(opts)
+		return compiled != nil && writeWasm(compiled)
+	}
+	cli.Info("Compiling %s...", opts.pkg)
+	if !runGo(buildArgs(opts, readGoFlags())...) {
+		cli.Fail("Build target %q failed", opts.pkg)
+		return false
+	}
+	return true
+}
+
+const defaultBuildLDFlags = "-s -w"
+
+type ldflagSpec struct {
+	pattern string
+	args    string
+}
+
+func buildArgs(opts buildOptions, goflags string) []string {
+	args := []string{"build", "-trimpath"}
+	args = append(args, buildLDFlagArgs(goflags, opts.ldflags)...)
+	return append(args, "-o", opts.output, opts.pkg)
+}
+
+func readGoFlags() string {
+	if v, ok := os.LookupEnv("GOFLAGS"); ok {
+		return v
+	}
+	cmd := exec.Command("go", "env", "GOFLAGS")
+	cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local")
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func buildLDFlagArgs(goflags, extra string) []string {
+	specs := applyExtraLDFlags(collapseSamePattern(goflagsLDFlagSpecs(goflags)), splitLDFlagPattern(extra))
+	var out []string
+	if !coversDefaultPackage(specs) {
+		out = append(out, formatLDFlag("", defaultBuildLDFlags))
+	}
+	for _, s := range specs {
+		out = append(out, formatLDFlag(s.pattern, joinLDFlags(defaultBuildLDFlags, s.args)))
+	}
+	return out
+}
+
+func goflagsLDFlagSpecs(goflags string) []ldflagSpec {
+	var specs []ldflagSpec
+	for _, field := range splitGoFlags(goflags) {
+		flag, value, hasEq := strings.Cut(field, "=")
+		if hasEq && (flag == "-ldflags" || flag == "--ldflags") {
+			specs = append(specs, splitLDFlagPattern(value))
+		}
+	}
+	return specs
+}
+
+func splitLDFlagPattern(raw string) ldflagSpec {
+	s := strings.TrimSpace(raw)
+	if s == "" || s[0] == '-' || s[0] == '\'' || s[0] == '"' {
+		return ldflagSpec{args: s}
+	}
+	if i := strings.IndexAny(s, "= \t"); i > 0 && s[i] == '=' {
+		return ldflagSpec{pattern: s[:i], args: strings.TrimSpace(s[i+1:])}
+	}
+	return ldflagSpec{args: s}
+}
+
+func collapseSamePattern(specs []ldflagSpec) []ldflagSpec {
+	var out []ldflagSpec
+	for i, s := range specs {
+		if hasLaterPattern(specs[i+1:], s.pattern) {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func hasLaterPattern(rest []ldflagSpec, pattern string) bool {
+	for _, s := range rest {
+		if s.pattern == pattern {
+			return true
+		}
+	}
+	return false
+}
+
+func applyExtraLDFlags(specs []ldflagSpec, extra ldflagSpec) []ldflagSpec {
+	if extra.pattern == "" && extra.args == "" {
+		return specs
+	}
+	switch extra.pattern {
+	case "":
+		out := make([]ldflagSpec, 0, len(specs)+1)
+		if !coversDefaultPackage(specs) {
+			out = append(out, extra)
+		}
+		for _, s := range specs {
+			out = append(out, ldflagSpec{pattern: s.pattern, args: joinLDFlags(s.args, extra.args)})
+		}
+		return out
+	case "all":
+		return applyAllExtraLDFlags(specs, extra.args)
+	default:
+		return applyScopedExtraLDFlags(specs, extra)
+	}
+}
+
+func applyAllExtraLDFlags(specs []ldflagSpec, extraArgs string) []ldflagSpec {
+	out := make([]ldflagSpec, 0, len(specs)+1)
+	hasAll := false
+	for _, s := range specs {
+		if s.pattern == "all" {
+			hasAll = true
+		}
+		out = append(out, ldflagSpec{pattern: s.pattern, args: joinLDFlags(s.args, extraArgs)})
+	}
+	if !hasAll {
+		out = append([]ldflagSpec{{pattern: "all", args: extraArgs}}, out...)
+	}
+	return out
+}
+
+func applyScopedExtraLDFlags(specs []ldflagSpec, extra ldflagSpec) []ldflagSpec {
+	inherited := ""
+	out := make([]ldflagSpec, 0, len(specs)+1)
+	for _, s := range specs {
+		if s.pattern == "" || s.pattern == "all" || s.pattern == extra.pattern {
+			inherited = s.args
+		}
+		if s.pattern == extra.pattern {
+			continue
+		}
+		out = append(out, s)
+	}
+	return append(out, ldflagSpec{pattern: extra.pattern, args: joinLDFlags(inherited, extra.args)})
+}
+
+func coversDefaultPackage(specs []ldflagSpec) bool {
+	for _, s := range specs {
+		if s.pattern == "" || s.pattern == "all" {
+			return true
+		}
+	}
+	return false
+}
+
+func joinLDFlags(parts ...string) string {
+	var nonEmpty []string
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			nonEmpty = append(nonEmpty, p)
+		}
+	}
+	return strings.Join(nonEmpty, " ")
+}
+
+func formatLDFlag(pattern, args string) string {
+	if pattern == "" {
+		return "-ldflags=" + args
+	}
+	return "-ldflags=" + pattern + "=" + args
+}
+
+func splitGoFlags(s string) []string {
+	var fields []string
+	for i := 0; i < len(s); {
+		for i < len(s) && isGoFlagSpace(s[i]) {
+			i++
+		}
+		if i >= len(s) {
+			break
+		}
+		field, next := nextGoFlagField(s, i)
+		fields = append(fields, field)
+		i = next
+	}
+	return fields
+}
+
+func isGoFlagSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
+}
+
+func nextGoFlagField(s string, start int) (string, int) {
+	if q := s[start]; q == '"' || q == '\'' {
+		return consumeQuotedValue(s, start)
+	}
+	var b strings.Builder
+	sawEq := false
+	i := start
+	for i < len(s) && !isGoFlagSpace(s[i]) {
+		c := s[i]
+		b.WriteByte(c)
+		i++
+		if !sawEq && c == '=' {
+			sawEq = true
+			if i < len(s) && (s[i] == '"' || s[i] == '\'') {
+				val, next := consumeQuotedValue(s, i)
+				b.WriteString(val)
+				return b.String(), next
+			}
+		}
+	}
+	return b.String(), i
+}
+
+func consumeQuotedValue(s string, start int) (string, int) {
+	q := s[start]
+	if end := strings.IndexByte(s[start+1:], q); end >= 0 {
+		return s[start+1 : start+1+end], start + end + 2
+	}
+	return s[start+1:], len(s)
+}
+
+func vet(opts buildOptions) bool {
+	if opts.project != nil {
+		return opts.project.Vet(context.Background(), os.Stderr) == nil
+	}
+	return runGo("vet", "./...")
+}
+
+func runGo(args ...string) bool {
+	cmd := exec.Command("go", args...)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	return cmd.Run() == nil
+}
+
+func buildContractsGate(root string) bool {
+	return buildContractChecks(root, false)
+}
+
+func buildContractChecks(root string, onlyDeferred bool) bool {
+	cfg, err := contracts.LoadConfig(root, "")
+	if err != nil {
+		cli.Fail("contracts: %v", err)
+		return false
+	}
+	if onlyDeferred && len(cfg.Deferrals) == 0 {
+		return true
+	}
+	return checkBuildContracts(root, cfg, onlyDeferred)
 }
 
 func checkBuildContracts(root string, cfg *contracts.Config, onlyDeferred bool) bool {
 	pass, err := contracts.NewPass(root, cfg)
 	if err != nil {
-		cli.Fprintf(os.Stderr, "contracts: %v\n", err)
+		cli.Fail("contracts: %v", err)
 		return false
 	}
 	pass.RequireSEO = !onlyDeferred
@@ -173,7 +387,7 @@ func checkBuildContracts(root string, cfg *contracts.Config, onlyDeferred bool) 
 		cli.Fail("SEO audit: %v", err)
 		return false
 	}
-	report, err := contracts.Run(pass, contracts.RunOptions{})
+	report, err := contractsrun.RunPass(pass, "", contracts.RunOptions{}, !onlyDeferred)
 	if err != nil {
 		cli.Fprintf(os.Stderr, "contracts: %v\n", err)
 		return false
@@ -185,17 +399,6 @@ func checkBuildContracts(root string, cfg *contracts.Config, onlyDeferred bool) 
 		}
 		return report.PendingDeferrals() == 0 && len(report.Errors) == 0
 	}
-	// `gofastr verify --baseline-write` is how an existing app adopts
-	// contracts: accept what is there, fail on what is added. The build
-	// gate honours the same baseline for ordinary findings.
-	baseline, baselineErr := contracts.ReadBaseline(filepath.Join(root, contracts.BaselineFileName))
-	if baselineErr != nil {
-		cli.Fprintf(os.Stderr, "contracts: %v\n", baselineErr)
-		return false
-	}
-	if baseline != nil {
-		report.ApplyBaseline(baseline)
-	}
 	if report.Passed() && report.Counts.Warnings == 0 && len(report.Deferred) == 0 {
 		return true
 	}
@@ -203,60 +406,30 @@ func checkBuildContracts(root string, cfg *contracts.Config, onlyDeferred bool) 
 	return report.Passed() && report.PendingDeferrals() == 0
 }
 
-// buildEmbedGate runs the embed-surface server-action check for `gofastr build`
-// and reports whether the build may proceed. It scans pattern (the package
-// graph being built) via the shared embedcheck driver, the same one the
-// standalone cmd/check-embed CLI uses, so build-time and CLI findings are
-// identical. On a violation it prints each finding with its fix hint.
-func buildEmbedGate(pattern string, allowUnverified bool) bool {
-	findings, unresolved, fset, err := embedcheck.CheckAll(pattern)
+func buildEmbedGate(allowUnverified bool, env []string, patterns ...string) bool {
+	findings, unresolved, fset, err := embedcheck.CheckAllIn(env, patterns...)
 	if err != nil {
 		cli.Fprintf(os.Stderr, "check-embed: %v\n", err)
 		return false
 	}
-	// Print every note; fail only on the BLOCKING class.
-	//
-	// The boot-time walk in framework/uihost reads live component values, so a
-	// child held in a field, whether through an interface, a map key, or an island
-	// wrapper, is checked at Mount, and a note describing one is advisory.
-	// The exception is a child CONSTRUCTED inside Render() whose type is in
-	// another package: it does not exist as a value when the walk runs, and
-	// its Actions() body is not in the analyzer's syntax tree. Neither gate
-	// can vouch for it, so that one stops the build.
-	//
-	// Failing on every note was tried and reverted: it also rejected clean
-	// island surfaces (the shape the app generator emits for every island block),
-	// interface-typed fields the analyzer had already resolved, and the
-	// fixture named for false positives, with no remedy available, since
-	// "hold the child in a field" is impossible for a wrapper.
-	var blocking int
-	for _, u := range unresolved {
-		cli.Fprintf(os.Stderr, "check-embed: %s: %s\n", fset.Position(u.Pos), u.Format())
-		if u.Blocking {
-			blocking++
-		}
-	}
-	if len(findings) == 0 && (blocking == 0 || allowUnverified) {
-		return true
-	}
-	if len(findings) > 0 {
-		fmt.Fprintf(os.Stderr, "check-embed: %d embed surface(s) register a server action:\n\n", len(findings))
-		for _, f := range findings {
-			cli.Fprintf(os.Stderr, "%s: %s\n\n", fset.Position(f.Pos), f.Format())
-		}
-	}
-	if blocking > 0 && !allowUnverified {
-		cli.Fprintf(os.Stderr, "check-embed: %d embed surface path(s) could not be verified; see the notes above.\n"+
-			"Hold the child in a field rather than building it in Render, or move its type into the surface's package. "+
-			"If the surface genuinely cannot be analysed and you have verified it by hand, pass --allow-unverified-embeds.\n\n",
-			blocking)
-	}
-	return false
+	return embedcheck.Verdict(os.Stderr, findings, unresolved, fset, allowUnverified)
 }
 
-// buildGenerates reports whether `gofastr build` runs codegen first: when
-// a codegen config was found, or the app has derived files that need no
-// config entry (entities/client, the settings endpoints).
-func buildGenerates(configFound bool, dir string) bool {
-	return configFound || appgen.AppClientPresent(dir) || appgen.AppEndpointsWanted(dir)
+func buildCommandExtRefusal(d codegen.Discovery) string {
+	return fmt.Sprintf("%s: %s\n"+
+		"Set GOFASTR_CODEGEN_ALLOW_COMMANDS=1 to allow commands from a discovered config, "+
+		"or run gofastr generate --config %s and then gofastr build --no-generate",
+		codegen.ErrCommandExtensionNotAllowed, d.CommandExtensionDetails(), shellWord(d.Path))
+}
+
+func shellWord(s string) string {
+	plain := s != ""
+	for i := 0; i < len(s) && plain; i++ {
+		c := s[i]
+		plain = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("_-./:@%+=,", c) >= 0
+	}
+	if plain {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

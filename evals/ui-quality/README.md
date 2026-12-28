@@ -7,11 +7,9 @@ naturally.
 
 It does **not** install an evaluator-authored design prompt in the candidate.
 The task brief describes product requirements only. Each builder receives the
-ordinary output of that snapshot's `gofastr init`, including `DESIGN.md`,
-`AGENTS.md`, `CLAUDE.md`, `agents/`, and the normal host skill. The evaluator
-expects the builder to complete the app-owned `DESIGN.md`, but fails the
-candidate if it mutates framework-owned `AGENTS.md`, `CLAUDE.md`, `agents/`, or
-the generated host skill.
+ordinary output of that snapshot's `gofastr init`, including `AGENTS.md`,
+`CLAUDE.md`, and the normal host skill. The evaluator fails the candidate if
+it mutates those framework-owned onboarding files.
 
 The question is:
 

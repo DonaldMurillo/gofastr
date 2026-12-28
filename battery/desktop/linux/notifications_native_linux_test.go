@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -40,6 +39,8 @@ type notificationTestDaemon struct {
 	reject            atomic.Bool
 	markup            atomic.Bool
 	capabilitiesError atomic.Bool
+	actions           atomic.Bool
+	id                atomic.Uint32 // 0 answers 42
 	pause             atomic.Pointer[notificationTestPause]
 }
 
@@ -49,99 +50,72 @@ func (*notificationTestDaemon) property(_, _ string) uintptr { return 0 }
 func (d *notificationTestDaemon) method(_, name string, args uintptr) (uintptr, error) {
 	switch name {
 	case "GetCapabilities":
-		if d.capabilitiesError.Load() {
-			return 0, errors.New("fixture capability query failure")
-		}
-		if d.markup.Load() {
-			return trayTuple(trayArray("s", trayString("body"), trayString("body-markup"))), nil
-		}
-		return trayTuple(trayArray("s", trayString("body"))), nil
+		return d.capabilities()
 	case "GetServerInformation":
 		return trayTuple(trayString("GoFastr test daemon"), trayString("GoFastr"), trayString("1"), trayString("1.2")), nil
 	case "Notify":
-		m := notificationTestMessage{}
-		for index, target := range map[int]*string{0: &m.app, 2: &m.icon, 3: &m.title, 4: &m.body} {
-			value, ok := trayArgString(args, index)
-			if !ok {
-				return 0, errors.New("invalid notification text")
-			}
-			*target = value
-		}
-		replacement, actions := trayChild(args, 1), trayChild(args, 5)
-		defer trayUnref(replacement)
-		defer trayUnref(actions)
-		m.replacement = trayCall("g_variant_get_uint32", replacement)
-		m.actions = trayCall("g_variant_n_children", actions)
-		m.timeout = trayArgInt(args, 7)
-		select {
-		case d.messages <- m:
-		default:
-			return 0, errors.New("unexpected notification flood")
-		}
-		if pause := d.pause.Load(); pause != nil {
-			close(pause.entered)
-			select {
-			case <-pause.release:
-			case <-time.After(5 * time.Second):
-				return 0, errors.New("fixture reply hold expired")
-			}
-		}
-		if d.reject.Load() {
-			return 0, errors.New("fixture refusal")
-		}
-		return trayTuple(trayCall("g_variant_new_uint32", 42)), nil
+		return d.notify(args)
 	}
 	return 0, errors.New("unexpected notification method")
 }
 
-// Reuse the native GIO endpoint/connection machinery, but own a fresh connection
-// and main context. No service is ever exported on the user's desktop bus.
+func (d *notificationTestDaemon) capabilities() (uintptr, error) {
+	if d.capabilitiesError.Load() {
+		return 0, errors.New("fixture capability query failure")
+	}
+	caps := []uintptr{trayString("body")}
+	if d.markup.Load() {
+		caps = append(caps, trayString("body-markup"))
+	}
+	if d.actions.Load() {
+		caps = append(caps, trayString("actions"))
+	}
+	return trayTuple(trayArray("s", caps...)), nil
+}
+
+func (d *notificationTestDaemon) notify(args uintptr) (uintptr, error) {
+	m := notificationTestMessage{}
+	for index, target := range map[int]*string{0: &m.app, 2: &m.icon, 3: &m.title, 4: &m.body} {
+		value, ok := trayArgString(args, index)
+		if !ok {
+			return 0, errors.New("invalid notification text")
+		}
+		*target = value
+	}
+	replacement, actions := trayChild(args, 1), trayChild(args, 5)
+	defer trayUnref(replacement)
+	defer trayUnref(actions)
+	m.replacement = trayCall("g_variant_get_uint32", replacement)
+	m.actions = trayCall("g_variant_n_children", actions)
+	m.timeout = trayArgInt(args, 7)
+	select {
+	case d.messages <- m:
+	default:
+		return 0, errors.New("unexpected notification flood")
+	}
+	if pause := d.pause.Load(); pause != nil {
+		close(pause.entered)
+		select {
+		case <-pause.release:
+		case <-time.After(5 * time.Second):
+			return 0, errors.New("fixture reply hold expired")
+		}
+	}
+	if d.reject.Load() {
+		return 0, errors.New("fixture refusal")
+	}
+	id := uintptr(d.id.Load())
+	if id == 0 {
+		id = 42
+	}
+	return trayTuple(trayCall("g_variant_new_uint32", id)), nil
+}
+
 func startNotificationTestDaemon() (*trayBroker, *notificationTestDaemon, error) {
 	d := &notificationTestDaemon{messages: make(chan notificationTestMessage, 16)}
 	d.markup.Store(true)
 	b := newTrayBroker(&trayModel{}, nil, nil)
-	go func() {
-		runtime.LockOSThread()
-		defer runtime.UnlockOSThread()
-		defer close(b.done)
-		ctx := trayCall("g_main_context_new")
-		trayCall("g_main_context_push_thread_default", ctx)
-		defer trayCall("g_main_context_unref", ctx)
-		defer trayCall("g_main_context_pop_thread_default", ctx)
-		if err := b.connect(); err != nil {
-			b.ready <- err
-			return
-		}
-		defer b.cleanup(ctx)
-		reg, err := registerTrayEndpoint(b.connection, notificationPath, notificationTestXML, notificationInterface, d)
-		if err != nil {
-			b.ready <- err
-			return
-		}
-		b.registrations = append(b.registrations, reg)
-		reply, err := b.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName", trayTuple(trayString(notificationInterface), trayCall("g_variant_new_uint32", 4)), "(u)")
-		if err != nil {
-			b.ready <- err
-			return
-		}
-		value := trayChild(reply, 0)
-		owner := trayCall("g_variant_get_uint32", value)
-		trayUnref(value)
-		trayUnref(reply)
-		if owner != 1 {
-			b.ready <- errors.New("notification fixture name unavailable")
-			return
-		}
-		b.ready <- nil
-		for !b.stopping.Load() {
-			for i := 0; i < 64 && trayCall("g_main_context_pending", ctx) != 0; i++ {
-				trayCall("g_main_context_iteration", ctx, 0)
-			}
-			time.Sleep(time.Millisecond)
-		}
-	}()
-	if err := <-b.ready; err != nil {
-		b.close()
+	if err := serveOnTestBus(b, notificationPath, notificationTestXML, notificationInterface, d); err != nil {
 		return nil, nil, err
 	}
 	return b, d, nil

@@ -1,0 +1,61 @@
+primitive: harness.client.web
+summary: The loopback browser sidecar - an inline HTML page, an SSE /events stream of one session's bus and a JSON /input endpoint that sends SendInput through the inproc client.
+code:
+  - framework/experimental/harness/client/web/
+docs:
+  - framework/docs/content/harness-architecture.md
+on_change:
+  - Nothing in cmd/gofastr starts this server yet; the operator's browser chat is cmd/gofastr/internal/harnesscmd/harness_http.go, and both guard through netguard.LoopbackGuards.
+invariants:
+  - id: loopback-host-only
+    rule: /events and /input answer 403 to a Host that is not one of netguard.LoopbackGuards of the address Start bound, which for a loopback bind is 127.0.0.1, localhost and [::1] on the bound port, so a rebound hostname that resolves to 127.0.0.1, any other loopback IP such as 127.0.0.2, and another port are refused.
+    enforced_by:
+      - test: framework/experimental/harness/client/web.TestEventsPinsLoopbackHost
+  - id: origin-must-match-when-sent
+    rule: An Origin header, when present, must name the request's Host or the request gets 403, and Origin null counts as another site; a request with no Origin passes.
+    enforced_by:
+      - test: framework/experimental/harness/client/web.TestInputRejectsCrossOrigin
+      - test: framework/experimental/harness/client/web.TestInputRefusesANullOrigin
+  - id: input-decoded-strictly
+    rule: POST /input caps the body at maxWebSendBody (bodylimit.MaxJSONBodyBytes) before JSON decoding (returning 413 for any oversized body, taking precedence over JSON decode errors) and otherwise decodes with handler.DecodeStrict so a duplicate or case-folded body gets 400 and none reaches the session.
+    enforced_by:
+      - test: framework/experimental/harness/client/web.TestWebInputRejectsDuplicateKeys
+      - test: framework/experimental/harness/client/web.TestWebInputRejectsCaseFoldedKeys
+      - test: framework/experimental/harness/client/web.TestInputRefusesABodyPastTheCap
+  - id: stream-seated-before-bytes
+    rule: /events takes a stream seat under the anonymous principal before writing anything and answers 429 with Retry-After when the seats are full.
+    enforced_by:
+      - test: framework/experimental/harness/client/web.TestEventsRefusesPastTheSeatCap
+  - id: subscribe-before-headers
+    rule: /events subscribes to the bus before it sends the response headers, so an event published the moment the stream opens reaches the browser.
+    enforced_by:
+      - test: framework/experimental/harness/client/web.TestEventsSeesAnEventPublishedAsTheStreamOpens
+  - id: stop-closes-open-streams
+    rule: Stop waits for requests until its context ends and then closes the connections left, so an open /events stream ends and frees its seat and subscription.
+    enforced_by:
+      - test: framework/experimental/harness/client/web.TestStopEndsOpenEventStream
+decisions:
+  - id: standalone-sidecar-page
+    date: 2026-11-18
+    status: accepted
+    decision: The standalone web sidecar is a dev-only loopback page for remote or headless harness servers with inline CSS/script and its own SSE /events stream (distinct from cli.harness.web/inline-chat-page, which serves the in-process CLI chat page), opted out of check-csp by directive.
+    rejected:
+      - option: Build it as a GoFastr app with islands, the styling surface and the /__gofastr/sse bus.
+        why: That puts the whole framework app stack inside the harness process for a single-user operator page.
+    revisit_if: harness/client/web and cli/harness/web consolidate onto one shared GoFastr browser client app.
+  - id: origin-optional
+    date: 2026-11-18
+    status: accepted
+    decision: Origin is checked only when the request sends one.
+    rejected:
+      - option: Require an Origin header.
+        why: curl and dev tools send none, and a browser always sends Origin on the cross-site requests the guard exists to stop.
+    upholds: [origin-must-match-when-sent]
+  - id: one-anonymous-principal
+    date: 2026-11-18
+    status: accepted
+    decision: Every /events stream seats under the empty principal in the process-wide control seat table, so the cap bounds all browser streams together.
+    rejected:
+      - option: A seat per connection or per remote address.
+        why: The sidecar has no credential to key on, and every caller shares 127.0.0.1.
+    upholds: [stream-seated-before-bytes]

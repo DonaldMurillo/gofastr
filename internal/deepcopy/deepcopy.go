@@ -7,10 +7,7 @@ import (
 	"time"
 )
 
-// Map copies row far enough that writing into the copy, at any depth,
-// cannot reach row: every map and slice is rebuilt (see [Value]). A nil
-// row copies to an empty map. crud copies a scanned row with it so a
-// redaction hook cannot reach another holder of the same event.
+// Map copies row with Value at every key; a nil row copies to an empty map.
 func Map(row map[string]any) map[string]any {
 	out := make(map[string]any, len(row))
 	for k, v := range row {
@@ -19,35 +16,8 @@ func Map(row map[string]any) map[string]any {
 	return out
 }
 
-// Value rebuilds every map and slice reachable from v.
-//
-// The fast paths below are the shapes the framework itself produces. They are
-// not sufficient on their own: the containers that matter here are the ones an
-// application's write hook INJECTS, and a hand-written type switch only ever
-// covers the shapes whoever wrote it thought of. A first version listed three,
-// which left []byte, []string, map[string]string, [][]map[string]any and
-// anything else sharing storage with the record already handed to the event
-// goroutine, so a hook masking inside one wrote through into the bus, and two
-// SSE subscribers masking concurrently raced on it. That race is "concurrent
-// map writes", a runtime throw no recover() catches. Hence the reflective
-// fallback: unknown container, still copied.
-//
-// Structs are deliberately NOT traversed, and neither is a pointer TO one.
-// Copying an arbitrary struct means copying whatever it embeds, a mutex, a
-// file handle, a driver connection, and this package cannot know which of
-// those a host's hook put in the record. Scalars need no copy.
-//
-// That rationale covers opaque shapes; it does not cover a pointer to a plain
-// container. *map[string]any, *[]any and *[]map[string]any are still the
-// record's own data, just one indirection out, and leaving them aliased
-// reproduced the exact bug the reflective fallback was added for: a redaction
-// hook mutating the response copy wrote through into the record already handed
-// to the event goroutine, so two subscribers masking concurrently raced on one
-// map, "concurrent map writes", a runtime throw no recover() catches. So
-// reflectCopy DOES traverse a pointer whose element is a map, slice or
-// array: it copies the pointee and allocates a fresh pointer to it. Every
-// other pointer element kind (struct above all, but also chan/func/unsafe)
-// is returned as-is.
+// Value rebuilds every map, slice and array reachable from v, preserving
+// nilness. Structs and pointers to them are returned as they are.
 func Value(v any) any {
 	switch t := v.(type) {
 	case nil:
@@ -56,97 +26,170 @@ func Value(v any) any {
 		uint, uint8, uint16, uint32, uint64, float32, float64, time.Time:
 		return v
 	case map[string]any:
+		if t == nil {
+			return t
+		}
 		return Map(t)
 	case []map[string]any:
+		if t == nil {
+			return t
+		}
 		cp := make([]map[string]any, len(t))
 		for i, m := range t {
-			cp[i] = Map(m)
+			if m != nil {
+				cp[i] = Map(m)
+			}
 		}
 		return cp
 	case []any:
+		if t == nil {
+			return t
+		}
 		cp := make([]any, len(t))
 		for i, e := range t {
 			cp[i] = Value(e)
 		}
 		return cp
 	case []byte:
-		return append([]byte(nil), t...)
+		if t == nil {
+			return t
+		}
+		cp := make([]byte, len(t))
+		copy(cp, t)
+		return cp
 	}
 	return reflectCopy(v)
 }
 
-// reflectCopy handles the container shapes the type switch above does not
-// name. It copies maps, slices and arrays element-wise, plus pointers TO
-// those three, which alias the record just as directly, and returns anything
-// else unchanged.
 func reflectCopy(v any) any {
+	return (&copier{}).copy(reflect.ValueOf(v)).Interface()
+}
+
+// Exported copies ordinary Go data, including through pointers and exported
+// struct fields. Map keys retain their identity and private fields stay opaque.
+func Exported(v any) any {
+	if v == nil {
+		return nil
+	}
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
-	case reflect.Pointer:
-		// A pointer to a container is still the record's data. A pointer to a
-		// struct (or anything else) is not something this package can clone,
-		// see Value's comment.
-		if rv.IsNil() {
-			return v
-		}
-		switch rv.Type().Elem().Kind() {
-		case reflect.Map, reflect.Slice, reflect.Array:
-		default:
-			return v
-		}
-		cp := reflect.ValueOf(Value(rv.Elem().Interface()))
-		if !cp.IsValid() || !cp.Type().AssignableTo(rv.Type().Elem()) {
-			return v
-		}
-		out := reflect.New(rv.Type().Elem())
-		out.Elem().Set(cp)
-		return out.Interface()
-	case reflect.Map:
-		if rv.IsNil() {
-			return v
-		}
-		out := reflect.MakeMapWithSize(rv.Type(), rv.Len())
-		iter := rv.MapRange()
-		for iter.Next() {
-			out.SetMapIndex(iter.Key(), reflectValue(iter.Value()))
-		}
-		return out.Interface()
-	case reflect.Slice:
-		if rv.IsNil() {
-			return v
-		}
-		out := reflect.MakeSlice(rv.Type(), rv.Len(), rv.Len())
-		for i := 0; i < rv.Len(); i++ {
-			out.Index(i).Set(reflectValue(rv.Index(i)))
-		}
-		return out.Interface()
-	case reflect.Array:
-		out := reflect.New(rv.Type()).Elem()
-		for i := 0; i < rv.Len(); i++ {
-			out.Index(i).Set(reflectValue(rv.Index(i)))
-		}
-		return out.Interface()
+	case reflect.Map, reflect.Slice, reflect.Pointer, reflect.Array, reflect.Struct:
+		return (&copier{exported: true}).copy(rv).Interface()
 	default:
 		return v
 	}
 }
 
-// reflectValue recurses into an element, going back through the typed
-// fast paths when the element is an interface holding one of them.
-func reflectValue(elem reflect.Value) reflect.Value {
-	switch elem.Kind() {
+type reference struct {
+	typ reflect.Type
+	ptr uintptr
+	len int
+}
+
+type copier struct {
+	exported bool
+	seen     map[reference]reflect.Value
+}
+
+func (c *copier) copy(v reflect.Value) reflect.Value {
+	switch v.Kind() {
 	case reflect.Interface:
-		if elem.IsNil() {
-			return elem
+		if v.IsNil() {
+			return v
 		}
-		return reflect.ValueOf(Value(elem.Interface())).Convert(elem.Type())
-	case reflect.Map, reflect.Slice, reflect.Array, reflect.Pointer:
-		// Pointer is here for the same reason it is in reflectCopy: a
-		// []*map[string]any element aliases the record too. reflectCopy
-		// returns non-container pointers unchanged, so structs stay opaque.
-		cp := reflectCopy(elem.Interface())
-		return reflect.ValueOf(cp)
+		return c.copy(v.Elem())
+	case reflect.Pointer:
+		if !c.exported {
+			switch v.Type().Elem().Kind() {
+			case reflect.Map, reflect.Slice, reflect.Array:
+			default:
+				return v
+			}
+		}
+		fallthrough
+	case reflect.Map, reflect.Slice:
+		if v.IsNil() {
+			return v
+		}
+		return c.copyReference(v)
+	case reflect.Array:
+		out := reflect.New(v.Type()).Elem()
+		for i := 0; i < v.Len(); i++ {
+			out.Index(i).Set(c.copy(v.Index(i)))
+		}
+		return out
+	case reflect.Struct:
+		if c.exported {
+			return c.copyStruct(v)
+		}
+		return v
 	default:
-		return elem
+		return v
+	}
+}
+
+func (c *copier) copyStruct(v reflect.Value) reflect.Value {
+	out := reflect.New(v.Type()).Elem()
+	out.Set(v)
+	c.copyFields(out, v)
+	return out
+}
+
+// copyFields copies the fields encoding/json sees, including those promoted
+// through a value-embedded unexported struct.
+func (c *copier) copyFields(out, v reflect.Value) {
+	for i := 0; i < v.NumField(); i++ {
+		field := out.Field(i)
+		if field.CanSet() {
+			field.Set(c.copy(v.Field(i)))
+		} else if v.Type().Field(i).Anonymous && field.Kind() == reflect.Struct {
+			c.copyFields(field, v.Field(i))
+		}
+	}
+}
+
+func (c *copier) copyReference(v reflect.Value) reflect.Value {
+	if !c.exported {
+		return c.buildReference(v, reference{})
+	}
+	key := reference{typ: v.Type(), ptr: v.Pointer()}
+	if v.Kind() == reflect.Slice {
+		key.len = v.Len()
+	}
+	if out, ok := c.seen[key]; ok {
+		return out
+	}
+	if c.seen == nil {
+		c.seen = make(map[reference]reflect.Value)
+	}
+	return c.buildReference(v, key)
+}
+
+func (c *copier) remember(key reference, v reflect.Value) reflect.Value {
+	if c.seen != nil {
+		c.seen[key] = v
+	}
+	return v
+}
+
+func (c *copier) buildReference(v reflect.Value, key reference) reflect.Value {
+	switch v.Kind() {
+	case reflect.Pointer:
+		out := c.remember(key, reflect.New(v.Type().Elem()).Convert(v.Type()))
+		out.Elem().Set(c.copy(v.Elem()))
+		return out
+	case reflect.Map:
+		out := c.remember(key, reflect.MakeMapWithSize(v.Type(), v.Len()))
+		iter := v.MapRange()
+		for iter.Next() {
+			out.SetMapIndex(iter.Key(), c.copy(iter.Value()))
+		}
+		return out
+	default: // slice
+		out := c.remember(key, reflect.MakeSlice(v.Type(), v.Len(), v.Len()))
+		for i := 0; i < v.Len(); i++ {
+			out.Index(i).Set(c.copy(v.Index(i)))
+		}
+		return out
 	}
 }

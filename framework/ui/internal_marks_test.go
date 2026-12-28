@@ -160,6 +160,7 @@ var kitMarkingExempt = map[string]string{
 }
 
 func TestKitMarkingCoversEveryComponent(t *testing.T) {
+	t.Parallel()
 	listed := map[string]bool{}
 	for _, c := range kitComponents {
 		if listed[c.name] {
@@ -219,22 +220,28 @@ func exportedHTMLFuncs(t *testing.T, dir string) []string {
 			t.Fatal(err)
 		}
 		for _, d := range af.Decls {
-			fd, ok := d.(*ast.FuncDecl)
-			if !ok || fd.Recv != nil || !fd.Name.IsExported() || fd.Type.TypeParams != nil {
-				continue
-			}
-			res := fd.Type.Results
-			if res == nil || len(res.List) != 1 || len(res.List[0].Names) > 1 {
-				continue
-			}
-			if sel, ok := res.List[0].Type.(*ast.SelectorExpr); ok && sel.Sel.Name == "HTML" {
-				if id, ok := sel.X.(*ast.Ident); ok && id.Name == "render" {
-					out = append(out, fd.Name.Name)
-				}
+			if fd, ok := d.(*ast.FuncDecl); ok && returnsOnlyRenderHTML(fd) {
+				out = append(out, fd.Name.Name)
 			}
 		}
 	}
 	return out
+}
+
+func returnsOnlyRenderHTML(fd *ast.FuncDecl) bool {
+	if fd.Recv != nil || !fd.Name.IsExported() {
+		return false
+	}
+	res := fd.Type.Results
+	if res == nil || len(res.List) != 1 || len(res.List[0].Names) > 1 {
+		return false
+	}
+	sel, ok := res.List[0].Type.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "HTML" {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	return ok && id.Name == "render"
 }
 
 // TestKitMarksInternalSubtrees renders each component twice: with a
@@ -653,10 +660,10 @@ var kitComponents = []kitComponent{
 	{name: "Breadcrumbs", fn: Breadcrumbs},
 	{name: "Button", fn: Button},
 	{name: "Callout", fn: Callout},
-	// Action and Href refuse each other: the linked card is the second
-	// entry.
-	{name: "Card", fn: Card, prep: prepSet("Href", "")},
-	{name: "Card/linked", fn: Card, prep: prepSet("Action", render.HTML(""))},
+	// Action and Href refuse each other, as do Href and HeadingHref or
+	// Article: the linked card is the second entry.
+	{name: "Card", fn: Card, prep: prepSet("Href", "", "Header", render.HTML(""))},
+	{name: "Card/linked", fn: Card, prep: prepSet("Action", render.HTML(""), "HeadingHref", "", "Article", false)},
 	{name: "Carousel", fn: Carousel, required: []string{"Content"}},
 	{name: "Center", fn: Center},
 	{name: "ChangeList", fn: ChangeList},
@@ -667,8 +674,13 @@ var kitComponents = []kitComponent{
 	{name: "CodeTabs", fn: CodeTabs},
 	{name: "Collapsible", fn: Collapsible},
 	{name: "CommentThread", fn: CommentThread},
+	{name: "CommandPaletteTrigger", fn: CommandPaletteTrigger, prep: prepSet("SearchPage", "")},
+	{name: "CommandPaletteTrigger/field", fn: CommandPaletteTrigger, prep: prepSet("SearchPage", "", "Trigger", PaletteTriggerField)},
 	{name: "ColorField", fn: ColorField},
 	{name: "ColorPicker", fn: ColorPicker},
+	{name: "ConsentBanner", fn: ConsentBanner, prep: prepSet("Title", "Cookies", "Action", "/consent", "PolicyHref", "/cookies", "Categories", []ConsentCategory{{Name: "analytics", Label: "Analytics", Help: "Counts visits."}})},
+	{name: "ConsentBanner/notice", fn: ConsentBanner, prep: prepSet("Title", "Cookies", "Action", "/consent", "PolicyHref", "/cookies", "Notice", true, "Categories", []ConsentCategory(nil))},
+	{name: "ConsentSettings", fn: ConsentSettings, prep: prepSet("Title", "Cookies", "Action", "/consent", "PolicyHref", "/cookies", "Categories", []ConsentCategory{{Name: "analytics", Label: "Analytics"}})},
 	{name: "Combobox", fn: Combobox},
 	{name: "ConditionalField", fn: ConditionalField},
 	{name: "Container", fn: Container},
@@ -677,7 +689,11 @@ var kitComponents = []kitComponent{
 	{name: "CopyButton", fn: CopyButton},
 	{name: "ShortID", fn: ShortID, required: []string{"Value"}},
 	{name: "Counter", fn: Counter, prep: prepZero("Slice")},
-	{name: "DataTable", fn: DataTable, prep: prepSet("Pages", 3, "Page", 1)},
+	{name: "DataTable", fn: DataTable[render.HTML], prep: func(args []reflect.Value) {
+		prepSet("Pages", 3, "Page", 1)(args)
+		args[2] = reflect.ValueOf([]ColumnOf[render.HTML]{HTMLColumn(Column{Header: "Name"}, func(value render.HTML) render.HTML { return value })})
+	}},
+	{name: "DataTableRows", fn: DataTableRows, prep: prepSet("Pages", 3, "Page", 1)},
 	{name: "DateField", fn: DateField},
 	{name: "DateTimeField", fn: DateTimeField},
 	{name: "DetailList", fn: DetailList},
@@ -703,9 +719,11 @@ var kitComponents = []kitComponent{
 	{name: "FormFrame", fn: FormFrame},
 	{name: "FormRepeater", fn: FormRepeater},
 	{name: "FormSection", fn: FormSection},
+	{name: "Fullscreen", fn: Fullscreen},
 	{name: "Gallery", fn: Gallery},
 	{name: "Gauge", fn: Gauge, prep: prepSet("Bands", nil, "Value", 50.0, "Min", 0.0, "Max", 100.0)},
 	{name: "GlobalSearch", fn: GlobalSearch},
+	{name: "GlobalSearchRows", fn: GlobalSearchRows},
 	{name: "Grid", fn: Grid},
 	{name: "Heatmap", fn: Heatmap, prep: prepSet("Values", [][]float64{{1}}, "Rows", []string{"r"}, "Cols", []string{"c"})},
 	{name: "Hero", fn: Hero},
@@ -717,7 +735,9 @@ var kitComponents = []kitComponent{
 	{name: "JSONViewer", fn: JSONViewer},
 	// Without path locales on Ctx the switcher renders nothing.
 	{name: "LanguageMenu", fn: LanguageMenu, prep: prepSet("Ctx", languageMenuCtx("es", "/pricing"))},
-	{name: "LineChart", fn: LineChart},
+	{name: "LineChart", fn: LineChart, prep: prepSet(
+		"Series", []LineSeries{{Name: "a", Values: []float64{1, 2}}, {Name: "b", Values: []float64{2, 1}}},
+		"Labels", []string{"x", "y"}, "ShowLegend", true, "Color", "")},
 	{name: "Link", fn: Link},
 	{name: "LinkButton", fn: LinkButton},
 	{name: "ListDetail", fn: ListDetail, prep: prepSet("MobileSinglePane", true)},
@@ -736,6 +756,7 @@ var kitComponents = []kitComponent{
 	{name: "Muted", fn: Muted},
 	{name: "NetworkRetryBanner", fn: NetworkRetryBanner},
 	{name: "Notification", fn: Notification},
+	{name: "NotificationBellTrigger", fn: NotificationBellTrigger},
 	{name: "NumberField", fn: NumberField},
 	{name: "NumberInput", fn: NumberInput},
 	{name: "OptimisticAction", fn: OptimisticAction},
@@ -744,8 +765,10 @@ var kitComponents = []kitComponent{
 	{name: "Pagination", fn: Pagination, prep: prepSet("Pages", 3, "Page", 1)},
 	{name: "PaletteResults", fn: PaletteResults},
 	{name: "PaneHost", fn: PaneHost, required: []string{"Primary"}},
+	{name: "OneTimeCode", fn: OneTimeCode},
 	{name: "PasswordInput", fn: PasswordInput},
-	{name: "PieChart", fn: PieChart},
+	{name: "PieChart", fn: PieChart, prep: prepSet(
+		"Slices", []PieSlice{{Label: "a", Value: 1}, {Label: "b", Value: 2}}, "InnerRadius", 0.5)},
 	{name: "PipelineImage", fn: PipelineImage},
 	{name: "PollingIndicator", fn: PollingIndicator},
 	{name: "PricingCard", fn: PricingCard},
@@ -758,6 +781,9 @@ var kitComponents = []kitComponent{
 	{name: "RatingInput", fn: RatingInput},
 	{name: "RecordSummary", fn: RecordSummary},
 	{name: "Repeater", fn: Repeater},
+	{name: "RepeaterAddButton", fn: RepeaterAddButton},
+	{name: "RepeaterRemoveButton", fn: RepeaterRemoveButton},
+	{name: "Resizable", fn: Resizable, prep: prepSet("HandleIcon", "")},
 	{name: "Responsive", fn: Responsive},
 	{name: "ScatterChart", fn: ScatterChart},
 	{name: "SearchInput", fn: SearchInput},
@@ -770,6 +796,7 @@ var kitComponents = []kitComponent{
 	}},
 	{name: "ColumnPicker", fn: ColumnPicker},
 	{name: "ShortcutList", fn: ShortcutList},
+	{name: "ShortcutSheetTrigger", fn: ShortcutSheetTrigger},
 	{name: "SegmentedLinks", fn: SegmentedLinks, required: []string{"Href", "Text"}},
 	{name: "InlineEdit", fn: InlineEdit, prep: prepSet("Action", "/a", "Return", "/r", "Label", "Edit"), required: []string{"Display", "Control"}},
 	{name: "FilterRows", fn: FilterRows},
@@ -790,10 +817,11 @@ var kitComponents = []kitComponent{
 	{name: "SkeletonTimeline", fn: SkeletonTimeline},
 	{name: "SkipLink", fn: SkipLink},
 	{name: "Slider", fn: Slider},
-	{name: "SortableList", fn: SortableList},
-	{name: "SortableListItems", fn: SortableListItems},
+	{name: "SortableList", fn: SortableList, prep: prepZero("Name")},
+	{name: "SortableList/form", fn: SortableList, prep: prepZero("RPCPath")},
+	{name: "SortableListItems", fn: SortableListItems, prep: prepZero("Name")},
 	{name: "Spacer", fn: Spacer},
-	{name: "Sparkline", fn: Sparkline},
+	{name: "Sparkline", fn: Sparkline, prep: prepSet("Values", []float64{1, 3, 2}, "Shape", SparklineArea)},
 	{name: "Spinner", fn: Spinner},
 	{name: "Stack", fn: Stack},
 	{name: "StatCard", fn: StatCard},
@@ -823,14 +851,21 @@ var kitComponents = []kitComponent{
 	// default icon variant never reaches (its two glyphs are constants
 	// that carry the mark themselves).
 	{name: "ThemeToggle", fn: ThemeToggle, prep: prepSet("Variant", ThemeTogglePill)},
+	{name: "ColorScheme", fn: ColorScheme, prep: func(args []reflect.Value) { args[0].Set(reflect.ValueOf(SchemeDark)) }},
 	{name: "Themed", fn: Themed, prep: func(args []reflect.Value) { args[0].Set(reflect.ValueOf(style.RegisterThemeOverride(theme.Default()))) }},
 	{name: "TimePicker", fn: TimePicker},
 	{name: "Timeline", fn: Timeline, prep: prepInstead("Lead", "Title")},
 	{name: "ToggleAction", fn: ToggleAction},
 	{name: "Toolbar", fn: Toolbar},
-	{name: "Tooltip", fn: Tooltip},
+	{name: "Tooltip", fn: Tooltip, prep: func(args []reflect.Value) {
+		if args[1].String() == "" {
+			args[1] = reflect.ValueOf(render.HTML(`<i ` + sentinelAttr + `="required"></i>`))
+		}
+	}},
 	{name: "Tree", fn: Tree},
 	{name: "ValidationSummary", fn: ValidationSummary},
+	{name: "Video", fn: Video, prep: prepSet("Width", 100, "Height", 100, "Kind", "captions")},
+	{name: "Waterfall", fn: Waterfall, prep: prepSet("Steps", []WaterfallStep{{Label: "step", Dur: 1e9}})},
 	{name: "Workbench", fn: Workbench},
 	{name: "headless.Alert", fn: headless.Alert},
 	{name: "headless.BackToTop", fn: headless.BackToTop},
@@ -838,7 +873,7 @@ var kitComponents = []kitComponent{
 	{name: "headless.Breadcrumbs", fn: headless.Breadcrumbs},
 	{name: "headless.Button", fn: headless.Button},
 	{name: "headless.Card", fn: headless.Card, prep: prepSet("Href", "")},
-	{name: "headless.Card/linked", fn: headless.Card, prep: prepSet("Action", render.HTML(""))},
+	{name: "headless.Card/linked", fn: headless.Card, prep: prepSet("Action", render.HTML(""), "TitleHref", "", "Article", false)},
 	{name: "headless.Carousel", fn: headless.Carousel},
 	{name: "headless.Choice", fn: headless.Choice, prep: prepSet("Type", "checkbox")},
 	{name: "headless.Cluster", fn: headless.Cluster},
@@ -848,6 +883,7 @@ var kitComponents = []kitComponent{
 	{name: "headless.ComboboxRows", fn: headless.ComboboxRows},
 	{name: "headless.ConditionalField", fn: headless.ConditionalField},
 	{name: "headless.Container", fn: headless.Container},
+	{name: "headless.CopyButton", fn: headless.CopyButton},
 	{name: "headless.Counter", fn: headless.Counter},
 	{name: "headless.DetailList", fn: headless.DetailList, required: []string{"Value"}},
 	{name: "headless.Disclosure", fn: headless.Disclosure, required: []string{"Summary"}},
@@ -858,6 +894,7 @@ var kitComponents = []kitComponent{
 	{name: "headless.Fieldset", fn: headless.Fieldset},
 	{name: "headless.FileUpload", fn: headless.FileUpload},
 	{name: "headless.Form", fn: headless.Form},
+	{name: "headless.Fullscreen", fn: headless.Fullscreen},
 	{name: "headless.Gallery", fn: headless.Gallery},
 	{name: "headless.Grid", fn: headless.Grid},
 	{name: "headless.Group", fn: headless.Group},
@@ -870,7 +907,9 @@ var kitComponents = []kitComponent{
 	{name: "headless.DatePickerMonth", fn: headless.DatePickerMonth, prep: prepDatePicker},
 	{name: "headless.MultiSelect", fn: headless.MultiSelect},
 	{name: "headless.NotificationBell", fn: headless.NotificationBell, prep: prepSet("Attr", "")},
+	{name: "headless.Overlay", fn: headless.Overlay, prep: prepSet("Placement", "")},
 	{name: "headless.NumberInput", fn: headless.NumberInput},
+	{name: "headless.OneTimeCode", fn: headless.OneTimeCode},
 	{name: "headless.OptimisticAction", fn: headless.OptimisticAction},
 	{name: "headless.PageHeader", fn: headless.PageHeader},
 	{name: "headless.Pagination", fn: headless.Pagination, prep: prepSet("Pages", 3, "Page", 1)},
@@ -881,6 +920,9 @@ var kitComponents = []kitComponent{
 	{name: "headless.RangeSlider", fn: headless.RangeSlider},
 	{name: "headless.Rating", fn: headless.Rating},
 	{name: "headless.Repeater", fn: headless.Repeater},
+	{name: "headless.RepeaterAdd", fn: headless.RepeaterAdd},
+	{name: "headless.RepeaterRemove", fn: headless.RepeaterRemove},
+	{name: "headless.Resizable", fn: headless.Resizable, prep: prepSet("Axis", "")},
 	{name: "headless.Section", fn: headless.Section},
 	{name: "headless.Select", fn: headless.Select},
 	{name: "headless.Sidebar", fn: headless.Sidebar, prep: prepSet("Href", "")},
@@ -888,8 +930,9 @@ var kitComponents = []kitComponent{
 	{name: "headless.SidebarRegion", fn: headless.SidebarRegion, prep: prepSet("Href", "")},
 	{name: "headless.Skeleton", fn: headless.Skeleton},
 	{name: "headless.Slider", fn: headless.Slider},
-	{name: "headless.SortableItems", fn: headless.SortableItems},
-	{name: "headless.SortableList", fn: headless.SortableList},
+	{name: "headless.SortableItems", fn: headless.SortableItems, prep: prepZero("Name")},
+	{name: "headless.SortableList", fn: headless.SortableList, prep: prepZero("Name")},
+	{name: "headless.SortableList/form", fn: headless.SortableList, prep: prepZero("RPCPath")},
 	{name: "headless.Spacer", fn: headless.Spacer, prep: prepSet("Grow", 1)},
 	{name: "headless.Spinner", fn: headless.Spinner},
 	{name: "headless.Stack", fn: headless.Stack},
@@ -902,6 +945,7 @@ var kitComponents = []kitComponent{
 	{name: "headless.TableOfContents", fn: headless.TableOfContents},
 	{name: "headless.Tabs", fn: headless.Tabs},
 	{name: "headless.Selection", fn: headless.Selection, required: []string{"Bar", "Body"}},
+	{name: "headless.SelectionItem", fn: headless.SelectionItem, required: []string{"Content"}},
 	{name: "headless.Tag", fn: headless.Tag},
 	{name: "headless.TagInput", fn: headless.TagInput},
 	{name: "headless.Textarea", fn: headless.Textarea},
@@ -914,6 +958,10 @@ var kitComponents = []kitComponent{
 	{name: "headless.ToolbarGroup", fn: headless.ToolbarGroup},
 	{name: "headless.ToolbarSearch", fn: headless.ToolbarSearch},
 	{name: "headless.ToolbarSpacer", fn: headless.ToolbarSpacer},
+	{name: "headless.Tooltip", fn: headless.Tooltip, required: []string{"Trigger"}, prep: func(args []reflect.Value) {
+		setAll(args, "ID", "tip-kit")
+		setAll(args, "Placement", "")
+	}},
 	{name: "headless.Tree", fn: headless.Tree},
 	{name: "headless.ValidationSummary", fn: headless.ValidationSummary},
 }

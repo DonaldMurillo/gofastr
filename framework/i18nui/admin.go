@@ -2,250 +2,476 @@ package i18nui
 
 import "github.com/DonaldMurillo/gofastr/core/i18n"
 
-// The admin back office (battery/admin): its shell, dashboard and ops
-// pages. The entity screens it draws use the entity*.go blocks; see
-// entity.go for how the blocks merge into Defaults and AllKeys.
-
-// The shell: brand, sidebar, toolbar, palette and account menu.
 var (
-	AdminTitle        = i18n.Define("ui.admin.title", "Admin")
-	AdminBrandSub     = i18n.Define("ui.admin.brandSub", "Back office")
-	AdminNav          = i18n.Define("ui.admin.nav", "Admin navigation")
-	AdminSidebar      = i18n.Define("ui.admin.sidebar", "Admin sidebar")
-	AdminToolbar      = i18n.Define("ui.admin.toolbar", "Admin toolbar")
-	AdminDashboard    = i18n.Define("ui.admin.dashboard", "Dashboard")
-	AdminSystemNav    = i18n.Define("ui.admin.systemNav", "System")
-	AdminEntities     = i18n.Define("ui.admin.entities", "Entities")
-	AdminSearch       = i18n.Define("ui.admin.search", "Search or jump to…")
-	AdminPaletteNew   = i18n.Define("ui.admin.paletteNew", "New {{entity}}")
-	AdminPalettePage  = i18n.Define("ui.admin.palettePage", "Page")
-	AdminPaletteEmpty = i18n.Define("ui.admin.paletteEmpty", "No matches.")
-	AdminAccount      = i18n.Define("ui.admin.account", "Account")
-	AdminSignedInAs   = i18n.Define("ui.admin.signedInAs", "Signed in as {{name}}")
-	AdminYourRoles    = i18n.Define("ui.admin.yourRoles", "Roles: {{roles}}")
+	AdminTitle        i18n.Phrase
+	AdminBrandSub     i18n.Phrase
+	AdminNav          i18n.Phrase
+	AdminSidebar      i18n.Phrase
+	AdminToolbar      i18n.Phrase
+	AdminDashboard    i18n.Phrase
+	AdminSystemNav    i18n.Phrase
+	AdminEntities     i18n.Phrase
+	AdminSearch       i18n.Phrase
+	AdminPaletteNew   i18n.Phrase
+	AdminPalettePage  i18n.Phrase
+	AdminPaletteEmpty i18n.Phrase
+	AdminAccount      i18n.Phrase
+	AdminSignedInAs   i18n.Phrase
+	AdminYourRoles    i18n.Phrase
 )
 
-// The account page: the signed-in user's own settings.
 var (
-	AdminAccountSettings = i18n.Define("ui.admin.accountSettings", "Account settings")
-	AdminAccountSub      = i18n.Define("ui.admin.accountSub", "Your profile, how the admin looks to you, and your password.")
-	AdminProfile         = i18n.Define("ui.admin.profile", "Profile")
-	AdminProfileSub      = i18n.Define("ui.admin.profileSub", "Who you are signed in as.")
-	AdminName            = i18n.Define("ui.admin.name", "Name")
-	AdminNameHelp        = i18n.Define("ui.admin.nameHelp", "Shown in the account menu. Leave it empty to show your email.")
-	AdminSaveName        = i18n.Define("ui.admin.saveName", "Save name")
-	AdminNameSaved       = i18n.Define("ui.admin.nameSaved", "Name saved")
-	AdminNameRefused     = i18n.Define("ui.admin.nameRefused", "Use a name of at most 100 characters, with no control characters.")
-	AdminEmail           = i18n.Define("ui.admin.email", "Email")
-	AdminVerified        = i18n.Define("ui.admin.verified", "Verified")
-	AdminUnverified      = i18n.Define("ui.admin.unverified", "Unverified")
-	AdminAppearance      = i18n.Define("ui.admin.appearance", "Appearance")
-	AdminAppearanceSub   = i18n.Define("ui.admin.appearanceSub", "Applies in this browser.")
-	AdminThemeLabel      = i18n.Define("ui.admin.themeLabel", "Theme")
-	AdminLook            = i18n.Define("ui.admin.look", "Look")
-	AdminSecurity        = i18n.Define("ui.admin.security", "Password")
-	AdminSecuritySub     = i18n.Define("ui.admin.securitySub", "Changing it signs you out everywhere else.")
-	AdminCurrentPassword = i18n.Define("ui.admin.currentPassword", "Current password") // not-a-secret: UI label
-	AdminNewPassword     = i18n.Define("ui.admin.newPassword", "New password")         // not-a-secret: UI label
-	AdminNewPasswordHelp = i18n.Define("ui.admin.newPasswordHelp", "At least {{min}} characters.")
-	AdminConfirmPassword = i18n.Define("ui.admin.confirmPassword", "Confirm new password") // not-a-secret: UI label
-	AdminChangePassword  = i18n.Define("ui.admin.changePassword", "Change password")       // not-a-secret: UI label
-	AdminPasswordChanged = i18n.Define("ui.admin.passwordChanged", "Password changed")
-	AdminNoPassword      = i18n.Define("ui.admin.noPassword", "Your account signs in without a password. Use \"Forgot password\" on the sign-in page to set one.") // not-a-secret: UI label
+	AdminAccountSettings i18n.Phrase
+	AdminAccountSub      i18n.Phrase
+	AdminProfile         i18n.Phrase
+	AdminProfileSub      i18n.Phrase
+	AdminName            i18n.Phrase
+	AdminNameHelp        i18n.Phrase
+	AdminSaveName        i18n.Phrase
+	AdminNameSaved       i18n.Phrase
+	AdminNameRefused     i18n.Phrase
+	AdminEmail           i18n.Phrase
+	AdminVerified        i18n.Phrase
+	AdminUnverified      i18n.Phrase
+	AdminAppearance      i18n.Phrase
+	AdminAppearanceSub   i18n.Phrase
+	AdminThemeLabel      i18n.Phrase
+	AdminLook            i18n.Phrase
+	AdminSecurity        i18n.Phrase
+	AdminSecuritySub     i18n.Phrase
+	AdminCurrentPassword i18n.Phrase // not-a-secret: UI label
+	AdminNewPassword     i18n.Phrase // not-a-secret: UI label
+	AdminNewPasswordHelp i18n.Phrase
+	AdminChangePassword  i18n.Phrase // not-a-secret: UI label
+	AdminPasswordChanged i18n.Phrase
+	AdminNoPassword      i18n.Phrase // not-a-secret: UI label
 )
 
-// Answers every admin form shares.
 var (
-	AdminRefused  = i18n.Define("ui.admin.refused", "You may not do that.")
-	AdminFailed   = i18n.Define("ui.admin.failed", "That did not work. Check the server logs for details.")
-	AdminBadInput = i18n.Define("ui.admin.badInput", "Fill in every field the form asks for.")
-	AdminDone     = i18n.Define("ui.admin.done", "Done.")
+	AdminTimeZone        i18n.Phrase
+	AdminTimeZoneBrowser i18n.Phrase
+	AdminClock           i18n.Phrase
+	AdminClockAuto       i18n.Phrase
+	AdminClock12         i18n.Phrase
+	AdminClock24         i18n.Phrase
 )
 
-// The dashboard.
 var (
-	AdminDashboardSub = i18n.Define("ui.admin.dashboardSub", "Everything this admin manages, at a glance.")
-	AdminCardNew      = i18n.Define("ui.admin.cardNew", "New")
-	AdminCountMany    = i18n.Define("ui.admin.countMany", "{{count}}+")
-	AdminFailedJobs   = i18n.Define("ui.admin.failedJobs", "Failed jobs")
-	AdminNeedsReplay  = i18n.Define("ui.admin.needsReplay", "Needs a replay")
-	AdminMetrics      = i18n.Define("ui.admin.metrics", "Key figures")
-	AdminNoFailedJobs = i18n.Define("ui.admin.noFailedJobs", "No failed jobs.")
-	AdminRecent       = i18n.Define("ui.admin.recent", "Recent activity")
-	AdminNoActivity   = i18n.Define("ui.admin.noActivity", "No activity yet.")
-	AdminViewAll      = i18n.Define("ui.admin.viewAll", "View all")
-
-	// The Needs attention panel and one watched view's heading in it.
-	AdminAttention      = i18n.Define("ui.admin.attention", "Needs attention")
-	AdminAttentionClear = i18n.Define("ui.admin.attentionClear", "Nothing needs attention.")
-	AdminAttentionList  = i18n.Define("ui.admin.attentionList", "{{entity}} · {{view}}")
-
-	// One recent-activity line and its parts: who did what to which
-	// record, and how long ago.
-	AdminActivityLine      = i18n.Define("ui.admin.activityLine", "{{actor}} {{verb}} {{record}}")
-	AdminActivityBulkLine  = i18n.Define("ui.admin.activityBulkLine", "{{actor}} {{verb}} {{count}} {{entity}} in bulk")
-	AdminVerbCreate        = i18n.Define("ui.admin.verbCreate", "created")
-	AdminVerbUpdate        = i18n.Define("ui.admin.verbUpdate", "updated")
-	AdminVerbDelete        = i18n.Define("ui.admin.verbDelete", "deleted")
-	AdminVerbRestore       = i18n.Define("ui.admin.verbRestore", "restored")
-	AdminVerbPurge         = i18n.Define("ui.admin.verbPurge", "purged")
-	AdminVerbBulk          = i18n.Define("ui.admin.verbBulk", "ran a bulk action on")
-	AdminVerbStateOverride = i18n.Define("ui.admin.verbStateOverride", "overrode the state of")
-	AdminVerbTransition    = i18n.Define("ui.admin.verbTransition", "changed the state of")
-	AdminUpdatedAgo        = i18n.Define("ui.admin.updatedAgo", "Updated {{ago}}")
+	AdminRefused      i18n.Phrase
+	AdminFailed       i18n.Phrase
+	AdminBadInput     i18n.Phrase
+	AdminBodyTooLarge i18n.Phrase
+	AdminDone         i18n.Phrase
 )
 
-// Table columns on the ops pages.
 var (
-	AdminKeyPalette    = i18n.Define("ui.admin.keyPalette", "Open the command palette")
-	AdminKeySearch     = i18n.Define("ui.admin.keySearch", "Search the list")
-	AdminKeySave       = i18n.Define("ui.admin.keySave", "Save the record")
-	AdminKeyClose      = i18n.Define("ui.admin.keyClose", "Close a drawer or dialog")
-	AdminKeyHelp       = i18n.Define("ui.admin.keyHelp", "Show these shortcuts")
-	AdminColID         = i18n.Define("ui.admin.colID", "ID")
-	AdminColJob        = i18n.Define("ui.admin.colJob", "Job")
-	AdminColUpdated    = i18n.Define("ui.admin.colUpdated", "Updated")
-	AdminColLastError  = i18n.Define("ui.admin.colLastError", "Last error")
-	AdminColType       = i18n.Define("ui.admin.colType", "Type")
-	AdminColAttempts   = i18n.Define("ui.admin.colAttempts", "Attempts")
-	AdminColPriority   = i18n.Define("ui.admin.colPriority", "Priority")
-	AdminColCreated    = i18n.Define("ui.admin.colCreated", "Created")
-	AdminColScheduled  = i18n.Define("ui.admin.colScheduled", "Scheduled")
-	AdminColActions    = i18n.Define("ui.admin.colActions", "Actions")
-	AdminColTime       = i18n.Define("ui.admin.colTime", "Time")
-	AdminColEntity     = i18n.Define("ui.admin.colEntity", "Entity")
-	AdminColOperation  = i18n.Define("ui.admin.colOperation", "Operation")
-	AdminColRecord     = i18n.Define("ui.admin.colRecord", "Record")
-	AdminColChanges    = i18n.Define("ui.admin.colChanges", "Changes")
-	AdminColActor      = i18n.Define("ui.admin.colActor", "Actor")
-	AdminColUser       = i18n.Define("ui.admin.colUser", "User")
-	AdminColRoles      = i18n.Define("ui.admin.colRoles", "Roles")
-	AdminColModule     = i18n.Define("ui.admin.colModule", "Module")
-	AdminColTrust      = i18n.Define("ui.admin.colTrust", "Trust")
-	AdminColState      = i18n.Define("ui.admin.colState", "State")
-	AdminColGeneration = i18n.Define("ui.admin.colGeneration", "Generation")
-	AdminColRestarts   = i18n.Define("ui.admin.colRestarts", "Restarts")
-	AdminColRoutes     = i18n.Define("ui.admin.colRoutes", "Routes / tools")
-	AdminColLastExit   = i18n.Define("ui.admin.colLastExit", "Last exit")
+	AdminDashboardSub i18n.Phrase
+	AdminCardNew      i18n.Phrase
+	AdminCountMany    i18n.Phrase
+	AdminFailedJobs   i18n.Phrase
+	AdminNeedsReplay  i18n.Phrase
+	AdminMetrics      i18n.Phrase
+	AdminNoFailedJobs i18n.Phrase
+	AdminRecent       i18n.Phrase
+	AdminNoActivity   i18n.Phrase
+	AdminViewAll      i18n.Phrase
+
+	AdminAttention           i18n.Phrase
+	AdminAttentionClear      i18n.Phrase
+	AdminAttentionIncomplete i18n.Phrase
+	AdminAttentionList       i18n.Phrase
+
+	AdminActivityLine      i18n.Phrase
+	AdminActivityBulkLine  i18n.Phrase
+	AdminVerbCreate        i18n.Phrase
+	AdminVerbUpdate        i18n.Phrase
+	AdminVerbDelete        i18n.Phrase
+	AdminVerbRestore       i18n.Phrase
+	AdminVerbPurge         i18n.Phrase
+	AdminVerbBulk          i18n.Phrase
+	AdminVerbStateOverride i18n.Phrase
+	AdminVerbTransition    i18n.Phrase
+	AdminUpdatedAgo        i18n.Phrase
 )
 
-// The jobs page.
 var (
-	AdminQueue            = i18n.Define("ui.admin.queue", "Jobs")
-	AdminQueueSub         = i18n.Define("ui.admin.queueSub", "Background jobs. Failed jobs ran out of retries and wait for a replay.")
-	AdminQueueStatus      = i18n.Define("ui.admin.queueStatus", "Status")
-	AdminQueueAll         = i18n.Define("ui.admin.queueAll", "All")
-	AdminQueuePending     = i18n.Define("ui.admin.queuePending", "Pending")
-	AdminQueueClaimed     = i18n.Define("ui.admin.queueClaimed", "Running")
-	AdminQueueFailed      = i18n.Define("ui.admin.queueFailed", "Failed")
-	AdminQueueDone        = i18n.Define("ui.admin.queueDone", "Done")
-	AdminQueueLoadFailed  = i18n.Define("ui.admin.queueLoadFailed", "Could not load jobs. Check the server logs for details.")
-	AdminQueueEmpty       = i18n.Define("ui.admin.queueEmpty", "No jobs")
-	AdminQueueEmptyDesc   = i18n.Define("ui.admin.queueEmptyDesc", "No jobs match this filter.")
-	AdminReplay           = i18n.Define("ui.admin.replay", "Replay")
-	AdminReplayAll        = i18n.Define("ui.admin.replayAll", "Replay {{n}} failed")
-	AdminReplayAllConfirm = i18n.Define("ui.admin.replayAllConfirm", "Replay every failed job?")
-	AdminReplayed         = i18n.Define("ui.admin.replayed", "Job queued again.")
-	AdminReplayedAll      = i18n.Define("ui.admin.replayedAll", "Failed jobs queued again.")
-	AdminReplayedSome     = i18n.Define("ui.admin.replayedSome", "Failed jobs queued again, except those whose unique key a newer job holds.")
-	AdminReplayDuplicate  = i18n.Define("ui.admin.replayDuplicate", "A newer job with the same unique key is already queued.")
+	AdminKeyPalette    i18n.Phrase
+	AdminKeySearch     i18n.Phrase
+	AdminKeySave       i18n.Phrase
+	AdminKeyClose      i18n.Phrase
+	AdminKeyHelp       i18n.Phrase
+	AdminColID         i18n.Phrase
+	AdminColJob        i18n.Phrase
+	AdminColUpdated    i18n.Phrase
+	AdminColLastError  i18n.Phrase
+	AdminColType       i18n.Phrase
+	AdminColAttempts   i18n.Phrase
+	AdminColPriority   i18n.Phrase
+	AdminColCreated    i18n.Phrase
+	AdminColScheduled  i18n.Phrase
+	AdminColActions    i18n.Phrase
+	AdminColTime       i18n.Phrase
+	AdminColEntity     i18n.Phrase
+	AdminColOperation  i18n.Phrase
+	AdminColRecord     i18n.Phrase
+	AdminColChanges    i18n.Phrase
+	AdminColActor      i18n.Phrase
+	AdminColUser       i18n.Phrase
+	AdminColRoles      i18n.Phrase
+	AdminColModule     i18n.Phrase
+	AdminColTrust      i18n.Phrase
+	AdminColState      i18n.Phrase
+	AdminColGeneration i18n.Phrase
+	AdminColRestarts   i18n.Phrase
+	AdminColRoutes     i18n.Phrase
+	AdminColLastExit   i18n.Phrase
 )
 
-// The audit log.
 var (
-	AdminAudit           = i18n.Define("ui.admin.audit", "Audit log")
-	AdminAuditSub        = i18n.Define("ui.admin.auditSub", "Who changed what, newest first.")
-	AdminAuditLoadFailed = i18n.Define("ui.admin.auditLoadFailed", "Could not load audit rows. Check the server logs for details.")
-	AdminAuditEmpty      = i18n.Define("ui.admin.auditEmpty", "No audit entries")
-	AdminAuditEmptyDesc  = i18n.Define("ui.admin.auditEmptyDesc", "Audit events will appear here.")
-	AdminAuditSystem     = i18n.Define("ui.admin.auditSystem", "System")
-	AdminAuditFrom       = i18n.Define("ui.admin.auditFrom", "From")
-	AdminAuditTo         = i18n.Define("ui.admin.auditTo", "To")
-	AdminAuditAnyEntity  = i18n.Define("ui.admin.auditAnyEntity", "Any entity")
-	AdminAuditAnyOp      = i18n.Define("ui.admin.auditAnyOp", "Any operation")
-	AdminAuditBadFilter  = i18n.Define("ui.admin.auditBadFilter", "\"{{param}}\" was ignored. It is not a value the filter accepts.")
-
-	AdminAuditRole          = i18n.Define("ui.admin.auditRole", "Role")
-	AdminAuditUser          = i18n.Define("ui.admin.auditUser", "User")
-	AdminAuditGranted       = i18n.Define("ui.admin.auditGranted", "Granted {{permission}}")
-	AdminAuditRevoked       = i18n.Define("ui.admin.auditRevoked", "Revoked {{permission}}")
-	AdminAuditGrantRefused  = i18n.Define("ui.admin.auditGrantRefused", "Refused to grant {{permission}}")
-	AdminAuditRevokeRefused = i18n.Define("ui.admin.auditRevokeRefused", "Refused to revoke {{permission}}")
-	AdminAuditAssignRefused = i18n.Define("ui.admin.auditAssignRefused", "Refused to assign {{role}}")
-	AdminAuditNoRoles       = i18n.Define("ui.admin.auditNoRoles", "No roles")
-	AdminAuditBulkRecord    = i18n.Define("ui.admin.auditBulkRecord", "{{count}} {{entity}}")
-	AdminAuditBulkDeleted   = i18n.Define("ui.admin.auditBulkDeleted", "Deleted")
-	AdminAuditBulkRestored  = i18n.Define("ui.admin.auditBulkRestored", "Restored")
-	AdminAuditBulkUpdated   = i18n.Define("ui.admin.auditBulkUpdated", "Updated")
-	AdminAuditBulkSkipped   = i18n.Define("ui.admin.auditBulkSkipped", "{{count}} skipped")
-	AdminAuditBulkFailed    = i18n.Define("ui.admin.auditBulkFailed", "{{count}} failed")
+	AdminQueue             i18n.Phrase
+	AdminQueueSub          i18n.Phrase
+	AdminQueueStatus       i18n.Phrase
+	AdminQueueAll          i18n.Phrase
+	AdminQueuePending      i18n.Phrase
+	AdminQueueClaimed      i18n.Phrase
+	AdminQueueFailed       i18n.Phrase
+	AdminQueueDone         i18n.Phrase
+	AdminQueueLoadFailed   i18n.Phrase
+	AdminQueueCountsFailed i18n.Phrase
+	AdminQueueEmpty        i18n.Phrase
+	AdminQueueEmptyDesc    i18n.Phrase
+	AdminReplay            i18n.Phrase
+	AdminReplayAll         i18n.Phrase
+	AdminReplayAllConfirm  i18n.Phrase
+	AdminReplayAllBounded  i18n.Phrase
+	AdminReplayed          i18n.Phrase
+	AdminReplayedAll       i18n.Phrase
+	AdminReplayedSome      i18n.Phrase
+	AdminReplayDuplicate   i18n.Phrase
+	AdminReplayNothing     i18n.Phrase
+	AdminReplayAllNothing  i18n.Phrase
 )
 
-// Roles and user roles.
 var (
-	AdminRoles             = i18n.Define("ui.admin.roles", "Roles")
-	AdminRolesSub          = i18n.Define("ui.admin.rolesSub", "What each role may do.")
-	AdminUserRoles         = i18n.Define("ui.admin.userRoles", "User roles")
-	AdminUserRolesSub      = i18n.Define("ui.admin.userRolesSub", "Which roles each user holds.")
-	AdminNoRoles           = i18n.Define("ui.admin.noRoles", "No roles")
-	AdminNoRolesDesc       = i18n.Define("ui.admin.noRolesDesc", "Define roles in the app's access policy.")
-	AdminNoUsers           = i18n.Define("ui.admin.noUsers", "No users")
-	AdminUsersLoadFailed   = i18n.Define("ui.admin.usersLoadFailed", "Could not load users. Check the server logs for details.")
-	AdminPermission        = i18n.Define("ui.admin.permission", "Permission")
-	AdminNewRole           = i18n.Define("ui.admin.newRole", "New role")
-	AdminAddRole           = i18n.Define("ui.admin.addRole", "Add a role")
-	AdminGrant             = i18n.Define("ui.admin.grant", "Grant")
-	AdminRevoke            = i18n.Define("ui.admin.revoke", "Revoke")
-	AdminGrantCell         = i18n.Define("ui.admin.grantCell", "{{role}} holds {{permission}}")
-	AdminHoldsEvery        = i18n.Define("ui.admin.holdsEvery", "{{role}} holds every permission")
-	AdminSavePermissions   = i18n.Define("ui.admin.savePermissions", "Save permissions")
-	AdminPermissionsSaved  = i18n.Define("ui.admin.permissionsSaved", "Permissions saved.")
-	AdminNoPermissions     = i18n.Define("ui.admin.noPermissions", "No permissions to grant")
-	AdminNoPermissionsDesc = i18n.Define("ui.admin.noPermissionsDesc", "Every role holds every permission. Register the app's capabilities on its policy to grant them one by one.")
-	AdminUndeclared        = i18n.Define("ui.admin.undeclared", "Not declared")
-	AdminSaveRoles         = i18n.Define("ui.admin.saveRoles", "Save roles")
-	AdminEditRoles         = i18n.Define("ui.admin.editRoles", "Edit roles")
-	AdminGranted           = i18n.Define("ui.admin.granted", "Permission granted.")
-	AdminRolesSaved        = i18n.Define("ui.admin.rolesSaved", "Roles saved.")
-	AdminGrantRefused      = i18n.Define("ui.admin.grantRefused", "You can only grant or revoke a permission you hold.")
-	AdminAssignRefused     = i18n.Define("ui.admin.assignRefused", "You cannot assign a role above your own.")
-	AdminUnknownCapability = i18n.Define("ui.admin.unknownCapability", "That permission is not one the app declares.")
-	AdminRevokedByWildcard = i18n.Define("ui.admin.revokedByWildcard", "A wildcard revocation covers that permission. Grant the wildcard, then revoke what the role should not hold.")
+	AdminAudit           i18n.Phrase
+	AdminAuditSub        i18n.Phrase
+	AdminAuditLoadFailed i18n.Phrase
+	AdminAuditEmpty      i18n.Phrase
+	AdminAuditEmptyDesc  i18n.Phrase
+	AdminAuditSystem     i18n.Phrase
+	AdminAuditFrom       i18n.Phrase
+	AdminAuditTo         i18n.Phrase
+	AdminAuditAnyEntity  i18n.Phrase
+	AdminAuditAnyOp      i18n.Phrase
+	AdminAuditBadFilter  i18n.Phrase
+
+	AdminAuditRole          i18n.Phrase
+	AdminAuditUser          i18n.Phrase
+	AdminAuditGranted       i18n.Phrase
+	AdminAuditRevoked       i18n.Phrase
+	AdminAuditGrantRefused  i18n.Phrase
+	AdminAuditRevokeRefused i18n.Phrase
+	AdminAuditAssignRefused i18n.Phrase
+	AdminAuditNoRoles       i18n.Phrase
+	AdminAuditBulkRecord    i18n.Phrase
+	AdminAuditBulkDeleted   i18n.Phrase
+	AdminAuditBulkRestored  i18n.Phrase
+	AdminAuditBulkUpdated   i18n.Phrase
+	AdminAuditBulkSkipped   i18n.Phrase
+	AdminAuditBulkFailed    i18n.Phrase
 )
 
-// Process modules.
 var (
-	AdminModules        = i18n.Define("ui.admin.modules", "Modules")
-	AdminModulesSub     = i18n.Define("ui.admin.modulesSub", "Process modules and their lifecycle.")
-	AdminNoModules      = i18n.Define("ui.admin.noModules", "No process modules registered.")
-	AdminEnable         = i18n.Define("ui.admin.enable", "Enable")
-	AdminDisable        = i18n.Define("ui.admin.disable", "Disable")
-	AdminDisableConfirm = i18n.Define("ui.admin.disableConfirm", "Disable {{module}}? It drains and stops serving.")
-	AdminBump           = i18n.Define("ui.admin.bump", "Bump generation")
-	AdminCapability     = i18n.Define("ui.admin.capability", "Capability")
-	AdminRevokeConfirm  = i18n.Define("ui.admin.revokeConfirm", "Revoke this capability from {{module}}? Its generation bumps and the child restarts.")
-	AdminModuleEnabled  = i18n.Define("ui.admin.moduleEnabled", "Module enabled.")
-	AdminModuleDisabled = i18n.Define("ui.admin.moduleDisabled", "Module disabled.")
-	AdminModuleBumped   = i18n.Define("ui.admin.moduleBumped", "Generation bumped.")
-	AdminModuleRevoked  = i18n.Define("ui.admin.moduleRevoked", "Capability revoked.")
-	AdminModuleFailed   = i18n.Define("ui.admin.moduleFailed", "The module did not accept that change. Check the server logs for details.")
-	AdminModuleRefused  = i18n.Define("ui.admin.moduleRefused", "You may not manage process modules.")
-	AdminServing        = i18n.Define("ui.admin.serving", "Serving")
-	AdminServes404      = i18n.Define("ui.admin.serves404", "Serves 404")
-	AdminServes503      = i18n.Define("ui.admin.serves503", "Serves 503")
-	AdminCircuitOpen    = i18n.Define("ui.admin.circuitOpen", "Circuit open")
-	AdminLeaseFailing   = i18n.Define("ui.admin.leaseFailing", "Lease failing")
+	AdminRoles             i18n.Phrase
+	AdminRolesSub          i18n.Phrase
+	AdminUserRoles         i18n.Phrase
+	AdminUserRolesSub      i18n.Phrase
+	AdminNoRoles           i18n.Phrase
+	AdminNoRolesDesc       i18n.Phrase
+	AdminNoUsers           i18n.Phrase
+	AdminUsersLoadFailed   i18n.Phrase
+	AdminPermission        i18n.Phrase
+	AdminNewRole           i18n.Phrase
+	AdminAddRole           i18n.Phrase
+	AdminGrant             i18n.Phrase
+	AdminRevoke            i18n.Phrase
+	AdminGrantCell         i18n.Phrase
+	AdminHoldsEvery        i18n.Phrase
+	AdminSavePermissions   i18n.Phrase
+	AdminPermissionsSaved  i18n.Phrase
+	AdminNoPermissions     i18n.Phrase
+	AdminNoPermissionsDesc i18n.Phrase
+	AdminUndeclared        i18n.Phrase
+	AdminSaveRoles         i18n.Phrase
+	AdminEditRoles         i18n.Phrase
+	AdminGranted           i18n.Phrase
+	AdminRolesSaved        i18n.Phrase
+	AdminGrantRefused      i18n.Phrase
+	AdminAssignRefused     i18n.Phrase
+	AdminOwnAdminRefused   i18n.Phrase
+	AdminOwnPermRefused    i18n.Phrase
+	AdminUnknownCapability i18n.Phrase
+	AdminRevokedByWildcard i18n.Phrase
 )
 
-// Email previews.
 var (
-	AdminEmails         = i18n.Define("ui.admin.emails", "Emails")
-	AdminEmailsSub      = i18n.Define("ui.admin.emailsSub", "Email templates rendered with sample data. Nothing is sent.")
-	AdminEmailTemplates = i18n.Define("ui.admin.emailTemplates", "Email templates")
-	AdminEmailSubject   = i18n.Define("ui.admin.emailSubject", "Subject")
-	AdminEmailHTML      = i18n.Define("ui.admin.emailHTML", "HTML body")
-	AdminEmailText      = i18n.Define("ui.admin.emailText", "Text body")
-	AdminEmailNoHTML    = i18n.Define("ui.admin.emailNoHTML", "This template has no HTML body.")
-	AdminEmailNoText    = i18n.Define("ui.admin.emailNoText", "This template has no text body.")
-	AdminEmailFailed    = i18n.Define("ui.admin.emailFailed", "This template did not render with its sample data. Check the server logs for details.")
+	AdminModules        i18n.Phrase
+	AdminModulesSub     i18n.Phrase
+	AdminNoModules      i18n.Phrase
+	AdminEnable         i18n.Phrase
+	AdminDisable        i18n.Phrase
+	AdminDisableConfirm i18n.Phrase
+	AdminBump           i18n.Phrase
+	AdminCapability     i18n.Phrase
+	AdminRevokeConfirm  i18n.Phrase
+	AdminModuleEnabled  i18n.Phrase
+	AdminModuleDisabled i18n.Phrase
+	AdminModuleBumped   i18n.Phrase
+	AdminModuleRevoked  i18n.Phrase
+	AdminModuleFailed   i18n.Phrase
+	AdminModuleRefused  i18n.Phrase
+	AdminServing        i18n.Phrase
+	AdminServes404      i18n.Phrase
+	AdminServes503      i18n.Phrase
+	AdminCircuitOpen    i18n.Phrase
+	AdminLeaseFailing   i18n.Phrase
 )
+
+var (
+	AdminEmails         i18n.Phrase
+	AdminEmailsSub      i18n.Phrase
+	AdminEmailTemplates i18n.Phrase
+	AdminEmailSubject   i18n.Phrase
+	AdminEmailHTML      i18n.Phrase
+	AdminEmailText      i18n.Phrase
+	AdminEmailNoHTML    i18n.Phrase
+	AdminEmailNoText    i18n.Phrase
+	AdminEmailFailed    i18n.Phrase
+)
+
+func init() {
+	i18n.DefineTable(phraseDsts_i18nui_admin[:], packedPhrases_i18nui_admin)
+}
+
+var phraseDsts_i18nui_admin = [...]*i18n.Phrase{
+	&AdminTitle,
+	&AdminBrandSub,
+	&AdminNav,
+	&AdminSidebar,
+	&AdminToolbar,
+	&AdminDashboard,
+	&AdminSystemNav,
+	&AdminEntities,
+	&AdminSearch,
+	&AdminPaletteNew,
+	&AdminPalettePage,
+	&AdminPaletteEmpty,
+	&AdminAccount,
+	&AdminSignedInAs,
+	&AdminYourRoles,
+	&AdminAccountSettings,
+	&AdminAccountSub,
+	&AdminProfile,
+	&AdminProfileSub,
+	&AdminName,
+	&AdminNameHelp,
+	&AdminSaveName,
+	&AdminNameSaved,
+	&AdminNameRefused,
+	&AdminEmail,
+	&AdminVerified,
+	&AdminUnverified,
+	&AdminAppearance,
+	&AdminAppearanceSub,
+	&AdminThemeLabel,
+	&AdminLook,
+	&AdminSecurity,
+	&AdminSecuritySub,
+	&AdminCurrentPassword,
+	&AdminNewPassword,
+	&AdminNewPasswordHelp,
+	&AdminChangePassword,
+	&AdminPasswordChanged,
+	&AdminNoPassword,
+	&AdminTimeZone,
+	&AdminTimeZoneBrowser,
+	&AdminClock,
+	&AdminClockAuto,
+	&AdminClock12,
+	&AdminClock24,
+	&AdminRefused,
+	&AdminFailed,
+	&AdminBadInput,
+	&AdminBodyTooLarge,
+	&AdminDone,
+	&AdminDashboardSub,
+	&AdminCardNew,
+	&AdminCountMany,
+	&AdminFailedJobs,
+	&AdminNeedsReplay,
+	&AdminMetrics,
+	&AdminNoFailedJobs,
+	&AdminRecent,
+	&AdminNoActivity,
+	&AdminViewAll,
+	&AdminAttention,
+	&AdminAttentionClear,
+	&AdminAttentionIncomplete,
+	&AdminAttentionList,
+	&AdminActivityLine,
+	&AdminActivityBulkLine,
+	&AdminVerbCreate,
+	&AdminVerbUpdate,
+	&AdminVerbDelete,
+	&AdminVerbRestore,
+	&AdminVerbPurge,
+	&AdminVerbBulk,
+	&AdminVerbStateOverride,
+	&AdminVerbTransition,
+	&AdminUpdatedAgo,
+	&AdminKeyPalette,
+	&AdminKeySearch,
+	&AdminKeySave,
+	&AdminKeyClose,
+	&AdminKeyHelp,
+	&AdminColID,
+	&AdminColJob,
+	&AdminColUpdated,
+	&AdminColLastError,
+	&AdminColType,
+	&AdminColAttempts,
+	&AdminColPriority,
+	&AdminColCreated,
+	&AdminColScheduled,
+	&AdminColActions,
+	&AdminColTime,
+	&AdminColEntity,
+	&AdminColOperation,
+	&AdminColRecord,
+	&AdminColChanges,
+	&AdminColActor,
+	&AdminColUser,
+	&AdminColRoles,
+	&AdminColModule,
+	&AdminColTrust,
+	&AdminColState,
+	&AdminColGeneration,
+	&AdminColRestarts,
+	&AdminColRoutes,
+	&AdminColLastExit,
+	&AdminQueue,
+	&AdminQueueSub,
+	&AdminQueueStatus,
+	&AdminQueueAll,
+	&AdminQueuePending,
+	&AdminQueueClaimed,
+	&AdminQueueFailed,
+	&AdminQueueDone,
+	&AdminQueueLoadFailed,
+	&AdminQueueCountsFailed,
+	&AdminQueueEmpty,
+	&AdminQueueEmptyDesc,
+	&AdminReplay,
+	&AdminReplayAll,
+	&AdminReplayAllConfirm,
+	&AdminReplayAllBounded,
+	&AdminReplayed,
+	&AdminReplayedAll,
+	&AdminReplayedSome,
+	&AdminReplayDuplicate,
+	&AdminReplayNothing,
+	&AdminReplayAllNothing,
+	&AdminAudit,
+	&AdminAuditSub,
+	&AdminAuditLoadFailed,
+	&AdminAuditEmpty,
+	&AdminAuditEmptyDesc,
+	&AdminAuditSystem,
+	&AdminAuditFrom,
+	&AdminAuditTo,
+	&AdminAuditAnyEntity,
+	&AdminAuditAnyOp,
+	&AdminAuditBadFilter,
+	&AdminAuditRole,
+	&AdminAuditUser,
+	&AdminAuditGranted,
+	&AdminAuditRevoked,
+	&AdminAuditGrantRefused,
+	&AdminAuditRevokeRefused,
+	&AdminAuditAssignRefused,
+	&AdminAuditNoRoles,
+	&AdminAuditBulkRecord,
+	&AdminAuditBulkDeleted,
+	&AdminAuditBulkRestored,
+	&AdminAuditBulkUpdated,
+	&AdminAuditBulkSkipped,
+	&AdminAuditBulkFailed,
+	&AdminRoles,
+	&AdminRolesSub,
+	&AdminUserRoles,
+	&AdminUserRolesSub,
+	&AdminNoRoles,
+	&AdminNoRolesDesc,
+	&AdminNoUsers,
+	&AdminUsersLoadFailed,
+	&AdminPermission,
+	&AdminNewRole,
+	&AdminAddRole,
+	&AdminGrant,
+	&AdminRevoke,
+	&AdminGrantCell,
+	&AdminHoldsEvery,
+	&AdminSavePermissions,
+	&AdminPermissionsSaved,
+	&AdminNoPermissions,
+	&AdminNoPermissionsDesc,
+	&AdminUndeclared,
+	&AdminSaveRoles,
+	&AdminEditRoles,
+	&AdminGranted,
+	&AdminRolesSaved,
+	&AdminGrantRefused,
+	&AdminAssignRefused,
+	&AdminOwnAdminRefused,
+	&AdminOwnPermRefused,
+	&AdminUnknownCapability,
+	&AdminRevokedByWildcard,
+	&AdminModules,
+	&AdminModulesSub,
+	&AdminNoModules,
+	&AdminEnable,
+	&AdminDisable,
+	&AdminDisableConfirm,
+	&AdminBump,
+	&AdminCapability,
+	&AdminRevokeConfirm,
+	&AdminModuleEnabled,
+	&AdminModuleDisabled,
+	&AdminModuleBumped,
+	&AdminModuleRevoked,
+	&AdminModuleFailed,
+	&AdminModuleRefused,
+	&AdminServing,
+	&AdminServes404,
+	&AdminServes503,
+	&AdminCircuitOpen,
+	&AdminLeaseFailing,
+	&AdminEmails,
+	&AdminEmailsSub,
+	&AdminEmailTemplates,
+	&AdminEmailSubject,
+	&AdminEmailHTML,
+	&AdminEmailText,
+	&AdminEmailNoHTML,
+	&AdminEmailNoText,
+	&AdminEmailFailed,
+}
+
+const packedPhrases_i18nui_admin = "\x1fui.admin.title\x00Admin\x1fui.admin.brandSub\x00Back office\x1fui.admin.nav\x00Admin navigation\x1fui.admin.sidebar\x00Admin sidebar\x1fui.admin.toolbar\x00Admin toolbar\x1fui.admin.dashboard\x00Dashboard\x1fui.admin.systemNav\x00System\x1fui.admin.entities\x00Entities\x1fui.admin.search\x00Search or jump to…\x1fui.admin.paletteNew\x00New {{entity}}\x1fui.admin.palettePage\x00Page\x1fui.admin.paletteEmpty\x00No matches.\x1fui.admin.account\x00Account\x1fui.admin.signedInAs\x00Signed in as {{name}}\x1fui.admin.yourRoles\x00Roles: {{roles}}\x1fui.admin.accountSettings\x00Account settings\x1fui.admin.accountSub\x00Your profile, how the admin looks to you, and your password.\x1fui.admin.profile\x00Profile\x1fui.admin.profileSub\x00Who you are signed in as.\x1fui.admin.name\x00Name\x1fui.admin.nameHelp\x00Shown in the account menu. Leave it empty to show your email.\x1fui.admin.saveName\x00Save name\x1fui.admin.nameSaved\x00Name saved\x1fui.admin.nameRefused\x00Use a name of at most 100 characters, with no control characters.\x1fui.admin.email\x00Email\x1fui.admin.verified\x00Verified\x1fui.admin.unverified\x00Unverified\x1fui.admin.appearance\x00Appearance\x1fui.admin.appearanceSub\x00Applies in this browser.\x1fui.admin.themeLabel\x00Theme\x1fui.admin.look\x00Look\x1fui.admin.security\x00Password\x1fui.admin.securitySub\x00Changing it signs you out everywhere else.\x1fui.admin.currentPassword\x00Current password\x1fui.admin.newPassword\x00New password\x1fui.admin.newPasswordHelp\x00At least {{min}} characters.\x1fui.admin.changePassword\x00Change password\x1fui.admin.passwordChanged\x00Password changed\x1fui.admin.noPassword\x00Your account signs in without a password. Use \"Forgot password\" on the sign-in page to set one.\x1fui.admin.timeZone\x00Time zone\x1fui.admin.timeZoneBrowser\x00This browser ({{zone}})\x1fui.admin.clock\x00Clock\x1fui.admin.clockAuto\x00Automatic\x1fui.admin.clock12\x0012-hour\x1fui.admin.clock24\x0024-hour\x1fui.admin.refused\x00You may not do that.\x1fui.admin.failed\x00That did not work. Check the server logs for details.\x1fui.admin.badInput\x00Fill in every field the form asks for.\x1fui.admin.bodyTooLarge\x00The request body was too large.\x1fui.admin.done\x00Done.\x1fui.admin.dashboardSub\x00Everything this admin manages, at a glance.\x1fui.admin.cardNew\x00New\x1fui.admin.countMany\x00{{count}}+\x1fui.admin.failedJobs\x00Failed jobs\x1fui.admin.needsReplay\x00Needs a replay\x1fui.admin.metrics\x00Key figures\x1fui.admin.noFailedJobs\x00No failed jobs.\x1fui.admin.recent\x00Recent activity\x1fui.admin.noActivity\x00No activity yet.\x1fui.admin.viewAll\x00View all\x1fui.admin.attention\x00Needs attention\x1fui.admin.attentionClear\x00Nothing needs attention.\x1fui.admin.attentionIncomplete\x00Could not check every watched view.\x1fui.admin.attentionList\x00{{entity}} · {{view}}\x1fui.admin.activityLine\x00{{actor}} {{verb}} {{record}}\x1fui.admin.activityBulkLine\x00{{actor}} {{verb}} {{count}} {{entity}} in bulk\x1fui.admin.verbCreate\x00created\x1fui.admin.verbUpdate\x00updated\x1fui.admin.verbDelete\x00deleted\x1fui.admin.verbRestore\x00restored\x1fui.admin.verbPurge\x00purged\x1fui.admin.verbBulk\x00ran a bulk action on\x1fui.admin.verbStateOverride\x00overrode the state of\x1fui.admin.verbTransition\x00changed the state of\x1fui.admin.updatedAgo\x00Updated {{ago}}\x1fui.admin.keyPalette\x00Open the command palette\x1fui.admin.keySearch\x00Search the list\x1fui.admin.keySave\x00Save the record\x1fui.admin.keyClose\x00Close a drawer or dialog\x1fui.admin.keyHelp\x00Show these shortcuts\x1fui.admin.colID\x00ID\x1fui.admin.colJob\x00Job\x1fui.admin.colUpdated\x00Updated\x1fui.admin.colLastError\x00Last error\x1fui.admin.colType\x00Type\x1fui.admin.colAttempts\x00Attempts\x1fui.admin.colPriority\x00Priority\x1fui.admin.colCreated\x00Created\x1fui.admin.colScheduled\x00Scheduled\x1fui.admin.colActions\x00Actions\x1fui.admin.colTime\x00Time\x1fui.admin.colEntity\x00Entity\x1fui.admin.colOperation\x00Operation\x1fui.admin.colRecord\x00Record\x1fui.admin.colChanges\x00Changes\x1fui.admin.colActor\x00Actor\x1fui.admin.colUser\x00User\x1fui.admin.colRoles\x00Roles\x1fui.admin.colModule\x00Module\x1fui.admin.colTrust\x00Trust\x1fui.admin.colState\x00State\x1fui.admin.colGeneration\x00Generation\x1fui.admin.colRestarts\x00Restarts\x1fui.admin.colRoutes\x00Routes / tools\x1fui.admin.colLastExit\x00Last exit\x1fui.admin.queue\x00Jobs\x1fui.admin.queueSub\x00Background jobs. Failed jobs ran out of retries and wait for a replay.\x1fui.admin.queueStatus\x00Status\x1fui.admin.queueAll\x00All\x1fui.admin.queuePending\x00Pending\x1fui.admin.queueClaimed\x00Running\x1fui.admin.queueFailed\x00Failed\x1fui.admin.queueDone\x00Done\x1fui.admin.queueLoadFailed\x00Could not load jobs. Check the server logs for details.\x1fui.admin.queueCountsFailed\x00Job counts and page navigation are unavailable.\x1fui.admin.queueEmpty\x00No jobs\x1fui.admin.queueEmptyDesc\x00No jobs match this filter.\x1fui.admin.replay\x00Replay\x1fui.admin.replayAll\x00Replay {{n}} failed\x1fui.admin.replayAllConfirm\x00Replay every failed job?\x1fui.admin.replayAllBounded\x00Replay {{n}} failed jobs? More failed jobs will remain.\x1fui.admin.replayed\x00Job queued again.\x1fui.admin.replayedAll\x00Failed jobs queued again.\x1fui.admin.replayedSome\x00Failed jobs queued again, except those whose unique key a newer job holds.\x1fui.admin.replayDuplicate\x00A newer job with the same unique key is already queued.\x1fui.admin.replayNothing\x00That job is no longer failed. Nothing was queued.\x1fui.admin.replayAllNothing\x00No failed jobs were queued again.\x1fui.admin.audit\x00Audit log\x1fui.admin.auditSub\x00Who changed what, newest first.\x1fui.admin.auditLoadFailed\x00Could not load audit rows. Check the server logs for details.\x1fui.admin.auditEmpty\x00No audit entries\x1fui.admin.auditEmptyDesc\x00Audit events will appear here.\x1fui.admin.auditSystem\x00System\x1fui.admin.auditFrom\x00From\x1fui.admin.auditTo\x00To\x1fui.admin.auditAnyEntity\x00Any entity\x1fui.admin.auditAnyOp\x00Any operation\x1fui.admin.auditBadFilter\x00\"{{param}}\" was ignored. It is not a value the filter accepts.\x1fui.admin.auditRole\x00Role\x1fui.admin.auditUser\x00User\x1fui.admin.auditGranted\x00Granted {{permission}}\x1fui.admin.auditRevoked\x00Revoked {{permission}}\x1fui.admin.auditGrantRefused\x00Refused to grant {{permission}}\x1fui.admin.auditRevokeRefused\x00Refused to revoke {{permission}}\x1fui.admin.auditAssignRefused\x00Refused to assign {{role}}\x1fui.admin.auditNoRoles\x00No roles\x1fui.admin.auditBulkRecord\x00{{count}} {{entity}}\x1fui.admin.auditBulkDeleted\x00Deleted\x1fui.admin.auditBulkRestored\x00Restored\x1fui.admin.auditBulkUpdated\x00Updated\x1fui.admin.auditBulkSkipped\x00{{count}} skipped\x1fui.admin.auditBulkFailed\x00{{count}} failed\x1fui.admin.roles\x00Roles\x1fui.admin.rolesSub\x00What each role may do.\x1fui.admin.userRoles\x00User roles\x1fui.admin.userRolesSub\x00Which roles each user holds.\x1fui.admin.noRoles\x00No roles\x1fui.admin.noRolesDesc\x00Define roles in the app's access policy.\x1fui.admin.noUsers\x00No users\x1fui.admin.usersLoadFailed\x00Could not load users. Check the server logs for details.\x1fui.admin.permission\x00Permission\x1fui.admin.newRole\x00New role\x1fui.admin.addRole\x00Add a role\x1fui.admin.grant\x00Grant\x1fui.admin.revoke\x00Revoke\x1fui.admin.grantCell\x00{{role}} holds {{permission}}\x1fui.admin.holdsEvery\x00{{role}} holds every permission\x1fui.admin.savePermissions\x00Save permissions\x1fui.admin.permissionsSaved\x00Permissions saved.\x1fui.admin.noPermissions\x00No permissions to grant\x1fui.admin.noPermissionsDesc\x00Every role holds every permission. Register the app's capabilities on its policy to grant them one by one.\x1fui.admin.undeclared\x00Not declared\x1fui.admin.saveRoles\x00Save roles\x1fui.admin.editRoles\x00Edit roles\x1fui.admin.granted\x00Permission granted.\x1fui.admin.rolesSaved\x00Roles saved.\x1fui.admin.grantRefused\x00You can only grant or revoke a permission you hold.\x1fui.admin.assignRefused\x00You cannot assign a role above your own.\x1fui.admin.ownAdminRefused\x00You cannot remove your own admin role. Another admin can.\x1fui.admin.ownPermissionRefused\x00You cannot revoke a permission your own roles would then lose. Another admin can.\x1fui.admin.unknownCapability\x00That permission is not one the app declares.\x1fui.admin.revokedByWildcard\x00A wildcard revocation covers that permission. Grant the wildcard, then revoke what the role should not hold.\x1fui.admin.modules\x00Modules\x1fui.admin.modulesSub\x00Process modules and their lifecycle.\x1fui.admin.noModules\x00No process modules registered.\x1fui.admin.enable\x00Enable\x1fui.admin.disable\x00Disable\x1fui.admin.disableConfirm\x00Disable {{module}}? It drains and stops serving.\x1fui.admin.bump\x00Bump generation\x1fui.admin.capability\x00Capability\x1fui.admin.revokeConfirm\x00Revoke this capability from {{module}}? Its generation bumps and the child restarts.\x1fui.admin.moduleEnabled\x00Module enabled.\x1fui.admin.moduleDisabled\x00Module disabled.\x1fui.admin.moduleBumped\x00Generation bumped.\x1fui.admin.moduleRevoked\x00Capability revoked.\x1fui.admin.moduleFailed\x00The module did not accept that change. Check the server logs for details.\x1fui.admin.moduleRefused\x00You may not manage process modules.\x1fui.admin.serving\x00Serving\x1fui.admin.serves404\x00Serves 404\x1fui.admin.serves503\x00Serves 503\x1fui.admin.circuitOpen\x00Circuit open\x1fui.admin.leaseFailing\x00Lease failing\x1fui.admin.emails\x00Emails\x1fui.admin.emailsSub\x00Email templates rendered with sample data. Nothing is sent.\x1fui.admin.emailTemplates\x00Email templates\x1fui.admin.emailSubject\x00Subject\x1fui.admin.emailHTML\x00HTML body\x1fui.admin.emailText\x00Text body\x1fui.admin.emailNoHTML\x00This template has no HTML body.\x1fui.admin.emailNoText\x00This template has no text body.\x1fui.admin.emailFailed\x00This template did not render with its sample data. Check the server logs for details.\x1f"
+
+// not-a-secret: UI label
+// not-a-secret: UI label
+
+// not-a-secret: UI label
+
+// not-a-secret: UI label

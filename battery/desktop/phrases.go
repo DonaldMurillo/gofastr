@@ -2,40 +2,44 @@ package desktop
 
 import "github.com/DonaldMurillo/gofastr/core/i18n"
 
-// The refusals the preferences screen writes, under their catalog keys.
+var reasonClipboardTextLimit = i18n.Define("desktop.clipboard_text_limit", "text must be at most 1 MiB")
+
 var (
-	reasonPrefNull        = i18n.Define("desktop.pref_null", "must not be null")
-	reasonPrefNotBool     = i18n.Define("desktop.pref_not_bool", "must be true or false")
-	reasonPrefNotInt      = i18n.Define("desktop.pref_not_int", "must be a whole number")
-	reasonPrefNotString   = i18n.Define("desktop.pref_not_string", "must be a string")
-	reasonPrefNotChoice   = i18n.Define("desktop.pref_not_choice", "must be one of: {{choices}}")
-	reasonPrefUnknownKind = i18n.Define("desktop.pref_unknown_kind", "unknown kind {{kind}}")
-	reasonPrefTooSmall    = i18n.Define("desktop.pref_too_small", "must be at least {{min}}")
-	reasonPrefTooLarge    = i18n.Define("desktop.pref_too_large", "must be at most {{max}}")
-	reasonPrefUndeclared  = i18n.Define("desktop.pref_undeclared", "not a declared preference")
-	reasonPrefBadShape    = i18n.Define("desktop.pref_bad_shape", "must be a bool, a whole number, or a string")
-	reasonPrefsNeedHost   = i18n.Define("desktop.prefs_need_host", "preferences need the desktop host: the app state store is not open")
-	reasonPrefsNotObject  = i18n.Define("desktop.prefs_not_object", "request body must be a JSON object")
-	reasonPrefsInvalid    = i18n.Define("desktop.prefs_invalid", "invalid preferences: {{fields}}")
-	reasonPrefsSaveFailed = i18n.Define("desktop.prefs_save_failed", "saving preferences failed")
+	reasonPrefLineBreaks  = i18n.Define("desktop.pref_line_breaks", "must not contain CR or LF line breaks")
+	reasonPrefLegacyLines = i18n.Define("desktop.pref_legacy_lines", "this stored value contains line breaks; replace it through the preferences API before editing it here")
+	hintPrefLegacyLines   = i18n.Define("desktop.pref_legacy_lines_help", "This stored value contains line breaks that this field cannot display. It is preserved when other settings are saved; use the preferences API to replace it.")
 )
 
-// The preferences screen's heading, description and save button.
+var (
+	reasonPrefNull         = i18n.Define("desktop.pref_null", "must not be null")
+	reasonPrefNotBool      = i18n.Define("desktop.pref_not_bool", "must be true or false")
+	reasonPrefNotInt       = i18n.Define("desktop.pref_not_int", "must be a whole number")
+	reasonPrefNotString    = i18n.Define("desktop.pref_not_string", "must be a string")
+	reasonPrefNotChoice    = i18n.Define("desktop.pref_not_choice", "must be one of: {{choices}}")
+	reasonPrefUnknownKind  = i18n.Define("desktop.pref_unknown_kind", "unknown kind {{kind}}")
+	reasonPrefTooSmall     = i18n.Define("desktop.pref_too_small", "must be at least {{min}}")
+	reasonPrefTooLarge     = i18n.Define("desktop.pref_too_large", "must be at most {{max}}")
+	reasonPrefStorageLimit = i18n.Define("desktop.pref_storage_limit", "settings must fit within {{max}} bytes of encoded JSON")
+	reasonPrefUndeclared   = i18n.Define("desktop.pref_undeclared", "not a declared preference")
+	reasonPrefBadShape     = i18n.Define("desktop.pref_bad_shape", "must be a bool, a whole number, or a string")
+	reasonPrefsNeedHost    = i18n.Define("desktop.prefs_need_host", "preferences need the desktop host: the app state store is not open")
+	reasonPrefsNotObject   = i18n.Define("desktop.prefs_not_object", "request body must be a JSON object")
+	reasonPrefsInvalid     = i18n.Define("desktop.prefs_invalid", "invalid preferences: {{fields}}")
+	reasonPrefsSaveFailed  = i18n.Define("desktop.prefs_save_failed", "saving preferences failed")
+)
+
 var (
 	pageSettingsTitle       = i18n.Define("desktop.settings_title", "Settings")
 	pageSettingsDescription = i18n.Define("desktop.settings_description", "Preferences for this installation")
 	pageSettingsSave        = i18n.Define("desktop.settings_save", "Save")
 )
 
-// A number preference's range hint on the preferences screen.
 var (
 	hintPrefBetween = i18n.Define("desktop.pref_between", "Between {{min}} and {{max}}.")
 	hintPrefAtLeast = i18n.Define("desktop.pref_at_least", "At least {{min}}.")
 	hintPrefAtMost  = i18n.Define("desktop.pref_at_most", "At most {{max}}.")
 )
 
-// The shell's own words: the menus it adds, the role items' default
-// titles, the permission prompt and the Windows About box.
 var (
 	menuAbout     = i18n.Define("desktop.menu_about", "About {{app}}")
 	menuSettings  = i18n.Define("desktop.menu_settings", "Settings…")

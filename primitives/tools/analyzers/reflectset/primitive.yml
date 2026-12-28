@@ -1,0 +1,41 @@
+primitive: tools.analyzers.reflectset
+summary: The reflectset analyzer, which reports a reflect.Value Set-family call on a struct field value no CanSet check in the same function guarded, because an unexported field panics at Set on every request.
+code:
+  - internal/analyzers/reflectset/
+invariants:
+  - id: indexed-field-set-fires
+    rule: Set, SetString, SetInt, SetUint, SetBool, SetFloat, SetComplex or SetPointer on a reflect.Value that comes from Field or FieldByIndex, directly or through one local binding, is reported when no CanSet guards it.
+    enforced_by:
+      - test: internal/analyzers/reflectset.TestReflectSet
+  - id: caller-supplied-name-fires
+    rule: FieldByName with a name that is not a string literal, and FieldByNameFunc with a predicate that is not an inline function literal, count as field origins and fire like Field(i).
+    enforced_by:
+      - test: internal/analyzers/reflectset.TestReflectSet
+  - id: name-written-here-is-quiet
+    rule: FieldByName with a string-literal name and FieldByNameFunc with an inline function literal are a deliberate pick and are not reported.
+    enforced_by:
+      - test: internal/analyzers/reflectset.TestReflectSet
+  - id: canset-on-the-same-origin-quiets
+    rule: A CanSet call anywhere in the function on the same field expression, or on the local it was bound to, quiets the Set.
+    enforced_by:
+      - test: internal/analyzers/reflectset.TestReflectSet
+  - id: other-receivers-are-quiet
+    rule: A Set on a reflect.Value obtained another way (Elem, Index, a function result), on a type that is not reflect.Value, or in a _test.go file is not reported.
+    enforced_by:
+      - test: internal/analyzers/reflectset.TestReflectSet
+decisions:
+  - id: literal-field-names-are-picks
+    date: 2026-09-02
+    status: accepted
+    decision: FieldByName with a literal name and FieldByNameFunc with an inline predicate stay quiet, since the whole-repo run found all eight such sites in core-ui/style's tokenmap.go walking that package's own token structs.
+    rejected:
+      - option: fire on every FieldByName and FieldByNameFunc
+        why: A name written at the call site is a deliberate pick of a known field, not the caller-supplied name that panics on an unexported field.
+    upholds: [name-written-here-is-quiet]
+  - id: length-and-map-setters-left-out
+    date: 2026-09-02
+    status: accepted
+    decision: SetLen, SetCap and SetMapIndex are not in the checked family.
+    rejected:
+      - option: check every Set-prefixed method
+        why: They act on slices and maps, whose settability does not hinge on CanSet of the field value itself.

@@ -1,0 +1,20 @@
+primitive: harness.internal.shellword
+summary: The one reduction of a shell word to the text the Bash blocklist and quiet mode's exec-flag check compare, every quote and backslash dropped.
+code:
+  - framework/experimental/harness/internal/shellword/
+invariants:
+  - id: one-shell-word-strip
+    rule: The Bash blocklist and quiet mode's exec-flag check read a word through shellword.Strip, which drops every quote and backslash, so any quoted or escaped spelling of a blocklisted name or an exec flag reads as that name.
+    enforced_by:
+      - test: framework/experimental/harness/internal/shellword.TestStripReadsEveryQuotedSpellingAsTheName
+      - test: framework/experimental/harness/tool/builtins.TestBlocklistSeesEveryQuotedSpelling
+      - test: framework/experimental/harness/tool/permission.TestExecFlagSeesEveryQuotedSpelling
+decisions:
+  - id: one-strip-for-both-gates
+    date: 2026-11-30
+    status: accepted
+    decision: The blocklist's normalizeToken and quiet mode's shellQuoting replacer were removed for Strip; it keeps the replacer's rule of dropping every backslash, the stricter of the two, since normalizeToken kept an escaped backslash and so read \\security as \security.
+    rejected:
+      - option: Fold quiet mode's splitWords in too.
+        why: It does another job, splitting a command into the exact words the shell passes so their paths can be checked, and dropping every quote and backslash would check a different path than the one read.
+    upholds: [one-shell-word-strip, harness.tool.builtins.bash/blocklist-every-segment]

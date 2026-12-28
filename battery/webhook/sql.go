@@ -6,53 +6,28 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/datexport"
 	"github.com/DonaldMurillo/gofastr/core/query"
+	"github.com/DonaldMurillo/gofastr/framework/db/sqlbusy"
 )
 
-// SQLStore is a SQL-backed Store. Subscribers and deliveries each
-// live in a single table; allow lists and payloads are persisted in
-// place rather than normalised, since fan-out cardinality is small
-// and replay needs the body intact.
-//
-// Dialect is detected at construction (sqlite vs postgres).
-//
-// Schemas:
-//
-//	webhook_subscribers(
-//	    id       TEXT PRIMARY KEY,
-//	    url      TEXT NOT NULL,
-//	    secret   TEXT NOT NULL,
-//	    events   TEXT NOT NULL,   -- JSON array
-//	    active   INTEGER NOT NULL,
-//	    created  TIMESTAMP NOT NULL,
-//	    auth     TEXT NOT NULL,   -- Subscriber.Auth, sealed with the codec
-//	)
-//
-//	webhook_deliveries(
-//	    id              TEXT PRIMARY KEY,
-//	    subscriber_id   TEXT NOT NULL,
-//	    event           TEXT NOT NULL,
-//	    payload         BLOB NOT NULL,           -- BYTEA on postgres
-//	    attempts        INTEGER NOT NULL,
-//	    status          TEXT NOT NULL,
-//	    last_error      TEXT NOT NULL,
-//	    next_attempt_at TIMESTAMP,
-//	    created_at      TIMESTAMP NOT NULL,
-//	    updated_at      TIMESTAMP NOT NULL,
-//	    owner           TEXT NOT NULL,
-//	    response_status INTEGER NOT NULL,
-//	    response_body   TEXT NOT NULL
-//	)
+// SQLStore is a SQL-backed Store over a subscribers and a deliveries table, on
+// SQLite or Postgres.
 type SQLStore struct {
+	storeClock
 	db       *sql.DB
 	subTable string
 	delTable string
 	dialect  string
 	codec    SecretCodec
+	// addScope asks for the owner and tenant columns; scoped records that
+	// the table has them, whoever added them.
+	addScope bool
+	scoped   bool
 }
 
 // SQLOption configures SQLStore.
@@ -68,13 +43,8 @@ func WithSQLDeliveriesTable(name string) SQLOption {
 	return func(s *SQLStore) { s.delTable = name }
 }
 
-// WithSQLSecretCodec installs a SecretCodec that encrypts subscriber
-// secrets at write time and decrypts them at read time.
-//
-// Use [NewAESGCMSecretCodec] to wrap a 16/24/32-byte key. Callers that
-// genuinely want plaintext storage (DB encrypted at rest, threat model
-// excludes a DB-snapshot attacker) must use [WithSQLAllowPlaintext]
-// explicitly, there is no plaintext default.
+// WithSQLSecretCodec installs the SecretCodec that seals subscriber secrets
+// and credentials.
 func WithSQLSecretCodec(c SecretCodec) SQLOption {
 	return func(s *SQLStore) {
 		if c != nil {
@@ -83,17 +53,21 @@ func WithSQLSecretCodec(c SecretCodec) SQLOption {
 	}
 }
 
-// WithSQLAllowPlaintext opts the SQLStore into plaintext secret
-// storage using [NoopSecretCodec]. Without this (or an explicit
-// [WithSQLSecretCodec]) NewSQLStore returns an error rather than
-// silently storing subscriber secrets in cleartext.
+// WithSQLScoping adds the subscriber owner and tenant columns Options.Scoped
+// needs. A table that already has them is read scoped with or without it.
+func WithSQLScoping() SQLOption {
+	return func(s *SQLStore) { s.addScope = true }
+}
+
+// WithSQLAllowPlaintext opts into plaintext secret storage; without it or a
+// codec NewSQLStore errors.
 func WithSQLAllowPlaintext() SQLOption {
 	return func(s *SQLStore) {
 		s.codec = NoopSecretCodec{}
 	}
 }
 
-// NewSQLStore constructs a SQL-backed Store and ensures both tables exist.
+// NewSQLStore constructs a SQLStore and ensures both tables exist.
 func NewSQLStore(db *sql.DB, opts ...SQLOption) (*SQLStore, error) {
 	if db == nil {
 		return nil, errors.New("webhook: nil DB")
@@ -103,9 +77,6 @@ func NewSQLStore(db *sql.DB, opts ...SQLOption) (*SQLStore, error) {
 		subTable: "webhook_subscribers",
 		delTable: "webhook_deliveries",
 		dialect:  "sqlite",
-		// codec deliberately nil, callers must choose explicitly
-		// (WithSQLSecretCodec for AES-GCM, or WithSQLAllowPlaintext
-		// to acknowledge plaintext storage).
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -116,28 +87,82 @@ func NewSQLStore(db *sql.DB, opts ...SQLOption) (*SQLStore, error) {
 	if !query.SafeTableName(s.subTable) || !query.SafeTableName(s.delTable) {
 		return nil, errors.New("webhook: unsafe table name")
 	}
-	if query.IsPostgres(db) {
+	pg, err := query.ProbePostgresStrict(context.Background(), db)
+	if err != nil {
+		return nil, fmt.Errorf("webhook: detect dialect: %w", err)
+	}
+	if pg {
 		s.dialect = "postgres"
 	}
 	if err := s.ensureTables(); err != nil {
 		return nil, fmt.Errorf("ensure tables: %w", err)
 	}
+	scoped, err := hasScopeColumns(context.Background(), s.db, s.subTable)
+	if err != nil {
+		return nil, fmt.Errorf("probe scope columns: %w", err)
+	}
+	s.scoped = scoped
 	registerDeliveries(s.delTable)
+	if s.scoped {
+		s.registerSubscribers()
+	}
 	return s, nil
 }
 
-func (s *SQLStore) ensureTables() error {
-	ts, blob := "DATETIME", "BLOB"
-	if s.dialect == "postgres" {
-		// Postgres has no BLOB type; the byte-array spelling is BYTEA. The
-		// timestamp column was already switched here, which is what made
-		// leaving the payload column behind a construction-time failure on
-		// every Postgres app rather than a subtle storage difference.
-		ts, blob = "TIMESTAMPTZ", "BYTEA"
+// hasScopeColumns reports whether table has the owner and tenant columns.
+// Only an undefined-column answer means it has not: any other error is
+// returned, so a failing probe never reads a scoped table as global.
+func hasScopeColumns(ctx context.Context, db *sql.DB, table string) (bool, error) {
+	rows, err := db.QueryContext(ctx, fmt.Sprintf("SELECT owner, tenant FROM %s WHERE 1 = 0", table))
+	if err != nil {
+		if undefinedColumn(err) {
+			return false, nil
+		}
+		return false, err
 	}
+	return true, rows.Close()
+}
+
+func undefinedColumn(err error) bool {
+	var state interface{ SQLState() string }
+	if errors.As(err, &state) {
+		return state.SQLState() == "42703"
+	}
+	return strings.Contains(err.Error(), "no such column")
+}
+
+// ScopingEnabled implements ScopedStore.
+func (s *SQLStore) ScopingEnabled() bool { return s.scoped }
+
+func sqlDialectTypes(dialect string) (ts, blob string) {
+	if dialect == "postgres" {
+		return "TIMESTAMPTZ", "BYTEA"
+	}
+	return "DATETIME", "BLOB"
+}
+
+func sqlPlaceholder(dialect string, n int) string {
+	if dialect == "postgres" {
+		return fmt.Sprintf("$%d", n)
+	}
+	return "?"
+}
+
+func registerDataTable(baseName, table string, cols []string) {
+	name := datexport.ScopedName(baseName, table)
+	datexport.Register(datexport.DataExporter{
+		Name: name, Source: "webhook", Table: table, PrimaryKey: "id", Columns: cols,
+	})
+	datexport.RegisterEraser(datexport.DataEraser{
+		Name: name, Source: "webhook", Table: table, Column: "owner", Mode: datexport.EraseDelete,
+	})
+}
+
+func (s *SQLStore) ensureTables() error {
+	ts, blob := sqlDialectTypes(s.dialect)
 	stmts := []string{
 		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-			id      TEXT PRIMARY KEY,
+			id      TEXT PRIMARY KEY NOT NULL,
 			url     TEXT NOT NULL,
 			secret  TEXT NOT NULL,
 			events  TEXT NOT NULL,
@@ -146,7 +171,7 @@ func (s *SQLStore) ensureTables() error {
 			auth    TEXT NOT NULL DEFAULT ''
 		)`, s.subTable, ts),
 		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-			id              TEXT PRIMARY KEY,
+			id              TEXT PRIMARY KEY NOT NULL,
 			subscriber_id   TEXT NOT NULL,
 			event           TEXT NOT NULL,
 			payload         %s NOT NULL,
@@ -168,77 +193,119 @@ func (s *SQLStore) ensureTables() error {
 			return err
 		}
 	}
-	// Columns later releases added, for a table an earlier one made.
-	for _, def := range []string{
+	if err := addColumns(s.db, s.dialect, s.delTable,
 		"owner TEXT NOT NULL DEFAULT ''",
 		"response_status INTEGER NOT NULL DEFAULT 0",
-		"response_body TEXT NOT NULL DEFAULT ''",
-	} {
-		if err := addColumn(s.db, s.dialect, s.delTable, def); err != nil {
+		"response_body TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := addColumns(s.db, s.dialect, s.subTable,
+		"auth TEXT NOT NULL DEFAULT ''",
+		"previous_secret TEXT NOT NULL DEFAULT ''",
+		"previous_until "+ts,
+		"consecutive_failures INTEGER NOT NULL DEFAULT 0",
+		"revision INTEGER NOT NULL DEFAULT 1",
+		"created_by TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := s.liftZeroRevisions(context.Background()); err != nil {
+		return err
+	}
+	if s.addScope {
+		if err := addColumns(s.db, s.dialect, s.subTable, "owner TEXT NOT NULL DEFAULT ''", "tenant TEXT NOT NULL DEFAULT ''"); err != nil {
 			return err
 		}
-	}
-	if err := addColumn(s.db, s.dialect, s.subTable, "auth TEXT NOT NULL DEFAULT ''"); err != nil {
-		return err
+		if _, err := s.db.Exec(fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s (owner, tenant)",
+			query.IndexOn(s.dialect == "sqlite", s.subTable+"_scope_idx", s.subTable))); err != nil {
+			return err
+		}
 	}
 	if s.dialect == "postgres" {
 		return nil
 	}
-	return s.utcDueTimes()
+	return normalizeSQLiteTimes(s.db, s.delTable, "next_attempt_at", "created_at", "updated_at")
 }
 
-// utcDueTimes rewrites in UTC the due times an earlier release stored in
-// the writer's zone. SQLite keeps a timestamp as text with its offset and
-// the claim compares that text, so a pending row written ten hours east of
-// UTC read as due ten hours late. Only a pending row's due time is read by
-// the claim. Each rewrite is fenced on the text it read, so a claim
-// another process made in between keeps its lease.
-func (s *SQLStore) utcDueTimes() error {
-	rows, err := s.db.Query(fmt.Sprintf(`SELECT id, next_attempt_at, CAST(next_attempt_at AS TEXT) FROM %s
-		WHERE status = ? AND next_attempt_at IS NOT NULL AND CAST(next_attempt_at AS TEXT) NOT LIKE '%%+00:00'`,
-		s.delTable), string(StatusPending))
+func normalizeSQLiteTimes(db *sql.DB, table string, columns ...string) error {
+	layout := query.ProbeSQLiteBindLayout(context.Background(), db)
+	reads := []string{"id"}
+	stored := make([]query.StoredTime, len(columns))
+	var id string
+	dest := []any{&id}
+	for i, column := range columns {
+		reads = append(reads, "CAST("+column+" AS TEXT)")
+		stored[i].Col = column
+		dest = append(dest, &stored[i].Raw)
+	}
+	rows, err := db.Query(fmt.Sprintf("SELECT %s FROM %s", strings.Join(reads, ", "), table))
 	if err != nil {
 		return err
 	}
-	type zoned struct {
-		id, text string
-		at       time.Time
+	type rewrite struct {
+		id  string
+		fix query.TimeFix
 	}
-	var todo []zoned
+	var todo []rewrite
 	for rows.Next() {
-		var z zoned
-		if err := rows.Scan(&z.id, &z.at, &z.text); err != nil {
+		if err := rows.Scan(dest...); err != nil {
 			rows.Close()
 			return err
 		}
-		if _, off := z.at.Zone(); off != 0 {
-			todo = append(todo, z)
+		fixes, err := query.SQLiteTimeFixes(layout, stored)
+		if err != nil {
+			rows.Close()
+			return fmt.Errorf("normalize times in %s: %w", table, err)
+		}
+		for _, fix := range fixes {
+			todo = append(todo, rewrite{id, fix})
 		}
 	}
-	rows.Close()
+	if err := rows.Close(); err != nil {
+		return err
+	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	for _, z := range todo {
-		if err := s.rewriteDueTime(z.id, z.text, z.at); err != nil {
+	for _, change := range todo {
+		if err := rewriteSQLiteTime(db, table, change.id, change.fix); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// rewriteDueTime stores at in UTC as the row's due time, only while the
-// row still holds the text read.
-func (s *SQLStore) rewriteDueTime(id, read string, at time.Time) error {
-	_, err := s.db.Exec(fmt.Sprintf(`UPDATE %s SET next_attempt_at = ? WHERE id = ? AND next_attempt_at = ?`,
-		s.delTable), at.UTC(), id, read)
+func rewriteSQLiteTime(db *sql.DB, table, id string, fix query.TimeFix) error {
+	_, err := db.Exec(fmt.Sprintf(`UPDATE %[1]s SET %[2]s = ? WHERE id = ? AND CAST(%[2]s AS TEXT) = ?`,
+		table, fix.Col), fix.At, id, fix.Read)
 	return err
 }
 
-// addColumn upgrades a table an earlier release created without the
-// column def declares (a constant "name TYPE ..." from ensureTables);
-// existing rows take its default: an owner naming nobody, no recorded
-// response, no auth.
+func (s *SQLStore) liftZeroRevisions(ctx context.Context) error {
+	if s.dialect == "postgres" {
+		if _, err := s.db.ExecContext(ctx, fmt.Sprintf("ALTER TABLE %s ALTER COLUMN revision SET DEFAULT 1", s.subTable)); err != nil {
+			return err
+		}
+	}
+	var zeros bool
+	if err := s.db.QueryRowContext(ctx, fmt.Sprintf(
+		"SELECT EXISTS (SELECT 1 FROM %s WHERE revision = 0)", s.subTable)).Scan(&zeros); err != nil || !zeros {
+		return err
+	}
+	return sqlbusy.Retry(ctx, func(ctx context.Context) error {
+		_, err := s.db.ExecContext(ctx, fmt.Sprintf("UPDATE %s SET revision = 1 WHERE revision = 0", s.subTable))
+		return err
+	})
+}
+
+func addColumns(db *sql.DB, dialect, table string, defs ...string) error {
+	for _, def := range defs {
+		if err := addColumn(db, dialect, table, def); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func addColumn(db *sql.DB, dialect, table, def string) error {
 	if dialect == "postgres" {
 		_, err := db.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s`, table, def))
@@ -251,28 +318,30 @@ func addColumn(db *sql.DB, dialect, table, def string) error {
 	return err
 }
 
-// registerDeliveries declares the delivery table to App.ExportData and
-// App.EraseUserData under its configured name. Erasure deletes the
-// erased user's deliveries (Delivery.Owner), pending ones included: a
-// payload carrying their data is not sent after they are erased.
 func registerDeliveries(table string) {
-	datexport.Register(datexport.DataExporter{
-		Name: datexport.ScopedName("webhook_deliveries", table), Source: "webhook", Table: table, PrimaryKey: "id",
-		Columns: []string{"id", "subscriber_id", "event", "payload", "attempts", "status",
-			"last_error", "next_attempt_at", "created_at", "updated_at", "owner", "response_status", "response_body"},
-	})
-	datexport.RegisterEraser(datexport.DataEraser{
-		Name: datexport.ScopedName("webhook_deliveries", table), Source: "webhook", Table: table, Column: "owner",
-		Mode: datexport.EraseDelete,
-	})
+	registerDataTable("webhook_deliveries", table, strings.Split(deliveryColumns, ", "))
 }
 
-// ----- subscribers ----------------------------------------------------------
+// registerSubscribers exports every subscriber column, the secret and the
+// credential as the codec sealed them, so ImportData restores a working row.
+func (s *SQLStore) registerSubscribers() {
+	registerDataTable("webhook_subscribers", s.subTable, strings.Split(s.subColumns(), ", "))
+}
 
+// AddSubscriber upserts sub; on a scoped table an id another scope holds is
+// ErrScopeChange and nothing is written.
 func (s *SQLStore) AddSubscriber(ctx context.Context, sub Subscriber) error {
+	_, err := s.addSubscriber(ctx, sub)
+	return err
+}
+
+func (s *SQLStore) addSubscriber(ctx context.Context, sub Subscriber) (Subscriber, error) {
+	if !s.scoped && !sub.Scope().IsGlobal() {
+		return Subscriber{}, errScopingOff
+	}
 	events, err := json.Marshal(sub.Events)
 	if err != nil {
-		return err
+		return Subscriber{}, err
 	}
 	active := 0
 	if sub.Active {
@@ -280,24 +349,73 @@ func (s *SQLStore) AddSubscriber(ctx context.Context, sub Subscriber) error {
 	}
 	encSecret, err := s.codec.Encode(sub.Secret)
 	if err != nil {
-		return fmt.Errorf("webhook: encode secret: %w", err)
+		return Subscriber{}, fmt.Errorf("webhook: encode secret: %w", err)
 	}
 	encAuth, err := s.encodeAuth(sub.Auth)
 	if err != nil {
-		return err
+		return Subscriber{}, err
 	}
-	upsert := s.subUpsert()
-	_, err = s.db.ExecContext(ctx, upsert, sub.ID, sub.URL, encSecret, string(events), active, sub.Created, encAuth)
-	return err
+	encPrevious, previousUntil := "", any(nil)
+	if sub.PreviousSecret != "" {
+		if encPrevious, err = s.codec.Encode(sub.PreviousSecret); err != nil {
+			return Subscriber{}, fmt.Errorf("webhook: encode previous secret: %w", err)
+		}
+		previousUntil = sub.PreviousSecretUntil.UTC()
+	}
+	if sub.Revision != 0 {
+		return s.updateSubscriberAt(ctx, sub, encSecret, string(events), active, encAuth, encPrevious, previousUntil)
+	}
+	args := []any{sub.ID, sub.URL, encSecret, string(events), active, sub.Created, encAuth, encPrevious, previousUntil, sub.ConsecutiveFailures, 1, sub.CreatedBy}
+	if s.scoped {
+		args = append(args, sub.Owner, sub.Tenant)
+	}
+	err = s.db.QueryRowContext(ctx, s.subUpsert(), args...).Scan(&sub.Created, &sub.CreatedBy, &sub.Revision)
+	if errors.Is(err, sql.ErrNoRows) && s.scoped {
+		return Subscriber{}, ErrScopeChange
+	}
+	return sub, err
+}
+
+// updateSubscriberAt writes sub only where the stored row is still at
+// sub.Revision and in sub's scope: ErrScopeChange when another scope holds
+// the id, ErrConflict when the row moved on or is gone.
+func (s *SQLStore) updateSubscriberAt(ctx context.Context, sub Subscriber, encSecret, events string, active int,
+	encAuth, encPrevious string, previousUntil any) (Subscriber, error) {
+	where := fmt.Sprintf("id = %s AND revision = %s", s.placeholder(10), s.placeholder(11))
+	args := []any{sub.URL, encSecret, events, active, encAuth, encPrevious, previousUntil, sub.ConsecutiveFailures,
+		sub.Revision + 1, sub.ID, sub.Revision}
+	if s.scoped {
+		where += fmt.Sprintf(" AND owner = %s AND tenant = %s", s.placeholder(12), s.placeholder(13))
+		args = append(args, sub.Owner, sub.Tenant)
+	}
+	err := s.db.QueryRowContext(ctx, fmt.Sprintf(`UPDATE %s SET url = %s, secret = %s, events = %s, active = %s,
+		auth = %s, previous_secret = %s, previous_until = %s, consecutive_failures = %s, revision = %s WHERE %s
+		RETURNING created, created_by, revision`, s.subTable,
+		s.placeholder(1), s.placeholder(2), s.placeholder(3), s.placeholder(4), s.placeholder(5),
+		s.placeholder(6), s.placeholder(7), s.placeholder(8), s.placeholder(9), where), args...).Scan(&sub.Created, &sub.CreatedBy, &sub.Revision)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return sub, err
+	}
+	cur, err := s.GetSubscriber(ctx, sub.ID)
+	if err == nil && cur != nil && cur.Scope() != sub.Scope() {
+		return Subscriber{}, ErrScopeChange
+	}
+	return Subscriber{}, ErrConflict
+}
+
+func (s *SQLStore) subColumns() string {
+	if s.scoped {
+		return "id, url, secret, events, active, created, auth, previous_secret, previous_until, consecutive_failures, revision, created_by, owner, tenant"
+	}
+	return "id, url, secret, events, active, created, auth, previous_secret, previous_until, consecutive_failures, revision, created_by"
 }
 
 func (s *SQLStore) GetSubscriber(ctx context.Context, id string) (*Subscriber, error) {
 	row := s.db.QueryRowContext(ctx,
-		fmt.Sprintf("SELECT id, url, secret, events, active, created, auth FROM %s WHERE id = %s",
-			s.subTable, s.placeholder(1)),
+		fmt.Sprintf("SELECT %s FROM %s WHERE id = %s", s.subColumns(), s.subTable, s.placeholder(1)),
 		id,
 	)
-	sub, sealedAuth, err := scanSubscriber(row)
+	sub, sealedAuth, err := scanSubscriber(row, s.scoped)
 	if err != nil || sub == nil {
 		return sub, err
 	}
@@ -308,16 +426,55 @@ func (s *SQLStore) GetSubscriber(ctx context.Context, id string) (*Subscriber, e
 }
 
 func (s *SQLStore) ListSubscribers(ctx context.Context) ([]Subscriber, error) {
+	return s.querySubscribers(ctx, "")
+}
+
+// SubscribersAdmitting implements ScopedStore with the predicate Scope.Admits
+// states, rendered in SQL.
+func (s *SQLStore) SubscribersAdmitting(ctx context.Context, ev Scope) ([]Subscriber, error) {
+	if !s.scoped {
+		return nil, errScopingOff
+	}
+	return s.querySubscribers(ctx, fmt.Sprintf(`WHERE (owner = '' AND tenant = '')
+		OR (owner = '' AND tenant <> '' AND tenant = %s)
+		OR (owner <> '' AND owner = %s AND tenant = %s)`,
+		s.placeholder(1), s.placeholder(2), s.placeholder(3)), ev.Tenant, ev.Owner, ev.Tenant)
+}
+
+// SubscribersIn implements ScopedStore.
+func (s *SQLStore) SubscribersIn(ctx context.Context, sc Scope) ([]Subscriber, error) {
+	if !s.scoped {
+		return nil, errScopingOff
+	}
+	return s.querySubscribers(ctx, fmt.Sprintf("WHERE owner = %s AND tenant = %s",
+		s.placeholder(1), s.placeholder(2)), sc.Owner, sc.Tenant)
+}
+
+// GetDelivery implements ScopedStore.
+func (s *SQLStore) GetDelivery(ctx context.Context, id string) (*Delivery, error) {
+	rows, err := s.db.QueryContext(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE id = %s",
+		deliveryColumns, s.delTable, s.placeholder(1)), id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ds, err := scanDeliveries(rows)
+	if err != nil || len(ds) == 0 {
+		return nil, err
+	}
+	return &ds[0], nil
+}
+
+func (s *SQLStore) querySubscribers(ctx context.Context, where string, args ...any) ([]Subscriber, error) {
 	rows, err := s.db.QueryContext(ctx,
-		fmt.Sprintf("SELECT id, url, secret, events, active, created, auth FROM %s ORDER BY id", s.subTable),
-	)
+		fmt.Sprintf("SELECT %s FROM %s %s ORDER BY id", s.subColumns(), s.subTable, where), args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []Subscriber
 	for rows.Next() {
-		sub, sealedAuth, err := scanSubscriber(rows)
+		sub, sealedAuth, err := scanSubscriber(rows, s.scoped)
 		if err != nil {
 			return nil, err
 		}
@@ -332,14 +489,18 @@ func (s *SQLStore) ListSubscribers(ctx context.Context) ([]Subscriber, error) {
 	return out, rows.Err()
 }
 
-// openSubscriber decodes the sealed secret scanned into sub and the
-// sealed auth column beside it.
 func (s *SQLStore) openSubscriber(sub *Subscriber, sealedAuth string) error {
 	plain, err := s.codec.Decode(sub.Secret)
 	if err != nil {
 		return fmt.Errorf("webhook: decode secret: %w", err)
 	}
 	sub.Secret = plain
+	dropEndedOverlap(sub, s.now())
+	if sub.PreviousSecret != "" {
+		if sub.PreviousSecret, err = s.codec.Decode(sub.PreviousSecret); err != nil {
+			return fmt.Errorf("webhook: decode previous secret: %w", err)
+		}
+	}
 	if sealedAuth == "" {
 		return nil
 	}
@@ -351,8 +512,6 @@ func (s *SQLStore) openSubscriber(sub *Subscriber, sealedAuth string) error {
 	return err
 }
 
-// encodeAuth seals a subscriber's credential with the secret codec;
-// no credential is stored as "".
 func (s *SQLStore) encodeAuth(a Auth) (string, error) {
 	plain, err := encodeAuth(a)
 	if err != nil || plain == "" {
@@ -373,8 +532,6 @@ func (s *SQLStore) DeleteSubscriber(ctx context.Context, id string) error {
 	return err
 }
 
-// ----- deliveries -----------------------------------------------------------
-
 func (s *SQLStore) AddDelivery(ctx context.Context, d Delivery) error {
 	var nextAt any
 	if !d.NextAttemptAt.IsZero() {
@@ -388,17 +545,15 @@ func (s *SQLStore) AddDelivery(ctx context.Context, d Delivery) error {
 	return err
 }
 
-// UpdateDelivery persists a delivery's post-attempt state. The attempts
-// column is OWNED BY THE CLAIM: ClaimDueDeliveries consumes one attempt per
-// claim (attempts = attempts + 1, see claimPostgres), and this write never
-// touches the counter — d.Attempts is a claim-time snapshot, and persisting
-// it absolutely let a stale claimant's settle rewind the attempts a
-// re-claimant's claim had consumed (two overlapping runners recorded one
-// attempt instead of two, silently doubling the MaxAttempts budget). The
-// one exception is a delivery the Manager's plain DueDeliveries fallback
-// dequeued (a store reached without its LeasedStore method): no claim ran,
-// so this settle consumes the attempt, as attempts = attempts + 1 in SQL.
+// UpdateDelivery persists a delivery's post-attempt state, never writing
+// attempts, fenced against a stale settle.
 func (s *SQLStore) UpdateDelivery(ctx context.Context, d Delivery) error {
+	_, err := s.UpdateDeliveryApplied(ctx, d)
+	return err
+}
+
+// UpdateDeliveryApplied implements FailureCounter.
+func (s *SQLStore) UpdateDeliveryApplied(ctx context.Context, d Delivery) (bool, error) {
 	var nextAt any
 	if !d.NextAttemptAt.IsZero() {
 		nextAt = d.NextAttemptAt.UTC()
@@ -406,12 +561,6 @@ func (s *SQLStore) UpdateDelivery(ctx context.Context, d Delivery) error {
 	q := s.deliveryUpdate(d.unclaimedAttempt)
 	args := []any{string(d.Status), d.LastError, nextAt, d.UpdatedAt.UTC(), d.ResponseStatus, d.ResponseBody, d.ID}
 	if fence := settleFence(d.Status); len(fence) > 0 {
-		// Fence (settleFence): a worker that overran its lease had the
-		// row re-claimed under it, and its late write must not re-queue
-		// the delivered row nor a triaged dead-letter, nor dead-letter
-		// a delivery. The WHERE clause matches no row, Exec reports
-		// nil: the stale write is a no-op, not a failure, mirroring
-		// the fenced completions in battery/queue.
 		marks := make([]string, len(fence))
 		for i, st := range fence {
 			marks[i] = s.placeholder(len(args) + 1)
@@ -420,22 +569,33 @@ func (s *SQLStore) UpdateDelivery(ctx context.Context, d Delivery) error {
 		q += ` AND status NOT IN (` + strings.Join(marks, ",") + `)`
 	}
 	if leaseFenced(d) {
-		// Claim fence (claimFenced): a retry or dead settle lands only
-		// while the row still holds the lease its claim wrote. Without
-		// it a stale claimant's backoff replaced the live claim's lease,
-		// and a stale give-up dead-lettered an operator's replay. The bound value
-		// is the one the claim wrote (sqlite) or read back (postgres),
-		// so the driver encodes both sides identically.
 		q += ` AND next_attempt_at = ` + s.placeholder(len(args)+1)
 		args = append(args, d.claimedUntil)
 	}
-	_, err := s.db.ExecContext(ctx, q, args...)
-	return err
+	var applied bool
+	err := sqlbusy.Retry(ctx, func(ctx context.Context) error {
+		res, err := s.db.ExecContext(ctx, q, args...)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		applied = n == 1
+		return err
+	})
+	return applied, err
+}
+
+func (s *SQLStore) queryDeliveries(ctx context.Context, q string, args ...any) ([]Delivery, error) {
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanDeliveries(rows)
 }
 
 func (s *SQLStore) ListDeliveries(ctx context.Context, subscriberID string, limit int) ([]Delivery, error) {
-	q := fmt.Sprintf(`SELECT id, subscriber_id, event, payload, attempts, status,
-		last_error, next_attempt_at, created_at, updated_at, owner, response_status, response_body FROM %s`, s.delTable)
+	q := fmt.Sprintf("SELECT %s FROM %s", deliveryColumns, s.delTable)
 	var args []any
 	if subscriberID != "" {
 		q += " WHERE subscriber_id = " + s.placeholder(1)
@@ -445,35 +605,37 @@ func (s *SQLStore) ListDeliveries(ctx context.Context, subscriberID string, limi
 	if limit > 0 {
 		q += fmt.Sprintf(" LIMIT %d", limit)
 	}
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	return s.queryDeliveries(ctx, q, args...)
+}
+
+// LastDeliveryForEvent returns the most recently created delivery for
+// subscriberID with the exact event name, or (nil, nil) if none exists.
+func (s *SQLStore) LastDeliveryForEvent(ctx context.Context, subscriberID, event string) (*Delivery, error) {
+	q := fmt.Sprintf("SELECT %s FROM %s WHERE subscriber_id = %s AND event = %s ORDER BY created_at DESC LIMIT 1",
+		deliveryColumns, s.delTable, s.placeholder(1), s.placeholder(2))
+	rows, err := s.db.QueryContext(ctx, q, subscriberID, event)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	return scanDeliveries(rows)
+	ds, err := scanDeliveries(rows)
+	if err != nil || len(ds) == 0 {
+		return nil, err
+	}
+	return &ds[0], nil
 }
 
-// ListDeadDeliveries implements [ReplayableStore]: terminally-failed
-// (StatusDead) deliveries, newest-first.
+// ListDeadDeliveries implements ReplayableStore.
 func (s *SQLStore) ListDeadDeliveries(ctx context.Context, limit int) ([]Delivery, error) {
-	q := fmt.Sprintf(`SELECT id, subscriber_id, event, payload, attempts, status,
-		last_error, next_attempt_at, created_at, updated_at, owner, response_status, response_body FROM %s
-		WHERE status = %s ORDER BY created_at DESC`, s.delTable, s.placeholder(1))
+	q := fmt.Sprintf("SELECT %s FROM %s WHERE status = %s ORDER BY created_at DESC",
+		deliveryColumns, s.delTable, s.placeholder(1))
 	if limit > 0 {
 		q += fmt.Sprintf(" LIMIT %d", limit)
 	}
-	rows, err := s.db.QueryContext(ctx, q, string(StatusDead))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanDeliveries(rows)
+	return s.queryDeliveries(ctx, q, string(StatusDead))
 }
 
-// ResetDelivery implements [ReplayableStore]: returns a dead delivery to
-// pending (attempts + error cleared, due now). The `AND status = dead` clause
-// makes it idempotent, resetting a non-dead/unknown delivery matches no row
-// and is a no-op, so it can never resurrect an in-flight or delivered one.
+// ResetDelivery implements ReplayableStore; only a dead row changes.
 func (s *SQLStore) ResetDelivery(ctx context.Context, id string) error {
 	now := time.Now().UTC()
 	q := fmt.Sprintf(`UPDATE %s SET status = %s, attempts = 0, last_error = '',
@@ -484,46 +646,24 @@ func (s *SQLStore) ResetDelivery(ctx context.Context, id string) error {
 }
 
 func (s *SQLStore) DueDeliveries(ctx context.Context, now time.Time, limit int) ([]Delivery, error) {
-	q := fmt.Sprintf(`SELECT id, subscriber_id, event, payload, attempts, status,
-		last_error, next_attempt_at, created_at, updated_at, owner, response_status, response_body FROM %s
-		WHERE status = %s AND next_attempt_at <= %s
-		ORDER BY next_attempt_at ASC`,
-		s.delTable, s.placeholder(1), s.placeholder(2))
+	q := fmt.Sprintf(`SELECT %s FROM %s AS d
+		WHERE status = %s AND (next_attempt_at IS NULL OR next_attempt_at <= %s)
+		ORDER BY %s`,
+		deliveryColumns, s.delTable, s.placeholder(1), s.placeholder(2), s.dueOrder())
 	if limit > 0 {
 		q += fmt.Sprintf(" LIMIT %d", limit)
 	}
-	rows, err := s.db.QueryContext(ctx, q, string(StatusPending), now.UTC())
+	return s.queryDeliveries(ctx, q, string(StatusPending), now.UTC())
+}
+
+// ClaimDueDeliveries implements LeasedStore. A zero leasePeriod keeps the 30s
+// default; a negative one is an error.
+func (s *SQLStore) ClaimDueDeliveries(ctx context.Context, now time.Time, limit int, leasePeriod time.Duration) ([]Delivery, error) {
+	leasePeriod, limit, err := normalizeClaimArgs("SQLStore", limit, leasePeriod)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	return scanDeliveries(rows)
-}
-
-// ClaimDueDeliveries atomically reserves up to `limit` pending rows
-// whose next_attempt_at <= now, pushing them to now+leasePeriod so
-// concurrent workers skip them. A leasePeriod of 0 keeps the 30s
-// default; a negative one is rejected — a negative lease can only be a
-// sign or unit error, and folding it onto the default would hand the
-// caller a longer lease than they asked for.
-//
-// Postgres uses FOR UPDATE SKIP LOCKED inside a CTE so the inner
-// SELECT only sees uncontested rows; SQLite serializes writers via
-// BEGIN IMMEDIATE so the SELECT-then-UPDATE sequence inside one tx
-// is safely exclusive.
-func (s *SQLStore) ClaimDueDeliveries(ctx context.Context, now time.Time, limit int, leasePeriod time.Duration) ([]Delivery, error) {
-	if leasePeriod < 0 {
-		return nil, fmt.Errorf("webhook: SQLStore.ClaimDueDeliveries: leasePeriod must be >= 0 (got %v)", leasePeriod)
-	}
-	if leasePeriod == 0 {
-		leasePeriod = 30 * time.Second
-	}
-	if limit <= 0 {
-		limit = 32
-	}
-	// SQLite keeps a timestamp as text with its offset and compares the
-	// text, so every bind is UTC (see utcDueTimes); the lease written here
-	// is also the value the settle and release fences match.
+	// text, so every bind is UTC (see normalizeSQLiteTimes); the lease written here
 	now = now.UTC()
 	if s.dialect == "postgres" {
 		return s.claimPostgres(ctx, now, limit, leasePeriod)
@@ -531,11 +671,8 @@ func (s *SQLStore) ClaimDueDeliveries(ctx context.Context, now time.Time, limit 
 	return s.claimSqlite(ctx, now, limit, leasePeriod)
 }
 
-// ReapTerminalBefore implements [RetentionSweeper]: it deletes successful
-// deliveries whose updated_at is older than cutoff. Dead rows are
-// deliberately retained — Replay needs the body and its last_error, so
-// retention is not a dead-letter TTL (the same boundary framework/outbox
-// documents for WithRetention).
+// ReapTerminalBefore deletes successful deliveries older than cutoff; dead
+// ones are kept for Replay.
 func (s *SQLStore) ReapTerminalBefore(ctx context.Context, cutoff time.Time) (int64, error) {
 	return reapTerminalSQL(ctx, s.db, fmt.Sprintf(
 		`DELETE FROM %s WHERE status = %s AND updated_at < %s`,
@@ -543,28 +680,17 @@ func (s *SQLStore) ReapTerminalBefore(ctx context.Context, cutoff time.Time) (in
 		string(StatusSuccess), cutoff)
 }
 
-// releaseClaim hands back a claim the worker never started (see
-// claimReleaser): pending, due at now, and the attempt the claim consumed
-// refunded in SQL. The next_attempt_at predicate is the claim fence (see
-// claimFenced): once the lease expired and another worker re-claimed the
-// row, the release matches nothing and refunds nothing. Every settle and
-// replay moves next_attempt_at off the lease too, so the fence alone also
-// keeps the release off a settled row.
 func (s *SQLStore) releaseClaim(ctx context.Context, d Delivery, now time.Time) error {
-	_, err := s.db.ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET
-		next_attempt_at = %s, updated_at = %s, attempts = attempts - 1
-		WHERE id = %s AND next_attempt_at = %s`,
-		s.delTable, s.placeholder(1), s.placeholder(2), s.placeholder(3), s.placeholder(4)),
-		now.UTC(), now.UTC(), d.ID, d.claimedUntil)
-	return err
+	return sqlbusy.Retry(ctx, func(ctx context.Context) error {
+		_, err := s.db.ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET
+			next_attempt_at = %s, updated_at = %s, attempts = attempts - 1
+			WHERE id = %s AND next_attempt_at = %s`,
+			s.delTable, s.placeholder(1), s.placeholder(2), s.placeholder(3), s.placeholder(4)),
+			now.UTC(), now.UTC(), d.ID, d.claimedUntil)
+		return err
+	})
 }
 
-// reapTerminalSQL runs the retention DELETE both SQL stores share: rows
-// in the given terminal status whose updated_at is older than cutoff.
-// The caller passes the fully built statement (the placeholder style is
-// dialect-specific). It replaces the duplicated bodies of
-// SQLStore.ReapTerminalBefore and SQLInboundStore.ReapTerminalBefore,
-// which differed only in table and terminal status.
 func reapTerminalSQL(ctx context.Context, db *sql.DB, stmt, status string, cutoff time.Time) (int64, error) {
 	res, err := db.ExecContext(ctx, stmt, status, cutoff.UTC())
 	if err != nil {
@@ -575,33 +701,21 @@ func reapTerminalSQL(ctx context.Context, db *sql.DB, stmt, status string, cutof
 }
 
 func (s *SQLStore) claimPostgres(ctx context.Context, now time.Time, limit int, leasePeriod time.Duration) ([]Delivery, error) {
-	// attempts = attempts + 1 at claim, matching the queue batteries
-	// (DBQueue's claim UPDATE, RedisQueue's canonical-record bump): a
-	// worker that dies between claim and settle has still consumed one
-	// delivery, so a crash-looping worker trips MaxAttempts instead of
-	// re-delivering forever with attempts pinned at 0. The RETURNING list
-	// carries the post-bump value, so the claimed snapshot already counts
-	// the attempt it is about to make, and the settle paths never need to
-	// write the counter (an absolute settle write from a stale snapshot is
-	// the lost-update that under-counted overlapping runners).
-	q := fmt.Sprintf(`UPDATE %s SET next_attempt_at = $1, updated_at = $1, attempts = attempts + 1
-		WHERE id IN (
-			SELECT id FROM %s
-			WHERE status = $2 AND next_attempt_at <= $3
-			ORDER BY next_attempt_at ASC
-			LIMIT %d
-			FOR UPDATE SKIP LOCKED
-		)
-		RETURNING id, subscriber_id, event, payload, attempts, status,
-			last_error, next_attempt_at, created_at, updated_at, owner, response_status, response_body`,
-		s.delTable, s.delTable, limit)
-	rows, err := s.db.QueryContext(ctx, q, now.Add(leasePeriod), string(StatusPending), now)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	claimed, err := scanDeliveries(rows)
-	// The lease as stored (microsecond precision), for the settle fence.
+	order := s.dueOrder()
+	q := fmt.Sprintf(`WITH due AS (
+		SELECT id, next_attempt_at FROM %s AS d
+		WHERE status = $2 AND (next_attempt_at IS NULL OR next_attempt_at <= $3)
+		ORDER BY %s
+		LIMIT %d
+		FOR UPDATE SKIP LOCKED
+	), claimed AS (
+		UPDATE %s SET next_attempt_at = $1, updated_at = $1, attempts = attempts + 1
+		WHERE id IN (SELECT id FROM due)
+		RETURNING %s
+	)
+	SELECT claimed.* FROM claimed JOIN due AS d USING (id) ORDER BY %s`,
+		s.delTable, order, limit, s.delTable, deliveryColumns, order)
+	claimed, err := s.queryDeliveries(ctx, q, now.Add(leasePeriod), string(StatusPending), now)
 	for i := range claimed {
 		claimed[i].claimedUntil = claimed[i].NextAttemptAt
 	}
@@ -609,13 +723,6 @@ func (s *SQLStore) claimPostgres(ctx context.Context, now time.Time, limit int, 
 }
 
 func (s *SQLStore) claimSqlite(ctx context.Context, now time.Time, limit int, leasePeriod time.Duration) ([]Delivery, error) {
-	// BEGIN IMMEDIATE takes the write lock before the SELECT, so two
-	// concurrent workers serialize cleanly (busy_timeout applies to the
-	// wait). database/sql's BeginTx issues a plain BEGIN, which SQLite reads
-	// as DEFERRED whatever isolation level is asked for: both workers ran
-	// the SELECT, and the loser's UPDATE could not upgrade its read snapshot
-	// and failed with SQLITE_BUSY at once. The statement is issued on one
-	// pinned connection, the battery/queue dequeueSQLite shape.
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return nil, err
@@ -627,9 +734,10 @@ func (s *SQLStore) claimSqlite(ctx context.Context, now time.Time, limit int, le
 	committed := false
 	defer func() {
 		if !committed {
-			// best-effort: the claim already failed with the error the caller gets; a failed rollback means a broken connection the pool discards on its own.
 			//gofastr:allow(poisonedconn) SQLite BEGIN IMMEDIATE claim: since SQLite 3.7.11 ROLLBACK aborts pending reads instead of failing, so its error here means no transaction is left active, and retiring the conn would only drop a :memory: database
-			_, _ = conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
+			if _, err := conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK"); err != nil {
+				slog.Default().Warn("webhook: rolling back an abandoned claim", "err", err)
+			}
 		}
 	}()
 	commit := func() error {
@@ -638,10 +746,9 @@ func (s *SQLStore) claimSqlite(ctx context.Context, now time.Time, limit int, le
 		return err
 	}
 
-	selQ := fmt.Sprintf(`SELECT id, subscriber_id, event, payload, attempts, status,
-		last_error, next_attempt_at, created_at, updated_at, owner, response_status, response_body FROM %s
-		WHERE status = ? AND next_attempt_at <= ?
-		ORDER BY next_attempt_at ASC LIMIT %d`, s.delTable, limit)
+	selQ := fmt.Sprintf(`SELECT %s FROM %s AS d
+		WHERE status = ? AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
+		ORDER BY %s LIMIT %d`, deliveryColumns, s.delTable, s.dueOrder(), limit)
 	rows, err := conn.QueryContext(ctx, selQ, string(StatusPending), now)
 	if err != nil {
 		return nil, err
@@ -654,29 +761,23 @@ func (s *SQLStore) claimSqlite(ctx context.Context, now time.Time, limit int, le
 	if len(claimed) == 0 {
 		return nil, commit()
 	}
-	// Push next_attempt_at forward for every claimed row and consume one
-	// attempt per claim (see claimPostgres for the contract).
 	placeholders := make([]string, len(claimed))
-	args := []any{now.Add(leasePeriod)}
+	leaseUntil := now.Add(leasePeriod)
+	args := []any{leaseUntil, leaseUntil}
 	for i, d := range claimed {
 		placeholders[i] = "?"
 		args = append(args, d.ID)
 	}
 	updQ := fmt.Sprintf("UPDATE %s SET next_attempt_at = ?, updated_at = ?, attempts = attempts + 1 WHERE id IN (%s)",
 		s.delTable, strings.Join(placeholders, ","))
-	// Insert the second timestamp arg after the first.
-	args = append([]any{args[0], now.Add(leasePeriod)}, args[1:]...)
 	if _, err := conn.ExecContext(ctx, updQ, args...); err != nil {
 		return nil, err
 	}
-	// Reflect the new lease and the consumed attempt in the in-memory
-	// copies we return, so the snapshot matches the row (the UPDATE bumps
-	// each claimed row exactly once inside this tx).
 	for i := range claimed {
 		claimed[i].Attempts++
-		claimed[i].NextAttemptAt = now.Add(leasePeriod)
-		claimed[i].UpdatedAt = now.Add(leasePeriod)
-		claimed[i].claimedUntil = now.Add(leasePeriod)
+		claimed[i].NextAttemptAt = leaseUntil
+		claimed[i].UpdatedAt = leaseUntil
+		claimed[i].claimedUntil = leaseUntil
 	}
 	if err := commit(); err != nil {
 		return nil, err
@@ -684,21 +785,24 @@ func (s *SQLStore) claimSqlite(ctx context.Context, now time.Time, limit int, le
 	return claimed, nil
 }
 
-// ----- scan + statements ----------------------------------------------------
-
 type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-// scanSubscriber reads one subscriber row. The secret is still sealed,
-// and so is the auth column, returned beside it; openSubscriber
-// decodes both.
-func scanSubscriber(r rowScanner) (*Subscriber, string, error) {
+func scanSubscriber(r rowScanner, scoped bool) (*Subscriber, string, error) {
 	var sub Subscriber
 	var sealedAuth string
 	var events string
 	var active int
-	err := r.Scan(&sub.ID, &sub.URL, &sub.Secret, &events, &active, &sub.Created, &sealedAuth)
+	var previousUntil sql.NullTime
+	dest := []any{&sub.ID, &sub.URL, &sub.Secret, &events, &active, &sub.Created, &sealedAuth, &sub.PreviousSecret, &previousUntil, &sub.ConsecutiveFailures, &sub.Revision, &sub.CreatedBy}
+	if scoped {
+		dest = append(dest, &sub.Owner, &sub.Tenant)
+	}
+	err := r.Scan(dest...)
+	if previousUntil.Valid {
+		sub.PreviousSecretUntil = previousUntil.Time
+	}
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, "", nil
@@ -706,11 +810,8 @@ func scanSubscriber(r rowScanner) (*Subscriber, string, error) {
 		return nil, "", err
 	}
 	sub.Active = active != 0
+	sub.Paused = !sub.Active
 	if events != "" {
-		// A corrupt events column is an error, not "all events": the
-		// zero-value sub.Events would silently make the subscriber
-		// match nothing (or everything the caller defaults to), and the
-		// parse failure marches on as zero-value data no longer.
 		if err := json.Unmarshal([]byte(events), &sub.Events); err != nil {
 			return nil, "", fmt.Errorf("webhook: subscriber %s: corrupt events column: %w", sub.ID, err)
 		}
@@ -739,67 +840,94 @@ func scanDeliveries(rows *sql.Rows) ([]Delivery, error) {
 	return out, rows.Err()
 }
 
-// subUpsert aliases its target: a subscribers table named excluded
-// otherwise collides with the EXCLUDED pseudo-row (Postgres refuses the
-// reference as ambiguous; SQLite reads the target row and the update keeps
-// the old values).
-func (s *SQLStore) subUpsert() string {
+const deliveryColumns = "id, subscriber_id, event, payload, attempts, status, last_error, next_attempt_at, created_at, updated_at, owner, response_status, response_body"
+
+func (s *SQLStore) dueOrder() string {
+	idCollation := "BINARY"
 	if s.dialect == "postgres" {
-		return fmt.Sprintf(`INSERT INTO %s AS t (id, url, secret, events, active, created, auth)
-			VALUES ($1,$2,$3,$4,$5,$6,$7)
-			ON CONFLICT (id) DO UPDATE SET
-				url     = EXCLUDED.url,
-				secret  = EXCLUDED.secret,
-				events  = EXCLUDED.events,
-				active  = EXCLUDED.active,
-				auth    = EXCLUDED.auth`, s.subTable)
+		idCollation = `"C"`
 	}
-	return fmt.Sprintf(`INSERT INTO %s AS t (id, url, secret, events, active, created, auth)
-		VALUES (?,?,?,?,?,?,?)
-		ON CONFLICT(id) DO UPDATE SET
-			url     = excluded.url,
-			secret  = excluded.secret,
-			events  = excluded.events,
-			active  = excluded.active,
-			auth    = excluded.auth`, s.subTable)
+	return "d.next_attempt_at ASC NULLS FIRST, d.id COLLATE " + idCollation
+}
+
+func placeholderList(count int, placeholder func(int) string) string {
+	markers := make([]string, count)
+	for i := range markers {
+		markers[i] = placeholder(i + 1)
+	}
+	return strings.Join(markers, ", ")
+}
+
+// subUpsert never moves a stored subscriber to another scope: on a scoped
+// table the update lands only where the stored owner and tenant match.
+func (s *SQLStore) subUpsert() string {
+	cols, guard := 12, ""
+	if s.scoped {
+		cols, guard = 14, `
+		WHERE t.owner = EXCLUDED.owner AND t.tenant = EXCLUDED.tenant`
+	}
+	return fmt.Sprintf(`INSERT INTO %s AS t (%s)
+		VALUES (%s)
+		ON CONFLICT (id) DO UPDATE SET
+			url     = EXCLUDED.url,
+			secret  = EXCLUDED.secret,
+			events  = EXCLUDED.events,
+			active  = EXCLUDED.active,
+			auth    = EXCLUDED.auth,
+			previous_secret = EXCLUDED.previous_secret,
+			previous_until  = EXCLUDED.previous_until,
+			consecutive_failures = EXCLUDED.consecutive_failures,
+			revision        = t.revision + 1%s
+		RETURNING created, created_by, revision`, s.subTable, s.subColumns(), placeholderList(cols, s.placeholder), guard)
 }
 
 func (s *SQLStore) deliveryInsert() string {
-	if s.dialect == "postgres" {
-		return fmt.Sprintf(`INSERT INTO %s
-			(id, subscriber_id, event, payload, attempts, status, last_error, next_attempt_at, created_at, updated_at, owner, response_status, response_body)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, s.delTable)
-	}
-	return fmt.Sprintf(`INSERT INTO %s
-		(id, subscriber_id, event, payload, attempts, status, last_error, next_attempt_at, created_at, updated_at, owner, response_status, response_body)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, s.delTable)
+	return fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)",
+		s.delTable, deliveryColumns, placeholderList(13, s.placeholder))
 }
 
 func (s *SQLStore) deliveryUpdate(unclaimed bool) string {
-	// The settle never writes the attempts value: the claim consumes
-	// attempts (see UpdateDelivery), and a settle writing its claim-time
-	// snapshot absolutely is the lost-update that under-counted
-	// overlapping runners. A fallback dequeue's attempt is counted in SQL,
-	// relative to the row.
 	bump := ""
 	if unclaimed {
 		bump = ", attempts = attempts + 1"
 	}
-	if s.dialect == "postgres" {
-		return fmt.Sprintf(`UPDATE %s SET
-			status = $1, last_error = $2, next_attempt_at = $3, updated_at = $4,
-			response_status = $5, response_body = $6%s
-			WHERE id = $7`, s.delTable, bump)
-	}
 	return fmt.Sprintf(`UPDATE %s SET
-		status = ?, last_error = ?, next_attempt_at = ?, updated_at = ?,
-		response_status = ?, response_body = ?%s
-		WHERE id = ?`, s.delTable, bump)
+		status = %s, last_error = %s, next_attempt_at = %s, updated_at = %s,
+		response_status = %s, response_body = %s%s
+		WHERE id = %s`, s.delTable,
+		s.placeholder(1), s.placeholder(2), s.placeholder(3), s.placeholder(4),
+		s.placeholder(5), s.placeholder(6), bump, s.placeholder(7))
 }
 
-func (s *SQLStore) placeholder(n int) string {
-	if s.dialect == "postgres" {
-		return fmt.Sprintf("$%d", n)
+func (s *SQLStore) placeholder(n int) string { return sqlPlaceholder(s.dialect, n) }
+
+// RecordOutcome implements FailureCounter: a success zeroes the run, and a
+// dead delivery extends an active subscriber's run and pauses it at pauseAt
+// in one statement, so no other outcome lands between the two and only the
+// call whose write turned the subscriber inactive is told it paused it.
+func (s *SQLStore) RecordOutcome(ctx context.Context, id string, dead bool, pauseAt int) (bool, error) {
+	if !dead {
+		return false, sqlbusy.Retry(ctx, func(ctx context.Context) error {
+			_, err := s.db.ExecContext(ctx, fmt.Sprintf(
+				"UPDATE %s SET consecutive_failures = 0, revision = revision + 1 WHERE id = %s AND active = 1 AND consecutive_failures <> 0",
+				s.subTable, s.placeholder(1)), id)
+			return err
+		})
 	}
-	return "?"
+	q := fmt.Sprintf(`UPDATE %s SET consecutive_failures = consecutive_failures + 1, revision = revision + 1,
+		active = CASE WHEN %s > 0 AND consecutive_failures + 1 >= %s THEN 0 ELSE active END
+		WHERE id = %s AND active = 1
+		RETURNING active`, s.subTable, s.placeholder(1), s.placeholder(2), s.placeholder(3))
+	var paused bool
+	err := sqlbusy.Retry(ctx, func(ctx context.Context) error {
+		var active int
+		err := s.db.QueryRowContext(ctx, q, pauseAt, pauseAt, id).Scan(&active)
+		if errors.Is(err, sql.ErrNoRows) {
+			paused = false
+			return nil
+		}
+		paused = err == nil && active == 0
+		return err
+	})
+	return paused, err
 }

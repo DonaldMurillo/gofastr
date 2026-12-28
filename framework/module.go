@@ -1,6 +1,7 @@
 package framework
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -13,37 +14,23 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/datexport"
 	"github.com/DonaldMurillo/gofastr/core/fanout"
-	"github.com/DonaldMurillo/gofastr/framework/migrate"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
 
-// ModuleManifest is the declarative metadata a Module carries alongside
-// its Battery Init. Everything in it is informational, the framework
-// uses DependsOn for battery init ordering (it doubles as the battery
-// dep list), and the rest is surfaced through introspection.
+// ModuleManifest is a Module's metadata. DependsOn is also its battery
+// dependency list; the rest is informational.
 type ModuleManifest struct {
-	// Version is an optional, informational version string.
-	Version string
-
-	// Description is a short, human-readable summary.
+	Version     string
 	Description string
-
-	// DependsOn names other MODULES that must be enabled (and initialised)
-	// before this one. RegisterModule forwards this to BatteryManager as
-	// the battery dep list, so topo-sort orders module init.
+	// DependsOn names modules that must be enabled, and initialized, first.
 	DependsOn []string
-
-	// MigrationGroup defaults to the module name. It is an informational
-	// pointer to the core/migrate group (#33) the module owns, the
-	// framework does not enforce that it matches a registered migration
-	// group, but the modules doc describes the tie-in.
+	// MigrationGroup defaults to the module name; it is not checked.
 	MigrationGroup string
 }
 
-// Module is a Battery plus a manifest. Everything a module registers
-// during Init (routes, entities, cron jobs, queue consumers, MCP tools)
-// is attributed to the module, and a runtime enable/disable gate is
-// enforced at dispatch time: disabled → its routes 404, its cron jobs
-// and queue consumers skip, its MCP tools refuse.
+// Module is a Battery plus a manifest. What it registers during Init is
+// attributed to it, and while it is disabled its routes 404, its cron
+// jobs and queue consumers skip and its MCP tools refuse.
 type Module interface {
 	Battery
 	Manifest() ModuleManifest
@@ -61,43 +48,25 @@ type ModuleInfo struct {
 	RouteCount     int
 	ToolCount      int
 
-	// --- process-module operator introspection (design §8) ---
-	// These fields are ADDITIVE: zero / empty for in-process modules
-	// (there is no child process and no supervisor state to report). They
-	// are populated by ModuleManager.List when a process-module
-	// supervisor is attached via SetProcessReconciler.
-
-	// ProcessState is the live [ProcessState] for a process module, or
-	// the empty string for an in-process module.
+	// The process fields below are zero for an in-process module.
 	ProcessState string
-	// RestartCount is the number of unexpected exits in the current
-	// circuit window (process modules only).
-	RestartCount int
-	// ObservedGeneration is the child's current desired_generation view
-	// compared against the store's; non-zero only for process modules.
+	// RestartCount counts unexpected exits in the current circuit window.
+	RestartCount       int
 	ObservedGeneration uint64
-	// InstanceID is the live spawn's liveness nonce (process modules only).
-	InstanceID string
-	// LastExit is the diagnostic label of the most recent child exit
-	// (process modules only). One of: "", "drained", "crashed: <err>",
-	// "lease-expired-drain", "failed: <reason>", "exited-cleanly-unexpected".
+	InstanceID         string
+	// LastExit is "", "drained", "crashed: <err>", "lease-expired-drain",
+	// "failed: <reason>" or "exited-cleanly-unexpected".
 	LastExit string
 }
 
-// ModuleStore persists module enable/disable state across restarts.
-// The default in-memory store is used when the app has no DB; an app
-// built with WithDB gets the SQL store automatically.
+// ModuleStore persists module enable/disable state. An app with a DB
+// uses SQLModuleStore, one without uses InMemoryModuleStore.
 type ModuleStore interface {
 	Load(ctx context.Context) (map[string]bool, error)
 	SetEnabled(ctx context.Context, name string, enabled bool) error
 }
 
-// ---------------------------------------------------------------------------
-// In-memory store
-// ---------------------------------------------------------------------------
-
-// InMemoryModuleStore is the default store for apps without a DB. State
-// is lost on restart, modules re-enable on every boot.
+// InMemoryModuleStore holds module state for the life of the process.
 type InMemoryModuleStore struct {
 	mu   sync.Mutex
 	data map[string]bool
@@ -112,39 +81,26 @@ func NewInMemoryModuleStore() *InMemoryModuleStore {
 func (s *InMemoryModuleStore) Load(_ context.Context) (map[string]bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make(map[string]bool, len(s.data))
-	maps.Copy(out, s.data)
-	return out, nil
+	return maps.Clone(s.data), nil
 }
 
 // SetEnabled persists the enabled state in memory.
 func (s *InMemoryModuleStore) SetEnabled(_ context.Context, name string, enabled bool) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.data[name] = enabled
+	s.mu.Unlock()
 	return nil
 }
 
-// ---------------------------------------------------------------------------
-// SQL store
-// ---------------------------------------------------------------------------
-
-// SQLModuleStore persists module state in a gofastr_modules table.
-// Self-migrating (CREATE TABLE IF NOT EXISTS), not a migrate group.
+// SQLModuleStore persists module state in the gofastr_modules table.
 type SQLModuleStore struct {
-	db      *sql.DB
-	dialect migrate.Dialect
-	now     func() time.Time
+	db  *sql.DB
+	now func() time.Time
 }
 
-// NewSQLModuleStore creates a SQL-backed store and ensures the table
-// exists. dialect is probed via migrate.DetectDialect when not explicit.
+// NewSQLModuleStore creates the store, creating its table if missing.
 func NewSQLModuleStore(db *sql.DB) (*SQLModuleStore, error) {
-	s := &SQLModuleStore{
-		db:      db,
-		dialect: migrate.DetectDialect(db),
-		now:     time.Now,
-	}
+	s := &SQLModuleStore{db: db, now: time.Now}
 	if err := s.ensureTable(); err != nil {
 		return nil, fmt.Errorf("module store: ensure table: %w", err)
 	}
@@ -152,8 +108,8 @@ func NewSQLModuleStore(db *sql.DB) (*SQLModuleStore, error) {
 }
 
 func (s *SQLModuleStore) ensureTable() error {
-	stmt := `CREATE TABLE IF NOT EXISTS gofastr_modules (
-		name       TEXT PRIMARY KEY,
+	const stmt = `CREATE TABLE IF NOT EXISTS gofastr_modules (
+		name       TEXT PRIMARY KEY NOT NULL,
 		enabled    BOOLEAN NOT NULL,
 		updated_at TIMESTAMP NOT NULL
 	)`
@@ -164,10 +120,6 @@ func (s *SQLModuleStore) ensureTable() error {
 	return nil
 }
 
-// registerModuleExport declares gofastr_modules to App.ExportData. Left
-// out, a restore booted every module an operator had turned off back on:
-// a module with no row is enabled. No eraser: the rows name modules, not
-// users.
 func registerModuleExport() {
 	datexport.Register(datexport.DataExporter{
 		Name: "gofastr_modules", Source: "modules", Table: "gofastr_modules",
@@ -177,8 +129,7 @@ func registerModuleExport() {
 
 // Load returns every persisted enable/disable row.
 func (s *SQLModuleStore) Load(ctx context.Context) (map[string]bool, error) {
-	rows, err := s.db.QueryContext(ctx,
-		"SELECT name, enabled FROM gofastr_modules")
+	rows, err := s.db.QueryContext(ctx, "SELECT name, enabled FROM gofastr_modules")
 	if err != nil {
 		return nil, err
 	}
@@ -204,133 +155,85 @@ func (s *SQLModuleStore) SetEnabled(ctx context.Context, name string, enabled bo
 	return err
 }
 
-// ---------------------------------------------------------------------------
-// Module manager
-// ---------------------------------------------------------------------------
-
-// moduleEntry holds a registered module's manifest.
 type moduleEntry struct {
 	manifest ModuleManifest
 }
 
-// ModuleManager tracks registered modules, their enable/disable state,
-// and the attribution of routes/tools/entities to modules. It is the
-// runtime gate that disabled-module enforcement reads on every request.
+// ModuleManager tracks registered modules, their enabled state, and which
+// module owns each route, tool and entity; the dispatch gates read it.
 type ModuleManager struct {
 	mu      sync.RWMutex
 	modules map[string]*moduleEntry
-	order   []string // registration order
-
-	// enabled is the in-memory cache loaded from the store at boot.
-	// Modules absent from the map are treated as enabled (default).
+	order   []string
 	enabled map[string]bool
 
-	// Attribution maps, populated during module Init.
-	routes   map[string]string // "METHOD /path" → module name
-	tools    map[string]string // tool name → module name
-	entities map[string]string // entity name → module name
+	routes   map[string]string
+	tools    map[string]string
+	entities map[entityKey]string
 
-	// current is the module whose Init is running (attribution target).
-	// Set/cleared under mu by the battery init loop. Boot is
-	// single-threaded through BatteryManager.InitAll.
-	current string
-
-	// toggleMu serializes Enable/Disable check-then-act sequences
-	// (dependency check → store write → cache flip) so concurrent
-	// toggles cannot interleave to a forbidden state. Separate from mu
-	// (the read-path RWMutex) so Enabled() stays cheap.
+	current  string
 	toggleMu sync.Mutex
 
 	store    ModuleStore
-	storeErr error         // non-nil if SQL store creation failed with a DB
-	fanout   fanout.Fanout // nil = single-replica
-	nodeID   string        // for fanout self-dedup
-	db       *sql.DB       // nil when no DB
+	storeErr error
+	fanout   fanout.Fanout
+	nodeID   string
+	db       *sql.DB
 
-	// processCoordinator, when set, lets a process-module supervisor
-	// (one per replica) hook reconcile signals and introspection into the
-	// in-process module manager. nil when the app has no process modules.
-	// Wired by App.RegisterProcessModule (framework/app.go).
 	processCoordinator processModuleCoordinator
+	process            map[string]bool
 
-	// process names the modules a process supervisor owns. Their enabled
-	// state lives in the supervisor's desired-state row
-	// (gofastr_process_modules), not in store/enabled: Enabled, Enable and
-	// Disable route them through the coordinator, so the route gate, the
-	// module-tool gate and the supervisor all read one value.
-	process map[string]bool
+	auditToggle func(context.Context, string, bool)
 }
 
-// NewModuleManager creates a manager backed by the appropriate store.
-// When db is non-nil a SQLModuleStore is used; otherwise in-memory.
-// If db is non-nil and the SQL store cannot be created (e.g. CREATE TABLE
-// fails), the error is stored and surfaced by loadFromStore so boot fails
-// closed, a deliberately disabled module must not silently come back
-// enabled on a broken store.
+// NewModuleManager creates a manager on a SQLModuleStore when db is
+// non-nil, else in memory. A SQL store that cannot be created fails the
+// boot, at loadFromStore.
 func NewModuleManager(db *sql.DB, f fanout.Fanout) *ModuleManager {
 	mm := &ModuleManager{
 		modules:  make(map[string]*moduleEntry),
 		enabled:  make(map[string]bool),
 		routes:   make(map[string]string),
 		tools:    make(map[string]string),
-		entities: make(map[string]string),
+		entities: make(map[entityKey]string),
 		process:  make(map[string]bool),
 		fanout:   f,
 		nodeID:   fanout.NewNodeID(),
 		db:       db,
 	}
-	if db != nil {
-		store, err := NewSQLModuleStore(db)
-		if err == nil {
-			mm.store = store
-		} else {
-			// Store creation failed with a DB provided, propagate the
-			// error via storeErr so loadFromStore fails the boot.
-			// Do NOT fall back to in-memory: that would silently
-			// re-enable every deliberately-disabled module.
-			mm.storeErr = fmt.Errorf("create modules table: %w", err)
-		}
-	} else {
+	if db == nil {
 		mm.store = NewInMemoryModuleStore()
+		return mm
+	}
+	if store, err := NewSQLModuleStore(db); err == nil {
+		mm.store = store
+	} else {
+		mm.storeErr = fmt.Errorf("create modules table: %w", err)
 	}
 	return mm
 }
 
-// register records a module's manifest. Called by App.RegisterModule.
 func (mm *ModuleManager) register(name string, manifest ModuleManifest) {
 	mm.mu.Lock()
-	defer mm.mu.Unlock()
 	mm.modules[name] = &moduleEntry{manifest: manifest}
 	mm.order = append(mm.order, name)
+	mm.mu.Unlock()
 }
 
-// setCurrent marks the module whose Init is about to run so that
-// registration hooks attribute routes/tools/entities to it.
 func (mm *ModuleManager) setCurrent(name string) {
 	mm.mu.Lock()
 	mm.current = name
 	mm.mu.Unlock()
 }
 
-// clearCurrent removes the current-module marker. Called after each
-// module's Init returns (or when a non-module battery inits).
-func (mm *ModuleManager) clearCurrent() {
-	mm.mu.Lock()
-	mm.current = ""
-	mm.mu.Unlock()
-}
+func (mm *ModuleManager) clearCurrent() { mm.setCurrent("") }
 
-// currentModule returns the module currently being initialised, or "".
 func (mm *ModuleManager) currentModule() string {
 	mm.mu.RLock()
 	defer mm.mu.RUnlock()
 	return mm.current
 }
 
-// recordRoute stamps a route with the current module. Called by
-// the router register hook. The key is method + " " + pattern so two
-// modules owning different methods on the same path are attributed
-// independently.
 func (mm *ModuleManager) recordRoute(method, pattern string) {
 	mm.mu.Lock()
 	if mm.current != "" {
@@ -339,7 +242,6 @@ func (mm *ModuleManager) recordRoute(method, pattern string) {
 	mm.mu.Unlock()
 }
 
-// recordTool stamps an MCP tool name with the current module.
 func (mm *ModuleManager) recordTool(toolName string) {
 	mm.mu.Lock()
 	if mm.current != "" {
@@ -348,21 +250,14 @@ func (mm *ModuleManager) recordTool(toolName string) {
 	mm.mu.Unlock()
 }
 
-// recordEntity stamps an entity name with the current module.
-func (mm *ModuleManager) recordEntity(entityName string) {
+func (mm *ModuleManager) recordEntity(ent *entity.Entity) {
 	mm.mu.Lock()
 	if mm.current != "" {
-		mm.entities[entityName] = mm.current
+		mm.entities[entityKey{name: ent.GetName(), version: ent.Version}] = mm.current
 	}
 	mm.mu.Unlock()
 }
 
-// loadFromStore populates the enabled cache from the persisted store.
-// Called once at boot, after batteries init. Modules absent from the
-// store are enabled by default; store rows for unknown modules are
-// kept but never read. The cache entry this writes for a process module
-// is never read: Enabled answers those from the supervisor's row, so a
-// process module nobody enabled stays closed (404) after boot.
 func (mm *ModuleManager) loadFromStore(ctx context.Context) error {
 	if mm.storeErr != nil {
 		return mm.storeErr
@@ -374,111 +269,86 @@ func (mm *ModuleManager) loadFromStore(ctx context.Context) error {
 	mm.mu.Lock()
 	defer mm.mu.Unlock()
 	for name := range mm.modules {
-		if v, ok := state[name]; ok {
-			mm.enabled[name] = v
-		} else {
-			mm.enabled[name] = true
-		}
+		v, ok := state[name]
+		mm.enabled[name] = !ok || v
 	}
 	return nil
 }
 
-// Enabled is the hot-path read the dispatch gates use. A single map
-// read under RLock; absent modules are enabled by default. A process
-// module answers from its supervisor's desired state.
+// Enabled reports whether name is enabled; a module with no stored state
+// is. A process module answers from its supervisor's desired state.
 func (mm *ModuleManager) Enabled(name string) bool {
 	mm.mu.RLock()
 	if mm.process[name] {
 		pt, _ := mm.processCoordinator.(processModuleToggler)
 		mm.mu.RUnlock()
-		// No toggler means nothing could spawn the child: closed.
 		return pt != nil && pt.DesiredEnabled(name)
 	}
-	defer mm.mu.RUnlock()
 	v, ok := mm.enabled[name]
-	if !ok {
-		return true
-	}
-	return v
+	mm.mu.RUnlock()
+	return !ok || v
 }
 
-// routeAllowed returns false when the route's owning module is disabled.
-// The key is "METHOD /path" (matching recordRoute). Routes with no owner
-// pass.
+// EntityEnabled is Enabled of the module that registered ent, else true.
+func (mm *ModuleManager) EntityEnabled(ent *entity.Entity) bool {
+	mm.mu.RLock()
+	owner := mm.entities[entityKey{name: ent.GetName(), version: ent.Version}]
+	mm.mu.RUnlock()
+	return owner == "" || mm.Enabled(owner)
+}
+
 func (mm *ModuleManager) routeAllowed(key string) bool {
 	mm.mu.RLock()
 	owner := mm.routes[key]
 	mm.mu.RUnlock()
-	if owner == "" {
-		return true
-	}
-	return mm.Enabled(owner)
+	return owner == "" || mm.Enabled(owner)
 }
 
-// toolAllowed returns an error when the tool's owning module is disabled.
-// Tools with no owner pass.
 func (mm *ModuleManager) toolAllowed(toolName string) error {
 	mm.mu.RLock()
 	owner := mm.tools[toolName]
 	mm.mu.RUnlock()
-	if owner == "" {
-		return nil
-	}
-	if !mm.Enabled(owner) {
+	if owner != "" && !mm.Enabled(owner) {
 		return fmt.Errorf("module %q is disabled", owner)
 	}
 	return nil
 }
 
-// cronGate returns a gate func that skips jobs whose owning module is
-// disabled. nil currentModule means no module owns the scheduler.
 func (mm *ModuleManager) cronGate(moduleName string) func(string) bool {
-	return func(_ string) bool {
-		return mm.Enabled(moduleName)
-	}
+	return func(_ string) bool { return mm.Enabled(moduleName) }
 }
 
-// queueGate returns a gate func that defers jobs whose owning module
-// is disabled.
 func (mm *ModuleManager) queueGate(moduleName string) func(string) bool {
-	return func(_ string) bool {
-		return mm.Enabled(moduleName)
-	}
+	return mm.cronGate(moduleName)
 }
 
-// hasModule reports whether name is a registered module.
 func (mm *ModuleManager) hasModule(name string) bool {
 	mm.mu.RLock()
-	defer mm.mu.RUnlock()
 	_, ok := mm.modules[name]
+	mm.mu.RUnlock()
 	return ok
 }
 
-// dependents returns the names of currently-enabled modules that list
-// name in their DependsOn.
 func (mm *ModuleManager) dependents(name string) []string {
 	mm.mu.RLock()
 	defer mm.mu.RUnlock()
 	var deps []string
 	for _, modName := range mm.order {
-		entry := mm.modules[modName]
-		if entry == nil {
-			continue
-		}
-		if slices.Contains(entry.manifest.DependsOn, name) {
-			if mm.enabled[modName] { // only block if the dependent is enabled
-				deps = append(deps, modName)
-			}
+		if entry := mm.modules[modName]; entry != nil && mm.enabled[modName] && slices.Contains(entry.manifest.DependsOn, name) {
+			deps = append(deps, modName)
 		}
 	}
 	return deps
 }
 
-// Enable persists the new state and flips the cache. Refuses if any of
-// the module's DependsOn is disabled. The check-then-act sequence
-// (dependency check → store write → cache flip) is serialized by
-// toggleMu so concurrent toggles cannot interleave to a forbidden state.
-func (mm *ModuleManager) Enable(ctx context.Context, name string) error {
+// Enable persists and applies name's enabled state. It errors when name
+// is not registered or one of its DependsOn is unregistered or disabled.
+func (mm *ModuleManager) Enable(ctx context.Context, name string) (err error) {
+	defer func() {
+		if err == nil && mm.auditToggle != nil {
+			mm.auditToggle(ctx, name, true)
+		}
+	}()
 	mm.toggleMu.Lock()
 	defer mm.toggleMu.Unlock()
 
@@ -503,9 +373,6 @@ func (mm *ModuleManager) Enable(ctx context.Context, name string) error {
 	return nil
 }
 
-// setEnabled persists a toggle and flips the cache. A process module's
-// toggle goes to its supervisor instead, which writes the desired-state
-// row and wakes the supervise loop to spawn or drain the child.
 func (mm *ModuleManager) setEnabled(ctx context.Context, name string, enabled bool) error {
 	mm.mu.RLock()
 	isProcess := mm.process[name]
@@ -526,18 +393,21 @@ func (mm *ModuleManager) setEnabled(ctx context.Context, name string, enabled bo
 	return nil
 }
 
-// Disable persists the new state and flips the cache. Refuses (fail
-// closed) if any currently-enabled module lists name in DependsOn, no
-// cascade. Serialized by toggleMu alongside Enable.
-func (mm *ModuleManager) Disable(ctx context.Context, name string) error {
+// Disable persists and applies name's disabled state. It errors when name
+// is not registered or an enabled module depends on it; it never cascades.
+func (mm *ModuleManager) Disable(ctx context.Context, name string) (err error) {
+	defer func() {
+		if err == nil && mm.auditToggle != nil {
+			mm.auditToggle(ctx, name, false)
+		}
+	}()
 	mm.toggleMu.Lock()
 	defer mm.toggleMu.Unlock()
 
 	if !mm.hasModule(name) {
 		return fmt.Errorf("module %q is not registered", name)
 	}
-	deps := mm.dependents(name)
-	if len(deps) > 0 {
+	if deps := mm.dependents(name); len(deps) > 0 {
 		return fmt.Errorf("cannot disable module %q: enabled modules %v depend on it", name, deps)
 	}
 	if err := mm.setEnabled(ctx, name, false); err != nil {
@@ -547,52 +417,30 @@ func (mm *ModuleManager) Disable(ctx context.Context, name string) error {
 	return nil
 }
 
-// moduleToggleMessage is the fanout payload for a remote enable/disable.
 type moduleToggleMessage struct {
 	Name    string `json:"name"`
 	Enabled bool   `json:"enabled"`
 }
 
-// publish broadcasts a toggle to other replicas via fanout. No-op when
-// no fanout is attached. A Publish failure is logged at Warn so a dead
-// bus doesn't silently strand stale replicas.
 func (mm *ModuleManager) publish(_ context.Context, name string, enabled bool) {
 	if mm.fanout == nil {
 		return
 	}
 	payload, _ := json.Marshal(moduleToggleMessage{Name: name, Enabled: enabled})
-	envelope := fanout.Wrap(mm.nodeID, payload)
-	if err := mm.fanout.Publish(context.Background(), "gofastr.modules", envelope); err != nil {
+	if err := mm.fanout.Publish(context.Background(), "gofastr.modules", fanout.Wrap(mm.nodeID, payload)); err != nil {
 		log.Printf("WARN: module manager: fanout publish for %q failed: %v: other replicas may be stale until restart", name, err)
 	}
 }
 
-// handleRemoteToggle processes a fanout message from another replica.
-// The message is treated as a REFRESH SIGNAL only: the payload's
-// Enabled field is never trusted directly. Instead the authoritative
-// state is re-read from the store and the cache is set to whatever the
-// store says. This makes message ordering irrelevant (the store is the
-// source of truth) and neuters crafted payloads (they can only trigger
-// a re-read). Unknown module names are ignored so they cannot pollute
-// the cache.
 func (mm *ModuleManager) handleRemoteToggle(raw []byte) {
-	nodeID, body, err := fanout.Unwrap(raw)
-	if err != nil {
+	_, body, ok := fanout.UnwrapForeign(mm.nodeID, raw)
+	if !ok {
 		return
-	}
-	if nodeID == mm.nodeID {
-		return // own publish
 	}
 	var msg moduleToggleMessage
-	if err := json.Unmarshal(body, &msg); err != nil {
+	if json.Unmarshal(body, &msg) != nil || !mm.hasModule(msg.Name) {
 		return
 	}
-	// Ignore names not registered as modules, a crafted or stale
-	// payload must not pollute the cache.
-	if !mm.hasModule(msg.Name) {
-		return
-	}
-	// Re-read authoritative state from the store.
 	state, err := mm.store.Load(context.Background())
 	if err != nil {
 		log.Printf("WARN: module manager: store load on fanout refresh for %q failed: %v: keeping current cache", msg.Name, err)
@@ -602,155 +450,111 @@ func (mm *ModuleManager) handleRemoteToggle(raw []byte) {
 	if v, ok := state[msg.Name]; ok {
 		mm.enabled[msg.Name] = v
 	}
+	pc := mm.processCoordinator
 	mm.mu.Unlock()
-	// Process-module reconcile hook (design §8): a remote toggle is one
-	// of the THREE reconcile sources. After the in-process cache has
-	// been re-read, fan the signal into the per-module supervisor so it
-	// spawns / drains its child. The in-process fail-open WARN above is
-	// deliberately NOT inherited by the process supervisor, it enforces
-	// its own fail-closed state lease.
-	if mm.processCoordinator != nil {
-		mm.processCoordinator.Reconcile(msg.Name)
+	if pc != nil {
+		pc.Reconcile(msg.Name)
 	}
 }
 
-// subscribeFanout registers the manager's fanout listener. Called once
-// at boot when a fanout is attached.
 func (mm *ModuleManager) subscribeFanout() error {
 	if mm.fanout == nil {
 		return nil
 	}
-	_, err := mm.fanout.Subscribe("gofastr.modules", func(payload []byte) {
-		mm.handleRemoteToggle(payload)
-	})
+	_, err := mm.fanout.Subscribe("gofastr.modules", mm.handleRemoteToggle)
 	return err
+}
+
+func countOwned[K comparable](owners map[K]string, name string) int {
+	n := 0
+	for _, mod := range owners {
+		if mod == name {
+			n++
+		}
+	}
+	return n
+}
+
+func (mm *ModuleManager) moduleInfoLocked(name string, entry *moduleEntry) ModuleInfo {
+	m := entry.manifest
+	v, ok := mm.enabled[name]
+	return ModuleInfo{
+		Name:           name,
+		Version:        m.Version,
+		Description:    m.Description,
+		DependsOn:      append([]string{}, m.DependsOn...),
+		MigrationGroup: cmp.Or(m.MigrationGroup, name),
+		Enabled:        !ok || v,
+		EntityCount:    countOwned(mm.entities, name),
+		RouteCount:     countOwned(mm.routes, name),
+		ToolCount:      countOwned(mm.tools, name),
+	}
 }
 
 // List returns introspection info for every registered module.
 func (mm *ModuleManager) List() []ModuleInfo {
 	mm.mu.RLock()
-	defer mm.mu.RUnlock()
+	pc := mm.processCoordinator
+	process := maps.Clone(mm.process)
 	out := make([]ModuleInfo, 0, len(mm.order))
 	for _, name := range mm.order {
-		entry := mm.modules[name]
-		if entry == nil {
-			continue
+		if entry := mm.modules[name]; entry != nil {
+			out = append(out, mm.moduleInfoLocked(name, entry))
 		}
-		m := entry.manifest
-		mg := m.MigrationGroup
-		if mg == "" {
-			mg = name
-		}
-		// Count owned surfaces.
-		var routes, tools, entities int
-		for _, mod := range mm.routes {
-			if mod == name {
-				routes++
-			}
-		}
-		for _, mod := range mm.tools {
-			if mod == name {
-				tools++
-			}
-		}
-		for _, mod := range mm.entities {
-			if mod == name {
-				entities++
-			}
-		}
-		enabled := mm.enabled[name]
-		if _, ok := mm.enabled[name]; !ok {
-			enabled = true
-		}
-		if mm.process[name] {
-			pt, _ := mm.processCoordinator.(processModuleToggler)
-			enabled = pt != nil && pt.DesiredEnabled(name)
-		}
-		info := ModuleInfo{
-			Name:           name,
-			Version:        m.Version,
-			Description:    m.Description,
-			DependsOn:      append([]string{}, m.DependsOn...),
-			MigrationGroup: mg,
-			Enabled:        enabled,
-			EntityCount:    entities,
-			RouteCount:     routes,
-			ToolCount:      tools,
-		}
-		// Process-module introspection (design §8): fill operator-only
-		// fields when a process coordinator is attached. nil/zero for
-		// in-process modules. [ProcessModuleInfo] is additive.
-		if mm.processCoordinator != nil {
-			if pi, ok := mm.processCoordinator.Info(name); ok {
-				info.ProcessState = pi.State.String()
-				info.RestartCount = pi.RestartCount
-				info.ObservedGeneration = pi.ObservedGeneration
-				info.InstanceID = pi.InstanceID
-				info.LastExit = pi.LastExit
-			}
-		}
-		out = append(out, info)
 	}
+	mm.mu.RUnlock()
+
+	applyProcessModuleInfo(out, pc, process)
 	return out
 }
 
-// processModuleCoordinator is the seam between the in-process ModuleManager
-// and a process-module [ProcessModuleSupervisor] (one per replica). The
-// ModuleManager owns the route gate and enable/disable cache; the supervisor
-// owns the per-module-per-replica state machine. When the manager receives a
-// remote-toggle signal it forwards a reconcile nudge; when List() runs it
-// pulls operator introspection. nil when the app has no process modules.
-type processModuleCoordinator interface {
-	// Reconcile nudges the named module's supervise loop. One of three
-	// reconcile sources per design §8 (local enable/disable, remote
-	// toggle, periodic poll).
-	Reconcile(name string)
-
-	// Info returns the operator introspection snapshot for name, or
-	// ok=false if name is not a process module supervised here.
-	Info(name string) (ProcessModuleInfo, bool)
+func applyProcessModuleInfo(out []ModuleInfo, pc processModuleCoordinator, process map[string]bool) {
+	pt, _ := pc.(processModuleToggler)
+	for i := range out {
+		info := &out[i]
+		if process[info.Name] {
+			info.Enabled = pt != nil && pt.DesiredEnabled(info.Name)
+		}
+		if pc == nil {
+			continue
+		}
+		if pi, ok := pc.LocalInfo(info.Name); ok {
+			info.ProcessState = pi.State.String()
+			info.RestartCount = pi.RestartCount
+			info.ObservedGeneration = pi.ObservedGeneration
+			info.InstanceID = pi.InstanceID
+			info.LastExit = pi.LastExit
+		}
+	}
 }
 
-// processModuleToggler is the enable/disable half a process supervisor's
-// coordinator adds to [processModuleCoordinator]. The module manager
-// routes a process module's Enabled read and its Enable/Disable writes
-// through it, so the supervisor's desired-state row is the one source of
-// truth whichever API toggled it.
+type processModuleCoordinator interface {
+	Reconcile(name string)
+	LocalInfo(name string) (ProcessModuleInfo, bool)
+}
+
 type processModuleToggler interface {
-	// DesiredEnabled is this replica's view of the module's desired
-	// state: the supervisor's row as of its last write or reconcile.
 	DesiredEnabled(name string) bool
-	// SetDesiredEnabled writes the desired state and wakes the
-	// supervise loop, which spawns or drains the child.
 	SetDesiredEnabled(ctx context.Context, name string, enabled bool) error
 }
 
-// markProcess records that name is a process module whose enabled state
-// the coordinator owns. Called by App.RegisterProcessModule.
 func (mm *ModuleManager) markProcess(name string) {
 	mm.mu.Lock()
 	mm.process[name] = true
 	mm.mu.Unlock()
 }
 
-// SetProcessCoordinator installs the process-module coordinator. Called
-// once by App wiring (RegisterProcessModule / a With… option); subsequent
-// calls overwrite the prior coordinator. Passing nil disables the hook.
+// SetProcessCoordinator installs, or with nil removes, the process-module
+// coordinator, replacing any earlier one.
 func (mm *ModuleManager) SetProcessCoordinator(pc processModuleCoordinator) {
 	mm.mu.Lock()
 	mm.processCoordinator = pc
 	mm.mu.Unlock()
 }
 
-// ---------------------------------------------------------------------------
-// App integration
-// ---------------------------------------------------------------------------
-
-// RegisterModule validates the name, registers the module as a battery
-// (with deps = Manifest().DependsOn so topo-sort orders module init),
-// and records the manifest in the module manager.
-//
-//	app.RegisterModule(myModule) // registers as battery + records manifest
+// RegisterModule registers m as a battery depending on its DependsOn and
+// records its manifest. It panics after InitPlugins and on a battery
+// registration error.
 func (a *App) RegisterModule(m Module) *App {
 	if a.initialized.Load() {
 		panic(fmt.Sprintf("framework: RegisterModule(%q) called after InitPlugins; register modules before App.Start", m.Name()))
@@ -763,8 +567,5 @@ func (a *App) RegisterModule(m Module) *App {
 	return a
 }
 
-// Modules returns the app's module manager, through which callers can
-// list modules, query enabled state, and toggle modules at runtime.
-func (a *App) Modules() *ModuleManager {
-	return a.modules
-}
+// Modules returns the app's module manager.
+func (a *App) Modules() *ModuleManager { return a.modules }

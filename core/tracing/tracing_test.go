@@ -3,11 +3,14 @@ package tracing_test
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	_ "github.com/lib/pq"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -16,6 +19,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/DonaldMurillo/gofastr/core/tracing"
+	"github.com/DonaldMurillo/gofastr/internal/pgtest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -78,11 +82,8 @@ func TestSQLSpanPerStatement(t *testing.T) {
 	parent.End()
 
 	ins := spanNamed(t, rec, "INSERT")
-	if ins.SpanKind() != trace.SpanKindClient {
-		t.Errorf("kind = %v, want client", ins.SpanKind())
-	}
-	if ins.Parent().SpanID() != parent.SpanContext().SpanID() {
-		t.Error("the INSERT span is not a child of the request span")
+	if ins.SpanKind() != trace.SpanKindClient || ins.Parent().SpanID() != parent.SpanContext().SpanID() {
+		t.Errorf("kind=%v parent=%v want client child of request", ins.SpanKind(), ins.Parent().SpanID())
 	}
 	if v, _ := attr(ins, "db.system.name"); v.AsString() != "sqlite" {
 		t.Errorf("db.system.name = %q", v.AsString())
@@ -90,8 +91,7 @@ func TestSQLSpanPerStatement(t *testing.T) {
 	if v, _ := attr(ins, "db.query.text"); v.AsString() != `INSERT INTO notes (body) VALUES (?)` {
 		t.Errorf("db.query.text = %q", v.AsString())
 	}
-	sel := spanNamed(t, rec, "SELECT")
-	if v, _ := attr(sel, "db.query.text"); v.AsString() != `SELECT count(*) FROM notes WHERE id > ?` {
+	if v, _ := attr(spanNamed(t, rec, "SELECT"), "db.query.text"); v.AsString() != `SELECT count(*) FROM notes WHERE id > ?` {
 		t.Errorf("literal kept in db.query.text: %q", v.AsString())
 	}
 }
@@ -102,9 +102,8 @@ func TestSQLSpanStripsLiterals(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO notes (id, body) VALUES (42, 'it''s secret')`); err != nil {
 		t.Fatal(err)
 	}
-	v, _ := attr(spanNamed(t, rec, "INSERT"), "db.query.text")
-	if got := v.AsString(); strings.Contains(got, "secret") || strings.Contains(got, "42") {
-		t.Errorf("db.query.text = %q keeps a literal", got)
+	if v, _ := attr(spanNamed(t, rec, "INSERT"), "db.query.text"); strings.Contains(v.AsString(), "secret") || strings.Contains(v.AsString(), "42") {
+		t.Errorf("db.query.text = %q keeps a literal", v.AsString())
 	}
 }
 
@@ -171,17 +170,11 @@ func TestTransportSpanAndNoTraceHeader(t *testing.T) {
 	parent.End()
 
 	s := spanNamed(t, rec, "HTTP POST")
-	if s.SpanKind() != trace.SpanKindClient {
-		t.Errorf("kind = %v", s.SpanKind())
+	if s.SpanKind() != trace.SpanKindClient || s.Parent().SpanID() != parent.SpanContext().SpanID() {
+		t.Errorf("kind=%v parent=%v", s.SpanKind(), s.Parent().SpanID())
 	}
-	if s.Parent().SpanID() != parent.SpanContext().SpanID() {
-		t.Error("the client span is not a child of the job span")
-	}
-	if v, _ := attr(s, "http.response.status_code"); v.AsInt64() != http.StatusBadGateway {
-		t.Errorf("status attr = %v", v)
-	}
-	if s.Status().Code != codes.Error {
-		t.Errorf("a 502 is not marked an error")
+	if v, _ := attr(s, "http.response.status_code"); v.AsInt64() != http.StatusBadGateway || s.Status().Code != codes.Error {
+		t.Errorf("status attr=%v code=%v", v, s.Status().Code)
 	}
 	if v, _ := attr(s, "url.full"); strings.Contains(v.AsString(), "s3cret") || !strings.HasSuffix(v.AsString(), "/hook") {
 		t.Errorf("url.full = %q", v.AsString())
@@ -223,5 +216,70 @@ func TestTransportMarksDialErrors(t *testing.T) {
 	}
 	if s := spanNamed(t, rec, "HTTP GET"); s.Status().Code != codes.Error {
 		t.Errorf("status = %v, want error", s.Status())
+	}
+}
+
+type failingTransport struct{ err error }
+
+func (rt failingTransport) RoundTrip(*http.Request) (*http.Response, error) { return nil, rt.err }
+
+func TestTransportErrorPrivacy(t *testing.T) {
+	rec := recordSpans(t)
+	const marker = "private-marker"
+	cause := errors.New("connection failed: " + marker)
+	client := &http.Client{Transport: tracing.Transport(failingTransport{cause})}
+	if _, err := client.Get("https://user:private-marker@example.test/hook?token=private-marker#private-marker"); !errors.Is(err, cause) {
+		t.Fatalf("transport error = %v, want original cause", err)
+	}
+	s := spanNamed(t, rec, "HTTP GET")
+	if s.Status().Code != codes.Error || s.Status().Description != "" {
+		t.Errorf("status = %v, want error without a description", s.Status())
+	}
+	if v, _ := attr(s, "url.full"); v.AsString() != "https://example.test/hook" {
+		t.Errorf("url.full = %q", v.AsString())
+	}
+	if v, _ := attr(s, "error.type"); v.AsString() != fmt.Sprintf("%T", cause) {
+		t.Errorf("error.type = %q", v.AsString())
+	}
+	if strings.Contains(fmt.Sprint(s.Attributes(), s.Events(), s.Status().Description), marker) {
+		t.Error("span contains private request or error data")
+	}
+}
+
+func TestOpenDBErrorHidesTheAddress(t *testing.T) {
+	for _, dsn := range pgtest.UnreadableDSNs {
+		db, err := tracing.OpenDB("postgres", dsn)
+		if err == nil {
+			err = db.Ping()
+			_ = db.Close()
+		}
+		if err == nil {
+			t.Fatalf("%s: connected", dsn)
+		}
+		pgtest.HidesUnreadableDSN(t, dsn, err.Error())
+	}
+}
+
+func TestStatementsReachTheContextThatRanThem(t *testing.T) {
+	db, err := tracing.OpenDB("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	var seen []tracing.Statement
+	ctx := tracing.WithStatements(context.Background(), func(s tracing.Statement) { seen = append(seen, s) })
+	var n int
+	if err := db.QueryRowContext(ctx, "SELECT 41 + ?", 1).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "DELETE FROM missing"); err == nil {
+		t.Fatal("the statement did not fail")
+	}
+	if _, err := db.ExecContext(context.Background(), "SELECT 2"); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 2 || seen[0].Query != "SELECT 41 + ?" || seen[0].Err != nil || seen[1].Query != "DELETE FROM missing" || seen[1].Err == nil {
+		t.Fatalf("statements = %+v", seen)
 	}
 }

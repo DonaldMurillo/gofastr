@@ -1,0 +1,73 @@
+primitive: tracing
+summary: The core/tracing package, which records OpenTelemetry spans on the global TracerProvider for an app's SQL statements, outbound HTTP requests and background jobs; this root owns the shared span helpers and Job.
+code:
+  - core/tracing/tracing.go
+  - core/tracing/job.go
+docs:
+  - framework/docs/content/observability.md
+invariants:
+  - id: tracer-looked-up-per-span
+    rule: Every span is started from the global TracerProvider as it is when the span opens, so a provider installed after a wrapper was built receives that wrapper's spans.
+    enforced_by:
+      - test: core/tracing.TestSweepTracingProviderInstalledAfterWrap
+  - id: client-error-is-a-type
+    rule: A SQL or HTTP client span whose call returned a Go error carries that error's Go type as error.type, an HTTP response of 400 or more without one carries its status code, and both have an empty status description, never the error's message.
+    enforced_by:
+      - test: core/tracing.TestSweepTracingStatusMarksError
+      - test: core/tracing.TestSweepTracingErrorTypeNotMessage
+      - test: core/tracing.TestSQLSpanMarksErrors
+  - id: error-type-sees-through-fmt
+    rule: error.type unwraps only fmt.Errorf %w wrappers, follows the first of several %w operands, and reports *errors.joinError for errors.Join or *errors.errorString for a wrapped errors.New sentinel.
+    applies:
+      - battery/queue/invoke.go
+    enforced_by:
+      - test: core/tracing.TestErrorTypeSeesThroughWrapping
+      - test: core/tracing.TestErrorTypeUnwrapsOnlyFmt
+      - test: battery/queue.TestJobSpanErrorTypeSeesThroughWrapping
+      - test: core/tracing.TestJobSpanCarriesErrorType
+  - id: panic-error-type-is-the-constant
+    rule: Every span that records a panic sets error.type to tracing.ErrorTypePanic, never a literal of its own.
+    applies:
+      - core/middleware/tracing.go
+      - battery/queue/invoke.go
+    enforced_by:
+      - test: core/middleware.TestTracingMarksPanickedSpan
+      - test: battery/queue.TestMemoryJobSpans
+      - test: core/tracing.TestJobSpanCarriesErrorType
+    judge: Does this change set a panic span's error.type from a string literal instead of tracing.ErrorTypePanic?
+  - id: job-is-its-own-trace
+    rule: Job opens an internal root span named by the scrubbed name, parents fn's spans under it, sets fn's error type as error.type with an empty status description (never the error's message), and on a panic sets error.type to tracing.ErrorTypePanic with an empty status description and the panicking function's stack, ends the span and panics on.
+    enforced_by:
+      - test: core/tracing.TestJobIsATraceOfItsOwn
+      - test: core/tracing.TestJobWithNoTracerIsACall
+      - test: core/tracing.TestJobSpanCarriesErrorType
+  - id: span-text-is-scrubbed
+    rule: A span name or attribute built from a request, a statement or a job name has its control bytes scrubbed.
+    enforced_by:
+      - analyzer: controlbytes
+      - test: core/tracing.TestJobIsATraceOfItsOwn
+decisions:
+  - id: client-spans-record-types
+    date: 2026-11-19
+    status: accepted
+    decision: SQL and HTTP client spans record a returned error as its Go type and a failing HTTP status as its code, never a message.
+    rejected:
+      - option: Put the error message in the span status.
+        why: Driver and transport messages routinely quote row values, constraint keys and URLs, and a span store is not where those belong.
+    upholds: [client-error-is-a-type]
+  - id: job-records-error-text
+    date: 2026-11-19
+    status: superseded
+    superseded_by: job-spans-record-metadata-only
+    decision: Job previously wrote fn's error text into its span status description.
+    rejected:
+      - option: Record only the error type, as the client spans do.
+        why: Originally rejected out of concern that *errors.errorString would not be actionable without log correlation.
+  - id: job-spans-record-metadata-only
+    date: 2026-12-09
+    status: accepted
+    decision: Job spans set an empty status description and record only error.type (and bounded stack frames on panic), matching SQL, HTTP, and queue spans per operations/spans-record-types-and-codes-never-error-text.
+    rejected:
+      - option: Keep writing fn's error text or panic text into the Job span status.
+        why: Job errors wrap SQL and HTTP driver messages via %w and reach the telemetry store, admin UI, MCP tools, and OTLP vendors; operator logs correlated by trace_id hold the full message.
+    upholds: [job-is-its-own-trace]

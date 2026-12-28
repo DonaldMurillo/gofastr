@@ -8,89 +8,69 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
+	"github.com/DonaldMurillo/gofastr/framework/i18nui"
 )
-
-// ─── DynamicFormRepeater ────────────────────────────────────────────
-//
-// Add/remove repeating field groups, over headless.Repeater.
-// Server-driven: the "Add" and "Remove" buttons are named submit
-// controls (name="<Name>_add" / name="<Name>_remove") riding the
-// surrounding form, so the no-script page works and the server
-// re-renders with the updated Items list.
 
 // FormRepeaterConfig configures a dynamic repeating field group.
 type FormRepeaterConfig struct {
-	// Name is the repeater group name (used as prefix for field
-	// indexing). Required.
+	// ID is the caller's; empty derives one from Name within Ctx's scope.
+	ID string
+	// Name prefixes the add and remove submit names. Required.
 	Name string
 
-	// Items is the current list of rendered item groups.
-	// Each item is a slice of render.HTML representing one row's fields.
+	// Items holds each row's rendered fields.
 	Items [][]render.HTML
 
-	// MinItems prevents removal below this count. Default 0.
+	// MinItems is the row count below which Remove is disabled.
 	MinItems int
 
-	// MaxItems prevents addition above this count. Default 0 = unlimited.
-	MaxItems int
-
-	// AddLabel is the "Add" button text. Default "Add item".
-	AddLabel string
-
-	// RemoveLabel is the "Remove" button text. Default "Remove".
+	// MaxItems is the row count at which Add is disabled; zero is unlimited.
+	MaxItems    int
+	AddLabel    string
 	RemoveLabel string
-
-	Class string
-
-	// ExtraAttrs forwards additional attributes to the repeater's
-	// root div. Keys the component owns are dropped: class and id
-	// (use Class), data-cui-*, aria-label, and aria-live.
+	// AddIcon / RemoveIcon draw a registered icon inside the built-in Add
+	// or Remove button; AddIconOnly / RemoveIconOnly hide the visible text
+	// while keeping the accessible aria-label.
+	AddIcon        string
+	AddIconOnly    bool
+	RemoveIcon     string
+	RemoveIconOnly bool
+	// Header is optional markup rendered inside the repeater above the
+	// items list (for example, a group title with a custom-placed
+	// RepeaterAddButton when HideAdd is true).
+	Header render.HTML
+	// HideAdd and HideRemove suppress the built-in Add / per-row Remove
+	// buttons so callers can place RepeaterAddButton / RepeaterRemoveButton
+	// anywhere inside the repeater while keeping focus-restore and Enter-key
+	// behavior.
+	HideAdd    bool
+	HideRemove bool
+	Class      string
 	ExtraAttrs html.Attrs
 
-	// Ctx carries the per-request context used to resolve i18n labels
-	// (Add / Remove). When nil, English fallbacks apply.
+	// Ctx resolves the default labels; nil reads English.
 	Ctx context.Context
 }
 
-// formRepeaterClasses dresses headless.Repeater's parts in this
-// package's own vocabulary — the names the registered
-// ui-form-repeater sheet matches.
-//
-// The row's remove and the add control are kit buttons: they wear the
-// button classes (buttonClassTokens, the LoadAlways ui-button sheet)
-// under this component's marker, the way Repeater, ToggleAction and
-// OptimisticAction do — a danger remove on each row (it deletes the
-// row), a secondary add under the list. The ui-form-repeater sheet
-// draws no button of its own. PartDefaultAction is deliberately
-// absent: the hidden default submit must take no class, since the
-// button sheet's display would beat the UA's [hidden] rule.
-var formRepeaterClasses = headless.Classes{
-	headless.PartRoot:           "fui-form-repeater",
-	headless.PartLabel:          "fui-visually-hidden",
-	headless.PartRepeaterItems:  "fui-form-repeater__items",
-	headless.PartRepeaterItem:   "fui-form-repeater__item",
-	headless.PartRepeaterFields: "fui-form-repeater__item-fields",
-	headless.PartActions:        "fui-form-repeater__item-actions",
-	headless.PartDismiss:        buttonClassTokens(ButtonDanger, ButtonSizeDefault) + " fui-form-repeater__remove",
-	headless.PartRepeaterAdd:    buttonClassTokens(ButtonSecondary, ButtonSizeDefault) + " fui-form-repeater__add",
-	headless.PartStatus:         "fui-visually-hidden",
-}
+var formRepeaterClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot: "fui-form-repeater", headless.PartLabel: "fui-visually-hidden",
+		headless.PartRepeaterItems: "fui-form-repeater__items", headless.PartRepeaterItem: "fui-form-repeater__item",
+		headless.PartRepeaterFields: "fui-form-repeater__item-fields",
+		headless.PartActions:        "fui-form-repeater__item-actions",
+		headless.PartDismiss:        buttonClassTokens(ButtonDanger, ButtonSizeDefault) + " fui-form-repeater__remove",
+		headless.PartRepeaterAdd:    buttonClassTokens(ButtonSecondary, ButtonSizeDefault) + " fui-form-repeater__add",
+		headless.PartStatus:         "fui-visually-hidden",
+	}
+}}
 
-// FormRepeater renders a dynamic list of repeating field groups with
-// add/remove controls.
-//
-// Server-driven: clicking "Add" submits name="<Name>_add" value="1",
-// and clicking "Remove" submits name="<Name>_remove" value="<index>".
-// The server processes these and re-renders with the updated Items.
+// FormRepeater renders repeating field groups whose Add submits
+// <Name>_add=1 and whose Remove submits <Name>_remove=<index>.
 func FormRepeater(cfg FormRepeaterConfig) render.HTML {
 	if cfg.Name == "" {
 		panic("ui: FormRepeater requires Name")
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	// D-2: Reject impossible constraint: MinItems > MaxItems.
+	ctx := bgCtx(cfg.Ctx)
 	if cfg.MaxItems > 0 && cfg.MinItems > cfg.MaxItems {
 		panic("ui: FormRepeater MinItems (" + strconv.Itoa(cfg.MinItems) +
 			") must not exceed MaxItems (" + strconv.Itoa(cfg.MaxItems) + ")")
@@ -101,75 +81,180 @@ func FormRepeater(cfg FormRepeaterConfig) render.HTML {
 		items[i] = headless.RepeaterItem{Fields: fields}
 	}
 
+	addLabel := cfg.AddLabel
+	if addLabel == "" {
+		addLabel = i18nui.RepeaterAdd.Text(ctx)
+	}
+	removeLabel := cfg.RemoveLabel
+	if removeLabel == "" {
+		removeLabel = i18nui.RepeaterRemove.Text(ctx)
+	}
+	addContent := repeaterButtonContent("FormRepeater", addLabel, cfg.AddIcon, cfg.AddIconOnly)
+	removeContent := repeaterButtonContent("FormRepeater", removeLabel, cfg.RemoveIcon, cfg.RemoveIconOnly)
+
 	parts := headless.Parts{}
 	if cfg.Class != "" {
 		parts.Attrs = headless.PartAttrs{headless.PartRoot: {"class": cfg.Class}}
 	}
+	classes := formRepeaterClasses.get()
+	if cfg.AddIconOnly || cfg.RemoveIconOnly {
+		classes = cloneClasses(formRepeaterClasses.get())
+		if cfg.AddIconOnly {
+			classes[headless.PartRepeaterAdd] += " fui-button--icon-only"
+		}
+		if cfg.RemoveIconOnly {
+			classes[headless.PartDismiss] += " fui-button--icon-only"
+		}
+	}
 
 	return formRepeaterStyle.WrapHTML(headless.Repeater(headless.RepeaterProps{
+		Name:          cfg.Name,
+		Items:         items,
+		MinItems:      cfg.MinItems,
+		MaxItems:      cfg.MaxItems,
+		AddLabel:      cfg.AddLabel,
+		RemoveLabel:   cfg.RemoveLabel,
+		AddContent:    addContent,
+		RemoveContent: removeContent,
+		Header:        cfg.Header,
+		HideAdd:       cfg.HideAdd,
+		HideRemove:    cfg.HideRemove,
+		AddName:       cfg.Name + "_add",
+		AddValue:      "1",
+		RemoveName:    cfg.Name + "_remove",
+		ID:            scopedControlID(cfg.Ctx, cfg.ID, cfg.Name, "-items"),
+		ExtraAttrs:    headless.Safe(cfg.ExtraAttrs, "class", "id", "role", "aria-label", "aria-live"),
+		Parts:         parts,
+		Strings:       stringsForReadOnly(ctx),
+	}, classes))
+}
+
+func repeaterButtonContent(comp, label, iconName string, iconOnly bool) render.HTML {
+	if iconName == "" && !iconOnly {
+		return ""
+	}
+	aria := ""
+	lbl, icon := buttonIcon(comp, label, iconName, iconOnly, &aria)
+	if icon == "" {
+		return ""
+	}
+	if lbl == "" {
+		return headless.Own(icon)
+	}
+	return headless.Own(render.Join(icon, html.Span(html.TextConfig{}, render.Text(lbl))))
+}
+
+func cloneClasses(in headless.Classes) headless.Classes {
+	out := make(headless.Classes, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
+// RepeaterAddButtonConfig configures a custom-placed Add button for a
+// FormRepeater or Repeater using HideAdd: true.
+type RepeaterAddButtonConfig struct {
+	Name        string
+	Label       string
+	ControlName string
+	Value       string
+	Icon        string
+	IconOnly    bool
+	Variant     ButtonVariant
+	Size        ButtonSize
+	Disabled    bool
+	RPCPath     string
+	Signal      string
+	Class       string
+	ExtraAttrs  html.Attrs
+	Ctx         context.Context
+}
+
+func buildRepeaterButton(fn, label, ariaInit, icon string, iconOnly bool, variant, defaultVariant ButtonVariant, size ButtonSize, rpcPath, signal, class string) (cls, aria string, island headless.Island, content []render.HTML) {
+	if variant == "" {
+		variant = defaultVariant
+	}
+	v := buttonVariant(fn, variant)
+	checkButtonSize(fn, size)
+	aria = ariaInit
+	lbl, resolvedIcon := buttonIcon(fn, label, icon, iconOnly, &aria)
+	cls = buttonClassTokens(v, size)
+	if iconOnly {
+		cls += " fui-button--icon-only"
+	}
+	cls = joinNonEmpty(cls, class)
+	if resolvedIcon != "" {
+		content = append(content, headless.Own(resolvedIcon))
+	}
+	if lbl != "" {
+		content = append(content, render.Text(lbl))
+	}
+	if rpcPath != "" {
+		island = headless.Island{Endpoint: rpcPath, Signal: signal}
+	}
+	return cls, aria, island, content
+}
+
+// RepeaterAddButton renders a button-styled submit wired to
+// headless-collections' add action so callers can place it anywhere inside
+// a FormRepeater or Repeater (for example, in Header).
+func RepeaterAddButton(cfg RepeaterAddButtonConfig) render.HTML {
+	ctx := bgCtx(cfg.Ctx)
+	label := orDefaultStr(cfg.Label, stringsForReadOnly(ctx).RepeaterAdd)
+	cls, aria, island, content := buildRepeaterButton("RepeaterAddButton", label, "", cfg.Icon, cfg.IconOnly, cfg.Variant, ButtonSecondary, cfg.Size, cfg.RPCPath, cfg.Signal, cfg.Class)
+	return buttonStyle.WrapHTML(headless.RepeaterAdd(headless.RepeaterAddProps{
 		Name:        cfg.Name,
-		Items:       items,
-		MinItems:    cfg.MinItems,
-		MaxItems:    cfg.MaxItems,
-		AddLabel:    cfg.AddLabel,
-		RemoveLabel: cfg.RemoveLabel,
-		// The submit names the surrounding form carries: the server
-		// reads these to know which action was clicked.
-		AddName:    cfg.Name + "_add",
-		AddValue:   "1",
-		RemoveName: cfg.Name + "_remove",
-		ID:         cfg.Name,
-		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id", "role", "aria-label", "aria-live"),
-		Parts:      parts,
-		Strings:    StringsFor(ctx),
-	}, formRepeaterClasses))
+		ControlName: cfg.ControlName,
+		Value:       cfg.Value,
+		AriaLabel:   aria,
+		Disabled:    cfg.Disabled,
+		Action:      cfg.RPCPath,
+		Island:      island,
+		ExtraAttrs:  headless.Safe(cfg.ExtraAttrs, "class", "type", "name", "value", "disabled", "aria-label"),
+		Strings:     stringsForReadOnly(ctx),
+	}, headless.Classes{headless.PartRoot: cls}, content...))
+}
+
+// RepeaterRemoveButtonConfig configures a custom-placed per-row Remove
+// button for a FormRepeater or Repeater using HideRemove: true.
+type RepeaterRemoveButtonConfig struct {
+	Name        string
+	Index       int
+	Label       string
+	ControlName string
+	Icon        string
+	IconOnly    bool
+	Variant     ButtonVariant
+	Size        ButtonSize
+	Disabled    bool
+	RPCPath     string
+	Signal      string
+	Class       string
+	ExtraAttrs  html.Attrs
+	Ctx         context.Context
+}
+
+// RepeaterRemoveButton renders a button-styled submit wired to
+// headless-collections' remove action for row Index so callers can place
+// it anywhere inside a repeater row.
+func RepeaterRemoveButton(cfg RepeaterRemoveButtonConfig) render.HTML {
+	ctx := bgCtx(cfg.Ctx)
+	label := orDefaultStr(cfg.Label, i18nui.RepeaterRemove.Text(ctx))
+	cls, aria, island, content := buildRepeaterButton("RepeaterRemoveButton", label, cfg.Label, cfg.Icon, cfg.IconOnly, cfg.Variant, ButtonGhost, cfg.Size, cfg.RPCPath, cfg.Signal, cfg.Class)
+	return buttonStyle.WrapHTML(headless.RepeaterRemove(headless.RepeaterRemoveProps{
+		Name:        cfg.Name,
+		Index:       cfg.Index,
+		ControlName: cfg.ControlName,
+		AriaLabel:   aria,
+		Disabled:    cfg.Disabled,
+		Action:      cfg.RPCPath,
+		Island:      island,
+		ExtraAttrs:  headless.Safe(cfg.ExtraAttrs, "class", "type", "name", "value", "disabled", "aria-label"),
+		Strings:     stringsForReadOnly(ctx),
+	}, headless.Classes{headless.PartRoot: cls}, content...))
 }
 
 func formRepeaterCSS(_ style.Theme) string {
-	// Layout only: the remove and add controls are kit buttons (see
-	// formRepeaterClasses), drawn by the ui-button sheet.
-	return `[data-cui-comp="ui-form-repeater"] {
-  display: grid;
-  gap: var(--spacing-md);
-}
-[data-cui-comp="ui-form-repeater"] .fui-form-repeater__items {
-  display: grid;
-  gap: var(--spacing-md);
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-[data-cui-comp="ui-form-repeater"] .fui-form-repeater__item {
-  display: grid;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-md);
-  border: var(--stroke-thin, 1px) solid var(--color-border);
-  border-radius: var(--radii-md);
-  background: var(--color-surface);
-}
-[data-cui-comp="ui-form-repeater"] .fui-form-repeater__item-fields {
-  display: grid;
-  gap: var(--spacing-sm);
-}
-[data-cui-comp="ui-form-repeater"] .fui-form-repeater__item-actions {
-  display: flex;
-  justify-content: flex-end;
-}
-[data-cui-comp="ui-form-repeater"] .fui-form-repeater__add {
-  justify-self: start;
-}
-/* Scoped copy of the visually-hidden recipe: the group label and the
-   status live region must not be seen on a page that loads only this
-   sheet. */
-[data-cui-comp="ui-form-repeater"] .fui-visually-hidden {
-  position: absolute;
-  inline-size: 1px;
-  block-size: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-}
-`
+	return staticCSS("formRepeater.css")
 }

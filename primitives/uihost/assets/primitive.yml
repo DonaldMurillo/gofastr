@@ -1,0 +1,253 @@
+primitive: uihost.assets
+summary: The app stylesheet, component and bundle CSS, theme variants, the static directory, content-hashed asset URLs, the app icon and the runtime module manifest.
+code:
+  - framework/uihost/css.go
+  - framework/uihost/static.go
+  - framework/uihost/asset_url.go
+  - framework/uihost/asset_revision_linux.go
+  - framework/uihost/asset_revision_darwin.go
+  - framework/uihost/asset_revision_other.go
+  - framework/uihost/asset_revision_linux_test.go
+  - framework/uihost/assetserve.go
+  - framework/uihost/appicon.go
+  - framework/uihost/manifestjs.go
+  - framework/uihost/themevariant.go
+docs:
+  - framework/docs/content/theming.md
+imports:
+  - deny: framework/image
+    from: [framework/uihost]
+    why: framework/image links every image decoder and the WebP encoder, and framework/uihost is in every web app's dependency graph.
+    instead: Derive sized PNG icons in framework/image (image.AppIcons or image.DeriveAppIcons) and pass the map to uihost.WithAppIcons.
+invariants:
+  - id: static-fs-files-can-be-non-seekable
+    rule: A regular file from StaticFS without a seekable handle streams a full response without advertising ranges. Seekable files keep range handling. StaticFS and StaticDir answer If-Match, If-Unmodified-Since, If-None-Match and If-Modified-Since in net/http's order with the same status through core/static's shared rule, reading every field line of If-Match and If-None-Match, 412 for a failed If-Match or If-Unmodified-Since, matching an ETag a wrapper already set on the response strongly for If-Match and weakly for If-None-Match.
+    enforced_by:
+      - test: framework/uihost.TestStaticFSNonSeekingFile
+      - test: framework/uihost.TestStaticFSPreconditionParity
+      - test: framework/uihost.TestStaticPreconditionSplitHeadersParity
+  - id: hidden-reset-spares-until-found
+    rule: The builtin sheet hides every [hidden] element with display none !important except hidden="until-found", which the browser hides itself so find-in-page and fragment links can reveal it.
+    enforced_by:
+      - test: framework/uihost.TestBuiltinCSSHidesHiddenAttribute
+      - test: framework/uihost.TestBuiltinCSSLeavesUntilFoundToTheBrowser
+  - id: hosted-viewport-uses-safe-area
+    rule: A hosted full page opts into safe-area insets through viewport-fit=cover in its viewport metadata.
+    enforced_by:
+      - test: framework/uihost.TestHostedSafeAreaViewport
+  - id: fixed-kit-controls-use-safe-area
+    rule: Focused host and kit skip links, floating notifications and back-to-top controls add the corresponding host safe-area inset to their edge offsets.
+    enforced_by:
+      - test: framework/ui.TestFixedKitControlsRespectSafeArea
+      - test: framework/uihost.TestHostSkipLinkHasSafeArea
+  - id: app-css-root-floor
+    rule: app.css always begins with the theme's :root custom properties, the default theme's when App.Theme is unset, because component CSS references bare var(--*) tokens.
+    enforced_by:
+      - test: framework/uihost.TestUIHostAppCSSAlwaysEmitsRootVars
+  - id: app-css-layer-order
+    rule: app.css puts contributed style fragments after WithCustomCSS, so a screen's contribution overrides the app's base rules.
+    enforced_by:
+      - test: framework/uihost.TestContributedCSSAfterCustomCSS
+  - id: transitions-load-with-the-layer
+    rule: A layout's transition CSS is a component sheet of its own that only pages rendering the layer load; app.css never carries it.
+    enforced_by:
+      - test: framework/uihost.TestLayoutTransitionsLoadWithTheLayer
+  - id: one-page-wide-indicator
+    rule: app.css carries exactly one page-wide navigation indicator, the progress strip by default or the page-loading rule under WithPageLoading.
+    enforced_by:
+      - test: framework/uihost.TestSweepAssetsOnePageWideIndicator
+  - id: intercept-css-only-when-used
+    rule: app.css carries the intercept overlay CSS only when a registered route intercepts.
+    enforced_by:
+      - test: framework/uihost.TestSweepAssetsInterceptCSSOnlyWhenIntercepting
+  - id: app-css-frozen-and-loud
+    rule: The default app.css is composed once per process, and a style.Contribute after that, or a layout whose transition sheet the host's catalog does not list, logs one warning instead of recomposing.
+    enforced_by:
+      - test: framework/uihost.TestSweepAssetsLateContributeWarns
+      - test: framework/uihost.TestLateTransitionLayoutWarns
+  - id: variant-key-addresses-served-css
+    rule: A theme variant's key is the fingerprint of the full app.css served for it, not of its palette alone.
+    enforced_by:
+      - test: framework/uihost.TestThemeVariantKeyAddressesServedCSS
+      - test: framework/uihost.TestAppCSS_VariantKeyCoversCustomCSSNotJustPalette
+  - id: unknown-variant-not-immutable
+    rule: An app.css request naming an unregistered variant gets the app theme with no-cache, never immutable.
+    enforced_by:
+      - test: framework/uihost.TestAppCSS_UnknownVariantFallsBackAndIsNotImmutable
+  - id: variant-isolated-from-caller
+    rule: RegisterThemeVariant stores a deep copy, so a later write to the caller's theme maps or extensions changes neither the served CSS nor the key.
+    enforced_by:
+      - test: framework/uihost.TestAppCSS_VariantIsIsolatedFromCallerMutation
+      - test: framework/uihost.TestAppCSS_VariantComponentsIsolatedFromCallerMutation
+      - test: framework/uihost.TestAppCSS_VariantExtensionsIsolatedFromCallerMutation
+  - id: variant-refcounted-release
+    rule: A variant stays registered until its last registration is released, and the last release evicts its component CSS caches unless its palette is the app theme's.
+    enforced_by:
+      - test: framework/uihost.TestReleaseThemeVariantKeepsAVariantWhileAHolderRemains
+      - test: framework/uihost.TestReleaseThemeVariantEvictsComponentCSSCaches
+      - test: framework/uihost.TestSweepAssetsReleaseKeepsAppThemeCacheForSameTheme
+  - id: variant-lock-before-registry
+    rule: ReleaseThemeVariant calls into core-ui/registry only after releasing the variants lock, so no registry lock is ever held while variants.mu is taken.
+    enforced_by:
+      - check: "no_call_under_lock(variants.mu -> registry.*) in framework/uihost/"
+    judge: Does this change call a core-ui/registry function while holding ds.variants.mu, or take ds.variants.mu from code the registry calls?
+  - id: component-css-follows-request-theme
+    rule: The single-component and the bundle stylesheet both render under the variant ?t= names, falling back to the app theme.
+    enforced_by:
+      - test: framework/uihost.TestEmbedComponentCSSFollowsTheCustomerTheme
+      - test: framework/uihost.TestSweepAssetsBundleFollowsTheRequestTheme
+  - id: sheet-links-name-registered-safe
+    rule: A page links only registered components whose names pass safeComponentName, the data-cui-comp marker charset, so an unknown marker cannot break the bundle or rewrite the sheet path.
+    enforced_by:
+      - test: framework/uihost.TestUnknownMarkerDoesNotBreakTheBundle
+      - test: framework/uihost.TestSweepAssetsSafeComponentName
+  - id: sheet-link-shape
+    rule: A live page links one bundle for two or more sheets, an unbundled page links each sheet with data-cui-style so the runtime does not load it twice, and a sheet only template content needs is prefetched unless already linked.
+    enforced_by:
+      - test: framework/uihost.TestComponentCSS_MultipleComponentsBundleLink
+      - test: framework/uihost.TestSweepAssetsUnbundledPageLinksEachSheet
+      - test: framework/uihost.TestRenderStaticPageMarksComponentStylesheets
+      - test: framework/uihost.TestEagerTemplateSheetNotPrefetched
+  - id: component-css-immutable-only-when-current
+    rule: A component or bundle stylesheet is immutable only when its ?v= equals the current version and, for a bundle, no name was skipped; otherwise it is no-cache.
+    enforced_by:
+      - test: framework/uihost.TestComponentCSS_CacheHeaderImmutableOnlyWhenVMatches
+      - test: framework/uihost.TestSweepAssetsBundleImmutableOnlyAtItsVersion
+      - test: framework/uihost.TestBundleSkipsUnknownNames
+  - id: bundle-skips-unknown-names
+    rule: The bundle endpoint skips a registered-nowhere name instead of answering 404, and 404s only when every name is unknown.
+    enforced_by:
+      - test: framework/uihost.TestBundleSkipsUnknownNames
+  - id: versioned-text-policy
+    rule: Every /__gofastr text asset carries nosniff and a strong ETag answered with 304, is immutable only when ?v= equals its hash, and is never immutable when private.
+    enforced_by:
+      - test: framework/uihost.TestVersionedAssetPolicy
+      - test: framework/uihost.TestScriptHandlerImmutableOnlyWithV
+      - test: framework/uihost.TestScriptHandler304Revalidation
+      - test: framework/uihost.TestAssetRevalidatesETagList
+      - test: framework/uihost.TestScriptHandlerHeadersAndETag
+      - test: framework/uihost.TestActionCacheCommentsMatchPolicy
+      - test: framework/uihost.TestWidgetJSGatedAndVersioned
+      - test: framework/uihost.TestScriptURLRoundTripImmutable
+  - id: asset-url-hash
+    rule: AssetURL appends the content hash of a clean rooted path's file, memoised under mtime, size, inode and ctime only when ctime is at least one second old before hashing or is missing or in the future, and returns any other path unchanged.
+    enforced_by:
+      - test: framework/uihost.TestAssetURLChangesWithContent
+      - test: framework/uihost.TestAssetURLRewriteKeepingModTime
+      - test: framework/uihost.TestAssetVersionMemoization
+      - test: framework/uihost.TestSweepAssetsAssetURLLeavesUncleanPath
+  - id: static-immutable-only-on-served-bytes
+    rule: A static response is immutable only when its ?v= equals the hash of the handle it is served from, and never under gofastr dev, where it is no-store.
+    enforced_by:
+      - test: framework/uihost.TestStaleAssetVersionNotImmutable
+      - test: framework/uihost.TestReplacedFileNotCertified
+      - test: framework/uihost.TestAssetURLRewriteKeepingModTime
+      - test: framework/uihost.TestVersionedAssetNoStoreInDev
+      - test: framework/uihost.TestDevServesStaticWithNoStore
+  - id: static-fs-confined
+    rule: SetStaticFS re-roots an os.DirFS so a symlink out of the directory is refused.
+    enforced_by:
+      - test: framework/uihost.TestSetStaticFS_DirFSSymlinkEscapeRefused
+  - id: static-refuses-dotfiles
+    rule: The static file server refuses dot segments, server config files and Windows alias spellings, except files under .well-known/ that are not dotfiles themselves.
+    enforced_by:
+      - test: framework/uihost.TestStaticRefusesDotfiles
+  - id: static-directory-falls-through
+    rule: A static-FS path naming a directory is not served and falls through to the screens.
+    enforced_by:
+      - test: framework/uihost.TestStaticFSDirectoryFallsThroughToScreen
+  - id: app-icon-serving
+    rule: WithAppIcons serves the configured 32, 180, 192 and 512 px PNG icons, serves the 32 px icon as /favicon.ico and in AppIconAssets, and fills the PWA icons only when none are declared; derivation from a single source image (EXIF orientation and centre square crop) lives opt-in in framework/image.
+    enforced_by:
+      - test: framework/image.TestAppIconsFollowsOrientation
+      - test: framework/image.TestAppIconsCropsNotStretches
+      - test: framework/image.TestAppIconsSquaresNonSquareSource
+      - test: framework/uihost.TestWithAppIconsEmitsHeadLinks
+      - test: framework/uihost.TestWithAppIconsServesPNGs
+      - test: framework/uihost.TestWithAppIconsServesFaviconICO
+      - test: framework/uihost.TestSweepAssetsAppIconAssetsCarryFavicon
+      - test: framework/uihost.TestWithAppIconsFeedsPWAManifest
+      - test: framework/uihost.TestWithAppIconsDoesNotOverrideExplicitPWAIcons
+  - id: app-icon-never-fails-boot
+    rule: An empty, nil, or incomplete WithAppIcons map (including nil returned by image.AppIcons on an undecodable source) logs a warning and leaves the host without icons; it never fails startup.
+    enforced_by:
+      - test: framework/uihost.TestWithAppIconsEmptyOrIncompleteIsSkipped
+      - test: framework/image.TestAppIconsInvalidSourceReturnsNil
+  - id: manifest-served-by-hash
+    rule: manifest.js serves the locale body whose hash ?v= names, searching only the app's locales, and building a body closes script registration.
+    enforced_by:
+      - test: framework/uihost.TestManifestServesBodyByHash
+      - test: framework/uihost.TestManifestFetchClosesScriptRail
+decisions:
+  - id: transitions-are-a-layer-sheet
+    date: 2026-11-17
+    status: accepted
+    decision: NewLayout registers a layout's TransitionCSS as a content-addressed component sheet (cui-vt-<hash>) and the layer root carries its data-cui-comp marker, so the swap that brings the layer in loads it like any component sheet. It registers even after a host froze the catalog (registry.RegisterRuntimeStyle), because catalogs are per host and a later host lists it.
+    rejected:
+      - option: Collect every layout's transitions into app.css.
+        why: Every page then paid for every layout's transitions. Mounting the tracker in the site added about 0.5 KB gzipped to each page and pushed the home page past the first-paint inline budget, so it linked a stylesheet.
+    upholds: [transitions-load-with-the-layer]
+  - id: variants-by-registration
+    date: 2026-11-16
+    status: accepted
+    decision: A request names a theme variant by the content hash of one the host registered and never supplies theme values.
+    rejected:
+      - option: A theme described in the request.
+        why: Theme values reach CSS, so a crafted colour could escape its declaration, and each distinct theme is a fresh render and cache entry an attacker can mint without bound.
+    upholds: [unknown-variant-not-immutable]
+  - id: variant-key-is-the-sheet
+    date: 2026-11-16
+    status: accepted
+    decision: The variant key fingerprints the composed app.css rather than style.ThemeHash.
+    rejected:
+      - option: Key on the palette hash.
+        why: The sheet also carries custom CSS and contributions, so a release changing those under the same palette would reuse an immutable URL for new bytes.
+    upholds: [variant-key-addresses-served-css]
+  - id: variant-release
+    date: 2026-11-16
+    status: accepted
+    decision: Variants are reference counted and released, so a capped variant cache can evict.
+    rejected:
+      - option: A cap that only refuses new registrations.
+        why: The embed shell is unauthenticated, so a stranger could fill a surface's slots and lock out the customer's branding for good.
+    upholds: [variant-refcounted-release]
+  - id: bundle-skips-unknown
+    date: 2026-11-16
+    status: accepted
+    decision: The bundle skips a name this replica does not know and serves the rest, uncached.
+    rejected:
+      - option: Answer 404 for any unknown name.
+        why: A page another replica rendered mid-deploy can name a component this one lacks, and a 404 drops every sheet in the bundle.
+    upholds: [bundle-skips-unknown-names]
+  - id: manifest-external
+    date: 2026-11-16
+    status: accepted
+    decision: Live pages load the catalog, module, behaviour, action and route data from one content-addressed manifest.js placed before runtime.js; static exports and theme-variant pages keep the inline blocks.
+    rejected:
+      - option: Inline the data blocks in every page.
+        why: They cost about 3 KB gzipped of head on every render and full-shell navigation, and the route graph grows with the app.
+    revisit_if: The manifest starts carrying per-user or gated data, which an ungated script cannot.
+  - id: static-dir-through-os-root
+    date: 2026-11-16
+    status: accepted
+    decision: Every static-directory read goes through a rootfs.Root initialised on first use, which reopens an os.Root per operation (rootfs/reopen-per-operation).
+    rejected:
+      - option: A filepath.Abs and HasPrefix check before the open.
+        why: The check is lexical, so a symlinked directory or file served bytes from outside the tree.
+    upholds: [static-fs-confined]
+  - id: app-icon-warns
+    date: 2026-11-16
+    status: accepted
+    decision: A bad image.AppIcons source or incomplete WithAppIcons map is a warning and an iconless host.
+    rejected:
+      - option: Fail startup.
+        why: Icons are decoration, and /favicon.ico still answers 204 without them.
+    upholds: [app-icon-never-fails-boot]
+  - id: app-icon-derivation-lives-in-image
+    date: 2026-12-09
+    status: accepted
+    decision: uihost.WithAppIcons takes pre-rendered PNG bytes keyed by pixel size, while single-source EXIF orientation, square cropping, and resizing live opt-in in framework/image (AppIcons and DeriveAppIcons).
+    rejected:
+      - option: Keep WithAppIcon(source []byte) inside framework/uihost importing framework/image.
+        why: Every web app links framework/uihost, so importing framework/image pulled WebP/TIFF/BMP decoders and encoders into every binary regardless of whether the app derived icons at startup.
+    upholds: [app-icon-serving]

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	coreyaml "github.com/DonaldMurillo/gofastr/core/yaml"
 	"github.com/DonaldMurillo/gofastr/framework/axecov"
 )
@@ -61,52 +62,16 @@ func parseDeferrals(path string, node *coreyaml.Node) ([]Deferral, error) {
 	var out []Deferral
 	seen := map[deferKey]int{}
 	for _, item := range node.List {
-		at := fmt.Sprintf("%s:%d: contracts.defer", path, item.Line)
-		fields := map[string]string{}
-		for _, k := range slices.Sorted(maps.Keys(item.Map)) {
-			v, ok := item.Map[k].Value.(string)
-			if !ok || strings.TrimSpace(v) == "" || strings.IndexFunc(v, unicode.IsControl) >= 0 {
-				return nil, fmt.Errorf("%s: %s must be a non-empty single-line string", at, k)
-			}
-			fields[k] = strings.TrimSpace(v)
+		def, err := parseDeferral(path, item)
+		if err != nil {
+			return nil, err
 		}
-		id := fields["rule"]
-		if r, ok := LookupRule(id); ok {
-			id = r.ID
-		}
-		selector, ok := deferSelectors[id]
-		if !ok {
-			return nil, fmt.Errorf("%s: unknown or non-deferrable rule %q", at, id)
-		}
-		target := fields[selector]
-		if len(fields) != 3 || target == "" || fields["reason"] == "" {
-			return nil, fmt.Errorf("%s: %s requires exactly rule, %s and reason", at, id, selector)
-		}
-		if strings.ContainsAny(target, "*?\t\n") {
-			return nil, fmt.Errorf("%s: use an exact %s, not a glob", at, selector)
-		}
-		switch {
-		case id == RuleUntestedRoute || id == RuleRouteNotExercised:
-			method, pattern, _ := strings.Cut(target, " ")
-			if method == "" || strings.Trim(method, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") != "" || !strings.HasPrefix(pattern, "/") || strings.Contains(pattern, " ") {
-				return nil, fmt.Errorf("%s: route needs METHOD /pattern", at)
-			}
-		case selector == "route":
-			if !strings.HasPrefix(target, "/") || strings.ContainsAny(target, " #") {
-				return nil, fmt.Errorf("%s: expected a page path starting with /", at)
-			}
-		case selector == "hook":
-			entity, hook, _ := strings.Cut(target, " ")
-			if entity == "" || hook == "" || strings.Contains(hook, " ") {
-				return nil, fmt.Errorf("%s: hook needs 'entity hookType'", at)
-			}
-		}
-		key := deferKey{id, target}
+		key := deferKey{def.RuleID, def.Target}
 		if prev := seen[key]; prev != 0 {
-			return nil, fmt.Errorf("%s: duplicate deferral for %s %q (first on line %d)", at, id, target, prev)
+			return nil, fmt.Errorf("%s:%d: duplicate deferral for %s %q (first on line %d)", path, item.Line, def.RuleID, def.Target, prev)
 		}
 		seen[key] = item.Line
-		out = append(out, Deferral{RuleID: id, Selector: selector, Target: target, Reason: fields["reason"], Line: item.Line})
+		out = append(out, def)
 	}
 	return out, nil
 }
@@ -140,62 +105,65 @@ func (r *Report) evaluateDeferrals(p *Pass, active func(Rule) bool, raw []Diagno
 	}
 	byKey := map[deferKey]int{}
 	var axe *axecov.Manifest
-	var axeRead bool
+	if full && slices.ContainsFunc(p.Config.Deferrals, func(d Deferral) bool { return d.RuleID == "accessibility/missing-axe-coverage" }) {
+		axe = r.readAxe(p.Root)
+	}
 	for _, def := range p.Config.Deferrals {
-		// Programmatic callers can construct a Config without parsing YAML.
 		if selector, ok := deferSelectors[def.RuleID]; !ok || selector != def.Selector || def.Target == "" || strings.TrimSpace(def.Reason) == "" {
 			r.Errors = append(r.Errors, fmt.Sprintf("invalid deferral for %q", def.RuleID))
 			continue
 		}
-		req := DeferredRequirement{Deferral: def, Status: "unverified"}
 		rule, ok := LookupRule(def.RuleID)
-		switch {
-		case ok:
-			if !full && !active(rule) {
-				continue
-			}
-			req.Fix = "Check the target and run the relevant tests. " + rule.Fix
-			if rule.Capability == CapSEO {
-				req.Fix = "Run gofastr verify to recheck this public page. " + rule.Fix
-			}
-			key := deferKey{def.RuleID, def.Target}
-			p.mu.Lock()
-			covered := p.covered[key]
-			p.mu.Unlock()
-			if covered && len(r.Errors) == 0 && r.Unparsed == 0 {
-				req.Status = "resolved"
-			}
-			byKey[key] = len(r.Deferred)
-		case !full:
+		if !full && (!ok || !active(rule)) {
 			continue
-		case def.RuleID == "accessibility/missing-axe-coverage":
-			if !axeRead {
-				dir := os.Getenv("GOFASTR_AXE_COVERAGE_DIR")
-				if dir == "" {
-					dir = p.Root
-				}
-				var err error
-				axe, err = axecov.Read(dir)
-				if err != nil && !os.IsNotExist(err) {
-					r.Errors = append(r.Errors, err.Error())
-				}
-				if axe != nil && axe.Version != 1 {
-					r.Errors = append(r.Errors, fmt.Sprintf("unsupported axe coverage version %d", axe.Version))
-					axe = nil
-				}
-				axeRead = true
-			}
-			if axe != nil {
-				req.Status = "open"
-				if len(axe.Pages[def.Target]) > 0 {
-					req.Status = "resolved"
-				}
-			}
-			req.Fix = "Run axetest.Scan against this exact path."
-
 		}
-		r.Deferred = append(r.Deferred, req)
+		key := deferKey{def.RuleID, def.Target}
+		byKey[key] = len(r.Deferred)
+		r.Deferred = append(r.Deferred, r.assessDeferral(def, rule, p.covered[key], axe))
 	}
+	r.matchDeferrals(raw, byKey)
+}
+
+func (r *Report) readAxe(root string) *axecov.Manifest {
+	var axe *axecov.Manifest
+	dir := os.Getenv("GOFASTR_AXE_COVERAGE_DIR")
+	if dir == "" {
+		dir = root
+	}
+	var err error
+	axe, err = axecov.Read(dir)
+	if err != nil && !os.IsNotExist(err) {
+		r.Errors = append(r.Errors, err.Error())
+	}
+	if axe != nil && axe.Version != 1 {
+		r.Errors = append(r.Errors, fmt.Sprintf("unsupported axe coverage version %d", axe.Version))
+		axe = nil
+	}
+
+	return axe
+}
+
+func (r *Report) assessDeferral(def Deferral, rule Rule, covered bool, axe *axecov.Manifest) DeferredRequirement {
+	req := DeferredRequirement{Deferral: def, Status: "unverified"}
+	if def.RuleID == "accessibility/missing-axe-coverage" {
+		req.Fix = "Run axetest.Scan against this exact path."
+		if axe != nil {
+			req.Status = "open"
+			covered = len(axe.Pages[def.Target]) > 0
+		}
+	} else {
+		req.Fix = "Check the target and run the relevant tests. " + rule.Fix
+		if rule.Capability == CapSEO {
+			req.Fix = "Run gofastr verify to recheck this public page. " + rule.Fix
+		}
+	}
+	if covered && len(r.Errors) == 0 && r.Unparsed == 0 {
+		req.Status = "resolved"
+	}
+	return req
+}
+
+func (r *Report) matchDeferrals(raw []Diagnostic, byKey map[deferKey]int) {
 	// Inspect raw matches too. Exemptions, line waivers and the baseline
 	// cannot discharge a production obligation.
 	for _, d := range raw {
@@ -251,5 +219,57 @@ func (r *Report) FormatDeferred() string {
 			fmt.Fprintf(&b, "      %s\n", d.Fix)
 		}
 	}
-	return sanitizeText(b.String())
+	return textsafe.ScrubTerminal(b.String())
+}
+
+func parseDeferral(path string, item *coreyaml.Node) (Deferral, error) {
+	at := fmt.Sprintf("%s:%d: contracts.defer", path, item.Line)
+	fields := map[string]string{}
+	for _, k := range slices.Sorted(maps.Keys(item.Map)) {
+		v, ok := item.Map[k].Value.(string)
+		if !ok || strings.TrimSpace(v) == "" || strings.IndexFunc(v, unicode.IsControl) >= 0 {
+			return Deferral{}, fmt.Errorf("%s: %s must be a non-empty single-line string", at, k)
+		}
+		fields[k] = strings.TrimSpace(v)
+	}
+	id := fields["rule"]
+	if r, ok := LookupRule(id); ok {
+		id = r.ID
+	}
+	selector, ok := deferSelectors[id]
+	if !ok {
+		return Deferral{}, fmt.Errorf("%s: unknown or non-deferrable rule %q", at, id)
+	}
+	target := fields[selector]
+	if len(fields) != 3 || target == "" || fields["reason"] == "" {
+		return Deferral{}, fmt.Errorf("%s: %s requires exactly rule, %s and reason", at, id, selector)
+	}
+
+	if err := checkTarget(at, id, selector, target); err != nil {
+		return Deferral{}, err
+	}
+	return Deferral{RuleID: id, Selector: selector, Target: target, Reason: fields["reason"], Line: item.Line}, nil
+}
+
+func checkTarget(at, id, selector, target string) error {
+	if strings.ContainsAny(target, "*?\t\n") {
+		return fmt.Errorf("%s: use an exact %s, not a glob", at, selector)
+	}
+	switch {
+	case id == RuleUntestedRoute || id == RuleRouteNotExercised:
+		method, pattern, _ := strings.Cut(target, " ")
+		if method == "" || strings.Trim(method, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") != "" || !strings.HasPrefix(pattern, "/") || strings.Contains(pattern, " ") {
+			return fmt.Errorf("%s: route needs METHOD /pattern", at)
+		}
+	case selector == "route":
+		if !strings.HasPrefix(target, "/") || strings.ContainsAny(target, " #") {
+			return fmt.Errorf("%s: expected a page path starting with /", at)
+		}
+	case selector == "hook":
+		entity, hook, _ := strings.Cut(target, " ")
+		if entity == "" || hook == "" || strings.Contains(hook, " ") {
+			return fmt.Errorf("%s: hook needs 'entity hookType'", at)
+		}
+	}
+	return nil
 }

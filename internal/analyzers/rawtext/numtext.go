@@ -6,33 +6,28 @@ import (
 	"go/types"
 
 	"golang.org/x/tools/go/analysis"
+
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/astx"
 )
 
-// numberText reports the call that turns e into Go's digits:
-// strconv.Itoa, FormatInt, FormatUint or FormatFloat, or fmt.Sprint or
-// Sprintf whose every value argument is a plain number. A concatenation
-// is number text when one of its operands is, and a local variable when
-// the function assigns it number text (localNumber): the two-line
-// n := strconv.Itoa(size) hoist reaches the phrase just the same.
-func numberText(pass *analysis.Pass, e ast.Expr) (string, bool) {
+func (u uiReporter) numberText(e ast.Expr) (string, bool) {
 	e = ast.Unparen(e)
 	if bin, ok := e.(*ast.BinaryExpr); ok && bin.Op == token.ADD {
-		if s, ok := numberText(pass, bin.X); ok {
+		if s, ok := u.numberText(bin.X); ok {
 			return s, true
 		}
-		return numberText(pass, bin.Y)
+		return u.numberText(bin.Y)
 	}
 	if id, ok := e.(*ast.Ident); ok {
-		if v, ok := pass.TypesInfo.Uses[id].(*types.Var); ok {
-			if s, ok := localNumber(pass)[v]; ok {
+		if v, ok := u.ctx.pass.TypesInfo.Uses[id].(*types.Var); ok {
+			if s, ok := u.ctx.localNumber[v]; ok {
 				return s, true
 			}
 		}
 	}
-	return numberCall(pass, e)
+	return numberCall(u.ctx.pass, e)
 }
 
-// numberCall is numberText with no variables followed.
 func numberCall(pass *analysis.Pass, e ast.Expr) (string, bool) {
 	e = ast.Unparen(e)
 	if bin, ok := e.(*ast.BinaryExpr); ok && bin.Op == token.ADD {
@@ -45,33 +40,36 @@ func numberCall(pass *analysis.Pass, e ast.Expr) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	pkg, name := callee(pass, call)
+	pkg, name := pkgFunc(pass, call)
 	switch {
 	case pkg == "strconv" && (name == "Itoa" || name == "FormatInt" || name == "FormatUint" || name == "FormatFloat"):
 		return "strconv." + name, true
 	case pkg == "fmt" && (name == "Sprint" || name == "Sprintf"):
-		args := call.Args
-		if name == "Sprintf" && len(args) > 0 {
-			args = args[1:]
+		if fmtNumericArgs(pass, call.Args, name == "Sprintf") {
+			return "fmt." + name, true
 		}
-		if len(args) == 0 {
-			return "", false
-		}
-		for _, a := range args {
-			if !plainNumber(pass, a) {
-				return "", false
-			}
-		}
-		return "fmt." + name, true
 	}
 	return "", false
 }
 
-// plainNumber reports whether e is an integer or float that prints as
-// digits: not a Stringer (a time.Duration prints "1s") or an error.
+func fmtNumericArgs(pass *analysis.Pass, args []ast.Expr, hasFormat bool) bool {
+	if hasFormat && len(args) > 0 {
+		args = args[1:]
+	}
+	if len(args) == 0 {
+		return false
+	}
+	for _, a := range args {
+		if !plainNumber(pass, a) {
+			return false
+		}
+	}
+	return true
+}
+
 func plainNumber(pass *analysis.Pass, e ast.Expr) bool {
 	t := pass.TypesInfo.TypeOf(e)
-	if t == nil || types.Implements(t, errorType) {
+	if t == nil || astx.IsErrorType(t) {
 		return false
 	}
 	if obj, _, _ := types.LookupFieldOrMethod(t, true, nil, "String"); obj != nil {
@@ -83,18 +81,15 @@ func plainNumber(pass *analysis.Pass, e ast.Expr) bool {
 	return ok && b.Info()&(types.IsInteger|types.IsFloat) != 0
 }
 
-// phraseSink reports whether call fills a phrase or template from a
-// params map: Phrase.Text, Translator.T, and i18n's T, Fill,
-// FillContext, NewError and Wrap.
 func phraseSink(pass *analysis.Pass, call *ast.CallExpr) bool {
-	if pkg, name := callee(pass, call); pkg == module+"core/i18n" {
+	if pkg, name := pkgFunc(pass, call); pkg == module+"core/i18n" {
 		switch name {
 		case "T", "Fill", "FillContext", "NewError", "Wrap":
 			return true
 		}
 		return false
 	}
-	fn := calleeFunc(pass, call)
+	fn := astx.Callee(pass, call.Fun)
 	if fn == nil {
 		return false
 	}
@@ -102,26 +97,14 @@ func phraseSink(pass *analysis.Pass, call *ast.CallExpr) bool {
 	if !ok || sig.Recv() == nil {
 		return false
 	}
-	recv := sig.Recv().Type()
-	if p, isPtr := recv.(*types.Pointer); isPtr {
-		recv = p.Elem()
-	}
-	named, ok := types.Unalias(recv).(*types.Named)
+	named, ok := types.Unalias(astx.Deref(sig.Recv().Type())).(*types.Named)
 	if !ok || named.Obj().Pkg() == nil || named.Obj().Pkg().Path() != module+"core/i18n" {
 		return false
 	}
-	switch named.Obj().Name() + "." + fn.Name() {
-	case "Phrase.Text", "Translator.T":
-		return true
-	}
-	return false
+	key := named.Obj().Name() + "." + fn.Name()
+	return key == "Phrase.Text" || key == "Translator.T"
 }
 
-// phraseForwarders lists the package's functions and methods that take
-// a variadic or map parameter and call a phrase sink: a helper such as
-// headless's fill(tpl, kv...), which builds the params map itself. Its
-// call sites are sinks too, or a strconv.Itoa passed to it would reach
-// the phrase unseen.
 func phraseForwarders(pass *analysis.Pass) map[*types.Func]bool {
 	out := map[*types.Func]bool{}
 	for _, f := range pass.Files {
@@ -134,24 +117,30 @@ func phraseForwarders(pass *analysis.Pass) map[*types.Func]bool {
 			if !ok || !takesParams(fn.Type().(*types.Signature)) {
 				continue
 			}
-			ast.Inspect(fd.Body, func(n ast.Node) bool {
-				if call, ok := n.(*ast.CallExpr); ok && phraseSink(pass, call) {
-					out[fn] = true
-				}
-				return !out[fn]
-			})
+			if bodyCallsPhraseSink(pass, fd.Body) {
+				out[fn] = true
+			}
 		}
 	}
 	return out
 }
 
-// takesParams reports whether sig ends in a variadic parameter or takes
-// a map: the two shapes a params-forwarding helper has.
+func bodyCallsPhraseSink(pass *analysis.Pass, body *ast.BlockStmt) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok && phraseSink(pass, call) {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
 func takesParams(sig *types.Signature) bool {
-	ps := sig.Params()
 	if sig.Variadic() {
 		return true
 	}
+	ps := sig.Params()
 	for i := range ps.Len() {
 		if _, ok := ps.At(i).Type().Underlying().(*types.Map); ok {
 			return true
@@ -160,61 +149,126 @@ func takesParams(sig *types.Signature) bool {
 	return false
 }
 
-// calleeFunc is the function or method a call names statically, or nil.
-func calleeFunc(pass *analysis.Pass, call *ast.CallExpr) *types.Func {
-	var id *ast.Ident
-	switch fun := ast.Unparen(call.Fun).(type) {
-	case *ast.SelectorExpr:
-		id = fun.Sel
-	case *ast.Ident:
-		id = fun
-	default:
-		return nil
-	}
-	fn, _ := pass.TypesInfo.Uses[id].(*types.Func)
-	return fn
-}
+const phraseNumMsg = "%s turns a number into Go's digits before the phrase sees it: pass the number itself, which phrase params write in the reader's locale and read to pick the plural form"
 
-// checkPhraseParams reports a stringified number in a params map
-// literal handed straight to a phrase sink, or in any argument of a
-// helper that forwards to one.
 func checkPhraseParams(pass *analysis.Pass, call *ast.CallExpr, ui uiReporter) {
 	forwarded := false
 	if !phraseSink(pass, call) {
-		if forwarded = ui.forwarders[calleeFunc(pass, call)]; !forwarded {
+		fn := astx.Callee(pass, call.Fun)
+		if forwarded = ui.ctx.forwarders[fn]; !forwarded {
 			return
 		}
 	}
 	for _, arg := range call.Args {
 		if forwarded {
-			if fn, ok := numberText(pass, arg); ok {
-				ui.reportf(arg, "%s turns a number into Go's digits before the phrase sees it: pass the number itself, which phrase params write in the reader's locale and read to pick the plural form", fn)
+			if fn, ok := ui.numberText(arg); ok {
+				ui.reportf(arg, phraseNumMsg, fn)
 				continue
 			}
 		}
-		lit, ok := ast.Unparen(arg).(*ast.CompositeLit)
+		checkParamsMapArg(arg, ui)
+	}
+}
+
+func checkParamsMapArg(arg ast.Expr, ui uiReporter) {
+	lit, hoisted, ok := ui.paramsMapArg(arg)
+	if !ok {
+		return
+	}
+	for _, e := range lit.Elts {
+		kv, ok := e.(*ast.KeyValueExpr)
 		if !ok {
 			continue
 		}
-		if _, isMap := pass.TypesInfo.TypeOf(lit).Underlying().(*types.Map); !isMap {
-			continue
-		}
-		for _, e := range lit.Elts {
-			kv, ok := e.(*ast.KeyValueExpr)
-			if !ok {
-				continue
+		if fn, ok := ui.numberText(kv.Value); ok {
+			at := kv.Value
+			if hoisted {
+				at = arg
 			}
-			if fn, ok := numberText(pass, kv.Value); ok {
-				ui.reportf(kv.Value, "%s turns a number into Go's digits before the phrase sees it: pass the number itself, which phrase params write in the reader's locale and read to pick the plural form", fn)
+			ui.reportf(at, phraseNumMsg, fn)
+		}
+	}
+}
+
+func (u uiReporter) paramsMapArg(arg ast.Expr) (lit *ast.CompositeLit, hoisted, ok bool) {
+	e := ast.Unparen(arg)
+	if l, isLit := e.(*ast.CompositeLit); isLit {
+		_, isMap := u.ctx.pass.TypesInfo.TypeOf(l).Underlying().(*types.Map)
+		return l, false, isMap
+	}
+	id, isIdent := e.(*ast.Ident)
+	if !isIdent {
+		return nil, false, false
+	}
+	v, isVar := u.ctx.pass.TypesInfo.Uses[id].(*types.Var)
+	if !isVar {
+		return nil, false, false
+	}
+	if l := u.ctx.localParams[v]; l != nil {
+		return l, true, true
+	}
+	return nil, false, false
+}
+
+func collectLocalParams(pass *analysis.Pass) map[*types.Var]*ast.CompositeLit {
+	out := map[*types.Var]*ast.CompositeLit{}
+	poisoned := map[*types.Var]bool{}
+	for _, f := range astx.ProdFiles(pass) {
+		ast.Inspect(f, func(n ast.Node) bool {
+			scanParamBinding(pass, n, out, poisoned)
+			return true
+		})
+	}
+	for v := range poisoned {
+		delete(out, v)
+	}
+	return out
+}
+
+func scanParamBinding(pass *analysis.Pass, n ast.Node, out map[*types.Var]*ast.CompositeLit, poisoned map[*types.Var]bool) {
+	switch st := n.(type) {
+	case *ast.AssignStmt:
+		scanParamAssign(pass, st, out, poisoned)
+	case *ast.ValueSpec:
+		for i, name := range st.Names {
+			if i < len(st.Values) {
+				recordMapParam(pass, name, st.Values[i], out, poisoned)
 			}
 		}
 	}
 }
 
-// reportNumberText reports number text written into the page, at a
-// render.Text call, a label attribute or a reader-facing field.
+func scanParamAssign(pass *analysis.Pass, st *ast.AssignStmt, out map[*types.Var]*ast.CompositeLit, poisoned map[*types.Var]bool) {
+	for _, l := range st.Lhs {
+		if idx, ok := l.(*ast.IndexExpr); ok {
+			poisonLocal(pass, idx.X, poisoned)
+		}
+	}
+	if (st.Tok == token.ASSIGN || st.Tok == token.DEFINE) && len(st.Lhs) == len(st.Rhs) {
+		for i, l := range st.Lhs {
+			recordMapParam(pass, l, st.Rhs[i], out, poisoned)
+		}
+	}
+}
+
+func recordMapParam(pass *analysis.Pass, lhs, rhs ast.Expr, out map[*types.Var]*ast.CompositeLit, poisoned map[*types.Var]bool) {
+	v := localVarOf(pass, lhs)
+	if v == nil {
+		return
+	}
+	lit, isMap := ast.Unparen(rhs).(*ast.CompositeLit)
+	if isMap {
+		_, isMap = pass.TypesInfo.TypeOf(lit).Underlying().(*types.Map)
+	}
+	if !isMap || out[v] != nil || poisoned[v] {
+		poisoned[v] = true
+		return
+	}
+	out[v] = lit
+}
+
 func reportNumberText(pass *analysis.Pass, e ast.Expr, ui uiReporter, where string) {
-	if fn, ok := numberText(pass, e); ok {
+	if fn, ok := ui.numberText(e); ok {
 		ui.reportf(e, "%s writes %s in Go's digits: write the number with i18n.Number(ctx, n) (or i18n.Percent, i18n.Currency), which follows the reader's locale", fn, where)
 	}
 }

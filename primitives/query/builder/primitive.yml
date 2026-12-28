@@ -1,0 +1,168 @@
+primitive: query.builder
+summary: The SELECT, COUNT, INSERT, UPDATE and DELETE builders, which refuse malformed names and keyword-quote the rest, renumber $N placeholders across WHERE fragments and fold the WHERE connectors into one parenthesized predicate.
+code:
+  - core/query/query.go
+  - core/query/count.go
+  - core/query/delete.go
+  - core/query/insert.go
+  - core/query/update.go
+docs:
+  - framework/docs/content/query-dsl.md
+on_change:
+  - The SQL a chain of only Where calls builds stays byte for byte what it was, since the CRUD layer, the DSL and stored test fixtures compare it.
+invariants:
+  - id: one-column-list
+    rule: The SELECT columns, the Matching SELECT and every RETURNING list render through columnList (accepting *, table.*, integer literals and identifiers), while INSERT columns and UPDATE SET targets accept single unqualified identifiers through sanitizeSingleIdent.
+    enforced_by:
+      - test: core/query.TestEveryBuilderRendersColumnsAlike
+  - id: where-folds-left
+    rule: Each WHERE condition is wrapped in parens and the connectors fold left to right, so an AND after an OR binds to the whole group before it and Where(a).OrWhere(b).Where(c) builds ((a) OR (b)) AND (c), while a chain with no OR before an AND writes no extra parens.
+    enforced_by:
+      - test: core/query.TestWhereConnectorsFoldLeftToRight
+      - test: core/query.TestScopeAfterOrWhereBindsToTheWholePredicate
+      - test: core/query.TestWhereChainsMatchALeftFoldOnSQLite
+      - test: core/query.TestSelect_WhereClausesAreParenthesised
+      - test: core/query.TestCount_WhereClausesAreParenthesised
+      - test: core/query.TestUpdate_WhereClausesAreParenthesised
+      - test: core/query.TestDelete_WhereClausesAreParenthesised
+  - id: placeholders-renumber-by-position
+    rule: Build rewrites each $N placeholder of each condition to the next index in encounter order, whatever its digits, so a repeated $1 is two binds, and the run continues across conditions after any SET values.
+    enforced_by:
+      - test: core/query.TestWhere_PlaceholdersAreRenumberedPositionally
+      - test: core/query.TestWhere_RenumberStartsFromBuilderOffset
+      - test: core/query.TestCursorThenWherePlaceholderOrdering
+      - test: core/query.TestUpdateSetAfterWhereBindsInOrder
+  - id: literals-and-comments-keep-their-dollars
+    rule: A $N inside a single-quoted literal (doubled quotes and, only for an E prefix that starts a token, backslash escapes), a dollar-quoted literal, a double-quoted or backquoted identifier, a -- line comment or a block comment is copied unchanged and takes no index.
+    enforced_by:
+      - test: core/query.TestRenumberLeavesLiteralsAlone
+      - test: core/query.TestWhere_QuotedLiteralNotRenumbered
+      - test: core/query.TestWhere_EscapedQuoteInLiteral
+      - test: core/query.TestKeywordEndingInEDoesNotOpenAnEscapeString
+      - test: core/query.TestRenumberPreservesQuotedIdentifiers
+      - test: core/query.TestRenumberSkipsComments
+      - test: core/query.TestDollarSignsInBareIdentifiers
+  - id: unbalanced-block-comment-closes-at-first-end
+    rule: Block comments nest, but one whose nesting never closes ends at its first */, the reading SQLite executes.
+    enforced_by:
+      - test: core/query.TestUnclosedNestedBlockCommentClosesAtFirstEnd
+  - id: trailing-line-comment-cannot-eat-the-paren
+    rule: A condition that ends inside a -- line comment gets a newline before its closing paren.
+    enforced_by:
+      - test: core/query.TestTrailingLineCommentEndsBeforeTheCloseParen
+  - id: identifier-slots-are-scrubbed
+    rule: Table slots for UPDATE, DELETE, INSERT and COUNT accept single (optionally schema-qualified) identifiers; FROM and JOIN table slots accept an identifier with an optional AS alias or non-keyword alias; INSERT columns and UPDATE SET targets accept single unqualified identifiers; SELECT, Matching and RETURNING columns accept *, table.*, integer literals, identifiers and an identifier followed by ||''; order and cursor slots accept plain, dotted or double-quoted identifiers; any other name renders as a lone ! that neither SQLite nor Postgres parses, so the statement fails instead of reaching the table or column a cleaned name would spell; join predicates scrub control bytes, parens, semicolons and comment markers; and non-ASC/DESC order directions are dropped.
+    enforced_by:
+      - test: core/query.TestSelectFrom_DoesNotInterpolateUnsafeTableName
+      - test: core/query.TestSelectColumns_DoesNotInterpolateUnsafeColumnExpression
+      - test: core/query.TestInsertColumns_DoesNotInterpolateUnsafeColumnName
+      - test: core/query.TestSelectOrder_DoesNotInterpolateUnsafeDirection
+      - test: core/query.TestSelectJoin_DoesNotInterpolateUnsafeJoinPredicate
+      - test: core/query.TestSelectCursor_DoesNotInterpolateUnsafeCursorField
+      - test: core/query.TestColumnScrubNoCommentSmuggle
+      - test: core/query.TestOrderAndCursorBlockSQLInjection
+      - test: core/query.TestOrderIdentQuotingAndKeywords
+      - test: core/query.TestColumnScrubKeepsQuotedMarkers
+      - test: core/query.TestBuildersBlockSQLInjectionWithoutDelimiters
+      - test: core/query.TestMalformedNamesNeverReachAnotherTableOrColumn
+  - id: clean-identifier-scrub-allocates-nothing
+    rule: Scrubbing an identifier that holds nothing to scrub returns it without allocating.
+    enforced_by:
+      - test: core/query.TestSanitizeCleanIdentNoAlloc
+  - id: keyword-names-quoted-in-every-slot
+    rule: A plain or dotted identifier in a builder slot has each keyword part quoted and folded through QuoteKeyword, and every other name is written bare.
+    enforced_by:
+      - test: core/query.TestBuildersQuoteKeywordNames
+      - test: core/query.TestBuildersLeaveOtherNamesBare
+  - id: offset-alone-carries-a-limit
+    rule: An OFFSET without a LIMIT is written after LIMIT math.MaxInt64, which both dialects accept.
+    enforced_by:
+      - test: core/query.TestOffsetWithoutLimitRunsOnSQLite
+  - id: cursor-orders-toward-the-cursor
+    rule: Cursor orders by its field ASC forward and DESC backward, and adds no second order key when the builder already orders by that field.
+    enforced_by:
+      - test: core/query.TestCursorReusesQualifiedKeywordOrder
+      - test: core/query.TestCursorReturnsAdjacentRowWithExistingOrder
+      - test: core/query.TestCursorOrdersInComparisonDirection
+      - test: core/query.TestCursorAddsNoSecondOrderKeyForOrderedColumn
+  - id: builders-own-their-slices
+    rule: A builder copies the slices it is given, and Build returns arguments that neither the caller's slices nor later calls on the builder change.
+    enforced_by:
+      - test: core/query.TestInsertOwnsSlices
+      - test: core/query.TestSelectAndReturningOwnColumns
+      - test: core/query.TestCountAndDeleteResultsOwnArgs
+      - test: core/query.TestUpdateOwnsWhereArgs
+      - test: core/query.TestSweepQueryBuildArgsOutliveLaterWhere
+  - id: empty-insert-writes-default-values
+    rule: An INSERT with no columns and no values is written as INSERT INTO t DEFAULT VALUES.
+    enforced_by:
+      - test: core/query.TestInsertDefaultValues
+  - id: insert-column-and-value-counts-match
+    rule: 'InsertBuilder.Build panics before building SQL if the number of columns differs from the number of values, with the message "query: INSERT <table> has mismatched Columns and Values counts (<column count> columns, <value count> values)".'
+    enforced_by:
+      - test: core/query.TestInsertMismatchedCountsPanics
+  - id: empty-update-panics
+    rule: 'An UPDATE with no Set assignments panics before building SQL with the message "query: UPDATE <table> has no Set assignments", even when WHERE or RETURNING is present.'
+    enforced_by:
+      - test: core/query.TestUpdateWithoutAssignmentsPanics
+decisions:
+  - id: renumber-by-position
+    date: 2026-11-18
+    status: accepted
+    decision: Placeholders are renumbered by encounter order, not mapped by their digits.
+    rejected:
+      - option: Map each original $N to one bind, so a repeated $1 reuses it.
+        why: entity conditions, the DSL and nested-filter subqueries each number from $1 and append their args in order, so composing them needs positional renumbering.
+    upholds: [placeholders-renumber-by-position]
+  - id: scrub-not-refuse
+    date: 2026-11-18
+    status: superseded
+    superseded_by: refuse-malformed-names
+    decision: The builders scrub injection markers out of identifier slots as defense in depth and leave validation to callers through SafeIdent.
+    rejected:
+      - option: Validate every slot and return an error from Build.
+        why: Build returns no error, and slots legitimately hold *, join predicates and expressions a strict identifier check refuses.
+      - option: Quote every slot.
+        why: It would change the SQL of every schema and break slots that hold expressions or already-quoted names.
+  - id: refuse-malformed-names
+    date: 2026-12-26
+    status: accepted
+    decision: A malformed name in any identifier slot renders as a token no supported database parses, so the statement fails closed; Build still returns no error, and join predicates are still scrubbed.
+    rejected:
+      - option: Drop the bytes that are not part of an identifier and use the rest.
+        why: The rest can name another real table or column, so Delete("po-sts") deleted from posts and is_-admin passed a check that refuses is_admin.
+      - option: Return an error from Build.
+        why: It changes the signature every caller uses, and the database already reports the failed statement.
+    upholds: [identifier-slots-are-scrubbed, keyword-names-quoted-in-every-slot]
+  - id: sqlite-reading-of-unclosed-comment
+    date: 2026-11-18
+    status: accepted
+    decision: A block comment whose nesting never closes is read the SQLite way, closing at its first */.
+    rejected:
+      - option: Always nest, as Postgres does.
+        why: Postgres refuses such a fragment as unterminated, so only SQLite runs it, and the nesting read left that SQL's placeholders unrenumbered.
+    upholds: [unbalanced-block-comment-closes-at-first-end]
+  - id: offset-limit-max-int
+    date: 2026-11-18
+    status: accepted
+    decision: An offset alone is written with LIMIT math.MaxInt64.
+    rejected:
+      - option: LIMIT -1 or LIMIT ALL.
+        why: Each is accepted by one dialect only.
+    upholds: [offset-alone-carries-a-limit]
+  - id: preallocate-where-capacity
+    date: 2026-11-18
+    status: accepted
+    decision: Select and Count start their where and arg slices at capacity 4.
+    rejected:
+      - option: Start them nil.
+        why: The CRUD list path adds four or five conditions to each of its count and data builders and paid for every growth step.
+    revisit_if: The CRUD list path stops adding most of its conditions through these builders.
+  - id: reuse-cursor-order-key
+    date: 2026-12-12
+    status: accepted
+    decision: Cursor changes the direction of an existing matching order term in place.
+    rejected:
+      - option: Append the desired direction after the existing order.
+        why: The earlier order term wins, so a one-row page can skip the adjacent record.
+    upholds: [cursor-orders-toward-the-cursor]

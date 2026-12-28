@@ -14,154 +14,94 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/framework/hook"
-	"github.com/DonaldMurillo/gofastr/framework/internal/casing"
+	"github.com/DonaldMurillo/gofastr/internal/casing"
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
 
-// Typed hooks
-//
-// The framework's HookRegistry stores hooks as func(ctx, any) error to keep
-// the declarative path (entity declarations from JSON) untyped. Generated
-// typed repositories want hook callbacks that receive *T directly. The
-// helpers below register an untyped wrapper that marshals the hook payload
-// through *T and back, so existing untyped hooks and new typed ones can
-// coexist on the same entity.
-//
-// Casing: hook payloads inside the framework are snake_cased map[string]any
-// (because unconvertMapKeys runs before hooks fire). Generated structs use
-// JSON tags in camelCase. The wrappers translate via casing.MapToCamel /
-// casing.MapToSnake so json.Marshal/Unmarshal round-trips correctly.
-
 // OnBeforeCreate registers a typed BeforeCreate hook on the entity named
-// `name`. Mutations the callback makes to *T are reflected back into the
-// pending body so the subsequent INSERT picks them up.
+// name. The fields fn changes on *T are written back into the body to insert.
 func OnBeforeCreate[T any](app *App, name string, fn func(ctx context.Context, value *T) error) {
-	app.HookRegistry(name).RegisterHook(hook.BeforeCreate, func(ctx context.Context, data any) error {
-		var v T
-		if err := unmarshalHookPayload(data, &v); err != nil {
-			return &hookBodyError{err: err}
-		}
-		before := snapshotDeepCopy(v)
-		if err := fn(ctx, &v); err != nil {
-			return err
-		}
-		if m, ok := data.(map[string]any); ok {
-			return mergeStructIntoMap(&before, &v, m)
-		}
-		return nil
-	})
+	registerEntityHook(app, name, hook.BeforeCreate, true, fn)
 }
 
-// OnAfterCreate registers a typed AfterCreate hook. The callback receives
-// the just-inserted row (already includes server-generated fields like id).
-// Mutations are reflected back into the response body: the hook payload is
-// the live result map the crud layer serialises into the HTTP response, so
-// clearing a field here (e.g. redacting a secret) changes what the caller
-// reads. The stored row is unaffected. Create has already committed it.
+// OnAfterCreate registers a typed AfterCreate hook on the inserted row. The
+// fields fn changes reach the response, not the stored row. It runs
+// before commit; an error rolls back the write.
 func OnAfterCreate[T any](app *App, name string, fn func(ctx context.Context, value *T) error) {
-	app.HookRegistry(name).RegisterHook(hook.AfterCreate, func(ctx context.Context, data any) error {
-		var v T
-		if err := unmarshalHookPayload(data, &v); err != nil {
-			return err
-		}
-		before := snapshotDeepCopy(v)
-		if err := fn(ctx, &v); err != nil {
-			return err
-		}
-		if m, ok := data.(map[string]any); ok {
-			return mergeStructIntoMap(&before, &v, m)
-		}
-		return nil
-	})
+	registerEntityHook(app, name, hook.AfterCreate, false, fn)
 }
 
-// OnBeforeUpdate registers a typed BeforeUpdate hook. *T is sparse, it
-// holds whatever the caller sent, not the full row.
+// OnBeforeUpdate registers a typed BeforeUpdate hook. *T holds only what
+// the caller sent; the fields fn changes are written back into the update.
 func OnBeforeUpdate[T any](app *App, name string, fn func(ctx context.Context, value *T) error) {
-	app.HookRegistry(name).RegisterHook(hook.BeforeUpdate, func(ctx context.Context, data any) error {
-		var v T
-		if err := unmarshalHookPayload(data, &v); err != nil {
-			return &hookBodyError{err: err}
-		}
-		before := snapshotDeepCopy(v)
-		if err := fn(ctx, &v); err != nil {
-			return err
-		}
-		if m, ok := data.(map[string]any); ok {
-			return mergeStructIntoMap(&before, &v, m)
-		}
-		return nil
-	})
+	registerEntityHook(app, name, hook.BeforeUpdate, true, fn)
 }
 
-// OnAfterUpdate registers a typed AfterUpdate hook receiving the post-update
-// row. Mutations are reflected back into the response body, exactly like
-// OnAfterCreate: the hook payload is the live result map the crud layer
-// serialises into the HTTP response, so clearing a field here redacts it from
-// what the caller reads. The stored row is unaffected.
+// OnAfterUpdate registers a typed AfterUpdate hook on the updated row. The
+// fields fn changes reach the response, not the stored row.
 func OnAfterUpdate[T any](app *App, name string, fn func(ctx context.Context, value *T) error) {
-	app.HookRegistry(name).RegisterHook(hook.AfterUpdate, func(ctx context.Context, data any) error {
-		var v T
-		if err := unmarshalHookPayload(data, &v); err != nil {
-			return err
-		}
-		before := snapshotDeepCopy(v)
-		if err := fn(ctx, &v); err != nil {
-			return err
-		}
-		if m, ok := data.(map[string]any); ok {
-			return mergeStructIntoMap(&before, &v, m)
-		}
-		return nil
-	})
+	registerEntityHook(app, name, hook.AfterUpdate, false, fn)
 }
 
-// OnBeforeDelete registers a typed BeforeDelete hook. The payload is the
-// record id; no generic parameter needed.
+// OnBeforeDelete registers a typed BeforeDelete hook on the record id.
 func OnBeforeDelete(app *App, name string, fn func(ctx context.Context, id string) error) {
 	registerIDHook(app, name, hook.BeforeDelete, "BeforeDelete", fn)
 }
 
-// OnAfterDelete registers a typed AfterDelete hook. Same shape as
-// OnBeforeDelete.
+// OnAfterDelete registers a typed AfterDelete hook on the record id.
 func OnAfterDelete(app *App, name string, fn func(ctx context.Context, id string) error) {
 	registerIDHook(app, name, hook.AfterDelete, "AfterDelete", fn)
 }
 
-// OnBeforeList registers a typed BeforeList hook. The callback receives
-// the framework's *hook.ListPayload directly so callers can append WHERE
-// clauses (p.AddWhere) without type-asserting from any. Symmetric with
-// OnBeforeCreate/OnBeforeUpdate.
+// OnBeforeList registers a typed BeforeList hook on the *hook.ListPayload.
 func OnBeforeList(app *App, name string, fn func(ctx context.Context, p *hook.ListPayload) error) {
 	registerPayloadHook(app, name, hook.BeforeList, "BeforeList", fn)
 }
 
-// OnAfterList registers a typed AfterList hook. The callback receives
-// the *hook.ListPayload with Results populated, mutate the slice in
-// place to redact / drop rows.
+// OnAfterList registers a typed AfterList hook on the *hook.ListPayload,
+// Results filled in; changing them changes the response.
 func OnAfterList(app *App, name string, fn func(ctx context.Context, p *hook.ListPayload) error) {
 	registerPayloadHook(app, name, hook.AfterList, "AfterList", fn)
 }
 
-// OnBeforeGet registers a typed BeforeGet hook. The callback receives
-// *hook.GetPayload; ID is the request's path-value and AddWhere lets
-// the host scope the lookup (mismatch → 404).
+// OnBeforeGet registers a typed BeforeGet hook on the *hook.GetPayload; a
+// row its AddWhere excludes answers 404.
 func OnBeforeGet(app *App, name string, fn func(ctx context.Context, p *hook.GetPayload) error) {
 	registerPayloadHook(app, name, hook.BeforeGet, "BeforeGet", fn)
 }
 
-// OnAfterGet registers a typed AfterGet hook. The callback receives
-// *hook.GetPayload with Result populated, mutate the map in place to
-// redact fields before the response is serialised.
+// OnAfterGet registers a typed AfterGet hook on the *hook.GetPayload,
+// Result filled in; changing it changes the response.
 func OnAfterGet(app *App, name string, fn func(ctx context.Context, p *hook.GetPayload) error) {
 	registerPayloadHook(app, name, hook.AfterGet, "AfterGet", fn)
 }
 
-// registerPayloadHook registers a typed hook whose payload is a framework
-// pointer type (*hook.ListPayload, *hook.GetPayload): the wrapper asserts
-// the concrete payload and forwards it, refusing nil or foreign types
-// with an error naming the drift. It replaces the four former per-hook
-// copies inside OnBeforeList / OnAfterList / OnBeforeGet / OnAfterGet.
+// registerEntityHook registers a typed hook on the entity named name: the
+// payload is decoded into a T, fn runs on it, and the fields fn changed are
+// merged back into the payload map under their wire keys. fromBody marks a
+// Before hook, whose payload is the request body, so a decode failure
+// answers 400 with the hook_body_type phrase; an After hook decodes a
+// stored row and returns the decode error unchanged.
+func registerEntityHook[T any](app *App, name string, ht hook.HookType, fromBody bool, fn func(ctx context.Context, value *T) error) {
+	app.HookRegistry(name).RegisterHook(ht, func(ctx context.Context, data any) error {
+		var v T
+		if err := unmarshalHookPayload(data, &v); err != nil {
+			if fromBody {
+				return &hookBodyError{err: err}
+			}
+			return err
+		}
+		before := snapshotDeepCopy(v)
+		if err := fn(ctx, &v); err != nil {
+			return err
+		}
+		if m, ok := data.(map[string]any); ok {
+			return mergeStructIntoMap(&before, &v, m)
+		}
+		return nil
+	})
+}
+
 func registerPayloadHook[P any](app *App, name string, ht hook.HookType, label string, fn func(ctx context.Context, p *P) error) {
 	app.HookRegistry(name).RegisterHook(ht, func(ctx context.Context, data any) error {
 		p, ok := data.(*P)
@@ -172,9 +112,6 @@ func registerPayloadHook[P any](app *App, name string, ht hook.HookType, label s
 	})
 }
 
-// registerIDHook registers a typed hook whose payload is the record id
-// (BeforeDelete / AfterDelete). It replaces the two former per-hook
-// copies inside OnBeforeDelete / OnAfterDelete.
 func registerIDHook(app *App, name string, ht hook.HookType, label string, fn func(ctx context.Context, id string) error) {
 	app.HookRegistry(name).RegisterHook(ht, func(ctx context.Context, data any) error {
 		id, ok := data.(string)
@@ -185,15 +122,8 @@ func registerIDHook(app *App, name string, ht hook.HookType, label string, fn fu
 	})
 }
 
-// hookBodyPhrase is what a client reads when a typed Before hook cannot
-// decode the write body into its struct.
 var hookBodyPhrase = i18n.Define("framework.hook_body_type", "a value in the request body does not match its field's type")
 
-// hookBodyError is a typed Before hook's failure to decode the body. The
-// crud layer answers a Before hook's error with a 400 carrying its text,
-// and encoding/json's text names the hook's Go struct and field types.
-// The response carries the phrase; Error and Unwrap keep the detail for
-// logs and errors.As.
 type hookBodyError struct{ err error }
 
 func (e *hookBodyError) Error() string { return e.err.Error() }
@@ -202,10 +132,6 @@ func (e *hookBodyError) Unwrap() error { return e.err }
 // Phrased implements i18n.Phrased.
 func (e *hookBodyError) Phrased() (i18n.Phrase, map[string]any) { return hookBodyPhrase, nil }
 
-// unmarshalHookPayload converts the framework's hook payload (snake-cased
-// map[string]any for create/update, string for delete) into a typed value.
-// Maps are pre-converted to camelCase so json tags on generated structs line
-// up.
 func unmarshalHookPayload(data any, dest any) error {
 	if m, ok := data.(map[string]any); ok {
 		b, err := json.Marshal(hookDecodeKeys(m))
@@ -214,8 +140,6 @@ func unmarshalHookPayload(data any, dest any) error {
 		}
 		return decodeHookJSON(b, dest)
 	}
-	// Non-map payload (e.g. delete passes a string id), round-trip through
-	// JSON so callers can use *string or even custom typed wrappers.
 	b, err := json.Marshal(data)
 	if err != nil {
 		return err
@@ -223,16 +147,6 @@ func unmarshalHookPayload(data any, dest any) error {
 	return jsonexact.Unmarshal(b, dest)
 }
 
-// hookDecodeKeys is the payload a typed hook's T decodes from: every key
-// under its own spelling, its camelCase spelling and its snake_case one.
-// The payload is snake_cased for a Before hook and keyed by wire names
-// (camelCase by default) for an After hook, and T may tag its fields in
-// either case. Offering only the camelCase spelling left a field tagged
-// `json:"is_admin"` zero: the hook read false for a body that said true,
-// and its `IsAdmin = false` override compared equal to the zero it
-// started from, so the merge skipped it and the client's true was
-// written. An alias never replaces a key the payload holds itself.
-// mergeFields writes a change back under the payload's own key.
 func hookDecodeKeys(m map[string]any) map[string]any {
 	out := make(map[string]any, len(m)*2)
 	maps.Copy(out, m)
@@ -246,45 +160,117 @@ func hookDecodeKeys(m map[string]any) map[string]any {
 	return out
 }
 
-// snapshotDeepCopy returns a deep copy of v via a JSON round-trip, so the
-// map, slice, and pointer fields of the snapshot stop aliasing v's. A
-// shallow struct copy (`before := v`) shares those backing stores, so an
-// in-place mutation by the hook callback (delete v.Meta[k], v.Tags[0]=…,
-// v.Profile.Secret="") leaves before and v DeepEqual at merge time and the
-// changed field is skipped: the client's original nested value survives
-// into the persisted row / response while the host believes its hook
-// redacted it. Round-tripping through JSON is the same translation
-// unmarshalHookPayload already performs, so any *T this wrapper can
-// unmarshal can also be snapshotted. On any marshal failure it degrades to
-// the shallow copy (the previous behaviour) rather than refusing the hook.
 func snapshotDeepCopy[T any](v T) T {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return v
+	if b, err := json.Marshal(v); err == nil {
+		var out T
+		if err := decodeHookJSON(b, &out); err == nil {
+			return out
+		}
 	}
-	var out T
-	if err := decodeHookJSON(b, &out); err != nil {
-		return v
-	}
-	return out
+	src := reflect.ValueOf(&v).Elem()
+	out := reflect.New(src.Type()).Elem()
+	out.Set(deepCopyValue(src, map[copyKey]reflect.Value{}))
+	return out.Interface().(T)
 }
 
-// decodeHookJSON decodes b into dest with every JSON number exact: where
-// dest holds an interface value (a map[string]any field, an []any), an
-// integer literal lands as int64 and any other as float64, the types the
-// untyped hook body carries. json.Unmarshal read each as a float64, so a
-// hook that edited a JSON field wrote 9007199254740993 back as
-// 9007199254740992.
-func decodeHookJSON(b []byte, dest any) error {
-	return jsonexact.Decode(b, dest, exactHookNumber)
+// copyKey identifies a reference already copied: a *T and a *int at one
+// address, or a slice and its prefix, are different references.
+type copyKey struct {
+	addr uintptr
+	typ  reflect.Type
+	n    int
 }
 
-// exactHookNumber is n as int64 when it is an integer literal in range,
-// else as float64. An integer float64 would round (past int64, or spelled
-// with an exponent) stays the json.Number, as the crud body decode keeps
-// it, so a hook that edits a neighbouring key does not rewrite its digits.
-// A literal out of float64's range (1e400) is an error, as json.Unmarshal
-// reports it.
+func deepCopyValue(v reflect.Value, seen map[copyKey]reflect.Value) reflect.Value {
+	switch v.Kind() {
+	case reflect.Pointer:
+		return deepCopyPointer(v, seen)
+	case reflect.Map:
+		return deepCopyMap(v, seen)
+	case reflect.Slice:
+		return deepCopySlice(v, seen)
+	case reflect.Array:
+		cp := reflect.New(v.Type()).Elem()
+		for i := range v.Len() {
+			cp.Index(i).Set(deepCopyValue(v.Index(i), seen))
+		}
+		return cp
+	case reflect.Struct:
+		cp := reflect.New(v.Type()).Elem()
+		cp.Set(v)
+		copyStructFields(cp, v, seen)
+		return cp
+	case reflect.Interface:
+		if v.IsNil() {
+			return v
+		}
+		cp := reflect.New(v.Type()).Elem()
+		cp.Set(deepCopyValue(v.Elem(), seen))
+		return cp
+	}
+	return v
+}
+
+func deepCopyPointer(v reflect.Value, seen map[copyKey]reflect.Value) reflect.Value {
+	if v.IsNil() {
+		return v
+	}
+	key := copyKey{v.Pointer(), v.Type(), 0}
+	if cp, ok := seen[key]; ok {
+		return cp
+	}
+	cp := reflect.New(v.Type().Elem())
+	seen[key] = cp
+	cp.Elem().Set(deepCopyValue(v.Elem(), seen))
+	return cp
+}
+
+func deepCopyMap(v reflect.Value, seen map[copyKey]reflect.Value) reflect.Value {
+	if v.IsNil() {
+		return v
+	}
+	key := copyKey{v.Pointer(), v.Type(), 0}
+	if cp, ok := seen[key]; ok {
+		return cp
+	}
+	cp := reflect.MakeMapWithSize(v.Type(), v.Len())
+	seen[key] = cp
+	for iter := v.MapRange(); iter.Next(); {
+		cp.SetMapIndex(iter.Key(), deepCopyValue(iter.Value(), seen))
+	}
+	return cp
+}
+
+func deepCopySlice(v reflect.Value, seen map[copyKey]reflect.Value) reflect.Value {
+	if v.IsNil() {
+		return v
+	}
+	key := copyKey{v.Pointer(), v.Type(), v.Len()}
+	if cp, ok := seen[key]; ok {
+		return cp
+	}
+	cp := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+	seen[key] = cp
+	for i := range v.Len() {
+		cp.Index(i).Set(deepCopyValue(v.Index(i), seen))
+	}
+	return cp
+}
+
+// copyStructFields deep-copies every settable field, and descends into
+// an unexported embedded struct, whose exported fields stay settable.
+func copyStructFields(cp, v reflect.Value, seen map[copyKey]reflect.Value) {
+	for i := range v.NumField() {
+		if f := cp.Field(i); f.CanSet() {
+			f.Set(deepCopyValue(v.Field(i), seen))
+		} else if f.Kind() == reflect.Struct {
+			copyStructFields(f, v.Field(i), seen)
+		}
+	}
+}
+
+func decodeHookJSON(b []byte, dest any) error { return jsonexact.Decode(b, dest, exactHookNumber) }
+
 func exactHookNumber(n json.Number) (any, error) {
 	if i, err := n.Int64(); err == nil {
 		return i, nil
@@ -299,101 +285,79 @@ func exactHookNumber(n json.Number) (any, error) {
 	return f, nil
 }
 
-// mergeStructIntoMap reflects struct mutations from the typed Before-hook
-// callback back into the snake-cased payload map. It diffs the pre-hook
-// struct (`before`) against the post-hook struct (`after`) and writes back
-// ONLY the fields the hook actually changed, including changes TO a zero
-// value (false, 0, "").
-//
-// Why not just marshal `after`: generated structs tag every field
-// `,omitempty` (cmd/gofastr/internal/appgen/generate.go), so json.Marshal silently drops a
-// field a defensive hook forced to its zero value. Relying on that
-// marshalling makes a hook that does `value.IsAdmin = false` (to override
-// attacker-supplied is_admin=true) a no-op, the client's value survives
-// into the SET clause. The diff is computed via reflection on the struct
-// fields so a forced-zero override lands in dest, while untouched fields on
-// a sparse BeforeUpdate body are left alone (we don't add fields the hook
-// never touched). Only top-level fields are merged.
 func mergeStructIntoMap(before, after any, dest map[string]any) error {
 	bv := reflect.Indirect(reflect.ValueOf(before))
 	av := reflect.Indirect(reflect.ValueOf(after))
 	if !bv.IsValid() || !av.IsValid() || av.Kind() != reflect.Struct || bv.Type() != av.Type() {
-		// Fall back to the additive marshal merge for non-struct payloads.
 		return marshalMergeIntoMap(after, dest)
 	}
 	return mergeFields(bv, av, slices.Sorted(maps.Keys(dest)), dest)
 }
 
-// mergeFields writes each field JSON would encode that differs between
-// bv and av into dest. The field set is encoding/json's: fields promoted
-// from an embedded struct whose tag gives no name count, whether or not
-// its type is exported, and a name held by several fields goes to the
-// shallowest, then to the one tagged with it, else to none. So a hook
-// writing an embedded field an outer one shadows changes nothing, as it
-// would change nothing in the JSON. A field under a nil embedded pointer
-// reads as its zero value, so a hook that drops one clears the fields it
-// promoted.
+type wireCache struct {
+	bv, av       reflect.Value
+	wireB, wireA map[string]json.RawMessage
+}
+
+func (w *wireCache) changedJSON(f jsonField) ([]byte, bool, error) {
+	if ov, nv := fieldOrZero(w.bv, f.index), fieldOrZero(w.av, f.index); ov.CanInterface() && nv.CanInterface() {
+		if reflect.DeepEqual(ov.Interface(), nv.Interface()) {
+			return nil, false, nil
+		}
+		b, err := json.Marshal(nv.Interface())
+		return b, true, err
+	}
+	if w.wireA == nil {
+		var err error
+		if w.wireB, err = encodeWire(w.bv); err != nil {
+			return nil, false, err
+		}
+		if w.wireA, err = encodeWire(w.av); err != nil {
+			return nil, false, err
+		}
+	}
+	if bytes.Equal(w.wireB[f.name], w.wireA[f.name]) {
+		return nil, false, nil
+	}
+	if b := w.wireA[f.name]; b != nil {
+		return b, true, nil
+	}
+	return []byte("null"), true, nil
+}
+
 func mergeFields(bv, av reflect.Value, keys []string, dest map[string]any) error {
-	var wireB, wireA map[string]json.RawMessage
+	wc := wireCache{bv: bv, av: av}
 	for _, f := range jsonFields(av.Type()) {
-		var b []byte
-		// A nil pointer on one side gives a readable zero value while the
-		// other side still holds the unexported field, so both must read.
-		if ov, nv := fieldOrZero(bv, f.index), fieldOrZero(av, f.index); ov.CanInterface() && nv.CanInterface() {
-			oldVal := ov.Interface()
-			newVal := nv.Interface()
-			if reflect.DeepEqual(oldVal, newVal) {
-				continue // hook left this field untouched, don't widen the body
-			}
-			// Round-trip the new value through JSON so it matches the shape
-			// the untyped path expects (integers as int64, other numbers as
-			// float64, time as RFC3339, etc.).
-			var err error
-			if b, err = json.Marshal(newVal); err != nil {
-				return err
-			}
-		} else {
-			// An unexported embedded struct named by its tag: reflection
-			// cannot read it out, so read its key from the encoded struct.
-			if wireA == nil {
-				var err error
-				if wireB, err = encodeWire(bv); err != nil {
-					return err
-				}
-				if wireA, err = encodeWire(av); err != nil {
-					return err
-				}
-			}
-			if bytes.Equal(wireB[f.name], wireA[f.name]) {
-				continue
-			}
-			if b = wireA[f.name]; b == nil {
-				b = []byte("null")
-			}
+		b, changed, err := wc.changedJSON(f)
+		if err != nil {
+			return err
+		}
+		if !changed {
+			continue
 		}
 		var decoded any
 		if err := decodeHookJSON(b, &decoded); err != nil {
 			return err
 		}
-		// The payload's own key wins: an After payload is the response map,
-		// keyed by wire (camelCase) names, and a digit-segment column
-		// (line_2) does not survive ToCamel then ToSnake. A field the payload
-		// lacks gets the snake_case column name.
-		wrote := false
-		for _, k := range keys {
-			if casing.ToCamel(k) == casing.ToCamel(f.name) {
-				dest[k] = decoded
-				wrote = true
-			}
-		}
-		if !wrote {
-			dest[casing.ToSnake(f.name)] = decoded
-		}
+		writeMergedField(dest, keys, f.name, decoded)
 	}
 	return nil
 }
 
-// encodeWire is v encoded as JSON, keyed by field name.
+func writeMergedField(dest map[string]any, keys []string, name string, val any) {
+	want := casing.ToCamel(name)
+	wrote := false
+	for _, k := range keys {
+		if casing.ToCamel(k) == want {
+			dest[k] = val
+			wrote = true
+		}
+	}
+	if !wrote {
+		dest[casing.ToSnake(name)] = val
+	}
+}
+
 func encodeWire(v reflect.Value) (map[string]json.RawMessage, error) {
 	b, err := json.Marshal(v.Interface())
 	if err != nil {
@@ -406,57 +370,66 @@ func encodeWire(v reflect.Value) (map[string]json.RawMessage, error) {
 	return m, nil
 }
 
-// jsonField is one field of a struct as encoding/json sees it.
 type jsonField struct {
 	name   string
 	index  []int
 	tagged bool
 }
 
-// jsonFields lists the fields encoding/json encodes for t, in field order,
-// each under the name it encodes as.
+// jsonFields mirrors encoding/json's typeFields.
 func jsonFields(t reflect.Type) []jsonField {
 	var all []jsonField
 	depthOf := map[string]int{}
-	var walk func(t reflect.Type, index []int, seen []reflect.Type)
-	walk = func(t reflect.Type, index []int, seen []reflect.Type) {
-		if slices.Contains(seen, t) {
-			return // a type that embeds itself through a pointer
-		}
-		seen = append(seen, t)
-		// The steps and their order are encoding/json's typeFields.
-		for i := 0; i < t.NumField(); i++ {
-			f := t.Field(i)
-			at := append(slices.Clone(index), i)
-			ft := f.Type
-			if ft.Name() == "" && ft.Kind() == reflect.Pointer {
-				ft = ft.Elem()
-			}
-			// An unexported embedded struct still counts: its exported
-			// fields promote, or it is a named field under its tag.
-			if !f.IsExported() && (!f.Anonymous || ft.Kind() != reflect.Struct) {
-				continue
-			}
-			name, skip := jsonTagName(f)
-			if skip {
-				continue
-			}
-			if name == "" && f.Anonymous && ft.Kind() == reflect.Struct {
-				walk(ft, at, seen)
-				continue
-			}
-			tagged := name != ""
-			if !tagged {
-				name = f.Name
-			}
-			all = append(all, jsonField{name: name, index: at, tagged: tagged})
-			if d, ok := depthOf[name]; !ok || len(at) < d {
-				depthOf[name] = len(at)
-			}
-		}
-	}
-	walk(t, nil, nil)
+	walkJSONFields(t, nil, nil, &all, depthOf)
+	out := resolveDominantFields(all, depthOf)
+	slices.SortFunc(out, func(a, b jsonField) int { return slices.Compare(a.index, b.index) })
+	return out
+}
 
+func walkJSONFields(t reflect.Type, index []int, seen []reflect.Type, all *[]jsonField, depthOf map[string]int) {
+	if slices.Contains(seen, t) {
+		return
+	}
+	seen = append(seen, t)
+	for i := range t.NumField() {
+		f := t.Field(i)
+		at := append(slices.Clone(index), i)
+		ft := derefAnonStruct(f.Type)
+		if !f.IsExported() && (!f.Anonymous || ft.Kind() != reflect.Struct) {
+			continue
+		}
+		name, skip := jsonTagName(f)
+		if skip {
+			continue
+		}
+		if name == "" && f.Anonymous && ft.Kind() == reflect.Struct {
+			walkJSONFields(ft, at, seen, all, depthOf)
+			continue
+		}
+		recordJSONField(name, f.Name, at, all, depthOf)
+	}
+}
+
+func derefAnonStruct(ft reflect.Type) reflect.Type {
+	if ft.Name() == "" && ft.Kind() == reflect.Pointer {
+		return ft.Elem()
+	}
+	return ft
+}
+
+func recordJSONField(tagName, fieldName string, at []int, all *[]jsonField, depthOf map[string]int) {
+	tagged := tagName != ""
+	name := tagName
+	if !tagged {
+		name = fieldName
+	}
+	*all = append(*all, jsonField{name: name, index: at, tagged: tagged})
+	if d, ok := depthOf[name]; !ok || len(at) < d {
+		depthOf[name] = len(at)
+	}
+}
+
+func resolveDominantFields(all []jsonField, depthOf map[string]int) []jsonField {
 	var out []jsonField
 	for _, name := range slices.Sorted(maps.Keys(depthOf)) {
 		var top []jsonField
@@ -472,12 +445,9 @@ func jsonFields(t reflect.Type) []jsonField {
 			out = append(out, top[0])
 		}
 	}
-	slices.SortFunc(out, func(a, b jsonField) int { return slices.Compare(a.index, b.index) })
 	return out
 }
 
-// fieldOrZero is v's field at index, reading through embedded pointers;
-// a nil one on the way gives the field's zero value.
 func fieldOrZero(v reflect.Value, index []int) reflect.Value {
 	for _, i := range index {
 		if v.Kind() == reflect.Pointer {
@@ -492,7 +462,6 @@ func fieldOrZero(v reflect.Value, index []int) reflect.Value {
 	return v
 }
 
-// fieldType is the type of the field at index under struct type t.
 func fieldType(t reflect.Type, index []int) reflect.Type {
 	for _, i := range index {
 		if t.Kind() == reflect.Pointer {
@@ -503,9 +472,6 @@ func fieldType(t reflect.Type, index []int) reflect.Type {
 	return t
 }
 
-// jsonTagName returns the name a field's json tag gives it, "" when the
-// tag gives none or one encoding/json rejects, and whether the field is
-// JSON-skipped (`json:"-"`). Options like omitempty are ignored.
 func jsonTagName(f reflect.StructField) (name string, skip bool) {
 	tag := f.Tag.Get("json")
 	if tag == "-" {
@@ -518,8 +484,7 @@ func jsonTagName(f reflect.StructField) (name string, skip bool) {
 	return name, false
 }
 
-// validJSONTagName is encoding/json's isValidTag: letters, digits and a
-// set of punctuation, which excludes quotes and backslashes.
+// validJSONTagName is encoding/json's isValidTag.
 func validJSONTagName(s string) bool {
 	if s == "" {
 		return false
@@ -534,9 +499,6 @@ func validJSONTagName(s string) bool {
 	return true
 }
 
-// marshalMergeIntoMap is the additive fallback used when the diff path can't
-// apply (non-struct payloads). It mirrors the original behaviour, with
-// numbers decoded exact the way the struct path decodes them.
 func marshalMergeIntoMap(src any, dest map[string]any) error {
 	b, err := json.Marshal(src)
 	if err != nil {

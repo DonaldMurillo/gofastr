@@ -11,6 +11,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/coverageroot"
+	"github.com/DonaldMurillo/gofastr/internal/testscope"
+	"github.com/DonaldMurillo/gofastr/internal/treetest"
 )
 
 // fixture is a tiny module with the import shapes the tool must read:
@@ -82,6 +86,11 @@ func newRepo(t *testing.T) string {
 	git(t, root, "add", ".")
 	git(t, root, "commit", "-q", "-m", "base")
 	return root
+}
+
+func compute(o options) ([]string, []string, error) {
+	selected, changed, err := selectPackages(o)
+	return spell(o, selected), changed, err
 }
 
 func run(t *testing.T, o options) []string {
@@ -165,7 +174,7 @@ func TestGoRunOfACommandIsATestEdge(t *testing.T) {
 // nor the gates that go run it.
 func TestEmbeddedNestedPackageSelectsTheEmbedder(t *testing.T) {
 	root := newRepo(t)
-	writeFiles(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"g/main.go":       "package main\n\nimport \"embed\"\n\n//go:embed all:tpl\nvar tpl embed.FS\n\nfunc main() { _ = tpl }\n",
 		"g/tpl/tpl.go":    "package tpl\n",
 		"g/tpl/style.css": "a{}\n",
@@ -187,7 +196,7 @@ func TestEmbeddedNestedPackageSelectsTheEmbedder(t *testing.T) {
 // a hand-booted Chrome added elsewhere never selected it (#536).
 func TestDeclaredTestReadsSelectThePackage(t *testing.T) {
 	root := newRepo(t)
-	writeFiles(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"w/w.go": "package w\n",
 		"w/w_test.go": "package w\n\n// The gate walks the repo.\n//\n//gofastr:test-reads *_test.go package.json\n" +
 			"//gofastr:test-reads c/ docs/**/*.md /ROOT.md notes/*/\n\nimport \"testing\"\n\nfunc TestW(t *testing.T) {}\n",
@@ -222,7 +231,7 @@ func TestDeclaredTestReadsSelectThePackage(t *testing.T) {
 // imports core-ui/registry; a list of directories would miss the next one.
 func TestTestReadsImportersOfAPackage(t *testing.T) {
 	root := newRepo(t)
-	writeFiles(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"r/r.go":      "package r\n",
 		"r/r_test.go": "package r\n\n//gofastr:test-reads importers:example.com/m/a\n\nimport \"testing\"\n\nfunc TestR(t *testing.T) {}\n",
 		"s/s.go":      "package s\n\nimport \"example.com/m/b\"\n\nvar S = b.B()\n",
@@ -234,7 +243,7 @@ func TestTestReadsImportersOfAPackage(t *testing.T) {
 
 	// A nested module is outside go list ./..., so only the file's text
 	// says it imports a.
-	writeFiles(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"nested/go.mod": "module example.com/nested\n\ngo 1.22\n",
 		"nested/n.go":   "package n\n\nimport \"example.com/m/a\"\n\nvar N = a.A()\n",
 	})
@@ -242,7 +251,7 @@ func TestTestReadsImportersOfAPackage(t *testing.T) {
 
 	// The registry gates read every .go file whatever the build; an
 	// import behind a constraint still makes v's assets their input.
-	writeFiles(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"v/v.go":       "package v\n",
 		"v/v_never.go": "//go:build never\n\npackage v\n\nimport \"example.com/m/a\"\n\nvar V = a.A()\n",
 		"v/v.js":       "x\n",
@@ -254,7 +263,7 @@ func TestTestReadsImportersOfAPackage(t *testing.T) {
 // that dropped it, had at the base; the gate's input still changed.
 func TestTestReadsImportersSeesTheBase(t *testing.T) {
 	root := newRepo(t)
-	writeFiles(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"r/r.go":      "package r\n",
 		"r/r_test.go": "package r\n\n//gofastr:test-reads importers:example.com/m/a\n\nimport \"testing\"\n\nfunc TestR(t *testing.T) {}\n",
 		"q/q.go":      "package q\n\nimport \"example.com/m/a\"\n\nvar Q = a.A()\n",
@@ -267,14 +276,14 @@ func TestTestReadsImportersSeesTheBase(t *testing.T) {
 	if err := os.Remove(filepath.Join(root, "q", "q.go")); err != nil {
 		t.Fatal(err)
 	}
-	writeFiles(t, root, map[string]string{"u/u.go": "package u\n\nvar U = 1\n"})
+	treetest.Write(t, root, map[string]string{"u/u.go": "package u\n\nvar U = 1\n"})
 	want(t, run(t, options{root: root, base: "main"}), "q", "r", "u")
 }
 
 // A fixture line inside a raw string is data, not a directive.
 func TestTestReadsInARawStringIsData(t *testing.T) {
 	root := newRepo(t)
-	writeFiles(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"w/w.go":      "package w\n",
 		"w/w_test.go": "package w\n\nimport \"testing\"\n\nconst fixture = `\n//gofastr:test-reads\n//gofastr:test-reads *.md\n`\n\nfunc TestW(t *testing.T) { _ = fixture }\n",
 	})
@@ -295,7 +304,7 @@ func TestUnmatchableTestReadsIsAnError(t *testing.T) {
 	} {
 		t.Run(tc.directive, func(t *testing.T) {
 			root := newRepo(t)
-			writeFiles(t, root, map[string]string{
+			treetest.Write(t, root, map[string]string{
 				"w/w.go":      "package w\n",
 				"w/w_test.go": "package w\n\n" + tc.directive + "\n\nimport \"testing\"\n\nfunc TestW(t *testing.T) {}\n",
 			})
@@ -304,19 +313,6 @@ func TestUnmatchableTestReadsIsAnError(t *testing.T) {
 				t.Fatalf("compute error = %v, want %q", err, tc.want)
 			}
 		})
-	}
-}
-
-func writeFiles(t *testing.T, root string, files map[string]string) {
-	t.Helper()
-	for name, body := range files {
-		p := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
 	}
 }
 
@@ -445,28 +441,28 @@ func envValue(env []string, key string) (string, bool) {
 }
 
 func TestCoverageDirIsOutsideTheModule(t *testing.T) {
-	t.Setenv(coverageDirEnv, "")
+	t.Setenv(coverageroot.AxeDirEnv, "")
 	root := t.TempDir()
-	dir, ok := envValue(commandEnv(root), coverageDirEnv)
+	dir, ok := envValue(commandEnv(root), coverageroot.AxeDirEnv)
 	if !ok || dir == "" {
-		t.Fatalf("%s not set for the wrapped command", coverageDirEnv)
+		t.Fatalf("%s not set for the wrapped command", coverageroot.AxeDirEnv)
 	}
 	if rel, err := filepath.Rel(root, dir); err == nil && !strings.HasPrefix(rel, "..") {
 		t.Fatalf("coverage dir %q is inside the module %q", dir, root)
 	}
 	// The value is a test cache input: it must not move between runs.
-	if again, _ := envValue(commandEnv(root), coverageDirEnv); again != dir {
+	if again, _ := envValue(commandEnv(root), coverageroot.AxeDirEnv); again != dir {
 		t.Fatalf("coverage dir moved between runs: %q then %q", dir, again)
 	}
-	if other, _ := envValue(commandEnv(t.TempDir()), coverageDirEnv); other == dir {
+	if other, _ := envValue(commandEnv(t.TempDir()), coverageroot.AxeDirEnv); other == dir {
 		t.Fatalf("two checkouts share coverage dir %q", dir)
 	}
 }
 
 func TestExplicitCoverageDirWins(t *testing.T) {
-	t.Setenv(coverageDirEnv, "/elsewhere")
-	if got, _ := envValue(commandEnv(t.TempDir()), coverageDirEnv); got != "/elsewhere" {
-		t.Fatalf("explicit %s replaced: got %q", coverageDirEnv, got)
+	t.Setenv(coverageroot.AxeDirEnv, "/elsewhere")
+	if got, _ := envValue(commandEnv(t.TempDir()), coverageroot.AxeDirEnv); got != "/elsewhere" {
+		t.Fatalf("explicit %s replaced: got %q", coverageroot.AxeDirEnv, got)
 	}
 }
 
@@ -475,20 +471,20 @@ func TestWrappedCommandGetsCoverageDir(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("prints the variable through sh")
 	}
-	t.Setenv(coverageDirEnv, "")
+	t.Setenv(coverageroot.AxeDirEnv, "")
 	bin := buildAffected(t)
 	root := newRepo(t)
 	if err := os.WriteFile(filepath.Join(root, "c", "c.go"), []byte("package c\n\nfunc C() int { return 7 }\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(bin, "-base", "main", "--", "sh", "-c", `printf %s "$`+coverageDirEnv+`"`)
+	cmd := exec.Command(bin, "-base", "main", "--", "sh", "-c", `printf %s "$`+coverageroot.AxeDirEnv+`"`)
 	cmd.Dir = root
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("affected -- sh: %v", err)
 	}
-	if want, _ := envValue(commandEnv(root), coverageDirEnv); string(out) != want {
-		t.Fatalf("wrapped command saw %s=%q, want %q", coverageDirEnv, out, want)
+	if want, _ := envValue(commandEnv(root), coverageroot.AxeDirEnv); string(out) != want {
+		t.Fatalf("wrapped command saw %s=%q, want %q", coverageroot.AxeDirEnv, out, want)
 	}
 }
 
@@ -497,17 +493,18 @@ func TestWrappedCommandGetsCoverageDir(t *testing.T) {
 // string degrades to the full run rather than failing the exec.
 func TestChangeEnvNamesWhatTheSetCameFrom(t *testing.T) {
 	var stderr strings.Builder
-	env := changeEnv(nil, nil, &stderr)
+	inherited := []string{"HOME=/h", testscope.ChangedEnv + "=stale/x.go"}
+	env := changeEnv(inherited, nil, &stderr)
 	if v, _ := envValue(env, "GOFASTR_TEST_ALL"); v != "1" {
 		t.Errorf("full run: GOFASTR_TEST_ALL=%q, want 1", v)
 	}
-	if _, ok := envValue(env, changedFilesEnv); ok {
-		t.Errorf("full run: %s set", changedFilesEnv)
+	if _, ok := envValue(env, testscope.ChangedEnv); ok {
+		t.Errorf("full run: %s set", testscope.ChangedEnv)
 	}
 
 	env = changeEnv(nil, []string{"a/a.go", "b/b.go"}, &stderr)
-	if v, _ := envValue(env, changedFilesEnv); v != "a/a.go\nb/b.go" {
-		t.Errorf("graph run: %s=%q, want both paths one per line", changedFilesEnv, v)
+	if v, _ := envValue(env, testscope.ChangedEnv); v != "a/a.go\nb/b.go" {
+		t.Errorf("graph run: %s=%q, want both paths one per line", testscope.ChangedEnv, v)
 	}
 	if _, ok := envValue(env, "GOFASTR_TEST_ALL"); ok {
 		t.Errorf("graph run: GOFASTR_TEST_ALL set")
@@ -520,13 +517,13 @@ func TestChangeEnvNamesWhatTheSetCameFrom(t *testing.T) {
 	// exactly the cap, and a three-byte one goes one over.
 	fits := slices.Repeat([]string{"a"}, maxChangedEnv/2)
 	fits[len(fits)-1] = "ab"
-	if v, _ := envValue(changeEnv(nil, fits, &stderr), changedFilesEnv); len(v) != maxChangedEnv {
+	if v, _ := envValue(changeEnv(nil, fits, &stderr), testscope.ChangedEnv); len(v) != maxChangedEnv {
 		t.Errorf("a %d-byte list was not handed over (got %d bytes)", maxChangedEnv, len(v))
 	}
 	over := slices.Clone(fits)
 	over[len(over)-1] = "abc"
-	env = changeEnv(nil, over, &stderr)
-	if _, ok := envValue(env, changedFilesEnv); ok {
+	env = changeEnv(inherited, over, &stderr)
+	if _, ok := envValue(env, testscope.ChangedEnv); ok {
 		t.Errorf("a %d-byte list was handed over past the cap", maxChangedEnv+1)
 	}
 	if v, _ := envValue(env, "GOFASTR_TEST_ALL"); v != "1" {
@@ -541,11 +538,13 @@ func TestWrappedCommandGetsTheChangeSet(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("prints the variables through sh")
 	}
+	t.Setenv(testscope.ChangedEnv, "stale/x.go")
+	t.Setenv("GOFASTR_TEST_ALL", "")
 	bin := buildAffected(t)
 	root := newRepo(t)
 	show := func() string {
 		t.Helper()
-		cmd := exec.Command(bin, "-base", "main", "--", "sh", "-c", `printf '%s|%s' "$`+changedFilesEnv+`" "$GOFASTR_TEST_ALL"`)
+		cmd := exec.Command(bin, "-base", "main", "--", "sh", "-c", `printf '%s|%s' "$`+testscope.ChangedEnv+`" "$GOFASTR_TEST_ALL"`)
 		cmd.Dir = root
 		out, err := cmd.Output()
 		if err != nil {
@@ -571,6 +570,9 @@ func TestWrappedCommandGetsTheChangeSet(t *testing.T) {
 func buildAffected(t *testing.T) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "affected")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
 	// -buildvcs=false: a stamped build runs git in this repo and moves
 	// .git's mtime (see commandEnv).
 	if out, err := exec.Command("go", "build", "-buildvcs=false", "-o", bin, ".").CombinedOutput(); err != nil {
@@ -579,10 +581,10 @@ func buildAffected(t *testing.T) string {
 	return bin
 }
 
-// The hooks export what -coverage-dir prints before the sweep, so the
-// sweep and the gofastr verify after it agree on where the manifests are.
+// A shell exports what -coverage-dir prints, so a strict gofastr dev or
+// gofastr verify reads the manifests the sweep wrote.
 func TestCoverageDirFlagPrintsTheWrappedValue(t *testing.T) {
-	t.Setenv(coverageDirEnv, "")
+	t.Setenv(coverageroot.AxeDirEnv, "")
 	bin := buildAffected(t)
 	root := newRepo(t)
 	cmd := exec.Command(bin, "-coverage-dir")
@@ -591,7 +593,8 @@ func TestCoverageDirFlagPrintsTheWrappedValue(t *testing.T) {
 	if err != nil {
 		t.Fatalf("affected -coverage-dir: %v", err)
 	}
-	want, _ := envValue(commandEnv(root), coverageDirEnv)
+	gitRoot := strings.TrimSpace(git(t, root, "rev-parse", "--show-toplevel"))
+	want, _ := envValue(commandEnv(gitRoot), coverageroot.AxeDirEnv)
 	if got := strings.TrimSpace(string(out)); got != want || want == "" {
 		t.Fatalf("-coverage-dir printed %q, want the wrapped value %q", got, want)
 	}
@@ -600,7 +603,7 @@ func TestCoverageDirFlagPrintsTheWrappedValue(t *testing.T) {
 // Without a user cache the manifests fall back into the module, where they
 // break the test cache, so the fallback has to be visible.
 func TestCoverageDirWarnsWithoutAUserCache(t *testing.T) {
-	t.Setenv(coverageDirEnv, "")
+	t.Setenv(coverageroot.AxeDirEnv, "")
 	bin := buildAffected(t)
 	cmd := exec.Command(bin, "-coverage-dir")
 	cmd.Dir = newRepo(t)
@@ -628,9 +631,9 @@ func TestCommandEnvTurnsOffVCSStamping(t *testing.T) {
 	} {
 		t.Setenv("GOFLAGS", tc.in)
 		for _, cov := range []string{"", "/elsewhere"} {
-			t.Setenv(coverageDirEnv, cov)
+			t.Setenv(coverageroot.AxeDirEnv, cov)
 			if got, _ := envValue(commandEnv(t.TempDir()), "GOFLAGS"); got != tc.want {
-				t.Errorf("GOFLAGS=%q, %s=%q: wrapped GOFLAGS=%q, want %q", tc.in, coverageDirEnv, cov, got, tc.want)
+				t.Errorf("GOFLAGS=%q, %s=%q: wrapped GOFLAGS=%q, want %q", tc.in, coverageroot.AxeDirEnv, cov, got, tc.want)
 			}
 		}
 	}
@@ -643,7 +646,7 @@ func TestWrappedBuildLeavesGitDirAlone(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("runs the build through sh")
 	}
-	t.Setenv(coverageDirEnv, "")
+	t.Setenv(coverageroot.AxeDirEnv, "")
 	bin := buildAffected(t)
 	root := newRepo(t)
 	if err := os.MkdirAll(filepath.Join(root, "app"), 0o700); err != nil {
@@ -738,4 +741,37 @@ func TestDeletedPackageSelectsItsImporters(t *testing.T) {
 			want(t, run(t, options{root: root, files: tc.files}), tc.want...)
 		})
 	}
+}
+
+// TestFilesDifferFromKeepsOSSpecificPackages lists a module as windows
+// without cgo and narrows it to the packages whose Go files are not the
+// ones linux with cgo builds: an added _windows.go file, a windows-only
+// test file, a package with nothing but windows files, and a !cgo file
+// the cgo build leaves out. A package with one file list in both stays
+// out, selected by the change or not. The cgo case is why the flag names
+// a whole environment: against linux without cgo, nocgo would look the
+// same and its !cgo file would be read by neither pass.
+func TestFilesDifferFromKeepsOSSpecificPackages(t *testing.T) {
+	root := newRepo(t)
+	treetest.Write(t, root, map[string]string{
+		"g/g.go":              "package g\n\nfunc G() int { return 7 }\n",
+		"g/g_windows.go":      "package g\n\nfunc W() int { return 8 }\n",
+		"h/h.go":              "package h\n\nfunc H() int { return 9 }\n",
+		"h/h_windows_test.go": "package h\n\nimport \"testing\"\n\nfunc TestH(t *testing.T) { _ = H() }\n",
+		"w/w_windows.go":      "package w\n\nfunc W() int { return 10 }\n",
+		"nocgo/with.go":       "//go:build cgo\n\npackage nocgo\n\nfunc N() int { return 11 }\n",
+		"nocgo/without.go":    "//go:build !cgo\n\npackage nocgo\n\nfunc N() int { return 12 }\n",
+	})
+	t.Setenv("GOOS", "windows")
+	t.Setenv("GOARCH", "amd64")
+	t.Setenv("CGO_ENABLED", "0")
+	linuxCgo := []string{"GOOS=linux", "CGO_ENABLED=1"}
+
+	want(t, run(t, options{root: root, all: true, differFrom: linuxCgo}), "g", "h", "nocgo", "w")
+	want(t, run(t, options{root: root, all: true, differFrom: []string{"GOOS=linux"}}), "g", "h", "w")
+	want(t, run(t, options{root: root, all: true, differFrom: []string{"GOOS=windows"}}))
+
+	want(t, run(t, options{root: root, files: []string{"c/c.go"}}), "c", "d")
+	want(t, run(t, options{root: root, files: []string{"c/c.go"}, differFrom: linuxCgo}))
+	want(t, run(t, options{root: root, files: []string{"g/g.go", "c/c.go"}, differFrom: linuxCgo}), "g")
 }

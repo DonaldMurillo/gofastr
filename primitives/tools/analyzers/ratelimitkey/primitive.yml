@@ -1,0 +1,34 @@
+primitive: tools.analyzers.ratelimitkey
+summary: The ratelimitkey analyzer, which reports a per-IP rate-limit key built from a client's full address instead of its IPv6 /64.
+code:
+  - internal/analyzers/ratelimitkey/
+invariants:
+  - id: raw-address-sources
+    rule: r.RemoteAddr, net.ParseIP, netip.ParseAddr and MustParseAddr results, a function whose result is one (a rawAddr fact across packages), and anything computed from a raw address (a SplitHostPort host, a concatenation, a String() of it) are raw.
+    enforced_by:
+      - test: internal/analyzers/ratelimitkey.TestRateLimitKey
+  - id: collapse-by-what-is-returned
+    rule: A value that went through (netip.Addr).Prefix, (net.IP).Mask, net.CIDRMask or a function whose body returns one of those (a collapses fact) is not raw, and a function is credited by what it returns, never by its name.
+    enforced_by:
+      - test: internal/analyzers/ratelimitkey.TestRateLimitKey
+  - id: limiter-key-arguments
+    rule: A raw string argument of an Allow, AllowN, AllowContext, Take, Hit, Wait, Reserve or Consume method on a type whose name says Limit, Bucket or Throttle is reported; a key that is not an address is never guessed to be one.
+    enforced_by:
+      - test: internal/analyzers/ratelimitkey.TestRateLimitKey
+  - id: key-functions
+    rule: A func(*http.Request) string that returns a raw address is reported when assigned to a KeyFunc field, passed to a function whose name says Key or Limit, or returned by a Key-named function, and a call through a func local counts as raw when any assignment to it is a raw key function.
+    enforced_by:
+      - test: internal/analyzers/ratelimitkey.TestRateLimitKey
+  - id: tests-are-skipped
+    rule: Functions in _test.go files are not checked.
+    enforced_by:
+      - test: internal/analyzers/ratelimitkey.TestRateLimitKey
+decisions:
+  - id: collapse-ipv6-to-64
+    date: 2026-11-01
+    status: accepted
+    decision: Per-IP limits key on ratelimit.IPKey or (*Limiter).ClientKey, which collapse IPv6 to its /64 and leave IPv4 as itself, while ClientIP stays the full address for logs, audit rows and the proxy-trust check.
+    rejected:
+      - option: key on the full client address
+        why: A subscriber is routinely handed a whole IPv6 /64, so one client rotating source addresses never met battery/auth's register, login, reset, magic-link or 2FA limits.
+    upholds: [limiter-key-arguments, key-functions]

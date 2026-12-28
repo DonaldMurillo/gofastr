@@ -10,7 +10,7 @@ import (
 type UpdateBuilder struct {
 	table     string
 	sets      []setClause
-	wheres    []whereClause
+	wheres    whereClauses
 	returning []string
 }
 
@@ -32,11 +32,7 @@ func (ub *UpdateBuilder) Set(column string, value any) *UpdateBuilder {
 
 // Where appends a WHERE condition (ANDed with previous conditions).
 func (ub *UpdateBuilder) Where(condition string, args ...any) *UpdateBuilder {
-	ub.wheres = append(ub.wheres, whereClause{
-		connector: "AND",
-		condition: condition,
-		args:      slices.Clone(args),
-	})
+	ub.wheres.add("AND", condition, args...)
 	return ub
 }
 
@@ -46,66 +42,67 @@ func (ub *UpdateBuilder) Returning(cols ...string) *UpdateBuilder {
 	return ub
 }
 
-// Build produces the final parameterized SQL and argument slice. The
-// Matching builds the SELECT of cols from the rows this UPDATE would
-// change: the same table and WHERE conditions, with only their arguments.
+// Matching builds the SELECT of cols from the rows this UPDATE would change.
 func (ub *UpdateBuilder) Matching(cols ...string) (string, []any) {
-	var args []any
-	for _, w := range ub.wheres {
-		args = append(args, w.args...)
-	}
-	return buildFiltered(selectVerb(cols), ub.table, ub.wheres, args)
+	return buildFiltered(selectVerb(cols), ub.table, ub.wheres)
 }
 
-// selectVerb is "SELECT a, b FROM ", each column sanitized.
 func selectVerb(cols []string) string {
+	if len(cols) == 0 {
+		return "SELECT * FROM "
+	}
+	return "SELECT " + columnList(cols) + " FROM "
+}
+
+func columnList(cols []string) string {
 	safe := make([]string, len(cols))
 	for i, c := range cols {
-		safe[i] = identSlot(sanitizeColumn(c))
+		safe[i] = sanitizeColumn(c)
 	}
-	return "SELECT " + strings.Join(safe, ", ") + " FROM "
+	return strings.Join(safe, ", ")
 }
 
-// args follow the placeholders, every SET value before every WHERE arg,
-// whatever order Set and Where were called in.
+func singleColumnList(cols []string) string {
+	safe := make([]string, len(cols))
+	for i, c := range cols {
+		safe[i] = sanitizeSingleIdent(c)
+	}
+	return strings.Join(safe, ", ")
+}
+
+// Build produces the SQL and arguments, every SET value before every WHERE argument.
+// Build panics if no assignments were added with Set.
 func (ub *UpdateBuilder) Build() (string, []any) {
+	if len(ub.sets) == 0 {
+		panic("query: UPDATE " + ub.table + " has no Set assignments")
+	}
+
 	var sb strings.Builder
 
 	sb.WriteString("UPDATE ")
-	sb.WriteString(identSlot(sanitizeFragment(ub.table)))
+	sb.WriteString(sanitizeOrderIdent(ub.table))
 
-	// SET clauses: column slot is sanitized; the value flows through
-	// a placeholder. A payload like `role = 'admin' --` collapses to a
-	// non-injection token.
 	sb.WriteString(" SET ")
 	paramIdx := 1
-	args := make([]any, 0, len(ub.sets))
+	args := make([]any, 0, len(ub.sets)+len(ub.wheres.args))
 	for i, s := range ub.sets {
 		if i > 0 {
 			sb.WriteString(", ")
 		}
-		fmt.Fprintf(&sb, "%s = $%d", identSlot(sanitizeColumn(s.column)), paramIdx)
+		fmt.Fprintf(&sb, "%s = $%d", sanitizeSingleIdent(s.column), paramIdx)
 		paramIdx++
 		args = append(args, s.value)
 	}
 
-	// WHERE
-	if len(ub.wheres) > 0 {
+	if len(ub.wheres.clauses) > 0 {
 		sb.WriteString(" WHERE ")
-		appendWhereClauses(&sb, ub.wheres, paramIdx)
-		for _, w := range ub.wheres {
-			args = append(args, w.args...)
-		}
+		appendWhereClauses(&sb, ub.wheres.clauses, paramIdx)
+		args = append(args, ub.wheres.args...)
 	}
 
-	// Returning: each column sanitized.
 	if len(ub.returning) > 0 {
 		sb.WriteString(" RETURNING ")
-		sanitizedRet := make([]string, len(ub.returning))
-		for i, c := range ub.returning {
-			sanitizedRet[i] = identSlot(sanitizeColumn(c))
-		}
-		sb.WriteString(strings.Join(sanitizedRet, ", "))
+		sb.WriteString(columnList(ub.returning))
 	}
 
 	return sb.String(), args

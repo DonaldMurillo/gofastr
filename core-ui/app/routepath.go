@@ -3,19 +3,11 @@ package app
 import (
 	"net/url"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/internal/routepattern"
 )
 
-// RoutePath turns an escaped request path (url.URL.EscapedPath, or a
-// client's location.pathname) into the routing form [Router.Resolve]
-// matches: every segment percent-decoded, except that a "/" or "%"
-// inside a segment stays escaped as %2F or %25. A record whose key holds
-// "/" is linked as "/orders/a%2Fb"; the decoded path, "/orders/a/b",
-// has lost the segment boundary, and the routing form keeps it.
-//
-// A path with neither an escaped "/" nor a "%" in its decoded text comes
-// back as its decoded path, so a host that hands Resolve r.URL.Path
-// routes it the same way. A segment that is not valid percent-encoding
-// is taken literally.
+// RoutePath decodes an escaped request path into the form Router.Resolve matches, keeping %2F and %25.
 func RoutePath(escaped string) string {
 	if !strings.Contains(escaped, "%") {
 		return escaped
@@ -34,10 +26,8 @@ func RoutePath(escaped string) string {
 	return strings.Join(segs, "/")
 }
 
-// EscapeRoutePath is the inverse of [RoutePath]: the escaped URL path
-// for a routing-form path, as url.URL.EscapedPath writes it, with a "/"
-// inside a segment written %2F. A decoded path without "%" escapes as
-// EscapedPath escapes it.
+// EscapeRoutePath is the inverse of [RoutePath]: the escaped URL path for a routing-form path, as
+// url.URL.EscapedPath writes it, with a "/" inside a segment written %2F.
 func EscapeRoutePath(p string) string {
 	segs := strings.Split(p, "/")
 	for i, s := range segs {
@@ -47,35 +37,56 @@ func EscapeRoutePath(p string) string {
 	return strings.Join(segs, "/")
 }
 
-// PatternPath substitutes params into a route pattern and returns the
-// routing-form path: each ":name" segment takes params[name] (see
-// [ParamName]), a param params lacks stays as written. A value fills
-// one segment, its "/" and "%" kept as %2F and %25, so "a%2Fb" stays
-// one key rather than reaching the router as "a/b". A catch-all
-// (":name*") value's "/" separates segments. The static export and the
-// sitemap both expand StaticPaths through it, so a page and its <loc>
-// name the same URL.
+// RouteHasParams reports whether a route pattern has a parameter segment.
+func RouteHasParams(pattern string) bool {
+	for segment := range strings.SplitSeq(normalizeRoutePath(pattern), "/") {
+		if isParamSeg(segment) {
+			return true
+		}
+	}
+	return false
+}
+
+// PatternPath substitutes params into a route pattern and returns the routing-form path: each
+// ":name" segment takes params[name] (see [ParamName]), a param params lacks stays as written.
 func PatternPath(pattern string, params map[string]string) string {
 	parts := strings.Split(pattern, "/")
+	out := make([]string, 0, len(parts))
 	for i, part := range parts {
 		if !strings.HasPrefix(part, ":") || len(part) <= 1 {
+			out = append(out, part)
 			continue
 		}
 		v, ok := params[ParamName(part)]
 		if !ok {
+			out = append(out, part)
 			continue
 		}
-		if !strings.HasSuffix(part, "*") {
-			parts[i] = RoutePath(url.PathEscape(v))
+		seg := substitutePatternSeg(part, routepattern.CutUnroutable(v))
+		if seg == "" && i > 0 {
 			continue
 		}
-		comps := strings.Split(v, "/")
-		for j, c := range comps {
-			comps[j] = RoutePath(url.PathEscape(c))
-		}
-		parts[i] = strings.Join(comps, "/")
+		out = append(out, seg)
 	}
-	return strings.Join(parts, "/")
+	if len(out) == 1 && out[0] == "" && strings.HasPrefix(pattern, "/") {
+		return "/"
+	}
+	return strings.Join(out, "/")
+}
+
+func substitutePatternSeg(part, v string) string {
+	if !strings.HasSuffix(part, "*") {
+		return RoutePath(url.PathEscape(v))
+	}
+	v = strings.TrimRight(v, "/")
+	if v == "" {
+		return ""
+	}
+	comps := strings.Split(v, "/")
+	for j, c := range comps {
+		comps[j] = RoutePath(url.PathEscape(c))
+	}
+	return strings.Join(comps, "/")
 }
 
 var (
@@ -83,11 +94,8 @@ var (
 	routeSegDecoder = strings.NewReplacer("%25", "%", "%2F", "/")
 )
 
-// encodeRouteSeg writes one decoded segment in routing form.
 func encodeRouteSeg(s string) string { return routeSegEncoder.Replace(s) }
 
-// decodeRouteSeg reads a routing-form segment, or a whole routing-form
-// path, back to its decoded text.
 func decodeRouteSeg(s string) string {
 	if !strings.Contains(s, "%") {
 		return s

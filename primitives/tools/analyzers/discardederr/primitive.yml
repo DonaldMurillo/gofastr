@@ -1,0 +1,50 @@
+primitive: tools.analyzers.discardederr
+summary: The vet analyzer that reports a multi-value assignment from a method that drops the trailing error while code goes on to use the values kept beside it, because that error is usually the only sign the call refused.
+code:
+  - internal/analyzers/discardederr/
+invariants:
+  - id: fires-on-a-dropped-refusal
+    rule: An assignment of two or more results from a method call on a receiver, with the last result an error assigned to _, is reported once, in its own function or literal, when a kept identifier or field is read after it.
+    enforced_by:
+      - test: internal/analyzers/discardederr.TestDiscardedErr
+      - test: internal/analyzers/discardederr.TestReviewKeptResultUses
+  - id: only-the-last-error-of-a-method
+    rule: An error dropped at any position but the last, and one dropped from a package-level function call, are not reported.
+    enforced_by:
+      - test: internal/analyzers/discardederr.TestDiscardedErr
+  - id: exempt-accessors
+    rule: database/sql Result.RowsAffected and LastInsertId, and Call on a syscall or golang.org/x/sys/windows procedure, are not reported.
+    enforced_by:
+      - test: internal/analyzers/discardederr.TestDiscardedErr
+      - test: internal/analyzers/discardederr.TestDiscardedErrWin32Call
+  - id: unused-values-are-quiet
+    rule: An assignment whose kept values are never read afterwards is not reported, and a later write or a blank `_ = v` is not a read.
+    enforced_by:
+      - test: internal/analyzers/discardederr.TestDiscardedErr
+      - test: internal/analyzers/discardederr.TestReviewKeptResultUses
+  - id: fields-match-by-storage
+    rule: A kept field is read only by a selector over the same root and field path, and an index into it only while the index's variables are not reassigned in between.
+    enforced_by:
+      - test: internal/analyzers/discardederr.TestReviewKeptResultUses
+  - id: test-files-are-quiet
+    rule: Nothing in a _test.go file is reported.
+    enforced_by:
+      - test: internal/analyzers/discardederr.TestDiscardedErr
+decisions:
+  - id: last-error-of-a-method-only
+    date: 2026-11-29
+    status: accepted
+    decision: Only a method's trailing error, dropped beside kept values, is reported.
+    rejected:
+      - option: Report every dropped error in a multi-value assignment.
+        why: The whole-repo run found 165 sites, most of them package-function drops such as strconv.Atoi; the method-receiver shape left 8 two-result drops, all real swallowed refusals.
+      - option: Require three or more results.
+        why: An empty list that reads as nothing found is a two-result refusal, and the noise that gate removed was RowsAffected, now excluded by name.
+    upholds: [only-the-last-error-of-a-method, exempt-accessors]
+  - id: blank-everything-is-discardeddecode
+    date: 2026-11-29
+    status: accepted
+    decision: "`_ = f()` and `_, _ = f()` are left alone here; the one-result parse family belongs to discardeddecode."
+    rejected:
+      - option: Report every discard.
+        why: Discarding everything is an explicit, idiomatic statement, while a kept value beside a dropped error is what marches on.

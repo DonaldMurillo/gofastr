@@ -1,0 +1,32 @@
+primitive: telemetry.host
+summary: The HostSampler that reads the machine's CPU, memory and disk and this process's goroutines, heap and resident size (CPU, memory and resident size from Linux's /proc only), the host day file it writes, and Store.Host, which reads the series back.
+code:
+  - internal/telemetry/host.go
+  - internal/telemetry/host_linux.go
+  - internal/telemetry/host_other.go
+  - internal/telemetry/disk_statfs.go
+  - internal/telemetry/disk_other.go
+docs:
+  - framework/docs/content/telemetry.md
+invariants:
+  - id: cpu-measured-between-readings
+    rule: A CPU share is measured only between two readings whose total moved forward and whose busy time moved no further than the total, and a new sampler notes the counters as it is made.
+    enforced_by:
+      - test: internal/telemetry.TestSamplerMeasuresCPUBetweenReadings
+      - test: internal/telemetry.TestFirstReadingMeasuresSinceTheSamplerWasMade
+  - id: proc-read-as-the-kernel-writes
+    rule: Busy CPU is every /proc/stat state through steal but idle and iowait, guest time not counted twice; memory used is MemTotal less MemAvailable, each key matched at a line start.
+    enforced_by:
+      - test: internal/telemetry.TestProcFilesAreReadAsTheKernelWritesThem
+  - id: impossible-disk-is-unknown
+    rule: Block counts that cannot be a disk (none, more free than there are, a size past what an int64 of bytes holds) read as unknown.
+    enforced_by:
+      - test: internal/telemetry.TestDiskFromBlocks
+  - id: host-lines-read-back-safely
+    rule: A host line read back takes a negative or non-numeric value as unknown and a CPU outside 0 to 1 as none, and a series step keeps the most memory any reading saw.
+    enforced_by:
+      - test: internal/telemetry.TestHostReadingsRoundTripAndSeries
+  - id: held-bytes-prefer-rss
+    rule: HeldBytes is the kernel's resident size where it has one, else the Go heap.
+    enforced_by:
+      - test: battery/telemetry/telemetryui.TestOverviewShowsTheMachine

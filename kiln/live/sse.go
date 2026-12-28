@@ -11,21 +11,15 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/stream"
 )
 
-// Event is one notification published when a journal entry is applied.
-// Subscribers learn that something changed; they can pull current state
-// (e.g. specific entity data or the world summary) via separate calls.
+// Event is one SSE notification published when a journal entry is applied.
 type Event struct {
 	EntryID string `json:"entry_id"`
 	Kind    string `json:"kind"`
 	Op      string `json:"op,omitempty"`
-	// Summary is a glanceable, human-readable digest of the entry's
-	// payload (e.g. "name=posts fields=3" for add_entity). Empty for
-	// kinds that don't have a useful one-liner. Computed in Apply.
 	Summary string `json:"summary,omitempty"`
 }
 
-// Broadcaster fan-outs Events to subscribed channels. Slow consumers
-// drop events rather than blocking the broadcaster.
+// Broadcaster fans out Events to subscribers, dropping on full buffers.
 type Broadcaster struct {
 	mu   sync.Mutex
 	subs map[chan Event]struct{}
@@ -36,8 +30,7 @@ func NewBroadcaster() *Broadcaster {
 	return &Broadcaster{subs: map[chan Event]struct{}{}}
 }
 
-// Subscribe registers a channel and returns it along with an unsubscribe
-// function. The channel is closed by unsubscribe; callers must call it.
+// Subscribe returns an event channel and an idempotent unsubscribe func.
 func (b *Broadcaster) Subscribe() (<-chan Event, func()) {
 	ch := make(chan Event, 16)
 	b.mu.Lock()
@@ -54,8 +47,7 @@ func (b *Broadcaster) Subscribe() (<-chan Event, func()) {
 	}
 }
 
-// Send delivers e to every subscribed channel. Non-blocking: a subscriber
-// whose buffer is full will miss this event.
+// Send delivers e to all subscribers without blocking.
 func (b *Broadcaster) Send(e Event) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -67,60 +59,32 @@ func (b *Broadcaster) Send(e Event) {
 	}
 }
 
-// sseSeatsPerPrincipal is the per-principal cap on concurrent ServeSSE
-// streams: the same number as core/stream's defaultSeatsPerPrincipal and
-// framework/crud's defaultEventStreamSeats, so the three seat policies in
-// the tree read as one number. Each seat is a goroutine plus a buffered
-// channel, so an uncounted stream surface is a memory/fd exhaustion
-// target for a single caller.
-const sseSeatsPerPrincipal = 16
+var sseSeatsPerPrincipal = stream.SeatCap(0)
 
-// sseSeatRegistry counts resident ServeSSE streams per principal. This
-// transport is unauthenticated, so the principal is the TCP peer's host
-// (every anonymous connection from one origin shares one bucket — the
-// same posture framework/crud's event stream takes for anonymous
-// callers). The policy is refuse-at-connect: the principal at its cap
-// gets a 429 and holds nothing.
+type sseSeat struct{ principal string }
+
 type sseSeatRegistry struct {
 	mu    sync.Mutex
-	seats map[string]int
+	order map[string][]*sseSeat
 }
 
-// admit seats one stream for principal, reporting whether it was
-// admitted. Over-cap callers are refused, not queued. This is not
-// core/stream.AdmitSeat and stays a plain counter: the policy is
-// refuse-only, so there is no EvictOldest arm, no FIFO to splice, and
-// no channel to close on admission; kiln/live also keeps no
-// core/stream dependency, and AdmitSeat's SeatMember shape (a done
-// channel plus FIFO order) would be state nothing here reads.
-func (r *sseSeatRegistry) admit(principal string) bool {
+func (r *sseSeatRegistry) admit(principal string) (*sseSeat, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.seats == nil {
-		r.seats = map[string]int{}
+	if r.order == nil {
+		r.order = map[string][]*sseSeat{}
 	}
-	if r.seats[principal] >= sseSeatsPerPrincipal {
-		return false
-	}
-	r.seats[principal]++
-	return true
+	return stream.AdmitSeatFunc(r.order, principal, sseSeatsPerPrincipal, stream.SeatOverflowRefuse,
+		func(principal string) *sseSeat { return &sseSeat{principal: principal} },
+		func(*sseSeat) {})
 }
 
-// release frees a seat when its stream ends; idempotent per admission.
-func (r *sseSeatRegistry) release(principal string) {
+func (r *sseSeatRegistry) release(seat *sseSeat) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if n := r.seats[principal]; n <= 1 {
-		delete(r.seats, principal)
-	} else {
-		r.seats[principal] = n - 1
-	}
+	stream.SpliceSeat(r.order, seat.principal, seat)
 }
 
-// sseSeatPrincipal derives the seat-bucket identity from the TCP peer.
-// The port is deliberately dropped: one caller's dials all share a host,
-// and counting by full RemoteAddr would make the cap per-connection
-// rather than per-caller.
 func sseSeatPrincipal(r *http.Request) string {
 	host := r.RemoteAddr
 	if h, _, err := net.SplitHostPort(host); err == nil {
@@ -129,20 +93,15 @@ func sseSeatPrincipal(r *http.Request) string {
 	return strings.Trim(host, "[]")
 }
 
-// ServeSSE is a stand-alone HTTP handler that streams events as
-// Server-Sent Events. Mount at e.g. "/.kiln/events".
+// ServeSSE streams live Events as Server-Sent Events behind per-peer seat caps.
 func (l *Live) ServeSSE(w http.ResponseWriter, r *http.Request) {
-	// Seat admission before anything is written: one principal holds at
-	// most sseSeatsPerPrincipal resident streams (a goroutine plus a
-	// buffered channel each), the 17th is answered 429 at connect. The
-	// seat is held until the handler returns.
-	principal := sseSeatPrincipal(r)
-	if !l.sseSeats.admit(principal) {
+	seat, ok := l.sseSeats.admit(sseSeatPrincipal(r))
+	if !ok {
 		w.Header().Set("Retry-After", "1")
 		http.Error(w, "too many event streams", http.StatusTooManyRequests)
 		return
 	}
-	defer l.sseSeats.release(principal)
+	defer l.sseSeats.release(seat)
 
 	if _, ok := w.(http.Flusher); !ok {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
@@ -156,20 +115,11 @@ func (l *Live) ServeSSE(w http.ResponseWriter, r *http.Request) {
 	ch, unsub := l.Subscribe()
 	defer unsub()
 
-	// Send a hello event so the client knows the stream is open even
-	// before the first real edit lands. It names the world the app serves
-	// now: an edit broadcast after the page rendered but before this
-	// subscription reached no one, and the client reloads on a mismatch.
-	// The stamp is read after Subscribe, so a later edit arrives as an
-	// event instead.
 	l.mu.RLock()
 	stamp := l.stamp
 	l.mu.RUnlock()
-	// SSEWriter arms a fresh write deadline on every event, so a client
-	// that stops reading cannot park this handler for good, and it
-	// truncates an event name at its first CR, LF or NUL.
 	sse := stream.NewSSEWriter(w)
-	if err := sse.WriteEvent("ready", fmt.Sprintf("{\"world\":%q}", stamp)); err != nil { // hex, so %q is valid JSON
+	if err := sse.WriteEvent("ready", fmt.Sprintf("{\"world\":%q}", stamp)); err != nil {
 		return
 	}
 
@@ -185,12 +135,6 @@ func (l *Live) ServeSSE(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				continue
 			}
-			// Event.Kind is journal-derived, so an entry whose kind
-			// carries a CR or LF would close the "event:" line and let
-			// the rest of the value write its own fields -- an extra
-			// data: frame, or a whole synthetic event the client
-			// dispatches as if the server had sent it. WriteEvent cuts
-			// the name at the first such byte.
 			if err := sse.WriteEvent(ev.Kind, string(data)); err != nil {
 				return
 			}

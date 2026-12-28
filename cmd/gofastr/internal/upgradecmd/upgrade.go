@@ -4,10 +4,11 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
+	"sort"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
@@ -17,34 +18,37 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/upgrade/scan"
 )
 
-// scanRun is the engine entry point; a var so tests can stub the scan
-// while exercising the renderer.
 var scanRun = scan.Run
 
-// maxNoteHits caps the hits rendered per note (and the unexplained
-// compile errors) so one pervasive pattern doesn't drown the report.
+var loadRegistry = upgrade.Load
+
 const maxNoteHits = 20
 
-// upgradeReport scans root once for every note in range and renders
-// the whole notes block: the not-type-checked NOTE, the releases with
-// their guidance and hits, and the unexplained compile errors. When
-// the engine cannot run at all the notes still print, with no hits:
-// guidance never depends on the scan succeeding.
-func upgradeReport(root string, inRange []upgrade.Release, sinks upgrade.MarkerSinks) string {
+func writeCapped(b *strings.Builder, n int, indent string, render func(int)) {
+	for i := range n {
+		if i == maxNoteHits {
+			fmt.Fprintf(b, "%s… and %d more\n", indent, n-maxNoteHits)
+			return
+		}
+		render(i)
+	}
+}
+
+func upgradeReport(root string, inRange []upgrade.Release, sinks upgrade.MarkerSinks) (string, int) {
 	var notes []*upgrade.Note
 	for _, r := range inRange {
 		notes = append(notes, r.Notes...)
 	}
 	if len(notes) == 0 {
-		return formatUpgradeNotes(nil, inRange)
+		return formatUpgradeNotes(nil, inRange), 0
 	}
 	result, err := scanRun(root, notes, sinks)
 	if err != nil {
 		var b strings.Builder
-		fmt.Fprintf(&b, "NOTE: could not scan this project (%s); no lines are\n", cli.ScrubTerminalOutput(err.Error()))
+		fmt.Fprintf(&b, "NOTE: could not scan this project (%s); no lines are\n", textsafe.ScrubTerminal(err.Error()))
 		b.WriteString("      pointed at below, but every note still carries its guidance.\n\n")
 		b.WriteString(formatUpgradeNotes(nil, inRange))
-		return b.String()
+		return b.String(), 0
 	}
 	var b strings.Builder
 	if !result.TypeChecked {
@@ -59,31 +63,28 @@ func upgradeReport(root string, inRange []upgrade.Release, sinks upgrade.MarkerS
 		}
 		fmt.Fprintf(&b, "NOTE: %d %s could not be scanned, so no line in them is pointed at\n", len(result.Unscanned), files)
 		b.WriteString("      below. Read them against every note by hand:\n")
-		for i, f := range result.Unscanned {
-			if i == maxNoteHits {
-				fmt.Fprintf(&b, "  … and %d more\n", len(result.Unscanned)-maxNoteHits)
-				break
-			}
-			b.WriteString("  " + cli.ScrubTerminalOutput(f) + "\n")
-		}
+		writeCapped(&b, len(result.Unscanned), "  ", func(i int) {
+			b.WriteString("  " + textsafe.ScrubTerminal(result.Unscanned[i]) + "\n")
+		})
 		b.WriteString("\n")
 	}
 	b.WriteString(formatUpgradeNotes(result, inRange))
 	if len(result.Unexplained) > 0 {
 		b.WriteString("Compile errors no note explains:\n")
-		for i, h := range result.Unexplained {
-			if i == maxNoteHits {
-				fmt.Fprintf(&b, "  … and %d more\n", len(result.Unexplained)-maxNoteHits)
-				break
-			}
-			fmt.Fprintf(&b, "  %s  %s\n", hitPos(h), strings.ReplaceAll(cli.ScrubTerminalOutput(h.Why), "\n", "\n      "))
+		writeCapped(&b, len(result.Unexplained), "  ", func(i int) {
+			h := result.Unexplained[i]
+			fmt.Fprintf(&b, "  %s  %s\n", hitPos(h), strings.ReplaceAll(textsafe.ScrubTerminal(h.Why), "\n", "\n      "))
+		})
+	}
+	breakingHits := 0
+	for _, note := range notes {
+		if note.Breaking {
+			breakingHits += len(hitsFor(result, note, true))
 		}
 	}
-	return b.String()
+	return b.String(), breakingHits
 }
 
-// brokenList renders the broken-package list, capped: at most five
-// names, then "and N more".
 func brokenList(broken []string) string {
 	const max = 5
 	if len(broken) == 0 {
@@ -93,17 +94,13 @@ func brokenList(broken []string) string {
 	if len(broken) > max {
 		shown, extra = broken[:max], len(broken)-max
 	}
-	s := cli.ScrubTerminalOutput(strings.Join(shown, ", "))
+	s := textsafe.ScrubTerminal(strings.Join(shown, ", "))
 	if extra > 0 {
 		s += fmt.Sprintf(", and %d more", extra)
 	}
 	return s
 }
 
-// formatUpgradeNotes renders the migration notes for the releases a
-// project crosses in three sections: the lines that must change, the
-// lines to check, and the notes the scan found nothing for. A nil
-// result (no scan ran) renders every note once, with no hits.
 func formatUpgradeNotes(result *scan.Result, releases []upgrade.Release) string {
 	if len(releases) == 0 {
 		return "No migration notes between these versions: the mechanical steps below are all there is.\n"
@@ -136,9 +133,6 @@ func formatUpgradeNotes(result *scan.Result, releases []upgrade.Release) string 
 	return b.String()
 }
 
-// hitsFor returns a note's hits for one report section, sorted. A hit
-// is an edit when its note says every hit is a dead spelling, or when
-// it was read from a compile error: that line no longer builds.
 func hitsFor(result *scan.Result, n *upgrade.Note, edit bool) []scan.Hit {
 	var out []scan.Hit
 	for _, h := range sortedHits(result, n) {
@@ -149,9 +143,6 @@ func hitsFor(result *scan.Result, n *upgrade.Note, edit bool) []scan.Hit {
 	return out
 }
 
-// renderNotes renders the notes pick selects, grouped under their
-// release, each followed by the hits pick returns. It returns "" when
-// pick selects nothing.
 func renderNotes(releases []upgrade.Release, pick func(*upgrade.Note) ([]scan.Hit, bool)) string {
 	var b strings.Builder
 	for _, r := range releases {
@@ -175,16 +166,13 @@ func renderNotes(releases []upgrade.Release, pick func(*upgrade.Note) ([]scan.Hi
 			}
 			fmt.Fprintf(&b, "  %s %s\n", marker, n.Change)
 			fmt.Fprintf(&b, "      %s\n", n.Guidance)
-			for i, h := range hits {
-				if i == maxNoteHits {
-					fmt.Fprintf(&b, "        … and %d more\n", len(hits)-maxNoteHits)
-					break
-				}
-				fmt.Fprintf(&b, "        %s  %s\n", hitPos(h), cli.ScrubTerminalOutput(h.Why))
+			writeCapped(&b, len(hits), "        ", func(i int) {
+				h := hits[i]
+				fmt.Fprintf(&b, "        %s  %s\n", hitPos(h), textsafe.ScrubTerminal(h.Why))
 				if h.Err != "" {
-					fmt.Fprintf(&b, "          compile error: %s\n", strings.ReplaceAll(cli.ScrubTerminalOutput(h.Err), "\n", "\n          "))
+					fmt.Fprintf(&b, "          compile error: %s\n", strings.ReplaceAll(textsafe.ScrubTerminal(h.Err), "\n", "\n          "))
 				}
-			}
+			})
 		}
 		if headed {
 			b.WriteString("\n")
@@ -193,51 +181,42 @@ func renderNotes(releases []upgrade.Release, pick func(*upgrade.Note) ([]scan.Hi
 	return b.String()
 }
 
-// sortedHits copies a note's hits out of the scan result in the
-// report's stable order: file, line, column.
 func sortedHits(result *scan.Result, note *upgrade.Note) []scan.Hit {
 	if result == nil {
 		return nil
 	}
 	hits := append([]scan.Hit(nil), result.Hits[note]...)
-	slices.SortStableFunc(hits, func(a, b scan.Hit) int {
-		if c := strings.Compare(a.File, b.File); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(a.Line, b.Line); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.Col, b.Col)
+	sort.SliceStable(hits, func(i, j int) bool {
+		return (func(a, b scan.Hit) int {
+			if c := strings.Compare(a.File, b.File); c != 0 {
+				return c
+			}
+			if c := cmp.Compare(a.Line, b.Line); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.Col, b.Col)
+		})(hits[i], hits[j]) < 0
 	})
 	return hits
 }
 
-// hitPos renders a hit's position; the column is dropped for matchers
-// that have none (gomod, config), and an error the go command reported
-// without a position reads "(no position)". The file name is project
-// data, scrubbed like every other hit field.
 func hitPos(h scan.Hit) string {
 	if h.File == "" {
 		return "(no position)"
 	}
-	file := cli.ScrubTerminalOutput(h.File)
+	file := textsafe.ScrubTerminal(h.File)
 	if h.Col > 0 {
 		return fmt.Sprintf("%s:%d:%d", file, h.Line, h.Col)
 	}
 	return fmt.Sprintf("%s:%d", file, h.Line)
 }
 
-// resolveLatestVersion asks the module proxy for the newest tagged
-// release, the one `go get …@latest` picks: the newest release, or the
-// newest prerelease when no release exists. -mod=mod lets the query run
-// inside a vendored module, where the go command otherwise refuses to
-// list versions. Needs network; callers fall back to requiring --to.
 func resolveLatestVersion() (string, error) {
 	out, err := exec.Command("go", "list", "-mod=mod", "-m", "-versions", project.GofastrModule).Output()
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) && len(ee.Stderr) > 0 {
-			return "", fmt.Errorf("%w: %s", err, cli.ScrubTerminalOutput(strings.TrimSpace(string(ee.Stderr))))
+			return "", fmt.Errorf("%w: %s", err, textsafe.ScrubTerminal(strings.TrimSpace(string(ee.Stderr))))
 		}
 		return "", err
 	}
@@ -254,10 +233,6 @@ func resolveLatestVersion() (string, error) {
 	return versions[len(versions)-1], nil
 }
 
-// applySteps are the mechanical steps --apply runs, in order. A vendored
-// module (vendor/modules.txt at root) re-vendors after tidy: go get
-// leaves vendor/ behind go.mod, and every later go command refuses the
-// mismatch ("inconsistent vendoring").
 func applySteps(root, target string) [][]string {
 	steps := [][]string{
 		{"go", "get", project.GofastrModule + "@" + target},
@@ -267,52 +242,77 @@ func applySteps(root, target string) [][]string {
 		steps = append(steps, []string{"go", "mod", "vendor"})
 	}
 	return append(steps,
-		[]string{"go", "build", "./..."},
+		[]string{"go", "build", "-o", os.DevNull, "./..."},
 		[]string{"go", "test", "./..."},
 	)
 }
 
 type upgradeOpts struct {
-	root  string
-	from  string
-	to    string
-	apply bool
+	root           string
+	from           string
+	to             string
+	apply          bool
+	allowDowngrade bool
+	missingValue   string
 }
 
-// parseUpgradeArgs resolves `gofastr upgrade` arguments: an optional
-// positional root, --from and --to in both `--to=v` and `--to v`
-// spellings, --apply, and --help. badFlag carries the first unknown flag.
+var runStep = func(name string, args []string, dir string) error {
+	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
+}
+
 func parseUpgradeArgs(args []string) (upgradeOpts, string) {
 	opts := upgradeOpts{root: "."}
+	missing := func(flag string) {
+		if opts.missingValue == "" {
+			opts.missingValue = flag
+		}
+	}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		if (arg == "--to" || arg == "--from") && i+1 < len(args) {
+		if arg == "--to" || arg == "--from" {
+			if i+1 >= len(args) || cli.IsFlagToken(args[i+1]) {
+				missing(arg)
+				continue
+			}
 			arg += "=" + args[i+1]
 			i++
 		}
 		switch {
 		case strings.HasPrefix(arg, "--from="):
-			opts.from = strings.TrimPrefix(arg, "--from=")
+			if opts.from = strings.TrimPrefix(arg, "--from="); opts.from == "" {
+				missing("--from")
+			}
 		case strings.HasPrefix(arg, "--to="):
-			opts.to = strings.TrimPrefix(arg, "--to=")
+			if opts.to = strings.TrimPrefix(arg, "--to="); opts.to == "" {
+				missing("--to")
+			}
 		case arg == "--apply":
 			opts.apply = true
+		case arg == "--allow-downgrade":
+			opts.allowDowngrade = true
 		case arg == "--help" || arg == "-h":
 			return opts, "--help"
 		case !strings.HasPrefix(arg, "-"):
 			opts.root = arg
 		default:
+			if opts.missingValue != "" {
+				return opts, ""
+			}
 			return opts, arg
 		}
 	}
 	return opts, ""
 }
 
-// RunUpgrade is the `gofastr upgrade` entry point.
+// RunUpgrade implements `gofastr upgrade`.
 func RunUpgrade(args []string) {
 	opts, bad := parseUpgradeArgs(args)
 	if bad == "--help" {
-		fmt.Println("Usage: gofastr upgrade [root] [--from vX.Y.Z] [--to vX.Y.Z] [--apply]")
+		fmt.Println("Usage: gofastr upgrade [root] [--from vX.Y.Z] [--to vX.Y.Z] [--apply] [--allow-downgrade]")
 		fmt.Println()
 		fmt.Println("Guides an app from its current GoFastr release to a newer one: reads")
 		fmt.Println("the project's go.mod, shows every migration note between the two")
@@ -321,7 +321,9 @@ func RunUpgrade(args []string) {
 		fmt.Println()
 		fmt.Println("Without --to the newest tagged release is resolved via the module")
 		fmt.Println("proxy. With --apply the mechanical steps run for you: go get, go mod")
-		fmt.Println("tidy, go build ./..., go test ./….")
+		fmt.Println("tidy, go build ./..., go test ./…. A downgrade under --apply is refused")
+		fmt.Println("unless --allow-downgrade says to run it. The exit status is 1 while any")
+		fmt.Println("BREAKING note still has edit hits, so scripts see unfinished work.")
 		fmt.Println()
 		fmt.Println("--from names the release the code was written for when go.mod no")
 		fmt.Println("longer says so: run go get first and go.mod already names the")
@@ -336,8 +338,12 @@ func RunUpgrade(args []string) {
 		cli.Fprintf(os.Stderr, "upgrade: unknown flag %s\n", bad)
 		cli.OsExit(2)
 	}
+	if opts.missingValue != "" {
+		cli.Fprintf(os.Stderr, "upgrade: %v\n", cli.NeedsValue(opts.missingValue))
+		cli.OsExit(2)
+	}
 
-	reg, err := upgrade.Load()
+	reg, err := loadRegistry()
 	if err != nil {
 		cli.Fprintf(os.Stderr, "upgrade: %v\n", err)
 		cli.OsExit(1)
@@ -356,9 +362,6 @@ func RunUpgrade(args []string) {
 		}
 		current, currentFrom = opts.from, "--from"
 	} else if err := semver.Validate(current); err != nil {
-		// The version is project data headed for the terminal: one that
-		// is not vX.Y.Z (escape bytes included) is refused, and the
-		// error quotes it.
 		cli.Fprintf(os.Stderr, "upgrade: go.mod: %v\n", err)
 		cli.OsExit(1)
 	}
@@ -401,19 +404,25 @@ func RunUpgrade(args []string) {
 	if semver.Less(target, current) {
 		lo, hi = target, current
 	}
-	// Key the staleness warning on the UPPER bound of the inspected
-	// range rather than only the target. A downgrade FROM a version newer
-	// than the registry also spans releases this binary doesn't know.
 	if semver.Less(reg.Through, hi) {
 		cli.Printf("NOTE: this CLI's migration registry is complete through %s: the\n", reg.Through)
 		cli.Printf("range shown reaches %s, so it may cross notes this binary doesn't\n", hi)
 		fmt.Println("know. Install the newest involved CLI first and re-run:")
 		cli.Printf("    go install %s/cmd/gofastr@%s\n\n", project.GofastrModule, hi)
 	}
-	cli.Print(upgradeReport(opts.root, upgrade.ReleasesInRange(reg, lo, hi), reg.MarkerSinks))
+	downgrade := semver.Less(target, current)
+	report, breakingHits := upgradeReport(opts.root, upgrade.ReleasesInRange(reg, lo, hi), reg.MarkerSinks)
+	cli.Print(report)
 	printUnmountedForUpgrade(opts.root, target)
 	fmt.Println("Consult the release notes for the full story:")
 	fmt.Printf("    https://github.com/DonaldMurillo/gofastr/releases\n\n")
+
+	if downgrade && opts.apply && !opts.allowDowngrade {
+		fmt.Println("Downgrade refused: --apply would run go get against the older release,")
+		fmt.Println("and the notes above describe what you'd be undoing, not how to undo it.")
+		fmt.Println("Re-run with --allow-downgrade to apply it anyway.")
+		cli.OsExit(2)
+	}
 
 	steps := applySteps(opts.root, target)
 	if !opts.apply {
@@ -423,15 +432,12 @@ func RunUpgrade(args []string) {
 		}
 		cli.Printf("  %d. go install %s/cmd/gofastr@%s   (the CLI doesn't update with go.mod)\n", len(steps)+1, project.GofastrModule, target)
 		fmt.Printf("  %d. review the go.mod / go.sum diff before committing\n", len(steps)+2)
+		exitIfBreakingHitsRemain(breakingHits)
 		return
 	}
 	for _, s := range steps {
 		cli.Printf("→ %s\n", strings.Join(s, " "))
-		cmd := exec.Command(s[0], s[1:]...)
-		cmd.Dir = opts.root
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		if err := cmd.Run(); err != nil {
+		if err := runStep(s[0], s[1:], opts.root); err != nil {
 			cli.Fprintf(os.Stderr, "upgrade: %q failed: %v\nFix the errors above (see the migration notes), then re-run.\n", strings.Join(s, " "), err)
 			cli.OsExit(1)
 		}
@@ -440,4 +446,13 @@ func RunUpgrade(args []string) {
 	fmt.Println("Upgraded. Two manual steps remain:")
 	cli.Println("  • go install " + project.GofastrModule + "/cmd/gofastr@" + target + "   (the CLI doesn't update with go.mod)")
 	fmt.Println("  • review the go.mod / go.sum diff before committing")
+	exitIfBreakingHitsRemain(breakingHits)
+}
+
+func exitIfBreakingHitsRemain(breakingHits int) {
+	if breakingHits == 0 {
+		return
+	}
+	cli.Printf("\n%d breaking-change edit hits remain: edit the lines above before shipping.\n", breakingHits)
+	cli.OsExit(1)
 }

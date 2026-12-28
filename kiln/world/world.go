@@ -6,15 +6,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/node"
 )
 
-// The UI node tree (Node, Action, action-kind consts) and its helpers now
-// live in the first-party core-ui/node package so the app spec codegen
-// can compose them without importing the Kiln namespace. These aliases +
-// re-exports keep every kiln-internal caller (journal, freeze, effect,
-// protocol, render, chat, live) compiling unchanged.
 type (
-	// Node is a single element in a Page tree. See core-ui/node.Node.
+	// Node is a single element in a Page tree.
 	Node = node.Node
-	// Action is the canonical declarative effect type. See core-ui/node.Action.
+	// Action is a declarative effect.
 	Action = node.Action
 )
 
@@ -35,9 +30,7 @@ var (
 	FindNodeByID  = node.FindNodeByID
 )
 
-// SchemaVersion identifies the on-disk shape of the World IR. Bump when a
-// non-additive change is made so old journals can be migrated explicitly
-// rather than silently misinterpreted.
+// SchemaVersion identifies the on-disk World IR version.
 const SchemaVersion = 1
 
 // World is the canonical, JSON-clean representation of a Kiln application.
@@ -67,13 +60,11 @@ func New() *World {
 	}
 }
 
-// AppConfig mirrors framework.AppConfig in JSON-only form, plus
-// kiln-specific UI configuration (theme overrides) that the agent or
-// a host tool may override at runtime.
+// AppConfig mirrors framework.AppConfig in JSON-only form plus theme overrides.
 type AppConfig struct {
 	Name           string      `json:"name,omitempty"`
 	Module         string      `json:"module,omitempty"`
-	JSONCase       string      `json:"json_case,omitempty"` // "camel" | "snake"
+	JSONCase       string      `json:"json_case,omitempty"`
 	DebugEndpoints bool        `json:"debug_endpoints,omitempty"`
 	DBDriver       string      `json:"db_driver,omitempty"`
 	DBURL          string      `json:"db_url,omitempty"`
@@ -85,31 +76,11 @@ type AppConfig struct {
 	Admin          AdminConfig `json:"admin"`
 	PWA            PWAConfig   `json:"pwa"`
 
-	// Theme and ThemeDark are optional semantic token overrides applied to
-	// the framework theme. Light keys include colors such as "background",
-	// "primary", and "text-muted", plus "font_body" and "font_heading";
-	// dark overrides accept the semantic color keys. Values are CSS literals.
 	Theme     map[string]string `json:"theme,omitempty"`
 	ThemeDark map[string]string `json:"theme_dark,omitempty"`
 }
 
-// SafeThemeValue reports whether v may be emitted as a CSS custom-property
-// value.
-//
-// Theme values are agent-authored (the set_theme tool) and land in a
-// `--color-x: <value>;` declaration that core-ui/style writes out with no
-// escaping of its own. A `;` closes the declaration and `url(...)` fetches
-// off-origin, so an unvalidated value is arbitrary CSS: exfiltration
-// beacons, external @import, and restyling of the plan-approval UI that
-// gates destructive world edits.
-//
-// Allow-list, not block-list: colors, lengths, and font stacks need only
-// alphanumerics and a short punctuation set.
-//
-// kiln/render's UIHost theme ingestion guarded this same predicate with a
-// private copy; that copy is deleted and every caller (world replay,
-// protocol's set_theme, chat's theme.css, render's app stylesheet) now
-// calls this one function.
+// SafeThemeValue reports whether v is safe to emit as a CSS custom-property value.
 func SafeThemeValue(v string) bool {
 	if v == "" || len(v) > 128 {
 		return false
@@ -131,9 +102,7 @@ func SafeThemeValue(v string) bool {
 	return true
 }
 
-// AuthConfig, AdminConfig, and PWAConfig mirror the corresponding current
-// gofastr.yml app sections. Kiln previews the surfaces it can render safely;
-// freeze preserves the full declaration for the owned-Go scaffold.
+// AuthConfig mirrors the gofastr.yml auth section.
 type AuthConfig struct {
 	Enabled   bool   `json:"enabled,omitempty"`
 	DevMode   bool   `json:"dev_mode,omitempty"`
@@ -162,8 +131,7 @@ type PWAConfig struct {
 	BackgroundColor string `json:"background_color,omitempty"`
 }
 
-// Entity is the JSON-clean entity declaration. It tracks framework
-// EntityDeclaration plus declarative hooks and endpoints.
+// Entity is the JSON-clean entity declaration.
 type Entity struct {
 	Name           string             `json:"name"`
 	Table          string             `json:"table,omitempty"`
@@ -218,21 +186,17 @@ type Field struct {
 
 // Relation matches the framework's relation shape.
 type Relation struct {
-	Type             string `json:"type,omitempty"` // "has_one" | "has_many" | "belongs_to" | "many_to_many"
+	Type             string `json:"type,omitempty"`
 	Name             string `json:"name"`
 	Entity           string `json:"entity,omitempty"`
 	ForeignKey       string `json:"foreign_key,omitempty"`
 	Through          string `json:"through,omitempty"`
 	LocalKey         string `json:"local_key,omitempty"`
 	ForeignKeyTarget string `json:"foreign_key_target,omitempty"`
-	// To is the pre-parity target key. It remains readable so existing
-	// journals replay; new clients should use Entity.
-	To string `json:"to,omitempty"`
+	To               string `json:"to,omitempty"`
 }
 
-// EntityEndpoint is a custom HTTP endpoint attached to an entity. Unlike
-// framework.Endpoint it carries no Go handler, the behavior is described
-// declaratively via Action.
+// EntityEndpoint is a declarative custom HTTP endpoint attached to an entity.
 type EntityEndpoint struct {
 	Method      string `json:"method"`
 	Path        string `json:"path"`
@@ -246,7 +210,7 @@ type EntityEndpoint struct {
 type Hook struct {
 	ID        string `json:"id"`
 	Entity    string `json:"entity"`
-	When      string `json:"when"` // "before_create" | "after_create" | "before_update" | "after_update" | "before_delete" | "after_delete" | "before_list" | "after_list"
+	When      string `json:"when"`
 	Condition string `json:"condition,omitempty"`
 	Action    Action `json:"action"`
 }
@@ -266,18 +230,14 @@ type Seed struct {
 	Weights map[string]map[string]int `json:"weights,omitempty"`
 }
 
-// Middleware selects from a built-in catalog by name and supplies optional
-// declarative configuration. The catalog is closed; the agent cannot author
-// new middleware without escalating beyond Kiln's declarative surface.
+// Middleware selects a built-in middleware by name with declarative config.
 type Middleware struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description,omitempty"`
 	Cfg         map[string]any `json:"cfg,omitempty"`
 }
 
-// EndpointStub, NamedStub, and NavItem are the scaffold-only surfaces from
-// the current app spec contract. They do not invent live handler bodies;
-// freeze emits owned-Go stubs while world.json retains the exact live IR.
+// EndpointStub is a scaffold-only endpoint declaration graduated by freeze.
 type EndpointStub struct {
 	Name        string `json:"name,omitempty"`
 	Method      string `json:"method"`
@@ -301,27 +261,18 @@ type NavItem struct {
 	Items []NavItem `json:"items,omitempty"`
 }
 
-// Page is a UI screen described as an element tree.
-//
-// Version is an optimistic-concurrency etag. It starts at 1 when the
-// page is added and is bumped on every successful mutation (add,
-// update_page_element, etc). update_page_element accepts an optional
-// IfMatch so an agent can verify the page hasn't shifted under it
-// between fetch and patch.
+// Page is a UI screen described as a versioned element tree.
 type Page struct {
-	Path        string `json:"path"`
-	Name        string `json:"name,omitempty"`
-	Title       string `json:"title,omitempty"`
-	Description string `json:"description,omitempty"`
-	Type        string `json:"type,omitempty"` // "page" | "drawer" | "sheet" | "dialog"
-	Version     int    `json:"version,omitempty"`
-	// Gen is minted by add_page and kept by every patch. A page deleted
-	// and added again restarts at version 1, so the version alone cannot
-	// tell a patch read from the old page that the page was replaced.
-	Gen    string     `json:"gen,omitempty"`
-	Layout *Layout    `json:"layout,omitempty"`
-	Access PageAccess `json:"access"`
-	Tree   Node       `json:"tree"`
+	Path        string     `json:"path"`
+	Name        string     `json:"name,omitempty"`
+	Title       string     `json:"title,omitempty"`
+	Description string     `json:"description,omitempty"`
+	Type        string     `json:"type,omitempty"`
+	Version     int        `json:"version,omitempty"`
+	Gen         string     `json:"gen,omitempty"`
+	Layout      *Layout    `json:"layout,omitempty"`
+	Access      PageAccess `json:"access"`
+	Tree        Node       `json:"tree"`
 }
 
 type PageAccess struct {
@@ -329,10 +280,7 @@ type PageAccess struct {
 	Role string `json:"role,omitempty"`
 }
 
-// Layout is a placeholder mirroring core-ui/app.Layout. v1 stores the layout
-// reference by name; the renderer resolves it from the host registry.
+// Layout names a host layout for a Page.
 type Layout struct {
 	Name string `json:"name,omitempty"`
 }
-
-// Node and Action are declared above as aliases to core-ui/node.

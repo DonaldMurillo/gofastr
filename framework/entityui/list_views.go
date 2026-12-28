@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
@@ -17,22 +18,20 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
-// viewKeyOf resolves which view this render opens on: the URL's, else
-// the builder's .View, else the declared default, else All. A URL
-// naming an unknown or hidden view shows All, never an error — it is
-// someone's bookmark, not a configuration bug. A builder naming an
-// unknown view is a configuration bug and fails the slot. A default
-// view hidden from this caller by its Show falls back to All.
-// allView is the reserved view key (entity.reservedDisplayKeys) that
-// names All when the list would otherwise fall to a default view.
 const allView = "all"
+
+var filterOpSymbols = map[filter.FilterOp]string{
+	filter.OpEq: "=", filter.OpNe: "!=", filter.OpLike: "contains",
+	filter.OpGt: ">", filter.OpLt: "<", filter.OpGte: ">=", filter.OpLte: "<=",
+}
+
+func isDeletedViewKey(ctx context.Context, m *meta, b *ListBuilder, key string) bool {
+	return key == deletedViewKey && b.deleted && m.e.Config.Scope.SoftDelete && canReadTrashed(ctx)
+}
 
 func viewKeyOf(ctx context.Context, m *meta, b *ListBuilder, q url.Values) (string, error) {
 	if key := q.Get(param(b.key, "view")); key != "" {
-		// The trash view is the screens' own, beside the declared ones.
-		// It narrows nothing here — the read inverts its soft-delete
-		// term — so it resolves before the unknown-view fallback.
-		if key == deletedViewKey && b.deleted && m.e.Config.Scope.SoftDelete {
+		if isDeletedViewKey(ctx, m, b, key) {
 			return deletedViewKey, nil
 		}
 		if declaredAndViewable(ctx, m, key) {
@@ -56,52 +55,25 @@ func viewKeyOf(ctx context.Context, m *meta, b *ListBuilder, q url.Values) (stri
 	return "", nil
 }
 
-// viewable asks the view func's Show, when one is registered: a view
-// whose filter depends on who is looking can also hide itself from
-// callers it does not apply to. A view with no func, or a func with no
-// Show, is shown to everyone.
 func viewable(ctx context.Context, m *meta, key string) bool {
 	vf, ok := m.ext.Views[key]
-	if !ok || vf.Show == nil {
-		return true
-	}
-	return vf.Show(asCaller(ctx))
+	return !ok || vf.Show == nil || vf.Show(asCaller(ctx))
 }
 
-// declaredAndViewable reports whether key is one of the entity's views
-// and shown to this caller.
 func declaredAndViewable(ctx context.Context, m *meta, key string) bool {
 	return m.declaresView(key) && viewable(ctx, m, key)
 }
 
-// declaresView reports whether Display declares a view under key.
 func (m *meta) declaresView(key string) bool {
-	for _, v := range m.d.Views {
-		if v.Key == key {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(m.d.Views, func(v entity.ListView) bool { return v.Key == key })
 }
 
-// viewPredicate resolves the active view's narrowing term: its declared
-// Where parsed with the DSL, or its registered Filter func. A func's
-// result passes filter.ValidatePredicate before use — every time, never
-// trusting the app's own tree — and the resolved copy is what runs.
-// A view with neither narrows nothing.
 func viewPredicate(ctx context.Context, m *meta, key string) (*filter.Predicate, error) {
 	if key == "" {
 		return nil, nil
 	}
-	var view entity.ListView
-	for _, v := range m.d.Views {
-		if v.Key == key {
-			view = v
-			break
-		}
-	}
-	if view.Where != "" {
-		p, err := dsl.ParsePredicate(view.Where, m.e.GetFields())
+	if i := slices.IndexFunc(m.d.Views, func(v entity.ListView) bool { return v.Key == key }); i >= 0 && m.d.Views[i].Where != "" {
+		p, err := dsl.ParsePredicate(m.d.Views[i].Where, m.e.GetFields())
 		if err != nil {
 			return nil, fmt.Errorf("entityui: entity %q view %q: %w", m.name, key, err)
 		}
@@ -122,8 +94,6 @@ func viewPredicate(ctx context.Context, m *meta, key string) (*filter.Predicate,
 	return resolved, nil
 }
 
-// viewSorts parses the view's declared Sort, the default order when the
-// URL names none.
 func viewSorts(m *meta, key string) ([]filter.ParsedSort, error) {
 	if key == "" {
 		return nil, nil
@@ -141,19 +111,11 @@ func viewSorts(m *meta, key string) ([]filter.ParsedSort, error) {
 	return nil, nil
 }
 
-// viewTabs draws the strip above the list: All, every declared view
-// shown to this caller, then the caller's saved views, with the
-// save/delete view tools at its end. Each tab is a link: a declared one
-// swaps the view param and drops sort, page and any open saved view —
-// a view carries its own default order, and every view starts on page
-// one; a saved one opens that view. With TabCounts each tab carries the
-// count of what its link lists; the open tab reuses the page's total.
+type tabCounter func(current bool, view, filt *filter.Predicate, deleted bool) string
+
 func (b *ListBuilder) viewTabs(ctx context.Context, s *listState, total int, known bool) render.HTML {
-	builtIn := s.savedID == ""
-	// A built-in tab's link keeps the URL's filter param and drops the
-	// open saved view, and with it the saved view's filter.
-	urlFilter := s.filterPred
-	if !s.q.Has(s.p.filter) {
+	builtIn, urlFilter := s.savedID == "", s.filterPred
+	if !s.hasURLFilter() {
 		urlFilter = nil
 	}
 	count := func(current bool, view, filt *filter.Predicate, deleted bool) string {
@@ -173,94 +135,77 @@ func (b *ListBuilder) viewTabs(ctx context.Context, s *listState, total int, kno
 	}
 	allCurrent := builtIn && s.view == ""
 	items := []ui.TabNavItem{{
-		Text:    i18nui.EntityViewAll.Text(ctx),
-		Href:    listHref(s.path, allQ),
-		Current: allCurrent,
-		Badge:   count(allCurrent, nil, urlFilter, false),
+		Text: i18nui.EntityViewAll.Text(ctx), Href: listHref(s.path, allQ),
+		Current: allCurrent, Badge: count(allCurrent, nil, urlFilter, false),
 	}}
-	for _, v := range s.m.d.Views {
-		if !viewable(ctx, s.m, v.Key) {
-			continue
-		}
-		current := builtIn && s.view == v.Key
-		item := ui.TabNavItem{
-			Text: i18nui.ViewLabel(ctx, s.m.tr, s.m.name, v.Key, v.Label),
-			Href: func() string {
-				q := s.carry(s.p.view, s.p.sort, s.p.dir, s.p.page, s.p.saved)
-				q.Set(s.p.view, v.Key)
-				return listHref(s.path, q)
-			}(),
-			Current: current,
-		}
-		// A view whose predicate fails here failed the open list already
-		// when it was the open one; another tab only goes bare.
-		if pred, err := viewPredicate(ctx, s.m, v.Key); err == nil {
-			item.Badge = count(current, pred, urlFilter, false)
-		}
-		items = append(items, item)
-	}
+	items = append(items, b.declaredViewTabs(ctx, s, builtIn, urlFilter, count)...)
 	if savedViewsOn(ctx, s) {
-		for _, v := range s.savedViews {
-			q := s.carry(s.p.saved, s.p.filter, s.p.cols, s.p.page)
-			q.Set(s.p.saved, v.ID)
-			current := v.ID == s.savedID
-			item := ui.TabNavItem{
-				Text:    v.Name,
-				Href:    listHref(s.path, q),
-				Current: current,
-			}
-			// A saved view's link keeps the open view and swaps in its
-			// own filter; one that no longer parses opens as All.
-			var filt *filter.Predicate
-			ok := true
-			if v.Filter != "" {
-				p, err := dsl.ParsePredicate(v.Filter, s.m.e.GetFields())
-				filt, ok = p, err == nil
-			}
-			if ok {
-				item.Badge = count(current, s.viewPred, filt, s.deletedView)
-			}
-			items = append(items, item)
-		}
+		items = append(items, b.savedViewTabs(ctx, s, count)...)
 	}
-	// The trash view rides after the others.
 	if s.offeredTab {
 		q := s.carry(s.p.view, s.p.sort, s.p.dir, s.p.page, s.p.saved)
 		q.Set(s.p.view, deletedViewKey)
 		current := builtIn && s.deletedView
 		items = append(items, ui.TabNavItem{
-			Text:    i18nui.EntityViewDeleted.Text(ctx),
-			Href:    listHref(s.path, q),
-			Current: current,
-			Badge:   count(current, nil, urlFilter, true),
+			Text: i18nui.EntityViewDeleted.Text(ctx), Href: listHref(s.path, q),
+			Current: current, Badge: count(current, nil, urlFilter, true),
 		})
 	}
 	end := b.viewTools(ctx, s)
 	if len(items) < 2 && end == "" {
-		// All alone is not a strip of tabs; it is the list's only shape.
 		return ""
 	}
-	return ui.TabNav(ui.TabNavConfig{
-		Label: i18nui.EntityViews.Text(ctx),
-		Items: items,
-		End:   end,
-	})
+	return ui.TabNav(ui.TabNavConfig{Label: i18nui.EntityViews.Text(ctx), Items: items, End: end})
 }
 
-// tabCount counts the rows one tab lists: its view and filter with the
-// page's pins, search and facets, under the same read scope as the
-// list. A refused count is a bare tab, never a failed strip.
+func (b *ListBuilder) declaredViewTabs(ctx context.Context, s *listState, builtIn bool, urlFilter *filter.Predicate, count tabCounter) []ui.TabNavItem {
+	var items []ui.TabNavItem
+	for _, v := range s.m.d.Views {
+		if !viewable(ctx, s.m, v.Key) {
+			continue
+		}
+		current := builtIn && s.view == v.Key
+		q := s.carry(s.p.view, s.p.sort, s.p.dir, s.p.page, s.p.saved)
+		q.Set(s.p.view, v.Key)
+		item := ui.TabNavItem{
+			Text: i18nui.ViewLabel(ctx, s.m.tr, s.m.name, v.Key, v.Label), Href: listHref(s.path, q), Current: current,
+		}
+		if pred, err := viewPredicate(ctx, s.m, v.Key); err == nil {
+			item.Badge = count(current, pred, urlFilter, false)
+		}
+		items = append(items, item)
+	}
+	return items
+}
+
+func (b *ListBuilder) savedViewTabs(ctx context.Context, s *listState, count tabCounter) []ui.TabNavItem {
+	fields := b.ui.queryableFields(ctx, s.m, s.refusedRel)
+	items := make([]ui.TabNavItem, 0, len(s.savedViews))
+	for _, v := range s.savedViews {
+		q := s.carry(s.p.saved, s.p.filter, s.p.cols, s.p.page)
+		q.Set(s.p.saved, v.ID)
+		current := v.ID == s.savedID
+		item := ui.TabNavItem{Text: v.Name, Href: listHref(s.path, q), Current: current}
+		var filt *filter.Predicate
+		ok := true
+		if v.Filter != "" {
+			p, err := dsl.ParsePredicate(v.Filter, fields)
+			filt, ok = p, err == nil
+		}
+		if ok {
+			item.Badge = count(current, s.viewPred, filt, s.deletedView)
+		}
+		items = append(items, item)
+	}
+	return items
+}
+
 func (b *ListBuilder) tabCount(ctx context.Context, s *listState, view, filt *filter.Predicate, deleted bool) string {
 	where, err := s.narrowed(b, view, filt)
 	if err != nil {
 		return ""
 	}
-	n, err := s.m.countRows(ctx, crud.ListOptions{
-		Where:   where,
-		Filters: s.facetFilters(),
-		Search:  s.search,
-		Deleted: deleted,
-	})
+	n, err := s.m.countRows(ctx, crud.ListOptions{Where: where, Filters: s.facetFilters(), Search: s.search, Deleted: deleted})
 	if err != nil {
 		slog.WarnContext(ctx, "entityui: tab count", "entity", s.m.name, "error", err)
 		return ""
@@ -268,11 +213,6 @@ func (b *ListBuilder) tabCount(ctx context.Context, s *listState, view, filt *fi
 	return i18n.Number(ctx, n)
 }
 
-// filterChips draws what narrows the list: a chip per facet set
-// ("Status: Paid") and per top-level AND term of the typed filter, each
-// a link to the same URL without it, then "Clear all", which drops the
-// facets and the filter (and an open saved view whose filter it is) but
-// keeps the search, the view and the columns.
 func filterChips(ctx context.Context, s *listState, facets []ui.Facet) render.HTML {
 	var chips []render.HTML
 	for _, f := range facets {
@@ -286,28 +226,13 @@ func filterChips(ctx context.Context, s *listState, facets []ui.Facet) render.HT
 			}
 		}
 		text := f.Label + ": " + label
-		chips = append(chips, ui.Tag(ui.TagConfig{
-			Label: text,
-			Href:  listHref(s.path, s.carry(f.Name, s.p.page)),
-			ExtraAttrs: map[string]string{
-				"aria-label": i18nui.FilterChipRemove.Text(ctx, map[string]any{"label": text}),
-			},
-			Ctx: ctx,
-		}))
+		chips = append(chips, removeChipTag(ctx, text, listHref(s.path, s.carry(f.Name, s.p.page))))
 	}
-	var terms []string
 	if s.filterPred != nil {
-		terms = topLevelTerms(s.filterPred)
-	}
-	for i, term := range terms {
-		chips = append(chips, ui.Tag(ui.TagConfig{
-			Label: term,
-			Href:  removeFilterHref(s, terms, i),
-			ExtraAttrs: map[string]string{
-				"aria-label": i18nui.FilterChipRemove.Text(ctx, map[string]any{"label": term}),
-			},
-			Ctx: ctx,
-		}))
+		terms := topLevelTerms(s.filterPred)
+		for i, term := range terms {
+			chips = append(chips, removeChipTag(ctx, term, removeFilterHref(s, terms, i)))
+		}
 	}
 	if len(chips) == 0 {
 		return ""
@@ -319,36 +244,33 @@ func filterChips(ctx context.Context, s *listState, facets []ui.Facet) render.HT
 	q := s.carry(drop...)
 	s.clearFilter(q)
 	chips = append(chips, ui.LinkButton(ui.LinkButtonConfig{
-		Label:   i18nui.FilterClearAll.Text(ctx),
-		Href:    listHref(s.path, q),
-		Variant: ui.ButtonGhost,
-		Size:    ui.ButtonSizeSmall,
+		Label: i18nui.FilterClearAll.Text(ctx), Href: listHref(s.path, q), Variant: ui.ButtonGhost, Size: ui.ButtonSizeSmall,
 	}))
 	return ui.Cluster(ui.ClusterConfig{Gap: ui.GapXS, Align: ui.AlignCenter}, chips...)
 }
 
-// topLevelTerms are the filter's top-level AND terms as display text.
-// A lone leaf is its own single term; an OR group is one term (it can
-// only be removed whole), at the top or among the AND terms. Each term
-// is text the kept terms join back with " and " (termText), so removing
-// one never regroups the rest.
+func removeChipTag(ctx context.Context, text, href string) render.HTML {
+	return ui.Tag(ui.TagConfig{
+		Label: text, Href: href, Ctx: ctx,
+		ExtraAttrs: map[string]string{"aria-label": i18nui.FilterChipRemove.Text(ctx, map[string]any{"label": text})},
+	})
+}
+
 func topLevelTerms(p *filter.Predicate) []string {
 	if p == nil {
 		return nil
 	}
-	if len(p.Children) == 0 || p.Or {
-		return []string{predicateText(p)}
+	terms := andTerms(p)
+	if len(terms) == 1 {
+		return []string{predicateText(terms[0])}
 	}
-	out := make([]string, 0, len(p.Children))
-	for i := range p.Children {
-		out = append(out, termText(&p.Children[i]))
+	out := make([]string, len(terms))
+	for i, t := range terms {
+		out[i] = termText(t)
 	}
 	return out
 }
 
-// termText is predicateText for a term that sits beside others: a group
-// in parentheses, since the DSL binds and tighter than or and a bare
-// "a or b" joined to "c" would read as a or (b and c).
 func termText(p *filter.Predicate) string {
 	if len(p.Children) > 0 {
 		return "(" + predicateText(p) + ")"
@@ -356,17 +278,14 @@ func termText(p *filter.Predicate) string {
 	return predicateText(p)
 }
 
-// predicateText renders one term back as DSL text, the same spelling
-// the ?filter= param accepts, so a rebuilt without-term filter is a
-// value the parser round-trips.
 func predicateText(p *filter.Predicate) string {
 	if p == nil {
 		return ""
 	}
 	if len(p.Children) > 0 {
-		parts := make([]string, 0, len(p.Children))
+		parts := make([]string, len(p.Children))
 		for i := range p.Children {
-			parts = append(parts, termText(&p.Children[i]))
+			parts[i] = termText(&p.Children[i])
 		}
 		joiner := " and "
 		if p.Or {
@@ -374,31 +293,16 @@ func predicateText(p *filter.Predicate) string {
 		}
 		return strings.Join(parts, joiner)
 	}
-	quote := dsl.Quote
-	switch p.Op {
-	case filter.OpIn:
-		vals := make([]string, 0, len(p.Values))
-		for _, v := range p.Values {
-			vals = append(vals, quote(v))
+	if p.Op == filter.OpIn {
+		vals := make([]string, len(p.Values))
+		for i, v := range p.Values {
+			vals[i] = dsl.Quote(v)
 		}
 		return p.Field + " in [" + strings.Join(vals, ", ") + "]"
-	case filter.OpLike:
-		return p.Field + " contains " + quote(p.Value)
 	}
-	// The DSL's symbolic operators, not the FilterOp tokens ("eq"),
-	// so a rebuilt filter parses again.
-	op := map[filter.FilterOp]string{
-		filter.OpEq: "=", filter.OpNe: "!=", filter.OpGt: ">",
-		filter.OpLt: "<", filter.OpGte: ">=", filter.OpLte: "<=",
-	}[p.Op]
-	return p.Field + " " + op + " " + quote(p.Value)
+	return p.Field + " " + filterOpSymbols[p.Op] + " " + dsl.Quote(p.Value)
 }
 
-// removeFilterHref rebuilds the filter text without term i and returns
-// the same URL with that filter. Removing the last term drops the
-// param, and with an open saved view clearFilter keeps the view's
-// filter from coming straight back: an override is carried empty, the
-// view's own text drops the saved param.
 func removeFilterHref(s *listState, terms []string, i int) string {
 	kept := make([]string, 0, len(terms)-1)
 	for j, t := range terms {
@@ -413,14 +317,4 @@ func removeFilterHref(s *listState, terms []string, i int) string {
 	}
 	s.clearFilter(q)
 	return listHref(s.path, q)
-}
-
-// filterWarning is the callout a bad ?filter= earns: the text could not
-// be applied, and the list below is unfiltered. The error itself is
-// logged, not shown — it carries the raw input.
-func filterWarning(ctx context.Context) render.HTML {
-	return ui.Callout(ui.CalloutConfig{
-		Title:   i18nui.EntityFilterInvalidTitle.Text(ctx),
-		Variant: ui.StatusWarning,
-	}, render.Text(i18nui.EntityFilterInvalidBody.Text(ctx)))
 }

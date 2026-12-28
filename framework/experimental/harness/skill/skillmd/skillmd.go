@@ -1,15 +1,9 @@
-// Package skillmd parses SKILL.md files per the open spec at
-// https://agentskills.io/specification.
-//
-// Frontmatter: YAML between "---" delimiters. Required fields: name
-// (≤64 chars, lowercase + hyphens) and description (≤1024 chars).
-// Optional: triggers (list of strings).
-//
-// We parse YAML by hand for the tiny subset SKILL.md uses
-// (frontmatter is shallow: scalar strings and string lists).
+// Package skillmd parses and validates SKILL.md frontmatter and body files.
 package skillmd
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -19,176 +13,112 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/markdown"
 )
 
-// Skill is the parsed representation of a SKILL.md file (tier-1 +
-// tier-2 from the progressive-disclosure model).
-type Skill struct {
-	Name        string
-	Description string
-	Triggers    []string
-	Body        string            // markdown after frontmatter
-	Dir         string            // absolute path to the directory containing SKILL.md
-	SHA256      string            // hash of the SKILL.md file for TOFU
-	Extra       map[string]string // pass-through frontmatter fields
-}
+type (
+	// Skill is a parsed SKILL.md.
+	Skill struct {
+		Name, Description, Body, Dir, SHA256 string
+		Triggers                             []string
+		Extra                                map[string]string
+	}
+	// Tier1 is a skill's name and description.
+	Tier1 struct{ Name, Description string }
+)
 
-// Tier1 returns just the name + description; this is what the loader
-// surfaces at startup (the ~100 tokens/skill cost the spec markets).
-type Tier1 struct {
-	Name        string
-	Description string
-}
+// Tier1 returns the skill's name and description.
+func (s *Skill) Tier1() Tier1 { return Tier1{s.Name, s.Description} }
 
-// Tier1 returns the lightweight metadata.
-func (s *Skill) Tier1() Tier1 {
-	return Tier1{Name: s.Name, Description: s.Description}
-}
-
-// Parse reads a SKILL.md file at the given path.
+// Parse reads the SKILL.md at path through an os.Root over its directory and sets Dir and SHA256.
 func Parse(path string) (*Skill, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("skillmd: %w", err)
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err == nil {
+		defer root.Close()
+		var data []byte
+		if data, err = root.ReadFile(filepath.Base(path)); err == nil {
+			var s *Skill
+			if s, err = ParseBytes(data); err == nil {
+				sum := sha256.Sum256(data)
+				s.Dir, s.SHA256 = filepath.Dir(path), hex.EncodeToString(sum[:])
+				return s, nil
+			}
+		}
 	}
-	s, err := ParseBytes(data)
-	if err != nil {
-		return nil, fmt.Errorf("skillmd: %s: %w", path, err)
-	}
-	s.Dir = filepath.Dir(path)
-	s.SHA256 = sha256Hex(data)
-	return s, nil
+	return nil, fmt.Errorf("skillmd: %s: %w", path, err)
 }
 
-// ParseBytes parses SKILL.md content directly.
+// ParseBytes parses SKILL.md content: "---" frontmatter, then the body.
 func ParseBytes(data []byte) (*Skill, error) {
-	src := string(data)
-	// Frontmatter required.
-	if !strings.HasPrefix(src, "---") {
+	rest, ok := strings.CutPrefix(string(data), "---")
+	if !ok {
 		return nil, errors.New("missing frontmatter (file must start with '---')")
 	}
-	rest := src[3:]
-	// Skip optional newline after opening fence.
-	rest = strings.TrimPrefix(rest, "\n")
-	end := strings.Index(rest, "\n---")
-	if end < 0 {
+	front, body, ok := strings.Cut(strings.TrimPrefix(rest, "\n"), "\n---")
+	if !ok {
 		return nil, errors.New("unterminated frontmatter")
 	}
-	front := rest[:end]
-	body := rest[end+len("\n---"):]
-	body = strings.TrimPrefix(body, "\n")
-
-	s := &Skill{Extra: map[string]string{}}
+	s := &Skill{Body: strings.TrimPrefix(body, "\n"), Extra: map[string]string{}}
 	if err := parseFrontmatter(front, s); err != nil {
 		return nil, err
 	}
-	s.Body = body
-	if err := s.Validate(); err != nil {
-		return nil, err
-	}
-	return s, nil
+	return s, s.Validate()
 }
 
-// Validate enforces the spec's required-field constraints.
+// Validate checks name (1-64 of a-z, 0-9, -) and description (1-1024 bytes).
 func (s *Skill) Validate() error {
-	if s.Name == "" {
+	switch {
+	case s.Name == "":
 		return errors.New("frontmatter missing required 'name'")
-	}
-	if len(s.Name) > 64 {
+	case len(s.Name) > 64:
 		return fmt.Errorf("name length %d exceeds 64 chars", len(s.Name))
-	}
-	if !validNameChars(s.Name) {
+	case strings.Trim(s.Name, "abcdefghijklmnopqrstuvwxyz0123456789-") != "":
 		return fmt.Errorf("name %q contains invalid characters (allowed: a-z 0-9 -)", s.Name)
-	}
-	if s.Description == "" {
+	case s.Description == "":
 		return errors.New("frontmatter missing required 'description'")
-	}
-	if len(s.Description) > 1024 {
+	case len(s.Description) > 1024:
 		return fmt.Errorf("description length %d exceeds 1024 chars", len(s.Description))
 	}
 	return nil
 }
-
-func validNameChars(s string) bool {
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z':
-		case r >= '0' && r <= '9':
-		case r == '-':
-		default:
-			return false
-		}
-	}
-	return true
-}
-
-// parseFrontmatter handles the YAML subset SKILL.md uses: top-level
-// `key: value` pairs and `key:` followed by `- item` lines.
 func parseFrontmatter(src string, s *Skill) error {
 	lines := strings.Split(src, "\n")
 	for i := 0; i < len(lines); i++ {
-		raw := lines[i]
-		line := strings.TrimRight(raw, " \r")
-		if line == "" || strings.HasPrefix(strings.TrimSpace(line), "#") {
-			continue
-		}
-		if !startsAtCol0(line) {
+		line := strings.TrimRight(lines[i], " \r")
+		if line == "" || line[0] == ' ' || line[0] == '\t' || line[0] == '#' {
 			continue
 		}
 		before, after, ok := strings.Cut(line, ":")
 		if !ok {
 			return fmt.Errorf("frontmatter: line %d missing ':' (%q)", i+1, line)
 		}
-		key := strings.TrimSpace(before)
-		val := strings.TrimSpace(after)
-		// Strip surrounding quotes on scalars.
-		val = markdown.Unquote(val)
+		key, val := strings.TrimSpace(before), markdown.Unquote(strings.TrimSpace(after))
 		if val == "" {
-			// Either a list follows, or it's just empty.
-			items, consumed := readList(lines[i+1:])
-			i += consumed
-			if items != nil {
-				if err := assignList(s, key, items); err != nil {
-					return err
-				}
-			} else {
-				if err := assignScalar(s, key, ""); err != nil {
-					return err
-				}
+			if items, consumed := readList(lines[i+1:]); items != nil {
+				i += consumed
+				assignList(s, key, items)
+				continue
 			}
-			continue
 		}
-		if err := assignScalar(s, key, val); err != nil {
-			return err
-		}
+		assignScalar(s, key, val)
 	}
 	return nil
 }
-
-func startsAtCol0(s string) bool {
-	if len(s) == 0 {
-		return false
-	}
-	return s[0] != ' ' && s[0] != '\t'
-}
-
-// readList consumes `- item` lines from the start of the slice.
-// Returns the items (nil if no list found) and how many lines were
-// consumed.
 func readList(rest []string) (items []string, consumed int) {
 	for i, line := range rest {
 		trim := strings.TrimLeft(line, " \t")
 		if !strings.HasPrefix(trim, "- ") {
-			if items == nil {
-				return nil, 0
-			}
-			return items, i
+			break
 		}
-		items = append(items, markdown.Unquote(strings.TrimSpace(trim[2:])))
-		consumed = i + 1
+		items, consumed = append(items, markdown.Unquote(strings.TrimSpace(trim[2:]))), i+1
 	}
 	return items, consumed
 }
-
-func assignScalar(s *Skill, key, val string) error {
+func assignList(s *Skill, key string, items []string) {
+	if key == "triggers" {
+		s.Triggers = items
+	} else {
+		s.Extra[key] = strings.Join(items, ",")
+	}
+}
+func assignScalar(s *Skill, key, val string) {
 	switch key {
 	case "name":
 		s.Name = val
@@ -197,16 +127,4 @@ func assignScalar(s *Skill, key, val string) error {
 	default:
 		s.Extra[key] = val
 	}
-	return nil
-}
-
-func assignList(s *Skill, key string, items []string) error {
-	switch key {
-	case "triggers":
-		s.Triggers = items
-	default:
-		// Store joined for round-trip visibility.
-		s.Extra[key] = strings.Join(items, ",")
-	}
-	return nil
 }

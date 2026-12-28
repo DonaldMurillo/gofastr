@@ -1,48 +1,65 @@
-// TextArea runtime module, applies the data-cui-autogrow handler to
-// any textarea on the page, inside widgets and out. This module is the
-// sole owner of autogrow wiring (widgets.js demand-loads it and relies
-// on the rescan loops for widget-mounted textareas).
-//
-// Loaded on-demand when a [data-cui-autogrow] textarea is on the page.
-(function () {
+// TextArea autogrow module ([data-cui-autogrow]): uses native field-sizing:content where supported, else scrollHeight fallback.
+(() => {
   'use strict';
-
-  // Track wired textareas to avoid double-binding when this module
-  // runs alongside the widget-scope handler.
-  const wired = new WeakSet();
+  const G = window.__gofastr = window.__gofastr || {};
+  const native = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('field-sizing', 'content');
+  const wired = new WeakMap();
+  const observed = new Set();
+  const observer = !native && typeof ResizeObserver === 'function' ? new ResizeObserver(entries => {
+    for (const entry of entries) {
+      const state = wired.get(entry.target);
+      if (state && state.width !== entry.contentRect.width) {
+        state.width = entry.contentRect.width;
+        state.grow();
+      }
+    }
+  }) : null;
+  const prune = () => {
+    for (const ta of observed) {
+      if (ta.isConnected) continue;
+      observer.unobserve(ta);
+      observed.delete(ta);
+    }
+  };
+  if (observer) {
+    if (G?._detach) G._detach.add(prune);
+    else if (typeof MutationObserver !== 'undefined' && document.documentElement) {
+      new MutationObserver((ms) => { if (ms.some((m) => m.removedNodes.length)) prune(); }).observe(document.documentElement, { childList: true, subtree: true });
+    }
+  }
 
   function wire(ta) {
-    if (!ta || wired.has(ta)) return;
-    wired.add(ta);
+    if (!ta) return;
+    if (native) {
+      const cs = getComputedStyle(ta);
+      const px = (a, b, c, d) => cs.boxSizing === 'border-box' ? ' + ' + (parseFloat(cs[a]) + parseFloat(cs[b]) + parseFloat(cs[c]) + parseFloat(cs[d])) + 'px' : '';
+      ta.style.minBlockSize = 'calc(' + ta.rows + 'lh' + px('paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth') + ')';
+      ta.style.minInlineSize = 'min(100%, ' + ta.cols + 'ch' + px('paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth') + ')';
+      ta.style.fieldSizing = 'content';
+      return;
+    }
+    if (observer && !observed.has(ta)) { observed.add(ta); observer.observe(ta); }
+    if (wired.has(ta)) { wired.get(ta).grow(); return; }
     const grow = () => {
-      // Reset to auto first so shrinking works; then read scrollHeight.
+      if (!ta.getClientRects().length) return;
       ta.style.height = 'auto';
-      ta.style.height = ta.scrollHeight + 'px';
+      ta.style.height = ta.scrollHeight + ta.offsetHeight - ta.clientHeight + 'px';
     };
+    wired.set(ta, { grow, width: 0 });
     ta.addEventListener('input', grow);
-    const form = ta.form;
-    if (form) form.addEventListener('reset', function () { requestAnimationFrame(grow); });
-    // Initial pass after layout so the SSR-rendered value picks up
-    // the correct row count.
+    ta.addEventListener('focus', grow);
+    if (ta.form) ta.form.addEventListener('reset', () => requestAnimationFrame(grow));
     Promise.resolve().then(grow);
   }
 
-  // The kernel hands the scanner each inserted node, and a node that IS
-  // the textarea is wired like one inside a wrapper.
-  function scan(root) {
-    const scope = root && root.querySelectorAll ? root : document;
-    const sel = 'textarea[data-cui-autogrow]';
-    if (scope.matches && scope.matches(sel)) wire(scope);
-    scope.querySelectorAll(sel).forEach(wire);
-  }
+  const scan = (root) => {
+    if (G?._each) return G._each(root, 'textarea[data-cui-autogrow]', wire);
+    const s = root?.querySelectorAll ? root : document;
+    if (s.matches?.('textarea[data-cui-autogrow]')) wire(s);
+    s.querySelectorAll('textarea[data-cui-autogrow]').forEach(wire);
+  };
   scan(document);
 
-  // Standard module self-registration: the runtime's MutationObserver
-  // and gofastr:navigate loops call the scanner for inserted/swapped
-  // DOM, but only for modules marked loaded.
-  window.__gofastr = window.__gofastr || {};
-  (window.__gofastr._moduleScanners ||= {}).textarea = scan;
-  (window.__gofastr.loadedModules ||= {}).textarea = true;
-  // Legacy hook preserved for external callers.
-  window.__gofastr.textarea = { rescan: scan };
+  (G._moduleScanners ||= {}).textarea = scan;
+  (G.loadedModules ||= {}).textarea = true;
 })();

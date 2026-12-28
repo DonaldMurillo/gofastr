@@ -1,0 +1,39 @@
+[data-cui-comp="ui-divider"] {
+  border: 0;
+  background: var(--color-border, #E4E4E7);
+}
+:where(hr)[data-cui-comp="ui-divider"] {
+  block-size: 1px;
+  inline-size: 100%;
+  margin: var(--spacing-md, 8px) 0;
+}
+:where([data-cui-comp="ui-divider"]).fui-divider--vertical {
+  display: inline-block;
+  inline-size: 1px;
+  block-size: 1em;
+  margin: 0 var(--spacing-sm, 4px);
+  vertical-align: middle;
+}
+:where([data-cui-comp="ui-divider"]).fui-divider--labelled {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md, 8px);
+  margin: var(--spacing-md, 8px) 0;
+  background: transparent;
+  color: var(--color-text-muted, #52525B);
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: var(--font-weight-medium);
+}
+[data-cui-comp="ui-divider"] .fui-divider__line {
+  flex: 1 1 0;
+  block-size: 1px;
+  background: var(--color-border, #E4E4E7);
+}
+/* The line is a background, which forced colours paint as Canvas. */
+@media (forced-colors: active) {
+  [data-cui-comp="ui-divider"]:not(.fui-divider--labelled),
+  [data-cui-comp="ui-divider"] .fui-divider__line {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+}

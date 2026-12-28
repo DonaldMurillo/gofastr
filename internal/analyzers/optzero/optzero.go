@@ -1,69 +1,10 @@
-// Package optzero catches a numeric option that lets 0 (or a negative)
-// replace a nonzero default nobody downstream re-checks.
-//
-// The bug class: a struct field carries a sensible nonzero default
-// (a five-minute lease, ten attempts, a 32-slot buffer), and an option
-// setter or a zero-means-default branch hands the field a caller value
-// with no sign check. A zero lease made every DBQueue claim abandoned
-// the moment it was written (a6a0d9cff: WithLeaseTimeout /
-// SetLeaseTimeout), a zero Redis visibility window re-delivered a job
-// its worker had just claimed (6a3a5b663: SetVisibilityTimeout, an
-// atomic .Store(int64(d))), a zero MemoryQueue handler budget timed
-// every handler out at once (d32b90af6: WithHandlerTimeout), and a zero
-// outbox poll interval, batch size or attempt budget spun the relay,
-// claimed nothing, or dead-lettered on the first try (e76a69ecb:
-// WithPollInterval / WithBatchSize / WithMaxAttempts). The
-// zero-means-default branch has the twin: `if sendBuf == 0 { sendBuf =
-// 32 }` let a negative WSConfig.SendBuffer through to make(chan) after
-// the hijack, which panicked and leaked the socket (df4727141).
-//
-// Two arms, both off in _test.go files:
-//
-//   - SETTER: an exported With*/Set* function or method that stores one
-//     of its numeric parameters (time.Duration or any integer kind,
-//     through conversions) into a struct field — `o.f = d`, or
-//     `o.f.Store(int64(d))` on a sync/atomic field — when the function
-//     never compares the parameter and never passes it to a call other
-//     than a conversion or that Store. Gated to fields that (1) get a
-//     nonzero default somewhere in the package (a composite-literal
-//     key, a plain assignment or a Store of a nonzero constant or a
-//     default-named value outside the setter), and (2) are never
-//     compared to 0 or 1 anywhere in the package, directly, through
-//     .Load(), or through a local copied from the field: a use-site
-//     `<= 0` / `> 0` guard (framework/export_data.go pageSize, the acp
-//     maxTurns, cache cleanupInterval) means zero is handled where the
-//     value is read, and the setter's pass-through is fine.
-//
-//   - ZERO DEFAULT: `if x == 0 { x = <default> }` on a signed numeric
-//     local, parameter or field, in a function that never makes an
-//     ordered comparison of x (`<`, `<=`, `>`, `>=`) or clamps it with
-//     max/min, when x then reaches a sink a negative breaks: make(), a
-//     time.NewTicker / NewTimer / Tick / AfterFunc, context.WithTimeout,
-//     a time.Time.Add (a lease or expiry), or a call whose constant SQL
-//     argument holds LIMIT. Reported at the if.
-//
-// Silent postures, deliberately:
-//   - any comparison of the setter parameter (`if d > 0 { ... }`, the
-//     fix spelling; `if n <= 0 { panic(...) }`, the refusal) and any
-//     non-conversion call taking it (a validator, max(d, floor));
-//   - fields with no nonzero default in the package (zero IS the
-//     default; storing it changes nothing) and fields compared to 0/1
-//     at a use site (see above);
-//   - unexported setters: the caller is the package itself;
-//   - unsigned subjects in the zero-default arm (no negative to slip
-//     through), and an x == 0 branch whose subject reaches no sink, or
-//     that the function also sign-checks;
-//   - non-numeric parameters and fields (strings, funcs, bools), and
-//     named integer types other than time.Duration: os.FileMode and
-//     enum levels are values, where zero is not a missing count
-//     (battery/storage WithPermissions);
-//   - a zero-default local whose SOURCE the function sign-checks
-//     (`if inv.Timeout < 0 { return err }; timeout := inv.Timeout;
-//     if timeout == 0 { ... }`, the evals codex runner).
-//
-// The fix spelling keeps the default on a non-positive value:
-// `if d > 0 { o.f = d }`, or refuses it; the zero-default twin
-// widens its test to `x <= 0`.
+// Package optzero reports a numeric option that lets zero or a negative replace a
+// nonzero default nothing downstream re-checks: an exported With*/Set* setter
+// storing a parameter into a defaulted field with no ordered comparison gating
+// the store, and if x == 0 { x = <default> } on a signed value that then reaches
+// make, a timer, context.WithTimeout, Time.Add or a SQL LIMIT with no sign check
+// first. Keep the default on a non-positive value (if d > 0 { o.f = d }), or test
+// x <= 0.
 package optzero
 
 import (
@@ -76,6 +17,9 @@ import (
 	"unicode"
 
 	"golang.org/x/tools/go/analysis"
+
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/astx"
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/pathflow"
 )
 
 var Analyzer = &analysis.Analyzer{
@@ -89,7 +33,7 @@ var defaultNameRe = regexp.MustCompile(`(?i)default`)
 func run(pass *analysis.Pass) (any, error) {
 	var files []*ast.File
 	for _, f := range pass.Files {
-		if strings.HasSuffix(pass.Fset.Position(f.Pos()).Filename, "_test.go") {
+		if pathflow.IsTestFile(pass, f) {
 			continue
 		}
 		files = append(files, f)
@@ -112,16 +56,41 @@ func run(pass *analysis.Pass) (any, error) {
 				continue
 			}
 			if setters[fn] {
-				checkSetter(pass, fn, defaults, handled)
+				checkSetter(pass, fn.Name.Name, fn.Type, fn.Body, defaults, handled)
 			}
 			checkZeroDefault(pass, fn.Body)
+		}
+	}
+	for _, f := range files {
+		for _, d := range f.Decls {
+			gd, ok := d.(*ast.GenDecl)
+			if !ok || gd.Tok != token.VAR {
+				continue
+			}
+			for _, spec := range gd.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				for i, name := range vs.Names {
+					if i >= len(vs.Values) {
+						break
+					}
+					lit, ok := ast.Unparen(vs.Values[i]).(*ast.FuncLit)
+					if !ok || lit.Body == nil {
+						continue
+					}
+					if isSetterName(name.Name) {
+						checkSetter(pass, name.Name, lit.Type, lit.Body, defaults, handled)
+					}
+					checkZeroDefault(pass, lit.Body)
+				}
+			}
 		}
 	}
 	return nil, nil
 }
 
-// isSetterName: an exported With*/Set* name with the prefix followed by
-// an upper-case letter (WithTimeout, SetLease; not Without, Settle).
 func isSetterName(name string) bool {
 	for _, p := range []string{"With", "Set"} {
 		rest, ok := strings.CutPrefix(name, p)
@@ -132,9 +101,6 @@ func isSetterName(name string) bool {
 	return false
 }
 
-// isNumeric: time.Duration or an unnamed integer kind (int, int64,
-// uint32, ...). Other named integer types are bit sets and enums
-// (os.FileMode, a Level): a zero mode is a value, not a missing count.
 func isNumeric(t types.Type) bool {
 	if t == nil {
 		return false
@@ -154,7 +120,6 @@ func isSigned(t types.Type) bool {
 	return ok && b.Info()&types.IsInteger != 0 && b.Info()&types.IsUnsigned == 0
 }
 
-// unconv strips parentheses and type conversions: int64(d), Duration(n).
 func unconv(pass *analysis.Pass, e ast.Expr) ast.Expr {
 	for {
 		e = ast.Unparen(e)
@@ -169,27 +134,12 @@ func unconv(pass *analysis.Pass, e ast.Expr) ast.Expr {
 	}
 }
 
-// fieldOf returns the struct field a selector names, or nil.
-func fieldOf(pass *analysis.Pass, e ast.Expr) *types.Var {
-	sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
-	if !ok {
-		return nil
-	}
-	s, ok := pass.TypesInfo.Selections[sel]
-	if !ok || s.Kind() != types.FieldVal {
-		return nil
-	}
-	v, _ := s.Obj().(*types.Var)
-	return v
-}
-
-// storeCall matches `x.f.Store(arg)` and returns the field and arg.
 func storeCall(pass *analysis.Pass, call *ast.CallExpr) (*types.Var, ast.Expr) {
 	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 	if !ok || sel.Sel.Name != "Store" || len(call.Args) != 1 {
 		return nil, nil
 	}
-	f := fieldOf(pass, sel.X)
+	f := astx.FieldOf(pass, sel.X)
 	if f == nil || !isAtomic(f.Type()) {
 		return nil, nil
 	}
@@ -201,8 +151,6 @@ func isAtomic(t types.Type) bool {
 	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "sync/atomic"
 }
 
-// isDefaultValue: a nonzero numeric constant, or a value whose name says
-// it is the default (defaultLease, DefaultTimeout, cfg.DefaultTTL).
 func isDefaultValue(pass *analysis.Pass, e ast.Expr) bool {
 	e = unconv(pass, e)
 	if tv, ok := pass.TypesInfo.Types[e]; ok && tv.Value != nil {
@@ -217,9 +165,6 @@ func isDefaultValue(pass *analysis.Pass, e ast.Expr) bool {
 	return false
 }
 
-// fieldDefaults collects the numeric fields that get a nonzero default
-// in the package outside a setter: a composite-literal key, a plain
-// assignment, or an atomic Store.
 func fieldDefaults(pass *analysis.Pass, files []*ast.File, setters map[*ast.FuncDecl]bool) map[*types.Var]bool {
 	out := map[*types.Var]bool{}
 	for _, f := range files {
@@ -242,7 +187,7 @@ func fieldDefaults(pass *analysis.Pass, files []*ast.File, setters map[*ast.Func
 						return true
 					}
 					for i, l := range x.Lhs {
-						if v := fieldOf(pass, l); v != nil && isNumeric(v.Type()) && isDefaultValue(pass, x.Rhs[i]) {
+						if v := astx.FieldOf(pass, l); v != nil && isNumeric(v.Type()) && isDefaultValue(pass, x.Rhs[i]) {
 							out[v] = true
 						}
 					}
@@ -258,10 +203,6 @@ func fieldDefaults(pass *analysis.Pass, files []*ast.File, setters map[*ast.Func
 	return out
 }
 
-// fieldsComparedToZero collects the fields some use site compares to 0
-// or 1 (directly, through .Load(), through a conversion, or through a
-// local copied from the field), or clamps with max/min: zero is handled
-// where the value is read.
 func fieldsComparedToZero(pass *analysis.Pass, files []*ast.File) map[*types.Var]bool {
 	out := map[*types.Var]bool{}
 	for _, f := range files {
@@ -270,7 +211,6 @@ func fieldsComparedToZero(pass *analysis.Pass, files []*ast.File) map[*types.Var
 			if !ok || fn.Body == nil {
 				continue
 			}
-			// locals copied from a field: d := q.lease, n := q.n.Load()
 			copies := map[types.Object]*types.Var{}
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				as, ok := n.(*ast.AssignStmt)
@@ -329,11 +269,9 @@ func fieldsComparedToZero(pass *analysis.Pass, files []*ast.File) map[*types.Var
 	return out
 }
 
-// fieldRead resolves `x.f`, `x.f.Load()`, and conversions of either to
-// the field.
 func fieldRead(pass *analysis.Pass, e ast.Expr) *types.Var {
 	e = unconv(pass, e)
-	if v := fieldOf(pass, e); v != nil {
+	if v := astx.FieldOf(pass, e); v != nil {
 		return v
 	}
 	call, ok := e.(*ast.CallExpr)
@@ -344,7 +282,7 @@ func fieldRead(pass *analysis.Pass, e ast.Expr) *types.Var {
 	if !ok || sel.Sel.Name != "Load" {
 		return nil
 	}
-	if v := fieldOf(pass, sel.X); v != nil && isAtomic(v.Type()) {
+	if v := astx.FieldOf(pass, sel.X); v != nil && isAtomic(v.Type()) {
 		return v
 	}
 	return nil
@@ -371,13 +309,11 @@ func isComparison(op token.Token) bool {
 	return false
 }
 
-// checkSetter reports a numeric parameter stored unchecked into a
-// defaulted, use-site-unchecked field.
-func checkSetter(pass *analysis.Pass, fn *ast.FuncDecl, defaults, handled map[*types.Var]bool) {
+func checkSetter(pass *analysis.Pass, name string, ftype *ast.FuncType, body *ast.BlockStmt, defaults, handled map[*types.Var]bool) {
 	params := map[types.Object]bool{}
-	for _, fld := range fn.Type.Params.List {
-		for _, name := range fld.Names {
-			if obj := pass.TypesInfo.ObjectOf(name); obj != nil && isNumeric(obj.Type()) {
+	for _, fld := range ftype.Params.List {
+		for _, n := range fld.Names {
+			if obj := pass.TypesInfo.ObjectOf(n); obj != nil && isNumeric(obj.Type()) {
 				params[obj] = true
 			}
 		}
@@ -395,29 +331,64 @@ func checkSetter(pass *analysis.Pass, fn *ast.FuncDecl, defaults, handled map[*t
 		}
 		return nil
 	}
-	// The parameter is checked when the function compares it, or hands
-	// it to a call that is neither a conversion nor the atomic Store.
-	checked := map[types.Object]bool{}
+	var ifs []*ast.IfStmt
+	type cmpRef struct {
+		pos token.Pos
+		p   types.Object
+	}
+	var cmps []cmpRef
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.IfStmt:
+			ifs = append(ifs, x)
+		case *ast.BinaryExpr:
+			switch x.Op {
+			case token.LSS, token.LEQ, token.GTR, token.GEQ:
+			default:
+				return true
+			}
+			for _, side := range []ast.Expr{x.X, x.Y} {
+				if p := isParam(side); p != nil {
+					cmps = append(cmps, cmpRef{side.Pos(), p})
+				}
+			}
+		}
+		return true
+	})
+	gates := func(cmpPos, storePos token.Pos) bool {
+		for _, iff := range ifs {
+			if cmpPos < iff.Cond.Pos() || cmpPos > iff.Cond.End() {
+				continue
+			}
+			if storePos >= iff.Body.Pos() && storePos < iff.Body.End() {
+				return true
+			}
+			if setterBranchDiverges(iff.Body) {
+				return true
+			}
+		}
+		return false
+	}
+	paramChecked := func(p types.Object, storePos token.Pos) bool {
+		for _, c := range cmps {
+			if c.p == p && gates(c.pos, storePos) {
+				return true
+			}
+		}
+		return false
+	}
+	callChecked := map[types.Object]bool{}
 	type store struct {
 		at    ast.Node
 		field *types.Var
 		param types.Object
 	}
 	var stores []store
-	ast.Inspect(fn.Body, func(n ast.Node) bool {
+	ast.Inspect(body, func(n ast.Node) bool {
 		switch x := n.(type) {
-		case *ast.BinaryExpr:
-			if isComparison(x.Op) {
-				if p := isParam(x.X); p != nil {
-					checked[p] = true
-				}
-				if p := isParam(x.Y); p != nil {
-					checked[p] = true
-				}
-			}
 		case *ast.CallExpr:
 			if tv, ok := pass.TypesInfo.Types[x.Fun]; ok && tv.IsType() {
-				return true // a conversion
+				return true
 			}
 			if v, arg := storeCall(pass, x); v != nil {
 				if p := isParam(arg); p != nil {
@@ -427,7 +398,7 @@ func checkSetter(pass *analysis.Pass, fn *ast.FuncDecl, defaults, handled map[*t
 			}
 			for _, a := range x.Args {
 				if p := isParam(a); p != nil {
-					checked[p] = true
+					callChecked[p] = true
 				}
 			}
 		case *ast.AssignStmt:
@@ -435,7 +406,7 @@ func checkSetter(pass *analysis.Pass, fn *ast.FuncDecl, defaults, handled map[*t
 				return true
 			}
 			for i, l := range x.Lhs {
-				v := fieldOf(pass, l)
+				v := astx.FieldOf(pass, l)
 				if v == nil {
 					continue
 				}
@@ -447,18 +418,33 @@ func checkSetter(pass *analysis.Pass, fn *ast.FuncDecl, defaults, handled map[*t
 		return true
 	})
 	for _, s := range stores {
-		if checked[s.param] || !defaults[s.field] || handled[s.field] {
+		if callChecked[s.param] || paramChecked(s.param, s.at.Pos()) || !defaults[s.field] || handled[s.field] {
 			continue
 		}
 		pass.Reportf(s.at.Pos(),
 			"%s stores %s into %s with no check: 0 or a negative replaces the field's nonzero default and nothing downstream re-checks it; keep the default on a non-positive value (if %s > 0 { ... }) or refuse it",
-			fn.Name.Name, s.param.Name(), s.field.Name(), s.param.Name())
+			name, s.param.Name(), s.field.Name(), s.param.Name())
 	}
 }
 
-// checkZeroDefault reports `if x == 0 { x = <default> }` on a signed
-// numeric subject the function never sign-checks, when x then reaches a
-// sink a negative breaks.
+func setterBranchDiverges(b *ast.BlockStmt) bool {
+	for _, st := range b.List {
+		switch x := st.(type) {
+		case *ast.ReturnStmt:
+			return true
+		case *ast.BranchStmt:
+			return x.Tok == token.GOTO
+		case *ast.ExprStmt:
+			if call, ok := x.X.(*ast.CallExpr); ok {
+				if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok && id.Name == "panic" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func checkZeroDefault(pass *analysis.Pass, body *ast.BlockStmt) {
 	ast.Inspect(body, func(n ast.Node) bool {
 		iff, ok := n.(*ast.IfStmt)
@@ -486,17 +472,14 @@ func checkZeroDefault(pass *analysis.Pass, body *ast.BlockStmt) {
 		if !assignsDefault(pass, iff.Body, key) {
 			return true
 		}
-		if signChecked(pass, body, key) {
-			return true
-		}
-		// `timeout := inv.Timeout` then `if timeout == 0`: a sign check
-		// on the source the local copied is a sign check on the local
-		// (evals codex.go refuses inv.Timeout < 0 before the copy).
-		if src := copiedFrom(pass, body, subj); src != "" && signChecked(pass, body, src) {
-			return true
-		}
-		sink := firstSink(pass, body, key, iff.End())
+		sink, sinkPos := firstSink(pass, body, key, iff.End())
 		if sink == "" {
+			return true
+		}
+		if signChecked(pass, body, key, sinkPos) {
+			return true
+		}
+		if src := copiedFrom(pass, body, subj); src != "" && signChecked(pass, body, src, sinkPos) {
 			return true
 		}
 		pass.Reportf(iff.Pos(),
@@ -506,8 +489,6 @@ func checkZeroDefault(pass *analysis.Pass, body *ast.BlockStmt) {
 	})
 }
 
-// copiedFrom returns the key of the expression a local subject was
-// declared from (`timeout := inv.Timeout` gives "inv.Timeout"), or "".
 func copiedFrom(pass *analysis.Pass, body *ast.BlockStmt, subj ast.Expr) string {
 	id, ok := subj.(*ast.Ident)
 	if !ok {
@@ -535,14 +516,12 @@ func isZero(pass *analysis.Pass, e ast.Expr) bool {
 	return ok && tv.Value != nil && tv.Value.Kind() == constant.Int && constant.Sign(tv.Value) == 0
 }
 
-// subjectKey names an identifier or field selector chain; other
-// expressions have no key.
 func subjectKey(pass *analysis.Pass, e ast.Expr) string {
 	switch x := e.(type) {
 	case *ast.Ident:
 		return x.Name
 	case *ast.SelectorExpr:
-		if fieldOf(pass, x) == nil {
+		if astx.FieldOf(pass, x) == nil {
 			return ""
 		}
 		if subjectKey(pass, ast.Unparen(x.X)) == "" {
@@ -558,7 +537,6 @@ func sameSubject(pass *analysis.Pass, e ast.Expr, key string) bool {
 	return subjectKey(pass, e) == key
 }
 
-// assignsDefault: the then-branch assigns the subject a nonzero value.
 func assignsDefault(pass *analysis.Pass, body *ast.BlockStmt, key string) bool {
 	for _, st := range body.List {
 		as, ok := st.(*ast.AssignStmt)
@@ -574,12 +552,10 @@ func assignsDefault(pass *analysis.Pass, body *ast.BlockStmt, key string) bool {
 	return false
 }
 
-// signChecked: the function makes an ordered comparison of the subject,
-// or clamps it with max/min.
-func signChecked(pass *analysis.Pass, body *ast.BlockStmt, key string) bool {
+func signChecked(pass *analysis.Pass, body *ast.BlockStmt, key string, before token.Pos) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
-		if found {
+		if n == nil || found || n.Pos() >= before {
 			return false
 		}
 		switch x := n.(type) {
@@ -604,11 +580,9 @@ func signChecked(pass *analysis.Pass, body *ast.BlockStmt, key string) bool {
 	return found
 }
 
-// firstSink names the first sink after pos that takes the subject: an
-// argument of make, a timer constructor, context.WithTimeout, a
-// time.Time.Add, or a call whose constant SQL holds LIMIT.
-func firstSink(pass *analysis.Pass, body *ast.BlockStmt, key string, after token.Pos) string {
+func firstSink(pass *analysis.Pass, body *ast.BlockStmt, key string, after token.Pos) (string, token.Pos) {
 	sink := ""
+	pos := token.NoPos
 	ast.Inspect(body, func(n ast.Node) bool {
 		if sink != "" {
 			return false
@@ -628,10 +602,11 @@ func firstSink(pass *analysis.Pass, body *ast.BlockStmt, key string, after token
 		}
 		if name := sinkName(pass, call); name != "" {
 			sink = name
+			pos = call.Pos()
 		}
 		return true
 	})
-	return sink
+	return sink, pos
 }
 
 var limitRe = regexp.MustCompile(`(?i)\bLIMIT\b`)

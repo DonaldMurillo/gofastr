@@ -1,0 +1,49 @@
+primitive: uihost.seo.jsonld
+summary: The typed Schema.org values of core-ui/seo (Article, BlogPosting, BreadcrumbList, FAQPage, Organization, Person, WebSite, WebPage, CollectionPage, AboutPage, ContactPage, WebApplication, SoftwareApplication, Service, ProfessionalService, Product, Offer) and Render, which writes each non-nil item as a <script type="application/ld+json"> block.
+code:
+  - core-ui/seo/
+docs:
+  - framework/docs/content/seo.md
+invariants:
+  - id: envelope-is-filled
+    rule: Every type built by its constructor marshals @context https://schema.org and its own @type, breadcrumb positions run 1..N in order, and a WebApplication's operating system defaults to Web.
+    enforced_by:
+      - test: core-ui/seo.TestIncludesEnvelope
+      - test: core-ui/seo.TestBreadcrumbPositions
+      - test: core-ui/seo.TestWebApplicationShape
+  - id: one-inert-script-per-item
+    rule: Render writes one ld+json script per non-nil item and none for no items, and a script body holds no </ but its own closing tag.
+    enforced_by:
+      - test: core-ui/seo.TestOneScriptPerItem
+      - test: core-ui/seo.TestEmptyReturnsNothing
+      - test: core-ui/seo.TestEscapesClosingTag
+      - test: core-ui/seo.TestBodyHoldsNoCloseTagOpener
+  - id: render-skips-nil-items
+    rule: Render skips nil interfaces and typed-nil pointers without changing the scripts for other items.
+    enforced_by:
+      - test: core-ui/seo.TestRenderSkipsNilThings
+  - id: url-fields-pass-the-head-gate
+    rule: A string or string-slice field whose JSON name is url, image, logo, item, target, sameAs, mainEntityOfPage, codeRepository or license and that urlsafe.Resource refuses is scrubbed (emptied or dropped from slices, preserving custom slice types and recursing into nested structs), at any depth of pointers, slices, embedded structs and structs, and the caller's value is never changed.
+    enforced_by:
+      - test: core-ui/seo.TestRenderDropsUnsafeURLsAtEveryDepth
+      - test: core-ui/seo.TestRenderDropsUnsafeSliceElementsOnly
+      - test: core-ui/seo.TestRenderDropsUnsafeSearchTarget
+      - test: core-ui/seo.TestRenderLeavesCleanValuesUntouched
+      - test: core-ui/seo.TestScrubsUnsafeURLsInNewTypesAndSameAs
+      - test: core-ui/seo.TestScrubsTypedURLSlicesAndNestedURLObjects
+decisions:
+  - id: scrub-keyed-on-json-names
+    date: 2026-11-20
+    status: accepted
+    decision: The URL scrub walks the value by reflection and matches fields by JSON tag name, so a Schema type added later is covered without wiring.
+    rejected:
+      - option: A scrubber per type.
+        why: A new type would ship ungated until someone remembered to write its scrubber, and the ld+json block sits in the same head as the gated og and twitter tags.
+    upholds: [url-fields-pass-the-head-gate]
+  - id: ship-through-screen-schema
+    date: 2026-11-20
+    status: accepted
+    decision: A screen ships JSON-LD through the uihost ScreenSchema hook, which the host renders into <head>.
+    rejected:
+      - option: Return Render's output from SEOScreen.HeadHTML.
+        why: The host scrubs every <script> out of HeadHTML, so the block never ships.

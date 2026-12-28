@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"time"
 
@@ -38,13 +39,13 @@ type demoJob struct {
 // setupQueue opens the queue, registers the billing handlers and wires
 // the bulk runner into the entity UI's extensions. Call it before the
 // entity UI is built; the queue starts with the app and stops with it.
-func setupQueue(fwApp *framework.App, db *sql.DB) {
+func setupQueue(fwApp *framework.App, db *sql.DB) error {
 	if db == nil {
-		return
+		return nil
 	}
 	q, err := queue.NewDBQueue(db, queue.WithDoneRetention(doneJobsKept), queue.WithDBHandlerTimeout(30*time.Second))
 	if err != nil {
-		log.Fatalf("queue: %v", err)
+		return fmt.Errorf("queue: %w", err)
 	}
 	q.RegisterHandler("invoice.send_email", func(context.Context, queue.Job) error { return nil })
 	q.RegisterHandler("payments.sync", func(context.Context, queue.Job) error { return nil })
@@ -66,7 +67,7 @@ func setupQueue(fwApp *framework.App, db *sql.DB) {
 		return admin.AuthPrincipal(authMgr, nil)(ctx, user, tenant)
 	})
 	if err != nil {
-		log.Fatalf("bulk jobs: %v", err)
+		return fmt.Errorf("bulk jobs: %w", err)
 	}
 	appExtensions.Jobs = bulk
 	adminQueue, adminBulkJobs = q, bulk
@@ -77,6 +78,7 @@ func setupQueue(fwApp *framework.App, db *sql.DB) {
 		return nil
 	})
 	fwApp.OnStop(q.Close)
+	return nil
 }
 
 // seedJobs queues a few billing jobs on an empty queue, so a fresh demo

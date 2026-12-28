@@ -1,22 +1,20 @@
 package headless
 
 import (
-	_ "embed"
+	"sync"
 
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-//go:embed combobox.js
-var comboboxJS string
-
 // ComboboxBehaviorName is the runtime module that binds the combobox's
-// data-hui-* hooks and owns its keyboard contract. It replaces the
-// retired core-ui/runtime combobox module; the RPC debouncing and the
-// signal swap stay the kernel's data-cui-rpc contract.
+// hooks and owns its keyboard contract.
 const ComboboxBehaviorName = "headless-combobox"
 
-// The marker: the input. A combobox without script is a labelled
-// search form whose listbox is real content, so the module loads only
-// to add the keyboard.
-var _ = uiregistry.RegisterBehavior(ComboboxBehaviorName, comboboxJS,
-	uiregistry.Markers("[data-hui-combobox-input]"))
+var ensureComboboxBehaviorOnce sync.Once
+
+func ensureComboboxBehavior() {
+	uiregistry.RegisterBuiltinsOnce(&ensureComboboxBehaviorOnce, func() {
+		_ = uiregistry.RegisterBehavior(ComboboxBehaviorName, behaviorsFS.MustString("combobox.js"),
+			uiregistry.Markers("[data-hui-combobox-input]"))
+	})
+}

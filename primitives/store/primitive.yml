@@ -1,0 +1,160 @@
+primitive: store
+summary: The typed, server-declared signal store of core-ui/store - a Store namespaces Slices, each one named value whose declaration is process-global and whose value is request-scoped, with Bind, BindAttr and BindHTML that stamp the value the seed carries, Computed slices derived client-side and Publish, which fans an RPC's answer out to every consumer.
+code:
+  - core-ui/store/store.go
+  - core-ui/store/slice.go
+docs:
+  - framework/docs/content/signal-store.md
+  - framework/docs/content/reactivity.md
+twins:
+  - job: Blank a value bound to a URL attribute (href, src, action, xlink:href, formaction) that carries javascript, vbscript or a non-image data scheme after stripping whitespace and control bytes.
+    why: The SSR stamp is Go and the client update is the runtime's JavaScript, and the two languages cannot share code; the Go side strips the runes JavaScript's \s matches so both read a scheme the same way.
+    status: apart
+    parity:
+      - core-ui/store.TestSignalURLGuardParity
+    sites:
+      - path: core-ui/store/slice.go
+        note: sanitizeSignalURL and urlBearingAttrs, for BindAttr's SSR stamp.
+      - path: core-ui/runtime/frag/kernel.js
+        note: _isUnsafeSignalUrl, for every client write in attr mode.
+  - job: Turn a signal value into the text or attribute the page shows, and decide whether a boolean attribute is on.
+    why: The SSR stamp is Go and the client paint is the runtime's JavaScript, and the two languages cannot share code; the parity test renders each value with Bind and BindAttr, sets the same JSON on the signal in Chrome, and compares the text, a plain attribute and a boolean attribute.
+    status: apart
+    parity:
+      - core-ui/store.TestSignalPaintMatchesSSRStamp
+    sites:
+      - path: core-ui/store/slice.go
+        note: valueString, jsKeyOrder, booleanAttrOn and booleanSignalAttrs.
+      - path: core-ui/runtime/frag/signals.js
+        note: The text, attr and boolean-attribute paint of a signal update.
+invariants:
+  - id: names-are-safe-signal-keys
+    rule: A slice name is letters, digits, '.', '_' and '-', not empty, not __proto__, constructor or prototype, and outside the route.* prefix, which only the route family declares; a computed's dependency may name a route.* signal, and its reducer follows the slice rules.
+    enforced_by:
+      - test: core-ui/store.TestInvalidNamePanics
+      - test: core-ui/store.TestValidateNameRejectsReservedKeys
+      - test: core-ui/store.TestStoreRefusesRoutePrefix
+      - test: core-ui/store.TestComputedValidatesDeps
+  - id: one-declaration-per-name
+    rule: Re-declaring a value slice with a default that reflect.DeepEqual finds equal to the value first passed, or a computed slice with the same reducer and ordered dependency list returns quietly, while changing any of those, declaring a computed over a value slice, or declaring a computed with a dependency cycle panics and leaves the registry unchanged.
+    enforced_by:
+      - test: core-ui/store.TestDuplicateSameDefaultIsIdempotent
+      - test: core-ui/store.TestDuplicateConflictingDefaultPanics
+      - test: core-ui/store.TestJSONRedeclareComparesDeclaredValues
+      - test: core-ui/store.TestComputedNameConflictPanics
+      - test: core-ui/store.TestComputedRedeclareDifferentDepsPanics
+      - test: core-ui/store.TestComputedRefusesCycles
+      - test: core-ui/store.TestRace_ConcurrentIdenticalRegistration
+  - id: json-defaults-are-snapshots
+    rule: JSON takes a typed declaration-time snapshot, which an accepted redeclaration reuses, and copies it for Default, the Value fallback and seed resolution, preserving map key identity and requiring callers to keep state reachable only through keys, unexported fields, a pointer-embedded unexported struct or custom marshalers immutable.
+    enforced_by:
+      - test: core-ui/store.TestJSONDefaultSnapshot
+      - test: core-ui/store.TestJSONDefaultPreservesGoValues
+      - test: core-ui/store.TestJSONRedeclareAfterEditSharesFirstSnapshot
+  - id: stamp-equals-seed
+    rule: Bind, BindAttr, BindHTML and Value stamp the request's seeded value, else the default, written as the runtime would paint it (ECMAScript number spelling, JSON.stringify with unescaped <>& and its key order, null as empty), so the server markup and the seeded client store agree.
+    enforced_by:
+      - test: core-ui/store.TestInvariant_SeedEqualsStampedValue
+      - test: core-ui/store.TestInvariant_SeededRequestValueMatches
+      - test: core-ui/store.TestBindStampsResolvedValue
+      - test: core-ui/store.TestSliceValueResolvesTheRequestSeed
+      - test: core-ui/store.TestValueStringMatchesJSNumber
+      - test: core-ui/store.TestValueStringMatchesJSStringify
+      - test: core-ui/store.TestValueStringJSStringAndKeyOrder
+      - test: core-ui/store.TestSignalPaintMatchesSSRStamp
+      - test: core-ui/store.TestRace_PerRequestValueIsolation
+  - id: bind-attr-is-guarded
+    rule: BindAttr renders no binding for an attribute the signal allow-list refuses, writes a boolean attribute only when the JSON value is on (not null, false, "", "false" or zero), and blanks a URL attribute's javascript, vbscript or non-image data value after stripping whitespace and control bytes.
+    enforced_by:
+      - test: core-ui/store.TestSignalAttrModeDeniesSrcdoc
+      - test: core-ui/store.TestBindAttrBooleanOmitsFalse
+      - test: core-ui/store.TestBooleanAttrOnFollowsJSON
+      - test: core-ui/store.TestBindAttrBlocksDangerousSchemeAtSSR
+      - test: core-ui/store.TestBindAttrAllowsSafeURLAtSSR
+      - test: core-ui/store.TestBindAttrLeavesNonURLAttrsAlone
+      - test: core-ui/store.TestBindAttrAttrNameStaysInert
+      - test: core-ui/store.TestSignalURLGuardMirrorsRuntimeAttrs
+  - id: route-slices-are-text-only
+    rule: BindHTML panics on a route.* slice, and on a Computed that reads one through its declared dependencies, directly or through other Computeds, followed by the same walk claimed-slices-are-text-only uses (htmlReach), with or without a request value bag.
+    enforced_by:
+      - test: core-ui/store.TestRouteFamilyRefusesBindHTML
+      - test: core-ui/store.TestComputedOverRouteSliceRefusesBindHTML
+  - id: claimed-slices-are-text-only
+    rule: A slice a live feed claims on a request's page (Claim, which live.Feed calls) is text there - BindHTML panics on it, and Claim panics on a slice BindHTML already rendered on that page, so a channel value other people wrote never reaches the first paint as markup; Bind still renders it escaped, and a request without the claim may still bind the slice as HTML. The same holds for a Computed that reads a claimed slice through its declared dependencies, followed transitively with each slice visited once so a cycle ends the walk - BindHTML panics on it after the claim, and the claim panics after BindHTML rendered it. The check is per request, so a page whose html binding renders in one request and whose feed arrives in another (a deferred part, a navigation's secondary fill, a live region's sync) is caught in the browser instead, where the slot is text on every path (runtime fed-signals-are-text).
+    enforced_by:
+      - test: core-ui/store.TestClaimedSliceRefusesBindHTML
+      - test: framework.TestLiveFeedSliceRefusesBindHTML
+      - test: core-ui/store.TestComputedOverClaimedSliceRefusesBindHTML
+      - test: core-ui/store.TestFedWalkStopsOnCycles
+  - id: computed-binds-wire-the-module
+    rule: Every bind of a Computed slice stamps data-cui-computed with its reducer and data-cui-computed-deps with its validated dependency snapshot comma-joined, unaffected by later caller changes, and a computed slice is never seeded while its dependencies are.
+    enforced_by:
+      - test: core-ui/store.TestComputedEmitsWiringAttrs
+      - test: core-ui/store.TestComputedMultipleDeps
+      - test: core-ui/store.TestComputedSnapshotsDeps
+      - test: core-ui/store.TestComputedRedeclareDifferentDepsPanics
+      - test: core-ui/store.TestComputedAttrAndHTMLBindsWire
+      - test: core-ui/store.TestComputedExcludedFromSeedButDepsSeeded
+  - id: publish-sets-the-signal
+    rule: Publish makes an action's 2xx answer set the slice's signal.
+    enforced_by:
+      - test: core-ui/store.TestPublishWiresRPCSignal
+  - id: values-carry-an-id-scope
+    rule: WithValues starts an element id scope when ctx has none, so an island rendered without a page settles the ids its seeds hold.
+    enforced_by:
+      - test: core-ui/store.TestIslandSeedSettlesWithoutPage
+decisions:
+  - id: redeclare-compares-declared-values
+    date: 2026-12-06
+    status: accepted
+    decision: Redeclaration compares the value passed with the value first passed, not with the JSON snapshot, using reflect.DeepEqual, so it behaves as it did before snapshots; the same pointer, map or slice always matches, funcs and NaN included, and separate funcs never do.
+    rejected:
+      - option: Compare a copy of the new value with the stored snapshot by reflect.DeepEqual.
+        why: Copies lose DeepEqual's same-pointer shortcut, so passing the very same pointer again panicked when its data held a func or a NaN.
+      - option: Compare copies, counting two funcs as equal when they share a code pointer.
+        why: Two closures from one func literal, or two method values on different receivers, share a code pointer, so a default holding other captured data passed as the same and was dropped without a panic.
+      - option: Compare JSON encodings.
+        why: Unexported fields and json:"-" fields would drop out of the check, and a value that cannot be encoded would need a second rule.
+    revisit_if: Callers need the check to keep comparing against the value as declared after they edit it in place; today an in-place edit changes what later redeclarations must match, as before snapshots, and an accepted one still gets the first snapshot.
+    upholds: [one-declaration-per-name]
+  - id: declaration-global-value-per-request
+    date: 2026-11-20
+    status: accepted
+    decision: A slice's name, type, default and scope are declared once per process, and its value is seeded per request into a bag on the context.
+    rejected:
+      - option: Keep values in a process-wide store.
+        why: Server state lives in the DB or the client signal store, never in server RAM, and two requests would see each other's values.
+    upholds: [stamp-equals-seed]
+  - id: refuse-not-sanitise-unsafe-attrs
+    date: 2026-11-20
+    status: accepted
+    decision: BindAttr on an attribute outside the signal allow-list renders the element without the binding.
+    rejected:
+      - option: Stamp a sanitised value.
+        why: The refused attributes (srcdoc, event handlers) execute whatever their value looks like, so no value is safe to stamp.
+    upholds: [bind-attr-is-guarded]
+  - id: reserved-keys-refused-at-declaration
+    date: 2026-11-20
+    status: accepted
+    decision: The store refuses __proto__, constructor and prototype as slice names.
+    rejected:
+      - option: Let the runtime's prototype guard handle them.
+        why: The runtime refuses every client write to those keys, so the slice would be a binding SSR keeps stamping that never updates, with no error anywhere.
+    upholds: [names-are-safe-signal-keys]
+  - id: ssr-url-guard-strips-js-spaces
+    date: 2026-11-30
+    status: accepted
+    decision: sanitizeSignalURL strips the non-ASCII spaces JavaScript's \s matches (U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF) before reading the scheme, as the runtime's guard does.
+    rejected:
+      - option: Strip only C0 and space, as the browser's URL parser does.
+        why: The runtime blanked a value the SSR stamp kept, so the attribute changed on the first client write; blanking both is the stricter answer and no real URL starts with those runes.
+  - id: paint-parity-runs-the-runtime
+    date: 2026-11-30
+    status: accepted
+    decision: The stamp and the paint are pinned by one Chrome test that sets each value on the real runtime, and the two drifts it found were fixed on the side that was wrong; attr mode now paints an object or array as the JSON the text mode and the stamp already showed, not [object Object] or a comma list, and valueString spells every JSON number, json.Number and integers past 2^53 included, as JSON.parse then String gives it.
+    rejected:
+      - option: Pull the paint out of signals.js into its own function and run it under Node, as the URL guard's parity test does.
+        why: Running setSignal on the bundled runtime covers the real paint, mode dispatch included, without a new function in the core bundle.
+      - option: Count the Go-only valueString tests as the parity test.
+        why: Their wanted strings are written by hand, so a change to the runtime's paint leaves them green.
+    upholds: [stamp-equals-seed]

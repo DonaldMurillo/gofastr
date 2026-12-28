@@ -33,6 +33,13 @@ func saveRoles(vals url.Values, update func(string) error) error {
 	return update(userID)
 }
 
+// varDeclBound: the same request read through a var declaration —
+// the local binds once, so the trim still rewrites the identity value.
+func varDeclBound(vals url.Values, update func(string) error) error {
+	var raw = vals.Get("user_id")
+	return update(strings.TrimSpace(raw)) // want `keytrim: strings\.TrimSpace rewrites the identity value raw`
+}
+
 // formValue: the request accessor spelling.
 func formValue(r *http.Request, find func(string)) {
 	find(strings.TrimSpace(r.FormValue("tenantID"))) // want `keytrim: strings\.TrimSpace rewrites the identity value r\.FormValue\("tenantID"\)`
@@ -93,4 +100,31 @@ func otherGet(r registry) string {
 // dynamicKey: a key that is not a literal is not this rule's to judge.
 func dynamicKey(vals url.Values, key string) string {
 	return strings.TrimSpace(vals.Get(key))
+}
+
+// tenantTokens: tenant and actor count as identity names only as a
+// whole token joined to ID/Key tokens (tenant, tenantKey, tenant_id,
+// actorID) — a tenantName, a contractorEmail and a tenant_label form
+// field are values people type, not keys.
+func tenantTokens(tenant, tenantKey, actor, tenantName, contractorEmail string, vals url.Values) (string, string, string, string, string, string) {
+	a := strings.TrimSpace(tenant)    // want `keytrim: strings\.TrimSpace rewrites the identity value tenant`
+	b := strings.TrimSpace(tenantKey) // want `keytrim: strings\.TrimSpace rewrites the identity value tenantKey`
+	c := strings.TrimSpace(actor)     // want `keytrim: strings\.TrimSpace rewrites the identity value actor`
+	return a, b, c,
+		strings.TrimSpace(tenantName),
+		strings.TrimSpace(contractorEmail),
+		strings.TrimSpace(vals.Get("tenant_label"))
+}
+
+// tenantKeyForms: the request-key spellings of the same tokens.
+func tenantKeyForms(vals url.Values) (string, string, string) {
+	return strings.TrimSpace(vals.Get("tenant")), // want `keytrim: strings\.TrimSpace rewrites the identity value vals\.Get\("tenant"\)`
+		strings.TrimSpace(vals.Get("tenant_key")), // want `keytrim: strings\.TrimSpace rewrites the identity value vals\.Get\("tenant_key"\)`
+		strings.TrimSpace(vals.Get("actorID")) // want `keytrim: strings\.TrimSpace rewrites the identity value vals\.Get\("actorID"\)`
+}
+
+func reassignedVar(vals url.Values, update func(string) error) error {
+	var raw = "anonymous"
+	raw = vals.Get("user_id")
+	return update(strings.TrimSpace(raw)) // want `keytrim: strings\.TrimSpace rewrites the identity value raw`
 }

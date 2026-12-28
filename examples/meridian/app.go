@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"log"
 	"os"
 	"slices"
@@ -46,6 +47,7 @@ var (
 	chromeTextCustomers     = i18n.Define("meridian.chrome.customers", "Customers")
 	chromeTextSubscriptions = i18n.Define("meridian.chrome.subscriptions", "Subscriptions")
 	chromeTextInvoices      = i18n.Define("meridian.chrome.invoices", "Invoices")
+	chromeTextWebhooks      = i18n.Define("meridian.chrome.webhooks", "Webhooks")
 	chromeTextAdmin         = i18n.Define("meridian.chrome.admin", "Admin")
 )
 
@@ -137,20 +139,19 @@ func marketingFooter(ctx context.Context) render.HTML {
 	})
 }
 
-// appIconPNG generates Meridian's app-icon source at startup, a diagonal
-// indigo→teal gradient in the brand's primary/secondary hues.
-// uihost.WithAppIcon derives /favicon.ico, the sized PNGs, and the head
-// links from this one image, so no binary icon assets live in the repo.
-func appIconPNG() []byte {
+// appIcons generates Meridian's app-icon source at startup, a diagonal
+// indigo→teal gradient in the brand's primary/secondary hues, and derives the
+// sized PNGs for uihost.WithAppIcons so no binary icon assets live in the repo.
+func appIcons() map[int][]byte {
 	img, err := fwimage.NewGradient(512, 512, "#4338CA", "#0E7C86")
 	if err != nil {
-		return nil // WithAppIcon warns and skips on undecodable input
+		return nil // WithAppIcons skips on empty/nil map
 	}
 	b, err := img.PNG().Bytes()
 	if err != nil {
 		return nil
 	}
-	return b
+	return fwimage.AppIcons(b)
 }
 
 func appTheme() style.Theme {
@@ -241,11 +242,11 @@ func quickAddCustomerModal() widget.Definition {
 		heading := html.Heading(html.HeadingConfig{Level: 2, ID: "customer-quick-add-title"}, render.Text(quickAddTitle.Text(ctx)))
 		form := ui.Form(ui.FormConfig{Ctx: ctx, Action: "/api/customers", Method: "POST", SubmitLabel: quickAddSubmit.Text(ctx), ExtraAttrs: interactive.Post("/api/customers").
 			OnSuccess(interactive.CloseWidget(), interactive.ResetForm(), interactive.Navigate("/app/customers")).Attrs()},
-			ui.TextField(ui.TextFieldConfig{Name: "name", Label: quickAddName.Text(ctx), ID: "qa-name", Required: true}),
+			ui.TextField(ui.TextFieldConfig{Ctx: ctx, Name: "name", Label: quickAddName.Text(ctx), ID: "qa-name", Required: true}),
 			ui.FormField(ui.FormFieldConfig{Label: quickAddEmail.Text(ctx), For: "qa-email", Required: true, Input: func(c headless.FieldControl) render.HTML {
 				return ui.Control(ui.ControlConfig{Field: c, Type: "email", Name: "email"})
 			}}),
-			ui.TextField(ui.TextFieldConfig{Name: "company", Label: quickAddCompany.Text(ctx), ID: "qa-company"}),
+			ui.TextField(ui.TextFieldConfig{Ctx: ctx, Name: "company", Label: quickAddCompany.Text(ctx), ID: "qa-company"}),
 		)
 		return render.Join(heading, form)
 	})
@@ -270,10 +271,14 @@ var (
 // fontFaceCSS holds the @font-face rules for the app's fonts, shared by
 // the UI host and the admin battery so every surface loads identical fonts.
 // Drop the matching woff2 files into <static>/fonts/.
-var fontFaceCSS = style.FontFaceCSS("",
-	style.WebFont{Family: "Bricolage Grotesque"},
-	style.WebFont{Family: "Hanken Grotesk"},
-)
+var fontFaceCSS = style.FontFaceCSS("", meridianFonts...)
+
+// meridianFonts are the app's self-hosted faces; the host also preloads
+// them so the swap from the system fallback lands with first paint.
+var meridianFonts = []style.WebFont{
+	{Family: "Bricolage Grotesque"},
+	{Family: "Hanken Grotesk"},
+}
 
 // sidebarConfig returns the navigation sidebar configuration.
 //
@@ -290,6 +295,12 @@ func sidebarConfig(ctx context.Context) ui.SidebarConfig {
 		{Label: chromeTextInvoices.Text(ctx), Href: "/app/invoices"},
 		{Label: chromeTextAdmin.Text(ctx), Href: "/admin", Roles: []string{"admin"}},
 	}}
+	// The Webhooks screen is hand-written (webhooks_screen.go), not an app
+	// spec block, so its link is not in the spec's nav either: an app
+	// generated from gofastr.yml would link a path nothing serves. It joins
+	// here, after the spec's items and ahead of the admin link.
+	webhooks := ui.SidebarItem{Label: chromeTextWebhooks.Text(ctx), Href: webhooksPath, MatchPath: webhooksPath}
+	cfg.Items = slices.Insert(cfg.Items, len(cfg.Items)-1, webhooks)
 	var authAction render.HTML
 	if u, ok := handler.GetUser(ctx); ok && u != nil {
 		authAction = ui.SignOut(ui.SignOutConfig{Ctx: ctx, Next: "/"})
@@ -320,7 +331,7 @@ var (
 var appUI *entityui.UI
 
 // RegisterGenerated wires generated screens, endpoints, middleware, and plugins.
-func RegisterGenerated(fwApp *framework.App, site *app.App, db *sql.DB) {
+func RegisterGenerated(fwApp *framework.App, site *app.App, db *sql.DB) error {
 	if site == nil {
 		site = app.NewApp("Meridian")
 	}
@@ -353,10 +364,22 @@ func RegisterGenerated(fwApp *framework.App, site *app.App, db *sql.DB) {
 	// it. One UI per app, built after the entities registered (RegisterAll in
 	// main.go) and before any screen mounts. EntityUI panics at boot on a bad
 	// name in appExtensions, the way App.Entity refuses a bad declaration.
-	appUI = fwApp.EntityUI(appExtensions)
+	appUI = fwApp.EntityUI(withViewStubs(fwApp, appExtensions))
+	// The Billing panel (an appExtensions side panel) and the admin
+	// Revenue page (main.go hands revenuePage to battery/admin) draw stats
+	// and charts with hand-written readers no generated check reaches:
+	// judge them once here, so a figure that could never compute stops
+	// the boot naming it, as EntityUI does for a bad name above.
+	for _, check := range []func(*entityui.UI) error{checkBillingPanel, checkRevenueReport} {
+		if err := check(appUI); err != nil {
+			return err
+		}
+	}
 	// mountGenerated mounts every screen; the screens render through the
 	// appUI builders, which resolve each entity at render time.
 	mountGenerated(fwApp, site, db)
+	mountAuthRecoveryScreens(site)
+	mountWebhookScreens(fwApp, site)
 	{
 		stack := preset.ToastStack("app-toasts").Build()
 		widget.Mount(fwApp.Router(), &stack)
@@ -375,24 +398,33 @@ func RegisterGenerated(fwApp *framework.App, site *app.App, db *sql.DB) {
 		authCfg.UserStore = auth.NewEntityUserStore(db, "auth_users")
 		authCfg.SessionStore = auth.NewEntitySessionStore(db, "auth_sessions")
 		authMgr = auth.New(authCfg)
-		authMgr.Use(auth.NewCorePlugin())
+		// A form login of an account with a second factor lands on
+		// /login/2fa (auth_screens.go), whose form finishes it.
+		authMgr.Use(auth.NewCorePlugin().WithTwoFactorURL("/login/2fa"))
+		authMgr.Use(auth.NewTwoFAPlugin(auth.TwoFAConfig{Issuer: "Meridian"}))
+		// The sign-in page's "Forgot your password?" runs this reset:
+		// the mailed link opens /reset-password. With no EmailSender in
+		// dev mode the battery logs hashed identifiers only, never the
+		// link; set an EmailSender to deliver it.
+		authMgr.Use(auth.NewPasswordResetPlugin(auth.PasswordResetConfig{BaseURL: siteOrigin, LinkPath: "/reset-password", DevMode: true}))
 		// Scoped API tokens (PATs): logged-in users mint them at
 		// POST /auth/tokens (session-only, a leaked token can't mint
 		// siblings) and the generated CLI under cli/ sends them as
 		// Authorization: Bearer gfsk_… on every request.
 		apiTokens, err := auth.NewSQLAPITokenStore(db)
 		if err != nil {
-			log.Fatalf("api token store: %v", err)
+			return fmt.Errorf("api token store: %w", err)
 		}
 		serviceAccounts, err := auth.NewSQLServiceAccountStore(db)
 		if err != nil {
-			log.Fatalf("service account store: %v", err)
+			return fmt.Errorf("service account store: %w", err)
 		}
 		authMgr.Use(auth.NewTokensPlugin(apiTokens))
 		if err := authMgr.Init(fwApp); err != nil {
-			log.Fatal(err)
+			return err
 		}
 		auth.SetDefaultLoginErrorPath("/login")
+		auth.SetDefaultRegisterErrorPath("/signup")
 		// Bootstrap admin account so the back-office is reachable on a
 		// fresh database. Created only when absent (idempotent). The
 		// password comes from ADMIN_SEED_PASSWORD (see the generated
@@ -453,8 +485,12 @@ func RegisterGenerated(fwApp *framework.App, site *app.App, db *sql.DB) {
 		// resolves nothing and reads stay open. seedRoles
 		// (admin_access.go) adds the billing and support roles.
 		rolePolicy = access.NewRolePolicy()
-		rolePolicy.Grant("admin", access.Wildcard)
-		seedRoles(rolePolicy)
+		if err := rolePolicy.Grant("admin", access.Wildcard); err != nil {
+			return err
+		}
+		if err := seedRoles(rolePolicy); err != nil {
+			return err
+		}
 		fwApp.Use(access.Middleware(rolePolicy, func(ctx context.Context) []string {
 			if u, ok := handler.GetUser(ctx); ok && u != nil {
 				if rh, ok := u.(interface{ GetRoles() []string }); ok {
@@ -481,6 +517,7 @@ func RegisterGenerated(fwApp *framework.App, site *app.App, db *sql.DB) {
 		// (Auth section) and `gofastr docs auth`.
 	}
 	_ = routerMounter{}
+	return nil
 }
 
 // routerMounter adapts framework's *router.Router to ui.WidgetMounter.

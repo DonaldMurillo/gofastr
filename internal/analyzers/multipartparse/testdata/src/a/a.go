@@ -162,3 +162,63 @@ func formFile(r *http.Request) { // want formFile:"readsMultipart"
 		f.Close()
 	}
 }
+
+// A branch on multipart that parses the form and leaves accepts it: it
+// is not a refusal.
+func parseThenLeave(r *http.Request) string {
+	if r.Header.Get("Content-Type") == "multipart/form-data" {
+		_ = r.ParseForm() // want `multipartparse: parseThenLeave accepts`
+		return r.Form.Get("x")
+	}
+	return ""
+}
+
+func containsAccepts(r *http.Request) string {
+	if strings.Contains(r.Header.Get("Content-Type"), "multipart/form-data") {
+		_ = r.ParseForm() // want `multipartparse: containsAccepts accepts`
+		return r.PostForm.Get("q")
+	}
+	return ""
+}
+
+func equalFoldAccepts(r *http.Request) string {
+	if strings.EqualFold(bareContentType(r), "multipart/form-data") {
+		_ = r.ParseForm() // want `multipartparse: equalFoldAccepts accepts`
+		return r.PostForm.Get("q")
+	}
+	return ""
+}
+
+func hasSuffixAccepts(r *http.Request) string {
+	if strings.HasSuffix(bareContentType(r), "multipart/form-data") {
+		_ = r.ParseForm() // want `multipartparse: hasSuffixAccepts accepts`
+		return r.PostForm.Get("q")
+	}
+	return ""
+}
+
+func multipartReader(r *http.Request) { // want multipartReader:"readsMultipart"
+	if !isFormRequest(r) {
+		return
+	}
+	_ = r.ParseForm()
+	mr, err := r.MultipartReader()
+	if err == nil {
+		_ = mr
+	}
+}
+
+func setsHeader(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "multipart/form-data")
+	_ = r.ParseForm()
+}
+
+// A multipart branch that opens the multipart reader and leaves accepts
+// multipart: it is not a refusal.
+func streamsUpload(r *http.Request) bool { // want streamsUpload:"acceptsMultipart" streamsUpload:"readsMultipart"
+	if bareContentType(r) == "multipart/form-data" {
+		_, err := r.MultipartReader()
+		return err == nil
+	}
+	return false
+}

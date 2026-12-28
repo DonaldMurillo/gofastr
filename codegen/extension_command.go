@@ -5,10 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/cappedbuf"
+	"github.com/DonaldMurillo/gofastr/internal/childexit"
 	"io"
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -40,7 +44,7 @@ type commandExtension struct {
 
 // NewCommandExtension creates an Extension backed by an external command.
 func NewCommandExtension(name string, command []string, stderrWriter io.Writer) Extension {
-	return &commandExtension{name: name, command: command, stderr: stderrWriter}
+	return &commandExtension{name: name, command: slices.Clone(command), stderr: stderrWriter}
 }
 
 func (e *commandExtension) Name() string { return e.name }
@@ -69,17 +73,17 @@ func (e *commandExtension) RunPhase(ctx context.Context, phase string, genCtx *C
 	cmd.Env = extensionEnv()
 	cmd.WaitDelay = extensionWaitDelay
 	cmd.Stdin = bytes.NewReader(body)
-	stdout := &cappedBuffer{limit: maxExtensionStdout}
-	stderr := &cappedBuffer{limit: maxExtensionStderr}
+	stdout := &cappedbuf.Buffer{Limit: maxExtensionStdout}
+	stderr := &cappedbuf.Buffer{Limit: maxExtensionStderr}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	runErr := cmd.Run()
+	runErr := childexit.Err(cmd.Run())
 	e.replayStderr(stderr)
 	if runErr != nil {
 		return ExtensionResponse{}, runErr
 	}
-	if stdout.truncated {
-		return ExtensionResponse{}, fmt.Errorf("extension %q response is too large (exceeded the %d byte limit)", e.name, stdout.limit)
+	if stdout.Truncated {
+		return ExtensionResponse{}, fmt.Errorf("extension %q response is too large (exceeded the %d byte limit)", e.name, stdout.Limit)
 	}
 	if len(bytes.TrimSpace(stdout.Bytes())) == 0 {
 		return ExtensionResponse{}, nil
@@ -104,85 +108,15 @@ func (e *commandExtension) RunPhase(ctx context.Context, phase string, genCtx *C
 
 // replayStderr forwards the child's stderr to the operator with the bytes that
 // drive a terminal removed.
-func (e *commandExtension) replayStderr(stderr *cappedBuffer) {
+func (e *commandExtension) replayStderr(stderr *cappedbuf.Buffer) {
 	if e.stderr == nil || stderr.Len() == 0 {
 		return
 	}
-	_, _ = e.stderr.Write(scrubTerminalBytes(stderr.Bytes()))
-	if stderr.truncated {
-		_, _ = fmt.Fprintf(e.stderr, "\n[gofastr] extension %q stderr truncated at %d bytes\n", e.name, stderr.limit)
+	_, _ = io.WriteString(e.stderr, textsafe.ScrubTerminal(string(stderr.Bytes())))
+	if stderr.Truncated {
+		_, _ = fmt.Fprintf(e.stderr, "\n[gofastr] extension %q stderr truncated at %d bytes\n", e.name, stderr.Limit)
 	}
 }
-
-// scrubTerminalBytes strips the control bytes that let a subprocess *drive*
-// the operator's terminal rather than merely write to it: ESC (which opens the
-// CSI/OSC sequences that rewrite the window title, clear the scrollback, or
-// reposition the cursor over output the operator already read), BEL, CR (which
-// returns to column zero so the next write overpaints the line just printed),
-// the rest of the C0 range, and DEL. LF and TAB survive — they are layout, not
-// control.
-//
-// This is the terminal member of the same family as
-// core/handler/respond.go sanitizeHeaderValue (HTTP header values),
-// core/middleware/logging.go safeLogMethod (log attributes) and
-// core/stream/sse.go scrubSSEDataLines (SSE field bodies). Each strips a
-// different set because each protocol frames differently, so they are
-// deliberately separate functions rather than one shared one — SSE must keep
-// LF to preserve framing, a header value must keep neither CR nor LF, and a
-// terminal must keep LF but lose CR.
-func scrubTerminalBytes(b []byte) []byte {
-	clean := true
-	for _, c := range b {
-		if terminalCtrlByte(c) {
-			clean = false
-			break
-		}
-	}
-	if clean { // fast path: the overwhelmingly common case is ordinary output
-		return b
-	}
-	out := make([]byte, 0, len(b))
-	for _, c := range b {
-		if terminalCtrlByte(c) {
-			continue
-		}
-		out = append(out, c)
-	}
-	return out
-}
-
-func terminalCtrlByte(c byte) bool {
-	if c == '\n' || c == '\t' {
-		return false
-	}
-	return c < 0x20 || c == 0x7f
-}
-
-// cappedBuffer accumulates at most limit bytes and silently discards the rest,
-// recording that it did. Discarding beats erroring from Write: cmd.Run would
-// then kill the child mid-stream and report the write error instead of the
-// oversize response, which is a worse message for the same condition.
-type cappedBuffer struct {
-	buf       bytes.Buffer
-	limit     int
-	truncated bool
-}
-
-func (c *cappedBuffer) Write(p []byte) (int, error) {
-	if room := c.limit - c.buf.Len(); room > 0 {
-		if len(p) <= room {
-			return c.buf.Write(p)
-		}
-		if _, err := c.buf.Write(p[:room]); err != nil {
-			return 0, err
-		}
-	}
-	c.truncated = true
-	return len(p), nil // absorbed, not an error — see the type comment
-}
-
-func (c *cappedBuffer) Bytes() []byte { return c.buf.Bytes() }
-func (c *cappedBuffer) Len() int      { return c.buf.Len() }
 
 // extensionEnvAllowlist is what a build-time tool needs in order to *run*:
 // where to find binaries, a home and temp directory, locale, and the Go

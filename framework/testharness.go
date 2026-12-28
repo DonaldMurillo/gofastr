@@ -2,12 +2,14 @@ package framework
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
@@ -15,27 +17,20 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/renderdiag"
 )
 
-// TestApp wraps an App for in-memory testing (no real HTTP listener).
-// Uses httptest.NewRequest + http.Handler.ServeHTTP for speed.
+// TestApp drives an App's router in memory, with no listener.
 type TestApp struct {
 	App    *App
 	router http.Handler
-	user   any // set via AsUser; nil = anonymous
-	tenant any // set via AsTenant; nil = no tenant
+	user   any
+	tenant any
 }
 
-// AsUser returns a copy of the harness whose Get/Post/Put/Delete/Request
-// calls carry an authenticated caller in context (core/handler.SetUser).
-// Needed because auto-CRUD is secure-by-default: an entity declaring
-// neither OwnerField nor Access nor Public requires a session for every
-// operation (see EntityConfig.Public, framework/docs/content/security.md
-// "Default CRUD authentication"). user can be any non-nil value, a bare
-// struct{ ID string }{ID: "u1"} is enough to pass the baseline gate; use
-// a real user type when the test also needs battery/auth's owner
-// extractor or an access.Policy to resolve roles from it.
-//
-//	ta := TestHarness(t, app).AsUser(struct{ ID string }{ID: "u1"})
-//	ta.Post("/posts", body).AssertStatus(t, http.StatusCreated)
+// Handler returns the test-wrapped http.Handler backing ta.
+func (ta *TestApp) Handler() http.Handler { return ta.router }
+
+// AsUser returns a copy of the harness whose requests carry user as the
+// authenticated caller (core/handler.SetUser). Any non-nil value passes
+// auto-CRUD's default session gate.
 func (ta *TestApp) AsUser(user any) *TestApp {
 	return &TestApp{App: ta.App, router: ta.router, user: user, tenant: ta.tenant}
 }
@@ -45,40 +40,52 @@ func (ta *TestApp) AsTenant(t any) *TestApp {
 	return &TestApp{App: ta.App, router: ta.router, user: ta.user, tenant: t}
 }
 
-// TestHarness creates an in-memory test harness around an App.
-// No real HTTP server is started, requests go directly through the router.
-//
-// Calls app.InitPlugins() internally so plugin / battery wiring is in
-// place before the first request. Without this, RegisterPlugin'd
-// behaviour silently does nothing under the harness (Init never fires).
-// Idempotent guard inside InitPlugins makes this safe even if Start is
-// called later by the same test.
+// TestHarness returns an in-memory harness around app. It runs
+// InitPlugins, records semantic coverage, and fails the test on a render
+// diagnostic or retired markup in a response.
 func TestHarness(t testing.TB, app *App) *TestApp {
 	t.Helper()
 	if err := app.InitPlugins(); err != nil {
 		t.Fatalf("TestHarness: InitPlugins: %v", err)
 	}
-	// Every harness request records which route it reached, so a suite
-	// already using TestHarness gets semantic coverage without changing a
-	// line. Opt out with GOFASTR_NO_SEMANTIC_COVERAGE.
 	RecordSemanticCoverage(t, app)
-	return &TestApp{
-		App: app,
-		router: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ctx := renderdiag.WithObserver(r.Context(), func(message string) {
-				t.Helper()
-				t.Errorf("%s %s: %s", r.Method, r.URL.Path, message)
-			})
-			// Retired markup (names the upgrade registry retired, found
-			// in rendered HTML) fails the test the same way, through its
-			// own channel: it is a migration finding, never a 500.
-			ctx = renderdiag.WithRetiredReporter(ctx, func(message string) {
-				t.Helper()
-				t.Errorf("%s %s: %s", r.Method, r.URL.Path, message)
-			})
-			app.router.ServeHTTP(w, r.WithContext(ctx))
-		}),
+	return &TestApp{App: app, router: testRouterHandler(t, app)}
+}
+
+// TestHandler initializes plugins, finalizes framework routes (health,
+// well-known, OpenAPI, MCP, A2A, and LLM/debug routes), starts and cleans up
+// batteries, and returns a guarded http.Handler.
+func TestHandler(t testing.TB, app *App) http.Handler {
+	t.Helper()
+	if err := app.InitPlugins(); err != nil {
+		t.Fatalf("TestHandler: InitPlugins: %v", err)
 	}
+	if _, _, err := app.finalizeRoutes(); err != nil {
+		t.Fatalf("TestHandler: finalizeRoutes: %v", err)
+	}
+	t.Cleanup(func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := app.Batteries.StopAll(stopCtx); err != nil {
+			t.Errorf("TestHandler: StopAll: %v", err)
+		}
+	})
+	if err := app.Batteries.StartAll(t.Context()); err != nil {
+		t.Fatalf("TestHandler: StartAll: %v", err)
+	}
+	RecordSemanticCoverage(t, app)
+	return testRouterHandler(t, app)
+}
+
+func testRouterHandler(t testing.TB, app *App) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		report := func(message string) {
+			t.Helper()
+			t.Errorf("%s %s: %s", r.Method, r.URL.Path, message)
+		}
+		ctx := renderdiag.WithRetiredReporter(renderdiag.WithObserver(r.Context(), report), report)
+		app.router.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
 // Get performs a GET request and returns a TestResponse for assertions.
@@ -113,60 +120,36 @@ func (ta *TestApp) Request(method, path string, body io.Reader) *TestRequest {
 			req = req.WithContext(tenant.SetTenantID(req.Context(), tenantStr))
 		}
 	}
-	return &TestRequest{
-		testApp: ta,
-		request: req,
-	}
+	return &TestRequest{testApp: ta, request: req}
 }
 
-// doRequest builds and executes a request in one step.
 func (ta *TestApp) doRequest(method, path string, body any, headers map[string]string) *TestResponse {
-	var bodyReader io.Reader
+	var r io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
 		if err != nil {
 			return &TestResponse{err: err}
 		}
-		bodyReader = bytes.NewReader(data)
+		r = bytes.NewReader(data)
 	}
-
-	req := httptest.NewRequest(method, path, bodyReader)
+	tr := ta.Request(method, path, r)
 	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		tr.WithHeader("Content-Type", "application/json")
 	}
 	for k, v := range headers {
-		req.Header.Set(k, v)
+		tr.WithHeader(k, v)
 	}
-	if ta.user != nil {
-		req = req.WithContext(handler.SetUser(req.Context(), ta.user))
-	}
-	if ta.tenant != nil {
-		req = req.WithContext(handler.SetTenant(req.Context(), ta.tenant))
-		if tenantStr, ok := ta.tenant.(string); ok {
-			req = req.WithContext(tenant.SetTenantID(req.Context(), tenantStr))
-		}
-	}
-
-	rec := httptest.NewRecorder()
-	ta.router.ServeHTTP(rec, req)
-
-	return &TestResponse{recorder: rec}
+	return tr.Execute()
 }
 
-// Close is a no-op for in-memory testing (provided for API consistency).
-func (ta *TestApp) Close() {
-	_ = ta // no live resources to release under the in-memory harness
-}
-
-// ---------------------------------------------------------------------------
-// TestRequest: builder for custom requests
-// ---------------------------------------------------------------------------
+// Close is a no-op.
+func (ta *TestApp) Close() {}
 
 // TestRequest wraps an http.Request with a fluent builder API.
 type TestRequest struct {
 	testApp *TestApp
 	request *http.Request
-	err     error // retained builder error (e.g. a WithBody marshal failure)
+	err     error
 }
 
 // WithHeader adds a header to the request.
@@ -175,14 +158,11 @@ func (tr *TestRequest) WithHeader(key, value string) *TestRequest {
 	return tr
 }
 
-// WithBody sets the request body. Non-reader values are marshalled as JSON.
-// A marshal failure is retained on the TestRequest and surfaced by Execute
-// as a failed TestResponse, so a test can never run with the wrong body.
+// WithBody sets the request body, marshalling a non-reader as JSON. A
+// marshal failure fails the response Execute returns.
 func (tr *TestRequest) WithBody(body any) *TestRequest {
-	var r io.Reader
-	if br, ok := body.(io.Reader); ok {
-		r = br
-	} else {
+	r, ok := body.(io.Reader)
+	if !ok {
 		data, err := json.Marshal(body)
 		if err != nil {
 			tr.err = err
@@ -197,10 +177,8 @@ func (tr *TestRequest) WithBody(body any) *TestRequest {
 	return tr
 }
 
-// Execute sends the request and returns a TestResponse. If the builder
-// captured an error (e.g. a WithBody marshal failure), Execute returns a
-// failed TestResponse carrying it instead of dispatching the malformed
-// request, the failure surfaces through the assertion helpers.
+// Execute sends the request, or returns a failed TestResponse when the
+// builder recorded an error.
 func (tr *TestRequest) Execute() *TestResponse {
 	if tr.err != nil {
 		return &TestResponse{err: tr.err}
@@ -210,41 +188,38 @@ func (tr *TestRequest) Execute() *TestResponse {
 	return &TestResponse{recorder: rec}
 }
 
-// ---------------------------------------------------------------------------
-// TestResponse: assertions
-// ---------------------------------------------------------------------------
-
 // TestResponse wraps the recorded response with assertion helpers.
 type TestResponse struct {
 	recorder *httptest.ResponseRecorder
-	err      error // stored creation error, if any
+	err      error
+}
+
+func (tr *TestResponse) checkErr(t testing.TB) {
+	t.Helper()
+	if tr.err != nil {
+		t.Fatalf("request creation error: %v", tr.err)
+	}
 }
 
 // AssertStatus asserts the HTTP status code. Chainable.
 func (tr *TestResponse) AssertStatus(t testing.TB, expected int) *TestResponse {
 	t.Helper()
-	if tr.err != nil {
-		t.Fatalf("request creation error: %v", tr.err)
-	}
+	tr.checkErr(t)
 	if tr.recorder.Code != expected {
 		t.Fatalf("expected status %d, got %d; body: %s", expected, tr.recorder.Code, tr.recorder.Body.String())
 	}
 	return tr
 }
 
-// AssertJSON asserts the response body equals expected after JSON normalisation.
-// Compares decoded values (not raw strings) so key order and number types don't matter.
+// AssertJSON asserts the response body decodes to the same JSON value as
+// expected, ignoring key order and number spelling. Chainable.
 func (tr *TestResponse) AssertJSON(t testing.TB, expected any) *TestResponse {
 	t.Helper()
-	if tr.err != nil {
-		t.Fatalf("request creation error: %v", tr.err)
-	}
-
+	tr.checkErr(t)
 	expectedBytes, err := json.Marshal(expected)
 	if err != nil {
 		t.Fatalf("marshal expected: %v", err)
 	}
-
 	var expNorm, actNorm any
 	if err := jsonexact.Decode(expectedBytes, &expNorm, canonicalNumber); err != nil {
 		t.Fatalf("unmarshal expected: %v", err)
@@ -252,18 +227,17 @@ func (tr *TestResponse) AssertJSON(t testing.TB, expected any) *TestResponse {
 	if err := jsonexact.Decode(tr.recorder.Body.Bytes(), &actNorm, canonicalNumber); err != nil {
 		t.Fatalf("unmarshal response body: %v\nbody: %s", err, tr.recorder.Body.String())
 	}
-
-	expJSON, _ := json.Marshal(expNorm)
-	actJSON, _ := json.Marshal(actNorm)
+	expJSON, expErr := json.Marshal(expNorm)
+	actJSON, actErr := json.Marshal(actNorm)
+	if expErr != nil || actErr != nil {
+		t.Fatalf("marshal normalized JSON: exp %v, act %v", expErr, actErr)
+	}
 	if string(expJSON) != string(actJSON) {
 		t.Fatalf("JSON mismatch:\nexpected: %s\nactual:   %s", expJSON, actJSON)
 	}
 	return tr
 }
 
-// canonicalNumber is jsonexact.Lossless with an integer it keeps exact
-// spelled in plain decimal, so 1e20 on one side matches
-// 100000000000000000000 on the other.
 func canonicalNumber(n json.Number) (any, error) {
 	v, err := jsonexact.Lossless(n)
 	if err != nil {
@@ -280,8 +254,8 @@ func canonicalNumber(n json.Number) (any, error) {
 // AssertHeader asserts a response header value. Chainable.
 func (tr *TestResponse) AssertHeader(t testing.TB, key, expected string) *TestResponse {
 	t.Helper()
-	actual := tr.recorder.Header().Get(key)
-	if actual != expected {
+	tr.checkErr(t)
+	if actual := tr.recorder.Header().Get(key); actual != expected {
 		t.Fatalf("expected header %s=%q, got %q", key, expected, actual)
 	}
 	return tr
@@ -290,6 +264,7 @@ func (tr *TestResponse) AssertHeader(t testing.TB, key, expected string) *TestRe
 // AssertBodyContains asserts the body contains the given substring.
 func (tr *TestResponse) AssertBodyContains(t testing.TB, substr string) *TestResponse {
 	t.Helper()
+	tr.checkErr(t)
 	if !bytes.Contains(tr.recorder.Body.Bytes(), []byte(substr)) {
 		t.Fatalf("expected body to contain %q, got: %s", substr, tr.recorder.Body.String())
 	}
@@ -306,6 +281,9 @@ func (tr *TestResponse) Body() string {
 
 // JSON decodes the response body into v.
 func (tr *TestResponse) JSON(v any) error {
+	if tr.err != nil {
+		return tr.err
+	}
 	return json.Unmarshal(tr.recorder.Body.Bytes(), v)
 }
 
@@ -317,7 +295,5 @@ func (tr *TestResponse) Status() int {
 	return 0
 }
 
-// Close is a no-op (API consistency).
-func (tr *TestResponse) Close() {
-	_ = tr // no live resources to release; the recorder is in-memory
-}
+// Close is a no-op.
+func (tr *TestResponse) Close() {}

@@ -1,10 +1,8 @@
 # framework/gallery — importable component catalog
 
-A library that ships every framework/ui component as a
-pre-canned, self-contained demo. Originally `examples/site/components.go`,
-it was lifted so any tool can render the whole design system against an
-arbitrary theme — most importantly the theme-configuration tool that will
-live inside the `gofastr` CLI binary, which cannot import `examples/`.
+A catalog of framework/ui components with previews, code examples, and
+wiring notes. The docs site and the `gofastr` theme editor use it to
+show components against their own themes.
 
 **Use this when** the prompt mentions: theme previewer, theme
 configuration tool, render every component, design-system gallery,
@@ -20,7 +18,7 @@ import "github.com/DonaldMurillo/gofastr/framework/gallery"
 // Iterate the catalog in display order.
 for _, e := range gallery.Catalog {
     fmt.Println(e.Slug, e.Name, e.Category)
-    html := e.Demo() // render.HTML — self-contained, no host wiring
+    html := e.Demo() // render.HTML — a preview or a wiring note
 }
 
 // Or look up one entry.
@@ -46,7 +44,7 @@ gallery.CategorySlug("Buttons & links") // "buttons-links" — fragment-safe
   Lightbox, etc.). The set itself is private; this is the only accessor.
 - **`PkgForSlug`** — maps a slug to its Go source package for deep-linking
   the showcase header to pkg.go.dev.
-- **Demo support**: `InitialKanbanColumns`, `RenderKanbanBoard`,
+- **Demo support**: `InitialKanbanColumns`, `RenderKanbanBoard`, `KanbanColumn.SortableConfig`,
   `RenderOptimisticCreateList`/`RenderOptimisticDeleteList`,
   `OptimisticDeleteModals`, `SidebarShowcaseConfig`,
   `DemoSectionMenuConfig`, `DemoCompany` — the seed data + render helpers
@@ -62,7 +60,7 @@ into an importable surface. Like `sdkdocs`, it is **NOT** part of
 styles would leak into every host's CSS bundle). `framework/gallery`
 imports only `framework/ui`, `core-ui/*`, and `core/render`; it does not
 import the framework root facade, `framework/crud`, `framework/entity`, or
-anything higher up the L1–L5 diagram in `framework/ARCHITECTURE.md`, so it
+anything higher up the framework layering boundary (`primitives/northstars/architecture.yml`), so it
 introduces no cycle and is importable from `cmd/gofastr`, `examples/site`,
 and host apps alike.
 
@@ -78,10 +76,25 @@ from their SSR path with the visitor's current data, bypassing the
 catalog's `Demo()` closure. See `examples/site/components.go` for the
 pattern.
 
-`gallery.RegisterDemo(slug, fn)` is a seam for the rarer case where a host
-wants to override the closure itself (e.g. static export with different
-default data). It is consulted by `gallery.DemoFor(slug)`; the catalog
-slice is unchanged.
+`gallery.DemoFor(slug)` returns the catalog's own closure for a slug, or
+nil for an unknown one. A host that needs different data for a demo (a
+static export with other defaults, say) calls the render helpers itself,
+as above; the catalog has no override hook.
+
+Use `KanbanColumn.SortableConfig(version)` for both the board's lists and
+the conflict response. Render the response with `ui.SortableListItems`
+and pass the config's `Version` to `ui.RenewSortableVersion`.
+
+## Host routes
+
+Call `MountDemoWidgets(router, DemoWidgetPages{…})` before
+mounting the UIHost to scope the modal, drawer, bottom sheet, popover, and sidebar
+drawer individually. An empty page list leaves that overlay global.
+
+`MountDemoFormRoute(router, demoPage)` handles stateless demo POSTs at
+`DemoFormPath`. The docs site's live StepWizard supplies its own
+`POST /forms/wizard` to handle step transitions. The theme editor shows
+an inert StepWizard preview.
 
 ## Don't reinvent
 

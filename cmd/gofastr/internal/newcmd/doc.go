@@ -1,3 +1,3 @@
-// Package newcmd implements `gofastr new`: scaffolding a handler or a
-// route into an existing project.
+// Package newcmd implements `gofastr new`: scaffolding handlers and
+// components or printing route registrations.
 package newcmd

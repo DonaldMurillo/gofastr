@@ -239,14 +239,10 @@
     return o;
   }
 
-  // The pane's tabbables, over the kernel's shared focus selector.
-  function tabbables(pane) {
-    return pane.querySelectorAll(NS._focusSel || 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])');
-  }
+  // Focus handoff delegates to the shared runtime overlay module
+  // (Requires("overlay")).
   function focusIn(pane, last) {
-    const items = tabbables(pane);
-    const el = items[last ? items.length - 1 : 0];
-    if (el) { try { el.focus({ preventScroll: true }); } catch (_) {} }
+    NS._overlay?.focusFirst(pane, last);
   }
 
   // The responsive overlay. data-hui-pane-mode="overlay" is set ONLY
@@ -303,7 +299,7 @@
   function syncMode(host) {
     const wantOverlay = window.matchMedia(MQ).matches && !!topmost(host);
     const isOverlay = host.getAttribute('data-hui-pane-mode') === 'overlay';
-    if (wantOverlay === isOverlay) return;
+    if (wantOverlay === isOverlay && wantOverlay === lockers.has(host)) return;
     if (wantOverlay) {
       host.setAttribute('data-hui-pane-mode', 'overlay');
       lock(host);
@@ -316,6 +312,17 @@
       unlock(host);
     }
   }
+
+  // Close drawers before fullscreen moves their host back into the page.
+  // A panel history restored is no reader's exit: the URL says which pane
+  // is open, and nothing is written to history.
+  document.addEventListener('close', (e) => {
+    if (e.target.open || !e.target.matches?.('[data-hui-fullscreen-dialog]')) return;
+    for (const host of e.target.querySelectorAll('[data-hui-pane-mode="overlay"]')) {
+      if (e.target.returnValue === 'restored' && host.hasAttribute('data-hui-pane-deeplink')) syncFromURL(host);
+      else for (const slot of openList(host)) closePane(host, slot);
+    }
+  }, true);
 
   // Escape closes the topmost pane ONLY in overlay mode (an inline
   // column is page content, not a light-dismiss surface), deferring to
@@ -333,6 +340,7 @@
     return all.length === 1 ? all[0] : null;
   }
   document.addEventListener('keydown', function (e) {
+    if (e.isComposing || e.keyCode === 229) return;
     const host = keyHost();
     if (!host) return;
     if (e.key === 'Escape') {
@@ -347,14 +355,7 @@
     if (!slot) return;
     const pane = paneOf(host, slot);
     if (!pane) return;
-    const items = tabbables(pane);
-    if (!items.length) { e.preventDefault(); return; }
-    const a = document.activeElement, first = items[0], last = items[items.length - 1];
-    // Focus outside the drawer (the body, background nav) re-enters it
-    // at the end Tab moves toward, never the page behind the scrim.
-    if (!pane.contains(a)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
-    else if (e.shiftKey && a === first) { e.preventDefault(); last.focus(); }
-    else if (!e.shiftKey && a === last) { e.preventDefault(); first.focus(); }
+    NS._overlay?.trapTab(e, pane);
   });
 
   // Programmatic API mirroring openWidget / closeWidget: the host by

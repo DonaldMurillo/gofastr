@@ -6,28 +6,30 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 
+	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/types/typeutil"
+
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/astx"
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/facts"
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/httpshape"
 )
 
-// audits marks a function that hands the context parameters at these
-// argument indexes, still cancellable, to an audit sink: directly (an
-// interface method on a *Sink/*Auditor value, or one named *Event or
-// *Audit*) or through another audits function. A helper that detaches
-// first (battery/auth's deliverAudit: WithTimeout over WithoutCancel)
-// hands the sink no live context and so carries no fact: its callers are
-// quiet by construction.
 type audits struct{ Index []int }
 
-func (*audits) AFact() {}
-
+func (*audits) AFact()           {}
 func (f *audits) String() string { return fmt.Sprintf("audits%v", f.Index) }
+func (f *audits) indexes() []int { return f.Index }
 
-// isAuditCall reports whether call is an interface method that records
-// an audit or security event: the receiver's interface is named *Sink or
-// *Auditor, or the method is named *Event or carries Audit.
+// indexFact is a fact that marks parameters of a function by index.
+type indexFact interface {
+	analysis.Fact
+	indexes() []int
+}
+
 func (a *analyzer) isAuditCall(call *ast.CallExpr) bool {
 	iface, fn := a.ifaceMethod(call)
 	if fn == nil {
@@ -38,8 +40,6 @@ func (a *analyzer) isAuditCall(call *ast.CallExpr) bool {
 		strings.HasSuffix(fn.Name(), "Event") || strings.Contains(fn.Name(), "Audit")
 }
 
-// ifaceMethod returns the named interface and method call invokes, when
-// it is a method called through an interface value.
 func (a *analyzer) ifaceMethod(call *ast.CallExpr) (*types.Named, *types.Func) {
 	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 	if !ok {
@@ -53,11 +53,7 @@ func (a *analyzer) ifaceMethod(call *ast.CallExpr) (*types.Named, *types.Func) {
 	if !ok {
 		return nil, nil
 	}
-	recv := s.Recv()
-	if p, ok := recv.(*types.Pointer); ok {
-		recv = p.Elem()
-	}
-	named, ok := types.Unalias(recv).(*types.Named)
+	named, ok := types.Unalias(astx.Deref(s.Recv())).(*types.Named)
 	if !ok {
 		return nil, nil
 	}
@@ -67,17 +63,11 @@ func (a *analyzer) ifaceMethod(call *ast.CallExpr) (*types.Named, *types.Func) {
 	return named, fn
 }
 
-// hostIface reports whether named is an interface a host implements:
-// exported, and declared outside the standard library. An unexported
-// interface is a package's own seam over its drivers (framework/migrate's
-// execQueryer over *sql.DB and *sql.Conn), not a host extension point.
 func hostIface(named *types.Named) bool {
 	pkg := named.Obj().Pkg()
 	return pkg != nil && named.Obj().Exported() && !stdlibPath(pkg.Path())
 }
 
-// stdlibPath: the first path element names a standard-library root. A
-// fixture package ("a") is not one.
 func stdlibPath(path string) bool {
 	first, _, _ := strings.Cut(path, "/")
 	return stdlibRoots[first]
@@ -95,30 +85,29 @@ var stdlibRoots = map[string]bool{
 	"unicode": true, "unique": true, "unsafe": true, "weak": true,
 }
 
-// auditIndexes returns the argument indexes at which fn hands a live
-// context to an audit sink.
-func (a *analyzer) auditIndexes(fn *types.Func) map[int]bool {
+func (a *analyzer) factIndexes(
+	fn *types.Func,
+	local map[*types.Func]map[int]bool,
+	fact indexFact,
+) map[int]bool {
 	fn = fn.Origin()
-	if idx, ok := a.audit[fn]; ok {
+	if idx, ok := local[fn]; ok {
 		return idx
 	}
-	if fn.Pkg() == a.pass.Pkg {
-		return nil
-	}
-	var f audits
-	if !a.pass.ImportObjectFact(fn, &f) {
+	if fn.Pkg() == a.pass.Pkg || !a.pass.ImportObjectFact(fn, fact) {
 		return nil
 	}
 	out := map[int]bool{}
-	for _, i := range f.Index {
+	for _, i := range fact.indexes() {
 		out[i] = true
 	}
 	return out
 }
 
-// auditCtxArgs returns the context arguments of call that reach an
-// audit sink: every context argument of a direct sink call, the audits
-// indexes of a helper call.
+func (a *analyzer) auditIndexes(fn *types.Func) map[int]bool {
+	return a.factIndexes(fn, a.audit, new(audits))
+}
+
 func (a *analyzer) auditCtxArgs(call *ast.CallExpr) (args []ast.Expr, helper *types.Func) {
 	info := a.pass.TypesInfo
 	var idx map[int]bool
@@ -143,160 +132,168 @@ func (a *analyzer) auditCtxArgs(call *ast.CallExpr) (args []ast.Expr, helper *ty
 	return args, helper
 }
 
-// collectAudits computes, to a fixed point, the local functions that hand
-// one of their context parameters, still cancellable, to an audit sink.
 func (a *analyzer) collectAudits(fns []*ast.FuncDecl) {
-	for changed := true; changed; {
-		changed = false
+	facts.Fixpoint(0, func() bool {
+		changed := false
 		for _, fn := range fns {
-			obj, ok := a.pass.TypesInfo.Defs[fn.Name].(*types.Func)
-			if !ok {
-				continue
+			if a.scanFuncAudits(fn) {
+				changed = true
 			}
-			params := ctxParams(a.pass.TypesInfo, fn)
-			if len(params) == 0 {
-				continue
-			}
-			r := a.newResolver(fn.Body)
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				switch n := n.(type) {
-				case *ast.FuncLit, *ast.GoStmt:
-					return false
-				case *ast.CallExpr:
-					args, _ := a.auditCtxArgs(n)
-					for _, arg := range args {
-						s := r.classify(arg, 0)
-						pi, ok := params[s.root]
-						if s.kind != live || !ok {
-							continue
-						}
-						if !slices.Contains(a.auditSinks[obj], n) {
-							a.auditSinks[obj] = append(a.auditSinks[obj], n)
-						}
-						if a.audit[obj][pi] {
-							continue
-						}
-						if a.audit[obj] == nil {
-							a.audit[obj] = map[int]bool{}
-						}
-						a.audit[obj][pi] = true
-						changed = true
-					}
-				}
-				return true
-			})
 		}
-	}
+		return changed
+	})
 }
 
-// ctxParams maps fn's context parameters to their argument indexes.
-func ctxParams(info *types.Info, fn *ast.FuncDecl) map[types.Object]int {
-	params := map[types.Object]int{}
-	i := 0
-	for _, field := range fn.Type.Params.List {
-		if len(field.Names) == 0 {
-			i++
+func (a *analyzer) scanFuncAudits(fn *ast.FuncDecl) bool {
+	obj, ok := a.pass.TypesInfo.Defs[fn.Name].(*types.Func)
+	if !ok {
+		return false
+	}
+	params := ctxParams(a.pass, fn)
+	if len(params) == 0 {
+		return false
+	}
+	r := a.newResolver(fn.Body)
+	changed := false
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.FuncLit, *ast.GoStmt:
+			return false
+		case *ast.CallExpr:
+			if a.markAuditCall(obj, r, params, x) {
+				changed = true
+			}
+		}
+		return true
+	})
+	return changed
+}
+
+func (a *analyzer) markAuditCall(obj *types.Func, r *resolver, params map[types.Object]int, call *ast.CallExpr) bool {
+	args, _ := a.auditCtxArgs(call)
+	changed := false
+	for _, arg := range args {
+		s := r.classify(arg, 0)
+		pi, ok := params[s.root]
+		if s.kind != live || !ok {
 			continue
 		}
-		for _, id := range field.Names {
-			if po := info.Defs[id]; po != nil && isContext(po.Type()) {
-				params[po] = i
-			}
-			i++
+		if !slices.Contains(a.auditSinks[obj], call) {
+			a.auditSinks[obj] = append(a.auditSinks[obj], call)
+		}
+		if a.audit[obj][pi] {
+			continue
+		}
+		if a.audit[obj] == nil {
+			a.audit[obj] = map[int]bool{}
+		}
+		a.audit[obj][pi] = true
+		changed = true
+	}
+	return changed
+}
+
+func ctxParams(pass *analysis.Pass, fn *ast.FuncDecl) map[types.Object]int {
+	params := astx.ParamIndexes(pass, fn.Type)
+	for obj := range params {
+		if !isContext(obj.Type()) {
+			delete(params, obj)
 		}
 	}
 	return params
 }
 
-// isRequest reports whether obj is an *http.Request: r in r.Context().
 func isRequest(obj types.Object) bool {
-	if obj == nil {
-		return false
-	}
-	p, ok := obj.Type().(*types.Pointer)
-	if !ok {
-		return false
-	}
-	n, ok := types.Unalias(p.Elem()).(*types.Named)
-	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "net/http" && n.Obj().Name() == "Request"
+	return obj != nil && httpshape.IsRequest(obj.Type())
 }
 
-// checkAudit walks one body (not its nested literals) for the two audit
-// shapes: an audit event written on the request's own context after a
-// change the request made on it (79cc5197, 9eaba945), and an
-// uncancellable context with no bound handed to a host interface
-// (d799883c).
+type auditChange struct {
+	end   token.Pos
+	root  types.Object
+	line  int
+	audit bool
+}
+
 func (a *analyzer) checkAudit(r *resolver, body *ast.BlockStmt) {
-	if strings.HasSuffix(a.pass.Fset.Position(body.Pos()).Filename, "_test.go") {
+	if astx.InTestFile(a.pass, body) {
 		return
 	}
-	info := a.pass.TypesInfo
-	type change struct {
-		end   token.Pos
-		root  types.Object
-		line  int
-		audit bool
-	}
-	var changes []change
+	var changes []auditChange
 	ast.Inspect(body, func(n ast.Node) bool {
-		switch n := n.(type) {
+		switch x := n.(type) {
 		case *ast.FuncLit, *ast.GoStmt:
 			return false
 		case *ast.CallExpr:
-			a.checkHostDetach(r, n)
-			if args, helper := a.auditCtxArgs(n); len(args) > 0 {
-				for _, arg := range args {
-					s := r.classify(arg, 0)
-					if s.kind != live || !isRequest(s.root) {
-						continue
-					}
-					var prior *change
-					for i := range changes {
-						if changes[i].root == s.root && changes[i].end <= n.Pos() && !changes[i].audit {
-							prior = &changes[i]
-						}
-					}
-					if prior == nil {
-						continue
-					}
-					switch {
-					case helper != nil && helper.Pkg() == a.pass.Pkg:
-						if _, seen := a.auditUses[helper]; !seen {
-							a.auditUses[helper] = n.Pos()
-						}
-					case !a.reported[n.Pos()]:
-						a.reported[n.Pos()] = true
-						a.pass.Reportf(n.Pos(), "%s writes the audit event on the request's context after the change on line %d; a client that hangs up between them cancels the write and the change leaves no row: %s",
-							calleeName(info, n), prior.line, advice)
-					}
-					break
-				}
-				changes = append(changes, change{end: n.End(), audit: true})
-				return true
-			}
-			if fn := typeutil.StaticCallee(info, n); fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "context" {
-				return true
-			}
-			if returnsContext(info.TypeOf(n)) {
-				return true // a derivation, not a change
-			}
-			for _, arg := range n.Args {
-				if t := info.TypeOf(arg); t == nil || !isContext(t) {
-					continue
-				}
-				if s := r.classify(arg, 0); s.kind == live {
-					changes = append(changes, change{end: n.End(), root: s.root, line: a.pass.Fset.Position(n.Pos()).Line})
-				}
-			}
+			a.visitAuditCall(r, x, &changes)
 		}
 		return true
 	})
 }
 
-// checkHostDetach reports context.WithoutCancel with no bound handed to a
-// host interface: the caller has given up its own cancellation, so a
-// host implementation that blocks (a sink POSTing to a remote) holds it
-// for as long as the remote does (d799883c).
+func (a *analyzer) visitAuditCall(r *resolver, call *ast.CallExpr, changes *[]auditChange) {
+	a.checkHostDetach(r, call)
+	if args, helper := a.auditCtxArgs(call); len(args) > 0 {
+		a.reportAuditArgs(r, call, args, helper, *changes)
+		*changes = append(*changes, auditChange{end: call.End(), audit: true})
+		return
+	}
+	a.recordChangeCall(r, call, changes)
+}
+
+func (a *analyzer) reportAuditArgs(r *resolver, call *ast.CallExpr, args []ast.Expr, helper *types.Func, changes []auditChange) {
+	for _, arg := range args {
+		s := r.classify(arg, 0)
+		if s.kind != live || !isRequest(s.root) {
+			continue
+		}
+		prior := latestPriorChange(changes, s.root, call.Pos())
+		if prior == nil {
+			continue
+		}
+		a.emitAuditFinding(call, helper, prior.line)
+		return
+	}
+}
+
+func latestPriorChange(changes []auditChange, root types.Object, pos token.Pos) *auditChange {
+	var prior *auditChange
+	for i := range changes {
+		if changes[i].root == root && changes[i].end <= pos && !changes[i].audit {
+			prior = &changes[i]
+		}
+	}
+	return prior
+}
+
+func (a *analyzer) emitAuditFinding(call *ast.CallExpr, helper *types.Func, priorLine int) {
+	if helper != nil && helper.Pkg() == a.pass.Pkg {
+		if _, seen := a.auditUses[helper]; !seen {
+			a.auditUses[helper] = call.Pos()
+		}
+		return
+	}
+	if a.reported[call.Pos()] {
+		return
+	}
+	a.reported[call.Pos()] = true
+	a.pass.Reportf(call.Pos(), "%s writes the audit event on the request's context after the change on line %d; a client that hangs up between them cancels the write and the change leaves no row: %s",
+		calleeName(a.pass.TypesInfo, call), priorLine, advice)
+}
+
+func (a *analyzer) recordChangeCall(r *resolver, call *ast.CallExpr, changes *[]auditChange) {
+	info := a.pass.TypesInfo
+	if fn := typeutil.StaticCallee(info, call); fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "context" {
+		return
+	}
+	if returnsContext(info.TypeOf(call)) {
+		return
+	}
+	line := a.pass.Fset.Position(call.Pos()).Line
+	for _, root := range liveContextArgRoots(info, r, call.Args, nil) {
+		*changes = append(*changes, auditChange{end: call.End(), root: root, line: line})
+	}
+}
+
 func (a *analyzer) checkHostDetach(r *resolver, call *ast.CallExpr) {
 	iface, fn := a.ifaceMethod(call)
 	if fn == nil || !hostIface(iface) || a.reported[call.Pos()] {
@@ -315,39 +312,43 @@ func (a *analyzer) checkHostDetach(r *resolver, call *ast.CallExpr) {
 	}
 }
 
-// reportAuditHelpers reports, at a local audit helper's own sink calls,
-// the helpers some caller in this package hands a request context after
-// a change: one report at the place the fix goes (emitSecurity's
-// sink.SecurityEvent before 79cc5197), not one per call site.
-//
-// A helper that hands the context on to another local helper passes the
-// use down: the report lands on the innermost direct sink call (or the
-// call into an imported helper), so a chain emitSecurity → deliverAudit →
-// sink.SecurityEvent reports once, inside deliverAudit.
 func (a *analyzer) reportAuditHelpers() {
 	queue := slices.SortedFunc(maps.Keys(a.auditUses), byPos)
 	for len(queue) > 0 {
 		fn := queue[0]
 		queue = queue[1:]
-		use := a.pass.Fset.Position(a.auditUses[fn])
-		for _, sink := range a.auditSinks[fn] {
-			if !a.isAuditCall(sink) {
-				if h := typeutil.StaticCallee(a.pass.TypesInfo, sink); h != nil && h.Origin().Pkg() == a.pass.Pkg {
-					if _, seen := a.auditUses[h.Origin()]; !seen {
-						a.auditUses[h.Origin()] = a.auditUses[fn]
-						queue = append(queue, h.Origin())
-					}
-					continue
-				}
-			}
-			if a.reported[sink.Pos()] {
-				continue
-			}
-			a.reported[sink.Pos()] = true
-			a.pass.Reportf(sink.Pos(), "%s writes the audit event on its caller's request context (%s:%d hands it r.Context() after a change); a client that hangs up cancels the write and the change leaves no row: %s",
-				calleeName(a.pass.TypesInfo, sink), shortFile(use.Filename), use.Line, advice)
-		}
+		queue = a.reportAuditHelperSinks(fn, queue)
 	}
+}
+
+func (a *analyzer) reportAuditHelperSinks(fn *types.Func, queue []*types.Func) []*types.Func {
+	use := a.pass.Fset.Position(a.auditUses[fn])
+	for _, sink := range a.auditSinks[fn] {
+		if next := a.nextAuditHelper(sink); next != nil {
+			if _, seen := a.auditUses[next]; !seen {
+				a.auditUses[next] = a.auditUses[fn]
+				queue = append(queue, next)
+			}
+			continue
+		}
+		if a.reported[sink.Pos()] {
+			continue
+		}
+		a.reported[sink.Pos()] = true
+		a.pass.Reportf(sink.Pos(), "%s writes the audit event on its caller's request context (%s:%d hands it r.Context() after a change); a client that hangs up cancels the write and the change leaves no row: %s",
+			calleeName(a.pass.TypesInfo, sink), shortFile(use.Filename), use.Line, advice)
+	}
+	return queue
+}
+
+func (a *analyzer) nextAuditHelper(sink *ast.CallExpr) *types.Func {
+	if a.isAuditCall(sink) {
+		return nil
+	}
+	if h := typeutil.StaticCallee(a.pass.TypesInfo, sink); h != nil && h.Origin().Pkg() == a.pass.Pkg {
+		return h.Origin()
+	}
+	return nil
 }
 
 func calleeName(info *types.Info, call *ast.CallExpr) string {
@@ -357,9 +358,4 @@ func calleeName(info *types.Info, call *ast.CallExpr) string {
 	return "call"
 }
 
-func shortFile(path string) string {
-	if i := strings.LastIndexByte(path, '/'); i >= 0 {
-		return path[i+1:]
-	}
-	return path
-}
+func shortFile(path string) string { return filepath.Base(path) }

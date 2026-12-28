@@ -35,6 +35,116 @@
   NS._toastTimers = NS._toastTimers || new Map();
   NS._toastSeq = NS._toastSeq || 0;
 
+  let returnFocus = document.activeElement;
+  let focusedToast = null;
+  const focusObserver = new MutationObserver(() => {
+    if (!focusedToast || focusedToast.isConnected) return;
+    focusedToast = null;
+    focusObserver.disconnect();
+    if (document.activeElement === document.body) focusToastTarget(returnFocus);
+  });
+  document.addEventListener('focusin', (event) => {
+    focusObserver.disconnect();
+    focusedToast = event.target.closest('[data-hui-toast-id], [data-hui-toast]');
+    if (focusedToast) focusObserver.observe(document.body, { childList: true, subtree: true });
+    else returnFocus = event.target;
+  });
+
+  function focusToastTarget(target) {
+    if (!target || !target.isConnected || target.matches(':disabled') ||
+        target.closest('[hidden], [inert]') || !target.getClientRects().length) return false;
+    target.focus({ preventScroll: true });
+    return document.activeElement === target;
+  }
+
+  function restoreToastFocus(item) {
+    if (item.contains(document.activeElement)) {
+      const rows = Array.from(item.parentElement?.children || []);
+      const index = rows.indexOf(item);
+      const neighbors = rows.slice(index + 1).concat(rows.slice(0, index).reverse());
+      let focused = false;
+      for (const row of neighbors) {
+        if (!row.matches('[data-hui-toast-id], [data-hui-toast]') || row.hasAttribute('data-hui-toast-leaving')) continue;
+        for (const target of row.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')) {
+          if (focusToastTarget(target)) { focused = true; break; }
+        }
+        if (focused) break;
+      }
+      if (!focused) focusToastTarget(returnFocus);
+    }
+  }
+
+  function removeToast(item) {
+    item.setAttribute('data-hui-toast-leaving', '');
+    const id = item.getAttribute('data-hui-toast-id');
+    clearTimeout(NS._toastTimers.get(id)?.timer);
+    NS._toastTimers.delete(id);
+    restoreToastFocus(item);
+    const stack = item.closest('[data-hui-toast-stack],[data-cui-toast-stack]');
+    item.remove();
+    if (stack) syncLayer(stack);
+  }
+
+  // ─── the top layer and the modal hold ─────────────────────────────
+
+  // A stack mounted in a widget (uihost's default, preset.ToastStack)
+  // rises with it: the widget root is a manual popover while the stack
+  // holds a row, so a toast shows above whatever is already in the top
+  // layer, and re-raised when a new row joins, so a popover opened since
+  // does not cover it. A stack a layout places itself stays put.
+  const seen = new WeakSet();
+  function syncLayer(stack) {
+    const h = stack.closest('[data-cui-widget]');
+    if (!h || !h.showPopover) return;
+    let fresh = false;
+    const rows = stack.querySelectorAll(':is([data-hui-toast-id],[data-hui-toast]):not([data-hui-toast-leaving])');
+    for (const r of rows) if (!seen.has(r)) { seen.add(r); fresh = true; }
+    const open = h.matches(':popover-open');
+    if (rows.length ? open && !fresh : !open) return;
+    if (open) try { h.hidePopover(); } catch (_) {}
+    if (rows.length) NS._raise(h);
+  }
+
+  // Behind a modal, or in an inert subtree, a toast is neither seen nor
+  // announced: it is held, and joins its stack once the page is live.
+  const pending = [];
+  let watch = null;
+  function held(stack) {
+    try { if (document.querySelector('dialog:modal')) return true; } catch (_) {}
+    return !!(NS._modalStack?.length || stack.closest('[inert]'));
+  }
+  function release() {
+    for (const p of pending.splice(0)) {
+      if (!p.s.isConnected) continue;
+      if (held(p.s)) pending.push(p);
+      else showRow(p.s, p.i);
+    }
+    if (!pending.length && watch) { watch.disconnect(); watch = null; }
+  }
+  function hold(s, i) {
+    pending.push({ s, i });
+    if (!watch) (watch = new MutationObserver(release)).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'inert'] });
+  }
+  // A dialog's close; a widget modal's close is announced before its
+  // teardown pops _modalStack, so it is read a microtask later.
+  document.addEventListener('close', release, true);
+  document.addEventListener('fui:widget-close', () => queueMicrotask(release));
+
+  // showRow puts a built row on its stack: past the capacity the oldest
+  // rows go, so a burst of toasts cannot pile a column over the page.
+  // The list is static, so the surplus is counted once and removed
+  // oldest-first.
+  function showRow(container, item) {
+    container.appendChild(item);
+    const max = parseInt(container.getAttribute('data-hui-toast-max') || '0', 10);
+    if (max > 0) {
+      const rows = container.querySelectorAll('[data-hui-toast-id]');
+      for (let i = 0; i < rows.length - max; i++) removeToast(rows[i]);
+    }
+    if (NS.scanAndLoadCSS) NS.scanAndLoadCSS(item);
+    NS._initToasts(container);
+  }
+
   NS._initToasts = (root) => {
     // A timer goes with its row: one whose row left the document is
     // dropped, and every other one runs on. root may be only a swapped
@@ -68,7 +178,7 @@
         // dismissed the row early).
         let over = 0;
         const arm = () => {
-          if (rec.timer || over || item.contains(document.activeElement)) return;
+          if (rec.timer || over || !item.isConnected || item.hasAttribute('data-hui-toast-leaving') || item.contains(document.activeElement)) return;
           rec.startedAt = Date.now();
           rec.timer = setTimeout(() => NS._dismissToast(item, id), rec.remaining);
         };
@@ -101,6 +211,7 @@
         if (e.target.closest('[data-hui-toast-action]')) NS._dismissToast(item, id);
       });
     });
+    for (const stack of within(root, '[data-hui-toast-stack],[data-cui-toast-stack]')) syncLayer(stack);
   };
 
   NS._dismissToast = (item, id) => {
@@ -110,9 +221,15 @@
     item.setAttribute('data-hui-toast-leaving', '');
     clearTimeout(NS._toastTimers.get(id)?.timer);
     NS._toastTimers.delete(id);
+    restoreToastFocus(item);
     const ms = parseFloat(getComputedStyle(item).animationDuration) * 1000 || 200;
-    setTimeout(() => item.remove(), ms);
+    setTimeout(() => removeToast(item), ms);
   };
+
+  // lost is the row that says no answer came to a submit (rpc.js). It
+  // stays until a later submit ends one way or the other.
+  let lost;
+  document.addEventListener('gofastr:formresult', () => { NS._dismissToast(lost); });
 
   // ─── toast rows ─────────────────────────────────────────────────
 
@@ -200,10 +317,14 @@
     if (!el) return false;
     if (typeof a === 'string') { try { a = JSON.parse(a); } catch (_) { a = null; } }
     const attrs = a && a.attrs;
-    if (!a || !a.label || !attrs || typeof attrs['data-cui-rpc'] !== 'string') { el.remove(); return false; }
+    const endpoint = attrs && attrs['data-cui-rpc'];
+    if (!a || typeof a.label !== 'string' || !a.label || typeof endpoint !== 'string' || !endpoint) {
+      el.remove();
+      return false;
+    }
     el.textContent = a.label;
     el.hidden = false;
-    Object.keys(attrs).forEach((k) => { if (RPC_ATTR.test(k)) el.setAttribute(k, attrs[k]); });
+    Object.entries(attrs).forEach(([k, v]) => { if (RPC_ATTR.test(k) && typeof v === 'string') el.setAttribute(k, v); });
     return true;
   }
 
@@ -245,7 +366,7 @@
     // attributes. Any other variant (neutral, a registered status
     // variant) is not a tone: it wears what the template lists for it
     // and says no tone word, so it never passes for info.
-    const tone = TONES.indexOf(variant) >= 0 ? variant : '';
+    const tone = TONES.includes(variant) ? variant : '';
     const assertive = tone === 'warning' || tone === 'danger';
 
     const tpl = rowTemplate(container);
@@ -270,7 +391,6 @@
     }
     variantCls.split(/\s+/).forEach((c) => { if (c) root.classList.add(c); });
     root.setAttribute('role', assertive ? 'alert' : 'status');
-    root.setAttribute('aria-live', assertive ? 'assertive' : 'polite');
 
     const toneWord = tone ? readWord(container, tpl, TONE_ATTR[tone]) : '';
     fill(root, 'data-hui-toast-tone', toneWord ? toneWord + ': ' : '');
@@ -280,26 +400,15 @@
     // A toast with an action stays up at least ten seconds, so there
     // is time to press it.
     const acted = fillAction(root, cfg.action);
-    const ttl = parseInt(cfg.ttl || 0, 10);
+    const ttl = cfg.lost ? (lost = item, 0) : parseInt(cfg.ttl || 0, 10);
     if (ttl > 0) item.setAttribute('data-hui-toast-ttl-ms', String(acted ? Math.max(ttl, 10000) : ttl));
     const dismiss = root.querySelector('[data-hui-toast-dismiss]');
     if (dismiss) {
       const fmt = readWord(container, tpl, 'data-hui-toast-dismiss-label') || '{{title}}';
       dismiss.setAttribute('aria-label', fmt.replaceAll('{{title}}', () => cfg.title));
     }
-    container.appendChild(item);
-
-    // The stack's capacity: past it the oldest rows go, so a burst of
-    // toasts cannot pile a column over the page. The list is static,
-    // so the surplus is counted once and removed oldest-first.
-    const max = parseInt(container.getAttribute('data-hui-toast-max') || '0', 10);
-    if (max > 0) {
-      const rows = container.querySelectorAll('[data-hui-toast-id]');
-      for (let i = 0; i < rows.length - max; i++) container.removeChild(rows[i]);
-    }
-
-    if (NS.scanAndLoadCSS) NS.scanAndLoadCSS(item);
-    NS._initToasts(container);
+    if (held(container)) hold(container, item);
+    else showRow(container, item);
     return id;
   };
 
@@ -347,9 +456,12 @@
 
   // ─── the arrival pass ────────────────────────────────────────────
 
+  // A row inserted inside a stack (a signal swap) arms its stack too.
   function scan(root) {
+    const sel = '[data-hui-toast-stack],[data-cui-toast-stack]';
     const scope = root && root.querySelectorAll ? root : document;
-    for (const c of within(scope, '[data-hui-toast-stack],[data-cui-toast-stack]')) NS._initToasts(c);
+    const up = scope.parentElement?.closest(sel);
+    for (const c of up ? [up] : within(scope, sel)) NS._initToasts(c);
   }
 
   scan(document);

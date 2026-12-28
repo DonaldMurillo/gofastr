@@ -2,42 +2,52 @@ package appgen
 
 // ownedJoinProbe joins the generated app's e2e package; TestUnionApp
 // writes it into the union app, whose enrollments join students and
-// courses on a two-column key, each column a foreign key, and belong to
-// the user who created them. Two users sign up; the first enrolls a
+// courses and belong to the user who created them, keyed on the owner
+// and the two foreign keys. Two users sign up; the first enrolls a
 // student whose code holds a "/" and reads the record in Spanish at one
-// segment per key column, the second cannot see it at all.
+// segment per key column, the second cannot see it at all, and enrolls
+// the same student in the same course as a row of their own: a key that
+// left the owner out answered them 409 for a row they cannot see.
 const ownedJoinProbe = `package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/net/html"
 )
 
 func TestOwnedJoinRecord(t *testing.T) {
 	t.Setenv("ADMIN_SEED_PASSWORD", "roster-pw-123")
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "app")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
 	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
-	addr := e2eFreeAddr(t)
 	srv := exec.Command(bin)
 	srv.Dir = dir
-	srv.Env = append(os.Environ(), "PORT="+addr, "DATABASE_URL=file:"+filepath.Join(dir, "e2e.db"))
+	srv.Env = append(os.Environ(), "PORT="+e2eAnyPort, "DATABASE_URL=file:"+filepath.Join(dir, "e2e.db"))
 	e2eCaptureServerLog(t, srv, dir)
 	if err := srv.Start(); err != nil {
 		t.Fatalf("start: %v", err)
 	}
 	t.Cleanup(func() { _ = srv.Process.Kill(); _, _ = srv.Process.Wait() })
-	base := "http://" + addr
-	e2eWaitReady(t, base)
+	base := e2eWaitReady(t, srv)
+	t.Run("LoginPreservesDestination", func(t *testing.T) {
+		checkLoginDestination(t, base)
+	})
 	user := func(email string) *http.Client {
 		jar, _ := cookiejar.New(nil)
 		c := &http.Client{Jar: jar, Timeout: 10 * time.Second}
@@ -51,16 +61,28 @@ func TestOwnedJoinRecord(t *testing.T) {
 		return c
 	}
 	ann, bob := user("ann@example.com"), user("bob@example.com")
+	var created string
 	for _, c := range [][2]string{
 		{"/api/students", ` + "`" + `{"code": "ann/lee", "name": "Ann Lee"}` + "`" + `},
 		{"/api/courses", ` + "`" + `{"code": "c 1", "title": "Chemistry"}` + "`" + `},
 		{"/api/enrollments", ` + "`" + `{"student_id": "ann/lee", "course_id": "c 1", "grade": "B-probe"}` + "`" + `},
 	} {
-		if code, out := e2eDo(t, ann, "POST", base+c[0], c[1]); code != http.StatusCreated {
+		code, out := e2eDo(t, ann, "POST", base+c[0], c[1])
+		if code != http.StatusCreated {
 			t.Fatalf("POST %s = %d: %s", c[0], code, out)
 		}
+		created = out
 	}
-	const record = "/enrollments/ann%2Flee/c%201"
+	// The key's first column is the owner, which the server stamps.
+	var env struct{ Data map[string]any ` + "`" + `json:"data"` + "`" + ` }
+	if err := json.Unmarshal([]byte(created), &env); err != nil {
+		t.Fatalf("decode the created enrollment: %v: %s", err, created)
+	}
+	owner, _ := env.Data["userId"].(string)
+	if owner == "" {
+		t.Fatalf("the created enrollment carries no userId: %s", created)
+	}
+	record := "/enrollments/" + url.PathEscape(owner) + "/ann%2Flee/c%201"
 	code, page := e2eDo(t, ann, "GET", base+"/es"+record, "")
 	if code != http.StatusOK {
 		t.Fatalf("GET /es%s = %d", record, code)
@@ -79,6 +101,9 @@ func TestOwnedJoinRecord(t *testing.T) {
 	}
 	if _, out := e2eDo(t, bob, "GET", base+"/api/enrollments", ""); strings.Contains(out, "B-probe") {
 		t.Errorf("another user lists the record: %s", out)
+	}
+	if code, out := e2eDo(t, bob, "POST", base+"/api/enrollments", ` + "`" + `{"student_id": "ann/lee", "course_id": "c 1", "grade": "C-bob"}` + "`" + `); code != http.StatusCreated {
+		t.Errorf("another user enrolls the same pair = %d, want 201: %s", code, out)
 	}
 	// The record screen answers 404 with its not-found state for a row
 	// the reader cannot see.
@@ -107,6 +132,94 @@ func TestOwnedJoinRecord(t *testing.T) {
 	}
 	if code, _ := e2eDo(t, ann, "GET", base+"/account/me", ""); code != http.StatusUnauthorized {
 		t.Errorf("GET /account/me after Sign out = %d, want 401", code)
+	}
+}
+
+func checkLoginDestination(t *testing.T, base string) {
+	t.Helper()
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	readNext := func(path string) string {
+		t.Helper()
+		code, body := e2eDo(t, client, http.MethodGet, base+path, "")
+		if code != http.StatusOK {
+			t.Fatalf("GET %s = %d, want 200", path, code)
+		}
+		page, err := html.Parse(strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for node := range page.Descendants() {
+			if node.Type != html.ElementNode || node.Data != "input" {
+				continue
+			}
+			attrs := make(map[string]string, len(node.Attr))
+			for _, attr := range node.Attr {
+				attrs[attr.Key] = attr.Val
+			}
+			if attrs["type"] == "hidden" && attrs["name"] == "next" {
+				return attrs["value"]
+			}
+		}
+		t.Fatalf("GET %s has no hidden next input", path)
+		return ""
+	}
+	if got := readNext("/login"); got != "/app" {
+		t.Errorf("direct login form next = %q, want /app", got)
+	}
+	if got := readNext("/login?next=not-a-path"); got != "/app" {
+		t.Errorf("login form next for rejected destination = %q, want /app", got)
+	}
+
+	const target = "/app/invoices"
+	resp, err := client.Get(base + target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	loginPath := resp.Header.Get("Location")
+	if want := "/login?next=" + url.QueryEscape(target); resp.StatusCode != http.StatusSeeOther || loginPath != want {
+		t.Fatalf("GET %s = %d Location %q, want 303 to %s", target, resp.StatusCode, loginPath, want)
+	}
+
+	next := readNext(loginPath)
+	referer := base + loginPath + "&unrelated=discard"
+	badForm := url.Values{"email": {"admin@example.com"}, "password": {"wrong-password"}, "next": {next}}
+	req, err := http.NewRequest(http.MethodPost, base+"/account/login", strings.NewReader(badForm.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Referer", referer)
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	retry, err := resp.Location()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantQuery := url.Values{"error": {"invalid_credentials"}, "next": {target}}.Encode()
+	if resp.StatusCode != http.StatusSeeOther || retry.Path != "/login" || retry.Query().Encode() != wantQuery {
+		t.Fatalf("wrong password = %d Location %q, want 303 to /login?%s", resp.StatusCode, resp.Header.Get("Location"), wantQuery)
+	}
+
+	next = readNext(retry.RequestURI())
+	resp, err = client.PostForm(base+"/account/login", url.Values{
+		"email": {"admin@example.com"}, "password": {"roster-pw-123"}, "next": {next},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if got := resp.Header.Get("Location"); resp.StatusCode != http.StatusSeeOther || got != target {
+		t.Fatalf("sign-in with rendered next=%q = %d Location %q, want 303 to %s", next, resp.StatusCode, got, target)
+	}
+	if code, _ := e2eDo(t, client, http.MethodGet, base+target, ""); code != http.StatusOK {
+		t.Fatalf("signed-in GET %s = %d, want 200", target, code)
 	}
 }
 `

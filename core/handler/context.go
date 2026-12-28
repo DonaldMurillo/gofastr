@@ -1,25 +1,72 @@
 package handler
 
-import "context"
-
-// --- Type-safe context keys ---
+import (
+	"context"
+	"sync"
+)
 
 type userKey struct{}
+type userSlotKey struct{}
+type credentialKey struct{}
 type tenantKey struct{}
 type tenantIDKey struct{}
 type requestIDKey struct{}
 type loggerKey struct{}
 
-// --- User ---
+type userSlot struct {
+	mu   sync.Mutex
+	user any
+}
 
-// SetUser stores a user value in the context. It also drops any principal
-// re-check installed for the previous user (see WithPrincipalCheck): the
-// middleware that sets a user installs its own check after this call.
+func (s *userSlot) set(u any) {
+	s.mu.Lock()
+	s.user = u
+	s.mu.Unlock()
+}
+
+func (s *userSlot) get() any {
+	s.mu.Lock()
+	u := s.user
+	s.mu.Unlock()
+	return u
+}
+
+// TrackUser installs a request-scoped slot that SetUser updates, so an outer
+// middleware (such as telemetry) can observe the resolved principal after
+// downstream auth middleware finishes without depending on middleware order.
+func TrackUser(ctx context.Context) (context.Context, func() any) {
+	slot := &userSlot{}
+	if u, ok := GetUser(ctx); ok && u != nil {
+		slot.user = u
+	}
+	return context.WithValue(ctx, userSlotKey{}, slot), slot.get
+}
+
+// SetUser stores user in ctx and drops the principal checks installed for
+// the previous user.
 func SetUser(ctx context.Context, user any) context.Context {
+	if slot, _ := ctx.Value(userSlotKey{}).(*userSlot); slot != nil {
+		slot.set(user)
+	}
 	if cur, _ := ctx.Value(principalCheckKey{}).(*principalChecks); cur != nil {
 		ctx = context.WithValue(ctx, principalCheckKey{}, (*principalChecks)(nil))
 	}
+	if Credential(ctx) != "" {
+		ctx = SetCredential(ctx, "")
+	}
 	return context.WithValue(ctx, userKey{}, user)
+}
+
+// SetCredential names the sign-in the user in ctx came from: a digest, never
+// the secret, and another for each sign-in. SetUser clears it.
+func SetCredential(ctx context.Context, digest string) context.Context {
+	return context.WithValue(ctx, credentialKey{}, digest)
+}
+
+// Credential returns what SetCredential stored.
+func Credential(ctx context.Context) string {
+	digest, _ := ctx.Value(credentialKey{}).(string)
+	return digest
 }
 
 // GetUser retrieves the user value from the context.
@@ -27,8 +74,6 @@ func GetUser(ctx context.Context) (any, bool) {
 	u, ok := ctx.Value(userKey{}).(any)
 	return u, ok
 }
-
-// --- Tenant ---
 
 // SetTenant stores a tenant value in the context.
 func SetTenant(ctx context.Context, tenant any) context.Context {
@@ -41,11 +86,7 @@ func GetTenant(ctx context.Context) (any, bool) {
 	return t, ok
 }
 
-// SetTenantID stores the resolved tenant ID string in the context: the
-// slot framework/tenant's SetTenantID and GetTenantID read and write, and
-// the one tenant scoping filters on. It lives here, below framework/tenant,
-// so a leaf package (framework/access's cached role resolver) can partition
-// by tenant without importing the tenant package.
+// SetTenantID stores the tenant ID tenant scoping filters on.
 func SetTenantID(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, tenantIDKey{}, id)
 }
@@ -55,8 +96,6 @@ func GetTenantID(ctx context.Context) string {
 	id, _ := ctx.Value(tenantIDKey{}).(string)
 	return id
 }
-
-// --- RequestID ---
 
 // SetRequestID stores a request ID in the context.
 func SetRequestID(ctx context.Context, id string) context.Context {
@@ -68,8 +107,6 @@ func GetRequestID(ctx context.Context) (string, bool) {
 	id, ok := ctx.Value(requestIDKey{}).(string)
 	return id, ok
 }
-
-// --- Logger ---
 
 // SetLogger stores a logger in the context.
 func SetLogger(ctx context.Context, logger any) context.Context {

@@ -1,0 +1,55 @@
+primitive: tools.analyzers.iounderlock
+summary: The iounderlock analyzer, which reports database or network I/O made while a sync mutex is held, the shape that queued every login behind one slow sweep DELETE or IdP fetch.
+code:
+  - internal/analyzers/iounderlock/
+invariants:
+  - id: what-counts-as-io
+    rule: I/O is database/sql Exec, Query, QueryRow, Begin, Prepare or Ping (and their Context forms) on a *DB, *Conn, *Tx or *Stmt, an *http.Client Do, Get, Post, Head or PostForm or the http package helpers, a net.Dial* call or a *net.Dialer dial, or a call of a function carrying a doesIO fact.
+    enforced_by:
+      - test: internal/analyzers/iounderlock.TestIOUnderLock
+  - id: does-io-propagates
+    rule: A function whose own linear body does I/O, directly or through another doesIO function, gets a doesIO fact, computed to a fixed point in the package and exported across packages.
+    enforced_by:
+      - test: internal/analyzers/iounderlock.TestIOUnderLock
+  - id: network-io-fires-under-any-lock
+    rule: Network I/O is reported under any held sync.Mutex or RWMutex, a Lock with a deferred Unlock holding to the end of the body and an Unlock releasing it.
+    enforced_by:
+      - test: internal/analyzers/iounderlock.TestIOUnderLock
+  - id: database-io-needs-a-throttle-timestamp
+    rule: Database I/O is reported only when a time.Time field rooted at the mutex's owner is read in a comparison, a time.Time method or time.Since or Until between the acquisition and the call; a read after the call or on another object stays quiet.
+    enforced_by:
+      - test: internal/analyzers/iounderlock.TestIOUnderLock
+  - id: every-held-mutex-is-judged
+    rule: Each mutex held at the call is judged in acquisition order, so a lock taken earlier on another object does not hide the throttle mutex taken after it.
+    enforced_by:
+      - test: internal/analyzers/iounderlock.TestIOUnderLock
+  - id: only-the-linear-region
+    rule: A call inside a go or defer statement, other than in the arguments it evaluates at once, or in a function literal handed to time or context AfterFunc, sync.Once.Do, sync.WaitGroup.Go, errgroup.Group.Go, net/http Handle or HandleFunc, or append, is not in the locked region, while a literal called in place or passed straight to any other call is.
+    enforced_by:
+      - test: internal/analyzers/iounderlock.TestIOUnderLock
+      - test: internal/analyzers/iounderlock.TestSweepDeferredIOAfterUnlock
+  - id: interface-methods-are-not-io
+    rule: A method called through an interface, such as a store or executor interface with an ExecContext method, carries no I/O, since it has no body to give it a doesIO fact and the implementation behind it may be an in-memory store.
+    enforced_by:
+      - test: internal/analyzers/iounderlock.TestIOUnderLock
+  - id: literals-and-test-files
+    rule: Every function literal is checked as a body of its own, and _test.go files are skipped.
+    enforced_by:
+      - test: internal/analyzers/iounderlock.TestIOUnderLock
+decisions:
+  - id: database-io-only-under-a-throttle
+    date: 2026-11-29
+    status: accepted
+    decision: Database I/O under a lock fires only when the lock guards a throttle or TTL timestamp read before the I/O.
+    rejected:
+      - option: Fire on database I/O under any held mutex, as on network I/O.
+        why: The first cut fired 50 times, almost all mutexes that serialize the database work itself (SQLite single writers, role transitions, schema and migration locks); with the timestamp gate it fired twice, both the sweep shape.
+    upholds: [database-io-needs-a-throttle-timestamp]
+  - id: only-sync-mutex-selectors
+    date: 2026-11-29
+    status: accepted
+    decision: Only Lock, RLock, Unlock and RUnlock selectors on sync.Mutex and sync.RWMutex are tracked, as callbackunderlock tracks them.
+    rejected:
+      - option: Follow mutexes through aliases and custom wrapper types.
+        why: The repository has none of those around I/O, and following them would need dataflow the pass does not have.
+    revisit_if: An I/O-under-lock bug is found behind a lock wrapper type.

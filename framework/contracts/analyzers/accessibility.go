@@ -28,48 +28,32 @@ func init() {
 	})
 }
 
-// elementRule maps the html element a violation is about onto the rule
-// that describes the class of failure. The underlying linter reports one
-// message shape per element; grouping them here is what lets a reader see
-// "six missing accessible names" instead of six unrelated lines.
 var elementRule = map[string]string{
-	"Image":    contracts.RuleMissingAlt,
-	"Button":   contracts.RuleMissingAccessibleName,
-	"Link":     contracts.RuleMissingAccessibleName,
-	"LinkHTML": contracts.RuleMissingAccessibleName,
-	"Nav":      contracts.RuleUnnamedLandmark,
-	"Section":  contracts.RuleUnnamedLandmark,
-	"Aside":    contracts.RuleUnnamedLandmark,
-	"Group":    contracts.RuleUnnamedLandmark,
-	"Form":     contracts.RuleIncompleteFormControl,
-	"Input":    contracts.RuleIncompleteFormControl,
-	"Label":    contracts.RuleIncompleteFormControl,
-	"Select":   contracts.RuleIncompleteFormControl,
-	"TextArea": contracts.RuleIncompleteFormControl,
-	"FieldSet": contracts.RuleIncompleteFormControl,
-	"Heading":  contracts.RuleImplicitHeadingLevel,
+	"Image":      contracts.RuleMissingAlt,
+	"Button":     contracts.RuleMissingAccessibleName,
+	"ButtonHTML": contracts.RuleMissingAccessibleName,
+	"Link":       contracts.RuleMissingAccessibleName,
+	"LinkHTML":   contracts.RuleMissingAccessibleName,
+	"Nav":        contracts.RuleUnnamedLandmark,
+	"Section":    contracts.RuleUnnamedLandmark,
+	"Aside":      contracts.RuleUnnamedLandmark,
+	"Group":      contracts.RuleUnnamedLandmark,
+	"Form":       contracts.RuleIncompleteFormControl,
+	"Input":      contracts.RuleIncompleteFormControl,
+	"Label":      contracts.RuleIncompleteFormControl,
+	"Select":     contracts.RuleIncompleteFormControl,
+	"TextArea":   contracts.RuleIncompleteFormControl,
+	"FieldSet":   contracts.RuleIncompleteFormControl,
+	"Heading":    contracts.RuleImplicitHeadingLevel,
 }
 
 var reA11yElement = regexp.MustCompile(`^html\.(\w+):`)
 
 func runAccessibility(p *contracts.Pass) ([]contracts.Diagnostic, error) {
-	var out []contracts.Diagnostic
-	// The browser records the rule and scheme, never the visited DOM.
-	var audit contracts.SEOAudit
-	if data, err := os.ReadFile(filepath.Join(p.Root, contracts.SEOFile)); err == nil &&
-		json.Unmarshal(data, &audit) == nil && audit.Version == contracts.SEOAuditVersion && audit.Source == p.SEOSource() {
-		for _, page := range audit.Pages {
-			for _, issue := range page.Axe {
-				out = append(out, contracts.Diagnostic{RuleID: contracts.RuleAxeViolation, File: contracts.SEOFile,
-					Message: page.Path + ": " + issue, Evidence: map[string]string{"route": page.Path}})
-			}
-		}
-	}
+	out := browserAccessibility(p)
 	for _, f := range p.AppFiles() {
 		res, err := check.LintA11yFile(f.Abs)
 		if err != nil {
-			// Mid-edit parse failures are the normal case for a file that
-			// does not compile yet. The rest of the tree still gets checked.
 			continue
 		}
 		for _, v := range res.Violations {
@@ -92,4 +76,20 @@ func runAccessibility(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 		}
 	}
 	return out, nil
+}
+
+func browserAccessibility(p *contracts.Pass) []contracts.Diagnostic {
+	var out []contracts.Diagnostic
+	// The browser records the rule and scheme, never the visited DOM.
+	var audit contracts.SEOAudit
+	if data, err := os.ReadFile(filepath.Join(p.Root, contracts.SEOFile)); err == nil &&
+		json.Unmarshal(data, &audit) == nil && audit.Version == contracts.SEOAuditVersion && audit.Source == p.SEOSource() {
+		for _, page := range audit.Pages {
+			for _, issue := range page.Axe {
+				out = append(out, contracts.Diagnostic{RuleID: contracts.RuleAxeViolation, File: contracts.SEOFile,
+					Message: page.Path + ": " + issue, Evidence: map[string]string{"route": page.Path}})
+			}
+		}
+	}
+	return out
 }

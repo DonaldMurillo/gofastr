@@ -14,190 +14,147 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
 
-// fanoutTopic is the single channel every event-bus bridge publishes on and
-// subscribes to. The topic is fixed (one logical event network); per-event-
-// type filtering happens at the bus handler level, exactly as on a single
-// process.
 const fanoutTopic = "gofastr.events"
 
-// bridgeQueueDepth bounds the bridge's publish queue. Emit/EmitStrict invoke
-// the tap synchronously, so the tap must never block on a stalled backend:
-// it enqueues here and a dedicated publisher goroutine drains it. Overflow
-// drops the oldest queued envelope (lossy real-time lane).
 const bridgeQueueDepth = 256
 
-// bridgePublishTimeout bounds a single Publish from the publisher goroutine.
-// A well-behaved backend honors the ctx and fails fast; it is defense-in-depth
-// only, the tap is non-blocking regardless of backend behavior.
 const bridgePublishTimeout = 5 * time.Second
 
-// AttachFanout bridges bus to f: every locally-emitted event (via Emit,
-// EmitStrict, or EmitAsync) is published to the fanout so other replicas see
-// it, and events published by OTHER replicas are re-emitted on this bus.
-// With a fanout attached, On/Subscribe handlers fire on EVERY replica.
-//
-// Delivery is lossy best-effort (the real-time lane); durable delivery is the
-// outbox's job. Each event is wrapped in a node-id envelope; messages that
-// originated on this bus are dropped on receive so broadcasts do not echo
-// back. Remote re-emits run through EmitAsync with the tap suppressed
-// (withRemoteReemit) so they are not re-published, preventing loops.
-//
-// The tap NEVER blocks a synchronous emitter: it enqueues to a bounded queue
-// serviced by a single publisher goroutine (drop-oldest on overflow), so a
-// stalled fanout backend cannot stall Emit/EmitStrict.
-//
-// DERIVED EVENTS: handlers that react to an event by emitting a NEW event
-// must gate the derivation on [IsRemote] so it runs only on the origin
-// replica, `if IsRemote(ctx) { return nil }`. Without the gate, every
-// replica derives its own copy and remote replicas observe duplicates
-// (the reaction handler runs on every replica, each re-deriving).
-//
-// Event.Data round-trips through JSON: remote handlers see map[string]any
-// for object payloads (crud events already are).
-//
-// At most one fanout may be attached per bus; a second AttachFanout returns
-// an error (detach via stop first). The returned stop detaches the tap,
-// cancels the subscription, and stops the publisher goroutine; safe to call
-// multiple times.
+// AttachFanout publishes bus's events to f and re-emits other replicas' events
+// on bus, lossy and never blocking an emitter. It errors on a nil fanout or a
+// second attach; stop detaches it and is idempotent.
 func AttachFanout(bus *EventBus, f fanout.Fanout) (stop func(), err error) {
 	if f == nil {
 		return nil, fmt.Errorf("event: AttachFanout: nil fanout")
 	}
-	bus.mu.Lock()
-	if bus.fanoutAttached {
-		bus.mu.Unlock()
+	nodeID, ok := bus.claimFanoutAttach()
+	if !ok {
 		return nil, fmt.Errorf("event: AttachFanout: fanout already attached")
 	}
-	bus.fanoutAttached = true
-	bus.mu.Unlock()
 
-	nodeID := fanout.NewNodeID()
-
-	// Marshal-failure log-once: a non-JSON Event.Data skips remote publish
-	// (logging the onset once) but never breaks local emit. Touched only by
-	// the single tap.
-	var (
-		mu               sync.Mutex
-		marshalErrLogged bool
-	)
-	logMarshalErrOnce := func(eventType string, err error) {
-		mu.Lock()
-		defer mu.Unlock()
-		if marshalErrLogged {
-			return
-		}
-		marshalErrLogged = true
-		slog.Default().Error(
-			"event: fanout bridge skipped non-marshalable event data; remote publish disabled for this bus until restart (logging once)",
-			"topic", fanoutTopic, "type", eventType, "err", err,
-		)
+	cancel, err := subscribeFanout(bus, f, nodeID)
+	if err != nil {
+		bus.releaseFanoutAttach()
+		return nil, fmt.Errorf("event: AttachFanout: subscribe %q: %w", fanoutTopic, err)
 	}
 
-	// Publisher goroutine: the only caller of f.Publish. Drains the bounded
-	// queue so a blocking backend stalls only this goroutine, never a
-	// synchronous emitter (the tap's queue send is non-blocking).
-	queue := make(chan []byte, bridgeQueueDepth)
-	stopped := make(chan struct{})
-	publisherDone := make(chan struct{})
-	var overflowOnce sync.Once
-	logOverflowOnce := func() {
-		overflowOnce.Do(func() {
-			slog.Default().Warn("event: fanout bridge publish queue overflowed; dropping oldest envelopes (lossy real-time lane)", "topic", fanoutTopic)
+	queue, publisherDone, stopPublisher := startFanoutPublisher(f)
+	clearTap := bus.setTap(newFanoutTap(nodeID, queue))
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			clearTap()
+			stopPublisher()
+			// Detach before waiting for the publisher, so a publish still in
+			// flight cannot hold the stop past its deadline.
+			cancel()
+			<-publisherDone
+			bus.releaseFanoutAttach()
 		})
-	}
-	go func() {
-		defer close(publisherDone)
-		for {
-			select {
-			case <-stopped:
-				return
-			case data := <-queue:
-				ctx, cancel := context.WithTimeout(context.Background(), bridgePublishTimeout)
-				publishSafely(ctx, f, data)
-				cancel()
-			}
-		}
-	}()
+	}, nil
+}
 
-	tap := func(ctx context.Context, ev Event) {
-		if IsRemote(ctx) {
-			// A remote re-emit: already came in over the fanout. Publishing
-			// it back would loop. (Secondary guard behind the node-id drop.)
-			return
-		}
-		data, err := marshalEvent(ev)
-		if err != nil {
-			logMarshalErrOnce(ev.Type, err)
-			return
-		}
-		wrapped := fanout.Wrap(nodeID, data)
-		select {
-		case queue <- wrapped:
-		default:
-			// Queue full: drop oldest and retry (lossy lane). Receiving from
-			// a buffered channel needs no concurrent consumer.
-			select {
-			case <-queue:
-			default:
-			}
-			select {
-			case queue <- wrapped:
-			default:
-				// Still full (concurrent producer raced the drop): drop newest.
-				logOverflowOnce()
-			}
-		}
+func (eb *EventBus) claimFanoutAttach() (string, bool) {
+	eb.mu.Lock()
+	defer eb.mu.Unlock()
+	if eb.fanoutAttached {
+		return "", false
 	}
-	clearTap := bus.setTap(tap)
+	eb.fanoutAttached = true
+	if eb.fanoutNodeID == "" {
+		eb.fanoutNodeID = fanout.NewNodeID()
+	}
+	return eb.fanoutNodeID, true
+}
 
-	cancel, subErr := f.Subscribe(fanoutTopic, func(raw []byte) {
-		origin, body, uerr := fanout.Unwrap(raw)
-		if uerr != nil {
-			return // malformed; ignore (best-effort lane)
-		}
-		if origin == nodeID {
-			return // own-node: drop to avoid echo
+func (eb *EventBus) releaseFanoutAttach() {
+	eb.mu.Lock()
+	eb.fanoutAttached = false
+	eb.mu.Unlock()
+}
+
+func subscribeFanout(bus *EventBus, f fanout.Fanout, nodeID string) (func(), error) {
+	return f.Subscribe(fanoutTopic, func(raw []byte) {
+		_, body, ok := fanout.UnwrapForeign(nodeID, raw)
+		if !ok {
+			return
 		}
 		var ev Event
-		if umerr := jsonexact.Unmarshal(body, &ev); umerr != nil {
+		if err := jsonexact.UnmarshalFullRange(body, &ev); err != nil {
 			return
 		}
 		// Re-emit locally with the tap suppressed so this is not rebroadcast.
 		bus.EmitAsync(withRemoteReemit(context.Background()), ev)
 	})
-	if subErr != nil {
-		clearTap()
-		close(stopped)
-		<-publisherDone
-		bus.mu.Lock()
-		bus.fanoutAttached = false
-		bus.mu.Unlock()
-		return nil, fmt.Errorf("event: AttachFanout: subscribe %q: %w", fanoutTopic, subErr)
-	}
-
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			cancel()
-			clearTap()
-			close(stopped)
-			<-publisherDone
-			bus.mu.Lock()
-			bus.fanoutAttached = false
-			bus.mu.Unlock()
-		})
-	}, nil
 }
 
-// publishSafely runs one backend Publish under a recover guard: the
-// fanout backend is host-supplied code running on the bridge's publisher
-// goroutine, where a panic is process-fatal for every replica serving
-// the bridged bus. The lane is documented lossy best-effort, so the
-// panic is logged like the marshal-failure path and the goroutine keeps
-// draining the queue.
-// marshalEvent is json.Marshal with a payload marshaler's panic, which
-// json.Marshal re-panics, turned into an error: the tap runs before local
-// delivery, on the emitter's goroutine or EmitAsync's, with no recover.
+// startFanoutPublisher starts the goroutine that publishes queued envelopes.
+// stopPublisher only signals it; publisherDone closes once it has returned.
+func startFanoutPublisher(f fanout.Fanout) (queue chan []byte, publisherDone chan struct{}, stopPublisher func()) {
+	queue = make(chan []byte, bridgeQueueDepth)
+	publisherCtx, stopPublisher := context.WithCancel(context.Background())
+	publisherDone = make(chan struct{})
+	go func() {
+		defer close(publisherDone)
+		for publisherCtx.Err() == nil {
+			select {
+			case <-publisherCtx.Done():
+				return
+			case data := <-queue:
+				ctx, cancel := context.WithTimeout(publisherCtx, bridgePublishTimeout)
+				publishSafely(ctx, f, data)
+				cancel()
+			}
+		}
+	}()
+	return queue, publisherDone, stopPublisher
+}
+
+func newFanoutTap(nodeID string, queue chan []byte) func(context.Context, Event) {
+	var marshalOnce sync.Once
+	var overflowOnce sync.Once
+	logOverflow := func() {
+		overflowOnce.Do(func() {
+			slog.Default().Warn("event: fanout bridge publish queue overflowed; dropping envelopes (lossy real-time lane)", "topic", fanoutTopic)
+		})
+	}
+	return func(ctx context.Context, ev Event) {
+		if IsRemote(ctx) {
+			return
+		}
+		data, err := marshalEvent(ev)
+		if err != nil {
+			marshalOnce.Do(func() {
+				slog.Default().Error(
+					"event: fanout bridge skipped non-marshalable event data; later events still publish (logging once; later marshal failures are silent)",
+					"topic", fanoutTopic, "type", textsafe.ScrubControlBytes(ev.Type), "err", err,
+				)
+			})
+			return
+		}
+		enqueueFanout(queue, fanout.Wrap(nodeID, data), logOverflow)
+	}
+}
+
+func enqueueFanout(queue chan []byte, wrapped []byte, logOverflow func()) {
+	select {
+	case queue <- wrapped:
+		return
+	default:
+	}
+	select {
+	case <-queue:
+		logOverflow()
+	default:
+	}
+	select {
+	case queue <- wrapped:
+	default:
+		logOverflow()
+	}
+}
+
 func marshalEvent(ev Event) (data []byte, err error) {
 	defer func() {
 		if rec := recover(); rec != nil {

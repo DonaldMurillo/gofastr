@@ -1,6 +1,7 @@
 package upload
 
 import (
+	"cmp"
 	"context"
 	crand "crypto/rand"
 	"encoding/hex"
@@ -11,25 +12,47 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/internal/fileperm"
+	"github.com/DonaldMurillo/gofastr/internal/localseam"
 )
 
-// LocalStorage implements Storage using the local filesystem.
-type LocalStorage struct {
-	baseDir string
+// LocalOption configures a LocalStorage.
+type LocalOption func(*LocalStorage)
 
-	// rootMu guards root/rootBase. The root is opened lazily on the
-	// first operation whose base resolves on disk and pinned for the
-	// backend's lifetime, so every syscall can go through it.
-	rootMu   sync.Mutex
-	root     *os.Root
-	rootBase string
+// WithPermissions sets the mode of saved files; the default is 0o600.
+func WithPermissions(mode os.FileMode) LocalOption {
+	return func(s *LocalStorage) { s.fileMode = mode }
+}
+
+// WithTempDir stages saves in dir instead of beside the target; a dir
+// outside BaseDir stages through absolute paths.
+func WithTempDir(dir string) LocalOption {
+	return func(s *LocalStorage) { s.tempDir = dir }
+}
+
+// LocalStorage implements Storage on the local filesystem under BaseDir.
+type LocalStorage struct {
+	// BaseDir is the directory every key resolves under.
+	BaseDir  string
+	fileMode os.FileMode
+	tempDir  string
+
+	rootMu       sync.Mutex
+	root         *os.Root
+	rootBase     string
+	retiredRoots []*os.Root
 }
 
 // NewLocalStorage creates a LocalStorage that saves files under baseDir.
-func NewLocalStorage(baseDir string) *LocalStorage {
-	return &LocalStorage{baseDir: baseDir}
+func NewLocalStorage(baseDir string, opts ...LocalOption) *LocalStorage {
+	s := &LocalStorage{BaseDir: baseDir}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // Close releases the pinned storage root. Call it after in-flight storage
@@ -37,149 +60,184 @@ func NewLocalStorage(baseDir string) *LocalStorage {
 func (s *LocalStorage) Close() error {
 	s.rootMu.Lock()
 	defer s.rootMu.Unlock()
-	if s.root == nil {
-		return nil
+	roots := s.retiredRoots
+	if s.root != nil {
+		roots = append(roots, s.root)
 	}
-	err := s.root.Close()
-	s.root, s.rootBase = nil, ""
+	var err error
+	for _, root := range roots {
+		err = errors.Join(err, root.Close())
+	}
+	s.root, s.rootBase, s.retiredRoots = nil, "", nil
 	return err
 }
 
-// afterResolve is a test seam: when non-nil it runs after a key's
-// containment has been proven on the resolved chain and before the
-// operation's first filesystem syscall — exactly the window an attacker
-// planting a symlink into the tree lives in. Nothing installs it outside
-// the security tests (same pattern as core/router's serveHook); tests
-// using it must not run in parallel.
-var afterResolve func(path string)
-
-// sanitizeKey prevents path traversal in storage keys. It refuses a key
-// rather than cleaning it: "a//b.png", "a/./b.png", "a/b.png/" and
-// "/a/b.png" all name the file of "a/b.png", and erasure deletes the keys
-// a row names, so a row naming an alias deleted another key's file. Every
-// key the framework mints (UniqueFilename, framework/file's
-// GenerateFilePath, the image renditions beside it) is already clean.
 func sanitizeKey(key string) (string, error) {
-	// Reject obvious traversal patterns
-	if strings.Contains(key, "..") {
-		return "", fmt.Errorf("%w: path traversal detected", ErrInvalidKey)
-	}
 	if key == "" || key == "." {
 		return "", fmt.Errorf("%w: empty key", ErrInvalidKey)
 	}
-	if strings.HasPrefix(key, "/") || filepath.IsAbs(key) || filepath.VolumeName(key) != "" {
-		return "", fmt.Errorf("%w: absolute key", ErrInvalidKey)
+	if strings.Contains(key, "..") {
+		return "", fmt.Errorf("%w: key %q contains a path traversal sequence", ErrInvalidKey, key)
 	}
-	// The native spelling: RefuseFoldedKey splits it on os.PathSeparator.
+	if strings.ContainsRune(key, 0) {
+		return "", fmt.Errorf("%w: key %q contains a NUL byte", ErrInvalidKey, key)
+	}
+	if strings.HasPrefix(key, "/") || filepath.IsAbs(key) || filepath.VolumeName(key) != "" {
+		return "", fmt.Errorf("%w: key %q escapes the base directory", ErrInvalidKey, key)
+	}
 	cleaned := filepath.Clean(key)
 	if filepath.ToSlash(cleaned) != key {
-		return "", fmt.Errorf("%w: key is not in its clean form", ErrInvalidKey)
+		return "", fmt.Errorf("%w: key %q is not in its clean form", ErrInvalidKey, key)
 	}
 	return cleaned, nil
 }
 
-// resolvedKey is what every operation needs before it touches the
-// filesystem: the clean key (for error messages), the absolute base
-// (for scrubbing paths out of errors), the symlink-resolved root the
-// path was proven to sit under, and the canonical path filesystem calls
-// actually use.
-type resolvedKey struct {
-	safeKey string
-	absBase string
-	root    string
-	path    string
+func checkWritableKey(key string) error {
+	if strings.IndexFunc(key, func(r rune) bool { return r < 0x20 || r == 0x7F }) >= 0 {
+		return fmt.Errorf("%w: key %q contains a control byte", ErrInvalidKey, key)
+	}
+	if strings.HasPrefix(key, `\`) {
+		return fmt.Errorf("%w: key %q escapes the base directory", ErrInvalidKey, key)
+	}
+	for _, part := range strings.FieldsFunc(key, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if err := checkComponent(part); err != nil {
+			return fmt.Errorf("%w: key %q %s", ErrInvalidKey, key, err)
+		}
+	}
+	return nil
 }
 
-// resolveKey is the single containment enforcement point for this
-// backend; Save, open (which serves Get and GetRange), Delete, and
-// Exists all route through it, so none can drift from the others. It
-// runs the lexical checks (sanitizeKey plus the absolute-prefix
-// containment) and then [ResolveUnderRoot], which proves containment on
-// the symlink-RESOLVED chain: a symlinked directory or leaf planted
-// inside the storage tree cannot funnel a read, write, or delete
-// outside the root. Save refused that shape first (the probe class
-// framework/contracts' TestApplyRefusesSymlinkEscape pins); the read,
-// delete, and existence surfaces hold the same line. Errors it returns
-// carry no absolute path.
-func (s *LocalStorage) resolveKey(key string) (resolvedKey, error) {
+// CheckKeySegment reports, with an error wrapping ErrInvalidKey, whether
+// segment cannot be one path component of a key LocalStorage.Save accepts.
+func CheckKeySegment(segment string) error {
+	if segment == "" || strings.ContainsAny(segment, `/\`) {
+		return fmt.Errorf("%w: key segment %q is empty or holds a path separator", ErrInvalidKey, segment)
+	}
+	if strings.IndexFunc(segment, func(r rune) bool { return r < 0x20 || r == 0x7F }) >= 0 {
+		return fmt.Errorf("%w: key segment %q contains a control byte", ErrInvalidKey, segment)
+	}
+	if err := checkComponent(segment); err != nil {
+		return fmt.Errorf("%w: key segment %q %s", ErrInvalidKey, segment, err)
+	}
+	return nil
+}
+
+func checkComponent(part string) error {
+	if strings.ContainsRune(part, ':') {
+		return errors.New("contains a Windows alternate-data-stream separator")
+	}
+	if trimmed := strings.TrimRight(part, " ."); trimmed == "" || trimmed != part {
+		return errors.New("contains a Windows-invalid path component")
+	}
+	if reservedDeviceName(part) {
+		return fmt.Errorf("contains reserved Windows device name %q", part)
+	}
+	return nil
+}
+
+// reservedDeviceName reports whether Windows reads the path component part,
+// up to its first dot, as a device such as CON or LPT1.
+func reservedDeviceName(part string) bool {
+	base, _, _ := strings.Cut(part, ".")
+	switch strings.ToUpper(base) {
+	case "CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+		return true
+	}
+	return false
+}
+
+func (s *LocalStorage) resolve(key string) (path, root string, err error) {
 	safeKey, err := sanitizeKey(key)
 	if err != nil {
-		return resolvedKey{}, err
+		return "", "", err
 	}
-
-	fullPath := filepath.Join(s.baseDir, safeKey)
-
-	// Double-check the resolved path is still within baseDir
-	absBase, err := filepath.Abs(s.baseDir)
+	absBase, err := filepath.Abs(s.BaseDir)
 	if err != nil {
-		return resolvedKey{}, fmt.Errorf("resolving base dir: %w", err)
+		return "", "", fmt.Errorf("storage: resolving base dir: %w", err)
 	}
-	absPath, err := filepath.Abs(fullPath)
-	if err != nil {
-		return resolvedKey{}, fmt.Errorf("resolving file path: %w", err)
-	}
+	absPath := filepath.Join(absBase, safeKey)
 	if !underRoot(absPath, absBase) {
-		return resolvedKey{}, fmt.Errorf("%w: path escapes base directory", ErrInvalidKey)
+		return "", "", fmt.Errorf("%w: key %q escapes the base directory", ErrInvalidKey, key)
 	}
-
-	path, root, err := ResolveUnderRoot(absBase, absPath)
+	path, root, err = ResolveUnderRoot(absBase, absPath)
 	if err != nil {
-		return resolvedKey{}, err
+		return "", "", err
 	}
-	rk := resolvedKey{safeKey: safeKey, absBase: absBase, root: root, path: path}
-	if afterResolve != nil {
-		afterResolve(rk.path)
+	if localseam.AfterResolve != nil {
+		localseam.AfterResolve(path)
 	}
-	return rk, nil
+	return path, root, nil
 }
 
-// rootFor returns the backend's *os.Root pinned to rk.root — the
-// symlink-resolved base every key was proven to sit under — opening it
-// on first use and reusing it for the backend's lifetime. It returns
-// nil when the root cannot be opened (base missing or unreadable);
-// callers then fall back to the resolved absolute paths, the
-// resolve-then-open posture the 2026-09-04 security suite pins, whose
-// only residual exposure is a symlink planted between resolution and
-// the syscall. A first Save into a fresh base takes that fallback once
-// (MkdirAll creates the tree) and re-pins the root for the rest of the
-// write.
-func (s *LocalStorage) rootFor(rk resolvedKey) *os.Root {
+func (s *LocalStorage) rootFor(base string) *os.Root {
 	s.rootMu.Lock()
 	defer s.rootMu.Unlock()
-	if s.root != nil && s.rootBase == rk.root {
-		return s.root
+	if s.root != nil && s.rootBase == base {
+		return s.repinReplacedBase()
 	}
-	root, err := os.OpenRoot(rk.root)
+	root, err := os.OpenRoot(base)
 	if err != nil {
 		return nil
 	}
-	if s.root != nil {
-		s.root.Close()
-	}
-	s.root, s.rootBase = root, rk.root
+	s.pin(root, base)
 	return root
 }
 
-// rel spells rk.path relative to rk.root for *os.Root calls. ResolveUnderRoot
-// proved the path sits at or under the resolved root, so the trim always
-// yields a valid root-relative name.
-func (rk resolvedKey) rel() string {
-	if rk.path == rk.root {
-		return "."
+func (s *LocalStorage) pin(root *os.Root, base string) {
+	if s.root != nil {
+		s.retiredRoots = append(s.retiredRoots, s.root)
 	}
-	return strings.TrimPrefix(rk.path, rk.root+string(os.PathSeparator))
+	s.root, s.rootBase = root, base
 }
 
-// CreateTempInRoot is os.CreateTemp for an *os.Root: an O_RDWR|O_CREATE|
-// O_EXCL staging file with a crypto/rand suffix, retried on the
-// collision-impossible EEXIST. os.CreateTemp only accepts absolute
-// directory paths — exactly the post-resolution window this backend
-// exists to close — so the staging create is spelled out through the
-// root instead. Mode 0o600 matches the saved-file mode both local
-// backends apply. Exported because battery/storage's local backend
-// stages its atomic writes through the same root-contained create, the
-// same way it reuses ResolveUnderRoot and ScrubPath, so the two cannot
-// drift.
+func (s *LocalStorage) repinReplacedBase() *os.Root {
+	onDisk, replaced := replacedBase(s.root, s.rootBase)
+	if !replaced {
+		return s.root
+	}
+	if onDisk == nil {
+		return nil
+	}
+	if localseam.BeforeReopen != nil {
+		localseam.BeforeReopen()
+	}
+	root, err := os.OpenRoot(s.rootBase)
+	if err != nil {
+		return s.root
+	}
+	if !rootIs(root, onDisk) {
+		root.Close()
+		return s.root
+	}
+	s.pin(root, s.rootBase)
+	return root
+}
+
+func replacedBase(root *os.Root, base string) (onDisk os.FileInfo, replaced bool) {
+	onDisk, err := os.Lstat(base)
+	if err != nil {
+		return nil, errors.Is(err, os.ErrNotExist)
+	}
+	return onDisk, onDisk.IsDir() && !rootIs(root, onDisk)
+}
+
+func rootIs(root *os.Root, dir os.FileInfo) bool {
+	fi, err := root.Stat(".")
+	return err == nil && os.SameFile(fi, dir)
+}
+
+func rootRel(path, root string) string {
+	if path == root {
+		return "."
+	}
+	return strings.TrimPrefix(path, root+string(os.PathSeparator))
+}
+
+// CreateTempInRoot creates a new 0o600 file in relDir under root, named by
+// pattern with its last "*" replaced by random hex, and returns it with
+// its root-relative name.
 func CreateTempInRoot(root *os.Root, relDir, pattern string) (*os.File, string, error) {
 	prefix, suffix := pattern, ""
 	if i := strings.LastIndexByte(pattern, '*'); i >= 0 {
@@ -202,317 +260,267 @@ func CreateTempInRoot(root *os.Root, relDir, pattern string) (*os.File, string, 
 	return nil, "", fmt.Errorf("temp file in %s: too many attempts", relDir)
 }
 
-// Save writes the file to the local filesystem under baseDir/key.
-// It creates subdirectories as needed.
-//
-// On a case-insensitive or normalization-insensitive filesystem (macOS
-// default APFS) the key is refused (see [RefuseFoldedKey]) when an
-// existing object is stored under a byte-different spelling that folds
-// onto the same file; the exact stored key keeps ordinary overwrite
-// semantics.
-//
-// The write is atomic: data lands in a temp file beside the target and
-// is renamed into place, so a reader racing the writer (the ServeHandler
-// + LocalStorage pairing) sees the previous whole object or the new
-// one, never the torn window of an in-flight copy. A failed copy leaves
-// no partial file at the final path.
+// Save writes r to BaseDir/key through a temp file renamed into place, so
+// a reader sees the old object or the whole new one. It refuses a key
+// [RefuseFoldedKey] refuses and, for new writes only, a key that is not
+// portable to Windows or holds a control byte.
 func (s *LocalStorage) Save(ctx context.Context, key string, r io.Reader) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	rk, err := s.resolveKey(key)
+	if _, err := sanitizeKey(key); err != nil {
+		return err
+	}
+	if err := checkWritableKey(key); err != nil {
+		return err
+	}
+	dstPath, root, err := s.resolve(key)
 	if err != nil {
 		return err
 	}
-
-	// Every wrap below scrubs the absolute path out of the OS error.
-	// These are os.PathError values naming the full storage path, and
-	// the CRUD handlers echo an upload failure straight into a 400 body —
-	// so an ENAMETOOLONG or EACCES here disclosed the storage layout to
-	// the caller. Get already scrubbed for exactly this reason; the
-	// write side is the one an unauthenticated multipart POST can reach.
-	scrub := func(what, path string, err error) error {
-		return fmt.Errorf("%s: %s", what, ScrubPath(err.Error(), rk.absBase, path))
-	}
-
-	// Refuse a key that folds onto an object stored under a byte-
-	// different spelling BEFORE anything is created or written: on a
-	// case-insensitive or normalization-insensitive filesystem the
-	// MkdirAll below would otherwise plant directories inside the other
-	// key's namespace and the rename would clobber its object. Pinned by
-	// TestFoldedKeysDoNotAlias; battery/storage's local backend holds
-	// the same line through the same shared helper.
-	if err := RefuseFoldedKey(key, rk.path, rk.root, s.rootFor(rk)); err != nil {
+	if err := RefuseFoldedKey(key, dstPath, root, s.rootFor(root)); err != nil {
 		return err
 	}
 
-	// Create parent directories. Mode 0o700 keeps tenant upload trees
-	// from being enumerable by other local users on a shared host. See
-	// TestLocalStorage_SaveRestrictsDirectoryPermissions for the threat
-	// model (local enumeration of unrelated tenants' upload paths).
-	dir := filepath.Dir(rk.path)
-	root := s.rootFor(rk)
-	if root == nil {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return scrub("creating directories", dir, err)
-		}
-		// The base itself was just created (or appeared); pin the root
-		// now so the staging write and the rename are kernel-contained.
-		root = s.rootFor(rk)
+	dir := filepath.Dir(dstPath)
+	rt, err := s.makeDir(key, dir, root)
+	if err != nil {
+		return err
 	}
-	if root != nil {
-		// Kernel-contained write: every syscall below goes through the
-		// *os.Root, so a symlink planted anywhere on the chain after
-		// resolveKey is refused by the openat containment instead of
-		// being followed.
-		rel := rk.rel()
-		if err := root.MkdirAll(filepath.Dir(rel), 0o700); err != nil {
-			return scrub("creating directories", dir, err)
-		}
-		if err := fileperm.RestrictDirectoryTree(dir, rk.root); err != nil {
-			return scrub("restricting directories", dir, err)
-		}
-		// The temp file sits beside the target: the O_EXCL create never
-		// follows a symlink at a name of its own choosing, and a
-		// same-directory rename is atomic on every supported
-		// filesystem.
-		tmp, tmpRel, err := CreateTempInRoot(root, filepath.Dir(rel), ".gofastr-tmp-*")
-		if err != nil {
-			return scrub("creating temp file", rel, err)
-		}
-		renamed := false
-		defer func() {
-			if !renamed {
-				tmp.Close()
-				root.Remove(tmpRel)
-			}
-		}()
-
-		if _, err := io.Copy(tmp, r); err != nil {
-			return scrub("writing file", tmpRel, err)
-		}
-		// Sync before the rename so the object is durable at the moment
-		// it becomes visible; the rename is ordered after the data.
-		if err := tmp.Sync(); err != nil {
-			return scrub("syncing file", tmpRel, err)
-		}
-		if err := tmp.Close(); err != nil {
-			return scrub("closing file", tmpRel, err)
-		}
-		// Mode 0o600 keeps uploaded files readable only by the process
-		// owner. The default umask leaves os.Create at 0o644, which on
-		// a shared multi-tenant node exposes every upload to unrelated
-		// local users. See TestLocalStorage_SaveRestrictsFilePermissions.
-		if err := root.Chmod(tmpRel, 0o600); err != nil {
-			return scrub("restricting file", tmpRel, err)
-		}
-		// The rename is the commit: a save canceled during the copy
-		// leaves the stored object as it was.
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := CommitUnfolded(key, rk.root, root, func() error {
-			if err := root.Rename(tmpRel, rel); err != nil {
-				return scrub("renaming into place", rk.path, err)
-			}
-			return nil
-		}); err != nil {
-			return err
-		}
-		renamed = true
-		if err := fileperm.Restrict(rk.path, false); err != nil {
-			return scrub("restricting file", rk.path, err)
-		}
+	relTempDir, err := s.tempDirInRoot(dir, root)
+	if err != nil {
+		return err
+	}
+	if rt == nil || relTempDir == "" {
+		return s.saveResolveThenOpen(ctx, key, dstPath, cmp.Or(s.tempDir, dir), root, r)
+	}
+	if err := s.saveInRoot(ctx, key, dstPath, relTempDir, root, rt, r); err != nil {
+		return err
+	}
+	if _, replaced := replacedBase(rt, root); !replaced {
 		return nil
 	}
-
-	// Fallback (root unavailable): resolve-then-open on the absolute
-	// path, the posture the 2026-09-04 fix shipped. Only reachable when
-	// the base could not be opened as a root even after MkdirAll.
-	// The temp file sits beside the target: CreateTemp never follows a
-	// symlink at a name of its own choosing, and a same-directory rename
-	// is atomic on every supported filesystem.
-	if err := fileperm.RestrictDirectoryTree(dir, rk.root); err != nil {
-		return scrub("restricting directories", dir, err)
-	}
-	tmp, err := os.CreateTemp(dir, ".gofastr-tmp-*")
+	saved, err := rt.Open(rootRel(dstPath, root))
 	if err != nil {
-		return scrub("creating temp file", dir, err)
+		return fmt.Errorf("storage: base folder replaced while saving %q: %w", key, scrubPathError(err, "<file>"))
 	}
-	tmpPath := tmp.Name()
-	renamed := false
+	defer saved.Close()
+	return s.Save(ctx, key, saved)
+}
+
+func (s *LocalStorage) makeDir(key, dir, root string) (*os.Root, error) {
+	rt := s.rootFor(root)
+	if rt == nil {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, fmt.Errorf("storage: create directory for %q: %w", key, scrubPathError(err, "<file>"))
+		}
+		rt = s.rootFor(root)
+	}
+	if rt != nil {
+		if err := rt.MkdirAll(rootRel(dir, root), 0o700); err != nil {
+			return nil, fmt.Errorf("storage: create directory for %q: %w", key, scrubPathError(err, "<file>"))
+		}
+	}
+	if err := fileperm.RestrictDirectoryTree(dir, root); err != nil {
+		return nil, fmt.Errorf("storage: restrict directory for %q: %w", key, scrubPathError(err, "<file>"))
+	}
+	return rt, nil
+}
+
+func (s *LocalStorage) tempDirInRoot(dir, root string) (string, error) {
+	if s.tempDir == "" || s.tempDir == dir {
+		return rootRel(dir, root), nil
+	}
+	absTemp, err := filepath.Abs(s.tempDir)
+	if err != nil {
+		return "", fmt.Errorf("storage: resolve temp dir: %w", err)
+	}
+	resolvedTemp, err := filepath.EvalSymlinks(absTemp)
+	if err != nil || !underRoot(resolvedTemp, root) {
+		return "", nil
+	}
+	return rootRel(resolvedTemp, root), nil
+}
+
+func (s *LocalStorage) saveInRoot(ctx context.Context, key, dstPath, relTempDir, root string, rt *os.Root, r io.Reader) error {
+	tmpFile, tmpRel, err := CreateTempInRoot(rt, relTempDir, ".gofastr-tmp-*")
+	if err != nil {
+		return fmt.Errorf("storage: create temp file: %w", scrubPathError(err, "<file>"))
+	}
+	success := false
 	defer func() {
-		if !renamed {
-			tmp.Close()
-			os.Remove(tmpPath)
+		if !success {
+			tmpFile.Close()
+			rt.Remove(tmpRel)
 		}
 	}()
-
-	// Mode 0o600 keeps uploaded files readable only by the process
-	// owner. The default umask leaves os.Create at 0o644, which on a
-	// shared multi-tenant node exposes every upload to unrelated local
-	// users. See TestLocalStorage_SaveRestrictsFilePermissions.
-	if _, err := io.Copy(tmp, r); err != nil {
-		return scrub("writing file", tmpPath, err)
+	if err := s.fill(tmpFile, r); err != nil {
+		return err
 	}
-	// Sync before the rename so the object is durable at the moment it
-	// becomes visible; the rename is ordered after the data.
+	if err := rt.Chmod(tmpRel, s.mode()); err != nil {
+		return fmt.Errorf("storage: chmod temp file: %w", scrubPathError(err, "<file>"))
+	}
+	if err := s.commit(ctx, key, root, dstPath, rt, func() error {
+		return rt.Rename(tmpRel, rootRel(dstPath, root))
+	}); err != nil {
+		return err
+	}
+	success = true
+	return nil
+}
+
+func (s *LocalStorage) mode() os.FileMode {
+	if s.fileMode == 0 {
+		return 0o600
+	}
+	return s.fileMode
+}
+
+func (s *LocalStorage) fill(tmp *os.File, r io.Reader) error {
+	if err := fileperm.RestrictOpenFile(tmp); err != nil {
+		return fmt.Errorf("storage: restrict temp file: %w", scrubPathError(err, "<file>"))
+	}
+	if _, err := io.Copy(tmp, r); err != nil {
+		return fmt.Errorf("storage: write temp file: %w", scrubPathError(err, "<file>"))
+	}
 	if err := tmp.Sync(); err != nil {
-		return scrub("syncing file", tmpPath, err)
+		return fmt.Errorf("storage: sync temp file: %w", scrubPathError(err, "<file>"))
 	}
 	if err := tmp.Close(); err != nil {
-		return scrub("closing file", tmpPath, err)
+		return fmt.Errorf("storage: close temp file: %w", scrubPathError(err, "<file>"))
 	}
-	if err := os.Chmod(tmpPath, 0o600); err != nil {
-		return scrub("restricting file", tmpPath, err)
-	}
+	return nil
+}
 
+func (s *LocalStorage) commit(ctx context.Context, key, root, dstPath string, rt *os.Root, rename func() error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := CommitUnfolded(key, rk.root, nil, func() error {
-		if err := os.Rename(tmpPath, rk.path); err != nil {
-			return scrub("renaming into place", rk.path, err)
+	if err := CommitUnfolded(key, root, rt, func() error {
+		if err := rename(); err != nil {
+			return fmt.Errorf("storage: rename temp to final: %s", ScrubPath(scrubPathError(err, "<file>").Error(), root, dstPath))
 		}
 		return nil
 	}); err != nil {
 		return err
 	}
-	renamed = true
-	if err := fileperm.Restrict(rk.path, false); err != nil {
-		return scrub("restricting file", rk.path, err)
+	if err := fileperm.Restrict(dstPath, false); err != nil {
+		return fmt.Errorf("storage: restrict file for %q: %w", key, scrubPathError(err, "<file>"))
 	}
-
 	return nil
 }
 
-// Delete removes the file at key from the local filesystem.
+func (s *LocalStorage) saveResolveThenOpen(ctx context.Context, key, dstPath, tempDir, root string, r io.Reader) error {
+	tmpFile, err := os.CreateTemp(tempDir, ".gofastr-tmp-*")
+	if err != nil {
+		return fmt.Errorf("storage: create temp file: %w", scrubPathError(err, "<file>"))
+	}
+	tmpPath := tmpFile.Name()
+	success := false
+	defer func() {
+		if !success {
+			tmpFile.Close()
+			os.Remove(tmpPath)
+		}
+	}()
+	if err := s.fill(tmpFile, r); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpPath, s.mode()); err != nil {
+		return fmt.Errorf("storage: chmod temp file: %w", scrubPathError(err, "<file>"))
+	}
+	if err := s.commit(ctx, key, root, dstPath, nil, func() error {
+		return os.Rename(tmpPath, dstPath)
+	}); err != nil {
+		return err
+	}
+	success = true
+	return nil
+}
+
+// Delete removes the object at key. A missing key and a key naming a
+// directory return nil, and the directory stays.
 func (s *LocalStorage) Delete(ctx context.Context, key string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	rk, err := s.resolveKey(key)
+	path, root, err := s.resolve(key)
 	if err != nil {
 		return err
 	}
-
-	// On a case- or normalization-insensitive filesystem "A/b.png" opens
-	// a/b.png: Save refuses the second spelling, and so does Delete, or
-	// erasing a row naming it removed the other key's object.
-	root := s.rootFor(rk)
-	var rmErr error
-	if err := CommitUnfolded(key, rk.root, root, func() error {
-		// Only a regular file is an object: a key naming a prefix
-		// directory is not found, and the directory stays.
+	rt := s.rootFor(root)
+	return CommitUnfolded(key, root, rt, func() error {
 		var fi os.FileInfo
-		var stErr error
-		if root != nil {
-			fi, stErr = root.Lstat(rk.rel())
+		var err error
+		if rt != nil {
+			fi, err = rt.Lstat(rootRel(path, root))
 		} else {
-			fi, stErr = os.Lstat(rk.path)
+			fi, err = os.Lstat(path)
 		}
-		if stErr == nil && fi.IsDir() {
-			rmErr = &os.PathError{Op: "remove", Path: rk.path, Err: os.ErrNotExist}
+		if err == nil && fi.IsDir() {
 			return nil
 		}
-		if root != nil {
-			// Kernel-contained unlink: a parent directory swapped for a
-			// symlink after resolution is refused here instead of followed.
-			rmErr = root.Remove(rk.rel())
+		if rt != nil {
+			err = rt.Remove(rootRel(path, root))
 		} else {
-			rmErr = os.Remove(rk.path)
+			err = os.Remove(path)
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("storage: delete %q: %w", key, scrubPathError(err, "<file>"))
 		}
 		return nil
-	}); err != nil {
-		return err
+	})
+}
+
+// Get opens the object at key, or returns an error wrapping [ErrNotFound]
+// for a missing key, a directory or a key under a file. No error names an absolute path.
+func (s *LocalStorage) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	return s.open(ctx, key)
+}
+
+// GetRange implements [RangeGetter] through the same open as Get.
+func (s *LocalStorage) GetRange(ctx context.Context, key string) (io.ReadSeekCloser, error) {
+	return s.open(ctx, key)
+}
+
+func (s *LocalStorage) open(ctx context.Context, key string) (*os.File, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	if rmErr != nil {
-		// The wrap scrubs the absolute path out of the raw
-		// *os.PathError: erase_data.go and DeleteFileField embed this
-		// message verbatim in errors reported to operators and hosts.
-		// A missing object keeps os.ErrNotExist in the chain: cleanup
-		// callers count it as already deleted.
-		msg := ScrubPath(rmErr.Error(), rk.absBase, rk.path)
-		if errors.Is(rmErr, os.ErrNotExist) {
-			return fmt.Errorf("deleting file: %s: %w", msg, os.ErrNotExist)
-		}
-		return fmt.Errorf("deleting file: %s", msg)
+	path, root, err := s.resolve(key)
+	if errors.Is(err, syscall.ENOTDIR) {
+		return nil, fmt.Errorf("%w: %q", ErrNotFound, key)
 	}
-
-	return nil
-}
-
-// Get opens the file at key from the local filesystem for reading.
-//
-// Returns [ErrNotFound] (wrapping [os.ErrNotExist]) when the key is
-// missing. Callers can match on os.ErrNotExist or upload.ErrNotFound
-// without parsing the message. Other errors are returned with the
-// absolute filesystem path stripped, so a 500 propagated to an end
-// user doesn't disclose where the data lives.
-func (s *LocalStorage) Get(_ context.Context, key string) (io.ReadCloser, error) {
-	return s.open(key)
-}
-
-// GetRange implements [RangeGetter]. The local backend already opens an
-// *os.File, so seekability costs nothing here: Get simply discarded it
-// through the io.ReadCloser return type. Key validation is the same code
-// path, not a parallel one.
-func (s *LocalStorage) GetRange(_ context.Context, key string) (io.ReadSeekCloser, error) {
-	return s.open(key)
-}
-
-// open resolves key against baseDir and opens it. It is the single
-// enforcement point for sanitization and the base-dir containment check, so
-// Get and GetRange cannot drift apart.
-func (s *LocalStorage) open(key string) (*os.File, error) {
-	rk, err := s.resolveKey(key)
 	if err != nil {
 		return nil, err
 	}
-
-	// On a case- or normalization-insensitive filesystem "tenanta/x"
-	// opens the file stored as "TenantA/x": refuse a spelling other than
-	// the stored one, as Save and Delete do.
-	root := s.rootFor(rk)
-	if err := RefuseFoldedKey(key, "", rk.root, root); err != nil {
+	rt := s.rootFor(root)
+	if err := RefuseFoldedKey(key, path, root, rt); err != nil {
 		return nil, err
 	}
-
 	var f *os.File
-	if root != nil {
-		// Kernel-contained open: a symlink planted at the leaf (or a
-		// parent swapped) after resolution is refused here instead of
-		// streamed.
-		f, err = root.Open(rk.rel())
+	if rt != nil {
+		f, err = rt.Open(rootRel(path, root))
 	} else {
-		f, err = os.Open(rk.path)
+		f, err = os.Open(path)
 	}
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("%w: %s", ErrNotFound, rk.safeKey)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("%w: %q", ErrNotFound, key)
 		}
-		// Hide the absolute filesystem path from the error message; an
-		// HTTP handler that surfaces this back to the caller would
-		// otherwise leak the storage layout.
-		return nil, fmt.Errorf("opening file: %s", ScrubPath(err.Error(), rk.absBase, rk.path))
+		return nil, fmt.Errorf("storage: open %q: %w", key, scrubPathError(err, "<file>"))
 	}
-	// A directory (the uploads/<entity>/<field> prefixes) is not an
-	// object: handed back, its first read failed and ServeHandler
-	// answered 500 for every GET of a prefix.
 	if fi, err := f.Stat(); err != nil || fi.IsDir() {
 		f.Close()
 		if err != nil {
-			return nil, fmt.Errorf("opening file: %s", ScrubPath(err.Error(), rk.absBase, rk.path))
+			return nil, fmt.Errorf("storage: open %q: %w", key, scrubPathError(err, "<file>"))
 		}
-		return nil, fmt.Errorf("%w: %s", ErrNotFound, rk.safeKey)
+		return nil, fmt.Errorf("%w: %q", ErrNotFound, key)
 	}
-
 	return f, nil
 }
 
-// ErrNotFound is wrapped by Get when the requested key doesn't exist.
-// Callers can match on this or on errors.Is(err, os.ErrNotExist): the
-// returned error wraps both so existing code continues to work.
+// ErrNotFound is wrapped when a key names no object; it wraps os.ErrNotExist.
 var ErrNotFound = errNotFound{}
 
 type errNotFound struct{}
@@ -520,41 +528,18 @@ type errNotFound struct{}
 func (errNotFound) Error() string { return "upload: not found" }
 func (errNotFound) Unwrap() error { return os.ErrNotExist }
 
-// ErrInvalidKey is wrapped when a storage key is rejected by
-// sanitization (path traversal, empty key, or a path that escapes the
-// base directory). The detection lives in [sanitizeKey] and the
-// backend's escape check: callers (e.g. [ServeHandler]) classify the
-// typed error rather than re-implement path validation.
+// ErrInvalidKey is wrapped when a key is refused: traversal, empty,
+// absolute, unclean, escaping the base, or folding onto another key.
 var ErrInvalidKey = errors.New("upload: invalid key")
 
-// underRoot reports whether path is root itself or sits below it.
 func underRoot(path, root string) bool {
 	return path == root || strings.HasPrefix(path, root+string(os.PathSeparator))
 }
 
-// ResolveUnderRoot resolves absPath — an absolute path already checked
-// to sit lexically under absBase — against the filesystem's symlinks,
-// and returns the canonical path filesystem calls should use plus the
-// symlink-resolved root that path was proven to sit under.
-//
-// Containment is enforced on the RESOLVED chain, not the lexical one:
-// realBase is EvalSymlinks(absBase), and a resolved directory chain or
-// leaf that lands outside it is refused with [ErrInvalidKey] ("path
-// escapes base directory through a symlink") instead of followed.
-//
-// The leaf's existence picks the resolution depth. A path that exists
-// resolves in full, leaf included, so a symlinked file is refused (or
-// followed to an in-root target) exactly like a symlinked directory. A
-// path that does not exist resolves through its deepest existing
-// ancestor with the missing tail rejoined, so a symlinked directory is
-// still refused while the tail of the key has yet to be written. When
-// the root itself is missing there is nothing to escape through yet and
-// absPath is returned as-is: the syscall reports the miss as
-// [os.ErrNotExist], which Get maps to [ErrNotFound].
-//
-// battery/storage's LocalStorage routes through this same helper, so
-// the two local backends cannot drift on containment. Errors it returns
-// are scrubbed of absolute paths via [ScrubPath].
+// ResolveUnderRoot resolves the symlinks of absPath, which sits lexically
+// under absBase, through its deepest existing ancestor, and returns it
+// with the resolved base; a chain that leaves the base is refused with
+// [ErrInvalidKey]. Errors carry no absolute path.
 func ResolveUnderRoot(absBase, absPath string) (resolved, realBase string, err error) {
 	realBase, err = filepath.EvalSymlinks(absBase)
 	if err != nil {
@@ -565,45 +550,41 @@ func ResolveUnderRoot(absBase, absPath string) (resolved, realBase string, err e
 	}
 	escape := fmt.Errorf("%w: path escapes base directory through a symlink", ErrInvalidKey)
 
-	resolved, err = filepath.EvalSymlinks(absPath)
-	if err == nil {
-		if !underRoot(resolved, realBase) {
-			return "", "", escape
+	for dir := absPath; ; {
+		resolved, done, err := resolveAncestorStep(absPath, dir, realBase, escape)
+		if done || err != nil {
+			return resolved, realBase, err
 		}
-		return resolved, realBase, nil
-	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return "", "", fmt.Errorf("resolving storage path: %s", ScrubPath(err.Error(), absBase, absPath))
-	}
-
-	// A trailing component is missing. Resolve the deepest existing
-	// ancestor and rejoin the remainder, so a symlinked directory
-	// cannot funnel the eventual create, open, or remove outside the
-	// root while the tail is still absent.
-	for dir := filepath.Dir(absPath); ; dir = filepath.Dir(dir) {
-		realDir, err := filepath.EvalSymlinks(dir)
-		if err == nil {
-			if !underRoot(realDir, realBase) {
-				return "", "", escape
-			}
-			return filepath.Join(realDir, strings.TrimPrefix(absPath, dir)), realBase, nil
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return resolveAtVolumeRoot(absPath, realBase, escape)
 		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return "", "", fmt.Errorf("resolving storage directory: %s", ScrubPath(err.Error(), absBase, dir))
-		}
-		if dir == string(os.PathSeparator) {
-			// Nothing on the chain exists, so the syscall on absPath
-			// cannot reach an outside file; it reports the miss.
-			return absPath, realBase, nil
-		}
+		dir = parent
 	}
 }
 
-// ScrubPath removes occurrences of the absolute base dir and the full
-// resolved path from a string so internal storage paths don't leak
-// through wrapped error messages. Exported because battery/storage's
-// local backend holds the same invariant behind the same Storage
-// interface and scrubs with the same rules.
+func resolveAncestorStep(absPath, dir, realBase string, escape error) (string, bool, error) {
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err == nil {
+		if !underRoot(realDir, realBase) {
+			return "", true, escape
+		}
+		return filepath.Join(realDir, strings.TrimPrefix(absPath, dir)), true, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return "", true, fmt.Errorf("resolving storage path: %w", scrubPathError(err, "<file>"))
+	}
+	return "", false, nil
+}
+
+func resolveAtVolumeRoot(absPath, realBase string, escape error) (string, string, error) {
+	if !underRoot(absPath, realBase) {
+		return "", "", escape
+	}
+	return absPath, realBase, nil
+}
+
+// ScrubPath replaces full with <file> and base with <base> in msg.
 func ScrubPath(msg, base, full string) string {
 	if full != "" {
 		msg = strings.ReplaceAll(msg, full, "<file>")
@@ -614,34 +595,51 @@ func ScrubPath(msg, base, full string) string {
 	return msg
 }
 
-// Exists checks whether a file at key exists in the local filesystem.
-func (s *LocalStorage) Exists(_ context.Context, key string) (bool, error) {
-	rk, err := s.resolveKey(key)
+// Exists reports whether an object, not a directory, is stored at key.
+func (s *LocalStorage) Exists(ctx context.Context, key string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	path, root, err := s.resolve(key)
 	if err != nil {
 		return false, err
 	}
-
-	// A folded spelling would report the other key's object; see open.
-	root := s.rootFor(rk)
-	if err := RefuseFoldedKey(key, "", rk.root, root); err != nil {
+	rt := s.rootFor(root)
+	if err := RefuseFoldedKey(key, path, root, rt); err != nil {
 		return false, err
 	}
-
 	var fi os.FileInfo
-	if root != nil {
-		// Kernel-contained stat: no existence oracle for paths a
-		// post-resolution symlink plant funnels outside the root.
-		fi, err = root.Stat(rk.rel())
+	if rt != nil {
+		fi, err = rt.Stat(rootRel(path, root))
 	} else {
-		fi, err = os.Stat(rk.path)
+		fi, err = os.Stat(path)
 	}
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
 		}
-		return false, fmt.Errorf("checking file: %s", ScrubPath(err.Error(), rk.absBase, rk.path))
+		return false, fmt.Errorf("storage: stat %q: %w", key, scrubPathError(err, "<file>"))
 	}
-
-	// A directory is a key prefix, not an object; see open.
 	return !fi.IsDir(), nil
+}
+
+// CheckDeployShape refuses a shape where a saved file can be missing when
+// it is read: a disk wiped on redeploy, or replicas that do not share one.
+func (s *LocalStorage) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	var out []deploy.Finding
+	if shape.SplitsFiles() {
+		out = append(out, deploy.Finding{
+			Refuse:  true,
+			Problem: fmt.Sprintf("Uploads saved under %s on one of the %d replicas are missing on the others.", s.BaseDir, shape.Replicas),
+			Fix:     "Use object storage (battery/storage.NewS3Storage), or mount one volume on every replica and declare GOFASTR_DISK=shared.",
+		})
+	}
+	if shape.Disk == deploy.Ephemeral {
+		out = append(out, deploy.Finding{
+			Refuse:  true,
+			Problem: "Uploads saved under " + s.BaseDir + " are lost on every redeploy of an ephemeral disk.",
+			Fix:     "Use object storage (battery/storage.NewS3Storage), or put the directory on a persistent volume and declare the disk persistent.",
+		})
+	}
+	return out
 }

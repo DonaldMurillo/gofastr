@@ -51,6 +51,17 @@ func TestAppSpecRejectsUnknownKeys(t *testing.T) {
 	}
 }
 
+func TestAppSpecAcceptsExtensionKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gofastr.yml")
+	body := "x_owner: team-a\nx-note: kept\napp:\n  name: app\n  module: local/app\n  x_ci: on\nentities:\n  - name: posts\n    x-source: import\n    fields:\n      - name: title\n        type: string\n"
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadAppSpec(path); err != nil {
+		t.Fatalf("x_ and x- keys must pass the unknown-key check: %v", err)
+	}
+}
+
 func TestLoadAppSpecSupportsJSONInput(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "gofastr.json")
@@ -217,6 +228,23 @@ screens:
         text: nope
 `,
 			want: `unsupported block type "chart"`,
+		},
+		{
+			// noderender has no raw kind (the IR is untrusted; a raw
+			// passthrough would be an XSS sink), so a raw block renders
+			// as an "unknown kind" comment and silently disappears from
+			// the page. The validator names it instead.
+			name: "raw is not a render kind",
+			yml: `
+screens:
+  - name: home
+    route: /
+    body:
+      - kind: raw
+        props:
+          html: "<p>hi</p>"
+`,
+			want: `app spec: screen "home" raw is not a render kind. Use a supported block kind such as paragraph or markdown`,
 		},
 		{
 			name: "bulk only on entity list",

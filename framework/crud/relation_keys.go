@@ -12,20 +12,15 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/filter"
 )
 
-// keyInClause renders the WHERE condition matching the records ids name,
-// with placeholders numbered from start: "a IN ($1, $2)" for a one-column
-// key, "(a, b) IN (($1, $2), ($3, $4))" for a composite one. Each id is a
-// record id as entity.JoinKey spells it; one that does not split into
-// the key columns is skipped. It reports false when no id survives.
-// Columns go in validated and spelled the way the DDL wrote them: bare,
-// a keyword quoted (query.QuoteKeyword).
+// keyInClause renders "a IN ($1, $2)" or "(a, b) IN (($1, $2), ...)" for
+// the record ids, numbered from start; an id that does not split into the
+// key columns is skipped, and false means none survived.
 func keyInClause(cols, ids []string, start int) (string, []any, bool, error) {
-	safe := make([]string, len(cols))
-	for i, c := range cols {
-		s, err := query.SafeIdent(c)
-		if err != nil {
-			return "", nil, false, fmt.Errorf("invalid key column %q: %w", c, err)
-		}
+	safe, err := query.SafeColumns(cols, "key column")
+	if err != nil {
+		return "", nil, false, err
+	}
+	for i, s := range safe {
 		safe[i] = query.QuoteKeyword(s)
 	}
 	var tuples []string
@@ -56,23 +51,29 @@ func keyInClause(cols, ids []string, start int) (string, []any, bool, error) {
 	return lhs + " IN (" + strings.Join(tuples, ", ") + ")", args, true, nil
 }
 
-// safeColumns validates each of cols with query.SafeIdent. The names go
-// into SQL unquoted, the way the DDL wrote them.
-func safeColumns(cols []string) ([]string, error) {
-	out := make([]string, len(cols))
-	for i, c := range cols {
-		s, err := query.SafeIdent(c)
-		if err != nil {
-			return nil, fmt.Errorf("invalid column %q: %w", c, err)
+// maxKeyBinds stays well under SQLite's 32766 parameters, whose cost grows
+// with the square of the count.
+const maxKeyBinds = 1000
+
+// eachKeyChunk calls read with the distinct ids, of width columns, one statement's worth at a time.
+func eachKeyChunk(ids []string, width int, read func(ids []string) error) error {
+	seen := make(map[string]bool, len(ids))
+	distinct := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			distinct = append(distinct, id)
 		}
-		out[i] = s
 	}
-	return out, nil
+	for chunk := range slices.Chunk(distinct, max(1, maxKeyBinds/max(1, width))) {
+		if err := read(chunk); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// oneFK returns rel's foreign-key column when it has exactly one, as a
-// cascade write needs (entity.CheckRelationKeys refuses it several), or
-// "" when it has none or several.
+// oneFK is rel's foreign-key column, or "" unless it has exactly one.
 func oneFK(rel entity.Relation) string {
 	if len(rel.ForeignKey) != 1 {
 		return ""
@@ -80,24 +81,20 @@ func oneFK(rel entity.Relation) string {
 	return rel.ForeignKey[0]
 }
 
-// relationFKs returns rel's foreign-key columns validated for SQL: one,
-// or one per key column of a composite key it references.
 func relationFKs(rel entity.Relation) ([]string, error) {
 	fks := rel.ForeignKey
 	if len(fks) == 0 {
 		return nil, fmt.Errorf("relation %q names no foreign key", rel.Name)
 	}
-	cols, err := safeColumns(fks)
+	cols, err := query.SafeColumns(fks, "column")
 	if err != nil {
 		return nil, fmt.Errorf("relation %q has an invalid FK: %w", rel.Name, err)
 	}
 	return cols, nil
 }
 
-// scannedKey reads the values columns cols hold in one scanned row (names
-// the row's columns, matched case-insensitively, vals its values) as one
-// record id, the spelling entity.JoinKey gives the ids a loader is handed.
-// It reports false when a column is missing or NULL: an absent reference.
+// scannedKey joins the values of cols in one scanned row into a record id;
+// false when a column is missing or NULL.
 func scannedKey(names []string, vals []any, cols []string) (string, bool) {
 	parts := make([]string, len(cols))
 	for i, c := range cols {
@@ -114,39 +111,45 @@ func scannedKey(names []string, vals []any, cols []string) (string, bool) {
 	return entity.JoinKey(parts), true
 }
 
-// belongsToFKs reads the foreign key fks of each parent row ids names,
-// from the parent table keyed on cols. It returns each parent's foreign
-// key by record id, the key of several columns joined the way
-// entity.JoinKey joins a record id, and the distinct keys in first-seen
-// order. A foreign key with a NULL column is an absent optional relation
-// and is left out.
+// belongsToFKs reads each parent's foreign key, by record id and in the order read.
 func belongsToFKs(ctx context.Context, db DBExecutor, table string, cols, fks []string, ids []string) (map[string]string, []string, error) {
 	safeTable, err := query.SafeIdent(table)
 	if err != nil {
 		return nil, nil, fmt.Errorf("invalid parent table %q: %w", table, err)
 	}
-	safeFKs, err := safeColumns(fks)
+	safeFKs, err := query.SafeColumns(fks, "column")
 	if err != nil {
 		return nil, nil, fmt.Errorf("invalid FK: %w", err)
 	}
-	where, args, ok, err := keyInClause(cols, ids, 1)
-	if err != nil || !ok {
-		return nil, nil, err
-	}
-	rows, err := db.QueryContext(ctx, fmt.Sprintf("SELECT %s, %s FROM %s WHERE %s",
-		strings.Join(query.QuoteKeywords(cols), ", "), strings.Join(query.QuoteKeywords(safeFKs), ", "), query.QuoteKeyword(safeTable), where), args...)
+	sel := fmt.Sprintf("SELECT %s, %s FROM %s WHERE ",
+		strings.Join(query.QuoteKeywords(cols), ", "), strings.Join(query.QuoteKeywords(safeFKs), ", "), query.QuoteKeyword(safeTable))
+	bySource := map[string]string{}
+	var found []string
+	err = eachKeyChunk(ids, len(cols), func(ids []string) error {
+		where, args, ok, err := keyInClause(cols, ids, 1)
+		if err != nil || !ok {
+			return err
+		}
+		return readKeyPairs(ctx, db, sel+where, args, len(cols), len(fks), func(id, fk string) {
+			bySource[id] = fk
+			found = append(found, fk)
+		})
+	})
+	return bySource, found, err
+}
+
+// readKeyPairs calls add with the record id in each row's first width
+// columns and the key in its next fkWidth, unless a column of that is NULL.
+func readKeyPairs(ctx context.Context, db DBExecutor, q string, args []any, width, fkWidth int, add func(id, fk string)) error {
+	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	defer rows.Close()
-
-	bySource := map[string]string{}
-	var unique []string
-	seen := map[string]bool{}
 	for rows.Next() {
-		parts := make([]string, len(cols))
-		fkVals := make([]sql.NullString, len(fks))
-		dest := make([]any, 0, len(cols)+len(fks))
+		parts := make([]string, width)
+		fkVals := make([]sql.NullString, fkWidth)
+		dest := make([]any, 0, width+fkWidth)
 		for i := range parts {
 			dest = append(dest, &parts[i])
 		}
@@ -154,39 +157,30 @@ func belongsToFKs(ctx context.Context, db DBExecutor, table string, cols, fks []
 			dest = append(dest, &fkVals[i])
 		}
 		if err := rows.Scan(dest...); err != nil {
-			return nil, nil, err
+			return err
 		}
-		fk := make([]string, len(fks))
+		fk := make([]string, fkWidth)
 		absent := false
 		for i, v := range fkVals {
 			absent = absent || !v.Valid
 			fk[i] = v.String
 		}
-		if absent {
-			continue
-		}
-		key := entity.JoinKey(fk)
-		bySource[entity.JoinKey(parts)] = key
-		if !seen[key] {
-			seen[key] = true
-			unique = append(unique, key)
+		if !absent {
+			add(entity.JoinKey(parts), entity.JoinKey(fk))
 		}
 	}
-	return bySource, unique, rows.Err()
+	return rows.Err()
 }
 
-// pivotScopes is a many_to_many join entity's own row scope: the owner
-// and tenant predicates (eagerScopeFilters) and its read scope.
-func pivotScopes(ctx context.Context, pivot *entity.Entity) []filter.ParsedFilter {
+func pivotScopes(ctx context.Context, pivot *entity.Entity, reg entity.Registry) []filter.ParsedFilter {
 	if pivot == nil {
 		return nil
 	}
-	return append(eagerScopeFilters(ctx, pivot), readScopeFilters(ctx, pivot)...)
+	return append(eagerScopeFilters(ctx, pivot), readScopeFilters(ctx, pivot, reg)...)
 }
 
-// pivotClause renders the join entity's conditions on its Through table,
-// numbered from startIdx: " AND t.deleted_at IS NULL" when it soft
-// deletes, and its scopes. A migrator-made pivot (nil) has none.
+// pivotClause renders the join entity's soft-delete and scope conditions
+// on its Through table, numbered from startIdx.
 func pivotClause(pivot *entity.Entity, scopes []filter.ParsedFilter, safeThrough string, startIdx int) (string, []any) {
 	out := ""
 	if pivot != nil && pivot.Config.Scope.SoftDelete {

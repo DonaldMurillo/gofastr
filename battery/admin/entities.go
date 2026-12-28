@@ -18,82 +18,70 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
 )
 
-// The entity screens are framework/entityui's list and record, read in
-// process with the caller's context plus the admin's elevation, and
-// written through routes under <prefix>/api/<entity> behind the gate.
-
-// entitiesToExpose resolves the entities the admin manages: Entities in
-// order (an unknown name, or one whose key cannot name a record, fails
-// boot), or with AllEntities every entity whose CRUD routes the app
-// mounted, which leaves out a raw App.Table, registered for migration
-// only. Neither exposes nothing. One entity per table, so a versioned
-// entity is listed once.
 func (b *Battery) entitiesToExpose() ([]*entity.Entity, error) {
-	byName := b.app.Registry.All()
-	seen := map[string]bool{}
-	var out []*entity.Entity
 	if len(b.cfg.Entities) > 0 {
-		for _, name := range b.cfg.Entities {
-			e, ok := byName[name]
-			if !ok {
-				return nil, fmt.Errorf("admin: Config.Entities names %q, which the app does not register", name)
-			}
-			// The admin serves records by id; a raw table skipped
-			// Define's key check.
-			if err := e.CheckRecordKey(); err != nil {
-				return nil, fmt.Errorf("admin: Config.Entities names %q: %w", name, err)
-			}
-			if seen[e.GetTable()] {
-				continue
-			}
-			seen[e.GetTable()] = true
-			out = append(out, e)
-		}
-		return out, nil
+		return b.namedEntities()
 	}
 	if !b.cfg.AllEntities {
 		return nil, nil
 	}
-	for _, e := range b.app.Registry.AllSorted() {
-		if !b.app.EntityCRUDMounted(e) || seen[e.GetTable()] {
-			continue
+	return b.allCRUDEntities(), nil
+}
+
+func (b *Battery) namedEntities() ([]*entity.Entity, error) {
+	byName, seen := b.app.Registry.All(), map[string]bool{}
+	var out []*entity.Entity
+	for _, name := range b.cfg.Entities {
+		e, ok := byName[name]
+		if !ok {
+			return nil, fmt.Errorf("admin: Config.Entities names %q, which the app does not register", name)
 		}
-		seen[e.GetTable()] = true
-		out = append(out, e)
+		if err := e.CheckRecordKey(); err != nil {
+			return nil, fmt.Errorf("admin: Config.Entities names %q: %w", name, err)
+		}
+		if !seen[e.GetTable()] {
+			seen[e.GetTable()] = true
+			out = append(out, e)
+		}
 	}
 	return out, nil
 }
 
-// exposed reports whether the admin manages e.
+func (b *Battery) allCRUDEntities() []*entity.Entity {
+	seen := map[string]bool{}
+	var out []*entity.Entity
+	for _, e := range b.app.Registry.AllSorted() {
+		if b.app.EntityCRUDMounted(e) && !seen[e.GetTable()] {
+			seen[e.GetTable()] = true
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 func (b *Battery) exposed(e *entity.Entity) bool {
 	return slices.ContainsFunc(b.ents, func(x *entity.Entity) bool { return x.GetName() == e.GetName() })
 }
 
-// exposedNamed returns the exposed entity with this name.
+func (b *Battery) writable(e *entity.Entity) bool {
+	return b.exposed(e) && !b.app.EntityReadOnlyMounted(e)
+}
+
 func (b *Battery) exposedNamed(name string) (*entity.Entity, bool) {
-	for _, e := range b.ents {
-		if e.GetName() == name {
-			return e, true
-		}
+	if i := slices.IndexFunc(b.ents, func(e *entity.Entity) bool { return e.GetName() == name }); i >= 0 {
+		return b.ents[i], true
 	}
 	return nil, false
 }
 
-// entityBase is an entity's list path in the admin.
 func (b *Battery) entityBase(e *entity.Entity) string {
 	return b.cfg.PathPrefix + "/entities/" + e.GetName()
 }
 
-// apiBase is where the admin's entity screens send their writes.
 func (b *Battery) apiBase(e *entity.Entity) string {
 	return b.cfg.PathPrefix + "/api/" + e.GetName()
 }
 
-// entityPath splits an admin-relative path under /entities into the
-// exposed entity and what follows it: "" for the list, "create", or the
-// id of the record m, the route match the path resolved to, names,
-// joined as entity.JoinKey renders it. The id comes from m's params and
-// not the path, whose decoded text cannot split a key value holding "/".
 func (b *Battery) entityPath(rest string, m appui.Match) (*entity.Entity, string, bool) {
 	tail, ok := strings.CutPrefix(rest, "/entities/")
 	if !ok {
@@ -117,23 +105,14 @@ func (b *Battery) entityPath(rest string, m appui.Match) (*entity.Entity, string
 	return e, recordID(e, p), true
 }
 
-// recordPattern is the screen pattern tail naming one of e's records:
-// "/:id", or one segment per key column of a composite key.
 func recordPattern(e *entity.Entity) string {
 	cols := e.KeyColumns()
 	if len(cols) == 1 {
 		return "/:id"
 	}
-	var b strings.Builder
-	for _, c := range cols {
-		b.WriteString("/:" + c)
-	}
-	return b.String()
+	return "/:" + strings.Join(cols, "/:")
 }
 
-// recordHref is the screen path of e's record id: the escaped id for a
-// one-column key; for a composite key the id itself, already one escaped
-// segment per key column. "" when the id does not split into e's key.
 func (b *Battery) recordHref(e *entity.Entity, id string) string {
 	n := len(e.KeyColumns())
 	if n == 1 {
@@ -145,8 +124,6 @@ func (b *Battery) recordHref(e *entity.Entity, id string) string {
 	return b.entityBase(e) + "/" + id
 }
 
-// recordID is the id of the record a screen matched by recordPattern
-// names.
 func recordID(e *entity.Entity, p map[string]string) string {
 	cols := e.KeyColumns()
 	if len(cols) == 1 {
@@ -159,7 +136,6 @@ func recordID(e *entity.Entity, p map[string]string) string {
 	return entity.JoinKey(parts)
 }
 
-// plural and singular are an entity's localized names.
 func (b *Battery) plural(ctx context.Context, e *entity.Entity) string {
 	d := ""
 	if e.Config.Display != nil {
@@ -176,40 +152,27 @@ func (b *Battery) singular(ctx context.Context, e *entity.Entity) string {
 	return i18nui.EntitySingular(ctx, nil, e.GetName(), d)
 }
 
-// relatedTo lists the exposed entities holding a relation that points at
-// e, for its record's Related tab. Each related list still passes its
-// own read gate.
 func (b *Battery) relatedTo(e *entity.Entity) []string {
 	var out []string
 	for _, other := range b.ents {
-		if slices.ContainsFunc(other.Config.Relations, func(r entity.Relation) bool {
-			return r.Entity == e.GetName() && len(r.ForeignKey) > 0
-		}) {
+		key := entity.Relation{Type: entity.RelManyToOne, ForeignKey: other.ForeignKeyTo(e.GetName())}
+		if len(key.ForeignKey) > 0 && !other.HidesRelation(key) {
 			out = append(out, other.GetName())
 		}
 	}
 	return out
 }
 
-// parentRecords lists the record patterns of the exposed entities e
-// belongs to: the records whose Related tab lists e, the reverse of
-// relatedTo.
 func (b *Battery) parentRecords(e *entity.Entity) []string {
 	var out []string
 	for _, other := range b.ents {
-		if slices.ContainsFunc(e.Config.Relations, func(r entity.Relation) bool {
-			return r.Entity == other.GetName() && len(r.ForeignKey) > 0
-		}) {
+		if len(e.ForeignKeyTo(other.GetName())) > 0 {
 			out = append(out, b.entityBase(other)+recordPattern(other))
 		}
 	}
 	return out
 }
 
-// relatedRecords lists the record patterns e's record opens as a drawer
-// over, beside its list: the records it belongs to and the records that
-// belong to it, so a relation's open button and a Related tab's row push
-// a panel instead of leaving the drawer. Its own pattern is left out.
 func (b *Battery) relatedRecords(e *entity.Entity) []string {
 	own := b.entityBase(e) + recordPattern(e)
 	var out []string
@@ -230,23 +193,16 @@ func (b *Battery) relatedRecords(e *entity.Entity) []string {
 	return out
 }
 
-// mountEntities registers each exposed entity's list, record and create
-// screens, and its write routes.
 func (b *Battery) mountEntities(group *appui.ScreenGroup, r *router.Router) {
 	for _, e := range b.ents {
-		name := e.GetName()
-		base := "/entities/" + name
-		listPath := b.entityBase(e)
-		related := b.relatedTo(e)
-		// The list screen and the record drawer's steps walk the same list.
+		name, base, listPath, related := e.GetName(), "/entities/"+e.GetName(), b.entityBase(e), b.relatedTo(e)
 		entityList := func() *entityui.ListBuilder {
 			return b.ui.List(name).Base(listPath).Bulk().Delete().Undo().Duplicate().
 				QueryBox().ColumnsMenu().LayoutSwitch().InlineEdit().Deleted().SavedViews().TabCounts()
 		}
-		list := b.screen(group, base, i18nui.AdminEntities, true, func(ctx context.Context, _ map[string]string) render.HTML {
+		b.entityTitle(b.screen(group, base, i18nui.AdminEntities, true, func(ctx context.Context, _ map[string]string) render.HTML {
 			return entityList().RenderCtx(ctx)
-		})
-		b.entityTitle(list, e, func(ctx context.Context, _ map[string]string) string { return b.plural(ctx, e) })
+		}), e, func(ctx context.Context, _ map[string]string) string { return b.plural(ctx, e) })
 
 		create := b.screen(group, base+"/create", i18nui.AdminEntities, true, func(ctx context.Context, _ map[string]string) render.HTML {
 			return b.ui.Create(name).Base(listPath).RenderCtx(ctx)
@@ -254,14 +210,11 @@ func (b *Battery) mountEntities(group *appui.ScreenGroup, r *router.Router) {
 		b.entityTitle(create, e, func(ctx context.Context, _ map[string]string) string {
 			return i18nui.AdminPaletteNew.Text(ctx, map[string]any{"entity": b.singular(ctx, e)})
 		})
-		// New, like a record, opens as a drawer over the list, and over
-		// the record of each entity it belongs to, whose Related tab adds
-		// to it; a direct load is the full page.
 		create.Intercept = &appui.Intercept{From: listPath, AlsoFrom: b.parentRecords(e), As: appui.ScreenDrawer}
 
 		record := b.screen(group, base+recordPattern(e), i18nui.AdminEntities, true, func(ctx context.Context, p map[string]string) render.HTML {
-			return b.ui.Record(name, recordID(e, p)).Base(listPath).Related(related...).Activity().Delete().Undo().Duplicate().Steps(entityList()).Panel().
-				API().Override().RenderCtx(ctx)
+			return b.ui.Record(name, recordID(e, p)).Base(listPath).Related(related...).Activity().Delete().Undo().Duplicate().
+				Steps(entityList()).Panel().API().Override().RenderCtx(ctx)
 		})
 		b.entityTitle(record, e, func(ctx context.Context, p map[string]string) string {
 			if t, ok := b.ui.RecordTitle(ctx, name, recordID(e, p)); ok {
@@ -276,21 +229,17 @@ func (b *Battery) mountEntities(group *appui.ScreenGroup, r *router.Router) {
 	b.mountCounts(r)
 }
 
-// entityTitle replaces a screen's title with an entity-aware one.
-func (b *Battery) entityTitle(s *appui.Screen, e *entity.Entity, title func(ctx context.Context, p map[string]string) string) {
-	as := s.Component.(*adminScreen)
-	as.title = title
+func (b *Battery) entityTitle(s *appui.Screen, _ *entity.Entity, title func(ctx context.Context, p map[string]string) string) {
+	s.Component.(*adminScreen).title = title
 	s.Title = title(context.Background(), nil)
 }
 
-// mountEntityAPI mounts an entity's write routes: the app's own CRUD
-// handler (hooks, audit, scope, the write checks) behind the gate, with
-// the elevation that lifts only the entity's Exposure.Access check.
 func (b *Battery) mountEntityAPI(r *router.Router, e *entity.Entity) {
+	if !b.writable(e) {
+		return
+	}
 	ch, err := b.app.CrudHandlerForEntity(e)
 	if err != nil {
-		// Init resolved e from the registry, so this is a programming
-		// error; the screens draw without a write path.
 		b.logger().Error("admin: no CRUD handler for exposed entity", "entity", e.GetName(), "error", err)
 		return
 	}
@@ -299,10 +248,8 @@ func (b *Battery) mountEntityAPI(r *router.Router, e *entity.Entity) {
 			h.ServeHTTP(w, r.WithContext(b.elevate(r.Context())))
 		})
 	}
-	api := b.apiBase(e)
+	api, name := b.apiBase(e), e.GetName()
 	rec := api + crud.KeyPath(e.KeyColumns())
-	// Every route below answers to the entity's resource, so a scope gate
-	// over this tree reads it from the route, not from the path.
 	r = crud.EntityRouter(r, e)
 	r.Post(api, elevated(ch.Create()))
 	r.Put(rec, elevated(ch.Update()))
@@ -311,39 +258,28 @@ func (b *Battery) mountEntityAPI(r *router.Router, e *entity.Entity) {
 	if len(crud.RoutableTransitions(e.Config.States)) > 0 {
 		r.Post(api+crud.TransitionPath(e.KeyColumns()), elevated(ch.Transition()))
 	}
-	// The override's capability is checked by name: elevation lifts the
-	// entity's update permission for the write, never the capability.
 	if e.Config.States != nil {
-		r.Post(rec+"/_override", elevated(b.ui.OverrideHandler(e.GetName())))
+		r.Post(rec+"/_override", elevated(b.ui.OverrideHandler(name)))
 	}
 	if e.Config.Scope != nil && e.Config.Scope.SoftDelete {
-		r.Post(rec+"/_restore", elevated(b.ui.RestoreHandler(e.GetName())))
-		r.Post(rec+"/_purge", elevated(b.ui.PurgeHandler(e.GetName())))
+		r.Post(rec+"/_restore", elevated(b.ui.RestoreHandler(name)))
+		r.Post(rec+"/_purge", elevated(b.ui.PurgeHandler(name)))
 	}
-	r.Post(api+"/_bulk", elevated(b.ui.BulkHandler(e.GetName())))
-	r.Get(api+"/_export.csv", elevated(b.ui.ExportHandler(e.GetName())))
-	r.Post(api+"/_pick", elevated(b.ui.PickerHandler(e.GetName())))
-	// Saved views belong to the caller and touch no entity row, but a
-	// view needs the entity's read permission, and the admin reads its
-	// lists elevated: the view is gated by the same read the list is.
+	r.Post(api+"/_bulk", elevated(b.ui.BulkHandler(name)))
+	r.Get(api+"/_export.csv", elevated(b.ui.ExportHandler(name)))
+	r.Post(api+"/_pick", elevated(b.ui.PickerHandler(name)))
 	if b.savedViews != nil {
-		views := elevated(b.ui.SavedViewsHandler(e.GetName()))
+		views := elevated(b.ui.SavedViewsHandler(name))
 		r.Post(api+"/_views", views)
 		r.Post(api+"/_views/_delete", views)
 	}
 }
 
-// countPoll is how often a dashboard count refreshes. The poll module
-// pauses while the tab is hidden.
-const countPoll = "60s"
+const (
+	countPoll = "60s"
+	manyRows  = 10000
+)
 
-// manyRows is where a count stops being exact on the dashboard: past it
-// the card reads "10k+".
-const manyRows = 10000
-
-// mountCounts mounts GET <prefix>/_count/<entity>, the fragment a
-// dashboard card polls: the card, redrawn with a fresh count read in the
-// caller's scope (never cached in server memory: counts are per caller).
 func (b *Battery) mountCounts(r *router.Router) {
 	r.Get(b.cfg.PathPrefix+"/_count/{entity}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		e, ok := b.exposedNamed(r.PathValue("entity"))
@@ -351,16 +287,10 @@ func (b *Battery) mountCounts(r *router.Router) {
 			http.NotFound(w, r)
 			return
 		}
-		ctx := b.elevate(r.Context())
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write([]byte(b.entityStat(appui.WithRequest(ctx, r), e)))
+		writeHTML(w, b.entityStat(appui.WithRequest(b.elevate(r.Context()), r), e))
 	}))
 }
 
-// countText writes a count for a card in the reader's locale below
-// manyRows, else "10,000+". A refused, failed or late count (ok false)
-// reads "—".
 func countText(ctx context.Context, n int, ok bool) string {
 	switch {
 	case !ok:

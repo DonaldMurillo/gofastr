@@ -1,18 +1,11 @@
 # MCP server
 
-`core/mcp` is the Model Context Protocol server behind `/mcp`: a JSON-RPC 2.0
-dispatcher with registries for tools, resources, resource templates, and
-prompts, per-caller gates over all of them, and stdio plus HTTP/SSE transports.
-A `framework.App` creates one at `app.MCP`, and `framework.WithMCP()` mounts it
-at `/mcp` over Streamable HTTP (POST JSON-RPC + GET Server-Sent Events).
-Entities declared with `mcp: true` get CRUD tools on it automatically; see
-[entity declarations](entity-declarations.md). The framework-level options
-(`WithMCPIntrospection`, `WithMCPControl`, `WithMCPApp`, discovery endpoints,
-`framework.WithMCPTools(mcptools.Register)` for the embedded docs)
-and the auth model per tool kind are covered in
-[agent-readiness](agent-ready.md). This page is the `core/mcp` reference.
+`core/mcp` is GoFastr's Model Context Protocol (JSON-RPC 2.0) server. It manages tools, resources, resource templates, prompts, per-caller authorization gates, and both stdio and Streamable HTTP/SSE transports.
 
-Used standalone, with no framework around it:
+A `framework.App` creates one at `app.MCP` and mounts it at `/mcp` via `framework.WithMCP()`. Framework options (`WithMCPIntrospection`, `WithLiveAdminIntrospection` — which registers the production opt-in, admin-gated, read-only `admin_introspect` tool, never dev-implied — `WithMCPControl`, `WithMCPApp`, `WithMCPInstructions`, `WithMCPTools(mcptools.Register)`) are covered in [Agent-readiness](agent-ready.md), and the mobile-client + hosted `/mcp` backend architecture is in [Mobile apps with a hosted MCP backend](mobile-mcp-backend.md); this page is the `core/mcp` reference.
+
+Used standalone without `framework.App`:
+
 <!-- gofastr:compile
 import (
 	"context"
@@ -28,63 +21,43 @@ srv.SetServerInfo("acme-agent", "1.2.3") // defaults: "GoFastr MCP", "1.0.0"
 srv.ServeStdio(ctx, os.Stdin, os.Stdout)  // or mount srv as an http.Handler
 ```
 
-`SetServerName` overrides just the name. `ServerInfo()` reads the pair back;
-the MCP server card mirrors it.
+Call `SetServerName(name)` to override only the name, `SetInstructions(text)` (or `framework.WithMCPInstructions(text)`) to populate `initialize.instructions`, and `ServerInfo()` / `Instructions()` to read them back.
 
-## The wire surface
+## Supported JSON-RPC methods & protocol versions
 
-`Server.HandleRequest` dispatches these JSON-RPC methods:
+`Server.HandleRequest` handles `server/discover`, `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`, `resources/read`, `resources/templates/list`, `resources/subscribe`, `resources/unsubscribe`, `prompts/list`, and `prompts/get`.
 
-| Method | Serves |
-|---|---|
-| `initialize` | The handshake: the negotiated protocol version (see below), capabilities, `serverInfo`. |
-| `ping` | Liveness check; empty result. |
-| `tools/list` | One page of the tools the caller may see, name order. |
-| `tools/call` | Invokes a tool by name with an `arguments` object. |
-| `resources/list` | One page of the resources the caller may see, URI order, metadata only. |
-| `resources/read` | A resource's contents by `uri`. |
-| `resources/templates/list` | One page of the templates the caller may see, uriTemplate order. |
-| `resources/subscribe` | Arms `resources/updated` notifications for a `uri`. Empty result. |
-| `resources/unsubscribe` | Releases one `resources/subscribe`. Empty result. |
-| `prompts/list` | One page of the prompts the caller may see, name order. |
-| `prompts/get` | A prompt's messages by name and string `arguments`. |
+- **Protocol versions:** The server is dual-era. It speaks `2026-07-28` (`mcp.LatestProtocolVersion`), where every request names its own version and there is no handshake, and the handshake revisions `2025-11-25` (`mcp.LatestHandshakeVersion`), `2025-06-18` and `2025-03-26` (`mcp.HandshakeProtocolVersions()`). `mcp.SupportedProtocolVersions()` lists all four, newest first. See [Per-request protocol (2026-07-28)](#per-request-protocol-2026-07-28).
+- **Handshake negotiation:** `initialize` answers the client's version when it is a handshake revision, and `2025-11-25` for any other, missing or unknown version, including `2026-07-28`. JSON-RPC batches return `-32600` (`ErrInvalidRequest`).
+- **`MCP-Protocol-Version` header:** On the HTTP transports (`ServeHTTP` and both `ServeSSE` methods), a handshake-era request whose `MCP-Protocol-Version` header (`mcp.ProtocolVersionHeader`) names a revision `initialize` does not negotiate, or that repeats the header, is answered `400` with `-32600` and `error.data` of `{"supported": [...], "requested": "..."}`. An absent header is served, as the spec allows for clients older than `2025-06-18`; `initialize` is exempt from `VersionHeaderError` for handshake revisions, whereas under `MCP-Protocol-Version: 2026-07-28` an `initialize` request without `_meta` is refused (`400` / `-32020`).
+- **Shared protocol helpers:** `mcp.NegotiateProtocolVersion(params)` is the revision `initialize` answers, `mcp.VersionHeaderError(values, method)` the `-32600` refusal of an `MCP-Protocol-Version` header (nil when there is none or the method is `initialize`), `mcp.DecodeEnvelope(raw, dst)` the strict envelope decode, numbers kept exact (`-32700` for bytes that are not JSON, `-32600` for a duplicate, case-folded or unknown key at any depth), `mcp.DecodeRequest(raw, &req)` that decode plus the notification check every transport runs (a message with no `id` key needs `jsonrpc` 2.0 and a method), `mcp.HTTPHeaderRefusal(header, req, notification)` the 400 answer `ServeHTTP` and `ServeSSE`'s POST give a message's MCP headers (the `VersionHeaderError` refusal, or `-32020` for a per-request revision header that the request's `_meta` does not declare or a modern request whose headers disagree with its body), `mcp.EnvelopeRefusal(req)` the `-32600` that `HandleRequest` gives an id that is not a string, a number or null or a `jsonrpc` other than 2.0 (and `-32602` for `params` holding a duplicate or case-folded key), `mcp.MarshalJSONRPCLine(msg, id, fallbackMsg)` the newline-terminated JSON-RPC encoder with `-32603` internal-error fallback when marshaling fails, and `mcp.ToolNotFound(name)` the `-32602` unknown-tool answer. The harness control-plane MCP server calls the same functions in the same order, so both servers answer these cases alike.
+- **Exported error codes:** `ErrParse` (-32700), `ErrInvalidRequest` (-32600), `ErrMethodNotFound` (-32601), `ErrInvalidParams` (-32602), `ErrInternalError` (-32603), `ErrResourceNotFound` (-32002), and the 2026-07-28 codes `ErrHeaderMismatch` (-32020), `ErrMissingRequiredClientCapability` (-32021), `ErrUnsupportedProtocolVersion` (-32022), and `ErrTooManyStreams` (-32000) for a `subscriptions/listen` refused at its seat cap, carried on `*RPCError`.
+- **Not-found answers:** an unknown tool, or one a gate hides, answers `-32602` (`ErrInvalidParams`) with `tool "<name>" not found`; an unknown or hidden resource answers `-32002` (`ErrResourceNotFound`); an unknown or hidden prompt answers `-32602`. Only an unknown method answers `-32601`.
+- **Server details:** `SetServerDetails(mcp.ServerDetails{Title, Description, WebsiteURL, Icons})` fills the optional `serverInfo` fields. It returns an error and changes nothing when `WebsiteURL` is not `https` or an icon is invalid.
+- **Icons:** `WithToolIcons`, `WithResourceIcons`, `WithResourceTemplateIcons` and `WithPromptIcons` take `mcp.Icon{Src, MimeType, Sizes, Theme}` values and list them as `icons`. `Src` must be an `https` URL or a `data:` URI and `Theme` must be empty, `light` or `dark`; any other value panics at registration.
+- **Capabilities:** `initialize` advertises `tools` always, `resources` (with `subscribe: true`) once any resource or template is registered, and `prompts` once any prompt is registered—all with `listChanged: true`.
 
-Any other method returns `-32601` method not found. A body that is not JSON
-returns `-32700`. A request whose `jsonrpc` field is not `"2.0"`, whose
-envelope repeats or case-folds a key, or whose `id` is not a string, number
-or null returns `-32600`, with a null `id` in the last case. The error codes
-the server emits are exported: `ErrParse` (-32700), `ErrInvalidRequest`
-(-32600), `ErrMethodNotFound` (-32601), `ErrInvalidParams` (-32602),
-`ErrInternalError` (-32603), carried in `Response.Error` as an `*RPCError`.
+## Per-request protocol (2026-07-28)
 
-`initialize` advertises capabilities from the registries: `tools` always;
-`resources` once any resource or template is registered (one capability covers
-both, so a templates-only server advertises it); `prompts` once any prompt is
-registered. Every list capability reports `listChanged: true`, and resources
-reports `subscribe: true`: the server pushes change notifications over the
-SSE stream (see [notifications](#server-initiated-notifications)).
+A request whose `params._meta` carries `io.modelcontextprotocol/protocolVersion` (`mcp.MetaProtocolVersion`) is a modern request. It is served without `initialize`, on stdio and HTTP alike, beside handshake clients on the same endpoint:
 
-`initialize` negotiates the protocol version as the MCP 2025-06-18
-spec's Lifecycle section requires: "If the server supports the requested
-protocol version, it MUST respond with the same version. Otherwise, the
-server MUST respond with another protocol version it supports. This
-SHOULD be the latest version supported by the server." The server
-supports `2025-06-18` (`mcp.LatestProtocolVersion`) and `2025-03-26`
-(`mcp.SupportedProtocolVersions()` lists them, newest first). A client
-asking for either gets it back; one asking for any other version, or
-sending none, an empty one or a non-string one, gets `2025-06-18` and
-decides whether it can speak it. Two limits:
+```json
+{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{
+  "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+  "io.modelcontextprotocol/clientCapabilities":{}}}}
+```
 
-- A `2025-03-26` client may send JSON-RPC batches, which that revision
-  required servers to accept. This server answers a batch with
-  `-32600`, as `2025-06-18` (which dropped batching) allows.
-- `2024-11-05` is not offered: its HTTP+SSE transport delivers each
-  response on the SSE stream, and this server answers in the POST body.
+- **Version check:** a version other than `2026-07-28` answers `-32022` with `error.data` of `{"supported": [...], "requested": "..."}`. `supported` lists only the per-request revisions, so a client retrying from it cannot loop. A handshake revision such as `2025-11-25` is refused with a message saying it is negotiated with `initialize`. A non-string version answers `-32602`.
+- **`server/discover`:** answers `supportedVersions`, the capabilities (`tools` always, `resources` and `prompts` once registered, with `listChanged` and resource `subscribe` only on `ServeSSE`, the transport that serves `subscriptions/listen`), `instructions` when set, and the result fields below. It answers with or without `_meta`, so a stdio client can probe with it, and it stays open under `SetGate`, like `initialize`.
+- **Result fields:** every successful result carries `resultType: "complete"` (`"input_required"` when a tool asks for a form with [`mcp.ElicitForm`](agent-host.md)) and `_meta["io.modelcontextprotocol/serverInfo"]`. The results of `server/discover`, `tools/list`, `prompts/list`, `resources/list`, `resources/templates/list` and `resources/read` also carry `ttlMs: 0` and `cacheScope: "private"`, because gates make listings vary per caller.
+- **Removed methods:** `initialize`, `ping`, `resources/subscribe` and `resources/unsubscribe` answer `-32601` to a modern request. An unknown resource answers `-32602` instead of `-32002`.
+- **HTTP headers:** a modern POST must carry one `MCP-Protocol-Version` equal to its `_meta` version and one `Mcp-Method` (`mcp.MethodHeader`) equal to its method. A `tools/call`, `resources/read` or `prompts/get` must also carry one `Mcp-Name` (`mcp.NameHeader`) equal to `params.name` or `params.uri`, either plain or as `=?base64?<base64>?=`. A missing, repeated, mismatched or non-ASCII header answers `400` with `-32020`, as does a request without `_meta` sent under a `2026-07-28` header (except `server/discover`).
+- **Notifications:** a notification POST under a `2026-07-28` header answers `202`, because that revision defines no header rules for notification POSTs.
+- **HTTP status:** `-32020`, `-32021` and `-32022` answer `400` (`-32021`, `ErrMissingRequiredClientCapability`, answers a client that did not declare the form capability a tool needs), and a modern `-32601` answers `404` so a client can tell an unknown method from a server with no MCP endpoint. Every other answer, including handshake-era `-32601`, stays `200`. A `400` or `404` is always a JSON body, even for a request whose `Accept` names only `text/event-stream`. A `GET` under a `2026-07-28` header answers `405`, because that revision has no GET stream.
+- **`subscriptions/listen`:** on `ServeSSE` (what `framework.WithMCP()` mounts), a modern `subscriptions/listen` POST answers a long-lived event stream. The request's `params.notifications` filter takes `toolsListChanged`, `promptsListChanged` and `resourcesListChanged` booleans and a `resourceSubscriptions` list of up to 256 URIs, each up to 2048 bytes. The first event is `notifications/subscriptions/acknowledged`, carrying the honored filter. After that, the stream carries only the notification types and URIs the filter asked for. Every message carries `_meta["io.modelcontextprotocol/subscriptionId"]` (`mcp.MetaSubscriptionID`) set to the request's id. The server-wide gate and each resource's gate apply as on the legacy GET stream, and both share the same per-caller seat limits. The URIs are counted apart from `resources/subscribe`, so a legacy `resources/unsubscribe` cannot release them, but its limits apply to both kinds together: 1024 distinct URIs server-wide, and 256 distinct URIs per caller. Notifications the filter does not ask for never enter the stream's buffer. Closing the stream ends the subscription and releases its URIs. When the server ends the stream itself (an evicted seat, a dropped slow stream, a revoked principal), it first sends the `subscriptions/listen` result, `resultType: "complete"` with the subscription id. A caller at its stream cap gets `429` with a JSON-RPC error, `-32000` (`mcp.ErrTooManyStreams`). A malformed filter or a refusing gate answers a JSON-RPC error instead of a stream. `ServeHTTP` and stdio answer `-32601`, because they hold no streams.
+- **Not yet served:** the tasks extension, and `subscriptions/listen` on stdio.
 
-The transport does not read the `MCP-Protocol-Version` request header,
-so it never refuses a request over it.
-
-## Registering a tool
+## Tools
 
 <!-- gofastr:compile
 import (
@@ -123,84 +96,74 @@ srv.RegisterTool(
 )
 ```
 
-`RegisterTool(name, description, inputSchema, fn, opts...)` returns an error
-on an empty name, a nil handler, or a duplicate name. The `inputSchema` is a
-JSON Schema as `map[string]any`, serialized verbatim in `tools/list`.
+- **Schema enforcement:** `tools/call` and `CallTool` validate `arguments` against `inputSchema` (`type`, `required`, `enum`, `items`, `additionalProperties`) before calling your handler; opt out with `WithLaxArgs()`. On the wire, arguments that fail the schema are answered as a tool execution error (`isError: true` with the reason as text), so the model can correct them and retry; `CallTool` and `CallToolFor` still return an `*RPCError` with `-32602`. Only the call's own schema check answers `isError`: a handler that returns the refusal of a nested `CallTool` answers `tools/call` with that `-32602` as a JSON-RPC error, so the model is never told its own arguments were wrong. Omitted `arguments` reach the handler as a nil map; `"arguments": null`, or any value that is not an object, answers `-32602` before the tool is looked up. Integers past ±2^53 arrive as `json.Number` so IDs aren't rounded.
+- **Validating your own values:** `mcp.ValidateToolArguments(schema, value)` runs the same check on a decoded JSON object, such as a callback's result before you return it. Use `map[string]any` for objects and `[]any` for arrays, including nested containers; normalize typed Go containers to that representation first. It covers only the keywords listed above. `maxLength`, `maxItems`, `minProperties`, `minimum`, `pattern` and the rest of JSON Schema pass unchecked, both here and in `tools/call`, so a schema that advertises them needs a matching check in your handler.
+- **Return values:** `mcp.ToolResult` (explicit content blocks and/or `Structured`, plus `IsError: true` for model-visible tool errors), `mcp.ImageResult`, `mcp.Content` / `[]mcp.Content` (`TextContent`, `ImageContent`, `AudioContent`, `ResourceContent`), `string`, or any JSON-marshalable value.
+- **Errors:** `*RPCError` passes through verbatim; 4xx `*handler.Error` becomes `-32602` with `code`, `reason`, and `fields` in `data`; plain errors, 5xx errors, and panics are logged server-side and answered with a generic `"internal tool error"`.
+- **Options:** `WithOutputSchema(schema)`, `WithToolMeta(meta)`, `WithToolGate(gate)`, `WithLaxArgs()`, `WithAnnotations(a)`.
+- **Entity CRUD tools:** Entity list tools advertise `Pagination.MaxListLimit` (capped at 1000, default 100); entity create/update schemas omit server-controlled owner and tenant columns.
+- **In-process helpers:** `CallTool(ctx, name, params)` runs per-tool gates only; `CallToolFor(ctx, name, params)` also runs the server-wide gate (`SetGate`); `ListToolsFor(ctx)` applies all gates (never expose raw `ListTools()` to remote callers); `HasTool(name)` checks registration; `UnregisterTool(name)` withdraws a tool.
 
-The declared `inputSchema` is **enforced** at dispatch: `tools/call` (and the
-in-process `CallTool`) validates `arguments` against it before the handler
-runs and answers `invalid-params` on a mismatch — JSON types, `required`,
-`enum`, `items`, and `additionalProperties` as declared (`false` closes the
-object; absent allows extras, the JSON Schema default). The schema
-`tools/list` advertises is the contract the caller is held to, so a handler
-never receives type-confused arguments it must defend against itself. A tool
-that must see its arguments verbatim opts out with `WithLaxArgs()` (see
-below) and validates on its own.
+### Tool annotations
 
-A numeric argument reaches the handler as a `float64`, except one a
-`float64` cannot hold exactly: an integer past ±2^53, however it is
-spelled (`9007199254740993`, `9007199254740993e0`), arrives as the
-`json.Number` the caller sent, so a handler forwarding it never passes a
-rounded value off as exact.
+`mcp.Annotations` supplies behavioral hints clients (and directory reviews like ChatGPT's) use to decide whether to prompt before calling a tool. Fields are `*bool` (`mcp.Bool(true)` / `mcp.Bool(false)`) so unset hints are omitted rather than sent as `false`:
 
-`UnregisterTool(name)` removes a tool and reports whether it was there. It
-exists for an opt-in that can only be withdrawn *after* registration: the
-dev MCP registers its mutating control tools during `InitPlugins`, but
-whether they may be served at all depends on the listen address, which is
-not known until `Start`. Prefer deciding before `RegisterTool` wherever the
-information is available — withdrawal is not a substitute for not
-registering.
+<!-- gofastr:compile
+import (
+	"context"
 
-A `ToolHandler` returns `any`, normalized by type:
+	"github.com/DonaldMurillo/gofastr/core/mcp"
+)
+var srv *mcp.Server
+var handler func(context.Context, map[string]any) (any, error)
+-->
+```go
+srv.RegisterTool("generate_barcode", "Generate a barcode image",
+	map[string]any{"type": "object"}, handler,
+	mcp.WithAnnotations(mcp.Annotations{
+		Title:           "Generate a barcode",
+		ReadOnlyHint:    mcp.Bool(true),
+		DestructiveHint: mcp.Bool(false),
+		IdempotentHint:  mcp.Bool(true),
+		OpenWorldHint:   mcp.Bool(false),
+	}))
+```
 
-| Return | `tools/call` result |
-|---|---|
-| `mcp.ToolResult` | Explicit content blocks and/or `structuredContent` |
-| `mcp.ImageResult` | One base64 image block, rendered inline by clients |
-| `mcp.Content` / `[]mcp.Content` | The block(s), built with `TextContent`, `ImageContent`, `AudioContent`, `ResourceContent` |
-| `string` | One text block |
-| anything else | JSON-marshaled into one text block |
+- `SetAnnotationWarnings(true)` (enabled automatically in `gofastr dev`) warns once per non-dev-implied tool missing `readOnlyHint`, `destructiveHint`, or `openWorldHint`.
+- Generated entity item tools (`_get`, `_update`, `_delete`, transitions) take the record key as `id`. A composite key takes one argument per key column, named by its wire name, and so does a single key column other than `id` when another field is called `id`, so `_update` can still write that field.
+- **Arguments are named by column, answers by JSON key.** `jobs_create` takes `customer_id`; the row it returns has `customerId`. A field with a `WireName` uses that name in both. The tool's `inputSchema` in `tools/list` holds the argument names.
+- A call the entity's route refuses returns a JSON-RPC error with the code `-32603` for every error status, `4xx` included. Its message holds the HTTP status and body: `entity mcp request failed: status 403: {...}`. Read the status there to tell a refused request from a server error.
+- Generated entity CRUD tools set annotations automatically: `_list`/`_get` are read-only + idempotent; `_create` is non-destructive; `_update`/`_delete` are destructive + idempotent; state transitions are destructive + non-idempotent. Set custom endpoint hints via `entity.Endpoint.MCPAnnotations` and app hints via `AppConfig.Annotations`.
 
-A non-nil error becomes a JSON-RPC error, but only a deliberate
-`*RPCError` keeps its message verbatim — a plain error is logged
-server-side and answered with the generic "internal tool error", so
-handler text (filesystem paths, driver messages) never crosses the
-transport. For a failure the caller should see as tool output rather
-than a transport error, return `mcp.ToolResult{IsError: true}`. A result
-JSON cannot encode (a NaN, a channel), as a plain value or as
-`structuredContent`, is answered with the same "internal tool error".
+### Request `_meta`
 
-Options:
+Read client-supplied `tools/call` `_meta` (such as `openai/locale` or `openai/subject`, capped at 64 KiB) with `mcp.RequestMeta(ctx)` (or inject in tests via `mcp.ContextWithRequestMeta`):
 
-| Option | Effect |
-|---|---|
-| `WithOutputSchema(schema)` | Declares the JSON Schema of the tool's `structuredContent`; served as `outputSchema` in `tools/list`. |
-| `WithToolMeta(meta)` | Attaches a `_meta` object, serialized verbatim in `tools/list`. MCP Apps use it to link a tool to its UI resource, e.g. `{"ui": {"resourceUri": "ui://app/widget.html"}}`. |
-| `WithToolGate(gate)` | Per-caller precondition; see [gating](#gating). A nil gate panics. |
-| `WithLaxArgs()` | Skips dispatch-time `inputSchema` validation; the tool receives its arguments verbatim and validates them itself. |
+<!-- gofastr:compile
+import (
+	"context"
 
-Three more calls matter when you hold the server in-process:
+	"github.com/DonaldMurillo/gofastr/core/mcp"
+)
+-->
+```go
+handler := func(ctx context.Context, params map[string]any) (any, error) {
+	locale := "en"
+	if meta := mcp.RequestMeta(ctx); meta != nil {
+		if l, ok := meta["openai/locale"].(string); ok {
+			locale = l
+		}
+	}
+	return "reply in " + locale, nil
+}
+_ = handler
+```
 
-- `CallTool(ctx, name, params)` invokes a tool without the JSON-RPC transport.
-  It runs the tool's own gate (`WithToolGate`) against `ctx`; it does not run
-  the server-wide gate (`SetGate`), because an in-process caller is not coming
-  through `/mcp`. Every remote transport dispatches via `HandleRequest`, which
-  does apply it. A remote-facing in-process caller (the A2A entity skills)
-  uses `CallToolFor(ctx, name, params)`, which runs the server-wide gate
-  first and refuses with the same error `tools/call` gives.
-- `ListToolsFor(ctx)` is the listing `tools/list` serves: per-tool gates and
-  the server-wide gate both applied. `ListTools()` applies neither per-caller
-  gate; it is introspection for code that already holds the server, and its
-  output must never be served to a remote caller.
-- `HasTool(name)` reports registration truth regardless of gates (a gated
-  tool's name is still taken).
+**Treat `_meta` as unauthenticated input.** Use it for locale or rate-limit sharding, never for identity or authorization—read authenticated users from your auth middleware.
 
-`SetRegisterHook` and `SetCallGate` are framework wiring: the framework uses
-them to attribute tools to modules and to refuse tools owned by a disabled
-module. A disabled module's tool returns a generic internal error
-("tool unavailable") from `tools/call`.
+## Resources, templates & prompts
 
-## Registering a resource
+### Resources
 
 <!-- gofastr:compile
 import (
@@ -222,35 +185,7 @@ srv.RegisterResource(
 )
 ```
 
-The contents func runs per `resources/read`, receiving the request context
-(auth/tenant enriched). `ResourceContents` holds exactly one of `Text`
-(UTF-8) or `Blob` (arbitrary bytes, base64 on the wire); a set `MimeType`
-overrides the resource's declared one for that read. Registering any resource
-makes `initialize` advertise the `resources` capability. `RegisterResource`
-returns an error on an empty `uri` or `name`, a nil contents func, or a
-duplicate `uri`.
-
-`resources/list` serves metadata (uri, name, description, mimeType, `_meta`)
-in URI order; contents funcs never run for a listing. `resources/read`
-resolves the `uri` with a map lookup, no filesystem access, and an unknown
-`uri` is an error. Each content item carries the resource's `_meta` too, so
-an MCP App's `_meta.ui` (csp, permissions) reaches a host that reads only
-the contents.
-
-Options:
-
-| Option | Effect |
-|---|---|
-| `WithResourceDescription(desc)` | Human/agent-readable description, listed. |
-| `WithResourceMeta(meta)` | Attaches `_meta`, serialized verbatim in `resources/list`. MCP Apps ride `csp`/`permissions` on `_meta.ui`. |
-| `WithResourceGate(gate)` | Hides the resource from callers the gate refuses and refuses their reads; see below. |
-
-`WithResourceGate` runs before the contents func on every read and refuses the
-read on error. It also guards the listing: a caller the gate refuses does not
-see the resource in `resources/list`, and pagination walks the post-filter
-set. The resource's uri, name, and description are the disclosure, the same
-way a template's uriTemplate and description are, so the rule matches
-`WithResourceTemplateGate`, `WithToolGate` and `WithPromptGate`.
+Options: `WithResourceDescription`, `WithResourceMeta`, and `WithResourceGate` (hides from `resources/list`, blocks `resources/read`, and suppresses `notifications/resources/updated`):
 
 <!-- gofastr:compile
 import (
@@ -271,7 +206,9 @@ srv.RegisterResource(
 )
 ```
 
-## Registering a resource template
+### Resource templates
+
+Advertise RFC 6570 URI patterns (client expands them; concrete URIs must still be registered for `resources/read`):
 
 <!-- gofastr:compile
 import "github.com/DonaldMurillo/gofastr/core/mcp"
@@ -286,26 +223,9 @@ srv.RegisterResourceTemplate(
 )
 ```
 
-A `ResourceTemplate` is an RFC 6570 URI template a client expands with its own
-parameters to derive concrete resource URIs instead of listing them one by
-one. The template is stored and advertised verbatim, never expanded
-server-side, and registering one creates no readable resource by itself: the
-concrete URIs it expands to are served through `resources/read` like any other
-resource, so each one still has to be registered to be readable. Registering
-at least one template also advertises the `resources` capability (the spec has
-one capability for both). Errors: empty `uriTemplate` or `name`, duplicate
-`uriTemplate`.
+Options: `WithResourceTemplateDescription`, `WithResourceTemplateMeta`, `WithResourceTemplateGate`.
 
-Options: `WithResourceTemplateDescription`, `WithResourceTemplateMeta`
-(verbatim `_meta`), and `WithResourceTemplateGate`.
-
-Both template and resource gates behave the same: the listing entry is the
-whole disclosure for a template (its uriTemplate and description), and the
-metadata is the disclosure for a resource (its uri, name and description), so
-either gate filters its list per caller. A caller the gate refuses never
-sees the template or resource.
-
-## Registering a prompt
+### Prompts
 
 <!-- gofastr:compile
 import (
@@ -332,41 +252,11 @@ srv.RegisterPrompt(
 )
 ```
 
-A prompt is a named template a client fills with arguments and feeds to a
-model. Prompts are user-selected (the spec imagines them as slash commands);
-tools are model-called. `PromptHandler` runs per `prompts/get` with the
-request context and the caller's string arguments, returning `[]PromptMessage`,
-each a `Role` ("user" or "assistant") plus a content block of the same type
-`tools/call` uses.
-
-Registering any prompt advertises the `prompts` capability. Errors: empty
-`name`, nil handler, duplicate name.
-
-Required arguments are enforced for you: a `prompts/get` missing a
-`PromptArgument` marked `Required` is refused with an invalid-params error
-before the handler runs. An unknown prompt name is the same error, and so is
-an argument value that is not a string, `null` included.
-
-Options: `WithPromptDescription`, `WithPromptArguments(args...)`, and
-`WithPromptGate` (per-caller; see below).
+Required prompt arguments (and string types) are validated before your handler runs. Options: `WithPromptDescription`, `WithPromptArguments`, `WithPromptGate`.
 
 ## Gating
 
-The gating property, stated plainly: a gated tool, prompt, resource,
-or resource template is hidden from its list method for a caller the gate
-refuses, and refused on access. In all cases pagination pages the post-gate
-set, so page shapes cannot betray a hidden item: it never appears on a page,
-never shortens one, and never bends the cursor offsets that would otherwise
-count it.
-
-A gate is `func(ctx context.Context) error`. It receives the request context,
-auth/tenant enriched, carrying the inbound `*http.Request`
-(`RequestFromContext`), so it can read the Cookie or Authorization header the
-caller presented at `/mcp`. battery/auth ships ready-made gates:
-`auth.MCPUser()` requires any signed-in caller, `auth.MCPRole("a", "b")`
-requires any of the roles (an API token also needs the `role:a` or `role:b`
-scope). A nil gate panics, at registration time, because a
-nil precondition would silently allow every caller.
+A gate is `func(ctx context.Context) error` (nil gates panic at registration). Gated items are hidden from list methods, excluded from pagination offsets, and answered identically to "not found" on direct access (wrap an error in `mcp.ShowRefusal(err)` to surface a custom message to the caller):
 
 <!-- gofastr:compile
 import (
@@ -380,7 +270,6 @@ var shipHandler mcp.ToolHandler
 var postmortemHandler mcp.PromptHandler
 -->
 ```go
-// Per-item gates: hidden from the listing AND refused on access.
 srv.RegisterTool("orders_ship", "Ship a pending order", inputSchema, shipHandler,
 	mcp.WithToolGate(auth.MCPRole("support", "admin")))
 
@@ -390,71 +279,17 @@ srv.RegisterPrompt("incident_postmortem", postmortemHandler,
 srv.RegisterResourceTemplate("help://docs/{topic}", "Internal doc by topic", "text/markdown",
 	mcp.WithResourceTemplateGate(auth.MCPUser()))
 
-// Whole endpoint private: one gate over every data method.
+// Whole endpoint private (initialize, ping, and server/discover stay open):
 srv.SetGate(auth.MCPUser())
 ```
 
-`mcp.Gated(gate, handler)` wraps a tool handler with the same gate signature.
-It only ever reaches `tools/call`: the listing never consulted it, so a caller
-who could not invoke the tool still saw its full `inputSchema`, which for
-entity CRUD tools is built from live entity definitions. Prefer
-`WithToolGate`, which applies the same predicate on both the listing and the
-call. `Gated` remains for wrapping a handler before passing it somewhere that
-takes only a `ToolHandler`.
+Prefer `WithToolGate` as the idiomatic registration option for gating tools; `mcp.Gated(gate, handler)` is also composed into the tool's listing gate at registration, so refused callers cannot see `Gated` tools in `tools/list`, `ListToolsFor`, or `list_changed` notifications either (bare inline auth checks written inside a raw handler body still run only at `tools/call` and leave the tool listed). To show a restricted tool on purpose, leave it ungated and check permission inside its handler: everyone then sees its name, description and `inputSchema`. When wrapping an already-gated `ToolHandler`, use `mcp.Decorate(h, wrap)` so gates stay outermost before argument validation. Inside a gate, call `mcp.IsListingCheck(ctx)` to detect explicit listing checks (`tools/list`, `ListToolsFor`, `resources/list`, `resources/templates/list`, `prompts/list`) and `mcp.IsNotificationCheck(ctx)` to detect SSE notification fanout checks (`list_changed`, `updated`), both returning `false` on direct invocations (`tools/call`, `resources/read`, `prompts/get`).
 
-`SetGate` installs one server-wide precondition over the data methods
-(`tools/list`, `tools/call`, `resources/list`, `resources/read`,
-`resources/templates/list`, `resources/subscribe`,
-`resources/unsubscribe`, `prompts/list`, `prompts/get`); pass nil to
-clear it. It also silences notifications for a caller it refuses — see
-[notifications](#server-initiated-notifications). `initialize` and
-`ping` stay open on purpose: they carry only the protocol version,
-capability booleans, and the server name, and a client that cannot
-complete the handshake cannot present credentials in a way any MCP
-client implements. In a framework app,
-`framework.WithMCPGate(framework.MCPRequireUser())` is this same switch
-(see [agent-readiness](agent-ready.md)).
+## Server-initiated notifications & pagination
 
-On `tools/call` the checks run in order: resolve the tool (unknown name:
-method-not-found), the framework call gate (disabled module: a generic
-internal error), the tool's own gate (invalid-params carrying the gate's
-error), then the handler. Every gate (`SetGate`, `WithToolGate`,
-`Gated`, `WithResourceGate`, `WithPromptGate`) answers the same way: a
-plain error is invalid-params carrying its message, and a gate that
-returns its own `*RPCError` keeps that error's code and message. The handler runs under a recover guard, so a panic
-in handler code becomes an internal error with no detail echoed, instead of
-unwinding the transport loop; the same guard covers resource contents funcs
-and prompt handlers.
+### SSE notifications
 
-## Server-initiated notifications
-
-The GET half of `ServeSSE` holds the connection open and streams
-server-initiated notifications to the client, each as one SSE `message`
-event carrying a JSON-RPC notification (a method, optional params, no id):
-
-| Method | Payload | Raised |
-|---|---|---|
-| `notifications/tools/list_changed` | none | `RegisterTool`, `UnregisterTool` |
-| `notifications/resources/list_changed` | none | `RegisterResource`, `RegisterResourceTemplate` |
-| `notifications/prompts/list_changed` | none | `RegisterPrompt` |
-| `notifications/resources/updated` | `{"uri": "..."}` | your code, via `NotifyResourceUpdated(uri)` |
-
-A client subscribes by GETting the SSE endpoint and keeping it open; a
-`list_changed` tells it to re-issue the corresponding list method. For
-resource updates it must also send `resources/subscribe` with the `uri` —
-`NotifyResourceUpdated` is a no-op until at least one subscription is
-active. Subscriptions are refcounted per `uri`: every
-`resources/subscribe` adds one, every `resources/unsubscribe` releases
-one of the same caller's (the resolved user, else the TCP peer's host),
-and delivery stops only when the count for that `uri` reaches zero. An
-unsubscribe for a `uri` the caller never subscribed to is a no-op, even
-when other callers did. A `uri` longer than 2048 bytes is refused, the server retains at
-most 1024 distinct subscribed uris and 4096 caller/`uri` subscriptions
-across all callers (a `resources/subscribe` that would add one past
-either bound fails; re-subscribing to a `uri` the caller already holds
-always works), and when the last stream disconnects the retained
-subscriptions are dropped — with no stream there is nobody to deliver
-to. Raising one from server code:
+`ServeSSE` streams `notifications/tools/list_changed`, `notifications/resources/list_changed`, `notifications/prompts/list_changed`, and `notifications/resources/updated` over `GET /mcp` (`Accept: text/event-stream`):
 
 <!-- gofastr:compile
 import (
@@ -464,88 +299,16 @@ import (
 var srv *mcp.Server
 -->
 ```go
-// the docs resource changed; tell every subscribed, eligible stream
 srv.NotifyResourceUpdated("docs://api/quickstart")
 ```
 
-Notifications are filtered per subscriber, so a stream cannot tell a
-caller anything the matching methods would not:
+- Call `NotifyToolsListChanged()`, `NotifyPromptsListChanged()`, or `NotifyResourcesListChanged()` manually when caller permissions change without a registration.
+- Notifications respect both `SetGate` and per-item gates, re-checking caller principals every delivery and every 15s keep-alive (`handler.RecheckPrincipal`).
+- Bounds: 16 buffered notifications per stream (slow clients are dropped), 16 concurrent streams per caller (`SetSSESeatCap`, `SetSSESeatOverflow(mcp.SeatOverflowEvictOldest)`), 1024 total streams (`SetSSEStreamLimit`), and per-process subscription caps. Anonymous callers are keyed by peer IP via `internal/clientip` — grouping IPv6 peers by `/64` prefix and honoring `X-Forwarded-For` only from `AppConfig.TrustedProxies`. Notifications are process-local (and no-ops on stdio).
 
-- Every notification passes the server-wide gate (`SetGate`). A caller
-  refused wholesale receives nothing at all — not even a payload-free
-  `list_changed`, which is otherwise safe to broadcast.
-- `notifications/resources/updated` additionally passes the resource's
-  own `WithResourceGate`, so it reaches only streams whose caller may
-  read that resource's contents.
-- The `list_changed` a gated tool, prompt, resource or resource
-  template registration fires passes that item's gate. A caller the
-  gate refuses cannot see the item in its list method, so it is not
-  told the item appeared.
-- Both gates are evaluated at delivery time against the identity the
-  stream's GET request presented, re-checked before each delivery
-  (`handler.RecheckPrincipal`), not once when the stream opened. A
-  session revoked mid-stream has its stream closed at the next
-  notification, and so does a caller the re-check places in another
-  tenant (`tenant.ResolveMiddleware` re-resolves it).
-- A quiet stream re-checks its caller too: every 15 seconds, whether
-  or not notifications went out in between, the stream re-checks the
-  caller the same way and writes an SSE comment line (`: keep-alive`),
-  which SSE clients ignore. A revoked caller's idle stream closes within one interval
-  instead of holding its seat until the next notification, and a
-  connection that went half-open fails that write and frees its seat.
-- Nothing fires when a gate changes its answer for a connected caller
-  without a registration, such as a role granted mid-session. Call
-  `NotifyToolsListChanged`, `NotifyPromptsListChanged` or
-  `NotifyResourcesListChanged` after the change so clients re-list.
-  These carry no item gate, so they pass only the server-wide gate.
+### Pagination
 
-A slow subscriber never blocks the server. Each stream has a bounded
-buffer (16 notifications); a full buffer means the client stopped
-reading, and the server drops that subscriber and closes its stream
-rather than stalling the code that raised the notification — which
-would otherwise stall every other subscriber too. `list_changed` is
-idempotent and `resources/updated` sends the client back to
-`resources/read` for current state, so a dropped client that reconnects
-and re-lists is correct again.
-
-Each held stream costs a goroutine and that buffer, so one caller may
-not hold an unbounded number of them: at most 16 concurrent streams per
-caller (the resolved user when middleware put one in the request
-context, else the TCP peer's host, so behind a proxy every anonymous
-stream shares one cap), configurable with
-`SetSSESeatCap(n)` — `n < 0` lifts the cap for deployments that bound
-seats elsewhere. A caller past the cap is answered `429` at connect by
-default; `SetSSESeatOverflow(mcp.SeatOverflowEvictOldest)` instead
-closes that caller's oldest stream and seats the new one, the
-reconnect-friendly policy for hosts whose clients churn streams.
-
-Two transport limits, both inherited from the stream being per process:
-
-- The HTTP transport has no session id linking a POST to a GET stream,
-  so `resources/subscribe` is counted per `uri` across connections: a
-  `uri` one client subscribed to gets updates on every eligible stream.
-- The subscriber registry lives in the process that holds the
-  connections. A notification raised on one replica does not reach
-  clients connected to another — the same class of limit as the
-  per-process cursor signing key (see [pagination](#pagination)). Route
-  SSE sessions to one replica or accept that clients reconnect and
-  re-list.
-
-The stdio transport has no server-push channel, so the `Notify*` methods
-are no-ops there.
-
-## Pagination
-
-Every list method (`tools/list`, `resources/list`, `resources/templates/list`,
-`prompts/list`) serves pages of 100 by default. The client contract:
-
-1. Send the list request, optionally with a `cursor` param.
-2. If the response has `nextCursor`, repeat the request with it.
-3. Stop when `nextCursor` is absent.
-
-A listing that fits on one page has no `nextCursor` key at all, the
-pre-pagination wire shape, so single-page clients see exactly what they saw
-before pagination existed.
+List methods return up to 100 items per page with an opaque, per-process HMAC-signed `nextCursor` (omitted when all results fit on one page):
 
 <!-- gofastr:compile
 import (
@@ -564,7 +327,7 @@ for {
 	})
 	resp, err := http.Post("http://localhost:8080/mcp", "application/json", bytes.NewReader(body))
 	if err != nil {
-		return // transport failed
+		return
 	}
 	var out struct {
 		Result struct {
@@ -578,141 +341,40 @@ for {
 		fmt.Println(t["name"])
 	}
 	if out.Result.NextCursor == "" {
-		break // last page, or the whole listing fit on page one
+		break
 	}
 	cursor = out.Result.NextCursor
 }
 ```
 
-Cursors are opaque and server-signed:
-`v1.<base64url(payload)>.<base64url(HMAC)>`, the HMAC keyed by a random
-per-process secret and covering the version and payload bytes. The payload
-carries only the list method that minted the cursor and a resume offset into
-that method's post-filter, sorted listing. No total count, no page size, so a
-cursor cannot be turned into an oracle for how many items exist.
+Cursors are scoped to their list method and signing key. With an app secret (`GOFASTR_SECRET` or `WithSecret`) the framework derives the key from it, so a cursor works on every replica and after a restart. Without one each process picks a random key, and a cursor sent to another replica or after a restart returns `"invalid cursor"`, so the client starts again from page 1. A server used without the framework takes a key from `Server.SetCursorSecret`. Previous secrets are not accepted for cursors: after a rotation a client starts again from page 1.
 
-What a client sees at the edges:
+## Transports & origin security
 
-- A malformed, tampered, or foreign cursor returns an invalid-params error
-  ("invalid cursor"), generic on purpose: the cursor is client-supplied, so
-  the error neither echoes it nor explains which check failed. A cursor from
-  one list method is foreign to every other.
-- A stale cursor, one whose offset is past the end because items vanished
-  between pages, ends the walk: an empty page, no `nextCursor`, no error.
-- The signing key is per process. A restart invalidates outstanding cursors
-  and the client restarts the walk from page one, which the
-  repeat-until-absent loop does anyway. The same limit applies to replicas: a
-  load-balanced `/mcp` rejects another replica's cursor with the same
-  invalid-params error, so route a paged session to one replica or tolerate
-  restarted walks (see [scaling](scaling.md)).
+- **`ServeHTTP`:** `POST` `application/json` (1 MiB cap, strict JSON keys). Notifications (no `id`) return `202 Accepted` with no body.
+- **`ServeSSE(path)`:** `POST` JSON-RPC + `GET` SSE notification stream (checks `SetGate` and origin/Host on both).
+- **`ServeStdio(ctx, in, out)`:** Line-delimited JSON-RPC (1 MiB line cap, panic recovery, silent on notifications).
+- **Origin & DNS-rebinding guards:** Browser `Origin` must be same-origin unless allowed via `SetAllowedOrigins`. Pin local hosts with `SetAllowedHosts` or `SetRequireLoopbackHost(true)` (automatic in `gofastr dev`).
+- **Context helpers:** `WithRequest` / `RequestFromContext` expose the inbound `*http.Request` (used by CRUD tools to forward auth headers and `Host`); `StreamSSE(w, event, data)` writes a single SSE event safely.
 
-## Transports
+## Dev server tools
 
-- `ServeHTTP` answers POST with one JSON-RPC request per call. It enforces an
-  `application/json` content type (parameters allowed, plus the `+json`
-  structured-suffix family), caps the body at 1 MiB, and decodes the
-  envelope with strict top-level keys: a body repeating a key, or spelling
-  one in two cases (`"method"` and `"Method"`), is refused as an invalid
-  request (-32600) rather than silently resolved last-key-wins. The `params` object gets the
-  same rule at dispatch, for every method: any object inside `params` that
-  repeats a key, or carries two keys that case-fold onto each other
-  (`"name"` and `"Name"`), is refused with invalid-params before any
-  handler runs. A notification (a message with no `id` member, whatever its
-  method) gets `202 Accepted` and no body, on this transport and on
-  `ServeSSE`'s POST; `ServeStdio` writes no line for one. It must still be a
-  valid request: an id-less `{}`, or one without `"jsonrpc": "2.0"` or a
-  method, answers -32600 with a null id. `"id": null` is a
-  request and gets an answer. A numeric `id`
-  is echoed with every digit on all three transports, so an id above 2^53
-  still matches its request.
-- `ServeSSE(path)` returns an http.Handler where POST handles JSON-RPC and GET
-  with `Accept: text/event-stream` opens a stream the server holds open for
-  the connection's life, carrying server-initiated notifications (see
-  [notifications](#server-initiated-notifications)). The origin/Host gate
-  runs on the GET half too: the stream it protects is a read. The
-  server-wide gate (`SetGate`) is also checked at connect: a caller it
-  refuses outright gets a 403 and holds no stream, instead of holding
-  one open silently for its whole life.
-- `ServeStdio(ctx, in, out)` reads line-delimited JSON-RPC from `in` and writes
-  responses to `out` until EOF, and returns `ctx.Err()` once the context
-  ends, silent input included. The read runs on its own goroutine, which
-  stays in `in.Read` until a line, EOF or an error arrives; a process
-  exiting on the signal loses nothing, and a caller that goes on using
-  `in` closes it. The
-  envelope is decoded with the same strict top-level-key rule as the HTTP
-  transports: a line repeating a key or spelling one in two cases is
-  refused as invalid JSON, never resolved last-key-wins. The recover
-  guard around handler code matters most here: stdio has no net/http
-  per-request net, so a panic would otherwise crash the process. A
-  notification (no `id`, a `notifications/*` method, such as the
-  `notifications/initialized` a client sends after the handshake) gets
-  no reply line: JSON-RPC forbids one, and clients read an id-less line
-  as a protocol fault. A line may be up to 1 MiB, the same limit as an
-  HTTP body; a longer one gets an error reply and ends the session,
-  because the reader cannot resume past it.
+Under `gofastr dev`, an app registers more tools. They exist only there: a deployed app does not register them, and a non-loopback bind withdraws them, unless `GOFASTR_DEV_MCP_EXPOSE=1` keeps the dev tools there.
 
-The HTTP transports refuse a browser `Origin` that is not same-origin with the
-request; an absent Origin passes, because curl, stdio bridges, and native MCP
-clients never send one. `SetAllowedHosts` pins the Host authorities the server
-answers on (the DNS-rebinding control), `SetRequireLoopbackHost` restricts it
-to loopback authorities on any port, and `SetAllowedOrigins` permits specific
-foreign Origins for tunnels and split-origin dev clients.
-[Security defaults](security.md) covers when to set each.
+- **For every client of `/mcp`, read-only:** `dev_status`, `app_pages`, `app_entities`, `app_find_route`. This `dev_status` leaves out what the app printed.
+- **For `gofastr dev mcp` only,** which proves that it has the loop's key: `dev_output`, `dev_request`, `dev_requests`, `dev_db_schema`, `dev_db_query`, `dev_users`, `dev_user_create`, `dev_session` and `dev_cron`. `dev_session` signs in the bridge's browser and is not listed to the agent. They ask for that proof on an exposed address too.
 
-`WithRequest` stashes the inbound `*http.Request` in the context the
-transports hand to handlers; `RequestFromContext` reads it back. Tool handlers
-that re-dispatch through an HTTP router copy the caller's Cookie /
-Authorization header from it so session middleware re-resolves the same user,
-and its `Host`, so host middleware sees the site the caller reached. The
-generated CRUD tools do both.
-`StreamSSE(w, event, data)` is the hardened entry point for streaming a tool
-result as one SSE event.
+`gofastr dev mcp` serves `dev_status` and `dev_output` over stdio while the app is down, and adds `dev_restart`, `dev_call` and the `browser_` tools.
 
-`RegisterApp(mcp.AppConfig{...})` registers an MCP App, an interactive HTML
-widget plus the tool that launches it, as a `ui://` resource and a linking
-tool in one call. The canonical example is in
-[agent-readiness](agent-ready.md).
+An app with its own accounts can offer them to these tools: implement `framework.DevPeople` and pass it to `app.SetDevPeople` before the app starts. `battery/auth` does this for you. Outside `gofastr dev` the call does nothing.
 
-`AppConfig.CSP` is the spec's structured `_meta.ui.csp` object (an
-`mcp.AppCSP`), not a policy string. The host assembles the iframe's actual
-Content-Security-Policy from its origin allowlists:
+An app adds or replaces dev tools with `app.AddDevTool`: see [Add your own tools](dev-livereload.md#add-your-own-tools). See [Dev loop and agents](dev-livereload.md#dev-loop-and-agents) for the arguments, client setup and opt-out.
 
-```go
-CSP: mcp.AppCSP{
-	ConnectDomains:  []string{"https://api.openweathermap.org"}, // connect-src
-	ResourceDomains: []string{"https://cdn.jsdelivr.net"},        // img/script/style/font/media-src
-},
-```
+## MCP Apps & widget client
 
-The remaining fields are `FrameDomains` (frame-src) and `BaseURIDomains`
-(base-uri; the wire name is `baseUriDomains`, the spec's spelling). An empty
-or omitted field allows no external origins, and a zero `AppCSP` emits no
-`csp` key at all.
+`RegisterApp(mcp.AppConfig{...})` registers an interactive HTML `ui://` resource and its launching tool together. Configure iframe CSP allowlists via `mcp.AppCSP` (`ConnectDomains`, `ResourceDomains`, `FrameDomains`, `BaseURIDomains`). Wrapping `AppConfig.Handler` with `mcp.Gated` (or `mcp.Decorate` around it) gates the `ui://` resource (`resources/list`, `resources/read`, and `list_changed` notifications) and hides the app's tool in `tools/list` for refused callers.
 
-## MCP Apps widget client
-
-`RegisterApp` ships the server half of an MCP App: the `ui://` resource and
-the linking tool. The widget half — the JavaScript that runs inside the
-host's sandboxed iframe and talks to the chat host — is the widget client,
-a plain embedded script with no imports and no external URLs. It speaks the
-ext-apps widget protocol (spec 2026-01-26): JSON-RPC 2.0 over `postMessage`,
-no extra framing. GoFastr serves the widget side of MCP Apps and is not a
-host: nothing here renders another server's widget, and nothing in the
-framework speaks the host half of this protocol.
-
-The widget carries its client inline. A chat host renders the widget's
-HTML in a sandboxed frame on the host's own origin, so a `<script src>`
-naming a path resolves against the host, never against your app: a
-linked client never loads and the widget renders without ever
-initializing. Nothing is mounted on the app router for widgets, and the
-host's iframe CSP needs no script origin for the client.
-
-Assembling that HTML is what `mcp.WidgetDocument` is for: it emits the
-document around your markup and script with the client inlined ahead of
-your script. Escaping rules, the script guards, and the end-to-end
-walkthrough live in [agent host](agent-host.md).
-
-HTML you write by hand inlines the bytes itself:
+Because chat hosts render widgets inside sandboxed iframes on their own origin, inline the widget client script using `mcp.WidgetDocument` (recommended—see [agent-host.md](agent-host.md)) or `mcp.WidgetClientJS()`:
 
 <!-- gofastr:compile
 import "github.com/DonaldMurillo/gofastr/core/mcp"
@@ -723,149 +385,23 @@ var widgetHTML string
 widgetHTML = "<script>" + string(mcp.WidgetClientJS()) + "</script>"
 ```
 
-Inside the widget document the client exposes itself as
-`window.__gofastrMcpApp`:
+Inside the iframe, `window.__gofastrMcpApp` speaks ext-apps `2026-01-26` JSON-RPC over `postMessage` (`window.parent` only):
 
-```js
-var app = window.__gofastrMcpApp;
-
-app.connect({ availableDisplayModes: ["inline"] }).then(function (host) {
-  // host.protocolVersion, host.hostCapabilities, host.hostInfo,
-  // host.hostContext (theme, locale, displayMode, …)
-});
-
-app.callTool({ name: "search", arguments: { q: "gofastr" } })
-  .then(function (result) { /* result.content, result.isError */ });
-
-app.onToolResult(function (params) { /* a finished tool call */ });
-app.sizeChanged({ width: 320, height: 240 });
-```
-
-### The handshake
-
-`connect(appCapabilities, timeoutMs?, appInfo?)` sends the `ui/initialize`
-request carrying your `appCapabilities` (`experimental`, `tools.listChanged`,
-`availableDisplayModes`), `appInfo` (`{name, version}`, each defaulting to
-`gofastr-mcp-app` and `0.0.0` when missing or empty) and
-`protocolVersion: "2026-01-26"`, resolves with the host's result — `protocolVersion`,
-`hostCapabilities`, `hostInfo`, `hostContext` — and only then sends the
-`ui/notifications/initialized` notification. Call it once, on load. If the
-host never answers, the promise rejects after `timeoutMs` (default 30s) and
-you may call `connect` again.
-
-### The method surface
-
-Widget → host requests, each a named method plus the generic escape hatch
-(`params` is the spec's params object, passed through verbatim):
-
-| Client call | Wire method |
-|---|---|
-| `callTool(params, timeoutMs?)` | `tools/call` |
-| `readResource(params, timeoutMs?)` | `resources/read` |
-| `openLink(params, timeoutMs?)` | `ui/open-link` |
-| `requestDisplayMode(params, timeoutMs?)` | `ui/request-display-mode` |
-| `message(params, timeoutMs?)` | `ui/message` |
-| `updateModelContext(params, timeoutMs?)` | `ui/update-model-context` |
-| `request(method, params, timeoutMs?)` | any spec request method |
-
-Widget → host notifications: `sizeChanged(params)` sends
-`ui/notifications/size-changed`; `notify(method, params)` sends any other.
-
-Host → widget notifications, each with a named registrar plus the generic
-`on(method, handler)`:
-
-| Registrar | Wire method |
-|---|---|
-| `onToolInput(handler)` | `ui/notifications/tool-input` |
-| `onToolInputPartial(handler)` | `ui/notifications/tool-input-partial` |
-| `onToolResult(handler)` | `ui/notifications/tool-result` |
-| `onToolCancelled(handler)` | `ui/notifications/tool-cancelled` |
-| `onHostContextChanged(handler)` | `ui/notifications/host-context-changed` |
-| `onMessage(handler)` | `notifications/message` |
-
-A notification with no registered handler is ignored, never thrown; a
-handler that throws is logged to `console.error` and does not break the
-dispatch loop.
-
-### Host teardown
-
-`ui/resource-teardown` is the one host → widget **request** (ext-apps
-2026-01-26): the host sends it with a request id and SHOULD wait for the
-response before tearing the resource down, to prevent data loss. Register
-a request handler with `onResourceTeardown(handler)`; `params.reason`
-says why the widget is going away. The handler may return a promise —
-the client answers the request only after it settles, with `result: {}`
-on success or a JSON-RPC internal error (-32603) if the handler throws — and then fails
-every request still in flight with `E_TEARDOWN`, because the host that
-is removing the widget will never answer them.
-
-### Failures
-
-Every request returns a Promise. It rejects with the host's JSON-RPC error
-object when the host answers with an error, or with one of the client's own
-codes:
-
-| Code | Meaning |
-|---|---|
-| `E_TIMEOUT` | No response within `timeoutMs` (default 30s — pass a larger value for slow `tools/call` turns). |
-| `E_SATURATED` | 64 requests already in flight; rejected before posting. |
-| `E_SEND` | `postMessage` threw — usually params that are not structured-cloneable. |
-| `E_TEARDOWN` | The widget was torn down (`ui/resource-teardown`) or the page hidden. |
-
-Responses that arrive after a timeout or teardown are dropped by request id,
-so a late answer never resolves an already-rejected Promise. Inbound
-messages are accepted only from `window.parent` (`event.source`, not
-`event.origin` — the sandboxed widget's origin is opaque and reports as
-`"null"`), and only when the envelope says `jsonrpc: "2.0"`.
-
-### Host theme
-
-The client consumes the host's theme signals so the widget does not
-invent a palette: on `connect()` and on every
-`ui/notifications/host-context-changed` (partial updates merged into the
-running state), it applies `hostContext.theme` to the document root as
-`<html data-theme="light|dark">` plus `color-scheme` (which makes the
-host's `light-dark()` variable values resolve), writes
-`hostContext.styles.variables` to the root as inline custom properties,
-and injects `hostContext.styles.css.fonts` as one replaced-never-stacked
-`<style>` element. Application runs before any registered
-`onHostContextChanged` handler, and `app.hostContext()` returns a copy of
-the merged state. The convention and its boundaries:
-[agent host](agent-host.md).
+- **Handshake & theme:** `connect(appCapabilities, timeoutMs?, appInfo?)` negotiates `ui/initialize`, applies `hostContext.theme` (`data-theme`, `color-scheme`, CSS variables, fonts) automatically, and sends `ui/notifications/initialized`. Read merged context with `hostContext()`.
+- **Widget → host:** `callTool`, `readResource`, `openLink`, `requestDisplayMode`, `message`, `updateModelContext`, `request(method, params)`, `sizeChanged`, `notify(method, params)`.
+- **Host → widget:** `onToolInput`, `onToolInputPartial`, `onToolResult`, `onToolCancelled`, `onHostContextChanged`, `onMessage`, `on(method, handler)`, and `onResourceTeardown(handler)` (handles `ui/resource-teardown` before teardown).
+- **Client rejection codes:** `E_TIMEOUT` (default 30s), `E_SATURATED` (64 in-flight cap), `E_SEND`, `E_TEARDOWN`.
 
 ## Common mistakes
 
-- **Wrapping a handler in `mcp.Gated` and expecting the tool to disappear from
-  `tools/list`.** `Gated` wraps the handler, so it only reaches `tools/call`;
-  the listing still shows the tool and its full `inputSchema`. Use the
-  `WithToolGate` registration option, which gates both.
-- **Checking the caller inside a resource's contents func instead of passing
-  `WithResourceGate`.** The check refuses the read, but the resource stays in
-  `resources/list` with its URI, name and description, and its
-  `notifications/resources/updated` reach every subscriber.
-  `WithResourceGate` hides it from the listing, withholds its updates and
-  refuses the read.
-- **Reusing a cursor across list methods.** The minting method is inside the
-  signed payload, so `tools/list`'s cursor is invalid-params everywhere else.
-  Mint a fresh walk per method.
-- **Paging a load-balanced `/mcp` without sticky routing.** The HMAC key is
-  per process, so a replica rejects another replica's cursor. Either pin a
-  paged session to one replica or treat the invalid-params error as "restart
-  the walk".
-- **Serving `ListTools()` output to a remote caller.** It applies no
-  per-caller gates. The JSON-RPC path serves `ListToolsFor(ctx)`; reach for
-  that (or let the transport do it) whenever the listing leaves the process.
-- **Linking the widget client with `<script src>`.** The host resolves the
-  URL on its own origin, so the client never loads and the widget renders
-  without ever receiving anything. Inline `mcp.WidgetClientJS()`, or build
-  the document with `mcp.WidgetDocument`, which inlines it
-  ([agent host](agent-host.md)).
-- **Forgetting that required prompt arguments are checked before the
-  handler runs.** A `prompts/get` missing one is refused with invalid-params;
-  the handler never sees the call. Handlers can assume required arguments are
-  present.
-- **Expecting notifications to cross replicas.** The subscriber registry is
-  per process: a notification raised on one replica reaches only the clients
-  connected to it. Route SSE sessions to one replica, or accept that a
-  client reconnects and re-lists — which the spec's notification handling
-  already assumes.
+- **Checking auth inline inside a raw tool handler instead of `WithToolGate` or `mcp.Gated`.** An inline check runs only after schema validation on `tools/call` and leaves the tool's schema visible in `tools/list` and `list_changed` notifications; use `WithToolGate` (or wrap the handler with `mcp.Gated`) to hide restricted tools from listings and notifications too.
+- **Checking auth inside a resource contents func instead of `WithResourceGate`.** Without `WithResourceGate`, the URI/description remain visible in `resources/list` and receive update notifications.
+- **Serving `ListTools()` remotely.** It skips all gates—always use `ListToolsFor(ctx)` or the transport handler.
+- **Loading the widget client via `<script src>`.** Sandboxed MCP App iframes resolve relative URLs against the chat host, not your server. Always inline `mcp.WidgetClientJS()` or use `mcp.WidgetDocument`.
+- **Trusting `RequestMeta` (`openai/subject`) for authorization.** `_meta` is unauthenticated client input; authorize using your auth middleware.
+- **Leaving annotation hints `nil` expecting `false`.** Unset hints are omitted from `tools/list`, and MCP clients default a missing `destructiveHint` to `true`. Set hints explicitly with `mcp.Bool`.
+- **Running replicas without an app secret.** With `GOFASTR_SECRET` set, every replica signs list cursors with the same key, so page two can reach any replica; without it each replica picks its own key, and with `WithMCP` a declared shape of more than 1 replica logs a warning. SSE notifications stay process-local: use sticky sessions for `/mcp` or tolerate reconnect/re-list.
+
+### Extension capability advertisement
+
+`Server.RegisterExtension(name, capability)` registers public, JSON-object capability metadata before serving. It appears under `capabilities.extensions` in both `initialize` and `server/discover`. The name follows the MCP `_meta` key grammar, `vendor.example/name` (dot-separated prefix labels, a slash, then a name that starts and ends with a letter or digit), and is at most 256 bytes; the capability must marshal to a JSON object of at most 64 KiB. The server copies the JSON value, rejects duplicates and invalid declarations, and omits the field when no extensions are registered. Advertisement does not register methods, authorize calls or assert host support. Do not include credentials or private data in discovery metadata.

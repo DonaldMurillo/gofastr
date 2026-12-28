@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 )
@@ -17,6 +18,205 @@ func TestBrowserSEO(t *testing.T) {
 		t.Skip("requires Chrome")
 	}
 	var fixed atomic.Bool
+	mux := browserFixture(&fixed)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	dir := t.TempDir()
+	write := func(file, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("main.go", `package main
+import "github.com/DonaldMurillo/gofastr/core-ui/app"
+func wire(){ app.NewScreen("/unlinked",nil) }
+`)
+	write("gofastr.settings.yml", `contracts:
+  defer:
+    - rule: seo/missing-description
+      route: /articles/a
+      reason: Waiting for copy
+`)
+	cfg, err := contracts.LoadConfig(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pass, err := contracts.NewPass(dir, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := runSEOReport(t, pass); len(r.Diagnostics) != 1 || r.Diagnostics[0].RuleID != contracts.RuleSEOCoverage || r.Deferred[0].Status != "unverified" {
+		t.Fatal(r)
+	}
+	check := func() *contracts.Report {
+		t.Helper()
+		return runBrowserAudit(t, pass, srv.URL)
+	}
+	r := check()
+	if r.Deferred[0].Status != "open" {
+		t.Fatal(r.Deferred)
+	}
+	checkBrowserFindings(t, r)
+	fixed.Store(true)
+	if r = check(); r.PendingDeferrals() != 0 || r.Passed() {
+		t.Fatal("exact page fix should only clear the deferred error")
+	}
+	write("main.go", "package main\nfunc wire(){}")
+	stale, err := contracts.NewPass(dir, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r = runSEOReport(t, stale); r.Deferred[0].Status != "unverified" {
+		t.Fatal("stale audit credited")
+	}
+}
+
+func TestTechnicalSEO(t *testing.T) {
+	body := "User-agent: BadBot\nDisallow: /\nUser-agent: *\nDisallow: /shop*\nAllow: /shop/public$\n"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) }))
+	defer server.Close()
+	s, _ := newSite(server.URL)
+	if !s.robots() || !s.allowed("/") || s.allowed("/shop") || !s.allowed("/shop/public") || s.allowed("/shop/public/test") {
+		t.Fatal("crawler rules")
+	}
+	for _, invalid := range []string{"<html>fallback</html>", "User-agent: *", "User-agent: *\nDisallow: /\nSitemap: not-a-url"} {
+		body = invalid
+		if s.robots() {
+			t.Fatal("accepted invalid robots file")
+		}
+	}
+	body = "<html>fallback</html>"
+	if s.sitemap() {
+		t.Fatal("accepted invalid sitemap")
+	}
+	if !noIndex([]string{"FOLLOW, NOINDEX"}) || noIndex([]string{"index,follow"}) {
+		t.Fatal("robots meta")
+	}
+	s.origin = "https://example.org"
+	for _, invalid := range []string{"", "/p", "https://elsewhere.example/p", "https://example.org/wrong", "https://example.org/p#fragment"} {
+		if s.canonical("/p", []string{invalid}) {
+			t.Errorf("accepted %q", invalid)
+		}
+	}
+}
+
+func browserPass(t *testing.T) *contracts.Pass {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := contracts.NewPass(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestVerifyMountedExample(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires Chrome")
+	}
+	const public = "https://pages.example/gofastr/"
+	mux := http.NewServeMux()
+	mux.HandleFunc("/__gofastr/audit/pages", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"basePath":"/gofastr","pages":["/"]}`)
+	})
+	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "User-agent: *\nAllow: /\nSitemap: "+public+"sitemap.xml\n")
+	})
+	mux.HandleFunc("/sitemap.xml", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "<urlset><url><loc>"+public+"</loc></url></urlset>")
+	})
+	mux.HandleFunc("/{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<!doctype html><html lang="en"><head><title>Example</title>
+<meta name="description" content="Example site"><link rel="canonical" href="`+public+`"></head>
+<body><main><h1>Example</h1><p>Public home page</p><div><button></button></div></main></body></html>`)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	pass := browserPass(t)
+	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", pass.Root)
+	audit, err := Verify(pass, srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(audit.Pages) != 1 || audit.Pages[0].Path != "/" || len(audit.Pages[0].Checks) != 6 {
+		t.Fatalf("incorrect mounted paths %+v", audit)
+	}
+	for id, ok := range audit.Pages[0].Checks {
+		if !ok {
+			t.Errorf("failed %s", id)
+		}
+	}
+	report, err := contracts.Run(pass, contracts.RunOptions{Analyzers: []string{"accessibility"}})
+	if err != nil || report.Only(contracts.RuleAxeViolation).Passed() {
+		t.Fatalf("missing unnamed button violation: %v, %v", report, err)
+	}
+}
+
+// This signed-out page intentionally opts out of search indexing. Its
+// users still experience the delayed response, jumping hero and slow key.
+func TestBrowserVitals(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires Chrome")
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		time.Sleep(2600 * time.Millisecond)
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<!doctype html><html><head><title>Demo</title>
+<meta name="robots" content="noindex">
+<style>body{margin:0} main{height:45vh;background:navy;color:white}</style></head>
+<body><main><button>Example</button></main>
+<script>
+requestAnimationFrame(()=>requestAnimationFrame(()=>{
+  document.querySelector('main').style.marginTop='40vh';
+}));
+document.addEventListener('keydown',e=>{
+  if (e.key==='Tab') {
+    const end=performance.now()+275;
+    while(performance.now()<end){}
+    document.body.style.background='silver';
+  }
+});
+</script></body></html>`)
+	}))
+	defer server.Close()
+	pass := browserPass(t)
+	audit, err := Audit(pass, server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(audit.Pages) != 1 || !audit.Pages[0].Excluded {
+		t.Fatalf("unexpected pages: %+v", audit.Pages)
+	}
+	v := audit.Pages[0].Vitals
+	if v == nil || v.LCPMillis == nil || v.CLS == nil || v.INPMillis == nil {
+		t.Fatalf("missing measurements: %+v", v)
+	}
+	t.Logf("LCP %.1f ms, CLS %.4f, INP %.1f ms", *v.LCPMillis, *v.CLS, *v.INPMillis)
+	if *v.LCPMillis <= 2500 || *v.CLS <= 0.1 || *v.INPMillis <= 200 {
+		t.Fatal("missed a deliberately slow or unstable interaction")
+	}
+	report, err := contracts.Run(pass, contracts.RunOptions{Analyzers: []string{"seo"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{contracts.RuleSEOLCP, contracts.RuleSEOCLS, contracts.RuleSEOINP} {
+		only := report.Only(id)
+		if only.Passed() || len(only.Diagnostics) != 1 || only.Diagnostics[0].Evidence["value"] == "" {
+			t.Errorf("expected %s error with measurement, got %+v", id, only)
+		}
+	}
+}
+
+func browserFixture(fixed *atomic.Bool) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/__gofastr/audit/pages", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"pages":["/","/unlinked","/articles/a"],"unexpanded":1}`)
@@ -51,59 +251,11 @@ func TestBrowserSEO(t *testing.T) {
 		}
 		fmt.Fprint(w, `</head><body><a href="/linked">Details</a><a href="/private">Dashboard</a><a href="https://external.invalid">Away</a></body></html>`)
 	})
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	dir := t.TempDir()
-	write := func(file, body string) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("main.go", `package main
-import "github.com/DonaldMurillo/gofastr/core-ui/app"
-func wire(){ app.NewScreen("/unlinked",nil) }
-`)
-	write("gofastr.settings.yml", `contracts:
-  defer:
-    - rule: seo/missing-description
-      route: /articles/a
-      reason: Waiting for copy
-`)
-	cfg, err := contracts.LoadConfig(dir, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	pass, err := contracts.NewPass(dir, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := func(p *contracts.Pass) *contracts.Report {
-		t.Helper()
-		r, err := contracts.Run(p, contracts.RunOptions{Analyzers: []string{"seo"}})
-		if err != nil || len(r.Errors) != 0 {
-			t.Fatalf("report: %+v, %v", r, err)
-		}
-		return r
-	}
-	if r := run(pass); len(r.Diagnostics) != 1 || r.Diagnostics[0].RuleID != contracts.RuleSEOCoverage || r.Deferred[0].Status != "unverified" {
-		t.Fatal(r)
-	}
-	check := func() *contracts.Report {
-		t.Helper()
-		a, err := Audit(pass, srv.URL, []string{"/extra"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(a.Pages) != 7 || a.Unexpanded != 1 {
-			t.Fatalf("discovery: %+v", a)
-		}
-		return run(pass)
-	}
-	r := check()
-	if r.Deferred[0].Status != "open" {
-		t.Fatal(r.Deferred)
-	}
+	return mux
+}
+
+func checkBrowserFindings(t *testing.T, r *contracts.Report) {
+	t.Helper()
 	want := map[string]bool{
 		contracts.RuleSEOTitle + "/unlinked": true, contracts.RuleSEOCanonical + "/unlinked": true,
 		contracts.RuleSEOSitemap + "/unlinked": true, contracts.RuleSEOSitemap + "/linked": true,
@@ -123,21 +275,10 @@ func wire(){ app.NewScreen("/unlinked",nil) }
 	if len(want) != 0 {
 		t.Errorf("missing findings %v", want)
 	}
-	fixed.Store(true)
-	if r = check(); r.PendingDeferrals() != 0 || r.Passed() {
-		t.Fatal("exact page fix should only clear the deferred error")
-	}
-	write("main.go", "package main\nfunc wire(){}")
-	stale, err := contracts.NewPass(dir, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r = run(stale); r.Deferred[0].Status != "unverified" {
-		t.Fatal("stale audit credited")
-	}
 }
 
-func TestTechnicalSEO(t *testing.T) {
+func TestAuditURLs(t *testing.T) {
+	t.Helper()
 	for _, bad := range []string{"ftp://example.org", "http://user:secret@example.org", "https://example.org/foo", "//example.org"} {
 		if _, err := newSite(bad); err == nil {
 			t.Errorf("accepted %s", bad)
@@ -148,77 +289,25 @@ func TestTechnicalSEO(t *testing.T) {
 			t.Errorf("accepted %s", bad)
 		}
 	}
-	body := "User-agent: BadBot\nDisallow: /\nUser-agent: *\nDisallow: /shop*\nAllow: /shop/public$\n"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) }))
-	defer server.Close()
-	s, _ := newSite(server.URL)
-	if !s.robots() || !s.allowed("/") || s.allowed("/shop") || !s.allowed("/shop/public") || s.allowed("/shop/public/test") {
-		t.Fatal("crawler rules")
-	}
-	for _, invalid := range []string{"<html>fallback</html>", "User-agent: *", "User-agent: *\nDisallow: /\nSitemap: not-a-url"} {
-		body = invalid
-		if s.robots() {
-			t.Fatal("accepted invalid robots file")
-		}
-	}
-	body = "<html>fallback</html>"
-	if s.sitemap() {
-		t.Fatal("accepted invalid sitemap")
-	}
-	if !noIndex([]string{"FOLLOW, NOINDEX"}) || noIndex([]string{"index,follow"}) {
-		t.Fatal("robots meta")
-	}
-	s.origin = "https://example.org"
-	for _, invalid := range []string{"", "/p", "https://elsewhere.example/p", "https://example.org/wrong", "https://example.org/p#fragment"} {
-		if s.canonical("/p", []string{invalid}) {
-			t.Errorf("accepted %q", invalid)
-		}
-	}
-
 }
 
-func TestVerifyMountedExample(t *testing.T) {
-	if testing.Short() {
-		t.Skip("requires Chrome")
+func runSEOReport(t *testing.T, p *contracts.Pass) *contracts.Report {
+	t.Helper()
+	r, err := contracts.Run(p, contracts.RunOptions{Analyzers: []string{"seo"}})
+	if err != nil || len(r.Errors) != 0 {
+		t.Fatalf("report: %+v, %v", r, err)
 	}
-	const public = "https://pages.example/gofastr/"
-	mux := http.NewServeMux()
-	mux.HandleFunc("/__gofastr/audit/pages", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"basePath":"/gofastr","pages":["/"]}`)
-	})
-	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "User-agent: *\nAllow: /\nSitemap: "+public+"sitemap.xml\n")
-	})
-	mux.HandleFunc("/sitemap.xml", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "<urlset><url><loc>"+public+"</loc></url></urlset>")
-	})
-	mux.HandleFunc("/{$}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html")
-		fmt.Fprint(w, `<!doctype html><html lang="en"><head><title>Example</title>
-<meta name="description" content="Example site"><link rel="canonical" href="`+public+`"></head>
-<body><main><h1>Example</h1><p>Public home page</p><div><button></button></div></main></body></html>`)
-	})
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	pass, err := contracts.NewPass(t.TempDir(), nil)
+	return r
+}
+
+func runBrowserAudit(t *testing.T, pass *contracts.Pass, base string) *contracts.Report {
+	t.Helper()
+	a, err := Audit(pass, base, []string{"/extra"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", pass.Root)
-	audit, err := Verify(pass, srv.URL)
-	if err != nil {
-		t.Fatal(err)
+	if len(a.Pages) != 7 || a.Unexpanded != 1 {
+		t.Fatalf("discovery: %+v", a)
 	}
-	if len(audit.Pages) != 1 || audit.Pages[0].Path != "/" || len(audit.Pages[0].Checks) != 6 {
-		t.Fatalf("incorrect mounted paths %+v", audit)
-	}
-	for id, ok := range audit.Pages[0].Checks {
-		if !ok {
-			t.Errorf("failed %s", id)
-		}
-	}
-	report, err := contracts.Run(pass, contracts.RunOptions{Analyzers: []string{"accessibility"}})
-	if err != nil || report.Only(contracts.RuleAxeViolation).Passed() {
-		t.Fatalf("missing unnamed button violation: %v, %v", report, err)
-	}
+	return runSEOReport(t, pass)
 }

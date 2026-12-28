@@ -1,0 +1,11 @@
+primitive: flatepool
+summary: Bounded idle-evicting flate.Writer cache in internal/flatepool.
+code:
+  - internal/flatepool/
+invariants:
+  - id: bounded-and-evicts-idle
+    rule: Cache reuses writers up to its configured idle cap and drops retained writers on EvictNow or idle TTL expiry.
+    enforced_by:
+      - test: internal/flatepool.TestCacheReuseAndEvict
+      - test: internal/flatepool.TestCacheDropsWritersOnceIdle
+      - test: internal/flatepool.TestCacheHoldsAtMostMaxIdle

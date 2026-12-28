@@ -1,411 +1,303 @@
 package email
 
+//gofastr:test-reads agents.md
+
 import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"fmt"
+	"errors"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
-func TestEmailCreation(t *testing.T) {
-	email := Email{
-		From:     "sender@example.com",
-		To:       []string{"alice@example.com", "bob@example.com"},
-		CC:       []string{"cc@example.com"},
-		BCC:      []string{"bcc@example.com"},
-		Subject:  "Test Subject",
-		TextBody: "Hello, World!",
-		HTMLBody: "<h1>Hello, World!</h1>",
-		Attachments: []Attachment{
-			{
-				Filename:    "test.txt",
-				Content:     []byte("test content"),
-				ContentType: "text/plain",
-			},
-		},
-		Headers: map[string]string{
-			"X-Custom": "value",
-		},
-	}
+func simpleMail() Email {
+	return Email{From: "a@example.com", To: []string{"b@example.com"}, Subject: "s", TextBody: "hi"}
+}
 
-	if email.From != "sender@example.com" {
-		t.Errorf("expected From to be sender@example.com, got %s", email.From)
+func mustBuild(t *testing.T, e Email) []byte {
+	t.Helper()
+	msg, err := buildMessage(e)
+	if err != nil {
+		t.Fatalf("buildMessage: %v", err)
 	}
-	if len(email.To) != 2 {
-		t.Errorf("expected 2 To recipients, got %d", len(email.To))
+	return msg
+}
+
+func sendLog(t *testing.T, e Email) string {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := NewLogSender(&buf).Send(context.Background(), e); err != nil {
+		t.Fatalf("LogSender.Send: %v", err)
 	}
-	if len(email.CC) != 1 {
-		t.Errorf("expected 1 CC recipient, got %d", len(email.CC))
-	}
-	if len(email.BCC) != 1 {
-		t.Errorf("expected 1 BCC recipient, got %d", len(email.BCC))
-	}
-	if email.Subject != "Test Subject" {
-		t.Errorf("expected Subject to be Test Subject, got %s", email.Subject)
-	}
-	if email.TextBody != "Hello, World!" {
-		t.Errorf("expected TextBody to be Hello, World!, got %s", email.TextBody)
-	}
-	if email.HTMLBody != "<h1>Hello, World!</h1>" {
-		t.Errorf("expected HTMLBody, got %s", email.HTMLBody)
-	}
-	if len(email.Attachments) != 1 {
-		t.Errorf("expected 1 attachment, got %d", len(email.Attachments))
-	}
-	if email.Attachments[0].Filename != "test.txt" {
-		t.Errorf("expected attachment filename test.txt, got %s", email.Attachments[0].Filename)
-	}
-	if email.Headers["X-Custom"] != "value" {
-		t.Errorf("expected X-Custom header to be value, got %s", email.Headers["X-Custom"])
+	return buf.String()
+}
+
+func assertContainsAll(t *testing.T, got string, wants ...string) {
+	t.Helper()
+	for _, w := range wants {
+		if !strings.Contains(got, w) {
+			t.Errorf("missing %q in:\n%s", w, got)
+		}
 	}
 }
 
-func TestEmailEmptyFields(t *testing.T) {
-	email := Email{
-		From:    "sender@example.com",
-		To:      []string{"alice@example.com"},
-		Subject: "Minimal",
-	}
-
-	if len(email.CC) != 0 {
-		t.Errorf("expected no CC, got %d", len(email.CC))
-	}
-	if len(email.BCC) != 0 {
-		t.Errorf("expected no BCC, got %d", len(email.BCC))
-	}
-	if len(email.Attachments) != 0 {
-		t.Errorf("expected no attachments, got %d", len(email.Attachments))
-	}
-	if len(email.Headers) != 0 {
-		t.Errorf("expected no headers, got %d", len(email.Headers))
+func assertContainsNone(t *testing.T, got string, bads ...string) {
+	t.Helper()
+	for _, b := range bads {
+		if strings.Contains(got, b) {
+			t.Errorf("unexpected %q in:\n%s", b, got)
+		}
 	}
 }
 
 func TestLogSenderDefault(t *testing.T) {
 	sender := NewLogSender()
-	if sender == nil {
-		t.Fatal("expected non-nil LogSender")
-	}
-	if sender.w != os.Stdout {
-		t.Error("expected default writer to be os.Stdout")
+	if sender == nil || sender.w != os.Stdout {
+		t.Fatalf("NewLogSender() = %#v, want os.Stdout writer", sender)
 	}
 }
 
 func TestLogSenderCustomWriter(t *testing.T) {
-	var buf bytes.Buffer
-	sender := NewLogSender(&buf)
-
-	email := Email{
-		From:     "sender@example.com",
-		To:       []string{"alice@example.com"},
-		Subject:  "Test Log",
-		TextBody: "Hello from log sender",
-	}
-
-	err := sender.Send(context.Background(), email)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	output := buf.String()
-	if !strings.Contains(output, "sender@example.com") {
-		t.Error("expected output to contain sender email")
-	}
-	if !strings.Contains(output, "alice@example.com") {
-		t.Error("expected output to contain recipient email")
-	}
-	if !strings.Contains(output, "Test Log") {
-		t.Error("expected output to contain subject")
-	}
-	if !strings.Contains(output, "Hello from log sender") {
-		t.Error("expected output to contain text body")
-	}
+	out := sendLog(t, Email{
+		From: "sender@example.com", To: []string{"alice@example.com"},
+		Subject: "Test Log", TextBody: "Hello from log sender",
+	})
+	assertContainsAll(t, out, "sender@example.com", "alice@example.com", "Test Log", "Hello from log sender")
 }
 
 func TestLogSenderHTMLBody(t *testing.T) {
-	var buf bytes.Buffer
-	sender := NewLogSender(&buf)
-
-	email := Email{
-		From:     "sender@example.com",
-		To:       []string{"alice@example.com"},
-		Subject:  "HTML Test",
-		HTMLBody: "<h1>Hello HTML</h1>",
-	}
-
-	err := sender.Send(context.Background(), email)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	output := buf.String()
-	if !strings.Contains(output, "<h1>Hello HTML</h1>") {
-		t.Error("expected output to contain HTML body")
-	}
+	out := sendLog(t, Email{
+		From: "sender@example.com", To: []string{"alice@example.com"},
+		Subject: "HTML Test", HTMLBody: "<h1>Hello HTML</h1>",
+	})
+	assertContainsAll(t, out, "<h1>Hello HTML</h1>")
 }
 
 func TestLogSenderWithAttachments(t *testing.T) {
-	var buf bytes.Buffer
-	sender := NewLogSender(&buf)
-
-	email := Email{
-		From:    "sender@example.com",
-		To:      []string{"alice@example.com"},
-		Subject: "With Attachment",
-		Attachments: []Attachment{
-			{
-				Filename:    "doc.pdf",
-				Content:     []byte("PDF content here"),
-				ContentType: "application/pdf",
-			},
-		},
-	}
-
-	err := sender.Send(context.Background(), email)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	output := buf.String()
-	if !strings.Contains(output, "doc.pdf") {
-		t.Error("expected output to contain attachment filename")
-	}
-	if !strings.Contains(output, "application/pdf") {
-		t.Error("expected output to contain attachment content type")
-	}
+	out := sendLog(t, Email{
+		From: "sender@example.com", To: []string{"alice@example.com"}, Subject: "With Attachment",
+		Attachments: []Attachment{{Filename: "doc.pdf", Content: []byte("PDF content here"), ContentType: "application/pdf"}},
+	})
+	assertContainsAll(t, out, "doc.pdf", "application/pdf")
 }
 
 func TestLogSenderWithCCandBCC(t *testing.T) {
-	var buf bytes.Buffer
-	sender := NewLogSender(&buf)
-
-	email := Email{
-		From:    "sender@example.com",
-		To:      []string{"alice@example.com"},
-		CC:      []string{"cc1@example.com", "cc2@example.com"},
-		BCC:     []string{"bcc@example.com"},
+	out := sendLog(t, Email{
+		From: "sender@example.com", To: []string{"alice@example.com"},
+		CC: []string{"cc1@example.com", "cc2@example.com"}, BCC: []string{"bcc@example.com"},
 		Subject: "CC and BCC",
-	}
-
-	err := sender.Send(context.Background(), email)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	output := buf.String()
-	if !strings.Contains(output, "cc1@example.com") {
-		t.Error("expected output to contain CC recipients")
-	}
-	// BCC must NOT appear, contradicts the old behaviour but matches the
-	// security contract in TestLogSender_DoesNotExposeBCCRecipients.
-	if strings.Contains(output, "bcc@example.com") {
-		t.Error("LogSender must not expose BCC recipients in logs")
-	}
+	})
+	assertContainsAll(t, out, "cc1@example.com")
+	assertContainsNone(t, out, "bcc@example.com")
 }
 
 func TestTemplateExecution(t *testing.T) {
-	tmpl := Template{
+	email, err := Execute(Template{
 		Subject:  "Welcome, {{.Name}}!",
 		TextBody: "Hello {{.Name}},\nYour account is ready.",
 		HTMLBody: "<h1>Welcome, {{.Name}}!</h1><p>Your account is ready.</p>",
-	}
-
-	data := map[string]any{
-		"Name": "Alice",
-	}
-
-	email, err := Execute(tmpl, data)
+	}, map[string]any{"Name": "Alice"})
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("Execute: %v", err)
 	}
-
 	if email.Subject != "Welcome, Alice!" {
-		t.Errorf("expected subject 'Welcome, Alice!', got %q", email.Subject)
+		t.Errorf("subject = %q", email.Subject)
 	}
-	if !strings.Contains(email.TextBody, "Hello Alice,") {
-		t.Errorf("expected text body to contain 'Hello Alice,', got %q", email.TextBody)
-	}
-	if !strings.Contains(email.HTMLBody, "<h1>Welcome, Alice!</h1>") {
-		t.Errorf("expected HTML body to contain rendered name, got %q", email.HTMLBody)
-	}
+	assertContainsAll(t, email.TextBody, "Hello Alice,")
+	assertContainsAll(t, email.HTMLBody, "<h1>Welcome, Alice!</h1>")
 }
 
 func TestTemplateExecutionMultipleVariables(t *testing.T) {
-	tmpl := Template{
+	email, err := Execute(Template{
 		Subject:  "Order #{{.OrderID}} confirmed",
 		TextBody: "Hi {{.Name}}, your order of ${{.Amount}} is confirmed.",
 		HTMLBody: "<p>Hi {{.Name}}, your order of ${{.Amount}} is confirmed.</p>",
-	}
-
-	data := map[string]any{
-		"Name":    "Bob",
-		"OrderID": "12345",
-		"Amount":  "49.99",
-	}
-
-	email, err := Execute(tmpl, data)
+	}, map[string]any{"Name": "Bob", "OrderID": "12345", "Amount": "49.99"})
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("Execute: %v", err)
 	}
-
 	if email.Subject != "Order #12345 confirmed" {
-		t.Errorf("expected subject 'Order #12345 confirmed', got %q", email.Subject)
+		t.Errorf("subject = %q", email.Subject)
 	}
-	if !strings.Contains(email.TextBody, "Hi Bob,") {
-		t.Errorf("expected text body to contain 'Hi Bob,', got %q", email.TextBody)
+	assertContainsAll(t, email.TextBody, "Hi Bob,", "$49.99")
+}
+
+func TestTemplateExecutionSingleBody(t *testing.T) {
+	cases := []struct {
+		name               string
+		tmpl               Template
+		data               map[string]any
+		wantText, wantHTML string
+	}{
+		{"TextOnly", Template{Subject: "Hello {{.Name}}", TextBody: "Text only body for {{.Name}}."}, map[string]any{"Name": "Charlie"}, "Text only body for Charlie.", ""},
+		{"HTMLOnly", Template{Subject: "HTML Only", HTMLBody: "<p>Hello {{.Name}}</p>"}, map[string]any{"Name": "Dave"}, "", "<p>Hello Dave</p>"},
 	}
-	if !strings.Contains(email.TextBody, "$49.99") {
-		t.Errorf("expected text body to contain '$49.99', got %q", email.TextBody)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			email, err := Execute(tc.tmpl, tc.data)
+			if err != nil {
+				t.Fatalf("Execute: %v", err)
+			}
+			if email.TextBody != tc.wantText || email.HTMLBody != tc.wantHTML {
+				t.Errorf("got (%q, %q), want (%q, %q)", email.TextBody, email.HTMLBody, tc.wantText, tc.wantHTML)
+			}
+		})
 	}
 }
 
-func TestTemplateExecutionTextOnly(t *testing.T) {
-	tmpl := Template{
-		Subject:  "Hello {{.Name}}",
-		TextBody: "Text only body for {{.Name}}.",
-	}
-
-	data := map[string]any{"Name": "Charlie"}
-
-	email, err := Execute(tmpl, data)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	if email.TextBody != "Text only body for Charlie." {
-		t.Errorf("expected text body, got %q", email.TextBody)
-	}
-	if email.HTMLBody != "" {
-		t.Errorf("expected empty HTML body, got %q", email.HTMLBody)
-	}
-}
-
-func TestTemplateExecutionHTMLOnly(t *testing.T) {
-	tmpl := Template{
-		Subject:  "HTML Only",
-		HTMLBody: "<p>Hello {{.Name}}</p>",
-	}
-
-	data := map[string]any{"Name": "Dave"}
-
-	email, err := Execute(tmpl, data)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	if email.TextBody != "" {
-		t.Errorf("expected empty text body, got %q", email.TextBody)
-	}
-	if email.HTMLBody != "<p>Hello Dave</p>" {
-		t.Errorf("expected HTML body, got %q", email.HTMLBody)
+func writeFiles(t *testing.T, dir string, files map[string]string) {
+	t.Helper()
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
 func TestLoadFromDir(t *testing.T) {
-	// Create a temporary directory with template files.
 	dir := t.TempDir()
-
-	// Write a welcome template pair.
-	txtContent := "Subject: Welcome!\nHello {{.Name}}, welcome aboard!"
-	if err := os.WriteFile(filepath.Join(dir, "welcome.txt"), []byte(txtContent), 0644); err != nil {
-		t.Fatalf("failed to write template file: %v", err)
-	}
-
-	htmlContent := "<h1>Welcome!</h1><p>Hello {{.Name}}, welcome aboard!</p>"
-	if err := os.WriteFile(filepath.Join(dir, "welcome.html"), []byte(htmlContent), 0644); err != nil {
-		t.Fatalf("failed to write template file: %v", err)
-	}
-
+	writeFiles(t, dir, map[string]string{
+		"welcome.txt":  "Subject: Welcome!\nHello {{.Name}}, welcome aboard!",
+		"welcome.html": "<h1>Welcome!</h1><p>Hello {{.Name}}, welcome aboard!</p>",
+	})
 	templates, err := LoadFromDir(dir)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	if err != nil || len(templates) != 1 {
+		t.Fatalf("LoadFromDir = %v, %v", templates, err)
 	}
-
-	if len(templates) != 1 {
-		t.Fatalf("expected 1 template, got %d", len(templates))
-	}
-
 	tmpl, ok := templates["welcome"]
-	if !ok {
-		t.Fatal("expected template named 'welcome'")
+	if !ok || tmpl.Subject != "Welcome!" {
+		t.Fatalf("welcome = %+v (ok=%v)", tmpl, ok)
 	}
-
-	if tmpl.Subject != "Welcome!" {
-		t.Errorf("expected subject 'Welcome!', got %q", tmpl.Subject)
-	}
-	if !strings.Contains(tmpl.TextBody, "Hello {{.Name}}") {
-		t.Errorf("expected text body to contain template syntax, got %q", tmpl.TextBody)
-	}
-	if !strings.Contains(tmpl.HTMLBody, "<h1>Welcome!</h1>") {
-		t.Errorf("expected HTML body to contain h1 tag, got %q", tmpl.HTMLBody)
-	}
+	assertContainsAll(t, tmpl.TextBody, "Hello {{.Name}}")
+	assertContainsAll(t, tmpl.HTMLBody, "<h1>Welcome!</h1>")
 }
 
 func TestLoadFromDirWithSubjectFile(t *testing.T) {
 	dir := t.TempDir()
-
-	if err := os.WriteFile(filepath.Join(dir, "reset.subject"), []byte("Password Reset"), 0644); err != nil {
-		t.Fatalf("failed to write subject file: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "reset.txt"), []byte("Click here to reset: {{.URL}}"), 0644); err != nil {
-		t.Fatalf("failed to write template file: %v", err)
-	}
-
+	writeFiles(t, dir, map[string]string{
+		"reset.subject": "Password Reset",
+		"reset.txt":     "Click here to reset: {{.URL}}",
+	})
 	templates, err := LoadFromDir(dir)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatal(err)
 	}
-
-	tmpl, ok := templates["reset"]
-	if !ok {
-		t.Fatal("expected template named 'reset'")
-	}
-	if tmpl.Subject != "Password Reset" {
-		t.Errorf("expected subject 'Password Reset', got %q", tmpl.Subject)
+	if tmpl, ok := templates["reset"]; !ok || tmpl.Subject != "Password Reset" {
+		t.Fatalf("reset = %+v (ok=%v)", tmpl, ok)
 	}
 }
 
 func TestLoadFromDirEmpty(t *testing.T) {
 	dir := t.TempDir()
-	_, err := LoadFromDir(dir)
-	if err == nil {
-		t.Error("expected error for empty directory")
+	writeFiles(t, dir, map[string]string{"README.md": "x"})
+	if err := os.Mkdir(filepath.Join(dir, "sub.txt"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadFromDir(dir)
+	if err == nil || got != nil || !strings.Contains(err.Error(), "no templates found in "+dir) {
+		t.Fatalf("LoadFromDir(empty) = %v, %v", got, err)
 	}
 }
 
 func TestLoadFromDirNonexistent(t *testing.T) {
-	_, err := LoadFromDir("/nonexistent/path")
-	if err == nil {
-		t.Error("expected error for nonexistent directory")
+	dir := filepath.Join(t.TempDir(), "missing")
+	got, err := LoadFromDir(dir)
+	if err == nil || got != nil || !errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), dir) {
+		t.Fatalf("LoadFromDir(missing) = %v, %v", got, err)
 	}
 }
 
 func TestLoadFromDirHTMLOnly(t *testing.T) {
 	dir := t.TempDir()
-
-	htmlContent := "Subject: HTML Only\n<p>Hello {{.Name}}</p>"
-	if err := os.WriteFile(filepath.Join(dir, "promo.html"), []byte(htmlContent), 0644); err != nil {
-		t.Fatalf("failed to write template file: %v", err)
-	}
-
+	writeFiles(t, dir, map[string]string{"promo.html": "Subject: HTML Only\n<p>Hello {{.Name}}</p>"})
 	templates, err := LoadFromDir(dir)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatal(err)
 	}
-
 	tmpl, ok := templates["promo"]
-	if !ok {
-		t.Fatal("expected template named 'promo'")
+	if !ok || tmpl.TextBody != "" || !strings.Contains(tmpl.HTMLBody, "<p>Hello {{.Name}}</p>") {
+		t.Fatalf("promo = %+v (ok=%v)", tmpl, ok)
 	}
-	if tmpl.TextBody != "" {
-		t.Errorf("expected empty text body, got %q", tmpl.TextBody)
+}
+
+func TestLoadFromFSCRLFSubject(t *testing.T) {
+	templates, err := LoadFromFS(fstest.MapFS{
+		"welcome.txt":  {Data: []byte("Subject: Welcome {{.Name}}\r\nHello {{.Name}},\r\nwelcome aboard.\r\n")},
+		"receipt.html": {Data: []byte("Subject: Your receipt\r\n<p>Thanks</p>\r\n")},
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(tmpl.HTMLBody, "<p>Hello {{.Name}}</p>") {
-		t.Errorf("expected HTML body, got %q", tmpl.HTMLBody)
+	welcome := templates["welcome"]
+	if welcome.Subject != "Welcome {{.Name}}" || welcome.TextBody != "Hello {{.Name}},\r\nwelcome aboard.\r\n" || templates["receipt"].Subject != "Your receipt" {
+		t.Fatalf("templates = %+v", templates)
+	}
+	email, err := Execute(welcome, map[string]any{"Name": "Ada"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	email.From, email.To = "a@example.com", []string{"b@example.com"}
+	mustBuild(t, email)
+}
+
+func TestLoadPairedTemplateSubjects(t *testing.T) {
+	cases := []struct {
+		name, text, html, subject string
+		want                      Template
+	}{
+		{"text subject wins", "Subject: Text subject\nplain body", "Subject: HTML subject\n<p>HTML body</p>", "",
+			Template{Subject: "Text subject", TextBody: "plain body", HTMLBody: "<p>HTML body</p>"}},
+		{"subject file wins with CRLF", "Subject: Text subject\r\nplain body\r\n", "Subject: HTML subject\r\n<p>HTML body</p>\r\n", " File subject\r\n",
+			Template{Subject: "File subject", TextBody: "plain body\r\n", HTMLBody: "<p>HTML body</p>\r\n"}},
+		{"fall back to HTML subject", "Subject: \nplain body", "Subject: HTML subject\r\n<p>HTML body</p>\r\n", "",
+			Template{Subject: "HTML subject", TextBody: "plain body", HTMLBody: "<p>HTML body</p>\r\n"}},
+		{"HTML without a leading subject is unchanged", "Subject: Text subject\nplain body", "\r\nSubject: HTML content\r\n<p>HTML body</p>\r\n", "",
+			Template{Subject: "Text subject", TextBody: "plain body", HTMLBody: "\r\nSubject: HTML content\r\n<p>HTML body</p>\r\n"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			files := fstest.MapFS{"welcome.txt": {Data: []byte(tc.text)}, "welcome.html": {Data: []byte(tc.html)}}
+			if tc.subject != "" {
+				files["welcome.subject"] = &fstest.MapFile{Data: []byte(tc.subject)}
+			}
+			check := func(t *testing.T, templates map[string]Template, err error) {
+				t.Helper()
+				if err != nil || templates["welcome"] != tc.want {
+					t.Fatalf("got %#v (%v), want %#v", templates["welcome"], err, tc.want)
+				}
+			}
+			t.Run("dir", func(t *testing.T) {
+				dir := t.TempDir()
+				if err := os.CopyFS(dir, files); err != nil {
+					t.Fatal(err)
+				}
+				tmpls, err := LoadFromDir(dir)
+				check(t, tmpls, err)
+			})
+			t.Run("fs", func(t *testing.T) {
+				tmpls, err := LoadFromFS(files)
+				check(t, tmpls, err)
+			})
+		})
+	}
+}
+
+func TestLoadFromFSUTF8BOM(t *testing.T) {
+	templates, err := LoadFromFS(fstest.MapFS{
+		"welcome.txt":  {Data: []byte("\ufeffSubject: Welcome\nHello\n")},
+		"welcome.html": {Data: []byte("\ufeff<p>Hello</p>")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := templates["welcome"]; got.Subject != "Welcome" || got.TextBody != "Hello\n" || got.HTMLBody != "<p>Hello</p>" {
+		t.Fatalf("template = %+v", got)
 	}
 }
 
@@ -415,266 +307,122 @@ func TestSMTPConfigValidation(t *testing.T) {
 		config  SMTPConfig
 		wantErr bool
 	}{
-		{
-			name: "valid config",
-			config: SMTPConfig{
-				Host:     "smtp.example.com",
-				Port:     587,
-				Username: "user@example.com",
-				Password: "password", // not-a-secret: dummy SMTP fixture
-				UseTLS:   false,
-			},
-			wantErr: false,
-		},
-		{
-			name: "missing host",
-			config: SMTPConfig{
-				Port:     587,
-				Username: "user@example.com",
-				Password: "password", // not-a-secret: dummy SMTP fixture
-			},
-			wantErr: true,
-		},
-		{
-			name: "port zero",
-			config: SMTPConfig{
-				Host: "smtp.example.com",
-				Port: 0,
-			},
-			wantErr: true,
-		},
-		{
-			name: "port too large",
-			config: SMTPConfig{
-				Host: "smtp.example.com",
-				Port: 70000,
-			},
-			wantErr: true,
-		},
-		{
-			name: "valid with TLS",
-			config: SMTPConfig{
-				Host:   "smtp.gmail.com",
-				Port:   465,
-				UseTLS: true,
-			},
-			wantErr: false,
-		},
-		{
-			name: "valid without auth",
-			config: SMTPConfig{
-				Host: "localhost",
-				Port: 1025,
-			},
-			wantErr: false,
-		},
+		{"valid config", SMTPConfig{Host: "smtp.example.com", Port: 587, Username: "user@example.com", Password: "password"}, false}, // not-a-secret: dummy SMTP fixture
+		{"missing host", SMTPConfig{Port: 587, Username: "user@example.com", Password: "password"}, true},                            // not-a-secret: dummy SMTP fixture
+		{"port zero", SMTPConfig{Host: "smtp.example.com", Port: 0}, true},
+		{"port too large", SMTPConfig{Host: "smtp.example.com", Port: 70000}, true},
+		{"valid with TLS", SMTPConfig{Host: "smtp.gmail.com", Port: 465, UseTLS: true}, false},
+		{"valid without auth", SMTPConfig{Host: "localhost", Port: 1025}, false},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := tt.config.Validate()
-			if (err != nil) != tt.wantErr {
-				t.Errorf("Validate() error = %v, wantErr %v", err, tt.wantErr)
+			if err := tt.config.Validate(); (err != nil) != tt.wantErr {
+				t.Errorf("Validate() = %v, wantErr %v", err, tt.wantErr)
 			}
 		})
 	}
 }
 
 func TestSMTPConfigAddr(t *testing.T) {
-	config := SMTPConfig{Host: "smtp.example.com", Port: 587}
-	expected := "smtp.example.com:587"
-	if config.addr() != expected {
-		t.Errorf("expected %q, got %q", expected, config.addr())
+	if got := (SMTPConfig{Host: "smtp.example.com", Port: 587}).addr(); got != "smtp.example.com:587" {
+		t.Errorf("addr() = %q", got)
 	}
 }
 
 func TestSMTPSenderNew(t *testing.T) {
-	config := SMTPConfig{
-		Host: "smtp.example.com",
-		Port: 587,
-	}
-	sender := NewSMTPSender(config)
-	if sender == nil {
-		t.Fatal("expected non-nil SMTPSender")
-	}
-	if sender.config.Host != "smtp.example.com" {
-		t.Errorf("expected host smtp.example.com, got %s", sender.config.Host)
+	sender := NewSMTPSender(SMTPConfig{Host: "smtp.example.com", Port: 587})
+	if sender == nil || sender.config.Host != "smtp.example.com" {
+		t.Fatalf("sender = %#v", sender)
 	}
 }
 
 func TestSMTPSenderNoRecipients(t *testing.T) {
-	sender := NewSMTPSender(SMTPConfig{
-		Host: "localhost",
-		Port: 1025,
-	})
-
-	email := Email{
-		From:    "sender@example.com",
-		Subject: "No recipients",
-	}
-
-	err := sender.Send(context.Background(), email)
-	if err == nil {
-		t.Error("expected error for no recipients")
-	}
-	if !strings.Contains(err.Error(), "at least one recipient") {
-		t.Errorf("expected recipient error, got %v", err)
+	sender := NewSMTPSender(SMTPConfig{Host: "localhost", Port: 1025})
+	err := sender.Send(context.Background(), Email{From: "sender@example.com", Subject: "No recipients"})
+	if err == nil || !strings.Contains(err.Error(), "at least one recipient") {
+		t.Errorf("Send = %v, want recipient error", err)
 	}
 }
 
 func TestAttachmentEncoding(t *testing.T) {
-	// Test that attachments are correctly base64-encoded in the message.
-	email := Email{
-		From:     "sender@example.com",
-		To:       []string{"alice@example.com"},
-		Subject:  "Test Attachments",
-		TextBody: "See attached.",
-		Attachments: []Attachment{
-			{
-				Filename:    "hello.txt",
-				Content:     []byte("Hello, World!"),
-				ContentType: "text/plain",
-			},
-		},
-	}
-
-	msg, err := buildMessage(email)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	msgStr := string(msg)
-
-	// Verify base64-encoded content is present.
-	expected := base64.StdEncoding.EncodeToString([]byte("Hello, World!"))
-	if !strings.Contains(msgStr, expected) {
-		t.Errorf("expected base64 content %q in message, got %s", expected, msgStr)
-	}
-
-	// Verify attachment headers.
-	if !strings.Contains(msgStr, `name="hello.txt"`) {
-		t.Error("expected attachment filename in message")
-	}
-	if !strings.Contains(msgStr, "text/plain") {
-		t.Error("expected text/plain content type in message")
-	}
-	if !strings.Contains(msgStr, "Content-Transfer-Encoding: base64") {
-		t.Error("expected base64 transfer encoding in message")
-	}
+	wire := string(mustBuild(t, Email{
+		From: "sender@example.com", To: []string{"alice@example.com"}, Subject: "Test Attachments", TextBody: "See attached.",
+		Attachments: []Attachment{{Filename: "hello.txt", Content: []byte("Hello, World!"), ContentType: "text/plain"}},
+	}))
+	assertContainsAll(t, wire, base64.StdEncoding.EncodeToString([]byte("Hello, World!")), `name="hello.txt"`, "text/plain", "Content-Transfer-Encoding: base64")
 }
 
 func TestBuildMessageSimple(t *testing.T) {
-	email := Email{
-		From:     "sender@example.com",
-		To:       []string{"alice@example.com"},
-		Subject:  "Simple",
-		TextBody: "Just text.",
-	}
-
-	msg, err := buildMessage(email)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	msgStr := string(msg)
-	if !strings.Contains(msgStr, "From: sender@example.com") {
-		t.Error("expected From header")
-	}
-	if !strings.Contains(msgStr, "To: alice@example.com") {
-		t.Error("expected To header")
-	}
-	if !strings.Contains(msgStr, "Subject: Simple") {
-		t.Error("expected Subject header")
-	}
-	if !strings.Contains(msgStr, "Just text.") {
-		t.Error("expected text body")
-	}
+	wire := string(mustBuild(t, Email{From: "sender@example.com", To: []string{"alice@example.com"}, Subject: "Simple", TextBody: "Just text."}))
+	assertContainsAll(t, wire, "From: sender@example.com", "To: alice@example.com", "Subject: Simple", "Just text.")
+	t.Run("minimal", func(t *testing.T) {
+		wire := string(mustBuild(t, Email{From: "sender@example.com", To: []string{"alice@example.com"}, Subject: "Minimal"}))
+		assertContainsAll(t, wire, "From: sender@example.com", "To: alice@example.com", "Subject: Minimal")
+		assertContainsNone(t, wire, "\r\nCc:", "\r\nBcc:", "multipart/", "Content-Disposition:")
+	})
 }
 
 func TestBuildMessageWithCC(t *testing.T) {
-	email := Email{
-		From:    "sender@example.com",
-		To:      []string{"alice@example.com"},
-		CC:      []string{"bob@example.com"},
-		Subject: "With CC",
-	}
-
-	msg, err := buildMessage(email)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	msgStr := string(msg)
-	if !strings.Contains(msgStr, "Cc: bob@example.com") {
-		t.Error("expected Cc header")
-	}
+	wire := string(mustBuild(t, Email{From: "sender@example.com", To: []string{"alice@example.com"}, CC: []string{"bob@example.com"}, Subject: "With CC"}))
+	assertContainsAll(t, wire, "Cc: bob@example.com")
 }
 
 func TestBuildMessageCustomHeaders(t *testing.T) {
-	email := Email{
-		From:    "sender@example.com",
-		To:      []string{"alice@example.com"},
-		Subject: "Custom Headers",
-		Headers: map[string]string{
-			"X-Mailer":   "GoFastr",
-			"X-Priority": "1",
-		},
-	}
-
-	msg, err := buildMessage(email)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	msgStr := string(msg)
-	if !strings.Contains(msgStr, "X-Mailer: GoFastr") {
-		t.Error("expected X-Mailer header")
-	}
-	if !strings.Contains(msgStr, "X-Priority: 1") {
-		t.Error("expected X-Priority header")
-	}
+	wire := string(mustBuild(t, Email{
+		From: "sender@example.com", To: []string{"alice@example.com"}, Subject: "Custom Headers",
+		Headers: map[string]string{"X-Mailer": "GoFastr", "X-Priority": "1"},
+	}))
+	assertContainsAll(t, wire, "X-Mailer: GoFastr", "X-Priority: 1")
 }
 
 func TestBuildMessageMultipart(t *testing.T) {
-	email := Email{
-		From:     "sender@example.com",
-		To:       []string{"alice@example.com"},
-		Subject:  "Multipart",
-		TextBody: "Plain text version.",
-		HTMLBody: "<p>HTML version.</p>",
-	}
+	wire := string(mustBuild(t, Email{
+		From: "sender@example.com", To: []string{"alice@example.com"}, Subject: "Multipart",
+		TextBody: "Plain text version.", HTMLBody: "<p>HTML version.</p>",
+	}))
+	assertContainsAll(t, wire, "Content-Type: multipart/alternative;", "Plain text version.", "<p>HTML version.</p>")
+	assertContainsNone(t, wire, "multipart/mixed")
+	t.Run("populated", func(t *testing.T) {
+		wire := string(mustBuild(t, Email{
+			From: "sender@example.com", To: []string{"alice@example.com", "bob@example.com"},
+			CC: []string{"cc@example.com"}, BCC: []string{"bcc@example.com"},
+			Subject: "Test Subject", TextBody: "Hello, World!", HTMLBody: "<h1>Hello, World!</h1>",
+			Attachments: []Attachment{{Filename: "test.txt", Content: []byte("test content"), ContentType: "text/plain"}},
+			Headers:     map[string]string{"X-Custom": "value"},
+		}))
+		assertContainsAll(t, wire,
+			"From: sender@example.com", "To: alice@example.com, bob@example.com",
+			"Cc: cc@example.com", "Subject: Test Subject", "X-Custom: value",
+			"multipart/mixed", "multipart/alternative", "\r\nHello, World!\r\n", "<h1>Hello, World!</h1>",
+			`Content-Disposition: attachment; filename="test.txt"`,
+			base64.StdEncoding.EncodeToString([]byte("test content")),
+		)
+		assertContainsNone(t, wire, "bcc@example.com")
+	})
+}
 
-	msg, err := buildMessage(email)
+func TestSMTPAgentExampleCompiles(t *testing.T) {
+	document, err := os.ReadFile("agents.md")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatal(err)
 	}
-
-	msgStr := string(msg)
-	if !strings.Contains(msgStr, "Content-Type: multipart/alternative;") || strings.Contains(msgStr, "multipart/mixed") {
-		t.Error("text+HTML with no attachments must be a lone multipart/alternative")
+	_, section, ok1 := strings.Cut(string(document), "**Shape (prod, SMTP):**")
+	_, section, ok2 := strings.Cut(section, "```go\n")
+	snippet, _, ok3 := strings.Cut(section, "```")
+	if !ok1 || !ok2 || !ok3 {
+		t.Fatal("SMTP example missing or malformed in agents.md")
 	}
-	if !strings.Contains(msgStr, "Plain text version.") {
-		t.Error("expected text body in multipart message")
+	source := "package sample\nimport \"github.com/DonaldMurillo/gofastr/battery/email\"\nfunc sample(u, p string) {\n" + snippet + "\n_ = s\n}\n"
+	filename := filepath.Join(t.TempDir(), "sample_test.go")
+	if err := os.WriteFile(filename, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(msgStr, "<p>HTML version.</p>") {
-		t.Error("expected HTML body in multipart message")
-	}
-}
-
-func TestErrSendFailed(t *testing.T) {
-	err := fmt.Errorf("%w: something went wrong", ErrSendFailed)
-	if !IsErrSendFailed(err) {
-		t.Error("expected error to match ErrSendFailed")
+	if output, err := exec.CommandContext(t.Context(), "go", "test", "-run", "^$", filename).CombinedOutput(); err != nil {
+		t.Fatalf("SMTP example does not compile: %v\n%s", err, output)
 	}
 }
 
-func TestSenderInterface(t *testing.T) {
-	// Verify both SMTPSender and LogSender implement Sender.
-	var _ Sender = (*SMTPSender)(nil)
-	var _ Sender = (*LogSender)(nil)
-}
-
-// IsErrSendFailed checks if an error wraps ErrSendFailed.
-func IsErrSendFailed(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "email: send failed")
-}
+var (
+	_ Sender = (*SMTPSender)(nil)
+	_ Sender = (*LogSender)(nil)
+)

@@ -6,52 +6,34 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"log"
+	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
+	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/migrate"
 )
 
-// ErrTableRestored marks a table change that failed and left the table
-// as it was, rows and indexes included: a RebuildTable that put the
-// table back, or a DropTable SQLite refused. The database still holds
-// what it held before the edit.
+// ErrTableRestored marks a failed table change whose prior table and indexes were left intact.
 var ErrTableRestored = errors.New("kiln/db: the table was put back as it was")
 
-// DropColumns removes columns an edit took off an entity. Migrate only
-// adds, so a dropped field's column stayed, and a NOT NULL one refused
-// every later insert. SQLite's DROP COLUMN refuses a UNIQUE, key,
-// indexed or foreign-key column; the first refusal rebuilds the table
-// from the registry instead (RebuildTable), which takes every dropped
-// column at once. The drops run in one transaction that rolls back
-// before a rebuild, so a rebuild that puts the table back puts back
-// every column. A column the table does not have is skipped.
+// DropColumns removes cols from table, falling back to RebuildTable when SQLite refuses DROP COLUMN.
 func DropColumns(d *sql.DB, registry *framework.Registry, table string, cols []string) error {
-	t, err := query.SafeIdent(table)
+	t, err := MainName(table)
 	if err != nil {
 		return fmt.Errorf("kiln/db: drop columns: %w", err)
 	}
 	ctx := context.Background()
-	live, err := orderedColumns(ctx, d, t)
-	if err != nil {
-		return err
-	}
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("kiln/db: drop columns: %w", err)
 	}
 	defer tx.Rollback()
-	for _, c := range cols {
-		i := indexFold(live, c)
-		if i < 0 {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, "ALTER TABLE "+query.QuoteFolded(t)+" DROP COLUMN "+query.QuoteFolded(live[i])); err != nil {
-			// Released before the rebuild, which needs a connection of
-			// its own from a pool that may hold one.
-			_ = tx.Rollback()
-			return RebuildTable(d, registry, t)
-		}
+	if err := dropInPlace(ctx, tx, t, cols); err != nil {
+		_ = tx.Rollback()
+		return RebuildTable(d, registry, t)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("kiln/db: drop columns: %w", err)
@@ -59,74 +41,270 @@ func DropColumns(d *sql.DB, registry *framework.Registry, table string, cols []s
 	return nil
 }
 
-// RebuildTable recreates table from the registry and copies its rows
-// across. SQLite has no ALTER that drops a NOT NULL or a UNIQUE, so an
-// edit that relaxes a column, or drops one DROP COLUMN refuses, needs
-// the table rebuilt. The old table is renamed aside and its indexes
-// dropped, Migrate creates the declared table with its indexes, and the
-// columns both share copy over in one transaction before the old table
-// goes. Any failure after the rename puts the old table back under its
-// name with its indexes, and the error wraps ErrTableRestored. Rows the
-// declared table refuses (a NULL in a NOT NULL column, a duplicate under
-// UNIQUE) fail it that way.
-func RebuildTable(d *sql.DB, registry *framework.Registry, table string) error {
-	t, err := query.SafeIdent(table)
+func dropInPlace(ctx context.Context, tx *sql.Tx, table string, cols []string) error {
+	live, err := orderedColumns(ctx, tx, table)
 	if err != nil {
-		return fmt.Errorf("kiln/db: rebuild: %w", err)
-	}
-	// The set-aside name is built by prefixing; a schema-qualified name
-	// would put the prefix on the schema.
-	if strings.Contains(t, ".") {
-		return fmt.Errorf("kiln/db: rebuild %s: a schema-qualified table is not rebuilt", t)
-	}
-	aside := "_kiln_rebuild_" + t
-	ctx := context.Background()
-	var indexes []string
-	moved := false
-	err = onAlterConn(ctx, d, func(conn *sql.Conn) error {
-		names, sqls, err := explicitIndexes(ctx, conn, t)
-		if err != nil {
-			return err
-		}
-		indexes = sqls
-		if _, err := conn.ExecContext(ctx, "ALTER TABLE "+query.QuoteFolded(t)+" RENAME TO "+query.QuoteFolded(aside)); err != nil {
-			return fmt.Errorf("kiln/db: rebuild %s: set aside: %w", t, err)
-		}
-		moved = true
-		// The indexes went with the renamed table under their own names,
-		// and Migrate's CREATE INDEX IF NOT EXISTS would find them there.
-		for _, n := range names {
-			if _, err := conn.ExecContext(ctx, "DROP INDEX "+query.QuoteFolded(n)); err != nil {
-				return fmt.Errorf("kiln/db: rebuild %s: drop index %s: %w", t, n, err)
-			}
-		}
-		return nil
-	})
-	if err == nil {
-		if err = Migrate(d, registry); err != nil {
-			err = fmt.Errorf("kiln/db: rebuild %s: create: %w", t, err)
-		}
-	}
-	if err == nil {
-		err = onAlterConn(ctx, d, func(conn *sql.Conn) error { return copyAcross(ctx, conn, t, aside) })
-	}
-	if err == nil || !moved {
 		return err
 	}
-	if perr := onAlterConn(ctx, d, func(conn *sql.Conn) error { return putBack(ctx, conn, t, aside, indexes) }); perr != nil {
+	for _, c := range cols {
+		i := indexFold(live, c)
+		if i < 0 {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, "ALTER TABLE "+query.QuoteFolded(table)+" DROP COLUMN "+query.QuoteFolded(live[i])); err != nil {
+			return fmt.Errorf("kiln/db: drop column %s.%s: %w", table, c, err)
+		}
+	}
+	return nil
+}
+
+// RebuildTable recreates table from registry, copying shared columns and restoring on failure.
+func RebuildTable(d *sql.DB, registry *framework.Registry, table string) error {
+	return rebuildTables(d, registry, []tableMove{{from: table, to: table}}, nil)
+}
+
+type tableMove struct {
+	from, to string
+	loose    bool // a required column some row has no value for stays nullable
+	moved    bool
+	indexes  []string
+}
+
+func (m *tableMove) aside() string { return "_kiln_rebuild_" + m.from }
+
+// MainName returns a table or index name without a leading "main.", or an error for a name SQLite's main schema cannot hold.
+func MainName(name string) (string, error) {
+	t, err := query.SafeIdent(name)
+	if err != nil {
+		return "", err
+	}
+	if schema, bare, ok := strings.Cut(t, "."); ok && strings.EqualFold(schema, "main") {
+		t = bare
+	}
+	if strings.Contains(t, ".") {
+		return "", fmt.Errorf("%s: a table outside the main schema is not rebuilt", t)
+	}
+	return t, nil
+}
+
+func (m *tableMove) resolve() (err error) {
+	if m.from, err = MainName(m.from); err == nil {
+		m.to, err = MainName(m.to)
+	}
+	return err
+}
+
+// rebuildTables leaves out each foreign key a moved row breaks: the key waits for the next reload, and registry keeps its relation.
+func rebuildTables(d *sql.DB, registry *framework.Registry, moves []tableMove, drops []string) error {
+	for _, e := range registry.All() {
+		declared := e.Config.Relations
+		defer func() { e.Config.Relations = declared }()
+	}
+	for {
+		err := tryRebuild(d, registry, slices.Clone(moves), drops)
+		var orphan *orphanRow
+		if !errors.Is(err, ErrTableRestored) || !errors.As(err, &orphan) {
+			return err
+		}
+		log.Printf("%v; the foreign key waits for the next reload", orphan)
+		orphan.child.Config.Relations = slices.DeleteFunc(slices.Clone(orphan.child.Config.Relations), orphan.breaks)
+	}
+}
+
+type orphanRow struct {
+	child  *framework.Entity
+	column string
+}
+
+func (o *orphanRow) Error() string {
+	return fmt.Sprintf("kiln/db: a row of %s names a record in %s that is not there", o.child.GetTable(), o.column)
+}
+
+func (o *orphanRow) breaks(r framework.Relation) bool {
+	return r.Type == framework.RelManyToOne && indexFold(r.ForeignKey, o.column) >= 0
+}
+
+func tryRebuild(d *sql.DB, registry *framework.Registry, moves []tableMove, drops []string) error {
+	ctx := context.Background()
+	added, err := missingTables(ctx, d, registry)
+	if err == nil {
+		err = setTablesAside(ctx, d, moves)
+	}
+	if err == nil {
+		err = createTables(ctx, d, registry, moves)
+	}
+	if err == nil {
+		err = finishMoves(ctx, d, registry, moves, drops)
+	}
+	if err == nil {
+		return nil
+	}
+	if perr := putTablesBack(ctx, d, moves, added); perr != nil {
 		return errors.Join(err, perr)
 	}
 	return errors.Join(err, ErrTableRestored)
 }
 
-// copyAcross moves the rows of aside into the rebuilt table and drops
-// aside, in one transaction.
-func copyAcross(ctx context.Context, conn *sql.Conn, t, aside string) error {
-	newCols, err := orderedColumns(ctx, conn, t)
+// missingTables returns the tables registry declares and d lacks.
+func missingTables(ctx context.Context, d *sql.DB, registry *framework.Registry) (missing []string, err error) {
+	defer recoverTo(&err)
+	rows, err := listTables(ctx, d)
+	if err != nil {
+		return nil, err
+	}
+	for table := range migrate.SnapshotFromRegistry(registry, migrate.DialectSQLite).Tables {
+		t, err := MainName(table)
+		if err != nil {
+			return nil, fmt.Errorf("kiln/db: rebuild: %w", err)
+		}
+		if indexFold(rows, t) < 0 {
+			missing = append(missing, t)
+		}
+	}
+	return missing, nil
+}
+
+func createTables(ctx context.Context, d *sql.DB, registry *framework.Registry, moves []tableMove) error {
+	for _, e := range registry.All() {
+		declared := e.Config.Fields
+		defer func() { e.Config.Fields = declared }()
+		for _, m := range moves {
+			if t, err := MainName(e.GetTable()); err != nil || !m.loose || !strings.EqualFold(m.to, t) {
+				continue
+			}
+			loosened, err := m.loosen(ctx, d, e.Config.Fields)
+			if err != nil {
+				return err
+			}
+			e.Config.Fields = loosened
+		}
+	}
+	if err := Migrate(d, registry); err != nil {
+		return fmt.Errorf("kiln/db: create tables: %w", err)
+	}
+	return nil
+}
+
+func (m *tableMove) loosen(ctx context.Context, d *sql.DB, declared []schema.Field) ([]schema.Field, error) {
+	cols, err := orderedColumns(ctx, d, m.aside())
+	if err != nil {
+		return nil, err
+	}
+	fields := slices.Clone(declared)
+	for i, f := range fields {
+		if !f.Required {
+			continue
+		}
+		without := ""
+		if indexFold(cols, f.Name) >= 0 {
+			without = " WHERE " + query.QuoteFolded(f.Name) + " IS NULL"
+		} else if f.Default != nil {
+			continue
+		}
+		var lacks bool
+		if err := d.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM "+query.QuoteFolded(m.aside())+without+")").Scan(&lacks); err != nil {
+			return nil, fmt.Errorf("kiln/db: rebuild %s: read %s: %w", m.from, f.Name, err)
+		}
+		fields[i].Required = !lacks
+	}
+	return fields, nil
+}
+
+func setTablesAside(ctx context.Context, d *sql.DB, moves []tableMove) error {
+	if len(moves) == 0 {
+		return nil
+	}
+	for i := range moves {
+		if err := moves[i].resolve(); err != nil {
+			return fmt.Errorf("kiln/db: rebuild: %w", err)
+		}
+	}
+	return onAlterConn(ctx, d, func(conn *sql.Conn) error {
+		for i := range moves {
+			if err := moves[i].setAside(ctx, conn); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (m *tableMove) setAside(ctx context.Context, conn *sql.Conn) error {
+	names, sqls, err := explicitIndexes(ctx, conn, m.from)
 	if err != nil {
 		return err
 	}
-	oldCols, err := orderedColumns(ctx, conn, aside)
+	if err := renameTable(ctx, conn, m.from, m.aside()); err != nil {
+		return fmt.Errorf("kiln/db: rebuild %s: set aside: %w", m.from, err)
+	}
+	m.moved, m.indexes = true, sqls
+	for _, n := range names {
+		if _, err := conn.ExecContext(ctx, "DROP INDEX "+query.QuoteFolded(n)); err != nil {
+			return fmt.Errorf("kiln/db: rebuild %s: drop index %s: %w", m.from, n, err)
+		}
+	}
+	return nil
+}
+
+func finishMoves(ctx context.Context, d *sql.DB, registry *framework.Registry, moves []tableMove, drops []string) error {
+	if len(moves) == 0 && len(drops) == 0 {
+		return nil
+	}
+	return onAlterConn(ctx, d, func(conn *sql.Conn) error {
+		tx, err := conn.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("kiln/db: rebuild: %w", err)
+		}
+		defer tx.Rollback()
+		if err := moveRows(ctx, tx, moves, drops); err != nil {
+			return err
+		}
+		if err := findOrphan(ctx, tx, registry, moves); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("kiln/db: rebuild: %w", err)
+		}
+		return nil
+	})
+}
+
+func moveRows(ctx context.Context, tx *sql.Tx, moves []tableMove, drops []string) error {
+	for i := range moves {
+		if err := moves[i].copyAcross(ctx, tx); err != nil {
+			return err
+		}
+	}
+	return dropTables(ctx, tx, drops)
+}
+
+// findOrphan returns an *orphanRow for the first belongs-to relation a moved row breaks.
+func findOrphan(ctx context.Context, tx *sql.Tx, registry *framework.Registry, moves []tableMove) error {
+	for _, e := range registry.All() {
+		t, err := MainName(e.GetTable())
+		if err != nil || !slices.ContainsFunc(moves, func(m tableMove) bool { return strings.EqualFold(m.to, t) }) {
+			continue
+		}
+		columns, err := names(ctx, tx, `SELECT k."from" FROM pragma_foreign_key_check(?1) c JOIN pragma_foreign_key_list(?1) k ON k.id = c.fkid`, t)
+		if err != nil {
+			return fmt.Errorf("kiln/db: rebuild %s: check foreign keys: %w", t, err)
+		}
+		for _, c := range columns {
+			o := &orphanRow{child: e, column: c}
+			if slices.ContainsFunc(e.Config.Relations, o.breaks) {
+				return o
+			}
+		}
+	}
+	return nil
+}
+
+func (m *tableMove) copyAcross(ctx context.Context, tx *sql.Tx) error {
+	newCols, err := orderedColumns(ctx, tx, m.to)
+	if err != nil {
+		return err
+	}
+	oldCols, err := orderedColumns(ctx, tx, m.aside())
 	if err != nil {
 		return err
 	}
@@ -136,45 +314,51 @@ func copyAcross(ctx context.Context, conn *sql.Conn, t, aside string) error {
 			shared = append(shared, query.QuoteFolded(c))
 		}
 	}
-	tx, err := conn.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("kiln/db: rebuild %s: %w", t, err)
-	}
-	defer tx.Rollback()
 	list := strings.Join(shared, ", ")
-	if _, err := tx.ExecContext(ctx, "INSERT INTO "+query.QuoteFolded(t)+" ("+list+") SELECT "+list+" FROM "+query.QuoteFolded(aside)); err != nil {
-		return fmt.Errorf("kiln/db: rebuild %s: copy rows: %w", t, err)
+	if _, err := tx.ExecContext(ctx, "INSERT INTO "+query.QuoteFolded(m.to)+" ("+list+") SELECT "+list+" FROM "+query.QuoteFolded(m.aside())); err != nil {
+		return fmt.Errorf("kiln/db: rebuild %s: copy rows: %w", m.to, err)
 	}
-	if _, err := tx.ExecContext(ctx, "DROP TABLE "+query.QuoteFolded(aside)); err != nil {
-		return fmt.Errorf("kiln/db: rebuild %s: drop the old table: %w", t, err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("kiln/db: rebuild %s: %w", t, err)
+	if err := dropTable(ctx, tx, m.aside()); err != nil {
+		return fmt.Errorf("kiln/db: rebuild %s: drop the old table: %w", m.to, err)
 	}
 	return nil
 }
 
-// putBack undoes a rebuild that failed after the rename: the declared
-// table, if Migrate made it, is dropped, the old one takes its name
-// back, and its indexes are recreated from the SQL SQLite stored.
-func putBack(ctx context.Context, conn *sql.Conn, t, aside string, indexes []string) error {
-	if _, err := conn.ExecContext(ctx, "DROP TABLE IF EXISTS "+query.QuoteFolded(t)); err != nil {
-		return fmt.Errorf("kiln/db: put %s back: %w", t, err)
+func putTablesBack(ctx context.Context, d *sql.DB, moves []tableMove, added []string) error {
+	return onAlterConn(ctx, d, func(conn *sql.Conn) error {
+		errs := []error{dropTables(ctx, conn, added)}
+		for i := range moves {
+			if err := moves[i].putBack(ctx, conn); err != nil {
+				errs = append(errs, fmt.Errorf("kiln/db: put %s back: %w", moves[i].from, err))
+			}
+		}
+		return errors.Join(errs...)
+	})
+}
+
+func (m *tableMove) putBack(ctx context.Context, conn *sql.Conn) error {
+	if !m.moved {
+		return nil
 	}
-	if _, err := conn.ExecContext(ctx, "ALTER TABLE "+query.QuoteFolded(aside)+" RENAME TO "+query.QuoteFolded(t)); err != nil {
-		return fmt.Errorf("kiln/db: put %s back: %w", t, err)
+	if err := dropTable(ctx, conn, m.from); err != nil {
+		return err
 	}
-	for _, s := range indexes {
+	if err := renameTable(ctx, conn, m.aside(), m.from); err != nil {
+		return err
+	}
+	for _, s := range m.indexes {
 		if _, err := conn.ExecContext(ctx, s); err != nil {
-			return fmt.Errorf("kiln/db: put %s back: index: %w", t, err)
+			return fmt.Errorf("index: %w", err)
 		}
 	}
 	return nil
 }
 
-// explicitIndexes lists the CREATE INDEX indexes on t, names and SQL.
-// The indexes SQLite makes for a UNIQUE or PRIMARY KEY have no SQL and
-// stay with their table.
+func renameTable(ctx context.Context, conn *sql.Conn, from, to string) error {
+	_, err := conn.ExecContext(ctx, "ALTER TABLE "+query.QuoteFolded(from)+" RENAME TO "+query.QuoteFolded(to))
+	return err
+}
+
 func explicitIndexes(ctx context.Context, conn *sql.Conn, t string) (names, sqls []string, err error) {
 	rows, err := conn.QueryContext(ctx, `SELECT name, sql FROM sqlite_master WHERE type = 'index' AND lower(tbl_name) = lower(?) AND sql IS NOT NULL ORDER BY name`, t)
 	if err != nil {
@@ -198,29 +382,30 @@ type queryer interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
-// orderedColumns lists t's columns in table order.
 func orderedColumns(ctx context.Context, q queryer, t string) ([]string, error) {
-	rows, err := q.QueryContext(ctx, `SELECT name FROM pragma_table_info(?) ORDER BY cid`, t)
+	cols, err := names(ctx, q, `SELECT name FROM pragma_table_info(?) ORDER BY cid`, t)
 	if err != nil {
-		return nil, fmt.Errorf("kiln/db: columns of %s: %w", t, err)
-	}
-	defer rows.Close()
-	var cols []string
-	for rows.Next() {
-		var c string
-		if err := rows.Scan(&c); err != nil {
-			return nil, fmt.Errorf("kiln/db: columns of %s: %w", t, err)
-		}
-		cols = append(cols, c)
-	}
-	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("kiln/db: columns of %s: %w", t, err)
 	}
 	return cols, nil
 }
 
-// indexFold finds name in cols the way SQLite matches identifiers,
-// without ASCII case.
+func names(ctx context.Context, q queryer, stmt string, args ...any) (out []string, err error) {
+	rows, err := q.QueryContext(ctx, stmt, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
 func indexFold(cols []string, name string) int {
 	for i, c := range cols {
 		if strings.EqualFold(c, name) {
@@ -230,20 +415,11 @@ func indexFold(cols []string, name string) int {
 	return -1
 }
 
-// alterPragmas are the settings a rebuild runs under. Foreign keys off,
-// so moving and dropping a table checks no rows and runs no ON DELETE
-// action. legacy_alter_table on, so renaming the old table aside leaves
-// the REFERENCES clauses of the tables pointing at it alone: with it off,
-// SQLite rewrites them to the new name, and they would follow the old
-// table out.
 var alterPragmas = []struct {
 	name string
 	set  int
 }{{"foreign_keys", 0}, {"legacy_alter_table", 1}}
 
-// onAlterConn runs fn on one connection under alterPragmas, then sets
-// each pragma back and reads it back. A connection whose settings
-// cannot be confirmed is discarded, never returned to the pool.
 func onAlterConn(ctx context.Context, d *sql.DB, fn func(*sql.Conn) error) error {
 	conn, err := d.Conn(ctx)
 	if err != nil {

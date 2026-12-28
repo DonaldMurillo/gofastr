@@ -1,0 +1,194 @@
+primitive: crud.reader
+summary: The scoped Reader, App.Reader and CrudHandler.Reader, which reads an entity, its relation counts and its events as a GET by the caller would, mounted or not, and an entity with CRUD off only when it sets Exposure.Reader.
+code:
+  - framework/crud/reader.go
+  - framework/crud/relation_batch.go
+  - framework/reader.go
+docs:
+  - framework/docs/content/hooks-and-transactions.md
+invariants:
+  - id: reader-runs-the-route-gates
+    rule: Every Reader method runs scopeGate before its query, the list route's or for Get the record's; a refused Get answers the same not-found error as a missing row, and every other method an error wrapping ErrForbidden, on an empty page or id list too.
+    enforced_by:
+      - test: framework/crud.TestReaderRefusesWhatTheRouteRefuses
+      - test: framework/crud.TestCountRelatedRefusalWrapsForbidden
+      - test: framework.TestAppReaderReadsAHeadlessEntity
+  - id: reader-reads-through-every-row-scope
+    rule: Reader reads run under WithReadHooks, so owner, tenant, ReadScope, soft delete and the Before hooks hide a row from Get, List, Count, Exists and ProjectEvent alike, and Get, List and ProjectEvent mask and run the After hooks.
+    enforced_by:
+      - test: framework/crud.TestReaderHidesEveryScopedRow
+      - test: framework/crud.TestReaderRunsMasksAndAfterHooks
+      - test: framework/crud.TestReaderEmptyEntity
+      - test: framework/crud.TestPGReaderHidesScopedRowsAndCounts
+  - id: hooks-never-see-the-reader-mark
+    rule: hookCtx clears the Reader's mark along with the read-hook opt-in, so a hook or Mask never runs as a Reader read.
+    enforced_by:
+      - test: framework/crud.TestReaderRunsMasksAndAfterHooks
+  - id: relation-counts-count-readable-rows
+    rule: CountRelated counts only target rows passing the target's list gates, scopes and BeforeList (and BeforeGet on a to-one relation), link rows passing a registered pivot's scopes and hooks, and parents the caller may read; every requested id comes back, zero when nothing counts.
+    enforced_by:
+      - test: framework/crud.TestCountRelatedCountsOnlyReadableRows
+      - test: framework/crud.TestCountRelatedRunsTargetAndPivotHooks
+      - test: framework/crud.TestCountRelatedReachesTheOuterRowOnASelfRelation
+      - test: framework/crud.TestPGReaderHidesScopedRowsAndCounts
+  - id: relation-counts-probe-targets-by-key
+    rule: A many_to_one or many_to_many count reaches its target through a correlated EXISTS on the target's key, so on SQLite its plan never scans the target table.
+    enforced_by:
+      - test: framework/crud.TestCountRelatedProbesTargetsByKey
+  - id: relation-count-sql-survives-table-names
+    rule: A many_to_one count quotes a keyword parent table and aliases it gofastr_ref, or gofastr_ref2 when the target's unqualified name is gofastr_ref in any case, so the alias never names the target and stays short of Postgres's 63-byte identifier limit, and a self relation reaches its outer row whatever the table is called.
+    enforced_by:
+      - test: framework/crud.TestCountRelatedSurvivesAwkwardTableNames
+      - test: framework/crud.TestPGCountRelatedSurvivesAwkwardTableNames
+  - id: relation-counts-batch
+    rule: A relation count runs one grouped query per relationBatchSize distinct ids, never one per id.
+    enforced_by:
+      - test: framework/crud.TestCountRelatedRunsOneQueryPerChunk
+  - id: relation-counts-refuse-page-options
+    rule: A relation count refuses Fields, Sorts, Limit, Offset, Includes, NestedFilters, Deleted, an unknown filter field, an unknown or Hidden relation, and a many_to_many whose join table is its target table in any letter case.
+    enforced_by:
+      - test: framework/crud.TestCountRelatedRefusesBadOptions
+      - test: framework/crud.TestCountRelatedReachesTheOuterRowOnASelfRelation
+      - test: framework/crud.TestCountRelatedSurvivesAwkwardTableNames
+      - test: framework/crud.TestPGCountRelatedSurvivesAwkwardTableNames
+  - id: reader-checks-every-related-target
+    rule: Under a Reader, ?include= nodes, nested filters and relation counts refuse a target or registered pivot the caller may not read, and one whose CRUD routes are off unless it sets Exposure.Reader, with an error wrapping ErrForbidden.
+    enforced_by:
+      - test: framework/crud.TestReaderIncludesAndNestedFiltersCheckTheTarget
+      - test: battery/auth.TestReaderRefusesCRUDOffTargetOnRelations
+      - test: battery/auth.TestReaderOptInReachesRelationsReaderOnly
+  - id: reader-refuses-crud-off-unless-opted-in
+    rule: A Reader of an entity whose CRUD routes are off and that does not set Exposure.Reader refuses every method before its query, CrudHandler.Reader's as well as App.Reader's; Get, List, Count, Exists and CountRelated answer an error wrapping ErrForbidden, and ProjectEvent projects nothing. An entity with CRUD on needs no flag.
+    enforced_by:
+      - test: battery/auth.TestReaderRefusesCRUDOffEntityDirectly
+      - test: battery/auth.TestReaderOptInReadsDirectly
+      - test: framework.TestAppReaderReadsAHeadlessEntity
+  - id: reader-honors-token-scopes
+    rule: A Reader whose caller is scope-restricted (an API token, an embed grant) refuses every method of an entity, CRUD on or off, unless the caller's scopes grant <table>:read; Get, List, Count, Exists and CountRelated answer an error wrapping ErrForbidden, and ProjectEvent projects nothing. An unrestricted caller (a session, a JWT, server code) is not affected.
+    enforced_by:
+      - test: battery/auth.TestReaderHonorsTokenScopes
+  - id: reader-refuses-group-mounted
+    rule: App.Reader refuses an entity whose CRUD routes mount through App.GroupEntity, because the group's access and middleware run only on a request; a grouped entity with CRUD off and Exposure.Reader reads.
+    enforced_by:
+      - test: framework.TestAppReaderRefusesGroupMountedEntity
+  - id: reader-opt-in-is-declarable
+    rule: exposure.reader in gofastr.yml or a JSON EntityDeclaration sets ExposureConfig.Reader, and generate and pack carry it both ways, so a declared CRUD-off entity can open itself to a Reader.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestExposureReaderDeclarationReachesTheConfig
+      - test: cmd/gofastr/internal/packcmd.TestPack_ReaderEntityRoundTrips
+  - id: reader-opt-in-needs-crud-off
+    rule: ValidateExposure refuses Exposure.Reader on an entity whose CRUD routes are on, where it would mean nothing.
+    enforced_by:
+      - test: framework.TestSweepModulesValidateExposureRefusesMCPWithoutCRUD
+  - id: reader-projects-only-its-entity
+    rule: Reader.ProjectEvent projects through viewEvent only a lifecycle event naming the Reader's entity and version, mounted or not, and refuses every other event; App.ProjectEvent is unchanged.
+    enforced_by:
+      - test: framework/crud.TestReaderProjectEventRefusesOtherEvents
+      - test: framework.TestAppReaderReadsAHeadlessEntity
+  - id: app-reader-wires-one-handler-per-entity
+    rule: App.Reader reads each registered entity through one handler it wires on first use and keeps, and a hook registered after that still runs on the next read.
+    enforced_by:
+      - test: framework.TestAppReaderWiresOneHandlerPerEntity
+  - id: reader-reads-through-the-transaction
+    rule: A Reader made from a context carrying a transaction reads every query, relation counts included, through that transaction.
+    enforced_by:
+      - test: framework/crud.TestReaderReadsThroughTheTransaction
+      - test: framework.TestAppReaderReadsAHeadlessEntity
+decisions:
+  - id: asking-for-a-reader-is-the-opt-in
+    date: 2026-12-16
+    status: superseded
+    superseded_by: crud-off-needs-exposure-reader
+    decision: A Reader works on any registered entity, mounted or not, with no per-entity flag, because it runs every gate a GET runs and so is never less safe than the CrudHandler the app already holds.
+    rejected:
+      - option: An Exposure.Headless or Exposure.Events flag an entity sets before it can be read headless.
+        why: It is permanent config on a stable API that guards nothing the Reader's gates do not already guard.
+      - option: Let App.ProjectEvent project unmounted entities.
+        why: Its refusal is the accepted rule crud.events/projected-event-is-the-stream-view, which webhooks rely on; Reader.ProjectEvent is the explicit headless path instead.
+  - id: refused-get-is-not-found
+    date: 2026-12-16
+    status: accepted
+    decision: Reader.Get answers every gate refusal with the missing-row error.
+    rejected:
+      - option: Answer ErrForbidden when a collection-level gate refuses.
+        why: A per-record Access decider runs in the same gate, so its refusal would tell a hidden row from a missing one.
+    upholds: [reader-runs-the-route-gates]
+  - id: relation-gates-as-key-subqueries
+    date: 2026-12-16
+    status: superseded
+    superseded_by: relation-target-as-correlated-exists
+    decision: A relation count builds each table's rows from that entity's own scopedSelect and ANDs them in as "key IN (SELECT key ...)", then groups the result by the parent key.
+    rejected:
+      - option: Count through the ?include= loader.
+        why: It loads every related row, against a 20000-row budget, to count them.
+      - option: Join the parent, pivot and target and splice each one's clauses into the join.
+        why: Gate and hook clauses use bare column names, which become ambiguous or bind to the other table (the same reason as crud.read-hooks/hook-clauses-as-key-subquery).
+  - id: relation-target-as-correlated-exists
+    date: 2026-12-16
+    status: accepted
+    decision: A relation count builds each table's rows from that entity's own scopedSelect, ANDs the parents in as "key IN (SELECT key ... AND key IN ids)" and the target as "EXISTS (SELECT key FROM target WHERE <gates> AND target.key = outer.fk)", then groups the result by the parent key.
+    rejected:
+      - option: The target as "fk IN (SELECT key FROM target WHERE <gates>)".
+        why: SQLite seeks the link index once per page id and readable target, about 13 ms for a 100-id many_to_many page in BenchmarkCountRelated against about 1.2 ms for the EXISTS.
+      - option: Count through the ?include= loader.
+        why: It loads every related row, against a 20000-row budget, to count them.
+      - option: Join the parent, pivot and target and splice each one's clauses into the join.
+        why: Gate and hook clauses use bare column names, which become ambiguous or bind to the other table (the same reason as crud.read-hooks/hook-clauses-as-key-subquery); inside the EXISTS they bind to the target, the innermost table.
+    revisit_if: A Postgres plan, or a later SQLite, runs the EXISTS slower than the IN form on a real page.
+    upholds: [relation-counts-count-readable-rows, relation-counts-probe-targets-by-key, relation-counts-batch]
+  - id: reader-reaches-crud-off-relations
+    date: 2026-12-16
+    status: superseded
+    superseded_by: reader-relations-opt-in
+    decision: Under a Reader, relationReachable skips the CRUD-off refusal for reads and keeps the token-scope check; HTTP and plain in-process reads keep refusing CRUD-off targets.
+    rejected:
+      - option: Keep refusing CRUD-off targets under a Reader.
+        why: A headless app turns every entity's routes off, so no include, nested filter or relation count would ever be served.
+  - id: reader-relations-opt-in
+    date: 2026-12-18
+    status: superseded
+    superseded_by: crud-off-needs-exposure-reader
+    decision: A Reader reaches a CRUD-off entity through a relation only when that entity sets Exposure.ReaderRelations; the token-scope check and the target's own gates still run, and HTTP keeps refusing it. The owner rejected the blanket skip in the PR 1123 review, because battery/auth's users (CRUD off, no Access rule) became readable through any entity's include or nested filter.
+    rejected:
+      - option: Skip the CRUD-off refusal for every Reader read.
+        why: A signed-in caller's Reader on posts, including author, read every user's email and roles.
+      - option: Turn the target's CRUD routes on with Access rules.
+        why: A headless app would then serve HTTP routes it chose not to have.
+  - id: crud-off-needs-exposure-reader
+    date: 2026-12-19
+    status: accepted
+    decision: A Reader reads an entity whose CRUD routes are off, directly or through another entity's relation, only when that entity sets Exposure.Reader; without it every Reader method refuses before its query. An entity with CRUD on needs no flag, because its gates were written for callers. With the flag the entity's own gates and the token-scope check still run, and HTTP keeps refusing it. Issue 1130 found that a CRUD-off entity often has no Access rule, owner or tenant scope, so its gates pass any signed-in caller, and a direct App.Reader on battery/auth's users returned every user's email and roles. The owner asked for the Reader to fail closed.
+    rejected:
+      - option: Read any registered entity with no flag, because the Reader runs every gate a GET runs.
+        why: Those gates guard nothing on an entity whose routes are off, since nobody wrote them for callers.
+      - option: Treat a declared Access.Read, owner field or tenant scope as the opt-in.
+        why: An Access.Read open to any signed-in user, or a scope added for writes, would open the entity without its author choosing to; one explicit flag fails closed.
+      - option: Keep ReaderRelations for relations and add a second flag for direct reads.
+        why: Both answer one question, whether in-process callers may read this entity, and its own gates run on both paths.
+      - option: Also refuse in App.Reader before it returns.
+        why: CrudHandler.Reader returns no error, so the refusal has to live in the Reader's methods anyway; a check in App.Reader would be a second copy of the same rule.
+      - option: Turn the entity's CRUD routes on with Access rules.
+        why: A headless app would then serve HTTP routes it chose not to have.
+    revisit_if: An app needs an entity readable directly but not through relations, or the reverse.
+    upholds: [reader-refuses-crud-off-unless-opted-in, reader-honors-token-scopes, reader-checks-every-related-target, reader-opt-in-needs-crud-off, reader-opt-in-is-declarable, reader-runs-the-route-gates, reader-projects-only-its-entity]
+  - id: reader-refuses-group-mounted-entities
+    date: 2026-12-18
+    status: accepted
+    decision: App.Reader errors on an entity whose CRUD routes mount through GroupEntity, rather than reading it without the group's access and middleware, which need an http.Request.
+    rejected:
+      - option: Read it and document that group middleware does not run.
+        why: An admin-only group with no entity-level Access.Read would be readable by any signed-in caller, and live joins build on the Reader.
+      - option: Run the group's middleware against a synthetic request.
+        why: Middleware reads headers, cookies and the response writer, which an in-process read does not have.
+    revisit_if: A route group can declare its access as a predicate on the context instead of HTTP middleware.
+    upholds: [reader-refuses-group-mounted]
+  - id: no-relation-count-sort
+    date: 2026-12-16
+    status: accepted
+    decision: A Reader cannot sort or filter by a relation count before pagination; filtering on whether a matching related row exists stays with NestedFilters, which the Reader scopes.
+    rejected:
+      - option: A ListOptions field naming a relation count to sort or filter on, rendered as a correlated subquery.
+        why: It adds a stable exported field beyond the agreed contract, and no screen in the reference app needs more than the existence filter NestedFilters already gives.
+      - option: Free-form SQL computed fields.
+        why: An unscoped subquery leaks the existence of rows the caller may not read.
+    revisit_if: A screen needs rows ordered by how many readable related rows they have.

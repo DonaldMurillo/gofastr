@@ -6,28 +6,139 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 )
 
-// MemoryInboundStore is the in-process InboundStore. Envelopes live in a
-// map guarded by a single mutex, suitable for single-instance apps and
-// tests; nothing is persistent. Mirrors MemoryStore's conventions: a mutex,
-// a map, upsert-on-add, nil-pointer-on-miss.
+type memoryInboundRecord struct {
+	env        InboundEnvelope
+	claimUntil int64 // UnixNano deadline while enqueue is in-flight; 0 means committed
+}
+
+// MemoryInboundStore is the in-process InboundStore, for single-instance apps
+// and tests.
 type MemoryInboundStore struct {
 	mu        sync.RWMutex
-	envelopes map[string]InboundEnvelope
+	envelopes map[string]memoryInboundRecord
+	nowFn     func() time.Time
+	claimTTL  time.Duration
 }
 
 // NewMemoryInboundStore creates an empty store.
 func NewMemoryInboundStore() *MemoryInboundStore {
-	return &MemoryInboundStore{envelopes: map[string]InboundEnvelope{}}
+	return &MemoryInboundStore{envelopes: map[string]memoryInboundRecord{}}
 }
 
-// AddEnvelope stores e, replacing any existing record with the same ID
-// (upsert semantics, matching MemoryStore.AddSubscriber).
+func (m *MemoryInboundStore) now() time.Time {
+	if m.nowFn != nil {
+		return m.nowFn().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (m *MemoryInboundStore) ttl() time.Duration {
+	if m.claimTTL > 0 {
+		return m.claimTTL
+	}
+	return defaultInboundClaimTTL
+}
+
+// AddEnvelope stores e, replacing a record with the same ID. A different ID
+// with an already-stored non-empty (source, dedupe_key) returns
+// ErrDuplicateDedupeKey.
 func (m *MemoryInboundStore) AddEnvelope(_ context.Context, e InboundEnvelope) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.envelopes[e.ID] = cloneEnvelope(e)
+	if e.DedupeKey != "" {
+		for id, cur := range m.envelopes {
+			if id != e.ID && cur.env.Source == e.Source && cur.env.DedupeKey == e.DedupeKey {
+				return ErrDuplicateDedupeKey
+			}
+		}
+	}
+	m.envelopes[e.ID] = memoryInboundRecord{env: cloneEnvelope(e)}
+	return nil
+}
+
+// ClaimEnvelope inserts e and holds its dedupe key until commit or release.
+func (m *MemoryInboundStore) ClaimEnvelope(ctx context.Context, e InboundEnvelope) error {
+	if e.DedupeKey == "" {
+		return m.AddEnvelope(ctx, e)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.now()
+	if err := m.resolveExistingClaimLocked(e, now); err != nil {
+		return err
+	}
+	m.envelopes[e.ID] = memoryInboundRecord{
+		env:        cloneEnvelope(e),
+		claimUntil: now.Add(m.ttl()).UnixNano(),
+	}
+	return nil
+}
+
+func (m *MemoryInboundStore) resolveExistingClaimLocked(e InboundEnvelope, now time.Time) error {
+	nowNano := now.UnixNano()
+	for id, cur := range m.envelopes {
+		if id == e.ID || cur.env.Source != e.Source || cur.env.DedupeKey != e.DedupeKey {
+			continue
+		}
+		return m.classifyOrExpireClaimLocked(id, cur, now, nowNano)
+	}
+	return nil
+}
+
+func (m *MemoryInboundStore) classifyOrExpireClaimLocked(id string, cur memoryInboundRecord, now time.Time, nowNano int64) error {
+	if cur.claimUntil == 0 {
+		return ErrDuplicateDedupeKey
+	}
+	if cur.env.Status == InboundStatusProcessing || cur.env.Status == InboundStatusProcessed {
+		cur.claimUntil = 0
+		m.envelopes[id] = cur
+		return ErrDuplicateDedupeKey
+	}
+	if cur.claimUntil > nowNano {
+		return errDedupeInFlight
+	}
+	cur.env.DedupeKey = ""
+	cur.claimUntil = inboundClaimExpired
+	cur.env.Status = InboundStatusFailed
+	cur.env.LastError = "ingest claim expired"
+	cur.env.UpdatedAt = now
+	m.envelopes[id] = cur
+	return nil
+}
+
+// CommitDedupeKey settles a claim; a fenced or missing one is errDedupeClaimLost.
+func (m *MemoryInboundStore) CommitDedupeKey(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.envelopes[id]
+	if !ok || rec.claimUntil < 0 {
+		return errDedupeClaimLost
+	}
+	rec.claimUntil = 0
+	m.envelopes[id] = rec
+	return nil
+}
+
+// ReleaseDedupeKey fences an uncommitted claim, unless a worker already took
+// the envelope, so a late worker and a retry cannot both run.
+func (m *MemoryInboundStore) ReleaseDedupeKey(_ context.Context, id, lastError string, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.envelopes[id]
+	if !ok || rec.claimUntil <= 0 ||
+		rec.env.Status == InboundStatusProcessing || rec.env.Status == InboundStatusProcessed {
+		return nil
+	}
+	rec.env.DedupeKey = ""
+	rec.claimUntil = inboundClaimExpired
+	rec.env.Status = InboundStatusFailed
+	rec.env.LastError = lastError
+	rec.env.UpdatedAt = now.UTC()
+	m.envelopes[id] = rec
 	return nil
 }
 
@@ -35,98 +146,86 @@ func (m *MemoryInboundStore) AddEnvelope(_ context.Context, e InboundEnvelope) e
 func (m *MemoryInboundStore) GetEnvelope(_ context.Context, id string) (*InboundEnvelope, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	e, ok := m.envelopes[id]
+	rec, ok := m.envelopes[id]
 	if !ok {
 		return nil, nil
 	}
-	cp := cloneEnvelope(e)
+	cp := cloneEnvelope(rec.env)
 	return &cp, nil
 }
 
-// UpdateEnvelope overwrites the stored envelope for e.ID, except attempts:
-// the counter is owned by the processing transition (MarkEnvelopeProcessing),
-// so an existing row's count survives the write. Persisting a caller
-// snapshot absolutely let two overlapping processing passes both write the
-// same snapshot+1 and record two invocations as one. A stored dedupe key
-// also survives a keyless write: a worker's settle carries the snapshot it
-// loaded before IngestHandler registered the key. A missing envelope is a
-// no-op, as SQLInboundStore's UPDATE is: retention may have reaped a
-// processed one, and a stale runner's settle must not put it back.
+// UpdateEnvelope overwrites the stored envelope except its attempts, and never
+// regresses a processed one.
 func (m *MemoryInboundStore) UpdateEnvelope(_ context.Context, e InboundEnvelope) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	cur, ok := m.envelopes[e.ID]
+	rec, ok := m.envelopes[e.ID]
 	if !ok {
 		return nil
 	}
-	e.Attempts = cur.Attempts
+	e.Attempts = rec.env.Attempts
 	if e.DedupeKey == "" {
-		e.DedupeKey = cur.DedupeKey
+		e.DedupeKey = rec.env.DedupeKey
 	}
-	if isTerminalInboundStatus(cur.Status) && e.Status != InboundStatusProcessed {
-		// Fenced no-op: a stale runner's late settle must not regress a
-		// terminal row (isTerminalInboundStatus) — the memory twin of the
-		// outbound UpdateDelivery fence. Only a processed settle lands on
-		// a terminal row (a runner that really did succeed); the stale
-		// runner's failure write is dropped. No error: the write is
-		// stale, not failed, the same fenced no-op the queue's
-		// completions report.
+	if rec.claimUntil < 0 {
 		return nil
 	}
-	m.envelopes[e.ID] = cloneEnvelope(e)
+	if isTerminalInboundStatus(rec.env.Status) && e.Status != InboundStatusProcessed {
+		return nil
+	}
+	claimUntil := rec.claimUntil
+	if e.Status == InboundStatusProcessed {
+		claimUntil = 0
+	}
+	m.envelopes[e.ID] = memoryInboundRecord{env: cloneEnvelope(e), claimUntil: claimUntil}
 	return nil
 }
 
-// RegisterDedupeKey sets the envelope's dedupe key and nothing else, at any
-// status (see dedupeKeyRegistrar). A missing id is a no-op.
+// RegisterDedupeKey sets the envelope's dedupe key and nothing else; a missing
+// or fenced id is a no-op.
 func (m *MemoryInboundStore) RegisterDedupeKey(_ context.Context, id, key string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if e, ok := m.envelopes[id]; ok {
-		e.DedupeKey = key
-		m.envelopes[id] = e
+	if rec, ok := m.envelopes[id]; ok && rec.claimUntil >= 0 {
+		rec.env.DedupeKey = key
+		rec.claimUntil = 0
+		m.envelopes[id] = rec
 	}
 	return nil
 }
 
-// MarkEnvelopeProcessing transitions an envelope to "processing" and
-// consumes one attempt under the store's lock — the memory twin of
-// SQLInboundStore's `attempts = attempts + 1` processing UPDATE. It
-// reports false, writing nothing, for a missing id or a processed
-// envelope, so ProcessInbound does not run the handler again.
+// MarkEnvelopeProcessing marks an envelope processing and consumes one
+// attempt; false for a missing or processed one.
 func (m *MemoryInboundStore) MarkEnvelopeProcessing(_ context.Context, id string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	e, ok := m.envelopes[id]
+	rec, ok := m.envelopes[id]
 	if !ok {
 		return false, nil
 	}
-	// Terminal fence, the memory twin of SQLInboundStore's predicate in
-	// MarkEnvelopeProcessing: a stale runner marking an already-settled
-	// envelope processing would regress the row and consume an attempt
-	// against it.
-	if isTerminalInboundStatus(e.Status) {
+	if rec.claimUntil < 0 || isTerminalInboundStatus(rec.env.Status) {
 		return false, nil
 	}
-	e.Status = InboundStatusProcessing
-	e.Attempts++
-	e.LastError = ""
-	e.UpdatedAt = time.Now().UTC()
-	m.envelopes[id] = e
+	rec.env.Status = InboundStatusProcessing
+	rec.env.Attempts++
+	rec.env.LastError = ""
+	rec.env.UpdatedAt = time.Now().UTC()
+	rec.claimUntil = 0
+	m.envelopes[id] = rec
 	return true, nil
 }
 
-// ListEnvelopes returns envelopes filtered by status (empty = all),
-// newest-received first, capped at limit (0 = no cap).
+// ListEnvelopes returns envelopes with status (empty for all), newest first,
+// at most limit (0 for no cap).
 func (m *MemoryInboundStore) ListEnvelopes(_ context.Context, status string, limit int) ([]InboundEnvelope, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	out := make([]InboundEnvelope, 0)
-	for _, e := range m.envelopes {
-		if status != "" && e.Status != status {
+	for _, rec := range m.envelopes {
+		if status != "" && rec.env.Status != status {
 			continue
 		}
-		out = append(out, cloneEnvelope(e))
+		out = append(out, cloneEnvelope(rec.env))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ReceivedAt.After(out[j].ReceivedAt) })
 	if limit > 0 && len(out) > limit {
@@ -135,43 +234,30 @@ func (m *MemoryInboundStore) ListEnvelopes(_ context.Context, status string, lim
 	return out, nil
 }
 
-// SeenDedupeKey reports whether a key was already persisted for source.
-// Empty key returns (false, nil) without scanning.
-//
-// NOTE: linear scan with no DB constraint, this is the race window the
-// SQL store documents too: a concurrent request between SeenDedupeKey and
-// AddEnvelope can still double-insert. Acceptable for single-instance use;
-// the SQL store's index makes the lookup cheap but the check-then-insert
-// race is inherent without a unique constraint.
+// SeenDedupeKey reports whether a committed key was already persisted for source.
 func (m *MemoryInboundStore) SeenDedupeKey(_ context.Context, source, key string) (bool, error) {
 	if key == "" {
 		return false, nil
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	for _, e := range m.envelopes {
-		if e.Source == source && e.DedupeKey == key {
+	for _, rec := range m.envelopes {
+		if rec.env.Source == source && rec.env.DedupeKey == key && rec.claimUntil == 0 {
 			return true, nil
 		}
 	}
 	return false, nil
 }
 
-// ReapTerminalBefore implements [RetentionSweeper]: it deletes processed
-// envelopes whose UpdatedAt is older than cutoff, the memory twin of
-// SQLInboundStore.ReapTerminalBefore. Failed envelopes are retained as
-// forensic records.
+// ReapTerminalBefore deletes processed envelopes older than cutoff.
 func (m *MemoryInboundStore) ReapTerminalBefore(_ context.Context, cutoff time.Time) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return reapMatching(m.envelopes, func(e InboundEnvelope) bool {
-		return e.Status == InboundStatusProcessed && e.UpdatedAt.Before(cutoff)
+	return reapMatching(m.envelopes, func(rec memoryInboundRecord) bool {
+		return rec.env.Status == InboundStatusProcessed && rec.env.UpdatedAt.Before(cutoff)
 	}), nil
 }
 
-// cloneEnvelope deep-copies Payload and Headers so callers can't mutate the
-// stored envelope through aliased slices/maps (same defensive copy
-// discipline as the outbound store).
 func cloneEnvelope(e InboundEnvelope) InboundEnvelope {
 	cp := e
 	cp.Payload = cloneBytes(e.Payload)
@@ -182,5 +268,14 @@ func cloneEnvelope(e InboundEnvelope) InboundEnvelope {
 	return cp
 }
 
-// Compile-time interface satisfaction.
 var _ InboundStore = (*MemoryInboundStore)(nil)
+
+// CheckDeployShape refuses replicas, where a provider's retry that reaches
+// another replica is not deduplicated, and a host that stops the app,
+// which loses unprocessed envelopes.
+func (m *MemoryInboundStore) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	return memoryDeployFindings(shape,
+		"The in-memory inbound webhook store keeps envelopes in one process, so a provider's retry that reaches another replica is processed twice.",
+		"The in-memory inbound webhook store loses unprocessed envelopes each time the host stops the idle app.",
+		"Use webhook.NewSQLInboundStore.")
+}

@@ -70,13 +70,29 @@ the origin for audit, verify and build. See gofastr docs seo.`)
 		fail(err)
 		return
 	}
-	if *machine {
+	if err := printSEO(*machine, result, report); err != nil {
+		fail(err)
+		return
+	}
+	if !report.Passed() {
+		cli.OsExit(1)
+	}
+}
+
+func sample(value *float64, unit string) string {
+	if value == nil {
+		return "unavailable"
+	}
+	return fmt.Sprintf("%.5g%s", *value, unit)
+}
+
+func printSEO(machine bool, result *contracts.SEOAudit, report *contracts.Report) error {
+	if machine {
 		if err := json.NewEncoder(os.Stdout).Encode(map[string]any{
 			"passed": report.Passed(), "pages": result.Pages, "unexpanded": result.Unexpanded,
 			"diagnostics": report.Diagnostics, "deferred": report.Deferred, "pending": report.PendingDeferrals(), "errors": report.Errors,
 		}); err != nil {
-			fail(err)
-			return
+			return err
 		}
 	} else {
 		cli.Info("SEO audit checked %d public URL(s).", len(result.Pages))
@@ -91,14 +107,5 @@ the origin for audit, verify and build. See gofastr docs seo.`)
 		}
 		fmt.Print(contracts.FormatText(report, contracts.TextOptions{Color: cli.StdoutIsTTY}))
 	}
-	if !report.Passed() {
-		cli.OsExit(1)
-	}
-}
-
-func sample(value *float64, unit string) string {
-	if value == nil {
-		return "unavailable"
-	}
-	return fmt.Sprintf("%.5g%s", *value, unit)
+	return nil
 }

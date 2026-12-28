@@ -1,8 +1,8 @@
 package entityui
 
 import (
+	"cmp"
 	"context"
-	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -15,84 +15,66 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/filter"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/fieldtext"
 )
-
-// A relation field is a ui.Picker: a search over the related entity,
-// answered by PickerHandler, with a hidden input that submits the id.
 
 const (
-	// pickerRows is how many records one answer lists; past it the
-	// answer ends with a note saying the list is cut off.
-	pickerRows = 20
-	// pickerScan caps the rows a title search reads for an entity with
-	// no SearchFields.
-	pickerScan = 500
-	// pickerBodyLimit caps a search post: it carries one query.
+	pickerRows            = 20
+	pickerScan            = 500
 	pickerBodyLimit int64 = 4 << 10
-	// maxPickerQuery caps the query a search reads, in runes.
-	maxPickerQuery = 200
+	maxPickerQuery        = 200
 )
 
-// pickerID is a relation field's input id; the endpoint answers rows
-// for that input's listbox.
 func pickerID(field string) string { return "eui-f-" + field }
 
-// relationPicker draws a belongs-to field. cur is the stored id; a
-// record the caller may not read is labelled with the em dash and keeps
-// its id, so a save does not clear the column. form, when set, is the
-// Replace form the picked id submits with (a masked relation).
 func (fb *formBuilder) relationPicker(ctx context.Context, f schema.Field, label, help, id, cur, form string) render.HTML {
 	if !fb.m.hasAPI {
 		return fb.readOnly(ctx, f, label)
 	}
-	opts, more, refused := fb.b.ui.pickerOptions(ctx, f, "")
-	valueLabel := ""
-	if cur != "" {
-		valueLabel = "—"
-		if !refused && fb.relationReadable(ctx, f, cur) {
-			valueLabel = cur
-			if other, err := fb.b.ui.entityFor(f.To); err == nil {
-				if t, ok := fb.b.ui.RecordTitle(ctx, other.GetName(), cur); ok && t != "" {
-					valueLabel = t
-				}
-			}
-		}
+	opts, more, refused, err := fb.b.ui.pickerOptions(ctx, f, "")
+	if err != nil {
+		return slotFailed(ctx)
 	}
 	plural := f.To
-	if other, err := fb.b.ui.entityFor(f.To); err == nil {
-		if om, err := fb.b.ui.meta(other.GetName()); err == nil {
-			plural = strings.ToLower(om.plural(ctx))
-		}
+	if _, om, ok := fb.b.ui.targetMeta(f.To); ok {
+		plural = strings.ToLower(om.plural(ctx))
 	}
 	return ui.Picker(ui.PickerConfig{
-		Name: f.Name, ID: id, Label: label, Help: help,
+		Name: fb.m.inputName(f.Name), ID: id, Label: label, Help: help,
 		Required:    f.Required && !fb.masked[f.Name],
 		Value:       cur,
-		ValueLabel:  valueLabel,
+		ValueLabel:  fb.pickerValueLabel(ctx, f, cur, refused),
 		Form:        form,
 		Placeholder: i18nui.EntityPickerSearch.Text(ctx, map[string]any{"entities": plural}),
-		Options:     opts,
-		More:        more,
-		Endpoint:    fb.m.api + "/_pick?field=" + url.QueryEscape(f.Name),
-		Action:      render.Join(fb.relationOpen(ctx, f, cur), fb.relationNew(ctx, f)),
-		Ctx:         ctx,
+		Options:     opts, More: more,
+		Endpoint: fb.m.api + "/_pick?field=" + url.QueryEscape(f.Name),
+		Action:   render.Join(fb.relationOpen(ctx, f, cur), fb.relationNew(ctx, f)),
+		Ctx:      ctx,
 	})
 }
 
-// relationNew links to the related entity's create screen, beside the
-// picker: only for an entity the UI has screens for and the caller may
-// create.
+func (fb *formBuilder) pickerValueLabel(ctx context.Context, f schema.Field, cur string, refused bool) string {
+	if cur == "" {
+		return ""
+	}
+	if refused || !fb.relationReadable(ctx, f, cur) {
+		return "—"
+	}
+	if other, err := fb.b.ui.entityFor(f.To); err == nil {
+		if t, ok := fb.b.ui.RecordTitle(ctx, other.GetName(), cur); ok && t != "" {
+			return t
+		}
+	}
+	return cur
+}
+
 func (fb *formBuilder) relationNew(ctx context.Context, f schema.Field) render.HTML {
 	base, ok := fb.b.ui.relatedBase(ctx, fb.m, f.Name)
 	if !ok {
 		return ""
 	}
-	other, err := fb.b.ui.entityFor(f.To)
-	if err != nil {
-		return ""
-	}
-	om, err := fb.b.ui.meta(other.GetName())
-	if err != nil || !canCreate(ctx, om) {
+	other, om, ok := fb.b.ui.targetMeta(f.To)
+	if !ok || !canCreate(ctx, om) {
 		return ""
 	}
 	createPath := fb.b.ui.createScreenPath(other, base)
@@ -100,139 +82,125 @@ func (fb *formBuilder) relationNew(ctx context.Context, f schema.Field) render.H
 		return ""
 	}
 	return ui.LinkButton(ui.LinkButtonConfig{
-		Label:    i18nui.EntityNew.Text(ctx, map[string]any{"entity": om.singular(ctx)}),
-		Href:     createPath,
-		Variant:  ui.ButtonSecondary,
-		Icon:     "plus",
-		IconOnly: true,
+		Label: i18nui.EntityNew.Text(ctx, map[string]any{"entity": om.singular(ctx)}),
+		Href:  createPath, Variant: ui.ButtonSecondary, Icon: "plus", IconOnly: true,
 	})
 }
 
-// pickerOptions lists the related records a picker offers for q: the
-// first ones by title when q is empty, else the matches of the related
-// entity's search (its SearchFields), or of its titles when it declares
-// none. Each read runs through the related entity's own handler and read
-// gate, and a row its Decider refuses is left out. more is the cut-off
-// note when there are further rows; refused reports that the related
-// entity is unknown or refuses the caller.
-func (u *UI) pickerOptions(ctx context.Context, f schema.Field, q string) (opts []ui.PickerOption, more string, refused bool) {
+func (u *UI) pickerOptions(ctx context.Context, f schema.Field, q string) (opts []ui.PickerOption, more string, refused bool, err error) {
 	other, err := u.entityFor(f.To)
 	if err != nil {
-		return nil, "", true
+		return nil, "", true, nil
 	}
 	om, err := u.meta(other.GetName())
-	if err != nil || !canReadRelated(ctx, om.ch) {
-		return nil, "", true
+	if err != nil {
+		return nil, "", false, err
 	}
+	if !canReadRelated(ctx, om.ch) {
+		return nil, "", true, nil
+	}
+	list, byTitle, needle := pickerListOptions(om, q)
+	rows, err := om.listRows(ctx, list)
+	if err != nil {
+		return nil, "", false, err
+	}
+	opts, more = u.collectPickerOptions(ctx, om, rows, byTitle, needle)
+	return opts, more, false, nil
+}
+
+func pickerListOptions(om *meta, q string) (list crud.ListOptions, byTitle bool, needle string) {
 	q = strings.TrimSpace(q)
 	if r := []rune(q); len(r) > maxPickerQuery {
 		q = string(r[:maxPickerQuery])
 	}
-	list := crud.ListOptions{Fields: om.readTitleFields(), Limit: pickerRows + 1, Sorts: []filter.ParsedSort{{Field: om.pk}}}
+	list = crud.ListOptions{Fields: om.readTitleFields(), Limit: pickerRows + 1, Sorts: []filter.ParsedSort{{Field: om.pk}}}
 	if tf := om.titleField(); tf != "" {
 		if tff, ok := om.field(tf); ok && !tff.NoQuery {
 			list.Sorts = []filter.ParsedSort{{Field: tf}, {Field: om.pk}}
 		}
 	}
-	byTitle := q != "" && len(om.e.Config.SearchFields) == 0
-	switch {
-	case byTitle:
+	byTitle = q != "" && len(om.e.Config.SearchFields) == 0
+	if byTitle {
 		list.Limit = pickerScan
-	case q != "":
+	} else if q != "" {
 		list.Search = q
 	}
-	rows, err := om.listRows(ctx, list)
-	if err != nil {
-		return nil, "", false
-	}
-	titles := u.rowTitles(ctx, om, rows, 0)
-	needle := strings.ToLower(q)
-	for i, r := range rows {
-		oid := cell(om.rowValue(r, om.pk))
-		if oid == "" {
+	return list, byTitle, strings.ToLower(q)
+}
+
+func (u *UI) collectPickerOptions(ctx context.Context, om *meta, rows []map[string]any, byTitle bool, needle string) (opts []ui.PickerOption, more string) {
+	for _, r := range rows {
+		oid := fieldtext.Cell(om.rowValue(r, om.pk))
+		record := om.lookupRecord(ctx, oid, r)
+		if record == nil {
 			continue
 		}
-		label := titles[i]
-		if label == "" {
-			label = oid
-		}
+		label := cmp.Or(u.rowTitles(ctx, om, []map[string]any{record}, 0)[0], oid)
 		if byTitle && !strings.Contains(strings.ToLower(label), needle) {
 			continue
 		}
-		if !canReadRecord(ctx, om.ch, oid) {
-			continue
-		}
 		if len(opts) == pickerRows {
-			more = i18nui.EntityPickerMore.Text(ctx, map[string]any{"n": pickerRows})
-			break
+			return opts, i18nui.EntityPickerMore.Text(ctx, map[string]any{"n": pickerRows})
 		}
 		opts = append(opts, ui.PickerOption{Value: oid, Label: label})
 	}
-	return opts, more, false
+	return opts, ""
 }
 
-// pickerBody is a picker search: the query its input holds.
 type pickerBody struct {
 	Q string `json:"q"`
 }
 
-// PickerHandler serves POST <api>/_pick?field=<field>: a relation picker's
-// search, answered with option rows for that field's input. It answers
-// 405 to another method, 403 to a cross-site post or a caller who may
-// not read the entity or the related one, 404 for a field that is not
-// an editable relation, 415 to a body that is not JSON, 413 past
-// pickerBodyLimit and 400 to a malformed body. The answer is never
-// stored: it is per caller.
+// PickerHandler serves POST <api>/_pick?field=<field>: a relation
+// picker's search, answered with option rows for that field's input. It
+// answers 405 to another method, 403 to a cross-site post, 404 for a
+// field that is not an editable relation, the entity's read refusal
+// (401 or 403), 415, 413 or 400 for a bad body, 403 when the caller may
+// not read the related entity, and 500 when the read fails.
 func (u *UI) PickerHandler(entityName string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
-			writeBulkError(w, r, http.StatusMethodNotAllowed, i18n.StatusPhrase(http.StatusMethodNotAllowed))
-			return
-		}
-		if handler.IsCrossSiteRequest(r) {
-			writeBulkError(w, r, http.StatusForbidden, reasonAccessDenied)
-			return
-		}
-		m, err := u.meta(entityName)
-		if err != nil || !m.hasAPI {
-			writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
-			return
-		}
-		f, ok := m.field(r.URL.Query().Get("field"))
-		if !ok || f.Type != schema.Relation || m.system(f) || m.locked(f) {
-			writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
-			return
-		}
-		ctx := r.Context()
-		if m.tr != nil {
-			ctx = i18n.WithTranslator(ctx, m.tr)
-		}
-		if !canRead(ctx, m.ch) {
-			writeBulkError(w, r, http.StatusForbidden, reasonAccessDenied)
-			return
-		}
-		if !handler.IsJSONContentType(r.Header.Get("Content-Type")) {
-			writeBulkError(w, r, http.StatusUnsupportedMediaType, i18n.StatusPhrase(http.StatusUnsupportedMediaType))
-			return
-		}
-		r.Body = http.MaxBytesReader(w, r.Body, pickerBodyLimit)
-		var body pickerBody
-		if err := handler.DecodeStrict(r.Body, &body); err != nil {
-			if _, tooBig := errors.AsType[*http.MaxBytesError](err); tooBig {
-				writeBulkError(w, r, http.StatusRequestEntityTooLarge, i18n.StatusPhrase(http.StatusRequestEntityTooLarge))
-				return
-			}
-			writeBulkError(w, r, http.StatusBadRequest, i18n.ReasonInvalidJSONBody)
-			return
-		}
-		opts, more, refused := u.pickerOptions(ctx, f, body.Q)
-		if refused {
-			writeBulkError(w, r, http.StatusForbidden, reasonAccessDenied)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(ui.PickerRows(pickerID(f.Name), opts, more)))
-	})
+	return u.fetchPostHandler(func(w http.ResponseWriter, r *http.Request) { u.servePicker(w, r, entityName) })
+}
+
+func (u *UI) servePicker(w http.ResponseWriter, r *http.Request, entityName string) {
+	m, err := u.meta(entityName)
+	if err != nil || !m.hasAPI {
+		writeStatusError(w, r, http.StatusNotFound)
+		return
+	}
+	ctx := m.withTranslator(r.Context())
+	if !requireRead(w, r, ctx, m) {
+		return
+	}
+	f, ok := u.pickerField(w, r, m)
+	if !ok {
+		return
+	}
+	if !handler.IsJSONContentType(r.Header.Get("Content-Type")) {
+		writeBulkError(w, r, http.StatusUnsupportedMediaType, i18n.ReasonJSONMediaType)
+		return
+	}
+	var body pickerBody
+	if !decodeBody(w, r, pickerBodyLimit, &body) {
+		return
+	}
+	opts, more, refused, err := u.pickerOptions(ctx, f, body.Q)
+	if err != nil {
+		writeStatusError(w, r, http.StatusInternalServerError)
+		return
+	}
+	if refused {
+		writeBulkError(w, r, http.StatusForbidden, reasonAccessDenied)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write([]byte(ui.PickerRows(pickerID(f.Name), opts, more)))
+}
+
+func (u *UI) pickerField(w http.ResponseWriter, r *http.Request, m *meta) (schema.Field, bool) {
+	f, ok := m.field(r.URL.Query().Get("field"))
+	if !ok || f.Type != schema.Relation || m.system(f) || m.locked(f) || m.omitted(f.Name) {
+		writeStatusError(w, r, http.StatusNotFound)
+		return schema.Field{}, false
+	}
+	return f, true
 }

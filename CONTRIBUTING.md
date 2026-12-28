@@ -12,7 +12,7 @@ Security bugs: see [SECURITY.md](SECURITY.md). Do not open a public issue.
 
 ## Prerequisites (the honest list)
 
-- **Go 1.27.3+** (the `go.mod` floor; Go 1.27.0 to 1.27.2 carry GO-2026-6809).
+- **Go 1.27.5+** (the `go.mod` floor; Go 1.27.0 to 1.27.2 carry GO-2026-6809, 1.27.3 carries GO-2026-6859, and 1.27.4 carries GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051, and GO-2026-7052).
 - **Docker**: the Postgres suites need a server. `make postgres-up` starts
   the `postgres` service from `docker-compose.yml` (pgvector/pgvector:pg16,
   which also covers `battery/semantic`), and `make test-pg` starts it and runs
@@ -26,7 +26,7 @@ Security bugs: see [SECURITY.md](SECURITY.md). Do not open a public issue.
 
 ```sh
 make build       # → dist/gofastr, dist/kiln
-make build-all   # also builds every example into dist/examples/
+make build-all   # also builds site and meridian into dist/examples/
 ```
 
 `dist/` is the **only** sanctioned build output location and is gitignored.
@@ -53,14 +53,18 @@ SHORT=1 ./scripts/test-all.sh          # -short, skips the slow suites
 ```
 
 Quick iteration: `go test ./path/to/pkg/` on the packages you touched, plus
-`make test` (`-short ./...`) for a fast sweep.
+`make test` (`-short`, the packages your change affects) for a fast sweep.
 
-`make test`, the git hooks and CI run through `cmd/affected`, which
+`scripts/coverage-floors.sh` fails closed when a successful test run emits
+no coverage percentage (for example, `[no test files]`). It names the
+package and continues checking subsequent floors, then exits nonzero.
+
+`make test` and CI run through `cmd/affected`, which
 records the axe and semantic-coverage manifests in a per-checkout
 directory under your user cache instead of the module's `.gofastr/`. A
 manifest the sweep rewrote inside the module was a test input that moved
 on every run, so Go's test cache could never replay the tests that read
-it. The pre-commit hook's `gofastr verify` reads from the same directory.
+it.
 To run a strict `gofastr dev` against what the sweep recorded, export it
 in that shell first; `make clean` removes it:
 
@@ -94,16 +98,16 @@ a directive written by hand.
 Selection is per package, so a test belongs in the package whose code it
 covers. `cmd/gofastr` is a dispatcher: each subcommand is its own
 package under `cmd/gofastr/internal/` (`devcmd`, `generatecmd`, …), the
-app generator is `internal/appgen`, and helpers shared by their tests
-live in `internal/clitest`. A change to one subcommand then selects that
+app generator is `cmd/gofastr/internal/appgen`, and helpers shared by their tests
+live in `cmd/gofastr/internal/clitest`. A change to one subcommand then selects that
 package and what imports it, not the whole CLI suite. `cmd/gofastr`
 itself keeps only the tests that cross subcommands, such as the
 end-to-end runs of the built binary.
 
 A test that checks generated code by compiling it builds most of the
 framework into a new binary. A pull request runs one such app build:
-`TestUnionApp` in `internal/appgen`, whose app spec
-(`internal/appgen/testdata/union/gofastr.yml`) uses every generator
+`TestUnionApp` in `cmd/gofastr/internal/appgen`, whose app spec
+(`cmd/gofastr/internal/appgen/testdata/union/gofastr.yml`) uses every generator
 feature that fits in one app. The other generated-app tests call
 `clitest.VariantBuild` and skip unless one of these holds:
 
@@ -113,7 +117,7 @@ feature that fits in one app. The other generated-app tests call
 - The change touches one of the inputs the test names. `cmd/affected`
   hands the wrapped command its change set in `GOFASTR_AFFECTED_FILES`,
   one path per line, so a pull request that edits
-  `examples/lms/gofastr.yml` still builds and boots the lms app.
+  `internal/testapps/lms/gofastr.yml` still builds and boots the lms app.
 
 When you add a generator feature, add it to the union app spec and let
 `TestUnionApp` compile it. If the feature's own test only needs to know
@@ -165,6 +169,22 @@ go vet ./...
 Run the binary audit above, and `./scripts/test-all.sh` if your change is
 more than a local tweak.
 
+The hooks are short on purpose. Pre-commit builds, checks formatting, the
+complexity gate and the primitives registry, and refuses a secret or a
+credentials file. Commit-msg checks the message. Pre-push runs `go vet` and
+the repo analyzers over the packages you changed and `gofastr verify` over
+the files you changed, about half a minute in all; it reads the files on
+disk, and skips the three when you push a commit you have not checked out.
+Neither hook runs tests, so run `make test` for what you changed. CI runs
+the tests, the coverage floors and the vulnerability scan on every pull
+request, and vet, the analyzers and the contracts over everything your
+change reaches. A failure there blocks the merge.
+
+The hooks and CI refuse a link to a Claude Code session in a commit message
+or a PR description: this repository is public. If a hook stops you, reword
+the commit. Turn the links off for your own sessions elsewhere with
+`"attribution": {"sessionUrl": false}` in `~/.claude/settings.json`.
+
 ## Commit style
 
 Conventional-ish, matching the existing log and `CHANGELOG.md`
@@ -174,8 +194,10 @@ mega-commits.
 
 ## Where to start reading
 
-- `CLAUDE.md`: repo working agreements (humans benefit too).
-- `core-ui/ARCHITECTURE.md`: mandatory before any UI/runtime work.
-- `framework/ARCHITECTURE.md`: mandatory before touching `framework/` layout.
+- `AGENTS.md`: repo working agreements (humans benefit too).
+- `primitives/` (`go run ./cmd/primitives about <work>`, `for <path>`):
+  architecture north stars, invariants, and design decisions.
+- `framework/docs/content/runtime-contract.md`: SSR/hydration/island/SSE model
+  and the `data-cui-*` / `DOC_MANIFEST` reference.
 - `framework/docs/content/*.md`: the user-facing docs, embedded into the
   `gofastr` binary; docs ship in the same commit as the code they describe.

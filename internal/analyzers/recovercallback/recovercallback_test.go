@@ -19,7 +19,8 @@ func TestRecoverCallback(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), recovercallback.Analyzer,
 		"peerish", "toolgate", "broker", "watcher", "a2aish", "mainseam",
 		"ifacedisp", "fieldlocal", "nestedrec", "tickerloop", "helperguard",
-		"genericdisp", "accessorish",
-		"leaderish", "bridgeish", "lifecycleish", "plumbingish",
+		"genericdisp", "accessorish", "asyncfield", "atomicslot", "crossguard", "callbackguard",
+		"leaderish", "bridgeish", "lifecycleish", "plumbingish", "runnerguard",
+		"loopthenloop", "readthenloop", "handlerplus", "handlerfields", "declaredclient",
 		"example.app/fanoutish", "example.org/depish")
 }

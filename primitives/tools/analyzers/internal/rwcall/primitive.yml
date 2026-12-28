@@ -1,0 +1,12 @@
+primitive: tools.analyzers.internal.rwcall
+summary: The helper that decides whether a call writes an HTTP response and to which writer, for recoverwrite, doublewrite and statusrange.
+code:
+  - internal/analyzers/internal/rwcall/
+invariants:
+  - id: response-write-shapes
+    rule: Target returns the writer for WriteHeader or Write on an http.ResponseWriter, for http.Error, Redirect, NotFound, ServeContent, ServeFile and ServeFileFS, for fmt.Fprint*, io.WriteString, io.Copy and CopyN into one, for json.NewEncoder(w).Encode, for a template Execute or ExecuteTemplate into one, and for a respond helper that writes its writer parameter.
+    enforced_by:
+      - test: internal/analyzers/internal/rwcall.TestResponseWriteTargets
+  - id: helpers-to-a-fixed-point
+    rule: Writers computes the package's respond helpers to a fixed point, a wrapper around a helper included, and an imported helper counts through the caller's HelperIndex.
+    judge: Does a change make Writers stop before a wrapper around a respond helper is found, or ignore the imported HelperIndex?

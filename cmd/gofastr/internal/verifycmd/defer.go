@@ -54,19 +54,11 @@ func runDefer(args []string) error {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		rule, args = args[0], args[1:]
 	}
-	for _, key := range []string{"route", "permission", "entity", "role", "event", "hook"} {
-		fs.Func(key, "exact target", func(value string) error {
-			if selector != "" {
-				return fmt.Errorf("specify exactly one target")
-			}
-			selector, target = key, value
-			return nil
-		})
-	}
+	registerSelectors(fs, &selector, &target)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() != 0 || *root == "" || (*machine && !*list) || (*list && *clean) || ((*list || *clean) && (rule != "" || selector != "" || reason != "")) {
+	if fs.NArg() != 0 || *root == "" || invalidDeferMode(*machine, *list, *clean, rule, selector, reason) {
 		return fmt.Errorf("invalid combination of arguments. See gofastr defer --help")
 	}
 	if *list {
@@ -121,63 +113,18 @@ func listDeferred(root, path string, machine bool) error {
 // editDeferrals validates the complete candidate before replacing the original.
 // Keep source lines for all unrelated settings, including comments and secrets.
 func editDeferrals(root string, add *contracts.Deferral) error {
-	f, ok, err := settings.Find(root, "contracts")
+	path, mode, data, f, cfg, err := readSettings(root)
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(root, settings.FileName)
-	if ok {
-		path = f.Path
-	}
-	mode := os.FileMode(0o600)
-	if info, err := os.Lstat(path); err == nil {
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("%s: refusing to edit a symlink or non-regular file", path)
-		}
-		mode = info.Mode().Perm()
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	data, err := os.ReadFile(path)
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	f, err = settings.Parse(path, data)
+	remove, err := resolvedLines(root, cfg, add)
 	if err != nil {
 		return err
 	}
-	cfg, err := contracts.ConfigFromSettings(f)
-	if err != nil {
-		return err
-	}
-	remove := map[int]bool{}
-	if add == nil {
-		report, err := scanDeferred(root, cfg)
-		if err != nil {
-			return err
-		}
-		if report.Unparsed != 0 {
-			return fmt.Errorf("cannot clean with %d unparsed files", report.Unparsed)
-		}
-		for _, d := range report.Deferred {
-			if d.Status == "resolved" {
-				remove[d.Line] = true
-			}
-		}
-		if len(remove) == 0 {
-			cli.Info("No resolved deferrals to remove.")
-			return nil
-		}
+	if add == nil && len(remove) == 0 {
+		return nil
 	}
 	updated, err := spliceDeferrals(string(data), f.Section("contracts"), add, remove)
-	if err != nil {
-		return err
-	}
-	candidate, err := settings.Parse(path, []byte(updated))
-	if err != nil {
-		return err
-	}
-	next, err := contracts.ConfigFromSettings(candidate)
 	if err != nil {
 		return err
 	}
@@ -185,17 +132,7 @@ func editDeferrals(root string, add *contracts.Deferral) error {
 	if add != nil {
 		want++
 	}
-	if len(next.Deferrals) != want {
-		return fmt.Errorf("could not safely edit contracts.defer in %s", path)
-	}
-	current, err := os.ReadFile(path)
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	if !bytes.Equal(current, data) {
-		return fmt.Errorf("%s changed during analysis, retry the edit", path)
-	}
-	if err := atomicfile.WriteFile(path, []byte(updated), atomicfile.Mode(mode)); err != nil {
+	if err := writeSettings(path, mode, data, updated, want); err != nil {
 		return err
 	}
 	if add != nil {
@@ -222,90 +159,216 @@ func spliceDeferrals(doc string, section *coreyaml.Node, add *contracts.Deferral
 	if section != nil {
 		list = section.Map["defer"]
 	}
+	var err error
 	if add != nil {
-		pos, indent := len(lines), 2
-		var insert []string
-		switch {
-		case section == nil:
-			insert = append(insert, "contracts:")
-		case len(section.Map) == 0:
-			pos = section.Line
-			indent = section.Column + 1
-		case list == nil:
-			pos = section.Line - 1
-			indent = section.Column - 1
-		case len(list.List) == 0:
-			pos = list.Line
-			line := lines[pos-1]
-			before, after, ok := strings.Cut(line, "[]")
-			if !ok {
-				return "", fmt.Errorf("write the empty contracts.defer list as []")
-			}
-			lines[pos-1] = strings.TrimRight(before, " ") + after
-			indent = section.Column - 1
-		default:
-			last := list.List[len(list.List)-1]
-			pos = last.Line
-			for _, v := range last.Map {
-				pos = max(pos, v.Line)
-			}
-			indent = list.Column - 3
-		}
-		if list == nil {
-			insert = append(insert, strings.Repeat(" ", indent)+"defer:")
-		}
-		pad := strings.Repeat(" ", indent+2)
-		insert = append(insert, pad+fmt.Sprintf("- rule: %q", add.RuleID), pad+fmt.Sprintf("  %s: %q", add.Selector, add.Target), pad+fmt.Sprintf("  reason: %q", add.Reason))
-		lines = slices.Insert(lines, pos, insert...)
+		lines, err = insertDeferral(lines, section, list, add)
 	} else {
-		drop := map[int]bool{}
-		for _, item := range list.List {
-			if !remove[item.Line] {
-				continue
-			}
-			// A dash by itself occupies the previous non-comment line.
-			first := item.Line
-			if !strings.HasPrefix(strings.TrimSpace(lines[first-1]), "-") {
-				for first--; first > 0; first-- {
-					text := strings.TrimSpace(lines[first-1])
-					if text != "" && !strings.HasPrefix(text, "#") {
-						break
-					}
-				}
-			}
-			if first == 0 || !strings.HasPrefix(strings.TrimSpace(lines[first-1]), "-") {
-				return "", fmt.Errorf("cannot safely locate deferral at line %d", item.Line)
-			}
-			drop[first] = true
-			for _, v := range item.Map {
-				drop[v.Line] = true
-			}
-		}
-		if len(remove) == len(list.List) {
-			key := list.Line - 1
-			for key > 0 {
-				line := strings.TrimSpace(lines[key-1])
-				if line != "" && !strings.HasPrefix(line, "#") {
-					break
-				}
-				key--
-			}
-			if key == 0 {
-				return "", fmt.Errorf("cannot locate contracts.defer key")
-			}
-			before, after, ok := strings.Cut(lines[key-1], ":")
-			if !ok {
-				return "", fmt.Errorf("cannot locate contracts.defer key")
-			}
-			lines[key-1] = before + ": []" + after
-		}
-		kept := lines[:0]
-		for i, line := range lines {
-			if !drop[i+1] {
-				kept = append(kept, line)
-			}
-		}
-		lines = kept
+		lines, err = dropDeferrals(lines, list, remove)
+	}
+	if err != nil {
+		return "", err
 	}
 	return strings.Join(lines, newline) + newline, nil
+}
+
+func invalidDeferMode(machine, list, clean bool, rule, selector, reason string) bool {
+	return machine && !list || list && clean || (list || clean) && (rule != "" || selector != "" || reason != "")
+}
+
+func registerSelectors(fs *flag.FlagSet, selector, target *string) {
+	for _, key := range []string{"route", "permission", "entity", "role", "event", "hook"} {
+		fs.Func(key, "exact target", func(value string) error {
+			if *selector != "" {
+				return fmt.Errorf("specify exactly one target")
+			}
+			*selector, *target = key, value
+			return nil
+		})
+	}
+}
+
+func readSettings(root string) (path string, mode os.FileMode, data []byte, f settings.File, cfg *contracts.Config, err error) {
+	f, ok, err := settings.Find(root, "contracts")
+	if err != nil {
+		return "", 0, nil, f, nil, err
+	}
+	path = filepath.Join(root, settings.FileName)
+	if ok {
+		path = f.Path
+	}
+	mode = os.FileMode(0o600)
+	if info, err := os.Lstat(path); err == nil {
+		if !info.Mode().IsRegular() {
+			return "", 0, nil, f, nil, fmt.Errorf("%s: refusing to edit a symlink or non-regular file", path)
+		}
+		mode = info.Mode().Perm()
+	} else if !os.IsNotExist(err) {
+		return "", 0, nil, f, nil, err
+	}
+	data, err = os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return "", 0, nil, f, nil, err
+	}
+	f, err = settings.Parse(path, data)
+	if err != nil {
+		return "", 0, nil, f, nil, err
+	}
+	cfg, err = contracts.ConfigFromSettings(f)
+	if err != nil {
+		return "", 0, nil, f, nil, err
+	}
+	return path, mode, data, f, cfg, nil
+}
+
+func resolvedLines(root string, cfg *contracts.Config, add *contracts.Deferral) (map[int]bool, error) {
+	remove := map[int]bool{}
+	if add == nil {
+		report, err := scanDeferred(root, cfg)
+		if err != nil {
+			return nil, err
+		}
+		if report.Unparsed != 0 {
+			return nil, fmt.Errorf("cannot clean with %d unparsed files", report.Unparsed)
+		}
+		for _, d := range report.Deferred {
+			if d.Status == "resolved" {
+				remove[d.Line] = true
+			}
+		}
+		if len(remove) == 0 {
+			cli.Info("No resolved deferrals to remove.")
+			return nil, nil
+		}
+	}
+	return remove, nil
+}
+
+func writeSettings(path string, mode os.FileMode, data []byte, updated string, want int) error {
+	candidate, err := settings.Parse(path, []byte(updated))
+	if err != nil {
+		return err
+	}
+	next, err := contracts.ConfigFromSettings(candidate)
+	if err != nil {
+		return err
+	}
+
+	if len(next.Deferrals) != want {
+		return fmt.Errorf("could not safely edit contracts.defer in %s", path)
+	}
+	current, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if !bytes.Equal(current, data) {
+		return fmt.Errorf("%s changed during analysis, retry the edit", path)
+	}
+	if err := atomicfile.WriteFile(path, []byte(updated), atomicfile.Mode(mode)); err != nil {
+		return err
+	}
+	return nil
+}
+
+func insertDeferral(lines []string, section, list *coreyaml.Node, add *contracts.Deferral) ([]string, error) {
+	pos, indent := len(lines), 2
+	var insert []string
+	switch {
+	case section == nil:
+		insert = append(insert, "contracts:")
+	case len(section.Map) == 0:
+		pos = section.Line
+		indent = section.Column + 1
+	case list == nil:
+		pos = section.Line - 1
+		indent = section.Column - 1
+	case len(list.List) == 0:
+		pos = list.Line
+		line := lines[pos-1]
+		before, after, ok := strings.Cut(line, "[]")
+		if !ok {
+			return nil, fmt.Errorf("write the empty contracts.defer list as []")
+		}
+		lines[pos-1] = strings.TrimRight(before, " ") + after
+		indent = section.Column - 1
+	default:
+		last := list.List[len(list.List)-1]
+		pos = last.Line
+		for _, v := range last.Map {
+			pos = max(pos, v.Line)
+		}
+		indent = list.Column - 3
+	}
+	if list == nil {
+		insert = append(insert, strings.Repeat(" ", indent)+"defer:")
+	}
+	pad := strings.Repeat(" ", indent+2)
+	insert = append(insert, pad+fmt.Sprintf("- rule: %q", add.RuleID), pad+fmt.Sprintf("  %s: %q", add.Selector, add.Target), pad+fmt.Sprintf("  reason: %q", add.Reason))
+	lines = slices.Insert(lines, pos, insert...)
+	return lines, nil
+}
+
+func dropDeferrals(lines []string, list *coreyaml.Node, remove map[int]bool) ([]string, error) {
+	drop := map[int]bool{}
+	for _, item := range list.List {
+		if !remove[item.Line] {
+			continue
+		}
+		// A dash by itself occupies the previous non-comment line.
+		first, err := itemStart(lines, item.Line)
+		if err != nil {
+			return nil, err
+		}
+		drop[first] = true
+		for _, v := range item.Map {
+			drop[v.Line] = true
+		}
+	}
+	if len(remove) == len(list.List) {
+		if err := emptyList(lines, list.Line); err != nil {
+			return nil, err
+		}
+	}
+	kept := lines[:0]
+	for i, line := range lines {
+		if !drop[i+1] {
+			kept = append(kept, line)
+		}
+	}
+	return kept, nil
+}
+
+func itemStart(lines []string, line int) (int, error) {
+	first := line
+	if !strings.HasPrefix(strings.TrimSpace(lines[first-1]), "-") {
+		for first--; first > 0; first-- {
+			text := strings.TrimSpace(lines[first-1])
+			if text != "" && !strings.HasPrefix(text, "#") {
+				break
+			}
+		}
+	}
+	if first == 0 || !strings.HasPrefix(strings.TrimSpace(lines[first-1]), "-") {
+		return 0, fmt.Errorf("cannot safely locate deferral at line %d", line)
+	}
+	return first, nil
+}
+
+func emptyList(lines []string, line int) error {
+	key := line - 1
+	for key > 0 {
+		line := strings.TrimSpace(lines[key-1])
+		if line != "" && !strings.HasPrefix(line, "#") {
+			break
+		}
+		key--
+	}
+	if key == 0 {
+		return fmt.Errorf("cannot locate contracts.defer key")
+	}
+	before, after, ok := strings.Cut(lines[key-1], ":")
+	if !ok {
+		return fmt.Errorf("cannot locate contracts.defer key")
+	}
+	lines[key-1] = before + ": []" + after
+	return nil
 }

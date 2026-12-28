@@ -12,15 +12,9 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/file"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
+	"github.com/DonaldMurillo/gofastr/framework/sdk"
 )
 
-// renderSDKJSFiles emits the JS/TS SDK: one handrolled ESM client.js plus a
-// matching client.d.ts, importable directly from disk or straight from the
-// app's /docs/api/sdk/client.js URL. Deliberately no package.json and no
-// tarball; publishing to a registry is the app owner's business.
-//
-// Both files come out of the same walk over the spec (writeJSEntity emits
-// into the .js and .d.ts builders side by side), so they cannot drift.
 func renderSDKJSFiles(spec sdkSpec) []GeneratedFile {
 	var js, dts strings.Builder
 
@@ -28,37 +22,27 @@ func renderSDKJSFiles(spec sdkSpec) []GeneratedFile {
 	js.WriteString(header)
 	dts.WriteString(header)
 
+	js.WriteString(jsParsePrelude)
 	js.WriteString(fmt.Sprintf(jsRuntimePrelude, file.MaxProcessFileSize, crud.MaxMultipartBodyBytes))
+	js.WriteString(jsPathEscape)
+	js.WriteString(jsTokenScheme("Authorization", "Bearer "))
+	js.WriteString(jsRuntimeTail)
 
 	dts.WriteString(dtsRuntimePrelude)
 
-	// Per-entity: typed interfaces (d.ts), field-name constants (both), and
-	// the Client resource properties.
 	var resourceProps []string
 	for i, ent := range spec.Entities {
 		decl := spec.Decls[i]
-		writeJSEntity(&js, &dts, decl, ent)
-		// this[%q], not this.%s. See the note on the field-key emission in
-		// writeJSEntity. `this.<name> = …` is a JS STATEMENT position, so an
-		// unquoted name there is the sharper of the two sites: a `;` in it ends
-		// the assignment and whatever follows runs in the constructor. Bracket
-		// access is identical for every legitimate name (`client.posts` still
-		// resolves) and admits no name that is not a string.
+		writeJSEntity(&js, &dts, decl, ent, spec.Decls)
 		resourceProps = append(resourceProps, fmt.Sprintf("    this[%q] = new Resource(this, %q, %s%s);", jsResourceProp(ent), ent.Table, jsFilterColumns(decl), jsUploadColumns(decl)))
-		// One binding per move, same quoting rule: the key is data, never
-		// an identifier, in the emitted statements.
 		for _, t := range crud.RoutableTransitions(decl.States) {
 			resourceProps = append(resourceProps, fmt.Sprintf("    this[%q][%q] = (id) => this[%q].transition(id, %q);", jsResourceProp(ent), t.Key, jsResourceProp(ent), t.Key))
 		}
-		// One binding per endpoint gofastr.settings.yml declares on the
-		// table (checkEndpointCalls keeps its name off every member above).
 		for _, ep := range sdkEndpoints(decl) {
 			resourceProps = append(resourceProps, jsEndpointBinding(jsResourceProp(ent), ep))
 		}
 	}
 
-	// Client class last in the .js so Resource is already defined; the d.ts
-	// declares it with typed resource properties.
 	js.WriteString("export class Client {\n")
 	js.WriteString(`  /**
    * @param {{baseURL: string, token?: string, fetch?: typeof fetch}} opts
@@ -105,9 +89,6 @@ func renderSDKJSFiles(spec sdkSpec) []GeneratedFile {
 	}
 }
 
-// tsKeyType is the TypeScript type naming one record: string for the
-// generated id, the key field's type for a one-column key, and a labeled
-// tuple in key order for a composite key.
 func tsKeyType(decl framework.EntityDeclaration) string {
 	cols := declKeyCols(decl)
 	if len(cols) == 1 {
@@ -123,8 +104,6 @@ func tsKeyType(decl framework.EntityDeclaration) string {
 	return "readonly [" + strings.Join(parts, ", ") + "]"
 }
 
-// tsKeyArgs is the TKey and TItemKey arguments of an entity's Resource,
-// empty for the generated string id (the defaults).
 func tsKeyArgs(decl framework.EntityDeclaration) string {
 	if intID(decl) {
 		return ", number | string, { id: number | string }"
@@ -140,12 +119,6 @@ func tsKeyArgs(decl framework.EntityDeclaration) string {
 	return ", " + tsKeyType(decl) + ", { " + strings.Join(fields, "; ") + " }"
 }
 
-// jsFilterColumns is the third Resource argument: every declared column
-// the server's filter parser knows (Hidden ones are invisible to it).
-// The server tries the suffix split first and falls back to bare
-// equality on the whole key, so on a column named check_in, with no
-// column named check, a joined list would be read as equality with
-// "a,b"; joinList refuses that key.
 func jsFilterColumns(decl framework.EntityDeclaration) string {
 	var cols []string
 	for _, f := range decl.Fields {
@@ -156,9 +129,6 @@ func jsFilterColumns(decl framework.EntityDeclaration) string {
 	return "[" + strings.Join(cols, ", ") + "]"
 }
 
-// jsUploadColumns is the fourth Resource argument of an entity that takes
-// files: each Input key mapped to its column, the name a multipart part
-// goes by. Empty for an entity without Image or File fields.
 func jsUploadColumns(decl framework.EntityDeclaration) string {
 	if len(uploadFields(decl)) == 0 {
 		return ""
@@ -174,44 +144,23 @@ func jsUploadColumns(decl framework.EntityDeclaration) string {
 	return ", { " + strings.Join(pairs, ", ") + " }"
 }
 
-// jsResourceProp is the camelCase property name a table gets on the Client
-// ("blog_posts" → client.blogPosts).
 func jsResourceProp(ent cliEntity) string {
 	return appspec.ToCamelJSON(ent.Table)
 }
 
-// jsIdentRe is the identifier grammar of the UNQUOTED slots this emitter
-// has: `export const %sFields` in executable client.js (the artifact
-// sdkdocs serves to browsers) and `export declare const %sFields` plus
-// `readonly %s: Resource<…>` in client.d.ts. A declaration name cannot be
-// quoted the way the object-literal keys and this[…] bindings are, so the
-// derived property must BE a plain identifier before it reaches the slot;
-// buildSDKSpec refuses the table otherwise, mirroring the isGoIdentifier
-// gate it already applies to ent.Struct (whose ASCII grammar is a subset
-// of this one).
 var jsIdentRe = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
 
 func isJSIdentifier(s string) bool { return jsIdentRe.MatchString(s) }
 
-// jsClientMembers are the names the client.js Client class defines: the
-// fields its constructor sets and its methods. A resource property binds
-// on the Client itself, so a table deriving one of these overwrites it.
-var jsClientMembers = []string{"baseURL", "token", "_fetch", "do", "_readBody", "_sse"}
+var jsClientMembers = []string{"baseURL", "token", "_fetch", "do", "_send", "_readBody", "_readBytes", "_sse"}
 
-// writeJSEntity emits one entity's typed surface into both builders: the
-// d.ts interfaces (walking the declaration exactly like renderClientEntity,
-// so Go and TS types describe the same wire shape) and the snake_case
-// field-name constant both languages use for filter/sort params.
-func writeJSEntity(js, dts *strings.Builder, decl framework.EntityDeclaration, ent cliEntity) {
-	// d.ts: output interface. Responses are camelCase; every visible field
-	// except id may be omitted by the server's omitempty handling.
-	// A declared key's fields are always present, like id.
+func writeJSEntity(js, dts *strings.Builder, decl framework.EntityDeclaration, ent cliEntity, decls []framework.EntityDeclaration) {
 	keyIsID := appspec.DeclKeyIsID(decl)
 	fmt.Fprintf(dts, "export interface %s {\n", ent.Struct)
 	if keyIsID {
 		fmt.Fprintf(dts, "  id: %s;\n", tsKeyType(decl))
 	}
-	for _, fd := range decl.Fields {
+	for _, fd := range responseFields(decl) {
 		if (keyIsID && fd.Name == "id") || fd.Hidden {
 			continue
 		}
@@ -219,15 +168,10 @@ func writeJSEntity(js, dts *strings.Builder, decl framework.EntityDeclaration, e
 		if slices.Contains(decl.PrimaryKey, fd.Name) {
 			opt = ""
 		}
-		fmt.Fprintf(dts, "  %s%s: %s;\n", appspec.WireKey(fd.Name), opt, tsTypeForField(fd.Type, fd.Values)+dtsNull(decl, fd))
+		fmt.Fprintf(dts, "  %s%s: %s;\n", appspec.WireKey(fd.Name), opt, tsFieldType(fd, decls)+dtsNull(decl, fd))
 	}
 	dts.WriteString("}\n\n")
 
-	// Input: create/update payload. A required field with no default is
-	// non-optional so tsc catches a missing title at compile time. The
-	// fields writeShapeDrops names leave Input and Patch, matching the Go
-	// client: stamps and auto-generated columns from both, the state,
-	// owner and tenant columns from Patch.
 	dropCreate, dropUpdate := writeShapeDrops(decl)
 	var patchOmit []string
 	fmt.Fprintf(dts, "export interface %sInput {\n", ent.Struct)
@@ -242,67 +186,39 @@ func writeJSEntity(js, dts *strings.Builder, decl framework.EntityDeclaration, e
 		if inputTakesValue(fd) {
 			opt = ""
 		}
-		typ := tsTypeForField(fd.Type, fd.Values) + dtsNull(decl, fd)
+		typ := tsFieldType(fd, decls) + dtsNull(decl, fd)
 		if slices.ContainsFunc(uploadFields(decl), func(u framework.FieldDeclaration) bool { return u.Name == fd.Name }) {
-			// A Blob (a File is one) is uploaded; a string is a stored URL.
 			typ += " | Blob"
 		}
 		fmt.Fprintf(dts, "  %s%s: %s;\n", appspec.WireKey(fd.Name), opt, typ)
 	}
 	dts.WriteString("}\n\n")
 
-	// Patch: JS objects are presence-faithful (an omitted key is simply not
-	// sent), so PATCH is just an all-optional Input, no pointer dance like
-	// the Go SDK needs.
 	if len(patchOmit) > 0 {
 		fmt.Fprintf(dts, "export type %sPatch = Partial<Omit<%sInput, %s>>;\n\n", ent.Struct, ent.Struct, strings.Join(patchOmit, " | "))
 	} else {
 		fmt.Fprintf(dts, "export type %sPatch = Partial<%sInput>;\n\n", ent.Struct, ent.Struct)
 	}
 
-	// Snake-case field-name constant, so filter/sort params never require
-	// guessing the server-side column casing.
 	fmt.Fprintf(js, "/** Snake_case query-param names for %s filters and sort. */\nexport const %sFields = Object.freeze({\n", tsCommentSafe(ent.Struct), jsResourceProp(ent))
 	fmt.Fprintf(dts, "export declare const %sFields: Readonly<{\n", jsResourceProp(ent))
 	for _, f := range ent.Fields {
-		// The constant exists to be used as a filter/sort key, so a NoQuery
-		// field must not appear in it. The server answers every such key
-		// with 400 "cannot be filtered".
 		if f.NoQuery {
 			continue
 		}
-		// The KEY is quoted in the .js. f.Wire is toCamelJSON(field name), and
-		// toCamelCase only splits on "_ - space". Every other byte survives, so
-		// Wire is not an identifier by construction. `client.go` gets
-		// format.Source and the app spec tree gets assertAppSpecGoParses;
-		// .js/.d.ts get no syntax gate at all (Go's stdlib has no JS parser and
-		// third-party deps are not an option here), so the emission site has to
-		// carry the property itself. A quoted key cannot leave its object
-		// literal, and `postsFields.title` still resolves.
-		//
-		// Not a privilege boundary: these names come from the developer's own
-		// entities/*.go via packReadEntities (astString, no identifier check),
-		// and anyone who can edit that file can already run code in the project.
-		// Quoting costs nothing and removes the position.
 		fmt.Fprintf(js, "  %q: %q,\n", f.Wire, f.Snake)
-		// The .d.ts stays an unquoted property name: it is a type declaration,
-		// never executed, so the worst case there is a tsc error in the
-		// consumer rather than code running.
 		fmt.Fprintf(dts, "  %s: %q;\n", f.Wire, f.Snake)
+	}
+	for _, stamp := range injectedTimestamps(decl) {
+		fmt.Fprintf(js, "  %q: %q,\n", appspec.WireKey(stamp.Name), stamp.Name)
+		fmt.Fprintf(dts, "  %q: %q;\n", appspec.WireKey(stamp.Name), stamp.Name)
 	}
 	js.WriteString("});\n\n")
 	dts.WriteString("}>;\n\n")
 
-	// One named method per non-system move, the JS twin of the Go SDK's
-	// <Key><Struct> methods. Emitted only when there is a move; the
-	// Client's property line intersects it onto Resource.
 	if moves := crud.RoutableTransitions(decl.States); len(moves) > 0 {
 		fmt.Fprintf(dts, "export interface %sMoves {\n", ent.Struct)
 		for _, t := range moves {
-			// The doc comment is a /** … */ block: every declaration-derived
-			// part goes through tsCommentSafe, or a `*/` in an enum value
-			// ends the comment early and the rest becomes live .d.ts tokens
-			// (t.Key stays raw — it is a grammar-checked identifier there).
 			fmt.Fprintf(dts, "  /** %s: %s → %s%s. Server-set; no request body. */\n  %s(id: %s): Promise<%s>;\n",
 				tsCommentSafe(decl.States.Field), tsCommentSafe(strings.Join(t.From, "|")), tsCommentSafe(t.To), tsCommentSafe(stampNote(t.Stamp)), t.Key, tsKeyType(decl), ent.Struct)
 		}
@@ -311,10 +227,6 @@ func writeJSEntity(js, dts *strings.Builder, decl framework.EntityDeclaration, e
 	writeDTSEndpoints(dts, decl, ent)
 }
 
-// dtsNull is " | null" for a field the server can hold as null, the rule
-// the OpenAPI document follows: an optional column with no generated
-// value outside the key. A read returns its null, and a write may send
-// one to clear it.
 func dtsNull(decl framework.EntityDeclaration, fd framework.FieldDeclaration) string {
 	if fd.Required || fd.AutoGenerate != "" || slices.Contains(decl.PrimaryKey, fd.Name) {
 		return ""
@@ -325,24 +237,13 @@ func dtsNull(decl framework.EntityDeclaration, fd framework.FieldDeclaration) st
 	return " | null"
 }
 
-// dtsRuntimeTypes are the names client.d.ts declares for every app.
-// TestDTSRuntimeTypesListsEveryExport holds it to the runtime block.
 var dtsRuntimeTypes = []string{"ApiError", "ListParams", "CursorParams", "ListResponse", "CursorPage", "BatchResult", "NoBlob", "BatchResponse", "Resource", "Client"}
 
-// checkDTSTypeNames refuses an endpoint whose <Method>Request interface
-// would take a name client.d.ts already declares: TypeScript merges two
-// interfaces of one name, so the clash would compile and type the call
-// with the other declaration's fields. The Go twin needs no check here;
-// refuseDuplicateDecls catches it in client.go.
 func checkDTSTypeNames(spec sdkSpec) error {
 	owner := map[string]string{}
 	for _, n := range dtsRuntimeTypes {
 		owner[n] = "the SDK runtime"
 	}
-	// An entity's names are checked too: assigned blind, entity resource
-	// overwrote the runtime's Resource and shipped a second interface of
-	// that name (2026-10-27 G2). Only the names writeJSEntity emits count,
-	// so order_moves beside an order with no moves stays legal.
 	for i, ent := range spec.Entities {
 		suffixes := []string{"", "Input", "Patch"}
 		if len(crud.RoutableTransitions(spec.Decls[i].States)) > 0 {
@@ -374,7 +275,6 @@ func checkDTSTypeNames(spec sdkSpec) error {
 	return nil
 }
 
-// stampNote renders a move's stamp for a doc comment; empty when none.
 func stampNote(stamp string) string {
 	if stamp == "" {
 		return ""
@@ -382,11 +282,17 @@ func stampNote(stamp string) string {
 	return ", stamps " + stamp
 }
 
-// tsTypeForField mirrors goTypeForField for TypeScript. Decimal stays a
-// string (the wire truth), timestamps/dates are RFC 3339 strings, enums
-// become literal unions. An integer is number | string: the client's
-// parseJSON hands one past 2^53 over as its exact decimal string, and the
-// server takes that string back for an integer column.
+func tsFieldType(fd framework.FieldDeclaration, decls []framework.EntityDeclaration) string {
+	if strings.EqualFold(fd.Type, "relation") && fd.To != "" && !fd.Many {
+		for _, target := range decls {
+			if (target.Name == fd.To || target.Table == fd.To) && len(declKeyCols(target)) == 1 {
+				return tsKeyType(target)
+			}
+		}
+	}
+	return tsTypeForField(fd.Type, fd.Values)
+}
+
 func tsTypeForField(declType string, values []string) string {
 	switch strings.ToLower(declType) {
 	case "int", "integer":
@@ -417,28 +323,19 @@ func renderSDKJSReadme(spec sdkSpec) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "# %s JS/TS SDK\n\n<!-- %s -->\n\n", spec.App, spec.Header())
 	sb.WriteString("Two plain files, zero dependencies, no build step: `client.js` (ESM) and\n`client.d.ts` (types). Drop them into your project, or import the client\nstraight from the running app:\n\n")
-	fmt.Fprintf(&sb, "```js\nimport { Client } from %q;\n// or, served by the app itself:\n// import { Client } from %q;\n\nconst api = new Client({ baseURL: %q, token: process.env.API_TOKEN });\nconst page = await api.%s.list({ sort: \"-created_at\", limit: 50 });\n```\n\n", "./client.js", sdkExampleHost(spec)+"/docs/api/sdk/client.js", sdkExampleBaseURL(spec), prop)
+	fmt.Fprintf(&sb, "```js\nimport { Client } from %q;\n// or, served by the app itself:\n// import { Client } from %q;\n\nconst api = new Client({ baseURL: %q, token: process.env.API_TOKEN });\nconst page = await api.%s.list({ sort: \"-created_at\", limit: 50 });\n```\n\n", "./client.js", sdk.ExampleHost(spec.BaseURL)+"/docs/api/sdk/client.js", sdkExampleBaseURL(spec), prop)
 	sb.WriteString("TypeScript picks up `client.d.ts` automatically when both files sit side by\nside. There is intentionally no package.json: if you want this on npm,\nadd your own and publish it; it's your API.\n\n")
-	sb.WriteString("## Casing contract\n\nResponses are camelCase. Filter/sort **query params** and validation-error\n`fields` keys are the server's snake_case column names. Use the exported\n`<entity>Fields` constants for filter and sort keys instead of guessing.\nThey list only the queryable columns, so a column the API refuses to filter\non is absent: validation errors can still name it, since a field can be\nwritable without being queryable:\n\n")
-	// Pick the example field AND operator from the one type predicate
-	// (filter.OpSuitsType, via the CLI model's derived operator set): a
-	// `_gte` on a Bool or JSON column — the first queryable field, when
-	// the entity leads with one — is a request the server answers 400,
-	// from the snippet meant to show the casing contract working. A
-	// spec with no range-able column shows plain equality.
+	sb.WriteString("## Casing contract\n\nResponses are camelCase. Error `fields` keys use response wire keys, including\nexplicit WireName overrides. Filter/sort **query params** use snake_case column\nnames. Use the exported\n`<entity>Fields` constants for filter and sort keys instead of guessing.\nThey list only the queryable columns, so a column the API refuses to filter\non is absent: validation errors can still name it, since a field can be\nwritable without being queryable:\n\n")
 	if picked, filterOp := sdkExampleFilter(first.Fields); picked != nil {
-		// A bare key that reads two ways (a field beside its name plus a
-		// suffix) is a 400; the example then names the operator in
-		// brackets, the spelling the server reads one way.
 		if filterOp == "" {
 			eq := ""
-			if first.filterKeys.Ambiguous(picked.Snake, filter.OpEq) {
+			if first.filterKeys.Key(picked.Snake, filter.OpEq) != picked.Snake {
 				eq = ` + "[eq]"`
 			}
 			fmt.Fprintf(&sb, "```js\nimport { %sFields } from \"./client.js\";\nawait api.%s.list({ filters: { [%sFields.%s%s]: \"x\" } });\n```\n\n", prop, prop, prop, picked.Wire, eq)
 		} else {
 			op := `"_gte"`
-			if first.filterKeys.Ambiguous(picked.Snake, filter.OpGte) {
+			if first.filterKeys.Key(picked.Snake, filter.OpGte) != filter.SuffixKey(picked.Snake, filter.OpGte) {
 				op = `"[gte]"`
 			}
 			fmt.Fprintf(&sb, "```js\nimport { %sFields } from \"./client.js\";\nawait api.%s.list({ filters: { [%sFields.%s + %s]: \"10\" } });\n```\n\n", prop, prop, prop, picked.Wire, op)
@@ -449,49 +346,13 @@ func renderSDKJSReadme(spec sdkSpec) string {
 	return sb.String()
 }
 
-// jsRuntimePrelude is the shared, entity-independent part of client.js.
-// Kept as one literal so the emitted file reads top-to-bottom like
-// handwritten code.
-const jsRuntimePrelude = `/**
- * parseJSON is JSON.parse that keeps an integer past 2^53 exact: it
- * arrives as its decimal string, the digits the server sent, where
- * JSON.parse would round it (a snowflake id, a big counter). client.d.ts
- * types every integer field number | string for this reason. Every other
- * value parses as JSON.parse would.
- */
-function parseJSON(text) {
-  // An unsafe integer has at least 16 digits; most bodies have no such run.
-  if (!/\d{16}/.test(text)) return JSON.parse(text);
-  const numChar = (c) => (c >= 48 && c <= 57) || c === 46 || c === 101 || c === 69 || c === 43 || c === 45;
-  let out = "";
-  let last = 0;
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    if (c === 34) {
-      // A string: skip to its closing quote, past escaped characters.
-      for (i++; i < text.length && text.charCodeAt(i) !== 34; i++) {
-        if (text.charCodeAt(i) === 92) i++;
-      }
-    } else if (c === 45 || (c >= 48 && c <= 57)) {
-      let j = i + 1;
-      while (j < text.length && numChar(text.charCodeAt(j))) j++;
-      const tok = text.slice(i, j);
-      if (/^-?\d+$/.test(tok) && !Number.isSafeInteger(Number(tok))) {
-        out += text.slice(last, i) + '"' + tok + '"';
-        last = j;
-      }
-      i = j - 1;
-    }
-  }
-  return JSON.parse(out + text.slice(last));
-}
-
+const jsParsePrelude = jsParseJSON + `
 /**
  * ApiError is thrown for non-2xx responses. The message is in the
  * request's locale; reason is its stable code (unique_taken,
  * unknown_filter), the thing to branch on. fields (when present) maps
- * snake_case column names to validation messages: the server keys
- * validation errors by DB column, not by the camelCase response casing.
+ * response wire keys (camelCase by default, including WireName overrides)
+ * to validation messages.
  * fieldReasons holds each message's code, in the same order.
  */
 export class ApiError extends Error {
@@ -524,7 +385,9 @@ export class ApiError extends Error {
   }
 }
 
-function encodeParams(params, filterable) {
+`
+
+const jsRuntimePrelude = `function encodeParams(params, filterable) {
   const q = new URLSearchParams();
   if (!params) return q;
   const { filters, ...rest } = params;
@@ -624,18 +487,35 @@ function toFormData(body, columns) {
   return form;
 }
 
-/**
+`
+
+const jsPathEscape = `/**
  * pathEscape spells one key value the way Go's url.PathEscape does: the
  * spelling the server requires of each value inside a composite record
  * id, where encodeURIComponent's differs ("@" stays, "!" escapes).
  */
 function pathEscape(value) {
   return encodeURIComponent(String(value))
-    .replace(/[!'()*]/g, (c) => "%%" + c.charCodeAt(0).toString(16).toUpperCase())
-    .replace(/%%(24|26|2B|3A|3D|40)/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+    .replace(/[!'()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase())
+    .replace(/%(24|26|2B|3A|3D|40)/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
 }
 
-/** recordID joins a composite key's values into the record id the server uses. */
+/**
+ * keepSegments returns path, or throws when a value put into template left an
+ * empty, "." or ".." segment. A URL cannot carry those, escaped or not: ".."
+ * would send the call to the parent.
+ */
+function keepSegments(path, template = "id") {
+  const lost = (p) => p.split("/").filter((s) => s === "" || s === "." || s === "..").length;
+  if (lost(path) !== lost(template)) {
+    throw new TypeError(JSON.stringify(path) + ': a path value may not be "", "." or ".."');
+  }
+  return path;
+}
+
+`
+
+const jsRuntimeTail = `/** recordID joins a composite key's values into the record id the server uses. */
 function recordID(values) {
   return values.map(pathEscape).join("/");
 }
@@ -659,7 +539,7 @@ class Resource {
    * values in key order, one path segment each.
    */
   _key(id) {
-    return "/" + (Array.isArray(id) ? recordID(id) : encodeURIComponent(id));
+    return "/" + keepSegments(Array.isArray(id) ? recordID(id) : encodeURIComponent(id));
   }
 
   _path(suffix, params) {
@@ -760,7 +640,7 @@ class Resource {
    * keys as named methods (api.invoices.pay(id)).
    */
   async transition(id, key) {
-    const out = await this.client.do("POST", this._path(this._key(id) + "/transitions/" + encodeURIComponent(key)), {});
+    const out = await this.client.do("POST", this._path(this._key(id) + "/transitions/" + keepSegments(encodeURIComponent(key))), {});
     return out && out.data !== undefined ? out.data : out;
   }
 
@@ -797,36 +677,19 @@ class Resource {
 
 `
 
-// jsClientMethods is the body of the Client class after the generated
-// resource-property assignments.
-const jsClientMethods = `  async do(method, path, body) {
-    const headers = { Accept: "application/json" };
-    if (this.token) headers.Authorization = "Bearer " + this.token;
-    const init = { method, headers };
-    if (typeof FormData !== "undefined" && body instanceof FormData) {
-      init.body = body; // fetch sets the multipart Content-Type and boundary
-    } else if (body !== undefined && body !== null) {
-      headers["Content-Type"] = "application/json";
-      init.body = JSON.stringify(body);
-    }
-    const resp = await this._fetch(this.baseURL + path, init);
-    const text = await this._readBody(resp);
-    if (resp.status < 200 || resp.status >= 300) {
-      throw new ApiError(resp.status, text);
-    }
-    if (resp.status === 204 || text === "") return null;
-    return parseJSON(text);
-  }
-
-  /**
-   * Reads the response body as text, buffering at most maxBodyBytes
-   * (1 MiB, the same cap the Go client enforces via io.LimitReader).
-   * A larger body is a hostile or misbehaving endpoint, not a payload
-   * to buffer to EOF: the read is aborted and throws instead.
+const jsReadBody = `  /**
+   * Reads the response body as text, buffering at most 1 MiB (the same
+   * cap the Go client enforces via io.LimitReader). A larger body is a
+   * hostile or misbehaving endpoint, not a payload to buffer to EOF:
+   * the read is aborted and throws instead.
    */
   async _readBody(resp) {
-    const cap = 1 << 20;
-    if (!resp.body) return "";
+    return new TextDecoder().decode(await this._readBytes(resp, 1 << 20));
+  }
+
+  /** Reads the response body's bytes, throwing past cap bytes. */
+  async _readBytes(resp, cap) {
+    if (!resp.body) return new Uint8Array(0);
     const reader = resp.body.getReader();
     const parts = [];
     let size = 0;
@@ -846,27 +709,69 @@ const jsClientMethods = `  async do(method, path, body) {
       bytes.set(part, at);
       at += part.byteLength;
     }
-    return new TextDecoder().decode(bytes);
+    return bytes;
   }
 
-  async _sse(path, onEvent, { signal } = {}) {
-    const cap = 1 << 20;
-    const headers = { Accept: "text/event-stream" };
-    if (this.token) headers.Authorization = "Bearer " + this.token;
-    const resp = await this._fetch(this.baseURL + path, { headers, signal });
+`
+
+// jsTokenScheme declares the header and prefix _send puts the token under.
+func jsTokenScheme(header, prefix string) string {
+	return fmt.Sprintf("const tokenHeader = %s;\nconst tokenPrefix = %s;\n\n", jsQuote(header), jsQuote(prefix))
+}
+
+// jsSendDo is the do escape hatch and the _send under it, shared by the
+// entity client.js and the --from-openapi one.
+const jsSendDo = `  async do(method, path, body) {
+    let payload, type = "";
+    if (typeof FormData !== "undefined" && body instanceof FormData) {
+      payload = body; // fetch sets the multipart Content-Type and boundary
+    } else if (body !== undefined && body !== null) {
+      payload = JSON.stringify(body);
+      type = "application/json";
+    }
+    const resp = await this._send(method, path, "", { Accept: "application/json" }, payload, type, null);
+    const text = await this._readBody(resp);
+    return resp.status === 204 || text === "" ? null : parseJSON(text);
+  }
+
+  /**
+   * Sends one request. The token goes under the operation's scheme, and a
+   * redirect is not followed: it would carry the token to whatever origin
+   * it names, so it throws as an ApiError like any other non-2xx answer.
+   */
+  async _send(method, path, query, headers, body, contentType, auth, signal) {
+    const [authHeader, authPrefix] = auth || [tokenHeader, tokenPrefix];
+    if (contentType) headers["Content-Type"] = contentType;
+    if (this.token) headers[authHeader] = authPrefix + this.token;
+    const init = { method, headers, redirect: "manual" };
+    if (body !== undefined) init.body = body;
+    if (signal) init.signal = signal;
+    const resp = await this._fetch(this.baseURL + path + (query ? "?" + query : ""), init);
     if (resp.status < 200 || resp.status >= 300) {
       throw new ApiError(resp.status, await this._readBody(resp));
     }
+    return resp;
+  }
+
+`
+
+const jsClientMethods = jsSendDo + jsReadBody + `  async _sse(path, onEvent, { signal } = {}) {
+    const cap = 1 << 20;
+    const resp = await this._send("GET", path, "", { Accept: "text/event-stream" }, undefined, "", null, signal);
     const reader = resp.body.getReader();
-    const decoder = new TextDecoder();
-    // The cap counts UTF-8 bytes, as _readBody and the Go client do; a
-    // string's length counts UTF-16 code units, as few as a third of them.
-    const encoder = new TextEncoder();
+    const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
     let buffer = "";
     let lineBytes = 0;
+    let first = true;
+    let bomBytes = 0;
+    let skipLF = false;
     let event = "";
-    let data = "";
+    let data = null;
     let dataBytes = 0;
+    const overCap = async (what) => {
+      try { await reader.cancel(); } catch { /* stream already closed */ }
+      return new ApiError(resp.status, "event stream " + what + " exceeded " + cap + " bytes");
+    };
     for (;;) {
       let chunk;
       try {
@@ -876,55 +781,74 @@ const jsClientMethods = `  async do(method, path, body) {
         throw err;
       }
       if (chunk.done) return;
-      buffer += decoder.decode(chunk.value, { stream: true });
-      // A newline byte is never part of a multi-byte character, so the
-      // bytes after the chunk's last one are the open line's.
-      const nl = chunk.value.lastIndexOf(10);
-      lineBytes = nl < 0 ? lineBytes + chunk.value.byteLength : chunk.value.byteLength - nl - 1;
-      // A line, and an event's joined data, are bounded at the body cap
-      // _readBody enforces: a feed that never ends one would otherwise
-      // grow the subscriber's heap without limit.
-      const overCap = async (what) => {
-        try { await reader.cancel(); } catch { /* stream already closed */ }
-        return new ApiError(resp.status, "event stream " + what + " exceeded " + cap + " bytes");
-      };
-      let idx;
-      while ((idx = buffer.indexOf("\n")) >= 0) {
-        const line = buffer.slice(0, idx).replace(/\r$/, "");
-        buffer = buffer.slice(idx + 1);
+      const bytes = chunk.value;
+      for (let at = 0; at < bytes.length;) {
+        if (skipLF) {
+          skipLF = false;
+          if (bytes[at] === 10) { at++; continue; }
+        }
+        // CR and LF are never inside a UTF-8 sequence. Allow for the
+        // BOM, "data: ", and one byte to diagnose overflow.
+        const limit = Math.min(bytes.length, at + cap + 3 + 6 + 1 - lineBytes);
+        let end = at;
+        while (end < limit && bytes[end] !== 13 && bytes[end] !== 10) end++;
+        const complete = bytes[end] === 13 || bytes[end] === 10;
+        let part = decoder.decode(bytes.subarray(at, end), { stream: !complete });
+        if (first && (part !== "" || complete)) {
+          first = false;
+          if (part.startsWith("\ufeff")) {
+            part = part.slice(1);
+            bomBytes = 3;
+          }
+        }
+        buffer += part;
+        lineBytes += end - at;
+        if (!complete && lineBytes - bomBytes <= cap) break;
+        const line = buffer;
+        const colon = line.indexOf(":");
+        const field = colon < 0 ? line : line.slice(0, colon);
+        const valueStart = colon + (line[colon + 1] === " " ? 2 : 1);
+        const valueBytes = colon < 0 ? 0 : lineBytes - bomBytes - valueStart;
+        if (lineBytes - bomBytes > cap) {
+          if (field !== "data") throw await overCap("line");
+          if (valueBytes > cap) throw await overCap("event data");
+        }
+        if (!complete) break;
+        at = end + 1;
+        skipLF = bytes[end] === 13;
+        buffer = "";
+        lineBytes = 0;
+        bomBytes = 0;
         if (line === "") {
-          if (data !== "") {
+          if (data !== null) {
             let parsed = data;
             try { parsed = parseJSON(data); } catch { /* keep raw */ }
             await onEvent(event, parsed);
           }
           event = "";
-          data = "";
+          data = null;
           dataBytes = 0;
-        } else if (line.startsWith(":")) {
-          // heartbeat
-        } else if (line.startsWith("event:")) {
-          event = line.slice(6).trim();
-        } else if (line.startsWith("data:")) {
-          const piece = line.slice(5).trim();
-          dataBytes += encoder.encode(piece).byteLength;
+        } else if (field === "event") {
+          event = colon < 0 ? "" : line.slice(valueStart);
+        } else if (field === "data") {
+          const piece = colon < 0 ? "" : line.slice(valueStart);
+          const separator = data === null ? "" : "\n";
+          dataBytes += separator.length + valueBytes;
           if (dataBytes > cap) throw await overCap("event data");
-          data += piece;
+          data = (data ?? "") + separator + piece;
         }
       }
-      if (lineBytes > cap) throw await overCap("line");
     }
   }
 
 `
 
-// dtsRuntimePrelude declares the shared runtime types in client.d.ts.
-const dtsRuntimePrelude = `export declare class ApiError extends Error {
+const dtsApiError = `export declare class ApiError extends Error {
   status: number;
   code: number;
   /** The error's stable code (unique_taken, unknown_filter); null on a non-JSON body. */
   reason: string | null;
-  /** Validation errors keyed by snake_case column name. */
+  /** Validation errors keyed by response wire key. */
   fields: Record<string, string[]> | null;
   /** The code of each message in fields, in the same order. */
   fieldReasons: Record<string, string[]> | null;
@@ -932,7 +856,9 @@ const dtsRuntimePrelude = `export declare class ApiError extends Error {
   parsed: unknown;
 }
 
-export interface ListParams {
+`
+
+const dtsRuntimePrelude = dtsApiError + `export interface ListParams {
   page?: number;
   limit?: number;
   /** "-created_at" for descending; snake_case column names. */
@@ -941,8 +867,12 @@ export interface ListParams {
   fields?: string | string[];
   /** Free-text search (entities with search_fields only). */
   q?: string;
-  /** Soft-deleted rows: "only" | "with" (soft-delete entities only). */
-  trashed?: string;
+  /**
+   * true lists soft-deleted rows along with the live ones (soft-delete
+   * entities only, and only for a signed-in caller). The server reads
+   * no other value.
+   */
+  trashed?: boolean;
   /**
    * Filter params keyed by snake_case column name (use the <entity>Fields
    * constants), with _ne/_gt/_gte/_lt/_lte/_like/_in operator suffixes.
@@ -979,7 +909,7 @@ export interface BatchResult<T> {
   error?: string;
   /** The error's stable code. */
   reason?: string;
-  /** Validation errors keyed by snake_case column name. */
+  /** Validation errors keyed by response wire key. */
   fields?: Record<string, string[]>;
   /** The code of each message in fields, in the same order. */
   field_reasons?: Record<string, string[]>;
@@ -1017,4 +947,39 @@ export declare class Resource<T, TInput, TPatch, TKey = string, TItemKey = { id:
   transition(id: TKey, key: string): Promise<T>;
 }
 
+`
+
+const jsParseJSON = `/**
+ * parseJSON is JSON.parse that keeps an integer past 2^53 exact: it
+ * arrives as its decimal string, the digits the server sent, where
+ * JSON.parse would round it (a snowflake id, a big counter). client.d.ts
+ * types every integer field number | string for this reason. Every other
+ * value parses as JSON.parse would.
+ */
+function parseJSON(text) {
+  // An unsafe integer has at least 16 digits; most bodies have no such run.
+  if (!/\d{16}/.test(text)) return JSON.parse(text);
+  const numChar = (c) => (c >= 48 && c <= 57) || c === 46 || c === 101 || c === 69 || c === 43 || c === 45;
+  let out = "";
+  let last = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c === 34) {
+      // A string: skip to its closing quote, past escaped characters.
+      for (i++; i < text.length && text.charCodeAt(i) !== 34; i++) {
+        if (text.charCodeAt(i) === 92) i++;
+      }
+    } else if (c === 45 || (c >= 48 && c <= 57)) {
+      let j = i + 1;
+      while (j < text.length && numChar(text.charCodeAt(j))) j++;
+      const tok = text.slice(i, j);
+      if (/^-?\d+$/.test(tok) && !Number.isSafeInteger(Number(tok))) {
+        out += text.slice(last, i) + '"' + tok + '"';
+        last = j;
+      }
+      i = j - 1;
+    }
+  }
+  return JSON.parse(out + text.slice(last));
+}
 `

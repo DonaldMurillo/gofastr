@@ -8,7 +8,8 @@ func printDesktopUsage() {
 	fmt.Println(`Usage: gofastr desktop run|build|install|uninstall|types|keygen|feed [flags]
 
 Build and run a GoFastr app as a desktop application (battery/desktop,
-experimental: macOS/arm64, Windows/amd64, Linux/amd64 and Linux/arm64).
+experimental: macOS/arm64 and amd64, Windows/amd64, Linux/amd64 and
+Linux/arm64).
 
   run [--dir=<path>] [--pkg=<path>] [--watch]
         CGO_ENABLED=0 build of the package, then exec it with
@@ -19,9 +20,11 @@ experimental: macOS/arm64, Windows/amd64, Linux/amd64 and Linux/arm64).
         [--pkg=<path>] [--version=<x.y.z>]
         [--sign=<identity>|--no-sign] [-o=<dir>]
         [--notarize] [--notary-profile=<name>] [--entitlements=<plist>]
-        [--timestamp-url=<url>|none] [--zip] (Windows only)
-        [--scheme=<scheme>] [--format=executable|tar.gz (Linux only)]
-        [--launch-args=<args>] [--ldflags=<flags>]
+        [--timestamp-url=<url>|none] (Windows only)
+        [--zip] (macOS and Windows)
+        [--scheme=<scheme>] [--format=executable|deb|tar.gz (Linux only)]
+        [--maintainer="Name <email>"] (with --format=deb)
+        [--resources=<dir>] [--launch-args=<args>] [--ldflags=<flags>]
         On Linux, writes <o>/<Name> as a CGO-free ELF executable for
         the current architecture (or GOARCH=amd64/arm64). Install GTK 3
         and WebKitGTK 4.1 on the target machine. --format=tar.gz opts
@@ -29,12 +32,21 @@ experimental: macOS/arm64, Windows/amd64, Linux/amd64 and Linux/arm64).
         a PNG icon (--icon or generated), launch.sh, an inert .desktop.in
         template, manifest.json, and runtime README. No libraries,
         installer, signing, or URL-scheme registration are bundled.
+        --format=deb writes <o>/<id>_<version>_<arch>.deb, the id in
+        lower case, which a person installs by opening it on Debian,
+        Ubuntu and systems built on them: the app under /usr/lib, a
+        command, a menu entry and, with --scheme, the link handler. It
+        names --maintainer as the contact. The app cannot update
+        itself; publish a new package.
         --scheme embeds opt-in cold/warm URL delivery via an existing
         local Unix D-Bus session bus. Pass URLs as executable/launch.sh
         arguments; no browser or OS protocol association is installed.
-        On macOS, cross-compiles (darwin/arm64, -trimpath, -s -w) and
-        writes <o>/<Name>.app with Info.plist, the binary, PkgInfo, and
-        an icon.icns built in pure Go from the PNG (no iconutil). Default
+        On macOS, builds a universal app: compiles darwin/arm64 and
+        darwin/amd64 (-trimpath, -s -w), merges them with lipo (Xcode
+        command line tools), and writes <o>/<Name>.app with Info.plist,
+        the binary, PkgInfo, and an icon.icns built in pure Go from the
+        PNG (no iconutil). The app runs on Apple silicon and Intel Macs.
+        GOARCH=arm64 or GOARCH=amd64 builds one architecture. Default
         -o is dist/, the repo's sanctioned build output dir. The icon
         defaults to a generated flat square. Signing: ad-hoc
         (codesign --force --deep --sign -) by default when codesign
@@ -50,6 +62,8 @@ experimental: macOS/arm64, Windows/amd64, Linux/amd64 and Linux/arm64).
         stored via xcrun notarytool store-credentials), staples the
         ticket with xcrun stapler staple, re-zips so the archive
         carries the staple, and FAILS the build if any step fails.
+        --zip writes <Name>.zip without notarizing; another Mac blocks
+        the app until the person allows it in Privacy & Security.
         On macOS, --scheme writes CFBundleURLTypes so the OS hands
         gofastr-notes://... links to the app (desktop.Config.DeepLink
         handles them).
@@ -69,6 +83,11 @@ experimental: macOS/arm64, Windows/amd64, Linux/amd64 and Linux/arm64).
         default. --zip writes <o>/<Name>-<version>-windows-amd64.zip,
         the auto-update archive gofastr desktop feed signs.
         Notarization is macOS-only.
+        --resources=<dir> packages a folder of files and helper programs
+        with the app, which finds it with desktop.ResourceDir(). Linux
+        needs --format=deb or tar.gz. Programs in it are signed with the app on
+        macOS, and on Windows when they have no signature. Links are
+        refused.
         --launch-args=desktop bakes in the arguments a double-clicked
         executable starts with, for a binary whose desktop mode is a
         subcommand; main reads them through desktop.LaunchArgs(os.Args[1:]).
@@ -81,17 +100,26 @@ experimental: macOS/arm64, Windows/amd64, Linux/amd64 and Linux/arm64).
         Refuses existing destinations; checksums are not signatures.
   uninstall --id=<reverse.dns> (Linux only)
         Removes only an unchanged installation and its recorded launcher
-        and menu entry. Preserves app data; refuses modified/unlisted
-        files. Upgrade by uninstalling then installing the new bundle.
+        and menu entry, and the previous version an update kept beside
+        it. Preserves app data; refuses modified/unlisted files. An app
+        with Config.Update installs its own updates; otherwise upgrade
+        by uninstalling, then installing the new bundle.
   keygen -o=<path>
         Mints the auto-update signing pair: <path> (private, 0600) and
         <path>.pub (the hex public key for desktop.UpdateConfig).
   feed --key=<path> --version=<x.y.z> --platform=<goos-goarch>
-        --archive=<zip> --url=<https://...> [--notes=<text>] [-o=<dir>]
+        --archive=<zip|tar.gz> --url=<https://...> [--notes=<text>] [-o=<dir>]
+        [--valid-days=<1-365>]
         Writes manifest.json and manifest.json.sig (ed25519 over the
         manifest bytes) with the archive's sha256 and size, the feed
-        the battery's updater verifies. --version must equal the
-        bundle's CFBundleShortVersionString.
+        the battery's updater verifies. --archive is the .app zip
+        (macOS), the --zip output (Windows) or the --format=tar.gz
+        archive (Linux), and --version must equal the version the
+        bundle declares: CFBundleShortVersionString, ProductVersion or
+        manifest.json's version. The manifest expires
+        after --valid-days (30 by default) and apps refuse it from
+        then on: run feed again with the same flags to renew it. Both
+        files are written 0644, ready to serve.
   types [--pkg=<path>] [--out=desktop.d.ts]
         Builds the package, runs it once with
         GOFASTR_DESKTOP_MANIFEST=1 (the app prints its frozen manifest

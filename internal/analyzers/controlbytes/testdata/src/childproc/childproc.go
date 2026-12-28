@@ -81,3 +81,15 @@ func scrubbedTail(s string) string {
 	}
 	return b.String()
 }
+
+func stdoutToDetail(stdout string) ProbeResult {
+	return ProbeResult{Detail: "stdout: " + stdout} // want `controlbytes: request-derived value reaches the Detail diagnostic field unscrubbed`
+}
+
+func stdoutBytesToDetail(stdout []byte) ProbeResult {
+	return ProbeResult{Detail: "stdout: " + string(stdout)} // want `controlbytes: request-derived value reaches the Detail diagnostic field unscrubbed`
+}
+
+func otherParamToDetail(output string, stdout []rune) ProbeResult {
+	return ProbeResult{Detail: "output: " + output + string(stdout)}
+}

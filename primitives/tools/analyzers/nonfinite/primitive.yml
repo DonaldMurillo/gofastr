@@ -1,0 +1,38 @@
+primitive: tools.analyzers.nonfinite
+summary: The nonfinite analyzer, which reports a strconv.ParseFloat result kept as state with no NaN/Inf gate, since "NaN" parses with a nil error and slips every min/max guard (RATE=NaN in core/config).
+code:
+  - internal/analyzers/nonfinite/
+invariants:
+  - id: stores-and-bare-returns
+    rule: A ParseFloat result is reported when it is assigned to a field or element, named in a composite literal field, passed to a Set*-named method, parsed straight into a field or element, or returned from a function with no error or bool result.
+    enforced_by:
+      - test: internal/analyzers/nonfinite.TestNonFinite
+  - id: a-finite-gate-silences
+    rule: math.IsNaN or math.IsInf on the parsed variable, or on the stored target for a direct store, a self-comparison v != v, or passing the variable to a same-package valid, check, sanit, verif, finite, represent, bound, reject, assert, guard or parse named helper whose body calls IsNaN or IsInf, silences the site.
+    enforced_by:
+      - test: internal/analyzers/nonfinite.TestNonFinite
+  - id: a-grammar-gate-silences
+    rule: A regexp MatchString (package function or *regexp.Regexp method) or strings Contains, ContainsAny or ContainsRune call naming the parsed string, in the condition of an if around the parse, silences it.
+    enforced_by:
+      - test: internal/analyzers/nonfinite.TestNonFinite
+  - id: parameter-rooted-operands-only
+    rule: Only a parse whose operand resolves to a parameter, through locals, range variables, selectors, indexes, slices and strings trim, join, case, replace or fmt.Sprint wrappers, is judged; a constant, receiver or scanner-fed operand is not, nor a _test.go file.
+    enforced_by:
+      - test: internal/analyzers/nonfinite.TestNonFinite
+decisions:
+  - id: comparisons-and-arithmetic-are-loud
+    date: 2026-11-29
+    status: accepted
+    decision: A result that only feeds comparisons, arithmetic or formatting is not reported.
+    rejected:
+      - option: Report every ParseFloat without a finite check.
+        why: NaN there is loudly wrong rather than quietly stored (i18n's Accept-Language q, resource.go's money sum); the bug is a value kept as configuration state.
+    upholds: [stores-and-bare-returns]
+  - id: receiver-fed-grammars-are-developer-data
+    date: 2026-11-29
+    status: accepted
+    decision: Operands rooted at the receiver or a scanner buffer are left alone, as in negdur.
+    rejected:
+      - option: Judge every operand.
+        why: Scanner-fed grammars such as core/webbotauth's digit scanner, core/jcs and the literal classifier cannot spell NaN.
+    upholds: [parameter-rooted-operands-only]

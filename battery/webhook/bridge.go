@@ -5,86 +5,70 @@ import (
 	"encoding/json"
 
 	"github.com/DonaldMurillo/gofastr/framework/event"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
 )
 
-// BridgeOption configures the auto-bridge from a framework event bus
-// to a webhook Manager.
+// BridgeOption configures Bridge.
 type BridgeOption func(*bridgeOpts)
 
 type bridgeOpts struct {
 	onMarshalError func(eventType string, err error)
 	onPublishError func(eventType string, err error)
 	redact         func(eventType string, ev event.Event) event.Event
+	project        Projector
+	viewer         Viewer
+}
+
+// Projector returns an event as the caller in ctx may see it, false when
+// that caller may not see it. (*framework.App).ProjectEvent is one.
+type Projector func(ctx context.Context, ev event.Event) (event.Event, bool)
+
+// Viewer builds the context an owner or tenant subscriber reads an event
+// as: base carries the subscriber's tenant; the viewer adds the user and
+// roles the app gives that scope. The default leaves base as it is, an
+// anonymous reader.
+type Viewer func(base context.Context, s Scope) context.Context
+
+// WithBridgeProjector installs the projector owner and tenant subscribers'
+// payloads pass through, read as the WithBridgeViewer context, before the
+// redactor. Without one they get no bridged event.
+func WithBridgeProjector(p Projector) BridgeOption {
+	return func(o *bridgeOpts) { o.project = p }
+}
+
+// WithBridgeViewer installs the context each owner or tenant subscriber
+// reads a projected event as, typically the subscriber's owner signed in.
+func WithBridgeViewer(v Viewer) BridgeOption {
+	return func(o *bridgeOpts) { o.viewer = v }
 }
 
 // WithBridgeRedactor installs a transform applied to each event before it is
-// marshalled and POSTed to subscriber URLs.
-//
-// This bridge is an OUTBOUND delivery to third-party endpoints, and the event
-// record is the row the write produced, stored values. The framework's own
-// read redaction (an AfterGet hook) applies to responses and to the SSE
-// stream, but this bridge has no handler to run it through, so by default a
-// masked field leaves the server here in full.
-//
-// A field that must never leave the server at all belongs in a Hidden
-// column: those are stripped in the SQL projection, so they never reach an
-// event in the first place. Use this option for fields that are masked
-// rather than hidden:
-//
-//	webhook.BridgeWithOptions(bus, mgr, nil,
-//	    webhook.WithBridgeRedactor(func(_ string, ev event.Event) event.Event {
-//	        return maskCardNumber(ev)
-//	    }))
-//
-// The transform must not mutate ev in place, other subscribers hold the
-// same event. Return a copy.
+// sent to subscribers.
 func WithBridgeRedactor(fn func(eventType string, ev event.Event) event.Event) BridgeOption {
 	return func(o *bridgeOpts) { o.redact = fn }
 }
 
-// WithBridgeMarshalError installs a callback invoked when json.Marshal
-// fails on an event payload. The default is a silent drop (so a buggy
-// emitter cannot take the bus down); supply a callback to surface the
-// failure to logs, metrics, or an alerting hook.
+// WithBridgeMarshalError installs a callback for an event payload json.Marshal
+// refuses; the default drops it silently.
 func WithBridgeMarshalError(fn func(eventType string, err error)) BridgeOption {
 	return func(o *bridgeOpts) { o.onMarshalError = fn }
 }
 
-// WithBridgePublishError installs a callback invoked when Manager.Publish
-// itself returns an error (typically a store write failure). Same
-// default-silent rationale as marshal error.
+// WithBridgePublishError installs a callback for a Manager.Publish error; the
+// default drops it silently.
 func WithBridgePublishError(fn func(eventType string, err error)) BridgeOption {
 	return func(o *bridgeOpts) { o.onPublishError = fn }
 }
 
-// Bridge subscribes the Manager to every named event on the bus so
-// that an Emit/EmitAsync automatically fans out to matching webhook
-// subscribers.
-//
-// The returned cancel function detaches every subscription at once,
-// call it from your shutdown path before stopping the Manager so no
-// in-flight Emit lands after the workers have exited.
-//
-// If events is empty (the variadic), the bridge defaults to the three
-// entity lifecycle events (entity.created / entity.updated /
-// entity.deleted). Pass the explicit list when your app emits a custom
-// taxonomy.
-//
-// The event's Data field is marshalled to JSON for the webhook
-// payload. Marshal and publish failures are silently dropped by
-// default; install callbacks via [WithBridgeMarshalError] /
-// [WithBridgePublishError] to observe them.
-//
-// An event a fanout re-emits from another replica ([event.IsRemote]) is
-// skipped: the replica that emitted it queues the deliveries, so every
-// replica that emits must run the bridge over one shared Store.
+// Bridge publishes every named bus event (default: the entity lifecycle
+// events) to the Manager and returns a cancel that detaches them all. Owner
+// and tenant subscribers get an event only through WithBridgeProjector.
 func Bridge(bus *event.EventBus, mgr *Manager, events ...string) (cancel func()) {
 	return BridgeWithOptions(bus, mgr, events)
 }
 
-// BridgeWithOptions is the option-aware variant of Bridge. The events
-// list slot is explicit (use nil/empty for the lifecycle default) so
-// the trailing variadic stays available for BridgeOption.
+// BridgeWithOptions is Bridge with options; a nil events list takes the
+// lifecycle default.
 func BridgeWithOptions(bus *event.EventBus, mgr *Manager, events []string, opts ...BridgeOption) (cancel func()) {
 	if len(events) == 0 {
 		events = []string{
@@ -97,19 +81,18 @@ func BridgeWithOptions(bus *event.EventBus, mgr *Manager, events []string, opts 
 	for _, o := range opts {
 		o(&cfg)
 	}
+	if mgr.opts.Scoped && cfg.project == nil {
+		mgr.logf("webhook: Bridge has no WithBridgeProjector; owner and tenant subscribers receive no bridged events")
+	}
 	cancels := make([]func(), 0, len(events))
 	for _, et := range events {
 		eventType := et
 		c := bus.Subscribe(eventType, func(ctx context.Context, e event.Event) error {
-			// The replica that emitted the event queues its deliveries
-			// into the shared store; a fanned-out copy queuing again
-			// would send the endpoint one delivery per replica.
 			if event.IsRemote(ctx) {
 				return nil
 			}
-			// Read before the redactor runs: the owner tags the stored
-			// delivery for erasure whatever the payload keeps.
-			owner := eventOwner(e)
+			scope := eventScope(e)
+			raw := e
 			if cfg.redact != nil {
 				e = cfg.redact(eventType, e)
 			}
@@ -120,7 +103,7 @@ func BridgeWithOptions(bus *event.EventBus, mgr *Manager, events []string, opts 
 				}
 				return nil
 			}
-			if _, err := mgr.PublishFor(ctx, owner, eventType, payload); err != nil {
+			if _, err := mgr.PublishScopedFunc(ctx, scope, eventType, payload, cfg.scopedViews(eventType, raw)); err != nil {
 				if cfg.onPublishError != nil {
 					cfg.onPublishError(eventType, err)
 				}
@@ -136,13 +119,64 @@ func BridgeWithOptions(bus *event.EventBus, mgr *Manager, events []string, opts 
 	}
 }
 
-// eventOwner is the record owner a CRUD event names under
-// event.DataKeyOwnerID, or "" for an event that names none.
-func eventOwner(e event.Event) string {
+// scopedViews answers each owner or tenant subscriber's payload: the event
+// projected for the subscriber's reader, then redacted. Each distinct
+// subscriber scope is projected once, and only when a subscriber needs it;
+// with no projector every scoped subscriber is skipped.
+func (o bridgeOpts) scopedViews(eventType string, ev event.Event) func(Subscriber) ([]byte, bool) {
+	if o.project == nil {
+		return nil
+	}
+	type view struct {
+		payload []byte
+		ok      bool
+	}
+	seen := map[Scope]view{}
+	return func(s Subscriber) ([]byte, bool) {
+		sc := s.Scope()
+		if v, done := seen[sc]; done {
+			return v.payload, v.ok
+		}
+		var v view
+		v.payload, v.ok = o.viewFor(eventType, sc, ev)
+		seen[sc] = v
+		return v.payload, v.ok
+	}
+}
+
+func (o bridgeOpts) viewFor(eventType string, sc Scope, ev event.Event) ([]byte, bool) {
+	ctx := context.Background()
+	if sc.Tenant != "" {
+		ctx = tenant.SetTenantID(ctx, sc.Tenant)
+	}
+	if o.viewer != nil {
+		ctx = o.viewer(ctx, sc)
+	}
+	viewed, ok := o.project(ctx, ev)
+	if !ok {
+		return nil, false
+	}
+	if o.redact != nil {
+		viewed = o.redact(eventType, viewed)
+	}
+	payload, err := json.Marshal(viewed)
+	if err != nil {
+		if o.onMarshalError != nil {
+			o.onMarshalError(eventType, err)
+		}
+		return nil, false
+	}
+	return payload, true
+}
+
+// eventScope reads the owner and tenant a CRUD event stamps; an event that
+// carries neither is about no one and reaches only global subscribers.
+func eventScope(e event.Event) Scope {
 	data, ok := e.Data.(map[string]any)
 	if !ok {
-		return ""
+		return Scope{}
 	}
 	owner, _ := data[event.DataKeyOwnerID].(string)
-	return owner
+	tenant, _ := data[event.DataKeyTenantID].(string)
+	return Scope{Owner: owner, Tenant: tenant}
 }

@@ -1,339 +1,378 @@
 package image
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"hash/crc32"
+	stdimage "image"
+	"image/color"
+	"io"
+	"io/fs"
+	"math"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
-// tiffHugeDims builds a minimal little-endian TIFF whose IFD declares
-// ImageWidth=ImageLength=w (a uint32 LONG). With w near math.MaxUint32
-// the int64 pixel-area product overflows negative, so a naive
-// `width*height > MaxPixels` guard wraps and lets the bomb through.
-//
-// The strip metadata (StripOffsets/RowsPerStrip/StripByteCounts/
-// BitsPerSample/Compression/Photometric) is enough that x/image/tiff
-// proceeds to allocate the destination raster, which panics in
-// image.NewGray on the huge rectangle when the guard is bypassed.
 func tiffHugeDims(w uint32) []byte {
 	type entry struct {
 		tag, typ uint16
-		count    uint32
-		value    uint32
+		count, v uint32
 	}
 	entries := []entry{
-		{0x0100, 4, 1, w}, // ImageWidth (LONG)
-		{0x0101, 4, 1, w}, // ImageLength (LONG)
-		{0x0102, 3, 1, 1}, // BitsPerSample (SHORT)
-		{0x0103, 3, 1, 1}, // Compression = none
-		{0x0106, 3, 1, 1}, // PhotometricInterpretation = BlackIsZero
-		{0x0111, 4, 1, 8}, // StripOffsets -> offset 8 (into the file)
-		{0x0116, 4, 1, w}, // RowsPerStrip
-		{0x0117, 4, 1, 1}, // StripByteCounts
+		{0x0100, 4, 1, w}, {0x0101, 4, 1, w}, {0x0102, 3, 1, 1}, {0x0103, 3, 1, 1},
+		{0x0106, 3, 1, 1}, {0x0111, 4, 1, 8}, {0x0116, 4, 1, w}, {0x0117, 4, 1, 1},
 	}
-	const headerLen = 8
-	ifdOffset := uint32(headerLen)
-	buf := make([]byte, 0, 256)
-	// Header: "II" + 42 + IFD offset.
-	buf = append(buf, 'I', 'I', 42, 0)
-	tmp := make([]byte, 4)
-	binary.LittleEndian.PutUint32(tmp, ifdOffset)
-	buf = append(buf, tmp...)
-	// IFD: entry count (SHORT) + 12 bytes per entry + 4-byte next-IFD.
-	cnt := make([]byte, 2)
-	binary.LittleEndian.PutUint16(cnt, uint16(len(entries)))
-	buf = append(buf, cnt...)
+	buf := binary.LittleEndian.AppendUint32([]byte{'I', 'I', 42, 0}, 8)
+	buf = binary.LittleEndian.AppendUint16(buf, uint16(len(entries)))
 	for _, e := range entries {
-		eb := make([]byte, 12)
-		binary.LittleEndian.PutUint16(eb[0:], e.tag)
-		binary.LittleEndian.PutUint16(eb[2:], e.typ)
-		binary.LittleEndian.PutUint32(eb[4:], e.count)
-		binary.LittleEndian.PutUint32(eb[8:], e.value)
-		buf = append(buf, eb...)
+		buf = binary.LittleEndian.AppendUint16(buf, e.tag)
+		buf = binary.LittleEndian.AppendUint16(buf, e.typ)
+		buf = binary.LittleEndian.AppendUint32(buf, e.count)
+		buf = binary.LittleEndian.AppendUint32(buf, e.v)
 	}
-	buf = append(buf, 0, 0, 0, 0) // next IFD = 0
-	return buf
+	return append(buf, 0, 0, 0, 0)
 }
 
-// TestBombGuardRejectsOverflowDims asserts the decompression-bomb guard
-// holds even when the declared dimensions are large enough that the
-// int64 pixel-area product would overflow, and that malformed/oversized
-// geometry surfaces as an error rather than a panic.
-func TestBombGuardRejectsOverflowDims(t *testing.T) {
-	cases := []struct {
-		name string
-		w    uint32
-	}{
-		{"max_uint32", 0xFFFFFFFF}, // product overflows int64 negative
-		{"sqrt_overflow", 1 << 16}, // 65536*65536 = 2^32 > 64MP, no overflow
-		{"just_over_cap", 1 << 13}, // 8192*8192 = 64MP exactly; +1 each dim trips
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			defer func() {
-				if r := recover(); r != nil {
-					t.Fatalf("decode panicked instead of erroring: %v", r)
-				}
-			}()
-			_, err := DecodeBytes(tiffHugeDims(c.w))
-			if err == nil {
-				t.Fatalf("oversized TIFF (%dx%d) decoded without error", c.w, c.w)
-			}
-			// Must fail closed as a bomb / invalid input, never succeed.
-			if !errors.Is(err, ErrDecompressionBomb) && !errors.Is(err, ErrInvalidInput) {
-				t.Logf("rejected with: %v", err)
-			}
-		})
-	}
-}
-
-// TestDecodePanicBecomesError feeds crafted bytes that drive the stdlib
-// codec into a panic path and asserts the package converts it to an
-// error instead of crashing the caller's goroutine.
-func TestDecodePanicBecomesError(t *testing.T) {
-	defer func() {
-		if r := recover(); r != nil {
-			t.Fatalf("DecodeBytes leaked a panic to the caller: %v", r)
-		}
-	}()
-	// A TIFF that bypasses (or, post-fix, is caught by) the area guard
-	// and would otherwise panic in image.NewGray.
-	if _, err := DecodeBytes(tiffHugeDims(0xFFFFFFFF)); err == nil {
-		t.Fatal("expected error for panic-inducing input, got nil")
-	}
-}
-
-// jpegHugeDims builds a minimal JPEG (SOI + SOF0 + SOS + EOI) whose
-// frame header declares w×h. SOF0 carries 16-bit dimensions, so
-// 65535×65535 (~4.3 GP) is the format's ceiling and clears the 64 MP
-// cap without any arithmetic overflow. The SOS marker is required:
-// image/jpeg's DecodeConfig parses up to it.
 func jpegHugeDims(w, h uint16) []byte {
 	return []byte{
-		0xFF, 0xD8, // SOI
-		0xFF, 0xC0, 0x00, 0x0B, // SOF0, len 11 (1 component)
-		0x08,                  // sample precision
-		byte(h >> 8), byte(h), // height
-		byte(w >> 8), byte(w), // width
-		0x01,             // 1 component
-		0x01, 0x11, 0x00, // component id, sampling, quant table
-		0xFF, 0xDA, 0x00, 0x08, // SOS, len 8
-		0x01, 0x01, 0x00, // 1 component selector, DC/AC table 0
-		0x00, 0x3F, 0x00, // spectral selection, approximation
-		0xFF, 0xD9, // EOI
+		0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08, byte(h >> 8), byte(h), byte(w >> 8), byte(w),
+		0x01, 0x01, 0x11, 0x00, 0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3F, 0x00, 0xFF, 0xD9,
 	}
 }
 
-// gifHugeDims builds a header-only GIF whose Logical Screen Descriptor
-// declares w×h, followed by the block trailer.
 func gifHugeDims(w, h uint16) []byte {
-	b := []byte("GIF89a")
-	b = binary.LittleEndian.AppendUint16(b, w)
-	b = binary.LittleEndian.AppendUint16(b, h)
-	b = append(b, 0, 0, 0) // packed, bg index, aspect
-	b = append(b, 0x3B)    // trailer
-	return b
+	b := binary.LittleEndian.AppendUint16([]byte("GIF89a"), w)
+	return append(binary.LittleEndian.AppendUint16(b, h), 0, 0, 0, 0x3B)
 }
 
-// pngHugeDims builds a signature + IHDR with a valid CRC declaring w×h.
 func pngHugeDims(w, h uint32) []byte {
-	ihdr := []byte{
-		'I', 'H', 'D', 'R',
-		byte(w >> 24), byte(w >> 16), byte(w >> 8), byte(w),
-		byte(h >> 24), byte(h >> 16), byte(h >> 8), byte(h),
-		8, 6, 0, 0, 0, // depth 8, RGBA, defaults
-	}
-	out := []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}
-	out = binary.BigEndian.AppendUint32(out, 13)
-	out = append(out, ihdr...)
+	ihdr := []byte{'I', 'H', 'D', 'R', byte(w >> 24), byte(w >> 16), byte(w >> 8), byte(w), byte(h >> 24), byte(h >> 16), byte(h >> 8), byte(h), 8, 6, 0, 0, 0}
+	out := append(binary.BigEndian.AppendUint32([]byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}, 13), ihdr...)
 	return binary.BigEndian.AppendUint32(out, crc32.ChecksumIEEE(ihdr))
 }
 
-// bmpHugeDims builds a 54-byte BITMAPINFOHEADER BMP declaring w×h,
-// 24 bpp, no compression.
 func bmpHugeDims(w, h int32) []byte {
-	b := []byte("BM")
-	b = binary.LittleEndian.AppendUint32(b, 54) // file size (unused by decoder)
-	b = append(b, 0, 0, 0, 0)                   // reserved
-	b = binary.LittleEndian.AppendUint32(b, 54) // pixel data offset
-	b = binary.LittleEndian.AppendUint32(b, 40) // DIB header size
+	b := append(binary.LittleEndian.AppendUint32([]byte("BM"), 54), 0, 0, 0, 0)
+	b = binary.LittleEndian.AppendUint32(b, 54)
+	b = binary.LittleEndian.AppendUint32(b, 40)
 	b = binary.LittleEndian.AppendUint32(b, uint32(w))
 	b = binary.LittleEndian.AppendUint32(b, uint32(h))
-	b = binary.LittleEndian.AppendUint16(b, 1)  // planes
-	b = binary.LittleEndian.AppendUint16(b, 24) // bpp
-	b = binary.LittleEndian.AppendUint32(b, 0)  // BI_RGB
-	// image size, x/y pixels-per-metre, colours used, colours important.
-	b = append(b, make([]byte, 20)...)
-	return b
+	b = binary.LittleEndian.AppendUint16(b, 1)
+	b = binary.LittleEndian.AppendUint16(b, 24)
+	return append(binary.LittleEndian.AppendUint32(b, 0), make([]byte, 20)...)
 }
 
-// webpContainer wraps body in a RIFF/WEBP container under fourcc.
 func webpContainer(fourcc string, body []byte) []byte {
-	out := []byte("RIFF")
-	out = binary.LittleEndian.AppendUint32(out, uint32(4+8+len(body)))
-	out = append(out, "WEBP"...)
+	out := append(binary.LittleEndian.AppendUint32([]byte("RIFF"), uint32(4+8+len(body))), "WEBP"...)
 	out = append(out, fourcc...)
-	out = binary.LittleEndian.AppendUint32(out, uint32(len(body)))
-	return append(out, body...)
+	return append(binary.LittleEndian.AppendUint32(out, uint32(len(body))), body...)
 }
 
-// webpVP8LHugeDims builds a RIFF/WEBP container whose VP8L chunk
-// header declares w×h (14-bit-per-axis lossless, 16384 is the ceiling).
 func webpVP8LHugeDims(w, h int) []byte {
 	wm1, hm1 := uint32(w-1), uint32(h-1)
-	body := []byte{0x2F}
-	body = append(body,
-		byte(wm1),
-		byte(wm1>>8)|byte(hm1<<6),
-		byte(hm1>>2),
-		byte(hm1>>10),
-	)
-	return webpContainer("VP8L", body)
+	return webpContainer("VP8L", []byte{0x2F, byte(wm1), byte(wm1>>8) | byte(hm1<<6), byte(hm1 >> 2), byte(hm1 >> 10)})
 }
 
-// webpVP8XHugeCanvas builds a RIFF/WEBP container with only a VP8X
-// chunk declaring a w×h canvas (24-bit-per-axis).
 func webpVP8XHugeCanvas(w, h int) []byte {
 	wm1, hm1 := uint32(w-1), uint32(h-1)
-	body := []byte{0x00, 0, 0, 0} // flags: no alpha, no extras
-	body = append(body, byte(wm1), byte(wm1>>8), byte(wm1>>16))
-	body = append(body, byte(hm1), byte(hm1>>8), byte(hm1>>16))
-	return webpContainer("VP8X", body)
+	return webpContainer("VP8X", []byte{0, 0, 0, 0, byte(wm1), byte(wm1 >> 8), byte(wm1 >> 16), byte(hm1), byte(hm1 >> 8), byte(hm1 >> 16)})
 }
 
-// TestBombGuardCoversEverySniffedFormat pins the decode-side bomb guard
-// across EVERY format Sniff admits, not just the PNG/TIFF shapes the
-// earlier tests crafted. Property: a container header that declares an
-// over-cap canvas is rejected by the pixel-area guard, on every format,
-// before any pixel decode runs. BMP and WebP were added to the decoder
-// set after the PNG/TIFF tests existed and had no pinned surface here.
+func TestDecodeBombGuardTightenedDefault(t *testing.T) {
+	if _, err := DecodeBytes(pngHugeDims(16383, 16383)); err == nil || !strings.Contains(err.Error(), "decompression bomb") {
+		t.Fatalf("16383^2 PNG err=%v, want decompression bomb", err)
+	}
+}
+
+func TestDecodeBombGuardTrips(t *testing.T) {
+	data := encodePNG(t, solidRGBA(10, 10, color.RGBA{255, 0, 0, 255}))
+	if _, err := DecodeBytesWithConfig(data, Config{MaxPixels: 50}); err == nil || !strings.Contains(err.Error(), "decompression bomb") {
+		t.Fatalf("err=%v, want decompression bomb", err)
+	}
+}
+
+func TestBombDoesNotAllocFullDecode(t *testing.T) {
+	pngBytes := encodePNG(t, stdimage.NewNRGBA(stdimage.Rect(0, 0, 256, 256)))
+	var err error
+	delta := memDelta(t, func() { _, err = DecodeBytesWithConfig(pngBytes, Config{MaxPixels: 100}) })
+	if err != ErrDecompressionBomb || delta > 100_000 {
+		t.Fatalf("err=%v alloc=%d", err, delta)
+	}
+}
+
+func TestOpenRejectsTraversal(t *testing.T) {
+	for _, p := range []string{"../etc/passwd", "foo/../../../etc/passwd", "../../secrets"} {
+		if _, err := Open(p); err == nil || !strings.Contains(err.Error(), "traversal") {
+			t.Errorf("Open(%q) err=%v, want traversal", p, err)
+		}
+	}
+	if _, err := Open("a/b/../../c"); err == nil || strings.Contains(err.Error(), "traversal") {
+		t.Errorf("Open clean path err=%v", err)
+	}
+}
+
+func TestDecodeRejectsGarbage(t *testing.T) {
+	if _, err := DecodeBytes([]byte("not an image at all")); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestSweepImageUnknownFormatIsInvalidInput(t *testing.T) {
+	if _, err := DecodeBytes([]byte("definitely not an image at all")); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("err=%v, want ErrInvalidInput", err)
+	}
+}
+
+func TestMalformedDecodes(t *testing.T) {
+	for name, data := range map[string][]byte{
+		"png":  {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0xFF, 0xFF, 0xFF, 0xFF},
+		"jpeg": {0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0xFF, 0xFF, 0xFF, 0xFF},
+		"gif":  []byte("GIF89a\x00\x00\xff\xff"),
+		"bmp":  []byte("BM\xff\xff\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"),
+		"tiff": {0x49, 0x49, 0x2A, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff},
+		"webp": []byte("RIFF\xff\xff\x00\x00WEBPVP8L\xff\xff\x00\x00\xff\xff\xff\xff"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := DecodeBytes(data); err == nil {
+				t.Fatalf("malformed %s decoded", name)
+			}
+		})
+	}
+}
+
+func TestBombGuardRejectsOverflowDims(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		w    uint32
+	}{{"max_uint32", 0xFFFFFFFF}, {"sqrt_overflow", 1 << 16}, {"just_over_cap", 1 << 13}} {
+		t.Run(c.name, func(t *testing.T) {
+			if _, err := DecodeBytes(tiffHugeDims(c.w)); err == nil {
+				t.Fatalf("oversized TIFF (%dx%d) decoded", c.w, c.w)
+			}
+		})
+	}
+}
+
+func TestDecodePanicBecomesError(t *testing.T) {
+	if _, err := DecodeBytes(tiffHugeDims(0xFFFFFFFF)); err == nil {
+		t.Fatal("expected error for panic-inducing TIFF")
+	}
+}
+
 func TestBombGuardCoversEverySniffedFormat(t *testing.T) {
-	cases := []struct {
+	for _, c := range []struct {
 		name string
 		data []byte
 	}{
-		{"jpeg_max_dims", jpegHugeDims(65535, 65535)},
-		{"png_max_dims", pngHugeDims(65535, 65535)},
-		{"gif_max_dims", gifHugeDims(65535, 65535)},
-		{"bmp_65535_square", bmpHugeDims(65535, 65535)},
-		{"tiff_plain_over_cap", tiffHugeDims(10_000)},               // 100 MP, no overflow trick
-		{"webp_vp8l_max_dims", webpVP8LHugeDims(16384, 16384)},      // 268 MP
-		{"webp_vp8x_huge_canvas", webpVP8XHugeCanvas(46340, 46340)}, // 2.1 GP, still ≤ 2^31 so x/image accepts the canvas
-	}
-	for _, c := range cases {
+		{"jpeg_max_dims", jpegHugeDims(65535, 65535)}, {"png_max_dims", pngHugeDims(65535, 65535)},
+		{"gif_max_dims", gifHugeDims(65535, 65535)}, {"bmp_65535_square", bmpHugeDims(65535, 65535)},
+		{"tiff_plain_over_cap", tiffHugeDims(10_000)}, {"webp_vp8l_max_dims", webpVP8LHugeDims(16384, 16384)},
+		{"webp_vp8x_huge_canvas", webpVP8XHugeCanvas(46340, 46340)},
+	} {
 		t.Run(c.name, func(t *testing.T) {
-			defer func() {
-				if r := recover(); r != nil {
-					t.Fatalf("decode panicked instead of erroring: %v", r)
-				}
-			}()
-			if got := Sniff(c.data); got == FormatUnknown {
-				t.Fatalf("fixture does not sniff as a known format (%d bytes)", len(c.data))
+			if Sniff(c.data) == FormatUnknown {
+				t.Fatal("fixture did not sniff")
 			}
-			_, err := DecodeBytes(c.data)
-			if !errors.Is(err, ErrDecompressionBomb) {
-				t.Fatalf("over-cap %s must trip the bomb guard; got err=%v", c.name, err)
+			if _, err := DecodeBytes(c.data); !errors.Is(err, ErrDecompressionBomb) {
+				t.Fatalf("%s: err=%v want ErrDecompressionBomb", c.name, err)
 			}
 		})
 	}
 }
 
-// TestBombGuardNonPositiveDims pins the pre-area guard: a header that
-// declares a non-positive axis is never decoded, on every format. A
-// zero axis is the degenerate shape of the same bomb family; some
-// codecs reject it inside their own DecodeConfig, the pipeline's
-// ErrInvalidInput guard catches the rest. The property is fail-closed.
 func TestBombGuardNonPositiveDims(t *testing.T) {
-	cases := []struct {
+	for _, c := range []struct {
 		name string
 		data []byte
 	}{
-		{"gif_zero_logical_screen", gifHugeDims(0, 0)},
-		{"png_zero_height", pngHugeDims(64, 0)},
-		{"jpeg_zero_height", jpegHugeDims(64, 0)},
-		{"bmp_zero_height", bmpHugeDims(64, 0)},
-	}
-	for _, c := range cases {
+		{"gif_zero_logical_screen", gifHugeDims(0, 0)}, {"png_zero_height", pngHugeDims(64, 0)},
+		{"jpeg_zero_height", jpegHugeDims(64, 0)}, {"bmp_zero_height", bmpHugeDims(64, 0)},
+	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := Sniff(c.data); got == FormatUnknown {
-				t.Fatalf("fixture does not sniff as a known format")
+			if Sniff(c.data) == FormatUnknown {
+				t.Fatal("fixture did not sniff")
 			}
-			_, err := DecodeBytes(c.data)
-			if err == nil {
-				t.Fatalf("%s: zero dimension decoded without error", c.name)
+			if _, err := DecodeBytes(c.data); err == nil {
+				t.Fatalf("%s decoded zero dimension", c.name)
 			}
 		})
 	}
 }
 
-// TestDecodeTruncatedHeadersNeverPanic pins the recover() fence from
-// the other side: every byte-prefix of a crafted header for every
-// format must come back as an error, never a panic and never a
-// half-decoded image. Truncated container headers are the cheapest
-// attacker shape there is.
-func TestDecodeTruncatedHeadersNeverPanic(t *testing.T) {
-	fulls := [][]byte{
-		jpegHugeDims(2, 2),
-		pngHugeDims(2, 2),
-		gifHugeDims(2, 2),
-		bmpHugeDims(2, 2),
-		tiffHugeDims(2),
-		webpVP8LHugeDims(2, 2),
-		webpVP8XHugeCanvas(2, 2),
-	}
-	for fi, full := range fulls {
-		for n := 0; n <= len(full); n++ {
-			func() {
-				defer func() {
-					if r := recover(); r != nil {
-						t.Fatalf("format %d prefix %d/%d panicked: %v", fi, n, len(full), r)
-					}
-				}()
-				img, err := DecodeBytes(full[:n])
-				if err == nil {
-					t.Fatalf("format %d prefix %d/%d decoded successfully", fi, n, len(full))
-				}
-				if img != nil {
-					t.Fatalf("format %d prefix %d/%d returned image alongside error", fi, n, len(full))
-				}
-			}()
+func checkTruncatedFormat(t *testing.T, fi int, full []byte) {
+	t.Helper()
+	for n := 0; n <= len(full); n++ {
+		if img, err := DecodeBytes(full[:n]); err == nil || img != nil {
+			t.Fatalf("format %d prefix %d/%d: img=%v err=%v", fi, n, len(full), img, err)
 		}
 	}
 }
 
-// TestWebPCanvasFrameMismatchRejected pins, at this package's boundary,
-// the webp canvas/frame defense: a VP8X chunk declaring a small canvas
-// followed by a VP8L chunk declaring huge dimensions must never decode
-// at the larger geometry. Either the pipeline's bomb guard or the
-// codec's own mismatch check refuses the file; which one fires is not
-// the contract — "refused, never decoded oversized" is.
-func TestWebPCanvasFrameMismatchRejected(t *testing.T) {
-	wm1, hm1 := uint32(7), uint32(7)
-	vp8x := []byte{0x00, 0, 0, 0, // flags
-		byte(wm1), byte(wm1 >> 8), byte(wm1 >> 16),
-		byte(hm1), byte(hm1 >> 8), byte(hm1 >> 16),
+func TestDecodeTruncatedHeadersNeverPanic(t *testing.T) {
+	for fi, full := range [][]byte{
+		jpegHugeDims(2, 2), pngHugeDims(2, 2), gifHugeDims(2, 2), bmpHugeDims(2, 2),
+		tiffHugeDims(2), webpVP8LHugeDims(2, 2), webpVP8XHugeCanvas(2, 2),
+	} {
+		checkTruncatedFormat(t, fi, full)
 	}
+}
+
+func TestWebPCanvasFrameMismatchRejected(t *testing.T) {
+	vp8x := []byte{0, 0, 0, 0, 7, 0, 0, 7, 0, 0}
 	vp8l := webpVP8LHugeDims(16384, 16384)
 	vp8lBody := vp8l[len(vp8l)-5:]
-	out := []byte("RIFF")
-	out = binary.LittleEndian.AppendUint32(out, uint32(4+8+len(vp8x)+8+len(vp8lBody)))
-	out = append(out, "WEBP"...)
-	out = append(out, "VP8X"...)
-	out = binary.LittleEndian.AppendUint32(out, uint32(len(vp8x)))
-	out = append(out, vp8x...)
-	out = append(out, "VP8L"...)
-	out = binary.LittleEndian.AppendUint32(out, uint32(len(vp8lBody)))
-	out = append(out, vp8lBody...)
+	out := append(binary.LittleEndian.AppendUint32([]byte("RIFF"), uint32(4+8+len(vp8x)+8+len(vp8lBody))), "WEBPVP8X"...)
+	out = append(binary.LittleEndian.AppendUint32(out, uint32(len(vp8x))), vp8x...)
+	out = append(binary.LittleEndian.AppendUint32(append(out, "VP8L"...), uint32(len(vp8lBody))), vp8lBody...)
+	if img, err := DecodeBytes(out); err == nil {
+		t.Fatalf("mismatched webp decoded at %v", img.Bounds())
+	}
+}
 
-	defer func() {
-		if r := recover(); r != nil {
-			t.Fatalf("mismatched webp panicked: %v", r)
+type srcCapRedReader struct {
+	stopCh    chan struct{}
+	stopOne   sync.Once
+	delivered atomic.Int64
+	chunk     []byte
+}
+
+func newSrcCapRedReader() *srcCapRedReader {
+	chunk := make([]byte, 64<<10)
+	copy(chunk, []byte{137, 80, 78, 71, 13, 10, 26, 10})
+	return &srcCapRedReader{stopCh: make(chan struct{}), chunk: chunk}
+}
+
+func (r *srcCapRedReader) Read(p []byte) (int, error) {
+	select {
+	case <-r.stopCh:
+		return 0, errors.New("canceled")
+	default:
+	}
+	n := copy(p, r.chunk)
+	r.delivered.Add(int64(n))
+	time.Sleep(50 * time.Microsecond)
+	runtime.Gosched()
+	return n, nil
+}
+
+func (r *srcCapRedReader) cancel() { r.stopOne.Do(func() { close(r.stopCh) }) }
+
+func TestDecodeRedCapsSourceBytes(t *testing.T) {
+	const capBytes, threshold = 64 << 20, 72 << 20
+	r, done := newSrcCapRedReader(), make(chan error, 1)
+	var m0, m1 runtime.MemStats
+	runtime.ReadMemStats(&m0)
+	go func() { _, err := Decode(r); done <- err }()
+	var decodeErr error
+	returned := false
+	for deadline := time.Now().Add(10 * time.Second); r.delivered.Load() < threshold && !returned; {
+		select {
+		case decodeErr = <-done:
+			returned = true
+		default:
+			if time.Now().After(deadline) {
+				r.cancel()
+				t.Fatal("reader timeout")
+			}
+			time.Sleep(time.Millisecond)
 		}
-	}()
-	img, err := DecodeBytes(out)
-	if err == nil {
-		b := img.Bounds()
-		t.Fatalf("mismatched webp decoded at %dx%d without error", b.Dx(), b.Dy())
+	}
+	runtime.ReadMemStats(&m1)
+	if delta := m1.TotalAlloc - m0.TotalAlloc; delta > capBytes && !(returned && decodeErr != nil) {
+		t.Errorf("Decode buffered %d bytes without cap (returned=%v err=%v)", delta, returned, decodeErr)
+	}
+	if !returned {
+		r.cancel()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Error("Decode did not return after cancel")
+		}
+	}
+}
+
+type hugeStreamFS struct{ size, read int64 }
+
+func (f *hugeStreamFS) Open(string) (fs.File, error) { return &hugeStreamFile{fs: f, rem: f.size}, nil }
+
+type hugeStreamFile struct {
+	fs  *hugeStreamFS
+	rem int64
+}
+
+func (f *hugeStreamFile) Stat() (fs.FileInfo, error) { return hugeStreamInfo(f.fs.size), nil }
+func (f *hugeStreamFile) Close() error               { return nil }
+func (f *hugeStreamFile) Read(p []byte) (int, error) {
+	if f.rem <= 0 {
+		return 0, io.EOF
+	}
+	if int64(len(p)) > f.rem {
+		p = p[:f.rem]
+	}
+	clear(p)
+	if f.fs.read == 0 && len(p) >= 8 {
+		copy(p, []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A})
+	}
+	f.rem -= int64(len(p))
+	f.fs.read += int64(len(p))
+	return len(p), nil
+}
+
+type hugeStreamInfo int64
+
+func (s hugeStreamInfo) Name() string       { return "bomb.png" }
+func (s hugeStreamInfo) Size() int64        { return int64(s) }
+func (s hugeStreamInfo) Mode() fs.FileMode  { return 0o444 }
+func (s hugeStreamInfo) ModTime() time.Time { return time.Time{} }
+func (s hugeStreamInfo) IsDir() bool        { return false }
+func (s hugeStreamInfo) Sys() any           { return nil }
+
+func TestSourceCapAcrossDecodeSurfaces(t *testing.T) {
+	t.Parallel()
+	fsys := &hugeStreamFS{size: DefaultMaxSourceBytes + 16<<20}
+	if _, err := OpenFS(fsys, "bomb.png"); !errors.Is(err, ErrSourceTooLarge) || fsys.read > DefaultMaxSourceBytes+64<<10 {
+		t.Errorf("OpenFS: err=%v read=%d", err, fsys.read)
+	}
+	bigPath := filepath.Join(t.TempDir(), "big.png")
+	f, err := os.Create(bigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(DefaultMaxSourceBytes + 1); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	f.Close()
+	if _, err := Open(bigPath); !errors.Is(err, ErrSourceTooLarge) {
+		t.Errorf("Open(>64 MiB): %v", err)
+	}
+	img, err := NewGradient(8, 8, "#112233", "#445566")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pngBytes, err := img.PNG().Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecodeBytesWithConfig(pngBytes, Config{MaxSourceBytes: 16}); !errors.Is(err, ErrSourceTooLarge) {
+		t.Errorf("MaxSourceBytes=16: %v", err)
+	}
+	if _, err := DecodeBytesWithConfig(pngBytes, Config{MaxSourceBytes: int64(len(pngBytes))}); err != nil {
+		t.Errorf("exact cap failed: %v", err)
+	}
+}
+
+func TestDecodeMaxIntSourceCapStillReads(t *testing.T) {
+	src := solidRGBA(2, 2, color.RGBA{255, 0, 0, 255})
+	img, err := DecodeWithConfig(bytes.NewReader(encodePNG(t, src)), Config{MaxSourceBytes: math.MaxInt64})
+	if err != nil || img.img.Bounds().Dx() != 2 || img.img.Bounds().Dy() != 2 {
+		t.Fatalf("MaxInt64 cap decode: err=%v", err)
 	}
 }

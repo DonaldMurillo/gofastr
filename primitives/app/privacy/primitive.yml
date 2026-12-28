@@ -1,0 +1,420 @@
+primitive: app.privacy
+summary: "A user's data lifecycle: export and import of everything an app holds for them, and erasure of it."
+code:
+  - framework/export_data.go
+  - framework/erase_data.go
+  - framework/erase_shared_keys.go
+  - framework/erase_retention.go
+docs:
+  - framework/docs/content/data-export.md
+on_change:
+  - An entity, column kind or stored-object reference that export learns to read, erase must learn to delete, and the reverse.
+invariants:
+  - id: one-table-grouping
+    rule: buildDataGraph groups the registry into physical tables once, with each table's first entity name and spelling, key, column union, serial, timestamp and date columns and its foreign keys, and export's registry sources are its tables in parent-first order.
+    enforced_by:
+      - test: framework.TestExportSourcesAreTheDataGraphTables
+      - test: framework.TestSweepPrivacyGraphAndSourcesAgreeOnTables
+  - id: erase-refuses-blank-user
+    rule: EraseUserData refuses a user id that is empty or only spaces, because an owner match on "" erases every unowned row.
+    enforced_by:
+      - test: framework.TestEraseUserData_RejectsEmptyUserID
+  - id: erase-is-one-transaction
+    rule: Every SQL write of an erasure's planes, the audit plane included, runs in one transaction, so an error at any point before the commit leaves every row as it was; the store erasers and the retry bookkeeping in gofastr_erase_identities run after the commit, and their failure returns an error without undoing it.
+    enforced_by:
+      - test: framework.TestEraseUserData_RollsBackOnMidFlightFailure
+  - id: erase-is-hard
+    rule: Erasure deletes the user's rows with raw SQL, soft-deleted rows included, and a second erasure of the same user changes nothing and does not error.
+    enforced_by:
+      - test: framework.TestEraseUserData
+      - test: framework.TestEraseUserData_EmailIdentityIdempotentSecondRun
+  - id: cascade-follows-foreign-keys
+    rule: A row whose BelongsTo or pivot key names an erased row is erased too, whoever owns it, children before parents in one transaction; a SET NULL relation and an Unmanaged table are not followed.
+    enforced_by:
+      - test: framework.TestEraseDeletesOtherUsersChildRows
+      - test: framework.TestEraseDeletesUnownedChildRows
+      - test: framework.TestEraseFollowsCompositeForeignKey
+      - test: framework.TestEraseDeletesPivotRows
+      - test: framework.TestEraseLeavesSetNullChildren
+      - test: framework.TestEraseUserData_ChildBeforeParentFKOrder
+      - test: framework.TestSweepPrivacyEraseSkipsUnmanagedChild
+  - id: restrict-blocks-erasure
+    rule: When a row the erasure does not remove names a row it would through a RESTRICT or NO ACTION relation, EraseUserData (dry run included) errors naming the relation and erases nothing; the user's own child rows do not block.
+    enforced_by:
+      - test: framework.TestEraseRefusesRestrictChild
+      - test: framework.TestEraseRestrictWithoutBlockers
+  - id: erase-refuses-unidentifiable-rows
+    rule: Erasure refuses, before any delete, a row it would remove whose primary key holds a NULL and a foreign key whose columns do not line up with the key it references.
+    enforced_by:
+      - test: framework.TestEraseRefusesNullKeyChild
+      - test: framework.TestSweepPrivacyEraseRefusesMisshapenForeignKey
+  - id: erase-cuts-reference-cycles
+    rule: References between erased rows that no delete order satisfies (a cycle of tables, a RESTRICT self-reference) are emptied before the deletes, and a cut through a primary-key column is refused.
+    enforced_by:
+      - test: framework.TestEraseTableCycle
+      - test: framework.TestEraseRestrictSelfReference
+      - test: framework.TestEraseCutThroughKeyRefused
+  - id: erase-missing-column-fails-loud
+    rule: An owner, eraser, Where or relation column the live table lacks fails the erasure before it writes, on SQLite too, where a quoted unknown column reads as a string literal and matches nothing.
+    enforced_by:
+      - test: framework.TestEraseUserData_ErrorsOnMissingOwnerColumn
+      - test: framework.TestEraseUserData_ErrorsOnMissingEraserColumn
+      - test: framework.TestEraseWhereRequiresTheColumn
+      - test: framework.TestRequireColumn
+  - id: erase-staging-hides-no-table
+    rule: A staging temp table's name is never one a graph table has, so it cannot shadow an app table, and the statements alias their target so a table named like an alias still matches only its own rows.
+    enforced_by:
+      - test: framework.TestEraseStagingNameAvoidsTables
+      - test: framework.TestEraseTableNamedLikeAlias
+  - id: erase-keyless-tables-first
+    rule: Tables with no primary key are deleted before every keyed table, so a SET NULL relation cannot empty the foreign key their match reads.
+    enforced_by:
+      - test: framework.TestEraseKeylessChildBeforeSetNull
+      - test: framework.TestEraseKeylessRawChild
+  - id: erase-folds-table-spellings
+    rule: Entities spelling one table in different cases are one table to the erase graph, as to export, so each row is staged and reported once.
+    enforced_by:
+      - test: framework.TestSweepPrivacyEraseFoldsTableSpellings
+      - test: framework.TestSweepPrivacyGraphAndSourcesAgreeOnTables
+  - id: eraser-matched-by-catalog-table
+    rule: A registered eraser's table is matched to the graph by the table the catalog resolves it to, never by its spelling, so a schema-qualified name joins its table and a case-kept quoted table stays apart.
+    enforced_by:
+      - test: framework.TestEraseSeedMatchesSchemaQualified
+      - test: framework.TestEraseKeepsCaseKeptTableApart
+  - id: delete-eraser-seeds-cascade
+    rule: A delete eraser on a graph table stages its matches like owned rows, so the rows a foreign key cascade removes with them lose their files and audit diffs too; a match with a NULL key is left to the eraser's own delete.
+    enforced_by:
+      - test: framework.TestEraseBatteryDeleteSeedsCascade
+      - test: framework.TestEraseSeedLeavesNullKeyToEraser
+      - test: framework.TestEraseBatteryRowsDropFiles
+  - id: erasers-read-before-write
+    rule: Every eraser's rows are read for audit ids and file keys before any eraser writes, and all anonymizers of one table run as one UPDATE, so no write hides a row from another eraser.
+    enforced_by:
+      - test: framework.TestEraseTwoAnonymizersOneColumn
+      - test: framework.TestEraseDeleteAfterAnonymizer
+      - test: framework.TestEraseBatteryRowsScrubAudit
+  - id: anonymize-scrubs-match-column
+    rule: An anonymizer must declare ScrubColumns and also sets its match column to the tombstone, so a second erasure matches nothing.
+    enforced_by:
+      - test: framework.TestEraseUserData_AnonymizeEraserScrubsAndIsIdempotent
+      - test: framework.TestEraseUserData_AnonymizeRequiresScrubColumns
+  - id: identity-without-resolver-fails
+    rule: An eraser declaring an identity with no registered resolver fails the erasure, and an identity whose resolver finds no row, an absent table or a blank value skips that eraser.
+    enforced_by:
+      - test: framework.TestEraseUserData_IdentityWithoutResolverFailsLoud
+      - test: framework.TestEraseUserData_EmailIdentityIdempotentSecondRun
+  - id: eraser-value-is-prefixed-or-spelled
+    rule: An eraser matches its column against ValuePrefix plus the identity, the user id or a resolved one, or against what Spell returns for it, so a table that stores a transformed key is erased by naming the transformation.
+    enforced_by:
+      - test: framework.TestEraseValuePrefixBindsTaggedRows
+      - test: framework.TestEraseSpellBindsTransformedRows
+      - test: framework.TestEraseSpellAppliesToUserID
+  - id: member-erasure-is-tenant-scoped
+    rule: A MemberSeparator eraser with a tenant (WithEraseTenant, or the context's) removes the bare value, the bare qualified form and that tenant's escaped form, never another tenant's entry; without a tenant it removes every tenant's, and an entry equal to the whole value always goes.
+    enforced_by:
+      - test: framework.TestEraseRemoveMemberTenantScoped
+      - test: framework.TestEraseRemoveMemberQualified
+      - test: framework.TestEraseRemoveMemberLegacyColonEntry
+  - id: audit-trail-is-anonymized-not-deleted
+    rule: Erasure keeps audit rows, sets the user's actor_id to the tombstone, and replaces with {"erased":true} the diff of the user's rows and of every row recording an erased row under its plain or digested id; record_id is kept.
+    enforced_by:
+      - test: framework.TestEraseScrubsAuditDiff
+      - test: framework.TestEraseAuditMatchesStrippedKey
+      - test: framework.TestSweepPrivacyEraseScrubsDigestedAuditRecord
+      - test: framework.TestEraseUserData_AuditTableAndTombstoneOptions
+  - id: audit-table-needs-actor
+    rule: An audit table without an actor_id column fails the erasure, and one without diff, entity or record_id skips only the scrubs that need them.
+    enforced_by:
+      - test: framework.TestEraseUserData_AuditTableAndTombstoneOptions
+      - test: framework.TestSweepPrivacyEraseRefusesAuditTableWithoutActor
+  - id: dry-run-is-the-real-run-rolled-back
+    rule: A dry run performs the whole erasure and rolls it back, so its counts and refusals are the real run's, and it removes no stored object and asks store erasers only to count.
+    enforced_by:
+      - test: framework.TestEraseDryRunCountsCascade
+      - test: framework.TestEraseDryRunCountsSharedRowOnce
+      - test: framework.TestEraseUserData_EmailIdentityDryRunCounts
+  - id: erase-deletes-only-attributable-objects
+    rule: After the commit, erasure deletes a stored object, renditions included, only when an erased row named it, it is not an http(s) URL and no surviving row in any entity names it; if that check fails it deletes none.
+    enforced_by:
+      - test: framework.TestEraseUserData_RemovesStoredFiles
+      - test: framework.TestEraseUserData_RemovesRenditions
+      - test: framework.TestEraseKeepsKeysOthersStillUse
+      - test: framework.TestUnsharedKeysSkipsExternalURLs
+      - test: framework.TestEraseSeesEscapedVariantKey
+  - id: surviving-objects-are-reported
+    rule: A stored object that fails to delete, other than one already gone, is named in EraseUserData's error after the rows commit.
+    enforced_by:
+      - test: framework.TestEraseUserData_ReportsSurvivingObjects
+      - test: framework.TestSweepPrivacyEraseToleratesGoneObject
+  - id: failed-share-check-deletes-nothing
+    rule: When the check for keys other rows still name errors, erasure deletes no stored object and says so in its error.
+    judge: Does this change let erasure delete stored objects when unsharedObjectKeys returned an error?
+  - id: store-erasers-run-after-commit
+    rule: Store erasers run after the SQL commit, every one even when another fails or panics, and each failure is named in the returned error.
+    enforced_by:
+      - test: framework.TestEraseRunsStoreErasersAfterCommit
+      - test: framework.TestEraseReportsFailedStoreEraser
+      - test: framework.TestStoreEraserPanicIsAnError
+      - test: framework.TestSweepPrivacyEveryStoreEraserRuns
+  - id: erase-locks-rows-it-reads-keys-of
+    rule: On Postgres the reads of file keys inside an erasure lock their rows FOR UPDATE until the commit, so no concurrent write swaps a key between the read and the delete.
+    enforced_by:
+      - test: framework.TestEraseLocksRowsItReadsKeysOf
+  - id: archive-is-owner-only
+    rule: ExportData writes the archive directory 0700 and its files owner-only, tightens an existing directory, and refuses a symlink.
+    enforced_by:
+      - test: framework.TestExportDataRestrictiveModes
+      - test: framework.TestExportRestrictsExistingDirectory
+      - test: framework.TestExportRefusesSymlinkDir
+  - id: export-reads-one-snapshot
+    rule: On Postgres and on SQLite in WAL mode every table of an export is read in one read-only snapshot transaction.
+    enforced_by:
+      - test: framework.TestSQLiteWALExportReadsOneSnapshot
+      - test: framework.TestPostgresExportReadsOneSnapshot
+  - id: export-is-raw-and-exact
+    rule: Export reads every physical column and row with no scope or soft-delete filter, and a restore writes back the same values, binary bytes, integers past 2^53 and timestamp text included; a non-finite float or invalid UTF-8 text is refused.
+    enforced_by:
+      - test: framework.TestExportImportDataRoundTrip
+      - test: framework.TestImportKeepsBinaryBytes
+      - test: framework.TestImportKeepsLargeIntegers
+      - test: framework.TestSweepPrivacyArchiveValuesDecodeExactly
+      - test: framework.TestSQLiteRestoreKeepsTimestampText
+      - test: framework.TestExportRefusesNonUTF8Text
+      - test: framework.TestExportNamesNonfiniteCell
+  - id: export-refuses-null-key
+    rule: Export refuses a table with a NULL primary key instead of paging past it and dropping the rest under a valid checksum.
+    enforced_by:
+      - test: framework.TestExportNullKeyRefused
+  - id: one-source-per-table
+    rule: Each physical table is one archive source, whatever the entity versions or spellings naming it; two spellings that resolve to one table are refused, and an exporter on an entity table adds its columns to that source.
+    enforced_by:
+      - test: framework.TestExportData_MultiVersionOneFilePerTable
+      - test: framework.TestExportFoldsTableIdentity
+      - test: framework.TestExportRefusesTwoSpellingsOfTable
+      - test: framework.TestExportKeepsExporterColumnsOfEntity
+  - id: absent-table-skipped
+    rule: A registered table the database does not hold is left out of the export and skipped by erasure, and an import of a source whose table is absent is refused.
+    enforced_by:
+      - test: framework.TestExportSkipsAbsentRegisteredTable
+      - test: framework.TestEraseUserData_AbsentEraserTableIsSkipped
+      - test: framework.TestImportRefusesAbsentTable
+  - id: import-validates-before-writing
+    rule: ImportData refuses, before it writes a row, an unknown format, a source or column the live schema lacks, a source listed twice, a table that differs from the live one and an archive missing a key column; archive names never reach SQL unchecked.
+    enforced_by:
+      - test: framework.TestImportManifestErrors
+      - test: framework.TestImportRejectsUnknownSource
+      - test: framework.TestImportRejectsIncompatibleColumns
+      - test: framework.TestImportRejectsSQLMetacharacters
+      - test: framework.TestImportRefusesASourceListedTwice
+      - test: framework.TestSweepPrivacyImportRefusesRenamedTable
+      - test: framework.TestImportRefusesKeylessArchive
+      - test: framework.TestImportRejectsTraversalSourceName
+  - id: import-checks-the-bytes-it-restores
+    rule: Each archive file is read once, inside the import transaction, and its checksum is checked on those bytes; a mismatch or a row with a null key rolls every source back.
+    enforced_by:
+      - test: framework.TestImportRestoresTheBytesItChecked
+      - test: framework.TestImportRejectsChecksumMismatch
+      - test: framework.TestImportRefusesNullKeyRow
+      - test: framework.TestImportExecErrorRollsBack
+  - id: import-writes-parents-first
+    rule: Import writes sources in the live schema's parents-first order, rows of a self-referencing table after the rows they name, and sets the references a cycle keeps out once every row is in.
+    enforced_by:
+      - test: framework.TestImportWritesParentsFirst
+      - test: framework.TestSweepPrivacyImportReordersArchiveListing
+      - test: framework.TestImportOrdersSelfReferences
+      - test: framework.TestImportRestoresRowCycle
+      - test: framework.TestImportRestoresTableCycle
+      - test: framework.TestHeldRefsShareAColumn
+      - test: framework.TestHeldRefNullKeyRefused
+      - test: framework.TestDeferredRefMissingRowFails
+      - test: framework.TestSweepPrivacyHeldRefThroughKeyRefused
+  - id: import-advances-sequences
+    rule: On Postgres a restore moves each auto-increment sequence, of entity and raw tables, past the restored ids.
+    enforced_by:
+      - test: framework.TestImportAdvancesSerialSequence
+      - test: framework.TestImportAdvancesRawSerial
+      - test: framework.TestImportSerialBelowSequenceMin
+  - id: identities-resolved-once-before-delete
+    rule: EraseUserData resolves each identity an eraser declares once before any row is deleted, and every registered identity when a store eraser sets EraseResolved, and hands them to that store eraser in an ErasedUser on the dry run and the erasure alike.
+    enforced_by:
+      - test: framework.TestEraseUserData_StoreEraserGetsResolvedIdentities
+      - test: core/datexport.TestErasedUserIdentity
+  - id: retry-gets-the-first-runs-identities
+    rule: When an EraseResolved store eraser fails, the erasure writes the identities that resolved for the user to gofastr_erase_identities, one row per tenant, user, store (its source, length-prefixed, and name, so no two pairs share a key), kind and value, on a deadline detached from the request's that starts after the stores ran, creating the table only when it is absent; a later erasure (or a dry run of one) of the same user in the same tenant gives each store only the values kept for that store, running it once per further value of a kind with only the user id and that value (each run's kept values checked for expiry just before it, and a dry run counting the id-keyed records once), only where nothing resolves now, none expired by its turn or by the end of its holder check, and none that another account's row holds by the same value, a Unicode case variant, or the resolver's Canonicalize (every row read, NULL and empty skipped; checked just before the store, not under a lock with it); a value whose check cannot answer (an error, or a panicking Canonicalize) is withheld and its row kept, with an error, the dry run's too; the SQL planes use only what resolves now; a store's success with nothing withheld removes the rows read for it before it ran that the attempt answered for (handed over, held by another account, or expired; not one deferred because its kind resolves to another value now) and no row written since; nothing is kept when only an id-keyed store fails.
+    enforced_by:
+      - test: framework.TestEraseUserData_RetryKeepsResolvedIdentities
+      - test: framework.TestEraseUserData_KeptIdentitiesArePerTenant
+      - test: framework.TestEraseUserData_SuccessKeepsNoIdentities
+      - test: framework.TestEraseUserData_KeptIdentitiesExpire
+      - test: framework.TestRetainedIdentityNeverErasesItsNewOwner
+      - test: framework.TestRetryReplaysOnlyToFailedStores
+      - test: framework.TestIDOnlyStoreFailureKeepsNothing
+      - test: framework.TestRetentionLandsAfterTheRequestEnds
+      - test: framework.TestRetentionFlowEachDialect
+      - test: framework.TestRetentionDeadlineStartsAfterTheStores
+      - test: framework.TestInconclusiveHolderCheckKeepsTheRow
+      - test: framework.TestHolderCheckUsesTheResolversFold
+      - test: framework.TestRetentionExpiryIsCheckedAtHandoff
+      - test: framework.TestDryRunRetryUsesKeptIdentities
+      - test: framework.TestRetentionExpiryIsRecheckedAfterTheLookup
+      - test: framework.TestExpiredValueIsNotLookedUp
+      - test: framework.TestDryRunReportsAWithheldValue
+      - test: framework.TestRetentionIsKeyedBySourceAndName
+      - test: framework.TestCanonicalizerPanicIsNoAnswer
+      - test: framework.TestNonASCIICaseVariantIsHeld
+      - test: framework.TestSuccessKeepsRowsWrittenSinceItsRead
+      - test: framework.TestRepeatedFailureKeepsEachIdentity
+      - test: framework.TestOneStoresSuccessKeepsAnothersRows
+      - test: framework.TestStoreKeyIsUnambiguous
+      - test: framework.TestDeferredKeptValueSurvivesASuccess
+      - test: framework.TestFurtherRunRechecksExpiry
+      - test: framework.TestDryRunCountsIDKeyedRecordsOnce
+      - test: framework.TestFurtherRunIgnoresOtherKindsExpiry
+      - test: framework.TestDryRunCountsOtherKindsOnce
+  - id: erase-retention-expires
+    rule: A kept identity expires 30 days after the failure that first kept it, a failed retry neither extends it nor writes back a value it got only from retention (a row a concurrent retry removed stays removed) but adds the identities that resolved on that attempt with their own 30 days, every erasure that reaches the table deletes expired rows whatever its outcome and before it writes a new failure's rows, and a running App deletes them at start and every hour (App.SweepErasureRetention).
+    enforced_by:
+      - test: framework.TestRetryKeepsTheFirstExpiryAndNeverRestores
+      - test: framework.TestEraseFailureWithNothingToKeepSweeps
+      - test: framework.TestExpiredKeptIdentityIsSwept
+      - test: framework.TestExpiredRowDoesNotBlockANewFailure
+      - test: framework.TestAppStartSweepsExpiredRetention
+  - id: erase-retention-probe-honors-context
+    rule: App.SweepErasureRetention uses its caller's context for the dialect probe and fails closed. When the probe is cancelled, hits the caller's deadline or keeps failing, the sweep returns that error and deletes nothing, rather than sweeping with a guessed dialect.
+    enforced_by:
+      - test: framework.TestEraseRetentionCancelsDialectProbe
+      - test: framework.TestEraseRetentionProbeFailsClosed
+  - id: shutdown-joins-retention-sweep
+    rule: App shutdown cancels the retention sweep, stops the host without waiting for the sweep, then waits for an unfinished sweep until the shutdown context ends before OnStop hooks can close the database, even when shutdown interrupts boot. If the sweep is still running when shutdown stops waiting, teardown continues and reports the context error unless an earlier step failed.
+    enforced_by:
+      - test: framework.TestShutdownJoinsRetentionSweepDuringBoot
+      - test: framework.TestShutdownBoundsRetentionSweepWait
+      - test: framework.TestShutdownCanceledWithoutRetentionSweep
+      - test: framework.TestShutdownCanceledAfterRetentionSweepFinished
+  - id: resolver-canonicalize-rewrites-value
+    rule: A resolver's Canonicalize rewrites the resolved value before it is bound, and an empty result binds the raw value.
+    enforced_by:
+      - test: framework.TestEraseUserData_EmailIdentityCanonicalizes
+  - id: export-requires-declared-sqlite-columns
+    rule: For an existing SQLite table, export checks each column against declared names with ASCII case folding and rejects implicit rowid aliases.
+    enforced_by:
+      - test: framework.TestExportRefusesMissingSQLiteColumn
+      - test: framework.TestExportChecksDeclaredSQLiteRowIDColumns
+decisions:
+  - id: export-reads-the-data-graph
+    date: 2026-11-30
+    status: accepted
+    decision: The data graph carries the per-table columns export needs, and collectSources builds its registry sources from the graph.
+    rejected:
+      - option: Keep a second entity grouping in collectSources and read the graph only for pivots and edges.
+        why: It folded and grouped the same entities twice; the grouping in collectSources was removed, and column names now fold with asciicase.Lower as table names do.
+    upholds: [one-table-grouping]
+  - id: keep-identities-until-the-stores-erase
+    date: 2026-11-17
+    status: accepted
+    decision: After an EraseResolved store eraser fails, the erasure keeps the identities it gave that store in one framework table, per store, for at most 30 days from that failure, until a retry of that store succeeds, so the retry hands it the same values (issue 759). A retry gives a kept value only to the store that failed and never when another account now holds it, because a store keyed by email cannot tell the old owner's data from the new owner's. That check runs just before each store, not under a lock with it, so an account that takes the address between the check and the store's delete can lose its tokens for that address. Closing that window would need every store to take part in one lock with the user tables, which arbitrary stores cannot. Rows are keyed by the store's source and registration name, because a restart registers every store again under the same name and a retry must find its rows across one; a different store registered under a freed name is taken as the same store.
+    rejected:
+      - option: Make each store find the value again on a retry, as battery/auth's in-memory eraser reads its user store.
+        why: A store keyed only by an email has nowhere to read it from once the user row is gone, and every such store would have to solve it again.
+      - option: Write the identities inside the erasure's transaction, before any store eraser runs.
+        why: Every erasure then needed the right to create a table and wrote the email even when nothing failed; only a crash between the commit and the store erasers is lost by writing after a failure.
+      - option: Keep them until a retry, however long that takes.
+        why: An erasure nobody retries would leave the erased user's email behind for good.
+    revisit_if: An erasure must leave no copy of an identity even while a store eraser is failing, or a retry must work after a crash between the commit and the store erasers.
+    upholds: [retry-gets-the-first-runs-identities, erase-retention-expires]
+  - id: erasure-is-hard-delete
+    date: 2026-11-16
+    status: accepted
+    decision: Erasure hard-deletes the user's rows, soft-deleted ones included, with no tombstone and no undo.
+    rejected:
+      - option: Respect soft delete and leave deleted rows in place.
+        why: A row the user deleted earlier would survive the erasure meant to remove it.
+    upholds: [erase-is-hard]
+  - id: cascade-like-on-delete-cascade
+    date: 2026-11-16
+    status: accepted
+    decision: Erasure follows foreign keys as ON DELETE CASCADE would, whoever owns the child, and honours a declared SET NULL, RESTRICT or NO ACTION.
+    rejected:
+      - option: Erase only the owner-scoped tables.
+        why: The generated constraints carry no ON DELETE action, so the parent's delete fails, and children such as pivot rows and replies hold the user's data.
+      - option: Delete a RESTRICT child to get the parent out.
+        why: The developer declared that such a child blocks the parent's delete.
+    upholds: [cascade-follows-foreign-keys, restrict-blocks-erasure]
+  - id: keep-and-anonymize-audit
+    date: 2026-11-16
+    status: accepted
+    decision: The audit trail is kept as the compliance record, with the erased user's actor and the diffs that copy their data cut and record_id left as is.
+    rejected:
+      - option: Delete the user's audit rows.
+        why: It erases who did what, which the trail exists to keep.
+      - option: Scrub record_id too.
+        why: It holds what was acted on, a resource id or sometimes a user id, which is legitimate audit content.
+    upholds: [audit-trail-is-anonymized-not-deleted]
+  - id: dry-run-by-rollback
+    date: 2026-11-16
+    status: accepted
+    decision: A dry run is the real erasure inside a transaction that is rolled back.
+    rejected:
+      - option: Count each plane on its own.
+        why: The counts disagreed with the erasure wherever one write changes what the next matches, such as a row two erasers reach or a constraint only the delete trips.
+    upholds: [dry-run-is-the-real-run-rolled-back]
+  - id: object-attribution-by-reference
+    date: 2026-11-16
+    status: accepted
+    decision: A stored object is attributed to the erased user by asking the database, after the commit, whether any surviving row still names its key.
+    rejected:
+      - option: An upload ledger table.
+        why: Every key written before the ledger would be unattributed, so erasure would stop deleting files it deletes correctly today.
+      - option: An owner prefix in the storage key.
+        why: The same, and it changes the key format.
+    revisit_if: No row can name another user's key, because every write path checks upload provenance and no row predates that check.
+    upholds: [erase-deletes-only-attributable-objects]
+  - id: outside-writes-after-commit
+    date: 2026-11-16
+    status: accepted
+    decision: Stored objects and store erasers are removed after the SQL erasure commits.
+    rejected:
+      - option: Remove them before the commit.
+        why: A rollback would then leave the rows behind with their files and stores already gone, the worse of the two failures.
+    upholds: [store-erasers-run-after-commit, erase-deletes-only-attributable-objects]
+  - id: legacy-member-entry-erased
+    date: 2026-11-16
+    status: accepted
+    decision: A member list entry equal to the whole erased value is removed even when it also reads as another tenant's qualified entry.
+    rejected:
+      - option: Read such an entry as tenant-qualified only.
+        why: A list written before entries were qualified holds user ids with a separator, such as google:42, which would survive the erasure; privacy wins the ambiguity.
+    upholds: [member-erasure-is-tenant-scoped]
+  - id: raw-export
+    date: 2026-11-16
+    status: accepted
+    decision: Export and import read and write raw SQL, keeping ids, timestamps, owner and tenant columns, hidden columns and soft-deleted rows.
+    rejected:
+      - option: Go through the CRUD pipeline.
+        why: It regenerates ids, stamps owner and tenant, drops hidden columns and filters soft-deleted rows, and new ids break every foreign key.
+    upholds: [export-is-raw-and-exact]
+  - id: bytes-tagged-in-archive
+    date: 2026-11-16
+    status: accepted
+    decision: The v2 archive writes a binary value as {"$bytes":"<base64>"}, and ImportData still reads v1 archives.
+    rejected:
+      - option: A JSON string, as v1 wrote it.
+        why: It lost every byte that is not UTF-8 and restored as TEXT.
+    upholds: [export-is-raw-and-exact]
+  - id: no-snapshot-on-rollback-journal
+    date: 2026-11-16
+    status: accepted
+    decision: A SQLite database in rollback-journal mode is exported table by table, and the docs say to stop writes during the export.
+    rejected:
+      - option: One read transaction for the whole export.
+        why: In rollback-journal mode it holds a SHARED lock that blocks every writer for the whole export.
+    revisit_if: The SQLite driver offers a snapshot read that does not block writers outside WAL mode.
+    upholds: [export-reads-one-snapshot]
+  - id: inspect-declared-sqlite-columns
+    date: 2026-12-12
+    status: accepted
+    decision: Read SQLite table_xinfo through the export reader to check for declared columns.
+    rejected:
+      - option: Rely on a quoted SELECT and the returned column metadata.
+        why: SQLite accepts unknown quoted names as string literals and exposes implicit row identifiers as selectable columns.
+    upholds: [export-requires-declared-sqlite-columns]

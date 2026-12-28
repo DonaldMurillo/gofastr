@@ -1,0 +1,9 @@
+/* App-specific layout dimensions for PulseBench so the shell column,
+   header height, chart height, and settings form measure match the
+   other full-UI benchmark stacks pixel-for-pixel. */
+@property --size-shell-width { syntax: "<length>"; inherits: true; initial-value: 1024px; }
+@property --size-header-row { syntax: "<length>"; inherits: true; initial-value: 54px; }
+@property --size-form-width { syntax: "<length>"; inherits: true; initial-value: 512px; }
+@property --size-chart-height { syntax: "<length>"; inherits: true; initial-value: 192px; }
+@property --spacing-gutter { syntax: "<length>"; inherits: true; initial-value: 20px; }
+@property --spacing-cmd-gap { syntax: "<length>"; inherits: true; initial-value: 12px; }

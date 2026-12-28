@@ -3,236 +3,307 @@ package registry
 import (
 	"fmt"
 	"html"
+	"maps"
+	"slices"
 	"strings"
 
+	xhtml "golang.org/x/net/html"
+
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
-// injectMarker splices ` data-cui-comp="<name>"` into the first
-// opening tag of html. No HTML parser: a small state machine finds
-// the end of the opening tag (the `>` that is not inside an attribute
-// quote) and inserts the attribute just before it.
-//
-// Errors when html does not begin with an opening tag after leading
-// whitespace, or when the first tag is self-closing in a way we
-// cannot edit safely (we still inject before `/>`). The error
-// message tells the caller how to fix their component.
 func injectMarker(html, name string) (render.HTML, error) {
 	if name == "" {
 		return render.HTML(html), fmt.Errorf("injectMarker: empty name")
 	}
-	// Skip leading whitespace and HTML comments.
-	i := 0
-	for {
-		j := skipWhitespace(html, i)
-		if j+4 <= len(html) && html[j:j+4] == "<!--" {
-			end := strings.Index(html[j+4:], "-->")
-			if end < 0 {
-				return render.HTML(html), fmt.Errorf("injectMarker: unterminated <!-- comment in component output")
-			}
-			i = j + 4 + end + 3
-			continue
-		}
-		i = j
-		break
+	out, err := spliceAttrIfMissing(html, "data-cui-comp", name)
+	if err != nil {
+		return render.HTML(html), fmt.Errorf("registry: component %q must render a single rooted element: %w", name, err)
 	}
-	if i >= len(html) || html[i] != '<' {
-		return render.HTML(html), fmt.Errorf(
-			"registry: component %q must render a single rooted element; "+
-				"got fragment starting with %q. Wrap your output in <div> or a semantic tag.",
-			name, preview(html))
-	}
-	// Tag name must be a letter (HTML element), not '/', '!', '?'.
-	if i+1 >= len(html) {
-		return render.HTML(html), fmt.Errorf("registry: component %q produced an incomplete tag", name)
-	}
-	c := html[i+1]
-	if c == '/' || c == '!' || c == '?' {
-		return render.HTML(html), fmt.Errorf(
-			"registry: component %q must start with an element open tag, got %q",
-			name, preview(html))
-	}
-
-	// Find the end of the opening tag: the `>` that closes it,
-	// respecting attribute quotes.
-	end := findOpenTagEnd(html, i+1)
-	if end < 0 {
-		return render.HTML(html), fmt.Errorf("registry: component %q produced an unterminated open tag", name)
-	}
-
-	// If the outermost tag already carries data-cui-comp (e.g. the
-	// caller is composing a component wrapped by another Style, or
-	// WrapHTML was already applied), leave the html alone. Double-
-	// marker would inflate Scan output and emit a stray <link>.
-	openTag := html[i:end]
-	if hasAttribute(openTag, "data-cui-comp") {
-		return render.HTML(html), nil
-	}
-
-	return render.HTML(spliceAttr(html, i, end, "data-cui-comp", name)), nil
+	return render.HTML(out), nil
 }
 
-// attrNameOK validates an attribute name: a letter or underscore (or
-// the xml: style prefixes) then name characters. Anything else could
-// splice structurally into the tag.
-func attrNameOK(name string) bool {
-	if name == "" {
-		return false
-	}
-	for i := 0; i < len(name); i++ {
-		c := name[i]
-		switch {
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c == '_', c == ':':
-		case i > 0 && (c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.' || c == ':'):
-		default:
-			return false
-		}
-	}
-	return true
-}
-
-// InjectAttribute splices ` name="value"` into the first opening tag
-// of src. It shares the marker injection's tag scanning: no HTML
-// parser, a quote-aware scan to the tag's `>`, splicing before a
-// self-closing `/` while keeping `<br />` spacing. value is
-// HTML-escaped, so quotes and angle characters cannot break out of the
-// attribute.
-//
-// Idempotent: when the first tag already carries the attribute, src is
-// returned unchanged — the same posture injectMarker takes for
-// data-cui-comp, so a caller composing wrappers keeps the first stamp.
-//
-// Errors when src does not begin with an element open tag (after
-// leading whitespace and comments) or the tag is unterminated.
+// InjectAttribute splices name="value" into the first opening tag of src.
 func InjectAttribute(src render.HTML, name, value string) (render.HTML, error) {
-	if !attrNameOK(name) {
+	if !render.SafeAttrName(name) {
 		return src, fmt.Errorf("registry: InjectAttribute: %q is not a valid attribute name", name)
 	}
-	html := string(src)
-	// Skip leading whitespace and HTML comments (as injectMarker does).
-	i := 0
-	for {
-		j := skipWhitespace(html, i)
-		if j+4 <= len(html) && html[j:j+4] == "<!--" {
-			end := strings.Index(html[j+4:], "-->")
-			if end < 0 {
-				return src, fmt.Errorf("registry: InjectAttribute: unterminated <!-- comment in html")
-			}
-			i = j + 4 + end + 3
-			continue
+	out, err := spliceAttrIfMissing(string(src), name, value)
+	if err != nil {
+		return src, fmt.Errorf("registry: InjectAttribute: %w", err)
+	}
+	return render.HTML(out), nil
+}
+
+func spliceAttrIfMissing(src, name, value string) (string, error) {
+	start, err := rootTagStart(src)
+	if err != nil {
+		return src, err
+	}
+	var last attrSpan
+	has, found := false, false
+	end, slash := walkTag(src, start, func(a attrSpan) bool {
+		if !found && asciicase.EqualFold(a.name, name) {
+			found = true
 		}
-		i = j
-		break
-	}
-	if i+1 >= len(html) || html[i] != '<' || html[i+1] == '/' || html[i+1] == '!' || html[i+1] == '?' {
-		return src, fmt.Errorf("registry: InjectAttribute: html must begin with an element open tag, got %q", preview(html))
-	}
-	end := findOpenTagEnd(html, i+1)
+		last, has = a, true
+		return true
+	})
 	if end < 0 {
-		return src, fmt.Errorf("registry: InjectAttribute: unterminated open tag")
+		return src, fmt.Errorf("unterminated open tag")
 	}
-	if hasAttribute(html[i:end], name) {
+	if found {
 		return src, nil
 	}
-	return render.HTML(spliceAttr(html, i, end, name, htmlEscape(value))), nil
+	return spliceAttrAt(src, end, slash, last, has, name, value), nil
 }
 
-// spliceAttr builds the attribute text and inserts it before the
-// tag's `>` (before the `/` of a self-closing tag), adding a separator
-// space only when the source does not already have whitespace there.
-func spliceAttr(html string, i, end int, name, value string) string {
-	insertAt := end
-	selfClose := end > 0 && html[end-1] == '/'
-	if selfClose {
-		insertAt = end - 1
+func rootTagStart(html string) (int, error) {
+	start := skipWhitespace(html, 0)
+	for strings.HasPrefix(html[start:], "<!--") {
+		after := commentEnd(html, start)
+		if after < 0 {
+			return 0, fmt.Errorf("unterminated <!-- comment in html")
+		}
+		start = skipWhitespace(html, after)
 	}
-	sep := " "
-	if insertAt > 0 && (html[insertAt-1] == ' ' || html[insertAt-1] == '\t' || html[insertAt-1] == '\n') {
-		sep = ""
+	if start+1 >= len(html) || html[start] != '<' || html[start+1] == '/' || html[start+1] == '!' || html[start+1] == '?' {
+		return 0, fmt.Errorf("html must begin with an element open tag, got %q", preview(html))
 	}
-	attr := sep + name + `="` + value + `"`
-	// Preserve `<br />` spacing: a space before `/` stays a space.
-	if selfClose && insertAt > 0 && html[insertAt-1] == ' ' {
-		attr += " "
-	}
-	return html[:insertAt] + attr + html[insertAt:]
+	return start, nil
 }
 
-// hasAttribute reports whether the given opening-tag slice already
-// contains the named attribute. Quote-aware: matches inside quoted
-// attribute values (e.g. `class="x data-cui-comp x"`) don't count.
-// Boundary before the attr name must be whitespace; boundary after
-// must be `=`, whitespace, `/`, or `>` so we don't match prefix
-// collisions like `data-cui-comp-extra`.
-func hasAttribute(openTag, name string) bool {
-	var quote byte
-	for at := 0; at+len(name) <= len(openTag); at++ {
-		c := openTag[at]
-		if quote != 0 {
-			if c == quote {
-				quote = 0
+// AppendAttributes appends sorted render.Attr values to the root tag, keeping existing attributes.
+func AppendAttributes(src render.HTML, attrs map[string]string) render.HTML {
+	if len(attrs) == 0 {
+		return src
+	}
+	html := string(src)
+	start, _, err := rootTag(html)
+	if err != nil {
+		return src
+	}
+	var out strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(attrs)) {
+		if attr := render.Attr(name, attrs[name]); attr != "" {
+			if out.Len() > 0 {
+				out.WriteByte(' ')
 			}
-			continue
-		}
-		if c == '"' || c == '\'' {
-			quote = c
-			continue
-		}
-		// Only treat positions outside a quoted value as candidates.
-		if at == 0 {
-			continue // index 0 is the tag-name char, not an attribute
-		}
-		if openTag[at:at+len(name)] != name {
-			continue
-		}
-		prev := openTag[at-1]
-		if prev != ' ' && prev != '\t' && prev != '\n' && prev != '\r' {
-			continue
-		}
-		var next byte
-		if at+len(name) < len(openTag) {
-			next = openTag[at+len(name)]
-		}
-		if next == '=' || next == ' ' || next == '\t' || next == '\n' || next == '\r' || next == '/' || next == '>' || next == 0 {
-			return true
+			out.WriteString(attr)
 		}
 	}
-	return false
+	if out.Len() == 0 {
+		return src
+	}
+	return render.HTML(spliceAttrs(html, start, out.String()))
+}
+
+// rootTag finds the first element open tag of html, past leading
+// whitespace and comments: start is its '<' and end its closing '>'.
+func rootTag(html string) (start, end int, err error) {
+	start, err = rootTagStart(html)
+	if err != nil {
+		return 0, 0, err
+	}
+	end, _ = walkTag(html, start, nil)
+	if end < 0 {
+		return 0, 0, fmt.Errorf("unterminated open tag")
+	}
+	return start, end, nil
+}
+
+// commentEnd returns the offset just past the comment that opens with
+// "<!--" at html[at], or -1: as in HTML, "<!-->" and "<!--->" are whole
+// comments, and "--!>" closes one as "-->" does.
+func commentEnd(html string, at int) int {
+	body := at + 4
+	switch {
+	case strings.HasPrefix(html[body:], ">"):
+		return body + 1
+	case strings.HasPrefix(html[body:], "->"):
+		return body + 2
+	}
+	for i := body; ; i++ {
+		dashes := strings.Index(html[i:], "--")
+		if dashes < 0 {
+			return -1
+		}
+		i += dashes
+		switch rest := html[i+2:]; {
+		case strings.HasPrefix(rest, ">"):
+			return i + 3
+		case strings.HasPrefix(rest, "!>"):
+			return i + 4
+		}
+	}
+}
+
+// attrSpan is one attribute of a start tag, as offsets into the html it
+// was read from.
+type attrSpan struct {
+	name     string
+	nameEnd  int  // just past the name
+	eq       bool // an = follows the name
+	valStart int  // the raw value is html[valStart:valEnd], inside its quotes
+	valEnd   int
+	end      int  // just past the attribute, its closing quote included
+	quote    byte // the value's quote; 0 when unquoted or bare
+}
+
+// walkTag reads the start tag whose '<' is html[start] as the HTML
+// tokenizer does: the tag name runs to whitespace, '/' or '>'; an
+// attribute name runs to whitespace, '/', '>' or '=' (a leading '=' is
+// part of it); a value after '=' and optional whitespace is quoted to its
+// own closing quote or unquoted to whitespace or '>'. It calls fn for
+// each attribute in order (not after fn returns false) and returns the
+// index of the tag's '>' (-1 when the tag never ends) and the index of a
+// self-closing '/' just before it (-1 when there is none).
+func walkTag(html string, start int, fn func(attrSpan) bool) (end, slash int) {
+	j := start + 1
+	for j < len(html) && html[j] != '>' && html[j] != '/' && !isHTMLSpace(html[j]) {
+		j++
+	}
+	slash = -1
+	for j < len(html) {
+		switch c := html[j]; {
+		case c == '>':
+			return j, slash
+		case c == '/':
+			slash = j
+			j++
+			continue
+		case isHTMLSpace(c):
+			slash = -1
+			j++
+			continue
+		}
+		slash = -1
+		k := j + 1
+		for k < len(html) && html[k] != '=' && html[k] != '>' && html[k] != '/' && !isHTMLSpace(html[k]) {
+			k++
+		}
+		a := attrSpan{name: html[j:k], nameEnd: k, valStart: k, valEnd: k, end: k}
+		v := skipWhitespace(html, k)
+		if v < len(html) && html[v] == '=' {
+			a.eq = true
+			v = skipWhitespace(html, v+1)
+			if v < len(html) && (html[v] == '"' || html[v] == '\'') {
+				closing := strings.IndexByte(html[v+1:], html[v])
+				if closing < 0 {
+					return -1, -1
+				}
+				a.quote, a.valStart, a.valEnd, a.end = html[v], v+1, v+1+closing, v+1+closing+1
+			} else {
+				e := v
+				for e < len(html) && html[e] != '>' && !isHTMLSpace(html[e]) {
+					e++
+				}
+				a.valStart, a.valEnd, a.end = v, e, e
+			}
+		}
+		j = a.end
+		if fn != nil && !fn(a) {
+			fn = nil
+		}
+	}
+	return -1, -1
+}
+
+// findAttr returns the first attribute named name, without regard to
+// ASCII case, of the start tag at html[start].
+func findAttr(html string, start int, name string) (attrSpan, bool) {
+	var found attrSpan
+	ok := false
+	walkTag(html, start, func(a attrSpan) bool {
+		if asciicase.EqualFold(a.name, name) {
+			found, ok = a, true
+			return false
+		}
+		return true
+	})
+	return found, ok
+}
+
+// spliceAttrs adds attrs, already escaped, as the last attributes of the
+// start tag at html[start], before a self-closing '/' and keeping a space
+// before it. A last attribute left as a bare '=' is given "" first, so
+// the browser does not read attrs as its value.
+func spliceAttrAt(src string, end, slash int, last attrSpan, has bool, name, value string) string {
+	insertAt := end
+	if slash >= 0 {
+		insertAt = slash
+	}
+	emptyEq := has && last.eq && last.quote == 0 && last.valStart == last.valEnd
+	escVal := htmlEscape(value)
+	var b strings.Builder
+	b.Grow(len(src) + len(name) + len(escVal) + 7)
+	writeSplicePrefix(&b, src, insertAt, last, emptyEq)
+	b.WriteString(name)
+	b.WriteString(`="`)
+	b.WriteString(escVal)
+	b.WriteByte('"')
+	if slash >= 0 && insertAt > 0 && src[insertAt-1] == ' ' {
+		b.WriteByte(' ')
+	}
+	b.WriteString(src[insertAt:])
+	return b.String()
+}
+
+func writeSplicePrefix(b *strings.Builder, src string, insertAt int, last attrSpan, emptyEq bool) {
+	if emptyEq {
+		b.WriteString(src[:last.valStart])
+		b.WriteString(`""`)
+		b.WriteString(src[last.valStart:insertAt])
+		if insertAt == last.valStart || !isHTMLSpace(src[insertAt-1]) {
+			b.WriteByte(' ')
+		}
+		return
+	}
+	b.WriteString(src[:insertAt])
+	if insertAt == 0 || !isHTMLSpace(src[insertAt-1]) {
+		b.WriteByte(' ')
+	}
+}
+
+func spliceAttrs(html string, start int, attrs string) string {
+	var last attrSpan
+	has := false
+	end, slash := walkTag(html, start, func(a attrSpan) bool {
+		last, has = a, true
+		return true
+	})
+	insertAt := end
+	if slash >= 0 {
+		insertAt = slash
+	}
+	emptyEq := has && last.eq && last.quote == 0 && last.valStart == last.valEnd
+	var b strings.Builder
+	b.Grow(len(html) + len(attrs) + 4)
+	writeSplicePrefix(&b, html, insertAt, last, emptyEq)
+	b.WriteString(attrs)
+	if slash >= 0 && insertAt > 0 && html[insertAt-1] == ' ' {
+		b.WriteByte(' ')
+	}
+	b.WriteString(html[insertAt:])
+	return b.String()
+}
+
+func spliceAttr(html string, start int, name, value string) string {
+	var last attrSpan
+	has := false
+	end, slash := walkTag(html, start, func(a attrSpan) bool {
+		last, has = a, true
+		return true
+	})
+	return spliceAttrAt(html, end, slash, last, has, name, value)
 }
 
 func skipWhitespace(s string, i int) int {
-	for i < len(s) {
-		c := s[i]
-		if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
-			i++
-			continue
-		}
-		break
+	for i < len(s) && isHTMLSpace(s[i]) {
+		i++
 	}
 	return i
-}
-
-// findOpenTagEnd returns the index of the `>` that closes the open
-// tag beginning at start-1, or -1 if not found. Skips over single-
-// and double-quoted attribute values.
-func findOpenTagEnd(s string, start int) int {
-	var quote byte
-	for i := start; i < len(s); i++ {
-		c := s[i]
-		if quote != 0 {
-			if c == quote {
-				quote = 0
-			}
-			continue
-		}
-		switch c {
-		case '"', '\'':
-			quote = c
-		case '>':
-			return i
-		}
-	}
-	return -1
 }
 
 func preview(s string) string {
@@ -242,97 +313,86 @@ func preview(s string) string {
 	return s
 }
 
-// htmlEscape escapes an attribute value: quotes, angle brackets and
-// ampersands cannot then terminate the attribute or the tag.
 func htmlEscape(v string) string { return html.EscapeString(v) }
 
-// Attribute reads an attribute's value from the first opening tag of
-// src. ok is false when the tag carries no such attribute. It shares
-// InjectAttribute's scanning and the same malformed-HTML errors, so a
-// caller can read-then-decide-then-stamp without parsing twice
-// differently.
+// Attribute reads name's value from the first opening tag of src.
 func Attribute(src render.HTML, name string) (string, bool, error) {
-	if !attrNameOK(name) {
+	if !render.SafeAttrName(name) {
 		return "", false, fmt.Errorf("registry: Attribute: %q is not a valid attribute name", name)
 	}
 	html := string(src)
-	i := 0
-	for {
-		j := skipWhitespace(html, i)
-		if j+4 <= len(html) && html[j:j+4] == "<!--" {
-			end := strings.Index(html[j+4:], "-->")
-			if end < 0 {
-				return "", false, fmt.Errorf("registry: Attribute: unterminated <!-- comment in html")
-			}
-			i = j + 4 + end + 3
-			continue
-		}
-		i = j
-		break
+	start, _, err := rootTag(html)
+	if err != nil {
+		return "", false, fmt.Errorf("registry: Attribute: %w", err)
 	}
-	if i+1 >= len(html) || html[i] != '<' || html[i+1] == '/' || html[i+1] == '!' || html[i+1] == '?' {
-		return "", false, fmt.Errorf("registry: Attribute: html must begin with an element open tag, got %q", preview(html))
+	a, ok := findAttr(html, start, name)
+	if !ok {
+		return "", false, nil
 	}
-	end := findOpenTagEnd(html, i+1)
-	if end < 0 {
-		return "", false, fmt.Errorf("registry: Attribute: unterminated open tag")
-	}
-	openTag := html[i:end]
-	// Walk the tag outside quoted values looking for `name = value`.
-	var quote byte
-	for at := 1; at < len(openTag); at++ {
-		c := openTag[at]
-		if quote != 0 {
-			if c == quote {
-				quote = 0
-			}
-			continue
-		}
-		if c == '"' || c == '\'' {
-			quote = c
-			continue
-		}
-		if !attrAt(openTag, at, name) {
-			continue
-		}
-		rest := openTag[at+len(name):]
-		if !strings.HasPrefix(rest, "=") {
-			return "", true, nil // present, valueless
-		}
-		v := strings.TrimPrefix(rest, "=")
-		// A quoted value runs to ITS closing quote, not to the last
-		// quote on the line ("a" class="x" must not bleed).
-		if len(v) > 1 && (v[0] == '"' || v[0] == '\'') {
-			if closing := strings.IndexByte(v[1:], v[0]); closing >= 0 {
-				return v[1 : 1+closing], true, nil
-			}
-			return "", false, fmt.Errorf("registry: Attribute: unterminated attribute value")
-		}
-		// Unquoted value ends at whitespace or the tag end.
-		if cut := strings.IndexAny(v, " \t\n\r"); cut >= 0 {
-			v = v[:cut]
-		}
-		return v, true, nil
-	}
-	return "", false, nil
+	return html[a.valStart:a.valEnd], true, nil
 }
 
-// attrAt reports whether openTag[at:] starts the attribute name at a
-// name boundary on BOTH sides: whitespace before, and '=', whitespace,
-// '/' or the tag's end after (so data-cui-scopey is not
-// data-cui-scope).
-func attrAt(openTag string, at int, name string) bool {
-	rest := openTag[at:]
-	if !strings.HasPrefix(rest, name) {
-		return false
+// AddAttributeToken adds token to the space-separated list name holds on
+// the first opening tag of src, adding the attribute when the tag has
+// none; a list that already holds token comes back unchanged.
+func AddAttributeToken(src render.HTML, name, token string) (render.HTML, error) {
+	if !render.SafeAttrName(name) {
+		return src, fmt.Errorf("registry: AddAttributeToken: %q is not a valid attribute name", name)
 	}
-	prev := openTag[at-1]
-	if prev != ' ' && prev != '\t' && prev != '\n' && prev != '\r' {
-		return false
+	if token == "" || strings.ContainsAny(token, " \t\n\r\f\x00") {
+		return src, fmt.Errorf("registry: AddAttributeToken: %q is not a single token", token)
 	}
-	if len(rest) == len(name) {
-		return true // runs to the tag slice's end, i.e. just before '>'
+	html := string(src)
+	start, _, err := rootTag(html)
+	if err != nil {
+		return src, fmt.Errorf("registry: AddAttributeToken: %w", err)
 	}
-	next := rest[len(name)]
-	return next == '=' || next == ' ' || next == '\t' || next == '\n' || next == '\r' || next == '/'
+	a, ok := findAttr(html, start, name)
+	if !ok {
+		return render.HTML(spliceAttr(html, start, name, token)), nil
+	}
+	raw := html[a.valStart:a.valEnd]
+	if slices.Contains(strings.FieldsFunc(attrDecode(raw), isHTMLSpaceRune), token) {
+		return src, nil
+	}
+	sep := " "
+	if raw == "" || isHTMLSpace(raw[len(raw)-1]) {
+		sep = ""
+	}
+	if a.quote != 0 {
+		return render.HTML(insertBeforeQuote(html, a.valEnd, sep, token)), nil
+	}
+	return render.HTML(requoteValue(html, a.nameEnd, a.end, raw, sep, token)), nil
+}
+
+// insertBeforeQuote adds sep and the HTML-escaped token just before a
+// quoted value's closing quote at html[at], leaving the old bytes as they
+// were.
+func insertBeforeQuote(html string, at int, sep, token string) string {
+	return html[:at] + sep + htmlEscape(token) + html[at:]
+}
+
+// requoteValue writes a bare or unquoted value back double-quoted over
+// html[from:to], from the end of its name to the end of its value, then
+// sep and the HTML-escaped token. An unquoted value may hold a quote; its
+// " becomes &quot;, which decodes to the same character, since an & cannot
+// lengthen the reference before it.
+func requoteValue(html string, from, to int, raw, sep, token string) string {
+	return html[:from] + `="` + strings.ReplaceAll(raw, `"`, "&quot;") + sep + htmlEscape(token) + `"` + html[to:]
+}
+
+func isHTMLSpaceRune(r rune) bool { return r < 0x80 && isHTMLSpace(byte(r)) }
+
+// attrDecode decodes a raw attribute value as a browser does in an
+// attribute, where a semicolonless reference followed by = or an
+// alphanumeric stays literal, unlike html.UnescapeString's text rules.
+func attrDecode(raw string) string {
+	z := xhtml.NewTokenizer(strings.NewReader(`<x a="` + strings.ReplaceAll(raw, `"`, "&quot;") + `">`))
+	if z.Next() != xhtml.StartTagToken {
+		return raw
+	}
+	if _, val, _ := z.TagAttr(); val != nil {
+		return string(val)
+	}
+	return raw
 }

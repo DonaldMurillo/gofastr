@@ -6,30 +6,18 @@ import (
 	"unicode/utf8"
 )
 
-// minTermRunes is the shortest term the index keeps and the shortest
-// query term the search honors: one character matches nearly every
-// page, and the static shards are keyed by a term's first two runes.
-// minPrefixRunes is the shortest query term that also matches as a
-// prefix: a two-letter prefix matches a large share of a site's words,
-// costs a static export hundreds of kilobytes to fetch and ranks
-// nothing useful, so ui finds the word ui and pal finds palette.
 const (
 	minTermRunes   = 2
 	minPrefixRunes = 3
 )
 
-// token is one word run in a text, with its rune offsets.
 type token struct {
-	word       string // lowercased
-	start, end int    // rune offsets into the source text
+	word       string
+	start, end int
 }
 
-// isWordRune reports whether r belongs to a word: a Unicode letter or
-// digit. The browser client splits on the same classes (\p{L}\p{Nd}).
 func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
-// scan splits text into lowercased word runs, keeping each run's rune
-// offsets so an excerpt can mark it.
 func scan(text string) []token {
 	var out []token
 	pos, start := 0, -1
@@ -56,8 +44,6 @@ func scan(text string) []token {
 	return out
 }
 
-// queryTerms tokenizes a query: lowercased word runs of at least
-// minTermRunes, duplicates dropped, in first-seen order.
 func queryTerms(q string) []string {
 	seen := map[string]bool{}
 	var out []string
@@ -71,10 +57,6 @@ func queryTerms(q string) []string {
 	return out
 }
 
-// indexTerms returns the terms one source word contributes to the
-// index: the lowercased word, plus the parts of a camelCase or
-// PascalCase identifier (CommandPalette also indexes command and
-// palette, so a query for "palette" finds ui.CommandPalette).
 func indexTerms(word string) []string {
 	lower := strings.ToLower(word)
 	parts := camelParts(word)
@@ -94,9 +76,6 @@ func indexTerms(word string) []string {
 	return out
 }
 
-// camelParts splits an identifier at lower-to-upper and letter/digit
-// boundaries, and before the last capital of an acronym run
-// (HTMLParser: HTML, Parser).
 func camelParts(word string) []string {
 	rs := []rune(word)
 	var parts []string
@@ -120,8 +99,150 @@ func camelParts(word string) []string {
 	return append(parts, string(rs[start:]))
 }
 
-// sourceWords splits text into its word runs with their original case,
-// the input indexTerms needs to find camelCase boundaries.
 func sourceWords(text string) []string {
 	return strings.FieldsFunc(text, func(r rune) bool { return !isWordRune(r) })
+}
+
+func isASCIIWord(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+}
+
+func forEachSourceWord(text string, fn func(string)) {
+	for i := 0; i < len(text); {
+		i = skipNonWord(text, i)
+		if i >= len(text) {
+			return
+		}
+		end := scanWordEnd(text, i)
+		fn(text[i:end])
+		i = end
+	}
+}
+
+func skipNonWord(text string, i int) int {
+	for i < len(text) {
+		c := text[i]
+		if c < utf8.RuneSelf {
+			if isASCIIWord(c) {
+				return i
+			}
+			i++
+			continue
+		}
+		r, sz := utf8.DecodeRuneInString(text[i:])
+		if isWordRune(r) {
+			return i
+		}
+		i += sz
+	}
+	return i
+}
+
+func scanWordEnd(text string, i int) int {
+	for i < len(text) {
+		c := text[i]
+		if c < utf8.RuneSelf {
+			if !isASCIIWord(c) {
+				return i
+			}
+			i++
+			continue
+		}
+		r, sz := utf8.DecodeRuneInString(text[i:])
+		if !isWordRune(r) {
+			return i
+		}
+		i += sz
+	}
+	return i
+}
+
+func asciiWordClass(word string) (isASCII, simpleLower bool) {
+	simpleLower = true
+	for i := range len(word) {
+		c := word[i]
+		if c >= utf8.RuneSelf {
+			return false, false
+		}
+		if c < 'a' || c > 'z' {
+			simpleLower = false
+		}
+	}
+	return true, simpleLower
+}
+
+func asciiLowerInto(buf []byte, s string) []byte {
+	buf = buf[:0]
+	for i := range len(s) {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		buf = append(buf, c)
+	}
+	return buf
+}
+
+func isASCIILower(c byte) bool { return c >= 'a' && c <= 'z' }
+func isASCIIUpper(c byte) bool { return c >= 'A' && c <= 'Z' }
+func isASCIIDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+func countASCIICamelParts(word string, fn func(part string)) {
+	start := 0
+	for i := 1; i < len(word); i++ {
+		prev, cur := word[i-1], word[i]
+		split := (isASCIILower(prev) && isASCIIUpper(cur)) ||
+			(isASCIIDigit(prev) != isASCIIDigit(cur)) ||
+			(isASCIIUpper(prev) && isASCIIUpper(cur) && i+1 < len(word) && isASCIILower(word[i+1]))
+		if split {
+			fn(word[start:i])
+			start = i
+		}
+	}
+	fn(word[start:])
+}
+
+func recordASCIITerm(tf map[string]int, seen map[string]bool, raw []byte, multi bool) {
+	if len(raw) < minTermRunes {
+		return
+	}
+	if multi && seen[string(raw)] {
+		return
+	}
+	if c, ok := tf[string(raw)]; ok {
+		tf[string(raw)] = c + 1
+		if multi {
+			seen[string(raw)] = true
+		}
+		return
+	}
+	s := string(raw)
+	tf[s] = 1
+	if multi {
+		seen[s] = true
+	}
+}
+
+func addASCIIWordTerms(tf map[string]int, seen map[string]bool, word string) {
+	var stack [64]byte
+	lower := asciiLowerInto(stack[:0], word)
+	var partsBuf [8]string
+	parts := partsBuf[:0]
+	countASCIICamelParts(word, func(p string) {
+		parts = append(parts, p)
+	})
+	if len(parts) <= 1 {
+		recordASCIITerm(tf, seen, lower, false)
+		return
+	}
+	clear(seen)
+	recordASCIITerm(tf, seen, lower, true)
+	var pStack [64]byte
+	for _, p := range parts {
+		if len(p) < minTermRunes {
+			continue
+		}
+		pl := asciiLowerInto(pStack[:0], p)
+		recordASCIITerm(tf, seen, pl, true)
+	}
 }

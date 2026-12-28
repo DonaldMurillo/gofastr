@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"html"
 	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/localdb"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 )
@@ -130,6 +132,80 @@ func TestFormCarriesTheSpec(t *testing.T) {
 	}
 }
 
+// A Default reaches the spec as the browser stores a submitted value:
+// a Timestamp default is RFC 3339 in UTC with the milliseconds
+// toISOString() writes, so a record the default fills sorts with the
+// ones the form saved.
+func TestDefineNormalizesTimestampDefault(t *testing.T) {
+	e := Define(freshDB(), "t", []schema.Field{
+		{Name: "at", Type: schema.Timestamp, Default: "2024-05-01T16:30:45.123+02:00"},
+		{Name: "early", Type: schema.Timestamp, Default: "0050-01-01T00:00:00Z"},
+		{Name: "first", Type: schema.Timestamp, Default: "0000-01-01T01:00:00+01:00"},
+		{Name: "last", Type: schema.Timestamp, Default: "9999-12-31T22:59:59.999999999-01:00"},
+	})
+	h := e.Form("f", render.HTML("<form></form>"))
+	var spec struct {
+		Fields []struct {
+			Name string `json:"name"`
+			Def  any    `json:"def"`
+		} `json:"fields"`
+	}
+	if err := json.Unmarshal([]byte(attr(t, h, "data-fui-local-schema")), &spec); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"at":    "2024-05-01T14:30:45.123Z",
+		"early": "0050-01-01T00:00:00.000Z",
+		"first": "0000-01-01T00:00:00.000Z",
+		"last":  "9999-12-31T23:59:59.999Z",
+	}
+	if len(spec.Fields) != len(want) {
+		t.Fatalf("got %d fields, want %d", len(spec.Fields), len(want))
+	}
+	for _, f := range spec.Fields {
+		if got, _ := f.Def.(string); got != want[f.Name] {
+			t.Errorf("%s default = %v, want %q", f.Name, f.Def, want[f.Name])
+		}
+	}
+}
+
+func TestDefineRefusesUnreadableTimestampDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		name, value string
+	}{
+		{"comma fraction", "2024-05-01T14:30:45,123Z"},
+		{"single-digit hour", "2024-05-01T4:30:45Z"},
+		{"offset hour overflow", "2024-05-01T14:30:45+24:00"},
+		{"offset minute overflow", "2024-05-01T14:30:45+00:60"},
+		{"UTC before year 0000", "0000-01-01T00:00:00+01:00"},
+		{"UTC after year 9999", "9999-12-31T23:00:00-01:00"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mustPanic(t, `field "at": default `+fmt.Sprintf("%q", tc.value), func() {
+				Define(freshDB(), "t", []schema.Field{{Name: "at", Type: schema.Timestamp, Default: tc.value}})
+			})
+		})
+	}
+}
+
+func TestDefineKeepsLargeFloatDefault(t *testing.T) {
+	e := Define(freshDB(), "t", []schema.Field{
+		{Name: "reading", Type: schema.Float, Default: 1e100},
+	})
+	h := e.Form("f", render.HTML("<form></form>"))
+	var spec struct {
+		Fields []struct {
+			Default float64 `json:"def"`
+		} `json:"fields"`
+	}
+	if err := json.Unmarshal([]byte(attr(t, h, "data-fui-local-schema")), &spec); err != nil {
+		t.Fatal(err)
+	}
+	if len(spec.Fields) != 1 || spec.Fields[0].Default != 1e100 {
+		t.Fatalf("fields = %+v, want a Float default of 1e100", spec.Fields)
+	}
+}
+
 func TestListRowAndCount(t *testing.T) {
 	l := members.List(ListConfig{OrderBy: "level", Desc: true, Limit: 6})
 	row := l.Row(func(r Row) render.HTML {
@@ -190,6 +266,36 @@ func TestRefusals(t *testing.T) {
 	mustPanic(t, "snake_case", func() { Define(db, "x", []schema.Field{{Name: "prototype", Type: schema.String}}) })
 	mustPanic(t, "must not be negative", func() { Define(db, "x", str, MaxRecords(-1)) })
 	mustPanic(t, "JSON values", func() { Define(db, "y", []schema.Field{{Name: "name", Type: schema.String, Default: func() {}}}) })
+	mustPanic(t, "default", func() {
+		Define(db, "x", []schema.Field{{Name: "level", Type: schema.Int, Default: true}})
+	})
+	mustPanic(t, "default", func() {
+		Define(db, "x", []schema.Field{{Name: "level", Type: schema.Int, Min: f64(1), Default: 0}})
+	})
+	mustPanic(t, "9007199254740993", func() {
+		Define(db, "x", []schema.Field{{Name: "level", Type: schema.Int, Default: json.Number("9007199254740993")}})
+	})
+	mustPanic(t, "default", func() {
+		Define(db, "x", []schema.Field{{Name: "kind", Type: schema.Enum, Values: []string{"a", "b"}, Default: "c"}})
+	})
+	mustPanic(t, "outside Min and Max lengths", func() {
+		Define(db, "x", []schema.Field{{Name: "kind", Type: schema.Enum, Values: []string{"abcd"}, Max: f64(3), Default: "abcd"}})
+	})
+	mustPanic(t, "does not match the field's Pattern", func() {
+		Define(db, "x", []schema.Field{{Name: "kind", Type: schema.Enum, Values: []string{"b"}, Pattern: "^a$", Default: "b"}})
+	})
+	mustPanic(t, "required field cannot have an empty default", func() {
+		Define(db, "x", []schema.Field{{Name: "name", Type: schema.String, Required: true, Default: ""}})
+	})
+	mustPanic(t, "default", func() {
+		Define(db, "x", []schema.Field{{Name: "name", Type: schema.String, Max: f64(3), Default: "abcd"}})
+	})
+	mustPanic(t, "default", func() {
+		Define(db, "x", []schema.Field{{Name: "at", Type: schema.Timestamp, Default: "yesterday"}})
+	})
+	mustPanic(t, "default", func() {
+		Define(db, "x", []schema.Field{{Name: "due", Type: schema.Date, Default: "2024-02-31"}})
+	})
 
 	mustPanic(t, "needs an index", func() { members.List(ListConfig{OrderBy: "nickname"}) })
 	mustPanic(t, "needs an index", func() { members.List(ListConfig{OrderBy: "missing"}) })
@@ -234,5 +340,91 @@ func TestFormBehaviourRetainsSaveClicks(t *testing.T) {
 	if !ok || len(e.Interactions) != 1 || e.Interactions[0].Event != "click" ||
 		e.Interactions[0].Selector != `[data-fui-local-form] [type="submit"]` {
 		t.Fatalf("localentity-form interactions = %+v", e)
+	}
+}
+
+// #669 parked bug: the shared subset admitted \s, \S and a bare ., which
+// Go and JavaScript read differently — JS u-mode \s is Unicode
+// whitespace where Go's is ASCII [ \t\n\f\r], and . skips all four JS
+// line terminators (\n \r \u2028 \u2029) but only \n in Go. They are
+// refused; the class spelling that names its characters is accepted on
+// both sides.
+func TestCheckPatternRefusesJSGoAmbiguous(t *testing.T) {
+	for _, p := range []string{
+		`\s+`,           // JS: Unicode whitespace; Go: ASCII only
+		`\S`,            // the complement of a different set
+		`a.b`,           // . outside a class: different line-terminator sets
+		`.*\s`,          // both in one pattern
+		`[[:alpha:]]\s`, // a POSIX class beside \s (the class is its own refusal)
+	} {
+		if err := checkPattern(p); err == nil {
+			t.Errorf("checkPattern(%q) accepted a pattern Go and JS read differently", p)
+		}
+	}
+	for _, p := range []string{
+		`[ \t\n\r\f\v]+`, // the explicit whitespace class, identical in both
+		`a\.b`,           // an escaped literal dot
+		`a[.b]`,          // a dot inside a class is a literal
+		`\d{4}-\d{2}`,    // the rest of the subset stands
+	} {
+		if err := checkPattern(p); err != nil {
+			t.Errorf("checkPattern(%q) = %v, want accepted", p, err)
+		}
+	}
+}
+
+// JavaScript's u mode compiles neither shape, so the browser refused every
+// value of such a field.
+func TestCheckPatternRefusesWhatOnlyGoCompiles(t *testing.T) {
+	for _, p := range []string{
+		`^[\w-.]+$`, `[\d-x]`, `[^\W-_]`, `[\p{L}-']`, `[a\w-\d]`,
+		`^*a`, `a$?`, `\b+a`, `\B{2}a`,
+	} {
+		if err := checkPattern(p); err == nil {
+			t.Errorf("checkPattern(%q) accepted a pattern JavaScript does not compile", p)
+		}
+	}
+	for _, p := range []string{
+		`^[\w.-]+$`, `[\w\-.]`, `[-\w]`, `[^-\d]`, `[a-z\d]`, `[\\-a]`, `\d-x`,
+		`^a*$`, `\$?`, `(?:^)*a`, `[$^]*`, `[\d^]+`,
+	} {
+		if err := checkPattern(p); err != nil {
+			t.Errorf("checkPattern(%q) = %v, want accepted", p, err)
+		}
+	}
+}
+
+func TestPatternQuantifierForms(t *testing.T) {
+	for _, p := range []string{`a{2}`, `a{2,}`, `a{2,5}`} {
+		if err := checkPattern(p); err != nil {
+			t.Errorf("checkPattern(%q) = %v, want accepted", p, err)
+		}
+	}
+	if checkPattern(`a{,5}`) == nil {
+		t.Error("checkPattern accepted a { that is not a quantifier")
+	}
+}
+
+var sweepFail = Define(testDB, "sweepfail", []schema.Field{{Name: "n", Type: schema.String}}, WithMessages(Messages{Failed: "Not saved"}))
+
+func TestListCarriesFailedMessage(t *testing.T) {
+	l := sweepFail.List(ListConfig{})
+	h := l.Render(l.Row(func(Row) render.HTML { return "<div></div>" }), l.Empty("<p></p>"))
+	if got := attr(t, h, "data-fui-local-fail"); got != "Not saved" {
+		t.Fatalf("fail attribute = %q, want the Failed message", got)
+	}
+}
+
+func TestBehavioursAndCarrierStyle(t *testing.T) {
+	form, _ := registry.LookupBehavior("localentity-form")
+	if !slices.Equal(form.Requires, []string{"localdb", "formerrors"}) {
+		t.Errorf("localentity-form requires %v, want [localdb formerrors]", form.Requires)
+	}
+	list, _ := registry.LookupBehavior("localentity")
+	if !slices.Equal(list.Requires, []string{"localdb"}) {
+		t.Errorf("localentity requires %v, want [localdb]", list.Requires)
+	}
+	if css := carrierStyle.Entry().StyleFn(style.Theme{}); !strings.Contains(css, "display:contents") {
+		t.Errorf("carrier style %q does not lay the carriers out as absent", css)
 	}
 }

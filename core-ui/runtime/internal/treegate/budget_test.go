@@ -27,8 +27,8 @@ func TestRegisteredBehaviorSizeBudgets(t *testing.T) {
 	// budget therefore discovers their sources through the walk every
 	// clean-tree gate uses — check.RegisteredBehaviorSources follows the
 	// //go:embed beside each RegisterBehavior call in the tree — and
-	// holds each FILE to the same goal, minified through the production
-	// minifier under the same gate. A registration that escapes the
+	// holds each FILE to the same goal, using the production minifier
+	// regardless of the serving mode. A registration that escapes the
 	// inventory fails rather than skirting the budget: check's own
 	// TestRegisteredBehaviorSources_RefusesWhatItCannotRead pins that
 	// a source the walk cannot follow is an error (asserted below by
@@ -41,6 +41,62 @@ func TestRegisteredBehaviorSizeBudgets(t *testing.T) {
 	// outside core qualifies: it ships in a binary only when its
 	// package is imported, and on a page only when asked for.
 	behaviorOverrides := map[string]int{
+		// Live data is niche, and the owner said not to chase its bytes:
+		// telling the page what is stale (data-cui-live-stale,
+		// liveStatus, gofastr:live-status), with failures counted per
+		// region, value and record, took live from 2992 to about 3450. A
+		// separate module would lose a stale frame that came before it
+		// loaded (decision runtime.live/stale-signal-without-ui).
+		"core-ui/live/live.js": 3500,
+		// TestIslandToastReturnsFocus: focused-row detach observation and
+		// origin recovery share the toast lifecycle; a toast action
+		// refuses a non-string label or endpoint and copies only string
+		// RPC hooks (+32). TestToastStackRisesIntoTheTopLayer and
+		// TestToastHeldWhileAModalIsOpen (#706): the stack's widget is a
+		// manual popover while it holds a row, raised again for a new row
+		// and armed by a row swapped inside it, and a toast raised behind
+		// a modal waits for it to close; all are the toast lifecycle's
+		// (+512). 3688 measured + 2.
+		// TestToastStackTheBrowserWillNotRaiseStillDraws (#706): the raise
+		// drops the popover attribute when the browser refuses, inline so a
+		// toast shown before widgets.js loads still rises (+11). 3701
+		// measured + 2. The row that says no answer came to a submit leaves
+		// when a later one is answered (+15). 3716 measured.
+		"framework/headless/feedback.js": 3716,
+		// framework/headless's disclosure, at the walk's line before the
+		// 2026-11-05 IME Escape fix: an Escape handler ignores a
+		// composition event (`isComposing` or keyCode 229, Safari's), so
+		// the key that ends composition never closes a disclosure. The
+		// trap also skips negative-tabindex controls
+		// (TestTrapSkipsNegativeControls): 3094 measured with both, plus
+		// 2. It is one module loaded only on a page carrying that
+		// pattern.
+		// TestTrapKeepsNestedTabOrder retains nested stops: 3174 + 2.
+		// TestE2E_TrapHiddenByBreakpointLetsGo: a trap disclosure its
+		// sheet stops drawing while open (the phone menu past its
+		// breakpoint) closes and lets the page go, watched by a
+		// ResizeObserver per armed trap and asked again at each Tab:
+		// 3255 measured + 2. The trap and its release are one posture.
+		// TestDropdownPanelEscapesAClippingBox (#706): a panel the sheet
+		// anchors opens as a manual popover in the top layer and leaves
+		// it on close, the other half of keeping a popup on screen, and
+		// a popup open on arrival is raised the same way (+95). 3352
+		// measured + 2.
+		// TestPopupPanelHidesWhileItsTriggerIsClippedOut (#949): a panel
+		// floated without anchor positioning hides while its trigger is
+		// scrolled out of view or out of a box that clips it, unless it
+		// holds focus, as a tooltip and an anchored popover do; the test
+		// reuses the float's own clip walk (+82). It sits in the float's
+		// placement, which runs on every scroll. 3434 measured + 2.
+		// TestPopupPanelHidesWhileItsTriggerIsOffThePage: the check also
+		// covers a trigger scrolled off the viewport sideways, walks the
+		// trigger's own ancestors, and a focusout re-checks a panel that
+		// held focus (+42). 3476 measured + 2.
+		// TestPopupPanelChecksOnlyTheAxesABoxClips and
+		// TestPopupPanelHidesInAnEmptyClippingBox: the trigger check
+		// counts only the axes a box clips, and an empty box as showing
+		// nothing (+29). 3505 measured + 2.
+		"framework/headless/disclosure.js": 3507,
 		// core-ui/localdb's on-request API module, 3637 measured (2
 		// clearance). 3420 at landing; the second review round added
 		// the late-body rejection in tx, closing a connection a failed
@@ -77,7 +133,10 @@ func TestRegisteredBehaviorSizeBudgets(t *testing.T) {
 		// reader types into is read and filled the local way; a range,
 		// select, radio or hidden input stays dot-decimal) added 28,
 		// paid back by trims inside the module and a shorter scan.
-		"framework/localentity/localform.js": 3319,
+		// Reading the form's controls and reset through the prototype,
+		// so a field named elements or reset cannot shadow them, added
+		// 44 (2026-11-26, the formclobber lint in core-ui/check).
+		"framework/localentity/localform.js": 3363,
 	}
 	sources, err := check.RegisteredBehaviorSources(repoRoot)
 	if err != nil {
@@ -87,22 +146,22 @@ func TestRegisteredBehaviorSizeBudgets(t *testing.T) {
 		t.Fatal("no registered behaviour sources found under the repo root: the walk is broken, not the tree empty")
 	}
 	for _, f := range sources {
-		raw, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatalf("read %s: %v", f, err)
-		}
-		src := string(raw)
-		if minify.Enabled() {
-			src = minify.Minify(src)
-		}
-		budget := ModuleGoalGZ
 		rel, _ := filepath.Rel(repoRoot, f)
-		if o, ok := behaviorOverrides[filepath.ToSlash(rel)]; ok {
-			budget = o
-		}
-		if got := gzipSize(t, src); got > budget {
-			t.Errorf("registered behaviour %s gzip = %d bytes — exceeds %d byte budget (goal %d): split or shrink the module", filepath.Base(f), got, budget, ModuleGoalGZ)
-		}
+		rel = filepath.ToSlash(rel)
+		t.Run(rel, func(t *testing.T) {
+			raw, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatalf("read %s: %v", f, err)
+			}
+			src := minify.Minify(string(raw))
+			budget := ModuleGoalGZ
+			if o, ok := behaviorOverrides[rel]; ok {
+				budget = o
+			}
+			if got := gzipSize(t, src); got > budget {
+				t.Errorf("gzip = %d bytes — exceeds %d byte budget (goal %d): split or shrink the module", got, budget, ModuleGoalGZ)
+			}
+		})
 	}
 }
 

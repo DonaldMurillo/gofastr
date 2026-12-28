@@ -95,6 +95,24 @@ func TestRedact(t *testing.T) {
 	}
 }
 
+func TestRedactNetworkPathUserinfo(t *testing.T) {
+	for _, test := range []struct{ dsn, want string }{
+		{"//user:secret@db", "//user@db"},
+		{"//user:secret@db/app?password=querysecret&sslmode=require", "//user@db/app?sslmode=require"},
+	} {
+		if !HasSecret(test.dsn) {
+			t.Fatalf("credentialed network path classified as public: %q", test.dsn)
+		}
+		got := Redact(test.dsn)
+		if got != test.want {
+			t.Errorf("Redact(%q) = %q, want %q", test.dsn, got, test.want)
+		}
+		if Redact(got) != got {
+			t.Errorf("redaction is not idempotent: %q", got)
+		}
+	}
+}
+
 // TestRedactIdempotent: redacting an already-redacted DSN is a no-op (a
 // logged-then-redacted-again value must not keep shrinking).
 func TestRedactIdempotent(t *testing.T) {
@@ -105,5 +123,40 @@ func TestRedactIdempotent(t *testing.T) {
 	kv := Redact("host=localhost password=hunter2 user=admin")
 	if again := Redact(kv); again != kv {
 		t.Errorf("Redact not idempotent on key=value: %q → %q", kv, again)
+	}
+}
+
+func TestQueryPasswords(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"file:/tmp/my  data.db?password=one&_fk=1", "file:/tmp/my%20%20data.db?_fk=1"},
+		{"//db/app?PASSWORD=one", "//db/app"},
+		{"//db/app password=fixture", "//db/app"},
+		{"//db password=fixture", "//db"},
+		{"postgres://user:fixture password=part@db/app", "postgres://"},
+		{"//user:1234 sslpassword=part@db/app", "//"},
+		{"postgres://db:5432/app password=part@example.test", "postgres://"},
+		{"postgres://user:1234/fixture password=part@db/app", "postgres://"},
+		{"//user:first@second/fixture password=part@db/app", "//"},
+		{"DATABASE_URL=postgres://user:fixture@db/app", "[REDACTED]"},
+		{"host=db postgres://user:fixture@db/app", "[REDACTED]"},
+		{"host=db other='postgres://user:fixture@db/app'", "[REDACTED]"},
+		{"//u:bad%zz@db/app sslpassword=fixture", "//u@db/app"},
+		{"//u:fixture@db/app?password=one PASSWORD = 'two words'", "//u@db/app"}, // not-a-secret: mixed DSN fixture
+		{"//u:bad%zz@db/app?password=one", "//u@db/app"},
+		{"//db/app?password=one%zz", "//db/app"},
+		{"//u:bad/part@db/app", "//"},
+		{"postgres://db/app?SSLPASSWORD=one", "postgres://db/app"},
+		{"postgres://db/app?password=one", "postgres://db/app"},
+		{"postgres://db/app?%70assword=two&sslmode=require", "postgres://db/app?sslmode=require"},
+		{"postgres://u:p=@db/app?password=one&opt=a%20b&PASSWORD=two", "postgres://u@db/app?opt=a+b"},
+		{"postgres://u:bad%zz@db/app?password=x%zz&sslmode=require", "postgres://u@db/app"},
+		{"host=db password='https://example.test/?password=one' user=u", "host=db user=u"}, // not-a-secret: quoted URL fixture
+	} {
+		if !HasSecret(tc.in) {
+			t.Errorf("missed credential in %q", tc.in)
+		}
+		if got := Redact(tc.in); got != tc.want || Redact(got) != got {
+			t.Errorf("Redact(%q) = %q, want stable %q", tc.in, got, tc.want)
+		}
 	}
 }

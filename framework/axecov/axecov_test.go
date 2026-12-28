@@ -2,11 +2,17 @@ package axecov
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"sync"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/importcheck"
 )
 
 func TestRecordMergesPathsAndSchemes(t *testing.T) {
@@ -195,4 +201,114 @@ func TestDefaultDirResolvesOutermostWorkspaceRoot(t *testing.T) {
 	if got, _ := filepath.EvalSymlinks(DefaultDir()); got != wantRoot {
 		t.Fatalf("from workspace root: DefaultDir = %q, want %q", got, wantRoot)
 	}
+}
+
+// The manifest lives at the module root, so `go test ./...` runs every
+// package's axe suite as a separate binary writing the same file at
+// once. The in-process mutex cannot serialize those. A shared temp name
+// once let one writer rename another's freshly truncated temp file into
+// place: a zero-byte manifest that strict mode then refused to parse,
+// taking down every strict app in the run. Read-merge-write across
+// processes also dropped pages.
+func TestRecordAcrossProcessesKeepsEveryPage(t *testing.T) {
+	if dir := os.Getenv("AXECOV_CHILD_DIR"); dir != "" {
+		id := os.Getenv("AXECOV_CHILD_ID")
+		n, _ := strconv.Atoi(os.Getenv("AXECOV_CHILD_N"))
+		for i := range n {
+			if err := Record(dir, fmt.Sprintf("/p%s-%d", id, i), "light"); err != nil {
+				t.Fatalf("child %s record %d: %v", id, i, err)
+			}
+		}
+		return
+	}
+	const procs, per = 8, 25
+	dir := t.TempDir()
+	var wg sync.WaitGroup
+	for p := range procs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cmd := exec.Command(os.Args[0], "-test.run=^TestRecordAcrossProcessesKeepsEveryPage$", "-test.count=1")
+			cmd.Env = append(os.Environ(),
+				"AXECOV_CHILD_DIR="+dir,
+				"AXECOV_CHILD_ID="+strconv.Itoa(p),
+				"AXECOV_CHILD_N="+strconv.Itoa(per))
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Errorf("child %d: %v\n%s", p, err, out)
+			}
+		}()
+	}
+	wg.Wait()
+	m, err := Read(dir)
+	if err != nil {
+		t.Fatalf("manifest unreadable after concurrent writers: %v", err)
+	}
+	if got := len(m.Pages); got != procs*per {
+		t.Fatalf("manifest holds %d pages, want %d: concurrent writers dropped pages", got, procs*per)
+	}
+}
+
+func TestNormalizeQueryOrFragmentOnlyUsesRoot(t *testing.T) {
+	for _, raw := range []string{"?lang=en", "#main"} {
+		if got := normalizePath(raw); got != "/" {
+			t.Errorf("normalizePath(%q) = %q, want root", raw, got)
+		}
+	}
+}
+
+func TestSweepSchemesAreSorted(t *testing.T) {
+	dir := t.TempDir()
+	for _, s := range []string{"light", "dark"} {
+		if err := Record(dir, "/", s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, err := Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Pages["/"]; !slices.Equal(got, []string{"dark", "light"}) {
+		t.Errorf("schemes = %v, want [dark light]", got)
+	}
+}
+
+func sweepWriteManifest(t *testing.T, body string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".gofastr"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, FileName), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestSweepRecordRefusesToOverwriteACorruptManifest(t *testing.T) {
+	dir := sweepWriteManifest(t, "{corrupt")
+	if err := Record(dir, "/", "dark"); err == nil {
+		t.Fatal("Record replaced a corrupt manifest instead of reporting it")
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, FileName)); string(b) != "{corrupt" {
+		t.Errorf("corrupt manifest was rewritten: %q", b)
+	}
+}
+
+func TestSweepRecordIntoAManifestWithoutPages(t *testing.T) {
+	dir := sweepWriteManifest(t, `{"version":1}`)
+	if err := Record(dir, "/a", "dark"); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := Read(dir); err != nil || len(m.Pages["/a"]) != 1 {
+		t.Errorf("Read = %v, %v; want /a recorded", m, err)
+	}
+}
+
+func TestSweepAxecovLinksNoBrowser(t *testing.T) {
+	importcheck.Run(t, importcheck.Ban{
+		Deny:      "github.com/chromedp/chromedp",
+		Primitive: "testkit.axe.coverage",
+		Why:       "uihost strict mode reads the manifest in every app, which must not link a headless browser driver.",
+		Instead:   "Keep browser code in framework/testkit/axetest.",
+	})
 }

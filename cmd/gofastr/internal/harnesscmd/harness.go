@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"flag"
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"io"
 	"os"
 	"path/filepath"
@@ -15,7 +16,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	xharness "github.com/DonaldMurillo/gofastr/framework/experimental/harness"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/client/tui"
-	xcontext "github.com/DonaldMurillo/gofastr/framework/experimental/harness/context"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/inproc"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/engine"
@@ -26,171 +26,156 @@ import (
 	xterm "golang.org/x/term"
 )
 
+type harnessFlags struct {
+	useFramework      bool
+	profilePath       string
+	web               bool
+	noWeb             bool
+	listen            string
+	allowProjectHooks bool
+	strictPerms       bool
+	allowRepoSecrets  bool
+	logToStderr       bool
+	logLevel          string
+	prompt            string
+}
+
+func parseHarnessFlags(args []string, out io.Writer) (harnessFlags, error) {
+	var f harnessFlags
+	fs := flag.NewFlagSet("harness", flag.ContinueOnError)
+	fs.SetOutput(out)
+	fs.BoolVar(&f.useFramework, "framework", false, "use the framework preset profile")
+	fs.StringVar(&f.profilePath, "profile", "", "explicit profile TOML path")
+	fs.BoolVar(&f.web, "web", false, "force-enable the web sidecar (default: on for interactive sessions)")
+	fs.BoolVar(&f.noWeb, "no-web", false, "disable the web sidecar")
+	fs.StringVar(&f.listen, "listen", "", "bind control-plane TCP listener on a loopback host:port")
+	fs.BoolVar(&f.allowProjectHooks, "allow-project-hooks", false, "reserved: hooks are not run yet")
+	fs.BoolVar(&f.strictPerms, "strict-permissions", false, "disable the quiet-mode permission preset")
+	fs.BoolVar(&f.allowRepoSecrets, "allow-repo-secrets", false, "use provider keys from this repository's .harness-secrets/env for this run without asking")
+	fs.BoolVar(&f.logToStderr, "log-to-stderr", false, "also write logs to stderr")
+	fs.StringVar(&f.logLevel, "log-level", "", "per-component level overrides (engine=debug,...)")
+	fs.StringVar(&f.prompt, "prompt", "", "send a single prompt and exit (handy for smoke tests)")
+	if err := parseNoExtras(fs, args, out); err != nil {
+		return harnessFlags{}, err
+	}
+	return f, nil
+}
+
+func parseNoExtras(fs *flag.FlagSet, args []string, out io.Writer) error {
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() == 0 {
+		return nil
+	}
+	err := fmt.Errorf("gofastr %s: unexpected argument %q", fs.Name(), fs.Arg(0))
+	cli.Fprintln(out, err)
+	return err
+}
+
 func RunHarness(args []string) {
 	if cli.HasHelpFlag(args) {
 		printHarnessUsage()
 		return
 	}
-	// `gofastr harness mcp` launches the stdio MCP server, the path
-	// other MCP clients (Claude Code, Codex, Cursor) use to spawn
-	// the harness as a subprocess.
 	if len(args) > 0 && args[0] == "mcp" {
 		runHarnessMCP(args[1:])
 		return
 	}
-	// `gofastr harness creds` manages the encrypted credential store.
 	if len(args) > 0 && args[0] == "creds" {
 		runHarnessCreds(args[1:])
 		return
 	}
-	fs := flag.NewFlagSet("harness", flag.ExitOnError)
-	useFramework := fs.Bool("framework", false, "use the framework preset profile")
-	profilePath := fs.String("profile", "", "explicit profile TOML path")
-	web := fs.Bool("web", false, "force-enable the web sidecar (default: on for interactive sessions)")
-	noWeb := fs.Bool("no-web", false, "disable the web sidecar")
-	listen := fs.String("listen", "", "bind control-plane TCP listener on a loopback host:port")
-	noListen := fs.Bool("no-listen", false, "disable Unix socket; in-process only")
-	allowProjectHooks := fs.Bool("allow-project-hooks", false, "enable hooks defined in the project repo")
-	autoApprove := fs.Bool("auto-approve", false, "bypass human-ack permission requirement")
-	strictPerms := fs.Bool("strict-permissions", false, "disable the quiet-mode permission preset")
-	allowRepoSecrets := fs.Bool("allow-repo-secrets", false, "use provider keys from this repository's .harness-secrets/env for this run without asking")
-	logToStderr := fs.Bool("log-to-stderr", false, "also write logs to stderr")
-	logLevel := fs.String("log-level", "", "per-component level overrides (engine=debug,...)")
-	prompt := fs.String("prompt", "", "send a single prompt and exit (handy for smoke tests)")
-	_ = fs.Parse(args)
+	f, err := parseHarnessFlags(args, os.Stderr)
+	if err != nil {
+		cli.OsExit(2)
+		return
+	}
+	if !runHarnessBoot(f) {
+		cli.OsExit(1)
+	}
+}
 
-	_ = noListen
-	_ = autoApprove // wiring lands with task 24 + 6 (multiplex auto-approve)
-
-	// Resolve XDG paths.
-	home, err := os.UserHomeDir()
+func runHarnessBoot(f harnessFlags) bool {
+	xdgConfig, xdgState, err := harnessDirs()
 	if err != nil {
 		cli.Fprintf(os.Stderr, "gofastr harness: %v\n", err)
-		cli.OsExit(1)
-	}
-	xdgConfig := filepath.Join(home, ".config", "gofastr", "harness")
-	xdgState := filepath.Join(home, ".local", "share", "gofastr", "harness")
-	if err := os.MkdirAll(xdgConfig, 0o700); err != nil {
-		cli.Fprintln(os.Stderr, err)
-		cli.OsExit(1)
-	}
-	if err := os.MkdirAll(xdgState, 0o700); err != nil {
-		cli.Fprintln(os.Stderr, err)
-		cli.OsExit(1)
+		return false
 	}
 
-	// Load repo-local secrets (gitignored) so .harness-secrets/env
-	// provides API keys without needing every invocation to export
-	// them. Shell env wins on conflict. A cloned repo's file can carry
-	// its author's keys, so the keys are used only with consent: asked
-	// once per repository and key set on a terminal, or allowed for one
-	// run by --allow-repo-secrets.
-	loadRepoSecrets(xdgConfig, *allowRepoSecrets, isTTY(os.Stdin) && isTTY(os.Stderr), os.Stdin, os.Stderr)
+	loadRepoSecrets(xdgConfig, f.allowRepoSecrets, isTTY(os.Stdin) && isTTY(os.Stderr), os.Stdin, os.Stderr)
 
-	// Pick profile.
-	prof, err := loadProfile(*useFramework, *profilePath)
+	prof, err := loadProfile(f.useFramework, f.profilePath)
 	if err != nil {
 		cli.Fprintln(os.Stderr, err)
-		cli.OsExit(1)
+		return false
 	}
 
-	// Logger.
-	logger := buildLogger(xdgState, *logToStderr, *logLevel)
+	logger, closeLogger := buildLogger(xdgState, f.logToStderr, f.logLevel)
+	defer closeLogger()
 	logger.Info("boot", "profile", prof.Name, "model", prof.DefaultModel)
 
 	machineKey, err := machineKeyFromEnv()
 	if err != nil {
 		cli.Fprintln(os.Stderr, err)
-		cli.OsExit(1)
+		return false
 	}
 
-	// Compose the harness.
 	cfg := xharness.Config{
 		Profile:           prof,
 		WorkingDir:        mustGetwd(),
 		XDGConfig:         xdgConfig,
 		XDGState:          xdgState,
 		Logger:            logger,
-		AllowProjectHooks: *allowProjectHooks,
+		AllowProjectHooks: f.allowProjectHooks,
 		CredstorePass:     os.Getenv("GOFASTR_HARNESS_PASSPHRASE"),
 		MachineKey:        machineKey,
 	}
 	if cfg.CredstorePass == "" && len(cfg.MachineKey) == 0 {
-		// Fail closed: no default passphrase. A constant shipped in
-		// the public repo is not encryption (2026-09-04 red-probe
-		// round); the store refuses to open until the operator
-		// provides a key one of the two documented ways.
 		fmt.Fprintf(os.Stderr, "gofastr harness: %s\n", noCredstoreKeyHelp)
-		cli.OsExit(1)
-		return
+		return false
 	}
 	h, err := xharness.New(cfg)
 	if err != nil {
 		cli.Fprintf(os.Stderr, "gofastr harness: %v\n", err)
-		cli.OsExit(1)
+		return false
 	}
 	defer h.Shutdown()
 
-	// Apply --strict-permissions to the permission engine.
-	if *strictPerms {
+	if f.strictPerms {
 		h.Perms.StrictPermissions = true
 	}
+	return runHarnessSession(h, prof, logger, f)
+}
 
-	// Resolve provider from the profile's default_model "provider:id".
+func runHarnessSession(h *xharness.Harness, prof *profile.Profile, logger *logging.Logger, f harnessFlags) bool {
 	prov, modelID := resolveDefaultModel(h, prof)
 	if prov == nil {
 		cli.Fprintf(os.Stderr, "harness: no provider matches %q\n", prof.DefaultModel)
-		cli.OsExit(1)
+		return false
 	}
 
-	// Spawn one engine for the session.
 	sess, err := h.CreateSession(prov, modelID)
 	if err != nil {
 		cli.Fprintln(os.Stderr, err)
-		cli.OsExit(1)
+		return false
 	}
 
-	// Bundled inproc client.
 	c := inproc.New(ids.NewClientID(), control.IdentityHuman, h.Mux.EngineFor(sess).Bus, h.Mux)
 	if err := h.Mux.Attach(sess, c); err != nil {
 		cli.Fprintln(os.Stderr, err)
-		cli.OsExit(1)
+		return false
 	}
 	defer c.Close()
 
-	// HTTP control plane: REST at /v1/*, WS at /v1/ws, SSR landing
-	// page at /. Auto-enabled for interactive TTY sessions so the
-	// TUI status line always shows a URL; disabled for one-shot
-	// -prompt runs (no point binding a port for a single response)
-	// and when -no-web is set explicitly. -listen forces an explicit
-	// bind address regardless.
-	wantHTTP := *listen != "" || *web ||
-		(!*noWeb && *prompt == "" && isTTY(os.Stdin))
-	webURL := ""
-	webToken := ""
-	if wantHTTP {
-		bind := *listen
-		if bind == "" {
-			bind = "127.0.0.1:0" // ephemeral loopback
-		}
-		url, token, shutdown, err := startHTTPListener(h, sess, bind)
-		if err != nil {
-			cli.Fprintln(os.Stderr, "harness: http listener:", err)
-			cli.OsExit(1)
-		}
+	webURL, webToken, shutdown := maybeStartWebSidecar(h, sess, logger, f)
+	if shutdown != nil {
 		defer shutdown()
-		webURL = url
-		webToken = token
-		logger.Info("http-listener", "url", url)
 	}
 
-	if *prompt != "" {
-		// Single-shot mode for smoke tests.
-		runSingle(h, c, sess, *prompt)
-		return
+	if f.prompt != "" {
+		return runSingle(c, sess, f.prompt)
 	}
-	// Interactive mode: launch the pure-stdlib TUI if stdin is a
-	// terminal. Pipe/redirect input falls back to the bare REPL.
 	if isTTY(os.Stdin) {
 		t := tui.New(c, sess)
 		t.Profile = prof.Name
@@ -199,14 +184,35 @@ func RunHarness(args []string) {
 		t.WebToken = webToken
 		if err := t.Run(context.Background()); err != nil {
 			cli.Fprintln(os.Stderr, err)
+			return false
 		}
-		return
+		return true
 	}
-	runREPL(h, c, sess)
+	return runREPL(c, sess)
 }
 
-// isTTY reports whether the given file is a terminal device. Used to
-// decide between the TUI and the bare REPL.
+func maybeStartWebSidecar(h *xharness.Harness, sess ids.SessionID, logger *logging.Logger, f harnessFlags) (string, string, func()) {
+	if !wantWebSidecar(f.listen, f.web, f.noWeb, f.prompt, isTTY(os.Stdin)) {
+		return "", "", nil
+	}
+	bind := f.listen
+	if bind == "" {
+		bind = "127.0.0.1:0"
+	}
+	url, token, shutdown, err := startHTTPListener(h, sess, bind)
+	if err != nil {
+		cli.Fprintln(os.Stderr, "harness: http listener:", err)
+		cli.OsExit(1)
+	}
+	logger.Info("http-listener", "url", url)
+	return url, token, shutdown
+}
+
+// wantWebSidecar reports whether the harness binds its HTTP control plane.
+func wantWebSidecar(listen string, web, noWeb bool, prompt string, tty bool) bool {
+	return listen != "" || web || (!noWeb && prompt == "" && tty)
+}
+
 func isTTY(f *os.File) bool {
 	if f == nil {
 		return false
@@ -215,20 +221,12 @@ func isTTY(f *os.File) bool {
 }
 
 func loadProfile(useFramework bool, explicit string) (*profile.Profile, error) {
-	// An explicit --profile path must exist on disk; no embedded fallback.
 	if explicit != "" {
 		if _, err := os.Stat(explicit); err != nil {
 			return nil, fmt.Errorf("profile path %q: %w", explicit, err)
 		}
 		return profile.Load(explicit)
 	}
-	// The built-in profiles always come from the binary. This used to
-	// prefer a framework/experimental/harness/profile/<name>.toml found
-	// relative to the working directory, for edits inside the source
-	// tree, but the working directory is attacker-authored on a cloned
-	// repo: any repo carrying that path replaced the trusted profile, its
-	// prompt_header becoming the system prompt outside the untrusted-
-	// content tags (rule 12). To try an edited profile, pass --profile.
 	name := "default"
 	if useFramework {
 		name = "framework"
@@ -236,7 +234,7 @@ func loadProfile(useFramework bool, explicit string) (*profile.Profile, error) {
 	return profile.Embedded(name)
 }
 
-func buildLogger(xdgState string, toStderr bool, levelSpec string) *logging.Logger {
+func buildLogger(xdgState string, toStderr bool, levelSpec string) (*logging.Logger, func()) {
 	logDir := filepath.Join(xdgState, "log")
 	_ = os.MkdirAll(logDir, 0o700)
 	dailyWriter, err := logging.NewDailyFileWriter(logDir)
@@ -258,18 +256,14 @@ func buildLogger(xdgState string, toStderr bool, levelSpec string) *logging.Logg
 	if levelSpec != "" {
 		_ = l.ApplyOverrides(levelSpec)
 	}
-	return l
+	closeLog := func() {
+		if dailyWriter != nil {
+			_ = dailyWriter.Close()
+		}
+	}
+	return l, closeLog
 }
 
-// machineKeyFromEnv reads GOFASTR_HARNESS_MACHINE_KEY and decodes it into
-// a 32-byte key. It accepts three encodings of a 32-byte key:
-//   - 32 raw bytes (length 32),
-//   - 64 hex characters,
-//   - base64 (standard or URL, with or without padding).
-//
-// An empty value yields (nil, nil): no machine key configured. Any other
-// value that does not decode to exactly 32 bytes returns an error so the
-// caller fails loudly instead of silently downgrading to a weaker secret.
 func machineKeyFromEnv() ([]byte, error) {
 	raw := os.Getenv("GOFASTR_HARNESS_MACHINE_KEY")
 	if raw == "" {
@@ -295,7 +289,6 @@ func machineKeyFromEnv() ([]byte, error) {
 }
 
 func resolveDefaultModel(h *xharness.Harness, prof *profile.Profile) (provider.Provider, string) {
-	// default_model format: "<provider>:<model-id>".
 	parts := strings.SplitN(prof.DefaultModel, ":", 2)
 	if len(parts) != 2 {
 		return nil, ""
@@ -309,7 +302,7 @@ func resolveDefaultModel(h *xharness.Harness, prof *profile.Profile) (provider.P
 	return nil, ""
 }
 
-func runSingle(h *xharness.Harness, c *inproc.Client, sess ids.SessionID, prompt string) {
+func runSingle(c *inproc.Client, sess ids.SessionID, prompt string) bool {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	sub := c.Subscribe(ctx)
@@ -318,33 +311,12 @@ func runSingle(h *xharness.Harness, c *inproc.Client, sess ids.SessionID, prompt
 		Content:   engine.SimpleInput(prompt),
 	}); err != nil {
 		cli.Fprintln(os.Stderr, err)
-		return
+		return false
 	}
-	for env := range sub {
-		if env.Kind == "TextDelta" {
-			td, _ := control.DecodeEvent(env)
-			if t, ok := td.(control.TextDelta); ok {
-				// Provider/tool text is attacker-influenced (model output,
-				// tool results over a hostile repo, provider error bodies):
-				// scrub before it reaches the terminal (2026-09-05
-				// red-probe round; the TUI strips the same class at ingest).
-				fmt.Print(cli.ScrubTerminalOutput(t.Text))
-			}
-		}
-		if env.Kind == "TurnEnded" {
-			fmt.Println()
-			return
-		}
-		if env.Kind == "Error" {
-			e, _ := control.DecodeEvent(env)
-			cli.Fprintf(os.Stderr, "\n[error] %v\n", e)
-			return
-		}
-	}
-	_ = h
+	return streamToTurnEnd(sub)
 }
 
-func runREPL(h *xharness.Harness, c *inproc.Client, sess ids.SessionID) {
+func runREPL(c *inproc.Client, sess ids.SessionID) bool {
 	fmt.Fprintln(os.Stderr, "gofastr harness: interactive REPL. Ctrl-D to exit.")
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 64*1024), 1<<20)
@@ -354,12 +326,11 @@ func runREPL(h *xharness.Harness, c *inproc.Client, sess ids.SessionID) {
 	for {
 		fmt.Fprint(os.Stderr, "> ")
 		if !scanner.Scan() {
-			// Scan reports EOF and a read failure the same way; only Err
-			// separates "user pressed ctrl-D" from "input was lost".
-			if err := scanner.Err(); err != nil {
+			err := scanner.Err()
+			if err != nil {
 				cli.Fprintf(os.Stderr, "\nread input: %v\n", err)
 			}
-			return
+			return err == nil
 		}
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
@@ -372,38 +343,46 @@ func runREPL(h *xharness.Harness, c *inproc.Client, sess ids.SessionID) {
 			cli.Fprintln(os.Stderr, err)
 			continue
 		}
-		streamOneTurn(sub)
+		if !streamToTurnEnd(sub) {
+			fmt.Println()
+		}
 	}
 }
 
-func streamOneTurn(sub <-chan control.EventEnvelope) {
+func streamToTurnEnd(sub <-chan control.EventEnvelope) (ok bool) {
+	for ended := false; !ended; {
+		ended, ok = streamOneTurn(sub)
+	}
+	return ok
+}
+
+func streamOneTurn(sub <-chan control.EventEnvelope) (ended, ok bool) {
 	for env := range sub {
 		switch env.Kind {
 		case "TextDelta":
 			td, _ := control.DecodeEvent(env)
 			if t, ok := td.(control.TextDelta); ok {
-				// Same scrub as runSingle: the REPL and piped-stdin paths
-				// print provider text raw otherwise.
-				fmt.Print(cli.ScrubTerminalOutput(t.Text))
+				fmt.Print(textsafe.ScrubTerminal(t.Text))
 			}
 		case "TurnEnded":
+			e, _ := control.DecodeEvent(env)
+			end, _ := e.(control.TurnEnded)
+			if end.Failed() {
+				cli.Fprintf(os.Stderr, "\n[error] turn ended: %s\n", end.Reason)
+				return true, false
+			}
 			fmt.Println()
-			return
+			return true, true
 		case "Error":
 			e, _ := control.DecodeEvent(env)
 			cli.Fprintf(os.Stderr, "\n[error] %v\n", e)
-			return
+			return false, false
 		}
 	}
+	return true, false
 }
 
 func mustGetwd() string {
 	wd, _ := os.Getwd()
 	return wd
 }
-
-// keep references that may otherwise be reported as unused.
-var (
-	_ = xcontext.Reader{}
-	_ = filepath.Join
-)

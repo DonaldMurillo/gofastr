@@ -59,6 +59,15 @@ index 790c4e8..90a75aa 100644
  
  	"example.com/upgrade-fixture/entities"
  )
+@@ -87,7 +87,7 @@ func main() {
+ 		}
+ 		return nil
+ 	})
+-	fwApp.Mount(uihost.New(site, uihost.WithCustomCSS(fontFaceCSS+appBaseCSS()), uihost.WithAppIcon(appIconPNG()), uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}})))
++	fwApp.Mount(uihost.New(site, uihost.WithCustomCSS(fontFaceCSS+appBaseCSS()), uihost.WithAppIcons(fwimage.AppIcons(appIconPNG())), uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}})))
+ 	addr, err := runtimeIsolation.Addr(getEnv("PORT", "localhost:8080"))
+ 	if err != nil {
+ 		log.Fatal(err)
 diff --git a/resource.go b/resource.go
 --- a/resource.go
 +++ b/resource.go
@@ -112,7 +121,8 @@ diff --git a/resource.go b/resource.go
  		}
  	}
  	dt := ui.DataTableConfig{
- 		Columns: cols, Rows: uiRows, Responsive: ui.ResponsiveCards,
+-		Columns: cols, Rows: uiRows, Responsive: ui.ResponsiveCards,
++		Responsive: ui.ResponsiveCards,
 -		SortBy: sortCol, SortDir: ui.SortDir(q.Get("dir")),
 -		SortHrefPattern: "?" + carry + "sort=%s&dir=%s",
 -		Empty:           ui.EmptyStateConfig{Title: "No " + c.Title + " yet", Description: resEmptyDesc(c.EmptyText)},
@@ -123,7 +133,8 @@ diff --git a/resource.go b/resource.go
 -		dt.Pagination = &pagination.Config{Total: pages, Current: page, HrefPattern: "?" + carry + "p=%d"}
 +		dt.Pagination = &ui.PaginationConfig{Pages: pages, Page: page, Query: query}
  	}
- 	body = append(body, ui.DataTable(dt))
+-	body = append(body, ui.DataTable(dt))
++	body = append(body, ui.DataTableRows(dt, cols, uiRows))
  	return render.Join(body...)
 @@ -373,20 +380,20 @@ func (c ResourceConfig) Detail(ctx context.Context, id string) render.HTML {
  		}
@@ -154,6 +165,10 @@ diff --git a/resource.go b/resource.go
  			}}),
  		)
  	}
+@@ -442,2 +449,2 @@
+-	return render.Join(head, ui.DataTable(ui.DataTableConfig{Columns: cols, Rows: uiRows, Responsive: ui.ResponsiveCards}))
++	return render.Join(head, ui.DataTableRows(ui.DataTableConfig{Responsive: ui.ResponsiveCards}, cols, uiRows))
+ }
 @@ -493,9 +500,9 @@ func (c ResourceConfig) Form(ctx context.Context, id string) render.HTML {
  		rpc, method, back = c.APIPath+"/"+id, "PUT", c.BasePath+"/"+id
  	}

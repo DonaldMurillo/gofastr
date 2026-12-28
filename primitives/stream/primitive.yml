@@ -1,0 +1,7 @@
+primitive: stream
+summary: The streaming transports of core/stream - the SSE writer and broker, the WebSocket connection, the Hub and the StateChannel.
+code:
+  - core/stream/
+docs:
+  - framework/docs/content/core-packages.md
+  - framework/docs/content/reactivity.md

@@ -3,20 +3,24 @@
 (function () {
   'use strict';
   const G = window.__gofastr;
+  G.loadModule?.('overlay')?.catch(() => {});
   // A modal <dialog> outside the top layer's root (the confirm module's,
   // opened with showModal over a widget) owns the keyboard while it
   // shows: the browser makes everything else inert and closes it on
   // Escape itself, so neither handler below may act for the widget.
+  // Widget roots that are themselves <dialog>s are layers of the stacks
+  // below, not foreign.
   const foreign = (root) => {
-    let d = null;
-    try { d = document.querySelector('dialog:modal'); } catch (_) {}
-    return !!d && !(root && root.contains(d));
+    if (G._overlay) return G._overlay.hasForeignModal(root, 'data-cui-widget');
+    let d = [];
+    try { d = document.querySelectorAll('dialog:modal:not([data-cui-widget])'); } catch (_) {}
+    return [...d].some(x => !(root && root.contains(x)));
   };
 
   if (!document.__fuiModalEsc) {
     document.__fuiModalEsc = true;
-    document.addEventListener('keydown', function (e) {
-      if (e.key !== 'Escape') return;
+    document.addEventListener('keydown', G._wEsc = function (e) {
+      if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
       // The newest layer owns Escape: the top popover when it opened
       // above the top modal (one opened before sits under the scrim),
       // else the top modal. A layer that refuses Escape still owns it,
@@ -30,6 +34,9 @@
       const name = p && (!m || (p.seq || 0) > (m.seq || 0)) ? pName : mName;
       const top = name === pName ? p : m;
       if (top && top.closeOnEscape && !foreign(top.root)) {
+        // preventDefault: the key is spent, so no dialog under the
+        // closed layer receives it again as a cancel.
+        e.preventDefault();
         e.stopPropagation();
         G.closeWidget(name);
       }
@@ -44,19 +51,13 @@
       const root = G._widgets && Object.prototype.hasOwnProperty.call(G._widgets, name)
         ? G._widgets[name]?.root
         : undefined;
+      // A modal <dialog> root keeps the page inert from the moment it
+      // opens, so before this module loads Tab can reach only the browser
+      // UI, never the page (#753); once loaded, Tab wraps inside it.
       if (!root || foreign(root)) return;
-      const nodes = Array.from(root.querySelectorAll(G._focusSel)).filter(function (el) {
-        return el.offsetParent !== null || el === document.activeElement;
-      });
-      if (!nodes.length) return;
-      const first = nodes[0], last = nodes[nodes.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault(); last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault(); first.focus();
-      } else if (!root.contains(document.activeElement)) {
-        e.preventDefault(); first.focus();
-      }
+      if (G._overlay) { G._overlay.trapTab(e, root); return; }
+      e.preventDefault();
+      G.loadModule?.('overlay')?.catch(() => {});
     }, true);
   }
 

@@ -1,0 +1,24 @@
+primitive: upgrade.scan.config
+summary: The config matcher - walks gofastr.yml and every *.gofastr.yml beside it through the YAML parser and reports a dotted key, its value or its URL policy.
+code:
+  - internal/upgrade/scan/config.go
+  - internal/upgrade/scan/config_test.go
+  - internal/upgrade/scan/config_scalar_test.go
+invariants:
+  - id: reads-every-app-config
+    rule: The matcher reads gofastr.yml and every *.gofastr.yml in the root; a missing gofastr.yml is no hit and no Unscanned entry, and a file that does not parse is listed in Unscanned.
+    enforced_by:
+      - test: internal/upgrade/scan.TestConfigStarOverMapAndSiblingFiles
+      - test: internal/upgrade/scan.TestMissingConfigIsNotUnscanned
+      - test: internal/upgrade/scan.TestConfigUnparsableFileUnscanned
+  - id: star-takes-one-key-or-item
+    rule: A "*" key segment matches any one map key or list item, and the hit names the path it walked with list items by index.
+    enforced_by:
+      - test: internal/upgrade/scan.TestConfigStarOverList
+      - test: internal/upgrade/scan.TestConfigStarOverMapAndSiblingFiles
+      - test: internal/upgrade/scan.TestConfigRefusedAnchor
+  - id: value-reads-the-parsed-scalar
+    rule: A value regex matches a string scalar as written and any other scalar as its parsed value printed by fmt.Sprint, so theme 2.0 matches ^2$; a refused policy hits only a scalar that urlsafe policy refuses.
+    enforced_by:
+      - test: internal/upgrade/scan.TestConfigScalarValueMatchesParsedForm
+      - test: internal/upgrade/scan.TestConfigRefusedAnchor

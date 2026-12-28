@@ -2,52 +2,41 @@ package ui
 
 import (
 	"context"
+	"encoding/hex"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
+	"github.com/DonaldMurillo/gofastr/internal/idslug"
 )
-
-// ─── Selection ──────────────────────────────────────────────────────
-//
-// A body of selectable rows with the bar that acts on them: a list's
-// bulk-action form over its table. The bar shows only while a checkbox
-// in the body is checked, so a list nobody is selecting from does not
-// carry an action form above its rows. The rule is CSS (:has), so it
-// needs no script; a browser without :has() shows the bar always. A
-// table's select-all box is not a row: it neither keeps the bar up nor
-// counts.
-//
-// Floating draws the bar after the rows as a pill held to the bottom of
-// the screen, with the number of rows checked (kept by the headless
-// behaviour: a table is a size container, whose style containment walls
-// a CSS counter in) and, with Form, a button that clears them by
-// resetting that form.
 
 // SelectionConfig configures a Selection.
 type SelectionConfig struct {
-	// Bar acts on the selection: a bulk-action form whose checkboxes
-	// live in Body (the inputs name it through form=). Required.
+	// Bar is the bulk-action form over Body's checkboxes. Required.
 	Bar render.HTML
-	// Body holds the selectable rows and their checkboxes. Required.
+	// Body holds the selectable rows. Required.
 	Body render.HTML
-	// Floating holds the bar to the bottom of the screen, after the
-	// rows, with the count of rows checked.
+	// Floating pins the bar to the screen's bottom with a count. The bar takes
+	// the text colour, so give its buttons ButtonSecondary: a primary one can
+	// have the bar's own colour.
 	Floating bool
-	// Form is the id of the form the row checkboxes join. With
-	// Floating, the bar ends with a button that resets it, clearing
-	// the selection.
+	// CustomBar, with Floating, renders Bar alone inside the floating pill
+	// without the built-in count, copy or clear chrome.
+	CustomBar bool
+	// Form is the row checkboxes' form id; with Floating the bar can
+	// reset it. Required by Checkbox, RowCheckbox and Item.
 	Form string
-	// Copy, with Floating, adds a "Copy CSV" button to the bar: it
-	// copies the checked rows as the CSV Copy answers for repeated _id
-	// parameters (an entity's export route, on the page's origin).
+	// Name is the checkbox form field name shared by SelectAll, Checkbox,
+	// RowCheckbox and Item.
+	Name string
+	// SignalName mirrors the checked-row count to a client signal and
+	// enables selection:change events even when Floating is false.
+	SignalName string
+	// Copy, with Floating, adds a Copy CSV button fetching this route
+	// for the checked ids.
 	Copy string
-	// Ctx carries the request's language for the count and the clear
-	// button's name.
-	Ctx context.Context
+	Ctx  context.Context
 
 	ID    string
 	Class string
@@ -55,7 +44,8 @@ type SelectionConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-// Selection renders the rows and their bar through headless.Selection.
+// Selection renders selectable rows and the bar that acts on them,
+// shown only while a row checkbox is checked, through headless.Selection.
 func Selection(cfg SelectionConfig) render.HTML {
 	if strings.TrimSpace(string(cfg.Bar)) == "" {
 		panic("ui: Selection requires Bar — with nothing to act on the selection, render Body alone")
@@ -63,125 +53,160 @@ func Selection(cfg SelectionConfig) render.HTML {
 	if strings.TrimSpace(string(cfg.Body)) == "" {
 		panic("ui: Selection requires Body — the rows the bar acts on")
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	w := StringsFor(ctx)
+	ctx := bgCtx(cfg.Ctx)
+	w := stringsForReadOnly(ctx)
 	var copyBtn render.HTML
-	if cfg.Copy != "" && cfg.Floating {
+	if cfg.Copy != "" && cfg.Floating && !cfg.CustomBar {
 		copyBtn = headless.Own(Button(ButtonConfig{
 			Ctx:     ctx,
-			Label:   w.Resolve().SelectionCopy,
+			Label:   w.SelectionCopy,
 			Icon:    "copy",
 			Variant: ButtonSecondary,
 		}))
 	}
+	rootClass := strings.TrimSpace(
+		modifierClass("fui-selection--floating", cfg.Floating) + " " +
+			modifierClass("fui-selection--custom-bar", cfg.Floating && cfg.CustomBar) + " " +
+			cfg.Class,
+	)
 	return selectionStyle.WrapHTML(headless.Selection(headless.SelectionProps{
 		Bar:        cfg.Bar,
 		Body:       cfg.Body,
 		Floating:   cfg.Floating,
+		CustomBar:  cfg.CustomBar,
 		Form:       cfg.Form,
+		Signal:     cfg.SignalName,
 		Copy:       copyBtn,
 		CopyURL:    cfg.Copy,
 		ID:         cfg.ID,
 		ExtraAttrs: html.SafeExtraAttrs(cfg.ExtraAttrs, "class", "id"),
-		Parts:      rootClassParts(strings.TrimSpace(modifierClass("fui-selection--floating", cfg.Floating) + " " + cfg.Class)),
+		Parts:      rootClassParts(rootClass),
 		Strings:    w,
-	}, selectionClasses))
+	}, selectionClasses.get()))
 }
 
-// selectionClasses dresses headless.Selection's parts.
-var selectionClasses = headless.Classes{
-	headless.PartRoot:          "fui-selection",
-	headless.PartBody:          "fui-selection__body",
-	headless.PartActions:       "fui-selection__bar",
-	headless.PartStatus:        "fui-selection__count",
-	headless.PartControl:       "fui-selection__clear",
-	headless.PartSelectionCopy: "fui-selection__copy",
+// SelectAll returns a DataTable column whose header checkbox toggles every
+// row checkbox carrying cfg.Name. Requires Name.
+func (cfg SelectionConfig) SelectAll(header string) Column {
+	if cfg.Name == "" {
+		panic("ui: SelectionConfig.SelectAll requires Name")
+	}
+	return Column{Header: header, SelectAll: cfg.Name, Fit: true, Phone: PhoneLead}
 }
 
-var selectionStyle = registry.RegisterStyle("ui-selection", selectionCSS)
+// Checkbox renders a selection checkbox bound to cfg.Form and cfg.Name with a
+// visible label, for lists outside a DataTable. Requires Form, Name, value and
+// label.
+func (cfg SelectionConfig) Checkbox(value, label string) render.HTML {
+	return cfg.checkbox(value, label, false)
+}
 
-// selectionCSS stacks the bar over the body and hides the bar while no
-// row checkbox in the body is checked (a select-all box, or a box in a
-// form inside the body, is not a row). Knob: --ui-selection-gap (the lg
-// spacing) between the bar and the body.
-func selectionCSS(_ style.Theme) string {
-	return `:where([data-cui-comp="ui-selection"]).fui-selection {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ui-selection-gap, var(--spacing-lg, 16px));
-  min-inline-size: 0;
+// RowCheckbox renders a selection checkbox bound to cfg.Form and cfg.Name with
+// a visually hidden label, for DataTable cells whose row already names the
+// record. Requires Form, Name, value and label.
+func (cfg SelectionConfig) RowCheckbox(value, label string) render.HTML {
+	return cfg.checkbox(value, label, true)
 }
-@supports selector(:has(*)) {
-  [data-cui-comp="ui-selection"]:not(:has(> .fui-selection__body input[type="checkbox"]:not([data-hui-table-select-all]):not(.fui-selection__body form input):checked)) > .fui-selection__bar {
-    display: none;
-  }
+
+// Item wraps custom clickable visual content (an avatar, card, or tile) in a
+// real selection checkbox bound to cfg.Form and cfg.Name via
+// headless.SelectionItem. Requires Form, Name, value, label and content.
+func (cfg SelectionConfig) Item(value, label string, content render.HTML) render.HTML {
+	if cfg.Form == "" {
+		panic("ui: SelectionConfig.Item requires Form — items sit outside Bar and need form= to submit with it")
+	}
+	if cfg.Name == "" {
+		panic("ui: SelectionConfig.Item requires Name")
+	}
+	if value == "" {
+		panic("ui: SelectionConfig.Item requires value")
+	}
+	if label == "" {
+		panic("ui: SelectionConfig.Item requires label")
+	}
+	if strings.TrimSpace(string(content)) == "" {
+		panic("ui: SelectionConfig.Item requires content")
+	}
+	id := cfg.controlID(value, "item")
+	return selectionStyle.WrapHTML(headless.SelectionItem(headless.SelectionItemProps{
+		Name:    cfg.Name,
+		Value:   value,
+		Label:   label,
+		Form:    cfg.Form,
+		ID:      id,
+		Content: content,
+	}, selectionItemClasses.get()))
 }
-/* Floating: an inverse pill held to the bottom of the screen while the
-   rows scroll under it. */
-[data-cui-comp="ui-selection"].fui-selection--floating > .fui-selection__bar {
-  position: sticky;
-  inset-block-end: var(--spacing-lg, 16px);
-  z-index: var(--z-sticky, 200);
-  align-self: center;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: var(--spacing-sm, 4px) var(--spacing-md, 8px);
-  max-inline-size: 100%;
-  box-sizing: border-box;
-  padding-block: var(--spacing-xs, 2px);
-  padding-inline: var(--spacing-lg, 16px) var(--spacing-xs, 2px);
-  background: var(--color-text);
-  color: var(--color-background);
-  border-radius: var(--radii-xl, 14px);
-  box-shadow: var(--shadow-lg);
+
+func unscopedSelectionIDPart(s string) string {
+	slug := idslug.Make(s)
+	if slug != "" && slug == s {
+		return slug
+	}
+	return slug + "_" + hex.EncodeToString([]byte(s))
 }
-/* A narrow screen gives the pill the full width: the count and the
-   clear button on one line, the bar's own controls on the next. */
-@media (max-width: 40rem) {
-  [data-cui-comp="ui-selection"].fui-selection--floating > .fui-selection__bar {
-    align-self: stretch;
-    justify-content: space-between;
-    padding-block: var(--spacing-xs, 2px) var(--spacing-md, 8px);
-    padding-inline: var(--spacing-lg, 16px) var(--spacing-xs, 2px);
-  }
-  [data-cui-comp="ui-selection"].fui-selection--floating > .fui-selection__bar > .fui-selection__count { order: 1; }
-  [data-cui-comp="ui-selection"].fui-selection--floating > .fui-selection__bar > .fui-selection__clear { order: 2; }
-  [data-cui-comp="ui-selection"].fui-selection--floating > .fui-selection__bar > :not(.fui-selection__count):not(.fui-selection__clear) {
-    order: 3;
-    flex-basis: 100%;
-  }
+
+func (cfg SelectionConfig) controlID(value, kind string) string {
+	if !render.HasIDScope(cfg.Ctx) {
+		return unscopedSelectionIDPart(cfg.Form) + "--" +
+			unscopedSelectionIDPart(cfg.Name) + "--" +
+			kind + "--" +
+			unscopedSelectionIDPart(value)
+	}
+	nameSlug := idslug.Make(cfg.Name)
+	slug := idslug.Make(value)
+	if slug == "" {
+		slug = kind
+	}
+	base := cfg.Form + "-" + nameSlug
+	if kind == "item" {
+		base += "-item"
+	}
+	return scopedControlID(cfg.Ctx, "", base+"-"+slug, "-hint", "-error")
 }
-[data-cui-comp="ui-selection"] .fui-selection__count {
-  font-size: var(--text-sm, 0.875rem);
-  font-weight: var(--font-weight-semibold, 600);
-  white-space: nowrap;
+
+func (cfg SelectionConfig) checkbox(value, label string, hidden bool) render.HTML {
+	if cfg.Form == "" {
+		panic("ui: SelectionConfig checkbox requires Form — checkboxes sit outside Bar and need form= to submit with it")
+	}
+	if cfg.Name == "" {
+		panic("ui: SelectionConfig checkbox requires Name")
+	}
+	if value == "" {
+		panic("ui: SelectionConfig checkbox requires value")
+	}
+	if label == "" {
+		panic("ui: SelectionConfig checkbox requires label")
+	}
+	kind := "cb"
+	if hidden {
+		kind = "row"
+	}
+	id := cfg.controlID(value, kind)
+	return Checkbox(ToggleConfig{
+		Ctx:         cfg.Ctx,
+		ID:          id,
+		Name:        cfg.Name,
+		Value:       value,
+		Label:       label,
+		LabelHidden: hidden,
+		ExtraAttrs:  html.Attrs{"form": cfg.Form},
+	})
 }
-[data-cui-comp="ui-selection"] .fui-selection__copy { display: inline-flex; }
-[data-cui-comp="ui-selection"] .fui-selection__clear {
-  font-size: var(--text-lg, 1.125rem);
-  line-height: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  inline-size: var(--ui-touch-target, 44px);
-  block-size: var(--ui-touch-target, 44px);
-  padding: 0;
-  border: 0;
-  border-radius: var(--radii-lg, 10px);
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-[data-cui-comp="ui-selection"] .fui-selection__clear:hover {
-  background: color-mix(in oklab, currentColor 14%, transparent);
-}
-[data-cui-comp="ui-selection"] .fui-selection__clear:focus-visible {
-  outline: var(--stroke-focus, 2px) solid currentColor;
-  outline-offset: var(--stroke-focus-offset, 2px);
-}`
-}
+
+var selectionClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot: "fui-selection", headless.PartBody: "fui-selection__body",
+		headless.PartActions: "fui-selection__bar", headless.PartStatus: "fui-selection__count",
+		headless.PartControl: "fui-selection__clear", headless.PartSelectionCopy: "fui-selection__copy",
+	}
+}}
+
+var selectionItemClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot: "fui-selection__item", headless.PartControl: "fui-selection__item-input",
+		headless.PartBody: "fui-selection__item-content",
+	}
+}}
+
+var selectionStyle = registerStaticCSS("ui-selection", "selection.css")

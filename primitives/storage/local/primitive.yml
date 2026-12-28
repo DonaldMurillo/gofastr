@@ -1,0 +1,32 @@
+primitive: storage.local
+summary: battery/storage's LocalStorage, LocalOption, WithPermissions, WithTempDir and NewLocalStorage, the battery's names for core/upload's one local filesystem backend.
+code:
+  - battery/storage/local.go
+docs:
+  - framework/docs/content/storage.md
+on_change:
+  - The store's rules live in upload.local and hold through this surface too; battery/storage's local tests run against the shared store, so run them with core/upload's.
+invariants:
+  - id: one-local-implementation
+    rule: storage.LocalStorage and storage.LocalOption are upload.LocalStorage and upload.LocalOption, and battery/storage holds no filesystem code of its own, so every operation resolves its key through upload.LocalStorage.
+    enforced_by:
+      - test: battery/storage.TestLocalStorageRunsTheSharedStore
+      - test: core/upload.TestLocalStorageRunsTheSharedStore
+    judge: Does this change give battery/storage a LocalStorage method, a key check or a filesystem call of its own instead of calling core/upload?
+  - id: options-keep-working
+    rule: WithPermissions sets the mode of saved files and WithTempDir the staging directory, through upload.WithPermissions and upload.WithTempDir.
+    enforced_by:
+      - test: battery/storage.TestLocalStorageCustomPermissions
+      - test: battery/storage.TestLocalStorageCustomTempDir
+      - test: battery/storage.TestSaveTempDirErrorsHidePaths
+decisions:
+  - id: merged-into-upload
+    date: 2026-11-30
+    status: accepted
+    decision: battery/storage's own LocalStorage (validateKey, validateWritableKey, resolvePath, saveResolveThenOpen, commitTail, scrubPathError and the afterResolve seam) was deleted; the battery aliases upload.LocalStorage and keeps WithPermissions, WithTempDir and BaseDir as upload's options and field.
+    rejected:
+      - option: Keep both backends and pin them with a parity test.
+        why: Both already called the same containment, fold and staging helpers, so the copies differed only in drift; battery/storage may import core/upload, and its non-test files import no internal package.
+      - option: A wrapper struct in battery/storage embedding upload.LocalStorage.
+        why: Its BaseDir would be a copy the store never reads, so setting it after construction would silently stop working.
+    upholds: [one-local-implementation, options-keep-working]

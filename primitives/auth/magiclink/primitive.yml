@@ -1,0 +1,160 @@
+primitive: auth.magiclink
+summary: Magic-link sign-in, the memory and SQL token stores the mailed flows share, the purpose tags that keep their tokens apart, and the mail queue.
+code:
+  - battery/auth/magiclink.go
+  - battery/auth/magiclink_sql.go
+  - battery/auth/invite_only.go
+  - battery/auth/mailbox_signin.go
+  - battery/auth/mailqueue.go
+  - battery/auth/token_purpose.go
+docs:
+  - framework/docs/content/auth.md
+invariants:
+  - id: refused-before-the-limiter-counts
+    rule: Every limiter-bearing route of the mailed sign-in, verification and 2FA flows refuses a request it refuses anyway (a cross-site post, a media type it does not decode, a missing session) before its limiter counts it, so a page on another site cannot spend a visitor's budget.
+    enforced_by:
+      - test: battery/auth.TestRefusedRequestsSpareTheBudget
+  - id: reset-fails-when-sibling-links-stay
+    rule: A password reset whose purge of the account's other reset links fails answers 500, as it does for a failed magic-link purge, while a token store without MagicLinkTokenPurger is warned about and serves on.
+    enforced_by:
+      - test: battery/auth.TestResetFailsIfSiblingPurgeFails
+      - test: battery/auth.TestNonPeekingStoreStillServesOwnFlows
+  - id: plugin-config
+    rule: A link lives 15 minutes by default, send gets a 10/min and verify a 30/min per-IP floor, and Init refuses a bad BaseURL, the in-memory token store in production, and a missing or unsafe TwoFactorURL next to a 2FA plugin.
+    enforced_by:
+      - test: battery/auth.TestMagicLinkPlugin_Defaults
+      - test: battery/auth.TestMagicLinkSendDefaultThrottle
+      - test: battery/auth.TestMagicLinkVerifyDefaultThrottle
+      - test: battery/auth.TestMagicLinkInitRefusesBadBaseURL
+      - test: battery/auth.TestLinkPluginsRefuseMemoryStore
+      - test: battery/auth.TestMagicLinkInitRequiresTwoFactorURLWith2FA
+      - test: battery/auth.TestTwoFactorURLThatCannotBeRedirectedToIsRefusedAtInit
+  - id: send-tells-nothing
+    rule: Send spends the shared per-address budget, keyed by a SHA-256 digest of the address, and answers the same uncached 200 whether it mailed or not; without a sender it answers 503 unless DevMode, which logs hashes only.
+    enforced_by:
+      - test: battery/auth.TestMagicLinkSendPerAddressLimit
+      - test: battery/auth.TestMailAddressLimitKeyIsADigest
+      - test: battery/auth.TestMagicLinkSendIsNotCached
+      - test: battery/auth.TestMagicLink_NilSenderWithoutDevMode_FailsClosed
+      - test: battery/auth.TestMagicLink_DevModeDoesNotLogLiveURL
+      - test: battery/auth.TestMagicLinkRequestedEventCarriesUserID
+  - id: invite-only-creates-no-account
+    rule: With AuthConfig.InviteOnly no sign-in flow creates an account. Register is not mounted, an OAuth newcomer gets 403, a mailed sign-in for an address without an account is answered like any other and mails no one, and the mail goes through the queue so its timing says nothing.
+    enforced_by:
+      - test: battery/auth.TestInviteOnlyMailsAccountsOnly
+      - test: battery/auth.TestInviteOnlyAnswersBeforeTheMailIsSent
+      - test: battery/auth.TestInviteOnlyRedeemCreatesNoAccount
+      - test: battery/auth.TestInviteOnlyDoesNotMountRegister
+      - test: battery/auth.TestInviteOnlyRefusesOAuthNewcomer
+  - id: failed-lookup-keeps-the-token
+    rule: Where the token store can peek, a mailed sign-in looks its account up before it redeems the token, so a database error answers 500 and the link or code still works afterwards.
+    enforced_by:
+      - test: battery/auth.TestMagicLinkVerify_DBErrorDoesNotAutoCreate
+  - id: app-minted-links
+    rule: CreateLink refuses an off-site Next, an empty address and, with InviteOnly, an address without an account; the confirmation form and the redirect after it keep a same-origin next and ignore any other.
+    enforced_by:
+      - test: battery/auth.TestCreateLinkSignsInAndLandsOnNext
+      - test: battery/auth.TestCreateLinkRefusals
+      - test: battery/auth.TestMagicLinkVerifyIgnoresOffSiteNext
+  - id: refused-link-lands-on-a-page
+    rule: With OnFailureURL set, every link verify refuses for its token or account redirects 303 to that same-origin page with the reason code in the error parameter, uncached and with no cookie; without it the answer stays JSON, and Init refuses an off-site value.
+    enforced_by:
+      - test: battery/auth.TestMagicLinkRefusalGoesToOnFailureURL
+      - test: battery/auth.TestMagicLinkInitRefusesOffSiteOnFailureURL
+  - id: get-confirms-post-signs-in
+    rule: GET verify only peeks the token and renders the confirmation, refusing a token of another flow; only the POST redeems it, after refusing a cross-site form and capping the body.
+    enforced_by:
+      - test: battery/auth.TestMagicLinkVerifyNeedsConfirmation
+      - test: battery/auth.TestConfirmPageRefusesOtherFlowToken
+      - test: battery/auth.TestVerifyRejectsCrossSiteTextPlain
+      - test: battery/auth.TestMagicLinkConfirmRejectsCrossSite
+      - test: battery/auth.TestMagicLinkVerifyCapsBody
+  - id: confirm-form-carries-csrf
+    rule: The confirmation form carries the CSRF field, from the context when this request minted the cookie and from the cookie otherwise.
+    enforced_by:
+      - test: battery/auth.TestConfirmPageFormWorksBehindCSRF
+  - id: pending-goes-to-two-factor
+    rule: A verify that mints a pending session redirects to TwoFactorURL, and every redirect target passes safeRedirectURL's same-origin grammar.
+    enforced_by:
+      - test: battery/auth.TestMagicLinkPendingSignInGoesToTwoFactorURL
+      - test: battery/auth.TestSafeRedirectRedFullGrammar
+  - id: tokens-single-use-and-expiring
+    rule: Both token stores consume a token on its first redeem, refuse an expired one at redeem and peek, and purge by exact payload; the SQL store keeps only the SHA-256 digest of each token.
+    enforced_by:
+      - test: battery/auth.TestMemoryMagicLinkTokenStore_DoubleRedeemFails
+      - test: battery/auth.TestMemoryMagicLinkPeekRefusesExpired
+      - test: battery/auth.TestSQLMagicLink_SingleUse
+      - test: battery/auth.TestSQLMagicLink_Expired
+      - test: battery/auth.TestMagicLinkStoresPurgeByPayload
+      - test: battery/auth.TestMagicLinkRedStoredOpaque
+  - id: stores-reap-expired
+    rule: Both stores sweep expired tokens on mint at most every 15 minutes, a failed SQL sweep still returns the token and retries after a minute, Cleanup deletes expired rows, and the reaper recovers a panicking store and stops with the plugin, which then refuses to start again.
+    enforced_by:
+      - test: battery/auth.TestMemoryMagicLinkStoreReapsExpiredOnMint
+      - test: battery/auth.TestMagicLinkStoreSweepsExpired
+      - test: battery/auth.TestSQLMagicLinkCreateTokenSurvivesSweepFailure
+      - test: battery/auth.TestSQLMagicLink_Cleanup
+      - test: battery/auth.TestMagicLinkReaperPanicScrubbed
+      - test: battery/auth.TestAuthManagerStopsMagicLinkReaper
+      - test: battery/auth.TestMagicLinkPluginRefusesStartAfterStop
+  - id: purposes-keep-flows-apart
+    rule: Every mailed or passkey token is tagged with its flow, a redeem refuses an untagged or foreign token (before consuming it where the store can peek), and a purge matches the tagged payload.
+    enforced_by:
+      - test: battery/auth.TestSharedStoreStillServesOwnFlows
+      - test: battery/auth.TestMagicLinkTokenCannotResetPassword
+      - test: battery/auth.TestNonPeekingStoreRefusesVerificationTokenAtReset
+      - test: battery/auth.TestNonPeekingStoreRefusesResetTokenElsewhere
+      - test: battery/auth.TestResetDropsMagicLinks
+  - id: mail-queue-bounded
+    rule: The mail queue detaches sends from the request, gives each a 30-second deadline, drops a send when full or stopped instead of blocking, and recovers a panicking sender, logging the panic without its value because the value can hold the mailed link; stop refuses new sends, lets the queued and running ones finish until its context ends, then cancels the rest and returns the context's error.
+    enforced_by:
+      - test: battery/auth.TestMailQueueDrainsOnStop
+      - test: battery/auth.TestForgotPasswordReturnsBeforeEmailDelivery
+      - test: battery/auth.TestDuplicateNoticeBoundedAndStopped
+      - test: battery/auth.TestPasswordResetDeliveryDroppedWhenQueueFull
+      - test: battery/auth.TestPasswordResetDeliveryRefusedAfterStop
+      - test: battery/auth.TestMailQueueRecoversSenderPanic
+      - test: battery/auth.TestDuplicateNoticeSenderPanicRecovered
+decisions:
+  - id: stop-drains-the-mail-queue
+    date: 2026-12-07
+    status: accepted
+    decision: A stop lets queued and running sends finish until the stop context ends, and only then cancels them, so a reset link answered with 200 just before a deploy or a scale-to-zero stop still goes out.
+    rejected:
+      - option: Cancel every send when stop begins.
+        why: Every graceful stop dropped the mail queued before it, with no error to the user who was told the link was sent.
+      - option: Wait for every send however long it takes.
+        why: A stuck mail provider would hold the shutdown past the host's grace period; the stop context already carries the app's drain deadline.
+    upholds: [mail-queue-bounded]
+  - id: confirmation-step
+    date: 2026-11-20
+    status: accepted
+    decision: Following a link renders a confirmation and only its POST signs in.
+    rejected:
+      - option: Sign in on the GET.
+        why: An attacker's own link opened by a victim signed the victim into the attacker's account, and scanners that prefetch links spent them.
+      - option: Bind the link to the requesting browser with a cookie.
+        why: It breaks a link requested on a laptop and opened on a phone.
+      - option: Refuse Sec-Fetch-Site cross-site.
+        why: Every webmail click is cross-site.
+    upholds: [get-confirms-post-signs-in]
+  - id: purpose-in-the-payload
+    date: 2026-11-20
+    status: accepted
+    decision: The purpose tag is a prefix of the payload, so the host's MagicLinkTokenStore needs no new method.
+    rejected:
+      - option: Add a purpose argument to the store interface.
+        why: Every host store would have to change, and the payload already round-trips.
+    upholds: [purposes-keep-flows-apart]
+twins:
+  - job: Store mailed tokens with single use, expiry, peek and purge by payload.
+    why: MemoryMagicLinkTokenStore keeps a map under a mutex and SQLMagicLinkTokenStore a table of token digests read with DELETE ... RETURNING, so the two cannot share code; TestMagicLinkTokenStoreContract and TestMagicLinkStoresPurgeByPayload run one contract over both.
+    status: apart
+    parity:
+      - battery/auth.TestMagicLinkTokenStoreContract
+      - battery/auth.TestMagicLinkStoresPurgeByPayload
+    sites:
+      - path: battery/auth/magiclink.go
+        note: MemoryMagicLinkTokenStore.
+      - path: battery/auth/magiclink_sql.go
+        note: SQLMagicLinkTokenStore.

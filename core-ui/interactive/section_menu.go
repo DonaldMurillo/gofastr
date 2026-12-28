@@ -1,156 +1,107 @@
 package interactive
 
-// SectionMenu: a grouped navigation menu for documentation and component
-// galleries: sections (groups) → items (links), with the current page
-// marked.
-//
-//   Desktop (≥ 900px, or the SwapAt width): a sticky rail with every
-//     group expanded. Each group's header pins to the top of the rail
-//     while its links scroll under it, so the reader always sees which
-//     group they are in; the current group's header takes the accent and
-//     the current page a dot.
-//   Mobile (below it): a pill floating at the bottom of the viewport,
-//     naming the current page and its group, that opens the framework's
-//     bottom sheet: a dim backdrop, outside-click / Escape / drag-down to
-//     close, background scroll lock and a focus trap. None of that is
-//     re-implemented here: SectionMenuDrawer returns a preset.BottomSheet,
-//     which the app mounts once.
-//
-// Filter adds a filter box to the rail and the sheet. The sectionmenu
-// behaviour (section_menu.js, registered below) runs it and keeps the
-// pill's label on the current page across client-side navigations.
-//
-// Active items are server-rendered (aria-current="page") on the rail and
-// stamped client-side by the runtime's active-link pass.
-//
-// Usage:
-//
-//	// in the screen / sidebar
-//	interactive.SectionMenu(cfg)                       // rail + trigger pill
-//	// once at startup (cfg.DrawerName must match)
-//	widget.MountBuilder(router, interactive.SectionMenuDrawer(cfg))
-//	// or, when the items change after startup, rebuilt per request
-//	widget.MountBuilder(router, interactive.SectionMenuDrawerFunc(menuFor))
-
 import (
 	"context"
 	_ "embed"
+	"net/netip"
+	"net/url"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
+	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/searchfield"
+	"github.com/DonaldMurillo/gofastr/internal/searchmode"
+	"golang.org/x/net/idna"
 )
 
 //go:embed section_menu.js
 var sectionMenuJS string
 
-// The filter and the pill's label are this package's behaviour: they
-// bind the menu's own classes, so the module lives beside the component
-// and the kernel demand-loads it when a menu is on the page.
-var _ = registry.RegisterBehavior("sectionmenu", sectionMenuJS,
-	registry.Markers(`[data-cui-comp="cui-section-menu"]`))
+var sectionMenuBehOnce sync.Once
+
+func ensureSectionMenuBehavior() {
+	registry.RegisterBuiltinsOnce(&sectionMenuBehOnce, func() {
+		_ = registry.RegisterBehavior("sectionmenu", sectionMenuJS,
+			registry.Markers(`[data-cui-comp="cui-section-menu"]`),
+			registry.Requires("activelink"))
+	})
+}
 
 // SectionItem is one navigable link in a SectionMenu group.
 type SectionItem struct {
-	Label  string
-	Href   string
-	Active bool // marks the current page (aria-current="page" + .is-active)
+	Subgroup string
+	Label    string
+	Href     string
+	Active   bool // marks the current page (aria-current="page" + .is-active)
 }
 
 // SectionGroup is a labelled, collapsible cluster of items.
 type SectionGroup struct {
 	Label   string
+	Href    string
 	Eyebrow string // optional ordinal/kicker shown before the label (e.g. "01")
 	Items   []SectionItem
-	// Collapsed starts the group closed in the mobile sheet. A group
-	// holding the active item is forced open regardless. (The desktop
-	// rail always shows every group expanded.)
+	// Collapsed starts the group closed in the sheet unless it holds the active item.
 	Collapsed bool
 }
 
 // SectionMenuConfig configures a SectionMenu and its sheet.
 type SectionMenuConfig struct {
-	// Lead is an optional ungrouped item rendered above the groups
-	// (e.g. an "Overview" / index link).
+	// Lead is an optional ungrouped item above the groups.
 	Lead   *SectionItem
 	Groups []SectionGroup
 	// AriaLabel names the nav landmark (e.g. "Documentation sections").
 	AriaLabel string
-	// TriggerLabel names the mobile pill and titles the sheet. The pill
-	// shows the current page and its group instead when there is one,
-	// and keeps this as the start of its accessible name. Default: the
-	// interactive.menu phrase ("Menu") in the locale Ctx carries.
+	// TriggerLabel names the pill and titles the sheet; empty is the localized "Menu".
 	TriggerLabel string
-	// DrawerName is the widget name shared by the trigger pill
-	// (data-cui-open) and SectionMenuDrawer. Required for the mobile sheet;
-	// must be unique per distinct menu on a site.
+	// DrawerName is the widget the pill opens and SectionMenuDrawer mounts; unique per menu.
 	DrawerName string
-	// Filter adds a filter box above the groups, on the rail and in the
-	// sheet: typing hides every link whose label does not contain the
-	// text, opens every group holding a match and marks the match;
-	// Escape clears it. It filters the menu's own links in the browser:
-	// there is no request and no data behind it.
+	// Filter adds a box that filters the menu's links in the browser.
 	Filter bool
-	// FilterPlaceholder is the filter box's placeholder and accessible
-	// name. Default "Filter", in the reader's language.
+	// FilterPlaceholder is the filter box's placeholder and name; empty is the localized "Filter".
 	FilterPlaceholder string
-	// FilterEmpty is the line shown when nothing matches. Default
-	// "No matches", in the reader's language.
+	// FilterEmpty is shown when nothing matches; empty is the localized "No matches".
 	FilterEmpty string
-	// InlineTrigger keeps the mobile trigger in flow where the menu sits.
-	// By default the pill floats at the bottom of the viewport, which is
-	// right for the page's own section nav (in a ui.ContentRow, set
-	// PhoneNavFlush so the stacked nav column draws no empty band). A
-	// menu that is not the page's nav (a demo, a menu inside a card)
-	// sets this so its pill does not float over the page.
+	// InlineTrigger keeps the pill in flow instead of floating it.
 	InlineTrigger bool
-	// FillColumn is for a menu placed in a column its host already pins
-	// at a fixed height (a ui.ContentRow{Sticky: true} nav column): on
-	// desktop the rail drops its own sticky offset and viewport cap,
-	// fills the column top to bottom and scrolls its overflow there. In
-	// normal flow leave it off and the rail sticks on its own.
+	// FillColumn fills a column its host already pins, scrolling its overflow there.
 	FillColumn bool
-	// SwapAt picks the width below which the rail gives way to the
-	// trigger and sheet: 900px by default. In a ui.ContentRow nav
-	// column, match the row's Breakpoint (SwapMD for the
-	// default, SwapLG for ui.StackBelowLG), so the column
-	// never holds the rail beside content too narrow for it. An unknown
-	// value panics.
+	// SwapAt is the width below which the rail gives way to the pill and sheet.
 	SwapAt SwapWidth
-	Class  string
-	ID     string
-	// Ctx carries the per-request context the menu's default words and
-	// each group's link count (i18n.Number) are written in. When nil,
-	// English applies. A sheet mounted once with SectionMenuDrawer
-	// speaks the locale of each request that renders it.
+	// CurrentPath marks the matching link active and opens its ancestor groups
+	// during SSR. When empty and no item sets Active, SectionMenu falls back to
+	// render.RequestURI(Ctx), the request's path and query.
+	CurrentPath string
+	// NoPersist disables sessionStorage persistence of the desktop rail's
+	// subgroup disclosure state and scroll offset across reloads.
+	NoPersist bool
+	Class     string
+	ID        string
+	// Ctx is the request context the default words are written in; nil is English.
 	Ctx context.Context
 }
 
-// SectionMenu renders the desktop rail plus the mobile trigger pill. Mount
-// the matching sheet once with SectionMenuDrawer.
+// SectionMenu renders the desktop rail plus the mobile trigger pill.
 func SectionMenu(cfg SectionMenuConfig) render.HTML {
+	if searchmode.ContentOnly(cfg.Ctx) {
+		return ""
+	}
+	ensureSectionMenuBehavior()
+	cfg, resolvedPath, match := resolveSectionMenuActiveWithMatch(cfg)
 	aria := cfg.AriaLabel
 	if aria == "" {
 		aria = sectionsLabel.Text(cfg.Ctx)
 	}
-
-	children := []render.HTML{}
-	if cfg.DrawerName != "" {
-		children = append(children, sectionMenuTrigger(cfg))
-	}
-	rail := []render.HTML{}
-	if cfg.Filter {
-		rail = append(rail, sectionMenuFilter(cfg))
-	}
-	rail = append(rail, sectionMenuBody(cfg, true))
-	children = append(children, html.Div(html.DivConfig{Class: "cui-section-menu__rail"}, rail...))
-
 	cls := "cui-section-menu"
 	if cfg.FillColumn {
 		cls += " cui-section-menu--fill"
@@ -159,16 +110,17 @@ func SectionMenu(cfg SectionMenuConfig) render.HTML {
 	if cfg.Class != "" {
 		cls += " " + cfg.Class
 	}
-	return sectionMenuStyle.WrapHTML(render.Tag("nav",
-		mapWith(map[string]string{"class": cls, "aria-label": aria}, "id", cfg.ID),
-		children...,
-	))
+	attrs := html.Attrs{"aria-label": aria, "class": cls}
+	if cfg.ID != "" {
+		attrs["id"] = cfg.ID
+	}
+	return sectionMenuStyle.WrapHTML(render.Render(render.El("nav", attrs,
+		render.WhenNode(cfg.DrawerName != "", func() render.Node { return sectionMenuTrigger(cfg) }),
+		html.DivNode(html.DivConfig{Class: "cui-section-menu__rail"},
+			render.WhenNode(cfg.Filter, func() render.Node { return sectionMenuFilter(cfg) }),
+			sectionMenuBody(cfg, true, resolvedPath, match)))))
 }
 
-// sectionMenuTrigger is the mobile pill: the current page and its group
-// when the config marks one, the trigger label otherwise. The
-// sectionmenu behaviour rewrites the label and detail on every
-// client-side navigation.
 func sectionMenuTrigger(cfg SectionMenuConfig) render.HTML {
 	pill := SheetPillConfig{Name: triggerLabel(cfg), Opens: cfg.DrawerName, Inline: cfg.InlineTrigger, SwapAt: cfg.SwapAt}
 	if it, g, ok := activeItem(cfg); ok {
@@ -177,8 +129,6 @@ func sectionMenuTrigger(cfg SectionMenuConfig) render.HTML {
 	return SheetPill(pill)
 }
 
-// triggerLabel names the pill and the sheet: the caller's label, or the
-// interactive.menu phrase in the reader's locale.
 func triggerLabel(cfg SectionMenuConfig) string {
 	if cfg.TriggerLabel == "" {
 		return menuLabel.Text(cfg.Ctx)
@@ -186,15 +136,13 @@ func triggerLabel(cfg SectionMenuConfig) string {
 	return cfg.TriggerLabel
 }
 
-// activeItem finds the item the config marks Active and the label of the
-// group holding it ("" for the lead).
 func activeItem(cfg SectionMenuConfig) (SectionItem, string, bool) {
-	if cfg.Lead != nil && cfg.Lead.Active {
+	if cfg.Lead != nil && cfg.Lead.marked() {
 		return *cfg.Lead, "", true
 	}
 	for _, g := range cfg.Groups {
 		for _, it := range g.Items {
-			if it.Active {
+			if it.marked() {
 				return it, g.Label, true
 			}
 		}
@@ -202,45 +150,46 @@ func activeItem(cfg SectionMenuConfig) (SectionItem, string, bool) {
 	return SectionItem{}, "", false
 }
 
-// sectionMenuFilter is the filter box. type="search" gives the native
-// clear control; the sectionmenu behaviour does the filtering.
+// marked reports whether it renders as the current page: Active, unless its href names no page
+// the matcher would mark (sectionMenuLinksAPage): one the link renders without (urlsafe refuses
+// /a\b), a fragment once its ends are trimmed (" #sec") or blank ("   "). Marked there, the link
+// stood beside the one the matcher, which skips it, would have chosen, and hydration lit that one
+// too: two current pages.
+func (it SectionItem) marked() bool {
+	return it.Active && (it.Href == "" || sectionMenuLinksAPage(it.Href))
+}
+
 func sectionMenuFilter(cfg SectionMenuConfig) render.HTML {
 	ph := cfg.FilterPlaceholder
 	if ph == "" {
 		ph = filterLabel.Text(cfg.Ctx)
 	}
-	return html.Div(html.DivConfig{Class: "cui-section-menu__filter"},
-		render.Raw(`<svg class="cui-section-menu__filter-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.5" y2="16.5"/></svg>`),
-		render.VoidTag("input", map[string]string{
-			"class":        "cui-section-menu__filter-input",
-			"type":         "search",
-			"placeholder":  ph,
-			"aria-label":   ph,
+	field := searchfield.Field{
+		Class:       "cui-section-menu__filter-input",
+		Label:       ph,
+		Placeholder: ph,
+		SafeAttrs: html.Attrs{
 			"autocomplete": "off",
 			"spellcheck":   "false",
 			"enterkeyhint": "search",
-		}),
+		},
+	}
+	return html.Div(html.DivConfig{Class: "cui-section-menu__filter"},
+		render.Raw(`<svg class="cui-section-menu__filter-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.5" y2="16.5"/></svg>`),
+		field.Render(),
 	)
 }
 
-// SectionMenuDrawer returns the mobile sheet widget for a SectionMenu, a
-// preset.BottomSheet (backdrop + click-outside / Escape / drag-down close
-// + scroll lock + focus trap) carrying the same menu body. Mount it once
-// at startup:
-//
-//	widget.MountBuilder(router, interactive.SectionMenuDrawer(cfg))
+// SectionMenuDrawer returns the mobile sheet widget for a SectionMenu, a preset.BottomSheet
+// (backdrop + click-outside / Escape / drag-down close + scroll lock + focus trap) carrying the
+// same menu body.
 func SectionMenuDrawer(cfg SectionMenuConfig) *widget.Builder {
 	return sectionMenuDrawer(cfg, nil)
 }
 
-// SectionMenuDrawerFunc is SectionMenuDrawer for a menu whose items change
-// after startup: build runs on every render of the sheet, with the
-// request's context, so the sheet lists what the rail beside it lists on
-// the same request. build is also called once here, with
-// context.Background(), for the sheet's name; the DrawerName it returns
-// then is kept for every later render.
-//
-//	widget.MountBuilder(router, interactive.SectionMenuDrawerFunc(menuFor))
+// SectionMenuDrawerFunc is SectionMenuDrawer for a menu whose items change after startup: build
+// runs on every render of the sheet, with the request's context, so the sheet lists what the rail
+// beside it lists on the same request.
 func SectionMenuDrawerFunc(build func(ctx context.Context) SectionMenuConfig) *widget.Builder {
 	if build == nil {
 		panic("interactive: SectionMenuDrawerFunc: build is nil")
@@ -249,6 +198,7 @@ func SectionMenuDrawerFunc(build func(ctx context.Context) SectionMenuConfig) *w
 }
 
 func sectionMenuDrawer(cfg SectionMenuConfig, build func(context.Context) SectionMenuConfig) *widget.Builder {
+	ensureSectionMenuBehavior()
 	if cfg.DrawerName == "" {
 		panic("interactive: SectionMenuDrawer requires cfg.DrawerName")
 	}
@@ -258,14 +208,8 @@ func sectionMenuDrawer(cfg SectionMenuConfig, build func(context.Context) Sectio
 		Slot("body", sectionMenuDrawerSlot{cfg: cfg, resolve: build})
 }
 
-// sheetTitleID names the sheet's title, which labels the sheet's dialog.
 func sheetTitleID(cfg SectionMenuConfig) string { return cfg.DrawerName + "-title" }
 
-// sectionMenuDrawerSlot renders the menu body for the sheet, the same groups
-// and links as the rail, wrapped in the component marker so the scoped CSS
-// applies inside the sheet chrome too. resolve, when set
-// (SectionMenuDrawerFunc), rebuilds the config on every render; cfg then
-// carries the mount-time DrawerName the sheet's routes and title use.
 type sectionMenuDrawerSlot struct {
 	cfg     SectionMenuConfig
 	resolve func(context.Context) SectionMenuConfig
@@ -273,9 +217,8 @@ type sectionMenuDrawerSlot struct {
 
 func (s sectionMenuDrawerSlot) Render() render.HTML { return s.RenderCtx(s.cfg.Ctx) }
 
-// RenderCtx renders the sheet in the locale of the request showing it:
-// the slot is mounted once, so the context it was built with is no
-// reader's.
+// RenderCtx renders the sheet in the locale of the request showing it: the slot is mounted once, so
+// the context it was built with is no reader's.
 func (s sectionMenuDrawerSlot) RenderCtx(ctx context.Context) render.HTML {
 	if s.resolve != nil {
 		rctx := ctx
@@ -289,153 +232,609 @@ func (s sectionMenuDrawerSlot) RenderCtx(ctx context.Context) render.HTML {
 	if ctx != nil {
 		s.cfg.Ctx = ctx
 	}
-	// The close control's data-cui-action="close" is the framework's
-	// declarative widget-dismiss hook: the sheet's own runtime closes it.
-	top := []render.HTML{sheetHead(s.cfg.Ctx, triggerLabel(s.cfg), sheetTitleID(s.cfg),
+	cfg, resolvedPath, match := resolveSectionMenuActiveWithMatch(s.cfg)
+	top := []render.HTML{sheetHead(cfg.Ctx, triggerLabel(cfg), sheetTitleID(cfg),
 		map[string]string{"data-cui-action": "close"})}
-	cls := "cui-section-menu cui-section-menu--drawer"
-	if s.cfg.Filter {
-		top = append(top, sectionMenuFilter(s.cfg))
-		cls += " cui-section-menu--filter"
+	cls := "cui-section-menu cui-section-menu--drawer cui-slot-scroll"
+	if cfg.Filter {
+		top = append(top, sectionMenuFilter(cfg))
+		cls += " cui-section-menu--filter cui-slot-fill"
 	}
-	// A <nav> like the rail, so the runtime's active-link pass marks the
-	// current page in the sheet and opens its group. The rail is hidden
-	// whenever the sheet is open, so the two never share a name on screen.
-	aria := s.cfg.AriaLabel
+	aria := cfg.AriaLabel
 	if aria == "" {
-		aria = sectionsLabel.Text(s.cfg.Ctx)
+		aria = sectionsLabel.Text(cfg.Ctx)
 	}
-	return sectionMenuStyle.WrapHTML(render.Tag("nav",
+	return sectionMenuStyle.WrapHTML(render.Render(render.El("nav",
 		map[string]string{"class": cls, "aria-label": aria},
-		html.Div(html.DivConfig{Class: "cui-section-menu__sheet-top"}, top...),
-		sectionMenuBody(s.cfg, false),
-	))
+		sectionMenuDrawerStyle.WrapHTML(html.Div(html.DivConfig{Class: "cui-section-menu__sheet-top"}, top...)),
+		sectionMenuBody(cfg, false, resolvedPath, match),
+	)))
 }
 
 var _ component.Component = sectionMenuDrawerSlot{}
 
-// sectionMenuBody renders the lead item + groups, and the filter's empty
-// line when the menu has a filter. The desktop rail (rail true) renders
-// every group open: collapse is a sheet behaviour, so Collapsed applies
-// to the sheet only.
-func sectionMenuBody(cfg SectionMenuConfig, rail bool) render.HTML {
-	children := []render.HTML{}
+func sectionMenuBarePath(p string) string {
+	if i := strings.IndexAny(p, "?#"); i >= 0 {
+		p = p[:i]
+	}
+	p = sectionMenuPathEscape(p)
+	if len(p) > 1 {
+		p = strings.TrimSuffix(p, "/")
+	}
+	return p
+}
+
+func sectionMenuPathEscape(p string) string { return sectionMenuEscape(p, "\"<>`{}|^") }
+
+func sectionMenuQueryEscape(q string) string { return sectionMenuEscape(q, "\"#<>'") }
+
+func sectionMenuNeedsEscape(s, set string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c <= ' ' || c >= 0x7f || strings.IndexByte(set, c) >= 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func sectionMenuEscape(s, set string) string {
+	if !sectionMenuNeedsEscape(s, set) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 8)
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c > ' ' && c < 0x7f && strings.IndexByte(set, c) < 0 {
+			b.WriteByte(c)
+			continue
+		}
+		b.WriteByte('%')
+		b.WriteByte("0123456789ABCDEF"[c>>4])
+		b.WriteByte("0123456789ABCDEF"[c&15])
+	}
+	return b.String()
+}
+
+func sectionMenuLinksAPage(href string) bool {
+	t := sectionMenuTrim(href)
+	return t != "" && t[0] != '#' && urlsafe.OK(href, urlsafe.Anchor)
+}
+
+func sectionMenuTrim(href string) string {
+	return strings.TrimFunc(href, func(r rune) bool { return r <= ' ' })
+}
+
+func sectionMenuResolve(origin, base, href string) (u string, external bool) {
+	href, _, _ = strings.Cut(sectionMenuTrim(href), "#")
+	path, query, hasQuery := strings.Cut(href, "?")
+	path = strings.ReplaceAll(path, "\\", "/")
+	if local, ok := sectionMenuLocal(origin, path); ok {
+		path = local
+	} else if strings.HasPrefix(path, "//") || sectionMenuHasScheme(path) {
+		return href, true
+	}
+	basePath, _, _ := strings.Cut(base, "#")
+	basePath, baseQuery, baseHasQuery := strings.Cut(basePath, "?")
+	switch {
+	case path == "" && !hasQuery:
+		path, query, hasQuery = basePath, baseQuery, baseHasQuery
+	case path == "":
+		path = basePath
+	case path[0] != '/':
+		path = basePath[:strings.LastIndexByte(basePath, '/')+1] + path
+	}
+	path = sectionMenuRemoveDots(path)
+	if hasQuery {
+		return path + "?" + query, false
+	}
+	return path, false
+}
+
+func sectionMenuLocal(origin, p string) (path string, ok bool) {
+	originScheme, _, _ := strings.Cut(origin, "://")
+	scheme := originScheme
+	rest, relative := strings.CutPrefix(p, "//")
+	if !relative {
+		s, after, hasColon := strings.Cut(p, ":")
+		if !hasColon || !sectionMenuHasScheme(p) {
+			return "", false
+		}
+		if !strings.HasPrefix(after, "//") {
+			if origin != "" && strings.EqualFold(s, originScheme) {
+				return after, true
+			}
+			return "", false
+		}
+		scheme, rest = s, after[2:]
+	}
+	if strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https") {
+		rest = strings.TrimLeft(rest, "/")
+	}
+	host, path, _ := strings.Cut(rest, "/")
+	if i := strings.LastIndexByte(host, '@'); i >= 0 {
+		host = host[i+1:]
+	}
+	if origin == "" || sectionMenuOrigin(scheme, host) != origin {
+		return "", false
+	}
+	return "/" + path, true
+}
+
+func sectionMenuOrigin(scheme, host string) string {
+	scheme, host = strings.ToLower(scheme), strings.ToLower(host)
+	def := map[string]string{"http": "80", "https": "443"}[scheme]
+	if def == "" {
+		return ""
+	}
+	host, ok := sectionMenuHostPort(host, def)
+	if !ok || host == "" {
+		return ""
+	}
+	return scheme + "://" + host
+}
+
+func sectionMenuHostName(name string) (string, bool) {
+	if name == "" {
+		return "", false
+	}
+	if strings.HasPrefix(name, "[") && strings.HasSuffix(name, "]") {
+		addr, err := netip.ParseAddr(name[1 : len(name)-1])
+		if err != nil || !addr.Is6() || addr.Zone() != "" {
+			return "", false
+		}
+		return "[" + addr.String() + "]", true
+	}
+	decoded, ok := sectionMenuDecodeHost(name)
+	if !ok {
+		return "", false
+	}
+	return sectionMenuNormalizeIPv4(decoded)
+}
+
+var sectionMenuIDNA = sync.OnceValue(func() *idna.Profile { return idna.New(idna.MapForLookup()) })
+
+func sectionMenuDecodeHost(name string) (string, bool) {
+	decoded, err := url.PathUnescape(name)
+	if err != nil || decoded == "" {
+		return "", false
+	}
+	ascii, err := sectionMenuIDNA().ToASCII(decoded)
+	if err != nil || ascii == "" {
+		return "", false
+	}
+	ascii = strings.ToLower(ascii)
+	for i := 0; i < len(ascii); i++ {
+		c := ascii[i]
+		if c <= ' ' || c == 0x7f || strings.IndexByte(":[]/?#@\\%<>^|", c) >= 0 {
+			return "", false
+		}
+	}
+	return ascii, true
+}
+
+func sectionMenuNormalizeIPv4(host string) (string, bool) {
+	parts := strings.Split(host, ".")
+	if len(parts) > 1 && parts[len(parts)-1] == "" {
+		parts = parts[:len(parts)-1]
+	}
+	if _, _, isNum := sectionMenuIPv4Number(parts[len(parts)-1]); !isNum {
+		return host, true
+	}
+	if len(parts) > 4 {
+		return "", false
+	}
+	var vals [4]uint64
+	for i, part := range parts {
+		v, valid, isNum := sectionMenuIPv4Number(part)
+		if !isNum || !valid {
+			return "", false
+		}
+		vals[i] = v
+	}
+	last := len(parts) - 1
+	for i := 0; i < last; i++ {
+		if vals[i] > 255 {
+			return "", false
+		}
+	}
+	shift := uint((4 - len(parts)) * 8)
+	if vals[last] >= uint64(1)<<(shift+8) {
+		return "", false
+	}
+	ip := vals[last]
+	for i := 0; i < last; i++ {
+		ip += vals[i] << uint((3-i)*8)
+	}
+	b := [4]byte{byte(ip >> 24), byte(ip >> 16), byte(ip >> 8), byte(ip)}
+	return netip.AddrFrom4(b).String(), true
+}
+
+func sectionMenuIPv4Number(part string) (v uint64, valid, isNum bool) {
+	if part == "" {
+		return 0, false, false
+	}
+	base, digits := 10, part
+	if strings.HasPrefix(part, "0x") {
+		base, digits = 16, part[2:]
+		if digits == "" {
+			return 0, true, true
+		}
+	} else if len(part) > 1 && part[0] == '0' {
+		base, digits = 8, part[1:]
+	}
+	for i := 0; i < len(digits); i++ {
+		if !sectionMenuDigitInBase(digits[i], base) {
+			return 0, false, base == 8 && sectionMenuAllDigits(digits)
+		}
+	}
+	n, err := strconv.ParseUint(digits, base, 64)
+	return n, err == nil, true
+}
+
+func sectionMenuAllDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func sectionMenuDigitInBase(c byte, base int) bool {
+	if c >= '0' && c <= '7' {
+		return true
+	}
+	if base >= 10 && (c == '8' || c == '9') {
+		return true
+	}
+	return base == 16 && c >= 'a' && c <= 'f'
+}
+
+func sectionMenuHostPort(host, def string) (string, bool) {
+	name, port, hasPort := host, "", false
+	if i := strings.LastIndexByte(host, ':'); i >= 0 && !strings.Contains(host[i:], "]") {
+		name, port, hasPort = host[:i], host[i+1:], true
+	}
+	name, ok := sectionMenuHostName(name)
+	if !ok {
+		return "", false
+	}
+	if !hasPort || port == "" {
+		return name, true
+	}
+	n, err := strconv.ParseUint(port, 10, 16)
+	if err != nil {
+		return "", false
+	}
+	if p := strconv.FormatUint(n, 10); p != def {
+		return name + ":" + p, true
+	}
+	return name, true
+}
+
+func sectionMenuRequestOrigin(ctx context.Context) string {
+	scheme, host, _ := strings.Cut(render.RequestOrigin(ctx), "://")
+	return sectionMenuOrigin(scheme, host)
+}
+
+func sectionMenuHasScheme(p string) bool {
+	i := strings.IndexByte(p, ':')
+	if i < 1 {
+		return false
+	}
+	if c := p[0] | 0x20; c < 'a' || c > 'z' {
+		return false
+	}
+	for j := 1; j < i; j++ {
+		if !sectionMenuSchemeByte(p[j]) {
+			return false
+		}
+	}
+	return true
+}
+
+func sectionMenuSchemeByte(c byte) bool {
+	l := c | 0x20
+	return l >= 'a' && l <= 'z' || c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.'
+}
+
+func sectionMenuRemoveDots(p string) string {
+	if strings.HasPrefix(p, "/") &&
+		!strings.Contains(p, "/.") &&
+		!strings.Contains(p, "%2e") &&
+		!strings.Contains(p, "%2E") {
+		return p
+	}
+	segs := strings.Split(strings.TrimPrefix(p, "/"), "/")
+	out := make([]string, 0, len(segs))
+	for i, s := range segs {
+		last := i == len(segs)-1
+		switch strings.ToLower(strings.ReplaceAll(strings.ToLower(s), "%2e", ".")) {
+		case "..":
+			if len(out) > 0 {
+				out = out[:len(out)-1]
+			}
+			if last {
+				out = append(out, "")
+			}
+		case ".":
+			if last {
+				out = append(out, "")
+			}
+		default:
+			out = append(out, s)
+		}
+	}
+	return "/" + strings.Join(out, "/")
+}
+
+func sectionMenuURLKey(origin, base, href string) string {
+	u, external := sectionMenuResolve(origin, base, href)
+	if external {
+		return u
+	}
+	path, query, _ := strings.Cut(u, "?")
+	if query = sectionMenuQueryEscape(query); query != "" {
+		return sectionMenuBarePath(path) + "?" + query
+	}
+	return sectionMenuBarePath(path)
+}
+
+func sectionMenuMatcher(cfg SectionMenuConfig, currentPath string) func(href string) (match, exact bool) {
+	if i := strings.IndexByte(currentPath, '#'); i >= 0 {
+		currentPath = currentPath[:i]
+	}
+	origin := sectionMenuRequestOrigin(cfg.Ctx)
+	cur := sectionMenuURLKey(origin, currentPath, currentPath)
+	bare, _, _ := strings.Cut(cur, "?")
+	strip := false
+	sectionMenuEachHref(cfg, func(href string) {
+		if p, _, ok := strings.Cut(sectionMenuURLKey(origin, currentPath, href), "?"); ok && p == bare && sectionMenuLinksAPage(href) {
+			strip = true
+		}
+	})
+	return func(href string) (bool, bool) {
+		if currentPath == "" || !sectionMenuLinksAPage(href) {
+			return false, false
+		}
+		k := sectionMenuURLKey(origin, currentPath, href)
+		if k == cur {
+			return true, true
+		}
+		return !strings.Contains(k, "?") && !strip && k == bare, false
+	}
+}
+
+// sectionMenuEachHref visits every link the menu renders, in document order.
+func sectionMenuEachHref(cfg SectionMenuConfig, visit func(string)) {
+	if cfg.Lead != nil {
+		visit(cfg.Lead.Href)
+	}
+	for _, g := range cfg.Groups {
+		visit(g.Href)
+		for _, it := range g.Items {
+			visit(it.Href)
+		}
+	}
+}
+
+func resolveSectionMenuActive(cfg SectionMenuConfig) (SectionMenuConfig, string) {
+	resolved, path, _ := resolveSectionMenuActiveWithMatch(cfg)
+	return resolved, path
+}
+
+func resolveSectionMenuActiveWithMatch(cfg SectionMenuConfig) (SectionMenuConfig, string, func(string) (bool, bool)) {
+	path := cfg.CurrentPath
+	if path == "" {
+		path = render.RequestURI(cfg.Ctx)
+	}
+	if _, _, hasActive := activeItem(cfg); hasActive || path == "" {
+		return cfg, path, nil
+	}
+	match := sectionMenuMatcher(cfg, path)
+	// The exact URL first: on /orders?status=open the "Open" link is current, not an earlier
+	// link to the same screen.
+	for _, wantExact := range []bool{true, false} {
+		hit := func(href string) bool { ok, exact := match(href); return ok && exact == wantExact }
+		if marked, ok := markSectionMenuActive(cfg, hit); ok {
+			return marked, path, match
+		}
+	}
+	return cfg, path, match
+}
+
+// markSectionMenuActive marks the first link hit accepts, lead first, on copies of the slices it
+// changes, so the caller's config is never mutated.
+func markSectionMenuActive(cfg SectionMenuConfig, hit func(href string) bool) (SectionMenuConfig, bool) {
+	if cfg.Lead != nil && hit(cfg.Lead.Href) {
+		lead := *cfg.Lead
+		lead.Active = true
+		cfg.Lead = &lead
+		return cfg, true
+	}
+	for gi, g := range cfg.Groups {
+		for ii, it := range g.Items {
+			if !hit(it.Href) {
+				continue
+			}
+			groups := append([]SectionGroup(nil), cfg.Groups...)
+			items := append([]SectionItem(nil), g.Items...)
+			items[ii].Active = true
+			groups[gi].Items = items
+			cfg.Groups = groups
+			return cfg, true
+		}
+	}
+	return cfg, false
+}
+
+func sectionMenuScope(cfg SectionMenuConfig) string {
+	switch {
+	case cfg.ID != "":
+		return cfg.ID
+	case cfg.DrawerName != "":
+		return cfg.DrawerName
+	case cfg.AriaLabel != "":
+		return cfg.AriaLabel
+	default:
+		return "nav"
+	}
+}
+
+func sectionMenuBody(cfg SectionMenuConfig, rail bool, resolvedPath string, match func(string) (bool, bool)) render.Node {
+	body := html.DivConfig{Class: "cui-section-menu__body"}
+	scope := ""
+	if rail && !cfg.NoPersist {
+		scope = sectionMenuScope(cfg)
+		body.ExtraAttrs = html.Attrs{"data-cui-scroll-persist": "sm:" + scope}
+	}
+	children := make([]render.Node, 0, len(cfg.Groups)+2)
 	if cfg.Lead != nil {
 		children = append(children, sectionMenuLink(*cfg.Lead, "cui-section-menu__lead"))
 	}
+	// One current link per menu: a lead or item mark wins over every group heading, and among
+	// the headings the first that matches wins, the rule the activelink module keeps after
+	// hydration.
+	_, _, claimed := activeItem(cfg)
+	current := func(href string) bool {
+		if claimed {
+			return false
+		}
+		if match == nil {
+			match = sectionMenuMatcher(cfg, resolvedPath)
+		}
+		claimed, _ = match(href)
+		return claimed
+	}
 	for _, g := range cfg.Groups {
-		children = append(children, sectionMenuGroup(cfg.Ctx, g, rail))
+		children = append(children, sectionMenuGroup(cfg.Ctx, g, rail, scope, current))
 	}
 	if cfg.Filter {
 		empty := cfg.FilterEmpty
 		if empty == "" {
 			empty = noMatches.Text(cfg.Ctx)
 		}
-		children = append(children, render.Tag("p", map[string]string{
+		children = append(children, render.El("p", map[string]string{
 			"class": "cui-section-menu__empty", "role": "status", "hidden": "",
-		}, render.Text(empty)))
+		}, render.TextNode(empty)))
 	}
-	return html.Div(html.DivConfig{Class: "cui-section-menu__body"}, children...)
+	return html.DivNode(body, children...)
 }
 
-func sectionMenuGroup(ctx context.Context, g SectionGroup, rail bool) render.HTML {
-	items := make([]render.HTML, 0, len(g.Items))
-	hasActive := false
-	for _, it := range g.Items {
-		if it.Active {
-			hasActive = true
+func groupHasActiveItem(g SectionGroup) bool { return slices.ContainsFunc(g.Items, SectionItem.marked) }
+
+func sectionMenuItems(g SectionGroup, scope string) render.Node {
+	items := make([]render.Node, 0, len(g.Items))
+	for start := 0; start < len(g.Items); {
+		name := g.Items[start].Subgroup
+		end := start + 1
+		for end < len(g.Items) && g.Items[end].Subgroup == name {
+			end++
 		}
-		items = append(items, html.ListItem(html.ListItemConfig{Class: "cui-section-menu__item"},
-			sectionMenuLink(it, "cui-section-menu__link")))
+		if name == "" {
+			items = append(items, sectionMenuListItems(g.Items[start:end])...)
+		} else {
+			items = append(items, sectionMenuSubgroup(g.Label, name, scope, g.Items[start:end]))
+		}
+		start = end
 	}
+	return html.UnorderedListNode(html.ListConfig{Class: "cui-section-menu__list"}, items...)
+}
 
-	labelChildren := []render.HTML{}
-	if g.Eyebrow != "" {
-		labelChildren = append(labelChildren,
-			html.Span(html.TextConfig{Class: "cui-section-menu__eyebrow"}, render.Text(g.Eyebrow)))
+func sectionMenuListItems(items []SectionItem) []render.Node {
+	nodes := make([]render.Node, len(items))
+	for i, item := range items {
+		nodes[i] = render.El("li", sectionMenuItemAttrs, sectionMenuLink(item, "cui-section-menu__link"))
 	}
-	labelChildren = append(labelChildren,
-		html.Span(html.TextConfig{Class: "cui-section-menu__group-label"}, render.Text(g.Label)),
-		html.Span(html.TextConfig{Class: "cui-section-menu__count"}, render.Text(i18n.Number(ctx, len(g.Items)))))
-	list := html.UnorderedList(html.ListConfig{Class: "cui-section-menu__list"}, items...)
+	return nodes
+}
 
-	// The rail shows every group, so its groups are labelled regions with
-	// a plain header, not disclosures: a <summary> is a focusable target,
-	// and one pinned over the links it scrolls past would shrink theirs
-	// below the 24px a target needs.
-	if rail {
-		return render.Tag("div", map[string]string{
-			"class": "cui-section-menu__group", "role": "group", "aria-label": g.Label,
-		}, html.Div(html.DivConfig{Class: "cui-section-menu__group-summary"}, labelChildren...), list)
+func sectionMenuSubgroup(groupLabel, name, scope string, items []SectionItem) render.Node {
+	attrs := map[string]string{"class": "cui-section-menu__subgroup", "data-hui-disclosure": ""}
+	if scope != "" {
+		attrs["data-hui-disclosure-persist"] = "sm:" + scope + ":" + groupLabel + ":" + name
 	}
-
-	labelChildren = append(labelChildren,
-		render.Raw(`<svg class="cui-section-menu__chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>`))
-
-	attrs := map[string]string{
-		"class":               "cui-section-menu__group",
-		"data-hui-disclosure": "",
-	}
-	// Open when not explicitly collapsed, and whenever it holds the
-	// active item.
-	if !g.Collapsed || hasActive {
+	if slices.ContainsFunc(items, SectionItem.marked) {
 		attrs["open"] = ""
 	}
-	return render.Tag("details", attrs,
-		render.Tag("summary", map[string]string{"class": "cui-section-menu__group-summary"}, labelChildren...),
-		list,
-	)
+	return render.El("li", nil, render.El("details", attrs,
+		render.El("summary", nil, render.TextNode(name)),
+		html.UnorderedListNode(html.ListConfig{Class: "cui-section-menu__list"}, sectionMenuListItems(items)...)))
 }
 
-func sectionMenuLink(it SectionItem, cls string) render.HTML {
-	attrs := html.Attrs{}
-	c := cls
-	if it.Active {
-		c += " is-active"
-		attrs["aria-current"] = "page"
+const sectionMenuChevron = render.HTML(`<svg class="cui-section-menu__chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>`)
+
+func sectionMenuGroupLabel(ctx context.Context, g SectionGroup, current func(href string) bool) render.Node {
+	label := html.SpanNode(html.TextConfig{Class: "cui-section-menu__group-label"}, render.TextNode(g.Label))
+	if g.Href != "" {
+		label = sectionMenuLink(SectionItem{Label: g.Label, Href: g.Href, Active: current(g.Href)}, "cui-section-menu__group-label")
 	}
-	return html.Link(html.LinkConfig{Href: it.Href, Text: it.Label, Class: c, ExtraAttrs: attrs})
+	return render.Group(
+		render.WhenNode(g.Eyebrow != "", func() render.Node {
+			return html.SpanNode(html.TextConfig{Class: "cui-section-menu__eyebrow"}, render.TextNode(g.Eyebrow))
+		}),
+		label,
+		html.SpanNode(html.TextConfig{Class: "cui-section-menu__count"}, render.TextNode(i18n.Number(ctx, len(g.Items)))))
 }
 
-// mapWith returns m with k=v added only when v is non-empty.
-func mapWith(m map[string]string, k, v string) map[string]string {
-	if v != "" {
-		m[k] = v
+func sectionMenuGroup(ctx context.Context, g SectionGroup, rail bool, scope string, current func(href string) bool) render.Node {
+	list, label := sectionMenuItems(g, scope), sectionMenuGroupLabel(ctx, g, current)
+	group := func(content render.Node) render.Node {
+		return html.DivNode(html.DivConfig{Class: "cui-section-menu__group", Role: "group", ExtraAttrs: html.Attrs{"aria-label": g.Label}},
+			html.DivNode(html.DivConfig{Class: "cui-section-menu__group-summary"}, label), content)
 	}
-	return m
+	if rail {
+		return group(list)
+	}
+	attrs := map[string]string{"data-hui-disclosure": ""}
+	if !g.Collapsed || groupHasActiveItem(g) {
+		attrs["open"] = ""
+	}
+	if g.Href != "" {
+		toggle := map[string]string{"class": "cui-section-menu__group-summary", "aria-label": g.Label}
+		return group(render.El("details", attrs, render.El("summary", toggle, sectionMenuChevron), list))
+	}
+	attrs["class"] = "cui-section-menu__group"
+	return render.El("details", attrs,
+		render.El("summary", map[string]string{"class": "cui-section-menu__group-summary"}, label, sectionMenuChevron), list)
 }
 
-var sectionMenuStyle = registry.RegisterStyle("cui-section-menu", sectionMenuCSS)
+var (
+	sectionMenuItemAttrs    = html.Attrs{"class": "cui-section-menu__item"}
+	sectionMenuLinkAttrs    = html.Attrs{"data-cui-activelink": ""}
+	sectionMenuCurrentAttrs = html.Attrs{"data-cui-activelink": "", "aria-current": "page"}
+)
 
-// Knobs:
-//   - --ui-section-menu-bg (var(--color-background); var(--color-surface)
-//     with FillColumn, the nav column's colour, and in the sheet): the
-//     colour the sticky group headers and the sheet's top bar paint
-//     behind their text. Set it to the background of whatever the menu
-//     sits on when that is neither.
-//   - --ui-section-menu-dot (6px): the current page's dot.
-//   - --ui-section-menu-inset (12px; 16px with FillColumn): the inline
-//     gap between the rail's edge and its headers; links sit 14px deeper.
-//   - --ui-section-menu-chevron-opacity (0.7).
-//
-// The pill and the sheet's title row are SheetPill's and sheetHead's,
-// with their own knobs (--ui-sheet-pill-bottom, --ui-sheet-close-size).
-func sectionMenuCSS(_ style.Theme) string {
+func sectionMenuLink(it SectionItem, cls string) render.Node {
+	attrs := sectionMenuLinkAttrs
+	if it.marked() {
+		cls, attrs = cls+" is-active", sectionMenuCurrentAttrs
+	}
+	return html.LinkNode(html.LinkConfig{Href: it.Href, Text: it.Label, Class: cls, ExtraAttrs: attrs})
+}
+
+var (
+	sectionMenuStyle       = registry.LazyStyle{Name: "cui-section-menu", CSS: sectionMenuCSS}
+	sectionMenuDrawerStyle = registry.LazyStyle{Name: "cui-section-menu-drawer", CSS: sectionMenuDrawerCSS}
+)
+
+func sectionMenuCSS(theme style.Theme) string {
 	return `[data-cui-comp="cui-section-menu"] {
   --cui-section-menu-inset: var(--ui-section-menu-inset, calc(var(--spacing-sm, 4px) * 3));
   --cui-section-menu-bg: var(--ui-section-menu-bg, var(--color-background, #fff));
-  --cui-section-menu-dot-ring: color-mix(in srgb, var(--color-accent, #2563EB) 20%, transparent);
+  --cui-section-menu-dot-ring: color-mix(in oklab, var(--color-accent, #2563EB) 20%, transparent);
   display: block;
   font-size: var(--text-sm, 0.875rem);
 }
-[data-cui-comp="cui-section-menu"] [hidden] { display: none !important; }
+[data-cui-comp="cui-section-menu"] [hidden]:not([hidden="until-found" i]) { display: none !important; }
 
 /* ── Body / groups / links (shared by the rail and the sheet) ─────── */
 [data-cui-comp="cui-section-menu"] .cui-section-menu__body { display: block; }
 /* Links (and the lead, which reads as one) start 14px in from their
    group's header: the gap holds the current page's dot. */
-[data-cui-comp="cui-section-menu"] .cui-section-menu__lead,
-[data-cui-comp="cui-section-menu"] .cui-section-menu__link {
+[data-cui-comp="cui-section-menu"] :is(.cui-section-menu__lead, .cui-section-menu__link) {
   position: relative;
   display: block;
   padding-block: calc(var(--spacing-sm, 4px) * 1.25);
@@ -446,19 +845,14 @@ func sectionMenuCSS(_ style.Theme) string {
   border-radius: var(--radii-sm, 6px);
 }
 [data-cui-comp="cui-section-menu"] .cui-section-menu__lead { margin-bottom: var(--spacing-sm, 4px); }
-[data-cui-comp="cui-section-menu"] .cui-section-menu__lead:hover,
-[data-cui-comp="cui-section-menu"] .cui-section-menu__link:hover { color: var(--color-text, currentColor); }
-[data-cui-comp="cui-section-menu"] .cui-section-menu__lead.is-active,
-[data-cui-comp="cui-section-menu"] .cui-section-menu__lead[aria-current="page"],
-[data-cui-comp="cui-section-menu"] .cui-section-menu__link.is-active,
-[data-cui-comp="cui-section-menu"] .cui-section-menu__link[aria-current="page"] {
+[data-cui-comp="cui-section-menu"] :is(.cui-section-menu__lead, .cui-section-menu__link):hover { color: var(--color-text, currentColor); }
+[data-cui-comp="cui-section-menu"] :is(.cui-section-menu__lead, .cui-section-menu__link):is(.is-active, [aria-current="page"]) {
   color: var(--color-text, #09090B);
   font-weight: var(--font-weight-semibold, 600);
 }
 /* The current page's dot sits in the gap before its label, on the
    inline-start side, so a right-to-left rail draws it on the right. */
-[data-cui-comp="cui-section-menu"] .cui-section-menu__lead[aria-current="page"]::before,
-[data-cui-comp="cui-section-menu"] .cui-section-menu__link[aria-current="page"]::before {
+[data-cui-comp="cui-section-menu"] :is(.cui-section-menu__lead, .cui-section-menu__link)[aria-current="page"]::before {
   content: "";
   position: absolute;
   inset-inline-start: calc(var(--cui-section-menu-inset) + 1px);
@@ -490,15 +884,28 @@ func sectionMenuCSS(_ style.Theme) string {
   letter-spacing: var(--tracking-wider, 0.08em);
   text-transform: uppercase;
   color: var(--color-text-muted, #52525B);
-  background: color-mix(in srgb, var(--cui-section-menu-bg) 90%, transparent);
+  background: color-mix(in oklab, var(--cui-section-menu-bg) 90%, transparent);
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
   user-select: none;
 }
 [data-cui-comp="cui-section-menu"] .cui-section-menu__group-summary::-webkit-details-marker { display: none; }
 [data-cui-comp="cui-section-menu"] summary.cui-section-menu__group-summary:hover { color: var(--color-text, currentColor); }
-/* A rail header is a label, not a control. */
 [data-cui-comp="cui-section-menu"] div.cui-section-menu__group-summary { cursor: default; }
+[data-cui-comp="cui-section-menu"] a.cui-section-menu__group-label {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--spacing-touch-target, 44px);
+  color: inherit;
+  text-decoration: none;
+  text-underline-offset: 0.25em;
+}
+[data-cui-comp="cui-section-menu"] a.cui-section-menu__group-label:is(:hover, :focus-visible) { text-decoration: underline; }
+[data-cui-comp="cui-section-menu"] a.cui-section-menu__group-label:is(:hover, [aria-current="page"]) { color: var(--color-accent, #2563EB); }
+[data-cui-comp="cui-section-menu"] .cui-section-menu__rail a.cui-section-menu__group-label {
+  min-block-size: calc(var(--text-sm, 0.875rem) * var(--leading-snug, 1.4) + var(--spacing-sm, 4px) * 2.5);
+}
+[data-cui-comp="cui-section-menu"] .cui-section-menu__group-summary:has(a) { align-items: center; padding-block: 0; }
 /* The group holding the current page names itself in the accent. */
 [data-cui-comp="cui-section-menu"] .cui-section-menu__group:has(.cui-section-menu__link[aria-current="page"]) > .cui-section-menu__group-summary { color: var(--color-accent, #2563EB); }
 [data-cui-comp="cui-section-menu"] .cui-section-menu__eyebrow { color: var(--fui-section-menu-eyebrow-color, var(--color-text-subtle, #71717A)); font-family: var(--font-mono, ui-monospace, monospace); letter-spacing: 0; }
@@ -515,7 +922,7 @@ func sectionMenuCSS(_ style.Theme) string {
   transition: transform var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
   opacity: var(--ui-section-menu-chevron-opacity, 0.7);
 }
-[data-cui-comp="cui-section-menu"] .cui-section-menu__group[open] > .cui-section-menu__group-summary .cui-section-menu__chevron {
+[data-cui-comp="cui-section-menu"] details[open] > .cui-section-menu__group-summary .cui-section-menu__chevron {
   transform: rotate(180deg);
 }
 @media (prefers-reduced-motion: reduce) {
@@ -525,6 +932,21 @@ func sectionMenuCSS(_ style.Theme) string {
   list-style: none;
   margin: 0;
   padding: 0 0 var(--spacing-sm, 4px);
+}
+[data-cui-comp="cui-section-menu"] .cui-section-menu__subgroup > summary {
+  cursor: pointer;
+  padding: var(--spacing-sm) var(--cui-section-menu-inset);
+  font-weight: var(--font-weight-medium, 500);
+  line-height: var(--leading-snug, 1.4);
+}
+[data-cui-comp="cui-section-menu"] .cui-section-menu__subgroup > summary::marker { color: var(--color-text-subtle); }
+[data-cui-comp="cui-section-menu"] .cui-section-menu__subgroup > ul { padding-inline-start: var(--spacing-md); }
+@media (pointer: coarse) {
+  [data-cui-comp="cui-section-menu"] .cui-section-menu__subgroup > summary,
+  [data-cui-comp="cui-section-menu"] .cui-section-menu__subgroup .cui-section-menu__link {
+    min-block-size: var(--spacing-touch-target, 44px);
+    padding-block: var(--spacing-md);
+  }
 }
 
 /* ── Filter ───────────────────────────────────────────────────────── */
@@ -553,16 +975,16 @@ func sectionMenuCSS(_ style.Theme) string {
   border-radius: var(--radii-md, 8px);
   background: var(--color-background, #fff);
   color: var(--color-text, currentColor);
-  font: inherit;
   outline: none;
 }
+` + style.TextControlCSS(`[data-cui-comp="cui-section-menu"] .cui-section-menu__filter-input`, theme) + `
 [data-cui-comp="cui-section-menu"] .cui-section-menu__filter-input:focus-visible {
   border-color: var(--color-accent, #2563EB);
   box-shadow: 0 0 0 calc(var(--stroke-thin, 1px) * 3) var(--cui-section-menu-dot-ring);
 }
 [data-cui-comp="cui-section-menu"] .cui-section-menu__filter-input::placeholder { color: var(--color-text-subtle, #71717A); opacity: 1; }
 [data-cui-comp="cui-section-menu"] .cui-section-menu__mark {
-  background: color-mix(in srgb, var(--color-accent, #2563EB) 16%, transparent);
+  background: color-mix(in oklab, var(--color-accent, #2563EB) 16%, transparent);
   color: inherit;
   border-radius: calc(var(--radii-sm, 6px) / 3);
 }
@@ -572,10 +994,40 @@ func sectionMenuCSS(_ style.Theme) string {
   color: var(--color-text-muted, #52525B);
 }
 
+/* ── Desktop rail (at or above the swap width; SwapAt picks it, 900px
+      by default; the pill hides itself there): a sticky column with every
+      group expanded. The filter stays put above a body that scrolls,
+      so the group headers pin to the body's top. The sheet is never
+      opened there. Generated per swap width by sectionMenuSwap.css. ── */` + sectionMenuSwapCSS()
+}
+
+func sectionMenuDrawerCSS(_ style.Theme) string {
+	return `[data-cui-comp="cui-section-menu"].cui-section-menu--drawer .cui-section-menu__group + .cui-section-menu__group { margin-block-start: 0; }
+[data-cui-comp="cui-section-menu"].cui-section-menu--drawer .cui-section-menu__group-summary {
+  min-block-size: var(--spacing-touch-target, 44px);
+  align-items: center;
+  padding-block: 0;
+  padding-inline-end: 0;
+}
+[data-cui-comp="cui-section-menu"].cui-section-menu--drawer .cui-section-menu__chevron { flex: 0 0 var(--spacing-touch-target, 44px); }
+[data-cui-comp="cui-section-menu"] .cui-section-menu__group:has(> details:not([hidden])) > .cui-section-menu__group-summary {
+  margin-inline-end: var(--spacing-touch-target, 44px);
+  padding-inline-end: calc(var(--spacing-sm, 4px) * 1.5);
+}
+[data-cui-comp="cui-section-menu"] .cui-section-menu__group > details { margin-block-start: calc(-1 * var(--spacing-touch-target, 44px)); }
+[data-cui-comp="cui-section-menu"] .cui-section-menu__group > details > summary {
+  margin-inline-start: auto;
+  padding: 0;
+  inline-size: var(--spacing-touch-target, 44px);
+  block-size: var(--spacing-touch-target, 44px);
+  justify-content: center;
+}
 /* ── Sheet: a top bar (title, close, filter) pinned over the groups,
-      whose headers pin under it. The bar's height is fixed so the
-      headers know where to stop: the title row, plus the filter box
-      and its gap when there is one. ─────────────────────────────── */
+      whose headers pin under it. The nav is the sheet's scroller
+      (.cui-slot-scroll), so the bar sits at its top edge and never
+      moves. The bar's height is fixed so the headers know where to
+      stop: the title row, plus the filter box and its gap when there
+      is one. ─────────────────────────────────────────────────────── */
 [data-cui-comp="cui-section-menu"].cui-section-menu--drawer {
   --cui-section-menu-head-top: calc(var(--ui-sheet-close-size, 36px) + var(--spacing-md, 8px));
   --cui-section-menu-bg: var(--ui-section-menu-bg, var(--color-surface, #fff));
@@ -593,17 +1045,38 @@ func sectionMenuCSS(_ style.Theme) string {
   padding-block-end: var(--spacing-md, 8px);
   background: var(--cui-section-menu-bg);
   --ui-sheet-head-inset: var(--cui-section-menu-inset);
-}
-
-/* ── Desktop rail (at or above the swap width; SwapAt picks it, 900px
-      by default; the pill hides itself there): a sticky column with every
-      group expanded. The filter stays put above a body that scrolls,
-      so the group headers pin to the body's top. The sheet is never
-      opened there. Generated per swap width by sectionMenuSwap.css. ── */` + sectionMenuSwapCSS()
+}`
 }
 
 func sectionMenuSwapCSS() string {
 	var b strings.Builder
+	b.WriteString(`
+[data-cui-comp="cui-section-menu"] .cui-section-menu__rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md, 8px);
+  position: sticky;
+  inset-block-start: calc(var(--ui-sticky-top, 0px) + var(--fui-section-menu-top, 1rem));
+  align-self: start;
+  max-height: calc(100vh - var(--ui-sticky-top, 0px) - var(--fui-section-menu-top, 1rem) - var(--spacing-md, 8px));
+  max-height: calc(100dvh - var(--ui-sticky-top, 0px) - var(--fui-section-menu-top, 1rem) - var(--spacing-md, 8px));
+}
+[data-cui-comp="cui-section-menu"] .cui-section-menu__rail .cui-section-menu__filter { flex: 0 0 auto; }
+[data-cui-comp="cui-section-menu"] .cui-section-menu__rail > .cui-section-menu__body {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+[data-cui-comp="cui-section-menu"].cui-section-menu--fill .cui-section-menu__rail {
+  position: static;
+  padding-block: var(--spacing-lg, 16px) 0;
+  flex: 1 1 auto;
+  min-block-size: 0;
+  max-height: none;
+}
+[data-cui-comp="cui-section-menu"].cui-section-menu--fill .cui-section-menu__rail > .cui-section-menu__body { padding-block-end: var(--spacing-xl, 24px); }`)
 	for _, w := range swapWidths {
 		root := swapScope(`[data-cui-comp="cui-section-menu"]`, "cui-section-menu", w.w)
 		b.WriteString(sectionMenuSwap{root, w.maxw, w.minw}.css())
@@ -611,46 +1084,14 @@ func sectionMenuSwapCSS() string {
 	return b.String()
 }
 
-// sectionMenuSwap is one breakpoint's half of the sheet: the root
-// selector it scopes to and the widths either side of the swap.
 type sectionMenuSwap struct{ root, maxw, minw string }
 
-// css is the rail/trigger swap at one breakpoint. The scope sits in
-// :where(), so every swap weighs what the single 900px rule set did.
 func (w sectionMenuSwap) css() string {
 	return strings.NewReplacer("ROOT", w.root, "MAXW", w.maxw, "MINW", w.minw).Replace(`
-ROOT .cui-section-menu__rail { display: flex; flex-direction: column; gap: var(--spacing-md, 8px); }
 @media (max-width: MAXW) {
   ROOT .cui-section-menu__rail { display: none; }
 }
 @media (min-width: MINW) {
-  ROOT .cui-section-menu__rail {
-    position: sticky;
-    inset-block-start: calc(var(--ui-sticky-top, 0px) + var(--fui-section-menu-top, 1rem));
-    align-self: start;
-    max-height: calc(100vh - var(--ui-sticky-top, 0px) - var(--fui-section-menu-top, 1rem) - var(--spacing-md, 8px));
-  }
-  ROOT .cui-section-menu__filter { flex: 0 0 auto; }
-  ROOT .cui-section-menu__rail > .cui-section-menu__body {
-    flex: 1 1 auto;
-    min-block-size: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-width: thin;
-  }
-  /* FillColumn: the host pins the column, so the menu fills it and the
-     body scrolls inside, with no sticky offset or viewport cap of its
-     own. In a column that grows with the page, 100% resolves to auto.
-     The host column is drawn edge to edge, so the rail insets its
-     parts (the headers' backgrounds still reach the column's edges). */
   :where(ROOT).cui-section-menu--fill { display: flex; flex-direction: column; block-size: 100%; box-sizing: border-box; --cui-section-menu-inset: var(--ui-section-menu-inset, var(--spacing-lg, 16px)); --cui-section-menu-bg: var(--ui-section-menu-bg, var(--color-surface, #fff)); }
-  ROOT.cui-section-menu--fill .cui-section-menu__rail {
-    position: static;
-    padding-block: var(--spacing-lg, 16px) 0;
-    flex: 1 1 auto;
-    min-block-size: 0;
-    max-height: none;
-  }
-  ROOT.cui-section-menu--fill .cui-section-menu__rail > .cui-section-menu__body { padding-block-end: var(--spacing-xl, 24px); }
 }`)
 }

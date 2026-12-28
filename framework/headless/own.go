@@ -7,18 +7,9 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
-// Own marks every top-level element of h data-cui-internal. It is for
-// markup a component builds from its own config and hands to another
-// component as slot content: framework/ui's default banner glyph, a
-// form's submit row, a field's control. The receiving component cannot
-// tell that markup from a caller's, so the composer says it here, and
-// a slot whose content is wholly Own'd counts as the component's own
-// (see ownedSlot): the element holding it is marked too.
-//
-// Top-level text cannot carry an attribute and is left as it is, which
-// also leaves the slot reachable: a composer that wants its text
-// internal wraps it in an element first. Elements already marked are
-// left alone.
+// Own marks every top-level element of h data-cui-internal, leaving text and
+// marked elements as they are, so a slot holding only Own'd markup counts as
+// the component's own.
 func Own(h render.HTML) render.HTML {
 	s := string(h)
 	tags, _ := scanTop(s)
@@ -39,11 +30,11 @@ func Own(h render.HTML) render.HTML {
 	return render.HTML(b.String())
 }
 
-// ownedSlot reports whether slot content is wholly the composing
-// component's: at least one top-level element, every one of them
-// marked data-cui-internal, and no top-level text. A component marks
-// the element holding such a slot, because nothing in it is the
-// caller's.
+// OwnedSlot reports whether h consists exclusively of elements marked owned
+// via [Own] (data-cui-internal), matching the slot ownership rule used by
+// [Disclosure] and [Card].
+func OwnedSlot(h render.HTML) bool { return ownedSlot(h) }
+
 func ownedSlot(h render.HTML) bool {
 	tags, text := scanTop(string(h))
 	if len(tags) == 0 || text {
@@ -57,7 +48,6 @@ func ownedSlot(h render.HTML) bool {
 	return true
 }
 
-// internalIf returns own marked when on, own unchanged otherwise.
 func internalIf(on bool, own html.Attrs) html.Attrs {
 	if on {
 		return Internal(own)
@@ -65,124 +55,140 @@ func internalIf(on bool, own html.Attrs) html.Attrs {
 	return own
 }
 
-// topTag is one top-level start tag: end is the index of the '>' (or
-// the '/' of a self-closing "/>") where an attribute may be inserted.
+func allOwn(hs ...render.HTML) bool {
+	for _, h := range hs {
+		if h != "" && !ownedSlot(h) {
+			return false
+		}
+	}
+	return true
+}
+
 type topTag struct {
 	end    int
 	marked bool
 }
 
-// scanTop scans a rendered fragment and returns its top-level start
-// tags and whether any non-space text sits outside every element. It
-// reads the markup this repo's renderer writes: quoted attribute
-// values, void and self-closed elements, comments, and the raw-text
-// elements whose bodies are not markup.
 func scanTop(s string) (tags []topTag, text bool) {
 	depth := 0
 	for i := 0; i < len(s); {
-		switch {
-		case s[i] != '<' || i+1 >= len(s):
-			if depth == 0 && !isSpaceByte(s[i]) {
-				text = true
-			}
+		if s[i] != '<' || i+1 >= len(s) {
+			text = text || (depth == 0 && !isSpaceByte(s[i]))
 			i++
-		case strings.HasPrefix(s[i:], "<!--"):
-			end := strings.Index(s[i+4:], "-->")
-			if end < 0 {
-				return tags, text
-			}
-			i += 4 + end + 3
-		case s[i+1] == '/':
-			end := strings.IndexByte(s[i:], '>')
-			if end < 0 {
-				return tags, text
-			}
-			depth--
-			i += end + 1
-		case isTagStart(s[i+1]):
-			name, attrs, end, selfClose := scanStartTag(s, i)
-			if end < 0 {
-				return tags, text
-			}
-			if depth == 0 {
-				at := end
-				if selfClose {
-					at = end - 1
-				}
-				tags = append(tags, topTag{end: at, marked: attrs["data-cui-internal"]})
-			}
-			i = end + 1
-			if selfClose || isVoid(name) {
-				continue
-			}
-			if rawText(name) {
-				// Skip the body; the end tag's own case closes it.
-				close := strings.Index(strings.ToLower(s[i:]), "</"+name)
-				if close < 0 {
-					return tags, text
-				}
-				i += close
-			}
-			depth++
-		default:
-			if depth == 0 {
-				text = true
-			}
-			i++
+			continue
 		}
+		next, stop := scanTagAt(s, i, &depth, &tags, &text)
+		if stop {
+			return tags, text
+		}
+		i = next
 	}
 	return tags, text
 }
 
-// scanStartTag reads the start tag at s[i] ('<' then a letter). It
-// returns the lowercased name, the attribute names present, the index
-// of the closing '>' (-1 when unterminated), and whether it ends "/>".
-func scanStartTag(s string, i int) (name string, attrs map[string]bool, end int, selfClose bool) {
-	j := i + 1
-	for j < len(s) && !isSpaceByte(s[j]) && s[j] != '>' && s[j] != '/' {
-		j++
+func scanTagAt(s string, i int, depth *int, tags *[]topTag, text *bool) (int, bool) {
+	if strings.HasPrefix(s[i:], "<!--") {
+		end := strings.Index(s[i+4:], "-->")
+		return i + 4 + end + 3, end < 0
 	}
+	if s[i+1] == '/' {
+		end := strings.IndexByte(s[i:], '>')
+		*depth--
+		return i + end + 1, end < 0
+	}
+	if !isTagStart(s[i+1]) {
+		*text = *text || *depth == 0
+		return i + 1, false
+	}
+	return scanOpenTag(s, i, depth, tags)
+}
+
+func scanOpenTag(s string, i int, depth *int, tags *[]topTag) (int, bool) {
+	name, attrs, end, selfClose := scanStartTag(s, i)
+	if end < 0 {
+		return 0, true
+	}
+	if *depth == 0 {
+		at := end
+		if selfClose {
+			at = end - 1
+		}
+		*tags = append(*tags, topTag{end: at, marked: attrs["data-cui-internal"]})
+	}
+	next := end + 1
+	if selfClose || isVoid(name) {
+		return next, false
+	}
+	if rawText(name) {
+		close := strings.Index(strings.ToLower(s[next:]), "</"+name)
+		if close < 0 {
+			return 0, true
+		}
+		next += close
+	}
+	*depth++
+	return next, false
+}
+
+func scanStartTag(s string, i int) (name string, attrs map[string]bool, end int, selfClose bool) {
+	j := scanWord(s, i+1, false)
 	name = strings.ToLower(s[i+1 : j])
 	attrs = map[string]bool{}
 	for j < len(s) {
-		for j < len(s) && isSpaceByte(s[j]) {
-			j++
-		}
+		j = skipSpaceBytes(s, j)
 		if j >= len(s) {
 			return name, attrs, -1, false
 		}
-		switch s[j] {
-		case '>':
+		if s[j] == '>' {
 			return name, attrs, j, false
-		case '/':
+		}
+		if s[j] == '/' {
 			if j+1 < len(s) && s[j+1] == '>' {
 				return name, attrs, j + 1, true
 			}
 			j++
 			continue
 		}
-		k := j
-		for k < len(s) && !isSpaceByte(s[k]) && s[k] != '=' && s[k] != '>' && s[k] != '/' {
-			k++
-		}
+		k := scanWord(s, j, true)
 		attrs[strings.ToLower(s[j:k])] = true
-		j = k
-		if j < len(s) && s[j] == '=' {
-			j++
-			if j < len(s) && (s[j] == '"' || s[j] == '\'') {
-				close := strings.IndexByte(s[j+1:], s[j])
-				if close < 0 {
-					return name, attrs, -1, false
-				}
-				j += close + 2
-			} else {
-				for j < len(s) && !isSpaceByte(s[j]) && s[j] != '>' {
-					j++
-				}
-			}
+		j = scanAttrValue(s, k)
+		if j < 0 {
+			return name, attrs, -1, false
 		}
 	}
 	return name, attrs, -1, false
+}
+
+func skipSpaceBytes(s string, j int) int {
+	for j < len(s) && isSpaceByte(s[j]) {
+		j++
+	}
+	return j
+}
+
+func scanWord(s string, j int, stopOnEq bool) int {
+	for j < len(s) && !isSpaceByte(s[j]) && s[j] != '>' && s[j] != '/' && (!stopOnEq || s[j] != '=') {
+		j++
+	}
+	return j
+}
+
+func scanAttrValue(s string, j int) int {
+	if j >= len(s) || s[j] != '=' {
+		return j
+	}
+	j++
+	if j < len(s) && (s[j] == '"' || s[j] == '\'') {
+		close := strings.IndexByte(s[j+1:], s[j])
+		if close < 0 {
+			return -1
+		}
+		return j + close + 2
+	}
+	for j < len(s) && !isSpaceByte(s[j]) && s[j] != '>' {
+		j++
+	}
+	return j
 }
 
 func isTagStart(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }

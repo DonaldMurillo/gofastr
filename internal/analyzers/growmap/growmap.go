@@ -1,62 +1,20 @@
-// Package growmap catches a per-caller map on a long-lived struct that a
-// request grows and nothing bounds: no size cap and no time-driven sweep.
-//
-// The bug (d3cfff016, core/mcp): Server.resourceSubsBy recorded each
-// (caller, uri) subscription so an unsubscribe released only its own
-// caller's count. The caller is the TCP peer host for an anonymous
-// client, and subscribe needs no open stream, so nothing ever expired an
-// entry: a client with many addresses (an IPv6 prefix) minted a fresh
-// caller per address, and 5000 peers x 10 uris retained 50000 entries
-// while the shared per-uri count beside it held 10. The fix caps the
-// record across every caller (maxResourceSubscriptionPairs) with a
-// len(s.resourceSubsBy) check before the insert.
-//
-// It fires on a write that can add a key — `X.f[k] = v`, `X.f[k] op= v`,
-// `X.f[k]++` — to a map-typed struct field f, inside a function on a
-// request-dispatch path (one with a context.Context or *http.Request
-// parameter, or a literal inside one), when the key k derives from that
-// context or request: it names the ctx or the request (r.RemoteAddr, a
-// header, a cookie) directly, through a call that takes it
-// (subscriptionCaller(ctx), principal.From(ctx)), through a composite
-// literal field, or through locals assigned from any of those.
-//
-// Silent, each for a reason:
-//   - the package compares len(X.f) anywhere (with <, <=, >, >=, == or
-//     !=): a cap exists, the fix posture;
-//   - the package deletes from (or clears or reassigns) f in a
-//     time-driven function: one that starts a ticker or timer, or reads
-//     the clock or compares times (time.Now/Since/Until, Before/After/
-//     Sub) — a sweep or a TTL check. A function's name is no evidence:
-//     the pre-fix core/mcp had expireResourceSubsIfIdleLocked, which
-//     cleared the record only when the last SSE stream closed, and
-//     subscribe needs no stream. A delete driven by the caller
-//     (unsubscribe, logout) does not count either: the attacker never
-//     sends it;
-//   - the writing function defers a release of the same field (directly,
-//     or through a package function that names it: core/stream's
-//     `defer b.spliceSeatLocked(sub)`): the entry lives as long as the
-//     request or stream that made it, so it is bounded by the concurrent
-//     connections, which have caps of their own;
-//   - keys from the request BODY or route params: a body-keyed record
-//     is the same growth, but the rule keeps to the identity-derived key
-//     (who is asking), where the per-caller record lives; a body key is
-//     usually bounded by a registry the server owns;
-//   - map fields of a local struct value (a per-request accumulator dies
-//     with the request): only a field reached through a pointer receiver
-//     or a package-level variable is long-lived;
-//   - _test.go files.
-//
-// A map that is bounded by construction (keys from a closed set the
-// server mints) carries //gofastr:allow(growmap) <why>.
+// Package growmap reports a write that adds a key derived from the caller's
+// context or request to a map field of a long-lived struct when nothing in the
+// package bounds the map: no len cap, no time-driven sweep and no deferred
+// release. Refuse past a maximum or expire the entries on a ticker; a map
+// bounded by construction carries //gofastr:allow(growmap) <why>.
 package growmap
 
 import (
 	"go/ast"
 	"go/token"
 	"go/types"
-	"strings"
 
 	"golang.org/x/tools/go/analysis"
+
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/astx"
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/dominance"
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/pathflow"
 )
 
 var Analyzer = &analysis.Analyzer{
@@ -68,7 +26,7 @@ var Analyzer = &analysis.Analyzer{
 func run(pass *analysis.Pass) (any, error) {
 	var files []*ast.File
 	for _, f := range pass.Files {
-		if !strings.HasSuffix(pass.Fset.Position(f.Pos()).Filename, "_test.go") {
+		if !pathflow.IsTestFile(pass, f) {
 			files = append(files, f)
 		}
 	}
@@ -80,7 +38,7 @@ func run(pass *analysis.Pass) (any, error) {
 				switch be.Op {
 				case token.LSS, token.LEQ, token.GTR, token.GEQ, token.EQL, token.NEQ:
 					for _, side := range []ast.Expr{be.X, be.Y} {
-						if fv := lenOfField(pass, side); fv != nil {
+						if fv := lenOfField(pass, side); fv != nil && !lenVsZero(be) {
 							lenChecked[fv] = true
 						}
 					}
@@ -93,15 +51,10 @@ func run(pass *analysis.Pass) (any, error) {
 			if !ok || fd.Body == nil {
 				continue
 			}
-			if timeDriven(pass, fd.Body) {
-				markSweeps(pass, fd.Body, swept)
-			}
+			markSweeps(pass, fd.Body, swept)
 		}
 	}
 
-	// mentions: per package function, the map fields its body names, so
-	// a deferred call to a cleanup helper (b.spliceSeatLocked(sub)) counts
-	// as touching the field the helper releases.
 	mentions := map[*types.Func]map[*types.Var]bool{}
 	for _, f := range files {
 		for _, d := range f.Decls {
@@ -130,12 +83,20 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// fieldsNamed returns the struct fields body selects.
+func lenVsZero(be *ast.BinaryExpr) bool {
+	for _, side := range []ast.Expr{be.X, be.Y} {
+		if lit, ok := ast.Unparen(side).(*ast.BasicLit); ok && lit.Kind == token.INT && lit.Value == "0" {
+			return true
+		}
+	}
+	return false
+}
+
 func fieldsNamed(pass *analysis.Pass, body ast.Node) map[*types.Var]bool {
 	out := map[*types.Var]bool{}
 	ast.Inspect(body, func(n ast.Node) bool {
 		if sel, ok := n.(*ast.SelectorExpr); ok {
-			if fv := fieldOf(pass, sel); fv != nil {
+			if fv := astx.FieldOf(pass, sel); fv != nil {
 				out[fv] = true
 			}
 		}
@@ -144,11 +105,6 @@ func fieldsNamed(pass *analysis.Pass, body ast.Node) map[*types.Var]bool {
 	return out
 }
 
-// deferReleased returns the map fields a defer in body touches, directly
-// or through a same-package function it calls: an entry tied to the
-// request's own lifetime (released when the stream or request ends) is
-// bounded by the concurrent requests, not by the identities a caller
-// mints.
 func deferReleased(pass *analysis.Pass, body *ast.BlockStmt, mentions map[*types.Func]map[*types.Var]bool) map[*types.Var]bool {
 	out := map[*types.Var]bool{}
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -159,13 +115,8 @@ func deferReleased(pass *analysis.Pass, body *ast.BlockStmt, mentions map[*types
 		ast.Inspect(ds.Call, func(m ast.Node) bool {
 			switch x := m.(type) {
 			case *ast.SelectorExpr:
-				if fv := fieldOf(pass, x); fv != nil {
+				if fv := astx.FieldOf(pass, x); fv != nil {
 					out[fv] = true
-				}
-				if fn, ok := pass.TypesInfo.Uses[x.Sel].(*types.Func); ok {
-					for fv := range mentions[fn] {
-						out[fv] = true
-					}
 				}
 			case *ast.Ident:
 				if fn, ok := pass.TypesInfo.Uses[x].(*types.Func); ok {
@@ -181,7 +132,6 @@ func deferReleased(pass *analysis.Pass, body *ast.BlockStmt, mentions map[*types
 	return out
 }
 
-// identityParams returns the context.Context and *http.Request parameters.
 func identityParams(pass *analysis.Pass, ft *ast.FuncType) map[types.Object]bool {
 	out := map[types.Object]bool{}
 	for _, fl := range ft.Params.List {
@@ -202,28 +152,15 @@ func isIdentityType(t types.Type) bool {
 	if t == nil {
 		return false
 	}
-	if isNamed(t, "context", "Context") {
+	if astx.IsNamed(types.Unalias(t), "context", "Context") {
 		return true
 	}
-	if p, ok := t.(*types.Pointer); ok && isNamed(p.Elem(), "net/http", "Request") {
+	if p, ok := t.(*types.Pointer); ok && astx.IsNamed(types.Unalias(p.Elem()), "net/http", "Request") {
 		return true
 	}
 	return false
 }
 
-func isNamed(t types.Type, pkg, name string) bool {
-	n, ok := t.(*types.Named)
-	if !ok {
-		if a, ok := t.(*types.Alias); ok {
-			return isNamed(types.Unalias(a), pkg, name)
-		}
-		return false
-	}
-	return n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == pkg && n.Obj().Name() == name
-}
-
-// checkBody walks one function body; nested literals inherit the
-// enclosing identity roots and add their own.
 func checkBody(pass *analysis.Pass, body *ast.BlockStmt, roots map[types.Object]bool, lenChecked, swept, released, done map[*types.Var]bool) {
 	assigns := map[types.Object][]ast.Expr{}
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -238,7 +175,6 @@ func checkBody(pass *analysis.Pass, body *ast.BlockStmt, roots map[types.Object]
 					}
 				}
 			} else if len(s.Rhs) == 1 {
-				// v, ok := f(ctx): every left side takes the call.
 				for _, l := range s.Lhs {
 					if id, ok := l.(*ast.Ident); ok {
 						if obj := pass.TypesInfo.ObjectOf(id); obj != nil {
@@ -270,7 +206,7 @@ func checkBody(pass *analysis.Pass, body *ast.BlockStmt, roots map[types.Object]
 		if !derivesFrom(pass, idx.Index, roots, assigns, 0) {
 			return
 		}
-		done[fv] = true // one report per field: its first growing write
+		done[fv] = true
 		pass.Reportf(idx.Pos(), "%s grows by a key derived from the caller (context or request) and nothing bounds it: no len(%s) cap in the package and no time-driven sweep deletes from it, so a caller minting identities (peer addresses) grows it without limit; refuse past a max or expire it on a ticker", fv.Name(), fv.Name())
 	}
 
@@ -301,15 +237,10 @@ func checkBody(pass *analysis.Pass, body *ast.BlockStmt, roots map[types.Object]
 	})
 }
 
-// longLivedMapField returns f for X.f of map type, X a pointer (a
-// receiver, a shared struct) or a package-level variable's field.
 func longLivedMapField(pass *analysis.Pass, e ast.Expr) *types.Var {
+	fv := astx.FieldOf(pass, e)
 	sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
-	if !ok {
-		return nil
-	}
-	fv, ok := pass.TypesInfo.Uses[sel.Sel].(*types.Var)
-	if !ok || !fv.IsField() {
+	if fv == nil || !ok {
 		return nil
 	}
 	if _, ok := fv.Type().Underlying().(*types.Map); !ok {
@@ -327,9 +258,6 @@ func longLivedMapField(pass *analysis.Pass, e ast.Expr) *types.Var {
 	return nil
 }
 
-// derivesFrom reports whether e names an identity root, directly, through
-// a call or composite literal holding one, or through locals assigned
-// from one.
 func derivesFrom(pass *analysis.Pass, e ast.Expr, roots map[types.Object]bool, assigns map[types.Object][]ast.Expr, depth int) bool {
 	if depth > 6 || e == nil {
 		return false
@@ -367,7 +295,6 @@ func derivesFrom(pass *analysis.Pass, e ast.Expr, roots map[types.Object]bool, a
 	return found
 }
 
-// lenOfField returns f for len(X.f).
 func lenOfField(pass *analysis.Pass, e ast.Expr) *types.Var {
 	call, ok := ast.Unparen(e).(*ast.CallExpr)
 	if !ok || len(call.Args) != 1 {
@@ -380,52 +307,11 @@ func lenOfField(pass *analysis.Pass, e ast.Expr) *types.Var {
 	if b, ok := pass.TypesInfo.Uses[id].(*types.Builtin); !ok || b.Name() != "len" {
 		return nil
 	}
-	return fieldOf(pass, call.Args[0])
+	return astx.FieldOf(pass, call.Args[0])
 }
 
-func fieldOf(pass *analysis.Pass, e ast.Expr) *types.Var {
-	sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
-	if !ok {
-		return nil
-	}
-	fv, ok := pass.TypesInfo.Uses[sel.Sel].(*types.Var)
-	if !ok || !fv.IsField() {
-		return nil
-	}
-	return fv
-}
-
-// timeDriven reports whether body starts a ticker or timer, or reads
-// the clock or compares times (time.Now/Since/Until, a time.Time's
-// Before/After/Sub): the marks of a sweep or a TTL check. A function
-// named expire* that never looks at a clock is not one (core/mcp's
-// expireResourceSubsIfIdleLocked ran only when the last stream closed,
-// which is the bug d3cfff016 fixed).
-func timeDriven(pass *analysis.Pass, body *ast.BlockStmt) bool {
-	found := false
-	ast.Inspect(body, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok || found {
-			return !found
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		if fn, ok := pass.TypesInfo.Uses[sel.Sel].(*types.Func); ok && fn.Pkg() != nil && fn.Pkg().Path() == "time" {
-			switch fn.Name() {
-			case "NewTicker", "Tick", "AfterFunc", "NewTimer", "Now", "Since", "Until", "Before", "After", "Sub":
-				found = true
-			}
-		}
-		return true
-	})
-	return found
-}
-
-// markSweeps records the map fields a time-driven body deletes from,
-// clears or replaces.
 func markSweeps(pass *analysis.Pass, body *ast.BlockStmt, swept map[*types.Var]bool) {
+	parent := dominance.Parents(body)
 	ast.Inspect(body, func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.CallExpr:
@@ -437,13 +323,13 @@ func markSweeps(pass *analysis.Pass, body *ast.BlockStmt, swept map[*types.Var]b
 			if !ok || (b.Name() != "delete" && b.Name() != "clear") {
 				return true
 			}
-			if fv := fieldOf(pass, x.Args[0]); fv != nil {
+			if fv := astx.FieldOf(pass, x.Args[0]); fv != nil && timeDrivenAt(pass, parent, x) {
 				swept[fv] = true
 			}
 		case *ast.AssignStmt:
 			for _, l := range x.Lhs {
-				if fv := fieldOf(pass, l); fv != nil {
-					if _, ok := fv.Type().Underlying().(*types.Map); ok {
+				if fv := astx.FieldOf(pass, l); fv != nil {
+					if _, ok := fv.Type().Underlying().(*types.Map); ok && timeDrivenAt(pass, parent, x) {
 						swept[fv] = true
 					}
 				}
@@ -451,4 +337,168 @@ func markSweeps(pass *analysis.Pass, body *ast.BlockStmt, swept map[*types.Var]b
 		}
 		return true
 	})
+}
+
+func timeDrivenAt(pass *analysis.Pass, parent map[ast.Node]ast.Node, node ast.Node) bool {
+	var top ast.Node
+	for prev, n := node, parent[node]; n != nil; prev, n = n, parent[n] {
+		if _, ok := n.(*ast.BlockStmt); ok {
+			top = prev
+		}
+		switch a := n.(type) {
+		case *ast.IfStmt:
+			if timeCompares(pass, a.Cond) {
+				return true
+			}
+		case *ast.CommClause:
+			if timeChannelCase(pass, a.Comm) {
+				return true
+			}
+		case *ast.RangeStmt:
+			if clockChan(pass, a.X) {
+				return true
+			}
+		case *ast.ForStmt:
+			if clockGated(pass, a.Body, top) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func timeCompares(pass *analysis.Pass, cond ast.Expr) bool {
+	found := false
+	ast.Inspect(cond, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		fn, ok := pass.TypesInfo.Uses[sel.Sel].(*types.Func)
+		if !ok || fn.Pkg() == nil || fn.Pkg().Path() != "time" {
+			return true
+		}
+		switch fn.Name() {
+		case "Since", "Until", "Before", "After", "Sub",
+			"Now", "Unix", "UnixMicro", "UnixMilli", "UnixNano", "Compare":
+			found = true
+		}
+		return true
+	})
+	return found
+}
+
+func timeChannelCase(pass *analysis.Pass, comm ast.Stmt) bool {
+	var chans []ast.Expr
+	switch c := comm.(type) {
+	case *ast.AssignStmt:
+		for _, r := range c.Rhs {
+			if u, ok := r.(*ast.UnaryExpr); ok && u.Op == token.ARROW {
+				chans = append(chans, u.X)
+			}
+		}
+	case *ast.ExprStmt:
+		if u, ok := c.X.(*ast.UnaryExpr); ok && u.Op == token.ARROW {
+			chans = append(chans, u.X)
+		}
+	}
+	for _, ch := range chans {
+		if isTimeChan(pass.TypesInfo.TypeOf(ch)) {
+			return true
+		}
+	}
+	return false
+}
+
+func isTimeChan(t types.Type) bool {
+	ch, ok := t.Underlying().(*types.Chan)
+	if !ok {
+		return false
+	}
+	n, ok := ch.Elem().(*types.Named)
+	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "time" && n.Obj().Name() == "Time"
+}
+
+func clockChan(pass *analysis.Pass, e ast.Expr) bool {
+	switch x := ast.Unparen(e).(type) {
+	case *ast.SelectorExpr:
+		if x.Sel.Name != "C" {
+			return false
+		}
+		t := pass.TypesInfo.TypeOf(x.X)
+		if p, ok := t.(*types.Pointer); ok {
+			t = p.Elem()
+		}
+		n, ok := t.(*types.Named)
+		return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "time" && (n.Obj().Name() == "Ticker" || n.Obj().Name() == "Timer")
+	case *ast.CallExpr:
+		sel, ok := x.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return false
+		}
+		fn, ok := pass.TypesInfo.Uses[sel.Sel].(*types.Func)
+		return ok && fn.Pkg() != nil && fn.Pkg().Path() == "time" && (fn.Name() == "Tick" || fn.Name() == "After")
+	}
+	return false
+}
+
+func clockGated(pass *analysis.Pass, body *ast.BlockStmt, top ast.Node) bool {
+	for _, st := range body.List {
+		if st == top {
+			return false
+		}
+		switch x := st.(type) {
+		case *ast.ExprStmt, *ast.AssignStmt:
+			if timeChannelCase(pass, st) {
+				return true
+			}
+		case *ast.SelectStmt:
+			if selectWaitsOnClock(pass, x) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func selectWaitsOnClock(pass *analysis.Pass, sel *ast.SelectStmt) bool {
+	clock := false
+	for _, c := range sel.Body.List {
+		cc, ok := c.(*ast.CommClause)
+		if !ok {
+			continue
+		}
+		if cc.Comm != nil && timeChannelCase(pass, cc.Comm) {
+			clock = true
+			continue
+		}
+		if !leavesIteration(cc.Body) {
+			return false
+		}
+	}
+	return clock
+}
+
+func leavesIteration(list []ast.Stmt) bool {
+	if len(list) == 0 {
+		return false
+	}
+	switch x := list[len(list)-1].(type) {
+	case *ast.ReturnStmt:
+		return true
+	case *ast.BranchStmt:
+		return x.Tok == token.CONTINUE || x.Tok == token.GOTO || (x.Tok == token.BREAK && x.Label != nil)
+	case *ast.ExprStmt:
+		call, ok := x.X.(*ast.CallExpr)
+		if !ok {
+			return false
+		}
+		id, ok := call.Fun.(*ast.Ident)
+		return ok && id.Name == "panic"
+	}
+	return false
 }

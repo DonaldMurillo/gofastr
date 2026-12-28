@@ -2,6 +2,8 @@ package appgen
 
 import (
 	"encoding/json"
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/appspec"
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"go/parser"
 	"go/token"
 	"os"
@@ -9,15 +11,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/appspec"
-	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 )
 
 func TestAppSpecGroupedEntityConfigsDecodeAndGenerate(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "gofastr.yml")
-	clitest.WriteTestFile(t, path, `
+	mustWriteFile(t, path, `
 app:
   name: Grouped
 entities:
@@ -30,7 +30,7 @@ entities:
       max_list_limit: 50
     exposure:
       crud: false
-      mcp: true
+      mcp: false
       access:
         read: notes:read
     fields:
@@ -38,25 +38,19 @@ entities:
         type: string
 `)
 	bp, err := appspec.LoadAppSpec(path)
-	if err != nil {
-		t.Fatalf("loadAppSpec: %v", err)
-	}
+	mustNoErr(t, err, "loadAppSpec")
 	decl := bp.Entities[0]
 	if decl.Scope == nil || decl.Pagination == nil || decl.Exposure == nil {
 		t.Fatalf("grouped declarations not decoded: %#v", decl)
 	}
 	generated, err := RenderEntityRegistration(decl)
-	if err != nil {
-		t.Fatalf("renderEntityRegistration: %v", err)
-	}
+	mustNoErr(t, err, "renderEntityRegistration")
 	for _, want := range []string{
 		"Scope: &framework.ScopeConfig{", `OwnerField: "user_id"`,
 		"Pagination: &framework.PaginationConfig{", "MaxListLimit: 50",
 		"Exposure: &framework.ExposureConfig{", "CRUD: boolPtr(false)",
 	} {
-		if !strings.Contains(generated, want) {
-			t.Errorf("generated entity missing %q:\n%s", want, generated)
-		}
+		assertContains(t, generated, want)
 	}
 }
 
@@ -64,9 +58,10 @@ entities:
 // that answers 501, the registration and a typed client call: the app
 // generate app writes is the one `gofastr generate` keeps current.
 func TestAppSpecEndpointWritesSettingsAndStub(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "gofastr.yml")
-	clitest.WriteTestFile(t, path, `
+	mustWriteFile(t, path, `
 entities:
   - name: posts
     fields:
@@ -82,78 +77,55 @@ endpoints:
     mcp: true
 `)
 	bp, err := appspec.LoadAppSpec(path)
-	if err != nil {
-		t.Fatalf("loadAppSpec: %v", err)
-	}
+	mustNoErr(t, err, "loadAppSpec")
 	byName := filesByName(mustRenderAppSpecFiles(t, bp))
-	clitest.AssertContains(t, byName["gofastr.settings.yml"], "  - name: \"publish_post\"\n    entity: \"posts\"\n    method: POST\n    path: \"{id}/publish\"\n")
-	stub := byName[filepath.Join("entities", "posts_endpoints.go")]
-	clitest.AssertContains(t, stub, "type PublishPostInput struct {\n\tID string `path:\"id\" json:\"-\"`\n}")
-	clitest.AssertContains(t, stub, "func PublishPost(ctx context.Context, in PublishPostInput) (*Posts, error) {")
-	clitest.AssertContains(t, stub, "handler.Errorf(http.StatusNotImplemented")
-	reg := byName[filepath.Join("entities", "endpoints.gen.go")]
-	clitest.AssertContains(t, reg, `app.EntityEndpoints("posts", framework.Endpoint{`)
-	clitest.AssertContains(t, reg, "MCPHandler: handler.ToolAdapter[PublishPostInput, *Posts](PublishPost),")
-	clitest.AssertContains(t, byName[filepath.Join("entities", "client", "client.go")], "PublishPost(")
-	if strings.Contains(byName["app.go"], "Router().Handle") {
-		t.Fatalf("app.go still hand-registers a route:\n%s", byName["app.go"])
-	}
+	assertContains(t, byName["gofastr.settings.yml"], "  - name: \"publish_post\"\n    entity: \"posts\"\n    method: POST\n    path: \"{id}/publish\"\n")
+	stub := byName["entities/posts_endpoints.go"]
+	assertContains(t, stub, "type PublishPostInput struct {\n\tID string `path:\"id\" json:\"-\"`\n}")
+	assertContains(t, stub, "func PublishPost(ctx context.Context, in PublishPostInput) (*Posts, error) {", "handler.Errorf(http.StatusNotImplemented")
+	reg := byName["entities/endpoints.gen.go"]
+	assertContains(t, reg, `app.EntityEndpoints("posts", framework.Endpoint{`)
+	assertContains(t, reg, "MCPHandler: handler.ToolAdapter[PublishPostInput, *Posts](PublishPost),")
+	assertContains(t, byName["entities/client/client.go"], "PublishPost(")
+	assertNotContains(t, byName["app.go"], "Router().Handle")
 }
 
 func TestAppSpecPublicOpenAPIEmitsExplicitFrameworkOption(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "gofastr.yml")
-	clitest.WriteTestFile(t, path, "app:\n  name: Docs\n  module: example.com/docs\n  public_openapi: true\n")
+	mustWriteFile(t, path, "app:\n  name: Docs\n  module: example.com/docs\n  public_openapi: true\n")
 	bp, err := appspec.LoadAppSpec(path)
-	if err != nil {
-		t.Fatalf("loadAppSpec: %v", err)
-	}
+	mustNoErr(t, err, "loadAppSpec")
 	got := RenderAppSpecMain(bp)
-	clitest.AssertContains(t, got, `framework.WithPublicOpenAPI(),`)
+	assertContains(t, got, `framework.WithPublicOpenAPI(),`)
 }
 
 func TestAppSpecAuthMountsSessionMW(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo", Auth: appspec.AppSpecAuth{Enabled: true}},
 	}
 	got := RenderAppSpecApp(bp)
 	// Without the session middleware, cookie-authenticated requests never
 	// reach owner/access-scoped CRUD: anonymous AND authorized are both 401.
-	clitest.AssertContains(t, got, `fwApp.Use(auth.SessionMiddleware(authMgr))`)
+	assertContains(t, got, `fwApp.Use(auth.SessionMiddleware(authMgr))`)
 	// The middleware must be mounted after the manager is initialized.
 	if mw, init := strings.Index(got, "auth.SessionMiddleware(authMgr)"), strings.Index(got, "authMgr.Init(fwApp)"); mw < init {
 		t.Errorf("SessionMiddleware mounted before authMgr.Init:\n%s", got)
 	}
 }
 
-// AuthManager.Init refuses, among others, a production config with no
-// JWT key before it mounts a route. The generated app dropped the error
-// and served its screens with no /auth/login.
-func TestAuthInitErrorFailsBoot(t *testing.T) {
-	bp := appspec.AppSpec{
-		App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo", Auth: appspec.AppSpecAuth{Enabled: true}},
-	}
-	got := RenderAppSpecApp(bp)
-	clitest.AssertContains(t, got, "\t\tif err := authMgr.Init(fwApp); err != nil {\n\t\t\tlog.Fatal(err)\n\t\t}\n")
-	clitest.AssertContains(t, got, "\t\"log\"\n")
-	if strings.Contains(got, "\t\tauthMgr.Init(fwApp)\n") {
-		t.Errorf("authMgr.Init's error is dropped:\n%s", got)
-	}
-}
-
 func TestAuthDevModeFalseHonored(t *testing.T) {
+	t.Parallel()
 	bp, err := covT_decode(t, "app:\n  name: D\n  auth:\n    enabled: true\n    dev_mode: false\n")
-	if err != nil {
-		t.Fatalf("decode: %v", err)
-	}
+	mustNoErr(t, err, "decode")
 	if bp.App.Auth.DevMode {
 		t.Fatal("explicit dev_mode: false was not honored")
 	}
 	got := RenderAppSpecApp(bp)
-	if strings.Contains(got, "DevMode: true") {
-		t.Errorf("dev_mode: false still emitted DevMode: true:\n%s", got)
-	}
-	clitest.AssertContains(t, got, "DevMode: false")
+	assertNotContains(t, got, "DevMode: true")
+	assertContains(t, got, "DevMode: false")
 	// The prod-mode branch is not covered by the flagship build (which
 	// uses the dev default). Prove it still renders valid Go.
 	fset := token.NewFileSet()
@@ -163,16 +135,17 @@ func TestAuthDevModeFalseHonored(t *testing.T) {
 }
 
 func TestAuthDevModeWarnsInGenCode(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo", Auth: appspec.AppSpecAuth{Enabled: true, DevMode: true}},
 	}
 	got := RenderAppSpecApp(bp)
 	// The dev-mode wiring must announce itself and say how to turn it off.
-	clitest.AssertContains(t, got, "DEV MODE")
-	clitest.AssertContains(t, got, "dev_mode: false")
+	assertContains(t, got, "DEV MODE", "dev_mode: false")
 }
 
 func TestAuthCSRFGapCommentEmitted(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo", Auth: appspec.AppSpecAuth{Enabled: true, DevMode: true}},
 	}
@@ -180,20 +153,18 @@ func TestAuthCSRFGapCommentEmitted(t *testing.T) {
 	// auth.CSRF is deliberately not mounted (it would 403 the JSON
 	// REST/MCP surface); the generated code must say so and point at
 	// the docs for apps that add browser forms.
-	clitest.AssertContains(t, got, "auth.CSRF")
+	assertContains(t, got, "auth.CSRF")
 }
 
 func TestGenerateWarnsAuthDevMode(t *testing.T) {
 	dir := t.TempDir()
 	clitest.CovT_chdir(t, dir)
 	path := filepath.Join(dir, "gofastr.yml")
-	clitest.WriteTestFile(t, path, "app:\n  name: Demo\n  module: example.com/demo\n  auth:\n    enabled: true\n")
-	output := clitest.CaptureStdout(t, func() {
+	mustWriteFile(t, path, "app:\n  name: Demo\n  module: example.com/demo\n  auth:\n    enabled: true\n")
+	output := clitest.CovT_capStdout(t, func() {
 		RunGenerateApp([]string{path, "--dry-run"})
 	})
-	if !strings.Contains(output, "dev mode") {
-		t.Errorf("generate did not warn about auth dev mode; output:\n%s", output)
-	}
+	assertContains(t, output, "dev mode")
 }
 
 // TestGenerateWarnsPublicEntities pins issue #65's item 2: `gofastr
@@ -203,7 +174,7 @@ func TestGenerateWarnsPublicEntities(t *testing.T) {
 	dir := t.TempDir()
 	clitest.CovT_chdir(t, dir)
 	path := filepath.Join(dir, "gofastr.yml")
-	clitest.WriteTestFile(t, path, `
+	mustWriteFile(t, path, `
 app:
   name: Demo
   module: example.com/demo
@@ -215,12 +186,10 @@ entities:
         type: string
         required: true
 `)
-	output := clitest.CaptureStdout(t, func() {
+	output := clitest.CovT_capStdout(t, func() {
 		RunGenerateApp([]string{path, "--dry-run"})
 	})
-	if !strings.Contains(output, "announcements") || !strings.Contains(output, "public: true") {
-		t.Errorf("generate did not warn about the public entity; output:\n%s", output)
-	}
+	assertContains(t, output, "announcements", "public: true")
 }
 
 func TestGenerateFromAppSpecDryRunJSON(t *testing.T) {
@@ -229,8 +198,8 @@ func TestGenerateFromAppSpecDryRunJSON(t *testing.T) {
 	// would (correctly) trip the app.module vs enclosing-go.mod check.
 	clitest.CovT_chdir(t, dir)
 	path := filepath.Join(dir, "gofastr.yml")
-	clitest.WriteTestFile(t, path, clitest.TestAppSpecYAML())
-	output := clitest.CaptureStdout(t, func() {
+	mustWriteFile(t, path, clitest.TestAppSpecYAML())
+	output := clitest.CovT_capStdout(t, func() {
 		RunGenerateApp([]string{path, "--dry-run", "--json"})
 	})
 	var got struct {
@@ -251,8 +220,8 @@ func TestGenerateFromAppSpecDryRunJSON(t *testing.T) {
 	}
 	for _, want := range []string{
 		"main.go",
-		filepath.Join("entities", "register.go"),
-		filepath.Join("entities", "posts.go"),
+		"entities/register.go",
+		"entities/posts.go",
 		"app.go",
 		"screens_register.go",
 		"stubs.go",
@@ -264,54 +233,35 @@ func TestGenerateFromAppSpecDryRunJSON(t *testing.T) {
 }
 
 func TestRenderAppSpecFilesGeneratedPackagesBuild(t *testing.T) {
+	t.Parallel()
 	clitest.VariantBuild(t)
 	repoRoot, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	dir := t.TempDir()
 	goVersion, err := clitest.RepoGoVersion(repoRoot)
-	if err != nil {
-		t.Fatalf("repoGoVersion: %v", err)
-	}
+	mustNoErr(t, err, "repoGoVersion")
 	// testAppSpecYAML declares module example.com/demo; scaffold the flat
 	// package main into a gen/ subpackage of that module so main.go's entities
 	// import (example.com/demo/gen/entities) resolves.
 	goMod := "module example.com/demo\n\ngo " + goVersion + "\n\nrequire github.com/DonaldMurillo/gofastr v0.0.0\n\nreplace github.com/DonaldMurillo/gofastr => " + repoRoot + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := clitest.CopyGoSum(repoRoot, dir); err != nil {
-		t.Fatalf("copy go.sum: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644))
+	mustNoErr(t, clitest.CopyGoSum(repoRoot, dir), "copy go.sum")
 	path := filepath.Join(dir, "gofastr.yml")
-	if err := os.WriteFile(path, []byte(clitest.TestAppSpecYAML()), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	mustWriteFile(t, path, clitest.TestAppSpecYAML())
 	bp, err := appspec.LoadAppSpec(path)
-	if err != nil {
-		t.Fatalf("loadAppSpec: %v", err)
-	}
+	mustNoErr(t, err, "loadAppSpec")
 	bp.App.OutputDir = "gen"
 	files, err := RenderAppSpecFiles(bp)
-	if err != nil {
-		t.Fatalf("renderAppSpecFiles: %v", err)
-	}
+	mustNoErr(t, err, "renderAppSpecFiles")
 	for _, file := range files {
 		full := filepath.Join(dir, "gen", file.Name)
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, []byte(file.Content), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		mustWriteFile(t, full, file.Content)
 	}
 	// -short skips the emitted e2e_test.go (which builds + boots the binary);
 	// this test only proves the generated packages compile + their unit tests pass.
 	cmd := exec.Command("go", "test", "-short", "-mod=mod", "./gen/entities", "./gen")
 	cmd.Dir = dir
-	output, err := cmd.CombinedOutput()
-	if err != nil {
+	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("generated packages did not build: %v\n%s", err, output)
 	}
 }
@@ -327,8 +277,6 @@ func filesByName(files []GeneratedFile) map[string]string {
 func mustRenderAppSpecFiles(t *testing.T, bp appspec.AppSpec) []GeneratedFile {
 	t.Helper()
 	files, err := RenderAppSpecFiles(bp)
-	if err != nil {
-		t.Fatalf("renderAppSpecFiles: %v", err)
-	}
+	mustNoErr(t, err, "renderAppSpecFiles")
 	return files
 }

@@ -1,84 +1,47 @@
-// Package helper isolates provider credentials behind a small
-// surface: callers ask for a *http.Header populated with Authorization
-// (and any other secret headers) for a given provider+account; they
-// never see the raw token.
-//
-// The interface (Helper) admits two implementations:
-//
-//  1. InProcess, default for v0.1: the helper runs in the same
-//     process, reading from credstore.Store. Convenient for boot
-//     and tests; the agent's Bash tool can still in principle
-//     exfiltrate by reading the same credstore file (defense in
-//     depth comes from the Bash blocklist + redaction middleware).
-//
-//  2. Subprocess, landed in a later phase: a separate process
-//     holding tokens and serving sign-requests over a Unix socket.
-//     Agent has no in-memory access to tokens.
-//
-// Tracked under operations hardening in the roadmap.
+// Package helper attaches stored provider credentials to outbound HTTP requests.
 package helper
 
 import (
+	"cmp"
 	"errors"
 	"net/http"
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/provider/credstore"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/provider/internal/openai"
 )
 
-// Helper attaches secret headers to outbound provider requests.
-type Helper interface {
-	// AttachAuth populates req.Header with Authorization (and any
-	// other provider-specific secret headers) for the given account.
-	// Returns ErrUnknownProvider if the account is not present.
-	AttachAuth(req *http.Request, provider, account string) error
+// ErrUnknownProvider is returned by AttachAuth for a provider the helper cannot sign.
+var ErrUnknownProvider = errors.New("helper: unknown provider")
 
-	// Heartbeat reports whether the helper is alive. Used by the
-	// /health slash command + supervisor.
-	Heartbeat() error
-}
-
-// InProcess is the v0.1 same-process implementation backed by
-// credstore.Store. Concurrency-safe.
-type InProcess struct {
-	store credstore.Store
-
-	mu sync.RWMutex
-}
+type (
+	// Helper attaches secret headers to outbound provider requests and reports liveness via Heartbeat.
+	Helper interface {
+		AttachAuth(req *http.Request, provider, account string) error
+		Heartbeat() error
+	}
+	// InProcess is a Helper backed by a credstore.Store in the same process; it is safe for concurrent use.
+	InProcess struct {
+		store credstore.Store
+		mu    sync.RWMutex
+	}
+)
 
 // NewInProcess returns an InProcess Helper.
-func NewInProcess(store credstore.Store) *InProcess {
-	return &InProcess{store: store}
-}
+func NewInProcess(store credstore.Store) *InProcess { return &InProcess{store: store} }
+func (h *InProcess) Heartbeat() error               { return nil }
 
-// AttachAuth implements Helper.
-//
-// For OpenAI-compatible providers (openrouter, zai) the secret is the
-// bearer token. Copilot will land in v0.2 with its own header set
-// derived from the exchanged Copilot internal token.
+// AttachAuth signs openrouter and zai with a bearer token and returns ErrUnknownProvider for any other provider.
 func (h *InProcess) AttachAuth(req *http.Request, provider, account string) error {
-	if account == "" {
-		account = "default"
+	if provider != "openrouter" && provider != "zai" {
+		return ErrUnknownProvider
 	}
 	h.mu.RLock()
-	defer h.mu.RUnlock()
-	secret, err := h.store.Get(provider, account)
+	secret, err := h.store.Get(provider, cmp.Or(account, "default"))
+	h.mu.RUnlock()
 	if err != nil {
 		return err
 	}
-	switch provider {
-	case "openrouter", "zai":
-		req.Header.Set("Authorization", "Bearer "+secret)
-		return nil
-	}
-	return ErrUnknownProvider
+	openai.SetBearer(req.Header, secret)
+	return nil
 }
-
-// Heartbeat implements Helper. InProcess always returns nil, the
-// "helper" is just a method receiver, so it's healthy as long as the
-// host process is.
-func (h *InProcess) Heartbeat() error { return nil }
-
-// ErrUnknownProvider is returned when AttachAuth is asked for a
-// provider the helper doesn't know how to authenticate.
-var ErrUnknownProvider = errors.New("helper: unknown provider")

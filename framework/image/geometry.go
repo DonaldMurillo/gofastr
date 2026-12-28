@@ -3,30 +3,37 @@ package image
 import (
 	"fmt"
 	stdimage "image"
+	"image/draw"
 	"math"
 	"math/bits"
 
-	"golang.org/x/image/draw"
+	"github.com/DonaldMurillo/gofastr/framework/internal/exif"
+)
+
+type filterKind uint8
+
+const (
+	filterCatmullRom filterKind = iota
+	filterNearest
+	filterBiLinear
+	filterApproxBiLinear
 )
 
 // Filter selects a resampling kernel for Resize.
 type Filter struct {
-	name   string
-	interp draw.Interpolator
+	name string
+	kind filterKind
 }
 
-// Name returns the filter's identifier (useful for logging).
+// Name returns the filter's identifier.
 func (f Filter) Name() string { return f.name }
 
-// Resampling kernels. x/image/draw does not ship a Lanczos kernel, so
-// Lanczos3 and Lanczos2 are aliases for the highest-quality interpolators
-// available pure-Go (CatmullRom and BiLinear respectively). Names mirror
-// Bun.Image so callers porting from a JS pipeline find what they expect.
+// Resampling kernels. Lanczos3 is CatmullRom and Lanczos2 is BiLinear.
 var (
-	Nearest        = Filter{"nearest", draw.NearestNeighbor}
-	BiLinear       = Filter{"bilinear", draw.BiLinear}
-	ApproxBiLinear = Filter{"approx-bilinear", draw.ApproxBiLinear}
-	CatmullRom     = Filter{"catmull-rom", draw.CatmullRom}
+	Nearest        = Filter{"nearest", filterNearest}
+	BiLinear       = Filter{"bilinear", filterBiLinear}
+	ApproxBiLinear = Filter{"approx-bilinear", filterApproxBiLinear}
+	CatmullRom     = Filter{"catmull-rom", filterCatmullRom}
 	Lanczos3       = CatmullRom
 	Lanczos2       = BiLinear
 )
@@ -35,14 +42,11 @@ var (
 type Fit int
 
 const (
-	// FitFill stretches the source to fill the target exactly. May change
-	// aspect ratio. Default.
+	// FitFill stretches the source to the target exactly. Default.
 	FitFill Fit = iota
-	// FitInside fits the source within the target while preserving aspect
-	// ratio; output may be smaller than the target on one axis.
+	// FitInside keeps the aspect ratio inside the target box.
 	FitInside
-	// FitOutside fills the target while preserving aspect ratio; output
-	// may exceed the target on one axis.
+	// FitOutside keeps the aspect ratio and covers the target box.
 	FitOutside
 )
 
@@ -55,26 +59,17 @@ type resizeOpts struct {
 	withoutEnlarge bool
 }
 
-// WithFilter selects the resampling kernel. Default is Lanczos3 (CatmullRom).
+// WithFilter selects the resampling kernel, Lanczos3 by default.
 func WithFilter(f Filter) ResizeOption { return func(o *resizeOpts) { o.filter = f } }
 
-// WithFit selects the fit strategy. Default is FitFill.
+// WithFit selects the fit, FitFill by default.
 func WithFit(f Fit) ResizeOption { return func(o *resizeOpts) { o.fit = f } }
 
-// WithoutEnlargement skips the resize when the target would enlarge the
-// source on either axis (mirrors Sharp / Bun.Image semantics).
+// WithoutEnlargement skips a resize that would enlarge either axis.
 func WithoutEnlargement() ResizeOption { return func(o *resizeOpts) { o.withoutEnlarge = true } }
 
-// Resize returns a new *Image scaled to the target box. If height is
-// 0 or negative it is computed from width preserving aspect; same for
-// width when height is 0 or negative. Width and height both 0 (or
-// both negative) return the source unchanged. Use Sharp-style "skip
-// if larger than source" via WithoutEnlargement().
-//
-// A target whose area exceeds the image's MaxPixels (Config.MaxPixels,
-// else DefaultMaxPixels) panics with an error wrapping
-// ErrTargetTooLarge, since Resize returns no error. VariantSet.Process,
-// VariantSet.ProcessTo and Placeholder check first and return it.
+// Resize scales to the target box, deriving a side of 0 or less from the
+// other. It panics with ErrTargetTooLarge past MaxPixels.
 func (i *Image) Resize(width, height int, opts ...ResizeOption) *Image {
 	o := resizeOpts{filter: Lanczos3, fit: FitFill}
 	for _, fn := range opts {
@@ -88,11 +83,10 @@ func (i *Image) Resize(width, height int, opts ...ResizeOption) *Image {
 		return i
 	}
 	dst := stdimage.NewRGBA(stdimage.Rect(0, 0, tw, th))
-	o.filter.interp.Scale(dst, dst.Bounds(), i.img, i.img.Bounds(), draw.Src, nil)
+	o.filter.kind.scaleRGBA(dst, i.img)
 	return i.derive(dst)
 }
 
-// checkResize reports the error Resize would panic with for this target.
 func (i *Image) checkResize(width, height int, opts ...ResizeOption) error {
 	o := resizeOpts{filter: Lanczos3, fit: FitFill}
 	for _, fn := range opts {
@@ -102,7 +96,6 @@ func (i *Image) checkResize(width, height int, opts ...ResizeOption) error {
 	return err
 }
 
-// maxPixels is the area cap for this image's resize targets.
 func (i *Image) maxPixels() int64 {
 	if i.cfg.MaxPixels > 0 {
 		return i.cfg.MaxPixels
@@ -110,9 +103,6 @@ func (i *Image) maxPixels() int64 {
 	return DefaultMaxPixels
 }
 
-// resizeBox is Resize's target size: keep reports that the source is
-// returned unchanged. The aspect and fit arithmetic cannot overflow, and
-// an area past maxPixels is ErrTargetTooLarge.
 func (i *Image) resizeBox(width, height int, o resizeOpts) (tw, th int, keep bool, err error) {
 	sb := i.img.Bounds()
 	sw, sh := sb.Dx(), sb.Dy()
@@ -126,6 +116,7 @@ func (i *Image) resizeBox(width, height int, o resizeOpts) (tw, th int, keep boo
 		return 0, 0, false, fmt.Errorf("%w: %dx%d from %dx%d, MaxPixels %d", ErrTargetTooLarge, width, height, sw, sh, i.maxPixels())
 	}
 	var ok bool
+	derived := width <= 0 || height <= 0
 	if width <= 0 {
 		if width, ok = mulDiv(sw, height, sh); !ok {
 			return tooLarge()
@@ -136,20 +127,24 @@ func (i *Image) resizeBox(width, height int, o resizeOpts) (tw, th int, keep boo
 		}
 	}
 	tw, th = width, height
-	if o.fit == FitInside || o.fit == FitOutside {
-		sx := float64(tw) / float64(sw)
-		sy := float64(th) / float64(sh)
-		s := min(sx, sy)
-		if o.fit == FitOutside {
-			s = max(sx, sy)
+	if !derived && (o.fit == FitInside || o.fit == FitOutside) {
+		byWidth, fits := mulDiv(sh, width, sw)
+		if o.fit == FitInside {
+			if fits && byWidth <= height {
+				th = byWidth
+			} else if tw, ok = mulDiv(sw, height, sh); !ok {
+				return tooLarge()
+			}
+		} else {
+			if !fits {
+				return tooLarge()
+			}
+			if byWidth >= height {
+				th = byWidth
+			} else if tw, ok = mulDiv(sw, height, sh); !ok {
+				return tooLarge()
+			}
 		}
-		fw, fh := float64(sw)*s, float64(sh)*s
-		// A side past the cap is an area past it (the other side is at
-		// least 1), and checking first keeps the int conversion in range.
-		if limit := float64(i.maxPixels()); fw > limit || fh > limit {
-			return tooLarge()
-		}
-		tw, th = int(fw), int(fh)
 	}
 	if o.withoutEnlarge && (tw > sw || th > sh) {
 		return 0, 0, true, nil
@@ -161,14 +156,11 @@ func (i *Image) resizeBox(width, height int, o resizeOpts) (tw, th int, keep boo
 	return tw, th, false, nil
 }
 
-// areaWithin reports whether a w×h box (both positive) holds at most
-// limit pixels, without overflowing.
 func areaWithin(w, h int, limit int64) bool {
 	hi, lo := bits.Mul64(uint64(w), uint64(h))
 	return hi == 0 && lo <= uint64(limit)
 }
 
-// mulDiv is a*b/c for positive ints, false when the result overflows int.
 func mulDiv(a, b, c int) (int, bool) {
 	hi, lo := bits.Mul64(uint64(a), uint64(b))
 	if hi >= uint64(c) {
@@ -181,8 +173,7 @@ func mulDiv(a, b, c int) (int, bool) {
 	return int(q), true
 }
 
-// Rotate returns a new *Image rotated by 0/90/180/270 degrees clockwise.
-// Other values are normalised modulo 360 and rounded down to the nearest 90.
+// Rotate rotates clockwise by degrees rounded down to a multiple of 90.
 func (i *Image) Rotate(degrees int) *Image {
 	n := ((degrees % 360) + 360) % 360
 	n = (n / 90) * 90
@@ -244,43 +235,14 @@ func (i *Image) Flop() *Image {
 	return i.derive(dst)
 }
 
-// AutoOrient applies the EXIF orientation tag from decode time, if
-// any, and clears it. Safe to call when no orientation is known. On
-// the no-op path (orient ≤ 1, or no EXIF metadata) the returned
-// *Image shares the underlying image.Image with the receiver. If a
-// caller plans to mutate via GoImage(), they should clone first.
-//
-// EXIF tag values:
-//
-//	1: identity                 5: transpose (rotate 90 then flop)
-//	2: flop                     6: rotate 90 CW
-//	3: rotate 180               7: transverse (rotate 270 then flop)
-//	4: flip                     8: rotate 270 CW
+// AutoOrient applies and clears the EXIF orientation from decode.
 func (i *Image) AutoOrient() *Image {
 	if i.orient <= 1 {
 		out := i.derive(i.img)
 		out.orient = 0
 		return out
 	}
-	var out *Image
-	switch i.orient {
-	case 2:
-		out = i.Flop()
-	case 3:
-		out = i.Rotate(180)
-	case 4:
-		out = i.Flip()
-	case 5:
-		out = i.Rotate(90).Flop()
-	case 6:
-		out = i.Rotate(90)
-	case 7:
-		out = i.Rotate(270).Flop()
-	case 8:
-		out = i.Rotate(270)
-	default:
-		out = i.derive(i.img)
-	}
+	out := i.derive(exif.Orient(i.img, i.orient, func(r stdimage.Rectangle) draw.Image { return stdimage.NewRGBA(r) }))
 	out.orient = 0
 	return out
 }

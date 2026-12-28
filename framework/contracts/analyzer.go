@@ -2,7 +2,6 @@ package contracts
 
 import (
 	"fmt"
-	"maps"
 	"runtime"
 	"slices"
 	"sort"
@@ -11,18 +10,14 @@ import (
 	"time"
 )
 
-// Analyzer is one detector. It is a struct rather than an interface for
-// the same reason golang.org/x/tools/go/analysis uses one: the interesting
-// part is the data (which rules can this emit), and a struct keeps that
-// declaration next to the function instead of scattered across methods.
+// Analyzer is one detector: a name, the rules it may emit, and a Run.
 type Analyzer struct {
 	// Name is the stable identifier used by `--analyzer` and in timings.
 	Name string
 	// Doc is one line describing what the analyzer looks at.
 	Doc string
-	// Rules are the IDs this analyzer may emit. [Run] rejects a
-	// diagnostic naming any other rule. An analyzer cannot smuggle in an
-	// undocumented finding, which is what keeps the catalog honest.
+	// Rules are the IDs this analyzer may emit. [Run] drops a diagnostic
+	// naming any other rule and reports it as an analyzer error.
 	Rules []string
 	// Run inspects the pass. Returning an error aborts only this
 	// analyzer; the rest of the run continues and the error is reported.
@@ -48,9 +43,8 @@ var (
 	analyzers  = map[string]*Analyzer{}
 )
 
-// Register adds analyzers to the process-wide set. Panics on a duplicate
-// name or a rule the catalog does not know. Both are wiring errors that
-// belong at init, not in a user's terminal.
+// Register adds analyzers to the process-wide set. It panics on a missing
+// name or Run, no rules, a duplicate name, or a rule the catalog lacks.
 func Register(as ...*Analyzer) {
 	analyzerMu.Lock()
 	defer analyzerMu.Unlock()
@@ -79,17 +73,34 @@ func Register(as ...*Analyzer) {
 // Analyzers returns every registered analyzer, name-sorted.
 func Analyzers() []*Analyzer {
 	analyzerMu.RLock()
-	defer analyzerMu.RUnlock()
-	return slices.SortedFunc(maps.Values(analyzers), func(a, b *Analyzer) int {
-		return strings.Compare(a.Name, b.Name)
-	})
+	out := make([]*Analyzer, 0, len(analyzers))
+	for _, a := range analyzers {
+		out = append(out, a)
+	}
+	analyzerMu.RUnlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }
 
-// RunOptions narrows a run. Both filters are additive-empty: an empty
-// slice means "everything", which is the strict default.
+// HasAnalyzerRuleMatching reports whether any registered analyzer declares a rule
+// matching pred, without allocating or reflecting on *Analyzer slices.
+func HasAnalyzerRuleMatching(pred func(string) bool) bool {
+	analyzerMu.RLock()
+	defer analyzerMu.RUnlock()
+	for _, a := range analyzers {
+		for _, id := range a.Rules {
+			if pred(id) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// RunOptions narrows a run. An empty filter means everything.
 type RunOptions struct {
-	// Capabilities restricts the run to analyzers covering at least one
-	// of these. Empty runs them all.
+	// Capabilities restricts rule findings to these capabilities and meta.
+	// Empty includes all capabilities.
 	Capabilities []Capability
 	// Analyzers restricts the run by analyzer name. Empty runs them all.
 	Analyzers []string
@@ -98,33 +109,17 @@ type RunOptions struct {
 }
 
 func (o RunOptions) wants(a *Analyzer) bool {
-	if len(o.Analyzers) > 0 {
-		found := false
-		for _, name := range o.Analyzers {
-			if name == a.Name {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return false
-		}
+	if len(o.Analyzers) > 0 && !slices.Contains(o.Analyzers, a.Name) {
+		return false
 	}
-	if len(o.Capabilities) == 0 {
-		return true
-	}
-	for _, want := range o.Capabilities {
-		for _, have := range a.Capabilities() {
-			if have == want {
-				return true
-			}
-		}
-	}
-	return false
+	return len(o.Capabilities) == 0 || slices.ContainsFunc(a.Capabilities(), o.includesCapability)
 }
 
-// AnalyzerTiming records how long one analyzer took, for `--json` output
-// and for finding the analyzer that made the pipeline slow.
+func (o RunOptions) includesCapability(cap Capability) bool {
+	return cap == CapMeta || len(o.Capabilities) == 0 || slices.Contains(o.Capabilities, cap)
+}
+
+// AnalyzerTiming records how long one analyzer took and what it found.
 type AnalyzerTiming struct {
 	Name        string        `json:"name"`
 	Duration    time.Duration `json:"-"`
@@ -135,36 +130,16 @@ type AnalyzerTiming struct {
 
 // Run executes the selected analyzers against the pass and assembles a
 // [Report]: diagnostics normalized against the catalog, relaxed by config,
-// filtered by suppression, deduplicated, and sorted.
+// filtered by suppression, deduplicated, and sorted. It errors when no
+// analyzer is registered, the pass found no files or could not read some,
+// or an unknown analyzer name is requested.
 func Run(p *Pass, opts RunOptions) (*Report, error) {
-	if p == nil {
-		return nil, fmt.Errorf("contracts: nil pass")
+	if err := runnable(p); err != nil {
+		return nil, err
 	}
-	// Analyzers self-register from an init() in
-	// framework/contracts/analyzers, so a binary that never imports that
-	// package has an empty registry. Running zero analyzers produces zero
-	// diagnostics, which is indistinguishable from a clean tree. The
-	// worst possible failure for a tool whose whole job is saying "this
-	// is fine". Refuse instead.
-	if len(Analyzers()) == 0 {
-		return nil, fmt.Errorf(`contracts: no analyzers registered: import _ "github.com/DonaldMurillo/gofastr/framework/contracts/analyzers" in the binary that calls Run`)
-	}
-	selected := make([]*Analyzer, 0)
-	for _, a := range Analyzers() {
-		if opts.wants(a) {
-			selected = append(selected, a)
-		}
-	}
-	if len(opts.Analyzers) > 0 {
-		known := map[string]bool{}
-		for _, a := range Analyzers() {
-			known[a.Name] = true
-		}
-		for _, name := range opts.Analyzers {
-			if !known[name] {
-				return nil, fmt.Errorf("unknown analyzer %q: run `gofastr verify --list` to see the catalog", name)
-			}
-		}
+	selected, err := selectAnalyzers(opts)
+	if err != nil {
+		return nil, err
 	}
 
 	// Coverage evidence is specific to this run. A reused Pass must not
@@ -176,15 +151,11 @@ func Run(p *Pass, opts RunOptions) (*Report, error) {
 	}
 	start := time.Now()
 	raw, timings := runAll(p, selected, opts.Parallel)
+	sup := collectSuppressions(p)
 
 	report := &Report{
-		Root:         p.Root,
-		ConfigPath:   p.Config.Path,
-		Unparsed:     len(p.Unparsed()),
-		Capabilities: opts.Capabilities,
-		Timings:      timings,
-		FailOn:       p.Config.FailOn,
-		Relaxations:  p.Config.Relaxations(),
+		Root: p.Root, ConfigPath: p.Config.Path, Unparsed: len(p.Unparsed()),
+		Capabilities: opts.Capabilities, Timings: timings, FailOn: p.Config.FailOn, Relaxations: p.Config.Relaxations(),
 	}
 	for _, t := range timings {
 		if t.Error != "" {
@@ -192,205 +163,185 @@ func Run(p *Pass, opts RunOptions) (*Report, error) {
 		}
 	}
 
-	sup := collectSuppressions(p)
-	raw = append(raw, sup.issues...)
-
-	// active decides which rules this run actually evaluated. A stale
-	// suppression is only reportable for a rule that ran. Otherwise
-	// `gofastr verify routing` would flag every accessibility suppression
-	// in the tree as dead.
-	active := func(r Rule) bool {
-		if !p.Config.Enabled(r) {
-			return false
-		}
-		for _, a := range selected {
-			for _, id := range a.Rules {
-				if id == r.ID {
-					return true
-				}
-			}
-		}
-		return r.Capability == CapMeta
-	}
-
+	settle := settlement{pass: p, opts: opts, sup: sup, report: report}
 	kept := make([]Diagnostic, 0, len(raw))
-	for _, d := range raw {
-		rule, ok := LookupRule(d.RuleID)
-		if !ok {
-			report.Errors = append(report.Errors,
-				fmt.Sprintf("diagnostic references unknown rule %q at %s", d.RuleID, d.Location()))
-			continue
-		}
-		sev := p.Config.SeverityFor(rule)
-		if sev == SeverityOff {
-			continue
-		}
-		if p.Config.ExemptFor(rule, d.File) {
-			continue
-		}
-		if sup.suppressed(d, rule) {
-			// Every suppressed finding keeps its (rule, file) identity so
-			// the baseline can treat its slot as occupied. Deliberately
-			// NOT filtered by the current fail floor: the baseline being
-			// applied may have been recorded under a different one (a
-			// --strict lane records warn entries a non-strict run still
-			// applies), and a slot is a slot. An unclaimed one absorbs
-			// the next new finding whatever severity it carries. Claims
-			// for rules the baseline never recorded are simply no-ops.
-			report.noteSuppressed(rule.ID, d.File)
-			continue
-		}
-		d.Slug = rule.Slug
-		d.Capability = rule.Capability
-		d.Severity = sev
-		if d.Suggestion == "" {
-			d.Suggestion = rule.Fix
-		}
-		if d.Snippet == "" && d.Line > 0 && !d.RedactSnippet {
-			d.Snippet = p.Line(d.File, d.Line)
-		}
-		ruleCopy := rule
-		d.Rule = &ruleCopy
-		kept = append(kept, d)
-	}
-
-	// Stale suppressions are computed after the filtering loop, when every
-	// directive that matched something has been marked used. Their
-	// findings then go through the SAME contract as every other finding.
-	// Exemptions apply, and a `//gofastr:allow(GOFASTR0002)` waives one.
-	// Skipping those checks made the meta rule the one rule in the
-	// catalog that could not be waived locally, with the waiver itself
-	// reported stale. Two passes because consuming a waiver marks that
-	// directive used: the first pass consumes, the recompute drops the
-	// now-used waivers from the candidate set, and the second pass emits
-	// what survives.
-	//
-	// Consumption is deliberately eager, before the staleReportable
-	// check, so a waiver is marked used even on a capability-narrowed
-	// run where its stale finding would not have been reportable. The
-	// cost is a Suppressed counter that can include those waivers; the
-	// alternative leaves the waiver unused and reports IT stale on the
-	// next full run, which is worse than an over-count.
-	for _, d := range sup.stale(p) {
-		if rule, ok := LookupRule(d.RuleID); ok && p.Config.Enabled(rule) && !p.Config.ExemptFor(rule, d.File) {
-			sup.suppressed(d, rule)
+	for _, d := range append(raw, sup.issues...) {
+		if d, ok := settle.keep(d); ok {
+			kept = append(kept, d)
 		}
 	}
-	for _, d := range sup.stale(p) {
-		rule, _ := LookupRule(d.RuleID)
-		if !p.Config.Enabled(rule) {
-			continue
-		}
-		if p.Config.ExemptFor(rule, d.File) {
-			continue
-		}
-		if sup.suppressed(d, rule) {
-			report.noteSuppressed(rule.ID, d.File)
-			continue
-		}
-		if !staleReportable(sup, d, active) {
-			continue
-		}
-		d.Slug, d.Capability, d.Severity = rule.Slug, rule.Capability, p.Config.SeverityFor(rule)
-		ruleCopy := rule
-		d.Rule = &ruleCopy
-		kept = append(kept, d)
-	}
-
-	kept = dedupe(kept)
+	kept = dedupe(append(kept, settle.stale(selected)...))
 	sortDiagnostics(kept)
 	report.Diagnostics = kept
-	report.evaluateDeferrals(p, active, raw, len(opts.Analyzers) == 0 && len(opts.Capabilities) == 0)
+	report.evaluateDeferrals(p, settle.activeRules(selected), raw, len(opts.Analyzers) == 0 && len(opts.Capabilities) == 0)
 	report.Duration = time.Since(start)
 	report.summarize()
 	return report, nil
 }
 
-// staleReportable keeps a stale-suppression finding only when every rule
-// the directive names was actually evaluated this run.
-func staleReportable(sup *suppressionSet, d Diagnostic, active func(Rule) bool) bool {
-	for _, s := range sup.byFile[d.File] {
-		if s.Line != d.Line || s.used {
-			continue
-		}
-		for _, name := range s.Rules {
-			r, ok := LookupRule(name)
-			if !ok || !active(r) {
-				return false
-			}
-		}
+func runnable(p *Pass) error {
+	if p == nil {
+		return fmt.Errorf("contracts: nil pass")
 	}
-	return true
+	if len(Analyzers()) == 0 {
+		return fmt.Errorf(`contracts: no analyzers registered: import _ "github.com/DonaldMurillo/gofastr/framework/contracts/analyzers" in the binary that calls Run`)
+	}
+	if len(p.files) == 0 {
+		return fmt.Errorf("contracts: no analysable source files discovered under %q", p.Root)
+	}
+	return p.discoveryError()
 }
 
-// runAll executes analyzers concurrently. The pass is safe for concurrent
-// use (its caches are mutex-guarded), and analyzers are pure readers, so
-// the only shared mutable state is the result slice.
+func selectAnalyzers(opts RunOptions) ([]*Analyzer, error) {
+	selected := make([]*Analyzer, 0)
+	known := map[string]bool{}
+	for _, a := range Analyzers() {
+		known[a.Name] = true
+		if opts.wants(a) {
+			selected = append(selected, a)
+		}
+	}
+	for _, name := range opts.Analyzers {
+		if !known[name] {
+			return nil, fmt.Errorf("unknown analyzer %q: run `gofastr verify --list` to see the catalog", name)
+		}
+	}
+	return selected, nil
+}
+
+// settlement decides which raw findings a report keeps.
+type settlement struct {
+	pass   *Pass
+	opts   RunOptions
+	sup    *suppressionSet
+	report *Report
+}
+
+// keep fills d from the catalog and reports whether the filters, the config
+// and the waivers leave it in the report.
+func (s settlement) keep(d Diagnostic) (Diagnostic, bool) {
+	rule, ok := LookupRule(d.RuleID)
+	if !ok {
+		s.report.Errors = append(s.report.Errors,
+			fmt.Sprintf("diagnostic references unknown rule %q at %s", d.RuleID, d.Location()))
+		return d, false
+	}
+	if !s.opts.includesCapability(rule.Capability) {
+		return d, false
+	}
+	sev := rule.Severity
+	if !d.Unwaivable {
+		sev = s.pass.Config.SeverityFor(rule)
+		if sev == SeverityOff || s.pass.Config.ExemptFor(rule, d.File) || s.waived(d, rule) {
+			return d, false
+		}
+	}
+	d.Slug, d.Capability, d.Severity, d.Rule = rule.Slug, rule.Capability, sev, &rule
+	if d.Suggestion == "" {
+		d.Suggestion = rule.Fix
+	}
+	if d.Snippet == "" && d.Line > 0 && !d.RedactSnippet {
+		d.Snippet = s.pass.Line(d.File, d.Line)
+	}
+	return d, true
+}
+
+func (s settlement) waived(d Diagnostic, rule Rule) bool {
+	reason, ok := s.sup.waive(d, rule)
+	if ok {
+		s.report.noteSuppressed(rule.ID, d, reason)
+	}
+	return ok
+}
+
+func (s settlement) stale(selected []*Analyzer) []Diagnostic {
+	config := s.pass.Config
+	rule, _ := LookupRule(RuleSuppressionStale)
+	if !config.Enabled(rule) {
+		return nil
+	}
+	stale := slices.DeleteFunc(s.sup.stale(s.activeRules(selected)), func(sup *suppression) bool {
+		return config.ExemptFor(rule, sup.File)
+	})
+	// Consume GOFASTR0002 waivers before reporting the survivors.
+	for _, sup := range stale {
+		s.sup.suppressed(Diagnostic{File: sup.File, Line: sup.Comment.Line}, rule)
+	}
+	var out []Diagnostic
+	for _, sup := range stale {
+		if sup.used {
+			continue
+		}
+		d := sup.staleDiagnostic(s.pass)
+		if s.waived(d, rule) {
+			continue
+		}
+		d.Slug, d.Capability, d.Severity, d.Rule = rule.Slug, rule.Capability, config.SeverityFor(rule), &rule
+		d.Fix = sup.deletion(s.pass)
+		out = append(out, d)
+	}
+	return out
+}
+
+func (s settlement) activeRules(selected []*Analyzer) func(Rule) bool {
+	return func(r Rule) bool {
+		if !s.opts.includesCapability(r.Capability) || !s.pass.Config.Enabled(r) {
+			return false
+		}
+		return r.Capability == CapMeta || slices.ContainsFunc(selected, func(a *Analyzer) bool {
+			return slices.Contains(a.Rules, r.ID)
+		})
+	}
+}
+
+type analyzerResult struct {
+	diags  []Diagnostic
+	timing AnalyzerTiming
+}
+
+func runOneAnalyzer(p *Pass, a *Analyzer) (res analyzerResult) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			res = analyzerResult{timing: AnalyzerTiming{Name: a.Name, Error: fmt.Sprintf("panic: %v", rec)}}
+		}
+	}()
+	started := time.Now()
+	diags, err := a.Run(p)
+	dur := time.Since(started)
+	t := AnalyzerTiming{Name: a.Name, Duration: dur, Millis: float64(dur.Microseconds()) / 1000, Diagnostics: len(diags)}
+	if err != nil {
+		t.Error = err.Error()
+	}
+	declared := make(map[string]bool, len(a.Rules))
+	for _, id := range a.Rules {
+		declared[id] = true
+	}
+	filtered := diags[:0]
+	for _, d := range diags {
+		if !declared[d.RuleID] {
+			t.Error = strings.TrimSpace(t.Error + fmt.Sprintf(" emitted undeclared rule %s at %s;", d.RuleID, d.Location()))
+			continue
+		}
+		filtered = append(filtered, d)
+	}
+	return analyzerResult{diags: filtered, timing: t}
+}
+
 func runAll(p *Pass, selected []*Analyzer, parallel int) ([]Diagnostic, []AnalyzerTiming) {
 	if parallel <= 0 {
 		parallel = runtime.GOMAXPROCS(0)
 	}
-	if parallel > len(selected) {
-		parallel = len(selected)
-	}
-	if parallel < 1 {
-		parallel = 1
-	}
-
-	type result struct {
-		idx    int
-		diags  []Diagnostic
-		timing AnalyzerTiming
-	}
-	results := make([]result, len(selected))
+	parallel = max(1, min(parallel, len(selected)))
+	results := make([]analyzerResult, len(selected))
 	sem := make(chan struct{}, parallel)
 	var wg sync.WaitGroup
-
 	for i, a := range selected {
 		wg.Add(1)
 		go func(i int, a *Analyzer) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			// An analyzer panic must not take the whole verify run with
-			// it: report it as that analyzer's error and let the other
-			// eleven finish. A half-report beats no report.
-			defer func() {
-				if rec := recover(); rec != nil {
-					results[i] = result{idx: i, timing: AnalyzerTiming{
-						Name:  a.Name,
-						Error: fmt.Sprintf("panic: %v", rec),
-					}}
-				}
-			}()
-			started := time.Now()
-			diags, err := a.Run(p)
-			t := AnalyzerTiming{
-				Name:        a.Name,
-				Duration:    time.Since(started),
-				Diagnostics: len(diags),
-			}
-			t.Millis = float64(t.Duration.Microseconds()) / 1000
-			if err != nil {
-				t.Error = err.Error()
-			}
-			// Guard the catalog contract: an analyzer may only emit rules
-			// it declared. Anything else is dropped with a loud error
-			// rather than silently trusted.
-			declared := map[string]bool{}
-			for _, id := range a.Rules {
-				declared[id] = true
-			}
-			filtered := diags[:0]
-			for _, d := range diags {
-				if !declared[d.RuleID] {
-					t.Error = strings.TrimSpace(t.Error + fmt.Sprintf(
-						" emitted undeclared rule %s at %s;", d.RuleID, d.Location()))
-					continue
-				}
-				filtered = append(filtered, d)
-			}
-			results[i] = result{idx: i, diags: filtered, timing: t}
+			results[i] = runOneAnalyzer(p, a)
 		}(i, a)
 	}
 	wg.Wait()

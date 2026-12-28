@@ -1,6 +1,9 @@
 package html
 
-import "github.com/DonaldMurillo/gofastr/core/render"
+import (
+	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/asciicase"
+)
 
 // TableConfig configures a <table> element. Automatically adds role="table".
 type TableConfig struct {
@@ -86,17 +89,15 @@ func TableRow(cfg TableRowConfig, children ...render.HTML) render.HTML {
 	return render.Tag("tr", attrs, children...)
 }
 
-// TH produces a <th> element. The scope attribute defaults to "col"
-// (columnheader) unless cfg.Scope is set. The role is set to
-// "columnheader" for scope="col" and "rowheader" for scope="row".
+// TH produces a <th> element.
 func TH(cfg THConfig, children ...render.HTML) render.HTML {
 	attrs := buildAttrs(cfg.ExtraAttrs, cfg.ID, cfg.Class)
-	scope := cfg.Scope
+	scope := asciicase.Lower(cfg.Scope)
 	if scope == "" {
 		scope = "col"
 	}
 	setAttr(attrs, "scope", scope)
-	if scope == "row" {
+	if scope == "row" || scope == "rowgroup" {
 		setAttr(attrs, "role", "rowheader")
 	} else {
 		setAttr(attrs, "role", "columnheader")

@@ -1,5 +1,5 @@
-// Package filelock takes an exclusive OS lock on an open file, blocking
-// ([Lock]) or not ([TryLock]): flock on Unix, LockFileEx on Windows.
-// Closing the file releases it, and so does the process exiting, so a
-// crash leaves nothing to clean up. On other systems both succeed at once.
+// Package filelock takes an exclusive OS lock on an open file, released
+// when the file closes or the process exits. Darwin, Linux and the BSDs
+// use flock; Windows uses LockFileEx. On other systems both entry points
+// return an error wrapping errors.ErrUnsupported, and TryLock returns false.
 package filelock

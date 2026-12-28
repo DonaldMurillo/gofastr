@@ -75,35 +75,54 @@
     return li;
   }
 
-  function commit(input) {
-    const v = (input.value || '').trim();
+  function commit(input, keepDraft = false) {
     const root = tagRoot(input);
-    if (!root || !v) return false;
-    const list = root.querySelector('[data-hui-tag-input-list]');
-    if (!list) return false;
-    // The cap applies first, in characters (code points, the server's
-    // runes: a UTF-16 slice can cut an emoji in half), so the
-    // duplicate check compares what would be stored.
-    const cap = parseInt(root.getAttribute('data-hui-tag-input-maxlength') || '0', 10);
-    let val = v;
-    if (cap > 0) {
-      const chars = Array.from(val);
-      if (chars.length > cap) val = chars.slice(0, cap).join('');
+    const list = root?.querySelector('[data-hui-tag-input-list]');
+    if (!list) return;
+    const parts = input.value.split(',');
+    input.value = keepDraft ? parts.pop() : '';
+    for (const part of parts) {
+      const value = part.trim();
+      if (value) addTag(root, list, value);
     }
+  }
+
+  // capped cuts a tag at the length limit in characters (code points, the
+  // server's runes: a UTF-16 slice can cut an emoji in half).
+  function capped(root, val) {
+    const cap = parseInt(root.getAttribute('data-hui-tag-input-maxlength') || '0', 10);
+    return cap > 0 ? Array.from(val).slice(0, cap).join('') : val;
+  }
+
+  // changed tells the page that what the form submits is different now. A
+  // tag is a hidden input, so no browser event says it was added or removed,
+  // and a leave guard that hears nothing takes the form for unedited.
+  function changed(from) {
+    for (const type of ['input', 'change']) from.dispatchEvent(new Event(type, { bubbles: true }));
+  }
+
+  function addTag(root, list, val) {
+    // The cap applies first, so the duplicate check compares what would
+    // be stored.
+    val = capped(root, val);
     // A chip already holding the value is a duplicate: the draft
     // clears and nothing else happens.
     for (const h of hiddensOf(root)) {
-      if (h.value === val) { input.value = ''; return false; }
+      if (h.value === val) return;
     }
-    list.appendChild(makeChip(root, val));
-    input.value = '';
+    const chip = makeChip(root, val);
+    list.appendChild(chip);
+    changed(chip.querySelector('input[type="hidden"]'));
     const status = statusOf(root);
     if (status) say(status, (status.getAttribute('data-hui-tag-input-added') || '').replaceAll('{{name}}', () => val));
-    return true;
   }
 
   function removeChip(chip) {
     const root = chip.closest('[data-hui-tag-input]');
+    const field = fieldOf(root);
+    if (field && field.disabled) return;
+    const btn = chip.querySelector('button');
+    if (btn && btn.disabled) return;
     // The hidden input this chip rode with is inside it; removing the
     // list item removes the value from the form. The sentence names
     // that value: the chip's text also holds the × glyph, and a tag
@@ -115,7 +134,7 @@
     const status = statusOf(root);
     if (status) say(status, (status.getAttribute('data-hui-tag-input-removed') || '').replaceAll('{{name}}', () => v));
     chip.remove();
-    const field = fieldOf(root);
+    changed(root);
     if (field) field.focus();
   }
 
@@ -137,7 +156,22 @@
     }
   }, true);
 
+  document.addEventListener('pointerdown', function () { suppressSubmit = false; }, true);
+
+  // The draft has no native maxlength: it would refuse the comma after a
+  // full tag and cut a pasted list before it could be split.
+  function splitTags(ev) {
+    const field = ev.target;
+    if (ev.isComposing || !field.matches?.('[data-hui-tag-input-field]')) return;
+    if (field.value.includes(',')) commit(field, ev.inputType !== 'insertFromPaste');
+    const root = tagRoot(field), draft = root ? capped(root, field.value) : field.value;
+    if (draft !== field.value) field.value = draft;
+  }
+  document.addEventListener('input', splitTags);
+  document.addEventListener('compositionend', splitTags);
+
   document.addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Enter') suppressSubmit = false;
     const t = ev.target;
     if (!t || !t.matches || !t.matches('[data-hui-tag-input-field]')) return;
     // IME composition (CJK input): the Enter that confirms a
@@ -146,7 +180,7 @@
     // raw romaji as a tag. Safari sends the confirming keydown with
     // isComposing already false and the IME's keyCode 229.
     if (ev.isComposing || ev.keyCode === 229) return;
-    if (ev.key === 'Enter' || ev.key === ',') {
+    if (ev.key === 'Enter') {
       ev.preventDefault();
       suppressSubmit = true;
       setTimeout(function () { suppressSubmit = false; }, 0);
@@ -185,10 +219,10 @@
     const chip = t.closest('[data-hui-tag-input-remove]');
     if (chip) { removeChip(chip); return; }
     const add = t.closest('[data-hui-tag-input-add]');
-    if (add) {
+    if (add && !add.disabled) {
       const root = add.closest('[data-hui-tag-input]');
       const field = fieldOf(root);
-      if (field) commit(field);
+      if (field && !field.disabled) commit(field);
     }
   });
 
@@ -227,14 +261,14 @@
     const form = t.form;
     if (!form) return;
     let host = null;
-    for (const el of form.elements) {
+    for (const el of Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get.call(form)) {
       if (el === t || !el.closest || el.closest('[data-hui-repeater]')) continue;
       if ((el.tagName === 'BUTTON' || el.tagName === 'INPUT') &&
         (el.type === 'submit' || el.type === 'image')) { host = el; break; }
     }
     if (!host) return;
     ev.preventDefault();
-    if (!host.disabled) form.requestSubmit(host);
+    if (!host.disabled) HTMLFormElement.prototype.requestSubmit.call(form, host);
   });
 
   // ─── the arrival pass ────────────────────────────────────────────
@@ -259,14 +293,20 @@
       if (!pending) repOp = null;
       return;
     }
+    let ctl;
     if (repOp.action === 'remove' && repOp.index >= 0) {
       const rows = rep.querySelectorAll('[data-hui-repeater-index]');
       const target = rows[repOp.index] || rows[rows.length - 1];
-      const ctl = target && target.querySelector('input,select,textarea');
+      ctl = target && Array.from(target.querySelectorAll('input:not([type="hidden"]),select,textarea,button'))
+        .find(el => {
+          if (el.matches(':disabled') || el.closest('[hidden],[inert]') || !el.getClientRects().length) return false;
+          el.focus({ preventScroll: true });
+          return document.activeElement === el;
+        });
+    }
+    if (!ctl) {
+      ctl = rep.querySelector('[data-hui-repeater-action="add"]');
       if (ctl) ctl.focus({ preventScroll: true });
-    } else {
-      const add = rep.querySelector('[data-hui-repeater-action="add"]');
-      if (add) add.focus({ preventScroll: true });
     }
     const status = rep.querySelector('[data-hui-repeater-status]');
     if (status && status.textContent) say(status, status.textContent);

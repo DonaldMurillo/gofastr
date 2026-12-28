@@ -1,0 +1,50 @@
+primitive: bodylimit
+summary: The repo's inbound JSON request body cap and standard body-refusal status and phrase, in core/bodylimit.
+code:
+  - core/bodylimit/
+invariants:
+  - id: body-refusal-mapping-is-one
+    rule: Bodylimit supplies the standard status and phrase for a refused request body (413 with the status phrase for overflow, 400 body_unreadable for a failed read, 400 invalid_json_body for a failed decode, and 400 invalid_form for a failed form parse), with an exception for the admin ops envelope, which answers overflow with a 303 redirect and result=body-too-large for a plain form post or a 413 with the localized admin body-too-large message for a form RPC.
+    enforced_by:
+      - test: core/bodylimit.TestFormRefusalMultipartOverflow
+      - test: battery/auth.TestBodyRefusalsMatchBodylimit
+      - test: battery/webhook.TestIngestReadRefusalMatchesBodylimit
+      - test: cmd/gofastr/internal/unmountcmd.TestUnmountableBatteriesImportNoInternal
+
+      - test: framework/entityui.TestBulkBodyReadFailureNamesTheUnreadableBody
+      - test: battery/auth.TestDecodeJSONLimitedReadFailureNamesTheUnreadableBody
+      - test: battery/webhook.TestIngestBodyReadFailureNamesTheUnreadableBody
+      - test: framework/uihost.TestDecodeBoundedReadFailureNamesTheUnreadableBody
+      - test: framework/uihost.TestSweepEmbedExchangeMalformedBodyIsInvalidJSON
+      - test: battery/admin.TestOpsOversizeBodyAnswersTheOpsEnvelope
+      - test: framework/crud.TestJSONDecodeErrorsArePhrasedOverHTTP
+  - id: json-body-cap-is-one-constant
+    rule: Every standard 1 MiB inbound JSON request body cap is core/bodylimit.MaxJSONBodyBytes - crud's exported MaxJSONBodyBytes re-exports it, and handler, mcp, a2a, auth, admin ops post, semantic routes, and desktop take their value from it directly, unless an explicit decision narrows the cap for a specific surface (such as webhook.api's and cli.theme.edit's 64 KiB caps).
+    enforced_by:
+      - check: "symbol_pin(const: MaxJSONBodyBytes) in core/bodylimit/bodylimit.go"
+    judge: Does this change declare a private 1 MiB inbound JSON request-body cap (or narrow one without a decision) instead of taking bodylimit.MaxJSONBodyBytes?
+decisions:
+  - id: refusals-live-under-internal
+    date: 2026-11-19
+    status: superseded
+    superseded_by: refusals-live-under-core
+    decision: Common MaxBytesReader refusal mapping previously lived in internal/bodylimit with pinned copies for unmountable batteries; superseded by refusals-live-under-core.
+    rejected:
+      - option: core/handler or core/i18n, beside the phrases
+        why: Both directories were owned by open PRs at the time.
+  - id: refusals-live-under-core
+    date: 2026-12-09
+    status: accepted
+    decision: Common MaxBytesReader refusal mapping and MaxJSONBodyBytes live in core/bodylimit so every layer, including unmountable batteries (auth and webhook), calls one shared implementation directly while admin ops keeps its dedicated form redirect and localized form RPC envelope.
+    rejected:
+      - option: Keep internal/bodylimit with pinned apart twins in battery/auth and battery/webhook.
+        why: Maintaining copied refusal helpers solely because the leaf sat under internal/ created avoidable apart twins.
+    upholds: [body-refusal-mapping-is-one, json-body-cap-is-one-constant]
+  - id: json-cap-narrowed-to-request-bodies
+    date: 2026-11-19
+    status: accepted
+    decision: Only inbound JSON request-body caps share MaxJSONBodyBytes; the oauth2 and OIDC JWKS response caps, the generated client templates, the urlencoded form caps (setup, the CSRF middleware) and webhook's outbound MaxPayloadBytes stay their own knobs.
+    rejected:
+      - option: one constant for every 1 MiB in the repo
+        why: A response cap and a request cap change for different reasons, and the generated clients are emitted text.
+    upholds: [json-body-cap-is-one-constant]

@@ -1,0 +1,39 @@
+primitive: upgrade.scan.fallback
+summary: The compile-error fallback - turns the compile errors of a package that does not type-check against today's gofastr into hits for the notes whose uses, shapes, unconditioned fields or imports they name, and lists the rest as unexplained.
+code:
+  - internal/upgrade/scan/fallback.go
+  - internal/upgrade/scan/fallback_test.go
+  - internal/upgrade/scan/fallback_shapes_test.go
+invariants:
+  - id: errors-from-both-reporters
+    rule: The errors read are the type checker's and the go command's echo of the failed build, whose paths are resolved against the module the load ran in; and an error with no position is still read.
+    enforced_by:
+      - test: internal/upgrade/scan.TestFallbackBrokenKit
+      - test: internal/upgrade/scan.TestFallbackNestedModulePaths
+      - test: internal/upgrade/scan.TestFallbackPositionlessErrorKept
+  - id: spellings-an-error-can-write
+    rule: An error names a symbol when it holds, as a whole word, the symbol's type under its package's declared name, its quoted import path, a local import name, bare under a dot import or in the erroring package itself, or any type alias of it in the package or its imports, and for a member the member as a whole word too.
+    enforced_by:
+      - test: internal/upgrade/scan.TestFallbackBrokenKit
+      - test: internal/upgrade/scan.TestFallbackAliasSpellingExplained
+      - test: internal/upgrade/scan.TestFallbackLocalAliasFieldExplained
+      - test: internal/upgrade/scan.TestFallbackQuotedPathFieldExplained
+      - test: internal/upgrade/scan.TestFallbackDotImportUseExplained
+      - test: internal/upgrade/scan.TestFallbackLongerNameSilent
+      - test: internal/upgrade/scan.TestFallbackFieldEntryExplained
+  - id: what-an-error-can-explain
+    rule: An error becomes a hit for a uses or shapes symbol, an imports path named as a whole path token, or a fields entry without a condition, never for a key, value or refused condition, which an error cannot show.
+    enforced_by:
+      - test: internal/upgrade/scan.TestFallbackFieldEntryExplained
+      - test: internal/upgrade/scan.TestFallbackShapeAssertionExplained
+      - test: internal/upgrade/scan.TestErrNamesImportWholePaths
+  - id: a-hit-on-the-line-explains-it
+    rule: An error no matcher named is explained when a typed hit on its line names it - by the symbol or its member, or as a struct-literal error around a member hit - or when a shapes use refused on that line is named by it, which then becomes that note's hit carrying the error; anything else is listed in Unexplained.
+    enforced_by:
+      - test: internal/upgrade/scan.TestFallbackSignatureChangeExplained
+      - test: internal/upgrade/scan.TestFallbackFieldTypeChangeExplained
+      - test: internal/upgrade/scan.TestFallbackShapeCallExplained
+      - test: internal/upgrade/scan.TestFallbackShapeFieldTypeExplained
+      - test: internal/upgrade/scan.TestFallbackShapeHitExplainsLine
+      - test: internal/upgrade/scan.TestFallbackUnrelatedErrorKept
+      - test: internal/upgrade/scan.TestFallbackShapeUnrelatedErrorKept

@@ -1,0 +1,16 @@
+;
+  }
+  @keyframes fui-pane-host-scrim-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-cui-comp="ui-pane-host"] [data-hui-pane="secondary"],
+  [data-cui-comp="ui-pane-host"] [data-hui-pane="tertiary"] {
+    transition: none;
+  }
+  [data-hui-pane-mode="overlay"]::before {
+    animation: none;
+  }
+}

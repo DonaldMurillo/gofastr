@@ -1,0 +1,58 @@
+primitive: atomicfile
+summary: Whole-file replacement on disk, a synced sibling temporary file renamed over the target, and reads that let a writer replace the file under them, in internal/atomicfile.
+code:
+  - internal/atomicfile/
+on_change:
+  - Replace and ReplaceAt on Windows retry a sharing or access-denied rename for up to 500ms, and Open there shares delete access; their tests run only on Windows, in windows-init.yml.
+invariants:
+  - id: old-or-new-never-torn
+    rule: WriteFile, WriteFileAt and WriteFileNoFollow write data to a sibling temporary file and rename it over the target, so a reader holding the old file keeps reading it, and a failed write leaves the old content and no temporary file.
+    enforced_by:
+      - test: internal/atomicfile.TestWriteFileReplacesWhole
+      - test: internal/atomicfile.TestWriteFileKeepsOldOnFailure
+      - test: internal/atomicfile.TestOpenKeepsPreviousFileAfterReplacement
+  - id: write-follows-a-link
+    rule: WriteFile and Rewrite follow a symlink at path and replace its target, so the link stays a link.
+    enforced_by:
+      - test: internal/atomicfile.TestRewriteKeepsModeAndLink
+  - id: no-follow-replaces-the-link
+    rule: WriteFileNoFollow replaces a symlink at path with a regular file and leaves the link's target untouched.
+    enforced_by:
+      - test: internal/atomicfile.TestWriteFileNoFollowReplacesTheLink
+      - test: battery/desktop/appstate.TestSymlinkedStateFileNotFollowed
+  - id: read-only-target-is-refused
+    rule: WriteFile and Rewrite refuse a target without its owner write bit with fs.ErrPermission and leave it as it was, as opening it for writing would.
+    enforced_by:
+      - test: internal/atomicfile.TestWriteFileRefusesReadOnly
+  - id: rewrite-keeps-the-mode
+    rule: Rewrite keeps an existing file's permission bits, looser than 0600 or not, and creates a missing file as os.WriteFile would, perm under the umask.
+    enforced_by:
+      - test: internal/atomicfile.TestRewriteKeepsALooseMode
+      - test: internal/atomicfile.TestRewriteKeepsModeAndLink
+  - id: rooted-write-uses-create-mode-and-prepare
+    rule: WriteFileAt creates its temporary file through root with createMode and runs prepare on it before writing, so the replaced file carries what prepare set.
+    enforced_by:
+      - test: internal/atomicfile.TestWriteFileAtCreatesWithCreateMode
+      - test: cmd/gofastr/internal/projectfs.TestReplaceKeepsAnExistingMode
+      - test: cmd/gofastr/internal/projectfs.TestReplaceFixedModeRefusesALeafLinkAndSetsTheMode
+  - id: windows-replace-waits-for-a-reader
+    rule: On Windows Replace retries a rename that fails with a sharing, lock or access-denied error until 500ms pass, and a rename that still fails leaves both files.
+    enforced_by:
+      - test: internal/atomicfile.TestReplaceWaitsForWindowsReader
+      - test: internal/atomicfile.TestReplaceFailureKeepsBothFiles
+decisions:
+  - id: rename-over-not-truncate
+    date: 2026-11-29
+    status: accepted
+    decision: A replacement writes a new file and renames it over the target, so the target is a new inode and a hard link to the old one keeps the old content.
+    rejected:
+      - option: Truncate the target and write in place.
+        why: A crash or a full disk mid-write leaves an empty or partial file.
+    upholds: [old-or-new-never-torn]
+  - id: windows-sync-dir-is-a-no-op
+    date: 2026-11-29
+    status: accepted
+    decision: SyncDir does nothing on Windows, where NTFS journals the rename and os.File.Sync cannot flush a directory handle.
+    rejected:
+      - option: Open and sync the directory as on Unix.
+        why: The sync fails on a Windows directory handle, so every caller would fail there.

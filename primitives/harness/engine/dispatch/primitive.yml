@@ -1,0 +1,16 @@
+primitive: harness.engine.dispatch
+summary: Tool dispatch - runs one tool call through the tool middleware chain, publishes ToolCallStarted and ToolResult around it, and has permission.ArgvSummary spell each call for the permission middleware.
+code:
+  - framework/experimental/harness/engine/tool_dispatch.go
+  - framework/experimental/harness/engine/util.go
+docs:
+  - framework/docs/content/harness-architecture.md
+invariants:
+  - id: intent-before-run
+    rule: Dispatch publishes ToolCallStarted before the tool runs and ToolResult after it.
+    enforced_by:
+      - test: framework/experimental/harness/engine.TestDispatchPublishesStartAndResult
+  - id: middleware-error-is-a-result
+    rule: An error from the tool middleware chain comes back as an IsError tool result with an Error event, never as a Dispatch error.
+    enforced_by:
+      - test: framework/experimental/harness/engine.TestDispatchMiddlewareErrorBecomesErrorResult

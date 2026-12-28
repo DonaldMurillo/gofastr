@@ -1,0 +1,164 @@
+primitive: openapi
+summary: Generating the /openapi.json spec for the entity registry, with the CRUD, bulk and custom-endpoint paths, their filter parameters and the request, read and list schemas.
+code:
+  - framework/openapi/openapi.go
+  - framework/openapi/bulk.go
+docs:
+  - framework/docs/content/api-versioning.md
+invariants:
+  - id: path-keys-are-mounted-paths
+    rule: Every generated CRUD path key and every relative custom-endpoint path carries the API prefix, an absolute custom path (/health) has no extra prefix, the single server entry is "/", and the group prefix of an entity registered through GroupEntity (the root group's empty prefix included) replaces the API prefix rather than nesting under it.
+    enforced_by:
+      - test: framework.TestRootGroupEntityIgnoresAPIPrefix
+      - test: framework.TestAPIPrefix_OpenAPIPathsMatchLiveRoutes
+      - test: framework/openapi.TestVersionedSpecDoubleAPIPrefix
+  - id: catch-all-input-is-a-path-parameter
+    rule: A custom endpoint's typed input matching a {name...} wildcard is documented once, as a required path parameter named name with the declared schema, never as query or body input.
+    enforced_by:
+      - test: framework/openapi.TestCatchAllInputStaysInPath
+      - test: framework.TestE2E_OpenAPI_CatchAllInput
+  - id: crud-paths-only-when-mounted
+    rule: CRUD paths appear only for an entity CRUDMounted reports (Exposure.CRUD when nil); an unmounted entity keeps its schema component and its declared Endpoints.
+    enforced_by:
+      - test: framework/openapi.TestCRUDDisabledEntityEmitsNoPaths
+      - test: framework/openapi.TestCrudMountedPredicateOverridesExposure
+      - test: framework/openapi.TestCRUDDisabledEntityKeepsEndpoints
+  - id: read-only-mount-lists-reads
+    rule: An entity ReadOnlyMounted reports keeps its generated List, Get and _events operations and omits its generated writes and bulk routes; its declared custom endpoints are still documented.
+    enforced_by:
+      - test: framework.TestSpecListsOnlyAViewsReadRoutes
+  - id: bulk-only-when-mounted
+    rule: The _bulk, _export.csv and _pick operations appear only for an entity BulkMounted reports.
+    enforced_by:
+      - test: framework/openapi.TestBulkPathsOnlyForMounted
+      - test: framework/openapi.TestBulkPathsFollowRequestView
+  - id: request-view-shows-readable-only
+    rule: RequestView builds the document from only the entities the caller passes CanReadScoped and the "<table>:read" token scope for, so an unreadable entity's name, paths, columns, relation targets and ?include= relations are absent.
+    enforced_by:
+      - test: framework.TestOpenAPISpecHidesUngrantedEntities
+      - test: framework/openapi.TestRequestViewFollowsTokenScopes
+      - test: framework/openapi.TestRequestViewDoesNotNameUnreadableRelationTargets
+      - test: framework/openapi.TestRequestViewHidesUnreadableRelations
+  - id: request-view-omits-unpermitted-ops
+    rule: RequestView omits write CRUD, batch, bulk, pick, permission-gated transition and custom-endpoint operations the caller's session, scopes or RBAC grants cannot invoke.
+    enforced_by:
+      - test: framework/openapi.TestRequestViewOmitsUnpermittedOps
+  - id: spec-bytes-deterministic
+    rule: Entities are emitted in AllSorted order, so the same registry always builds the same document.
+    enforced_by:
+      - test: framework.TestOpenAPI_DeterministicAcrossBuilds
+  - id: list-envelope-per-entity
+    rule: Each entity gets its own ListResponse and CursorPage components whose data items $ref its schema; a name an entity already owns is emitted inline instead.
+    enforced_by:
+      - test: framework/openapi.TestListEnvelopesRefEntitySchema
+      - test: framework/openapi.TestListEnvelopeNameCollidingEntityGoesInline
+  - id: gated-unless-plainly-public
+    rule: Every generated CRUD operation declares 401 and the security schemes unless the entity is Public with no owner field, no tenant scope and no RBAC rule; a custom endpoint declares them unless its own Public is set, whatever the entity's.
+    enforced_by:
+      - test: framework/openapi.TestPublicScopedEntityStillDeclares401
+      - test: framework/openapi.TestOwnerScopedOpsDeclare401
+      - test: framework/openapi.TestUnguardedOpsHaveNo401
+      - test: framework/openapi.TestGatedEntityDeclaresSchemes
+      - test: framework/openapi.TestUngatedEntityHasNoSecurity
+  - id: filter-params-follow-the-parser
+    rule: The list operation advertises a filter parameter for every op OpSuitsType allows on each non-NoQuery field, under its wire name and the KeySpeller spelling, typed as an int for a relation to an integer key.
+    enforced_by:
+      - test: framework/openapi.TestSpecFilterOpsMatchCheckOpType
+      - test: framework/openapi.TestNoQueryFieldOmitsFilterParams
+      - test: framework/openapi.TestFilterParamCollidesWithListControl
+      - test: framework.TestOpenAPI_RelationFieldsTypedByTargetKey
+  - id: control-named-filter-says-why
+    rule: The equality filter parameter of a field named like a list control (q only with SearchFields) is the bracket key, and its description says the bare key is the list control.
+    enforced_by:
+      - test: framework/openapi.TestSpecBracketsControlNamedFilter
+  - id: list-controls-documented
+    rule: The list operation documents offset, per_page and stream, and trashed only for a soft-delete entity.
+    enforced_by:
+      - test: framework/openapi.TestListParamsDocumentOffsetPerPageStream
+      - test: framework/openapi.TestNonSoftDeleteHasNoTrashed
+  - id: write-schemas-follow-crud-writes
+    rule: A write body omits generated, read-only, owner and tenant fields and a defaulted field leaves required; an update requires nothing.
+    enforced_by:
+      - test: framework/openapi.TestWriteSchemasFollowCrudWrites
+  - id: enforced-states-narrow-writes
+    rule: With enforced states a create narrows the state field's enum to the initial values and drops the stamps, an update drops both, and the response keeps the full enum; an Advisory block changes no write schema.
+    enforced_by:
+      - test: framework/openapi.TestStatesNarrowWriteRequestSchemas
+      - test: framework/openapi.TestStatesAdvisoryKeepsFieldListsMoves
+  - id: one-wire-key
+    rule: Every property, required entry and request exclusion names a field by wireKeyOf, WireName first, else the column name under crud.CaseSnake and its camelCase otherwise.
+    enforced_by:
+      - test: framework/openapi.TestWireNameInFieldsDescAndRequestExclusion
+      - test: framework.TestOpenAPI_SnakeCaseAppDocumentsColumnKeys
+  - id: nullable-only-optional
+    rule: A property is nullable only when its field is optional, not generated and not a key column.
+    enforced_by:
+      - test: framework/openapi.TestEntitySchemaNullsOnlyOptionalFields
+  - id: record-path-per-key
+    rule: A one-column key's record path is {id}; a composite key takes one segment per column under its wire key, and a batch update item requires only those keys.
+    enforced_by:
+      - test: framework/openapi.TestCompositeKeyRecordPaths
+      - test: framework/openapi.TestSingleKeyBatchItemNamesKeyColumn
+      - test: framework/openapi.TestBatchItemRequiresOnlyKey
+  - id: every-refusal-documented
+    rule: Each JSON-body write documents 413 and 415, and every status the routes answer appears on its operation.
+    enforced_by:
+      - test: framework.TestOpenAPI_DocumentsEveryRefusalTheRoutesAnswer
+  - id: refusals-outside-the-body-documented
+    rule: A delete and a move document 400, the bulk, export and pick routes the 401 they answer, a public entity's reads (when it has a relation to include) and form writes 403, _events 429 and 503, and a _batch 400 names the Error body beside the results.
+    enforced_by:
+      - test: framework.TestOpenAPI_DocumentsSiblingRefusals
+      - test: framework.TestOpenAPI_DocumentsEventStreamRefusals
+  - id: read-controls-documented
+    rule: The list operation documents where, and the single read of a soft-delete entity, and only of one, documents trashed.
+    enforced_by:
+      - test: framework.TestOpenAPI_DocumentsWhereAndTrashedReads
+  - id: file-field-writes-document-the-form
+    rule: The create and update of an entity with a writable File or Image field document a multipart/form-data body beside the JSON one, with the same fields and required list and each file field a binary string; every other entity documents JSON alone.
+    enforced_by:
+      - test: framework.TestOpenAPI_DocumentsTheFormBodyOfFileFields
+  - id: relation-reads-name-open-relations
+    rule: The list's description names each relation a <relation>.<field> filter may follow, and ?include= each it may load, leaving out one that leads to, or joins through, an entity whose CRUD routes are off or that the caller may not read.
+    enforced_by:
+      - test: framework.TestOpenAPI_DocumentsRelationFiltersAndAllowedParams
+      - test: framework/openapi.TestRequestViewHidesUnreadableRelations
+  - id: allowed-filter-params-documented
+    rule: The list operation documents each AllowedFilterParams key as a string parameter, except a dotted key, which the route reads as a relation filter, and one named after a Hidden or NoQuery field.
+    enforced_by:
+      - test: framework.TestOpenAPI_DocumentsRelationFiltersAndAllowedParams
+decisions:
+  - id: relation-filters-in-the-description
+    date: 2026-12-22
+    status: accepted
+    decision: Relation filters are described in the list operation's text, by relation, not listed as one parameter per related field.
+    rejected:
+      - option: A query parameter for every field and operator of every related entity.
+        why: gofastr generate cli --from-openapi turns author.id and author_id into the same flag and refuses the document, and every list would carry one parameter for each field and operator of every related entity.
+    upholds: [relation-reads-name-open-relations]
+  - id: prefix-in-path-keys
+    date: 2026-11-17
+    status: accepted
+    decision: The API prefix is written into every generated and relative path key (an absolute custom path is kept as written) and servers stays "/".
+    rejected:
+      - option: Relative path keys with servers[0].url set to the prefix.
+        why: Legal and equivalent, but a reader taking paths literally (agents and the backend eval's grader alike) called the wrong URL.
+      - option: The prefix in both.
+        why: A client that composes the two requests /api/api/posts.
+    upholds: [path-keys-are-mounted-paths]
+  - id: spec-is-a-disclosure
+    date: 2026-11-17
+    status: accepted
+    decision: The served spec is per caller and leaves out entities the caller cannot read, as llm.md does; the public opt-in serves the full spec.
+    rejected:
+      - option: One spec for every caller.
+        why: It names the paths and columns of entities that answer the same caller 403.
+    revisit_if: The spec gains a public-only mode that strips every gated entity.
+    upholds: [request-view-shows-readable-only]
+  - id: per-operation-security
+    date: 2026-11-17
+    status: accepted
+    decision: Only gated operations carry a security block; there is no global security requirement.
+    rejected:
+      - option: A global requirement.
+        why: It hides that ungated entities are reachable anonymously.
+    upholds: [gated-unless-plainly-public]

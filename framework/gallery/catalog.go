@@ -1,40 +1,18 @@
 package gallery
 
-// The catalog: every component the showcase site (and any importing tool)
-// iterates over. Grouped by category for the index screen; routes are flat
-// at /components/<slug>. Each entry has:
-//   - Slug:       route segment (/components/<slug>)
-//   - Name:       display name
-//   - Category:  coarse grouping for the index page
-//   - Desc:       one-line role
-//   - Demo():     render.HTML showing the component live, configured with
-//                 sensible defaults so the page works without setup
-//
-// Where a component requires non-trivial backend wiring (DataTable's RPC
-// island, FileUpload's storage backend, ConfirmAction's RPC handler), the
-// Demo renders a smaller stand-alone variant or a static markup mock so
-// every page has SOMETHING that works. Comments call out the simplification.
-//
-// This file is a faithful move of the original examples/site/components.go
-// catalog (141 entries). The closure bodies are unchanged,
-// they reference the same framework/ui + core-ui/* primitives the site did.
-
 import (
 	"fmt"
+	"time"
 
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
-	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
-// rpcEffectDemoSpec names the knobs of rpcEffectDemo: the live-stage
-// button, the endpoint it POSTs, the effect fired on success, and the
-// surrounding prose + code sample shown above the stage.
 type rpcEffectDemoSpec struct {
 	btnLabel   string
 	btnVariant ui.ButtonVariant
@@ -47,11 +25,8 @@ type rpcEffectDemoSpec struct {
 	caption    string
 }
 
-// rpcEffectDemo renders the shared shape of the click-then-effect demo
-// entries: two explanatory paragraphs, a code sample, and a live stage
-// whose button POSTs to endpoint and, on success, triggers effect(arg).
-// It replaces the verbatim closure bodies the rpc-open-widget and
-// rpc-navigate entries used to carry inline.
+// rpcEffectDemo renders a click-then-effect demo: prose, code and a live
+// button that POSTs to the endpoint and fires the effect on success.
 func rpcEffectDemo(spec rpcEffectDemoSpec) render.HTML {
 	btn := interactive.OnClick(
 		ui.Button(ui.ButtonConfig{Label: spec.btnLabel, Variant: spec.btnVariant}),
@@ -66,18 +41,9 @@ func rpcEffectDemo(spec rpcEffectDemoSpec) render.HTML {
 	)
 }
 
-// Catalog: every component the showcase ships. The source of truth: hosts
-// iterate over it to register routes, the index screen iterates to render
-// cards, and the showcase screen iterates to look up the active entry.
-//
-// Catalog stays exported (unlike the private codeSnippets / noteOnlySlugs
-// maps) because it is a slice populated at package init and never mutated
-// after: concurrent reads of a stable slice header are safe, and wrapping
-// every iteration site behind a snapshot accessor would add per-call
-// allocation for no practical safety gain. A host that reassigns Catalog
-// after serving begins would race readers. Don't.
+// Catalog is every component the showcase ships, in display order. Treat
+// it as read-only.
 var Catalog = []Entry{
-	// ---------- Buttons & links ----------
 	{"button", "Button", "Buttons & links", "Primary action element with size + variant slots.", func() render.HTML {
 		return row(
 			ui.Button(ui.ButtonConfig{Label: "Primary", Variant: ui.ButtonPrimary}),
@@ -121,29 +87,15 @@ var Catalog = []Entry{
 		)
 	}},
 	{"languagemenu", "LanguageMenu", "Buttons & links", "Links the current page in each of the app's languages, each named in itself.", func() render.HTML {
-		// The showcase routes by no locale, so the tile hands the menu a
-		// locale set of its own; in an app the request context carries it.
-		set := i18n.PathLocales{Default: "en", Prefixed: []string{"es", "pt-BR"}}
-		return row(
-			ui.LanguageMenu(ui.LanguageMenuConfig{Ctx: i18n.WithPathLocale(context.Background(), set, "en"), ID: "gallery-language"}),
-		)
+		return stack(ui.Menu(ui.MenuConfig{ID: "gallery-language", Label: "English", Items: []ui.MenuItem{
+			{Label: "English", Radio: "language", Checked: true, Disabled: true},
+			{Label: "Español", Radio: "language", Disabled: true},
+			{Label: "Português (Brasil)", Radio: "language", Disabled: true},
+		}}), note(render.Text("Static language preview: this site has no locale-prefixed routes. Register locale prefixes in your app to use LanguageMenu.")))
 	}},
 
-	// ---------- Tags & badges ----------
 	{"tag", "Tag", "Tags & badges", "Compact status pill, optionally dismissable.", func() render.HTML {
-		return row(
-			ui.Tag(ui.TagConfig{Label: "neutral"}),
-			ui.Tag(ui.TagConfig{Label: "success", Variant: ui.StatusSuccess}),
-			ui.Tag(ui.TagConfig{Label: "warning", Variant: ui.StatusWarning}),
-			ui.Tag(ui.TagConfig{Label: "danger", Variant: ui.StatusDanger}),
-			ui.Tag(ui.TagConfig{Label: "info", Variant: ui.StatusInfo}),
-			// Dismissable variant: a dismissal is an in-page state
-			// change, so the Island renders this strip again and the
-			// same anchor is the no-script destination.
-			ui.Tag(ui.TagConfig{Label: "beta", Dismiss: "/components/tag?dismissed=beta",
-				DismissLabel: "Remove beta",
-				Island:       headless.Island{Endpoint: "/components/tag", Signal: "tag-demo"}}),
-		)
+		return interactive.BindHTML(ui.Box(ui.BoxConfig{}, TagDemo(false)), "tag-demo")
 	}},
 	{"statusbadge", "StatusBadge", "Tags & badges", "Inline dot + label status indicator.", func() render.HTML {
 		return row(
@@ -153,7 +105,6 @@ var Catalog = []Entry{
 		)
 	}},
 
-	// ---------- Feedback / surfaces ----------
 	{"banner", "Banner", "Feedback", "Full-width alert; optional dismiss + action.", func() render.HTML {
 		return ui.Banner(ui.BannerConfig{
 			Title:       "v0.x",
@@ -201,11 +152,22 @@ var Catalog = []Entry{
 	{"pollingindicator", "PollingIndicator", "Feedback", "Animated live-data heartbeat.", func() render.HTML {
 		return ui.PollingIndicator(ui.PollingIndicatorConfig{Label: "Live"})
 	}},
+	{"consentbanner", "ConsentBanner", "Feedback", "Cookie banner: reject, accept, or choose per category.", func() render.HTML {
+		return ui.ConsentBanner(ui.ConsentBannerConfig{
+			Title:      "This site uses cookies",
+			Body:       "Some cookies are needed for the site to work. The others stay off unless you allow them.",
+			PolicyHref: "/cookies",
+			Action:     demoFormAction("consentbanner"),
+			Categories: []ui.ConsentCategory{
+				{Name: "necessary", Label: "Strictly necessary", Locked: true},
+				{Name: "analytics", Label: "Analytics", Help: "Counts visits."},
+			},
+		})
+	}},
 	{"networkretrybanner", "NetworkRetryBanner", "Feedback", "Surface that appears when an island RPC fails.", func() render.HTML {
 		return ui.NetworkRetryBanner(ui.NetworkRetryBannerConfig{HealthEndpoint: "/__gofastr/health"})
 	}},
 
-	// ---------- Layout ----------
 	{"card", "Card", "Layout", "Surface with optional header / footer; whole-card link when Href is set.", func() render.HTML {
 		return stack(
 			ui.Card(ui.CardConfig{
@@ -213,8 +175,6 @@ var Catalog = []Entry{
 				Description: "Header + body + footer slots; theme-skinned automatically.",
 				Footer:      row(ui.Button(ui.ButtonConfig{Label: "Action", Variant: ui.ButtonPrimary})),
 			}, html.Paragraph(html.TextConfig{}, render.Text("This is the body. The card's surface, border, and radius come from the theme."))),
-			// Interactive variant: with Href the whole shell becomes a
-			// focusable <a class="fui-card fui-card--interactive">.
 			ui.Card(ui.CardConfig{
 				Heading:     "Interactive card →",
 				Description: "Set Href and the entire surface becomes one focusable link.",
@@ -251,6 +211,27 @@ var Catalog = []Entry{
 			tile(render.Text("Cell 2")),
 			tile(render.Text("Cell 3")),
 		)
+	}},
+	{"resizable", "Resizable", "Layout", "Horizontally drag-resizable container-query stage with width presets.", func() render.HTML {
+		return ui.Resizable(ui.ResizableConfig{
+			Min:      240,
+			ShowSize: true,
+			Presets: []ui.ResizablePreset{
+				{Label: "320px", Width: 320},
+				{Label: "540px", Width: 540},
+				{Width: 0},
+			},
+		}, ui.Grid(ui.GridConfig{Min: "10rem", Gap: ui.GapSM},
+			tile(render.Text("Track A")),
+			tile(render.Text("Track B")),
+			tile(render.Text("Track C")),
+		))
+	}},
+	{"fullscreen", "Fullscreen", "Layout", "Promotes live inline content into a full-viewport top-layer dialog and restores it on close.", func() render.HTML {
+		return ui.Fullscreen(ui.FullscreenConfig{
+			Title:  "Fullscreen preview",
+			Padded: true,
+		}, tile(render.Text("Click Open fullscreen to expand this live workspace across the full viewport.")))
 	}},
 	{"cluster", "Cluster", "Layout", "Horizontal flex with wrap.", func() render.HTML {
 		return ui.Cluster(ui.ClusterConfig{Gap: ui.GapMD},
@@ -289,9 +270,6 @@ var Catalog = []Entry{
 		)
 		pane := row(
 			html.Paragraph(html.TextConfig{}, render.Text("The pane fills the remaining space.")))
-		// A short rail width inside a bounded Box: the component is
-		// viewport-height by design, which inside a catalog page would eat
-		// the page. The Box caps the window and scrolls the rest.
 		return ui.Box(ui.BoxConfig{Bounded: true},
 			ui.Workbench(ui.WorkbenchConfig{RailWidth: ui.WorkbenchRailNarrow, Rail: rail, Pane: pane}))
 	}},
@@ -331,7 +309,6 @@ var Catalog = []Entry{
 		)
 	}},
 
-	// ---------- Navigation ----------
 	{"pageheader", "PageHeader", "Navigation", "Eyebrow + title + actions.", func() render.HTML {
 		return ui.PageHeader(ui.PageHeaderConfig{
 			Eyebrow:  "Settings",
@@ -387,7 +364,6 @@ var Catalog = []Entry{
 	{"pagination", "Pagination", "Navigation", "Page-cursor controls.", func() render.HTML {
 		return stack(
 			ui.Pagination(ui.PaginationConfig{Page: 2, Pages: 8, PageParam: "page", AriaLabel: "Middle-page example"}),
-			// First-page variant: the Previous boundary renders disabled.
 			ui.Pagination(ui.PaginationConfig{Page: 1, Pages: 8, PageParam: "page", AriaLabel: "First-page example"}),
 		)
 	}},
@@ -416,9 +392,6 @@ var Catalog = []Entry{
 		return ui.SidebarBrand(ui.SidebarBrandConfig{Name: "Meridian", Sub: "Back office"})
 	}},
 	{"toc", "TableOfContents", "Navigation", "In-page anchor list the server rendered; the module marks the active entry.", func() render.HTML {
-		// The items are explicit and the headings they name render in
-		// the same demo, so every link resolves and the no-script
-		// reader gets the whole list.
 		return stack(
 			ui.TableOfContents(ui.TOCConfig{
 				Target: "main", Sticky: true,
@@ -447,9 +420,6 @@ var Catalog = []Entry{
 		})
 	}},
 	{"backtotop", "BackToTop", "Navigation", "Floating back-to-top button.", func() render.HTML {
-		// The demo needs scroll to demo: a viewport-tall centered hint
-		// gives the page past-threshold scroll (the page frame no
-		// longer pads pages to a minimum height).
 		return ui.Stack(ui.StackConfig{Gap: ui.Gap2XL},
 			ui.BackToTop(ui.BackToTopConfig{}),
 			ui.Center(ui.CenterConfig{MinHeight: "viewport"},
@@ -501,18 +471,12 @@ var Catalog = []Entry{
 		})
 	}},
 
-	// ---------- Disclosure ----------
-
 	{"tooltip", "Tooltip", "Disclosure", "Hover/focus-triggered tip.", func() render.HTML {
 		return ui.Tooltip(ui.TooltipConfig{Text: "This is a tooltip"},
 			ui.Button(ui.ButtonConfig{Label: "Hover me"}),
 		)
 	}},
 	{"confirmaction", "ConfirmAction", "Disclosure", "Two-step confirm interaction (trigger + modal pair).", func() render.HTML {
-		// ConfirmAction returns (trigger, *widget.Builder). The modal
-		// needs to be mounted once at app startup. The showcase renders
-		// the trigger plus a static explanation; the modal isn't wired
-		// here because it'd require widget.Mount in main.go.
 		trigger, _ := ui.ConfirmAction(ui.ConfirmActionConfig{
 			Name:         "demo-confirm",
 			TriggerLabel: "Delete record",
@@ -538,16 +502,15 @@ var Catalog = []Entry{
 		)
 	}},
 
-	// ---------- Forms ----------
 	{"form", "Form", "Forms", "Form container with submit + validation.", func() render.HTML {
-		return ui.Form(ui.FormConfig{Action: "?", Method: "POST", SubmitLabel: "Sign in"},
+		return ui.Form(ui.FormConfig{Action: demoFormAction("form"), Method: "POST", SubmitLabel: "Sign in"},
 			ui.FormField(ui.FormFieldConfig{Label: "Email", For: "demo-email", Required: true,
 				Input: func(c headless.FieldControl) render.HTML {
-					return ui.Control(ui.ControlConfig{Field: c, Type: "email", Name: "email"})
+					return ui.Control(ui.ControlConfig{Field: c, Type: "email", Name: "email", AutoComplete: "username", EnterKeyHint: "next", NoSpellCheck: true})
 				}}),
 			ui.FormField(ui.FormFieldConfig{Label: "Password", For: "demo-password", Required: true,
 				Input: func(c headless.FieldControl) render.HTML {
-					return ui.Control(ui.ControlConfig{Field: c, Type: "password", Name: "password"})
+					return ui.PasswordInput(ui.PasswordInputConfig{Field: c, Name: "password", Autocomplete: "current-password", EnterKeyHint: "go"})
 				}}),
 		)
 	}},
@@ -586,22 +549,21 @@ var Catalog = []Entry{
 		)
 	}},
 	{"formframe", "FormFrame", "Forms", "Record form in two columns: a wide main column beside a narrow side rail that drops under it when the form's own width is narrow — a drawer stacks, a full page sits side by side.", func() render.HTML {
-		frame := ui.FormFrame(ui.FormFrameConfig{
-			Main: []render.HTML{
-				ui.TextField(ui.TextFieldConfig{Name: "number", Label: "Number", ID: "demo-ff-number", Value: "INV-0042"}),
-				ui.TextField(ui.TextFieldConfig{Name: "memo", Label: "Memo", ID: "demo-ff-memo", Placeholder: "What this invoice is for"}),
-			},
-			Side: []render.HTML{
-				ui.Select(ui.SelectConfig{Name: "status", Label: "Status", ID: "demo-ff-status",
-					Options: []ui.SelectOption{{Value: "open", Text: "Open"}, {Value: "paid", Text: "Paid"}}}),
-			},
-		})
-		// The same frame at two container widths: the switch reads the
-		// frame's own inline size (a container query), so the wide box
-		// sits side by side and the narrow box stacks on the same page.
+		frame := func(id string) render.HTML {
+			return ui.FormFrame(ui.FormFrameConfig{
+				Main: []render.HTML{
+					ui.TextField(ui.TextFieldConfig{Name: "number", Label: "Number", ID: id + "-number", Value: "INV-0042"}),
+					ui.TextField(ui.TextFieldConfig{Name: "memo", Label: "Memo", ID: id + "-memo", Placeholder: "What this invoice is for"}),
+				},
+				Side: []render.HTML{
+					ui.Select(ui.SelectConfig{Name: "status", Label: "Status", ID: id + "-status",
+						Options: []ui.SelectOption{{Value: "open", Text: "Open"}, {Value: "paid", Text: "Paid"}}}),
+				},
+			})
+		}
 		return stackWide(
-			ui.Container(ui.ContainerConfig{Start: true}, frame),
-			ui.Container(ui.ContainerConfig{Width: ui.ContainerNarrow, Start: true}, frame))
+			ui.Container(ui.ContainerConfig{Start: true}, frame("demo-ff")),
+			ui.Container(ui.ContainerConfig{Width: ui.ContainerNarrow, Start: true}, frame("demo-ff-narrow")))
 	}},
 	{"select", "Select", "Forms", "Native <select> styled to match the theme.", func() render.HTML {
 		return ui.Select(ui.SelectConfig{
@@ -611,10 +573,6 @@ var Catalog = []Entry{
 		})
 	}},
 	{"checkbox", "Checkbox", "Forms", "Single boolean toggle.", func() render.HTML {
-		// Checked on purpose: the checkmark is two gradient strokes at
-		// hand-tuned offsets and renders only under :checked, so an
-		// unchecked-only gallery shows none of the drawing this
-		// component's sheet is mostly made of.
 		return ui.Checkbox(ui.ToggleConfig{Name: "ok", Label: "Subscribe to release notes", Checked: true})
 	}},
 	{"checkboxgroup", "CheckboxGroup", "Forms", "Grouped boolean options.", func() render.HTML {
@@ -633,8 +591,6 @@ var Catalog = []Entry{
 			Legend: "Notification frequency",
 			Name:   "freq",
 			Options: []ui.RadioGroupOption{
-				// One pre-selected, for the dot the radio draws only
-				// when checked.
 				{Label: "Always", Value: "all", Checked: true},
 				{Label: "Mentions only", Value: "mention"},
 				{Label: "Never", Value: "none"},
@@ -642,7 +598,6 @@ var Catalog = []Entry{
 		})
 	}},
 	{"switch", "Switch", "Forms", "On/off toggle that looks like a physical switch.", func() render.HTML {
-		// On, for the thumb's slid position and the track's filled state.
 		return ui.Switch(ui.ToggleConfig{Name: "live", Label: "Live updates", Checked: true})
 	}},
 	{"textarea", "Textarea", "Forms", "Multi-line text input with autosize.", func() render.HTML {
@@ -657,6 +612,13 @@ var Catalog = []Entry{
 				return ui.PasswordInput(ui.PasswordInputConfig{Name: "pw", ID: "demo-pw", Field: c})
 			}})
 	}},
+	{"onetimecode", "OneTimeCode", "Forms", "One-time code field: the OS offers the code it received, on the digit keyboard.", func() render.HTML {
+		return ui.FormField(ui.FormFieldConfig{Label: "Authentication code", For: "demo-otp", Required: true,
+			Help: "The 6-digit code from your authenticator app.",
+			Input: func(c headless.FieldControl) render.HTML {
+				return ui.OneTimeCode(ui.OneTimeCodeConfig{Field: c})
+			}})
+	}},
 	{"searchinput", "SearchInput", "Forms", "Search field with leading icon + clear button.", func() render.HTML {
 		return ui.SearchInput(ui.SearchInputConfig{Name: "q", ID: "demo-search", Placeholder: "Search docs…"})
 	}},
@@ -666,9 +628,9 @@ var Catalog = []Entry{
 			Results: []ui.SearchResult{
 				{URL: "/components/form", Title: "Form", Group: "Components",
 					Excerpt: []ui.SearchSegment{{Text: "Form", Hit: true}, {Text: " container with submit and validation."}}},
-				{URL: "/docs/forms", Title: "Forms", Group: "Docs",
+				{URL: "/docs/form-module", Title: "Forms", Group: "Docs",
 					Excerpt: []ui.SearchSegment{{Text: "Build a "}, {Text: "form", Hit: true}, {Text: " from fields; the server validates it."}},
-					Sections: []ui.SearchSection{{URL: "/docs/forms#validation", Heading: "Validation",
+					Sections: []ui.SearchSection{{URL: "/docs/form-module#validation", Heading: "Validation",
 						Excerpt: []ui.SearchSegment{{Text: "Errors render beside each "}, {Text: "form", Hit: true}, {Text: " field."}}}}},
 			},
 		})
@@ -680,17 +642,11 @@ var Catalog = []Entry{
 		return ui.Slider(ui.SliderConfig{Name: "vol", Label: "Volume", Min: 0, Max: 100, Value: 50, ShowValue: true})
 	}},
 	{"taginput", "TagInput", "Forms", "Free-form tag entry with chips.", func() render.HTML {
-		// Wrapped in a <form> so the same-tick Enter guard has a real
-		// submit target to suppress (Enter commits a chip without
-		// submitting; a later genuine submit still proceeds).
 		return render.Tag("form", nil,
 			ui.TagInput(ui.TagInputConfig{Name: "tags", Label: "Tags", Values: []string{"go", "framework", "agent"}}),
 		)
 	}},
 	{"combobox", "Combobox", "Forms", "Type-ahead suggestion picker.", func() render.HTML {
-		// Static-options variant: headless-combobox filters the inline
-		// rows client-side, so the demo needs no search RPC. The
-		// island-backed variant is wired with Island+NoScriptAction.
 		return ui.Combobox(ui.ComboboxConfig{
 			ID: "demo-combobox", Name: "q", Label: "Filter components",
 			Placeholder: "Type to filter…",
@@ -707,8 +663,6 @@ var Catalog = []Entry{
 		return ui.DatePicker(DatePickerDemo(""))
 	}},
 	{"multiselect", "Multiselect", "Forms", "Multi-pick from a list with chips.", func() render.HTML {
-		// Value deliberately differs from Label ("cpp" vs "C++") so the
-		// e2e suite catches chip-shows-Value regressions.
 		return ui.MultiSelect(ui.MultiSelectConfig{
 			ID: "demo-multiselect", Name: "langs", Label: "Pick languages",
 			Placeholder: "No languages selected",
@@ -721,18 +675,14 @@ var Catalog = []Entry{
 		})
 	}},
 	{"filterchipbar", "FilterChipBar", "Forms", "Active filter chip strip with per-chip dismiss RPC.", func() render.HTML {
-		// A chip dismissal is an in-page state change: the demo points
-		// the island at its own page, which is honest about there being
-		// no per-demo backend — the contract (link + island on the same
-		// control) is the thing on show.
-		return ui.FilterChipBar(ui.FilterChipBarConfig{
+		return stack(ui.FilterChipBar(ui.FilterChipBarConfig{
 			RPCSignal: "filter-chips",
 			Filters: []ui.FilterChip{
-				{Label: "Open", DismissPath: "/components/filterchipbar?dismissed=open", Variant: ui.StatusInfo},
-				{Label: "Mine", DismissPath: "/components/filterchipbar?dismissed=mine", Variant: ui.StatusNeutral},
+				{Label: "Open", DismissPath: "/__site/toggle/noop", Variant: ui.StatusInfo},
+				{Label: "Mine", DismissPath: "/__site/toggle/noop", Variant: ui.StatusNeutral},
 			},
-			ClearAllPath: "/components/filterchipbar?dismissed=all",
-		})
+			ClearAllPath: "/__site/toggle/noop",
+		}), note(render.Text("Static preview: dismiss and Clear all send a no-op POST; no filters are changed.")))
 	}},
 	{"inputgroup", "InputGroup", "Forms", "Input plus leading/trailing addon.", func() render.HTML {
 		input := render.Tag("input", map[string]string{
@@ -756,7 +706,7 @@ var Catalog = []Entry{
 		})
 	}},
 	{"conditionalfield", "ConditionalField", "Forms", "A field shown or hidden by another field's value — one value or any of a list; visible on first paint, hidden by the runtime until the watched field matches.", func() render.HTML {
-		return ui.Form(ui.FormConfig{ID: "demo-conditional", Action: "?"},
+		return ui.Form(ui.FormConfig{ID: "demo-conditional", Action: demoFormAction("conditionalfield")},
 			ui.RadioGroup(ui.RadioGroupConfig{
 				Legend: "Plan",
 				Name:   "plan",
@@ -771,8 +721,6 @@ var Catalog = []Entry{
 					ui.TextField(ui.TextFieldConfig{Name: "coupon", Label: "Coupon code", Help: "Pro only."}),
 				},
 			}),
-			// The in condition: shown while the watched field holds ANY
-			// of the listed values.
 			ui.Select(ui.SelectConfig{Name: "notify", Label: "Notify", ID: "demo-conditional-notify",
 				Options: []ui.SelectOption{{Value: "none", Text: "Never"}, {Value: "email", Text: "Email"}, {Value: "webhook", Text: "Webhook"}}}),
 			ui.ConditionalField(ui.ConditionalFieldConfig{
@@ -791,10 +739,7 @@ var Catalog = []Entry{
 				Label: fmt.Sprintf("Link %d", i+1),
 			})
 		}
-		// The rows and their controls live in the caller's form: the
-		// add/remove controls are named submit buttons, so a plain
-		// POST walks the same path the island does.
-		return render.Tag("form", map[string]string{"method": "post", "action": "/components/formrepeater"},
+		return render.Tag("form", map[string]string{"method": "post", "action": demoFormAction("formrepeater")},
 			ui.FormRepeater(ui.FormRepeaterConfig{
 				Name:  "links",
 				Items: [][]render.HTML{{row(0)}, {row(1)}},
@@ -808,7 +753,7 @@ var Catalog = []Entry{
 				Label: fmt.Sprintf("Guest %d", i+1),
 			})
 		}
-		return render.Tag("form", map[string]string{"method": "post", "action": "/components/repeater"},
+		return render.Tag("form", map[string]string{"method": "post", "action": demoFormAction("repeater")},
 			ui.Repeater(ui.RepeaterConfig{
 				Name:     "guests",
 				Label:    "Guests",
@@ -818,21 +763,17 @@ var Catalog = []Entry{
 		)
 	}},
 
-	// ---------- Data ----------
 	{"datatable", "DataTable", "Data", "Sortable + paginated data table island.", func() render.HTML {
 		return note(
 			render.Text("DataTable needs an RPC for sort/page/filter and a row data source. See the DataTable docs for the full island-RPC wiring pattern."),
 		)
 	}},
 	{"selection", "Selection", "Data", "A bar that acts on the checked rows below it; it shows only while a row is checked, with no script.", func() render.HTML {
-		row := func(id, label string) render.HTML {
-			return ui.Checkbox(ui.ToggleConfig{Name: "ids", ID: "demo-sel-" + id, Value: id, Label: label, ExtraAttrs: html.Attrs{"form": "demo-selection-bar"}})
-		}
-		return ui.Selection(ui.SelectionConfig{
-			Bar: ui.Form(ui.FormConfig{ID: "demo-selection-bar", Action: "?", Method: "POST", HideSubmit: true},
-				ui.Button(ui.ButtonConfig{Label: "Archive selected", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall, Type: "button"})),
-			Body: ui.Stack(ui.StackConfig{}, row("a", "INV-1041"), row("b", "INV-1042"), row("c", "INV-1043")),
-		})
+		sel := ui.SelectionConfig{Form: "demo-selection-bar", Name: "ids"}
+		sel.Bar = ui.Form(ui.FormConfig{ID: sel.Form, Action: demoFormAction("selection"), Method: "POST", HideSubmit: true},
+			ui.Button(ui.ButtonConfig{Label: "Archive selected", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall, Type: "button"}))
+		sel.Body = ui.Stack(ui.StackConfig{}, sel.Checkbox("a", "INV-1041"), sel.Checkbox("b", "INV-1042"), sel.Checkbox("c", "INV-1043"))
+		return ui.Selection(sel)
 	}},
 	{"jsonviewer", "JSONViewer", "Data", "Pretty-printed expandable JSON.", func() render.HTML {
 		return ui.JSONViewer(ui.JSONViewerConfig{
@@ -875,6 +816,19 @@ const page = await api.posts.list({ limit: 25 });`},
 				{Title: "Built", Meta: "Just now", Body: render.Text("go run . succeeded"), Variant: ui.TimelineSuccess},
 				{Title: "Committed", Meta: "5m ago", Body: render.Text("feat: add timeline showcase"), Variant: ui.TimelineInfo},
 				{Title: "Started", Meta: "1h ago", Body: render.Text("Working on components")},
+			},
+		})
+	}},
+	{"waterfall", "Waterfall", "Data", "The steps of one request as bars on a shared time axis.", func() render.HTML {
+		ms := time.Millisecond
+		return ui.Waterfall(ui.WaterfallConfig{
+			Label: "Steps of GET /orders/{id}",
+			Steps: []ui.WaterfallStep{
+				{Label: "GET /orders/{id}", Dur: 184 * ms},
+				{Label: "SELECT", Detail: "SELECT id, total FROM orders WHERE id = ?", Start: 3 * ms, Dur: 12 * ms, Depth: 1},
+				{Label: "SELECT", Detail: "SELECT * FROM order_lines WHERE order_id = ?", Start: 16 * ms, Dur: 41 * ms, Depth: 1},
+				{Label: "POST api.example.com", Detail: "https://api.example.com/v1/charges", Start: 60 * ms, Dur: 118 * ms, Depth: 1, Tone: ui.WaterfallWarning},
+				{Label: "INSERT", Detail: "INSERT INTO audit_log ...", Start: 179 * ms, Dur: 4 * ms, Depth: 1, Tone: ui.WaterfallDanger},
 			},
 		})
 	}},
@@ -968,7 +922,6 @@ const page = await api.posts.list({ limit: 25 });`},
 		return ui.Counter(ui.CounterConfig{SignalName: "demo-counter"})
 	}},
 
-	// ---------- Charts ----------
 	{"barchart", "BarChart", "Charts", "Vertical bar chart.", func() render.HTML {
 		return namedChart("barchart-demo", "Sign-ups by month", func(by string) render.HTML {
 			return ui.BarChart(ui.BarChartConfig{LabelledBy: by,
@@ -1038,9 +991,12 @@ const page = await api.posts.list({ limit: 25 });`},
 		return ui.Sparkline(ui.SparklineConfig{Values: []float64{4, 6, 5, 8, 7, 10, 9, 12, 11, 14}})
 	}},
 
-	// ---------- Media ----------
 	{"image", "OptimizedImage", "Media", "Image with width/height + lazy + srcset.", func() render.HTML {
-		return ui.OptimizedImage(ui.OptimizedImageConfig{Src: "/__gofastr/app.css", Width: 320, Height: 180, Alt: "placeholder"})
+		source, err := demoMockup(320, 180).PNG().DataURL()
+		if err != nil {
+			return note(render.Text("Demo image could not be encoded."))
+		}
+		return ui.OptimizedImage(ui.OptimizedImageConfig{Src: source, Width: 320, Height: 180, Alt: "Demo dashboard"})
 	}},
 	{"icon", "Icon", "Media", "Search Feather and Lucide icons by name or category. Click an icon to copy its name.", iconDemo},
 	{"gallery", "Gallery", "Media", "Image grid with lightbox.", func() render.HTML {
@@ -1064,7 +1020,6 @@ const page = await api.posts.list({ limit: 25 });`},
 		})
 	}},
 
-	// ---------- Inputs (file / time / color) ----------
 	{"fileupload", "FileUpload", "Inputs", "File picker with a drop zone; chosen names are listed and announced.", func() render.HTML {
 		return ui.FileUpload(ui.FileUploadConfig{Name: "avatar", Label: "Upload avatar", Accept: "image/*"})
 	}},
@@ -1097,10 +1052,6 @@ const page = await api.posts.list({ limit: 25 });`},
 			interactive.BindText(render.Tag("span", nil, render.Text("false")), "demo-toggle"),
 		)
 	}},
-	// ---------- Wizards + cross-cutting affordances ----------
-	// StepWizard/ProgressSteps are Wizards; the rest below are
-	// categorized into their real homes (Navigation/Feedback/Media)
-	// via the Category field. They're grouped here only physically.
 	{"stepwizard", "StepWizard", "Wizards", "Numbered multi-step form (server-driven).", func() render.HTML {
 		return ui.StepWizard(ui.StepWizardConfig{
 			Action:      "/forms/wizard",
@@ -1162,10 +1113,6 @@ const page = await api.posts.list({ limit: 25 });`},
 	{"optimisticinlineedit", "Optimistic Inline Edit", "Optimistic UI",
 		"Edit a field + save; the button flips optimistically, rolls back + shakes on rejection.",
 		func() render.HTML {
-			// The text input is visual. Its value does not transmit on
-			// the OptimisticAction fetch (the runtime is fire-and-
-			// forget). The two buttons exercise both reconciliation
-			// paths against the same field: one commits, one rolls back.
 			return stack(
 				ui.CodeBlock(ui.CodeBlockConfig{Language: "go", Code: `ui.OptimisticAction(ui.OptimisticActionConfig{
     Endpoint:     "/api/rename/validate",
@@ -1198,10 +1145,6 @@ const page = await api.posts.list({ limit: 25 });`},
 		}},
 	{"optimisticcreate", "Optimistic Create", "Optimistic UI",
 		"Click Add → server appends a row and returns authoritative list HTML.",
-		// Seed render: the live SSR path (host-side) renders this with
-		// the request ctx so a reload reflects the visitor's own appends.
-		// This bare Demo() closure (no request) renders the seed. Used
-		// by static export, theme previewers, and the llm.md generator.
 		func() render.HTML { return RenderOptimisticCreateDemoFor(InitialOptimisticNotes) }},
 	{"optimisticdelete", "Optimistic Delete + Confirm", "Optimistic UI",
 		"Each row's Delete opens a themed ConfirmAction modal; on confirm the list swaps to the shorter authoritative list.",
@@ -1243,7 +1186,7 @@ ui.OptimisticAction(ui.OptimisticActionConfig{
 		}},
 	{"commandpalette", "CommandPalette", "Navigation", "⌘K modal palette, wired in nav (try it).", func() render.HTML {
 		return note(
-			render.Text("CommandPalette returns a (trigger, *widget.Builder) pair: mount the modal once at app startup. Hit ⌘K (or click Search in the nav) to see the wired-up instance."),
+			render.Text("Mount CommandPalette's modal once at app startup, then render CommandPaletteTrigger(ctx, cfg) in each request's chrome so its labels follow the reader's locale. Hit ⌘K (or click Search in the nav) to see the wired-up instance."),
 		)
 	}},
 	{"globalsearch", "GlobalSearch", "Navigation", "Inline persistent search bar.", func() render.HTML {
@@ -1252,10 +1195,7 @@ ui.OptimisticAction(ui.OptimisticActionConfig{
 		)
 	}},
 	{"notificationbell", "NotificationBell", "Feedback", "Bell icon with unread badge + popover (trigger + widget).", func() render.HTML {
-		// NotificationBell returns (trigger, *widget.Builder). The widget
-		// must be mounted once at startup; the showcase renders only the
-		// trigger HTML, paired with a static caption.
-		trigger, _ := ui.NotificationBell(ui.NotificationBellConfig{
+		trigger := ui.NotificationBellTrigger(context.Background(), ui.NotificationBellConfig{
 			Name:        "demo-bell",
 			Label:       "Notifications",
 			Href:        "/notifications",
@@ -1268,7 +1208,7 @@ ui.OptimisticAction(ui.OptimisticActionConfig{
 		return stack(
 			row(trigger),
 			note(
-				render.Text("NotificationBell returns a trigger HTML + a popover widget; mount the popover once at app startup via widget.Mount."),
+				render.Text("Mount NotificationBell's popover once at app startup, then render NotificationBellTrigger(ctx, cfg) in each request's header so the spoken unread count and its live-update template follow the reader's locale."),
 			),
 		)
 	}},
@@ -1283,14 +1223,10 @@ ui.OptimisticAction(ui.OptimisticActionConfig{
 			),
 		)
 	}},
-	// ---------- Clientside Interactivity ----------
-	// Each pattern is its own page so the sidebar shows one entry per
-	// behaviour. All share the "Clientside Interactivity" category.
 
 	{"rpc-signal", "Click to Update", "Clientside Interactivity",
 		"Click a button → server returns a value → it appears on screen without reloading.",
 		func() render.HTML {
-			// Live demo button: uses the interactive package.
 			btn := interactive.OnClick(
 				ui.Button(ui.ButtonConfig{Label: "Count", Variant: ui.ButtonPrimary}),
 				interactive.Post("/__site/interactive/counter").
@@ -1406,18 +1342,13 @@ ui.OptimisticAction(ui.OptimisticActionConfig{
 				caption: "Click: the page transitions to the Button component via SPA. Use the back button to return.",
 			})
 		}},
-	// ---------- Clientside Interactivity: new primitives ----------
 
 	{"scroll-reveal", "Scroll Reveal", "Clientside Interactivity",
 		"Elements fade in as they scroll into view: IntersectionObserver, no JS needed.",
 		func() render.HTML {
-			// Reveal stamps its attributes on the root it is handed, so the
-			// framed box sits inside a plain wrapper of its own.
 			box := html.Div(html.DivConfig{},
 				ui.Box(ui.BoxConfig{Pad: ui.BoxPadXL, Outlined: true},
 					render.Text("This box fades up when you scroll to it.")))
-			// A viewport-tall hint first, so the box starts below the
-			// fold and the reveal is something the reader scrolls to see.
 			return ui.Stack(ui.StackConfig{Gap: ui.Gap2XL},
 				ui.Center(ui.CenterConfig{MinHeight: "viewport"},
 					ui.Muted(render.Text("Scroll down: the box below fades up as it enters the view."))),
@@ -1443,15 +1374,17 @@ ui.OptimisticAction(ui.OptimisticActionConfig{
 		}},
 
 	{"dropdown", "Dropdown", "Clientside Interactivity",
-		"Click-toggle dropdown with click-outside dismiss and Escape to close.",
+		"Anchored disclosure dropdown with click-outside dismiss, Escape to close, and rich panel content.",
 		func() render.HTML {
-			trigger := ui.Button(ui.ButtonConfig{Label: "Open Menu", Variant: ui.ButtonSecondary})
-			panel := html.Div(html.DivConfig{},
-				render.Tag("a", map[string]string{"href": "#"}, render.Text("Edit")),
-				render.Tag("a", map[string]string{"href": "#"}, render.Text("Duplicate")),
-				render.Tag("a", map[string]string{"href": "#"}, render.Text("Delete")),
-			)
-			return interactive.Dropdown(trigger, panel)
+			return ui.Dropdown(ui.DropdownConfig{
+				Label: "Filters",
+				Icon:  "filter",
+				Count: 2,
+				Content: ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+					ui.StatusBadge(ui.StatusBadgeConfig{Label: "Status: Open", Variant: ui.StatusInfo}),
+					ui.Muted(render.Text("Panels hold forms, controls, or account summaries.")),
+				),
+			})
 		}},
 
 	{"section-menu", "Section Menu", "Clientside Interactivity",
@@ -1476,8 +1409,6 @@ ui.OptimisticAction(ui.OptimisticActionConfig{
 				mkBtn("Reset", "Acme Corp"),
 			)
 			consumers := stack(
-				// The binding announces itself (role=status), which a
-				// heading may not carry: bind a span inside the heading.
 				html.Heading(html.HeadingConfig{Level: 3},
 					DemoCompany.Bind(ctx, "span", map[string]string{"id": "store-consumer-heading"})),
 				html.Paragraph(html.TextConfig{},
@@ -1492,14 +1423,7 @@ ui.OptimisticAction(ui.OptimisticActionConfig{
 			return stack(producers, consumers)
 		}},
 
-	// ---------- Ported from examples/website (site is now the only example app) ----------
-
-	// Disclosure / overlays / navigation patterns and the overlay widgets
-	// (modal/drawer/bottomsheet/toast) the gallery used to show.
 	{"disclosure", "Disclosure", "Disclosure", "Single styled <details>/<summary> reveal: keyboard + find-in-page work with no JS.", func() render.HTML {
-		// The pattern package retired with the move: the anatomy is
-		// headless.Disclosure's now, dressed here with the same shape
-		// the pattern rendered.
 		return stack(
 			ui.Collapsible(ui.CollapsibleConfig{Summary: "What's included in the free plan?"},
 				html.Paragraph(html.TextConfig{}, render.Text("Up to 5 projects, 1 GB storage, community support, and all core features."))),
@@ -1597,6 +1521,16 @@ ui.OptimisticAction(ui.OptimisticActionConfig{
 	{"bottomsheet", "BottomSheet", "Overlays", "Mobile-friendly bottom-anchored variant of Drawer with drag-to-dismiss.", func() render.HTML {
 		return interactive.OpenOnClick(ui.Button(ui.ButtonConfig{Label: "Open bottom sheet", Variant: ui.ButtonPrimary}), "site-demo-bottomsheet")
 	}},
+	{"popover", "Popover", "Overlays", "Click-triggered floating card anchored to its trigger for rich hints, buttons, copy actions, or links.", func() render.HTML {
+		return ui.Button(ui.ButtonConfig{
+			Label:   "Open popover",
+			Variant: ui.ButtonSecondary,
+			ExtraAttrs: html.Attrs{
+				"data-cui-open":           "site-demo-popover",
+				"data-cui-popover-anchor": "bottom",
+			},
+		})
+	}},
 	{"toast", "Toast", "Feedback", "Stacked notifications: client (data-cui-toast) or server (X-Gofastr-Toast header).", func() render.HTML {
 		return row(
 			interactive.ToastOnClick(ui.Button(ui.ButtonConfig{Label: "Client: success", Variant: ui.ButtonPrimary}), interactive.Toast{Variant: "success", Title: "Saved", Body: "Triggered from JS, no round-trip.", TTLMs: 5000}),
@@ -1604,11 +1538,10 @@ ui.OptimisticAction(ui.OptimisticActionConfig{
 			ui.Button(ui.ButtonConfig{Label: "Server: header", Variant: ui.ButtonSecondary, ExtraAttrs: interactive.Post("/__site/toast/push").WithBody("{}").Attrs()}),
 		)
 	}},
-	{"sortablelist", "SortableList", "Forms", "Drag + keyboard reorderable list: single list or linked kanban columns with version-aware 409 recovery.", func() render.HTML {
+	{"sortablelist", "SortableList", "Forms", "Drag or use the keyboard to reorder locally, submit with a form or autosave linked columns.", func() render.HTML {
 		return RenderKanbanBoard(InitialKanbanColumns(), 1)
 	}},
 
-	// ---------- Marketing ----------
 	{"hero", "Hero", "Marketing", "Centered landing hero: eyebrow + title + subtitle + actions.", func() render.HTML {
 		return ui.Hero(ui.HeroConfig{
 			Eyebrow:  "Open source · v0.x",
@@ -1660,7 +1593,6 @@ ui.OptimisticAction(ui.OptimisticActionConfig{
 		})
 	}},
 
-	// ---------- Tags & badges (additions) ----------
 	{"statuspill", "StatusPill", "Tags & badges", "Compact status pill with optional leading dot.", func() render.HTML {
 		return row(
 			ui.StatusPill(ui.StatusPillConfig{Label: "Stable", Dot: true}),
@@ -1668,7 +1600,6 @@ ui.OptimisticAction(ui.OptimisticActionConfig{
 		)
 	}},
 
-	// ---------- Data (additions) ----------
 	{"detaillist", "DetailList", "Data", "Label/value description list for record detail views.", func() render.HTML {
 		return ui.DetailList(ui.DetailListConfig{Items: []ui.DetailItem{
 			{Label: "Name", Value: render.Text("Ada Lovelace")},
@@ -1689,7 +1620,6 @@ ui.OptimisticAction(ui.OptimisticActionConfig{
 		)
 	}},
 
-	// ---------- Navigation (additions) ----------
 	{"steprail", "StepRail", "Navigation", "Vertical numbered step rail with an active step.", func() render.HTML {
 		return ui.StepRail(ui.StepRailConfig{
 			Title: "Setup",
@@ -1702,7 +1632,6 @@ ui.OptimisticAction(ui.OptimisticActionConfig{
 		})
 	}},
 
-	// ---------- Forms (additions) ----------
 	{"filtertoolbar", "FilterToolbar", "Forms", "Facet filters + search + sort in one GET form; the generated list-screen toolbar.", func() render.HTML {
 		return ui.FilterToolbar(ui.FilterToolbarConfig{
 			Action: "?",
@@ -1720,12 +1649,6 @@ ui.OptimisticAction(ui.OptimisticActionConfig{
 	}},
 }
 
-// codeSnippets holds the example Go for a component's showcase page. The
-// actual usage that produces the live demo. Keyed by slug so adding a
-// snippet never disturbs the catalog tuples. Private so request handlers
-// read through the CodeSnippet accessor, not the raw map. A host writing
-// to the map after init would race the reader (fatal concurrent map
-// access, not recoverable).
 var codeSnippets = map[string]string{
 	"searchresults": `// battery/sitesearch renders it from its index:
 //     site.Register("/search", sitesearch.Screen(bat), nil)
@@ -1809,11 +1732,11 @@ ui.Counter(ui.CounterConfig{Slice: store.New("cart").Int("count", 0)})`,
     Lead:         &interactive.SectionItem{Label: "Overview", Href: "/docs/"},
     Groups: []interactive.SectionGroup{
         {Eyebrow: "01", Label: "Modeling", Items: []interactive.SectionItem{
-            {Label: "Entities", Href: "/docs/entities", Active: true},
-            {Label: "Filter DSL", Href: "/docs/dsl"},
+            {Label: "Entities", Href: "/docs/entity-declarations", Active: true},
+            {Label: "Filter DSL", Href: "/docs/query-dsl"},
         }},
         {Eyebrow: "02", Label: "Serving", Collapsed: true, Items: []interactive.SectionItem{
-            {Label: "Screens", Href: "/docs/screens"},
+            {Label: "Layouts", Href: "/docs/layouts"},
         }},
     },
 })
@@ -1823,12 +1746,12 @@ ui.Counter(ui.CounterConfig{Slice: store.New("cart").Int("count", 0)})`,
 // viewport names the current page and opens a bottom sheet; collapsed
 // groups expand on tap; picking a link closes the sheet.`,
 
-	"dropdown": `trigger := ui.Button(ui.ButtonConfig{Label: "Open Menu"})
-panel := html.Div(html.DivConfig{},
-    render.Tag("a", map[string]string{"href": "#"}, render.Text("Edit")),
-    render.Tag("a", map[string]string{"href": "#"}, render.Text("Delete")),
-)
-interactive.Dropdown(trigger, panel)`,
+	"dropdown": `ui.Dropdown(ui.DropdownConfig{
+    Label:   "Filters",
+    Icon:    "filter",
+    Count:   2,
+    Content: panel,
+})`,
 
 	"scroll-reveal": `box := html.Div(html.DivConfig{},
     ui.Box(ui.BoxConfig{Pad: ui.BoxPadXL, Outlined: true},
@@ -1871,24 +1794,6 @@ ui.Progress(ui.ProgressConfig{Value: -1, Label: "Working…"}) // indeterminate`
     render.Text("Press "), html.Kbd(html.TextConfig{}, render.Text("Esc")), render.Text(" to dismiss."),
 )`,
 
-	"modal": `// Mount once at app start (Hidden + deeplink optional):
-widget.MountBuilder(r, preset.Modal("user-edit").
-    Hidden().DeepLink("modal", "user-edit").DeepLinkParam("user_id").
-    Slot("body", &UserEditBody{}))
-// Trigger anywhere:
-<button data-cui-open="user-edit" data-cui-deeplink="user_id=42">Edit</button>`,
-
-	"drawer": `widget.MountBuilder(r, preset.Drawer("filters").Hidden().Slot("body", &FilterForm{}))
-<button data-cui-open="filters">Open drawer</button>`,
-
-	"bottomsheet": `widget.MountBuilder(r, preset.BottomSheet("share").Hidden().Slot("body", shareBody{}))
-<button data-cui-open="share">Share</button>`,
-
-	"toast": `// Client: any element carries data-cui-toast="<json>".
-<button data-cui-toast='{"variant":"success","title":"Saved"}'>Save</button>
-// Server: any data-cui-rpc handler attaches the header on 2xx.
-func push(w http.ResponseWriter, r *http.Request) { ui.AddToastSuccess(w, "Saved", "", 5000) }`,
-
 	"datepicker": `// One config for the page and the month endpoint, so both agree on the days.
 func stay(r *http.Request) ui.DatePickerConfig {
     return ui.DatePickerConfig{
@@ -1902,43 +1807,58 @@ func stay(r *http.Request) ui.DatePickerConfig {
 // Page: ui.DatePicker(stay(r)) inside the booking form.
 // GET /book/month: w.Write([]byte(ui.DatePickerMonth(stay(r))))`,
 
-	"sortablelist": `ui.SortableList(ui.SortableListConfig{
-    Label: "Priorities", RPCPath: "/api/reorder",
-    Items: []ui.SortableItem{{Key: "a", Label: "A"}},
-})
+	"sortablelist": `ui.SortableList(ui.SortableListConfig{Label: "Agenda", Items: items})
+ui.Form(ui.FormConfig{Action: "/priorities", Ctx: ctx},
+    ui.SortableList(ui.SortableListConfig{Label: "Priorities", Name: "priorities", Items: items}),
+)
 // Kanban: one SortableList per column, same Group, unique Container
 ui.SortableList(ui.SortableListConfig{
     Label: "To do", Group: "board-1", Container: "todo",
     RPCPath: "/api/move", Version: "v1",
     ConflictRPC: "/api/conflict?col=todo",
     Items: items,
-})`,
+})
+// The move's 2xx and the conflict GET renew the board's token:
+// ui.RenewSortableVersion(w, fmt.Sprintf("v%d", board.Version))`,
 }
 
-// noteOnlySlugs are components whose showcase shows an explanatory NOTE
-// instead of a live, interactive demo. They need per-page backend wiring
-// (an RPC, a mounted widget, image sources), so a self-contained live
-// render isn't possible. Their stage is labeled "Note", not "Live", so the
-// box doesn't claim to be something it isn't. Private for the same reason
-// as codeSnippets. Read through the IsNoteOnly accessor.
+var overlayCodeSnippets = map[string]string{
+	"modal": `// Mount once at app start (Hidden + deeplink optional):
+widget.MountBuilder(r, preset.Modal("user-edit").
+    Hidden().DeepLink("modal", "user-edit").DeepLinkParam("user_id").
+    Slot("body", &UserEditBody{}))
+// Trigger anywhere:
+<button data-cui-open="user-edit" data-cui-deeplink="user_id=42">Edit</button>`,
+
+	"drawer": `widget.MountBuilder(r, preset.Drawer("filters").Hidden().Slot("body", &FilterForm{}))
+<button data-cui-open="filters">Open drawer</button>`,
+
+	"bottomsheet": `widget.MountBuilder(r, preset.BottomSheet("share").Hidden().Slot("body", shareBody{}))
+<button data-cui-open="share">Share</button>`,
+
+	"popover": `widget.MountBuilder(r, preset.Popover("quick-share").Hidden().LabelledBy("quick-share-title").Slot("body", shareBody{}))
+<button data-cui-open="quick-share" data-cui-popover-anchor="bottom">Share</button>`,
+
+	"toast": `// Client: any element carries data-cui-toast="<json>".
+<button data-cui-toast='{"variant":"success","title":"Saved"}'>Save</button>
+// Server: any data-cui-rpc handler attaches the header on 2xx.
+func push(w http.ResponseWriter, r *http.Request) { ui.AddToastSuccess(w, "Saved", "", 5000) }`,
+}
+
 var noteOnlySlugs = map[string]bool{
-	"datatable":    true,
-	"formrepeater": true, "repeater": true,
-	"gallery": true, "lightbox": true, "commandpalette": true,
-	"globalsearch": true, "notificationbell": true, "pipelineimage": true,
+	"datatable": true,
+	"gallery":   true, "lightbox": true, "commandpalette": true,
+	"globalsearch": true, "notificationbell": true,
 	"confirmaction": true,
 }
 
-// PkgForSlug returns the Go source package for a component, used to link
-// the showcase header at its API docs on pkg.go.dev. Most live in
-// framework/ui; a few are core-ui patterns or the image pipeline.
+// PkgForSlug returns the Go source package of a component, relative to the
+// module root.
 func PkgForSlug(slug string) string {
 	switch slug {
-	case "image", "pipelineimage":
-		return "framework/image"
-	case "section-menu", "dropdown", "scroll-reveal", "signal-animate":
+	case "section-menu", "scroll-reveal", "signal-animate":
 		return "core-ui/interactive"
-	case "modal", "drawer", "bottomsheet", "toast":
+	case "modal", "drawer", "bottomsheet", "popover", "toast":
 		return "core-ui/widget/preset"
 	case "kbd":
 		return "core-ui/html"
@@ -1947,10 +1867,8 @@ func PkgForSlug(slug string) string {
 	}
 }
 
-// CategorySlug is a fragment-safe variant of a category name.
-// "Buttons & links" → "buttons-links". Used as both the section <id> and
-// the rail-link href so the anchor-scroll actually lands. Without this,
-// hrefs end up like "#Buttons & links" which the browser silently ignores.
+// CategorySlug returns a fragment-safe id for a category name:
+// "Buttons & links" is "buttons-links".
 func CategorySlug(name string) string {
 	out := make([]byte, 0, len(name))
 	prevDash := false
@@ -1976,9 +1894,7 @@ func CategorySlug(name string) string {
 	return string(out)
 }
 
-// namedChart puts a chart demo in a flat card whose heading names it, so
-// the chart is an image with a name rather than hidden from assistive
-// tech.
+// namedChart puts a chart demo in a flat card whose heading labels it.
 func namedChart(id, heading string, chart func(labelledBy string) render.HTML) render.HTML {
 	return ui.Card(ui.CardConfig{ID: id, Heading: heading, Variant: ui.CardFlat}, chart(id+"-title"))
 }

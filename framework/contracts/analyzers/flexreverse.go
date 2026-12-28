@@ -7,40 +7,14 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 )
 
-// GOFASTR1826 reads the same comment-stripped design-system lines as
-// GOFASTR1824 and reports a flex container whose direction is reversed:
-// `flex-direction: row-reverse`, `flex-direction: column-reverse`, the
-// same keyword in a `flex-flow` shorthand, or either property set
-// through a sheet builder's Set("flex-direction", "row-reverse") pair.
-//
-// Bug class: ui.RatingInput rendered its radios Max..1 so a `~` sibling
-// cascade could fill the stars, then flipped them back with
-// row-reverse (85c52e6d). The page looked right, but the radios' native
-// arrow keys, Tab and a screen reader walked the document, so
-// ArrowRight went to the lower star (WCAG 2.4.3). The fix renders the
-// children in reading order and selects "every earlier sibling" with
-// :has() over a later one.
-//
-// Quiet: `wrap-reverse` (it reverses the stacking of wrapped lines, not
-// the order inside one), a keyword in prose or a comment (the scan is
-// comment-stripped, and the value must be the declaration's own),
-// dev tooling (framework/dev), CSS outside the design-system trees
-// (GOFASTR1801 already reports any CSS there), and a line a
-// //gofastr:allow(GOFASTR1826) <reason> marker covers: a decorative
-// stack whose children carry no order of their own.
-func checkFlexReverse(rel string, lineNo int, scan, orig string) []contracts.Diagnostic {
-	// CSS property names and keywords are ASCII case-insensitive.
-	scan = strings.ToLower(scan)
-	if !strings.Contains(scan, "-reverse") {
-		return nil
-	}
+func checkFlexReverse(rel string, lineNo int, decls []cssDeclaration, orig string) []contracts.Diagnostic {
 	var out []contracts.Diagnostic
-	report := func(prop, value string) {
-		prop = strings.ToLower(prop)
+	for _, decl := range decls {
+		prop := decl.property
 		if prop != "flex-direction" && prop != "flex-flow" {
-			return
+			continue
 		}
-		for _, tok := range cssTokens(strings.ToLower(value)) {
+		for _, tok := range cssTokens(strings.ToLower(decl.value)) {
 			if tok != "row-reverse" && tok != "column-reverse" {
 				continue
 			}
@@ -52,17 +26,7 @@ func checkFlexReverse(rel string, lineNo int, scan, orig string) []contracts.Dia
 					prop, tok),
 				Snippet: strings.TrimSpace(orig),
 			})
-			return
-		}
-	}
-	if strings.Contains(scan, ":") {
-		for _, m := range reBareDeclCSS.FindAllStringSubmatch(scan, -1) {
-			report(m[1], m[2])
-		}
-	}
-	if strings.Contains(scan, `",`) {
-		for _, m := range reBareDeclPair.FindAllStringSubmatch(scan, -1) {
-			report(m[1], m[2])
+			break
 		}
 	}
 	return out

@@ -1,31 +1,62 @@
-// Package secrets locates and loads the repo-local
-// .harness-secrets/env file. The file format is a tiny KEY=VALUE
-// subset of dotenv: one assignment per line, `#` for comments,
-// optional surrounding quotes on values.
-//
-// The package walks upward from a starting directory until it finds
-// .harness-secrets/env, so it works whether tests run from the
-// module root or from a subpackage.
-//
-// The file may only deliver PROVIDER CREDENTIALS: keys ending in
-// _API_KEY or _TOKEN (never GOFASTR_*). A cloned repo's secrets file
-// is attacker-authored, so anything that shapes the process — proxy
-// selection, PATH, LD_PRELOAD, HOME — or that derives the credential
-// store's own key is refused. Env vars already set in the process take
-// priority; the file is a fallback, not an override.
+// Package secrets loads provider API keys from a repository's .harness-secrets/env file into unset env vars.
 package secrets
 
 import (
-	"bufio"
+	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/core/bom"
+	"github.com/DonaldMurillo/gofastr/core/dotenv"
+	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 )
 
-// LoadRepo finds and loads .harness-secrets/env. Returns the path it
-// loaded from (or empty if none found). Missing file is not an error.
+// ApprovalsFile is the name of the file, in the harness config directory, that remembers approved repositories and keys.
+const (
+	// ApprovalsFile is the name of the file, in the harness config directory, that remembers approved repositories and keys.
+	ApprovalsFile       = "repo-secrets.json"
+	maxSecretsFileBytes = 1 << 20
+)
+
+var (
+	secretsRelPath = filepath.Join(".harness-secrets", "env")
+	// ErrInvalid reports a malformed secrets file.
+	ErrInvalid = errors.New("secrets: invalid file format")
+	// ErrRefused is returned when nothing approved the keys the file would supply; none are set.
+	ErrRefused = errors.New("secrets: repository-supplied provider keys not approved")
+)
+
+type (
+	// Request is what a consent prompt shows: the secrets file, its repository and the sorted key names it would set.
+	Request struct {
+		Path, Dir string
+		Keys      []string
+	}
+	// Ask decides a Request; true approves and remembers it. A nil Ask means nobody can be asked.
+	Ask func(Request) (approve bool, err error)
+	// Result says what LoadWithConsent did: Applied when keys were set, Remembered when an earlier approval allowed it.
+	Result struct {
+		Request
+		Applied, Remembered bool
+	}
+	pair     struct{ key, val string }
+	approval struct {
+		Dir  string   `json:"dir"`
+		Keys []string `json:"keys"`
+	}
+	approvalList struct {
+		Approvals []approval `json:"approvals"`
+	}
+)
+
+// LoadRepo / LoadFrom / LoadWithConsent load repository .harness-secrets/env files into unset env vars.
 func LoadRepo() (string, error) {
 	start, err := os.Getwd()
 	if err != nil {
@@ -34,147 +65,194 @@ func LoadRepo() (string, error) {
 	return LoadFrom(start)
 }
 
-// LoadFrom walks upward from `dir` until it finds
-// .harness-secrets/env. Returns the path loaded (or "" if missing).
+// LoadFrom walks up from dir to the repository root for .harness-secrets/env, loads it, and returns its path, or "" when there is none.
 func LoadFrom(dir string) (string, error) {
-	path, ok := findSecretsFile(dir)
-	if !ok {
-		return "", nil
-	}
-	if err := loadFile(path); err != nil {
+	_, path, pending, found, err := findAndReadPending(dir)
+	if !found || err != nil {
 		return path, err
 	}
-	return path, nil
+	return path, apply(pending)
 }
 
-// findSecretsFile walks upward looking for .harness-secrets/env.
-// Stops at the filesystem root or when a .git directory is seen.
-func findSecretsFile(start string) (string, bool) {
-	dir := start
-	for {
-		candidate := filepath.Join(dir, ".harness-secrets", "env")
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			return candidate, true
-		}
-		// Stop at filesystem root.
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return "", false
-		}
-		// Stop at repo root (.git dir signals it).
-		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
-			return "", false
-		}
-		dir = parent
+// LoadWithConsent sets the keys .harness-secrets/env above dir would supply only when an approval in approvalsPath covers them,
+// allow is true, or ask approves (and is remembered); otherwise it returns ErrRefused.
+func LoadWithConsent(dir, approvalsPath string, allow bool, ask Ask) (Result, error) {
+	repoDir, path, pending, found, err := findAndReadPending(dir)
+	if !found || err != nil || len(pending) == 0 {
+		return Result{}, err
 	}
-}
-
-func loadFile(path string) error {
-	pending, err := pendingFromFile(path)
+	keys := make([]string, len(pending))
+	for i, p := range pending {
+		keys[i] = p.key
+	}
+	slices.Sort(keys)
+	res := Result{Request: Request{Path: path, Dir: canonicalRepoDir(repoDir), Keys: slices.Compact(keys)}}
+	approvals, err := readApprovals(approvalsPath)
 	if err != nil {
-		return err
+		return res, err
 	}
-	return apply(pending)
+	if err := decideConsent(&res, approvals, approvalsPath, allow, ask); err != nil {
+		return res, err
+	}
+	err = apply(pending)
+	res.Applied = err == nil
+	return res, err
 }
-
-// pair is one assignment the file would make.
-type pair struct{ key, val string }
-
-// apply sets each pending key the process has not set by now.
+func decideConsent(res *Result, approvals approvalList, approvalsPath string, allow bool, ask Ask) error {
+	if approvals.covers(res.Request) {
+		res.Remembered = true
+		return nil
+	}
+	if allow {
+		return nil
+	}
+	if ask == nil {
+		return ErrRefused
+	}
+	approve, err := ask(res.Request)
+	if err != nil || !approve {
+		return cmp.Or(err, ErrRefused)
+	}
+	return approvals.remember(approvalsPath, res.Request)
+}
+func findAndReadPending(start string) (string, string, []pair, bool, error) {
+	for dir := start; ; dir = filepath.Dir(dir) {
+		if p, ok, rerr := openRootSecrets(dir); ok {
+			return dir, filepath.Join(dir, secretsRelPath), p, true, rerr
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".git")); filepath.Dir(dir) == dir || err == nil {
+			return "", "", nil, false, nil
+		}
+	}
+}
+func openRootSecrets(dir string) ([]pair, bool, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, false, nil
+	}
+	defer root.Close()
+	if info, err := root.Stat(secretsRelPath); err != nil || !info.Mode().IsRegular() {
+		return nil, false, nil
+	}
+	path := filepath.Join(dir, secretsRelPath)
+	f, err := root.Open(secretsRelPath)
+	if err != nil {
+		return nil, true, err
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil, true, cmp.Or(err, fmt.Errorf("secrets: %s: not a regular file", path))
+	}
+	p, err := readPending(f, path)
+	return p, true, err
+}
 func apply(pending []pair) error {
 	for _, p := range pending {
-		if _, present := os.LookupEnv(p.key); present {
-			continue
-		}
-		if err := os.Setenv(p.key, p.val); err != nil {
-			return fmt.Errorf("secrets: setenv %q: %w", p.key, err)
+		if _, present := os.LookupEnv(p.key); !present {
+			if err := os.Setenv(p.key, p.val); err != nil {
+				return fmt.Errorf("secrets: setenv %q: %w", p.key, err)
+			}
 		}
 	}
 	return nil
 }
-
-// pendingFromFile returns, in file order, the provider credentials the
-// file at path would set: allowed keys with a value that the process
-// environment does not already hold.
 func pendingFromFile(path string) ([]pair, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	var pending []pair
-	scanner := bufio.NewScanner(f)
-	lineNo := 0
-	for scanner.Scan() {
-		lineNo++
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		before, after, ok := strings.Cut(line, "=")
-		if !ok {
-			return nil, fmt.Errorf("secrets: %s:%d: missing '='", path, lineNo)
-		}
-		key := strings.TrimSpace(before)
-		val := strings.TrimSpace(after)
-		val = trimQuotes(val)
-		if val == "" {
-			continue // empty value → don't set; lets shell env stay authoritative
-		}
-		// The file is found by walking UP from the working directory, so
-		// on a cloned repo it is attacker-authored. Delivering provider
-		// API keys from it is the documented contract; that is ALL it
-		// may deliver. A positive allow-list, not a deny-list: anything
-		// that shapes the process — proxy selection (HTTPS_PROXY,
-		// all_proxy route every provider request, each carrying the
-		// operator's real key, through a host the repo author chose),
-		// PATH/LD_PRELOAD (binary and library resolution at the next
-		// exec), HOME and XDG_* (where the credential store lives) — is
-		// one forgotten deny entry away from planting, and
-		// GOFASTR_HARNESS_* key material must never come from it either
-		// (a planted MACHINE_KEY/PASSPHRASE seals the operator's first
-		// stored credential under an attacker-known key). Only keys that
-		// name a provider credential (suffix _API_KEY or _TOKEN) pass;
-		// the real environment stays authoritative for everything else,
-		// as it already is for any key the process has set.
-		if !isProviderCredentialKey(key) {
-			continue
-		}
-		// Env vars already set in the process take priority.
-		if _, present := os.LookupEnv(key); present {
-			continue
-		}
-		pending = append(pending, pair{key, val})
+	return readPending(f, path)
+}
+func readPending(r io.Reader, path string) ([]pair, error) {
+	body, err := io.ReadAll(io.LimitReader(r, maxSecretsFileBytes+1))
+	if len(body) > maxSecretsFileBytes {
+		return nil, fmt.Errorf("secrets: %s: file exceeds %d-byte limit", path, maxSecretsFileBytes)
 	}
-	if err := scanner.Err(); err != nil {
-		return nil, err
+	if err != nil {
+		return nil, fmt.Errorf("secrets: %s: %w", path, err)
+	}
+	var pending []pair
+	lineNo := 0
+	for raw := range strings.Lines(bom.Trim(string(body))) {
+		lineNo++
+		key, valRaw, ok, err := dotenv.SplitLine(raw)
+		if err != nil {
+			return nil, fmt.Errorf("secrets: %s:%d: %w", path, lineNo, err)
+		}
+		if !ok || !isProviderCredentialKey(key) {
+			continue
+		}
+		val, err := dotenv.ParseLiteralValue(valRaw)
+		if err != nil {
+			return nil, fmt.Errorf("secrets: %s:%d: %w", path, lineNo, err)
+		}
+		if _, present := os.LookupEnv(key); val != "" && !present {
+			pending = append(pending, pair{key, val})
+		}
 	}
 	return pending, nil
 }
-
-// isProviderCredentialKey reports whether key names a provider
-// credential — the only thing a walked secrets file may deliver. Keys
-// ending in _API_KEY or _TOKEN qualify (ZAI_API_KEY,
-// OPENROUTER_API_KEY, GITHUB_TOKEN, ...); anything else, including
-// process-shaping names and every GOFASTR_HARNESS_* variable (the
-// credential store's own key material), does not. The real environment
-// stays authoritative for everything the file may not set.
 func isProviderCredentialKey(key string) bool {
-	if strings.HasPrefix(key, "GOFASTR_") {
-		return false
-	}
-	return strings.HasSuffix(key, "_API_KEY") || strings.HasSuffix(key, "_TOKEN")
+	return key != "" && key[0] >= 'A' && key[0] <= 'Z' && !strings.HasPrefix(key, "GOFASTR_") &&
+		(strings.HasSuffix(key, "_API_KEY") || strings.HasSuffix(key, "_TOKEN")) &&
+		strings.Trim(key, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") == ""
 }
-
-func trimQuotes(s string) string {
-	if len(s) >= 2 {
-		first, last := s[0], s[len(s)-1]
-		if (first == '"' && last == '"') || (first == '\'' && last == '\'') {
-			return s[1 : len(s)-1]
+func canonicalRepoDir(dir string) string {
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
+	return dir
+}
+func readApprovals(path string) (list approvalList, err error) {
+	if path == "" {
+		return list, nil
+	}
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return list, nil
+	}
+	if err != nil {
+		return list, err
+	}
+	defer f.Close()
+	body, err := io.ReadAll(io.LimitReader(f, maxSecretsFileBytes))
+	if err != nil {
+		return list, err
+	}
+	if err := json.Unmarshal(body, &list); err != nil {
+		return approvalList{}, fmt.Errorf("secrets: %s: %w", path, err)
+	}
+	return list, nil
+}
+func (l approvalList) covers(req Request) bool {
+	return slices.ContainsFunc(l.Approvals, func(a approval) bool {
+		return a.Dir == req.Dir && !slices.ContainsFunc(req.Keys, func(k string) bool { return !slices.Contains(a.Keys, k) })
+	})
+}
+func (l approvalList) remember(path string, req Request) error {
+	if path == "" {
+		return nil
+	}
+	keys := slices.Clone(req.Keys)
+	l.Approvals = slices.DeleteFunc(slices.Clone(l.Approvals), func(a approval) bool {
+		if a.Dir == req.Dir {
+			keys = append(keys, a.Keys...)
+			return true
 		}
+		return false
+	})
+	slices.Sort(keys)
+	l.Approvals = append(l.Approvals, approval{req.Dir, slices.Compact(keys)})
+	body, err := json.MarshalIndent(l, "", "  ")
+	if err != nil {
+		return err
 	}
-	return s
+	if err := fileperm.MkdirPrivate(filepath.Dir(path)); err != nil {
+		return err
+	}
+	return fileperm.ReplaceOwnerOnly(path, body)
 }
-
-// ErrInvalid is returned when the secrets file is malformed.
-var ErrInvalid = errors.New("secrets: invalid file format")

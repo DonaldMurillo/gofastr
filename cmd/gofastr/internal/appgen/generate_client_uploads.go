@@ -10,17 +10,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/file"
 )
 
-// The file uploads the generated clients send. The CRUD write handlers
-// take multipart/form-data beside JSON: a part named after an Image or
-// File column carries the file, which the server stores and replaces
-// with its URL, and every other part is a column value as text, coerced
-// by the column's type. Part names are column names (snake_case): the
-// multipart path does no wire-casing conversion.
-
-// uploadFields lists the fields of decl a write can send a file for: the
-// visible Image and File fields every write shape carries, less the
-// read-only ones, whose file the server would store and then not save.
-// The CLI's file flags come from the same list.
 func uploadFields(decl framework.EntityDeclaration) []framework.FieldDeclaration {
 	_, dropUpdate := writeShapeDrops(decl)
 	var out []framework.FieldDeclaration
@@ -36,8 +25,6 @@ func uploadFields(decl framework.EntityDeclaration) []framework.FieldDeclaration
 	return out
 }
 
-// clientHasUploads reports whether any entity takes a file, which gates
-// the shared multipart helpers and their imports.
 func clientHasUploads(decls []framework.EntityDeclaration) bool {
 	for _, d := range decls {
 		if len(uploadFields(d)) > 0 {
@@ -47,9 +34,6 @@ func clientHasUploads(decls []framework.EntityDeclaration) bool {
 	return false
 }
 
-// clientUploadHelpers is the shared multipart code of the Go client. The
-// caps are the server's: file.MaxProcessFileSize per file and
-// crud.MaxMultipartBodyBytes per request.
 func clientUploadHelpers() string {
 	return fmt.Sprintf(`// FilePart is one file in a multipart write. Name is the file name sent
 // with the part; the server sniffs the type from the bytes, not the name.
@@ -124,6 +108,11 @@ func (c *Client) doSingleWithFiles(ctx context.Context, method, path string, bod
 		return err
 	}
 	return decodeExact(envelope["data"], out)
+}
+
+// withFilesAs is doSingleWithFiles decoding the record into a T.
+func withFilesAs[T any](ctx context.Context, c *Client, method, path string, body any, columns map[string]string, parts map[string]FilePart) (T, error) {
+	return decodeAs[T](func(out any) error { return c.doSingleWithFiles(ctx, method, path, body, columns, parts, out) })
 }
 
 // encodeMultipart writes fields and then files, each in key order, into
@@ -217,9 +206,6 @@ func sortedKeys[V any](m map[string]V) []string {
 `, file.MaxProcessFileSize, crud.MaxMultipartBodyBytes)
 }
 
-// renderClientUploads emits, for an entity that takes files, its files
-// struct, the map from JSON key to column, and the WithFiles variants of
-// create, update and patch. route is the table, path-escaped.
 func renderClientUploads(decl framework.EntityDeclaration, route string) string {
 	uploads := uploadFields(decl)
 	if len(uploads) == 0 {
@@ -242,7 +228,6 @@ func renderClientUploads(decl framework.EntityDeclaration, route string) string 
 	}
 	sb.WriteString("\treturn parts\n}\n\n")
 
-	// Every key the Input shape can marshal: Patch's keys are a subset.
 	dropCreate, _ := writeShapeDrops(decl)
 	fmt.Fprintf(&sb, "// %s maps each JSON key of the %s write shapes to its column,\n// the name a multipart part goes by.\nvar %s = map[string]string{\n", columns, goCommentSafe(decl.Name), columns)
 	for _, f := range decl.Fields {
@@ -256,31 +241,19 @@ func renderClientUploads(decl framework.EntityDeclaration, route string) string 
 	fmt.Fprintf(&sb, `// Create%[1]sWithFiles is Create%[1]s with file uploads. When files holds
 // any, the request is multipart/form-data: body's fields go beside the files.
 func (c *Client) Create%[1]sWithFiles(ctx context.Context, body %[1]sInput, files %[2]s) (%[1]s, error) {
-	var out %[1]s
-	if err := c.doSingleWithFiles(ctx, http.MethodPost, "/%[3]s", body, %[4]s, files.parts(), &out); err != nil {
-		return %[1]s{}, err
-	}
-	return out, nil
+	return withFilesAs[%[1]s](ctx, c, http.MethodPost, "/%[3]s", body, %[4]s, files.parts())
 }
 
 // Update%[1]sWithFiles is Update%[1]s with file uploads, sent the way
 // Create%[1]sWithFiles sends them.
 func (c *Client) Update%[1]sWithFiles(ctx context.Context, %[5]s, body %[1]sInput, files %[2]s) (%[1]s, error) {
-	var out %[1]s
-	if err := c.doSingleWithFiles(ctx, http.MethodPut, %[6]s, body, %[4]s, files.parts(), &out); err != nil {
-		return %[1]s{}, err
-	}
-	return out, nil
+	return withFilesAs[%[1]s](ctx, c, http.MethodPut, %[6]s, body, %[4]s, files.parts())
 }
 
 // Patch%[1]sWithFiles is Patch%[1]s with file uploads, sent the way
 // Create%[1]sWithFiles sends them.
 func (c *Client) Patch%[1]sWithFiles(ctx context.Context, %[5]s, body %[1]sPatch, files %[2]s) (%[1]s, error) {
-	var out %[1]s
-	if err := c.doSingleWithFiles(ctx, http.MethodPatch, %[6]s, body, %[4]s, files.parts(), &out); err != nil {
-		return %[1]s{}, err
-	}
-	return out, nil
+	return withFilesAs[%[1]s](ctx, c, http.MethodPatch, %[6]s, body, %[4]s, files.parts())
 }
 
 `, struct_, files, route, columns, goKeyParams(decl), goKeyPath(decl, route))

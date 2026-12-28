@@ -47,6 +47,29 @@ func (b *logBuffer) String() string {
 	return b.buf.String()
 }
 
+func TestWatcherPanicUsesStoreLogger(t *testing.T) {
+	var configured, fallback logBuffer
+	previous := slog.Default()
+	slog.SetDefault(fallback.logger())
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	store := Open(filepath.Join(t.TempDir(), "state.json"), configured.logger())
+	defer store.Flush()
+	stop := store.Watch(func(string) { panic("watcher failure\x1b[31m") })
+	defer stop()
+	if err := store.Set("page.counter", 1); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "watcher panic diagnostic", func() bool {
+		return strings.Contains(configured.String()+fallback.String(), "watcher panicked")
+	})
+	if output := configured.String(); !strings.Contains(output, "watcher panicked") || !strings.Contains(output, "page.counter") || !strings.Contains(output, "watcher failure") {
+		t.Fatalf("configured logger missed watcher failure: %q; fallback=%q", output, fallback.String())
+	}
+	if output := fallback.String(); output != "" {
+		t.Fatalf("watcher failure reached the unrelated default logger: %q", output)
+	}
+}
+
 type lockedWriter struct{ b *logBuffer }
 
 func (w *lockedWriter) Write(p []byte) (int, error) {
@@ -415,5 +438,38 @@ func TestFailedWriteRetriedOnFlush(t *testing.T) {
 	}
 	if f := readFile(t, s.Path()); string(f.Entries["page.x"]) != "42" {
 		t.Fatalf("flushed file holds %s, want page.x = 42", f.Entries["page.x"])
+	}
+}
+
+func TestFailedFlushKeepsTheChangeDirty(t *testing.T) {
+	setDelay(t, time.Hour)
+	dir := filepath.Join(t.TempDir(), "data")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s := Open(filepath.Join(dir, "state.json"), new(logBuffer).logger())
+	if err := s.Set("page.x", 42); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Flush(); err == nil {
+		t.Fatal("Flush with its directory replaced by a file returned nil")
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok, err := Get[int](Open(s.Path(), nil), "page.x"); err != nil || !ok || v != 42 {
+		t.Fatalf("after a failed flush the retry stored %v, %v, %v; want 42", v, ok, err)
 	}
 }

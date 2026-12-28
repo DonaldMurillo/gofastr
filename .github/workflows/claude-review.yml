@@ -1,0 +1,35 @@
+name: Claude review
+
+# The GoFastr Agent Review app reviews a pull request when it is labeled
+# ready-to-merge, or when a maintainer comments "@gofastr-agent-review review".
+# Rules and reasons: primitives/tools/claudereview. Setup: docs/contributing.md.
+on:
+  pull_request:
+    types: [labeled]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  review:
+    # A fork's label event has no secrets: comment on those.
+    if: >-
+      (github.event_name == 'pull_request' &&
+      github.event.label.name == 'ready-to-merge' &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name == 'issue_comment' &&
+      github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '@gofastr-agent-review review') &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association))
+    permissions:
+      contents: read
+      pull-requests: read
+    # Held until the whole review ends. On the called workflow's jobs, two
+    # reviews of one pull request could interleave.
+    concurrency:
+      group: claude-review-${{ github.event.issue.number || github.event.pull_request.number }}
+    uses: ./.github/workflows/claude-review-run.yml
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      REVIEW_APP_PRIVATE_KEY: ${{ secrets.REVIEW_APP_PRIVATE_KEY }}

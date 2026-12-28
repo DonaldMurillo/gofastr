@@ -1,51 +1,63 @@
 #!/bin/sh
-# GoFastr pre-commit hook: CI's "build · vet · test" job, locally.
+# GoFastr pre-commit hook: what is cheap to check here and costly to find
+# later. CI runs the tests, vet, the analyzers, the contracts and the
+# coverage floors on every pull request.
 #
-# Runs the same blocking steps as .github/workflows/ci.yml's first job
-# (build, gofmt on tracked files, vet, the deterministic test sweep,
-# coverage floors) plus a secrets/sensitive-file scan, so a commit that
-# would fail CI fails HERE first. Keep the test command in sync with the
-# workflow when editing either.
-#
-# Vet and the test sweep run over the AFFECTED packages (cmd/affected: the
-# import-graph closure of what differs from origin/main, working tree
-# included); the base is the branch point, so a long branch re-tests its
-# whole affected set on every commit and Go's test cache makes the unchanged
-# part of that instant. GOFASTR_TEST_ALL=1 widens every step to the whole
-# tree; so does any change to go.mod, go.sum or cmd/affected.
+# It stops a commit that does not build, is not formatted, breaks the
+# complexity gate or the primitives registry, or holds a secret. A secret
+# is the one thing a later commit cannot take back once it is pushed.
 #
 # Enable once per clone: make hooks
 # Emergency bypass:      git commit --no-verify   (CI still gates)
-# Skip only the slow test sweep (e.g. docs-only commit):
-#   GOFASTR_SKIP_COMMIT_TESTS=1 git commit ...    (pre-push re-runs it)
 
 set -e
 
-# Drop git's libexec from PATH so the sweep shares Go test cache entries
-# with a shell run. Sourced from the hook's own checkout.
+# Drop git's libexec from PATH before running go. Sourced from the hook's
+# own checkout.
 . "${0%/*}/../internal/hookenv/strip-git-path.sh"
 
 RED='\033[31m'
 GREEN='\033[32m'
-YELLOW='\033[33m'
 NC='\033[0m'
 
 pass() { printf "  ${GREEN}✓${NC} %s\n" "$1"; }
-warn() { printf "  ${YELLOW}!${NC} %s\n" "$1"; }
 fail() { printf "  ${RED}✗${NC} %s\n" "$1"; }
 
+# The index this commit is built from. `git commit <paths>` builds it in a
+# temporary file that git names in GIT_INDEX_FILE, and the unset below
+# clears that variable, after which `git diff --cached` reads the real
+# index: the secret scan then checked what was staged there instead of
+# what is being committed. Read the same snapshot for the scan and the
+# registry check, then compare it with the commit index before exiting.
+commit_index=${GIT_INDEX_FILE:-}
+case "$commit_index" in
+  ""|/*|[A-Za-z]:*) ;;
+  *) commit_index="$(pwd)/$commit_index" ;;
+esac
+staged_git() {
+  GIT_INDEX_FILE="$index_dir/index" git "$@"
+}
+
+# Temp files, cleaned up however the hook exits. One quoted variable per
+# path: a list expanded unquoted would split a TMPDIR with a space in it and
+# hand rm -rf the pieces.
+index_dir=""
+scan_blob=""
+cleanup() {
+  if [ -n "$scan_blob" ]; then rm -rf "$scan_blob"; fi
+  if [ -n "$index_dir" ]; then rm -rf "$index_dir"; fi
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
 # Git runs hooks with GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE (etc.)
-# pointing at THIS repo, and they inherit into every child process. The
-# test sweep shells out to `git init` / `git status` in temp dirs
-# (gofastr init, the onboarding evals), which would then target this repo
-# instead of their fixture and fail. Unset git's own location vars so the
-# sweep runs in a clean environment, exactly like CI (which runs tests as
-# a plain step, not inside a hook).
+# pointing at THIS repo, and they inherit into every child process. Unset
+# them so each check reads the checkout it runs in, as in CI.
 unset $(git rev-parse --local-env-vars 2>/dev/null) 2>/dev/null || true
 
 # ---- 1. Build ----
 echo ""
-go build ./...
+go build -buildvcs=false ./...
 pass "go build ./..."
 
 # ---- 2. Format check (tracked files only, gen/ and scratch dirs are
@@ -56,7 +68,7 @@ pass "go build ./..."
 # pick a newer Go than the installed one, gofmt's output differs between
 # releases, and CI formats with the toolchain's.
 gofmt_bin="$(go env GOROOT)/bin/gofmt"
-gofmt_output=$(for f in $(git ls-files '*.go'); do [ -f "$f" ] && printf '%s\n' "$f"; done | xargs "$gofmt_bin" -l)
+gofmt_output=$(for f in $(git ls-files '*.go'); do [ -f "$f" ] && printf '%s\n' "$f"; done | "$(git rev-parse --show-toplevel)/scripts/run-chunked.sh" "$gofmt_bin" -l)
 if [ -n "$gofmt_output" ]; then
   fail "Files not formatted:"
   echo "$gofmt_output"
@@ -66,17 +78,48 @@ if [ -n "$gofmt_output" ]; then
 fi
 pass "Code formatted"
 
+# ---- 2b. Cognitive complexity ----
+# The same gate as CI, with no skip variable: no function may cross the
+# threshold, and a function over it that this branch edits must come under
+# (primitives/tools/gocognit/primitive.yml). It reads the working tree
+# against the branch point.
+echo ""
+./scripts/gocognit.sh || { fail "Cognitive complexity gate (scripts/gocognit.sh)"; exit 1; }
+pass "Cognitive complexity gate"
+
+# ---- 2c. Primitives registry ----
+# Harness-agnostic registry gate: every commit must keep primitives/ clean
+# and its generated import-ban tests up to date, regardless of which coding
+# harness or human made the edit.
+echo ""
+index_dir=$(mktemp -d)
+source_index=${commit_index:-$(git rev-parse --git-path index)}
+# A fresh git init has no index yet. Let Git start with an empty private
+# index there, but fail if an explicit or existing index cannot be copied.
+if [ -n "$commit_index" ] || [ -e "$source_index" ] || git rev-parse --verify -q HEAD >/dev/null; then
+  cp "$source_index" "$index_dir/index"
+fi
+# Without this override Git can still create sharedindex.* in .git even
+# when GIT_INDEX_FILE is outside it. Scope it to this one reader.
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.splitIndex GIT_CONFIG_VALUE_0=false \
+GIT_INDEX_FILE="$index_dir/index" go run ./cmd/primitives check --staged || { fail "Primitives commit index invalid (run: go run ./cmd/primitives check --staged)"; exit 1; }
+pass "Primitives registry clean"
+
 # ---- 3. Secret/credential scanning ----
 echo ""
 echo "  Scanning for secrets..."
 
-# Get staged files only (what's about to be committed)
-staged_files=$(git diff --cached --name-only --diff-filter=ACM | grep -v '^vendor/' || true)
+# Staged files only, one per line: names may hold spaces, glob characters or
+# non-ASCII letters, and a rename counts as a new file. Steps 3 and 4 both
+# read the list.
+staged_files=$(staged_git -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=ACM | grep -v '^vendor/' || true)
+set -f
+IFS='
+'
 
 if [ -n "$staged_files" ]; then
   # Patterns that look like secrets
-  secret_patterns="
-password[[:space:]]*[:=][[:space:]]*['\"][^'\"]{6,}['\"]
+  secret_patterns="password[[:space:]]*[:=][[:space:]]*['\"][^'\"]{6,}['\"]
 secret[_-]?key[[:space:]]*[:=][[:space:]]*['\"][^'\"]{8,}['\"]
 api[_-]?key[[:space:]]*[:=][[:space:]]*['\"][^'\"]{8,}['\"]
 private[_-]?key[[:space:]]*[:=][[:space:]]*['\"][^'\"]{8,}['\"]
@@ -92,37 +135,31 @@ ghp_[0-9a-zA-Z]{36}
 gho_[0-9a-zA-Z]{36}
 xox[boap]-[0-9a-zA-Z-]{10,}
 hooks\.slack\.com/services/T[A-Z0-9]{9,}/B[A-Z0-9]{9,}/[a-zA-Z0-9]{24}
-eyJ[a-zA-Z0-9]{20,}\.eyJ[a-zA-Z0-9]{20,}\.[a-zA-Z0-9]{10,}
-"
+eyJ[a-zA-Z0-9]{20,}\.eyJ[a-zA-Z0-9]{20,}\.[a-zA-Z0-9]{10,}"
 
   found_secrets=""
+  scan_blob=$(mktemp)
   for file in $staged_files; do
-    if [ ! -f "$file" ]; then continue; fi
-    # Skip binary files
-    if file "$file" | grep -q "binary\|image\|data"; then continue; fi
     # Skip go.sum (hashes look like secrets) and hook scripts (contain detection patterns)
     case "$file" in go.sum|*.lock|.githooks/*|Makefile) continue ;; esac
+    # Scan the staged blob, not the working-tree file: an unstaged edit
+    # can remove a secret the commit still carries.
+    staged_git show ":$file" >"$scan_blob" || { fail "Cannot read staged $file"; exit 1; }
+    # Skip binary files. Not by their description: JSON's says "data".
+    if [ "$(file -b --mime-encoding "$scan_blob")" = binary ]; then continue; fi
 
-    for pattern in $secret_patterns; do
-      [ -z "$pattern" ] && continue
-      # A line carrying "not-a-secret: <why>" (or the older
-      # "nosecret:" spelling, `make secret-scan` accepts both) is a
-      # reviewed false
-      # positive (e.g. code that RENDERS an env template, test
-      # fixtures). The annotation lives in the diff, so every
-      # exemption is visible to review, unlike --no-verify, which
-      # skips every check invisibly and is banned.
-      matches=$(grep -n -i -E "$pattern" "$file" 2>/dev/null | grep -v -E "not-a-secret:|nosecret:" || true)
-      if [ -n "$matches" ]; then
-        found_secrets="$found_secrets\n  $file:\n$matches"
-      fi
+    # Pass newline-separated patterns to grep intact, including spaces.
+    # Filter reviewed exemptions before dropping the matched values.
+    lines=$(printf '%s\n' "$secret_patterns" | grep -niE -f - "$scan_blob" 2>/dev/null |
+      awk -F: '/^[0-9]+:/ && !/not-a-secret:|nosecret:/ {print $1}')
+    for line in $lines; do
+      if [ -z "$found_secrets" ]; then fail "POTENTIAL SECRETS DETECTED!"; fi
+      found_secrets=yes
+      printf '  %s:%s\n' "$file" "$line"
     done
   done
 
   if [ -n "$found_secrets" ]; then
-    echo ""
-    fail "POTENTIAL SECRETS DETECTED!"
-    printf "$found_secrets\n"
     echo ""
     echo "  Real secret → move it to the environment / .env (gitignored)."
     echo "  False positive → annotate the flagged line with a comment:"
@@ -147,75 +184,18 @@ for file in $staged_files; do
 done
 pass "No sensitive files"
 
-# ---- 5. go vet (affected packages) ----
-echo ""
-go run ./cmd/affected -- go vet
-pass "go vet clean"
-
-# ---- 5b. repo analyzers (CLAUDE.md hard rules as vet checks) ----
-# Affected packages, except that a change under internal/analyzers or
-# cmd/vettool vets everything: a new rule can flag code nobody touched.
-# The binary goes in a fresh mktemp dir, never a fixed /tmp name: every
-# worktree runs this hook, and a shared path let a concurrent commit on
-# another branch overwrite it between build and vet, so this commit was
-# vetted with that branch's analyzer set. The dir is outside the worktree
-# so cmd/affected never sees it as a change.
-vettool_dir=$(mktemp -d "${TMPDIR:-/tmp}/gofastr-vettool.XXXXXX")
-trap 'rm -rf "$vettool_dir"' EXIT
-go build -o "$vettool_dir/vettool" ./cmd/vettool
-go run ./cmd/affected -all-if-changed internal/analyzers/ -all-if-changed cmd/vettool/ -- go vet -vettool="$vettool_dir/vettool"
-rm -rf "$vettool_dir"
-trap - EXIT
-pass "repo analyzers clean"
-
-# ---- 6. Deterministic test sweep + coverage floors (CI-identical) ----
-echo ""
-if [ "${GOFASTR_SKIP_COMMIT_TESTS:-}" = "1" ]; then
-  warn "test sweep skipped (GOFASTR_SKIP_COMMIT_TESTS=1) — pre-push and CI still gate"
-else
-  echo "  → Deterministic test sweep (mirrors CI's blocking job)..."
-  # Affected packages only (see the header). No -count=1: Go's cached
-  # PASSes make repeat commits on unchanged packages near-instant (same
-  # content-addressed cache CI relies on). The -exclude list is CI's: the
-  # chromedp suites that run isolated in browser-e2e. The merged
-  # coverprofile feeds the floors check below, so the suites run once.
-  coverprofile=$(mktemp)
-  trap 'rm -f "$coverprofile"' EXIT
-  go run ./cmd/affected \
-    -exclude 'gofastr/(examples/site|examples/meridian|examples/tracker|examples/layoutlab|kiln/integration|core-ui/runtime(/hosttest)?|core-ui/widget|evals/ui-quality/internal/evalrunner|framework/headless)$' \
-    -- go test -timeout=20m -coverprofile="$coverprofile" \
-    -skip 'TestAppSpecCLIGeneratesEntireWorkingAppE2E|TestE2E_HotReload_BrowserAutoRefreshes|TestLivereloadSameBuildIDDoesNotReload|TestE2E_DevLoop_Examples'
-  pass "Deterministic tests passed"
-
-  echo ""
-  COVERPROFILE="$coverprofile" bash scripts/coverage-floors.sh
-  pass "Coverage floors hold"
+# ---- 5. Check for concurrent staging ----
+# Compare what would be committed, ignoring index housekeeping. Unlike
+# ls-files --stage, the cached diff distinguishes git add -N from a staged
+# empty file. Keep full object IDs, modes and NUL-separated paths.
+staged_changes() {
+  GIT_INDEX_FILE="$1" git diff --cached --raw -z --no-abbrev --no-renames --ignore-submodules=none --
+}
+staged_changes "$index_dir/index" >"$index_dir/checked"
+staged_changes "$source_index" >"$index_dir/current"
+if ! cmp -s "$index_dir/checked" "$index_dir/current"; then
+  fail "Staged files changed during pre-commit. Check git diff --cached and retry."
+  exit 1
 fi
-
-# ---- 7. Contracts on the uncommitted change ----
-# --changed, not the whole tree: a pre-commit hook that prints findings
-# from code you did not touch is a hook people bypass. The analysis still
-# runs whole-tree, so a duplicate route introduced here is still caught,
-# only the reporting narrows to what is uncommitted.
-#
-# "Uncommitted", not "staged": --changed diffs the working tree against
-# HEAD, so a file with only unstaged edits is included too. That is the
-# better trap, a finding in the half you left unstaged is one you are
-# about to walk away from, and this is the last moment it is in your
-# face.
-#
-# --strict because the repository carries a baseline
-# (.gofastr-contracts-baseline.json): existing debt is absorbed, so the
-# only things that can fail here are findings this change adds.
-#
-# The sweep wrote its coverage manifests where cmd/affected pointed
-# GOFASTR_AXE_COVERAGE_DIR, outside the module; verify reads them there.
-echo ""
-echo "  → Contracts on the uncommitted change..."
-GOFASTR_AXE_COVERAGE_DIR=$(go run ./cmd/affected -coverage-dir) \
-  go run ./cmd/gofastr verify --no-vet --strict --changed
-pass "No new contract findings"
-
-echo ""
 pass "All pre-commit checks passed"
 echo ""

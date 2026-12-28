@@ -2,63 +2,85 @@ package buildcmd
 
 import (
 	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/wasmcmd"
 )
 
 type buildOptions struct {
 	output       string
 	pkg          string
+	ldflags      string
 	noGenerate   bool
 	noA11y       bool
 	noEmbedCheck bool
-	// noContracts skips ordinary findings. Deferrals still gate production.
-	noContracts bool
-	// allowUnverifiedEmbeds downgrades check-embed's unresolved notes from
-	// fatal back to advisory, without disabling the check the way
-	// --no-embed-check does. It exists for the surface that genuinely cannot
-	// be analysed statically and has been verified by hand; provable
-	// violations still fail the build.
+	noContracts  bool
+
 	allowUnverifiedEmbeds bool
+
+	target, envFile string
+	check           bool
+	project         *wasmcmd.Project
 }
 
 func parseBuildOptions(args []string) (buildOptions, error) {
 	opts := buildOptions{output: "bin/server", pkg: "."}
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		switch {
-		case arg == "--no-generate":
-			opts.noGenerate = true
-		case arg == "--no-a11y":
-			opts.noA11y = true
-		case arg == "--no-embed-check":
-			opts.noEmbedCheck = true
-		case arg == "--no-contracts":
-			opts.noContracts = true
-		case arg == "--allow-unverified-embeds":
-			opts.allowUnverifiedEmbeds = true
-		case arg == "--pkg":
-			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return buildOptions{}, errors.New("build: --pkg requires a package path")
-			}
-			i++
-			opts.pkg = args[i]
-			if strings.HasPrefix(opts.pkg, "-") {
-				return buildOptions{}, errors.New("build: --pkg requires a package path, not a Go option")
-			}
-		case strings.HasPrefix(arg, "--pkg="):
-			opts.pkg = strings.TrimPrefix(arg, "--pkg=")
-			if opts.pkg == "" || strings.HasPrefix(opts.pkg, "-") {
-				return buildOptions{}, errors.New("build: --pkg requires a package path")
-			}
-		case strings.HasPrefix(arg, "-o="):
-			opts.output = strings.TrimPrefix(arg, "-o=")
-		case strings.HasPrefix(arg, "--output="):
-			opts.output = strings.TrimPrefix(arg, "--output=")
-		case strings.HasPrefix(arg, "-"):
-			return buildOptions{}, errors.New("build: unknown option " + arg)
-		default:
-			return buildOptions{}, errors.New("build: unexpected argument " + arg)
-		}
+	seen, err := cli.ParseFlags(args, map[string]*string{
+		"--pkg":      &opts.pkg,
+		"--output":   &opts.output,
+		"-o":         &opts.output,
+		"--ldflags":  &opts.ldflags,
+		"--target":   &opts.target,
+		"--env-file": &opts.envFile,
+	}, map[string]*bool{
+		"--no-generate":             &opts.noGenerate,
+		"--no-a11y":                 &opts.noA11y,
+		"--no-embed-check":          &opts.noEmbedCheck,
+		"--no-contracts":            &opts.noContracts,
+		"--allow-unverified-embeds": &opts.allowUnverifiedEmbeds,
+		"--check":                   &opts.check,
+	}, validateBuildValue)
+	if err != nil {
+		return buildOptions{}, fmt.Errorf("build: %w", err)
+	}
+	outputSet := seen["--output"] || seen["-o"]
+	switch {
+	case opts.target == "" && opts.check:
+		return buildOptions{}, errors.New("build: --check needs --target=browser or --target=cloudflare")
+	case opts.check && (outputSet || opts.envFile != "" || seen["--ldflags"]):
+		return buildOptions{}, errors.New("build: --check writes nothing, so --output, --env-file and --ldflags do nothing beside it")
+	case opts.target != "" && seen["--ldflags"]:
+		return buildOptions{}, errors.New("build: --ldflags is not supported with --target")
+	case opts.target != "browser" && opts.envFile != "":
+		return buildOptions{}, errors.New("build: --env-file is for --target=browser; a Worker reads the vars and secrets of its wrangler.jsonc")
+	case opts.target != "" && !outputSet:
+		opts.output = filepath.Join("dist", opts.target)
 	}
 	return opts, nil
+}
+
+func validateBuildValue(flag, value string) error {
+	switch flag {
+	case "--pkg":
+		if value == "" || strings.HasPrefix(value, "-") {
+			return fmt.Errorf("%s requires a package path", flag)
+		}
+	case "--target":
+		if !slices.Contains(wasmcmd.Targets, value) {
+			return fmt.Errorf("%s takes %s, not %q", flag, strings.Join(wasmcmd.Targets, " or "), value)
+		}
+	case "--env-file":
+		if value == "" {
+			return fmt.Errorf("%s requires a file path", flag)
+		}
+	case "--output", "-o":
+		if value == "" {
+			return fmt.Errorf("%s requires an output path", flag)
+		}
+	}
+	return nil
 }

@@ -1,0 +1,132 @@
+primitive: cli.appspec.readback
+summary: Reads a generated app's Go source back into spec values, the entity declarations for gofastr pack and the app settings for pack and generate app --add.
+code:
+  - cmd/gofastr/internal/appspec/pack.go
+  - cmd/gofastr/internal/appspec/pack_literal.go
+  - cmd/gofastr/internal/appspec/generated_app.go
+docs:
+  - framework/docs/content/app-spec.md
+on_change:
+  - A new setting the entity or app emitter writes is read back here in the same commit, or pack drops it from the spec it writes.
+invariants:
+  - id: unreadable-settings-fail-the-pack
+    rule: Every value of an app.Entity call (the name, the config and each struct, slice and map under it) packs only as a literal the readers read whole, a framework constant they know by name, boolPtr or new around a literal bool, or, for Max and Min, any one-argument call around a literal number. Any other form (a constant or variable, an expression, a call, an unkeyed field, a key the Go type does not have) fails with an UnreadableError naming the entity, the key and the file, line and column. One walk over EntityConfig's own Go types checks them all, so no tenant, owner, soft-delete or access setting leaves the spec without an error.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestPackRefusesEverySettingItCannotRead
+      - test: cmd/gofastr/internal/appspec.TestPackRefusesALiteralItWouldMisread
+      - test: cmd/gofastr/internal/appgen.TestPackRefusesScopeItCannotRead
+  - id: no-literal-setting-is-dropped
+    rule: Every setting under EntityConfig outside packReportedKeys that the check accepts changes the declaration pack reads, so a new framework field fails the test until it is read or listed.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestPackDropsNoLiteralSetting
+  - id: integers-read-back-in-any-spelling
+    rule: An integer literal with digit separators or a base prefix reads back as its Go value.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestPackReadsEveryIntegerSpelling
+  - id: api-prefix-reads-back-clean
+    rule: The apiPrefix constant of a generated app.go reads back as CleanAPIPrefix spells it, the form the decoder stores.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestReadGeneratedAppCleansTheAPIPrefix
+  - id: anyone-reads-back
+    rule: An Access operation set to the framework.Anyone constant reads back as anyone, not as an unset permission.
+    enforced_by:
+      - test: cmd/gofastr/internal/packcmd.TestPack_AccessAnyoneRoundTrips
+  - id: negative-numbers-read-back
+    rule: A number literal under a unary minus reads back negative, with the sign joined to the digits before parsing.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestAstAnyReadsNegativeNumbers
+      - test: cmd/gofastr/internal/appspec.TestPackFieldKeepsNegativeDefaultAndMin
+  - id: empty-group-reads-as-none
+    rule: An all-zero Scope literal reads back as no scope, the declaration writing nothing would give.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestPackReadsAnEmptyScopeAsNone
+  - id: builder-settings-read-back
+    rule: Timestamps is read from the WithTimestamps builder call the generator emits.
+    enforced_by:
+      - test: cmd/gofastr/internal/packcmd.TestPack_TimestampsEntityRoundTrips
+  - id: unheld-field-keys-fail-the-pack
+    rule: A schema.Field key outside packHeldFieldKeys set to a non-zero value, a type with no spec name, or a Max, Min or AutoGenerate that is not a literal fails the pack naming the key.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestPackRefusesUnheldFieldKey
+  - id: exposure-flags-read-as-literals
+    rule: Exposure's MCP, Public and Reader read back only from the literal true or false; any other expression fails the pack naming the key, rather than reading as false and dropping the flag from the spec.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestPackRefusesNonLiteralExposureFlags
+  - id: exposure-reads-back-in-full-or-fails
+    rule: An entity's config reads back only from an inline struct literal with every field keyed, its own builder calls allowed; Exposure, Access, ReadScope and each Filter predicate only from such a literal with no method call on it; CRUD only from nil, boolPtr(literal) or new(literal); Access permissions only from string literals or Anyone; ReadScope's Unrestricted and each predicate's Field, Op, Value and Values only from string literals. Any other form fails with an appspec.UnreadableError naming the entity and the key, rather than reading as unset and reopening CRUD routes or dropping an access rule or row filter.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestPackRefusesUnreadableExposure
+      - test: cmd/gofastr/internal/appspec.TestPackRefusesUnreadableConfigAndCalls
+  - id: codegen-reads-past-unreadable-exposure
+    rule: PackReadEntities, which pack and --add use, fails on an UnreadableError; the client, SDK, CLI and endpoint generators, which never use Exposure, read the rest of that declaration and go on, so a permission held in a constant never fails a build.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestCodegenReadsPastAnUnreadableExposure
+  - id: codegen-refuses-values-it-needs
+    rule: UnreadableError.Needed marks an unheld field key and an unreadable field Type, AutoGenerate, Max or Min or relation OnDelete. The derived generators fail on those as pack does, also when an earlier setting is unreadable, and read past the rest.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestCodegenRefusesAnUnreadableValueItNeeds
+      - test: cmd/gofastr/internal/appgen.TestPackRefusesScopeItCannotRead
+  - id: index-expression-reads-back
+    rule: An index's literal Expression reads back intact. Pack rejects a non-literal Expression on read and a non-empty Expression before writing YAML, naming the index so regeneration cannot silently lose it.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestPackKeepsAnIndexExpression
+      - test: cmd/gofastr/internal/appspec.TestPackRefusesNonLiteralIndexExpression
+      - test: cmd/gofastr/internal/packcmd.TestPackRefusesExpressionIndex
+  - id: access-settings-read-back-or-fail
+    rule: UnreadableAppSetting, which pack runs over app.go and main.go, fails on a key of accessSettings that does not read back - AdminRole or NoLLMMD that is not a literal, a set Authorize, Entities, InviteOnly or DefaultRoles, AllEntities other than true, or any of them assigned after the config literal - and on WithPublicOpenAPI or WithPublicLLMMD called under an if or case. The error names the setting and the file, line and column.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestUnreadableAppSettingNamesEveryAccessSetting
+      - test: cmd/gofastr/internal/appspec.TestUnreadableAppSettingRefusesAConditionalDisclosure
+      - test: cmd/gofastr/internal/appspec.TestUnreadableAppSettingPassesWhatReadsBack
+      - test: cmd/gofastr/internal/packcmd.TestPackRefusesAccessItCannotRead
+  - id: generated-defaults-read-as-unset
+    rule: ReadGeneratedApp reads the admin path /admin and role admin as unset, takes the admin path only from admin.Config, reads base_url only from a literal getEnv("APP_BASE_URL", ...) fallback, and reads NoLLMMD as the inverse of entity_llm_md.
+    enforced_by:
+      - test: cmd/gofastr/internal/packcmd.TestPackOmitsImplicitAdminDefaults
+      - test: cmd/gofastr/internal/packcmd.TestPackAdminIgnoresPrintConfig
+      - test: cmd/gofastr/internal/packcmd.TestPackBaseURLCanonicalRoundTrip
+      - test: cmd/gofastr/internal/packcmd.TestEntityLLMMDRoundTrip
+decisions:
+  - id: constants-are-not-resolved
+    date: 2026-12-28
+    status: accepted
+    decision: Pack refuses a setting held in a constant, one in the same package included, and asks for the value inline.
+    rejected:
+      - option: Look the constant up in the package's source and pack its value.
+        why: Pack parses one file at a time and has no type checker, so a computed, imported or shadowed constant would still need the refusal, and a wrong guess loses an owner or tenant scope. An Access permission in a constant was refused already.
+    revisit_if: Pack type-checks the entities package.
+    upholds: [unreadable-settings-fail-the-pack, exposure-reads-back-in-full-or-fails]
+  - id: go-only-keys-are-reported-not-refused
+    date: 2026-12-28
+    status: accepted
+    decision: Pack reads past the EntityConfig keys in packReportedKeys (Name, Endpoints, Unmanaged, Seed, SeedFS, SeedPath, LenientFilters, AllowedFilterParams, Renames), and the check names the file that sets one.
+    rejected:
+      - option: Refuse an entity that sets one of them.
+        why: One custom endpoint or seed func in owned code would leave the app with no spec and stop --add. None of these keys narrows who can read or write a row, so losing one opens no data.
+    upholds: [no-literal-setting-is-dropped]
+  - id: bound-helpers-pack-under-any-name
+    date: 2026-12-28
+    status: accepted
+    decision: Max and Min pack from any one-argument call around a literal number; a bool pointer packs only from boolPtr or new.
+    rejected:
+      - option: Accept only helper names the generator writes, as for CRUD.
+        why: gofastr init scaffolds ptrFloat and the local-entities guide shows ptr, so apps that follow them would stop packing. A bound opens no rows to anyone, unlike CRUD.
+    upholds: [unreadable-settings-fail-the-pack]
+  - id: access-limits-are-refused-not-reported
+    date: 2026-12-28
+    status: accepted
+    decision: Pack refuses an admin.Config, AuthConfig or AppConfig key that limits access and that the app spec cannot hold (Authorize, Entities, InviteOnly, DefaultRoles), and reads past the other keys, which the check covers by naming the file.
+    rejected:
+      - option: Read past these too, as past a go-only entity key.
+        why: Losing one opens something, such as registration or every entity in the admin, and the check says only that the file differs.
+      - option: Refuse every key the app spec does not hold.
+        why: Setting a session lifetime or an admin dashboard card in owned code would leave the app with no spec, and losing one lets nobody in.
+    upholds: [access-settings-read-back-or-fail]
+  - id: dev-base-url-is-a-constant
+    date: 2026-11-28
+    status: accepted
+    decision: The generator spells the unset base_url fallback as the devBaseURL constant, never as a literal.
+    rejected:
+      - option: Emit the literal http://localhost:8080 for the fallback.
+        why: ReadGeneratedApp could not tell it from an explicit base_url of the same value, so pack would write a base_url the author never set.
+    upholds: [generated-defaults-read-as-unset]

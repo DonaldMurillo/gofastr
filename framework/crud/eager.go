@@ -12,479 +12,183 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 )
 
-// EagerLoad fetches related data for a set of parent IDs in batched queries,
-// avoiding N+1 problems. Returns a map keyed by parent ID to relation name to related data.
+// EagerLoad loads relations for the parent record ids in batched queries
+// and returns, by parent id, each relation's row or rows.
 //
-// SECURITY: when an optional entity.Registry is supplied, each relation's
-// target entity is resolved and the SAME row-scoping the live include path
-// applies (eager_filtered.go + include.go) is applied here. Four scrubs run,
-// each keyed off the resolved target's EntityConfig:
-//
-//  1. Soft-delete exclusion: a soft-deletable target gets
-//     `deleted_at IS NULL` on its SELECT so trashed rows never resurface.
-//  2. Column allow-list: a loaded row keeps only the target's declared,
-//     non-Hidden fields plus its primary key, the columns its own read
-//     route serves. Hidden fields (e.g. password_hash) and columns the
-//     target does not declare (another API version's, a removed field's)
-//     are dropped.
-//  3. Owner scope: an owner-scoped target (OwnerField set) gets
-//     `owner_field = <ctx owner>` ANDed in, exactly like the include path's
-//     applyRelatedOwnerScope. With no user in context the predicate becomes
-//     `owner_field = ""`, matching no real row (fail-closed).
-//  4. Tenant scope: a MultiTenant target gets `tenant_id = <ctx tenant>`
-//     ANDed in, exactly like applyRelatedTenantScope. With no tenant in
-//     context it likewise matches nothing.
-//
-// Owner and tenant scopes are ANDed for every caller except one holding an
-// explicit cross-scope grant (owner.AllowCrossOwner, the target's
-// CrossOwnerRead, tenant.AllowCrossTenant), the same exemption
-// applyRelatedOwnerScope and applyRelatedTenantScope make on the include path.
-// For everyone else the cross-table predicate is the IDOR back-door control
-// and is unconditional: lifting it would let an ?include= or an EagerLoad
-// caller reach across tenants and owners.
-//
-// With a registry a loaded row also carries the values the target's own
-// read returns, as ?include= does: each column under its declared name, a
-// Date as YYYY-MM-DD, a JSON column as its decoded document, a Decimal as
-// its text.
-//
-// Resolution is version-aware (entity.ResolveTarget against the source
-// entity) and fails closed: a target that cannot be resolved is an ERROR,
-// not a load with the scrubs turned off. Without a registry the target
-// schema is unknown, so none of the four per-target scrubs can be applied;
-// callers that load relations whose targets are soft-deletable, carry
-// Hidden fields, are owner-scoped, or are multi-tenant MUST pass the registry.
+// With a registry each relation's target is resolved against ent's version
+// and its loaded rows get the target's own read scrubs: soft-deleted rows
+// excluded, only declared non-Hidden columns served, owner, tenant and read
+// scope applied, and values decoded as the target's own read returns them.
+// It errors when a target cannot be resolved. Without a registry rows are
+// served raw, so a caller loading a scoped, soft-deleting or Hidden-field
+// target must pass one.
 func EagerLoad(ctx context.Context, db DBExecutor, ent *entity.Entity, relations []entity.Relation, ids []string, reg ...entity.Registry) (map[string]map[string]any, error) {
 	if len(ids) == 0 || len(relations) == 0 {
 		return make(map[string]map[string]any), nil
 	}
-
 	var registry entity.Registry
 	if len(reg) > 0 {
 		registry = reg[0]
 	}
-
-	// The ids are record ids, as entity.JoinKey spells them. A has_one or
-	// has_many relation matches them against the child's foreign key, one
-	// column per key column; a many_to_many joins on the parent's one key
-	// column; a belongs_to reads the parent's foreign key by its whole key.
-	//
-	// Identifiers go into the SQL validated but unquoted, the way the DDL
-	// wrote them, so a mixed-case name folds the same on Postgres.
-	var err error
-	keyCols := ent.KeyColumns()
-
+	tableName := ent.GetTable()
+	if _, err := query.SafeIdent(tableName); err != nil {
+		return nil, fmt.Errorf("eager load: invalid parent table %q: %w", tableName, err)
+	}
 	result := make(map[string]map[string]any, len(ids))
 	for _, id := range ids {
 		result[id] = make(map[string]any)
 	}
-
-	tableName := ent.GetTable()
-	// Validate the parent table name once upfront.
-	if _, err := query.SafeIdent(tableName); err != nil {
-		return nil, fmt.Errorf("eager load: invalid parent table %q: %w", tableName, err)
-	}
-
 	for _, rel := range relations {
-		// Validate the FK identifier up front. The target TABLE is
-		// resolved after the registry lookup below, so its identifier
-		// check happens there against the real table, which may differ
-		// from rel.Entity when a host declares Name != Table. A
-		// many_to_many has no ForeignKey: its two link columns are
-		// LocalKey and ForeignKeyTarget, checked in eagerLoadManyToMany.
-		var safeFKs []string
-		if rel.Type != entity.RelManyToMany {
-			if safeFKs, err = relationFKs(rel); err != nil {
-				return nil, fmt.Errorf("eager load %s: %w", rel.Name, err)
-			}
+		if err := loadEagerRelation(ctx, db, ent, tableName, ent.KeyColumns(), rel, ids, result, registry); err != nil {
+			return nil, err
 		}
-
-		// Resolve the relation's target entity (when a registry is given) so
-		// we can scrub soft-deleted rows + undeclared columns, exactly like the
-		// live include path.
-		//
-		// Resolution goes through entity.ResolveTarget against the SOURCE
-		// entity, not registry.Get: Get prefers the unversioned declaration
-		// and errors on ambiguity, so a v1 relation either adopted an
-		// unrelated version's Hidden set or resolved to nothing at all.
-		//
-		// And it fails CLOSED. Swallowing the error left target nil, which
-		// makes servedColumns(nil) keep every column and drops the soft-delete predicate,
-		// both scrubs silently off, which is the disclosure this block
-		// exists to prevent. An unresolvable target means we do not know the
-		// schema, so we refuse rather than serve the raw row.
-		var target *entity.Entity
-		if registry != nil {
-			t, err := entity.ResolveTarget(registry, ent, rel.Entity)
-			if err != nil {
-				return nil, fmt.Errorf("eager load %s: cannot resolve relation target %q: %w", rel.Name, rel.Entity, err)
-			}
-			if t == nil {
-				return nil, fmt.Errorf("eager load %s: relation target %q resolved to no entity", rel.Name, rel.Entity)
-			}
-			target = t
-		}
-		// The SELECT targets the entity's TABLE, not Relation.Entity,
-		// that field is the registry key (the entity NAME), and the two
-		// differ whenever a host declares Name != Table. Mirror the live
-		// include path (loadIncludeNode → node.Target.GetTable()). With no
-		// registry the target schema is unknown, so fall back to rel.Entity
-		// (the historical no-registry contract).
-		relTable := rel.Entity
-		if target != nil && target.GetTable() != "" {
-			relTable = target.GetTable()
-		}
-		safeRelEntity, err := query.SafeIdent(relTable)
-		if err != nil {
-			return nil, fmt.Errorf("eager load %s: invalid relation table %q: %w", rel.Name, relTable, err)
-		}
-		softDeleteFilter := ""
-		if target != nil && target.Config.Scope.SoftDelete {
-			softDeleteFilter = " AND deleted_at IS NULL"
-		}
-		served := servedColumns(target)
-		// Row-scope predicates for the target (owner + tenant), mirroring
-		// the include path's applyRelatedOwnerScope/applyRelatedTenantScope.
-		// Empty when the target is neither owner-scoped nor multi-tenant, so
-		// an unscoped relation is untouched.
-		scopeFilters := eagerScopeFilters(ctx, target)
-		// The target's ReadScope predicates ride the same path: without them
-		// an ?include=/EagerLoad of a read-scoped target serves the drafts
-		// the target's own route hides: the cross-table leak read scoping
-		// exists to close. Rendered SEPARATELY from scopeFilters (never
-		// merged into a caller-visible filter list) via renderReadScope.
-		readPreds := readScopeFilters(ctx, target)
-		// The foreign key names one column per column of the key it
-		// references. Without a registry the target is assumed keyed on
-		// "id".
-		if err := entity.CheckRelationKeys(ent, rel, target); err != nil {
-			return nil, fmt.Errorf("eager load %s: %w", rel.Name, err)
-		}
-		targetKey, err := safeColumns(target.KeyColumns())
-		if err != nil {
-			return nil, fmt.Errorf("eager load %s: invalid key column: %w", rel.Name, err)
-		}
-
-		switch rel.Type {
-		case entity.RelHasOne, entity.RelHasMany:
-			if err := eagerLoadHasMany(ctx, db, safeRelEntity, safeFKs, rel, ids, result, softDeleteFilter, scopeFilters, readPreds, served, target); err != nil {
-				return nil, fmt.Errorf("eager load %s: %w", rel.Name, err)
-			}
-		case entity.RelManyToOne:
-			if err := eagerLoadBelongsTo(ctx, db, tableName, keyCols, targetKey, safeRelEntity, safeFKs, rel, ids, result, softDeleteFilter, scopeFilters, readPreds, served, target); err != nil {
-				return nil, fmt.Errorf("eager load %s: %w", rel.Name, err)
-			}
-		case entity.RelManyToMany:
-			targetPK := targetKey[0]
-			mtmSoftDelete := softDeleteFilter
-			if mtmSoftDelete != "" {
-				// The ManyToMany SELECT JOINs target + pivot, so a bare
-				// `deleted_at` would be ambiguous, qualify it with the target.
-				mtmSoftDelete = " AND " + query.QuoteKeyword(safeRelEntity) + ".deleted_at IS NULL"
-			}
-			pivot, err := entity.PivotEntity(registry, ent, rel.Through)
-			if err != nil {
-				return nil, fmt.Errorf("eager load %s: %w", rel.Name, err)
-			}
-			if err := eagerLoadManyToMany(ctx, db, safeRelEntity, rel, ids, targetPK, result, mtmSoftDelete, scopeFilters, readPreds, pivot, pivotScopes(ctx, pivot), served, target); err != nil {
-				return nil, fmt.Errorf("eager load %s: %w", rel.Name, err)
-			}
-		}
-		// The values a direct read of the target returns: a Date as
-		// YYYY-MM-DD, a JSON column as its document, a Decimal as text.
-		decodeEntityReadColumns(target, gatherLoadedRows(result, rel.Name))
 	}
-
 	return result, nil
 }
 
-// eagerLoadHasMany handles HasOne and HasMany: the target table holds a
-// foreign key, safeFKs, pointing back at the parent's key.
-func eagerLoadHasMany(ctx context.Context, db DBExecutor, safeEntity string, safeFKs []string, rel entity.Relation, ids []string, result map[string]map[string]any, softDeleteFilter string, scopeFilters, readPreds []filter.ParsedFilter, served servedCols, target *entity.Entity) error {
-	where, args, ok, err := keyInClause(safeFKs, ids, 1)
-	if err != nil || !ok {
-		return err
+func loadEagerRelation(ctx context.Context, db DBExecutor, ent *entity.Entity, tableName string, keyCols []string, rel entity.Relation, ids []string, result map[string]map[string]any, registry entity.Registry) error {
+	var safeFKs []string
+	if rel.Type != entity.RelManyToMany {
+		var err error
+		if safeFKs, err = relationFKs(rel); err != nil {
+			return fmt.Errorf("eager load %s: %w", rel.Name, err)
+		}
 	}
-	scopeClause, scopeArgs := filterClause(scopeFilters, len(args)+1)
-	readClause, readArgs := renderReadScope(readPreds, "", len(args)+len(scopeArgs)+1)
-	if readClause != "" {
-		readClause = " AND " + readClause
-	}
-	q := fmt.Sprintf("SELECT * FROM %s WHERE %s%s%s%s",
-		query.QuoteKeyword(safeEntity), where, softDeleteFilter, scopeClause, readClause)
-	args = append(args, scopeArgs...)
-	args = append(args, readArgs...)
-
-	rows, err := db.QueryContext(ctx, q, args...)
+	target, safeRelEntity, err := resolveEagerTarget(registry, ent, rel)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-
-	cols, err := rows.Columns()
+	if err := entity.CheckRelationKeys(ent, rel, target); err != nil {
+		return fmt.Errorf("eager load %s: %w", rel.Name, err)
+	}
+	targetKey, err := query.SafeColumns(target.KeyColumns(), "column")
 	if err != nil {
-		return err
+		return fmt.Errorf("eager load %s: invalid key column: %w", rel.Name, err)
 	}
-	boolCols := databaseBoolColumnsForEntity(rows, len(cols), entityFieldsOf(target), cols)
-
-	for rows.Next() {
-		vals := make([]any, len(cols))
-		valPtrs := make([]any, len(cols))
-		for i := range vals {
-			valPtrs[i] = &vals[i]
-		}
-		if err := rows.Scan(valPtrs...); err != nil {
-			return err
-		}
-
-		row := make(map[string]any, len(cols))
-		for i, c := range cols {
-			served.set(row, c, convertDatabaseValue(vals[i], boolCols[i]))
-		}
-		if parentID, ok := scannedKey(cols, vals, safeFKs); ok {
-			attachChildRow(rel, parentID, row, result)
-		}
+	node := &IncludeNode{
+		Relation:   rel,
+		Target:     target,
+		Filters:    eagerScopeFilters(ctx, target),
+		ReadScopes: readScopeFilters(ctx, target, registry),
 	}
-	return rows.Err()
-}
-
-// attachChildRow links one scanned child row into the per-parent result
-// map of an eager load under its parent's record id: HasOne replaces the
-// slot, HasMany appends to it. It is the single body behind the
-// byte-identical tails of the rows.Next loops in eagerLoadHasMany
-// (eager.go) and loadHasManyFiltered (eager_filtered.go).
-func attachChildRow(rel entity.Relation, parentID string, row map[string]any, result map[string]map[string]any) {
-	if existing, ok := result[parentID]; ok {
-		if rel.Type == entity.RelHasOne {
-			existing[rel.Name] = row
-		} else {
-			var slice []map[string]any
-			if prev, ok := existing[rel.Name]; ok {
-				slice = prev.([]map[string]any)
-			}
-			slice = append(slice, row)
-			existing[rel.Name] = slice
-		}
+	if err := dispatchEagerRelation(ctx, db, ent, tableName, keyCols, safeRelEntity, safeFKs, targetKey, node, ids, result, registry); err != nil {
+		return fmt.Errorf("eager load %s: %w", rel.Name, err)
 	}
-}
-
-// eagerLoadBelongsTo handles BelongsTo (ManyToOne): we hold a FK,
-// safeFKs, pointing at the target's key, targetKey. The parent may have
-// any key: its rows are read by record id, keyCols naming the key
-// columns.
-func eagerLoadBelongsTo(ctx context.Context, db DBExecutor, table string, keyCols, targetKey []string, safeEntity string, safeFKs []string, rel entity.Relation, ids []string, result map[string]map[string]any, softDeleteFilter string, scopeFilters, readPreds []filter.ParsedFilter, served servedCols, target *entity.Entity) error {
-	sourceToFK, uniqueFKs, err := belongsToFKs(ctx, db, table, keyCols, safeFKs, ids)
-	if err != nil || len(uniqueFKs) == 0 {
-		return err
-	}
-	where, fkArgs, ok, err := keyInClause(targetKey, uniqueFKs, 1)
-	if err != nil || !ok {
-		return err
-	}
-
-	// Owner/tenant scope applies to the TARGET rows, not the source SELECT.
-	scopeClause, scopeArgs := filterClause(scopeFilters, len(fkArgs)+1)
-	readClause, readArgs := renderReadScope(readPreds, "", len(fkArgs)+len(scopeArgs)+1)
-	if readClause != "" {
-		readClause = " AND " + readClause
-	}
-	tgtQuery := fmt.Sprintf("SELECT * FROM %s WHERE %s%s%s%s",
-		query.QuoteKeyword(safeEntity), where, softDeleteFilter, scopeClause, readClause)
-	fkArgs = append(fkArgs, scopeArgs...)
-	fkArgs = append(fkArgs, readArgs...)
-
-	tgtRows, err := db.QueryContext(ctx, tgtQuery, fkArgs...)
-	if err != nil {
-		return err
-	}
-	defer tgtRows.Close()
-
-	cols, err := tgtRows.Columns()
-	if err != nil {
-		return err
-	}
-	boolCols := databaseBoolColumnsForEntity(tgtRows, len(cols), entityFieldsOf(target), cols)
-
-	targetByID := make(map[string]map[string]any)
-	for tgtRows.Next() {
-		vals := make([]any, len(cols))
-		valPtrs := make([]any, len(cols))
-		for i := range vals {
-			valPtrs[i] = &vals[i]
-		}
-		if err := tgtRows.Scan(valPtrs...); err != nil {
-			return err
-		}
-		row := make(map[string]any, len(cols))
-		for i, c := range cols {
-			served.set(row, c, convertDatabaseValue(vals[i], boolCols[i]))
-		}
-		if id, ok := scannedKey(cols, vals, targetKey); ok {
-			targetByID[id] = row
-		}
-	}
-	if err := tgtRows.Err(); err != nil {
-		return err
-	}
-
-	for srcID, fkVal := range sourceToFK {
-		if tgt, ok := targetByID[fkVal]; ok {
-			if entry, ok := result[srcID]; ok {
-				entry[rel.Name] = tgt
-			}
-		}
-	}
-
+	decodeEntityReadColumns(target, gatherLoadedRows(result, rel.Name))
 	return nil
 }
 
-// eagerLoadManyToMany handles ManyToMany through a pivot table.
-func eagerLoadManyToMany(ctx context.Context, db DBExecutor, safeEntity string, rel entity.Relation, ids []string, targetPK string, result map[string]map[string]any, softDeleteFilter string, scopeFilters, readPreds []filter.ParsedFilter, pivot *entity.Entity, pivotPreds []filter.ParsedFilter, served servedCols, target *entity.Entity) error {
-	safeThrough, err := query.SafeIdent(rel.Through)
-	if err != nil {
-		return fmt.Errorf("invalid through table %q: %w", rel.Through, err)
-	}
-	safeLocalKey, err := query.SafeIdent(rel.LocalKey)
-	if err != nil {
-		return fmt.Errorf("invalid local key %q: %w", rel.LocalKey, err)
-	}
-	safeFKTarget, err := query.SafeIdent(rel.ForeignKeyTarget)
-	if err != nil {
-		return fmt.Errorf("invalid FK target %q: %w", rel.ForeignKeyTarget, err)
-	}
-
-	placeholders := make([]string, len(ids))
-	args := make([]any, 0, len(ids))
-	for i, id := range ids {
-		placeholders[i] = fmt.Sprintf("$%d", i+1)
-		args = append(args, id)
-	}
-
-	// The M2M SELECT JOINs target + pivot, so scope columns MUST be
-	// qualified with the target table (filterClauseQualified), bare owner
-	// /tenant columns would be ambiguous, exactly like the soft-delete
-	// qualification below. The read-scope fragment qualifies the same way.
-	scopeClause, scopeArgs := filterClauseQualified(scopeFilters, safeEntity, len(ids)+1)
-	readClause, readArgs := renderReadScope(readPreds, safeEntity, len(ids)+len(scopeArgs)+1)
-	if readClause != "" {
-		readClause = " AND " + readClause
-	}
-	pivotWhere, pivotArgs := pivotClause(pivot, pivotPreds, safeThrough, len(ids)+len(scopeArgs)+len(readArgs)+1)
-	q := fmt.Sprintf(
-		"SELECT %s.*, %s.%s AS __parent_id FROM %s JOIN %s ON %s.%s = %s.%s WHERE %s.%s IN (%s)%s%s%s",
-		query.QuoteKeyword(safeEntity),
-		query.QuoteKeyword(safeThrough), query.QuoteKeyword(safeLocalKey),
-		query.QuoteKeyword(safeEntity),
-		query.QuoteKeyword(safeThrough),
-		query.QuoteKeyword(safeEntity), query.QuoteKeyword(targetPK), query.QuoteKeyword(safeThrough), query.QuoteKeyword(safeFKTarget),
-		query.QuoteKeyword(safeThrough), query.QuoteKeyword(safeLocalKey),
-		strings.Join(placeholders, ", "),
-		scopeClause,
-		readClause,
-		pivotWhere,
-	) + softDeleteFilter
-	args = append(args, scopeArgs...)
-	args = append(args, readArgs...)
-	args = append(args, pivotArgs...)
-
-	rows, err := db.QueryContext(ctx, q, args...)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-
-	cols, err := rows.Columns()
-	if err != nil {
-		return err
-	}
-	boolCols := databaseBoolColumnsForEntity(rows, len(cols), entityFieldsOf(target), cols)
-
-	for rows.Next() {
-		vals := make([]any, len(cols))
-		valPtrs := make([]any, len(cols))
-		for i := range vals {
-			valPtrs[i] = &vals[i]
+func resolveEagerTarget(registry entity.Registry, ent *entity.Entity, rel entity.Relation) (*entity.Entity, string, error) {
+	var target *entity.Entity
+	if registry != nil {
+		t, err := entity.ResolveTarget(registry, ent, rel.Entity)
+		if err != nil {
+			return nil, "", fmt.Errorf("eager load %s: cannot resolve relation target %q: %w", rel.Name, rel.Entity, err)
 		}
-		if err := rows.Scan(valPtrs...); err != nil {
-			return err
+		if t == nil {
+			return nil, "", fmt.Errorf("eager load %s: relation target %q resolved to no entity", rel.Name, rel.Entity)
 		}
-
-		row := make(map[string]any, len(cols)-1)
-		var parentID string
-		for i, c := range cols {
-			if c == "__parent_id" {
-				parentID = fmt.Sprintf("%v", vals[i])
-			} else {
-				served.set(row, c, convertDatabaseValue(vals[i], boolCols[i]))
-			}
-		}
-
-		if entry, ok := result[parentID]; ok {
-			var slice []map[string]any
-			if prev, ok := entry[rel.Name]; ok {
-				slice = prev.([]map[string]any)
-			}
-			slice = append(slice, row)
-			entry[rel.Name] = slice
-		}
+		target = t
 	}
-
-	return rows.Err()
+	relTable := resolvedTable(target, rel)
+	safeRelEntity, err := query.SafeIdent(relTable)
+	if err != nil {
+		return nil, "", fmt.Errorf("eager load %s: invalid relation table %q: %w", rel.Name, relTable, err)
+	}
+	return target, safeRelEntity, nil
 }
 
-// eagerScopeFilters builds the owner/tenant row-scope predicates for a
-// relation target, mirroring the include path's applyRelatedOwnerScope and
-// applyRelatedTenantScope (include.go) exactly. The result is rendered into
-// each loader's WHERE via filterClause/filterClauseQualified.
-//
-//   - OwnerField set ⇒ `owner_field = <ctx owner>` (OpEq). With no owner in
-//     context the value is "" so the predicate matches no real row,
-//     fail-closed, identical to the include path.
-//   - MultiTenant ⇒ `tenant_id = <ctx tenant>` (OpEq), likewise fail-closed
-//     on an empty ctx tenant.
-//
-// The scopes are emitted for every caller EXCEPT one holding an explicit
-// cross-scope grant: owner.AllowCrossOwner, the target's own CrossOwnerRead
-// permission, or tenant.AllowCrossTenant. Those callers see every row on the
-// entity's own routes, so narrowing a relation for them removes a capability
-// without protecting anything, and did: EagerLoad returned an empty relation
-// where the routes returned everything. For every other caller the predicate
-// is unconditional, and it is the cross-table IDOR control.
-// A nil target (no registry) yields no filters.
+func dispatchEagerRelation(ctx context.Context, db DBExecutor, ent *entity.Entity, tableName string, keyCols []string, safeRelEntity string, safeFKs, targetKey []string, node *IncludeNode, ids []string, result map[string]map[string]any, registry entity.Registry) error {
+	tr := newTargetRead(safeRelEntity, nil, node, hookScope{}, nil)
+	switch node.Relation.Type {
+	case entity.RelHasOne, entity.RelHasMany:
+		tr.key = safeFKs
+		return tr.loadHasMany(ctx, db, node.Relation, ids, result)
+	case entity.RelManyToOne:
+		tr.key = targetKey
+		return tr.loadBelongsTo(ctx, db, tableName, keyCols, safeFKs, node.Relation, ids, result)
+	case entity.RelManyToMany:
+		pivot, err := entity.PivotEntity(registry, ent, node.Relation.Through)
+		if err != nil {
+			return err
+		}
+		node.Pivot = pivot
+		node.PivotScopes = pivotScopes(ctx, pivot, registry)
+		pivotKeys, err := validatePivotIdentifiers(node.Relation)
+		if err != nil {
+			return err
+		}
+		return loadManyToManyFiltered(ctx, db, safeRelEntity, targetKey[0], pivotKeys, node, hookScope{}, ids, result, tr.mtmSoftDelete(), tr.served, nil)
+	}
+	return nil
+}
+
+func attachChildRow(rel entity.Relation, parentID string, row map[string]any, result map[string]map[string]any) {
+	existing, ok := result[parentID]
+	if !ok {
+		return
+	}
+	if rel.Type == entity.RelHasOne {
+		existing[rel.Name] = row
+		return
+	}
+	var slice []map[string]any
+	if prev, ok := existing[rel.Name]; ok {
+		slice = prev.([]map[string]any)
+	}
+	existing[rel.Name] = append(slice, row)
+}
+
 func eagerScopeFilters(ctx context.Context, target *entity.Entity) []filter.ParsedFilter {
 	if target == nil {
 		return nil
 	}
 	var out []filter.ParsedFilter
-	if ownerField := target.Config.Scope.OwnerField; ownerField != "" {
-		// Cross-owner callers are exempt, exactly as they are on the include
-		// path and on the routes themselves. Omitting the branch here made
-		// EagerLoad answer with an empty relation for a caller every route
-		// serves in full, the same defect the include path had, left behind
-		// when that one was fixed while this comment still claimed parity.
-		crossOwner := owner.IsCrossOwner(ctx)
-		if !crossOwner {
-			probe := &CrudHandler{Entity: target}
-			crossOwner = probe.crossOwnerReadGranted(ctx)
-		}
-		if !crossOwner {
-			var val string
-			if id, ok := owner.Get(ctx); ok && id != nil {
-				val = fmt.Sprintf("%v", id)
-			}
-			out = append(out, filter.ParsedFilter{
-				Field: ownerField,
-				Op:    filter.OpEq,
-				Value: val,
-			})
-		}
+	if f, ok := eagerOwnerFilter(ctx, target); ok {
+		out = append(out, f)
 	}
-	if target.Config.Scope.MultiTenant && !tenant.IsCrossTenant(ctx) {
-		out = append(out, filter.ParsedFilter{
-			Field: target.Config.TenantColumn(),
-			Op:    filter.OpEq,
-			Value: tenant.GetTenantID(ctx),
-		})
+	if f, ok := eagerTenantFilter(ctx, target); ok {
+		out = append(out, f)
 	}
 	return out
+}
+
+func eagerScopePred(field, val string) filter.ParsedFilter {
+	op := filter.OpEq
+	if val == "" {
+		op = readOpFailClosed
+	}
+	return filter.ParsedFilter{Field: field, Op: op, Value: val}
+}
+
+func eagerOwnerFilter(ctx context.Context, target *entity.Entity) (filter.ParsedFilter, bool) {
+	ownerField := target.Config.Scope.OwnerField
+	if ownerField == "" || owner.IsCrossOwner(ctx) || (&CrudHandler{Entity: target}).crossOwnerReadGranted(ctx) {
+		return filter.ParsedFilter{}, false
+	}
+	val := ""
+	if id, ok := owner.Get(ctx); ok && id != nil {
+		val = fmt.Sprintf("%v", id)
+	}
+	return eagerScopePred(ownerField, val), true
+}
+
+func eagerTenantFilter(ctx context.Context, target *entity.Entity) (filter.ParsedFilter, bool) {
+	if !target.Config.Scope.MultiTenant || tenant.IsCrossTenant(ctx) {
+		return filter.ParsedFilter{}, false
+	}
+	return eagerScopePred(target.Config.TenantColumn(), tenant.GetTenantID(ctx)), true
+}
+
+func scopedTargetQuery(ctx context.Context, target *entity.Entity, table, selectExpr string, conds []string, args []any, reg entity.Registry) (string, []any) {
+	clause, scopeArgs := filterClause(eagerScopeFilters(ctx, target), len(args)+1)
+	readClause, readArgs := renderReadScope(readScopeFilters(ctx, target, reg), "", len(args)+1+len(scopeArgs))
+	if readClause != "" {
+		readClause = " AND " + readClause
+	}
+	q := fmt.Sprintf("SELECT %s FROM %s WHERE %s%s%s", selectExpr, query.QuoteKeyword(table), strings.Join(conds, " AND "), clause, readClause)
+	if target.Config.Scope.SoftDelete {
+		q += " AND deleted_at IS NULL"
+	}
+	return q, append(append(args, scopeArgs...), readArgs...)
 }

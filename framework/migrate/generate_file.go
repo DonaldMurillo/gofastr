@@ -1,6 +1,8 @@
 package migrate
 
 import (
+	"cmp"
+	"crypto/rand"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,227 +10,214 @@ import (
 	"strings"
 
 	coremig "github.com/DonaldMurillo/gofastr/core/migrate"
+	"github.com/DonaldMurillo/gofastr/internal/atomicfile"
 )
 
 // MigrationFileOptions configures GenerateMigrationFile.
 type MigrationFileOptions struct {
 	// MigrationsDir is the directory the versioned .sql files are written to.
 	MigrationsDir string
-	// SnapshotPath is the committed schema snapshot the generation diffs
-	// against and updates. Defaults to <MigrationsDir>/schema.snapshot.json
-	// when empty.
+	// SnapshotPath is the snapshot diffed against and updated; empty means
+	// <MigrationsDir>/schema.snapshot.json.
 	SnapshotPath string
 	// Dialect controls the emitted SQL types (SQLite vs Postgres).
 	Dialect Dialect
-	// Group stamps a "-- +migrate Group <name>" directive into the generated
-	// file, scoping it into a named migration group. Empty = default group.
+	// Group stamps a "-- +migrate Group <name>" directive into the file;
+	// empty is the default group.
 	Group string
+	// ByHand names tables that a hand-written migration makes what plan declares
+	// (or drops): the snapshot records that, and the generated file skips them.
+	ByHand []string
 }
 
-// GenerateMigrationFile diffs the Plan against the committed snapshot at
-// opts.SnapshotPath, writes the next numbered migration file into
-// opts.MigrationsDir, and updates the snapshot: the offline declarative
-// workflow driven from a Plan (entity registry + raw Tables + Views +
-// Routines) rather than an app spec. It is the supported entrypoint a host
-// binary calls from its own main() to emit versioned migrations from its
-// compiled entity registry:
-//
-//	plan := migrate.Plan{Registry: app.Registry}
-//	path, err := migrate.GenerateMigrationFile(plan, "add_email", migrate.MigrationFileOptions{
-//	    MigrationsDir: "migrations",
-//	    SnapshotPath:  "migrations/schema.snapshot.json",
-//	    Dialect:       migrate.DialectSQLite,
-//	})
-//
-// The output matches `gofastr migrate generate --from=<spec.yml>` exactly:
-// same NNNN_name.sql naming, same -- +migrate directive layout, same snapshot
-// format, because both paths use the same GeneratePlan + RenderMigrationFile +
-// SaveSnapshot primitives.
-//
-// Returns the written file path. An empty path (nil error) means the schema is
-// already current — or, after a crash between the file write and the snapshot
-// save, that the last committed migration already carries this delta: the
-// re-run recognizes it by content, repairs the snapshot, and writes nothing.
+// GenerateMigrationFile diffs plan against the snapshot at
+// opts.SnapshotPath, writes the next NNNN_name.sql migration into
+// opts.MigrationsDir and updates the snapshot. It returns the written path;
+// an empty path with a nil error means the schema is current, or that only the
+// snapshot was written, for opts.ByHand or because the last committed migration
+// already holds this delta. An invalid opts.Group is refused before anything is written.
 func GenerateMigrationFile(plan Plan, name string, opts MigrationFileOptions) (string, error) {
-	// Validate the group before writing anything: an invalid name would be
-	// stamped into a directive the runner then refuses, leaving a committed
-	// migration nothing can apply. The CLI validates too; a host binary
-	// calling this directly gets the same guarantee.
-	if opts.Group != "" {
-		if err := coremig.ValidateGroupName(opts.Group); err != nil {
-			return "", err
-		}
-	}
+	rep, err := GenerateMigrationReport(plan, name, opts)
+	return rep.Path, err
+}
 
-	snapPath := opts.SnapshotPath
-	if snapPath == "" {
-		snapPath = filepath.Join(opts.MigrationsDir, "schema.snapshot.json")
-	}
-
-	prev, err := LoadSnapshot(snapPath)
+// GenerateMigrationReport writes the next versioned migration file like
+// GenerateMigrationFile and reports its path, destructive drops and whether
+// it includes a Down section.
+func GenerateMigrationReport(plan Plan, name string, opts MigrationFileOptions) (MigrationReport, error) {
+	snapPath, up, down, next, err := planNextMigration(plan, opts)
 	if err != nil {
-		return "", fmt.Errorf("read snapshot %s: %w", snapPath, err)
+		return MigrationReport{}, err
 	}
-
-	up, down, next, err := GeneratePlan(plan, prev, opts.Dialect)
-	if err != nil {
-		return "", fmt.Errorf("generate: %w", err)
+	if up == "" && len(opts.ByHand) == 0 {
+		return MigrationReport{}, nil // schema is up to date
+	}
+	if err := os.MkdirAll(opts.MigrationsDir, 0o755); err != nil {
+		return MigrationReport{}, fmt.Errorf("create %s: %w", opts.MigrationsDir, err)
 	}
 	if up == "" {
-		return "", nil // schema is up to date
+		return MigrationReport{}, SaveSnapshot(snapPath, next)
 	}
-
-	if err := os.MkdirAll(opts.MigrationsDir, 0o755); err != nil {
-		return "", fmt.Errorf("create %s: %w", opts.MigrationsDir, err)
+	if repaired, err := reconcileLastCommitted(opts.MigrationsDir, snapPath, up, down, next); err != nil || repaired {
+		return MigrationReport{}, err
 	}
-
-	// Crash reconcile: writing the migration file and saving the snapshot are
-	// two steps, and a crash (or a failed SaveSnapshot — the same on-disk
-	// state) between them leaves the delta committed as migration N next to a
-	// stale snapshot. A re-run regenerates the SAME delta from the stale
-	// snapshot and would mint it again as N+1 — a duplicate whose Up can
-	// never apply cleanly (its CREATE TABLE hits the table N just made) and
-	// marks the database dirty mid-deploy. Detect the state by content: when
-	// the LAST committed migration's Up and Down sections match this delta,
-	if lastUp, lastDown, ok := lastCommittedSections(opts.MigrationsDir); ok &&
-		strings.TrimSpace(lastUp) == strings.TrimSpace(up) &&
-		strings.TrimSpace(lastDown) == strings.TrimSpace(down) {
-		if err := SaveSnapshot(snapPath, next); err != nil {
-			return "", fmt.Errorf("snapshot repair failed (migration already committed): %w", err)
-		}
-		return "", nil
-	}
-
 	version := nextMigrationVersion(opts.MigrationsDir)
 	slug := sanitizeMigrationName(name)
 	filename := fmt.Sprintf("%04d_%s.sql", version, slug)
 	path := filepath.Join(opts.MigrationsDir, filename)
-	content, err := RenderMigrationFileChecked(version, slug, up, down)
+	content, err := renderMigrationContent(version, slug, up, down, opts.Group)
 	if err != nil {
-		return "", err
+		return MigrationReport{}, err
 	}
 	if afterVersionScan != nil {
 		afterVersionScan(opts.MigrationsDir, filename)
 	}
-	if opts.Group != "" {
-		// Stamp the -- +migrate Group directive just before the Up section so
-		// the runner scopes this migration into the named group. Fail loudly
-		// rather than silently dropping the group if the anchor ever moves.
-		stamped := strings.Replace(content, "-- +migrate Up\n",
-			"-- +migrate Group "+opts.Group+"\n-- +migrate Up\n", 1)
-		if stamped == content {
-			return "", fmt.Errorf("could not stamp group %q: no -- +migrate Up directive in the rendered migration", opts.Group)
-		}
-		content = stamped
-	}
-	// Kernel-contained create: the file is written through an *os.Root
-	// over MigrationsDir with O_EXCL, so a symlink planted at the chosen
-	// filename after the version scan is refused by the kernel instead
-	// of followed outside the directory — and a pre-existing entry at
-	// the name is refused rather than clobbered. The numbering makes a
-	// collision impossible for honest writers (the scan counts every
-	// NNNN_*.sql entry), so O_EXCL only ever fires on a plant or a race.
-	root, oerr := os.OpenRoot(opts.MigrationsDir)
-	if oerr != nil {
-		return "", fmt.Errorf("open %s: %w", opts.MigrationsDir, oerr)
-	}
-	defer root.Close()
-	w, werr := root.OpenFile(filename, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
-	if werr != nil {
-		return "", fmt.Errorf("write %s: %w", path, werr)
-	}
-	if _, werr = w.Write([]byte(content)); werr != nil {
-		w.Close()
-		return "", fmt.Errorf("write %s: %w", path, werr)
-	}
-	if werr = w.Close(); werr != nil {
-		return "", fmt.Errorf("write %s: %w", path, werr)
+	if err := writeMigrationFile(opts.MigrationsDir, filename, path, content); err != nil {
+		return MigrationReport{}, err
 	}
 	if err := SaveSnapshot(snapPath, next); err != nil {
-		return "", fmt.Errorf("snapshot update failed (migration written): %w", err)
+		return MigrationReport{}, fmt.Errorf("snapshot update failed (migration written): %w", err)
 	}
-	return path, nil
+	return MigrationReport{Path: path, Drops: DestructiveDrops(content), Reversible: strings.TrimSpace(down) != ""}, nil
 }
 
-// afterVersionScan is a test seam: when non-nil it runs after the next
-// migration version has been scanned and the filename chosen, and
-// immediately before the file is created. The scan has already committed
-// to the name, so a symlink planted here is invisible to the numbering
-// and is followed by a plain os.WriteFile. Nothing installs it outside
-// the security tests (same pattern as core/router's serveHook); tests
-// using it must not run in parallel.
+func planNextMigration(plan Plan, opts MigrationFileOptions) (snapPath, up, down string, next SchemaSnapshot, err error) {
+	if opts.Group != "" {
+		if err := coremig.ValidateGroupName(opts.Group); err != nil {
+			return "", "", "", SchemaSnapshot{}, err
+		}
+	}
+	snapPath = cmp.Or(opts.SnapshotPath, filepath.Join(opts.MigrationsDir, "schema.snapshot.json"))
+	prev, err := LoadSnapshot(snapPath)
+	if err != nil {
+		return "", "", "", SchemaSnapshot{}, fmt.Errorf("read snapshot %s: %w", snapPath, err)
+	}
+	if err := prev.takeByHand(plan, opts.Dialect, opts.ByHand); err != nil {
+		return "", "", "", SchemaSnapshot{}, fmt.Errorf("generate: %w", err)
+	}
+	up, down, next, err = GeneratePlan(plan, prev, opts.Dialect)
+	if err != nil {
+		return "", "", "", SchemaSnapshot{}, fmt.Errorf("generate: %w", err)
+	}
+	return snapPath, up, down, next, nil
+}
+
+func reconcileLastCommitted(dir, snapPath, up, down string, next SchemaSnapshot) (bool, error) {
+	lastUp, lastDown, ok := lastCommittedSections(dir)
+	if !ok || strings.TrimSpace(lastUp) != strings.TrimSpace(up) || strings.TrimSpace(lastDown) != strings.TrimSpace(down) {
+		return false, nil
+	}
+	if err := atomicfile.SyncDir(dir); err != nil {
+		return false, fmt.Errorf("sync migrations before snapshot repair: %w", err)
+	}
+	if err := SaveSnapshot(snapPath, next); err != nil {
+		return false, fmt.Errorf("snapshot repair failed (migration already committed): %w", err)
+	}
+	return true, nil
+}
+
+func renderMigrationContent(version uint64, slug, up, down, group string) (string, error) {
+	content, err := RenderMigrationFileChecked(version, slug, up, down)
+	if err != nil || group == "" {
+		return content, err
+	}
+	stamped := strings.Replace(content, "-- +migrate Up\n", "-- +migrate Group "+group+"\n-- +migrate Up\n", 1)
+	if stamped == content {
+		return "", fmt.Errorf("could not stamp group %q: no -- +migrate Up directive in the rendered migration", group)
+	}
+	return stamped, nil
+}
+
+func writeMigrationFile(dir, filename, path, content string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", dir, err)
+	}
+	defer root.Close()
+	temporary := ".gofastr-migration-" + rand.Text() + ".tmp"
+	w, err := root.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	defer root.Remove(temporary)
+	if _, err := w.Write([]byte(content)); err != nil {
+		w.Close()
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	if err := w.Sync(); err != nil {
+		w.Close()
+		return fmt.Errorf("sync %s: %w", path, err)
+	}
+	if err := w.Close(); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	if err := root.Link(temporary, filename); err != nil {
+		return fmt.Errorf("publish %s: %w", path, err)
+	}
+	if err := root.Remove(temporary); err != nil {
+		return fmt.Errorf("remove migration temporary file: %w", err)
+	}
+	if err := atomicfile.SyncDir(dir); err != nil {
+		return fmt.Errorf("sync migrations before snapshot update: %w", err)
+	}
+	return nil
+}
+
+// afterVersionScan is a test seam run between choosing the filename and
+// creating the file.
 var afterVersionScan func(dir, filename string)
 
-// nextMigrationVersion returns one past the highest NNNN_ prefix among the
-// existing .sql files, or 1 when the directory is empty. Matches the app spec
-// CLI's version-numbering exactly (cmd/gofastr/internal/migratecmd/migrate_generate.go).
-func nextMigrationVersion(dir string) uint64 {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return 1
+func fileVersion(e os.DirEntry) (uint64, bool) {
+	name := e.Name()
+	if e.IsDir() || !strings.HasSuffix(name, ".sql") {
+		return 0, false
 	}
-	var max uint64
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
-			continue
-		}
-		prefix := e.Name()
-		if i := strings.IndexByte(prefix, '_'); i > 0 {
-			prefix = prefix[:i]
-		}
-		if v, err := strconv.ParseUint(prefix, 10, 64); err == nil && v > max {
-			max = v
-		}
-	}
-	return max + 1
+	rest := strings.TrimLeft(name, "0123456789")
+	v, err := strconv.ParseUint(name[:len(name)-len(rest)], 10, 64)
+	return v, err == nil
 }
 
-// lastCommittedSections parses the highest-versioned NNNN_*.sql file in dir —
-// the last committed migration — and returns its Up and Down section bodies.
-// ok is false when the directory holds no migration file or the file has no
-// Up directive; reconcile then simply does not fire and generation proceeds.
-func lastCommittedSections(dir string) (up, down string, ok bool) {
+func latestMigrationFile(dir string) (best uint64, bestName string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return "", "", false
+		return 0, ""
 	}
-	var best uint64
-	var bestName string
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
-			continue
+		if v, ok := fileVersion(e); ok && (v > best || (v == best && (bestName == "" || e.Name() > bestName))) {
+			best, bestName = v, e.Name()
 		}
-		prefix := e.Name()
-		if i := strings.IndexByte(prefix, '_'); i > 0 {
-			prefix = prefix[:i]
-		}
-		v, err := strconv.ParseUint(prefix, 10, 64)
-		if err != nil || v < best || (v == best && e.Name() <= bestName && bestName != "") {
-			continue
-		}
-		best, bestName = v, e.Name()
 	}
+	return best, bestName
+}
+
+func nextMigrationVersion(dir string) uint64 {
+	v, _ := latestMigrationFile(dir)
+	return v + 1
+}
+
+func lastCommittedSections(dir string) (up, down string, ok bool) {
+	_, bestName := latestMigrationFile(dir)
 	if bestName == "" {
 		return "", "", false
 	}
-	data, err := os.ReadFile(filepath.Join(dir, bestName))
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", "", false
+	}
+	defer root.Close()
+	data, err := root.ReadFile(bestName)
 	if err != nil {
 		return "", "", false
 	}
 	return parseMigrationSections(string(data))
 }
 
-// parseMigrationSections extracts the Up and Down bodies from a rendered
-// `-- +migrate` file: everything after the "-- +migrate Up" line up to the
-// next "-- +migrate" directive or EOF. A Group directive stamped above Up is
-// skipped; the Version/Name header directives never open a section. ok is
-// false when the content has no Up directive at all.
 func parseMigrationSections(content string) (up, down string, ok bool) {
 	if !strings.Contains(content, "-- +migrate Up") {
 		return "", "", false
 	}
 	var cur *string
-	for _, ln := range strings.Split(content, "\n") {
+	for ln := range strings.SplitSeq(content, "\n") {
 		trimmed := strings.TrimSpace(ln)
 		if strings.HasPrefix(trimmed, "-- +migrate") {
 			switch trimmed {
@@ -242,16 +231,12 @@ func parseMigrationSections(content string) (up, down string, ok bool) {
 			continue
 		}
 		if cur != nil {
-			*cur += ln
-			*cur += "\n"
+			*cur += ln + "\n"
 		}
 	}
 	return up, down, true
 }
 
-// sanitizeMigrationName lower-cases and replaces non-alphanumeric runs with a
-// single underscore so the name is filesystem- and directive-safe. Matches the
-// app spec CLI's sanitization exactly (cmd/gofastr/internal/migratecmd/migrate_generate.go).
 func sanitizeMigrationName(name string) string {
 	var b strings.Builder
 	lastUnderscore := false
@@ -264,9 +249,5 @@ func sanitizeMigrationName(name string) string {
 			lastUnderscore = true
 		}
 	}
-	out := strings.Trim(b.String(), "_")
-	if out == "" {
-		out = "migration"
-	}
-	return out
+	return cmp.Or(strings.Trim(b.String(), "_"), "migration")
 }

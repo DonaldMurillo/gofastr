@@ -56,9 +56,11 @@ var (
 )
 
 type trayState struct {
-	data    notifyIconData
-	menu    uintptr
-	actions map[string]menuAction
+	presence trayRegistration
+	data     notifyIconData
+	menu     uintptr
+	actions  map[string]menuAction
+	balloons balloonLine
 }
 
 // Layout follows NOTIFYICONDATAW for Windows 7 and later (976 bytes on amd64).
@@ -82,19 +84,6 @@ type notifyIconData struct {
 	BalloonIcon uintptr
 }
 
-//go:uintptrescapes
-func callWindows(dll *syscall.LazyDLL, name string, args ...uintptr) (uintptr, uintptr, error) {
-	p := dll.NewProc(name)
-	if err := p.Find(); err != nil {
-		return 0, 0, err
-	}
-	r1, r2, err := syscall.SyscallN(p.Addr(), args...)
-	if err != 0 {
-		return r1, r2, err
-	}
-	return r1, r2, nil
-}
-
 func (s *winShell) SetTrayTitle(title string) error {
 	s.mu.Lock()
 	s.trayTitle = title
@@ -110,8 +99,14 @@ func (s *winShell) SetTrayTitle(title string) error {
 		}
 		setWideBuffer(tray.data.Tip[:], tooltip)
 		tray.data.Flags = nifTip
-		_, _, _ = callWindows(capShell, "Shell_NotifyIconW", nimModify, uintptr(unsafe.Pointer(&tray.data)))
+		_, _, _ = win32.Call(capShell, "Shell_NotifyIconW", nimModify, uintptr(unsafe.Pointer(&tray.data)))
 	})
+}
+
+func (s *winShell) trayTitleSnapshot() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.trayTitle
 }
 
 func (s *winShell) installTray(cfg *desktop.Tray) {
@@ -121,13 +116,13 @@ func (s *winShell) installTray(cfg *desktop.Tray) {
 	tray := &trayState{actions: make(map[string]menuAction)}
 	tray.data = notifyIconData{Size: uint32(unsafe.Sizeof(notifyIconData{})), Hwnd: s.hwnd, ID: trayIconID,
 		Flags: nifMessage | nifIcon | nifTip, Callback: wmTrayNotify}
-	tray.data.Icon, _, _ = callWindows(capUser32, "LoadIconW", 0, uintptr(32512))
+	tray.data.Icon, _, _ = win32.Call(capUser32, "LoadIconW", 0, uintptr(32512))
 	tip := ""
 	if !cfg.Tooltip.IsZero() {
 		tip = cfg.Tooltip.Text(s.text())
 	}
-	if s.trayTitle != "" {
-		tip = s.trayTitle
+	if title := s.trayTitleSnapshot(); title != "" {
+		tip = title
 	} else if cfg.Title != "" {
 		tip = cfg.Title
 	}
@@ -135,8 +130,16 @@ func (s *winShell) installTray(cfg *desktop.Tray) {
 		tip = "gofastr"
 	}
 	setWideBuffer(tray.data.Tip[:], tip)
-	_, _, _ = callWindows(capShell, "Shell_NotifyIconW", nimAdd, uintptr(unsafe.Pointer(&tray.data)))
-	if cfg.Menu != nil {
+	message, _ := syscall.UTF16PtrFromString("TaskbarCreated")
+	registered, _, _ := win32.Call(capUser32, "RegisterWindowMessageW", uintptr(unsafe.Pointer(message)))
+	tray.presence = trayRegistration{
+		closeHides: cfg.CloseHidesWindow, taskbarCreated: uint32(registered),
+		add:     tray.register,
+		visible: func() bool { return win32.IsWindowVisible(s.hwnd) },
+		show:    func() { s.activateExistingWindow(s.hwnd) },
+	}
+	tray.presence.register()
+	if shouldPlanTrayMenu(cfg) {
 		ids := append([]string(nil), s.actionIDs...)
 		rows := desktop.PlanTrayMenu(s.text(), cfg, s.title, &ids)
 		s.actionIDs = ids
@@ -157,6 +160,20 @@ func (s *winShell) installTray(cfg *desktop.Tray) {
 	s.mu.Unlock()
 }
 
+func (tray *trayState) register() bool {
+	tray.balloons = balloonLine{} // a new icon has no balloon up
+	tray.data.Flags = nifMessage | nifIcon | nifTip
+	added, _, _ := win32.Call(capShell, "Shell_NotifyIconW", nimAdd, uintptr(unsafe.Pointer(&tray.data)))
+	return added != 0
+}
+
+func (s *winShell) onTrayBroadcast(message uint32, mainWindow bool) bool {
+	s.mu.RLock()
+	tray := s.tray
+	s.mu.RUnlock()
+	return tray != nil && tray.presence.handleMessage(message, mainWindow)
+}
+
 func (s *winShell) removeTrayIcon() {
 	s.mu.RLock()
 	tray := s.tray
@@ -165,7 +182,7 @@ func (s *winShell) removeTrayIcon() {
 		return
 	}
 	tray.data.Flags = 0
-	_, _, _ = callWindows(capShell, "Shell_NotifyIconW", nimDelete, uintptr(unsafe.Pointer(&tray.data)))
+	_, _, _ = win32.Call(capShell, "Shell_NotifyIconW", nimDelete, uintptr(unsafe.Pointer(&tray.data)))
 }
 
 func (s *winShell) onTrayMessage(event uintptr) {
@@ -191,6 +208,26 @@ func (s *winShell) onTrayMessage(event uintptr) {
 		if cmd != 0 {
 			s.handleMenuCommand(uint16(cmd))
 		}
+	default:
+		if tray != nil {
+			s.onBalloonEvent(tray, uint32(event))
+		}
+	}
+}
+
+func (s *winShell) onBalloonEvent(tray *trayState, event uint32) {
+	n, clicked := tray.balloons.handle(event)
+	if !clicked {
+		return
+	}
+	s.mu.RLock()
+	onClick, main := s.onNotificationClick, s.windowsByID[desktop.MainWindowID]
+	s.mu.RUnlock()
+	switch {
+	case n != nil && onClick != nil:
+		onClick(*n)
+	case n == nil && main != nil:
+		_ = main.Focus()
 	}
 }
 
@@ -220,7 +257,11 @@ func (s *winShell) Show(ctx context.Context, n desktop.Notification) error {
 		}
 		setWideBuffer(tray.data.Info[:], body)
 		tray.data.InfoFlags = 0
-		_, _, _ = callWindows(capShell, "Shell_NotifyIconW", nimModify, uintptr(unsafe.Pointer(&tray.data)))
+		tray.balloons.send(n, time.Now())
+		sent, _, _ := win32.Call(capShell, "Shell_NotifyIconW", nimModify, uintptr(unsafe.Pointer(&tray.data)))
+		if sent == 0 {
+			tray.balloons.refused()
+		}
 	})
 }
 
@@ -448,7 +489,7 @@ func findTaskDialogProc() (*syscall.LazyProc, func(), error) {
 		return nil, nil, err
 	}
 	ctx := activationContext{Size: uint32(unsafe.Sizeof(activationContext{})), Source: source}
-	handle, _, callErr := callWindows(capKernel, "CreateActCtxW", uintptr(unsafe.Pointer(&ctx)))
+	handle, _, callErr := win32.Call(capKernel, "CreateActCtxW", uintptr(unsafe.Pointer(&ctx)))
 	runtime.KeepAlive(ctx)
 	runtime.KeepAlive(source)
 	if handle == ^uintptr(0) {
@@ -459,9 +500,9 @@ func findTaskDialogProc() (*syscall.LazyProc, func(), error) {
 		return nil, nil, errors.New("desktop/windows: create common-controls activation context failed")
 	}
 	var cookie uintptr
-	activated, _, activateErr := callWindows(capKernel, "ActivateActCtx", handle, uintptr(unsafe.Pointer(&cookie)))
+	activated, _, activateErr := win32.Call(capKernel, "ActivateActCtx", handle, uintptr(unsafe.Pointer(&cookie)))
 	if activated == 0 {
-		_, _, _ = callWindows(capKernel, "ReleaseActCtx", handle)
+		_, _, _ = win32.Call(capKernel, "ReleaseActCtx", handle)
 		removeManifest()
 		if activateErr != nil {
 			return nil, nil, fmt.Errorf("activate common-controls context: %w", activateErr)
@@ -469,8 +510,8 @@ func findTaskDialogProc() (*syscall.LazyProc, func(), error) {
 		return nil, nil, errors.New("desktop/windows: activate common-controls context failed")
 	}
 	cleanup := func() {
-		_, _, _ = callWindows(capKernel, "DeactivateActCtx", 0, cookie)
-		_, _, _ = callWindows(capKernel, "ReleaseActCtx", handle)
+		_, _, _ = win32.Call(capKernel, "DeactivateActCtx", 0, cookie)
+		_, _, _ = win32.Call(capKernel, "ReleaseActCtx", handle)
 		removeManifest()
 	}
 	proc := capComDlg.NewProc("TaskDialogIndirect")
@@ -595,17 +636,17 @@ func (s *winShell) ReadText(ctx context.Context) (string, error) {
 			clipErr = e
 			return
 		}
-		defer callWindows(capUser32, "CloseClipboard")
-		h, _, _ := callWindows(capUser32, "GetClipboardData", cfUnicodeText)
+		defer win32.Call(capUser32, "CloseClipboard")
+		h, _, _ := win32.Call(capUser32, "GetClipboardData", cfUnicodeText)
 		if h == 0 {
 			return
 		}
-		p, _, _ := callWindows(capKernel, "GlobalLock", h)
+		p, _, _ := win32.Call(capKernel, "GlobalLock", h)
 		if p == 0 {
 			return
 		}
 		value = win32.ReadUTF16(p, 8<<20)
-		_, _, _ = callWindows(capKernel, "GlobalUnlock", h)
+		_, _, _ = win32.Call(capKernel, "GlobalUnlock", h)
 	})
 	if err != nil {
 		return "", err
@@ -630,23 +671,23 @@ func (s *winShell) WriteText(ctx context.Context, value string) error {
 			clipErr = e
 			return
 		}
-		defer callWindows(capUser32, "CloseClipboard")
-		_, _, _ = callWindows(capUser32, "EmptyClipboard")
-		h, _, _ := callWindows(capKernel, "GlobalAlloc", gmemMoveable|gmemZeroInit, uintptr(len(words)*2))
+		defer win32.Call(capUser32, "CloseClipboard")
+		_, _, _ = win32.Call(capUser32, "EmptyClipboard")
+		h, _, _ := win32.Call(capKernel, "GlobalAlloc", gmemMoveable|gmemZeroInit, uintptr(len(words)*2))
 		if h == 0 {
 			clipErr = errors.New("desktop/windows: could not allocate clipboard text")
 			return
 		}
-		p, _, _ := callWindows(capKernel, "GlobalLock", h)
+		p, _, _ := win32.Call(capKernel, "GlobalLock", h)
 		if p == 0 {
-			_, _, _ = callWindows(capKernel, "GlobalFree", h)
+			_, _, _ = win32.Call(capKernel, "GlobalFree", h)
 			clipErr = errors.New("desktop/windows: could not lock clipboard text")
 			return
 		}
-		copy(unsafe.Slice((*uint16)(unsafe.Pointer(p)), len(words)), words)
-		_, _, _ = callWindows(capKernel, "GlobalUnlock", h)
-		if set, _, _ := callWindows(capUser32, "SetClipboardData", cfUnicodeText, h); set == 0 {
-			_, _, _ = callWindows(capKernel, "GlobalFree", h)
+		copy(unsafe.Slice((*uint16)(win32.NativePtr(p)), len(words)), words)
+		_, _, _ = win32.Call(capKernel, "GlobalUnlock", h)
+		if set, _, _ := win32.Call(capUser32, "SetClipboardData", cfUnicodeText, h); set == 0 {
+			_, _, _ = win32.Call(capKernel, "GlobalFree", h)
 			clipErr = errors.New("desktop/windows: could not transfer text to Windows clipboard")
 		}
 	})
@@ -658,7 +699,7 @@ func (s *winShell) WriteText(ctx context.Context, value string) error {
 
 func openClipboard(owner uintptr) error {
 	for i := 0; i < 20; i++ {
-		if r, _, _ := callWindows(capUser32, "OpenClipboard", owner); r != 0 {
+		if r, _, _ := win32.Call(capUser32, "OpenClipboard", owner); r != 0 {
 			return nil
 		}
 		time.Sleep(10 * time.Millisecond)

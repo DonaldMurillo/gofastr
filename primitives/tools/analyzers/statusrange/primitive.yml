@@ -1,0 +1,42 @@
+primitive: tools.analyzers.statusrange
+summary: The statusrange analyzer, which reports a response status that reaches WriteHeader, http.Error or a status sink with no proof that it lies in 100-999.
+code:
+  - internal/analyzers/statusrange/
+invariants:
+  - id: unproven-status-fires
+    rule: x.WriteHeader(c) on an http.ResponseWriter, http.Error's code and a status sink's argument are reported unless c is a constant, a safe result, a received status (resp.StatusCode, an httptest recorder's Code), a status field, range-checked on the reaching path, or a local every assignment of which is one of those.
+    enforced_by:
+      - test: internal/analyzers/statusrange.TestStatusRange
+  - id: polarity-model
+    rule: A check counts only when it proves c inside 100-999 - a diverging guard whose false side is in range, a clamp whose body reassigns an in-range constant (in the function or in the store's own block), a held enclosing condition, or a checker function whose true result proves the window; a one-sided bound, a bound below 100, an equality with a value outside the window and a log-only comparison prove nothing.
+    enforced_by:
+      - test: internal/analyzers/statusrange.TestStatusRange
+  - id: sinks-and-safe-results-are-facts
+    rule: A function whose int parameter reaches a status call unchecked is a sink at that index, checked at its callers (closures and literal-bound locals included), a function whose result is good at every return is safe at that index, and a bool function that proves the window is a checker; all three travel as statusFacts and reach a joint fixed point.
+    enforced_by:
+      - test: internal/analyzers/statusrange.TestStatusRange
+  - id: status-fields-check-their-stores
+    rule: An int field only the package can write that is read as a status is a status field; its reads are quiet and every store (assignment, keyed or positional literal, package-level literal) must be good, and a keyed literal that leaves it zero is reported unless WriteHeader records it; a field an importer can write is never a status field.
+    enforced_by:
+      - test: internal/analyzers/statusrange.TestStatusRange
+  - id: tests-report-nothing
+    rule: Status calls in _test.go files are not reported.
+    enforced_by:
+      - test: internal/analyzers/statusrange.TestStatusRange
+decisions:
+  - id: clamp-to-an-error-class
+    date: 2026-11-01
+    status: accepted
+    decision: The fix clamps before the call, if code < 400 || code > 599 { code = http.StatusInternalServerError }, as core/handler's WriteError does.
+    rejected:
+      - option: write the caller's code as given
+        why: net/http panics on a code outside 100-999 and an error sent with a 2xx reads as success to every client and cache; an Error{} with Code 0 panicked inside the error path.
+    upholds: [unproven-status-fires]
+  - id: exported-fields-checked-at-the-read
+    date: 2026-11-01
+    status: accepted
+    decision: A status field an importer can write (handler.Error.Code) is checked where it is written out, not at its stores.
+    rejected:
+      - option: treat every int status field as a status field
+        why: The package cannot see an importer's stores, which is exactly how 8708ddd5's Error{} reached WriteHeader.
+    upholds: [status-fields-check-their-stores]

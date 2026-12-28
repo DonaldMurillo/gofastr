@@ -1,0 +1,53 @@
+primitive: log.access
+summary: The access-log and panic-recovery middleware the plugin installs, one bounded, scrubbed access line per request.
+code:
+  - battery/log/middleware.go
+docs:
+  - framework/docs/content/log.md
+invariants:
+  - id: access-fields-scrubbed-and-capped
+    rule: The access line's method, path and forwarded_for pass ScrubControlBytes, the path and forwarded_for are cut at 2 KiB, forwarded_for joins every X-Forwarded-For line, and the query string is never logged.
+    enforced_by:
+      - test: battery/log.TestAccessEntryScrubbedOfControlBytes
+      - test: battery/log.TestAccessInvisibleCharsScrubbed
+      - test: battery/log.TestAccessPathCapped
+      - test: battery/log.TestForwardedHeaderCapped
+      - test: battery/log.TestAccessLogAllForwardedLines
+      - test: battery/log.TestAccessLogOmitsQueryString
+  - id: devtools-reads-left-out-in-dev
+    rule: Under the dev loop, a request with X-Gofastr-Devtools that log_filter answered gets no access line. The header alone hides nothing, so a refused call and a call of any other tool are logged, as is every request outside the dev loop.
+    enforced_by:
+      - test: battery/log.TestAccessLogLeavesOutDevtoolsReadsInDev
+  - id: access-path-taken-before-the-handler
+    rule: The access line's method and path are read before the handler runs, so a handler that rewrites r.URL.Path does not change what is logged.
+    enforced_by:
+      - test: battery/log.TestAccessLogPathIsTakenBeforeTheHandler
+  - id: remote-is-the-peer-by-default
+    rule: The remote field is the connection's address unless TrustForwardedFor is set.
+    enforced_by:
+      - test: battery/log.TestSpoofedXFFDoesNotChangeRemote
+  - id: panic-recovered-and-capped
+    rule: A handler panic is recovered, reported with its value cut at 4 KiB, and answered 500, except http.ErrAbortHandler, which is re-raised.
+    enforced_by:
+      - test: battery/log.TestPanicEntrySizeCapped
+      - test: battery/log.TestRecoveryReraisesAbortHandler
+      - test: battery/log.TestPluginRecoversPanic
+  - id: panic-value-renders-through-recovered
+    rule: The recovery middleware reports the panic value as textsafe.Recovered renders it, so a value Recovered finds a cycle in, a map that holds itself for one, is reported as its Go type.
+    enforced_by:
+      - test: battery/log.TestRecoveryMiddleware_ReportsCyclicPanicValue
+  - id: informational-status-not-logged
+    rule: A 1xx other than 101 does not become the logged status.
+    enforced_by:
+      - test: battery/log.TestAccessLogKeepsStatusAfterHints
+decisions:
+  - id: log-filter-hides-its-own-reads
+    date: 2026-12-23
+    status: accepted
+    decision: Under the dev loop, log_filter itself marks a request of the gofastr devtools panel, which reads the log every second, as one the access log leaves out.
+    rejected:
+      - option: Log them.
+        why: A minute of watching the log would add 60 lines to it, and the ring the panel reads keeps 1000.
+      - option: Leave out every request with the panel's header.
+        why: A script in the page, or anyone who can reach the server, could then hide a call that changes the log level.
+    upholds: [devtools-reads-left-out-in-dev]

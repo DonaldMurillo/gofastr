@@ -1,4 +1,2 @@
-// Package hookenv holds the shell the git hooks source to set up their
-// environment (strip-git-path.sh), so its tests sit beside it and a change
-// to it selects them.
+// Package hookenv holds strip-git-path.sh, which the git hooks source, and its tests.
 package hookenv

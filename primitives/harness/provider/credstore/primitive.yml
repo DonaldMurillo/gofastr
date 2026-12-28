@@ -1,0 +1,71 @@
+primitive: harness.provider.credstore
+summary: Provider credentials at rest - an AES-GCM encrypted JSON file keyed by (provider, account), with passphrase and machine key derivation and migration of the legacy "provider|account" keys.
+code:
+  - framework/experimental/harness/provider/credstore/
+invariants:
+  - id: components-cannot-collide
+    rule: An entry key encodes provider and account separately as v1:<base64url>:<base64url>, so no two different pairs share a key whatever characters they hold.
+    enforced_by:
+      - test: framework/experimental/harness/provider/credstore.TestDelimiterComponentsDoNotCollide
+  - id: legacy-key-read-then-migrated
+    rule: Get still reads an unambiguous legacy "provider|account" entry, and Put or Delete on the pair removes it.
+    enforced_by:
+      - test: framework/experimental/harness/provider/credstore.TestLegacyCredentialKeysRemainReadableAndMigrateOnWrite
+      - test: framework/experimental/harness/provider/credstore.TestDeleteRemovesAmbiguousLegacyKey
+  - id: ambiguous-legacy-key-not-handed-out
+    rule: A legacy key holding more than one '|' is never returned by Get (ErrAmbiguousLegacyKey), and List shows every pair that could own it.
+    enforced_by:
+      - test: framework/experimental/harness/provider/credstore.TestAmbiguousLegacyKeyNeedsReentry
+      - test: framework/experimental/harness/provider/credstore.TestListShowsAmbiguousLegacyKeyWithV1Prefix
+  - id: failed-load-not-latched
+    rule: The store is marked loaded only after a successful read and decrypt, so after a wrong key every Get and Put fails again and Put never re-encrypts an empty map over the real file.
+    enforced_by:
+      - test: framework/experimental/harness/provider/credstore.TestLoadFailureNotLatched
+      - test: framework/experimental/harness/provider/credstore.TestWrongKeyFailsDecrypt
+  - id: file-owner-only-ciphertext
+    rule: The store file is written 0600 through fileperm.ReplaceOwnerOnly, holds no plaintext, and NewEncryptedFileStore refuses a key that is not 32 bytes.
+    enforced_by:
+      - test: framework/experimental/harness/provider/credstore.TestSweepStoreFileIsOwnerOnlyCiphertext
+  - id: key-derivation-stable
+    rule: DeriveKey (PBKDF2-SHA256, 200000 rounds) and MachineKey (SHA-256 over a versioned label, the hostname, a NUL and the extra bytes) give the same bytes on every release, so an existing store still decrypts after an upgrade.
+    enforced_by:
+      - test: framework/experimental/harness/provider/credstore.TestSweepKeyDerivationIsStable
+      - test: framework/experimental/harness/provider/credstore.TestMachineKey
+  - id: one-owner-only-replace
+    rule: The credential store and the repository-secrets approvals file are both saved through fileperm.ReplaceOwnerOnly, a fresh owner-only temporary file renamed over the old one, so neither is rewritten in place nor written through a symlink planted at its ".tmp" name.
+    enforced_by:
+      - test: framework/experimental/harness/provider/credstore.TestStoreFileIsReplacedWhole
+      - test: framework/experimental/harness/secrets.TestApprovalsFileIsReplacedWhole
+decisions:
+  - id: encrypted-file-store
+    date: 2026-11-18
+    status: accepted
+    decision: Credentials live in an AES-GCM encrypted file whose ciphertext is base64 text, so editors that mangle binary leave it intact.
+    rejected:
+      - option: The OS keychain as the primary store.
+        why: It needs a per-platform build and is not there in headless CI; keychain support stays an opt-in for later.
+    upholds: [file-owner-only-ciphertext]
+  - id: machine-key-for-headless
+    date: 2026-11-18
+    status: accepted
+    decision: MachineKey derives a machine-stable key for headless and CI library callers with no interactive passphrase (accepting that root on that machine can derive it too), while the interactive CLI requires an explicit operator passphrase or explicit machine-key opt-in and never falls back to a hardcoded default passphrase (cli.harness/no-default-passphrase).
+    rejected:
+      - option: Require an interactive passphrase on every library call.
+        why: CI and headless library callers have nobody to type it.
+    upholds: [key-derivation-stable]
+  - id: slow-passphrase-derivation
+    date: 2026-11-18
+    status: accepted
+    decision: DeriveKey runs 200000 PBKDF2 rounds, because the store is unlocked once per harness start.
+    rejected:
+      - option: A low iteration count for a faster start.
+        why: It makes guessing a passphrase from a copied store file cheap.
+    upholds: [key-derivation-stable]
+  - id: replace-not-rewrite
+    date: 2026-11-30
+    status: accepted
+    decision: saveLocked's own fixed ".tmp" write and rename and the approvals file's in-place fileperm.WriteOwnerOnly were removed for fileperm.ReplaceOwnerOnly; the atomic replace is kept because a crash mid-write could truncate the approvals, and the random temporary name because the fixed one followed a symlink planted there.
+    rejected:
+      - option: Keep the approvals write in place.
+        why: A truncated approvals file forgets every remembered repository and asks again, or fails to parse.
+    upholds: [one-owner-only-replace, file-owner-only-ciphertext]

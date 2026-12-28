@@ -1,71 +1,56 @@
 package generatecmd
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/appgen"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"github.com/DonaldMurillo/gofastr/codegen"
 )
 
-// writeLegacyCLIFile writes name under the CLI dir stamped the way a
-// scaffold-era `generate cli` stamped it.
 func writeLegacyCLIFile(t *testing.T, cliDir, name, body string) {
 	t.Helper()
-	content, err := codegen.Stamp(name, body, codegen.Marker{Generator: "cli", Kind: codegen.KindScaffold, Version: "dev"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(cliDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(cliDir, name), []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	content := must(codegen.Stamp(name, body, codegen.Marker{Generator: "cli", Kind: codegen.KindScaffold, Version: "dev"}))(t)
+	noErr(t, os.MkdirAll(cliDir, 0o755))
+	writeFile(t, filepath.Join(cliDir, name), content)
 }
 
 func TestCLIKeepsCustomGo(t *testing.T) {
 	dir := cliTempModule(t)
-	clitest.CovT_capStdout(t, func() { appgen.RunGenerateCLI([]string{"--binary=myapp"}) })
+	clitest.CovT_capOutput(t, func() { appgen.RunGenerateCLI([]string{"--binary=myapp"}) })
 	custom := filepath.Join(dir, "cmd", "myapp", "custom.go")
-	data, err := os.ReadFile(custom)
-	if err != nil {
-		t.Fatal(err)
+	data := readFileT(t, custom)
+	if m, _, ok := codegen.ReadMarker(custom, data); !ok || m.Kind != codegen.KindScaffold {
+		t.Fatalf("custom.go marker = %+v (%v)", m, ok)
 	}
-	if m, _, ok := codegen.ReadMarker(custom, string(data)); !ok || m.Kind != codegen.KindScaffold {
-		t.Fatalf("custom.go marker = %+v (marked %v), want scaffold: it is the user's file", m, ok)
-	}
-	edited := append(data, "\n// mine\n"...)
-	if err := os.WriteFile(custom, edited, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	clitest.CovT_capStdout(t, func() { appgen.RunGenerateCLI([]string{"--binary=myapp"}) })
-	if got, _ := os.ReadFile(custom); string(got) != string(edited) {
-		t.Fatal("a rebuild touched custom.go")
+	edited := data + "\n// mine\n"
+	writeFile(t, custom, edited)
+	clitest.CovT_capOutput(t, func() { appgen.RunGenerateCLI([]string{"--binary=myapp"}) })
+	if readFileT(t, custom) != edited {
+		t.Fatal("rebuild touched custom.go")
 	}
 }
 
 func TestCLIRemovesDroppedEntity(t *testing.T) {
 	dir := cliTempModule(t)
-	cliDir := filepath.Join(dir, "cmd", "myapp")
-	clitest.CovT_capStdout(t, func() { appgen.RunGenerateCLI([]string{"--binary=myapp"}) })
+	clitest.CovT_capOutput(t, func() { appgen.RunGenerateCLI([]string{"--binary=myapp"}) })
 	if !clitest.FileExists(dir, "cmd/myapp/documents.gen.go") {
 		t.Fatal("documents.gen.go not written")
 	}
-	mine := filepath.Join(cliDir, "extra.go")
-	if err := os.WriteFile(mine, []byte("package main\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	out := clitest.CovT_capStdout(t, func() { appgen.RunGenerateCLI([]string{"--binary=myapp", "--only=posts"}) })
-	if clitest.FileExists(dir, "cmd/myapp/documents.gen.go") {
-		t.Fatalf("documents.gen.go survived --only=posts:\n%s", out)
-	}
-	if !clitest.FileExists(dir, "cmd/myapp/posts.gen.go") || !clitest.FileExists(dir, "cmd/myapp/extra.go") {
-		t.Fatal("removed a file the run still produces, or one the user wrote")
+	writeFile(t, filepath.Join(dir, "cmd", "myapp", "extra.go"), "package main\n")
+	out := clitest.CovT_capOutput(t, func() { appgen.RunGenerateCLI([]string{"--binary=myapp", "--only=posts"}) })
+	if clitest.FileExists(dir, "cmd/myapp/documents.gen.go") || !clitest.FileExists(dir, "cmd/myapp/posts.gen.go") || !clitest.FileExists(dir, "cmd/myapp/extra.go") {
+		t.Fatalf("unexpected files after --only=posts:\n%s", out)
 	}
 }
 
@@ -74,12 +59,9 @@ func TestCLIMigratesLegacyLayout(t *testing.T) {
 	cliDir := filepath.Join(dir, "cmd", "myapp")
 	writeLegacyCLIFile(t, cliDir, "main.go", "package main\n")
 	writeLegacyCLIFile(t, cliDir, "posts.go", "package main\n")
-	clitest.CovT_capStdout(t, func() { appgen.RunGenerateCLI([]string{"--binary=myapp"}) })
-	if clitest.FileExists(dir, "cmd/myapp/main.go") || clitest.FileExists(dir, "cmd/myapp/posts.go") {
-		t.Fatal("untouched scaffold-era files left beside their *.gen.go replacements")
-	}
-	if !clitest.FileExists(dir, "cmd/myapp/main.gen.go") {
-		t.Fatal("main.gen.go not written")
+	clitest.CovT_capOutput(t, func() { appgen.RunGenerateCLI([]string{"--binary=myapp"}) })
+	if clitest.FileExists(dir, "cmd/myapp/main.go") || clitest.FileExists(dir, "cmd/myapp/posts.go") || !clitest.FileExists(dir, "cmd/myapp/main.gen.go") {
+		t.Fatal("legacy layout migration failed")
 	}
 }
 
@@ -88,60 +70,33 @@ func TestCLIRefusesEditedLegacyFile(t *testing.T) {
 	cliDir := filepath.Join(dir, "cmd", "myapp")
 	writeLegacyCLIFile(t, cliDir, "auth.go", "package main\n")
 	edited := filepath.Join(cliDir, "auth.go")
-	data, _ := os.ReadFile(edited)
-	if err := os.WriteFile(edited, append(data, "// my login tweak\n"...), 0o600); err != nil {
-		t.Fatal(err)
+	writeFile(t, edited, readFileT(t, edited)+"// my login tweak\n")
+	out, code := capRun(t, func() { appgen.RunGenerateCLI([]string{"--binary=myapp"}) })
+	if code != 1 || !strings.Contains(out, "auth.go") || !strings.Contains(out, "custom.go") || !clitest.FileExists(dir, "cmd/myapp/auth.go") || clitest.FileExists(dir, "cmd/myapp/main.gen.go") {
+		t.Fatalf("want refusal naming auth.go/custom.go, exit %d:\n%s", code, out)
 	}
-	var code int
-	out := clitest.CovT_capStdout(t, func() {
-		code = clitest.CovT_capExit(t, func() { appgen.RunGenerateCLI([]string{"--binary=myapp"}) })
-	})
-	if code != 1 || !strings.Contains(out, "auth.go") || !strings.Contains(out, "custom.go") {
-		t.Fatalf("want a refusal naming auth.go and custom.go, exit %d:\n%s", code, out)
-	}
-	if !clitest.FileExists(dir, "cmd/myapp/auth.go") || clitest.FileExists(dir, "cmd/myapp/main.gen.go") {
-		t.Fatal("the refusal wrote or removed files")
-	}
-	out = clitest.CovT_capStdout(t, func() { appgen.RunGenerateCLI([]string{"--binary=myapp", "--force"}) })
+	out = clitest.CovT_capOutput(t, func() { appgen.RunGenerateCLI([]string{"--binary=myapp", "--force"}) })
 	if clitest.FileExists(dir, "cmd/myapp/auth.go") || !strings.Contains(out, "auth.go") {
-		t.Fatalf("--force must remove the edited file and name it:\n%s", out)
+		t.Fatalf("--force did not remove/name auth.go:\n%s", out)
 	}
 }
 
 func TestCLIUnmarkedLegacyNeedsForce(t *testing.T) {
 	dir := cliTempModule(t)
 	cliDir := filepath.Join(dir, "cmd", "myapp")
-	if err := os.MkdirAll(cliDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(cliDir, "verbs.go"), []byte("package main\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	code := clitest.CovT_capExit(t, func() {
-		clitest.CovT_capStdout(t, func() { appgen.RunGenerateCLI([]string{"--binary=myapp"}) })
-	})
-	if code != 1 || !clitest.FileExists(dir, "cmd/myapp/verbs.go") {
-		t.Fatalf("an unmarked verbs.go beside verbs.gen.go must need --force: exit %d", code)
+	noErr(t, os.MkdirAll(cliDir, 0o755))
+	writeFile(t, filepath.Join(cliDir, "verbs.go"), "package main\n")
+	if _, code := capRun(t, func() { appgen.RunGenerateCLI([]string{"--binary=myapp"}) }); code != 1 || !clitest.FileExists(dir, "cmd/myapp/verbs.go") {
+		t.Fatalf("unmarked verbs.go must need --force: exit %d", code)
 	}
 }
 
 func TestSettingsCLIEntryBuildsCLI(t *testing.T) {
 	dir := cliTempModule(t)
-	clitest.WriteSettings(t, dir, `codegen:
-  generators:
-    - name: cli
-      output: cmd/shop
-      config:
-        binary: shop
-        only: [posts]
-`)
-	out := clitest.CovT_capStdout(t, func() { appgen.GenerateProject(nil) })
-	if !clitest.FileExists(dir, "cmd/shop/posts.gen.go") || clitest.FileExists(dir, "cmd/shop/documents.gen.go") {
-		t.Fatalf("cli entry did not drive the CLI:\n%s", out)
-	}
-	main, _ := os.ReadFile(filepath.Join(dir, "cmd", "shop", "main.gen.go"))
-	if !strings.Contains(string(main), `binaryName = "shop"`) {
-		t.Fatal("binary from config.binary not used")
+	clitest.WriteSettings(t, dir, "codegen:\n  generators:\n    - name: cli\n      output: cmd/shop\n      config:\n        binary: shop\n        only: [posts]\n")
+	out := clitest.CovT_capOutput(t, func() { appgen.GenerateProject(nil) })
+	if !clitest.FileExists(dir, "cmd/shop/posts.gen.go") || clitest.FileExists(dir, "cmd/shop/documents.gen.go") || !strings.Contains(readFileT(t, filepath.Join(dir, "cmd", "shop", "main.gen.go")), `binaryName = "shop"`) {
+		t.Fatalf("cli entry failed:\n%s", out)
 	}
 }
 
@@ -167,10 +122,8 @@ func TestSettingsRefusesBadCLIEntry(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := cliTempModule(t)
 			clitest.WriteSettings(t, dir, "codegen:\n  generators:\n"+body)
-			var code int
-			out := clitest.CovT_capStdout(t, func() { code = clitest.CovT_capExit(t, func() { appgen.GenerateProject(nil) }) })
-			if code != 1 || !strings.Contains(out, "codegen.generators[0]") {
-				t.Fatalf("want a refusal naming the entry, exit %d:\n%s", code, out)
+			if out, code := capRun(t, func() { appgen.GenerateProject(nil) }); code != 1 || !strings.Contains(out, "codegen.generators[0]") {
+				t.Fatalf("want refusal naming entry, exit %d:\n%s", code, out)
 			}
 		})
 	}
@@ -179,21 +132,12 @@ func TestSettingsRefusesBadCLIEntry(t *testing.T) {
 func TestSettingsCLIRunIsQuietWhenCurrent(t *testing.T) {
 	dir := cliTempModule(t)
 	clitest.WriteSettings(t, dir, "codegen:\n  generators:\n    - name: cli\n      config:\n        binary: shop\n")
-	clitest.CovT_capStdout(t, func() { appgen.GenerateProject(nil) })
+	clitest.CovT_capOutput(t, func() { appgen.GenerateProject(nil) })
 	mainGo := filepath.Join(dir, "cmd", "shop", "main.gen.go")
-	before, err := os.Stat(mainGo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := clitest.CovT_capStdout(t, func() { appgen.GenerateProject(nil) })
-	if strings.Contains(out, "cmd/shop") || strings.Contains(out, "Next steps") {
-		t.Fatalf("a current CLI printed output:\n%s", out)
-	}
-	if after, _ := os.Stat(mainGo); !after.ModTime().Equal(before.ModTime()) {
-		t.Fatal("rewrote an unchanged file")
-	}
-	if !clitest.FileExists(dir, "cmd/shop/posts.gen.go") {
-		t.Fatal("an unchanged file was removed as stale")
+	before := must(os.Stat(mainGo))(t)
+	out := clitest.CovT_capOutput(t, func() { appgen.GenerateProject(nil) })
+	if strings.Contains(out, "cmd/shop") || strings.Contains(out, "Next steps") || !must(os.Stat(mainGo))(t).ModTime().Equal(before.ModTime()) || !clitest.FileExists(dir, "cmd/shop/posts.gen.go") {
+		t.Fatalf("current CLI was noisy or mutated:\n%s", out)
 	}
 }
 
@@ -202,13 +146,8 @@ func TestSettingsCLIRefusesJSON(t *testing.T) {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			dir := cliTempModule(t)
 			clitest.WriteSettings(t, dir, "codegen:\n  generators:\n    - name: cli\n      config:\n        binary: shop\n")
-			var code int
-			out := clitest.CovT_capStdout(t, func() { code = clitest.CovT_capExit(t, func() { appgen.GenerateProject(args) }) })
-			if code != 1 || !strings.HasPrefix(strings.TrimSpace(out), "{") {
-				t.Fatalf("want a JSON refusal, exit %d:\n%s", code, out)
-			}
-			if clitest.FileExists(dir, "cmd/shop/main.gen.go") {
-				t.Fatal("wrote the CLI anyway")
+			if out, code := capRun(t, func() { appgen.GenerateProject(args) }); code != 1 || !strings.HasPrefix(strings.TrimSpace(out), "{") || clitest.FileExists(dir, "cmd/shop/main.gen.go") {
+				t.Fatalf("want JSON refusal without writing, exit %d:\n%s", code, out)
 			}
 		})
 	}
@@ -217,140 +156,65 @@ func TestSettingsCLIRefusesJSON(t *testing.T) {
 func TestSettingsCLIEmptyAPIPrefix(t *testing.T) {
 	dir := cliTempModule(t)
 	clitest.WriteSettings(t, dir, "codegen:\n  generators:\n    - name: cli\n      config:\n        binary: shop\n        api_prefix: \"\"\n")
-	out := clitest.CovT_capStdout(t, func() { appgen.GenerateProject(nil) })
-	main, err := os.ReadFile(filepath.Join(dir, "cmd", "shop", "main.gen.go"))
-	if err != nil {
-		t.Fatalf("no CLI written:\n%s", out)
-	}
-	if !regexp.MustCompile(`apiPrefix\s+= ""`).Match(main) {
-		t.Fatalf("api_prefix \"\" not baked in as an empty prefix:\n%s", main)
+	clitest.CovT_capOutput(t, func() { appgen.GenerateProject(nil) })
+	if !regexp.MustCompile(`apiPrefix\s+= ""`).MatchString(readFileT(t, filepath.Join(dir, "cmd", "shop", "main.gen.go"))) {
+		t.Fatal(`api_prefix "" not baked in`)
 	}
 }
 
 func TestCLIRefusesSymlinkedClientDir(t *testing.T) {
 	dir := cliTempModule(t)
-	clitest.CovT_capStdout(t, func() { appgen.RunGenerateCLI([]string{"--binary=shop"}) })
+	clitest.CovT_capOutput(t, func() { appgen.RunGenerateCLI([]string{"--binary=shop"}) })
 	out := filepath.Join(dir, "cmd", "shop")
-	if err := os.MkdirAll(filepath.Join(out, "internal"), 0o700); err != nil {
-		t.Fatal(err)
+	noErr(t, os.MkdirAll(filepath.Join(out, "internal"), 0o700))
+	noErr(t, os.Symlink("..", filepath.Join(out, "internal", "client")))
+	if msg, code := capRun(t, func() { appgen.RunGenerateCLI([]string{"--binary=shop"}) }); code != 1 || !strings.Contains(msg, "symlink") || !clitest.FileExists(dir, "cmd/shop/custom.go") || !clitest.FileExists(dir, "cmd/shop/main.gen.go") {
+		t.Fatalf("want symlink refusal keeping files, exit %d:\n%s", code, msg)
 	}
-	if err := os.Symlink("..", filepath.Join(out, "internal", "client")); err != nil {
-		t.Fatal(err)
-	}
-	var code int
-	msg := clitest.CovT_capStdout(t, func() { code = clitest.CovT_capExit(t, func() { appgen.RunGenerateCLI([]string{"--binary=shop"}) }) })
-	if code != 1 || !strings.Contains(msg, "symlink") {
-		t.Fatalf("want a symlink refusal, exit %d:\n%s", code, msg)
-	}
-	if !clitest.FileExists(dir, "cmd/shop/custom.go") || !clitest.FileExists(dir, "cmd/shop/main.gen.go") {
-		t.Fatal("a symlinked alias deleted real files")
-	}
-}
-
-func TestWatchHashesCLIOpenAPIDoc(t *testing.T) {
-	dir := cliTempModule(t)
-	clitest.WriteSettings(t, dir, "codegen:\n  generators:\n    - name: cli\n      config:\n        from_openapi: openapi.json\n")
-	doc := filepath.Join(dir, "openapi.json")
-	if err := os.WriteFile(doc, []byte(`{"a":1}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	before := hashGenerateInputs(appgen.GenerateOptions{})
-	if err := os.WriteFile(doc, []byte(`{"a":2}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if hashGenerateInputs(appgen.GenerateOptions{}) == before {
-		t.Fatal("editing the cli entry's OpenAPI document did not change the watch hash")
-	}
-}
-
-func TestWatchHashFollowsEntitiesOnly(t *testing.T) {
-	dir := cliTempModule(t)
-	before := hashGenerateInputs(appgen.GenerateOptions{})
-	client := filepath.Join(dir, "entities", "client", "client.go")
-	data, err := os.ReadFile(client)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(client, append(data, "\n// rebuilt\n"...), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if hashGenerateInputs(appgen.GenerateOptions{}) != before {
-		t.Fatal("rewriting entities/client moved the watch hash: --watch would loop on its own output")
-	}
-	addPostsField(t, dir)
-	if hashGenerateInputs(appgen.GenerateOptions{}) == before {
-		t.Fatal("editing an entity did not move the watch hash")
-	}
-}
-
-// commandNames reads the verbs an <entity>.gen.go command table offers.
-func commandNames(t *testing.T, dir, file string) string {
-	t.Helper()
-	body, err := os.ReadFile(filepath.Join(dir, file))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(body)
 }
 
 func TestSettingsCLIVerbsMap(t *testing.T) {
 	dir := cliTempModule(t)
-	clitest.WriteSettings(t, dir, `codegen:
-  generators:
-    - name: cli
-      config:
-        binary: shop
-        verbs:
-          posts: [list, get]
-          documents: ["*"]
-`)
-	clitest.CovT_capStdout(t, func() { appgen.GenerateProject(nil) })
-	posts := commandNames(t, dir, "cmd/shop/posts.gen.go")
-	docs := commandNames(t, dir, "cmd/shop/documents.gen.go")
+	clitest.WriteSettings(t, dir, "codegen:\n  generators:\n    - name: cli\n      config:\n        binary: shop\n        verbs:\n          posts: [list, get]\n          documents: [\"*\"]\n")
+	clitest.CovT_capOutput(t, func() { appgen.GenerateProject(nil) })
+	posts, docs := readFileT(t, filepath.Join(dir, "cmd/shop/posts.gen.go")), readFileT(t, filepath.Join(dir, "cmd/shop/documents.gen.go"))
 	if strings.Contains(posts, `"posts delete"`) || !strings.Contains(docs, `"documents delete"`) {
-		t.Fatalf("verbs map not applied per entity:\nposts:\n%s", posts)
+		t.Fatal("verbs map not applied per entity")
 	}
 }
 
 func TestGenerateCLIUsesSettingsEntry(t *testing.T) {
 	dir := cliTempModule(t)
 	clitest.WriteSettings(t, dir, "codegen:\n  generators:\n    - name: cli\n      output: tools/shop\n      config:\n        binary: shop\n        only: [posts]\n")
-	out := clitest.CovT_capStdout(t, func() { appgen.RunGenerateCLI(nil) })
-	if !clitest.FileExists(dir, "tools/shop/posts.gen.go") || clitest.FileExists(dir, "tools/shop/documents.gen.go") {
-		t.Fatalf("explicit run ignored the entry:\n%s", out)
+	out := clitest.CovT_capOutput(t, func() { appgen.RunGenerateCLI(nil) })
+	if !clitest.FileExists(dir, "tools/shop/posts.gen.go") || clitest.FileExists(dir, "tools/shop/documents.gen.go") || strings.Contains(out, "- name: cli") {
+		t.Fatalf("explicit run ignored entry:\n%s", out)
 	}
-	if strings.Contains(out, "- name: cli") {
-		t.Fatalf("an entry-driven run printed an entry to paste:\n%s", out)
-	}
-	// A flag wins its key; the entry still names the binary and output.
-	clitest.CovT_capStdout(t, func() { appgen.RunGenerateCLI([]string{"--only=documents"}) })
+	clitest.CovT_capOutput(t, func() { appgen.RunGenerateCLI([]string{"--only=documents"}) })
 	if !clitest.FileExists(dir, "tools/shop/documents.gen.go") || clitest.FileExists(dir, "tools/shop/posts.gen.go") {
-		t.Fatal("--only did not win over the entry's only")
+		t.Fatal("--only did not win over entry")
 	}
 }
 
 func TestGenerateCLIPicksEntryByOut(t *testing.T) {
 	dir := cliTempModule(t)
 	clitest.WriteSettings(t, dir, "codegen:\n  generators:\n    - name: cli\n      config:\n        binary: shop\n        only: [posts]\n    - name: cli\n      config:\n        binary: docs\n        only: [documents]\n")
-	var code int
-	out := clitest.CovT_capStdout(t, func() { code = clitest.CovT_capExit(t, func() { appgen.RunGenerateCLI(nil) }) })
-	if code != 1 || !strings.Contains(out, "pass --out or --binary") {
-		t.Fatalf("two entries and no --out must be refused, exit %d:\n%s", code, out)
+	if out, code := capRun(t, func() { appgen.RunGenerateCLI(nil) }); code != 1 || !strings.Contains(out, "pass --out or --binary") {
+		t.Fatalf("ambiguous entries not refused: exit %d\n%s", code, out)
 	}
-	clitest.CovT_capStdout(t, func() { appgen.RunGenerateCLI([]string{"--out=cmd/docs"}) })
+	clitest.CovT_capOutput(t, func() { appgen.RunGenerateCLI([]string{"--out=cmd/docs"}) })
 	if !clitest.FileExists(dir, "cmd/docs/documents.gen.go") || clitest.FileExists(dir, "cmd/docs/posts.gen.go") {
-		t.Fatal("--out=cmd/docs did not pick the docs entry")
+		t.Fatal("--out=cmd/docs missed docs entry")
 	}
-	clitest.CovT_capStdout(t, func() { appgen.RunGenerateCLI([]string{"--binary=shop"}) })
+	clitest.CovT_capOutput(t, func() { appgen.RunGenerateCLI([]string{"--binary=shop"}) })
 	if !clitest.FileExists(dir, "cmd/shop/posts.gen.go") || clitest.FileExists(dir, "cmd/shop/documents.gen.go") {
-		t.Fatal("--binary=shop did not pick the shop entry")
+		t.Fatal("--binary=shop missed shop entry")
 	}
 }
 
-// The entry a run prints must rebuild the same CLI from settings.
 func TestGenerateCLIPrintsItsEntry(t *testing.T) {
 	dir := cliTempModule(t)
-	out := clitest.CovT_capStdout(t, func() {
+	out := clitest.CovT_capOutput(t, func() {
 		appgen.RunGenerateCLI([]string{"--binary=shop", "--api-prefix=", "--exclude=documents", "--verbs=posts=list,get"})
 	})
 	_, after, ok := strings.Cut(out, "keeps the CLI current")
@@ -363,92 +227,68 @@ func TestGenerateCLIPrintsItsEntry(t *testing.T) {
 		lines = append(lines, strings.TrimPrefix(line, "      "))
 	}
 	clitest.WriteSettings(t, dir, strings.Join(lines, "\n"))
-	before := commandNames(t, dir, "cmd/shop/posts.gen.go")
-	mainBefore := commandNames(t, dir, "cmd/shop/main.gen.go")
-	if err := os.RemoveAll(filepath.Join(dir, "cmd")); err != nil {
-		t.Fatal(err)
-	}
-	settingsOut := clitest.CovT_capStdout(t, func() { appgen.GenerateProject(nil) })
-	if got := commandNames(t, dir, "cmd/shop/posts.gen.go"); got != before {
-		t.Fatalf("the printed entry built a different CLI:\n%s\n%s", strings.Join(lines, "\n"), settingsOut)
-	}
-	if got := commandNames(t, dir, "cmd/shop/main.gen.go"); got != mainBefore {
-		t.Fatal("the printed entry lost the empty api_prefix")
-	}
-	if clitest.FileExists(dir, "cmd/shop/documents.gen.go") {
-		t.Fatal("the printed entry lost --exclude")
+	before, mainBefore := readFileT(t, filepath.Join(dir, "cmd/shop/posts.gen.go")), readFileT(t, filepath.Join(dir, "cmd/shop/main.gen.go"))
+	noErr(t, os.RemoveAll(filepath.Join(dir, "cmd")))
+	clitest.CovT_capOutput(t, func() { appgen.GenerateProject(nil) })
+	if readFileT(t, filepath.Join(dir, "cmd/shop/posts.gen.go")) != before || readFileT(t, filepath.Join(dir, "cmd/shop/main.gen.go")) != mainBefore || clitest.FileExists(dir, "cmd/shop/documents.gen.go") {
+		t.Fatal("printed entry rebuilt a different CLI")
 	}
 }
 
 func TestGenerateSDKRefusesCommaString(t *testing.T) {
 	dir := cliTempModule(t)
 	clitest.WriteSettings(t, dir, "codegen:\n  generators:\n    - name: sdk\n      config:\n        exclude: documents\n")
-	var code int
-	out := clitest.CovT_capStdout(t, func() { code = clitest.CovT_capExit(t, func() { appgen.RunGenerateSDK(nil) }) })
-	if code != 1 || !strings.Contains(out, "exclude: [documents]") {
-		t.Fatalf("want the list spelling in the refusal, exit %d:\n%s", code, out)
-	}
-	if clitest.FileExists(dir, "gen/sdk") {
-		t.Fatal("refused entry still wrote an SDK")
+	if out, code := capRun(t, func() { appgen.RunGenerateSDK(nil) }); code != 1 || !strings.Contains(out, "exclude: [documents]") || clitest.FileExists(dir, "gen/sdk") {
+		t.Fatalf("want refusal naming list spelling, exit %d:\n%s", code, out)
 	}
 }
 
 func TestGenerateCLIFlagPrefixWins(t *testing.T) {
 	dir := cliTempModule(t)
 	clitest.WriteSettings(t, dir, "codegen:\n  generators:\n    - name: cli\n      config:\n        binary: shop\n        api_prefix: v1\n")
-	clitest.CovT_capStdout(t, func() { appgen.RunGenerateCLI([]string{"--api-prefix=v2"}) })
-	main := commandNames(t, dir, "cmd/shop/main.gen.go")
-	if !regexp.MustCompile(`apiPrefix\s+= "/v2"`).MatchString(main) {
-		t.Fatal("--api-prefix did not win over the entry's api_prefix")
+	clitest.CovT_capOutput(t, func() { appgen.RunGenerateCLI([]string{"--api-prefix=v2"}) })
+	if !regexp.MustCompile(`apiPrefix\s+= "/v2"`).MatchString(readFileT(t, filepath.Join(dir, "cmd/shop/main.gen.go"))) {
+		t.Fatal("--api-prefix did not win")
 	}
-	clitest.CovT_capStdout(t, func() { appgen.RunGenerateCLI(nil) })
-	if main := commandNames(t, dir, "cmd/shop/main.gen.go"); !regexp.MustCompile(`apiPrefix\s+= "/v1"`).MatchString(main) {
-		t.Fatal("the entry's api_prefix was not used")
+	clitest.CovT_capOutput(t, func() { appgen.RunGenerateCLI(nil) })
+	if !regexp.MustCompile(`apiPrefix\s+= "/v1"`).MatchString(readFileT(t, filepath.Join(dir, "cmd/shop/main.gen.go"))) {
+		t.Fatal("entry api_prefix not used")
 	}
 }
 
 func TestGenerateCLIRefusesBadEntry(t *testing.T) {
 	dir := cliTempModule(t)
 	clitest.WriteSettings(t, dir, "codegen:\n  generators:\n    - name: cli\n      config:\n        only: posts\n")
-	var code int
-	out := clitest.CovT_capStdout(t, func() { code = clitest.CovT_capExit(t, func() { appgen.RunGenerateCLI(nil) }) })
-	if code != 1 || !strings.Contains(out, "only: [posts]") || clitest.FileExists(dir, "cmd") {
-		t.Fatalf("want a refusal before any write, exit %d:\n%s", code, out)
+	if out, code := capRun(t, func() { appgen.RunGenerateCLI(nil) }); code != 1 || !strings.Contains(out, "only: [posts]") || clitest.FileExists(dir, "cmd") {
+		t.Fatalf("want refusal before write, exit %d:\n%s", code, out)
 	}
 }
 
-// A settings file in a parent directory names paths from there; a run in
-// a subdirectory must not apply it.
 func TestParentSettingsNotApplied(t *testing.T) {
 	dir := cliTempModule(t)
 	clitest.WriteSettings(t, dir, "codegen:\n  generators:\n    - name: cli\n      config:\n        binary: shop\n    - name: sdk\n      output: client-sdk\n")
 	sub := filepath.Join(dir, "tools")
-	if err := os.Mkdir(sub, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.Mkdir(sub, 0o700))
 	t.Chdir(sub)
-	cli := appgen.CliOptions{ApiPrefix: "api"}
-	if used, err := appgen.ApplyCLIConfigDefaults(&cli); used || err != nil || cli.Binary != "" {
-		t.Fatalf("cli took a parent entry: used=%v err=%v binary=%q", used, err, cli.Binary)
+	c := appgen.CliOptions{ApiPrefix: "api"}
+	if used, err := appgen.ApplyCLIConfigDefaults(&c); used || err != nil || c.Binary != "" {
+		t.Fatalf("cli took parent entry: %v %v %q", used, err, c.Binary)
 	}
-	var sdk appgen.SdkOptions
-	if err := appgen.ApplySDKConfigDefaults(&sdk); err != nil || sdk.OutDir != "" {
-		t.Fatalf("sdk took a parent entry: err=%v outDir=%q", err, sdk.OutDir)
+	var s appgen.SdkOptions
+	if err := appgen.ApplySDKConfigDefaults(&s); err != nil || s.OutDir != "" {
+		t.Fatalf("sdk took parent entry: %v %q", err, s.OutDir)
 	}
 }
 
-// An entry with no binary or output is matched by the defaults a run uses.
 func TestGenerateCLIMatchesDefaultedEntry(t *testing.T) {
 	dir := cliTempModule(t)
 	clitest.WriteSettings(t, dir, "codegen:\n  generators:\n    - name: cli\n      config:\n        only: [posts]\n")
 	binary := strings.ToLower(filepath.Base(dir))
 	for _, args := range [][]string{{"--out=cmd/" + binary}, {"--binary=" + binary}} {
-		if err := os.RemoveAll(filepath.Join(dir, "cmd")); err != nil {
-			t.Fatal(err)
-		}
-		clitest.CovT_capStdout(t, func() { appgen.RunGenerateCLI(args) })
+		noErr(t, os.RemoveAll(filepath.Join(dir, "cmd")))
+		clitest.CovT_capOutput(t, func() { appgen.RunGenerateCLI(args) })
 		if clitest.FileExists(dir, "cmd/"+binary+"/documents.gen.go") {
-			t.Fatalf("%v missed the entry that writes there", args)
+			t.Fatalf("%v missed defaulted entry", args)
 		}
 	}
 }
@@ -456,26 +296,20 @@ func TestGenerateCLIMatchesDefaultedEntry(t *testing.T) {
 func TestGenerateCLIEmptyFlagClearsEntry(t *testing.T) {
 	dir := cliTempModule(t)
 	clitest.WriteSettings(t, dir, "codegen:\n  generators:\n    - name: cli\n      config:\n        binary: shop\n        only: [posts]\n")
-	clitest.CovT_capStdout(t, func() { appgen.RunGenerateCLI([]string{"--only="}) })
+	clitest.CovT_capOutput(t, func() { appgen.RunGenerateCLI([]string{"--only="}) })
 	if !clitest.FileExists(dir, "cmd/shop/documents.gen.go") {
-		t.Fatal("--only= did not clear the entry's only")
+		t.Fatal("--only= did not clear entry")
 	}
 }
 
-// styles leaves the list before the sdk entry is decoded; the error must
-// still name the sdk entry's own index.
 func TestSettingsErrorKeepsEntryIndex(t *testing.T) {
 	dir := cliTempModule(t)
 	clitest.WriteSettings(t, dir, "codegen:\n  generators:\n    - name: styles\n    - name: sdk\n      config:\n        only: posts\n")
-	var code int
-	out := clitest.CovT_capStdout(t, func() { code = clitest.CovT_capExit(t, func() { appgen.GenerateProject(nil) }) })
-	if code != 1 || !strings.Contains(out, "codegen.generators[1] (sdk)") {
-		t.Fatalf("want the sdk entry's index 1, exit %d:\n%s", code, out)
+	if out, code := capRun(t, func() { appgen.GenerateProject(nil) }); code != 1 || !strings.Contains(out, "codegen.generators[1] (sdk)") {
+		t.Fatalf("want index 1, exit %d:\n%s", code, out)
 	}
 }
 
-// A refusal quotes the value it read, so a control byte in the settings
-// file reaches the terminal escaped.
 func TestListRefusalEscapesValue(t *testing.T) {
 	for name, body := range map[string]string{
 		"only":  "        only: \"posts\\x1b[2J\"\n",
@@ -484,17 +318,13 @@ func TestListRefusalEscapesValue(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := cliTempModule(t)
 			clitest.WriteSettings(t, dir, "codegen:\n  generators:\n    - name: cli\n      config:\n"+body)
-			var code int
-			out := clitest.CovT_capStdout(t, func() { code = clitest.CovT_capExit(t, func() { appgen.GenerateProject(nil) }) })
-			if code != 1 || strings.Contains(out, "\x1b[2J") || !strings.Contains(out, `\x1b[2J`) {
-				t.Fatalf("want the value escaped, exit %d:\n%q", code, out)
+			if out, code := capRun(t, func() { appgen.GenerateProject(nil) }); code != 1 || strings.Contains(out, "\x1b[2J") || !strings.Contains(out, `\x1b[2J`) {
+				t.Fatalf("want value escaped, exit %d:\n%q", code, out)
 			}
 		})
 	}
 }
 
-// A selection typo names where the value came from: the entry when the
-// settings file set it, the flag when the command line did.
 func TestSelectionTypoNamesItsSource(t *testing.T) {
 	dir := cliTempModule(t)
 	clitest.WriteSettings(t, dir, "codegen:\n  generators:\n    - name: cli\n      config:\n        binary: shop\n        only: [postz]\n")
@@ -506,10 +336,285 @@ func TestSelectionTypoNamesItsSource(t *testing.T) {
 		{func() { appgen.RunGenerateCLI(nil) }, "codegen.generators[0] (cli): config.only"},
 		{func() { appgen.RunGenerateCLI([]string{"--only=postz"}) }, "--only: no entity"},
 	} {
-		var code int
-		out := clitest.CovT_capStdout(t, func() { code = clitest.CovT_capExit(t, tc.run) })
-		if code != 1 || !strings.Contains(out, tc.want) {
+		if out, code := capRun(t, tc.run); code != 1 || !strings.Contains(out, tc.want) {
 			t.Errorf("want %q, exit %d:\n%s", tc.want, code, out)
 		}
 	}
+}
+
+func TestHashEntitiesDir_Stable(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "posts.json"), `{"name":"posts","fields":[{"name":"title","type":"string"}]}`)
+	if first, second := hashEntitiesDir(dir), hashEntitiesDir(dir); first != second || first == "" {
+		t.Fatalf("unstable/empty hash: %q vs %q", first, second)
+	}
+}
+
+func TestHashEntitiesDir_DetectsContentChange(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "posts.json")
+	writeFile(t, path, `{"name":"posts","fields":[]}`)
+	h1 := hashEntitiesDir(dir)
+	writeFile(t, path, `{"name":"posts","fields":[{"name":"title","type":"string"}]}`)
+	if h2 := hashEntitiesDir(dir); h1 == h2 {
+		t.Fatalf("hash unchanged after edit: %q", h1)
+	}
+}
+
+func TestHashEntitiesDir_DetectsFileLifecycle(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "posts.json"), `{"name":"posts","fields":[]}`)
+	h1 := hashEntitiesDir(dir)
+	users := filepath.Join(dir, "users.json")
+	writeFile(t, users, `{"name":"users","fields":[]}`)
+	if hashEntitiesDir(dir) == h1 {
+		t.Fatal("hash unchanged after adding file")
+	}
+	noErr(t, os.Remove(users))
+	if h3 := hashEntitiesDir(dir); h3 != h1 {
+		t.Fatalf("hash did not restore: %q vs %q", h1, h3)
+	}
+}
+
+func TestHashEntitiesDir_MissingDirIsStable(t *testing.T) {
+	if h1, h2 := hashEntitiesDir("/does/not/exist"), hashEntitiesDir("/also/does/not/exist"); h1 != h2 {
+		t.Fatalf("empty-state hash mismatch: %q vs %q", h1, h2)
+	}
+}
+
+func TestHashEntitiesDir_IgnoresNonJSON(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "posts.json"), `{"name":"posts","fields":[]}`)
+	h1 := hashEntitiesDir(dir)
+	writeFile(t, filepath.Join(dir, "README.md"), "hello")
+	if h2 := hashEntitiesDir(dir); h1 != h2 {
+		t.Fatalf("non-json file affected hash: %q vs %q", h1, h2)
+	}
+}
+
+func TestHashGenerateInputsWithConfigDetectsExtensionCommandChange(t *testing.T) {
+	dir := t.TempDir()
+	tools := filepath.Join(dir, "tools")
+	noErr(t, os.Mkdir(tools, 0o755))
+	extPath := filepath.Join(tools, "ext.sh")
+	noErr(t, os.WriteFile(extPath, []byte("#!/bin/sh\nprintf one\n"), 0o755))
+	writeFile(t, filepath.Join(dir, "input.json"), `{"ok":true}`)
+	configPath := filepath.Join(dir, "gofastr.settings.yml")
+	writeFile(t, configPath, `
+version: 1
+codegen:
+  output: generated
+  generators:
+    - name: custom/report
+      extension: report
+      source:
+        type: json_file
+        path: input.json
+  extensions:
+    - name: report
+      command: ["./tools/ext.sh"]
+`)
+	h1 := hashGenerateInputs(appgen.GenerateOptions{ConfigPath: configPath})
+	noErr(t, os.WriteFile(extPath, []byte("#!/bin/sh\nprintf two\n"), 0o755))
+	if h2 := hashGenerateInputs(appgen.GenerateOptions{ConfigPath: configPath}); h1 == h2 {
+		t.Fatalf("hash unchanged after extension edit: %q", h1)
+	}
+}
+
+func TestHashGenerateInputsWithInvalidConfigDetectsConfigFix(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "gofastr.settings.yml")
+	writeFile(t, configPath, "version: nope\ncodegen:\n  output: generated\n")
+	opts := appgen.GenerateOptions{ConfigPath: configPath}
+	h1 := hashGenerateInputs(opts)
+	writeFile(t, configPath, "version: still-nope\n")
+	if hashGenerateInputs(opts) == h1 {
+		t.Fatal("hash unchanged after editing invalid config")
+	}
+	writeFile(t, configPath, "version: 1\ncodegen:\n  output: generated\n  generators:\n    - name: go/entities\n")
+	if hashGenerateInputs(opts) == h1 {
+		t.Fatalf("hash unchanged after config fix: %q", h1)
+	}
+}
+
+func TestWatchJSONFlagErrors(t *testing.T) {
+	output, err := exec.Command(clitest.BuildGofastrBinary(t), "generate", "--watch", "--json", "--unknown").Output()
+	if err == nil || !json.Valid(output) {
+		t.Fatalf("invalid watch flags must produce one JSON error: %v\n%s", err, output)
+	}
+}
+
+func TestWatchJSONCyclesStayReadable(t *testing.T) {
+	binary, root := clitest.BuildGofastrBinary(t), t.TempDir()
+	extension := clitest.WriteReportExtension(t, root, "")
+	config := "version: 1\ncodegen:\n  output: gen\n  generators:\n    - name: custom/report\n      extension: report\n      source:\n        type: json_file\n        path: input.json\n  extensions:\n    - name: report\n      command: " + extension + "\n"
+	clitest.WriteSettings(t, root, config)
+	input := filepath.Join(root, "input.json")
+	writeFile(t, input, `{"save":1}`)
+	w := startJSONWatch(t, binary, root)
+	for index, content := range []string{`{"save":1}`, `{"save":2}`, `invalid json`, `{"save":3}`} {
+		if index > 0 {
+			replaceFile(t, input, content)
+		}
+		w.expectCycle(t, index, index == 2)
+		time.Sleep(350 * time.Millisecond)
+	}
+}
+
+type watchCycle struct {
+	Errors []json.RawMessage `json:"errors"`
+	Files  []json.RawMessage `json:"files"`
+}
+
+type jsonWatch struct {
+	ctx      context.Context
+	stderr   *clitest.SyncBuffer
+	results  chan watchCycle
+	failures chan error
+}
+
+func startJSONWatch(t *testing.T, binary, root string) *jsonWatch {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	command := exec.CommandContext(ctx, binary, "generate", "--watch", "--json", "--config=gofastr.settings.yml")
+	command.Dir = root
+	w := &jsonWatch{ctx: ctx, stderr: &clitest.SyncBuffer{}, results: make(chan watchCycle), failures: make(chan error, 1)}
+	command.Stderr = w.stderr
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	if err := command.Start(); err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cancel(); _ = command.Wait() })
+	go w.read(stdout)
+	return w
+}
+
+func (w *jsonWatch) read(stdout io.Reader) {
+	decoder := json.NewDecoder(stdout)
+	for {
+		var result watchCycle
+		if err := decoder.Decode(&result); err != nil {
+			w.failures <- err
+			return
+		}
+		select {
+		case w.results <- result:
+		case <-w.ctx.Done():
+			return
+		}
+	}
+}
+
+func (w *jsonWatch) expectCycle(t *testing.T, index int, wantErrors bool) {
+	t.Helper()
+	select {
+	case result := <-w.results:
+		if (len(result.Errors) > 0) != wantErrors {
+			t.Fatalf("cycle %d unexpected errors: %s", index, fmt.Sprint(result.Errors))
+		}
+		if !wantErrors && len(result.Files) == 0 {
+			t.Fatalf("cycle %d produced no files", index)
+		}
+	case err := <-w.failures:
+		t.Fatalf("cycle %d corrupted stdout: %v; stderr: %s", index, err, w.stderr.String())
+	case <-w.ctx.Done():
+		t.Fatalf("cycle %d did not finish: %s", index, w.stderr.String())
+	}
+}
+
+func replaceFile(t *testing.T, path, content string) {
+	t.Helper()
+	tmp := path + ".tmp"
+	writeFile(t, tmp, content)
+	noErr(t, os.Rename(tmp, path))
+}
+
+func assertHashShifts(t *testing.T, opts appgen.GenerateOptions, prev string, label string) string {
+	t.Helper()
+	cur := hashGenerateInputs(opts)
+	if cur == prev {
+		t.Fatalf("%s did not change watch hash", label)
+	}
+	return cur
+}
+
+func TestWatchTracksEnclosingModule(t *testing.T) {
+	for _, nested := range []bool{false, true} {
+		t.Run(map[bool]string{false: "root", true: "nested"}[nested], func(t *testing.T) {
+			root := t.TempDir()
+			dir := root
+			if nested {
+				dir = filepath.Join(root, "tools", "project")
+				noErr(t, os.MkdirAll(dir, 0o755))
+			}
+			config := filepath.Join(dir, "gofastr.settings.yml")
+			writeFile(t, config, "version: 1\ncodegen:\n  generators:\n    - name: cli\n")
+			opts := appgen.GenerateOptions{ConfigPath: config}
+			prev := hashGenerateInputs(opts)
+			for _, mod := range []string{"example.com/first", "example.org/renamed"} {
+				writeFile(t, filepath.Join(root, "go.mod"), "module "+mod+"\n\ngo 1.27\n")
+				prev = assertHashShifts(t, opts, prev, "module "+mod)
+			}
+			noErr(t, os.Remove(filepath.Join(root, "go.mod")))
+			assertHashShifts(t, opts, prev, "module removal")
+		})
+	}
+}
+
+func TestWatchTracksOwnedStyleInputs(t *testing.T) {
+	dir := t.TempDir()
+	noErr(t, os.Mkdir(filepath.Join(dir, "site"), 0o755))
+	config := filepath.Join(dir, "gofastr.settings.yml")
+	writeFile(t, config, "version: 1\ncodegen:\n  generators:\n    - name: styles\n      config:\n        patterns: [./site/...]\n")
+	opts := appgen.GenerateOptions{ConfigPath: config}
+	prev := hashGenerateInputs(opts)
+	for _, name := range []string{"card.style.css", "brand.tokens.css"} {
+		path := filepath.Join(dir, "site", name)
+		for _, content := range []string{".a{color:inherit}", ".a{color:currentColor}"} {
+			writeFile(t, path, content)
+			prev = assertHashShifts(t, opts, prev, name)
+		}
+		noErr(t, os.Remove(path))
+		prev = assertHashShifts(t, opts, prev, name+" removal")
+	}
+	writeFile(t, filepath.Join(dir, "outside.style.css"), "ignored")
+	if hashGenerateInputs(opts) != prev {
+		t.Fatal("style outside configured patterns changed watch hash")
+	}
+}
+
+func TestWatchHashesCLIOpenAPIDoc(t *testing.T) {
+	for _, entry := range []string{"cli", "sdk"} {
+		t.Run(entry, func(t *testing.T) {
+			dir := cliTempModule(t)
+			clitest.WriteSettings(t, dir, "codegen:\n  generators:\n    - name: "+entry+"\n      config:\n        from_openapi: openapi.json\n")
+			doc := filepath.Join(dir, "openapi.json")
+			writeFile(t, doc, `{"a":1}`)
+			before := hashGenerateInputs(appgen.GenerateOptions{})
+			writeFile(t, doc, `{"a":2}`)
+			assertHashShifts(t, appgen.GenerateOptions{}, before, entry+" OpenAPI doc")
+		})
+	}
+}
+
+func TestWatchHashFollowsEntitiesOnly(t *testing.T) {
+	dir := cliTempModule(t)
+	opts := appgen.GenerateOptions{}
+	before := hashGenerateInputs(opts)
+	client := filepath.Join(dir, "entities", "client", "client.go")
+	writeFile(t, client, readFileT(t, client)+"\n// rebuilt\n")
+	if hashGenerateInputs(opts) != before {
+		t.Fatal("rewriting entities/client moved watch hash")
+	}
+	writeFile(t, filepath.Join(dir, "entities", "NOTES.md"), "notes\n")
+	if hashGenerateInputs(opts) != before {
+		t.Fatal("non-Go file in entities/ moved watch hash")
+	}
+	addPostsField(t, dir)
+	assertHashShifts(t, opts, before, "entity edit")
 }

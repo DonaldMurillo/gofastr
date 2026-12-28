@@ -8,10 +8,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Alive reports whether pid names a running process: a handle
-// opened for SYNCHRONIZE is signaled once the process has exited. A
-// pid that cannot be opened is gone, unless access was denied, which
-// means it exists under another user.
+// Alive reports whether pid names a running process; access denied counts
+// as running.
 func Alive(pid int) bool {
 	if pid <= 0 {
 		return false

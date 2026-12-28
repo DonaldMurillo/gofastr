@@ -5,19 +5,10 @@ import (
 	"log/slog"
 	"sync"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
-// mailQueue delivers mail the auth handlers send off the timed path (the
-// password-reset link, the duplicate-registration notice). The handler has
-// already written its uniform answer, so the send cannot run on the
-// request; a bare goroutine per send would pile up without bound behind a
-// stalled provider and outlive shutdown. The queue bounds both: a fixed
-// worker pool reads a fixed-capacity channel, a full channel drops the
-// send rather than block the handler, every send runs under its own
-// deadline, and stop cancels the sends in flight and joins the workers.
-//
-// The zero value is not ready: build one with newMailQueue. Workers start
-// on the first enqueue, so a plugin that never mails starts none.
 type mailQueue struct {
 	name    string // log label: the plugin the mail belongs to
 	timeout time.Duration
@@ -32,9 +23,6 @@ type mailQueue struct {
 	wg      sync.WaitGroup
 }
 
-// mailJob is one queued send. ctx carries the request's values without its
-// cancellation (the client already has its answer); send gets a context
-// bounded by the queue's per-send timeout and its stop.
 type mailJob struct {
 	ctx       context.Context
 	emailHash string
@@ -52,13 +40,9 @@ func newMailQueue(name string) *mailQueue {
 		name:    name,
 		timeout: mailSendTimeout,
 		workers: mailQueueWorkers,
-		queue:   make(chan mailJob, mailQueueCapacity),
 	}
 }
 
-// enqueue schedules send and reports whether it was queued. It never
-// blocks: after stop, or with the queue full, the send is dropped and
-// logged by the hashed address.
 func (q *mailQueue) enqueue(requestCtx context.Context, to string, send func(ctx context.Context)) bool {
 	job := mailJob{ctx: context.WithoutCancel(requestCtx), emailHash: hashedIdentifier(to), send: send}
 	q.mu.Lock()
@@ -69,6 +53,7 @@ func (q *mailQueue) enqueue(requestCtx context.Context, to string, send func(ctx
 	}
 	if !q.started {
 		q.started = true
+		q.queue = make(chan mailJob, mailQueueCapacity)
 		q.ctx, q.cancel = context.WithCancel(context.Background())
 		for range q.workers {
 			q.wg.Add(1)
@@ -88,15 +73,26 @@ func (q *mailQueue) enqueue(requestCtx context.Context, to string, send func(ctx
 	return queued
 }
 
-// stop cancels the sends in flight, closes the queue and waits for the
-// workers. ctx bounds the wait when a sender ignores cancellation. A
-// later enqueue is refused: shutdown is final.
+func scrubbedNoticeSend(plugin, panicMsg, failMsg, to string, sender EmailSender, body string) func(context.Context) {
+	return func(ctx context.Context) {
+		defer func() {
+			if p := recover(); p != nil {
+				slog.Warn(panicMsg, "plugin", plugin, "email_hash", hashedIdentifier(to), "panic", textsafe.Recovered(p))
+			}
+		}()
+		if err := sender.Send(ctx, to, body); err != nil {
+			slog.Warn(failMsg, "plugin", plugin, "email_hash", hashedIdentifier(to), "err", err)
+		}
+	}
+}
+
+// stop refuses new sends and lets the queued and running ones finish until
+// ctx ends, then cancels the rest.
 func (q *mailQueue) stop(ctx context.Context) error {
 	q.mu.Lock()
 	if !q.stopped {
 		q.stopped = true
 		if q.started {
-			q.cancel()
 			close(q.queue)
 		}
 	}
@@ -114,6 +110,7 @@ func (q *mailQueue) stop(ctx context.Context) error {
 	case <-done:
 		return nil
 	case <-ctx.Done():
+		q.cancel()
 		return ctx.Err()
 	}
 }
@@ -127,10 +124,6 @@ func (q *mailQueue) work() {
 	}
 }
 
-// run calls one send under the per-send deadline, cancelled early by stop.
-// send is host code (a sender, a body template), so a panic is recovered
-// here as a backstop; the value is not logged, since a sender's panic can
-// carry the body, and a reset body is a takeover link.
 func (q *mailQueue) run(job mailJob) {
 	defer func() {
 		if recover() != nil {

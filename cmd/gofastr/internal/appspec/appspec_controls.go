@@ -5,15 +5,9 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
+	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
-// The control catalog: app spec block kinds for plain form controls,
-// static tables, and lists, each emitted as a framework/ui (or core-ui/html
-// list or nav) call. They exist so a screen can carry a form that is not
-// bound to an entity, which is what `gofastr generate screen --from-a11y`
-// maps a captured page onto. The names avoid the raw node kinds (button,
-// form, select, list, table, nav), which render as uinode trees and keep
-// their meaning.
 var appSpecControlKinds = map[string]bool{
 	"action_button": true, "custom_form": true, "text_field": true,
 	"number_field": true, "checkbox": true, "switch": true,
@@ -25,14 +19,12 @@ func AppSpecControlKind(kind string) bool {
 	return appSpecControlKinds[strings.ToLower(strings.TrimSpace(kind))]
 }
 
-// appSpecChoice is one select or radio option.
 type appSpecChoice struct {
 	Label, Value string
 	On           bool
 }
 
-// AppSpecChoices reads an options prop: a list of plain strings, or of
-// {label, value, selected|checked} maps. A missing value is the label.
+// AppSpecChoices reads an options prop: a list of strings or of {label, value, selected|checked} maps.
 func AppSpecChoices(b AppSpecBlock) ([]appSpecChoice, error) {
 	raw, ok := b.Props["options"]
 	if !ok {
@@ -44,41 +36,57 @@ func AppSpecChoices(b AppSpecBlock) ([]appSpecChoice, error) {
 	}
 	out := make([]appSpecChoice, 0, len(list))
 	for i, item := range list {
-		var c appSpecChoice
-		switch v := item.(type) {
-		case string:
-			c.Label = v
-		case map[string]any:
-			label, lok := v["label"].(string)
-			value, vok := v["value"].(string)
-			if _, present := v["value"]; present && !vok {
-				return nil, fmt.Errorf("options[%d].value must be a string", i)
-			}
-			if !lok {
-				return nil, fmt.Errorf("options[%d].label must be a string", i)
-			}
-			c.Label, c.Value = label, value
-			for _, key := range []string{"selected", "checked"} {
-				if on, present := v[key]; present {
-					flag, ok := on.(bool)
-					if !ok {
-						return nil, fmt.Errorf("options[%d].%s must be true or false", i, key)
-					}
-					c.On = c.On || flag
-				}
-			}
-		default:
-			return nil, fmt.Errorf("options[%d] must be a string or a {label, value} map", i)
-		}
-		if strings.TrimSpace(c.Label) == "" {
-			return nil, fmt.Errorf("options[%d] needs a label", i)
-		}
-		if c.Value == "" {
-			c.Value = c.Label
+		c, err := decodeAppSpecChoice(i, item)
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, c)
 	}
 	return out, nil
+}
+
+func decodeAppSpecChoice(i int, item any) (appSpecChoice, error) {
+	var c appSpecChoice
+	switch v := item.(type) {
+	case string:
+		c.Label = v
+	case map[string]any:
+		var err error
+		if c, err = decodeAppSpecChoiceMap(i, v); err != nil {
+			return appSpecChoice{}, err
+		}
+	default:
+		return appSpecChoice{}, fmt.Errorf("options[%d] must be a string or a {label, value} map", i)
+	}
+	if strings.TrimSpace(c.Label) == "" {
+		return appSpecChoice{}, fmt.Errorf("options[%d] needs a label", i)
+	}
+	if c.Value == "" {
+		c.Value = c.Label
+	}
+	return c, nil
+}
+
+func decodeAppSpecChoiceMap(i int, v map[string]any) (appSpecChoice, error) {
+	label, lok := v["label"].(string)
+	value, vok := v["value"].(string)
+	if _, present := v["value"]; present && !vok {
+		return appSpecChoice{}, fmt.Errorf("options[%d].value must be a string", i)
+	}
+	if !lok {
+		return appSpecChoice{}, fmt.Errorf("options[%d].label must be a string", i)
+	}
+	c := appSpecChoice{Label: label, Value: value}
+	for _, key := range []string{"selected", "checked"} {
+		if on, present := v[key]; present {
+			flag, ok := on.(bool)
+			if !ok {
+				return appSpecChoice{}, fmt.Errorf("options[%d].%s must be true or false", i, key)
+			}
+			c.On = c.On || flag
+		}
+	}
+	return c, nil
 }
 
 // AppSpecStringList reads a list-of-strings prop.
@@ -123,102 +131,142 @@ func AppSpecTableRows(b AppSpecBlock) ([][]string, error) {
 	return out, nil
 }
 
-// validateAppSpecControlBlock enforces the props each control's
-// framework/ui component refuses to render without: a missing label or
-// name would otherwise ship as a panic on the generated screen.
-func validateAppSpecControlBlock(screenName, kind string, b AppSpecBlock) error {
-	fail := func(format string, args ...any) error {
-		return fmt.Errorf("app spec: screen %q %s %s", screenName, kind, fmt.Sprintf(format, args...))
-	}
-	need := func(keys ...string) error {
-		for _, k := range keys {
-			if strings.TrimSpace(AppSpecProp(b, k)) == "" {
-				return fail("requires %s", k)
-			}
+type controlCheck struct {
+	screen, kind string
+	b            AppSpecBlock
+}
+
+func (c controlCheck) fail(format string, args ...any) error {
+	return fmt.Errorf("app spec: screen %q %s %s", c.screen, c.kind, fmt.Sprintf(format, args...))
+}
+
+func (c controlCheck) need(keys ...string) error {
+	for _, k := range keys {
+		if strings.TrimSpace(AppSpecProp(c.b, k)) == "" {
+			return c.fail("requires %s", k)
 		}
-		return nil
-	}
-	oneOf := func(key string, values ...string) error {
-		v := AppSpecProp(b, key)
-		if v == "" {
-			return nil
-		}
-		for _, ok := range values {
-			if strings.EqualFold(v, ok) {
-				return nil
-			}
-		}
-		return fail("%s %q must be one of %s", key, v, strings.Join(values, ", "))
-	}
-	switch kind {
-	case "action_button":
-		if err := need("label"); err != nil {
-			return err
-		}
-		if err := oneOf("variant", "primary", "secondary", "ghost", "danger"); err != nil {
-			return err
-		}
-		return oneOf("type", "button", "submit", "reset")
-	case "text_field", "number_field", "checkbox", "switch":
-		return need("label", "name")
-	case "select_field", "radio_group":
-		label := "label"
-		if kind == "radio_group" {
-			label = "legend"
-		}
-		if err := need(label, "name"); err != nil {
-			return err
-		}
-		choices, err := AppSpecChoices(b)
-		if err != nil {
-			return fail("%v", err)
-		}
-		if len(choices) == 0 {
-			return fail("requires options")
-		}
-	case "custom_form":
-		if err := need("action"); err != nil {
-			return err
-		}
-		// The same predicate login_form/signup_form apply, so validate and
-		// render cannot disagree about a safe form action.
-		if action := AppSpecProp(b, "action"); !urlsafe.OK(action, urlsafe.Anchor) {
-			return fail("action %q is not a safe form action: use an http(s) or root-relative URL", action)
-		}
-		if appSpecBlocksHaveCustomForm(b.Children) {
-			return fail("cannot hold another custom_form: HTML forms do not nest")
-		}
-		return oneOf("method", "get", "post")
-	case "data_table":
-		columns, err := AppSpecStringList(b, "columns")
-		if err != nil {
-			return fail("%v", err)
-		}
-		if len(columns) == 0 {
-			return fail("requires columns")
-		}
-		// ui.DataTable refuses a hidden caption that is not there.
-		if AppSpecBoolProp(b, "caption_hidden") && strings.TrimSpace(AppSpecProp(b, "caption")) == "" {
-			return fail("caption_hidden needs a caption: the caption names the table for assistive technology")
-		}
-		rows, err := AppSpecTableRows(b)
-		if err != nil {
-			return fail("%v", err)
-		}
-		for i, r := range rows {
-			if len(r) > len(columns) {
-				return fail("rows[%d] has %d cells for %d columns", i, len(r), len(columns))
-			}
-		}
-	case "nav_links":
-		// html.Nav refuses an unlabelled landmark.
-		return need("label")
 	}
 	return nil
 }
 
-// appSpecBlocksHaveCustomForm reports whether a custom_form sits anywhere
-// in blocks: its emitted ui.Form reads the request ctx.
+func (c controlCheck) oneOf(key string, values ...string) error {
+	v := AppSpecProp(c.b, key)
+	if v == "" {
+		return nil
+	}
+	for _, ok := range values {
+		if asciicase.Lower(v) == ok {
+			return nil
+		}
+	}
+	return c.fail("%s %q must be one of %s", key, v, strings.Join(values, ", "))
+}
+
+func validateAppSpecControlBlock(screenName, kind string, b AppSpecBlock) error {
+	c := controlCheck{screen: screenName, kind: kind, b: b}
+	switch kind {
+	case "action_button":
+		if err := c.need("label"); err != nil {
+			return err
+		}
+		if err := c.oneOf("variant", "primary", "secondary", "ghost", "danger"); err != nil {
+			return err
+		}
+		return c.oneOf("type", "button", "submit", "reset")
+	case "text_field", "number_field", "checkbox", "switch":
+		return c.need("label", "name")
+	case "select_field", "radio_group":
+		return c.validateChoiceControl()
+	case "custom_form":
+		return c.validateCustomForm()
+	case "data_table":
+		return c.validateDataTable()
+	case "nav_links":
+		return c.need("label")
+	}
+	return nil
+}
+
+func (c controlCheck) validateChoiceControl() error {
+	label := "label"
+	if c.kind == "radio_group" {
+		label = "legend"
+	}
+	if err := c.need(label, "name"); err != nil {
+		return err
+	}
+	choices, err := AppSpecChoices(c.b)
+	if err != nil {
+		return c.fail("%v", err)
+	}
+	if len(choices) == 0 {
+		return c.fail("requires options")
+	}
+	return nil
+}
+
+func (c controlCheck) validateCustomForm() error {
+	if err := c.need("action"); err != nil {
+		return err
+	}
+	if action := AppSpecProp(c.b, "action"); !urlsafe.OK(action, urlsafe.Anchor) {
+		return c.fail("action %q is not a safe form action: use an http(s) or root-relative URL", action)
+	}
+	if appSpecBlocksHaveCustomForm(c.b.Children) {
+		return c.fail("cannot hold another custom_form: HTML forms do not nest")
+	}
+	return c.oneOf("method", "get", "post")
+}
+
+func (c controlCheck) validateDataTable() error {
+	columns, err := AppSpecStringList(c.b, "columns")
+	if err != nil {
+		return c.fail("%v", err)
+	}
+	if len(columns) == 0 {
+		return c.fail("requires columns")
+	}
+	if AppSpecBoolProp(c.b, "caption_hidden") && strings.TrimSpace(AppSpecProp(c.b, "caption")) == "" {
+		return c.fail("caption_hidden needs a caption: the caption names the table for assistive technology")
+	}
+	rows, err := AppSpecTableRows(c.b)
+	if err != nil {
+		return c.fail("%v", err)
+	}
+	for i, r := range rows {
+		if len(r) > len(columns) {
+			return c.fail("rows[%d] has %d cells for %d columns", i, len(r), len(columns))
+		}
+	}
+	return nil
+}
+
+func normalizeControlProps(kind string, props map[string]any) map[string]any {
+	defaults := map[string]string{}
+	switch kind {
+	case "action_button":
+		defaults = map[string]string{"variant": "primary", "type": "button"}
+	case "nav_links":
+		defaults = map[string]string{"gap": "md"}
+	default:
+		return props
+	}
+	for key, fallback := range defaults {
+		if value, ok := props[key].(string); ok {
+			value = asciicase.Lower(value)
+			if value == "" || value == fallback {
+				delete(props, key)
+			} else {
+				props[key] = value
+			}
+		}
+	}
+	if len(props) == 0 {
+		return nil
+	}
+	return props
+}
+
 func appSpecBlocksHaveCustomForm(blocks []AppSpecBlock) bool {
 	for _, b := range blocks {
 		if strings.EqualFold(strings.TrimSpace(b.Kind), "custom_form") || appSpecBlocksHaveCustomForm(b.Children) {

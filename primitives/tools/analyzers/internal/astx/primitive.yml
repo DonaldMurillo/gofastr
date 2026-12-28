@@ -1,0 +1,40 @@
+primitive: tools.analyzers.internal.astx
+summary: The small AST and type helpers the repo analyzers share (callee and package resolution, named-type tests, function and body walks, format directives, plumbing func types), one copy each instead of a private one per analyzer.
+code:
+  - internal/analyzers/internal/astx/
+on_change:
+  - A helper here replaces private copies; when a sweep finds another analyzer's copy, move it onto the helper and delete the copy rather than adding a second variant.
+invariants:
+  - id: field-of-names-only-struct-fields
+    rule: FieldOf returns the struct field a selector names, through any parentheses, and nil for a package-qualified variable, a method value or anything that is not a selector; growmap, optzero, statusrange, textbind, unseated and wrapwriter's latch read fields through it rather than a copy of their own.
+    enforced_by:
+      - test: internal/analyzers/internal/astx.TestFieldOfNamesOnlyStructFields
+    judge: Does growmap, optzero, statusrange, textbind, unseated or wrapwriter's latch find the struct field a selector names some other way than astx.FieldOf?
+  - id: callers-unwrap-explicitly
+    rule: IsNamed and NamedOf do not see through a type alias and CalleeFunc does not strip parentheses, so a caller that accepts those spellings unwraps them itself.
+    enforced_by:
+      - test: internal/analyzers/internal/astx.TestNamedTypeRequiresExplicitAliasUnwrap
+      - test: internal/analyzers/internal/astx.TestCalleeFuncRequiresExplicitUnparen
+  - id: plumbing-func-types
+    rule: IsPrintfFunc matches exactly func(string, ...any) with no results, so a result, a non-string first parameter, a non-variadic or extra parameter, or a variadic of anything but the empty interface misses; IsClockFunc matches exactly func() time.Time, so a parameter, a second result or another result type misses; IsCancelFunc matches context.CancelFunc.
+    enforced_by:
+      - test: internal/analyzers/callbackunderlock.TestCallbackUnderLock
+  - id: one-plumbing-classifier
+    rule: IsPrintfFunc, IsClockFunc and IsCancelFunc are the only checks the analyzers use to tell printf, clock and cancel plumbing from an app callback; callbackunderlock and recovercallback both call them.
+    enforced_by:
+      - test: internal/analyzers/callbackunderlock.TestCallbackUnderLock
+      - test: internal/analyzers/recovercallback.TestRecoverCallback
+  - id: walks-follow-the-file
+    rule: StructLitFields yields a literal's fields in the order written and EachFuncDecl a package's functions in file order, so an analyzer whose answer depends on which one it meets first reports the same findings on every run; FuncDecls is a map, for lookups and for walks whose answer does not depend on the order.
+    enforced_by:
+      - test: internal/analyzers/internal/astx.TestExprAndLiteralHelpers
+      - test: internal/analyzers/wrapwriter.TestWrapWriter
+      - test: internal/analyzers/doublewrite.TestDoubleWrite
+decisions:
+  - id: private-qualified-callee-variants
+    date: 2026-11-29
+    status: accepted
+    decision: QualifiedCallee resolves selectors and package functions but not builtins; compositekey adds the builtin arm in its own one-line wrapper.
+    rejected:
+      - option: Add the builtin arm to QualifiedCallee.
+        why: Its other callers (mapwriter, emitident) would start seeing "len" and "delete" where they now see "", a change their tests do not cover.

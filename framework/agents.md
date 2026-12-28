@@ -52,14 +52,13 @@ declines (an article without headings leaves the TOC column empty).
 header copy, or a CSS-only chrome. There is no layout constructor in
 `framework/ui` and no ready-made layout export: declare the layout
 with `uiapp.NewLayout` and compose `ui.Sidebar`, `ui.ContentRow` and
-the app's own header, footer and docs-page packages (copy
-`examples/acme-site/{siteheader,sitefooter,helpdocs}`) in its build
+the app's own header, footer and docs-page packages (`gofastr generate package siteheader`, `sitefooter`, or `docpage`) in its build
 function. The runtime's
 active-link sweep marks the current nav item — never read the route in
-the static chrome (the `layoutfunc` lint flags it). The four page
+the static chrome (`gofastr verify` reports it). The four page
 shapes are recipes: `gofastr docs ui-composition-recipes`; the
-primitive: `gofastr docs layouts`; real apps: `examples/tracker`,
-`examples/acme-site`.
+primitive: `gofastr docs layouts`; real apps: `examples/meridian` and
+`examples/site` itself.
 
 ## `app.WithAuditLog(cfg)`: automatic CRUD audit
 
@@ -127,13 +126,19 @@ hot-reloads. `gofastr dev` rebuilds the binary on save;
 full HTML documents get the reload client. uihost screens inject it
 themselves, and dev middleware splices it into any other response that
 declares `Content-Type: text/html` and contains `</body>` (static file
-serving, widget pages, hand-rolled handlers that set the type). So every
-open tab refreshes when the new binary boots. No host code needed.
+serving, widget pages, hand-rolled handlers that set the type). When the
+new binary boots, an open tab that runs the GoFastr runtime swaps in the
+HTML and CSS that changed and keeps typed text, focus and open dialogs. A
+changed script or route, a change it cannot apply safely, or a page without
+the runtime is a full reload; the browser console says why. The tab requests
+each page again to compare with, so in dev a screen's `Load` runs two or
+three times per visit. No host code needed.
 
-**Disable:** `GOFASTR_DEV_LIVERELOAD=0` (keeps rebuild loop). Production
+**Disable:** `GOFASTR_DEV_SWAP=0` (always a full reload) or
+`GOFASTR_DEV_LIVERELOAD=0` (keeps only the rebuild loop). Production
 is hard-killed by `GOFASTR_ENV=production`.
 
-**See:** [`framework/docs/content/dev-livereload.md`](docs/content/dev-livereload.md).
+**See:** `gofastr docs dev-livereload`.
 
 ---
 
@@ -145,8 +150,7 @@ always beats file values.
 
 **Disable:** `GOFASTR_DOTENV=off` in the real process env.
 
-**Don't** add a separate `godotenv.Load()` call before `NewApp`. It's
-already done.
+**Don't** add a third-party `godotenv.Load()` call. Only call `dotenv.LoadAndApply(framework.DefaultDotEnvPaths()...)` before `NewApp` when `main` reads `DATABASE_URL` or other config before constructing the app (see `gofastr docs dotenv`).
 
 ---
 
@@ -156,7 +160,8 @@ Adds `app_routes`, `app_plugins`, `app_batteries`,
 `app_modules`, `app_config`, `app_readiness`, `app_goroutine_leaks`,
 `app_routines` (the registered cron/routine bodies, so "did my routine
 body change land" is answerable from the session), `app_unmounted` (the
-unmounted package copies compiled into the binary), so a
+unmounted package copies compiled into the binary), and under `gofastr dev`
+`app_pages`, `app_entities` and `app_find_route` (what answers a URL), so a
 connected agent can answer "what routes exist" / "is the app
 ready" / "is anything leaking goroutines" without leaving the session.
 
@@ -178,8 +183,9 @@ runs the analyzers over the app's own source tree and returns the
 findings as structured diagnostics, and `contracts_fix` applies one
 rule's autofixes and reports which files changed. Both read local
 source, and `contracts_fix` also writes it, so they are registered **only**
-when dev implies the MCP surface. A production `/mcp` does not gate
-them; it does not have them.
+when dev implies the MCP surface and the binary links the analyzers,
+which `gofastr dev` does by building with `-tags gofastr_dev`. A
+production `/mcp` does not gate them; it does not have them.
 
 `framework.WithMCPControl()` is the mutating counterpart: adds
 `app_module_enable` / `app_module_disable` for runtime state control
@@ -187,7 +193,11 @@ on trusted /mcp endpoints.
 
 **Under `gofastr dev` the whole surface auto-enables** (mount +
 introspection + control + battery/log's `log_*` debug tools) with no
-options, livereload for agents. Opt out with `GOFASTR_DEV_MCP=0`.
+options, livereload for agents. `dev_status` (build state, compiler error,
+crash output) joins it. `gofastr dev mcp`, listed in a new app's `.mcp.json`,
+serves it over stdio even while the app is down, with `dev_output` (recent
+build and app output, panics) and more. Opt out with `gofastr dev --no-mcp` or
+`GOFASTR_DEV_MCP=0`.
 Production processes never see `GOFASTR_DEV`, so the explicit options
 stay the only path there.
 
@@ -201,14 +211,14 @@ a running server, or "is this app healthy". See the
 
 - A custom audit log entity: `WithAuditLog` for CRUD; domain actions stay custom.
 - A livereload SSE handler: framework auto-wires it under `gofastr dev`.
-- A dotenv loader: `NewApp` does it.
+- A third-party dotenv loader: `NewApp` loads `.env` automatically; use `dotenv.LoadAndApply(framework.DefaultDotEnvPaths()...)` earlier only when `main` reads `DATABASE_URL` before `NewApp`.
 - Per-test PG isolation: see `framework/testkit` (`NewIsolatedDB`).
 - Resize/encode/thumbnail code in an upload handler: `WithImagePipeline`
   does it from the field declaration; `framework/image` is the manual path.
 - A JS BlurHash decoder: `image.BlurHashDataURL` decodes server-side and
   `ui.PipelineImage` paints it with no JavaScript.
-- Hand-rolled markup or CSS: `framework/ui` ships ~100 components;
-  see the `ui` row of AGENTS.md (`.agents/ui.md`) and
+- Hand-rolled markup or CSS: `framework/ui` ships 160+ components;
+  see `framework/ui/agents.md`, `gofastr new component`, and
   `gofastr docs ui-new-components`.
 - A hand-rolled page shell or per-screen chrome: `core-ui/app`'s tree
   layouts own the shell (`NewLayout` + outlets); see the section

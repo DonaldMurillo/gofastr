@@ -1,0 +1,43 @@
+primitive: webmcp.handle
+summary: Host.Handle declares a tool and binds its endpoint route in one call, with per-tool HTTP middleware.
+code:
+  - framework/experimental/webmcp/handle.go
+docs:
+  - framework/docs/content/webmcp.md
+invariants:
+  - id: one-route-preflight
+    rule: Mount and Handle refuse a route already on the router through the one routeTaken, matching the method and the prefixed pattern, before they register anything.
+    enforced_by:
+      - test: framework/experimental/webmcp.TestHandleRejectsDuplicateRoute
+      - test: framework/experimental/webmcp.TestMountConflictDetectionSeesGroupPrefix
+  - id: handle-is-atomic
+    rule: A Handle that fails on validation, on a route already on the router, or on a ServeMux overlap panic (which comes back as an error) registers neither the manifest entry nor the route; a panic from the router's register hook, which runs after the route is installed, leaves the route without a manifest entry.
+    enforced_by:
+      - test: framework/experimental/webmcp.TestHandleRejectsDuplicateRoute
+      - test: framework/experimental/webmcp.TestHandleRejectsExistingRouterRoute
+      - test: framework/experimental/webmcp.TestHandleOverlappingPatternsIsAnError
+      - test: framework/experimental/webmcp.TestHandleRefusesWhatRegisterRefuses
+  - id: middleware-outermost-first-observer-outside
+    rule: WithHTTPMiddleware runs its middleware outermost first, and the observer wraps outside all of them so it reports a middleware's refusal as the call's outcome.
+    enforced_by:
+      - test: framework/experimental/webmcp.TestHandleAppliesHTTPMiddlewareOutermostFirst
+      - test: framework/experimental/webmcp.TestObserverSeesMiddlewareRefusal
+  - id: route-pattern-is-path-only
+    rule: Handle registers the route at the path without its query string, while the manifest keeps the query for the bridge to send.
+    enforced_by:
+      - test: framework/experimental/webmcp.TestHandleGETBindsQueryParams
+  - id: manifest-path-carries-prefix
+    rule: On a grouped router the manifest entry's Path carries the group prefix the route registered under.
+    enforced_by:
+      - test: framework/experimental/webmcp.TestHandleOnGroupedRouterKeepsPrefix
+      - test: framework/experimental/webmcp.TestGroupedToolPathReachesRoute
+decisions:
+  - id: one-route-preflight
+    date: 2026-11-30
+    status: accepted
+    decision: Mount's and Handle's rt.Routes loops are replaced by routeTaken; Handle alone also recovers a ServeMux overlap panic through registerRoute, as before.
+    rejected:
+      - option: Route Mount's fixed asset routes through registerRoute too.
+        why: Turning Mount's overlap panic into an error changes Mount's contract, which this merge of the equal-route check does not need.
+    revisit_if: Mount is asked to report an overlapping route as an error.
+    upholds: [one-route-preflight]

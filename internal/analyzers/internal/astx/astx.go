@@ -1,16 +1,6 @@
-// Package astx holds the small go/analysis helpers that kept being
-// copied verbatim between the repo analyzers under
-// internal/analyzers. Every function here is behavior-neutral: it
-// answers one syntactic or type question and decides nothing. The
-// analyzers pick their sinks and postures; this package only names
-// callees, strips parentheses of type structure, and splits words.
-//
-// Users today: asciifold, compositekey, controlbytes, discardmutator,
-// divlimit, emitident, hygiene, intwrap, laxenvelope, mapwriter,
-// nostore, recovercallback, recoverlog, reqparamlimit, secretcompare,
-// timestampid, unboundedbody, unboundedresp, unseated, worldreadable.
-// (Parenthesis stripping lives in the standard library's ast.Unparen
-// and is not duplicated here.)
+// Package astx holds the small go/analysis helpers the repo analyzers
+// share: each answers one syntactic or type question and decides
+// nothing.
 package astx
 
 import (
@@ -18,6 +8,8 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"iter"
+	"maps"
 	"strings"
 	"unicode"
 
@@ -26,10 +18,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/astbase"
 )
 
-// AllFuncs yields every function body in f: declarations plus
-// literals (handlers are usually literals returned from factories).
-// It replaces funcsOf in controlbytes (whose pass parameter was
-// unused) and allFuncs in unboundedbody.
+// AllFuncs yields every function body in f: declarations plus literals
+// (handlers are usually literals returned from factories).
 func AllFuncs(f *ast.File) []ast.Node {
 	var out []ast.Node
 	for _, d := range f.Decls {
@@ -46,13 +36,12 @@ func AllFuncs(f *ast.File) []ast.Node {
 	return out
 }
 
-// AllBodies yields every function body in the analyzed package:
-// declaration bodies plus function literals (handlers are usually
-// literals returned from factories). It replaces the identical
-// collection loops in discardmutator.run and reqparamlimit.run.
-func AllBodies(pass *analysis.Pass) []*ast.BlockStmt {
+// AllBodies yields every function body in the given files: declaration
+// bodies plus function literals (handlers are usually literals returned
+// from factories).
+func AllBodies(files ...*ast.File) []*ast.BlockStmt {
 	var bodies []*ast.BlockStmt
-	for _, f := range pass.Files {
+	for _, f := range files {
 		ast.Inspect(f, func(n ast.Node) bool {
 			switch fn := n.(type) {
 			case *ast.FuncDecl:
@@ -69,7 +58,6 @@ func AllBodies(pass *analysis.Pass) []*ast.BlockStmt {
 }
 
 // BodyOf returns the function node's body, nil when it has none.
-// It replaces body in controlbytes and bodyOf in unboundedbody.
 func BodyOf(fn ast.Node) *ast.BlockStmt {
 	switch fn := fn.(type) {
 	case *ast.FuncDecl:
@@ -80,9 +68,8 @@ func BodyOf(fn ast.Node) *ast.BlockStmt {
 	return nil
 }
 
-// CalleeFunc resolves a callee expression to its *types.Func through
-// the type checker, for a plain identifier or a selector. It replaces
-// calleeFunc in asciifold, compositekey, and emitident.
+// CalleeFunc resolves a callee expression to its *types.Func through the
+// type checker, for a plain identifier or a selector.
 func CalleeFunc(pass *analysis.Pass, fun ast.Expr) (*types.Func, bool) {
 	switch f := fun.(type) {
 	case *ast.Ident:
@@ -95,10 +82,88 @@ func CalleeFunc(pass *analysis.Pass, fun ast.Expr) (*types.Func, bool) {
 	return nil, false
 }
 
-// CalleeName renders a callee's base name (an identifier or a
-// selector's Sel), "" for any other expression. It replaces calleeName
-// in asciifold and worldreadable and calleeLastName in emitident
-// (whose pass parameter was unused).
+// FuncDecls indexes package functions and methods with bodies by their
+// objects.
+func FuncDecls(pass *analysis.Pass) map[*types.Func]*ast.FuncDecl {
+	return maps.Collect(EachFuncDecl(pass))
+}
+
+// EachFuncDecl yields every function with a body in file order, for a walk whose answer depends on it.
+func EachFuncDecl(pass *analysis.Pass) iter.Seq2[*types.Func, *ast.FuncDecl] {
+	return func(yield func(*types.Func, *ast.FuncDecl) bool) {
+		for _, f := range pass.Files {
+			for _, d := range f.Decls {
+				fd, ok := d.(*ast.FuncDecl)
+				if !ok || fd.Body == nil {
+					continue
+				}
+				if fn, ok := pass.TypesInfo.Defs[fd.Name].(*types.Func); ok && !yield(fn, fd) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// DeferredBodies yields bodies reached by defers in the selected files.
+func DeferredBodies(pass *analysis.Pass, includeFile func(*ast.File) bool) iter.Seq[*ast.BlockStmt] {
+	return func(yield func(*ast.BlockStmt) bool) {
+		decls := FuncDecls(pass)
+		for _, f := range pass.Files {
+			if !includeFile(f) {
+				continue
+			}
+			for n := range ast.Preorder(f) {
+				ds, ok := n.(*ast.DeferStmt)
+				if !ok {
+					continue
+				}
+				var body *ast.BlockStmt
+				switch fun := ast.Unparen(ds.Call.Fun).(type) {
+				case *ast.FuncLit:
+					body = fun.Body
+				default:
+					if fn, ok := CalleeFunc(pass, fun); ok {
+						if fd := decls[fn.Origin()]; fd != nil {
+							body = fd.Body
+						}
+					}
+				}
+				if body != nil && !yield(body) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// ReceiverIs reports whether fn has the named receiver type, after
+// dereferencing.
+func ReceiverIs(fn *types.Func, pkg, name string) bool {
+	sig := fn.Signature()
+	return sig.Recv() != nil && IsNamed(Deref(sig.Recv().Type()), pkg, name)
+}
+
+// FirstWord returns the leading camel-case word of name, lowercased.
+func FirstWord(name string) string {
+	rs := []rune(name)
+	for i := 1; i < len(rs); i++ {
+		if unicode.IsUpper(rs[i]) {
+			return strings.ToLower(string(rs[:i]))
+		}
+	}
+	return strings.ToLower(name)
+}
+
+// EqualFoldStringLiteral compares the text of a string literal with
+// want.
+func EqualFoldStringLiteral(e ast.Expr, want string) bool {
+	lit, ok := e.(*ast.BasicLit)
+	return ok && lit.Kind == token.STRING && strings.EqualFold(strings.Trim(lit.Value, "\"'`"), want)
+}
+
+// CalleeName renders a callee's base name (an identifier or a selector's
+// Sel), "" for any other expression.
 func CalleeName(fun ast.Expr) string {
 	switch f := fun.(type) {
 	case *ast.Ident:
@@ -109,8 +174,7 @@ func CalleeName(fun ast.Expr) string {
 	return ""
 }
 
-// Deref strips one pointer level from t. It replaces deref in
-// controlbytes and recoverlog.
+// Deref strips one pointer level from t.
 func Deref(t types.Type) types.Type {
 	if ptr, ok := t.(*types.Pointer); ok {
 		return ptr.Elem()
@@ -118,9 +182,22 @@ func Deref(t types.Type) types.Type {
 	return t
 }
 
+// FieldOf returns the struct field a selector expression e names, or nil
+// when e is not a selector or names something other than a field.
+func FieldOf(pass *analysis.Pass, e ast.Expr) *types.Var {
+	sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
+	if !ok {
+		return nil
+	}
+	v, ok := pass.TypesInfo.Uses[sel.Sel].(*types.Var)
+	if !ok || !v.IsField() {
+		return nil
+	}
+	return v
+}
+
 // CollectLiterals appends body and every function-literal body nested
-// inside it (recursively) to out. It replaces collectLiterals in
-// nostore and unseated.
+// inside it (recursively) to out.
 func CollectLiterals(body *ast.BlockStmt, out *[]*ast.BlockStmt) {
 	ast.Inspect(body, func(n ast.Node) bool {
 		if lit, ok := n.(*ast.FuncLit); ok {
@@ -132,10 +209,8 @@ func CollectLiterals(body *ast.BlockStmt, out *[]*ast.BlockStmt) {
 	})
 }
 
-// EvenOffsetArgs returns the message and value arguments of a
-// slog-style key-value call — the even offsets, shifted one for the
-// *Context forms. It replaces the two inline copies in controlbytes'
-// sink table and evenOffsetArgs in recoverlog.
+// EvenOffsetArgs returns the message and value arguments of a slog-style
+// key-value call — the even offsets, shifted one for the *Context forms.
 func EvenOffsetArgs(call *ast.CallExpr) []ast.Expr {
 	sel, _ := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 	start := 0
@@ -149,9 +224,38 @@ func EvenOffsetArgs(call *ast.CallExpr) []ast.Expr {
 	return out
 }
 
+// RecordLocalBindings records paired assignments, the first of two tuple
+// results, and single-name value specs at n.
+func RecordLocalBindings(pass *analysis.Pass, n ast.Node, bound map[types.Object]ast.Expr) {
+	bind := func(lhs ast.Expr, rhs ast.Expr) {
+		if id, ok := lhs.(*ast.Ident); ok && id.Name != "_" {
+			if obj := pass.TypesInfo.ObjectOf(id); obj != nil {
+				bound[obj] = rhs
+			}
+		}
+	}
+	switch st := n.(type) {
+	case *ast.AssignStmt:
+		if st.Tok != token.ASSIGN && st.Tok != token.DEFINE {
+			return
+		}
+		switch {
+		case len(st.Lhs) == len(st.Rhs):
+			for i, lhs := range st.Lhs {
+				bind(lhs, st.Rhs[i])
+			}
+		case len(st.Lhs) == 2 && len(st.Rhs) == 1:
+			bind(st.Lhs[0], st.Rhs[0])
+		}
+	case *ast.ValueSpec:
+		if len(st.Names) == 1 && len(st.Values) == 1 {
+			bind(st.Names[0], st.Values[0])
+		}
+	}
+}
+
 // FlipComparison mirrors a comparison operator so the subject can be
-// treated as the left operand. It replaces flipComparison in divlimit
-// and intwrap.
+// treated as the left operand.
 func FlipComparison(op token.Token) token.Token {
 	switch op {
 	case token.LSS:
@@ -166,8 +270,7 @@ func FlipComparison(op token.Token) token.Token {
 	return op
 }
 
-// IsNamed reports whether t is the named type pkgPath.name. It
-// replaces isNamed in controlbytes, recovercallback, and recoverlog.
+// IsNamed reports whether t is the named type pkgPath.name.
 func IsNamed(t types.Type, pkgPath, name string) bool {
 	n, ok := t.(*types.Named)
 	if !ok {
@@ -177,8 +280,32 @@ func IsNamed(t types.Type, pkgPath, name string) bool {
 	return obj.Pkg() != nil && obj.Pkg().Path() == pkgPath && obj.Name() == name
 }
 
-// MapUnderlying returns x's underlying *types.Map. It replaces
-// mapUnderlying in compositekey and the unused copy in asciifold.
+// IsRecover reports whether e is the builtin recover() call, parentheses
+// stripped.
+func IsRecover(pass *analysis.Pass, e ast.Expr) bool {
+	call, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	id, ok := ast.Unparen(call.Fun).(*ast.Ident)
+	if !ok || id.Name != "recover" {
+		return false
+	}
+	_, ok = pass.TypesInfo.ObjectOf(id).(*types.Builtin)
+	return ok
+}
+
+// IsString reports whether t's underlying type is a string, untyped
+// strings included (the types.IsString bit, not Kind() == String).
+func IsString(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	b, ok := t.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsString != 0
+}
+
+// MapUnderlying returns x's underlying *types.Map.
 func MapUnderlying(pass *analysis.Pass, x ast.Expr) (*types.Map, bool) {
 	tv, ok := pass.TypesInfo.Types[x]
 	if !ok || tv.Type == nil {
@@ -188,28 +315,16 @@ func MapUnderlying(pass *analysis.Pass, x ast.Expr) (*types.Map, bool) {
 	return m, ok
 }
 
-// NamedOf returns the named type behind t, or the named type behind
-// one pointer level (*T), or nil. It replaces namedOf in nostore and
-// unseated.
+// NamedOf returns the named type behind t, or the named type behind one
+// pointer level (*T), or nil.
 func NamedOf(t types.Type) *types.Named {
-	if named, ok := t.(*types.Named); ok {
-		return named
-	}
-	if p, ok := t.(*types.Pointer); ok {
-		if named, ok := p.Elem().(*types.Named); ok {
-			return named
-		}
-	}
-	return nil
+	n, _ := Deref(t).(*types.Named)
+	return n
 }
 
 // PkgFuncName renders a selector callee as "pkg.Func", resolving the
-// package through the type checker so an aliased import still
-// resolves to the real package name. It replaces qualifiedFunc in
-// mapwriter and controlbytes (which took the selector directly),
-// qualifiedName in unboundedbody, and qualified in hygiene.
-// pathflow.QualifiedFunc is the import-path spelling of the same
-// walk, for match strings written against full import paths.
+// package through the type checker so an aliased import still resolves
+// to the real package name.
 func PkgFuncName(pass *analysis.Pass, fun ast.Expr) string {
 	sel, ok := fun.(*ast.SelectorExpr)
 	if !ok {
@@ -226,14 +341,25 @@ func PkgFuncName(pass *analysis.Pass, fun ast.Expr) string {
 	return pkg.Imported().Name() + "." + sel.Sel.Name
 }
 
-// QualifiedCallee renders a call target as "pkg.Func" through the
-// type checker: a selector through its import-resolved package
-// (aliased imports included, PkgFuncName's walk), a plain identifier
-// through its *types.Func's package — so a dot-imported or
-// package-local function resolves the same way. It replaces
-// qualifiedCallee in mapwriter and emitident. (compositekey's private
-// copy adds a builtin arm and asciifold's is selector-only; both stay
-// local on purpose.)
+// PkgPathOf renders the imported package path behind a selector's X, ""
+// when X is not a package identifier.
+func PkgPathOf(pass *analysis.Pass, sel *ast.SelectorExpr) string {
+	id, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return ""
+	}
+	pkg, ok := pass.TypesInfo.Uses[id].(*types.PkgName)
+	if !ok {
+		return ""
+	}
+	return pkg.Imported().Path()
+}
+
+// QualifiedCallee renders a call target as "pkg.Func" through the type
+// checker: a selector through its import-resolved package (aliased
+// imports included, PkgFuncName's walk), a plain identifier through its
+// *types.Func's package — so a dot-imported or package-local function
+// resolves the same way.
 func QualifiedCallee(pass *analysis.Pass, fun ast.Expr) string {
 	switch f := fun.(type) {
 	case *ast.SelectorExpr:
@@ -249,9 +375,7 @@ func QualifiedCallee(pass *analysis.Pass, fun ast.Expr) string {
 // ReceiverTypeName returns the name of the same-package named type
 // behind x (one pointer level stripped), or "" for anything else —
 // foreign-package types never match, so a method map keyed by this
-// package's receiver names cannot collide with them. It replaces
-// receiverTypeName in nostore and unseated. (pathflow keeps its own
-// any-package variant for CalleeDecl.)
+// package's receiver names cannot collide with them.
 func ReceiverTypeName(pass *analysis.Pass, x ast.Expr) string {
 	tv, ok := pass.TypesInfo.Types[x]
 	if !ok {
@@ -267,18 +391,15 @@ func ReceiverTypeName(pass *analysis.Pass, x ast.Expr) string {
 	return ""
 }
 
-// RecvBaseName returns the identifier at the base of fd's receiver
-// type (T or *T), or "" — including when fd has no receiver. It
-// replaces recvBaseName in nostore, unseated, and pathflow.
+// RecvBaseName returns the identifier at the base of fd's receiver type
+// (T or *T), or "" — including when fd has no receiver.
 func RecvBaseName(fd *ast.FuncDecl) string {
 	return astbase.RecvBaseName(fd)
 }
 
-// ResolveCall maps a callee expression to a package-local
-// declaration: a plain function by name, a same-package qualified
-// call by function name, a method by its receiver's named type.
-// Ambiguity stays unresolved, which is the quiet direction. It
-// replaces resolveCall in nostore and unseated.
+// ResolveCall maps a callee expression to a package-local declaration: a
+// plain function by name, a same-package qualified call by function
+// name, a method by its receiver's named type.
 func ResolveCall(pass *analysis.Pass, fun ast.Expr, funcs, methods map[string][]*ast.FuncDecl) *ast.FuncDecl {
 	switch e := fun.(type) {
 	case *ast.Ident:
@@ -292,8 +413,6 @@ func ResolveCall(pass *analysis.Pass, fun ast.Expr, funcs, methods map[string][]
 		}
 		use := pass.TypesInfo.Uses[id]
 		if pn, isPkg := use.(*types.PkgName); isPkg {
-			// Same-package qualified call (pkg.LocalFunc in the
-			// package's own files): resolve by function name.
 			if pn.Imported() == pass.Pkg {
 				if decls := funcs[e.Sel.Name]; len(decls) == 1 {
 					return decls[0]
@@ -310,10 +429,9 @@ func ResolveCall(pass *analysis.Pass, fun ast.Expr, funcs, methods map[string][]
 	return nil
 }
 
-// SplitWords splits an identifier into its camelCase / underscore
-// words: confirmationCode -> [confirmation Code], api_key ->
-// [api key], APIKey -> [API Key], zipcode -> [zipcode]. It replaces
-// splitWords in timestampid and secretcompare.
+// SplitWords splits an identifier into its camelCase / underscore words:
+// confirmationCode -> [confirmation Code], api_key -> [api key], APIKey
+// -> [API Key], zipcode -> [zipcode].
 func SplitWords(name string) []string {
 	runes := []rune(name)
 	var words []string
@@ -340,14 +458,74 @@ func SplitWords(name string) []string {
 	return words
 }
 
-// StringConstant returns the constant string value of e (a basic
-// literal or a named string constant), reporting whether e has one.
-// It replaces stringConstant in compositekey and stringLiteralValue
-// in emitident.
+// StringConstant returns the constant string value of e (a basic literal
+// or a named string constant), reporting whether e has one.
 func StringConstant(pass *analysis.Pass, e ast.Expr) (string, bool) {
 	tv, ok := pass.TypesInfo.Types[e]
 	if !ok || tv.Value == nil || tv.Value.Kind() != constant.String {
 		return "", false
 	}
 	return constant.StringVal(tv.Value), true
+}
+
+// DirectRecover: the guard's body calls recover() on every path and
+// never panics again.
+func DirectRecover(pass *analysis.Pass, body *ast.BlockStmt) bool {
+	isBuiltin := func(expression ast.Expr, name string) bool {
+		call, ok := ast.Unparen(expression).(*ast.CallExpr)
+		if !ok {
+			return false
+		}
+		identifier, ok := ast.Unparen(call.Fun).(*ast.Ident)
+		if !ok || identifier.Name != name {
+			return false
+		}
+		_, builtin := pass.TypesInfo.ObjectOf(identifier).(*types.Builtin)
+		return builtin
+	}
+	panics := false
+	ast.Inspect(body, func(x ast.Node) bool {
+		if expression, ok := x.(ast.Expr); ok && isBuiltin(expression, "panic") {
+			panics = true
+		}
+		return !panics
+	})
+	if panics || len(body.List) == 0 {
+		return false
+	}
+	var recovers func(node ast.Node) bool
+	recovers = func(node ast.Node) bool {
+		if node == nil {
+			return false
+		}
+		found := false
+		ast.Inspect(node, func(x ast.Node) bool {
+			switch x := x.(type) {
+			case *ast.FuncLit, *ast.DeferStmt:
+				return false
+			case *ast.BinaryExpr:
+				if x.Op == token.LAND || x.Op == token.LOR {
+					found = found || recovers(x.X)
+					return false
+				}
+			case ast.Expr:
+				if IsRecover(pass, x) {
+					found = true
+				}
+			}
+			return !found
+		})
+		return found
+	}
+	switch first := body.List[0].(type) {
+	case *ast.AssignStmt, *ast.ExprStmt, *ast.DeclStmt, *ast.ReturnStmt:
+		return recovers(first)
+	case *ast.IfStmt:
+		return recovers(first.Init) || recovers(first.Cond)
+	case *ast.SwitchStmt:
+		return recovers(first.Init) || recovers(first.Tag)
+	case *ast.TypeSwitchStmt:
+		return recovers(first.Init) || recovers(first.Assign)
+	}
+	return false
 }

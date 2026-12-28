@@ -1,12 +1,9 @@
 package fanout
 
-// Real-Postgres coverage for the LISTEN/NOTIFY fanout: inline delivery,
-// table-fallback for >8KB payloads, and opportunistic purge. Skips
-// automatically when Postgres is unreachable (see internal/pgtest).
-
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"runtime"
 	"strings"
 	"sync"
@@ -15,8 +12,116 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/pgtest"
-	_ "github.com/lib/pq"
+	"github.com/DonaldMurillo/gofastr/internal/scrubtest"
+	"github.com/lib/pq"
 )
+
+// An older build kept a configured "Msgs" fallback table case-kept. This
+// build names msgs, so NewPostgres refuses, with or without
+// WithoutEnsureTable, and prints the rename.
+func TestPostgres_CaseKeptTableRefused(t *testing.T) {
+	dsn := pgtest.FreshDatabaseDSN(t)
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if _, err := db.Exec(`CREATE TABLE "Msgs" (id TEXT PRIMARY KEY)`); err != nil {
+		t.Fatalf("create the older table: %v", err)
+	}
+	f, err := NewPostgres(dsn, db, WithTableName("Msgs"), WithoutEnsureTable())
+	if err == nil {
+		_ = f.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), `ALTER TABLE "Msgs" RENAME TO "msgs"`) {
+		t.Fatalf("NewPostgres over \"Msgs\": err = %v, want the rename advice", err)
+	}
+}
+
+// With both the older "App.Msgs" and this build's "app"."msgs" present,
+// NewPostgres refuses and asks the operator to merge their rows.
+func TestPostgres_QualifiedCaseKeptBothRefused(t *testing.T) {
+	dsn := pgtest.FreshDatabaseDSN(t)
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+	for _, stmt := range []string{
+		`CREATE SCHEMA app`,
+		`CREATE TABLE "app"."msgs" (id TEXT PRIMARY KEY)`,
+		`CREATE TABLE "App.Msgs" (id TEXT PRIMARY KEY)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	f, err := NewPostgres(dsn, db, WithTableName("App.Msgs"))
+	if err == nil {
+		_ = f.Close()
+	}
+	want := `postgres holds both "App.Msgs", made by an older build that kept the configured name's case, and "app"."msgs"`
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("NewPostgres over both tables: err = %v, want the both-tables refusal", err)
+	}
+}
+
+// Property: Close ends a fallback-row fetch the dispatcher is blocked in.
+// The SELECT for a "t:<id>" pointer ran with no context, so a slow or
+// locked table kept the dispatcher goroutine and a pool connection alive
+// past Close, for as long as the database cared to wait.
+func TestCloseCancelsFallbackFetch(t *testing.T) {
+	dsn := pgtest.FreshDatabaseDSN(t)
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	f, err := NewPostgres(dsn, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	// A second pool holds the table lock and sends the pointer, so the
+	// fanout's pool counts only the dispatcher's fetch.
+	lockDB, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lockDB.Close()
+	tx, err := lockDB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`LOCK TABLE ` + f.qt() + ` IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lockDB.Exec(`SELECT pg_notify($1, 't:1')`, f.table); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for db.Stats().InUse == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("dispatcher never started the fallback fetch")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	closed := make(chan struct{})
+	go func() { _ = f.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not return while the fallback fetch was blocked")
+	}
+	// Close waits for the dispatcher, which releases its connection before
+	// it returns: no polling, the pool is idle the moment Close is done.
+	if n := db.Stats().InUse; n != 0 {
+		t.Fatalf("%d pool connection(s) still busy after Close: the dispatcher's fetch outlived it", n)
+	}
+}
 
 // pgFanout provisions a fresh live-Postgres database (skipping when none is
 // reachable) and returns a PostgresFanout over it plus the raw DB. The fanout
@@ -96,6 +201,44 @@ func TestPostgres_PublishSubscribeRoundTrip(t *testing.T) {
 	defer r.mu.Unlock()
 	if r.got[0] != "hello-pg" {
 		t.Errorf("payload = %q, want hello-pg", r.got[0])
+	}
+}
+
+func TestPostgresListenUsesCanonicalFallbackTableName(t *testing.T) {
+	dsn := pgtest.FreshDatabaseDSN(t)
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.Exec(`CREATE SCHEMA app`); err != nil {
+		t.Fatal(err)
+	}
+	publisher, err := NewPostgres(dsn, db, WithTableName("app.msgs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = publisher.Close() })
+	listener, err := NewPostgres(dsn, db, WithTableName("App.Msgs"), WithoutEnsureTable())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	r := &recv{}
+	cancel, err := listener.Subscribe("posts", r.add)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+	const payload = "canonical channel"
+	if err := publisher.Publish(context.Background(), "posts", []byte(payload)); err != nil {
+		t.Fatal(err)
+	}
+	r.waitN(t, 1, "app.msgs must notify the listener configured as App.Msgs")
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.got[0] != payload {
+		t.Errorf("payload = %q, want %q", r.got[0], payload)
 	}
 }
 
@@ -419,5 +562,100 @@ func TestPostgres_SubscribeRejectsBadUTF8Topic(t *testing.T) {
 	p := &PostgresFanout{subs: map[string]map[uint64]*pgSub{}}
 	if _, err := p.Subscribe("top\xffic", func([]byte) {}); err == nil {
 		t.Fatal("Subscribe accepted an invalid-UTF-8 topic that Publish rejects")
+	}
+}
+
+// A spilled payload expires on the purge clock whether or not anyone
+// publishes another large message (S29): the dispatcher purges on its
+// own ticker, so an erased user's oversized event does not wait for
+// the next big publish.
+func TestPurgeRunsWithoutPublish(t *testing.T) {
+	_, db := pgFanout(t, func(p *PostgresFanout) { p.purgeEvery = 50 * time.Millisecond })
+	if _, err := db.Exec(`INSERT INTO gofastr_fanout_msgs (payload, created_at) VALUES ($1, $2)`,
+		"stale", time.Now().Add(-10*time.Minute)); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		var n int
+		if err := db.QueryRow(`SELECT count(*) FROM gofastr_fanout_msgs`).Scan(&n); err != nil {
+			t.Fatalf("count: %v", err)
+		}
+		if n == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("stale spill row still present after %s with no publish", 3*time.Second)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestPostgres_InlineMessageStaysOnItsTable(t *testing.T) {
+	dsn := pgtest.FreshDatabaseDSN(t)
+	mk := func(table string) *PostgresFanout {
+		db, err := sql.Open("postgres", dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+		f, err := NewPostgres(dsn, db, WithTableName(table))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.Close() })
+		return f
+	}
+	fA, fB := mk("fanout_a_msgs"), mk("fanout_b_msgs")
+	var gotA, gotB atomic.Int64
+	ca, _ := fA.Subscribe("topic", func([]byte) { gotA.Add(1) })
+	defer ca()
+	cb, _ := fB.Subscribe("topic", func([]byte) { gotB.Add(1) })
+	defer cb()
+	if err := fA.Publish(context.Background(), "topic", []byte("small")); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && gotA.Load() < 1 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if gotA.Load() != 1 || gotB.Load() != 0 {
+		t.Fatalf("A got %d, B got %d; want 1 and 0", gotA.Load(), gotB.Load())
+	}
+}
+
+func TestLongTableNameRefusedForItsLength(t *testing.T) {
+	db, err := sql.Open("postgres", "postgres://unused/unused")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = NewPostgres("postgres://unused/unused", db, WithTableName(strings.Repeat("a", 64)))
+	if err == nil || !strings.Contains(err.Error(), "63") {
+		t.Fatalf("NewPostgres with a 64-byte table = %v, want the 63-byte identifier limit", err)
+	}
+}
+
+func TestPurgeAgeSQLMatchesPurgeAge(t *testing.T) {
+	if want := fmt.Sprintf("%d minutes", int(pgPurgeAge.Minutes())); pgPurgeAgeSQL != want {
+		t.Fatalf("pgPurgeAgeSQL = %q, want %q to match pgPurgeAge", pgPurgeAgeSQL, want)
+	}
+}
+
+// The listener opens dsn itself and logs why it cannot connect.
+func TestListenerLogHidesAnUnreadableAddress(t *testing.T) {
+	var sink scrubtest.Sink
+	scrubtest.InstallDefault(t, &sink)
+	for _, dsn := range pgtest.UnreadableDSNs {
+		_, err := pq.NewConfig(dsn)
+		if err == nil {
+			t.Fatalf("%s: lib/pq reads it", dsn)
+		}
+		for _, event := range []pq.ListenerEventType{pq.ListenerEventConnectionAttemptFailed, pq.ListenerEventDisconnected} {
+			sink.Reset()
+			(&PostgresFanout{table: "t"}).onListenerEvent(event, err)
+			pgtest.HidesUnreadableDSN(t, dsn, sink.Get("err"))
+		}
 	}
 }

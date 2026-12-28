@@ -12,47 +12,41 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 	"github.com/DonaldMurillo/gofastr/kiln/internal/kid"
 	"github.com/DonaldMurillo/gofastr/kiln/journal"
 	"github.com/DonaldMurillo/gofastr/kiln/live"
+	"github.com/DonaldMurillo/gofastr/kiln/render"
 	"github.com/DonaldMurillo/gofastr/kiln/world"
 )
 
-// Result is the structured response every tool returns. The shape is the
-// same as the on-the-wire payload exposed by the MCP / ACP transports.
+// Result is the structured response returned by every tool.
 type Result struct {
 	OK     bool   `json:"ok"`
 	Result any    `json:"result,omitempty"`
 	Error  string `json:"error,omitempty"`
-	Kind   string `json:"kind,omitempty"` // "validation" | "conflict" | "not_found" | "needs_plan" | ...
+	Kind   string `json:"kind,omitempty"`
 	Hint   string `json:"hint,omitempty"`
 }
 
-// Tools is the agent-facing tool surface. It is safe for concurrent use.
+// Tools is the concurrency-safe agent tool surface bound to a Live runtime.
 type Tools struct {
 	live *live.Live
 
 	mu sync.Mutex
 }
 
-// New constructs Tools bound to a Live runtime.
+// New constructs Tools bound to l.
 func New(l *live.Live) *Tools {
 	return &Tools{live: l}
 }
 
-// Live returns the bound runtime, useful for transports that need the
-// current session, journal, or SSE bus.
+// Live returns the bound Live runtime.
 func (t *Tools) Live() *live.Live { return t.live }
 
-// nextEntryID mints an unpredictable entry id. Journal order is the file
-// order, nothing sorts or compares entry ids, so the id only has to be
-// unique — and unguessable, because the journal is shared state whose ids
-// surface in panel URLs and ACP frames.
 func (t *Tools) nextEntryID() string {
 	return "e" + kid.Hex(16)
 }
-
-// --- Args types -------------------------------------------------------
 
 type WorldGetArgs struct {
 	Path string `json:"path,omitempty"`
@@ -62,9 +56,7 @@ type SetAppConfigArgs struct {
 	Config world.AppConfig `json:"config"`
 }
 
-// SetScaffoldArgs replaces the current app-spec-owned navigation and Go-stub
-// declarations. These surfaces are preserved into gofastr.yml at freeze time;
-// only navigation has a live visual representation.
+// SetScaffoldArgs replaces navigation and graduated Go-stub scaffold surfaces.
 type SetScaffoldArgs struct {
 	Nav        []world.NavItem       `json:"nav,omitempty"`
 	Endpoints  []*world.EndpointStub `json:"endpoints,omitempty"`
@@ -79,17 +71,11 @@ type AddEntityArgs struct {
 
 type UpdateEntityArgs struct {
 	Entity *world.Entity `json:"entity"`
-	// PlanID names the approved plan authorizing this replacement, the
-	// same gate delete_entity/delete_field carry: update_entity drops
-	// every field the replacement omits.
-	PlanID string `json:"plan_id,omitempty"`
+	PlanID string        `json:"plan_id,omitempty"`
 }
 
 type DeleteEntityArgs struct {
-	Name string `json:"name"`
-	// PlanID names an approved plan whose Targets list contains
-	// {op:"delete_entity",name:<Name>}. Required, destructive ops do not
-	// run without a plan-approved authorization.
+	Name   string `json:"name"`
 	PlanID string `json:"plan_id,omitempty"`
 }
 
@@ -113,25 +99,7 @@ type DeletePageArgs struct {
 	PlanID string `json:"plan_id,omitempty"`
 }
 
-// UpdatePageElementArgs is the surgical-edit alternative to delete-and-
-// re-add. The agent fetches the page, locates the target by its
-// stable _id (assigned by add_page), and ships a single patch op
-// describing what to change. Non-destructive: page edits don't lose
-// persisted data, so no plan is required.
-//
-// Patch.Op is one of:
-//
-//	"set_props"        : merge Patch.SetProps into the element's props
-//	"replace_props"    : replace the element's props in full with SetProps
-//	"replace_subtree"  : replace the element + its children with Patch.Element
-//	"remove"           : drop the element from its parent (root not allowed)
-//	"insert_before"    : insert Patch.Element as a sibling before this one
-//	"insert_after"     : insert Patch.Element as a sibling after this one
-//	"append_child"     : append Patch.Element as a child of this element
-//
-// IfMatch, when set, is compared against Page.Version. Mismatch returns
-// {ok:false,kind:"conflict",hint:"refetch"} so the agent re-reads the
-// page and re-emits the patch against the current state.
+// UpdatePageElementArgs identifies a page element and atomic patch op to apply.
 type UpdatePageElementArgs struct {
 	Path      string        `json:"path"`
 	ElementID string        `json:"element_id"`
@@ -139,8 +107,7 @@ type UpdatePageElementArgs struct {
 	Patch     PageElementOp `json:"patch"`
 }
 
-// PageElementOp is the discriminated patch shape. Op selects which
-// fields are read.
+// PageElementOp is the discriminated patch payload for UpdatePageElement.
 type PageElementOp struct {
 	Op       string         `json:"op"`
 	SetProps map[string]any `json:"set_props,omitempty"`
@@ -191,37 +158,18 @@ type UndoArgs struct{}
 
 type ResetSessionArgs struct{}
 
-// SetThemeArgs replaces world.App.Theme. Keys are current semantic app-theme
-// names such as "background", "primary", and "accent"; values are CSS color
-// literals. An empty Theme map clears overrides and restores defaults.
+// SetThemeArgs replaces world.App.Theme overrides.
 type SetThemeArgs struct {
 	Theme map[string]string `json:"theme"`
 }
 
 type ChatArgs struct {
-	Role string `json:"role"` // "user" | "assistant"
-	Text string `json:"text"`
-	// ACPSession tags the message with the ACP session that wrote it
-	// (journal.ChatMessagePayload.ACPSession). Set in process by
-	// kiln/acp only: it never decodes from a tool call, so no transport
-	// can file a message under another session's replay.
+	Role       string `json:"role"`
+	Text       string `json:"text"`
 	ACPSession string `json:"-"`
 }
 
-// --- Tool methods -----------------------------------------------------
-
 func (t *Tools) WorldGet(_ context.Context, args WorldGetArgs) Result {
-	// Reads run under Live's session read lock: the transports serve
-	// each caller on its own goroutine, and a concurrent Apply mutates
-	// the very maps being walked here. Values that escape the lock are
-	// copied (cloneWorld / the entity copy) because add_field and
-	// delete_field mutate an existing entity's Fields slice in place.
-	//
-	// The whole world goes out redacted, the same mask GET /kiln/world
-	// applies: this result reaches the HTTP tool API, MCP, and ACP
-	// callers, and it handed out the JWT secret, the admin seed password,
-	// and a credentialed DB URL verbatim. Freeze reads the replayed
-	// journal, never this result, so it still sees the real values.
 	var res Result
 	t.live.ReadSession(func(sess *journal.Session) {
 		if args.Path == "" {
@@ -230,8 +178,6 @@ func (t *Tools) WorldGet(_ context.Context, args WorldGetArgs) Result {
 		}
 		switch args.Path {
 		case "_chat":
-			// Replay only appends to Chat and never rewrites an event, so
-			// the slice header is safe to hand out.
 			res = ok(sess.Chat)
 			return
 		case "_plans":
@@ -250,10 +196,6 @@ func (t *Tools) WorldGet(_ context.Context, args WorldGetArgs) Result {
 			return
 		}
 		if after, ok0 := strings.CutPrefix(args.Path, "pages."); ok0 {
-			// Pages are never mutated in place (update_page_element
-			// journals a full clone and replay swaps the map entry), so
-			// the pointer is safe to hand out once the map read itself
-			// is under the lock.
 			page, ok2 := sess.World.Pages[after]
 			if !ok2 {
 				res = notFound("page %q not found", after)
@@ -267,12 +209,6 @@ func (t *Tools) WorldGet(_ context.Context, args WorldGetArgs) Result {
 	return res
 }
 
-// clonePlans copies the plan map and each plan for a result encoded after
-// Live's read lock is released: approve_plan and reject_plan set fields on
-// the stored *Plan, and propose_plan writes the map, so handing out the
-// session's own map let a concurrent plan call race the encoder, a fatal
-// map iteration/write (2026-10-27 K2). Steps and Targets are set once at
-// proposal and never written again, so they are shared.
 func clonePlans(plans map[string]*journal.Plan) map[string]*journal.Plan {
 	out := make(map[string]*journal.Plan, len(plans))
 	for id, p := range plans {
@@ -282,12 +218,6 @@ func clonePlans(plans map[string]*journal.Plan) map[string]*journal.Plan {
 	return out
 }
 
-// cloneWorld copies w deeply enough to be safe to read after Live's
-// read lock is released: containers are cloned (maps and the slices
-// Apply appends to in place), and each entity is copied because
-// add_field/delete_field mutate an existing entity's Fields slice in
-// place. Pointed-to values that Apply only ever replaces wholesale
-// (pages, hooks, routes, seeds) are shared.
 func cloneWorld(w *world.World) *world.World {
 	if w == nil {
 		return nil
@@ -324,10 +254,7 @@ func (t *Tools) SetAppConfig(_ context.Context, args SetAppConfigArgs) Result {
 		return invalid("app config requires a non-empty name").
 			withHint(`wrap the app fields under config, for example {"config":{"name":"my-app","module":"example.com/my-app","api_prefix":"api"}}`)
 	}
-	args.Config.APIPrefix = strings.Trim(args.Config.APIPrefix, "/")
-	if args.Config.APIPrefix == "" {
-		args.Config.APIPrefix = "api"
-	}
+	world.NormalizeAPIPrefix(&args.Config)
 	var prev world.AppConfig
 	t.live.ReadSession(func(sess *journal.Session) { prev = sess.World.App })
 	return t.applyEdit(journal.OpSetAppConfig, journal.SetAppConfigPayload{Config: args.Config, Prev: &prev})
@@ -354,10 +281,6 @@ func (t *Tools) SetScaffold(_ context.Context, args SetScaffoldArgs) Result {
 			}
 		}
 	}
-	// Snapshot the previous scaffold under the read lock, cloning the
-	// slices: Prev rides inside the journal payload, which marshals
-	// outside the lock while a concurrent set_scaffold Apply can append
-	// to those very slices in place.
 	prev := &journal.ScaffoldSnapshot{}
 	t.live.ReadSession(func(sess *journal.Session) {
 		w := sess.World
@@ -401,34 +324,46 @@ func (t *Tools) AddEntity(_ context.Context, args AddEntityArgs) Result {
 			res = conflict("entity %q already exists", args.Entity.Name).withHint("use update_entity to modify")
 			return
 		}
-		res = entityPageConflict(sess.World, args.Entity)
+		res = entityConflict(sess.World, args.Entity)
 	})
 	if !res.OK && res.Error != "" {
 		return res
 	}
+	if r := entityInvalid(args.Entity); !r.OK {
+		return r
+	}
 	return t.applyEdit(journal.OpAddEntity, journal.AddEntityPayload{Entity: args.Entity})
 }
 
-// entityPageConflict refuses an entity whose CRUD mount (prefix + table)
-// lands on an existing page. App.Mount panics on it, so the rebuild
-// failed and the agent got kind "internal". The check used to run only
-// with an empty api_prefix, which normalization never leaves, and
-// compared the entity NAME, not the table the mount uses.
-func entityPageConflict(w *world.World, e *world.Entity) Result {
-	page := world.EntityCollidesWithPage(w, e)
-	if page == "" {
-		return Result{OK: true}
+func entityConflict(w *world.World, e *world.Entity) Result {
+	if page := world.EntityCollidesWithPage(w, e); page != "" {
+		return conflict("entity %q would mount its CRUD routes at %s, where a page already is", e.Name, page).
+			withHint("set a different entity table, change app.api_prefix, or delete the page first")
 	}
-	return conflict("entity %q would mount its CRUD routes at %s, where a page already is", e.Name, page).
-		withHint("set a different entity table, change app.api_prefix, or delete the page first")
+	for _, name := range slices.Sorted(maps.Keys(w.Entities)) {
+		other := w.Entities[name]
+		if name != e.Name && servesCRUD(e) && servesCRUD(other) && other.TableName() == e.TableName() {
+			return conflict("entity %q already serves table %q", name, e.TableName()).
+				withHint("set a different table, or change the existing entity instead")
+		}
+	}
+	return fieldConflict(e.Name, e.Fields)
 }
 
-// snapshotEntity returns a copy of the named entity safe to hold as a
-// journal Prev payload. The copy is made under the read lock because
-// the payload marshals outside it while a concurrent add_field /
-// delete_field Apply can mutate the live entity's Fields slice in
-// place. Replaces the duplicated snapshot blocks formerly inline in
-// UpdateEntity and DeleteEntity.
+func servesCRUD(e *world.Entity) bool { return e.CRUD == nil || *e.CRUD }
+
+func fieldConflict(entity string, fields []world.Field) Result {
+	for i, f := range fields {
+		for _, earlier := range fields[:i] {
+			if asciicase.EqualFold(earlier.Name, f.Name) {
+				return conflict("%s.%s already exists", entity, earlier.Name).
+					withHint("field names are compared without case")
+			}
+		}
+	}
+	return Result{OK: true}
+}
+
 func (t *Tools) snapshotEntity(name string) *world.Entity {
 	var prev *world.Entity
 	t.live.ReadSession(func(sess *journal.Session) {
@@ -453,11 +388,13 @@ func (t *Tools) UpdateEntity(_ context.Context, args UpdateEntityArgs) Result {
 	if prev == nil {
 		return notFound("entity %q not found", args.Entity.Name)
 	}
-	// A changed table moves the CRUD mount, possibly onto a page.
 	var mountRes Result
-	t.live.ReadSession(func(sess *journal.Session) { mountRes = entityPageConflict(sess.World, args.Entity) })
+	t.live.ReadSession(func(sess *journal.Session) { mountRes = entityConflict(sess.World, args.Entity) })
 	if !mountRes.OK {
 		return mountRes
+	}
+	if r := entityInvalid(args.Entity); !r.OK {
+		return r
 	}
 	target := journal.PlanTarget{Op: "update_entity", Name: args.Entity.Name}
 	if r := t.requirePlan(args.PlanID, target); !r.OK {
@@ -482,43 +419,39 @@ func (t *Tools) AddField(_ context.Context, args AddFieldArgs) Result {
 	if args.Field.Name == "" {
 		return invalid("missing field.name")
 	}
-	var conflictRes Result
-	t.live.ReadSession(func(sess *journal.Session) {
-		ent, exists := sess.World.Entities[args.Entity]
-		if !exists {
-			conflictRes = notFound("entity %q not found", args.Entity)
-			return
+	ent := t.snapshotEntity(args.Entity)
+	if ent == nil {
+		return notFound("entity %q not found", args.Entity)
+	}
+	ent.Fields = append(ent.Fields, args.Field)
+	if r := fieldConflict(args.Entity, ent.Fields); !r.OK {
+		return r
+	}
+	if r := fieldsInvalid(args.Entity, []world.Field{args.Field}); !r.OK {
+		return r
+	}
+	if cfg, err := render.EntityConfig(ent); err == nil {
+		if r := columnClash(args.Entity, cfg); !r.OK {
+			return r
 		}
-		for _, f := range ent.Fields {
-			if f.Name == args.Field.Name {
-				conflictRes = conflict("%s.%s already exists", args.Entity, args.Field.Name)
-				return
-			}
-		}
-	})
-	if !conflictRes.OK && conflictRes.Error != "" {
-		return conflictRes
 	}
 	return t.applyEdit(journal.OpAddField, journal.AddFieldPayload{Entity: args.Entity, Field: args.Field})
 }
 
 func (t *Tools) DeleteField(_ context.Context, args DeleteFieldArgs) Result {
-	var prev *world.Field
-	t.live.ReadSession(func(sess *journal.Session) {
-		ent, exists := sess.World.Entities[args.Entity]
-		if !exists {
-			return
-		}
-		for i := range ent.Fields {
-			if ent.Fields[i].Name == args.Field {
-				cp := ent.Fields[i]
-				prev = &cp
-				break
-			}
-		}
-	})
-	if prev == nil {
+	ent := t.snapshotEntity(args.Entity)
+	i := -1
+	if ent != nil {
+		i = slices.IndexFunc(ent.Fields, func(f world.Field) bool { return f.Name == args.Field })
+	}
+	if i < 0 {
 		return notFound("field %s.%s not found", args.Entity, args.Field)
+	}
+	prev := &ent.Fields[i]
+	without := *ent
+	without.Fields = slices.Concat(ent.Fields[:i], ent.Fields[i+1:])
+	if r := entityInvalid(&without); !r.OK {
+		return r
 	}
 	target := journal.PlanTarget{Op: "delete_field", Name: args.Entity + "." + args.Field}
 	if r := t.requirePlan(args.PlanID, target); !r.OK {
@@ -531,8 +464,6 @@ func (t *Tools) AddPage(_ context.Context, args AddPageArgs) Result {
 	if args.Page == nil || args.Page.Path == "" {
 		return invalid("missing page or page.path")
 	}
-	// The checks replay applies, run here first: a refusal from inside
-	// Apply answers kind "internal" with no detail.
 	if err := world.ValidatePagePath(args.Page.Path); err != nil {
 		return invalid("%v", err)
 	}
@@ -552,11 +483,6 @@ func (t *Tools) AddPage(_ context.Context, args AddPageArgs) Result {
 			conflictRes = conflict("page %q already exists", args.Page.Path)
 			return
 		}
-		// The rule replay applies: a page on an entity's CRUD mount
-		// (prefix + table, so /api/posts) panics App.Mount. A page and an
-		// entity may share a NAME (/posts beside /api/posts). This used
-		// to compare names with an empty prefix only, which normalization
-		// never leaves, so the refusal came from replay as "internal".
 		if ent := world.PageCollidesWithEntity(sess.World, args.Page.Path); ent != "" {
 			conflictRes = conflict("page path %q is entity %q's CRUD list endpoint (GET %s)",
 				args.Page.Path, ent, args.Page.Path).
@@ -566,29 +492,19 @@ func (t *Tools) AddPage(_ context.Context, args AddPageArgs) Result {
 	if !conflictRes.OK && conflictRes.Error != "" {
 		return conflictRes
 	}
-	// Assign a stable _id to every node lacking one, so update_page_element
-	// can address any subtree without positional paths or selector
-	// queries. User-provided IDs are preserved.
 	world.AssignNodeIDs(&args.Page.Tree, world.NewElementID)
-	// First version is 1, agents read this back via /kiln/world and
-	// pass it as if_match on update_page_element to detect drift.
 	args.Page.Version = 1
-	// A fresh generation per add, never the caller's: replay refuses a
-	// patch read from an earlier page at this path by it.
 	args.Page.Gen = rand.Text()
 	return t.applyEdit(journal.OpAddPage, journal.AddPagePayload{Page: args.Page})
 }
 
-// UpdatePageElement applies a single atomic patch to one element
-// inside a page tree. See UpdatePageElementArgs for the patch op
-// vocabulary. Always non-destructive (pages have no persisted state
-// to lose; the previous tree lives in the journal for undo).
+// UpdatePageElement applies one atomic element patch to an existing page.
 func (t *Tools) UpdatePageElement(_ context.Context, args UpdatePageElementArgs) Result {
 	if args.Path == "" {
 		return invalid("missing path")
 	}
 	if args.ElementID == "" {
-		return invalid("missing element_id: fetch the page from /kiln/world/pages.<path> and copy the target element's _id field")
+		return invalid("missing element_id: call world_get with path pages.<path> and copy the target element's _id field")
 	}
 	if args.Patch.Op == "" {
 		return invalid("missing patch.op: one of set_props, replace_props, replace_subtree, remove, insert_before, insert_after, append_child")
@@ -601,18 +517,12 @@ func (t *Tools) UpdatePageElement(_ context.Context, args UpdatePageElementArgs)
 			versionRes = notFound("page %q not found", args.Path)
 			return
 		}
-		// Optimistic concurrency: if the agent provided a baseline version
-		// and the page has moved on, reject so the agent re-reads.
 		if args.IfMatch != nil && *args.IfMatch != page.Version {
 			versionRes = conflict("page %q has version %d, if_match=%d: refetch and retry",
 				args.Path, page.Version, *args.IfMatch).
-				withHint(pageRefetchHint)
+				withHint(pageRefetchHint(args.Path))
 			return
 		}
-		// Clone under the read lock: the clone walks the live tree, which
-		// a concurrent Apply replaces wholesale (update_page_element
-		// journals a fresh page), so the walk itself must be serialized
-		// against the map swap.
 		current = page
 	})
 	if !versionRes.OK && versionRes.Error != "" {
@@ -621,13 +531,11 @@ func (t *Tools) UpdatePageElement(_ context.Context, args UpdatePageElementArgs)
 	if current == nil {
 		return notFound("page %q not found", args.Path)
 	}
-	// Work on a deep clone so a mid-patch failure can't leave the
-	// live world in a half-mutated state.
 	next := world.ClonePage(current)
 	target, parent, idx, ok := world.FindNodeByID(&next.Tree, args.ElementID)
 	if !ok {
 		return notFound("element %q not found in page %q", args.ElementID, args.Path).
-			withHint("element ids are listed inline as _id on every node in /kiln/world/pages.<path>")
+			withHint(fmt.Sprintf("call world_get with path %q: every node in the tree it returns carries its id as _id", "pages."+args.Path))
 	}
 	if r := applyPageElementPatch(target, parent, idx, args.Patch); !r.OK {
 		return r
@@ -638,8 +546,6 @@ func (t *Tools) UpdatePageElement(_ context.Context, args UpdatePageElementArgs)
 	if err := world.ValidatePageActions(next); err != nil {
 		return invalid("%v", err)
 	}
-	// Re-assign IDs in case the patch introduced fresh subtrees that
-	// lacked _id. Existing IDs are preserved by AssignNodeIDs.
 	world.AssignNodeIDs(&next.Tree, world.NewElementID)
 	next.Version = current.Version + 1
 	return t.applyEdit(journal.OpUpdatePageElement, journal.UpdatePageElementPayload{
@@ -649,81 +555,85 @@ func (t *Tools) UpdatePageElement(_ context.Context, args UpdatePageElementArgs)
 	})
 }
 
-// applyPageElementPatch mutates target/parent in-place per the op.
-// Returns Result{OK:true} on success, or a Result describing the
-// problem.
 func applyPageElementPatch(target, parent *world.Node, idx int, patch PageElementOp) Result {
 	switch patch.Op {
 	case "set_props":
-		if patch.SetProps == nil {
-			return invalid("set_props requires a non-null set_props map")
-		}
-		if target.Props == nil {
-			target.Props = map[string]any{}
-		}
-		maps.Copy(target.Props, patch.SetProps)
-		return Result{OK: true}
-
+		return patchSetProps(target, patch.SetProps)
 	case "replace_props":
-		// Distinct from set_props: caller wants the props map to
-		// be exactly what they passed (any keys not in set_props
-		// are dropped). nil is equivalent to "clear all props".
-		target.Props = nil
-		if patch.SetProps != nil {
-			target.Props = map[string]any{}
-			maps.Copy(target.Props, patch.SetProps)
-		}
-		return Result{OK: true}
-
+		return patchReplaceProps(target, patch.SetProps)
 	case "replace_subtree":
-		if patch.Element == nil {
-			return invalid("replace_subtree requires a non-null element")
-		}
-		// Preserve the element's _id so the same handle keeps
-		// referring to the same logical slot in the tree. The
-		// agent's intent is "swap the contents", not "swap the
-		// identity", and re-using the id avoids breaking future
-		// patches the agent has staged.
-		newNode := *patch.Element
-		newNode.ID = target.ID
-		*target = newNode
-		return Result{OK: true}
-
+		return patchReplaceSubtree(target, patch.Element)
 	case "remove":
-		if parent == nil {
-			return invalid("cannot remove the root element of the page; use delete_page or replace_subtree on the root instead")
-		}
-		parent.Children = append(parent.Children[:idx], parent.Children[idx+1:]...)
-		return Result{OK: true}
-
+		return patchRemoveChild(parent, idx)
 	case "insert_before", "insert_after":
-		// The two ops share one body: insert after the target instead of
-		// before it. They were two copies differing only in the message
-		// word and the offset.
-		if parent == nil {
-			return invalid("cannot insert a sibling %s the root element; use append_child on the root instead",
-				strings.TrimPrefix(patch.Op, "insert_"))
-		}
-		if patch.Element == nil {
-			return invalid("%s requires a non-null element", patch.Op)
-		}
-		at := idx
-		if patch.Op == "insert_after" {
-			at = idx + 1
-		}
-		parent.Children = insertAt(parent.Children, at, *patch.Element)
-		return Result{OK: true}
-
+		return patchInsertSibling(parent, idx, patch)
 	case "append_child":
-		if patch.Element == nil {
-			return invalid("append_child requires a non-null element")
-		}
-		target.Children = append(target.Children, *patch.Element)
-		return Result{OK: true}
-
+		return patchAppendChild(target, patch.Element)
 	default:
 		return invalid("unknown patch.op %q: one of set_props, replace_props, replace_subtree, remove, insert_before, insert_after, append_child", patch.Op)
 	}
+}
+
+func patchSetProps(target *world.Node, props map[string]any) Result {
+	if props == nil {
+		return invalid("set_props requires a non-null set_props map")
+	}
+	if target.Props == nil {
+		target.Props = map[string]any{}
+	}
+	maps.Copy(target.Props, props)
+	return Result{OK: true}
+}
+
+func patchReplaceProps(target *world.Node, props map[string]any) Result {
+	target.Props = nil
+	if props != nil {
+		target.Props = map[string]any{}
+		maps.Copy(target.Props, props)
+	}
+	return Result{OK: true}
+}
+
+func patchReplaceSubtree(target, elem *world.Node) Result {
+	if elem == nil {
+		return invalid("replace_subtree requires a non-null element")
+	}
+	newNode := *elem
+	newNode.ID = target.ID
+	*target = newNode
+	return Result{OK: true}
+}
+
+func patchRemoveChild(parent *world.Node, idx int) Result {
+	if parent == nil {
+		return invalid("cannot remove the root element of the page; use delete_page or replace_subtree on the root instead")
+	}
+	parent.Children = append(parent.Children[:idx], parent.Children[idx+1:]...)
+	return Result{OK: true}
+}
+
+func patchInsertSibling(parent *world.Node, idx int, patch PageElementOp) Result {
+	if parent == nil {
+		return invalid("cannot insert a sibling %s the root element; use append_child on the root instead",
+			strings.TrimPrefix(patch.Op, "insert_"))
+	}
+	if patch.Element == nil {
+		return invalid("%s requires a non-null element", patch.Op)
+	}
+	at := idx
+	if patch.Op == "insert_after" {
+		at = idx + 1
+	}
+	parent.Children = insertAt(parent.Children, at, *patch.Element)
+	return Result{OK: true}
+}
+
+func patchAppendChild(target, elem *world.Node) Result {
+	if elem == nil {
+		return invalid("append_child requires a non-null element")
+	}
+	target.Children = append(target.Children, *elem)
+	return Result{OK: true}
 }
 
 func insertAt(children []world.Node, idx int, n world.Node) []world.Node {
@@ -819,10 +729,6 @@ func (t *Tools) AddRoute(_ context.Context, args AddRouteArgs) Result {
 	if dup {
 		return conflict("route %s %s already exists", args.Route.Method, args.Route.Path)
 	}
-	// Valid alone is not enough: the rebuild registers the route beside
-	// every pattern the running app already serves (other routes, pages,
-	// entity CRUD), and the mux panics on an overlap with neither pattern
-	// more specific. That surfaced as kind "internal".
 	var serving []string
 	for _, rt := range t.live.App().Router().Routes() {
 		if rt.Method == "" {
@@ -863,11 +769,6 @@ func (t *Tools) AddSeed(_ context.Context, args AddSeedArgs) Result {
 	if args.Seed == nil || args.Seed.Entity == "" {
 		return invalid("seed.entity required")
 	}
-	// A seed for an entity the world does not have fails at the DB
-	// side-effect stage ("no such table") after the request was
-	// accepted as well-formed; refusing it at ingestion answers with the
-	// validation kind the other shape errors carry, so the agent sees
-	// a fixable argument problem, not a runtime failure.
 	var known bool
 	fields := map[string]bool{}
 	t.live.ReadSession(func(sess *journal.Session) {
@@ -881,10 +782,6 @@ func (t *Tools) AddSeed(_ context.Context, args AddSeedArgs) Result {
 	if !known {
 		return invalid("seed entity %q not found: add_entity first", args.Seed.Entity)
 	}
-	// A row key the entity does not declare fails the INSERT, and the
-	// generator refuses it at graduation. It is the agent's argument
-	// error, so it answers here, naming the column; "id" is the one
-	// undeclared column both the table and the generator take.
 	for i, row := range args.Seed.Rows {
 		for _, col := range slices.Sorted(maps.Keys(row)) {
 			if col != "id" && !fields[col] {
@@ -967,9 +864,7 @@ func (t *Tools) RejectPlan(_ context.Context, args RejectPlanArgs) Result {
 	})
 }
 
-// SetTheme writes world.App.Theme via a SetAppConfig journal entry. Current
-// pages consume it through UIHost's /__gofastr/app.css; the compatibility
-// /kiln/theme.css endpoint consumes the same palette for legacy embeds.
+// SetTheme updates world.App.Theme through a SetAppConfig journal entry.
 func (t *Tools) SetTheme(_ context.Context, args SetThemeArgs) Result {
 	var prev world.AppConfig
 	t.live.ReadSession(func(sess *journal.Session) { prev = sess.World.App })
@@ -979,12 +874,8 @@ func (t *Tools) SetTheme(_ context.Context, args SetThemeArgs) Result {
 	} else {
 		next.Theme = map[string]string{}
 		for k, v := range args.Theme {
-			// Ingestion-side guard: keep hostile CSS out of the world
-			// entirely rather than relying on every renderer to strip it.
-			// Values reach a `--token: <value>;` declaration unescaped, so
-			// a `;` or `url(...)` here is arbitrary CSS on every page.
 			if !world.SafeThemeValue(v) {
-				return Result{Error: fmt.Sprintf("theme value for %q is not a safe CSS literal", k)}
+				return invalid("theme value for %q is not a safe CSS literal", k)
 			}
 			next.Theme[k] = v
 		}
@@ -992,29 +883,16 @@ func (t *Tools) SetTheme(_ context.Context, args SetThemeArgs) Result {
 	return t.applyEdit(journal.OpSetAppConfig, journal.SetAppConfigPayload{Config: next, Prev: &prev})
 }
 
-// ResetSession truncates the journal to zero entries and reloads the
-// live runtime. The DB schema is rebuilt from scratch (empty world →
-// empty migration set). In-memory plan-consumption tracking resets
-// too. Used by the panel's "Reset" button when the user wants a clean
-// slate without killing the process.
+// ResetSession truncates the journal to zero entries, reloads, and notifies subscribers.
 func (t *Tools) ResetSession(_ context.Context, _ ResetSessionArgs) Result {
-	// The truncate+reload pair runs inside Live under its mutex: doing
-	// the journal surgery here left a window where an in-flight Apply
-	// landed its entry after the truncate and the trailing reload
-	// replayed it, so Reset reported success over a non-empty journal.
 	if err := t.live.TruncateAndReload(0); err != nil {
 		return internalFailure("reset session", err)
 	}
-	// Notify so the panel re-fetches chat_html immediately. Without
-	// this the UI shows stale items until something else fires an
-	// SSE event, felt to the user like "Reset didn't work."
 	t.live.Notify("session_reset", "")
 	return ok(nil)
 }
 
 func (t *Tools) Undo(_ context.Context, _ UndoArgs) Result {
-	// Read→cut→truncate→reload runs inside Live under its mutex so the
-	// cut is computed against a log a concurrent Apply cannot rewrite.
 	if err := t.live.UndoLast(); err != nil {
 		if errors.Is(err, live.ErrNothingToUndo) {
 			return invalid("nothing to undo")
@@ -1035,8 +913,6 @@ func (t *Tools) Chat(_ context.Context, args ChatArgs) Result {
 	return t.applyEntry(kind, "", journal.ChatMessagePayload{Text: args.Text, ACPSession: args.ACPSession})
 }
 
-// --- helpers ----------------------------------------------------------
-
 func (t *Tools) applyEdit(op journal.Op, payload any) Result {
 	return t.applyEntry(journal.KindWorldEdit, op, payload)
 }
@@ -1047,69 +923,51 @@ func (t *Tools) applyEntry(kind journal.Kind, op journal.Op, payload any) Result
 		return internalFailure("build entry", err)
 	}
 	if err := t.live.Apply(entry); err != nil {
-		// A page patch that lost a race to another edit of the same page
-		// is the agent's to retry, the same answer a stale if_match gets.
 		if pc, ok := errors.AsType[*journal.PageConflictError](err); ok {
 			return pageConflict(pc)
 		}
 		if errors.Is(err, journal.ErrAppConfigChanged) {
 			return conflict("the app config changed while this edit was being applied: refetch and retry").
-				withHint("GET $KILN_URL/kiln/world to read the current app config, then send the edit again")
+				withHint("call world_get without a path to read the current app config under app, then send the edit again")
+		}
+		if r, ok := rowsRefusal(op, err); ok {
+			return r
 		}
 		return internalFailure("apply entry", err)
 	}
 	return Result{OK: true, Result: map[string]any{"entry_id": entry.ID}}
 }
 
-const pageRefetchHint = "GET $KILN_URL/kiln/world to read the new tree, then re-emit the patch with the current _id and version"
+func pageRefetchHint(path string) string {
+	return fmt.Sprintf("call world_get with path %q to read the new tree, then re-emit the patch with the current _id and version", "pages."+path)
+}
 
-// pageConflict answers a page patch that another edit of the same page
-// beat to the apply: the patch was built from a version the world no
-// longer holds.
 func pageConflict(pc *journal.PageConflictError) Result {
 	if pc.Have < 0 {
 		return conflict("page %q was deleted while the patch was being applied", pc.Path).
-			withHint("GET $KILN_URL/kiln/world to see the current pages")
+			withHint("call world_get without a path to see the current pages")
 	}
 	if pc.Replaced {
 		return conflict("page %q was deleted and added again while the patch was being applied: refetch and retry", pc.Path).
-			withHint(pageRefetchHint)
+			withHint(pageRefetchHint(pc.Path))
 	}
 	return conflict("page %q changed while the patch was being applied (now version %d, patch built from version %d): refetch and retry",
-		pc.Path, pc.Have, pc.Want).withHint(pageRefetchHint)
+		pc.Path, pc.Have, pc.Want).withHint(pageRefetchHint(pc.Path))
 }
 
-// internalErr is the generic message every internal failure of the tool
-// funnel returns. The detail (driver SQL text, journal paths, rebuild
-// errors) is operator-environment information — it goes to the server
-// log, never to Result.Error, which the HTTP tool API, the ACP frames,
-// the panel timeline, and the journal's tool_result envelopes all carry
-// to any local process and to a same-Host rebinding page. This is the
-// crud/a2a/mcp convention; the agent still sees ok=false with a stable
-// kind so the failure stays retryable.
 const internalErr = "internal error"
 
-// internalFailure logs err server-side and returns the generic
-// not-OK result.
 func internalFailure(what string, err error) Result {
 	slog.Error("kiln/protocol: "+what, "error", err)
 	return Result{OK: false, Error: internalErr, Kind: "internal"}
 }
 
-// requirePlan is the destructive-op safety gate. It returns Result{OK:true}
-// when the call may proceed (an approved, not-yet-consumed plan covers
-// the target); otherwise Result{OK:false, Kind:"needs_plan"} with a hint
-// telling the agent how to comply.
 func (t *Tools) requirePlan(planID string, target journal.PlanTarget) Result {
 	if planID == "" {
 		return needsPlan(target, "no plan_id supplied: call propose_plan listing this destructive op in `targets`, then await user approval")
 	}
 	var res Result
 	done := false
-	// Consumption is read from the session, which derives it from the
-	// journal. It used to live in a per-process map here, so every restart
-	// re-armed every already-spent plan, the record of what an approval had
-	// been used for did not survive the thing it was protecting.
 	t.live.ReadSession(func(sess *journal.Session) {
 		plan, exists := sess.Plans[planID]
 		if !exists {
@@ -1140,8 +998,6 @@ func (t *Tools) requirePlan(planID string, target journal.PlanTarget) Result {
 	return Result{OK: true}
 }
 
-// --- result constructors ----------------------------------------------
-
 func ok(v any) Result {
 	return Result{OK: true, Result: v}
 }
@@ -1168,10 +1024,6 @@ func conflict(format string, a ...any) Result {
 	return r
 }
 
-// needsPlan signals "you tried a destructive op without an approved
-// plan covering it." The Result includes the target so the agent (and
-// the panel) know what to propose; the Hint tells the agent the next
-// step.
 func needsPlan(target journal.PlanTarget, hint string) Result {
 	return Result{
 		OK:   false,

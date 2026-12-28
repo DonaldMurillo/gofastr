@@ -114,3 +114,19 @@ func TestConfigRefusedAnchor(t *testing.T) {
 		fmt.Sprintf("gofastr.yml:%d:0 config screens.0.body.1.props.register_href", lineOf(yml, "data:text")),
 		fmt.Sprintf("gofastr.yml:%d:0 config screens.0.body.1.props.login_href", lineOf(yml, "//evil")))
 }
+
+// "*" takes any map key, and each *.gofastr.yml beside gofastr.yml is read.
+func TestConfigStarOverMapAndSiblingFiles(t *testing.T) {
+	yml := "entities:\n  tasks:\n    api_prefix: /a/\n  notes:\n    api_prefix: /b/\n"
+	n := &upgrade.Note{Find: upgrade.Find{Config: []upgrade.ConfigMatch{{Key: "entities.*.api_prefix"}}}}
+	res := mustRun(t, newWorkspace(t, defaultKit, map[string]string{
+		"main.go":           "package main\n\nfunc main() {}\n",
+		"gofastr.yml":       yml,
+		"admin.gofastr.yml": "entities:\n  users:\n    api_prefix: /c/\n",
+		"other.yml":         "entities:\n  users:\n    api_prefix: /d/\n",
+	}), n)
+	wantHits(t, res, n,
+		"admin.gofastr.yml:3:0 config entities.users.api_prefix",
+		fmt.Sprintf("gofastr.yml:%d:0 config entities.tasks.api_prefix", lineOf(yml, "/a/")),
+		fmt.Sprintf("gofastr.yml:%d:0 config entities.notes.api_prefix", lineOf(yml, "/b/")))
+}

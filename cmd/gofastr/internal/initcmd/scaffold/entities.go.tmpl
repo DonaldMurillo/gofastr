@@ -1,0 +1,53 @@
+package entities
+
+import (
+	"github.com/DonaldMurillo/gofastr/core/migrate"
+	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+// RegisterAll registers all entity definitions with the app.
+func RegisterAll(app *framework.App) {
+	app.Entity("posts", entity.EntityConfig{
+		Fields: []schema.Field{
+			{Name: "title", Type: schema.String, Required: true, Max: ptrFloat(200)},
+			{Name: "body", Type: schema.Text},
+			{Name: "published", Type: schema.Bool},
+		},
+		// OwnerField scopes both REST and MCP calls to the signed-in user's posts.
+		Scope: &entity.ScopeConfig{OwnerField: "user_id"},
+		// CRUD needs a session from battery/auth (/login). For anonymous reads and
+		// writes, remove Scope and add Public: true to Exposure (gofastr docs entity-declarations).
+		Exposure: &entity.ExposureConfig{CRUD: boolPtr(true), MCP: true},
+	})
+}
+
+// RegisterMigrations registers the starter schema through
+// framework.WithMigrations(entities.RegisterMigrations) in main.go.
+// To switch to SQL files, run `go run . migrate generate <name>` against a dev
+// DATABASE_URL. Embed the files from package main with //go:embed migrations/*.sql
+// and register them with framework.WithMigrations(...). Remove inline v1.
+// Read `gofastr docs migrations` before baselining with `gofastr migrate force`.
+func RegisterMigrations(m *migrate.Migrator) {
+	if err := m.Register(migrate.Migration{
+		Version: 1,
+		Name:    "create_posts",
+		Up: `CREATE TABLE IF NOT EXISTS posts (
+			id TEXT PRIMARY KEY NOT NULL,
+			title TEXT NOT NULL,
+			body TEXT DEFAULT '',
+			published BOOLEAN DEFAULT FALSE,
+			user_id TEXT NOT NULL DEFAULT '',
+			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+			updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+		)`,
+		Down: `DROP TABLE IF EXISTS posts`,
+	}); err != nil {
+		panic(err)
+	}
+}
+
+func ptrFloat(f float64) *float64 { return &f }
+
+func boolPtr(b bool) *bool { return &b }

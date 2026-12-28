@@ -3,34 +3,30 @@ package runtime
 import (
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-// demandLoadMarker is one entry in the server-side mirror of the
-// runtime.js demand-load scanner table. The framework scans the
-// rendered page HTML for the literal marker substring and emits
-// <link rel="preload" as="script"> for the named module when matched, so
-// the browser parallel-fetches modules during the initial render.
 type demandLoadMarker struct {
 	Marker string
 	Module string
 }
 
-// demandLoadMarkers is the canonical Go-side mirror of the table at
-// the bottom of core-ui/runtime/runtime.js (search for "DEMAND-LOAD
-// SCANNERS"). The drift test enforces both sides stay aligned.
 var demandLoadMarkers = []demandLoadMarker{
 	{"data-cui-rpc", "rpc"},
 	{"data-kiln-tool", "rpc"},
+	{"data-cui-fill-input", "widgethelpers"},
+	{"data-cui-tick-elapsed", "widgethelpers"},
+	{"data-cui-persist-storage", "widgethelpers"},
+	{"data-cui-charcount-source", "widgethelpers"},
+	{"data-cui-clear-on-esc", "widgethelpers"},
+	{"data-cui-submit-on-enter", "widgethelpers"},
+	{"data-cui-disable-when-invalid", "widgethelpers"},
 	{"data-cui-computed", "computed"},
 	{"data-cui-compute", "compute"},
 	{"data-cui-popover-anchor", "popover"},
-	// SSE opens on demand: the module loads for a page that takes
-	// pushes (any island region or the offline banner that reads the
-	// stream's mirrored state), not for the availability meta, which
-	// every session-bearing page carries.
-	{"data-island", "sse"},
+	{"data-cui-push", "sse"},
 	{"data-hui-system-offline", "sse"},
 	{"data-cui-widget", "widgets"},
 	{"data-cui-open", "widgets"},
@@ -40,41 +36,30 @@ var demandLoadMarkers = []demandLoadMarker{
 	{"data-cui-animate-signal", "animate"},
 	{"data-cui-drag-dismiss", "dragdismiss"},
 	{"data-cui-poll", "poll"},
-	// The layout demand modules (docs/DESIGN-layout-outlets.md
-	// "### Opt-in"): transition loads on a declared cell or
-	// vocabulary. (parts has no DOM marker — it loads off the route
-	// manifest; the ENVELOPE module has no boot trigger at all: an
-	// outlet/area marker costs a page nothing until its first
-	// navigation; and LOADING is module-side: its scheduler is the
-	// envelope navigator's, so the template marker means nothing
-	// without it and the envelope module loads it at evaluation — no
-	// row here or in the scanner table the drift test aligns with.)
 	{"data-cui-vt", "transition"},
 	{"data-cui-vt-kinds", "transition"},
 }
 
-// NeededModules returns the deduplicated, sorted list of demand-load
-// runtime modules whose marker substring appears in pageHTML, plus
-// every such module's requirements, transitively: a needed behaviour
-// arrives with the primitive it binds through. Used by the framework's
-// UI host to emit <link rel="preload" as="script"> tags in <head> per
-// page, kicking off module fetches in parallel with the initial paint.
-//
-// Matches are substring containment with an attribute-name boundary
-// check, not a real HTML parse. The boundary check keeps one marker
-// from matching inside a longer attribute name (data-cui-compute must
-// not fire on data-cui-computed). The cost of a residual false positive
-// is one wasted module fetch (no correctness impact). The list is
-// sorted, not dependency-ordered: a preload link only warms a cache,
-// and loadModule in the kernel is what orders the loads, requirements
-// before dependents, when the marker actually appears.
+var (
+	demandMarkerOnce   sync.Once
+	demandMarkerByAttr map[string]string
+)
+
+func demandMarkerAttrMap() map[string]string {
+	demandMarkerOnce.Do(func() {
+		m := make(map[string]string, len(demandLoadMarkers))
+		for _, d := range demandLoadMarkers {
+			m[d.Marker] = d.Module
+		}
+		demandMarkerByAttr = m
+	})
+	return demandMarkerByAttr
+}
+
+// NeededModules returns the sorted demand modules whose markers appear in pageHTML, with their requirements.
 func NeededModules(pageHTML string) []string {
-	seen := map[string]bool{}
-	out := make([]string, 0, len(demandLoadMarkers))
-	// add walks a module's requirements before the module itself, so
-	// a behaviour's primitive is always in the list beside it. Only a
-	// registered behaviour carries requirements; an embedded module
-	// has nowhere to declare one, and LookupBehavior says no.
+	seen := make(map[string]bool, 8)
+	out := make([]string, 0, 8)
 	var add func(name string)
 	add = func(name string) {
 		if seen[name] {
@@ -88,44 +73,65 @@ func NeededModules(pageHTML string) []string {
 		}
 		out = append(out, name)
 	}
-	for _, m := range demandLoadMarkers {
-		if markerPresent(pageHTML, m.Marker) {
-			add(m.Module)
-		}
-	}
-	// they declared rather than from the table.
-	for _, name := range neededBehaviors(pageHTML) {
-		add(name)
-	}
+
+	scanDataMarkers(pageHTML, registry.BehaviorMarkerIndex(), add)
 	sort.Strings(out)
 	return out
 }
 
-// markerPresent reports whether marker occurs in pageHTML as a complete
-// attribute name: the byte after the match must end an attribute name
-// ('=', '>', '/', a quote, or whitespace) or be the end of input, so a
-// marker never fires as a prefix of a longer data-cui-* attribute.
-func markerPresent(pageHTML, marker string) bool {
-	for start := 0; ; {
-		i := strings.Index(pageHTML[start:], marker)
-		if i < 0 {
-			return false
+func scanDataMarkers(pageHTML string, behByAttr map[string][]registry.BehaviorMarkerMatch, add func(string)) {
+	markers := demandMarkerAttrMap()
+	for pos := 0; pos < len(pageHTML); {
+		rel := strings.Index(pageHTML[pos:], "data-")
+		if rel < 0 {
+			return
 		}
-		end := start + i + len(marker)
-		if end >= len(pageHTML) {
-			return true
+		start := pos + rel
+		end := start + len("data-")
+		for end < len(pageHTML) && isDataAttrByte(pageHTML[end]) {
+			end++
 		}
-		switch pageHTML[end] {
-		case '=', '>', '/', '"', '\'', ' ', '\t', '\n', '\r':
-			return true
+		attr := pageHTML[start:end]
+		if mod, ok := markers[attr]; ok && isMarkerBoundary(pageHTML, end) {
+			add(mod)
 		}
-		start = end
+		if targets := behByAttr[attr]; len(targets) > 0 {
+			matchBehaviorTargets(pageHTML, start, end, targets, add)
+		}
+		pos = end
 	}
 }
 
-// DemandLoadModuleNames returns the unique sorted list of every module
-// referenced by the demand-load table. Used by tests to verify every
-// declared module actually has a corresponding src/<name>.js file.
+func matchBehaviorTargets(pageHTML string, start, end int, targets []registry.BehaviorMarkerMatch, add func(string)) {
+	for _, t := range targets {
+		if len(t.Sub) == end-start {
+			if isMarkerBoundary(pageHTML, end) {
+				add(t.Name)
+			}
+			continue
+		}
+		if strings.HasPrefix(pageHTML[start:], t.Sub) && isMarkerBoundary(pageHTML, start+len(t.Sub)) {
+			add(t.Name)
+		}
+	}
+}
+
+func isDataAttrByte(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || (c >= 'A' && c <= 'Z')
+}
+
+func isMarkerBoundary(pageHTML string, end int) bool {
+	if end >= len(pageHTML) {
+		return true
+	}
+	switch pageHTML[end] {
+	case '=', '>', '/', '"', '\'', ' ', '\t', '\n', '\r':
+		return true
+	}
+	return false
+}
+
+// DemandLoadModuleNames returns the sorted modules the demand-load table names.
 func DemandLoadModuleNames() []string {
 	seen := map[string]bool{}
 	for _, m := range demandLoadMarkers {

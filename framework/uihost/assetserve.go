@@ -1,21 +1,49 @@
 package uihost
 
 import (
+	"encoding/json"
+	"io"
 	"net/http"
 	"strconv"
 
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 	corestatic "github.com/DonaldMurillo/gofastr/core/static"
 )
 
-// serveVersionedText is the one policy for every text asset under
-// /__gofastr/* (stylesheets, runtime JS, manifests): strong ETag + 304
-// on every response, and immutable caching exactly when the request's
-// ?v= matches the asset's current hash. An un-versioned (or stale-
-// versioned) request gets no-cache, always revalidated and never wrong,
-// but still benefits from the ETag round-trip.
-//
-// private marks per-session assets (compiled actions): shared caches
-// must never store them, browser caches may.
+func setTextHeaders(w http.ResponseWriter, contentType, cacheControl string) {
+	w.Header().Set("Content-Type", contentType)
+	if cacheControl != "" {
+		w.Header().Set("Cache-Control", cacheControl)
+	}
+}
+
+func writeText(w http.ResponseWriter, contentType, cacheControl, body string) {
+	setTextHeaders(w, contentType, cacheControl)
+	_, _ = io.WriteString(w, body)
+}
+
+func writeBytes(w http.ResponseWriter, contentType, cacheControl string, body []byte) {
+	setTextHeaders(w, contentType, cacheControl)
+	_, _ = w.Write(body)
+}
+
+func writeInternalErr(w http.ResponseWriter, r *http.Request) {
+	i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+}
+
+func writeProblem(w http.ResponseWriter, r *http.Request, status int, title, detail i18n.Phrase) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(newProblem(r.Context(), status, title, detail))
+}
+
+func (ds *UIHost) appName() string {
+	if ds.App != nil && ds.App.Name != "" {
+		return ds.App.Name
+	}
+	return "GoFastr"
+}
+
 func serveVersionedText(w http.ResponseWriter, r *http.Request, contentType, body, hash string, private bool) {
 	h := w.Header()
 	h.Set("Content-Type", contentType)
@@ -28,12 +56,6 @@ func serveVersionedText(w http.ResponseWriter, r *http.Request, contentType, bod
 	}
 
 	if private {
-		// Gated assets are NEVER immutable: a year-long browser cache
-		// entry outlives the credential that earned it, so a later user
-		// of the same profile (or the same user after sign-out) would be
-		// served the script without the gate ever running. private +
-		// no-cache keeps the gate on every request; the ETag makes each
-		// one a body-less 304.
 		h.Set("Cache-Control", "private, no-cache")
 	} else if hash != "" && r.URL.Query().Get("v") == hash {
 		h.Set("Cache-Control", "public, max-age=31536000, immutable")
@@ -52,13 +74,8 @@ func serveVersionedText(w http.ResponseWriter, r *http.Request, contentType, bod
 	_, _ = w.Write([]byte(body))
 }
 
-// ScriptHandler serves js as "application/javascript; charset=utf-8" with
-// nosniff, a strong ETag, and immutable caching when the request's ?v=
-// matches the content hash — the same serveVersionedText policy every
-// /__gofastr script follows. The hash is computed once, at construction.
-//
-// It is the serving half for host-app page scripts registered via
-// (*UIHost).RegisterExternalScript; see ScriptURL for the URL to register.
+// ScriptHandler serves js with a strong ETag, caching it immutably when
+// the request's ?v= matches its content hash (the URL ScriptURL builds).
 func ScriptHandler(js []byte) http.Handler {
 	body := string(js)
 	hash := hashStrings(body)
@@ -67,9 +84,8 @@ func ScriptHandler(js []byte) http.Handler {
 	})
 }
 
-// ScriptURL returns path plus "?v=" + the content hash of js: the URL to
-// pass to RegisterExternalScript so the bytes ScriptHandler serves cache
-// immutably and cache-bust automatically whenever js changes.
+// ScriptURL returns path plus "?v=" and the content hash of js, the URL to
+// register for a script ScriptHandler serves.
 func ScriptURL(path string, js []byte) string {
 	return path + "?v=" + hashStrings(string(js))
 }

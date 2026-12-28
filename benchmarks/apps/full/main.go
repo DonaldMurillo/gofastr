@@ -78,9 +78,15 @@ func main() {
 			// exercises the tenant-scoping path
 			MultiTenant: true}, Exposure: &framework.ExposureConfig{MCP: true},
 	})
-	fwApp.Registry.Register(authors)
-	fwApp.Registry.Register(posts)
-	fwApp.Registry.Register(comments)
+	if err := fwApp.Registry.Register(authors); err != nil {
+		log.Fatal(err)
+	}
+	if err := fwApp.Registry.Register(posts); err != nil {
+		log.Fatal(err)
+	}
+	if err := fwApp.Registry.Register(comments); err != nil {
+		log.Fatal(err)
+	}
 
 	if err := framework.AutoMigrate(db, fwApp.Registry); err != nil {
 		log.Fatal(err)
@@ -135,7 +141,9 @@ func main() {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"results": results})
+		if err := json.NewEncoder(w).Encode(map[string]any{"results": results}); err != nil {
+			log.Printf("bench: encode search results: %v", err)
+		}
 	})
 
 	// ----- Custom endpoint ---------------------------------------------
@@ -178,7 +186,9 @@ func main() {
 
 	addr := ":" + getEnv("PORT", "18082")
 	log.Printf("full listening on %s (OpenAPI at /openapi.json, Swagger at /docs/)", addr)
-	if err := fwApp.Start(addr); err != nil {
+	err = fwApp.Start(addr)
+	_ = os.RemoveAll(uploadDir)
+	if err != nil {
 		log.Fatal(err)
 	}
 }

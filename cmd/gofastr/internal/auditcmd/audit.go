@@ -9,29 +9,23 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
+	"github.com/DonaldMurillo/gofastr/internal/sourcewalk"
 )
 
-// AuditFinding is one call site of a tracked init-time registration
-// API. The Kind is the "pkg.Func" name (e.g. "style.Contribute") of the
-// API being called.
+// AuditFinding is one candidate call site of a tracked global registration API.
 type AuditFinding struct {
-	Pkg  string // Go import path of the calling package
+	Pkg  string // Package label derived from the selected root
 	Kind string // "style.Contribute", "render.RegisterComponent", …
 	File string // relative path from the audited root
 	Line int
 }
 
-// trackedKinds is the set of (importPath, packageAlias, functionName)
-// tuples that the audit reports. Each entry says: when a file imports
-// `importPath`, calls to `alias.FunctionName(...)` are init-time
-// global-registration side effects worth flagging in an audit.
-//
-// Extend this list as the framework grows new init-time hooks.
 var trackedKinds = []struct {
 	ImportPath  string
 	PackageName string // the import alias most callers use
@@ -45,45 +39,44 @@ var trackedKinds = []struct {
 	{"github.com/DonaldMurillo/gofastr/core/render", "render", "RegisterFunc", "render.RegisterFunc"},
 }
 
-// auditDeps walks every .go file under root (skipping vendor, .git, and
-// hidden dirs) and returns one AuditFinding per call to a tracked
-// init-time registration API.
-//
-// The root must contain a go.mod so package import paths can be
-// computed; modules without go.mod fall back to relative paths.
+// auditDeps walks non-test .go files under root, skipping vendor,
+// node_modules, dist, bin, build, tmp, and hidden/underscore descendants.
 func auditDeps(root string) ([]AuditFinding, error) {
 	modulePath := contracts.ReadModulePath(root)
 	var findings []AuditFinding
 
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	err := sourcewalk.Walk(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
-			name := d.Name()
-			if name == "vendor" || name == "node_modules" || name == ".git" || strings.HasPrefix(name, ".") && path != root {
-				return filepath.SkipDir
-			}
 			return nil
 		}
 		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
-		fs, perr := parseFile(path)
-		if perr != nil {
-			// Parse errors aren't fatal. We want the audit to keep
-			// going even when the project is mid-edit.
+		source, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		parsed, err := parseFile(path, source)
+		if err != nil {
 			return nil
 		}
 		rel, _ := filepath.Rel(root, path)
 		pkgPath := contracts.ImportPathFor(modulePath, root, filepath.Dir(path))
-		findings = append(findings, scanFile(fs, pkgPath, rel)...)
+		findings = append(findings, scanFile(parsed, pkgPath, filepath.ToSlash(rel))...)
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 
+	sortAuditFindings(findings)
+	return findings, nil
+}
+
+func sortAuditFindings(findings []AuditFinding) {
 	sort.Slice(findings, func(i, j int) bool {
 		if findings[i].Pkg != findings[j].Pkg {
 			return findings[i].Pkg < findings[j].Pkg
@@ -96,7 +89,6 @@ func auditDeps(root string) ([]AuditFinding, error) {
 		}
 		return findings[i].Line < findings[j].Line
 	})
-	return findings, nil
 }
 
 type parsedFile struct {
@@ -104,26 +96,22 @@ type parsedFile struct {
 	f    *ast.File
 }
 
-func parseFile(path string) (*parsedFile, error) {
+func parseFile(path string, source []byte) (*parsedFile, error) {
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+	f, err := parser.ParseFile(fset, path, source, parser.SkipObjectResolution)
 	if err != nil {
 		return nil, err
 	}
 	return &parsedFile{fset: fset, f: f}, nil
 }
 
-// scanFile resolves the file's import aliases against trackedKinds and
-// returns one AuditFinding per qualified-call (alias.FuncName) it
-// matches.
 func scanFile(pf *parsedFile, pkg, rel string) []AuditFinding {
-	// Resolve each tracked import to the name the file calls it by: its
-	// package name, or the name the import gives it. A dot import calls
-	// the function bare, keyed under ".". Matching the usual name alone
-	// missed cuistyle.Contribute and a dot-imported Contribute.
 	want := make(map[[2]string]string)
 	for _, imp := range pf.f.Imports {
-		ipath := strings.Trim(imp.Path.Value, `"`)
+		ipath, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			continue
+		}
 		for _, tk := range trackedKinds {
 			if ipath != tk.ImportPath {
 				continue
@@ -177,19 +165,14 @@ func scanFile(pf *parsedFile, pkg, rel string) []AuditFinding {
 	return out
 }
 
-// formatAuditReport renders findings into a human-readable text block,
-// grouped by package, with per-(pkg,kind) counts and per-call-site
-// pointers. Quiet when findings is empty.
 func formatAuditReport(findings []AuditFinding) string {
 	if len(findings) == 0 {
-		return "No init-time global registrations found.\n"
+		return "No candidate global registration call sites found.\n"
 	}
 
 	var b strings.Builder
-	b.WriteString("Init-time global registrations\n")
-	b.WriteString("(packages whose init() can mutate framework-wide state)\n\n")
+	b.WriteString("Candidate global registration call sites\n\n")
 
-	// Group: pkg → kind → []findings
 	type group map[string][]AuditFinding
 	byPkg := make(map[string]group)
 	for _, f := range findings {
@@ -225,97 +208,116 @@ func formatAuditReport(findings []AuditFinding) string {
 	return b.String()
 }
 
-// RunAudit is the CLI entry point. Subcommand: `gofastr audit deps`.
-func RunAudit(args []string) {
-	auditUsage := func() {
-		fmt.Println("Usage: gofastr audit <subcommand>")
-		fmt.Println()
-		fmt.Println("Subcommands:")
-		fmt.Println("  deps    List packages that perform init-time global registrations")
-		fmt.Println("  lint    Scan for AI-typical mistakes (ignored Exec, missing CSRF, render.HTML concat, t.Skip, …)")
-		fmt.Println("          SUPERSEDED by `gofastr verify security data`: see below")
-		fmt.Println("  seo     Audit public pages in Chrome with --url <origin> (see `gofastr audit seo --help`)")
-		fmt.Println("  a11y    Accessibility audit: static lint of core-ui/html usage, or a full")
-		fmt.Println("          axe-core scan of a running app with --url (see `gofastr audit a11y --help`)")
-		fmt.Println()
-		fmt.Println("`gofastr verify` covers the lint rules and the static half of a11y, with a")
-		fmt.Println("reason and a fix attached to every finding, a config file, and per-line")
-		fmt.Println("suppression. `audit` remains for what verify does not do: the runtime")
-		fmt.Println("browser scan (`a11y --url`) and the dependency report (`deps`).")
+// JSONMode reports whether an `audit` invocation owns stdout as JSON.
+func JSONMode(args []string) bool {
+	if len(args) == 0 || !cli.HasFlagBeforeTerminator(args, "--json") {
+		return false
 	}
-	// `audit --help` (or a help flag on deps/lint) prints the usage and
-	// exits 0. Asking for help is not a usage error. a11y owns its
-	// flags and prints its own richer help.
-	if len(args) > 0 && args[0] != "a11y" && args[0] != "seo" {
-		for _, a := range args {
-			if a == "--help" || a == "-h" {
-				auditUsage()
-				cli.OsExit(0)
-			}
-		}
+	switch args[0] {
+	case "ui", "seo":
+		return true
+	case "code":
+		return len(args) < 2 || args[1] != "hook"
+	case "taste":
+		return len(args) >= 2 && (args[1] == "profile" || args[1] == "train")
+	default:
+		return false
+	}
+}
+
+// RunAudit implements `gofastr audit deps`, `gofastr audit a11y`, `gofastr audit ui`, and `gofastr audit model`.
+func RunAudit(args []string) {
+	if wantsAuditHelp(args) {
+		printAuditUsage()
+		cli.OsExit(0)
 	}
 	if len(args) == 0 {
-		auditUsage()
+		printAuditUsage()
 		cli.OsExit(2)
 	}
 	switch args[0] {
 	case "deps":
-		root := "."
-		if len(args) > 1 {
-			root = args[1]
-		}
-		findings, err := auditDeps(root)
-		if err != nil {
-			cli.Fprintf(os.Stderr, "audit deps: %v\n", err)
-			cli.OsExit(1)
-		}
-		cli.Print(formatAuditReport(findings))
-		if _, entries, err := project.UnmountedSettings(root); err != nil {
-			cli.Fprintf(os.Stderr, "audit deps: %v\n", err)
-			cli.OsExit(1)
-		} else if len(entries) > 0 {
-			fmt.Println()
-			fmt.Println("Unmounted gofastr packages (copies this app owns; framework fixes no longer reach them):")
-			for _, e := range entries {
-				cli.Printf("  %s\n", project.DescribeUnmounted(e))
-			}
-		}
-	case "lint":
-		root := "."
-		if len(args) > 1 {
-			root = args[1]
-		}
-		findings, err := auditLint(root)
-		if err != nil {
-			cli.Fprintf(os.Stderr, "audit lint: %v\n", err)
-			cli.OsExit(1)
-		}
-		// `audit lint` predates the contract system and knows nothing
-		// about gofastr.settings.yml or //gofastr:allow, so it reports
-		// findings verify deliberately exempts. A project running both
-		// gets two answers to the same question. Say which one is
-		// authoritative rather than leaving that to be discovered.
-		cli.Warn("`gofastr audit lint` is superseded by `gofastr verify security data`.")
-		cli.Info("verify covers these rules with a reason, a fix, and an example per finding,")
-		cli.Info("and honours gofastr.settings.yml + //gofastr:allow, which this scan does not.")
-		fmt.Println()
-		cli.Print(formatLintReport(findings))
-		if len(findings) > 0 {
-			cli.OsExit(1)
-		}
+		runAuditDeps(args[1:])
 	case "seo":
 		runAuditSEO(args[1:])
 	case "a11y":
 		runAuditA11y(args[1:])
+	case "ui":
+		runAuditUI(args[1:])
+	case "code":
+		runAuditCode(args[1:])
+	case "taste":
+		runAuditTaste(args[1:])
+	case "model":
+		runAuditModel(args[1:])
 	default:
 		cli.Fprintf(os.Stderr, "Unknown audit subcommand: %s\n", args[0])
 		cli.OsExit(2)
 	}
 }
 
-// mkdirAll + writeFile are small wrappers used by the audit's tests
-// (and trivially elsewhere) so the test file doesn't have to import
-// "os" directly.
+func wantsAuditHelp(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	if args[0] != "deps" && args[0] != "--help" && args[0] != "-h" {
+		return false
+	}
+	for _, a := range args {
+		if a == "--help" || a == "-h" {
+			return true
+		}
+	}
+	return false
+}
+
+func printAuditUsage() {
+	fmt.Println("Usage: gofastr audit <subcommand>")
+	fmt.Println()
+	fmt.Println("Subcommands:")
+	fmt.Println("  deps    Find candidate global registration calls in a source tree")
+	fmt.Println("  seo     Audit public pages and Core Web Vitals with --url")
+	fmt.Println("  a11y    Accessibility audit: static lint of core-ui/html usage, or a full")
+	fmt.Println("          axe-core scan of a running app with --url (see `gofastr audit a11y --help`)")
+	fmt.Println("  ui      3-tier UI/UX layout & interaction audit (horizontal overflow, feedback")
+	fmt.Println("          layout shifts, sidebar scroll-out, visual hierarchy, taste, local S1 + optional BYO-LLM)")
+	fmt.Println("  code    3-tier recipe nudges & app hygiene audit (optional best practices, promote/demote")
+	fmt.Println("          between audit and verify, canonical recipes, Local S1 + optional BYO-LLM)")
+	fmt.Println("  taste   Inspect Taste Profiles, record pairwise UI preferences, and train local weights")
+	fmt.Println("  model   Manage the optional local pure-Go GGUF S1 model (`status`, `install`, `verify`)")
+	fmt.Println()
+	fmt.Println("`gofastr verify` covers the source rules and the static half of a11y, with a")
+	fmt.Println("reason and a fix attached to every finding, a config file, and per-line")
+	fmt.Println("suppression. `audit` remains for what verify does not do: runtime browser")
+	fmt.Println("audits (`ui`, `a11y --url`), optional recipe/hygiene nudges (`code`), and the registration report (`deps`).")
+}
+
+func runAuditDeps(args []string) {
+	root := "."
+	if len(args) > 0 {
+		root = args[0]
+	}
+	findings, err := auditDeps(root)
+	if err != nil {
+		cli.Fprintf(os.Stderr, "audit deps: %v\n", err)
+		cli.OsExit(1)
+	}
+	cli.Print(formatAuditReport(findings))
+	_, entries, err := project.UnmountedSettings(root)
+	if err != nil {
+		cli.Fprintf(os.Stderr, "audit deps: %v\n", err)
+		cli.OsExit(1)
+	}
+	if len(entries) == 0 {
+		return
+	}
+	fmt.Println()
+	fmt.Println("Unmounted gofastr packages (copies this app owns; framework fixes no longer reach them):")
+	for _, e := range entries {
+		cli.Printf("  %s\n", project.DescribeUnmounted(e))
+	}
+}
+
 func mkdirAll(path string) error { return os.MkdirAll(path, 0o755) }
 
 func writeFile(p string, b []byte) error { return os.WriteFile(p, b, 0o644) }

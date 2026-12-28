@@ -9,90 +9,68 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/desktop/internal/update"
+	"github.com/DonaldMurillo/gofastr/internal/filelock"
 )
 
-// Auto-update: a signed JSON feed names the newest version per
-// platform; the battery checks it on a schedule, downloads and verifies
-// the archive, swaps the bundle, and relaunches. The engine lives in
-// internal/update (feed verification, semver, capped downloads, zip
-// extraction, the platform seam); this file is the battery surface:
-// UpdateConfig, CheckForUpdates, InstallUpdate, the scheduled loop,
-// and the `gofastr desktop feed` writer re-export.
-
-// UpdateConfig enables the auto-updater. Zero value: none.
+// UpdateConfig enables the auto-updater.
 type UpdateConfig struct {
-	// FeedURL is the manifest's own URL ("https://example.com/notes/
-	// manifest.json"); the detached signature is fetched from
-	// FeedURL + ".sig". https only; plain http is accepted for
-	// 127.0.0.1 so tests can serve the feed locally.
+	// FeedURL is the manifest's https URL; the signature is fetched from FeedURL + ".sig".
 	FeedURL string
 
-	// PublicKey is the feed's ed25519 public key as 64 hex chars
-	// (32 bytes). `gofastr desktop keygen` mints the pair.
+	// PublicKey is the feed's ed25519 public key as 64 hex chars (32 bytes).
 	PublicKey string
 
-	// Interval is the scheduled check period. Zero means the default
-	// (6 h); negative means never check automatically (manual
-	// CheckForUpdates and updates.install still work).
+	// Interval is the scheduled check period: zero means 6 h, negative never.
 	Interval time.Duration
 
-	// Channel optionally selects feed.channels[channel] when the feed
-	// carries it; the feed's top level otherwise.
+	// Channel optionally selects feed.channels[channel] when the feed carries it; the feed's top level otherwise.
 	Channel string
+
+	// MacOSTeamID pins updates to this Apple Developer Team's Developer ID certificate.
+	MacOSTeamID string
+
+	// MacOSAllowAdHoc lets an app with no signing identity update.
+	MacOSAllowAdHoc bool
 }
 
-// Update is the outcome of one check. Version and Notes describe the
-// release the feed names, whether or not it is newer.
+// Update is the outcome of one check.
 type Update struct {
 	Available bool
 	Version   string
 	Notes     string
 }
 
-// Update tuning knobs.
 const (
-	// defaultUpdateInterval is UpdateConfig.Interval's default.
 	defaultUpdateInterval = 6 * time.Hour
-	// firstUpdateCheckDelay keeps the scheduled first check off the
-	// boot path.
 	firstUpdateCheckDelay = 30 * time.Second
-	// updateFeedTimeout bounds one manifest fetch.
-	updateFeedTimeout = 30 * time.Second
-	// updateDownloadTimeout bounds one archive download.
+	updateFeedTimeout     = 30 * time.Second
 	updateDownloadTimeout = 10 * time.Minute
-	// updateQuitDelay lets the bridge flush the install response
-	// before the shell quits the process.
-	updateQuitDelay = 250 * time.Millisecond
-	// updateNotesLimit bounds the notes string handed to the page.
-	updateNotesLimit = 8 << 10
+	updateQuitDelay       = 250 * time.Millisecond
+	updateNotesLimit      = 8 << 10
 )
 
-// The updater's fixed bridge errors. None carries a path or URL; the
-// real error is logged server-side at the failure site.
 var (
 	errUpdateNotConfigured = &Error{Code: CodeUnsupported, Message: "auto-update is not configured"}
-	errUpdateNeedsBundle   = &Error{Code: CodeUnsupported, Message: "updates need an app bundle; run from gofastr desktop build output"}
+	errUpdateNeedsBundle   = &Error{Code: CodeUnsupported, Message: "updates need an app bundle; run from gofastr desktop build output, installed with gofastr desktop install on Linux"}
 	errUpdateFeedFetch     = &Error{Code: CodeInternal, Message: "the update feed could not be fetched"}
 	errUpdateFeedBad       = &Error{Code: CodeInternal, Message: "the update feed is invalid"}
+	errUpdateFeedExpired   = &Error{Code: CodeInternal, Message: "the update feed has expired"}
 	errUpdateNoEntry       = &Error{Code: CodeInternal, Message: "the update feed has no entry for this platform"}
 	errUpdateArchive       = &Error{Code: CodeInternal, Message: "the update archive failed verification"}
 	errUpdateApply         = &Error{Code: CodeInternal, Message: "the update could not be applied"}
 	errUpdateNotAvailable  = &Error{Code: CodeInvalidInput, Message: "no newer version is available"}
 	errUpdateInProgress    = &Error{Code: CodeInvalidInput, Message: "an update install is already running"}
 	errUpdateInstalled     = &Error{Code: CodeInvalidInput, Message: "the update is installed; the app is restarting"}
+	errUpdateRestart       = &Error{Code: CodeInvalidInput, Message: "another window of this app installed an update; restart the app to use it"}
 
-	// errUpdateRunningVersion is Unsupported, not Internal: no feed can
-	// fix a bundle built with a version the updater cannot compare, so
-	// the scheduled loop stops instead of failing every interval.
 	errUpdateRunningVersion = &Error{Code: CodeUnsupported, Message: "this app's version is not major.minor.patch; rebuild it with a semantic --version"}
 )
 
-// validateUpdateConfig is Config.Update's construction-time check New
-// runs: a wiring error belongs at construction, like a bad menu.
 func validateUpdateConfig(cfg *UpdateConfig) error {
 	if !update.AllowedURL(cfg.FeedURL) {
 		return errors.New("desktop: Config.Update.FeedURL must be the manifest's https URL (plain http only to 127.0.0.1)")
@@ -109,47 +87,51 @@ func validateUpdateConfig(cfg *UpdateConfig) error {
 			return errors.New("desktop: Config.Update.Channel must not carry control characters")
 		}
 	}
+	if cfg.MacOSTeamID != "" {
+		if !validTeamID(cfg.MacOSTeamID) {
+			return errors.New("desktop: Config.Update.MacOSTeamID must be an Apple Team ID: ten uppercase letters and digits")
+		}
+		if cfg.MacOSAllowAdHoc {
+			return errors.New("desktop: Config.Update.MacOSTeamID and MacOSAllowAdHoc cannot both be set: one pins the signer, the other accepts any")
+		}
+	}
 	return nil
 }
 
-// updater is one battery's update state (Battery.updater).
-type updater struct {
-	b    *Battery
-	pub  ed25519.PublicKey
-	http *http.Client
-	// platform is the test seam: set before the first check to
-	// observe the apply step. nil selects the OS default.
-	platform update.Platform
-	// rename is the swap's rename, a test seam for failing the second
-	// rename and its rollback. nil selects os.Rename.
-	rename func(oldpath, newpath string) error
+func validTeamID(id string) bool {
+	if len(id) != 10 {
+		return false
+	}
+	for i := range len(id) {
+		c := id[i]
+		if (c < 'A' || c > 'Z') && (c < '0' || c > '9') {
+			return false
+		}
+	}
+	return true
+}
 
-	// platformKey is the feed entry key, a test seam; "" selects this
-	// host's GOOS-GOARCH.
+type updater struct {
+	b        *Battery
+	pub      ed25519.PublicKey
+	http     *http.Client
+	platform update.Platform
+	rename   func(oldpath, newpath string) error
+	moveTree func(src, dst string) error
+
 	platformKey string
 
-	// defaultOnce builds the OS platform once: the Windows one reads the
-	// running executable's version resource, which does not change.
 	defaultOnce     sync.Once
 	defaultPlatform update.Platform
 
-	mu       sync.Mutex
-	notified string // last version an update_available event named
+	mu        sync.Mutex
+	notified  string // last version successfully delivered to every open page
+	notifying bool   // an event delivery is in flight, guarded by mu
 
-	// installMu single-flights install: two runs would share
-	// <Name>.app.new and .old, and the second's RemoveAll(old) could
-	// delete the first's only copy of the running bundle between its
-	// renames. A second call while one runs is refused, never queued.
 	installMu sync.Mutex
-	// installed is set once a swap succeeds: the process is quitting
-	// and the running version is still the old one, so a later call
-	// would reinstall over the new bundle. Guarded by installMu.
 	installed bool
 }
 
-// updaterFor returns (creating once) the battery's updater. The public
-// key was validated at New, so a decode failure here leaves pub nil
-// and every check refuses with the not-configured error.
 func (b *Battery) updaterFor() *updater {
 	b.updaterOnce.Do(func() {
 		u := &updater{b: b, http: &http.Client{}}
@@ -163,10 +145,6 @@ func (b *Battery) updaterFor() *updater {
 	return b.updater
 }
 
-// platformOrNil returns the test-injected platform, or nil.
-func (u *updater) platformOverride() update.Platform { return u.platform }
-
-// renameFile is the swap's rename: the injected one, or os.Rename.
 func (u *updater) renameFile(oldpath, newpath string) error {
 	if u.rename != nil {
 		return u.rename(oldpath, newpath)
@@ -174,26 +152,38 @@ func (u *updater) renameFile(oldpath, newpath string) error {
 	return os.Rename(oldpath, newpath)
 }
 
-// platformOrDefault returns the injected platform or the OS default
-// (NSBundle-backed on darwin through objc.Main, the executable's version
-// resource on Windows, refusing elsewhere).
+func (u *updater) stageTree(src, dst string) error {
+	if u.moveTree != nil {
+		return u.moveTree(src, dst)
+	}
+	return update.MoveTree(src, dst)
+}
+
 func (u *updater) platformOrDefault() update.Platform {
 	if u.platform != nil {
 		return u.platform
 	}
 	u.defaultOnce.Do(func() {
 		p := update.DefaultPlatform(nil, update.ExecRunner{})
-		if w, ok := p.(interface{ SetWarn(func(string)) }); ok {
-			w.SetWarn(func(msg string) { u.b.logger.Warn("desktop: " + msg) })
-		}
+		u.configurePlatform(p)
 		u.defaultPlatform = p
 	})
 	return u.defaultPlatform
 }
 
+func (u *updater) configurePlatform(p update.Platform) {
+	if w, ok := p.(interface{ SetWarn(func(string)) }); ok {
+		w.SetWarn(func(msg string) { u.b.logger.Warn("desktop: " + msg) })
+	}
+	s, ok := p.(interface {
+		SetSignaturePolicy(update.SignaturePolicy)
+	})
+	if cfg := u.b.cfg.Update; ok && cfg != nil {
+		s.SetSignaturePolicy(update.SignaturePolicy{TeamID: cfg.MacOSTeamID, AllowAdHoc: cfg.MacOSAllowAdHoc})
+	}
+}
+
 // CheckForUpdates runs one check against the configured feed now.
-// It reports ErrUnsupported when auto-update is not configured or the
-// app is not running from a bundle (an unbundled run never updates).
 func (b *Battery) CheckForUpdates(ctx context.Context) (Update, error) {
 	if b.cfg.Update == nil {
 		return Update{}, errUpdateNotConfigured
@@ -201,14 +191,9 @@ func (b *Battery) CheckForUpdates(ctx context.Context) (Update, error) {
 	if err := ctx.Err(); err != nil {
 		return Update{}, ErrCancelled
 	}
-	r, err := b.updaterFor().resolve(ctx)
-	if err != nil {
-		return Update{}, err
-	}
-	return Update{Available: r.newer, Version: r.release.Version, Notes: clipNotes(r.release.Notes)}, nil
+	return b.updaterFor().check(ctx)
 }
 
-// clipNotes bounds the feed's notes before they reach the page.
 func clipNotes(notes string) string {
 	if len(notes) <= updateNotesLimit {
 		return notes
@@ -216,21 +201,23 @@ func clipNotes(notes string) string {
 	return notes[:updateNotesLimit]
 }
 
-// resolved is one verified look at the feed.
 type resolved struct {
 	release update.Release
 	entry   update.PlatformEntry
 	newer   bool
 }
 
-// resolve fetches and verifies the feed, selects the configured
-// channel, compares against the running version, and (when newer)
-// resolves this platform's entry. Nothing it returns or logs carries
-// the feed URL: the sentinel errors' text is fixed words, by design
-// (the controlbytes posture applied at the source).
-func (u *updater) resolve(ctx context.Context) (resolved, error) {
+func (u *updater) resolve(ctx context.Context, platform update.Platform) (resolved, error) {
 	if u.pub == nil {
 		return resolved{}, errUpdateNotConfigured
+	}
+	running := platform.Version()
+	if running == "" {
+		return resolved{}, errUpdateNeedsBundle
+	}
+	if _, err := update.ParseVersion(running); err != nil {
+		u.b.logger.Warn("desktop: running app version is not a semantic version; updates are off")
+		return resolved{}, errUpdateRunningVersion
 	}
 	cfg := u.b.cfg.Update
 	fctx, cancel := context.WithTimeout(ctx, updateFeedTimeout)
@@ -245,25 +232,16 @@ func (u *updater) resolve(ctx context.Context) (resolved, error) {
 		u.b.logger.Warn("desktop: update signature fetch failed", "error", err.Error())
 		return resolved{}, errUpdateFeedFetch
 	}
-	feed, err := update.ParseFeed(manifest, sig, u.pub)
+	feed, err := update.ParseFeed(manifest, sig, u.pub, time.Now())
+	if errors.Is(err, update.ErrFeedExpired) {
+		u.b.logger.Warn("desktop: update feed has expired; the publisher signs it again with gofastr desktop feed")
+		return resolved{}, errUpdateFeedExpired
+	}
 	if err != nil {
 		u.b.logger.Warn("desktop: update feed rejected", "error", err.Error())
 		return resolved{}, errUpdateFeedBad
 	}
 	rel := feed.Select(cfg.Channel)
-	running := u.platformOrDefault().Version()
-	if running == "" {
-		// An unbundled run has no version to compare and never
-		// updates.
-		return resolved{}, errUpdateNeedsBundle
-	}
-	// A running version the updater cannot parse is the bundle's fault,
-	// never the feed's: report it as such instead of "the feed is
-	// invalid" on every check.
-	if _, err := update.ParseVersion(running); err != nil {
-		u.b.logger.Warn("desktop: running app version is not a semantic version; updates are off")
-		return resolved{}, errUpdateRunningVersion
-	}
 	newer, err := update.IsNewer(rel.Version, running)
 	if err != nil {
 		u.b.logger.Warn("desktop: update feed version comparison failed", "error", err.Error())
@@ -287,12 +265,7 @@ func (u *updater) resolve(ctx context.Context) (resolved, error) {
 	return r, nil
 }
 
-// InstallUpdate downloads the newest version from the configured feed,
-// verifies it (ed25519 feed signature, sha256, size, single-bundle
-// zip, then codesign on macOS or Authenticode on Windows), swaps it in
-// place of the running bundle, relaunches
-// it, and quits the current process. ErrUnsupported when unbundled or
-// on a host without an apply step.
+// InstallUpdate downloads, verifies and swaps in the newest version, relaunches it and quits; unsupported when unbundled.
 func (b *Battery) InstallUpdate(ctx context.Context) error {
 	if b.cfg.Update == nil {
 		return errUpdateNotConfigured
@@ -303,9 +276,6 @@ func (b *Battery) InstallUpdate(ctx context.Context) error {
 	return b.updaterFor().install(ctx)
 }
 
-// install is InstallUpdate's body. One install runs at a time per
-// battery; a concurrent call gets errUpdateInProgress, and every call
-// after a successful swap gets errUpdateInstalled.
 func (u *updater) install(ctx context.Context) error {
 	if !u.installMu.TryLock() {
 		return errUpdateInProgress
@@ -319,7 +289,16 @@ func (u *updater) install(ctx context.Context) error {
 	if !ok {
 		return errUpdateNeedsBundle
 	}
-	r, err := u.resolve(ctx)
+	lock, locked, err := u.lockInstall(platform)
+	if err != nil {
+		u.b.logger.Error("desktop: the update lock could not be taken", "error", update.LogDetail(err))
+		return errUpdateApply
+	}
+	if !locked {
+		return errUpdateInProgress
+	}
+	defer lock.Close()
+	r, err := u.resolve(ctx, platform)
 	if err != nil {
 		return err
 	}
@@ -327,9 +306,6 @@ func (u *updater) install(ctx context.Context) error {
 		return errUpdateNotAvailable
 	}
 
-	// Everything lands under a 0700 staging directory in the app's
-	// data dir and is removed on ANY exit path (success moves the
-	// bundle out first; failure leaves nothing behind).
 	stage, err := u.stageDir()
 	if err != nil {
 		u.b.logger.Error("desktop: update staging directory failed", "error", update.LogDetail(err))
@@ -348,16 +324,14 @@ func (u *updater) install(ctx context.Context) error {
 		u.b.logger.Warn("desktop: update archive rejected", "error", err.Error())
 		return errUpdateArchive
 	}
-	newApp, err := update.ExtractZip(data, stage, name)
+	newApp, err := extractBundle(platform, data, stage, name)
+	if errors.Is(err, update.ErrInstallationChanged) {
+		return errUpdateRestart
+	}
 	if err != nil {
 		u.b.logger.Warn("desktop: update archive extraction refused", "error", err.Error())
 		return errUpdateArchive
 	}
-	// The bundle must be the release the signed feed names, for this
-	// app: a 0.1.0 build labelled 1.2.0 would reinstall on every check,
-	// an old archive under a new label is a silent downgrade, and
-	// another app's bundle must never replace this one. The identity
-	// values stay out of the log (they come from the download).
 	units, inspect := installLayout(platform, name, bundleDir)
 	info, err := inspect(newApp)
 	if err != nil {
@@ -380,27 +354,24 @@ func (u *updater) install(ctx context.Context) error {
 	if !u.swap(newApp, units) {
 		return errUpdateApply
 	}
-	// The new bundle is in place: from here a second install would
-	// swap over it, relaunched or not.
 	u.installed = true
-	// Relaunch errors are runner output, which update.ExecRunner has
-	// already rewritten to name the bundle, not its path.
 	if err := platform.Relaunch(units[0].Current); err != nil {
 		u.b.logger.Error("desktop: relaunching the updated bundle failed", "error", err.Error())
 		return errUpdateApply
 	}
-	// Give the bridge response a moment to flush, then quit; the new
-	// instance is already running.
 	time.AfterFunc(updateQuitDelay, u.b.shell.Quit)
 	u.b.logger.Info("desktop: update installed, relaunching",
 		"version", r.release.Version) // semver-validated: no control bytes
 	return nil
 }
 
-// installLayout returns the paths an install replaces and the reader
-// for the extracted bundle's identity. A FileLayout platform (Windows)
-// names its own files; every other platform swaps the one bundle
-// directory, <dir>/<name>, and reads its Info.plist.
+func extractBundle(platform update.Platform, data []byte, stage, name string) (string, error) {
+	if ex, ok := platform.(update.Extractor); ok {
+		return ex.Extract(data, stage)
+	}
+	return update.ExtractZip(data, stage, name)
+}
+
 func installLayout(platform update.Platform, name, bundleDir string) ([]update.Unit, func(string) (update.BundleInfo, error)) {
 	if fl, ok := platform.(update.FileLayout); ok {
 		if units, ok := fl.Units(); ok && len(units) > 0 {
@@ -410,53 +381,21 @@ func installLayout(platform update.Platform, name, bundleDir string) ([]update.U
 	return []update.Unit{{Current: filepath.Join(bundleDir, name)}}, update.ReadBundleInfo
 }
 
-// swap moves the extracted bundle's units into place. Each unit's new
-// copy goes beside its installed path first (<path>.new, same volume),
-// then two renames per unit: installed to <path>.old, new into place.
-// A failed rename moves every unit already swapped back. A crash
-// between the two renames of a unit leaves no installed copy of it,
-// only <path>.old and <path>.new beside it: the app cannot start to
-// repair that, so the user renames one back. After a completed swap
-// the next launch's startUpdater removes the .old copies. It reports
-// whether the swap completed; every failure is logged here.
 func (u *updater) swap(newApp string, units []update.Unit) bool {
-	// A rollback that failed leaves <path>.old as the only copy of the
-	// app. The RemoveAll(old) below would delete it, so a swap with a
-	// missing installed path refuses before touching anything.
-	for _, unit := range units {
-		if _, err := os.Lstat(unit.Current); err != nil {
-			u.b.logger.Error("desktop: the app bundle is missing, so the update was not applied; rename the .old copy beside it back", "error", update.LogDetail(err))
-			return false
-		}
-	}
-	for _, unit := range units {
-		beside := unit.Current + ".new"
-		if err := os.RemoveAll(beside); err != nil {
-			u.b.logger.Error("desktop: clearing the previous staged bundle failed", "error", update.LogDetail(err))
-			return false
-		}
-		if err := update.MoveTree(filepath.Join(newApp, unit.Rel), beside); err != nil {
-			u.b.logger.Error("desktop: moving the new bundle into place failed", "error", update.LogDetail(err))
-			return false
-		}
-	}
-	for _, unit := range units {
-		if err := os.RemoveAll(unit.Current + ".old"); err != nil {
-			u.b.logger.Error("desktop: clearing the leftover old bundle failed", "error", update.LogDetail(err))
-			return false
-		}
+	if !u.stageUnits(newApp, units) {
+		return false
 	}
 	for i, unit := range units {
-		old, beside := unit.Current+".old", unit.Current+".new"
-		if err := u.renameFile(unit.Current, old); err != nil {
+		old, beside := unit.Old(), unit.New()
+		if err := u.moveUnit(unit, unit.Current, old); err != nil {
 			u.b.logger.Error("desktop: moving the current bundle aside failed", "error", update.LogDetail(err))
 			u.rollback(units[:i])
 			return false
 		}
-		if err := u.renameFile(beside, unit.Current); err != nil {
+		if err := u.moveUnit(unit, beside, unit.Current); err != nil {
 			u.b.logger.Error("desktop: moving the new bundle into place failed", "error", update.LogDetail(err))
-			if rb := u.renameFile(old, unit.Current); rb != nil {
-				u.b.logger.Error("desktop: ROLLBACK FAILED; the app bundle is missing, rename the .old copy beside it back", "error", update.LogDetail(rb))
+			if rb := u.moveUnit(unit, old, unit.Current); rb != nil {
+				u.b.logger.Error("desktop: ROLLBACK FAILED; the app bundle is missing, rename the copy beside it ending in old back", "error", update.LogDetail(rb))
 				return false
 			}
 			u.rollback(units[:i])
@@ -466,44 +405,117 @@ func (u *updater) swap(newApp string, units []update.Unit) bool {
 	return true
 }
 
-// rollback undoes completed unit swaps, last first: the new copy goes
-// back to <path>.new and <path>.old returns to the installed path.
+// stageUnits puts every unit's new copy beside its current one, on the same
+// disk, and clears what an earlier update left there.
+func (u *updater) stageUnits(newApp string, units []update.Unit) bool {
+	for _, unit := range units {
+		if _, err := os.Lstat(unit.Current); err != nil && !unit.Absent(err) {
+			u.b.logger.Error("desktop: the app bundle is missing, so the update was not applied; rename the copy beside it ending in old back", "error", update.LogDetail(err))
+			return false
+		}
+	}
+	for _, unit := range units {
+		beside := unit.New()
+		if err := os.RemoveAll(beside); err != nil {
+			u.b.logger.Error("desktop: clearing the previous staged bundle failed", "error", update.LogDetail(err))
+			return false
+		}
+		src := filepath.Join(newApp, unit.Rel)
+		// A file that vanishes during the copy fails with the same error as a
+		// missing folder, so only the folder's own absence skips it.
+		if _, err := os.Lstat(src); err != nil && unit.Absent(err) {
+			continue
+		}
+		if err := u.stageTree(src, beside); err != nil {
+			u.b.logger.Error("desktop: moving the new bundle into place failed", "error", update.LogDetail(err))
+			return false
+		}
+	}
+	for _, unit := range units {
+		if err := os.RemoveAll(unit.Old()); err != nil {
+			u.b.logger.Error("desktop: clearing the leftover old bundle failed", "error", update.LogDetail(err))
+			return false
+		}
+	}
+	return true
+}
+
+// moveUnit renames one copy of unit, and does nothing where an optional unit has none.
+func (u *updater) moveUnit(unit update.Unit, from, to string) error {
+	if _, err := os.Lstat(from); err != nil && unit.Absent(err) {
+		return nil
+	}
+	return u.renameFile(from, to)
+}
+
 func (u *updater) rollback(done []update.Unit) {
 	for i := len(done) - 1; i >= 0; i-- {
 		cur := done[i].Current
-		if err := u.renameFile(cur, cur+".new"); err != nil {
+		if err := u.moveUnit(done[i], cur, done[i].New()); err != nil {
 			u.b.logger.Error("desktop: ROLLBACK FAILED; the app bundle is half updated", "error", update.LogDetail(err))
 			return
 		}
-		if err := u.renameFile(cur+".old", cur); err != nil {
-			u.b.logger.Error("desktop: ROLLBACK FAILED; the app bundle is missing, rename the .old copy beside it back", "error", update.LogDetail(err))
+		if err := u.moveUnit(done[i], done[i].Old(), cur); err != nil {
+			u.b.logger.Error("desktop: ROLLBACK FAILED; the app bundle is missing, rename the copy beside it ending in old back", "error", update.LogDetail(err))
 			return
 		}
 	}
 }
 
-// stageDir creates the 0700 staging directory under the battery's data
-// dir.
+func (u *updater) dataDir() (string, error) {
+	if u.b.dataDir != "" {
+		return u.b.dataDir, nil
+	}
+	return DataDir(u.b.cfg.ID)
+}
+
 func (u *updater) stageDir() (string, error) {
-	dir := u.b.dataDir
-	if dir == "" {
-		var err error
-		dir, err = DataDir(u.b.cfg.ID)
-		if err != nil {
-			return "", err
-		}
+	dir, err := u.dataDir()
+	if err != nil {
+		return "", err
 	}
 	return os.MkdirTemp(dir, "update-") // 0700
 }
 
-// startUpdater runs from Run once the app is listening; the context
-// ends when Run returns. It clears a previous update's leftover .old
-// bundle, then schedules checks (never when Interval is negative).
+// updateLockName is the file in the data directory every running
+// instance of the app locks for the length of an install, on a platform
+// that names no lock of its own (update.InstallLocker).
+const updateLockName = "update.lock"
+
+// lockInstall takes the cross-process install lock without waiting;
+// false means another process holds it.
+func (u *updater) lockInstall(platform update.Platform) (*os.File, bool, error) {
+	path := ""
+	if l, ok := platform.(update.InstallLocker); ok {
+		path, _ = l.LockPath()
+	}
+	if path == "" {
+		dir, err := u.dataDir()
+		if err != nil {
+			return nil, false, err
+		}
+		path = filepath.Join(dir, updateLockName)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, false, err
+	}
+	ok, err := filelock.TryLock(f)
+	if err != nil || !ok {
+		_ = f.Close()
+		return nil, false, err
+	}
+	return f, true, nil
+}
+
 func (b *Battery) startUpdater(ctx context.Context) {
 	if b.cfg.Update == nil {
 		return
 	}
 	u := b.updaterFor()
+	if b.cfg.Update.MacOSAllowAdHoc && runtime.GOOS == "darwin" {
+		b.logger.Warn("desktop: Config.Update.MacOSAllowAdHoc is set; an app with no signing identity installs any validly signed update, on the feed signature alone")
+	}
 	u.removeStaleOld()
 	if b.cfg.Update.Interval < 0 {
 		return
@@ -515,19 +527,24 @@ func (b *Battery) startUpdater(ctx context.Context) {
 	go u.loop(ctx, interval)
 }
 
-// removeStaleOld deletes the copies a previous update left beside the
-// running app as <path>.old (the old process could not remove itself
-// while running).
 func (u *updater) removeStaleOld() {
 	platform := u.platformOrDefault()
 	name, dir, ok := platform.Bundle()
 	if !ok {
 		return
 	}
+	// Under the install lock: another instance part way through an install
+	// holds the copy it moved aside, which its rollback needs. A busy lock
+	// leaves the leftover for a later launch.
+	lock, locked, err := u.lockInstall(platform)
+	if err != nil || !locked {
+		return
+	}
+	defer lock.Close()
 	units, _ := installLayout(platform, name, dir)
 	removed := false
 	for _, unit := range units {
-		old := unit.Current + ".old"
+		old := unit.Old()
 		if _, err := os.Lstat(old); err != nil {
 			continue
 		}
@@ -542,12 +559,7 @@ func (u *updater) removeStaleOld() {
 	}
 }
 
-// loop runs the scheduled checks: first after firstUpdateCheckDelay,
-// then every interval, until the Run context ends. An unsupported host
-// (unbundled dev run, non-darwin) stops the loop after one look so the
-// log is not spammed; every other failure is a Warn and retries next
-// interval. The check body is recover-guarded: a panic in a scheduled
-// goroutine must never take the app down (the recovercallback shape).
+// stops the loop after one look so the
 func (u *updater) loop(ctx context.Context, interval time.Duration) {
 	timer := time.NewTimer(firstUpdateCheckDelay)
 	defer timer.Stop()
@@ -564,8 +576,6 @@ func (u *updater) loop(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// checkAndNotify runs one scheduled check. It reports whether the loop
-// should stop.
 func (u *updater) checkAndNotify(ctx context.Context) (stop bool) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -583,8 +593,6 @@ func (u *updater) checkAndNotify(ctx context.Context) (stop bool) {
 		return false
 	}
 	if !res.Available {
-		// The version is grammar-validated semver: no control bytes
-		// reach the log.
 		u.b.logger.Info("desktop: app is up to date", "feed_version", res.Version)
 		return false
 	}
@@ -592,47 +600,54 @@ func (u *updater) checkAndNotify(ctx context.Context) (stop bool) {
 	return false
 }
 
-// check is CheckForUpdates without the nil-config guard (the loop only
-// runs with a config).
 func (u *updater) check(ctx context.Context) (Update, error) {
-	r, err := u.resolve(ctx)
+	platform := u.platformOrDefault()
+	if _, _, ok := platform.Bundle(); !ok {
+		return Update{}, errUpdateNeedsBundle
+	}
+	r, err := u.resolve(ctx, platform)
 	if err != nil {
 		return Update{}, err
 	}
 	return Update{Available: r.newer, Version: r.release.Version, Notes: clipNotes(r.release.Notes)}, nil
 }
 
-// notifyOnce emits update_available to the page, once per version (a
-// still-uninstalled update does not re-toast every interval).
 func (u *updater) notifyOnce(res Update) {
 	u.mu.Lock()
-	first := u.notified != res.Version
-	u.notified = res.Version
-	u.mu.Unlock()
-	if !first {
+	if u.notified == res.Version || u.notifying {
+		u.mu.Unlock()
 		return
 	}
+	u.notifying = true
+	u.mu.Unlock()
+
+	defer func() {
+		u.mu.Lock()
+		u.notifying = false
+		u.mu.Unlock()
+	}()
 	if err := u.b.Emit("update_available", map[string]string{"version": res.Version, "notes": res.Notes}); err != nil {
 		u.b.logger.Warn("desktop: delivering the update_available event failed", "error", err.Error())
+		return
 	}
+	u.mu.Lock()
+	u.notified = res.Version
+	u.mu.Unlock()
 	u.b.logger.Info("desktop: update available", "version", res.Version)
 }
 
-// SignUpdateFeed builds the signed feed pair the updater verifies:
-// manifest.json plus manifest.json.sig for one platform archive, with
-// the sha256 and size computed from the archive file. It is the
-// `gofastr desktop feed` verb's engine, exported so the CLI and app
-// tests share the exact format with the verifier.
-func SignUpdateFeed(outDir, keyPath, version, notes, platform, archivePath, archiveURL string) error {
-	return update.WriteFeed(outDir, keyPath, version, notes, platform, archivePath, archiveURL)
+// SignUpdateFeed writes the signed manifest.json and manifest.json.sig for one platform archive.
+func SignUpdateFeed(outDir, keyPath, version, notes, platform, archivePath, archiveURL string, validFor time.Duration) error {
+	return update.WriteFeed(outDir, keyPath, version, notes, platform, archivePath, archiveURL, validFor)
 }
 
-// ValidateAppVersion reports whether version is one the updater can
-// compare: semver major.minor.patch with an optional pre-release, no
-// build metadata, no leading zeros. `gofastr desktop build` refuses a
-// macOS --version that fails it, since the bundle's
-// CFBundleShortVersionString is the running version every update check
-// compares against the feed.
+// The lifetime bounds SignUpdateFeed applies.
+const (
+	DefaultFeedLifetime = update.DefaultFeedLifetime
+	MaxFeedLifetime     = update.MaxFeedLifetime
+)
+
+// ValidateAppVersion reports whether version is semver major.minor.patch[-pre] the updater can compare.
 func ValidateAppVersion(version string) error {
 	_, err := update.ParseVersion(version)
 	return err

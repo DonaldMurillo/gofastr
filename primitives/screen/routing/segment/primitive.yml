@@ -1,0 +1,27 @@
+primitive: screen.routing.segment
+summary: The app router's segment constraints (int, uuid, alpha, alnum), what each admits and which pairs no value satisfies together, read by core-ui/app's router and by framework/embed to bound a grant's reach without importing the UI layer, in internal/routeseg.
+code:
+  - internal/routeseg/
+invariants:
+  - id: each-constraint-admits-its-shape
+    rule: int admits one or more ASCII digits, uuid a canonical 8-4-4-4-12 hex UUID in either case, alpha one or more ASCII letters and alnum one or more ASCII letters or digits, an empty value matching none of them.
+    enforced_by:
+      - test: internal/routeseg.TestConstraintOKByName
+  - id: no-string-constraint
+    rule: Valid refuses any name but int, uuid, alpha and alnum, string included.
+    enforced_by:
+      - test: internal/routeseg.TestConstraintOKByName
+  - id: overlap-matches-the-matchers
+    rule: Overlap is true exactly when some value satisfies both constraints, and an empty or unknown name overlaps every constraint and passes ConstraintOK.
+    enforced_by:
+      - test: internal/routeseg.TestOverlapMatchesTheMatchers
+      - test: internal/routeseg.TestUnknownConstraintOverlapsAndPasses
+decisions:
+  - id: no-string-constraint
+    date: 2026-11-29
+    status: accepted
+    decision: There is no string constraint.
+    rejected:
+      - option: Accept :name:string.
+        why: Every param is a string, so it would constrain nothing under a name that says it does.
+    upholds: [no-string-constraint]

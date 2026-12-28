@@ -1,0 +1,498 @@
+primitive: runtime
+summary: The browser runtime that hydrates server-rendered pages, routes cross-page navigation client-side, swaps islands and listens on the one SSE bus.
+code:
+  - core-ui/runtime/
+docs:
+  - framework/docs/content/runtime-contract.md
+  - framework/docs/content/reactivity.md
+on_change:
+  - A new or renamed data-cui-* attribute gets its row in the framework/docs/content/runtime-contract.md attribute table and a runtime test in the same change.
+twins:
+  - job: Hide a floating element while the trigger it points at is scrolled out of view or clipped by a box that scrolls, and show it again when the trigger comes back.
+    why: The sites cannot share code, since core-ui/runtime sits below framework/headless and each headless behaviour loads on its own. The tooltip and the disclosure panel measure the clip themselves, per axis, on each placement; the anchored popover asks an IntersectionObserver, which also notices a trigger leaving the page without a scroll, and reads in view as some of the trigger showing (a positive ratio), so a trigger only touching the edge or straddling an empty box is out, as at the other two sites. The popover and the panel stay drawn while they hold focus, since hiding them would drop focus to <body>; a tooltip's pop never holds focus.
+    status: apart
+    parity:
+      - framework/ui.TestTooltipFallbackHidesWithItsClippedTrigger
+      - framework/ui.TestTooltipFallbackHidesInAnEmptyClippingBox
+      - framework/ui.TestPopupPanelHidesWhileItsTriggerIsClippedOut
+      - framework/ui.TestPopupPanelHidesInAnEmptyClippingBox
+      - core-ui/runtime.TestPopoverHidesWhileItsTriggerIsClippedOut
+      - core-ui/runtime.TestPopoverHidesInAnEmptyClippingBox
+    sites:
+      - path: framework/headless/tooltip.js
+        note: clippedOut, run by place() on scroll and resize.
+      - path: framework/headless/disclosure.js
+        note: clipped(from, r, gone), the float's own clip walk from the trigger, with a viewport check, run by the float path's place() only where the browser has no anchor positioning (a raised panel is the browser's to place); it counts only the axes a box clips, and a box empty on such an axis as showing nothing.
+      - path: core-ui/runtime/src/popover.js
+        note: anchorSeen, an IntersectionObserver on the trigger while the popover is open, with anchorSize, a ResizeObserver that notices a trigger removed while already out of view.
+invariants:
+  - id: fed-signals-are-text
+    rule: A signal a <template data-cui-live-feed> on the page names is text in every html-mode binding and taints every computed that reads it, whatever path set its value - the boot seed, a navigation's page or global seed, a navigation between two pages that feed it from one address, or a client write - because the kernel reads the page's feed templates at boot and before each seed merge (_fedScan) and the html paint and the computed module ask that set; a value a feed left behind stays untrusted after the feed leaves the page until a trusted write replaces it. A feed that arrives after the page loaded marks its slot before any value of the same answer lands, with or without a seed beside it; the envelope module scans once every fill of a navigation is in the page and before it paints globals or merges the seed, the parts module writes a deferred part's html and then scans (inside applySeed when the part carries a seed), a live region's swap scans the content it brought, and the live-value module adds to _fed the slot of every feed its scan takes, so a feed any other swap brings registers too.
+    enforced_by:
+      - test: core-ui/runtime.TestFedSignalIsUntrustedOnEverySeedPath
+      - test: core-ui/runtime.TestFedTemplateInAFillOrPartIsText
+      - test: core-ui/live.TestLiveFeedBroughtBySwapIsText
+  - id: sinks-go-through-the-trusted-types-policy
+    rule: The kernel creates exactly one Trusted Types policy, named middleware.TrustedTypesPolicy, and every HTML string and script URL the runtime, its modules and the shipped behaviours hand the DOM passes through it, so a page under the default CSP raises no Trusted Types violation on first load, module loads, a poll swap, an html-mode signal, a navigation inside or across shells, or Back.
+    enforced_by:
+      - test: core-ui/runtime.TestRuntimePolicyIsTheOneTheCSPAllows
+      - test: core-ui/check.TestLintTrustedTypesSinks_RepoIsClean
+      - test: framework/uihost.TestRuntimeSwapsUnderTrustedTypes
+    applies:
+      - framework/headless/*.js
+      - battery/sitesearch/*.js
+      - framework/uihost/pwa.go
+  - id: attributes-are-documented
+    rule: Every data-cui-* attribute the runtime or a registered behaviour reads has a row in the framework/docs/content/runtime-contract.md attribute table, named in the row's first column; a mention in a description cell or in prose does not count.
+    enforced_by:
+      - test: core-ui/runtime/internal/treegate.TestRuntimeAttrsAreDocumented
+      - test: core-ui/runtime/internal/treegate.TestProseMentionIsNotARow
+      - test: core-ui/runtime/internal/treegate.TestPrivilegedAttrsAreDocumented
+  - id: doc-manifest-matches-contract-table
+    rule: The frozen DOC_MANIFEST in runtime.js (htmlAttrs, bodyClasses, singletons) and the Global document state table in framework/docs/content/runtime-contract.md list the exact same names in both directions.
+    enforced_by:
+      - test: core-ui/runtime.TestDocManifestMatchesArchitectureTable
+  - id: async-triggers-use-aria-busy-not-disabled
+    rule: Async runtime modules mark triggers aria-busy="true" and ignore re-entry while an RPC is in flight instead of setting disabled, so keyboard focus is not dropped to body and conditional-region owners are not overwritten.
+    judge: Does this change set disabled on a trigger button to guard against re-entry during an async RPC instead of using aria-busy="true" and a pending guard?
+  - id: per-instance-weakmap-and-navigate-cleanup
+    rule: Runtime and behaviour modules store per-instance state in a WeakMap keyed by the root element (never module-globals) with a sibling active-instance Set whose observers and intervals are disconnected and cleared on gofastr:navigate.
+    judge: Does this change store per-instance widget or behaviour state in module-level globals or fail to disconnect observers and clear timers on gofastr:navigate?
+  - id: refused-submit-focuses-first-invalid
+    rule: A refused form submit, on the data-cui-rpc path and the plain-form bridge alike, moves focus to the first refused control in form.elements order that can take it, a control associated from outside the form included and a hidden input or disabled control (a disabled fieldset's included) skipped, a radio group on its checked or first enabled radio, while focus is still on the body, in the form or on one of its controls; a click-dispatched control or an as-you-type dispatch never moves focus.
+    enforced_by:
+      - test: core-ui/runtime.TestRefusedSubmitFocusesFirstInvalidField
+      - test: core-ui/runtime.TestRefusedInputDispatchKeepsFocus
+      - test: core-ui/runtime.TestRefusedSubmitFocusesAnExternalControl
+      - test: core-ui/runtime.TestLateRefusalLeavesFocusOutsideTheForm
+      - test: core-ui/runtime.TestRefusedClickDispatchKeepsFocus
+      - test: core-ui/runtime.TestRefusedSubmitSkipsAHiddenInput
+      - test: core-ui/runtime.TestRefusedSubmitFocusesTheCheckedRadio
+      - test: core-ui/runtime.TestRefusedSubmitSkipsADisabledControl
+      - test: core-ui/runtime.TestRetryClearsAnExternalControlsError
+      - test: core-ui/runtime.TestRefusedSubmitSkipsADisabledFieldset
+      - test: core-ui/runtime.TestRefusedRadioGroupWithADisabledLastRadio
+      - test: core-ui/runtime.TestRefusedPlainFormSubmitFocusesFirstInvalidField
+  - id: saved-stack-refreshes-what-it-uncovers
+    rule: A save inside an intercept stack that keeps a layer re-renders each layer under it and the page under the stack when a close or Back uncovers it; the navigation guards and the leave guard can stop the re-render to preserve edits, and a failed refetch falls back to a plain navigation. Declining or superseding a refresh does not clear the stale state before the content is replaced. A layer whose refetch after Back is dropped by a layer that opens over it is stale too.
+    enforced_by:
+      - test: core-ui/runtime.TestRPCAddressIsOfThePaneTheControlIsIn
+      - test: core-ui/runtime.TestSaveInPaneRefreshesTheListOnClose
+      - test: core-ui/runtime.TestSaveInUpperPaneRefreshesTheLayersUnder
+      - test: core-ui/runtime.TestUncoveredStaleLayerAsksTheLeaveGuard
+      - test: core-ui/runtime.TestUncoveredStaleContentAsksNavigationGuards
+      - test: core-ui/runtime.TestUncoveredStalePageSurvivesStartingANewStack
+      - test: core-ui/runtime.TestUncoveredStaleLayerRetriesSupersededRefresh
+      - test: core-ui/runtime.TestUncoveredStaleLayerFallsBackWhenItsRefetchFails
+  - id: poll-waits-for-an-open-confirm
+    rule: A data-cui-poll region whose control has its confirm dialog open is not replaced until the dialog closes, so the answer still reaches the control that asked.
+    enforced_by:
+      - test: core-ui/runtime.TestPolledRegionWaitsForAnOpenConfirm
+  - id: off-screen-poll-waits
+    rule: A data-cui-poll region more than 200px outside the viewport is not fetched, and the tick that came due while it was away fetches once the region comes near.
+    enforced_by:
+      - test: core-ui/runtime.TestPoll_PausesOffScreen
+  - id: static-page-starts-no-poll-or-action
+    rule: On a page whose html carries data-cui-static, no data-cui-poll region or widget poll arms a timer, and action.request shows the needs-server notice and resolves false without a request.
+    enforced_by:
+      - test: core-ui/runtime.TestStaticPageStartsNoPollOrAction
+      - test: core-ui/runtime.TestLivePageStillPollsAndActs
+  - id: scroll-store-persists-per-gesture
+    rule: The router writes its scroll store to sessionStorage once per scroll gesture, on scrollend, and whenever the page goes hidden, so a reloaded page, or a background tab the browser discards, keeps its position even where scrollend never fires.
+    enforced_by:
+      - test: core-ui/runtime.TestScrollPersistsOncePerGesture
+      - test: core-ui/runtime.TestReloadRestoresScrollWithoutScrollEnd
+  - id: the-address-follows-the-page
+    rule: An RPC writes the address it names, by header or attribute, once its whole answer is read and nothing newer owns the control, just before the signal is set. An answer that breaks off or does not parse leaves the address as it was, and so does one that ends while a navigation loads, or when the address is not that of the page or the intercept layer the control was in, or that layer shows other content or loads some, since the address is then that of what the reader went to. When the request went out does not matter, nor what the reader opened and closed meanwhile. A control in a widget is in the layer the widget was opened from, also by an answer, until that layer closes. A write that the browser refuses, by an exception or by leaving the history entry as it was, shows the toast runtime.address_failed, since a reload or a copied link would then show an earlier state. An embed, which shares the history of the page around it, writes none.
+    enforced_by:
+      - test: core-ui/runtime.TestRPCAddressFollowsWhatThePageShows
+      - test: core-ui/runtime.TestRPCAddressStaysWithTheReader
+      - test: core-ui/runtime.TestRPCAddressIsOfThePaneTheControlIsIn
+      - test: core-ui/runtime.TestRPCInAnEmbedWritesNoAddress
+  - id: a-save-keeps-the-readers-place
+    rule: A plain form whose redirect names the page it is on, under any query, leaves the reader at their scroll position; a redirect to another page starts at its top.
+    enforced_by:
+      - test: core-ui/runtime.TestSPAFormBackToItsPageKeepsTheReadersPlace
+  - id: no-hard-navigation
+    rule: Navigation goes through the client router; nothing assigns location.href or reloads the page to move between pages or to refresh one.
+    enforced_by:
+      - contract: GOFASTR1802
+    applies:
+      - framework/gallery/
+      - framework/i18nui/
+      - framework/sdkdocs/
+      - framework/ui/
+      - framework/uihost/
+      - battery/
+      - examples/
+      - internal/testapps/
+      - cmd/gofastr/
+  - id: sse-is-push-only
+    rule: Server-sent events travel on the single /__gofastr/sse bus and carry only background events (presence, collaboration, sub-second updates), never the answer to a user action; passive freshness polls with data-cui-poll.
+    enforced_by:
+      - contract: GOFASTR1803
+    judge: Does this change deliver the result of a user action over SSE, or open an EventSource outside the /__gofastr/sse bus and dev-mode reload tooling?
+    applies:
+      - framework/
+      - battery/
+      - examples/
+      - internal/testapps/
+      - cmd/gofastr/
+  - id: rpc-is-not-background-push-demand
+    rule: A data-island identity alone never loads or opens SSE; data-cui-push explicitly subscribes a background push consumer to the one bus, and the offline banner also requests it. Leaving the final subscriber closes the stream and returning reopens it with the current session.
+    enforced_by:
+      - test: core-ui/runtime.TestRPCOnlyIslandNeverDemandsSSE
+      - test: core-ui/runtime.TestSSEFollowsMarkerChangesInPlace
+      - test: core-ui/runtime.TestSSE_IslandSwapLoadsComponentCSS
+      - test: core-ui/runtime.TestSSEClosesAndReopensAcrossNavigation
+      - test: core-ui/runtime.TestPushSubscribersReconnectAcrossNavigation
+      - test: core-ui/runtime.TestNeededModules_SSEOpensOnPushTargets
+  - id: hidden-page-holds-no-stream
+    rule: Between pagehide and pageshow a page holds no event stream; a DOM scan, a rejoin or a pending retry in that window opens none, and pageshow from the back/forward cache opens one.
+    enforced_by:
+      - test: core-ui/runtime.TestSSEClosesStreamOnHardNav
+      - test: core-ui/runtime.TestSSERetriesBackOffWithJitter
+      - test: framework/uie2e.TestLiveE2E_RealServerTwoSessions
+  - id: tabs-share-one-stream
+    rule: Tabs whose stream address carries the same tab tag hold one event stream between them, in sight or not; one tab holds it, joined to the addresses all of them follow, and posts its frames over a BroadcastChannel, and each tab applies only entries, clears, refusals and stale marks of addresses it follows. When the holder closes or is frozen, or answers nothing for three seconds while a tab in sight asks, another opens a stream, whose ready frame makes every page read again. The holder answers from a timer, since a frozen page still hears the channel. A tab whose request failed hears of it, though the open stream lives on. A page with a data-cui-push island, an address without the tag, a tab whose addresses pass the join bounds beside the others' and a browser without BroadcastChannel hold a stream of their own.
+    enforced_by:
+      - test: core-ui/live.TestLiveTabsShareOneStream
+      - test: core-ui/live.TestLiveTabsOutliveTheOneHoldingTheStream
+      - test: core-ui/live.TestLiveTabsOutliveAHolderChangingPage
+      - test: core-ui/live.TestLiveTabTakesOverFromAFrozenOne
+      - test: core-ui/live.TestLiveTabTakesOverFromOneTheBrowserFroze
+      - test: core-ui/live.TestLiveTabAloneAsksAgainAfterAFreeze
+      - test: core-ui/live.TestLiveTabTriesAgainAfterAFailedRequest
+      - test: core-ui/live.TestLiveTabsHearOnlyWhatTheyFollow
+      - test: core-ui/live.TestLiveTabPastTheJoinBoundHoldsItsOwnStream
+      - test: core-ui/live.TestLiveTabWithAPushedIslandHoldsItsOwnStream
+      - test: core-ui/live.TestLiveTabOutOfSightKeepsTheStream
+  - id: only-one-viewers-tabs-share
+    rule: The tab tag is a MAC over the user id, the tenant and the digest of the sign-in session, and a page of a user whose sign-in has no digest, or with presence, carries none. A stream whose request does not match its tag says so in its ready frame, and the tabs that asked for it stop sharing before any of them applies a frame of it. A partial answer names the tag of who asked in X-Gofastr-Tab, and a page it names another viewer for leaves the shared stream, applies no more of its frames and drops what it had cached or fetched ahead.
+    enforced_by:
+      - test: framework/uihost.TestTabTagNamesOneViewer
+      - test: framework/uihost.TestStreamOfAnotherViewerSaysMoved
+      - test: battery/auth.TestSessionMiddlewareNamesTheSignIn
+      - test: core-ui/live.TestLiveTabsPartWhenTheViewerMoved
+      - test: core-ui/live.TestLiveTabDropsFramesForTheViewerBefore
+      - test: framework/uihost.TestPartialNamesItsViewer
+      - test: framework/uie2e.TestLiveE2E_ASignInInsideTheAppLeavesTheSharedStream
+      - test: framework/uie2e.TestViewerE2E_AShellChangeDropsThePagesOfTheViewerBefore
+      - test: core-ui/runtime.TestInterceptLateAnswerNamesNoViewer
+  - id: no-list-math-in-js
+    rule: Pagination, sort and filter are computed on the server; the runtime only follows the links and swaps the regions the server returns.
+    judge: Does this change compute a page, a sort order or a filter result in JavaScript instead of asking the server?
+    applies:
+      - framework/gallery/
+      - framework/i18nui/
+      - framework/sdkdocs/
+      - framework/ui/
+      - framework/uihost/
+      - battery/
+      - examples/
+      - internal/testapps/
+      - cmd/gofastr/
+  - id: scheme-meta-follows-the-choice
+    rule: The color-scheme bootstrap sets the color-scheme meta to the forced mode when the reader chose one and to light dark while the page follows the OS.
+    enforced_by:
+      - test: framework/ui.TestThemeChoiceSetsSchemeAndMeta
+  - id: toggle-stores-no-mode-the-os-shows
+    rule: A theme-toggle cycle step that lands on the scheme the OS already shows stores no choice, so the page keeps following the OS.
+    enforced_by:
+      - test: framework/ui.TestThemeCycleStoresNoChoiceTheOSShows
+    applies:
+      - framework/headless/navigation.js
+  - id: held-clicks-keep-their-order
+    rule: A click the transition module holds because it landed on <html> during a view transition is delivered before any later click is handled, so the page the user clicked last is the page shown, and it is delivered with the pointer shape it had, so the page a held mouse click lands on paints no focus ring.
+    enforced_by:
+      - test: core-ui/runtime.TestHeldClickNeverLandsAfterALaterClick
+      - test: core-ui/runtime.TestHeldClickKeepsPointerModality
+  - id: press-during-a-transition-still-clicks
+    rule: A mouse press that lands on <html> because a view transition is running and is released after the transition ends still clicks the element under it; pressed and released over different elements, it clicks the nearest element that holds both, as the browser would.
+    enforced_by:
+      - test: core-ui/runtime.TestPressDuringATransitionStillClicks
+  - id: anchored-popover-is-on-the-top-layer
+    rule: An anchored popover widget's root is a manual popover while open, so it shows above whatever is already in the top layer, still placed beside its trigger by the module; it leaves the top layer when the widget closes, so a hydrated root that is only re-hidden rises above later layers when it reopens, a root that a page swap re-attaches rises again, and one a closing dialog hands back to <body> is placed again, which closes it once its trigger left with the dialog, so it is never left open and undrawn out of the top layer; a showPopover that throws drops the popover attribute so the root still draws, and a browser without the Popover API is never asked about :popover-open, so the popover is still placed.
+    enforced_by:
+      - test: core-ui/runtime.TestAnchoredPopoverOpensAboveTheTopLayer
+      - test: core-ui/runtime.TestHydratedPopoverReopensAboveALaterPopover
+      - test: core-ui/runtime.TestReattachedPopoverRisesAgain
+      - test: core-ui/runtime.TestPopoverInAClosingDialogClosesWithIt
+      - test: core-ui/runtime.TestPopoverTheBrowserWillNotRaiseStillDraws
+      - test: core-ui/runtime.TestPopoverWithoutThePopoverAPIIsStillPlaced
+  - id: one-manual-popover-step
+    rule: The kernel's _raise is the one step that shows an element as a manual popover and drops the popover attribute when showPopover throws, and the popover module, headless-feedback's toast stack and headless-disclosure's anchored panel each call it; no runtime or headless module carries its own copy.
+    enforced_by:
+      - test: core-ui/runtime.TestRaiseIsTheOneManualPopoverStep
+      - test: core-ui/runtime.TestPopoverTheBrowserWillNotRaiseStillDraws
+      - test: framework/ui.TestToastStackTheBrowserWillNotRaiseStillDraws
+      - test: framework/ui.TestPopupPanelTheBrowserWillNotRaiseStillDraws
+    applies:
+      - framework/headless/feedback.js
+      - framework/headless/disclosure.js
+  - id: anchored-popover-goes-with-its-trigger
+    rule: A trigger inside an open auto popover (a phone sheet) holds the anchored popover inside that popover, so a click in it neither light-dismisses the sheet nor drops focus behind it, and the anchored popover closes when the sheet does and goes back to <body>, even when the sheet closed while the popover was still loading; a modal dialog nearer the trigger keeps the root the widget runtime mounted inside it, live; opened again from outside any auto popover, a root a closed one still holds goes back to <body>. The screen cache never saves a root the sheet holds, and after a navigation a trigger that is not an open popover's anchor loses its open marks, so a Back to the page brings back neither a copy of the popover nor a trigger drawn as open; a trigger the navigation kept on the page (shared chrome) keeps its open popover and its marks. After a client navigation, an anchored popover whose trigger left the page closes. While open, an anchored popover is hidden while its trigger is scrolled out of view or clipped by a box that scrolls, and shown again when the trigger comes back, unless it holds focus, which keeps it drawn until focus has settled outside it (a window switch keeps it; the root takes focus on a click on its text); hidden, it still closes on Escape or a click outside. A trigger removed from the page or no longer laid out closes it at once, without a scroll, also when it was already out of view. Closing or anchoring it to another trigger stops watching the old trigger, and closing clears the hidden state.
+    enforced_by:
+      - test: core-ui/runtime.TestPopoverInsideASheetStaysWithTheSheet
+      - test: core-ui/runtime.TestPopoverMovedIntoASheetIsNotCachedWithThePage
+      - test: core-ui/runtime.TestPopoverOpenedAsItsSheetClosesStaysClosed
+      - test: core-ui/runtime.TestPopoverWithItsTriggerInSharedChromeKeepsItsMarks
+      - test: core-ui/runtime.TestPopoverHidesWhileItsTriggerIsClippedOut
+      - test: core-ui/runtime.TestPopoverHidesWhileItsTriggerIsScrolledOffThePage
+      - test: core-ui/runtime.TestPopoverClosesWhenItsTriggerIsRemoved
+      - test: core-ui/runtime.TestPopoverClosedWhileHiddenOpensDrawn
+      - test: core-ui/runtime.TestPopoverReadsTheLatestTriggerChange
+      - test: core-ui/runtime.TestPopoverClosedStopsWatchingItsTrigger
+      - test: core-ui/runtime.TestPopoverReanchoredStopsWatchingTheOldTrigger
+      - test: core-ui/runtime.TestPopoverHoldingFocusStaysDrawn
+      - test: core-ui/runtime.TestPopoverClosedWhileHiddenOpensDrawnUnanchored
+      - test: core-ui/runtime.TestPopoverEscapedWithFocusInsideOpensDrawn
+      - test: core-ui/runtime.TestPopoverClosesWhenItsHiddenTriggerIsRemoved
+      - test: core-ui/runtime.TestPopoverLeavesNoSizeWatchOnItsOldTrigger
+      - test: core-ui/runtime.TestPopoverHidesInAnEmptyClippingBox
+      - test: core-ui/runtime.TestNavigationAwayFromTheTriggerClosesThePopover
+      - test: core-ui/runtime.TestPopoverInADialogInsideASheetStaysLive
+  - id: escape-waits-for-widgetfocus
+    rule: An Escape pressed while a modal or popover is open and the demand-loaded widgetfocus module has not registered yet is handed to that module once it loads, so it closes the top layer instead of being lost, unless a layer opened or closed in between; an Escape that belongs to an IME is never forwarded.
+    enforced_by:
+      - test: core-ui/runtime.TestEscapeBeforeFocusModuleLoadsClosesModal
+      - test: core-ui/runtime.TestHeldEscapeSkipsALaterLayer
+      - test: core-ui/check.TestLintKeyGuard_Repo
+      - test: kiln/integration.TestBrowser_EscClosesModals
+  - id: widget-trigger-says-what-is-open
+    rule: After every client navigation every data-cui-open trigger's aria-expanded is set from whether its widget is open, so a page that Back replays from the screen cache, saved before a navigation closed its modal, popover or panel, does not announce a closed widget as expanded, and a panel that stayed open across the navigation is still announced as expanded, its trigger included when the navigation fetched it fresh with no aria-expanded.
+    enforced_by:
+      - test: core-ui/runtime.TestModalTriggerIsNotExpandedAfterBack
+      - test: core-ui/runtime.TestFetchedTriggerOfAnOpenPanelSaysExpanded
+      - test: core-ui/runtime.TestPopoverMovedIntoASheetIsNotCachedWithThePage
+  - id: modal-widget-is-a-native-dialog
+    rule: A backdrop'd widget with default chrome is a <dialog> opened with showModal(), so Tab and assistive tech never reach the page behind it from the moment it opens; a close request (Escape, the back gesture) or a scrim click dismisses it through the one dismiss path only when the widget allows it, a scrim click only when the press started on the scrim, a non-modal widget opened over it mounts inside it so it is not inert, and a modal opened from inside it stacks on top and closes alone.
+    enforced_by:
+      - test: core-ui/widget.TestModalChromeIsADialog
+      - test: core-ui/runtime.TestModalWidgetOpensAsNativeDialog
+      - test: core-ui/runtime.TestTabBeforeFocusModuleStaysInDialog
+      - test: core-ui/runtime.TestDialogEscapeClosesWithoutFocusModule
+      - test: core-ui/runtime.TestDialogBackdropClickCloses
+      - test: core-ui/runtime.TestPanelOverDialogMountsInside
+      - test: core-ui/runtime.TestStackedDialogsCloseOneAtATime
+  - id: confirm-closes-in-the-closing-task
+    rule: A closed confirm dialog is removed, its answer resolved and focus handed back in the task that closed it, whatever closed it (a button, Escape, close(), requestClose).
+    enforced_by:
+      - test: core-ui/runtime.TestConfirmTeardownRunsInTheClosingTask
+      - test: core-ui/runtime.TestConfirmInsideModalWidgetOwnsKeyboard
+  - id: confirm-asks-once-whatever-the-form-holds
+    rule: One confirm dialog is open at a time. A second ask is declined and leaves the first one's data-cui-confirming mark in place, and a form with controls named like its own methods is still asked about and submitted.
+    enforced_by:
+      - test: core-ui/runtime.TestConfirmAsksOneAtATime
+      - test: core-ui/runtime.TestConfirmAsksAFormWithNamedControls
+  - id: an-unasked-question-still-submits
+    rule: A form whose data-cui-confirm-if question is not asked submits on every press, whether the confirm module came with that press or was in already. The submit goes out in a later task than the event it follows.
+    enforced_by:
+      - test: core-ui/runtime.TestConfirmIfSubmitsAFormOnceLoaded
+  - id: refresh-leaves-unheld-focus-alone
+    rule: refresh() on a page where nothing holds focus moves none, so the browser draws no focus ring round the whole page.
+    enforced_by:
+      - test: framework/uihost.TestBrowserZoneRedrawsThePageOnce
+  - id: route-constraints-match-server
+    rule: Navigation, route prefetch and intercept selection test typed parameters against the server router's constraints on decoded segment values; a constraint mismatch falls through to the next route.
+    enforced_by:
+      - test: core-ui/runtime.TestTypedSegmentPicksServerRoute
+      - test: core-ui/runtime/hosttest.TestHoverPrefetchUsesServerRouteConstraints
+  - id: background-fetches-yield
+    rule: A scheduled poll tick (data-cui-poll and a widget's state poll) and a visible or eager prefetch ask for priority 'low'; a hover prefetch, a widget's pollNow after its own RPC and the refresh when a hidden tab becomes visible keep the default, since the user is waiting on them.
+    enforced_by:
+      - test: core-ui/runtime.TestPollFetchIsLowPriority
+      - test: core-ui/runtime.TestWidgetPollFetchIsLowPriority
+      - test: core-ui/runtime.TestPrefetchPriorityFollowsIntent
+  - id: refusal-read-from-one-polite-region
+    rule: A refused form submission is read from the one cui-form-errors region (role=status, aria-live=polite), one sentence per refused field (its label, a radio's group legend, a colon, its messages), every live node it places has an id the control is described by and is no alert of its own, and a successful retry or a client navigation empties the region.
+    enforced_by:
+      - test: core-ui/runtime.TestRefusalIsReadFromOnePoliteRegion
+      - test: core-ui/runtime.TestRefusalNamesTheGroupAndClearsOnNavigation
+      - test: core-ui/runtime.TestRuntimeModule_FormErrors
+  - id: a-refusal-is-shown-once-where-it-can-be-fixed
+    rule: A refusal that names no field is the last line of a form the reader types into, and a toast only when that line is out of sight or the form is just a button; a refused field loses its mark, its description and its message once the reader changes it, unless the browser or the field's own check still refuses the value, and the other fields keep theirs.
+    enforced_by:
+      - test: core-ui/runtime.TestRefusalNamingNoFieldStaysInTheForm
+      - test: core-ui/runtime.TestAChangedFieldLosesItsRefusal
+      - test: core-ui/runtime.TestAChangedFieldKeepsAnotherChecksMark
+  - id: autogrow-defers-to-field-sizing
+    rule: Where CSS.supports reports field-sizing content, the textarea module sets field-sizing content on each autogrow textarea, with its rows and cols as minimum block and inline size, the inline one capped at its container, so an empty one keeps its rendered size, and measures nothing after (no inline height, no ResizeObserver); elsewhere its scrollHeight fallback grows it, a hidden textarea included.
+    enforced_by:
+      - test: core-ui/runtime.TestAutogrowUsesFieldSizing
+      - test: core-ui/runtime.TestHiddenTextareaGrowsOnReveal
+  - id: nav-location-enforces-same-origin
+    rule: Both the plain navigator and the envelope navigator refuse a cross-origin X-Gofastr-Location before touching history, currentPath, or fetching the target.
+    enforced_by:
+      - test: core-ui/runtime.TestNavLocationRefusesCrossOrigin
+  - id: locale-alternates-stay-same-origin
+    rule: The active-link module's locale-switcher sweep falls back to the root path when unlocalizing the pathname yields a double-slash or backslash prefix and writes only same-origin hrefs.
+    enforced_by:
+      - test: core-ui/runtime.TestLocaleAlternatesStaySameOrigin
+  - id: match-prefix-true-is-the-bare-flag
+    rule: A link's data-cui-match-prefix value of "true" means the same as an empty one, so the link's own href is the prefix; any other non-empty value is the prefix.
+    enforced_by:
+      - test: core-ui/runtime.TestMatchPrefixTrueReadsAsTheBareFlag
+      - test: core-ui/runtime.TestMatchPrefixAttributeValueWinsOverHref
+  - id: credentialed-rpc-refuses-redirects
+    rule: The kernel page fetch (fetchPage), server-action POST (_serverActionFor), kiln tool POST, desktop bridge POST, and embed grant refresh fetch pass redirect error so cookies, CSRF tokens, grants, and request bodies never follow a redirect.
+    enforced_by:
+      - test: core-ui/runtime.TestCredentialedFetchRefusesRedirects
+  - id: choice-rpc-keeps-its-selection
+    rule: A click on a radio or checkbox carrying data-cui-rpc is dispatched without cancelling the click, on the page and in a mounted widget alike, since a cancelled click makes the browser put the previous choice back; a radio that another one replaced before the rpc module arrived is not sent.
+    enforced_by:
+      - test: core-ui/runtime.TestChoiceRPCKeepsItsSelection
+  - id: refused-rpc-choice-goes-back
+    rule: A radio or checkbox whose data-cui-rpc click is refused, redirected or unanswered, whose data-cui-confirm question is declined, or whose rpc or confirm module is missing, goes back to the newest choice the server accepted or has yet to answer, else to the rendered one, and fires change (with rpc.js also input). A choice made since stays, one that a later request of the form sends too waits for that answer, one dispatched on input stays, and one whose request a newer one on its signal replaced counts as accepted unless the newer one sends it too. Going back is not an edit, so a save of the form out meanwhile still does what follows a save. A save that resets its form makes what the reset shows the accepted choice, over any request still out. A control swapped in since is not touched, and a second click while a question loads is not an answer to it. The accepted choice is kept in rpc.js, not in defaultChecked, which a form reset reads.
+    enforced_by:
+      - test: core-ui/runtime.TestRefusedCheckableRPCGoesBack
+      - test: core-ui/runtime.TestConfirmedCheckableRPC
+      - test: core-ui/runtime.TestCheckableRPCInAnyOrder
+      - test: core-ui/runtime.TestChoiceRPCKeepsItsSelection
+  - id: safe-rpc-omits-csrf-header
+    rule: Safe GET and HEAD data-cui-rpc dispatches omit X-CSRF-Token while unsafe write methods attach the page meta token.
+    enforced_by:
+      - test: core-ui/runtime.TestSafeRPCOmitsCSRFHeader
+  - id: state-changing-runtime-fetches-forward-csrf
+    rule: Every state-changing fetch from a runtime or behaviour module reads document.querySelector('meta[name="csrf-token"]') per fetch and forwards it in the X-CSRF-Token request header (while safe GET/HEAD dispatches omit it).
+    enforced_by:
+      - test: core-ui/runtime.TestSafeRPCOmitsCSRFHeader
+    judge: Does this change add or modify a state-changing fetch in a runtime or behaviour module without reading meta[name="csrf-token"] and sending X-CSRF-Token?
+  - id: a-double-press-saves-once
+    rule: A form emptied by data-cui-rpc-reset ignores a press within 250 ms of the reset while nothing was typed since, so the second press of a double click is not a save of an empty form.
+    enforced_by:
+      - test: core-ui/runtime.TestSecondPressAfterAResetSendsNothing
+      - test: core-ui/runtime.TestNamedControlsLetTheFormFinish
+  - id: a-lost-answer-is-not-a-refusal
+    rule: A plain form that got no answer toasts runtime.submit_failed with runtime.submit_lost under it, and the toast stays until it is closed, because the save may have gone through.
+    enforced_by:
+      - test: core-ui/runtime.TestPlainTransportAbortSurfacesFailure
+  - id: forms-answer-offline
+    rule: A page with a data-cui-spa form, a data-cui-confirm or a leave guard fetches rpc and confirm while it is idle, so that a press after the connection dropped still asks, says runtime.submit_offline and leaves the page and its words where they are.
+    enforced_by:
+      - test: framework/ui.TestFormsAnswerOffline
+    judge: Does this change add a module that a press on a form needs first and that is fetched only by that press?
+  - id: a-redrawn-form-keeps-its-redirect
+    rule: A plain form follows the redirect of its own save even when a live region redrew without it before the answer; a navigation or a newer save still wins.
+    enforced_by:
+      - test: core-ui/runtime.TestPlainFormRefusesCrossOriginAssign
+  - id: plain-form-redirect-stays-same-origin
+    rule: The plain-form submit bridge refuses a cross-origin response URL instead of passing it to location.assign.
+    enforced_by:
+      - test: core-ui/runtime.TestPlainFormRefusesCrossOriginAssign
+  - id: adopted-css-is-single-sink
+    rule: "Constructable Stylesheet adoption (new CSSStyleSheet, replaceSync, adoptedStyleSheets) is confined to _adoptPartialCSS in core-ui/runtime/frag/nav.js and slices strictly by the server-framed X-Gofastr-CSS UTF-16 prefix length before HTML parsing; no shipped JS reads DOM-carried data-cui-css, and unsupported browsers fall back to a single /__gofastr/comp-bundle.css link ahead of #cui-app-css."
+    enforced_by:
+      - test: core-ui/check.TestLintAdoptedStylesSinks_RepoIsClean
+      - test: framework/uihost.TestPartialInlineCSS_BrowserStrictCSPZeroRequestsAndCascade
+      - test: framework/uihost.TestPartialInlineCSS_PlainNavSlicesCSSPrefix
+      - test: framework/uihost.TestPartialInlineCSS_HTMLInjectionCannotForgeAdoptedCSS
+      - test: framework/uihost.TestPartialInlineCSS_FallbackToSingleBundleLink
+  - id: inline-bundle-seeds-before-observing
+    rule: The runtime seeds the SSR inline bundle before observing body mutations, so a synchronous head script never fetches component sheets twice.
+    enforced_by:
+      - test: core-ui/runtime.TestInlineBundleLoadsNoLink
+  - id: envelope-seeds-prototype-named-globals
+    rule: Envelope navigation and cached replay seed first-seen prototype-named globals such as toString and valueOf as own slots rather than resolving inherited Object.prototype functions.
+    enforced_by:
+      - test: core-ui/runtime.TestEnvelopeSeedsPrototypeNamedGlobals
+  - id: selectors-escape-interpolation
+    rule: Dynamic runtime CSS selectors escape interpolated values and SSE subscription anchors match both the push marker and island ID.
+    enforced_by:
+      - test: core-ui/runtime.TestSelectorInterpolationEscaped
+  - id: stale-chrome-skips-next-page
+    rule: Navigating away while a widget chrome or stylesheet fetch is in flight drops the stale answer so it never mounts on the next page.
+    enforced_by:
+      - test: core-ui/runtime.TestStaleChromeSkipsNextPage
+decisions:
+  - id: anchored-popover-placement-stays-in-script
+    date: 2026-11-28
+    status: accepted
+    decision: The anchored popover joins the top layer as a manual popover but keeps the module's script placement and arrow; CSS anchor positioning waits until anchored container queries ship in Safari and Firefox, and then replaces the script outright.
+    rejected:
+      - option: position-area and position-try-fallbacks now, the script kept for browsers without them.
+        why: The arrow points at the trigger from the side the popover took, and only anchored container queries tell CSS which fallback the browser chose; with them in Chromium alone, two placers would have to agree on every side and clamp.
+      - option: Leave the popover out of the top layer.
+        why: A menu, toast stack or tooltip already in the top layer covered it, and the top layer is the part that changes what a reader can see and reach.
+    upholds: [anchored-popover-is-on-the-top-layer]
+  - id: pass-through-trusted-types-policy
+    date: 2026-11-21
+    status: accepted
+    decision: The 'gofastr' policy passes HTML and script URLs through unchanged (createHTML and createScriptURL are String), each core sink calls the kernel's _html or _scriptURL, and a module calls NS._html?.(s) ?? s so it still runs beside an older kernel.
+    rejected:
+      - option: Sanitize in createHTML.
+        why: The runtime's own writes carry markup the app's server rendered, and updateHTML and fetchPage write their caller's string, which the docs require to be trusted HTML; a sanitizer would cost bytes and break that markup. The policy's job is to make a plain string at a sink throw, not to judge what the runtime is handed.
+      - option: A default policy.
+        why: A browser hands every plain string from any script to the default policy, so a pass-through one would accept injected strings and the enforcement would protect nothing.
+      - option: Keep _html and _scriptURL private to the kernel's closure.
+        why: Demand modules and the headless behaviours are separate scripts that load after the kernel, so they reach the policy through window.__gofastr; the wrappers are documented as internal and the lint checks every framework sink's whole value.
+      - option: Refuse script URLs that are not same-origin paths.
+        why: Every runtime script URL is built from a fixed /__gofastr/ prefix and a name the loader already pins, and the check cost 29 bytes at level 1 in a core already at its window.
+    upholds: [sinks-go-through-the-trusted-types-policy]
+  - id: poll-before-push
+    date: 2026-11-15
+    status: accepted
+    decision: Passive freshness (dashboards, counters, statuses) polls with data-cui-poll; SSE is the last rung.
+    rejected:
+      - option: Push every change over SSE.
+        why: It holds a connection per tab and needs fanout across replicas, for updates nobody needs within a second.
+    upholds: [sse-is-push-only]
+  - id: unplaceable-held-click-is-dropped
+    date: 2026-11-16
+    status: accepted
+    decision: A held click that still hit-tests to <html> when a later click forces delivery is dropped.
+    rejected:
+      - option: Keep it queued and deliver it when the transition covering it finishes.
+        why: It would land after the later click and override it, which is the order inversion held-clicks-keep-their-order forbids.
+    revisit_if: A held click must reach a control whose effect does not depend on order, such as a toggle.
+    upholds: [held-clicks-keep-their-order]
+  - id: escape-forwarded-not-inlined
+    date: 2026-11-16
+    status: accepted
+    decision: The widgets module keeps one document keydown listener that, while widgetfocus has not registered and a layer is open, loads it and hands it the Escape; the Escape logic itself stays in widgetfocus.
+    rejected:
+      - option: Move the Escape handler into the widgets module.
+        why: It moves the whole handler and its foreign-dialog check into a module already past its gzip goal, where the forwarder adds one line.
+      - option: Hold the modal hidden until widgetfocus has loaded.
+        why: Every first open would wait an extra request before it shows.
+    upholds: [escape-waits-for-widgetfocus]
+  - id: modal-scroll-lock-stays-on-the-root
+    date: 2026-11-17
+    status: accepted
+    decision: A <dialog> modal keeps the owner-refcounted lock on <html> (NS.doc.lockScroll) and adds overscroll-behavior contain on the dialog.
+    rejected:
+      - option: 'overscroll-behavior contain alone, as #701 suggested.'
+        why: It only stops scroll chaining out of a scrollable dialog; a wheel over the scrim or over a dialog too short to scroll still scrolls the page behind.
+      - option: A CSS :root:has(dialog:modal) rule.
+        why: The widget sheet can land after showModal(), so the page scrolls until it does, and drawers and the pane host already share the refcounted lock.
+    upholds: [modal-widget-is-a-native-dialog]
+  - id: confirm-teardown-watches-the-open-attribute
+    date: 2026-11-16
+    status: accepted
+    decision: The confirm module tears its dialog down from a MutationObserver on the dialog's open attribute.
+    rejected:
+      - option: Tear down on the dialog's close event.
+        why: Chromium fires close with the next animation frame, so under load the closed dialog stayed in the page and the answer waited 300 to 900 ms in headless Chrome.
+    upholds: [confirm-closes-in-the-closing-task]
+  - id: one-manual-popover-step
+    date: 2026-11-30
+    status: accepted
+    decision: The show-as-manual-popover step with its refusal drop lives once, as the kernel's _raise; headless-tooltip and framework/dev's overlay stay off _raise because both keep the popover attribute on a refused show.
+    rejected:
+      - option: Keep a copy in each module because each loads on its own.
+        why: Every runtime module and headless behaviour is loaded by the kernel's loadModule, so the kernel is always there first; the cost is 50 bytes of core gzip, itemised in the core budget.
+      - option: Have headless-tooltip call _raise too.
+        why: A tooltip keeps its popover attribute when a show is refused and stays closed until the next hover or focus, because the upgrade turned the sheet's hover reveal off; dropping the attribute would change that, so its show is a different step.
+      - option: Have the dev layout layer call _raise.
+        why: framework/dev's overlay hides and re-shows its host to stay on top and keeps the attribute on a refusal; it is a dev tool, not a runtime module.
+    revisit_if: A module that raises a manual popover can load without the kernel.
+    upholds: [one-manual-popover-step]
+  - id: carve-demand-modules-never-raise-core-budget
+    date: 2026-12-19
+    status: accepted
+    decision: When the core runtime gzip budget trips, carve features into demand-loaded modules rather than raising the budget, keeping core near TCP's initial congestion window while pinning typical-page (core plus widgets) weight too.
+    rejected:
+      - option: Raise coreGoalGZ or move core code into widgets without a combined budget.
+        why: Pushing core past the initial congestion window costs an extra round trip on cold loads, and moving bytes into widgets without a typical-page budget hides real page bloat.
+    revisit_if: Transport defaults raise the initial congestion window across supported networks.
+    upholds: [runtime.bundle/served-code-is-minified]

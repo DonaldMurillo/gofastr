@@ -1,86 +1,61 @@
-// Package jsonredact runs a text redactor over the string values of a
-// JSON document.
-//
-// A regex run on serialized JSON sees escapes, not text: a match can
-// swallow a string's closing quote or start inside a < escape, and
-// the payload it leaves behind no longer parses. Redacting each decoded
-// string and encoding it again keeps the document valid whatever the
-// pattern matches. Everything outside the changed strings is kept byte
-// for byte, so field order and numbers are untouched.
+// Package jsonredact runs a text redactor over the decoded string values of a JSON document.
 package jsonredact
 
 import "encoding/json"
 
-// Strings applies redact to every string literal in doc (object keys
-// included) and returns the rewritten document. ok is false when doc is
-// not valid JSON; the caller decides what to do with such a payload.
-func Strings(doc []byte, redact func(string) string) (out []byte, ok bool) {
+// Strings applies redact to every string in doc, object keys included; ok is false when doc is not valid JSON.
+func Strings(doc []byte, redact func(string) string) ([]byte, bool) {
 	return Members(doc, func(_, s string) string { return redact(s) })
 }
 
-// Members is Strings with the member name in view: redact receives, for
-// a string that is an object member's value, the member's name as key,
-// and "" for every other string (object keys and array elements). A
-// redactor matching NAME=value text cannot see {"NAME": "value"}, where
-// the name and the value are two strings; key lets it judge the value
-// by the name it sits under.
-func Members(doc []byte, redact func(key, s string) string) (out []byte, ok bool) {
+// Members is Strings that also passes the member name as key for a member's string value, and "" for every other string.
+func Members(doc []byte, redact func(key, s string) string) ([]byte, bool) {
 	if !json.Valid(doc) {
 		return nil, false
 	}
-	out = make([]byte, 0, len(doc))
-	// valueKey names the member whose value comes next; expectValue is
-	// set from a member name until the value's first byte.
+	out := make([]byte, 0, len(doc))
 	var valueKey string
 	expectValue := false
 	for i := 0; i < len(doc); {
 		if doc[i] != '"' {
 			if expectValue && !isJSONSpace(doc[i]) && doc[i] != ':' {
-				// The value is an object, array, number or literal.
 				expectValue, valueKey = false, ""
 			}
-			out = append(out, doc[i])
-			i++
+			out, i = append(out, doc[i]), i+1
 			continue
 		}
-		// doc is valid JSON, so a quote outside a string opens a literal
-		// and the literal ends at the next unescaped quote.
-		j := i + 1
-		for doc[j] != '"' {
-			if doc[j] == '\\' {
-				j++
-			}
-			j++
-		}
-		lit := doc[i : j+1]
-		i = j + 1
-		var s string
-		if err := json.Unmarshal(lit, &s); err != nil {
+		repl, next, ok := rewriteString(doc, i, &expectValue, &valueKey, redact)
+		if !ok {
 			return nil, false
 		}
-		key := ""
-		if expectValue {
-			key = valueKey
-			expectValue, valueKey = false, ""
-		} else if isMemberName(doc, i) {
-			expectValue, valueKey = true, s
-		}
-		r := redact(key, s)
-		if r == s {
-			out = append(out, lit...)
-			continue
-		}
-		enc, err := json.Marshal(r)
-		if err != nil {
-			return nil, false
-		}
-		out = append(out, enc...)
+		out, i = append(out, repl...), next
 	}
 	return out, true
 }
-
-// isMemberName reports whether the string literal that ended just before
-// doc[i] is an object member's name: the next non-space byte is a colon.
+func rewriteString(doc []byte, i int, expectValue *bool, valueKey *string, redact func(key, s string) string) ([]byte, int, bool) {
+	j := i + 1
+	for ; doc[j] != '"'; j++ {
+		if doc[j] == '\\' {
+			j++
+		}
+	}
+	lit, next := doc[i:j+1], j+1
+	var s string
+	if json.Unmarshal(lit, &s) != nil {
+		return nil, 0, false
+	}
+	key := ""
+	if *expectValue {
+		key, *expectValue, *valueKey = *valueKey, false, ""
+	} else if isMemberName(doc, next) {
+		*expectValue, *valueKey = true, s
+	}
+	if r := redact(key, s); r != s {
+		enc, err := json.Marshal(r)
+		return enc, next, err == nil
+	}
+	return lit, next, true
+}
 func isMemberName(doc []byte, i int) bool {
 	for ; i < len(doc); i++ {
 		if !isJSONSpace(doc[i]) {
@@ -89,7 +64,4 @@ func isMemberName(doc []byte, i int) bool {
 	}
 	return false
 }
-
-func isJSONSpace(c byte) bool {
-	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
-}
+func isJSONSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }

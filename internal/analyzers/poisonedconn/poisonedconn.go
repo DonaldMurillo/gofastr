@@ -1,67 +1,25 @@
-// Package poisonedconn catches a session reset on a pinned *sql.Conn
-// whose failure sends the connection back to the pool still holding the
-// session state it was meant to clear.
-//
-// The bug: code pins a connection (db.Conn) to hold session state — a
-// Postgres advisory lock, an explicit BEGIN, a SET — and clears it before
-// conn.Close. But conn.Close does not end the session; it returns the
-// connection to the pool. When the clearing statement fails, the next
-// borrower inherits the lock, the open transaction, or the setting:
-//   - a8ba13471: core/migrate's withLeasedLock dropped the error of
-//     `SELECT pg_advisory_unlock($1)` on its pinned conn. A NoTransaction
-//     migration that ran its own BEGIN and failed inside it leaves the
-//     session in an aborted transaction, which refuses the unlock, so the
-//     migration lock stayed held by a pooled connection for the life of
-//     the process and every other replica waited on it;
-//   - 4d8705a8b: framework/cron's PostgresAdvisoryLease dropped the same
-//     unlock's error (its comment claimed the next statement closes the
-//     session; it does not), so a cancelled or timed-out unlock left the
-//     leader lock held and no other replica could lead.
-//
-// It fires on Exec/Query/QueryRow (and their Context forms) on a
-// *sql.Conn whose SQL is a constant (or a fmt.Sprintf with a constant
-// format) that resets session state — pg_advisory_unlock(_all),
-// RESET, SET (not SET LOCAL or SET TRANSACTION), session-scoped
-// set_config(…, false), DISCARD, UNLISTEN, ROLLBACK — when:
-//   - nothing in the enclosing function retires the connection: no
-//     `conn.Raw(func(any) error { return driver.ErrBadConn })` on the same
-//     conn, directly or through a package-local helper the conn is handed
-//     to. That covers the dropped error (`_, _ = conn.ExecContext(…)`) and
-//     the error branch that only logs before conn.Close;
-//   - or the statement is pg_advisory_unlock run through Exec: the
-//     function returns false (not an error) when the session does not
-//     hold the lock, and Exec discards it.
-//
-// The fix spelling (a8ba13471, 4d8705a8b):
+// Package poisonedconn reports a session reset (an advisory unlock, RESET,
+// SET, set_config, DISCARD, UNLISTEN, ROLLBACK) on a pinned *sql.Conn
+// when nothing retires the connection if the reset fails: conn.Close
+// returns it to the pool still holding the lock, transaction or setting.
+// Retire it on failure, and read pg_advisory_unlock's boolean result:
 //
 //	var released bool
 //	err := conn.QueryRowContext(ctx, "SELECT pg_advisory_unlock($1)", key).Scan(&released)
 //	if err != nil || !released {
 //		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 //	}
-//
-// Returning driver.ErrBadConn from Raw makes database/sql close the
-// driver connection instead of pooling it; ending the session releases
-// its locks and discards its transaction.
-//
-// Silent postures, deliberately:
-//   - *sql.Tx and *sql.DB: a Tx's rollback ends with the Tx, and a DB
-//     statement runs on whatever connection the pool picks — there is no
-//     pinned session to poison;
-//   - statements that set nothing up for the next borrower: SET LOCAL and
-//     SET TRANSACTION (transaction-scoped), and every statement outside
-//     the reset list (BEGIN, a SELECT, DDL);
-//   - SQL the analyzer cannot read as a constant;
-//   - _test.go files.
 package poisonedconn
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
 	"regexp"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/astx"
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/pathflow"
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/types/typeutil"
 )
@@ -86,9 +44,6 @@ var (
 	setRE       = regexp.MustCompile(`(?i)^\s*SET\s+(\w+)`)
 )
 
-// resets reports whether sql clears or sets session state a pooled
-// connection would carry to its next borrower, and whether it is an
-// advisory unlock.
 func resets(sql string) (reset, unlock bool) {
 	if unlockRE.MatchString(sql) {
 		return true, true
@@ -108,30 +63,21 @@ func resets(sql string) (reset, unlock bool) {
 
 func run(pass *analysis.Pass) (any, error) {
 	retirers := retireHelpers(pass)
+	named := namedBadConnFuncs(pass)
 	for _, f := range pass.Files {
-		if strings.HasSuffix(pass.Fset.Position(f.Pos()).Filename, "_test.go") {
+		if pathflow.IsTestFile(pass, f) {
 			continue
 		}
-		for _, d := range f.Decls {
-			fd, ok := d.(*ast.FuncDecl)
-			if !ok || fd.Body == nil {
-				continue
+		for _, fn := range astx.AllFuncs(f) {
+			if body := astx.BodyOf(fn); body != nil {
+				check(pass, body, retirers, named)
 			}
-			check(pass, fd.Body, retirers)
-			ast.Inspect(fd.Body, func(n ast.Node) bool {
-				if lit, ok := n.(*ast.FuncLit); ok {
-					check(pass, lit.Body, retirers)
-				}
-				return true
-			})
 		}
 	}
 	return nil, nil
 }
 
-// check reports the reset calls body makes itself (not inside nested
-// literals, which are checked on their own).
-func check(pass *analysis.Pass, body *ast.BlockStmt, retirers map[*types.Func]int) {
+func check(pass *analysis.Pass, body *ast.BlockStmt, retirers map[*types.Func]int, named map[*types.Func]bool) {
 	ast.Inspect(body, func(n ast.Node) bool {
 		if _, ok := n.(*ast.FuncLit); ok {
 			return false
@@ -158,7 +104,7 @@ func check(pass *analysis.Pass, body *ast.BlockStmt, retirers map[*types.Func]in
 				sel.Sel.Name, fix)
 			return true
 		}
-		if retiresIn(pass, body, conn, retirers) {
+		if retiresIn(pass, body, conn, retirers, named, call) {
 			return true
 		}
 		pass.Reportf(call.Pos(), "poisonedconn: %q on the pinned %s can fail, and nothing here retires the connection when it does; conn.Close returns it to the pool still holding the session state this statement was meant to clear: %s",
@@ -178,8 +124,6 @@ func firstLine(s string) string {
 	return s
 }
 
-// sqlArg is the statement text: the first string-typed argument after
-// an optional context, as a constant or a fmt.Sprintf constant format.
 func sqlArg(pass *analysis.Pass, call *ast.CallExpr) (string, bool) {
 	for _, arg := range call.Args {
 		t := pass.TypesInfo.TypeOf(arg)
@@ -208,9 +152,16 @@ func isConn(t types.Type) bool {
 	return astx.IsNamed(p.Elem(), "database/sql", "Conn")
 }
 
-// retiresIn reports a retire of conn in body: conn.Raw handed a literal
-// that returns driver.ErrBadConn, or conn passed to a retire helper.
-func retiresIn(pass *analysis.Pass, body *ast.BlockStmt, conn string, retirers map[*types.Func]int) bool {
+func retiresIn(pass *analysis.Pass, body *ast.BlockStmt, conn string, retirers map[*types.Func]int, named map[*types.Func]bool, call *ast.CallExpr) bool {
+	spans := successOnlySpans(pass, body, call, errIDsOf(pass, body, call))
+	inSpan := func(pos token.Pos) bool {
+		for _, s := range spans {
+			if s.from <= pos && pos < s.to {
+				return true
+			}
+		}
+		return false
+	}
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
@@ -218,14 +169,18 @@ func retiresIn(pass *analysis.Pass, body *ast.BlockStmt, conn string, retirers m
 			return !found
 		}
 		if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && sel.Sel.Name == "Raw" &&
-			types.ExprString(sel.X) == conn && isConn(pass.TypesInfo.TypeOf(sel.X)) && len(call.Args) == 1 && returnsBadConn(pass, call.Args[0]) {
-			found = true
-			return false
+			types.ExprString(sel.X) == conn && isConn(pass.TypesInfo.TypeOf(sel.X)) && len(call.Args) == 1 && returnsBadConn(pass, call.Args[0], named) {
+			if !inSpan(call.Pos()) {
+				found = true
+				return false
+			}
 		}
 		if fn, ok := typeutil.Callee(pass.TypesInfo, call).(*types.Func); ok {
 			if i, ok := retirers[fn]; ok && i < len(call.Args) && types.ExprString(call.Args[i]) == conn {
-				found = true
-				return false
+				if !inSpan(call.Pos()) {
+					found = true
+					return false
+				}
 			}
 		}
 		return true
@@ -233,14 +188,21 @@ func retiresIn(pass *analysis.Pass, body *ast.BlockStmt, conn string, retirers m
 	return found
 }
 
-// returnsBadConn: a func literal whose body returns driver.ErrBadConn.
-func returnsBadConn(pass *analysis.Pass, e ast.Expr) bool {
-	lit, ok := ast.Unparen(e).(*ast.FuncLit)
-	if !ok {
-		return false
+func returnsBadConn(pass *analysis.Pass, e ast.Expr, named map[*types.Func]bool) bool {
+	switch e := ast.Unparen(e).(type) {
+	case *ast.FuncLit:
+		return bodyReturnsBadConn(pass, e.Body)
+	case *ast.Ident:
+		if fn, ok := pass.TypesInfo.Uses[e].(*types.Func); ok {
+			return named[fn]
+		}
 	}
+	return false
+}
+
+func bodyReturnsBadConn(pass *analysis.Pass, body *ast.BlockStmt) bool {
 	found := false
-	ast.Inspect(lit.Body, func(n ast.Node) bool {
+	ast.Inspect(body, func(n ast.Node) bool {
 		ret, ok := n.(*ast.ReturnStmt)
 		if !ok {
 			return true
@@ -257,9 +219,250 @@ func returnsBadConn(pass *analysis.Pass, e ast.Expr) bool {
 	return found
 }
 
-// retireHelpers maps the package's functions that retire a *sql.Conn
-// parameter (Raw returning driver.ErrBadConn on it) to that parameter's
-// index.
+func namedBadConnFuncs(pass *analysis.Pass) map[*types.Func]bool {
+	out := map[*types.Func]bool{}
+	for _, f := range pass.Files {
+		for _, d := range f.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok || fd.Body == nil {
+				continue
+			}
+			if obj, ok := pass.TypesInfo.Defs[fd.Name].(*types.Func); ok && bodyReturnsBadConn(pass, fd.Body) {
+				out[obj] = true
+			}
+		}
+	}
+	return out
+}
+
+func errIDsOf(pass *analysis.Pass, body *ast.BlockStmt, call *ast.CallExpr) map[types.Object]bool {
+	out := map[types.Object]bool{}
+	if call == nil {
+		return out
+	}
+	var best *ast.AssignStmt
+	ast.Inspect(body, func(n ast.Node) bool {
+		if as, ok := n.(*ast.AssignStmt); ok && as.Pos() <= call.Pos() && call.End() <= as.End() {
+			if best == nil || as.Pos() > best.Pos() {
+				best = as
+			}
+		}
+		return true
+	})
+	if best == nil {
+		return out
+	}
+	lhs := best.Lhs
+	for i, r := range best.Rhs {
+		if r.Pos() > call.Pos() || call.End() > r.End() {
+			continue
+		}
+		if len(best.Lhs) == len(best.Rhs) {
+			lhs = best.Lhs[i : i+1]
+		}
+	}
+	for _, l := range lhs {
+		if id, ok := l.(*ast.Ident); ok && id.Name != "_" {
+			if v, ok := pass.TypesInfo.ObjectOf(id).(*types.Var); ok && isErrNamed(v) {
+				out[v] = true
+			}
+		}
+	}
+	return out
+}
+
+func isErrNamed(v *types.Var) bool {
+	if _, ok := v.Type().Underlying().(*types.Interface); !ok {
+		return false
+	}
+	return v.Name() == "err" || v.Name() == "e" || strings.HasSuffix(v.Name(), "Err") || strings.Contains(v.Name(), "err")
+}
+
+type span struct{ from, to token.Pos }
+
+func successOnlySpans(pass *analysis.Pass, body *ast.BlockStmt, call *ast.CallExpr, errIDs map[types.Object]bool) []span {
+	if call == nil || len(errIDs) == 0 {
+		return nil
+	}
+	var out []span
+	var walk func(stmts []ast.Stmt, after bool)
+	tailOnly := func(st *ast.IfStmt, thenOnly, elseOnly bool) bool {
+		thenOK := thenOnly || diverges(pass, st.Body)
+		elseOK := elseOnly || st.Else != nil && diverges(pass, st.Else)
+		return thenOK && elseOK
+	}
+	walk = func(stmts []ast.Stmt, after bool) {
+		for i, st := range stmts {
+			if containsNode(st, call) && st.Pos() <= call.Pos() && call.End() <= st.End() {
+				after = true
+			}
+			switch st := st.(type) {
+			case *ast.IfStmt:
+				applies := after || containsNode(st.Init, call) || containsNode(st.Cond, call)
+				var thenOnly, elseOnly bool
+				if applies && mentionsErr(pass, st.Cond, errIDs) {
+					thenOnly = impliesNil(pass, st.Cond, errIDs)
+					elseOnly = forcedByErr(pass, st.Cond, errIDs)
+				}
+				if thenOnly {
+					out = append(out, span{st.Body.Pos(), st.Body.End()})
+				}
+				walk(st.Body.List, applies)
+				if st.Else != nil {
+					if elseOnly {
+						out = append(out, span{st.Else.Pos(), st.Else.End()})
+					}
+					switch e := st.Else.(type) {
+					case *ast.BlockStmt:
+						walk(e.List, applies)
+					case *ast.IfStmt:
+						walk([]ast.Stmt{e}, applies)
+					}
+				}
+				if i+1 < len(stmts) && tailOnly(st, thenOnly, elseOnly) &&
+					!gotoInto(pass, st, stmts[i+1].Pos(), stmts[len(stmts)-1].End()) {
+					out = append(out, span{stmts[i+1].Pos(), stmts[len(stmts)-1].End()})
+				}
+			case *ast.ForStmt:
+				walk(st.Body.List, after)
+			case *ast.RangeStmt:
+				walk(st.Body.List, after)
+			case *ast.SwitchStmt:
+				for _, cc := range st.Body.List {
+					if cc, ok := cc.(*ast.CaseClause); ok {
+						walk(cc.Body, after)
+					}
+				}
+			case *ast.TypeSwitchStmt:
+				for _, cc := range st.Body.List {
+					if cc, ok := cc.(*ast.CaseClause); ok {
+						walk(cc.Body, after)
+					}
+				}
+			case *ast.SelectStmt:
+				for _, cc := range st.Body.List {
+					if cc, ok := cc.(*ast.CommClause); ok {
+						walk(cc.Body, after)
+					}
+				}
+			case *ast.BlockStmt:
+				walk(st.List, after)
+			case *ast.LabeledStmt:
+				walk([]ast.Stmt{st.Stmt}, after)
+			}
+		}
+	}
+	walk(body.List, false)
+	return out
+}
+
+func mentionsErr(pass *analysis.Pass, cond ast.Expr, errIDs map[types.Object]bool) bool {
+	found := false
+	ast.Inspect(cond, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok {
+			if obj := pass.TypesInfo.Uses[id]; obj != nil && errIDs[obj] {
+				found = true
+			}
+		}
+		return !found
+	})
+	return found
+}
+
+func impliesNil(pass *analysis.Pass, e ast.Expr, errIDs map[types.Object]bool) bool {
+	return errForces(pass, e, errIDs, true)
+}
+
+func forcedByErr(pass *analysis.Pass, e ast.Expr, errIDs map[types.Object]bool) bool {
+	return errForces(pass, e, errIDs, false)
+}
+
+func errForces(pass *analysis.Pass, e ast.Expr, errIDs map[types.Object]bool, nilSide bool) bool {
+	either, both, cmp := token.LAND, token.LOR, token.EQL
+	if !nilSide {
+		either, both, cmp = token.LOR, token.LAND, token.NEQ
+	}
+	switch t := ast.Unparen(e).(type) {
+	case *ast.UnaryExpr:
+		if t.Op == token.NOT {
+			return errForces(pass, t.X, errIDs, !nilSide)
+		}
+	case *ast.BinaryExpr:
+		switch t.Op {
+		case either:
+			return errForces(pass, t.X, errIDs, nilSide) || errForces(pass, t.Y, errIDs, nilSide)
+		case both:
+			return errForces(pass, t.X, errIDs, nilSide) && errForces(pass, t.Y, errIDs, nilSide)
+		case cmp:
+			return isErrID(pass, t.X, errIDs) && isNil(t.Y) || isNil(t.X) && isErrID(pass, t.Y, errIDs)
+		}
+	}
+	return false
+}
+
+func isErrID(pass *analysis.Pass, e ast.Expr, errIDs map[types.Object]bool) bool {
+	id, ok := ast.Unparen(e).(*ast.Ident)
+	return ok && errIDs[pass.TypesInfo.Uses[id]]
+}
+
+func isNil(e ast.Expr) bool {
+	id, ok := ast.Unparen(e).(*ast.Ident)
+	return ok && id.Name == "nil"
+}
+
+func containsNode(root, target ast.Node) bool {
+	if root == nil {
+		return false
+	}
+	found := false
+	ast.Inspect(root, func(n ast.Node) bool {
+		if n == target {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+func diverges(pass *analysis.Pass, st ast.Stmt) bool {
+	switch st := st.(type) {
+	case *ast.IfStmt:
+		return diverges(pass, st.Body) && st.Else != nil && diverges(pass, st.Else)
+	case *ast.BlockStmt:
+		if len(st.List) == 0 {
+			return false
+		}
+		switch last := st.List[len(st.List)-1].(type) {
+		case *ast.ReturnStmt, *ast.BranchStmt:
+			return true
+		case *ast.ExprStmt:
+			if call, ok := last.X.(*ast.CallExpr); ok {
+				if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
+					if b, ok := pass.TypesInfo.Uses[id].(*types.Builtin); ok && b.Name() == "panic" {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+func gotoInto(pass *analysis.Pass, st ast.Stmt, from, to token.Pos) bool {
+	found := false
+	ast.Inspect(st, func(n ast.Node) bool {
+		bs, ok := n.(*ast.BranchStmt)
+		if !ok || bs.Tok != token.GOTO || bs.Label == nil {
+			return true
+		}
+		if obj := pass.TypesInfo.Uses[bs.Label]; obj != nil && from <= obj.Pos() && obj.Pos() <= to {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
 func retireHelpers(pass *analysis.Pass) map[*types.Func]int {
 	out := map[*types.Func]int{}
 	for _, f := range pass.Files {
@@ -280,7 +483,7 @@ func retireHelpers(pass *analysis.Pass) map[*types.Func]int {
 					continue
 				}
 				for _, id := range names {
-					if po := pass.TypesInfo.Defs[id]; po != nil && isConn(po.Type()) && retiresIn(pass, fd.Body, id.Name, nil) {
+					if po := pass.TypesInfo.Defs[id]; po != nil && isConn(po.Type()) && retiresIn(pass, fd.Body, id.Name, nil, nil, nil) {
 						out[obj] = i
 					}
 					i++

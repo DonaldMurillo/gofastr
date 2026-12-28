@@ -70,6 +70,16 @@ func TestRuntimeModule_RPC(t *testing.T) {
 	}
 }
 
+func TestEnvelopeUsesSharedHTMLCheck(t *testing.T) {
+	js, ok := Module("envelope")
+	if !ok {
+		t.Fatal("envelope module not embedded")
+	}
+	if got := strings.Count(js, "htmlOnly("); got != 2 {
+		t.Errorf("shared HTML check calls = %d, want 2", got)
+	}
+}
+
 func TestRuntimeSize(t *testing.T) {
 	size := RuntimeSize()
 	if size == 0 {
@@ -171,8 +181,9 @@ func TestRuntimeModule_Widgets(t *testing.T) {
 		"widgethelpers",
 		"widgetfocus",
 		"widgetlinks",
-		// Toast response handling lives in the shared RPC demand module.
-		"NS.loadModule('rpc')",
+		// Toast response handling lives in the shared RPC demand module,
+		// reached through the kernel's page-checked _rpc bridge.
+		"NS._rpc(",
 		// #409: lifecycle events + post-swap reattach.
 		"fui:widget-open",
 		"fui:widget-close",
@@ -230,8 +241,30 @@ func TestRuntimeModule_SSE(t *testing.T) {
 			t.Errorf("sse module missing %q", want)
 		}
 	}
-	if size := ModuleSize("sse"); size > 2500 {
-		t.Errorf("sse module is %d bytes — budget is 2500", size)
+	// TestSSERetriesBackOffWithJitter pins retry policy, ownership and restore:
+	// 2603 minified bytes plus 2 bytes of clearance. The pushed fragment is
+	// written through the Trusted Types policy: 2621 plus 2. Live regions
+	// and fields are push targets and every frame reaches core-ui/live
+	// (TestLiveChunkGetsFramesAndIDs): 2746 plus 2. Until core-ui/live
+	// loads, the connection's first frame stays queued ahead of the
+	// last three live frames (TestLiveChunkGetsFramesAndIDs): 2786 plus 2.
+	// A stream joins the channel addresses core-ui/live names, opens the
+	// new stream before closing the old on a set change, and makes channel
+	// followers push targets once that module can name them, replacing
+	// the queued first frame (TestLiveSetChangeIsMakeBeforeBreak,
+	// TestLiveChannelsArePushTargetsOnceLiveCanJoin): 3140 plus 2.
+	// A rejoin whose old stream fails before it answers takes over at its
+	// first live frame, and a failed rejoin's retry shares the one retry
+	// timer, so neither throws nor opens a second stream
+	// (TestLiveRejoinTakesOverWhenTheOldStreamFails, 2026-12-17): 3330
+	// plus 2. Nothing opens a stream while the page is hidden
+	// (TestSSERetriesBackOffWithJitter, 2026-12-22): 3355 plus 2. A
+	// page that may share its stream with the viewer's other tabs takes a
+	// stand-in from sse-tabs (TestLiveTabsShareOneStream, 2026-12-22):
+	// 3811 plus 2. An answer that names another viewer moves the page to
+	// that viewer's stream (2026-12-23): 3834 plus 2.
+	if size := ModuleSize("sse"); size > 3836 {
+		t.Errorf("sse module is %d bytes — budget is 3836", size)
 	}
 }
 
@@ -447,9 +480,17 @@ func TestRuntimeDocScriptBoundaryShape(t *testing.T) {
 	if navIdx == -1 {
 		t.Fatal("navigate() not found")
 	}
+	// navigate() asks about the destination it resolved (to: the
+	// path+search of its argument against the document base), so a
+	// relative "?p=2" is read in the page's own locale; the document
+	// load keeps the argument as written.
 	navBody := js[navIdx:min(navIdx+1400, len(js))]
-	if !strings.Contains(navBody, "crossesDocBoundary(path)") || !strings.Contains(navBody, "location.assign(path)") {
+	gate, push := strings.Index(navBody, "crossesDocBoundary(to)"), strings.Index(navBody, "_pushPub(path")
+	if gate == -1 || !strings.Contains(navBody, "location.assign(path)") {
 		t.Errorf("navigate() must hard-load across a document boundary; body: %q", truncate(navBody, 400))
+	}
+	if push == -1 || gate > push {
+		t.Errorf("navigate() must consult crossesDocBoundary before its history write; body: %q", truncate(navBody, 600))
 	}
 	if !strings.Contains(js, "crossesDocBoundary(path)") || !strings.Contains(js, "location.assign(path)") {
 		t.Error("loadPage has no document-boundary backstop (redirect legs and future callers rely on it)")
@@ -546,8 +587,8 @@ func contains(s, substr string) bool {
 }
 
 // TestRuntimeSignalAriaLiveContract pins the source-level contract that
-// the runtime injects role="status" aria-live="polite" aria-atomic="true"
-// onto every [data-cui-signal] node. Two integration points must exist:
+// the runtime injects role="status" and aria-atomic="true" onto text-mode
+// [data-cui-signal] nodes, without redundant aria-live. Two integration points must exist:
 //  1. _initialPass (boot-time scan)
 //  2. gofastr:navigate handler (post-SPA-nav scan)
 //
@@ -570,7 +611,7 @@ func TestRuntimeSignalAriaLiveContract(t *testing.T) {
 	if !contains(js, `role":"status"`) && !contains(js, `role","status`) && !contains(js, `setAttribute('role','status'`) && !contains(js, `setAttribute("role","status"`) {
 		t.Error(`runtime missing setAttribute('role','status') in signal aria injection`)
 	}
-	// Must set aria-live="polite".
+	// Must set aria-live="polite" when an existing role has no live semantics.
 	if !contains(js, `aria-live`) {
 		t.Error(`runtime missing aria-live attribute in signal aria injection`)
 	}

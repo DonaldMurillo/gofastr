@@ -27,36 +27,62 @@ func init() {
 // A UIHost can mount legacy App.Register screens or use registrations
 // whose patterns are computed at runtime and absent from the route table.
 func HasScreens(p *contracts.Pass) bool {
+	if nativeDesktop(p) {
+		return false
+	}
 	for _, r := range Routes(p).Routes {
 		if r.Screen {
 			return true
 		}
 	}
 	for _, src := range p.AppFiles() {
-		f, ok := p.AST(src.Rel)
-		if ok && importsAny(f, "core/static") {
-			for _, entry := range []string{"static/index.html", "pages/index.html", "public/index.html"} {
-				if _, err := os.Stat(filepath.Join(p.Root, entry)); err == nil {
-					return true
-				}
-			}
-		}
-		if !ok || !importsAny(f, "framework/uihost") {
-			continue
-		}
-		aliases := importAliases(f)
-		found := false
-		ast.Inspect(f, func(n ast.Node) bool {
-			if _, ok := qualifiedCall(n, aliases, "framework/uihost", "New"); ok {
-				found = true
-			}
-			return !found
-		})
-		if found {
+		if f, ok := p.AST(src.Rel); ok && hostsPages(p.Root, f) {
 			return true
 		}
 	}
 	return false
+}
+
+// A native desktop window uses UIHost internally but has no public browser origin.
+func nativeDesktop(p *contracts.Pass) bool {
+	for _, src := range p.AppFiles() {
+		if filepath.Dir(src.Rel) != "." {
+			continue
+		}
+		f, ok := p.AST(src.Rel)
+		if !ok || !importsAny(f, "battery/desktop/native") {
+			continue
+		}
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if ok && fn.Name.Name == "main" && callsNew(fn, importAliases(f), "battery/desktop/native") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hostsPages(root string, f *ast.File) bool {
+	if importsAny(f, "core/static") {
+		for _, entry := range []string{"static/index.html", "pages/index.html", "public/index.html"} {
+			if _, err := os.Stat(filepath.Join(root, entry)); err == nil {
+				return true
+			}
+		}
+	}
+	return importsAny(f, "framework/uihost") && callsNew(f, importAliases(f), "framework/uihost")
+}
+
+func callsNew(node ast.Node, aliases map[string]string, pkg string) bool {
+	found := false
+	ast.Inspect(node, func(n ast.Node) bool {
+		if _, ok := qualifiedCall(n, aliases, pkg, "New"); ok {
+			found = true
+		}
+		return !found
+	})
+	return found
 }
 
 func runSEO(p *contracts.Pass) ([]contracts.Diagnostic, error) {
@@ -83,6 +109,10 @@ func runSEO(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 	if audit.Source != p.SEOSource() {
 		return missingSEO(p, "app source changed after the public page audit")
 	}
+	return auditFindings(p, audit)
+}
+
+func auditFindings(p *contracts.Pass, audit contracts.SEOAudit) ([]contracts.Diagnostic, error) {
 	var out []contracts.Diagnostic
 	if audit.Unexpanded > 0 {
 		out = append(out, contracts.Diagnostic{RuleID: contracts.RuleSEOCoverage, File: contracts.SEOFile,
@@ -95,32 +125,11 @@ func runSEO(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 			return nil, fmt.Errorf("invalid or duplicate SEO audit path %q", page.Path)
 		}
 		seen[page.Path] = true
-		finding := func(id, msg string) {
-			out = append(out, contracts.Diagnostic{RuleID: id, File: contracts.SEOFile,
-				Message: page.Path + ": " + msg, Evidence: map[string]string{"route": page.Path}})
+		findings, err := pageFindings(p, page)
+		if err != nil {
+			return nil, err
 		}
-		if page.Problem != "" {
-			finding(contracts.RuleSEOUnreachable, page.Problem)
-			continue
-		}
-		// Performance applies even when a public page opts out of indexing.
-		out = append(out, checkVitals(p, page)...)
-		for _, id := range seoChecks {
-			passed, checked := page.Checks[id]
-			if !checked {
-				return nil, fmt.Errorf("incomplete SEO audit for %q, rerun gofastr verify", page.Path)
-			}
-			if page.Excluded && (id == contracts.RuleSEODescription || id == contracts.RuleSEOCanonical || id == contracts.RuleSEOSitemap) {
-				// An intentional exclusion proves none of these checks.
-				continue
-			}
-			if passed {
-				p.RecordCovered(id, page.Path)
-			} else {
-				rule, _ := contracts.LookupRule(id)
-				finding(id, rule.Title)
-			}
-		}
+		out = append(out, findings...)
 	}
 	return out, nil
 }
@@ -163,4 +172,35 @@ func missingSEO(p *contracts.Pass, reason string) ([]contracts.Diagnostic, error
 		return nil, fmt.Errorf("%s. Run gofastr verify from the app directory or set GOFASTR_SEO_URL", reason)
 	}
 	return []contracts.Diagnostic{{RuleID: contracts.RuleSEOCoverage, File: contracts.SEOFile, Message: reason}}, nil
+}
+
+func pageFindings(p *contracts.Pass, page contracts.SEOPage) ([]contracts.Diagnostic, error) {
+	var out []contracts.Diagnostic
+	finding := func(id, msg string) {
+		out = append(out, contracts.Diagnostic{RuleID: id, File: contracts.SEOFile,
+			Message: page.Path + ": " + msg, Evidence: map[string]string{"route": page.Path}})
+	}
+	if page.Problem != "" {
+		finding(contracts.RuleSEOUnreachable, page.Problem)
+		return out, nil
+	}
+	// Performance applies even when a public page opts out of indexing.
+	out = append(out, checkVitals(p, page)...)
+	for _, id := range seoChecks {
+		passed, checked := page.Checks[id]
+		if !checked {
+			return nil, fmt.Errorf("incomplete SEO audit for %q, rerun gofastr verify", page.Path)
+		}
+		if page.Excluded && (id == contracts.RuleSEODescription || id == contracts.RuleSEOCanonical || id == contracts.RuleSEOSitemap) {
+			// An intentional exclusion proves none of these checks.
+			continue
+		}
+		if passed {
+			p.RecordCovered(id, page.Path)
+		} else {
+			rule, _ := contracts.LookupRule(id)
+			finding(id, rule.Title)
+		}
+	}
+	return out, nil
 }

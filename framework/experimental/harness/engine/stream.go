@@ -12,17 +12,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/provider"
 )
 
-// StreamCollector consumes a Provider's StreamEvent channel, publishes
-// canonical control.Events to the per-session bus, and returns a
-// summary describing what the model emitted in the turn.
-//
-// The summary feeds the loop's "decide loop-or-yield" step:
-//
-//   - If ToolUses is non-empty, the loop dispatches them and feeds
-//     ToolResults back as input.
-//   - Otherwise the loop yields (text-only response) unless
-//     FinishReason is "length" / "error", in which case the loop
-//     surfaces an Error event and yields.
+// StreamSummary is what the model sent in one provider round.
 type StreamSummary struct {
 	Text         string            // concatenated TextDelta payloads
 	Thinking     []json.RawMessage // provider-stamped thinking blocks
@@ -31,202 +21,162 @@ type StreamSummary struct {
 	FinishReason string            // raw provider finish_reason
 }
 
-// DefaultMaxStreamBytesPerTurn is the engine-level defensive cap on the
-// total bytes one provider turn may buffer: text deltas, thinking
-// blocks, and tool-call argument deltas combined. Tool results are
-// already capped per block (maxToolResultBytesPerBlock); this is the
-// same shape of bound for the provider-directed half of the
-// conversation. A hostile, compromised, or buggy endpoint (BaseURL is
-// profile-configurable) can otherwise stream a multi-gigabyte turn for
-// the full HTTP timeout and OOM the harness process. Past the cap the
-// turn fails loudly and the partial text is kept for the transcript.
-const DefaultMaxStreamBytesPerTurn = 8 << 20 // 8 MiB
+// DefaultMaxStreamBytesPerTurn caps the text, thinking and tool-argument bytes one provider round may buffer.
+const DefaultMaxStreamBytesPerTurn = 8 << 20
 
-// ErrStreamCapExceeded is returned by CollectStream when one provider
-// turn buffered more than the configured cap. The partial summary is
-// still returned alongside it so the transcript keeps what arrived.
-var ErrStreamCapExceeded = errors.New("engine: provider turn exceeded the stream buffer cap")
+var (
+	// ErrStreamCapExceeded is returned, with the partial summary, when a round passes its byte cap.
+	ErrStreamCapExceeded = errors.New("engine: provider turn exceeded the stream buffer cap")
+	// ErrStreamClosed is returned when the provider stream closed without a stop event.
+	ErrStreamClosed = errors.New("engine: provider stream closed unexpectedly")
+)
 
-// CollectStream pumps events from a Provider stream channel into the
-// per-session Bus and returns the summary when the channel closes (or
-// ctx is done). The turn is capped at DefaultMaxStreamBytesPerTurn of
-// buffered text + thinking + tool-argument bytes; use
-// [CollectStreamWithCap] for a per-engine override.
-func CollectStream(
-	ctx context.Context,
-	bus *Bus,
-	originator ids.ClientID,
-	stream <-chan provider.StreamEvent,
-) (StreamSummary, error) {
+// CollectStream is CollectStreamWithCap with DefaultMaxStreamBytesPerTurn.
+func CollectStream(ctx context.Context, bus *Bus, originator ids.ClientID, stream <-chan provider.StreamEvent) (StreamSummary, error) {
 	return CollectStreamWithCap(ctx, bus, originator, stream, DefaultMaxStreamBytesPerTurn)
 }
 
-// CollectStreamWithCap is CollectStream with an explicit per-turn byte
-// cap. maxBytes <= 0 means DefaultMaxStreamBytesPerTurn.
-func CollectStreamWithCap(
-	ctx context.Context,
-	bus *Bus,
-	originator ids.ClientID,
-	stream <-chan provider.StreamEvent,
-	maxBytes int,
-) (StreamSummary, error) {
+// CollectStreamWithCap publishes a provider stream to bus and returns its summary; maxBytes <= 0 means DefaultMaxStreamBytesPerTurn.
+func CollectStreamWithCap(ctx context.Context, bus *Bus, originator ids.ClientID, stream <-chan provider.StreamEvent, maxBytes int) (StreamSummary, error) {
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxStreamBytesPerTurn
 	}
-	var (
-		summary     StreamSummary
-		textBuf     strings.Builder
-		curTool     *control.ToolUse
-		curToolJSON strings.Builder
-		// buffered counts the bytes this turn has accumulated across
-		// textBuf, summary.Thinking, and curToolJSON. All three grow
-		// without bound otherwise: they are fed by whatever the
-		// provider endpoint chooses to send.
-		buffered int
-		// sawTerminal records that the provider actually ended the turn
-		// (a KindStop; KindError returns from inside the loop). Without
-		// it, a channel that simply closed -- a dropped connection, a
-		// killed subprocess, a truncated SSE body -- returned the partial
-		// text with FinishReason "" and a nil error, which is exactly
-		// what a complete turn with no finish reason looks like. The
-		// caller then recorded a truncated assistant turn as finished.
-		sawTerminal bool
-	)
-	flushTool := func() {
-		if curTool != nil {
-			// Validate the accumulated JSON, and when it is not valid
-			// keep the raw bytes somewhere they can still be marshalled.
-			//
-			// The raw fragment cannot be stored as the Input directly.
-			// A truncated `{"path":"/et` is not JSON, so the moment it
-			// lands in History or a ToolCallStarted event, every later
-			// marshal of that value fails: the next provider request
-			// errors out and the session is stuck until history is
-			// trimmed by hand, and the persistence layer drops the
-			// tool-intent row instead of writing it. Wrapping the
-			// fragment in a valid object keeps the whole pipeline
-			// working AND keeps the bytes, which is what lets the model
-			// be told its call was cut off.
-			s := strings.TrimSpace(curToolJSON.String())
-			if s == "" {
-				s = "{}"
-			}
-			if !json.Valid([]byte(s)) {
-				wrapped, err := json.Marshal(map[string]string{truncatedInputKey: s})
-				if err != nil {
-					// A string always marshals; this cannot fail. Fall
-					// back to an empty object rather than storing bytes
-					// that break every downstream marshal.
-					wrapped = []byte("{}")
-				}
-				s = string(wrapped)
-			}
-			curTool.Input = json.RawMessage(s)
-			summary.ToolUses = append(summary.ToolUses, *curTool)
-			curTool = nil
-			curToolJSON.Reset()
-		}
-	}
-	// capExceeded fails the turn: publish a terminal error event, keep
-	// the partial text for the transcript, and return a loud error. The
-	// crossing delta is dropped, not partially appended -- the caller
-	// must see a bounded summary, not a capped-but-growing one.
-	capExceeded := func() (StreamSummary, error) {
-		msg := fmt.Sprintf("provider turn exceeded the per-turn stream buffer cap of %d bytes; failing the turn to bound memory (partial output kept)", maxBytes)
-		_, _ = bus.Publish(control.Error{
-			Reason:  control.ReasonInvalidCommand,
-			Message: msg,
-		}, originator)
-		flushTool()
-		summary.Text = textBuf.String()
-		return summary, fmt.Errorf("%w: %d bytes cap", ErrStreamCapExceeded, maxBytes)
-	}
+	c := &streamCollector{bus: bus, originator: originator, maxBytes: maxBytes}
 	for {
 		select {
 		case <-ctx.Done():
-			flushTool()
-			return summary, ctx.Err()
+			c.flushTool()
+			return c.summary, ctx.Err()
 		case ev, ok := <-stream:
 			if !ok {
-				flushTool()
-				summary.Text = textBuf.String()
-				if !sawTerminal {
-					return summary, ErrStreamClosed
+				c.flushTool()
+				c.summary.Text = c.textBuf.String()
+				if !c.sawTerminal {
+					return c.summary, ErrStreamClosed
 				}
-				return summary, nil
+				return c.summary, nil
 			}
-			switch ev.Kind {
-			case provider.KindTextDelta:
-				if ev.Text == "" {
-					continue
-				}
-				if buffered+len(ev.Text) > maxBytes {
-					return capExceeded()
-				}
-				buffered += len(ev.Text)
-				textBuf.WriteString(ev.Text)
-				_, _ = bus.Publish(control.TextDelta{Text: ev.Text}, originator)
-			case provider.KindThinkingDelta:
-				if len(ev.Thinking) == 0 {
-					continue
-				}
-				if buffered+len(ev.Thinking) > maxBytes {
-					return capExceeded()
-				}
-				buffered += len(ev.Thinking)
-				summary.Thinking = append(summary.Thinking, json.RawMessage(ev.Thinking))
-				_, _ = bus.Publish(control.ThinkingDelta{Block: json.RawMessage(ev.Thinking)}, originator)
-			case provider.KindToolUseStart:
-				// Adapter has given us name + id; arguments arrive in deltas.
-				flushTool() // unusual but safe
-				if ev.ToolUse != nil {
-					tu := *ev.ToolUse
-					curTool = &tu
-				}
-			case provider.KindToolUseDelta:
-				if curTool == nil {
-					continue
-				}
-				if buffered+len(ev.InputDelta) > maxBytes {
-					return capExceeded()
-				}
-				buffered += len(ev.InputDelta)
-				curToolJSON.WriteString(ev.InputDelta)
-			case provider.KindToolUseStop:
-				flushTool()
-			case provider.KindUsage:
-				if ev.Usage != nil {
-					summary.Usage = *ev.Usage
-				}
-			case provider.KindStop:
-				summary.FinishReason = ev.FinishReason
-				sawTerminal = true
-			case provider.KindError:
-				_, _ = bus.Publish(control.Error{
-					Reason:  control.ReasonInvalidCommand,
-					Message: errOrEmpty(ev.Err),
-				}, originator)
-				flushTool()
-				summary.Text = textBuf.String()
-				return summary, ev.Err
+			if err := c.handleEvent(ev); err != nil || c.stopped {
+				return c.summary, err
 			}
 		}
 	}
 }
 
-func errOrEmpty(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
+type streamCollector struct {
+	bus                  *Bus
+	originator           ids.ClientID
+	maxBytes, buffered   int
+	summary              StreamSummary
+	textBuf, curToolJSON strings.Builder
+	curTool              *control.ToolUse
+	sawTerminal, stopped bool
 }
 
-// truncatedInputKey is the field a cut-off tool-call argument fragment is
-// preserved under. It is deliberately conspicuous: a tool receiving it
-// should refuse the call, and a model shown it can see its own arguments
-// were truncated rather than guessing from a silent empty object.
-const truncatedInputKey = "__gofastr_truncated_input"
+func (c *streamCollector) flushTool() {
+	if c.curTool == nil {
+		return
+	}
+	s := strings.TrimSpace(c.curToolJSON.String())
+	if s == "" {
+		s = "{}"
+	}
+	c.curTool.Input = validJSONOrWrapped([]byte(s))
+	c.summary.ToolUses = append(c.summary.ToolUses, *c.curTool)
+	c.curTool = nil
+	c.curToolJSON.Reset()
+}
 
-// ErrStreamClosed is returned by CollectStream when the provider
-// stream closed unexpectedly.
-var ErrStreamClosed = errors.New("engine: provider stream closed unexpectedly")
+func (c *streamCollector) fail(msg string, err error) error {
+	publishErr(c.bus, c.originator, control.ReasonInvalidCommand, msg)
+	c.flushTool()
+	c.summary.Text, c.stopped = c.textBuf.String(), true
+	return err
+}
+
+func (c *streamCollector) charge(n int) error {
+	if c.buffered+n <= c.maxBytes {
+		c.buffered += n
+		return nil
+	}
+	msg := fmt.Sprintf("provider turn exceeded the per-turn stream buffer cap of %d bytes; failing the turn to bound memory (partial output kept)", c.maxBytes)
+	return c.fail(msg, fmt.Errorf("%w: %d bytes cap", ErrStreamCapExceeded, c.maxBytes))
+}
+
+func (c *streamCollector) handleEvent(ev provider.StreamEvent) error {
+	switch ev.Kind {
+	case provider.KindTextDelta, provider.KindThinkingDelta:
+		return c.handleContent(ev)
+	case provider.KindToolUseStart, provider.KindToolUseDelta, provider.KindToolUseStop:
+		return c.handleTool(ev)
+	case provider.KindUsage:
+		if ev.Usage != nil {
+			c.summary.Usage = *ev.Usage
+		}
+	case provider.KindStop:
+		c.summary.FinishReason, c.sawTerminal = ev.FinishReason, true
+	case provider.KindError:
+		return c.fail(fmt.Sprint(ev.Err), ev.Err)
+	}
+	return nil
+}
+
+func (c *streamCollector) handleContent(ev provider.StreamEvent) error {
+	if ev.Kind == provider.KindTextDelta {
+		if ev.Text == "" {
+			return nil
+		}
+		if err := c.charge(len(ev.Text)); err != nil {
+			return err
+		}
+		c.textBuf.WriteString(ev.Text)
+		_, _ = c.bus.Publish(control.TextDelta{Text: ev.Text}, c.originator)
+		return nil
+	}
+	if len(ev.Thinking) == 0 {
+		return nil
+	}
+	block := validJSONOrWrapped(ev.Thinking)
+	if err := c.charge(len(block)); err != nil {
+		return err
+	}
+	c.summary.Thinking = append(c.summary.Thinking, block)
+	_, _ = c.bus.Publish(control.ThinkingDelta{Block: block}, c.originator)
+	return nil
+}
+
+func (c *streamCollector) handleTool(ev provider.StreamEvent) error {
+	switch ev.Kind {
+	case provider.KindToolUseStart:
+		c.flushTool()
+		if ev.ToolUse == nil {
+			return nil
+		}
+		if err := c.charge(len(ev.ToolUse.ID) + len(ev.ToolUse.Name) + 2); err != nil {
+			return err
+		}
+		cp := *ev.ToolUse
+		c.curTool = &cp
+	case provider.KindToolUseDelta:
+		if c.curTool == nil {
+			return nil
+		}
+		if err := c.charge(len(ev.InputDelta)); err != nil {
+			return err
+		}
+		c.curToolJSON.WriteString(ev.InputDelta)
+	case provider.KindToolUseStop:
+		c.flushTool()
+	}
+	return nil
+}
+
+func validJSONOrWrapped(raw []byte) json.RawMessage {
+	if json.Valid(raw) {
+		return json.RawMessage(raw)
+	}
+	if wrapped, err := json.Marshal(map[string]string{"__gofastr_truncated_input": string(raw)}); err == nil {
+		return json.RawMessage(wrapped)
+	}
+	return json.RawMessage("{}")
+}

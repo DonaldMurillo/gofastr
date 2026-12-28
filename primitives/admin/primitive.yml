@@ -1,0 +1,115 @@
+primitive: admin
+summary: The admin battery, covering the dashboard, entity screens, the palette, the audit log and the ops pages for jobs and modules.
+code:
+  - battery/admin/
+docs:
+  - framework/docs/content/admin.md
+invariants:
+  - id: battery-asks-its-queues-once
+    rule: The admin Battery answers the deploy shape findings of its Jobs queue and its bulk jobs' queue, once when they are one queue, and nothing with neither.
+    enforced_by:
+      - test: battery/admin.TestBatteryAsksItsQueuesOnce
+  - id: attention-warns-on-failed-count
+    rule: When a watched view's count fails, the attention card warns that it could not check every watched view instead of saying nothing needs attention.
+    enforced_by:
+      - test: battery/admin.TestAttentionReportsFailedViewCount
+  - id: replay-all-names-its-bound
+    rule: The Replay failed button and its confirmation name the batch it will queue, at most maxReplayAll jobs, and the confirmation says more failed jobs will remain when there are more.
+    enforced_by:
+      - test: battery/admin.TestQueueReplayOffersBoundedBatch
+  - id: queue-keeps-page-when-counts-fail
+    rule: When the queue's Stats call fails, the Jobs page keeps the requested page offset, warns that counts and page navigation are unavailable, and draws no status counts or page links; a ?p= past math.MaxInt/limit is capped so the offset never wraps.
+    enforced_by:
+      - test: battery/admin.TestQueueKeepsPageWhenCountFails
+      - test: battery/admin.TestQueueHugePageWithoutCountsShowsNoJobs
+  - id: admin-keeps-the-app-security-headers
+    rule: Every answer under the admin prefix is no-store and carries every default security header, where a header the app's chain already set (its Content-Security-Policy included) keeps the app's value.
+    enforced_by:
+      - test: battery/admin.TestAdminKeepsTheAppSecurityHeaders
+  - id: one-new-link-gate
+    rule: The dashboard, its count fragment and the palette offer an entity's New link through one check, canCreateEntity, which needs the caller to read and to create the entity and the admin to serve its writes.
+    enforced_by:
+      - test: battery/admin.TestNewLinkNeedsReadAndCreateEverywhere
+    judge: Does this change decide whether to draw a New link for an entity anywhere other than canCreateEntity?
+  - id: read-only-view-gets-no-admin-writes
+    rule: An entity the app mounted read-only (a columned App.View) gets no admin write route, and its admin screens draw no write control.
+    enforced_by:
+      - test: battery/admin.TestReadOnlyViewGetsNoAdminWrites
+  - id: op-reports-only-what-happened
+    rule: An admin ops post audits and answers success only for a change the backend says it made, so a replay that queued nothing and a module lever the supervisor refused write no audit row and answer a refusal.
+    enforced_by:
+      - test: battery/admin.TestReplayOfAJobThatIsNotFailedDoesNothing
+      - test: battery/admin.TestReplayAllAuditsOnlyWhatItQueued
+      - test: battery/admin.TestReplayAllRefusesWhenNothingWasQueued
+      - test: battery/admin.TestRefusedModuleLeverIsNotAuditedAsDone
+      - test: battery/queue.TestReplayJobReportsWhetherItQueued
+      - test: framework.TestRevokeGrantsOfAnUnheldGrantErrors
+  - id: single-replay-is-one-queue-call
+    rule: A single replay makes one call to the queue and never reads the job list, and a queue without ReplayReporter replays and audits as a plain Replay does.
+    enforced_by:
+      - test: battery/admin.TestSingleReplayNeverScansTheFailedList
+  - id: dropped-filter-warns
+    rule: The Audit and Jobs pages warn when a decoded filter value cannot be used, including invalid UTF-8 in an Audit actor and an unknown status in Jobs.
+    enforced_by:
+      - test: battery/admin.TestAuditFilterIgnoresBadValues
+      - test: battery/admin.TestAuditFilterIgnoresInvalidActorUTF8
+      - test: battery/admin.TestUnknownFilterValueWarns
+  - id: audit-ops-cover-admin-writes
+    rule: Every op the admin's own pages write on success is one the audit filter's ?op= takes, and a module lever's op is tinted and drawn by its verb.
+    enforced_by:
+      - test: battery/admin.TestAuditOpsCoverWhatTheAdminWrites
+  - id: wildcard-change-needs-decider-allow
+    rule: Under a configured Decider, every RBAC change that moves the global wildcard (assigning or removing a role that grants "*", and granting or revoking "*" on a role through _grant or a grid save) goes through assignmentDeciderRefuses and needs DecisionAllow for "*"; an abstention or deny refuses it before anything is written.
+    enforced_by:
+      - test: battery/admin.TestWildcardRoleChangesRequireDeciderAllow
+      - test: battery/admin.TestWildcardGrantRequiresDeciderAllow
+  - id: embed-reserves-the-mounted-prefix
+    rule: ReservedEmbedPrefixes reports the prefix the battery mounted, Config.PathPrefix included, so no embed grant reaches a relocated back office.
+    enforced_by:
+      - test: battery/admin.TestReservedEmbedPrefixFollowsPathPrefix
+  - id: queued-runs-write-where-the-admin-writes
+    rule: A bound BulkJobs writes an entity under the admin's write base when the admin serves its writes, writes no entity the admin exposes read-only, and otherwise writes under the app's own REST routes.
+    enforced_by:
+      - test: battery/admin.TestBulkQueuedRunsOnCRUDOffEntity
+      - test: battery/admin.TestBulkQueuedRunsOnAppOnlyEntity
+  - id: init-refuses-what-it-cannot-draw
+    rule: Init errors, naming what is missing, on an app with no UI host, an exposed entity without Config.UI, an app page path the admin owns, and a Link whose Href is not a same-origin path.
+    enforced_by:
+      - test: battery/admin.TestInitNeedsAUIHost
+      - test: battery/admin.TestEntitiesNeedTheUI
+      - test: battery/admin.TestPageRefusesTheAdminsOwnPaths
+      - test: battery/admin.TestLinksMustBeSameOrigin
+  - id: undecodable-filter-warns
+    rule: The Audit, Jobs and Search pages warn that a filter was not applied when a narrowing query pair cannot be decoded, instead of silently listing wider.
+    enforced_by:
+      - test: battery/admin.TestUndecodablePairWarns
+  - id: only-narrowing-pairs-warn
+    rule: listfilter.DroppedNarrowing reports a dropped pair whose key does not decode or carries a ';', or whose key is one of the screen's narrowing params, and ignores an undecodable pair that narrows nothing, such as limit.
+    enforced_by:
+      - test: battery/admin.TestUndecodablePairWarns
+  - id: every-narrowing-param-is-named
+    rule: Each screen passes listfilter.DroppedNarrowing every param it narrows by - the Audit page actor, entity, op, from and to, the Jobs page status, the Search page q.
+    enforced_by:
+      - test: battery/admin.TestUndecodablePairWarns
+    judge: Does this change make an admin screen narrow by a new query param without adding it to the screen's listfilter.DroppedNarrowing call?
+decisions:
+  - id: new-link-asks-can-create-entity
+    date: 2026-11-16
+    status: accepted
+    decision: The palette calls canCreateEntity, which now asks read as well as create; the palette's own read-and-create check is removed.
+    rejected:
+      - option: Add the read check to the dashboard's copy and keep the palette's.
+        why: The two copies had already drifted, the dashboard and count fragment offering New to a caller who could create but not read, where the palette did not.
+    upholds: [one-new-link-gate]
+  - id: backend-says-nothing-happened-in-its-answer
+    date: 2026-11-16
+    status: accepted
+    decision: A backend tells the admin that nothing happened in the answer to the call that would have done it, which for a replay is queue.ReplayReporter.ReplayJob's report and for a module revoke is the supervisor's error.
+    rejected:
+      - option: Read the failed list first and replay only an id found in it.
+        why: The scan was wrong past the 10,000 failed jobs it reads, and a job replayed elsewhere between the read and the replay was still audited.
+      - option: Treat a nil from Replayable.Replay as a replay that happened.
+        why: Replay is by contract a nil no-op for a job that is not failed, so the admin audited and reported replays that queued nothing.
+      - option: Add a report to the module supervisor as well.
+        why: A revoke that removes nothing is already an error, and enable and disable set a state, so they are audited as the operator's request even when the state already held.
+    upholds: [op-reports-only-what-happened, single-replay-is-one-queue-call]

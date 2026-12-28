@@ -6,150 +6,138 @@ import (
 	"fmt"
 	"runtime"
 	"runtime/pprof"
+	"slices"
 
 	"github.com/DonaldMurillo/gofastr/core/mcp"
+	"github.com/DonaldMurillo/gofastr/framework/dev"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
 )
 
-// WithMCPIntrospection installs a set of MCP tools that expose the
-// running App's structure to an agent: registered routes, plugins,
-// batteries, app config, readiness status. Opt-in because:
-//
-//   - The tools are read-only but cumulatively reveal a lot about the
-//     app's shape (every mounted route, every loaded module, every
-//     config field). Production apps that expose MCP to untrusted
-//     callers should weigh the disclosure surface before enabling.
-//   - The framework should stay zero-config-friendly: nothing should
-//     show up on the MCP server unless the operator asked for it.
-//
-// Tools registered:
-//
-//   - app_routes:     list every (method, pattern) registered on the router.
-//   - app_plugins:    list registered plugins (name only).
-//   - app_batteries:  list registered batteries with deps + lifecycle status.
-//   - app_modules:    list modules with manifest metadata and enabled state.
-//   - app_config:     return the AppConfig snapshot (Name, JSONCase, timeouts…).
-//   - app_readiness:  run every registered readiness check and report results.
-//   - app_goroutine_leaks: count + stacks of runtime-proven leaked goroutines.
-//   - app_routines:   every registered stored routine with its ledger state.
-//   - app_unmounted:  gofastr packages compiled in as unmounted copies.
-//
-// The framework's embedded docs (framework_docs_list / framework_docs_get
-// / framework_docs_search) are a separate opt-in,
-// WithMCPTools(mcptools.Register) from framework/docs/mcptools: framework itself never
-// imports the markdown corpus, so a docs edit does not rebuild or retest
-// every package that imports framework.
-func WithMCPIntrospection() AppOption {
-	return func(a *App) {
-		a.mcpIntrospection = true
-	}
+// WithMCPIntrospection installs the read-only app_* MCP tools that report
+// the running App's routes, plugins, batteries, modules, config,
+// readiness, goroutine leaks, routines and unmounted copies.
+func WithMCPIntrospection() AppOption { return func(a *App) { a.mcpIntrospection = true } }
+
+type mcpToolSpec struct {
+	name        string
+	description string
+	schema      map[string]any
+	handler     mcp.ToolHandler
+	hints       mcp.ToolOption // per-tool annotations, after the shared options
 }
 
-func (a *App) registerIntrospectionTools() error {
-	tools := []struct {
-		name        string
-		description string
-		schema      map[string]any
-		handler     func(ctx context.Context, params map[string]any) (any, error)
-	}{
-		{
-			name:        "app_routes",
-			description: "List every HTTP route registered on the App's router. Each entry has method (GET/POST/…) and pattern (Go 1.22 ServeMux syntax). Use to discover the surface area before issuing requests.",
-			schema:      map[string]any{"type": "object"},
-			handler:     a.toolRoutes,
-		},
-		{
-			name:        "app_plugins",
-			description: "List registered plugin names in registration order. Plugins are lightweight modules: see app_batteries for heavier modules with dependency declarations.",
-			schema:      map[string]any{"type": "object"},
-			handler:     a.toolPlugins,
-		},
-		{
-			name:        "app_batteries",
-			description: "List registered batteries with their dependency declarations and initialized state. Batteries are heavyweight modules with dependency-ordered Init and optional OnStart/OnStop lifecycle.",
-			schema:      map[string]any{"type": "object"},
-			handler:     a.toolBatteries,
-		},
-		{
-			name:        "app_modules",
-			description: "List registered modules with their manifest metadata (version, description, dependencies, migration group), enabled state, and owned surface counts (routes, entities, MCP tools). Modules are batteries that carry a manifest and support runtime enable/disable.",
-			schema:      map[string]any{"type": "object"},
-			handler:     a.toolModules,
-		},
-		{
-			name:        "app_config",
-			description: "Return the current AppConfig snapshot: Name, JSONCase, DebugEndpoints, NoLLMMD, RequestTimeout, DisableRequestTimeout, and the resolved http.Server connection timeouts (read_header/read/write/idle in ms). Read-only.",
-			schema:      map[string]any{"type": "object"},
-			handler:     a.toolConfig,
-		},
-		{
-			name:        "app_readiness",
-			description: "Run every registered readiness check (the same set /readyz consults) and return per-check status. Use to verify the app is ready to serve traffic before issuing real requests.",
-			schema:      map[string]any{"type": "object"},
-			handler:     a.toolReadiness,
-		},
-		{
-			name:        "app_goroutine_leaks",
-			description: "Report goroutines the Go runtime has proven leaked — blocked forever on channels or sync primitives nothing can reach (the goroutineleak profile). Returns count plus the leaked stacks; zero is healthy, a count that grows across calls means a worker or stream is being abandoned. Read-only.",
-			schema:      map[string]any{"type": "object"},
-			handler:     a.toolGoroutineLeaks,
-		},
-		{
-			name:        "app_routines",
-			description: "List every registered stored routine (function / procedure / trigger / view-as-routine) with its name, declared dialect (empty = all), sha256 checksum of the Up body, ledger state (present | drifted | missing | skipped_for_dialect | unknown; skipped_for_dialect means the routine's declared dialect doesn't match the active DB engine), and best-effort liveness (does the object exist in pg_proc / pg_views on Postgres, unknown on SQLite). Read-only. Use to verify a routine body change has propagated, or to spot a routine the code still registers but the boot no longer applies.",
-			schema:      map[string]any{"type": "object"},
-			handler:     a.toolRoutines,
-		},
-		{
-			name:        "app_unmounted",
-			description: "List the gofastr packages this binary carries as unmounted copies (made with gofastr unmount): each with source (the upstream import path), version (the gofastr release copied, or dev) and path (the copy's import path in the app). A copy no longer receives framework fixes on upgrade. Read-only.",
-			schema:      map[string]any{"type": "object"},
-			handler:     a.toolUnmounted,
-		},
-	}
-	// Under the dev implication these tools are ungated and disclose the
-	// app's routes, config, goroutine stacks and module state. That is
-	// only safe on a loopback listener: mark them dev-implied so the bind
-	// guard withdraws them on an exposed bind, as it does battery/log's
-	// read tools. An explicit WithMCPIntrospection keeps them.
-	var opts []mcp.ToolOption
-	if a.mcpIntrospectionDevImplied {
-		opts = append(opts, mcp.WithDevImplied())
-	}
+func snapshotTool(fn func() map[string]any) mcp.ToolHandler {
+	return func(_ context.Context, _ map[string]any) (any, error) { return fn(), nil }
+}
+
+func ctxSnapshotTool(fn func(context.Context) map[string]any) mcp.ToolHandler {
+	return func(ctx context.Context, _ map[string]any) (any, error) { return fn(ctx), nil }
+}
+
+func noCtxSection(fn func() map[string]any) func(context.Context) map[string]any {
+	return func(_ context.Context) map[string]any { return fn() }
+}
+
+func (a *App) registerBuiltinTools(kind string, tools []mcpToolSpec, opts ...mcp.ToolOption) error {
 	for _, t := range tools {
-		if err := a.MCP.RegisterTool(t.name, t.description, t.schema, t.handler, opts...); err != nil {
-			return fmt.Errorf("framework: register MCP tool %q: %w", t.name, err)
+		if a.devInspect.adds(t.name) || a.skipDevEntityMCPCollision(t.name) {
+			continue
+		}
+		toolOpts := opts
+		if t.hints != nil {
+			toolOpts = append(slices.Clip(opts), t.hints)
+		}
+		if err := a.MCP.RegisterTool(t.name, t.description, t.schema, t.handler, toolOpts...); err != nil {
+			return fmt.Errorf("framework: register MCP %s %q: %w", kind, t.name, err)
 		}
 	}
 	return nil
 }
 
-// ---- handlers ------------------------------------------------------------
+func (a *App) introspectionToolOptions() []mcp.ToolOption {
+	opts := []mcp.ToolOption{readOnlyToolHints()}
+	if a.mcpIntrospectionDevImplied {
+		opts = append(opts, mcp.WithDevImplied())
+	}
+	return opts
+}
 
-func (a *App) toolRoutes(_ context.Context, _ map[string]any) (any, error) {
+func (a *App) registerIntrospectionTools() error {
+	obj := func() map[string]any { return map[string]any{"type": "object"} }
+	tools := []mcpToolSpec{
+		{
+			name:        "app_routes",
+			description: "List every HTTP route registered on the App's router. Each entry has method (GET/POST/…) and pattern (Go 1.22 ServeMux syntax). Use to discover the surface area before issuing requests.",
+			schema:      obj(),
+			handler:     snapshotTool(a.routesSnapshot),
+		},
+		{
+			name:        "app_plugins",
+			description: "List registered plugin names in registration order. Plugins are lightweight modules: see app_batteries for heavier modules with dependency declarations.",
+			schema:      obj(),
+			handler:     snapshotTool(a.pluginsSnapshot),
+		},
+		{
+			name:        "app_batteries",
+			description: "List registered batteries with their dependency declarations and initialized state. Batteries are heavyweight modules with dependency-ordered Init and optional OnStart/OnStop lifecycle.",
+			schema:      obj(),
+			handler:     snapshotTool(a.batteriesSnapshot),
+		},
+		{
+			name:        "app_modules",
+			description: "List registered modules with their manifest metadata (version, description, dependencies, migration group), enabled state, and owned surface counts (routes, entities, MCP tools). Modules are batteries that carry a manifest and support runtime enable/disable.",
+			schema:      obj(),
+			handler:     snapshotTool(a.modulesSnapshot),
+		},
+		{
+			name:        "app_config",
+			description: "Return the current AppConfig snapshot: Name, JSONCase, DebugEndpoints, NoLLMMD, RequestTimeout, DisableRequestTimeout, and the resolved http.Server connection timeouts (read_header/read/write/idle in ms). Read-only.",
+			schema:      obj(),
+			handler:     snapshotTool(a.configSnapshot),
+		},
+		{
+			name:        "app_readiness",
+			description: "Run every registered readiness check (the same set /readyz consults) and return per-check status. Use to verify the app is ready to serve traffic before issuing real requests.",
+			schema:      obj(),
+			handler:     ctxSnapshotTool(a.readinessSnapshot),
+		},
+		{
+			name:        "app_goroutine_leaks",
+			description: "Report goroutines the Go runtime has proven leaked — blocked forever on channels or sync primitives nothing can reach (the goroutineleak profile). Returns count plus the leaked stacks; zero is healthy, a count that grows across calls means a worker or stream is being abandoned. Read-only.",
+			schema:      obj(),
+			handler:     a.toolGoroutineLeaks,
+		},
+		{
+			name:        "app_routines",
+			description: "List every registered stored routine (function / procedure / trigger / view-as-routine) with its name, declared dialect (empty = all), sha256 checksum of the Up body, ledger state (present | drifted | missing | skipped_for_dialect | unknown; skipped_for_dialect means the routine's declared dialect doesn't match the active DB engine), and best-effort liveness (does the object exist in pg_proc / pg_views on Postgres, unknown on SQLite). Read-only. Use to verify a routine body change has propagated, or to spot a routine the code still registers but the boot no longer applies.",
+			schema:      obj(),
+			handler:     ctxSnapshotTool(a.routinesSnapshot),
+		},
+		{
+			name:        "app_unmounted",
+			description: "List the gofastr packages this binary carries as unmounted copies (made with gofastr unmount): each with source (the upstream import path), version (the gofastr release copied, or dev) and path (the copy's import path in the app). A copy no longer receives framework fixes on upgrade. Read-only.",
+			schema:      obj(),
+			handler:     snapshotTool(a.unmountedSnapshot),
+		},
+	}
+	return a.registerBuiltinTools("tool", tools, a.introspectionToolOptions()...)
+}
+
+func (a *App) routesSnapshot() map[string]any {
 	routes := a.router.Routes()
 	out := make([]map[string]any, 0, len(routes))
 	for _, r := range routes {
-		out = append(out, map[string]any{
-			"method":  r.Method,
-			"pattern": r.Pattern,
-		})
+		out = append(out, map[string]any{"method": r.Method, "pattern": r.Pattern})
 	}
-	return map[string]any{
-		"routes": out,
-		"count":  len(out),
-	}, nil
+	return map[string]any{"routes": out, "count": len(out)}
 }
 
-func (a *App) toolPlugins(_ context.Context, _ map[string]any) (any, error) {
+func (a *App) pluginsSnapshot() map[string]any {
 	names := a.Plugins.Names()
-	return map[string]any{
-		"plugins": names,
-		"count":   len(names),
-	}, nil
+	return map[string]any{"plugins": names, "count": len(names)}
 }
 
-func (a *App) toolBatteries(_ context.Context, _ map[string]any) (any, error) {
+func (a *App) batteriesSnapshot() map[string]any {
 	names := a.Batteries.Names()
 	out := make([]map[string]any, 0, len(names))
 	for _, n := range names {
@@ -163,13 +151,10 @@ func (a *App) toolBatteries(_ context.Context, _ map[string]any) (any, error) {
 			"initialized": entry.initialized,
 		})
 	}
-	return map[string]any{
-		"batteries": out,
-		"count":     len(out),
-	}, nil
+	return map[string]any{"batteries": out, "count": len(out)}
 }
 
-func (a *App) toolModules(_ context.Context, _ map[string]any) (any, error) {
+func (a *App) modulesSnapshot() map[string]any {
 	mods := a.Modules().List()
 	out := make([]map[string]any, 0, len(mods))
 	for _, m := range mods {
@@ -185,13 +170,10 @@ func (a *App) toolModules(_ context.Context, _ map[string]any) (any, error) {
 			"tool_count":      m.ToolCount,
 		})
 	}
-	return map[string]any{
-		"modules": out,
-		"count":   len(out),
-	}, nil
+	return map[string]any{"modules": out, "count": len(out)}
 }
 
-func (a *App) toolConfig(_ context.Context, _ map[string]any) (any, error) {
+func (a *App) configSnapshot() map[string]any {
 	return map[string]any{
 		"name":                    a.Config.Name,
 		"json_case":               string(a.Config.JSONCase),
@@ -199,22 +181,12 @@ func (a *App) toolConfig(_ context.Context, _ map[string]any) (any, error) {
 		"no_llmmd":                a.Config.NoLLMMD,
 		"request_timeout_ms":      a.Config.RequestTimeout.Milliseconds(),
 		"disable_request_timeout": a.Config.DisableRequestTimeout,
-		// The resolved connection deadlines the http.Server actually uses
-		// (defaults applied, HTTPServerTimeouts overrides honored, DisableRequestTimeout
-		// zeroing reflected). Answers "why did my handler get cut?" without guessing.
 		"http_server_timeouts_ms": a.effectiveServerTimeoutsMs(),
-	}, nil
+	}
 }
 
-// effectiveServerTimeoutsMs reports the four http.Server connection deadlines
-// after defaults and AppConfig.HTTPServerTimeouts / DisableRequestTimeout are
-// resolved, for the app_config introspection tool. Before Start the server is
-// nil, so the documented defaults are reported instead of zeros.
 func (a *App) effectiveServerTimeoutsMs() map[string]int64 {
-	rh := defaultServerReadHeaderTimeout
-	r := defaultServerReadTimeout
-	w := defaultServerWriteTimeout
-	idle := defaultServerIdleTimeout
+	rh, r, w, idle := defaultServerReadHeaderTimeout, defaultServerReadTimeout, defaultServerWriteTimeout, defaultServerIdleTimeout
 	a.serverMu.Lock()
 	if srv := a.server; srv != nil {
 		rh, r, w, idle = srv.ReadHeaderTimeout, srv.ReadTimeout, srv.WriteTimeout, srv.IdleTimeout
@@ -233,96 +205,48 @@ func (a *App) toolGoroutineLeaks(_ context.Context, _ map[string]any) (any, erro
 	if p == nil {
 		return nil, fmt.Errorf("goroutineleak profile unavailable in this runtime")
 	}
-	// Detection is GC-reachability-based; force a cycle so the report
-	// reflects now, not the last collection.
 	runtime.GC()
 	var buf bytes.Buffer
-	// debug=1 is the leak report; debug>=2 degrades to ALL goroutine
-	// stacks (leaked or not) by stdlib design.
 	if err := p.WriteTo(&buf, 1); err != nil {
 		return nil, err
 	}
-	// Bound the payload — each leaked stack is small, but a mass leak
-	// must not turn an introspection reply into a megabyte dump.
 	const maxStackBytes = 64 << 10
 	stacks := buf.String()
-	truncated := false
-	if len(stacks) > maxStackBytes {
+	truncated := len(stacks) > maxStackBytes
+	if truncated {
 		stacks = stacks[:maxStackBytes]
-		truncated = true
 	}
-	return map[string]any{
-		"count":     p.Count(),
-		"stacks":    stacks,
-		"truncated": truncated,
-	}, nil
+	return map[string]any{"count": p.Count(), "stacks": stacks, "truncated": truncated}, nil
 }
 
-func (a *App) toolReadiness(ctx context.Context, _ map[string]any) (any, error) {
-	checks := a.readinessChecks()
-	// Force verbose=false regardless of App.readinessVerbose, /readyz
-	// and /mcp may have very different trust boundaries (e.g. /readyz on
-	// a private listener vs /mcp behind authenticated tunneling), and
-	// the introspection tool must not leak raw error text (DSNs, IPs,
-	// stack fragments) just because the operator enabled verbose for
-	// the load balancer's probe.
-	resp := runReadinessChecks(ctx, checks, false)
+func (a *App) readinessSnapshot(ctx context.Context) map[string]any {
+	resp := a.probeReadiness(ctx, false)
 	out := make([]map[string]any, 0, len(resp.Checks))
-	// An app with no checks registered is not "ready", it's
-	// unconfirmed. Surface that explicitly rather than silently
-	// reporting ready=true (which would hide a wiring mistake).
-	if len(checks) == 0 {
-		return map[string]any{
-			"ready":  false,
-			"reason": "no readiness checks registered",
-			"checks": out,
-		}, nil
+	if resp.Status == "draining" {
+		return map[string]any{"ready": false, "reason": "draining", "checks": out}
 	}
-	ready := true
+	if len(resp.Checks) == 0 {
+		return map[string]any{"ready": false, "reason": "no readiness checks registered", "checks": out}
+	}
 	for _, c := range resp.Checks {
-		if c.Status != "ok" {
-			ready = false
-		}
-		entry := map[string]any{
-			"name":        c.Name,
-			"status":      c.Status,
-			"duration_ms": c.DurMS,
-		}
+		entry := map[string]any{"name": c.Name, "status": c.Status, "duration_ms": c.DurMS}
 		if c.Error != "" {
 			entry["error"] = c.Error
 		}
 		out = append(out, entry)
 	}
-	return map[string]any{
-		"ready":  ready,
-		"checks": out,
-	}, nil
+	return map[string]any{"ready": resp.Status == "ready", "checks": out}
 }
 
-// toolRoutines lists every routine the App registered (via App.Routine or
-// App.RoutinesFS) alongside the live ledger/liveness state. The intent is
-// agent self-orientation: "did the routine body change I just deployed
-// actually land?", "is there a routine the code still registers but the boot
-// skipped?", "is there an object missing in pg_proc?".
-//
-// Each entry carries: name, declared Dialect ("" = all engines), the sha256
-// checksum of the current registered Up body, ledger_state ∈
-// {present,drifted,missing,unknown}, and liveness ∈ {present,absent,unknown}.
-// ledger_state is "unknown" when no DB is wired; liveness is "unknown" on
-// SQLite (no pg_proc/pg_views) or when the catalog query errors, the tool
-// never fails, it just degrades gracefully so an agent always gets the
-// static fields.
-func (a *App) toolRoutines(ctx context.Context, _ map[string]any) (any, error) {
+func (a *App) routinesSnapshot(ctx context.Context) map[string]any {
 	registered := a.migrationRoutines
 	out := make([]map[string]any, 0, len(registered))
 
-	// No DB → return static fields + unknown ledger/liveness. The tool never
-	// fails; a degraded answer is more useful to an agent than an error.
 	if a.DB == nil {
 		for _, r := range registered {
 			out = append(out, map[string]any{
 				"name":         r.Name,
-				"dialect":      dialectStringForTool(r.Dialect),
+				"dialect":      migrate.DialectLabel(r.Dialect),
 				"checksum":     migrate.RoutineChecksum(r),
 				"ledger_state": "unknown",
 				"liveness":     "unknown",
@@ -332,13 +256,9 @@ func (a *App) toolRoutines(ctx context.Context, _ map[string]any) (any, error) {
 			"routines": out,
 			"count":    len(out),
 			"db_wired": false,
-		}, nil
+		}
 	}
 
-	// The cached dialect, filled at boot: DetectDialect probes on a
-	// background context, three 5s attempts, and held a canceled call
-	// about 15s on an exhausted pool. A failed probe leaves the ledger
-	// unread, so every state reads unknown.
 	dialect, dialectErr := a.txDialect()
 	ledger, ledgerRead := map[string]string{}, false
 	if dialectErr == nil {
@@ -349,13 +269,9 @@ func (a *App) toolRoutines(ctx context.Context, _ map[string]any) (any, error) {
 		newSum := migrate.RoutineChecksum(r)
 		entry := map[string]any{
 			"name":     r.Name,
-			"dialect":  dialectStringForTool(r.Dialect),
+			"dialect":  migrate.DialectLabel(r.Dialect),
 			"checksum": newSum,
 		}
-		// Ledger state: only meaningful when the dialect matches. A routine
-		// declared PG-only running against SQLite will never have a ledger row
-		// for this engine, report "skipped_for_dialect" so an agent doesn't
-		// read it as drift.
 		if dialectErr == nil && r.Dialect != "" && r.Dialect != dialect {
 			entry["ledger_state"] = "skipped_for_dialect"
 		} else if !ledgerRead {
@@ -377,14 +293,9 @@ func (a *App) toolRoutines(ctx context.Context, _ map[string]any) (any, error) {
 		"routines": out,
 		"count":    len(out),
 		"db_wired": true,
-	}, nil
+	}
 }
 
-// readRoutineLedger reads the routine ledger in one shot under the
-// caller's context. ok is false when the read failed: every entry then
-// reads "unknown", because an unread ledger is not an empty one and
-// "missing" would claim a routine never applied. A ledger table that does
-// not exist yet is a read that succeeded: no routine has been applied.
 func (a *App) readRoutineLedger(ctx context.Context, dialect migrate.Dialect) (map[string]string, bool) {
 	ledger := map[string]string{}
 	rows, err := a.DB.QueryContext(ctx, `SELECT name, checksum FROM gofastr_routines`)
@@ -406,16 +317,9 @@ func (a *App) readRoutineLedger(ctx context.Context, dialect migrate.Dialect) (m
 	return ledger, true
 }
 
-// probeRoutineLiveness asks the DB whether a routine object with the given
-// name currently exists. Postgres: pg_proc (functions/procedures) UNIONed
-// with pg_views (views). SQLite: there is no portable catalog query that
-// covers all routine kinds cheaply, so we report "unknown" rather than lie.
-// Any query error returns "unknown", the introspection tool degrades to the
-// static fields rather than failing.
 func (a *App) probeRoutineLiveness(ctx context.Context, name string, dialect migrate.Dialect) string {
 	switch dialect {
 	case migrate.DialectPostgres:
-		// One round-trip: pg_proc (functions + procedures) and pg_views.
 		const q = `SELECT EXISTS (
 				SELECT 1 FROM pg_proc WHERE proname = $1
 				UNION ALL
@@ -431,23 +335,105 @@ func (a *App) probeRoutineLiveness(ctx context.Context, name string, dialect mig
 		}
 		return "absent"
 	default:
-		// SQLite: sqlite_master covers views, triggers, tables, but a function
-		// or procedure body has no catalog entry (SQLite has no stored
-		// functions). Reporting "present" or "absent" off sqlite_master would
-		// be misleading for the function/procedure case, so we surface
-		// "unknown" and let ledger_state carry the water.
 		return "unknown"
 	}
 }
 
-// dialectStringForTool renders a Dialect for the MCP response. Re-implements
-// the migrate package's dialectString helper because this file lives in
-// package framework and the helper is unexported there. The two must stay in
-// sync. See TestRoutineChecksum_StableAndDifferent's sibling test
-// (framework-level) for the parity assertion.
-func dialectStringForTool(d migrate.Dialect) string {
-	if d == "" {
-		return "all"
+func (a *App) initMCPTools() error {
+	for _, register := range a.mcpRegistrars {
+		if err := register(a.MCP); err != nil {
+			return fmt.Errorf("register MCP tools: %w", err)
+		}
 	}
-	return string(d)
+	if err := a.registerAddedDevTools(); err != nil {
+		return err
+	}
+	if err := a.initMCPIntrospection(); err != nil {
+		return err
+	}
+	if err := a.initMCPControl(); err != nil {
+		return err
+	}
+	liveRegistered := false
+	if a.liveAdminIntrospection != nil {
+		if err := a.registerLiveAdminIntrospection(); err != nil {
+			return err
+		}
+		liveRegistered = true
+	}
+	for _, appCfg := range a.mcpApps {
+		if err := a.MCP.RegisterApp(appCfg); err != nil {
+			if liveRegistered {
+				a.MCP.UnregisterTool(LiveAdminIntrospectionToolName)
+			}
+			return fmt.Errorf("framework: register MCP app %q: %w", appCfg.Name, err)
+		}
+	}
+	return nil
+}
+
+func (a *App) initMCPIntrospection() error {
+	if !a.mcpIntrospection {
+		return nil
+	}
+	if err := a.registerIntrospectionTools(); err != nil {
+		if !a.mcpIntrospectionDevImplied {
+			return err
+		}
+		a.Logger().Warn("dev MCP introspection tools partially skipped", "error", err)
+	}
+	if err := a.registerContractTools(); err != nil {
+		if !a.mcpIntrospectionDevImplied {
+			return err
+		}
+		a.Logger().Warn("dev MCP contract tools partially skipped", "error", err)
+	}
+	if dev.DevMCPEnabled() {
+		a.registerDevTools()
+	}
+	return nil
+}
+
+func (a *App) registerDevTools() {
+	for _, set := range []struct {
+		name     string
+		register func() error
+	}{
+		{"contract source", a.registerLinkedContractTools}, {"loop", a.registerDevLoopTools}, {"shape", a.registerDevShapeTools}, {"inspection", a.registerDevInspectTools},
+	} {
+		if err := set.register(); err != nil {
+			a.Logger().Warn("dev MCP "+set.name+" tools partially skipped", "error", err)
+		}
+	}
+}
+
+func (a *App) registerLinkedContractTools() error {
+	if !contractAnalyzersLinked() {
+		a.Logger().Info("contracts_verify and contracts_fix are off: this binary was built without the built-in contract analyzers",
+			"fix", "start the app with gofastr dev, from a CLI at least as new as its framework, or build it with -tags gofastr_dev")
+		return nil
+	}
+	return a.registerContractDevTools()
+}
+
+func (a *App) initMCPControl() error {
+	if !a.mcpControl {
+		return nil
+	}
+	if err := a.registerControlTools(); err != nil {
+		if !a.mcpControlDevImplied {
+			return err
+		}
+		a.Logger().Warn("dev MCP control tools partially skipped", "error", err)
+	}
+	return nil
+}
+
+func readOnlyToolHints() mcp.ToolOption {
+	return mcp.WithAnnotations(mcp.Annotations{
+		ReadOnlyHint:    mcp.Bool(true),
+		DestructiveHint: mcp.Bool(false),
+		IdempotentHint:  mcp.Bool(true),
+		OpenWorldHint:   mcp.Bool(false),
+	})
 }

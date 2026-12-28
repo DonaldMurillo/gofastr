@@ -1,0 +1,76 @@
+primitive: testapps.ecommerce
+summary: "ecommerce, the app generator's flagship: a storefront of five related entities, screens, endpoints, seed data and a theme declared once in gofastr.yml and emitted into app/ (committed, and compared with the generator's output), plus hand-written files: app/ordertotals derives every order's money server-side and reads its receipt, and app/orderactions orders again and mails a receipt, both through framework/experimental/needs; app/entities/order_totals_hooks.go and order_mail.go register them, and app/screen_order_receipt.go and order_actions.go show the receipt and its buttons."
+code:
+  - internal/testapps/ecommerce/
+on_change:
+  - "app/ is generator output: change gofastr.yml or the generator and regenerate (cd internal/testapps/ecommerce && go run github.com/DonaldMurillo/gofastr/cmd/gofastr generate app gofastr.yml --force); only app/ordertotals, app/orderactions, app/entities/order_totals_hooks.go, app/entities/order_mail.go, app/order_actions.go, app/screen_order_receipt.go and the tests are edited by hand."
+  - Every order-integrity test in app/ skips under -short because it boots the storefront, and the lock tests in app/entities skip without TEST_POSTGRES_DSN, so a change to app/ordertotals, app/orderactions or app/entities/order_*.go is tested with go test ./internal/testapps/ecommerce/app/... run without -short and with TEST_POSTGRES_DSN set.
+invariants:
+  - id: totals-derived-server-side
+    rule: Every order write and every order_items write recomputes the order's subtotal (the sum of unit_price times quantity) and total (subtotal plus tax plus shipping_cost) inside the CRUD transaction, the old parent too when an item moves or is deleted, so a recompute failure fails the write and no client value is trusted.
+    enforced_by:
+      - test: internal/testapps/ecommerce/app.TestOrdersTotalServerDerived
+      - test: internal/testapps/ecommerce/app.TestClosedOrderRefusesChanges
+  - id: owned-hooks-replace-the-stubs
+    rule: order_totals_hooks.go registers the real derivations beside the stub hooks gofastr.yml declares, whose generated bodies are no-ops.
+    enforced_by:
+      - test: internal/testapps/ecommerce/app.TestOrdersTotalServerDerived
+  - id: line-priced-from-the-catalog
+    rule: A line item takes its unit price and its name from the product it names, and a draft, archived or deleted product cannot be ordered, on create, on a switch to it or on any edit of a line naming it.
+    enforced_by:
+      - test: internal/testapps/ecommerce/app.TestOnlyActiveProductsCanBeOrdered
+      - test: internal/testapps/ecommerce/app.TestLineNameComesFromProduct
+      - test: internal/testapps/ecommerce/app.TestOrderPricesComeFromProducts
+  - id: closed-order-refuses-changes
+    rule: An order that is shipped, delivered, cancelled or refunded refuses any change to its items, tax or shipping_cost, while a status move through its transition still passes.
+    enforced_by:
+      - test: internal/testapps/ecommerce/app.TestClosedOrderRefusesChanges
+  - id: money-exact-or-refused
+    rule: Money is summed in exact decimal arithmetic in Go, never by SQL, and a derived value a SQLite DECIMAL(19,4) column cannot store exactly is refused, rolling the write back; Postgres stores every value.
+    enforced_by:
+      - test: internal/testapps/ecommerce/app.TestOrderTotalIsExactOrRefused
+      - test: internal/testapps/ecommerce/app.TestOrderTotalsUseDecimalScale
+  - id: order-locked-before-its-items-are-read
+    rule: A recompute takes the order's row lock with a no-op UPDATE before it reads the items, so concurrent item writes on Postgres sum every item.
+    enforced_by:
+      - test: internal/testapps/ecommerce/app/entities.TestOrderTotalsLockBeforeRead
+  - id: closed-check-reads-status-after-the-lock
+    rule: An item write reads the order's status only after the recompute's UPDATE has taken the order's row lock, so on Postgres a status move racing it on the same row commits first and the item is checked against the status that move left.
+    enforced_by:
+      - test: internal/testapps/ecommerce/app/entities.TestOpenOrderCheckReadsTheStatusAfterTheLock
+  - id: order-code-reaches-only-its-list
+    rule: The order code can read orders, order_items and products and write the two order totals and a line's price, total and name; the receipt page only reads, as the caller, so another customer's order is not found.
+    enforced_by:
+      - test: internal/testapps/ecommerce/app.TestWhatTheOrderCodeCanReach
+      - test: internal/testapps/ecommerce/app.TestReceiptIsTheOwnersAlone
+      - test: internal/testapps/ecommerce/app/ordertotals.TestTheHandlersReachOnlyWhatTheirRowsName
+  - id: order-actions-reach-only-their-list
+    rule: The receipt's two buttons read the order and create orders and items as the caller, and only the mail job reads as the server - the order, its items and the account's address - and only it sends. Their routes need a session, so a signed-out visitor is refused before either runs.
+    enforced_by:
+      - test: internal/testapps/ecommerce/app.TestWhatTheOrderCodeCanReach
+      - test: internal/testapps/ecommerce/app.TestOrderAgainCopiesTheOrderAtTodaysPrice
+      - test: internal/testapps/ecommerce/app.TestOnlyItsOwnerActsOnAnOrder
+      - test: internal/testapps/ecommerce/app/orderactions.TestTheActionsReachOnlyWhatTheirRowsName
+  - id: receipt-mail-goes-to-the-account
+    rule: A receipt is mailed only to the address of the account that placed the order, never to the one typed on it, one mail at a time per order. One client address gets five requests, refilled to five once a minute. The demo does not confirm the address an account registers with, so that address can still belong to someone else.
+    enforced_by:
+      - test: internal/testapps/ecommerce/app.TestTheReceiptGoesToTheAccountThatOrdered
+      - test: internal/testapps/ecommerce/app.TestAReceiptWaitsInTheQueueOnce
+      - test: internal/testapps/ecommerce/app.TestAnOrderWithoutItemsGetsNoMail
+  - id: order-response-carries-the-derived-money
+    rule: The response to an order write shows the subtotal and total that write stored, not the ones from before it.
+    enforced_by:
+      - test: internal/testapps/ecommerce/app.TestOrderResponseCarriesTheNewTotal
+  - id: flagship-tests-talk-to-the-app-they-started
+    rule: The flagship tests start the storefront on port 0 and send their requests to the address it prints once it has bound one, and fail with what it printed when it ends first. A port chosen by the test can be taken by another package's test before the app binds it, and that server then answers.
+    enforced_by:
+      - test: internal/testapps/ecommerce.TestShopfrontIsTheServerThatAnswers
+decisions:
+  - id: sum-in-go
+    date: 2026-11-29
+    status: accepted
+    decision: Order totals are summed with math/big in Go.
+    rejected:
+      - option: SUM in SQL.
+        why: SQLite sums decimal columns as floats, and past 2^53 no ROUND restores the digits it drops (39990000000000005.01 summed to 39990000000000008).
+    upholds: [money-exact-or-refused]

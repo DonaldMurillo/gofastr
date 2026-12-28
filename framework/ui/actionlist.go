@@ -6,86 +6,51 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
+	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
 
-// ─── ActionList ─────────────────────────────────────────────────────
-//
-// A short list of rows, each a link or a button carrying an RPC, drawn
-// as a menu's rows are. It is the Menu's sibling for a panel that also
-// holds other controls (an account panel with a theme switch): a menu
-// panel is role=menu and may hold only menu rows, so the rows of a
-// mixed panel are a plain list the Tab key walks.
-
-// ActionListItem is one row: Href makes it a link, Do a button.
+// ActionListItem is one row: either Separator, or a labelled row setting
+// exactly one of Href (a link) and Action (a button).
 type ActionListItem struct {
-	// Label is the row's text. Required.
+	// Label is the row's text. Required unless Separator is true.
 	Label string
-	// Href navigates. Exactly one of Href and Do.
-	Href string
-	// Do is the row's RPC, effects and toasts included (a Sign out
-	// that navigates on success). Exactly one of Href and Do.
-	Do *interactive.Action
+	// Description is optional muted secondary text shown below Label.
+	Description string
+	Href        string
+	// External opens Href in a new tab with rel="noopener noreferrer".
+	External bool
+	Action   *interactive.Action
 	// Icon names a registered icon drawn before the label.
-	Icon string
-	// Danger draws the row in the danger colour.
+	Icon   string
 	Danger bool
+	// Disabled renders the row non-interactive and omits its href or RPC wiring.
+	Disabled bool
+	// Separator renders a horizontal rule between groups of rows; other fields are ignored.
+	Separator bool
 }
 
 // ActionListConfig configures an ActionList.
 type ActionListConfig struct {
 	// Items are the rows. Required.
 	Items []ActionListItem
-	// Label names the list for assistive tech.
 	Label string
 	ID    string
 	Class string
-	// ExtraAttrs land on the root <ul>; class, id and aria-label are the
-	// component's.
+	// ExtraAttrs land on the <ul>, minus class, id and aria-label.
 	ExtraAttrs html.Attrs
 }
 
-// ActionList renders the rows.
+// ActionList renders rows drawn as a menu's are, as a plain list for a
+// panel that also holds other controls.
 func ActionList(cfg ActionListConfig) render.HTML {
 	if len(cfg.Items) == 0 {
 		panic("ui: ActionList requires Items")
 	}
 	rows := make([]render.HTML, len(cfg.Items))
 	for i, it := range cfg.Items {
-		if strings.TrimSpace(it.Label) == "" {
-			panic("ui: ActionList item " + strconv.Itoa(i) + " requires Label")
-		}
-		if (it.Href == "") == (it.Do == nil) {
-			panic("ui: ActionList item " + strconv.Quote(it.Label) + " sets exactly one of Href and Do")
-		}
-		var body []render.HTML
-		if it.Icon != "" {
-			if !IconRegistered(it.Icon) {
-				panic("ui: ActionList Icon " + strconv.Quote(it.Icon) + " is not a registered icon")
-			}
-			body = append(body, Icon(it.Icon, IconConfig{Size: "16", ExtraAttrs: html.Attrs{"aria-hidden": "true"}}))
-		}
-		body = append(body, html.Span(html.TextConfig{Class: "fui-action-list__label"}, render.Text(it.Label)))
-		class := "fui-action-list__item"
-		if it.Danger {
-			class += " fui-action-list__item--danger"
-		}
-		var row render.HTML
-		if it.Href != "" {
-			row = render.Tag("a", html.Attrs{"class": class, "href": it.Href}, body...)
-		} else {
-			attrs := html.Attrs{}
-			for k, v := range it.Do.Attrs() {
-				attrs[k] = v
-			}
-			attrs["class"] = class
-			attrs["type"] = "button"
-			row = render.Tag("button", attrs, body...)
-		}
-		rows[i] = render.Tag("li", html.Attrs{"data-cui-internal": ""}, headless.Own(row))
+		rows[i] = actionListRow(i, it)
 	}
 	attrs := html.SafeExtraAttrs(cfg.ExtraAttrs, "aria-label")
 	if attrs == nil {
@@ -101,45 +66,83 @@ func ActionList(cfg ActionListConfig) render.HTML {
 	return actionListStyle.WrapHTML(render.Tag("ul", attrs, rows...))
 }
 
-var actionListStyle = registry.RegisterStyle("ui-action-list", actionListCSS)
+func actionListRow(i int, it ActionListItem) render.HTML {
+	if it.Separator {
+		return render.Tag("li", html.Attrs{"aria-hidden": "true", "data-cui-internal": ""},
+			render.VoidTag("hr", html.Attrs{"class": "fui-action-list__sep"}))
+	}
+	if strings.TrimSpace(it.Label) == "" {
+		panic("ui: ActionList item " + strconv.Itoa(i) + " requires Label")
+	}
+	if (it.Href == "") == (it.Action == nil) {
+		panic("ui: ActionList item " + strconv.Quote(it.Label) + " sets exactly one of Href and Action")
+	}
+	body := actionListBody(it)
+	class := actionListItemClass(it)
+	var row render.HTML
+	if it.Href != "" {
+		row = actionListLink(it, class, body)
+	} else {
+		row = actionListButton(it, class, body)
+	}
+	return render.Tag("li", html.Attrs{"data-cui-internal": ""}, headless.Own(row))
+}
 
-// actionListCSS draws the rows as a menu's rows: full width, a touch
-// target tall, the soft surface on hover and focus.
-func actionListCSS(_ style.Theme) string {
-	return `:where([data-cui-comp="ui-action-list"]).fui-action-list {
-  display: grid;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+func actionListBody(it ActionListItem) []render.HTML {
+	var body []render.HTML
+	if it.Icon != "" {
+		if !IconRegistered(it.Icon) {
+			panic("ui: ActionList Icon " + strconv.Quote(it.Icon) + " is not a registered icon")
+		}
+		body = append(body, Icon(it.Icon, IconConfig{Size: "16", ExtraAttrs: html.Attrs{"aria-hidden": "true"}}))
+	}
+	label := html.Span(html.TextConfig{Class: "fui-action-list__label"}, render.Text(it.Label))
+	if it.Description == "" {
+		return append(body, label)
+	}
+	desc := html.Span(html.TextConfig{Class: "fui-action-list__desc"}, render.Text(it.Description))
+	return append(body, html.Span(html.TextConfig{Class: "fui-action-list__text"}, label, desc))
 }
-[data-cui-comp="ui-action-list"] .fui-action-list__item {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-sm, 4px);
-  inline-size: 100%;
-  box-sizing: border-box;
-  text-align: start;
-  padding: var(--spacing-sm, 4px) var(--spacing-md, 8px);
-  background: transparent;
-  color: inherit;
-  border: 0;
-  border-radius: var(--radii-md, 8px);
-  cursor: pointer;
-  font: inherit;
-  font-size: var(--text-sm, 0.875rem);
-  text-decoration: none;
-  min-height: var(--spacing-touch-target, 44px);
+
+func actionListItemClass(it ActionListItem) string {
+	class := "fui-action-list__item"
+	if it.Danger {
+		class += " fui-action-list__item--danger"
+	}
+	if it.Disabled {
+		class += " fui-action-list__item--disabled"
+	}
+	return class
 }
-[data-cui-comp="ui-action-list"] .fui-action-list__item:hover,
-[data-cui-comp="ui-action-list"] .fui-action-list__item:focus-visible {
-  background: var(--color-surface-soft);
+
+func actionListLink(it ActionListItem, class string, body []render.HTML) render.HTML {
+	if it.Disabled {
+		return render.Tag("span", html.Attrs{"class": class, "aria-disabled": "true"}, body...)
+	}
+	href := urlsafe.CleanAnchor(it.Href)
+	if href == "" {
+		return render.Tag("span", html.Attrs{"class": class, "aria-disabled": "true"}, body...)
+	}
+	attrs := html.Attrs{"class": class, "href": href}
+	if it.External {
+		attrs["target"] = "_blank"
+		attrs["rel"] = "noopener noreferrer"
+	}
+	return render.Tag("a", attrs, body...)
 }
-[data-cui-comp="ui-action-list"] .fui-action-list__item:focus-visible {
-  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
-  outline-offset: calc(-1 * var(--stroke-focus, 2px));
+
+func actionListButton(it ActionListItem, class string, body []render.HTML) render.HTML {
+	attrs := html.Attrs{"class": class, "type": "button"}
+	if it.Disabled {
+		attrs["disabled"] = ""
+		return render.Tag("button", attrs, body...)
+	}
+	for k, v := range it.Action.Attrs() {
+		attrs[k] = v
+	}
+	attrs["class"] = class
+	attrs["type"] = "button"
+	return render.Tag("button", attrs, body...)
 }
-[data-cui-comp="ui-action-list"] .fui-action-list__item svg { flex: none; color: var(--color-text-muted); }
-[data-cui-comp="ui-action-list"] .fui-action-list__item--danger { color: var(--color-danger); }
-[data-cui-comp="ui-action-list"] .fui-action-list__label { flex: 1; min-inline-size: 0; }
-`
-}
+
+var actionListStyle = registerStaticCSS("ui-action-list", "actionList.css")

@@ -1,0 +1,42 @@
+primitive: tools.analyzers.rootwrite
+summary: The rootwrite analyzer, which reports a write under a caller-supplied root whose containment is lexical only, and a zip entry name assembled from a parameter with no path.Clean.
+code:
+  - internal/analyzers/rootwrite/
+invariants:
+  - id: write-sinks-under-a-root-fire
+    rule: os.WriteFile, os.Create, os.Remove, os.Mkdir, os.MkdirAll, os.CreateTemp's directory, a write-flag os.OpenFile (flags resolved through locals) and the destination of os.Rename, os.Link and os.Symlink, on a path built under a root parameter or root-, base- or dir-named field with a caller-controlled component, are reported.
+    enforced_by:
+      - test: internal/analyzers/rootwrite.TestRootWrite
+  - id: write-helper-hop
+    rule: A same-package function whose parameter, or its filepath.Dir, reaches an unresolved write sink is itself a sink at its call sites, the report names it, and function literal parameters count as caller data.
+    enforced_by:
+      - test: internal/analyzers/rootwrite.TestRootWrite
+  - id: only-resolution-gates
+    rule: A write of an EvalSymlinks result whose containment check against the root dominates the write, or a verified guard on the write's path, quiets it; a sanitizer or validator, result-replacing or boolean, a resolution after the write, or one on another path quiets nothing.
+    enforced_by:
+      - test: internal/analyzers/rootwrite.TestRootWrite
+      - test: internal/analyzers/rootwrite.TestQuietPosturesRefuseOutsideLink
+    applies:
+      - internal/analyzers/rootread/rootread.go
+  - id: leaf-postures
+    rule: O_NOFOLLOW in the open's flags and an Lstat of the target consulted with ModeSymlink quiet only the leaf sinks (WriteFile, Create, Remove, OpenFile, the link destinations), and a contained parent Join(dir, filepath.Base(p)) quiets only os.Mkdir, which refuses an existing leaf.
+    enforced_by:
+      - test: internal/analyzers/rootwrite.TestRootWrite
+      - test: internal/analyzers/rootwrite.TestJobDirSafeRefusesOutsideParent
+  - id: zip-entry-names
+    rule: zip.Writer Create, or CreateHeader with a FileHeader Name, whose entry name is assembled from a parameter and not bound to a path.Clean or filepath.Clean result is reported; a name forwarded verbatim is quiet.
+    enforced_by:
+      - test: internal/analyzers/rootwrite.TestRootWrite
+  - id: tests-are-skipped
+    rule: Functions in _test.go files are not checked.
+    enforced_by:
+      - test: internal/analyzers/rootwrite.TestRootWrite
+decisions:
+  - id: no-sanitizer-shield
+    date: 2026-09-04
+    status: accepted
+    decision: A sanitizer whose result replaces the joined component gates nothing, in rootwrite or rootread.
+    rejected:
+      - option: let a result-replacing sanitizer shield the write
+        why: A sanitizer strips "..", it cannot see a symlinked directory; with both EvalSymlinks calls removed from core/upload Save the rule stayed silent behind sanitizeKey.
+    upholds: [only-resolution-gates]

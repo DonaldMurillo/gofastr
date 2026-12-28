@@ -1,16 +1,6 @@
-// Package dominance provides the statement-dominance walk shared by
-// the analyzers under internal/analyzers: which statements and
-// conditions of a function body are guaranteed to execute before a
-// given node.
-//
-// Dominance here is lexical. A statement dominates node when it sits
-// in the same block before the statement holding node, or in an
-// enclosing block before the statement on the path down to node. A
-// comparison buried inside the body of a nested conditional of an
-// earlier statement (a flag-gated guard) dominates nothing: it runs
-// only when the branch is taken. The one exception in the other
-// direction: the Init and Cond of an enclosing if whose then-branch
-// holds node always ran by the time node executes, and the cond held.
+// Package dominance provides the lexical statement-dominance walk the
+// analyzers share: which statements and conditions of a body are sure to
+// run before a given node.
 package dominance
 
 import (
@@ -18,7 +8,6 @@ import (
 	"go/token"
 )
 
-// Parents maps every node in body to its parent node.
 func Parents(body ast.Node) map[ast.Node]ast.Node {
 	parents := map[ast.Node]ast.Node{}
 	var stack []ast.Node
@@ -38,33 +27,15 @@ func Parents(body ast.Node) map[ast.Node]ast.Node {
 	return parents
 }
 
-// Prefix returns the statement lists that dominate node: for each
-// enclosing block (BlockStmt, case or comm clause) on the path from
-// node up to body, the statements before the one on the path.
 func Prefix(node ast.Node, parents map[ast.Node]ast.Node, body ast.Node) [][]ast.Stmt {
 	var out [][]ast.Stmt
-	cur := node
-	for {
-		p, ok := parents[cur]
-		if !ok || p == nil {
+	for cur := node; cur != nil; {
+		p := parents[cur]
+		if p == nil {
 			break
 		}
-		var stmts []ast.Stmt
-		switch b := p.(type) {
-		case *ast.BlockStmt:
-			stmts = b.List
-		case *ast.CaseClause:
-			stmts = b.Body
-		case *ast.CommClause:
-			stmts = b.Body
-		}
-		if stmts != nil {
-			for i, st := range stmts {
-				if st == cur || containsPath(st, node, parents) {
-					out = append(out, stmts[:i])
-					break
-				}
-			}
+		if before := stmtsBefore(blockStmts(p), cur, node, parents); before != nil {
+			out = append(out, before)
 		}
 		if p == body {
 			break
@@ -74,17 +45,32 @@ func Prefix(node ast.Node, parents map[ast.Node]ast.Node, body ast.Node) [][]ast
 	return out
 }
 
-// EnclosingIfConds returns the conditions of the enclosing if
-// statements whose then-branch holds node: node executes only when
-// each such condition held, so a bound in one of them dominates.
-// Else-branches contribute nothing (they run when the condition is
-// false).
+func blockStmts(n ast.Node) []ast.Stmt {
+	switch b := n.(type) {
+	case *ast.BlockStmt:
+		return b.List
+	case *ast.CaseClause:
+		return b.Body
+	case *ast.CommClause:
+		return b.Body
+	}
+	return nil
+}
+
+func stmtsBefore(stmts []ast.Stmt, cur, node ast.Node, parents map[ast.Node]ast.Node) []ast.Stmt {
+	for i, st := range stmts {
+		if st == cur || containsPath(st, node, parents) {
+			return stmts[:i]
+		}
+	}
+	return nil
+}
+
 func EnclosingIfConds(node ast.Node, parents map[ast.Node]ast.Node, body ast.Node) []ast.Expr {
 	var out []ast.Expr
-	cur := node
-	for {
-		p, ok := parents[cur]
-		if !ok || p == nil {
+	for cur := node; cur != nil; {
+		p := parents[cur]
+		if p == nil {
 			break
 		}
 		if iff, ok := p.(*ast.IfStmt); ok && cur == iff.Body && p != body && iff.Cond != nil {
@@ -98,118 +84,102 @@ func EnclosingIfConds(node ast.Node, parents map[ast.Node]ast.Node, body ast.Nod
 	return out
 }
 
-// Spine returns the parts of n that execute whenever n is reached: for
-// an if, its Init and Cond; for loops and switches, their controlling
-// expressions; for plain statements, their expressions — never the
-// bodies of nested conditionals, select clauses, or function literals.
-// A comparison found by walking Spine of a dominating statement is a
-// dominating comparison; one found only inside a skipped body is not.
 func Spine(n ast.Node) []ast.Node {
 	var out []ast.Node
-	var expr func(ast.Node)
-	var stmt func(ast.Stmt)
-
-	expr = func(e ast.Node) {
-		if e == nil {
-			return
-		}
-		ast.Inspect(e, func(c ast.Node) bool {
-			if c == nil {
-				return true
-			}
-			if _, ok := c.(*ast.FuncLit); ok {
-				return false
-			}
-			out = append(out, c)
-			return true
-		})
-	}
-
-	stmt = func(s ast.Stmt) {
-		switch x := s.(type) {
-		case *ast.IfStmt:
-			out = append(out, x)
-			stmt(x.Init)
-			expr(x.Cond)
-		case *ast.ForStmt:
-			out = append(out, x)
-			stmt(x.Init)
-			expr(x.Cond)
-			// x.Post is excluded: it runs only after a NORMAL
-			// iteration, so an immediate break reaches later
-			// statements without it.
-		case *ast.RangeStmt:
-			out = append(out, x)
-			expr(x.X)
-			// x.Key and x.Value are excluded: they are assigned (and
-			// their expressions evaluated) only when the range yields,
-			// so an empty range reaches later statements without them.
-		case *ast.SwitchStmt:
-			out = append(out, x)
-			stmt(x.Init)
-			expr(x.Tag)
-		case *ast.TypeSwitchStmt:
-			out = append(out, x)
-			stmt(x.Init)
-			stmt(x.Assign)
-		case *ast.BlockStmt:
-			out = append(out, x)
-			for _, inner := range x.List {
-				stmt(inner)
-			}
-		case *ast.AssignStmt:
-			out = append(out, x)
-			for _, e := range x.Lhs {
-				expr(e)
-			}
-			for _, e := range x.Rhs {
-				expr(e)
-			}
-		case *ast.ExprStmt:
-			out = append(out, x)
-			expr(x.X)
-		case *ast.ReturnStmt:
-			out = append(out, x)
-			for _, e := range x.Results {
-				expr(e)
-			}
-		case *ast.DeferStmt:
-			out = append(out, x)
-			expr(x.Call)
-		case *ast.GoStmt:
-			out = append(out, x)
-			expr(x.Call)
-		case *ast.SendStmt:
-			out = append(out, x)
-			expr(x.Chan)
-			expr(x.Value)
-		case *ast.IncDecStmt:
-			out = append(out, x)
-			expr(x.X)
-		case *ast.DeclStmt:
-			out = append(out, x)
-			expr(x.Decl)
-		case *ast.LabeledStmt:
-			stmt(x.Stmt)
-		case nil:
-		default:
-			out = append(out, s)
-		}
-	}
-
 	if st, ok := n.(ast.Stmt); ok {
-		stmt(st)
+		collectStmtSpine(st, &out)
 	} else {
-		expr(n)
+		collectExprSpine(n, &out)
 	}
 	return out
 }
 
-// IfStmtOf returns the if statement st carries: st itself when it is
-// an *ast.IfStmt, or the statement a LabeledStmt chain ends in. The
-// divlimit and intwrap branch-aware guards ask for it: only a real if
-// statement has a condition whose failure branch can leave the guard's
-// values behind.
+func collectExprSpine(e ast.Node, out *[]ast.Node) {
+	if e == nil {
+		return
+	}
+	ast.Inspect(e, func(c ast.Node) bool {
+		if c == nil {
+			return true
+		}
+		if _, ok := c.(*ast.FuncLit); ok {
+			return false
+		}
+		*out = append(*out, c)
+		return true
+	})
+}
+
+func collectExprListSpine(exprs []ast.Expr, out *[]ast.Node) {
+	for _, e := range exprs {
+		collectExprSpine(e, out)
+	}
+}
+
+func collectStmtSpine(s ast.Stmt, out *[]ast.Node) {
+	if s == nil {
+		return
+	}
+	if ls, ok := s.(*ast.LabeledStmt); ok {
+		collectStmtSpine(ls.Stmt, out)
+		return
+	}
+	*out = append(*out, s)
+	if collectControlSpine(s, out) {
+		return
+	}
+	collectSimpleSpine(s, out)
+}
+
+func collectControlSpine(s ast.Stmt, out *[]ast.Node) bool {
+	switch x := s.(type) {
+	case *ast.IfStmt:
+		collectStmtSpine(x.Init, out)
+		collectExprSpine(x.Cond, out)
+	case *ast.ForStmt:
+		collectStmtSpine(x.Init, out)
+		collectExprSpine(x.Cond, out)
+	case *ast.RangeStmt:
+		collectExprSpine(x.X, out)
+	case *ast.SwitchStmt:
+		collectStmtSpine(x.Init, out)
+		collectExprSpine(x.Tag, out)
+	case *ast.TypeSwitchStmt:
+		collectStmtSpine(x.Init, out)
+		collectStmtSpine(x.Assign, out)
+	case *ast.BlockStmt:
+		for _, inner := range x.List {
+			collectStmtSpine(inner, out)
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+func collectSimpleSpine(s ast.Stmt, out *[]ast.Node) {
+	switch x := s.(type) {
+	case *ast.AssignStmt:
+		collectExprListSpine(x.Lhs, out)
+		collectExprListSpine(x.Rhs, out)
+	case *ast.ExprStmt:
+		collectExprSpine(x.X, out)
+	case *ast.ReturnStmt:
+		collectExprListSpine(x.Results, out)
+	case *ast.DeferStmt:
+		collectExprSpine(x.Call, out)
+	case *ast.GoStmt:
+		collectExprSpine(x.Call, out)
+	case *ast.SendStmt:
+		collectExprSpine(x.Chan, out)
+		collectExprSpine(x.Value, out)
+	case *ast.IncDecStmt:
+		collectExprSpine(x.X, out)
+	case *ast.DeclStmt:
+		collectExprSpine(x.Decl, out)
+	}
+}
+
 func IfStmtOf(st ast.Stmt) *ast.IfStmt {
 	switch v := st.(type) {
 	case *ast.IfStmt:
@@ -220,21 +190,11 @@ func IfStmtOf(st ast.Stmt) *ast.IfStmt {
 	return nil
 }
 
-// Diverges reports whether every path through st leaves the enclosing
-// statement list without falling through: it ends in a return, a
-// panic, a continue, or an os.Exit call, or is an if/else or block
-// whose arms all diverge. A statement that merely breaks, or a body
-// that can complete normally, does not diverge — the code after the
-// statement stays reachable with the condition's true values, which is
-// exactly what the branch-aware guards refuse to credit (review 6).
 func Diverges(st ast.Stmt) bool {
 	switch v := st.(type) {
 	case *ast.ReturnStmt:
 		return true
 	case *ast.BranchStmt:
-		// continue skips the rest of the loop body on every path; break
-		// is deliberately absent — it leaves the loop and reaches code
-		// after it, goto can jump backward past the use.
 		return v.Tok == token.CONTINUE
 	case *ast.ExprStmt:
 		return exitsCall(v.X)
@@ -248,15 +208,10 @@ func Diverges(st ast.Stmt) bool {
 	return false
 }
 
-// stmtListDiverges reports whether a block never completes normally:
-// every path either diverges in an earlier statement or reaches the
-// last one, so the last statement deciding is sound.
 func stmtListDiverges(b *ast.BlockStmt) bool {
 	return b != nil && len(b.List) > 0 && Diverges(b.List[len(b.List)-1])
 }
 
-// exitsCall reports whether e is a panic(...) or os.Exit(...) call —
-// the expressions through which a guard branch refuses to continue.
 func exitsCall(e ast.Expr) bool {
 	call, ok := e.(*ast.CallExpr)
 	if !ok {
@@ -272,8 +227,6 @@ func exitsCall(e ast.Expr) bool {
 	return false
 }
 
-// containsPath reports whether node sits inside st per the parent map,
-// for when the path child is nested below statement level.
 func containsPath(st ast.Node, node ast.Node, parents map[ast.Node]ast.Node) bool {
 	for c := node; c != nil; {
 		p, ok := parents[c]

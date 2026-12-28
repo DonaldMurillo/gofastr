@@ -1,0 +1,79 @@
+northstar: data
+summary: SQL dialects, identifier safety, CRUD scoping, schemas, migrations, search, and structured data formats.
+when:
+  - defining an entity, schema field, or relation
+  - writing SQL queries, filters, pagination, or transactions
+  - writing database migrations, schema diffs, or seeds
+  - handling Postgres versus SQLite dialect differences
+  - adding soft-delete, multi-tenant, or owner scoping
+  - building keyword search, semantic search, or strict JSON and YAML parsing
+covers:
+  - crud
+  - needs
+  - db
+  - sqlite
+  - entity
+  - entityui
+  - schema
+  - query
+  - migrate
+  - filter
+  - pagination
+  - dsl
+  - search
+  - semantic
+  - sitesearch
+  - fuzzy
+  - localdb
+  - localfirst
+  - asciicase
+  - jsonexact
+  - jsonstorable
+  - jcs
+  - yaml
+  - deepcopy
+  - idslug
+  - inflect
+  - textcut
+  - testdb
+  - isolation
+decisions:
+  - id: boot-dialect-probe-fails-closed
+    date: 2026-12-09
+    status: accepted
+    decision: Boot- and migration-critical dialect detection (migrate, auth.store, crud.core) retries or avoids permanently caching a transient database error as SQLite, while query.IsPostgres stays a best-effort non-boot helper for callers that pick SQL text without blocking construction (query/dialect-probe-is-best-effort).
+    rejected:
+      - option: Fall back to SQLite on any probe error or cache a single boot-time best-effort boolean forever.
+        why: One transient network blip at startup permanently pins a Postgres deployment to SQLite SQL or lets a boot safety check fail open.
+    revisit_if: Every database driver exposes its dialect statically without a live round trip.
+  - id: ascii-folding-and-63-byte-identifiers
+    date: 2026-12-09
+    status: accepted
+    decision: Every SQL identifier, sort direction, and case-insensitive key folds ASCII A-Z only via internal/asciicase, enforces Postgres's 63-byte identifier limit, validates single-segment identifiers through one shared helper, and quotes declared identifiers with query.QuoteFolded.
+    rejected:
+      - option: Use strings.ToLower or strings.ToUpper, permit 64-byte table names, or duplicate single-segment identifier regexes.
+        why: Unicode case-folding turns non-ASCII runes like U+017F into SQL keywords, 64-byte names silently truncate on Postgres, and copied regexes drift.
+    revisit_if: Postgres raises NAMEDATALEN above 63 bytes by default.
+  - id: sqlite-timestamp-and-write-lock-contract
+    date: 2026-12-09
+    status: accepted
+    decision: Managed CRUD entity tables store and bind timestamps in canonical schema.TimestampLayout (including softdelete deleted_at), battery stores binding driver time.Time values normalize via query.dbtime, and SQLite write transactions acquire locks upfront — via BEGIN IMMEDIATE on pinned connections (outbox.delivery, webhook) or via a write-lock-acquiring dummy UPDATE inside caller-injectable database/sql BeginTx transactions (crud.write/sqlite-write-lock-before-move-read).
+    rejected:
+      - option: Bind raw time.Time into CRUD entity columns or rely on deferred BeginTx read-then-upgrades and ad-hoc busy retries across sibling write paths.
+        why: Driver-formatted timestamps break lexicographic timestamp comparisons and trigger timestamp_layout 500s, while deferred write upgrades cause avoidable SQLITE_BUSY failures.
+    revisit_if: SQLite adds a native timestamp storage class or Go's database/sql supports BEGIN IMMEDIATE transaction options natively.
+  - id: uniform-scoping-across-reads-and-relations
+    date: 2026-12-09
+    status: superseded
+    superseded_by: uniform-scoping-across-all-surfaces
+    decision: Owner, tenant, soft-delete, and read-scope rules apply consistently across top-level HTTP routes, MCP tools, eager includes, nested filters, and write target checks, with strict refusal for unknown or hidden filter keys on every query surface; trusted in-process top-level TypedQuery still gates MultiTenant unconditionally and scopes by owner whenever a caller is on ctx, reading across owners only when ctx carries no caller (crud.read/typed-query-gates-tenant-not-owner).
+    rejected:
+      - option: Let HTTP routes, eager loads, or MCP list tools follow divergent fail-open or filter-widening rules.
+        why: Divergent scoping or silent filter dropping causes the same caller context to see unfiltered data on one external surface while being refused on another.
+  - id: uniform-scoping-across-all-surfaces
+    date: 2026-12-26
+    status: accepted
+    decision: Owner, tenant, soft-delete, and read-scope rules apply consistently across top-level HTTP routes, MCP tools, eager includes, nested filters, write target checks, and top-level TypedQuery, with strict refusal for unknown or hidden filter keys on every query surface and explicit owner.AllowCrossOwner(ctx) required for background or administrative Go calls without an owner on ctx (crud.read/typed-query-gates-owner-too).
+    rejected:
+      - option: Let HTTP routes, eager loads, MCP list tools, or top-level TypedQuery follow divergent fail-open or filter-widening rules when ctx lacks an owner.
+        why: Divergent scoping or silent cross-owner fallbacks expose or mutate every user's rows whenever a caller context is omitted or dropped across boundaries.

@@ -1,53 +1,23 @@
 package desktopcmd
 
 import (
-	"archive/tar"
 	"bytes"
-	"compress/gzip"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"image/png"
 	"io"
-	"io/fs"
 	"os"
-	"os/exec"
-	"path"
-	"path/filepath"
-	"slices"
-	"strings"
-	"time"
 	"unicode/utf8"
 
+	"github.com/DonaldMurillo/gofastr/battery/desktop"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
+	"github.com/DonaldMurillo/gofastr/internal/linuxbundle"
 )
 
-type linuxArchiveEntry struct {
-	name   string
-	mode   int64
-	data   []byte
-	source string // only the staged executable; never a directory walk
-}
+type linuxArchiveEntry = linuxbundle.Entry
 
-type linuxBundleFile struct {
-	Path   string `json:"path"`
-	Mode   string `json:"mode"`
-	Size   int64  `json:"size"`
-	SHA256 string `json:"sha256"`
-}
+type linuxBundleFile = linuxbundle.File
 
-type linuxBundleManifest struct {
-	SchemaVersion  int               `json:"schema_version"`
-	ID             string            `json:"id"`
-	Name           string            `json:"name"`
-	Version        string            `json:"version"`
-	Platform       string            `json:"platform"`
-	EntryPoint     string            `json:"entry_point"`
-	EmbeddedScheme string            `json:"embedded_scheme,omitempty"`
-	Runtime        []string          `json:"runtime"`
-	Files          []linuxBundleFile `json:"files"`
-}
+type linuxBundleManifest = linuxbundle.Manifest
 
 func linuxBundleRoot(f desktopBuildFlags, name, arch string) (string, error) {
 	if _, err := linuxDesktopLinkerFlags(f.scheme); err != nil {
@@ -62,98 +32,40 @@ func linuxBundleRoot(f desktopBuildFlags, name, arch string) (string, error) {
 	if !utf8.ValidString(name) {
 		return "", fmt.Errorf("--name must be valid UTF-8 for a desktop entry")
 	}
-	if !desktopVersionRe.MatchString(f.version) || len(f.version) > 64 {
+	if !linuxbundle.ValidVersion(f.version) {
 		return "", fmt.Errorf("--version must match %s and be at most 64 characters", desktopVersionRe.String())
 	}
-	if arch != "amd64" && arch != "arm64" {
-		return "", fmt.Errorf("unsupported Linux architecture %q", arch)
+	if err := linuxbundle.CheckIdentity(linuxbundle.Manifest{ID: f.id, Name: name, Version: f.version, Platform: "linux-" + arch, EmbeddedScheme: f.scheme}); err != nil {
+		return "", err
 	}
-	root := f.id + "-" + f.version + "-linux-" + arch
-	if len(root)+len(".tar.gz") > 255 {
-		return "", fmt.Errorf("app id and version make the Linux archive filename longer than 255 bytes")
+	return linuxbundle.RootName(f.id, f.version, arch)
+}
+
+func linuxUpdateVersionWarning(version string) string {
+	if desktop.ValidateAppVersion(version) == nil {
+		return ""
 	}
-	if root == "." || !fs.ValidPath(root) || strings.ContainsAny(root, "/\\\x00") || path.Clean(root) != root {
-		return "", fmt.Errorf("unsafe Linux archive root")
-	}
-	return root, nil
+	return fmt.Sprintf("--version %q is not major.minor.patch: the archive installs, but it cannot be published to an update feed, and the app it installs cannot update itself. Use a version such as 1.2.0.", version)
 }
 
 func buildLinuxDesktopArchive(f desktopBuildFlags, name, arch string) error {
-	ldflags, err := linuxDesktopLinkerFlags(f.scheme)
+	root, err := linuxBundleRoot(f, name, arch)
 	if err != nil {
 		return err
 	}
-	extra, err := extraLinkerFlags(f)
+	if warning := linuxUpdateVersionWarning(f.version); warning != "" {
+		cli.Warn("%s", warning)
+	}
+	err = buildLinuxPackage(f, arch, root+".tar.gz", func(dst io.WriteSeeker, executable string, icon []byte) error {
+		entries, err := linuxBundleEntries(f, name, arch, executable, icon)
+		if err != nil {
+			return err
+		}
+		return writeLinuxArchive(dst, root, entries)
+	})
 	if err != nil {
 		return err
 	}
-	ldflags += extra
-	bundleRoot, err := linuxBundleRoot(f, name, arch)
-	if err != nil {
-		return err
-	}
-	icon, err := linuxBundleIcon(f.icon)
-	if err != nil {
-		return err
-	}
-	// Validate all public metadata before creating output or running the compiler.
-	if strings.ContainsRune(f.out, 0) {
-		return fmt.Errorf("invalid output directory")
-	}
-	//gofastr:allow(worldreadable) dist holds public release artifacts, not state or secrets
-	if err = os.MkdirAll(f.out, 0755); err != nil {
-		return err
-	}
-	output, err := os.OpenRoot(f.out)
-	if err != nil {
-		return err
-	}
-	defer output.Close()
-	destination := bundleRoot + ".tar.gz"
-	if st, e := output.Lstat(destination); e == nil && !st.Mode().IsRegular() {
-		return fmt.Errorf("refusing non-regular archive destination %s", destination)
-	} else if e != nil && !os.IsNotExist(e) {
-		return e
-	}
-	stage, err := os.MkdirTemp(f.out, ".linux-desktop-*")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(stage)
-	executable := filepath.Join(stage, "app")
-	cli.Info("Building %s (linux/%s, CGO_ENABLED=0)...", f.pkg, arch)
-	cmd := exec.Command("go", "build", "-trimpath", "-ldflags", ldflags, "-o", executable, f.pkg)
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	if err = cmd.Run(); err != nil {
-		return fmt.Errorf("build: %w", err)
-	}
-	entries, err := linuxBundleEntries(f, name, arch, executable, icon)
-	if err != nil {
-		return err
-	}
-	temp, err := os.CreateTemp(f.out, ".linux-archive-*.tar.gz")
-	if err != nil {
-		return err
-	}
-	tempName := filepath.Base(temp.Name())
-	defer output.Remove(tempName)
-	if err = writeLinuxArchive(temp, bundleRoot, entries); err != nil {
-		_ = temp.Close()
-		return err
-	}
-	//gofastr:allow(worldreadable) the compressed release artifact is intentionally public
-	if err = temp.Chmod(0644); err != nil {
-		_ = temp.Close()
-		return err
-	}
-	if err = temp.Close(); err != nil {
-		return err
-	}
-	if err = output.Rename(tempName, destination); err != nil {
-		return err
-	}
-	cli.Success("Wrote %s", filepath.Join(f.out, destination))
 	cli.Info("Artifact only: extract and run launch.sh; desktop entry template is not installed. GTK 3 and WebKitGTK 4.1 remain system dependencies.")
 	return nil
 }
@@ -163,9 +75,6 @@ func linuxBundleIcon(filename string) ([]byte, error) {
 	if filename == "" {
 		data, _ = loadIconSource("")
 	} else {
-		// Reject special inputs before opening: opening a FIFO for reading can
-		// block forever without a writer. Recheck the opened file below too;
-		// this preflight does not promise protection against same-UID races.
 		info, err := os.Stat(filename)
 		if err != nil {
 			return nil, fmt.Errorf("read --icon: %w", err)
@@ -213,8 +122,6 @@ func linuxBundleIcon(filename string) ([]byte, error) {
 }
 
 func linuxBundleEntries(f desktopBuildFlags, name, arch, executable string, icon []byte) ([]linuxArchiveEntry, error) {
-	// ID has a closed ASCII grammar, so neither shell source nor archive paths
-	// contain the display name. Arguments remain separate; there is no eval.
 	if _, err := linuxBundleRoot(f, name, arch); err != nil {
 		return nil, err
 	}
@@ -253,8 +160,14 @@ the string escaping layer, not Exec quoting. Never mark the template as
 trusted or install it without rendering and validating it first.
 
 This build writes release artifacts only: no menu installation, default
-protocol association, scheme registration, signing, or automatic update
-installation. The archive contains no GTK/WebKit/shared-library copies.
+protocol association, scheme registration or signing. An app installed
+with 'gofastr desktop install' whose Config.Update names a signed feed
+can update itself: the scheduled check sends the page update_available
+when the feed offers a newer archive, and the app installs it by
+calling InstallUpdate (the page's updates.install). 'gofastr desktop
+feed --platform linux-<arch>' signs the feed; its version must be
+major.minor.patch.
+The archive contains no GTK/WebKit/shared-library copies.
 manifest.json inventories the payload files with SHA-256 checksums; these
 checksums detect changes, not publisher authenticity. It does not inventory
 itself. Preserve your application's own licenses and distribution notices.
@@ -273,103 +186,31 @@ compiled executable, so pin those separately for reproducible builds.
 			"restart. A later different bus may admit a new primary while that app remains\n" +
 			"open. This is bus-scoped delivery, not a cross-session/global process lock.\n"
 	}
-	entries := []linuxArchiveEntry{
-		{name: "README.txt", mode: 0644, data: []byte(readme)},
-		{name: "bin/" + f.id, mode: 0755, source: executable},
-		{name: f.id + ".desktop.in", mode: 0644, data: []byte(desktopEntry)},
-		{name: "icon.png", mode: 0644, data: icon},
-		{name: "launch.sh", mode: 0755, data: []byte(launcher)},
+	if f.resources != "" {
+		readme += "\nresources/ holds files and helper programs the app uses. Keep it beside bin/.\n"
 	}
-	slices.SortFunc(entries, func(a, b linuxArchiveEntry) int { return strings.Compare(a.name, b.name) })
+	entries := []linuxArchiveEntry{
+		{Name: "README.txt", Mode: 0644, Data: []byte(readme)},
+		{Name: "bin/" + f.id, Mode: 0755, Source: executable},
+		{Name: f.id + ".desktop.in", Mode: 0644, Data: []byte(desktopEntry)},
+		{Name: "icon.png", Mode: 0644, Data: icon},
+		{Name: "launch.sh", Mode: 0755, Data: []byte(launcher)},
+	}
+	entries = append(entries, linuxResourceEntries(f)...)
 	manifest := linuxBundleManifest{SchemaVersion: 1, ID: f.id, Name: name, Version: f.version, Platform: "linux-" + arch, EntryPoint: "launch.sh", Runtime: []string{"glibc >= 2.34", "GTK 3", "WebKitGTK 4.1 >= 2.40", "X11 or Wayland graphical session"}}
 	if f.scheme != "" {
 		manifest.EmbeddedScheme = f.scheme
 		manifest.Runtime = append(manifest.Runtime, "existing local Unix D-Bus session bus (URL activation)")
 	}
-	for _, entry := range entries {
-		h := sha256.New()
-		size, err := copyLinuxArchiveEntry(h, entry)
-		if err != nil {
-			return nil, err
-		}
-		manifest.Files = append(manifest.Files, linuxBundleFile{Path: entry.name, Mode: fmt.Sprintf("%04o", entry.mode), Size: size, SHA256: hex.EncodeToString(h.Sum(nil))})
-	}
-	data, err := json.MarshalIndent(manifest, "", "  ")
-	if err != nil {
-		return nil, err
-	}
-	entries = append(entries, linuxArchiveEntry{name: "manifest.json", mode: 0644, data: append(data, '\n')})
-	return entries, nil
+	return linuxbundle.WithManifest(manifest, entries)
 }
 
-// Desktop string values are not shell words. In particular, '%' and '$'
-// in Name are literal and must not use the separate Exec field-code rules.
-func escapeDesktopEntryString(value string) string {
-	return strings.NewReplacer("\\", "\\\\", " ", "\\s", "\n", "\\n", "\r", "\\r", "\t", "\\t").Replace(value)
-}
+func escapeDesktopEntryString(value string) string { return linuxbundle.EscapeDesktopString(value) }
 
 func copyLinuxArchiveEntry(dst io.Writer, entry linuxArchiveEntry) (int64, error) {
-	if entry.source == "" {
-		n, err := dst.Write(entry.data)
-		return int64(n), err
-	}
-	st, err := os.Lstat(entry.source)
-	if err != nil {
-		return 0, err
-	}
-	if !st.Mode().IsRegular() {
-		return 0, fmt.Errorf("archive source must be a regular file, not a symlink: %s", entry.source)
-	}
-	f, err := os.Open(entry.source)
-	if err != nil {
-		return 0, err
-	}
-	defer f.Close()
-	return io.Copy(dst, f)
+	return entry.CopyTo(dst)
 }
 
 func writeLinuxArchive(dst io.Writer, root string, entries []linuxArchiveEntry) error {
-	if root == "." || !fs.ValidPath(root) || strings.ContainsAny(root, "/\\\x00") || path.Clean(root) != root {
-		return fmt.Errorf("unsafe archive root %q", root)
-	}
-	entries = slices.Clone(entries)
-	slices.SortFunc(entries, func(a, b linuxArchiveEntry) int { return strings.Compare(a.name, b.name) })
-	previous := ""
-	// Validate before writing any archive bytes. Only explicitly enumerated,
-	// regular payload files can enter the archive: no source-tree walk.
-	for _, entry := range entries {
-		if !fs.ValidPath(entry.name) || strings.ContainsAny(entry.name, "\\\x00") || path.Clean(entry.name) != entry.name || entry.name == "." || entry.name == previous {
-			return fmt.Errorf("unsafe or duplicate archive path %q", entry.name)
-		}
-		if entry.mode != 0644 && entry.mode != 0755 {
-			return fmt.Errorf("unsupported archive mode %o", entry.mode)
-		}
-		previous = entry.name
-	}
-	gz := gzip.NewWriter(dst)
-	tw := tar.NewWriter(gz)
-	for _, entry := range entries {
-		size := int64(len(entry.data))
-		if entry.source != "" {
-			st, err := os.Lstat(entry.source)
-			if err != nil {
-				return err
-			}
-			if !st.Mode().IsRegular() {
-				return fmt.Errorf("archive source is not a regular file: %s", entry.source)
-			}
-			size = st.Size()
-		}
-		header := &tar.Header{Name: path.Join(root, entry.name), Typeflag: tar.TypeReg, Mode: entry.mode, Size: size, ModTime: time.Unix(0, 0), Format: tar.FormatPAX}
-		if err := tw.WriteHeader(header); err != nil {
-			return err
-		}
-		if _, err := copyLinuxArchiveEntry(tw, entry); err != nil {
-			return err
-		}
-	}
-	if err := tw.Close(); err != nil {
-		return err
-	}
-	return gz.Close()
+	return linuxbundle.WriteArchive(dst, root, entries)
 }

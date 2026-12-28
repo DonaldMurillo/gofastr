@@ -72,6 +72,19 @@ func retested(b *strings.Builder, v string) {
 	}
 }
 
+// retestedLen pins the len spelling of the retest: the stripped result
+// is stored in a local that is len-tested before the write, so the
+// strip call is never itself a field write and the arm stays quiet.
+func retestedLen(b *strings.Builder, v string) {
+	if v != "" {
+		id := stripSSEControlChars(v)
+		if len(id) == 0 {
+			return
+		}
+		b.WriteString(id)
+	}
+}
+
 // Near misses.
 func nearMisses(b *strings.Builder, v, other string) string {
 	// An escaper never empties a non-empty value.
@@ -98,4 +111,29 @@ func nearMisses(b *strings.Builder, v, other string) string {
 		b.WriteString(stripSSEControlChars(v))
 	}
 	return line
+}
+
+func scrubID(s string) string       { return sanitizeID(s) }
+func removeCtl(s string) string     { return sanitizeID(s) }
+func dropCtlBytes(s string) string  { return sanitizeID(s) }
+func scrubQuoteID(s string) string  { return sanitizeID(s) }
+func stripEscapeID(s string) string { return sanitizeID(s) }
+
+// Each strip name on its own, and strip-named escapers that are quiet.
+func eachStripName(b *strings.Builder, v string) {
+	if v != "" {
+		b.WriteString(scrubID(v)) // want `controlbytes: v is tested for emptiness before scrubID strips it`
+	}
+	if v != "" {
+		b.WriteString(removeCtl(v)) // want `controlbytes: v is tested for emptiness before removeCtl strips it`
+	}
+	if v != "" {
+		b.WriteString(dropCtlBytes(v)) // want `controlbytes: v is tested for emptiness before dropCtlBytes strips it`
+	}
+	if v != "" {
+		b.WriteString(scrubQuoteID(v))
+	}
+	if v != "" {
+		b.WriteString(stripEscapeID(v))
+	}
 }

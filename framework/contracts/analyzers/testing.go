@@ -9,10 +9,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 	"github.com/DonaldMurillo/gofastr/framework/semcov"
 )
@@ -44,206 +44,155 @@ func runTesting(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 	return out, nil
 }
 
-// ----------------------------------------------------------------------
-// GOFASTR1106 / 1101 / 1102 / 1103: the semantic-coverage manifest.
-// ----------------------------------------------------------------------
-
 func semanticCoverage(p *contracts.Pass) []contracts.Diagnostic {
 	cfg := p.Config.Coverage
 	if !cfg.Routes && !cfg.Permissions && !cfg.Entities {
 		return nil
 	}
-	table := Routes(p)
-	entities := Entities(p)
-	hooks := Hooks(p)
-	subs := EventSubs(p)
-	roles := Roles(p)
-	var permissions map[string]permSite
+	table, entities, hooks, subs, roles := Routes(p), Entities(p), Hooks(p), EventSubs(p), Roles(p)
+	var permissions map[string]permUse
 	if cfg.Permissions {
-		permissions = declaredPermissions(p)
+		permissions = declaredPermissions(p, entities)
 	}
-	// Nothing discoverable to demand coverage of. Hooks and subscriptions
-	// count here too: a package that registers them but whose routes are
-	// wired elsewhere still has a surface worth checking, and leaving them
-	// out of the guard meant they were never examined.
 	if !table.Registered && len(entities) == 0 && len(hooks) == 0 &&
 		len(subs) == 0 && len(roles) == 0 && len(permissions) == 0 {
 		return nil
 	}
-
 	manifest, err := semcov.Read(semcov.DirFor(p.Root))
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			// Absence and drift are different failures, treated
-			// differently on purpose. A fresh clone has never run its
-			// tests; walling the first verify off behind a full test run
-			// would teach people that verify is something to skip.
-			return []contracts.Diagnostic{{
-				RuleID:  contracts.RuleNoCoverageManifest,
-				File:    semcov.FileName,
-				Message: "no semantic-coverage manifest: the route, permission, and entity coverage checks did not run",
-			}}
-		}
-		// A manifest that exists but cannot be read is corruption, not
-		// absence. Relaxing enforcement exactly when the record is
-		// untrustworthy would invert the guarantee.
-		// Its own rule, not a severity bump on the absence rule: Run
-		// assigns severity from the catalog and config by design, so an
-		// analyzer-set Severity here was silently discarded and corruption
-		// reported at the same `info` as absence.
-		return []contracts.Diagnostic{{
-			RuleID:     contracts.RuleCoverageManifestBroken,
-			File:       semcov.FileName,
-			Message:    "semantic-coverage manifest is unreadable: " + err.Error(),
-			Suggestion: "delete " + semcov.FileName + " and re-run `go test ./...`",
-		}}
+		return unreadManifest(err)
 	}
+	return collectUncovered(p, cfg, manifest, table, entities, hooks, subs, roles, permissions)
+}
 
+func collectUncovered(p *contracts.Pass, cfg contracts.CoverageConfig, manifest *semcov.Manifest, table *RouteTable, entities []EntityInfo, hooks []HookDecl, subs []EventSub, roles []RoleGrant, permissions map[string]permUse) []contracts.Diagnostic {
 	var out []contracts.Diagnostic
 	if cfg.Routes {
-		for _, r := range table.Routes {
-			if manifest.CoveredRoute(r.Method, r.Pattern) {
-				p.RecordCovered(contracts.RuleRouteNotExercised, r.Method+" "+r.Pattern)
-				continue
-			}
-			d := diag(p, contracts.RuleRouteNotExercised, r.File, r.Pos,
-				fmt.Sprintf("no recorded test request reached %s %s", r.Method, r.Pattern))
-			d.Evidence = map[string]string{"method": r.Method, "pattern": r.Pattern}
-			out = append(out, d)
-		}
+		out = append(out, uncovered(table.Routes, func(r Route) bool {
+			return recordCoverage(p, contracts.RuleRouteNotExercised, r.Method+" "+r.Pattern, coveredRoute(manifest, r))
+		}, func(r Route) contracts.Diagnostic {
+			return unexercised(p, contracts.RuleRouteNotExercised, r.File, r.Pos,
+				fmt.Sprintf("no recorded test request reached %s %s", r.Method, r.Pattern),
+				map[string]string{"method": r.Method, "pattern": r.Pattern})
+		})...)
 	}
 	if cfg.Entities {
-		for _, e := range entities {
-			if !e.Exposed() {
-				continue
-			}
-			if manifest.CoveredEntity(e.Name) {
-				p.RecordCovered(contracts.RuleEntityNotExercised, e.Name)
-				continue
-			}
-			d := diag(p, contracts.RuleEntityNotExercised, e.File, e.Pos,
-				fmt.Sprintf("no recorded test exercised any CRUD operation on entity %q", e.Name))
-			d.Evidence = map[string]string{"entity": e.Name}
-			out = append(out, d)
-		}
-		// Hooks ride with the entity demand: they are entity behaviour,
-		// and an app that has opted out of entity coverage has opted out
-		// of this too.
-		for _, h := range hooks {
-			if manifest.CoveredHook(h.Entity, h.Type) {
-				p.RecordCovered(contracts.RuleHookNotFired, h.Entity+" "+h.Type)
-				continue
-			}
-			d := diag(p, contracts.RuleHookNotFired, h.File, h.Pos, fmt.Sprintf(
-				"the %s hook on %q never ran during the recorded test run", h.Type, h.Entity))
-			d.Evidence = map[string]string{"entity": h.Entity, "hook": h.Type}
-			out = append(out, d)
-		}
-	}
-	if cfg.Entities {
-		// Subscriptions ride with the entity demand for the same reason
-		// hooks do: they are background behaviour that only a real
-		// operation can trigger.
-		for _, s := range subs {
-			if manifest.CoveredEvent(s.Type) {
-				p.RecordCovered(contracts.RuleEventNotEmitted, s.Type)
-				continue
-			}
-			d := diag(p, contracts.RuleEventNotEmitted, s.File, s.Pos, fmt.Sprintf(
-				"nothing published %q during the recorded test run, so this subscriber never ran", s.Type))
-			d.Evidence = map[string]string{"event": s.Type}
-			out = append(out, d)
-		}
+		out = append(out, uncoveredEntities(p, manifest, entities, hooks, subs)...)
 	}
 	if cfg.Permissions {
 		out = append(out, uncoveredPermissions(p, manifest, permissions)...)
-		for _, r := range roles {
-			if manifest.CoveredRole(r.Role) {
-				p.RecordCovered(contracts.RuleRoleNotExercised, r.Role)
-				continue
-			}
-			d := diag(p, contracts.RuleRoleNotExercised, r.File, r.Pos, fmt.Sprintf(
-				"no recorded test request carried the %q role", r.Role))
-			d.Evidence = map[string]string{"role": r.Role}
-			out = append(out, d)
+		out = append(out, uncovered(roles, func(r RoleGrant) bool {
+			return recordCoverage(p, contracts.RuleRoleNotExercised, r.Role, manifest.CoveredRole(r.Role))
+		}, func(r RoleGrant) contracts.Diagnostic {
+			return unexercised(p, contracts.RuleRoleNotExercised, r.File, r.Pos,
+				fmt.Sprintf("no recorded test request carried the %q role", r.Role),
+				map[string]string{"role": r.Role})
+		})...)
+	}
+	return out
+}
+
+func uncoveredEntities(p *contracts.Pass, manifest *semcov.Manifest, entities []EntityInfo, hooks []HookDecl, subs []EventSub) []contracts.Diagnostic {
+	out := uncovered(entities, func(e EntityInfo) bool {
+		return !e.Exposed() || recordCoverage(p, contracts.RuleEntityNotExercised, e.Name, manifest.CoveredEntity(e.Name))
+	}, func(e EntityInfo) contracts.Diagnostic {
+		return unexercised(p, contracts.RuleEntityNotExercised, e.File, e.Pos,
+			fmt.Sprintf("no recorded test exercised any CRUD operation on entity %q", e.Name),
+			map[string]string{"entity": e.Name})
+	})
+	out = append(out, uncovered(hooks, func(h HookDecl) bool {
+		return recordCoverage(p, contracts.RuleHookNotFired, h.Entity+" "+h.Type, manifest.CoveredHook(h.Entity, h.Type))
+	}, func(h HookDecl) contracts.Diagnostic {
+		return unexercised(p, contracts.RuleHookNotFired, h.File, h.Pos,
+			fmt.Sprintf("the %s hook on %q never ran during the recorded test run", h.Type, h.Entity),
+			map[string]string{"entity": h.Entity, "hook": h.Type})
+	})...)
+	return append(out, uncovered(subs, func(s EventSub) bool {
+		return recordCoverage(p, contracts.RuleEventNotEmitted, s.Type, manifest.CoveredEvent(s.Type))
+	}, func(s EventSub) contracts.Diagnostic {
+		return unexercised(p, contracts.RuleEventNotEmitted, s.File, s.Pos,
+			fmt.Sprintf("nothing published %q during the recorded test run, so this subscriber never ran", s.Type),
+			map[string]string{"event": s.Type})
+	})...)
+}
+
+func unreadManifest(err error) []contracts.Diagnostic {
+	if errors.Is(err, fs.ErrNotExist) {
+		return []contracts.Diagnostic{{
+			RuleID:  contracts.RuleNoCoverageManifest,
+			File:    semcov.FileName,
+			Message: "no semantic-coverage manifest: the route, permission, and entity coverage checks did not run",
+		}}
+	}
+	return []contracts.Diagnostic{{
+		RuleID:     contracts.RuleCoverageManifestBroken,
+		File:       semcov.FileName,
+		Message:    "semantic-coverage manifest is unreadable: " + err.Error(),
+		Suggestion: "delete " + semcov.FileName + " and re-run `go test ./...`",
+	}}
+}
+
+// coveredRoute looks a screen up by the pattern its router serves it
+// under, which is what a test run records: /reports/{id} is /reports/:id.
+func coveredRoute(m *semcov.Manifest, r Route) bool {
+	if r.Screen {
+		return m.CoveredRoute(r.Method, app.CanonicalRoutePattern(r.Pattern))
+	}
+	return m.CoveredRoute(r.Method, r.Pattern)
+}
+
+func recordCoverage(p *contracts.Pass, rule, target string, covered bool) bool {
+	if covered {
+		p.RecordCovered(rule, target)
+	}
+	return covered
+}
+
+func uncovered[T any](items []T, covered func(T) bool, finding func(T) contracts.Diagnostic) []contracts.Diagnostic {
+	var out []contracts.Diagnostic
+	for _, item := range items {
+		if !covered(item) {
+			out = append(out, finding(item))
 		}
 	}
 	return out
 }
 
-// uncoveredPermissions compares the permission strings declared in source
-// against the ones the manifest saw evaluated.
-func uncoveredPermissions(p *contracts.Pass, manifest *semcov.Manifest, declared map[string]permSite) []contracts.Diagnostic {
-	names := make([]string, 0, len(declared))
-	for name := range declared {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+func unexercised(p *contracts.Pass, ruleID, file string, pos token.Pos, msg string, evidence map[string]string) contracts.Diagnostic {
+	d := diag(p, ruleID, file, pos, msg)
+	d.Evidence = evidence
+	return d
+}
 
+func uncoveredPermissions(p *contracts.Pass, manifest *semcov.Manifest, declared map[string]permUse) []contracts.Diagnostic {
 	var out []contracts.Diagnostic
-	for _, name := range names {
+	for _, name := range sortedKeys(declared) {
 		if manifest.CoveredPermission(name) {
 			p.RecordCovered(contracts.RulePermissionNotExercised, name)
 			continue
 		}
 		site := declared[name]
-		d := diag(p, contracts.RulePermissionNotExercised, site.File, site.Pos,
-			fmt.Sprintf("permission %q was never evaluated during the recorded test run", name))
-		d.Evidence = map[string]string{"permission": name}
-		out = append(out, d)
+		out = append(out, unexercised(p, contracts.RulePermissionNotExercised, site.File, site.Pos,
+			fmt.Sprintf("permission %q was never evaluated during the recorded test run", name),
+			map[string]string{"permission": name}))
 	}
 	return out
 }
 
-// permSite is where a permission string was declared, so the finding can
-// point at the declaration rather than at nothing.
-type permSite struct {
-	File string
-	Pos  token.Pos
-}
-
-// declaredPermissions finds permission strings in entity Access blocks
-// and in `access.Require("…")`-shaped calls. A permission is recognised
-// by its `resource:verb` shape, which is the framework's convention and
-// specific enough that ordinary strings do not collide with it.
-func declaredPermissions(p *contracts.Pass) map[string]permSite {
-	out := map[string]permSite{}
-	for _, f := range p.AppFiles() {
-		file, ok := p.AST(f.Rel)
-		if !ok {
-			continue
+func declaredPermissions(p *contracts.Pass, entities []EntityInfo) map[string]permUse {
+	out := map[string]permUse{}
+	names := permissionNames(p)
+	for _, uses := range [][]permUse{names.Checks, names.CoverageOnly} {
+		for _, use := range uses {
+			if _, seen := out[use.Name]; !seen && looksLikePermission(use.Name) {
+				out[use.Name] = use
+			}
 		}
-		ast.Inspect(file, func(n ast.Node) bool {
-			_, method, call, isCall := selectorCall(n)
-			if !isCall {
-				return true
-			}
-			// Only permission-shaped call sites, so an arbitrary
-			// "scheme:value" string elsewhere is not mistaken for one.
-			switch method {
-			case "Require", "RequirePermission", "Can", "HasScope", "RequireAPIScopes":
-			default:
-				return true
-			}
-			for _, arg := range call.Args {
-				s, litOK := stringLit(arg)
-				if !litOK || !looksLikePermission(s) {
-					continue
-				}
-				if _, seen := out[s]; !seen {
-					out[s] = permSite{File: f.Rel, Pos: call.Pos()}
-				}
-			}
-			return true
-		})
 	}
-	// Entity access blocks declare permissions too, and they are the ones
-	// most likely to go unexercised. Nothing in the app calls them
-	// explicitly, so only a request can prove them.
-	for _, e := range Entities(p) {
+	for _, e := range entities {
 		for _, perm := range e.AccessPermissions {
 			if _, seen := out[perm]; !seen {
-				out[perm] = permSite{File: e.File, Pos: e.Pos}
+				out[perm] = permUse{Name: perm, File: e.File, Pos: e.Pos}
 			}
 		}
 	}
@@ -252,37 +201,22 @@ func declaredPermissions(p *contracts.Pass) map[string]permSite {
 
 func looksLikePermission(s string) bool {
 	i := strings.Index(s, ":")
-	if i <= 0 || i == len(s)-1 {
-		return false
+	return i > 0 && i < len(s)-1 && !strings.ContainsAny(s, " /\\")
+}
+
+var (
+	laneBoundaryPhrases = []string{
+		"not set", "unavailable", "not available", "requires /bin/sh",
+		"requires docker", "no usable chromium", "no sandbox backend",
+		"not supported on", "only runs on", "live agent tests",
+		"short mode", "-short",
 	}
-	if strings.ContainsAny(s, " /\\") {
-		return false
+	debtPhrases = []string{
+		"not yet", "todo", "temporarily disabled", "restore this test",
+		"restore once", "being reimplemented", "no session cookie",
+		"flaky", "fixme", "broken",
 	}
-	return true
-}
-
-// ----------------------------------------------------------------------
-// GOFASTR1105: disabled tests.
-// ----------------------------------------------------------------------
-
-// laneBoundaryPhrases mark a skip that describes an executable boundary
-// rather than missing coverage: a capability the machine lacks, a lane
-// the run opted out of. The reason is printed in test output, so the
-// absence is visible rather than hidden, which is the whole distinction
-// this rule draws.
-var laneBoundaryPhrases = []string{
-	"not set", "unavailable", "not available", "requires /bin/sh",
-	"requires docker", "no usable chromium", "no sandbox backend",
-	"not supported on", "only runs on", "live agent tests",
-	"short mode", "-short",
-}
-
-// debtPhrases mark a skip that is hiding work.
-var debtPhrases = []string{
-	"not yet", "todo", "temporarily disabled", "restore this test",
-	"restore once", "being reimplemented", "no session cookie",
-	"flaky", "fixme", "broken",
-}
+)
 
 func disabledTests(p *contracts.Pass) []contracts.Diagnostic {
 	var out []contracts.Diagnostic
@@ -291,53 +225,65 @@ func disabledTests(p *contracts.Pass) []contracts.Diagnostic {
 		if !ok {
 			continue
 		}
-		lines := p.Lines(f.Rel)
-		ast.Inspect(file, func(n ast.Node) bool {
-			recv, method, _, isCall := selectorCall(n)
-			if !isCall {
-				return true
-			}
-			if method != "Skip" && method != "Skipf" && method != "SkipNow" {
-				return true
-			}
-			if id, isIdent := recv.(*ast.Ident); !isIdent || (id.Name != "t" && id.Name != "b") {
-				return true
-			}
-			pos := p.Position(n.Pos())
-			if hasLegacyAnnotation(lines, pos.Line, "allow-skip:") {
-				return true
-			}
-			line := strings.ToLower(p.Line(f.Rel, pos.Line))
-			for _, phrase := range laneBoundaryPhrases {
-				if strings.Contains(line, phrase) {
-					return true
-				}
-			}
-			// A `testing.Short()` guard just above is the canonical lane
-			// boundary even when the message does not say so.
-			if guardedByShort(lines, pos.Line) {
-				return true
-			}
-			// Only report skips that read as deferred work. A skip with
-			// an unfamiliar reason is left alone: the alternative is
-			// flagging every conditional skip in the suite, which turns
-			// the rule into noise and gets it switched off.
-			isDebt := false
-			for _, phrase := range debtPhrases {
-				if strings.Contains(line, phrase) {
-					isDebt = true
-					break
-				}
-			}
-			if !isDebt {
-				return true
-			}
-			out = append(out, diag(p, contracts.RuleDisabledTest, f.Rel, n.Pos(),
+		body, _ := p.Source(f.Rel)
+		out = append(out, ruleDisabledTests(newLintSource(f.Rel, string(body), p.FileSet(), file))...)
+	}
+	return out
+}
+
+func ruleDisabledTests(src lintSource) []contracts.Diagnostic {
+	var out []contracts.Diagnostic
+	ast.Inspect(src.file, func(n ast.Node) bool {
+		call, ok := testSkipCall(n)
+		if !ok {
+			return true
+		}
+		lineNo := src.fset.Position(n.Pos()).Line
+		if hasLegacyAnnotation(src.lines, src.comments, lineNo, "allow-skip:") || guardedByShort(src.lines, lineNo) {
+			return true
+		}
+		msg := strings.ToLower(strings.Join(skipStringArgs(call.Args), " "))
+		if !containsAnyPhrase(msg, laneBoundaryPhrases) && containsAnyPhrase(msg, debtPhrases) {
+			out = append(out, src.diagnostic(contracts.RuleDisabledTest, n.Pos(),
 				"this skip defers work rather than marking a lane boundary: the suite reports it as a pass"))
+		}
+		return true
+	})
+	return out
+}
+
+func testSkipCall(n ast.Node) (*ast.CallExpr, bool) {
+	recv, method, call, ok := selectorCall(n)
+	if !ok || (method != "Skip" && method != "Skipf" && method != "SkipNow") {
+		return nil, false
+	}
+	id, ok := recv.(*ast.Ident)
+	return call, ok && (id.Name == "t" || id.Name == "b")
+}
+
+func skipStringArgs(args []ast.Expr) []string {
+	var messages []string
+	for _, argument := range args {
+		ast.Inspect(argument, func(node ast.Node) bool {
+			if expr, ok := node.(ast.Expr); ok {
+				if message, ok := stringLit(expr); ok {
+					messages = append(messages, message)
+					return false
+				}
+			}
 			return true
 		})
 	}
-	return out
+	return messages
+}
+
+func containsAnyPhrase(s string, phrases []string) bool {
+	for _, p := range phrases {
+		if strings.Contains(s, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func guardedByShort(lines []string, lineNo int) bool {
@@ -357,12 +303,6 @@ func guardedByShort(lines []string, lineNo int) bool {
 	return false
 }
 
-// ----------------------------------------------------------------------
-// GOFASTR1104: line coverage floor.
-// ----------------------------------------------------------------------
-
-// coverageProfiles are the conventional locations a `go test
-// -coverprofile` output lands in, tried in order when none is configured.
 var coverageProfiles = []string{"coverage.out", ".gofastr/coverage.out", "cover.out", "coverage.txt"}
 
 func lineCoverage(p *contracts.Pass) []contracts.Diagnostic {
@@ -399,21 +339,13 @@ func lineCoverage(p *contracts.Pass) []contracts.Diagnostic {
 		return nil
 	}
 	return []contracts.Diagnostic{{
-		RuleID: contracts.RuleCoverageBelowMinimum,
-		File:   profile,
-		Message: fmt.Sprintf("line coverage is %.1f%%, below the configured floor of %.1f%%",
-			pct, cfg.Minimum),
-		Evidence: map[string]string{
-			"actual":  fmt.Sprintf("%.2f", pct),
-			"minimum": fmt.Sprintf("%.2f", cfg.Minimum),
-		},
+		RuleID:   contracts.RuleCoverageBelowMinimum,
+		File:     profile,
+		Message:  fmt.Sprintf("line coverage is %.1f%%, below the configured floor of %.1f%%", pct, cfg.Minimum),
+		Evidence: map[string]string{"actual": fmt.Sprintf("%.2f", pct), "minimum": fmt.Sprintf("%.2f", cfg.Minimum)},
 	}}
 }
 
-// readCoverageProfile computes the statement-weighted percentage from a
-// `go test -coverprofile` file. Weighting by statement count is what `go
-// tool cover -func` reports; averaging the per-block percentages instead
-// would over-weight tiny blocks and quietly inflate the number.
 func readCoverageProfile(path string) (float64, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -429,7 +361,6 @@ func readCoverageProfile(path string) (float64, error) {
 		if line == "" || strings.HasPrefix(line, "mode:") {
 			continue
 		}
-		// name.go:line.col,line.col numberOfStatements count
 		fields := strings.Fields(line)
 		if len(fields) < 3 {
 			continue

@@ -1,0 +1,448 @@
+primitive: app.mcp
+summary: "The App's MCP server wiring: introspection, control and contract tools, MCP Apps, the manifest and the dev-only bind."
+code:
+  - framework/mcp_*.go
+  - framework/devmcp_bind.go
+  - framework/internal/mcpname/
+docs:
+  - framework/docs/content/mcp.md
+  - framework/docs/content/contracts.md
+on_change:
+  - "A new MCP tool is a public surface: document it in mcp.md and decide whether it is dev-only before it ships."
+imports:
+  - deny: framework/docs
+    from: [framework]
+    why: The docs corpus is embedded markdown, and linking it into framework would rebuild and retest every package that imports framework on each docs edit.
+    instead: Expose the docs tools through WithMCPTools(mcptools.Register) from framework/docs/mcptools, which the host imports.
+  - deny: framework/docs/mcptools
+    from: [framework]
+    why: The framework_docs_* tools are a separate opt-in that carries the docs corpus with it.
+    instead: Let the host pass mcptools.Register to WithMCPTools.
+  - deny: framework/contracts/analyzers
+    from: [framework, examples/site]
+    why: The analyzers carry the Go type checker, and only the dev loop runs them, so linking them costs every deployed app about 3 MB of binary, 2 MB of heap and a fifth of its boot.
+    instead: Import them behind the gofastr_dev build tag, which gofastr dev and gofastr desktop set.
+invariants:
+  - id: one-dialect-label
+    rule: The app_routines tool and migrate's routine logs render a dialect with migrate.DialectLabel, the empty dialect as all.
+    enforced_by:
+      - test: framework/migrate.TestDialectLabel
+      - test: framework.TestSweepAgentsRoutinesSkipOtherDialect
+  - id: control-tools-require-admin
+    rule: "The control tools installed by an explicit WithMCPControl run behind MCPRequireRole(\"admin\"), or the gate WithMCPControlGate names, never ungated. An explicit control gate also applies to dev-implied control tools."
+    enforced_by:
+      - test: framework.TestControlToolsRequireAdmin
+      - test: framework.TestControlToolsGatedInProduction
+      - test: framework.TestMCPControlGateOverridesRole
+      - test: framework.TestExplicitControlGateInDev
+      - test: framework.TestLiveEnvironmentNeverImpliesMCP
+  - id: gated-tool-hidden-from-list
+    rule: A gated framework MCP tool is registered with mcp.WithToolGate, so a caller its gate refuses can neither list its schema nor call it.
+    enforced_by:
+      - test: framework.TestSweepAgentsControlToolsUnlistedForAnonymous
+      - test: framework.TestControlToolsRequireAdmin
+  - id: empty-gate-panics
+    rule: WithMCPGate and WithMCPControlGate given a nil gate, and MCPRequireRole given no role, panic at wiring time instead of admitting every caller.
+    enforced_by:
+      - test: framework.TestWithMCPGateRejectsNilGate
+      - test: framework.TestSweepAgentsGateConstructorsRefuseEmpty
+  - id: require-user-refusals
+    rule: MCPRequireUser refuses a caller with no resolved user, a caller on an embed grant, and a caller the access Decider denies on access.RoleGateCapability.
+    enforced_by:
+      - test: framework.TestMCPRequireUserRefusesAnonymous
+      - test: framework.TestMCPRequireUserRefusesEmbedGrant
+      - test: framework.TestMCPGatesHonorDeciderDeny
+  - id: role-gate-narrowed-by-scope
+    rule: A scope-restricted caller passes MCPRequireRole only on a role one of its held scopes grants through access.RoleScope, while the Decider is asked with every role the caller holds.
+    enforced_by:
+      - test: framework.TestRoleGatesNarrowByScope
+      - test: framework.TestControlToolsRefuseNarrowToken
+      - test: framework.TestRoleGateDeciderSeesAllRoles
+  - id: refusals-are-rpc-errors
+    rule: A framework MCP tool returns a refusal of the caller's arguments (a missing name, an unknown module or rule, a rule with no autofix) as an mcp.RPCError carrying its message, while infrastructure errors such as module-store persistence failures return plain errors so the server redacts them to "internal tool error".
+    enforced_by:
+      - test: framework.TestMCPControlUnknownModuleErrors
+      - test: framework.TestContractRefusalsReachTheAgent
+      - test: framework.TestControlStoreErrorNotLeaked
+  - id: empty-host-is-exposed
+    rule: bindIsLoopback treats the empty address, a bare port, an empty host and every hostname other than localhost as exposed, and never resolves a name.
+    enforced_by:
+      - test: framework.TestDevMCPRefusesNonLoopbackBind
+      - test: framework.TestDevMCPStartEmptyAddrIsExposed
+  - id: bind-judges-the-network
+    rule: A listener is local only on an in-process network or on a TCP loopback address; a unix socket is exposed whatever its path reads like.
+    enforced_by:
+      - test: framework.TestDevGuardsJudgeTheNetwork
+  - id: exposed-bind-withdraws-dev-implied
+    rule: On an exposed bind without GOFASTR_DEV_MCP_EXPOSE=1, guardDevMCPBind removes every dev-implied MCP tool, including those an early InitPlugins already registered, and keeps every tool an explicit option asked for.
+    enforced_by:
+      - test: framework.TestGuardDevMCPBindWithdrawsOnlyDevImplied
+      - test: framework.TestDevMCPRefusesExposedStartLive
+      - test: framework.TestDevIntrospectionWithdrawnOnExposed
+  - id: dev-tools-marked-dev-implied
+    rule: The introspection tools, control tools and both contract dev tools the dev loop implies register with mcp.WithDevImplied, so UnregisterDevImpliedTools withdraws them with the rest of the set.
+    enforced_by:
+      - test: framework.TestDevIntrospectionWithdrawnOnExposed
+      - test: framework.TestDevControlWithdrawnAsDevImplied
+  - id: expose-opt-in-lifts-host-pin
+    rule: GOFASTR_DEV_MCP_EXPOSE=1 on an exposed bind keeps the dev tools and lifts the loopback Host pin; a loopback bind keeps the pin whatever the variable says, and only a true value enables it.
+    enforced_by:
+      - test: framework.TestDevMCPExposeAcceptsRemoteHost
+      - test: framework.TestDevMCPExposeOptInIsExplicit
+  - id: livereload-off-on-exposed-bind
+    rule: On an exposed bind without GOFASTR_DEV_LIVERELOAD_EXPOSE, the dev livereload stream is withdrawn, and a host-owned stream on that path is left on with a warning.
+    enforced_by:
+      - test: framework.TestLiveReloadOffOnExposedBind
+      - test: framework.TestExposedBindWarnsHostStream
+  - id: contract-dev-tools-dev-loop-only
+    rule: contracts_verify and contracts_fix register only in the dev loop and are absent, not gated, everywhere else.
+    enforced_by:
+      - test: framework.TestContractDevToolsAreAbsentOutsideDevLoop
+      - test: framework.TestContractToolsFollowDevMode
+  - id: dev-loop-tools-need-the-record
+    rule: dev_status and dev_output register only under gofastr dev with its record, as dev-implied tools, so GOFASTR_DEV_MCP=0 leaves them out and an exposed bind withdraws them, and dev_status on /mcp, which asks for no key, leaves out what the app printed.
+    enforced_by:
+      - test: framework.TestDevLoopToolsFollowTheRecord
+      - test: framework.TestDevStatusShowsNoOutputWithoutTheKey
+      - test: internal/devstate.TestOpenStatusHoldsNothingTheAppPrinted
+  - id: contract-dev-tools-need-the-analyzers
+    rule: A binary built without the contract analyzers registers neither contracts_verify nor contracts_fix in the dev loop, and logs the build that has them.
+    enforced_by:
+      - test: framework.TestContractDevToolsNeedTheAnalyzersLinked
+  - id: own-analyzers-do-not-count
+    rule: An analyzer an app registers for its own rules does not turn contracts_verify or contracts_fix on; one with a GOFASTR rule has to be linked, or verify would pass an app it never checked against the built-in rules.
+    enforced_by:
+      - test: framework.TestContractDevToolsNeedTheAnalyzersLinked
+  - id: verify-never-echoes-secrets
+    rule: contracts_verify replaces the message of a diagnostic marked RedactSnippet with its rule title.
+    judge: Does this change let contracts_verify return the message of a diagnostic marked RedactSnippet instead of its rule title?
+  - id: fix-reports-partial-writes
+    rule: When contracts_fix fails after rewriting some files, its error result names the files already written.
+    enforced_by:
+      - test: framework.TestContractsFixAdmitsPartialWritesOnFailure
+      - test: framework.TestContractsFixPartialWriteOverMCP
+  - id: capability-checked-before-scan
+    rule: contracts_verify refuses an unknown capability before it reads the config or scans the tree.
+    enforced_by:
+      - test: framework.TestContractsVerifyRefusesAnUnknownCapabilityBeforeScanning
+  - id: readiness-tool-redacts
+    rule: app_readiness never carries raw check error text, whatever the verbose readiness setting, and reports not ready while draining or when no check is registered.
+    enforced_by:
+      - test: framework.TestMCPAppReadinessRedactsEvenWhenVerbose
+      - test: framework.TestMCPAppReadinessNoChecksNotReady
+      - test: framework.TestReadinessToolReportsDraining
+  - id: routines-report-what-they-know
+    rule: app_routines reports ledger_state unknown when the ledger could not be read, missing when the ledger table does not exist yet, skipped_for_dialect for a routine declared for another engine, and static fields without failing when no DB is wired.
+    enforced_by:
+      - test: framework.TestRoutinesUnreadableLedgerUnknown
+      - test: framework.TestSweepAgentsRoutinesSkipOtherDialect
+      - test: framework.TestMCPAppRoutinesSurvivesNilDB
+      - test: framework.TestMCPAppRoutinesReportsMissingLedgerRow
+  - id: goroutine-leak-tool-bounded
+    rule: app_goroutine_leaks writes the goroutineleak profile at debug level 1, which holds only leaked stacks, and returns at most 64 KiB of them.
+    judge: Does this change make app_goroutine_leaks write the profile at debug level 2 or higher, which dumps every goroutine, or remove the cap on the stacks it returns?
+  - id: dev-entity-collision-skips-builtin
+    rule: A built-in MCP tool whose name a dev-implied entity tool already holds is skipped with a warning, while a collision with an explicitly exposed tool still fails registration.
+    enforced_by:
+      - test: framework.TestDevEntityBuiltinCollisionsBoot
+      - test: framework.TestDevEntityCatalogCollisionBoots
+      - test: framework.TestDevExplicitCollisionStillFails
+      - test: framework.TestReplacedDevToolCollisionFails
+      - test: framework.TestSweepAgentsExplicitEntityCollisionFails
+  - id: app-wires-instructions-and-hint-warnings
+    rule: NewApp hands WithMCPInstructions to whichever MCP server the options leave installed, and turns on SetAnnotationWarnings when the dev gate is on and only then.
+    enforced_by:
+      - test: framework.TestWithMCPInstructionsReachesInitialize
+      - test: framework.TestDevModeWarnsOnUnannotatedTools
+      - test: framework.TestDevWarningsCoverToolsOnACustomServer
+    applies:
+      - framework/app.go
+  - id: builtin-tools-carry-hints
+    rule: Every introspection, contract and control tool the framework registers, the dev-only contracts_verify and contracts_fix included, sets all four hints with openWorldHint false, read-only and idempotent except contracts_fix (destructive, not idempotent) and the control tools (not read-only, not destructive), and an entity Endpoint's MCPAnnotations, through App.Entity and GroupEntity alike, are served unchanged in tools/list.
+    enforced_by:
+      - test: framework.TestBuiltinMCPToolsCarryListingHints
+      - test: framework.TestEndpointMCPAnnotationsServed
+  - id: battery-tools-carry-hints
+    rule: The battery/log and battery/telemetry MCP tools set all four hints with openWorldHint false, read-only and idempotent except log_set_level, which is not read-only, whether they were opted into or implied by dev mode.
+    enforced_by:
+      - test: battery/log.TestMCPToolsCarryListingHints
+      - test: battery/telemetry.TestMCPToolsCarryListingHints
+    applies:
+      - battery/log/mcp.go
+      - battery/telemetry/mcp.go
+  - id: kiln-tools-carry-hints
+    rule: Every Kiln tool kiln/agent/mcp registers sets readOnlyHint, destructiveHint and openWorldHint, read-only only for world_get, destructive exactly when its protocol descriptor is Destructive (delete_*, update_entity, reset_session and undo, which nothing redoes), and openWorldHint false.
+    enforced_by:
+      - test: kiln/agent/mcp.TestEveryToolCarriesListingHints
+    applies:
+      - kiln/agent/mcp/mcp.go
+      - kiln/protocol/descriptors.go
+  - id: live-admin-introspection-explicit-opt-in
+    rule: Live administrator introspection (WithLiveAdminIntrospection) is off by default and never enabled by development environment variables (GOFASTR_DEV, GOFASTR_DEV_MCP, GOFASTR_DEV_MCP_EXPOSE) or AppConfig.DebugEndpoints.
+    enforced_by:
+      - test: framework.TestLiveAdminIntrospectionOffByDefault
+      - test: framework.TestLiveAdminIntrospectionDevSettingsNeverOptLiveServerIn
+  - id: live-admin-introspection-fail-closed-admin
+    rule: Both discovery and use of live administrator introspection (HTTP /.admin/introspect and MCP admin_introspect) require an authenticated system administrator and fail closed when identity, role, scope, access.Decider, or a custom Authorize check is unavailable or panics.
+    enforced_by:
+      - test: framework.TestLiveAdminIntrospectionUnauthorizedFailClosed
+      - test: framework.TestLiveAdminIntrospectionCustomAuthorizerFailClosed
+      - test: framework.TestLiveAdminIntrospectionDeciderPanicAuditsAuthorizationUnavailable
+      - test: framework.TestLiveAdminIntrospectionAuthorizedDiscoveryAndUse
+      - test: framework.TestLiveAdminIntrospectionCustomRoles
+  - id: live-admin-introspection-readonly-redacted-audited
+    rule: Live administrator introspection exposes only a read-only set of redacted diagnostic sections with full read-only listing hints, never registers development tools or mutating controls, redacts sensitive data and raw readiness errors, and audits access attempts to structured logs, audit_log when wired, and any Audit callback.
+    enforced_by:
+      - test: framework.TestLiveAdminIntrospectionExcludesDevAndMutatingControls
+      - test: framework.TestLiveAdminIntrospectionRedactsSensitiveData
+      - test: framework.TestLiveAdminIntrospectionRedactionHelpers
+      - test: framework.TestLiveAdminIntrospectionDecodedControlBytesAndMultiCookie
+      - test: framework.TestLiveAdminIntrospectionAuditsToLogDBAndHook
+      - test: framework.TestLiveAdminIntrospectionDisableHTTPAndListingHints
+      - test: framework.TestLiveAdminIntrospectionCollisionAndInitRetry
+      - test: framework.TestLiveAdminIntrospectionUnregisterNotificationNotAuditedAsDiscover
+  - id: dev-inspection-needs-the-loops-key
+    rule: The tools that read the app's data, send its requests or act as its users are listed to and callable by only a client that proves it has the key of the gofastr dev that runs the app, and are withdrawn on a non-loopback bind unless devMCPExposeEnv keeps the dev tools there, still behind that proof.
+    enforced_by:
+      - test: framework.TestDevInspectToolsNeedTheLoopsKey
+  - id: dev-inspection-dev-loop-only
+    rule: Outside gofastr dev, with MCP opted out, or without a keyed record, an app records no request and registers none of these tools.
+    enforced_by:
+      - test: framework.TestDevInspectorNeedsTheDevLoop
+  - id: app-adds-its-own-dev-tools
+    rule: AddDevTool serves the app's tool behind the loop's key, in place of the built-in tool of its name, checks the arguments against Input with their bounds and patterns before Run, answers its error, panic and output, and does nothing outside gofastr dev.
+    enforced_by:
+      - test: framework.TestAppAddsItsOwnDevTools
+      - test: framework.TestAddDevToolShowsWhatItPrinted
+  - id: uncallable-dev-tool-panics
+    rule: Under gofastr dev, AddDevTool panics on a tool without a name, description or Run, on a repeated name or one gofastr dev mcp reserves, and once the tools are served.
+    enforced_by:
+      - test: framework.TestAddDevToolRefusesAToolNobodyCouldCall
+  - id: dev-request-shows-no-cookie-value
+    rule: dev_request and dev_requests leave out the value of every Set-Cookie and of every query parameter whose name isDefaultSensitiveField matches.
+    enforced_by:
+      - test: framework.TestDevRequestExplainsTheResponse
+  - id: dev-request-log-is-bounded
+    rule: The app keeps the newest devKeptRequests requests with at most devKeptStatements distinct statements each, and counts the statements it leaves out; statements are told apart by their whole text, not the cut one.
+    enforced_by:
+      - test: framework.TestDevRequestKeepsLongStatementsApart
+      - test: framework.TestDevRequestLogIsBounded
+  - id: dev-request-log-has-the-clients-status
+    rule: A recorded request has the status and duration its client got, the timeout middleware's own answer included.
+    enforced_by:
+      - test: framework.TestDevRequestLogHoldsWhatTheClientGot
+  - id: dev-tool-bounds-hold-without-the-schema
+    rule: A count a client sends a dev tool is brought within the bounds its schema states, which the MCP server does not check.
+    enforced_by:
+      - test: framework.TestDevToolsBoundWhatAClientAsksFor
+  - id: dev-db-query-only-reads
+    rule: dev_db_query runs one SELECT, WITH, VALUES or EXPLAIN statement in a read-only transaction, refuses a text that holds a second statement under the engine's quoting rules, and hides the values of result columns whose name isDefaultSensitiveField matches.
+    enforced_by:
+      - test: framework.TestDevDBQueryOnlyReads
+      - test: framework.TestOneReadStatement
+      - test: framework.TestDevQueryLeavesTheEngineNoWrite
+      - test: framework.TestDevQueryMovesNoSequence
+  - id: dev-db-query-leaves-no-session-behind
+    rule: On Postgres dev_db_query always rolls back and retires its connection, so a setting or advisory lock it took never reaches a connection the app uses, and on every engine it stops at devQueryBudget.
+    enforced_by:
+      - test: framework.TestDevQueryLeavesTheAppsSessionsAlone
+      - test: framework.TestDevQueryStopsAtItsBudget
+      - test: framework.TestDevReadEndsOnlyWhenItReturns
+      - test: framework.TestDevQueryIsLimitedByTheServerToo
+  - id: dev-db-query-stops-at-its-limit
+    rule: dev_db_query ends the query once it has the rows it returns and has seen whether there is one more, and does not wait for the rest of the result.
+    enforced_by:
+      - test: framework.TestDevQueryStopsAtItsLimit
+  - id: dev-shape-names-the-source
+    rule: app_find_route, app_pages and app_entities name what answers a URL, a redirect and its target included, with the source file of its handler or screen, and each entity's fields, scope and access.
+    enforced_by:
+      - test: framework.TestDevSchemaListsNoTriggerAsAnIndex
+      - test: framework.TestShapeToolsDescribeTheApp
+      - test: framework.TestPageToolsNameTheScreen
+      - test: framework.TestEntityToolShowsEveryRule
+  - id: dev-cron-runs-a-job-now
+    rule: dev_cron runs the one job it is given and returns its error, and lists every job when given none.
+    enforced_by:
+      - test: framework.TestDevCronRunsAJobNow
+decisions:
+  - id: control-separate-from-introspection
+    date: 2026-11-16
+    status: accepted
+    decision: The mutating control tools are their own opt-in, WithMCPControl, apart from the read-only WithMCPIntrospection, and they change only runtime state the app already models.
+    rejected:
+      - option: One option for both surfaces.
+        why: A docs site or staging server that only wants disclosure would also get tools that reconfigure the app.
+      - option: MCP tools that change screens, entities or handlers.
+        why: Code changes belong to the gofastr dev edit, rebuild and reload loop.
+  - id: control-default-admin
+    date: 2026-11-16
+    status: accepted
+    decision: "The control tools default to MCPRequireRole(\"admin\"), the default /.debug uses too."
+    rejected:
+      - option: Leave them ungated.
+        why: A reachable /mcp becomes a control plane for whoever finds it.
+      - option: MCPRequireUser, an identity alone.
+        why: On an app with open sign-up any account could turn a module off for everyone.
+    upholds: [control-tools-require-admin]
+  - id: dev-implied-ungated-bounded-by-bind
+    date: 2026-11-16
+    status: accepted
+    decision: Dev-implied MCP tools carry no gate by default, honor explicit control gates, and their exposure is bounded by withdrawing them on a non-loopback bind.
+    rejected:
+      - option: Gate the dev-implied tools.
+        why: gofastr dev runs with no auth configured, so a gate would lock the dev loop out of its own app.
+      - option: Rely on the transport's loopback Host pin.
+        why: The pin stops DNS rebinding from a browser but not a direct TCP client, which sets Host freely.
+    upholds: [exposed-bind-withdraws-dev-implied]
+  - id: withdraw-dev-implied-as-one-set
+    date: 2026-11-16
+    status: accepted
+    decision: Every dev-implied mutating or disclosing tool is marked with mcp.WithDevImplied and withdrawn as one set by UnregisterDevImpliedTools.
+    rejected:
+      - option: Withdraw each feature's tools separately.
+        why: The per-feature spelling left the entity write tools and log_set_level live on an exposed bind while the control tools were dropped.
+    upholds: [exposed-bind-withdraws-dev-implied, dev-tools-marked-dev-implied]
+  - id: hostname-is-exposed
+    date: 2026-11-16
+    status: accepted
+    decision: A bind host that is not localhost or a loopback IP literal counts as exposed without resolving it.
+    rejected:
+      - option: Resolve the name and check the addresses.
+        why: A name that resolves to 127.0.0.1 today can resolve elsewhere tomorrow, and the answer decides whether an unauthenticated control plane is published.
+    upholds: [empty-host-is-exposed]
+  - id: one-control-tool-list
+    date: 2026-11-16
+    status: accepted
+    decision: controlToolSpecs is the one list both registerControlTools and the bind guard's withdrawal read.
+    rejected:
+      - option: A separate list of names to withdraw.
+        why: Two hand-kept lists drift, and the drift leaves an exposed dev bind serving a tool nobody removed.
+    upholds: [exposed-bind-withdraws-dev-implied]
+  - id: handshake-stays-open
+    date: 2026-11-16
+    status: accepted
+    decision: WithMCPGate leaves initialize and ping open.
+    rejected:
+      - option: Gate the handshake too.
+        why: They carry only the protocol version, capability flags and server name, and a client that cannot handshake cannot present credentials.
+  - id: contract-dev-tools-absent-in-production
+    date: 2026-11-16
+    status: accepted
+    decision: contracts_verify and contracts_fix exist only in the dev loop, while the read-only contract catalog tools register only under WithMCPIntrospection or the dev loop (introspection-is-opt-in).
+    rejected:
+      - option: Register them everywhere behind a gate.
+        why: A deployed binary has no source tree, and the schema in tools/list would still tell callers the server reads local files on request.
+      - option: Run analyzers from the catalog tools.
+        why: A live app has no source tree of its own, and gofastr verify --json is the run surface agents already have.
+    upholds: [contract-dev-tools-dev-loop-only]
+  - id: analyzers-behind-a-dev-build-tag
+    date: 2026-12-21
+    status: accepted
+    decision: framework imports the contract analyzers only under the gofastr_dev build tag, and devcmd.BuildCommand sets it.
+    rejected:
+      - option: Import them unconditionally.
+        why: Every deployed app carried a Go type checker it had no tool to run.
+      - option: Ask the host to import them, as it does for the docs tools.
+        why: An app that already exists would lose contracts_verify under gofastr dev until someone edited it.
+      - option: Run the gofastr command from the tool.
+        why: The CLI on PATH may be another version than the framework the app links, and would check the app against that version's rules.
+    upholds: [contract-dev-tools-need-the-analyzers, contract-dev-tools-dev-loop-only]
+  - id: baseline-applies-to-verify-only
+    date: 2026-11-16
+    status: accepted
+    decision: contracts_verify applies the project's baseline and contracts_fix ignores it.
+    rejected:
+      - option: Apply the baseline in both.
+        why: The baseline records debt the team agreed to carry, and a fix tool that skipped every baselined finding would look broken.
+      - option: Apply it in neither.
+        why: contracts_verify would disagree with gofastr verify, gofastr build and the dev watcher about the same tree.
+  - id: analyzer-errors-relayed-verbatim
+    date: 2026-11-16
+    status: accepted
+    decision: contracts_verify relays analyzer errors, recovered panics included, verbatim.
+    rejected:
+      - option: Redact them like other tool errors.
+        why: passed=false with no findings and no errors leaves an agent nothing to act on, and the dev-loop caller already has the files.
+    revisit_if: The contract dev tools become reachable off a loopback dev bind.
+  - id: introspection-is-opt-in
+    date: 2026-11-16
+    status: accepted
+    decision: The introspection tools register only under WithMCPIntrospection or the dev loop.
+    rejected:
+      - option: Register them with every /mcp.
+        why: Read-only as they are, together they reveal every route, module and config field to whoever reaches /mcp.
+  - id: sqlite-liveness-unknown
+    date: 2026-11-16
+    status: accepted
+    decision: app_routines reports liveness unknown on SQLite and on any catalog query error.
+    rejected:
+      - option: Read sqlite_master.
+        why: SQLite has no stored functions or procedures, so present or absent from sqlite_master would mislead for those kinds.
+  - id: dev-entity-tool-provenance
+    date: 2026-11-16
+    status: accepted
+    decision: The App records the names of dev-implied entity tools in devEntityMCPTools to tell a dev collision from an explicit one.
+    rejected:
+      - option: Read core/mcp's dev-implied marker.
+        why: Dev-only read tools are not marked, because they survive the bind withdrawal on purpose.
+    upholds: [dev-entity-collision-skips-builtin]
+  - id: reversible-toggles-not-destructive
+    date: 2026-11-19
+    status: accepted
+    decision: app_module_disable and log_set_level carry destructiveHint false, as do the Kiln edits whose descriptor is not Destructive; Kiln's undo, which nothing redoes, is Destructive and so destructive.
+    rejected:
+      - option: Mark every state-changing tool destructive.
+        why: Each of these is undone by a counterpart call (app_module_enable, another log_set_level, Kiln's undo) and drops no stored data, and a destructive hint makes a client ask the user to confirm a call that loses nothing.
+    revisit_if: Disabling a module or changing a log level starts discarding data, such as a module's queued work.
+    upholds: [builtin-tools-carry-hints, battery-tools-carry-hints, kiln-tools-carry-hints]
+  - id: dev-inspection-keyed-not-open
+    date: 2026-12-21
+    status: accepted
+    decision: The dev tools that reach data, accounts or the app's output answer only gofastr dev mcp, which reads the loop's key from a private file.
+    rejected:
+      - option: Serve them to every client of the loopback /mcp.
+        why: Any program on the machine, and any container that shares its network, could then read the dev database act as any of its users, and read panic text out of its output.
+      - option: Protect them with the app's own sign-in.
+        why: The agent would need a password, and an app with a broken login is one the tools exist to debug.
+    upholds: [dev-inspection-needs-the-loops-key]
+  - id: no-sql-writes-from-a-tool
+    date: 2026-12-21
+    status: accepted
+    decision: The dev database tools only read.
+    rejected:
+      - option: Add a tool that runs any statement.
+        why: A write past the app skips its validation, hooks and owner scope, and leaves rows the app could never make; dev_request and the entity tools change data through the app.
+    upholds: [dev-db-query-only-reads]
+  - id: dev-read-begins-with-a-statement
+    date: 2026-12-23
+    status: accepted
+    decision: On Postgres dev_db_query sends BEGIN READ ONLY on its own connection, with a statement_timeout one second past the time that is left or the app's own where that is lower, and closes that connection when it is done. It has no sql.Tx.
+    rejected:
+      - option: Begin a sql.Tx with the query's context.
+        why: When the context ends, database/sql rolls the transaction back in a goroutine of its own and can close the connection while the tool retires it, and conn.Raw then panics on a nil connection.
+      - option: Begin a sql.Tx with a context that never ends.
+        why: BEGIN and ROLLBACK would then have no time limit, which pgx keeps for every call.
+      - option: Leave it to the driver to stop the query.
+        why: Postgres ignores a cancel request that comes before the statement starts. lib/pq sends one and then waits for the answer without a limit, so an endless query would run on.
+    upholds: [dev-db-query-leaves-no-session-behind]
+  - id: dev-tools-show-error-and-panic-text
+    date: 2026-12-22
+    status: accepted
+    decision: The keyed dev tools answer with the text of an error, the database's own included, and with a panic's text and stack, an exception for gofastr dev alone to refusals-are-rpc-errors and to error-and-panic-text-only-in-operator-logs. A panic's text loses its control characters and is cut to a length, and neither text is searched for secrets, so a password in a message reaches the agent.
+    rejected:
+      - option: Answer "internal tool error" for a failed query or handler.
+        why: The agent wrote the statement or the code that failed, and cannot mend either without the reason.
+      - option: Answer with the panic's Go type and leave its text to the log.
+        why: The holder of the loop's key already reads that log through dev_output, so the agent would make a second call for the same text and nothing would be kept from it.
+    revisit_if: These tools are served anywhere but under gofastr dev, or without the loop's key.
+    upholds: [dev-inspection-needs-the-loops-key, dev-inspection-dev-loop-only]
+  - id: own-dev-tools-in-the-app
+    date: 2026-12-22
+    status: accepted
+    decision: A project adds dev tools in Go on its App, and one with a built-in tool's name replaces it.
+    rejected:
+      - option: List shell commands as tools in gofastr.settings.yml.
+        why: A coding agent already runs shell commands, while the app's own services, hooks and database are only in its process.
+      - option: Refuse the names of built-in tools.
+        why: An app whose accounts need more than a user row would have to leave dev_user_create listed beside its own, and the agent would pick the wrong one.
+    upholds: [app-adds-its-own-dev-tools]

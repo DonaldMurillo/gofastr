@@ -6,33 +6,32 @@ import (
 	"io"
 )
 
-// MetricsCollector returns a Prometheus text-exposition collector that
-// samples a Browsable queue's Stats at scrape time, emitting queue_depth
-// (pending jobs, a gauge) and queue_dead_letter_total (dead jobs, a counter)
-// labelled with the queue lane. Register the returned func on the app's
-// *middleware.Metrics via RegisterCollector so the queue surfaces on the
-// single /metrics endpoint. lane is the label value (the queue's name/lane).
-//
-// The collector tolerates a Stats error by emitting nothing for that scrape
-// (a transient DB error must never break /metrics).
+// MetricsCollector returns a Prometheus collector sampling q's Stats at scrape
+// time as the queue_depth and queue_dead_letter_jobs gauges.
 func MetricsCollector(q Browsable, lane string) func(io.Writer) {
 	return func(w io.Writer) {
 		stats, err := q.Stats(context.Background())
 		if err != nil {
 			return
 		}
-		// Missing status keys default to 0, a fresh queue has nothing
-		// pending or dead-lettered yet. Every backend files a job that
-		// spent its attempts under "failed".
-		pending := stats["pending"]
+		pending, depthErr := stats["pending"], error(nil)
+		if d, ok := q.(depthCounter); ok {
+			pending, depthErr = d.pendingDepth(context.Background())
+		}
 		dead := stats["failed"]
 
-		fmt.Fprintf(w, "# HELP queue_depth Jobs waiting to be processed.\n")
-		fmt.Fprintf(w, "# TYPE queue_depth gauge\n")
-		fmt.Fprintf(w, "queue_depth{lane=%q} %d\n", lane, pending)
+		if depthErr == nil {
+			fmt.Fprintf(w, "# HELP queue_depth Jobs waiting to be processed.\n")
+			fmt.Fprintf(w, "# TYPE queue_depth gauge\n")
+			fmt.Fprintf(w, "queue_depth{lane=%q} %d\n", lane, pending)
+		}
 
-		fmt.Fprintf(w, "# HELP queue_dead_letter_total Jobs that exhausted their retry budget and were dead-lettered.\n")
-		fmt.Fprintf(w, "# TYPE queue_dead_letter_total counter\n")
-		fmt.Fprintf(w, "queue_dead_letter_total{lane=%q} %d\n", lane, dead)
+		fmt.Fprintf(w, "# HELP queue_dead_letter_jobs Dead-lettered jobs the queue holds now.\n")
+		fmt.Fprintf(w, "# TYPE queue_dead_letter_jobs gauge\n")
+		fmt.Fprintf(w, "queue_dead_letter_jobs{lane=%q} %d\n", lane, dead)
 	}
+}
+
+type depthCounter interface {
+	pendingDepth(ctx context.Context) (int, error)
 }

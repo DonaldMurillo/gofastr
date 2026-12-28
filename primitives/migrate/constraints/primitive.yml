@@ -1,0 +1,196 @@
+primitive: migrate.constraints
+summary: Keys and constraints the migrator writes and reads back - primary keys, foreign keys, unique sets and column constraints.
+code:
+  - framework/migrate/primary_key.go
+  - framework/migrate/table_key.go
+  - framework/migrate/foreign_key.go
+  - framework/migrate/unique.go
+  - framework/migrate/column_constraint.go
+invariants:
+  - id: boot-key-change-only-on-empty-tables
+    rule: Boot changes an existing table's primary key only when the table is empty and refuses a table with rows, naming migrate generate and AllowDestructive as the way out.
+    enforced_by:
+      - test: framework/migrate.TestSweepConstraintsBootRefusesPopulatedKeyChange
+  - id: boot-key-change-rereads-under-the-lock
+    rule: convergeKey reads the key again on the lock-holding connection and does nothing when a peer already converged it.
+    enforced_by:
+      - test: framework/migrate.TestConvergeKeyRereadsLiveKey
+  - id: boot-key-rebuild-under-legacy-alter
+    rule: A SQLite boot key rebuild runs under legacy_alter_table=ON, so a view over the table does not stop it, and turns it off again afterwards.
+    enforced_by:
+      - test: framework/migrate.TestConvergeKeyRestoresLegacyAlter
+      - test: framework/migrate.TestBootKeyRebuildWithView
+  - id: boot-key-rebuild-with-foreign-keys-off
+    rule: "A SQLite boot runs with foreign keys off when it changes the key of a table that references itself, an unmanaged table or one that is not there yet with the key it references, or that a new table created earlier in the boot references, since SQLite refuses to fill, drop or rename the copy then, and the PRAGMA does nothing inside the boot's transaction. The keys are read once more under the lock to decide it, so a table that a peer created meanwhile counts too. No boot reads an unmanaged table: it can be a view whose own table is gone, or in a database that is not attached. A connection that enforced none is left so, and every other SQLite boot keeps them on, other key changes included, so what its routines do cascades and is refused as ever."
+    enforced_by:
+      - test: framework/migrate.TestBootKeepsForeignKeysOnWhereItCan
+      - test: framework/migrate.TestBootChangesTheKeyOfATableInACircle
+      - test: framework/migrate.TestBootChangesTheKeyUnderAnUnmanagedParent
+      - test: framework/migrate.TestBootSeesTheKeyAPeerCreatedBeforeTheLock
+      - test: framework/migrate.TestBootThatChangesAKeyTurnsNoForeignKeysOn
+  - id: boot-without-foreign-keys-refuses-orphans
+    rule: A boot that has foreign keys off compares PRAGMA foreign_key_check before and after when a routine of the plan runs, and fails on a row that newly references nothing, rows told apart by rowid where the table has one. Without a routine it writes no row and the rebuilt tables are empty, so it does not scan.
+    enforced_by:
+      - test: framework/migrate.TestBootThatChangesAKeyRefusesOrphans
+  - id: key-change-names-the-key-of-a-circle
+    rule: A Postgres key change adds a foreign key in a circle under the name circleForeignKeys uses, so that the one the boot adds last takes its place. Postgres's own choice can carry a number, and the table would hold two.
+    enforced_by:
+      - test: framework/migrate.TestAKeyChangeAddsNoSecondKeyToACircle
+  - id: diff-key-change-releases-undeclared-keys
+    rule: DiffSchema and a generated file drop the foreign keys that no relation declares any more before any primary key changes. Later, such a key stops the key change, or its name belongs to the one the key change added.
+    enforced_by:
+      - test: framework/migrate.TestKeyChangeReleasesRemovedRelation
+      - test: framework/migrate.TestKeyChangeMeetsAKeyThatMoves
+  - id: key-change-knows-both-names
+    rule: The Postgres key change keeps a declared foreign key under the old and the new name of its column, since a rename in the same set has run already for the table itself and not for one that comes later.
+    enforced_by:
+      - test: framework/migrate.TestGeneratedKeyChangeMeetsOtherChanges
+      - test: framework/migrate.TestKeyChangeReaddsAfterChildRename
+  - id: foreign-key-compares-cut-names
+    rule: fkKeepKey cuts each part of the table's name and each column to 63 bytes, as Postgres stores them.
+    enforced_by:
+      - test: framework/migrate.TestAKeyChangeKeepsTheKeyOfALongTable
+      - test: framework/migrate.TestKeyChangeReleasesRemovedRelation
+  - id: sqlite-key-change-refuses-stranded-referrers
+    rule: A SQLite key change refuses when another table's foreign key names columns no key or unique index of the rebuilt table holds, and a bare REFERENCES strands only when the key's width changes.
+    enforced_by:
+      - test: framework/migrate.TestSQLiteKeyChangeRefusesStrandedKeys
+      - test: framework/migrate.TestSQLiteBareReferenceFollowsKey
+  - id: key-names-compare-folded-in-order
+    rule: Two primary keys are the same when they name the same columns in the same order, case ignored.
+    enforced_by:
+      - test: framework/migrate.TestSweepConstraintsSameKeyFoldsCaseKeepsOrder
+  - id: default-pk-name-matches-postgres
+    rule: defaultPKName is the table's base name lower-cased and cut to 58 bytes, then _pkey, the name Postgres gives an unnamed primary key.
+    enforced_by:
+      - test: framework/migrate.TestSweepConstraintsDefaultPKName
+  - id: postgres-key-change-ddl
+    rule: The Postgres key change clears the NOT NULL of a column leaving the key unless the field is Required, and its Down is empty when an old key column leaves the entity or foreign keys were detached.
+    enforced_by:
+      - test: framework/migrate.TestSweepConstraintsPostgresKeyChangeSQL
+      - test: framework/migrate.TestSweepConstraintsKeyChangeDetachIsIrreversible
+  - id: key-change-readds-declared-keys
+    rule: A Postgres key change detaches the foreign keys onto the old key, refuses one outside keep, and re-adds each declared one at once when the child holds its columns and after the child's own changes otherwise; a pivot key is re-added only when the pivot holds its columns.
+    enforced_by:
+      - test: framework/migrate.TestSweepConstraintsKeyChangeDetachIsIrreversible
+      - test: framework/migrate.TestSweepConstraintsDetachRefusesUndeclaredKey
+      - test: framework/migrate.TestSweepConstraintsIncomingKeysReaddOrDefer
+      - test: framework/migrate.TestSweepConstraintsPivotKeyNeedsItsColumns
+      - test: framework/migrate.TestSweepConstraintsKeyChangedParentKeepsChildKeys
+      - test: framework/migrate.TestSweepPGPivotKeyNeedsItsColumns
+  - id: retyped-key-releases-its-foreign-keys
+    rule: On Postgres, when a column a recorded or live foreign key references changes to a type Postgres does not compare with the old one, such as text to a number, a generated file and DiffSchema drop that foreign key, a join table's too, before the table changes and add it back as declared after them; a key change adds a foreign key whose own column changes that way only after the child's changes. A key that changes type in place under a join table is refused, since the join table's column would have to change too.
+    enforced_by:
+      - test: framework/migrate.TestRetypedKeyTakesItsRelationsAlong
+      - test: framework/migrate.TestRetypedKeyInPlaceIsRefusedUnderAJoinTable
+  - id: finished-long-rename-is-not-pending
+    rule: On Postgres, a rename hint left in place after its rename has run counts as done in a key change even when the new name is past 63 bytes and the old name is declared again, so the parent's key still changes at boot.
+    enforced_by:
+      - test: framework/migrate.TestBootKeyChangeWithFinishedRenameToLongName
+  - id: foreign-key-is-its-pairs
+    rule: A foreign key is its referenced table, its column to key-column pairs and its ON DELETE action, so a composite key paired the other way round or with another action is a different constraint.
+    enforced_by:
+      - test: framework/migrate.TestSQLiteKeyChangeRefusesStrandedKeys
+      - test: framework/migrate.TestPivotConstraintDriftRefused
+  - id: redefined-key-swaps-undeclared-key-drops
+    rule: On Postgres a live key on the same columns onto the same table as a missing declared one is swapped in one irreversible change, and a live key nothing declares is a destructive drop.
+    enforced_by:
+      - test: framework/migrate.TestSweepConstraintsPostgresForeignKeySwapAndDrop
+      - test: framework/migrate.TestSweepPGForeignKeySwapAndDrop
+  - id: renames-carry-foreign-keys
+    rule: A rename hint on the child's or the parent's column renames the column a live foreign key names, so the rename reports no foreign key change.
+    enforced_by:
+      - test: framework/migrate.TestSweepConstraintsChildRenameKeepsKey
+      - test: framework/migrate.TestParentKeyRenameKeepsChildKey
+  - id: key-change-follows-renames
+    rule: When a table that references a key changes its own columns' names in the same file or diff as the key, a foreign key whose column name belongs to another column until the renames have run is added after them, and DiffSchema's key change lets go of a live foreign key under its old and its new column name.
+    enforced_by:
+      - test: framework/migrate.TestKeyChangeAwaitsRenameChain
+  - id: postgres-reference-matches-schema
+    rule: On Postgres a live foreign key references an entity table only when its schema matches too, the search-path schema for a bare table.
+    enforced_by:
+      - test: framework/migrate.TestSweepConstraintsPostgresRefNamesItsSchema
+  - id: unmanaged-table-can-be-referenced
+    rule: A live foreign key onto an unmanaged entity's table matches a declared one by the table it is, not by its spelling, so a relation or a generated pivot onto that entity is in sync after boot and boots again when its Table names the schema, runs past 63 bytes or is spelled another way by a second entity.
+    enforced_by:
+      - test: framework/migrate.TestForeignKeyOntoAnUnmanagedTableConverges
+  - id: bare-reference-reads-the-parent-key
+    rule: A SQLite REFERENCES naming no columns is read as referencing the parent's primary key columns.
+    enforced_by:
+      - test: framework/migrate.TestSweepConstraintsBareReferenceReadsParentKey
+  - id: default-schema-is-the-same-table
+    rule: tableKey drops main on SQLite and public on Postgres, a bare SQLite REFERENCES resolves in the child's schema, and a recorded table respelled by the default schema keeps its records and index DDL unless a declaration already names it.
+    enforced_by:
+      - test: framework/migrate.TestSQLiteBareReferencesResolve
+      - test: framework/migrate.TestPostgresBareReferencesResolve
+      - test: framework/migrate.TestQualifyingTableIsNoChange
+      - test: framework/migrate.TestQualifyingTableKeepsDiffing
+      - test: framework/migrate.TestNamedSpellingKeepsItsRecords
+  - id: unique-flip-reads-the-snapshot
+    rule: The unique-column diff reads each table's recorded unique columns, recorded as [] when there are none, and the inline UNIQUEs before any DEFAULT of the recorded CREATE TABLE for a snapshot that predates the list.
+    enforced_by:
+      - test: framework/migrate.TestLegacySnapshotReadsUniqueFromDDL
+      - test: framework/migrate.TestNonKeywordSchemaRendersUnchanged
+  - id: boot-unique-index-is-checked
+    rule: Boot adds a unique index only for a present column no single-column unique index covers, and fails rather than skip when an index of that name already exists.
+    enforced_by:
+      - test: framework/migrate.TestBootAddsNoSecondUniqueIndex
+      - test: framework/migrate.TestBootSkipsUniqueRenameTarget
+      - test: framework/migrate.TestSweepConstraintsUniqueIndexNameClashFails
+  - id: partial-unique-covers-nothing
+    rule: A partial or expression unique index does not count as holding a column unique.
+    enforced_by:
+      - test: framework/migrate.TestSweepConstraintsPartialOrExpressionUniqueCoversNothing
+      - test: framework/migrate.TestSweepPGPartialUniqueCoversNothing
+  - id: stale-unique-is-refused-at-boot
+    rule: Boot refuses a table holding a column unique alone that the entity declares unique only within a composite index, and a column declared unique alone by a field, a single-column unique index or the only key column is not stale.
+    enforced_by:
+      - test: framework/migrate.TestBootRefusesStaleUnique
+      - test: framework/migrate.TestBootKeepsDeclaredUnique
+      - test: framework/migrate.TestSweepConstraintsStaleUniqueSkipsDeclaredAlone
+  - id: constraint-diff-reads-recorded-ddl
+    rule: The NOT NULL and DEFAULT diff skips key columns, judges a renamed column by its old name, leaves a default a Postgres retype already sets, and splits the recorded definitions outside quoted text with DEFAULT running to the end.
+    enforced_by:
+      - test: framework/migrate.TestGenerateDefaultAcrossRename
+      - test: framework/migrate.TestRetypeOwnsItsDefault
+      - test: framework/migrate.TestGenerateUnchangedDefaultIsQuiet
+      - test: framework/migrate.TestConstraintLineIsNoColumn
+      - test: framework/migrate.TestSingleColumnKeyRefusesNull
+decisions:
+  - id: key-change-is-destructive
+    date: 2026-11-17
+    status: accepted
+    decision: A primary-key change is a Destructive change, applied at boot only to an empty table; Postgres swaps the constraint and SQLite rebuilds the table.
+    rejected:
+      - option: Apply it at boot on any table.
+        why: Rows keyed one way do not satisfy another, and a table with no key lets a create or update by id touch several rows.
+    upholds: [boot-key-change-only-on-empty-tables]
+  - id: detach-by-catalog-not-by-name
+    date: 2026-11-17
+    status: accepted
+    decision: The Postgres key change detaches the foreign keys onto the key in a DO block that finds them in pg_constraint by the key's index.
+    rejected:
+      - option: Drop them by name.
+        why: The snapshot records no constraint names.
+    upholds: [key-change-readds-declared-keys]
+  - id: unique-drop-by-column
+    date: 2026-11-17
+    status: accepted
+    decision: Dropping a Postgres UNIQUE finds the constraint by its single column when the migration runs, and drops the ADD path's index by name with IF EXISTS.
+    rejected:
+      - option: Drop the constraint by a computed name.
+        why: An older build's table holds it under the name Postgres chose, trimmed past 63 bytes and numbered on a clash.
+  - id: unique-flip-skips-added-columns
+    date: 2026-11-17
+    status: accepted
+    decision: uniqueFlipChanges skips a column added in the same change, leaving its unique index to the ADD path.
+    rejected:
+      - option: Emit it from both paths and rely on GeneratePlan's dedupe.
+        why: One owner per column is clearer; the output is the same.
+  - id: boot-compares-no-column-constraints
+    date: 2026-11-17
+    status: accepted
+    decision: Only generate compares a column's NOT NULL and DEFAULT, from the recorded CREATE TABLE; boot compares neither.
+    rejected:
+      - option: Converge them at boot.
+        why: A NOT NULL a hand-written migration put on a column the entity leaves optional is the host's, and boot would remove it.

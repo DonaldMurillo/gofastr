@@ -76,57 +76,70 @@ func (s *site) sitemap() bool {
 			return false
 		}
 		seen[path] = true
-		b, err := s.get(path, 50<<20)
-		var doc struct {
-			XMLName xml.Name
-			URLs    []string `xml:"url>loc"`
-			Parts   []string `xml:"sitemap>loc"`
-		}
-		if err != nil || xml.Unmarshal(b, &doc) != nil {
-			ok = false
-			continue
-		}
-		locs := doc.URLs
-		index := doc.XMLName.Local == "sitemapindex"
-		if index && i == 0 {
-			locs = doc.Parts
-		} else if doc.XMLName.Local != "urlset" {
-			ok = false
-			continue
-		}
-		if len(locs) == 0 || len(locs) > 50000 {
-			ok = false
-		}
-		for _, raw := range locs {
-			u, err := url.Parse(strings.TrimSpace(raw))
-			if err != nil || !webURL(u) {
-				ok = false
-				continue
-			}
-			origin := u.Scheme + "://" + u.Host
-			if s.origin == "" {
-				s.origin = origin
-			}
-			if !strings.EqualFold(origin, s.origin) {
-				ok = false
-				continue
-			}
-			p, underBase := strings.CutPrefix(pathOf(u), s.prefix)
-			if !underBase || !strings.HasPrefix(p, "/") {
-				ok = false
-				continue
-			}
-			if index {
-				files = append(files, p)
-				continue
-			}
-			if s.listed[p] {
-				ok = false
-			}
-			s.listed[p] = true
-		}
+		parts, valid := s.readSitemap(path, i == 0)
+		ok = ok && valid
+		files = append(files, parts...)
 	}
 	return ok && len(s.listed) > 0
+}
+
+func (s *site) mapPath(raw string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || !webURL(u) {
+		return "", false
+	}
+	origin := u.Scheme + "://" + u.Host
+	if s.origin == "" {
+		s.origin = origin
+	}
+	if !strings.EqualFold(origin, s.origin) {
+		return "", false
+	}
+	p, underBase := strings.CutPrefix(pathOf(u), s.prefix)
+	if !underBase || !strings.HasPrefix(p, "/") {
+		return "", false
+	}
+	return p, true
+}
+
+func (s *site) readSitemap(path string, first bool) ([]string, bool) {
+	var parts []string
+	ok := true
+	b, err := s.get(path, 50<<20)
+	var doc struct {
+		XMLName xml.Name
+		URLs    []string `xml:"url>loc"`
+		Parts   []string `xml:"sitemap>loc"`
+	}
+	if err != nil || xml.Unmarshal(b, &doc) != nil {
+		return nil, false
+	}
+	locs := doc.URLs
+	index := doc.XMLName.Local == "sitemapindex"
+	if index && first {
+		locs = doc.Parts
+	} else if doc.XMLName.Local != "urlset" {
+		return nil, false
+	}
+	if len(locs) == 0 || len(locs) > 50000 {
+		ok = false
+	}
+	for _, raw := range locs {
+		p, valid := s.mapPath(raw)
+		if !valid {
+			ok = false
+			continue
+		}
+		if index {
+			parts = append(parts, p)
+			continue
+		}
+		if s.listed[p] {
+			ok = false
+		}
+		s.listed[p] = true
+	}
+	return parts, ok
 }
 
 type crawlRule struct {
@@ -142,7 +155,7 @@ func (s *site) robots() bool {
 	if err != nil {
 		return false
 	}
-	var wildcard, hasAgent, directives, valid bool
+	var group robotsGroup
 	for _, line := range strings.Split(strings.TrimPrefix(string(b), "\ufeff"), "\n") {
 		line, _, _ = strings.Cut(line, "#")
 		line = strings.TrimSpace(line)
@@ -154,42 +167,53 @@ func (s *site) robots() bool {
 			return false
 		}
 		v = strings.TrimSpace(v)
-		switch strings.ToLower(strings.TrimSpace(key)) {
-		case "sitemap":
-			u, err := url.Parse(v)
-			if err != nil || !webURL(u) || pathOf(u) != s.prefix+"/sitemap.xml" || s.origin != "" && !strings.EqualFold(u.Scheme+"://"+u.Host, s.origin) {
-				return false
-			}
-		case "user-agent":
-			if v == "" {
-				return false
-			}
-			if directives {
-				wildcard = false
-				directives = false
-			}
-			hasAgent = true
-			wildcard = wildcard || v == "*"
-		case "allow", "disallow":
-			if !hasAgent || v != "" && !strings.HasPrefix(v, "/") {
-				return false
-			}
-			directives, valid = true, true
-			if !wildcard || v == "" {
-				continue
-			}
-			pattern := strings.ReplaceAll(regexp.QuoteMeta(strings.TrimSuffix(v, "$")), `\*`, ".*")
-			if strings.HasSuffix(v, "$") {
-				pattern += "$"
-			}
-			re, err := regexp.Compile("^" + pattern)
-			if err != nil {
-				return false
-			}
-			s.rules = append(s.rules, crawlRule{re, len(v), strings.EqualFold(strings.TrimSpace(key), "allow")})
+		if !group.directive(s, key, v) {
+			return false
 		}
 	}
-	return valid
+	return group.valid
+}
+
+type robotsGroup struct{ directives, wildcard, valid, hasAgent bool }
+
+func (g *robotsGroup) directive(s *site, key, v string) bool {
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "sitemap":
+		return s.validMapURL(v)
+	case "user-agent":
+		if v == "" {
+			return false
+		}
+		if g.directives {
+			g.wildcard = false
+			g.directives = false
+		}
+		g.hasAgent = true
+		g.wildcard = g.wildcard || v == "*"
+	case "allow", "disallow":
+		if !g.hasAgent || v != "" && !strings.HasPrefix(v, "/") {
+			return false
+		}
+		g.directives, g.valid = true, true
+		if !g.wildcard || v == "" {
+			return true
+		}
+		return s.addRule(key, v)
+	}
+	return true
+}
+
+func (s *site) addRule(key, v string) bool {
+	pattern := strings.ReplaceAll(regexp.QuoteMeta(strings.TrimSuffix(v, "$")), `\*`, ".*")
+	if strings.HasSuffix(v, "$") {
+		pattern += "$"
+	}
+	re, err := regexp.Compile("^" + pattern)
+	if err != nil {
+		return false
+	}
+	s.rules = append(s.rules, crawlRule{re, len(v), strings.EqualFold(strings.TrimSpace(key), "allow")})
+	return true
 }
 
 func (s *site) allowed(path string) bool {
@@ -219,4 +243,9 @@ func noIndex(values []string) bool {
 		}
 	}
 	return false
+}
+
+func (s *site) validMapURL(v string) bool {
+	u, err := url.Parse(v)
+	return err == nil && webURL(u) && pathOf(u) == s.prefix+"/sitemap.xml" && (s.origin == "" || strings.EqualFold(u.Scheme+"://"+u.Host, s.origin))
 }

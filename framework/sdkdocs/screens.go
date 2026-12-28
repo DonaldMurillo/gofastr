@@ -2,8 +2,11 @@ package sdkdocs
 
 import (
 	"context"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -14,17 +17,16 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
-	"github.com/DonaldMurillo/gofastr/framework/internal/casing"
+	"github.com/DonaldMurillo/gofastr/framework/openapi"
 	"github.com/DonaldMurillo/gofastr/framework/sdk"
 	"github.com/DonaldMurillo/gofastr/framework/sdkdocs/internal/docpage"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/casing"
 )
 
-// ---------------------------------------------------------------------------
-// Shared chrome: nav rail, drift banner, layout
-// ---------------------------------------------------------------------------
-
-const drawerName = "sdkdocs-section-menu"
+func drawerName(basePath string) string {
+	return "sdkdocs-section-menu-" + hex.EncodeToString([]byte(basePath))
+}
 
 func (s *site) menuConfig(active string) interactive.SectionMenuConfig {
 	guide := []interactive.SectionItem{
@@ -32,14 +34,7 @@ func (s *site) menuConfig(active string) interactive.SectionMenuConfig {
 		{Label: "Errors", Href: s.cfg.BasePath + "/errors", Active: active == "errors"},
 	}
 	var ents []interactive.SectionItem
-	seenTable := map[string]bool{}
-	for _, e := range s.includedEntities() {
-		// Registered versions of one entity share the reference URL
-		// (the page documents every version); one menu entry per URL.
-		if seenTable[e.Config.Table] {
-			continue
-		}
-		seenTable[e.Config.Table] = true
+	for _, e := range s.firstIncludedEntityPerTable() {
 		ents = append(ents, interactive.SectionItem{
 			Label:  e.Config.Name,
 			Href:   s.cfg.BasePath + "/entities/" + e.Config.Table,
@@ -53,20 +48,16 @@ func (s *site) menuConfig(active string) interactive.SectionMenuConfig {
 	return interactive.SectionMenuConfig{
 		AriaLabel:    "SDK documentation",
 		TriggerLabel: "SDK docs",
-		DrawerName:   drawerName,
+		DrawerName:   drawerName(s.cfg.BasePath),
 		Lead:         &interactive.SectionItem{Label: "Overview", Href: s.cfg.BasePath, Active: active == "overview"},
 		Groups:       groups,
 	}
 }
 
-// The drawer is mounted once for every page, so it marks no page: the
-// runtime's active-link pass marks the one the reader is on.
 func sectionMenuDrawer(s *site) *widget.Builder {
 	return interactive.SectionMenuDrawerFunc(func(context.Context) interactive.SectionMenuConfig { return s.menuConfig("") })
 }
 
-// page wraps a screen body in the standard doc chrome (nav rail, crumbs,
-// drift banner) on the package's own docs page (internal/docpage).
 func (s *site) page(active, title string, body ...render.HTML) render.HTML {
 	crumbs := []ui.Crumb{{Text: "API & SDKs", Href: s.cfg.BasePath}}
 	if title != "" {
@@ -96,7 +87,7 @@ func (s *site) driftBanner() render.HTML {
 		return ui.Banner(ui.BannerConfig{
 			Variant: ui.BannerInfo,
 			Title:   "SDK downloads have unknown provenance",
-			Body:    "The artifact manifest is missing or from a different gofastr version, so freshness can't be verified.",
+			Body:    "The artifact manifest is missing, unreadable or uses a different manifest schema version, so freshness can't be verified.",
 		})
 	default:
 		return ""
@@ -104,38 +95,22 @@ func (s *site) driftBanner() render.HTML {
 }
 
 func (s *site) exampleOrigin() string {
-	base := s.cfg.BaseURL
-	if base == "" {
-		base = "https://your-app.example.com"
-	}
-	return strings.TrimRight(base, "/") + s.cfg.APIPrefix
+	return sdk.ExampleHost(s.cfg.BaseURL) + s.cfg.APIPrefix
 }
 
-// entityBase returns the live route prefix serving one entity's CRUD
-// surface. A version-mounted entity (App.GroupEntity sets Version to the
-// group's full prefix, e.g. "/api/v1") serves at that prefix, which already
-// carries the api prefix; everything else sits under cfg.APIPrefix.
-// Documenting any other path publishes URLs that 404.
+func (s *site) entityPrefix(e *entity.Entity) string {
+	if e.Version != "" {
+		return strings.TrimRight(e.Version, "/")
+	}
+	return s.cfg.APIPrefix
+}
+
 func (s *site) entityBase(e *entity.Entity) string {
-	if e.Version != "" {
-		return strings.TrimRight(e.Version, "/") + "/" + e.Config.Table
-	}
-	return s.cfg.APIPrefix + "/" + e.Config.Table
+	return s.entityPrefix(e) + "/" + e.Config.Table
 }
 
-// entityOrigin is exampleOrigin scoped to one entity: a version-mounted
-// entity's examples must address its group prefix, not the unversioned
-// api root.
 func (s *site) entityOrigin(e *entity.Entity) string {
-	base := s.cfg.BaseURL
-	if base == "" {
-		base = "https://your-app.example.com"
-	}
-	base = strings.TrimRight(base, "/")
-	if e.Version != "" {
-		return base + strings.TrimRight(e.Version, "/")
-	}
-	return base + s.cfg.APIPrefix
+	return sdk.ExampleHost(s.cfg.BaseURL) + s.entityPrefix(e)
 }
 
 func text(t string) render.HTML { return render.Text(t) }
@@ -151,10 +126,6 @@ func code(t string) render.HTML {
 func heading(level int, t string) render.HTML {
 	return html.Heading(html.HeadingConfig{Level: level}, render.Text(t))
 }
-
-// ---------------------------------------------------------------------------
-// /, overview: downloads + install + quickstart
-// ---------------------------------------------------------------------------
 
 type indexScreen struct{ site *site }
 
@@ -179,13 +150,17 @@ func (sc *indexScreen) Render() render.HTML {
 	body = append(body, s.downloads(m)...)
 	body = append(body,
 		heading(2, "Install"),
-		s.installTabs(),
+		s.installTabs(m),
 	)
-	if ents := s.includedEntities(); len(ents) > 0 {
+	for _, e := range s.includedEntities() {
+		if !s.hasEntityMethods(e) {
+			continue
+		}
 		body = append(body,
 			heading(2, "Quickstart"),
-			s.quickstartTabs(ents[0]),
+			s.quickstartTabs(e),
 		)
+		break
 	}
 	return s.page("overview", "", body...)
 }
@@ -197,6 +172,12 @@ func (s *site) downloads(m *sdk.Manifest) []render.HTML {
 				code("sdkdocs.Config.Artifacts"), text(" at the dist directory:")),
 			ui.TerminalBlock(ui.TerminalBlockConfig{Label: "$ generate"},
 				text("gofastr generate sdk")),
+		}
+	}
+	if m.Source == sdk.SourceOpenAPI && s.cfg.OpenAPI == nil {
+		return []render.HTML{
+			para(text("Downloads are withheld on this deployment: the SDKs were generated from an OpenAPI document, and the site serves them only beside the document they describe. Pass it as "),
+				code("sdkdocs.Config.OpenAPI"), text(".")),
 		}
 	}
 	if !s.artifactsDocumented(m) {
@@ -241,54 +222,60 @@ func humanBytes(n int64) string {
 	}
 }
 
-func (s *site) installTabs() render.HTML {
-	// Docs + downloads mount on the app host, NOT under the API prefix,
-	// only API example URLs get exampleOrigin().
-	docsBase := s.exampleHost() + s.cfg.BasePath
-	goInstall := fmt.Sprintf(`curl -LO %s/sdk/go.zip
+// With no manifest, the reference illustrates both generated clients.
+func (s *site) hasArtifact(key string) bool {
+	m, _, _ := s.resolved()
+	if m == nil {
+		return true
+	}
+	_, ok := m.Artifacts[key]
+	return ok
+}
+
+func (s *site) clientTabs(cfg ui.CodeTabsConfig, goSample, jsSample, curl ui.CodeSample) render.HTML {
+	var samples []ui.CodeSample
+	if s.hasArtifact("go") {
+		samples = append(samples, goSample)
+	}
+	if s.hasArtifact("js") {
+		samples = append(samples, jsSample)
+	}
+	return ui.CodeTabs(cfg, append(samples, curl)...)
+}
+
+func (s *site) installTabs(m *sdk.Manifest) render.HTML {
+	docsBase := sdk.ExampleHost(s.cfg.BaseURL) + s.cfg.BasePath
+	goInstall := "# Generate the Go SDK with: gofastr generate sdk --target=go"
+	if m != nil {
+		a := m.Artifacts["go"]
+		if module := fenceWord(a.Module); module != "" {
+			goInstall = fmt.Sprintf(`curl -LO %s/sdk/go.zip
 unzip go.zip
 go mod edit -replace %s=./%s
-go mod tidy`, docsBase, s.goModuleHint(), s.goDirHint())
-	jsInstall := fmt.Sprintf(`# Two plain files: download them, or import straight from this app:
-curl -LO %s/sdk/client.js
-curl -LO %s/sdk/client.d.ts
+go mod tidy`, docsBase, module, a.Directory)
+		}
+	}
+	jsInstall := "curl -LO " + docsBase + "/sdk/client.js"
+	if s.hasArtifact("js-types") {
+		jsInstall += "\ncurl -LO " + docsBase + "/sdk/client.d.ts"
+	}
+	jsInstall += fmt.Sprintf(`
 
 # or, in the browser / Deno, with no download at all:
-# import { Client } from "%s/sdk/client.js";`,
-		docsBase, docsBase, docsBase)
+# import { Client } from "%s/sdk/client.js";`, docsBase)
 	curl := fmt.Sprintf(`# No SDK required: it's a plain HTTP API.
-curl -H "Authorization: Bearer $API_TOKEN" %s/<entity>`, s.exampleOrigin())
+curl -H "%s" %s/<entity>`, s.tokenHeaderLine("$API_TOKEN"), s.exampleOrigin())
 
-	return ui.CodeTabs(ui.CodeTabsConfig{Name: "sdk-install", Label: "Install"},
+	return s.clientTabs(ui.CodeTabsConfig{Name: "sdk-install", Label: "Install"},
 		ui.CodeSample{Label: "Go", Language: "shell", Code: goInstall},
 		ui.CodeSample{Label: "JS / TS", Language: "shell", Code: jsInstall},
 		ui.CodeSample{Label: "curl", Language: "shell", Code: curl},
 	)
 }
 
-// goModuleHint/goDirHint read the manifest when present so the install
-// snippet matches the generated module path exactly. Both pass through
-// fenceWord: the manifest is a file in dist/, and its strings land inside
-// the copyable ```sh block, where a newline would put attacker text on
-// its own operator-copyable line (pinned in docs_output_security_test.go).
-func (s *site) goModuleHint() string {
-	if m, _, _ := s.resolved(); m != nil {
-		if a, ok := m.Artifacts["go"]; ok && a.Module != "" {
-			return fenceWord(a.Module)
-		}
-	}
-	return "local/<app>-sdk"
-}
-func (s *site) goDirHint() string {
-	if m, _, _ := s.resolved(); m != nil && m.App != "" {
-		return fenceWord(m.App) + "-sdk"
-	}
-	return "<app>-sdk"
-}
-
 func (s *site) quickstartTabs(e *entity.Entity) render.HTML {
 	origin := s.entityOrigin(e)
-	structName := upperFirst(casing.ToCamel(e.Config.Name))
+	structName := casing.UpperFirst(casing.ToCamel(e.Config.Name))
 	prop := casing.ToCamel(e.Config.Table)
 
 	goCode := fmt.Sprintf(`c := client.NewClient(%q, nil)
@@ -303,28 +290,24 @@ fmt.Println(page.Total)`, origin, structName)
 	tsCode := fmt.Sprintf(`import { Client } from "./client.js";
 
 const api = new Client({ baseURL: %q, token: process.env.API_TOKEN });
-const page = await api.%s.list({ limit: 25, sort: "-created_at" });
+const page = await api.%s.list({ limit: 25 });
 console.log(page.total);`, origin, prop)
 
-	curlCode := fmt.Sprintf(`curl -H "Authorization: Bearer $API_TOKEN" \
-  "%s/%s?limit=25&sort=-created_at"`, origin, e.Config.Table)
+	curlCode := fmt.Sprintf(`curl -H "%s" \
+  "%s/%s?limit=25"`, s.tokenHeaderLine("$API_TOKEN"), origin, e.Config.Table)
 
-	return ui.CodeTabs(ui.CodeTabsConfig{Name: "sdk-quickstart", Label: "Quickstart"},
+	return s.clientTabs(ui.CodeTabsConfig{Name: "sdk-quickstart", Label: "Quickstart"},
 		ui.CodeSample{Label: "Go", Language: "go", Code: goCode},
 		ui.CodeSample{Label: "TypeScript", Language: "ts", Code: tsCode},
 		ui.CodeSample{Label: "curl", Language: "shell", Code: curlCode},
 	)
 }
 
-// ---------------------------------------------------------------------------
-// /auth
-// ---------------------------------------------------------------------------
-
 type authScreen struct{ site *site }
 
 func (sc *authScreen) ScreenTitle(ctx context.Context) string { return "API authentication" }
 func (sc *authScreen) ScreenDescription(ctx context.Context) string {
-	return "Bearer-token authentication for the " + sc.site.cfg.AppName + " API"
+	return "API-token authentication for the " + sc.site.cfg.AppName + " API"
 }
 
 func (sc *authScreen) Render() render.HTML {
@@ -334,8 +317,8 @@ func (sc *authScreen) Render() render.HTML {
 	body := []render.HTML{
 		heading(1, "Authentication"),
 		para(
-			text("Programmatic clients authenticate with a bearer API token sent as "),
-			code("Authorization: Bearer <token>"),
+			text("Programmatic clients authenticate with an API token sent as "),
+			code(s.tokenHeaderLine("<token>")),
 			text(". Both SDKs attach it automatically once configured."),
 		),
 	}
@@ -347,36 +330,22 @@ func (sc *authScreen) Render() render.HTML {
 				ui.CodeSample{Label: "curl", Language: "shell", Code: fmt.Sprintf(`curl -X POST %s%s/tokens \
   -H "Content-Type: application/json" \
   --cookie "$SESSION_COOKIE" \
-  -d '{"name": "ci", "scopes": ["read"], "ttl_seconds": 2592000}'`, strings.TrimRight(s.exampleHost(), "/"), s.cfg.AuthBasePath)},
+  -d '{"name": "ci", "scopes": ["read"], "ttl_seconds": 2592000}'`, sdk.ExampleHost(s.cfg.BaseURL), s.cfg.AuthBasePath)},
 			),
 		)
 	}
 	body = append(body,
 		heading(2, "Use the token"),
-		ui.CodeTabs(ui.CodeTabsConfig{Name: "sdk-auth-use"},
+		s.clientTabs(ui.CodeTabsConfig{Name: "sdk-auth-use"},
 			ui.CodeSample{Label: "Go", Language: "go", Code: `c := client.NewClient(baseURL, nil)
 c.Token = os.Getenv("API_TOKEN")`},
 			ui.CodeSample{Label: "TypeScript", Language: "ts", Code: `const api = new Client({ baseURL, token: process.env.API_TOKEN });`},
-			ui.CodeSample{Label: "curl", Language: "shell", Code: fmt.Sprintf(`curl -H "Authorization: Bearer $API_TOKEN" %s/<entity>`, origin)},
+			ui.CodeSample{Label: "curl", Language: "shell", Code: fmt.Sprintf(`curl -H "%s" %s/<entity>`, s.tokenHeaderLine("$API_TOKEN"), origin)},
 		),
 		para(text("Tokens carry scopes; a request outside the token's scopes is refused with 403. Rotate by minting a new token and deleting the old one.")),
 	)
 	return s.page("auth", "Authentication", body...)
 }
-
-// exampleHost is the origin WITHOUT the API prefix (auth mounts beside the
-// API, not under it).
-func (s *site) exampleHost() string {
-	base := s.cfg.BaseURL
-	if base == "" {
-		base = "https://your-app.example.com"
-	}
-	return strings.TrimRight(base, "/")
-}
-
-// ---------------------------------------------------------------------------
-// /errors
-// ---------------------------------------------------------------------------
 
 type errorsScreen struct{ site *site }
 
@@ -388,7 +357,7 @@ func (sc *errorsScreen) ScreenDescription(ctx context.Context) string {
 func (sc *errorsScreen) Render() render.HTML {
 	s := sc.site
 	rows := []ui.Row{
-		errRow("400", "Validation failed or malformed request: the envelope carries a fields map."),
+		errRow("400", "Validation failed or the request was malformed."),
 		errRow("401", "No session or bearer token."),
 		errRow("403", "Authenticated but not permitted (RBAC / token scopes)."),
 		errRow("404", "No such record or route."),
@@ -402,10 +371,10 @@ func (sc *errorsScreen) Render() render.HTML {
 		para(text("Every non-2xx JSON response uses one envelope: the CRUD routes, an endpoint the app declares beside them and that endpoint's gate (401 without a session, 403 for a cross-site form post) alike. "),
 			code("error"), text(" is the message in the request's locale, "), code("reason"),
 			text(" its stable code (branch on this, not the text), "), code("code"), text(" the HTTP status, and "),
-			code("success"), text(" is always false. Validation errors key the "),
-			code("fields"), text(" map by the "), html.Strong(html.TextConfig{}, text("snake_case column name")),
-			text(": not the camelCase response casing; "), code("field_reasons"),
-			text(" holds each message's code in the same order. Both SDKs surface the envelope (Go: "),
+			code("success"), text(" is always false. For field-level refusals, "), code("fields"),
+			text(" and "), code("field_reasons"), text(" use response wire keys (camelCase by default, with the configured response casing and any explicit "),
+			code("WireName"), text(" overrides applied). Each message in "), code("fields"),
+			text(" has a matching code in "), code("field_reasons"), text(" in the same order. Both SDKs surface the envelope (Go: "),
 			code("*APIError"), text("; JS: "), code("ApiError"), text(").")),
 		ui.CodeBlock(ui.CodeBlockConfig{
 			Language: "json",
@@ -415,19 +384,17 @@ func (sc *errorsScreen) Render() render.HTML {
   "reason": "validation_failed",
   "success": false,
   "code": 400,
-  "fields": { "author_name": ["is required"] },
-  "field_reasons": { "author_name": ["required"] }
+  "fields": { "authorName": ["is required"] },
+  "field_reasons": { "authorName": ["required"] }
 }`, "json"),
 		}),
 		heading(2, "Status codes"),
-		ui.DataTable(ui.DataTableConfig{
+		ui.DataTableRows(ui.DataTableConfig{
 			Caption: "API status codes",
-			Columns: []ui.Column{
-				{Key: "status", Header: "Status"},
-				{Key: "meaning", Header: "Meaning"},
-			},
-			Rows: rows,
-		}),
+		}, []ui.Column{
+			{Key: "status", Header: "Status"},
+			{Key: "meaning", Header: "Meaning"},
+		}, rows),
 		para(text("Batch endpoints are the one exception: a rolled-back batch answers 400 with the normal batch envelope ("),
 			code("committed: false"), text(" plus per-item errors), and both SDKs return it as a result, not an error.")),
 		para(text("A path under the API prefix that matches no route answers 404 as an RFC 9457 problem document ("),
@@ -443,10 +410,6 @@ func errRow(status, meaning string) ui.Row {
 	}}
 }
 
-// ---------------------------------------------------------------------------
-// /entities/:name
-// ---------------------------------------------------------------------------
-
 type entityScreen struct {
 	site   *site
 	params map[string]string
@@ -454,17 +417,9 @@ type entityScreen struct {
 
 func (sc *entityScreen) SetParams(params map[string]string) { sc.params = params }
 
-// StaticPaths exports one page per included entity (keyed by table, the
-// URL segment). Registered versions of one entity share the segment and
-// therefore the page, so the path set dedupes on the table.
 func (sc *entityScreen) StaticPaths(_ context.Context) []map[string]string {
-	seen := map[string]bool{}
 	var out []map[string]string
-	for _, e := range sc.site.includedEntities() {
-		if seen[e.Config.Table] {
-			continue
-		}
-		seen[e.Config.Table] = true
+	for _, e := range sc.site.firstIncludedEntityPerTable() {
 		out = append(out, map[string]string{"name": e.Config.Table})
 	}
 	return out
@@ -489,79 +444,79 @@ func (sc *entityScreen) Render() render.HTML {
 	s := sc.site
 	versions := s.lookupAll(sc.params["name"])
 	if len(versions) == 0 {
-		// The visibility policy 404s before render; this is belt and
-		// braces for direct RenderPage calls.
 		return s.page("", "Not found", heading(1, "Not found"))
 	}
 	primary := versions[0]
 
 	body := []render.HTML{heading(1, primary.Config.Name)}
 	for _, e := range versions {
-		// When several versions share this page, each gets its own
-		// section so every registered version's schema is reachable;
-		// the section headings drop to h3 so the version heading owns
-		// the h2. A single unversioned entity keeps the historical
-		// layout untouched.
-		h := 2
+		h, suffix := 2, ""
 		if len(versions) > 1 {
 			label := e.Version
 			if label == "" {
 				label = "default"
 			}
-			body = append(body, heading(2, "API version "+label))
-			h = 3
+			h, suffix = 3, versionSlug(e)
+			body = append(body, html.Heading(html.HeadingConfig{Level: 2, ID: "heading-api-version-" + suffix}, render.Text("API version "+label)))
 		}
-		body = append(body, sc.entitySection(e, h)...)
+		body = append(body, sc.entitySection(e, h, suffix)...)
 	}
 	return s.page("entity:"+primary.Config.Table, primary.Config.Name, body...)
 }
 
-// entitySection renders one entity version's reference body: base path,
-// fields, endpoints, listing notes, examples. h is the heading level for
-// the section headings (see Render).
-func (sc *entityScreen) entitySection(e *entity.Entity, h int) []render.HTML {
+func versionSlug(e *entity.Entity) string {
+	if e.Version == "" {
+		return "default"
+	}
+	var b strings.Builder
+	b.WriteByte('v')
+	for i := 0; i < len(e.Version); i++ {
+		switch c := e.Version[i]; {
+		case c == '/':
+			b.WriteByte('-')
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+			b.WriteByte(c)
+		default:
+			fmt.Fprintf(&b, "_%02x", c)
+		}
+	}
+	return b.String()
+}
+
+func sectionID(id, suffix string) string {
+	if suffix == "" {
+		return ""
+	}
+	return id + "-" + suffix
+}
+
+func sectionHeading(level int, id, suffix, t string) render.HTML {
+	return html.Heading(html.HeadingConfig{Level: level, ID: sectionID("heading-"+id, suffix)}, render.Text(t))
+}
+
+func (sc *entityScreen) entitySection(e *entity.Entity, h int, suffix string) []render.HTML {
 	s := sc.site
 	cfg := e.Config
 	return []render.HTML{
 		para(text("Base path "), code(s.entityBase(e)), text(". Responses are "),
 			text(map[bool]string{true: "snake_case", false: "camelCase"}[s.cfg.SnakeCase]),
 			text("; filter and sort query parameters always use the snake_case column names shown below.")),
-		heading(h, "Fields"),
-		sc.fieldsTable(cfg),
-		heading(h, "Endpoints"),
-		sc.endpointsTable(e),
-		heading(h, "Listing, filtering, sorting"),
+		sectionHeading(h, "fields", suffix, "Fields"),
+		sc.fieldsTable(cfg, sectionID("table-"+cfg.Table+"-fields", suffix)),
+		sectionHeading(h, "endpoints", suffix, "Endpoints"),
+		sc.endpointsTable(e, sectionID("table-"+cfg.Table+"-endpoints", suffix)),
+		sectionHeading(h, "listing", suffix, "Listing, filtering, sorting"),
 		sc.listParamsNotes(cfg),
-		heading(h, "Examples"),
+		sectionHeading(h, "examples", suffix, "Examples"),
 		sc.exampleTabs(e),
 	}
 }
 
-// fieldsTable ports the non-Hidden walk from crud.EntityLLMMD: hidden
-// columns must never appear in public documentation.
-func (sc *entityScreen) fieldsTable(cfg entity.EntityConfig) render.HTML {
+func (sc *entityScreen) fieldsTable(cfg entity.EntityConfig, id string) render.HTML {
 	var rows []ui.Row
 	for _, f := range cfg.Fields {
 		if f.Hidden {
 			continue
-		}
-		var notes []string
-		if f.NoQuery {
-			notes = append(notes, "not filterable/sortable")
-		}
-		if f.AutoGenerate != schema.AutoNone {
-			notes = append(notes, "auto-generated")
-		} else if f.ReadOnly {
-			notes = append(notes, "read-only")
-		}
-		if f.Unique {
-			notes = append(notes, "unique")
-		}
-		if len(f.Values) > 0 {
-			notes = append(notes, "one of: "+strings.Join(f.Values, ", "))
-		}
-		if f.Default != nil {
-			notes = append(notes, fmt.Sprintf("default %v", f.Default))
 		}
 		required := ""
 		if f.Required {
@@ -571,68 +526,96 @@ func (sc *entityScreen) fieldsTable(cfg entity.EntityConfig) render.HTML {
 			"field":    code(f.Name),
 			"type":     text(schema.FieldTypeLabel(f.Type, true)),
 			"required": text(required),
-			"notes":    text(strings.Join(notes, "; ")),
+			"notes":    text(strings.Join(fieldNotes(f), "; ")),
 		}})
 	}
-	return ui.DataTable(ui.DataTableConfig{
+	return ui.DataTableRows(ui.DataTableConfig{
+		ID:      id,
 		Caption: cfg.Name + " fields",
-		Columns: []ui.Column{
-			{Key: "field", Header: "Field"},
-			{Key: "type", Header: "Type"},
-			{Key: "required", Header: "Required"},
-			{Key: "notes", Header: "Notes"},
-		},
-		Rows: rows,
-	})
+	}, []ui.Column{
+		{Key: "field", Header: "Field"},
+		{Key: "type", Header: "Type"},
+		{Key: "required", Header: "Required"},
+		{Key: "notes", Header: "Notes"},
+	}, rows)
 }
 
-func (sc *entityScreen) endpointsTable(e *entity.Entity) render.HTML {
-	cfg := e.Config
-	base := sc.site.entityBase(e)
-	// A record's path has one segment per key column: /{id}, or
-	// /{student_id}/{course_id} for a composite key.
-	keys := e.KeyColumns()
-	record := base + "/{" + strings.Join(keys, "}/{") + "}"
-	type op struct{ method, path, desc string }
-	ops := []op{
-		{"GET", base, "List (offset or cursor pagination)"},
-		{"GET", record, "Get one record"},
-		{"POST", base, "Create"},
-		{"PUT", record, "Full update"},
-		{"PATCH", record, "Partial update: only keys present in the body change"},
-		{"DELETE", record, "Delete"},
-		{"POST", base + "/_batch", "Atomic batch create ({\"items\": […]})"},
-		{"PATCH", base + "/_batch", "Atomic batch update (items carry " + strings.Join(keys, " and ") + ")"},
-		{"DELETE", base + "/_batch", "Atomic batch delete ({\"ids\": […]})"},
-		{"GET", base + "/_events", "Live SSE feed: entity.created / updated / deleted"},
+func fieldNotes(f schema.Field) []string {
+	var notes []string
+	if f.NoQuery {
+		notes = append(notes, "not filterable/sortable")
 	}
-	// One route per non-system move, the same set the transition route
-	// and the SDKs' generated methods serve. System moves have no route.
+	if f.AutoGenerate != schema.AutoNone {
+		notes = append(notes, "auto-generated")
+	} else if f.ReadOnly {
+		notes = append(notes, "read-only")
+	}
+	if f.Unique {
+		notes = append(notes, "unique")
+	}
+	if len(f.Values) > 0 {
+		notes = append(notes, "one of: "+strings.Join(f.Values, ", "))
+	}
+	if f.Default != nil {
+		notes = append(notes, fmt.Sprintf("default %v", f.Default))
+	}
+	return notes
+}
+
+type endpointOp struct{ method, path, desc string }
+
+func transitionOps(cfg entity.EntityConfig, record string) []endpointOp {
+	var ops []endpointOp
 	for _, t := range crud.RoutableTransitions(cfg.States) {
 		desc := "State move " + t.Key + ": " + cfg.States.Field + " " + strings.Join(t.From, "|") + " → " + t.To
 		if t.Stamp != "" {
 			desc += ", stamps " + t.Stamp
 		}
-		ops = append(ops, op{"POST", record + "/transitions/" + t.Key, desc})
+		ops = append(ops, endpointOp{"POST", record + "/transitions/" + t.Key, desc})
 	}
+	return ops
+}
+
+func (sc *entityScreen) customEndpointOps(e *entity.Entity) []endpointOp {
+	cfg := e.Config
+	var ops []endpointOp
 	for _, ep := range cfg.Endpoints {
-		path := ep.Path
-		if !strings.HasPrefix(path, "/") {
-			path = base + "/" + path
+		method := openapi.EntityEndpointMethod(ep.Method)
+		if ep.Handler == nil || method == "" {
+			continue
 		}
-		desc := ep.Description
-		if desc == "" {
-			desc = "Custom endpoint" + map[bool]string{true: " (" + ep.Name + ")", false: ""}[ep.Name != ""]
-		}
-		// A settings-declared endpoint has a typed call in both SDKs;
-		// a hand-registered one is reached through Do.
-		if ep.SDK && ep.Name != "" {
-			desc += ": Go c." + upperFirst(casing.ToCamel(ep.Name)) + ", TypeScript api." + casing.ToCamel(cfg.Table) + "." + casing.ToCamel(ep.Name)
-		} else {
-			desc += ": use the SDK's Do escape hatch"
-		}
-		ops = append(ops, op{strings.ToUpper(ep.Method), path, desc})
+		path := openapi.EntityEndpointRoutePath(e, ep.Path, sc.site.cfg.APIPrefix)
+		ops = append(ops, endpointOp{method, path, sc.site.endpointDescription(e, ep)})
 	}
+	return ops
+}
+
+func (sc *entityScreen) endpointsTable(e *entity.Entity, id string) render.HTML {
+	cfg := e.Config
+	base := sc.site.entityBase(e)
+	keys := e.KeyColumns()
+	record := base + crud.KeyPath(keys)
+	ops := []endpointOp{
+		{"GET", base, "List (offset or cursor pagination)"},
+		{"GET", record, "Get one record"},
+	}
+	readOnly := sc.site.readOnly(e)
+	if !readOnly {
+		ops = append(ops,
+			endpointOp{"POST", base, "Create"},
+			endpointOp{"PUT", record, "Full update"},
+			endpointOp{"PATCH", record, "Partial update: only keys present in the body change"},
+			endpointOp{"DELETE", record, "Delete"},
+			endpointOp{"POST", base + "/_batch", "Atomic batch create ({\"items\": […]})"},
+			endpointOp{"PATCH", base + "/_batch", "Atomic batch update (items carry " + strings.Join(keys, " and ") + ")"},
+			endpointOp{"DELETE", base + "/_batch", "Atomic batch delete ({\"ids\": […]})"},
+		)
+	}
+	ops = append(ops, endpointOp{"GET", base + "/_events", "Live SSE feed: entity.created / updated / deleted"})
+	if !readOnly {
+		ops = append(ops, transitionOps(cfg, record)...)
+	}
+	ops = append(ops, sc.customEndpointOps(e)...)
 	var rows []ui.Row
 	for _, o := range ops {
 		rows = append(rows, ui.Row{Cells: map[string]render.HTML{
@@ -642,15 +625,42 @@ func (sc *entityScreen) endpointsTable(e *entity.Entity) render.HTML {
 			"desc": text(o.desc),
 		}})
 	}
-	return ui.DataTable(ui.DataTableConfig{
+	return ui.DataTableRows(ui.DataTableConfig{
+		ID:      id,
 		Caption: cfg.Name + " endpoints",
-		Columns: []ui.Column{
-			{Key: "method", Header: "Method"},
-			{Key: "path", Header: "Path"},
-			{Key: "desc", Header: "Description"},
-		},
-		Rows: rows,
-	})
+	}, []ui.Column{
+		{Key: "method", Header: "Method"},
+		{Key: "path", Header: "Path"},
+		{Key: "desc", Header: "Description"},
+	}, rows)
+}
+
+func (s *site) endpointDescription(e *entity.Entity, ep entity.Endpoint) string {
+	desc := ep.Description
+	if desc == "" {
+		desc = "Custom endpoint"
+		if ep.Name != "" {
+			desc += " (" + ep.Name + ")"
+		}
+	}
+	hasGo, hasJS := s.hasArtifact("go"), s.hasArtifact("js")
+	if !hasGo && !hasJS {
+		return desc
+	}
+	if !ep.SDK || ep.Name == "" || !s.hasEntityMethods(e) {
+		if hasGo {
+			return desc + ": use the SDK's Do escape hatch"
+		}
+		return desc + ": use api.do"
+	}
+	var calls []string
+	if hasGo {
+		calls = append(calls, "Go c."+casing.UpperFirst(casing.ToCamel(ep.Name)))
+	}
+	if hasJS {
+		calls = append(calls, "TypeScript api."+casing.ToCamel(e.Config.Table)+"."+casing.ToCamel(ep.Name))
+	}
+	return desc + ": " + strings.Join(calls, ", ")
 }
 
 func methodVariant(method string) ui.StatusVariant {
@@ -669,7 +679,7 @@ func methodVariant(method string) ui.StatusVariant {
 func (sc *entityScreen) listParamsNotes(cfg entity.EntityConfig) render.HTML {
 	items := []render.HTML{
 		para(code("?page=2&limit=25"), text(": offset pagination; "), code("?cursor=&limit=25"), text(": keyset pagination (pass the returned cursor to continue).")),
-		para(code("?sort=-created_at"), text(": leading "), code("-"), text(" for descending; snake_case column names.")),
+		para(code("?sort=-<column>"), text(": replace "), code("<column>"), text(" with a filterable/sortable column shown in the fields table; leading "), code("-"), text(" means descending. Use snake_case column names.")),
 		para(code("?<column>=x"), text(": equality filter; suffix operators: "), code("_ne _gt _gte _lt _lte _like _in"), text(".")),
 		para(code("?include=relation"), text(": eager-load declared relations; "), code("?fields=col1,col2"), text(": project columns.")),
 	}
@@ -677,7 +687,7 @@ func (sc *entityScreen) listParamsNotes(cfg entity.EntityConfig) render.HTML {
 		items = append(items, para(code("?q=term"), text(": free-text search over: "+strings.Join(cfg.SearchFields, ", ")+".")))
 	}
 	if cfg.Scope.SoftDelete {
-		items = append(items, para(code("?trashed=only|with"), text(": include soft-deleted rows.")))
+		items = append(items, para(code("?trashed=true"), text(": include soft-deleted rows (signed-in callers only).")))
 	}
 	return render.Join(items...)
 }
@@ -686,118 +696,161 @@ func (sc *entityScreen) exampleTabs(e *entity.Entity) render.HTML {
 	s := sc.site
 	cfg := e.Config
 	origin := s.entityOrigin(e)
-	structName := upperFirst(casing.ToCamel(cfg.Name))
+	structName := casing.UpperFirst(casing.ToCamel(cfg.Name))
 	prop := casing.ToCamel(cfg.Table)
-	// The example filter is picked from the one type predicate every
-	// filter surface applies (filter.OpSuitsType): a `_gte` snippet on
-	// a column whose type refuses range operators (Bool, JSON) is a
-	// request the server answers 400, published as the canonical
-	// example. When no queryable column accepts a range comparison the
-	// snippets show plain equality.
-	filterField, filterOp := exampleFilter(cfg)
-	// The key as the server reads it: the bracket spelling only where the
-	// bare key reads two ways (a field beside its name plus a suffix).
-	op := filter.OpEq
-	if filterOp == "_gte" {
-		op = filter.OpGte
-	}
-	filterKey := filter.SpellerFor(cfg.Fields).Key(filterField, op)
-	// A versioned entity shares the page with its siblings; the tab
-	// widget name must stay unique per section.
 	tabsName := "sdk-ent-" + cfg.Table
 	if e.Version != "" {
-		tabsName += "-" + strings.ReplaceAll(strings.Trim(e.Version, "/"), "/", "-")
+		tabsName += "-" + versionSlug(e)
 	}
 
-	goCode := fmt.Sprintf(`params := url.Values{}
-params.Set(%q, "10")
-params.Set("sort", "-%s")
-page, err := c.List%s(ctx, params)
+	goCreate, tsCreate := "", ""
+	if !s.readOnly(e) {
+		goCreate = fmt.Sprintf("created, err := c.Create%s(ctx, client.%sInput{ /* … */ })\n", structName, structName)
+		tsCreate = fmt.Sprintf("const created = await api.%s.create({ /* … */ });\n", prop)
+	}
+	goParams, goArg, tsArgs, query := "", "nil", "", ""
+	sample := exampleFilter(cfg)
+	jsValue, err := json.Marshal(sample.value)
+	if sample.field != "" && err == nil {
+		speller := filter.SpellerFor(cfg.Fields)
+		filterKey := speller.Key(sample.field, sample.op)
+		raw := fmt.Sprint(sample.value)
+		params := url.Values{filterKey: {raw}}
+		goParams = fmt.Sprintf("params := url.Values{}\nparams.Set(%q, %q)\n", filterKey, raw)
+		goArg = "params"
+		tsSort := ""
+		if !speller.Named("sort") {
+			sortBy := "-" + sample.field
+			params.Set("sort", sortBy)
+			goParams += fmt.Sprintf("params.Set(\"sort\", %q)\n", sortBy)
+			tsSort = fmt.Sprintf("  sort: %q,\n", sortBy)
+		}
+		tsArgs = fmt.Sprintf("{\n%s  filters: { %q: %s },\n}", tsSort, filterKey, jsValue)
+		query = "?" + params.Encode()
+	}
+	goCode := fmt.Sprintf(`%spage, err := c.List%s(ctx, %s)
 
-created, err := c.Create%s(ctx, client.%sInput{ /* … */ })
-_ = c.Watch%s(ctx, func(event string, data []byte) error {
+%s_ = c.Watch%s(ctx, func(event string, data []byte) error {
 	fmt.Println(event)
 	return nil
-})`, filterKey, filterField, structName, structName, structName, structName)
+})`, goParams, structName, goArg, goCreate, structName)
 
-	tsCode := fmt.Sprintf(`const page = await api.%s.list({
-  sort: "-%s",
-  filters: { %q: 10 },
-});
+	tsCode := fmt.Sprintf(`const page = await api.%s.list(%s);
 
-const created = await api.%s.create({ /* … */ });
-await api.%s.watch((event) => console.log(event), { signal });`,
-		prop, filterField, filterKey, prop, prop)
+%sawait api.%s.watch((event) => console.log(event), { signal });`,
+		prop, tsArgs, tsCreate, prop)
 
-	// Escaped: curl reads a literal [..] in a URL as a glob range.
-	curlCode := fmt.Sprintf(`curl -H "Authorization: Bearer $API_TOKEN" \
-  "%s/%s?%s=10&sort=-%s"`, origin, cfg.Table, url.QueryEscape(filterKey), filterField)
+	curlCode := fmt.Sprintf(`curl -H "%s" \
+  "%s/%s%s"`, s.tokenHeaderLine("$API_TOKEN"), origin, cfg.Table, query)
 
-	return ui.CodeTabs(ui.CodeTabsConfig{Name: tabsName},
+	if !s.hasEntityMethods(e) {
+		return ui.CodeTabs(ui.CodeTabsConfig{Name: tabsName},
+			ui.CodeSample{Label: "curl", Language: "shell", Code: curlCode},
+		)
+	}
+	return s.clientTabs(ui.CodeTabsConfig{Name: tabsName},
 		ui.CodeSample{Label: "Go", Language: "go", Code: goCode},
 		ui.CodeSample{Label: "TypeScript", Language: "ts", Code: tsCode},
 		ui.CodeSample{Label: "curl", Language: "shell", Code: curlCode},
 	)
 }
 
-// exampleFilter picks the example filter column and its operator
-// suffix: a queryable, non-auto, non-relation number or date first (a
-// _gte comparison reads best on one), else the first such field whose
-// type accepts a range comparison (filter.OpSuitsType — the one
-// predicate every filter surface applies), else the first such field
-// whose type accepts equality, with "" (a JSON column takes no filter),
-// else created_at, else the primary key.
-func exampleFilter(cfg entity.EntityConfig) (field, op string) {
-	first, anyGte := "", ""
-	for _, f := range cfg.Fields {
-		// NoQuery skipped alongside Hidden: this example exists to show a
-		// filter that works, and the parser answers a NoQuery column with a
-		// 400, so publishing it as the canonical snippet is worse than
-		// publishing nothing.
-		if f.Hidden || f.NoQuery || f.AutoGenerate != schema.AutoNone || f.Type == schema.Relation {
-			continue
-		}
-		// A number or date reads best as the _gte example; any other
-		// type that accepts a range comparison is next best (the
-		switch f.Type {
-		case schema.Int, schema.Float, schema.Decimal, schema.Timestamp, schema.Date:
-			return f.Name, "_gte"
-		default:
-			// Every other type falls through: the predicate below
-			// decides whether it still carries the range example.
-		}
-		if filter.OpSuitsType(filter.OpGte, f.Type) && anyGte == "" {
-			anyGte = f.Name
-		}
-		if first == "" && filter.OpSuitsType(filter.OpEq, f.Type) {
-			first = f.Name
-		}
-	}
-	if anyGte != "" {
-		return anyGte, "_gte"
-	}
-	if first != "" {
-		return first, ""
-	}
-	// Fall back to created_at only when the entity actually has it. An entity
-	// built WithTimestamps(false) whose every other column is Hidden, NoQuery,
-	// auto-generated, or a relation has no filterable column of its own, and
-	// naming a column that does not exist publishes three examples (Go, TS,
-	// curl) that every reader copies into a 400. The primary key is always
-	// present and always filterable, so it is the honest last resort.
-	for _, f := range cfg.Fields {
-		if f.Name == "created_at" && !f.Hidden && !f.NoQuery {
-			return "created_at", ""
-		}
-	}
-	return "id", ""
+type filterExample struct {
+	field string
+	op    filter.FilterOp
+	value any
 }
 
-// upperFirst turns casing.ToCamel's lowerCamel wire form into the
-// PascalCase Go identifier the generated client exports.
-func upperFirst(s string) string {
-	if s == "" {
-		return s
+func exampleFilter(cfg entity.EntityConfig) filterExample {
+	key := "id"
+	if len(cfg.PrimaryKey) > 0 {
+		key = cfg.PrimaryKey[0]
 	}
-	return strings.ToUpper(s[:1]) + s[1:]
+	var firstEqual, firstRange, createdAt, primary filterExample
+	for _, f := range cfg.Fields {
+		if f.Hidden || f.NoQuery || !filter.OpSuitsType(filter.OpEq, f.Type) {
+			continue
+		}
+		value := exampleFilterValue(f)
+		if value == nil {
+			continue
+		}
+		sample := filterExample{f.Name, filter.OpEq, value}
+		if f.Name == "created_at" {
+			createdAt = sample
+		}
+		if f.Name == key {
+			primary = sample
+		}
+		if f.AutoGenerate != schema.AutoNone {
+			continue
+		}
+		if filter.OpSuitsType(filter.OpGte, f.Type) {
+			sample.op = filter.OpGte
+			switch f.Type {
+			case schema.Int, schema.Float, schema.Decimal, schema.Timestamp, schema.Date:
+				return sample
+			default:
+				if firstRange.field == "" {
+					firstRange = sample
+				}
+			}
+		} else if firstEqual.field == "" {
+			firstEqual = sample
+		}
+	}
+	for _, sample := range []filterExample{firstRange, firstEqual, createdAt, primary} {
+		if sample.field != "" {
+			return sample
+		}
+	}
+	return filterExample{}
+}
+
+func exampleFilterValue(f schema.Field) any {
+	switch f.Type {
+	case schema.String, schema.Text, schema.Image, schema.File:
+		return "example"
+	case schema.Int, schema.Float, schema.Decimal:
+		return 10
+	case schema.Bool:
+		return true
+	case schema.Enum:
+		for _, value := range f.Values {
+			if _, err := filter.CoerceValue(f.Name, f.Type, value); err == nil {
+				return value
+			}
+		}
+		return nil
+	case schema.UUID:
+		return "00000000-0000-4000-8000-000000000001"
+	case schema.Timestamp:
+		return "2026-01-01T00:00:00Z"
+	case schema.Date:
+		return "2026-01-01"
+	default:
+		return nil
+	}
+}
+
+// Without downloads, show examples for the full API. OpenAPI manifests
+// list no entities, and --only can limit an entity SDK to a subset.
+func (s *site) hasEntityMethods(e *entity.Entity) bool {
+	m, _, _ := s.resolved()
+	return m == nil || slices.Contains(m.Entities, e.Config.Name)
+}
+
+// tokenHeaderLine is the header the SDKs send token in: the scheme an
+// OpenAPI manifest records, else a bearer token. The recorded name and
+// prefix are held to the bytes inert in the double-quoted shell snippets
+// they land in.
+func (s *site) tokenHeaderLine(token string) string {
+	header, prefix := "Authorization", "Bearer "
+	if m, _, _ := s.resolved(); m != nil && m.Source == sdk.SourceOpenAPI && m.TokenHeader != "" {
+		header, prefix = fenceWord(strings.ReplaceAll(m.TokenHeader, "/", "")), ""
+		if p := strings.TrimSpace(fenceWord(strings.ReplaceAll(m.TokenPrefix, "/", ""))); p != "" {
+			prefix = p + " "
+		}
+	}
+	return header + ": " + prefix + token
 }

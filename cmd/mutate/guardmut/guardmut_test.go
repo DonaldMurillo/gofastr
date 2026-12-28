@@ -219,3 +219,14 @@ func TestFindAcceptsAConditionAtTheFileEdge(t *testing.T) {
 		}
 	}
 }
+
+func TestFindSpansAConditionOverSeveralLines(t *testing.T) {
+	src := "package p\n\nfunc f(a, b int) int {\n\tif a > 0 &&\n\t\tb > 0 {\n\t\treturn 1\n\t}\n\tif a < 0 {\n\t\treturn 2\n\t}\n\treturn 0\n}\n"
+	got, err := Find("p.go", []byte(src), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 4 || got[0].Line != 4 || got[0].EndLine != 5 || got[2].Line != 8 || got[2].EndLine != 8 {
+		t.Fatalf("guards = %+v, want lines 4-5 and 8-8", got)
+	}
+}

@@ -1,0 +1,69 @@
+primitive: tools.analyzers.emitident
+summary: The vet analyzer that reports a name formatted by the fmt Sprintf family into an identifier slot of emitted code (a Go declaration, SQL DDL, a CSS string, selector or custom property, a route path, a JS or TS declaration or object key) with no identifier gate in front of it.
+code:
+  - internal/analyzers/emitident/
+invariants:
+  - id: go-declaration-slots
+    rule: A verb is a Go slot when it opens `name :=`, or follows func, type, var or const after a code boundary (newline, tab, brace, semicolon, paren, colon, equals), or follows one at the start of the format with code evidence after the name (a paren then a brace or newline for func; struct, interface, map, func, chan, =, [ or * for type; = or := for var and const), the identifier run around the verb and the %[n]s index included.
+    enforced_by:
+      - test: internal/analyzers/emitident.TestEmitIdent
+  - id: prose-is-quiet
+    rule: A format-initial func, type, var or const with no code evidence, a keyword joined to a preceding identifier byte, and a plain string or message slot are not slots.
+    enforced_by:
+      - test: internal/analyzers/emitident.TestEmitIdent
+  - id: sql-ddl-slots
+    rule: A verb right after one of the anchored DDL phrases (alter, create or drop table, add column, create unique index, create or drop index, create view or trigger, insert into, insert or replace into, delete from, pragma table_info), the verb possibly completing an identifier the phrase began, is a slot, and a shape outside the list is not.
+    enforced_by:
+      - test: internal/analyzers/emitident.TestEmitIdent
+  - id: css-slots
+    rule: A verb inside an open single-quoted CSS string, an unquoted `.%s {` class selector after a non-identifier byte, and a `--%s` custom-property name followed by a colon and a ;-terminated declaration are slots; a var() reference, a quoted %q selector and flag prose such as `--%s` then "rename one" are not.
+    enforced_by:
+      - test: internal/analyzers/emitident.TestEmitIdent
+  - id: route-slots
+    rule: A verb in a "/"-leading quoted path, and in a widget behaviour URL, is a slot, and one after a question mark or a hash in that string is not.
+    enforced_by:
+      - test: internal/analyzers/emitident.TestEmitIdent
+  - id: js-ts-slots
+    rule: A verb after export const, const, let, function, class, interface, type or readonly with code evidence after the name, and an unquoted object key first on its line on a line ending in ; or comma, are slots; %q and this[%q] are the fix.
+    enforced_by:
+      - test: internal/analyzers/emitident.TestEmitIdent
+  - id: gates
+    rule: An argument is gated when it is a constant or literal, a call whose name says ident, quote, slug, sanit, safe, escape or type, a strconv result, a Sprintf of numeric verbs only, a quote-character ReplaceAll, a composite of gated values, a field whose name says quoted, sanit or escap or that only a literal sets, or a local an identifier check guards.
+    enforced_by:
+      - test: internal/analyzers/emitident.TestEmitIdent
+  - id: transforms-are-not-gates
+    rule: A strings transform (TrimSpace, ToLower, ReplaceAll, Join, Map) is gated only when every text argument is gated, and toCamelCase-style helpers and noun-named fields (HandlerType, Ident, SafeWord) are not gates.
+    enforced_by:
+      - test: internal/analyzers/emitident.TestEmitIdent
+  - id: checks-gate-their-arms
+    rule: An identifier check gates the emits inside its success arm, and the emits after an if whose failure arm returns, panics or exits, or continues within the same loop body; a check that warns and falls through gates nothing, and a nested literal is checked with only its own guards.
+    enforced_by:
+      - test: internal/analyzers/emitident.TestEmitIdent
+  - id: package-field-checks-gate
+    rule: A derivation rooted at a struct field, keyed by its struct type, that the same package passes to an identifier check anywhere is gated, and so is a parameter every same-package call passes a gated value.
+    enforced_by:
+      - test: internal/analyzers/emitident.TestEmitIdent
+decisions:
+  - id: casing-is-not-validation
+    date: 2026-11-29
+    status: accepted
+    decision: toCamelCase and other case transforms are not gates.
+    rejected:
+      - option: Credit a name that went through a casing helper.
+        why: Casing transforms a name but does not validate it; CLI flag names flowed through toCamelCase into `fld%s :=` declarations.
+    upholds: [transforms-are-not-gates]
+  - id: sql-concatenation-is-gofastr1401
+    date: 2026-11-29
+    status: accepted
+    decision: Only the Sprintf family is read; SQL built by concatenation belongs to GOFASTR1401.
+    rejected:
+      - option: Read concatenation too.
+        why: The two rules would report the same site.
+  - id: no-bare-callee-slot
+    date: 2026-11-29
+    status: accepted
+    decision: A bare `%s(` callee shape is not a slot.
+    rejected:
+      - option: Treat `%s(` as a call slot.
+        why: On this repo it matched only human-readable renderings such as diagnostics and doc text listing tool(args), never emitted code.
+    upholds: [prose-is-quiet]

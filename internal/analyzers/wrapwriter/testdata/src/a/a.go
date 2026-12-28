@@ -14,7 +14,7 @@ import (
 
 // P1, reduced: core/middleware timeoutWriter. Flush and Hijack are
 // forwarded, but SetWriteDeadline through ResponseController is not.
-type timeoutWriter struct { // want `wrapwriter: timeoutWriter wraps http.ResponseWriter and intercepts Write/WriteHeader with no Unwrap`
+type timeoutWriter struct { // want `wrapwriter: timeoutWriter wraps http.ResponseWriter and intercepts Write/WriteHeader with no Unwrap` `wrapwriter: timeoutWriter exposes Flush`
 	w    http.ResponseWriter
 	h    http.Header
 	code int
@@ -69,6 +69,28 @@ func Idempotency(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := &idempotencyRecorder{ResponseWriter: w}
 		next.ServeHTTP(rec, r)
+	})
+}
+
+// A wrapper that reaches the dispatch through a helper returning the
+// writer interface: the helper's returned concrete type is still this
+// chain's wrapper.
+type hiddenWriter struct { // want `wrapwriter: hiddenWriter wraps http.ResponseWriter and intercepts Write/WriteHeader with no Unwrap`
+	w http.ResponseWriter
+}
+
+func (hw *hiddenWriter) Header() http.Header { return hw.w.Header() }
+func (hw *hiddenWriter) WriteHeader(code int) {
+	hw.w.WriteHeader(code)
+}
+func (hw *hiddenWriter) Write(p []byte) (int, error) { return hw.w.Write(p) } // want `wrapwriter: hiddenWriter forwards Write to the writer it wraps but declares no ReadFrom`
+
+func reveal(hw *hiddenWriter) http.ResponseWriter { return hw }
+
+func Hidden(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hw := &hiddenWriter{w: w}
+		next.ServeHTTP(reveal(hw), r)
 	})
 }
 
@@ -194,6 +216,7 @@ func (f flushWriter) Write(b []byte) (int, error) { return f.tracingWriter.Write
 // A concrete buffer field: there is no connection behind it to reach.
 type recWrap struct{ rec *httptest.ResponseRecorder }
 
+func (w *recWrap) Flush()                      { w.rec.Flush() }
 func (w *recWrap) Header() http.Header         { return w.rec.Header() }
 func (w *recWrap) WriteHeader(code int)        { w.rec.WriteHeader(code) }
 func (w *recWrap) Write(b []byte) (int, error) { return w.rec.Write(b) }
@@ -201,6 +224,7 @@ func (w *recWrap) Write(b []byte) (int, error) { return w.rec.Write(b) }
 // Dispatched only from a _test.go file: no production chain holds it.
 type onlyTested struct{ http.ResponseWriter }
 
+func (o *onlyTested) Flush()                      {}
 func (o *onlyTested) Write(b []byte) (int, error) { return o.ResponseWriter.Write(b) }
 
 // Embeds and intercepts nothing.
@@ -234,6 +258,7 @@ func Quiet(next http.Handler) http.Handler {
 		next.ServeHTTP(flushWriter{&tracingWriter{ResponseWriter: w}}, r)
 		next.ServeHTTP(&carrier{ResponseWriter: w}, r)
 		next.ServeHTTP(&recWrap{rec: httptest.NewRecorder()}, r)
+		next.ServeHTTP(httptest.NewRecorder(), r)
 	})
 }
 

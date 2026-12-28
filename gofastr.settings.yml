@@ -1,5 +1,82 @@
-# GoFastr's own settings. Only the contracts section is set here.
-#
+primitives:
+  strict: true
+  path_aliases:
+    - match: '\bgofastr\.yml\b'
+      paths: [cmd/gofastr/internal/appspec]
+    - match: '\bdata-cui-[a-z0-9-]+\b'
+      paths: [core-ui/runtime]
+    - match: '\bdata-table\b'
+      paths: [core-ui/uinodev1]
+    - match: '\b(entity_form|entity_list|entity_detail|login_form|signup_form)\b'
+      paths: [cmd/gofastr/internal/appspec]
+  concepts:
+    - effect: js_list_math
+      surface: runtime
+      match: '(?i)\b(pag(?:e|ing|inat\w*)|sort\w*|filter\w*)\b.*\b(browser|javascript|client[- ]side|without asking the server|in js)\b|\b(browser|javascript|in js)\b.*\b(pag(?:e|ing|inat\w*)|sort\w*|filter\w*)\b'
+      rule: runtime/no-list-math-in-js
+      severity: block
+      instead: "Compute pagination, sort, and filter on the server via query params and swap the region with the runtime."
+      primitives: [runtime, pagination, uihost]
+    - effect: custom_eventsource
+      surface: runtime
+      match: '(?i)\b(open an?\s+eventsource|new\s+eventsource|custom\s+sse|stream\s+new\s+\w+.*eventsource)\b'
+      rule: runtime/sse-is-push-only
+      severity: block
+      instead: "Use data-cui-poll for passive freshness, or push signals over the single /__gofastr/sse bus."
+      primitives: [runtime, stream.sse]
+    - effect: inline_or_bespoke_css
+      surface: ui
+      match: '(?i)(?:\b(?:inline style|bespoke css|custom style tag|style\s*=)|<style\b)'
+      rule: ui.styling/one-styling-surface
+      severity: block
+      instead: "Put styling in the design system or an app's owned style sheet written in theme tokens."
+      primitives: [ui.styling, ui]
+    - effect: styling_change
+      surface: ui
+      match: '(?i)\b(bold|muted gr[ae]y|font[- ]size|color|spacing|restyl\w*|stylesheet)\b'
+      rule: ui.styling/one-styling-surface
+      severity: guard
+      instead: "Compose an existing framework/ui component or add rules to an owned style sheet using var(--*) tokens; never add inline styles."
+      primitives: [ui.styling, ui]
+    - effect: ephemeral_url_state
+      surface: ui
+      match: '(?i)\b(toast|dropdown|popover|tooltip)\b.*\b(url|query string|query param|deep[- ]link)\b'
+      rule: widget/ephemeral-surfaces-never-deep-link
+      severity: block
+      instead: "Keep ephemeral surfaces (toasts, dropdowns) client-local; only modals and drawers may deep-link via URL query params."
+      primitives: [widget]
+    - effect: new_runtime_attr
+      surface: runtime
+      match: '\bdata-cui-[a-z0-9-]+\b'
+      rule: runtime/attributes-are-documented
+      severity: guard
+      instead: "Document the new data-cui-* attribute in framework/docs/content/runtime-contract.md and add a test."
+      primitives: [runtime]
+    - effect: soft_delete_visibility
+      surface: data
+      match: '(?i)\b(deleted row|soft[- ]?delet\w*|trashed)\b'
+      primitives: [crud.write.softdelete]
+    - effect: mutex_lock_order
+      surface: concurrency
+      match: '(?i)\b(deadlock|mutex|lock order|two locks)\b'
+      primitives: [access.store, uiregistry, uihost.assets, tools.analyzers.callbackunderlock]
+    - effect: constant_time_secret
+      surface: security
+      match: '(?i)\b(timing leak|constant[- ]time|compare .* (?:secret|bearer|token))\b'
+      primitives: [tools.analyzers.secretcompare, semantic.http, auth.jwt]
+    - effect: ssrf_outbound
+      surface: security
+      match: '(?i)\b(ssrf|outbound url|remote webhook|fetching a remote)\b'
+      primitives: [netguard, webhook.delivery, tools.analyzers.resolvedial]
+    - effect: symlink_root_fs
+      surface: security
+      match: '(?i)\b(symlink|os\.Root|directory containment|escape .* directory)\b'
+      primitives: [rootfs, upload.local, tools.analyzers.rootread, tools.analyzers.rootwrite]
+    - effect: cli_flag_change
+      surface: cli
+      match: '(?i)\b(cli flag|subcommand|rename a .* flag)\b'
+      primitives: [cli, cli.flags]
+
 # The framework is held to its own rules — `gofastr verify` runs against
 # this repository the same way it runs against an app built with it. Every
 # entry below is a relaxation, and every relaxation states why. Nothing
@@ -19,6 +96,18 @@ contracts:
     # against fixtures that reproduce the bug it exists to catch, so the
     # fixtures carry the exact strings the contract rules also match.
     - internal/analyzers/**/testdata/**
+    # Competitor benchmark apps (HTMX, Next.js, Astro) are non-GoFastr
+    # frameworks used for apples-to-apples comparisons, so GoFastr-only rules
+    # (stylesheet ownership, CSRFInputFromCtx) do not apply to them. The
+    # GoFastr benchmark apps remain fully subject to contracts.
+    - benchmarks/compare/apps/htmx/**
+    - benchmarks/compare/apps/nextjs/**
+    - benchmarks/compare/full-ui/apps/htmx/**
+    - benchmarks/compare/full-ui/apps/nextjs/**
+    - benchmarks/compare/full-ui/apps/astro/**
+    - benchmarks/compare/db-ssr/apps/htmx/**
+    - benchmarks/compare/db-ssr/apps/nextjs/**
+    - benchmarks/compare/db-ssr/apps/astro/**
 
   rules:
     GOFASTR1801: # rendering/bespoke-css
@@ -38,14 +127,9 @@ contracts:
         - core/openapi/handler.go
         # This package documents the rules, so its source quotes them.
         - framework/contracts/**
-        # The embed demo's `customerPage` is a THIRD-PARTY host page — the
-        # whole point of the example is a GoFastr surface rendering inside
-        # someone else's site. That page is not a GoFastr app and has no
-        # design system to compose; the rules stop at the frame boundary.
-        - examples/embed-demo/main.go
         # Diagnostic region overlay for the layout runtime's test lab,
         # not app UI. Shell structure stays in framework/ui components.
-        - examples/layoutlab/labskin.go
+        - internal/testapps/layoutlab/labskin.go
 
     GOFASTR1802: # rendering/hard-navigation
       exempt:
@@ -64,16 +148,16 @@ contracts:
     GOFASTR1803: # rendering/bespoke-event-source
       exempt:
         - framework/contracts/**
-        # Same exception class CLAUDE.md already carves out for dev
+        # Same exception class AGENTS.md already carves out for dev
         # tooling (framework/dev livereload, kiln's build-mode reload):
         # the harness sidecar is a developer tool with its own stream and
         # no app surface to share a bus with.
         - cmd/gofastr/internal/harnesscmd/harness_http.go
         - framework/experimental/harness/**
-        # `gofastr dev`'s hold page listens on the same /__livereload
-        # stream open app tabs reconnect to; it is dev tooling, never in
-        # an app binary.
-        - cmd/gofastr/internal/devcmd/dev_hold.go
+        # The one stream follower the livereload client, `gofastr dev`'s
+        # hold page and kiln's reload script share; it is dev tooling,
+        # never on a production page.
+        - internal/devmode/follow.js
 
     # The rule catalog quotes a deliberately-wrong example for each rule,
     # in a Go string literal. There is no way to write "here is what SQL
@@ -100,6 +184,10 @@ contracts:
       exempt:
         - framework/contracts/**
     GOFASTR1417: # security/status-update-skips-stamps
+      exempt:
+        - framework/contracts/**
+    # And the key rule: its bad example quotes a key with no NOT NULL.
+    GOFASTR1418: # security/nullable-primary-key
       exempt:
         - framework/contracts/**
 
@@ -133,6 +221,7 @@ contracts:
         # before the app is serving, and showing the repository API for a
         # one-shot fixture load would teach the wrong shape.
         - examples/**
+        - internal/testapps/**
 
   coverage:
     # Route, permission, and entity coverage read
@@ -145,14 +234,14 @@ contracts:
     # than one repository-wide number.
 
   architecture:
-    # The layering from framework/ARCHITECTURE.md, made enforceable.
+    # The layering from primitives/northstars/architecture.yml, made enforceable.
     # Layers are ordered top-first: a package may import its own layer and
     # anything below it, never above.
     layers:
       - name: cmd
         packages: ["cmd/**", "kiln/**"]
       - name: examples
-        packages: ["examples/**", "benchmarks/**"]
+        packages: ["examples/**", "internal/testapps/**", "benchmarks/**"]
       - name: battery
         packages: ["battery/**"]
       - name: framework

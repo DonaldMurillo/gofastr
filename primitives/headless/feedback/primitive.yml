@@ -1,0 +1,633 @@
+primitive: headless.feedback
+summary: Headless actions and feedback - buttons, optimistic and toggle actions, toasts and the notification bell, alerts and live regions, spinners, skeletons, progress, counters, disclosure and the system banner.
+code:
+  - framework/headless/action.go
+  - internal/uiaction/
+  - framework/headless/button.go
+  - framework/headless/notification.go
+  - framework/headless/bell_behavior.go
+  - framework/headless/feedback.go
+  - framework/headless/feedback_behavior.go
+  - framework/headless/status.go
+  - framework/headless/progress.go
+  - framework/headless/counter.go
+  - framework/headless/system.go
+  - framework/headless/disclosure.go
+  - framework/headless/disclosure_behavior.go
+  - framework/headless/copy.go
+  - framework/headless/copy_behavior.go
+  - framework/headless/copy.js
+  - framework/headless/selectioncopy_behavior.go
+  - framework/headless/tooltip.go
+  - framework/headless/tooltip_behavior.go
+  - framework/headless/tooltip.js
+invariants:
+  - id: tooltip-rises-to-the-top-layer
+    rule: On a Tooltip's first hover or focus, or when the module loads while the trigger already has focus or the pointer, headless-tooltip makes its pop a manual popover and marks the wrapper data-hui-tooltip-live, so the pop renders in the top layer past any ancestor that clips its overflow.
+    enforced_by:
+      - test: framework/ui.TestTooltipRisesIntoTheTopLayerOutOfAClippingBox
+      - test: framework/ui.TestTooltipOpensForATriggerUsedBeforeTheModuleLoads
+  - id: tooltip-is-hoverable-and-dismissable
+    rule: An upgraded Tooltip is the only one open, stays open while the pointer is over its trigger or its pop or focus is inside the wrapper, closes once both have left (the pointer counting as over every tooltip whose wrapper holds it, and leaving every tooltip they were in, nested ones included), stays open after a tap until the next pointerdown outside its wrapper, keeps a click on its open pop from reaching what it sits in and dismisses itself on that click, and closes on Escape, which it consumes from every later listener, staying closed until pointer and focus have both left the wrapper; a dismissed Tooltip the pointer enters does not keep another open, and Escape passes through during IME composition, when another handler has already taken it with preventDefault and when the open Tooltip's wrapper has left the page or other code has hidden its pop; a Tooltip closed when another opened over it reopens once that one closes if its trigger still has focus; a Tooltip hovered and then focused stays open when focus leaves while the pointer stays; a trigger focused and hovered at load stays open when focus leaves while the pointer stays, and with focus and the pointer on different tooltips at load the focused one opens and the hovered one is upgraded but stays closed.
+    enforced_by:
+      - test: framework/ui.TestTooltipCanBeHoveredAndClosesWhenThePointerLeaves
+      - test: framework/ui.TestTooltipEscapeDismissesWithoutMovingThePointer
+      - test: framework/ui.TestTooltipEscapeIsConsumed
+      - test: framework/ui.TestTooltipEscapeLeavesTheDialogOpen
+      - test: framework/ui.TestTooltipFocusAndDismissalOutlastThePointer
+      - test: framework/ui.TestTooltipFollowsFocus
+      - test: framework/ui.TestTooltipDismissedOneLetsTheOpenOneClose
+      - test: framework/ui.TestTooltipEscapePassesWhenItsTooltipIsGone
+      - test: framework/ui.TestTooltipOpensForATriggerUsedBeforeTheModuleLoads
+      - test: framework/ui.TestTooltipDismissalHoldsWhileEitherStays
+      - test: framework/ui.TestTooltipOneOpenAtATime
+      - test: framework/ui.TestTooltipHoverOutlastsFocus
+      - test: framework/ui.TestTooltipStaysAfterATap
+      - test: framework/ui.TestTooltipClickOnThePopStaysOnThePop
+      - test: framework/ui.TestTooltipClickOnThePopGetsItOutOfTheWay
+      - test: framework/ui.TestTooltipNestedLetsGoOfTheOuter
+      - test: framework/ui.TestTooltipNestedHoverReachesTheOuter
+      - test: framework/ui.TestTooltipLeavesAnEscapeAlreadyTaken
+      - test: framework/ui.TestTooltipEscapePassesWhenItsPopIsAlreadyHidden
+      - test: framework/ui.TestTooltipFocusedOneComesBackAfterAHover
+      - test: core-ui/check.TestLintKeyGuard_Repo
+  - id: tooltip-sits-beside-its-trigger
+    rule: An open Tooltip's pop is centred on its trigger on the preferred side (left and right following the reading direction of the tooltip's own subtree), else the opposite one, else for left and right below then above - at the sheet's --fui-tooltip-gap (6px when a skin sets none) - by framework/ui's sheet with anchor positioning where the browser has it, and otherwise (no anchor positioning, or a skin whose pop has no position-area) by the module's fixed coordinates, clamped into the viewport, kept in step on scroll and resize and hidden while the trigger is scrolled out of view or out of a box that clips it on an axis that box clips, a box empty on such an axis showing none of it.
+    enforced_by:
+      - test: framework/ui.TestTooltipFallbackHidesInAnEmptyClippingBox
+      - test: framework/ui.TestTooltipRisesIntoTheTopLayerOutOfAClippingBox
+      - test: framework/ui.TestTooltipPlacesItselfWithoutAnchorPositioning
+      - test: framework/ui.TestTooltipOpensOnItsPreferredSide
+      - test: framework/ui.TestTooltipLeavesItsTriggerUncoveredOnANarrowScreen
+      - test: framework/ui.TestTooltipFallbackFollowsScrollAndStaysOnScreen
+      - test: framework/ui.TestTooltipFallbackHidesWithItsClippedTrigger
+      - test: framework/ui.TestHeadlessTooltipWithoutTheKitSheetSitsBesideItsTrigger
+      - test: framework/ui.TestTooltipGapFollowsTheSpacingToken
+      - test: framework/ui.TestTooltipFallbackClipsOnlyOnTheAxisABoxClips
+  - id: action-endpoint-same-origin
+    rule: OptimisticAction and ToggleAction panic at render on an empty Endpoint and on an Endpoint or UntoggleEndpoint that is not same-origin.
+    enforced_by:
+      - test: framework/headless.TestAnActionRefusesAnEndpointItCanNeverFire
+  - id: action-method-is-a-runtime-verb
+    rule: An action's Method renders no attribute when empty or POST, renders PUT, PATCH or DELETE as data-hui-action-method, and panics on anything else.
+    enforced_by:
+      - test: framework/headless.TestAnActionRefusesAnEndpointItCanNeverFire
+      - test: framework/headless.TestSweepFeedbackActionMethodOmitsPOST
+  - id: action-labels-differ
+    rule: An action panics when its two labels are equal after trimming space and folding case.
+    enforced_by:
+      - test: framework/headless.TestActionsRefuseIdenticalLabels
+  - id: action-lifecycle-attrs-are-owned
+    rule: Neither ExtraAttrs nor root Parts attrs set an action button's type, disabled, data-state, aria-busy, aria-pressed or aria-live, and the caller's Parts maps are never written to.
+    enforced_by:
+      - test: framework/headless.TestActionExtraAttrsCannotStealTheLifecycle
+      - test: framework/headless.TestSweepFeedbackActionPartsCannotStealTheLifecycle
+  - id: action-never-ships-pending
+    rule: An action button ships data-state idle or committed, never pending, and carries no aria-busy.
+    enforced_by:
+      - test: framework/headless.TestOptimisticActionsNeverShipPending
+  - id: action-labels-match-the-state
+    rule: Exactly the label span opposite the shipped state carries hidden, and only ToggleAction renders aria-pressed, true when Committed.
+    enforced_by:
+      - test: framework/headless.TestToggleActionPressedMatchesItsShippedState
+  - id: toggle-keeps-one-name
+    rule: A ToggleAction's aria-label is IdleLabel in both states unless the caller set one, and an OptimisticAction renders no aria-label.
+    enforced_by:
+      - test: framework/headless.TestToggleActionKeepsOneName
+  - id: untoggle-endpoint-implies-untoggle
+    rule: A ToggleAction renders data-hui-action-untoggle when AllowUntoggle or UntoggleEndpoint is set, carrying the endpoint, or empty for a local revert.
+    enforced_by:
+      - test: framework/headless.TestSweepFeedbackUntoggleEndpointImpliesUntoggle
+  - id: action-failure-is-announced
+    rule: The shared action renderer emits data-hui-action-failed on the button root and a role=status span with no aria-live.
+    enforced_by:
+      - test: framework/headless.TestAFailedActionHasSomewhereToSayItAndSomethingToSay
+      - test: core-ui/interactive.TestOptimisticUpdateRendersComponentAttrs
+  - id: button-needs-a-name
+    rule: Button panics when both Label and AriaLabel are empty.
+    enforced_by:
+      - test: framework/headless.TestSweepFeedbackButtonNeedsAName
+  - id: button-action-vocabulary
+    rule: Button folds Action keys to lower case and panics on a key under two spellings or outside the request and wiring vocabulary, and ExtraAttrs carries none of that vocabulary.
+    enforced_by:
+      - test: framework/headless.TestButtonActionAcceptsOnlyRequestAttributes
+      - test: framework/headless.TestButtonActionFoldsAndRefusesDuplicateSpellings
+      - test: framework/headless.TestButtonCarriesARequestOnlyThroughAction
+  - id: button-action-values-checked
+    rule: Each Action value is checked for what the runtime reads, with endpoints and history URLs same-origin, names non-empty, bodies and toasts valid JSON, methods and pane names from their fixed sets, and prefetch names in the loader's charset.
+    enforced_by:
+      - test: framework/headless.TestButtonActionChecksItsValues
+  - id: button-link-carries-wiring-only
+    rule: A Button with Href panics on any Action key but data-cui-open, push-state, deeplink, prefetch, nav and the three intercept marks, and the intercept marks panic without Href.
+    enforced_by:
+      - test: framework/headless.TestButtonRefusesAnActionOnALink
+      - test: framework/headless.TestButtonLinkCarriesOnlyLinkLegalActions
+      - test: framework/headless.TestButtonInterceptMarksAreLinkOnly
+  - id: widget-close-is-request-free
+    rule: An Action's data-cui-action takes only the value close, on a button, and panics beside data-cui-rpc.
+    enforced_by:
+      - test: framework/headless.TestButtonActionAdmitsTheWidgetClose
+      - test: framework/headless.TestButtonActionRefusesTheWidgetCloseBesideARequest
+  - id: success-toast-action-checked
+    rule: A data-cui-rpc-success-action is a label with RPC-only attrs checked as a Button's own, and panics without a data-cui-rpc-success-toast beside it.
+    enforced_by:
+      - test: framework/headless.TestSuccessToastActionChecked
+      - test: core-ui/interactive.TestSuccessToastActionEmitsAttr
+      - test: framework/headless.TestE2E_RuntimeToastAction
+    applies:
+      - framework/headless/form.go
+  - id: confirm-wording-rides-the-gate
+    rule: A data-cui-confirm-title, -accept or -tone panics when empty, when the tone is not danger, and when no data-cui-confirm in any letter case rides beside it.
+    enforced_by:
+      - test: framework/headless.TestConfirmWordingRefusals
+      - test: framework/headless.TestConfirmWordingSeesAFoldedGate
+    applies:
+      - framework/headless/form.go
+  - id: dead-link-is-inert
+    rule: A Button whose Href is Disabled or refused by the anchor policy renders an anchor with no href and no Action keys, with aria-disabled=true, tabindex=-1 and role=link.
+    enforced_by:
+      - test: framework/headless.TestDisabledLinkButtonCarriesNoWiring
+      - test: framework/headless.TestHrefsGoThroughTheAnchorPolicy
+  - id: external-link-owns-target-and-rel
+    rule: An External Button link renders target=_blank and rel noopener noreferrer whatever ExtraAttrs spells.
+    enforced_by:
+      - test: framework/headless.TestSweepFeedbackExternalOwnsTargetAndRel
+  - id: popup-trigger-starts-collapsed
+    rule: A Button with PopoverTarget and HasPopup renders aria-expanded=false, and one without HasPopup renders no aria-expanded.
+    enforced_by:
+      - test: framework/headless.TestSweepFeedbackPopoverTriggerStartsCollapsed
+  - id: toast-refuses-broken-props
+    rule: Toast panics with neither Title nor Body, on a Tone or Live outside its set, and on a TTLMS below zero or past math.MaxInt32.
+    enforced_by:
+      - test: framework/headless.TestToastRefusesBrokenConfigurations
+      - test: framework/headless.TestToastFamilyRefusesTheEdgesOfItsRanges
+  - id: toast-stack-rises-to-the-top-layer
+    rule: headless-feedback makes the widget a toast stack is mounted in (data-cui-widget, as uihost's default and preset.ToastStack mount it) a manual popover, dropping the attribute when the browser refuses and without waiting for the widget runtime to load, open while the stack holds a row and closed once its last row leaves, so a toast shows above whatever is already in the top layer; a stack with no widget around it stays where its layout placed it.
+    enforced_by:
+      - test: framework/ui.TestToastStackRisesIntoTheTopLayer
+      - test: framework/ui.TestToastStackLeavesTheTopLayerWhenEmpty
+      - test: framework/ui.TestToastDismissInASlotKeepsTheStackUp
+      - test: framework/ui.TestToastStackTheBrowserWillNotRaiseStillDraws
+      - test: framework/ui.TestMovedToastStackRisesAgain
+      - test: framework/ui.TestToastStackRisesBeforeTheWidgetRuntimeLoads
+  - id: toast-stack-rises-again-for-a-new-row
+    rule: When a row the module has not seen joins a stack whose widget is already open, the widget is shown again so it sits above a popover opened since; focus inside the stack stays where it was, and a sync that adds no row changes nothing.
+    enforced_by:
+      - test: framework/ui.TestToastRisesAgainOverALaterPopover
+  - id: toast-row-swapped-into-a-stack-arms-it
+    rule: A row a signal swap or any other insertion puts inside a stack arms that stack, so a closed stack's widget opens for it; the module's scanner syncs the stack around the inserted root, not only stacks inside it.
+    enforced_by:
+      - test: framework/ui.TestToastRowSwappedIntoAStackOpensIt
+  - id: toast-held-while-the-page-is-modal
+    rule: A toast raised while a modal is open (a dialog matching :modal, a widget modal on _modalStack; a fullscreen element, which also matches :modal, holds nothing) or while its stack sits in an inert subtree is built and its id returned, but joins its stack only once none of those holds, checked when a dialog closes, a widget closes (fui:widget-close) or an open or inert attribute or the tree changes.
+    enforced_by:
+      - test: framework/ui.TestToastHeldWhileAModalIsOpen
+      - test: framework/ui.TestToastHeldWhileTheStackIsInert
+      - test: framework/ui.TestToastHeldWhileAWidgetModalIsOpen
+      - test: framework/ui.TestToastShowsOverAFullscreenElement
+  - id: toast-role-from-live
+    rule: A Toast renders role=status, or role=alert when Live is LiveAssertive.
+    enforced_by:
+      - test: framework/headless.TestToastToneWordAndDismiss
+  - id: toast-scrubs-text
+    rule: Toast scrubs control bytes from its Title and Body.
+    enforced_by:
+      - test: framework/headless.TestToastScrubsControlBytesInTitleAndBody
+  - id: dismiss-is-an-island
+    rule: A Toast or Alert with DismissHref panics without a complete Island, and renders the island's GET contract beside the href.
+    enforced_by:
+      - test: framework/headless.TestToastRefusesBrokenConfigurations
+      - test: framework/headless.TestAlertDismissIsAnIsland
+  - id: tone-word-before-the-title
+    rule: Toast, Alert and SystemBanner render the tone word and a colon before the title, in a span a reader hears.
+    enforced_by:
+      - test: framework/headless.TestToastToneWordAndDismiss
+      - test: framework/headless.TestAlertToneSurvivesWithoutColour
+      - test: framework/headless.TestSystemBannerToneIsSaidInWords
+  - id: toast-template-names-checked
+    rule: ToastTemplate panics on a Variants name outside [a-z0-9][a-z0-9-]* or naming one of the four tones, and on a StyleName outside the marker charset.
+    enforced_by:
+      - test: framework/headless.TestSweepFeedbackToastTemplateRefusesBadNames
+  - id: toast-stack-carries-both-contracts
+    rule: ToastStack panics on a blank Label or a negative Max and renders a role=region named by Label, with data-cui-toast-stack beside data-hui-toast-stack and the tone words module-built toasts say.
+    enforced_by:
+      - test: framework/headless.TestToastStackCarriesBothContracts
+      - test: framework/headless.TestToastStackRefusesAnUnnamedOrNegativeStack
+      - test: framework/headless.TestToastFamilyRefusesTheEdgesOfItsRanges
+      - test: framework/headless.TestToastStackCarriesTheToneWords
+  - id: bell-says-its-count
+    rule: NotificationBell's aria-label is Label followed by the count sentence, and its badge renders only for a positive UnreadCount or an UnreadBind.
+    enforced_by:
+      - test: framework/headless.TestNotificationBellSpeaksItsCount
+  - id: bell-refuses-broken-triggers
+    rule: NotificationBell panics on a blank Label, an Href the anchor policy refuses, a negative UnreadCount, and an Opens carrying whitespace or control bytes.
+    enforced_by:
+      - test: framework/headless.TestNotificationBellRefusesBrokenTriggers
+      - test: framework/headless.TestNotificationBellRefusesAWronglyShapedOpensName
+  - id: bell-badge-inside-the-glyph
+    rule: The bell's badge renders inside its aria-hidden glyph span, never beside it.
+    enforced_by:
+      - test: framework/headless.TestSpecGolden
+  - id: alert-quiet-by-default
+    rule: An Alert renders no role at LiveOff, role=status at LivePolite and role=alert at LiveAssertive, and never aria-live.
+    enforced_by:
+      - test: framework/headless.TestAlertDoesNotAnnounceByDefault
+      - test: framework/headless.TestAlertDoesNotStateItsRoleTwice
+  - id: alert-requires-content
+    rule: Alert panics when Title, Text and Body are all empty.
+    enforced_by:
+      - test: framework/headless.TestSweepFeedbackAlertRequiresContent
+  - id: alert-focus-is-not-a-tab-stop
+    rule: An Alert with Focus renders tabindex=-1 and autofocus, never tabindex=0.
+    enforced_by:
+      - test: framework/headless.TestAMessageThatIsAlreadyThereTakesFocus
+  - id: dismiss-names-its-target
+    rule: A default dismiss label fills Strings.DismissTitled with the Title, an Alert falling back to its Text and panicking with neither.
+    enforced_by:
+      - test: framework/headless.TestAlertDismissNamesWhatItDismisses
+      - test: framework/headless.TestAlertDismissNamedWithoutTitle
+      - test: framework/headless.TestSystemBannerDismissIsAButtonWithAName
+  - id: spinner-quiet-unless-announced
+    rule: A Spinner renders role=status only when Announce is set, and never role=progressbar.
+    enforced_by:
+      - test: framework/headless.TestSpinnerSaysWhatItIsWaitingFor
+  - id: skeleton-bars-are-hidden
+    rule: Every Skeleton bar is aria-hidden, and the root is a role=status region around the visually hidden Label.
+    enforced_by:
+      - test: framework/headless.TestSkeletonBarsAreNeverAnnounced
+  - id: progress-clamps-carried-numbers
+    rule: Progress clamps Value into [0, Max], renders a negative or non-finite Value with no value attribute, and takes 100 for a Max that is not positive and finite.
+    enforced_by:
+      - test: framework/headless.TestProgressClampsCarriedValues
+      - test: framework/headless.TestProgressIndeterminateOmitsValue
+  - id: progress-is-named
+    rule: Progress panics on a blank Label, and LabelVisible wires the label to the bar through aria-labelledby instead of aria-label.
+    enforced_by:
+      - test: framework/headless.TestProgressRefusesANamelessBar
+      - test: framework/headless.TestProgressVisibleLabelIsWiredToTheBar
+  - id: counter-speaks-the-kernel-increment
+    rule: Counter's buttons carry data-cui-signal-inc, the increment as the bare signal for a step of one and signal:n otherwise, and the decrement always as signal:-n.
+    enforced_by:
+      - test: framework/headless.TestCounterRendersTheKernelIncrementContract
+  - id: counter-seeds-once
+    rule: A stepping Counter renders data-hui-counter-value only when it is not Seeded and its value is exact as a JavaScript number, and a Display counter never does.
+    enforced_by:
+      - test: framework/headless.TestCounterSeedsItsValueOnlyWhenNothingElseDoes
+  - id: counter-animates-only-exact-values
+    rule: A Counter renders the animation hooks only when AnimateFrom is set and both values lie within 2^53-1.
+    enforced_by:
+      - test: framework/headless.TestCounterHugeValueSkipsAnimation
+  - id: counter-refuses-broken-props
+    rule: Counter panics on an empty or reserved Signal, a negative Step, a negative DurationMS and a Display with a Name.
+    enforced_by:
+      - test: framework/headless.TestCounterRefusesAReservedSignalAndBadStep
+  - id: named-counter-binds-the-value
+    rule: A named Counter's input follows the signal through its value attribute in the kernel's attr mode.
+    enforced_by:
+      - test: framework/headless.TestNamedCounterBindsTheValueAttribute
+  - id: counter-blank-label-takes-the-default
+    rule: A blank or whitespace Counter Label takes Strings.CounterLabel.
+    enforced_by:
+      - test: framework/headless.TestCounterWhitespaceLabelTakesTheDefault
+  - id: counter-display-is-a-figure
+    rule: A Display Counter renders no step buttons, no group role or aria-label, and no aria-live.
+    enforced_by:
+      - test: framework/headless.TestSpecGolden
+  - id: system-banner-refuses-broken-props
+    rule: SystemBanner panics without an ID or Title, on an unknown Tone, and on an Offline banner that is Shown or whose Dismiss is not false.
+    enforced_by:
+      - test: framework/headless.TestSystemBannerRequiresAnIDAndATitle
+      - test: framework/headless.TestSystemBannerRefusesAnUnknownTone
+      - test: framework/headless.TestSystemBannerOfflineRefusesShown
+      - test: framework/headless.TestSystemBannerOfflineCarriesNoDismiss
+  - id: system-banner-ships-hidden
+    rule: A SystemBanner ships hidden unless Shown, as role=status, and an Offline one ships hidden as role=alert with no aria-live.
+    enforced_by:
+      - test: framework/headless.TestSystemBannerShipsHiddenUntilShown
+      - test: framework/headless.TestSystemBannerIsQuietUnlessOffline
+  - id: system-banner-dom-id
+    rule: A SystemBanner's root carries DOMID as its id, and no id when DOMID is empty; ID stays the message identity only.
+    enforced_by:
+      - test: framework/headless.TestSystemBannerDOMIDIsTheRootID
+  - id: system-banner-dismiss-by-default
+    rule: A SystemBanner renders its dismiss button unless Dismiss points at false.
+    enforced_by:
+      - test: framework/headless.TestSystemBannerDismissDefaultsToYes
+  - id: summary-checkbox-keeps-its-click
+    rule: A click on a checkbox or radio in a disclosure's summary changes the control and leaves the section open or closed as it was, since cancelling the click would undo the change; any other control in the summary toggles the section.
+    enforced_by:
+      - test: framework/headless.TestE2E_CheckboxInASummaryChanges
+  - id: disclosure-refuses-broken-props
+    rule: Disclosure panics on a blank Summary, an invalid PersistKey and a Name carrying control bytes, and ExtraAttrs cannot set open or name.
+    enforced_by:
+      - test: framework/headless.TestDisclosureRefusesBrokenConfiguration
+      - test: framework/headless.TestDisclosureNameMakesAnExclusiveGroup
+  - id: disclosure-float-hides-with-its-trigger
+    rule: A disclosure panel the module floats (no anchor positioning) is hidden while its trigger is scrolled out of the viewport, down or sideways, or wholly out of a box that clips the trigger (a caller-owned one outside the <details> included) on an axis that box clips, a box empty on such an axis showing none of it, and drawn again when the trigger comes back, as a Tooltip's pop is; a trigger only partly clipped keeps it drawn; a panel holding focus stays drawn, since hiding it would drop focus to <body>, and hides once focus leaves it; landing the panel clears the visibility with the other float styles, so a later open that does not float is drawn.
+    enforced_by:
+      - test: framework/ui.TestPopupPanelHidesWhileItsTriggerIsClippedOut
+      - test: framework/ui.TestPopupPanelHidesWhileItsTriggerIsOffThePage
+      - test: framework/ui.TestPopupPanelHidesWithACallerTriggerClippedOut
+      - test: framework/ui.TestPopupPanelChecksOnlyTheAxesABoxClips
+      - test: framework/ui.TestPopupPanelHidesInAnEmptyClippingBox
+      - test: framework/ui.TestPopupPanelHidesInAZeroWidthClippingBox
+  - id: disclosure-panel-rises-where-the-sheet-anchors-it
+    rule: When a light-dismiss disclosure opens, or is open when the module arrives, and its panel's computed position-anchor, read with the popover attribute set, is --hui-disclosure, headless-disclosure makes the panel a manual popover and shows it, so no ancestor's overflow clips it, and removes the popover attribute when the disclosure closes; a panel the browser refuses to show drops the attribute; any other panel, or every panel in a browser without the Popover API, keeps the measured shift and float.
+    enforced_by:
+      - test: framework/ui.TestDropdownPanelEscapesAClippingBox
+      - test: framework/ui.TestMenuPanelFlipsAboveNearTheBottom
+      - test: framework/ui.TestPopupPanelFloatsWithoutAnchorPositioning
+      - test: framework/ui.TestBareDismissDisclosureStaysInPlace
+      - test: framework/ui.TestDropdownRenderedOpenIsRaisedOnArrival
+      - test: framework/ui.TestPopupPanelTheBrowserWillNotRaiseStillDraws
+  - id: disclosure-panel-placed-when-it-opens
+    rule: headless-disclosure mirrors aria-expanded, records a persistent state, arms or releases a trap, and raises, shifts or floats a light-dismiss panel in the microtask after a disclosure's open attribute changes, not on the toggle event a task later, so no other task finds the opened panel in its flow.
+    enforced_by:
+      - test: framework/ui.TestPopupHangsFromItsTriggerAsSoonAsItOpens
+  - id: feedback-module-markers
+    rule: headless-feedback loads on data-hui-copy, data-hui-toast-stack, data-cui-toast-stack and data-hui-network-retry.
+    enforced_by:
+      - test: framework/headless.TestEveryRegisteredBehaviorIsRegisteredWithItsMarkers
+  - id: copy-failure-is-shown
+    rule: A copy the clipboard refuses or cannot make sets data-hui-copy-state failed on the wrapper, never done, swaps data-hui-copy-failed-label into a data-hui-copy-label span when both exist, says the failure sentence, and puts the label back when the state clears, even after a success it interrupted.
+    enforced_by:
+      - test: framework/headless.TestE2E_CopySaysWhatTheClipboardAnswered
+      - test: framework/headless.TestE2E_CopyFailureAfterSuccessRestoresTheLabel
+  - id: copy-reads-a-field-value
+    rule: A copy whose target is an input or textarea copies the field's current value exactly, whitespace untrimmed, not its markup's text, and a password field copies nothing.
+    enforced_by:
+      - test: framework/headless.TestE2E_CopyReadsAFieldsValue
+      - test: framework/headless.TestE2E_CopyKeepsAFieldsWhitespace
+      - test: framework/headless.TestE2E_CopyNeverReadsAPasswordField
+decisions:
+  - id: action-announces-its-own-failure
+    date: 2026-11-16
+    status: accepted
+    decision: Action buttons render their own role=status span and failure sentence, which the headless module fills when the runtime rolls a mutation back.
+    rejected:
+      - option: Rely on the framework runtime's rollback alone.
+        why: It plays a shake and announces nothing.
+    upholds: [action-failure-is-announced]
+  - id: one-action-renderer
+    date: 2026-11-16
+    status: accepted
+    decision: OptimisticAction and ToggleAction render through one renderAction and differ only in attributes and initial state.
+    rejected:
+      - option: A renderer per component.
+        why: The runtime expects one shape from both, and a drifted copy would work until a page held the other one.
+    upholds: [action-labels-match-the-state]
+  - id: endpoints-refused-at-render
+    date: 2026-11-16
+    status: accepted
+    decision: A missing or cross-origin action endpoint, Button Action URL or method the runtime will not send panics at render.
+    rejected:
+      - option: Let the runtime decline it.
+        why: The runtime's origin check drops a cross-origin URL silently, leaving a button that looks wired and does nothing.
+    upholds: [action-endpoint-same-origin, button-action-values-checked]
+  - id: action-parts-attrs-only
+    date: 2026-11-16
+    status: accepted
+    decision: Action buttons take Parts attrs only and have no fillable part.
+    rejected:
+      - option: Fillable labels.
+        why: A slot that replaced a label could make the button say it did something it did not.
+  - id: label-flip-is-the-state-change
+    date: 2026-11-16
+    status: accepted
+    decision: An action's two labels must read differently, because the flip between them is the state change.
+    rejected:
+      - option: Allow equal labels and let colour carry the state.
+        why: Colour may not be the only carrier of meaning (WCAG 1.4.1).
+    upholds: [action-labels-differ]
+  - id: toggle-name-is-the-idle-label
+    date: 2026-11-16
+    status: accepted
+    decision: A toggle's accessible name is IdleLabel in both states and aria-pressed carries the state, the APG toggle button.
+    rejected:
+      - option: A name that follows the visible label.
+        why: It read Following, pressed, the state said twice.
+    upholds: [toggle-keeps-one-name]
+  - id: button-action-is-its-own-seam
+    date: 2026-11-16
+    status: accepted
+    decision: A Button's request or wiring rides the Action prop, in one reviewable place, never ExtraAttrs.
+    rejected:
+      - option: Requests through ExtraAttrs.
+        why: ExtraAttrs is for what a page knows, a test id or a title, and Safe drops every data-cui-* key from it so decoration never becomes a request.
+    upholds: [button-action-vocabulary]
+  - id: link-navigates-button-acts
+    date: 2026-11-16
+    status: accepted
+    decision: An anchor carries only the wiring keys that say where a click goes.
+    rejected:
+      - option: Requests, panes, toasts or signal mutations on an anchor.
+        why: The href and the runtime would both answer the click.
+    upholds: [button-link-carries-wiring-only]
+  - id: widget-close-fires-no-request
+    date: 2026-11-16
+    status: accepted
+    decision: A close that follows a request is data-cui-rpc-close, and data-cui-action=close never rides beside data-cui-rpc.
+    rejected:
+      - option: Allow both on one button.
+        why: The widget runtime's click handler dispatches the data-cui-rpc first and returns, so the close is never reached.
+    upholds: [widget-close-is-request-free]
+  - id: dead-link-drops-the-href
+    date: 2026-11-16
+    status: accepted
+    decision: A disabled or refused Button href is dropped along with the Action wiring, and the anchor says aria-disabled.
+    rejected:
+      - option: Keep the href or the wiring beside aria-disabled.
+        why: The link stays live, and the runtime's delegates read no aria-disabled, so a dead-looking link kept opening its widget.
+    upholds: [dead-link-is-inert]
+  - id: alert-silent-by-default
+    date: 2026-11-16
+    status: accepted
+    decision: LiveOff is the Alert default, and a live alert writes only its role.
+    rejected:
+      - option: Announce every alert.
+        why: An alert the server rendered with the page has not happened, and announcing it reads page furniture over the reader on every load.
+      - option: Write aria-live beside the role.
+        why: role=alert and role=status already imply it, and stating both can announce a message twice.
+    upholds: [alert-quiet-by-default]
+  - id: present-message-takes-focus
+    date: 2026-11-16
+    status: accepted
+    decision: A message present at load, such as the confirmation after a post-and-redirect, is announced by moving focus to it.
+    rejected:
+      - option: role=alert at load.
+        why: Content present when the document loads is no change, and role=alert at load is reported inconsistently across screen readers.
+    upholds: [alert-focus-is-not-a-tab-stop]
+  - id: spinner-is-not-a-progressbar
+    date: 2026-11-16
+    status: accepted
+    decision: Spinner announces through role=status, and only when Announce is set for a spinner that replaces content after an action.
+    rejected:
+      - option: role=progressbar.
+        why: A progressbar promises a value, and a spinner has none.
+    upholds: [spinner-quiet-unless-announced]
+  - id: skeleton-says-loading-once
+    date: 2026-11-16
+    status: accepted
+    decision: A skeleton's bars are empty aria-hidden spans and its Label is said once, politely.
+    rejected:
+      - option: Bars filled with placeholder text.
+        why: Empty boxes read aloud, or each shimmer announced, is worse than silence.
+    upholds: [skeleton-bars-are-hidden]
+  - id: progress-clamps-not-refuses
+    date: 2026-11-16
+    status: accepted
+    decision: A progress value a request carried is clamped, or rendered indeterminate when it is not a number.
+    rejected:
+      - option: Panic on an out-of-range value.
+        why: A hostile or garbled number must never panic a render.
+    upholds: [progress-clamps-carried-numbers]
+  - id: system-banner-polite-unless-offline
+    date: 2026-11-16
+    status: accepted
+    decision: A system banner is role=status, and only the hidden-until-offline banner interrupts, with role=alert alone (without doubling aria-live=assertive, matching ui.feedback/notification-alerts-on-warning-and-danger and frontend/quiet-load-time-aria-live-regions).
+    rejected:
+      - option: role=alert for every system message, or pairing role=alert with aria-live=assertive.
+        why: The banner sits at the top of every page, so interrupting on non-offline banners would make each page start with a shout, and doubling aria-live=assertive beside role=alert announces twice on screen readers.
+    upholds: [system-banner-ships-hidden]
+  - id: offline-banner-has-no-dismiss
+    date: 2026-11-16
+    status: accepted
+    decision: The offline banner carries no dismiss, and its ending is the reconnect.
+    rejected:
+      - option: A dismissable offline banner.
+        why: A dismissal remembered for the session would hide the next outage too.
+    upholds: [system-banner-refuses-broken-props]
+  - id: toast-carries-its-own-live-role
+    date: 2026-11-16
+    status: accepted
+    decision: Each toast carries its own live role, polite by default, and the stack is a named region that is not live.
+    rejected:
+      - option: A live stack around silent rows.
+        why: Server-rendered and runtime-inserted toasts would not announce alike.
+    upholds: [toast-role-from-live]
+  - id: toast-stack-two-names
+    date: 2026-11-16
+    status: accepted
+    decision: The stack carries the kernel's data-cui-toast-stack beside this package's data-hui-toast-stack.
+    rejected:
+      - option: One name.
+        why: The kernel's response-header path and auto-mount look for the framework's name, infrastructure this package does not own, while the module binds this package's.
+    upholds: [toast-stack-carries-both-contracts]
+  - id: toast-stack-is-a-manual-popover-widget
+    date: 2026-11-27
+    status: accepted
+    decision: The toast stack's widget is a manual popover while the stack holds a row, and a toast raised behind a modal is held until the modal closes (#706, Modern Web Guidance's persistent-toast-notifications).
+    rejected:
+      - option: The stack element itself as the popover.
+        why: The browser's popover defaults centre it, and the widget around it already carries the mount position its corner classes set.
+      - option: popover="manual" rendered by the server.
+        why: A closed popover is not drawn, so server-rendered toasts would vanish without script.
+      - option: Raising a bare headless.ToastStack too.
+        why: A layout places that stack with its own CSS, which the browser's popover defaults would override.
+      - option: Showing toasts behind a modal.
+        why: Content behind a modal is inert, so the toast is neither announced nor reachable and is likely missed.
+    upholds: [toast-stack-rises-to-the-top-layer, toast-stack-rises-again-for-a-new-row, toast-row-swapped-into-a-stack-arms-it, toast-held-while-the-page-is-modal]
+  - id: toast-words-travel-on-the-stack
+    date: 2026-11-16
+    status: accepted
+    decision: The dismiss label and tone words a module-built toast says travel as attributes on the stack and the template.
+    rejected:
+      - option: Words written in feedback.js.
+        why: The module would say English on a translated page.
+    upholds: [toast-stack-carries-both-contracts]
+  - id: toast-ttl-zero-is-forever
+    date: 2026-11-16
+    status: accepted
+    decision: A zero TTLMS keeps a toast until it is dismissed, and a TTLMS past math.MaxInt32 is refused.
+    rejected:
+      - option: Hand any TTL to the timer.
+        why: HTML's timer clamps a delay past 2^31-1 to zero, so the toast would leave at once.
+    upholds: [toast-refuses-broken-props]
+  - id: toast-variants-in-one-json-attribute
+    date: 2026-11-16
+    status: accepted
+    decision: Variants beyond the four tones travel as one JSON map in data-hui-toast-variants, while each tone has attributes of its own.
+    rejected:
+      - option: One attribute per variant.
+        why: The names are the kit's and the app's, an open set the hook gates cannot know by name.
+    upholds: [toast-template-names-checked]
+  - id: bell-badge-on-the-glyph
+    date: 2026-11-16
+    status: accepted
+    decision: The bell's badge is laid out on the glyph's top-end corner, and its count is said in the anchor's name.
+    rejected:
+      - option: Pin the badge to the anchor.
+        why: A 44px touch target centres a 20px glyph, and a badge on the anchor covered half the glyph.
+    upholds: [bell-badge-inside-the-glyph, bell-says-its-count]
+  - id: counter-value-lives-in-the-signal
+    date: 2026-11-16
+    status: accepted
+    decision: A counter's value lives in a kernel signal stepped by data-cui-signal-inc, and this package only seeds it and animates its presentation, with the final value as SSR text.
+    rejected:
+      - option: A module of this package owning the number.
+        why: The kernel's signals module is the one increment path, and a reader without script must see the true count.
+    upholds: [counter-speaks-the-kernel-increment, counter-seeds-once]
+  - id: counter-exact-values-only
+    date: 2026-11-16
+    status: accepted
+    decision: A counter value outside 2^53-1 renders without the animation and without the seed.
+    rejected:
+      - option: Animate or seed any int.
+        why: The module counts in JavaScript numbers, which round past 2^53-1 and would end on a figure the server never sent.
+    upholds: [counter-animates-only-exact-values, counter-seeds-once]
+  - id: named-counter-uses-bind
+    date: 2026-11-16
+    status: accepted
+    decision: A named counter's input follows its signal through Bind in attr mode on the value attribute.
+    rejected:
+      - option: A text binding on the input.
+        why: The kernel set the void input's textContent, left its value alone so the form submitted the server's number, and stamped role=status over its spinbutton role.
+    upholds: [named-counter-binds-the-value]
+  - id: display-counter-is-not-live
+    date: 2026-11-16
+    status: accepted
+    decision: A Display counter is a figure named by the page around it, with no group role and no live region.
+    rejected:
+      - option: Keep the group role and the live region.
+        why: The role would announce Counter, group before the number, and a live region would read out every frame of the tick-up.
+    upholds: [counter-display-is-a-figure]
+  - id: disclosure-is-native-details
+    date: 2026-11-16
+    status: accepted
+    decision: Disclosure is a native details element, and its module adds only the aria-expanded mirror, Escape to the deepest open disclosure, close on navigation unless persistent, and the trap.
+    rejected:
+      - option: A scripted disclosure.
+        why: The element is the no-script contract, a summary the reader activates and a panel the browser shows.
+      - option: A focus trap of its own.
+        why: The trap is the widget runtime's Tab containment over the kernel's shared focus selector, not a second implementation.
+    upholds: [disclosure-refuses-broken-props]
+  - id: disclosure-panel-lift-is-opt-in-and-manual
+    date: 2026-11-28
+    status: accepted
+    decision: headless-disclosure lifts a popup's panel into the top layer only when the sheet anchors it (position-anchor --hui-disclosure), as a manual popover, and leaves placement to the sheet's anchor positioning.
+    rejected:
+      - option: Lift every light-dismiss panel.
+        why: A host styling a headless Disclosure itself would get the browser's popover defaults, centred in the viewport with a border, padding and CanvasText.
+      - option: popover auto.
+        why: Its own light dismiss and Escape would close the panel without closing the details or returning focus, beside the module's own.
+      - option: Lift the panel and place it from script where anchor positioning is missing.
+        why: The measured shift and float already take a panel out of a clipping box there, so the fallback keeps it rather than writing a second placer.
+    upholds: [disclosure-panel-rises-where-the-sheet-anchors-it]
+  - id: disclosure-panel-placed-on-the-open-attribute
+    date: 2026-12-01
+    status: accepted
+    decision: headless-disclosure follows a disclosure's open state from a MutationObserver on the open attribute instead of the toggle event, and the kit's sheets anchor only the raised panel, asked with the popover attribute set (#994).
+    rejected:
+      - option: Place the panel on the toggle event, or on both it and the observer.
+        why: The event is queued a task after the open, and in between the panel is drawn in its flow, where a click measured on it lands after it has moved; running both repeats every step and took the module past its size budget.
+      - option: Anchor the panel in its flow as well and ask the sheet before setting the attribute.
+        why: Chrome carries the scroll offset of the flow it was anchored in into the top layer until the next frame, so a raised panel on a scrolled page first sat where its trigger had been.
+    upholds: [disclosure-panel-placed-when-it-opens, disclosure-panel-rises-where-the-sheet-anchors-it]
+  - id: copy-splits-from-feedback
+    date: 2026-11-16
+    status: accepted
+    decision: The copy control binds through its own headless-copy module, while headless-feedback keeps the data-hui-copy marker so a copy that toasts finds the toast runtime loaded.
+    rejected:
+      - option: One feedback module for both.
+        why: The clipboard-outcome fix took headless-feedback past the 3 KB module budget.
+    upholds: [feedback-module-markers]

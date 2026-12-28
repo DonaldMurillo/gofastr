@@ -1,0 +1,46 @@
+primitive: tools.analyzers.growmap
+summary: The growmap analyzer, which reports a long-lived map that a request grows by a key from the caller's identity while nothing caps, sweeps or releases it.
+code:
+  - internal/analyzers/growmap/
+invariants:
+  - id: fires-on-identity-keyed-growth
+    rule: A key-adding write (X.f[k] = v, X.f[k] op= v, X.f[k]++) to a map field reached through a pointer or a package-level variable is reported once per field when k names a context.Context or *http.Request parameter directly, through a call or composite literal holding one, or through locals assigned from one.
+    enforced_by:
+      - test: internal/analyzers/growmap.TestGrowMap
+  - id: literals-inherit-the-dispatch-roots
+    rule: A function literal inside a function with a context or request parameter is checked with that function's identity parameters as well as its own.
+    enforced_by:
+      - test: internal/analyzers/growmap.TestGrowMap
+  - id: a-len-cap-silences
+    rule: A comparison of len(X.f) with <, <=, >, >=, == or != anywhere in the package silences writes to f, unless the other side is the constant 0, which is an emptiness probe and not a cap.
+    enforced_by:
+      - test: internal/analyzers/growmap.TestGrowMap
+  - id: only-a-clock-driven-delete-sweeps
+    rule: A delete, clear or reassign of f counts as a sweep only under an if whose condition reads the clock or compares times, in a select case on a time.Time channel, in a range over a Ticker's or Timer's C or time.Tick, or in a for loop after a statement of its body that waits on the clock (a bare time-channel receive, or a select whose other cases all leave the iteration by return, continue, goto, a labeled break or panic, where an unlabeled break leaves only the select (brokeOut)); a caller-driven delete (kept, keptAfter, tickAfter), a range over a time.Time channel nothing sends on (idle) and an expire-named clear with no clock in it do not count.
+    enforced_by:
+      - test: internal/analyzers/growmap.TestGrowMap
+  - id: a-deferred-release-silences
+    rule: A write is quiet when its function defers a call that names the same field, directly or through a same-package function whose body names it, since the entry then lives only as long as the request.
+    enforced_by:
+      - test: internal/analyzers/growmap.TestGrowMap
+  - id: local-values-and-unrooted-keys-are-quiet
+    rule: A map field of a local struct value, a key from a non-identity parameter such as the request body, and a write in a function with no identity parameter are not reported.
+    enforced_by:
+      - test: internal/analyzers/growmap.TestGrowMap
+decisions:
+  - id: identity-keys-only
+    date: 2026-11-29
+    status: accepted
+    decision: The rule follows keys derived from who is asking (the context or the request's peer, headers and cookies), not keys from the request body or route params.
+    rejected:
+      - option: Also report body-keyed and route-param-keyed growth.
+        why: A body key is usually bounded by a registry the server owns, so the reports would be mostly noise, while the per-caller record is where the core/mcp subscription leak lived.
+    upholds: [local-values-and-unrooted-keys-are-quiet]
+  - id: names-are-no-evidence-of-a-sweep
+    date: 2026-11-29
+    status: accepted
+    decision: A sweep is recognised by a clock read or a time.Time channel around the delete, never by the function's name.
+    rejected:
+      - option: Credit a delete in a function named expire* or sweep*.
+        why: The leaking core/mcp code had expireResourceSubsIfIdleLocked, which cleared only when the last stream closed, and subscribe needed no stream.
+    upholds: [only-a-clock-driven-delete-sweeps]

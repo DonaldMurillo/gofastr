@@ -1,0 +1,45 @@
+primitive: procalive
+summary: Whether a process id names a running process, by the pid alone or paired with the process's start value so a recycled pid does not read as the one that left, for code that keeps a pid in a file, in internal/procalive.
+code:
+  - internal/procalive/
+on_change:
+  - The Windows and macOS readers run only on those systems; a change to them is proven there, the Windows one in windows-init.yml.
+invariants:
+  - id: non-positive-pid-is-gone
+    rule: Alive and Identity.Alive report false for a pid of zero or below, which kill would read as a process group.
+    enforced_by:
+      - test: internal/procalive.TestNonPositivePIDIsNotAlive
+  - id: another-users-process-is-alive
+    rule: On Unix a kill(pid, 0) that fails with EPERM counts as a live process, which another user owns.
+    enforced_by:
+      - test: internal/procalive.TestAnotherUsersProcessIsAlive
+  - id: zombie-is-gone
+    rule: On Linux and macOS an exited child its parent has not reaped reads as gone, by the pid and by its Identity.
+    enforced_by:
+      - test: internal/procalive.TestZombieIsNotAlive
+  - id: recycled-pid-is-gone
+    rule: Identity.Alive is false when the pid is live but its start value now differs from the recorded one, and falls back to the pid's answer when either reading is zero, so a process the OS will not describe is never called gone.
+    enforced_by:
+      - test: internal/procalive.TestRecycledPIDIsNotAlive
+  - id: linux-stat-from-the-last-paren
+    rule: On Linux the state and start time are read from /proc/<pid>/stat counting fields after the last ")", so a command name holding ") Z" cannot fake a state, and the start value is field 22.
+    enforced_by:
+      - test: internal/procalive.TestCommandNameCannotFakeTheState
+      - test: internal/procalive.TestStartValueIsTheStartTime
+decisions:
+  - id: start-value-compared-raw
+    date: 2026-11-29
+    status: accepted
+    decision: Identity keeps the start value as the OS records it (clock ticks since boot on Linux, the start timeval on macOS, the creation FILETIME on Windows) and only compares it for equality with a later reading of the same pid on the same machine.
+    rejected:
+      - option: Convert it to wall-clock time.
+        why: Equality on one machine needs no clock, and a conversion through boot time or the tick rate adds an error the comparison then has to tolerate.
+    upholds: [recycled-pid-is-gone]
+  - id: unreadable-start-trusts-the-pid
+    date: 2026-11-29
+    status: accepted
+    decision: A start value that cannot be read now keeps the pid's answer.
+    rejected:
+      - option: Treat an unreadable start value as a different process.
+        why: Another user's daemon the OS will not describe would read as gone, and uninstall would delete files under a running daemon.
+    upholds: [recycled-pid-is-gone]

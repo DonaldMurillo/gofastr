@@ -1,10 +1,12 @@
 package appgen
 
 import (
+	_ "embed"
 	"fmt"
 	"go/token"
 	"maps"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,7 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/appspec"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
-	"github.com/DonaldMurillo/gofastr/codegen"
+	"github.com/DonaldMurillo/gofastr/core/mountpath"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework"
@@ -23,26 +25,11 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
-// `gofastr generate cli` emits a customer-facing terminal client for the
-// app's HTTP API: a standalone, stdlib-only `package main` under --out
-// (default cmd/<binary>/, so `go install <module>/cmd/<binary>@latest`
-// produces a correctly-named binary) that imports only the app's generated
-// entities/client package. It is the terminal twin of the typed client: every selected
-// entity gets list/get/create/update/patch/delete, the _batch verbs, and a
-// live `watch` (SSE), plus login/logout commands that store a scoped API
-// token. The output is derived: every run rebuilds the *.gen.go files from
-// the source and removes the ones it no longer produces. custom.go, the
-// dev-owned extension seam, is only ever created when absent.
-
-// cliVerbs is the full verb set, in help order.
 var cliVerbs = []string{
 	"list", "get", "create", "update", "patch", "delete",
 	"batch-create", "batch-update", "batch-delete", "watch",
 }
 
-// cliReservedFlags are flag names owned by the CLI itself on entity verbs;
-// a field whose derived flag collides fails generation (no auto-renaming;
-// the developer renames the field or excludes the entity).
 var cliReservedFlags = map[string]bool{
 	"url": true, "token": true, "o": true, "json": true, "param": true,
 	"sort": true, "page": true, "limit": true, "cursor": true,
@@ -50,42 +37,26 @@ var cliReservedFlags = map[string]bool{
 	"help": true, "h": true, "with-token": true,
 }
 
-// cliEndpointReservedFlags are the flags an endpoint command registers
-// besides its inputs (runEndpointVerb, parseGlobals, package flag), and
-// o, which the shared body builder skips.
 var cliEndpointReservedFlags = map[string]bool{"url": true, "json": true, "o": true, "help": true, "h": true}
 
 type CliOptions struct {
-	OutDir      string
-	Binary      string
-	ApiPrefix   string
-	only        []string
-	exclude     []string
-	verbs       string
-	force       bool
-	dryRun      bool
-	json        bool
-	FromOpenAPI string // spec file or URL; switches off the entity path
-	// apiPrefixSet: --api-prefix (or the entry's api_prefix) was given, so
-	// a settings default does not replace it, "" included.
-	apiPrefixSet bool
-	// fromSettings: run from a gofastr.settings.yml cli entry by `gofastr
-	// generate` or `gofastr build`. Unchanged files are not rewritten, and
-	// the run says nothing when the CLI is already current.
-	fromSettings bool
-	// flagSet names the selection flags given on the command line, empty
-	// ones included, so a settings entry fills only the rest.
-	flagSet map[string]bool
-	// settingsEntry: an explicit run took defaults from a cli entry, so its
-	// next steps need not print one to paste.
+	OutDir        string
+	Binary        string
+	ApiPrefix     string
+	only          []string
+	exclude       []string
+	verbs         string
+	force         bool
+	dryRun        bool
+	json          bool
+	FromOpenAPI   string
+	apiPrefixSet  bool
+	fromSettings  bool
+	flagSet       map[string]bool
 	settingsEntry bool
-	// entryIndex is the cli entry's position in codegen.generators, for
-	// errors about values it supplied.
-	entryIndex int
+	entryIndex    int
 }
 
-// selectionSource names where a selection value came from, so a typo in
-// a settings entry points at the entry, not at a flag nobody typed.
 func (o CliOptions) selectionSource(flag string) string {
 	if o.fromSettings || (o.settingsEntry && !o.flagSet[flag]) {
 		return fmt.Sprintf("codegen.generators[%d] (cli): config.%s", o.entryIndex, flag)
@@ -93,28 +64,19 @@ func (o CliOptions) selectionSource(flag string) string {
 	return "--" + flag
 }
 
-// cliField is the derived per-field model the renderers consume.
 type cliField struct {
-	Snake    string // declaration name (snake_case)
-	Wire     string // JSON wire key (camelCase)
-	Flag     string // CLI flag name (kebab-case)
-	Type     string // normalized declaration type
-	GoType   string // string|int|float64|bool|any
-	ReadOnly bool   // excluded from mutation flags
-	NoQuery  bool   // excluded from ALL filter flags (server rejects them)
-	// FilterOps are the suffixed operator flags the list verb offers,
-	// derived once from filter.FilterSuffixes ∩ filter.OpSuitsType.
+	Snake     string
+	Wire      string
+	Flag      string
+	Type      string
+	GoType    string
+	ReadOnly  bool
+	NoQuery   bool
 	FilterOps []cliFilterOp
-	// NoEq marks a type that refuses equality (a JSON column takes no
-	// filter at all), so the list verb offers no bare flag for it.
-	NoEq   bool
-	Values []string
+	NoEq      bool
+	Values    []string
 }
 
-// cliFilterOp is one suffixed operator flag behind `<command> list`:
-// the dash spelling joined to the field flag (--status-ne), the
-// underscore spelling joined to the column for the query param
-// (status_ne), and the help fragment naming the operator.
 type cliFilterOp struct {
 	Flag  string
 	Param string
@@ -122,7 +84,6 @@ type cliFilterOp struct {
 	Op    filter.FilterOp
 }
 
-// cliOpHelp names each operator in help text.
 var cliOpHelp = map[filter.FilterOp]string{
 	filter.OpNe:   "not equal",
 	filter.OpGt:   "greater than",
@@ -133,13 +94,6 @@ var cliOpHelp = map[filter.FilterOp]string{
 	filter.OpIn:   "in (comma list)",
 }
 
-// cliFilterOps derives the operator flags a field's list verb offers
-// from filter.FilterSuffixes ∩ filter.OpSuitsType — the one type
-// predicate every server filter surface applies — so the CLI can never
-// offer a flag the list handler answers 400, nor hide one it accepts
-// (the old hardcoded Comparable/Likeable lists did both). OpIn gets its
-// own -in flag: the server reads a bare key as equality with the whole
-// value, so a comma list on the bare flag matched the literal "a,b".
 func cliFilterOps(t schema.FieldType) []cliFilterOp {
 	var ops []cliFilterOp
 	for _, s := range filter.FilterSuffixes {
@@ -156,55 +110,41 @@ func cliFilterOps(t schema.FieldType) []cliFilterOp {
 	return ops
 }
 
-// cliTransition is one derived non-system move: the subcommand word (the
-// key), its route segment, and the help line. System moves have no route
-// and appear nowhere in generated clients.
 type cliTransition struct {
-	Key     string // the move's key: subcommand word and route segment
-	Summary string // the CLI help line
+	Key     string
+	Summary string
 }
 
-// cliEntity is the derived per-entity model: the shared manifest shape a
-// future SDK generator (issue #86) should consume rather than re-deriving
-// from raw declarations.
 type cliEntity struct {
-	Struct      string   // Go type name in the client package (Posts)
-	Command     string   // CLI command word (kebab of the table)
-	Table       string   // route path segment
-	Keys        []string // key columns in order: one positional argument each
+	Struct      string
+	Command     string
+	Table       string
+	Keys        []string
 	Verbs       []string
 	Fields      []cliField
-	Uploads     []cliField      // Image and File fields: a file flag each on create/update/patch
-	Transitions []cliTransition // non-system state moves, one command each
-	Endpoints   []cliEndpoint   // gofastr.settings.yml endpoints, one command each
+	Uploads     []cliField
+	Transitions []cliTransition
+	Endpoints   []cliEndpoint
 	Search      bool
 	SoftDelete  bool
-	// filterKeys spells each filter param: the suffix key, or the
-	// bracket key where the bare key reads two ways (a stage field
-	// beside stage_in), which the server answers 400. It knows every
-	// name the server's filter parser reads, not only Fields: the key
-	// column and the upload fields can make a key ambiguous too. The
-	// zero value spells every key with its suffix.
-	filterKeys filter.KeySpeller
+	StateField  string
+	filterKeys  filter.KeySpeller
 }
 
-// cliEndpoint is one settings endpoint's command: `<entity> <Command>`
-// takes the path values as positional arguments and the rest as flags.
 type cliEndpoint struct {
-	Command string   // kebab of the endpoint name
-	Func    string   // CamelCase, for the generated wrapper
-	Method  string   // HTTP method
-	Segs    []string // route segments, "{name}" for a path value
-	Query   bool     // flags go in the query string, not a JSON body
+	Command string
+	Func    string
+	Method  string
+	Segs    []string
+	Query   bool
 	Fields  []cliEndpointField
 	Summary string
 }
 
-// cliEndpointField is one flag of an endpoint command.
 type cliEndpointField struct {
 	Flag     string
 	Wire     string
-	Kind     string // fieldKind constant
+	Kind     string
 	Usage    string
 	Required bool
 }
@@ -212,14 +152,10 @@ type cliEndpointField struct {
 type cliSpec struct {
 	Binary       string
 	EnvPrefix    string
-	APIPrefix    string // "" or "/api" (leading slash, no trailing)
+	APIPrefix    string
 	ClientImport string
 	Entities     []cliEntity
 
-	// --from-openapi mode (see generate_cli_openapi.go): Ops replace
-	// Entities, SelfClient emits internal/client/ instead of importing
-	// the entity SDK, DefaultURL seeds the server URL from servers[0],
-	// and TokenHeader/TokenPrefix carry the spec's security scheme.
 	Ops         []cliOp
 	SelfClient  bool
 	DefaultURL  string
@@ -229,26 +165,24 @@ type cliSpec struct {
 
 // RunGenerateCLI implements `gofastr generate cli`.
 func RunGenerateCLI(args []string) {
+	const usage = "Usage: gofastr generate cli [--from-openapi=<spec.json|url>] [--out=cmd/<binary>] [--binary=<name>] [--api-prefix=api] [--only=a,b] [--exclude=c] [--verbs=list,get | --verbs='posts=list,get;users=*'] [--force] [--dry-run] [--json]"
+	if showGenerateHelp(args, usage) {
+		return
+	}
 	opts, err := parseCLIOptions(args)
 	if err != nil {
-		cli.Fail("%v", err)
-		cli.Info("Usage: gofastr generate cli [--from-openapi=<spec.json|url>] [--out=cmd/<binary>] [--binary=<name>] [--api-prefix=api] [--only=a,b] [--exclude=c] [--verbs=list,get | --verbs='posts=list,get;users=*'] [--force] [--dry-run] [--json]")
-		cli.Info("--force only matters once, to replace an edited CLI written before the CLI became derived.")
-		cli.OsExit(1)
+		failGenerateArgs(args, err, usage, "--force only matters once, to replace an edited CLI written before the CLI became derived.")
+		cli.OsExit(2)
 		return
 	}
 	used, err := ApplyCLIConfigDefaults(&opts)
-	if err != nil {
-		cli.Fail("%v", err)
-		cli.OsExit(1)
+	if exitOnErr(opts.json, err) {
 		return
 	}
 	opts.settingsEntry = used
 	generateCLI(opts)
 }
 
-// generateCLI generates the CLI from parsed options, from entities/ or from
-// an OpenAPI document.
 func generateCLI(opts CliOptions) {
 	if opts.FromOpenAPI != "" {
 		runGenerateCLIFromOpenAPI(opts)
@@ -257,100 +191,69 @@ func generateCLI(opts CliOptions) {
 
 	decls, err := ReadAppDecls(".")
 	if err != nil {
-		cli.Fail("read entities: %v", err)
-		cli.OsExit(1)
+		exitFail(opts.json, fmt.Errorf("read entities: %v", err))
 		return
 	}
 	if len(decls) == 0 {
-		cli.Fail("no entities package found in the current directory")
-		cli.Info("Run from your app root (the directory holding entities/), or generate the app first: gofastr generate app <spec.yml>.")
+		failGenerate(opts.json, fmt.Errorf("no entities package found in the current directory"))
+		cli.Fprintln(os.Stderr, "Run from your app root (the directory holding entities/), or generate the app first: gofastr generate app <spec.yml>.")
 		cli.OsExit(1)
 		return
 	}
 
-	abs, err := filepath.Abs(".")
-	if err != nil {
-		cli.Fail("%v", err)
-		cli.OsExit(1)
+	abs, importBase, err := resolveModuleImportBase(".")
+	if exitOnErr(opts.json, err) {
 		return
 	}
-	modulePath, moduleRoot := project.FindEnclosingGoMod(abs)
-	if modulePath == "" {
-		cli.Fail("no enclosing go.mod: the generated CLI imports your entities/client package by module path")
-		cli.OsExit(1)
+	if importBase == "" {
+		exitFail(opts.json, fmt.Errorf("no enclosing go.mod: the generated CLI imports your entities/client package by module path"))
 		return
-	}
-	importBase := modulePath
-	if rel, relErr := filepath.Rel(moduleRoot, abs); relErr == nil && rel != "." {
-		importBase = modulePath + "/" + filepath.ToSlash(rel)
 	}
 	if opts.Binary == "" {
 		opts.Binary = strings.ToLower(filepath.Base(abs))
 	}
-	// Default layout is cmd/<binary>/, the standard installable-main
-	// convention, so `go install <module>/cmd/<binary>@latest` (public
-	// modules) names the binary correctly.
 	if opts.OutDir == "" {
 		opts.OutDir = filepath.ToSlash(filepath.Join("cmd", opts.Binary))
 	}
 
 	spec, err := buildCLISpec(decls, opts, importBase+"/entities/client")
-	if err != nil {
-		if opts.dryRun && opts.json {
-			printGeneratedErrorsJSON(err)
-			cli.OsExit(1)
-			return
-		}
-		cli.Fail("%v", err)
-		cli.OsExit(1)
+	if exitOnErr(opts.json, err) {
 		return
 	}
 	emitCLIFiles(opts, spec)
 }
 
-// emitCLIFiles is the shared write tail for both generation sources. The
-// CLI is derived: every run rebuilds the *.gen.go files, removes the ones
-// the source no longer produces (an entity dropped, a verb deselected),
-// and creates custom.go only when it is absent.
-func emitCLIFiles(opts CliOptions, spec cliSpec) {
-	failWith := func(err error) {
-		if opts.json {
-			printGeneratedErrorsJSON(err)
-		} else {
-			cli.Fail("%v", err)
-		}
-		cli.OsExit(1)
+type cliEmitPlan struct {
+	files        []GeneratedFile
+	removals     []cliRemoval
+	backupCustom bool
+	editedLegacy []string
+	skip         bool
+}
+
+func failCLI(jsonMode bool, err error) {
+	if jsonMode {
+		printGeneratedErrorsJSON(err)
+	} else {
+		failGenerate(jsonMode, err)
 	}
+	cli.OsExit(1)
+}
+
+func planCLIEmit(opts CliOptions, spec cliSpec) (cliEmitPlan, error) {
 	files, err := stampCLIFiles(RenderCLIFiles(spec))
 	if err == nil {
 		err = refuseDuplicateDecls(files)
 	}
 	if err != nil {
-		failWith(err)
-		return
+		return cliEmitPlan{}, err
 	}
 	if err := validateOutputDir(opts.OutDir); err != nil {
-		failWith(err)
-		return
+		return cliEmitPlan{}, err
 	}
-
-	// custom.go is the dev-owned seam: created when absent, never
-	// overwritten. One written for the other generation mode imports a
-	// client this run does not build against, so the run refuses; --force
-	// moves it to custom.go.bak (never over an earlier backup) and writes
-	// a fresh one.
-	backupCustom := false
-	if stale := staleCustomClient(opts.OutDir, opts.OutDir, spec); stale != "" {
-		customPath := filepath.Join(opts.OutDir, cliCustomFile)
-		if !opts.force {
-			failWith(fmt.Errorf("%s imports %s, the client of the other `gofastr generate cli` mode, so it does not build beside the CLI this run generates from %s. Re-run with --force: it moves the file to %s and writes a fresh custom.go. Then copy your customCommands entries and configureClient body from the backup and delete it", customPath, stale, cliSourceName(spec), cliCustomBackup))
-			return
-		}
-		if fileExistsUnder(opts.OutDir, cliCustomBackup) {
-			failWith(fmt.Errorf("%s was written for the other `gofastr generate cli` mode, and --force would move it to %s, which already exists. Move or delete %s, then re-run", customPath, filepath.Join(opts.OutDir, cliCustomBackup), cliCustomBackup))
-			return
-		}
-		backupCustom = true
+	backupCustom, err := checkCLICustomConflict(opts, spec)
+	if err != nil {
+		return cliEmitPlan{}, err
 	}
 	kept := files[:0]
 	for _, f := range files {
@@ -360,104 +263,133 @@ func emitCLIFiles(opts CliOptions, spec cliSpec) {
 		kept = append(kept, f)
 	}
 	files = kept
-
 	removals, err := planCLIRemovals(opts.OutDir, files)
 	if err != nil {
-		failWith(err)
-		return
+		return cliEmitPlan{}, err
 	}
 	if opts.fromSettings {
-		// After planCLIRemovals: an unchanged file is still produced and
-		// must not read as stale.
 		files = dropUnchangedFiles(opts.OutDir, files)
 		if len(files) == 0 && len(removals) == 0 {
-			return
+			return cliEmitPlan{skip: true}, nil
 		}
 	}
-	var editedLegacy []string
+	editedLegacy, err := checkEditedLegacyCLI(opts, removals)
+	if err != nil {
+		return cliEmitPlan{}, err
+	}
+	return cliEmitPlan{files: files, removals: removals, backupCustom: backupCustom, editedLegacy: editedLegacy}, nil
+}
+
+func checkCLICustomConflict(opts CliOptions, spec cliSpec) (bool, error) {
+	stale := staleCustomClient(opts.OutDir, opts.OutDir, spec)
+	if stale == "" {
+		return false, nil
+	}
+	customPath := filepath.Join(opts.OutDir, cliCustomFile)
+	if !opts.force {
+		return false, fmt.Errorf("%s imports %s, the client of the other `gofastr generate cli` mode, so it does not build beside the CLI this run generates from %s. Re-run with --force: it moves the file to %s and writes a fresh custom.go. Then copy your customCommands entries and configureClient body from the backup and delete it", customPath, stale, cliSourceName(spec), cliCustomBackup)
+	}
+	if fileExistsUnder(opts.OutDir, cliCustomBackup) {
+		return false, fmt.Errorf("%s was written for the other `gofastr generate cli` mode, and --force would move it to %s, which already exists. Move or delete %s, then re-run", customPath, filepath.Join(opts.OutDir, cliCustomBackup), cliCustomBackup)
+	}
+	return true, nil
+}
+
+func checkEditedLegacyCLI(opts CliOptions, removals []cliRemoval) ([]string, error) {
+	var edited []string
 	for _, r := range removals {
 		if r.legacy && r.edited {
-			editedLegacy = append(editedLegacy, filepath.Join(opts.OutDir, r.name))
+			edited = append(edited, filepath.Join(opts.OutDir, r.name))
 		}
 	}
-	if len(editedLegacy) > 0 && !opts.force {
-		failWith(fmt.Errorf("%s: written by an earlier `gofastr generate cli`, and edited since or too old to carry the marker that would show it was not. The CLI is derived now: *.gen.go files replace these and every run rebuilds them. Move the edits into custom.go (customCommands can replace any command, login and logout included), then re-run with --force to remove the old files", strings.Join(editedLegacy, ", ")))
+	if len(edited) > 0 && !opts.force {
+		return nil, fmt.Errorf("%s: written by an earlier `gofastr generate cli`, and edited since or too old to carry the marker that would show it was not. The CLI is derived now: *.gen.go files replace these and every run rebuilds them. Move the edits into custom.go (customCommands can replace any command, login and logout included), then re-run with --force to remove the old files", strings.Join(edited, ", "))
+	}
+	return edited, nil
+}
+
+func printCLIDryRun(opts CliOptions, plan cliEmitPlan) {
+	if opts.json {
+		printGeneratedFilesJSON(plan.files)
 		return
 	}
-
-	if opts.dryRun {
-		if opts.json {
-			printGeneratedFilesJSON(files)
-			return
-		}
-		if backupCustom {
-			cli.Info("Would move %s to %s", filepath.Join(opts.OutDir, cliCustomFile), cliCustomBackup)
-		}
-		cli.Info("Would generate %d file(s) in %s:", len(files), opts.OutDir)
-		for _, f := range files {
-			cli.Printf("    %s\n", filepath.Join(opts.OutDir, f.Name))
-		}
-		if len(removals) > 0 {
-			cli.Info("Would remove %d file(s) the CLI no longer produces:", len(removals))
-			for _, r := range removals {
-				cli.Printf("    %s\n", filepath.Join(opts.OutDir, r.name))
-			}
-		}
-		return
+	if plan.backupCustom {
+		cli.Info("Would move %s to %s", filepath.Join(opts.OutDir, cliCustomFile), cliCustomBackup)
 	}
-
-	if !opts.json {
-		warnForceOverwrite(editedLegacy)
-		for _, f := range files {
-			if existing, rerr := readFileUnder(opts.OutDir, f.Name); rerr == nil {
-				warnDerivedEdit("cli", filepath.Join(opts.OutDir, f.Name), string(existing), cliSourceName(spec))
-			}
-		}
-		for _, r := range removals {
-			if !r.legacy && r.edited {
-				cli.Warn("%s was edited since `gofastr generate cli` wrote it; the CLI no longer produces it, so this run removes it and the edit is lost", filepath.Join(opts.OutDir, r.name))
-			}
+	printDryRunFiles(opts.OutDir, plan.files)
+	if len(plan.removals) > 0 {
+		cli.Info("Would remove %d file(s) the CLI no longer produces:", len(plan.removals))
+		for _, r := range plan.removals {
+			cli.Printf("    %s\n", filepath.Join(opts.OutDir, r.name))
 		}
 	}
+}
 
-	fileSet, err := FileSetFromGeneratedFiles(files, "cli")
+func warnCLIChanges(opts CliOptions, spec cliSpec, plan cliEmitPlan) {
+	warnForceOverwrite(plan.editedLegacy)
+	warnEditedDerivedFiles("cli", opts.OutDir, cliSourceName(spec), plan.files)
+	for _, r := range plan.removals {
+		if !r.legacy && r.edited {
+			cli.Warn("%s was edited since `gofastr generate cli` wrote it; the CLI no longer produces it, so this run removes it and the edit is lost", filepath.Join(opts.OutDir, r.name))
+		}
+	}
+}
+
+func emitCLIFiles(opts CliOptions, spec cliSpec) {
+	plan, err := planCLIEmit(opts, spec)
 	if err != nil {
-		failWith(fmt.Errorf("CLI code generation failed: %w", err))
+		failCLI(opts.json, err)
 		return
 	}
-	if backupCustom {
-		if err := backupCLICustom(opts.OutDir); err != nil {
-			failWith(err)
+	if plan.skip {
+		return
+	}
+	if opts.dryRun {
+		printCLIDryRun(opts, plan)
+		return
+	}
+	if !opts.json {
+		warnCLIChanges(opts, spec, plan)
+	}
+	if plan.backupCustom {
+		// A file set the write below refuses must leave custom.go where it is.
+		_, err := FileSetFromGeneratedFiles(plan.files, "cli")
+		if err != nil {
+			err = fmt.Errorf("CLI code generation failed: %w", err)
+		} else {
+			err = backupCLICustom(opts.OutDir)
+		}
+		if err != nil {
+			failCLI(opts.json, err)
 			return
 		}
 		if !opts.json {
 			cli.Warn("%s was written for the other `gofastr generate cli` mode; moved it to %s and wrote a fresh one. Copy your commands across, then delete the backup", filepath.Join(opts.OutDir, cliCustomFile), cliCustomBackup)
 		}
 	}
-	writeOpts := codegen.WriteOptions{
-		OutputRoot:   opts.OutDir,
-		SkipManifest: true,
-		Conflict:     codegen.ConflictOverwrite,
-	}
-	if err := codegen.WriteFiles(fileSet, writeOpts); err != nil {
-		failWith(fmt.Errorf("failed to write generated files: %w", err))
+	if err := writeDerivedFileSet("cli", opts.OutDir, "CLI code generation failed", "failed to write generated files", plan.files); err != nil {
+		failCLI(opts.json, err)
 		return
 	}
-	if err := removeCLIFiles(opts.OutDir, removals); err != nil {
-		failWith(err)
+	if err := removeCLIFiles(opts.OutDir, plan.removals); err != nil {
+		failCLI(opts.json, err)
 		return
 	}
 	if opts.json {
-		printGeneratedFilesJSON(files)
+		printGeneratedFilesJSON(plan.files)
 		return
 	}
+	reportCLISuccess(opts, spec, plan)
+}
+
+func reportCLISuccess(opts CliOptions, spec cliSpec, plan cliEmitPlan) {
 	if opts.fromSettings {
-		cli.Success("Rebuilt %d file(s) in %s", len(files), opts.OutDir)
+		cli.Success("Rebuilt %d file(s) in %s", len(plan.files), opts.OutDir)
 	} else {
-		cli.Success("Generated %d file(s) in %s", len(files), opts.OutDir)
+		cli.Success("Generated %d file(s) in %s", len(plan.files), opts.OutDir)
 	}
-	if len(removals) > 0 {
-		cli.Info("Removed %d file(s) the CLI no longer produces", len(removals))
+	if len(plan.removals) > 0 {
+		cli.Info("Removed %d file(s) the CLI no longer produces", len(plan.removals))
 	}
 	if opts.fromSettings {
 		return
@@ -483,8 +415,6 @@ func emitCLIFiles(opts CliOptions, spec cliSpec) {
 	}
 }
 
-// splitCommaList splits a comma-separated flag value, trimming whitespace
-// and dropping empty items.
 func splitCommaList(v string) []string {
 	var out []string
 	for _, p := range strings.Split(v, ",") {
@@ -496,63 +426,30 @@ func splitCommaList(v string) []string {
 }
 
 func parseCLIOptions(args []string) (CliOptions, error) {
-	opts := CliOptions{ApiPrefix: "api", flagSet: map[string]bool{}}
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		nextValue := func() (string, bool) {
-			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "--") {
-				i++
-				return args[i], true
-			}
-			return "", false
-		}
-		value := func(prefix string) (string, bool) {
-			if strings.HasPrefix(arg, prefix+"=") {
-				return strings.TrimPrefix(arg, prefix+"="), true
-			}
-			if arg == prefix {
-				return nextValue()
-			}
-			return "", false
-		}
-		switch {
-		case arg == "--force":
-			opts.force = true
-		case arg == "--dry-run":
-			opts.dryRun = true
-		case arg == "--json":
-			opts.json = true
-		default:
-			if v, ok := value("--out"); ok {
-				opts.OutDir = v
-			} else if v, ok := value("--binary"); ok {
-				opts.Binary = v
-			} else if v, ok := value("--api-prefix"); ok {
-				opts.ApiPrefix = v
-				opts.apiPrefixSet = true
-			} else if v, ok := value("--only"); ok {
-				opts.only = splitCommaList(v)
-				opts.flagSet["only"] = true
-			} else if v, ok := value("--exclude"); ok {
-				opts.exclude = splitCommaList(v)
-				opts.flagSet["exclude"] = true
-			} else if v, ok := value("--verbs"); ok {
-				opts.verbs = v
-				opts.flagSet["verbs"] = true
-			} else if v, ok := value("--from-openapi"); ok {
-				opts.FromOpenAPI = v
-				opts.flagSet["from-openapi"] = true
-			} else {
-				return opts, fmt.Errorf("unknown flag: %s", arg)
-			}
-		}
+	opts := CliOptions{ApiPrefix: "api"}
+	seen, err := parseLongFlags(args,
+		map[string]*bool{
+			"--force":   &opts.force,
+			"--dry-run": &opts.dryRun,
+			"--json":    &opts.json,
+		},
+		map[string]func(string){
+			"--out":          func(v string) { opts.OutDir = v },
+			"--binary":       func(v string) { opts.Binary = v },
+			"--api-prefix":   func(v string) { opts.ApiPrefix = v; opts.apiPrefixSet = true },
+			"--only":         func(v string) { opts.only = splitCommaList(v) },
+			"--exclude":      func(v string) { opts.exclude = splitCommaList(v) },
+			"--verbs":        func(v string) { opts.verbs = v },
+			"--from-openapi": func(v string) { opts.FromOpenAPI = v },
+		},
+	)
+	opts.flagSet = seen
+	if err != nil {
+		return opts, err
 	}
 	return opts, checkCLIOptions(opts)
 }
 
-// checkCLIOptions refuses option combinations that cannot mean anything,
-// whether flags or a settings entry set them. --api-prefix applies in
-// both modes: with --from-openapi it replaces servers[0].url's path.
 func checkCLIOptions(opts CliOptions) error {
 	if opts.FromOpenAPI != "" {
 		if len(opts.only) > 0 || len(opts.exclude) > 0 || opts.verbs != "" {
@@ -562,45 +459,28 @@ func checkCLIOptions(opts CliOptions) error {
 	return nil
 }
 
-// cliAPIPrefix normalizes an API prefix to "" or "/a/b": a leading
-// slash, no trailing one.
-func cliAPIPrefix(p string) string {
-	if p = strings.Trim(strings.TrimSpace(p), "/"); p != "" {
-		return "/" + p
-	}
-	return ""
+func apiMountPrefix(p string) string {
+	return mountpath.NormalizePrefix(strings.TrimSpace(p))
 }
 
 func isControlByte(r rune) bool { return r < 0x20 || r == 0x7f }
 
-// parseVerbSelection parses --verbs: either a bare global allow-list
-// ("list,get") or per-entity pairs ("posts=list,get;users=*"). Returns
-// (global, perEntity); both nil means all verbs everywhere.
+func validateCLIVerbs(verbs []string) error {
+	for _, v := range verbs {
+		if !slices.Contains(cliVerbs, v) {
+			return fmt.Errorf("--verbs: unknown verb %q (valid: %s)", v, strings.Join(cliVerbs, ", "))
+		}
+	}
+	return nil
+}
+
 func parseVerbSelection(s string) ([]string, map[string][]string, error) {
 	if strings.TrimSpace(s) == "" {
 		return nil, nil, nil
 	}
-	valid := func(verbs []string) error {
-		for _, v := range verbs {
-			found := false
-			for _, known := range cliVerbs {
-				if v == known {
-					found = true
-					break
-				}
-			}
-			if !found {
-				return fmt.Errorf("--verbs: unknown verb %q (valid: %s)", v, strings.Join(cliVerbs, ", "))
-			}
-		}
-		return nil
-	}
 	if !strings.Contains(s, "=") {
 		verbs := splitCommaList(s)
-		if err := valid(verbs); err != nil {
-			return nil, nil, err
-		}
-		return verbs, nil, nil
+		return verbs, nil, validateCLIVerbs(verbs)
 	}
 	per := map[string][]string{}
 	for _, pair := range strings.Split(s, ";") {
@@ -611,21 +491,20 @@ func parseVerbSelection(s string) ([]string, map[string][]string, error) {
 		if !ok || strings.TrimSpace(name) == "" {
 			return nil, nil, fmt.Errorf("--verbs: malformed pair %q (want entity=verb,verb or entity=*)", pair)
 		}
+		key := strings.ToLower(strings.TrimSpace(name))
 		if strings.TrimSpace(list) == "*" {
-			per[strings.ToLower(strings.TrimSpace(name))] = append([]string(nil), cliVerbs...)
+			per[key] = append([]string(nil), cliVerbs...)
 			continue
 		}
 		verbs := splitCommaList(list)
-		if err := valid(verbs); err != nil {
+		if err := validateCLIVerbs(verbs); err != nil {
 			return nil, nil, err
 		}
-		per[strings.ToLower(strings.TrimSpace(name))] = verbs
+		per[key] = verbs
 	}
 	return nil, per, nil
 }
 
-// cliEntityMatches reports whether a selection name refers to decl, by
-// entity name, table, or the kebab command form, folding ASCII only.
 func cliEntityMatches(decl framework.EntityDeclaration, name string) bool {
 	n := asciicase.Lower(strings.TrimSpace(name))
 	table := declTable(decl)
@@ -634,8 +513,6 @@ func cliEntityMatches(decl framework.EntityDeclaration, name string) bool {
 		n == asciicase.Lower(strings.ReplaceAll(table, "_", "-"))
 }
 
-// cliAnyEntityMatches reports whether a selection name resolves to any
-// declared entity.
 func cliAnyEntityMatches(decls []framework.EntityDeclaration, name string) bool {
 	for _, d := range decls {
 		if cliEntityMatches(d, name) {
@@ -645,112 +522,53 @@ func cliAnyEntityMatches(decls []framework.EntityDeclaration, name string) bool 
 	return false
 }
 
+func selectDeclarations(decls []framework.EntityDeclaration, only, exclude []string, source func(string) string) ([]framework.EntityDeclaration, error) {
+	for _, sel := range []struct {
+		flag  string
+		names []string
+	}{{"only", only}, {"exclude", exclude}} {
+		for _, name := range sel.names {
+			if !cliAnyEntityMatches(decls, name) {
+				return nil, fmt.Errorf("%s: no entity named %q", source(sel.flag), name)
+			}
+		}
+	}
+	matchesAny := func(decl framework.EntityDeclaration, names []string) bool {
+		return slices.ContainsFunc(names, func(name string) bool { return cliEntityMatches(decl, name) })
+	}
+	var selected []framework.EntityDeclaration
+	for _, decl := range decls {
+		if (len(only) == 0 || matchesAny(decl, only)) && !matchesAny(decl, exclude) {
+			selected = append(selected, decl)
+		}
+	}
+	return selected, nil
+}
+
 func buildCLISpec(decls []framework.EntityDeclaration, opts CliOptions, clientImport string) (cliSpec, error) {
 	globalVerbs, perEntityVerbs, err := parseVerbSelection(opts.verbs)
 	if err != nil {
 		return cliSpec{}, err
 	}
-	// Selection names must all resolve to a declared entity: a typo'd
-	// --only silently generating everything (or nothing) is a trap.
-	for _, sel := range []struct {
-		flag  string
-		names []string
-	}{{"only", opts.only}, {"exclude", opts.exclude}} {
-		for _, name := range sel.names {
-			if !cliAnyEntityMatches(decls, name) {
-				return cliSpec{}, fmt.Errorf("%s: no entity named %q", opts.selectionSource(sel.flag), name)
-			}
-		}
+	selected, err := selectDeclarations(decls, opts.only, opts.exclude, opts.selectionSource)
+	if err != nil {
+		return cliSpec{}, err
 	}
-	// Sorted, so --verbs naming two unknown entities is refused naming
-	// the same one on every run.
 	for _, name := range slices.Sorted(maps.Keys(perEntityVerbs)) {
 		if !cliAnyEntityMatches(decls, name) {
 			return cliSpec{}, fmt.Errorf("%s: no entity named %q", opts.selectionSource("verbs"), name)
 		}
 	}
-
-	apiPrefix := cliAPIPrefix(opts.ApiPrefix)
-
-	binary := strings.TrimSpace(opts.Binary)
-	if binary == "" {
-		return cliSpec{}, fmt.Errorf("--binary must not be empty")
+	binary, err := validateCLIBinaryAndPrefix(opts)
+	if err != nil {
+		return cliSpec{}, err
 	}
-	// Binary lands in `binaryName = %q` (quoted, safe) but ALSO in the `//`
-	// header comment of the generated main.go, where a newline would put the
-	// remainder at statement position. Today that is only reachable from argv,
-	// so it is the operator injecting code into their own project rather than a
-	// privilege boundary, not a vulnerability. The guard is here because the
-	// sibling generator IS config-readable: `generate sdk` takes its name from a
-	// discovered gofastr.settings.yml, and if `generate cli` ever grows the same
-	// convenience this stops being operator-only without anyone noticing.
-	for _, r := range binary {
-		if r < 0x20 || r == 0x7f {
-			return cliSpec{}, fmt.Errorf("--binary %q contains a control character: it becomes a file name and a Go identifier's value", binary)
-		}
-	}
-
 	spec := cliSpec{
-		Binary:       binary,
-		EnvPrefix:    cliEnvPrefix(binary),
-		APIPrefix:    apiPrefix,
-		ClientImport: clientImport,
+		Binary: binary, EnvPrefix: CLIEnvPrefix(binary),
+		APIPrefix: apiMountPrefix(opts.ApiPrefix), ClientImport: clientImport,
 	}
-	// The prefix is joined into every request URL; a control byte there is
-	// never a path, so refuse it here rather than ship a CLI that 404s.
-	if strings.ContainsFunc(apiPrefix, isControlByte) {
-		return cliSpec{}, fmt.Errorf("--api-prefix must not contain control characters: %q", opts.ApiPrefix)
-	}
-	matchesAny := func(decl framework.EntityDeclaration, names []string) bool {
-		for _, name := range names {
-			if cliEntityMatches(decl, name) {
-				return true
-			}
-		}
-		return false
-	}
-	// Derived struct names must be unique across the selection (see the
-	// check inside the loop).
-	structOwners := map[string]string{} // derived struct name → declaring entity name
-	var selected []framework.EntityDeclaration
-	for _, decl := range decls {
-		if len(opts.only) > 0 && !matchesAny(decl, opts.only) {
-			continue
-		}
-		if matchesAny(decl, opts.exclude) {
-			continue
-		}
-
-		verbs := append([]string(nil), cliVerbs...)
-		if globalVerbs != nil {
-			verbs = globalVerbs
-		}
-		for name, v := range perEntityVerbs {
-			if cliEntityMatches(decl, name) {
-				verbs = v
-				break
-			}
-		}
-
-		ent, err := buildCLIEntity(decl, verbs)
-		if err != nil {
-			return cliSpec{}, err
-		}
-		// Distinct entities must derive distinct struct prefixes: events and
-		// Events both become struct Events, so runEventsList is defined twice
-		// across two individually-parsing files. The file-set guard only sees
-		// paths and each file parses, so the operator's first signal is a
-		// confusing compile error in code they were told is theirs.
-		if prev, dup := structOwners[ent.Struct]; dup {
-			return cliSpec{}, fmt.Errorf("entities %q and %q both derive the Go struct name %s: their generated command funcs collide and the CLI cannot compile. Rename one entity", prev, decl.Name, ent.Struct)
-		}
-		structOwners[ent.Struct] = decl.Name
-		spec.Entities = append(spec.Entities, ent)
-		selected = append(selected, decl)
-	}
-
-	if len(spec.Entities) == 0 {
-		return cliSpec{}, fmt.Errorf("selection matches no entities: nothing to generate")
+	if spec.Entities, err = buildCLIEntities(selected, globalVerbs, perEntityVerbs); err != nil {
+		return cliSpec{}, err
 	}
 	if err := checkEndpointReturns(selected); err != nil {
 		return cliSpec{}, err
@@ -758,103 +576,70 @@ func buildCLISpec(decls []framework.EntityDeclaration, opts CliOptions, clientIm
 	return spec, nil
 }
 
-// cliReservedCommands are command words (and scaffold file basenames) the
-// generated CLI owns: an entity whose command form collides would either
-// shadow a built-in command at dispatch or emit a duplicate filename,
-// including custom.go, whose create-if-absent handling would then silently
-// stop regenerating that entity.
+func validateCLIBinaryAndPrefix(opts CliOptions) (string, error) {
+	binary := strings.TrimSpace(opts.Binary)
+	if binary == "" {
+		return "", fmt.Errorf("--binary must not be empty")
+	}
+	if strings.ContainsFunc(binary, isControlByte) {
+		return "", fmt.Errorf("--binary %q contains a control character: it becomes a file name and a Go identifier's value", binary)
+	}
+	if strings.ContainsFunc(opts.ApiPrefix, isControlByte) {
+		return "", fmt.Errorf("--api-prefix must not contain control characters: %q", opts.ApiPrefix)
+	}
+	return binary, nil
+}
+
+func buildCLIEntities(selected []framework.EntityDeclaration, globalVerbs []string, perEntityVerbs map[string][]string) ([]cliEntity, error) {
+	structOwners := map[string]string{}
+	entities := make([]cliEntity, 0, len(selected))
+	for _, decl := range selected {
+		ent, err := buildCLIEntity(decl, entityCLIVerbs(decl, globalVerbs, perEntityVerbs))
+		if err != nil {
+			return nil, err
+		}
+		if prev, dup := structOwners[ent.Struct]; dup {
+			return nil, fmt.Errorf("entities %q and %q both derive the Go struct name %s: their generated command funcs collide and the CLI cannot compile. Rename one entity", prev, decl.Name, ent.Struct)
+		}
+		structOwners[ent.Struct] = decl.Name
+		entities = append(entities, ent)
+	}
+	if len(entities) == 0 {
+		return nil, fmt.Errorf("selection matches no entities: nothing to generate")
+	}
+	return entities, nil
+}
+
+func entityCLIVerbs(decl framework.EntityDeclaration, globalVerbs []string, perEntityVerbs map[string][]string) []string {
+	for name, v := range perEntityVerbs {
+		if cliEntityMatches(decl, name) {
+			return v
+		}
+	}
+	if globalVerbs != nil {
+		return globalVerbs
+	}
+	return append([]string(nil), cliVerbs...)
+}
+
 var cliReservedCommands = map[string]bool{
 	"main": true, "config": true, "auth": true, "output": true, "custom": true,
-	"verbs": true, // scaffold basename: the shared verb bodies (verbs.go)
+	"verbs": true,
 	"login": true, "logout": true, "version": true, "help": true,
 }
 
-// buildEntityModel derives the shared per-entity model (struct name, route
-// table, wire/snake field names, filterability) that both the generated CLI
-// and the generated SDKs (`gofastr generate sdk`) consume. It never fails.
-// CLI-specific validation (reserved commands, flag collisions) lives in
-// buildCLIEntity.
 func buildEntityModel(decl framework.EntityDeclaration, verbs []string) cliEntity {
 	table := declTable(decl)
 	ent := cliEntity{
-		Struct:     appspec.ToCamelCase(decl.Name),
-		Command:    strings.ReplaceAll(strings.ToLower(table), "_", "-"),
-		Table:      table,
-		Keys:       keyColumnNames(decl),
-		Verbs:      verbs,
-		Search:     len(decl.SearchFields) > 0,
-		SoftDelete: appspec.EntityDeclarationScope(decl).SoftDelete,
+		Struct: appspec.ToCamelCase(decl.Name), Command: strings.ReplaceAll(strings.ToLower(table), "_", "-"),
+		Table: table, Keys: keyColumnNames(decl), Verbs: verbs,
+		Search: len(decl.SearchFields) > 0, SoftDelete: appspec.EntityDeclarationScope(decl).SoftDelete,
 	}
-	// Stamps are server-set on every write path under enforced States, so
-	// they get no mutation flag. The state field keeps one: create shares
-	// the flag table and may start at an initial value.
-	stamps, _ := statesWriteDrops(decl.States)
-	uploads := uploadFields(decl)
-	keyIsID := appspec.DeclKeyIsID(decl)
-	// Every name the server's filter parser reads for this entity: the
-	// declared non-Hidden fields plus the columns the framework adds.
-	// A false positive only costs a bracket spelling, which the server
-	// reads the same way, so the added columns are named unconditionally.
-	filterNames := []string{"id", "created_at", "updated_at"}
-	for _, fd := range decl.Fields {
-		if !fd.Hidden {
-			filterNames = append(filterNames, fd.Name)
-		}
+	if decl.States != nil && !decl.States.Advisory {
+		ent.StateField = decl.States.Field
 	}
-	ent.filterKeys = filter.NewKeySpeller(filterNames...)
-	for _, fd := range decl.Fields {
-		if (keyIsID && fd.Name == "id") || fd.Hidden {
-			continue
-		}
-		typ := strings.ToLower(fd.Type)
-		switch typ {
-		case "image", "file":
-			// A file flag on the mutation verbs, sent as a multipart part,
-			// for the fields the client has an upload slot for; list and
-			// get leave the stored URL out of their tables.
-			if slices.ContainsFunc(uploads, func(u framework.FieldDeclaration) bool { return u.Name == fd.Name }) {
-				ent.Uploads = append(ent.Uploads, cliField{Snake: fd.Name, Wire: appspec.WireKey(fd.Name), Flag: strings.ReplaceAll(fd.Name, "_", "-"), Type: typ})
-			}
-			continue
-		}
-		f := cliField{
-			Snake:    fd.Name,
-			Wire:     appspec.WireKey(fd.Name),
-			Flag:     strings.ReplaceAll(fd.Name, "_", "-"),
-			Type:     typ,
-			GoType:   goTypeForField(fd.Type),
-			ReadOnly: fd.ReadOnly || stamps[fd.Name],
-			NoQuery:  fd.NoQuery,
-			Values:   fd.Values,
-		}
-		// A NoQuery field stays on the CLI for reads and writes; only its
-		// filter flags are suppressed, because the server answers every one
-		// of them with 400 "cannot be filtered". The operator set comes
-		// from the one predicate every filter surface applies, so a flag
-		// the server refuses (--flag-like on a Bool) is never emitted.
-		// fd.Field() resolves the canonical schema type; an unknown type
-		// string reads as String, the same tolerance goTypeForField has
-		// always had here (the generated app's own registration refuses
-		// the declaration).
-		if !f.NoQuery {
-			sf, err := fd.Field()
-			if err != nil {
-				// An unknown type string is a declaration error the
-				// generated app's own registration refuses; the CLI
-				// derives its flags the way it always has — as a text
-				// column, goTypeForField's default arm.
-				sf = schema.Field{Type: schema.String}
-			}
-			f.FilterOps = cliFilterOps(sf.Type)
-			f.NoEq = !filter.OpSuitsType(filter.OpEq, sf.Type)
-		}
-		ent.Fields = append(ent.Fields, f)
-	}
-	// One command per non-system move (the route and the MCP tools serve
-	// the same set, Advisory entities included). System moves have no
-	// route and appear nowhere.
-	// The CLI's help prints the summary raw, so the declaration's state
-	// values reach it with terminal-control and bidi runes dropped.
+	ent.filterKeys = entityFilterSpeller(decl)
+	populateEntityFields(&ent, decl)
 	for _, t := range crud.RoutableTransitions(decl.States) {
 		summary := "move " + decl.States.Field + " from " + strings.Join(t.From, " or ") + " to " + t.To
 		if t.Stamp != "" {
@@ -868,7 +653,52 @@ func buildEntityModel(decl framework.EntityDeclaration, verbs []string) cliEntit
 	return ent
 }
 
-// buildCLIEndpoint derives an endpoint's command from its declaration.
+func entityFilterSpeller(decl framework.EntityDeclaration) filter.KeySpeller {
+	names := []string{"id", "created_at", "updated_at"}
+	for _, fd := range decl.Fields {
+		if !fd.Hidden {
+			names = append(names, fd.Name)
+		}
+	}
+	return filter.NewKeySpeller(names...)
+}
+
+func populateEntityFields(ent *cliEntity, decl framework.EntityDeclaration) {
+	stamps, _ := statesWriteDrops(decl.States)
+	uploads := uploadFields(decl)
+	keyIsID := appspec.DeclKeyIsID(decl)
+	for _, fd := range decl.Fields {
+		if (keyIsID && fd.Name == "id") || fd.Hidden {
+			continue
+		}
+		typ := strings.ToLower(fd.Type)
+		if typ == "image" || typ == "file" {
+			if slices.ContainsFunc(uploads, func(u framework.FieldDeclaration) bool { return u.Name == fd.Name }) {
+				ent.Uploads = append(ent.Uploads, cliField{Snake: fd.Name, Wire: appspec.WireKey(fd.Name), Flag: strings.ReplaceAll(fd.Name, "_", "-"), Type: typ})
+			}
+			continue
+		}
+		ent.Fields = append(ent.Fields, buildCLIField(fd, typ, stamps[fd.Name]))
+	}
+}
+
+func buildCLIField(fd framework.FieldDeclaration, typ string, stamped bool) cliField {
+	f := cliField{
+		Snake: fd.Name, Wire: appspec.WireKey(fd.Name), Flag: strings.ReplaceAll(fd.Name, "_", "-"),
+		Type: typ, GoType: goTypeForField(fd.Type), ReadOnly: fd.ReadOnly || stamped,
+		NoQuery: fd.NoQuery, Values: fd.Values,
+	}
+	if !f.NoQuery {
+		sf, err := fd.Field()
+		if err != nil {
+			sf = schema.Field{Type: schema.String}
+		}
+		f.FilterOps = cliFilterOps(sf.Type)
+		f.NoEq = !filter.OpSuitsType(filter.OpEq, sf.Type)
+	}
+	return f
+}
+
 func buildCLIEndpoint(ep framework.Endpoint, table string) cliEndpoint {
 	_, rest, inQuery := endpointInput(ep)
 	summary := ep.Description
@@ -899,8 +729,6 @@ func buildCLIEndpoint(ep framework.Endpoint, table string) cliEndpoint {
 	return ce
 }
 
-// cliEndpointKind maps an endpoint input's type to the fieldKind constant
-// the shared endpoint body switches on.
 func cliEndpointKind(t schema.FieldType) string {
 	switch t {
 	case schema.Int:
@@ -918,16 +746,6 @@ func cliEndpointKind(t schema.FieldType) string {
 
 func buildCLIEntity(decl framework.EntityDeclaration, verbs []string) (cliEntity, error) {
 	ent := buildEntityModel(decl, verbs)
-	// The CLI re-emits declaration strings into Go source: ent.Struct in
-	// identifier position (run%sList, %sCommands) and ent.Table inside
-	// "/%s/" route literals — table slots go through url.PathEscape at
-	// the emitter, so path-shaping bytes (?, #, spaces) survive as data
-	// even past the literal gate below. The app spec path into
-	// entities/ is guarded
-	// upstream (validateAppSpec: isGoIdentifier + query.SafeIdent), but
-	// packReadEntities also reads hand-written entity files, so the guard
-	// belongs at this emitter too: refuse what would break out of the
-	// emitted code rather than munge it, mirroring validateAppSpec.
 	if !project.IsGoIdentifier(ent.Struct) {
 		return cliEntity{}, fmt.Errorf("entity %q does not produce a valid Go identifier (%q); it is emitted as generated function names. Rename it to letters, digits and underscores starting with a letter", decl.Name, ent.Struct)
 	}
@@ -937,75 +755,64 @@ func buildCLIEntity(decl framework.EntityDeclaration, verbs []string) (cliEntity
 	if cliReservedCommands[ent.Command] {
 		return cliEntity{}, fmt.Errorf("entity %q: its command form %q collides with a CLI built-in. Exclude it with --exclude=%s, or rename the table", decl.Name, ent.Command, decl.Name)
 	}
-	seen := map[string]string{} // flag name → field, to catch duplicates
-	for _, f := range ent.Fields {
-		// Field names land in identifier positions with no re-escaping:
-		// fld%s/flt%s variable declarations and their *fld%s reads. The
-		// entity/table guards above cover the declaration's other strings;
-		// the field was the one input without its own boundary. token.
-		// IsIdentifier is unicode-aware (Go identifiers allow unicode
-		// letters), matching what the derived name can legally be. The raw
-		// name (not %q) goes in the message: a quote or newline in the name
-		// must survive verbatim so tooling can match on it.
-		if ident := appspec.ToCamelCase(f.Flag); !token.IsIdentifier(ident) {
-			return cliEntity{}, fmt.Errorf("entity %q: field %s does not derive a valid Go identifier (it is emitted as generated variable names); rename it to letters, digits and underscores starting with a letter", decl.Name, f.Snake)
-		}
-		// The full flag set the list verb registers for this field,
-		// derived from the same FilterOps the emitter uses, so the
-		// duplicate check can never miss a flag that ships (it missed
-		// -ne: a spec with `status` and `status_ne` passed validation
-		// and panicked flag.FlagSet at runtime).
-		flags := []string{f.Flag}
-		for _, op := range f.FilterOps {
-			flags = append(flags, f.Flag+op.Flag)
-		}
-		for _, name := range flags {
-			if cliReservedFlags[name] {
-				return cliEntity{}, fmt.Errorf("entity %q: field %q derives CLI flag --%s, which is reserved. Rename the field, or exclude the entity with --exclude=%s", decl.Name, f.Snake, name, decl.Name)
-			}
-			if prev, dup := seen[name]; dup {
-				return cliEntity{}, fmt.Errorf("entity %q: fields %q and %q both derive CLI flag --%s: rename one", decl.Name, prev, f.Snake, name)
-			}
-			seen[name] = f.Snake
-		}
-	}
-	// A file flag shares the mutation verbs' flag set with the field flags.
-	for _, f := range ent.Uploads {
-		if !token.IsIdentifier(appspec.ToCamelCase(f.Flag)) {
-			return cliEntity{}, fmt.Errorf("entity %q: field %s does not derive a usable CLI flag; rename it to letters, digits and underscores starting with a letter", decl.Name, f.Snake)
-		}
-		if cliReservedFlags[f.Flag] {
-			return cliEntity{}, fmt.Errorf("entity %q: field %q derives CLI flag --%s, which is reserved. Rename the field, or exclude the entity with --exclude=%s", decl.Name, f.Snake, f.Flag, decl.Name)
-		}
-		if prev, dup := seen[f.Flag]; dup {
-			return cliEntity{}, fmt.Errorf("entity %q: fields %q and %q both derive CLI flag --%s: rename one", decl.Name, prev, f.Snake, f.Flag)
-		}
-		seen[f.Flag] = f.Snake
+	if err := validateCLIFieldFlags(decl.Name, ent); err != nil {
+		return cliEntity{}, err
 	}
 	if err := validateDeclarationStates(decl); err != nil {
 		return cliEntity{}, fmt.Errorf("entity %q: %w", decl.Name, err)
 	}
-	// An endpoint's flags share the command's flag set with --url, --json
-	// and the flag package's own -h/--help. Inputs are unique by wire
-	// name, which has no dash, so two never derive one flag.
-	for _, ep := range ent.Endpoints {
+	return ent, validateCLIEndpointFlags(decl.Name, ent.Endpoints)
+}
+
+func validateCLIFieldFlags(entityName string, ent cliEntity) error {
+	seen := map[string]string{}
+	for _, f := range ent.Fields {
+		if !token.IsIdentifier(appspec.ToCamelCase(f.Flag)) {
+			return fmt.Errorf("entity %q: field %s does not derive a valid Go identifier (it is emitted as generated variable names); rename it to letters, digits and underscores starting with a letter", entityName, f.Snake)
+		}
+		flags := []string{f.Flag}
+		for _, op := range f.FilterOps {
+			flags = append(flags, f.Flag+op.Flag)
+		}
+		if err := claimCLIFlags(entityName, f.Snake, flags, seen); err != nil {
+			return err
+		}
+	}
+	for _, f := range ent.Uploads {
+		if !token.IsIdentifier(appspec.ToCamelCase(f.Flag)) {
+			return fmt.Errorf("entity %q: field %s does not derive a usable CLI flag; rename it to letters, digits and underscores starting with a letter", entityName, f.Snake)
+		}
+		if err := claimCLIFlags(entityName, f.Snake, []string{f.Flag}, seen); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func claimCLIFlags(entityName, snake string, flags []string, seen map[string]string) error {
+	for _, name := range flags {
+		if cliReservedFlags[name] {
+			return fmt.Errorf("entity %q: field %q derives CLI flag --%s, which is reserved. Rename the field, or exclude the entity with --exclude=%s", entityName, snake, name, entityName)
+		}
+		if prev, dup := seen[name]; dup {
+			return fmt.Errorf("entity %q: fields %q and %q both derive CLI flag --%s: rename one", entityName, prev, snake, name)
+		}
+		seen[name] = snake
+	}
+	return nil
+}
+
+func validateCLIEndpointFlags(entityName string, eps []cliEndpoint) error {
+	for _, ep := range eps {
 		for _, f := range ep.Fields {
 			if cliEndpointReservedFlags[f.Flag] {
-				return cliEntity{}, fmt.Errorf("entity %q: endpoint %s: input %q derives CLI flag --%s, which is reserved; rename the input", decl.Name, ep.Command, f.Wire, f.Flag)
+				return fmt.Errorf("entity %q: endpoint %s: input %q derives CLI flag --%s, which is reserved; rename the input", entityName, ep.Command, f.Wire, f.Flag)
 			}
 		}
 	}
-	return ent, nil
+	return nil
 }
 
-// validateDeclarationStates refuses a declaration whose states block the
-// app would refuse at boot. `gofastr gen cli/sdk` read hand-written
-// entities/*.go through packReadEntities — files that never passed
-// entity.Define — so the generators re-run the ONE boot check (the move-key
-// grammar, the reserved-name set, duplicates, the guarded columns) from
-// framework/entity instead of re-implementing any of it here. The boot
-// check runs Define first, so the guards see the injected
-// framework-managed columns the app sees.
 func validateDeclarationStates(decl framework.EntityDeclaration) error {
 	if decl.States == nil {
 		return nil
@@ -1017,9 +824,9 @@ func validateDeclarationStates(decl framework.EntityDeclaration) error {
 	return entity.ValidateStates(decl.Name, cfg)
 }
 
-// cliEnvPrefix turns a binary name into the UPPER_SNAKE env-var prefix:
+// CLIEnvPrefix turns a binary name into the UPPER_SNAKE env-var prefix:
 // "my-app" → "MY_APP".
-func cliEnvPrefix(binary string) string {
+func CLIEnvPrefix(binary string) string {
 	var sb strings.Builder
 	for _, r := range strings.ToUpper(binary) {
 		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
@@ -1035,8 +842,7 @@ func cliEnvPrefix(binary string) string {
 	return out
 }
 
-// RenderCLIFiles renders the CLI tree. Every file but custom.go is
-// derived and named *.gen.go, so `ls` shows which files a run rebuilds.
+// RenderCLIFiles renders the CLI tree; every file but custom.go is derived and named *.gen.go.
 func RenderCLIFiles(spec cliSpec) []GeneratedFile {
 	files := []GeneratedFile{
 		{Name: "main.gen.go", Content: renderCLIMain(spec)},
@@ -1045,9 +851,6 @@ func RenderCLIFiles(spec cliSpec) []GeneratedFile {
 		{Name: "output.gen.go", Content: renderCLIOutput(spec)},
 		{Name: cliCustomFile, Content: renderCLICustom(spec)},
 	}
-	// One shared verb-body file per CLI (pruned to the selected verbs);
-	// the per-entity files keep one-line run wrappers and per-entity
-	// flag/field tables over these bodies.
 	if cliAnyVerb(spec, "list") || cliAnyVerb(spec, "get") || cliAnyVerb(spec, "delete") ||
 		cliAnyVerb(spec, "create") || cliAnyVerb(spec, "update") || cliAnyVerb(spec, "patch") ||
 		cliAnyVerb(spec, "batch-create") || cliAnyVerb(spec, "batch-update") ||
@@ -1111,6 +914,10 @@ const (
 	apiPrefix  = %q
 )
 
+// version is the release this binary was built as. `+"`gofastr release`"+`
+// sets it with -X main.version=<version>; a plain go build leaves "dev".
+var version = "dev"
+
 // command is one dispatchable CLI command. name is the space-joined path
 // ("login", %q); the longest match wins, and entries from customCommands()
 // (custom.go) override generated ones with the same name.
@@ -1142,7 +949,7 @@ func run(args []string) int {
 		return 0
 	}
 	if args[0] == "version" || args[0] == "--version" {
-		fmt.Printf("%%s (generated by gofastr)\n", binaryName)
+		fmt.Printf("%%s %%s (generated by gofastr)\n", binaryName, version)
 		return 0
 	}
 	if len(args) >= 2 {
@@ -1216,7 +1023,6 @@ func groupUsage(group string, args []string) int {
 	return sb.String()
 }
 
-// exampleCommandName picks a real command for the doc comment.
 func exampleCommandName(spec cliSpec) string {
 	for _, ent := range spec.Entities {
 		if len(ent.Verbs) > 0 {
@@ -1438,13 +1244,6 @@ func runLogout(args []string) int {
 `
 }
 
-// cliInvisibleRunes renders, as a Go case list, every rune
-// core/textsafe.IsInvisible names: the bidi overrides and zero-width
-// runes the generated CLI's scrubTerminal drops beside C0, DEL and C1.
-// The generated CLI may live in a module with no GoFastr dependency
-// (--from-openapi), so it cannot call textsafe; the set is read from
-// textsafe at generation time instead of copied by hand, so the two
-// cannot drift.
 func cliInvisibleRunes() string {
 	var cases []string
 	for r := rune(0); r <= unicode.MaxRune; r++ {
@@ -1454,6 +1253,9 @@ func cliInvisibleRunes() string {
 	}
 	return strings.Join(cases, ", ")
 }
+
+//go:embed generate_cli_json.go.txt
+var cliJSONControlsSource string
 
 func renderCLIOutput(spec cliSpec) string {
 	return `package main
@@ -1647,7 +1449,7 @@ func printJSON(v any) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	fmt.Println(string(data))
+	fmt.Println(string(escapeJSONControls(data)))
 	return 0
 }
 
@@ -1659,10 +1461,11 @@ func printRawJSON(raw []byte) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	fmt.Println(buf.String())
+	fmt.Println(string(escapeJSONControls(buf.Bytes())))
 	return 0
 }
 
+` + cliJSONControlsSource + `
 // printListTable renders rows as an aligned table. keys are the JSON wire
 // keys in column order; headers the matching titles.
 func printListTable(headers, keys []string, rows []map[string]any) {
@@ -1724,7 +1527,8 @@ func apiFail(err error) int {
 // invalid byte read as U+FFFD. Record text, table headers and server
 // error bodies pass through it before a human-format line: a stored
 // title "\x1b[2J..." cleared the screen of whoever ran list -o table.
-// JSON output needs no scrub: its encoder escapes control bytes.
+// JSON output doesn't use this lossy scrub: it escapes DEL and C1
+// that the JSON encoder leaves literal, preserving the data values.
 func scrubTerminal(s string) string {
 	return strings.Map(func(r rune) rune {
 		if (r < 0x20 && r != '\t') || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
@@ -1970,45 +1774,45 @@ func configureClient(c *client.Client) {}
 
 func renderCLIEntityFile(spec cliSpec, ent cliEntity) string {
 	var sb strings.Builder
-	has := func(verb string) bool {
-		for _, v := range ent.Verbs {
-			if v == verb {
-				return true
-			}
-		}
-		return false
+	has := func(verb string) bool { return slices.Contains(ent.Verbs, verb) }
+	writeCLIEntityHeader(&sb, spec.ClientImport, has("batch-create") || has("batch-update"), has("watch"))
+	base := "/" + url.PathEscape(ent.Table)
+	writeCLIEntityCommands(&sb, ent, has)
+	hasWrapper := len(ent.Transitions) > 0 || len(ent.Endpoints) > 0 ||
+		slices.ContainsFunc([]string{"list", "get", "delete", "batch-create", "batch-update", "batch-delete", "watch"}, has)
+	if hasWrapper {
+		fmt.Fprintf(&sb, "// Verb wrappers: each binds this entity's command names and pre-escaped\n// base path %q to the shared verb bodies in verbs.go.\n\n", base)
 	}
+	keys := "[]string{" + quoteList(ent.Keys) + "}"
+	writeCLIEntityVerbs(&sb, ent, base, keys, has)
+	for _, tr := range ent.Transitions {
+		fmt.Fprintf(&sb, "func run%s%s(args []string) int {\n\treturn runTransitionVerb(%q, %q, %q, %s, args)\n}\n\n",
+			ent.Struct, appspec.ToCamelCase(tr.Key), ent.Command+" "+tr.Key, base, tr.Key, keys)
+	}
+	for _, ep := range ent.Endpoints {
+		renderCLIEndpoint(&sb, ent, ep, base)
+	}
+	return sb.String()
+}
 
-	hasMutation := has("create") || has("update") || has("patch")
-	hasWrapper := has("list") || has("get") || has("delete") || has("batch-create") ||
-		has("batch-update") || has("batch-delete") || has("watch") || len(ent.Transitions) > 0 ||
-		len(ent.Endpoints) > 0
-	// Import needs shrink with the shared verb bodies (verbs.go): this
-	// file holds the command table, the one-line wrappers, and the
-	// per-entity flag/field tables. Only the batch wrappers reference
-	// http method identifiers directly; list/get/delete/watch and the
-	// create/update/patch plumbing are verbs.go's.
-	needsHTTP := has("batch-create") || has("batch-update")
-	needsClient := has("watch") // wrapper passes the typed Watch method expression
-
+func writeCLIEntityHeader(sb *strings.Builder, clientImport string, needsHTTP, needsClient bool) {
 	var imports []string
 	if needsHTTP {
 		imports = append(imports, "\t\"net/http\"")
 	}
 	if needsClient {
-		imports = append(imports, "\n\tclient `"+spec.ClientImport+"`")
+		imports = append(imports, "\n\tclient `"+clientImport+"`")
 	}
 	if len(imports) > 0 {
 		sb.WriteString("package main\n\nimport (\n" + strings.Join(imports, "\n") + "\n)\n\n")
-	} else {
-		sb.WriteString("package main\n\n")
+		return
 	}
-	// base is the pre-escaped collection path every wrapper binds to.
-	base := "/" + url.PathEscape(ent.Table)
+	sb.WriteString("package main\n\n")
+}
 
-	// Command table. The bare entity command prints its subcommand list.
-	fmt.Fprintf(&sb, "func %sCommands() []command {\n\treturn []command{\n", lowerFirst(ent.Struct))
-	fmt.Fprintf(&sb, "\t\t{name: %q, summary: %q, run: func(args []string) int { return groupUsage(%q, args) }},\n",
+func writeCLIEntityCommands(sb *strings.Builder, ent cliEntity, has func(string) bool) {
+	fmt.Fprintf(sb, "func %sCommands() []command {\n\treturn []command{\n", lowerFirst(ent.Struct))
+	fmt.Fprintf(sb, "\t\t{name: %q, summary: %q, run: func(args []string) int { return groupUsage(%q, args) }},\n",
 		ent.Command, "manage "+ent.Table+" (run for subcommands)", ent.Command)
 	keyWords, batchIDNote := "id", ""
 	if len(ent.Keys) > 1 || ent.Keys[0] != "id" {
@@ -2030,98 +1834,75 @@ func renderCLIEntityFile(spec cliSpec, ent cliEntity) string {
 		"watch":        "stream live create/update/delete events (SSE)",
 	}
 	for _, verb := range cliVerbs {
-		if !has(verb) {
-			continue
+		if has(verb) {
+			fmt.Fprintf(sb, "\t\t{name: %q, summary: %q, run: run%s%s},\n",
+				ent.Command+" "+verb, summaries[verb], ent.Struct, verbFuncSuffix(verb))
 		}
-		fmt.Fprintf(&sb, "\t\t{name: %q, summary: %q, run: run%s%s},\n",
-			ent.Command+" "+verb, summaries[verb], ent.Struct, verbFuncSuffix(verb))
 	}
 	for _, tr := range ent.Transitions {
-		fmt.Fprintf(&sb, "\t\t{name: %q, summary: %q, run: run%s%s},\n",
+		fmt.Fprintf(sb, "\t\t{name: %q, summary: %q, run: run%s%s},\n",
 			ent.Command+" "+tr.Key, tr.Summary, ent.Struct, appspec.ToCamelCase(tr.Key))
 	}
 	for _, ep := range ent.Endpoints {
-		fmt.Fprintf(&sb, "\t\t{name: %q, summary: %q, run: run%s%s},\n",
+		fmt.Fprintf(sb, "\t\t{name: %q, summary: %q, run: run%s%s},\n",
 			ent.Command+" "+ep.Command, ep.Summary, ent.Struct, ep.Func)
 	}
 	sb.WriteString("\t}\n}\n\n")
-	if hasWrapper {
-		fmt.Fprintf(&sb, "// Verb wrappers: each binds this entity's command names and pre-escaped\n// base path %q to the shared verb bodies in verbs.go.\n\n", base)
-	}
-
-	// The key columns are literals, like every other declaration-derived
-	// string here.
-	keys := "[]string{" + quoteList(ent.Keys) + "}"
-	if has("list") {
-		renderCLIListTables(&sb, ent)
-		fmt.Fprintf(&sb, "func run%sList(args []string) int {\n\treturn runListVerb(%q, %q, %sListFilters, %sListHeaders, %sListKeys, args)\n}\n\n",
-			ent.Struct, ent.Command+" list", base, lowerFirst(ent.Struct), lowerFirst(ent.Struct), lowerFirst(ent.Struct))
-	}
-	if has("get") {
-		fmt.Fprintf(&sb, "func run%sGet(args []string) int {\n\treturn runGetVerb(%q, %q, %s, args)\n}\n\n",
-			ent.Struct, ent.Command+" get", base, keys)
-	}
-	changeFields := lowerFirst(ent.Struct) + "MutationFields"
-	if hasMutation {
-		renderCLIMutationFields(&sb, ent, false)
-		// A declared key's columns are fields, set on create. The path
-		// names the record on update and patch, and the server never
-		// writes a key column there, so those verbs offer no flag for one.
-		if (has("update") || has("patch")) && slices.ContainsFunc(ent.Fields, func(f cliField) bool { return slices.Contains(ent.Keys, f.Snake) }) {
-			renderCLIMutationFields(&sb, ent, true)
-			changeFields = lowerFirst(ent.Struct) + "ChangeFields"
-		}
-	}
-	if has("create") {
-		fmt.Fprintf(&sb, "func run%sCreate(args []string) int {\n\treturn runCreateVerb(%q, %q, %sMutationFields, args)\n}\n\n",
-			ent.Struct, ent.Command+" create", base, lowerFirst(ent.Struct))
-	}
-	if has("update") {
-		fmt.Fprintf(&sb, "func run%sUpdate(args []string) int {\n\treturn runUpdateVerb(%q, %q, %s, %s, args)\n}\n\n",
-			ent.Struct, ent.Command+" update", base, keys, changeFields)
-	}
-	if has("patch") {
-		fmt.Fprintf(&sb, "func run%sPatch(args []string) int {\n\treturn runPatchVerb(%q, %q, %s, %s, args)\n}\n\n",
-			ent.Struct, ent.Command+" patch", base, keys, changeFields)
-	}
-	if has("delete") {
-		fmt.Fprintf(&sb, "func run%sDelete(args []string) int {\n\treturn runDeleteVerb(%q, %q, %s, args)\n}\n\n",
-			ent.Struct, ent.Command+" delete", base, keys)
-	}
-	if has("batch-create") {
-		fmt.Fprintf(&sb, "func run%sBatchCreate(args []string) int {\n\treturn runBatchJSONVerb(%q, %q, http.MethodPost, args)\n}\n\n",
-			ent.Struct, ent.Command+" batch-create", base)
-	}
-	if has("batch-update") {
-		fmt.Fprintf(&sb, "func run%sBatchUpdate(args []string) int {\n\treturn runBatchJSONVerb(%q, %q, http.MethodPatch, args)\n}\n\n",
-			ent.Struct, ent.Command+" batch-update", base)
-	}
-	if has("batch-delete") {
-		fmt.Fprintf(&sb, "func run%sBatchDelete(args []string) int {\n\treturn runBatchDeleteVerb(%q, %q, args)\n}\n\n",
-			ent.Struct, ent.Command+" batch-delete", base)
-	}
-	if has("watch") {
-		fmt.Fprintf(&sb, "func run%sWatch(args []string) int {\n\treturn runWatchVerb(%q, (*client.Client).Watch%s, args)\n}\n\n",
-			ent.Struct, ent.Command+" watch", ent.Struct)
-	}
-	for _, tr := range ent.Transitions {
-		fmt.Fprintf(&sb, "func run%s%s(args []string) int {\n\treturn runTransitionVerb(%q, %q, %q, %s, args)\n}\n\n",
-			ent.Struct, appspec.ToCamelCase(tr.Key), ent.Command+" "+tr.Key, base, tr.Key, keys)
-	}
-	for _, ep := range ent.Endpoints {
-		renderCLIEndpoint(&sb, ent, ep, base)
-	}
-	return sb.String()
 }
 
-// renderCLIEndpoint emits one endpoint's call table and its wrapper over
-// runEndpointVerb. Every declaration-derived string is a literal.
+func writeCLIEntityVerbs(sb *strings.Builder, ent cliEntity, base, keys string, has func(string) bool) {
+	lower := lowerFirst(ent.Struct)
+	if has("list") {
+		renderCLIListTables(sb, ent)
+		fmt.Fprintf(sb, "func run%sList(args []string) int {\n\treturn runListVerb(%q, %q, %sListFilters, %sListHeaders, %sListKeys, args)\n}\n\n",
+			ent.Struct, ent.Command+" list", base, lower, lower, lower)
+	}
+	if has("get") {
+		fmt.Fprintf(sb, "func run%sGet(args []string) int {\n\treturn runGetVerb(%q, %q, %s, args)\n}\n\n",
+			ent.Struct, ent.Command+" get", base, keys)
+	}
+	changeFields := writeCLIEntityMutationTables(sb, ent, has)
+	writeCLIEntityVerbStubs(sb, ent, base, keys, lower, changeFields, has)
+}
+
+func writeCLIEntityMutationTables(sb *strings.Builder, ent cliEntity, has func(string) bool) string {
+	lower := lowerFirst(ent.Struct)
+	changeFields := lower + "MutationFields"
+	if !has("create") && !has("update") && !has("patch") {
+		return changeFields
+	}
+	renderCLIMutationFields(sb, ent, false)
+	hasKeyFlag := slices.ContainsFunc(ent.Fields, func(f cliField) bool { return slices.Contains(ent.Keys, f.Snake) })
+	if (has("update") || has("patch")) && (hasKeyFlag || ent.StateField != "") {
+		renderCLIMutationFields(sb, ent, true)
+		changeFields = lower + "ChangeFields"
+	}
+	return changeFields
+}
+
+func writeCLIEntityVerbStubs(sb *strings.Builder, ent cliEntity, base, keys, lower, changeFields string, has func(string) bool) {
+	stubs := []struct {
+		verb, suffix, body string
+	}{
+		{"create", "Create", fmt.Sprintf("runCreateVerb(%q, %q, %sMutationFields, args)", ent.Command+" create", base, lower)},
+		{"update", "Update", fmt.Sprintf("runUpdateVerb(%q, %q, %s, %s, args)", ent.Command+" update", base, keys, changeFields)},
+		{"patch", "Patch", fmt.Sprintf("runPatchVerb(%q, %q, %s, %s, args)", ent.Command+" patch", base, keys, changeFields)},
+		{"delete", "Delete", fmt.Sprintf("runDeleteVerb(%q, %q, %s, args)", ent.Command+" delete", base, keys)},
+		{"batch-create", "BatchCreate", fmt.Sprintf("runBatchJSONVerb(%q, %q, http.MethodPost, args)", ent.Command+" batch-create", base)},
+		{"batch-update", "BatchUpdate", fmt.Sprintf("runBatchJSONVerb(%q, %q, http.MethodPatch, args)", ent.Command+" batch-update", base)},
+		{"batch-delete", "BatchDelete", fmt.Sprintf("runBatchDeleteVerb(%q, %q, args)", ent.Command+" batch-delete", base)},
+		{"watch", "Watch", fmt.Sprintf("runWatchVerb(%q, (*client.Client).Watch%s, args)", ent.Command+" watch", ent.Struct)},
+	}
+	for _, s := range stubs {
+		if has(s.verb) {
+			fmt.Fprintf(sb, "func run%s%s(args []string) int {\n\treturn %s\n}\n\n", ent.Struct, s.suffix, s.body)
+		}
+	}
+}
+
 func renderCLIEndpoint(sb *strings.Builder, ent cliEntity, ep cliEndpoint, base string) {
 	v := lowerFirst(ent.Struct) + ep.Func + "Call"
 	if !project.IsGoIdentifier(v) {
-		// The settings decoder holds names to snake_case, so this never
-		// fires; the generated build failing on the missing run func is
-		// the loud backstop, never a non-identifier in a declaration.
 		return
 	}
 	fmt.Fprintf(sb, "// %s is the route and flag table behind `%s %s`.\n", v, goCommentSafe(ent.Command), goCommentSafe(ep.Command))
@@ -2158,10 +1939,6 @@ func verbFuncSuffix(verb string) string {
 	}
 }
 
-// renderCLIListTables emits the per-entity list data: the filter-flag
-// table (one entry per flag, in the order the former inline body
-// declared them) and the -o table columns. The mechanics live once in
-// verbs.go (runListVerb); this is the part that genuinely varies.
 func renderCLIListTables(sb *strings.Builder, ent cliEntity) {
 	p := lowerFirst(ent.Struct)
 	fmt.Fprintf(sb, "// %sListFilters is the filter-flag table behind `%s list`: one entry\n// per flag, in help order, each bound to the query param it sets.\n", p, goCommentSafe(ent.Command))
@@ -2181,10 +1958,6 @@ func renderCLIListTables(sb *strings.Builder, ent cliEntity) {
 			help += " [" + strings.Join(f.Values, "|") + "]"
 		}
 		fmt.Fprintf(sb, "\t{flag: %q, param: %q, help: %q},\n", f.Flag, ent.filterKeys.Key(f.Snake, filter.OpEq), help)
-		// One row per operator the field's type accepts, from the same
-		// FilterOps derivation: the table cannot name a param the server
-		// refuses, and a new operator in filter.FilterSuffixes lands
-		// here without a second list.
 		for _, op := range f.FilterOps {
 			fmt.Fprintf(sb, "\t{flag: %q, param: %q, help: %q},\n", f.Flag+op.Flag, ent.filterKeys.Key(f.Snake, op.Op), "filter: "+f.Snake+" "+op.Help)
 		}
@@ -2202,17 +1975,10 @@ func renderCLIListTables(sb *strings.Builder, ent cliEntity) {
 	fmt.Fprintf(sb, "var (\n\t%sListHeaders = []string{%s}\n\t%sListKeys    = []string{%s}\n)\n\n", p, quoteList(headers), p, quoteList(keys))
 }
 
-// renderCLIMutationFields emits the per-entity field table behind the
-// mutation verbs: one entry per writable field, in declaration order,
-// each binding the CLI flag to the JSON wire key it sets. The mechanics
-// live once in verbs.go (runMutationVerb); this is the part that
-// genuinely varies. Field names are string literals here, never
-// identifiers. With change set, it emits <entity>ChangeFields instead:
-// the table less the key columns, behind update and patch.
 func renderCLIMutationFields(sb *strings.Builder, ent cliEntity, change bool) {
 	p := lowerFirst(ent.Struct)
 	if change {
-		fmt.Fprintf(sb, "// %sChangeFields is %sMutationFields less the key columns, behind\n// `%s update/patch`: the path names the record.\n", p, p, goCommentSafe(ent.Command))
+		fmt.Fprintf(sb, "// %sChangeFields is %sMutationFields less the key columns and any\n// enforced state field, behind `%s update/patch`: the path names the\n// record, and transitions own the state.\n", p, p, goCommentSafe(ent.Command))
 		fmt.Fprintf(sb, "var %sChangeFields = []mutationField{\n", p)
 	} else {
 		fmt.Fprintf(sb, "// %sMutationFields is the field-flag table behind `%s create/update/patch`:\n// one entry per writable field, each bound to the JSON wire key it sets.\n", p, goCommentSafe(ent.Command))
@@ -2222,7 +1988,7 @@ func renderCLIMutationFields(sb *strings.Builder, ent cliEntity, change bool) {
 		fmt.Fprintf(sb, "var %sMutationFields = []mutationField{\n", p)
 	}
 	for _, f := range ent.Fields {
-		if f.ReadOnly || (change && slices.Contains(ent.Keys, f.Snake)) {
+		if f.ReadOnly || (change && (slices.Contains(ent.Keys, f.Snake) || f.Snake == ent.StateField)) {
 			continue
 		}
 		help := f.Snake + " (" + f.Type + ")"
@@ -2244,9 +2010,6 @@ func renderCLIMutationFields(sb *strings.Builder, ent cliEntity, change bool) {
 	sb.WriteString("}\n\n")
 }
 
-// cliFieldKindConst maps the derived Go type to the fieldKind constant
-// the shared mutation body switches on. Fixed vocabulary: no declaration
-// string reaches an identifier slot.
 func cliFieldKindConst(goType string) string {
 	switch goType {
 	case "int":
@@ -2262,8 +2025,6 @@ func cliFieldKindConst(goType string) string {
 	}
 }
 
-// cliAnyTransition reports whether any selected entity holds a non-system
-// move; it gates the shared transition body in verbs.go.
 func cliAnyTransition(spec cliSpec) bool {
 	for _, ent := range spec.Entities {
 		if len(ent.Transitions) > 0 {
@@ -2273,8 +2034,6 @@ func cliAnyTransition(spec cliSpec) bool {
 	return false
 }
 
-// cliAnyEndpoint reports whether any selected entity has a settings
-// endpoint; it gates the shared endpoint body in verbs.go.
 func cliAnyEndpoint(spec cliSpec) bool {
 	for _, ent := range spec.Entities {
 		if len(ent.Endpoints) > 0 {
@@ -2284,8 +2043,6 @@ func cliAnyEndpoint(spec cliSpec) bool {
 	return false
 }
 
-// cliAnyUpload reports whether any selected entity takes a file on a
-// mutation verb; it gates the multipart body in verbs.go.
 func cliAnyUpload(spec cliSpec) bool {
 	for _, ent := range spec.Entities {
 		if len(ent.Uploads) > 0 && (slices.Contains(ent.Verbs, "create") || slices.Contains(ent.Verbs, "update") || slices.Contains(ent.Verbs, "patch")) {
@@ -2295,8 +2052,6 @@ func cliAnyUpload(spec cliSpec) bool {
 	return false
 }
 
-// cliAnyVerb reports whether any selected entity kept the verb; it gates
-// which shared bodies verbs.go needs.
 func cliAnyVerb(spec cliSpec, verb string) bool {
 	for _, ent := range spec.Entities {
 		for _, v := range ent.Verbs {
@@ -2308,8 +2063,6 @@ func cliAnyVerb(spec cliSpec, verb string) bool {
 	return false
 }
 
-// fileFlagConst is the fieldKind of a file flag, declared only for a
-// selection with file fields.
 func fileFlagConst(uploads bool) string {
 	if !uploads {
 		return ""
@@ -2317,8 +2070,6 @@ func fileFlagConst(uploads bool) string {
 	return "\tfieldFile\n"
 }
 
-// fileFlagArm is fieldFlags' case for a file flag, which stores the path
-// as an uploadPath; only a selection with file fields has one.
 func fileFlagArm(uploads bool) string {
 	if !uploads {
 		return ""
@@ -2328,8 +2079,6 @@ func fileFlagArm(uploads bool) string {
 `
 }
 
-// mutationSend is the send step of runMutationVerb: a body holding a file
-// flag goes out as multipart when the selection has file fields.
 func mutationSend(uploads bool) string {
 	if !uploads {
 		return `	if err := g.client.Do(g.ctx, method, path, body, &out); err != nil {
@@ -2349,8 +2098,6 @@ func mutationSend(uploads bool) string {
 `
 }
 
-// cliUploadHelpers is the multipart half of the mutation verbs, emitted
-// when a selected entity has an Image or File field.
 const cliUploadHelpers = `// uploadPath is a file flag's value in a mutation body: a path, or - for
 // stdin. A body holding one goes out as multipart.
 type uploadPath string
@@ -2402,65 +2149,70 @@ func sendMultipart(ctx context.Context, c *client.Client, method, path string, f
 
 `
 
-// renderCLIVerbsFile emits verbs.go, the shared verb bodies. The former
-// per-entity copies (run<Ent>List/Get/Create/Update/Patch/Delete/
-// BatchCreate/BatchUpdate/BatchDelete/Watch inside every <entity>.go)
-// differed only in the command name, the pre-escaped base path, and
-// per-entity flag/column/field tables, so each verb now has ONE body here
-// and the entity files keep one-line wrappers binding theirs plus the
-// tables those bodies walk (issue #417 moved create/update/patch over:
-// their per-field flag declarations became rows in a mutationField
-// table). Emitted only when some entity kept a verb, pruned to the
-// selected verbs.
+//go:embed generate_cli_watch.go.txt
+var cliWatchVerbSource string
+
+type cliVerbUse struct {
+	list, get, del, mutation, batchJSON, batchDel, watch, transition, endpoint, uploads bool
+}
+
+func cliVerbUseOf(spec cliSpec) cliVerbUse {
+	return cliVerbUse{
+		list:       cliAnyVerb(spec, "list"),
+		get:        cliAnyVerb(spec, "get"),
+		del:        cliAnyVerb(spec, "delete"),
+		mutation:   cliAnyVerb(spec, "create") || cliAnyVerb(spec, "update") || cliAnyVerb(spec, "patch"),
+		batchJSON:  cliAnyVerb(spec, "batch-create") || cliAnyVerb(spec, "batch-update"),
+		batchDel:   cliAnyVerb(spec, "batch-delete"),
+		watch:      cliAnyVerb(spec, "watch"),
+		transition: cliAnyTransition(spec),
+		endpoint:   cliAnyEndpoint(spec),
+		uploads:    cliAnyUpload(spec),
+	}
+}
+
+func (u cliVerbUse) fields() bool { return u.mutation || u.endpoint }
+
+func (u cliVerbUse) imports(client string) string {
+	var lines []string
+	for _, imp := range []struct {
+		used bool
+		line string
+	}{
+		{u.watch, `"bytes"`},
+		{u.watch || u.uploads, `"context"`},
+		{u.list || u.watch, `"encoding/json"`},
+		{u.list || u.fields(), `"flag"`},
+		{u.list || u.del || u.batchDel || u.watch || u.fields(), `"fmt"`},
+		{u.list || u.get || u.del || u.batchDel || u.mutation || u.transition, `"net/http"`},
+		{u.list || u.transition || u.endpoint, `"net/url"`},
+		{u.list || u.batchDel || u.endpoint || u.uploads, `"os"`},
+		{u.uploads, `"path/filepath"`},
+		{u.list, `"slices"`},
+		{u.list || u.endpoint, `"strings"`},
+	} {
+		if imp.used {
+			lines = append(lines, "\t"+imp.line)
+		}
+	}
+	if u.watch || u.uploads {
+		lines = append(lines, "\n\tclient `"+client+"`")
+	}
+	return strings.Join(lines, "\n")
+}
+
 func renderCLIVerbsFile(spec cliSpec) string {
-	list := cliAnyVerb(spec, "list")
-	get := cliAnyVerb(spec, "get")
-	del := cliAnyVerb(spec, "delete")
-	mutation := cliAnyVerb(spec, "create") || cliAnyVerb(spec, "update") || cliAnyVerb(spec, "patch")
-	batchJSON := cliAnyVerb(spec, "batch-create") || cliAnyVerb(spec, "batch-update")
-	batchDel := cliAnyVerb(spec, "batch-delete")
-	watch := cliAnyVerb(spec, "watch")
-	transition := cliAnyTransition(spec)
-	endpoint := cliAnyEndpoint(spec)
-	fields := mutation || endpoint // the field-flag table and its parser
-	uploads := cliAnyUpload(spec)
-
-	var imports []string
-	if watch || uploads {
-		imports = append(imports, "\t\"context\"")
-	}
-	if list {
-		imports = append(imports, "\t\"encoding/json\"") // the raw list envelope
-	}
-	if fields || list {
-		imports = append(imports, "\t\"flag\"") // list visits its flags for a given --cursor
-	}
-	if list || del || batchDel || watch || fields {
-		imports = append(imports, "\t\"fmt\"")
-	}
-	if list || get || del || batchDel || mutation || transition {
-		imports = append(imports, "\t\"net/http\"")
-	}
-	if list || transition || endpoint {
-		imports = append(imports, "\t\"net/url\"")
-	}
-	if list || batchDel || endpoint || uploads {
-		imports = append(imports, "\t\"os\"") // usage errors go to stderr; files open from disk
-	}
-	if uploads {
-		imports = append(imports, "\t\"path/filepath\"")
-	}
-	if endpoint {
-		imports = append(imports, "\t\"strings\"")
-	}
-	if watch || uploads {
-		imports = append(imports, "\n\tclient `"+spec.ClientImport+"`")
-	}
+	use := cliVerbUseOf(spec)
+	uploads := use.uploads
 	var sb strings.Builder
-	sb.WriteString("package main\n\nimport (\n" + strings.Join(imports, "\n") + "\n)\n\n")
+	add := func(used bool, source string) {
+		if used {
+			sb.WriteString(source)
+		}
+	}
+	sb.WriteString("package main\n\nimport (\n" + use.imports(spec.ClientImport) + "\n)\n\n")
 
-	if list {
-		sb.WriteString(`// filterFlag binds one list flag to the query param it sets. String
+	add(use.list, `// filterFlag binds one list flag to the query param it sets. String
 // filters (the default) only set their param when non-empty; isBool
 // filters (soft-delete trashed) set theirs to "true" when given.
 type filterFlag struct {
@@ -2552,19 +2304,48 @@ func runListVerb(cmd, base string, filters []filterFlag, headers, keys []string,
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	if asked := q.Get("fields"); asked != "" {
+		headers, keys = projectedColumns(headers, keys, strings.Split(asked, ","), resp.Data)
+	}
 	printListTable(headers, keys, resp.Data)
-	if resp.Cursor != "" || resp.HasMore {
+	switch {
+	case resp.Cursor != "" || resp.HasMore:
 		fmt.Printf("%d rows, next cursor: %s\n", len(resp.Data), scrubTerminal(resp.Cursor))
-	} else {
+	case resp.Page == 0: // a keyset page is not numbered
+		fmt.Printf("%d rows, last page\n", len(resp.Data))
+	default:
 		fmt.Printf("page %d/%d, %d total\n", resp.Page, resp.TotalPages, resp.Total)
 	}
 	return 0
 }
 
-`)
+// projectedColumns is the table's columns under --fields: each one asked
+// for or present in an answered row, then what was asked for that the
+// table has no column of its own for, such as created_at.
+func projectedColumns(headers, keys, asked []string, rows []map[string]any) (outHeaders, outKeys []string) {
+	bare := func(name string) string { return strings.ToLower(strings.ReplaceAll(strings.TrimSpace(name), "_", "")) }
+	answered := map[string]string{}
+	for _, row := range rows {
+		for key := range row {
+			answered[bare(key)] = key
+		}
 	}
-	if get {
-		sb.WriteString(`// runGetVerb is the shared get body: take the positional key, GET
+	for i, key := range keys {
+		_, shown := answered[bare(key)]
+		if shown || slices.ContainsFunc(asked, func(name string) bool { return bare(name) == bare(key) }) {
+			outHeaders, outKeys = append(outHeaders, headers[i]), append(outKeys, key)
+		}
+	}
+	for _, name := range asked {
+		if key := answered[bare(name)]; key != "" && !slices.Contains(outKeys, key) {
+			outHeaders, outKeys = append(outHeaders, strings.TrimSpace(name)), append(outKeys, key)
+		}
+	}
+	return outHeaders, outKeys
+}
+
+`)
+	add(use.get, `// runGetVerb is the shared get body: take the positional key, GET
 // base/{key}, print the record.
 func runGetVerb(cmd, base string, keys, args []string) int {
 	tail, _, rest, ok := takeKey(cmd, keys, args)
@@ -2587,9 +2368,7 @@ func runGetVerb(cmd, base string, keys, args []string) int {
 }
 
 `)
-	}
-	if fields {
-		sb.WriteString(`// fieldKind is the flag type a mutation field declares.
+	add(use.fields(), `// fieldKind is the flag type a mutation field declares.
 type fieldKind int
 
 const (
@@ -2598,7 +2377,7 @@ const (
 	fieldFloat
 	fieldBool
 	fieldJSON
-` + fileFlagConst(uploads) + `)
+`+fileFlagConst(uploads)+`)
 
 // mutationField describes one field flag behind create/update/patch or an
 // endpoint command: the CLI flag, the JSON wire key it sets, the column a
@@ -2653,7 +2432,7 @@ func fieldFlags(fs *flag.FlagSet, fields []mutationField) func(name string, body
 					return fmt.Errorf("--%s: %w", f.flag, err)
 				}
 				body[f.wire] = v
-` + fileFlagArm(uploads) + `			default:
+`+fileFlagArm(uploads)+`			default:
 				body[f.wire] = *strVals[i]
 			}
 		}
@@ -2662,9 +2441,7 @@ func fieldFlags(fs *flag.FlagSet, fields []mutationField) func(name string, body
 }
 
 `)
-	}
-	if mutation {
-		sb.WriteString(`// runCreateVerb is the shared create body over the entity's field table.
+	add(use.mutation, `// runCreateVerb is the shared create body over the entity's field table.
 func runCreateVerb(cmd, base string, fields []mutationField, args []string) int {
 	return runMutationVerb(cmd, http.MethodPost, nil, base, fields, args)
 }
@@ -2709,16 +2486,12 @@ func runMutationVerb(cmd, method string, keys []string, base string, fields []mu
 		return code
 	}
 	var out singleResponse
-` + mutationSend(uploads) + `	return printJSON(out.Data)
+`+mutationSend(uploads)+`	return printJSON(out.Data)
 }
 
 `)
-		if uploads {
-			sb.WriteString(cliUploadHelpers)
-		}
-	}
-	if del {
-		sb.WriteString(`// runDeleteVerb is the shared delete body: take the positional key,
+	add(use.mutation && uploads, cliUploadHelpers)
+	add(use.del, `// runDeleteVerb is the shared delete body: take the positional key,
 // DELETE base/{key}, confirm on stdout.
 func runDeleteVerb(cmd, base string, keys, args []string) int {
 	tail, id, rest, ok := takeKey(cmd, keys, args)
@@ -2741,9 +2514,7 @@ func runDeleteVerb(cmd, base string, keys, args []string) int {
 }
 
 `)
-	}
-	if transition {
-		sb.WriteString(`// runTransitionVerb is the shared move body: take the positional key,
+	add(use.transition, `// runTransitionVerb is the shared move body: take the positional key,
 // POST base/{key}/transitions/{move}, print the moved record. The route
 // takes no payload but requires the JSON content type (its cross-site
 // gate), so the request carries an empty JSON body.
@@ -2769,9 +2540,7 @@ func runTransitionVerb(cmd, base, key string, keys, args []string) int {
 }
 
 `)
-	}
-	if endpoint {
-		sb.WriteString(`// endpointCall is one gofastr.settings.yml endpoint behind its command:
+	add(use.endpoint, `// endpointCall is one gofastr.settings.yml endpoint behind its command:
 // the method, the route segments ("{name}" takes the next positional
 // argument), and the flag table. query sends the flags as the query
 // string; otherwise they, or --json, are the JSON body.
@@ -2875,9 +2644,7 @@ func runEndpointVerb(cmd, base string, call endpointCall, args []string) int {
 }
 
 `)
-	}
-	if batchJSON {
-		sb.WriteString(`// runBatchJSONVerb is the shared batch-create/batch-update body: send a
+	add(use.batchJSON, `// runBatchJSONVerb is the shared batch-create/batch-update body: send a
 // --json array through the atomic _batch route wrapped into the
 // {items: [...]} envelope. A rolled-back batch prints its
 // {committed, results[]} envelope and exits 1.
@@ -2903,9 +2670,7 @@ func runBatchJSONVerb(cmd, base, method string, args []string) int {
 }
 
 `)
-	}
-	if batchDel {
-		sb.WriteString(`// runBatchDeleteVerb deletes the positional ids in one transaction. Ids
+	add(use.batchDel, `// runBatchDeleteVerb deletes the positional ids in one transaction. Ids
 // may appear before or after flags: flag.Parse stops at the first
 // positional, so the trailing ones are collected from fs.Args().
 func runBatchDeleteVerb(cmd, base string, args []string) int {
@@ -2938,35 +2703,7 @@ func runBatchDeleteVerb(cmd, base string, args []string) int {
 }
 
 `)
-	}
-	if watch {
-		sb.WriteString(`// runWatchVerb is the shared watch body: stream the entity's live event
-// feed until interrupted; each event is one JSON line on stdout. watch is
-// the typed client method expression ((*client.Client).Watch<Entity>),
-// bound by each entity's wrapper.
-func runWatchVerb(cmd string, watch func(c *client.Client, ctx context.Context, fn func(event string, data []byte) error) error, args []string) int {
-	fs := newFlagSet(cmd)
-	g, code := parseGlobals(fs, args)
-	if g == nil {
-		return code
-	}
-	if strayArgs(cmd, fs) {
-		return 2
-	}
-	// g.ctx is already signal-cancellable: parseGlobals built it with
-	// signal.NotifyContext, so Ctrl-C cancels the stream here too.
-	err := watch(g.client, g.ctx, func(event string, data []byte) error {
-		fmt.Printf("{\"event\":%q,\"data\":%s}\n", event, data)
-		return nil
-	})
-	if err != nil && g.ctx.Err() == nil {
-		return apiFail(err)
-	}
-	return 0
-}
-
-`)
-	}
+	add(use.watch, cliWatchVerbSource)
 	return sb.String()
 }
 

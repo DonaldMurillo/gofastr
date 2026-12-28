@@ -1,13 +1,4 @@
-// Package desktoptest is the no-native-code Shell double the desktop
-// battery's own tests and app-level tests run against. It lives in its
-// own package so an example app's test can wire the same fake into a
-// desktop.Config and observe notifications, dialogs, and window evals
-// without touching AppKit.
-//
-// The double is scriptable: each native surface returns a result the
-// test sets beforehand (SetSaveFile, SetPromptDecisions, …) and records
-// everything that crossed it (Notifications, Prompts, ClipboardWrites,
-// the window's NavURLs and Evals) for assertions.
+// Package desktoptest holds the scriptable fake Shell and Window and the harnesses desktop apps test against.
 package desktoptest
 
 import (
@@ -18,9 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/battery/desktop"
 )
 
-// Shell is the fake desktop.Shell. Run records the WindowConfig, calls
-// ready on a goroutine, and blocks until Quit (or the context ends).
-// Safe for concurrent use.
+// Shell is the fake desktop.Shell.
 type Shell struct {
 	mu sync.Mutex
 
@@ -47,19 +36,19 @@ type Shell struct {
 	folderErr      error
 	dialogCalls    int
 
-	// Secondary windows (OpenWindow): recorded calls and per-id state.
 	openWindowCalls []OpenWindowCall
 	openWindows     map[string]*Window
 	nextWindowNum   int
 
-	// Tray: SetTrayTitle's latest value.
-	trayTitle string
-	// settingsFires counts FireOnSettings activations.
+	trayTitle     string
 	settingsFires int
-	// appearance is the value SetReduceTransparency installed.
 	appearance    desktop.Appearance
 	notifications []desktop.Notification
+	onScreen      []desktop.Notification // shown and not clicked yet
 	notifyErr     error
+
+	fileManagerCalls []FileManagerCall
+	fileManagerErr   error
 }
 
 // NewShell returns an unscripted Shell.
@@ -67,7 +56,6 @@ func NewShell() *Shell {
 	return &Shell{quitCh: make(chan struct{})}
 }
 
-// Run implements desktop.Shell.
 func (f *Shell) Run(ctx context.Context, w desktop.WindowConfig, ready func(desktop.Window)) error {
 	f.mu.Lock()
 	if f.runCalled {
@@ -79,8 +67,8 @@ func (f *Shell) Run(ctx context.Context, w desktop.WindowConfig, ready func(desk
 	if f.openWindows == nil {
 		f.openWindows = make(map[string]*Window)
 	}
-	win := &Window{shell: f, id: "main", title: w.Title, sidebarWidth: w.SidebarWidth}
-	f.openWindows["main"] = win
+	win := &Window{shell: f, id: desktop.MainWindowID, title: w.Title, sidebarWidth: w.SidebarWidth, panel: w.Style.Panel}
+	f.openWindows[desktop.MainWindowID] = win
 	f.mu.Unlock()
 
 	go ready(win)
@@ -105,10 +93,10 @@ func (f *Shell) OpenWindow(id string, spec desktop.WindowSpec, url string) (desk
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.openWindowCalls = append(f.openWindowCalls, OpenWindowCall{ID: id, Spec: spec, URL: url})
-	if w, ok := f.openWindows[id]; ok {
+	if w, ok := f.openWindows[id]; ok && !w.IsClosed() {
 		return w, nil
 	}
-	w := &Window{shell: f, id: id, title: spec.Title, sidebarWidth: spec.SidebarWidth}
+	w := &Window{shell: f, id: id, title: spec.Title, sidebarWidth: spec.SidebarWidth, panel: spec.Style.Panel}
 	f.openWindows[id] = w
 	return w, nil
 }
@@ -119,34 +107,30 @@ func (f *Shell) SetTrayTitle(title string) error {
 	return nil
 }
 
-// MoveWindow plays the user dragging window id to frame f: the fake
-// window's frame changes and WindowConfig.OnWindowFrame fires, on a
-// goroutine, the way the native window delegate reports a move.
+// MoveWindow plays the user dragging window id to frame f; OnWindowFrame fires on a goroutine.
 func (f *Shell) MoveWindow(id string, fr desktop.Frame) {
 	f.mu.Lock()
 	w := f.openWindows[id]
-	cb := f.runCfg.OnWindowFrame
+	cb := f.runCfg.WindowFrameReporter()
 	f.mu.Unlock()
 	if w == nil {
 		return
 	}
 	w.setFrameUser(fr)
 	if cb != nil {
-		go cb(id, fr)
+		//gofastr:allow(recovercallback) test double simulating the OS: an app callback that panics must fail the test loudly, not be swallowed
+		go cb(w, fr)
 	}
 }
 
-// Appearance implements desktop.Shell: the value SetReduceTransparency
-// last installed (the zero value until then).
+// Appearance implements desktop.Shell: the value SetReduceTransparency last installed (the zero value until then).
 func (f *Shell) Appearance() desktop.Appearance {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.appearance
 }
 
-// SetReduceTransparency plays the user flipping the accessibility
-// setting: Appearance() changes and WindowConfig.OnAppearance fires on
-// a goroutine, the way the NSWorkspace observer reports on darwin.
+// SetReduceTransparency plays the user flipping Reduce Transparency; OnAppearance fires on a goroutine.
 func (f *Shell) SetReduceTransparency(on bool) {
 	f.mu.Lock()
 	ap := desktop.Appearance{ReduceTransparency: on}
@@ -154,20 +138,17 @@ func (f *Shell) SetReduceTransparency(on bool) {
 	cb := f.runCfg.OnAppearance
 	f.mu.Unlock()
 	if cb != nil {
+		//gofastr:allow(recovercallback) test double simulating the OS: an app callback that panics must fail the test loudly, not be swallowed
 		go cb(ap)
 	}
 }
 
-// FocusWindow plays the OS making window id key: the frame changes and
-// WindowConfig.OnWindowFocus fires on a goroutine, the way
-// windowDidBecomeKey: reports.
+// FocusWindow plays the OS making window id key: the frame changes and WindowConfig.OnWindowFocus fires on a goroutine, the way windowDidBecomeKey: reports.
 func (f *Shell) FocusWindow(id string) { f.fireWindowActivity(id, true) }
 
 // BlurWindow plays the window resigning key (windowDidResignKey:).
 func (f *Shell) BlurWindow(id string) { f.fireWindowActivity(id, false) }
 
-// fireWindowActivity snapshots the callback under the lock and fires
-// it on a goroutine; nil ids fire nothing (no such window).
 func (f *Shell) fireWindowActivity(id string, focus bool) {
 	f.mu.Lock()
 	w := f.openWindows[id]
@@ -177,16 +158,16 @@ func (f *Shell) fireWindowActivity(id string, focus bool) {
 		return
 	}
 	if focus && focusCB != nil {
+		//gofastr:allow(recovercallback) test double simulating the OS: an app callback that panics must fail the test loudly, not be swallowed
 		go focusCB(id)
 	}
 	if !focus && blurCB != nil {
+		//gofastr:allow(recovercallback) test double simulating the OS: an app callback that panics must fail the test loudly, not be swallowed
 		go blurCB(id)
 	}
 }
 
-// SidebarWidthOf returns the sidebar zone window id carries right now
-// (0 when there is no such window), the fact the darwin WindowState
-// reads off the live zone view.
+// SidebarWidthOf returns the sidebar zone window id carries right now (0 when there is no such window), the fact the darwin WindowState reads off the live zone view.
 func (f *Shell) SidebarWidthOf(id string) int {
 	f.mu.Lock()
 	w := f.openWindows[id]
@@ -197,9 +178,7 @@ func (f *Shell) SidebarWidthOf(id string) int {
 	return w.SidebarWidth()
 }
 
-// FireOnSettings invokes the WindowConfig.OnSettings callback the
-// battery installed (the native shells fire it from the app menu's
-// Settings item and any RoleSettings row).
+// FireOnSettings invokes the WindowConfig.OnSettings callback the battery installed.
 func (f *Shell) FireOnSettings() {
 	f.mu.Lock()
 	onSettings := f.runCfg.OnSettings
@@ -210,7 +189,6 @@ func (f *Shell) FireOnSettings() {
 	}
 }
 
-// Quit implements desktop.Shell.
 func (f *Shell) Quit() { f.quitOnce.Do(func() { close(f.quitCh) }) }
 
 // Main implements desktop.Shell: no UI thread exists, so fn runs inline.
@@ -219,7 +197,6 @@ func (f *Shell) Main(fn func()) error {
 	return nil
 }
 
-// Prompt implements desktop.Shell. With no scripted decisions it denies.
 func (f *Shell) Prompt(ctx context.Context, req desktop.PermissionRequest) (desktop.Decision, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -238,13 +215,12 @@ func (f *Shell) Prompt(ctx context.Context, req desktop.PermissionRequest) (desk
 // Clipboard implements desktop.Shell (the Shell is every surface).
 func (f *Shell) Clipboard() desktop.Clipboard { return f }
 
-// Dialogs implements desktop.Shell.
 func (f *Shell) Dialogs() desktop.Dialogs { return f }
 
-// Notifier implements desktop.Shell.
+func (f *Shell) FileManager() desktop.FileManager { return f }
+
 func (f *Shell) Notifier() desktop.Notifier { return f }
 
-// ReadText implements desktop.Clipboard.
 func (f *Shell) ReadText(context.Context) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -252,7 +228,6 @@ func (f *Shell) ReadText(context.Context) (string, error) {
 	return f.clipText, nil
 }
 
-// WriteText implements desktop.Clipboard.
 func (f *Shell) WriteText(_ context.Context, text string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -260,7 +235,6 @@ func (f *Shell) WriteText(_ context.Context, text string) error {
 	return nil
 }
 
-// OpenFile implements desktop.Dialogs.
 func (f *Shell) OpenFile(_ context.Context, _ desktop.OpenOptions) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -268,7 +242,6 @@ func (f *Shell) OpenFile(_ context.Context, _ desktop.OpenOptions) ([]string, er
 	return f.openFileResult, f.openFileErr
 }
 
-// SaveFile implements desktop.Dialogs.
 func (f *Shell) SaveFile(_ context.Context, _ desktop.SaveOptions) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -276,7 +249,6 @@ func (f *Shell) SaveFile(_ context.Context, _ desktop.SaveOptions) (string, erro
 	return f.saveFileResult, f.saveFileErr
 }
 
-// OpenFolder implements desktop.Dialogs.
 func (f *Shell) OpenFolder(_ context.Context) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -284,7 +256,36 @@ func (f *Shell) OpenFolder(_ context.Context) (string, error) {
 	return f.folderResult, f.folderErr
 }
 
-// Show implements desktop.Notifier.
+// FileManagerCall records one path the shell showed in the file manager.
+type FileManagerCall struct {
+	Method string // "Reveal" or "ShowFolder"
+	Path   string // the clean path shown
+}
+
+// Reveal implements desktop.FileManager: the path check every real shell makes, then a record.
+func (f *Shell) Reveal(_ context.Context, path string) error {
+	return f.showInFileManager("Reveal", path, false)
+}
+
+// ShowFolder implements desktop.FileManager like Reveal, for a folder.
+func (f *Shell) ShowFolder(_ context.Context, path string) error {
+	return f.showInFileManager("ShowFolder", path, true)
+}
+
+func (f *Shell) showInFileManager(method, path string, folder bool) error {
+	path, err := desktop.CheckFileManagerPath(path, folder)
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fileManagerErr != nil {
+		return f.fileManagerErr
+	}
+	f.fileManagerCalls = append(f.fileManagerCalls, FileManagerCall{Method: method, Path: path})
+	return nil
+}
+
 func (f *Shell) Show(_ context.Context, n desktop.Notification) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -292,22 +293,20 @@ func (f *Shell) Show(_ context.Context, n desktop.Notification) error {
 		return f.notifyErr
 	}
 	f.notifications = append(f.notifications, n)
+	f.onScreen = append(f.onScreen, n)
 	return nil
 }
 
-// Compile-time interface checks.
 var (
-	_ desktop.Shell     = (*Shell)(nil)
-	_ desktop.Window    = (*Window)(nil)
-	_ desktop.Clipboard = (*Shell)(nil)
-	_ desktop.Dialogs   = (*Shell)(nil)
-	_ desktop.Notifier  = (*Shell)(nil)
+	_ desktop.Shell       = (*Shell)(nil)
+	_ desktop.Window      = (*Window)(nil)
+	_ desktop.Clipboard   = (*Shell)(nil)
+	_ desktop.Dialogs     = (*Shell)(nil)
+	_ desktop.FileManager = (*Shell)(nil)
+	_ desktop.Notifier    = (*Shell)(nil)
 )
 
-// ----- scripting -----------------------------------------------------------
-
-// Window returns the fake window with the given id ("main" for the one
-// Run created, else the id OpenWindow received), or nil.
+// Window returns the fake window with the given id ("main" for the one Run created, else the id OpenWindow received), or nil.
 func (f *Shell) Window(id string) *Window {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -384,14 +383,19 @@ func (f *Shell) SetOpenFolder(path string, err error) {
 	f.folderResult, f.folderErr = path, err
 }
 
+// SetFileManagerErr makes Reveal and ShowFolder return err instead of recording.
+func (f *Shell) SetFileManagerErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fileManagerErr = err
+}
+
 // SetNotifyErr makes Show return err instead of recording.
 func (f *Shell) SetNotifyErr(err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.notifyErr = err
 }
-
-// ----- assertions ----------------------------------------------------------
 
 // Prompts returns every PermissionRequest Prompt saw.
 func (f *Shell) Prompts() []desktop.PermissionRequest {
@@ -433,4 +437,11 @@ func (f *Shell) DialogCalls() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.dialogCalls
+}
+
+// FileManagerCalls returns every path the file manager was shown, in order.
+func (f *Shell) FileManagerCalls() []FileManagerCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]FileManagerCall{}, f.fileManagerCalls...)
 }

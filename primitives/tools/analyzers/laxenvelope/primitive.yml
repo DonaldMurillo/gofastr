@@ -1,0 +1,99 @@
+primitive: tools.analyzers.laxenvelope
+summary: The laxenvelope analyzer, which holds a type's strict-decode contract on every site that decodes it, since stdlib json keeps the last duplicate key and folds key case where a first-occurrence parser reads the first.
+code:
+  - internal/analyzers/laxenvelope/
+invariants:
+  - id: strict-and-lax-spellings
+    rule: A strict decode is a call of a function named UnmarshalStrict or DecodeStrict from any package with the destination second, options allowed only into a variadic third parameter; a lax decode is json.Unmarshal or a *json.Decoder Decode.
+    enforced_by:
+      - test: internal/analyzers/laxenvelope.TestLaxEnvelope
+  - id: same-package-lax-decode
+    rule: A lax decode of a type this package also decodes strictly is reported.
+    enforced_by:
+      - test: internal/analyzers/laxenvelope.TestLaxEnvelope
+  - id: cross-package-lax-decode
+    rule: A lax decode of a type another package decodes strictly is reported, found through the package fact every strict package exports (its own types included) or, for a module type no fact covers, through the module source index.
+    enforced_by:
+      - test: internal/analyzers/laxenvelope.TestLaxEnvelope
+  - id: closure-destinations-resolve-at-call-sites
+    rule: A lax decode into the any parameter of a function literal assigned to a plain identifier is judged by the types passed at that identifier's call sites in the file.
+    enforced_by:
+      - test: internal/analyzers/laxenvelope.TestLaxEnvelope
+  - id: module-index-reads-production-source
+    rule: The module index reads non-test .go files through sourcewalk, so it skips testdata, nested modules, vendor, node_modules, dist, bin, build, tmp and names starting with . or _, follows a linked directory under the link's path, and records strict decodes whose destination is declared with an import-qualified type.
+    enforced_by:
+      - test: internal/analyzers/laxenvelope.TestBuildIndexSkipsUnderscoreDirs
+      - test: internal/analyzers/laxenvelope.TestBuildIndexWalksLikeSourcewalk
+  - id: index-resolves-qualified-names-per-function
+    rule: The module index resolves a strict decode's destination name only through declarations in the same function (a var, parameter, result or composite-literal initializer), a function literal seeing its enclosing function's names and its own parameters, and records only an import-qualified type; a bare T of the file's own package is not indexed, and declaring a name with such a type hides any earlier binding of it.
+    enforced_by:
+      - test: internal/analyzers/laxenvelope.TestBuildIndexResolvesQualifiedNamesPerFunction
+  - id: raw-message-one-level-down
+    rule: A lax decode of a json.RawMessage field of an envelope this package decodes strictly is reported when the destination is a struct, map, slice, array or interface, unless the package passes that Type.Field to CheckObjectKeys and keeps its result.
+    enforced_by:
+      - test: internal/analyzers/laxenvelope.TestLaxEnvelope
+  - id: top-level-walk-one-level-short
+    rule: CheckTopLevelKeys(b) followed in the same function by json.Unmarshal(b, dst) is reported when dst, or an argument passed for it at a package-local call site, is a struct with a nested struct, map, composite slice or array, interface or json.RawMessage field, unless the function also calls CheckObjectKeys on b and keeps its result.
+    enforced_by:
+      - test: internal/analyzers/laxenvelope.TestLaxEnvelope
+  - id: a-discarded-walk-earns-no-credit
+    rule: A CheckObjectKeys call as a bare statement, under go or defer, or assigned only to _ credits nothing in either arm.
+    enforced_by:
+      - test: internal/analyzers/laxenvelope.TestLaxEnvelope
+  - id: test-files-decide-nothing
+    rule: _test.go files are neither checked nor counted as strict sites.
+    enforced_by:
+      - test: internal/analyzers/laxenvelope.TestLaxEnvelope
+      - test: internal/analyzers/laxenvelope.TestBuildIndexSkipsUnderscoreDirs
+decisions:
+  - id: strictness-belongs-to-the-type
+    date: 2026-11-29
+    status: accepted
+    decision: A type decoded strictly anywhere in the module must be decoded strictly everywhere, across packages that never import each other.
+    rejected:
+      - option: Hold the contract inside one package only.
+        why: kiln/agent fed kiln/protocol structs through a bare json.Unmarshal while kiln/chat decoded the same types strictly, and the two packages share no import edge.
+    upholds: [cross-package-lax-decode]
+  - id: index-only-when-needed
+    date: 2026-11-29
+    status: accepted
+    decision: The module index is built only when a lax decode targets a module type that neither this package nor an imported fact already settles, and then once per module root per process.
+    rejected:
+      - option: Build the index for every package.
+        why: go vet runs one process per package, so an unconditional walk of the module would run for every package in the tree.
+    upholds: [cross-package-lax-decode]
+  - id: named-any-helpers-are-not-resolved
+    date: 2026-11-29
+    status: accepted
+    decision: Arm a resolves an any destination only for function literals, and leaves a named helper that decodes into its any parameter to arm c's CheckTopLevelKeys pairing.
+    rejected:
+      - option: Resolve every named helper's any parameter at its call sites.
+        why: Generic decode helpers such as crud's UnmarshalStrict(raw, v any) have no concrete type at the decode itself, and the red probe lives in the arm c pairing.
+    upholds: [closure-destinations-resolve-at-call-sites]
+  - id: index-walks-like-sourcewalk
+    date: 2026-11-30
+    status: accepted
+    decision: The module index takes sourcewalk's directory set and link handling rather than keeping its own.
+    rejected:
+      - option: Walk with filepath.WalkDir and skip only testdata, _ and . directories.
+        why: Every other source walk in the repo goes through sourcewalk, so a second skip list would drift, and no package of this module sits under bin, build or tmp.
+    revisit_if: A module package lives under a directory sourcewalk excludes, whose strict decodes the index would then miss.
+    upholds: [module-index-reads-production-source]
+  - id: bare-own-types-are-not-indexed
+    date: 2026-11-30
+    status: accepted
+    decision: The module index skips a strict decode into a bare T of the file's own package.
+    rejected:
+      - option: Index it under the file's own import path.
+        why: A package can hold a value of T only by depending on T's package, and the package fact that package exports reaches every dependent, unexported T included, so the index would add nothing.
+    upholds: [index-resolves-qualified-names-per-function]
+  - id: index-names-are-per-function
+    date: 2026-11-30
+    status: accepted
+    decision: The index's name-to-type map is cleared at each function. A function literal starts from a copy of the enclosing names, adds its parameters, and the enclosing names come back when it ends; a declaration whose type is not indexed removes the name.
+    rejected:
+      - option: One name-to-type map for the whole file.
+        why: Declarations are local (kiln/chat declares var args protocol.WorldGetArgs inside its dispatch switch), so a file-scoped map glued two functions' same-named locals together and credited one function's strict decode to the other's type.
+      - option: Clear the map at each function literal too.
+        why: A closure then wiped the enclosing function's names for the statements after it, so f := func() {} ahead of a strict decode left the decode unindexed (found in review of PR 955; the bug predates the stack).
+    upholds: [index-resolves-qualified-names-per-function]

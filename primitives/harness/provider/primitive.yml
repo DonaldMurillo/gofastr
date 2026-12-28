@@ -1,0 +1,60 @@
+primitive: harness.provider
+summary: The Provider interface the harness engine talks to language models through, its canonical request and stream-event types, the shared token estimate and the static pricing table.
+code:
+  - framework/experimental/harness/provider/doc.go
+  - framework/experimental/harness/provider/provider.go
+  - framework/experimental/harness/provider/cache_attrib.go
+  - framework/experimental/harness/provider/estimate.go
+  - framework/experimental/harness/provider/pricing.go
+  - framework/experimental/harness/provider/zai_catalog.go
+  - framework/experimental/harness/provider/testdata/
+  - framework/experimental/harness/provider/providertest/
+docs:
+  - framework/docs/content/harness-architecture.md
+on_change:
+  - A new provider adds a case to PricingForModel when it has no catalog that carries prices, and runs providertest.AssertStreamingParse from its own tests.
+invariants:
+  - id: estimate-four-bytes-per-token
+    rule: EstimateTokens counts the bytes of text blocks, tool-use names and inputs and tool-result text, and divides by four rounding up, so a partial token counts as one.
+    enforced_by:
+      - test: framework/experimental/harness/provider.TestEstimateTokens
+  - id: usd-prices-every-token-class
+    rule: USDForUsage prices input, output, cache-read and cache-write tokens each at their own per-million rate, and a zero Pricing costs nothing.
+    enforced_by:
+      - test: framework/experimental/harness/provider.TestUSDForUsage_Math
+      - test: framework/experimental/harness/provider.TestSweepUSDPricesCacheWrites
+      - test: framework/experimental/harness/provider.TestUSDForUsage_ZeroPricingZeroCost
+  - id: unknown-model-has-no-price
+    rule: PricingForModel returns false for a provider and model pair absent from its static table.
+    enforced_by:
+      - test: framework/experimental/harness/provider.TestPricingForModel_UnknownReturnsFalse
+      - test: framework/experimental/harness/provider.TestPricingForModel_KnownProviders
+  - id: zai-table-matches-openrouter
+    rule: Every ZAIModels row equals its z-ai/ row in testdata/openrouter-zai-models.json (name, context, max output, tools, reasoning, image input, prompt, completion and cache-read price), and every z-ai/ row but the :batch and -legal variants has a ZAIModels row, so a refresh replaces the testdata and the table together.
+    enforced_by:
+      - test: framework/experimental/harness/provider.TestZAICatalogMatchesOpenRouterSnapshot
+decisions:
+  - id: estimate-instead-of-tokenizer
+    date: 2026-11-18
+    status: accepted
+    decision: Both adapters answer TokenCount with the shared four-bytes-per-token estimate.
+    rejected:
+      - option: Call a tokenization endpoint or bundle a tokenizer.
+        why: Neither OpenRouter nor ZAI exposes a tokenization endpoint, and the harness bundles no model SDK.
+    revisit_if: A provider ships a tokenization endpoint, or compaction triggers too late because the estimate undercounts.
+    upholds: [estimate-four-bytes-per-token]
+  - id: static-pricing-only-where-no-catalog-prices
+    date: 2026-11-18
+    status: accepted
+    decision: The static pricing table covers ZAI only, at the rates in ZAIModels; OpenRouter prices come from its /models catalog.
+    rejected:
+      - option: A static table for OpenRouter models.
+        why: OpenRouter fronts dozens of upstream models whose prices change, and its catalog already carries them.
+    upholds: [unknown-model-has-no-price]
+  - id: adapters-configure-the-shared-client
+    date: 2026-11-30
+    status: accepted
+    decision: openrouter's and zai's Chat each build an openai.Client literal from their own base URL, key, HTTP client, name and headers; these are not twins, since the wire format is already one client and what each literal holds is exactly where the adapters differ.
+    rejected:
+      - option: A shared constructor taking the five values as arguments.
+        why: It replaces a five-field literal with a five-argument call and shares no rule.

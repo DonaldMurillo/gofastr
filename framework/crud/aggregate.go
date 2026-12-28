@@ -2,9 +2,12 @@ package crud
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"math/big"
 	"strconv"
+	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -12,10 +15,9 @@ import (
 )
 
 // ErrAggregateMasked refuses an aggregate read under WithReadHooks on an
-// entity with AfterList hooks. Those hooks mask rows after the query; a
-// total the database computes never passes through them, so it could
-// count what they hide. Read the rows through ListAll instead.
-var ErrAggregateMasked = errors.New("crud: an aggregate cannot pass through AfterList hooks")
+// entity with AfterList hooks, or over a field with a Mask. Read the rows
+// through ListAll instead.
+var ErrAggregateMasked = errors.New("crud: an aggregate cannot pass through AfterList hooks or a field Mask")
 
 // GroupCount is one group GroupCountAll returns: a stored value of the
 // field (nil for NULL) and how many rows hold it.
@@ -25,9 +27,9 @@ type GroupCount struct {
 }
 
 // SumAll returns SUM(field) over the rows ListAll(ctx, opts) would read,
-// computed by the database: every match, not a page. The total is the
-// database's own decimal text ("0" when no row matches), so a Decimal
-// column sums without float rounding where the database keeps it exact.
+// over every match, not a page. The total is decimal text ("0" when no
+// row matches). Int and Decimal totals use exact arithmetic on
+// Postgres and SQLite.
 // field names a visible Int, Float or Decimal column. opts takes the
 // filters and Search; Fields, Sorts, Limit, Offset and Includes are
 // refused, since an aggregate reads every match.
@@ -44,9 +46,16 @@ func (ch *CrudHandler) SumAll(ctx context.Context, field string, opts ListOption
 		return "", err
 	}
 	inner, args := qb.Build()
+	sqlite := !ch.onPostgres(ctx)
+	if f.Type == schema.Decimal && sqlite {
+		return ch.sumDecimalRows(ctx, inner, args)
+	}
 	var total any
 	stmt := "SELECT SUM(" + query.QuoteFolded(col) + ") FROM (" + inner + ") AS agg_src"
 	if err := ch.conn(ctx).QueryRowContext(ctx, stmt, args...).Scan(&total); err != nil {
+		if f.Type == schema.Int && sqlite && strings.Contains(err.Error(), "integer overflow") {
+			return ch.sumIntRows(ctx, inner, args)
+		}
 		return "", err
 	}
 	switch v := total.(type) {
@@ -63,6 +72,63 @@ func (ch *CrudHandler) SumAll(ctx context.Context, field string, opts ListOption
 	default:
 		return "", fmt.Errorf("SumAll: unexpected %T from the database", total)
 	}
+}
+
+func (ch *CrudHandler) sumIntRows(ctx context.Context, statement string, args []any) (string, error) {
+	rows, err := ch.conn(ctx).QueryContext(ctx, statement, args...)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	var total, value big.Int
+	var stored sql.NullInt64
+	for rows.Next() {
+		if err := rows.Scan(&stored); err != nil {
+			return "", err
+		}
+		if stored.Valid {
+			total.Add(&total, value.SetInt64(stored.Int64))
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	return total.String(), nil
+}
+
+func (ch *CrudHandler) sumDecimalRows(ctx context.Context, statement string, args []any) (string, error) {
+	rows, err := ch.conn(ctx).QueryContext(ctx, statement, args...)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	total := new(big.Rat)
+	for rows.Next() {
+		var stored any
+		if err := rows.Scan(&stored); err != nil {
+			return "", err
+		}
+		if stored == nil {
+			continue
+		}
+		text, ok := decimalText(stored).(string)
+		if !ok || !schema.DecimalExponentFits(text) {
+			return "", fmt.Errorf("SumAll: invalid stored decimal %v", stored)
+		}
+		value, ok := new(big.Rat).SetString(text)
+		if !ok {
+			return "", fmt.Errorf("SumAll: invalid stored decimal %q", text)
+		}
+		total.Add(total, value)
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	precision, exact := total.FloatPrec()
+	if !exact {
+		return "", fmt.Errorf("SumAll: stored values do not sum to a finite decimal")
+	}
+	return total.FloatString(precision), nil
 }
 
 // GroupCountAll counts the rows ListAll(ctx, opts) would read per stored
@@ -84,7 +150,7 @@ func (ch *CrudHandler) GroupCountAll(ctx context.Context, field string, opts Lis
 	}
 	inner, args := qb.Build()
 	q := query.QuoteFolded(col)
-	stmt := "SELECT " + q + ", COUNT(*) FROM (" + inner + ") AS agg_src GROUP BY " + q + " ORDER BY " + q
+	stmt := "SELECT " + q + ", COUNT(*) FROM (" + inner + ") AS agg_src GROUP BY " + q + " ORDER BY " + query.OrderTerm(q, "", ch.pinsNulls(ctx, col))
 	if limit > 0 {
 		stmt += " LIMIT " + strconv.Itoa(limit)
 	}
@@ -99,8 +165,6 @@ func (ch *CrudHandler) GroupCountAll(ctx context.Context, field string, opts Lis
 		if err := rows.Scan(&g.Value, &g.Count); err != nil {
 			return nil, err
 		}
-		// The value a list read would carry: a bool column reads true or
-		// false, not SQLite's 1 or 0, and a decimal column its text.
 		g.Value = convertDatabaseValue(g.Value, f.Type == schema.Bool)
 		if f.Type == schema.Decimal {
 			g.Value = decimalText(g.Value)
@@ -113,9 +177,8 @@ func (ch *CrudHandler) GroupCountAll(ctx context.Context, field string, opts Lis
 	return out, rows.Err()
 }
 
-// aggregateField resolves field (its column or wire name) to a visible
-// field whose type ok accepts. It refuses the ListOptions an aggregate
-// cannot honor, and an aggregate AfterList hooks would mask.
+// aggregateField resolves field, by column or wire name, to a visible
+// field whose type ok accepts.
 func (ch *CrudHandler) aggregateField(ctx context.Context, op, field string, opts ListOptions, ok func(schema.FieldType) bool) (schema.Field, error) {
 	if len(opts.Fields) > 0 || len(opts.Sorts) > 0 || opts.Limit != 0 || opts.Offset != 0 || len(opts.Includes) > 0 {
 		return schema.Field{}, fmt.Errorf("%s: Fields, Sorts, Limit, Offset and Includes do not apply to an aggregate", op)
@@ -123,12 +186,17 @@ func (ch *CrudHandler) aggregateField(ctx context.Context, op, field string, opt
 	if readHooksEnabled(ctx) && ch.Hooks != nil && len(ch.Hooks.HooksFor(hook.AfterList)) > 0 {
 		return schema.Field{}, fmt.Errorf("%s: %w", op, ErrAggregateMasked)
 	}
-	for _, f := range ch.snapshotFields() {
-		if f.Name != field && (f.WireName == "" || f.WireName != field) {
+	snap := ch.snapshot()
+	wireColumn := snap.columnOfWire[field]
+	for _, f := range snap.fields {
+		if f.Name != field && f.Name != wireColumn {
 			continue
 		}
 		if f.Hidden {
 			break
+		}
+		if f.Mask != nil && readHooksEnabled(ctx) {
+			return schema.Field{}, fmt.Errorf("%s: %w", op, ErrAggregateMasked)
 		}
 		if !ok(f.Type) {
 			return schema.Field{}, fmt.Errorf("%s: field %q cannot be aggregated this way", op, field)

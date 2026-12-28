@@ -2,85 +2,146 @@ package i18nui
 
 import "github.com/DonaldMurillo/gofastr/core/i18n"
 
-// The entity list's chrome. See entity.go.
 var (
-	EntityEmpty     = i18n.Define("ui.entity.empty", "No {{entity}} yet")
-	EntityAdd       = i18n.Define("ui.entity.add", "Add {{entity}}")
-	EntityEmptyBody = i18n.Define("ui.entity.emptyBody", "They will appear here once created.")
-	// A list narrowed to nothing: a search, filter or facet that matches
-	// no row, or a view that holds none.
-	EntityNoMatch       = i18n.Define("ui.entity.noMatch", "No {{entity}} match")
-	EntityNoMatchBody   = i18n.Define("ui.entity.noMatchBody", "Try another search, or clear the filters.")
-	EntityClearSearch   = i18n.Define("ui.entity.clearSearch", "Clear search and filters")
-	EntityViewEmpty     = i18n.Define("ui.entity.viewEmpty", "No {{entity}} in this view")
-	EntityViewEmptyBody = i18n.Define("ui.entity.viewEmptyBody", "The other views may hold some.")
-	EntityCount         = i18n.Define("ui.entity.count", "{{count}} {{entity}}")
-	EntityCountOne      = i18n.Define("ui.entity.countOne", "1 {{entity}}")
-	EntitySearch        = i18n.Define("ui.entity.search", "Search {{entity}}")
-	EntityViewAll       = i18n.Define("ui.entity.viewAll", "All")
-	EntityRowActions    = i18n.Define("ui.entity.rowActions", "Actions for {{title}}")
-	EntityPageSize      = i18n.Define("ui.entity.pageSize", "Rows per page")
-	EntityRange         = i18n.Define("ui.entity.range", "{{from}}–{{to}} of {{total}}")
-	EntityViews         = i18n.Define("ui.entity.views", "Views")
-	// EntityFilterInvalidTitle and Body draw the callout when ?filter=
-	// text does not parse: the list still renders, without the filter.
-	EntityFilterInvalidTitle = i18n.Define("ui.entity.filterInvalid", "Filter not applied")
-	EntityFilterInvalidBody  = i18n.Define("ui.entity.filterInvalidBody", "The filter could not be applied. Check its text and try again.")
+	EntityEmpty     i18n.Phrase
+	EntityAdd       i18n.Phrase
+	EntityEmptyBody i18n.Phrase
 
-	// The query box: the filter typed by hand.
-	EntityQueryBoxField = i18n.Define("ui.entity.queryBoxField", "Filter expression")
-	// The filter rows: the group, each row's three controls and the
-	// operators' names.
-	EntityInlineEdit     = i18n.Define("ui.entity.inlineEdit", "Edit {{field}} of {{title}}")
-	EntityInlineEditHint = i18n.Define("ui.entity.inlineEditHint", "Select a value to edit it in place.")
-	EntityLayout         = i18n.Define("ui.entity.layout", "Layout")
-	EntityLayoutTable    = i18n.Define("ui.entity.layoutTable", "Table")
-	EntityLayoutCards    = i18n.Define("ui.entity.layoutCards", "Cards")
-	EntityFilterRows     = i18n.Define("ui.entity.filterRows", "Filter where")
-	EntityFilterRowField = i18n.Define("ui.entity.filterRowField", "Field")
-	EntityFilterRowOp    = i18n.Define("ui.entity.filterRowOp", "Operator")
-	EntityFilterRowValue = i18n.Define("ui.entity.filterRowValue", "Value")
-	EntityFilterOpEq     = i18n.Define("ui.entity.filterOpEq", "is")
-	EntityFilterOpNe     = i18n.Define("ui.entity.filterOpNe", "is not")
-	EntityFilterOpLike   = i18n.Define("ui.entity.filterOpLike", "contains")
-	EntityFilterOpGt     = i18n.Define("ui.entity.filterOpGt", "more than")
-	EntityFilterOpLt     = i18n.Define("ui.entity.filterOpLt", "less than")
-	EntityFilterOpGte    = i18n.Define("ui.entity.filterOpGte", "at least")
-	EntityFilterOpLte    = i18n.Define("ui.entity.filterOpLte", "at most")
-	// The help is one line; the reference under the field labels its
-	// rows: an example from the entity's own fields (left out when none
-	// fits), the operators, the joining words and the fields.
-	EntityQueryBoxHelp      = i18n.Define("ui.entity.queryBoxHelp", "Compare a field with a value. Quote text.")
-	EntityQueryBoxExample   = i18n.Define("ui.entity.queryBoxExample", "Example")
-	EntityQueryBoxOperators = i18n.Define("ui.entity.queryBoxOperators", "Operators")
-	EntityQueryBoxJoin      = i18n.Define("ui.entity.queryBoxJoin", "Join")
-	EntityQueryBoxFields    = i18n.Define("ui.entity.queryBoxFields", "Fields")
+	EntityNoMatch       i18n.Phrase
+	EntityNoMatchBody   i18n.Phrase
+	EntityClearSearch   i18n.Phrase
+	EntityViewEmpty     i18n.Phrase
+	EntityViewEmptyBody i18n.Phrase
+	EntityCount         i18n.Phrase
+	EntityCountOne      i18n.Phrase
+	EntitySearch        i18n.Phrase
+	EntityViewAll       i18n.Phrase
+	EntityRowActions    i18n.Phrase
+	EntityPageSize      i18n.Phrase
+	EntityRange         i18n.Phrase
+	EntityViews         i18n.Phrase
 
-	// The columns menu.
-	EntityColumns = i18n.Define("ui.entity.columns", "Columns")
+	EntityFilterInvalidTitle i18n.Phrase
+	EntityFilterInvalidBody  i18n.Phrase
 
-	// The trash view.
-	EntityViewDeleted      = i18n.Define("ui.entity.viewDeleted", "Deleted")
-	EntityDeletedEmpty     = i18n.Define("ui.entity.deletedEmpty", "No deleted {{entity}} yet")
-	EntityDeletedEmptyBody = i18n.Define("ui.entity.deletedEmptyBody", "Rows you delete will appear here until they are restored or deleted permanently.")
-	EntityRestore          = i18n.Define("ui.entity.restore", "Restore")
-	EntityPurge            = i18n.Define("ui.entity.purge", "Delete permanently")
-	EntityPurgeTitle       = i18n.Define("ui.entity.purgeTitle", "Delete this {{entity}} permanently?")
-	EntityPurgeConfirm     = i18n.Define("ui.entity.purgeConfirm", "It leaves the trash and cannot be restored.")
-	EntityRestored         = i18n.Define("ui.entity.restored", "{{entity}} restored")
-	EntityPurged           = i18n.Define("ui.entity.purged", "{{entity}} deleted permanently")
-	EntityRestoreFailed    = i18n.Define("ui.entity.restoreFailed", "Could not restore.")
-	EntityPurgeFailed      = i18n.Define("ui.entity.purgeFailed", "Could not delete permanently.")
+	EntityQueryBoxField i18n.Phrase
 
-	// Saved views.
-	EntitySavedGoneTitle     = i18n.Define("ui.entity.savedGone", "This view no longer applies")
-	EntitySavedGoneBody      = i18n.Define("ui.entity.savedGoneBody", "Its filter or columns no longer match this list. Showing every row instead.")
-	EntitySavedViews         = i18n.Define("ui.entity.savedViews", "Saved views")
-	EntitySavedName          = i18n.Define("ui.entity.savedName", "View name")
-	EntitySavedSave          = i18n.Define("ui.entity.savedSave", "Save view")
-	EntitySavedDelete        = i18n.Define("ui.entity.savedDelete", "Delete view")
-	EntitySavedDeleteTitle   = i18n.Define("ui.entity.savedDeleteTitle", "Delete this saved view?")
-	EntitySavedDeleteConfirm = i18n.Define("ui.entity.savedDeleteConfirm", "The view's filters and columns go; the records stay.")
-	EntitySavedSaved         = i18n.Define("ui.entity.savedSaved", "View saved.")
-	EntitySavedDeleted       = i18n.Define("ui.entity.savedDeleted", "View deleted.")
+	EntityInlineEdit     i18n.Phrase
+	EntityInlineEditHint i18n.Phrase
+	EntityLayout         i18n.Phrase
+	EntityLayoutTable    i18n.Phrase
+	EntityLayoutCards    i18n.Phrase
+	EntityFilterRows     i18n.Phrase
+	EntityFilterRowField i18n.Phrase
+	EntityFilterRowOp    i18n.Phrase
+	EntityFilterRowValue i18n.Phrase
+	EntityFilterOpEq     i18n.Phrase
+	EntityFilterOpNe     i18n.Phrase
+	EntityFilterOpLike   i18n.Phrase
+	EntityFilterOpGt     i18n.Phrase
+	EntityFilterOpLt     i18n.Phrase
+	EntityFilterOpGte    i18n.Phrase
+	EntityFilterOpLte    i18n.Phrase
+
+	EntityQueryBoxHelp      i18n.Phrase
+	EntityQueryBoxExample   i18n.Phrase
+	EntityQueryBoxOperators i18n.Phrase
+	EntityQueryBoxJoin      i18n.Phrase
+	EntityQueryBoxFields    i18n.Phrase
+
+	EntityColumns i18n.Phrase
+
+	EntityViewDeleted      i18n.Phrase
+	EntityDeletedEmpty     i18n.Phrase
+	EntityDeletedEmptyBody i18n.Phrase
+	EntityRestore          i18n.Phrase
+	EntityPurge            i18n.Phrase
+	EntityPurgeTitle       i18n.Phrase
+	EntityPurgeConfirm     i18n.Phrase
+	EntityRestored         i18n.Phrase
+	EntityPurged           i18n.Phrase
+	EntityRestoreFailed    i18n.Phrase
+	EntityPurgeFailed      i18n.Phrase
+
+	EntitySavedGoneTitle     i18n.Phrase
+	EntitySavedGoneBody      i18n.Phrase
+	EntitySavedViews         i18n.Phrase
+	EntitySavedName          i18n.Phrase
+	EntitySavedSave          i18n.Phrase
+	EntitySavedDelete        i18n.Phrase
+	EntitySavedDeleteTitle   i18n.Phrase
+	EntitySavedDeleteConfirm i18n.Phrase
+	EntitySavedSaved         i18n.Phrase
+	EntitySavedDeleted       i18n.Phrase
 )
+
+func init() {
+	i18n.DefineTable(phraseDsts_entity_list[:], packedPhrases_entity_list)
+}
+
+var phraseDsts_entity_list = [...]*i18n.Phrase{
+	&EntityEmpty,
+	&EntityAdd,
+	&EntityEmptyBody,
+	&EntityNoMatch,
+	&EntityNoMatchBody,
+	&EntityClearSearch,
+	&EntityViewEmpty,
+	&EntityViewEmptyBody,
+	&EntityCount,
+	&EntityCountOne,
+	&EntitySearch,
+	&EntityViewAll,
+	&EntityRowActions,
+	&EntityPageSize,
+	&EntityRange,
+	&EntityViews,
+	&EntityFilterInvalidTitle,
+	&EntityFilterInvalidBody,
+	&EntityQueryBoxField,
+	&EntityInlineEdit,
+	&EntityInlineEditHint,
+	&EntityLayout,
+	&EntityLayoutTable,
+	&EntityLayoutCards,
+	&EntityFilterRows,
+	&EntityFilterRowField,
+	&EntityFilterRowOp,
+	&EntityFilterRowValue,
+	&EntityFilterOpEq,
+	&EntityFilterOpNe,
+	&EntityFilterOpLike,
+	&EntityFilterOpGt,
+	&EntityFilterOpLt,
+	&EntityFilterOpGte,
+	&EntityFilterOpLte,
+	&EntityQueryBoxHelp,
+	&EntityQueryBoxExample,
+	&EntityQueryBoxOperators,
+	&EntityQueryBoxJoin,
+	&EntityQueryBoxFields,
+	&EntityColumns,
+	&EntityViewDeleted,
+	&EntityDeletedEmpty,
+	&EntityDeletedEmptyBody,
+	&EntityRestore,
+	&EntityPurge,
+	&EntityPurgeTitle,
+	&EntityPurgeConfirm,
+	&EntityRestored,
+	&EntityPurged,
+	&EntityRestoreFailed,
+	&EntityPurgeFailed,
+	&EntitySavedGoneTitle,
+	&EntitySavedGoneBody,
+	&EntitySavedViews,
+	&EntitySavedName,
+	&EntitySavedSave,
+	&EntitySavedDelete,
+	&EntitySavedDeleteTitle,
+	&EntitySavedDeleteConfirm,
+	&EntitySavedSaved,
+	&EntitySavedDeleted,
+}
+
+const packedPhrases_entity_list = "\x1fui.entity.empty\x00No {{entity}} yet\x1fui.entity.add\x00Add {{entity}}\x1fui.entity.emptyBody\x00They will appear here once created.\x1fui.entity.noMatch\x00No {{entity}} match\x1fui.entity.noMatchBody\x00Try another search, or clear the filters.\x1fui.entity.clearSearch\x00Clear search and filters\x1fui.entity.viewEmpty\x00No {{entity}} in this view\x1fui.entity.viewEmptyBody\x00The other views may hold some.\x1fui.entity.count\x00{{count}} {{entity}}\x1fui.entity.countOne\x001 {{entity}}\x1fui.entity.search\x00Search {{entity}}\x1fui.entity.viewAll\x00All\x1fui.entity.rowActions\x00Actions for {{title}}\x1fui.entity.pageSize\x00Rows per page\x1fui.entity.range\x00{{from}}–{{to}} of {{total}}\x1fui.entity.views\x00Views\x1fui.entity.filterInvalid\x00Filter not applied\x1fui.entity.filterInvalidBody\x00The filter could not be applied. Check its text and try again.\x1fui.entity.queryBoxField\x00Filter expression\x1fui.entity.inlineEdit\x00Edit {{field}} of {{title}}\x1fui.entity.inlineEditHint\x00Select a value to edit it in place.\x1fui.entity.layout\x00Layout\x1fui.entity.layoutTable\x00Table\x1fui.entity.layoutCards\x00Cards\x1fui.entity.filterRows\x00Filter where\x1fui.entity.filterRowField\x00Field\x1fui.entity.filterRowOp\x00Operator\x1fui.entity.filterRowValue\x00Value\x1fui.entity.filterOpEq\x00is\x1fui.entity.filterOpNe\x00is not\x1fui.entity.filterOpLike\x00contains\x1fui.entity.filterOpGt\x00more than\x1fui.entity.filterOpLt\x00less than\x1fui.entity.filterOpGte\x00at least\x1fui.entity.filterOpLte\x00at most\x1fui.entity.queryBoxHelp\x00Compare a field with a value. Quote text.\x1fui.entity.queryBoxExample\x00Example\x1fui.entity.queryBoxOperators\x00Operators\x1fui.entity.queryBoxJoin\x00Join\x1fui.entity.queryBoxFields\x00Fields\x1fui.entity.columns\x00Columns\x1fui.entity.viewDeleted\x00Deleted\x1fui.entity.deletedEmpty\x00No deleted {{entity}} yet\x1fui.entity.deletedEmptyBody\x00Rows you delete will appear here until they are restored or deleted permanently.\x1fui.entity.restore\x00Restore\x1fui.entity.purge\x00Delete permanently\x1fui.entity.purgeTitle\x00Delete this {{entity}} permanently?\x1fui.entity.purgeConfirm\x00It leaves the trash and cannot be restored.\x1fui.entity.restored\x00{{entity}} restored\x1fui.entity.purged\x00{{entity}} deleted permanently\x1fui.entity.restoreFailed\x00Could not restore.\x1fui.entity.purgeFailed\x00Could not delete permanently.\x1fui.entity.savedGone\x00This view no longer applies\x1fui.entity.savedGoneBody\x00Its filter or columns no longer match this list. Showing every row instead.\x1fui.entity.savedViews\x00Saved views\x1fui.entity.savedName\x00View name\x1fui.entity.savedSave\x00Save view\x1fui.entity.savedDelete\x00Delete view\x1fui.entity.savedDeleteTitle\x00Delete this saved view?\x1fui.entity.savedDeleteConfirm\x00The view's filters and columns go; the records stay.\x1fui.entity.savedSaved\x00View saved.\x1fui.entity.savedDeleted\x00View deleted.\x1f"
