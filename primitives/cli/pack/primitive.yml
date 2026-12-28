@@ -40,6 +40,10 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/packcmd.TestPackReadsNavFromAGeneratedAuthApp
       - test: cmd/gofastr/internal/packcmd.TestPack_ReadSeedAndNav
+  - id: nav-roles-read-back-or-fail
+    rule: A nav item packs only from an inline literal with named fields whose Roles holds at most one string literal; any other item or Roles, or Roles assigned after the literal, fails the pack naming the item and the file, line and column, so no link packs as shown to everyone.
+    enforced_by:
+      - test: cmd/gofastr/internal/packcmd.TestPackRefusesAccessItCannotRead
   - id: stubs-follow-the-wiring
     rule: Middleware, plugins, helpers and hooks come from their wiring in app.go and main.go, in its order, with names and descriptions from stubs.go, and a hook handler registered twice packs once, at its first registration.
     enforced_by:

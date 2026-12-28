@@ -20,7 +20,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/astbase"
 )
 
-func packParseFile(path string, mode parser.Mode) (*ast.File, error) {
+func packParseFile(fset *token.FileSet, path string, mode parser.Mode) (*ast.File, error) {
 	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
 		return nil, err
@@ -30,11 +30,11 @@ func packParseFile(path string, mode parser.Mode) (*ast.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parser.ParseFile(token.NewFileSet(), path, src, mode)
+	return parser.ParseFile(fset, filepath.Base(path), src, mode)
 }
 
-func packParsePhrases(path string) (*ast.File, error) {
-	file, err := packParseFile(path, 0)
+func packParsePhrases(fset *token.FileSet, path string) (*ast.File, error) {
+	file, err := packParseFile(fset, path, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +102,7 @@ func packReadStubs(dir string, bp *appspec.AppSpec) error {
 
 func readStubDecls(stubsPath string) (map[string]*ast.FuncDecl, map[string]string, []appspec.AppSpecNamedStub, error) {
 	stubs, stubComments := map[string]*ast.FuncDecl{}, map[string]string{}
-	file, err := packParseFile(stubsPath, parser.ParseComments)
+	file, err := packParseFile(token.NewFileSet(), stubsPath, parser.ParseComments)
 	if os.IsNotExist(err) || errors.Is(err, appgen.ErrNonRegularSource) {
 		return stubs, stubComments, nil, nil
 	}
@@ -155,7 +155,7 @@ func helperStubName(fn *ast.FuncDecl, comments []*ast.CommentGroup) string {
 }
 
 func readAppWiring(appPath string, stubs map[string]*ast.FuncDecl, bp *appspec.AppSpec) {
-	appFile, err := packParsePhrases(appPath)
+	appFile, err := packParsePhrases(token.NewFileSet(), appPath)
 	if err != nil {
 		return
 	}
@@ -231,7 +231,7 @@ func singleReturnString(fn *ast.FuncDecl) string {
 }
 
 func readMainHooks(mainPath string, stubs map[string]*ast.FuncDecl, stubComments map[string]string, bp *appspec.AppSpec) {
-	mainFile, err := packParsePhrases(mainPath)
+	mainFile, err := packParsePhrases(token.NewFileSet(), mainPath)
 	if err != nil {
 		return
 	}
@@ -279,7 +279,7 @@ func parseHookRegistration(n ast.Node, lifecycles map[string]string, stubs map[s
 
 func packReadSeed(dir string, entities map[string]framework.EntityDeclaration) ([]appspec.AppSpecSeedEntity, error) {
 	path := filepath.Join(dir, "stubs.go")
-	file, err := packParsePhrases(path)
+	file, err := packParsePhrases(token.NewFileSet(), path)
 	if os.IsNotExist(err) || errors.Is(err, appgen.ErrNonRegularSource) {
 		return nil, nil
 	}
@@ -387,8 +387,8 @@ func packReadSeedWeights(e ast.Expr) map[string]map[string]int {
 }
 
 func packReadNav(dir string) ([]appspec.AppSpecNavItem, error) {
-	path := filepath.Join(dir, "app.go")
-	file, err := packParsePhrases(path)
+	path, fset := filepath.Join(dir, "app.go"), token.NewFileSet()
+	file, err := packParsePhrases(fset, path)
 	if os.IsNotExist(err) || errors.Is(err, appgen.ErrNonRegularSource) {
 		return nil, nil
 	}
@@ -399,30 +399,72 @@ func packReadNav(dir string) ([]appspec.AppSpecNavItem, error) {
 	if !ok {
 		return nil, nil
 	}
-	return packNavItems(appspec.FieldVals(cfg)["Items"]), nil
+	if err := navRolesSetLater(appgen.FuncBody(file, "sidebarConfig")); err != nil {
+		return nil, appgen.ReadError(fset, "app.go", err)
+	}
+	items, err := packNavItems(appspec.FieldVals(cfg)["Items"])
+	if err != nil {
+		return nil, appgen.ReadError(fset, "app.go", err)
+	}
+	return items, nil
 }
 
-func packNavItems(e ast.Expr) []appspec.AppSpecNavItem {
+func packNavItems(e ast.Expr) ([]appspec.AppSpecNavItem, error) {
 	itemsLit, ok := e.(*ast.CompositeLit)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	var out []appspec.AppSpecNavItem
 	for _, el := range itemsLit.Elts {
 		iv := appspec.FieldVals(el)
-		role := ""
-		if rolesLit, ok := iv["Roles"].(*ast.CompositeLit); ok && len(rolesLit.Elts) > 0 {
-			role = appspec.AstString(rolesLit.Elts[0])
+		if lit, ok := el.(*ast.CompositeLit); !ok || len(iv) != len(lit.Elts) {
+			return nil, appspec.Unreadable("nav", "Items", el, "pack reads only an inline item with named fields here")
 		}
-		out = append(out, appspec.AppSpecNavItem{
+		item := appspec.AppSpecNavItem{
 			Label: appspec.AstString(iv["Label"]),
 			Href:  appspec.AstString(iv["Href"]),
 			Icon:  packIconName(iv["Icon"]),
-			Role:  role,
-			Items: packNavItems(iv["Children"]),
-		})
+		}
+		var err error
+		if item.Role, err = navRole(fmt.Sprintf("nav item %q", item.Label), iv["Roles"]); err != nil {
+			return nil, err
+		}
+		if item.Items, err = packNavItems(iv["Children"]); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
 	}
-	return out
+	return out, nil
+}
+
+func navRole(subject string, value ast.Expr) (string, error) {
+	if err := appspec.CheckLiteral[[]string](subject, "Roles", value); err != nil {
+		return "", err
+	}
+	switch roles := appspec.AstStringSlice(value); len(roles) {
+	case 0:
+		return "", nil
+	case 1:
+		return roles[0], nil
+	}
+	return "", appspec.Unreadable(subject, "Roles", value, "the app spec holds one role per nav item")
+}
+
+func navRolesSetLater(body []ast.Stmt) error {
+	var found error
+	ast.Inspect(&ast.BlockStmt{List: body}, func(n ast.Node) bool {
+		assign, ok := n.(*ast.AssignStmt)
+		if !ok {
+			return found == nil
+		}
+		for _, lhs := range assign.Lhs {
+			if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "Roles" {
+				found = appspec.Unreadable("nav", "Roles", lhs, "pack reads only the item's literal, and this is set after it; set it in the literal")
+			}
+		}
+		return found == nil
+	})
+	return found
 }
 
 func packOutputDir(mainFile *ast.File, module string) string {
@@ -455,13 +497,17 @@ func packIconName(e ast.Expr) string {
 
 func packReadApp(dir string) (appspec.AppSpecApp, error) {
 	appPath := filepath.Join(dir, "app.go")
-	appFile, err := packParsePhrases(appPath)
+	fset := token.NewFileSet()
+	appFile, err := packParsePhrases(fset, appPath)
 	if err != nil {
 		return appspec.AppSpecApp{APIPrefix: "api"}, fmt.Errorf("parse %s: %w", appPath, err)
 	}
-	mainFile, err := packParsePhrases(filepath.Join(dir, "main.go"))
+	mainFile, err := packParsePhrases(fset, filepath.Join(dir, "main.go"))
 	if err != nil {
 		mainFile = nil
+	}
+	if err := unreadableAppSetting(fset, appFile, mainFile); err != nil {
+		return appspec.AppSpecApp{APIPrefix: "api"}, err
 	}
 	app := appspec.ReadGeneratedApp(appFile, mainFile)
 	app.Theme, app.ThemeDark = packReadTheme(appFile)
@@ -483,6 +529,19 @@ func packReadApp(dir string) (appspec.AppSpecApp, error) {
 		app.Admin.SeedPassword = v
 	}
 	return app, nil
+}
+
+func unreadableAppSetting(fset *token.FileSet, appFile, mainFile *ast.File) error {
+	if err := appspec.UnreadableAppSetting(appFile); err != nil {
+		return appgen.ReadError(fset, "app.go", err)
+	}
+	if mainFile == nil {
+		return nil
+	}
+	if err := appspec.UnreadableAppSetting(mainFile); err != nil {
+		return appgen.ReadError(fset, "main.go", err)
+	}
+	return nil
 }
 
 func packReadDotEnv(path string) (map[string]string, error) {

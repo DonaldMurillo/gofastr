@@ -398,25 +398,33 @@ func RegisterAll(app *framework.App) {
 `
 
 func TestAddRefusesLegacyLayout(t *testing.T) {
-	dir, _ := clitest.AddSetup(t, addTestAppSpec("example.com/addtest"))
-	mustNoErr(t, os.MkdirAll(filepath.Join(dir, "entities"), 0o755))
-	regPath := filepath.Join(dir, "entities", "register.go")
-	mustWriteFile(t, regPath, legacyRegisterGo)
-	frag := filepath.Join(dir, "fragment.yml")
-	os.WriteFile(frag, []byte(addFragmentAppSpec()), 0o644)
-	var code int
-	out := clitest.CovT_capOutput(t, func() {
-		code = clitest.CovT_capExit(t, func() {
-			GenerateFromAppSpec(GenerateOptions{Spec: frag, add: true})
+	for name, register := range map[string]string{
+		"plain":            legacyRegisterGo,
+		"unreadable-scope": strings.Replace(legacyRegisterGo, "\t\tFields:", "\t\tScope: &framework.ScopeConfig{OwnerField: ownerColumn},\n\t\tFields:", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, _ := clitest.AddSetup(t, addTestAppSpec("example.com/addtest"))
+			mustNoErr(t, os.MkdirAll(filepath.Join(dir, "entities"), 0o755))
+			regPath := filepath.Join(dir, "entities", "register.go")
+			mustWriteFile(t, regPath, register)
+			frag := filepath.Join(dir, "fragment.yml")
+			os.WriteFile(frag, []byte(addFragmentAppSpec()), 0o644)
+			var code int
+			out := clitest.CovT_capOutput(t, func() {
+				code = clitest.CovT_capExit(t, func() {
+					GenerateFromAppSpec(GenerateOptions{Spec: frag, add: true})
+				})
+			})
+			assertNotContains(t, out, "gofastr pack", "--force")
+			assertContains(t, out, "scratch")
+			assertContains(t, out, "pre-0.15 aggregated layout")
+			if code != 1 {
+				t.Fatalf("want exit 1 for --add into legacy layout, got %d", code)
+			}
+			if clitest.FileExists(dir, "entities/comments.go") {
+				t.Error("comments.go written into a legacy layout — output would not compile")
+			}
 		})
-	})
-	assertNotContains(t, out, "gofastr pack", "--force")
-	assertContains(t, out, "scratch")
-	if code != 1 {
-		t.Fatalf("want exit 1 for --add into legacy layout, got %d", code)
-	}
-	if clitest.FileExists(dir, "entities/comments.go") {
-		t.Error("comments.go written into a legacy layout — output would not compile")
 	}
 }
 
