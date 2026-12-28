@@ -4619,3 +4619,244 @@ func TestForbidPatternMultiline(t *testing.T) {
 	}
 	runCheckDSLCases(t, cases, scope)
 }
+
+func TestCheckDSLPromotedMethodsExternalTypesAndHelperResults(t *testing.T) {
+	scope := []string{"pkg/a/"}
+	cases := []checkDSLCase{
+		{
+			name: "promoted-method-under-lock-fails",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+type Base struct{}
+func (Base) Check() { emit() }
+type Outer struct { Base }
+func Start() {
+	v := Outer{}
+	mu.Lock()
+	v.Check()
+	mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "multilevel-pointer-embedded-method-forbid-call-fails",
+			expr: "forbid_call(emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func emit() {}
+type Base struct{}
+func (*Base) Check() { emit() }
+type Mid struct { *Base }
+type Outer struct { Mid }
+func Start() {
+	v := Outer{}
+	v.Check()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "outer-method-overrides-embedded-method-passes",
+			expr: "forbid_call(emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func emit() {}
+type Base struct{}
+func (Base) Check() { emit() }
+type Outer struct { Base }
+func (Outer) Check() {}
+func Start() {
+	v := Outer{}
+	v.Check()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "promoted-struct-field-method-forbid-call-fails",
+			expr: "forbid_call(emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func emit() {}
+type Base struct{}
+func (Base) Check() { emit() }
+type Inner struct { b Base }
+type Outer struct { Inner }
+func Start() {
+	v := Outer{}
+	v.b.Check()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "embedded-interface-method-stays-conservative",
+			expr: "forbid_call(emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func emit() {}
+type Checker interface { Check() }
+type Bad struct{}
+func (Bad) Check() { emit() }
+type Outer struct { Checker }
+func Start(v Outer) {
+	v.Check()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "external-receiver-bytes-buffer-does-not-satisfy-require-call",
+			expr: "require_call(emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "bytes"
+func emit() {}
+type Buffer struct{}
+func (Buffer) Reset() { emit() }
+func Start() {
+	b := bytes.Buffer{}
+	b.Reset()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "external-receiver-bytes-buffer-passes-forbid-call",
+			expr: "forbid_call(emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "bytes"
+func emit() {}
+type Buffer struct{}
+func (Buffer) Reset() { emit() }
+func Start() {
+	b := bytes.Buffer{}
+	b.Reset()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "external-receiver-bytes-buffer-passes-no-call-under-lock",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import (
+	"bytes"
+	"sync"
+)
+var mu sync.Mutex
+func emit() {}
+type Buffer struct{}
+func (Buffer) Reset() { emit() }
+func Start() {
+	b := bytes.Buffer{}
+	mu.Lock()
+	b.Reset()
+	mu.Unlock()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "external-pkg-var-and-embedded-external-type-pass-forbid-call",
+			expr: "forbid_call(emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "bytes"
+func emit() {}
+type Buffer struct{}
+func (Buffer) Reset() { emit() }
+type Wrap struct { bytes.Buffer }
+var shared bytes.Buffer
+func Start(p *bytes.Buffer) {
+	shared.Reset()
+	p.Reset()
+	w := Wrap{}
+	w.Reset()
+	w.Buffer.Reset()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "local-buffer-still-satisfies-require-call",
+			expr: "require_call(emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "bytes"
+func emit() {}
+type Buffer struct{}
+func (Buffer) Reset() { emit() }
+func other() { var b bytes.Buffer; b.Reset() }
+func Start() {
+	b := Buffer{}
+	b.Reset()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "helper-named-result-shadows-fmt-fails-require-call",
+			expr: "require_call(fmt.Println) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "fmt"
+type fake struct{}
+func (fake) Println(...any) {}
+func other() { fmt.Println("real") }
+func helper() (fmt fake) {
+	fmt.Println("fake")
+	return
+}
+func Start() {
+	_ = helper()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "helper-named-result-shadows-fmt-fails-call-order",
+			expr: "call_order(fmt.Println < emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "fmt"
+type fake struct{}
+func (fake) Println(...any) {}
+func other() { fmt.Println("real") }
+func emit() {}
+func helper() (fmt fake) {
+	fmt.Println("fake")
+	return
+}
+func Start() {
+	_ = helper()
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "helper-named-result-shadows-fmt-passes-no-call-under-lock",
+			expr: "no_call_under_lock(mu -> fmt.Println) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import (
+	"fmt"
+	"sync"
+)
+var mu sync.Mutex
+type fake struct{}
+func (fake) Println(...any) {}
+func other() { fmt.Println("real") }
+func helper() (fmt fake) {
+	fmt.Println("fake")
+	return
+}
+func Start() {
+	mu.Lock()
+	_ = helper()
+	mu.Unlock()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "closure-named-result-shadows-fmt-fails-require-call",
+			expr: "require_call(fmt.Println) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "fmt"
+type fake struct{}
+func (fake) Println(...any) {}
+func other() { fmt.Println("real") }
+func Start() {
+	_ = func() (fmt fake) {
+		fmt.Println("fake")
+		return
+	}()
+}`},
+			wantFail: true,
+		},
+	}
+	runCheckDSLCases(t, cases, scope)
+}

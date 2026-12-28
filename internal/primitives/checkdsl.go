@@ -475,8 +475,9 @@ type checkFuncInfo struct {
 }
 
 type importAliases struct {
-	byAlias map[string]string
-	dotPkgs []string
+	byAlias  map[string]string
+	dotPkgs  []string
+	shadowed map[string]bool
 }
 
 type pkgVarInit struct {
@@ -494,6 +495,8 @@ type checkGoPkg struct {
 	funcsByDir        map[string]map[string][]*checkFuncInfo
 	pkgVarsByDir      map[string]map[string][]pkgVarInit
 	structFieldsByDir map[string]map[string]map[string]string
+	structEmbedsByDir map[string]map[string][]string
+	typeAliasesByDir  map[string]map[string]string
 	typeNamesByDir    map[string]map[string]bool
 	ifaceNamesByDir   map[string]map[string]bool
 }
@@ -516,6 +519,8 @@ func loadCheckGoScope(fsys fs.FS, scope, exclude []string) (*checkGoPkg, []strin
 		funcsByDir:        map[string]map[string][]*checkFuncInfo{},
 		pkgVarsByDir:      map[string]map[string][]pkgVarInit{},
 		structFieldsByDir: map[string]map[string]map[string]string{},
+		structEmbedsByDir: map[string]map[string][]string{},
+		typeAliasesByDir:  map[string]map[string]string{},
 		typeNamesByDir:    map[string]map[string]bool{},
 		ifaceNamesByDir:   map[string]map[string]bool{},
 	}
@@ -540,6 +545,12 @@ func (p *checkGoPkg) loadDir(fsys fs.FS, dir string) error {
 	}
 	if p.structFieldsByDir[dir] == nil {
 		p.structFieldsByDir[dir] = map[string]map[string]string{}
+	}
+	if p.structEmbedsByDir[dir] == nil {
+		p.structEmbedsByDir[dir] = map[string][]string{}
+	}
+	if p.typeAliasesByDir[dir] == nil {
+		p.typeAliasesByDir[dir] = map[string]string{}
 	}
 	if p.typeNamesByDir[dir] == nil {
 		p.typeNamesByDir[dir] = map[string]bool{}
@@ -603,6 +614,11 @@ func (p *checkGoPkg) recordPkgTypeDecls(dir string, d *ast.GenDecl) {
 			continue
 		}
 		p.typeNamesByDir[dir][ts.Name.Name] = true
+		if ts.Assign.IsValid() {
+			if target := recvTypeFromExpr(ts.Type); target != "" {
+				p.typeAliasesByDir[dir][ts.Name.Name] = target
+			}
+		}
 		if _, isIface := ts.Type.(*ast.InterfaceType); isIface {
 			p.ifaceNamesByDir[dir][ts.Name.Name] = true
 		}
@@ -619,18 +635,47 @@ func (p *checkGoPkg) recordStructFieldTypes(dir, structName string, fl *ast.Fiel
 		p.structFieldsByDir[dir][structName] = fields
 	}
 	for _, fld := range fl.List {
-		tname := baseIdentName(fld.Type)
+		tname := recvTypeFromExpr(fld.Type)
 		if tname == "" {
 			continue
 		}
 		if len(fld.Names) == 0 {
-			fields[tname] = tname
+			fields[unqualifiedTypeName(tname)] = tname
+			p.structEmbedsByDir[dir][structName] = append(p.structEmbedsByDir[dir][structName], tname)
 			continue
 		}
 		for _, nm := range fld.Names {
 			fields[nm.Name] = tname
 		}
 	}
+}
+
+func recvTypeFromExpr(e ast.Expr) string {
+	switch x := e.(type) {
+	case *ast.Ident:
+		return x.Name
+	case *ast.StarExpr:
+		return recvTypeFromExpr(x.X)
+	case *ast.ParenExpr:
+		return recvTypeFromExpr(x.X)
+	case *ast.IndexExpr:
+		return recvTypeFromExpr(x.X)
+	case *ast.IndexListExpr:
+		return recvTypeFromExpr(x.X)
+	case *ast.SelectorExpr:
+		if pkg, ok := x.X.(*ast.Ident); ok {
+			return pkg.Name + "." + x.Sel.Name
+		}
+		return "." + x.Sel.Name
+	}
+	return ""
+}
+
+func unqualifiedTypeName(tname string) string {
+	if _, after, ok := strings.Cut(tname, "."); ok {
+		return after
+	}
+	return tname
 }
 
 func (p *checkGoPkg) recordPkgVarInits(dir, rel string, d *ast.GenDecl, aliases importAliases) {
@@ -902,23 +947,40 @@ func unwrapCallFun(e ast.Expr) ast.Expr {
 	}
 }
 
-func effectiveImports(imp importAliases, env *localEnv) importAliases {
-	if env == nil || len(imp.byAlias) == 0 {
+func filterShadowedImports(imp importAliases, isShadowed func(string) bool) importAliases {
+	if len(imp.byAlias) == 0 {
 		return imp
 	}
 	var filtered map[string]string
+	var shadowed map[string]bool
 	for alias := range imp.byAlias {
-		if _, shadowed := env.lookupBindings(alias); shadowed {
-			if filtered == nil {
-				filtered = maps.Clone(imp.byAlias)
-			}
-			delete(filtered, alias)
+		if !isShadowed(alias) {
+			continue
 		}
+		if filtered == nil {
+			filtered = maps.Clone(imp.byAlias)
+			shadowed = maps.Clone(imp.shadowed)
+			if shadowed == nil {
+				shadowed = map[string]bool{}
+			}
+		}
+		delete(filtered, alias)
+		shadowed[alias] = true
 	}
 	if filtered == nil {
 		return imp
 	}
-	return importAliases{byAlias: filtered, dotPkgs: imp.dotPkgs}
+	return importAliases{byAlias: filtered, dotPkgs: imp.dotPkgs, shadowed: shadowed}
+}
+
+func effectiveImports(imp importAliases, env *localEnv) importAliases {
+	if env == nil {
+		return imp
+	}
+	return filterShadowedImports(imp, func(alias string) bool {
+		_, ok := env.lookupBindings(alias)
+		return ok
+	})
 }
 
 func effectiveImportsPtr(imp importAliases, env *localEnv) *importAliases {
@@ -926,23 +988,11 @@ func effectiveImportsPtr(imp importAliases, env *localEnv) *importAliases {
 	return &eff
 }
 
-func effectiveImportsFromMap(imp importAliases, shadowed map[string]bool) importAliases {
-	if len(shadowed) == 0 || len(imp.byAlias) == 0 {
+func effectiveImportsFromMap(imp importAliases, names map[string]bool) importAliases {
+	if len(names) == 0 {
 		return imp
 	}
-	var filtered map[string]string
-	for alias := range imp.byAlias {
-		if shadowed[alias] {
-			if filtered == nil {
-				filtered = maps.Clone(imp.byAlias)
-			}
-			delete(filtered, alias)
-		}
-	}
-	if filtered == nil {
-		return imp
-	}
-	return importAliases{byAlias: filtered, dotPkgs: imp.dotPkgs}
+	return filterShadowedImports(imp, func(alias string) bool { return names[alias] })
 }
 
 func resolveCallNames(call *ast.CallExpr, imp importAliases) (raw string, canonical string, sel string) {
@@ -958,6 +1008,9 @@ func resolveCallNames(call *ast.CallExpr, imp importAliases) (raw string, canoni
 			raw = id.Name + "." + fn.Sel.Name
 			if full, isImp := imp.byAlias[id.Name]; isImp {
 				return raw, full + "." + fn.Sel.Name, sel
+			}
+			if imp.shadowed[id.Name] {
+				return "", "", sel
 			}
 			return raw, raw, sel
 		}
@@ -1944,7 +1997,7 @@ func newEntryFuncEnv(fn *checkFuncInfo) *localEnv {
 }
 
 func collectFuncVarTypes(pkg *checkGoPkg, fn *checkFuncInfo) map[string]string {
-	out := collectFileVarHints(pkg.files[fn.file])
+	out := collectPkgVarTypes(pkg, fn.dir)
 	if fn.decl == nil {
 		return out
 	}
@@ -1956,12 +2009,77 @@ func collectFuncVarTypes(pkg *checkGoPkg, fn *checkFuncInfo) map[string]string {
 	return out
 }
 
+func collectPkgVarTypes(pkg *checkGoPkg, dir string) map[string]string {
+	out := map[string]string{}
+	if pkg == nil {
+		return out
+	}
+	for _, rel := range slices.Sorted(maps.Keys(pkg.files)) {
+		if path.Dir(rel) != dir {
+			continue
+		}
+		collectFilePkgVarTypes(pkg.files[rel], out)
+	}
+	return out
+}
+
+func collectFilePkgVarTypes(f *ast.File, out map[string]string) {
+	if f == nil {
+		return
+	}
+	for _, decl := range f.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.VAR {
+			continue
+		}
+		for _, sp := range gd.Specs {
+			if vs, ok := sp.(*ast.ValueSpec); ok {
+				recordPkgVarSpecTypes(vs, out)
+			}
+		}
+	}
+}
+
+func recordPkgVarSpecTypes(vs *ast.ValueSpec, out map[string]string) {
+	declType := recvTypeFromExpr(vs.Type)
+	for i, nm := range vs.Names {
+		if nm.Name == "_" {
+			continue
+		}
+		if declType != "" && declType != "any" {
+			out[nm.Name] = declType
+			continue
+		}
+		if i < len(vs.Values) {
+			if t := inferPkgVarInitType(vs.Values[i]); t != "" {
+				out[nm.Name] = t
+			}
+		}
+	}
+}
+
+func inferPkgVarInitType(e ast.Expr) string {
+	switch x := unwrapCallFun(e).(type) {
+	case *ast.CompositeLit:
+		return recvTypeFromExpr(x.Type)
+	case *ast.UnaryExpr:
+		if x.Op == token.AND {
+			return inferPkgVarInitType(x.X)
+		}
+	case *ast.CallExpr:
+		if id, ok := unwrapCallFun(x.Fun).(*ast.Ident); ok && id.Name == "new" && len(x.Args) == 1 {
+			return recvTypeFromExpr(x.Args[0])
+		}
+	}
+	return ""
+}
+
 func addFieldTypes(fl *ast.FieldList, out map[string]string) {
 	if fl == nil {
 		return
 	}
 	for _, f := range fl.List {
-		tname := baseIdentName(f.Type)
+		tname := recvTypeFromExpr(f.Type)
 		if tname == "" {
 			continue
 		}
@@ -2154,7 +2272,7 @@ func (w *requireCallWalker) walkDeclStmt(s *ast.DeclStmt) {
 }
 
 func (w *requireCallWalker) walkValueSpec(vs *ast.ValueSpec) {
-	declType := baseIdentName(vs.Type)
+	declType := recvTypeFromExpr(vs.Type)
 	if len(vs.Values) == len(vs.Names) {
 		for i, val := range vs.Values {
 			w.bindValueSpecInit(vs.Names[i].Name, declType, val)
@@ -2539,7 +2657,9 @@ func (w *requireCallWalker) walkFuncLit(tgt localTarget, args []ast.Expr, captur
 	savedTypes := maps.Clone(w.varTypes)
 	if fl.Type != nil {
 		addFieldTypes(fl.Type.Params, w.varTypes)
+		addFieldTypes(fl.Type.Results, w.varTypes)
 		bindFieldListVals(w.env, fl.Type.Params, argVals)
+		bindFieldListVals(w.env, fl.Type.Results, nil)
 	}
 	w.litStack[fl] = true
 	w.walkBlockStmts(fl.Body)
@@ -2671,19 +2791,28 @@ func (w *requireCallWalker) runHelperRequireCall(helper *checkFuncInfo, call *as
 
 func (w *requireCallWalker) bindRequireHelperEnv(decl *ast.FuncDecl, captured *callArgBindings) *localEnv {
 	subEnv := newLocalEnv()
-	if decl == nil || captured == nil {
+	if decl == nil {
 		return subEnv
 	}
 	hasClosure := false
 	if decl.Recv != nil {
-		recv, hc := attachHelperClosureEnv(captured.recv, w.fn, w.varTypes)
-		hasClosure = hasClosure || hc
+		var recv []localVal
+		if captured != nil {
+			var hc bool
+			recv, hc = attachHelperClosureEnv(captured.recv, w.fn, w.varTypes)
+			hasClosure = hasClosure || hc
+		}
 		bindFieldListVals(subEnv, decl.Recv, recv)
 	}
 	if decl.Type != nil {
-		args, hc := attachHelperClosureEnv(captured.args, w.fn, w.varTypes)
-		hasClosure = hasClosure || hc
+		var args []localVal
+		if captured != nil {
+			var hc bool
+			args, hc = attachHelperClosureEnv(captured.args, w.fn, w.varTypes)
+			hasClosure = hasClosure || hc
+		}
 		bindFieldListVals(subEnv, decl.Type.Params, args)
+		bindFieldListVals(subEnv, decl.Type.Results, nil)
 	}
 	if hasClosure && w.env != nil {
 		subEnv.caller = w.env.clone()
@@ -2763,6 +2892,21 @@ func (r recvTypeResolver) samePkgCallees(call *ast.CallExpr, imp importAliases, 
 	return nil, false
 }
 
+func (r recvTypeResolver) resolvePkgTypeAlias(tname string) string {
+	cur := tname
+	for range 8 {
+		if cur == "" || strings.Contains(cur, ".") {
+			return cur
+		}
+		next, ok := r.pkg.typeAliasesByDir[r.fn.dir][cur]
+		if !ok || next == "" || next == cur {
+			return cur
+		}
+		cur = next
+	}
+	return cur
+}
+
 func (r recvTypeResolver) resolveMethodCallees(sel *ast.SelectorExpr, boundRecv string) ([]*checkFuncInfo, bool) {
 	var methods []*checkFuncInfo
 	for _, info := range r.pkg.funcsByDir[r.fn.dir][sel.Sel.Name] {
@@ -2777,22 +2921,82 @@ func (r recvTypeResolver) resolveMethodCallees(sel *ast.SelectorExpr, boundRecv 
 	if recvType == "" {
 		recvType = r.inferExprType(sel.X)
 	}
-	if recvType != "" && !r.pkg.ifaceNamesByDir[r.fn.dir][recvType] {
-		var matched []*checkFuncInfo
-		for _, info := range methods {
-			if info.recv == recvType {
-				matched = append(matched, info)
-			}
-		}
-		return matched, false
+	if recvType == "" {
+		return methods, len(methods) > 1
 	}
-	return methods, len(methods) > 1
+	return r.lookupPromotedMethods(recvType, methods)
+}
+
+func (r recvTypeResolver) lookupPromotedMethods(recvType string, methods []*checkFuncInfo) ([]*checkFuncInfo, bool) {
+	level := []string{r.resolvePkgTypeAlias(recvType)}
+	visited := map[string]bool{}
+	for len(level) > 0 {
+		matched, hitIface, nextLevel := r.stepPromotedMethodLevel(level, methods, visited)
+		if len(matched) > 0 {
+			return matched, len(matched) > 1
+		}
+		if hitIface {
+			return methods, len(methods) > 1
+		}
+		level = nextLevel
+	}
+	return nil, false
+}
+
+func (r recvTypeResolver) stepPromotedMethodLevel(level []string, methods []*checkFuncInfo, visited map[string]bool) ([]*checkFuncInfo, bool, []string) {
+	var matched []*checkFuncInfo
+	var nextLevel []string
+	hitIface := false
+	for _, raw := range level {
+		t := r.resolvePkgTypeAlias(raw)
+		if t == "" || visited[t] || strings.Contains(t, ".") {
+			continue
+		}
+		visited[t] = true
+		if r.pkg.ifaceNamesByDir[r.fn.dir][t] {
+			hitIface = true
+			continue
+		}
+		matched = appendRecvMethods(matched, methods, t)
+		nextLevel = append(nextLevel, r.pkg.structEmbedsByDir[r.fn.dir][t]...)
+	}
+	return matched, hitIface, nextLevel
+}
+
+func appendRecvMethods(dst, methods []*checkFuncInfo, recv string) []*checkFuncInfo {
+	for _, info := range methods {
+		if info.recv == recv {
+			dst = append(dst, info)
+		}
+	}
+	return dst
+}
+
+func (r recvTypeResolver) lookupStructFieldType(owner, field string) string {
+	level := []string{r.resolvePkgTypeAlias(owner)}
+	visited := map[string]bool{}
+	for len(level) > 0 {
+		var nextLevel []string
+		for _, raw := range level {
+			t := r.resolvePkgTypeAlias(raw)
+			if t == "" || visited[t] || strings.Contains(t, ".") {
+				continue
+			}
+			visited[t] = true
+			if ft := r.pkg.structFieldsByDir[r.fn.dir][t][field]; ft != "" {
+				return ft
+			}
+			nextLevel = append(nextLevel, r.pkg.structEmbedsByDir[r.fn.dir][t]...)
+		}
+		level = nextLevel
+	}
+	return ""
 }
 
 func (r recvTypeResolver) inferExprType(e ast.Expr) string {
 	switch x := unwrapCallFun(e).(type) {
 	case *ast.CompositeLit:
-		return baseIdentName(x.Type)
+		return recvTypeFromExpr(x.Type)
 	case *ast.UnaryExpr:
 		if x.Op == token.AND {
 			return r.inferExprType(x.X)
@@ -2800,12 +3004,12 @@ func (r recvTypeResolver) inferExprType(e ast.Expr) string {
 	case *ast.StarExpr:
 		return r.inferExprType(x.X)
 	case *ast.TypeAssertExpr:
-		return baseIdentName(x.Type)
+		return recvTypeFromExpr(x.Type)
 	case *ast.Ident:
 		return r.varTypes[x.Name]
 	case *ast.SelectorExpr:
 		if owner := r.inferExprType(x.X); owner != "" {
-			return r.pkg.structFieldsByDir[r.fn.dir][owner][x.Sel.Name]
+			return r.lookupStructFieldType(owner, x.Sel.Name)
 		}
 	case *ast.CallExpr:
 		return r.inferCallExprType(x)
@@ -2815,9 +3019,9 @@ func (r recvTypeResolver) inferExprType(e ast.Expr) string {
 
 func (r recvTypeResolver) inferCallExprType(call *ast.CallExpr) string {
 	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok && id.Name == "new" && len(call.Args) == 1 {
-		return baseIdentName(call.Args[0])
+		return recvTypeFromExpr(call.Args[0])
 	}
-	if tname := baseIdentName(call.Fun); tname != "" && r.pkg.typeNamesByDir[r.fn.dir][tname] {
+	if tname := recvTypeFromExpr(call.Fun); tname != "" && !strings.Contains(tname, ".") && r.pkg.typeNamesByDir[r.fn.dir][tname] {
 		return tname
 	}
 	rets := r.inferCallReturnTypes(call)
@@ -2838,7 +3042,7 @@ func (r recvTypeResolver) inferCallReturnTypes(e ast.Expr) []string {
 	}
 	var out []string
 	for _, f := range callees[0].decl.Type.Results.List {
-		tname := baseIdentName(f.Type)
+		tname := recvTypeFromExpr(f.Type)
 		n := max(1, len(f.Names))
 		for range n {
 			out = append(out, tname)
@@ -2862,7 +3066,7 @@ func (r recvTypeResolver) recordValueSpecTypes(vs *ast.ValueSpec) {
 	if r.varTypes == nil {
 		return
 	}
-	declType := baseIdentName(vs.Type)
+	declType := recvTypeFromExpr(vs.Type)
 	if declType != "" && declType != "any" {
 		for _, nm := range vs.Names {
 			setVarType(r.varTypes, nm.Name, declType)
@@ -2938,7 +3142,7 @@ func recordConservativeVarType(types map[string]string, ambiguous map[string]boo
 }
 
 func recordValueSpecConservative(r recvTypeResolver, vs *ast.ValueSpec, record func(string, string)) {
-	declType := baseIdentName(vs.Type)
+	declType := recvTypeFromExpr(vs.Type)
 	if declType != "" && declType != "any" {
 		for _, nm := range vs.Names {
 			record(nm.Name, declType)
@@ -3001,7 +3205,7 @@ func recordFieldListConservative(fl *ast.FieldList, record func(string, string))
 		return
 	}
 	for _, f := range fl.List {
-		tname := baseIdentName(f.Type)
+		tname := recvTypeFromExpr(f.Type)
 		for _, nm := range f.Names {
 			record(nm.Name, tname)
 		}
@@ -4803,6 +5007,7 @@ func (w *callOrderWalker) walkFuncLitSeen(tgt localTarget, args []ast.Expr, capt
 		addFieldTypes(fl.Type.Params, w.varTypes)
 		addFieldTypes(fl.Type.Results, w.varTypes)
 		bindFieldListVals(w.env, fl.Type.Params, argVals)
+		bindFieldListVals(w.env, fl.Type.Results, nil)
 	}
 	w.litStack[fl] = true
 	exitSeen := w.walkFuncExitSeen(fl.Body, seen, sync)
@@ -5020,6 +5225,7 @@ func (w *callOrderWalker) bindHelperEnv(decl *ast.FuncDecl, call *ast.CallExpr, 
 		args, hc := attachHelperClosureEnv(w.callArgVals(call.Args, captured), w.fn, w.varTypes)
 		hasClosure = hasClosure || hc
 		bindFieldListVals(env, decl.Type.Params, args)
+		bindFieldListVals(env, decl.Type.Results, nil)
 	}
 	if hasClosure && w.env != nil {
 		env.caller = w.env.clone()
@@ -6424,6 +6630,7 @@ func (w *lockWalker) walkFuncLit(tgt localTarget, args []ast.Expr, captured *cal
 		addFieldTypes(fl.Type.Params, w.varTypes)
 		addFieldTypes(fl.Type.Results, w.varTypes)
 		bindFieldListVals(w.env, fl.Type.Params, argVals)
+		bindFieldListVals(w.env, fl.Type.Results, nil)
 	}
 	w.litStack[fl] = true
 	exit := w.walkFuncExitLocks(fl.Body, held, stack)
@@ -7937,6 +8144,7 @@ func (w *lockWalker) bindHelperEnv(decl *ast.FuncDecl, call *ast.CallExpr, captu
 		args, hc := attachHelperClosureEnv(w.resolveCallArgVals(call.Args, captured), w.fn, w.varTypes)
 		hasClosure = hasClosure || hc
 		bindFieldListVals(env, decl.Type.Params, args)
+		bindFieldListVals(env, decl.Type.Results, nil)
 	}
 	if hasClosure && w.env != nil {
 		env.caller = w.env.clone()
