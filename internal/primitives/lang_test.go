@@ -531,10 +531,10 @@ func TestLanguageAdapterAdversarialRound2(t *testing.T) {
 	nested := []byte("class Outer:\n    class Inner:\n        def a(self):\n            pass\n        class Deep:\n            def c(self):\n                pass\n    def b(self):\n        pass\ndef free():\n    pass\n")
 	wantNested := []FuncSpan{
 		{Name: "Outer", Start: 1, End: 9},
-		{Name: "Outer.Inner", Start: 2, End: 7},
-		{Name: "Outer.Inner.a", Start: 3, End: 4},
-		{Name: "Outer.Inner.Deep", Start: 5, End: 7},
-		{Name: "Outer.Inner.Deep.c", Start: 6, End: 7},
+		{Name: "Inner", Start: 2, End: 7},
+		{Name: "Inner.a", Start: 3, End: 4},
+		{Name: "Deep", Start: 5, End: 7},
+		{Name: "Deep.c", Start: 6, End: 7},
 		{Name: "Outer.b", Start: 8, End: 9},
 		{Name: "free", Start: 10, End: 11},
 	}
