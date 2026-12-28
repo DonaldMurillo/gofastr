@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1147,9 +1146,6 @@ func TestPrefetchRetriesAfterFailedFetch(t *testing.T) {
 	}
 	var hits atomic.Int32
 	base := newRuntimeSite(t,
-		route("/hits", func(w http.ResponseWriter, _ *http.Request) {
-			writeJSON(w, `{"hits":`+strconv.FormatInt(int64(hits.Load()), 10)+`}`)
-		}),
 		route("/__gofastr/runtime/widgetfocus.js", func(w http.ResponseWriter, r *http.Request) {
 			if hits.Add(1) == 1 {
 				http.NotFound(w, r)
@@ -1161,8 +1157,9 @@ func TestPrefetchRetriesAfterFailedFetch(t *testing.T) {
 	)
 	tab := openTab(t, base+"/")
 	tab.waitVisible("#wrap")
+	tab.eval(`window.addEventListener('error', (e) => { if (e.target.src?.includes('/widgetfocus.js')) window.prefetchFailed = true; }, true)`)
 	hoverEl(tab, "wrap")
-	tab.waitJS(`fetch('/hits').then(r => r.json()).then(j => j.hits >= 1)`, chromedp.WithPollingInterval(50*time.Millisecond))
+	tab.waitJS(`window.prefetchFailed === true`, chromedp.WithPollingInterval(50*time.Millisecond))
 	if tab.evalBool(`!!window.__gofastr.loadedModules?.widgetfocus`) || hits.Load() != 1 {
 		t.Fatalf("first fetch must fail without loading module (hits=%d)", hits.Load())
 	}
