@@ -31,8 +31,17 @@ func New(c *telemetry.Collector, quietPrefixes ...string) *Processor {
 	return &Processor{c: c, quiet: slices.Clone(quietPrefixes)}
 }
 
-// OnStart does nothing.
-func (*Processor) OnStart(context.Context, sdktrace.ReadWriteSpan) {}
+// OnStart tells the collector which span this one started under, so a
+// request that ends first still gets the steps under its open spans.
+func (p *Processor) OnStart(_ context.Context, s sdktrace.ReadWriteSpan) {
+	sc, parent := s.SpanContext(), s.Parent()
+	root := !parent.IsValid() || parent.IsRemote()
+	parentID := ""
+	if !root {
+		parentID = parent.SpanID().String()
+	}
+	p.c.SpanStarted(sc.TraceID().String(), sc.SpanID().String(), parentID, root)
+}
 
 // OnEnd hands the span to the collector.
 func (p *Processor) OnEnd(s sdktrace.ReadOnlySpan) {

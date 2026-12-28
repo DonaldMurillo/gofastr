@@ -41,6 +41,8 @@ The entity rules read `CRUD` from source: a literal such as `boolPtr(false)`, or
 
 `GOFASTR1902` accepts any middleware on the route's group, or a guard around its handler. It also finds the guard inside `http.HandlerFunc`, or another `net/http` function that takes only the handler, and inside a middleware a framework package returned, such as `middleware.Timeout(d)`. A guarded handler inside your own wrapper is still reported, because the rule does not read whether the wrapper calls it. Put the guard outside: `auth.RequireSession()(logged(h))`, not `logged(auth.RequireSession()(h))`. In `middleware.Chain`, list the guard before your own middleware.
 
+For `GOFASTR1902` and `GOFASTR1906`, a guard passed to `Use` on the app, a router, or a group covers every route on it and on the groups made from it, registered before the call, or after it when no `return`, `goto`, or `break` or `continue` out of the block lies between the two: `admin.Use(auth.RequireSession())`. The guards verify recognizes are `RequirePermission` from `framework` or `framework/access`, and `RequireAuth`, `RequireRole` and `RequireSession` from `battery/auth`, alone or in a `middleware.Chain`. The `Use` call has to stand in the same block as the variable's declaration, or directly in the function body when the router is a parameter. A `Use` inside an `if`, in another function, or on a variable that is assigned again later does not count.
+
 A local `Scope` binding takes precedence over a package variable of the same name. When verify cannot read the local value, for example a parameter or helper result, `GOFASTR1905` skips the missing-scope check. `GOFASTR1901` still reports exposed personal data without a visible isolation policy.
 
 `GOFASTR1905` also recognizes `tenant.WithMultiTenant` and `framework.WithMultiTenant` on a registered entity. `app.Entity` returns the app. To identify the entity, verify follows a local pointer from `app.Registry.Get("projects")` after `app.Entity("projects", …)` in the same block. Use the same app and literal name and apply the wrapper unconditionally. A separate `entity.Define` creates a different pointer. A wrapped entity still needs tenant middleware.
@@ -52,6 +54,10 @@ Verify follows direct calls to functions and methods in the scanned module, incl
 For `GOFASTR1905`, you can install `tenant.ResolveMiddleware` or `tenant.TenantMiddleware` directly, through a variable in the same package, or through an exported variable from another package in the module. Importing the package alone does not install the middleware. Within a function the check also follows a field, indexed element, or pointer when the same expression is used to store and install the middleware, for example `srv.tenantMW = tenant.ResolveMiddleware(resolve)` followed by `app.Use(srv.tenantMW)`. Storing a handler or passing it directly to a recognized standard logging call does not count as installation. Changing the index between storage and use invalidates the match. Calls into application helpers can install middleware, so the analyzer counts a handler passed to one as used without inspecting the helper body.
 
 `GOFASTR1906` checks sensitive GET screens registered with `RegisterScreen` or on a group whose construction it can trace in the same file. If several functions assign a package variable, a visible assignment without a policy can trigger a warning even when another function assigns a guarded group. The check skips groups with unknown origins, such as parameters, fields, or variables defined in another file.
+
+A sensitive path segment such as `admin`, `users` or `billing` is reported unless `docs`, `health`, `metrics`, `public`, `register` or `signup` comes before it: `/docs/admin` is quiet, `/admin/docs` is not. `login`, `signin` and `logout` make a path quiet wherever they stand, because `/admin/login` has to be open.
+
+`GOFASTR2008` reads a cookie's name as words split at `_`, `-` and `.`, and reports it when one word names a session or token, such as `session`, `sid`, `auth` or `sessionid`. `app_session` is reported; `sidebar_collapsed` and `author_filter` are not.
 
 `gofastr build` also runs contracts and fails on error-severity findings (`--no-contracts` skips it).
 
@@ -126,6 +132,15 @@ The question then moves to "Answered in the code" with your reason beside it.
 - **`--baseline-write` is refused** together with `--report`.
 
 `--report` reads the source without running it. When a variable that sets `CRUD` changes, or a function returns the value, the report says "set CRUD in a way verify cannot read" and does not guess.
+
+## Verify with the code audit
+
+`gofastr verify --audit` also runs [`gofastr audit code`](audit-ui.md) and prints its report after the contracts.
+
+- **Exit 1** when either one has a blocking finding. The audit can block when every contract holds, through your own `code_audit.rules` or a promoted rule.
+- **Exit 2** when the `code_audit:` section of `gofastr.settings.yml` cannot be read.
+- **Nudges do not change the exit code.**
+- **`--json` adds `code_audit`**, and `passed` is false when the audit blocks.
 
 ## Suppressions, config & baselines
 

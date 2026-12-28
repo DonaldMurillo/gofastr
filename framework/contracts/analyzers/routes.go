@@ -21,7 +21,8 @@ type Route struct {
 	// Group is the receiver identifier, "" for a direct router call.
 	Group string
 	// Guarded is true when the route's group was given access or middleware,
-	// or its handler is wrapped in a guard (wrappedInGuard).
+	// its handler is wrapped in a guard (wrappedInGuard), or a guard was
+	// passed to Use on its router or one above it (guardUses).
 	Guarded bool
 	// Handler is the handler expression, for evidence.
 	Handler string
@@ -241,6 +242,7 @@ func routerish(scope *routerScope, recv ast.Expr) (name string, prefix string, g
 
 func collectRegistrations(p *contracts.Pass, src contracts.SourceFile, file *ast.File, scope *routerScope, table *RouteTable) {
 	imports := importAliases(file)
+	uses := collectGuardUses(file, imports)
 	screenPolicies, screenRegistered := collectScreenPolicies(file)
 	ast.Inspect(file, func(n ast.Node) bool {
 		recv, method, call, ok := selectorCall(n)
@@ -255,7 +257,7 @@ func collectRegistrations(p *contracts.Pass, src contracts.SourceFile, file *ast
 		case "NewScreen":
 			appendScreen(p, table, src, call, screenPolicies[call] || !screenRegistered[call])
 		default:
-			collectRoute(p, table, src, imports, scope, recv, method, call)
+			collectRoute(p, table, src, uses, scope, recv, method, call)
 		}
 		return true
 	})
@@ -916,7 +918,7 @@ func hasNonNilPolicyArg(args []ast.Expr) bool {
 
 // collectRoute records a route a router or a group registers under a
 // literal verb and pattern.
-func collectRoute(p *contracts.Pass, table *RouteTable, src contracts.SourceFile, imports map[string]string, scope *routerScope, recv ast.Expr, method string, call *ast.CallExpr) {
+func collectRoute(p *contracts.Pass, table *RouteTable, src contracts.SourceFile, uses *guardUses, scope *routerScope, recv ast.Expr, method string, call *ast.CallExpr) {
 	name, prefix, guarded, isRouter := routerish(scope, recv)
 	if !isRouter {
 		return
@@ -936,7 +938,8 @@ func collectRoute(p *contracts.Pass, table *RouteTable, src contracts.SourceFile
 	if !patOK {
 		return
 	}
-	appendRoute(p, table, src.Rel, src.Package, call, name, verb, pattern, prefix, guarded || wrappedInGuard(imports, args[1:]), handlerText(args[1:]))
+	guarded = guarded || wrappedInGuard(uses.imports, args[1:]) || uses.covers(recv)
+	appendRoute(p, table, src.Rel, src.Package, call, name, verb, pattern, prefix, guarded, handlerText(args[1:]))
 }
 
 // guardConstructors return middleware that refuses a caller who is not

@@ -167,6 +167,10 @@ invariants:
     rule: ListAll and CountAll refuse a hand-built filter on a Hidden or NoQuery field or with a value its column's type does not take, a Search on an entity without SearchFields and a legacy-layout timestamp comparison, each the same as the other.
     enforced_by:
       - test: framework/crud.TestCountAllRefusesWhatListAllRefuses
+  - id: table-empty-counts-hidden-rows
+    rule: TableEmpty answers whether the table holds any row, whoever asks, so a row a read scope, an owner, a tenant or a soft delete hides from the other reads counts.
+    enforced_by:
+      - test: framework/crud.TestTableEmptySeesHiddenRows
   - id: link-target-reachable
     rule: A many-to-many link onto a target the request cannot reach through a relation, or with an Int key given as an inexact float, is refused, the former with the not-found an unreadable row answers.
     enforced_by:

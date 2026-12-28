@@ -27,6 +27,57 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **People can approve an agent to act for them.** `auth.AgentPlugin` serves
+  `/auth/agent/*`: a registered client asks for one HTTPS resource, such as an
+  MCP endpoint, the person signs in and allows or denies it, and the client
+  gets a token for that resource alone. It takes an authorization code with
+  PKCE or a device code. The answer reaches a client on another origin under
+  the default security headers, and a required passkey still applies. See
+  [Delegated agent access](framework/docs/content/auth.md#delegated-agent-access).
+
+- **`battery/agentpermissions` lets a person choose what their agent may do.**
+  You list the actions, a company policy narrows them, and the owner ticks the
+  ones to delegate on a permissions page. `Check` allows an action only when
+  the policy, the owner's own authority and the owner's consent all do. The
+  pages ask for the second sign-in step first, a required passkey included.
+  `AuthManager.TwoFactorEnabled` reports whether an account has one. See
+  [Agent permissions](framework/docs/content/agent-permissions.md).
+
+- **Strict input for CRUD routes.** `framework.WithStrictInput()`, or
+  `StrictInput: true` on one entity (`strict_input: true` in a declaration),
+  answers 400 to a write with an unknown key and to a malformed `?page=`,
+  `?limit=`, `?per_page=` or `?offset=`. Without it both are ignored as before.
+  See [Strict input mode](framework/docs/content/entity-declarations.md#strict-input-mode-strictinput).
+
+- **`gofastr audit ui` checks a running app in headless Chrome.** It finds sideways
+  scrolling, layout shifts after a form submit, sidebars that scroll away, stacked
+  filter rows, clipped text and broken images at four screen sizes. Add your own
+  rules under `ui_audit:` in `gofastr.settings.yml`, and accept today's findings
+  with `--write-baseline`. It exits 1 on a blocking defect and lists every check it
+  could not run. See [UI audit](framework/docs/content/audit-ui.md).
+
+- **`gofastr audit code` points out hand-written code the framework already
+  covers**, such as sessions, uploads, webhooks and HTML pages. These notes do not
+  fail the run; blocking errors exit 1. `gofastr verify --audit` runs it with the
+  contracts, and `gofastr audit code recipes` prints the packages to use. New apps
+  run it after each agent edit.
+
+- **`gofastr verify` has 11 new rules.** `GOFASTR1905` is an error (see Changed).
+  `GOFASTR1906` (sensitive GET with no guard) and `GOFASTR1907` (webhook with no
+  signature check) warn. `GOFASTR1111` and `GOFASTR2007` to `GOFASTR2013` are notes.
+
+- **`CrudHandler.TableEmpty` reports whether a table holds no row**, counting
+  the rows the caller cannot read: soft-deleted ones, and those a `read_scope`
+  or an owner field hides. A generated app's seed uses it. See
+  [Hooks and transactions](framework/docs/content/hooks-and-transactions.md).
+
+- **`embed.Surface.Components` names extra components whose actions a frame
+  gets.** See Changed, and
+  [Embeddable surfaces](framework/docs/content/embed.md).
+
+- **Contributors: `scripts/required-checks-live.sh` names each release check
+  that `main`'s branch protection does not require.** Run it before a release.
+
 - **Require a passkey for the accounts you name.** `PasskeyConfig.RequiredFor`
   leaves a password, magic link, emailed code or OAuth sign-in of those accounts
   pending at `TwoFactorURL` until a passkey finishes it. The first one is added
@@ -53,6 +104,32 @@ few lines, and link the PR or the docs page for the rest.
   [desktop](framework/docs/content/desktop.md#notifications-and-what-a-click-opens).
 
 ### Changed
+
+- **BREAKING: `gofastr verify` fails on incomplete multi-tenant setup**
+  (`GOFASTR1905`). It reports an exposed entity with a `tenant_id`, `org_id` or
+  `workspace_id` field and no `Scope.MultiTenant`, and a multi-tenant entity in an
+  app that mounts no tenant middleware. Set the scope and mount
+  `tenant.ResolveMiddleware`, or write why not with
+  `//gofastr:allow(GOFASTR1905) <why>`.
+
+- **An embedded frame's script carries only the actions of the screens it
+  shows.** `/__gofastr/embed-runtime.js` used to carry every compiled action in
+  the app, an admin screen's included. A component that a surface's screen
+  builds inside `Render` is no longer among them, so its buttons do nothing in
+  the frame until you name its `CompileActions` id in `Surface.Components`. The
+  host logs each compiled component no surface reaches or names.
+
+- **An anonymous rtc peer cannot take over a `PeerID` that is in use.** A join
+  with an empty `User` and a `PeerID` another socket holds closes with 4409,
+  where it used to replace that socket. A guest whose connection drops without
+  a close frame stays out until the server notices the dead socket. Return a
+  `User` with a fixed `PeerID`, or leave `PeerID` empty for anonymous joins. See
+  [rtc](framework/docs/content/rtc.md).
+
+- **Postgres search splits words at a hyphen.** `INV-1042` is indexed as `inv`
+  and `1042`, so a search for `1042` finds it, as it does on SQLite and in
+  memory. The first start after the upgrade writes the vectors of existing
+  rows again, in batches, so old documents are found the same way.
 
 - **BREAKING: the query builders refuse a malformed table or column name.**
   `query.Select`, `Insert`, `Update`, `Delete`, `Count`, joins, `Order` and
@@ -99,6 +176,67 @@ few lines, and link the PR or the docs page for the rest.
   variables are gone.
 
 ### Fixed
+
+- **On SQLite, `gofastr migrate generate` no longer writes a rebuild that
+  empties or unlinks a child table it has no record of.** A table that a new
+  entity points at, created in the same migration, was treated as empty. If it
+  already existed with rows (made by an earlier boot or by hand), rebuilding
+  its parent deleted those rows under `ON DELETE CASCADE` or cleared their keys
+  under `SET NULL`. The migration now stops before the rebuild when the child
+  holds rows, and names the table. It also stops when a table the
+  migrations did not make, one written by hand, by a battery or for an
+  `Unmanaged` entity, holds such a key. If
+  you ran a v0.103.0 migration that rebuilt a parent table, check
+  its child tables against a backup. See
+  [Migrations](framework/docs/content/migrations.md).
+
+- **A SQLite table rebuild keeps an index you made by hand.** `ApplySchemaDiff`
+  dropped it with the old table, a unique one included, and said nothing. An
+  index over an expression or with a `WHERE` that no longer fits the rebuilt
+  table is left out with a warning.
+
+- **`battery/localfirst` refuses an entity whose table name has a schema**
+  (`main.memos`) at registration, whether or not it is in `Entities`. The server used to start, and the browser
+  copy then failed on its first boot with "The app stopped".
+
+- **One busy moment no longer makes Web Bot Auth refuse an agent's rotated key
+  for five minutes.** A key lookup that found the resolver busy was remembered
+  as a failed one.
+
+- **A form with a leave guard notices an added or removed tag.** `ui.TagInput`
+  now counts as changed when a tag is added or removed with ×, so leaving the
+  page asks first and the tag is not lost.
+
+- **`ui.RecordSummary` and `ui.ListDetail` fill the row in a `Stack` with
+  `AlignStart` or in a `Cluster`.** The record summary shrank to a strip there
+  and the list-detail to zero width. `ui.CommentThread`, `ui.Waterfall`,
+  `ui.FilterRows` and `ui.FilterToolbar` had the same fault and fill the row
+  too.
+
+- **`LineChart.Reference` is drawn when it lies above or below the data.** The
+  chart's range now takes the reference value in.
+
+- **A kept trace has the steps that finished under a span still open when the
+  request ended**, their SQL and their error with them. After a request
+  timeout the trace held the request's span alone, and its error was the bare
+  "Gateway Timeout". Requests that continue one trace each keep their own
+  steps.
+
+- **A generated app no longer seeds a table again when `read_scope`, a soft
+  delete or an owner field hides its rows.** A later start added the seed rows
+  a second time, or stopped on a unique column.
+
+- **`gofastr validate` refuses two seed references the app would fail on:** one
+  to a row the target's `read_scope` hides, and one that names a generated
+  `id`, which the app replaces.
+
+- **`gofastr verify` counts a guard added with `Use`** for the routes and groups
+  under it, so `GOFASTR1902` no longer reports them. A `Use` written after a
+  route counts only when no `return` lies between the two.
+
+- **Contributors: the merge gate checks T3 Code's `pull_request_merge` tool**,
+  and the CI package shard script fails when its partition step fails or drops
+  a package.
 
 - **`gofastr pack` and `--add` stop on any entity setting they cannot read**
   instead of leaving it out. `MultiTenant`, `TenantField`, `SoftDelete`,
@@ -183,10 +321,6 @@ few lines, and link the PR or the docs page for the rest.
   versions of the modules it knows. Importing `battery/email` turns off only
   the HTML page check (`GOFASTR2007`) in that file, so a file that also handles
   sessions or uploads by hand can report new findings.
-
-- **`gofastr audit code` and `gofastr audit ui` print the same report on every
-  run.** Findings no longer change order between runs, and a route that fails
-  is listed once instead of once per viewport.
 
 - **A metric band of five or six items on a phone has no border on its outer
   edge.**

@@ -1,5 +1,7 @@
 [data-cui-comp="ui-waterfall"] {
   container-type: inline-size;
+  inline-size: 100%;
+  min-inline-size: 0;
   font-size: var(--text-sm, 0.875rem);
 }
 [data-cui-comp="ui-waterfall"] .fui-waterfall__table {

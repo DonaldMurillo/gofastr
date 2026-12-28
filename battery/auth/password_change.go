@@ -260,7 +260,10 @@ func (c *CorePlugin) remint(ctx context.Context, old *Session, email, newHash st
 	return fresh, true
 }
 
-func (m *AuthManager) twoFactorEnabled(ctx context.Context, userID string) (bool, error) {
+// TwoFactorEnabled reports whether any plugin of the manager asks userID for a
+// second step: TwoFAPlugin, a PasskeyPlugin with RequiredFor, or an app's own
+// TwoFactorChecker. A page that needs the step asks this, not one plugin.
+func (m *AuthManager) TwoFactorEnabled(ctx context.Context, userID string) (bool, error) {
 	for _, name := range m.order {
 		checker, ok := m.plugins[name].(TwoFactorChecker)
 		if !ok {

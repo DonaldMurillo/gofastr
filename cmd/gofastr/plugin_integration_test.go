@@ -1014,6 +1014,51 @@ func TestGoPkgShardPartitionAndFastPath(t *testing.T) {
 	assertWrappedShardMode(t, script)
 }
 
+func TestABrokenPkgShardFails(t *testing.T) {
+	t.Parallel()
+	good, err := os.ReadFile(filepath.Join("..", "..", "scripts", "go-pkg-shard.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	big := sampleShardPackages()
+	for _, c := range []struct {
+		name, old, broken string
+		pkgs              []string
+	}{
+		{"syntax error", `"framework": 202,`, `"framework": 202`, big[:2]},
+		{"crash", "total_weight = sum(", "total_weight = missing(", big[:2]},
+		{"empty for every shard", "buckets[idx].append(p)", "pass", big},
+		{"one package lost", "for w, p in weighted:", "for w, p in weighted[1:]:", big},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			body := strings.Replace(string(good), c.old, c.broken, 1)
+			if body == string(good) {
+				t.Fatalf("the script no longer has %q to break", c.old)
+			}
+			script := filepath.Join(t.TempDir(), "shard.sh")
+			if err := os.WriteFile(script, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for k := range 4 {
+				checkShardFails(t, filepath.ToSlash(script), strconv.Itoa(k)+"/4", c.pkgs)
+			}
+		})
+	}
+}
+
+func checkShardFails(t *testing.T, script, spec string, pkgs []string) {
+	t.Helper()
+	list := exec.Command("bash", script, "--list", spec)
+	list.Stdin = strings.NewReader(strings.Join(pkgs, "\n"))
+	if out, err := list.CombinedOutput(); err == nil {
+		t.Errorf("--list %s passed: %s", spec, out)
+	}
+	wrapped := append([]string{script, spec, "echo", "RAN", "--"}, pkgs...)
+	if out, err := exec.Command("bash", wrapped...).CombinedOutput(); err == nil || strings.Contains(string(out), "RAN") {
+		t.Errorf("wrapped %s: %v, %s", spec, err, out)
+	}
+}
+
 func sampleShardPackages() []string {
 	pkgs := []string{
 		"github.com/DonaldMurillo/gofastr/framework/dev",

@@ -58,9 +58,9 @@ func h(w http.ResponseWriter, r *http.Request) {
 	if got := runExit([]string{"--dir", dir}); got != 0 {
 		t.Fatalf("default audit code on advisory-only app exited %d, want 0", got)
 	}
-	// Promoting GOFASTR2007 + --fail-on-verify turns it into a blocking failure (exit 1).
-	if got := runExit([]string{"--dir", dir, "--promote", "GOFASTR2007", "--fail-on-verify"}); got != 1 {
-		t.Fatalf("promoted GOFASTR2007 with --fail-on-verify exited %d, want 1", got)
+	// Promoting GOFASTR2007 makes it a blocking finding, which fails the run.
+	if got := runExit([]string{"--dir", dir, "--promote", "GOFASTR2007"}); got != 1 {
+		t.Fatalf("promoted GOFASTR2007 exited %d, want 1", got)
 	}
 	// Explicit missing --model fails closed with exit 2 instead of silently falling back.
 	missingModel := filepath.Join(dir, "missing.gguf")
@@ -74,14 +74,14 @@ func TestParseCodeArgsSpaceAndEqualsForms(t *testing.T) {
 		"--dir", "/tmp/app",
 		"--promote=GOFASTR2007,GOFASTR1111",
 		"--demote", "GOFASTR1906",
-		"--fail-on-verify",
+		"--strict",
 		"--no-s1",
 		"--json",
 	})
 	if got.badFlag != "" || got.missingValue != "" {
 		t.Fatalf("unexpected parse error: bad=%q missing=%q", got.badFlag, got.missingValue)
 	}
-	if got.dir != "/tmp/app" || len(got.promote) != 2 || len(got.demote) != 1 || !got.failOnVerify || !got.noS1 || !got.jsonOut {
+	if got.dir != "/tmp/app" || len(got.promote) != 2 || len(got.demote) != 1 || !got.strict || !got.noS1 || !got.jsonOut {
 		t.Fatalf("unexpected parsed code args: %+v", got)
 	}
 }

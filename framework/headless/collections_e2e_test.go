@@ -14,6 +14,8 @@ import (
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 
+	"time"
+
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
@@ -447,4 +449,78 @@ func testRepeaterFocus(t *testing.T, blocked render.HTML, fallback, removeLast b
 	}
 	mustPoll(t, ctx, `document.querySelectorAll('[data-hui-repeater-item]').length === `+strconv.Itoa(remaining)+` && `+target, "removal did not focus a usable field or the add control")
 	return ctx
+}
+
+// A tag is a hidden input, which the guard cannot compare with what was
+// rendered. Adding or removing one keeps the form dirty whatever the draft
+// field does afterwards.
+func TestTagEditKeepsFormDirty(t *testing.T) {
+	const field = `[data-hui-tag-input-field]`
+	dirty := func(t *testing.T, ctx context.Context, step string) {
+		t.Helper()
+		var is bool
+		chromedptest.MustDo(t, ctx, chromedp.Sleep(100*time.Millisecond), chromedptest.EvalInto(`gf.hasAttribute('data-hui-dirty')`, &is))
+		if !is {
+			t.Fatalf("%s: the form is not marked changed", step)
+		}
+	}
+	open := func(t *testing.T) context.Context {
+		tag := string(TagInput(TagInputProps{Name: "tags", Label: "Tags", Values: []string{"old"}}, nil))
+		b := startBehaviorServer(t, leaveGuardBody(`<form id="gf" data-hui-leave-guard>`+tag+`</form>`))
+		ctx := behaviorPage(t, b)
+		if !pollTrue(ctx, `!!window.__gofastr.loadedModules['headless-leaveguard'] && !!window.__gofastr.loadedModules['headless-collections']`) {
+			t.Fatal("the behaviours did not load")
+		}
+		return ctx
+	}
+	t.Run("added, then the draft is cleared", func(t *testing.T) {
+		ctx := open(t)
+		chromedptest.MustDo(t, ctx, chromedp.SendKeys(chromedp.CSS(field), "urgent"+kb.Enter))
+		dirty(t, ctx, "added a tag")
+		chromedptest.MustDo(t, ctx, chromedp.SendKeys(chromedp.CSS(field), "b"+kb.Backspace))
+		dirty(t, ctx, "typed b, Backspace")
+		var asked int
+		var path string
+		chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__asked = 0; window.confirm = () => { window.__asked++; return false; }`),
+			chromedp.Click(chromedp.ID(`go`)), chromedp.Sleep(500*time.Millisecond),
+			chromedptest.EvalInto(`window.__asked`, &asked), chromedptest.EvalInto(`location.pathname`, &path))
+		if asked != 1 || path != "/" {
+			t.Fatalf("the link asked %d times and the page is %s; want one question and to stay", asked, path)
+		}
+	})
+	t.Run("a saved tag removed", func(t *testing.T) {
+		ctx := open(t)
+		chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`[data-hui-tag-input-remove] button`)))
+		dirty(t, ctx, "removed the saved tag")
+	})
+}
+
+// The carry-over puts a form's edits back after another form's save redraws
+// the page. It cannot put a tag back, so it must not take the form as clean.
+func TestCarryRefusesFormWithNewTag(t *testing.T) {
+	tag := string(TagInput(TagInputProps{Name: "tags", Label: "Tags"}, nil))
+	b := carryServer(t, `<form id="save" action="/save" method="POST" data-cui-spa data-hui-leave-guard><input id="save-name" name="name"><button id="go" type="submit">Save</button></form>
+<form id="other" action="/other" method="POST" data-cui-spa data-hui-leave-guard>`+tag+`</form>`, "/?notice=saved")
+	ctx := behaviorPage(t, b)
+	if !pollTrue(ctx, `!!window.__gofastr._carry && !!window.__gofastr.loadedModules['headless-collections']`) {
+		t.Fatal("the behaviours did not load")
+	}
+	// The tag is added by script too: a real key press is user activation, and with it the browser shows a dialog.
+	var tags []string
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`{ const f = document.querySelector('[data-hui-tag-input-field]'); f.value = 'urgent'; f.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true})); }`),
+		chromedptest.EvalInto(`[...new FormData(document.getElementById('other')).getAll('tags')]`, &tags))
+	if len(tags) != 1 {
+		t.Fatalf("the tag was not added: %v", tags)
+	}
+	// The page's own listener comes after the guard's, so it sees whether the guard asked. A scripted
+	// submit leaves the page without user activation, so the browser shows no dialog to wait on.
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`addEventListener('beforeunload', (e) => sessionStorage.setItem('seen', e.defaultPrevented + '|' + sessionStorage.getItem('gofastr:carry'))); document.getElementById('go').click();`))
+	if !pollTrue(ctx, `sessionStorage.getItem('seen') !== null`) {
+		t.Fatal("the save redrew the page without leaving it, so the tag was dropped unasked")
+	}
+	var got string
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`sessionStorage.getItem('seen')`, &got))
+	if got != "true|null" {
+		t.Errorf("asked|put aside = %s, want true|null", got)
+	}
 }
