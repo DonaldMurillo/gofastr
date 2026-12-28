@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -98,7 +99,7 @@ func OneTimeCode(cfg OneTimeCodeConfig) render.HTML {
 	}, withRootClass(oneTimeCodeClasses.get(), cfg.Class)))
 }
 
-var oneTimeCodeStyle = lazyStyle{name: "ui-onetimecode", fn: oneTimeCodeCSS}
+var oneTimeCodeStyle = registry.LazyStyle{Name: "ui-onetimecode", CSS: oneTimeCodeCSS}
 
 func oneTimeCodeCSS(_ style.Theme) string {
 	return staticCSS("oneTimeCode.css") + style.TouchFloor("var(--text-base, 1rem)") + staticCSS("oneTimeCode_2.css") + style.TouchFloor("var(--text-lg, 1.125rem)") + staticCSS("oneTimeCode_3.css")

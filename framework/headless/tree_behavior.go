@@ -12,7 +12,7 @@ const TreeBehaviorName = "headless-tree"
 var ensureTreeBehaviorOnce sync.Once
 
 func ensureTreeBehavior() {
-	registerLazyBehavior(&ensureTreeBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureTreeBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(TreeBehaviorName, behaviorsFS.MustString("tree.js"),
 			uiregistry.Markers("[data-hui-tree]"),
 			uiregistry.Requires("rpc"))

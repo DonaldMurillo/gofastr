@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
@@ -77,7 +78,7 @@ func filterRowSelect(id, name, label string, opts []SelectOption, selected strin
 	)
 }
 
-var filterRowsStyle = lazyStyle{name: "ui-filter-rows", fn: filterRowsCSS}
+var filterRowsStyle = registry.LazyStyle{Name: "ui-filter-rows", CSS: filterRowsCSS}
 
 func filterRowsCSS(_ style.Theme) string {
 	return staticCSS("filterRows.css")

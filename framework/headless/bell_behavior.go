@@ -13,7 +13,7 @@ const BellBehaviorName = "headless-bell"
 var ensureBellBehaviorOnce sync.Once
 
 func ensureBellBehavior() {
-	registerLazyBehavior(&ensureBellBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureBellBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(BellBehaviorName, behaviorsFS.MustString("bell.js"),
 			uiregistry.Markers("[data-hui-notification-bell]"))
 	})

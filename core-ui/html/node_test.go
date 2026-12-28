@@ -19,6 +19,12 @@ func TestNodeBuildersMatchHTMLBuilders(t *testing.T) {
 		Nav(NavConfig{ID: "n", Class: "nav", Label: "Primary", LabelledBy: "hdr"}, render.Text("links")); got != want {
 		t.Errorf("NavNode mismatch:\ngot:  %s\nwant: %s", got, want)
 	}
+	list := ListConfig{ID: "l", Class: "menu", ExtraAttrs: Attrs{"Role": "none", "data-x": "1"}}
+	item := ListItemConfig{ID: "i", Class: "row", ExtraAttrs: Attrs{"data-x": "1"}}
+	if got, want := render.Render(UnorderedListNode(list, ListItem(item, render.Text("a&b")))),
+		UnorderedList(list, ListItem(item, render.Text("a&b"))); got != want {
+		t.Errorf("UnorderedListNode mismatch:\ngot:  %s\nwant: %s", got, want)
+	}
 	if got, want := render.Render(SpanNode(TextConfig{ID: "s", Class: "t"}, render.TextNode("sp"))),
 		Span(TextConfig{ID: "s", Class: "t"}, render.Text("sp")); got != want {
 		t.Errorf("SpanNode mismatch:\ngot:  %s\nwant: %s", got, want)

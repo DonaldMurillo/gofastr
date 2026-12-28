@@ -7,6 +7,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
@@ -391,13 +392,13 @@ func hintChip(key, label string) render.HTML {
 
 var _ component.Component = (*commandPaletteSlot)(nil)
 
-var commandPaletteStyle = lazyStyle{name: "ui-cmd-palette", fn: commandPaletteCSS}
+var commandPaletteStyle = registry.LazyStyle{Name: "ui-cmd-palette", CSS: commandPaletteCSS}
 
 func commandPaletteCSS(_ style.Theme) string {
 	return staticCSS("commandPalette.css") + style.TouchFloor("var(--text-base, 1rem)") + staticCSS("commandPalette_2.css")
 }
 
-var commandPaletteTriggerStyle = lazyStyle{name: "ui-cmd-palette-trigger", fn: commandPaletteTriggerCSS}
+var commandPaletteTriggerStyle = registry.LazyStyle{Name: "ui-cmd-palette-trigger", CSS: commandPaletteTriggerCSS}
 
 func commandPaletteTriggerCSS(_ style.Theme) string {
 	return staticCSS("commandPaletteTrigger.css")

@@ -21,7 +21,7 @@ var (
 var ensureLeaveGuardBehaviorOnce sync.Once
 
 func ensureLeaveGuardBehavior() {
-	registerLazyBehavior(&ensureLeaveGuardBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureLeaveGuardBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(LeaveGuardBehaviorName, behaviorsFS.MustString("leaveguard.js"),
 			uiregistry.Markers("[data-hui-leave-guard]"))
 		runtime.RegisterStrings(leaveGuardPhrase, leaveGuardUnsentPhrase)

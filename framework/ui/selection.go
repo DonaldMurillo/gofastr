@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -218,7 +219,7 @@ var selectionItemClasses = lazyClasses{fn: func() headless.Classes {
 	}
 }}
 
-var selectionStyle = lazyStyle{name: "ui-selection", fn: selectionCSS}
+var selectionStyle = registry.LazyStyle{Name: "ui-selection", CSS: selectionCSS}
 
 func selectionCSS(_ style.Theme) string {
 	return staticCSS("selection.css")

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -259,7 +260,7 @@ func gaugeFitText(text string, s, stroke, r float64) (float64, bool) {
 
 func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
 
-var gaugeStyle = lazyStyle{name: "ui-gauge", fn: gaugeCSS}
+var gaugeStyle = registry.LazyStyle{Name: "ui-gauge", CSS: gaugeCSS}
 
 func gaugeCSS(_ style.Theme) string {
 	return staticCSS("gauge.css")

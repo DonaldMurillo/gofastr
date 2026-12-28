@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
@@ -19,9 +20,9 @@ import (
 
 // kitCSS is a component's sheet plus the pill's and the sheet head's,
 // which it composes.
-func kitCSS(own *lazyStyle) string {
+func kitCSS(own *registry.LazyStyle) string {
 	var b strings.Builder
-	for _, s := range []*lazyStyle{own, &sheetPillStyle, &sheetHeadStyle} {
+	for _, s := range []*registry.LazyStyle{own, &sheetPillStyle, &sheetHeadStyle} {
 		b.WriteString(s.Entry().CSSFor(style.Theme{}))
 		b.WriteString("\n")
 	}

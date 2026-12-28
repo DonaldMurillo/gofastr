@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -177,7 +178,7 @@ func ratingIcon(shape RatingShape) string {
 	return `<svg viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg">` + ratingIconBody(shape) + `</svg>`
 }
 
-var ratingStyle = lazyStyle{name: "ui-rating", fn: ratingCSS}
+var ratingStyle = registry.LazyStyle{Name: "ui-rating", CSS: ratingCSS}
 
 func ratingCSS(_ style.Theme) string {
 	return staticCSS("rating.css")

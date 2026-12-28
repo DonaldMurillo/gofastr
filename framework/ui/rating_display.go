@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
@@ -38,7 +39,7 @@ type RatingDisplayConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var ratingDisplayStyle = lazyStyle{name: "ui-rating-display", fn: ratingDisplayCSS}
+var ratingDisplayStyle = registry.LazyStyle{Name: "ui-rating-display", CSS: ratingDisplayCSS}
 
 func validateRatingDisplay(cfg RatingDisplayConfig) int {
 	maxVal := cfg.Max

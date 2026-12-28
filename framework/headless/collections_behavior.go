@@ -13,7 +13,7 @@ const CollectionsBehaviorName = "headless-collections"
 var ensureCollectionsBehaviorOnce sync.Once
 
 func ensureCollectionsBehavior() {
-	registerLazyBehavior(&ensureCollectionsBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureCollectionsBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(CollectionsBehaviorName, behaviorsFS.MustString("collections.js"),
 			uiregistry.Markers("[data-hui-tag-input]", "[data-hui-repeater]"))
 	})

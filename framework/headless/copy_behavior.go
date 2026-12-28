@@ -14,7 +14,7 @@ var ensureCopyBehaviorOnce sync.Once
 
 func ensureCopyBehavior() {
 	ensureFeedbackBehavior()
-	registerLazyBehavior(&ensureCopyBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureCopyBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(CopyBehaviorName, behaviorsFS.MustString("copy.js"),
 			uiregistry.Markers("[data-hui-copy]"))
 	})

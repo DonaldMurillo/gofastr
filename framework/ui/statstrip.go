@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -32,7 +33,7 @@ type statStripNode struct {
 }
 
 func (n statStripNode) RenderTo(w *render.Buf) {
-	statStripStyle.ensure()
+	statStripStyle.Register()
 	w.WriteString(`<div`)
 	if n.cfg.Label != "" {
 		w.WriteAttr("aria-label", n.cfg.Label)
@@ -86,7 +87,7 @@ func StatStrip(cfg StatStripConfig) render.HTML {
 	}))
 }
 
-var statStripStyle = lazyStyle{name: "ui-stat-strip", fn: statStripCSS}
+var statStripStyle = registry.LazyStyle{Name: "ui-stat-strip", CSS: statStripCSS}
 
 func statStripCSS(_ style.Theme) string {
 	return staticCSS("statStrip.css")

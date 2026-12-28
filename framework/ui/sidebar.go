@@ -177,7 +177,7 @@ type SidebarConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var sidebarStyle = lazyStyle{name: "ui-sidebar", fn: sidebarCSS, load: registry.LoadPrewarm}
+var sidebarStyle = registry.LazyStyle{Name: "ui-sidebar", CSS: sidebarCSS, Load: registry.LoadPrewarm}
 
 func sidebarClasses(variant SidebarVariant) headless.Classes {
 	return headless.Classes{
@@ -632,7 +632,7 @@ func MountSidebarFunc(r WidgetMounter, build func(ctx context.Context) SidebarCo
 }
 
 func mountSidebar(r WidgetMounter, cfg SidebarConfig, build func(context.Context) SidebarConfig, pages []string) widget.Definition {
-	sidebarStyle.ensure()
+	sidebarStyle.Register()
 	cfg = cfg.withDefaults()
 	title := cfg.DrawerTitle
 	if title == "" {

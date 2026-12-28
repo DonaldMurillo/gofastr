@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -75,7 +76,7 @@ func ShortID(cfg ShortIDConfig) render.HTML {
 	return shortIDStyle.WrapHTML(render.Tag("span", attrs, append(shown, copyBtn)...))
 }
 
-var shortIDStyle = lazyStyle{name: "ui-short-id", fn: shortIDCSS}
+var shortIDStyle = registry.LazyStyle{Name: "ui-short-id", CSS: shortIDCSS}
 
 func shortIDCSS(_ style.Theme) string {
 	return staticCSS("shortID.css")

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -102,7 +103,7 @@ func modifierClass(name string, on bool) string {
 	return name
 }
 
-var numberInputStyle = lazyStyle{name: "ui-number-input", fn: numberInputCSS}
+var numberInputStyle = registry.LazyStyle{Name: "ui-number-input", CSS: numberInputCSS}
 
 func numberInputCSS(theme style.Theme) string {
 	return staticCSS("numberInput.css") + style.TextControlCSS(`[data-cui-comp="ui-number-input"] .fui-number-input__input`, theme) + staticCSS("numberInput_2.css")

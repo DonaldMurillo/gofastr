@@ -77,11 +77,6 @@ invariants:
     rule: Action.Attrs returns a fresh map each call, so changing it leaves the Action unchanged.
     enforced_by:
       - test: core-ui/interactive.TestAttrsIsCopy
-  - id: deferred-registrations-are-complete
-    rule: Every lazyStyle the package declares is in the catalog after EnsureRegistered, and every behavior it registers on first use resolves by name through resolveBuiltinBehavior.
-    enforced_by:
-      - test: core-ui/interactive.TestEveryDeferredStyleReachesTheCatalog
-      - test: core-ui/interactive.TestEveryDeferredBehaviorResolvesByName
 decisions:
   - id: confirm-is-on-the-action
     date: 2026-11-20
@@ -91,6 +86,14 @@ decisions:
       - option: A confirm effect.
         why: Effects run after the RPC succeeds, and a confirmation must be able to stop it.
     upholds: [action-options-refuse-nonsense]
+  - id: section-menu-renders-through-html
+    date: 2026-12-28
+    status: accepted
+    decision: SectionMenu streams its nav, lists and links through the core-ui/html and core/render node builders into one buffer.
+    rejected:
+      - option: Write the menu's tags by hand into a strings.Builder.
+        why: On a menu of 140 links it rendered in 97us against 235us, both under the 550us of the string builders before it, but it carried its own copy of html.Link's required fields and URL scheme check, so a change to either would have missed every docs menu.
+    upholds: [html/url-attrs-are-checked]
   - id: refuse-reserved-names-at-render
     date: 2026-11-20
     status: accepted

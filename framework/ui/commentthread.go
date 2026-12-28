@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -100,7 +101,7 @@ func commentItems(cs []Comment) (out []render.HTML, held bool) {
 	return out, held
 }
 
-var commentThreadStyle = lazyStyle{name: "ui-comment-thread", fn: commentThreadCSS}
+var commentThreadStyle = registry.LazyStyle{Name: "ui-comment-thread", CSS: commentThreadCSS}
 
 func commentThreadCSS(_ style.Theme) string {
 	return staticCSS("commentThread.css")

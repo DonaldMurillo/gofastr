@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -127,7 +128,7 @@ func ContentRow(cfg ContentRowConfig, main ...render.HTML) render.HTML {
 	}, body...))
 }
 
-var contentRowStyle = lazyStyle{name: "ui-content-row", fn: contentRowCSS}
+var contentRowStyle = registry.LazyStyle{Name: "ui-content-row", CSS: contentRowCSS}
 
 // rowBreakpointCSS is one posture of the sheet's responsive half, md or lg.
 type rowBreakpointCSS struct {

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
@@ -11,7 +12,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
 
-var counterStyle = lazyStyle{name: "fui-counter", fn: counterCSS}
+var counterStyle = registry.LazyStyle{Name: "fui-counter", CSS: counterCSS}
 
 func counterCSS(_ style.Theme) string {
 	return staticCSS("counter.css") +

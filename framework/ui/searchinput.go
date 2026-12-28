@@ -21,10 +21,8 @@ var searchInputJS string
 var searchInputBehOnce sync.Once
 
 func ensureSearchInputBehavior() {
-	searchInputBehOnce.Do(func() {
-		registry.RegisterBuiltins(func() {
-			_ = registry.RegisterBehavior("searchinput", searchInputJS, registry.Markers(`[data-cui-comp="ui-search-input"]`))
-		})
+	registry.RegisterBuiltinsOnce(&searchInputBehOnce, func() {
+		_ = registry.RegisterBehavior("searchinput", searchInputJS, registry.Markers(`[data-cui-comp="ui-search-input"]`))
 	})
 }
 
@@ -177,7 +175,7 @@ func searchInputAttrs(cfg SearchInputConfig) html.Attrs {
 	return safe
 }
 
-var searchInputStyle = lazyStyle{name: "ui-search-input", fn: searchInputCSS}
+var searchInputStyle = registry.LazyStyle{Name: "ui-search-input", CSS: searchInputCSS}
 
 func searchInputCSS(theme style.Theme) string {
 	return staticCSS("searchInput.css") + style.TextControlCSS(".fui-search .fui-search__input", theme) + staticCSS("searchInput_2.css")

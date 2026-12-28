@@ -13,7 +13,7 @@ const ResizableBehaviorName = "headless-resizable"
 var ensureResizableBehaviorOnce sync.Once
 
 func ensureResizableBehavior() {
-	registerLazyBehavior(&ensureResizableBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureResizableBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(ResizableBehaviorName, behaviorsFS.MustString("resizable.js"),
 			uiregistry.Markers("[data-hui-resizable]"))
 	})

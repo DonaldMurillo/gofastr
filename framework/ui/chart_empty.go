@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -35,6 +36,6 @@ func chartEmpty(ctx context.Context, id, labelledBy, class, message string, extr
 	return render.Tag("div", attrs, render.Text(message))
 }
 
-var chartEmptyStyle = lazyStyle{name: "ui-chart-empty", fn: func(_ style.Theme) string {
+var chartEmptyStyle = registry.LazyStyle{Name: "ui-chart-empty", CSS: func(_ style.Theme) string {
 	return staticCSS("ui_chart_empty.css")
 }}

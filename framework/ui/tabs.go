@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
@@ -43,7 +44,7 @@ type TabsConfig struct {
 	Ctx context.Context
 }
 
-var tabsStyle = lazyStyle{name: "fui-tabs", fn: tabsCSS}
+var tabsStyle = registry.LazyStyle{Name: "fui-tabs", CSS: tabsCSS}
 
 var tabsMaxPanels = headless.TabsMaxPanels()
 

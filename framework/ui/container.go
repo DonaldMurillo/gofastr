@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -117,7 +118,7 @@ func Container(cfg ContainerConfig, children ...render.HTML) render.HTML {
 	}, containerClasses.get(), children...))
 }
 
-var containerStyle = lazyStyle{name: "ui-container", fn: containerCSS}
+var containerStyle = registry.LazyStyle{Name: "ui-container", CSS: containerCSS}
 
 func containerCSS(_ style.Theme) string {
 	return staticCSS("container.css")

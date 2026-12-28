@@ -5,47 +5,9 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
-	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
-
-type lazyStyle struct {
-	name string
-	fn   func(style.Theme) string
-	load registry.LoadMode
-	once sync.Once
-	reg  *registry.Style
-}
-
-func (s *lazyStyle) Name() string { return s.name }
-
-func (s *lazyStyle) registerOnly() *registry.Style {
-	s.once.Do(func() {
-		registry.RegisterBuiltins(func() {
-			if s.load != 0 {
-				s.reg = registry.RegisterStyle(s.name, s.fn, registry.WithLoad(s.load))
-			} else {
-				s.reg = registry.RegisterStyle(s.name, s.fn)
-			}
-		})
-	})
-	return s.reg
-}
-
-func (s *lazyStyle) ensure() *registry.Style {
-	ensureCoreUI()
-	return s.registerOnly()
-}
-
-func (s *lazyStyle) Entry() *registry.Entry {
-	return s.ensure().Entry()
-}
-
-func (s *lazyStyle) WrapHTML(h render.HTML) render.HTML {
-	return s.ensure().WrapHTML(h)
-}
 
 type lazyClasses struct {
 	once sync.Once
@@ -108,7 +70,7 @@ func EnsureCoreRegistered() {
 func ensureCoreUI() {
 	coreUIOnce.Do(func() {
 		headless.EnsureCoreRegistered()
-		buttonStyle.registerOnly()
+		buttonStyle.Register()
 		registry.RegisterBuiltins(func() {
 			_ = registry.RegisterStyle("ui-toast-stack", toastStackCSS)
 			_ = registry.RegisterTemplate(preset.ConfirmTemplate, confirmDialogTemplate)
@@ -126,7 +88,7 @@ func EnsureRegistered() {
 	builtinsOnce.Do(registerBuiltins)
 }
 
-var builtinStyles = []*lazyStyle{
+var builtinStyles = []*registry.LazyStyle{
 	&actionListStyle,
 	&anchoredRailStyle,
 	&animatedCounterStyle,
@@ -282,7 +244,7 @@ func registerBuiltins() {
 	headless.EnsureRegistered()
 	interactive.EnsureRegistered()
 	for _, s := range builtinStyles {
-		s.registerOnly()
+		s.Register()
 	}
 	ensureDictateRegistered()
 	ensureFileDropzoneBehavior()

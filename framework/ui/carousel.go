@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -111,7 +112,7 @@ func Carousel(cfg CarouselConfig) render.HTML {
 	return carouselStyle.WrapHTML(out)
 }
 
-var carouselStyle = lazyStyle{name: "ui-carousel", fn: carouselCSS}
+var carouselStyle = registry.LazyStyle{Name: "ui-carousel", CSS: carouselCSS}
 
 func carouselCSS(_ style.Theme) string {
 	return staticCSS("carousel.css") + inlineScrollEdgesCSS(`[data-cui-comp="ui-carousel"] .fui-carousel__track`)

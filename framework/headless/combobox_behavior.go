@@ -13,7 +13,7 @@ const ComboboxBehaviorName = "headless-combobox"
 var ensureComboboxBehaviorOnce sync.Once
 
 func ensureComboboxBehavior() {
-	registerLazyBehavior(&ensureComboboxBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureComboboxBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(ComboboxBehaviorName, behaviorsFS.MustString("combobox.js"),
 			uiregistry.Markers("[data-hui-combobox-input]"))
 	})

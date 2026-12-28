@@ -13,7 +13,7 @@ const TooltipBehaviorName = "headless-tooltip"
 var ensureTooltipBehaviorOnce sync.Once
 
 func ensureTooltipBehavior() {
-	registerLazyBehavior(&ensureTooltipBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureTooltipBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(TooltipBehaviorName, behaviorsFS.MustString("tooltip.js"),
 			uiregistry.Markers("[data-hui-tooltip]"))
 	})

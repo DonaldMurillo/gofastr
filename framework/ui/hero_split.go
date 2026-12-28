@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -81,7 +82,7 @@ func HeroSplit(cfg HeroSplitConfig) render.HTML {
 	))
 }
 
-var heroSplitStyle = lazyStyle{name: "ui-hero-split", fn: heroSplitCSS}
+var heroSplitStyle = registry.LazyStyle{Name: "ui-hero-split", CSS: heroSplitCSS}
 
 func heroSplitCSS(_ style.Theme) string {
 	return staticCSS("heroSplit.css")

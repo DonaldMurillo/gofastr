@@ -12,7 +12,7 @@ const PaneHostBehaviorName = "headless-panehost"
 var ensurePaneHostBehaviorOnce sync.Once
 
 func ensurePaneHostBehavior() {
-	registerLazyBehavior(&ensurePaneHostBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensurePaneHostBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(PaneHostBehaviorName, behaviorsFS.MustString("panehost.js"),
 			uiregistry.Markers("[data-hui-panehost]"),
 			uiregistry.Requires("overlay"))

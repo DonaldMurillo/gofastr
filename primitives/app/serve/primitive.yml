@@ -27,6 +27,8 @@ invariants:
     rule: In production the framework sets GC percent 50 and a memory limit of 80% of the cgroup limit, each only when its environment variable (GOGC, GOMEMLIMIT) is unset and the process still has Go's own default.
     enforced_by:
       - test: framework.TestProdMemoryPolicyKeepsTheAppsOwnTuning
+      - test: framework.TestProdMemoryPolicyCollectsAt50Percent
+      - test: framework.TestProdMemoryLimitIs80PercentOfAContainerOf64MiBOrMore
       - test: framework.TestParseCgroupMemoryLimit
   - id: serving-keeps-argv0
     rule: Serving leaves os.Args[0] as it was; a test that re-runs its own binary reads it, and rewriting it in Go never changed the process name ps shows.

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -132,7 +133,7 @@ func Repeater(cfg RepeaterConfig) render.HTML {
 	}, resolveRepeaterClasses(cfg.AddIconOnly, cfg.RemoveIconOnly)))
 }
 
-var repeaterStyle = lazyStyle{name: "ui-repeater", fn: repeaterCSS}
+var repeaterStyle = registry.LazyStyle{Name: "ui-repeater", CSS: repeaterCSS}
 
 func repeaterCSS(t style.Theme) string {
 	return staticCSS("repeater.css")

@@ -13,7 +13,7 @@ const NumbersBehaviorName = "headless-numbers"
 var ensureNumbersBehaviorOnce sync.Once
 
 func ensureNumbersBehavior() {
-	registerLazyBehavior(&ensureNumbersBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureNumbersBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(NumbersBehaviorName, behaviorsFS.MustString("numbers.js"),
 			uiregistry.Markers(`[data-cui-signal-mode="number"]`))
 	})

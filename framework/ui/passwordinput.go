@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -87,7 +88,7 @@ func PasswordInput(cfg PasswordInputConfig) render.HTML {
 	}, withRootClass(passwordClasses.get(), cfg.Class)))
 }
 
-var passwordInputStyle = lazyStyle{name: "ui-password-input", fn: passwordInputCSS}
+var passwordInputStyle = registry.LazyStyle{Name: "ui-password-input", CSS: passwordInputCSS}
 
 func passwordInputCSS(theme style.Theme) string {
 	return staticCSS("passwordInput.css") + style.TextControlCSS(".fui-password__input", theme) + staticCSS("passwordInput_2.css")

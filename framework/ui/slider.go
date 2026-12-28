@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -80,7 +81,7 @@ func Slider(cfg SliderConfig) render.HTML {
 	}, sliderClasses.get()))
 }
 
-var sliderStyle = lazyStyle{name: "ui-slider", fn: sliderCSS}
+var sliderStyle = registry.LazyStyle{Name: "ui-slider", CSS: sliderCSS}
 
 func sliderCSS(_ style.Theme) string {
 	return staticCSS("slider.css")

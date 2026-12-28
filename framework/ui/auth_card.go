@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -60,7 +61,7 @@ func AuthCard(cfg AuthCardConfig) render.HTML {
 	}, panel))
 }
 
-var authCardStyle = lazyStyle{name: "ui-auth-card", fn: authCardCSS}
+var authCardStyle = registry.LazyStyle{Name: "ui-auth-card", CSS: authCardCSS}
 
 func authCardCSS(_ style.Theme) string {
 	return staticCSS("authCard.css")

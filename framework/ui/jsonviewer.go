@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -67,7 +68,7 @@ func JSONViewer(cfg JSONViewerConfig) render.HTML {
 	}, nil))
 }
 
-var jsonViewerStyle = lazyStyle{name: "ui-json-viewer", fn: jsonViewerCSS}
+var jsonViewerStyle = registry.LazyStyle{Name: "ui-json-viewer", CSS: jsonViewerCSS}
 
 func jsonViewerCSS(_ style.Theme) string {
 	return staticCSS("jsonViewer.css")

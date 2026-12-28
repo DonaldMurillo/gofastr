@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -92,7 +93,7 @@ func RenewSortableVersion(w http.ResponseWriter, version string) {
 	headless.RenewSortableVersion(w, version)
 }
 
-var sortablelistStyle = lazyStyle{name: "ui-sortablelist", fn: sortablelistCSS}
+var sortablelistStyle = registry.LazyStyle{Name: "ui-sortablelist", CSS: sortablelistCSS}
 
 func sortablelistCSS(theme style.Theme) string {
 	return staticCSS("sortablelist.css") + style.BelowMD(theme) + staticCSS("sortablelist_2.css")

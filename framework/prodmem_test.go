@@ -1,8 +1,12 @@
 package framework
 
 import (
+	"math"
 	"os"
+	"path/filepath"
+	"runtime"
 	"runtime/debug"
+	"strings"
 	"testing"
 )
 
@@ -28,32 +32,70 @@ func TestParseCgroupMemoryLimit(t *testing.T) {
 	}
 }
 
-func TestProdMemoryPolicyKeepsTheAppsOwnTuning(t *testing.T) {
+func untunedProcess(t *testing.T) {
+	t.Helper()
 	for _, key := range []string{"GOGC", "GOMEMLIMIT"} {
 		t.Setenv(key, "")
 		os.Unsetenv(key)
 	}
-	startPercent, startLimit := debug.SetGCPercent(goDefaultGCPercent), debug.SetMemoryLimit(-1)
+	percent, limit := debug.SetGCPercent(goDefaultGCPercent), debug.SetMemoryLimit(math.MaxInt64)
 	t.Cleanup(func() {
-		debug.SetGCPercent(startPercent)
-		debug.SetMemoryLimit(startLimit)
+		debug.SetGCPercent(percent)
+		debug.SetMemoryLimit(limit)
 	})
-	percent := func() int {
-		p := debug.SetGCPercent(goDefaultGCPercent)
-		debug.SetGCPercent(p)
-		return p
-	}
+}
 
+func gcPercent() int {
+	p := debug.SetGCPercent(goDefaultGCPercent)
+	debug.SetGCPercent(p)
+	return p
+}
+
+func TestProdMemoryPolicyCollectsAt50Percent(t *testing.T) {
+	untunedProcess(t)
 	configureProdRuntimeMemory()
-	if got := percent(); got != prodDefaultGCPercent {
-		t.Errorf("GC percent on an untuned process = %d, want %d", got, prodDefaultGCPercent)
+	if got := gcPercent(); got != 50 {
+		t.Errorf("GC percent on an untuned process = %d, deploy.md says 50", got)
 	}
+}
 
+func TestProdMemoryLimitIs80PercentOfAContainerOf64MiBOrMore(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("cgroups are Linux only")
+	}
+	files := cgroupMemoryLimitFiles
+	t.Cleanup(func() { cgroupMemoryLimitFiles = files })
+	for _, tc := range []struct {
+		container string
+		want      int64
+	}{
+		{"1000000000\n", 800_000_000},
+		{"67108864\n", 53_687_088},
+		{"67108863\n", math.MaxInt64},
+		{"max\n", math.MaxInt64},
+	} {
+		t.Run(strings.TrimSpace(tc.container), func(t *testing.T) {
+			untunedProcess(t)
+			file := filepath.Join(t.TempDir(), "memory.max")
+			if err := os.WriteFile(file, []byte(tc.container), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cgroupMemoryLimitFiles = []string{file}
+			configureProdRuntimeMemory()
+			if got := debug.SetMemoryLimit(-1); got != tc.want {
+				t.Errorf("memory limit = %d in a container of %s, want %d", got, tc.container, tc.want)
+			}
+		})
+	}
+}
+
+func TestProdMemoryPolicyKeepsTheAppsOwnTuning(t *testing.T) {
+	untunedProcess(t)
 	const ownLimit = 3 << 30
 	debug.SetGCPercent(200)
 	debug.SetMemoryLimit(ownLimit)
 	configureProdRuntimeMemory()
-	if got := percent(); got != 200 {
+	if got := gcPercent(); got != 200 {
 		t.Errorf("GC percent = %d after the app set 200", got)
 	}
 	if got := debug.SetMemoryLimit(-1); got != ownLimit {
@@ -63,7 +105,7 @@ func TestProdMemoryPolicyKeepsTheAppsOwnTuning(t *testing.T) {
 	debug.SetGCPercent(goDefaultGCPercent)
 	t.Setenv("GOGC", "100")
 	configureProdRuntimeMemory()
-	if got := percent(); got != goDefaultGCPercent {
+	if got := gcPercent(); got != goDefaultGCPercent {
 		t.Errorf("GC percent = %d with GOGC=100 in the environment", got)
 	}
 }

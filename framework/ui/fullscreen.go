@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -98,7 +99,7 @@ func Fullscreen(cfg FullscreenConfig, children ...render.HTML) render.HTML {
 	}, fullscreenClasses.get(), children...)))
 }
 
-var fullscreenStyle = lazyStyle{name: "ui-fullscreen", fn: fullscreenCSS}
+var fullscreenStyle = registry.LazyStyle{Name: "ui-fullscreen", CSS: fullscreenCSS}
 
 func fullscreenCSS(_ style.Theme) string {
 	return staticCSS("fullscreen.css")

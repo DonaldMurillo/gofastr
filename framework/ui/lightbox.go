@@ -24,30 +24,28 @@ var lightboxZoomJS string
 var lightboxBehOnce sync.Once
 
 func ensureLightboxBehavior() {
-	lightboxBehOnce.Do(func() {
-		registry.RegisterBuiltins(func() {
-			_ = registry.RegisterBehavior("lightbox", lightboxJS,
-				registry.Markers("[data-fui-lightbox]"),
-				registry.Requires("widgets", "lightbox-zoom"),
-				registry.Interactions(
-					registry.Interaction{
-						Event:    "click",
-						Selector: "[data-fui-lightbox-prev],[data-fui-lightbox-next]",
-					},
-					registry.Interaction{
-						Event: "keydown",
-						Scope: "[data-cui-widget]:not([hidden]) [data-fui-lightbox]",
-						Keys:  []string{"ArrowLeft", "ArrowRight"},
-					},
-					registry.Interaction{
-						Event: "keydown",
-						Scope: "[data-cui-widget]:not([hidden]) [data-fui-lightbox-viewport]:focus",
-						Keys:  []string{"Enter"},
-					},
-				),
-			)
-			_ = registry.RegisterBehavior("lightbox-zoom", lightboxZoomJS, registry.OnRequest())
-		})
+	registry.RegisterBuiltinsOnce(&lightboxBehOnce, func() {
+		_ = registry.RegisterBehavior("lightbox", lightboxJS,
+			registry.Markers("[data-fui-lightbox]"),
+			registry.Requires("widgets", "lightbox-zoom"),
+			registry.Interactions(
+				registry.Interaction{
+					Event:    "click",
+					Selector: "[data-fui-lightbox-prev],[data-fui-lightbox-next]",
+				},
+				registry.Interaction{
+					Event: "keydown",
+					Scope: "[data-cui-widget]:not([hidden]) [data-fui-lightbox]",
+					Keys:  []string{"ArrowLeft", "ArrowRight"},
+				},
+				registry.Interaction{
+					Event: "keydown",
+					Scope: "[data-cui-widget]:not([hidden]) [data-fui-lightbox-viewport]:focus",
+					Keys:  []string{"Enter"},
+				},
+			),
+		)
+		_ = registry.RegisterBehavior("lightbox-zoom", lightboxZoomJS, registry.OnRequest())
 	})
 }
 
@@ -161,7 +159,7 @@ func (s *lightboxSlot) RenderCtx(ctx context.Context) render.HTML {
 
 var _ component.ContextComponent = (*lightboxSlot)(nil)
 
-var lightboxStyle = lazyStyle{name: "ui-lightbox", fn: lightboxCSS}
+var lightboxStyle = registry.LazyStyle{Name: "ui-lightbox", CSS: lightboxCSS}
 
 func lightboxCSS(_ style.Theme) string {
 	return staticCSS("lightbox.css")

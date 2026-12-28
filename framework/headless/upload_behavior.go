@@ -12,7 +12,7 @@ const UploadBehaviorName = "headless-upload"
 var ensureUploadBehaviorOnce sync.Once
 
 func ensureUploadBehavior() {
-	registerLazyBehavior(&ensureUploadBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureUploadBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(UploadBehaviorName, behaviorsFS.MustString("upload.js"),
 			uiregistry.Markers("[data-hui-drop]"))
 	})

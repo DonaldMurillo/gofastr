@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -101,7 +102,7 @@ func Select(cfg SelectConfig) render.HTML {
 	}, fieldClasses.get(), control))
 }
 
-var selectStyle = lazyStyle{name: "ui-select", fn: selectCSS}
+var selectStyle = registry.LazyStyle{Name: "ui-select", CSS: selectCSS}
 
 func selectCSS(theme style.Theme) string {
 	return staticCSS("select.css") + style.TextControlCSS(".fui-select", theme) + staticCSS("select_2.css")

@@ -15,7 +15,7 @@ var ensureToolbarBehaviorOnce sync.Once
 
 func ensureToolbarBehavior() {
 	ensureDisclosureBehavior()
-	registerLazyBehavior(&ensureToolbarBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureToolbarBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(ToolbarBehaviorName, behaviorsFS.MustString("toolbar.js"),
 			uiregistry.Markers("[data-hui-toolbar-overflow]"),
 			uiregistry.Requires(DisclosureBehaviorName))

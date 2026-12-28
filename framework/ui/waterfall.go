@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
@@ -243,7 +244,7 @@ func waterfallRootAttrs(cfg WaterfallConfig) html.Attrs {
 	return attrs
 }
 
-var waterfallStyle = lazyStyle{name: "ui-waterfall", fn: waterfallCSS}
+var waterfallStyle = registry.LazyStyle{Name: "ui-waterfall", CSS: waterfallCSS}
 
 func waterfallCSS(_ style.Theme) string {
 	return staticCSS("waterfall.css")

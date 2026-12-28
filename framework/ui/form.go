@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
@@ -305,7 +306,7 @@ func ValidationSummary(cfg ValidationSummaryConfig) render.HTML {
 	}, withRootClass(validationSummaryClasses.get(), cfg.Class)))
 }
 
-var validationSummaryStyle = lazyStyle{name: "ui-validation-summary", fn: validationSummaryCSS}
+var validationSummaryStyle = registry.LazyStyle{Name: "ui-validation-summary", CSS: validationSummaryCSS}
 
 func validationSummaryCSS(_ style.Theme) string {
 	return staticCSS("validationSummary.css")

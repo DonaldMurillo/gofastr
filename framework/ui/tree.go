@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -62,7 +63,7 @@ func Tree(cfg TreeConfig) render.HTML {
 	return treeStyle.WrapHTML(out)
 }
 
-var treeStyle = lazyStyle{name: "ui-tree", fn: treeCSS}
+var treeStyle = registry.LazyStyle{Name: "ui-tree", CSS: treeCSS}
 
 func treeCSS(_ style.Theme) string {
 	return staticCSS("tree.css")

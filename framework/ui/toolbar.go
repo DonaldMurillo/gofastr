@@ -5,6 +5,7 @@ import (
 	"maps"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -130,7 +131,7 @@ func applyToolbarOverflow(props *headless.ToolbarProps, classes headless.Classes
 	classes[headless.PartToolbarOverflowPanel] = "fui-toolbar__overflow-panel"
 }
 
-var toolbarStyle = lazyStyle{name: "ui-toolbar", fn: toolbarCSS}
+var toolbarStyle = registry.LazyStyle{Name: "ui-toolbar", CSS: toolbarCSS}
 
 func toolbarCSS(_ style.Theme) string {
 	return staticCSS("toolbar.css")

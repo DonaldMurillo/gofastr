@@ -78,21 +78,11 @@ func IsInternalName(host string) bool {
 	return lower == "localhost" || strings.HasSuffix(lower, ".localhost") || strings.HasSuffix(lower, ".internal")
 }
 
-var (
-	idnaMapperOnce sync.Once
-	idnaMapper     *idna.Profile
-)
-
-func getIDNAMapper() *idna.Profile {
-	idnaMapperOnce.Do(func() {
-		idnaMapper = idna.New(idna.MapForLookup())
-	})
-	return idnaMapper
-}
+var idnaMapper = sync.OnceValue(func() *idna.Profile { return idna.New(idna.MapForLookup()) })
 
 func normalizeHost(host string) string {
 	if hasNonASCII(host) {
-		if ascii, err := getIDNAMapper().ToASCII(host); err == nil && ascii != "" {
+		if ascii, err := idnaMapper().ToASCII(host); err == nil && ascii != "" {
 			host = ascii
 		}
 	}

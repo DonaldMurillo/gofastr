@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -125,7 +126,7 @@ func pickerOptions(opts []PickerOption, more string) []headless.ComboboxOption {
 	return out
 }
 
-var pickerStyle = lazyStyle{name: "ui-picker", fn: pickerCSS}
+var pickerStyle = registry.LazyStyle{Name: "ui-picker", CSS: pickerCSS}
 
 func pickerCSS(_ style.Theme) string {
 	return `.fui-picker {

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -104,6 +105,6 @@ var toggleActionClasses = lazyClasses{fn: func() headless.Classes {
 	}
 }}
 
-var toggleActionStyle = lazyStyle{name: "ui-toggle-action", fn: func(_ style.Theme) string {
+var toggleActionStyle = registry.LazyStyle{Name: "ui-toggle-action", CSS: func(_ style.Theme) string {
 	return staticCSS("ui_toggle_action.css")
 }}

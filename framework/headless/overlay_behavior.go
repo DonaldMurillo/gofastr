@@ -13,7 +13,7 @@ const OverlayBehaviorName = "headless-overlay"
 var ensureOverlayBehaviorOnce sync.Once
 
 func ensureOverlayBehavior() {
-	registerLazyBehavior(&ensureOverlayBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureOverlayBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(OverlayBehaviorName, behaviorsFS.MustString("overlay.js"),
 			uiregistry.Markers("[data-hui-overlay]"),
 			uiregistry.Requires("overlay"))

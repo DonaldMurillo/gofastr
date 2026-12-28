@@ -13,7 +13,7 @@ const OneTimeCodeBehaviorName = "headless-otp"
 var ensureOTPBehaviorOnce sync.Once
 
 func ensureOTPBehavior() {
-	registerLazyBehavior(&ensureOTPBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureOTPBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(OneTimeCodeBehaviorName, behaviorsFS.MustString("otp.js"),
 			uiregistry.Markers("[data-hui-otp]"))
 	})

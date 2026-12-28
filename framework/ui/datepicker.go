@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -175,7 +176,7 @@ func DatePickerMonth(cfg DatePickerConfig) render.HTML {
 	return headless.DatePickerMonth(cfg.props(nil), datePickerClasses.get())
 }
 
-var datePickerStyle = lazyStyle{name: "ui-datepicker", fn: datePickerCSS}
+var datePickerStyle = registry.LazyStyle{Name: "ui-datepicker", CSS: datePickerCSS}
 
 func datePickerCSS(_ style.Theme) string {
 	return staticCSS("datePicker.css")

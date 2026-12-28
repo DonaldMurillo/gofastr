@@ -6,6 +6,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -92,7 +93,7 @@ func InlineEdit(cfg InlineEditConfig) render.HTML {
 	return inlineEditStyle.WrapHTML(out)
 }
 
-var inlineEditStyle = lazyStyle{name: "ui-inline-edit", fn: inlineEditCSS}
+var inlineEditStyle = registry.LazyStyle{Name: "ui-inline-edit", CSS: inlineEditCSS}
 
 func inlineEditCSS(_ style.Theme) string {
 	return staticCSS("inlineEdit.css")

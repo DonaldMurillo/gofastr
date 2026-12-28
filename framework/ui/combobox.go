@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -96,7 +97,7 @@ func Combobox(cfg ComboboxConfig) render.HTML {
 	return comboboxStyle.WrapHTML(render.Tag("div", wrapAttrs, out))
 }
 
-var comboboxStyle = lazyStyle{name: "ui-combobox", fn: comboboxCSS}
+var comboboxStyle = registry.LazyStyle{Name: "ui-combobox", CSS: comboboxCSS}
 
 func comboboxCSS(theme style.Theme) string {
 	return staticCSS("combobox.css") + style.TextControlCSS(`[data-cui-comp="ui-combobox"] .fui-combobox__input`, theme) + staticCSS("combobox_2.css")

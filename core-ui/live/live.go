@@ -37,25 +37,23 @@ var registerOnce sync.Once
 // Called automatically by framework/live when live channels, regions, or fields
 // are registered so apps that do not use live data pay zero init or binary cost.
 func EnsureRegistered() {
-	registerOnce.Do(func() {
-		registry.RegisterBuiltins(func() {
-			runtime.RegisterStrings(sayWriteFailed, sayWriteConflict)
-			_ = registry.RegisterBehavior("live", liveJS,
-				registry.Markers("[data-cui-live-ch]"),
-				registry.Requires("sse"))
-			_ = registry.RegisterBehavior("live-region", regionJS,
-				registry.Markers("[data-cui-live]"),
-				registry.Requires("live"))
-			_ = registry.RegisterBehavior("live-field", fieldJS,
-				registry.Markers("[data-cui-live-field]"),
-				registry.Requires("live"))
-			_ = registry.RegisterBehavior("live-value", valueJS,
-				registry.Markers("[data-cui-live-feed]"),
-				registry.Requires("live"))
-			_ = registry.RegisterBehavior("live-write", writeJS,
-				registry.Markers("[data-cui-live-m]"),
-				registry.Interactions(registry.Interaction{Event: "click", Selector: "[data-cui-live-m]"}),
-				registry.Requires("live-field"))
-		})
+	registry.RegisterBuiltinsOnce(&registerOnce, func() {
+		runtime.RegisterStrings(sayWriteFailed, sayWriteConflict)
+		_ = registry.RegisterBehavior("live", liveJS,
+			registry.Markers("[data-cui-live-ch]"),
+			registry.Requires("sse"))
+		_ = registry.RegisterBehavior("live-region", regionJS,
+			registry.Markers("[data-cui-live]"),
+			registry.Requires("live"))
+		_ = registry.RegisterBehavior("live-field", fieldJS,
+			registry.Markers("[data-cui-live-field]"),
+			registry.Requires("live"))
+		_ = registry.RegisterBehavior("live-value", valueJS,
+			registry.Markers("[data-cui-live-feed]"),
+			registry.Requires("live"))
+		_ = registry.RegisterBehavior("live-write", writeJS,
+			registry.Markers("[data-cui-live-m]"),
+			registry.Interactions(registry.Interaction{Event: "click", Selector: "[data-cui-live-m]"}),
+			registry.Requires("live-field"))
 	})
 }

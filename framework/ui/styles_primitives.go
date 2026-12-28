@@ -4,20 +4,21 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 )
 
 var (
-	layoutStyle      = lazyStyle{name: "ui-layout", fn: layoutCSS}
-	stickyStyle      = lazyStyle{name: "ui-sticky", fn: stickyCSS}
-	aspectRatioStyle = lazyStyle{name: "ui-aspect-ratio", fn: aspectRatioCSS}
-	cardStyle        = lazyStyle{name: "ui-card", fn: cardCSS}
-	imageStyle       = lazyStyle{name: "ui-image", fn: imageCSS}
-	toggleStyle      = lazyStyle{name: "ui-toggle", fn: toggleCSS}
-	tooltipStyle     = lazyStyle{name: "ui-tooltip", fn: tooltipCSS}
-	tagStyle         = lazyStyle{name: "ui-tag", fn: tagCSS}
-	spinnerStyle     = lazyStyle{name: "ui-spinner", fn: spinnerCSS}
-	dividerStyle     = lazyStyle{name: "ui-divider", fn: dividerCSS}
+	layoutStyle      = registry.LazyStyle{Name: "ui-layout", CSS: layoutCSS}
+	stickyStyle      = registry.LazyStyle{Name: "ui-sticky", CSS: stickyCSS}
+	aspectRatioStyle = registry.LazyStyle{Name: "ui-aspect-ratio", CSS: aspectRatioCSS}
+	cardStyle        = registry.LazyStyle{Name: "ui-card", CSS: cardCSS}
+	imageStyle       = registry.LazyStyle{Name: "ui-image", CSS: imageCSS}
+	toggleStyle      = registry.LazyStyle{Name: "ui-toggle", CSS: toggleCSS}
+	tooltipStyle     = registry.LazyStyle{Name: "ui-tooltip", CSS: tooltipCSS}
+	tagStyle         = registry.LazyStyle{Name: "ui-tag", CSS: tagCSS}
+	spinnerStyle     = registry.LazyStyle{Name: "ui-spinner", CSS: spinnerCSS}
+	dividerStyle     = registry.LazyStyle{Name: "ui-divider", CSS: dividerCSS}
 )
 
 func gridMinStepsCSS() string {

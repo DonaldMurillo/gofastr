@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
@@ -159,7 +160,7 @@ func ftoa(f float64) string {
 	return s
 }
 
-var sparklineStyle = lazyStyle{name: "ui-sparkline", fn: sparklineCSS}
+var sparklineStyle = registry.LazyStyle{Name: "ui-sparkline", CSS: sparklineCSS}
 
 func sparklineCSS(_ style.Theme) string {
 	return staticCSS("sparkline.css")

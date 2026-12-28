@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -123,7 +124,7 @@ func uploadHelpText(cfg FileUploadConfig) string {
 	return strings.Join(bits, " · ")
 }
 
-var fileUploadStyle = lazyStyle{name: "ui-fileupload", fn: fileUploadCSS}
+var fileUploadStyle = registry.LazyStyle{Name: "ui-fileupload", CSS: fileUploadCSS}
 
 func fileUploadCSS(_ style.Theme) string {
 	return staticCSS("fileUpload.css")

@@ -20,11 +20,9 @@ var fileDropzoneJS string
 var fileDropzoneBehOnce sync.Once
 
 func ensureFileDropzoneBehavior() {
-	fileDropzoneBehOnce.Do(func() {
-		registry.RegisterBuiltins(func() {
-			_ = registry.RegisterBehavior("filedropzone", fileDropzoneJS,
-				registry.Markers("[data-fui-dropzone-preview]"))
-		})
+	registry.RegisterBuiltinsOnce(&fileDropzoneBehOnce, func() {
+		_ = registry.RegisterBehavior("filedropzone", fileDropzoneJS,
+			registry.Markers("[data-fui-dropzone-preview]"))
 	})
 }
 
@@ -210,7 +208,7 @@ func dropzoneIcon() string {
 	return string(Icon("upload", IconConfig{Size: "40"}))
 }
 
-var dropzoneStyle = lazyStyle{name: "ui-dropzone", fn: dropzoneCSS}
+var dropzoneStyle = registry.LazyStyle{Name: "ui-dropzone", CSS: dropzoneCSS}
 
 func dropzoneCSS(_ style.Theme) string {
 	return staticCSS("dropzone.css")

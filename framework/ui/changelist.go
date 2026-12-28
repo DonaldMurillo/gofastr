@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -81,7 +82,7 @@ func ChangeList(cfg ChangeListConfig) render.HTML {
 	return changeListStyle.WrapHTML(render.Tag("ul", attrs, items...))
 }
 
-var changeListStyle = lazyStyle{name: "ui-change-list", fn: changeListCSS}
+var changeListStyle = registry.LazyStyle{Name: "ui-change-list", CSS: changeListCSS}
 
 func changeListCSS(_ style.Theme) string {
 	return staticCSS("changeList.css")

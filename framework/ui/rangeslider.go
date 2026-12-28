@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -80,7 +81,7 @@ func RangeSlider(cfg RangeSliderConfig) render.HTML {
 	}, rangeSliderClasses.get()))
 }
 
-var rangeSliderStyle = lazyStyle{name: "ui-range-slider", fn: rangeSliderCSS}
+var rangeSliderStyle = registry.LazyStyle{Name: "ui-range-slider", CSS: rangeSliderCSS}
 
 func rangeSliderCSS(_ style.Theme) string {
 	return staticCSS("rangeSlider.css")

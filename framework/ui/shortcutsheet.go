@@ -5,6 +5,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
@@ -161,8 +162,8 @@ func (s *shortcutSheetSlot) Render() render.HTML {
 }
 
 var (
-	shortcutSheetStyle = lazyStyle{name: "ui-shortcut-sheet", fn: shortcutSheetCSS}
-	shortcutListStyle  = lazyStyle{name: "ui-shortcut-list", fn: shortcutListCSS}
+	shortcutSheetStyle = registry.LazyStyle{Name: "ui-shortcut-sheet", CSS: shortcutSheetCSS}
+	shortcutListStyle  = registry.LazyStyle{Name: "ui-shortcut-list", CSS: shortcutListCSS}
 )
 
 func shortcutListCSS(_ style.Theme) string {

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -191,7 +192,7 @@ func SkeletonLine(cfg SkeletonLineConfig) render.HTML {
 	}, skeletonLineClasses.get()))
 }
 
-var skeletonPresetsStyle = lazyStyle{name: "ui-skeleton-presets", fn: func(_ style.Theme) string {
+var skeletonPresetsStyle = registry.LazyStyle{Name: "ui-skeleton-presets", CSS: func(_ style.Theme) string {
 	return skeletonPresetsCSS
 }}
 

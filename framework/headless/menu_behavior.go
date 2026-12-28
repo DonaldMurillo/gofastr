@@ -13,7 +13,7 @@ var ensureMenuBehaviorOnce sync.Once
 
 func ensureMenuBehavior() {
 	ensureDisclosureBehavior()
-	registerLazyBehavior(&ensureMenuBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureMenuBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(MenuBehaviorName, behaviorsFS.MustString("menu.js"),
 			uiregistry.Markers("[data-hui-menu]", "[data-hui-menu-trigger]"),
 			uiregistry.Requires(DisclosureBehaviorName, "widgets"))

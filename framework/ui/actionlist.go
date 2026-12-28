@@ -6,6 +6,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
@@ -147,7 +148,7 @@ func actionListButton(it ActionListItem, class string, body []render.HTML) rende
 	return render.Tag("button", attrs, body...)
 }
 
-var actionListStyle = lazyStyle{name: "ui-action-list", fn: actionListCSS}
+var actionListStyle = registry.LazyStyle{Name: "ui-action-list", CSS: actionListCSS}
 
 func actionListCSS(_ style.Theme) string {
 	return staticCSS("actionList.css")

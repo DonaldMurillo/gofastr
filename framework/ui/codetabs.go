@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -100,7 +101,7 @@ func CodeTabs(cfg CodeTabsConfig, samples ...CodeSample) render.HTML {
 	))
 }
 
-var codeTabsStyle = lazyStyle{name: "ui-code-tabs", fn: codeTabsCSS}
+var codeTabsStyle = registry.LazyStyle{Name: "ui-code-tabs", CSS: codeTabsCSS}
 
 func codeTabsCSS(_ style.Theme) string {
 	var b strings.Builder

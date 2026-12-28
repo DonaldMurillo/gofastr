@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -64,7 +65,7 @@ func MultiSelect(cfg MultiSelectConfig) render.HTML {
 	return multiselectStyle.WrapHTML(out)
 }
 
-var multiselectStyle = lazyStyle{name: "ui-multiselect", fn: multiselectCSS}
+var multiselectStyle = registry.LazyStyle{Name: "ui-multiselect", CSS: multiselectCSS}
 
 func multiselectCSS(_ style.Theme) string {
 	return staticCSS("multiselect.css")

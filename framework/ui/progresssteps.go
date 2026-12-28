@@ -158,7 +158,7 @@ func progressStepsCheckIcon() string {
 	return string(Icon("check", IconConfig{Size: "14"}))
 }
 
-var progressStepsStyle = lazyStyle{name: "ui-progress-steps", fn: progressStepsCSS}
+var progressStepsStyle = registry.LazyStyle{Name: "ui-progress-steps", CSS: progressStepsCSS}
 
 func progressStepsCSS(_ style.Theme) string {
 	return staticCSS("progressSteps.css")

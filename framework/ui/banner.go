@@ -9,6 +9,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -161,7 +162,7 @@ var bannerClasses = lazyClasses{fn: func() headless.Classes {
 	}
 }}
 
-var bannerStyle = lazyStyle{name: "ui-banner", fn: bannerCSS}
+var bannerStyle = registry.LazyStyle{Name: "ui-banner", CSS: bannerCSS}
 
 func bannerIcon(v BannerVariant) string {
 	name := "info"

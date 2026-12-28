@@ -4,13 +4,14 @@ import (
 	"maps"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
 
-var collapsibleStyle = lazyStyle{name: "fui-collapsible", fn: collapsibleCSS}
+var collapsibleStyle = registry.LazyStyle{Name: "fui-collapsible", CSS: collapsibleCSS}
 
 var collapsibleClasses = lazyClasses{fn: func() headless.Classes {
 	return headless.Classes{

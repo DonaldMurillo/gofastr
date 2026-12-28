@@ -13,7 +13,7 @@ var ensureCarryBehaviorOnce sync.Once
 
 func ensureCarryBehavior() {
 	ensureLeaveGuardBehavior()
-	registerLazyBehavior(&ensureCarryBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureCarryBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(CarryBehaviorName, behaviorsFS.MustString("carry.js"),
 			uiregistry.Markers("[data-hui-leave-guard]"), uiregistry.Requires(LeaveGuardBehaviorName))
 	})
