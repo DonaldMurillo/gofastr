@@ -592,45 +592,54 @@ test.describe('a page', () => {
 `
 
 func TestATestFileEnforcerNamesATestThatRuns(t *testing.T) {
-	for _, tc := range []struct{ ref, want string }{
-		{"web/billing.test.ts", ""},
-		{"web/billing.test.ts::refunds the unused days", ""},
-		{"web/billing.test.ts::billing::refunds the unused days", ""},
-		{"web/billing.test.ts::billing", ""},
-		{"web/billing.test.ts::adds %i", ""},
-		{"web/billing.test.ts::plain template", ""},
-		{"web/billing.test.ts::a page::opens", ""},
-		{"web/test_billing.py::test_refund", ""},
-		{"web/test_billing.py::TestBilling::test_prorates", ""},
-		{"web/test_billing.py::test_sometimes", ""},
-		{"web/tests/billing.rs", ""},
-		{"web/billing.test.ts::a commented test", `"a commented test" does not run in web/billing.test.ts`},
-		{"web/billing.test.ts::in a string", "does not run"},
-		{"web/billing.test.ts::skipped case", "does not run"},
-		{"web/billing.test.ts::later case", "does not run"},
-		{"web/billing.test.ts::crossed out", "does not run"},
-		{"web/billing.test.ts::inside a skipped group", "does not run"},
-		{"web/billing.test.ts::switched off", "does not run"},
-		{"web/billing.test.ts::empty group", "does not run"},
-		{"web/billing.test.ts::takes ${value}", "does not run"},
-		{"web/billing.test.ts::a property call", "does not run"},
-		{"web/billing.test.ts::days", "does not run"},
-		{"web/billing.test.ts::joined", "does not run"},
-		{"web/billing.test.ts::joined title", "does not run"},
-		{"web/billing.test.ts::computed", "does not run"},
-		{"web/test_billing.py::test_off", "does not run"},
-		{"web/test_billing.py::test_off_too", "does not run"},
-		{"web/test_billing.py::TestOff::test_inside", "does not run"},
-		{"web/test_billing.py::test_inside", "does not run"},
-		{"web/billing.test.ts::", "does not run"},
-		{"web/test_billing.py::helper", "does not run"},
-		{"web/tests/billing.rs::refunds", "tests in rust files cannot be listed"},
-		{"web/gone.test.ts", "test_file web/gone.test.ts is not a file"},
-		{"web/billing.ts", "is not a test file"},
-		{"web/notes.txt", "is not a test file"},
-		{"../billing.test.ts", "must be <test file> or <test file>::<test name>"},
-		{"pkg/store/store_test.go", "names a Go file"},
+	// Each of these runs, so lint accepts it.
+	cases := map[string]string{}
+	for _, ref := range []string{
+		"web/billing.test.ts",
+		"web/billing.test.ts::refunds the unused days",
+		"web/billing.test.ts::billing::refunds the unused days",
+		"web/billing.test.ts::billing",
+		"web/billing.test.ts::adds %i",
+		"web/billing.test.ts::plain template",
+		"web/billing.test.ts::a page::opens",
+		"web/test_billing.py::test_refund",
+		"web/test_billing.py::TestBilling::test_prorates",
+		"web/test_billing.py::test_sometimes",
+		"web/tests/billing.rs",
 	} {
+		cases[ref] = ""
+	}
+	// Lint refuses each of these with the message beside it.
+	maps.Copy(cases, map[string]string{
+		"web/billing.test.ts::a commented test":       `"a commented test" does not run in web/billing.test.ts`,
+		"web/billing.test.ts::in a string":            "does not run",
+		"web/billing.test.ts::skipped case":           "does not run",
+		"web/billing.test.ts::later case":             "does not run",
+		"web/billing.test.ts::crossed out":            "does not run",
+		"web/billing.test.ts::inside a skipped group": "does not run",
+		"web/billing.test.ts::switched off":           "does not run",
+		"web/billing.test.ts::empty group":            "does not run",
+		"web/billing.test.ts::takes ${value}":         "does not run",
+		"web/billing.test.ts::a property call":        "does not run",
+		"web/billing.test.ts::days":                   "does not run",
+		"web/billing.test.ts::joined":                 "does not run",
+		"web/billing.test.ts::joined title":           "does not run",
+		"web/billing.test.ts::computed":               "does not run",
+		"web/test_billing.py::test_off":               "does not run",
+		"web/test_billing.py::test_off_too":           "does not run",
+		"web/test_billing.py::TestOff::test_inside":   "does not run",
+		"web/test_billing.py::test_inside":            "does not run",
+		"web/billing.test.ts::":                       "does not run",
+		"web/test_billing.py::helper":                 "does not run",
+		"web/tests/billing.rs::refunds":               "tests in rust files cannot be listed",
+		"web/gone.test.ts":                            "test_file web/gone.test.ts is not a file",
+		"web/billing.ts":                              "is not a test file",
+		"web/notes.txt":                               "is not a test file",
+		"../billing.test.ts":                          "must be <test file> or <test file>::<test name>",
+		"pkg/store/store_test.go":                     "names a Go file",
+	})
+	for ref, want := range cases {
+		tc := struct{ ref, want string }{ref, want}
 		root := fixture(t, strings.Replace(validPrimitive, "- test: pkg/store.TestOrder\n", "- test_file: '"+tc.ref+"'\n", 1))
 		write(t, root, ConfigFile, projectSettings("strict: false"))
 		write(t, root, "web/billing.test.ts", jsSpec)
