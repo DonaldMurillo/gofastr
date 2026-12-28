@@ -111,9 +111,8 @@ func (g gate) afterMerge(repo, number string) string {
 	}
 	var checks struct {
 		Statuses []struct {
-			Context     string `json:"context"`
-			State       string `json:"state"`
-			Description string `json:"description"`
+			Context string `json:"context"`
+			State   string `json:"state"`
 		} `json:"statuses"`
 	}
 	if g.get(&pr, "repos/"+repo+"/pulls/"+number) != nil ||
@@ -129,7 +128,7 @@ func (g gate) afterMerge(repo, number string) string {
 		case s.State == "error":
 			return "the " + review + " of this commit broke off. To start it again, also after the merge, " + start + "."
 		default:
-			return "the " + review + " did not approve this commit (" + s.Description + "). Read its summary comment, and fix what must be fixed in a new pull request."
+			return "the " + review + " did not approve this commit. Read its summary comment, and fix what must be fixed in a new pull request."
 		}
 	}
 	return "the " + review + " of this commit has not finished. It goes on after the merge: read its summary comment in a few minutes, and fix what must be fixed in a new pull request. If no review is running, " + start + "."

@@ -216,7 +216,7 @@ func TestAdviceNamesAnUnfinishedReview(t *testing.T) {
 		{"approved", "gh pr merge 5", of("success"), ""},
 		{"not finished", "gh pr merge 5", `{"statuses":[{"context":"other","state":"success"}]}`, "has not finished"},
 		{"broke off", "gh pr merge 5", of("error"), `comment "@gofastr-agent-review review"`},
-		{"not approved", "gh pr merge 5", of("failure"), "did not approve this commit (Why)"},
+		{"not approved", "gh pr merge 5", of("failure"), "did not approve this commit"},
 		{"with permission", "MERGE_PERMISSION='merge it' gh pr merge 5", of("error"), "broke off"},
 		{"a stack", "scripts/stack.sh merge 5", of("error"), "#4: the GoFastr Agent Review"},
 		{"unreadable", "gh pr merge 5", "", ""},
@@ -236,6 +236,9 @@ func TestAdviceNamesAnUnfinishedReview(t *testing.T) {
 			got := strings.Join(g.advice(payload), "\n")
 			if (got == "") != (c.want == "") || !strings.Contains(got, c.want) {
 				t.Errorf("got %q, want %q", got, c.want)
+			}
+			if strings.Contains(got, "Why") {
+				t.Errorf("the advice repeats the status's own text: %q", got)
 			}
 		})
 	}

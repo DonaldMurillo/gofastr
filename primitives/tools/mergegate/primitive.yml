@@ -31,6 +31,10 @@ invariants:
       - test: cmd/mergegate.TestScript
     applies:
       - scripts/merge-gate.sh
+  - id: advice-is-in-its-own-words
+    rule: The advice never repeats the description of the review's commit status, which anyone who may write commit statuses can set. It names the summary comment instead.
+    enforced_by:
+      - test: cmd/mergegate.TestAdviceNamesAnUnfinishedReview
   - id: every-harness-runs-it
     rule: The Claude Code, Codex and Antigravity configs run scripts/merge-gate.sh before shell commands, and the first two before merge tools; the omp extension does the same from its tool_call handler.
     enforced_by:

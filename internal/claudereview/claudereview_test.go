@@ -222,7 +222,7 @@ func TestAMergedPullRequestIsReviewed(t *testing.T) {
 			if gotPrinted != printed || gotDiff != diff {
 				t.Errorf("after the merge prepare printed %q for\n%s\nwant %q for\n%s", gotPrinted, gotDiff, printed, diff)
 			}
-			if want := "This pull request is merged already, and the checkout here has the change in it.\n" + rules; gotRules != want {
+			if want := "This pull request is merged already: the checkout here is not from before the change, it has the change in it.\n" + rules; gotRules != want {
 				t.Errorf("after the merge rules.txt = %q, want %q", gotRules, want)
 			}
 		})
