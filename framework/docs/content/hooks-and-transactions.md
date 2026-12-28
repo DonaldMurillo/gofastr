@@ -157,6 +157,10 @@ trusted internal handle: they skip the route gates and, without
 `crud.WithReadHooks`, the read hooks. Use them for jobs and
 read-modify-write; use a Reader wherever rows reach a user.
 
+`CrudHandler.TableEmpty(ctx)` reports whether the table holds no row at all.
+It also counts the rows that `ReadScope`, an owner, a tenant or a soft delete
+hides from the reads above, so use it to decide whether to seed a table.
+
 A Reader cannot sort or filter by a relation count before pagination. To
 keep rows that have a matching related row, use `ListOptions.NestedFilters`,
 which the Reader scopes to the related rows the caller may read.

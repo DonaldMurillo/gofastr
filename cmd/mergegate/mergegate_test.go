@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -137,12 +138,16 @@ func TestWhatACommandMerges(t *testing.T) {
 
 func TestMergesReadsEveryEventShape(t *testing.T) {
 	for payload, want := range map[string]merge{
-		`{"cwd":"/w/gofastr","tool_name":"shell","tool_input":{"command":["bash","-lc","gh pr merge 5"]}}`:                              {repo: here, number: "5"},
-		`{"cwd":"/w/gofastr","toolCall":{"name":"run_command","args":{"CommandLine":"gh pr merge 5"}}}`:                                 {repo: here, number: "5"},
-		`{"tool_name":"mcp__github__merge_pull_request","tool_input":{"owner":"DonaldMurillo","repo":"gofastr","pullNumber":5}}`:        {repo: here, number: "5"},
-		`{"tool_name":"mcp__github__enable_pr_auto_merge","tool_input":{"owner":"DonaldMurillo","repo":"gofastr","pullNumber":"5"}}`:    {repo: here, number: "5"},
-		`{"tool_name":"mcp__x__github_merge_pull_request","tool_input":{"repository_full_name":"DonaldMurillo/gofastr","pr_number":5}}`: {repo: here, number: "5"},
-		`{"tool_name":"mcp__github__merge_pull_request","tool_input":{"repo":"gofastr","pullNumber":5}}`:                                {number: "5"},
+		`{"cwd":"/w/gofastr","tool_name":"shell","tool_input":{"command":["bash","-lc","gh pr merge 5"]}}`:                                        {repo: here, number: "5"},
+		`{"cwd":"/w/gofastr","toolCall":{"name":"run_command","args":{"CommandLine":"gh pr merge 5"}}}`:                                           {repo: here, number: "5"},
+		`{"tool_name":"mcp__github__merge_pull_request","tool_input":{"owner":"DonaldMurillo","repo":"gofastr","pullNumber":5}}`:                  {repo: here, number: "5"},
+		`{"tool_name":"mcp__github__enable_pr_auto_merge","tool_input":{"owner":"DonaldMurillo","repo":"gofastr","pullNumber":"5"}}`:              {repo: here, number: "5"},
+		`{"tool_name":"mcp__x__github_merge_pull_request","tool_input":{"repository_full_name":"DonaldMurillo/gofastr","pr_number":5}}`:           {repo: here, number: "5"},
+		`{"tool_name":"mcp__github__merge_pull_request","tool_input":{"repo":"gofastr","pullNumber":5}}`:                                          {number: "5"},
+		`{"tool_name":"mcp__t3-code__pull_request_merge","tool_input":{"repository":"DonaldMurillo/gofastr","number":5,"expectedHeadSha":"abc"}}`: {repo: here, number: "5"},
+		`{"tool_name":"mcp__t3-code__pull_request_merge","tool_input":{"repository":"DonaldMurillo/gofastr","expectedHeadSha":"abc"}}`:            {repo: here},
+		`{"tool_name":"mcp__t3-code__pull_request_merge","tool_input":{"number":5,"stack":false}}`:                                                {number: "5"},
+		`{"tool_name":"mcp__t3-code__pull_request_merge","tool_input":{"repository":"DonaldMurillo/gofastr","number":5,"stack":true}}`:            {repo: here, number: "5", stack: true, layered: true},
 	} {
 		ev, err := readEvent([]byte(payload))
 		if err != nil {
@@ -150,6 +155,15 @@ func TestMergesReadsEveryEventShape(t *testing.T) {
 		}
 		if got := fmt.Sprint(merges(ev, origins)); got != fmt.Sprint([]merge{want}) {
 			t.Errorf("%s: got %s, want %v", payload, got, want)
+		}
+	}
+}
+
+func TestToolsThatOnlyReadAPullRequestPass(t *testing.T) {
+	for _, name := range []string{"pull_request_read", "pull_request_update", "pull_request_merge_status"} {
+		ev := event{ToolName: "mcp__t3-code__" + name, ToolInput: input{"number": 5}}
+		if got := merges(ev, origins); got != nil {
+			t.Errorf("%s: got %v", name, got)
 		}
 	}
 }
@@ -188,11 +202,19 @@ func ready5() fake {
 }
 
 func (f fake) check(command string) string {
-	g, payload := f.gate(command)
+	return f.call("Bash", map[string]any{"command": command})
+}
+
+func (f fake) call(tool string, in map[string]any) string {
+	g, payload := f.event(tool, in)
 	return strings.Join(g.check(payload), "\n")
 }
 
 func (f fake) gate(command string) (gate, []byte) {
+	return f.event("Bash", map[string]any{"command": command})
+}
+
+func (f fake) event(tool string, in map[string]any) (gate, []byte) {
 	g := gate{
 		gh: func(args ...string) ([]byte, error) {
 			out, ok := f[args[1]]
@@ -203,7 +225,7 @@ func (f fake) gate(command string) (gate, []byte) {
 		},
 		origin: func(string) string { return here },
 	}
-	payload, _ := json.Marshal(map[string]any{"cwd": ".", "tool_name": "Bash", "tool_input": map[string]string{"command": command}})
+	payload, _ := json.Marshal(map[string]any{"cwd": ".", "tool_name": tool, "tool_input": in})
 	return g, payload
 }
 
@@ -313,6 +335,43 @@ func TestAStackMergeChecksEveryLayer(t *testing.T) {
 	}
 }
 
+func TestTheGateChecksT3Merges(t *testing.T) {
+	const tool = "mcp__t3-code__pull_request_merge"
+	stacks := "repos/" + here + "/stacks?pull_request=5"
+	in := func(more ...any) map[string]any {
+		m := map[string]any{"repository": here, "expectedHeadSha": "abc"}
+		for i := 0; i < len(more); i += 2 {
+			m[more[i].(string)] = more[i+1]
+		}
+		return m
+	}
+	for _, c := range []struct {
+		name  string
+		in    map[string]any
+		stack string
+		want  string
+	}{
+		{"ready", in("number", 5), "", ""},
+		{"not ready", in("number", 4), "", "#4: it has the agent-working label"},
+		{"no number", in(), "", "pull request number"},
+		{"no repository", map[string]any{"number": 5}, "", "write the repository"},
+		{"layer not ready", in("number", 5, "stack", true),
+			`[{"pull_requests":[{"number":4,"state":"open"},{"number":5,"state":"open"}]}]`, "#4: it has the agent-working label"},
+		{"layers unknown", in("number", 5, "stack", true), `[]`, "lists no stack"},
+		{"stack of one", in("number", 5, "stack", true), `[{"pull_requests":[{"number":5,"state":"open"}]}]`, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := ready5()
+			f["repos/"+here+"/pulls/4"] = `{"labels":[{"name":"agent-working"}],"head":{"sha":"abc","ref":"a/b","repo":{"full_name":"someone/fork"}}}`
+			f[stacks] = c.stack
+			got := f.call(tool, c.in)
+			if (got == "") != (c.want == "") || !strings.Contains(got, c.want) {
+				t.Errorf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 func TestTheUserCanPermitAMerge(t *testing.T) {
 	const api = " gh api -X PUT repos/" + here + "/pulls/5/merge"
 	f := ready5()
@@ -395,6 +454,7 @@ func TestScript(t *testing.T) {
 		{"cannot run, stack", `{"tool_input":{"command":"scripts/stack.sh merge 5"}}`, "exit 1", "", 2, "", "failed to run"},
 		{"cannot run, merge tool", `{"tool_name":"mcp__github__merge_pull_request"}`, "exit 1", "", 2, "", "failed to run"},
 		{"cannot run, auto-merge tool", `{"tool_name":"mcp__github__enable_pr_auto_merge"}`, "exit 1", "", 2, "", "failed to run"},
+		{"cannot run, T3 merge tool", `{"tool_name":"mcp__t3-code__pull_request_merge"}`, "exit 1", "", 2, "", "failed to run"},
 		{"cannot run, git merge", `{"tool_input":{"command":"git merge --abort"}}`, "exit 1", "", 0, "", ""},
 		{"cannot run, building the check", `{"tool_input":{"command":"go build ./cmd/mergegate"}}`, "exit 1", "", 0, "", ""},
 		{"advice", call, `echo '{"hookSpecificOutput":{}}'`, "", 0, `{"hookSpecificOutput":{}}`, ""},
@@ -468,9 +528,10 @@ func main() {
 }
 
 func TestEveryHarnessRunsTheGate(t *testing.T) {
-	const shellAndTools = "Bash|mcp__.*(merge_pull_request|enable_(pr_)?auto_merge)"
+	const shellAndTools = "Bash|mcp__.*(merge_pull_request|pull_request_merge|enable_(pr_)?auto_merge)"
 	const top = `top=$(git rev-parse --show-toplevel) && "$top/scripts/merge-gate.sh"`
 	root := filepath.Join("..", "..")
+	checkReachesMergeTools(t, shellAndTools)
 	for _, c := range []struct{ path, key, matcher, command string }{
 		{".claude/settings.json", "hooks", shellAndTools, `"$CLAUDE_PROJECT_DIR"/scripts/merge-gate.sh`},
 		{".codex/hooks.json", "hooks", shellAndTools, top},
@@ -509,6 +570,15 @@ func TestEveryHarnessRunsTheGate(t *testing.T) {
 	}
 	if info, err := os.Stat(filepath.Join(root, "scripts", "merge-gate.sh")); err != nil || runtime.GOOS != "windows" && info.Mode()&0o100 == 0 {
 		t.Errorf("scripts/merge-gate.sh is not executable: %v", err)
+	}
+}
+
+func checkReachesMergeTools(t *testing.T, matcher string) {
+	t.Helper()
+	for _, tool := range []string{"mcp__github__merge_pull_request", "mcp__github__enable_pr_auto_merge", "mcp__t3-code__pull_request_merge"} {
+		if !regexp.MustCompile("^(?:" + matcher + ")$").MatchString(tool) {
+			t.Errorf("the matcher %s does not reach %s", matcher, tool)
+		}
 	}
 }
 

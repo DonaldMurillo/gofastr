@@ -65,7 +65,7 @@ type TURN struct {
 type Join struct {
 	Room        string // required; 1-128 bytes, printable ASCII, no whitespace
 	Role        string // optional app label ("caller", "viewer"); 0-32 bytes, same charset
-	PeerID      string // optional stable id; empty means the server mints one per socket
+	PeerID      string // optional stable id; empty means the server mints one per socket. Set User with it: a join without a User cannot take the id back after a dropped connection (4409)
 	User        string // optional identity shown to the room (a user id); empty = anonymous
 	DisplayName string // optional; 0-64 bytes; control bytes refused
 }

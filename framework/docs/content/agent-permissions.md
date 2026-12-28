@@ -43,7 +43,7 @@ type Directory interface {
 - `Viewer` resolves the signed-in person's current company and policy administrator status from trusted membership records.
 - `ActiveAgent` resolves a live agent in that company, including its owner, resource, generation and permissions the owner is currently allowed to delegate. Return `sql.ErrNoRows` for an unknown or inactive relationship. Increment the generation whenever an agent changes controller, detaches, or loses authority that must require fresh consent.
 
-Keep the catalog keys stable and never reuse a key for a more powerful action. Changing a display label preserves the existing grant. The built-in two-factor plugin, when installed, guards the management pages as well. The host is responsible for authenticating agent credentials independently and enforcing an authorization check on every action, including queued work.
+Keep the catalog keys stable and never reuse a key for a more powerful action. Changing a display label preserves the existing grant. Every second step the auth manager asks a person for guards the management pages as well: the two-factor plugin, a passkey that `PasskeyConfig.RequiredFor` requires, or your own `TwoFactorChecker`. A session that has not passed it gets 401. The host is responsible for authenticating agent credentials independently and enforcing an authorization check on every action, including queued work.
 
 ```go
 allowed, err := access.Check(ctx, verifiedPrincipal, "builds:start")

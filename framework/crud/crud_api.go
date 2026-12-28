@@ -434,6 +434,19 @@ func (ch *CrudHandler) CountAll(ctx context.Context, opts ListOptions) (int, err
 	return total, nil
 }
 
+// TableEmpty reports whether the entity's table holds no row at all, whoever
+// asks: it counts rows ReadScope, an owner, a tenant or a soft delete hides
+// from the other reads.
+func (ch *CrudHandler) TableEmpty(ctx context.Context) (bool, error) {
+	stmt, args := query.Select(ch.keyCols()[:1]...).From(ch.Entity.GetTable()).Limit(1).Build()
+	var one int
+	err := ch.conn(ctx).QueryRowContext(ctx, "SELECT 1 WHERE EXISTS ("+stmt+")", args...).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	return false, err
+}
+
 func (ch *CrudHandler) countSelect(ctx context.Context, op string, opts ListOptions) (*query.QueryBuilder, error) {
 	if len(opts.Fields) > 0 {
 		if _, err := ch.projectListFields(opts.Fields); err != nil {

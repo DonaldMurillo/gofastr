@@ -2,6 +2,7 @@ package uiaudit
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -13,8 +14,15 @@ func FormatReport(g *AuditGraph) string {
 
 	appendReportHeader(&b, g, len(active))
 	appendUnreachableSection(&b, g.Unreachable)
+	notChecked := g.AllNotChecked()
+	appendNotCheckedSection(&b, notChecked)
 
-	if len(active) == 0 && len(g.Unreachable) == 0 && g.Escalations == 0 {
+	if len(g.Nodes) == 0 {
+		b.WriteString("\nNo page was checked, so this run fails.\n")
+		return b.String()
+	}
+	blocked := slices.ContainsFunc(notChecked, func(n NotChecked) bool { return n.Blocking })
+	if len(active) == 0 && len(g.Unreachable) == 0 && g.Escalations == 0 && !blocked {
 		b.WriteString("\nAll checked pages passed layout, interaction-shift, sidebar, and visual-hierarchy checks.\n")
 		appendTasteSummary(&b, g)
 		return b.String()
@@ -42,6 +50,9 @@ func appendReportHeader(b *strings.Builder, g *AuditGraph, activeCount int) {
 	if len(g.Unreachable) > 0 {
 		fmt.Fprintf(b, " | Unreachable: %d", len(g.Unreachable))
 	}
+	if n := len(g.AllNotChecked()); n > 0 {
+		fmt.Fprintf(b, " | Not checked: %d", n)
+	}
 	b.WriteString("\n")
 }
 
@@ -53,6 +64,52 @@ func appendUnreachableSection(b *strings.Builder, unreachable []Unreachable) {
 	for _, u := range unreachable {
 		fmt.Fprintf(b, "  - %s: %s\n", u.Route, u.Reason)
 	}
+}
+
+// appendNotCheckedSection prints one line per check and reason, since a rule
+// with no LLM behind it fails the same way on every page.
+func appendNotCheckedSection(b *strings.Builder, items []NotChecked) {
+	if len(items) == 0 {
+		return
+	}
+	type group struct {
+		check, reason string
+		blocking      bool
+	}
+	where := map[group][]string{}
+	var order []group
+	for _, it := range items {
+		k := group{it.Check, it.Reason, it.Blocking}
+		if _, ok := where[k]; !ok {
+			order = append(order, k)
+			where[k] = nil
+		}
+		if at := it.location(); at != "" {
+			where[k] = append(where[k], at)
+		}
+	}
+	b.WriteString("\nNot checked:\n")
+	for _, k := range order {
+		tag := ""
+		if k.blocking {
+			tag = "[BLOCKING] "
+		}
+		fmt.Fprintf(b, "  - %s%s: %s\n", tag, k.check, k.reason)
+		switch at := where[k]; len(at) {
+		case 0:
+		case 1:
+			fmt.Fprintf(b, "      on %s\n", at[0])
+		default:
+			fmt.Fprintf(b, "      on %s and %d more\n", at[0], len(at)-1)
+		}
+	}
+}
+
+func (n NotChecked) location() string {
+	if n.Viewport == "" {
+		return n.Route
+	}
+	return fmt.Sprintf("%s (%s, %s)", n.Route, n.Viewport, n.Scheme)
 }
 
 func appendFindingsSection(b *strings.Builder, active []AuditFinding) {

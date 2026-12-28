@@ -20,15 +20,6 @@ var DefaultCodeModelFilenames = []string{
 	DefaultCodeQ8Filename,
 }
 
-// DefaultCodeReleaseModel holds coordinates for `gofastr audit model install --code`.
-var DefaultCodeReleaseModel = ReleaseModelSpec{
-	Name:        "smollm2-360m-gofastr-code-audit-s1-lora-v1",
-	Filename:    DefaultCodeQ4Filename,
-	URL:         "https://github.com/DonaldMurillo/gofastr/releases/download/audit-s1-v1/gofastr-code-audit-s1-q4_0.gguf",
-	SHA256:      "33f1954288292661f4902c1cc05fbe3ea067f08777965f0401ce3ce5b30fb09d",
-	Description: "SmolLM2-360M-Instruct LoRA fine-tuned on code-audit-prompt-v1 -> code-audit-output-v1 (hybrid Q4_0/Q8_0 GGUF)",
-}
-
 // CodeAuditor wraps a loaded pure-Go GGUF model and implements codeaudit.NeuralCodeAuditor.
 type CodeAuditor struct {
 	model        *Model

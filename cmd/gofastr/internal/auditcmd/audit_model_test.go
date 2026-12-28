@@ -7,11 +7,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 )
 
 func assertInvalidInstallPreservesDest(t *testing.T, srcFile, srcURL, dest string, existing []byte) {
 	t.Helper()
-	_, _, err := installAndVerifyModel(srcFile, srcURL, dest, "", false)
+	_, _, err := installAndVerifyModel(srcFile, srcURL, dest, "")
 	if err == nil || !strings.Contains(err.Error(), "GGUF verification") {
 		t.Fatalf("expected GGUF verification error, got %v", err)
 	}
@@ -45,10 +47,18 @@ func TestInstallAndVerifyModelPreservesExistingDestOnInvalidGGUF(t *testing.T) {
 	assertInvalidInstallPreservesDest(t, "", srv.URL+"/bad.gguf", dest, existing)
 }
 
-func TestInstallModelArtifactRefusesUnpinnedDefaultRelease(t *testing.T) {
-	dest := filepath.Join(t.TempDir(), "model.gguf")
-	_, err := installModelArtifact("", "", dest, "", false)
-	if err == nil || !strings.Contains(err.Error(), "no pinned SHA-256") {
-		t.Fatalf("expected unpinned default release refusal, got %v", err)
+func TestModelInstallNeedsFileOrURL(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1") // a download attempt fails fast instead of reaching GitHub
+	for _, args := range [][]string{
+		nil,
+		{"--code"},
+		{"--sha256", strings.Repeat("a", 64)},
+	} {
+		code, out := clitest.CovT_capUsage(t, func() { runAuditModelInstall(args) })
+		if code != 2 || !strings.Contains(out, "no default model is published yet") {
+			t.Errorf("audit model install %v: exit %d, output %q; want exit 2 and the plain reason", args, code, out)
+		}
 	}
 }

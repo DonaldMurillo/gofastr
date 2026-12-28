@@ -934,7 +934,7 @@ func TestEnvValuesRoundTrip(t *testing.T) {
 	var bp appspec.AppSpec
 	bp.App.Name, bp.App.Module, bp.App.DBURL = "RT", "example.com/rt", dsn
 	bp.App.Auth.Enabled, bp.App.Auth.JWTSecret = true, jwt
-	bp.App.Admin.SeedEmail, bp.App.Admin.SeedPassword = "admin@example.com", seed
+	bp.App.Admin.SeedEmail, bp.App.Admin.SeedPassword = "admin@example.com", seed // not-a-secret: the caller passes a test value
 
 	env := appgen.RenderAppSpecEnv(bp)
 	want := map[string]string{"JWT_SECRET": jwt, "DATABASE_URL": dsn, "ADMIN_SEED_PASSWORD": seed}
@@ -2298,7 +2298,7 @@ func websitesAppSpec() appspec.AppSpec {
 func TestAppSpec_APIPrefixAndSeedWiring(t *testing.T) {
 	main := appgen.RenderAppSpecMain(websitesAppSpec())
 	assertContains(t, main, "APIPrefix: apiPrefix", "fwApp.WithSeed(", "seedData()",
-		"CountAll(ctx, framework.ListOptions{})", `uihost.WithStaticDir("static"), uihost.WithCustomCSS(fontFaceCSS)`)
+		"ch.TableEmpty(ctx)", `uihost.WithStaticDir("static"), uihost.WithCustomCSS(fontFaceCSS)`)
 	assertNotContains(t, main, "appBaseCSS", "ReadCustomCSSFile")
 }
 

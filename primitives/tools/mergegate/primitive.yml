@@ -24,6 +24,10 @@ invariants:
     rule: A shell merge that quotes the user's permission in MERGE_PERMISSION on that same command skips the label and thread checks, but still has to name its repository and number.
     enforced_by:
       - test: cmd/mergegate.TestTheUserCanPermitAMerge
+  - id: t3-merge-tool-is-gated
+    rule: The Claude Code and Codex configs also run scripts/merge-gate.sh before T3 Code's pull_request_merge tool, which is refused without a pull request number or with a stack the gate cannot check.
+    enforced_by:
+      - test: cmd/mergegate.TestTheGateChecksT3Merges
   - id: an-unfinished-review-is-named
     rule: When a merge in this repository may go ahead and the GoFastr Agent Review of its commit has not finished, broke off or did not approve it, the hook adds what to do next to the agent's context, for each pull request the merge lands. The harness that takes only a JSON decision gets no advice, and a review state that cannot be read gives none. Advice never holds a merge.
     enforced_by:
