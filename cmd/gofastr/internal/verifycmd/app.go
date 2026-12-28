@@ -1,0 +1,226 @@
+package verifycmd
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"time"
+
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/seoaudit"
+	"github.com/DonaldMurillo/gofastr/framework/contracts"
+	"github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
+	"github.com/DonaldMurillo/gofastr/framework/localrun"
+	"github.com/DonaldMurillo/gofastr/framework/semcov"
+	"github.com/DonaldMurillo/gofastr/internal/atomicfile"
+)
+
+// An application check is intentionally scoped to one runnable directory.
+// A module containing multiple commands has no single app to launch.
+func (o verifyOptions) fullApp(p *contracts.Pass) bool {
+	if o.noVet || o.changed || o.fix || o.baselineWrite || len(o.rules)+len(o.capabilities)+len(o.analyzers) != 0 || os.Getenv("GOFASTR_VERIFY_CHILD") == "1" {
+		return false
+	}
+	for _, f := range p.AppFiles() {
+		if filepath.Dir(f.Rel) == "." {
+			if file, ok := p.AST(f.Rel); ok && file.Name.Name == "main" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func verifyApp(p *contracts.Pass, quiet bool) error {
+	info := func(format string, args ...any) {
+		if !quiet {
+			cli.Info(format, args...)
+		}
+	}
+	info("Running go test ./...")
+	if err := runAppTests(p.Root); err != nil {
+		return err
+	}
+	base := os.Getenv("GOFASTR_SEO_URL")
+	if base == "" && !analyzers.HasScreens(p) {
+		return nil
+	}
+	p.RequireSEO = true
+	if base == "" {
+		runs, err := localrun.List()
+		if err != nil {
+			return err
+		}
+		base = runningApp(p.Root, runs)
+	}
+	if base == "" {
+		info("Starting a temporary copy of the app for Chrome...")
+		var stop func()
+		var err error
+		base, stop, err = startPreview(p.Root)
+		if err != nil {
+			return fmt.Errorf("start browser checks: %w. Set GOFASTR_SEO_URL to use an existing server", err)
+		}
+		defer stop()
+	}
+	info("Checking accessibility, SEO and Core Web Vitals at %s", base)
+	result, err := seoaudit.Verify(p, base)
+	if err != nil {
+		return err
+	}
+	info("Checked %d public pages", len(result.Pages))
+	return nil
+}
+
+// A previous run must not keep a deleted test green. Go packages merge
+// into a fresh manifest, published only when the whole suite succeeds.
+func runAppTests(root string) error {
+	scratch, err := os.MkdirTemp("", "gofastr-test-coverage-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(scratch)
+	cmd := exec.Command("go", "test", "-count=1", "-timeout=60m", "./...")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GOFASTR_VERIFY_CHILD=1", "GOFASTR_SEMANTIC_COVERAGE=1",
+		"GOFASTR_SEMANTIC_COVERAGE_DIR="+scratch)
+	if os.Getenv("GOFASTR_AXE_COVERAGE_DIR") == "" {
+		cmd.Env = append(cmd.Env, "GOFASTR_AXE_COVERAGE_DIR="+root)
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("go test ./...: %w\n%s", err, out)
+	}
+	manifest, err := semcov.Read(scratch)
+	if os.IsNotExist(err) {
+		manifest = &semcov.Manifest{Version: semcov.Version}
+	} else if err != nil {
+		return err
+	}
+	body, err := json.Marshal(manifest)
+	if err != nil {
+		return err
+	}
+	target := filepath.Join(semcov.DirFor(root), semcov.FileName)
+	dir := filepath.Dir(target)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	if st, err := os.Lstat(dir); err != nil || !st.IsDir() {
+		return fmt.Errorf("invalid coverage directory %s", dir)
+	}
+	return atomicfile.WriteFile(target, body, atomicfile.Mode(0600))
+}
+
+func runningApp(root string, runs []localrun.Record) string {
+	dir, err := os.Stat(root)
+	if err != nil {
+		return ""
+	}
+	for _, r := range runs {
+		u, err := url.Parse(r.URL)
+		if err != nil || !r.Dev || u.User != nil || !net.ParseIP(u.Hostname()).IsLoopback() {
+			continue
+		}
+		if wd, err := os.Stat(r.Dir); err == nil && os.SameFile(dir, wd) {
+			// A process awaiting reaping still has a PID and start time,
+			// but it has already closed its listener.
+			conn, err := net.DialTimeout("tcp", u.Host, time.Second)
+			if err != nil {
+				continue
+			}
+			_ = conn.Close()
+			return r.URL
+		}
+	}
+	return ""
+}
+
+// Use an empty working directory and a fresh environment. In particular,
+// never load the project's .env, database credentials or existing SQLite DB.
+// Like go test, this executes trusted project code and is not a sandbox.
+func startPreview(root string) (string, func(), error) {
+	dir, err := os.MkdirTemp("", "gofastr-verify-")
+	if err != nil {
+		return "", nil, err
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	var child *exec.Cmd
+	var done chan struct{}
+	stop := func() {
+		cancel()
+		if done != nil {
+			<-done
+		}
+		_ = os.RemoveAll(dir)
+	}
+	ready := false
+	defer func() {
+		if !ready {
+			stop()
+		}
+	}()
+	exe := filepath.Join(dir, "preview.exe")
+	build := exec.CommandContext(ctx, "go", "build", "-o", exe, ".")
+	build.Dir = root
+	build.WaitDelay = 5 * time.Second
+	if out, err := build.CombinedOutput(); err != nil {
+		return "", nil, fmt.Errorf("go build: %w\n%s", err, out)
+	}
+	for _, name := range []string{"static", "pages", "public"} {
+		src := filepath.Join(root, name)
+		if st, err := os.Lstat(src); err == nil && st.IsDir() {
+			if err := os.CopyFS(filepath.Join(dir, name), os.DirFS(src)); err != nil {
+				return "", nil, err
+			}
+		}
+	}
+	child = exec.CommandContext(ctx, exe)
+	child.Dir = dir
+	child.Env = []string{"HOME=" + dir, "TMPDIR=" + dir, "GOFASTR_SERVICE_DATA_DIR=" + dir,
+		"GOFASTR_VERIFY_PREVIEW=1", "GOFASTR_DOTENV=off", "GOFASTR_DEV=1", "GOFASTR_DEV_MCP=0", "GOFASTR_ISOLATION=off", "GOFASTR_VERIFY_CHILD=1",
+		"ADMIN_SEED_PASSWORD=" + rand.Text(), "PORT=127.0.0.1:0", "GOFASTR_RUNS=on"}
+	// Look up the bound port by the child PID. Never scan for open ports
+	// or race another server between picking a free port and binding it.
+	registry, err := localrun.Dir()
+	if err != nil {
+		return "", nil, err
+	}
+	child.Env = append(child.Env, localrun.EnvDir+"="+registry)
+	if err := child.Start(); err != nil {
+		return "", nil, err
+	}
+	done = make(chan struct{})
+	var exitErr error
+	go func() {
+		exitErr = child.Wait()
+		close(done)
+	}()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) && ctx.Err() == nil {
+		runs, err := localrun.List()
+		if err != nil {
+			return "", nil, err
+		}
+		for _, r := range runs {
+			if r.PID == child.Process.Pid {
+				if base := runningApp(dir, []localrun.Record{r}); base != "" {
+					ready = true
+					return base, stop, nil
+				}
+			}
+		}
+		select {
+		case <-done:
+			return "", nil, fmt.Errorf("app exited before registering a listener (%v)", exitErr)
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return "", nil, fmt.Errorf("no loopback dev listener registered within 30s")
+}

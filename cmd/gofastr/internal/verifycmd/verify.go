@@ -9,11 +9,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/seoaudit"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 	_ "github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
 	"golang.org/x/mod/modfile"
@@ -39,6 +41,18 @@ func RunVerify(args []string) {
 	}
 	if opts.help {
 		printVerifyUsage()
+		return
+	}
+	if opts.deferred {
+		if opts.list || opts.explain != "" || opts.fix || opts.baselineWrite || opts.baselineSet || opts.changed || opts.sarifPath != "" || len(opts.rules)+len(opts.capabilities)+len(opts.analyzers) > 0 {
+			failRun(opts.json, "--deferred lists the whole project's deferred requirements and cannot be combined with other actions or filters")
+			cli.OsExit(2)
+			return
+		}
+		if err := listDeferred(opts.root, opts.configPath, opts.json); err != nil {
+			failRun(opts.json, "%v", err)
+			cli.OsExit(2)
+		}
 		return
 	}
 	if opts.explain != "" {
@@ -115,10 +129,25 @@ func RunVerify(args []string) {
 		}
 	}
 
-	report, err := contracts.Run(pass, contracts.RunOptions{
-		Capabilities: opts.capabilities,
-		Analyzers:    opts.analyzers,
-	})
+	fullApp := opts.fullApp(pass)
+	if fullApp {
+		if err := verifyApp(pass, opts.json); err != nil {
+			failRun(opts.json, "%v", err)
+			cli.OsExit(1)
+			return
+		}
+	}
+	analyze := func(p *contracts.Pass) (*contracts.Report, error) {
+		seo := slices.Contains(opts.capabilities, contracts.CapSEO) || slices.Contains(opts.analyzers, "seo")
+		if !fullApp && (seo || len(opts.capabilities)+len(opts.analyzers) == 0) {
+			p.RequireSEO = seo
+			if err := seoaudit.Refresh(p); err != nil {
+				return nil, fmt.Errorf("SEO audit: %w", err)
+			}
+		}
+		return contracts.Run(p, contracts.RunOptions{Capabilities: opts.capabilities, Analyzers: opts.analyzers})
+	}
+	report, err := analyze(pass)
 	if err != nil {
 		failRun(opts.json, "%v", err)
 		cli.OsExit(2)
@@ -224,10 +253,7 @@ func RunVerify(args []string) {
 			}
 			pass, err = contracts.NewPass(opts.root, cfg)
 			if err == nil {
-				report, err = contracts.Run(pass, contracts.RunOptions{
-					Capabilities: opts.capabilities,
-					Analyzers:    opts.analyzers,
-				})
+				report, err = analyze(pass)
 			}
 			if err != nil {
 				failRun(opts.json, "re-verify after fixes: %v", err)
@@ -606,6 +632,7 @@ type verifyOptions struct {
 	baselinePath  string
 	baselineSet   bool
 	baselineWrite bool
+	deferred      bool
 	changedRef    string
 	changed       bool
 	json          bool
@@ -644,6 +671,8 @@ func parseVerifyArgs(args []string) (verifyOptions, error) {
 			opts.help = true
 		case arg == "--json":
 			opts.json = true
+		case arg == "--deferred":
+			opts.deferred = true
 		case arg == "--list":
 			opts.list = true
 		case arg == "--fix":
@@ -718,18 +747,23 @@ func printVerifyUsage() {
 %s:
   gofastr verify [capability...] [flags]
 
-Runs go vet and GoFastr's type-aware analyzers, then every contract
-analyzer, and reports what does not hold.
+Runs vet and contract checks. In an app directory, a full run also runs
+go test ./... and checks public screens in Chrome. It reuses gofastr dev
+or starts the app in a temporary directory. Only verify trusted apps.
 Strict by default: every rule in the catalog is enforced at its declared
 severity unless a gofastr.settings.yml relaxes it, or a
 %s directive on the line waives one instance.
 
 %s:
   meta  routing  permissions  security  data  entities
-  architecture  rendering  accessibility  performance  testing  ai
+  architecture  rendering  accessibility  performance  testing  seo  ai
+
+Set GOFASTR_SEO_URL to select an existing server. Filtered runs and
+--no-vet use existing coverage unless a URL is supplied.
 
 %s:
   --list             Print the rule catalog and exit
+  --deferred         List production obligations and exit (inspection only)
   --explain <rule>   Print one rule in full: why it matters and how to fix it
   --json             Machine-readable report (every diagnostic carries its rule)
   --sarif <file>     Write SARIF 2.1.0 for code scanning / IDE integration

@@ -25,6 +25,20 @@ few lines, and link the PR or the docs page for the rest.
 ## [Unreleased]
 
 ### Added
+- **[Public page SEO audit](framework/docs/content/seo.md#browser-audit).**
+  In an app directory, `gofastr verify` runs Go tests and checks anonymous
+  pages in Chrome using an existing dev server or a temporary app,
+  including light and dark axe scans. Set `SitemapConfig.AutoCanonical`
+  for per-page canonical URLs. The audit checks search metadata,
+  including canonical links, sitemap coverage and crawler directives.
+  Public pages also fail for lab LCP over 2,500 ms, CLS over 0.1,
+  keyboard INP over 200 ms or missing measurements.
+  **BREAKING** The production contract gate requires current browser
+  evidence for detected screen apps. Set `GOFASTR_SEO_URL` to refresh it.
+- **[Production checklist](framework/docs/content/contracts.md#deferring-work-until-production).**
+  Record a specific test gap or SEO decision with `gofastr defer` and a reason.
+  Review it with `gofastr verify --deferred`. Unresolved entries in
+  `contracts.defer` block `gofastr build`, even with `--no-contracts`.
 - **Windows desktop signing and auto-update** ([#651](https://github.com/DonaldMurillo/gofastr/issues/651)).
   `gofastr desktop build --sign=<thumbprint|subject>` signs the `.exe`
   with signtool, timestamped through `--timestamp-url`, and `--zip`
@@ -250,6 +264,11 @@ few lines, and link the PR or the docs page for the rest.
   (`GOFASTR_NO_VERSION_CHECK=1` silences it).
 
 ### Changed
+- **BREAKING** Unguarded mutations (`GOFASTR1902`) now fail by default.
+  With a semantic coverage manifest, missing route, permission, entity or
+  role coverage (`GOFASTR1101`–`1103`, `1109`) also fails by default.
+  Run the tests before verification. The repository pre-push hook now
+  runs strict contract verification.
 - **`gofastr init .` refuses a symlinked `.env` or settings file, even
   one inside the project.** The two files it writes a generated secret
   into, `.env` (`JWT_SECRET`, `DATABASE_URL`) and

@@ -87,6 +87,13 @@ else
   pass "Coverage floors hold"
 fi
 
+# A pushed commit may already be clean against HEAD. Scan the whole tree
+# with the same baseline and coverage location as the pre-commit check.
+echo "  → Verifying contracts..."
+GOFASTR_AXE_COVERAGE_DIR=$(go run ./cmd/affected -coverage-dir) \
+  go run ./cmd/gofastr verify --no-vet --strict
+pass "Contracts verified"
+
 # ---- 2. Vulnerability check ----
 echo ""
 if command -v govulncheck >/dev/null 2>&1; then

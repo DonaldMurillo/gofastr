@@ -22,7 +22,7 @@ host := uihost.New(site,
     uihost.WithOpenGraph(uihost.OG{Title: "Freightline", URL: "https://freightline.example", Type: "website"}),
     uihost.WithTwitterCard(uihost.TwitterCard{Card: "summary_large_image", Site: "@freightline"}),
     uihost.WithRobotsMeta("noindex"), // staging deploys; omit in production
-    uihost.WithSitemap(uihost.SitemapConfig{BaseURL: "https://freightline.example"}),
+    uihost.WithSitemap(uihost.SitemapConfig{BaseURL: "https://freightline.example", AutoCanonical: true}),
     uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}),
     uihost.WithAppIcon(logoPNG), // favicon + apple-touch + PWA icons from one image
 )
@@ -149,6 +149,12 @@ declarations get no front-matter. See [Agent-readiness](/docs/agent-ready).
 
 ## sitemap.xml and robots.txt
 
+Set `SitemapConfig.AutoCanonical` to generate a different canonical for
+each route from its concrete path and `BaseURL`, including any static
+deployment prefix. An explicit screen canonical takes precedence.
+Excluded prefixes get no automatic canonical. Use a single canonical
+source on each page.
+
 `WithSitemap` lists every registered route. Dynamic routes
 (`/posts/:slug`) are expanded through the same `StaticPathsProvider`
 interface static export uses; routes without it are skipped. A screen
@@ -249,6 +255,111 @@ flips that for apps that want the launch bar enforced: boot fails
 listing every page screen without a title/description and any missing
 site-level surface (description, icon, sitemap, robots). See
 `gofastr docs strict-mode`.
+
+## Browser audit
+
+Run the full check from your app directory with Chrome installed.
+
+```sh
+gofastr verify
+```
+
+The command reuses a matching dev server or starts a temporary copy.
+It runs axe after measuring each page so the scan cannot inflate the
+timings. The focused `gofastr audit seo --url <origin>` command is
+available for inspecting a specific server.
+
+The audit uses signed-out Chrome. It waits for the page to render and
+checks its head, HTTP response and crawl policy. Each finding identifies
+one page. Deferring it leaves other pages and checks in force.
+
+| Rule | Evidence |
+|---|---|
+| `GOFASTR2101` · `seo/missing-title` | One non-empty title |
+| `GOFASTR2102` · `seo/missing-description` | A non-empty meta description |
+| `GOFASTR2103` · `seo/missing-canonical` | One absolute HTTP(S) canonical matching the page path and sitemap origin when available |
+| `GOFASTR2104` · `seo/missing-sitemap` | The page appears in a URL set, including parts of a sitemap index |
+| `GOFASTR2105` · `seo/missing-robots` | Readable robots.txt with a crawler group and allow or disallow rule. Any Sitemap directive points to the site's sitemap |
+| `GOFASTR2106` · `seo/indexing-conflict` | Listed URLs allow crawling and have no noindex directive in robots or googlebot meta tags or the X-Robots-Tag header |
+| `GOFASTR2107` · `seo/unreachable` | Advertised URLs serve HTML directly to an anonymous visitor |
+| `GOFASTR2108` · `seo/audit-required` | A current audit exists for a detected screen app |
+
+The first six checks and the Core Web Vitals below support
+[deferrals](contracts.md#deferring-work-until-production).
+A redirect, failed visit or missing audit cannot resolve a deferral.
+An unlisted page explicitly excluded from indexing does not need a
+description, canonical or sitemap entry. Exclusion leaves any existing
+deferrals for those checks unverified.
+
+### Core Web Vitals
+
+Every public HTML page, including a `noindex` page, gets one lab visit in
+a foreground Chrome tab with the HTTP cache disabled. A value above the
+limit or a missing measurement is an **error**. A value exactly at the
+limit passes.
+
+| Rule | Metric | Maximum |
+|---|---|---|
+| `GOFASTR2109` · `seo/slow-lcp` | Largest Contentful Paint (LCP) | 2,500 ms |
+| `GOFASTR2110` · `seo/high-cls` | Cumulative Layout Shift (CLS) | 0.1 |
+| `GOFASTR2111` · `seo/slow-inp` | Interaction to Next Paint (INP) keyboard sample | 200 ms |
+
+Chrome observes the main document from navigation until at least three
+seconds after navigation and half a second after the page is ready. The
+audit measures the largest paint before input and the highest layout
+shift session score, excluding recent input. It sends one Tab keypress
+and reads the keyboard interaction duration from Chrome's Event Timing
+API. `gofastr audit seo --json` includes `pages[].vitals` with `lcpMs`, `cls` and `inpMs`.
+
+These lab checks catch regressions on the audit machine. Real-user Core
+Web Vitals use the 75th percentile across visits. Device speed, networks,
+later layout changes and interactions beyond the Tab key can give
+different results.
+
+```sh
+gofastr defer seo/slow-lcp --route /pricing --reason "Smaller hero image pending"
+```
+
+Only that page's LCP is deferred. Production still blocks until a new
+audit measures a passing value. Rerun audits saved before these checks
+were added to collect the required timings.
+
+### How pages are discovered
+
+The local dev server lists public screen paths to loopback clients,
+including locales and concrete dynamic pages from `StaticPaths`. It
+applies the anonymous page policy independently of sitemap exclusions.
+Other servers use the sitemap, root, detected screen registrations
+and browser route manifest. The audit also follows same-origin page
+links, adds deferred URLs and accepts extra paths with
+`--pages /posts/first,/posts/second`. Sitemap URLs are visited on the
+supplied origin even when they name the production domain. Query variants
+are outside the path-based audit. Supply `StaticPaths` or extra paths for
+unlinked dynamic pages that cannot be discovered. The local inventory
+reports a count of dynamic routes without concrete instances.
+
+### Verification and production
+
+The latest scan replaces `.gofastr/seo-coverage.json`. It records page
+paths and check results. Changes to discovered non-test Go, CSS, HTML,
+JavaScript, sitemap.xml or robots.txt files invalidate the scan. Content stored in a database,
+deployment settings and external templates can change independently.
+For CI, run the current app and set `GOFASTR_SEO_URL` to refresh the
+evidence on each verification or build.
+
+```sh
+export GOFASTR_SEO_URL=http://localhost:8080
+gofastr verify
+gofastr build
+```
+
+Without the variable, verification and builds read saved results.
+Ordinary verification reports missing evidence for detected screens
+as information. Explicit SEO verification and the production contract
+gate require current evidence. API-only projects with no screens,
+audit or SEO deferrals need no browser. A resolved entry allows the
+build immediately. `--clean` removes verified entries from settings.
+These checks leave `uihost.WithStrict()` boot validation in force.
 
 ## Common mistakes
 
