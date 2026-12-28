@@ -1998,9 +1998,7 @@ func TestLiveTabsHearOnlyWhatTheyFollow(t *testing.T) {
 // fed by another's stream.
 func TestLiveTabsPartWhenTheViewerMoved(t *testing.T) {
 	f := tabFake(t, listPage)
-	a := open(t, f)
-	b, _ := tab(t, a, f)
-	oneStream(t, f)
+	tabs := openTabs(t, f, 2)
 	f.mu.Lock()
 	f.moved = true
 	for _, c := range f.conns {
@@ -2011,10 +2009,15 @@ func TestLiveTabsPartWhenTheViewerMoved(t *testing.T) {
 	f.mu.Unlock()
 	waitFor(t, "a stream of each tab", func() bool { return f.openStreams() == 2 })
 	f.set("42", "priority", "urgent", true)
-	until(t, a, fmt.Sprintf(updated, 1))
-	until(t, b, fmt.Sprintf(updated, 1))
-	if n := f.openStreams(); n != 2 {
-		t.Fatalf("%d streams open, want one a tab", n)
+	for _, ctx := range tabs {
+		until(t, ctx, fmt.Sprintf(updated, 1))
+	}
+	// Asked of the tabs: Chrome keeps the connection of a stream a page
+	// closed for up to five seconds, so the server counts it that long.
+	for i, ctx := range tabs {
+		if n := eval[int](t, ctx, `window.streams.filter((s) => s.readyState !== EventSource.CLOSED).length`); n != 1 {
+			t.Errorf("tab %d has %d streams open, want one of its own", i, n)
+		}
 	}
 }
 

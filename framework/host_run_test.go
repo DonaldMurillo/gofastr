@@ -205,7 +205,7 @@ func waitReady(t *testing.T, app *framework.App, done chan error) {
 	case <-app.ServicesReady():
 	case err := <-done:
 		t.Fatalf("Run returned before services were ready: %v", err)
-	case <-time.After(10 * time.Second):
+	case <-time.After(hung):
 		t.Fatal("services never became ready")
 	}
 }
@@ -215,8 +215,8 @@ func waitRun(t *testing.T, done chan error) error {
 	select {
 	case err := <-done:
 		return err
-	case <-time.After(10 * time.Second):
-		t.Fatal("Run did not return")
+	case <-time.After(hung):
+		t.Fatalf("Run did not return\n%s", stacks())
 		return nil
 	}
 }
@@ -730,6 +730,17 @@ func TestHostStopBeforeRunReleasesTransport(t *testing.T) {
 	}
 }
 
+// runRefused runs r and wants an error that names what is missing. A host
+// that runs all the same fails with another.
+func runRefused(t *testing.T, r *localRun, naming string) {
+	t.Helper()
+	host := newRecordingHost(r.rec)
+	host.runErr = errors.New("host ran")
+	if err := r.app.Run(context.Background(), host); err == nil || !strings.Contains(err.Error(), naming) {
+		t.Fatalf("Run = %v, want a refusal naming %s", err, naming)
+	}
+}
+
 // OnReady hooks need an HTTP listener. A host without one refuses them
 // before boot, or rolls back when a plugin registers one during Init,
 // rather than skipping a registered hook silently.
@@ -737,12 +748,7 @@ func TestRunRefusesOnReadyWithoutListener(t *testing.T) {
 	t.Run("before boot", func(t *testing.T) {
 		r := newLocalRun(t, t.TempDir())
 		r.app.OnReady(func(string) {})
-		host := newRecordingHost(r.rec)
-		host.runErr = errors.New("host ran") // fail fast if not refused
-		err := r.app.Run(context.Background(), host)
-		if err == nil || !strings.Contains(err.Error(), "ServicesReady") {
-			t.Fatalf("Run = %v, want a refusal naming ServicesReady", err)
-		}
+		runRefused(t, r, "ServicesReady")
 		if len(r.rec.snapshot()) != 0 {
 			t.Fatalf("a refused run started work: %v", r.rec.snapshot())
 		}
@@ -750,12 +756,7 @@ func TestRunRefusesOnReadyWithoutListener(t *testing.T) {
 	t.Run("from plugin init", func(t *testing.T) {
 		r := newLocalRun(t, t.TempDir())
 		r.bat.init = func(app *framework.App) { app.OnReady(func(string) {}) }
-		host := newRecordingHost(r.rec)
-		host.runErr = errors.New("host ran")
-		err := r.app.Run(context.Background(), host)
-		if err == nil || !strings.Contains(err.Error(), "OnReady") {
-			t.Fatalf("Run = %v, want an OnReady refusal", err)
-		}
+		runRefused(t, r, "OnReady")
 		if r.rec.has("host.run") || r.rec.has("onstart") || r.rec.count("onstop") != 1 || r.rec.count("host.stop") != 1 {
 			t.Fatalf("events %v", r.rec.snapshot())
 		}
@@ -768,12 +769,7 @@ func TestRunRefusesOnReadyWithoutListener(t *testing.T) {
 			r.app.OnReady(func(string) {})
 			return nil
 		})
-		host := newRecordingHost(r.rec)
-		host.runErr = errors.New("host ran")
-		err := r.app.Run(context.Background(), host)
-		if err == nil || !strings.Contains(err.Error(), "OnReady") {
-			t.Fatalf("Run = %v, want an OnReady refusal", err)
-		}
+		runRefused(t, r, "OnReady")
 		if r.rec.has("host.run") || readyClosed(r.app) {
 			t.Fatalf("the host ran or ServicesReady closed: ready %v, events %v", readyClosed(r.app), r.rec.snapshot())
 		}
@@ -781,35 +777,26 @@ func TestRunRefusesOnReadyWithoutListener(t *testing.T) {
 			t.Fatalf("the refusal did not roll back: events %v", r.rec.snapshot())
 		}
 	})
-	t.Run("HTTP host still fires them", func(t *testing.T) {
-		r := newLocalRun(t, t.TempDir())
-		addr := make(chan string, 1)
-		r.app.OnReady(func(a string) { addr <- a })
-		done := make(chan error, 1)
-		go func() { done <- r.app.Start("127.0.0.1:0") }()
-		var got string
-		select {
-		case got = <-addr:
-		case err := <-done:
-			t.Fatalf("Start: %v", err)
-		case <-time.After(10 * time.Second):
-			t.Fatal("OnReady never fired")
-		}
-		if !readyClosed(r.app) {
-			t.Fatal("ServicesReady was not closed before OnReady")
-		}
-		resp, err := http.Get("http://" + got + "/healthz")
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = r.app.Shutdown(sctx)
-		if err := waitRun(t, done); err != nil {
-			t.Fatal(err)
-		}
-	})
+	t.Run("HTTP host still fires them", httpHostFiresOnReady)
+}
+
+func httpHostFiresOnReady(t *testing.T) {
+	r := newLocalRun(t, t.TempDir())
+	url, done := startSetupRun(t, r)
+	if !readyClosed(r.app) {
+		t.Fatal("ServicesReady was not closed before OnReady")
+	}
+	resp, err := http.Get(url + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = r.app.Shutdown(sctx)
+	if err := waitRun(t, done); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // interactiveSetup is a first-run setup that cannot run headless.
@@ -955,7 +942,7 @@ func startSetupRun(t *testing.T, r *localRun) (string, chan error) {
 		return "http://" + a, done
 	case err := <-done:
 		t.Fatalf("Start: %v", err)
-	case <-time.After(10 * time.Second):
+	case <-time.After(hung):
 		t.Fatal("OnReady never fired")
 	}
 	return "", nil
