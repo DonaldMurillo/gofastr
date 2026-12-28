@@ -7967,3 +7967,255 @@ func SafeDistinctSliceLiteralsWithSharedFn() {
 		{"no_call_under_lock(mu -> emit) func=SafeDistinctSliceLiteralsWithSharedFn", false},
 	})
 }
+
+func TestCheckDSLHelperMutatedCollectionArgs(t *testing.T) {
+	files := map[string]string{
+		"pkg/a/a.go": `package a
+
+import "sync"
+
+var mu sync.Mutex
+
+func emit()      {}
+func authorize() {}
+func noop()      {}
+
+type Holder struct {
+	cb  func()
+	cbs []func()
+}
+
+func (h *Holder) Set() {
+	h.cb = emit
+}
+
+func (h Holder) FillSlice() {
+	h.cbs[0] = emit
+}
+
+func (h Holder) TrySetValue() {
+	h.cb = emit
+}
+
+func fill(xs []func()) {
+	xs[0] = emit
+}
+
+func fillCopy(xs []func()) {
+	copy(xs, []func(){emit})
+}
+
+func fillOuter(xs []func()) {
+	fill(xs)
+}
+
+func fillMaybe(xs []func(), cond bool) {
+	if cond {
+		xs[0] = emit
+		return
+	}
+}
+
+func fillMap(m map[string]func()) {
+	m["k"] = emit
+}
+
+func setCB(h *Holder) {
+	h.cb = emit
+}
+
+func fillHolders(hs []Holder) {
+	hs[0].cb = emit
+}
+
+func fillAuth(xs []func()) {
+	xs[0] = authorize
+}
+
+func fillNoop(xs []func()) {
+	xs[0] = noop
+}
+
+func rebindLocal(xs []func()) {
+	xs = []func(){emit}
+	xs[0] = emit
+	_ = xs
+}
+
+func Start() {
+	mu.Lock()
+	callbacks := []func(){noop}
+	fill(callbacks)
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func HelperCopy() {
+	mu.Lock()
+	callbacks := []func(){noop}
+	fillCopy(callbacks)
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func HelperAliasedSubslice() {
+	mu.Lock()
+	callbacks := []func(){noop}
+	alias := callbacks
+	fill(alias[:])
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func HelperMemoizedSecondSlice() {
+	mu.Lock()
+	a := []func(){noop}
+	b := []func(){noop}
+	fill(a)
+	fill(b)
+	b[0]()
+	mu.Unlock()
+}
+
+func HelperChained() {
+	mu.Lock()
+	callbacks := []func(){noop}
+	fillOuter(callbacks)
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func HelperEarlyReturn(cond bool) {
+	mu.Lock()
+	callbacks := []func(){noop}
+	fillMaybe(callbacks, cond)
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func HelperMapArg() {
+	mu.Lock()
+	m := map[string]func(){"k": noop}
+	fillMap(m)
+	m["k"]()
+	mu.Unlock()
+}
+
+func HelperStructPtrArg() {
+	mu.Lock()
+	s := Holder{cb: noop}
+	setCB(&s)
+	s.cb()
+	mu.Unlock()
+}
+
+func HelperStructPtrVarArg() {
+	mu.Lock()
+	s := Holder{cb: noop}
+	p := &s
+	setCB(p)
+	s.cb()
+	mu.Unlock()
+}
+
+func HelperPtrReceiverMethod() {
+	mu.Lock()
+	s := Holder{cb: noop}
+	s.Set()
+	s.cb()
+	mu.Unlock()
+}
+
+func HelperPtrMethodExpr() {
+	mu.Lock()
+	s := Holder{cb: noop}
+	(*Holder).Set(&s)
+	s.cb()
+	mu.Unlock()
+}
+
+func HelperValueReceiverSliceField() {
+	mu.Lock()
+	s := Holder{cbs: []func(){noop}}
+	s.FillSlice()
+	s.cbs[0]()
+	mu.Unlock()
+}
+
+func HelperSliceOfHolders() {
+	mu.Lock()
+	hs := []Holder{{cb: noop}}
+	fillHolders(hs)
+	hs[0].cb()
+	mu.Unlock()
+}
+
+func ClosureParamMutation() {
+	mu.Lock()
+	callbacks := []func(){noop}
+	fn := func(xs []func()) { xs[0] = emit }
+	fn(callbacks)
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func OrderHelperFill() {
+	callbacks := []func(){noop}
+	fill(callbacks)
+	callbacks[0]()
+	authorize()
+}
+
+func RequireHelperFill() {
+	callbacks := []func(){noop}
+	fillAuth(callbacks)
+	callbacks[0]()
+}
+
+func SafeRebindLocal() {
+	mu.Lock()
+	callbacks := []func(){noop}
+	rebindLocal(callbacks)
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func SafeValueReceiverScalarField() {
+	mu.Lock()
+	s := Holder{cb: noop}
+	s.TrySetValue()
+	s.cb()
+	mu.Unlock()
+}
+
+func SafeFillNoop() {
+	mu.Lock()
+	callbacks := []func(){noop}
+	fillNoop(callbacks)
+	callbacks[0]()
+	mu.Unlock()
+}
+`,
+	}
+	assertCheckDSLExprCases(t, files, []checkDSLExprCase{
+		{"no_call_under_lock(mu -> emit) func=Start", true},
+		{"no_call_under_lock(mu -> emit) func=HelperCopy", true},
+		{"no_call_under_lock(mu -> emit) func=HelperAliasedSubslice", true},
+		{"no_call_under_lock(mu -> emit) func=HelperMemoizedSecondSlice", true},
+		{"no_call_under_lock(mu -> emit) func=HelperChained", true},
+		{"no_call_under_lock(mu -> emit) func=HelperEarlyReturn", true},
+		{"no_call_under_lock(mu -> emit) func=HelperMapArg", true},
+		{"no_call_under_lock(mu -> emit) func=HelperStructPtrArg", true},
+		{"no_call_under_lock(mu -> emit) func=HelperStructPtrVarArg", true},
+		{"no_call_under_lock(mu -> emit) func=HelperPtrReceiverMethod", true},
+		{"no_call_under_lock(mu -> emit) func=HelperPtrMethodExpr", true},
+		{"no_call_under_lock(mu -> emit) func=HelperValueReceiverSliceField", true},
+		{"no_call_under_lock(mu -> emit) func=HelperSliceOfHolders", true},
+		{"no_call_under_lock(mu -> emit) func=ClosureParamMutation", true},
+		{"call_order(authorize < emit) func=OrderHelperFill", true},
+		{"require_call(authorize) func=RequireHelperFill", false},
+		{"no_call_under_lock(mu -> emit) func=SafeRebindLocal", false},
+		{"no_call_under_lock(mu -> emit) func=SafeValueReceiverScalarField", false},
+		{"no_call_under_lock(mu -> emit) func=SafeFillNoop", false},
+	})
+}
