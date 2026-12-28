@@ -3618,6 +3618,16 @@ func sliceTypeAt(types []string, idx int) string {
 }
 
 func evalForbidTypeAssert(pkg *checkGoPkg, targetFiles []string, spec CheckSpec) []string {
+	hintsByDir := map[string]*pkgTypeHints{}
+	hintsFor := func(file string) *pkgTypeHints {
+		dir := path.Dir(file)
+		if ph, ok := hintsByDir[dir]; ok {
+			return ph
+		}
+		ph := collectPkgTypeHints(pkg, dir)
+		hintsByDir[dir] = ph
+		return ph
+	}
 	var violations []string
 	if spec.Func != "" {
 		fns := matchingTargetFuncs(pkg, targetFiles, spec.Func)
@@ -3632,17 +3642,15 @@ func evalForbidTypeAssert(pkg *checkGoPkg, targetFiles []string, spec CheckSpec)
 			pkg.collectTransitiveFuncs(fn, visited, seenExpr, &reachable, &pkgExprs)
 		}
 		for _, fn := range reachable {
-			baseHints := collectFileVarHints(pkg.files[fn.file])
-			violations = append(violations, checkTypeAssertsInNode(pkg.fset, fn.file, fn.decl, baseHints, spec.Args)...)
+			violations = append(violations, checkTypeAssertsInNode(pkg.fset, fn.file, fn.decl, hintsFor(fn.file), spec.Args)...)
 		}
 		for _, pv := range pkgExprs {
-			baseHints := collectFileVarHints(pkg.files[pv.file])
-			violations = append(violations, checkTypeAssertsInNode(pkg.fset, pv.file, pv.expr, baseHints, spec.Args)...)
+			violations = append(violations, checkTypeAssertsInNode(pkg.fset, pv.file, pv.expr, hintsFor(pv.file), spec.Args)...)
 		}
 		return violations
 	}
 	for _, f := range targetFiles {
-		violations = append(violations, checkTypeAssertsInFile(pkg.fset, f, pkg.files[f], spec.Args)...)
+		violations = append(violations, checkTypeAssertsInFile(pkg.fset, f, pkg.files[f], hintsFor(f), spec.Args)...)
 	}
 	return violations
 }
@@ -3692,27 +3700,178 @@ func (p *checkGoPkg) collectCallPkgVarExprs(dir string, call *ast.CallExpr, seen
 	}
 }
 
-func checkTypeAssertsInFile(fset *token.FileSet, file string, f *ast.File, targets []string) []string {
-	if f == nil {
-		return nil
-	}
-	baseHints := collectFileVarHints(f)
-	var violations []string
-	for _, decl := range f.Decls {
-		switch d := decl.(type) {
-		case *ast.FuncDecl:
-			violations = append(violations, checkTypeAssertsInNode(fset, file, d, baseHints, targets)...)
-		case *ast.GenDecl:
-			violations = append(violations, checkTypeAssertsInNode(fset, file, d, baseHints, targets)...)
-		}
-	}
-	return violations
+type typeHintKind uint8
+
+const (
+	hintPlain typeHintKind = iota
+	hintSlice
+	hintMap
+	hintChan
+	hintIter1
+	hintIter2
+)
+
+type typeHintInfo struct {
+	kind     typeHintKind
+	base     string
+	keyHint  *typeHintInfo
+	elemHint *typeHintInfo
 }
 
-func collectFileVarHints(f *ast.File) map[string]string {
-	hints := map[string]string{}
+func (h typeHintInfo) isEmpty() bool {
+	return h.kind == hintPlain && h.base == "" && h.keyHint == nil && h.elemHint == nil
+}
+
+func (h typeHintInfo) rangeValueHint(ph *pkgTypeHints) typeHintInfo {
+	if h.elemHint != nil {
+		return resolveNamedHint(*h.elemHint, ph)
+	}
+	if h.kind == hintPlain && h.base != "" {
+		return typeHintInfo{base: h.base}
+	}
+	return typeHintInfo{}
+}
+
+func (h typeHintInfo) rangeKeyHint(ph *pkgTypeHints) typeHintInfo {
+	if (h.kind == hintMap || h.kind == hintIter2) && h.keyHint != nil {
+		return resolveNamedHint(*h.keyHint, ph)
+	}
+	return typeHintInfo{}
+}
+
+func (h typeHintInfo) rangeSingleHint(ph *pkgTypeHints) typeHintInfo {
+	switch h.kind {
+	case hintChan, hintIter1:
+		if h.elemHint != nil {
+			return resolveNamedHint(*h.elemHint, ph)
+		}
+	case hintMap, hintIter2:
+		if h.keyHint != nil {
+			return resolveNamedHint(*h.keyHint, ph)
+		}
+	}
+	return typeHintInfo{}
+}
+
+type pkgTypeHints struct {
+	vars          map[string]typeHintInfo
+	namedTypes    map[string]typeHintInfo
+	structFields  map[string]map[string]typeHintInfo
+	structEmbeds  map[string][]string
+	funcReturns   map[string]typeHintInfo
+	methodReturns map[string]map[string]typeHintInfo
+}
+
+func newPkgTypeHints() *pkgTypeHints {
+	return &pkgTypeHints{
+		vars:          map[string]typeHintInfo{},
+		namedTypes:    map[string]typeHintInfo{},
+		structFields:  map[string]map[string]typeHintInfo{},
+		structEmbeds:  map[string][]string{},
+		funcReturns:   map[string]typeHintInfo{},
+		methodReturns: map[string]map[string]typeHintInfo{},
+	}
+}
+
+func collectPkgTypeHints(pkg *checkGoPkg, dir string) *pkgTypeHints {
+	ph := newPkgTypeHints()
+	if pkg == nil {
+		return ph
+	}
+	var dirFiles []string
+	for fp := range pkg.files {
+		if path.Dir(fp) == dir {
+			dirFiles = append(dirFiles, fp)
+		}
+	}
+	slices.Sort(dirFiles)
+	for _, fp := range dirFiles {
+		collectFileDeclTypeHints(pkg.files[fp], ph)
+	}
+	for _, fp := range dirFiles {
+		collectFileVarTypeHints(pkg.files[fp], ph)
+	}
+	return ph
+}
+
+func collectFileDeclTypeHints(f *ast.File, ph *pkgTypeHints) {
 	if f == nil {
-		return hints
+		return
+	}
+	for _, decl := range f.Decls {
+		switch d := decl.(type) {
+		case *ast.GenDecl:
+			if d.Tok == token.TYPE {
+				collectTypeDeclHints(d, ph)
+			}
+		case *ast.FuncDecl:
+			collectFuncReturnHint(d, ph)
+		}
+	}
+}
+
+func collectTypeDeclHints(gd *ast.GenDecl, ph *pkgTypeHints) {
+	for _, sp := range gd.Specs {
+		ts, ok := sp.(*ast.TypeSpec)
+		if !ok || ts.Name == nil {
+			continue
+		}
+		if st, ok := ts.Type.(*ast.StructType); ok && st.Fields != nil {
+			collectStructFieldHints(ts.Name.Name, st, ph)
+			continue
+		}
+		if th := typeHintFromExpr(ts.Type); !th.isEmpty() {
+			ph.namedTypes[ts.Name.Name] = th
+		}
+	}
+}
+
+func collectStructFieldHints(structName string, st *ast.StructType, ph *pkgTypeHints) {
+	fields := ph.structFields[structName]
+	if fields == nil {
+		fields = map[string]typeHintInfo{}
+		ph.structFields[structName] = fields
+	}
+	for _, fld := range st.Fields.List {
+		th := typeHintFromExpr(fld.Type)
+		if len(fld.Names) == 0 {
+			if emb := baseIdentName(fld.Type); emb != "" {
+				ph.structEmbeds[structName] = append(ph.structEmbeds[structName], emb)
+				fields[emb] = th
+			}
+			continue
+		}
+		for _, nm := range fld.Names {
+			fields[nm.Name] = th
+		}
+	}
+}
+
+func collectFuncReturnHint(d *ast.FuncDecl, ph *pkgTypeHints) {
+	if d.Name == nil || d.Type == nil || d.Type.Results == nil || len(d.Type.Results.List) == 0 {
+		return
+	}
+	ret := typeHintFromExpr(d.Type.Results.List[0].Type)
+	if ret.isEmpty() {
+		return
+	}
+	if d.Recv != nil && len(d.Recv.List) > 0 {
+		recv := baseIdentName(d.Recv.List[0].Type)
+		if recv == "" {
+			return
+		}
+		if ph.methodReturns[recv] == nil {
+			ph.methodReturns[recv] = map[string]typeHintInfo{}
+		}
+		ph.methodReturns[recv][d.Name.Name] = ret
+		return
+	}
+	ph.funcReturns[d.Name.Name] = ret
+}
+
+func collectFileVarTypeHints(f *ast.File, ph *pkgTypeHints) {
+	if f == nil {
+		return
 	}
 	for _, decl := range f.Decls {
 		gd, ok := decl.(*ast.GenDecl)
@@ -3721,20 +3880,151 @@ func collectFileVarHints(f *ast.File) map[string]string {
 		}
 		for _, sp := range gd.Specs {
 			if vs, ok := sp.(*ast.ValueSpec); ok {
-				collectValueSpecHints(vs, hints)
+				collectValueSpecHints(vs, ph.vars, ph)
 			}
 		}
 	}
-	return hints
 }
 
-func checkTypeAssertsInNode(fset *token.FileSet, file string, root ast.Node, baseHints map[string]string, targets []string) []string {
-	varTypes := collectVarTypeHints(root, baseHints)
+func (ph *pkgTypeHints) lookupStructMember(table map[string]map[string]typeHintInfo, structName, memberName string, depth int) (typeHintInfo, bool) {
+	if ph == nil || structName == "" || depth > 4 {
+		return typeHintInfo{}, false
+	}
+	if th, ok := table[structName][memberName]; ok {
+		return th, true
+	}
+	for _, emb := range ph.structEmbeds[structName] {
+		if th, ok := ph.lookupStructMember(table, emb, memberName, depth+1); ok {
+			return th, true
+		}
+	}
+	return typeHintInfo{}, false
+}
+
+func (ph *pkgTypeHints) lookupStructField(structName, fieldName string) (typeHintInfo, bool) {
+	if ph == nil {
+		return typeHintInfo{}, false
+	}
+	return ph.lookupStructMember(ph.structFields, structName, fieldName, 0)
+}
+
+func (ph *pkgTypeHints) lookupMethodReturn(structName, methodName string) (typeHintInfo, bool) {
+	if ph == nil {
+		return typeHintInfo{}, false
+	}
+	return ph.lookupStructMember(ph.methodReturns, structName, methodName, 0)
+}
+
+func resolveNamedHint(h typeHintInfo, ph *pkgTypeHints) typeHintInfo {
+	if ph == nil {
+		return h
+	}
+	cur := h
+	for range 4 {
+		if cur.kind != hintPlain || cur.base == "" {
+			break
+		}
+		next, ok := ph.namedTypes[cur.base]
+		if !ok || next.isEmpty() {
+			break
+		}
+		cur = next
+	}
+	return cur
+}
+
+func typeHintFromExpr(e ast.Expr) typeHintInfo {
+	switch x := e.(type) {
+	case *ast.ParenExpr:
+		return typeHintFromExpr(x.X)
+	case *ast.StarExpr:
+		return typeHintFromExpr(x.X)
+	case *ast.Ellipsis:
+		elem := typeHintFromExpr(x.Elt)
+		return typeHintInfo{kind: hintSlice, base: elem.base, elemHint: &elem}
+	case *ast.ArrayType:
+		elem := typeHintFromExpr(x.Elt)
+		return typeHintInfo{kind: hintSlice, base: elem.base, elemHint: &elem}
+	case *ast.MapType:
+		k := typeHintFromExpr(x.Key)
+		v := typeHintFromExpr(x.Value)
+		return typeHintInfo{kind: hintMap, base: v.base, keyHint: &k, elemHint: &v}
+	case *ast.ChanType:
+		v := typeHintFromExpr(x.Value)
+		return typeHintInfo{kind: hintChan, base: v.base, elemHint: &v}
+	case *ast.FuncType:
+		return funcTypeIterHint(x)
+	case *ast.IndexExpr:
+		if baseIdentName(x.X) == "Seq" {
+			elem := typeHintFromExpr(x.Index)
+			return typeHintInfo{kind: hintIter1, base: elem.base, elemHint: &elem}
+		}
+		return typeHintInfo{kind: hintPlain, base: baseIdentName(x.X)}
+	case *ast.IndexListExpr:
+		if baseIdentName(x.X) == "Seq2" && len(x.Indices) == 2 {
+			k := typeHintFromExpr(x.Indices[0])
+			v := typeHintFromExpr(x.Indices[1])
+			return typeHintInfo{kind: hintIter2, base: v.base, keyHint: &k, elemHint: &v}
+		}
+		return typeHintInfo{kind: hintPlain, base: baseIdentName(x.X)}
+	default:
+		return typeHintInfo{kind: hintPlain, base: baseIdentName(e)}
+	}
+}
+
+func funcTypeIterHint(ft *ast.FuncType) typeHintInfo {
+	if ft == nil || ft.Params == nil || ft.Results != nil {
+		return typeHintInfo{}
+	}
+	if len(ft.Params.List) != 1 {
+		return typeHintInfo{}
+	}
+	yieldFn, ok := ft.Params.List[0].Type.(*ast.FuncType)
+	if !ok || yieldFn.Params == nil {
+		return typeHintInfo{}
+	}
+	var paramTypes []ast.Expr
+	for _, f := range yieldFn.Params.List {
+		n := max(1, len(f.Names))
+		for range n {
+			paramTypes = append(paramTypes, f.Type)
+		}
+	}
+	switch len(paramTypes) {
+	case 1:
+		elem := typeHintFromExpr(paramTypes[0])
+		return typeHintInfo{kind: hintIter1, base: elem.base, elemHint: &elem}
+	case 2:
+		k := typeHintFromExpr(paramTypes[0])
+		v := typeHintFromExpr(paramTypes[1])
+		return typeHintInfo{kind: hintIter2, base: v.base, keyHint: &k, elemHint: &v}
+	}
+	return typeHintInfo{}
+}
+
+func checkTypeAssertsInFile(fset *token.FileSet, file string, f *ast.File, ph *pkgTypeHints, targets []string) []string {
+	if f == nil {
+		return nil
+	}
+	var violations []string
+	for _, decl := range f.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			violations = append(violations, checkTypeAssertsInNode(fset, file, d, ph, targets)...)
+		case *ast.GenDecl:
+			violations = append(violations, checkTypeAssertsInNode(fset, file, d, ph, targets)...)
+		}
+	}
+	return violations
+}
+
+func checkTypeAssertsInNode(fset *token.FileSet, file string, root ast.Node, ph *pkgTypeHints, targets []string) []string {
+	varTypes := collectVarTypeHints(root, ph)
 	var violations []string
 	ast.Inspect(root, func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.TypeAssertExpr:
-			if typeAssertMatches(x, varTypes, targets) {
+			if typeAssertMatches(x, varTypes, ph, targets) {
 				line := fset.Position(x.Pos()).Line
 				violations = append(violations, fmt.Sprintf("%s:%d: forbidden type assertion", file, line))
 			}
@@ -3791,46 +4081,50 @@ func typeExprMatchesTarget(e ast.Expr, targets []string) bool {
 	return false
 }
 
-func collectVarTypeHints(root ast.Node, baseHints map[string]string) map[string]string {
-	hints := make(map[string]string, len(baseHints))
-	for k, v := range baseHints {
-		hints[k] = v
+func collectVarTypeHints(root ast.Node, ph *pkgTypeHints) map[string]typeHintInfo {
+	hints := map[string]typeHintInfo{}
+	if ph != nil {
+		for k, v := range ph.vars {
+			hints[k] = v
+		}
 	}
 	ast.Inspect(root, func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.Field:
-			tname := baseIdentName(x.Type)
+			th := resolveNamedHint(typeHintFromExpr(x.Type), ph)
 			for _, nm := range x.Names {
-				hints[nm.Name] = tname
+				hints[nm.Name] = th
 			}
 		case *ast.ValueSpec:
-			collectValueSpecHints(x, hints)
+			collectValueSpecHints(x, hints, ph)
 		case *ast.AssignStmt:
-			propagateAssignHints(x, hints)
+			propagateAssignHints(x, hints, ph)
+		case *ast.RangeStmt:
+			propagateRangeHints(x, hints, ph)
 		}
 		return true
 	})
 	return hints
 }
 
-func collectValueSpecHints(x *ast.ValueSpec, hints map[string]string) {
-	tname := baseIdentName(x.Type)
+func collectValueSpecHints(x *ast.ValueSpec, hints map[string]typeHintInfo, ph *pkgTypeHints) {
+	th := resolveNamedHint(typeHintFromExpr(x.Type), ph)
 	for i, nm := range x.Names {
-		if tname != "" && tname != "any" {
-			hints[nm.Name] = tname
+		if !th.isEmpty() && th.base != "any" {
+			hints[nm.Name] = th
 			continue
 		}
 		if i < len(x.Values) {
-			assignExprHint(nm.Name, x.Values[i], hints)
+			assignExprHint(nm.Name, x.Values[i], hints, ph)
 		}
 	}
 }
 
-func propagateAssignHints(a *ast.AssignStmt, hints map[string]string) {
+func propagateAssignHints(a *ast.AssignStmt, hints map[string]typeHintInfo, ph *pkgTypeHints) {
 	if len(a.Rhs) == 1 && len(a.Lhs) > 1 {
 		for _, lhs := range a.Lhs {
 			if lid, ok := lhs.(*ast.Ident); ok && lid.Name != "_" {
-				assignExprHint(lid.Name, a.Rhs[0], hints)
+				assignExprHint(lid.Name, a.Rhs[0], hints, ph)
 			}
 		}
 		return
@@ -3840,46 +4134,203 @@ func propagateAssignHints(a *ast.AssignStmt, hints map[string]string) {
 	}
 	for i := range a.Lhs {
 		if lid, ok := a.Lhs[i].(*ast.Ident); ok && lid.Name != "_" {
-			assignExprHint(lid.Name, a.Rhs[i], hints)
+			assignExprHint(lid.Name, a.Rhs[i], hints, ph)
 		}
 	}
 }
 
-func assignExprHint(dst string, rhs ast.Expr, hints map[string]string) {
-	if call, ok := rhs.(*ast.CallExpr); ok {
-		for _, arg := range call.Args {
-			if src := exprTargetName(arg); src != "" && hints[src] != "" {
-				hints[dst] = hints[src]
-				return
-			}
-		}
+func bindIdentHint(expr ast.Expr, th typeHintInfo, hints map[string]typeHintInfo) {
+	if th.isEmpty() {
+		return
 	}
-	if src := exprTargetName(rhs); src != "" {
-		if hints[src] != "" {
-			hints[dst] = hints[src]
-		} else {
-			hints[dst] = src
-		}
+	if id, ok := expr.(*ast.Ident); ok && id.Name != "_" {
+		hints[id.Name] = th
+	}
+}
+
+func propagateRangeHints(r *ast.RangeStmt, hints map[string]typeHintInfo, ph *pkgTypeHints) {
+	coll := evalExprTypeHint(r.X, hints, ph)
+	if coll.isEmpty() {
+		return
+	}
+	if r.Value != nil {
+		bindIdentHint(r.Value, coll.rangeValueHint(ph), hints)
+		bindIdentHint(r.Key, coll.rangeKeyHint(ph), hints)
+		return
+	}
+	bindIdentHint(r.Key, coll.rangeSingleHint(ph), hints)
+}
+
+func assignExprHint(dst string, rhs ast.Expr, hints map[string]typeHintInfo, ph *pkgTypeHints) {
+	if th := evalExprTypeHint(rhs, hints, ph); !th.isEmpty() {
+		hints[dst] = th
 		return
 	}
 	for _, nm := range exprAllTargetNames(rhs) {
-		if hints[nm] != "" {
-			hints[dst] = hints[nm]
+		if h, ok := hints[nm]; ok && !h.isEmpty() {
+			hints[dst] = h
 			return
 		}
 	}
 }
 
-func typeAssertMatches(ta *ast.TypeAssertExpr, varTypes map[string]string, targets []string) bool {
+func evalExprTypeHint(e ast.Expr, hints map[string]typeHintInfo, ph *pkgTypeHints) typeHintInfo {
+	switch x := e.(type) {
+	case *ast.ParenExpr:
+		return evalExprTypeHint(x.X, hints, ph)
+	case *ast.StarExpr:
+		return evalExprTypeHint(x.X, hints, ph)
+	case *ast.UnaryExpr:
+		return evalExprTypeHint(x.X, hints, ph)
+	case *ast.SliceExpr:
+		return evalExprTypeHint(x.X, hints, ph)
+	case *ast.Ident:
+		return evalIdentTypeHint(x.Name, hints, ph)
+	case *ast.SelectorExpr:
+		return evalSelectorTypeHint(x, hints, ph)
+	case *ast.IndexExpr:
+		return evalIndexTypeHint(x, hints, ph)
+	case *ast.CompositeLit:
+		return evalCompositeLitTypeHint(x, hints, ph)
+	case *ast.CallExpr:
+		return evalCallTypeHint(x, hints, ph)
+	}
+	return typeHintInfo{}
+}
+
+func evalIdentTypeHint(name string, hints map[string]typeHintInfo, ph *pkgTypeHints) typeHintInfo {
+	if h, ok := hints[name]; ok && !h.isEmpty() {
+		return resolveNamedHint(h, ph)
+	}
+	if ph != nil {
+		if h, ok := ph.vars[name]; ok && !h.isEmpty() {
+			return resolveNamedHint(h, ph)
+		}
+	}
+	return typeHintInfo{}
+}
+
+func evalSelectorTypeHint(sel *ast.SelectorExpr, hints map[string]typeHintInfo, ph *pkgTypeHints) typeHintInfo {
+	recv := evalExprTypeHint(sel.X, hints, ph)
+	if fh, ok := ph.lookupStructField(recv.base, sel.Sel.Name); ok {
+		return resolveNamedHint(fh, ph)
+	}
+	if h, ok := hints[sel.Sel.Name]; ok && !h.isEmpty() {
+		return resolveNamedHint(h, ph)
+	}
+	return typeHintInfo{base: sel.Sel.Name}
+}
+
+func evalIndexTypeHint(idx *ast.IndexExpr, hints map[string]typeHintInfo, ph *pkgTypeHints) typeHintInfo {
+	coll := evalExprTypeHint(idx.X, hints, ph)
+	if coll.elemHint != nil {
+		return resolveNamedHint(*coll.elemHint, ph)
+	}
+	return coll
+}
+
+func evalCompositeLitTypeHint(lit *ast.CompositeLit, hints map[string]typeHintInfo, ph *pkgTypeHints) typeHintInfo {
+	var th typeHintInfo
+	if lit.Type != nil {
+		th = resolveNamedHint(typeHintFromExpr(lit.Type), ph)
+		if th.base != "" && th.base != "any" {
+			return th
+		}
+	}
+	for _, elt := range lit.Elts {
+		if kv, ok := elt.(*ast.KeyValueExpr); ok {
+			elt = kv.Value
+		}
+		if h := evalExprTypeHint(elt, hints, ph); !h.isEmpty() && h.base != "any" {
+			if th.kind == hintSlice || th.kind == hintMap {
+				th.base = h.base
+				th.elemHint = &h
+				return th
+			}
+			return h
+		}
+	}
+	return th
+}
+
+func evalCallTypeHint(call *ast.CallExpr, hints map[string]typeHintInfo, ph *pkgTypeHints) typeHintInfo {
+	if h, ok := evalBuiltinCallTypeHint(call, hints, ph); ok {
+		return h
+	}
+	if h, ok := evalDeclaredCallTypeHint(call, hints, ph); ok {
+		return h
+	}
+	for _, arg := range call.Args {
+		if h := evalExprTypeHint(arg, hints, ph); !h.isEmpty() {
+			return h
+		}
+	}
+	if src := callExprTargetName(call); src != "" {
+		if h := evalIdentTypeHint(src, hints, ph); !h.isEmpty() {
+			return h
+		}
+		return typeHintInfo{base: src}
+	}
+	return typeHintInfo{}
+}
+
+func evalBuiltinCallTypeHint(call *ast.CallExpr, hints map[string]typeHintInfo, ph *pkgTypeHints) (typeHintInfo, bool) {
+	if len(call.Args) == 0 {
+		return typeHintInfo{}, false
+	}
+	if _, isIface := call.Fun.(*ast.InterfaceType); isIface {
+		return evalExprTypeHint(call.Args[0], hints, ph), true
+	}
+	id, ok := call.Fun.(*ast.Ident)
+	if !ok {
+		return typeHintInfo{}, false
+	}
+	switch id.Name {
+	case "make":
+		return resolveNamedHint(typeHintFromExpr(call.Args[0]), ph), true
+	case "append":
+		return evalExprTypeHint(call.Args[0], hints, ph), true
+	case "any":
+		return evalExprTypeHint(call.Args[0], hints, ph), true
+	}
+	return typeHintInfo{}, false
+}
+
+func evalDeclaredCallTypeHint(call *ast.CallExpr, hints map[string]typeHintInfo, ph *pkgTypeHints) (typeHintInfo, bool) {
+	if ph == nil {
+		return typeHintInfo{}, false
+	}
+	switch fn := call.Fun.(type) {
+	case *ast.Ident:
+		if rt, ok := ph.funcReturns[fn.Name]; ok {
+			return resolveNamedHint(rt, ph), true
+		}
+	case *ast.SelectorExpr:
+		recv := evalExprTypeHint(fn.X, hints, ph)
+		if rt, ok := ph.lookupMethodReturn(recv.base, fn.Sel.Name); ok {
+			return resolveNamedHint(rt, ph), true
+		}
+	}
+	return typeHintInfo{}, false
+}
+
+func hintTextMatchesTarget(s, w string) bool {
+	return s != "" && (strings.EqualFold(s, w) || strings.Contains(strings.ToLower(s), w))
+}
+
+func typeAssertMatches(ta *ast.TypeAssertExpr, varTypes map[string]typeHintInfo, ph *pkgTypeHints, targets []string) bool {
 	if slices.Contains(targets, "*") || typeExprMatchesTarget(ta.Type, targets) {
 		return true
 	}
+	exprHint := evalExprTypeHint(ta.X, varTypes, ph)
 	names := exprAllTargetNames(ta.X)
 	for _, want := range targets {
 		w := targetBaseName(want)
+		if hintTextMatchesTarget(exprHint.base, w) {
+			return true
+		}
 		for _, ident := range names {
-			hint := varTypes[ident]
-			if strings.EqualFold(hint, w) || strings.Contains(strings.ToLower(hint), w) || strings.Contains(strings.ToLower(ident), w) {
+			if hintTextMatchesTarget(varTypes[ident].base, w) || hintTextMatchesTarget(ident, w) {
 				return true
 			}
 		}

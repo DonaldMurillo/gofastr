@@ -548,3 +548,65 @@ func TestCompileRuleAdversarialReview(t *testing.T) {
 		t.Fatalf("co_change beat by require_call or failed: %+v", co)
 	}
 }
+
+func TestPlanWorkNoDanglingGraphEdges(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, NeutralConfigFile, `strict: false
+concepts:
+  - effect: cache
+    match: '\bcache\b'
+    primitives: [cache]
+`)
+	write(t, root, "go.mod", "module example.test/nodangle\n")
+	write(t, root, "pkg/store/store.go", "package store\nfunc SharedHelper() {}\n")
+	write(t, root, "pkg/store/extra.go", "package store\nfunc SharedHelper() {}\n")
+	write(t, root, "pkg/cache/c1.go", "package cache\nfunc SharedHelper() {}\n")
+	write(t, root, "pkg/cache/c2.go", "package cache\nfunc SharedHelper() {}\n")
+	write(t, root, "primitives/store/primitive.yml", "primitive: store\nsummary: Store.\ncode: [pkg/store/]\n")
+	write(t, root, "primitives/cache/primitive.yml", `primitive: cache
+summary: Cache.
+code: [pkg/cache/]
+decisions:
+  - id: keep-cache-simple
+    status: accepted
+    date: 2026-01-01
+    decision: Keep cache eviction deterministic for SharedHelper workloads.
+    rejected:
+      - option: random-eviction
+        why: non-deterministic
+`)
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("Load: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+
+	assertNoDangling := func(t *testing.T, p WorkPlan) map[string]*GraphNode {
+		t.Helper()
+		nodes := map[string]*GraphNode{}
+		for _, n := range p.Graph.Nodes {
+			nodes[n.ID] = n
+		}
+		for _, e := range p.Graph.Edges {
+			if _, ok := nodes[e.From]; !ok {
+				t.Errorf("dangling edge From=%q (To=%q Kind=%q) not in graph.Nodes", e.From, e.To, e.Kind)
+			}
+			if _, ok := nodes[e.To]; !ok {
+				t.Errorf("dangling edge To=%q (From=%q Kind=%q) not in graph.Nodes", e.To, e.From, e.Kind)
+			}
+		}
+		return nodes
+	}
+
+	dirPlan := c.PlanWork("Refactor pkg/store", nil)
+	dirNodes := assertNoDangling(t, dirPlan)
+	if _, ok := dirNodes["path:pkg/store/store.go"]; !ok {
+		t.Fatalf("expected expanded file node path:pkg/store/store.go in graph.Nodes, got %v", dirNodes)
+	}
+
+	symConceptPlan := c.PlanWork("Refactor SharedHelper cache eviction", nil)
+	symNodes := assertNoDangling(t, symConceptPlan)
+	if _, ok := symNodes["prim:cache"]; !ok {
+		t.Fatalf("expected prim:cache node in graph.Nodes, got %v", symNodes)
+	}
+}

@@ -6295,3 +6295,128 @@ func GoodRequireVariadic() {
 		}
 	}
 }
+
+func TestCheckDSLForbidTypeAssertRangeBindings(t *testing.T) {
+	files := map[string]string{
+		"pkg/a/types.go": `package a
+type Client interface{ Send() }
+type Other interface{ Run() }
+type ClientList []Client
+type mux struct {
+	peers map[string]Client
+}
+func (st *mux) listPeers() []Client { return nil }
+`,
+		"pkg/a/a.go": `package a
+import "iter"
+
+func BadSliceRange(xs []Client) {
+	for _, c := range xs {
+		_ = c.(interface{ Extra() })
+	}
+}
+
+func BadStructMapRange(st *mux) {
+	for _, p := range st.peers {
+		_ = p.(interface{ Extra() })
+	}
+}
+
+func BadNestedMapSliceRange(groups map[string][]Client) {
+	for _, grp := range groups {
+		for _, c := range grp {
+			_ = c.(interface{ Extra() })
+		}
+	}
+}
+
+func BadChanRange(ch <-chan Client) {
+	for c := range ch {
+		_ = c.(interface{ Extra() })
+	}
+}
+
+func BadMapKeyRange(m map[Client]int) {
+	for k := range m {
+		_ = k.(interface{ Extra() })
+	}
+}
+
+func BadNamedSliceRange(xs ClientList) {
+	for _, c := range xs {
+		_ = c.(interface{ Extra() })
+	}
+}
+
+func BadVariadicRange(xs ...Client) {
+	for _, c := range xs {
+		_ = c.(interface{ Extra() })
+	}
+}
+
+func BadMethodReturnRange(st *mux) {
+	for _, c := range st.listPeers() {
+		_ = c.(interface{ Extra() })
+	}
+}
+
+func BadIterSeqRange(seq iter.Seq[Client]) {
+	for c := range seq {
+		_ = c.(interface{ Extra() })
+	}
+}
+
+func BadRangeFuncType(seq func(func(Client) bool)) {
+	for c := range seq {
+		_ = c.(interface{ Extra() })
+	}
+}
+
+func BadDirectIndex(xs []Client) {
+	_ = xs[0].(interface{ Extra() })
+}
+
+func GoodSliceIndexRange(xs []Client) {
+	for i := range xs {
+		_ = any(i).(int)
+	}
+}
+
+func GoodMapStringKeyRange(m map[string]Client) {
+	for k := range m {
+		_ = any(k).(string)
+	}
+}
+
+func GoodOtherSliceRange(ys []Other) {
+	for _, y := range ys {
+		_ = y.(interface{ Extra() })
+	}
+}
+`,
+	}
+	cases := []struct {
+		expr string
+		want int
+	}{
+		{"forbid_type_assert(Client) func=BadSliceRange", 1},
+		{"forbid_type_assert(Client) func=BadStructMapRange", 1},
+		{"forbid_type_assert(Client) func=BadNestedMapSliceRange", 1},
+		{"forbid_type_assert(Client) func=BadChanRange", 1},
+		{"forbid_type_assert(Client) func=BadMapKeyRange", 1},
+		{"forbid_type_assert(Client) func=BadNamedSliceRange", 1},
+		{"forbid_type_assert(Client) func=BadVariadicRange", 1},
+		{"forbid_type_assert(Client) func=BadMethodReturnRange", 1},
+		{"forbid_type_assert(Client) func=BadIterSeqRange", 1},
+		{"forbid_type_assert(Client) func=BadRangeFuncType", 1},
+		{"forbid_type_assert(Client) func=BadDirectIndex", 1},
+		{"forbid_type_assert(Client) func=GoodSliceIndexRange", 0},
+		{"forbid_type_assert(Client) func=GoodMapStringKeyRange", 0},
+		{"forbid_type_assert(Client) func=GoodOtherSliceRange", 0},
+	}
+	for _, tc := range cases {
+		if got := evalSpecOnMap(t, files, tc.expr, []string{"pkg/a/"}); len(got) != tc.want {
+			t.Errorf("%s = %v, want %d finding(s)", tc.expr, got, tc.want)
+		}
+	}
+}
