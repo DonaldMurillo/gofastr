@@ -428,7 +428,7 @@ func TestARequestThatAReloadCutOffIsOver(t *testing.T) {
 }
 
 func TestARestartIsNoErrorOfThePage(t *testing.T) {
-	r := readAfter(t, `void (() => { new EventSource('/__livereload'); new EventSource('/missing'); })()`)
+	r := readAfter(t, `void await Promise.all(['/__livereload', '/missing'].map((path) => new Promise((ended) => { new EventSource(path).onerror = ended; })))`)
 	if len(r.FailedRequests) != 1 || !strings.HasSuffix(r.FailedRequests[0].URL, "/missing") {
 		t.Errorf("failed requests = %+v", r.FailedRequests)
 	}
