@@ -3983,12 +3983,17 @@ func pyClassSurfaceItems(name, headerItem string, decs, bodyLines, structBody []
 	var out []string
 	out = append(out, headerItem)
 	out = append(out, pyClassPublicMembers(name, bodyLines, structBody, aliases)...)
+	typedDict := isPyTypedDictClass(headerItem, aliases)
+	if typedDict && aliases != nil {
+		aliases[name] = "typing.TypedDict"
+	}
 	var initOrder []string
 	opts := pyFieldOpts{
 		publicOnly:      true,
 		includeDefaults: true,
 		dataclassInit:   isPyDataclassWithInit(decs, structBody, aliases),
 		enumMembers:     isPyEnumClass(headerItem, aliases),
+		typedDict:       typedDict,
 		aliases:         aliases,
 	}
 	if opts.dataclassInit {
@@ -4009,6 +4014,9 @@ func pyClassHeaderBases(headerItem string) []string {
 	classLine := headerItem
 	if idx := strings.LastIndexByte(classLine, '\n'); idx >= 0 {
 		classLine = classLine[idx+1:]
+	}
+	if idx := strings.Index(classLine, "class "); idx >= 0 {
+		classLine = classLine[idx:]
 	}
 	open := strings.IndexByte(classLine, '(')
 	closeIdx := strings.LastIndexByte(classLine, ')')
@@ -4034,18 +4042,28 @@ func isPyEnumClass(headerItem string, aliases map[string]string) bool {
 	return false
 }
 
-func isPyNamedTupleClass(headerItem string, aliases map[string]string) bool {
+func pyClassHasBase(headerItem string, aliases map[string]string, targets ...string) bool {
 	for _, rawBase := range pyClassHeaderBases(headerItem) {
 		base := strings.TrimSpace(rawBase)
 		if strings.Contains(base, "=") {
 			continue
 		}
-		switch resolvePyDecoratorName(base, aliases) {
-		case "NamedTuple", "typing.NamedTuple":
+		if idx := strings.IndexByte(base, '['); idx >= 0 {
+			base = strings.TrimSpace(base[:idx])
+		}
+		if slices.Contains(targets, resolvePyDecoratorName(base, aliases)) {
 			return true
 		}
 	}
 	return false
+}
+
+func isPyNamedTupleClass(headerItem string, aliases map[string]string) bool {
+	return pyClassHasBase(headerItem, aliases, "NamedTuple", "typing.NamedTuple")
+}
+
+func isPyTypedDictClass(headerItem string, aliases map[string]string) bool {
+	return pyClassHasBase(headerItem, aliases, "TypedDict", "typing.TypedDict", "typing_extensions.TypedDict")
 }
 
 func pyFieldsUseAuto(fields []string, aliases map[string]string) bool {
@@ -4939,6 +4957,7 @@ type pyFieldOpts struct {
 	includeDefaults bool
 	dataclassInit   bool
 	enumMembers     bool
+	typedDict       bool
 	aliases         map[string]string
 	initOrder       *[]string
 }
@@ -5052,7 +5071,7 @@ func pyAnnotatedFieldEntry(className string, bodyLines, structBody []string, i i
 		stmt, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
 		isEnum := opts.enumMembers && !strings.HasSuffix(fm[1], "_") && strings.Contains(stmt, "=")
 		isDC := isPyDataclassInitField(opts, stmt)
-		if !isDC && !isEnum {
+		if !opts.typedDict && !isDC && !isEnum {
 			return "", endIdx
 		}
 		_, rest, _ := strings.Cut(stmt, ":")

@@ -3912,3 +3912,54 @@ pub type CfgBuf = [u8; Config::size()];
 		},
 	)
 }
+
+func TestPythonTypedDictUnderscoreKeys(t *testing.T) {
+	py := PythonAdapter()
+	before := []byte("from typing import TypedDict\n\nclass Options(TypedDict):\n    _port: int\n")
+	afterType := []byte("from typing import TypedDict\n\nclass Options(TypedDict):\n    _port: str\n")
+	afterAdd := []byte("from typing import TypedDict\n\nclass Options(TypedDict):\n    _port: int\n    _host: str\n")
+	sBefore, ok := py.APISurface(TriggerExportedAPI, before)
+	sType, _ := py.APISurface(TriggerExportedAPI, afterType)
+	sAdd, _ := py.APISurface(TriggerExportedAPI, afterAdd)
+	if !ok || sBefore == "" || sBefore == sType || sBefore == sAdd {
+		t.Fatalf("expected TypedDict underscore-prefixed keys in exported surface:\nbefore=%q\nafterType=%q\nafterAdd=%q", sBefore, sType, sAdd)
+	}
+
+	base := []byte(`from typing import TypedDict
+from typing_extensions import TypedDict as ExtTD
+from warnings import deprecated
+
+type _Port = int
+
+class Options(TypedDict, total=False):
+    _port: _Port
+    __meta__: str
+
+class ChildOptions(Options):
+    _extra: bool
+
+class ExtOptions(ExtTD):
+    _token: str
+
+@deprecated("old")
+class LegacyOptions(TypedDict):
+    _id: int
+
+class Regular:
+    _internal: int
+    public: str
+`)
+	assertAPISurfaceCases(t, py, base,
+		[]apiSurfaceCase{
+			{"typeddict-priv-key-type", "_port: _Port", "_port: str"},
+			{"typeddict-priv-key-dep", "type _Port = int", "type _Port = str"},
+			{"typeddict-dunder-key", "__meta__: str", "__meta__: bytes"},
+			{"typeddict-subclass-key", "_extra: bool", "_extra: int"},
+			{"typeddict-aliased-ext-key", "_token: str", "_token: bytes"},
+			{"typeddict-decorated-key", "_id: int", "_id: str"},
+		},
+		[]apiSurfaceCase{
+			{"regular-class-private-field", "_internal: int", "_internal: str"},
+		},
+	)
+}
