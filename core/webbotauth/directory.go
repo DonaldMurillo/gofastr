@@ -265,6 +265,9 @@ func (d *directoryResolver) resolve(ctx context.Context, ref *agentRef) (*jwkSet
 			return &jwkSet{keys: e.keys}, nil
 		}
 		set, err := d.fetchCoalesced(ctx, ref)
+		if errors.Is(err, ErrResolverBusy) {
+			return nil, err
+		}
 		if err != nil {
 			return &jwkSet{keys: e.keys}, nil
 		}

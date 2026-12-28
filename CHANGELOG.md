@@ -199,6 +199,13 @@ few lines, and link the PR or the docs page for the rest.
   (`main.memos`) at registration, whether or not it is in `Entities`. The server used to start, and the browser
   copy then failed on its first boot with "The app stopped".
 
+- **Web Bot Auth no longer verifies against lapsed keys while its resolver is
+  busy.** When a directory's cache time had run out and every fetch slot was
+  taken, the old keys still verified the request, so slow origins filling the
+  slots could keep a removed key working. That request is now unverified and
+  retryable (`503` with `Retry-After: 1` in Require mode). A refetch that ran
+  and failed still keeps the held keys.
+
 - **One busy moment no longer makes Web Bot Auth refuse an agent's rotated key
   for five minutes.** A key lookup that found the resolver busy was remembered
   as a failed one.
