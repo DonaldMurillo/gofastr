@@ -703,3 +703,33 @@ func TestDisplayDeclarationRefusesUnknownKeys(t *testing.T) {
 		})
 	}
 }
+
+func TestFormItemRefusesMalformedShapes(t *testing.T) {
+	for raw, want := range map[string]string{
+		`""`:                "a bare string must name a field",
+		`7`:                 "form item must be a field name string or an object",
+		`{"row":"number"}`:  "form item row:",
+		`{"section":7}`:     "form item section:",
+		`{"help":7}`:        "form item help:",
+		`{"collapsed":"y"}`: "form item collapsed:",
+		`{"items":"x"}`:     "form item items:",
+	} {
+		var fi FormItem
+		if err := json.Unmarshal([]byte(raw), &fi); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("FormItem %s: err = %v, want %q", raw, err, want)
+		}
+	}
+	var section FormItem
+	if err := json.Unmarshal([]byte(`{"section":"Billing","help":"Shown on the invoice","collapsed":true,"items":["number",{"row":["amount","tax"]}]}`), &section); err != nil {
+		t.Fatal(err)
+	}
+	if section.Section != "Billing" || section.Help != "Shown on the invoice" || !section.Collapsed || len(section.Items) != 2 || section.Items[0].Field != "number" || !slices.Equal(section.Items[1].Row, []string{"amount", "tax"}) {
+		t.Errorf("section = %+v", section)
+	}
+	if !ValidKey("past_due2") || ValidKey("2late") || ValidKey("Past") || ValidKey("") {
+		t.Error("ValidKey grammar mismatch")
+	}
+	if err := displayEntityErr(t, func(d *DisplayConfig) { d.Card = &CardFields{Title: "number"} }); err != nil {
+		t.Errorf("a card with only a title was refused: %v", err)
+	}
+}

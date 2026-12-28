@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -2110,5 +2111,199 @@ func TestSweepEntityDeclarationConfigOwnsItsSlices(t *testing.T) {
 	d.PrimaryKey[0], d.Pagination.CursorFields[0], d.Exposure.ReadScope.Filter[0].Values[0] = "z", "z", "z"
 	if cfg.PrimaryKey[0] != "a" || cfg.Pagination.CursorFields[0] != "a" || cfg.Exposure.ReadScope.Filter[0].Values[0] != "x" {
 		t.Fatalf("edit reached config: %+v", cfg)
+	}
+}
+
+func TestStatesConfigLookupsAndNilReceivers(t *testing.T) {
+	s := statesFixture()
+	if tr, ok := s.Transition("pay"); !ok || tr.To != "paid" || tr.Stamp != "paid_on" {
+		t.Errorf("Transition(pay) = %+v, %v", tr, ok)
+	}
+	if _, ok := s.Transition("refund"); ok {
+		t.Error("an undeclared transition was found")
+	}
+	if got := s.Open("open"); !slices.Equal(got, []string{"pay", "void", "mark_overdue"}) {
+		t.Errorf("Open(open) = %v", got)
+	}
+	if got := s.Guarded(); !slices.Equal(got, []string{"status", "paid_on"}) {
+		t.Errorf("Guarded() = %v", got)
+	}
+	byDefault := &StatesConfig{Field: "status"}
+	if got := byDefault.InitialValues(statesFields()); !slices.Equal(got, []string{"draft"}) {
+		t.Errorf("InitialValues from the field default = %v", got)
+	}
+	if got := byDefault.InitialValues([]schema.Field{{Name: "status", Type: schema.Enum}}); got != nil {
+		t.Errorf("InitialValues without a default = %v", got)
+	}
+	var none *StatesConfig
+	if _, ok := none.Transition("pay"); ok || none.Open("open") != nil || none.Guarded() != nil || none.InitialValues(statesFields()) != nil {
+		t.Error("a nil StatesConfig reported moves")
+	}
+	e := Define("invoices", EntityConfig{Fields: statesFields()})
+	if e.Audited() {
+		t.Fatal("a fresh entity reports an audit log")
+	}
+	if e.MarkAudited(); !e.Audited() {
+		t.Error("MarkAudited did not stick")
+	}
+}
+
+func TestDateColumnComparesByCalendarDay(t *testing.T) {
+	noon := time.Date(2026, 3, 4, 12, 30, 0, 0, time.UTC)
+	var nilTime *time.Time
+	col := NewDateColumn("due_on")
+	for _, tc := range []struct {
+		cond Condition
+		sql  string
+		arg  any
+	}{
+		{col.Eq(noon), "due_on = $1", "2026-03-04"},
+		{col.Gt(&noon), "due_on > $1", "2026-03-04"},
+		{col.Gte("2026-03-04T23:59:00Z"), "due_on >= $1", "2026-03-04"},
+		{col.Lt("2026-03-04"), "due_on < $1", "2026-03-04"},
+		{col.Lte(nilTime), "due_on <= $1", nilTime},
+	} {
+		if tc.cond.SQL() != tc.sql || len(tc.cond.Args()) != 1 || tc.cond.Args()[0] != tc.arg || tc.cond.ComparedTimestamps() != nil {
+			t.Errorf("%s: sql=%q args=%v timestamps=%v", tc.sql, tc.cond.SQL(), tc.cond.Args(), tc.cond.ComparedTimestamps())
+		}
+	}
+	if got := NewTimestampColumn("created_at").Gt(noon).ComparedTimestamps(); !slices.Equal(got, []string{"created_at"}) {
+		t.Errorf("timestamp comparison names %v", got)
+	}
+}
+
+type versionedSweepReg struct{ sweepReg }
+
+func (r versionedSweepReg) GetVersioned(name, version string) (*Entity, error) {
+	return r.Get(name + "@" + version)
+}
+
+func TestResolveTargetPrefersSourceVersionThenUnversioned(t *testing.T) {
+	v2, bare, sole := &Entity{Version: "v2"}, &Entity{Config: EntityConfig{Name: "users"}}, &Entity{Config: EntityConfig{Name: "teams"}}
+	reg := versionedSweepReg{sweepReg{"users@v2": v2, "users@": bare, "teams": sole}}
+	source := &Entity{Config: EntityConfig{Name: "posts"}, Version: "v2"}
+	for _, tc := range []struct {
+		name   string
+		source *Entity
+		target string
+		want   *Entity
+	}{
+		{"own version", source, "users", v2},
+		{"unversioned for a nil source", nil, "users", bare},
+		{"sole version through Get", source, "teams", sole},
+	} {
+		if got, err := ResolveTarget(reg, tc.source, tc.target); err != nil || got != tc.want {
+			t.Errorf("%s: got %p (%v), want %p", tc.name, got, err, tc.want)
+		}
+	}
+	if got, err := ResolveTarget(sweepReg{"teams": sole}, source, "teams"); err != nil || got != sole {
+		t.Errorf("plain registry: %p, %v", got, err)
+	}
+	if _, err := ResolveTarget(nil, source, "users"); err == nil || !strings.Contains(err.Error(), `no registry to resolve "users"`) {
+		t.Errorf("nil registry err = %v", err)
+	}
+}
+
+func TestRelationHoldsIntFollowsOnlyIntegerKeys(t *testing.T) {
+	rel := func(fk, target string) Relation {
+		return Relation{Name: target, Type: RelManyToOne, Entity: target, ForeignKey: []string{fk}}
+	}
+	keyed := func(name string, key schema.Field, rels ...Relation) *Entity {
+		return &Entity{Config: EntityConfig{Name: name, PrimaryKey: []string{key.Name}, Fields: []schema.Field{key}, Relations: rels}}
+	}
+	reg := sweepReg{
+		"ints":    keyed("ints", schema.Field{Name: "id", Type: schema.Int}),
+		"texts":   keyed("texts", schema.Field{Name: "id", Type: schema.String}),
+		"chained": keyed("chained", schema.Field{Name: "int_id", Type: schema.Relation}, rel("int_id", "ints")),
+		"looped":  keyed("looped", schema.Field{Name: "self_id", Type: schema.Relation}, rel("self_id", "looped")),
+		"pairs":   {Config: EntityConfig{Name: "pairs", PrimaryKey: []string{"a", "b"}}},
+		"keyless": {Config: EntityConfig{Name: "keyless", PrimaryKey: []string{"gone"}}},
+	}
+	holder := &Entity{Config: EntityConfig{Name: "holder", Fields: []schema.Field{
+		{Name: "int_ref", Type: schema.Relation}, {Name: "text_ref", Type: schema.Relation}, {Name: "raw_ref", Type: schema.Relation, RawType: "BIGINT"}, {Name: "title", Type: schema.String},
+	}, Relations: []Relation{
+		{Name: "many", Type: RelHasMany, Entity: "ints", ForeignKey: []string{"int_ref"}},
+		rel("int_ref", "ints"), rel("text_ref", "texts"), rel("chain_ref", "chained"), rel("loop_ref", "looped"),
+		rel("pair_ref", "pairs"), rel("keyless_ref", "keyless"), rel("lost_ref", "absent"),
+	}}}
+	want := map[string]bool{"int_ref": true, "INT_REF": true, "chain_ref": true, "text_ref": false, "loop_ref": false, "pair_ref": false, "keyless_ref": false, "lost_ref": false, "title": false}
+	for _, col := range slices.Sorted(maps.Keys(want)) {
+		if got := RelationHoldsInt(reg, holder, col); got != want[col] {
+			t.Errorf("RelationHoldsInt(%s) = %v, want %v", col, got, want[col])
+		}
+	}
+	typed := ValueFields(reg, holder)
+	if typed[0].Type != schema.Int || typed[1].Type != schema.Relation || typed[2].Type != schema.Relation || holder.Config.Fields[0].Type != schema.Relation {
+		t.Errorf("ValueFields = %+v (holder %+v)", typed, holder.Config.Fields)
+	}
+	if plain := ValueFields(nil, holder); plain[0].Type != schema.Relation {
+		t.Errorf("ValueFields without a registry retyped a column: %+v", plain)
+	}
+}
+
+func TestEntityAccessorsAndSmallHelpers(t *testing.T) {
+	var none *Entity
+	if got := none.KeyColumns(); !slices.Equal(got, []string{"id"}) {
+		t.Errorf("nil entity KeyColumns = %v", got)
+	}
+	if err := checkForeignKey(Relation{Name: "owner", ForeignKey: []string{"owner_id"}}, nil, nil); err != nil {
+		t.Errorf("a one-column key to an unknown entity was refused: %v", err)
+	}
+	if got := DefaultIndexName("billing.invoices", []string{"org_id", "number"}); got != "idx_invoices_org_id_number" {
+		t.Errorf("DefaultIndexName = %q", got)
+	}
+	r := Relation{}.OnDeleteAction(OnDeleteSetNull)
+	if r.OnDelete != OnDeleteSetNull || r.OnDeleteCascade().OnDelete != OnDeleteCascade || !r.Cascade().CascadeWrite {
+		t.Errorf("relation builders: %+v", r)
+	}
+	withSystem := EntityConfig{Name: "notes", Fields: []schema.Field{{Name: "body", Type: schema.Text}}}.WithSystemFields()
+	has := func(name string) bool {
+		return slices.ContainsFunc(withSystem.Fields, func(f schema.Field) bool { return f.Name == name })
+	}
+	if !has("id") || !has("created_at") || !has("body") {
+		t.Errorf("WithSystemFields = %+v", withSystem.Fields)
+	}
+	e := Define("notes", EntityConfig{Fields: []schema.Field{{Name: "body", Type: schema.Text}}})
+	if e.SetDB(nil); e.DB != nil || e.GetTable() != "notes" || len(e.Schema().Fields) != len(e.GetFields()) {
+		t.Errorf("SetDB/GetTable/Schema: %v %q %d", e.DB, e.GetTable(), len(e.Schema().Fields))
+	}
+	if keyable(schema.Field{Type: schema.FieldType(999)}) {
+		t.Error("an unknown field type was accepted as a key")
+	}
+	for in, want := range map[any]any{int64(7): "7", float32(1.5): "1.5", "9.10": "9.10"} {
+		if got := defaultAsWireValue(schema.Field{Type: schema.Decimal, Default: in}); got != want {
+			t.Errorf("decimal default %v (%T) -> %v, want %v", in, in, got, want)
+		}
+	}
+}
+
+func TestValidateDefaultsReportsDefineAndDefaultFailures(t *testing.T) {
+	ok := EntityConfig{Fields: []schema.Field{{Name: "status", Type: schema.Enum, Values: []string{"a", "b"}, Default: "a"}}}
+	if err := ValidateDefaults("tasks", ok); err != nil {
+		t.Fatalf("a valid default was refused: %v", err)
+	}
+	bad := EntityConfig{Fields: []schema.Field{{Name: "status", Type: schema.Enum, Values: []string{"a", "b"}, Default: "z"}}}
+	if err := ValidateDefaults("tasks", bad); err == nil || !strings.Contains(err.Error(), "status") {
+		t.Errorf("an out-of-set default: %v", err)
+	}
+	floatKey := EntityConfig{PrimaryKey: []string{"n"}, Fields: []schema.Field{{Name: "n", Type: schema.Float}}}
+	if err := ValidateDefaults("tasks", floatKey); err == nil || !strings.Contains(err.Error(), "more than one spelling") {
+		t.Errorf("a Define panic was not returned as an error: %v", err)
+	}
+}
+
+func TestValidationRegistryCountsAndUniqueSkipsAbsentFields(t *testing.T) {
+	vr := NewValidationRegistry()
+	asked := 0
+	vr.RegisterValidator(Unique("email", func(_ context.Context, v any) bool { asked++; return v != "taken@example.com" }))
+	vr.RegisterValidator(Required("kind"))
+	if vr.Validators() != 2 {
+		t.Fatalf("Validators() = %d", vr.Validators())
+	}
+	if errs := vr.Validate(context.Background(), map[string]any{"kind": struct{}{}}); len(errs) != 0 || asked != 0 {
+		t.Errorf("absent unique field: errs=%v asked=%d", errs, asked)
+	}
+	if errs := vr.Validate(context.Background(), map[string]any{"kind": [0]int{}, "email": "taken@example.com"}); len(errs) != 1 || errs["email"] == "" {
+		t.Errorf("taken value: %v", errs)
 	}
 }
