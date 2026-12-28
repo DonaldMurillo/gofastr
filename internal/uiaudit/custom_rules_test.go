@@ -245,6 +245,7 @@ ui_audit:
 
 	// Verify advisory-only rules do NOT fail HasBlockingFailures().
 	advisoryOnly := &uiaudit.AuditGraph{
+		Nodes:    graph.Nodes,
 		Findings: []uiaudit.AuditFinding{found["custom.card_title_lines"]},
 	}
 	if advisoryOnly.HasBlockingFailures() {
