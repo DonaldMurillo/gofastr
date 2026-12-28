@@ -42,12 +42,16 @@ All benchmark tables in Sections 3, 4, and 5 come verbatim from the committed re
 | **Suite 1: Barebones** | 3-stack post-memory optimization (`gofastr`, `htmx`, `nextjs`, Docker `linux/amd64`) | 2026-12-27 | `0feb2922a` | [Section 3.5](#35-production-memory--runtime-footprint-pass-2026-12-27-docker-linuxamd64) | [`results/2026-12-27-docker-1vcpu-1gib/`](results/2026-12-27-docker-1vcpu-1gib/) | [`run.sh`](run.sh) |
 | **Suite 2: Full-UI** | 4-stack post-memory optimization (`gofastr`, `htmx`, `nextjs`, `astro` 7, Docker `linux/amd64`) | 2026-12-27 | `0feb2922a` | [Section 3.5](#35-production-memory--runtime-footprint-pass-2026-12-27-docker-linuxamd64) | [`full-ui/results/2026-12-27-docker-1vcpu-1gib/`](full-ui/results/2026-12-27-docker-1vcpu-1gib/) | [`full-ui/run.sh`](full-ui/run.sh) |
 | **Suite 3: DB + Markdown SSR** | 4-stack post-memory optimization (`gofastr`, `htmx`, `nextjs`, `astro` 7, Docker `linux/amd64`) | 2026-12-27 | `0feb2922a` | [Section 3.5](#35-production-memory--runtime-footprint-pass-2026-12-27-docker-linuxamd64) | [`db-ssr/results/2026-12-27-docker-1vcpu-1gib/`](db-ssr/results/2026-12-27-docker-1vcpu-1gib/) | Docker (`db-ssr`) |
+| **Suite 1: Barebones** | 3-stack run on current `main` (Docker `linux/arm64`) | 2026-12-28 | `e751a9165` | [Section 3.6](#36-current-main-2026-12-28-docker-linuxarm64) | [`results/2026-12-28-docker-1vcpu-1gib/`](results/2026-12-28-docker-1vcpu-1gib/) | [`run.sh`](run.sh) |
+| **Suite 2: Full-UI** | 4-stack run on current `main` (Docker `linux/arm64`) | 2026-12-28 | `e751a9165` | [Section 3.6](#36-current-main-2026-12-28-docker-linuxarm64) | [`full-ui/results/2026-12-28-docker-1vcpu-1gib/`](full-ui/results/2026-12-28-docker-1vcpu-1gib/) | [`full-ui/run.sh`](full-ui/run.sh) |
+| **Suite 3: DB + Markdown SSR** | 4-stack run on current `main` (Docker `linux/arm64`) | 2026-12-28 | `e751a9165` | [Section 3.6](#36-current-main-2026-12-28-docker-linuxarm64) | [`db-ssr/results/2026-12-28-docker-1vcpu-1gib/`](db-ssr/results/2026-12-28-docker-1vcpu-1gib/) | Docker (`db-ssr`) |
 
 *\*Transparency note on recorded `HEAD` provenance:* Each capture's `env.json` / `REPORT.md` stamps `git rev-parse --short HEAD` at the moment the benchmark ran, while the corresponding benchmark suite or optimization work was still uncommitted in the working tree before being committed later on this branch:
 - `6e6dc10b8` was `HEAD` when Suites 1 and 2 were authored and captured (committed together in `55125a5f5`).
 - `c23c175a0` was `HEAD` when the post-optimization Full-UI capture ran with the `12ed00070` working tree.
 - `58b58b3a2` was `HEAD` when Suite 3 (`db-ssr/`) was authored and captured (committed in `d3ce2aef9`).
 - `0feb2922a` was the committed code `HEAD` for the `2026-12-27` production memory optimization captures across all three suites.
+- `e751a9165` was `main` for the `2026-12-28` captures across all three suites; the working tree held only documentation edits.
 To reproduce any suite, check out this PR branch (or `main` once merged) rather than the bare pre-commit `HEAD` SHA recorded in `env.json`. Commit `58b58b3a2` unified `Hero`, `StatStrip`, `Markdown`, `CardNode`, `StatCardNode`, and `CollapsibleNode` onto `render.Node` (captured in Suite 3; no separate Full-UI JSON was re-recorded for `58b58b3a2`).
 
 ---
@@ -126,6 +130,78 @@ node harness/browser/report.mjs --dir results/2026-12-27-docker-1vcpu-1gib
 node full-ui/harness/report-full.mjs --dir full-ui/results/2026-12-27-docker-1vcpu-1gib
 ```
 
+### 3.6 Current `main` (`2026-12-28`, Docker `linux/arm64`)
+
+All three suites were captured again on `main` at `e751a9165`, after the binary-size, memory and CRUD work had merged. The host is an Apple Silicon Mac, the same machine as the `2026-12-19` run, so absolute req/s compare with that run and not with the `2026-12-27` run on `linux/amd64`. Ratios between stacks within one run compare across machines.
+
+**Server footprint**
+
+| Suite & Stack | Artifact Size | Idle RSS | Peak RSS (`VmHWM`) | End Heap |
+|---|---:|---:|---:|---:|
+| **Barebones — GoFastr** | 15.44 MiB | 18.50 MiB | 37.16 MiB | 4.08 MiB |
+| **Barebones — HTMX + Go** | 8.30 MiB | 8.79 MiB | 29.50 MiB | 4.90 MiB |
+| **Barebones — Next.js 15** | 58.48 MiB | 91.39 MiB | 142.36 MiB | 39.03 MiB |
+| **Full-UI — GoFastr** | 15.81 MiB | 18.91 MiB | 36.90 MiB | 3.64 MiB |
+| **Full-UI — HTMX + Alpine + TW4** | 8.50 MiB | 12.13 MiB | 35.52 MiB | 9.25 MiB |
+| **Full-UI — Astro 7 SSR** | 215.83 MiB | 95.38 MiB | 154.61 MiB | 30.05 MiB |
+| **Full-UI — Next.js 15 + Radix** | 58.74 MiB | 90.82 MiB | 156.01 MiB | 43.81 MiB |
+| **DB-SSR — GoFastr** | — | 30.71 MiB | 87.54 MiB | 4.39 MiB |
+| **DB-SSR — HTMX + Go** | — | 21.76 MiB | 75.10 MiB | 2.49 MiB |
+| **DB-SSR — Astro 7 SSR** | — | 94.97 MiB | 122.98 MiB | 23.76 MiB |
+| **DB-SSR — Next.js 15** | — | 94.81 MiB | 149.93 MiB | 47.89 MiB |
+
+**Full-UI sustained load (req/s, 16 workers, 0 errors)**
+
+| Workload | GoFastr | HTMX + Alpine + TW4 | Astro 7 SSR | Next.js 15 | HTMX lead over GoFastr |
+|---|---:|---:|---:|---:|---:|
+| `ssr_overview` (`/`) | 4,585.6 (`1.38 ms` p50) | 11,367.9 | 1,688.0 | 317.8 | 2.5× |
+| `ssr_catalog_filter` | 1,520.8 (`4.41 ms` p50) | 2,977.6 | 386.5 | 125.4 | 2.0× |
+| `ssr_item_detail` | 3,274.2 (`1.96 ms` p50) | 9,472.4 | 1,030.5 | 291.3 | 2.9× |
+| `interactive_favorite` | 32,353.3 (`0.17 ms` p50) | 48,713.5 | 8,268.9 | 2,514.6 | 1.5× |
+| `interactive_settings` | 26,952.4 (`0.21 ms` p50) | 47,503.4 | 7,226.5 | 2,571.9 | 1.8× |
+
+**Barebones sustained load (req/s)**
+
+| Workload | GoFastr | HTMX + Go | Next.js 15 | HTMX lead over GoFastr |
+|---|---:|---:|---:|---:|
+| `ssr_overview` | 3,696.2 | 22,103.1 | 384.4 | 6.0× |
+| `ssr_catalog_filter` | 1,117.9 | 4,602.8 | 221.2 | 4.1× |
+| `ssr_item_detail` | 3,374.5 | 18,171.5 | 387.7 | 5.4× |
+| `interactive_favorite` | 32,792.9 | 53,197.7 | 2,543.2 | 1.6× |
+| `interactive_settings` | 28,317.8 | 55,413.2 | 2,599.4 | 2.0× |
+
+**DB-SSR sustained load (req/s)**
+
+| Workload | GoFastr | HTMX + Go | Astro 7 SSR | Next.js 15 | HTMX lead over GoFastr |
+|---|---:|---:|---:|---:|---:|
+| `ssr_home` | 2,472.7 | 5,106.5 | 3,350.8 | 270.8 | 2.1× |
+| `ssr_catalog_db` | 1,672.0 | 3,323.6 | 2,887.6 | 261.8 | 2.0× |
+| `ssr_article_md` | 2,413.2 | 7,098.6 | 3,415.1 | 339.0 | 2.9× |
+| `db_comment_write` | 14,380.3 | 19,905.3 | 6,262.4 | 2,120.4 | 1.4× |
+
+**Full-UI browser, throttled 4G**
+
+| Stack | First-load JS | First-load total | FCP | Client JS heap | 4G nav total (3 navigations) | Journey total |
+|---|---:|---:|---:|---:|---:|---:|
+| **GoFastr** | 41.3 KiB | 67.1 KiB | 256 ms | 1.23 MiB | 1,853 ms | 157.4 KiB (`47r`) |
+| **HTMX + Alpine + TW4** | 41.8 KiB | 49.9 KiB | 388 ms | 2.09 MiB | 990 ms | 64.0 KiB (`17r`) |
+| **Astro 7 + React Islands** | 91.6 KiB | 101.7 KiB | 388 ms | 2.25 MiB | 1,650 ms | 146.7 KiB (`28r`) |
+| **Next.js 15 + Radix + TW4** | 135.5 KiB | 148.6 KiB | 388 ms | 3.05 MiB | 2,525 ms | 230.7 KiB (`78r`) |
+
+Raw JSON captures: [`results/2026-12-28-docker-1vcpu-1gib/`](results/2026-12-28-docker-1vcpu-1gib/), [`full-ui/results/2026-12-28-docker-1vcpu-1gib/`](full-ui/results/2026-12-28-docker-1vcpu-1gib/), and [`db-ssr/results/2026-12-28-docker-1vcpu-1gib/`](db-ssr/results/2026-12-28-docker-1vcpu-1gib/). To print the per-workload tables for the first two from the committed JSON, run from `benchmarks/compare/`:
+
+```bash
+node harness/browser/report.mjs --dir results/2026-12-28-docker-1vcpu-1gib
+node full-ui/harness/report-full.mjs --dir full-ui/results/2026-12-28-docker-1vcpu-1gib
+```
+
+What this run shows:
+
+1. **HTMX + Go still serves pages faster.** With the same full UI its lead on page routes is 2.0× to 2.9×. On `2026-12-11` it was 8.8× to 14.1×.
+2. **The memory work cost some throughput.** Against the `2026-12-19` Full-UI run on this machine, GoFastr's peak RSS fell from 62.74 to 36.90 MiB, idle RSS from 34.04 to 18.91 MiB and the binary from 31.38 to 15.81 MiB. Its req/s fell 6% to 8% on every workload, while HTMX's rose 3% to 7%. Production now defaults to `GOGC=50`, and GoFastr ran 3.2× to 4.2× as many GC cycles per request in this run as on `2026-12-19`. Set `GOGC=100` to trade the memory back for throughput.
+3. **Astro 7 leads GoFastr on all three DB-SSR read routes on arm64.** On the `2026-12-27` amd64 run GoFastr led on `ssr_home` and `ssr_article_md`. GoFastr leads Astro on `db_comment_write` (2.3×) and on every Full-UI workload (2.7× to 3.9×).
+4. **DB-SSR GoFastr idle RSS is 30.71 MiB,** against 24.75 MiB on `2026-12-27`. The two runs used different CPU architectures, and the cause was not investigated.
+
 ---
 
 ## 4. Suite 3 Highlights: Real-World SQLite DB + Live Markdown-to-HTML SSR ("FieldNotes")
@@ -178,7 +254,7 @@ Profiling the Full-UI baseline exposed where GoFastr was spending CPU and heap a
 
 ## 7. Derived Active-User Capacity Projections on One 1 vCPU / 1 GiB Box
 
-*(Derived model — not directly measured in the committed captures.)* To translate the committed `CPU ms / 1k req` measurements into approximate **concurrent active human users** on one 1 vCPU container at a strict **65% combined vCPU ceiling** (`650 ms` of vCPU per wall-clock second, leaving 35% headroom for bursts and GC), we compute:
+*(Derived model — not directly measured in the committed captures.)* To translate the `2026-12-28` `CPU ms / 1k req` measurements (Section 3.6) into approximate **concurrent active human users** on one 1 vCPU container at a strict **65% combined vCPU ceiling** (`650 ms` of vCPU per wall-clock second, leaving 35% headroom for bursts and GC), we compute:
 
 ```text
 projected_users = floor(650 / (r_ssr * cpu_ssr_ms + r_mut * cpu_mut_ms))
@@ -191,13 +267,15 @@ where `cpu_*_ms = (cpu_user_ms_per_1k_req + cpu_sys_ms_per_1k_req) / 1000` comes
 - **FieldNotes Article Reader:** `r_ssr = 1/15 req/s` (`ssr_article_md`) + `r_mut = 1/120 req/s` (`db_comment_write`).
 - **FieldNotes DB Search / Catalog:** `r_ssr = 1/15 req/s` (`ssr_catalog_db`) + `r_mut = 1/120 req/s` (`db_comment_write`).
 
-| Derived Projection at ≤65% vCPU (Single 1 vCPU / 1 GiB Container) | GoFastr (`render.Node`) | HTMX + Go | Astro 5 SSR | Next.js 15 |
+| Derived Projection at ≤65% vCPU (Single 1 vCPU / 1 GiB Container) | GoFastr | HTMX + Go | Astro 7 SSR | Next.js 15 |
 |---|---:|---:|---:|---:|
-| **Full-UI SaaS / Catalog** | **5,692 active users** | 10,963 active users | 976 active users | 352 active users |
-| **Full-UI Mixed Pages** (1/3 overview, 1/3 catalog, 1/3 detail) | **7,174 active users** | 18,364 active users | 1,744 active users | 554 active users |
-| **FieldNotes Article Reader** (`ssr_article_md` + comments) | **8,726 active readers** | 22,511 active readers | 5,275 active readers | 957 active readers |
-| **FieldNotes DB Search / Catalog** (`ssr_catalog_db` + comments) | **4,842 active searchers** | 11,130 active searchers | 7,958 active searchers | 759 active searchers |
-| **Recorded Process Peak RSS (`VmHWM`, Full-UI / FieldNotes)** | **60.95 / 89.18 MiB** | **40.29 / 54.16 MiB** | 132.21 / 113.77 MiB | 141.13 / 141.49 MiB |
+| **Full-UI SaaS / Catalog** | **11,641 active users** | 22,484 active users | 2,933 active users | 952 active users |
+| **Full-UI Mixed Pages** (1/3 overview, 1/3 catalog, 1/3 detail) | **19,058 active users** | 41,418 active users | 5,348 active users | 1,534 active users |
+| **FieldNotes Article Reader** (`ssr_article_md` + comments) | **23,396 active readers** | 67,483 active readers | 31,342 active readers | 3,238 active readers |
+| **FieldNotes DB Search / Catalog** (`ssr_catalog_db` + comments) | **16,236 active searchers** | 31,788 active searchers | 26,679 active searchers | 2,531 active searchers |
+| **Recorded Process Peak RSS (`VmHWM`, Full-UI / FieldNotes)** | **36.90 / 87.54 MiB** | **35.52 / 75.10 MiB** | 154.61 / 122.98 MiB | 156.01 / 149.93 MiB |
+
+These figures come from an Apple Silicon host, whose single core is faster than the Windows `amd64` host of the `2026-12-11` and `2026-12-12` runs. On those captures the same formula gave GoFastr 5,692 / 7,174 / 8,726 / 4,842.
 
 *(Note: Real production apps over HTTPS with a CDN or edge cache in front of static assets and public pages scale differently, while real container memory usage also includes OS page cache and kernel overhead beyond process `VmHWM`.)*
 
@@ -207,11 +285,11 @@ where `cpu_*_ms = (cpu_user_ms_per_1k_req + cpu_sys_ms_per_1k_req) / 1000` comes
 
 We want this benchmark to survive tough external scrutiny. Here is where each competitor beats GoFastr and what caveats apply:
 
-1. **Where bare Go + HTMX wins:** Raw server-side SSR RPS (`1.9×–4.9×` higher than GoFastr across Suite 2 and Suite 3 full-page SSR routes, including `1.94×` on Full-UI `/catalog`, `2.36×` on Full-UI `/`, `4.92×` on Full-UI `/items/42`, and `2.3×–2.9×` across Suite 3 DB read routes) and smaller deployable binary (`9 MiB` vs. `33.5 MiB`). GoFastr pays a deliberate per-request floor for always-on security headers, SHA-256 CSP hash emission, request timeout protection, session/CSRF plumbing, first-paint CSS subset stitching, and a full design-system component tree. When you don't want or need a full framework/design system, hand-written `html/template` + HTMX is faster on raw CPU.
-2. **Where single-bundle stacks win on HTTP/1.1 multi-page journeys:** All containers are benchmarked over plain **HTTP/1.1**. Because GoFastr serves unbundled per-component CSS/JS modules on demand without a JS bundler, completing the full 4-route journey triggers `67` total requests (`3,312 ms` cumulative 4G navigation median across `/catalog` + `/items/{id}` + `/settings`, including `1,314 ms` for `/catalog`) versus HTMX's `17` requests (`1,069 ms` cumulative 4G nav), Astro's `25` (`1,774 ms`), and Next.js's `79` (`3,008 ms`). Production HTTP/2+ multiplexing amortizes small module requests significantly, and coalescing component chunks is a clear future optimization opportunity for GoFastr.
-3. **Where Astro 5 wins:** Static/content-heavy sites with minimal interactivity, and — in Suite 3's `ssr_home` (`696.1` vs. `541.1 req/s`) and `ssr_catalog_db` (`896.9` vs. `501.0 req/s`) — where Node 22's native C `node:sqlite` combined with lighter page markup outruns GoFastr's pure-Go `modernc.org/sqlite` plus full framework/design-system rendering (while HTMX+Go on the same pure-Go `modernc.org/sqlite` driver still reaches `1,554.0` and `1,163.3 req/s`). Switching GoFastr to a CGo SQLite driver (`mattn/go-sqlite3`) or PostgreSQL over a network socket changes only the SQLite portion of that gap.
+1. **Where bare Go + HTMX wins:** Raw server-side SSR RPS and a smaller binary. On the `2026-12-28` run HTMX is `2.0×–2.9×` ahead of GoFastr on full-page routes in both Suite 2 (`2.0×` on `/catalog`, `2.5×` on `/`, `2.9×` on `/items/42`) and Suite 3 (`2.0×–2.9×`), and its binary is `8.5 MiB` against `15.8 MiB`. GoFastr pays a deliberate per-request floor for always-on security headers, SHA-256 CSP hash emission, request timeout protection, session/CSRF plumbing, first-paint CSS subset stitching, and a full design-system component tree. When you don't want or need a full framework/design system, hand-written `html/template` + HTMX is faster on raw CPU.
+2. **Where single-bundle stacks win on HTTP/1.1 multi-page journeys:** All containers are benchmarked over plain **HTTP/1.1**. Because GoFastr serves unbundled per-component CSS/JS modules on demand without a JS bundler, the full journey on the `2026-12-28` run under throttled 4G takes `47` requests (`1,853 ms` cumulative 4G navigation median across `/catalog` + `/items/{id}` + `/settings`) versus HTMX's `17` requests (`990 ms`), Astro's `28` (`1,650 ms`), and Next.js's `78` (`2,525 ms`). Before `#1118` GoFastr needed `67` requests and `3,312 ms`. Production HTTP/2+ multiplexing amortizes small module requests, and coalescing component chunks is a clear future optimization for GoFastr.
+3. **Where Astro wins:** Static/content-heavy sites with minimal interactivity, and Suite 3's database read routes. On the `2026-12-28` arm64 run Astro 7 leads GoFastr on `ssr_home` (`3,350.8` vs. `2,472.7 req/s`), `ssr_catalog_db` (`2,887.6` vs. `1,672.0`) and `ssr_article_md` (`3,415.1` vs. `2,413.2`); on the `2026-12-27` amd64 run it led only on `ssr_catalog_db`. Node 22's native C `node:sqlite` and lighter page markup outrun GoFastr's pure-Go `modernc.org/sqlite` plus full framework/design-system rendering, while HTMX+Go on the same pure-Go driver still reaches `5,106.5` and `3,323.6 req/s`. Switching GoFastr to a CGo SQLite driver (`mattn/go-sqlite3`) or PostgreSQL over a network socket changes only the SQLite portion of that gap.
 4. **No SSG or response caching:** Every Next.js route sets `export const dynamic = "force-dynamic"`, every Astro route uses `@astrojs/node` SSR, and no stack caches compiled Markdown HTML or full SSR responses. Workloads that can be pre-rendered statically (`next build` SSG, Astro static mode, or `gofastr export`) are a different problem.
-5. **Single-machine Docker Desktop:** All runs execute on Docker Desktop (`linux/amd64`) on Windows with `--cpus=1 --memory=1g --memory-swap=1g`. Absolute RPS scales with host single-core IPC, so cross-stack **ratios** and deterministic counters (`Alloc/req`, `Mallocs/req`, wire bytes, RSS, DOM nodes, JS heap) are more portable than raw RPS alone.
+5. **Single-machine Docker, and three different hosts:** Every run uses `--cpus=1 --memory=1g --memory-swap=1g`, but the `2026-12-11` and `2026-12-12` runs ran on Docker Desktop on Windows (`linux/amd64`), `2026-12-27` on a Linux `amd64` host, and `2026-12-19` and `2026-12-28` on an Apple Silicon Mac (`linux/arm64`). Absolute RPS scales with host single-core IPC, so compare req/s only between runs on the same host. Cross-stack **ratios** and deterministic counters (`Alloc/req`, `Mallocs/req`, wire bytes, DOM nodes, JS heap) carry across hosts.
 6. **PRs welcome:** If you spot a fairer or faster idiomatic way to write the `htmx`, `nextjs`, or `astro` apps — or a flaw in the harness — open an issue or PR directly against `benchmarks/compare/`.
 
 ---

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 )
@@ -825,6 +826,13 @@ func (tab *e2eTab) evalFloat(js string) float64 {
 	var out float64
 	tab.do(chromedptest.EvalInto(js, &out))
 	return out
+}
+
+func (tab *e2eTab) mouse(typ input.DispatchMouseEventType, x, y float64) {
+	tab.t.Helper()
+	tab.do(chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{
+		Type: typ, X: x, Y: y, Button: input.MouseButtonLeft, ClickCount: 1,
+	}))
 }
 
 func (tab *e2eTab) evalJSON(js string, dst any) {
