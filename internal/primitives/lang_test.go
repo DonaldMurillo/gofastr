@@ -604,9 +604,9 @@ func TestLanguageAdapterAdversarialReviewPyRust(t *testing.T) {
 	if pyFlds, _ := py.APISurface(TriggerStructField, pySrc); strings.Contains(pyFlds, "try") || !strings.Contains(pyFlds, "TestAuth.user_id:int") {
 		t.Fatalf("Python struct fields mismatch: %q", pyFlds)
 	}
-	pyCfgA := []byte("@dataclass\nclass Config:\n    port: int = 8080\n    _secret: str = 'x'\n")
-	pyCfgPub := []byte("@dataclass\nclass Config:\n    port: str = '8080'\n    _secret: str = 'x'\n")
-	pyCfgPriv := []byte("@dataclass\nclass Config:\n    port: int = 8080\n    _secret: int = 1\n")
+	pyCfgA := []byte("class Config:\n    port: int = 8080\n    _secret: str = 'x'\n")
+	pyCfgPub := []byte("class Config:\n    port: str = '8080'\n    _secret: str = 'x'\n")
+	pyCfgPriv := []byte("class Config:\n    port: int = 8080\n    _secret: int = 1\n")
 	pa, _ := py.APISurface(TriggerExportedAPI, pyCfgA)
 	pp, _ := py.APISurface(TriggerExportedAPI, pyCfgPub)
 	ppriv, _ := py.APISurface(TriggerExportedAPI, pyCfgPriv)
@@ -1041,6 +1041,7 @@ class Config:
     )
     mode = "fast"
     _secret: str = "a"
+    _internal = "x"
 `)
 	assertAPISurfaceCases(t, py, base,
 		[]apiSurfaceCase{
@@ -1048,10 +1049,11 @@ class Config:
 			{"change-default", "port: int = 8080", "port: int = 9090"},
 			{"change-field-option", "repr=True,", "init=False,"},
 			{"change-class-attr", `mode = "fast"`, `mode = "safe"`},
+			{"change-underscore-init-field", `_secret: str = "a"`, `_secret: str = "b"`},
 		},
 		[]apiSurfaceCase{
 			{"comment-only", "# listen port", "# changed comment"},
-			{"edit-private-field", `_secret: str = "a"`, `_secret: str = "b"`},
+			{"edit-unannotated-private-attr", `_internal = "x"`, `_internal = "y"`},
 		},
 	)
 }
@@ -2329,7 +2331,7 @@ func TestLanguageAdapterPythonInlineClassFields(t *testing.T) {
 	py := PythonAdapter()
 	base := []byte(`from dataclasses import dataclass
 
-class Options: port: int
+class Options: port: int; _hidden: int = 1
 
 @dataclass
 class InlineConfig: host: str = "localhost"; port: int = 8080; _secret: int = 1
@@ -2344,11 +2346,12 @@ class Outer:
 			{"single-line-field-type", "class Options: port: int", "class Options: port: str"},
 			{"dataclass-inline-first-field", `host: str = "localhost"`, `host: bytes = b"localhost"`},
 			{"dataclass-inline-second-field", "port: int = 8080", "port: int = 9090"},
+			{"dataclass-inline-underscore-field", "_secret: int = 1", "_secret: str = 'x'"},
 			{"generic-single-line-field", "class GenericBox[T: int]: value: T", "class GenericBox[T: int]: value: list[T]"},
 			{"nested-single-line-field", "class Inner: flag: bool", "class Inner: flag: int"},
 		},
 		[]apiSurfaceCase{
-			{"inline-private-field", "_secret: int = 1", "_secret: str = 'x'"},
+			{"inline-private-field-plain-class", "_hidden: int = 1", "_hidden: str = 'x'"},
 		},
 	)
 	f1, ok1 := py.APISurface(TriggerStructField, []byte("class Options: port: int\n"))
@@ -2800,6 +2803,66 @@ func TestLiteralWhitespacePreservedInAPISurface(t *testing.T) {
 		},
 		[]apiSurfaceCase{
 			{"rust-lifetime-outer-formatting-ignored", `pub fn borrow<'a, 'b>(x: &'a str, y: &'b str) {}`, `pub fn borrow<'a,  'b>(x: &'a  str, y: &'b  str) {}`},
+		},
+	)
+}
+
+func TestPythonDataclassUnderscoreConstructorFields(t *testing.T) {
+	py := PythonAdapter()
+
+	before := []byte("from dataclasses import dataclass\n\n@dataclass\nclass Options:\n    _port: int\n")
+	after := []byte("from dataclasses import dataclass\n\n@dataclass\nclass Options:\n    _port: int\n    _host: str\n")
+	sBefore, ok := py.APISurface(TriggerExportedAPI, before)
+	sAfter, _ := py.APISurface(TriggerExportedAPI, after)
+	if !ok || sBefore == sAfter || !strings.Contains(sAfter, "Options._host:str") {
+		t.Fatalf("expected added underscore dataclass field to change exported surface:\nbefore=%q\nafter=%q", sBefore, sAfter)
+	}
+
+	base := []byte(`from dataclasses import KW_ONLY, dataclass as dc, field as dc_field
+import typing as ty
+
+@dc
+class Options:
+    _port: int = 80
+    _cache: ty.ClassVar[int] = 0
+    _str_cache: "ty.ClassVar[str]" = "x"
+    _derived: int = dc_field(init=False, default=1)
+    _unannotated = 1
+
+class Outer:
+    @dc
+    class Nested:
+        _token: str = "a"
+
+@dc(init=False)
+class NoInit:
+    _port: int = 80
+
+@dc
+class CustomInit:
+    _port: int = 80
+    def __init__(self) -> None:
+        pass
+
+class Plain:
+    _secret: int = 1
+`)
+	assertAPISurfaceCases(t, py, base,
+		[]apiSurfaceCase{
+			{"dataclass-underscore-field-type", "_port: int = 80\n    _cache", "_port: str = '80'\n    _cache"},
+			{"dataclass-add-required-underscore-field", "_port: int = 80\n    _cache", "_port: int = 80\n    _host: str = 'a'\n    _cache"},
+			{"dataclass-add-kw-only-sentinel", "_port: int = 80\n    _cache", "_: KW_ONLY\n    _port: int = 80\n    _cache"},
+			{"dataclass-toggle-field-init-true", "_derived: int = dc_field(init=False, default=1)", "_derived: int = dc_field(init=True, default=1)"},
+			{"nested-dataclass-underscore-field", `_token: str = "a"`, `_token: int = 1`},
+		},
+		[]apiSurfaceCase{
+			{"dataclass-classvar-underscore-ignored", "_cache: ty.ClassVar[int] = 0", "_cache: ty.ClassVar[str] = 'z'"},
+			{"dataclass-quoted-classvar-underscore-ignored", `_str_cache: "ty.ClassVar[str]" = "x"`, `_str_cache: "ty.ClassVar[int]" = 2`},
+			{"dataclass-field-init-false-ignored", "_derived: int = dc_field(init=False, default=1)", "_derived: str = dc_field(init=False, default='z')"},
+			{"dataclass-unannotated-private-ignored", "_unannotated = 1", "_unannotated = 2"},
+			{"dataclass-init-false-decorator-ignored", "class NoInit:\n    _port: int = 80", "class NoInit:\n    _port: str = '80'"},
+			{"dataclass-custom-init-ignored", "class CustomInit:\n    _port: int = 80", "class CustomInit:\n    _port: str = '80'"},
+			{"plain-class-private-ignored", "_secret: int = 1", "_secret: str = 'x'"},
 		},
 	)
 }
