@@ -2,7 +2,7 @@ package migrate
 
 import (
 	"fmt"
-
+	"maps"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/lazyre"
@@ -10,6 +10,14 @@ import (
 )
 
 var reOwnForeignKey = lazyre.Pattern{Expr: `(?i)\bFOREIGN\s+KEY\s*\(([^)]*)\)`}
+
+func addLowerCols(dst map[string]bool, cols []string) {
+	for _, c := range cols {
+		if c != "" {
+			dst[strings.ToLower(c)] = true
+		}
+	}
+}
 
 // sqliteHeldColumns returns the lower-cased columns of ent's table that
 // SQLite will not DROP COLUMN: unique, indexed, or in a foreign key.
@@ -19,30 +27,18 @@ func sqliteHeldColumns(ent *entity.Entity, env *fkDiffEnv) map[string]bool {
 		return held
 	}
 	table := ent.GetTable()
-	if cols, ok := lookupKeyCase(env.uniques, table); ok {
-		for _, c := range cols {
-			held[strings.ToLower(c)] = true
-		}
-	}
-	for _, m := range reOwnForeignKey.FindAllStringSubmatch(ddlWithoutLiterals(lookupStringCase(env.tableDDL, table)), -1) {
+	addLowerCols(held, lookupFoldVal(env.uniques, table))
+	for _, m := range reOwnForeignKey.FindAllStringSubmatch(ddlWithoutLiterals(lookupFoldVal(env.tableDDL, table)), -1) {
 		for c := range strings.SplitSeq(m[1], ",") {
 			if c = unquoteDDLIdent(strings.TrimSpace(c)); c != "" {
 				held[strings.ToLower(c)] = true
 			}
 		}
 	}
-	for _, fk := range lookupFKsCase(env.fks, table) {
-		for _, c := range fk.cols {
-			held[strings.ToLower(c)] = true
-		}
+	for _, fk := range lookupFoldVal(env.fks, table) {
+		addLowerCols(held, fk.cols)
 	}
-	for k, cols := range env.indexed {
-		if strings.EqualFold(k, table) {
-			for c := range cols {
-				held[c] = true
-			}
-		}
-	}
+	maps.Copy(held, lookupFoldVal(env.indexed, table))
 	return held
 }
 

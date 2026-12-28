@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -17,6 +18,9 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/embed"
 )
 
+// AdminScope is the API-token scope a token-authenticated request needs to pass the admin gate.
+const AdminScope = "admin:access"
+
 func (b *Battery) askPolicy(name string, ask func() bool) (ok bool) {
 	defer func() {
 		if rec := recover(); rec != nil {
@@ -27,10 +31,6 @@ func (b *Battery) askPolicy(name string, ask func() bool) (ok bool) {
 	return ask()
 }
 
-// AdminScope is the API-token scope a token-authenticated request needs to
-// pass the admin gate.
-const AdminScope = "admin:access"
-
 func (b *Battery) authorized(ctx context.Context) bool {
 	if _, embedded := embed.GrantFromContext(ctx); embedded {
 		return false
@@ -38,10 +38,8 @@ func (b *Battery) authorized(ctx context.Context) bool {
 	if held, tokenAuthed := auth.TokenScopes(ctx); tokenAuthed && !auth.ScopeMatch(held, AdminScope) {
 		return false
 	}
-	if d := access.GetDecider(ctx); d != nil {
-		if d(ctx, access.GetRoles(ctx), access.Wildcard, access.Ref{}) == access.DecisionDeny {
-			return false
-		}
+	if d := access.GetDecider(ctx); d != nil && d(ctx, access.GetRoles(ctx), access.Wildcard, access.Ref{}) == access.DecisionDeny {
+		return false
 	}
 	if b.cfg.Authorize != nil {
 		return b.askPolicy("Authorize", func() bool { return b.cfg.Authorize(ctx) })
@@ -63,12 +61,7 @@ func (b *Battery) elevate(ctx context.Context) context.Context {
 	return crud.WithElevation(ctx, b.names...)
 }
 
-func (b *Battery) adminRole() string {
-	if b.cfg.AdminRole != "" {
-		return b.cfg.AdminRole
-	}
-	return "admin"
-}
+func (b *Battery) adminRole() string { return cmp.Or(b.cfg.AdminRole, "admin") }
 
 func (b *Battery) authzStatus(ctx context.Context) int {
 	if u, ok := handler.GetUser(ctx); ok && u != nil {
@@ -77,7 +70,6 @@ func (b *Battery) authzStatus(ctx context.Context) int {
 	return http.StatusUnauthorized
 }
 
-// gate.
 func (b *Battery) routes() *router.Router {
 	return b.router.Group("", func(next http.Handler) http.Handler { return b.gate(next) })
 }
@@ -91,17 +83,15 @@ func (headerSink) WriteHeader(int)             {}
 func (b *Battery) headers(next http.Handler) http.Handler {
 	defaults := middleware.SecurityHeaders(middleware.SecurityHeadersConfig{})(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !b.underPrefix(r.URL.Path) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		h := w.Header()
-		h.Set("Cache-Control", "no-store")
-		fill := headerSink{}
-		defaults.ServeHTTP(fill, r)
-		for name, values := range fill {
-			if h.Get(name) == "" {
-				h[name] = values
+		if b.underPrefix(r.URL.Path) {
+			h := w.Header()
+			h.Set("Cache-Control", "no-store")
+			fill := headerSink{}
+			defaults.ServeHTTP(fill, r)
+			for name, values := range fill {
+				if h.Get(name) == "" {
+					h[name] = values
+				}
 			}
 		}
 		next.ServeHTTP(w, r)
@@ -128,23 +118,16 @@ func (b *Battery) gate(next http.Handler) http.Handler {
 }
 
 func (b *Battery) loginRedirectURL(next string) string {
-	return handler.WithQuery(b.cfg.LoginPath, func(q url.Values) {
-		q.Set("next", next)
-	})
+	return handler.WithQuery(b.cfg.LoginPath, func(q url.Values) { q.Set("next", next) })
 }
 
 func loginNext(r *http.Request) string {
-	next := r.URL.EscapedPath()
 	if r.URL.RawQuery != "" {
-		next += "?" + r.URL.RawQuery
+		return r.URL.EscapedPath() + "?" + r.URL.RawQuery
 	}
-	return next
+	return r.URL.EscapedPath()
 }
 
 func isSafeAdminMethod(method string) bool {
-	switch method {
-	case http.MethodGet, http.MethodHead, http.MethodOptions:
-		return true
-	}
-	return false
+	return method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
 }

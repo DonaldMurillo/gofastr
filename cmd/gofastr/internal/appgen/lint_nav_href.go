@@ -27,18 +27,58 @@ func (f navHrefFinding) Message() string {
 
 // LintNavHrefs warns on nav links the generated app may not serve; projectDir is where the static dir is read, or empty.
 func LintNavHrefs(bp appspec.AppSpec, projectDir string) []navHrefFinding {
-	if len(bp.Nav) == 0 {
+	if len(bp.Nav) == 0 || bp.IsFragment() {
 		return nil
 	}
-	if bp.IsFragment() {
-		return nil
+	routeApp := bp.RouteApp()
+	p := navHrefProbe{
+		routeApp: routeApp,
+		mux:      buildNavProbeMux(bp, routeApp),
+		screens:  appSpecScreenProbeRouter(appspec.AppSpecSynthesizeCRUDScreens(bp)),
 	}
+	if projectDir != "" {
+		if dir := appSpecEffectiveStaticDir(bp); dir != "" {
+			if root, err := os.OpenRoot(filepath.Join(projectDir, dir)); err == nil {
+				p.staticRoot = root
+				defer root.Close()
+			}
+		}
+	}
+	var findings []navHrefFinding
+	p.walk(bp.Nav, "nav", &findings)
+	return findings
+}
+
+func buildNavProbeMux(bp appspec.AppSpec, routeApp appspec.AppSpecApp) *http.ServeMux {
 	mux := http.NewServeMux()
 	serve := func(pattern string) {
 		defer func() { _ = recover() }()
 		mux.Handle(pattern, http.NotFoundHandler())
 	}
-	screens := appSpecScreenProbeRouter(appspec.AppSpecSynthesizeCRUDScreens(bp))
+	registerNavEntityRoutes(bp, serve)
+	if routeApp.Auth.Enabled {
+		base := strings.TrimRight(routeApp.Auth.BasePath, "/")
+		if base == "" {
+			base = "/auth"
+		}
+		serve("GET " + base + "/me")
+		for _, suffix := range []string{"/login", "/logout", "/register", "/password"} {
+			serve("POST " + base + suffix)
+		}
+	}
+	for _, pattern := range appspec.AppSpecFrameworkRoutePatterns(bp) {
+		serve(pattern)
+	}
+	registerNavAdminRoutes(bp, routeApp, serve)
+	if routeApp.PWA.Enabled {
+		for _, p := range []string{"/icons/icon-192.png", "/icons/icon-512.png", "/icons/icon-maskable.png", "/__gofastr/pwa/register.js", "/__gofastr/pwa/offline"} {
+			serve(p)
+		}
+	}
+	return mux
+}
+
+func registerNavEntityRoutes(bp appspec.AppSpec, serve func(string)) {
 	for _, decl := range bp.Entities {
 		if !appspec.EntityDeclarationCRUDEnabled(decl) {
 			continue
@@ -57,100 +97,80 @@ func LintNavHrefs(bp appspec.AppSpec, projectDir string) []navHrefFinding {
 	}
 	for _, ep := range bp.Endpoints {
 		for _, decl := range bp.Entities {
-			if ep.Entity != decl.Name {
-				continue
+			if ep.Entity == decl.Name {
+				serve(strings.ToUpper(ep.Method) + " " + navEntityAPIMount(bp, decl) + "/" + ep.Path)
 			}
-			mount := navEntityAPIMount(bp, decl)
-			serve(strings.ToUpper(ep.Method) + " " + mount + "/" + ep.Path)
 		}
 	}
-	routeApp := bp.RouteApp()
-	if routeApp.Auth.Enabled {
-		base := strings.TrimRight(routeApp.Auth.BasePath, "/")
+}
+
+func registerNavAdminRoutes(bp appspec.AppSpec, routeApp appspec.AppSpecApp, serve func(string)) {
+	if !routeApp.Admin.Enabled {
+		return
+	}
+	base := strings.TrimRight(routeApp.Admin.Path, "/")
+	if base == "" {
+		base = "/admin"
+	}
+	for _, suffix := range []string{"", "/search", "/shortcuts", "/account", "/audit"} {
+		serve(base + suffix)
+	}
+	for _, decl := range bp.Entities {
+		mount := base + "/entities/" + decl.Name
+		for _, suffix := range []string{"", "/create", "/{id}"} {
+			serve(mount + suffix)
+		}
+	}
+}
+
+type navHrefProbe struct {
+	routeApp   appspec.AppSpecApp
+	mux        *http.ServeMux
+	screens    *app.Router
+	staticRoot *os.Root
+}
+
+func (p navHrefProbe) screenServes(path string) bool {
+	_, _, ok := p.screens.Resolve(app.RoutePath(path))
+	if !ok && path != "/" && !strings.HasSuffix(path, "/") {
+		_, _, ok = p.screens.Resolve(app.RoutePath(path + "/"))
+	}
+	return ok
+}
+
+func (p navHrefProbe) pathServed(path string) bool {
+	if p.routeApp.LocalePrefixes {
+		seg, rest, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+		if locale, _ := url.PathUnescape(seg); localeShaped(locale) {
+			path = "/" + rest
+		}
+	}
+	if _, pattern := p.mux.Handler(&http.Request{Method: http.MethodGet, URL: navPathURL(path)}); pattern != "" || p.screenServes(path) {
+		return true
+	}
+	if p.routeApp.LLMMD && strings.HasSuffix(path, "/llm.md") {
+		base := strings.TrimSuffix(path, "/llm.md")
 		if base == "" {
-			base = "/auth"
+			base = "/"
 		}
-		serve("GET " + base + "/me")
-		for _, suffix := range []string{"/login", "/logout", "/register", "/password"} {
-			serve("POST " + base + suffix)
-		}
-	}
-	for _, pattern := range appspec.AppSpecFrameworkRoutePatterns(bp) {
-		serve(pattern)
-	}
-	if routeApp.Admin.Enabled {
-		base := strings.TrimRight(routeApp.Admin.Path, "/")
-		if base == "" {
-			base = "/admin"
-		}
-		for _, suffix := range []string{"", "/search", "/shortcuts", "/account", "/audit"} {
-			serve(base + suffix)
-		}
-		for _, decl := range bp.Entities {
-			mount := base + "/entities/" + decl.Name
-			for _, suffix := range []string{"", "/create", "/{id}"} {
-				serve(mount + suffix)
-			}
+		if p.screenServes(base) {
+			return true
 		}
 	}
-	if routeApp.PWA.Enabled {
-		for _, path := range []string{"/icons/icon-192.png", "/icons/icon-512.png", "/icons/icon-maskable.png", "/__gofastr/pwa/register.js", "/__gofastr/pwa/offline"} {
-			serve(path)
+	return p.staticRoot != nil && path != "/" && navStaticServes(p.staticRoot, navPathURL(path).Path)
+}
+
+func (p navHrefProbe) walk(items []appspec.AppSpecNavItem, prefix string, findings *[]navHrefFinding) {
+	for i, item := range items {
+		if p.routeApp.Auth.Enabled && item.Role != "" {
+			continue
 		}
-	}
-	var staticRoot *os.Root
-	if projectDir != "" {
-		if dir := appSpecEffectiveStaticDir(bp); dir != "" {
-			staticRoot, _ = os.OpenRoot(filepath.Join(projectDir, dir))
-			if staticRoot != nil {
-				defer staticRoot.Close()
-			}
+		at := fmt.Sprintf("%s[%d]", prefix, i)
+		if path, _, internal := chromehref.Classify(item.Href); internal && !p.pathServed(path) {
+			*findings = append(*findings, navHrefFinding{Path: at + ".href", Href: item.Href})
 		}
+		p.walk(item.Items, at+".items", findings)
 	}
-	screenServes := func(path string) bool {
-		_, _, ok := screens.Resolve(app.RoutePath(path))
-		if !ok && path != "/" && !strings.HasSuffix(path, "/") {
-			_, _, ok = screens.Resolve(app.RoutePath(path + "/"))
-		}
-		return ok
-	}
-	var findings []navHrefFinding
-	var walk func([]appspec.AppSpecNavItem, string)
-	walk = func(items []appspec.AppSpecNavItem, prefix string) {
-		for i, item := range items {
-			if routeApp.Auth.Enabled && item.Role != "" {
-				continue
-			}
-			at := fmt.Sprintf("%s[%d]", prefix, i)
-			if path, _, internal := chromehref.Classify(item.Href); internal {
-				if routeApp.LocalePrefixes {
-					seg, rest, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
-					locale, _ := url.PathUnescape(seg)
-					if localeShaped(locale) {
-						path = "/" + rest
-					}
-				}
-				_, pattern := mux.Handler(&http.Request{Method: http.MethodGet, URL: navPathURL(path)})
-				served := pattern != "" || screenServes(path)
-				if !served && routeApp.LLMMD && strings.HasSuffix(path, "/llm.md") {
-					base := strings.TrimSuffix(path, "/llm.md")
-					if base == "" {
-						base = "/"
-					}
-					served = screenServes(base)
-				}
-				if !served && staticRoot != nil && path != "/" {
-					served = navStaticServes(staticRoot, navPathURL(path).Path)
-				}
-				if !served {
-					findings = append(findings, navHrefFinding{Path: at + ".href", Href: item.Href})
-				}
-			}
-			walk(item.Items, at+".items")
-		}
-	}
-	walk(bp.Nav, "nav")
-	return findings
 }
 
 func appSpecScreenProbeRouter(bp appspec.AppSpec) *app.Router {

@@ -4,9 +4,6 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -57,13 +54,10 @@ type CopyButtonConfig struct {
 
 var copyButtonClasses = lazyClasses{fn: func() headless.Classes {
 	return headless.Classes{
-		headless.PartRoot:       "fui-copy-btn-wrap",
-		headless.PartControl:    "fui-copy-btn",
-		headless.PartIcon:       "fui-copy-btn__icon",
-		headless.PartLabel:      "fui-copy-btn__label",
-		headless.PartCopyCopied: "fui-copy-btn__copied",
-		headless.PartCopyFailed: "fui-copy-btn__failed",
-		headless.PartStatus:     "fui-visually-hidden",
+		headless.PartRoot: "fui-copy-btn-wrap", headless.PartControl: "fui-copy-btn",
+		headless.PartIcon: "fui-copy-btn__icon", headless.PartLabel: "fui-copy-btn__label",
+		headless.PartCopyCopied: "fui-copy-btn__copied", headless.PartCopyFailed: "fui-copy-btn__failed",
+		headless.PartStatus: "fui-visually-hidden",
 	}
 }}
 
@@ -72,10 +66,7 @@ func CopyButton(cfg CopyButtonConfig) render.HTML {
 	if cfg.Tile && (cfg.IconOnly || cfg.Inline || cfg.Ghost) {
 		panic("ui: CopyButton Tile cannot be combined with IconOnly, Inline or Ghost")
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	strings := stringsForReadOnly(ctx)
 	title := ""
 	if cfg.Tile {
@@ -155,8 +146,4 @@ func copyButtonParts(cfg CopyButtonConfig) headless.Parts {
 	return headless.Parts{Attrs: attrs}
 }
 
-var copyButtonStyle = registry.LazyStyle{Name: "ui-copy-btn", CSS: copyButtonCSS}
-
-func copyButtonCSS(_ style.Theme) string {
-	return staticCSS("copyButton.css")
-}
+var copyButtonStyle = registerStaticCSS("ui-copy-btn", "copyButton.css")

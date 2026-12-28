@@ -12,7 +12,6 @@ code:
   - cmd/primitives/about_test.go
   - cmd/primitives/assurance_test.go
   - cmd/primitives/check_test.go
-  - cmd/primitives/plan_test.go
   - cmd/primitives/project_test.go
 docs:
   - primitives/README.md

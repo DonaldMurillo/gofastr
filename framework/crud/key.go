@@ -25,31 +25,10 @@ func (ch *CrudHandler) keyCols() []string {
 	return ch.PrimaryKey
 }
 
-func (ch *CrudHandler) refuseBlankKeyParts(body map[string]any) error {
-	cols := ch.keyCols()
-	var fields map[string][]schema.Violation
-	for _, c := range cols {
-		if v, ok := body[c]; ok && v == "" {
-			if fields == nil {
-				fields = map[string][]schema.Violation{}
-			}
-			fields[c] = []schema.Violation{{Reason: schema.ReasonRequired}}
-		}
-	}
-	if fields != nil {
-		return &ValidationError{fields: fields}
-	}
-	return nil
-}
-
-func (ch *CrudHandler) refuseNullKey(row map[string]any) error {
+func (ch *CrudHandler) refuseKeyMatching(match func(col string) bool) error {
 	var fields map[string][]schema.Violation
 	for _, c := range ch.keyCols() {
-		v, ok := row[c]
-		if !ok {
-			v, ok = row[ch.convertKey(c)]
-		}
-		if !ok || v != nil {
+		if !match(c) {
 			continue
 		}
 		if fields == nil {
@@ -61,6 +40,23 @@ func (ch *CrudHandler) refuseNullKey(row map[string]any) error {
 		return &ValidationError{fields: fields}
 	}
 	return nil
+}
+
+func (ch *CrudHandler) refuseBlankKeyParts(body map[string]any) error {
+	return ch.refuseKeyMatching(func(c string) bool {
+		v, ok := body[c]
+		return ok && v == ""
+	})
+}
+
+func (ch *CrudHandler) refuseNullKey(row map[string]any) error {
+	return ch.refuseKeyMatching(func(c string) bool {
+		v, ok := row[c]
+		if !ok {
+			v, ok = row[ch.convertKey(c)]
+		}
+		return ok && v == nil
+	})
 }
 
 func (ch *CrudHandler) withKeyTiebreak(sorts []filter.ParsedSort) []filter.ParsedSort {
@@ -147,14 +143,7 @@ func (ch *CrudHandler) keyColumn() (string, error) {
 	return cols[0], nil
 }
 
-func (ch *CrudHandler) isKeyCol(col string) bool {
-	for _, c := range ch.keyCols() {
-		if c == col {
-			return true
-		}
-	}
-	return false
-}
+func (ch *CrudHandler) isKeyCol(col string) bool { return slices.Contains(ch.keyCols(), col) }
 
 func (ch *CrudHandler) keyCond(vals []any) (string, []any) {
 	cols := ch.keyCols()
@@ -176,9 +165,7 @@ func (ch *CrudHandler) keyWhere(id string) (string, []any) {
 	return ch.keyCond(vals)
 }
 
-func (ch *CrudHandler) keyHasSpellings() bool {
-	return ch.Entity != nil && ch.Entity.Config.Unmanaged
-}
+func (ch *CrudHandler) keyHasSpellings() bool { return ch.Entity != nil && ch.Entity.Config.Unmanaged }
 
 func (ch *CrudHandler) keyedCols(cols []string) []string {
 	if !ch.keyHasSpellings() {
@@ -215,6 +202,23 @@ func (ch *CrudHandler) queryKeyed(ctx context.Context, cols []string, sqlStr str
 	return ch.scanMany(rows, ch.keyedCols(cols))
 }
 
+func (ch *CrudHandler) assertOwnRows(id string, rows []map[string]any, cols []string) error {
+	for _, row := range rows {
+		if !ch.ownRow(id, row, cols) {
+			return errNotFound
+		}
+	}
+	return nil
+}
+
+func (ch *CrudHandler) execAffected(ctx context.Context, sqlStr string, args []any) (int64, error) {
+	res, err := ch.conn(ctx).ExecContext(ctx, sqlStr, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 func (ch *CrudHandler) scanOwn(ctx context.Context, id string, cols []string, sqlStr string, args []any) (map[string]any, error) {
 	if !ch.keyHasSpellings() {
 		return ch.scanOne(ch.conn(ctx).QueryRowContext(ctx, sqlStr, args...), cols)
@@ -242,10 +246,8 @@ func (ch *CrudHandler) writeOwn(ctx context.Context, id string, cols []string, s
 	if len(changed) == 0 {
 		return nil, sql.ErrNoRows
 	}
-	for _, row := range changed {
-		if !ch.ownRow(id, row, cols) {
-			return nil, errNotFound
-		}
+	if err := ch.assertOwnRows(id, changed, cols); err != nil {
+		return nil, err
 	}
 	return changed[0], nil
 }
@@ -253,41 +255,30 @@ func (ch *CrudHandler) writeOwn(ctx context.Context, id string, cols []string, s
 func (ch *CrudHandler) execOwn(ctx context.Context, id string, matching func(cols ...string) (string, []any), build func(returning []string) (string, []any)) (int64, error) {
 	if !ch.keyHasSpellings() {
 		sqlStr, args := build(nil)
-		res, err := ch.conn(ctx).ExecContext(ctx, sqlStr, args...)
-		if err != nil {
-			return 0, err
-		}
-		return res.RowsAffected()
+		return ch.execAffected(ctx, sqlStr, args)
 	}
+	keys := ch.keyCols()
 	if ch.onPostgres(ctx) {
-		sqlStr, args := build(ch.keyCols())
-		changed, err := ch.queryKeyed(ctx, ch.keyCols(), sqlStr, args)
+		sqlStr, args := build(keys)
+		changed, err := ch.queryKeyed(ctx, keys, sqlStr, args)
 		if err != nil {
 			return 0, err
 		}
-		for _, row := range changed {
-			if !ch.ownRow(id, row, ch.keyCols()) {
-				return 0, errNotFound
-			}
+		if err := ch.assertOwnRows(id, changed, keys); err != nil {
+			return 0, err
 		}
 		return int64(len(changed)), nil
 	}
-	sel, selArgs := matching(ch.keyCols()...)
-	matched, err := ch.queryKeyed(ctx, ch.keyCols(), sel, selArgs)
+	sel, selArgs := matching(keys...)
+	matched, err := ch.queryKeyed(ctx, keys, sel, selArgs)
 	if err != nil {
 		return 0, err
 	}
-	for _, row := range matched {
-		if !ch.ownRow(id, row, ch.keyCols()) {
-			return 0, errNotFound
-		}
+	if err := ch.assertOwnRows(id, matched, keys); err != nil {
+		return 0, err
 	}
 	sqlStr, args := build(nil)
-	res, err := ch.conn(ctx).ExecContext(ctx, sqlStr, args...)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
+	return ch.execAffected(ctx, sqlStr, args)
 }
 
 var knownDialect sync.Map // weak.Pointer[sql.DB] -> bool

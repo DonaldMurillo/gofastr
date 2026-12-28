@@ -21,22 +21,26 @@ func ruleAbsoluteAttempts(p *contracts.Pass, rel string, file *ast.File) []contr
 		if stmt.verb != "update" {
 			continue
 		}
-		for _, m := range reCounterAssign.FindAllStringSubmatchIndex(stmt.set, -1) {
-			lo, hi := m[2], m[3] // the quoted spelling's group
-			if lo < 0 {
-				lo, hi = m[4], m[5] // the bare spelling's group
-			}
-			col := stmt.set[lo:hi]
-			rhs := setValue(stmt.set[m[1]:])
-			if (!reHostValue.MatchString(rhs) && !(stmt.formatted && formattedHostValue(rhs))) || selfReference(rhs, col) {
-				continue
-			}
-			d := diag(p, contracts.RuleAbsoluteAttempts, rel,
-				stmt.at(stmt.setOff+m[0]),
-				fmt.Sprintf("UPDATE SET writes the retry counter from a host value (%s), not the relative form: overlapping claimants each write back their own snapshot and under-count — increment in SQL (attempts = attempts + 1, the battery/queue claim spelling) or move the count out of the settle write",
-					strings.TrimSpace(stmt.set[m[0]:m[1]+len(rhs)])))
-			out = append(out, d)
+		out = append(out, absoluteAttemptFindings(p, rel, stmt)...)
+	}
+	return out
+}
+
+func absoluteAttemptFindings(p *contracts.Pass, rel string, stmt sqlStmt) []contracts.Diagnostic {
+	var out []contracts.Diagnostic
+	for _, m := range reCounterAssign.FindAllStringSubmatchIndex(stmt.set, -1) {
+		lo, hi := m[2], m[3]
+		if lo < 0 {
+			lo, hi = m[4], m[5]
 		}
+		col := stmt.set[lo:hi]
+		rhs := sqlSplitTop(stmt.set[m[1]:])[0]
+		if (!reHostValue.MatchString(rhs) && !(stmt.formatted && formattedHostValue(rhs))) || selfReference(rhs, col) {
+			continue
+		}
+		out = append(out, diag(p, contracts.RuleAbsoluteAttempts, rel, stmt.at(stmt.setOff+m[0]),
+			fmt.Sprintf("UPDATE SET writes the retry counter from a host value (%s), not the relative form: overlapping claimants each write back their own snapshot and under-count — increment in SQL (attempts = attempts + 1, the battery/queue claim spelling) or move the count out of the settle write",
+				strings.TrimSpace(stmt.set[m[0]:m[1]+len(rhs)]))))
 	}
 	return out
 }
@@ -56,24 +60,6 @@ func formattedHostValue(value string) bool {
 	return false
 }
 
-// setValue returns one SET assignment's value: the text up to the next top-level comma.
-func setValue(rest string) string {
-	depth := 0
-	for i, r := range rest {
-		switch r {
-		case '(':
-			depth++
-		case ')':
-			depth--
-		case ',':
-			if depth <= 0 {
-				return rest[:i]
-			}
-		}
-	}
-	return rest
-}
-
 // selfReference reports whether a SET value reads the column it assigns, as a whole word.
 func selfReference(value, col string) bool {
 	value, col = asciicase.Lower(value), asciicase.Lower(col)
@@ -82,11 +68,10 @@ func selfReference(value, col string) bool {
 		if i < 0 {
 			return false
 		}
-		start, end := from+i, from+i+len(col)
-		if (start == 0 || !ecIdentByte(value[start-1])) && (end == len(value) || !ecIdentByte(value[end])) {
+		if matchWordAt(value, from+i, col) {
 			return true
 		}
-		from = end
+		from += i + len(col)
 	}
 }
 
@@ -94,47 +79,33 @@ func selfReference(value, col string) bool {
 
 func ruleUnfencedClaim(p *contracts.Pass, rel string, file *ast.File) []contracts.Diagnostic {
 	dir := path.Dir(rel)
-	armed, _ := p.Memo("unfencedclaim.package:"+dir, func() any {
-		return unfencedClaimArmed(p, dir)
-	}).(bool)
-	if !armed {
+	if !memoVal(p, "unfencedclaim.package:"+dir, func() bool { return unfencedClaimArmed(p, dir) }) {
 		return nil
 	}
 	var out []contracts.Diagnostic
 	for _, stmt := range sqlStatements(file) {
-		switch {
-		case stmt.upsert, // an INSERT's conflict arm writes the row it inserts
-			reTokenFence.MatchString(stmt.where),
-			reTokenUnowned.MatchString(stmt.where),
-			reTokenMint.MatchString(stmt.set), // the claim mints its token
-			reStaleClaimAt.MatchString(stmt.where),
-			reStaleClaimAtRev.MatchString(stmt.where),
-			reTerminalStatus.MatchString(stmt.where):
+		if isFencedOrNonClaim(stmt) {
 			continue
 		}
-		if !reClaimVocab.MatchString(stmt.set) &&
-			!reClaimVocab.MatchString(stmt.where) &&
-			!reClaimedStatus.MatchString(stmt.where) {
-			continue
-		}
-		d := diag(p, contracts.RuleUnfencedClaim, rel, stmt.at(stmt.verbOff),
+		out = append(out, diag(p, contracts.RuleUnfencedClaim, rel, stmt.at(stmt.verbOff),
 			fmt.Sprintf("%s touches claim state with no fence of its own (no token predicate, no claimed_at staleness bound, no terminal status guard): a stale claimant can mutate the re-claimant's live row — fence it on the claim token the way Ack/Nack do (battery/queue db.go)",
-				strings.ToUpper(stmt.verb[:1])+stmt.verb[1:]))
-		out = append(out, d)
+				strings.ToUpper(stmt.verb[:1])+stmt.verb[1:])))
 	}
 	return out
 }
 
+func isFencedOrNonClaim(stmt sqlStmt) bool {
+	if stmt.upsert || reTokenFence.MatchString(stmt.where) || reTokenUnowned.MatchString(stmt.where) ||
+		reTokenMint.MatchString(stmt.set) || reStaleClaimAt.MatchString(stmt.where) ||
+		reStaleClaimAtRev.MatchString(stmt.where) || reTerminalStatus.MatchString(stmt.where) {
+		return true
+	}
+	return !reClaimVocab.MatchString(stmt.set) && !reClaimVocab.MatchString(stmt.where) && !reClaimedStatus.MatchString(stmt.where)
+}
+
 func unfencedClaimArmed(p *contracts.Pass, dir string) bool {
-	for _, f := range p.AppFiles() {
-		if path.Dir(f.Rel) != dir {
-			continue
-		}
-		file, ok := p.AST(f.Rel)
-		if !ok {
-			continue
-		}
-		for _, stmt := range sqlStatements(file) {
+	for _, pf := range pkgAppFiles(p, dir) {
+		for _, stmt := range sqlStatements(pf.file) {
 			if reTokenFence.MatchString(stmt.where) {
 				return true
 			}
@@ -156,24 +127,20 @@ var (
 
 // sqlStmt is one UPDATE or DELETE inside a string literal, with its clauses and source geometry.
 type sqlStmt struct {
-	verb      string // "update" / "delete", lowercased
-	verbOff   int    // offset of the verb within text
-	text      string // the statement, from the unquoted literal value
-	set       string // the SET clause ("" when absent)
-	setOff    int    // offset of the SET clause within text
-	where     string // the WHERE clause ("" when absent)
-	upsert    bool   // the UPDATE is an INSERT's ON CONFLICT … DO UPDATE arm
-	valOff    int    // offset of text within the literal's value
-	lit       *ast.BasicLit
-	raw       bool // backtick literal: value bytes are source bytes
-	formatted bool
+	verb, text, set, where string
+	verbOff, setOff        int
+	upsert                 bool
+	valOff                 int
+	lit                    *ast.BasicLit
+	raw, formatted         bool
 }
 
 func (s sqlStmt) at(off int) token.Pos {
-	if !s.raw {
-		return s.lit.Pos() + 1 + token.Pos(min(off, len(s.text)))
+	base := min(off, len(s.text))
+	if s.raw {
+		base += s.valOff
 	}
-	return s.lit.Pos() + 1 + token.Pos(s.valOff+min(off, len(s.text)))
+	return s.lit.Pos() + 1 + token.Pos(base)
 }
 
 var (
@@ -183,32 +150,12 @@ var (
 	reSQLWhre   = regexp.MustCompile(`(?i)\bWHERE\b`)
 )
 
-// sqlStatements returns every UPDATE/DELETE in the file's string literals, split on ';'; a literal is formatted when a Sprintf format names it, directly or through a const or var.
-func sqlStatements(file *ast.File) []sqlStmt {
-	var out []sqlStmt
-	formatted := map[*ast.BasicLit]bool{}
-	aliases := importAliases(file)
+func collectStringBindings(file *ast.File) map[string][]ast.Expr {
 	bound := map[string][]ast.Expr{}
 	ast.Inspect(file, func(node ast.Node) bool {
 		switch decl := node.(type) {
 		case *ast.GenDecl:
-			var last []ast.Expr
-			for _, spec := range decl.Specs {
-				value, ok := spec.(*ast.ValueSpec)
-				if !ok {
-					continue
-				}
-				values := value.Values
-				if decl.Tok == token.CONST && len(values) == 0 && value.Type == nil {
-					values = last
-				}
-				last = values
-				for i, name := range value.Names {
-					if i < len(values) {
-						bound[name.Name] = append(bound[name.Name], values[i])
-					}
-				}
-			}
+			bindGenDecl(decl, bound)
 		case *ast.AssignStmt:
 			if len(decl.Lhs) == len(decl.Rhs) {
 				for i, left := range decl.Lhs {
@@ -220,69 +167,91 @@ func sqlStatements(file *ast.File) []sqlStmt {
 		}
 		return true
 	})
-	var markFormat func(ast.Expr, map[string]bool)
-	markFormat = func(expr ast.Expr, seen map[string]bool) {
-		ast.Inspect(expr, func(node ast.Node) bool {
-			switch node := node.(type) {
-			case *ast.BasicLit:
-				if node.Kind == token.STRING {
-					formatted[node] = true
-				}
-			case *ast.Ident:
-				if !seen[node.Name] {
-					seen[node.Name] = true
-					for _, value := range bound[node.Name] {
-						markFormat(value, seen)
-					}
+	return bound
+}
+
+func bindGenDecl(decl *ast.GenDecl, bound map[string][]ast.Expr) {
+	var last []ast.Expr
+	for _, spec := range decl.Specs {
+		value, ok := spec.(*ast.ValueSpec)
+		if !ok {
+			continue
+		}
+		values := value.Values
+		if decl.Tok == token.CONST && len(values) == 0 && value.Type == nil {
+			values = last
+		}
+		last = values
+		for i, name := range value.Names {
+			if i < len(values) {
+				bound[name.Name] = append(bound[name.Name], values[i])
+			}
+		}
+	}
+}
+
+func markSprintfFormats(file *ast.File, bound map[string][]ast.Expr) map[*ast.BasicLit]bool {
+	formatted := map[*ast.BasicLit]bool{}
+	aliases := importAliases(file)
+	var mark func(ast.Expr, map[string]bool)
+	mark = func(expr ast.Expr, seen map[string]bool) {
+		ast.Inspect(expr, func(n ast.Node) bool {
+			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				formatted[lit] = true
+			} else if id, ok := n.(*ast.Ident); ok && !seen[id.Name] {
+				seen[id.Name] = true
+				for _, v := range bound[id.Name] {
+					mark(v, seen)
 				}
 			}
 			return true
 		})
 	}
-	ast.Inspect(file, func(node ast.Node) bool {
-		call, ok := qualifiedCall(node, aliases, "fmt", "Sprintf")
-		if ok && len(call.Args) > 0 {
-			markFormat(call.Args[0], map[string]bool{})
+	ast.Inspect(file, func(n ast.Node) bool {
+		if call, ok := qualifiedCall(n, aliases, "fmt", "Sprintf"); ok && len(call.Args) > 0 {
+			mark(call.Args[0], map[string]bool{})
 		}
 		return true
 	})
+	return formatted
+}
+
+// sqlStatements returns every UPDATE/DELETE in the file's string literals, split on ';'.
+func sqlStatements(file *ast.File) []sqlStmt {
+	formatted := markSprintfFormats(file, collectStringBindings(file))
+	var out []sqlStmt
 	ast.Inspect(file, func(n ast.Node) bool {
 		lit, ok := n.(*ast.BasicLit)
 		if !ok || lit.Kind != token.STRING {
 			return true
 		}
 		value, err := strconv.Unquote(lit.Value)
-		if err != nil {
+		if err != nil || !reSQLVerb.MatchString(value) {
 			return true
 		}
-		if !reSQLVerb.MatchString(value) {
-			return true
-		}
-		raw := strings.HasPrefix(lit.Value, "`")
-		valOff := 0
-		for _, chunk := range strings.Split(value, ";") {
-			m := reSQLVerb.FindStringSubmatchIndex(chunk)
-			if m == nil {
-				valOff += len(chunk) + 1
-				continue
-			}
+		out = append(out, splitLiteralSQLStmts(lit, value, formatted[lit])...)
+		return true
+	})
+	return out
+}
+
+func splitLiteralSQLStmts(lit *ast.BasicLit, value string, formatted bool) []sqlStmt {
+	raw := strings.HasPrefix(lit.Value, "`")
+	var out []sqlStmt
+	valOff := 0
+	for _, chunk := range strings.Split(value, ";") {
+		if m := reSQLVerb.FindStringSubmatchIndex(chunk); m != nil {
 			stmt := sqlStmt{
-				verb:      strings.ToLower(chunk[m[2]:m[3]]),
-				verbOff:   m[2],
-				text:      chunk,
-				valOff:    valOff,
-				lit:       lit,
-				raw:       raw,
-				formatted: formatted[lit],
+				verb: strings.ToLower(chunk[m[2]:m[3]]), verbOff: m[2],
+				text: chunk, valOff: valOff, lit: lit, raw: raw, formatted: formatted,
 			}
 			stmt.upsert = stmt.verb == "update" && reUpsertArm.MatchString(chunk[:m[2]])
 			stmt.set, stmt.setOff = clause(chunk, reSQLSet, reSQLWhre)
 			stmt.where, _ = clause(chunk, reSQLWhre, nil)
 			out = append(out, stmt)
-			valOff += len(chunk) + 1
 		}
-		return true
-	})
+		valOff += len(chunk) + 1
+	}
 	return out
 }
 

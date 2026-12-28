@@ -40,10 +40,7 @@ func (a *App) EntityUI(ext entityui.Extensions) *entityui.UI {
 		a.mountEntityUIRoutes(e)
 	}
 	if ext.Jobs != nil {
-		a.OnStart(func(ctx context.Context) error {
-			resumeAndPruneBulkJobs(ctx, u)
-			return nil
-		})
+		a.OnStart(func(ctx context.Context) error { resumeAndPruneBulkJobs(ctx, u); return nil })
 	}
 	return u
 }
@@ -81,7 +78,6 @@ func (a *App) buildEntityUIHost(ext entityui.Extensions) entityUIHost {
 	host.store = store
 	return host
 }
-
 func resumeAndPruneBulkJobs(ctx context.Context, u *entityui.UI) {
 	if n, err := u.ResumeBulkJobs(ctx, entityui.BulkResumeGrace); err != nil {
 		slog.ErrorContext(ctx, "framework: EntityUI: resume bulk jobs", "resumed", n, "error", err)

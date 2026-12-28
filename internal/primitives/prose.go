@@ -146,6 +146,7 @@ func markdownFiles(fsys fs.FS, omit ...string) ([]string, error) {
 type goLineCounts struct {
 	codeComments, codeLines int
 	testComments, testLines int
+	testFiles               int
 }
 
 func countGoLines(fsys fs.FS, directivePrefixes ...string) (goLineCounts, error) {
@@ -156,6 +157,9 @@ func countGoLines(fsys fs.FS, directivePrefixes ...string) (goLineCounts, error)
 			return err
 		}
 		if strings.HasSuffix(path, "_test.go") {
+			if n > 0 {
+				lines.testFiles++
+			}
 			lines.testComments += c
 			lines.testLines += n
 		} else {

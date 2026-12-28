@@ -21,7 +21,7 @@ import (
 
 const (
 	defaultCacheTTL  = 24 * time.Hour
-	maxTrackBytes    = 32 << 20 // 32 MiB cap per downloaded track
+	maxTrackBytes    = 32 << 20
 	fetchTimeout     = 30 * time.Second
 	maxRedirects     = 5
 	envRadioBaseURL  = "GOFASTR_RADIO_BASE_URL"
@@ -30,37 +30,22 @@ const (
 	envRadioToken    = "GOFASTR_RADIO_TOKEN" // not-a-secret: environment variable name, not a credential
 )
 
-// CacheConfig configures server-side fetching and disk caching of upstream
-// audio tracks (for example, MP3s uploaded to a GitHub Release).
 type CacheConfig struct {
 	// BaseURL is the upstream prefix where each Catalog() Track.File lives,
 	// e.g. "https://github.com/owner/repo/releases/download/radio-v1".
 	// When empty, Mount and StaticExport serve the embedded demo tracks.
 	BaseURL string
-
 	// Dir is the local directory where fetched MP3s are cached on disk.
 	// When empty, NewCache creates a private directory with os.MkdirTemp.
 	Dir string
-
-	// TTL controls how long a cached file is treated as fresh before
-	// re-fetching. Zero disables expiry (cache until removed). Defaults to
-	// 24h when ConfigFromEnv builds the config.
 	TTL time.Duration
-
 	// Token is an optional bearer token sent ONLY to BaseURL's host (stripped
 	// on cross-host redirects such as GitHub's 302 to S3/Fastly).
-	Token string
-
-	// AllowPrivate permits loopback/private upstream hosts (tests only).
+	Token        string
 	AllowPrivate bool
-
-	// Client optionally overrides the HTTP client (tests only).
-	Client *http.Client
+	Client       *http.Client
 }
 
-// ConfigFromEnv reads optional server-side caching configuration from
-// GOFASTR_RADIO_BASE_URL, GOFASTR_RADIO_CACHE_DIR, GOFASTR_RADIO_CACHE_TTL,
-// and GOFASTR_RADIO_TOKEN.
 func ConfigFromEnv() CacheConfig {
 	cfg := CacheConfig{
 		BaseURL: strings.TrimSpace(os.Getenv(envRadioBaseURL)),
@@ -76,9 +61,6 @@ func ConfigFromEnv() CacheConfig {
 	return cfg
 }
 
-// Cache fetches allowed Catalog() tracks from an upstream base URL and caches
-// them atomically inside a symlink-confined os.Root, deduplicating concurrent
-// misses with singleflight.
 type Cache struct {
 	baseURL      string
 	initialHost  string
@@ -105,56 +87,54 @@ func NewCache(cfg CacheConfig) (*Cache, error) {
 	if err != nil {
 		return nil, fmt.Errorf("siteradio: parse base URL: %w", err)
 	}
-	dir := strings.TrimSpace(cfg.Dir)
-	if dir == "" {
-		dir, err = os.MkdirTemp("", "gofastr-radio-*")
-		if err != nil {
-			return nil, fmt.Errorf("siteradio: create temp cache dir: %w", err)
-		}
-	} else {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return nil, fmt.Errorf("siteradio: create cache dir: %w", err)
-		}
-	}
-	root, err := os.OpenRoot(dir)
+	dir, root, err := openCacheDir(cfg.Dir)
 	if err != nil {
-		return nil, fmt.Errorf("siteradio: open cache root: %w", err)
+		return nil, err
 	}
 	c := &Cache{
-		baseURL:      base,
-		initialHost:  strings.ToLower(u.Hostname()),
-		dir:          dir,
-		root:         root,
-		ttl:          cfg.TTL,
-		token:        cfg.Token,
-		allowPrivate: cfg.AllowPrivate,
+		baseURL: base, initialHost: strings.ToLower(u.Hostname()), dir: dir,
+		root: root, ttl: cfg.TTL, token: cfg.Token, allowPrivate: cfg.AllowPrivate, client: cfg.Client,
 	}
-	if cfg.Client != nil {
-		c.client = cfg.Client
-	} else {
+	if c.client == nil {
 		c.client = &http.Client{
-			Timeout:   fetchTimeout,
-			Transport: netguard.GuardedTransport(cfg.AllowPrivate, "siteradio"),
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				if len(via) >= maxRedirects {
-					return errors.New("siteradio: too many redirects")
-				}
-				if err := netguard.CheckOutboundURL(req.URL.String(), "siteradio", c.allowPrivate); err != nil {
-					return err
-				}
-				// Never forward bearer credentials across host boundaries
-				// (e.g. GitHub Release 302 -> objects.githubusercontent.com).
-				if strings.ToLower(req.URL.Hostname()) != c.initialHost {
-					req.Header.Del("Authorization")
-				}
-				return nil
-			},
+			Timeout:       fetchTimeout,
+			Transport:     netguard.GuardedTransport(cfg.AllowPrivate, "siteradio"),
+			CheckRedirect: c.checkRedirect,
 		}
 	}
 	return c, nil
 }
 
-// Close releases the underlying os.Root handle.
+func openCacheDir(dir string) (string, *os.Root, error) {
+	dir = strings.TrimSpace(dir)
+	var err error
+	if dir == "" {
+		if dir, err = os.MkdirTemp("", "gofastr-radio-*"); err != nil {
+			return "", nil, fmt.Errorf("siteradio: create temp cache dir: %w", err)
+		}
+	} else if err = os.MkdirAll(dir, 0o700); err != nil {
+		return "", nil, fmt.Errorf("siteradio: create cache dir: %w", err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", nil, fmt.Errorf("siteradio: open cache root: %w", err)
+	}
+	return dir, root, nil
+}
+
+func (c *Cache) checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxRedirects {
+		return errors.New("siteradio: too many redirects")
+	}
+	if err := netguard.CheckOutboundURL(req.URL.String(), "siteradio", c.allowPrivate); err != nil {
+		return err
+	}
+	if strings.ToLower(req.URL.Hostname()) != c.initialHost {
+		req.Header.Del("Authorization")
+	}
+	return nil
+}
+
 func (c *Cache) Close() error {
 	if c == nil || c.root == nil {
 		return nil
@@ -162,11 +142,7 @@ func (c *Cache) Close() error {
 	return c.root.Close()
 }
 
-// FS returns a symlink-confined fs.FS rooted at the cache directory for use
-// with http.ServeFileFS.
-func (c *Cache) FS() fs.FS {
-	return c.root.FS()
-}
+func (c *Cache) FS() fs.FS { return c.root.FS() }
 
 // Ensure downloads filename (which must match an entry in Catalog()) into the
 // cache root if missing or past TTL. Concurrent requests for the same track
@@ -188,7 +164,6 @@ func (c *Cache) Ensure(ctx context.Context, filename string) error {
 		dlCtx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
 		defer cancel()
 		if err := c.fetchToRoot(dlCtx, filename); err != nil {
-			// Fall back to stale cached audio if upstream temporarily blips.
 			if info, statErr := c.root.Stat(filename); statErr == nil && !info.IsDir() && info.Size() > 0 {
 				return nil, nil
 			}
@@ -204,8 +179,6 @@ func (c *Cache) Ensure(ctx context.Context, filename string) error {
 	}
 }
 
-// ReadFile ensures filename is cached and returns its contents from the
-// symlink-confined cache root.
 func (c *Cache) ReadFile(ctx context.Context, filename string) ([]byte, error) {
 	if err := c.Ensure(ctx, filename); err != nil {
 		return nil, err
@@ -218,18 +191,7 @@ func (c *Cache) isFresh(filename string) bool {
 	if err != nil || info.IsDir() || info.Size() == 0 {
 		return false
 	}
-	if c.ttl <= 0 {
-		return true
-	}
-	return time.Since(info.ModTime()) < c.ttl
-}
-
-func randomTempName() (string, error) {
-	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	return ".radio-" + hex.EncodeToString(b[:]) + ".tmp", nil
+	return c.ttl <= 0 || time.Since(info.ModTime()) < c.ttl
 }
 
 func (c *Cache) fetchToRoot(ctx context.Context, filename string) error {
@@ -253,10 +215,11 @@ func (c *Cache) fetchToRoot(ctx context.Context, filename string) error {
 		return fmt.Errorf("siteradio: upstream %s returned %d", filename, resp.StatusCode)
 	}
 
-	tmpName, err := randomTempName()
-	if err != nil {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
 		return fmt.Errorf("siteradio: mint temp name: %w", err)
 	}
+	tmpName := ".radio-" + hex.EncodeToString(b[:]) + ".tmp"
 	tmp, err := c.root.OpenFile(tmpName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return fmt.Errorf("siteradio: create temp file: %w", err)

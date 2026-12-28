@@ -149,6 +149,10 @@ invariants:
     rule: Non-generated Go comment ratios across the repository and each top-level tree stay at or below their locked code and test ceilings, directing rules and rationale into primitives/ instead of code comments.
     enforced_by:
       - test: internal/primitives.TestCommentRatioStaysUnderCeiling
+  - id: test-to-prod-ratio-stays-under-ceiling
+    rule: Non-generated Go test-to-production line ratios across the repository and each top-level tree, plus the total non-generated *_test.go file count, stay at or below their locked ceilings, steering authors toward table-driven tests and shared fixtures instead of test bloat.
+    enforced_by:
+      - test: internal/primitives.TestTestToProdRatioStaysUnderCeiling
   - id: no-new-non-website-docs
     rule: Non-website markdown files outside framework/docs/content/ and examples/site/ (and under docs/) stay at or below their locked ceilings, keeping new documentation on the website and architectural rules in primitives/.
     enforced_by:

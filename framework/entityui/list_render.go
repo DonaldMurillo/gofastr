@@ -1,6 +1,7 @@
 package entityui
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -28,9 +29,7 @@ func (b *ListBuilder) render(ctx context.Context) (render.HTML, error) {
 	if err != nil {
 		return "", err
 	}
-	if m.tr != nil {
-		ctx = i18n.WithTranslator(ctx, m.tr)
-	}
+	ctx = m.withTranslator(ctx)
 	if !canRead(ctx, m.ch) {
 		return accessDenied(ctx, b.title(ctx, m), m.plural(ctx), b.headingLevel()), nil
 	}
@@ -40,7 +39,6 @@ func (b *ListBuilder) render(ctx context.Context) (render.HTML, error) {
 	if m.ext.List != nil {
 		return b.renderReplacementList(ctx, m)
 	}
-
 	s, read, err := b.state(ctx, m)
 	if err != nil {
 		return "", err
@@ -52,9 +50,7 @@ func (b *ListBuilder) render(ctx context.Context) (render.HTML, error) {
 	}
 	page := clampPage(s.page, total, s.limit, known)
 	listOpts := read
-	listOpts.Sorts = s.sorts
-	listOpts.Limit = s.limit
-	listOpts.Offset = fwpagination.OffsetForPage(page, s.limit)
+	listOpts.Sorts, listOpts.Limit, listOpts.Offset = s.sorts, s.limit, fwpagination.OffsetForPage(page, s.limit)
 	rows, err := m.listRows(ctx, listOpts)
 	if err != nil {
 		return listLoadFailed(ctx, m), nil
@@ -90,8 +86,7 @@ func (b *ListBuilder) renderReplacementList(ctx context.Context, m *meta) (rende
 
 func listLoadFailed(ctx context.Context, m *meta) render.HTML {
 	return ui.Callout(ui.CalloutConfig{
-		Title:   i18nui.EntityLoadFailed.Text(ctx, map[string]any{"entity": m.plural(ctx)}),
-		Variant: ui.StatusDanger,
+		Title: i18nui.EntityLoadFailed.Text(ctx, map[string]any{"entity": m.plural(ctx)}), Variant: ui.StatusDanger,
 	}, render.Text(i18nui.EntitySlotFailedBody.Text(ctx)))
 }
 
@@ -116,9 +111,8 @@ func (b *ListBuilder) prepareRows(ctx context.Context, s *listState, rows []map[
 
 func (b *ListBuilder) renderFullBody(ctx context.Context, s *listState, rows []map[string]any, total int, known bool, page int) render.HTML {
 	lb := b.bulkFor(ctx, s)
-	var body []render.HTML
 	tabs := b.viewTabs(ctx, s, total, known)
-	body = append(body, b.header(ctx, s, total, known, b.counts && tabs != ""))
+	body := []render.HTML{b.header(ctx, s, total, known, b.counts && tabs != "")}
 	if tabs != "" {
 		body = append(body, tabs)
 	}
@@ -135,8 +129,7 @@ func (b *ListBuilder) renderFullBody(ctx context.Context, s *listState, rows []m
 	if chips := filterChips(ctx, s, facets); chips != "" {
 		body = append(body, chips)
 	}
-	body = append(body, b.renderListData(ctx, s, lb, rows, total, known, page)...)
-	return render.Join(body...)
+	return render.Join(append(body, b.renderListData(ctx, s, lb, rows, total, known, page)...)...)
 }
 
 func (b *ListBuilder) renderListData(ctx context.Context, s *listState, lb *listBulk, rows []map[string]any, total int, known bool, page int) []render.HTML {
@@ -156,9 +149,7 @@ func (b *ListBuilder) renderListData(ctx context.Context, s *listState, lb *list
 			copyURL = s.m.api + "/_export.csv"
 		}
 		sel := lb.sel
-		sel.Bar = bar
-		sel.Body = b.table(ctx, s, lb, rows, total, known, page)
-		sel.Copy = copyURL
+		sel.Bar, sel.Body, sel.Copy = bar, b.table(ctx, s, lb, rows, total, known, page), copyURL
 		return []render.HTML{ui.Selection(sel)}
 	default:
 		return []render.HTML{b.table(ctx, s, lb, rows, total, known, page)}
@@ -212,46 +203,32 @@ func (b *ListBuilder) parseListFilter(ctx context.Context, s *listState) {
 }
 
 func (b *ListBuilder) header(ctx context.Context, s *listState, total int, known, tabsCounted bool) render.HTML {
-	m := s.m
-	title := b.title(ctx, m)
-	desc := m.description(ctx)
-	subtitle := ""
+	m, desc := s.m, s.m.description(ctx)
+	subtitle := desc
 	if known && (desc == "" || !tabsCounted) {
 		if total == 1 {
 			subtitle = i18nui.EntityCountOne.Text(ctx, map[string]any{"entity": m.noun(ctx, false)})
 		} else {
-			subtitle = i18nui.EntityCount.Text(ctx, map[string]any{
-				"count":  total,
-				"entity": m.noun(ctx, true),
-			})
+			subtitle = i18nui.EntityCount.Text(ctx, map[string]any{"count": total, "entity": m.noun(ctx, true)})
 		}
-	} else {
-		subtitle = desc
 	}
-	var actions []render.HTML
-	actions = append(actions, b.actions...)
+	actions := slices.Clone(b.actions)
 	if b.bulk && bulkOn(m) && len(b.where) == 0 && s.savedID == "" && !s.deletedView {
 		actions = append(actions, exportLink(ctx, s))
 	}
 	if !s.deletedView && b.mayCreate() && s.createPath != "" && canCreate(ctx, m) {
 		actions = append(actions, ui.LinkButton(ui.LinkButtonConfig{
-			Label:   i18nui.EntityNew.Text(ctx, map[string]any{"entity": m.singular(ctx)}),
-			Href:    s.createHref(),
-			Variant: ui.ButtonPrimary,
-			Icon:    "plus",
+			Label: i18nui.EntityNew.Text(ctx, map[string]any{"entity": m.singular(ctx)}),
+			Href:  s.createHref(), Variant: ui.ButtonPrimary, Icon: "plus",
 		}))
 	}
 	return ui.PageHeader(ui.PageHeaderConfig{
-		Title:        title,
-		Subtitle:     subtitle,
-		Actions:      actionCluster(actions),
-		HeadingLevel: b.headingLevel(),
+		Title: b.title(ctx, m), Subtitle: subtitle, Actions: actionCluster(actions), HeadingLevel: b.headingLevel(),
 	})
 }
 
 func (b *ListBuilder) embeddedBody(ctx context.Context, s *listState, rows []map[string]any, total int, known bool, page int) render.HTML {
 	m := s.m
-	title := b.title(ctx, m)
 	var count render.HTML
 	if known {
 		count = ui.Muted(render.Text(i18n.Number(ctx, total)))
@@ -259,19 +236,12 @@ func (b *ListBuilder) embeddedBody(ctx context.Context, s *listState, rows []map
 	actions := slices.Clone(b.actions)
 	if !s.deletedView && b.mayCreate() && s.createPath != "" && canCreate(ctx, m) {
 		actions = append(actions, ui.LinkButton(ui.LinkButtonConfig{
-			Label:   i18nui.EntityAdd.Text(ctx, map[string]any{"entity": m.noun(ctx, false)}),
-			Href:    s.createHref(),
-			Variant: ui.ButtonSecondary,
-			Size:    ui.ButtonSizeSmall,
-			Icon:    "plus",
+			Label: i18nui.EntityAdd.Text(ctx, map[string]any{"entity": m.noun(ctx, false)}),
+			Href:  s.createHref(), Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall, Icon: "plus",
 		}))
 	}
 	head := ui.PageHeader(ui.PageHeaderConfig{
-		Title:        title,
-		Badge:        count,
-		Actions:      actionCluster(actions),
-		HeadingLevel: b.headingLevel(),
-		Compact:      true,
+		Title: b.title(ctx, m), Badge: count, Actions: actionCluster(actions), HeadingLevel: b.headingLevel(), Compact: true,
 	})
 	switch {
 	case known && total == 0:
@@ -293,61 +263,53 @@ func actionCluster(actions []render.HTML) render.HTML {
 }
 
 func (b *ListBuilder) facetControls(ctx context.Context, s *listState) []ui.Facet {
-	m := s.m
-	facets := make([]ui.Facet, 0, len(m.d.Facets))
+	facets := make([]ui.Facet, 0, len(s.m.d.Facets))
 	for _, name := range s.facets() {
-		f, ok := m.field(name)
-		if !ok {
-			continue
+		if f, ok := b.buildFacet(ctx, s, name); ok {
+			facets = append(facets, f)
 		}
-		p := s.facetParam(name)
-		facet := ui.Facet{Name: p, Label: m.label(ctx, name), Value: strings.TrimSpace(s.q.Get(p)),
-			AllLabel: i18nui.FilterAllPlain.Text(ctx)}
-		switch f.Type {
-		case schema.Bool:
-			facet.Options = []ui.FacetOption{
-				{Label: i18nui.EntityYes.Text(ctx), Value: "true"},
-				{Label: i18nui.EntityNo.Text(ctx), Value: "false"},
-			}
-			facet.Kind = ui.FacetPills
-		case schema.Relation:
-			facet.Options = b.ui.relationFacetOptions(ctx, m, name)
-			facet.Kind = ui.FacetSelect
-		default:
-			short := len(f.Values) > 0 && len(f.Values) <= 4
-			opts := make([]ui.FacetOption, 0, len(f.Values))
-			for _, v := range f.Values {
-				label := m.valueLabel(ctx, name, v)
-				if len(label) > 14 {
-					short = false
-				}
-				opts = append(opts, ui.FacetOption{Label: label, Value: v})
-			}
-			facet.Options = opts
-			if short {
-				facet.Kind = ui.FacetPills
-			} else {
-				facet.Kind = ui.FacetSelect
-			}
-		}
-		if len(facet.Options) == 0 {
-			continue
-		}
-		facets = append(facets, facet)
 	}
 	return facets
 }
 
+func (b *ListBuilder) buildFacet(ctx context.Context, s *listState, name string) (ui.Facet, bool) {
+	f, ok := s.m.field(name)
+	if !ok {
+		return ui.Facet{}, false
+	}
+	p := s.facetParam(name)
+	facet := ui.Facet{Name: p, Label: s.m.label(ctx, name), Value: strings.TrimSpace(s.q.Get(p)), AllLabel: i18nui.FilterAllPlain.Text(ctx)}
+	switch f.Type {
+	case schema.Bool:
+		facet.Options = []ui.FacetOption{{Label: i18nui.EntityYes.Text(ctx), Value: "true"}, {Label: i18nui.EntityNo.Text(ctx), Value: "false"}}
+		facet.Kind = ui.FacetPills
+	case schema.Relation:
+		facet.Options, facet.Kind = b.ui.relationFacetOptions(ctx, s.m, name), ui.FacetSelect
+	default:
+		facet.Options, facet.Kind = enumFacetOptions(ctx, s.m, name, f)
+	}
+	return facet, len(facet.Options) > 0
+}
+
+func enumFacetOptions(ctx context.Context, m *meta, name string, f schema.Field) ([]ui.FacetOption, ui.FacetKind) {
+	short := len(f.Values) > 0 && len(f.Values) <= 4
+	opts := make([]ui.FacetOption, len(f.Values))
+	for i, v := range f.Values {
+		label := m.valueLabel(ctx, name, v)
+		if len(label) > 14 {
+			short = false
+		}
+		opts[i] = ui.FacetOption{Label: label, Value: v}
+	}
+	if short {
+		return opts, ui.FacetPills
+	}
+	return opts, ui.FacetSelect
+}
+
 func (b *ListBuilder) toolbar(ctx context.Context, s *listState, facets []ui.Facet) render.HTML {
 	m := s.m
-	var search *ui.FilterSearch
-	if len(m.e.Config.SearchFields) > 0 {
-		placeholder := i18nui.EntitySearch.Text(ctx, map[string]any{"entity": m.plural(ctx)})
-		search = &ui.FilterSearch{Name: s.p.q, Value: s.search, Placeholder: placeholder, Label: placeholder}
-		if !b.embedded && !b.top && s.key == "" {
-			search.Shortcut = "/"
-		}
-	}
+	search := b.toolbarSearch(ctx, s)
 	var extra []render.HTML
 	applied := 0
 	if qf := b.queryField(ctx, s); qf != "" {
@@ -366,35 +328,45 @@ func (b *ListBuilder) toolbar(ctx context.Context, s *listState, facets []ui.Fac
 	if len(facets) == 0 && search == nil && len(extra) == 0 {
 		return actionCluster(tools)
 	}
+	return ui.FilterToolbar(ui.FilterToolbarConfig{
+		ID: "eui-" + listIDSafe(s.key, m.name) + "-toolbar", Action: s.path, Dropdown: true,
+		Facets: facets, Search: search, Extra: extra, Applied: applied, Tools: tools,
+		Hidden: toolbarHiddenFields(s, len(extra) > 0), HideReset: toolbarHideReset(s), Ctx: ctx,
+	})
+}
+
+func (b *ListBuilder) toolbarSearch(ctx context.Context, s *listState) *ui.FilterSearch {
+	if len(s.m.e.Config.SearchFields) == 0 {
+		return nil
+	}
+	ph := i18nui.EntitySearch.Text(ctx, map[string]any{"entity": s.m.plural(ctx)})
+	fs := &ui.FilterSearch{Name: s.p.q, Value: s.search, Placeholder: ph, Label: ph}
+	if !b.embedded && !b.top && s.key == "" {
+		fs.Shortcut = "/"
+	}
+	return fs
+}
+
+func toolbarHiddenFields(s *listState, hasExtra bool) []ui.HiddenField {
 	var hidden []ui.HiddenField
 	for _, k := range slices.Sorted(maps.Keys(s.q)) {
-		if k == s.p.q || k == s.p.page || s.ownsFacetParam(k) || (len(extra) > 0 && (k == s.p.filter || k == s.p.rowF || k == s.p.rowO || k == s.p.rowV)) {
+		if k == s.p.q || k == s.p.page || s.ownsFacetParam(k) || (hasExtra && (k == s.p.filter || k == s.p.rowF || k == s.p.rowO || k == s.p.rowV)) {
 			continue
 		}
 		for _, v := range s.q[k] {
 			hidden = append(hidden, ui.HiddenField{Name: k, Value: v})
 		}
 	}
-	hideReset := false
+	return hidden
+}
+
+func toolbarHideReset(s *listState) bool {
 	for k := range s.q {
 		if !s.ownsParam(k) {
-			hideReset = true
-			break
+			return true
 		}
 	}
-	return ui.FilterToolbar(ui.FilterToolbarConfig{
-		ID:        "eui-" + listIDSafe(s.key, m.name) + "-toolbar",
-		Action:    s.path,
-		Dropdown:  true,
-		Facets:    facets,
-		Search:    search,
-		Extra:     extra,
-		Applied:   applied,
-		Tools:     tools,
-		Hidden:    hidden,
-		HideReset: hideReset,
-		Ctx:       ctx,
-	})
+	return false
 }
 
 func (b *ListBuilder) layoutSwitchControl(ctx context.Context, s *listState) render.HTML {
@@ -418,19 +390,11 @@ func (b *ListBuilder) layoutSwitchControl(ctx context.Context, s *listState) ren
 }
 
 func (s *listState) ownsFacetParam(name string) bool {
-	for _, f := range s.facets() {
-		if name == s.facetParam(f) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(s.facets(), func(f string) bool { return name == s.facetParam(f) })
 }
 
 func (b *ListBuilder) title(ctx context.Context, m *meta) string {
-	if b.heading != "" {
-		return b.heading
-	}
-	return m.plural(ctx)
+	return cmp.Or(b.heading, m.plural(ctx))
 }
 
 func (b *ListBuilder) headingLevel() int {
@@ -443,9 +407,7 @@ func (b *ListBuilder) headingLevel() int {
 	panic(fmt.Sprintf("entityui: %s: Heading level %d is out of range — 1 to 5 (0 means 1); the empty state takes the level below", b.entity, b.level))
 }
 
-func (s *listState) recordHref(id string) string {
-	return under(s.base, s.m.idPath(id))
-}
+func (s *listState) recordHref(id string) string { return under(s.base, s.m.idPath(id)) }
 
 func (b *ListBuilder) state(ctx context.Context, m *meta) (*listState, crud.ListOptions, error) {
 	s := b.initState(ctx, m)
@@ -464,33 +426,22 @@ func (b *ListBuilder) state(ctx context.Context, m *meta) (*listState, crud.List
 	}
 	s.resolveSort(b)
 	s.resolvePage(b)
-
 	where, err := s.predicate(b)
 	if err != nil {
 		return nil, crud.ListOptions{}, err
 	}
-	read := crud.ListOptions{
-		Where:   where,
-		Filters: s.facetFilters(),
-		Search:  s.search,
-		Fields:  s.readFields(),
-		Deleted: s.deletedView,
-	}
-	return s, read, nil
+	return s, crud.ListOptions{
+		Where: where, Filters: s.facetFilters(), Search: s.search, Fields: s.readFields(), Deleted: s.deletedView,
+	}, nil
 }
 
 func (b *ListBuilder) initState(ctx context.Context, m *meta) *listState {
-	s := &listState{m: m, key: b.key, p: listParamsFor(b.key), pins: b.where}
-	s.q = appui.QueryFromContext(ctx)
-	s.path = b.base
+	s := &listState{m: m, key: b.key, p: listParamsFor(b.key), pins: b.where, q: appui.QueryFromContext(ctx), path: b.base}
 	if r := appui.RequestFromContext(ctx); r != nil && r.URL != nil {
 		s.path = r.URL.Path
 		s.filterBad = listfilter.DroppedNarrowing(r.URL.RawQuery, s.narrowsParam)
 	}
-	s.base = b.base
-	if s.base == "" {
-		s.base = s.path
-	}
+	s.base = cmp.Or(b.base, s.path)
 	s.createPath = b.ui.createScreenPath(m.e, s.base)
 	return s
 }

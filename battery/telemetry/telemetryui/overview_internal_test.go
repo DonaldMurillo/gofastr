@@ -13,6 +13,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/browserzone"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	itel "github.com/DonaldMurillo/gofastr/internal/telemetry"
 )
@@ -254,5 +255,23 @@ func TestTimesAcrossAClockChange(t *testing.T) {
 	}
 	if got := pagerSummary(ctx, cursor{}, 2, time.Time{}, before, after, before); !strings.Contains(got, "01:30 EDT") || !strings.Contains(got, "01:30 EST") {
 		t.Errorf("pager = %q", got)
+	}
+}
+
+// The group's policy refuses an unadmitted caller before a screen
+// renders. The screen asks again on its own, so its data never depends
+// on that policy being in front of it.
+func TestScreenDrawsNothingForAnUnadmittedCaller(t *testing.T) {
+	drew := false
+	s := &screen{
+		allowed: func(context.Context) bool { return false },
+		draw:    func(context.Context) render.HTML { drew = true; return "secret" },
+	}
+	if got := s.RenderCtx(context.Background()); got != "" || drew {
+		t.Fatalf("an unadmitted caller got %q (drew=%v)", got, drew)
+	}
+	s.allowed = func(context.Context) bool { return true }
+	if got := s.RenderCtx(context.Background()); got != "secret" {
+		t.Fatalf("an admitted caller got %q", got)
 	}
 }

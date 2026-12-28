@@ -64,10 +64,7 @@ func SearchInput(cfg SearchInputConfig) render.HTML {
 	if cfg.ID == "" {
 		panic("ui: SearchInput requires ID")
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 
 	placeholder := cfg.Placeholder
 	if placeholder == "" {
@@ -84,10 +81,7 @@ func SearchInput(cfg SearchInputConfig) render.HTML {
 		panic("ui: SearchInput Method must be GET or POST, got " + method)
 	}
 
-	cls := "fui-search"
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
+	cls := cls("fui-search", cfg.Class)
 
 	label := cfg.Label
 	if label == "" {

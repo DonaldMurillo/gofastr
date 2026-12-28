@@ -50,23 +50,26 @@ func collectSuppressions(p *Pass) *suppressionSet {
 		}
 		source := string(body)
 		for _, c := range commentRanges(p, f, source) {
-			marker, ok := names.ParseMarker(c.Text)
-			if !ok {
-				continue
+			if marker, ok := names.ParseMarker(c.Text); ok {
+				set.add(p, buildSuppression(p, f, source, c, marker), marker.Rules)
 			}
-			sup := &suppression{File: f.Rel, Comment: c, IsFile: marker.File, Reason: marker.Reason}
-			if !sup.IsFile {
-				sup.Scope = c.Line
-				if f.IsCSS {
-					sup.ScopeEnd = ownstyle.CSSWaiverScopeEnd(source, c.Start, c.End, c.Line)
-				} else {
-					sup.ScopeEnd = scopeEndFor(p, f.Rel, scopeLineFor(source, c))
-				}
-			}
-			set.add(p, sup, marker.Rules)
 		}
 	}
 	return set
+}
+
+func buildSuppression(p *Pass, f SourceFile, source string, c codetext.Comment, marker names.Marker) *suppression {
+	sup := &suppression{File: f.Rel, Comment: c, IsFile: marker.File, Reason: marker.Reason}
+	if sup.IsFile {
+		return sup
+	}
+	sup.Scope = c.Line
+	if f.IsCSS {
+		sup.ScopeEnd = ownstyle.CSSWaiverScopeEnd(source, c.Start, c.End, c.Line)
+	} else {
+		sup.ScopeEnd = scopeEndFor(p, f.Rel, scopeLineFor(source, c))
+	}
+	return sup
 }
 
 func commentRanges(p *Pass, f SourceFile, source string) []codetext.Comment {

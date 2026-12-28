@@ -1,6 +1,7 @@
 package migrate
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -12,9 +13,7 @@ import (
 )
 
 type indexClaim struct {
-	table    string
-	def      string
-	declared string
+	table, def, declared string
 }
 
 type indexClaims struct {
@@ -24,17 +23,13 @@ type indexClaims struct {
 
 func (c indexClaims) add(table, name string, idx entity.Index) error {
 	schema, base := splitTable(asciicase.Lower(table))
-	if schema == "" {
-		schema = c.home
-	}
-	schema = pgIdentCut(schema)
+	schema = pgIdentCut(cmp.Or(schema, c.home))
 	key := schema + "." + pgIdentCut(asciicase.Lower(name))
 	want := indexClaim{table: schema + "." + base, def: indexSignature(idx), declared: asciicase.Lower(table)}
 	prev, ok := c.held[key]
 	switch {
 	case !ok:
 		c.held[key] = want
-		return nil
 	case prev.table != want.table:
 		return fmt.Errorf("index name %q is used on both table %s and table %s; both engines keep one index per name in a schema, "+
 			"so the second would never be created: give one of them its own Index.Name", name, prev.declared, want.declared)
@@ -73,7 +68,7 @@ func (c indexClaims) addEntity(ent *entity.Entity) error {
 func checkIndexNames(ordered []*entity.Entity, all map[string]*entity.Entity, home string) error {
 	claims := indexClaims{home: home, held: map[string]indexClaim{}}
 	for _, ent := range ordered {
-		if ent.Config.Unmanaged || len(ent.GetFields()) == 0 {
+		if !isManagedEntity(ent) {
 			continue
 		}
 		if err := claims.addEntity(ent); err != nil {
@@ -91,8 +86,7 @@ func checkIndexNames(ordered []*entity.Entity, all map[string]*entity.Entity, ho
 
 func checkLiveIndexNames(ctx context.Context, db *sql.DB, ordered []*entity.Entity, all map[string]*entity.Entity, dialect Dialect) error {
 	home := defaultSchema(dialect)
-	qualified := slices.ContainsFunc(declaredTableNames(all), func(t string) bool { return strings.Contains(t, ".") })
-	if dialect == DialectPostgres && qualified {
+	if dialect == DialectPostgres && slices.ContainsFunc(declaredTableNames(all), func(t string) bool { return strings.Contains(t, ".") }) {
 		if err := db.QueryRowContext(ctx, `SELECT coalesce(current_schema(), '')`).Scan(&home); err != nil {
 			return fmt.Errorf("migrate: read the current schema: %w", wrapConnErr(err))
 		}

@@ -5,7 +5,6 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -59,12 +58,9 @@ type ProgressStepsConfig struct {
 
 var progressStepsClasses = lazyClasses{fn: func() headless.Classes {
 	return headless.Classes{
-		headless.PartRoot:     "fui-progress-steps__list",
-		headless.PartStep:     "fui-progress-steps__item",
-		headless.PartStepRow:  "fui-progress-steps__row",
-		headless.PartMarker:   "fui-progress-steps__marker",
-		headless.PartStepText: "fui-progress-steps__text",
-		headless.PartLabel:    "fui-progress-steps__label",
+		headless.PartRoot: "fui-progress-steps__list", headless.PartStep: "fui-progress-steps__item",
+		headless.PartStepRow: "fui-progress-steps__row", headless.PartMarker: "fui-progress-steps__marker",
+		headless.PartStepText: "fui-progress-steps__text", headless.PartLabel: "fui-progress-steps__label",
 		headless.PartStepHint: "fui-progress-steps__hint",
 	}
 }}
@@ -122,10 +118,7 @@ func ProgressSteps(cfg ProgressStepsConfig) render.HTML {
 		panic("ui: ProgressSteps unknown Orientation " + string(cfg.Orientation) +
 			`. Pick one of: "" (horizontal), vertical`)
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	label := cfg.Label
 	if label == "" {
 		label = i18nui.ProgressLabel.Text(ctx)
@@ -158,8 +151,4 @@ func progressStepsCheckIcon() string {
 	return string(Icon("check", IconConfig{Size: "14"}))
 }
 
-var progressStepsStyle = registry.LazyStyle{Name: "ui-progress-steps", CSS: progressStepsCSS}
-
-func progressStepsCSS(_ style.Theme) string {
-	return staticCSS("progressSteps.css")
-}
+var progressStepsStyle = registerStaticCSS("ui-progress-steps", "progressSteps.css")

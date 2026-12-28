@@ -1,6 +1,7 @@
 package framework
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -93,13 +94,8 @@ func (a *App) A2ASkills() []uihost.AgentSkill {
 	out := make([]uihost.AgentSkill, 0, len(skills))
 	for _, sk := range skills {
 		out = append(out, uihost.AgentSkill{
-			ID:          sk.ID,
-			Name:        sk.Name,
-			Description: sk.Description,
-			Tags:        sk.Tags,
-			Examples:    sk.Examples,
-			InputModes:  sk.InputModes,
-			OutputModes: sk.OutputModes,
+			ID: sk.ID, Name: sk.Name, Description: sk.Description,
+			Tags: sk.Tags, Examples: sk.Examples, InputModes: sk.InputModes, OutputModes: sk.OutputModes,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -134,10 +130,7 @@ func (a *App) resolveA2AStore() (a2a.Store, error) {
 
 func (a *App) prepareA2A() (*a2a.Server, string, error) {
 	cfg := *a.a2aCfg
-	path := cfg.Path
-	if path == "" {
-		path = "/a2a"
-	}
+	path := cmp.Or(cfg.Path, "/a2a")
 	store, err := a.resolveA2AStore()
 	if err != nil {
 		return nil, "", err
@@ -161,8 +154,7 @@ func (a *App) prepareA2A() (*a2a.Server, string, error) {
 }
 
 func (a *App) attachA2A(srv *a2a.Server, path string) {
-	a.a2a = srv
-	a.a2aPath = path
+	a.a2a, a.a2aPath = srv, path
 	a.router.Post(path, refuseA2AEmbedGrant(srv))
 }
 
@@ -220,53 +212,48 @@ type entitySkillSet struct {
 	tools  map[string]mcp.Tool
 }
 
+func parseEntityToolName(name string) (ns, entName, action, key string, ok bool) {
+	if strings.Contains(name, ".") {
+		parts := strings.Split(name, ".")
+		if len(parts) == 3 && slices.Contains(entityActions, parts[2]) {
+			return parts[0], parts[1], parts[2], parts[0] + "." + parts[1], true
+		}
+		return "", "", "", "", false
+	}
+	for _, act := range entityActions {
+		if ent, matched := strings.CutSuffix(name, "_"+act); matched {
+			return "", ent, act, ent, true
+		}
+	}
+	return "", "", "", "", false
+}
+
 func (a *App) entitySkillSetsFrom(tools []mcp.Tool) []entitySkillSet {
 	entities := a.Registry.All()
 	byKey := map[string]*entitySkillSet{}
 	for _, tool := range tools {
-		var key, ns, entity, action string
-		if parts := strings.Split(tool.Name, "."); len(parts) == 3 {
-			if !slices.Contains(entityActions, parts[2]) {
-				continue
-			}
-			ns, entity, action = parts[0], parts[1], parts[2]
-			key = ns + "." + entity
-		} else if strings.Contains(tool.Name, ".") {
-			continue
-		} else {
-			var found bool
-			for _, act := range entityActions {
-				if strings.HasSuffix(tool.Name, "_"+act) {
-					entity = strings.TrimSuffix(tool.Name, "_"+act)
-					action, key, found = act, entity, true
-					break
-				}
-			}
-			if !found {
-				continue
-			}
-		}
-		if _, ok := entities[entity]; !ok {
-			continue
-		}
-		set, ok := byKey[key]
+		ns, entName, action, key, ok := parseEntityToolName(tool.Name)
 		if !ok {
-			set = &entitySkillSet{ns: ns, entity: entity, tools: map[string]mcp.Tool{}}
+			continue
+		}
+		if _, known := entities[entName]; !known {
+			continue
+		}
+		set := byKey[key]
+		if set == nil {
+			set = &entitySkillSet{ns: ns, entity: entName, tools: map[string]mcp.Tool{}}
 			byKey[key] = set
 		}
 		set.tools[action] = tool
 	}
-	keys := slices.Sorted(maps.Keys(byKey))
-	out := make([]entitySkillSet, 0, len(keys))
-	for _, k := range keys {
+	out := make([]entitySkillSet, 0, len(byKey))
+	for _, k := range slices.Sorted(maps.Keys(byKey)) {
 		out = append(out, *byKey[k])
 	}
 	return out
 }
 
-func (a *App) a2aSkills() []a2a.Skill {
-	return a.a2aSkillsFrom(a.MCP.ListTools())
-}
+func (a *App) a2aSkills() []a2a.Skill { return a.a2aSkillsFrom(a.MCP.ListTools()) }
 
 func (a *App) a2aSkillsFrom(tools []mcp.Tool) []a2a.Skill {
 	skills := slices.Clone(a.a2aCfg.Skills)
@@ -279,17 +266,12 @@ func (a *App) a2aSkillsFrom(tools []mcp.Tool) []a2a.Skill {
 }
 
 func (a *App) newEntitySkill(set entitySkillSet) a2a.Skill {
-	id := "entity." + set.entity
 	entityKey := set.entity
 	if set.ns != "" {
-		id = "entity." + set.ns + "." + set.entity
 		entityKey = set.ns + "." + set.entity
 	}
-	example, err := json.Marshal(map[string]any{
-		"skill":     id,
-		"operation": "list",
-		"arguments": map[string]any{},
-	})
+	id := "entity." + entityKey
+	example, err := json.Marshal(map[string]any{"skill": id, "operation": "list", "arguments": map[string]any{}})
 	if err != nil {
 		example = []byte(`{"skill":"` + id + `","operation":"list","arguments":{}}`)
 	}
@@ -314,23 +296,14 @@ func entitySkillDescription(set entitySkillSet) string {
 			continue
 		}
 		props, _ := tool.InputSchema["properties"].(map[string]any)
-		keys := slices.Sorted(maps.Keys(props))
-		if len(keys) == 0 {
-			fmt.Fprintf(&b, "\n%s()", action)
-		} else {
-			fmt.Fprintf(&b, "\n%s(%s)", action, strings.Join(keys, ", "))
-		}
+		fmt.Fprintf(&b, "\n%s(%s)", action, strings.Join(slices.Sorted(maps.Keys(props)), ", "))
 	}
 	return b.String()
 }
 
 func capitalize(s string) string {
-	if s == "" {
-		return s
-	}
-	c := s[0]
-	if c >= 'a' && c <= 'z' {
-		return string(c-'a'+'A') + s[1:]
+	if len(s) > 0 && s[0] >= 'a' && s[0] <= 'z' {
+		return string(s[0]-'a'+'A') + s[1:]
 	}
 	return s
 }
@@ -383,47 +356,49 @@ func (a *App) entitySkillHandler(set entitySkillSet) a2a.Handler {
 			}
 			return t.Fail(a2a.TextPart(err.Error()))
 		}
-		if err := t.Artifact(a2a.Artifact{
-			Name:  set.entity + "." + operation,
-			Parts: []a2a.Part{a2a.DataPart(result)},
-		}, false); err != nil {
+		if err := t.Artifact(a2a.Artifact{Name: set.entity + "." + operation, Parts: []a2a.Part{a2a.DataPart(result)}}, false); err != nil {
 			return err
 		}
 		return t.Complete()
 	}
 }
 
-func entityInvocation(msg *a2a.Message) (operation string, args map[string]any, ierr error) {
+func parseEntityInvocationPart(part a2a.Part) (op string, args map[string]any, matched bool, err error) {
+	if part.Data == nil {
+		return "", nil, false, nil
+	}
+	obj, ok := (*part.Data).(map[string]any)
+	if !ok {
+		return "", nil, false, nil
+	}
+	raw, present := obj["operation"]
+	if !present {
+		return "", nil, false, nil
+	}
+	op, isStr := raw.(string)
+	if !isStr {
+		return "", nil, true, fmt.Errorf(`data part "operation" must be a string, got %T`, raw)
+	}
+	if op == "" {
+		return "", nil, false, nil
+	}
+	args = map[string]any{}
+	if rawArgs, has := obj["arguments"]; has && rawArgs != nil {
+		m, ok := rawArgs.(map[string]any)
+		if !ok {
+			return "", nil, true, errors.New(`data part "arguments" must be an object`)
+		}
+		args = m
+	}
+	return op, args, true, nil
+}
+
+func entityInvocation(msg *a2a.Message) (string, map[string]any, error) {
 	if msg != nil {
-		for i := range msg.Parts {
-			data := msg.Parts[i].Data
-			if data == nil {
-				continue
+		for _, part := range msg.Parts {
+			if op, args, matched, err := parseEntityInvocationPart(part); matched {
+				return op, args, err
 			}
-			obj, ok := (*data).(map[string]any)
-			if !ok {
-				continue
-			}
-			raw, present := obj["operation"]
-			if !present {
-				continue
-			}
-			op, isStr := raw.(string)
-			if !isStr {
-				return "", nil, fmt.Errorf(`data part "operation" must be a string, got %T`, raw)
-			}
-			if op == "" {
-				continue
-			}
-			args = map[string]any{}
-			if raw, has := obj["arguments"]; has && raw != nil {
-				m, ok := raw.(map[string]any)
-				if !ok {
-					return "", nil, errors.New(`data part "arguments" must be an object`)
-				}
-				args = m
-			}
-			return op, args, nil
 		}
 	}
 	return "", nil, errors.New(`message must carry a data part with "operation" and "arguments"`)

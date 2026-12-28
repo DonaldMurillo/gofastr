@@ -28,6 +28,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -365,24 +366,18 @@ type kbgateReport struct {
 func kbgateWalk(t *testing.T, ctx context.Context, maxPresses int) (kbgateEnum, []kbgateFocus) {
 	t.Helper()
 	var enum kbgateEnum
-	if err := chromedp.Do(ctx,
+	chromedptest.MustDof(t, ctx, "kbgate enumerate",
 		chromedp.Evaluate[chromedp.Void](kbgateSetupJS),
 		chromedptest.EvalInto(`window.__kbgate.enumerate()`, &enum),
-	); err != nil {
-		t.Fatalf("kbgate enumerate: %v", err)
-	}
+	)
 	var visits []kbgateFocus
 	for i := range maxPresses {
-		if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Tab)); err != nil {
-			t.Fatalf("tab press %d: %v", i, err)
-		}
+		chromedptest.MustDof(t, ctx, fmt.Sprintf("tab press %d", i), chromedp.KeyEvent(kb.Tab))
 		var f kbgateFocus
-		if err := chromedp.Do(ctx,
+		chromedptest.MustDof(t, ctx, fmt.Sprintf("record focus %d", i),
 			chromedp.Sleep(25*time.Millisecond),
 			chromedptest.EvalInto(`window.__kbgate.recordFocus()`, &f),
-		); err != nil {
-			t.Fatalf("record focus %d: %v", i, err)
-		}
+		)
 		visits = append(visits, f)
 		if f.Cycled {
 			break
@@ -484,39 +479,31 @@ func reportGate(t *testing.T, r kbgateReport) {
 
 func kbgatePage(t *testing.T, ctx context.Context, base, path string, settle time.Duration) {
 	t.Helper()
-	if err := chromedp.Do(ctx,
+	chromedptest.MustDof(t, ctx, fmt.Sprintf("navigate %s", path),
 		chromedp.Navigate(base+path),
 		chromedp.WaitReady(chromedp.CSS("body")),
 		chromedp.Sleep(settle),
-	); err != nil {
-		t.Fatalf("navigate %s: %v", path, err)
-	}
+	)
 	enum, visits := kbgateWalk(t, ctx, 250)
 	reportGate(t, kbgateAnalyze(path, enum, visits))
 }
 
 func TestKeyboardWalkHome(t *testing.T) {
-	if testing.Short() {
-		t.Skip("e2e: -short")
-	}
+	skipShort(t)
 	base := e2eBootApp(t)
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
 	kbgatePage(t, ctx, base, "/", 800*time.Millisecond)
 }
 
 func TestKeyboardWalkLogin(t *testing.T) {
-	if testing.Short() {
-		t.Skip("e2e: -short")
-	}
+	skipShort(t)
 	base := e2eBootApp(t)
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
 	kbgatePage(t, ctx, base, "/login", 800*time.Millisecond)
 }
 
 func TestKeyboardWalkCustomers(t *testing.T) {
-	if testing.Short() {
-		t.Skip("e2e: -short")
-	}
+	skipShort(t)
 	base := e2eBootApp(t)
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
 	e2eLogin(t, ctx, base)
@@ -548,9 +535,7 @@ type modalFocus struct {
 // closes it, and focus returns to the trigger. The modal's own focusables
 // also pass the visibility + focus-indicator gates.
 func TestModalFocusTrap(t *testing.T) {
-	if testing.Short() {
-		t.Skip("e2e: -short")
-	}
+	skipShort(t)
 	base := e2eBootApp(t)
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
 	e2eLogin(t, ctx, base)
@@ -560,7 +545,7 @@ func TestModalFocusTrap(t *testing.T) {
 
 	// 1. Open the modal with Enter on the trigger (focus positioned, then a
 	//    real Enter keypress. Enter on a focused <button> fires click).
-	if err := chromedp.Do(ctx,
+	chromedptest.MustDof(t, ctx, "open modal",
 		chromedp.Navigate(base+"/app/customers"),
 		chromedp.WaitVisible(chromedp.CSS(triggerSel)),
 		chromedp.Sleep(800*time.Millisecond),
@@ -568,19 +553,15 @@ func TestModalFocusTrap(t *testing.T) {
 		chromedptest.PressEnter(),
 		chromedp.WaitVisible(chromedp.CSS(`#qa-name`)),
 		chromedp.Sleep(450*time.Millisecond),
-	); err != nil {
-		t.Fatalf("open modal: %v", err)
-	}
+	)
 
 	// 2. Enumerate the modal's focusables (blurred snapshot) and Tab-cycle,
 	//    asserting focus stays contained every press.
 	var menum modalEnum
-	if err := chromedp.Do(ctx,
+	chromedptest.MustDof(t, ctx, "modal enumerate",
 		chromedp.Evaluate[chromedp.Void](kbgateSetupJS),
 		chromedptest.EvalInto(`window.__kbgate.enumerateIn('`+widgetSel+`')`, &menum),
-	); err != nil {
-		t.Fatalf("modal enumerate: %v", err)
-	}
+	)
 	t.Logf("[modal] focusables=%d", menum.Count)
 	if menum.Error != "" || menum.Count == 0 {
 		t.Fatalf("modal enumerate: error=%q count=%d", menum.Error, menum.Count)
@@ -591,16 +572,12 @@ func TestModalFocusTrap(t *testing.T) {
 	cycled := false
 	presses := 0
 	for i := range 40 {
-		if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Tab)); err != nil {
-			t.Fatalf("modal tab %d: %v", i, err)
-		}
+		chromedptest.MustDof(t, ctx, fmt.Sprintf("modal tab %d", i), chromedp.KeyEvent(kb.Tab))
 		var mf modalFocus
-		if err := chromedp.Do(ctx,
+		chromedptest.MustDof(t, ctx, fmt.Sprintf("modal record %d", i),
 			chromedp.Sleep(25*time.Millisecond),
 			chromedptest.EvalInto(`window.__kbgate.recordModalFocus()`, &mf),
-		); err != nil {
-			t.Fatalf("modal record %d: %v", i, err)
-		}
+		)
 		presses++
 		if !mf.Contained {
 			escaped = append(escaped, i)
@@ -619,14 +596,12 @@ func TestModalFocusTrap(t *testing.T) {
 
 	// 3. Escape closes the modal and focus returns to the trigger.
 	var closed, focusReturned bool
-	if err := chromedp.Do(ctx,
+	chromedptest.MustDof(t, ctx, "escape",
 		chromedp.KeyEvent(kb.Escape),
 		chromedp.Sleep(450*time.Millisecond),
 		chromedptest.EvalInto(`(() => { const w = document.querySelector('`+widgetSel+`'); return !w || w.hidden || getComputedStyle(w).display === 'none'; })()`, &closed),
 		chromedptest.EvalInto(`document.activeElement === document.querySelector('`+triggerSel+`')`, &focusReturned),
-	); err != nil {
-		t.Fatalf("escape: %v", err)
-	}
+	)
 
 	t.Logf("[modal] presses=%d cycled=%v escaped=%v closed=%v focusReturned=%v",
 		presses, cycled, escaped, closed, focusReturned)

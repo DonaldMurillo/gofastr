@@ -6,7 +6,9 @@ package headless
 // happened. Same harness as behavior_e2e_test.go.
 
 import (
+	"context"
 	"net/http"
+	"strconv"
 	"testing"
 
 	"github.com/chromedp/chromedp"
@@ -330,4 +332,119 @@ func TestE2E_TagInputCapsBeforeDedup(t *testing.T) {
 	if len(vals) != 1 || vals[0] != "abc" {
 		t.Fatalf("an over-long duplicate changed the tags: %q, want [abc]", vals)
 	}
+}
+
+func TestRepeaterDefaultsSubmitNames(t *testing.T) {
+	t.Parallel()
+	body := `<form>` + string(Repeater(RepeaterProps{Name: "links", Label: "Links", Items: []RepeaterItem{{Fields: []render.HTML{render.Text("")}}}}, nil)) + `</form>`
+	ctx := behaviorPage(t, startBehaviorServer(t, body))
+	if !evalBool(t, ctx, `(() => {
+		const form = document.querySelector('form'), add = form.querySelector('[data-hui-repeater-action="add"]'), remove = form.querySelector('[data-hui-repeater-action="remove"]');
+		return new FormData(form, add).get('links_add') === '1' && new FormData(form, remove).get('links_remove') === '0';
+	})()`) {
+		t.Fatal("default repeater buttons submit no operation")
+	}
+}
+
+func TestE2E_RepeaterEnterSubmitsTheHostDefault(t *testing.T) {
+	body := `<form id="rf" method="post" action="/save">` + string(enterRepeater()) +
+		`<input type="hidden" name="requestSubmit" value="field"><button id="save" type="submit" name="intent" value="save">Save</button></form>`
+	got := enterInRepeaterRow(t, body, "l1", `(e.submitter ? (e.submitter.id || 'nameless') : 'none') + '|remove=' + String(fd.getAll('remove')) + '|intent=' + String(fd.getAll('intent'))`)
+	if got != "save|remove=|intent=save" {
+		t.Fatalf("Enter in row 1's field submitted %q, want the form's Save with no remove", got)
+	}
+}
+
+func TestE2E_RepeaterEnterWithNoHostButtonRemovesNothing(t *testing.T) {
+	body := `<form id="rf" method="post" action="/save">` + string(enterRepeater()) + `</form>`
+	if got := enterInRepeaterRow(t, body, "l0", `'remove=' + String(fd.getAll('remove')) + '|add=' + String(fd.getAll('add'))`); got != "remove=|add=" {
+		t.Fatalf("Enter in row 0's field submitted %q, want no operation", got)
+	}
+}
+
+func enterInRepeaterRow(t *testing.T, body, field, record string) string {
+	t.Helper()
+	ctx := openBehavior(t, body, CollectionsBehaviorName)
+	chromedptest.MustDo(t, ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('rf').addEventListener('submit', (e) => { e.preventDefault(); const fd = new FormData(e.target, e.submitter); window.__by = `+record+`; })`),
+		chromedp.Focus(chromedp.ID(`#`+field)),
+		chromedptest.PressEnter(),
+	)
+	mustPoll(t, ctx, `window.__by !== undefined`, "Enter submitted nothing")
+	return evalString(t, ctx, `window.__by`)
+}
+
+func TestRepeaterSkipsHiddenFocus(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name     string
+		blocked  render.HTML
+		fallback bool
+	}{
+		{name: "hidden identity"},
+		{name: "invisible input", blocked: render.Tag("input", map[string]string{"data-focus-hidden": ""})},
+		{name: "invisible ancestor", blocked: render.Tag("span", map[string]string{"data-focus-hidden": ""}, render.Tag("input", nil))},
+		{name: "collapsed input", blocked: render.Tag("input", map[string]string{"data-focus-collapsed": ""})},
+		{name: "add fallback", blocked: render.Tag("input", map[string]string{"data-focus-hidden": ""}), fallback: true},
+	} {
+		t.Run(test.name, func(t *testing.T) { testRepeaterFocus(t, test.blocked, test.fallback, false) })
+	}
+}
+
+func TestRepeaterLastRemovalFocusesPreviousRow(t *testing.T) {
+	t.Parallel()
+	testRepeaterFocus(t, "", false, true)
+}
+
+func TestRepeaterCanFocusTransparentControl(t *testing.T) {
+	t.Parallel()
+	ctx := testRepeaterFocus(t, render.Tag("input", map[string]string{"data-focus-opacity": "", "data-focus-target": ""}), false, false)
+	if !evalBool(t, ctx, `document.activeElement.hasAttribute('data-focus-opacity') && getComputedStyle(document.activeElement).opacity === '0'`) {
+		t.Fatal("focus recovery skipped the focusable transparent input")
+	}
+}
+
+func testRepeaterFocus(t *testing.T, blocked render.HTML, fallback, removeLast bool) context.Context {
+	t.Helper()
+	initial, remaining := 2, 1
+	if removeLast {
+		initial, remaining = 3, 2
+	}
+	renderRows := func(count int) string {
+		items := make([]RepeaterItem, count)
+		for index := range items {
+			items[index].Fields = []render.HTML{
+				render.Tag("input", map[string]string{"type": "hidden", "name": "id", "value": "stored"}),
+				render.Tag("input", map[string]string{"type": "text", "disabled": ""}),
+				blocked,
+			}
+			if !fallback {
+				items[index].Fields = append(items[index].Fields, render.Tag("input", map[string]string{"type": "text", "data-focus-target": strconv.Itoa(index)}))
+			}
+		}
+		return `<div data-cui-signal="links" data-cui-signal-mode="html">` + string(Repeater(RepeaterProps{
+			Name: "links", Label: "Links", Items: items, MinItems: 1, Action: "/__hui/links",
+			Island: Island{Endpoint: "/__hui/links", Signal: "links"},
+		}, nil)) + `</div>`
+	}
+	_, ctx := openBehaviorMux(t, `<style>[data-focus-hidden]{visibility:hidden}[data-focus-collapsed]{visibility:collapse}[data-focus-opacity]{opacity:0}</style>`+renderRows(initial), func(mux *http.ServeMux) {
+		mux.HandleFunc("/__hui/links", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			w.Write([]byte(renderRows(remaining)))
+		})
+	}, CollectionsBehaviorName, "rpc")
+	remove := `document.querySelector('[data-hui-repeater-action="remove"]')`
+	if removeLast {
+		remove = `Array.from(document.querySelectorAll('[data-hui-repeater-action="remove"]')).at(-1)`
+	}
+	mustEval(t, ctx, remove+`.click()`)
+	target := `document.activeElement.hasAttribute('data-focus-target')`
+	if fallback {
+		target = `document.activeElement.matches('[data-hui-repeater-action="add"]')`
+	}
+	if removeLast {
+		target = `document.activeElement.getAttribute('data-focus-target') === '1'`
+	}
+	mustPoll(t, ctx, `document.querySelectorAll('[data-hui-repeater-item]').length === `+strconv.Itoa(remaining)+` && `+target, "removal did not focus a usable field or the add control")
+	return ctx
 }

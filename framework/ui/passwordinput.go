@@ -62,10 +62,7 @@ func PasswordInput(cfg PasswordInputConfig) render.HTML {
 	if cfg.EnterKeyHint != "" {
 		inputExtra["enterkeyhint"] = cfg.EnterKeyHint
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 
 	words := stringsForReadOnly(ctx)
 	return passwordInputStyle.WrapHTML(headless.Password(headless.PasswordProps{

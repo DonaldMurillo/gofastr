@@ -3,10 +3,8 @@ package auth
 import (
 	"container/list"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -271,42 +269,37 @@ func (p *OIDCProvider) ensureDiscovery(ctx context.Context) (*oidcDiscovery, err
 }
 
 func (p *OIDCProvider) fetchDiscovery(ctx context.Context) (*oidcDiscovery, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, discoveryURL(p.cfg.Issuer), nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept", "application/json")
-	resp, err := p.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("oidc: discovery returned %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, oauthProviderMaxBody))
-	if err != nil {
-		return nil, err
-	}
 	var d oidcDiscovery
-	if err := json.Unmarshal(body, &d); err != nil {
+	err := getProviderJSON(ctx, p.httpClient, discoveryURL(p.cfg.Issuer), oauthProviderMaxBody, acceptTokenJSON, func(code int) error {
+		return fmt.Errorf("oidc: discovery returned %d", code)
+	}, &d)
+	if err != nil {
 		return nil, err
 	}
+	if err := p.validateDiscovery(&d); err != nil {
+		return nil, err
+	}
+	return &d, nil
+}
+
+func (p *OIDCProvider) validateDiscovery(d *oidcDiscovery) error {
 	if len(p.cfg.Tenants) > 0 {
 		if !tenantTemplateFits(d.Issuer, p.cfg.Issuer) {
-			return nil, errors.New("oidc: OIDCConfig.Tenants needs an issuer whose discovery names a {tenantid} template")
+			return errors.New("oidc: OIDCConfig.Tenants needs an issuer whose discovery names a {tenantid} template")
 		}
 		d.tenantIssuer = normalizeIssuer(d.Issuer)
 	} else if normalizeIssuer(d.Issuer) != normalizeIssuer(p.cfg.Issuer) {
-		return nil, errors.New("oidc: discovery issuer does not match configured issuer")
+		return errors.New("oidc: discovery issuer does not match configured issuer")
 	}
 	if d.AuthorizationEndpoint == "" || d.TokenEndpoint == "" || d.JWKSURI == "" {
-		return nil, errors.New("oidc: discovery document missing required endpoints")
+		return errors.New("oidc: discovery document missing required endpoints")
 	}
-	plainHTTPIssuer := false
-	if iu, perr := url.Parse(p.cfg.Issuer); perr == nil && iu.Scheme == "http" {
-		plainHTTPIssuer = true // issuer passed NewOIDCProvider's loopback literal check
-	}
+	return p.validateDiscoveryEndpoints(d)
+}
+
+func (p *OIDCProvider) validateDiscoveryEndpoints(d *oidcDiscovery) error {
+	iu, perr := url.Parse(p.cfg.Issuer)
+	plainHTTPIssuer := perr == nil && iu.Scheme == "http" // issuer passed NewOIDCProvider's loopback literal check
 	for _, ep := range []struct{ field, raw string }{
 		{"authorization_endpoint", d.AuthorizationEndpoint},
 		{"token_endpoint", d.TokenEndpoint},
@@ -317,10 +310,10 @@ func (p *OIDCProvider) fetchDiscovery(ctx context.Context) (*oidcDiscovery, erro
 			continue // userinfo_endpoint is optional
 		}
 		if verr := validateOIDCEndpoint(ep.raw, plainHTTPIssuer); verr != nil {
-			return nil, fmt.Errorf("oidc: discovery %s: %v", ep.field, verr)
+			return fmt.Errorf("oidc: discovery %s: %v", ep.field, verr)
 		}
 	}
-	return &d, nil
+	return nil
 }
 
 // AuthURL returns the authorization-endpoint URL for state.
@@ -334,19 +327,11 @@ func (p *OIDCProvider) AuthURLWithChallenge(state, challenge string) string {
 	if d, err := p.ensureDiscovery(ctx); err == nil {
 		endpoint = d.AuthorizationEndpoint
 	}
-	u, err := url.Parse(endpoint)
-	if err != nil {
-		u = &url.URL{Path: "/"}
-	}
-	q := u.Query()
-	q.Set("response_type", "code")
-	q.Set("client_id", p.cfg.ClientID)
-	q.Set("redirect_uri", p.cfg.RedirectURL)
-	q.Set("scope", strings.Join(p.scopes, " "))
-	q.Set("state", state)
-	setPKCEChallenge(q, challenge, p.cfg.DisablePKCE)
-	u.RawQuery = q.Encode()
-	return u.String()
+	return buildAuthURL(
+		endpoint, p.cfg.ClientID, p.cfg.RedirectURL, strings.Join(p.scopes, " "), state,
+		pkceValue(challenge, p.cfg.DisablePKCE),
+		map[string]string{"response_type": "code"},
+	)
 }
 
 func (p *OIDCProvider) tokenAuthMethod(d *oidcDiscovery) (string, error) {
@@ -536,30 +521,11 @@ func parseEmailVerified(claims map[string]any, claimName string) bool {
 }
 
 func (p *OIDCProvider) fetchUserinfo(ctx context.Context, token, endpoint string) (map[string]any, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/json")
-	resp, err := p.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("oidc: userinfo returned %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, oauthProviderMaxBody))
-	if err != nil {
-		return nil, err
-	}
 	var m map[string]any
-	//gofastr:allow(floatnum) userinfo is read through claimString; numeric members are never used
-	if err := json.Unmarshal(body, &m); err != nil {
-		return nil, err
-	}
-	return m, nil
+	err := getProviderJSON(ctx, p.httpClient, endpoint, oauthProviderMaxBody, bearerJSON(token), func(code int) error {
+		return fmt.Errorf("oidc: userinfo returned %d", code)
+	}, &m)
+	return m, err
 }
 
 type orderedCache struct {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
@@ -18,6 +19,11 @@ import (
 )
 
 const allView = "all"
+
+var filterOpSymbols = map[filter.FilterOp]string{
+	filter.OpEq: "=", filter.OpNe: "!=", filter.OpLike: "contains",
+	filter.OpGt: ">", filter.OpLt: "<", filter.OpGte: ">=", filter.OpLte: "<=",
+}
 
 func isDeletedViewKey(ctx context.Context, m *meta, b *ListBuilder, key string) bool {
 	return key == deletedViewKey && b.deleted && m.e.Config.Scope.SoftDelete && canReadTrashed(ctx)
@@ -51,10 +57,7 @@ func viewKeyOf(ctx context.Context, m *meta, b *ListBuilder, q url.Values) (stri
 
 func viewable(ctx context.Context, m *meta, key string) bool {
 	vf, ok := m.ext.Views[key]
-	if !ok || vf.Show == nil {
-		return true
-	}
-	return vf.Show(asCaller(ctx))
+	return !ok || vf.Show == nil || vf.Show(asCaller(ctx))
 }
 
 func declaredAndViewable(ctx context.Context, m *meta, key string) bool {
@@ -62,27 +65,15 @@ func declaredAndViewable(ctx context.Context, m *meta, key string) bool {
 }
 
 func (m *meta) declaresView(key string) bool {
-	for _, v := range m.d.Views {
-		if v.Key == key {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(m.d.Views, func(v entity.ListView) bool { return v.Key == key })
 }
 
 func viewPredicate(ctx context.Context, m *meta, key string) (*filter.Predicate, error) {
 	if key == "" {
 		return nil, nil
 	}
-	var view entity.ListView
-	for _, v := range m.d.Views {
-		if v.Key == key {
-			view = v
-			break
-		}
-	}
-	if view.Where != "" {
-		p, err := dsl.ParsePredicate(view.Where, m.e.GetFields())
+	if i := slices.IndexFunc(m.d.Views, func(v entity.ListView) bool { return v.Key == key }); i >= 0 && m.d.Views[i].Where != "" {
+		p, err := dsl.ParsePredicate(m.d.Views[i].Where, m.e.GetFields())
 		if err != nil {
 			return nil, fmt.Errorf("entityui: entity %q view %q: %w", m.name, key, err)
 		}
@@ -123,8 +114,7 @@ func viewSorts(m *meta, key string) ([]filter.ParsedSort, error) {
 type tabCounter func(current bool, view, filt *filter.Predicate, deleted bool) string
 
 func (b *ListBuilder) viewTabs(ctx context.Context, s *listState, total int, known bool) render.HTML {
-	builtIn := s.savedID == ""
-	urlFilter := s.filterPred
+	builtIn, urlFilter := s.savedID == "", s.filterPred
 	if !s.hasURLFilter() {
 		urlFilter = nil
 	}
@@ -145,10 +135,8 @@ func (b *ListBuilder) viewTabs(ctx context.Context, s *listState, total int, kno
 	}
 	allCurrent := builtIn && s.view == ""
 	items := []ui.TabNavItem{{
-		Text:    i18nui.EntityViewAll.Text(ctx),
-		Href:    listHref(s.path, allQ),
-		Current: allCurrent,
-		Badge:   count(allCurrent, nil, urlFilter, false),
+		Text: i18nui.EntityViewAll.Text(ctx), Href: listHref(s.path, allQ),
+		Current: allCurrent, Badge: count(allCurrent, nil, urlFilter, false),
 	}}
 	items = append(items, b.declaredViewTabs(ctx, s, builtIn, urlFilter, count)...)
 	if savedViewsOn(ctx, s) {
@@ -159,21 +147,15 @@ func (b *ListBuilder) viewTabs(ctx context.Context, s *listState, total int, kno
 		q.Set(s.p.view, deletedViewKey)
 		current := builtIn && s.deletedView
 		items = append(items, ui.TabNavItem{
-			Text:    i18nui.EntityViewDeleted.Text(ctx),
-			Href:    listHref(s.path, q),
-			Current: current,
-			Badge:   count(current, nil, urlFilter, true),
+			Text: i18nui.EntityViewDeleted.Text(ctx), Href: listHref(s.path, q),
+			Current: current, Badge: count(current, nil, urlFilter, true),
 		})
 	}
 	end := b.viewTools(ctx, s)
 	if len(items) < 2 && end == "" {
 		return ""
 	}
-	return ui.TabNav(ui.TabNavConfig{
-		Label: i18nui.EntityViews.Text(ctx),
-		Items: items,
-		End:   end,
-	})
+	return ui.TabNav(ui.TabNavConfig{Label: i18nui.EntityViews.Text(ctx), Items: items, End: end})
 }
 
 func (b *ListBuilder) declaredViewTabs(ctx context.Context, s *listState, builtIn bool, urlFilter *filter.Predicate, count tabCounter) []ui.TabNavItem {
@@ -186,9 +168,7 @@ func (b *ListBuilder) declaredViewTabs(ctx context.Context, s *listState, builtI
 		q := s.carry(s.p.view, s.p.sort, s.p.dir, s.p.page, s.p.saved)
 		q.Set(s.p.view, v.Key)
 		item := ui.TabNavItem{
-			Text:    i18nui.ViewLabel(ctx, s.m.tr, s.m.name, v.Key, v.Label),
-			Href:    listHref(s.path, q),
-			Current: current,
+			Text: i18nui.ViewLabel(ctx, s.m.tr, s.m.name, v.Key, v.Label), Href: listHref(s.path, q), Current: current,
 		}
 		if pred, err := viewPredicate(ctx, s.m, v.Key); err == nil {
 			item.Badge = count(current, pred, urlFilter, false)
@@ -205,11 +185,7 @@ func (b *ListBuilder) savedViewTabs(ctx context.Context, s *listState, count tab
 		q := s.carry(s.p.saved, s.p.filter, s.p.cols, s.p.page)
 		q.Set(s.p.saved, v.ID)
 		current := v.ID == s.savedID
-		item := ui.TabNavItem{
-			Text:    v.Name,
-			Href:    listHref(s.path, q),
-			Current: current,
-		}
+		item := ui.TabNavItem{Text: v.Name, Href: listHref(s.path, q), Current: current}
 		var filt *filter.Predicate
 		ok := true
 		if v.Filter != "" {
@@ -229,12 +205,7 @@ func (b *ListBuilder) tabCount(ctx context.Context, s *listState, view, filt *fi
 	if err != nil {
 		return ""
 	}
-	n, err := s.m.countRows(ctx, crud.ListOptions{
-		Where:   where,
-		Filters: s.facetFilters(),
-		Search:  s.search,
-		Deleted: deleted,
-	})
+	n, err := s.m.countRows(ctx, crud.ListOptions{Where: where, Filters: s.facetFilters(), Search: s.search, Deleted: deleted})
 	if err != nil {
 		slog.WarnContext(ctx, "entityui: tab count", "entity", s.m.name, "error", err)
 		return ""
@@ -255,28 +226,13 @@ func filterChips(ctx context.Context, s *listState, facets []ui.Facet) render.HT
 			}
 		}
 		text := f.Label + ": " + label
-		chips = append(chips, ui.Tag(ui.TagConfig{
-			Label: text,
-			Href:  listHref(s.path, s.carry(f.Name, s.p.page)),
-			ExtraAttrs: map[string]string{
-				"aria-label": i18nui.FilterChipRemove.Text(ctx, map[string]any{"label": text}),
-			},
-			Ctx: ctx,
-		}))
+		chips = append(chips, removeChipTag(ctx, text, listHref(s.path, s.carry(f.Name, s.p.page))))
 	}
-	var terms []string
 	if s.filterPred != nil {
-		terms = topLevelTerms(s.filterPred)
-	}
-	for i, term := range terms {
-		chips = append(chips, ui.Tag(ui.TagConfig{
-			Label: term,
-			Href:  removeFilterHref(s, terms, i),
-			ExtraAttrs: map[string]string{
-				"aria-label": i18nui.FilterChipRemove.Text(ctx, map[string]any{"label": term}),
-			},
-			Ctx: ctx,
-		}))
+		terms := topLevelTerms(s.filterPred)
+		for i, term := range terms {
+			chips = append(chips, removeChipTag(ctx, term, removeFilterHref(s, terms, i)))
+		}
 	}
 	if len(chips) == 0 {
 		return ""
@@ -288,12 +244,16 @@ func filterChips(ctx context.Context, s *listState, facets []ui.Facet) render.HT
 	q := s.carry(drop...)
 	s.clearFilter(q)
 	chips = append(chips, ui.LinkButton(ui.LinkButtonConfig{
-		Label:   i18nui.FilterClearAll.Text(ctx),
-		Href:    listHref(s.path, q),
-		Variant: ui.ButtonGhost,
-		Size:    ui.ButtonSizeSmall,
+		Label: i18nui.FilterClearAll.Text(ctx), Href: listHref(s.path, q), Variant: ui.ButtonGhost, Size: ui.ButtonSizeSmall,
 	}))
 	return ui.Cluster(ui.ClusterConfig{Gap: ui.GapXS, Align: ui.AlignCenter}, chips...)
+}
+
+func removeChipTag(ctx context.Context, text, href string) render.HTML {
+	return ui.Tag(ui.TagConfig{
+		Label: text, Href: href, Ctx: ctx,
+		ExtraAttrs: map[string]string{"aria-label": i18nui.FilterChipRemove.Text(ctx, map[string]any{"label": text})},
+	})
 }
 
 func topLevelTerms(p *filter.Predicate) []string {
@@ -304,9 +264,9 @@ func topLevelTerms(p *filter.Predicate) []string {
 	if len(terms) == 1 {
 		return []string{predicateText(terms[0])}
 	}
-	out := make([]string, 0, len(terms))
-	for _, t := range terms {
-		out = append(out, termText(t))
+	out := make([]string, len(terms))
+	for i, t := range terms {
+		out[i] = termText(t)
 	}
 	return out
 }
@@ -323,9 +283,9 @@ func predicateText(p *filter.Predicate) string {
 		return ""
 	}
 	if len(p.Children) > 0 {
-		parts := make([]string, 0, len(p.Children))
+		parts := make([]string, len(p.Children))
 		for i := range p.Children {
-			parts = append(parts, termText(&p.Children[i]))
+			parts[i] = termText(&p.Children[i])
 		}
 		joiner := " and "
 		if p.Or {
@@ -333,22 +293,14 @@ func predicateText(p *filter.Predicate) string {
 		}
 		return strings.Join(parts, joiner)
 	}
-	quote := dsl.Quote
-	switch p.Op {
-	case filter.OpIn:
-		vals := make([]string, 0, len(p.Values))
-		for _, v := range p.Values {
-			vals = append(vals, quote(v))
+	if p.Op == filter.OpIn {
+		vals := make([]string, len(p.Values))
+		for i, v := range p.Values {
+			vals[i] = dsl.Quote(v)
 		}
 		return p.Field + " in [" + strings.Join(vals, ", ") + "]"
-	case filter.OpLike:
-		return p.Field + " contains " + quote(p.Value)
 	}
-	op := map[filter.FilterOp]string{
-		filter.OpEq: "=", filter.OpNe: "!=", filter.OpGt: ">",
-		filter.OpLt: "<", filter.OpGte: ">=", filter.OpLte: "<=",
-	}[p.Op]
-	return p.Field + " " + op + " " + quote(p.Value)
+	return p.Field + " " + filterOpSymbols[p.Op] + " " + dsl.Quote(p.Value)
 }
 
 func removeFilterHref(s *listState, terms []string, i int) string {

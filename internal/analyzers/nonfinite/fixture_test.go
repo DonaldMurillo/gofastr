@@ -4,7 +4,9 @@ import (
 	"math"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/nonfinite"
 	fixture "github.com/DonaldMurillo/gofastr/internal/analyzers/nonfinite/testdata/src/a"
+	"golang.org/x/tools/go/analysis/analysistest"
 )
 
 func TestElementStoreRejectsBeforeMutation(t *testing.T) {
@@ -23,4 +25,8 @@ func TestElementStoreRejectsBeforeMutation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNonFinite(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), nonfinite.Analyzer, "a", "lookalike")
 }

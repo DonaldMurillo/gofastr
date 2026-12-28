@@ -10,15 +10,15 @@ import (
 
 var (
 	layoutStyle      = registry.LazyStyle{Name: "ui-layout", CSS: layoutCSS}
-	stickyStyle      = registry.LazyStyle{Name: "ui-sticky", CSS: stickyCSS}
-	aspectRatioStyle = registry.LazyStyle{Name: "ui-aspect-ratio", CSS: aspectRatioCSS}
+	stickyStyle      = registerStaticCSS("ui-sticky", "sticky.css")
+	aspectRatioStyle = registerStaticCSS("ui-aspect-ratio", "aspectRatio.css")
 	cardStyle        = registry.LazyStyle{Name: "ui-card", CSS: cardCSS}
-	imageStyle       = registry.LazyStyle{Name: "ui-image", CSS: imageCSS}
+	imageStyle       = registerStaticCSS("ui-image", "image.css")
 	toggleStyle      = registry.LazyStyle{Name: "ui-toggle", CSS: toggleCSS}
-	tooltipStyle     = registry.LazyStyle{Name: "ui-tooltip", CSS: tooltipCSS}
+	tooltipStyle     = registerStaticCSS("ui-tooltip", "tooltip.css")
 	tagStyle         = registry.LazyStyle{Name: "ui-tag", CSS: tagCSS}
-	spinnerStyle     = registry.LazyStyle{Name: "ui-spinner", CSS: spinnerCSS}
-	dividerStyle     = registry.LazyStyle{Name: "ui-divider", CSS: dividerCSS}
+	spinnerStyle     = registerStaticCSS("ui-spinner", "spinner.css")
+	dividerStyle     = registerStaticCSS("ui-divider", "divider.css")
 )
 
 func gridMinStepsCSS() string {
@@ -40,34 +40,10 @@ func cardCSS(t style.Theme) string {
 		customModsCSS(cardMods, "ui-card", "fui-card", t)
 }
 
-func imageCSS(_ style.Theme) string {
-	return staticCSS("image.css")
-}
-
 func toggleCSS(t style.Theme) string {
 	return staticCSS("toggle.css") + style.BelowMD(t) + staticCSS("toggle_2.css")
 }
 
-func tooltipCSS(_ style.Theme) string {
-	return staticCSS("tooltip.css")
-}
-
 func tagCSS(t style.Theme) string {
 	return staticCSS("tag.css") + style.BelowMD(t) + staticCSS("tag_2.css") + customStatusCSS("ui-tag", "fui-tag", t)
-}
-
-func spinnerCSS(_ style.Theme) string {
-	return staticCSS("spinner.css")
-}
-
-func dividerCSS(_ style.Theme) string {
-	return staticCSS("divider.css")
-}
-
-func stickyCSS(_ style.Theme) string {
-	return staticCSS("sticky.css")
-}
-
-func aspectRatioCSS(_ style.Theme) string {
-	return staticCSS("aspectRatio.css")
 }

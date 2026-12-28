@@ -1,16 +1,38 @@
 package siteradio
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/netguard"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework"
 )
+
+func newTestCache(t *testing.T, cfg CacheConfig) *Cache {
+	t.Helper()
+	if cfg.Dir == "" {
+		cfg.Dir = t.TempDir()
+	}
+	cfg.AllowPrivate = true
+	c, err := NewCache(cfg)
+	if err != nil {
+		t.Fatalf("NewCache: %v", err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
 
 func TestMediaPreservesPolicy(t *testing.T) {
 	app := framework.NewApp(framework.WithoutDefaultMiddleware())
@@ -37,11 +59,8 @@ func TestCatalogAndTrackURLs(t *testing.T) {
 		t.Fatal("Catalog() is empty")
 	}
 	for _, tr := range tracks {
-		if tr.ID == "" || tr.Title == "" || tr.File == "" {
-			t.Errorf("incomplete track: %+v", tr)
-		}
-		if got := TrackURL(tr); !strings.HasPrefix(got, "/radio/") {
-			t.Errorf("TrackURL(%q) = %q; want /radio/...", tr.ID, got)
+		if tr.ID == "" || tr.Title == "" || tr.File == "" || !strings.HasPrefix(TrackURL(tr), "/radio/") {
+			t.Errorf("invalid track: %+v", tr)
 		}
 	}
 	ext := Track{ID: "ext", File: "https://cdn.example.com/song.mp3"}
@@ -55,47 +74,31 @@ func TestMountServesAudioAndSupportsRange(t *testing.T) {
 	Mount(r)
 	first := Catalog()[0]
 
-	req := httptest.NewRequest(http.MethodGet, "/radio/"+first.File, nil)
 	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/radio/"+first.File, nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Type"), "audio/mpeg") || rec.Body.Len() < 1024 {
+		t.Fatalf("GET /radio/%s = %d ct=%q len=%d", first.File, rec.Code, rec.Header().Get("Content-Type"), rec.Body.Len())
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/radio/"+first.File, nil)
+	req.Header.Set("Range", "bytes=0-1023")
+	rec = httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /radio/%s = %d; want 200", first.File, rec.Code)
-	}
-	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "audio/mpeg") {
-		t.Errorf("Content-Type = %q; want audio/mpeg", ct)
-	}
-	if rec.Body.Len() < 1024 {
-		t.Errorf("MP3 body too small: %d bytes", rec.Body.Len())
+	if rec.Code != http.StatusPartialContent || rec.Body.Len() != 1024 {
+		t.Errorf("Range GET = %d len=%d; want 206 len=1024", rec.Code, rec.Body.Len())
 	}
 
-	// Range request for audio seeking.
-	rangeReq := httptest.NewRequest(http.MethodGet, "/radio/"+first.File, nil)
-	rangeReq.Header.Set("Range", "bytes=0-1023")
-	rangeRec := httptest.NewRecorder()
-	r.ServeHTTP(rangeRec, rangeReq)
-	if rangeRec.Code != http.StatusPartialContent {
-		t.Errorf("Range GET /radio/%s = %d; want 206", first.File, rangeRec.Code)
-	}
-	if rangeRec.Body.Len() != 1024 {
-		t.Errorf("Range GET length = %d; want 1024", rangeRec.Body.Len())
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/radio/manifest.json", nil))
+	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-cache" || !strings.Contains(rec.Body.String(), first.File) || !strings.Contains(rec.Body.String(), `"play"`) {
+		t.Errorf("manifest = %d cc=%q", rec.Code, rec.Header().Get("Cache-Control"))
 	}
 
-	// Manifest JSON served cleanly for lazy player mount, including vendored SVG shapes.
-	manRec := httptest.NewRecorder()
-	r.ServeHTTP(manRec, httptest.NewRequest(http.MethodGet, "/radio/manifest.json", nil))
-	if got := manRec.Header().Get("Cache-Control"); got != "no-cache" {
-		t.Errorf("manifest Cache-Control = %q, want no-cache", got)
-	}
-	if manRec.Code != http.StatusOK || !strings.Contains(manRec.Body.String(), first.File) || !strings.Contains(manRec.Body.String(), `"play"`) {
-		t.Errorf("GET /radio/manifest.json = %d, missing track file %q or icon shapes", manRec.Code, first.File)
-	}
-
-	// Missing or invalid paths return 404.
 	for _, bad := range []string{"/radio/missing.mp3", "/radio/README.md"} {
-		badRec := httptest.NewRecorder()
-		r.ServeHTTP(badRec, httptest.NewRequest(http.MethodGet, bad, nil))
-		if badRec.Code != http.StatusNotFound {
-			t.Errorf("GET %s = %d; want 404", bad, badRec.Code)
+		rec = httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, bad, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s = %d; want 404", bad, rec.Code)
 		}
 	}
 }
@@ -105,26 +108,176 @@ func TestStaticExportWritesEmbeddedTracks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExportFiles: %v", err)
 	}
-	if data := files["/radio/manifest.json"]; len(data) == 0 || !strings.Contains(string(data), "GoFastr FM") || !strings.Contains(string(data), `"play"`) {
+	if d := string(files["/radio/manifest.json"]); !strings.Contains(d, "GoFastr FM") || !strings.Contains(d, `"play"`) {
 		t.Error("ExportFiles missing /radio/manifest.json or icon shapes")
 	}
 	for _, tr := range Catalog() {
-		data, ok := files["/radio/"+tr.File]
-		if !ok || len(data) < 1024 {
+		if data, ok := files["/radio/"+tr.File]; !ok || len(data) < 1024 {
 			t.Errorf("ExportFiles missing or empty /radio/%s", tr.File)
 		}
 	}
 }
 
 func TestInitialRenderDefersRadioCSS(t *testing.T) {
-	html := string(HeaderTrigger()) + string(Payload())
-	if !strings.Contains(html, "data-site-radio") {
-		t.Error("missing data-site-radio trigger marker")
+	h := string(HeaderTrigger()) + string(Payload())
+	if !strings.Contains(h, "data-site-radio") || !strings.Contains(h, "data-site-radio-src") || strings.Contains(h, `data-cui-scope="docsite-radio"`) {
+		t.Error("initial radio SSR markers mismatch")
 	}
-	if !strings.Contains(html, "data-site-radio-src") {
-		t.Error("missing data-site-radio-src template")
+}
+
+func TestCacheDownloadsOnceDeduplicatesAndServesRange(t *testing.T) {
+	payload := bytes.Repeat([]byte("MP3DATA!"), 512)
+	var hits atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		time.Sleep(40 * time.Millisecond)
+		if r.URL.Path != "/"+Catalog()[0].File {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(payload)
+	}))
+	t.Cleanup(up.Close)
+
+	r := router.New()
+	MountWithCache(r, newTestCache(t, CacheConfig{BaseURL: up.URL, TTL: time.Hour}))
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/radio/"+Catalog()[0].File, nil))
+			if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), payload) {
+				t.Errorf("GET cached track = %d (%d bytes)", rec.Code, rec.Body.Len())
+			}
+		}()
 	}
-	if strings.Contains(html, `data-cui-scope="docsite-radio"`) {
-		t.Error("initial SSR should not emit data-cui-scope=docsite-radio; radio CSS must load lazily on open")
+	wg.Wait()
+	if hits.Load() != 1 {
+		t.Errorf("upstream hits = %d; want 1", hits.Load())
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/radio/"+Catalog()[0].File, nil)
+	req.Header.Set("Range", "bytes=0-255")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusPartialContent || rec.Body.Len() != 256 || hits.Load() != 1 {
+		t.Errorf("Range GET = %d len=%d hits=%d", rec.Code, rec.Body.Len(), hits.Load())
+	}
+
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/radio/unlisted.mp3", nil))
+	if rec.Code != http.StatusNotFound || hits.Load() != 1 {
+		t.Errorf("unlisted track = %d hits=%d", rec.Code, hits.Load())
+	}
+}
+
+func TestCacheServesStaleOnUpstreamError(t *testing.T) {
+	payload := bytes.Repeat([]byte("A"), 2048)
+	var fail atomic.Bool
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail.Load() {
+			http.Error(w, "boom", http.StatusInternalServerError)
+			return
+		}
+		_, _ = w.Write(payload)
+	}))
+	t.Cleanup(up.Close)
+
+	dir := t.TempDir()
+	cache := newTestCache(t, CacheConfig{BaseURL: up.URL, Dir: dir, TTL: time.Second})
+	if err := cache.Ensure(context.Background(), Catalog()[0].File); err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, Catalog()[0].File), old, old); err != nil {
+		t.Fatalf("Chtimes: %v", err)
+	}
+	fail.Store(true)
+	if got, err := cache.ReadFile(context.Background(), Catalog()[0].File); err != nil || !bytes.Equal(got, payload) {
+		t.Errorf("stale fallback mismatch: err=%v len=%d", err, len(got))
+	}
+}
+
+func TestCacheRefusesPrivateURLByDefault(t *testing.T) {
+	if _, err := NewCache(CacheConfig{BaseURL: "http://127.0.0.1:9999/radio"}); !errors.Is(err, netguard.ErrInternalTarget) {
+		t.Errorf("NewCache(loopback) err = %v; want ErrInternalTarget", err)
+	}
+}
+
+func TestCacheStripsBearerTokenOnCrossHostRedirect(t *testing.T) {
+	var targetAuth, initialAuth string
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetAuth = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte("redirected-mp3-bytes"))
+	}))
+	t.Cleanup(target.Close)
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		initialAuth = r.Header.Get("Authorization")
+		http.Redirect(w, r, target.URL+"/asset.mp3", http.StatusFound)
+	}))
+	t.Cleanup(origin.Close)
+
+	originLocalhost := "http://localhost:" + filepath.Base(origin.Listener.Addr().String()[len("127.0.0.1:"):])
+	cache := newTestCache(t, CacheConfig{
+		BaseURL: originLocalhost,
+		Token:   "test-bearer-fixture", // not-a-secret: synthetic test token verifying cross-host header stripping
+	})
+	if err := cache.Ensure(context.Background(), Catalog()[0].File); err != nil {
+		t.Fatalf("Ensure across redirect: %v", err)
+	}
+	if initialAuth != "Bearer test-bearer-fixture" { // not-a-secret: synthetic test assertion
+		t.Errorf("initial host Authorization = %q; want Bearer token", initialAuth)
+	}
+	if targetAuth != "" {
+		t.Errorf("cross-host redirect leaked Authorization header: %q", targetAuth)
+	}
+}
+
+func TestCacheSharedDownloadSurvivesFirstCallerCancel(t *testing.T) {
+	payload := bytes.Repeat([]byte("SYNC"), 512)
+	started, release := make(chan struct{}), make(chan struct{})
+	var hits atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			close(started)
+		}
+		<-release
+		_, _ = w.Write(payload)
+	}))
+	t.Cleanup(up.Close)
+
+	cache := newTestCache(t, CacheConfig{BaseURL: up.URL, TTL: time.Hour})
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	err1, err2 := make(chan error, 1), make(chan error, 1)
+	go func() { err1 <- cache.Ensure(ctx1, Catalog()[0].File) }()
+	<-started
+	go func() { err2 <- cache.Ensure(context.Background(), Catalog()[0].File) }()
+	time.Sleep(25 * time.Millisecond)
+	cancel1()
+	if got := <-err1; !errors.Is(got, context.Canceled) {
+		t.Fatalf("canceled caller 1 err = %v; want context.Canceled", got)
+	}
+	close(release)
+	if got := <-err2; got != nil || hits.Load() != 1 {
+		t.Fatalf("caller 2 err=%v hits=%d", got, hits.Load())
+	}
+}
+
+func TestStaticExportWithCacheFetchesUpstreamTracks(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("upstream:" + r.URL.Path))
+	}))
+	t.Cleanup(up.Close)
+
+	files, err := StaticExportWithCache(newTestCache(t, CacheConfig{BaseURL: up.URL})).ExportFiles(context.Background())
+	if err != nil {
+		t.Fatalf("ExportFiles: %v", err)
+	}
+	for _, tr := range Catalog() {
+		if got, want := string(files["/radio/"+tr.File]), "upstream:/"+tr.File; got != want {
+			t.Errorf("exported /radio/%s = %q; want %q", tr.File, got, want)
+		}
 	}
 }

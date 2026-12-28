@@ -14,12 +14,13 @@ import (
 	"time"
 )
 
-// MarkerHeader is sent by the bridge on every tool call; it attributes a
-// call and never authorizes one.
-const MarkerHeader = "X-Gofastr-WebMCP"
-
-// InvocationHeader carries the invocation id on observed responses.
-const InvocationHeader = "X-Gofastr-WebMCP-Invocation"
+const (
+	// MarkerHeader is sent by the bridge on every tool call; it attributes a
+	// call and never authorizes one.
+	MarkerHeader = "X-Gofastr-WebMCP"
+	// InvocationHeader carries the invocation id on observed responses.
+	InvocationHeader = "X-Gofastr-WebMCP-Invocation"
+)
 
 // HostOption configures a Host at New.
 type HostOption func(*Host)
@@ -48,9 +49,7 @@ type ToolEvent struct {
 
 // WithObserver installs fn to receive ToolEvents inline; it must not panic
 // or call back into the Host.
-func WithObserver(fn func(ToolEvent)) HostOption {
-	return func(h *Host) { h.observer = fn }
-}
+func WithObserver(fn func(ToolEvent)) HostOption { return func(h *Host) { h.observer = fn } }
 
 type invocationKey struct{}
 
@@ -69,16 +68,9 @@ func randomInvocationID() string {
 }
 
 func (h *Host) emitRegister(t Tool, class string) {
-	if h.observer == nil {
-		return
+	if h.observer != nil {
+		h.observer(ToolEvent{Phase: PhaseRegister, Name: t.Name, Method: t.Method, Path: t.Path, ErrClass: class})
 	}
-	h.observer(ToolEvent{
-		Phase:    PhaseRegister,
-		Name:     t.Name,
-		Method:   t.Method,
-		Path:     t.Path,
-		ErrClass: class,
-	})
 }
 
 func (h *Host) observeHandler(t Tool, next http.Handler) http.Handler {
@@ -87,40 +79,36 @@ func (h *Host) observeHandler(t Tool, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		id := randomInvocationID()
+		id, rec, start := randomInvocationID(), &statusRecorder{ResponseWriter: w}, time.Now()
 		w.Header().Set(InvocationHeader, id)
-		rec := &statusRecorder{ResponseWriter: w}
-		req := r.WithContext(context.WithValue(r.Context(), invocationKey{}, id))
-		start := time.Now()
 		defer func() {
-			class := ""
-			p := recover()
+			p, class := recover(), ""
 			if p != nil {
 				class = "panic"
 			} else if rec.status >= 400 {
 				class = "http_" + strconv.Itoa(rec.status)
 			}
 			h.observer(ToolEvent{
-				Phase:        PhaseInvoke,
-				Name:         t.Name,
-				Method:       t.Method,
-				Path:         t.Path,
-				StatusCode:   rec.status,
-				Duration:     time.Since(start),
-				ErrClass:     class,
-				InvocationID: id,
+				Phase: PhaseInvoke, Name: t.Name, Method: t.Method, Path: t.Path,
+				StatusCode: rec.status, Duration: time.Since(start), ErrClass: class, InvocationID: id,
 			})
 			if p != nil {
 				panic(p)
 			}
 		}()
-		next.ServeHTTP(rec, req)
+		next.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), invocationKey{}, id)))
 	})
 }
 
 type statusRecorder struct {
 	http.ResponseWriter
 	status int
+}
+
+func (s *statusRecorder) latchOK() {
+	if s.status == 0 {
+		s.status = http.StatusOK
+	}
 }
 
 func (s *statusRecorder) WriteHeader(code int) {
@@ -131,25 +119,19 @@ func (s *statusRecorder) WriteHeader(code int) {
 }
 
 func (s *statusRecorder) Write(b []byte) (int, error) {
-	if s.status == 0 {
-		s.status = http.StatusOK
-	}
+	s.latchOK()
 	return s.ResponseWriter.Write(b)
 }
 
 func (s *statusRecorder) ReadFrom(src io.Reader) (int64, error) {
-	if s.status == 0 {
-		s.status = http.StatusOK
-	}
+	s.latchOK()
 	return io.Copy(s.ResponseWriter, src)
 }
 
 func (s *statusRecorder) Flush() { _ = s.FlushError() }
 
 func (s *statusRecorder) FlushError() error {
-	if s.status == 0 {
-		s.status = http.StatusOK
-	}
+	s.latchOK()
 	return http.NewResponseController(s.ResponseWriter).Flush()
 }
 

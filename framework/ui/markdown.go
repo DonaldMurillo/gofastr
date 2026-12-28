@@ -8,9 +8,6 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/markdown"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -270,8 +267,4 @@ func splitFenceMeta(meta string) []string {
 	return toks
 }
 
-var markdownStyle = registry.LazyStyle{Name: "ui-markdown", CSS: markdownCSS}
-
-func markdownCSS(_ style.Theme) string {
-	return staticCSS("markdown.css")
-}
+var markdownStyle = registerStaticCSS("ui-markdown", "markdown.css")

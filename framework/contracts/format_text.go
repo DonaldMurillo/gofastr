@@ -25,7 +25,6 @@ type TextOptions struct {
 func FormatText(r *Report, opts TextOptions) string {
 	var b strings.Builder
 	c := colorizer{on: opts.Color}
-
 	if len(r.Diagnostics) == 0 {
 		fmt.Fprintf(&b, "  %s %s\n", c.green("✓"), "Contracts verified: no findings.")
 		writeQuietFooter(&b, r, c)
@@ -34,58 +33,10 @@ func FormatText(r *Report, opts TextOptions) string {
 		}
 		return b.String()
 	}
-
-	order := []string{}
-	byRule := map[string][]Diagnostic{}
-	for _, d := range r.Diagnostics {
-		if _, seen := byRule[d.RuleID]; !seen {
-			order = append(order, d.RuleID)
-		}
-		byRule[d.RuleID] = append(byRule[d.RuleID], d)
-	}
-
+	order, byRule := groupDiagnosticsByRule(r.Diagnostics)
 	for _, id := range order {
-		ds := byRule[id]
-		head := ds[0]
-		rule := head.Rule
-		title, why, fix, doc := id, "", "", ""
-		if rule != nil {
-			title = rule.Title
-			why, fix, doc = rule.Why, rule.Fix, rule.DocCommand()
-		}
-
-		fmt.Fprintf(&b, "\n%s %s  %s\n",
-			c.severity(head.Severity), c.bold(id), title)
-		fmt.Fprintf(&b, "  %s\n", c.dim(string(head.Capability)+" · "+head.Slug))
-
-		for _, d := range ds {
-			fmt.Fprintf(&b, "\n  %s\n", c.bold(textsafe.ScrubTerminal(d.Location())))
-			fmt.Fprintf(&b, "    %s\n", textsafe.ScrubTerminal(d.Message))
-			if d.Snippet != "" {
-				fmt.Fprintf(&b, "    %s %s\n", c.dim("│"), c.dim(textsafe.ScrubTerminal(truncate(d.Snippet, 110))))
-			}
-			if d.Suggestion != "" && (opts.Verbose || d.Suggestion != fix) {
-				fmt.Fprintf(&b, "    %s %s\n", c.cyan("fix:"), textsafe.ScrubTerminal(d.Suggestion))
-			}
-			if d.Fix != nil {
-				fmt.Fprintf(&b, "    %s %s\n", c.green("autofix:"), d.Fix.Description)
-			}
-		}
-
-		if why != "" {
-			fmt.Fprintf(&b, "\n  %s %s\n", c.dim("why:"), wrap(why, 76, "       "))
-		}
-		if fix != "" {
-			fmt.Fprintf(&b, "  %s %s\n", c.cyan("fix:"), wrap(fix, 76, "       "))
-		}
-		if rule != nil && len(rule.Examples) > 0 && (opts.Verbose || len(ds) > 1) {
-			writeExample(&b, c, rule.Examples[0])
-		}
-		if doc != "" {
-			fmt.Fprintf(&b, "  %s %s\n", c.dim("docs:"), doc)
-		}
+		writeRuleGroup(&b, c, id, byRule[id], opts.Verbose)
 	}
-
 	b.WriteString("\n")
 	writeSummary(&b, r, c)
 	writeQuietFooter(&b, r, c)
@@ -93,6 +44,58 @@ func FormatText(r *Report, opts TextOptions) string {
 		writeTimings(&b, r, c)
 	}
 	return b.String()
+}
+
+func groupDiagnosticsByRule(ds []Diagnostic) ([]string, map[string][]Diagnostic) {
+	var order []string
+	byRule := map[string][]Diagnostic{}
+	for _, d := range ds {
+		if _, seen := byRule[d.RuleID]; !seen {
+			order = append(order, d.RuleID)
+		}
+		byRule[d.RuleID] = append(byRule[d.RuleID], d)
+	}
+	return order, byRule
+}
+
+func writeRuleGroup(b *strings.Builder, c colorizer, id string, ds []Diagnostic, verbose bool) {
+	head := ds[0]
+	rule := head.Rule
+	title, why, fix, doc := id, "", "", ""
+	if rule != nil {
+		title, why, fix, doc = rule.Title, rule.Why, rule.Fix, rule.DocCommand()
+	}
+	fmt.Fprintf(b, "\n%s %s  %s\n", c.severity(head.Severity), c.bold(id), title)
+	fmt.Fprintf(b, "  %s\n", c.dim(string(head.Capability)+" · "+head.Slug))
+	for _, d := range ds {
+		writeDiagnosticEntry(b, c, d, fix, verbose)
+	}
+	if why != "" {
+		fmt.Fprintf(b, "\n  %s %s\n", c.dim("why:"), wrap(why, 76, "       "))
+	}
+	if fix != "" {
+		fmt.Fprintf(b, "  %s %s\n", c.cyan("fix:"), wrap(fix, 76, "       "))
+	}
+	if rule != nil && len(rule.Examples) > 0 && (verbose || len(ds) > 1) {
+		writeExample(b, c, rule.Examples[0])
+	}
+	if doc != "" {
+		fmt.Fprintf(b, "  %s %s\n", c.dim("docs:"), doc)
+	}
+}
+
+func writeDiagnosticEntry(b *strings.Builder, c colorizer, d Diagnostic, ruleFix string, verbose bool) {
+	fmt.Fprintf(b, "\n  %s\n", c.bold(textsafe.ScrubTerminal(d.Location())))
+	fmt.Fprintf(b, "    %s\n", textsafe.ScrubTerminal(d.Message))
+	if d.Snippet != "" {
+		fmt.Fprintf(b, "    %s %s\n", c.dim("│"), c.dim(textsafe.ScrubTerminal(truncate(d.Snippet, 110))))
+	}
+	if d.Suggestion != "" && (verbose || d.Suggestion != ruleFix) {
+		fmt.Fprintf(b, "    %s %s\n", c.cyan("fix:"), textsafe.ScrubTerminal(d.Suggestion))
+	}
+	if d.Fix != nil {
+		fmt.Fprintf(b, "    %s %s\n", c.green("autofix:"), d.Fix.Description)
+	}
 }
 
 func writeExample(b *strings.Builder, c colorizer, ex Example) {
@@ -111,12 +114,10 @@ func writeSummary(b *strings.Builder, r *Report, c colorizer) {
 	fmt.Fprintf(b, "  %s\n", c.bold("Summary"))
 	width := 0
 	for _, s := range r.Summary {
-		if n := len(s.Capability.Title()); n > width {
-			width = n
-		}
+		width = max(width, len(s.Capability.Title()))
 	}
 	for _, s := range r.Summary {
-		parts := []string{}
+		var parts []string
 		if s.Errors > 0 {
 			parts = append(parts, c.red(fmt.Sprintf("%d error", s.Errors))+plural(s.Errors))
 		}
@@ -132,28 +133,27 @@ func writeSummary(b *strings.Builder, r *Report, c colorizer) {
 
 func writeQuietFooter(b *strings.Builder, r *Report, c colorizer) {
 	if r.Suppressed > 0 {
-		fmt.Fprintf(b, "\n  %s %d finding%s suppressed by //gofastr:allow directives\n",
-			c.dim("·"), r.Suppressed, plural(r.Suppressed))
+		fmt.Fprintf(b, "\n  %s %d finding%s suppressed by //gofastr:allow directives\n", c.dim("·"), r.Suppressed, plural(r.Suppressed))
 	}
 	if r.Baselined > 0 {
-		fmt.Fprintf(b, "  %s %d pre-existing finding%s absorbed by the baseline\n",
-			c.dim("·"), r.Baselined, plural(r.Baselined))
+		fmt.Fprintf(b, "  %s %d pre-existing finding%s absorbed by the baseline\n", c.dim("·"), r.Baselined, plural(r.Baselined))
 	}
 	if r.BaselineFixed > 0 {
 		fmt.Fprintf(b, "  %s %d baseline entr%s now over-accepting: re-record with %s\n",
-			c.green("·"), r.BaselineFixed,
-			map[bool]string{true: "y is", false: "ies are"}[r.BaselineFixed == 1],
-			c.bold("gofastr verify --baseline-write"))
+			c.green("·"), r.BaselineFixed, map[bool]string{true: "y is", false: "ies are"}[r.BaselineFixed == 1], c.bold("gofastr verify --baseline-write"))
 	}
 	if r.Unparsed > 0 {
 		fmt.Fprintf(b, "  %s %d file%s could not be read or parsed and %s not checked\n",
-			c.yellow("·"), r.Unparsed, plural(r.Unparsed),
-			map[bool]string{true: "was", false: "were"}[r.Unparsed == 1])
+			c.yellow("·"), r.Unparsed, plural(r.Unparsed), map[bool]string{true: "was", false: "were"}[r.Unparsed == 1])
 	}
 	if r.OutsideChange > 0 {
 		fmt.Fprintf(b, "  %s %d finding%s outside the changed files: run without %s for the full picture\n",
 			c.yellow("·"), r.OutsideChange, plural(r.OutsideChange), c.bold("--changed"))
 	}
+	writeFooterLists(b, r, c)
+}
+
+func writeFooterLists(b *strings.Builder, r *Report, c colorizer) {
 	if len(r.Relaxations) > 0 {
 		fmt.Fprintf(b, "  %s config relaxations in effect:\n", c.yellow("·"))
 		for _, rel := range r.Relaxations {
@@ -169,8 +169,7 @@ func writeQuietFooter(b *strings.Builder, r *Report, c colorizer) {
 		fmt.Fprintf(b, "  %s only checked: %s\n", c.yellow("·"), strings.Join(names, ", "))
 	}
 	if len(r.Errors) > 0 {
-		fmt.Fprintf(b, "\n  %s %d analyzer(s) failed to run: this report is incomplete:\n",
-			c.red("✗"), len(r.Errors))
+		fmt.Fprintf(b, "\n  %s %d analyzer(s) failed to run: this report is incomplete:\n", c.red("✗"), len(r.Errors))
 		for _, e := range r.Errors {
 			fmt.Fprintf(b, "      %s\n", sanitizeTextLine(e))
 		}
@@ -183,8 +182,7 @@ func writeTimings(b *strings.Builder, r *Report, c colorizer) {
 	}
 	fmt.Fprintf(b, "\n  %s\n", c.dim("Analyzer timings"))
 	for _, t := range r.Timings {
-		fmt.Fprintf(b, "    %-28s %8.1fms  %d finding%s\n",
-			t.Name, t.Millis, t.Diagnostics, plural(t.Diagnostics))
+		fmt.Fprintf(b, "    %-28s %8.1fms  %d finding%s\n", t.Name, t.Millis, t.Diagnostics, plural(t.Diagnostics))
 	}
 	fmt.Fprintf(b, "    %-28s %8.1fms\n", c.dim("total"), float64(r.Duration.Microseconds())/1000)
 }

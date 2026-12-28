@@ -12,95 +12,52 @@ import (
 )
 
 type listParams struct {
-	sort             string
-	dir              string
-	page             string
-	q                string
-	filter           string
-	view             string
-	cols             string
-	saved            string
-	rowF, rowO, rowV string
-	as               string
-	per              string
+	sort, dir, page, q, filter, view, cols, saved string
+	rowF, rowO, rowV, as, per                     string
 }
 
 func listParamsFor(key string) listParams {
 	return listParams{
-		sort:   param(key, "sort"),
-		dir:    param(key, "dir"),
-		page:   param(key, "page"),
-		q:      param(key, "q"),
-		filter: param(key, "filter"),
-		view:   param(key, "view"),
-		cols:   param(key, "cols"),
-		saved:  param(key, "saved"),
-
-		rowF: param(key, "rf"),
-		rowO: param(key, "ro"),
-		rowV: param(key, "rv"),
-		as:   param(key, "as"),
-		per:  param(key, "per"),
+		sort: param(key, "sort"), dir: param(key, "dir"), page: param(key, "page"),
+		q: param(key, "q"), filter: param(key, "filter"), view: param(key, "view"),
+		cols: param(key, "cols"), saved: param(key, "saved"),
+		rowF: param(key, "rf"), rowO: param(key, "ro"), rowV: param(key, "rv"),
+		as: param(key, "as"), per: param(key, "per"),
 	}
 }
 
 type listState struct {
-	m            *meta
-	key          string
-	p            listParams
-	q            url.Values
-	path         string
-	base         string
-	createPath   string
-	relBase      map[string]string
-	refusedRel   map[string]bool
-	titles       map[string]string
-	rawRows      map[string]map[string]any
-	inlineDrawn  bool
-	masked       map[string]bool
-	view         string
-	implicitView string
-	viewPred     *filter.Predicate
-	viewSorts    []filter.ParsedSort
-	as           string
-	columns      []string
-	available    []string
-	pins         []listWhere
-
-	search     string
-	filterText string
-	filterPred *filter.Predicate
-	filterBad  bool
-
-	sortField string
-	sortDesc  bool
-	sorts     []filter.ParsedSort
-
-	page  int
-	limit int
-
-	offeredTab  bool
-	deletedView bool
-
-	savedOn     bool
-	savedViews  []SavedView
-	savedID     string
-	savedName   string
-	savedFilter string
-	savedGone   bool
+	m                               *meta
+	key                             string
+	p                               listParams
+	q                               url.Values
+	path, base, createPath          string
+	relBase, titles                 map[string]string
+	refusedRel, masked              map[string]bool
+	rawRows                         map[string]map[string]any
+	inlineDrawn                     bool
+	view, implicitView, as          string
+	viewPred                        *filter.Predicate
+	viewSorts                       []filter.ParsedSort
+	columns, available              []string
+	pins                            []listWhere
+	search, filterText              string
+	filterPred                      *filter.Predicate
+	filterBad                       bool
+	sortField                       string
+	sortDesc                        bool
+	sorts                           []filter.ParsedSort
+	page, limit                     int
+	offeredTab, deletedView         bool
+	savedOn, savedGone              bool
+	savedViews                      []SavedView
+	savedID, savedName, savedFilter string
 }
 
-func (s *listState) facetParam(field string) string {
-	return param(s.key, "f_"+field)
-}
+func (s *listState) facetParam(field string) string { return param(s.key, "f_"+field) }
 
 func (s *listState) pinned(field string) bool {
-	for _, w := range s.pins {
-		if w.field == field {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(s.pins, func(w listWhere) bool { return w.field == field })
 }
 
 func (s *listState) facets() []string {
@@ -147,8 +104,7 @@ func (s *listState) resolveColumns(b *ListBuilder) error {
 	if len(names) == 0 {
 		names = s.defaultColumns()
 	}
-	out := make([]string, 0, len(names))
-	seen := map[string]bool{}
+	out, seen := make([]string, 0, len(names)), map[string]bool{}
 	for _, name := range names {
 		if _, ok := s.m.field(name); !ok {
 			return fmt.Errorf("entityui: entity %q: list column %q is not a visible field", s.m.name, name)
@@ -162,8 +118,7 @@ func (s *listState) resolveColumns(b *ListBuilder) error {
 		seen[name] = true
 		out = append(out, name)
 	}
-	s.columns = out
-	s.available = slices.Clone(out)
+	s.columns, s.available = out, slices.Clone(out)
 	if b.colsMenu {
 		s.applyColsParam()
 	}
@@ -178,15 +133,13 @@ func (s *listState) sortable(col string) bool {
 func (s *listState) resolveSort(b *ListBuilder) {
 	col := s.q.Get(s.p.sort)
 	if col != "" && s.sortable(col) && (s.columns == nil || s.shownColumn(col)) && !b.top {
-		s.sortField = col
-		s.sortDesc = s.q.Get(s.p.dir) == "desc"
+		s.sortField, s.sortDesc = col, s.q.Get(s.p.dir) == "desc"
 		s.sorts = []filter.ParsedSort{{Field: col, Desc: s.sortDesc}}
 		return
 	}
 	s.sorts = s.viewSorts
 	if len(s.viewSorts) > 0 {
-		s.sortField = s.viewSorts[0].Field
-		s.sortDesc = s.viewSorts[0].Desc
+		s.sortField, s.sortDesc = s.viewSorts[0].Field, s.viewSorts[0].Desc
 	}
 }
 
@@ -201,8 +154,7 @@ func (s *listState) resolvePage(b *ListBuilder) {
 	if n := pagination.ParsePositiveInt(s.q.Get(s.p.per), 0); n > 0 && slices.Contains(s.pageSizes(b), n) {
 		limit = n
 	}
-	s.limit = pagination.ClampLimit(limit, s.maxListLimit())
-	s.page = 1
+	s.limit, s.page = pagination.ClampLimit(limit, s.maxListLimit()), 1
 	if !b.top {
 		s.page = pagination.ParsePositiveInt(s.q.Get(s.p.page), 1)
 	}
@@ -222,40 +174,28 @@ func clampPage(page, total, limit int, known bool) int {
 	return page
 }
 
-func pagesFor(total, limit int) int {
-	return max(pagination.TotalPages(total, limit), 1)
-}
+func pagesFor(total, limit int) int { return max(pagination.TotalPages(total, limit), 1) }
 
 func (s *listState) readFields() []string {
-	out := make([]string, 0, len(s.columns)+3)
-	seen := map[string]bool{}
-	add := func(name string) {
-		if name == "" || seen[name] {
-			return
+	out, seen := make([]string, 0, len(s.columns)+3), map[string]bool{}
+	add := func(names ...string) {
+		for _, name := range names {
+			if name != "" && !seen[name] {
+				seen[name] = true
+				out = append(out, name)
+			}
 		}
-		seen[name] = true
-		out = append(out, name)
 	}
-	for _, k := range s.m.keys {
-		add(k)
-	}
-	for _, c := range s.columns {
-		add(c)
-	}
-	for _, tf := range s.m.titleFields() {
-		add(tf)
-	}
+	add(s.m.keys...)
+	add(s.columns...)
+	add(s.m.titleFields()...)
 	if s.m.states != nil {
 		add(s.m.states.Field)
 	}
 	if s.as == "cards" {
 		card := cardFieldsOf(s)
-		add(card.title)
-		add(card.subtitle)
-		add(card.badge)
-		for _, name := range card.meta {
-			add(name)
-		}
+		add(card.title, card.subtitle, card.badge)
+		add(card.meta...)
 	}
 	return out
 }
@@ -292,9 +232,9 @@ func andPredicate(children []*filter.Predicate) *filter.Predicate {
 	case 1:
 		return children[0]
 	}
-	group := &filter.Predicate{Children: make([]filter.Predicate, 0, len(children))}
-	for _, c := range children {
-		group.Children = append(group.Children, *c)
+	group := &filter.Predicate{Children: make([]filter.Predicate, len(children))}
+	for i, c := range children {
+		group.Children[i] = *c
 	}
 	return group
 }
@@ -339,9 +279,7 @@ func (s *listState) clearFilter(q url.Values) {
 	}
 	if s.q.Has(s.p.filter) {
 		q.Set(s.p.filter, "")
-		return
-	}
-	if s.filterText != "" {
+	} else if s.filterText != "" {
 		q.Del(s.p.saved)
 	}
 }
@@ -349,34 +287,39 @@ func (s *listState) clearFilter(q url.Values) {
 func (s *listState) activeFacets() []string {
 	var out []string
 	for _, name := range s.facets() {
-		if v := strings.TrimSpace(s.q.Get(s.facetParam(name))); v != "" {
+		if strings.TrimSpace(s.q.Get(s.facetParam(name))) != "" {
 			out = append(out, name)
 		}
 	}
 	return out
 }
 
-func (s *listState) hasURLFilter() bool {
-	return s.q.Has(s.p.filter) || s.q.Has(s.p.rowF)
-}
+func (s *listState) hasURLFilter() bool { return s.q.Has(s.p.filter) || s.q.Has(s.p.rowF) }
 
 func (s *listState) carry(exclude ...string) url.Values {
-	drop := map[string]bool{}
+	drop := make(map[string]bool, len(exclude))
 	for _, name := range exclude {
 		drop[name] = true
 	}
 	out := url.Values{}
 	for k, vs := range s.q {
-		if s.ownsParam(k) || drop[k] {
-			continue
-		}
-		for _, v := range vs {
-			out.Add(k, v)
+		if !s.ownsParam(k) && !drop[k] {
+			out[k] = slices.Clone(vs)
 		}
 	}
 	if v := strings.TrimSpace(s.search); v != "" && !drop[s.p.q] {
 		out.Set(s.p.q, v)
 	}
+	s.carryFilterAndView(out, drop)
+	for _, name := range s.activeFacets() {
+		if p := s.facetParam(name); !drop[p] {
+			out.Set(p, strings.TrimSpace(s.q.Get(p)))
+		}
+	}
+	return out
+}
+
+func (s *listState) carryFilterAndView(out url.Values, drop map[string]bool) {
 	if v := s.filterText; v != "" && !drop[s.p.filter] && (!drop[s.p.saved] || s.hasURLFilter()) {
 		out.Set(s.p.filter, v)
 	} else if v == "" && !drop[s.p.filter] && !drop[s.p.saved] && s.savedID != "" && s.q.Has(s.p.filter) {
@@ -389,26 +332,23 @@ func (s *listState) carry(exclude ...string) url.Values {
 			out.Set(s.p.view, allView)
 		}
 	}
-	for _, name := range s.activeFacets() {
-		if p := s.facetParam(name); !drop[p] {
-			out.Set(p, strings.TrimSpace(s.q.Get(p)))
-		}
-	}
-	return out
 }
 
-func (s *listState) ownsParam(name string) bool {
-	switch name {
-	case s.p.sort, s.p.dir, s.p.page, s.p.q, s.p.filter, s.p.view,
-		s.p.rowF, s.p.rowO, s.p.rowV:
-		return true
-	}
+func (s *listState) isOwnFacetParam(name string) bool {
 	field, ok := strings.CutPrefix(name, param(s.key, "f_"))
 	if !ok {
 		return false
 	}
 	_, own := s.m.byName[field]
 	return own
+}
+
+func (s *listState) ownsParam(name string) bool {
+	switch name {
+	case s.p.sort, s.p.dir, s.p.page, s.p.q, s.p.filter, s.p.view, s.p.rowF, s.p.rowO, s.p.rowV:
+		return true
+	}
+	return s.isOwnFacetParam(name)
 }
 
 func (s *listState) narrowsParam(name string) bool {
@@ -418,12 +358,7 @@ func (s *listState) narrowsParam(name string) bool {
 	case s.p.q:
 		return len(s.m.e.Config.SearchFields) > 0
 	}
-	field, ok := strings.CutPrefix(name, param(s.key, "f_"))
-	if !ok {
-		return false
-	}
-	_, own := s.m.byName[field]
-	return own
+	return s.isOwnFacetParam(name)
 }
 
 var defaultPageSizes = []int{25, 50, 100}
@@ -436,10 +371,10 @@ func (s *listState) pageSizes(b *ListBuilder) []int {
 	if len(sizes) == 0 {
 		sizes = defaultPageSizes
 	}
-	max := s.maxListLimit()
+	limit := s.maxListLimit()
 	var out []int
 	for _, n := range sizes {
-		if n > 0 && (max <= 0 || n <= max) {
+		if n > 0 && (limit <= 0 || n <= limit) {
 			out = append(out, n)
 		}
 	}

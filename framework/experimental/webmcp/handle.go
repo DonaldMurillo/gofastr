@@ -12,9 +12,7 @@ import (
 // HandleOption customizes one Handle registration.
 type HandleOption func(*handleConfig)
 
-type handleConfig struct {
-	middleware []router.Middleware
-}
+type handleConfig struct{ middleware []router.Middleware }
 
 // WithHTTPMiddleware wraps the tool's route handler with mw, outermost first.
 func WithHTTPMiddleware(mw ...router.Middleware) HandleOption {
@@ -35,32 +33,8 @@ func (h *Host) Handle(rt *router.Router, t Tool, handler http.Handler, opts ...H
 		h.emitRegister(declared, class)
 		return err
 	}
-	pattern := pathPortion(t.Path)
 	h.mu.Lock()
-	class, err = h.admitLocked("Handle", t)
-	if err == nil {
-		if _, taken := routeTaken(rt, t.Method, full(rt, pattern)); taken {
-			class = "route_conflict"
-			err = fmt.Errorf("webmcp: Handle(%q): %s %s is already registered on this router; one endpoint cannot serve two tool declarations (and the manifest must not advertise a path the router would panic on)", t.Name, t.Method, full(rt, pattern))
-		}
-	}
-	if err == nil {
-		final := handler
-		for i := len(cfg.middleware) - 1; i >= 0; i-- {
-			final = cfg.middleware[i](final)
-		}
-		if h.observer != nil {
-			final = h.observeHandler(t, final)
-		}
-		if perr := registerRoute(rt, t.Method, pattern, final); perr != nil {
-			class = "route_conflict"
-			err = fmt.Errorf("webmcp: Handle(%q): %s %s conflicts with a route already on this router: %v", t.Name, t.Method, full(rt, pattern), perr)
-		} else {
-			t.Path = full(rt, t.Path)
-			h.names[t.Name] = true
-			h.tools = append(h.tools, t)
-		}
-	}
+	class, err = h.handleLocked(rt, t, handler, cfg.middleware)
 	h.mu.Unlock()
 	if err != nil {
 		h.emitRegister(t, class)
@@ -68,16 +42,31 @@ func (h *Host) Handle(rt *router.Router, t Tool, handler http.Handler, opts ...H
 	return err
 }
 
-func pathPortion(p string) string {
-	if i := strings.IndexByte(p, '?'); i >= 0 {
-		return p[:i]
+func (h *Host) handleLocked(rt *router.Router, t Tool, handler http.Handler, mw []router.Middleware) (string, error) {
+	if class, err := h.admitLocked("Handle", t); err != nil {
+		return class, err
 	}
-	return p
+	pattern, _, _ := strings.Cut(t.Path, "?")
+	fullPattern := rt.Prefix() + pattern
+	if _, taken := routeTaken(rt, t.Method, fullPattern); taken {
+		return "route_conflict", fmt.Errorf("webmcp: Handle(%q): %s %s is already registered on this router; one endpoint cannot serve two tool declarations (and the manifest must not advertise a path the router would panic on)", t.Name, t.Method, fullPattern)
+	}
+	final := handler
+	for i := len(mw) - 1; i >= 0; i-- {
+		final = mw[i](final)
+	}
+	if h.observer != nil {
+		final = h.observeHandler(t, final)
+	}
+	if perr := registerRoute(rt, t.Method, pattern, final); perr != nil {
+		return "route_conflict", fmt.Errorf("webmcp: Handle(%q): %s %s conflicts with a route already on this router: %v", t.Name, t.Method, fullPattern, perr)
+	}
+	t.Path = rt.Prefix() + t.Path
+	h.names[t.Name] = true
+	h.tools = append(h.tools, t)
+	return "", nil
 }
 
-func full(rt *router.Router, pattern string) string { return rt.Prefix() + pattern }
-
-// routeTaken is the first of patterns, each with the router's prefix, already registered on rt for method.
 func routeTaken(rt *router.Router, method string, patterns ...string) (string, bool) {
 	for _, route := range rt.Routes() {
 		if route.Method == method && slices.Contains(patterns, route.Pattern) {

@@ -8,7 +8,6 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -132,10 +131,7 @@ func FileDropzone(cfg FileDropzoneConfig) render.HTML {
 	if cfg.Label == "" {
 		panic("ui: FileDropzone requires Label")
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	id := cfg.ID
 	if id == "" {
 		id = cfg.Name
@@ -208,8 +204,4 @@ func dropzoneIcon() string {
 	return string(Icon("upload", IconConfig{Size: "40"}))
 }
 
-var dropzoneStyle = registry.LazyStyle{Name: "ui-dropzone", CSS: dropzoneCSS}
-
-func dropzoneCSS(_ style.Theme) string {
-	return staticCSS("dropzone.css")
-}
+var dropzoneStyle = registerStaticCSS("ui-dropzone", "dropzone.css")

@@ -70,7 +70,7 @@ func snapshotFromPlan(plan Plan, dialect Dialect, prev *SchemaSnapshot) SchemaSn
 		recordTables(&snap, tableEntities(plan.Registry), dialect, prev)
 	}
 	if len(plan.Views) > 0 {
-		snap.Views = map[string]RoutineDef{}
+		snap.Views = make(map[string]RoutineDef, len(plan.Views))
 		for _, v := range plan.Views {
 			up, down := v.render(dialect)
 			snap.Views[v.Name] = RoutineDef{Up: up, Down: down, DependsOn: slices.Clone(v.DependsOn)}
@@ -103,7 +103,7 @@ func recordTables(snap *SchemaSnapshot, all map[string]*entity.Entity, dialect D
 
 func recordTable(snap *SchemaSnapshot, ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect) {
 	table := ent.GetTable()
-	cols := map[string]string{}
+	cols := make(map[string]string, len(ent.GetFields()))
 	for _, f := range ent.GetFields() {
 		cols[f.Name] = columnSQLType(ent, f, all, dialect)
 	}
@@ -152,7 +152,7 @@ func recordPivot(snap *SchemaSnapshot, rel entity.Relation, spec pivotSpec) {
 }
 
 func recordedRoutines(routines []Routine) map[string]RoutineDef {
-	out := map[string]RoutineDef{}
+	out := make(map[string]RoutineDef, len(routines))
 	for i, r := range routines {
 		def := RoutineDef{Up: r.Up, Down: r.Down, Order: i + 1}
 		if first, ok := out[r.Name]; ok {
@@ -164,7 +164,7 @@ func recordedRoutines(routines []Routine) map[string]RoutineDef {
 }
 
 func retainSnapshotTable(next *SchemaSnapshot, prev SchemaSnapshot, table string) {
-	cols := lookupTableCols(prev.Tables, table)
+	cols := lookupFoldVal(prev.Tables, table)
 	if len(cols) == 0 {
 		return
 	}
@@ -179,16 +179,16 @@ func (s *SchemaSnapshot) takeByHand(plan Plan, dialect Dialect, tables []string)
 	declared := snapshotFromPlan(plan, dialect, s)
 	s.byHand = tables
 	for _, table := range tables {
-		is := func(name string) bool { return tableKey(dialect, name) == tableKey(dialect, table) }
+		want := tableKey(dialect, table)
 		known := false
 		for name := range s.Tables {
-			if is(name) {
+			if tableKey(dialect, name) == want {
 				known = true
 				s.forgetTable(name)
 			}
 		}
 		for name := range declared.Tables {
-			if is(name) {
+			if tableKey(dialect, name) == want {
 				known = true
 				retainSnapshotTable(s, declared, name)
 			}
@@ -209,15 +209,7 @@ func (s *SchemaSnapshot) forgetTable(table string) {
 }
 
 func copySnapshotTableEntry[V any](next *map[string]V, prev map[string]V, table string, clone func(V) V) {
-	entry, ok := prev[table]
-	if !ok {
-		for name, value := range prev {
-			if strings.EqualFold(name, table) {
-				entry, ok = value, true
-				break
-			}
-		}
-	}
+	entry, ok := lookupFold(prev, table)
 	if !ok {
 		return
 	}
@@ -277,21 +269,31 @@ func GeneratePlan(plan Plan, prev SchemaSnapshot, dialect Dialect) (up, down str
 	return up, down, g.next, nil
 }
 
-func viewChanges(ordered []View, prev map[string]RoutineDef, dialect Dialect, retyped map[string]bool) (drops, creates []SchemaChange) {
+func viewsToRedo(ordered []View, prev map[string]RoutineDef, dialect Dialect, retyped map[string]bool) map[string]bool {
 	dependents := viewDependents(ordered)
 	redo := map[string]bool{}
 	for _, v := range ordered {
+		p, ok := prev[v.Name]
+		if !ok {
+			continue
+		}
 		up, _ := v.render(dialect)
 		readsRetyped := slices.ContainsFunc(v.DependsOn, func(d string) bool {
 			return retyped[strings.ToLower(d)] || retyped[tableKey(dialect, d)]
 		})
-		if p, ok := prev[v.Name]; ok && (p.Up != up || readsRetyped) {
-			redo[v.Name] = true
-			for _, d := range dependents[v.Name] {
-				redo[d.Name] = true
-			}
+		if p.Up == up && !readsRetyped {
+			continue
+		}
+		redo[v.Name] = true
+		for _, d := range dependents[v.Name] {
+			redo[d.Name] = true
 		}
 	}
+	return redo
+}
+
+func viewChanges(ordered []View, prev map[string]RoutineDef, dialect Dialect, retyped map[string]bool) (drops, creates []SchemaChange) {
+	redo := viewsToRedo(ordered, prev, dialect, retyped)
 	for _, v := range slices.Backward(ordered) {
 		if p, ok := prev[v.Name]; ok && redo[v.Name] {
 			drops = append(drops, SchemaChange{Summary: fmt.Sprintf("view %s: drop to recreate", v.Name), SQL: p.Down, Down: p.Up})
@@ -309,7 +311,7 @@ func viewChanges(ordered []View, prev map[string]RoutineDef, dialect Dialect, re
 func (g *generation) goneNames() map[string]bool {
 	gone := map[string]bool{}
 	for table, cols := range g.prev.Tables {
-		next := lookupTableCols(g.next.Tables, table)
+		next := lookupFoldVal(g.next.Tables, table)
 		if len(next) == 0 {
 			gone[asciicase.Lower(tableBase(table))] = true
 		}
@@ -342,7 +344,7 @@ func triggerDrops(down string) string {
 func routineChanges(current []Routine, prev map[string]RoutineDef, gone map[string]bool, removalOrder func(removed []string, prev map[string]RoutineDef) []string) (upserts, removals []SchemaChange, err error) {
 	var early []string
 	seen := map[string]bool{}
-	byName := map[string]Routine{}
+	byName := make(map[string]Routine, len(current))
 	for _, r := range current {
 		byName[r.Name] = r
 	}
@@ -356,32 +358,16 @@ func routineChanges(current []Routine, prev map[string]RoutineDef, gone map[stri
 		prevDef, ok := prev[name]
 		switch {
 		case !ok:
-			upserts = append(upserts, SchemaChange{
-				Summary: fmt.Sprintf("routine %s: create", name),
-				SQL:     r.Up,
-				Down:    r.Down,
-			})
+			upserts = append(upserts, SchemaChange{Summary: fmt.Sprintf("routine %s: create", name), SQL: r.Up, Down: r.Down})
 		case prevDef.Up != r.Up && readsAny(prevDef.Up, gone):
 			early = append(early, name)
-			upserts = append(upserts, SchemaChange{
-				Summary: fmt.Sprintf("routine %s: replace", name),
-				SQL:     r.Up,
-				Down:    triggerDrops(r.Down),
-			})
+			upserts = append(upserts, SchemaChange{Summary: fmt.Sprintf("routine %s: replace", name), SQL: r.Up, Down: triggerDrops(r.Down)})
 		case prevDef.Up != r.Up:
-			upserts = append(upserts, SchemaChange{
-				Summary: fmt.Sprintf("routine %s: replace", name),
-				SQL:     r.Up,
-				Down:    prevDef.Up,
-			})
+			upserts = append(upserts, SchemaChange{Summary: fmt.Sprintf("routine %s: replace", name), SQL: r.Up, Down: prevDef.Up})
 		case strings.TrimSpace(prevDef.Down) == "" && strings.TrimSpace(r.Down) != "":
-			upserts = append(upserts, SchemaChange{
-				Summary: fmt.Sprintf("routine %s: record Down", name),
-				SQL:     r.Up,
-			})
+			upserts = append(upserts, SchemaChange{Summary: fmt.Sprintf("routine %s: record Down", name), SQL: r.Up})
 		}
 	}
-
 	for name := range prev {
 		if !seen[name] {
 			early = append(early, name)
@@ -445,14 +431,10 @@ func routineRemovalOrder(removed []string, prev map[string]RoutineDef) []string 
 }
 
 func recreateTableSQL(table string, cols map[string]string) string {
-	names := make([]string, 0, len(cols))
-	for n := range cols {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	defs := make([]string, 0, len(names))
-	for _, n := range names {
-		defs = append(defs, fmt.Sprintf("%s %s", ddlIdent(query.MustIdent(n)), cols[n]))
+	names := slices.Sorted(maps.Keys(cols))
+	defs := make([]string, len(names))
+	for i, n := range names {
+		defs[i] = fmt.Sprintf("%s %s", ddlIdent(query.MustIdent(n)), cols[n])
 	}
 	return fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s (\n\t%s\n)",
 		ddlIdent(query.MustIdent(table)), strings.Join(defs, ",\n\t"))
@@ -475,15 +457,9 @@ func containsDirectiveLine(sql string) bool {
 // layout the runner parses; down may be empty.
 func renderMigrationFile(version uint64, name, up, down string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "-- +migrate Version %d\n", version)
-	fmt.Fprintf(&b, "-- +migrate Name %s\n", name)
-	b.WriteString("-- +migrate Up\n")
-	b.WriteString(up)
-	b.WriteString("\n")
+	fmt.Fprintf(&b, "-- +migrate Version %d\n-- +migrate Name %s\n-- +migrate Up\n%s\n", version, name, up)
 	if strings.TrimSpace(down) != "" {
-		b.WriteString("-- +migrate Down\n")
-		b.WriteString(down)
-		b.WriteString("\n")
+		fmt.Fprintf(&b, "-- +migrate Down\n%s\n", down)
 	}
 	return b.String()
 }
@@ -493,13 +469,9 @@ func renderMigrationFile(version uint64, name, up, down string) string {
 // [ErrDirectiveInSQL] when a line of up, down or name would read as a
 // directive to the runner.
 func RenderMigrationFileChecked(version uint64, name, up, down string) (string, error) {
-	for _, entry := range []struct {
-		key string
-		val string
-	}{{"up", up}, {"down", down}, {"name", name}} {
-		label, sql := entry.key, entry.val
-		if containsDirectiveLine(sql) {
-			return "", fmt.Errorf("%w (in the %s section); a column DEFAULT or other literal spans a line starting with \"-- +migrate\"", ErrDirectiveInSQL, label)
+	for _, entry := range [][2]string{{"up", up}, {"down", down}, {"name", name}} {
+		if containsDirectiveLine(entry[1]) {
+			return "", fmt.Errorf("%w (in the %s section); a column DEFAULT or other literal spans a line starting with \"-- +migrate\"", ErrDirectiveInSQL, entry[0])
 		}
 	}
 	return renderMigrationFile(version, name, up, down), nil
@@ -568,9 +540,10 @@ func SaveSnapshot(path string, snap SchemaSnapshot) error {
 	return nil
 }
 
-var reFKReferences = lazyre.Pattern{Expr: `(?i)\bREFERENCES\s+("?[a-zA-Z0-9_]+"?(?:\."?[a-zA-Z0-9_]+"?)*)`}
-
-var reMutatingFK = lazyre.Pattern{Expr: `(?i)\bREFERENCES\s+("?[a-zA-Z0-9_]+"?(?:\."?[a-zA-Z0-9_]+"?)*)\s*\([^)]*\)\s*ON\s+DELETE\s+(?:CASCADE|SET\s+NULL)\b`}
+var (
+	reFKReferences = lazyre.Pattern{Expr: `(?i)\bREFERENCES\s+("?[a-zA-Z0-9_]+"?(?:\."?[a-zA-Z0-9_]+"?)*)`}
+	reMutatingFK   = lazyre.Pattern{Expr: `(?i)\bREFERENCES\s+("?[a-zA-Z0-9_]+"?(?:\."?[a-zA-Z0-9_]+"?)*)\s*\([^)]*\)\s*ON\s+DELETE\s+(?:CASCADE|SET\s+NULL)\b`}
+)
 
 func ddlWithoutLiterals(ddl string) string {
 	var b strings.Builder
@@ -604,43 +577,42 @@ func snapshotMutatingReferrers(dialect Dialect, prev SchemaSnapshot, table strin
 	return out
 }
 
+func dropTableDeps(dialect Dialect, tables []string, tableDDL map[string]string) (dep map[string][]string, inDegree map[string]int, canon map[string]string) {
+	dep, inDegree, canon = make(map[string][]string, len(tables)), make(map[string]int, len(tables)), make(map[string]string, len(tables))
+	for _, t := range tables {
+		low := asciicase.Lower(t)
+		canon[low], inDegree[low] = t, 0
+	}
+	for _, t := range tables {
+		ddl := lookupFoldVal(tableDDL, t)
+		if ddl == "" {
+			continue
+		}
+		addTableFKDeps(dialect, t, ddl, tables, dep, inDegree)
+	}
+	return dep, inDegree, canon
+}
+
+func addTableFKDeps(dialect Dialect, table, ddl string, tables []string, dep map[string][]string, inDegree map[string]int) {
+	low := asciicase.Lower(table)
+	seenRef := map[string]bool{}
+	for _, m := range reFKReferences.FindAllStringSubmatch(ddlWithoutLiterals(ddl), -1) {
+		for _, u := range tables {
+			target := asciicase.Lower(u)
+			if target != low && !seenRef[target] && refersTo(dialect, table, unquoteDDLIdent(m[1]), u) {
+				seenRef[target] = true
+				dep[low] = append(dep[low], target)
+				inDegree[target]++
+			}
+		}
+	}
+}
+
 func sortDroppedTables(dialect Dialect, tables []string, tableDDL map[string]string) []string {
 	if len(tables) <= 1 {
 		return tables
 	}
-
-	dep := make(map[string][]string, len(tables))
-	inDegree := make(map[string]int, len(tables))
-	canon := make(map[string]string, len(tables))
-	for _, t := range tables {
-		low := asciicase.Lower(t)
-		canon[low] = t
-		inDegree[low] = 0
-	}
-
-	for _, t := range tables {
-		low := asciicase.Lower(t)
-		ddl := lookupStringCase(tableDDL, t)
-		if ddl == "" {
-			continue
-		}
-		matches := reFKReferences.FindAllStringSubmatch(ddlWithoutLiterals(ddl), -1)
-		seenRef := make(map[string]bool)
-		for _, m := range matches {
-			if len(m) < 2 {
-				continue
-			}
-			for _, u := range tables {
-				target := asciicase.Lower(u)
-				if target != low && !seenRef[target] && refersTo(dialect, t, unquoteDDLIdent(m[1]), u) {
-					seenRef[target] = true
-					dep[low] = append(dep[low], target)
-					inDegree[target]++
-				}
-			}
-		}
-	}
-
+	dep, inDegree, canon := dropTableDeps(dialect, tables, tableDDL)
 	var queue []string
 	for low, deg := range inDegree {
 		if deg == 0 {
@@ -648,16 +620,12 @@ func sortDroppedTables(dialect Dialect, tables []string, tableDDL map[string]str
 		}
 	}
 	sort.Strings(queue)
-
-	result := make([]string, 0, len(tables))
-	visited := make(map[string]bool, len(tables))
-
+	result, visited := make([]string, 0, len(tables)), make(map[string]bool, len(tables))
 	for len(queue) > 0 {
 		curr := queue[0]
 		queue = queue[1:]
 		result = append(result, canon[curr])
 		visited[curr] = true
-
 		for _, next := range dep[curr] {
 			inDegree[next]--
 			if inDegree[next] == 0 {
@@ -666,81 +634,56 @@ func sortDroppedTables(dialect Dialect, tables []string, tableDDL map[string]str
 			}
 		}
 	}
-
-	if len(result) < len(tables) {
-		var remaining []string
-		for _, t := range tables {
-			if !visited[asciicase.Lower(t)] {
-				remaining = append(remaining, t)
-			}
-		}
-		sort.Strings(remaining)
-		result = append(result, remaining...)
-	}
-
-	return result
+	return appendUnvisited(result, tables, visited)
 }
 
-func lookupTableCols(tables map[string]map[string]string, name string) map[string]string {
-	if tables == nil {
-		return nil
+func appendUnvisited(result, tables []string, visited map[string]bool) []string {
+	if len(result) == len(tables) {
+		return result
 	}
-	if cols, ok := tables[name]; ok {
-		return cols
-	}
-	for k, cols := range tables {
-		if strings.EqualFold(k, name) {
-			return cols
+	var remaining []string
+	for _, t := range tables {
+		if !visited[asciicase.Lower(t)] {
+			remaining = append(remaining, t)
 		}
 	}
-	return nil
+	sort.Strings(remaining)
+	return append(result, remaining...)
 }
 
-func lookupStringCase(m map[string]string, key string) string {
-	if m == nil {
-		return ""
-	}
+func lookupFold[V any](m map[string]V, key string) (V, bool) {
 	if v, ok := m[key]; ok {
-		return v
+		return v, true
 	}
 	for k, v := range m {
 		if strings.EqualFold(k, key) {
-			return v
+			return v, true
 		}
 	}
-	return ""
+	var zero V
+	return zero, false
 }
 
-func lookupKeyCase(m map[string][]string, key string) ([]string, bool) {
-	if cols, ok := m[key]; ok {
-		return cols, true
-	}
-	for k, cols := range m {
-		if strings.EqualFold(k, key) {
-			return cols, true
-		}
-	}
-	return nil, false
-}
-
-func lookupIndicesCase(m map[string][]string, key string) []string {
-	if m == nil {
-		return nil
-	}
-	if v, ok := m[key]; ok {
-		return v
-	}
-	for k, v := range m {
-		if strings.EqualFold(k, key) {
-			return v
-		}
-	}
-	return nil
+func lookupFoldVal[V any](m map[string]V, key string) V {
+	v, _ := lookupFold(m, key)
+	return v
 }
 
 func isIndexDrop(sql string) bool {
 	return strings.HasPrefix(strings.ToUpper(strings.TrimSpace(sql)), "DROP INDEX")
 }
+
+func indexDDLMap(ddls []string) map[string]string {
+	out := make(map[string]string, len(ddls))
+	for _, ddl := range ddls {
+		if name := parseIndexName(ddl); name != "" {
+			out[strings.ToLower(name)] = ddl
+		}
+	}
+	return out
+}
+
+func normDDL(s string) string { return strings.TrimRight(strings.TrimSpace(s), ";") }
 
 // refitted reports whether index name, past 63 bytes, is today's
 // query.FitIdent name of a desired index with the same definition.
@@ -750,22 +693,13 @@ func refitted(name, prevDDL string, desired map[string]string) bool {
 	}
 	fitted := query.FitIdent(name)
 	ddl, ok := desired[strings.ToLower(fitted)]
-	if !ok {
-		return false
-	}
-	norm := func(s string) string { return strings.TrimRight(strings.TrimSpace(s), ";") }
-	return norm(strings.Replace(prevDDL, name, fitted, 1)) == norm(ddl)
+	return ok && normDDL(strings.Replace(prevDDL, name, fitted, 1)) == normDDL(ddl)
 }
 
 func keepRefitted(prev, next SchemaSnapshot) {
 	for table, ddls := range next.Indices {
-		desired := make(map[string]string, len(ddls))
-		for _, ddl := range ddls {
-			if name := parseIndexName(ddl); name != "" {
-				desired[strings.ToLower(name)] = ddl
-			}
-		}
-		for _, ddl := range lookupIndicesCase(prev.Indices, table) {
+		desired := indexDDLMap(ddls)
+		for _, ddl := range lookupFoldVal(prev.Indices, table) {
 			name := parseIndexName(ddl)
 			if _, ok := desired[strings.ToLower(name)]; ok || name == "" || !refitted(name, ddl, desired) {
 				continue
@@ -775,74 +709,43 @@ func keepRefitted(prev, next SchemaSnapshot) {
 	}
 }
 
+func diffDesiredIndex(entName, safeTable, safeName, ddl string, prevDDL string, existed bool) []SchemaChange {
+	dropSQL := dropIndexSQL(safeTable, safeName)
+	if !existed {
+		return []SchemaChange{{Summary: fmt.Sprintf("%s: index %s", entName, safeName), SQL: ddl, Down: dropSQL}}
+	}
+	if unquoteDDLIdent(normDDL(prevDDL)) == unquoteDDLIdent(normDDL(ddl)) {
+		return nil
+	}
+	return []SchemaChange{
+		{Summary: fmt.Sprintf("%s: drop modified index %s", entName, safeName), SQL: dropSQL, Down: prevDDL},
+		{Summary: fmt.Sprintf("%s: index %s", entName, safeName), SQL: ddl, Down: dropSQL},
+	}
+}
+
 func diffTableIndices(entName, safeTable string, desiredDDLs, prevDDLs []string) []SchemaChange {
+	prevMap, desiredMap := indexDDLMap(prevDDLs), indexDDLMap(desiredDDLs)
 	var changes []SchemaChange
-	prevMap := make(map[string]string)
-	for _, ddl := range prevDDLs {
-		if name := parseIndexName(ddl); name != "" {
-			prevMap[strings.ToLower(name)] = ddl
-		}
-	}
-	desiredMap := make(map[string]string)
 	for _, ddl := range desiredDDLs {
-		if name := parseIndexName(ddl); name != "" {
-			desiredMap[strings.ToLower(name)] = ddl
-		}
-	}
-
-	for _, ddl := range desiredDDLs {
-		name := parseIndexName(ddl)
-		if name == "" {
-			continue
-		}
-		safeName, err := query.SafeIdent(name)
+		safeName, err := query.SafeIdent(parseIndexName(ddl))
 		if err != nil {
 			continue
 		}
-		prevDDL, ok := prevMap[strings.ToLower(name)]
-		if !ok {
-			changes = append(changes, SchemaChange{
-				Summary: fmt.Sprintf("%s: index %s", entName, safeName),
-				SQL:     ddl,
-				Down:    dropIndexSQL(safeTable, safeName),
-			})
-		} else if unquoteDDLIdent(strings.TrimRight(strings.TrimSpace(prevDDL), ";")) != unquoteDDLIdent(strings.TrimRight(strings.TrimSpace(ddl), ";")) {
-			dropSQL := dropIndexSQL(safeTable, safeName)
-			changes = append(changes,
-				SchemaChange{
-					Summary: fmt.Sprintf("%s: drop modified index %s", entName, safeName),
-					SQL:     dropSQL,
-					Down:    prevDDL,
-				},
-				SchemaChange{
-					Summary: fmt.Sprintf("%s: index %s", entName, safeName),
-					SQL:     ddl,
-					Down:    dropSQL,
-				},
-			)
-		}
+		prevDDL, ok := prevMap[strings.ToLower(safeName)]
+		changes = append(changes, diffDesiredIndex(entName, safeTable, safeName, ddl, prevDDL, ok)...)
 	}
-
 	for _, ddl := range prevDDLs {
 		name := parseIndexName(ddl)
-		if name == "" {
-			continue
-		}
 		safeName, err := query.SafeIdent(name)
-		if err != nil {
+		if err != nil || desiredMap[strings.ToLower(name)] != "" || refitted(name, ddl, desiredMap) {
 			continue
 		}
-		if _, ok := desiredMap[strings.ToLower(name)]; !ok {
-			if refitted(name, ddl, desiredMap) {
-				continue
-			}
-			changes = append(changes, SchemaChange{
-				Summary:     fmt.Sprintf("%s: remove index %s", entName, safeName),
-				SQL:         dropIndexSQL(safeTable, safeName),
-				Down:        ddl,
-				Destructive: true,
-			})
-		}
+		changes = append(changes, SchemaChange{
+			Summary:     fmt.Sprintf("%s: remove index %s", entName, safeName),
+			SQL:         dropIndexSQL(safeTable, safeName),
+			Down:        ddl,
+			Destructive: true,
+		})
 	}
 	return changes
 }

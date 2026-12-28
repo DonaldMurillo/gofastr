@@ -5,9 +5,6 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -61,10 +58,7 @@ func OptimisticAction(cfg OptimisticActionConfig) render.HTML {
 	if extra := strings.TrimSpace(buttonClassTokens(ov, cfg.Size) + " fui-optimistic-action " + cfg.Class); extra != "" {
 		parts.Attrs = headless.PartAttrs{headless.PartRoot: {"class": strings.TrimSpace(extra)}}
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	return optimisticActionStyle.WrapHTML(headless.OptimisticAction(headless.OptimisticActionProps{
 		Endpoint:     cfg.Endpoint,
 		Method:       cfg.Method,
@@ -85,14 +79,10 @@ func OptimisticAction(cfg OptimisticActionConfig) render.HTML {
 
 var optimisticActionClasses = lazyClasses{fn: func() headless.Classes {
 	return headless.Classes{
-		headless.PartRoot:           "fui-button",
-		headless.PartActionIdle:     "fui-optimistic-action__label",
-		headless.PartActionDone:     "fui-optimistic-action__label",
-		headless.PartIcon:           "fui-optimistic-action__icon",
-		headless.PartVisuallyHidden: "fui-visually-hidden",
+		headless.PartRoot: "fui-button", headless.PartActionIdle: "fui-optimistic-action__label",
+		headless.PartActionDone: "fui-optimistic-action__label",
+		headless.PartIcon:       "fui-optimistic-action__icon", headless.PartVisuallyHidden: "fui-visually-hidden",
 	}
 }}
 
-var optimisticActionStyle = registry.LazyStyle{Name: "ui-optimistic-action", CSS: func(_ style.Theme) string {
-	return staticCSS("ui_optimistic_action.css")
-}}
+var optimisticActionStyle = registerStaticCSS("ui-optimistic-action", "ui_optimistic_action.css")

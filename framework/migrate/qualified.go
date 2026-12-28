@@ -75,8 +75,7 @@ func sqliteMaster(table string) string {
 // pgTableRefs renders a catalog-join VALUES list t(i, s, n): position,
 // folded schema (NULL for the search path) and folded name, from $1.
 func pgTableRefs(tables []string) (string, []any) {
-	rows := make([]string, len(tables))
-	args := make([]any, 0, 3*len(tables))
+	rows, args := make([]string, len(tables)), make([]any, 0, 3*len(tables))
 	for i, t := range tables {
 		s, n := splitTable(t)
 		var schema any

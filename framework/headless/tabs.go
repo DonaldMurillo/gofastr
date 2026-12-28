@@ -67,34 +67,19 @@ func Tabs(p TabsProps, s Classes) render.HTML {
 	panelsRenderContent := tabsHaveRenderedPanel(p)
 	panelChildren := renderTabPanels(p, b, panelsRenderContent)
 
-	rootAttrs := Merge(Safe(p.ExtraAttrs, "data-active"), html.Attrs{
-		"data-cui-signal":      p.Name,
-		"data-cui-signal-mode": "attr",
-		"data-cui-signal-attr": "data-active",
-		"data-active":          strconv.Itoa(p.Active),
-	})
-	Mark(rootAttrs, "data-hui-tabs")
-	if p.StateAttrs {
-		Mark(rootAttrs, "data-hui-tabs-state")
-	}
-	if p.VacateHidden {
-		Mark(rootAttrs, "data-hui-tabs-vacate")
-	}
+	root := Flag(Flag(Mark(putKV(Safe(p.ExtraAttrs, "data-active"),
+		"data-cui-signal", p.Name, "data-cui-signal-mode", "attr",
+		"data-cui-signal-attr", "data-active", "data-active", strconv.Itoa(p.Active),
+	), "data-hui-tabs"), "data-hui-tabs-state", p.StateAttrs), "data-hui-tabs-vacate", p.VacateHidden)
 
-	panelsOwn := html.Attrs(nil)
-	if !panelsRenderContent {
-		panelsOwn = Internal(nil)
-	}
-	return b.El("div", PartRoot, rootAttrs,
-		b.El("nav", PartTabsNav, Internal(html.Attrs{"role": "tablist"}), tabs...),
-		b.El("div", PartTabsPanel, panelsOwn, panelChildren...),
+	return b.El("div", PartRoot, root,
+		b.El("nav", PartTabsNav, internalKV("role", "tablist"), tabs...),
+		b.El("div", PartTabsPanel, internalIf(!panelsRenderContent, nil), panelChildren...),
 	)
 }
 
 func validateTabsProps(p TabsProps) TabsProps {
-	if p.Name == "" {
-		panic("headless: Tabs requires Name — the selection lives in the signal; without it clicking a tab does nothing")
-	}
+	requireNonEmpty("Tabs", "Name", p.Name, "the selection lives in the signal; without it clicking a tab does nothing")
 	checkSignalName(p.Name)
 	if len(p.Tabs) == 0 {
 		panic("headless: Tabs requires at least one tab — an empty tablist is a landmark with nothing in it")
@@ -133,19 +118,13 @@ func renderTabLinks(p TabsProps, b Box) []render.HTML {
 func renderTabLink(p TabsProps, b Box, i int, tab Tab) render.HTML {
 	idx := strconv.Itoa(i)
 	own := html.Attrs{
-		"role":                "tab",
-		"id":                  p.ID + "-tab-" + idx,
-		"aria-selected":       strconv.FormatBool(i == p.Active),
-		"tabindex":            tabTabIndex(i == p.Active),
-		"data-cui-signal-set": p.Name + ":" + idx,
-		"data-cui-tab-index":  idx,
+		"role": "tab", "id": p.ID + "-tab-" + idx,
+		"aria-selected": strconv.FormatBool(i == p.Active), "tabindex": tabTabIndex(i == p.Active),
 	}
 	if tab.Disabled {
 		own["aria-disabled"] = "true"
-		delete(own, "data-cui-signal-set")
-		delete(own, "data-cui-tab-index")
 	} else {
-		own["href"] = resolveTabHref(tab.Href, "#"+p.ID+"-panel-"+idx)
+		putKV(own, "data-cui-signal-set", p.Name+":"+idx, "data-cui-tab-index", idx, "href", resolveTabHref(tab.Href, "#"+p.ID+"-panel-"+idx))
 	}
 	if p.StateAttrs {
 		own["data-state"] = tabStateAttr(i == p.Active)
@@ -157,8 +136,7 @@ func resolveTabHref(href, fragment string) string {
 	if href == "" {
 		return fragment
 	}
-	href = cleanTabHref(href)
-	trimmed := strings.TrimLeft(href, " \t")
+	trimmed := strings.TrimLeft(cleanTabHref(href), " \t")
 	if trimmed == "" || trimmed == "#" {
 		return fragment
 	}
@@ -214,18 +192,13 @@ func renderTabPanels(p TabsProps, b Box, panelsRenderContent bool) []render.HTML
 func renderTabPanel(p TabsProps, b Box, i int, tab Tab, panelsRenderContent bool) (render.HTML, bool) {
 	idx := strconv.Itoa(i)
 	own := html.Attrs{
-		"role":               "tabpanel",
-		"id":                 p.ID + "-panel-" + idx,
-		"aria-labelledby":    p.ID + "-tab-" + idx,
-		"tabindex":           tabTabIndex(i == p.Active),
+		"role": "tabpanel", "id": p.ID + "-panel-" + idx,
+		"aria-labelledby": p.ID + "-tab-" + idx, "tabindex": tabTabIndex(i == p.Active),
 		"data-cui-tab-index": idx,
 	}
 	if i != p.Active {
-		// until-found lets find-in-page and a fragment link reveal
-		// the panel; the module selects its tab on beforematch. A
-		// disabled tab's panel stays plainly hidden. aria-hidden is
-		// the module's to add: a panel the browser reveals with no
-		// script must not stay hidden from assistive technology.
+		// until-found lets find-in-page and a fragment link reveal the panel;
+		// the module selects its tab on beforematch. A disabled tab's panel stays plainly hidden.
 		if tab.Disabled {
 			Mark(own, "hidden")
 		} else {
@@ -233,10 +206,7 @@ func renderTabPanel(p TabsProps, b Box, i int, tab Tab, panelsRenderContent bool
 		}
 	}
 	vacated := p.VacateHidden && i != p.Active
-	rendersContent := tab.Panel != "" && !vacated
-	if panelsRenderContent && !rendersContent {
-		own = Internal(own)
-	}
+	own = internalIf(panelsRenderContent && (tab.Panel == "" || vacated), own)
 	if vacated {
 		return b.El("div", PartTabPanel, own), true
 	}
@@ -253,16 +223,9 @@ func tabsStashScript(stash map[string]string, panelsRenderContent bool) render.H
 	}
 	enc := strings.ReplaceAll(string(buf), `</`, `<\/`)
 	if panelsRenderContent {
-		return render.Tag("script", html.Attrs{
-			"type":                "application/json",
-			"data-hui-tabs-stash": "true",
-			"data-cui-internal":   "",
-		}, render.HTML(enc))
+		return render.Tag("script", html.Attrs{"type": "application/json", "data-hui-tabs-stash": "true", "data-cui-internal": ""}, render.HTML(enc))
 	}
-	return render.Tag("script", html.Attrs{
-		"type":                "application/json",
-		"data-hui-tabs-stash": "true",
-	}, render.HTML(enc))
+	return render.Tag("script", html.Attrs{"type": "application/json", "data-hui-tabs-stash": "true"}, render.HTML(enc))
 }
 
 func tabTabIndex(active bool) string {
@@ -272,16 +235,9 @@ func tabTabIndex(active bool) string {
 	return "-1"
 }
 
-func cleanTabHref(href string) string {
-	return urlsafe.CleanAnchor(href)
-}
+func cleanTabHref(href string) string { return urlsafe.CleanAnchor(href) }
 
-func safeHref(href string) string {
-	if h := cleanTabHref(href); h != "" {
-		return h
-	}
-	return "#"
-}
+func safeHref(href string) string { return orDefault(cleanTabHref(href), "#") }
 
 func registerSpec_tabs_1() {
 	registerBuiltin(Spec{
@@ -289,28 +245,18 @@ func registerSpec_tabs_1() {
 		Anatomy: []Part{PartRoot, PartTabsNav, PartTab, PartTabsPanel, PartTabPanel},
 		Hooks:   []string{"data-hui-tabs", "data-hui-tabs-state", "data-hui-tabs-vacate", "data-hui-tabs-stash"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
-			return Tabs(TabsProps{Name: "demo", Tabs: []Tab{
-				{Label: "Overview", Panel: render.Text("One")},
-				{Label: "Details", Panel: render.Text("Two")},
-			}, Parts: parts}, s)
+			return Tabs(TabsProps{Name: "demo", Tabs: []Tab{{Label: "Overview", Panel: render.Text("One")}, {Label: "Details", Panel: render.Text("Two")}}, Parts: parts}, s)
 		},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "a signal tab strip",
-				Why:  "one tab is in the tab order and the rest are reached by the arrows; the panels are real content, the inactive ones hidden until found so find-in-page and the fragment hrefs reach them without script",
-				HTML: Tabs(TabsProps{Name: "cfg", Tabs: []Tab{
-					{Label: "General", Panel: render.Text("The general panel.")},
-					{Label: "Secrets", Panel: render.Text("The secrets panel.")},
-				}}, s),
-			}, {
-				Name: "vacated and stateful",
-				Why:  "hidden panels ship empty with their content in the stash the module restores on first show, and every tab carries the state attribute ports pin locators to",
-				HTML: Tabs(TabsProps{Name: "vac", Active: 1, VacateHidden: true, StateAttrs: true, Tabs: []Tab{
-					{Label: "One", Panel: render.Text("First panel.")},
-					{Label: "Two", Panel: render.Text("Second panel.")},
-				}}, s),
-			}}
+			return []Case{
+				specCase("a signal tab strip",
+					"one tab is in the tab order and the rest are reached by the arrows; the panels are real content, the inactive ones hidden until found so find-in-page and the fragment hrefs reach them without script",
+					Tabs(TabsProps{Name: "cfg", Tabs: []Tab{{Label: "General", Panel: render.Text("The general panel.")}, {Label: "Secrets", Panel: render.Text("The secrets panel.")}}}, s)),
+				specCase("vacated and stateful",
+					"hidden panels ship empty with their content in the stash the module restores on first show, and every tab carries the state attribute ports pin locators to",
+					Tabs(TabsProps{Name: "vac", Active: 1, VacateHidden: true, StateAttrs: true, Tabs: []Tab{{Label: "One", Panel: render.Text("First panel.")}, {Label: "Two", Panel: render.Text("Second panel.")}}}, s)),
+			}
 		},
 	})
 }

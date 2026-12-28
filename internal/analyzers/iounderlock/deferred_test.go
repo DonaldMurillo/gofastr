@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/iounderlock"
 	fixture "github.com/DonaldMurillo/gofastr/internal/analyzers/iounderlock/testdata/src/deferred"
+	"golang.org/x/tools/go/analysis/analysistest"
 )
 
 type asyncContextKey struct{}
@@ -70,4 +72,8 @@ func TestSweepDeferredIOAfterUnlock(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("deferred database I/O never ran")
 	}
+}
+
+func TestIOUnderLock(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), iounderlock.Analyzer, "a", "iolib", "deferred")
 }

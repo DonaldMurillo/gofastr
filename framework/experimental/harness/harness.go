@@ -30,7 +30,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/session"
 	sqlitesession "github.com/DonaldMurillo/gofastr/framework/experimental/harness/session/sqlite"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/skill"
-	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/skill/skillmd"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/tool"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/tool/builtins"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/tool/permission"
@@ -86,28 +85,20 @@ var ErrShutdown = errors.New("harness: shut down")
 
 var shutdownDrainTimeout = 10 * time.Second
 
-type sessionRun struct {
-	id      ids.SessionID
-	bus     *engine.Bus
-	cancel  context.CancelFunc
-	persist *persistRun
-}
-
-type persistRun struct {
-	done     chan struct{}
-	mu       sync.Mutex
-	failed   int
-	firstErr error
-}
-
-func (p *persistRun) fail(err error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.failed++
-	if p.firstErr == nil {
-		p.firstErr = err
+type (
+	sessionRun struct {
+		id      ids.SessionID
+		bus     *engine.Bus
+		cancel  context.CancelFunc
+		persist *persistRun
 	}
-}
+	persistRun struct {
+		done     chan struct{}
+		mu       sync.Mutex
+		failed   int
+		firstErr error
+	}
+)
 
 func (p *persistRun) err(session ids.SessionID) error {
 	p.mu.Lock()
@@ -127,97 +118,68 @@ func New(cfg Config) (*Harness, error) {
 		cfg.Logger = logging.New(os.Stderr, logging.LevelInfo)
 	}
 	h := &Harness{
-		Config:  cfg,
-		Logger:  cfg.Logger,
-		Mux:     multiplex.New(),
-		Catalog: resources.NewCatalog(),
+		Config: cfg, Logger: cfg.Logger, Mux: multiplex.New(), Catalog: resources.NewCatalog(),
+		Context: &xcontext.Reader{WorkingDir: cfg.WorkingDir, Sources: cfg.Profile.ContextSources},
+		Tools:   tool.NewRegistry(), Hooks: hook.New(), Perms: permission.New(nil),
 	}
-
-	h.Context = &xcontext.Reader{
-		WorkingDir: cfg.WorkingDir,
-		Sources:    cfg.Profile.ContextSources,
+	h.Hooks.AllowProjectHooks = cfg.AllowProjectHooks
+	h.initSkillsAndPerms(cfg)
+	if err := h.Tools.Register(context.Background(), builtins.Source{EnabledPacks: cfg.Profile.ToolPacks}); err != nil {
+		return nil, fmt.Errorf("harness: register built-in tools: %w", err)
 	}
+	if err := h.initStores(cfg); err != nil {
+		return nil, err
+	}
+	h.Catalog.Tools, h.Catalog.Providers, h.Catalog.Skills = h.Tools, h.Providers, h.Skills.Tier1Catalog
+	return h, nil
+}
 
+func (h *Harness) initSkillsAndPerms(cfg Config) {
 	paths := cfg.SkillSearchPaths
 	if len(paths) == 0 {
-		paths = defaultSkillPaths(cfg)
+		paths = []string{filepath.Join(cfg.XDGConfig, "skills"), filepath.Join(cfg.WorkingDir, ".gofastr", "harness", "skills")}
 	}
 	h.Skills = skill.NewRegistry(paths...)
 	if err := h.Skills.Load(); err != nil {
 		h.Logger.Warn("skill load partial failure", "err", err.Error())
 	}
-
-	h.Tools = tool.NewRegistry()
-	if err := h.Tools.Register(context.Background(), builtins.Source{
-		EnabledPacks: cfg.Profile.ToolPacks,
-	}); err != nil {
-		return nil, fmt.Errorf("harness: register built-in tools: %w", err)
-	}
-
-	h.Perms = permission.New(nil)
 	h.Perms.PersistencePath = filepath.Join(cfg.XDGConfig, "permissions.json")
 	if wd, err := os.Getwd(); err == nil {
 		h.Perms.WorkingDir = wd
 	}
 	if err := h.Perms.LoadPersistentRules(); err != nil {
-		if cfg.Logger != nil {
-			cfg.Logger.Warn("permission persistence: load failed", "err", err)
-		}
+		h.Logger.Warn("permission persistence: load failed", "err", err)
 	}
+}
 
+func (h *Harness) initStores(cfg Config) error {
 	key, err := credstore.DirKey(cfg.XDGConfig, cfg.MachineKey, cfg.CredstorePass)
 	if err != nil {
-		return nil, fmt.Errorf("harness: derive credstore key: %w", err)
+		return fmt.Errorf("harness: derive credstore key: %w", err)
 	}
 	store, err := credstore.OpenDir(cfg.XDGConfig, key)
 	if err != nil {
-		return nil, fmt.Errorf("harness: credstore: %w", err)
+		return fmt.Errorf("harness: credstore: %w", err)
 	}
-	h.Creds = store
-	h.Helper = helper.NewInProcess(store)
+	h.Creds, h.Helper = store, helper.NewInProcess(store)
+	h.Providers = []provider.Provider{
+		&openrouter.Provider{APIKey: providerKey(store, "openrouter", "OPENROUTER_API_KEY")},
+		&zai.Provider{APIKey: providerKey(store, "zai", "ZAI_API_KEY"), CodingPlan: os.Getenv("ZAI_CODING_PLAN") == "1" || os.Getenv("ZAI_CODING_PLAN") == "true"},
+	}
+	if h.Sessions, err = sqlitesession.Open(filepath.Join(cfg.XDGState, "sessions.db")); err != nil {
+		return fmt.Errorf("harness: session store: %w", err)
+	}
+	if h.Memory, err = memory.New(filepath.Join(cfg.XDGState, "memory")); err != nil {
+		return fmt.Errorf("harness: memory: %w", err)
+	}
+	return nil
+}
 
-	or := &openrouter.Provider{}
-	if apiKey, err := store.Get("openrouter", "default"); err == nil {
-		or.APIKey = apiKey
-	} else if envKey := os.Getenv("OPENROUTER_API_KEY"); envKey != "" {
-		or.APIKey = envKey
+func providerKey(store credstore.Store, prov, envVar string) string {
+	if k, err := store.Get(prov, "default"); err == nil {
+		return k
 	}
-	z := &zai.Provider{}
-	if apiKey, err := store.Get("zai", "default"); err == nil {
-		z.APIKey = apiKey
-	} else if envKey := os.Getenv("ZAI_API_KEY"); envKey != "" {
-		z.APIKey = envKey
-	}
-	if v := os.Getenv("ZAI_CODING_PLAN"); v == "1" || v == "true" {
-		z.CodingPlan = true
-	}
-	h.Providers = []provider.Provider{or, z}
-
-	sessPath := filepath.Join(cfg.XDGState, "sessions.db")
-	ss, err := sqlitesession.Open(sessPath)
-	if err != nil {
-		return nil, fmt.Errorf("harness: session store: %w", err)
-	}
-	h.Sessions = ss
-
-	memDir := filepath.Join(cfg.XDGState, "memory")
-	mem, err := memory.New(memDir)
-	if err != nil {
-		return nil, fmt.Errorf("harness: memory: %w", err)
-	}
-	h.Memory = mem
-
-	hk := hook.New()
-	hk.AllowProjectHooks = cfg.AllowProjectHooks
-	h.Hooks = hk
-
-	h.Catalog.Tools = h.Tools
-	h.Catalog.Providers = h.Providers
-	h.Catalog.Skills = func() []skillmd.Tier1 {
-		return h.Skills.Tier1Catalog()
-	}
-
-	return h, nil
+	return os.Getenv(envVar)
 }
 
 // CreateSession starts an engine for prov and model whose events are persisted, and returns its SessionID; after Shutdown has begun it returns ErrShutdown.
@@ -229,12 +191,9 @@ func (h *Harness) CreateSession(prov provider.Provider, model string) (ids.Sessi
 	}
 	session := ids.NewSessionID()
 	bus := engine.NewBus(session)
-	permMW := engine.PermissionMiddleware(bus, h.Perms, h.Mux, session, 0)
-	disp := engine.NewDispatcher(bus, h.Tools, permMW)
+	disp := engine.NewDispatcher(bus, h.Tools, engine.PermissionMiddleware(bus, h.Perms, h.Mux, session, 0))
 	e := engine.NewEngine(session, bus, prov, model, disp)
-	e.Middleware = h.buildRequestMiddleware(session)
-	e.Tools = h.toolSchemas()
-
+	e.Middleware, e.Tools = h.buildRequestMiddleware(), h.toolSchemas()
 	h.Mux.RegisterEngine(e)
 	h.Catalog.RegisterEngine(e)
 
@@ -244,10 +203,19 @@ func (h *Harness) CreateSession(prov provider.Provider, model string) (ids.Sessi
 		bus.SetLog(h.Sessions)
 	}
 	pr := &persistRun{done: make(chan struct{})}
-	go h.persistLoop(ctx, ch, pr)
-
+	go func() {
+		defer close(pr.done)
+		for env := range ch {
+			if err := h.appendEventGuarded(ctx, env); err != nil {
+				pr.mu.Lock()
+				if pr.failed++; pr.firstErr == nil {
+					pr.firstErr = err
+				}
+				pr.mu.Unlock()
+			}
+		}
+	}()
 	h.sessionRuns = append(h.sessionRuns, sessionRun{id: session, bus: bus, cancel: cancel, persist: pr})
-
 	return session, nil
 }
 
@@ -256,30 +224,24 @@ func (h *Harness) toolSchemas() []provider.ToolSchema {
 		return nil
 	}
 	tools := h.Tools.List()
-	out := make([]provider.ToolSchema, 0, len(tools))
-	for _, t := range tools {
-		out = append(out, provider.ToolSchema{
-			Name:        t.Name(),
-			Description: t.Description(),
-			InputSchema: t.InputSchema(),
-		})
+	out := make([]provider.ToolSchema, len(tools))
+	for i, t := range tools {
+		out[i] = provider.ToolSchema{Name: t.Name(), Description: t.Description(), InputSchema: t.InputSchema()}
 	}
 	return out
 }
 
-func (h *Harness) buildRequestMiddleware(_ ids.SessionID) []engine.RequestMiddleware {
-	mws := []engine.RequestMiddleware{
-		engine.SystemPromptMiddleware(h.Config.Profile.PromptHeader),
-	}
+func (h *Harness) buildRequestMiddleware() []engine.RequestMiddleware {
+	mws := []engine.RequestMiddleware{engine.SystemPromptMiddleware(h.Config.Profile.PromptHeader)}
 	if h.Context != nil {
-		mws = append(mws, engine.ContextInjectionMiddleware(func(ctx context.Context) []engine.ContextSection {
+		mws = append(mws, engine.ContextInjectionMiddleware(func(context.Context) []engine.ContextSection {
 			sections, err := h.Context.Read()
 			if err != nil {
 				return nil
 			}
-			var out []engine.ContextSection
-			for _, s := range sections {
-				out = append(out, engine.ContextSection{Name: s.Source, Content: s.Body})
+			out := make([]engine.ContextSection, len(sections))
+			for i, s := range sections {
+				out[i] = engine.ContextSection{Name: s.Source, Content: s.Body}
 			}
 			return out
 		}))
@@ -287,20 +249,10 @@ func (h *Harness) buildRequestMiddleware(_ ids.SessionID) []engine.RequestMiddle
 	return mws
 }
 
-func (h *Harness) persistLoop(ctx context.Context, ch <-chan control.EventEnvelope, pr *persistRun) {
-	defer close(pr.done)
-	for env := range ch {
-		if err := h.appendEventGuarded(ctx, env); err != nil {
-			pr.fail(err)
-		}
-	}
-}
-
 func (h *Harness) appendEventGuarded(ctx context.Context, env control.EventEnvelope) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			slog.Error("harness: session store AppendEvent panicked; event dropped",
-				"session", env.Session, "kind", env.Kind, "panic", textsafe.Recovered(r))
+			slog.Error("harness: session store AppendEvent panicked; event dropped", "session", env.Session, "kind", env.Kind, "panic", textsafe.Recovered(r))
 			err = errors.New("session store AppendEvent panicked")
 		}
 	}()
@@ -325,25 +277,8 @@ func (h *Harness) Shutdown() error {
 	defer limit.Stop()
 	expired := false
 	for _, r := range runs {
-		if r.persist == nil {
-			continue
-		}
-		if !expired {
-			select {
-			case <-r.persist.done:
-			case <-limit.C:
-				expired = true
-			}
-		}
-		if expired {
-			select {
-			case <-r.persist.done:
-			default:
-				errs = append(errs, fmt.Errorf("harness: session %s: persist loop still writing after %s; later events not persisted", r.id, shutdownDrainTimeout))
-			}
-		}
-		if err := r.persist.err(r.id); err != nil {
-			errs = append(errs, err)
+		if r.persist != nil {
+			errs = append(errs, waitPersist(r, limit.C, &expired))
 		}
 	}
 	for _, r := range runs {
@@ -357,21 +292,25 @@ func (h *Harness) Shutdown() error {
 			h.Catalog.UnregisterEngine(r.id)
 		}
 	}
-
 	if h.Sessions != nil {
-		if err := h.Sessions.Close(); err != nil {
-			errs = append(errs, err)
-		}
+		errs = append(errs, h.Sessions.Close())
 	}
-	if err := errors.Join(errs...); err != nil {
-		return err
-	}
-	return nil
+	return errors.Join(errs...)
 }
 
-func defaultSkillPaths(cfg Config) []string {
-	return []string{
-		filepath.Join(cfg.XDGConfig, "skills"),
-		filepath.Join(cfg.WorkingDir, ".gofastr", "harness", "skills"),
+func waitPersist(r sessionRun, deadline <-chan time.Time, expired *bool) error {
+	if !*expired {
+		select {
+		case <-r.persist.done:
+			return r.persist.err(r.id)
+		case <-deadline:
+			*expired = true
+		}
+	}
+	select {
+	case <-r.persist.done:
+		return r.persist.err(r.id)
+	default:
+		return errors.Join(fmt.Errorf("harness: session %s: persist loop still writing after %s; later events not persisted", r.id, shutdownDrainTimeout), r.persist.err(r.id))
 	}
 }

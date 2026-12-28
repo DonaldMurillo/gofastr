@@ -73,9 +73,7 @@ type LocalCAConfig struct {
 }
 
 // WithTLS serves HTTPS. Equivalent to setting AppConfig.TLS.
-func WithTLS(cfg TLSConfig) AppOption {
-	return func(a *App) { a.Config.TLS = &cfg }
-}
+func WithTLS(cfg TLSConfig) AppOption { return func(a *App) { a.Config.TLS = &cfg } }
 
 func tlsConfigFromEnv() (*TLSConfig, error) {
 	names := os.Getenv("GOFASTR_TLS_DOMAINS")
@@ -111,20 +109,14 @@ func WithHTTPProtocols(p http.Protocols) AppOption {
 	return func(a *App) { a.Config.HTTPProtocols = &p }
 }
 
-func (a *App) urlScheme() string {
-	if a.Config.TLS != nil {
-		return "https"
-	}
-	return "http"
-}
+func (a *App) urlScheme() string { return boolLabel(a.Config.TLS != nil, "https", "http") }
 
 func (a *App) serverTLSConfig() (*tls.Config, error) {
 	c := a.Config.TLS
 	if c == nil {
 		return nil, a.tlsEnvErr
 	}
-	files := c.CertFile != "" || c.KeyFile != ""
-	sources := 0
+	files, sources := c.CertFile != "" || c.KeyFile != "", 0
 	for _, set := range []bool{files, c.AutoCert != nil, c.Config != nil, c.LocalCA != nil} {
 		if set {
 			sources++
@@ -167,10 +159,8 @@ func tlsFromAutoCert(ac *AutoCertConfig) (*tls.Config, error) {
 		return nil, errors.New("framework: TLS AutoCert needs CacheDir")
 	}
 	m := &autocert.Manager{
-		Prompt:     autocert.AcceptTOS,
-		HostPolicy: autocert.HostWhitelist(ac.Domains...),
-		Cache:      autocert.DirCache(ac.CacheDir),
-		Email:      ac.Email,
+		Prompt: autocert.AcceptTOS, HostPolicy: autocert.HostWhitelist(ac.Domains...),
+		Cache: autocert.DirCache(ac.CacheDir), Email: ac.Email,
 	}
 	if ac.DirectoryURL != "" {
 		m.Client = &acme.Client{DirectoryURL: ac.DirectoryURL}

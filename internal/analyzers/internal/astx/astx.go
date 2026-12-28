@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"go/types"
 	"iter"
+	"maps"
 	"strings"
 	"unicode"
 
@@ -84,17 +85,24 @@ func CalleeFunc(pass *analysis.Pass, fun ast.Expr) (*types.Func, bool) {
 // FuncDecls indexes package functions and methods with bodies by their
 // objects.
 func FuncDecls(pass *analysis.Pass) map[*types.Func]*ast.FuncDecl {
-	decls := map[*types.Func]*ast.FuncDecl{}
-	for _, f := range pass.Files {
-		for _, d := range f.Decls {
-			if fd, ok := d.(*ast.FuncDecl); ok && fd.Body != nil {
-				if fn, ok := pass.TypesInfo.Defs[fd.Name].(*types.Func); ok {
-					decls[fn] = fd
+	return maps.Collect(EachFuncDecl(pass))
+}
+
+// EachFuncDecl yields every function with a body in file order, for a walk whose answer depends on it.
+func EachFuncDecl(pass *analysis.Pass) iter.Seq2[*types.Func, *ast.FuncDecl] {
+	return func(yield func(*types.Func, *ast.FuncDecl) bool) {
+		for _, f := range pass.Files {
+			for _, d := range f.Decls {
+				fd, ok := d.(*ast.FuncDecl)
+				if !ok || fd.Body == nil {
+					continue
+				}
+				if fn, ok := pass.TypesInfo.Defs[fd.Name].(*types.Func); ok && !yield(fn, fd) {
+					return
 				}
 			}
 		}
 	}
-	return decls
 }
 
 // DeferredBodies yields bodies reached by defers in the selected files.

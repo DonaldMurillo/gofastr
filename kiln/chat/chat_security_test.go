@@ -3,13 +3,18 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"html"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework"
@@ -920,5 +925,740 @@ func TestToolCallIDsUnpredictable(t *testing.T) {
 				t.Errorf("tool_call CallID %q is not c<32 hex> (16 bytes of crypto/rand): mint call ids from crypto/rand, not the clock", p.CallID)
 			}
 		}
+	}
+}
+
+// sfsReq names the browser inputs crossSite reads. Empty origin/sfs
+// omits the header (non-browser transport); empty host keeps the
+// loopback server host.
+type sfsReq struct {
+	host   string
+	origin string
+	sfs    string
+}
+
+// sfsDo drives the mounted CSRF test world (l.ServeHTTP, both the
+// Server.Mount and MountPanel surfaces) with full control over Host,
+// Origin, and Sec-Fetch-Site — exactly the three inputs crossSite
+// reads. POSTs are no-preflight text/plain, the same browser shape
+// csrfPost documents.
+func sfsDo(t *testing.T, l *live.Live, method, path, body string, rq sfsReq) *httptest.ResponseRecorder {
+	t.Helper()
+	if rq.host == "" {
+		rq.host = "localhost:8765"
+	}
+	req := httptest.NewRequest(method, "http://"+rq.host+path, strings.NewReader(body))
+	req.Host = rq.host
+	if rq.origin != "" {
+		req.Header.Set("Origin", rq.origin)
+	}
+	if rq.sfs != "" {
+		req.Header.Set("Sec-Fetch-Site", rq.sfs)
+	}
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "text/plain")
+	}
+	rec := httptest.NewRecorder()
+	l.ServeHTTP(rec, req)
+	return rec
+}
+
+// proposePlan seeds one pending destructive plan, the card a human
+// is supposed to eyeball before approve_plan runs.
+func proposePlan(t *testing.T, tools *protocol.Tools, id string) {
+	t.Helper()
+	proposeStrictPlan(t, tools, id)
+}
+
+// Pins: a "same-site" Sec-Fetch-Site value is not proof of same-origin.
+// The site computation excludes ports, so a page on ANY sibling port of the
+// kiln host is same-site while its Origin still names a different origin.
+// The repo convention (pinned: battery/auth core.go rejectCrossSiteForm →
+// TestLogoutRejectsSameSiteSiblingOrigin; battery/admin csrf.go →
+// TestRbacGrantRefusesCrossSitePost) treats "same-site" as unproven and falls
+// through to the Origin↔Host comparison, which includes ports and refuses.
+// battery/setup's copy is this round's sibling red arm
+// (TestSetupRedSameSiteOriginRefused); this is the kiln library copy.
+// Surfaces: kiln/chat/csrf.go::crossSite (:85-90) — the switch trusts
+// "same-site" BEFORE any Origin compare — via sameOriginOnly (:27-35) over
+// Server.Mount's POST routes (/kiln/tool/{name} incl. approve_plan,
+// /kiln/chat/message) and MountPanel's five RPC routes (panel.go :89-93).
+// Finding: a page at http://localhost:3000 (sibling port of the kiln bind
+// localhost:8765) POSTs approve_plan with Sec-Fetch-Site: same-site and
+// Origin: http://localhost:3000; crossSite returns false at the switch, the
+// Origin compare never runs, and the destructive plan is approved without the
+// human seeing the card. Recon executed 200/Approved=true on both routes.
+// The shipped binary is covered only by cmd/kiln's outer originGuard;
+// csrf.go's own doc (:52) pins "Mount is a library surface", so the guard
+// must hold unwrapped.
+// Fix direction: drop "same-site" from crossSite's trusted case and let it
+// fall through to the Origin↔Host comparison ("same-origin"/"none" stay
+// trusted, "cross-site" stays refused), matching rejectCrossSiteForm.
+func TestCSRFSameSiteFallsThrough(t *testing.T) {
+	l, tools := newCSRFTestServer(t)
+	for _, id := range []string{"ss-tool", "ss-panel", "ss-agent", "ss-self"} {
+		proposePlan(t, tools, id)
+	}
+
+	// Attack legs: browser-accurate headers for a page served from a
+	// sibling PORT of the panel's own host. Sec-Fetch-Site: same-site is
+	// the honest browser value (ports don't count for site computation);
+	// the Origin compare that would catch the port difference never runs.
+	legs := []struct{ name, path, planID string }{
+		{"tool route", "/kiln/tool/approve_plan", "ss-tool"},
+		{"panel route", "/kiln/panel/approve_plan", "ss-panel"},
+	}
+	for _, leg := range legs {
+		rec := sfsDo(t, l, http.MethodPost, leg.path,
+			`{"plan_id":"`+leg.planID+`"}`,
+			sfsReq{host: "localhost:8765", origin: "http://localhost:3000", sfs: "same-site"})
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("SECURITY: [kiln-csrf-samesite] %s accepted the sibling-port approve (Sec-Fetch-Site: same-site, Origin: http://localhost:3000, Host: localhost:8765): status %d, body %.200s — crossSite trusts \"same-site\" before the Origin↔Host compare, and same-site excludes ports, so a page on any sibling port of the kiln host drives every state-changing route; battery/auth rejectCrossSiteForm (TestLogoutRejectsSameSiteSiblingOrigin) and battery/admin (TestRbacGrantRefusesCrossSitePost) pin the fall-through convention this guard diverges from",
+				leg.name, rec.Code, rec.Body.String())
+		}
+		if planApproved(l, leg.planID) {
+			t.Errorf("SECURITY: [kiln-csrf-samesite] sibling-port POST approved plan %s on the %s (status %d, body %.200s) — the plan gate's human approval was bypassed by a page the Origin compare would have refused",
+				leg.planID, leg.name, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Controls: green today AND after the fall-through fix — they pin the
+	// caller classes the guard must keep refusing / serving.
+	if rec := csrfPost(t, l, "/kiln/tool/approve_plan", `{"plan_id":"ss-ctl-pin"}`); rec.Code != http.StatusForbidden {
+		t.Errorf("control broken: no-Fetch-Metadata cross-origin POST (Origin https://evil.example) got %d, want 403 — TestPOSTRoutesRejectCrossOrigin's pin must hold in this world", rec.Code)
+	}
+	rec := sfsDo(t, l, http.MethodPost, "/kiln/tool/approve_plan", `{"plan_id":"ss-agent"}`, sfsReq{})
+	if rec.Code != http.StatusOK || !planApproved(l, "ss-agent") {
+		t.Errorf("control broken: no-Origin POST (agent transport, plan_gate_test.go's contract) got %d approved=%v, want 200/true: %.200s",
+			rec.Code, planApproved(l, "ss-agent"), rec.Body.String())
+	}
+	rec = sfsDo(t, l, http.MethodPost, "/kiln/tool/approve_plan", `{"plan_id":"ss-self"}`,
+		sfsReq{origin: "http://localhost:8765", sfs: "same-origin"})
+	if rec.Code != http.StatusOK || !planApproved(l, "ss-self") {
+		t.Errorf("control broken: same-origin POST (operator panel) got %d approved=%v, want 200/true: %.200s",
+			rec.Code, planApproved(l, "ss-self"), rec.Body.String())
+	}
+}
+
+// CONTRACT-QUESTION: the shipped cmd/kiln binary wraps this surface in an
+// outer originGuard that pins the Host, so there is no shipped-binary
+// exploit; the claim is library-level. csrf.go's own doc pins "Mount is
+// a library surface" (unwrapped mounting is supported), and the read
+// routes' wrapper (now the same sameOriginOnly) applies this exact pin
+// for the same stated reason. This asserts the write guard's
+// self-sufficiency and intra-file consistency.
+// Property: the POST guard applies the loopback Host pin its read
+// sibling applies. DNS rebinding arrives same-origin: after the rebind
+// the attacker's page and the listener agree on the attacker-named
+// Host, so every Origin↔Host comparison passes and only a Host pin
+// refuses it — csrf.go's own words ("only a Host pin refuses it"),
+// pinned by TestReadRoutesRefuseCrossSiteSub's "rebound Host with
+// matching Origin" case.
+// Surfaces: kiln/chat/csrf.go::sameOriginOnly — at the time of the
+// finding it checked crossSite only, never r.Host — over the
+// Server.Mount POST routes and MountPanel's five RPC routes.
+// Finding: a rebound page POSTs /kiln/tool/approve_plan with Host+Origin
+// evil.test:8765 and Sec-Fetch-Site: same-origin (honest browser values
+// post-rebind); sameOriginOnly waves it through and the destructive plan is
+// approved, while the read arm refuses the identical request on /kiln/world.
+// Recon executed 200/Approved on the POST beside a 403 on the GET.
+// Fix direction: sameOriginOnly gains the Host-pin check — Origin
+// present + non-loopback r.Host → 403 — keeping no-Origin callers (agent
+// transport, curl) untouched. (readGuard, the former byte-identical
+// read twin, was folded into sameOriginOnly in the 2026-09 dedupe.)
+func TestCSRFWriteGuardHostPinned(t *testing.T) {
+	l, tools := newCSRFTestServer(t)
+	for _, id := range []string{"hb-tool", "hb-agent"} {
+		proposePlan(t, tools, id)
+	}
+
+	// Attack leg: DNS-rebinding shape. Host and Origin agree on the
+	// attacker's name and Sec-Fetch-Site is honestly "same-origin", so
+	// only a Host pin can refuse it — the pin the write guard lacks.
+	rec := sfsDo(t, l, http.MethodPost, "/kiln/tool/approve_plan", `{"plan_id":"hb-tool"}`,
+		sfsReq{host: "evil.test:8765", origin: "http://evil.test:8765", sfs: "same-origin"})
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("SECURITY: [kiln-csrf-write-hostpin] rebind-Host approve_plan (Host+Origin evil.test:8765, Sec-Fetch-Site: same-origin) got status %d, body %.200s — sameOriginOnly never checks r.Host while its read arm refuses this exact request (\"Only a Host pin refuses it\", TestReadRoutesRefuseCrossSiteSub), so a rebound page silently approves the destructive plan the read arm won't even let it see",
+			rec.Code, rec.Body.String())
+	}
+	if planApproved(l, "hb-tool") {
+		t.Errorf("SECURITY: [kiln-csrf-write-hostpin] rebind-Host POST approved plan hb-tool (status %d, body %.200s) — the write guard admits the DNS-rebinding caller its read sibling refuses; the plan gate's human approval was bypassed",
+			rec.Code, rec.Body.String())
+	}
+
+	// Controls: the read arm's pin holds (green today and post-fix), and
+	// the agent transport keeps working.
+	if rec := sfsDo(t, l, http.MethodGet, "/kiln/world", "",
+		sfsReq{host: "evil.test:8765", origin: "http://evil.test:8765", sfs: "same-origin"}); rec.Code != http.StatusForbidden {
+		t.Errorf("control broken: rebind-Host GET /kiln/world got %d, want 403 — TestReadRoutesRefuseCrossSiteSub's Host pin must hold", rec.Code)
+	}
+	rec = sfsDo(t, l, http.MethodPost, "/kiln/tool/approve_plan", `{"plan_id":"hb-agent"}`, sfsReq{})
+	if rec.Code != http.StatusOK || !planApproved(l, "hb-agent") {
+		t.Errorf("control broken: loopback no-Origin POST (agent transport) got %d approved=%v, want 200/true: %.200s",
+			rec.Code, planApproved(l, "hb-agent"), rec.Body.String())
+	}
+}
+
+// Pins: no credential value in any session state the chat server
+// hands out. serveToolDispatch journals tool-call Args VERBATIM into
+// ChatEvent.Call.Args (journaledTools includes set_app_config), so a
+// credentialed db_url/jwt_secret parks in sess.Chat; the chat-bearing
+// GET surfaces emit session.chat with NO redaction — world.Redacted
+// masks only the world-IR arm (the sibling world_dsn red test pins that
+// arm; this is the chat-envelope arm).
+// Surfaces: kiln/chat/server.go::serveToolDispatch :416-433, serveWorld
+// :358-385 ("session":{"chat": sess.Chat} verbatim), serveStatus
+// :325-349 (?fields=chat whole slice, ?fields=recent tail).
+// Finding (verified by execution): POST /kiln/tool/set_app_config with
+// db_url postgres://kiln:dsn-canary@... and auth jwt_secret jwt-canary
+// leaves both canaries in /kiln/world (session arm),
+// /kiln/status?fields=chat and ?fields=recent. Threat: a local process
+// or a DNS-rebinding page (same-Host rebind passes the cross-site gate
+// by design) reads the credential in full.
+// Fix direction: mask credential-shaped values (dsnHasSecret-style
+// db_url, jwt_secret, seed_password) in the journaled tool-call
+// envelope — or at the chat-bearing GET emission sites — leaving benign
+// config fields (name, api_prefix) visible so the timeline stays
+// diagnosable; do not blank the whole Args map.
+
+func TestKilnChatEnvelopeMasksCreds(t *testing.T) {
+	d, cleanup, err := db.EphemeralSQLite("kiln-envelope-red")
+	if err != nil {
+		t.Fatal("setup broken: EphemeralSQLite:", err)
+	}
+	t.Cleanup(cleanup)
+	factory := func() *framework.App { return framework.NewApp(framework.WithDB(d)) }
+	l, err := live.New(journal.NewMemory(), factory)
+	if err != nil {
+		t.Fatal("setup broken: live.New:", err)
+	}
+	tools := protocol.New(l)
+	srv := New(l, tools)
+	srv.Mount(l.Aux())
+
+	const dsnCanary = "dsn-canary-0123456789"
+	const jwtCanary = "jwt-canary-9876543210"
+
+	// The HTTP dispatcher is the envelope surface: serveToolDispatch
+	// journals the args map verbatim before dispatch (protocol.Tools
+	// does not journal, so driving it would skip the finding).
+	body := `{"config":{"name":"envelope-red","api_prefix":"envred","db_driver":"postgres","db_url":"postgres://kiln:` +
+		dsnCanary + `@db.internal:5432/prod","auth":{"enabled":true,"jwt_secret":"` + jwtCanary + `"}}}`
+	req := httptest.NewRequest(http.MethodPost, "/kiln/tool/set_app_config", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	l.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("setup broken: POST /kiln/tool/set_app_config → %d: %s", rec.Code, rec.Body.String())
+	}
+
+	for _, target := range []string{
+		"/kiln/world",
+		"/kiln/status?fields=chat",
+		"/kiln/status?fields=recent",
+	} {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		rec := httptest.NewRecorder()
+		l.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("setup broken: GET %s → %d: %s", target, rec.Code, rec.Body.String())
+		}
+		got := rec.Body.String()
+		if strings.Contains(got, dsnCanary) || strings.Contains(got, jwtCanary) {
+			t.Errorf("SECURITY: [kiln-envelope-credential-leak] GET %s handed out the set_app_config credential verbatim (dsn=%s jwt=%s): serveToolDispatch journals tool-call Args into ChatEvent.Call.Args and every chat-bearing GET emits sess.Chat unredacted — world.Redacted covers only the world-IR arm. A local process or a same-Host DNS-rebinding page reads the credential in full: %.600s", target, dsnCanary, jwtCanary, got)
+		}
+		// Positive control: masking must be credential-shaped, not a
+		// blanked envelope — the benign config fields the same tool
+		// call carried stay visible so the timeline remains
+		// diagnosable.
+		if !strings.Contains(got, "envelope-red") || !strings.Contains(got, "envred") {
+			t.Errorf("SECURITY: [kiln-envelope-credential-leak] GET %s lost the benign config fields (name envelope-red / api_prefix envred) from the tool-call envelope: the fix must mask credential-shaped values only, not blank Args: %.600s", target, got)
+		}
+	}
+}
+
+// TestKilnChatPanelSummaryMasksCreds is the surface extension of
+// kiln-envelope-credential-leak onto the PANEL rendering surfaces: the
+// chat-bearing GET legs stay pinned by TestKilnChatEnvelopeMasksCreds,
+// so a fix landing on the GET emission flips only its own test.
+//
+// Property: no credential value reaches the rendered panel rows.
+// Surfaces: kiln/chat/panel.go renderChatEvent :807-810 — the tool_call
+// row embeds summarizeArgs(e.Call.Args), whose fallback previews the FIRST
+// 80 BYTES of the args JSON verbatim; summarizeWorldEdit (:1133) feeds the
+// journaled set_app_config payload through the same summarizeArgs.
+// serveToolDispatch journals Args verbatim (server.go:416-433), so a
+// credentialed db_url / jwt_secret parks in the row preview.
+// Finding (probe, round 5): after POST /kiln/tool/set_app_config the
+// rendered log shows the 'jwt-canary' and 'dsn-canary' fragments through
+// the 80-byte preview. Threat: anyone who can read the panel HTML (local
+// process, same-Host rebinding page) reads the credential prefix.
+// Fix direction: mask credential-shaped values (dsn-with-password
+// db_url, jwt_secret) before previewing args in summarizeArgs /
+// summarizeWorldEdit, leaving benign fields (name, api_prefix) visible so
+// rows stay diagnosable.
+func TestKilnChatPanelSummaryMasksCreds(t *testing.T) {
+	d, cleanup, err := db.EphemeralSQLite("kiln-panel-red")
+	if err != nil {
+		t.Fatal("setup broken: EphemeralSQLite:", err)
+	}
+	t.Cleanup(cleanup)
+	factory := func() *framework.App { return framework.NewApp(framework.WithDB(d)) }
+	l, err := live.New(journal.NewMemory(), factory)
+	if err != nil {
+		t.Fatal("setup broken: live.New:", err)
+	}
+	tools := protocol.New(l)
+	srv := New(l, tools)
+	srv.Mount(l.Aux())
+
+	const dsnCanary = "dsn-canary-7f3d"
+	const jwtCanary = "jwt-canary-9e2c"
+
+	// Each credentialed config is shaped so its canary lands inside
+	// summarizeArgs's 80-byte preview (map keys re-encode sorted:
+	// auth first, db_driver/db_url before name).
+	post := func(body string) {
+		req := httptest.NewRequest(http.MethodPost, "/kiln/tool/set_app_config", strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		l.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("setup broken: POST /kiln/tool/set_app_config → %d: %s", rec.Code, rec.Body.String())
+		}
+	}
+	post(`{"config":{"auth":{"enabled":true,"jwt_secret":"` + jwtCanary + `"},"name":"panel-red-a"}}`)
+	post(`{"config":{"db_driver":"postgres","db_url":"postgres://kiln:` + dsnCanary + `@db.internal:5432/prod","name":"panel-red-b"}}`)
+	// Benign control row: its fields must stay visible after any fix.
+	post(`{"config":{"name":"panel-red","api_prefix":"panelred"}}`)
+
+	// Render the log exactly as the panel does: chat rows (tool_call
+	// envelopes) via renderChatEvent, world_edit rows via
+	// summarizeWorldEdit.
+	pe := &panelEnv{live: l, tools: tools}
+	var rows string
+	l.ReadSession(func(sess *journal.Session) { rows = pe.logHTMLForCurrentLocked(sess) })
+
+	if strings.Contains(rows, dsnCanary) || strings.Contains(rows, jwtCanary) {
+		t.Errorf("SECURITY: [kiln-panel-credential-leak] the rendered panel rows hand out the set_app_config credential through the args preview (dsn=%s jwt=%s): renderChatEvent embeds summarizeArgs(e.Call.Args) whose fallback previews the first 80 bytes of the journaled args verbatim (panel.go:807-810), and summarizeWorldEdit feeds the journaled set_app_config payload through the same path — mask credential-shaped values before previewing: %.600s", dsnCanary, jwtCanary, rows)
+	}
+	// Positive control: masking must be credential-shaped, not a blanked
+	// row — the benign fields the same tool calls carried stay visible.
+	if !strings.Contains(rows, "panel-red") || !strings.Contains(rows, "set_app_config") {
+		t.Errorf("SECURITY: [kiln-panel-credential-leak] positive control: benign row fields (tool name set_app_config, config name panel-red) must stay visible in the rendered rows: %.600s", rows)
+	}
+}
+
+// The panel's world_edit row previews the journaled payload; an integer
+// past 2^53 in it (a field default here) shows the digits the edit
+// carried, not 9007199254740992.
+func TestPanelEditRowKeepsBigIntegers(t *testing.T) {
+	const exact, rounded = "9007199254740993", "9007199254740992"
+	d, cleanup, err := db.EphemeralSQLite("kiln-panel-bigint")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cleanup)
+	l, err := live.New(journal.NewMemory(), func() *framework.App { return framework.NewApp(framework.WithDB(d)) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := protocol.New(l)
+	if res := tools.AddEntity(t.Context(), protocol.AddEntityArgs{Entity: &world.Entity{
+		Name: "items", Fields: []world.Field{{Name: "n", Type: "int"}},
+	}}); !res.OK {
+		t.Fatalf("add_entity: %+v", res)
+	}
+	if res := tools.AddField(t.Context(), protocol.AddFieldArgs{Entity: "items", Field: world.Field{
+		Name: "m", Type: "int", Default: json.Number(exact),
+	}}); !res.OK {
+		t.Fatalf("add_field: %+v", res)
+	}
+
+	pe := &panelEnv{live: l, tools: tools}
+	var rows string
+	l.ReadSession(func(sess *journal.Session) { rows = pe.logHTMLForCurrentLocked(sess) })
+	if strings.Contains(rows, rounded) || !strings.Contains(rows, exact) {
+		t.Errorf("add_field row previews the default as %s, want %s: %.600s", rounded, exact, rows)
+	}
+}
+
+// A summary cut to fit the row ends between characters.
+func TestPanelSummaryCutsBetweenCharacters(t *testing.T) {
+	for pad := range 4 {
+		got := summarizeArgs(map[string]any{"text": strings.Repeat("a", pad) + strings.Repeat("日", 60)})
+		if !utf8.ValidString(got) || !strings.Contains(got, "日") || len(got) > 100 {
+			t.Errorf("pad %d: summary %q is not whole characters within the row", pad, got)
+		}
+	}
+}
+
+// TestKilnEventsSeatCapped: 17 concurrent anonymous GET /.kiln/events
+// (no Origin header — the caller class the origin gate is documented to pass).
+// At most 16 may be admitted; the 17th must be refused at connect or
+// displace the oldest. A cross-site control leg proves the requests run
+// through the mounted origin gate, not around it.
+type seatCapResult struct {
+	admitted bool
+	status   int
+}
+
+func dialKilnEventStream(ctx context.Context, ts *httptest.Server, results chan<- seatCapResult, done chan<- struct{}) {
+	defer func() { done <- struct{}{} }()
+	req, rerr := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/.kiln/events", nil)
+	if rerr != nil {
+		results <- seatCapResult{}
+		return
+	}
+	resp, rerr := ts.Client().Do(req)
+	if rerr != nil {
+		results <- seatCapResult{}
+		return
+	}
+	admitted := resp.StatusCode == http.StatusOK &&
+		strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream")
+	results <- seatCapResult{admitted: admitted, status: resp.StatusCode}
+	if !admitted {
+		resp.Body.Close()
+		return
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+}
+
+func verifyKilnEventsCrossSiteControl(t *testing.T, ctx context.Context, ts *httptest.Server) {
+	t.Helper()
+	ctrlReq, cerr := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/.kiln/events", nil)
+	if cerr != nil {
+		t.Fatal("setup broken: control request:", cerr)
+	}
+	ctrlReq.Header.Set("Sec-Fetch-Site", "cross-site")
+	ctrlReq.Header.Set("Origin", "https://evil.example.com")
+	cresp, cerr := ts.Client().Do(ctrlReq)
+	if cerr != nil {
+		t.Fatal("setup broken: cross-site control request:", cerr)
+	}
+	cresp.Body.Close()
+	if cresp.StatusCode != http.StatusForbidden {
+		t.Fatalf("setup broken: cross-site GET /.kiln/events = %d, want 403 (origin-gate leg)", cresp.StatusCode)
+	}
+}
+
+func TestKilnEventsSeatCapped(t *testing.T) {
+	d, cleanup, err := db.EphemeralSQLite("kiln-events-seats-red")
+	if err != nil {
+		t.Fatal("setup broken: EphemeralSQLite:", err)
+	}
+	t.Cleanup(cleanup)
+	factory := func() *framework.App { return framework.NewApp(framework.WithDB(d)) }
+	l, err := live.New(journal.NewMemory(), factory)
+	if err != nil {
+		t.Fatal("setup broken: live.New:", err)
+	}
+	tools := protocol.New(l)
+	srv := New(l, tools)
+	srv.Mount(l.Aux())
+	ts := httptest.NewServer(l)
+	t.Cleanup(ts.Close)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	const seats = 16 // core/stream seats.go defaultSeatsPerPrincipal
+	const dials = seats + 1
+
+	results := make(chan seatCapResult, dials)
+	done := make(chan struct{}, dials)
+	for range dials {
+		go dialKilnEventStream(ctx, ts, results, done)
+	}
+
+	admitted := 0
+	verdict := time.After(5 * time.Second)
+	for resolved := 0; resolved < dials; resolved++ {
+		select {
+		case r := <-results:
+			if r.admitted {
+				admitted++
+			}
+		case <-verdict:
+			t.Fatalf("setup broken: only %d of %d streams reached a connect verdict within 5s", resolved, dials)
+		}
+	}
+
+	if admitted > seats {
+		t.Errorf("SECURITY: [kiln-events-seats] %d concurrent anonymous streams on GET /.kiln/events were admitted (bound %d): ServeSSE does no per-principal seat accounting, so one Origin-less caller holds a goroutine plus a buffered channel per dial for as long as it cares to hold them (probe: 64/64 admitted, goroutines 7 -> 324)", admitted, seats)
+	}
+	if dials-admitted < 1 {
+		t.Errorf("SECURITY: [kiln-events-seats] every one of %d anonymous dials was admitted — the (seats+1)th stream must be refused at connect (429) or displace the oldest, the seats.go SeatOverflowPolicy contract every other stream surface in the tree already implements", dials)
+	}
+
+	verifyKilnEventsCrossSiteControl(t, ctx, ts)
+
+	cancel()
+	join := time.After(5 * time.Second)
+	for range dials {
+		select {
+		case <-done:
+		case <-join:
+			return // bounded; the t.Cleanup(cancel) re-covers stragglers
+		}
+	}
+}
+
+func TestKilnJSONNoStore(t *testing.T) {
+	d, cleanup, err := db.EphemeralSQLite("kiln-cc-red")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cleanup)
+	factory := func() *framework.App { return framework.NewApp(framework.WithDB(d)) }
+	l, err := live.New(journal.NewMemory(), factory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := protocol.New(l)
+	res := tools.SetAppConfig(context.Background(), protocol.SetAppConfigArgs{
+		Config: world.AppConfig{Name: "cc", DBDriver: "sqlite", DBURL: "file:red.db"},
+	})
+	if !res.OK {
+		t.Fatalf("setup broken: SetAppConfig returned %+v", res)
+	}
+	srv := New(l, tools)
+
+	legs := []struct {
+		name string
+		path string
+	}{
+		{"GET /kiln/world", "/kiln/world"},
+		{"GET /kiln/status", "/kiln/status?fields=world"},
+	}
+	for _, leg := range legs {
+		req := httptest.NewRequest(http.MethodGet, leg.path, nil)
+		rec := httptest.NewRecorder()
+		if leg.path == "/kiln/world" {
+			srv.serveWorld(rec, req)
+		} else {
+			srv.serveStatus(rec, req)
+		}
+		if rec.Code != http.StatusOK {
+			t.Fatalf("setup broken: %s status %d: %.200s", leg.name, rec.Code, rec.Body.String())
+		}
+		if cc := rec.Header().Get("Cache-Control"); !strings.Contains(cc, "no-store") {
+			t.Errorf("SECURITY: [kiln-world-nostore] %s carries Cache-Control %q — per-session JSON (chat, plans, world incl. the credentialed-DSN state findings #27/#55 showed) with no suppression, while the same file's static CSS arms already set no-store", leg.name, cc)
+		}
+	}
+}
+
+// Pins: internal error text never crosses the kiln tool API boundary.
+// Every other tool-bearing surface in the repo answers internal failures
+// with a generic message (crud writeCRUDError, a2a internalErr, the mcp
+// tools/call generic convention); the kiln tool API is the divergent
+// surface.
+// Surfaces: kiln/protocol/protocol.go::applyEntry failure("%v") :771-780
+// funnels live.Apply errors verbatim into Result.Error — "kiln/live:
+// side-effects: <raw driver/SQL text>" (live.go:140) and "kiln/live:
+// append to journal: <abs path>" (live.go:149); ResetSession/Undo share
+// the same failure arms. Emission: kiln/chat/server.go::serveToolDispatch
+// writeResult :462 (HTTP tool API) plus the journaled tool_result
+// envelope :452-460 (chat timeline, /kiln/world, panel); the same Result
+// feeds the ACP arm (acp.go:285) and the agent MCP transport — one fix
+// at the failure arms covers all of them.
+// Finding (probe, round 5): add_seed with a duplicate unique slug
+// returns the raw driver error "kiln/live: side-effects: ... UNIQUE
+// constraint failed: posts.slug (2067)"; a failed journal write returns
+// the operator's absolute journal path. Threat: a same-Host
+// DNS-rebinding page (passes the cross-site gate by design) or any
+// local process reads filesystem layout and SQL internals off the tool
+// API.
+// Fix direction: generic internal-error message at applyEntry's failure
+// arms (log the detail server-side), matching the crud/a2a/mcp
+// convention; keep ok=false + the stable kind so the agent still sees a
+// retryable failure.
+
+// failAppendJournal wraps a memory journal whose every Append fails with
+// an operator-environment error carrying an absolute path, standing in
+// for a full-disk or permission-denied journal write.
+type failAppendJournal struct {
+	*journal.Memory
+	failPath string
+}
+
+func (f *failAppendJournal) Append(journal.Entry) (int, error) {
+	return 0, fmt.Errorf("journal: write: %w", &os.PathError{
+		Op:   "write",
+		Path: f.failPath,
+		Err:  errors.New("no space left on device"),
+	})
+}
+
+// toolErrResult posts one tool call through the HTTP dispatcher and
+// returns the raw body plus the decoded ok flag.
+func toolErrResult(t *testing.T, l *live.Live, name, body string) (string, bool) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/kiln/tool/"+name, strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	l.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("setup broken: POST /kiln/tool/%s → %d: %s", name, rec.Code, rec.Body.String())
+	}
+	var res struct {
+		OK bool `json:"ok"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatalf("setup broken: POST /kiln/tool/%s body is not a result envelope: %v: %s", name, err, rec.Body.String())
+	}
+	return rec.Body.String(), res.OK
+}
+
+func TestKilnToolErrGeneric(t *testing.T) {
+	// --- Leg A: driver/SQL internals from a failed DB side effect ------
+	d, cleanup, err := db.EphemeralSQLite("kiln-toolerr-red")
+	if err != nil {
+		t.Fatal("setup broken: EphemeralSQLite:", err)
+	}
+	t.Cleanup(cleanup)
+	factory := func() *framework.App { return framework.NewApp(framework.WithDB(d)) }
+	l, err := live.New(journal.NewMemory(), factory)
+	if err != nil {
+		t.Fatal("setup broken: live.New:", err)
+	}
+	tools := protocol.New(l)
+	srv := New(l, tools)
+	srv.Mount(l.Aux())
+
+	if _, ok := toolErrResult(t, l, "add_entity",
+		`{"entity":{"name":"posts","fields":[{"name":"slug","type":"string","required":true,"unique":true}]}}`); !ok {
+		t.Fatal("setup broken: add_entity posts(slug unique) did not succeed")
+	}
+
+	body, ok := toolErrResult(t, l, "add_seed",
+		`{"seed":{"entity":"posts","rows":[{"slug":"dup"},{"slug":"dup"}]}}`)
+	if ok {
+		t.Fatal("setup broken: duplicate-slug seed reported ok=true — the UNIQUE violation did not fire")
+	}
+	if strings.Contains(body, "kiln/live:") || strings.Contains(body, "UNIQUE constraint") {
+		t.Errorf("SECURITY: [kiln-toolerr-internal] POST /kiln/tool/add_seed leaked internal error text into the tool API response: applyEntry's failure(\"%%v\") forwards the raw live.Apply error (driver SQL text, kiln/live package framing) to Result.Error → writeResult — crud/a2a/mcp answer the same class with a generic message: %.600s", body)
+	}
+
+	// Positive control: the same tool with a benign payload still
+	// succeeds, so the fix is generic-message-on-internal-error, not a
+	// broken seed path.
+	if _, ok := toolErrResult(t, l, "add_seed",
+		`{"seed":{"entity":"posts","rows":[{"slug":"hello-world"}]}}`); !ok {
+		t.Fatal("setup broken: single-row seed control reported ok=false")
+	}
+
+	// --- Leg B: absolute journal path from a failed durable write ------
+	const journalPath = "/kiln-journal-red/journal.jsonl"
+	d2, cleanup2, err := db.EphemeralSQLite("kiln-toolerr-red-b")
+	if err != nil {
+		t.Fatal("setup broken: EphemeralSQLite:", err)
+	}
+	t.Cleanup(cleanup2)
+	factory2 := func() *framework.App { return framework.NewApp(framework.WithDB(d2)) }
+	l2, err := live.New(&failAppendJournal{Memory: journal.NewMemory(), failPath: journalPath}, factory2)
+	if err != nil {
+		t.Fatal("setup broken: live.New with failing journal:", err)
+	}
+	tools2 := protocol.New(l2)
+	srv2 := New(l2, tools2)
+	srv2.Mount(l2.Aux())
+
+	body2, ok2 := toolErrResult(t, l2, "add_entity",
+		`{"entity":{"name":"posts","fields":[{"name":"slug","type":"string","required":true,"unique":true}]}}`)
+	if ok2 {
+		t.Fatal("setup broken: add_entity under a failing journal reported ok=true — the append failure did not fire")
+	}
+	if strings.Contains(body2, journalPath) || strings.Contains(body2, "append to journal") {
+		t.Errorf("SECURITY: [kiln-toolerr-internal] POST /kiln/tool/add_entity leaked internal error text into the tool API response: applyEntry's failure(\"%%v\") forwards live.Apply's \"append to journal\" wrap (absolute journal path, no-space-left detail) to Result.Error → writeResult — the journal location is operator environment, not agent business: %.600s", body2)
+	}
+}
+
+// Pins: no credential value appears in any world the chat server hands
+// out. world.Redacted is the single masking chokepoint for the world-bearing
+// GET surfaces, and a credentialed DSN is a credential by the framework's
+// own freeze contract: kiln/freeze/appspec.go dbURLRef/dsnHasSecret
+// replace exactly this shape (postgres://user:pass@host) with a
+// ${DATABASE_URL} reference before anything durable is written, because the
+// password embedded in the URL is a live database credential.
+// Surfaces: kiln/world/redact.go::Redacted (masks only
+// App.Auth.JWTSecret + App.Admin.SeedPassword; App.DBURL untouched) via
+// serveWorld (GET /kiln/world) and serveStatus (?fields=app and
+// ?fields=world).
+// Finding: a prompt-injected agent turn that transfers a DSN the developer
+// pasted into chat into set_app_config parks it in App.DBURL; world.Redacted
+// copies it through verbatim, so GET /kiln/world and /kiln/status hand the
+// embedded password to any local process, and to any DNS-rebinding page
+// (the rebinding read class is this package's own tested threat model, see
+// TestReadRoutesRefuseCrossSiteSub).
+// Fix direction: extend world.Redacted to mask App.DBURL whenever
+// dsnHasSecret-equivalent logic says the DSN embeds credentials (URL
+// userinfo or a password= pair), leaving credential-free DSNs (file:blog.db)
+// visible so local frozen apps stay diagnosable. Reuse the dsnHasSecret
+// rule rather than re-deriving it, so the freeze contract and the serving
+// contract cannot drift.
+func TestWorldMasksCredentialedDSN(t *testing.T) {
+	d, cleanup, err := db.EphemeralSQLite("kiln-dsn-red")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cleanup)
+	factory := func() *framework.App { return framework.NewApp(framework.WithDB(d)) }
+	l, err := live.New(journal.NewMemory(), factory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := protocol.New(l)
+
+	const canary = "dsn-canary-0123456789"
+	res := tools.SetAppConfig(context.Background(), protocol.SetAppConfigArgs{
+		Config: world.AppConfig{
+			Name:     "sec",
+			DBDriver: "postgres",
+			DBURL:    "postgres://kiln:" + canary + "@db.internal:5432/prod",
+		},
+	})
+	if !res.OK {
+		t.Fatalf("setup broken: SetAppConfig with a credentialed DSN returned %+v — the ingestion path must accept it for this read-side test to run", res)
+	}
+
+	srv := New(l, tools)
+
+	// GET /kiln/world: the whole in-memory IR, redacted copy mandatory.
+	req := httptest.NewRequest(http.MethodGet, "/kiln/world", nil)
+	rec := httptest.NewRecorder()
+	srv.serveWorld(rec, req)
+	if strings.Contains(rec.Body.String(), canary) {
+		t.Errorf("SECURITY: [kiln-world-dsn-unredacted] GET /kiln/world leaked the DSN password %q verbatim — world.Redacted masks App.Auth.JWTSecret and App.Admin.SeedPassword but copies App.DBURL through, and a credentialed DSN is a credential by the framework's own freeze contract (dsnHasSecret): %.600s", canary, rec.Body.String())
+	}
+
+	// /kiln/status world-bearing field selectors: same masking chokepoint.
+	for _, fields := range []string{"app", "world"} {
+		req := httptest.NewRequest(http.MethodGet, "/kiln/status?fields="+fields, nil)
+		rec := httptest.NewRecorder()
+		srv.serveStatus(rec, req)
+		if strings.Contains(rec.Body.String(), canary) {
+			t.Errorf("SECURITY: [kiln-world-dsn-unredacted] GET /kiln/status?fields=%s leaked the DSN password %q verbatim — serveStatus routes both world-shaped fields through world.Redacted, which does not mask App.DBURL: %.600s", fields, canary, rec.Body.String())
+		}
+	}
+
+	// Contrast leg: a credential-free DSN is configuration, not a secret.
+	// A blanket mask that blanks every DBURL would break local frozen apps
+	// (their sqlite path is how the operator verifies what will boot), so
+	// the fix must be credential-shaped, not field-shaped.
+	res = tools.SetAppConfig(context.Background(), protocol.SetAppConfigArgs{
+		Config: world.AppConfig{
+			Name:     "sec",
+			DBDriver: "sqlite",
+			DBURL:    "file:blog.db",
+		},
+	})
+	if !res.OK {
+		t.Fatalf("setup broken: SetAppConfig with a credential-free DSN returned %+v", res)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/kiln/status?fields=app", nil)
+	rec = httptest.NewRecorder()
+	srv.serveStatus(rec, req)
+	if !strings.Contains(rec.Body.String(), "file:blog.db") {
+		t.Errorf("SECURITY: [kiln-world-dsn-unredacted] credential-free DSN %q is absent from GET /kiln/status?fields=app — masking must distinguish credentialed DSNs from local file paths, not blank the field: %.600s", "file:blog.db", rec.Body.String())
 	}
 }

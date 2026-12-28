@@ -1,5 +1,5 @@
 primitive: treetest
-summary: The fixture file-tree writer tests across the module share, in internal/treetest.
+summary: The fixture file-tree writer and Go program builder tests across the module share, in internal/treetest.
 code:
   - internal/treetest/
 invariants:

@@ -7,19 +7,14 @@ import (
 	"maps"
 	"net/http"
 	"slices"
-	"sort"
 )
 
 var appIconSizes = []int{32, 180, 192, 512}
 
 // AppIconSizes returns the standard PNG pixel sizes served by [WithAppIcons].
-func AppIconSizes() []int {
-	return slices.Clone(appIconSizes)
-}
+func AppIconSizes() []int { return slices.Clone(appIconSizes) }
 
-func appIconPath(size int) string {
-	return fmt.Sprintf("/__gofastr/icons/icon-%d.png", size)
-}
+func appIconPath(size int) string { return fmt.Sprintf("/__gofastr/icons/icon-%d.png", size) }
 
 // WithAppIcons serves pre-rendered 32, 180, 192 and 512 px PNG icons,
 // /favicon.ico and their head links. Derive the map from one source image
@@ -75,26 +70,13 @@ func (ds *UIHost) reconcileAppIcons() {
 }
 
 func (ds *UIHost) mountAppIcons(register func(path string, h http.HandlerFunc)) {
-	if len(ds.appIcons) == 0 {
-		return
-	}
-	paths := make([]string, 0, len(ds.appIcons))
-	for p := range ds.appIcons {
-		paths = append(paths, p)
-	}
-	sort.Strings(paths)
-	for _, p := range paths {
-		body := ds.appIcons[p]
+	assets := ds.AppIconAssets()
+	for _, p := range slices.Sorted(maps.Keys(assets)) {
+		body := assets[p]
 		register(p, func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "image/png")
 			w.Header().Set("Cache-Control", "public, max-age=3600")
-			w.Write(body)
+			_, _ = w.Write(body)
 		})
 	}
-	favicon := ds.appIcons[appIconPath(32)]
-	register("/favicon.ico", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "image/png")
-		w.Header().Set("Cache-Control", "public, max-age=3600")
-		w.Write(favicon)
-	})
 }

@@ -1,11 +1,8 @@
 package ui
 
 import (
-	"maps"
-
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -48,22 +45,9 @@ type CollapsibleConfig struct {
 }
 
 // Collapsible renders a <details> with a clickable summary and the body
-// in a fui-collapsible__content div. It panics without Summary.
+// in a fui-collapsible__content div. It panics without Summary; a
+// title of blanks, which a stored one can be, still renders.
 func Collapsible(cfg CollapsibleConfig, body ...render.HTML) render.HTML {
-	classes := maps.Clone(collapsibleClasses.get())
-	if cfg.Class != "" {
-		classes[headless.PartRoot] += " " + cfg.Class
-	}
-	if cfg.Summary == "" {
-		panic("ui: Collapsible requires Summary — a details whose summary says nothing is a button with no name")
-	}
-	out := headless.Disclosure(headless.DisclosureProps{
-		Summary:    headless.Own(render.Tag("span", nil, render.Text(cfg.Summary))),
-		Content:    render.Join(body...),
-		Open:       cfg.Open,
-		Name:       cfg.Name,
-		ID:         cfg.ID,
-		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "open"),
-	}, classes)
-	return collapsibleStyle.WrapHTML(out)
+	header := render.Tag("span", nil, render.Text(cfg.Summary))
+	return render.Render(newCollapsibleNode(cfg, header, htmlNodes(body)))
 }

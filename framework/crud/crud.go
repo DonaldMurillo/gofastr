@@ -295,19 +295,62 @@ func (ch *CrudHandler) ApplyTenantScopeDelete(db *query.DeleteBuilder, r *http.R
 
 func applyTenantScope[B interface{ Where(string, ...any) B }](ch *CrudHandler, b B, r *http.Request) {
 	if ch.Entity.Config.Scope.MultiTenant {
-		tenantID := tenant.GetTenantID(r.Context())
-		if tenantID != "" {
+		if tenantID := tenant.GetTenantID(r.Context()); tenantID != "" {
 			b.Where(query.QuoteKeyword(ch.Entity.Config.TenantColumn())+" = $1", tenantID)
 		}
 	}
+}
+
+func applySoftDelete[B interface{ Where(string, ...any) B }](ch *CrudHandler, b B, q url.Values, ctx context.Context) {
+	if ch.Entity.Config.Scope.SoftDelete && !ch.trashedAllowedQ(q, ctx) {
+		b.Where("deleted_at IS NULL")
+	}
+}
+
+func applyWhereClauses[B interface{ Where(string, ...any) B }](b B, clauses []hook.WhereClause) {
+	for _, c := range clauses {
+		b.Where(c.SQL, c.Args...)
+	}
+}
+
+func applyNestedTo[B interface{ Where(string, ...any) B }](ch *CrudHandler, b B, nested []nestedFilter) {
+	applyNestedFilters(func(sql string, args ...any) { b.Where(sql, args...) }, ch.Entity.GetTable(), ch.keyCols(), nested)
+}
+
+func applyReadScopesQ[B interface{ Where(string, ...any) B }](ch *CrudHandler, b B, r *http.Request, q url.Values) {
+	applyTenantScope(ch, b, r)
+	applyOwnerScope(ch, b, r, true)
+	applyReadScope(ch, b, r.Context())
+	applySoftDelete(ch, b, q, r.Context())
+}
+
+func applyReadScopes[B interface{ Where(string, ...any) B }](ch *CrudHandler, b B, r *http.Request) {
+	applyReadScopesQ(ch, b, r, softDeleteQuery(r))
+}
+
+func applyWriteScopes[B interface{ Where(string, ...any) B }](ch *CrudHandler, b B, r *http.Request) {
+	applyTenantScope(ch, b, r)
+	applyOwnerScope(ch, b, r, false)
+}
+
+func applyLiveWriteScopes[B interface{ Where(string, ...any) B }](ch *CrudHandler, b B, r *http.Request) {
+	applyWriteScopes(ch, b, r)
+	if ch.Entity.Config.Scope.SoftDelete {
+		b.Where("deleted_at IS NULL")
+	}
+}
+
+func applyListClauses[B interface{ Where(string, ...any) B }](ch *CrudHandler, b B, r *http.Request, q url.Values, nested []nestedFilter, extraWhere []hook.WhereClause) {
+	applyReadScopesQ(ch, b, r, q)
+	applyNestedTo(ch, b, nested)
+	applyWhereClauses(b, extraWhere)
 }
 
 // InjectTenant sets the tenant column in data from ctx's tenant when the
 // entity is multi-tenant.
 func (ch *CrudHandler) InjectTenant(data map[string]any, ctx context.Context) {
 	if ch.Entity.Config.Scope.MultiTenant {
-		tenantID := tenant.GetTenantID(ctx)
-		if tenantID != "" {
+		if tenantID := tenant.GetTenantID(ctx); tenantID != "" {
 			data[ch.Entity.Config.TenantColumn()] = tenantID
 		}
 	}
@@ -317,45 +360,20 @@ func (ch *CrudHandler) InjectTenant(data map[string]any, ctx context.Context) {
 // authenticated and sends ?trashed=true. An undecodable or repeated
 // trashed key keeps the filter.
 func (ch *CrudHandler) ApplySoftDeleteFilter(qb *query.QueryBuilder, r *http.Request) {
-	ch.applySoftDeleteFilterQ(qb, softDeleteQuery(r), r.Context())
+	applySoftDelete(ch, qb, softDeleteQuery(r), r.Context())
 }
 
 // ApplySoftDeleteFilterCount is ApplySoftDeleteFilter for a count query.
 func (ch *CrudHandler) ApplySoftDeleteFilterCount(cb *query.CountBuilder, r *http.Request) {
-	ch.applySoftDeleteFilterCountQ(cb, softDeleteQuery(r), r.Context())
-}
-
-func (ch *CrudHandler) applySoftDeleteFilterQ(qb *query.QueryBuilder, q url.Values, ctx context.Context) {
-	ch.applySoftDeleteWhere(func(sql string, args ...any) { qb.Where(sql, args...) }, q, ctx)
-}
-
-func (ch *CrudHandler) applySoftDeleteFilterCountQ(cb *query.CountBuilder, q url.Values, ctx context.Context) {
-	ch.applySoftDeleteWhere(func(sql string, args ...any) { cb.Where(sql, args...) }, q, ctx)
-}
-
-func (ch *CrudHandler) applySoftDeleteWhere(addWhere func(sql string, args ...any), q url.Values, ctx context.Context) {
-	if ch.Entity.Config.Scope.SoftDelete && !ch.trashedAllowedQ(q, ctx) {
-		addWhere("deleted_at IS NULL")
-	}
+	applySoftDelete(ch, cb, softDeleteQuery(r), r.Context())
 }
 
 func (ch *CrudHandler) trashedAllowedQ(q url.Values, ctx context.Context) bool {
 	if q.Get("trashed") != "true" {
 		return false
 	}
-	if _, ok := getHandlerUser(ctx); !ok {
-		return false
-	}
-	return true
-}
-
-func (ch *CrudHandler) entityFields() []string {
-	fields := ch.Entity.GetFields()
-	names := make([]string, 0, len(fields))
-	for _, f := range fields {
-		names = append(names, f.Name)
-	}
-	return names
+	_, ok := getHandlerUser(ctx)
+	return ok
 }
 
 // VisibleFields returns the non-Hidden field names. It re-reads the
@@ -378,17 +396,8 @@ func (ch *CrudHandler) wireKeyOfField(f schema.Field) string {
 
 func (ch *CrudHandler) jsonKeysFor(cols []string) []string {
 	s := ch.snapshot()
-	if len(cols) == len(s.visible) {
-		match := true
-		for i := range cols {
-			if cols[i] != s.visible[i] {
-				match = false
-				break
-			}
-		}
-		if match {
-			return s.visibleJSONs
-		}
+	if slices.Equal(cols, s.visible) {
+		return s.visibleJSONs
 	}
 	return convertedKeys(cols, ch.convertKey)
 }
@@ -398,28 +407,39 @@ func (ch *CrudHandler) convertKey(col string) string {
 		return wk
 	}
 	if relationName, childPath, nested := strings.Cut(col, "."); nested && ch.Entity != nil {
-		for _, relation := range ch.Entity.Config.Relations {
-			if relation.Name != relationName {
-				continue
-			}
-			target, err := entity.ResolveTarget(ch.Registry, ch.Entity, relation.Entity)
-			if err != nil || target == nil {
-				break
-			}
-			child := NewCrudHandler(target, ch.DB).WithJSONCase(ch.JSONCase)
-			child.Registry = ch.Registry
-			prefix := ch.convertKey(relationName) + "."
-			if relation.Type == entity.RelHasMany || relation.Type == entity.RelManyToMany {
-				if index, rest, indexed := strings.Cut(childPath, "."); indexed {
-					if _, err := strconv.ParseUint(index, 10, 64); err == nil {
-						return prefix + index + "." + child.convertKey(rest)
-					}
-				}
-			}
-			return prefix + child.convertKey(childPath)
+		if converted, ok := ch.convertNestedKey(relationName, childPath); ok {
+			return converted
 		}
 	}
 	return ch.convertKeyRaw(col)
+}
+
+func (ch *CrudHandler) convertNestedKey(relationName, childPath string) (string, bool) {
+	for _, relation := range ch.Entity.Config.Relations {
+		if relation.Name != relationName {
+			continue
+		}
+		target, err := entity.ResolveTarget(ch.Registry, ch.Entity, relation.Entity)
+		if err != nil || target == nil {
+			return "", false
+		}
+		child := NewCrudHandler(target, ch.DB).WithJSONCase(ch.JSONCase)
+		child.Registry = ch.Registry
+		return ch.formatNestedKey(relation, child, childPath), true
+	}
+	return "", false
+}
+
+func (ch *CrudHandler) formatNestedKey(relation entity.Relation, child *CrudHandler, childPath string) string {
+	prefix := ch.convertKey(relation.Name) + "."
+	if relation.Type == entity.RelHasMany || relation.Type == entity.RelManyToMany {
+		if index, rest, indexed := strings.Cut(childPath, "."); indexed {
+			if _, err := strconv.ParseUint(index, 10, 64); err == nil {
+				return prefix + index + "." + child.convertKey(rest)
+			}
+		}
+	}
+	return prefix + child.convertKey(childPath)
 }
 
 // WireKey is the key a column's value sits under in the rows ListAll,
@@ -436,19 +456,6 @@ func (ch *CrudHandler) convertKeyRaw(col string) string {
 	default: // CaseCamel
 		return casing.ToCamel(col)
 	}
-}
-
-func (ch *CrudHandler) convertMapKeys(m map[string]any) map[string]any {
-	s := ch.snapshot()
-	out := make(map[string]any, len(m))
-	for k, v := range m {
-		if wk, ok := s.wireKeyOf[k]; ok {
-			out[wk] = v
-		} else {
-			out[ch.convertKeyRaw(k)] = v
-		}
-	}
-	return out
 }
 
 func (ch *CrudHandler) itemKeyFoldsUnambiguous(item map[string]any) error {
@@ -491,246 +498,255 @@ func (ch *CrudHandler) entitySchema() schema.Schema {
 	return schema.Schema{Fields: ch.snapshot().fields}
 }
 
+type parsedList struct {
+	q            url.Values
+	page         int
+	perPage      int
+	cursorMode   bool
+	includes     []*IncludeNode
+	filters      []filter.ParsedFilter
+	nested       []nestedFilter
+	searchWheres []hook.WhereClause
+}
+
 // List returns the handler that lists records with filters, sort,
 // pagination and ?include=. BeforeList may add Where clauses, applied to the
 // count and the data; AfterList may change rows but not their count.
 func (ch *CrudHandler) List() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		if !ch.requireScope(w, r, opRead) {
+		ch.serveList(w, r)
+	}
+}
+
+func (ch *CrudHandler) serveList(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !ch.requireScope(w, r, opRead) {
+		return
+	}
+	ctx := r.Context()
+	pl, ok := ch.parseListRequest(w, r)
+	if !ok {
+		return
+	}
+	listPayload := &hook.ListPayload{Request: r}
+	if ch.Hooks != nil {
+		if err := runHooks(ch.Hooks, ctx, hook.BeforeList, listPayload); err != nil {
+			writeErrJSON(w, r, http.StatusBadRequest, err, i18n.Phrase{})
 			return
-		}
-		ctx := r.Context()
-		q, err := ch.readQuery(r)
-		if err != nil {
-			writeErrJSON(w, r, http.StatusBadRequest, err, reasonInvalidQuery)
-			return
-		}
-		cursorMode := q.Has("cursor")
-		page, perPage := parsePaginationValues(q, ch.Entity.Config.Pagination.MaxListLimit)
-
-		if !cursorMode && !ch.requireBoundedOffset(w, r, q.Get("offset"), q.Get("page"), perPage) {
-			return
-		}
-
-		includes, err := parseIncludeTreeQ(q, ch.Entity, ch.Registry)
-		if err != nil {
-			writeErrJSON(w, r, http.StatusBadRequest, err, reasonInvalidQuery)
-			return
-		}
-
-		var filterOpts []filter.FilterOption
-		if ch.Entity.Config.LenientFilters {
-			filterOpts = append(filterOpts, filter.Lenient())
-		}
-		if extra := ch.Entity.Config.AllowedFilterParams; len(extra) > 0 {
-			filterOpts = append(filterOpts, filter.Allow(extra...))
-		}
-		filterQuery := q
-		if len(ch.Entity.Config.SearchFields) > 0 && q.Has("q") {
-			filterQuery = maps.Clone(q)
-			delete(filterQuery, "q")
-		}
-		filters, err := filter.ParseFiltersValues(filterQuery, ch.queryFields(), filterOpts...)
-		if err != nil {
-			writeErrJSON(w, r, http.StatusBadRequest, err, reasonInvalidFilters)
-			return
-		}
-
-		nested, err := parseNestedFiltersValues(q, ch.Entity, ch.Registry)
-		if err != nil {
-			writeErrJSON(w, r, http.StatusBadRequest, err, reasonInvalidQuery)
-			return
-		}
-		if err := ch.scopeNestedFiltersForCaller(withRealRequest(r.Context(), r), nested); err != nil {
-			writeIncludeError(w, r, "list", err)
-			return
-		}
-
-		searchWheres, err := ch.searchWhereClausesQ(q)
-		if err != nil {
-			writeErrJSON(w, r, http.StatusBadRequest, err, reasonInvalidFilters)
-			return
-		}
-
-		treeWheres, where, err := ch.whereTreeClausesQ(q)
-		if err != nil {
-			writeErrJSON(w, r, http.StatusBadRequest, err, reasonInvalidWhere)
-			return
-		}
-		if err := ch.refuseLegacyTimestampComparisons(ctx, filters, where); err != nil {
-			var layout *timestampLayoutError
-			if errors.As(err, &layout) {
-				logf("crud: %v; rewrite it in schema.TimestampLayout or read it through a view that does", err)
-				writeJSONError(w, r, http.StatusInternalServerError, reasonTimestampLayout, map[string]any{"field": strconv.Quote(layout.field)})
-				return
-			}
-			logf("crud: timestamp layout check for %s: %v", ch.Entity.GetTable(), err)
-			writeJSONError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
-			return
-		}
-		searchWheres = append(searchWheres, treeWheres...)
-
-		listPayload := &hook.ListPayload{Request: r}
-		if ch.Hooks != nil {
-			if err := runHooks(ch.Hooks, ctx, hook.BeforeList, listPayload); err != nil {
-				writeErrJSON(w, r, http.StatusBadRequest, err, i18n.Phrase{})
-				return
-			}
-		}
-
-		hookWheres := listPayload.Where
-		listPayload.Where = append(searchWheres, listPayload.Where...)
-
-		if cursorMode {
-			if _, err := filter.ParseSortValues(q, ch.snapshotFields()); err != nil {
-				writeErrJSON(w, r, http.StatusBadRequest, err, reasonInvalidQuery)
-				return
-			}
-			cols, err := ch.projectFromRequestQ(q)
-			if err != nil {
-				writeErrJSON(w, r, http.StatusBadRequest, err, reasonInvalidQuery)
-				return
-			}
-			ch.serveCursorList(ctx, w, r, q, cols, includes, filters, nested, perPage, listPayload.Where, hookWheres)
-			return
-		}
-
-		sorts, err := filter.ParseSortValues(q, ch.snapshotFields())
-		if err != nil {
-			writeErrJSON(w, r, http.StatusBadRequest, err, reasonInvalidQuery)
-			return
-		}
-
-		cols, err := ch.projectFromRequestQ(q)
-		if err != nil {
-			writeErrJSON(w, r, http.StatusBadRequest, err, reasonInvalidQuery)
-			return
-		}
-		explicitStream := q.Get("stream") == "true"
-		hasAfterList := ch.Hooks != nil && len(ch.Hooks.HooksFor(hook.AfterList)) > 0
-		if explicitStream || perPage >= streamListThreshold {
-			if len(includes) > 0 {
-				if explicitStream {
-					writeJSONError(w, r, http.StatusBadRequest, reasonStreamInclude)
-					return
-				}
-			} else if hasAfterList {
-				if explicitStream {
-					writeJSONError(w, r, http.StatusBadRequest, reasonStreamAfterList)
-					return
-				}
-			} else {
-				ch.serveStreamingList(ctx, w, r, q, cols, filters, nested, sorts, page, perPage, listPayload.Where)
-				return
-			}
-		}
-
-		var total int
-		countQb := query.Count(ch.Entity.GetTable())
-		filter.ApplyToCountQuery(countQb, filters)
-		ch.ApplyTenantScopeCount(countQb, r)
-		ch.ApplyOwnerScopeCount(countQb, r)
-		ch.ApplyReadScopeCount(countQb, r)
-		ch.applySoftDeleteFilterCountQ(countQb, q, ctx)
-		applyNestedFilters(
-			func(sql string, args ...any) { countQb.Where(sql, args...) },
-			ch.Entity.GetTable(), ch.keyCols(), nested,
-		)
-		for _, c := range listPayload.Where {
-			countQb.Where(c.SQL, c.Args...)
-		}
-		countSQL, countArgs := countQb.Build()
-		if err := ch.conn(ctx).QueryRowContext(ctx, countSQL, countArgs...).Scan(&total); err != nil {
-			logf("crud: list count failed: %v", err)
-			writeJSONError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
-			return
-		}
-
-		qb := query.Select(cols...)
-		qb.From(ch.Entity.GetTable())
-		filter.ApplyToQuery(qb, filters)
-		ch.ApplyTenantScope(qb, r)
-		ch.ApplyOwnerScope(qb, r)
-		ch.ApplyReadScope(qb, r)
-		ch.applySoftDeleteFilterQ(qb, q, ctx)
-		applyNestedFilters(
-			func(sql string, args ...any) { qb.Where(sql, args...) },
-			ch.Entity.GetTable(), ch.keyCols(), nested,
-		)
-		for _, c := range listPayload.Where {
-			qb.Where(c.SQL, c.Args...)
-		}
-		filter.ApplySortToQuery(qb, ch.sortTerms(ctx, sorts))
-
-		offset := pagination.OffsetForPage(page, perPage)
-		if o, ok := explicitOffsetValues(q); ok {
-			offset = o
-			page = o/perPage + 1
-		}
-		qb.Limit(perPage)
-		qb.Offset(offset)
-
-		dataSQL, dataArgs := qb.Build()
-		rows, err := ch.conn(ctx).QueryContext(ctx, dataSQL, dataArgs...)
-		if err != nil {
-			logf("crud: list query failed: %v", err)
-			writeJSONError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
-			return
-		}
-		defer rows.Close()
-
-		keys := ch.jsonKeysFor(cols)
-		var (
-			results      []map[string]any
-			pooledRows   *[]map[string]any
-			pooledEncode bool
-		)
-		if len(includes) == 0 && ch.Hooks == nil {
-			pooledRows, err = scanRowsPooledWithKeysForEntity(rows, cols, keys, ch.snapshotFields())
-			if err == nil {
-				results = *pooledRows
-				pooledEncode = true
-			}
-		} else {
-			results, err = scanRowsWithKeysForEntity(rows, cols, keys, ch.snapshotFields())
-		}
-		if err != nil {
-			logf("crud: list scan failed: %v", err)
-			writeJSONError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
-			return
-		}
-		ch.decodeReadRows(results)
-
-		if err := ch.applyIncludeTree(withRealRequest(WithReadHooks(ctx), r), results, includes); err != nil {
-			writeIncludeError(w, r, "list", err)
-			return
-		}
-
-		ch.maskOwn(ctx, results...)
-		if ch.Hooks != nil {
-			listPayload.Results = results
-			if err := ch.applyAfterList(ctx, listPayload); err != nil {
-				logf("crud: after-list hook failed: %v", err)
-				writeJSONError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
-				return
-			}
-			results = listPayload.Results
-		}
-
-		resp := ListResponse{
-			Data:       results,
-			Total:      total,
-			Page:       page,
-			PerPage:    perPage,
-			TotalPages: pagination.TotalPages(total, perPage),
-		}
-
-		writeJSONStatus(w, r, http.StatusOK, resp)
-		if pooledEncode {
-			returnRowSlice(pooledRows)
 		}
 	}
+	hookWheres := listPayload.Where
+	listPayload.Where = append(pl.searchWheres, listPayload.Where...)
+
+	sorts, err := filter.ParseSortValues(pl.q, ch.snapshotFields())
+	if err != nil {
+		writeBadQuery(w, r, err)
+		return
+	}
+	cols, err := ch.projectFromRequestQ(pl.q)
+	if err != nil {
+		writeBadQuery(w, r, err)
+		return
+	}
+	if pl.cursorMode {
+		ch.serveCursorList(ctx, w, r, pl.q, cols, pl.includes, pl.filters, pl.nested, pl.perPage, listPayload.Where, hookWheres)
+		return
+	}
+	if ch.tryStreamList(ctx, w, r, pl, cols, sorts, listPayload.Where) {
+		return
+	}
+	ch.serveOffsetList(ctx, w, r, pl, cols, sorts, listPayload)
+}
+
+func (ch *CrudHandler) parseListRequest(w http.ResponseWriter, r *http.Request) (parsedList, bool) {
+	q, err := ch.readQuery(r)
+	if err != nil {
+		writeBadQuery(w, r, err)
+		return parsedList{}, false
+	}
+	pl := parsedList{q: q, cursorMode: q.Has("cursor")}
+	pl.page, pl.perPage = parsePaginationValues(q, ch.Entity.Config.Pagination.MaxListLimit)
+	if !pl.cursorMode && !ch.requireBoundedOffset(w, r, q.Get("offset"), q.Get("page"), pl.perPage) {
+		return parsedList{}, false
+	}
+	if pl.includes, err = parseIncludeTreeQ(q, ch.Entity, ch.Registry); err != nil {
+		writeBadQuery(w, r, err)
+		return parsedList{}, false
+	}
+	if pl.filters, err = ch.parseListFilters(q); err != nil {
+		writeErrJSON(w, r, http.StatusBadRequest, err, reasonInvalidFilters)
+		return parsedList{}, false
+	}
+	if !ch.parseListNestedAndWheres(w, r, &pl) {
+		return parsedList{}, false
+	}
+	return pl, true
+}
+
+func (ch *CrudHandler) parseListFilters(q url.Values) ([]filter.ParsedFilter, error) {
+	var filterOpts []filter.FilterOption
+	if ch.Entity.Config.LenientFilters {
+		filterOpts = append(filterOpts, filter.Lenient())
+	}
+	if extra := ch.Entity.Config.AllowedFilterParams; len(extra) > 0 {
+		filterOpts = append(filterOpts, filter.Allow(extra...))
+	}
+	filterQuery := q
+	if len(ch.Entity.Config.SearchFields) > 0 && q.Has("q") {
+		filterQuery = maps.Clone(q)
+		delete(filterQuery, "q")
+	}
+	return filter.ParseFiltersValues(filterQuery, ch.queryFields(), filterOpts...)
+}
+
+func (ch *CrudHandler) parseListNestedAndWheres(w http.ResponseWriter, r *http.Request, pl *parsedList) bool {
+	var err error
+	if pl.nested, err = parseNestedFiltersValues(pl.q, ch.Entity, ch.Registry); err != nil {
+		writeBadQuery(w, r, err)
+		return false
+	}
+	if err = ch.scopeNestedFiltersForCaller(withRealRequest(r.Context(), r), pl.nested); err != nil {
+		writeIncludeError(w, r, "list", err)
+		return false
+	}
+	if pl.searchWheres, err = ch.searchWhereClausesQ(pl.q); err != nil {
+		writeErrJSON(w, r, http.StatusBadRequest, err, reasonInvalidFilters)
+		return false
+	}
+	treeWheres, where, err := ch.whereTreeClausesQ(pl.q)
+	if err != nil {
+		writeErrJSON(w, r, http.StatusBadRequest, err, reasonInvalidWhere)
+		return false
+	}
+	if !ch.checkListTimestampLayout(w, r, r.Context(), pl.filters, where) {
+		return false
+	}
+	pl.searchWheres = append(pl.searchWheres, treeWheres...)
+	return true
+}
+
+func (ch *CrudHandler) checkListTimestampLayout(w http.ResponseWriter, r *http.Request, ctx context.Context, filters []filter.ParsedFilter, where *filter.Predicate) bool {
+	err := ch.refuseLegacyTimestampComparisons(ctx, filters, where)
+	if err == nil {
+		return true
+	}
+	var layout *timestampLayoutError
+	if errors.As(err, &layout) {
+		logf("crud: %v; rewrite it in schema.TimestampLayout or read it through a view that does", err)
+		writeJSONError(w, r, http.StatusInternalServerError, reasonTimestampLayout, map[string]any{"field": strconv.Quote(layout.field)})
+		return false
+	}
+	writeInternalError(w, r, "crud: timestamp layout check for %s: %v", ch.Entity.GetTable(), err)
+	return false
+}
+
+func (ch *CrudHandler) tryStreamList(ctx context.Context, w http.ResponseWriter, r *http.Request, pl parsedList, cols []string, sorts []filter.ParsedSort, extraWhere []hook.WhereClause) bool {
+	explicitStream := pl.q.Get("stream") == "true"
+	if !explicitStream && pl.perPage < streamListThreshold {
+		return false
+	}
+	if len(pl.includes) > 0 {
+		if explicitStream {
+			writeJSONError(w, r, http.StatusBadRequest, reasonStreamInclude)
+			return true
+		}
+		return false
+	}
+	if ch.Hooks != nil && len(ch.Hooks.HooksFor(hook.AfterList)) > 0 {
+		if explicitStream {
+			writeJSONError(w, r, http.StatusBadRequest, reasonStreamAfterList)
+			return true
+		}
+		return false
+	}
+	ch.serveStreamingList(ctx, w, r, pl.q, cols, pl.filters, pl.nested, sorts, pl.page, pl.perPage, extraWhere)
+	return true
+}
+
+func (ch *CrudHandler) countListRows(ctx context.Context, r *http.Request, q url.Values, filters []filter.ParsedFilter, nested []nestedFilter, extraWhere []hook.WhereClause) (int, error) {
+	countQb := query.Count(ch.Entity.GetTable())
+	filter.ApplyToCountQuery(countQb, filters)
+	applyListClauses(ch, countQb, r, q, nested, extraWhere)
+	countSQL, countArgs := countQb.Build()
+	var total int
+	err := ch.conn(ctx).QueryRowContext(ctx, countSQL, countArgs...).Scan(&total)
+	return total, err
+}
+
+func (ch *CrudHandler) buildListSelect(ctx context.Context, r *http.Request, q url.Values, cols []string, filters []filter.ParsedFilter, nested []nestedFilter, sorts []filter.ParsedSort, page, limit int, extraWhere []hook.WhereClause) (*query.QueryBuilder, int, int) {
+	qb := query.Select(cols...).From(ch.Entity.GetTable())
+	filter.ApplyToQuery(qb, filters)
+	applyListClauses(ch, qb, r, q, nested, extraWhere)
+	filter.ApplySortToQuery(qb, ch.sortTerms(ctx, sorts))
+	offset := pagination.OffsetForPage(page, limit)
+	if o, ok := explicitOffsetValues(q); ok {
+		offset = o
+		if limit > 0 {
+			page = o/limit + 1
+		}
+	}
+	qb.Limit(limit)
+	return qb, offset, page
+}
+
+func (ch *CrudHandler) serveOffsetList(ctx context.Context, w http.ResponseWriter, r *http.Request, pl parsedList, cols []string, sorts []filter.ParsedSort, listPayload *hook.ListPayload) {
+	total, err := ch.countListRows(ctx, r, pl.q, pl.filters, pl.nested, listPayload.Where)
+	if err != nil {
+		writeInternalError(w, r, "crud: list count failed: %v", err)
+		return
+	}
+	qb, offset, page := ch.buildListSelect(ctx, r, pl.q, cols, pl.filters, pl.nested, sorts, pl.page, pl.perPage, listPayload.Where)
+	qb.Offset(offset)
+	dataSQL, dataArgs := qb.Build()
+	rows, err := ch.conn(ctx).QueryContext(ctx, dataSQL, dataArgs...)
+	if err != nil {
+		writeInternalError(w, r, "crud: list query failed: %v", err)
+		return
+	}
+	defer rows.Close()
+
+	results, pooledRows, err := ch.scanListRows(rows, cols, len(pl.includes) == 0 && ch.Hooks == nil)
+	if err != nil {
+		writeInternalError(w, r, "crud: list scan failed: %v", err)
+		return
+	}
+	ch.decodeReadRows(results)
+	if err := ch.applyIncludeTree(withRealRequest(WithReadHooks(ctx), r), results, pl.includes); err != nil {
+		writeIncludeError(w, r, "list", err)
+		return
+	}
+	ch.maskOwn(ctx, results...)
+	if ch.Hooks != nil {
+		listPayload.Results = results
+		if err := ch.applyAfterList(ctx, listPayload); err != nil {
+			writeInternalError(w, r, "crud: after-list hook failed: %v", err)
+			return
+		}
+		results = listPayload.Results
+	}
+	writeJSONStatus(w, r, http.StatusOK, ListResponse{
+		Data:       results,
+		Total:      total,
+		Page:       page,
+		PerPage:    pl.perPage,
+		TotalPages: pagination.TotalPages(total, pl.perPage),
+	})
+	if pooledRows != nil {
+		returnRowSlice(pooledRows)
+	}
+}
+
+func (ch *CrudHandler) scanListRows(rows *sql.Rows, cols []string, pool bool) ([]map[string]any, *[]map[string]any, error) {
+	keys := ch.jsonKeysFor(cols)
+	if pool {
+		pooledRows, err := scanRowsPooledWithKeysForEntity(rows, cols, keys, ch.snapshotFields())
+		if err != nil {
+			return nil, nil, err
+		}
+		return *pooledRows, pooledRows, nil
+	}
+	results, err := scanRowsWithKeysForEntity(rows, cols, keys, ch.snapshotFields())
+	return results, nil, err
 }
 
 func (ch *CrudHandler) searchWhereClausesQ(q url.Values) ([]hook.WhereClause, error) {
@@ -757,10 +773,7 @@ func (ch *CrudHandler) searchWhereClausesQ(q url.Values) ([]hook.WhereClause, er
 
 func (ch *CrudHandler) ownsQParam() bool {
 	for _, f := range ch.queryFields() {
-		if f.Hidden || f.NoQuery {
-			continue
-		}
-		if f.Name == "q" || f.WireName == "q" {
+		if !f.Hidden && !f.NoQuery && (f.Name == "q" || f.WireName == "q") {
 			return true
 		}
 	}
@@ -773,17 +786,13 @@ func (ch *CrudHandler) whereTreeClausesQ(q url.Values) ([]hook.WhereClause, *fil
 		return nil, nil, nil
 	}
 	p, err := filter.ParseWhere(raw, ch.queryFields())
-	if err != nil {
+	if err != nil || p == nil {
 		return nil, nil, err
 	}
-	if p == nil {
-		return nil, nil, nil
+	if c := filter.BuildPredicate(p); c.SQL != "" {
+		return []hook.WhereClause{{SQL: c.SQL, Args: c.Args}}, p, nil
 	}
-	c := filter.BuildPredicate(p)
-	if c.SQL == "" {
-		return nil, p, nil
-	}
-	return []hook.WhereClause{{SQL: c.SQL, Args: c.Args}}, p, nil
+	return nil, p, nil
 }
 
 // Get returns the handler that reads one record by id, with ?include=.
@@ -794,24 +803,15 @@ func (ch *CrudHandler) Get() http.HandlerFunc {
 		if !ch.requireScope(w, r, opRead) {
 			return
 		}
+		id, ok := ch.requirePathID(w, r)
+		if !ok {
+			return
+		}
+		q, includes, cols, ok := ch.parseGetQuery(w, r)
+		if !ok {
+			return
+		}
 		ctx := r.Context()
-		id := ch.pathID(r)
-		if id == "" {
-			writeJSONError(w, r, http.StatusBadRequest, reasonMissingID)
-			return
-		}
-
-		q, err := ch.readQuery(r)
-		if err != nil {
-			writeErrJSON(w, r, http.StatusBadRequest, err, reasonInvalidQuery)
-			return
-		}
-		includes, err := parseIncludeTreeQ(q, ch.Entity, ch.Registry)
-		if err != nil {
-			writeErrJSON(w, r, http.StatusBadRequest, err, reasonInvalidQuery)
-			return
-		}
-
 		getPayload := &hook.GetPayload{Request: r, ID: id}
 		if ch.Hooks != nil {
 			if err := runHooks(ch.Hooks, ctx, hook.BeforeGet, getPayload); err != nil {
@@ -819,54 +819,116 @@ func (ch *CrudHandler) Get() http.HandlerFunc {
 				return
 			}
 		}
-
-		cols, err := ch.projectFromRequestQ(q)
-		if err != nil {
-			writeErrJSON(w, r, http.StatusBadRequest, err, reasonInvalidQuery)
+		result, ok := ch.queryGetRow(ctx, w, r, id, q, cols, getPayload.Where)
+		if !ok {
 			return
 		}
-		qb := query.Select(ch.keyedCols(cols)...)
-		qb.From(ch.Entity.GetTable())
-		kc, ka := ch.keyWhere(id)
-		qb.Where(kc, ka...)
-		ch.ApplyTenantScope(qb, r)
-		ch.ApplyOwnerScope(qb, r)
-		ch.ApplyReadScope(qb, r)
-		ch.applySoftDeleteFilterQ(qb, q, r.Context())
-		for _, c := range getPayload.Where {
-			qb.Where(c.SQL, c.Args...)
-		}
-
-		sqlStr, args := qb.Build()
-		result, err := ch.scanOwn(ctx, id, cols, sqlStr, args)
-		if err != nil {
-			if err == sql.ErrNoRows {
-				writeJSONError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
-				return
-			}
-			logf("crud: get query failed: %v", err)
-			writeJSONError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
-			return
-		}
-
-		if err := ch.applyIncludeTree(withRealRequest(WithReadHooks(ctx), r), []map[string]any{result}, includes); err != nil {
-			writeIncludeError(w, r, "get", err)
-			return
-		}
-
-		ch.maskOwn(ctx, result)
-		if ch.Hooks != nil {
-			getPayload.Result = result
-			if err := runHooks(ch.Hooks, ctx, hook.AfterGet, getPayload); err != nil {
-				logf("crud: after-get hook failed: %v", err)
-				writeJSONError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
-				return
-			}
-			result = getPayload.Result
-		}
-
-		writeJSONStatus(w, r, http.StatusOK, singleResponse{Data: result})
+		ch.finishGet(ctx, w, r, getPayload, includes, result)
 	}
+}
+
+func (ch *CrudHandler) requirePathID(w http.ResponseWriter, r *http.Request) (string, bool) {
+	id := ch.pathID(r)
+	if id == "" {
+		writeJSONError(w, r, http.StatusBadRequest, reasonMissingID)
+		return "", false
+	}
+	return id, true
+}
+
+func (ch *CrudHandler) parseGetQuery(w http.ResponseWriter, r *http.Request) (url.Values, []*IncludeNode, []string, bool) {
+	q, err := ch.readQuery(r)
+	if err != nil {
+		writeBadQuery(w, r, err)
+		return nil, nil, nil, false
+	}
+	includes, err := parseIncludeTreeQ(q, ch.Entity, ch.Registry)
+	if err != nil {
+		writeBadQuery(w, r, err)
+		return nil, nil, nil, false
+	}
+	cols, err := ch.projectFromRequestQ(q)
+	if err != nil {
+		writeBadQuery(w, r, err)
+		return nil, nil, nil, false
+	}
+	return q, includes, cols, true
+}
+
+func (ch *CrudHandler) queryGetRow(ctx context.Context, w http.ResponseWriter, r *http.Request, id string, q url.Values, cols []string, hookWhere []hook.WhereClause) (map[string]any, bool) {
+	kc, ka := ch.keyWhere(id)
+	qb := query.Select(ch.keyedCols(cols)...).From(ch.Entity.GetTable()).Where(kc, ka...)
+	applyReadScopesQ(ch, qb, r, q)
+	applyWhereClauses(qb, hookWhere)
+	sqlStr, args := qb.Build()
+	result, err := ch.scanOwn(ctx, id, cols, sqlStr, args)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			writeJSONError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
+			return nil, false
+		}
+		writeInternalError(w, r, "crud: get query failed: %v", err)
+		return nil, false
+	}
+	return result, true
+}
+
+func (ch *CrudHandler) finishGet(ctx context.Context, w http.ResponseWriter, r *http.Request, getPayload *hook.GetPayload, includes []*IncludeNode, result map[string]any) {
+	if err := ch.applyIncludeTree(withRealRequest(WithReadHooks(ctx), r), []map[string]any{result}, includes); err != nil {
+		writeIncludeError(w, r, "get", err)
+		return
+	}
+	ch.maskOwn(ctx, result)
+	if ch.Hooks != nil {
+		getPayload.Result = result
+		if err := runHooks(ch.Hooks, ctx, hook.AfterGet, getPayload); err != nil {
+			writeInternalError(w, r, "crud: after-get hook failed: %v", err)
+			return
+		}
+		result = getPayload.Result
+	}
+	writeJSONStatus(w, r, http.StatusOK, singleResponse{Data: result})
+}
+
+func (ch *CrudHandler) prepareHTTPWrite(w http.ResponseWriter, r *http.Request, op crudOp) (*http.Request, bool) {
+	r = r.WithContext(withEventStamps(r.Context()))
+	if !ch.requireScope(w, r, op) {
+		return nil, false
+	}
+	if err := enforceJSONContentType(r); err != nil {
+		writeContentTypeError(w, r, err)
+		return nil, false
+	}
+	return r, true
+}
+
+func (ch *CrudHandler) execHTTPWrite(w http.ResponseWriter, r *http.Request, status int, surface, eventType string, mayStandAlone bool, writeFn func(ctx context.Context, ch *CrudHandler, body map[string]any) (map[string]any, error)) {
+	limitRequestBody(w, r)
+	body, savedFiles, err := ch.readRequestBody(r)
+	if err != nil {
+		ch.deleteSavedUploads(r.Context(), savedFiles)
+		writeBodyError(w, r, err)
+		return
+	}
+	var result map[string]any
+	var hidden bool
+	sent := sentKeys(body)
+	err = ch.runWrite(WithUploadedKeys(WithAuditRequest(r.Context(), r), savedFiles...), mayStandAlone, body, func(ctx context.Context, ch *CrudHandler) error {
+		res, err := writeFn(ctx, ch, body)
+		if err != nil {
+			return err
+		}
+		result = res
+		hidden, err = ch.readScopeHidesRow(ctx, res)
+		return err
+	})
+	if err != nil {
+		ch.deleteSavedUploads(r.Context(), savedFiles)
+		writeCRUDError(w, r, ch.withConstraintFields(err, sent), ch.convertKey)
+		return
+	}
+	ch.EmitEvent(r.Context(), eventType, result)
+	ch.writeRow(w, r, status, result, hidden, surface)
 }
 
 // Create returns the handler that creates a record from a JSON or multipart
@@ -874,98 +936,33 @@ func (ch *CrudHandler) Get() http.HandlerFunc {
 // Multipart parts for Image/File fields are stored through Storage.
 func (ch *CrudHandler) Create() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		r = r.WithContext(withEventStamps(r.Context()))
 		w.Header().Set("Cache-Control", "no-store")
-		if !ch.requireScope(w, r, opCreate) {
+		r, ok := ch.prepareHTTPWrite(w, r, opCreate)
+		if !ok {
 			return
 		}
-		if err := enforceJSONContentType(r); err != nil {
-			writeContentTypeError(w, r, err)
-			return
-		}
-		limitRequestBody(w, r)
-		body, savedFiles, err := ch.readRequestBody(r)
-		if err != nil {
-			ch.deleteSavedUploads(r.Context(), savedFiles)
-			writeBodyError(w, r, err)
-			return
-		}
-
-		var result map[string]any
-		var hidden bool
-		sent := sentKeys(body)
-		err = ch.runCreate(WithUploadedKeys(WithAuditRequest(r.Context(), r), savedFiles...), body, func(ctx context.Context, ch *CrudHandler) error {
-			var err error
-			result, hidden, err = ch.insertOne(ctx, r, body)
-			return err
+		ch.execHTTPWrite(w, r, http.StatusCreated, "create", event.EntityCreated, true, func(ctx context.Context, ch *CrudHandler, body map[string]any) (map[string]any, error) {
+			return ch.doCreate(ctx, r, body)
 		})
-		if err != nil {
-			ch.deleteSavedUploads(r.Context(), savedFiles)
-			writeCRUDError(w, r, ch.withConstraintFields(err, sent), ch.convertKey)
-			return
-		}
-
-		ch.EmitEvent(r.Context(), event.EntityCreated, result)
-		ch.writeRow(w, r, http.StatusCreated, result, hidden, "create")
 	}
-}
-
-func (ch *CrudHandler) insertOne(ctx context.Context, r *http.Request, body map[string]any) (map[string]any, bool, error) {
-	res, err := ch.doCreate(ctx, r, body)
-	if err != nil {
-		return nil, false, err
-	}
-	hidden, err := ch.readScopeHidesRow(ctx, res)
-	return res, hidden, err
 }
 
 // Update returns the handler that updates a record by id, running
 // BeforeUpdate, UPDATE and AfterUpdate in one transaction. Bodies as Create.
 func (ch *CrudHandler) Update() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		r = r.WithContext(withEventStamps(r.Context()))
 		w.Header().Set("Cache-Control", "no-store")
-		if !ch.requireScope(w, r, opUpdate) {
+		r, ok := ch.prepareHTTPWrite(w, r, opUpdate)
+		if !ok {
 			return
 		}
-		if err := enforceJSONContentType(r); err != nil {
-			writeContentTypeError(w, r, err)
+		id, ok := ch.requirePathID(w, r)
+		if !ok {
 			return
 		}
-		id := ch.pathID(r)
-		if id == "" {
-			writeJSONError(w, r, http.StatusBadRequest, reasonMissingID)
-			return
-		}
-
-		limitRequestBody(w, r)
-		body, savedFiles, err := ch.readRequestBody(r)
-		if err != nil {
-			ch.deleteSavedUploads(r.Context(), savedFiles)
-			writeBodyError(w, r, err)
-			return
-		}
-
-		var result map[string]any
-		var hidden bool
-		sent := sentKeys(body)
-		err = ch.inTx(WithUploadedKeys(WithAuditRequest(r.Context(), r), savedFiles...), func(ctx context.Context, ch *CrudHandler) error {
-			res, err := ch.doUpdate(ctx, r, id, body)
-			if err != nil {
-				return err
-			}
-			result = res
-			hidden, err = ch.readScopeHidesRow(ctx, res)
-			return err
+		ch.execHTTPWrite(w, r, http.StatusOK, "update", event.EntityUpdated, false, func(ctx context.Context, ch *CrudHandler, body map[string]any) (map[string]any, error) {
+			return ch.doUpdate(ctx, r, id, body)
 		})
-		if err != nil {
-			ch.deleteSavedUploads(r.Context(), savedFiles)
-			writeCRUDError(w, r, ch.withConstraintFields(err, sent), ch.convertKey)
-			return
-		}
-
-		ch.EmitEvent(r.Context(), event.EntityUpdated, result)
-		ch.writeUpdated(w, r, result, hidden)
 	}
 }
 
@@ -985,7 +982,6 @@ func (ch *CrudHandler) writeRow(w http.ResponseWriter, r *http.Request, status i
 			resp = ch.identityOnly(result)
 		}
 	}
-
 	writeJSONStatus(w, r, status, singleResponse{Data: resp})
 }
 
@@ -999,22 +995,17 @@ func (ch *CrudHandler) Delete() http.HandlerFunc {
 		if !ch.requireScope(w, r, opDelete) {
 			return
 		}
-		id := ch.pathID(r)
-		if id == "" {
-			writeJSONError(w, r, http.StatusBadRequest, reasonMissingID)
+		id, ok := ch.requirePathID(w, r)
+		if !ok {
 			return
 		}
-
-		err := ch.inTx(WithAuditRequest(r.Context(), r), func(ctx context.Context, ch *CrudHandler) error {
+		if err := ch.inTx(WithAuditRequest(r.Context(), r), func(ctx context.Context, ch *CrudHandler) error {
 			return ch.doDelete(ctx, r, id)
-		})
-		if err != nil {
+		}); err != nil {
 			writeCRUDError(w, r, err, ch.convertKey)
 			return
 		}
-
 		ch.EmitEvent(r.Context(), event.EntityDeleted, ch.keyPayload(id))
-
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -1181,16 +1172,12 @@ func writeBatchItemError(w http.ResponseWriter, r *http.Request, index int, err 
 	writeJSONError(w, r, http.StatusBadRequest, reasonBatchItem, map[string]any{"index": index, "detail": detail})
 }
 
-func isUniqueViolation(err error) bool {
+func errContainsAny(err error, sigs ...string) bool {
 	if err == nil {
 		return false
 	}
 	msg := err.Error()
-	for _, sig := range []string{
-		"UNIQUE constraint failed",
-		"duplicate key value",
-		"Error 1062",
-	} {
+	for _, sig := range sigs {
 		if strings.Contains(msg, sig) {
 			return true
 		}
@@ -1198,23 +1185,12 @@ func isUniqueViolation(err error) bool {
 	return false
 }
 
+func isUniqueViolation(err error) bool {
+	return errContainsAny(err, "UNIQUE constraint failed", "duplicate key value", "Error 1062")
+}
+
 func isForeignKeyViolation(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := err.Error()
-	for _, sig := range []string{
-		"FOREIGN KEY constraint failed",
-		"violates foreign key constraint",
-		"SQLSTATE 23503",
-		"Error 1451",
-		"Error 1452",
-	} {
-		if strings.Contains(msg, sig) {
-			return true
-		}
-	}
-	return false
+	return errContainsAny(err, "FOREIGN KEY constraint failed", "violates foreign key constraint", "SQLSTATE 23503", "Error 1451", "Error 1452")
 }
 
 const defaultListSize = 20
@@ -1362,14 +1338,6 @@ func ListLimits(entityMax int) (def, max int) {
 	return pagination.ClampLimit(defaultListSize, max), max
 }
 
-func scanRows(rows *sql.Rows, cols []string, keyFunc func(string) string) ([]map[string]any, error) {
-	return scanRowsForEntity(rows, cols, keyFunc, nil)
-}
-
-func scanRowsWithKeys(rows *sql.Rows, cols, keys []string) ([]map[string]any, error) {
-	return scanRowsWithKeysForEntity(rows, cols, keys, nil)
-}
-
 func scanRowsForEntity(rows *sql.Rows, cols []string, keyFunc func(string) string, fields []schema.Field) ([]map[string]any, error) {
 	return scanRowsWithKeysForEntity(rows, cols, convertedKeys(cols, keyFunc), fields)
 }
@@ -1384,11 +1352,7 @@ func scanRowsWithKeysForEntity(rows *sql.Rows, cols, keys []string, fields []sch
 	return results, nil
 }
 
-func scanRow(row *sql.Row, cols []string, keyFunc func(string) string) (map[string]any, error) {
-	return scanRowWithBoolColumns(row, cols, keyFunc, nil)
-}
-
-func scanRowWithBoolColumns(row *sql.Row, cols []string, keyFunc func(string) string, boolCols []bool) (map[string]any, error) {
+func scanRowWithBoolColumns(row interface{ Scan(...any) error }, cols []string, keyFunc func(string) string, boolCols []bool) (map[string]any, error) {
 	values := make([]any, len(cols))
 	ptrs := make([]any, len(cols))
 	for i := range values {
@@ -1414,12 +1378,10 @@ func (ch *CrudHandler) boolColumns(cols []string) []bool {
 }
 
 func convertValue(v any) any {
-	switch val := v.(type) {
-	case []byte:
+	if val, ok := v.([]byte); ok {
 		return string(val)
-	default:
-		return val
 	}
+	return v
 }
 
 func databaseBoolColumns(rows *sql.Rows, n int) []bool {
@@ -1429,8 +1391,7 @@ func databaseBoolColumns(rows *sql.Rows, n int) []bool {
 		return out
 	}
 	for i := 0; i < len(types) && i < n; i++ {
-		name := strings.ToUpper(types[i].DatabaseTypeName())
-		out[i] = strings.Contains(name, "BOOL")
+		out[i] = strings.Contains(strings.ToUpper(types[i].DatabaseTypeName()), "BOOL")
 	}
 	return out
 }
@@ -1500,10 +1461,18 @@ func writeJSONError(w http.ResponseWriter, r *http.Request, code int, reason i18
 	writeErrorBody(w, r, code, phraseRefusal(r.Context(), code, reason, params...).body())
 }
 
+func writeInternalError(w http.ResponseWriter, r *http.Request, format string, args ...any) {
+	logf(format, args...)
+	writeJSONError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+}
+
+func writeBadQuery(w http.ResponseWriter, r *http.Request, err error) {
+	writeErrJSON(w, r, http.StatusBadRequest, err, reasonInvalidQuery)
+}
+
 func writeErrJSON(w http.ResponseWriter, r *http.Request, code int, err error, frame i18n.Phrase) {
 	if isHookPanic(err) {
-		logf("crud: internal error: %v", err)
-		writeJSONError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		writeInternalError(w, r, "crud: internal error: %v", err)
 		return
 	}
 	writeErrorBody(w, r, code, errRefusal(r.Context(), code, err, frame).body())
@@ -1517,8 +1486,7 @@ func writeErrorBody(w http.ResponseWriter, r *http.Request, code int, body map[s
 func writeJSONStatus(w http.ResponseWriter, r *http.Request, status int, body any) {
 	b, err := json.Marshal(body)
 	if err != nil {
-		logf("crud: encode response: %v", err)
-		writeJSONError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		writeInternalError(w, r, "crud: encode response: %v", err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

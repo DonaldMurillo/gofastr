@@ -16,11 +16,7 @@ import (
 // WithMCPIntrospection installs the read-only app_* MCP tools that report
 // the running App's routes, plugins, batteries, modules, config,
 // readiness, goroutine leaks, routines and unmounted copies.
-func WithMCPIntrospection() AppOption {
-	return func(a *App) {
-		a.mcpIntrospection = true
-	}
-}
+func WithMCPIntrospection() AppOption { return func(a *App) { a.mcpIntrospection = true } }
 
 type mcpToolSpec struct {
 	name        string
@@ -28,6 +24,18 @@ type mcpToolSpec struct {
 	schema      map[string]any
 	handler     mcp.ToolHandler
 	hints       mcp.ToolOption // per-tool annotations, after the shared options
+}
+
+func snapshotTool(fn func() map[string]any) mcp.ToolHandler {
+	return func(_ context.Context, _ map[string]any) (any, error) { return fn(), nil }
+}
+
+func ctxSnapshotTool(fn func(context.Context) map[string]any) mcp.ToolHandler {
+	return func(ctx context.Context, _ map[string]any) (any, error) { return fn(ctx), nil }
+}
+
+func noCtxSection(fn func() map[string]any) func(context.Context) map[string]any {
+	return func(_ context.Context) map[string]any { return fn() }
 }
 
 func (a *App) registerBuiltinTools(kind string, tools []mcpToolSpec, opts ...mcp.ToolOption) error {
@@ -55,98 +63,78 @@ func (a *App) introspectionToolOptions() []mcp.ToolOption {
 }
 
 func (a *App) registerIntrospectionTools() error {
+	obj := func() map[string]any { return map[string]any{"type": "object"} }
 	tools := []mcpToolSpec{
 		{
 			name:        "app_routes",
 			description: "List every HTTP route registered on the App's router. Each entry has method (GET/POST/…) and pattern (Go 1.22 ServeMux syntax). Use to discover the surface area before issuing requests.",
-			schema:      map[string]any{"type": "object"},
-			handler:     a.toolRoutes,
+			schema:      obj(),
+			handler:     snapshotTool(a.routesSnapshot),
 		},
 		{
 			name:        "app_plugins",
 			description: "List registered plugin names in registration order. Plugins are lightweight modules: see app_batteries for heavier modules with dependency declarations.",
-			schema:      map[string]any{"type": "object"},
-			handler:     a.toolPlugins,
+			schema:      obj(),
+			handler:     snapshotTool(a.pluginsSnapshot),
 		},
 		{
 			name:        "app_batteries",
 			description: "List registered batteries with their dependency declarations and initialized state. Batteries are heavyweight modules with dependency-ordered Init and optional OnStart/OnStop lifecycle.",
-			schema:      map[string]any{"type": "object"},
-			handler:     a.toolBatteries,
+			schema:      obj(),
+			handler:     snapshotTool(a.batteriesSnapshot),
 		},
 		{
 			name:        "app_modules",
 			description: "List registered modules with their manifest metadata (version, description, dependencies, migration group), enabled state, and owned surface counts (routes, entities, MCP tools). Modules are batteries that carry a manifest and support runtime enable/disable.",
-			schema:      map[string]any{"type": "object"},
-			handler:     a.toolModules,
+			schema:      obj(),
+			handler:     snapshotTool(a.modulesSnapshot),
 		},
 		{
 			name:        "app_config",
 			description: "Return the current AppConfig snapshot: Name, JSONCase, DebugEndpoints, NoLLMMD, RequestTimeout, DisableRequestTimeout, and the resolved http.Server connection timeouts (read_header/read/write/idle in ms). Read-only.",
-			schema:      map[string]any{"type": "object"},
-			handler:     a.toolConfig,
+			schema:      obj(),
+			handler:     snapshotTool(a.configSnapshot),
 		},
 		{
 			name:        "app_readiness",
 			description: "Run every registered readiness check (the same set /readyz consults) and return per-check status. Use to verify the app is ready to serve traffic before issuing real requests.",
-			schema:      map[string]any{"type": "object"},
-			handler:     a.toolReadiness,
+			schema:      obj(),
+			handler:     ctxSnapshotTool(a.readinessSnapshot),
 		},
 		{
 			name:        "app_goroutine_leaks",
 			description: "Report goroutines the Go runtime has proven leaked — blocked forever on channels or sync primitives nothing can reach (the goroutineleak profile). Returns count plus the leaked stacks; zero is healthy, a count that grows across calls means a worker or stream is being abandoned. Read-only.",
-			schema:      map[string]any{"type": "object"},
+			schema:      obj(),
 			handler:     a.toolGoroutineLeaks,
 		},
 		{
 			name:        "app_routines",
 			description: "List every registered stored routine (function / procedure / trigger / view-as-routine) with its name, declared dialect (empty = all), sha256 checksum of the Up body, ledger state (present | drifted | missing | skipped_for_dialect | unknown; skipped_for_dialect means the routine's declared dialect doesn't match the active DB engine), and best-effort liveness (does the object exist in pg_proc / pg_views on Postgres, unknown on SQLite). Read-only. Use to verify a routine body change has propagated, or to spot a routine the code still registers but the boot no longer applies.",
-			schema:      map[string]any{"type": "object"},
-			handler:     a.toolRoutines,
+			schema:      obj(),
+			handler:     ctxSnapshotTool(a.routinesSnapshot),
 		},
 		{
 			name:        "app_unmounted",
 			description: "List the gofastr packages this binary carries as unmounted copies (made with gofastr unmount): each with source (the upstream import path), version (the gofastr release copied, or dev) and path (the copy's import path in the app). A copy no longer receives framework fixes on upgrade. Read-only.",
-			schema:      map[string]any{"type": "object"},
-			handler:     a.toolUnmounted,
+			schema:      obj(),
+			handler:     snapshotTool(a.unmountedSnapshot),
 		},
 	}
 	return a.registerBuiltinTools("tool", tools, a.introspectionToolOptions()...)
-}
-
-func (a *App) toolRoutes(_ context.Context, _ map[string]any) (any, error) {
-	return a.routesSnapshot(), nil
 }
 
 func (a *App) routesSnapshot() map[string]any {
 	routes := a.router.Routes()
 	out := make([]map[string]any, 0, len(routes))
 	for _, r := range routes {
-		out = append(out, map[string]any{
-			"method":  r.Method,
-			"pattern": r.Pattern,
-		})
+		out = append(out, map[string]any{"method": r.Method, "pattern": r.Pattern})
 	}
-	return map[string]any{
-		"routes": out,
-		"count":  len(out),
-	}
-}
-
-func (a *App) toolPlugins(_ context.Context, _ map[string]any) (any, error) {
-	return a.pluginsSnapshot(), nil
+	return map[string]any{"routes": out, "count": len(out)}
 }
 
 func (a *App) pluginsSnapshot() map[string]any {
 	names := a.Plugins.Names()
-	return map[string]any{
-		"plugins": names,
-		"count":   len(names),
-	}
-}
-
-func (a *App) toolBatteries(_ context.Context, _ map[string]any) (any, error) {
-	return a.batteriesSnapshot(), nil
+	return map[string]any{"plugins": names, "count": len(names)}
 }
 
 func (a *App) batteriesSnapshot() map[string]any {
@@ -163,14 +151,7 @@ func (a *App) batteriesSnapshot() map[string]any {
 			"initialized": entry.initialized,
 		})
 	}
-	return map[string]any{
-		"batteries": out,
-		"count":     len(out),
-	}
-}
-
-func (a *App) toolModules(_ context.Context, _ map[string]any) (any, error) {
-	return a.modulesSnapshot(), nil
+	return map[string]any{"batteries": out, "count": len(out)}
 }
 
 func (a *App) modulesSnapshot() map[string]any {
@@ -189,13 +170,10 @@ func (a *App) modulesSnapshot() map[string]any {
 			"tool_count":      m.ToolCount,
 		})
 	}
-	return map[string]any{
-		"modules": out,
-		"count":   len(out),
-	}
+	return map[string]any{"modules": out, "count": len(out)}
 }
 
-func (a *App) toolConfig(_ context.Context, _ map[string]any) (any, error) {
+func (a *App) configSnapshot() map[string]any {
 	return map[string]any{
 		"name":                    a.Config.Name,
 		"json_case":               string(a.Config.JSONCase),
@@ -204,14 +182,11 @@ func (a *App) toolConfig(_ context.Context, _ map[string]any) (any, error) {
 		"request_timeout_ms":      a.Config.RequestTimeout.Milliseconds(),
 		"disable_request_timeout": a.Config.DisableRequestTimeout,
 		"http_server_timeouts_ms": a.effectiveServerTimeoutsMs(),
-	}, nil
+	}
 }
 
 func (a *App) effectiveServerTimeoutsMs() map[string]int64 {
-	rh := defaultServerReadHeaderTimeout
-	r := defaultServerReadTimeout
-	w := defaultServerWriteTimeout
-	idle := defaultServerIdleTimeout
+	rh, r, w, idle := defaultServerReadHeaderTimeout, defaultServerReadTimeout, defaultServerWriteTimeout, defaultServerIdleTimeout
 	a.serverMu.Lock()
 	if srv := a.server; srv != nil {
 		rh, r, w, idle = srv.ReadHeaderTimeout, srv.ReadTimeout, srv.WriteTimeout, srv.IdleTimeout
@@ -237,20 +212,11 @@ func (a *App) toolGoroutineLeaks(_ context.Context, _ map[string]any) (any, erro
 	}
 	const maxStackBytes = 64 << 10
 	stacks := buf.String()
-	truncated := false
-	if len(stacks) > maxStackBytes {
+	truncated := len(stacks) > maxStackBytes
+	if truncated {
 		stacks = stacks[:maxStackBytes]
-		truncated = true
 	}
-	return map[string]any{
-		"count":     p.Count(),
-		"stacks":    stacks,
-		"truncated": truncated,
-	}, nil
-}
-
-func (a *App) toolReadiness(ctx context.Context, _ map[string]any) (any, error) {
-	return a.readinessSnapshot(ctx), nil
+	return map[string]any{"count": p.Count(), "stacks": stacks, "truncated": truncated}, nil
 }
 
 func (a *App) readinessSnapshot(ctx context.Context) map[string]any {
@@ -260,31 +226,16 @@ func (a *App) readinessSnapshot(ctx context.Context) map[string]any {
 		return map[string]any{"ready": false, "reason": "draining", "checks": out}
 	}
 	if len(resp.Checks) == 0 {
-		return map[string]any{
-			"ready":  false,
-			"reason": "no readiness checks registered",
-			"checks": out,
-		}
+		return map[string]any{"ready": false, "reason": "no readiness checks registered", "checks": out}
 	}
 	for _, c := range resp.Checks {
-		entry := map[string]any{
-			"name":        c.Name,
-			"status":      c.Status,
-			"duration_ms": c.DurMS,
-		}
+		entry := map[string]any{"name": c.Name, "status": c.Status, "duration_ms": c.DurMS}
 		if c.Error != "" {
 			entry["error"] = c.Error
 		}
 		out = append(out, entry)
 	}
-	return map[string]any{
-		"ready":  resp.Status == "ready",
-		"checks": out,
-	}
-}
-
-func (a *App) toolRoutines(ctx context.Context, _ map[string]any) (any, error) {
-	return a.routinesSnapshot(ctx), nil
+	return map[string]any{"ready": resp.Status == "ready", "checks": out}
 }
 
 func (a *App) routinesSnapshot(ctx context.Context) map[string]any {

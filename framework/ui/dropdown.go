@@ -6,9 +6,6 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -90,8 +87,7 @@ func Dropdown(cfg DropdownConfig) render.HTML {
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "open", "class"),
 	}, headless.Classes{
 		headless.PartRoot:    cls("fui-dropmenu fui-dropmenu--"+string(align), cfg.Class),
-		headless.PartSummary: summaryClass,
-		headless.PartPanel:   "fui-dropmenu__panel",
+		headless.PartSummary: summaryClass, headless.PartPanel: "fui-dropmenu__panel",
 	})
 	return dropdownStyle.WrapHTML(out)
 }
@@ -112,8 +108,4 @@ func dropdownTextTrigger(cfg DropdownConfig) []render.HTML {
 	return trigger
 }
 
-var dropdownStyle = registry.LazyStyle{Name: "ui-dropdown", CSS: dropdownCSS}
-
-func dropdownCSS(_ style.Theme) string {
-	return staticCSS("dropdown.css")
-}
+var dropdownStyle = registerStaticCSS("ui-dropdown", "dropdown.css")

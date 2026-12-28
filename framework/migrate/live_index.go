@@ -1,6 +1,7 @@
 package migrate
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -47,14 +48,11 @@ func liveIndexes(ctx context.Context, q queryer, tables []string, dialect Dialec
 	}
 	for i, table := range tables {
 		schema, base := splitTable(asciicase.Lower(table))
-		if schema == "" {
-			schema = defaultSchema(dialect)
-		}
-		err := readIndexRows(ctx, q, tables, out, `
+		schema = cmp.Or(schema, defaultSchema(dialect))
+		if err := readIndexRows(ctx, q, tables, out, `
 			SELECT ?, lower(l.name), l."unique", l.partial, 0, lower(c.name)
 			FROM pragma_index_list(?, ?) l JOIN pragma_index_info(l.name, ?) c
-			ORDER BY l.seq, c.seqno`, []any{i, base, schema, schema})
-		if err != nil {
+			ORDER BY l.seq, c.seqno`, []any{i, base, schema, schema}); err != nil {
 			return nil, err
 		}
 	}
@@ -62,18 +60,13 @@ func liveIndexes(ctx context.Context, q queryer, tables []string, dialect Dialec
 }
 
 func readIndexRows(ctx context.Context, q queryer, tables []string, out map[string]map[string]liveIndex, stmt string, args []any) error {
-	rows, err := q.QueryContext(ctx, stmt, args...)
-	if err != nil {
-		return fmt.Errorf("read indexes: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
+	err := forEachRow(ctx, q, stmt, args, func(rows *sql.Rows) error {
 		var i int
 		var name string
 		var row liveIndex
 		var col sql.NullString
 		if err := rows.Scan(&i, &name, &row.unique, &row.partial, &row.constraint, &col); err != nil {
-			return fmt.Errorf("read indexes: %w", err)
+			return err
 		}
 		held := out[tables[i]]
 		if held == nil {
@@ -82,8 +75,12 @@ func readIndexRows(ctx context.Context, q queryer, tables []string, out map[stri
 		}
 		row.cols = append(held[name].cols, col.String)
 		held[name] = row
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("read indexes: %w", err)
 	}
-	return rows.Err()
+	return nil
 }
 
 func liveNames(dialect Dialect, names ...string) []string {
@@ -141,10 +138,7 @@ func (x liveIndex) givenUpBy(dialect Dialect, idx entity.Index) bool {
 }
 
 func declaration(idx entity.Index) string {
-	if idx.Expression != "" {
-		return uniqueness(idx.Unique) + "(" + idx.Expression + ")"
-	}
-	return uniqueness(idx.Unique) + "(" + strings.Join(idx.Columns, ", ") + ")"
+	return uniqueness(idx.Unique) + "(" + cmp.Or(idx.Expression, strings.Join(idx.Columns, ", ")) + ")"
 }
 
 func (x liveIndex) String() string {
@@ -236,7 +230,7 @@ func uniqueIndices(ent *entity.Entity) []entity.Index {
 func warnUniquesNotInForce(ctx context.Context, db *sql.DB, ordered []*entity.Entity, dialect Dialect) {
 	declared := map[string][]entity.Index{}
 	for _, ent := range ordered {
-		if idx := uniqueIndices(ent); !ent.Config.Unmanaged && len(ent.GetFields()) > 0 && len(idx) > 0 {
+		if idx := uniqueIndices(ent); isManagedEntity(ent) && len(idx) > 0 {
 			declared[ent.GetTable()] = append(declared[ent.GetTable()], idx...)
 		}
 	}

@@ -23,6 +23,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -50,7 +51,7 @@ func axeFirstDetailID(t *testing.T, browser context.Context, base, listPath, bas
 	// Login once set the session cookie for the whole browser, so this fresh
 	// tab is already authenticated.
 	var href string
-	if err := chromedp.Do(ctx,
+	chromedptest.MustDof(t, ctx, fmt.Sprintf("discover detail id on %s", listPath),
 		chromedp.Navigate(base+listPath),
 		chromedp.WaitVisible(chromedp.CSS(`.fui-data-table`)),
 		axetest.WaitReady(),
@@ -66,9 +67,7 @@ func axeFirstDetailID(t *testing.T, browser context.Context, base, listPath, bas
 			});
 			return view ? view.getAttribute('href') : '';
 		})()`, &href),
-	); err != nil {
-		t.Fatalf("discover detail id on %s: %v", listPath, err)
-	}
+	)
 	if href == "" {
 		t.Fatalf("no detail link on %s under %s: is the entity seeded?", listPath, basePath)
 	}
@@ -86,7 +85,7 @@ func axeAdminEntityTables(t *testing.T, browser context.Context, base string) []
 	ctx, cancel := axetest.NewTab(t, browser)
 	defer cancel()
 	var raw string
-	if err := chromedp.Do(ctx,
+	chromedptest.MustDof(t, ctx, "discover admin entities",
 		chromedp.Navigate(base+"/admin/entities/customers"),
 		axetest.WaitReady(),
 		// Collect entity-base hrefs (exactly /admin/entities/<table>, no /create
@@ -100,9 +99,7 @@ func axeAdminEntityTables(t *testing.T, browser context.Context, base string) []
 			}
 			return JSON.stringify([...seen].sort());
 		})()`, &raw),
-	); err != nil {
-		t.Fatalf("discover admin entities: %v", err)
-	}
+	)
 	var tables []string
 	if err := json.Unmarshal([]byte(raw), &tables); err != nil {
 		t.Fatalf("parse admin entities %q: %v", raw, err)
@@ -122,13 +119,11 @@ func axeAdminRowID(t *testing.T, browser context.Context, base, table string) st
 	ctx, cancel := axetest.NewTab(t, browser)
 	defer cancel()
 	var id string
-	if err := chromedp.Do(ctx,
+	chromedptest.MustDof(t, ctx, fmt.Sprintf("discover admin row id on %s", listPath),
 		chromedp.Navigate(base+listPath),
 		chromedp.WaitVisible(chromedp.CSS(`tbody tr[id]`)),
 		chromedptest.EvalInto(`document.querySelector('tbody tr[id]')?.id || ''`, &id),
-	); err != nil {
-		t.Fatalf("discover admin row id on %s: %v", listPath, err)
-	}
+	)
 	if id == "" {
 		t.Fatalf("no admin row on %s: is %s seeded?", listPath, table)
 	}
@@ -218,14 +213,10 @@ func axeScanPage(t *testing.T, browser context.Context, base, path string) []axe
 // pages under both color schemes, plus the open Quick-add modal, the first
 // open-widget axe coverage in the repo. Prints every violation before failing.
 func TestAxeMeridianClean(t *testing.T) {
-	if testing.Short() {
-		t.Skip("axe e2e: builds + boots the binary")
-	}
+	skipShort(t)
 	base := e2eBootApp(t)
 	browser := axetest.NewBrowser(t)
-	if err := chromedp.Do(browser, chromedp.Navigate("about:blank")); err != nil {
-		t.Fatalf("chrome warm-up failed: %v", err)
-	}
+	chromedptest.MustDof(t, browser, "chrome warm-up failed", chromedp.Navigate("about:blank"))
 
 	var failed bool
 

@@ -3,9 +3,8 @@ package mapwriter_test
 import (
 	"testing"
 
-	"golang.org/x/tools/go/analysis/analysistest"
-
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/mapwriter"
+	"golang.org/x/tools/go/analysis/analysistest"
 )
 
 // TestGateFlagsAllMapWriteSpellings pins the completeness side of the
@@ -35,7 +34,7 @@ func TestGateFlagsSinksWithoutSelectorSyntax(t *testing.T) {
 // map, but reach the range statement as an intermediate expression the
 // source check does not resolve.
 func TestGateFlagsHiddenMapOrderRangeSources(t *testing.T) {
-	analysistest.Run(t, analysistest.TestData(), mapwriter.Analyzer, "iterhide")
+	analysistest.Run(t, analysistest.TestData(), mapwriter.Analyzer, "iterhide", "rebound", "pkgwrite")
 }
 
 // TestGuardExemptionResolvesIdentifiers pins that the `if len(m) == 1`
@@ -45,4 +44,12 @@ func TestGateFlagsHiddenMapOrderRangeSources(t *testing.T) {
 // map is a different, unbounded one.
 func TestGuardExemptionResolvesIdentifiers(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), mapwriter.Analyzer, "guardmatch")
+}
+
+func TestMapWriter(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), mapwriter.Analyzer, "a", "joined", "returned", "literalkeys", "more")
+}
+
+func TestReviewLiteralAliases(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), mapwriter.Analyzer, "review")
 }

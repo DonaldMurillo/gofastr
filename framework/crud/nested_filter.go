@@ -18,18 +18,14 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/casing"
 )
 
-func isSafeIdentifier(s string) bool {
-	return query.IsSafeSingleIdent(s)
-}
+func isSafeIdentifier(s string) bool { return query.IsSafeSingleIdent(s) }
 
 func isSafeTable(s string) bool {
 	_, err := query.SafeIdent(s)
 	return err == nil
 }
 
-func selfJoinAlias(table string) string {
-	return tableBase(table) + "_sub"
-}
+func selfJoinAlias(table string) string { return tableBase(table) + "_sub" }
 
 type relationHop struct {
 	Relation        entity.Relation
@@ -129,33 +125,19 @@ func nestedTarget(registry entity.Registry, target *entity.Entity, hops []relati
 	if !isSafeIdentifier(fieldName) {
 		return nestedFilter{}, i18n.NewError(reasonNestedUnsafeField, map[string]any{"key": strconv.Quote(key)})
 	}
-	known, blocked := false, false
-	var colType schema.FieldType
-	if f, ok := nestedField(registry, target, fieldName); ok {
-		known = !f.Hidden
-		blocked = known && f.NoQuery
-		if known {
-			fieldName = f.Name
-			colType = f.Type
-		}
-	}
-	if blocked {
-		return nestedFilter{}, i18n.NewError(reasonNestedNotFilterable, map[string]any{"key": strconv.Quote(key), "field": strconv.Quote(fieldName)})
-	}
-	if !known {
+	f, ok := nestedField(registry, target, fieldName)
+	if !ok || f.Hidden {
 		return nestedFilter{}, i18n.NewError(reasonNestedUnknownField, map[string]any{"key": strconv.Quote(key), "field": strconv.Quote(fieldName), "entity": strconv.Quote(target.GetName())})
 	}
-	if err := filter.CheckOpType(fieldName, op, colType); err != nil {
+	if f.NoQuery {
+		return nestedFilter{}, i18n.NewError(reasonNestedNotFilterable, map[string]any{"key": strconv.Quote(key), "field": strconv.Quote(f.Name)})
+	}
+	if err := filter.CheckOpType(f.Name, op, f.Type); err != nil {
 		return nestedFilter{}, i18n.Wrap(reasonNestedFilter, err, map[string]any{"key": strconv.Quote(key)})
 	}
 	return nestedFilter{
-		Hops:       hops,
-		Relation:   hops[0].Relation,
-		Field:      fieldName,
-		Op:         op,
-		colType:    colType,
-		softDelete: hops[0].SoftDelete,
-		table:      hops[0].Table,
+		Hops: hops, Relation: hops[0].Relation, Field: f.Name, Op: op,
+		colType: f.Type, softDelete: hops[0].SoftDelete, table: hops[0].Table,
 	}, nil
 }
 
@@ -241,9 +223,7 @@ func resolveNestedFilters(ent *entity.Entity, registry entity.Registry, specs []
 		if op == "" {
 			op = filter.OpEq
 		}
-		switch op {
-		case filter.OpEq, filter.OpNe, filter.OpGt, filter.OpGte, filter.OpLt, filter.OpLte, filter.OpLike, filter.OpIn:
-		default:
+		if _, ok := opSQLMap[op]; !ok {
 			return nil, fmt.Errorf("nested filter %q: unsupported operator %q", key, spec.Op)
 		}
 		nf, err := nestedTarget(registry, target, hops, key, spec.Field, op)
@@ -276,19 +256,11 @@ func buildExistsSubquery(parentTable string, parentKey []string, nf nestedFilter
 		if relTable == "" {
 			relTable = nf.Relation.Entity
 		}
-		hops = []relationHop{{
-			Relation:   nf.Relation,
-			Table:      relTable,
-			SoftDelete: nf.softDelete,
-			Scopes:     nf.scopes,
-		}}
+		hops = []relationHop{{Relation: nf.Relation, Table: relTable, SoftDelete: nf.softDelete, Scopes: nf.scopes}}
 	}
-
-	col := nf.Field
-	if !isSafeIdentifier(col) {
+	if !isSafeIdentifier(nf.Field) {
 		return "1 = 0", nil
 	}
-
 	for _, hop := range hops {
 		for _, sc := range hop.Scopes {
 			if !isSafeIdentifier(sc.Field) {
@@ -296,7 +268,6 @@ func buildExistsSubquery(parentTable string, parentKey []string, nf nestedFilter
 			}
 		}
 	}
-
 	return buildHopSubquery(parentTable, parentKey, hops, nf)
 }
 
@@ -312,107 +283,111 @@ func safeIdentifiers(cols []string) bool {
 	return len(cols) > 0 && !slices.ContainsFunc(cols, func(c string) bool { return !isSafeIdentifier(c) })
 }
 
-func buildHopSubquery(parentTable string, parentKey []string, hops []relationHop, nf nestedFilter) (string, []any) {
-	if len(hops) == 0 {
-		return "1 = 1", nil
-	}
-
-	hop := hops[0]
-	rel := hop.Relation
-	relTable := hop.Table
-	if relTable == "" {
-		relTable = rel.Entity
-	}
-	targetKey := hop.Target.KeyColumns()
-	fks := rel.ForeignKey
+func hopJoinSafe(parentTable string, parentKey []string, relTable string, targetKey []string, rel entity.Relation) bool {
 	var joinable bool
 	switch rel.Type {
 	case entity.RelManyToOne:
-		joinable = len(fks) == len(targetKey)
+		joinable = len(rel.ForeignKey) == len(targetKey)
 	case entity.RelHasOne, entity.RelHasMany:
-		joinable = len(fks) == len(parentKey)
+		joinable = len(rel.ForeignKey) == len(parentKey)
 	case entity.RelManyToMany:
 		joinable = len(parentKey) == 1 && len(targetKey) == 1
 	}
 	if !joinable || !isSafeTable(parentTable) || !safeIdentifiers(parentKey) || !isSafeTable(relTable) || !safeIdentifiers(targetKey) {
-		return "1 = 0", nil
+		return false
 	}
-	if rel.Type != entity.RelManyToMany && !safeIdentifiers(fks) {
-		return "1 = 0", nil
-	}
+	return rel.Type == entity.RelManyToMany || safeIdentifiers(rel.ForeignKey)
+}
 
-	subTable := relTable
-	aliasClause := query.QuoteKeyword(relTable)
+func buildHopSubquery(parentTable string, parentKey []string, hops []relationHop, nf nestedFilter) (string, []any) {
+	if len(hops) == 0 {
+		return "1 = 1", nil
+	}
+	hop := hops[0]
+	rel, relTable := hop.Relation, hop.Table
+	if relTable == "" {
+		relTable = rel.Entity
+	}
+	targetKey := hop.Target.KeyColumns()
+	if !hopJoinSafe(parentTable, parentKey, relTable, targetKey, rel) {
+		return "1 = 0", nil
+	}
+	subTable, aliasClause := relTable, query.QuoteKeyword(relTable)
 	if relTable == parentTable {
 		subTable = selfJoinAlias(relTable)
 		aliasClause = fmt.Sprintf("%s %s", query.QuoteKeyword(relTable), query.QuoteKeyword(subTable))
 	}
-
-	var args []any
-	var scopeClause string
-	if len(hop.Scopes) > 0 {
-		var scopeArgs []any
-		scopeClause, scopeArgs = renderReadScope(hop.Scopes, subTable, 1)
-		if scopeClause == "" {
-			return "1 = 0", nil
-		}
-		args = append(args, scopeArgs...)
+	scopeClause, args, ok := hopScopeClause(hop, subTable, relTable, targetKey)
+	if !ok {
+		return "1 = 0", nil
 	}
-	if hookPred, hookArgs := hookScopeSubquery(subTable, relTable, targetKey, hop.HookScopes); hookPred != "" {
-		if scopeClause != "" {
-			scopeClause += " AND "
-		}
-		scopeClause += hookPred
-		args = append(args, hookArgs...)
+	innerPredicate, innerArgs, ok := hopInnerPredicate(subTable, targetKey, hops, nf, len(args)+1)
+	if !ok {
+		return "1 = 0", nil
 	}
-
-	var innerPredicate string
-	if len(hops) == 1 {
-		col := nf.Field
-		var fieldPred string
-		if nf.Op == filter.OpIn {
-			if len(nf.Values) == 0 {
-				return "1 = 0", nil
-			}
-			ph := make([]string, len(nf.Values))
-			for i, v := range nf.Values {
-				ph[i] = fmt.Sprintf("$%d", len(args)+1)
-				args = append(args, filter.TypedBind(nf.colType, v))
-			}
-			fieldPred = fmt.Sprintf("%s IN (%s)", query.QuoteKeyword(subTable+"."+col), strings.Join(ph, ","))
-		} else if nf.Op == filter.OpLike {
-			var arg string
-			fieldPred, arg = filter.LikeClause(subTable+"."+col, len(args)+1, nf.Value)
-			args = append(args, arg)
-		} else {
-			fieldPred = fmt.Sprintf("%s %s $%d", query.QuoteKeyword(subTable+"."+col), opToSQL(nf.Op), len(args)+1)
-			args = append(args, filter.TypedBind(nf.colType, nf.Value))
-		}
-		innerPredicate = fieldPred
-	} else {
-		subSQL, subArgs := buildHopSubquery(subTable, targetKey, hops[1:], nf)
-		args = append(args, subArgs...)
-		innerPredicate = subSQL
-	}
-
+	args = append(args, innerArgs...)
 	if scopeClause != "" {
 		innerPredicate = scopeClause + " AND " + innerPredicate
 	}
 	if hop.SoftDelete {
 		innerPredicate = fmt.Sprintf("%s.deleted_at IS NULL AND %s", query.QuoteKeyword(subTable), innerPredicate)
 	}
+	return wrapHopExists(parentTable, parentKey, subTable, aliasClause, targetKey, hop, innerPredicate, args)
+}
 
+func hopScopeClause(hop relationHop, subTable, relTable string, targetKey []string) (string, []any, bool) {
+	var args []any
+	var clause string
+	if len(hop.Scopes) > 0 {
+		var scopeArgs []any
+		clause, scopeArgs = renderReadScope(hop.Scopes, subTable, 1)
+		if clause == "" {
+			return "", nil, false
+		}
+		args = append(args, scopeArgs...)
+	}
+	if hookPred, hookArgs := hookScopeSubquery(subTable, relTable, targetKey, hop.HookScopes); hookPred != "" {
+		if clause != "" {
+			clause += " AND "
+		}
+		clause += hookPred
+		args = append(args, hookArgs...)
+	}
+	return clause, args, true
+}
+
+func hopInnerPredicate(subTable string, targetKey []string, hops []relationHop, nf nestedFilter, startIdx int) (string, []any, bool) {
+	if len(hops) > 1 {
+		subSQL, subArgs := buildHopSubquery(subTable, targetKey, hops[1:], nf)
+		return subSQL, subArgs, true
+	}
+	col := subTable + "." + nf.Field
+	switch nf.Op {
+	case filter.OpIn:
+		if len(nf.Values) == 0 {
+			return "", nil, false
+		}
+		ph, args := make([]string, len(nf.Values)), make([]any, len(nf.Values))
+		for i, v := range nf.Values {
+			ph[i] = fmt.Sprintf("$%d", startIdx+i)
+			args[i] = filter.TypedBind(nf.colType, v)
+		}
+		return fmt.Sprintf("%s IN (%s)", query.QuoteKeyword(col), strings.Join(ph, ",")), args, true
+	case filter.OpLike:
+		pred, arg := filter.LikeClause(col, startIdx, nf.Value)
+		return pred, []any{arg}, true
+	default:
+		return fmt.Sprintf("%s %s $%d", query.QuoteKeyword(col), opToSQL(nf.Op), startIdx), []any{filter.TypedBind(nf.colType, nf.Value)}, true
+	}
+}
+
+func wrapHopExists(parentTable string, parentKey []string, subTable, aliasClause string, targetKey []string, hop relationHop, innerPredicate string, args []any) (string, []any) {
+	rel := hop.Relation
 	switch rel.Type {
 	case entity.RelManyToOne:
-		return fmt.Sprintf(
-			"EXISTS (SELECT 1 FROM %s WHERE %s AND %s)",
-			aliasClause, keyJoin(subTable, targetKey, parentTable, fks), innerPredicate,
-		), args
+		return fmt.Sprintf("EXISTS (SELECT 1 FROM %s WHERE %s AND %s)", aliasClause, keyJoin(subTable, targetKey, parentTable, rel.ForeignKey), innerPredicate), args
 	case entity.RelHasOne, entity.RelHasMany:
-		return fmt.Sprintf(
-			"EXISTS (SELECT 1 FROM %s WHERE %s AND %s)",
-			aliasClause, keyJoin(subTable, fks, parentTable, parentKey), innerPredicate,
-		), args
+		return fmt.Sprintf("EXISTS (SELECT 1 FROM %s WHERE %s AND %s)", aliasClause, keyJoin(subTable, rel.ForeignKey, parentTable, parentKey), innerPredicate), args
 	case entity.RelManyToMany:
 		if !isSafeTable(rel.Through) || !isSafeIdentifier(rel.ForeignKeyTarget) || !isSafeIdentifier(rel.LocalKey) {
 			return "1 = 0", nil
@@ -423,37 +398,24 @@ func buildHopSubquery(parentTable string, parentKey []string, hops []relationHop
 			pivotWhere += " AND " + hookPred
 			args = append(args, hookArgs...)
 		}
-		return fmt.Sprintf(
-			"EXISTS (SELECT 1 FROM %s JOIN %s ON %s = %s WHERE %s = %s AND %s%s)",
+		return fmt.Sprintf("EXISTS (SELECT 1 FROM %s JOIN %s ON %s = %s WHERE %s = %s AND %s%s)",
 			aliasClause, query.QuoteKeyword(rel.Through),
 			query.QuoteKeyword(subTable+"."+targetKey[0]), query.QuoteKeyword(rel.Through+"."+rel.ForeignKeyTarget),
 			query.QuoteKeyword(rel.Through+"."+rel.LocalKey), query.QuoteKeyword(parentTable+"."+parentKey[0]),
-			innerPredicate,
-			pivotWhere,
-		), args
+			innerPredicate, pivotWhere), args
 	default:
 		return "1 = 0", nil
 	}
 }
 
+var opSQLMap = map[filter.FilterOp]string{
+	filter.OpEq: "=", filter.OpNe: "!=", filter.OpGt: ">", filter.OpGte: ">=",
+	filter.OpLt: "<", filter.OpLte: "<=", filter.OpLike: "LIKE", filter.OpIn: "=",
+}
+
 func opToSQL(op filter.FilterOp) string {
-	switch op {
-	case filter.OpEq:
-		return "="
-	case filter.OpNe:
-		return "!="
-	case filter.OpGt:
-		return ">"
-	case filter.OpGte:
-		return ">="
-	case filter.OpLt:
-		return "<"
-	case filter.OpLte:
-		return "<="
-	case filter.OpLike:
-		return "LIKE"
-	case filter.OpIn:
-		return "="
+	if s, ok := opSQLMap[op]; ok {
+		return s
 	}
 	return "="
 }
@@ -479,12 +441,21 @@ func (ch *CrudHandler) scopeNestedFilters(ctx context.Context, filters []nestedF
 
 func (ch *CrudHandler) scopeOneNestedFilter(ctx context.Context, nf *nestedFilter, checkPosture bool) error {
 	if len(nf.Hops) == 0 {
-		return ch.scopeDirectNestedFilter(ctx, nf, checkPosture)
+		hop := relationHop{Relation: nf.Relation}
+		if _, err := ch.scopeHopCore(ctx, ch.Entity, &hop, checkPosture); err != nil {
+			return err
+		}
+		nf.scopes = hop.Scopes
+		return nil
 	}
 	parent := ch.Entity
 	for h := range nf.Hops {
-		target, err := ch.scopeNestedHop(ctx, parent, &nf.Hops[h], checkPosture)
+		target, err := ch.scopeHopCore(ctx, parent, &nf.Hops[h], checkPosture)
 		if err != nil {
+			return err
+		}
+		nf.Hops[h].PivotScopes = pivotScopes(ctx, nf.Hops[h].Pivot, ch.Registry)
+		if err := ch.applyNestedHopHooks(ctx, target, &nf.Hops[h], checkPosture); err != nil {
 			return err
 		}
 		if h == 0 {
@@ -495,23 +466,7 @@ func (ch *CrudHandler) scopeOneNestedFilter(ctx context.Context, nf *nestedFilte
 	return nil
 }
 
-func (ch *CrudHandler) scopeDirectNestedFilter(ctx context.Context, nf *nestedFilter, checkPosture bool) error {
-	target, err := entity.ResolveTarget(ch.Registry, ch.Entity, nf.Relation.Entity)
-	if err != nil || target == nil {
-		return &includeForbiddenError{Entity: nf.Relation.Entity}
-	}
-	probe := ch.forEntity(target)
-	if checkPosture && (!probe.relationReachable(ctx, "read") || !probe.CanReadScoped(ctx)) {
-		return &includeForbiddenError{Entity: target.GetName()}
-	}
-	var scopes []filter.ParsedFilter
-	scopes = append(scopes, eagerScopeFilters(ctx, target)...)
-	scopes = append(scopes, readScopeFilters(ctx, target, ch.Registry)...)
-	nf.scopes = scopes
-	return nil
-}
-
-func (ch *CrudHandler) scopeNestedHop(ctx context.Context, parent *entity.Entity, hop *relationHop, checkPosture bool) (*entity.Entity, error) {
+func (ch *CrudHandler) scopeHopCore(ctx context.Context, parent *entity.Entity, hop *relationHop, checkPosture bool) (*entity.Entity, error) {
 	target := hop.Target
 	if target == nil {
 		var err error
@@ -524,14 +479,7 @@ func (ch *CrudHandler) scopeNestedHop(ctx context.Context, parent *entity.Entity
 	if err := ch.checkNestedHopAccess(ctx, target, hop.Pivot, checkPosture); err != nil {
 		return nil, err
 	}
-	var scopes []filter.ParsedFilter
-	scopes = append(scopes, eagerScopeFilters(ctx, target)...)
-	scopes = append(scopes, readScopeFilters(ctx, target, ch.Registry)...)
-	hop.Scopes = scopes
-	hop.PivotScopes = pivotScopes(ctx, hop.Pivot, ch.Registry)
-	if err := ch.applyNestedHopHooks(ctx, target, hop, checkPosture); err != nil {
-		return nil, err
-	}
+	hop.Scopes = append(eagerScopeFilters(ctx, target), readScopeFilters(ctx, target, ch.Registry)...)
 	return target, nil
 }
 
@@ -564,12 +512,7 @@ func (ch *CrudHandler) applyNestedHopHooks(ctx context.Context, target *entity.E
 }
 
 func newRelationHop(registry entity.Registry, source *entity.Entity, rel entity.Relation, target *entity.Entity) (relationHop, error) {
-	hop := relationHop{
-		Relation:   rel,
-		Target:     target,
-		Table:      resolvedTable(target, rel),
-		SoftDelete: target.Config.Scope.SoftDelete,
-	}
+	hop := relationHop{Relation: rel, Target: target, Table: resolvedTable(target, rel), SoftDelete: target.Config.Scope.SoftDelete}
 	if rel.Type == entity.RelManyToMany {
 		pivot, err := entity.PivotEntity(registry, source, rel.Through)
 		if err != nil {

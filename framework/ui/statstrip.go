@@ -2,9 +2,6 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
@@ -87,8 +84,4 @@ func StatStrip(cfg StatStripConfig) render.HTML {
 	}))
 }
 
-var statStripStyle = registry.LazyStyle{Name: "ui-stat-strip", CSS: statStripCSS}
-
-func statStripCSS(_ style.Theme) string {
-	return staticCSS("statStrip.css")
-}
+var statStripStyle = registerStaticCSS("ui-stat-strip", "statStrip.css")
