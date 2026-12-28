@@ -25,6 +25,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+## [0.105.0] - 2026-12-28
+
 ### Added
 
 - **A registry rule can name a test in TypeScript, JavaScript or Python.**
