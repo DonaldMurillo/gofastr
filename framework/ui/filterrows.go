@@ -6,6 +6,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -73,11 +74,11 @@ func filterRowSelect(id, name, label string, opts []SelectOption, selected strin
 	}
 	return render.Join(
 		render.Tag("label", map[string]string{"for": id, "class": "fui-visually-hidden"}, render.Text(label)),
-		selectStyle.WrapHTML(headless.Select(headless.SelectProps{Name: name, ID: id, Options: hopts, Selected: selected}, selectClasses)),
+		selectStyle.WrapHTML(headless.Select(headless.SelectProps{Name: name, ID: id, Options: hopts, Selected: selected}, selectClasses.get())),
 	)
 }
 
-var filterRowsStyle = registry.RegisterStyle("ui-filter-rows", filterRowsCSS)
+var filterRowsStyle = registry.LazyStyle{Name: "ui-filter-rows", CSS: filterRowsCSS}
 
 func filterRowsCSS(_ style.Theme) string {
 	return staticCSS("filterRows.css")

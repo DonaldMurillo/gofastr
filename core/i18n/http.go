@@ -33,51 +33,60 @@ func HTTPError(w http.ResponseWriter, r *http.Request, status int, p Phrase, par
 }
 
 // Status phrases: the generic refusal for each HTTP error status.
-var statusPhrases = map[int]Phrase{
-	http.StatusBadRequest:                    Define("error.bad_request", "bad request"),
-	http.StatusUnauthorized:                  Define("error.unauthorized", "unauthorized"),
-	http.StatusForbidden:                     Define("error.forbidden", "forbidden"),
-	http.StatusNotFound:                      Define("error.not_found", "not found"),
-	http.StatusMethodNotAllowed:              Define("error.method_not_allowed", "method not allowed"),
-	http.StatusNotAcceptable:                 Define("error.not_acceptable", "not acceptable"),
-	http.StatusPaymentRequired:               Define("error.payment_required", "payment required"),
-	http.StatusProxyAuthRequired:             Define("error.proxy_auth_required", "proxy authentication required"),
-	http.StatusRequestTimeout:                Define("error.request_timeout", "request timeout"),
-	http.StatusConflict:                      Define("error.conflict", "conflict"),
-	http.StatusGone:                          Define("error.gone", "gone"),
-	http.StatusLengthRequired:                Define("error.length_required", "length required"),
-	http.StatusPreconditionFailed:            Define("error.precondition_failed", "precondition failed"),
-	http.StatusRequestEntityTooLarge:         Define("error.body_too_large", "request body too large"),
-	http.StatusRequestURITooLong:             Define("error.uri_too_long", "request URI too long"),
-	http.StatusUnsupportedMediaType:          Define("error.unsupported_media_type", "unsupported media type"),
-	http.StatusRequestedRangeNotSatisfiable:  Define("error.range_not_satisfiable", "range not satisfiable"),
-	http.StatusExpectationFailed:             Define("error.expectation_failed", "expectation failed"),
-	http.StatusTeapot:                        Define("error.teapot", "I'm a teapot"),
-	http.StatusMisdirectedRequest:            Define("error.misdirected_request", "misdirected request"),
-	http.StatusUnprocessableEntity:           Define("error.unprocessable", "unprocessable request"),
-	http.StatusLocked:                        Define("error.locked", "locked"),
-	http.StatusFailedDependency:              Define("error.failed_dependency", "failed dependency"),
-	http.StatusTooEarly:                      Define("error.too_early", "too early"),
-	http.StatusUpgradeRequired:               Define("error.upgrade_required", "upgrade required"),
-	http.StatusPreconditionRequired:          Define("error.precondition_required", "precondition required"),
-	http.StatusTooManyRequests:               Define("error.too_many_requests", "too many requests"),
-	http.StatusRequestHeaderFieldsTooLarge:   Define("error.headers_too_large", "request headers too large"),
-	http.StatusUnavailableForLegalReasons:    Define("error.legal_reasons", "unavailable for legal reasons"),
-	http.StatusInternalServerError:           Define("error.internal", "internal server error"),
-	http.StatusNotImplemented:                Define("error.not_implemented", "not implemented"),
-	http.StatusBadGateway:                    Define("error.bad_gateway", "bad gateway"),
-	http.StatusServiceUnavailable:            Define("error.unavailable", "service unavailable"),
-	http.StatusGatewayTimeout:                Define("error.gateway_timeout", "gateway timeout"),
-	http.StatusHTTPVersionNotSupported:       Define("error.http_version_not_supported", "HTTP version not supported"),
-	http.StatusVariantAlsoNegotiates:         Define("error.variant_also_negotiates", "variant also negotiates"),
-	http.StatusInsufficientStorage:           Define("error.insufficient_storage", "insufficient storage"),
-	http.StatusLoopDetected:                  Define("error.loop_detected", "loop detected"),
-	http.StatusNotExtended:                   Define("error.not_extended", "not extended"),
-	http.StatusNetworkAuthenticationRequired: Define("error.network_auth_required", "network authentication required"),
+var statusPhraseCodes = [...]int{
+	http.StatusBadRequest,
+	http.StatusUnauthorized,
+	http.StatusForbidden,
+	http.StatusNotFound,
+	http.StatusMethodNotAllowed,
+	http.StatusNotAcceptable,
+	http.StatusPaymentRequired,
+	http.StatusProxyAuthRequired,
+	http.StatusRequestTimeout,
+	http.StatusConflict,
+	http.StatusGone,
+	http.StatusLengthRequired,
+	http.StatusPreconditionFailed,
+	http.StatusRequestEntityTooLarge,
+	http.StatusRequestURITooLong,
+	http.StatusUnsupportedMediaType,
+	http.StatusRequestedRangeNotSatisfiable,
+	http.StatusExpectationFailed,
+	http.StatusTeapot,
+	http.StatusMisdirectedRequest,
+	http.StatusUnprocessableEntity,
+	http.StatusLocked,
+	http.StatusFailedDependency,
+	http.StatusTooEarly,
+	http.StatusUpgradeRequired,
+	http.StatusPreconditionRequired,
+	http.StatusTooManyRequests,
+	http.StatusRequestHeaderFieldsTooLarge,
+	http.StatusUnavailableForLegalReasons,
+	http.StatusInternalServerError,
+	http.StatusNotImplemented,
+	http.StatusBadGateway,
+	http.StatusServiceUnavailable,
+	http.StatusGatewayTimeout,
+	http.StatusHTTPVersionNotSupported,
+	http.StatusVariantAlsoNegotiates,
+	http.StatusInsufficientStorage,
+	http.StatusLoopDetected,
+	http.StatusNotExtended,
+	http.StatusNetworkAuthenticationRequired,
 }
 
+var statusPhraseVals [len(statusPhraseCodes)]Phrase
+
 // StatusPhrase returns the generic phrase for an HTTP error status, or zero.
-func StatusPhrase(status int) Phrase { return statusPhrases[status] }
+func StatusPhrase(status int) Phrase {
+	for i, code := range statusPhraseCodes {
+		if code == status {
+			return statusPhraseVals[i]
+		}
+	}
+	return Phrase{}
+}
 
 // HTTPErrorFor is [HTTPError] for err: its [Phrased] error, else status's
 // generic phrase, never err's own text.
@@ -93,12 +102,30 @@ func HTTPErrorFor(w http.ResponseWriter, r *http.Request, status int, err error)
 
 // Request refusals more than one package writes.
 var (
-	ReasonBodyUnreadable    = Define("error.body_unreadable", "failed to read request body")
-	ReasonInvalidJSONBody   = Define("error.invalid_json_body", "invalid JSON body")
-	ReasonInvalidForm       = Define("error.invalid_form", "invalid form data")
-	ReasonJSONMediaType     = Define("error.json_media_type", "unsupported media type: expected application/json or a +json type")
-	ReasonTooManyStreams    = Define("error.too_many_streams", "too many concurrent streams for this caller")
-	ReasonWebSocketRequired = Define("error.websocket_required", "websocket upgrade required")
-	ReasonCrossOriginHost   = Define("error.cross_origin_host", "forbidden: cross-origin or unexpected Host")
-	ReasonOriginRefused     = Define("error.origin_refused", "forbidden: request origin not allowed")
+	ReasonBodyUnreadable    Phrase
+	ReasonInvalidJSONBody   Phrase
+	ReasonInvalidForm       Phrase
+	ReasonJSONMediaType     Phrase
+	ReasonTooManyStreams    Phrase
+	ReasonWebSocketRequired Phrase
+	ReasonCrossOriginHost   Phrase
+	ReasonOriginRefused     Phrase
 )
+
+func init() {
+	var dsts [len(statusPhraseCodes) + 8]*Phrase
+	for i := range statusPhraseVals {
+		dsts[i] = &statusPhraseVals[i]
+	}
+	dsts[len(statusPhraseCodes)+0] = &ReasonBodyUnreadable
+	dsts[len(statusPhraseCodes)+1] = &ReasonInvalidJSONBody
+	dsts[len(statusPhraseCodes)+2] = &ReasonInvalidForm
+	dsts[len(statusPhraseCodes)+3] = &ReasonJSONMediaType
+	dsts[len(statusPhraseCodes)+4] = &ReasonTooManyStreams
+	dsts[len(statusPhraseCodes)+5] = &ReasonWebSocketRequired
+	dsts[len(statusPhraseCodes)+6] = &ReasonCrossOriginHost
+	dsts[len(statusPhraseCodes)+7] = &ReasonOriginRefused
+	DefineTable(dsts[:], packedHTTPPhrases)
+}
+
+const packedHTTPPhrases = "\x1ferror.bad_request\x00bad request\x1ferror.unauthorized\x00unauthorized\x1ferror.forbidden\x00forbidden\x1ferror.not_found\x00not found\x1ferror.method_not_allowed\x00method not allowed\x1ferror.not_acceptable\x00not acceptable\x1ferror.payment_required\x00payment required\x1ferror.proxy_auth_required\x00proxy authentication required\x1ferror.request_timeout\x00request timeout\x1ferror.conflict\x00conflict\x1ferror.gone\x00gone\x1ferror.length_required\x00length required\x1ferror.precondition_failed\x00precondition failed\x1ferror.body_too_large\x00request body too large\x1ferror.uri_too_long\x00request URI too long\x1ferror.unsupported_media_type\x00unsupported media type\x1ferror.range_not_satisfiable\x00range not satisfiable\x1ferror.expectation_failed\x00expectation failed\x1ferror.teapot\x00I'm a teapot\x1ferror.misdirected_request\x00misdirected request\x1ferror.unprocessable\x00unprocessable request\x1ferror.locked\x00locked\x1ferror.failed_dependency\x00failed dependency\x1ferror.too_early\x00too early\x1ferror.upgrade_required\x00upgrade required\x1ferror.precondition_required\x00precondition required\x1ferror.too_many_requests\x00too many requests\x1ferror.headers_too_large\x00request headers too large\x1ferror.legal_reasons\x00unavailable for legal reasons\x1ferror.internal\x00internal server error\x1ferror.not_implemented\x00not implemented\x1ferror.bad_gateway\x00bad gateway\x1ferror.unavailable\x00service unavailable\x1ferror.gateway_timeout\x00gateway timeout\x1ferror.http_version_not_supported\x00HTTP version not supported\x1ferror.variant_also_negotiates\x00variant also negotiates\x1ferror.insufficient_storage\x00insufficient storage\x1ferror.loop_detected\x00loop detected\x1ferror.not_extended\x00not extended\x1ferror.network_auth_required\x00network authentication required\x1ferror.body_unreadable\x00failed to read request body\x1ferror.invalid_json_body\x00invalid JSON body\x1ferror.invalid_form\x00invalid form data\x1ferror.json_media_type\x00unsupported media type: expected application/json or a +json type\x1ferror.too_many_streams\x00too many concurrent streams for this caller\x1ferror.websocket_required\x00websocket upgrade required\x1ferror.cross_origin_host\x00forbidden: cross-origin or unexpected Host\x1ferror.origin_refused\x00forbidden: request origin not allowed\x1f"

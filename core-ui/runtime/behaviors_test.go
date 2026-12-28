@@ -315,3 +315,42 @@ func TestEmbeddedNamesAreReservedAtInit(t *testing.T) {
 	}()
 	registry.RegisterBehavior("rpc", probeJS, registry.Markers("[data-reserve-probe]"))
 }
+
+func TestBehaviorsJSONResolvesLazyRequirements(t *testing.T) {
+	registry.IsolateForTest(t)
+	registry.OnResolveBehavior(func(name string) bool {
+		switch name {
+		case "lazy-mid":
+			registry.RegisterBuiltins(func() {
+				registry.RegisterBehavior("lazy-mid", probeJS, registry.Markers("[data-lazy-mid]"), registry.Requires("lazy-leaf"))
+			})
+			return true
+		case "lazy-leaf":
+			registry.RegisterBuiltins(func() {
+				registry.RegisterBehavior("lazy-leaf", probeJS, registry.Markers("[data-lazy-leaf]"))
+			})
+			return true
+		case "ghost-mod":
+			return true
+		default:
+			return false
+		}
+	})
+	registry.RegisterBehavior("consumer", probeJS, registry.Markers("[data-consumer]"), registry.Requires("lazy-mid"))
+
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal(BehaviorsJSON(), &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"consumer", "lazy-mid", "lazy-leaf"} {
+		if _, ok := got[want]; !ok {
+			t.Fatalf("BehaviorsJSON missing lazily resolved behavior %q", want)
+		}
+	}
+	if _, ok := registry.LookupBehavior("lazy-leaf"); !ok {
+		t.Fatal("LookupBehavior did not find lazily resolved behavior")
+	}
+
+	registry.RegisterBehavior("broken", probeJS, registry.Markers("[data-broken]"), registry.Requires("ghost-mod"))
+	mustPanicNames(t, "ghost-mod", func() { BehaviorsJSON() })
+}

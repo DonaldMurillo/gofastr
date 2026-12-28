@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -99,6 +100,25 @@ type UIHost struct {
 	manifests           perLocale[manifestEntry]
 	standalone          *router.Router
 	standaloneOnce      sync.Once
+	firstRenderFreeOnce sync.Once
+
+	mountEmbedFn         func(*router.Router)
+	enforceEmbedFn       func()
+	mountPWAFn           func(*router.Router)
+	pwaOps               *pwaOps
+	mountSitemapFn       func(*router.Router)
+	sitemapFilesFn       func(string, func(string) bool) ([]SitemapFile, bool)
+	mountRobotsFn        func(*router.Router)
+	robotsTXTFn          func(string) (string, bool)
+	mountAppIconsFn      func(func(string, http.HandlerFunc))
+	reconcileIconsFn     func()
+	mountLLMMDFn         func(*router.Router)
+	serveDynLLMMDFn      func(http.ResponseWriter, *http.Request, string) bool
+	mountAgentReadyFn    func(*router.Router)
+	writeAgentLinksFn    func(context.Context, http.ResponseWriter, *http.Request)
+	serveMarkdownPageFn  func(http.ResponseWriter, *http.Request) bool
+	enforceStrictFn      func()
+	validateBootStrictFn func()
 }
 
 // UIApp returns the underlying core-ui application served by this host.
@@ -106,6 +126,7 @@ func (ds *UIHost) UIApp() *app.App { return ds.App }
 
 // New returns a host for application configured by opts.
 func New(application *app.App, opts ...Option) *UIHost {
+	ensureFullBundleRegistered()
 	ds := &UIHost{
 		App:            application,
 		sessionKey:     selfMintedSessionKey(),
@@ -123,7 +144,9 @@ func New(application *app.App, opts ...Option) *UIHost {
 	if ds.App != nil && ds.App.NotFound == nil {
 		ds.App.NotFound = ds.notFoundBodyComponent("")
 	}
-	ds.reconcileAppIcons()
+	if ds.reconcileIconsFn != nil {
+		ds.reconcileIconsFn()
+	}
 	if dev.LiveReloadEnabled() {
 		ds.extraScripts = append([]externalScript{{src: dev.LiveReloadScriptURL}}, ds.extraScripts...)
 	}

@@ -3,12 +3,13 @@ package appid
 
 import (
 	"fmt"
-	"regexp"
+
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"strings"
 	"unicode"
 )
 
-var pattern = regexp.MustCompile(`^[A-Za-z0-9.-]+$`)
+var pattern = lazyre.Pattern{Expr: `^[A-Za-z0-9.-]+$`}
 
 // Check refuses an id off the grammar. The error starts with the quoted id.
 func Check(id string) error {

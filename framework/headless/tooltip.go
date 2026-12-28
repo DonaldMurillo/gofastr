@@ -38,6 +38,7 @@ type TooltipProps struct {
 // module raises it into the top layer as a manual popover, keeps it open
 // while the pointer is over it and closes it on Escape.
 func Tooltip(p TooltipProps, s Classes) render.HTML {
+	ensureTooltipBehavior()
 	if strings.TrimSpace(p.Text) == "" {
 		panic("headless: Tooltip requires Text")
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -234,7 +235,7 @@ func flushSplit(sb *strings.Builder, removed, added []string) {
 	}
 }
 
-var diffViewerStyle = registry.RegisterStyle("ui-diff-viewer", diffViewerCSS)
+var diffViewerStyle = registry.LazyStyle{Name: "ui-diff-viewer", CSS: diffViewerCSS}
 
 func diffViewerCSS(_ style.Theme) string {
 	return staticCSS("diffViewer.css")

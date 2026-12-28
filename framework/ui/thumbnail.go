@@ -3,6 +3,7 @@ package ui
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -32,7 +33,7 @@ type ThumbnailConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var thumbnailStyle = registry.RegisterStyle("ui-thumbnail", thumbnailCSS)
+var thumbnailStyle = registry.LazyStyle{Name: "ui-thumbnail", CSS: thumbnailCSS}
 
 // Thumbnail renders a lazily loaded image covering a square box. It
 // returns "" when Src is empty or refused.

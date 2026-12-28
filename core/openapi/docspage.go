@@ -7,13 +7,14 @@ import (
 	"maps"
 	"net/http"
 	"path"
-	"regexp"
+
 	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 )
 
 var (
@@ -40,7 +41,7 @@ type DocsConfig struct {
 	Public bool
 }
 
-var reDocsSubpath = regexp.MustCompile(`^(?:/[A-Za-z0-9._~-]+)+$`)
+var reDocsSubpath = lazyre.Pattern{Expr: `^(?:/[A-Za-z0-9._~-]+)+$`}
 
 func validDocsSubpath(p string) bool {
 	return reDocsSubpath.MatchString(p) && path.Clean(p) == p

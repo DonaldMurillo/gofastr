@@ -15,13 +15,16 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
-	_ "github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
+
+func init() { ui.EnsureRegistered() }
 
 // TestRegisteredBehaviourRowsAreServable holds the moduleAttrs keys a
 // registered behaviour owns to the contract every embedded module row
 // already meets: the name resolves to servable source.
 func TestRegisteredBehaviourRowsAreServable(t *testing.T) {
+	ui.EnsureRegistered()
 	for _, name := range []string{"headless-feedback"} {
 		if _, ok := runtime.Module(name); !ok {
 			t.Errorf("%s is a moduleAttrs row owned by a registered behaviour, and it is not servable in this binary — the link seam above broke", name)

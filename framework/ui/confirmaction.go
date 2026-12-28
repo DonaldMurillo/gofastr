@@ -6,6 +6,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
@@ -193,7 +194,7 @@ func (s *confirmDialogSlot) Render() render.HTML {
 
 var _ component.Component = (*confirmDialogSlot)(nil)
 
-var confirmActionStyle = registry.RegisterStyle("ui-confirm-action", confirmActionCSS)
+var confirmActionStyle = registry.LazyStyle{Name: "ui-confirm-action", CSS: confirmActionCSS}
 
 func confirmActionCSS(_ style.Theme) string {
 	return staticCSS("confirmAction.css")

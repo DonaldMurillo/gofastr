@@ -23,7 +23,7 @@ const (
 	lastBeatWait   = 5 * time.Second // how long a stopping replica waits for its last beat to leave
 )
 
-var errNotListening = errors.New("live: not hearing the other replicas yet")
+const errNotListening sentinelError = "live: not hearing the other replicas yet"
 
 type fanoutLane struct {
 	mu       sync.Mutex

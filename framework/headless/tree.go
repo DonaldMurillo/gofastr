@@ -44,6 +44,7 @@ type TreeProps struct {
 
 // Tree renders the treeview.
 func Tree(p TreeProps, s Classes) render.HTML {
+	ensureTreeBehavior()
 	if p.ID == "" {
 		panic("headless: Tree requires ID — the treeitem ids and the lazy signal names hang off the tree's own identity; pass one")
 	}

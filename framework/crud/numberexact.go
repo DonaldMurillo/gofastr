@@ -6,13 +6,13 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
@@ -154,7 +154,7 @@ func zonelessTimestamp(s string) (string, bool) {
 	return "", false
 }
 
-var floatTextRe = regexp.MustCompile(`^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$`)
+var floatTextRe = lazyre.Pattern{Expr: `^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$`}
 
 func floatText(s string) (float64, bool) {
 	if !floatTextRe.MatchString(s) {

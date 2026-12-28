@@ -5,6 +5,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -84,7 +85,7 @@ func Combobox(cfg ComboboxConfig) render.HTML {
 		EmptyText:      cfg.EmptyText,
 		Options:        cfg.Options,
 		ExtraAttrs:     headless.Safe(cfg.ExtraAttrs),
-		Strings:        StringsFor(ctx),
+		Strings:        stringsForReadOnly(ctx),
 	}, classes)
 	out = headless.Own(out)
 
@@ -96,7 +97,7 @@ func Combobox(cfg ComboboxConfig) render.HTML {
 	return comboboxStyle.WrapHTML(render.Tag("div", wrapAttrs, out))
 }
 
-var comboboxStyle = registry.RegisterStyle("ui-combobox", comboboxCSS)
+var comboboxStyle = registry.LazyStyle{Name: "ui-combobox", CSS: comboboxCSS}
 
 func comboboxCSS(theme style.Theme) string {
 	return staticCSS("combobox.css") + style.TextControlCSS(`[data-cui-comp="ui-combobox"] .fui-combobox__input`, theme) + staticCSS("combobox_2.css")

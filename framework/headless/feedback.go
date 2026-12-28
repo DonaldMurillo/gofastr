@@ -80,6 +80,23 @@ func Alert(p AlertProps, s Classes) render.HTML {
 		own["class"] = cls
 	}
 
+	kids := []render.HTML{alertHeader(b, p)}
+	if p.Text != "" {
+		kids = append(kids, b.El("p", PartDesc, Internal(nil), render.Text(p.Text)))
+	}
+	if p.Body != "" {
+		kids = append(kids, b.El("div", PartBody, nil, p.Body))
+	}
+	if p.Actions != "" {
+		kids = append(kids, b.El("div", PartFooter, nil, p.Actions))
+	}
+	if p.DismissHref != "" {
+		kids = append(kids, alertDismiss(b, p))
+	}
+	return b.El("div", PartRoot, own, kids...)
+}
+
+func alertHeader(b Box, p AlertProps) render.HTML {
 	headOwn, titleOwn := html.Attrs(nil), Internal(nil)
 	if p.Icon == "" {
 		headOwn, titleOwn = Internal(nil), nil
@@ -97,36 +114,26 @@ func Alert(p AlertProps, s Classes) render.HTML {
 		title = append(title, render.Text(p.Title))
 		head = append(head, b.El("p", PartTitle, titleOwn, title...))
 	}
+	return b.El("div", PartHeader, headOwn, head...)
+}
 
-	kids := []render.HTML{b.El("div", PartHeader, headOwn, head...)}
-	if p.Text != "" {
-		kids = append(kids, b.El("p", PartDesc, Internal(nil), render.Text(p.Text)))
+func alertDismiss(b Box, p AlertProps) render.HTML {
+	requireIsland("Alert with DismissHref", p.Island)
+	if urlsafe.CleanAnchor(p.DismissHref) == "" {
+		panic("headless: Alert DismissHref " + strconv.Quote(p.DismissHref) + " is not a URL the anchor policy allows")
 	}
-	if p.Body != "" {
-		kids = append(kids, b.El("div", PartBody, nil, p.Body))
-	}
-	if p.Actions != "" {
-		kids = append(kids, b.El("div", PartFooter, nil, p.Actions))
-	}
-	if p.DismissHref != "" {
-		requireIsland("Alert with DismissHref", p.Island)
-		if urlsafe.CleanAnchor(p.DismissHref) == "" {
-			panic("headless: Alert DismissHref " + strconv.Quote(p.DismissHref) + " is not a URL the anchor policy allows")
+	label := p.DismissLabel
+	if label == "" {
+		target := orDefault(p.Title, p.Text)
+		if target == "" {
+			panic("headless: Alert with DismissHref and no Title or Text requires DismissLabel — the dismiss control would be named after nothing")
 		}
-		label := p.DismissLabel
-		if label == "" {
-			target := orDefault(p.Title, p.Text)
-			if target == "" {
-				panic("headless: Alert with DismissHref and no Title or Text requires DismissLabel — the dismiss control would be named after nothing")
-			}
-			w := p.Strings.Resolve()
-			label = w.fill(w.DismissTitled, "title", target)
-		}
-		dismiss := Merge(Attrs(map[string]string{"href": p.DismissHref, "aria-label": label}),
-			p.Island.attrs(p.DismissHref, "GET"))
-		kids = append(kids, b.El("a", PartDismiss, Internal(dismiss), render.Text("×")))
+		w := p.Strings.readOnly()
+		label = w.fill(w.DismissTitled, "title", target)
 	}
-	return b.El("div", PartRoot, own, kids...)
+	dismiss := Merge(Attrs(map[string]string{"href": p.DismissHref, "aria-label": label}),
+		p.Island.attrs(p.DismissHref, "GET"))
+	return b.El("a", PartDismiss, Internal(dismiss), render.Text("×"))
 }
 
 func registerSpec_feedback_1() {

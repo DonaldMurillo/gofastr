@@ -54,17 +54,21 @@ func (b *ListBuilder) queryField(ctx context.Context, s *listState) render.HTML 
 	)
 }
 
-var rowOps = []struct {
+type queryRowOp struct {
 	op  string
 	key i18n.Phrase
-}{
-	{"=", i18nui.EntityFilterOpEq},
-	{"!=", i18nui.EntityFilterOpNe},
-	{"contains", i18nui.EntityFilterOpLike},
-	{">", i18nui.EntityFilterOpGt},
-	{"<", i18nui.EntityFilterOpLt},
-	{">=", i18nui.EntityFilterOpGte},
-	{"<=", i18nui.EntityFilterOpLte},
+}
+
+func rowOps() []queryRowOp {
+	return []queryRowOp{
+		{"=", i18nui.EntityFilterOpEq},
+		{"!=", i18nui.EntityFilterOpNe},
+		{"contains", i18nui.EntityFilterOpLike},
+		{">", i18nui.EntityFilterOpGt},
+		{"<", i18nui.EntityFilterOpLt},
+		{">=", i18nui.EntityFilterOpGte},
+		{"<=", i18nui.EntityFilterOpLte},
+	}
 }
 
 const maxFilterRows = 10
@@ -81,16 +85,14 @@ func rowTerms(m *meta, fields, ops, values []string) []string {
 
 func rowTermsFor(m *meta, refused map[string]bool, fields, ops, values []string) []string {
 	var out []string
+	allOps := rowOps()
 	for i := 0; i < len(fields) && i < maxFilterRows; i++ {
 		f, ok := m.field(fields[i])
 		if !ok || f.NoQuery || refused[f.Name] || i >= len(ops) || i >= len(values) {
 			continue
 		}
 		v := strings.TrimSpace(values[i])
-		if !rowValue(v) || !slices.ContainsFunc(rowOps, func(o struct {
-			op  string
-			key i18n.Phrase
-		}) bool {
+		if !rowValue(v) || !slices.ContainsFunc(allOps, func(o queryRowOp) bool {
 			return o.op == ops[i]
 		}) {
 			continue
@@ -182,8 +184,9 @@ func filterRowsField(ctx context.Context, s *listState, queryable []schema.Field
 		fields = append(fields, o)
 	}
 	fields = append(fields, system...)
-	ops := make([]ui.SelectOption, 0, len(rowOps))
-	for _, o := range rowOps {
+	allOps := rowOps()
+	ops := make([]ui.SelectOption, 0, len(allOps))
+	for _, o := range allOps {
 		ops = append(ops, ui.SelectOption{Value: o.op, Text: o.key.Text(ctx)})
 	}
 	return ui.FilterRows(ui.FilterRowsConfig{

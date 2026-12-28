@@ -45,6 +45,39 @@ type CounterProps struct {
 
 // Counter renders the value between its two buttons.
 func Counter(p CounterProps, s Classes) render.HTML {
+	ensureControlsBehavior()
+	step := validateCounterProps(p)
+	w := p.Strings.readOnly()
+	b := p.Parts.Box(s)
+	label := p.Label
+	if strings.TrimSpace(label) == "" {
+		label = w.CounterLabel
+	}
+	own := counterRootAttrs(p, label)
+	value := counterValueEl(b, p, w, step, label)
+	if p.Display {
+		return b.El("div", PartRoot, own, value)
+	}
+	const inc = "data-cui-signal-inc"
+	dec := html.Attrs{inc: p.Signal + ":" + strconv.Itoa(-step)}
+	plus := html.Attrs{inc: p.Signal}
+	if step != 1 {
+		plus[inc] = p.Signal + ":" + strconv.Itoa(step)
+	}
+	return b.El("div", PartRoot, own,
+		b.El("button", PartCounterDecrement, Internal(Merge(dec, Attrs(map[string]string{
+			"type":       "button",
+			"aria-label": w.CounterDecrement,
+		}))), render.Text("−")),
+		value,
+		b.El("button", PartCounterIncrement, Internal(Merge(plus, Attrs(map[string]string{
+			"type":       "button",
+			"aria-label": w.CounterIncrement,
+		}))), render.Text("+")),
+	)
+}
+
+func validateCounterProps(p CounterProps) int {
 	if p.Signal == "" {
 		panic("headless: Counter requires Signal — the buttons change a value the page holds; without the signal they change nothing")
 	}
@@ -62,12 +95,10 @@ func Counter(p CounterProps, s Classes) render.HTML {
 	if p.Display && p.Name != "" {
 		panic("headless: Counter Display with Name " + strconv.Quote(p.Name) + " — a display figure is not a form field; drop Name, or Display for a control")
 	}
-	w := p.Strings.Resolve()
-	b := p.Parts.Box(s)
-	label := p.Label
-	if strings.TrimSpace(label) == "" {
-		label = w.CounterLabel
-	}
+	return step
+}
+
+func counterRootAttrs(p CounterProps, label string) html.Attrs {
 	own := Merge(Safe(p.ExtraAttrs, "role", "aria-label"), Attrs(map[string]string{
 		"role":       "group",
 		"aria-label": label,
@@ -88,45 +119,24 @@ func Counter(p CounterProps, s Classes) render.HTML {
 	if !p.Display && !p.Seeded && jsSafeInt(p.Value) {
 		own["data-hui-counter-value"] = strconv.Itoa(p.Value)
 	}
+	return own
+}
 
-	inc := "data-cui-signal-inc"
-	dec := html.Attrs{inc: p.Signal + ":" + strconv.Itoa(-step)}
-	plus := html.Attrs{inc: p.Signal}
-	if step != 1 {
-		plus[inc] = p.Signal + ":" + strconv.Itoa(step)
-	}
-
-	var value render.HTML
+func counterValueEl(b Box, p CounterProps, w *Strings, step int, label string) render.HTML {
 	if p.Name != "" {
-		value = b.El("input", PartCounterValue, Internal(Merge(html.Attrs{
+		return b.El("input", PartCounterValue, Internal(Merge(html.Attrs{
 			"type":       "number",
 			"name":       p.Name,
 			"step":       strconv.Itoa(step),
 			"value":      strconv.Itoa(p.Value),
 			"aria-label": label,
 		}, Bind{Signal: p.Signal, Mode: "attr", Attr: "value"}.attrs())))
-	} else {
-		live := html.Attrs{"aria-live": "polite", "data-cui-signal": p.Signal, "data-cui-signal-mode": "number"}
-		if p.Display {
-			delete(live, "aria-live")
-		}
-		value = b.El("span", PartCounterValue, Internal(live), render.Text(w.Number(p.Value)))
 	}
-
+	live := html.Attrs{"aria-live": "polite", "data-cui-signal": p.Signal, "data-cui-signal-mode": "number"}
 	if p.Display {
-		return b.El("div", PartRoot, own, value)
+		delete(live, "aria-live")
 	}
-	return b.El("div", PartRoot, own,
-		b.El("button", PartCounterDecrement, Internal(Merge(dec, Attrs(map[string]string{
-			"type":       "button",
-			"aria-label": w.CounterDecrement,
-		}))), render.Text("−")),
-		value,
-		b.El("button", PartCounterIncrement, Internal(Merge(plus, Attrs(map[string]string{
-			"type":       "button",
-			"aria-label": w.CounterIncrement,
-		}))), render.Text("+")),
-	)
+	return b.El("span", PartCounterValue, Internal(live), render.Text(w.Number(p.Value)))
 }
 
 func registerSpec_counter_1() {

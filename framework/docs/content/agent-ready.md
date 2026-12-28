@@ -66,7 +66,7 @@ uihost.WithLLMsTxt("Acme", "A billing console.",
 
 - Set `WhenToUse` and `CLI` (`uihost.CLIToolConfig`) on `AgentReadyConfig` to add `## When to use` and `## CLI` sections directly in `/llms.txt`.
 - When `WithPublicLLMMD()` is active and no sections are supplied, `/llms.txt` links `/llm-pages.md` automatically (plus `## API` / `## MCP` when `OpenAPIEndpoint` / `MCPEndpoint` are set).
-- Serve a single-file full corpus at `/llms-full.txt` with `uihost.WithLLMsFullTxt(markdown)` or `AgentReadyConfig.FullText` (and link it from `Sections` so agents discover it).
+- Serve a single-file full corpus at `/llms-full.txt` with `uihost.WithLLMsFullTxt(markdown)` or `AgentReadyConfig.FullText` (and link it from `Sections` so agents discover it). For a large corpus set `AgentReadyConfig.FullTextFunc` instead: the host calls it once, on the first request for `/llms-full.txt`, and serves that text until the process ends. It wins over `FullText` when both are set.
 
 ### Per-screen `llm.md` and Markdown content negotiation
 

@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"io"
 	"path"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/upload"
 	"github.com/DonaldMurillo/gofastr/framework/file"
 	fwimage "github.com/DonaldMurillo/gofastr/framework/image"
@@ -129,7 +129,7 @@ func (d *Deriver) DeriveImage(ctx context.Context, store upload.Storage, data []
 
 // When upload.UniqueFilename drops a trailing dot, path.Ext can include
 // the unique suffix after an earlier dot in the stem.
-var uploadTokenSuffix = regexp.MustCompile(`_[0-9]+_[0-9a-f]{16}$`)
+var uploadTokenSuffix = lazyre.Pattern{Expr: `_[0-9]+_[0-9a-f]{16}$`}
 
 func baseNameFor(primaryRef string) string {
 	b := path.Base(primaryRef)

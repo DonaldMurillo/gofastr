@@ -3,6 +3,7 @@ package ui
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -100,7 +101,7 @@ func commentItems(cs []Comment) (out []render.HTML, held bool) {
 	return out, held
 }
 
-var commentThreadStyle = registry.RegisterStyle("ui-comment-thread", commentThreadCSS)
+var commentThreadStyle = registry.LazyStyle{Name: "ui-comment-thread", CSS: commentThreadCSS}
 
 func commentThreadCSS(_ style.Theme) string {
 	return staticCSS("commentThread.css")

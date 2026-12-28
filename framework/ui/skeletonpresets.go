@@ -5,6 +5,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -46,7 +47,7 @@ type SkeletonCardConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var skeletonCardClasses = skeletonClasses("fui-card fui-skeleton-card")
+var skeletonCardClasses = lazyClasses{fn: func() headless.Classes { return skeletonClasses("fui-card fui-skeleton-card") }}
 
 // SkeletonCard renders a card-shaped loading placeholder: a title, body lines and an optional footer.
 func SkeletonCard(cfg SkeletonCardConfig) render.HTML {
@@ -66,7 +67,7 @@ func SkeletonCard(cfg SkeletonCardConfig) render.HTML {
 		ID:         cfg.ID,
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id", "aria-hidden"),
 		Parts:      rootClassParts(cls),
-	}, skeletonCardClasses))
+	}, skeletonCardClasses.get()))
 }
 
 // SkeletonRowConfig configures a SkeletonRow.
@@ -96,7 +97,7 @@ func SkeletonRow(cfg SkeletonRowConfig) render.HTML {
 		ID:         cfg.ID,
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id", "aria-hidden"),
 		Parts:      rootClassParts(cls),
-	}, skeletonRowClasses))
+	}, skeletonRowClasses.get()))
 }
 
 // SkeletonTimelineConfig configures a SkeletonTimeline.
@@ -114,7 +115,7 @@ type SkeletonTimelineConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var skeletonTimelineClasses = skeletonClasses("fui-skeleton-timeline")
+var skeletonTimelineClasses = lazyClasses{fn: func() headless.Classes { return skeletonClasses("fui-skeleton-timeline") }}
 
 // SkeletonTimeline renders a loading placeholder in the shape of a ui.Timeline's events.
 func SkeletonTimeline(cfg SkeletonTimelineConfig) render.HTML {
@@ -128,10 +129,10 @@ func SkeletonTimeline(cfg SkeletonTimelineConfig) render.HTML {
 		ID:         cfg.ID,
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id", "aria-hidden"),
 		Parts:      rootClassParts(cfg.Class),
-	}, skeletonTimelineClasses))
+	}, skeletonTimelineClasses.get()))
 }
 
-var skeletonRowClasses = skeletonClasses("fui-skeleton-row")
+var skeletonRowClasses = lazyClasses{fn: func() headless.Classes { return skeletonClasses("fui-skeleton-row") }}
 
 // SkeletonAvatarConfig configures a SkeletonAvatar.
 type SkeletonAvatarConfig struct {
@@ -148,7 +149,7 @@ type SkeletonAvatarConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var skeletonAvatarClasses = skeletonClasses("fui-skeleton-avatar")
+var skeletonAvatarClasses = lazyClasses{fn: func() headless.Classes { return skeletonClasses("fui-skeleton-avatar") }}
 
 // SkeletonAvatar renders a loading placeholder of a circle beside a name line and a subline.
 func SkeletonAvatar(cfg SkeletonAvatarConfig) render.HTML {
@@ -162,7 +163,7 @@ func SkeletonAvatar(cfg SkeletonAvatarConfig) render.HTML {
 		ID:         cfg.ID,
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id", "aria-hidden"),
 		Parts:      rootClassParts(cfg.Class),
-	}, skeletonAvatarClasses))
+	}, skeletonAvatarClasses.get()))
 }
 
 // SkeletonLineConfig configures a SkeletonLine.
@@ -178,7 +179,7 @@ type SkeletonLineConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var skeletonLineClasses = skeletonClasses("fui-skeleton-line")
+var skeletonLineClasses = lazyClasses{fn: func() headless.Classes { return skeletonClasses("fui-skeleton-line") }}
 
 // SkeletonLine renders one bar capped at a short run of text's width, for a one-line label.
 func SkeletonLine(cfg SkeletonLineConfig) render.HTML {
@@ -188,12 +189,12 @@ func SkeletonLine(cfg SkeletonLineConfig) render.HTML {
 		ID:         cfg.ID,
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id", "aria-hidden"),
 		Parts:      rootClassParts(cfg.Class),
-	}, skeletonLineClasses))
+	}, skeletonLineClasses.get()))
 }
 
-var skeletonPresetsStyle = registry.RegisterStyle("ui-skeleton-presets", func(_ style.Theme) string {
+var skeletonPresetsStyle = registry.LazyStyle{Name: "ui-skeleton-presets", CSS: func(_ style.Theme) string {
 	return skeletonPresetsCSS
-})
+}}
 
 const skeletonPresetsCSS = `
 [data-cui-comp="ui-skeleton-presets"] .fui-visually-hidden {

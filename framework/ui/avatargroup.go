@@ -5,6 +5,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -104,7 +105,7 @@ func AvatarGroup(cfg AvatarGroupConfig) render.HTML {
 	}, items...))
 }
 
-var avatarGroupStyle = registry.RegisterStyle("ui-avatar-group", avatarGroupCSS)
+var avatarGroupStyle = registry.LazyStyle{Name: "ui-avatar-group", CSS: avatarGroupCSS}
 
 func avatarGroupCSS(_ style.Theme) string {
 	return staticCSS("avatarGroup.css")
