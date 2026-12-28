@@ -1,10 +1,12 @@
 package ui
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
+	"github.com/DonaldMurillo/gofastr/core/markdown"
 )
 
 // Measure caps long-form prose at a reading width. The retired page
@@ -33,6 +35,30 @@ func TestMarkdownRequiresSource(t *testing.T) {
 		}
 	}()
 	Markdown(MarkdownConfig{})
+}
+
+func TestMarkdownHTMLDrawsProseAsMarkdownDoes(t *testing.T) {
+	t.Parallel()
+	source := "# Bread\n\n```go title=\"main.go\"\nx := 1\n```\n\n| a | b |\n|---|--:|\n| 1 | 2 |\n"
+	want := Markdown(MarkdownConfig{Source: source, Measure: true})
+	ids := regexp.MustCompile(`ui-code-block-\d+`)
+	got := MarkdownHTML(MarkdownConfig{Measure: true}, markdown.RenderHTML(source))
+	if ids.ReplaceAllString(string(got), "id") != ids.ReplaceAllString(string(want), "id") {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	for name, draw := range map[string]func(){
+		"no body": func() { MarkdownHTML(MarkdownConfig{}, "") },
+		"both":    func() { MarkdownHTML(MarkdownConfig{Source: "x"}, "<p>x</p>") },
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s should panic", name)
+				}
+			}()
+			draw()
+		}()
+	}
 }
 
 func TestMarkdownRendersHeadingsAndParas(t *testing.T) {

@@ -9,26 +9,20 @@ import (
 	"time"
 )
 
-// SharedPage says what a [Shared] screen shows, so its host knows when a kept copy is out of date.
+// SharedPage says what a [Shared] screen shows, so its host knows when a copy is out of date.
 type SharedPage struct {
-	// Entities names the entities whose rows the screen shows. A CRUD write to one drops its copies.
-	Entities []string
-	// Tags names what else the screen shows, dropped by the host's own bust call.
-	Tags []string
-	// Query lists the query parameters the screen reads. Each set of values is a copy of its own, and
-	// the render sees no other parameter.
+	// Entities are the entities whose CRUD writes drop the copies, Tags the names BustPages drops them by.
+	Entities, Tags []string
+	// Query lists the query parameters the render sees. Each set of values is a copy of its own.
 	Query []string
-	// MaxAge bounds how long a server answers with a copy nothing has dropped. Zero is
-	// [DefaultSharedMaxAge].
+	// MaxAge bounds how long a copy nothing dropped is kept. Zero is [DefaultSharedMaxAge].
 	MaxAge time.Duration
 }
 
 // DefaultSharedMaxAge is the [SharedPage] MaxAge of a screen that names none.
 const DefaultSharedMaxAge = 5 * time.Minute
 
-// Shared renders the screen once for no visitor in particular and answers everyone with that copy,
-// signed in or not: its Load and Render see no user, session, cookie or CSRF token. It panics on a
-// malformed p, and the host refuses to mount a shared screen that has a policy.
+// Shared renders the screen once, for no visitor, and answers everyone with that copy. It panics on a malformed p.
 func Shared(p SharedPage) ScreenOption {
 	p.Entities, p.Tags, p.Query = slices.Clone(p.Entities), slices.Clone(p.Tags), slices.Clone(p.Query)
 	if p.MaxAge < 0 {
@@ -50,7 +44,6 @@ func Shared(p SharedPage) ScreenOption {
 	return func(s *Screen) { s.Shared = &p }
 }
 
-// Names returns p's Entities and Tags.
 func (p *SharedPage) Names() []string { return slices.Concat(p.Entities, p.Tags) }
 
 type pageTagsKey struct{}
@@ -60,9 +53,8 @@ type pageTags struct {
 	tags []string
 }
 
-// TagPage narrows what drops the shared page ctx is rendering: a page tagged "posts:42" is dropped
-// by a write to row 42 of posts, and no longer by a write to another row. The part before the colon
-// is a name the screen's [SharedPage] lists. On any other page it does nothing.
+// TagPage narrows what drops the shared page ctx is rendering: one tagged "posts:42", posts being a
+// name its [SharedPage] lists, is dropped by a write to row 42 only. Elsewhere it does nothing.
 func TagPage(ctx context.Context, tags ...string) {
 	rec, ok := ctx.Value(pageTagsKey{}).(*pageTags)
 	if !ok {
@@ -77,8 +69,7 @@ func TagPage(ctx context.Context, tags ...string) {
 	}
 }
 
-// TrackPageTags returns a context whose render can call [TagPage], and a func that reads the tags
-// it recorded.
+// TrackPageTags returns a context [TagPage] records in, and a func that reads the tags.
 func TrackPageTags(ctx context.Context) (context.Context, func() []string) {
 	rec := &pageTags{}
 	return context.WithValue(ctx, pageTagsKey{}, rec), func() []string {
@@ -88,8 +79,7 @@ func TrackPageTags(ctx context.Context) (context.Context, func() []string) {
 	}
 }
 
-// ValidateShared panics when a [Shared] screen has a policy, its own or a group's: a policy decides
-// per visitor, and a shared page is one answer for all of them.
+// ValidateShared panics when a [Shared] screen has a policy, its own or a group's.
 func (r *Router) ValidateShared() {
 	for _, pattern := range r.Paths() {
 		screen, ok := r.ScreenByPattern(pattern)

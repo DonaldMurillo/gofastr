@@ -132,6 +132,7 @@ var docIntents = []docIntent{
 			{"batch-endpoints", "Batch endpoints", "Atomic multi-record POST, PATCH, and DELETE in one transaction."},
 			{"states", "States", "Guarded state machines enforced across REST, MCP, and Go writes."},
 			{"entityui", "Entity screens", "Generated list, detail, and create screens from entity Display/States."},
+			{"content", "Rich content", "Articles written in the editor you choose, saved in one format and drawn by Go with your own blocks."},
 			{"events", "Events & SSE", "In-process event bus, transactional outbox, and entity SSE streams."},
 			{"multi-tenant", "Multi-tenant scope", "Automatic tenant_id column and request-scoped filtering."},
 			{"uploads", "Uploads", "Multipart file and image uploads with automatic image renditions."},

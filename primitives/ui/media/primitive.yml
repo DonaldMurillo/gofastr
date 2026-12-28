@@ -208,6 +208,14 @@ invariants:
     rule: Markdown wraps each table in a tabindex=0 fui-markdown__table box that scrolls sideways.
     enforced_by:
       - test: framework/ui.TestMarkdownTableScrollsInItsOwnBox
+  - id: markdown-html-draws-as-markdown
+    rule: MarkdownHTML draws prose that is already HTML exactly as Markdown draws its Source, code blocks and table boxes included, and panics without a body or with a Source.
+    enforced_by:
+      - test: framework/ui.TestMarkdownHTMLDrawsProseAsMarkdownDoes
+  - id: markdown-prose-rules-win
+    rule: In a browser, column and paragraph alignment, checklists without bullets, captions at the text's own edge, and the room above a heading that opens a Continues prose win over the element rules of the same sheet.
+    enforced_by:
+      - test: framework/ui.TestMarkdownProseRulesWin
   - id: markdown-top-level
     rule: MarkdownConfig.TopLevel sets the level a "#" heading renders at and lowers the deeper ones with it, no further than h6; 0 keeps h1.
     enforced_by:

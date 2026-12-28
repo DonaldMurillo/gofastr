@@ -58,6 +58,7 @@ New to GoFastr? Run `gofastr docs get-started` to build your first app, or `gofa
 - [Batch endpoints](batch-endpoints.md): atomic multi-record `_batch` writes.
 - [Entity events & SSE](events.md): push-only entity change streams.
 - [Entity screens](entityui.md): generated list, detail, and create screens for entities.
+- [Rich content](content.md): articles written in the editor you choose, saved in one format and drawn by Go.
 - [File uploads](uploads.md) and [Image pipeline](image.md): multipart uploads, variants, and pure-Go resizing.
 - [The SQLite driver](sqlite-driver.md): pure-Go SQLite (`CGO_ENABLED=0`) defaults and `:memory:` rules.
 - [API versioning (experimental)](api-versioning.md): versioned prefixes, projections, and deprecation headers.

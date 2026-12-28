@@ -59,6 +59,7 @@ func TestComponentGalleryCoversUI(t *testing.T) {
 		"GridNode":             "streaming render.Node counterpart of Grid (slug grid)",
 		"HeroNode":             "streaming render.Node counterpart of Hero (slug hero)",
 		"MarkdownNode":         "streaming render.Node counterpart of Markdown (slug markdown)",
+		"MarkdownHTML":         "Markdown for prose that is already HTML, documented on the markdown page",
 		"StackNode":            "streaming render.Node counterpart of Stack (slug stack)",
 		"StatCardNode":         "streaming render.Node counterpart of StatCard (slug statcard)",
 		"StatStripNode":        "streaming render.Node counterpart of StatStrip (slug statstrip)",

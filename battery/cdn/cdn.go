@@ -157,7 +157,7 @@ func (e *Error) RetryAfter() time.Duration { return e.retryAfter }
 
 func retryAfter(v string, now time.Time) time.Duration {
 	if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
-		return max(0, time.Duration(n)*time.Second)
+		return time.Duration(min(max(0, n), 24*60*60)) * time.Second
 	}
 	if at, err := http.ParseTime(v); err == nil {
 		return max(0, at.Sub(now))

@@ -5,7 +5,7 @@ code:
 docs:
   - framework/docs/content/shared-pages.md
 on_change:
-  - A new CDN also goes in the table in shared-pages.md and in battery/cdn/agents.md.
+  - A new CDN also goes in the table in shared-pages.md.
 invariants:
   - id: a-refusal-is-an-error
     rule: Purge returns an *Error for every answer that is not the vendor's own success, a Cloudflare 200 without success true included, and its RetryAfter is what the vendor asked for.

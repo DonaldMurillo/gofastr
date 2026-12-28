@@ -20,6 +20,9 @@ type MarkdownConfig struct {
 	Source string
 	// Compact tightens spacing for inline previews.
 	Compact bool
+	// Continues keeps the room above a heading that opens this prose, for
+	// prose that follows a component of the same article.
+	Continues bool
 	// Measure caps the line length at --ui-markdown-measure (72ch).
 	Measure bool
 	// TopLevel is the level a "#" heading renders at, down to h6; 0 is h1. Set 2 inside a page with its own h1.
@@ -33,7 +36,8 @@ type MarkdownConfig struct {
 }
 
 type markdownNode struct {
-	cfg MarkdownConfig
+	cfg  MarkdownConfig
+	body string // the prose as HTML, instead of cfg.Source
 }
 
 func (n markdownNode) RenderTo(w *render.Buf) {
@@ -43,6 +47,9 @@ func (n markdownNode) RenderTo(w *render.Buf) {
 	}
 	if n.cfg.Measure {
 		w.WriteString(" fui-markdown--measure")
+	}
+	if n.cfg.Continues {
+		w.WriteString(" fui-markdown--continues")
 	}
 	if n.cfg.Class != "" {
 		w.PutByte(' ')
@@ -56,7 +63,11 @@ func (n markdownNode) RenderTo(w *render.Buf) {
 		w.WriteAttrs(extra)
 	}
 	w.PutByte('>')
-	w.WriteString(enrichCodeBlocks(n.cfg.Ctx, scrollTables(lowerHeadings(string(markdown.RenderHTML(n.cfg.Source)), n.cfg.TopLevel))))
+	body := n.body
+	if body == "" {
+		body = lowerHeadings(string(markdown.RenderHTML(n.cfg.Source)), n.cfg.TopLevel)
+	}
+	w.WriteString(enrichCodeBlocks(n.cfg.Ctx, scrollTables(body)))
 	w.WriteString("</div>")
 }
 
@@ -72,6 +83,17 @@ func MarkdownNode(cfg MarkdownConfig) render.Node {
 // Markdown renders Source as themed prose, each fenced block a highlighted CodeBlock. It panics without Source.
 func Markdown(cfg MarkdownConfig) render.HTML {
 	return render.Render(MarkdownNode(cfg))
+}
+
+// MarkdownHTML renders prose that is already HTML, in the elements
+// core/markdown writes, as Markdown renders its Source. The HTML must be
+// trusted, and TopLevel does not change it. It panics without body, or with
+// a Source.
+func MarkdownHTML(cfg MarkdownConfig, body render.HTML) render.HTML {
+	if body == "" || cfg.Source != "" {
+		panic("ui: MarkdownHTML requires body, and takes no Source")
+	}
+	return render.Render(markdownNode{cfg: cfg, body: string(body)})
 }
 
 // core/markdown escapes the source's own tags, so every heading tag is one it wrote.

@@ -27,6 +27,19 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **Articles from the editor you choose.** People write in Tiptap, ProseMirror,
+  Lexical, an HTML or Markdown editor, or one you connect yourself. `core/content`
+  saves the result in one format that belongs to no editor, and
+  `framework/contentui` draws it in Go with the components the rest of the site
+  uses, your own blocks included. The page needs no editor code. A
+  `contentui.Field` puts it in an entity's forms and API, with a Markdown text box
+  until you connect an editor. See
+  [Rich content](framework/docs/content/content.md).
+
+- **`ui.MarkdownHTML`** draws prose that is already HTML as `ui.Markdown` draws its
+  source. `ui.Markdown` tables now follow the alignment row (`|:-:|--:|`), which
+  they ignored before.
+
 - **Shared pages, in memory and at a CDN.** Mark a screen that looks the same to
   everyone with `app.Shared(app.SharedPage{Entities: []string{"posts"}})`. The
   server renders it once and answers every visitor from memory. A CRUD write drops

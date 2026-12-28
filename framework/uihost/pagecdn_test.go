@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -89,6 +90,27 @@ func TestPageCDNPurgesTwiceAndRetries(t *testing.T) {
 	if n := cdn.count("nav"); n != 2 {
 		t.Errorf("the tag was purged %d times", n)
 	}
+}
+
+type panicsOnce struct {
+	*fakeCDN
+	done atomic.Bool
+}
+
+func (c *panicsOnce) Purge(ctx context.Context, tags []string) error {
+	if c.done.CompareAndSwap(false, true) {
+		panic("boom")
+	}
+	return c.fakeCDN.Purge(ctx, tags)
+}
+
+func TestPageCDNPurgeThatPanicsIsTriedAgain(t *testing.T) {
+	ds, _, cdn := cdnHost(t, &sharedProbe{})
+	ds.shared.cdn.cdn = &panicsOnce{fakeCDN: cdn}
+	if err := ds.BustPages(context.Background(), "nav"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the purge after the panic", func() bool { return cdn.count("nav") > 0 })
 }
 
 func TestPageCDNPurgesEverythingAtStartAndStop(t *testing.T) {

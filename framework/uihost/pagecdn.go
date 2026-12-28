@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/backoff"
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	fembed "github.com/DonaldMurillo/gofastr/framework/embed"
 )
 
@@ -235,7 +237,7 @@ func (p *cdnPurger) send(ctx context.Context, batch map[string]heldPurge) error 
 	slices.Sort(tags)
 	ctx, cancel := context.WithTimeout(ctx, purgeTimeout)
 	defer cancel()
-	err := p.cdn.Purge(ctx, tags)
+	err := p.callCDN(ctx, tags)
 	p.failing.Store(err != nil)
 	if err != nil {
 		return err
@@ -252,6 +254,16 @@ func (p *cdnPurger) send(ctx context.Context, batch map[string]heldPurge) error 
 		}
 	}
 	return nil
+}
+
+// callCDN runs the app's own CDN type, whose panic is a purge that failed.
+func (p *cdnPurger) callCDN(ctx context.Context, tags []string) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("the CDN's Purge panicked: %s", textsafe.Recovered(r))
+		}
+	}()
+	return p.cdn.Purge(ctx, tags)
 }
 
 func (p *cdnPurger) run() {

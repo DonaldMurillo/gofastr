@@ -121,6 +121,7 @@ func TestRetryAfterReadsBothForms(t *testing.T) {
 		"":                              0,
 		"7":                             7 * time.Second,
 		"-3":                            0,
+		"9223372036854775807":           24 * time.Hour,
 		"Thu, 01 Jan 2026 00:00:30 GMT": 30 * time.Second,
 		"Wed, 31 Dec 2025 00:00:30 GMT": 0,
 		"soon":                          0,
