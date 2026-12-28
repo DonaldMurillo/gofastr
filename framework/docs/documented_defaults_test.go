@@ -62,6 +62,13 @@ func TestDocumentedDefaultsMatchTheCode(t *testing.T) {
 		{"live-data", "| Sync and mutation body | 64 KiB", "framework/internal/livehub/hub.go", "MaxSyncBody = 64 << 10", "framework/internal/livehub.TestSyncAndMutationBodiesAreUpTo64KiB"},
 		{"live-data", "most 30 KiB of it", "core-ui/live/live.js", "BUD = 60 << 10, RB = BUD >> 1", "core-ui/live.TestLiveRecordsTakeUpTo30KiB"},
 		{"runtime-contract", "1024 in all and 30 KiB of them", "core-ui/live/livefield.js", "ALL = 1024", "core-ui/live.TestLiveRecordsPerSyncAreBoundedAcrossEntities"},
+		{"shared-pages", "nothing dropped. | 5 minutes |", "core-ui/app/shared.go", "const DefaultSharedMaxAge = 5 * time.Minute", "framework/uihost.TestSharedPageDefaults"},
+		{"shared-pages", "At least a second. | 1 hour |", "framework/uihost/pagecdn.go", "defaultEdgeMaxAge = time.Hour", "framework/uihost.TestSharedPageDefaults"},
+		{"shared-pages", "keeps up to 64 MiB of pages", "framework/uihost/sharedstore.go", "maxSharedBytes = 64 << 20", "framework/uihost.TestSharedStoreIsBounded"},
+		{"shared-pages", "gathers purges for 50 ms, sends up to 100 tags in a call", "framework/uihost/pagecdn.go", "purgeGather = 50 * time.Millisecond", "framework/uihost.TestPurgerDefaults"},
+		{"shared-pages", "gathers purges for 50 ms, sends up to 100 tags in a call", "framework/uihost/pagecdn.go", "const MaxPurgeTags = 100", "framework/uihost.TestPurgerDefaults"},
+		{"shared-pages", "sends each purge again five seconds later", "framework/uihost/pagecdn.go", "purgeAgain = 5 * time.Second", "framework/uihost.TestPurgerDefaults"},
+		{"shared-pages", "`s-maxage` of at most 60 seconds", "framework/uihost/pagecdn.go", "edgeMaxAgeFailing = time.Minute", "framework/uihost.TestPurgerDefaults"},
 		{"audit-ui", "table_clip_min_viewport_px: 768 # default 1024;", "internal/uiaudit/custom_rules.go", "if t.TableClipMinViewportPx > 0 { return t.TableClipMinViewportPx } return 1024", "internal/uiaudit.TestDefaultAuditThresholds"},
 		{"audit-ui", "max_controls_fold_ratio: 0.35 # default 0.42", "internal/uiaudit/custom_rules.go", "if t.MaxControlsFoldRatio > 0 { return t.MaxControlsFoldRatio } return 0.42", "internal/uiaudit.TestDefaultAuditThresholds"},
 	} {

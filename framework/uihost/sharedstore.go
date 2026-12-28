@@ -69,7 +69,25 @@ func (s *sharedStore) get(key string, now time.Time) *sharedEntry {
 	return e
 }
 
-// begin starts a render, so that a bust while it runs keeps its result out of the store.
+// build runs render once for everyone who asks for key while it runs, and keeps what it returns. It
+// reports overtaken, and keeps nothing, when a bust during the render named one of the entry's tags.
+func (s *sharedStore) build(key string, render func() *sharedEntry) (e *sharedEntry, overtaken bool) {
+	type result struct {
+		e         *sharedEntry
+		overtaken bool
+	}
+	v, _, _ := s.flights.Do(key, func() (any, error) {
+		r, res := s.begin(key), result{}
+		// Deferred for a render that panics, or r would stay in renders.
+		defer func() { s.end(r) }()
+		res.e = render()
+		res.overtaken = !s.keep(r, res.e)
+		return res, nil
+	})
+	res := v.(result)
+	return res.e, res.overtaken
+}
+
 func (s *sharedStore) begin(key string) *sharedRender {
 	r := &sharedRender{key: key, seen: map[string]bool{}}
 	s.mu.Lock()
@@ -81,12 +99,20 @@ func (s *sharedStore) begin(key string) *sharedRender {
 	return r
 }
 
-// finish ends r and stores e, or reports false when a bust during r named one of e's tags.
-func (s *sharedStore) finish(r *sharedRender, e *sharedEntry) bool {
+func (s *sharedStore) end(r *sharedRender) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.renders, r)
-	if e == nil || r.hit(e.tags) {
+}
+
+// keep stores e and reports true, or false when a bust since r began named one of e's tags.
+func (s *sharedStore) keep(r *sharedRender, e *sharedEntry) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e == nil {
+		return true
+	}
+	if r.hit(e.tags) {
 		return false
 	}
 	s.putLocked(e)

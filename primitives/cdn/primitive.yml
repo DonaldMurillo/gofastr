@@ -1,0 +1,25 @@
+primitive: cdn
+summary: The cdn battery, Cloudflare and Fastly behind uihost.PageCDN - the header that tags a page and the call that purges a tag.
+code:
+  - battery/cdn/
+docs:
+  - framework/docs/content/shared-pages.md
+on_change:
+  - A new CDN also goes in the table in shared-pages.md and in battery/cdn/agents.md.
+invariants:
+  - id: a-refusal-is-an-error
+    rule: Purge returns an *Error for every answer that is not the vendor's own success, a Cloudflare 200 without success true included, and its RetryAfter is what the vendor asked for.
+    enforced_by:
+      - test: battery/cdn.TestRefusedPurgeIsAnError
+      - test: battery/cdn.TestRetryAfterReadsBothForms
+  - id: token-stays-with-the-vendor
+    rule: The API token goes to the vendor's host only. No redirect is followed, no error text holds the token, and an empty credential panics when the CDN is built.
+    enforced_by:
+      - test: battery/cdn.TestPurgeFollowsNoRedirect
+      - test: battery/cdn.TestRefusedPurgeIsAnError
+      - test: battery/cdn.TestMissingCredentialPanics
+  - id: tag-header-and-purge-agree
+    rule: The header that tags a page and the purge call spell a tag the same way, each in the vendor's own separator.
+    enforced_by:
+      - test: battery/cdn.TestCloudflarePurgesTags
+      - test: battery/cdn.TestFastlyPurgesTags

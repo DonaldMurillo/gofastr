@@ -27,6 +27,16 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **Shared pages, in memory and at a CDN.** Mark a screen that looks the same to
+  everyone with `app.Shared(app.SharedPage{Entities: []string{"posts"}})`. The
+  server renders it once and answers every visitor from memory. A CRUD write drops
+  the pages that show the row before the save is answered. `uihost.WithPageCDN` with
+  `cdn.Cloudflare` or `cdn.Fastly` from the new `battery/cdn` lets the CDN keep the
+  page too, tagged and purged when it changes. Call `UIHost.BustPages` after a
+  write that does not go through CRUD. A shared page is public: its render sees no
+  user, and it cannot have a policy. See
+  [Shared pages and CDNs](framework/docs/content/shared-pages.md).
+
 - **Require a passkey for the accounts you name.** `PasskeyConfig.RequiredFor`
   leaves a password, magic link, emailed code or OAuth sign-in of those accounts
   pending at `TwoFactorURL` until a passkey finishes it. The first one is added

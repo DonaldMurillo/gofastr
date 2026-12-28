@@ -727,7 +727,7 @@ func (ds *UIHost) serveMarkdownForPage(w http.ResponseWriter, r *http.Request) b
 	if !ok || screen.NoLLMMD {
 		return false
 	}
-	ctx, recorded := app.TrackStatus(ds.requestCtx(r.Context(), r))
+	ctx, recorded := app.TrackStatus(ds.pageCtx(r, routePath(r)))
 	res, ok := app.ScreenLLMMDForPath(ctx, ds.App, routePath(r))
 	if res.Err != nil {
 		setPageMarkdownHeaders(w)

@@ -73,6 +73,7 @@ New to GoFastr? Run `gofastr docs get-started` to build your first app, or `gofa
 - [Audit log](audit-log.md), [Server logs](log.md), and [Observability](observability.md): audit trails, JSON logs, and metrics.
 - [Health checks](health-checks.md) and [First-run setup](first-run.md): probes and initial-boot onboarding.
 - [Deployment](deploy.md) and [Scaling](scaling.md): single-binary deploys and multi-replica fanout.
+- [Shared pages and CDNs](shared-pages.md): keep a page that is the same for everyone in memory and at a CDN, and drop it when its data changes.
 - [Local-first apps (experimental)](local-first.md): each browser keeps a copy of the app and its person's rows, works offline and syncs with your server.
 - [WebAssembly builds (experimental, not supported yet)](wasm.md): run the whole app in the browser or on Cloudflare, and check which packages can work there.
 - [Local network](local-network.md): serve an app to phones and laptops on a home or office network, with a `.local` name (`battery/mdns`) and HTTPS from a local certificate authority (`TLSConfig.LocalCA`).

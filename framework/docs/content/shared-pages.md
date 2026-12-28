@@ -1,0 +1,199 @@
+# Shared pages and CDNs
+
+A page that looks the same to everyone, such as a blog post, a product or a
+docs page, can be rendered once and kept. Mark its screen with `app.Shared`.
+The server renders it the first time someone asks, answers everyone else from
+memory, and drops the copy when the data it shows changes. Add a CDN and the
+CDN keeps the page too, until the server tells it to drop it.
+
+```go
+site.Register("/blog/:slug", &PostScreen{}, layout,
+	app.Shared(app.SharedPage{Entities: []string{"posts"}}))
+```
+
+Saving a post through its CRUD routes, the admin or `CrudHandler` drops the
+pages that show posts before the save is answered. The person who saved sees the
+new page on their next request, and so does everyone else on that server.
+
+## A shared page is public
+
+One copy goes to every visitor, signed in or not. Nothing on it may depend on
+who asks:
+
+- `Load` and `Render` see no user, session, cookie, header or CSRF token. They
+  see the path, the locale and the query parameters you list.
+- A screen with a policy cannot be shared. `Mount` panics.
+- The page itself sets no cookie. A script on it, `/__gofastr/visitor.js`, asks
+  `GET /__gofastr/visitor` for the session, the CSRF token and the stream address
+  the first time the page needs one: before an RPC, before a form posts, or at
+  once when the page takes pushes. A page someone only reads never asks.
+
+Load what belongs to one visitor, such as a name in the header or a cart count,
+into the page afterwards. Use an RPC or a [poll](reactivity.md).
+
+If your app turns visitors away in a middleware instead of a policy, do not share
+the pages behind it. The CDN never runs your middleware.
+
+## Options
+
+`app.SharedPage`:
+
+| Field | What it does | Default |
+|---|---|---|
+| `Entities` | Entities whose rows the page shows. A write to one drops the page. The app does not start when a name is not a registered entity. | none |
+| `Tags` | Names for everything else the page shows. You drop them with `BustPages`. | none |
+| `Query` | Query parameters the page reads. Each set of values is a copy of its own. The render sees no other parameter, so `?utm_source=` adds no copies. | none |
+| `MaxAge` | How long a server answers with a copy that nothing dropped. | 5 minutes |
+
+`uihost.PageCDNConfig`, for `uihost.WithPageCDN`:
+
+| Field | What it does | Default |
+|---|---|---|
+| `CDN` | The CDN to tag pages for and purge. | required |
+| `MaxAge` | How long the CDN keeps a page when no purge reaches it (`s-maxage`). At least a second. | 1 hour |
+
+Each server keeps up to 64 MiB of pages and drops the least recently used first.
+Each locale, host name and scheme gets a copy of its own.
+
+## Drop only the page that changed
+
+A page that lists `posts` goes when any post changes. That suits a list. For the
+page of one post, name the row in `Load`:
+
+```go
+func (s *PostScreen) Load(ctx context.Context) error {
+	post, err := s.Posts.BySlug(ctx, s.slug)
+	if err != nil {
+		return app.ErrNotFound
+	}
+	app.TagPage(ctx, "posts:"+post.ID)
+	s.post = post
+	return nil
+}
+```
+
+Now a write to another post leaves this page alone. The part before the colon must
+be a name from `Entities` or `Tags`, and the part after it is the row's id.
+
+## Data written another way
+
+Raw SQL, an import job or a value from another service changes nothing the CRUD
+layer can see. Say so yourself:
+
+```go
+if err := host.BustPages(ctx, "posts"); err != nil { // every page that shows posts
+	return err
+}
+_ = host.BustPages(ctx, "posts:42") // only what shows row 42, and the lists
+_ = host.BustAllPages(ctx)          // every shared page
+```
+
+Called inside `App.InTx`, it runs after the commit, and not at all after a
+rollback. `BustPages` returns an error for a name no shared screen lists.
+
+## Put a CDN in front
+
+`battery/cdn` has Cloudflare and Fastly.
+
+<!-- gofastr:compile
+import "os"
+import "github.com/DonaldMurillo/gofastr/battery/cdn"
+import "github.com/DonaldMurillo/gofastr/core-ui/app"
+import "github.com/DonaldMurillo/gofastr/framework/uihost"
+var site *app.App
+-->
+```go
+host := uihost.New(site, uihost.WithPageCDN(uihost.PageCDNConfig{
+	CDN: cdn.Cloudflare(os.Getenv("CLOUDFLARE_ZONE_ID"), os.Getenv("CLOUDFLARE_API_TOKEN")),
+}))
+_ = host
+```
+
+Nothing is uploaded. The CDN asks your server for a page it does not have, keeps
+the answer, and answers the next visitors itself. When a page changes, the server
+calls the CDN's purge API with the page's tags. The save does not wait for that
+call.
+
+| CDN | Credentials | Tag header |
+|---|---|---|
+| `cdn.Cloudflare(zoneID, apiToken)` | an API token with the zone's Cache Purge permission | `Cache-Tag` |
+| `cdn.Fastly(serviceID, apiToken)` | an API token with the `purge_select` scope | `Surrogate-Key` |
+
+**Cloudflare caches no HTML until you tell it to.** Add a cache rule for the site
+that makes requests eligible for cache and sets the edge TTL to use the origin's
+`Cache-Control` header, and to bypass the cache when there is none. Pages that are
+not shared answer `private` or `no-store`, so the rule can cover the whole site.
+
+For another CDN, write a type with two methods:
+
+```go
+type PageCDN interface {
+	TagHeader(tags []string) (name, value string)
+	Purge(ctx context.Context, tags []string) error // at most uihost.MaxPurgeTags
+}
+```
+
+What the server does with it:
+
+- It gathers purges for 50 ms, sends up to 100 tags in a call, and repeats a call
+  until it succeeds. An error with a `RetryAfter() time.Duration` method sets the
+  wait.
+- It sends each purge again five seconds later. A page that was already on its way
+  to the CDN can arrive after the first purge.
+- While purges fail, new pages leave with an `s-maxage` of at most 60 seconds.
+- It purges every page when the app starts and when it stops, because a new build
+  can render them differently.
+- Purges wait in memory. If a server dies before it sends one, the CDN can keep the
+  old page until the next start, or until `MaxAge`.
+
+A page that sets a cookie, names one origin in its CORS headers or varies by a
+header such as `Accept-Language` is not given to the CDN. The server logs which
+and why. It still answers that page from memory. Use
+[locale paths](i18n.md) such as `/de/blog` when pages differ by language.
+
+## More than one server
+
+The servers tell each other through the app's fanout:
+
+```go
+app := framework.NewApp(framework.WithDB(db),
+	framework.WithFanout(fanout.NewPostgres(dsn, db)))
+```
+
+The server that took the write is never behind. Another server drops its copy when
+the message arrives, usually within milliseconds. A lost message leaves the old
+page there until `SharedPage.MaxAge`. Without a fanout, every other server is
+behind by up to `MaxAge` after each write, and the app logs a warning when the
+[deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) says there
+is more than one.
+
+## When a shared screen is not shared
+
+The server renders the page for each visitor instead, and logs the reason once,
+when the page holds something made for one visitor:
+
+- [live data](live-data.md), whose address is signed for one visitor
+- presence topics
+- a form value made anew for each render (`data-hui-carry="new"`)
+- a tag from `TagPage` that the `SharedPage` does not list
+- a Content-Security-Policy that takes no hash for the styles the page inlines
+
+It also renders one page per visitor, with nothing in the log, for a request with
+a [tenant](multi-tenant.md), for an [embed](embed.md), for a link that opens a
+widget, and for an answer other than 200. A failed render is never kept.
+
+Static export writes the same files as before. It does not use this.
+
+## Common mistakes
+
+- **Reading the user in a shared screen.** `handler.GetUser(ctx)` finds nobody, for
+  signed-in readers too. Load that part with an RPC, or do not share the screen.
+- **Writing with raw SQL and expecting the page to change.** Call `BustPages`.
+- **Leaving an entity out of `Entities`.** A post page that shows the author's name
+  needs `authors` too, or a renamed author stays wrong until `MaxAge`.
+- **Relying on a form without JavaScript.** With the CSRF middleware on, a form on a
+  shared page gets its token from the visitor script. Without scripts the post
+  answers 403. Put a form that has to work without them on a page that is not
+  shared.
+- **Caching HTML at the CDN by a rule that ignores `Cache-Control`.** That keeps
+  private pages as well.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -27,7 +28,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/renderdiag"
 )
 
-const sharedRenderTimeout = 30 * time.Second
+const (
+	sharedRenderTimeout = 30 * time.Second
+	sharedTries         = 3
+)
 
 type sharedPages struct {
 	store sharedStore
@@ -161,15 +165,25 @@ func (ds *UIHost) serveShared(w http.ResponseWriter, r *http.Request, path strin
 	if !ok || r.Method != http.MethodGet && r.Method != http.MethodHead || opensWidget(r) {
 		return false
 	}
+	e := ds.sharedCopy(w.Header(), r, scr, path)
+	return e != nil && e.why == "" && ds.writeShared(w, r, scr, e)
+}
+
+// sharedCopy returns the kept copy of scr's page, or renders one. A render that a change overtook is
+// answered to nobody: it is done again, and after sharedTries nil sends each visitor a page of their
+// own.
+func (ds *UIHost) sharedCopy(outer http.Header, r *http.Request, scr *app.Screen, path string) *sharedEntry {
 	key := ds.sharedKey(r, scr)
-	e := ds.shared.store.get(key, time.Now())
-	if e == nil {
-		e = ds.buildShared(w, r, scr, path, key)
+	for range sharedTries {
+		if e := ds.shared.store.get(key, time.Now()); e != nil {
+			return e
+		}
+		e, overtaken := ds.shared.store.build(key, func() *sharedEntry { return ds.renderShared(outer, r, scr, path, key) })
+		if !overtaken {
+			return e
+		}
 	}
-	if e == nil || e.why != "" {
-		return false
-	}
-	return ds.writeShared(w, r, scr, e)
+	return nil
 }
 
 // opensWidget reports whether r's query opens a deep-linked widget, which its page inlines.
@@ -178,25 +192,6 @@ func opensWidget(r *http.Request) bool {
 	return slices.ContainsFunc(widget.AvailableOn(r.URL.Path), func(d *widget.Definition) bool {
 		return d.DeepLinkKey != "" && d.DeepLinkValue != "" && q.Get(d.DeepLinkKey) == d.DeepLinkValue
 	})
-}
-
-func (ds *UIHost) buildShared(w http.ResponseWriter, r *http.Request, scr *app.Screen, path, key string) *sharedEntry {
-	v, _, _ := ds.shared.store.flights.Do(key, func() (any, error) {
-		run := ds.shared.store.begin(key)
-		var e *sharedEntry
-		kept := false
-		defer func() {
-			if !kept {
-				ds.shared.store.finish(run, nil)
-			}
-		}()
-		e = ds.renderShared(w.Header(), r, scr, path, key)
-		if kept = true; !ds.shared.store.finish(run, e) {
-			return (*sharedEntry)(nil), nil
-		}
-		return e, nil
-	})
-	return v.(*sharedEntry)
 }
 
 type sharedRecorder struct {
@@ -214,8 +209,8 @@ func (rec *sharedRecorder) WriteHeader(int) {}
 
 var cspHeaders = []string{"Content-Security-Policy", "Content-Security-Policy-Report-Only"}
 
-// renderShared renders scr for no visitor, or returns nil when the outcome is not one page for
-// everyone: a redirect, a refusal, a status other than 200, or a failure contained in the page.
+// renderShared renders scr for no visitor. It returns nil when the render failed, and an entry that
+// only says why when the outcome is not one page for everyone.
 func (ds *UIHost) renderShared(outer http.Header, r *http.Request, scr *app.Screen, path, key string) *sharedEntry {
 	ctx, cancel := context.WithTimeout(ds.viewerless(r, scr), sharedRenderTimeout)
 	defer cancel()
@@ -224,11 +219,20 @@ func (ds *UIHost) renderShared(outer http.Header, r *http.Request, scr *app.Scre
 	ctx = store.WithValues(withRouteMatch(ctx, ds.App.Router, path))
 	ctx, status := app.TrackStatus(ctx)
 	ctx, tagged := app.TrackPageTags(ctx)
-	expires := time.Now().Add(scr.Shared.MaxAge)
+	e := &sharedEntry{key: key, expires: time.Now().Add(scr.Shared.MaxAge)}
 
 	res, err := ds.App.RenderPageResult(ctx, path)
-	if err != nil || res.Kind != app.DecisionAllow || pageStatus(res, status()) != 0 || len(res.FillFailures) > 0 {
+	var unlisted string
+	e.tags, unlisted = sharedTags(scr.Shared, tagged())
+	switch {
+	case errors.Is(err, app.ErrNotFound):
+		e.why = whyNotOK
+		return e
+	case err != nil || len(res.FillFailures) > 0:
 		return nil
+	case res.Kind != app.DecisionAllow || pageStatus(res, status()) != 0:
+		e.why = whyNotOK
+		return e
 	}
 	rec := &sharedRecorder{header: http.Header{}}
 	for _, name := range cspHeaders {
@@ -239,32 +243,33 @@ func (ds *UIHost) renderShared(outer http.Header, r *http.Request, scr *app.Scre
 	if failed.Load() {
 		return nil
 	}
-
-	tags, unlisted := sharedTags(scr.Shared, tagged())
-	e := &sharedEntry{key: key, tags: tags, expires: expires}
-	switch why := perVisitorMark(rec.buf.String()); {
-	case unlisted != "":
-		e.why = "it tags " + unlisted + ", which its SharedPage does not list"
-	case len(declaredTopics(ctx, res.Component)) > 0:
-		e.why = "it declares presence topics, which name the visitor"
-	case why != "":
-		e.why = why
-	}
-	if e.why != "" {
+	if e.why = perVisitor(rec.buf.String(), unlisted, declaredTopics(ctx, res.Component)); e.why != "" {
 		ds.shared.warnOnce("page "+scr.Path, "uihost: a shared screen is rendered for each visitor", "screen", scr.Path, "because", e.why)
 		return e
 	}
+	rec.keep(e)
+	return e
+}
+
+// whyNotOK is a redirect, a refusal or a status other than 200, each answered per visitor.
+const whyNotOK = "it does not answer 200"
+
+func (rec *sharedRecorder) keep(e *sharedEntry) {
 	for _, name := range append(slices.Clone(cspHeaders), "Content-Type") {
 		rec.header.Del(name)
 	}
 	e.body, e.header, e.styles, e.scripts = rec.buf.String(), rec.header, rec.styles, rec.scripts
 	e.flate, e.crc = deflateSyncBlock(e.body)
 	e.etag = `"` + hashStrings(e.body) + `"`
-	return e
 }
 
-func perVisitorMark(html string) string {
+// perVisitor names what on a rendered page belongs to one visitor, or returns "".
+func perVisitor(html, unlisted string, topics []string) string {
 	switch {
+	case unlisted != "":
+		return "it tags " + unlisted + ", which its SharedPage does not list"
+	case len(topics) > 0:
+		return "it declares presence topics, which name the visitor"
 	case strings.Contains(html, " data-cui-live"):
 		return "it holds live data, which is signed for one visitor"
 	case strings.Contains(html, ` data-hui-carry="new"`):
@@ -281,7 +286,7 @@ func sharedTags(p *app.SharedPage, tagged []string) (tags []string, unlisted str
 	for _, t := range tagged {
 		name, id, _ := strings.Cut(t, ":")
 		if !slices.Contains(names, name) {
-			return nil, t
+			return names, t
 		}
 		if id != "" {
 			records[name] = append(records[name], t)

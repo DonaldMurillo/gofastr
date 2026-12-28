@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
@@ -50,6 +51,9 @@ const (
 	purgeTimeout = 15 * time.Second
 	purgeMaxWait = time.Minute
 	maxPurgeHeld = 5000
+
+	// edgeMaxAgeFailing is what a page gets while purges fail, since nothing else would drop it.
+	edgeMaxAgeFailing = time.Minute
 )
 
 // WithPageCDN lets the CDN in front of the app keep the pages of app.Shared screens. The host tags
@@ -86,7 +90,7 @@ func (ds *UIHost) setSharedCacheHeaders(h http.Header, scr *app.Screen, e *share
 		p.warnOnce("edge "+scr.Path+why, "uihost: the CDN may not keep a shared page", "screen", scr.Path, "because", why)
 		return
 	}
-	h.Set("Cache-Control", "public, max-age=0, s-maxage="+seconds(p.edge))
+	h.Set("Cache-Control", "public, max-age=0, s-maxage="+seconds(p.cdn.maxAge(p.edge)))
 	name, value := p.cdn.cdn.TagHeader(edgeTags(p.cdn.cdn, e.tags))
 	h.Set(name, value)
 }
@@ -154,6 +158,8 @@ type cdnPurger struct {
 	again time.Duration
 	retry time.Duration
 
+	failing atomic.Bool
+
 	mu      sync.Mutex
 	held    map[string]heldPurge
 	running bool
@@ -168,6 +174,13 @@ func newCDNPurger(cdn PageCDN) *cdnPurger {
 		cdn: cdn, again: purgeAgain, retry: time.Second, held: map[string]heldPurge{},
 		wake: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{}),
 	}
+}
+
+func (p *cdnPurger) maxAge(set time.Duration) time.Duration {
+	if p.failing.Load() {
+		return min(set, edgeMaxAgeFailing)
+	}
+	return set
 }
 
 func (p *cdnPurger) purge(tags []string, all bool) {
@@ -198,14 +211,14 @@ func (p *cdnPurger) purge(tags []string, all bool) {
 }
 
 // due returns the tags to send now, and otherwise how long until the next one.
-func (p *cdnPurger) due(now time.Time, everything bool) (batch map[string]heldPurge, wait time.Duration) {
+func (p *cdnPurger) due(now time.Time) (batch map[string]heldPurge, wait time.Duration) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	wait = time.Hour
 	batch = map[string]heldPurge{}
 	for t, h := range p.held {
 		switch {
-		case !everything && h.at.After(now):
+		case h.at.After(now):
 			wait = min(wait, h.at.Sub(now))
 		case len(batch) < MaxPurgeTags:
 			batch[t] = h
@@ -222,7 +235,9 @@ func (p *cdnPurger) send(ctx context.Context, batch map[string]heldPurge) error 
 	slices.Sort(tags)
 	ctx, cancel := context.WithTimeout(ctx, purgeTimeout)
 	defer cancel()
-	if err := p.cdn.Purge(ctx, tags); err != nil {
+	err := p.cdn.Purge(ctx, tags)
+	p.failing.Store(err != nil)
+	if err != nil {
 		return err
 	}
 	p.mu.Lock()
@@ -243,7 +258,8 @@ func (p *cdnPurger) run() {
 	defer close(p.done)
 	fails := 0
 	for {
-		batch, wait := p.due(time.Now(), false)
+		batch, wait := p.due(time.Now())
+		wake := p.wake
 		if len(batch) > 0 {
 			err := p.send(context.Background(), batch)
 			if err == nil {
@@ -251,24 +267,19 @@ func (p *cdnPurger) run() {
 				continue
 			}
 			fails++
+			wake = nil // a new change does not shorten the wait
 			wait = purgeWait(err, backoff.Exponential(p.retry, purgeMaxWait, fails))
 			slog.Default().Error("uihost: a CDN purge failed; trying again", "tags", len(batch), "in", wait, "err", err)
-			select {
-			case <-time.After(wait):
-			case <-p.stop:
-				return
-			}
-			continue
 		}
 		timer := time.NewTimer(wait)
 		select {
 		case <-timer.C:
-		case <-p.wake:
-			timer.Stop()
+		case <-wake:
 		case <-p.stop:
 			timer.Stop()
 			return
 		}
+		timer.Stop()
 	}
 }
 
@@ -281,17 +292,14 @@ func purgeWait(err error, wait time.Duration) time.Duration {
 	return wait
 }
 
-// flush stops the purger after one last try at everything it holds.
+// flush stops the purger, then purges every page once more: an old build answers until it stops, and
+// its pages would outlive a deploy at the CDN.
 func (p *cdnPurger) flush(ctx context.Context) error {
 	p.mu.Lock()
-	running := p.running
-	if p.stopped {
-		p.mu.Unlock()
-		return nil
-	}
+	running, stopped := p.running, p.stopped
 	p.stopped = true
 	p.mu.Unlock()
-	if !running {
+	if stopped || !running {
 		return nil
 	}
 	close(p.stop)
@@ -300,20 +308,7 @@ func (p *cdnPurger) flush(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	p.mu.Lock()
-	for t, h := range p.held {
-		p.held[t] = heldPurge{at: h.at}
-	}
-	p.mu.Unlock()
-	for {
-		batch, _ := p.due(time.Now(), true)
-		if len(batch) == 0 {
-			return nil
-		}
-		if err := p.send(ctx, batch); err != nil {
-			return err
-		}
-	}
+	return p.send(ctx, map[string]heldPurge{tagEveryPage: {}})
 }
 
 // StartPageCDN purges every shared page from the CDN, for a build that may render them differently.
@@ -324,7 +319,8 @@ func (ds *UIHost) StartPageCDN() {
 	}
 }
 
-// StopPageCDN sends the purges still held and stops. framework.App calls it when it shuts down.
+// StopPageCDN purges every shared page once more and stops. framework.App calls it when it shuts
+// down, after the last request.
 func (ds *UIHost) StopPageCDN(ctx context.Context) error {
 	if ds.shared.cdn == nil {
 		return nil

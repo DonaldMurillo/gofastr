@@ -298,6 +298,7 @@ requests carry no content type. Multipart RPC forms let the browser set
 | `data-hui-copy-failed-label` | On the same wrapper, optional: the short label the module swaps into a `[data-hui-copy-label]` span while the wrapper reads `failed`, and back to `data-hui-copy-back` after. `framework/ui.CopyButton` renders no label span and does not set it: it draws its failed label from the state. |
 | `data-hui-copy-toast="<json>"` | On the button (or any element) inside a `data-hui-copy` wrapper: the module reads the first `[data-hui-copy-toast]` in the wrapper and, once the clipboard write resolves, hands `<json>` to the kernel's `_toastOrFallback`: `headless-feedback` renders it into the page's stack (the copy wrapper is among that module's markers too, so it is usually loaded already), and a page with no stack gets the kernel's `data-cui-toast-fallback` region. Use for "Copied to clipboard" notifications without per-button JS. |
 | `data-cui-os` *(on `<html>`)* | Set by the runtime at boot to `"mac"` or `"other"` based on best-effort platform detection. Used by `framework/ui.ShortcutHint` to display platform-correct `Mod` (`⌘`/`Ctrl`) and `Alt` (`⌥`/`Alt`) glyphs purely in CSS (no per-component JS). Functional shortcut matching does not depend on this attribute. |
+| `data-cui-visitor="<needs>"` *(on a `<script>`)* | On the visitor script of a [shared page](#shared-pages), and nowhere else. A space-separated list of what the page needs: `stream` asks for the visitor at once because a region takes pushes, and `no-widgets` answers the widget catalog request in the page because the app has no widgets. Empty on a page that asks only when a request or a form needs it. |
 | `data-cui-static` *(on `<html>`)* | Injected **only** by the static exporter (`framework/static.Builder`) onto `<html>`. When present, the runtime enters static mode: it fetches the dumped catalog file (`/__gofastr/widgets.json`) instead of the live session-gated endpoint, at boot and after every client-side navigation (which mounts and deep-links from that one catalog rather than asking `/__gofastr/widgets?page=`), and a `data-cui-rpc` click/submit surfaces a "Needs the Go server" notice (via the CSP-clean `#cui-nav-toast` mini toast) instead of firing a dead request, so a visitor who tries a server-backed demo learns why it's inert and how to run it locally. A `data-cui-poll` region and a widget's `.Poll` cadence start no timer, and `__gofastr.action.request` shows the same notice and resolves false without a request. `data-cui-open` is **not** gated; overlays resolve against the widget catalog + chrome HTML the exporter dumps as query-free files, so navigation surfaces (command palette, section-menu drawers) work. Client-only features (theme toggle, copy, signal mutations) are unaffected. Live pages never carry it, so every static-mode guard is a no-op in the normal server-backed app. |
 | `data-hui-tree` / `data-hui-tree-toggle` | On a `framework/ui.Tree` (headless.Tree anatomy): the registered `headless-tree` module (framework/headless, `Requires("rpc")` for the lazy branches) owns the WAI-ARIA keyboard contract — the roving tabindex, arrows, Home/End, type-ahead (the same letter again moves to the next item starting with it), clicking non-linked branch rows (ignoring child `[role="group"]` gutters) and expand/collapse that drives the same toggle button a click drives, so any lazy-load `data-cui-rpc` on the toggle fires either way. Through `_moduleScanners['headless-tree']`, it also remembers per-`(tree.id, item.id)` expanded state in memory across SPA re-renders (keeping branches containing an `aria-selected="true"` descendant open, skipping empty lazy signal groups, and repairing roving `tabindex="0"` onto a visible row after restoration or lazy child replacement). |
 | `data-cui-fill-input="<selector>"` / `data-cui-fill-text="<text>"` | A button that fills the selected input or textarea's value with the literal `fill-text` value, including an explicitly empty value; if `fill-text` is absent, it uses the button's trimmed text content. `data-value` is not read. The target receives an input event and focus. |
@@ -1248,6 +1249,31 @@ retaining cold-cache `click` interactions on `[data-hui-table-sort]` and
 `registry.Requires("action")`. Its `headless-when` sibling
 (`framework/headless/when_behavior.go`) binds `[data-hui-when]`.
 
+## Shared pages
+
+A screen marked `app.Shared` is rendered once and answered to every
+visitor, so its document holds no session, CSRF token or stream
+address ([Shared pages and CDNs](shared-pages.md)). It differs from
+other documents in three places:
+
+- `<meta name="gofastr-sse" content="">` is there and empty.
+- There is no `<meta name="csrf-token">`, and a form has no hidden
+  `_csrf` field.
+- `/__gofastr/visitor.js` runs ahead of the runtime.
+
+`GET /__gofastr/visitor` answers `{"sse": …, "csrf": …}` with
+`Cache-Control: no-store` and sets the session cookie. It refuses
+another origin and an embed. The script calls it once, the first time
+the page needs its visitor: before the runtime's first request that has
+to reach the server, before a native `method="post"` form submits, or
+at once when the page has a region that takes pushes. It then writes
+both meta tags, sends `X-CSRF-Token` with the requests it held back and
+adds `_csrf` to the form. If the call fails the request still goes
+out, and the next one asks again.
+
+A client-side navigation to a shared page renders it without the
+visitor too, but the answer is private and nothing keeps it.
+
 ## Host transport (`window.__gofastr_transport`)
 
 Every request the runtime makes goes through `window.__gofastr.fetch`.
@@ -1255,8 +1281,9 @@ It calls `window.__gofastr_transport` when a host installed one, and
 the global `fetch` otherwise. The slot exists for native hosts whose
 WebView cannot carry what fetch sends, such as a phone shell serving the
 app through request interception (Android drops every request body, iOS
-drops Blob and File bodies, and neither can return a redirect). A
-plain browser never sets it.
+drops Blob and File bodies, and neither can return a redirect). In a
+plain browser only a [shared page](#shared-pages) sets it, and takes it
+away again once it knows its visitor.
 
 ```js
 // Installed by the host, at document start or from a rail script.

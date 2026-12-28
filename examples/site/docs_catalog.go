@@ -150,6 +150,7 @@ var docIntents = []docIntent{
 			{"dotenv", "Env / .env", "Automatic .env loading via core/dotenv."},
 			{"health-checks", "Health checks", "/healthz and /readyz probes with plugin readiness hooks."},
 			{"cache", "Cache", "Memoize expensive reads behind a small Cache interface with TTLs."},
+			{"shared-pages", "Shared pages and CDNs", "Keep a page that is the same for everyone in memory and at a CDN, dropped when its data changes."},
 			{"queue", "Job queue", "Durable background jobs with retries, jitter, and dead-letter replay."},
 			{"cron", "Cron", "Scheduled jobs via in-process Scheduler or restart-safe DurableScheduler."},
 			{"email", "Email", "SMTP and dev log senders plus template rendering."},

@@ -370,7 +370,7 @@ func (ds *UIHost) servePageLLMMD(w http.ResponseWriter, r *http.Request, base st
 		decoded = base
 	}
 	pr.URL.Path, pr.URL.RawPath = decoded, esc
-	ctx, recorded := app.TrackStatus(ds.requestCtx(r.Context(), pr))
+	ctx, recorded := app.TrackStatus(ds.pageCtx(pr, base))
 	res, ok := app.ScreenLLMMDForPath(ctx, ds.App, base)
 	if res.Err != nil {
 		setPageMarkdownHeaders(w)
