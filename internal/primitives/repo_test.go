@@ -1,6 +1,7 @@
 package primitives
 
 import (
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 var sentenceBreak = regexp.MustCompile(`[.!?]\s+\S`)
@@ -340,5 +342,69 @@ func TestFormalAssuranceFloor(t *testing.T) {
 		if tierRank(inv.Tier()) < tierRank(claim.minTier) {
 			t.Errorf("invariant %q regressed to tier %q, want >= %q", claim.ref, inv.Tier(), claim.minTier)
 		}
+	}
+}
+
+// oneFileFS is an fs.FS with one file added or replaced.
+type oneFileFS struct {
+	fs.FS
+	name, src string
+}
+
+func (o oneFileFS) Open(name string) (fs.File, error) {
+	if name == o.name {
+		return fstest.MapFS{name: {Data: []byte(o.src)}}.Open(name)
+	}
+	return o.FS.Open(name)
+}
+
+// TestWhereSelectorsReachTheViolation changes one file into code that breaks a
+// judged rule and wants the rule's question asked about that file.
+//
+//gofastr:test-reads primitives/
+func TestWhereSelectorsReachTheViolation(t *testing.T) {
+	c, findings, err := Load("../..")
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("load: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+	repo := c.fsys
+	for _, tc := range []struct{ invariant, name, file, src string }{
+		{"pagination/offset-math-goes-through-offsetforpage", "limit field", "battery/admin/x.go",
+			"package admin\n\nfunc f(page, limit int) opts { return opts{Limit: limit, Skip: (page - 1) * limit} }\n"},
+		{"pagination/offset-math-goes-through-offsetforpage", "size first", "battery/sitesearch/x.go",
+			"package sitesearch\n\nfunc f(q query, size int) int { return size * q.Page }\n"},
+		{"pagination/offset-math-goes-through-offsetforpage", "builder call", "framework/crud/x.go",
+			"package crud\n\nfunc f(b builder, n int) { b.Offset(n) }\n"},
+		{"app.serve.lifecycle/registration-rechecks-under-the-lock", "append without whileLive", "framework/lifecycle/x.go",
+			"package lifecycle\n\nfunc (lc *Lifecycle) Early(d Drainer) { lc.drainers = append(lc.drainers, d) }\n"},
+		{"app.serve.lifecycle/registration-rechecks-under-the-lock", "checker without whileLive", "framework/lifecycle/x.go",
+			"package lifecycle\n\nfunc (lc *Lifecycle) Early(h HealthChecker) { lc.checkers = append(lc.checkers, h) }\n"},
+		{"widget/ephemeral-surfaces-never-deep-link", "exported toast field", "core-ui/widget/x.go",
+			"package widget\n\nfunc f(d *Definition, r *http.Request) { d.OpenToast = r.FormValue(\"t\") }\n"},
+		{"widget/ephemeral-surfaces-never-deep-link", "exported dropdown field", "core-ui/widget/x.go",
+			"package widget\n\nfunc f(d *Definition) { d.Href = \"?open=\" + d.DropdownID }\n"},
+		{"mcp.tools/request-meta-never-logged", "value handed to a helper", "core/mcp/toolargs.go",
+			"package mcp\n\nfunc f(meta map[string]any) error { return fmt.Errorf(\"bad call %v\", meta) }\n"},
+		{"ui/option-variables-only-at-boundaries", "style declaration", "framework/ui/x.go",
+			"package ui\n\nvar d = style.Declaration{Name: \"--fui-button-radius\", Value: \"0\"}\n"},
+		{"desktop.platform.ffi/callers-keep-go-memory-alive", "through the linux call wrapper", "battery/desktop/linux/x.go",
+			"package linux\n\nfunc f(event uintptr) { var x float64; call(sym, event, uintptr(unsafe.Pointer(&x))) }\n"},
+		{"desktop.platform.ffi/any-thread-callbacks-stay-off-the-ui", "body away from its registration", "battery/desktop/macos/shell_darwin_notify.go",
+			"package macos\n\nfunc bridgeWillPresentNotification(a *ffi.Args) uintptr { return objc.Send(win, objc.Sel(\"display\")) }\n"},
+		{"outbox.legacy/reads-drain-before-writes", "update without a context", "framework/outbox/time_compat.go",
+			"package outbox\n\nfunc f(tx *sql.Tx) { tx.Exec(\"UPDATE outbox SET created_at = ?\") }\n"},
+		{"testdb.pgtest/unused-dsn-connects-late", "ping under BaseDSN", "internal/pgtest/x.go",
+			"package pgtest\n\nfunc warm(db *sql.DB) { PingRetry(db, 1, 0, 0) }\n"},
+	} {
+		t.Run(tc.invariant+"/"+tc.name, func(t *testing.T) {
+			c.fsys = oneFileFS{FS: repo, name: tc.file, src: tc.src}
+			for _, check := range c.Checks([]string{tc.file}) {
+				if check.Primitive+"/"+check.Invariant == tc.invariant {
+					return
+				}
+			}
+			t.Errorf("changing %s this way asks no question for %s:\n%s", tc.file, tc.invariant, tc.src)
+		})
 	}
 }
