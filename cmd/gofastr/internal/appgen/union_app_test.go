@@ -128,6 +128,10 @@ func unionMigrateApplies(t *testing.T, dir string) {
 		if n := unionMigrateCount(t, dbPath, `SELECT count(*) FROM currencies`); n != 1 {
 			t.Fatalf("after migrate run %d seeded currencies = %d, want 1", i+1, n)
 		}
+		if n := unionMigrateCount(t, dbPath, `SELECT count(*) FROM documents`); n != 1 {
+			t.Fatalf("after migrate run %d seeded documents = %d, want 1 though it is soft-deleted", i+1, n)
+		}
+		unionExec(t, dbPath, `UPDATE documents SET deleted_at = CURRENT_TIMESTAMP`)
 	}
 	if out, code := run("migrate", "down"); code != 2 {
 		t.Fatalf("migrate down exited %d, want 2:\n%s", code, out)
