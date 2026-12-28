@@ -1920,8 +1920,15 @@ func TestE2E_SwappedToastKeepsStackTimers(t *testing.T) {
 		Toast(ToastProps{ID: "toast-a", Title: "Saved", TTLMS: 2500}, nil),
 	}}, nil)
 	arrived := Toast(ToastProps{ID: "toast-b", Title: "Synced", TTLMS: 60000}, nil)
+	// The page's expiry timer waits for the test, so the swap is never
+	// late for it.
+	const holdExpiry = `<script>(() => {
+		const set = window.setTimeout, clear = window.clearTimeout;
+		window.setTimeout = (fn, ms, ...args) => { if (ms !== 2500) return set(fn, ms, ...args); window.__expire = () => fn(...args); return -1; };
+		window.clearTimeout = (n) => { if (n === -1) window.__expire = null; else clear(n); };
+	})()</script>`
 	b := startBehaviorServer(t,
-		string(stack)+
+		holdExpiry+string(stack)+
 			`<div id="isle" data-cui-signal="probe" data-cui-signal-mode="html"><p>before</p></div>`+
 			`<a id="swapper" href="?s=1" data-cui-rpc="/__hui/swap" data-cui-rpc-method="GET" data-cui-rpc-signal="probe">Swap</a>`,
 		func(mux *http.ServeMux) {
@@ -1931,7 +1938,7 @@ func TestE2E_SwappedToastKeepsStackTimers(t *testing.T) {
 			})
 		})
 	ctx := behaviorPage(t, b)
-	const armed = `!!(window.__gofastr && window.__gofastr._toastTimers && window.__gofastr._toastTimers.size === 1)`
+	const armed = `!!window.__expire && window.__gofastr._toastTimers.size === 1`
 	if !pollTrue(ctx, armed) {
 		t.Fatal("the stack's toast never armed its timer")
 	}
@@ -1943,9 +1950,16 @@ func TestE2E_SwappedToastKeepsStackTimers(t *testing.T) {
 	if !pollTrue(ctx, swappedWhileAlive) {
 		t.Fatal("the swapped toast was never armed while the stack's toast was still showing")
 	}
+	var kept bool
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`!!window.__expire && (window.__expire(), true)`, &kept)); err != nil {
+		t.Fatal(err)
+	}
+	if !kept {
+		t.Fatal("the swap's arm pass cancelled the timer of the toast already in the stack")
+	}
 	const dismissed = `!document.getElementById('toast-a') || document.getElementById('toast-a').hasAttribute('data-hui-toast-leaving')`
 	if !pollTrue(ctx, dismissed) {
-		t.Fatal("the stack's toast outlived its 2.5 s lifetime: the swap's arm pass cancelled its timer")
+		t.Fatal("the stack's toast stayed after its lifetime ran out")
 	}
 }
 
