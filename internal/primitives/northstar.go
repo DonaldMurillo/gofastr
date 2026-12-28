@@ -156,7 +156,7 @@ func (l *linter) northStarCovers(ns *NorthStar) {
 func (l *linter) northStarInvariants(ns *NorthStar) {
 	seen := map[string]bool{}
 	for _, inv := range ns.Invariants {
-		l.checkInvariantBase(inv, seen)
+		l.checkInvariantBase(nil, inv, seen)
 		for _, ref := range inv.Applies {
 			files, err := l.expand(ref.Value)
 			if err != nil {
