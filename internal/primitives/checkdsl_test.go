@@ -5948,3 +5948,148 @@ func Start(a A) {
 		}}, scope)
 	}
 }
+
+func TestCheckDSLSwitchCaseHeaderSnapshots(t *testing.T) {
+	scope := []string{"pkg/a/"}
+	cases := []checkDSLCase{
+		{
+			name: "call-order-earlier-case-does-not-see-later-header-mutation-fails",
+			expr: "call_order(authorize < emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func authorize() {}
+func emit() {}
+func noop() {}
+func Start(x int) {
+	f := noop
+	set := func() int { f = authorize; return 2 }
+	switch x {
+	case 1:
+		f()
+		emit()
+	case set():
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-later-case-sees-earlier-header-mutation-passes",
+			expr: "call_order(authorize < emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func authorize() {}
+func emit() {}
+func noop() {}
+func Start(x int) {
+	f := noop
+	set := func() int { f = authorize; return 1 }
+	switch x {
+	case set():
+		f()
+		emit()
+	case 2:
+		f()
+		emit()
+	}
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-default-before-mutating-case-still-sees-mutation-passes",
+			expr: "call_order(authorize < emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func authorize() {}
+func emit() {}
+func noop() {}
+func Start(x int) {
+	f := noop
+	set := func() int { f = authorize; return 2 }
+	switch x {
+	default:
+		f()
+		emit()
+	case set():
+		f()
+		emit()
+	}
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-multi-expr-case-first-match-skips-second-expr-fails",
+			expr: "call_order(authorize < emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func authorize() {}
+func emit() {}
+func noop() {}
+func Start(x int) {
+	f := noop
+	set := func() int { f = authorize; return 2 }
+	switch x {
+	case 1, set():
+		f()
+		emit()
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "no-call-under-lock-earlier-case-does-not-see-later-clear-fails",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func noop() {}
+func Start(x int) {
+	f := emit
+	clear := func() int { f = noop; return 2 }
+	mu.Lock()
+	switch x {
+	case 1:
+		f()
+	case clear():
+	}
+	mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "no-call-under-lock-later-case-sees-earlier-arm-fails",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func noop() {}
+func Start(x int) {
+	f := noop
+	arm := func() int { f = emit; return 1 }
+	mu.Lock()
+	switch x {
+	case arm():
+	case 2:
+		f()
+	}
+	mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "forbid-call-later-case-sees-earlier-header-mutation-fails",
+			expr: "forbid_call(bad)",
+			files: map[string]string{"pkg/a/a.go": `package a
+func bad() {}
+func noop() {}
+func Start(x int) {
+	f := noop
+	arm := func() int { f = bad; return 1 }
+	switch x {
+	case arm():
+	case 2:
+		f()
+	}
+}`},
+			wantFail: true,
+		},
+	}
+	runCheckDSLCases(t, cases, scope)
+}

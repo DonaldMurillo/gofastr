@@ -2748,3 +2748,58 @@ impl API { #![cfg(feature = "inline_impl_one")] pub fn inline_run(&self) {} }
 		},
 	)
 }
+
+func TestLiteralWhitespacePreservedInAPISurface(t *testing.T) {
+	tsBase := []byte("export type Mode = \"a b\";\n" +
+		"export type Single = 'x y';\n" +
+		"export type Tmpl = `p q`;\n" +
+		"export const RE = /a b/g;\n" +
+		"export interface Config {\n" +
+		"  kind: \"k v\";\n" +
+		"}\n")
+	assertAPISurfaceCases(t, JSAdapter(), tsBase,
+		[]apiSurfaceCase{
+			{"ts-double-quoted-spaces", `"a b"`, `"a  b"`},
+			{"ts-single-quoted-spaces", `'x y'`, `'x  y'`},
+			{"ts-template-spaces", "`p q`", "`p  q`"},
+			{"ts-regex-spaces", `/a b/`, `/a  b/`},
+			{"ts-interface-field-literal-spaces", `"k v"`, `"k  v"`},
+		},
+		[]apiSurfaceCase{
+			{"ts-outer-formatting-ignored", `export type Mode = "a b";`, `export   type   Mode   =   "a b";`},
+		},
+	)
+
+	pyBase := []byte("from typing import Literal\n\n" +
+		"BANNER = \"\"\"a\n b\"\"\"\n\n" +
+		"def parse(mode: Literal['a b'] = \"x y\") -> None:\n" +
+		"    pass\n\n" +
+		"class Settings:\n" +
+		"    label: Literal['c d'] = \"e f\"\n")
+	assertAPISurfaceCases(t, PythonAdapter(), pyBase,
+		[]apiSurfaceCase{
+			{"py-signature-single-quote-literal", `'a b'`, `'a  b'`},
+			{"py-signature-double-quote-default", `"x y"`, `"x  y"`},
+			{"py-class-field-literal", `'c d'`, `'c  d'`},
+			{"py-multiline-triple-quoted-indent", "a\n b", "a\n  b"},
+		},
+		[]apiSurfaceCase{
+			{"py-outer-formatting-ignored", `def parse(mode: Literal['a b'] = "x y") -> None:`, `def   parse(mode:   Literal['a b']   =   "x y")   ->   None:`},
+		},
+	)
+
+	rsBase := []byte("pub const TAG: &str = \"a b\";\n" +
+		"pub const RAW: &str = r#\"r s\"#;\n" +
+		"pub const CH: char = ' ';\n" +
+		"pub fn borrow<'a, 'b>(x: &'a str, y: &'b str) {}\n")
+	assertAPISurfaceCases(t, RustAdapter(), rsBase,
+		[]apiSurfaceCase{
+			{"rust-string-literal-spaces", `"a b"`, `"a  b"`},
+			{"rust-raw-string-spaces", `r#"r s"#`, `r#"r  s"#`},
+			{"rust-char-literal", `' '`, `'x'`},
+		},
+		[]apiSurfaceCase{
+			{"rust-lifetime-outer-formatting-ignored", `pub fn borrow<'a, 'b>(x: &'a str, y: &'b str) {}`, `pub fn borrow<'a,  'b>(x: &'a  str, y: &'b  str) {}`},
+		},
+	)
+}
