@@ -1,5 +1,6 @@
 [data-cui-comp="ui-comment-thread"] {
   container-type: inline-size;
+  inline-size: 100%;
   display: grid;
   gap: var(--ui-comment-thread-gap, var(--spacing-lg, 16px));
   margin: 0;
