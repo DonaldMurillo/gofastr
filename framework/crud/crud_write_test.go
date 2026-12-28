@@ -1294,6 +1294,46 @@ func TestNumberTextRefusesOddSpellings(t *testing.T) {
 	}
 }
 
+func TestExactIntegerSpellingsAcrossWireTypes(t *testing.T) {
+	for _, tc := range []struct {
+		in       any
+		text     string
+		textOK   bool
+		n        int64
+		coerceOK bool
+	}{
+		{"42", "42", true, 42, true},
+		{"4.2", "", false, 0, false},
+		{json.Number("-7"), "-7", true, -7, true},
+		{json.Number("1.5"), "", false, 0, false},
+		{float64(3), "3", true, 3, true},
+		{3.5, "", false, 0, false},
+		{math.NaN(), "", false, 0, false},
+		{math.Inf(1), "", false, 0, false},
+		{float64(1 << 53), "", false, 1 << 53, true},
+		{int64(9), "9", true, 9, true},
+		{8, "8", true, 8, true},
+		{int32(6), "", false, 6, true},
+		{uint(4), "", false, 4, true},
+		{uint64(5), "", false, 5, true},
+		{uint64(math.MaxUint64), "", false, 0, false},
+		{true, "", false, 0, false},
+	} {
+		text, ok := relationIntText(tc.in)
+		if ok != tc.textOK || (ok && text != tc.text) {
+			t.Errorf("relationIntText(%#v) = %q, %v; want %q, %v", tc.in, text, ok, tc.text, tc.textOK)
+		}
+		if n, ok := coerceInt64(tc.in); ok != tc.coerceOK || n != tc.n {
+			t.Errorf("coerceInt64(%#v) = %d, %v; want %d, %v", tc.in, n, ok, tc.n, tc.coerceOK)
+		}
+	}
+	for in, want := range map[json.Number][2]bool{"1": {true, true}, "0": {false, true}, "1.0": {true, true}, "2": {false, false}, "0.5": {false, false}} {
+		if v, ok := boolSpelling(in); v != want[0] || ok != want[1] {
+			t.Errorf("boolSpelling(%s) = %v, %v; want %v", in, v, ok, want)
+		}
+	}
+}
+
 func checkBlankFormCommon(t *testing.T, body map[string]any, mode string) {
 	t.Helper()
 	for _, k := range []string{"photo", "doc"} {
@@ -3761,6 +3801,70 @@ func TestSQLiteRelatedCRUDGraph(t *testing.T) {
 	wantEq(t, len(mustOK(postCRUD.BatchDeleteMany(ctx, batchIDs))(t)), 2, "batch delete")
 	mustNoErr(t, postCRUD.DeleteOne(ctx, firstID))
 	wantCountAll(t, postCRUD, ctx, ListOptions{}, 0)
+}
+
+func TestTypedQueryWhereNestedFiltersThroughARelation(t *testing.T) {
+	userCRUD, _, postCRUD := sqliteGraphHandlers(t)
+	ctx := context.Background()
+	for name, titles := range map[string][]string{"alice": {"a1", "a2"}, "bob": {"b1"}} {
+		id := mustOK(userCRUD.CreateOne(ctx, map[string]any{"name": name}))(t)["id"]
+		for _, title := range titles {
+			mustOK(postCRUD.CreateOne(ctx, map[string]any{"title": title, "author_id": id}))(t)
+		}
+	}
+	type post struct {
+		Title string `json:"title"`
+	}
+	by := func(field, value string) *TypedQuery[post] {
+		return NewTypedQuery[post](postCRUD).WhereNested(NestedFilter{Relation: "author", Field: field, Op: filter.OpEq, Value: value})
+	}
+	found := mustOK(by("name", "bob").Find(ctx))(t)
+	wantTrue(t, len(found) == 1 && found[0].Title == "b1", "bob's posts = %+v", found)
+	wantEq(t, mustOK(by("name", "alice").Count(ctx))(t), 2, "alice's post count")
+	wantEq(t, mustOK(by("name", "alice").DeleteAll(ctx))(t), 2, "deleted through the relation")
+	wantEq(t, mustOK(NewTypedQuery[post](postCRUD).Count(ctx))(t), 1, "posts left")
+	mustFail(by("unknown", "x").Find(ctx))(t)
+	mustFail(by("unknown", "x").Count(ctx))(t)
+}
+
+func TestWidenDatesReachesNestedListsAndEmbeddedStructs(t *testing.T) {
+	type step struct {
+		Due time.Time `json:"due"`
+	}
+	type base struct {
+		Opened time.Time `json:"opened"`
+	}
+	type task struct {
+		base
+		Steps  []step     `json:"steps"`
+		Pair   [1]step    `json:"pair"`
+		Closed *time.Time `json:"closed"`
+		Hidden time.Time  `json:"-"`
+		Count  int        `json:"count"`
+		Named  []time.Time
+	}
+	const day, wide = "2024-01-02", "2024-01-02T00:00:00Z"
+	in := map[string]any{
+		"opened": day, "closed": day, "Hidden": day, "count": 3,
+		"steps": []any{map[string]any{"due": day}, map[string]any{"due": "not a date"}},
+		"pair":  []map[string]any{{"due": day}},
+		"named": []any{day, 7},
+	}
+	want := map[string]any{
+		"opened": wide, "closed": wide, "Hidden": day, "count": 3,
+		"steps": []any{map[string]any{"due": wide}, map[string]any{"due": "not a date"}},
+		"pair":  []any{map[string]any{"due": wide}},
+		"named": []any{wide, 7},
+	}
+	if got := widenDates(in, reflect.TypeFor[*task]()); !reflect.DeepEqual(got, want) {
+		t.Errorf("widened = %v\nwant      %v", got, want)
+	}
+	if in["opened"] != day {
+		t.Error("widening wrote through to the caller's row")
+	}
+	if got := widenDates("2024-01-02", reflect.TypeFor[int]()); got != "2024-01-02" {
+		t.Errorf("a non-time target was widened to %v", got)
+	}
 }
 
 func TestSQLiteManyToManyNestedPredicate(t *testing.T) {

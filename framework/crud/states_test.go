@@ -2006,6 +2006,115 @@ func TestCopyFillsWhatTheRowLacks(t *testing.T) {
 	})
 }
 
+func TestCopyPutBlanksRequiredColumnsByType(t *testing.T) {
+	eachDialect(t, func(t *testing.T, conn *sql.DB) {
+		installSecurityOwnerExtractor(t)
+		ent := entity.Define("blankcopies", entity.EntityConfig{
+			Scope: &entity.ScopeConfig{OwnerField: "user_id"},
+			Fields: []schema.Field{
+				strField("user_id", true), intField("qty", true), {Name: "ratio", Type: schema.Float, Required: true}, {Name: "flag", Type: schema.Bool, Required: true},
+				{Name: "extra", Type: schema.JSON, Required: true}, {Name: "at", Type: schema.Timestamp, Required: true}, {Name: "day", Type: schema.Date, Required: true},
+				{Name: "price", Type: schema.Decimal, Required: true}, strField("label", true), strField("note"),
+			},
+		}.WithTimestamps(false))
+		mustNoErr(t, migrate.MigrateEntity(conn, ent))
+		ch := NewCrudHandler(ent, conn)
+		got := mustOK(ch.Copy().Put(ctxWithUser("ana"), map[string]any{"id": copyID}))(t)
+		price, _ := got["price"].(string)
+		delete(got, "price")
+		raw := mustOK(json.Marshal(got))(t)
+		want := `{"at":"1970-01-01T00:00:00Z","day":"1970-01-01","extra":null,"flag":false,"id":"` + copyID + `","label":"","note":null,"qty":0,"ratio":0,"userId":"ana"}`
+		if string(raw) != want || strings.TrimRight(price, "0.") != "" || price == "" {
+			t.Errorf("blank copy = %s price=%q\nwant         %s", raw, price, want)
+		}
+		if _, err := ch.Copy().Put(ctxWithUser("ana"), map[string]any{"qty": 1}); err == nil || !strings.Contains(err.Error(), "the row has no id") {
+			t.Errorf("a keyless row: %v", err)
+		}
+		keyOnly := entity.Define("keycopies", entity.EntityConfig{}.WithTimestamps(false))
+		mustNoErr(t, migrate.MigrateEntity(conn, keyOnly))
+		for range 2 {
+			again := mustOK(NewCrudHandler(keyOnly, conn).Copy().Put(t.Context(), map[string]any{"id": copyID}))(t)
+			wantEq(t, again["id"], any(copyID), "key-only copy")
+		}
+		wantEq(t, rowCount(t, conn, "keycopies"), 1, "key-only rows")
+	})
+}
+
+func TestGuardedValuesCompareByInstantAndDay(t *testing.T) {
+	at := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, tc := range []struct {
+		typ           schema.FieldType
+		stored, given any
+		want          bool
+	}{
+		{schema.Timestamp, at, "2024-01-02T03:04:05Z", true},
+		{schema.Timestamp, "2024-01-02 03:04:05+00:00", "2024-01-02T04:04:05+01:00", true},
+		{schema.Timestamp, []byte("2024-01-02 03:04:05"), "2024-01-02T03:04:05", true},
+		{schema.Timestamp, at, "2024-01-02T03:04:06Z", false},
+		{schema.Timestamp, at, "soon", false},
+		{schema.Timestamp, at, 42, false},
+		{schema.Date, at, "2024-01-02", true},
+		{schema.Date, "2024-01-02T00:00:00Z", "2024-01-02", true},
+		{schema.Date, "2024-01-03", "2024-01-02", false},
+		{schema.Date, "2024", "2024-01-02", false},
+		{schema.Date, "2024-13-45", "2024-13-45", false},
+		{schema.Date, at, 7, false},
+		{schema.String, []byte("open"), "open", true},
+		{schema.String, "open", "shut", false},
+		{schema.String, nil, nil, true},
+		{schema.String, nil, "open", false},
+	} {
+		if got := sameGuardedValue(schema.Field{Type: tc.typ}, tc.stored, tc.given); got != tc.want {
+			t.Errorf("%v: stored %v vs given %v = %v, want %v", tc.typ, tc.stored, tc.given, got, tc.want)
+		}
+	}
+	if p, params := (&StateError{Field: "status", Current: "done"}).Phrased(); p != reasonStateNoMoves || params["current"] != `"done"` {
+		t.Errorf("a state with no moves phrased as %v %v", p.Code(), params)
+	}
+	if p, params := (&TransitionConflictError{Key: "ship", Current: "done"}).Phrased(); p != reasonMoveNoneOpen || params["key"] != `"ship"` {
+		t.Errorf("a move with none open phrased as %v %v", p.Code(), params)
+	}
+	plain, _ := newTestHandler(t, notesEntity(), `CREATE TABLE notes (id TEXT PRIMARY KEY, title TEXT, body TEXT)`)
+	if _, err := plain.RunTransition(context.Background(), "n1", "ship"); !errors.Is(err, ErrNoStates) {
+		t.Errorf("a move on an entity without states: %v", err)
+	}
+}
+
+func TestSumAllAddsFloatsAndToolDataUnwrapsOnlyAnEnvelope(t *testing.T) {
+	eachDialect(t, func(t *testing.T, conn *sql.DB) {
+		ent := entity.Define("weights", entity.EntityConfig{Fields: []schema.Field{{Name: "kg", Type: schema.Float}}}.WithTimestamps(false))
+		mustNoErr(t, migrate.MigrateEntity(conn, ent))
+		ch := NewCrudHandler(ent, conn)
+		wantEq(t, mustOK(ch.SumAll(context.Background(), "kg", ListOptions{}))(t), "0", "empty sum")
+		for _, kg := range []float64{1.5, 2.25} {
+			mustOK(ch.CreateOne(context.Background(), map[string]any{"kg": kg}))(t)
+		}
+		wantEq(t, mustOK(ch.SumAll(context.Background(), "kg", ListOptions{}))(t), "3.75", "float sum")
+	})
+	failed := errors.New("tool failed")
+	for _, tc := range []struct {
+		in   any
+		err  error
+		want any
+	}{
+		{map[string]any{"data": "row", "success": true}, nil, "row"},
+		{map[string]any{"success": true}, nil, map[string]any{"success": true}},
+		{[]any{"bare"}, nil, []any{"bare"}},
+		{map[string]any{"data": "row"}, failed, nil},
+	} {
+		got, err := unwrapToolData(tc.in, tc.err)
+		if !reflect.DeepEqual(got, tc.want) || !errors.Is(err, tc.err) {
+			t.Errorf("unwrapToolData(%v, %v) = %v, %v; want %v", tc.in, tc.err, got, err, tc.want)
+		}
+	}
+	hookErr := &childHookError{rel: "comments", chain: "before-list", err: failed}
+	layoutErr := &timestampLayoutError{table: "orders", field: "paid_at"}
+	if hookErr.Error() != "relation comments: before-list hook: tool failed" || !errors.Is(hookErr, failed) ||
+		!errors.Is(layoutErr, errTimestampLayout) || !strings.HasPrefix(layoutErr.Error(), "orders.paid_at: ") {
+		t.Errorf("error texts: %q, %q", hookErr, layoutErr)
+	}
+}
+
 func TestCopyPutBringsBackASoftDeletedRow(t *testing.T) {
 	forCopies(t, func(t *testing.T, ch *CrudHandler, conn *sql.DB) {
 		ctx := context.Background()
