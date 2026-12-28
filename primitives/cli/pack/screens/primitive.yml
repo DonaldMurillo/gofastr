@@ -18,6 +18,12 @@ invariants:
       - test: cmd/gofastr/internal/packcmd.TestPackLegacyAggregatedScreens
       - test: cmd/gofastr/internal/packcmd.TestPack_ScreenlessAppRoundTrips
       - test: cmd/gofastr/internal/packcmd.TestPackRecoverySkipsSymlinkedGo
+  - id: screen-policies-read-back-or-fail
+    rule: A screen's access comes from every WithPolicy call on it, also one on the variable that holds it, and packs only from authPolicy(loginPath, role) with a string literal role; guestPolicy sets no access. Any other policy, a second role, or a policy on a synthesized create screen that differs from its list's fails the pack naming the screen and the file, line and column, so no screen packs as public or without its role.
+    enforced_by:
+      - test: cmd/gofastr/internal/packcmd.TestPackRefusesAccessItCannotRead
+      - test: cmd/gofastr/internal/packcmd.TestPackKeepsTheRoleOfEveryPolicy
+      - test: cmd/gofastr/internal/packcmd.TestPackRefusesALegacyScreenPolicy
   - id: root-shapes
     rule: A render body reverses from the generator's screen stack, the actions wrapper around it, an html.Div root or a render.Tag root, and a hand-written root stack with its own Align or Justify keeps its stack instead of being unwrapped.
     enforced_by:
