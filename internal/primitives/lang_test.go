@@ -3234,3 +3234,64 @@ export namespace NS {
 		},
 	)
 }
+
+func TestJSMultilineClassSameLineMembers(t *testing.T) {
+	js := JSAdapter()
+	before := []byte("export class A {\n  run(x: number): void {} other(x: number): void {}\n}\n")
+	after := []byte("export class A {\n  run(x: number): void {} other(x: string): void {}\n}\n")
+	sBefore, ok := js.APISurface(TriggerExportedAPI, before)
+	sAfter, _ := js.APISurface(TriggerExportedAPI, after)
+	if !ok || sBefore == sAfter || !strings.Contains(sBefore, "A.other(x: number): void") {
+		t.Fatalf("expected second same-line class method to be included:\nbefore=%q\nafter=%q", sBefore, sAfter)
+	}
+
+	base := []byte(`export class Service {
+  run(x: number): void { doRun(); } other(x: number): void { doOther(); }
+  host: string; port: number;
+  multi(a: number): void {
+    doMulti(a);
+  } afterMulti(b: number): void {}
+  cfg: {
+    retries: number;
+  }; afterCfg(c: number): void {}
+  private secret(): void { doSecret(); } pub1(d: number): void {}
+  #hidden() { doHidden(); } pub2(e: number): void {}
+  #hiddenMulti() {
+    doHiddenMulti();
+  } pub3(f: number): void {}
+  static {
+    doStatic();
+  } pub4(g: number): void {}
+  @dec d1(h: number): void {} @dec2 d2(i: number): void {}
+  @dec(
+    1
+  ) d3(j: number): void {} d4(k: number): void {}
+  label: string
+  endHost: string; endPort: number }
+`)
+	assertAPISurfaceCases(t, js, base,
+		[]apiSurfaceCase{
+			{"same-line-second-method", "other(x: number): void", "other(x: string): void"},
+			{"same-line-second-prop", "port: number;", "port: string;"},
+			{"after-multiline-method-close", "afterMulti(b: number): void", "afterMulti(b: string): void"},
+			{"after-multiline-prop-semi", "afterCfg(c: number): void", "afterCfg(c: string): void"},
+			{"after-private-method", "pub1(d: number): void", "pub1(d: string): void"},
+			{"after-hash-private-method", "pub2(e: number): void", "pub2(e: string): void"},
+			{"after-multiline-hash-private", "pub3(f: number): void", "pub3(f: string): void"},
+			{"after-multiline-static-block", "pub4(g: number): void", "pub4(g: string): void"},
+			{"same-line-second-decorated", "d2(i: number): void", "d2(i: string): void"},
+			{"after-multiline-decorator-second", "d4(k: number): void", "d4(k: string): void"},
+			{"semicolon-free-prop", "label: string", "label: number"},
+			{"closing-line-second-prop", "endPort: number", "endPort: string"},
+		},
+		[]apiSurfaceCase{
+			{"inline-first-method-body", "doRun();", "doRun2();"},
+			{"inline-second-method-body", "doOther();", "doOther2();"},
+			{"multiline-method-body", "doMulti(a);", "doMulti2(a);"},
+			{"private-method-body", "doSecret();", "doSecret2();"},
+			{"hash-private-body", "doHidden();", "doHidden2();"},
+			{"multiline-hash-private-body", "doHiddenMulti();", "doHiddenMulti2();"},
+			{"multiline-static-body", "doStatic();", "doStatic2();"},
+		},
+	)
+}
