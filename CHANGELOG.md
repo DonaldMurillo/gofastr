@@ -109,7 +109,7 @@ few lines, and link the PR or the docs page for the rest.
   write the value inline. Entity files from before settings were grouped
   (`OwnerField` directly on `EntityConfig`) are refused too. If you packed an
   app that holds settings in constants, check that spec against the app. See
-  [`gofastr pack`](framework/docs/content/cli.md#generators--packages).
+  [`gofastr pack`](framework/docs/content/cli.md).
 
 - **`gofastr pack` stops on a screen role or other access limit it cannot
   read.** `authPolicy("/login", bossRole)` packed without the role, and a screen
@@ -119,7 +119,7 @@ few lines, and link the PR or the docs page for the rest.
   which the app spec cannot hold, and on `WithPublicOpenAPI()` under an `if`. The
   error gives the file, line and column. If you packed an app that uses any of
   these, check that spec against the app. See
-  [`gofastr pack`](framework/docs/content/cli.md#generators--packages).
+  [`gofastr pack`](framework/docs/content/cli.md).
 
 - **A Mac desktop app with updates turned on no longer opens ten seconds
   late.** With `Config.Update` set, the window waited out a ten-second timeout
