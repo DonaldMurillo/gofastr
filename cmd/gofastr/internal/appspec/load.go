@@ -46,11 +46,6 @@ func loadAppSpecDir(path string) (AppSpec, error) {
 	if err != nil {
 		return AppSpec{}, err
 	}
-	root, err := os.OpenRoot(path)
-	if err != nil {
-		return AppSpec{}, err
-	}
-	defer root.Close()
 	var merged AppSpec
 	foundAppSpec := false
 	appNode := &coreyaml.Node{Kind: coreyaml.Map, Map: map[string]*coreyaml.Node{}}
@@ -60,7 +55,7 @@ func loadAppSpecDir(path string) (AppSpec, error) {
 			continue
 		}
 		foundAppSpec = true
-		next, err := loadAppSpecDirEntry(root, path, entry.Name(), appNode, appKeyFile)
+		next, err := loadAppSpecDirEntry(path, entry.Name(), appNode, appKeyFile)
 		if err != nil {
 			return AppSpec{}, err
 		}
@@ -80,12 +75,9 @@ func loadAppSpecDir(path string) (AppSpec, error) {
 	return merged, nil
 }
 
-func loadAppSpecDirEntry(root *os.Root, dir, name string, appNode *coreyaml.Node, appKeyFile map[string]string) (AppSpec, error) {
-	data, err := root.ReadFile(name)
-	if err != nil {
-		return AppSpec{}, fragmentError{name, err}
-	}
-	node, err := parseAppSpecBytes(filepath.Join(dir, name), data)
+// loadAppSpecDirEntry follows a symlink: a project may share a fragment that lives outside its spec directory.
+func loadAppSpecDirEntry(dir, name string, appNode *coreyaml.Node, appKeyFile map[string]string) (AppSpec, error) {
+	node, err := parseAppSpecFile(filepath.Join(dir, name))
 	if err != nil {
 		return AppSpec{}, fragmentError{name, err}
 	}

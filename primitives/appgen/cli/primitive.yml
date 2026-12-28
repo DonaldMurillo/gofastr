@@ -57,11 +57,12 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestRenderCLI_EnforcedStateLeavesChangeFlags
   - id: custom-go-is-owned
-    rule: custom.go is written only when absent; one written for the other generation mode stops the run until --force moves it to custom.go.bak, which is never overwritten.
+    rule: custom.go is written only when absent; one written for the other generation mode stops the run until --force moves it to custom.go.bak, which is never overwritten, and a run whose file set is refused leaves custom.go where it is.
     enforced_by:
       - test: cmd/gofastr/internal/generatecmd.TestCLIKeepsCustomGo
       - test: cmd/gofastr/internal/appgen.TestCLIModeSwitchRefusesStaleCustom
       - test: cmd/gofastr/internal/appgen.TestCLIModeSwitchKeepsOldBackup
+      - test: cmd/gofastr/internal/appgen.TestCLIRefusedFileSetLeavesCustomInPlace
       - test: cmd/gofastr/internal/appgen.TestStaleCustomClientBothModes
   - id: derived-files-are-rebuilt-and-pruned
     rule: Every run rewrites the *.gen.go files, removes files carrying the cli marker that it no longer produces and the pre-derived layout's files a .gen.go now replaces, refuses an edited or unmarked legacy file without --force, and never deletes anything else or anything through a symlinked directory.

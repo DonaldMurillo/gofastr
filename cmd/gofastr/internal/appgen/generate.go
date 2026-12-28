@@ -470,7 +470,10 @@ func partitionCodegenEntries(cfg codegen.CodegenConfig, jsonMode bool) ([]codege
 }
 
 func runCodegenEngine(options GenerateOptions, cfg codegen.Config, discovery codegen.Discovery) []GeneratedFile {
-	genCtx, err := executeCodegenRegistry(cfg)
+	// Held until the files are written, so an interrupt cannot leave a half-written output directory.
+	runCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+	genCtx, err := executeCodegenRegistry(runCtx, cfg)
 	if exitOnErr(options.json, err) {
 		return nil
 	}
@@ -504,7 +507,7 @@ func runCodegenEngine(options GenerateOptions, cfg codegen.Config, discovery cod
 	return reported
 }
 
-func executeCodegenRegistry(cfg codegen.Config) (*codegen.Context, error) {
+func executeCodegenRegistry(ctx context.Context, cfg codegen.Config) (*codegen.Context, error) {
 	if err := validateOutputDir(cfg.Codegen.Output); err != nil {
 		return nil, err
 	}
@@ -515,9 +518,7 @@ func executeCodegenRegistry(cfg codegen.Config) (*codegen.Context, error) {
 	if err := reg.RegisterCommandExtensions(cfg.Codegen, os.Stderr); err != nil {
 		return nil, fmt.Errorf("Code generation setup failed: %v", err)
 	}
-	runCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stopSignals()
-	genCtx, err := reg.Run(runCtx, ".", cfg)
+	genCtx, err := reg.Run(ctx, ".", cfg)
 	if err != nil {
 		return nil, fmt.Errorf("Code generation failed: %v", err)
 	}

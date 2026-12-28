@@ -179,6 +179,22 @@ func TestCLIModeSwitchKeepsOldBackup(t *testing.T) {
 	}
 }
 
+func TestCLIRefusedFileSetLeavesCustomInPlace(t *testing.T) {
+	dir := oaTempModule(t)
+	opts := defaultCLIOptions()
+	opts.Binary, opts.OutDir, opts.force = "oapp", filepath.Join("cmd", "oapp"), true
+	spec, err := buildCLISpec([]framework.EntityDeclaration{sdkDecl("post", "blog"), sdkDecl("news", "Blog")}, opts, "example.com/oapp/entities/client")
+	mustNoErr(t, err)
+	custom := filepath.Join(dir, opts.OutDir, "custom.go")
+	mustNoErr(t, os.MkdirAll(filepath.Dir(custom), 0o755))
+	mustWriteFile(t, custom, "package main\n\nimport client \"example.com/oapp/cmd/oapp/internal/client\"\n\nfunc configureClient(c *client.Client) {}\n")
+	out := clitest.CovT_capOutput(t, func() {
+		clitest.CovT_capExit(t, func() { emitCLIFiles(opts, spec) })
+	})
+	assertContains(t, out, "generated file collision")
+	assertContains(t, mustReadFile(t, custom), "configureClient")
+}
+
 func TestStaleCustomClientBothModes(t *testing.T) {
 	entity := cliSpec{ClientImport: "example.com/app/entities/client"}
 	openapi := cliSpec{ClientImport: "example.com/app/cmd/app/internal/client", SelfClient: true}

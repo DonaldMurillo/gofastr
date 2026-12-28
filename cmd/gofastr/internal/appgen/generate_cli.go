@@ -352,7 +352,14 @@ func emitCLIFiles(opts CliOptions, spec cliSpec) {
 		warnCLIChanges(opts, spec, plan)
 	}
 	if plan.backupCustom {
-		if err := backupCLICustom(opts.OutDir); err != nil {
+		// A file set the write below refuses must leave custom.go where it is.
+		_, err := FileSetFromGeneratedFiles(plan.files, "cli")
+		if err != nil {
+			err = fmt.Errorf("CLI code generation failed: %w", err)
+		} else {
+			err = backupCLICustom(opts.OutDir)
+		}
+		if err != nil {
 			failCLI(opts.json, err)
 			return
 		}
