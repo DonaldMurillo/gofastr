@@ -131,6 +131,10 @@ few lines, and link the PR or the docs page for the rest.
   view transitions on, pressing the mouse during the animation and letting go
   after it did nothing. The click now reaches what is under the pointer.
 
+- **Discard after Back always leaves the page.** If the reader answered the
+  unsaved-changes dialog before the browser had put the page back, usually on a
+  slow device, Discard dropped the edits but stayed where it was.
+
 - **A refused reorder no longer leaves a wrong order on screen.** If a
   `SortableList` save failed, or a conflict refreshed the rows, while the
   keyboard held another row, the list went back to the refused order. It now
