@@ -13,7 +13,8 @@
 # (the v0.63 PR #193 rename orphaned branch-protection contexts for exactly
 # this reason — a rename must not be able to slip past the gate). Branch
 # protection on main carries the same list and is edited by hand: a rename
-# here needs the matching edit there at merge time.
+# here needs the matching edit there at merge time. Before a release, run
+# scripts/required-checks-live.sh, which names each check only one side has.
 build · vet · test (blocking)
 analyzers · cross-compile · desktop (blocking)
 race detector (blocking)

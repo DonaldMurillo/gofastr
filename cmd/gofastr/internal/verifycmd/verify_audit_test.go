@@ -147,25 +147,54 @@ func TestVerifyAuditHonorsRuleFilterAndConfig(t *testing.T) {
 	t.Fatalf("expected GOFASTR2007 in code_audit.verify_findings under ci.yml, got %+v", cfgParsed.CodeAudit)
 }
 
-func TestVerifyAuditRecordsJSONNoticesOnConfigError(t *testing.T) {
+func TestVerifyAuditFailsOnBadAuditConfig(t *testing.T) {
 	dir := writeVerifyAuditFixture(t)
+	bad := filepath.Join(dir, "bad-audit.yml")
+	out, code := captureVerify(t, []string{"--no-vet", "--audit", "--json", "--config", bad, "--root", dir})
+	if code != 2 {
+		t.Fatalf("verify --audit with a broken code_audit rule exited %d, want 2:\n%s", code, out)
+	}
+	if !json.Valid([]byte(out)) || !strings.Contains(out, "code_audit.rules[0].forbid_pattern") {
+		t.Fatalf("the error is not one JSON document naming the bad key:\n%s", out)
+	}
+}
 
-	badOut, badCode := captureVerify(t, []string{"--no-vet", "--audit", "--json", "--config", filepath.Join(dir, "bad-audit.yml"), "--root", dir})
-	if badCode != 0 {
-		t.Fatalf("verify --audit --json with broken custom rule exited %d, want 0:\n%s", badCode, badOut)
-	}
-	var noticeDoc struct {
-		Notices []string `json:"notices"`
-	}
-	if err := json.Unmarshal([]byte(badOut), &noticeDoc); err != nil {
-		t.Fatalf("invalid JSON: %v\n%s", err, badOut)
-	}
-	for _, n := range noticeDoc.Notices {
-		if strings.Contains(n, "--audit:") {
-			return
+func TestVerifyAuditFailsOnBlockingFinding(t *testing.T) {
+	dir := writeVerifyAuditFixture(t)
+	routes := `package main
+
+import (
+	"net/http"
+
+	"github.com/DonaldMurillo/gofastr/core/router"
+)
+
+func mount(r *router.Router) {
+	r.Get("/partner/invoices", http.HandlerFunc(handler))
+}
+`
+	settings := "code_audit:\n  protected_route_prefixes: [/partner]\n"
+	for name, content := range map[string]string{"routes.go": routes, "gofastr.settings.yml": settings} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
 		}
 	}
-	t.Fatalf("expected --audit failure notice in JSON notices, got %v", noticeDoc.Notices)
+	if out, code := captureVerify(t, []string{"--no-vet", "--root", dir}); code != 0 {
+		t.Fatalf("verify without --audit exited %d, want 0:\n%s", code, out)
+	}
+	for _, flags := range [][]string{nil, {"--report"}, {"--json"}, {"--sarif", filepath.Join(dir, "v.sarif")}} {
+		args := append([]string{"--no-vet", "--audit", "--root", dir}, flags...)
+		out, code := captureVerify(t, args)
+		if !strings.Contains(out, "custom.protected_route_prefix") {
+			t.Fatalf("%v: the open /partner route is not reported:\n%s", flags, out)
+		}
+		if code != 1 {
+			t.Errorf("%v: exit %d with a blocking audit finding, want 1", flags, code)
+		}
+		if strings.Contains(out, "Contracts verified.") || strings.Contains(out, `"passed": true`) {
+			t.Errorf("%v: the output claims a pass:\n%s", flags, out)
+		}
+	}
 }
 
 func TestVerifyRefusesBaselineWriteWithAudit(t *testing.T) {
