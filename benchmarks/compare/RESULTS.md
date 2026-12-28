@@ -42,9 +42,9 @@ All benchmark tables in Sections 3, 4, and 5 come verbatim from the committed re
 | **Suite 1: Barebones** | 3-stack post-memory optimization (`gofastr`, `htmx`, `nextjs`, Docker `linux/amd64`) | 2026-12-27 | `0feb2922a` | [Section 3.5](#35-production-memory--runtime-footprint-pass-2026-12-27-docker-linuxamd64) | [`results/2026-12-27-docker-1vcpu-1gib/`](results/2026-12-27-docker-1vcpu-1gib/) | [`run.sh`](run.sh) |
 | **Suite 2: Full-UI** | 4-stack post-memory optimization (`gofastr`, `htmx`, `nextjs`, `astro` 7, Docker `linux/amd64`) | 2026-12-27 | `0feb2922a` | [Section 3.5](#35-production-memory--runtime-footprint-pass-2026-12-27-docker-linuxamd64) | [`full-ui/results/2026-12-27-docker-1vcpu-1gib/`](full-ui/results/2026-12-27-docker-1vcpu-1gib/) | [`full-ui/run.sh`](full-ui/run.sh) |
 | **Suite 3: DB + Markdown SSR** | 4-stack post-memory optimization (`gofastr`, `htmx`, `nextjs`, `astro` 7, Docker `linux/amd64`) | 2026-12-27 | `0feb2922a` | [Section 3.5](#35-production-memory--runtime-footprint-pass-2026-12-27-docker-linuxamd64) | [`db-ssr/results/2026-12-27-docker-1vcpu-1gib/`](db-ssr/results/2026-12-27-docker-1vcpu-1gib/) | Docker (`db-ssr`) |
-| **Suite 1: Barebones** | 3-stack run on current `main` (Docker `linux/arm64`) | 2026-12-28 | `e751a9165` | [`REPORT.md`](results/2026-12-28-docker-1vcpu-1gib/REPORT.md) | [`results/2026-12-28-docker-1vcpu-1gib/`](results/2026-12-28-docker-1vcpu-1gib/) | [`run.sh`](run.sh) |
-| **Suite 2: Full-UI** | 4-stack run on current `main` (Docker `linux/arm64`) | 2026-12-28 | `e751a9165` | [`REPORT.md`](full-ui/results/2026-12-28-docker-1vcpu-1gib/REPORT.md) | [`full-ui/results/2026-12-28-docker-1vcpu-1gib/`](full-ui/results/2026-12-28-docker-1vcpu-1gib/) | [`full-ui/run.sh`](full-ui/run.sh) |
-| **Suite 3: DB + Markdown SSR** | 4-stack run on current `main` (Docker `linux/arm64`) | 2026-12-28 | `e751a9165` | [`REPORT.md`](db-ssr/results/2026-12-28-docker-1vcpu-1gib/REPORT.md) | [`db-ssr/results/2026-12-28-docker-1vcpu-1gib/`](db-ssr/results/2026-12-28-docker-1vcpu-1gib/) | Docker (`db-ssr`) |
+| **Suite 1: Barebones** | 3-stack run on current `main` (Docker `linux/arm64`) | 2026-12-28 | `e751a9165` | [Section 3.6](#36-current-main-2026-12-28-docker-linuxarm64) | [`results/2026-12-28-docker-1vcpu-1gib/`](results/2026-12-28-docker-1vcpu-1gib/) | [`run.sh`](run.sh) |
+| **Suite 2: Full-UI** | 4-stack run on current `main` (Docker `linux/arm64`) | 2026-12-28 | `e751a9165` | [Section 3.6](#36-current-main-2026-12-28-docker-linuxarm64) | [`full-ui/results/2026-12-28-docker-1vcpu-1gib/`](full-ui/results/2026-12-28-docker-1vcpu-1gib/) | [`full-ui/run.sh`](full-ui/run.sh) |
+| **Suite 3: DB + Markdown SSR** | 4-stack run on current `main` (Docker `linux/arm64`) | 2026-12-28 | `e751a9165` | [Section 3.6](#36-current-main-2026-12-28-docker-linuxarm64) | [`db-ssr/results/2026-12-28-docker-1vcpu-1gib/`](db-ssr/results/2026-12-28-docker-1vcpu-1gib/) | Docker (`db-ssr`) |
 
 *\*Transparency note on recorded `HEAD` provenance:* Each capture's `env.json` / `REPORT.md` stamps `git rev-parse --short HEAD` at the moment the benchmark ran, while the corresponding benchmark suite or optimization work was still uncommitted in the working tree before being committed later on this branch:
 - `6e6dc10b8` was `HEAD` when Suites 1 and 2 were authored and captured (committed together in `55125a5f5`).
@@ -187,6 +187,13 @@ All three suites were captured again on `main` at `e751a9165`, after the binary-
 | **HTMX + Alpine + TW4** | 41.8 KiB | 49.9 KiB | 388 ms | 2.09 MiB | 990 ms | 64.0 KiB (`17r`) |
 | **Astro 7 + React Islands** | 91.6 KiB | 101.7 KiB | 388 ms | 2.25 MiB | 1,650 ms | 146.7 KiB (`28r`) |
 | **Next.js 15 + Radix + TW4** | 135.5 KiB | 148.6 KiB | 388 ms | 3.05 MiB | 2,525 ms | 230.7 KiB (`78r`) |
+
+Raw JSON captures: [`results/2026-12-28-docker-1vcpu-1gib/`](results/2026-12-28-docker-1vcpu-1gib/), [`full-ui/results/2026-12-28-docker-1vcpu-1gib/`](full-ui/results/2026-12-28-docker-1vcpu-1gib/), and [`db-ssr/results/2026-12-28-docker-1vcpu-1gib/`](db-ssr/results/2026-12-28-docker-1vcpu-1gib/). To print the per-workload tables for the first two from the committed JSON, run from `benchmarks/compare/`:
+
+```bash
+node harness/browser/report.mjs --dir results/2026-12-28-docker-1vcpu-1gib
+node full-ui/harness/report-full.mjs --dir full-ui/results/2026-12-28-docker-1vcpu-1gib
+```
 
 What this run shows:
 
