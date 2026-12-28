@@ -19,7 +19,6 @@ import (
 )
 
 func TestHeadlessCatalogCoversEverySpec(t *testing.T) {
-	t.Parallel()
 	seen := make(map[string]int)
 	for _, group := range headlessGroups {
 		for _, spec := range group.Specs {
@@ -47,7 +46,6 @@ func TestHeadlessCatalogCoversEverySpec(t *testing.T) {
 }
 
 func TestHeadlessIndexFilters(t *testing.T) {
-	t.Parallel()
 	app := newTestApp(t)
 	mustContain(t, "/headless/", appBody(t, app, "/headless/"), "Headless primitives", "Forms and inputs", "Search, lists and tables", "/headless/?group=data")
 	mustContain(t, "/headless/?group=data", appBody(t, app, "/headless/?group=data"), "headless.Selection", "headless.SelectionItem", "headless.Table", "/headless/selection")
@@ -56,7 +54,6 @@ func TestHeadlessIndexFilters(t *testing.T) {
 }
 
 func TestHeadlessAndComponentCrossLinks(t *testing.T) {
-	t.Parallel()
 	for _, ex := range []struct {
 		name string
 		got  render.HTML
@@ -308,7 +305,6 @@ func TestE2E_HeadlessLivePreviews(t *testing.T) {
 }
 
 func TestHeadlessPagesLinkALiveThemeDemo(t *testing.T) {
-	t.Parallel()
 	app := newTestApp(t)
 	const demo = "/examples/headless/default/dashboard"
 	for _, path := range []string{"/headless/", headlessPath("button")} {
@@ -332,7 +328,6 @@ func serveSubscribe(t *testing.T, contentType, raw string) *httptest.ResponseRec
 }
 
 func TestHeadlessSubscribeRouterGuards(t *testing.T) {
-	t.Parallel()
 	big := `{"email":"` + strings.Repeat("a", 5<<10) + `@example.com","theme":"default"}`
 	bigForm := url.Values{"email": {strings.Repeat("a", 5<<10)}, "theme": {"default"}}.Encode()
 	for _, c := range []struct {
@@ -360,7 +355,6 @@ func TestHeadlessSubscribeRouterGuards(t *testing.T) {
 }
 
 func TestHeadlessSubscribeIslandAnswersRegion(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct{ raw, want string }{
 		{`{"email":"","theme":"default"}`, "hl-subscribe-errors"},
 		{`{"email":"reader@example.com","theme":"default"}`, "hl-subscribe-done"},
@@ -374,7 +368,6 @@ func TestHeadlessSubscribeIslandAnswersRegion(t *testing.T) {
 }
 
 func TestHeadlessSubscribeNoScriptRedirects(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct{ form, wantLoc, notInLoc string }{
 		{"email=not-an-address&theme=default", landingRoutePath("default") + "?subscribe=invalid", "not-an-address"},
 		{"email=&theme=default", landingRoutePath("default") + "?subscribe=blank", ""},
@@ -393,7 +386,6 @@ func TestHeadlessSubscribeNoScriptRedirects(t *testing.T) {
 }
 
 func TestHeadlessLandingRendersSubscribeQuery(t *testing.T) {
-	t.Parallel()
 	app := newTestApp(t)
 	mustContain(t, "invalid", appBody(t, app, landingRoutePath("default")+"?subscribe=invalid"), `data-hui-form-errors`, "hl-subscribe-errors", "does not parse as an email")
 	mustContain(t, "blank", appBody(t, app, landingRoutePath("default")+"?subscribe=blank"), "Enter an email address.")

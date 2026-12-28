@@ -282,10 +282,7 @@ func kbgatePage(t *testing.T, path string) {
 	reportGate(t, kbgateAnalyze(path, enum, visits))
 }
 
-func TestKeyboardWalkHome(t *testing.T) {
-	chromedptest.Parallel(t)
-	kbgatePage(t, "/")
-}
+func TestKeyboardWalkHome(t *testing.T) { chromedptest.Parallel(t); kbgatePage(t, "/") }
 func TestKeyboardWalkGetStarted(t *testing.T) {
 	chromedptest.Parallel(t)
 	kbgatePage(t, "/get-started")
@@ -296,7 +293,6 @@ func TestKeyboardWalkDatatable(t *testing.T) {
 }
 
 func TestKeyboardSkipDocsNavigation(t *testing.T) {
-	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/get-started")
 	for range 10 {
@@ -311,7 +307,6 @@ func TestKeyboardSkipDocsNavigation(t *testing.T) {
 }
 
 func TestSiteFooterLinkTargetsAt390(t *testing.T) {
-	chromedptest.Parallel(t)
 	skipShort(t)
 	entry, ok := registry.Lookup("docsite-footer")
 	if !ok {
@@ -353,7 +348,6 @@ func TestSiteFooterLinkTargetsAt390(t *testing.T) {
 }
 
 func TestConsoleGateCatchesModuleWarnings(t *testing.T) {
-	chromedptest.Parallel(t)
 	javascript, err := uiruntime.RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -388,7 +382,6 @@ func TestConsoleGateCatchesModuleWarnings(t *testing.T) {
 }
 
 func TestConsoleGateFiltersLogWarnings(t *testing.T) {
-	t.Parallel()
 	sink := &consoleErrSink{}
 	for _, entry := range []cdplog.Entry{
 		{Level: cdplog.EntryLevelWarning, Text: "vendor advisory"},
@@ -441,7 +434,6 @@ func checkServedBrandIcon(t *testing.T, baseURL, path string, size int, source i
 }
 
 func TestSiteServesApprovedBrandIcon(t *testing.T) {
-	t.Parallel()
 	baseURL := siteE2EServer(t)
 	source, err := png.Decode(bytes.NewReader(brand.IconPNG()))
 	if err != nil {
