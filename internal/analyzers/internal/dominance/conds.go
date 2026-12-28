@@ -73,15 +73,7 @@ func divergingIfCond(st ast.Stmt) (Cond, bool) {
 	if iff == nil || iff.Cond == nil {
 		return Cond{}, false
 	}
-	bodyDiv := Diverges(iff.Body)
-	elseDiv := iff.Else != nil && Diverges(iff.Else)
-	switch {
-	case bodyDiv && !elseDiv:
-		return Cond{Expr: iff.Cond, WantTrue: false}, true
-	case elseDiv && !bodyDiv:
-		return Cond{Expr: iff.Cond, WantTrue: true}, true
-	}
-	return Cond{}, false
+	return Cond{Expr: iff.Cond}, Diverges(iff.Body)
 }
 
 func Dominates(check, sink ast.Node, parents map[ast.Node]ast.Node, body ast.Node) bool {

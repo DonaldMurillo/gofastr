@@ -18,6 +18,7 @@ func TestRawTextFiresInFrameworkRoots(t *testing.T) {
 		"github.com/DonaldMurillo/gofastr/battery/desktop/linux",
 		"github.com/DonaldMurillo/gofastr/examples/meridian",
 		"github.com/DonaldMurillo/gofastr/framework/ui/kit",
+		"github.com/DonaldMurillo/gofastr/framework/ui/chain",
 	)
 }
 

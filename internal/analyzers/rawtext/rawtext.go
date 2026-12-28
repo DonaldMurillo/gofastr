@@ -14,6 +14,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"maps"
 	"reflect"
 	"regexp"
 	"strings"
@@ -687,7 +688,7 @@ func checkEnvelopeFields(pass *analysis.Pass, lit *ast.CompositeLit, st *types.S
 	if !hasJSONField(st, "status") {
 		return
 	}
-	fields := astx.StructLitFields(pass, lit)
+	fields := maps.Collect(astx.StructLitFields(pass, lit))
 	for i := range st.NumFields() {
 		val := fields[st.Field(i)]
 		if val == nil {

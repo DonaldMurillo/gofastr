@@ -24,6 +24,12 @@ invariants:
     enforced_by:
       - test: internal/analyzers/callbackunderlock.TestCallbackUnderLock
       - test: internal/analyzers/recovercallback.TestRecoverCallback
+  - id: walks-follow-the-file
+    rule: StructLitFields yields a literal's fields in the order written and EachFuncDecl a package's functions in file order, so an analyzer whose answer depends on which one it meets first reports the same findings on every run; FuncDecls is a map, for lookups and for walks whose answer does not depend on the order.
+    enforced_by:
+      - test: internal/analyzers/internal/astx.TestExprAndLiteralHelpers
+      - test: internal/analyzers/wrapwriter.TestWrapWriter
+      - test: internal/analyzers/doublewrite.TestDoubleWrite
 decisions:
   - id: private-qualified-callee-variants
     date: 2026-11-29

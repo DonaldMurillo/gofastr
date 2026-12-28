@@ -77,12 +77,13 @@ func run(pass *analysis.Pass) (any, error) {
 }
 
 func (c *pkgCtx) collect() {
-	files := astx.ProdFiles(c.pass)
-	for _, file := range files {
+	for _, file := range astx.ProdFiles(c.pass) {
 		c.collectTopDecls(file)
-	}
-	for _, fd := range astx.FuncsWithBodies(c.pass) {
-		c.collectBodyFields(fd)
+		for _, decl := range file.Decls {
+			if fd, ok := decl.(*ast.FuncDecl); ok && fd.Body != nil {
+				c.collectBodyFields(fd)
+			}
+		}
 	}
 }
 
@@ -116,7 +117,7 @@ func (c *pkgCtx) collectVarSpecs(gd *ast.GenDecl) {
 }
 
 func (c *pkgCtx) collectBodyFields(fd *ast.FuncDecl) {
-	c.fnBindings[fd] = localflow.LastBindings(c.pass, fd.Body)
+	c.fnBindings[fd] = localflow.LastBindings(c.pass, fd.Body, true)
 	ast.Inspect(fd.Body, func(n ast.Node) bool {
 		switch v := n.(type) {
 		case *ast.CompositeLit:
@@ -155,7 +156,7 @@ func (c *pkgCtx) collectFuncReturns(fd *ast.FuncDecl) {
 		return
 	}
 	if c.fnBindings[fd] == nil {
-		c.fnBindings[fd] = localflow.LastBindings(c.pass, fd.Body)
+		c.fnBindings[fd] = localflow.LastBindings(c.pass, fd.Body, true)
 	}
 	checked := c.checkedRedirectLocals(fd.Body)
 	if v := c.classifyReturns(fd, checked); v.state != stateUnknown {
@@ -261,7 +262,7 @@ func (c *pkgCtx) classifyIdent(id *ast.Ident, fn *ast.FuncDecl, checkedLocal map
 		return verdict{stateUnknown, nil}
 	}
 	if lit, ok := c.varLit[obj]; ok {
-		return c.classify(lit, nil, nil, depth+1)
+		return c.classify(lit, nil, nil, depth)
 	}
 	if fn != nil {
 		if b, ok := c.fnBindings[fn][obj]; ok {
@@ -321,7 +322,7 @@ func (f *fnCtx) credential(req ast.Expr) string {
 		return ""
 	}
 	urlIdx := 1
-	if astx.QualifiedFunc(f.c.pass, call.Fun) == "net/http.NewRequestWithContext" {
+	if calleeName(f.c.pass, call.Fun) == "net/http.NewRequestWithContext" {
 		urlIdx = 2
 	}
 	if name := urlName(astx.ArgAt(call, urlIdx)); name != "" {
@@ -538,7 +539,7 @@ func (f *fnCtx) requestCall(e ast.Expr, depth int) *ast.CallExpr {
 			return f.requestCall(b, depth+1)
 		}
 	case *ast.CallExpr:
-		switch astx.QualifiedFunc(f.c.pass, v.Fun) {
+		switch calleeName(f.c.pass, v.Fun) {
 		case "net/http.NewRequest", "net/http.NewRequestWithContext":
 			return v
 		}
@@ -546,12 +547,19 @@ func (f *fnCtx) requestCall(e ast.Expr, depth int) *ast.CallExpr {
 	return nil
 }
 
+func calleeName(pass *analysis.Pass, fun ast.Expr) string {
+	if fn := astx.Callee(pass, fun); fn != nil {
+		return fn.FullName()
+	}
+	return ""
+}
+
 func (c *pkgCtx) unwrapEncode(e ast.Expr) *ast.CallExpr {
 	call, ok := e.(*ast.CallExpr)
 	if !ok {
 		return nil
 	}
-	switch astx.QualifiedFunc(c.pass, call.Fun) {
+	switch calleeName(c.pass, call.Fun) {
 	case "strings.NewReader", "bytes.NewReader":
 		if len(call.Args) == 1 {
 			return c.unwrapEncode(call.Args[0])

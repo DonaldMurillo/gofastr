@@ -144,6 +144,7 @@ func (idx *DefIndex) LatestBefore(obj types.Object, pos token.Pos) (ast.Expr, bo
 	return d.Expr, true
 }
 
+// LatestDefBefore is the last assignment or declaration of obj before pos; a range clause is neither.
 func (idx *DefIndex) LatestDefBefore(obj types.Object, pos token.Pos) (Def, bool) {
 	if idx == nil || obj == nil {
 		return Def{}, false
@@ -154,7 +155,9 @@ func (idx *DefIndex) LatestDefBefore(obj types.Object, pos token.Pos) (Def, bool
 		if d.Pos >= pos {
 			break
 		}
-		best, found = d, true
+		if _, ranged := d.Stmt.(*ast.RangeStmt); !ranged {
+			best, found = d, true
+		}
 	}
 	return best, found
 }
@@ -178,12 +181,13 @@ func SingleBindings(pass *analysis.Pass, body ast.Node) map[types.Object]ast.Exp
 	return out
 }
 
-func LastBindings(pass *analysis.Pass, body ast.Node) map[types.Object]ast.Expr {
+// LastBindings maps each variable to its last assigned expression; tuples adds x, err := f() as a binding of both to f().
+func LastBindings(pass *analysis.Pass, body ast.Node, tuples bool) map[types.Object]ast.Expr {
 	idx := Defs(pass, body)
 	out := map[types.Object]ast.Expr{}
 	for obj, ds := range idx.defs {
 		for _, d := range ds {
-			if d.Expr != nil && isPlainBind(d.Tok) {
+			if d.Expr != nil && isPlainBind(d.Tok) && (tuples || !d.Tuple) {
 				out[obj] = d.Expr
 			}
 		}

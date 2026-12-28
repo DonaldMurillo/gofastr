@@ -5,6 +5,7 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"iter"
 
 	"golang.org/x/tools/go/analysis"
 )
@@ -107,39 +108,41 @@ func IsComparison(op token.Token) bool {
 	return false
 }
 
-func StructLitFields(pass *analysis.Pass, lit *ast.CompositeLit) map[*types.Var]ast.Expr {
-	if lit == nil {
-		return nil
-	}
-	t := DerefAll(pass.TypesInfo.TypeOf(lit))
-	if t == nil {
-		return nil
-	}
-	st, ok := t.Underlying().(*types.Struct)
-	if !ok {
-		return nil
-	}
-	out := make(map[*types.Var]ast.Expr, len(lit.Elts))
-	for i, elt := range lit.Elts {
-		if kv, ok := elt.(*ast.KeyValueExpr); ok {
-			recordKeyedField(pass, kv, out)
-			continue
+// StructLitFields yields each field a struct literal sets with its value, in the order written.
+func StructLitFields(pass *analysis.Pass, lit *ast.CompositeLit) iter.Seq2[*types.Var, ast.Expr] {
+	return func(yield func(*types.Var, ast.Expr) bool) {
+		if lit == nil {
+			return
 		}
-		if i < st.NumFields() {
-			out[st.Field(i)] = elt
+		t := DerefAll(pass.TypesInfo.TypeOf(lit))
+		if t == nil {
+			return
+		}
+		st, ok := t.Underlying().(*types.Struct)
+		if !ok {
+			return
+		}
+		for i, elt := range lit.Elts {
+			if field, val := litField(pass, st, i, elt); field != nil && !yield(field, val) {
+				return
+			}
 		}
 	}
-	return out
 }
 
-func recordKeyedField(pass *analysis.Pass, kv *ast.KeyValueExpr, out map[*types.Var]ast.Expr) {
-	id, ok := kv.Key.(*ast.Ident)
-	if !ok {
-		return
+func litField(pass *analysis.Pass, st *types.Struct, i int, elt ast.Expr) (*types.Var, ast.Expr) {
+	if kv, ok := elt.(*ast.KeyValueExpr); ok {
+		if id, ok := kv.Key.(*ast.Ident); ok {
+			if v, ok := pass.TypesInfo.ObjectOf(id).(*types.Var); ok && v.IsField() {
+				return v, kv.Value
+			}
+		}
+		return nil, nil
 	}
-	if v, ok := pass.TypesInfo.ObjectOf(id).(*types.Var); ok && v.IsField() {
-		out[v] = kv.Value
+	if i < st.NumFields() {
+		return st.Field(i), elt
 	}
+	return nil, nil
 }
 
 func MentionsObj(pass *analysis.Pass, n ast.Node, obj types.Object) bool {

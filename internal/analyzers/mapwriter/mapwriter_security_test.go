@@ -34,7 +34,7 @@ func TestGateFlagsSinksWithoutSelectorSyntax(t *testing.T) {
 // map, but reach the range statement as an intermediate expression the
 // source check does not resolve.
 func TestGateFlagsHiddenMapOrderRangeSources(t *testing.T) {
-	analysistest.Run(t, analysistest.TestData(), mapwriter.Analyzer, "iterhide")
+	analysistest.Run(t, analysistest.TestData(), mapwriter.Analyzer, "iterhide", "rebound", "pkgwrite")
 }
 
 // TestGuardExemptionResolvesIdentifiers pins that the `if len(m) == 1`

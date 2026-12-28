@@ -129,7 +129,6 @@ func helperTarget(pass *analysis.Pass, call *ast.CallExpr, fun ast.Expr, helpers
 
 func Writers(pass *analysis.Pass, imported HelperIndex) map[*types.Func][]int {
 	out := map[*types.Func][]int{}
-	decls := astx.FuncDecls(pass)
 	lookup := func(fn *types.Func) []int {
 		if idx, ok := out[fn]; ok {
 			return idx
@@ -141,7 +140,7 @@ func Writers(pass *analysis.Pass, imported HelperIndex) map[*types.Func][]int {
 	}
 	facts.Fixpoint(0, func() bool {
 		changed := false
-		for fn, fd := range decls {
+		for fn, fd := range astx.EachFuncDecl(pass) {
 			if scanWriterParams(pass, fn, fd, lookup, out) {
 				changed = true
 			}
