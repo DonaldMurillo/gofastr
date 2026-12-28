@@ -14,6 +14,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -290,6 +291,7 @@ type PageSnapshot struct {
 	Hierarchy       HierarchyMeasurement                 `json:"hierarchy"`
 	CustomSelectors map[string]CustomSelectorProbeResult `json:"custom_selectors,omitempty"`
 	Taste           *TasteVector                         `json:"taste,omitempty"`
+	PendingImages   int                                  `json:"pending_images,omitempty"`
 	ScreenshotPath  string                               `json:"screenshot_path,omitempty"`
 	ScreenshotPNG   []byte                               `json:"-"`
 	CapturedAt      time.Time                            `json:"captured_at"`
@@ -307,6 +309,14 @@ func (s *PageSnapshot) LayoutHash() string {
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
+// Measurement is how bad a measured defect is. A larger Size or Count is worse,
+// so a baseline waiver can tell an accepted defect from one that has grown.
+type Measurement struct {
+	Metric string  `json:"metric"`          // what was measured, such as shift_px or min_width_px
+	Size   float64 `json:"size,omitempty"`  // in the metric's unit; past the limit for a rule that has one
+	Count  int     `json:"count,omitempty"` // elements with this defect
+}
+
 // AuditFinding is one verified, actionable UI/UX defect or advisory taste note.
 type AuditFinding struct {
 	RuleID         string          `json:"rule_id"`
@@ -321,6 +331,7 @@ type AuditFinding struct {
 	SourceFile     string          `json:"source_file,omitempty"`
 	Summary        string          `json:"summary"`
 	Evidence       string          `json:"evidence"`
+	Measured       *Measurement    `json:"measured,omitempty"`
 	FixHint        string          `json:"fix_hint"`
 	Stage          ProvenanceStage `json:"stage"`
 	Confidence     float64         `json:"confidence"`
@@ -354,6 +365,7 @@ type AuditNode struct {
 	Taste         *TasteAssessment `json:"taste,omitempty"`
 	CritiqueNotes []CritiqueNote   `json:"critique_notes,omitempty"`
 	Traces        []AuditTrace     `json:"traces,omitempty"`
+	NotChecked    []NotChecked     `json:"not_checked,omitempty"`
 	Prompt        string           `json:"-"`
 	Snapshot      *PageSnapshot    `json:"-"`
 }
@@ -374,6 +386,7 @@ type AuditGraph struct {
 	Edges       []AuditEdge    `json:"edges,omitempty"`
 	Findings    []AuditFinding `json:"findings"`
 	Unreachable []Unreachable  `json:"unreachable,omitempty"`
+	NotChecked  []NotChecked   `json:"not_checked,omitempty"` // checks that ran on no page; each node lists its own
 	Escalations int            `json:"escalations"`
 	WaivedCount int            `json:"waived_count,omitempty"`
 	DurationMs  int64          `json:"duration_ms"`
@@ -383,6 +396,26 @@ type AuditGraph struct {
 type Unreachable struct {
 	Route  string `json:"route"`
 	Reason string `json:"reason"`
+}
+
+// NotChecked records a check that was asked for and did not run, so a run
+// never reads as clean when it judged less than it was told to.
+type NotChecked struct {
+	Check    string `json:"check"` // a rule ID, or the step that failed
+	Route    string `json:"route,omitempty"`
+	Viewport string `json:"viewport,omitempty"`
+	Scheme   string `json:"scheme,omitempty"`
+	Reason   string `json:"reason"`
+	Blocking bool   `json:"blocking,omitempty"` // true => the run fails
+}
+
+// AllNotChecked returns the run's unchecked items followed by each node's.
+func (g *AuditGraph) AllNotChecked() []NotChecked {
+	out := slices.Clone(g.NotChecked)
+	for _, n := range g.Nodes {
+		out = append(out, n.NotChecked...)
+	}
+	return out
 }
 
 // ActiveFindings returns all non-waived findings.
@@ -396,9 +429,11 @@ func (g *AuditGraph) ActiveFindings() []AuditFinding {
 	return out
 }
 
-// HasBlockingFailures reports whether any non-waived, non-advisory findings or unreachable pages exist.
+// HasBlockingFailures reports whether the run found a blocking defect that is
+// not waived, could not reach a page, could not run a blocking check, or
+// checked no page at all.
 func (g *AuditGraph) HasBlockingFailures() bool {
-	if len(g.Unreachable) > 0 {
+	if len(g.Nodes) == 0 || len(g.Unreachable) > 0 || slices.ContainsFunc(g.AllNotChecked(), func(n NotChecked) bool { return n.Blocking }) {
 		return true
 	}
 	for _, f := range g.Findings {

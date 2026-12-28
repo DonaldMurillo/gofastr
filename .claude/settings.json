@@ -28,7 +28,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|mcp__.*(merge_pull_request|enable_(pr_)?auto_merge)",
+        "matcher": "Bash|mcp__.*(merge_pull_request|pull_request_merge|enable_(pr_)?auto_merge)",
         "hooks": [
           {
             "type": "command",
@@ -66,6 +66,11 @@
             "type": "command",
             "command": "cd \"$CLAUDE_PROJECT_DIR\" && go run ./cmd/primitives stop",
             "timeout": 420
+          },
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/scripts/review-nudge.sh",
+            "timeout": 60
           }
         ]
       }

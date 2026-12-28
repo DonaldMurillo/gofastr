@@ -885,3 +885,21 @@ func TestReadScopeAllowsRecordComparesTyped(t *testing.T) {
 		})
 	}
 }
+
+func TestTableEmptySeesHiddenRows(t *testing.T) {
+	installOwnerExtractor(t)
+	cfg := scopedEntity("notes", "user_id", true, true, strField("status"))
+	cfg.Exposure = &entity.ExposureConfig{ReadScope: &entity.ReadScopeConfig{Filter: []entity.RowPredicate{rp("status", "", "live")}}}
+	ch, db := newTestHandler(t, cfg, `CREATE TABLE notes (id TEXT PRIMARY KEY, user_id TEXT, tenant_id TEXT, status TEXT, deleted_at TEXT)`)
+	check := func(want, wantErr bool) {
+		t.Helper()
+		if got, err := ch.TableEmpty(context.Background()); got != want || (err != nil) != wantErr {
+			t.Errorf("TableEmpty = %v, %v, want %v, error %v", got, err, want, wantErr)
+		}
+	}
+	check(true, false)
+	mustExec(t, db, `INSERT INTO notes VALUES ('n1', 'alice', 'acme', 'draft', '2026-01-01T00:00:00Z')`)
+	check(false, false)
+	mustExec(t, db, `DROP TABLE notes`)
+	check(false, true)
+}

@@ -1927,3 +1927,43 @@ func TestHostlessAndInvertedWindowRefused(t *testing.T) {
 		}
 	}
 }
+
+// A refresh that found every fetch slot taken was never tried, so it says
+// nothing about the directory and must not put off the next one. With the
+// five-minute delay a rotated key was refused, and a removed one kept
+// verifying, for that long.
+func TestBusyRefreshDoesNotDeferNext(t *testing.T) {
+	const oldKey = `{"keys":[{"kty":"OKP","crv":"Ed25519","x":"JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs","use":"sig"}]}`
+	const newX = "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"
+	res, _ := directoryServer(t, "bot.example", oldKey)
+	now := time.Now()
+	res.now = func() time.Time { return now }
+	res.slotWait = 10 * time.Millisecond
+	ref, err := parseAgentRef(context.Background(), "https://bot.example", discoveryDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := res.resolve(context.Background(), ref); err != nil {
+		t.Fatal(err)
+	}
+	rotated, _ := directoryServer(t, "bot.example", `{"keys":[{"kty":"OKP","crv":"Ed25519","x":"`+newX+`","use":"sig"}]}`)
+	res.client = rotated.client
+	now = now.Add(25 * time.Hour) // the cached directory has lapsed
+	kid := okpThumbprint("Ed25519", "OKP", newX)
+	hasNew := func() bool {
+		set, err := res.resolve(context.Background(), ref)
+		return err == nil && set != nil && set.selectKey(kid, now) != nil
+	}
+	for range cap(res.sem) {
+		res.sem <- struct{}{}
+	}
+	if hasNew() {
+		t.Fatal("the refresh ran with every slot taken")
+	}
+	for range cap(res.sem) {
+		<-res.sem
+	}
+	if !hasNew() {
+		t.Error("with the slots free again, the next request did not fetch the rotated key")
+	}
+}

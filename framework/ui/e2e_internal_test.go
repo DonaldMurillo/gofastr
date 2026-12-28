@@ -17,6 +17,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
@@ -549,6 +550,48 @@ func TestDrawerBodyTitleAlignsWithRows(t *testing.T) {
 			if d := got[part] - got["row"]; d < -0.5 || d > 0.5 {
 				t.Errorf("compact=%v: %s text starts at %.1fpx, the rows' text at %.1fpx", compact, part, got[part], got["row"])
 			}
+		}
+	}
+}
+
+// A component that queries its own width cannot take that width from its
+// content. In a parent that sizes children to their content (a start-aligned
+// Stack, a Cluster) RecordSummary shrank to its padding and ListDetail to
+// nothing, so both ask their parent for the full width.
+func TestContainerQueryRootsKeepWidth(t *testing.T) {
+	th := theme.Default()
+	css := th.CSSCustomProperties()
+	for _, e := range registry.All() {
+		css += e.CSSFor(th)
+	}
+	summary := RecordSummary(RecordSummaryConfig{Title: "Order 1042", Description: "Ana, 3 items"})
+	detail := ListDetail(ListDetailConfig{ListLabel: "Orders", List: render.Text("one order in the list"), Detail: render.Text("the order detail")})
+	edit := Button(ButtonConfig{Label: "Edit"})
+	body := string(Cluster(ClusterConfig{}, summary, edit)) + string(Stack(StackConfig{Align: AlignStart}, summary, edit)) + string(Stack(StackConfig{Align: AlignStart}, detail, edit))
+	for _, root := range []render.HTML{
+		CommentThread(CommentThreadConfig{Label: "Comments", Comments: []Comment{{Byline: render.Text("Ana"), Body: render.Text("a comment long enough to need a line")}}}),
+		Waterfall(WaterfallConfig{Label: "Request", Total: time.Second, Steps: []WaterfallStep{{Label: "SELECT orders", Dur: time.Second}}}),
+		FilterRows(FilterRowsConfig{ID: "rows", FieldName: "f", OpName: "o", ValueName: "v", Legend: "Filters", FieldLabel: "Field", OpLabel: "Operator", ValueLabel: "Value",
+			Fields: []SelectOption{{Value: "name", Text: "Name"}}, Operators: []SelectOption{{Value: "eq", Text: "is"}}, Rows: []FilterRow{{}}}),
+		FilterToolbar(FilterToolbarConfig{Action: "/orders", Search: &FilterSearch{Name: "q", Label: "Search"}}),
+	} {
+		body += string(Stack(StackConfig{Align: AlignStart}, root, edit))
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, `<!doctype html><meta charset=utf-8><style>%s</style><body>%s</body>`, css, body)
+	}))
+	t.Cleanup(srv.Close)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var widths []float64
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL), chromedptest.EvalInto(
+		`[...document.querySelectorAll('[data-cui-comp="ui-record-summary"],[data-cui-comp="ui-list-detail"],[data-cui-comp="ui-comment-thread"],[data-cui-comp="ui-waterfall"],[data-cui-comp="ui-filter-rows"],[data-cui-comp="ui-filter-toolbar"]')].map((e) => e.getBoundingClientRect().width)`, &widths))
+	if len(widths) != 7 {
+		t.Fatalf("found %d components, want 7", len(widths))
+	}
+	for i, w := range widths {
+		if w < 200 {
+			t.Errorf("component %d is %.0fpx wide: it collapsed to its padding", i, w)
 		}
 	}
 }

@@ -560,3 +560,19 @@ func TestDensestHTMLFileTieIsStable(t *testing.T) {
 		}
 	}
 }
+
+func TestReportSaysLLMReviewFailed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "bad key", http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	esc := []CodeEscalation{{Slot: "$ROUTE0", File: "main.go", Line: 3, Target: "GET /reports", Reason: "no guard found"}}
+	_, left, trace := EscalateBorderlineToBYOLLM(context.Background(), BYOLLMConfig{Endpoint: srv.URL, Model: "m"}, esc, &CodeMask{})
+	report := FormatReport(&CodeGraph{Escalations: left, Traces: []CodeTrace{trace}})
+	if !strings.Contains(report, "LLM review failed") || !strings.Contains(report, "401") {
+		t.Fatalf("the report does not say the LLM request failed:\n%s", report)
+	}
+	if report := FormatReport(&CodeGraph{Escalations: esc}); strings.Contains(report, "LLM review failed") {
+		t.Fatalf("a run with no LLM claims a failed review:\n%s", report)
+	}
+}

@@ -171,6 +171,7 @@ Mount the `UIHost` before you register the battery. Remove `uihost.WithPWA`: its
 The app refuses to start when an entity in `Entities`:
 
 - has its CRUD routes off, is registered in a route group, is a database view or is `Unmanaged`;
+- has a table name with a schema, such as `main.notes`. The browser has one database file and no schemas;
 - has a key of several columns, or one the database numbers. Two browsers offline would number two rows the same;
 - points with a `BelongsTo` relation or a relation field at an entity that is not copied. Only the owner column may;
 - has a `ManyToMany` relation. Its links are in a table no sync reads. Make that table an entity with a relation to each side, and copy it;

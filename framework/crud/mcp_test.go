@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"database/sql"
+
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
@@ -908,5 +910,64 @@ func TestMCPDevImpliedMarksWriteToolsOnly(t *testing.T) {
 	}
 	if got, exp := strings.Join(register(nil), ","), register(&entity.ExposureConfig{MCP: true}); got != "notes_create,notes_delete,notes_update" || len(exp) != 0 {
 		t.Fatalf("withdrawn nil=%q explicit=%v", got, exp)
+	}
+}
+
+// The update tool takes the keys the create tool takes and the tools return.
+// With StrictInput off it refused the camelCase key and the timestamps of a
+// row it had just returned.
+func TestMCPUpdateTakesRowCreateReturned(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`CREATE TABLE notes (id TEXT PRIMARY KEY, body_text TEXT, created_at TEXT, updated_at TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	ent := entity.Define("notes", entity.EntityConfig{Table: "notes", Fields: []schema.Field{{Name: "body_text", Type: schema.String}}})
+	ch := NewCrudHandler(ent, db).WithJSONCase(CaseCamel)
+	ctx := handler.SetUser(context.Background(), &testUser{id: "u1"})
+	r, srv := router.New(), mcp.NewServer()
+	RegisterCrudRoutes(r, ch, "/notes")
+	if err := RegisterEntityMCPTools(srv, ch, r); err != nil {
+		t.Fatal(err)
+	}
+	out, err := srv.CallTool(ctx, "notes_create", map[string]any{"bodyText": "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := out.(map[string]any)
+	row["bodyText"] = "b"
+	out, err = srv.CallTool(ctx, "notes_update", row)
+	if err != nil {
+		t.Fatalf("update with the row create returned: %v", err)
+	}
+	if got := out.(map[string]any)["bodyText"]; got != "b" {
+		t.Errorf("bodyText after the update = %v, want b", got)
+	}
+}
+
+// HTTP PATCH writes a visible CascadeWrite relation, so the update tool does too.
+func TestMCPUpdateWritesNestedRelation(t *testing.T) {
+	ctx := handler.SetUser(context.Background(), &testUser{id: "u1"})
+	ch := setupStrictInputPosts(t, false)
+	r, srv := router.New(), mcp.NewServer()
+	RegisterCrudRoutes(r, ch, "/posts")
+	if err := RegisterEntityMCPTools(srv, ch, r); err != nil {
+		t.Fatal(err)
+	}
+	out, err := srv.CallTool(ctx, "posts_create", map[string]any{"title": "a", "author": map[string]any{"name": "Ada"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := out.(map[string]any)["id"]
+	out, err = srv.CallTool(ctx, "posts_update", map[string]any{"id": id, "author": map[string]any{"name": "Bob"}})
+	if err != nil {
+		t.Fatalf("update with a nested author: %v", err)
+	}
+	if author, _ := out.(map[string]any)["author"].(map[string]any); author["name"] != "Bob" {
+		t.Errorf("author after the update = %v, want Bob", out.(map[string]any)["author"])
 	}
 }

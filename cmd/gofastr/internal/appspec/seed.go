@@ -521,7 +521,7 @@ func appSpecSeedFieldKind(decl framework.EntityDeclaration, name string) (framew
 		}
 	}
 	if name == "id" {
-		return framework.FieldDeclaration{Name: "id", Type: "uuid"}, true
+		return framework.FieldDeclaration{Name: "id", Type: "uuid", AutoGenerate: "uuid"}, true
 	}
 	return framework.FieldDeclaration{}, false
 }

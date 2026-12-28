@@ -1036,6 +1036,10 @@ seed:
   - entity: maintenance_windows
     rows:
       - title: Nightly
+  # TestUnionApp soft-deletes this row, which must not seed it again.
+  - entity: documents
+    rows:
+      - title: Handbook
   - entity: load_test
     rows:
       - title: Ramp up

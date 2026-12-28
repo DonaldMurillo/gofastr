@@ -9,15 +9,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
 )
 
-func appSpecHasOwnerScopedEntity(bp appspec.AppSpec) bool {
-	for _, e := range bp.Entities {
-		if appspec.EntityDeclarationScope(e).OwnerField != "" {
-			return true
-		}
-	}
-	return false
-}
-
 // AppSpecSiteDescription returns app.description, or a description
 // derived from the app name and its entities. It is never empty.
 func AppSpecSiteDescription(bp appspec.AppSpec) string {
@@ -97,8 +88,7 @@ func newAppSpecMainPlan(bp appspec.AppSpec) appSpecMainPlan {
 	if p.driver == "" && (len(bp.Entities) > 0 || p.dbURL != "") {
 		p.driver = "sqlite"
 	}
-	p.ownerSeed = p.hasSeed && bp.App.Auth.Enabled && bp.App.Admin.SeedEmail != "" &&
-		bp.App.Admin.SeedPassword != "" && appSpecHasOwnerScopedEntity(bp)
+	p.ownerSeed = appspec.SeedsAsAdmin(bp)
 	return p
 }
 
@@ -312,15 +302,16 @@ func writeAppSpecSeedFuncs(sb *strings.Builder, bp appspec.AppSpec, p appSpecMai
 	sb.WriteString("\t}\n")
 	sb.WriteString("\treturn nil\n")
 	sb.WriteString("}\n")
-	sb.WriteString("\n// seedEntityRows creates one entity's seed rows when its table is empty.\n")
+	sb.WriteString("\n// seedEntityRows creates one entity's seed rows when its table holds no row,\n")
+	sb.WriteString("// counting the deleted ones and those read_scope hides.\n")
 	sb.WriteString("// They share a transaction: a start skips a table that has rows, so a row\n")
 	sb.WriteString("// that fails takes the ones before it with it and the next start tries again.\n")
 	sb.WriteString("func seedEntityRows(ctx context.Context, fwApp *framework.App, s seedEntity) error {\n")
 	sb.WriteString("\tch, err := fwApp.CrudHandler(s.Entity)\n")
 	sb.WriteString("\tif err != nil {\n\t\treturn fmt.Errorf(\"seed %s: no handler: %w\", s.Entity, err)\n\t}\n")
-	sb.WriteString("\tn, err := ch.CountAll(ctx, framework.ListOptions{})\n")
-	sb.WriteString("\tif err != nil {\n\t\treturn fmt.Errorf(\"seed %s: count: %w\", s.Entity, err)\n\t}\n")
-	sb.WriteString("\tif n > 0 {\n\t\treturn nil\n\t}\n")
+	sb.WriteString("\tempty, err := ch.TableEmpty(ctx)\n")
+	sb.WriteString("\tif err != nil {\n\t\treturn fmt.Errorf(\"seed %s: read the table: %w\", s.Entity, err)\n\t}\n")
+	sb.WriteString("\tif !empty {\n\t\treturn nil\n\t}\n")
 	sb.WriteString("\treturn fwApp.InTx(ctx, func(ctx context.Context, _ *sql.Tx) error {\n")
 	sb.WriteString("\t\tfor i, row := range s.Rows {\n")
 	sb.WriteString("\t\t\tresolveSeedRefs(ctx, fwApp, row)\n")

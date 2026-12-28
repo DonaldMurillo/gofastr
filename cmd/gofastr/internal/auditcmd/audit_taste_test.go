@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
+
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 )
 
@@ -110,6 +112,11 @@ func TestAuditTasteLabelAndTrainEndToEnd(t *testing.T) {
 	for i, app := range []string{"app1", "app1", "app2", "app2"} {
 		_ = i
 		runAuditTaste([]string{"label", "--better", good1, "--worse", bad1, "--pairs", pairs, "--app", app, "--scheme", "light"})
+	}
+	if code := clitest.CovT_capExit(t, func() {
+		runAuditTaste([]string{"label", "--better", good1, "--worse", bad1, "--pairs", pairs, "--scheme", "drak"})
+	}); code != 2 {
+		t.Errorf("audit taste label --scheme drak exited %d, want 2", code)
 	}
 	runAuditTaste([]string{"train", "--pairs", pairs, "--out", outWeights, "--folds", "3"})
 

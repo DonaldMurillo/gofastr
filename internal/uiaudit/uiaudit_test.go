@@ -3,9 +3,11 @@ package uiaudit_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -141,6 +143,7 @@ func TestCalibratedS1DistinguishesFilterBloatFromIntentionalForm(t *testing.T) {
 
 func TestBaselineWaiverLock(t *testing.T) {
 	graph := &uiaudit.AuditGraph{
+		Nodes: []uiaudit.AuditNode{{Route: "/wide", Viewport: "mobile", Scheme: "light"}},
 		Findings: []uiaudit.AuditFinding{{
 			Route:      "/wide",
 			Viewport:   "mobile",
@@ -164,6 +167,109 @@ func TestBaselineWaiverLock(t *testing.T) {
 	if graph.HasBlockingFailures() {
 		t.Fatal("expected zero blocking failures after waiving the only finding")
 	}
+
+	// A waiver covers the element and the size it recorded, for every rule.
+	accepted := []waiverCase{{"a#one", 10}, {"#save", 60}}
+	path = filepath.Join(t.TempDir(), "measured.json")
+	if err := uiaudit.SaveBaseline(path, waiverGraph(accepted[0], accepted[1])); err != nil {
+		t.Fatalf("SaveBaseline: %v", err)
+	}
+	if b, err = uiaudit.LoadBaseline(path); err != nil {
+		t.Fatalf("LoadBaseline: %v", err)
+	}
+	for _, tc := range []struct {
+		name         string
+		link, shift  waiverCase
+		width, moved bool
+	}{
+		{"same findings", accepted[0], accepted[1], true, true},
+		{"smaller defects", waiverCase{"a#one", 30}, waiverCase{"#save", 20}, true, true},
+		{"another element", waiverCase{"a#two", 10}, waiverCase{"#pay", 60}, false, false},
+		{"larger defects", waiverCase{"a#one", 4}, waiverCase{"#save", 380}, false, false},
+	} {
+		g := waiverGraph(tc.link, tc.shift)
+		uiaudit.ApplyBaseline(g, b)
+		if len(g.Findings) != 2 {
+			t.Fatalf("%s: want 2 findings, got %+v", tc.name, g.Findings)
+		}
+		want := map[string]bool{"team.width": tc.width, uiaudit.RuleLayoutShiftFeedback: tc.moved}
+		for _, f := range g.Findings {
+			if f.Waived != want[f.RuleID] {
+				t.Errorf("%s: %s on %s waived=%t, want %t (%s)", tc.name, f.RuleID, f.Selector, f.Waived, want[f.RuleID], f.Evidence)
+			}
+		}
+	}
+}
+
+func TestBaselineCatchesOneMoreOffender(t *testing.T) {
+	audit := func(widths ...float64) *uiaudit.AuditGraph {
+		minWidth := 40.0
+		maxHeight := 50.0
+		snap := &uiaudit.PageSnapshot{
+			Context:         uiaudit.PageContext{Path: "/"},
+			Viewport:        uiaudit.ViewportSpec{Name: "desktop", Width: 1440, Height: 900},
+			Scheme:          "light",
+			CustomSelectors: map[string]uiaudit.CustomSelectorProbeResult{},
+		}
+		var elems []uiaudit.CustomSelectorElement
+		for i, w := range widths {
+			elems = append(elems, uiaudit.CustomSelectorElement{Selector: fmt.Sprintf("a#n%d", i), Rect: uiaudit.DOMRect{Width: w, Height: w * 2}})
+		}
+		snap.CustomSelectors["a.btn"] = uiaudit.CustomSelectorProbeResult{Elements: elems}
+		rs := &uiaudit.RuleSetConfig{Rules: []uiaudit.DeclarativeRule{{
+			ID: "team.box", Kind: "defect", Selector: "a.btn",
+			Assert: &uiaudit.CustomAssertions{MinWidthPx: &minWidth, MaxHeightPx: &maxHeight},
+		}}}
+		n := uiaudit.EvaluateSnapshot(context.Background(), snap, nil, uiaudit.RunConfig{RuleSet: rs})
+		return &uiaudit.AuditGraph{Nodes: []uiaudit.AuditNode{n}, Findings: slices.Clone(n.Findings)}
+	}
+	path := filepath.Join(t.TempDir(), "b.json")
+	if err := uiaudit.SaveBaseline(path, audit(10, 45)); err != nil {
+		t.Fatal(err)
+	}
+	b, err := uiaudit.LoadBaseline(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// a#n1 now breaks the width limit too, behind the element already accepted.
+	next := audit(10, 12)
+	uiaudit.ApplyBaseline(next, b)
+	if !next.HasBlockingFailures() {
+		t.Fatalf("a second element breaking the same rule was waived: %+v", next.Findings)
+	}
+	same := audit(10, 45)
+	uiaudit.ApplyBaseline(same, b)
+	if same.HasBlockingFailures() {
+		t.Fatalf("the accepted findings were not waived: %+v", same.Findings)
+	}
+}
+
+type waiverCase struct {
+	selector string
+	px       float64
+}
+
+// waiverGraph audits one page with a too-narrow link and a layout shift, which
+// the layout hash does not cover.
+func waiverGraph(link, shift waiverCase) *uiaudit.AuditGraph {
+	minWidth := 40.0
+	snap := &uiaudit.PageSnapshot{
+		Context:  uiaudit.PageContext{Path: "/"},
+		Viewport: uiaudit.ViewportSpec{Name: "desktop", Width: 1440, Height: 900},
+		Scheme:   "light",
+		Shifts: []uiaudit.ShiftMeasurement{{
+			ActionKind: "invalid_submit", ShiftedSelector: shift.selector,
+			MaxShiftPx: shift.px, CLSScore: shift.px / 400, FeedbackAppeared: true,
+		}},
+		CustomSelectors: map[string]uiaudit.CustomSelectorProbeResult{"a.btn": {
+			Elements: []uiaudit.CustomSelectorElement{{Selector: link.selector, Tag: "a", Rect: uiaudit.DOMRect{Width: link.px, Height: 10}}},
+		}},
+	}
+	rs := &uiaudit.RuleSetConfig{Rules: []uiaudit.DeclarativeRule{{
+		ID: "team.width", Kind: "defect", Selector: "a.btn", Assert: &uiaudit.CustomAssertions{MinWidthPx: &minWidth},
+	}}}
+	n := uiaudit.EvaluateSnapshot(context.Background(), snap, nil, uiaudit.RunConfig{RuleSet: rs})
+	return &uiaudit.AuditGraph{Nodes: []uiaudit.AuditNode{n}, Findings: slices.Clone(n.Findings)}
 }
 
 func escalatingFilterSnapshot() *uiaudit.PageSnapshot {
@@ -990,4 +1096,128 @@ func TestLiveBrowserHTTP500AndTableClipPriority(t *testing.T) {
 		t.Fatalf("expected /boom HTTP 500 in Unreachable, got %+v", graph.Unreachable)
 	}
 	assertHasFindingRule(t, graph.Findings, "/two-tables", uiaudit.RuleDesktopTableClip, "second wider non-action table overwrote clipped-action table")
+}
+
+// signedInApp sends a signed-in visitor away from /login, as most apps do.
+func signedInApp(t *testing.T) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, err := r.Cookie("session")
+		signedIn := err == nil
+		w.Header().Set("Content-Type", "text/html")
+		switch {
+		case r.URL.Path == "/login" && r.Method == http.MethodPost:
+			http.SetCookie(w, &http.Cookie{Name: "session", Value: "1", Path: "/"})
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+		case r.URL.Path == "/login" && signedIn:
+			http.Redirect(w, r, "/", http.StatusFound)
+		case r.URL.Path == "/login":
+			fmt.Fprint(w, `<!doctype html><html lang="en"><body><main><form method="post" action="/login"><input name="email"><input name="password" type="password"><button type="submit">Sign in</button></form></main></body></html>`)
+		default:
+			fmt.Fprint(w, `<!doctype html><html lang="en"><body><main><h1>Home</h1><p>Welcome back.</p></main></body></html>`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+func TestLiveRunSaysWhatItDidNotCheck(t *testing.T) {
+	if _, ok := browserpath.Find(); !ok {
+		t.Skip("no Chrome/Chromium binary installed")
+	}
+	base := signedInApp(t)
+	desktop := uiaudit.RunConfig{
+		Viewports: []uiaudit.ViewportSpec{{Name: "desktop", Width: 1280, Height: 900}},
+		Email:     "a@example.com", Password: "secret", // not-a-secret: a login for the test server
+		DisableTaste: true, DisableS1: true,
+		RuleSet: &uiaudit.RuleSetConfig{Rules: []uiaudit.DeclarativeRule{
+			{ID: "team.admin", Kind: "defect", Routes: []string{"/admin/**"}, Selector: "h1", Assert: &uiaudit.CustomAssertions{MustExist: true}},
+			{ID: "team.home", Kind: "defect", Routes: []string{"/**"}, Selector: "h1", Assert: &uiaudit.CustomAssertions{MustExist: true}},
+		}},
+	}
+	for _, tc := range []struct {
+		pages        []string
+		fails        bool
+		want, refuse string
+	}{
+		{[]string{"/login"}, true, "/login", "All checked pages passed"},
+		{[]string{"/", "/login"}, false, "/login", "team.home"},
+		{[]string{"/", "/login"}, false, "team.admin", "No page was checked"},
+	} {
+		cfg := desktop
+		cfg.Introspection = uiaudit.IntrospectionOptions{BaseURL: base, Pages: tc.pages}
+		g, err := uiaudit.Run(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		report := uiaudit.FormatReport(g)
+		if g.HasBlockingFailures() != tc.fails || !strings.Contains(report, tc.want) || strings.Contains(report, tc.refuse) {
+			t.Errorf("pages %v: fails=%t, want %t, with %q and without %q in:\n%s", tc.pages, g.HasBlockingFailures(), tc.fails, tc.want, tc.refuse, report)
+		}
+	}
+}
+
+func TestLiveSmoothScrollAndLazyImages(t *testing.T) {
+	if _, ok := browserpath.Find(); !ok {
+		t.Skip("no Chrome/Chromium binary installed")
+	}
+	const doc = `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><style>body{margin:0;font:16px sans-serif}%s</style></head><body>%s</body></html>`
+	const sidebar = `<div style="display:flex"><aside class="sidebar" style="width:220px;height:600px;background:#eee"><nav><a href="/a">A</a><br><a href="/b">B</a><br><a href="/c">C</a></nav></aside><main style="flex:1"><h1>Title</h1><div style="height:4000px">x</div></main></div>`
+	const farImage = `<main><h1>Title</h1><div style="height:9000px">x</div><img src="/%s" loading="lazy" alt="x" width="200" height="200"></main>`
+	bodies := map[string]string{
+		"/smooth":    fmt.Sprintf(doc, "html{scroll-behavior:smooth}", sidebar),
+		"/lazy":      fmt.Sprintf(doc, "", fmt.Sprintf(farImage, "missing.png")),
+		"/lazy-fine": fmt.Sprintf(doc, "", fmt.Sprintf(farImage, "fine.svg")),
+		"/lazy-hung": fmt.Sprintf(doc, "", fmt.Sprintf(farImage, "hung.png")),
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch body, ok := bodies[r.URL.Path]; {
+		case ok:
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, body)
+		case r.URL.Path == "/fine.svg":
+			w.Header().Set("Content-Type", "image/svg+xml")
+			fmt.Fprint(w, `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40"/></svg>`)
+		case r.URL.Path == "/hung.png":
+			<-r.Context().Done()
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	// Loading a lazy image must leave the page as the app wrote it, or a
+	// team's own rule on the attribute reads what the audit changed.
+	rules, err := uiaudit.ParseRuleSetYAML("test.yml", []byte("rules:\n  - id: team.lazy_below_fold\n    routes: [\"/lazy-fine\"]\n    selector: 'img[loading=\"lazy\"]'\n    assert:\n      must_exist: true\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := uiaudit.Run(context.Background(), uiaudit.RunConfig{
+		Introspection: uiaudit.IntrospectionOptions{BaseURL: srv.URL, Pages: []string{"/smooth", "/lazy", "/lazy-fine", "/lazy-hung"}},
+		Viewports:     []uiaudit.ViewportSpec{{Name: "desktop", Width: 1280, Height: 900}},
+		RuleSet:       rules,
+		DisableTaste:  true, DisableS1: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]bool{}
+	for _, f := range g.Findings {
+		found[f.Route+" "+f.RuleID] = true
+	}
+	for want, present := range map[string]bool{
+		"/smooth " + uiaudit.RuleSidebarScrollOut: true,
+		"/lazy " + uiaudit.RuleBrokenMedia:        true,
+		"/lazy-fine " + uiaudit.RuleBrokenMedia:   false,
+		"/lazy-fine team.lazy_below_fold":         false,
+	} {
+		if found[want] != present {
+			t.Errorf("%s reported=%t, want %t", want, found[want], present)
+		}
+	}
+	hung := slices.ContainsFunc(g.AllNotChecked(), func(n uiaudit.NotChecked) bool {
+		return n.Route == "/lazy-hung" && n.Check == "broken images"
+	})
+	if !hung {
+		t.Errorf("an image that never finished loading is not listed as not checked: %+v", g.AllNotChecked())
+	}
 }

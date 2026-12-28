@@ -1073,6 +1073,8 @@ func TestSeedRefusesAReferenceNoRowAnswers(t *testing.T) {
 		"no such column":       {ada, `title: a; person_id: "@people.mail=ada@example.com"`, `a people row with mail`},
 		"no such id":           {ada, "title: a; person_id: " + seedRefID + "2", `a people row with id "` + seedRefID + `2"`},
 		"ids the app makes":    {"email: ada@example.com", "title: a; person_id: " + seedRefID + "1", `a people row with id`},
+		"an id the row sets":   {ada, "title: a; person_id: " + seedRefID + "1", `since the app fills that field itself: the generated app would refuse the row and abort startup. Name the row by another value, such as "@people.email=<value>"`},
+		"its own id":           {"email: a@example.com; id: " + seedRefID + "1; boss_id: " + seedRefID + "1", "title: a", "since the app fills that field itself"},
 		"generated rows":       {"count: 3", `title: a; person_id: "@people.email=ada@example.com"`, `a people row with email "ada@example.com"`},
 		"a later row":          {`email: a@example.com; boss_id: "@people.email=b@example.com" | email: b@example.com`, "title: a", `seed row 1 for entity "people" sets "boss_id"`},
 		"the row itself":       {`email: a@example.com; boss_id: "@people.email=a@example.com"`, "title: a", `seed row 1 for entity "people" sets "boss_id"`},
@@ -1094,9 +1096,7 @@ func TestSeedAcceptsAReferenceARowMayAnswer(t *testing.T) {
 	for name, tc := range map[string]struct{ people, tasks, rest string }{
 		"a value":            {ada, `title: a; person_id: "@people.email=ada@example.com"`, ""},
 		"a number":           {ada, `title: a; person_id: "@people.badge=7"`, ""},
-		"an id":              {ada, "title: a; person_id: " + seedRefID + "1", ""},
 		"an earlier row":     {`email: a@example.com | email: b@example.com; boss_id: "@people.email=a@example.com"`, "title: a", ""},
-		"its own id":         {"email: a@example.com; id: " + seedRefID + "1; boss_id: " + seedRefID + "1", "title: a", ""},
 		"a generated row":    {"count: 3", `title: a; person_id: "@people.level=low"`, ""},
 		"a date":             {ada, `title: a; person_id: "@people.joined=2026-01-15T00:00:00Z"`, ""},
 		"a hook on people":   {ada, missing, hook("people", "before_create")},
@@ -1125,7 +1125,7 @@ func TestSeedReferenceReadsTheStoredValue(t *testing.T) {
 				bp, refused := validateSeedSpec(t, seedBootSpec(tc.entity,
 					"      - name: v; type: enum; values: [std, given]; "+tc.field+"\n      - name: before_id; type: relation; to: tasks\n",
 					"    rows:\n      - title: One; v: given\n      - title: Two; before_id: \"@tasks.v="+value+"\"\n"))
-				if found := seedReferenceFinds(t, bp, value); (refused == nil) != found {
+				if found := seedReferenceFinds(t, bp, "v", value); (refused == nil) != found {
 					t.Errorf("validate says %v; app finds row: %v", refused, found)
 				}
 			})
@@ -1133,7 +1133,7 @@ func TestSeedReferenceReadsTheStoredValue(t *testing.T) {
 	}
 }
 
-func seedReferenceFinds(t *testing.T, bp AppSpec, value string) bool {
+func seedReferenceFinds(t *testing.T, bp AppSpec, field, value string) bool {
 	t.Helper()
 	cfg, err := bp.Entities[0].Config()
 	if err != nil {
@@ -1151,11 +1151,84 @@ func seedReferenceFinds(t *testing.T, bp AppSpec, value string) bool {
 		t.Fatal(err)
 	}
 	ctx := framework.WithStateOverride(context.Background(), "seed")
-	if _, err := ch.CreateOne(ctx, bp.Seed[0].Rows[0]); err != nil {
+	row := bp.Seed[0].Rows[0]
+	if bp.Entities[0].Fields[1].Type == "decimal" {
+		row["v"] = AppSpecDecimalLiteral(row["v"])
+	}
+	if _, err := ch.CreateOne(ctx, row); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := ch.ListAll(ctx, framework.ListOptions{Filters: []filter.ParsedFilter{{Field: "v", Op: filter.OpEq, Value: value}}, Limit: 1})
+	rows, err := ch.ListAll(ctx, framework.ListOptions{Filters: []filter.ParsedFilter{{Field: field, Op: filter.OpEq, Value: value}}, Limit: 1})
 	return err == nil && len(rows) == 1
+}
+
+func seedScopeSpec(app, unrestricted, notes, ref string) string {
+	return "app:\n  name: Demo\n  module: example.com/demo\n" + app +
+		"entities:\n  - name: notes\n    primary_key: [code]\n    read_scope:\n      filter:\n        - field: status\n          value: live\n" + unrestricted +
+		"    fields:\n      - name: code\n        type: string\n        required: true\n      - name: title\n        type: string\n      - name: status\n        type: enum\n        values: [live, draft]\n        default: draft\n" +
+		"  - name: links\n    fields:\n      - name: note_id\n        type: relation\n        to: notes\n  - name: tasks\n    owner_field: user_id\n    fields:\n      - name: user_id\n        type: string\n" +
+		"seed:\n  - entity: notes\n    rows:\n" + notes + "  - entity: links\n    rows:\n      - note_id: \"" + ref + "\"\n"
+}
+
+func TestSeedRefusesAReferenceToAHiddenRow(t *testing.T) {
+	const admin = "  auth:\n    enabled: true\n  admin:\n    enabled: true\n    seed_email: a@example.com\n    seed_password: roster-pw-123\n"
+	const byPermission = "      unrestricted: notes:all\n"
+	draft := "      - code: n1\n        title: T1\n"
+	const hidden = `read_scope hides that notes row (seed row 1) from the seed, because its status is "draft" and the filter is status = "live"`
+	for name, tc := range map[string]struct{ app, unrestricted, notes, ref, want string }{
+		"by value":                    {"", "", draft, "@notes.title=T1", hidden},
+		"by key":                      {"", "", draft, "n1", hidden},
+		"no status at all":            {"", "", "      - code: n1\n        title: T1\n        status: null\n", "n1", "because it has no status and"},
+		"the admin lacks the grant":   {admin, byPermission, draft, "n1", hidden},
+		"no admin holds the grant":    {"", byPermission, draft, "@notes.title=T1", hidden},
+		"a row the scope shows":       {"", "", "      - code: n1\n        title: T1\n        status: live\n", "n1", ""},
+		"another row holds the value": {"", "", draft + "      - code: n2\n        title: T1\n        status: live\n", "@notes.title=T1", ""},
+		"the admin reads every row":   {admin, "", draft, "@notes.title=T1", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := validateSeedSpec(t, seedScopeSpec(tc.app, tc.unrestricted, tc.notes, tc.ref))
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Errorf("validate error = %v, want one containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestSeedScopeVerdictMatchesTheApp(t *testing.T) {
+	for name, tc := range map[string]struct{ field, row, filter string }{
+		"equal":                {"type: string", "; v: a", "value: a"},
+		"another case":         {"type: string", "; v: A", "value: a"},
+		"not equal":            {"type: string", "; v: b", "op: neq; value: a"},
+		"not equal, no value":  {"type: string", "", "op: neq; value: a"},
+		"no value":             {"type: bool", "", "value: \"false\""},
+		"null over a default":  {"type: string; default: a", "; v: null", "value: a"},
+		"default":              {"type: string; default: a", "", "value: a"},
+		"read-only":            {"type: string; default: a; read_only: true", "; v: b", "value: b"},
+		"blank":                {"type: string", "; v: \"\"", "op: neq; value: a"},
+		"in":                   {"type: enum; values: [a, b, c]", "; v: b", "op: in; values: [a, b]"},
+		"not in the list":      {"type: enum; values: [a, b, c]", "; v: c", "op: in; values: [a, b]"},
+		"not_in":               {"type: enum; values: [a, b, c]", "; v: c", "op: not_in; values: [a, b]"},
+		"not_in, but listed":   {"type: enum; values: [a, b, c]", "; v: b", "op: not_in; values: [a, b]"},
+		"whole number":         {"type: int", "; v: 7", "value: \"7\""},
+		"another whole number": {"type: int", "; v: 8", "value: \"7\""},
+		"decimal":              {"type: decimal", "; v: \"1.50\"", "value: \"1.5\""},
+		"float":                {"type: float", "; v: 2", "value: \"2.0\""},
+		"bool":                 {"type: bool", "; v: true", "value: \"true\""},
+		"another bool":         {"type: bool", "; v: false", "value: \"true\""},
+		"date":                 {"type: date", "; v: \"2026-01-15\"", "value: \"2026-01-15\""},
+		"another date":         {"type: date", "; v: \"2026-01-16\"", "value: \"2026-01-15\""},
+		"one moment":           {"type: timestamp", "; v: \"2026-01-15T12:00:00+02:00\"", "value: \"2026-01-15T10:00:00Z\""},
+		"another moment":       {"type: timestamp", "; v: \"2026-01-15T12:00:00Z\"", "value: \"2026-01-15T10:00:00Z\""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bp, refused := validateSeedSpec(t, seedBootSpec("    read_scope:\n      filter:\n        - field: v; "+tc.filter+"\n",
+				"      - name: v; "+tc.field+"\n      - name: before_id; type: relation; to: tasks\n",
+				"    rows:\n      - title: One"+tc.row+"\n      - title: Two; before_id: \"@tasks.title=One\"\n"))
+			if found := seedReferenceFinds(t, bp, "title", "One"); (refused == nil) != found {
+				t.Errorf("validate says %v; the app finds the row: %v", refused, found)
+			}
+		})
+	}
 }
 
 func seedTypesYAML(seedRows string) string {

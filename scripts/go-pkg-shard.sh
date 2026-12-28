@@ -15,7 +15,8 @@
 # after `--` are the package paths appended by cmd/affected. If shard K has no
 # packages (for example, a small PR whose entire affected set stays on shard 0),
 # the script logs "go-pkg-shard: shard K/N has no packages, skipping" to stderr
-# and exits 0.
+# and exits 0. A partition that crashes, or that does not place every input
+# package on some shard, exits 1 on every shard.
 set -euo pipefail
 
 list_only=0
@@ -73,17 +74,15 @@ fi
 # Partition packages deterministically via weighted LPT bin packing.
 # Small PR fast path: if <= 16 packages and total estimated weight <= 250, keep
 # the whole run on shard 0 so the remaining shard runners skip tool setup.
-picked=()
-while IFS= read -r line; do
-  [ -n "$line" ] && picked+=("$line")
-done < <(
+# The first output line is how many packages all the shards got together. The
+# output goes through a variable because bash ignores the exit code of a
+# process substitution.
+if ! chosen=$(
   printf '%s\n' "${pkgs[@]}" | python3 -c '
 import sys
 
 k, n = int(sys.argv[1]), int(sys.argv[2])
 pkgs = sorted({line.strip() for line in sys.stdin if line.strip()})
-if not pkgs:
-    sys.exit(0)
 
 # Relative duration weights (seconds, from live CI runs) for the heaviest
 # deterministic packages so LPT never stacks two giants on the same shard.
@@ -130,22 +129,41 @@ def weight(p):
 weighted = [(weight(p), p) for p in pkgs]
 total_weight = sum(w for w, _ in weighted)
 
+buckets = [[] for _ in range(n)]
 if n == 1 or (len(pkgs) <= 16 and total_weight <= 250):
-    chosen = pkgs if k == 0 else []
+    buckets[0] = pkgs
 else:
     weighted.sort(key=lambda item: (-item[0], item[1]))
     loads = [0] * n
-    buckets = [[] for _ in range(n)]
     for w, p in weighted:
         idx = min(range(n), key=lambda i: (loads[i], i))
         loads[idx] += w
         buckets[idx].append(p)
-    chosen = sorted(buckets[k])
 
-for p in chosen:
+print(len({p for bucket in buckets for p in bucket}))
+for p in sorted(buckets[k]):
     print(p)
 ' "$k" "$n"
-)
+); then
+  echo "go-pkg-shard: shard $spec could not partition the packages" >&2
+  exit 1
+fi
+
+picked=()
+placed=
+while IFS= read -r line; do
+  if [ -z "$placed" ]; then
+    placed=$line
+  elif [ -n "$line" ]; then
+    picked+=("$line")
+  fi
+done <<<"$chosen"
+
+want=$(printf '%s\n' "${pkgs[@]}" | LC_ALL=C sort -u | wc -l | tr -d ' ')
+if [ "$placed" != "$want" ]; then
+  echo "go-pkg-shard: the shards got ${placed:-0} of $want packages together" >&2
+  exit 1
+fi
 
 if [ "$list_only" -eq 1 ]; then
   if [ "${#picked[@]}" -gt 0 ]; then

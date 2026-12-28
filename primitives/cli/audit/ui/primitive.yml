@@ -35,10 +35,39 @@ invariants:
       - test: internal/uiaudit.TestLiveBrowserProbesCatchAllFourDefectClassesAndPassCleanPages
       - test: internal/uiaudit.TestLiveBrowserProbesEdgeCaseDefectsAndFormExemption
       - test: internal/uiaudit.TestLiveBrowserProbesTabletHeaderMediaAndBrokenAssets
+  - id: baseline-waiver-covers-one-defect
+    rule: A baseline waiver covers one rule on one element of one route, viewport, color scheme and layout hash, and holds only while the defect is no larger than the one accepted (growth under one unit is pixel jitter) and no more elements break the rule; every other finding stays blocking.
+    enforced_by:
+      - test: internal/uiaudit.TestBaselineCatchesOneMoreOffender
   - id: baseline-waiver-lock
     rule: Hash-pinned baseline waivers suppress matching findings deterministically without hiding unwaived regressions.
     enforced_by:
       - test: internal/uiaudit.TestBaselineWaiverLock
+      - test: internal/uiaudit.TestA11yBaselineWaiverIncludesIdentity
+  - id: unchecked-is-reported
+    rule: A check that was asked for and did not run is listed in the report and in not_checked with its reason; it fails the run when it is a blocking prompt rule, and a run that checked no page fails.
+    enforced_by:
+      - test: internal/uiaudit.TestPromptRuleThatCannotRunIsReported
+      - test: internal/uiaudit.TestFailedReviewsAreReported
+      - test: internal/uiaudit.TestLiveRunSaysWhatItDidNotCheck
+      - test: internal/codeaudit.TestReportSaysLLMReviewFailed
+  - id: sitemap-is-read-whole
+    rule: Without --pages or MCP pages, audit ui finds its pages with DiscoverSitemapPages, the function audit a11y uses, keeps each path escaped, and falls back to / only on a 404 or 410; any other failure stops the run.
+    enforced_by:
+      - test: internal/uiaudit.TestSitemapDiscoveryFindsEveryPage
+      - test: internal/uiaudit.TestRedirectGuardComparesEscapedPaths
+  - id: probes-measure-the-settled-page
+    rule: The probes scroll with behavior instant and load lazy images before they measure, so smooth scrolling hides no sidebar defect and an image below the fold is reported when broken or listed as not checked when still loading.
+    enforced_by:
+      - test: internal/uiaudit.TestLiveSmoothScrollAndLazyImages
+  - id: rule-routes-match-below
+    rule: A custom rule route ending in /* or /** matches its own path and every path under it, and no sibling that only shares the prefix.
+    enforced_by:
+      - test: internal/uiaudit.TestRuleRoutesTrailingDoubleStar
+  - id: gguf-rope-size-is-checked
+    rule: A GGUF file whose rope dimension is odd or above the attention head size is refused when its config is parsed, before any table is allocated.
+    enforced_by:
+      - test: internal/auditgguf.TestVerifyRefusesBadRopeDimension
   - id: custom-rules-validated-and-sandboxed
     rule: User-defined ui_audit rules in gofastr.settings.yml or --rules YAML files are strictly validated with core/yaml, evaluated via sandboxed selector geometry probing (never arbitrary JS eval), support non-blocking advisory taste rules and built-in threshold overrides, and compose with Go CustomRule hooks and baseline waivers.
     enforced_by:
@@ -55,6 +84,10 @@ invariants:
       - test: internal/uiaudit.TestContactSheetBuilderAndTier2CriticVerifierSplit
       - test: internal/uiaudit.TestHTTPVisionEmbedderAndLateFusionDisagreementEscalate
       - test: internal/uiaudit.TestLiveBrowserTasteEngineCleanVsSlopAdvisoryOnly
+  - id: audit-code-exits-one-on-a-blocking-finding
+    rule: gofastr audit code exits 1 on any blocking finding, with no flag to ask for it, and 0 when every finding is advisory.
+    enforced_by:
+      - test: cmd/gofastr/internal/auditcmd.TestAuditCodeHelpFlagsAndAdvisoryExitBehavior
   - id: code-audit-shares-contracts-and-moves-between-lanes
     rule: gofastr audit code shares the single framework/contracts AST engine with gofastr verify, keeps optional best-practice recipe nudges advisory (exit 0) while letting teams move any rule between audit (advisory) and verify (error) via gofastr.settings.yml or CLI --promote/--demote, validates code_audit YAML strictly, and gates Tier 1/Tier 2 borderline route/recipe/tenant decisions through a masked AST verifier.
     enforced_by:
@@ -63,6 +96,13 @@ invariants:
       - test: internal/codeaudit.TestCodeAuditYAMLCustomRulesAndStrictRejection
       - test: internal/codeaudit.TestTier1EscalationAndBYOLLMVerifierRejectsHallucinations
       - test: internal/codeaudit.TestMatchRecipesLookup
+  - id: audit-refuses-half-set-options
+    rule: audit ui, audit code, audit taste and audit model refuse with exit 2 a color scheme other than light or dark, one of the LLM URL and model without the other, a vision head without a vision URL and a model install without --file or --url.
+    enforced_by:
+      - test: cmd/gofastr/internal/auditcmd.TestAuditUISchemesAreLightOrDark
+      - test: cmd/gofastr/internal/auditcmd.TestAuditLLMNeedsURLAndModel
+      - test: cmd/gofastr/internal/auditcmd.TestVisionHeadNeedsVisionURL
+      - test: cmd/gofastr/internal/auditcmd.TestModelInstallNeedsFileOrURL
   - id: cli-flags-and-help-exit-codes
     rule: audit ui, audit code, audit taste, and audit model print help with exit 0, refuse missing values or invalid URLs with exit 2, and accept both space and equals flag forms.
     enforced_by:
