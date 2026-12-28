@@ -9,6 +9,10 @@ code:
 on_change:
   - A breaking note added to internal/upgrade's registry needs go generate ./internal/retired, which TestTableIsCurrent names when the table is stale.
   - framework.App and uihost's standalone router install Middleware; it is the only hook, and a new response path is scanned only if it passes through one of them.
+obligations:
+  - kind: run_gen
+    command: go generate ./internal/retired
+    verified_by: internal/retired/internal/tablegen.TestTableIsCurrent
 invariants:
   - id: serving-code-skips-the-registry
     rule: internal/retired, framework and framework/uihost link neither internal/upgrade, any package under it, nor any golang.org/x/tools package; the set reads retired_table.gen.go.

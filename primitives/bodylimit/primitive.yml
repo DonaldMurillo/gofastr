@@ -20,6 +20,8 @@ invariants:
       - test: framework/crud.TestJSONDecodeErrorsArePhrasedOverHTTP
   - id: json-body-cap-is-one-constant
     rule: Every standard 1 MiB inbound JSON request body cap is core/bodylimit.MaxJSONBodyBytes - crud's exported MaxJSONBodyBytes re-exports it, and handler, mcp, a2a, auth, admin ops post, semantic routes, and desktop take their value from it directly, unless an explicit decision narrows the cap for a specific surface (such as webhook.api's and cli.theme.edit's 64 KiB caps).
+    enforced_by:
+      - check: "symbol_pin(const: MaxJSONBodyBytes) in core/bodylimit/bodylimit.go"
     judge: Does this change declare a private 1 MiB inbound JSON request-body cap (or narrow one without a decision) instead of taking bodylimit.MaxJSONBodyBytes?
 decisions:
   - id: refusals-live-under-internal
