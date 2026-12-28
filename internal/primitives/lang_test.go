@@ -2489,3 +2489,114 @@ pub use hidden::reexported_fn;
 		},
 	)
 }
+
+func TestPythonModuleLevelConditionalAPISurface(t *testing.T) {
+	py := PythonAdapter()
+
+	winInt := []byte("import sys\nif sys.platform == 'win32':\n    def configure(x: int): pass\n")
+	winStr := []byte("import sys\nif sys.platform == 'win32':\n    def configure(x: str): pass\n")
+	sInt, ok := py.APISurface(TriggerExportedAPI, winInt)
+	sStr, _ := py.APISurface(TriggerExportedAPI, winStr)
+	if !ok || sInt == "" || sInt == sStr {
+		t.Fatalf("expected module-level conditional def to appear in exported surface: int=%q str=%q", sInt, sStr)
+	}
+
+	base := []byte(`import sys
+
+if sys.platform == 'win32':
+    def configure(x: int) -> None:
+        def local_in_conditional(a: int) -> None:
+            pass
+        return None
+    if sys.version_info >= (3, 12):
+        type PlatformID = int
+    WIN_MODE: int = 1
+elif sys.platform == 'darwin':
+    class DarwinClient:
+        port: int = 8080
+        def open(self, timeout: int) -> None:
+            def method_local(v: int) -> None:
+                pass
+            pass
+else:
+    def fallback(v: str) -> str:
+        return v
+
+try:
+    from _fast import decode as decode
+except ImportError:
+    def decode(data: bytes) -> str:
+        return ""
+
+if sys.platform in {"linux": True}:
+    def linux_hook(flag: bool) -> None:
+        pass
+
+if sys.platform == 'win32': def inline_win(x: int): pass
+
+match sys.platform:
+    case "win32":
+        def matched_api(n: int) -> None:
+            pass
+
+match = 1
+case: int = 2
+
+class Config:
+    if sys.platform == 'win32':
+        pipe_name: str = "default"
+        def connect(self, retries: int) -> None:
+            def inner_method_fn(z: int) -> None:
+                pass
+            pass
+
+def outer(v: int) -> None:
+    if sys.platform == 'win32':
+        def fn_local_cond(p: int) -> None:
+            pass
+        class FnLocalClass:
+            field: int
+
+if __name__ == "__main__":
+    def main_only(a: int) -> None:
+        pass
+    MAIN_VAR = 1
+`)
+	assertAPISurfaceCases(t, py, base,
+		[]apiSurfaceCase{
+			{"if-def-param", "def configure(x: int) -> None:", "def configure(x: str) -> None:"},
+			{"nested-if-type-alias", "type PlatformID = int", "type PlatformID = str"},
+			{"if-public-var", "WIN_MODE: int = 1", "WIN_MODE: str = 'x'"},
+			{"elif-class-field", "port: int = 8080", "port: str = '8080'"},
+			{"elif-class-method", "def open(self, timeout: int) -> None:", "def open(self, timeout: float) -> None:"},
+			{"else-def-param", "def fallback(v: str) -> str:", "def fallback(v: bytes) -> str:"},
+			{"try-explicit-reexport", "from _fast import decode as decode", "from _fast_v2 import decode as decode"},
+			{"except-def-param", "def decode(data: bytes) -> str:", "def decode(data: bytearray) -> str:"},
+			{"dict-in-if-cond", "def linux_hook(flag: bool) -> None:", "def linux_hook(flag: int) -> None:"},
+			{"inline-suite-def", "def inline_win(x: int): pass", "def inline_win(x: str): pass"},
+			{"match-case-def", "def matched_api(n: int) -> None:", "def matched_api(n: str) -> None:"},
+			{"soft-keyword-match-var", "match = 1", "match = 2"},
+			{"soft-keyword-case-var", "case: int = 2", "case: str = '2'"},
+			{"class-conditional-field", `pipe_name: str = "default"`, `pipe_name: bytes = b"default"`},
+			{"class-conditional-method", "def connect(self, retries: int) -> None:", "def connect(self, retries: float) -> None:"},
+		},
+		[]apiSurfaceCase{
+			{"local-fn-in-conditional-def-ignored", "def local_in_conditional(a: int) -> None:", "def local_in_conditional(a: str) -> None:"},
+			{"local-fn-in-method-ignored", "def method_local(v: int) -> None:", "def method_local(v: str) -> None:"},
+			{"local-fn-in-class-conditional-method-ignored", "def inner_method_fn(z: int) -> None:", "def inner_method_fn(z: str) -> None:"},
+			{"fn-local-conditional-def-ignored", "def fn_local_cond(p: int) -> None:", "def fn_local_cond(p: str) -> None:"},
+			{"main-guard-def-ignored", "def main_only(a: int) -> None:", "def main_only(a: str) -> None:"},
+			{"main-guard-var-ignored", "MAIN_VAR = 1", "MAIN_VAR = 2"},
+		},
+	)
+
+	f1, _ := py.APISurface(TriggerStructField, base)
+	f2, _ := py.APISurface(TriggerStructField, bytes.Replace(base, []byte(`pipe_name: str = "default"`), []byte(`pipe_name: bytes = b"default"`), 1))
+	if f1 == f2 {
+		t.Fatalf("expected TriggerStructField to detect conditional class field change: %q", f1)
+	}
+	fLocal, _ := py.APISurface(TriggerStructField, bytes.Replace(base, []byte("field: int"), []byte("field: str"), 1))
+	if f1 != fLocal {
+		t.Fatalf("expected TriggerStructField to ignore function-local conditional class: %q vs %q", f1, fLocal)
+	}
+}
