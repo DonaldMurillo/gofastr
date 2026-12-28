@@ -81,7 +81,7 @@ func registerLedger(app *framework.App) {
 }
 
 func TestPackRefusesScopeItCannotRead(t *testing.T) {
-	const src = `package entities
+	const before, after = `package entities
 
 const (
 	flagConst = true
@@ -97,7 +97,7 @@ func registerLedger(app *framework.App) {
 	app.Entity("ledger", framework.EntityConfig{
 		Fields: []schema.Field{{Name: "title", Type: schema.String}},
 		Scope: &framework.ScopeConfig{
-			%s: %s,
+			`, `,
 		},
 	})
 }
@@ -111,7 +111,7 @@ func registerLedger(app *framework.App) {
 	} {
 		for _, value := range tc.values {
 			dir := t.TempDir()
-			mustWriteFile(t, filepath.Join(dir, "entities", "ledger.go"), fmt.Sprintf(src, tc.setting, value))
+			mustWriteFile(t, filepath.Join(dir, "entities", "ledger.go"), before+tc.setting+": "+value+after)
 			at := fmt.Sprintf("entities/ledger.go:17:%d", 6+len(tc.setting))
 			decls, err := PackReadEntities(dir)
 			if err == nil {
