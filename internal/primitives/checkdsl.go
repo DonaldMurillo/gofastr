@@ -2380,23 +2380,7 @@ func (w *requireCallWalker) bindLocal(name string, val localVal, isDef bool) {
 }
 
 func (w *requireCallWalker) evalRHSBinding(rhs ast.Expr) localVal {
-	inner := unwrapCallFun(rhs)
-	switch x := inner.(type) {
-	case *ast.FuncLit:
-		return localVal{targets: []localTarget{{fn: x}}}
-	case *ast.Ident:
-		if isBuiltinBoolOrNil(x.Name) && !w.isBuiltinShadowed(x.Name) {
-			return localVal{}
-		}
-		if targets, found := w.env.lookupBindings(x.Name); found {
-			return localVal{targets: slices.Clone(targets)}
-		}
-		return localVal{targets: []localTarget{{expr: x, imp: effectiveImportsPtr(w.fn.imports, w.env)}}}
-	case *ast.SelectorExpr:
-		recvType := w.inferExprType(x.X)
-		return localVal{targets: []localTarget{{expr: x, imp: effectiveImportsPtr(w.fn.imports, w.env), recvType: recvType}}}
-	}
-	return localVal{}
+	return localVal{targets: w.recvResolver().evalCallableRHS(rhs)}
 }
 
 func (w *requireCallWalker) walkBlock(block *ast.BlockStmt) {
@@ -2689,7 +2673,18 @@ func (w *requireCallWalker) walkForStmt(s *ast.ForStmt) {
 func (w *requireCallWalker) walkRangeStmt(s *ast.RangeStmt) {
 	w.pushEnv()
 	defer w.popEnv()
-	w.walkExpr(s.X)
+	if _, isLit := unwrapCallFun(s.X).(*ast.FuncLit); !isLit {
+		w.walkExpr(s.X)
+	}
+	if iterTargets := w.recvResolver().resolveRangeIterTargets(s.X); len(iterTargets) > 0 {
+		invoked := false
+		spec := &rangeYieldSpec{stmt: s, invoked: &invoked}
+		synth, captured := rangeIterCallAndCaptured(s, spec, w.evalRHSBinding)
+		w.evalTargetsCall(synth, iterTargets, captured)
+		if invoked {
+			return
+		}
+	}
 	loopEnv := w.env.clone()
 	for range 2 {
 		w.env = loopEnv.clone()
@@ -2913,6 +2908,10 @@ func (w *requireCallWalker) walkFuncLit(tgt localTarget, args []ast.Expr, captur
 		bindFieldListVals(w.env, fl.Type.Results, nil)
 	}
 	w.litStack[fl] = true
+	if tgt.rangeYield != nil {
+		*tgt.rangeYield.invoked = true
+		assignRangeYieldArgs(w.env, tgt.rangeYield.stmt, argVals)
+	}
 	w.walkBlockStmts(fl.Body)
 	delete(w.litStack, fl)
 	w.popEnv()
@@ -4052,23 +4051,7 @@ func (w *callOrderWalker) bindLocal(name string, val localVal, isDef bool) {
 }
 
 func (w *callOrderWalker) evalRHSBinding(rhs ast.Expr) localVal {
-	inner := unwrapCallFun(rhs)
-	switch x := inner.(type) {
-	case *ast.FuncLit:
-		return localVal{targets: []localTarget{{fn: x}}}
-	case *ast.Ident:
-		if isBuiltinBoolOrNil(x.Name) && !w.isBuiltinShadowed(x.Name) {
-			return localVal{}
-		}
-		if targets, found := w.env.lookupBindings(x.Name); found {
-			return localVal{targets: slices.Clone(targets)}
-		}
-		return localVal{targets: []localTarget{{expr: x, imp: effectiveImportsPtr(w.fn.imports, w.env)}}}
-	case *ast.SelectorExpr:
-		recvType := w.recvResolver().inferExprType(x.X)
-		return localVal{targets: []localTarget{{expr: x, imp: effectiveImportsPtr(w.fn.imports, w.env), recvType: recvType}}}
-	}
-	return localVal{}
+	return localVal{targets: w.recvResolver().evalCallableRHS(rhs)}
 }
 
 func (w *callOrderWalker) addViolation(msg string) {
@@ -4981,7 +4964,18 @@ func (w *callOrderWalker) walkLoopBodyPostSeen(target *orderBranchTarget, body *
 func (w *callOrderWalker) walkRangeStmt(label string, s *ast.RangeStmt, seen, sync bool) bool {
 	w.pushEnv()
 	defer w.popEnv()
-	seen = w.walkExpr(s.X, seen, sync)
+	if _, isLit := unwrapCallFun(s.X).(*ast.FuncLit); !isLit {
+		seen = w.walkExpr(s.X, seen, sync)
+	}
+	if iterTargets := w.recvResolver().resolveRangeIterTargets(s.X); len(iterTargets) > 0 {
+		invoked := false
+		spec := &rangeYieldSpec{stmt: s, label: label, invoked: &invoked, orderDefs: w.defers}
+		synth, captured := rangeIterCallAndCaptured(s, spec, w.evalRHSBinding)
+		seen = w.evalTargetsCall(synth, iterTargets, captured, seen, sync)
+		if invoked {
+			return seen
+		}
+	}
 	target := w.pushOrderTarget(label, true)
 	defer w.popOrderTarget()
 	w.walkOrderLoopBackEdges(target, seen, false, func(iterSeen bool) (bool, *localEnv, bool) {
@@ -5228,7 +5222,12 @@ func (w *callOrderWalker) walkFuncLitSeen(tgt localTarget, args []ast.Expr, capt
 		bindFieldListVals(w.env, fl.Type.Results, nil)
 	}
 	w.litStack[fl] = true
-	exitSeen := w.walkFuncExitSeen(fl.Body, seen, sync)
+	var exitSeen bool
+	if tgt.rangeYield != nil {
+		exitSeen = w.walkRangeYieldSeen(tgt.rangeYield, argVals, seen, sync)
+	} else {
+		exitSeen = w.walkFuncExitSeen(fl.Body, seen, sync)
+	}
 	delete(w.litStack, fl)
 	w.popEnv()
 	if swapped {
@@ -5239,6 +5238,41 @@ func (w *callOrderWalker) walkFuncLitSeen(tgt localTarget, args []ast.Expr, capt
 		return seen
 	}
 	return seen || exitSeen
+}
+
+func (w *callOrderWalker) walkRangeYieldSeen(spec *rangeYieldSpec, argVals []localVal, seen, sync bool) bool {
+	*spec.invoked = true
+	assignRangeYieldArgs(w.env, spec.stmt, argVals)
+	prevDefers := w.defers
+	if spec.orderDefs != nil {
+		w.defers = spec.orderDefs
+	}
+	defer func() { w.defers = prevDefers }()
+	target := w.pushOrderTarget(spec.label, true)
+	defer w.popOrderTarget()
+	postSeen, stopped := w.walkBlockExited(spec.stmt.Body, seen, sync)
+	return combineRangeYieldSeen(postSeen, stopped, target, seen)
+}
+
+func combineRangeYieldSeen(postSeen, stopped bool, target *orderBranchTarget, fallback bool) bool {
+	hasExit := false
+	out := true
+	if !stopped {
+		hasExit = true
+		out = out && postSeen
+	}
+	if target.hasCont {
+		hasExit = true
+		out = out && target.contAllSeen
+	}
+	if target.hasBreak {
+		hasExit = true
+		out = out && target.breakAllSeen
+	}
+	if !hasExit {
+		return fallback
+	}
+	return out
 }
 
 func (w *callOrderWalker) callArgVals(args []ast.Expr, captured *callArgBindings) []localVal {
@@ -5554,11 +5588,20 @@ func (w *lockWalker) isBuiltinShadowed(name string) bool {
 	return w.env.isDeclared(name) || w.pkg.isPkgBuiltinShadowed(w.fn.dir, w.fn.imports, name)
 }
 
+type rangeYieldSpec struct {
+	stmt       *ast.RangeStmt
+	label      string
+	invoked    *bool
+	lockDefers *deferStack
+	orderDefs  *callOrderDeferStack
+}
+
 type localTarget struct {
 	fn         *ast.FuncLit
 	closureHop int
 	closureEnv *localEnv
 	closureFn  *checkFuncInfo
+	rangeYield *rangeYieldSpec
 	expr       ast.Expr
 	imp        *importAliases
 	recvType   string
@@ -5577,6 +5620,342 @@ type localVal struct {
 type callArgBindings struct {
 	recv []localVal
 	args []localVal
+}
+
+func (r recvTypeResolver) evalCallableRHS(rhs ast.Expr) []localTarget {
+	inner := unwrapCallFun(rhs)
+	switch x := inner.(type) {
+	case *ast.FuncLit:
+		return []localTarget{{fn: x}}
+	case *ast.Ident:
+		if isBuiltinBoolOrNil(x.Name) && !r.isBuiltinShadowed(x.Name) {
+			return nil
+		}
+		if targets, found := r.env.lookupBindings(x.Name); found {
+			return slices.Clone(targets)
+		}
+		return []localTarget{{expr: x, imp: effectiveImportsPtr(r.fn.imports, r.env)}}
+	case *ast.SelectorExpr:
+		return []localTarget{{expr: x, imp: effectiveImportsPtr(r.fn.imports, r.env), recvType: r.inferExprType(x.X)}}
+	case *ast.CallExpr:
+		return r.resolveCallReturnTargets(x)
+	}
+	return nil
+}
+
+func (r recvTypeResolver) resolveRangeIterTargets(expr ast.Expr) []localTarget {
+	if expr == nil {
+		return nil
+	}
+	inner := unwrapCallFun(expr)
+	switch x := inner.(type) {
+	case *ast.FuncLit:
+		return []localTarget{{fn: x}}
+	case *ast.Ident:
+		return r.resolveIdentRangeIterTargets(x)
+	case *ast.SelectorExpr:
+		return r.resolveSelectorRangeIterTargets(x)
+	case *ast.CallExpr:
+		return r.resolveCallReturnTargets(x)
+	}
+	return nil
+}
+
+func (r recvTypeResolver) resolveIdentRangeIterTargets(id *ast.Ident) []localTarget {
+	if targets, found := r.env.lookupBindings(id.Name); found {
+		return r.filterCallableIterTargets(targets)
+	}
+	if r.env.isDeclared(id.Name) {
+		return nil
+	}
+	if r.pkg.hasSamePkgFunc(r.fn.dir, id.Name) {
+		return []localTarget{{expr: id, imp: effectiveImportsPtr(r.fn.imports, r.env)}}
+	}
+	return r.resolvePkgVarIterTargets(r.fn, id.Name, nil)
+}
+
+func (r recvTypeResolver) resolveSelectorRangeIterTargets(sel *ast.SelectorExpr) []localTarget {
+	imp := effectiveImports(r.fn.imports, r.env)
+	if callees, _ := r.samePkgCallees(&ast.CallExpr{Fun: sel}, imp, ""); len(callees) > 0 {
+		return []localTarget{{expr: sel, imp: effectiveImportsPtr(r.fn.imports, r.env), recvType: r.inferExprType(sel.X)}}
+	}
+	if isImportedPkgSelector(sel, imp) {
+		return []localTarget{{expr: sel, imp: effectiveImportsPtr(r.fn.imports, r.env)}}
+	}
+	return nil
+}
+
+func (r recvTypeResolver) filterCallableIterTargets(targets []localTarget) []localTarget {
+	var out []localTarget
+	for _, tgt := range targets {
+		if tgt.unknown {
+			continue
+		}
+		if tgt.fn != nil {
+			out = append(out, tgt)
+			continue
+		}
+		if tgt.expr == nil {
+			continue
+		}
+		out = append(out, r.resolveBoundExprIterTargets(tgt)...)
+	}
+	return out
+}
+
+func (r recvTypeResolver) resolveBoundExprIterTargets(tgt localTarget) []localTarget {
+	imp := effectiveImports(r.fn.imports, r.env)
+	if tgt.imp != nil {
+		imp = *tgt.imp
+	}
+	switch x := unwrapCallFun(tgt.expr).(type) {
+	case *ast.Ident:
+		if r.pkg.hasSamePkgFunc(r.fn.dir, x.Name) {
+			return []localTarget{tgt}
+		}
+		return r.resolvePkgVarIterTargets(r.fn, x.Name, nil)
+	case *ast.SelectorExpr:
+		if callees, _ := r.samePkgCallees(&ast.CallExpr{Fun: x}, imp, tgt.recvType); len(callees) > 0 {
+			return []localTarget{tgt}
+		}
+		if isImportedPkgSelector(x, imp) {
+			return []localTarget{tgt}
+		}
+	}
+	return nil
+}
+
+func (r recvTypeResolver) resolvePkgVarIterTargets(owner *checkFuncInfo, name string, seen map[string]bool) []localTarget {
+	pvs := r.pkg.pkgVarsByDir[owner.dir][name]
+	if len(pvs) == 0 || seen[name] {
+		return nil
+	}
+	if seen == nil {
+		seen = map[string]bool{}
+	}
+	seen[name] = true
+	var out []localTarget
+	for _, pv := range pvs {
+		pvFn := pkgVarFuncInfo(owner, pv)
+		pvRes := recvTypeResolver{pkg: r.pkg, fn: pvFn}
+		out = append(out, pvRes.resolvePkgVarExprIterTargets(pvFn, pv.expr, seen)...)
+	}
+	return out
+}
+
+func (r recvTypeResolver) resolvePkgVarExprIterTargets(pvFn *checkFuncInfo, expr ast.Expr, seen map[string]bool) []localTarget {
+	switch x := unwrapCallFun(expr).(type) {
+	case *ast.FuncLit:
+		return []localTarget{{fn: x, closureHop: -1, closureFn: pvFn}}
+	case *ast.Ident:
+		if r.pkg.hasSamePkgFunc(pvFn.dir, x.Name) {
+			return []localTarget{{expr: x, imp: &pvFn.imports}}
+		}
+		return r.resolvePkgVarIterTargets(pvFn, x.Name, seen)
+	case *ast.SelectorExpr:
+		if callees, _ := r.samePkgCallees(&ast.CallExpr{Fun: x}, pvFn.imports, ""); len(callees) > 0 || isImportedPkgSelector(x, pvFn.imports) {
+			return []localTarget{{expr: x, imp: &pvFn.imports, recvType: r.inferExprType(x.X)}}
+		}
+	case *ast.CallExpr:
+		return r.resolveCallReturnTargetsSeen(x, seen)
+	}
+	return nil
+}
+
+func (r recvTypeResolver) resolveCallReturnTargets(call *ast.CallExpr) []localTarget {
+	return r.resolveCallReturnTargetsSeen(call, nil)
+}
+
+func (r recvTypeResolver) resolveCallReturnTargetsSeen(call *ast.CallExpr, seen map[string]bool) []localTarget {
+	if call == nil {
+		return nil
+	}
+	imp := effectiveImports(r.fn.imports, r.env)
+	if fl, ok := unwrapCallFun(call.Fun).(*ast.FuncLit); ok {
+		return r.bodyReturnedTargets(r.fn, fl.Body, r.env, seen)
+	}
+	var out []localTarget
+	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok {
+		if targets, found := r.env.lookupBindings(id.Name); found {
+			for _, tgt := range targets {
+				out = append(out, r.targetReturnedTargets(call, tgt, seen)...)
+			}
+			return out
+		}
+	}
+	callees, _ := r.samePkgCallees(call, imp, "")
+	for _, callee := range callees {
+		out = append(out, r.calleeReturnedTargets(callee, seen)...)
+	}
+	return out
+}
+
+func (r recvTypeResolver) targetReturnedTargets(call *ast.CallExpr, tgt localTarget, seen map[string]bool) []localTarget {
+	if tgt.fn != nil {
+		owner := r.fn
+		if tgt.closureFn != nil {
+			owner = tgt.closureFn
+		}
+		return r.bodyReturnedTargets(owner, tgt.fn.Body, tgt.closureEnv, seen)
+	}
+	if tgt.expr == nil {
+		return nil
+	}
+	imp := effectiveImports(r.fn.imports, r.env)
+	if tgt.imp != nil {
+		imp = *tgt.imp
+	}
+	synth := &ast.CallExpr{Fun: tgt.expr, Lparen: call.Lparen, Args: call.Args, Rparen: call.Rparen}
+	callees, _ := r.samePkgCallees(synth, imp, tgt.recvType)
+	var out []localTarget
+	for _, callee := range callees {
+		out = append(out, r.calleeReturnedTargets(callee, seen)...)
+	}
+	return out
+}
+
+func (r recvTypeResolver) calleeReturnedTargets(callee *checkFuncInfo, seen map[string]bool) []localTarget {
+	if callee == nil || callee.decl == nil || callee.decl.Body == nil {
+		return nil
+	}
+	return r.bodyReturnedTargets(callee, callee.decl.Body, calleeSigEnv(callee), seen)
+}
+
+func (r recvTypeResolver) bodyReturnedTargets(owner *checkFuncInfo, body *ast.BlockStmt, sigEnv *localEnv, seen map[string]bool) []localTarget {
+	retExprs := collectFuncReturnExprs(body)
+	if len(retExprs) == 0 {
+		return nil
+	}
+	if sigEnv == nil {
+		sigEnv = newLocalEnv()
+	}
+	subRes := recvTypeResolver{pkg: r.pkg, fn: owner, env: sigEnv}
+	var out []localTarget
+	for _, expr := range retExprs {
+		out = append(out, subRes.returnExprIterTargets(owner, expr, sigEnv, seen)...)
+	}
+	return out
+}
+
+func (r recvTypeResolver) returnExprIterTargets(owner *checkFuncInfo, expr ast.Expr, sigEnv *localEnv, seen map[string]bool) []localTarget {
+	switch x := unwrapCallFun(expr).(type) {
+	case *ast.FuncLit:
+		return []localTarget{{fn: x, closureEnv: sigEnv.clone(), closureFn: owner}}
+	case *ast.Ident:
+		if r.pkg.hasSamePkgFunc(owner.dir, x.Name) {
+			return []localTarget{{expr: x, imp: &owner.imports}}
+		}
+		return r.resolvePkgVarIterTargets(owner, x.Name, seen)
+	case *ast.SelectorExpr:
+		if callees, _ := r.samePkgCallees(&ast.CallExpr{Fun: x}, owner.imports, ""); len(callees) > 0 || isImportedPkgSelector(x, owner.imports) {
+			return []localTarget{{expr: x, imp: &owner.imports, recvType: r.inferExprType(x.X)}}
+		}
+	}
+	return nil
+}
+
+func collectFuncReturnExprs(body *ast.BlockStmt) []ast.Expr {
+	if body == nil {
+		return nil
+	}
+	var out []ast.Expr
+	ast.Inspect(body, func(n ast.Node) bool {
+		if _, ok := n.(*ast.FuncLit); ok {
+			return false
+		}
+		if ret, ok := n.(*ast.ReturnStmt); ok && len(ret.Results) == 1 {
+			out = append(out, ret.Results[0])
+			return false
+		}
+		return true
+	})
+	return out
+}
+
+func calleeSigEnv(fn *checkFuncInfo) *localEnv {
+	env := newLocalEnv()
+	if fn == nil || fn.decl == nil {
+		return env
+	}
+	seedFieldListTypes(env, fn.decl.Recv)
+	if fn.decl.Type != nil {
+		seedFieldListTypes(env, fn.decl.Type.Params)
+		seedFieldListTypes(env, fn.decl.Type.Results)
+	}
+	return env
+}
+
+func seedFieldListTypes(env *localEnv, fields *ast.FieldList) {
+	if fields == nil {
+		return
+	}
+	for _, f := range fields.List {
+		tname := recvTypeFromExpr(f.Type)
+		for _, nm := range f.Names {
+			if nm.Name == "_" {
+				continue
+			}
+			env.declare(nm.Name, localVal{})
+			setEnvVarType(env, nm.Name, tname, true)
+		}
+	}
+}
+
+func isImportedPkgSelector(sel *ast.SelectorExpr, imp importAliases) bool {
+	if sel == nil {
+		return false
+	}
+	id, ok := unwrapCallFun(sel.X).(*ast.Ident)
+	if !ok {
+		return false
+	}
+	_, isImp := imp.byAlias[id.Name]
+	return isImp
+}
+
+func rangeYieldFuncLit(s *ast.RangeStmt) *ast.FuncLit {
+	var fields []*ast.Field
+	if s.Tok == token.DEFINE {
+		if id, ok := s.Key.(*ast.Ident); ok && id.Name != "_" {
+			fields = append(fields, &ast.Field{Names: []*ast.Ident{id}})
+		}
+		if id, ok := s.Value.(*ast.Ident); ok && id.Name != "_" {
+			fields = append(fields, &ast.Field{Names: []*ast.Ident{id}})
+		}
+	}
+	return &ast.FuncLit{
+		Type: &ast.FuncType{Params: &ast.FieldList{List: fields}},
+		Body: s.Body,
+	}
+}
+
+func rangeIterCallAndCaptured(s *ast.RangeStmt, spec *rangeYieldSpec, evalRecv func(ast.Expr) localVal) (*ast.CallExpr, *callArgBindings) {
+	yieldFL := rangeYieldFuncLit(s)
+	yieldTarget := localTarget{fn: yieldFL, rangeYield: spec}
+	synth := &ast.CallExpr{Fun: s.X, Lparen: s.X.Pos(), Args: []ast.Expr{yieldFL}, Rparen: s.X.End()}
+	captured := &callArgBindings{args: []localVal{{targets: []localTarget{yieldTarget}}}}
+	if sel, ok := unwrapCallFun(s.X).(*ast.SelectorExpr); ok && evalRecv != nil {
+		captured.recv = []localVal{evalRecv(sel.X)}
+	}
+	return synth, captured
+}
+
+func assignRangeYieldArgs(env *localEnv, s *ast.RangeStmt, argVals []localVal) {
+	if env == nil || s == nil || s.Tok != token.ASSIGN {
+		return
+	}
+	for i, expr := range []ast.Expr{s.Key, s.Value} {
+		id, ok := expr.(*ast.Ident)
+		if !ok || id.Name == "_" {
+			continue
+		}
+		var val localVal
+		if i < len(argVals) {
+			val = argVals[i]
+		}
+		env.assign(id.Name, val)
+		setEnvVarType(env, id.Name, "", false)
+	}
 }
 
 type localFrame struct {
@@ -6655,6 +7034,15 @@ func (w *lockWalker) walkRangeStmt(label string, s *ast.RangeStmt, held map[stri
 	w.inspectExprCalls(s.X, held, defers, stack)
 	w.pushEnv()
 	defer w.popEnv()
+	if iterTargets := w.recvResolver().resolveRangeIterTargets(s.X); len(iterTargets) > 0 {
+		invoked := false
+		spec := &rangeYieldSpec{stmt: s, label: label, invoked: &invoked, lockDefers: defers}
+		synth, captured := rangeIterCallAndCaptured(s, spec, w.evalRHSBinding)
+		w.evalTargetsCall(synth, iterTargets, captured, held, stack)
+		if invoked {
+			return
+		}
+	}
 	if s.Tok == token.DEFINE {
 		w.bindRangeIdents(s, true)
 	}
@@ -6861,6 +7249,10 @@ func (w *lockWalker) evalRHSBinding(rhs ast.Expr) localVal {
 	}
 	if sel, ok := inner.(*ast.SelectorExpr); ok {
 		val.targets = []localTarget{w.selectorLocalTarget(sel)}
+		return val
+	}
+	if call, ok := inner.(*ast.CallExpr); ok {
+		val.targets = w.recvResolver().resolveCallReturnTargets(call)
 	}
 	return val
 }
@@ -6973,7 +7365,12 @@ func (w *lockWalker) walkFuncLit(tgt localTarget, args []ast.Expr, captured *cal
 		bindFieldListVals(w.env, fl.Type.Results, nil)
 	}
 	w.litStack[fl] = true
-	exit := w.walkFuncExitLocks(fl.Body, held, stack)
+	var exit map[string]int
+	if tgt.rangeYield != nil {
+		exit = w.walkRangeYieldLocks(tgt.rangeYield, argVals, held, stack)
+	} else {
+		exit = w.walkFuncExitLocks(fl.Body, held, stack)
+	}
 	delete(w.litStack, fl)
 	w.popEnv()
 	if swapped {
@@ -6981,6 +7378,32 @@ func (w *lockWalker) walkFuncLit(tgt localTarget, args []ast.Expr, captured *cal
 		w.env, w.fn = restoreClosureScope(tgt, prevEnv, updated), prevFn
 	}
 	return exit
+}
+
+func (w *lockWalker) walkRangeYieldLocks(spec *rangeYieldSpec, argVals []localVal, held map[string]int, stack map[*checkFuncInfo]bool) map[string]int {
+	*spec.invoked = true
+	assignRangeYieldArgs(w.env, spec.stmt, argVals)
+	target := w.pushTarget(spec.label, true)
+	defer w.popTarget()
+	defers := spec.lockDefers
+	if defers == nil {
+		defers = &deferStack{}
+	}
+	cur, stopped := w.walkBlockExited(spec.stmt.Body, held, defers, stack)
+	out := map[string]int{}
+	if !stopped {
+		mergeLockMap(out, cur)
+	}
+	if target.hasContinue {
+		mergeLockMap(out, target.continueHeld)
+	}
+	if target.hasBreak {
+		mergeLockMap(out, target.breakHeld)
+	}
+	if stopped && !target.hasContinue && !target.hasBreak {
+		mergeLockMap(out, cur)
+	}
+	return out
 }
 
 func (w *lockWalker) captureCallArgs(call *ast.CallExpr) *callArgBindings {

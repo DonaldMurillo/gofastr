@@ -5435,3 +5435,264 @@ func Outer() {
 	}
 	runCheckDSLCases(t, cases, scope)
 }
+
+func TestCheckDSLRangeOverFuncLockIterators(t *testing.T) {
+	scope := []string{"pkg/a/"}
+	for _, tc := range []struct {
+		name     string
+		src      string
+		wantFail bool
+	}{
+		{
+			name: "direct-range-iterator-fails",
+			src: `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func iterator(yield func(int) bool) {
+	emit()
+	yield(1)
+}
+func Start() {
+	mu.Lock()
+	for range iterator {}
+	mu.Unlock()
+}`,
+			wantFail: true,
+		},
+		{
+			name: "iterator-holds-lock-across-yield-fails",
+			src: `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func iterator(yield func(int) bool) {
+	mu.Lock()
+	defer mu.Unlock()
+	yield(1)
+}
+func Start() {
+	for range iterator {
+		emit()
+	}
+}`,
+			wantFail: true,
+		},
+		{
+			name: "inline-funclit-iterator-fails",
+			src: `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start() {
+	mu.Lock()
+	for range func(yield func(int) bool) { emit(); yield(1) } {}
+	mu.Unlock()
+}`,
+			wantFail: true,
+		},
+		{
+			name: "method-value-iterator-fails",
+			src: `package a
+import "sync"
+var mu sync.Mutex
+type Server struct{}
+func emit() {}
+func (s *Server) Iter(yield func(int) bool) {
+	emit()
+	yield(1)
+}
+func Start(s *Server) {
+	mu.Lock()
+	for range s.Iter {}
+	mu.Unlock()
+}`,
+			wantFail: true,
+		},
+		{
+			name: "factory-returned-iterator-fails",
+			src: `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func makeIter() func(func(int) bool) {
+	return func(yield func(int) bool) {
+		emit()
+		yield(1)
+	}
+}
+func Start() {
+	mu.Lock()
+	for range makeIter() {}
+	mu.Unlock()
+}`,
+			wantFail: true,
+		},
+		{
+			name: "local-alias-to-factory-iterator-fails",
+			src: `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func makeIter() func(func(int) bool) {
+	return func(yield func(int) bool) {
+		emit()
+		yield(1)
+	}
+}
+func Start() {
+	it := makeIter()
+	mu.Lock()
+	for range it {}
+	mu.Unlock()
+}`,
+			wantFail: true,
+		},
+		{
+			name: "pkgvar-iterator-fails",
+			src: `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+var iterFn = func(yield func(int) bool) {
+	emit()
+	yield(1)
+}
+func Start() {
+	mu.Lock()
+	for range iterFn {}
+	mu.Unlock()
+}`,
+			wantFail: true,
+		},
+		{
+			name: "yielded-callback-under-lock-fails",
+			src: `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func iterCB(yield func(func()) bool) {
+	yield(emit)
+}
+func Start() {
+	mu.Lock()
+	for cb := range iterCB {
+		cb()
+	}
+	mu.Unlock()
+}`,
+			wantFail: true,
+		},
+		{
+			name: "defer-in-range-body-stays-function-scoped-fails",
+			src: `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func simpleIter(yield func(int) bool) {
+	yield(1)
+}
+func Start() {
+	for range simpleIter {
+		mu.Lock()
+		defer mu.Unlock()
+	}
+	emit()
+}`,
+			wantFail: true,
+		},
+		{
+			name: "slice-named-like-target-does-not-false-positive-passes",
+			src: `package a
+import "sync"
+var mu sync.Mutex
+func Start() {
+	emit := []int{1, 2}
+	mu.Lock()
+	for range emit {}
+	mu.Unlock()
+}`,
+			wantFail: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := evalSpecOnMap(t, map[string]string{"pkg/a/a.go": tc.src}, "no_call_under_lock(mu -> emit) func=Start", scope)
+			if tc.wantFail && len(got) == 0 {
+				t.Fatalf("%s unexpectedly passed", tc.name)
+			}
+			if !tc.wantFail && len(got) != 0 {
+				t.Fatalf("%s unexpectedly failed: %v", tc.name, got)
+			}
+		})
+	}
+}
+
+func TestCheckDSLRangeOverFuncOrderAndRequire(t *testing.T) {
+	scope := []string{"pkg/a/"}
+	cases := []checkDSLCase{
+		{
+			name: "call-order-iterator-calls-before-then-yield-passes",
+			expr: "call_order(init < run) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func init() {}
+func run() {}
+func iter(yield func(int) bool) {
+	init()
+	yield(1)
+}
+func Start() {
+	for range iter {
+		run()
+	}
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-iterator-yields-before-init-fails",
+			expr: "call_order(init < run) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func init() {}
+func run() {}
+func iter(yield func(int) bool) {
+	yield(1)
+	init()
+}
+func Start() {
+	for range iter {
+		run()
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-iterator-calls-after-before-init-fails",
+			expr: "call_order(init < run) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func init() {}
+func run() {}
+func iter(yield func(int) bool) {
+	run()
+	yield(1)
+}
+func Start() {
+	for range iter {}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "require-call-satisfied-inside-range-iterator-passes",
+			expr: "require_call(audit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func audit() {}
+func iter(yield func(int) bool) {
+	audit()
+	yield(1)
+}
+func Start() {
+	for range iter {}
+}`},
+			wantFail: false,
+		},
+	}
+	runCheckDSLCases(t, cases, scope)
+}
