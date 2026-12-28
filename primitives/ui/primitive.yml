@@ -87,7 +87,7 @@ invariants:
       - test: framework/ui.TestCompilerEmitsFieldVariables
   - id: option-variables-only-at-boundaries
     rule: "Component rules read the --fui-* option variables and never redeclare them (except ContentRow's fine-pointer document-root :root:has(.fui-content-row--dense) boundary, ui.layout/dense-on-the-document-root), and no rule styles a component through a descendant theme selector."
-    where: "--fui-(?:density|button|field)[a-z0-9-]*\\s*:|\\.cui-theme-"
+    where: "(?:^|[^(])--fui-(?:density|button|field)|\\.cui-theme-"
     judge: "Does this change declare a --fui-density, --fui-button or --fui-field option variable inside a component rule (outside :root theme or dense boundaries), or write a rule such as .cui-theme-x .fui-button?"
   - id: extra-attrs-serialize-sorted
     rule: serializeExtraAttrs writes attributes in sorted key order, so a string-built root renders the same bytes every time.

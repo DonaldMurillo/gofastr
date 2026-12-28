@@ -181,6 +181,11 @@ invariants:
       - test: internal/primitives.TestDiffRulesDetectsObligationAndWhereEdits
       - test: internal/primitives.TestWhereSiteSelectorFiltersAndSkipsComments
       - test: internal/primitives.TestLintRefuses
+  - id: where-selectors-reach-the-violation
+    rule: A where selector matches the code that would break its rule, not only the helper that keeps it, and a changed file that cannot be read, a deleted one included, keeps its question.
+    enforced_by:
+      - test: internal/primitives.TestWhereSelectorsReachTheViolation
+      - test: internal/primitives.TestWhereSelectorKeepsTheQuestionForADeletedFile
   - id: intent-graph-plan-and-compile-rule
     rule: PlanWork builds a deterministic Pass-1 IntentGraph that blocks import bans and forbidden patterns while respecting negations and read-only prompts, discovers cross-package sibling symbols, and CompileRule lowers English rules into live-verified canonical check or obligation YAML.
     enforced_by:
