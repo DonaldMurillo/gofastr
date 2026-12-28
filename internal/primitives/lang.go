@@ -3280,7 +3280,7 @@ func pyTopLevelItemSurface(lines, structLines []string, i, limit, baseIndent int
 		end = min(end, limit)
 		next := max(headerEnd, end-1)
 		bodyLines, structBody := pyClassBodyLines(lines, structLines, i, headerEnd, end)
-		items := pyClassSurfaceItems(m[2], header, decs, bodyLines, structBody, aliases)
+		items := pyClassSurfaceItems(m[2], prefixPyDecorators(decs, header), decs, bodyLines, structBody, aliases)
 		if strings.HasPrefix(m[2], "_") {
 			localDecls[m[2]] = append(localDecls[m[2]], items...)
 			return nil, next
@@ -3351,11 +3351,17 @@ func splitPyInlineSuite(rawTail, structTail string) ([]string, []string) {
 	return rawOut, structOut
 }
 
-func pyClassSurfaceItems(name, header string, decs, bodyLines, structBody []string, aliases map[string]string) []string {
+func pyClassSurfaceItems(name, headerItem string, decs, bodyLines, structBody []string, aliases map[string]string) []string {
 	var out []string
-	out = append(out, prefixPyDecorators(decs, header))
+	out = append(out, headerItem)
 	out = append(out, pyClassPublicMembers(name, bodyLines, structBody, aliases)...)
-	out = append(out, pyBodyFields(name, bodyLines, structBody, true, true)...)
+	opts := pyFieldOpts{
+		publicOnly:      true,
+		includeDefaults: true,
+		dataclassInit:   isPyDataclassWithInit(decs, structBody, aliases),
+		aliases:         aliases,
+	}
+	out = append(out, pyBodyFields(name, bodyLines, structBody, opts)...)
 	return out
 }
 
@@ -3650,7 +3656,7 @@ func pyClassMemberAt(className string, bodyLines, structBody []string, i, limit,
 		}
 		qual := className + "." + m[2]
 		subRaw, subStruct := pyClassBodyLines(bodyLines, structBody, i, headerEnd, end)
-		nested := pyClassSurfaceItems(qual, className+"."+prefixPyDecorators(decs, header), nil, subRaw, subStruct, aliases)
+		nested := pyClassSurfaceItems(qual, className+"."+prefixPyDecorators(decs, header), decs, subRaw, subStruct, aliases)
 		return nested, next
 	}
 	return nil, i
@@ -3822,18 +3828,25 @@ func pyClassFieldsStep(raw, st []string, i, end, baseIndent int) ([]string, int)
 	_, headerEnd, blockEnd := pyHeaderAndEnd(raw, st, i, baseIndent)
 	blockEnd = min(blockEnd, end)
 	bodyLines, structBody := pyClassBodyLines(raw, st, i, headerEnd, blockEnd)
-	out := pyBodyFields(m[2], bodyLines, structBody, false, false)
+	out := pyBodyFields(m[2], bodyLines, structBody, pyFieldOpts{})
 	if childIndent := pyFirstChildIndent(structBody, 0, len(structBody)); childIndent >= 0 {
 		out = append(out, pyClassFieldsRange(bodyLines, structBody, 0, len(bodyLines), childIndent)...)
 	}
 	return out, max(headerEnd, blockEnd-1)
 }
 
-func pyBodyFields(className string, bodyLines, structBody []string, publicOnly, includeDefaults bool) []string {
-	return pyBodyFieldsRange(className, bodyLines, structBody, 0, len(structBody), -1, publicOnly, includeDefaults)
+type pyFieldOpts struct {
+	publicOnly      bool
+	includeDefaults bool
+	dataclassInit   bool
+	aliases         map[string]string
 }
 
-func pyBodyFieldsRange(className string, raw, st []string, start, end, fieldIndent int, publicOnly, includeDefaults bool) []string {
+func pyBodyFields(className string, bodyLines, structBody []string, opts pyFieldOpts) []string {
+	return pyBodyFieldsRange(className, bodyLines, structBody, 0, len(structBody), -1, opts)
+}
+
+func pyBodyFieldsRange(className string, raw, st []string, start, end, fieldIndent int, opts pyFieldOpts) []string {
 	var out []string
 	for i := start; i < end; i++ {
 		trimmed := strings.TrimSpace(st[i])
@@ -3847,14 +3860,14 @@ func pyBodyFieldsRange(className string, raw, st []string, start, end, fieldInde
 		if ind != fieldIndent {
 			continue
 		}
-		items, nextIdx := pyBodyFieldsStep(className, raw, st, i, end, fieldIndent, trimmed, publicOnly, includeDefaults)
+		items, nextIdx := pyBodyFieldsStep(className, raw, st, i, end, fieldIndent, trimmed, opts)
 		out = append(out, items...)
 		i = nextIdx
 	}
 	return out
 }
 
-func pyBodyFieldsStep(className string, raw, st []string, i, end, fieldIndent int, trimmed string, publicOnly, includeDefaults bool) ([]string, int) {
+func pyBodyFieldsStep(className string, raw, st []string, i, end, fieldIndent int, trimmed string, opts pyFieldOpts) ([]string, int) {
 	if strings.HasPrefix(trimmed, "@") {
 		_, next := collectPyBalancedStmt(raw, st, i)
 		return nil, next
@@ -3866,40 +3879,193 @@ func pyBodyFieldsStep(className string, raw, st []string, i, end, fieldIndent in
 	if headerEnd, colonCol, ok := matchPySuiteHeader(st, i, end); ok {
 		var out []string
 		next := walkPySuiteBody(raw, st, end, fieldIndent, headerEnd, colonCol, func(subRaw, subSt []string, s, e, ind int) {
-			out = append(out, pyBodyFieldsRange(className, subRaw, subSt, s, e, ind, publicOnly, includeDefaults)...)
+			out = append(out, pyBodyFieldsRange(className, subRaw, subSt, s, e, ind, opts)...)
 		})
 		return out, next
 	}
-	entry, nextIdx := pyBodyFieldEntry(className, raw, st, i, trimmed, publicOnly, includeDefaults)
+	entry, nextIdx := pyBodyFieldEntry(className, raw, st, i, trimmed, opts)
 	if entry == "" {
 		return nil, nextIdx
 	}
 	return []string{entry}, nextIdx
 }
 
-func pyBodyFieldEntry(className string, bodyLines, structBody []string, i int, trimmed string, publicOnly, includeDefaults bool) (string, int) {
+func pyBodyFieldEntry(className string, bodyLines, structBody []string, i int, trimmed string, opts pyFieldOpts) (string, int) {
 	if fm := rePyField.FindStringSubmatch(trimmed); fm != nil && !slices.Contains(pyKWSkip, fm[1]) {
-		if publicOnly && strings.HasPrefix(fm[1], "_") {
-			_, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
-			return "", endIdx
-		}
-		if includeDefaults {
-			stmt, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
-			_, rest, _ := strings.Cut(stmt, ":")
-			return className + "." + fm[1] + ":" + normalizeAPISpace(rest, apiSpacePy), endIdx
-		}
-		if rawFM := rePyField.FindStringSubmatch(strings.TrimSpace(bodyLines[i])); rawFM != nil {
-			return className + "." + rawFM[1] + ":" + normalizeAPISpace(rawFM[2], apiSpacePy), i
-		}
-		return className + "." + fm[1] + ":" + normalizeAPISpace(fm[2], apiSpacePy), i
+		return pyAnnotatedFieldEntry(className, bodyLines, structBody, i, fm, opts)
 	}
-	if includeDefaults {
+	if opts.includeDefaults {
 		if m := rePyPubVar.FindStringSubmatch(trimmed); m != nil && !slices.Contains(pyKWSkip, m[1]) {
 			stmt, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
 			return className + "." + stmt, endIdx
 		}
 	}
 	return "", i
+}
+
+func pyAnnotatedFieldEntry(className string, bodyLines, structBody []string, i int, fm []string, opts pyFieldOpts) (string, int) {
+	if opts.publicOnly && strings.HasPrefix(fm[1], "_") {
+		stmt, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
+		if !isPyDataclassInitField(opts, stmt) {
+			return "", endIdx
+		}
+		_, rest, _ := strings.Cut(stmt, ":")
+		return className + "." + fm[1] + ":" + normalizeAPISpace(rest, apiSpacePy), endIdx
+	}
+	if opts.includeDefaults {
+		stmt, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
+		_, rest, _ := strings.Cut(stmt, ":")
+		return className + "." + fm[1] + ":" + normalizeAPISpace(rest, apiSpacePy), endIdx
+	}
+	if rawFM := rePyField.FindStringSubmatch(strings.TrimSpace(bodyLines[i])); rawFM != nil {
+		return className + "." + rawFM[1] + ":" + normalizeAPISpace(rawFM[2], apiSpacePy), i
+	}
+	return className + "." + fm[1] + ":" + normalizeAPISpace(fm[2], apiSpacePy), i
+}
+
+func isPyDataclassWithInit(decs, structBody []string, aliases map[string]string) bool {
+	hasDC := false
+	for _, dec := range decs {
+		name, args := splitPyDecoratorCall(dec)
+		resolved := resolvePyDecoratorName(name, aliases)
+		if resolved != "dataclass" && resolved != "dataclasses.dataclass" {
+			continue
+		}
+		if pyCallHasFalseKwarg(args, "init") {
+			return false
+		}
+		hasDC = true
+	}
+	return hasDC && !pyClassDefinesInit(structBody)
+}
+
+func splitPyDecoratorCall(dec string) (string, string) {
+	s := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(dec), "@"))
+	if idx := strings.IndexByte(s, '('); idx >= 0 {
+		return strings.TrimSpace(s[:idx]), s[idx:]
+	}
+	return s, ""
+}
+
+func pyClassDefinesInit(structBody []string) bool {
+	fieldIndent := -1
+	for _, line := range structBody {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		ind := leadingSpaces(line)
+		if fieldIndent < 0 {
+			fieldIndent = ind
+		}
+		if ind != fieldIndent {
+			continue
+		}
+		if _, name, ok := matchPyDef(line); ok && name == "__init__" {
+			return true
+		}
+	}
+	return false
+}
+
+func isPyDataclassInitField(opts pyFieldOpts, stmt string) bool {
+	if !opts.dataclassInit {
+		return false
+	}
+	ann, rhs, hasEq := splitPyFieldStmt(stmt)
+	if isPyClassVarType(ann, opts.aliases) {
+		return false
+	}
+	if hasEq && isPyFieldInitFalse(rhs, opts.aliases) {
+		return false
+	}
+	return true
+}
+
+func splitPyFieldStmt(stmt string) (string, string, bool) {
+	_, afterColon, ok := strings.Cut(stmt, ":")
+	if !ok {
+		return "", "", false
+	}
+	paren, bracket, brace := 0, 0, 0
+	for i := 0; i < len(afterColon); i++ {
+		switch afterColon[i] {
+		case '"', '\'':
+			i = skipPyQuotedEnd(afterColon, i)
+		case '=':
+			if paren == 0 && bracket == 0 && brace == 0 && (i+1 >= len(afterColon) || afterColon[i+1] != '=') {
+				return strings.TrimSpace(afterColon[:i]), strings.TrimSpace(afterColon[i+1:]), true
+			}
+		default:
+			updateRustDelims(afterColon[i], &paren, &bracket, &brace)
+		}
+	}
+	return strings.TrimSpace(afterColon), "", false
+}
+
+func isPyClassVarType(ann string, aliases map[string]string) bool {
+	s := strings.TrimSpace(ann)
+	if len(s) >= 2 && ((s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'')) {
+		s = strings.TrimSpace(s[1 : len(s)-1])
+	}
+	if idx := strings.IndexByte(s, '['); idx >= 0 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	resolved := resolvePyDecoratorName(s, aliases)
+	return resolved == "ClassVar" || resolved == "typing.ClassVar" || resolved == "typing_extensions.ClassVar"
+}
+
+func isPyFieldInitFalse(rhs string, aliases map[string]string) bool {
+	s := strings.TrimSpace(rhs)
+	idx := strings.IndexByte(s, '(')
+	if idx <= 0 {
+		return false
+	}
+	callee := resolvePyDecoratorName(strings.TrimSpace(s[:idx]), aliases)
+	if callee != "field" && callee != "dataclasses.field" {
+		return false
+	}
+	return pyCallHasFalseKwarg(s[idx:], "init")
+}
+
+func pyCallHasFalseKwarg(args, key string) bool {
+	inner := strings.TrimSpace(args)
+	if !strings.HasPrefix(inner, "(") || !strings.HasSuffix(inner, ")") {
+		return false
+	}
+	for _, part := range splitPyTopLevelComma(inner[1 : len(inner)-1]) {
+		k, v, ok := strings.Cut(part, "=")
+		if ok && strings.TrimSpace(k) == key && strings.TrimSpace(v) == "False" {
+			return true
+		}
+	}
+	return false
+}
+
+func splitPyTopLevelComma(s string) []string {
+	var parts []string
+	paren, bracket, brace, start := 0, 0, 0, 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '"', '\'':
+			i = skipPyQuotedEnd(s, i)
+		case ',':
+			if paren == 0 && bracket == 0 && brace == 0 {
+				parts = append(parts, s[start:i])
+				start = i + 1
+			}
+		default:
+			updateRustDelims(s[i], &paren, &bracket, &brace)
+		}
+	}
+	return append(parts, s[start:])
+}
+
+func skipPyQuotedEnd(s string, i int) int {
+	b := []byte(s)
+	if i+2 < len(b) && b[i+1] == b[i] && b[i+2] == b[i] {
+		return skipTripleQuoted(b, i, b[i]) - 1
+	}
+	return skipQuoted(b, i, b[i]) - 1
 }
 
 func leadingSpaces(line string) int {
