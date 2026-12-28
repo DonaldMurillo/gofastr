@@ -1193,19 +1193,26 @@ func structFieldsSignature(src []byte) string {
 			continue
 		}
 		for _, sp := range gd.Specs {
-			ts, ok := sp.(*ast.TypeSpec)
-			if !ok {
-				continue
+			if entry := structSpecFieldEntry(fset, sp); entry != "" {
+				items = append(items, entry)
 			}
-			st, ok := ts.Type.(*ast.StructType)
-			if !ok || st.Fields == nil {
-				continue
-			}
-			items = append(items, structFieldLines(fset, ts.Name.Name, st)...)
 		}
 	}
 	slices.Sort(items)
 	return strings.Join(items, "\n")
+}
+
+func structSpecFieldEntry(fset *token.FileSet, sp ast.Spec) string {
+	ts, ok := sp.(*ast.TypeSpec)
+	if !ok {
+		return ""
+	}
+	st, ok := ts.Type.(*ast.StructType)
+	if !ok || st.Fields == nil {
+		return ""
+	}
+	fields := structFieldLines(fset, ts.Name.Name, st)
+	return strings.Join(fields, "\n")
 }
 
 func structFieldLines(fset *token.FileSet, typeName string, st *ast.StructType) []string {

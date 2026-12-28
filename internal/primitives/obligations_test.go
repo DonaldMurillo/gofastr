@@ -631,3 +631,40 @@ func TestGoExportedAPIBuildConstraints(t *testing.T) {
 		})
 	}
 }
+
+func TestStructFieldsSignatureOrder(t *testing.T) {
+	cases := []struct {
+		name       string
+		before     string
+		after      string
+		wantChange bool
+	}{
+		{
+			name:       "reordered-fields-change",
+			before:     "package p\ntype Options struct { Host string; Port string }\n",
+			after:      "package p\ntype Options struct { Port string; Host string }\n",
+			wantChange: true,
+		},
+		{
+			name:       "reordered-grouped-field-names-change",
+			before:     "package p\ntype Pair struct { Host, Port string }\n",
+			after:      "package p\ntype Pair struct { Port, Host string }\n",
+			wantChange: true,
+		},
+		{
+			name:       "reordered-unrelated-structs-stable",
+			before:     "package p\ntype Alpha struct { X int }\ntype Beta struct { Y string }\n",
+			after:      "package p\ntype Beta struct { Y string }\ntype Alpha struct { X int }\n",
+			wantChange: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b := structFieldsSignature([]byte(tc.before))
+			a := structFieldsSignature([]byte(tc.after))
+			if (b != a) != tc.wantChange {
+				t.Fatalf("changed=%v, want %v\nbefore:\n%s\nafter:\n%s", b != a, tc.wantChange, b, a)
+			}
+		})
+	}
+}
