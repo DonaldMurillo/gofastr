@@ -67,9 +67,13 @@ func NewEncryptedFileStore(path string, key []byte) (*EncryptedFileStore, error)
 func DeriveKey(passphrase, salt []byte) []byte {
 	return pbkdf2.Key(passphrase, salt, 200_000, 32, sha256.New)
 }
+
+// OpenDir opens the store file creds.enc in dir, sealed with key.
 func OpenDir(dir string, key []byte) (*EncryptedFileStore, error) {
 	return NewEncryptedFileStore(filepath.Join(dir, "creds.enc"), key)
 }
+
+// MachineKey derives a 32-byte key from machine-stable inputs, for runs with no passphrase.
 func MachineKey(hostname string, extra []byte) []byte {
 	sum := sha256.Sum256(append([]byte("gofastr-harness-machine-key-v1\x00"+hostname+"\x00"), extra...))
 	return sum[:]

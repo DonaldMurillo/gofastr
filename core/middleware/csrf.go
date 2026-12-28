@@ -25,13 +25,30 @@ import (
 
 // CSRFConfig configures the signed double-submit-cookie CSRF middleware; on a secure request the cookie name gets the __Host- prefix unless NoHostPrefix is set.
 type CSRFConfig struct {
-	CookieName, HeaderName, CookiePath, FormField string
-	CookieSecure, NoHostPrefix                    bool
-	TrustedProxies                                []string
-	SecretKey                                     []byte
-	AdditionalKeys                                [][]byte
-	Skip                                          func(*http.Request) bool
-	MaxFormBytes                                  int64
+	CookieName string
+	HeaderName string
+	CookiePath string
+	// FormField is the form field read when the header is missing on a form-encoded request; default "_csrf".
+	FormField string
+
+	// CookieSecure marks the cookie Secure on every request, not only direct TLS or X-Forwarded-Proto: https from a trusted proxy.
+	CookieSecure bool
+	// NoHostPrefix keeps CookieName without the __Host- prefix on secure requests, for a CookiePath other than "/".
+	NoHostPrefix bool
+
+	// TrustedProxies lists peer IPs or CIDRs whose X-Forwarded-Proto: https
+	// header is honored; when empty, falls back to AppConfig.TrustedProxies on
+	// the request context (clientip.TrustedFrom) and trusts no proxy when
+	// neither is configured.
+	TrustedProxies []string
+	// SecretKey signs tokens; empty uses a per-process random key, which does not survive a restart or span replicas.
+	SecretKey []byte
+	// AdditionalKeys are also accepted when verifying, so SecretKey can rotate; new tokens are signed with SecretKey.
+	AdditionalKeys [][]byte
+	// Skip allows the middleware to be bypassed for specific requests.
+	Skip func(*http.Request) bool
+	// MaxFormBytes caps the form body read for FormField, answering 413 above it; zero or less means 1 MiB.
+	MaxFormBytes int64
 }
 
 const defaultCSRFMaxFormBytes int64 = 1 << 20

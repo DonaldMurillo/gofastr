@@ -30,10 +30,13 @@ import (
 
 // Server answers newline-delimited MCP JSON-RPC on an io.Reader/io.Writer pair, stdin and stdout by default.
 type Server struct {
-	Mux             *multiplex.Mux
-	Catalog         *resources.Catalog
-	IdentityClass   control.IdentityClass
-	RequiredToken   string
+	Mux     *multiplex.Mux
+	Catalog *resources.Catalog
+	// IdentityClass is the class every command from this connection carries; New sets IdentityAgent, and each HTTP POST the verified token's class.
+	IdentityClass control.IdentityClass
+	// RequiredToken, when set, must equal $GOFASTR_HARNESS_TOKEN or Serve refuses to start.
+	RequiredToken string
+	// Claims scope the sessions and commands this connection may use; nil allows all.
 	Claims          *auth.Claims
 	principal       ids.Principal
 	in              io.Reader

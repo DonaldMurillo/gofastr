@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -662,7 +663,7 @@ func TestTextDeltaWithEmbeddedNewlines(t *testing.T) {
 			t.Errorf("scrollback[%d] has CR/LF: %q", i, line)
 		}
 	}
-	if len(tui.scrollback) == 0 || !strings.HasPrefix(tui.scrollback[0], "← ") || !hasLine(tui.scrollback, "## Scaffolding") {
+	if len(tui.scrollback) == 0 || !strings.HasPrefix(tui.scrollback[0], "← ") || !slices.ContainsFunc(tui.scrollback, func(line string) bool { return strings.TrimSpace(line) == "## Scaffolding" }) {
 		t.Errorf("multiline text delta mismatch: %v", tui.scrollback)
 	}
 }
@@ -892,5 +893,18 @@ func TestSlashCommandsSplitBetweenLocalAndEngine(t *testing.T) {
 	}
 	if in, ok := rec.cmds[0].(control.SendInput); !ok || !strings.Contains(fmt.Sprint(in.Content), "/sessions:list") {
 		t.Fatalf("sent %#v, want SendInput", rec.cmds[0])
+	}
+}
+
+func TestSearchLeavesTheQuitKeysWorking(t *testing.T) {
+	tui := newBareTUI()
+	tui.handleKey([]byte{0x12})
+	if tui.handleKey([]byte{0x03}) || !tui.handleKey([]byte{0x03}) {
+		t.Error("with Ctrl-R search open, the second Ctrl-C should exit")
+	}
+	tui = newBareTUI()
+	tui.handleKey([]byte{0x12})
+	if !tui.handleKey([]byte{0x04}) {
+		t.Error("with Ctrl-R search open, Ctrl-D on an empty buffer should exit")
 	}
 }

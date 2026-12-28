@@ -426,8 +426,7 @@ func (t *TUI) handleKey(bs []byte) bool {
 	switch {
 	case hasModal:
 		t.modalKey(bs)
-	case searchOn && len(bs) == 1:
-		t.handleSearchKey(bs[0])
+	case searchOn && len(bs) == 1 && t.handleSearchKey(bs[0]):
 	case len(bs) == 1:
 		return t.handleSingleKey(bs[0])
 	case bs[0] == 0x1b:
@@ -440,27 +439,28 @@ func (t *TUI) handleKey(bs []byte) bool {
 	return false
 }
 
-func (t *TUI) handleSearchKey(c byte) {
+func (t *TUI) handleSearchKey(c byte) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	switch c {
 	case 0x1b:
 		t.searchActive, t.searchQuery, t.searchHits = false, "", nil
-		return
+		return true
 	case 0x0d:
 		t.searchActive = false
-		return
+		return true
 	case 0x7f, 0x08:
 		if len(t.searchQuery) > 0 {
 			t.searchQuery = t.searchQuery[:len(t.searchQuery)-1]
 		}
 	default:
-		if c < 32 || c == 0x7f {
-			return
+		if c < 32 {
+			return false
 		}
 		t.searchQuery += string(rune(c))
 	}
 	t.searchHits = searchScrollback(t.scrollback, t.searchQuery)
+	return true
 }
 
 func (t *TUI) handleSingleKey(c byte) bool {

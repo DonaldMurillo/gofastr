@@ -443,7 +443,7 @@ func TestTrimTieKeepsListedNewest(t *testing.T) {
 			for _, id := range []string{pfx + "a", pfx + "b"} {
 				r := rec(owner, id, "TASK_STATE_COMPLETED", ts)
 				r.CreatedAt = ts
-				_ = st.CreateTask(ctx, r)
+				mustOK(t, st.CreateTask(ctx, r))
 			}
 			if err := st.(RetentionTrimmer).TrimTerminalTasks(ctx, owner, RetentionTier{}, 1); err != nil {
 				t.Fatal(err)
@@ -465,7 +465,7 @@ func TestListOffsetWithoutLimit(t *testing.T) {
 			pfx, ts := fmt.Sprintf("off%d-", time.Now().UnixNano()), time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC)
 			owner := pfx + "alice"
 			for i, id := range []string{"t1", "t2", "t3"} {
-				_ = st.CreateTask(ctx, rec(owner, pfx+id, "TASK_STATE_COMPLETED", ts.Add(time.Duration(i)*time.Minute)))
+				mustOK(t, st.CreateTask(ctx, rec(owner, pfx+id, "TASK_STATE_COMPLETED", ts.Add(time.Duration(i)*time.Minute))))
 			}
 			if recs, _, err := st.ListTasks(ctx, owner, ListQuery{Offset: 1}); err != nil || len(recs) != 2 || recs[0].Task.ID != pfx+"t2" {
 				t.Fatalf("offset 1=%d err=%v", len(recs), err)
@@ -480,10 +480,10 @@ func checkTrimSweepsOrphans(t *testing.T, st Store) {
 	owner, live := pfx+"alice", pfx+"live"
 	_ = st.CreatePushConfig(ctx, &PushConfigRecord{Config: PushNotificationConfig{ID: "c-gone", TaskID: pfx + "gone", URL: "https://example.com/hook"}, Owner: owner, CreatedAt: time.Now().Add(-2 * orphanPushGrace)})
 	_ = st.CreatePushConfig(ctx, &PushConfigRecord{Config: PushNotificationConfig{ID: "c-new", TaskID: pfx + "sending", URL: "https://example.com/hook"}, Owner: owner})
-	_ = st.CreateTask(ctx, rec(owner, live, "TASK_STATE_WORKING", base))
+	mustOK(t, st.CreateTask(ctx, rec(owner, live, "TASK_STATE_WORKING", base)))
 	_ = st.CreatePushConfig(ctx, &PushConfigRecord{Config: PushNotificationConfig{ID: "c-live", TaskID: live, URL: "https://example.com/hook"}, Owner: owner})
 	for i, id := range []string{pfx + "t1", pfx + "t2"} {
-		_ = st.CreateTask(ctx, rec(owner, id, "TASK_STATE_COMPLETED", base.Add(time.Duration(i)*time.Minute)))
+		mustOK(t, st.CreateTask(ctx, rec(owner, id, "TASK_STATE_COMPLETED", base.Add(time.Duration(i)*time.Minute))))
 	}
 	if err := st.(RetentionTrimmer).TrimTerminalTasks(ctx, owner, RetentionTier{}, 1); err != nil {
 		t.Fatal(err)
@@ -507,7 +507,7 @@ func TestTrimSweepsOrphanPushConfigs(t *testing.T) {
 
 func TestMemoryUpdateNoAlias(t *testing.T) {
 	st, ctx := NewMemoryStore(), context.Background()
-	_ = st.CreateTask(ctx, rec("alice", "t1", "TASK_STATE_WORKING", t0))
+	mustOK(t, st.CreateTask(ctx, rec("alice", "t1", "TASK_STATE_WORKING", t0)))
 	r, _ := st.GetTask(ctx, "alice", "t1")
 	r.Task.Artifacts = []Artifact{{ArtifactID: "a1", Parts: []Part{TextPart("one")}}}
 	if err := st.UpdateTask(ctx, r); err != nil {
@@ -521,7 +521,7 @@ func TestMemoryUpdateNoAlias(t *testing.T) {
 
 func checkStoreTaskListingContract(t *testing.T, st Store, ctx context.Context, base time.Time) {
 	t.Helper()
-	_ = st.CreateTask(ctx, rec("bob", "b1", "TASK_STATE_WORKING", base.Add(5*time.Hour)))
+	mustOK(t, st.CreateTask(ctx, rec("bob", "b1", "TASK_STATE_WORKING", base.Add(5*time.Hour))))
 	for _, spec := range []struct {
 		id, ctxID, state string
 		ts               time.Time
@@ -532,7 +532,7 @@ func checkStoreTaskListingContract(t *testing.T, st Store, ctx context.Context, 
 	} {
 		r := rec("alice", spec.id, spec.state, spec.ts)
 		r.Task.ContextID = spec.ctxID
-		_ = st.CreateTask(ctx, r)
+		mustOK(t, st.CreateTask(ctx, r))
 	}
 	recs, total, err := st.ListTasks(ctx, "alice", ListQuery{})
 	if err != nil || total != 4 || recs[0].Task.ID != "t4" || recs[3].Task.ID != "t1" {
@@ -628,7 +628,7 @@ func TestStoreTablePrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = a.CreateTask(context.Background(), rec("alice", "t1", "TASK_STATE_COMPLETED", time.Now()))
+	mustOK(t, a.CreateTask(context.Background(), rec("alice", "t1", "TASK_STATE_COMPLETED", time.Now())))
 	if _, err := b.GetTask(context.Background(), "alice", "t1"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("prefixed stores share rows: %v", err)
 	}
@@ -747,7 +747,7 @@ func checkOwnerKeyDelimiterNoLeak(t *testing.T, st Store) {
 	const evil = "alice\x00t1"
 	ctx := context.Background()
 	seedAlice(t, st)
-	_ = st.CreateTask(ctx, rec(evil, "evil", "TASK_STATE_WORKING", t0.Add(time.Hour)))
+	mustOK(t, st.CreateTask(ctx, rec(evil, "evil", "TASK_STATE_WORKING", t0.Add(time.Hour))))
 	_ = st.CreatePushConfig(ctx, &PushConfigRecord{Config: PushNotificationConfig{ID: "pe", TaskID: "evil", URL: "https://h/x"}, Owner: evil, CreatedAt: t0})
 	if recs, total, err := st.ListTasks(ctx, "alice", ListQuery{}); err != nil || total != 1 || len(recs) != 1 || recs[0].Task.ID != "t1" {
 		t.Errorf("alice tasks leaked: %d/%d %v", len(recs), total, err)
@@ -793,7 +793,7 @@ func checkBackendErrorGeneric(t *testing.T, op string, seed func(Store) string, 
 func TestStoreBackendErrorsAreGeneric(t *testing.T) {
 	seed := func(inner Store, state string, withPush bool) string {
 		id := "t-" + state
-		_ = inner.CreateTask(context.Background(), rec("alice", id, state, t0))
+		mustOK(t, inner.CreateTask(context.Background(), rec("alice", id, state, t0)))
 		if withPush {
 			_ = inner.CreatePushConfig(context.Background(), &PushConfigRecord{Config: PushNotificationConfig{ID: "pc", TaskID: id, URL: "https://h/x"}, Owner: "alice", CreatedAt: t0})
 		}

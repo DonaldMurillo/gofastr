@@ -92,39 +92,69 @@ var (
 type (
 	attrs  = map[string]string
 	Config struct {
-		Width, Height      int
-		Label, DescribedBy string
-		Fallback           render.HTML
-		Draw               func(*Context)
-		Transition         time.Duration
-		Select             *Select
-		ID, Class          string
-		ExtraAttrs         html.Attrs
+
+		// Width and Height are the drawing's size in CSS pixels, the units Draw
+		// uses. Required. Each is at most 16384, and their product 16777216.
+		Width int
+		// Width and Height are the drawing's size in CSS pixels, the units Draw
+		// uses. Required. Each is at most 16384, and their product 16777216.
+		Height int
+
+		// Label says what the drawing shows, for screen readers and for readers without JavaScript. Required.
+		Label string
+		// DescribedBy is the id of an element that holds the drawing's data as text, such as a table.
+		DescribedBy string
+
+		// Fallback is shown instead of Label when JavaScript is off.
+		Fallback render.HTML
+		// Draw records the drawing. It runs once, during Render. Required.
+		Draw       func(*Context)
+		Transition time.Duration
+		Select     *Select
+		ID, Class  string
+		// ExtraAttrs go on the root <div>, less class, id and framework attributes.
+		ExtraAttrs html.Attrs
 	}
 	Call struct {
 		Name string
 		Args []any
 	}
 	Paint interface{ set(*Context, string) }
+	// Color is a CSS color. The constants name theme tokens, which follow the page's theme and color scheme.
 	Color string
 	Stop  struct {
 		At    float64
 		Color Color
 	}
+	// Gradient blends its stops along a line, between two circles or around a
+	// point. Reuse one value across calls: it is sent once.
 	Gradient struct {
 		coords []float64
 		stops  []Stop
 	}
+	// Family is a CSS font-family list, such as `"Exo 2", sans-serif`. A name
+	// with a digit or punctuation needs its quotes. The constants name the theme's
+	// fonts.
 	Family string
 	Font   struct {
-		Size   float64
+		// Size is in CSS pixels. Required.
+		Size float64
+		// Weight is 1 to 1000. 0 is 400.
 		Weight int
 		Italic bool
+		// Family defaults to BodyFont.
 		Family Family
 	}
+	// Shadow is the shadow behind each shape. The zero value draws none.
 	Shadow struct {
-		Color      Color
-		Blur, X, Y float64
+		Color Color
+
+		// Blur and the offsets X and Y are in CSS pixels; Transform and Scale do not change them.
+		Blur float64
+		// Blur and the offsets X and Y are in CSS pixels; Transform and Scale do not change them.
+		X float64
+		// Blur and the offsets X and Y are in CSS pixels; Transform and Scale do not change them.
+		Y float64
 	}
 	Turn      bool
 	Cap       string
@@ -140,11 +170,17 @@ type (
 		Baseline Baseline
 	}
 	Select struct {
+		// Label says what marking an area does, such as "Choose requests to list". Required.
 		Label  string
 		Action interactive.Action
-		Area   Rect
-		Ctx    context.Context
+		// Area is the area already marked, if any, cut to the drawing. Another one
+		// the server took from the reader goes when a new drawing replaces this one,
+		// unless the server says it here.
+		Area Rect
+		// Ctx resolves the text that tells a screen reader user the keys and where the box is; nil uses English.
+		Ctx context.Context
 	}
+	// Scale maps values from Min to Max onto pixels from From to To. To may be below From, as on a y axis.
 	Scale  struct{ Min, Max, From, To float64 }
 	column struct {
 		min, max float64
@@ -170,6 +206,12 @@ type (
 		Columns []column        `json:"cols,omitempty"`
 		Run     json.RawMessage `json:"run"`
 	}
+	// Context records drawing calls. Methods carry the browser's
+	// CanvasRenderingContext2D names, and its properties are Set methods.
+	//
+	// A number that is NaN or infinite drops its call, as in the browser, so a
+	// missing reading leaves no mark. A call the browser would refuse, such as a
+	// negative radius, panics.
 	Context struct {
 		id                         string
 		width, height              float64
@@ -323,33 +365,41 @@ func notNeg(method string, values ...float64) {
 	}
 }
 
-func (c *Context) Width() float64                           { return c.width }
-func (c *Context) Height() float64                          { return c.height }
-func (c *Context) Save()                                    { c.saved++; c.op("save") }
-func (c *Context) Translate(x, y float64)                   { c.op("translate nn", x, y) }
-func (c *Context) Rotate(angle float64)                     { c.op("rotate n", angle) }
-func (c *Context) Scale(x, y float64)                       { c.op("scale nn", x, y) }
-func (c *Context) Transform(a, b, e, d, x, y float64)       { c.op("transform nnnnnn", a, b, e, d, x, y) }
-func (c *Context) ResetTransform()                          { c.op("resetTransform") }
-func (c *Context) SetFillStyle(p Paint)                     { p.set(c, "fillStyle") }
-func (c *Context) SetStrokeStyle(p Paint)                   { p.set(c, "strokeStyle") }
-func (c *Context) SetLineWidth(w float64)                   { pos(c, "lineWidth", w) }
-func (c *Context) SetLineCap(v Cap)                         { word(c, "lineCap", caps, v) }
-func (c *Context) SetLineJoin(v Join)                       { word(c, "lineJoin", joins, v) }
-func (c *Context) SetMiterLimit(limit float64)              { pos(c, "miterLimit", limit) }
-func (c *Context) SetLineDashOffset(o float64)              { c.op("=lineDashOffset n", o) }
-func (c *Context) SetGlobalComposite(v Composite)           { word(c, "globalCompositeOperation", comp, v) }
-func (c *Context) SetTextAlign(v Align)                     { word(c, "textAlign", aligns, v) }
-func (c *Context) SetTextBaseline(v Baseline)               { word(c, "textBaseline", baselines, v) }
-func (c *Context) BeginPath()                               { c.op("beginPath") }
-func (c *Context) ClosePath()                               { c.op("closePath") }
-func (c *Context) MoveTo(x, y float64)                      { c.op("moveTo nn", x, y) }
-func (c *Context) LineTo(x, y float64)                      { c.op("lineTo nn", x, y) }
-func (c *Context) QuadraticCurveTo(a, b, x, y float64)      { c.op("quadraticCurveTo nnnn", a, b, x, y) }
-func (c *Context) Rect(x, y, w, h float64)                  { c.op("rect nnnn", x, y, w, h) }
-func (c *Context) Fill()                                    { c.op("fill") }
-func (c *Context) FillEvenOdd()                             { c.op("fill s", c.s("evenodd")) }
-func (c *Context) Stroke()                                  { c.op("stroke") }
+func (c *Context) Width() float64         { return c.width }
+func (c *Context) Height() float64        { return c.height }
+func (c *Context) Save()                  { c.saved++; c.op("save") }
+func (c *Context) Translate(x, y float64) { c.op("translate nn", x, y) }
+func (c *Context) Rotate(angle float64)   { c.op("rotate n", angle) }
+func (c *Context) Scale(x, y float64)     { c.op("scale nn", x, y) }
+
+// Transform multiplies the current transform by the matrix [m11 m21 dx; m12 m22 dy].
+func (c *Context) Transform(a, b, e, d, x, y float64) { c.op("transform nnnnnn", a, b, e, d, x, y) }
+func (c *Context) ResetTransform()                    { c.op("resetTransform") }
+func (c *Context) SetFillStyle(p Paint)               { p.set(c, "fillStyle") }
+func (c *Context) SetStrokeStyle(p Paint)             { p.set(c, "strokeStyle") }
+func (c *Context) SetLineWidth(w float64)             { pos(c, "lineWidth", w) }
+func (c *Context) SetLineCap(v Cap)                   { word(c, "lineCap", caps, v) }
+func (c *Context) SetLineJoin(v Join)                 { word(c, "lineJoin", joins, v) }
+
+// SetMiterLimit sets how far a miter join may reach, above 0.
+func (c *Context) SetMiterLimit(limit float64)         { pos(c, "miterLimit", limit) }
+func (c *Context) SetLineDashOffset(o float64)         { c.op("=lineDashOffset n", o) }
+func (c *Context) SetGlobalComposite(v Composite)      { word(c, "globalCompositeOperation", comp, v) }
+func (c *Context) SetTextAlign(v Align)                { word(c, "textAlign", aligns, v) }
+func (c *Context) SetTextBaseline(v Baseline)          { word(c, "textBaseline", baselines, v) }
+func (c *Context) BeginPath()                          { c.op("beginPath") }
+func (c *Context) ClosePath()                          { c.op("closePath") }
+func (c *Context) MoveTo(x, y float64)                 { c.op("moveTo nn", x, y) }
+func (c *Context) LineTo(x, y float64)                 { c.op("lineTo nn", x, y) }
+func (c *Context) QuadraticCurveTo(a, b, x, y float64) { c.op("quadraticCurveTo nnnn", a, b, x, y) }
+func (c *Context) Rect(x, y, w, h float64)             { c.op("rect nnnn", x, y, w, h) }
+func (c *Context) Fill()                               { c.op("fill") }
+
+// FillEvenOdd is Fill with the even-odd rule, so a shape inside another is a hole.
+func (c *Context) FillEvenOdd() { c.op("fill s", c.s("evenodd")) }
+func (c *Context) Stroke()      { c.op("stroke") }
+
+// Clip keeps what follows inside the path, until Restore.
 func (c *Context) Clip()                                    { c.op("clip") }
 func (c *Context) ClipEvenOdd()                             { c.op("clip s", c.s("evenodd")) }
 func (c *Context) FillRect(x, y, w, h float64)              { c.op("fillRect nnnn", x, y, w, h) }
@@ -358,6 +408,9 @@ func (c *Context) ClearRect(x, y, w, h float64)             { c.op("clearRect nn
 func (c *Context) FillText(t string, x, y float64)          { c.op("fillText snn", c.s(t), x, y) }
 func (c *Context) FillTextWithin(t string, x, y, w float64) { c.op("fillText snnn", c.s(t), x, y, w) }
 func (c *Context) StrokeText(t string, x, y float64)        { c.op("strokeText snn", c.s(t), x, y) }
+
+// DrawImage draws the image at src into a rectangle once it has loaded. A
+// URL html.Image would refuse draws nothing.
 func (c *Context) DrawImage(s string, x, y, w, h float64) {
 	c.op("drawImage innnn", c.img(s), x, y, w, h)
 }
@@ -371,6 +424,8 @@ func (c *Context) BezierCurveTo(a, b, e, d, x, y float64) {
 func (c *Context) DrawImageRect(s string, a, b Rect) {
 	c.op("drawImage innnnnnnn", c.img(s), a.X, a.Y, a.W, a.H, b.X, b.Y, b.W, b.H)
 }
+
+// Restore returns to the last Save. It panics when there is none.
 func (c *Context) Restore() {
 	if c.saved == 0 {
 		panic("canvas: Restore without a Save")
@@ -401,6 +456,8 @@ func (c *Context) SetShadow(s Shadow) {
 	c.op("=shadowOffsetX x", s.X)
 	c.op("=shadowOffsetY x", s.Y)
 }
+
+// Arc adds part of the circle around (x, y), from angle start to end in radians.
 func (c *Context) Arc(x, y, r, s, e float64, t Turn) {
 	notNeg("Arc", r)
 	c.arcOp("arc nnnnnk", t, s, e, x, y, r)
@@ -427,6 +484,10 @@ func (c *Context) RoundRect(x, y, w, h, r float64) {
 	notNeg("RoundRect", r)
 	c.op("roundRect nnnnn", x, y, w, h, r)
 }
+
+// FillCircles fills a circle of one radius at each (xs[i], ys[i]). It is
+// Arc and Fill for each point, sent in about 5 bytes a point. A point with a
+// NaN or infinite coordinate is left out. It starts a new path.
 func (c *Context) FillCircles(xs, ys []float64, r float64) {
 	notNeg("FillCircles", r)
 	c.points("FillCircles", "fillCircles ppn", xs, ys, r)
@@ -482,6 +543,10 @@ func (c *Context) over(b box, sig string, at ...float64) {
 		c.boxes = append(c.boxes, b)
 	}
 }
+
+// Label writes small, muted text at (x, y) as HTML over the drawing. Unlike
+// FillText it keeps its size when the canvas shrinks to fit a phone. Screen
+// readers skip it: Config.Label and DescribedBy say what the drawing shows.
 func (c *Context) Label(text string, x, y float64, align Align, baseline Baseline) {
 	a, ok := map[Align]string{AlignLeft: "", AlignCenter: " " + look.Style.CanvasLabelCenter(), AlignRight: " " + look.Style.CanvasLabelRight()}[align]
 	if !ok {
@@ -528,6 +593,10 @@ func (s *Select) render(cfg Config) render.HTML {
 		render.Tag("template", nil, interactive.OnSubmit(render.Tag("form", attrs{"hidden": ""}, fields...), s.Action)),
 	)
 }
+
+// SelectedArea reads the area a Select sent, in the drawing's CSS pixels. It is
+// the zero Rect when the reader cleared a box the server had. An area that is
+// missing, empty or not made of finite numbers is a 400.
 func SelectedArea(r *http.Request) (Rect, error) {
 	q := r.URL.Query()
 	if !slices.ContainsFunc(areaFields, func(k string) bool { return !q.Has(k) || q.Get(k) != "" }) {
@@ -587,6 +656,8 @@ func RadialGradient(a, b, r0, c, d, r1 float64, s ...Stop) *Gradient {
 	}
 	return grad("RadialGradient", s, a, b, r0, c, d, r1)
 }
+
+// Alpha returns the color at opacity a, held to 0 to 1. NaN is 0, so a missing reading leaves no mark.
 func (col Color) Alpha(a float64) Color {
 	if !(a > faintest) {
 		a = faintest

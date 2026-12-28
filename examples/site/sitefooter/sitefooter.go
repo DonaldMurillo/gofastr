@@ -16,9 +16,13 @@ type Column struct {
 }
 
 type Config struct {
-	Version, Tagline string
-	Columns          []Column
-	Bottom           []render.HTML
+
+	// Version is the release label beside the name ("dev", "v0.8.0").
+	Version string
+	Tagline string
+
+	Columns []Column
+	Bottom  []render.HTML
 }
 
 func Render(cfg Config) render.HTML {

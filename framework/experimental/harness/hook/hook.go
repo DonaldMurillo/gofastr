@@ -36,9 +36,16 @@ type (
 	Event string
 	// Hook is one configured hook entry.
 	Hook struct {
-		Event                   Event
-		Command, SHA256, Source string
-		Timeout                 time.Duration
+		Event Event
+
+		// shell command, run via /bin/sh -c
+		Command string
+		SHA256  string
+		// Source is "user", "project" or "builtin"; a "project" hook needs Runner.AllowProjectHooks.
+		Source string
+
+		// 0 = use DefaultTimeout(Event); negative is rejected by Register
+		Timeout time.Duration
 	}
 	// Result is the outcome of running one hook.
 	Result struct {
@@ -64,6 +71,8 @@ type (
 // DefaultTimeout / New / Register / HooksFor / Run configure and execute lifecycle shell hooks.
 func DefaultTimeout(e Event) time.Duration { return cmp.Or(defaultTimeouts[e], 30*time.Second) }
 func New() *Runner                         { return &Runner{byEvent: map[Event][]Hook{}} }
+
+// Register adds a hook, errors on an empty Event or Command or a negative Timeout, and skips a "project" hook without error unless AllowProjectHooks is set.
 func (r *Runner) Register(h Hook) error {
 	if h.Event == "" || h.Command == "" {
 		return errors.New("hook: Event and Command are required")
@@ -84,6 +93,8 @@ func (r *Runner) HooksFor(e Event) []Hook {
 	defer r.mu.RUnlock()
 	return slices.Clone(r.byEvent[e])
 }
+
+// Run runs every hook for e in registration order and returns one Result per hook; the caller publishes HookTimeout and HookError events.
 func (r *Runner) Run(ctx context.Context, e Event, env []string) []Result {
 	hooks := r.HooksFor(e)
 	results := make([]Result, len(hooks))
@@ -149,6 +160,8 @@ func (r Result) Summary() string {
 		return fmt.Sprintf("hook %s ok in %s", r.Event, r.Duration)
 	}
 }
+
+// TrimOutput returns the first n bytes of Output, ellipsizing if cut.
 func (r Result) TrimOutput(n int) string {
 	if len(r.Output) <= n {
 		return r.Output

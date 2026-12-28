@@ -22,11 +22,28 @@ import (
 
 // Metric is one figure in the dashboard's strip: a count or a sum over an exposed entity.
 type Metric struct {
-	Label                                   i18n.Phrase
-	Entity, Agg, Field, Where, Format, View string
-	Icon                                    string
-	Detail                                  *Metric
-	Tone                                    ui.TrendDirection
+	// Label names the figure; a Detail's follows its value ("3 trialing").
+	Label i18n.Phrase
+
+	// Entity is an exposed entity's name. A Detail's defaults to its parent's.
+	Entity string
+	// Agg is "count" (or "") or "sum".
+	Agg string
+	// Field is the Int, Float or Decimal field a sum totals.
+	Field string
+	// Where narrows the rows in the list's query DSL. Empty takes every row.
+	Where string
+	// Format "money" prints a sum as currency.
+	Format string
+	// View is a key of the entity's Display.Views the figure links to. Empty links to the whole list.
+	View string
+
+	// Icon is a registered kit icon name, or "".
+	Icon string
+	// Detail is a second, smaller figure under the value; it takes no View, Icon or Detail of its own.
+	Detail *Metric
+	// Tone colours a Detail's line: ui.TrendUp good, ui.TrendDown bad, empty or ui.TrendFlat muted.
+	Tone ui.TrendDirection
 }
 
 const maxFigures = 6

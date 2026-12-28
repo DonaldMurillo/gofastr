@@ -63,6 +63,7 @@ func (m *Mux) RegisterEngine(e *engine.Engine) {
 	m.mu.Unlock()
 }
 
+// UnregisterEngine removes a session; it does not stop the engine.
 func (m *Mux) UnregisterEngine(session ids.SessionID) {
 	m.mu.Lock()
 	delete(m.engines, session)
@@ -83,6 +84,7 @@ func (m *Mux) EngineFor(session ids.SessionID) *engine.Engine {
 	return nil
 }
 
+// Attach adds a client to a session; it errors on an unknown session or a client already attached.
 func (m *Mux) Attach(session ids.SessionID, c control.Client) error {
 	st, ok := m.state(session)
 	if !ok {
@@ -97,6 +99,7 @@ func (m *Mux) Attach(session ids.SessionID, c control.Client) error {
 	return nil
 }
 
+// Detach removes a client from a session; the engine keeps running.
 func (m *Mux) Detach(session ids.SessionID, clientID ids.ClientID) {
 	if st, ok := m.state(session); ok {
 		st.clientsMu.Lock()

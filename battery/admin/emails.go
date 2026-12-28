@@ -19,7 +19,10 @@ import (
 
 // EmailPreview is one mail the Emails page renders with sample data.
 type EmailPreview struct {
-	Name   string
+	// Name is the mail's unique tab and URL key, 1–64 lowercase letters,
+	// digits, "-" or "_", starting with a letter or digit.
+	Name string
+	// Render builds the mail from sample data; it runs unelevated, and an error or a panic draws a generic notice.
 	Render func(ctx context.Context) (email.Email, error)
 }
 

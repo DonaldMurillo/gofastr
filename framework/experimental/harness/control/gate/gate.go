@@ -18,9 +18,12 @@ import (
 )
 
 const (
+	// MaxCommandBytes caps one command body, a POST on rest or mcpserver and a message on ws.
 	MaxCommandBytes = 4 << 20
-	Recheck         = 10 * time.Second
-	NoStore         = "no-store"
+	// Recheck is how often an open stream re-verifies its token.
+	Recheck = 10 * time.Second
+	// NoStore is the Cache-Control value every control-plane response carries.
+	NoStore = "no-store"
 )
 
 var (

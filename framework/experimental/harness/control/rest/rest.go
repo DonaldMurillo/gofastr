@@ -25,15 +25,23 @@ import (
 
 // Server is the HTTP+SSE control transport.
 type Server struct {
-	Mux                                    *multiplex.Mux
-	Catalog                                *resources.Catalog
-	Encoder                                *auth.Encoder
-	Revocations                            *auth.RevocationList
-	Features, AllowedHosts, AllowedOrigins []string
-	Seats                                  *control.SeatTable
-	SessionStore                           session.Store
-	handler                                http.Handler
-	recheck                                time.Duration
+	Mux         *multiplex.Mux
+	Catalog     *resources.Catalog
+	Encoder     *auth.Encoder
+	Revocations *auth.RevocationList
+
+	Features []string
+	// AllowedHosts are the exact Host headers admitted; empty admits any.
+	AllowedHosts []string
+	// AllowedOrigins are the exact browser Origins admitted; empty admits none.
+	AllowedOrigins []string
+
+	// Seats caps the /events streams per token; nil uses control.DefaultSeatTable.
+	Seats *control.SeatTable
+	// SessionStore, when set, serves GET /v1/sessions?past=true.
+	SessionStore session.Store
+	handler      http.Handler
+	recheck      time.Duration
 }
 type claimsKey struct{}
 

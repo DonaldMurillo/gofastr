@@ -29,10 +29,13 @@ type Dispatcher interface {
 func New(id ids.ClientID, class control.IdentityClass, bus *engine.Bus, mux Dispatcher) *Client {
 	return &Client{id: id, class: class, bus: bus, dispatcher: mux, closed: make(chan struct{})}
 }
-func (c *Client) ID() ids.ClientID                     { return c.id }
+func (c *Client) ID() ids.ClientID { return c.id }
+
+// Principal implements control.Client; an in-process client holds no token, so it is its own principal.
 func (c *Client) Principal() ids.Principal             { return ids.Principal(c.id) }
 func (c *Client) IdentityClass() control.IdentityClass { return c.class }
 
+// Subscribe implements control.Client; the channel closes when ctx ends or the Client closes.
 func (c *Client) Subscribe(ctx context.Context) <-chan control.EventEnvelope {
 	if c.bus == nil {
 		ch := make(chan control.EventEnvelope)
@@ -88,6 +91,7 @@ func (c *Client) Send(ctx context.Context, cmd control.Command) error {
 	return c.dispatcher.Dispatch(ctx, c, cmd)
 }
 
+// Close implements control.Client; later Sends return ErrClientClosed.
 func (c *Client) Close() error { c.closeOnce.Do(func() { close(c.closed) }); return nil }
 
 func (c *Client) IsClosed() bool {

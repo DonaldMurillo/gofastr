@@ -18,10 +18,11 @@ import (
 type Provider struct {
 	APIKey, BaseURL, Referer, Title string
 	HTTP                            *http.Client
-	ModelCatalogTTL                 time.Duration
-	mu                              sync.Mutex
-	cachedModels                    []provider.Model
-	catalogAt                       time.Time
+	// ModelCatalogTTL is how long a /models answer is cached; zero means one hour.
+	ModelCatalogTTL time.Duration
+	mu              sync.Mutex
+	cachedModels    []provider.Model
+	catalogAt       time.Time
 }
 
 func (p *Provider) Name() string { return "openrouter" }

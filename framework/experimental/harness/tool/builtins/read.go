@@ -12,7 +12,10 @@ import (
 )
 
 // Read returns a regular file's text, from an optional byte offset and up to an optional line count.
-type Read struct{ MaxBytes int64 }
+type Read struct {
+	// MaxBytes caps the bytes read; 0 means 1 MiB.
+	MaxBytes int64
+}
 
 func (Read) Name() string   { return "Read" }
 func (Read) Mutating() bool { return false }

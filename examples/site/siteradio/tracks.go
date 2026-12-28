@@ -41,6 +41,9 @@ func isHTTPURL(s string) bool {
 	return strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://")
 }
 
+// TrackURL resolves the site-relative (or external) URL for a track.
+// Root-relative /radio/... URLs are emitted on inert <source src="..."> tags so
+// GoFastr's static exporter automatically prefixes them with --export-base.
 func TrackURL(t Track) string {
 	if isHTTPURL(t.File) {
 		return t.File
@@ -95,6 +98,11 @@ func parseIconShapes(body string) []svgShape {
 	}
 }
 
+// ManifestJSON returns the lazy-loaded JSON catalog served at /radio/manifest.json.
+// Bundled track URLs are emitted relative to manifest.json so both root and
+// subpath (--export-base /gofastr) deployments resolve them without rewriting.
+// Vendored framework/ui/icons geometry is included as structured SVG shapes so
+// site-radio.js renders icons via createElementNS (100% Trusted Types safe).
 func ManifestJSON() []byte { return manifestJSON(Catalog()) }
 
 func manifestJSON(tracks []Track) []byte {
@@ -135,8 +143,14 @@ func mountManifest(r *router.Router, manifest []byte) {
 	}))
 }
 
+// Mount serves GoFastr FM audio at /radio/{file} with HTTP Range support plus
+// the lazy JSON manifest at /radio/manifest.json. When GOFASTR_RADIO_BASE_URL
+// is set, tracks are fetched once from upstream (e.g. a GitHub Release) and
+// cached on local disk; otherwise the embedded demo tracks in tracks/ are used.
 func Mount(r *router.Router) { MountWithCache(r, mustEnvCache()) }
 
+// MountWithCache mounts /radio/manifest.json and /radio/{file}, serving from
+// cache when non-nil or falling back to embedded demo tracks when nil.
 func MountWithCache(r *router.Router, cache *Cache) {
 	mountManifest(r, ManifestJSON())
 	mountTracks(r, cache)
@@ -174,7 +188,12 @@ func mountTracks(r *router.Router, cache *Cache) {
 	}))
 }
 
-func StaticExport() *ExportContributor                  { return StaticExportWithCache(mustEnvCache()) }
+// StaticExport returns a static.Contributor battery that writes /radio/manifest.json
+// and the catalog MP3 tracks into /radio/<file> during `site --export`. When
+// GOFASTR_RADIO_BASE_URL is set, tracks are fetched through the disk cache at
+// export time instead of reading embedded demo audio.
+func StaticExport() *ExportContributor { return StaticExportWithCache(mustEnvCache()) }
+
 func StaticExportWithCache(c *Cache) *ExportContributor { return &ExportContributor{cache: c} }
 
 type ExportContributor struct{ cache *Cache }

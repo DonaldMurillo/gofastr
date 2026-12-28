@@ -443,7 +443,7 @@ func TestRenderScreenE2E_BrandedRecoveryPaints(t *testing.T) {
 		chromedptest.Into(&shot, chromedp.FullScreenshot(640)))
 	wantEqual(t, strings.TrimSpace(heading), "This session has ended", "heading")
 	wantEqual(t, e2eEval[bool](t, ctx, `typeof window.__gofastr === 'object' && !!document.querySelector('script[src*="runtime.js"]')`), true, "runtime chrome")
-	_ = os.WriteFile("/tmp/gofastr-vis-recovery-screen.png", shot, 0o644)
+	mustNilErr(t, os.WriteFile("/tmp/gofastr-vis-recovery-screen.png", shot, 0o644))
 }
 
 // --- Owned styles & cross-shell CSP navigation ---

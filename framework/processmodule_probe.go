@@ -155,10 +155,15 @@ type SandboxOpts struct {
 
 // SandboxBackend is the per-OS confinement wrapper around a child exec.
 type SandboxBackend interface {
+	// Name is the stable backend identifier ("bwrap", "sandbox-exec", ...).
 	Name() string
+	// Available reports whether this backend can run on the current host.
 	Available() bool
+	// MissingReason says why an unavailable backend is unavailable.
 	MissingReason() string
+	// Wrap rewrites cmd in place to run under this backend's confinement, and errors when it cannot.
 	Wrap(cmd *exec.Cmd, opts SandboxOpts) error
+	// DeclaredProbes lists the probes this backend aims to enforce here.
 	DeclaredProbes() []ProbeID
 }
 

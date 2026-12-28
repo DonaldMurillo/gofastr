@@ -71,22 +71,33 @@ var (
 )
 
 type (
-	attrs  = map[string]string
+	attrs = map[string]string
+	// Config configures one board. ID and Label, its name for a screen reader, are required.
 	Config struct {
-		ID, Label     string
+
+		// ID is the same each time: the browser finds the reader's zoom and place by it.
+		ID    string
+		Label string
+
 		Nodes         []Node
 		Wires         []Wire
 		Move, Connect interactive.Action
-		Ctx           context.Context
-		Class         string
-		ExtraAttrs    html.Attrs
+		// Ctx is the request's context, which picks the language; nil uses English.
+		Ctx        context.Context
+		Class      string
+		ExtraAttrs html.Attrs
 	}
+	// Node is one box, with its left top corner at (X, Y). ID and Label are required.
 	Node struct {
-		ID, Label  string
+		ID string
+		// Label is its title and names its ports for a screen reader, so nodes need different ones.
+		Label string
+
 		Icon, Body render.HTML
 		X, Y       float64
 		In, Out    []Port
 	}
+	// Port is where a wire meets a node. The only port of a side needs no Label.
 	Port struct{ ID, Label string }
 	Wire struct {
 		From, Out, To, In string

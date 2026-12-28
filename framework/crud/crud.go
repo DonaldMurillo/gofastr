@@ -902,7 +902,7 @@ func (ch *CrudHandler) prepareHTTPWrite(w http.ResponseWriter, r *http.Request, 
 	return r, true
 }
 
-func (ch *CrudHandler) execHTTPWrite(w http.ResponseWriter, r *http.Request, status int, surface, eventType string, run writeRunner, writeFn func(ctx context.Context, ch *CrudHandler, body map[string]any) (map[string]any, error)) {
+func (ch *CrudHandler) execHTTPWrite(w http.ResponseWriter, r *http.Request, status int, surface, eventType string, mayStandAlone bool, writeFn func(ctx context.Context, ch *CrudHandler, body map[string]any) (map[string]any, error)) {
 	limitRequestBody(w, r)
 	body, savedFiles, err := ch.readRequestBody(r)
 	if err != nil {
@@ -913,7 +913,7 @@ func (ch *CrudHandler) execHTTPWrite(w http.ResponseWriter, r *http.Request, sta
 	var result map[string]any
 	var hidden bool
 	sent := sentKeys(body)
-	err = run(WithUploadedKeys(WithAuditRequest(r.Context(), r), savedFiles...), body, func(ctx context.Context, ch *CrudHandler) error {
+	err = ch.runWrite(WithUploadedKeys(WithAuditRequest(r.Context(), r), savedFiles...), mayStandAlone, body, func(ctx context.Context, ch *CrudHandler) error {
 		res, err := writeFn(ctx, ch, body)
 		if err != nil {
 			return err
@@ -941,7 +941,7 @@ func (ch *CrudHandler) Create() http.HandlerFunc {
 		if !ok {
 			return
 		}
-		ch.execHTTPWrite(w, r, http.StatusCreated, "create", event.EntityCreated, ch.runCreate, func(ctx context.Context, ch *CrudHandler, body map[string]any) (map[string]any, error) {
+		ch.execHTTPWrite(w, r, http.StatusCreated, "create", event.EntityCreated, true, func(ctx context.Context, ch *CrudHandler, body map[string]any) (map[string]any, error) {
 			return ch.doCreate(ctx, r, body)
 		})
 	}
@@ -960,7 +960,7 @@ func (ch *CrudHandler) Update() http.HandlerFunc {
 		if !ok {
 			return
 		}
-		ch.execHTTPWrite(w, r, http.StatusOK, "update", event.EntityUpdated, ch.runInTx, func(ctx context.Context, ch *CrudHandler, body map[string]any) (map[string]any, error) {
+		ch.execHTTPWrite(w, r, http.StatusOK, "update", event.EntityUpdated, false, func(ctx context.Context, ch *CrudHandler, body map[string]any) (map[string]any, error) {
 			return ch.doUpdate(ctx, r, id, body)
 		})
 	}

@@ -1205,27 +1205,27 @@ func TestShowRefusalLetsTheMessageCross(t *testing.T) {
 	}
 	t.Run("tool gate", func(t *testing.T) {
 		s := NewServer()
-		_ = s.RegisterTool("plan_tool", "", nil, noop, WithToolGate(refuse))
+		mustOK(t, s.RegisterTool("plan_tool", "", nil, noop, WithToolGate(refuse)))
 		assertRefusal(t, s, "tools/call", `{"name":"plan_tool"}`, ErrInvalidParams, msg)
 	})
 	t.Run("Gated handler", func(t *testing.T) {
 		s := NewServer()
-		_ = s.RegisterTool("plan_tool", "", gateOracleInputSchema, Gated(refuse, noop))
+		mustOK(t, s.RegisterTool("plan_tool", "", gateOracleInputSchema, Gated(refuse, noop)))
 		assertRefusal(t, s, "tools/call", `{"name":"plan_tool"}`, ErrInvalidParams, msg)
 	})
 	t.Run("resource gate", func(t *testing.T) {
 		s := NewServer()
-		_ = s.RegisterResource("app://plan.csv", "s", "text/csv", resFn, WithResourceGate(refuse))
+		mustOK(t, s.RegisterResource("app://plan.csv", "s", "text/csv", resFn, WithResourceGate(refuse)))
 		assertRefusal(t, s, "resources/read", `{"uri":"app://plan.csv"}`, ErrInvalidParams, msg)
 	})
 	t.Run("prompt gate", func(t *testing.T) {
 		s := NewServer()
-		_ = s.RegisterPrompt("plan_prompt", promptFn, WithPromptGate(refuse))
+		mustOK(t, s.RegisterPrompt("plan_prompt", promptFn, WithPromptGate(refuse)))
 		assertRefusal(t, s, "prompts/get", `{"name":"plan_prompt"}`, ErrInvalidParams, msg)
 	})
 	t.Run("own RPC error code", func(t *testing.T) {
 		s := NewServer()
-		_ = s.RegisterTool("plan_tool", "", nil, noop, WithToolGate(func(context.Context) error { return ShowRefusal(&RPCError{Code: -32001, Message: "sign in first"}) }))
+		mustOK(t, s.RegisterTool("plan_tool", "", nil, noop, WithToolGate(func(context.Context) error { return ShowRefusal(&RPCError{Code: -32001, Message: "sign in first"}) })))
 		assertRefusal(t, s, "tools/call", `{"name":"plan_tool"}`, -32001, "sign in first")
 	})
 }
@@ -1244,7 +1244,7 @@ func TestGateRPCErrorKeepsCode(t *testing.T) {
 	}
 	t.Run("tool gate", func(t *testing.T) {
 		s := NewServer()
-		_ = s.RegisterTool("t", "", nil, noop, WithToolGate(refuse))
+		mustOK(t, s.RegisterTool("t", "", nil, noop, WithToolGate(refuse)))
 		check(t, rpcErrCall(t, s, "tools/call", `{"name":"t"}`))
 	})
 	t.Run("server gate", func(t *testing.T) {
@@ -1254,7 +1254,7 @@ func TestGateRPCErrorKeepsCode(t *testing.T) {
 	})
 	t.Run("CallToolFor", func(t *testing.T) {
 		s := NewServer()
-		_ = s.RegisterTool("t", "", nil, noop)
+		mustOK(t, s.RegisterTool("t", "", nil, noop))
 		s.SetGate(refuse)
 		_, err := s.CallToolFor(context.Background(), "t", nil)
 		rpcErr, _ := err.(*RPCError)
@@ -1262,7 +1262,7 @@ func TestGateRPCErrorKeepsCode(t *testing.T) {
 	})
 	t.Run("Gated", func(t *testing.T) {
 		s := NewServer()
-		_ = s.RegisterTool("t", "", nil, Gated(refuse, noop))
+		mustOK(t, s.RegisterTool("t", "", nil, Gated(refuse, noop)))
 		check(t, rpcErrCall(t, s, "tools/call", `{"name":"t"}`))
 	})
 }
@@ -1317,9 +1317,9 @@ func TestDecorateKeepsGatesFirst(t *testing.T) {
 		}
 	}
 	s := NewServer()
-	_ = s.RegisterTool("allowed", "", gateOracleInputSchema, Decorate(Gated(allow("outer"), Gated(allow("inner"), handler)), decorate))
+	mustOK(t, s.RegisterTool("allowed", "", gateOracleInputSchema, Decorate(Gated(allow("outer"), Gated(allow("inner"), handler)), decorate)))
 	refused := Decorate(Gated(refuse, handler), decorate)
-	_ = s.RegisterTool("refused", "", gateOracleInputSchema, refused)
+	mustOK(t, s.RegisterTool("refused", "", gateOracleInputSchema, refused))
 
 	calls = nil
 	if got, err := s.CallTool(context.Background(), "allowed", map[string]any{"secret": "valid"}); err != nil || got != "ok" || !reflect.DeepEqual(calls, []string{"outer", "inner", "decoration", "handler"}) {
@@ -1344,8 +1344,8 @@ func TestDecorateKeepsGatesFirst(t *testing.T) {
 
 func checkGatedServerOrder(t *testing.T, s *Server, wrapped, denied ToolHandler, itemGate func(context.Context) error, calls *[]string) {
 	t.Helper()
-	_ = s.RegisterTool("allowed", "", gateOracleInputSchema, wrapped, WithToolGate(itemGate))
-	_ = s.RegisterTool("denied", "", gateOracleInputSchema, denied)
+	mustOK(t, s.RegisterTool("allowed", "", gateOracleInputSchema, wrapped, WithToolGate(itemGate)))
+	mustOK(t, s.RegisterTool("denied", "", gateOracleInputSchema, denied))
 	*calls = nil
 	var rpc *RPCError
 	if _, err := s.CallTool(context.Background(), "allowed", map[string]any{}); !errors.As(err, &rpc) || rpc.Code != ErrInvalidParams || !reflect.DeepEqual(*calls, []string{"item", "outer", "inner"}) {
@@ -1385,7 +1385,7 @@ func TestGatedValidationOrderAndIdentity(t *testing.T) {
 func TestGatedToolOptionReplacement(t *testing.T) {
 	s := NewServer()
 	rep := Gated(func(context.Context) error { return errors.New("hidden") }, func(context.Context, map[string]any) (any, error) { t.Fatal("refused handler ran"); return nil, nil })
-	_ = s.RegisterTool("replaced", "", gateOracleInputSchema, func(context.Context, map[string]any) (any, error) { t.Fatal("original handler ran"); return nil, nil }, func(tool *Tool) { tool.Handler = rep })
+	mustOK(t, s.RegisterTool("replaced", "", gateOracleInputSchema, func(context.Context, map[string]any) (any, error) { t.Fatal("original handler ran"); return nil, nil }, func(tool *Tool) { tool.Handler = rep }))
 	var rpc *RPCError
 	if _, err := s.CallTool(context.Background(), "replaced", map[string]any{"secret": "valid"}); !errors.As(err, &rpc) || rpc.Code != ErrInvalidParams || rpc.Message != `tool "replaced" not found` {
 		t.Fatalf("got %v", err)
@@ -1673,14 +1673,14 @@ func TestGateRevokedMidStreamStopsDelivery(t *testing.T) {
 
 	revoked.Store(false)
 	var allowUpdates atomic.Bool
-	_ = s.RegisterResource("secret://flip", "Flip", "text/csv",
+	mustOK(t, s.RegisterResource("secret://flip", "Flip", "text/csv",
 		func(context.Context) (ResourceContents, error) { return ResourceContents{Text: "x"}, nil },
 		WithResourceGate(func(context.Context) error {
 			if !allowUpdates.Load() {
 				return errors.New("updates denied")
 			}
 			return nil
-		}))
+		})))
 	expectNoSSE(t, events, "gated RegisterResource")
 	postMCP(t, ts, true, `{"jsonrpc":"2.0","id":2,"method":"resources/subscribe","params":{"uri":"secret://flip"}}`)
 	s.NotifyResourceUpdated("secret://flip")
@@ -1695,11 +1695,11 @@ func TestGateRevokedMidStreamStopsDelivery(t *testing.T) {
 func TestHintsAndMetaNeverBypassGates(t *testing.T) {
 	var calls atomic.Int32
 	s := NewServer()
-	_ = s.RegisterTool("ro_secret", "Read-only secret", map[string]any{"type": "object"},
+	mustOK(t, s.RegisterTool("ro_secret", "Read-only secret", map[string]any{"type": "object"},
 		func(context.Context, map[string]any) (any, error) { calls.Add(1); return "secret", nil },
 		WithToolGate(requireUser),
 		WithAnnotations(Annotations{ReadOnlyHint: Bool(true), DestructiveHint: Bool(false), IdempotentHint: Bool(true), OpenWorldHint: Bool(false)}),
-		WithToolMeta(map[string]any{"audience": []string{"public"}}))
+		WithToolMeta(map[string]any{"audience": []string{"public"}})))
 	for _, p := range []string{
 		`{"name":"ro_secret","_meta":{"openai/subject":"admin","role":"admin","audience":"public"}}`,
 		`{"name":"ro_secret","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","openai/subject":"admin"}}`,
@@ -1806,7 +1806,7 @@ func TestCallGatePanicRedScrubbed(t *testing.T) {
 	sink := &scrubtest.Sink{}
 	scrubtest.InstallDefault(t, sink)
 	s := NewServer()
-	_ = s.RegisterTool("ping", "probe", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) { return "ok", nil })
+	mustOK(t, s.RegisterTool("ping", "probe", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) { return "ok", nil }))
 	s.SetCallGate(func(string) error { panic("boom \x1b]0;pwned \u202e and \u009bCSI") })
 	if _, err := s.CallTool(context.Background(), "ping", nil); err == nil {
 		t.Fatal("panicking call gate allowed call")
@@ -1837,11 +1837,11 @@ func TestPanickingGateFailsClosedEverywhere(t *testing.T) {
 	t.Run("resources/read", func(t *testing.T) {
 		s := NewServer()
 		ran := false
-		_ = s.RegisterResource("gate://x", "X", "text/plain", func(context.Context) (ResourceContents, error) {
+		mustOK(t, s.RegisterResource("gate://x", "X", "text/plain", func(context.Context) (ResourceContents, error) {
 			ran = true
 			return ResourceContents{Text: "secret"}, nil
 		},
-			WithResourceGate(func(context.Context) error { panic("gate boom") }))
+			WithResourceGate(func(context.Context) error { panic("gate boom") })))
 		if got := rpcErrCall(t, s, "resources/read", `{"uri":"gate://x"}`); got.Code != ErrResourceNotFound || got.Message != `resource "gate://x" not found` || ran {
 			t.Fatalf("got %+v ran=%v", got, ran)
 		}
@@ -1861,8 +1861,8 @@ func TestToolGatePanicBecomesInternalError(t *testing.T) {
 	const panicSecret = "super-secret-gate-detail"
 	s := NewServer()
 	ran := false
-	_ = s.RegisterTool("t", "d", nil, func(context.Context, map[string]any) (any, error) { ran = true; return "ok", nil },
-		WithToolGate(func(context.Context) error { panic(panicSecret) }))
+	mustOK(t, s.RegisterTool("t", "d", nil, func(context.Context, map[string]any) (any, error) { ran = true; return "ok", nil },
+		WithToolGate(func(context.Context) error { panic(panicSecret) })))
 	got := rpcErrCall(t, s, "tools/call", `{"name":"t"}`)
 	if got.Code != ErrInvalidParams || strings.Contains(got.Message, panicSecret) || ran {
 		t.Fatalf("got %+v ran=%v", got, ran)
@@ -2007,9 +2007,9 @@ func TestCallbackErrorAnswersAlikeOnEveryMethod(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := NewServer()
-			_ = s.RegisterTool("x", "", nil, func(context.Context, map[string]any) (any, error) { return nil, tc.err() })
-			_ = s.RegisterPrompt("x", func(context.Context, map[string]string) ([]PromptMessage, error) { return nil, tc.err() })
-			_ = s.RegisterResource("r://x", "x", "text/plain", func(context.Context) (ResourceContents, error) { return ResourceContents{}, tc.err() })
+			mustOK(t, s.RegisterTool("x", "", nil, func(context.Context, map[string]any) (any, error) { return nil, tc.err() }))
+			mustOK(t, s.RegisterPrompt("x", func(context.Context, map[string]string) ([]PromptMessage, error) { return nil, tc.err() }))
+			mustOK(t, s.RegisterResource("r://x", "x", "text/plain", func(context.Context) (ResourceContents, error) { return ResourceContents{}, tc.err() }))
 			assertCallbackErrorShape(t, s, tc.code, tc.message, tc.httpCode)
 		})
 	}
@@ -2018,10 +2018,10 @@ func TestCallbackErrorAnswersAlikeOnEveryMethod(t *testing.T) {
 func TestPlainHandlerErrorNotEchoed(t *testing.T) {
 	const secret = "open /srv/app/prod.yaml: permission denied (driver: pq: password authentication failed for user \"app\")"
 	s := NewServer()
-	_ = s.RegisterTool("leaky", "", nil, func(context.Context, map[string]any) (any, error) { return nil, errPlainForTest(secret) })
-	_ = s.RegisterTool("deliberate", "", nil, func(context.Context, map[string]any) (any, error) {
+	mustOK(t, s.RegisterTool("leaky", "", nil, func(context.Context, map[string]any) (any, error) { return nil, errPlainForTest(secret) }))
+	mustOK(t, s.RegisterTool("deliberate", "", nil, func(context.Context, map[string]any) (any, error) {
 		return nil, &RPCError{Code: ErrInternalError, Message: "region at capacity, retry later"}
-	})
+	}))
 	assertNoneIn(t, rpcErrCall(t, s, "tools/call", `{"name":"leaky"}`).Message, secret)
 	if got := rpcErrCall(t, s, "tools/call", `{"name":"deliberate"}`).Message; got != "region at capacity, retry later" {
 		t.Errorf("deliberate = %q", got)
@@ -2031,14 +2031,14 @@ func TestPlainHandlerErrorNotEchoed(t *testing.T) {
 func TestPromptResourceRedErrorLeak(t *testing.T) {
 	const secret = "open /srv/app/prod.yaml: permission denied (driver: pq: password auth failed)"
 	s := NewServer()
-	_ = s.RegisterPrompt("leaky", func(context.Context, map[string]string) ([]PromptMessage, error) { return nil, errPlainForTest(secret) })
-	_ = s.RegisterPrompt("deliberate", func(context.Context, map[string]string) ([]PromptMessage, error) {
+	mustOK(t, s.RegisterPrompt("leaky", func(context.Context, map[string]string) ([]PromptMessage, error) { return nil, errPlainForTest(secret) }))
+	mustOK(t, s.RegisterPrompt("deliberate", func(context.Context, map[string]string) ([]PromptMessage, error) {
 		return nil, &RPCError{Code: ErrInternalError, Message: "region at capacity, retry later"}
-	})
-	_ = s.RegisterResource("ui://leaky", "Leaky", "text/plain", func(context.Context) (ResourceContents, error) { return ResourceContents{}, errPlainForTest(secret) })
-	_ = s.RegisterResource("ui://deliberate", "Deliberate", "text/plain", func(context.Context) (ResourceContents, error) {
+	}))
+	mustOK(t, s.RegisterResource("ui://leaky", "Leaky", "text/plain", func(context.Context) (ResourceContents, error) { return ResourceContents{}, errPlainForTest(secret) }))
+	mustOK(t, s.RegisterResource("ui://deliberate", "Deliberate", "text/plain", func(context.Context) (ResourceContents, error) {
 		return ResourceContents{}, &RPCError{Code: ErrInternalError, Message: "region at capacity, retry later"}
-	})
+	}))
 	for _, tc := range []struct{ method, params, want string }{
 		{"prompts/get", `{"name":"leaky"}`, ""},
 		{"prompts/get", `{"name":"deliberate"}`, "region at capacity, retry later"},
@@ -2056,10 +2056,10 @@ func TestPromptResourceRedErrorLeak(t *testing.T) {
 func TestPromptGetRedPlainErrGeneric(t *testing.T) {
 	const secret = "open /etc/kiln/prod.key: no such file (driver: pq: password auth failed)"
 	s := NewServer()
-	_ = s.RegisterPrompt("leaky2", func(context.Context, map[string]string) ([]PromptMessage, error) { return nil, errPlainForTest(secret) })
-	_ = s.RegisterPrompt("deliberate2", func(context.Context, map[string]string) ([]PromptMessage, error) {
+	mustOK(t, s.RegisterPrompt("leaky2", func(context.Context, map[string]string) ([]PromptMessage, error) { return nil, errPlainForTest(secret) }))
+	mustOK(t, s.RegisterPrompt("deliberate2", func(context.Context, map[string]string) ([]PromptMessage, error) {
 		return nil, &RPCError{Code: ErrInternalError, Message: "region at capacity, retry later"}
-	})
+	}))
 	if resp := callPromptsGet(t, s, context.Background(), `{"name":"leaky2"}`); resp.Error == nil || strings.Contains(resp.Error.Message, secret) {
 		t.Errorf("leaky2 = %+v", resp.Error)
 	}
@@ -2086,7 +2086,7 @@ func TestToolCallsKeepTypedClientRefusals(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := NewServer()
-			_ = s.RegisterTool("echo", "Echo", map[string]any{"type": "object"}, handler.ToolAdapter(handler.Handler[input, string](func(context.Context, input) (string, error) { return "", tc.err })))
+			mustOK(t, s.RegisterTool("echo", "Echo", map[string]any{"type": "object"}, handler.ToolAdapter(handler.Handler[input, string](func(context.Context, input) (string, error) { return "", tc.err }))))
 			resp := callTool(t, s, "echo", tc.args)
 			if resp.Error == nil || resp.Error.Code != tc.code || strings.Contains(resp.Error.Message, "private") {
 				t.Fatalf("error = %+v, want code %d", resp.Error, tc.code)
@@ -2108,10 +2108,10 @@ func TestCallToolAdapterAcceptsNativeNumbers(t *testing.T) {
 		ID   string `path:"id" json:"-"`
 	}
 	s := NewServer()
-	_ = s.RegisterTool("native_numbers", "Native", map[string]any{
+	mustOK(t, s.RegisterTool("native_numbers", "Native", map[string]any{
 		"type":       "object",
 		"properties": map[string]any{"page": map[string]any{"type": "number"}, "id": map[string]any{"type": "number"}},
-	}, handler.ToolAdapter(handler.Handler[input, input](func(_ context.Context, v input) (input, error) { return v, nil })))
+	}, handler.ToolAdapter(handler.Handler[input, input](func(_ context.Context, v input) (input, error) { return v, nil }))))
 	for _, tc := range []struct {
 		name  string
 		value any
@@ -2133,9 +2133,9 @@ func TestCallToolAdapterAcceptsNativeNumbers(t *testing.T) {
 
 func TestToolCallsKeepUnphrasedClientRefusals(t *testing.T) {
 	s := NewServer()
-	_ = s.RegisterTool("unphrased", "Unphrased", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) {
+	mustOK(t, s.RegisterTool("unphrased", "Unphrased", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) {
 		return nil, fmt.Errorf("private wrapper: %w", handler.Errorf(422, "public caller message"))
-	})
+	}))
 	got := rpcErrCall(t, s, "tools/call", `{"name":"unphrased","arguments":{}}`)
 	data, ok := got.Data.(map[string]any)
 	if got.Code != ErrInvalidParams || got.Message != "public caller message" || !ok || data["code"] != 422 {
@@ -2160,7 +2160,7 @@ func TestToolPanicBecomesRPCError(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := NewServer()
-			_ = s.RegisterTool("t", "", nil, tc.handler)
+			mustOK(t, s.RegisterTool("t", "", nil, tc.handler))
 			res, err := s.callTool(context.Background(), "t", map[string]any{"id": 123})
 			if tc.name == "happy" {
 				if err != nil || res != "ok" {
@@ -2179,7 +2179,7 @@ func TestToolPanicBecomesRPCError(t *testing.T) {
 func TestParamsTypeConfusionRefused(t *testing.T) {
 	s := NewServer()
 	mustRegisterOpen(t, s, "t")
-	_ = s.RegisterPrompt("p", noopPrompt)
+	mustOK(t, s.RegisterPrompt("p", noopPrompt))
 	for _, c := range []struct{ method, params string }{
 		{"tools/call", `{"name":5}`}, {"tools/call", `{"name":{"a":1}}`}, {"prompts/get", `{"name":true}`}, {"prompts/get", `{"name":["p"]}`},
 		{"tools/call", `{"name":"t","arguments":"flat"}`}, {"tools/call", `{"name":"t","arguments":[1,2]}`},
@@ -2197,5 +2197,12 @@ func TestListHugePageSizeDoesNotOverflow(t *testing.T) {
 	s := &Server{listPageSize: math.MaxInt}
 	if p, c := pageList(s, "tools/list", []int{1, 2, 3}, 1); len(p) != 2 || c != "" {
 		t.Fatalf("page=%v cursor=%q", p, c)
+	}
+}
+
+func mustOK(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

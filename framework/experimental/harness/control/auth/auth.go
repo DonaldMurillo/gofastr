@@ -33,6 +33,7 @@ type Claims struct {
 }
 
 const (
+	// VerCurrent is the claim set version this binary issues and the only one it verifies.
 	VerCurrent = 1
 	defaultTTL = 24 * time.Hour
 )
@@ -43,12 +44,17 @@ var (
 	knownCriticalClaims = []string{"sessions", "commands", "identity_class", "exp", "nbf", "can_mint"}
 )
 
+// AllowsCommand reports whether the token may send the command kind; an empty Commands allows any.
 func (c Claims) AllowsCommand(kind string) bool {
 	return len(c.Commands) == 0 || slices.Contains(c.Commands, kind)
 }
+
+// AllowsSession reports whether the token may drive the session; an empty Sessions allows any.
 func (c Claims) AllowsSession(s ids.SessionID) bool {
 	return len(c.Sessions) == 0 || slices.Contains(c.Sessions, s)
 }
+
+// Expired reports whether the token is past its exp at the given time.
 func (c Claims) Expired(now time.Time) bool { return now.Unix() >= c.ExpiresAt }
 
 func (c Claims) withDefaults(now time.Time) Claims {
@@ -78,6 +84,7 @@ func (c Claims) Authorize(kind string, sess ids.SessionID) error {
 // Encoder signs and verifies claim sets under one HMAC secret.
 type Encoder struct{ secret []byte }
 
+// NewEncoder returns an Encoder over a copy of secret; it panics on a secret under 32 bytes.
 func NewEncoder(secret []byte) *Encoder {
 	if len(secret) < 32 {
 		panic("auth: secret must be at least 32 bytes")
@@ -91,6 +98,7 @@ func GenerateSecret() ([]byte, error) {
 	return b, err
 }
 
+// Encode fills a zero Ver, JTI and exp (24h) and returns the `<payload>.<signature>` token.
 func (e *Encoder) Encode(c Claims) (string, error) {
 	body, err := json.Marshal(c.withDefaults(time.Now()))
 	if err != nil {
@@ -100,6 +108,7 @@ func (e *Encoder) Encode(c Claims) (string, error) {
 	return payload + "." + e.sign(payload), nil
 }
 
+// Decode checks the signature, the version and the critical claims and returns the claim set.
 func (e *Encoder) Decode(token string) (Claims, error) {
 	payload, sig, ok := strings.Cut(token, ".")
 	if !ok || strings.Contains(sig, ".") {
@@ -151,6 +160,8 @@ func (r *RevocationList) IsRevoked(jti ids.JTI) bool {
 	r.mu.RUnlock()
 	return ok
 }
+
+// Snapshot returns a copy of the revocation set, JTI to revoke time in Unix seconds.
 func (r *RevocationList) Snapshot() map[ids.JTI]int64 {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -175,7 +186,10 @@ func Verify(enc *Encoder, rl *RevocationList, token string, now time.Time) (Clai
 	return c, nil
 }
 
+// ExpiredError matches control.ReasonTokenExpired on the wire.
 type ExpiredError struct{ ExpAt time.Time }
+
+// RevokedError matches control.ReasonTokenRevoked on the wire.
 type RevokedError struct{ JTI ids.JTI }
 
 func (e *ExpiredError) Error() string {

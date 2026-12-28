@@ -2460,3 +2460,37 @@ func TestGate_ConvergenceAndRevoke(t *testing.T) {
 	desired, _ := store.GetDesired(pmBgCtx, d.Name)
 	wantEq(t, len(desired.EffectiveGrants), 0)
 }
+
+type supersedingBroker struct {
+	NopBroker
+	slot *moduleSlot
+}
+
+func (b supersedingBroker) InstallHandlers(*moduleproto.Peer, ModuleGrantView) {
+	b.slot.mu.Lock()
+	b.slot.spawnSeq++
+	b.slot.mu.Unlock()
+}
+
+func TestSupersededSpawnTearsDownUnlocked(t *testing.T) {
+	r, w := io.Pipe()
+	t.Cleanup(func() { _ = w.Close() })
+	codec, err := moduleproto.NewCodec(r, io.Discard, 1<<16)
+	must(t, err)
+	sl := &moduleSlot{name: "m", spawnSeq: 1, wake: make(chan struct{}, 1)}
+	sl.sup = &ProcessModuleSupervisor{logf: t.Logf, broker: supersedingBroker{slot: sl}, cfg: SupervisorConfig{BackoffMin: 50 * time.Millisecond}}
+	probed, free := false, false
+	child := stubChild{codec: codec, closeStdinFn: func() error {
+		probed, free = true, sl.mu.TryRLock()
+		if free {
+			sl.mu.RUnlock()
+		}
+		return nil
+	}}
+	_, err = sl.wireSpawnedPeer(1, child, DesiredState{Module: "m"})
+	wantTrue(t, errors.Is(err, errSpawnSuperseded))
+	wantTrue(t, probed)
+	if !free {
+		t.Fatal("the slot stayed locked while the superseded child was torn down, so every state read waits for it")
+	}
+}

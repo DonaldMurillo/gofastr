@@ -1607,6 +1607,20 @@ func TestCovInTxCommitError(t *testing.T) {
 	}
 }
 
+func TestTestAppPostSendsItsLength(t *testing.T) {
+	app := NewApp()
+	var length int64
+	var body []byte
+	app.Router().Post("/echo", http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		length = r.ContentLength
+		body, _ = io.ReadAll(r.Body)
+	}))
+	TestHarness(t, app).Post("/echo", map[string]string{"a": "b"}).AssertStatus(t, http.StatusOK)
+	if string(body) != `{"a":"b"}` || length != int64(len(body)) {
+		t.Fatalf("body %q with ContentLength %d", body, length)
+	}
+}
+
 type beginCounter struct {
 	*sql.DB
 	begins int
