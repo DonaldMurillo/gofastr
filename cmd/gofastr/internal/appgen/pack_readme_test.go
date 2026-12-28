@@ -25,6 +25,7 @@ import (
 
 //gofastr:test-reads examples/meridian/
 func TestPack_ReadEntities(t *testing.T) {
+	t.Parallel()
 	a, err := appspec.DecodeAppSpecFile(clitest.MeridianYML())
 	mustNoErr(t, err, "parse")
 	got, err := PackReadEntities(clitest.MeridianDir())
@@ -35,6 +36,7 @@ func TestPack_ReadEntities(t *testing.T) {
 }
 
 func TestPackReadRelations_UnsupportedOnDeleteFails(t *testing.T) {
+	t.Parallel()
 	src := `package entities
 
 import (
@@ -58,6 +60,7 @@ func registerPosts(app *framework.App) {
 }
 
 func TestCodegenReadsPastAnUnreadableExposure(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	src := `package entities
 
@@ -272,6 +275,7 @@ func TestAppSpecDocEndpointExampleRenders(t *testing.T) {
 }
 
 func TestViewStubWiring(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo"}, Entities: []framework.EntityDeclaration{{
 		Name: "posts", Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}},
 		Display: &entity.DisplayConfig{Views: []entity.ListView{{Key: "mine"}, {Key: "named", Where: `title = "hello"`}}},
@@ -303,6 +307,7 @@ type viewStubHost struct {
 func (h viewStubHost) Registry() entity.Registry { return h.reg }
 
 func TestViewStubFailsClosed(t *testing.T) {
+	t.Parallel()
 	reg := framework.NewRegistry()
 	e := entity.Define("posts", entity.EntityConfig{Display: &entity.DisplayConfig{Views: []entity.ListView{{Key: "mine"}, {Key: "owned"}}}})
 	mustNoErr(t, reg.Register(e))
@@ -414,6 +419,7 @@ func TestGenerateNavWarns(t *testing.T) {
 }
 
 func TestEntityViewStubFilesAreBuilt(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo"}}
 	for _, name := range []string{"test", "js", "arm", "screen"} {
 		bp.Entities = append(bp.Entities, framework.EntityDeclaration{Name: name, Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}}, Display: &entity.DisplayConfig{Views: []entity.ListView{{Key: "mine"}}}})
@@ -483,6 +489,7 @@ func checkStaleViewStubCase(t *testing.T, change string) {
 }
 
 func TestViewStubFilenameDoesNotCollideWithScreen(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo"},
 		Entities: []framework.EntityDeclaration{{Name: "screen", Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}}, Display: &entity.DisplayConfig{Views: []entity.ListView{{Key: "mine"}}}}},
 		Screens:  []appspec.AppSpecScreen{{Name: "view_stubs", Route: "/guide", Title: "generatedViewStubs = append"}}}

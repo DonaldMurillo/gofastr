@@ -31,6 +31,7 @@ func mustFixtureCLISpec(t *testing.T) cliSpec {
 }
 
 func TestGenCLIRedConfigChmodOnWrite(t *testing.T) {
+	t.Parallel()
 	window := astFuncWindow(t, "config.go", renderCLIConfig(mustFixtureCLISpec(t)), "saveConfig")
 	assertContains(t, window, "0o600")
 	if !strings.Contains(window, ".Chmod(") && !strings.Contains(window, "os.Chmod(") {
@@ -39,6 +40,7 @@ func TestGenCLIRedConfigChmodOnWrite(t *testing.T) {
 }
 
 func TestGenCLIRedCtxCancellable(t *testing.T) {
+	t.Parallel()
 	spec := mustFixtureCLISpec(t)
 	window := astFuncWindow(t, "output.go", renderCLIOutput(spec), "parseGlobals")
 	assertContains(t, window, "context.")
@@ -49,6 +51,7 @@ func TestGenCLIRedCtxCancellable(t *testing.T) {
 }
 
 func TestGenCLIRedNoTokenFlag(t *testing.T) {
+	t.Parallel()
 	spec := mustFixtureCLISpec(t)
 	window := astFuncWindow(t, "output.go", renderCLIOutput(spec), "parseGlobals")
 	assertContains(t, window, `os.Getenv(envPrefix + "_TOKEN")`)

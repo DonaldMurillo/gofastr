@@ -27,6 +27,7 @@ import (
 )
 
 func TestSDKCursorTotalIsOptional(t *testing.T) {
+	t.Parallel()
 	_, block, ok := strings.Cut(dtsRuntimePrelude, "export interface CursorPage<T> {")
 	if !ok {
 		t.Fatal("client.d.ts declares no CursorPage")
@@ -37,6 +38,7 @@ func TestSDKCursorTotalIsOptional(t *testing.T) {
 }
 
 func TestSDKRefusesEntityTypeClash(t *testing.T) {
+	t.Parallel()
 	for _, tables := range [][]string{{"resource"}, {"client"}, {"cursor_page"}, {"order", "order_input"}} {
 		decls := statesFixtureDecls()
 		for _, table := range tables {
@@ -74,6 +76,7 @@ func bodyCapFixtureDecls() []framework.EntityDeclaration {
 }
 
 func TestEmittedClientBoundsEveryBodyDecode(t *testing.T) {
+	t.Parallel()
 	out := renderClient(bodyCapFixtureDecls())
 	for i, line := range strings.Split(out, "\n") {
 		if !strings.Contains(line, "resp.Body") {
@@ -89,6 +92,7 @@ func TestEmittedClientBoundsEveryBodyDecode(t *testing.T) {
 }
 
 func TestEmittedClientDefaultRefusesRedirect(t *testing.T) {
+	t.Parallel()
 	assertContains(t, renderClient(bodyCapFixtureDecls()), "http.ErrUseLastResponse")
 }
 
@@ -242,6 +246,7 @@ for (const [name, body] of cases) {
 `
 
 func TestSDKClientsBoundSSEEventData(t *testing.T) {
+	t.Parallel()
 	t.Run("go", func(t *testing.T) {
 		runGeneratedClientTest(t, bodyCapFixtureDecls(), "sse_test.go", clientSSECapTest)
 	})
@@ -268,6 +273,7 @@ func TestSDKClientsBoundSSEEventData(t *testing.T) {
 }
 
 func TestSDKWatchPreservesSSEData(t *testing.T) {
+	t.Parallel()
 	const stream = "\ufeffevent: bom\ndata: first\n\n" +
 		": heartbeat\n\n" +
 		"event: no-data\n\n" +
@@ -400,6 +406,7 @@ assert.deepEqual(fragmentedEvents, want);
 `
 
 func TestJSWatchRefusesRedirects(t *testing.T) {
+	t.Parallel()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is not installed")

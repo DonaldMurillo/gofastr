@@ -124,6 +124,7 @@ func TestEndpointGenerationRefusals(t *testing.T) {
 }
 
 func TestEndpointArgsAvoidReservedNames(t *testing.T) {
+	t.Parallel()
 	ep := framework.Endpoint{Name: "retype", Method: "POST", Path: "{type}/{input}/{class}/{ctx}/{encode_u_r_i_component}/{undefined}", InputSchema: []schema.Field{
 		{Name: "type", Type: schema.String, Required: true}, {Name: "input", Type: schema.String, Required: true},
 		{Name: "class", Type: schema.String, Required: true}, {Name: "ctx", Type: schema.String, Required: true},
@@ -154,6 +155,7 @@ func mustRenderEntities(t *testing.T, decls []framework.EntityDeclaration) map[s
 }
 
 func TestRenderPerEntityFileLayout(t *testing.T) {
+	t.Parallel()
 	byName := mustRenderEntities(t, []framework.EntityDeclaration{
 		{Name: "alpha", Fields: []framework.FieldDeclaration{{Name: "name", Type: "string"}}},
 		{Name: "beta", Fields: []framework.FieldDeclaration{{Name: "qty", Type: "int"}}},
@@ -177,6 +179,7 @@ func TestRenderPerEntityFileLayout(t *testing.T) {
 }
 
 func TestRenderRegisterSeamIdenticalForAnyEntityCount(t *testing.T) {
+	t.Parallel()
 	one := mustRenderEntities(t, []framework.EntityDeclaration{{Name: "solo", Fields: []framework.FieldDeclaration{{Name: "n", Type: "string"}}}})
 	many := mustRenderEntities(t, []framework.EntityDeclaration{
 		{Name: "alpha", Fields: []framework.FieldDeclaration{{Name: "n", Type: "string"}}},
@@ -216,6 +219,7 @@ func TestRenderEventHelpersSeamIdenticalForAnyEntityCount(t *testing.T) {
 }
 
 func TestRenderEntityFileNameCollisionGuard(t *testing.T) {
+	t.Parallel()
 	for _, n := range []string{"register", "events", "shared", "doc"} {
 		if got := entityFileName(n); got != "entity_"+n+".go" {
 			t.Errorf("entityFileName(%q) = %q, want entity_%s.go", n, got, n)
@@ -229,6 +233,7 @@ func TestRenderEntityFileNameCollisionGuard(t *testing.T) {
 }
 
 func TestRenderPerEntityFilesCompile(t *testing.T) {
+	t.Parallel()
 	clitest.VariantBuild(t)
 	dir := t.TempDir()
 	crud := true
@@ -254,6 +259,7 @@ func TestRenderPerEntityFilesCompile(t *testing.T) {
 }
 
 func TestPackRoundTripPerEntityFiles(t *testing.T) {
+	t.Parallel()
 	crud := true
 	decls := []framework.EntityDeclaration{
 		{Scope: &framework.ScopeDeclaration{}, Pagination: &framework.PaginationDeclaration{}, Name: "zebra", Table: "zebra", Exposure: &framework.ExposureDeclaration{CRUD: &crud}, Fields: []framework.FieldDeclaration{{Name: "name", Type: "string"}}},
@@ -325,6 +331,7 @@ func sortedFileNames(files []GeneratedFile) []string {
 }
 
 func TestScreenSeamIdenticalForAnyCount(t *testing.T) {
+	t.Parallel()
 	one := appspec.AppSpec{App: appspec.AppSpecApp{Name: "T", Module: "m"}, Screens: []appspec.AppSpecScreen{
 		{Name: "solo", Route: "/", Title: "Solo"},
 	}}
@@ -340,6 +347,7 @@ func TestScreenSeamIdenticalForAnyCount(t *testing.T) {
 }
 
 func TestPerScreenFileLayout(t *testing.T) {
+	t.Parallel()
 	files := filesByName(mustRenderAppSpecFiles(t, perscreenBP()))
 	for _, want := range []string{"screens_register.go", "screen_home.go", "screen_customers_crud.go"} {
 		if files[want] == "" {
@@ -363,12 +371,14 @@ func TestPerScreenFileLayout(t *testing.T) {
 }
 
 func TestCrudScreensLiveInCrudFile(t *testing.T) {
+	t.Parallel()
 	files := filesByName(mustRenderAppSpecFiles(t, perscreenBP()))
 	assertFileContains(t, files, "screen_customers_crud.go", `appUI.List("customers")`)
 	assertFileNotContains(t, files, "app.go", `appUI.List("customers")`)
 }
 
 func TestEnumConstsSkipUnnamedValues(t *testing.T) {
+	t.Parallel()
 	out := renderEntityEnums(framework.EntityDeclaration{
 		Name: "posts",
 		Fields: []framework.FieldDeclaration{{
@@ -388,6 +398,7 @@ func TestEnumConstsSkipUnnamedValues(t *testing.T) {
 }
 
 func TestEnumConstsAvoidFileNames(t *testing.T) {
+	t.Parallel()
 	decl := framework.EntityDeclaration{
 		Name: "posts",
 		Fields: []framework.FieldDeclaration{
@@ -402,6 +413,7 @@ func TestEnumConstsAvoidFileNames(t *testing.T) {
 }
 
 func TestFieldNamedPatchFailsGenerate(t *testing.T) {
+	t.Parallel()
 	out, err := renderEntityFile(framework.EntityDeclaration{
 		Name:   "releases",
 		Fields: []framework.FieldDeclaration{{Name: "major", Type: "int"}, {Name: "patch", Type: "int"}},
@@ -411,6 +423,7 @@ func TestFieldNamedPatchFailsGenerate(t *testing.T) {
 }
 
 func TestNoQueryFieldReservesNoName(t *testing.T) {
+	t.Parallel()
 	out := renderEntityEnums(framework.EntityDeclaration{
 		Name: "posts",
 		Fields: []framework.FieldDeclaration{

@@ -10,6 +10,7 @@ import (
 )
 
 func TestAppSpecRejectsInvisibleEnumChars(t *testing.T) {
+	t.Parallel()
 	shapes := map[string]string{
 		"c1_csi":     "open\u009b31;31mRED",
 		"bidi_rlo":   "open\u202eevades",
@@ -39,6 +40,7 @@ func TestAppSpecRejectsInvisibleEnumChars(t *testing.T) {
 }
 
 func TestJSClientBoundsEveryBodyRead(t *testing.T) {
+	t.Parallel()
 	decl := framework.EntityDeclaration{
 		Name:   "posts",
 		Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}},
@@ -96,6 +98,7 @@ func TestDirWalksRefuseSymlinkedLeaves(t *testing.T) {
 }
 
 func TestEndpointSourceRefusesSymlinkedLeaves(t *testing.T) {
+	t.Parallel()
 	outside, root := t.TempDir(), t.TempDir()
 	mustWriteFile(t, filepath.Join(root, "entities", "real.go"), "package entities\n")
 	mustWriteFile(t, filepath.Join(outside, "x.go"), "package entities\n")
