@@ -1287,16 +1287,22 @@ type jsSurfaceState struct {
 	localImports   map[string][]string
 	depth          int
 	ambient        bool
+	globalScript   bool
 }
 
 func jsExportedSurface(lines, structLines []string) string {
-	out := jsExportedSurfaceItems(lines, structLines, false)
+	lines, structLines = expandJSInlineTopStmts(lines, structLines)
+	out := jsExportedSurfaceItemsMode(lines, structLines, false, !jsIsExternalModule(structLines))
 	slices.Sort(out)
 	return strings.Join(out, "\n")
 }
 
 func jsExportedSurfaceItems(lines, structLines []string, ambient bool) []string {
 	lines, structLines = expandJSInlineTopStmts(lines, structLines)
+	return jsExportedSurfaceItemsMode(lines, structLines, ambient, false)
+}
+
+func jsExportedSurfaceItemsMode(lines, structLines []string, ambient, globalScript bool) []string {
 	st := &jsSurfaceState{
 		lines:          lines,
 		structLines:    structLines,
@@ -1304,6 +1310,7 @@ func jsExportedSurfaceItems(lines, structLines []string, ambient bool) []string 
 		localTypeDecls: map[string][]string{},
 		localImports:   map[string][]string{},
 		ambient:        ambient,
+		globalScript:   globalScript,
 	}
 	for i := 0; i < len(lines); i++ {
 		i = st.stepLine(i)
@@ -1311,6 +1318,28 @@ func jsExportedSurfaceItems(lines, structLines []string, ambient bool) []string 
 	return appendReferencedDecls(st.out, st.exportedLocals, st.localDecls, st.localImports, func(item string, enqueue func(string)) {
 		scanJSItemRefs(item, st.localDecls, st.localTypeDecls, st.localImports, enqueue)
 	})
+}
+
+func jsIsExternalModule(structLines []string) bool {
+	depth := 0
+	for i := 0; i < len(structLines); i++ {
+		if depth == 0 {
+			check := structLines[i]
+			if strings.HasPrefix(strings.TrimSpace(check), "@") {
+				endIdx, col := skipJSDecoratorsAt(structLines, i)
+				i = endIdx
+				if col >= len(structLines[i]) {
+					continue
+				}
+				check = structLines[i][col:]
+			}
+			if reJSImport.MatchString(check) || reJSExport.MatchString(check) || reJSCJSExport.MatchString(check) {
+				return true
+			}
+		}
+		depth = updateBraceDepth(depth, structLines[i])
+	}
+	return false
 }
 
 func (st *jsSurfaceState) stepLine(i int) int {
@@ -1351,7 +1380,7 @@ func (st *jsSurfaceState) stepDecl(i int, sline string) int {
 		st.out = append(st.out, items...)
 		return nextIdx
 	}
-	if reJSExport.MatchString(sline) || (st.ambient && jsAmbientDeclStarts(sline)) {
+	if reJSExport.MatchString(sline) || ((st.ambient || st.globalScript) && jsAmbientDeclStarts(sline)) {
 		items, locals, nextIdx := jsExportStmtSurface(st.lines, st.structLines, i, st.ambient)
 		st.out = append(st.out, items...)
 		st.exportedLocals = append(st.exportedLocals, locals...)
