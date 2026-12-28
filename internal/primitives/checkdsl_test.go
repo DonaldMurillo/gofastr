@@ -8219,3 +8219,317 @@ func SafeFillNoop() {
 		{"no_call_under_lock(mu -> emit) func=SafeFillNoop", false},
 	})
 }
+
+func TestCheckDSLPtrDerefAssignments(t *testing.T) {
+	files := map[string]string{
+		"pkg/a/a.go": `package a
+
+import "sync"
+
+var mu sync.Mutex
+
+func emit()      {}
+func authorize() {}
+func noop()      {}
+
+type Holder struct {
+	cb func()
+}
+
+var pkgCB = noop
+
+func setFn(fp *func()) {
+	*fp = emit
+}
+
+func appendViaPtr(sp *[]func()) {
+	*sp = append(*sp, emit)
+}
+
+func Start() {
+	mu.Lock()
+	cb := noop
+	p := &cb
+	*p = emit
+	cb()
+	mu.Unlock()
+}
+
+func DerefCallAfterDerefWrite() {
+	mu.Lock()
+	cb := noop
+	p := &cb
+	*p = emit
+	(*p)()
+	mu.Unlock()
+}
+
+func DerefCallAfterPointeeWrite() {
+	mu.Lock()
+	cb := noop
+	p := &cb
+	cb = emit
+	(*p)()
+	mu.Unlock()
+}
+
+func TransitivePtrDeref() {
+	mu.Lock()
+	cb := noop
+	p := &cb
+	q := p
+	*q = emit
+	cb()
+	mu.Unlock()
+}
+
+func StructFieldPtrDeref() {
+	mu.Lock()
+	s := Holder{cb: noop}
+	p := &s.cb
+	*p = emit
+	s.cb()
+	mu.Unlock()
+}
+
+func WholeStructPtrDeref() {
+	mu.Lock()
+	s := Holder{cb: noop}
+	p := &s
+	*p = Holder{cb: emit}
+	s.cb()
+	mu.Unlock()
+}
+
+func SliceElemPtrDeref() {
+	mu.Lock()
+	cbs := []func(){noop}
+	p := &cbs[0]
+	*p = emit
+	cbs[0]()
+	mu.Unlock()
+}
+
+func HelperFnPtrDeref() {
+	mu.Lock()
+	cb := noop
+	setFn(&cb)
+	cb()
+	mu.Unlock()
+}
+
+func HelperSlicePtrAppend() {
+	mu.Lock()
+	cbs := []func(){noop}
+	appendViaPtr(&cbs)
+	cbs[0]()
+	mu.Unlock()
+}
+
+func PkgVarPtrDeref() {
+	mu.Lock()
+	p := &pkgCB
+	*p = emit
+	pkgCB()
+	mu.Unlock()
+}
+
+func OrderPtrDeref() {
+	cb := noop
+	p := &cb
+	*p = emit
+	cb()
+	authorize()
+}
+
+func RequirePtrDeref() {
+	cb := noop
+	p := &cb
+	*p = authorize
+	cb()
+}
+
+func SafeRetargetedPtr() {
+	mu.Lock()
+	cb := noop
+	other := noop
+	p := &cb
+	p = &other
+	*p = emit
+	cb()
+	mu.Unlock()
+}
+`,
+	}
+	assertCheckDSLExprCases(t, files, []checkDSLExprCase{
+		{"no_call_under_lock(mu -> emit) func=Start", true},
+		{"no_call_under_lock(mu -> emit) func=DerefCallAfterDerefWrite", true},
+		{"no_call_under_lock(mu -> emit) func=DerefCallAfterPointeeWrite", true},
+		{"no_call_under_lock(mu -> emit) func=TransitivePtrDeref", true},
+		{"no_call_under_lock(mu -> emit) func=StructFieldPtrDeref", true},
+		{"no_call_under_lock(mu -> emit) func=WholeStructPtrDeref", true},
+		{"no_call_under_lock(mu -> emit) func=SliceElemPtrDeref", true},
+		{"no_call_under_lock(mu -> emit) func=HelperFnPtrDeref", true},
+		{"no_call_under_lock(mu -> emit) func=HelperSlicePtrAppend", true},
+		{"no_call_under_lock(mu -> emit) func=PkgVarPtrDeref", true},
+		{"call_order(authorize < emit) func=OrderPtrDeref", true},
+		{"require_call(authorize) func=RequirePtrDeref", false},
+		{"no_call_under_lock(mu -> emit) func=SafeRetargetedPtr", false},
+	})
+}
+
+func TestCheckDSLHelperPkgVarMutations(t *testing.T) {
+	files := map[string]string{
+		"pkg/a/a.go": `package a
+
+import "sync"
+
+var mu sync.Mutex
+
+func emit()      {}
+func authorize() {}
+func noop()      {}
+
+type Holder struct {
+	cb func()
+}
+
+var (
+	callbacks    = []func(){noop}
+	globalCB     = noop
+	globalEmit   = emit
+	globalHolder = Holder{cb: noop}
+	pkgFill      = func() { callbacks[0] = emit }
+)
+
+func fill() {
+	callbacks[0] = emit
+}
+
+func fillCopy() {
+	copy(callbacks, []func(){emit})
+}
+
+func fillOuter() {
+	fill()
+}
+
+func callGlobalSlice() {
+	callbacks[0]()
+}
+
+func setGlobal() {
+	globalCB = emit
+}
+
+func setGlobalField() {
+	globalHolder.cb = emit
+}
+
+func fillAuth() {
+	callbacks[0] = authorize
+}
+
+func resetGlobal() {
+	globalEmit = noop
+}
+
+func Start() {
+	mu.Lock()
+	fill()
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func HelperPkgCopy() {
+	mu.Lock()
+	fillCopy()
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func HelperPkgChained() {
+	mu.Lock()
+	fillOuter()
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func HelperPkgCrossHelperRead() {
+	mu.Lock()
+	fill()
+	callGlobalSlice()
+	mu.Unlock()
+}
+
+func HelperPkgScalarVar() {
+	mu.Lock()
+	setGlobal()
+	globalCB()
+	mu.Unlock()
+}
+
+func HelperPkgStructField() {
+	mu.Lock()
+	setGlobalField()
+	globalHolder.cb()
+	mu.Unlock()
+}
+
+func HelperPkgLocalAlias() {
+	mu.Lock()
+	alias := callbacks
+	fill()
+	alias[0]()
+	mu.Unlock()
+}
+
+func PkgClosureMutatesPkgVar() {
+	mu.Lock()
+	pkgFill()
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func OrderHelperPkgVar() {
+	fill()
+	callbacks[0]()
+	authorize()
+}
+
+func RequireHelperPkgVar() {
+	fillAuth()
+	callbacks[0]()
+}
+
+func SafeShadowedLocal() {
+	callbacks := []func(){noop}
+	mu.Lock()
+	fill()
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func SafeResetGlobal() {
+	mu.Lock()
+	resetGlobal()
+	globalEmit()
+	mu.Unlock()
+}
+`,
+	}
+	assertCheckDSLExprCases(t, files, []checkDSLExprCase{
+		{"no_call_under_lock(mu -> emit) func=Start", true},
+		{"no_call_under_lock(mu -> emit) func=HelperPkgCopy", true},
+		{"no_call_under_lock(mu -> emit) func=HelperPkgChained", true},
+		{"no_call_under_lock(mu -> emit) func=HelperPkgCrossHelperRead", true},
+		{"no_call_under_lock(mu -> emit) func=HelperPkgScalarVar", true},
+		{"no_call_under_lock(mu -> emit) func=HelperPkgStructField", true},
+		{"no_call_under_lock(mu -> emit) func=HelperPkgLocalAlias", true},
+		{"no_call_under_lock(mu -> emit) func=PkgClosureMutatesPkgVar", true},
+		{"call_order(authorize < emit) func=OrderHelperPkgVar", true},
+		{"require_call(authorize) func=RequireHelperPkgVar", false},
+		{"no_call_under_lock(mu -> emit) func=SafeShadowedLocal", false},
+		{"no_call_under_lock(mu -> emit) func=SafeResetGlobal", false},
+	})
+}
