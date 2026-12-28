@@ -3,6 +3,7 @@ package analyzers_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
@@ -1709,5 +1710,58 @@ func set(w http.ResponseWriter, r *http.Request) {
 		} else {
 			assertNot(t, ds, contracts.RuleHandrolledAuth, name)
 		}
+	}
+}
+
+func TestHandrolledAuthAndJobShapesNameWhatTheyFound(t *testing.T) {
+	for _, tc := range []struct {
+		name, rule, src, message, evidenceKey, evidence string
+	}{
+		{"jwt import", contracts.RuleHandrolledAuth, "package main\nimport jwt \"github.com/golang-jwt/jwt/v5\"\nvar _ = jwt.New\n",
+			"imports github.com/golang-jwt/jwt directly", "import", "github.com/golang-jwt/jwt/v5"},
+		{"login route", contracts.RuleHandrolledAuth, routerFile(`r.Get("/login", nil); r.Post("/logins", nil); r.Post("/api/Login/", nil)`),
+			"hand-written POST /api/Login/ route", "route", "/api/Login/"},
+		{"ticker loop", contracts.RuleHandrolledBackgroundJob, "package main\nimport \"time\"\nfunc poll() { for range time.Tick(time.Minute) {} }\n",
+			"unmanaged `time.Tick` loop", "pattern", "time.Tick"},
+	} {
+		d := assertOne(t, fixture(t, map[string]string{"main.go": tc.src}), tc.rule, tc.message)
+		if d.Evidence[tc.evidenceKey] != tc.evidence {
+			t.Errorf("%s: evidence = %v, want %s=%s", tc.name, d.Evidence, tc.evidenceKey, tc.evidence)
+		}
+	}
+	for name, src := range map[string]string{
+		"a lookalike import":  "package main\nimport jwt \"github.com/golang-jwt/jwtlike\"\nvar _ = jwt.New\n",
+		"a scheduled ticker":  "package main\nimport (\"time\"; \"github.com/DonaldMurillo/gofastr/framework/cron\")\nvar _ = cron.New\nfunc poll() { for range time.Tick(time.Minute) {} }\n",
+		"a GET login screen":  routerFile(`r.Get("/login", nil)`),
+		"another time helper": "package main\nimport \"time\"\nfunc wait() { <-time.After(time.Minute) }\n",
+	} {
+		ds := fixture(t, map[string]string{"main.go": src})
+		assertNot(t, ds, contracts.RuleHandrolledAuth, name)
+		assertNot(t, ds, contracts.RuleHandrolledBackgroundJob, name)
+	}
+}
+
+func TestWebhookVerificationFollowsMethodAndImportedHandlers(t *testing.T) {
+	const verified = "import (\"crypto/hmac\"; \"net/http\")\nvar _ = hmac.Equal\nvar _ = http.NotFound\n"
+	ds := fixture(t, map[string]string{
+		"routes.go": "package main\nimport (\"example.com/app/hooks\"; \"github.com/DonaldMurillo/gofastr/core/router\")\n" +
+			"func wire(r *router.Router, rc *receiver) {\n" +
+			"\tr.Post(\"/webhooks/method\", rc.Handle)\n" +
+			"\tr.Post(\"/webhooks/imported\", hooks.Receive)\n" +
+			"\tr.Post(\"/webhooks/unsigned\", rc.Unsigned)\n" +
+			"\tr.Post(\"/webhooks/plain\", hooks.Plain)\n}\n",
+		"receiver.go":      "package main\n" + verified + "type receiver struct{}\nfunc (rc *receiver) Handle(w http.ResponseWriter, r *http.Request) {}\n",
+		"unsigned.go":      "package main\nimport \"net/http\"\nfunc (rc *receiver) Unsigned(w http.ResponseWriter, r *http.Request) {}\n",
+		"decoy.go":         "package main\n" + verified + "func Unsigned() {}\n",
+		"hooks/receive.go": "package hooks\n" + verified + "func Receive(w http.ResponseWriter, r *http.Request) {}\n",
+		"hooks/plain.go":   "package hooks\nimport \"net/http\"\nfunc Plain(w http.ResponseWriter, r *http.Request) {}\n",
+	})
+	var got []string
+	for _, d := range countRule(t, ds, contracts.RuleUnverifiedWebhook) {
+		got = append(got, d.Evidence["pattern"])
+	}
+	slices.Sort(got)
+	if want := []string{"/webhooks/plain", "/webhooks/unsigned"}; !slices.Equal(got, want) {
+		t.Errorf("unverified webhooks = %v, want %v", got, want)
 	}
 }

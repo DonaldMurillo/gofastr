@@ -312,6 +312,18 @@ func TestDialectDriftSQLite3NamesPair(t *testing.T) {
 	assertOne(t, ds, contracts.RuleDialectDrift, "claimJobsSQLite3")
 }
 
+func TestDialectDriftNegatedBranchAndSQLiteOnlyPredicate(t *testing.T) {
+	ds := fixture1(t, "branch.go", "package store\nimport \"database/sql\"\ntype Store struct{ dialect string }\n"+
+		"func (s *Store) settle(db *sql.DB, id string) error {\n\tif s.dialect != \"postgres\" { _, err := db.Exec(`UPDATE deliveries SET status = 'done' WHERE id = ? AND attempts < 5`, id); return err } else { _, err := db.Exec(`UPDATE deliveries SET status = 'done' WHERE id = $1`, id); return err }\n}\n")
+	if d := assertOne(t, ds, contracts.RuleDialectDrift, "attempts < 5"); d.Line != 5 {
+		t.Errorf("negated branch reported on line %d, want 5", d.Line)
+	}
+	ds = fixture1(t, "claim.go", "package jobs\nconst claimJobsPostgres = \"SELECT id FROM jobs WHERE status = 'pending'\"\nconst claimJobsSQLite = \"SELECT id FROM jobs WHERE status = 'pending' AND (next_at IS NULL OR next_at <= ?)\"\n")
+	if d := assertOne(t, ds, contracts.RuleDialectDrift, "claimJobsPostgres's WHERE", "its SQLite twin claimJobsSQLite"); d.Line != 2 {
+		t.Errorf("the Postgres side is the one missing the predicate, reported line %d", d.Line)
+	}
+}
+
 func TestDialectDriftAliasedUpdate(t *testing.T) {
 	for name, pair := range map[string][2]string{
 		"as alias":   {"deliveries AS p", "deliveries AS p"},

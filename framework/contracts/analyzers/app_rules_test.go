@@ -2,6 +2,7 @@ package analyzers_test
 
 import (
 	"context"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -386,6 +387,46 @@ func TestCoverageAtFloorIsClean(t *testing.T) {
 	})
 	assertHas(t, ds, contracts.RuleDisabledTest)
 	assertNot(t, ds, contracts.RuleCoverageBelowMinimum, "at floor")
+}
+
+func TestCoverageFloorNeedsAReadableProfile(t *testing.T) {
+	const prog = "package main\nfunc main() {}\n"
+	for _, tc := range []struct {
+		name, profile, file, want string
+		files                     map[string]string
+	}{
+		{"no profile", "", "coverage.out", "no coverage profile was found", nil},
+		{"configured profile missing", "out/missing.out", "out/missing.out", "could not be read", nil},
+		{"nothing countable", "", "cover.out", "profile records no statements",
+			map[string]string{"cover.out": "mode: set\n\nshort line\nexample.com/app/main.go:3.1,5.2 x 1\nexample.com/app/main.go:3.1,5.2 1 y\n"}},
+		{"below floor at a configured path", "out/c.out", "out/c.out", "line coverage is 50.0%",
+			map[string]string{"out/c.out": "mode: set\nnoise\nexample.com/app/main.go:3.1,5.2 4 1\nexample.com/app/main.go:7.1,9.2 4 0\n"}},
+	} {
+		cfg := coverageFloorConfig(80)
+		cfg.Coverage.Profile = tc.profile
+		ds := testingRun(t, cfg, mergeFiles(map[string]string{"main.go": prog}, tc.files))
+		if d := assertOne(t, ds, contracts.RuleCoverageBelowMinimum, tc.want); d.File != tc.file {
+			t.Errorf("%s: reported on %q, want %q", tc.name, d.File, tc.file)
+		}
+	}
+}
+func TestUnexercisedRouteIsReportedByItsServedPattern(t *testing.T) {
+	cfg := contracts.DefaultConfig()
+	cfg.Coverage.Routes = true
+	files := map[string]string{
+		"main.go":    routerFile(`r.Get("/a", nil); r.Post("/b", nil)`),
+		"screens.go": "package main\nimport \"github.com/DonaldMurillo/gofastr/core-ui/app\"\nfunc screens(site *app.App) { site.RegisterScreen(app.NewScreen(\"/reports/{id}\", nil), nil); site.RegisterScreen(app.NewScreen(\"/users/{id}\", nil), nil) }\n",
+	}
+	manifest := map[string]string{".gofastr/semantic-coverage.json": `{"version":1,"routes":{"/a":["GET"],"/reports/:id":["GET"]},"entities":{},"hooks":{}}`}
+	got := map[string]string{}
+	for _, d := range countRule(t, testingRun(t, cfg, mergeFiles(files, manifest)), contracts.RuleRouteNotExercised) {
+		got[d.Evidence["method"]+" "+d.Evidence["pattern"]] = d.File
+	}
+	if want := map[string]string{"POST /b": "main.go", "GET /users/{id}": "screens.go"}; !maps.Equal(got, want) {
+		t.Errorf("unexercised routes = %v, want %v", got, want)
+	}
+	cfg.Coverage.Routes = false
+	assertNot(t, testingRun(t, cfg, mergeFiles(files, manifest)), contracts.RuleRouteNotExercised, "routes are not demanded")
 }
 func TestDebtSkipMessageOnNextLineReported(t *testing.T) {
 	assertHas(t, testingRun(t, contracts.DefaultConfig(), map[string]string{"checkout_test.go": "package main\nimport \"testing\"\nfunc TestCheckout(t *testing.T) {\n\tt.Skipf(\n\t\t\"not yet implemented\",\n\t)\n}\n"}), contracts.RuleDisabledTest)
