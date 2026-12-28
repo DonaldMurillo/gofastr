@@ -36,7 +36,7 @@ invariants:
     enforced_by:
       - test: core/webbotauth.TestBusyRefreshDoesNotDeferNext
   - id: busy-refresh-verifies-nothing
-    rule: A request whose refresh of a lapsed entry found the resolver busy gets ErrResolverBusy, not the lapsed keys, so it is answered as retryable and never verified against keys nobody could re-check.
+    rule: A refresh of a lapsed entry that never ran, because the resolver was busy or the caller's context ended first, returns that error and not the lapsed keys, so a signature is never verified against keys nobody could re-check; a busy one is retryable. The held keys answer only when another request refreshed or tried them in the meantime.
     enforced_by:
       - test: core/webbotauth.TestBusyRefreshDoesNotDeferNext
   - id: cache-evidence-rules

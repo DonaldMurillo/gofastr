@@ -1963,6 +1963,26 @@ func TestBusyRefreshDoesNotDeferNext(t *testing.T) {
 	if set, err := res.resolve(context.Background(), ref); !errors.Is(err, ErrResolverBusy) {
 		t.Fatalf("with every slot taken the lapsed keys answered: set %v, err %v; want ErrResolverBusy", set != nil, err)
 	}
+	res.slotWait = time.Minute
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	if set, err := res.resolve(gone, ref); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a caller that left while waiting for a slot got the lapsed keys: set %v, err %v", set != nil, err)
+	}
+	res.slotWait = 200 * time.Millisecond
+	answered := make(chan error, 1)
+	go func() {
+		_, err := res.resolve(context.Background(), ref)
+		answered <- err
+	}()
+	time.Sleep(20 * time.Millisecond)
+	lapsed, _ := res.pos.get(ref.identifier)
+	res.pos.put(ref.identifier, &cacheEntry{keys: lapsed.(*cacheEntry).keys, expiresAt: now.Add(time.Hour)})
+	if err := <-answered; err != nil {
+		t.Fatalf("keys another request refreshed during the wait were refused: %v", err)
+	}
+	res.pos.put(ref.identifier, lapsed)
+	res.slotWait = 10 * time.Millisecond
 	for range cap(res.sem) {
 		<-res.sem
 	}
