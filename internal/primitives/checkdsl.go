@@ -6887,6 +6887,7 @@ type localVal struct {
 	targets     []localTarget
 	lockAliases []string
 	tryLocks    []string
+	aliasKeys   []string
 	fields      map[string]localVal
 }
 
@@ -7012,7 +7013,7 @@ func (r recvTypeResolver) evalCallableVal(rhs ast.Expr) localVal {
 		return r.evalCallableVal(x.X)
 	case *ast.UnaryExpr:
 		if x.Op == token.AND {
-			return r.evalCallableVal(x.X)
+			return r.attachPtrAliasKeys(x.X, r.evalCallableVal(x.X))
 		}
 	case *ast.StarExpr:
 		return r.evalCallableVal(x.X)
@@ -7026,7 +7027,10 @@ func (r recvTypeResolver) evalCallableIdentVal(id *ast.Ident) localVal {
 	if isBuiltinBoolOrNil(id.Name) && !r.isBuiltinShadowed(id.Name) {
 		return localVal{}
 	}
-	val := localVal{fields: r.env.lookupStructFields(id.Name)}
+	val := localVal{
+		fields:    r.env.lookupStructFields(id.Name),
+		aliasKeys: r.lookupIdentAliasKeys(id.Name),
+	}
 	if targets, found := r.env.lookupBindings(id.Name); found {
 		val.targets = slices.Clone(targets)
 		return val
@@ -7048,10 +7052,14 @@ func (r recvTypeResolver) evalCallableSelectorVal(sel *ast.SelectorExpr) localVa
 }
 
 func (r recvTypeResolver) evalCallableCallVal(call *ast.CallExpr) localVal {
-	if isCollectionPassthroughCall(call, effectiveImports(r.fn.imports, r.env), r.isBuiltinShadowed) {
+	imp := effectiveImports(r.fn.imports, r.env)
+	if isCollectionPassthroughCall(call, imp, r.isBuiltinShadowed) {
 		var out localVal
 		for _, arg := range call.Args {
 			out = mergeLocalVal(out, evalCollectionArgVal(r.env, r, arg, r.evalCallableVal))
+		}
+		if isFreshCollectionCloneCall(call, imp) {
+			out.aliasKeys = nil
 		}
 		return out
 	}
@@ -7068,6 +7076,7 @@ func (r recvTypeResolver) evalCallableCompositeVal(lit *ast.CompositeLit) localV
 			out = mergeLocalVal(out, r.evalCallableVal(compositeLitEltValue(elt)))
 		}
 	}
+	out.aliasKeys = nil
 	if fields := evalStructLitFields(r.pkg, r.fn.dir, lit, r.evalCallableVal); len(fields) > 0 {
 		out = mergeLocalVal(out, localVal{fields: fields})
 	}
@@ -7119,6 +7128,7 @@ func (r recvTypeResolver) lookupSelectorFieldVal(sel *ast.SelectorExpr, evalBase
 		}
 		if !r.env.isDeclared(root) {
 			if fv, found := r.resolvePkgVarFieldVal(r.fn, root, fieldPath, nil); found {
+				fv.aliasKeys = appendUniqueString(fv.aliasKeys, "pkg:"+root+"."+fieldPath)
 				return fv, true
 			}
 		}
@@ -7789,6 +7799,7 @@ type localFrame struct {
 	bindings    map[string][]localTarget
 	lockAliases map[string][]string
 	tryVars     map[string][]string
+	aliasKeys   map[string][]string
 	varTypes    map[string]string
 }
 
@@ -7803,6 +7814,7 @@ func newLocalFrame() localFrame {
 		bindings:    map[string][]localTarget{},
 		lockAliases: map[string][]string{},
 		tryVars:     map[string][]string{},
+		aliasKeys:   map[string][]string{},
 		varTypes:    map[string]string{},
 	}
 }
@@ -7892,19 +7904,26 @@ func cloneLocalFrame(src localFrame) localFrame {
 	for k, v := range src.tryVars {
 		dst.tryVars[k] = slices.Clone(v)
 	}
+	for k, v := range src.aliasKeys {
+		dst.aliasKeys[k] = slices.Clone(v)
+	}
 	for k, v := range src.varTypes {
 		dst.varTypes[k] = v
 	}
 	return dst
 }
 
-func (e *localEnv) frameForAssign(name string) *localFrame {
+func (e *localEnv) frameIdxForAssign(name string) int {
 	for i := len(e.frames) - 1; i > 0; i-- {
 		if e.frames[i].declared[name] {
-			return &e.frames[i]
+			return i
 		}
 	}
-	return &e.frames[0]
+	return 0
+}
+
+func (e *localEnv) frameForAssign(name string) *localFrame {
+	return &e.frames[e.frameIdxForAssign(name)]
 }
 
 func (e *localEnv) declare(name string, val localVal) {
@@ -7928,27 +7947,34 @@ func (e *localEnv) mergeAssign(name string, val localVal) {
 	if e == nil || name == "" || name == "_" {
 		return
 	}
-	f := e.frameForAssign(name)
+	fi := e.frameIdxForAssign(name)
+	f := &e.frames[fi]
 	cur := readFrameBinding(f, name)
 	setFrameBinding(f, name, mergeLocalVal(cur, val))
+	e.propagateToAliases(fi, name, val)
 }
 
 func (e *localEnv) assignField(root, fieldPath string, val localVal) {
 	if e == nil || root == "" || root == "_" || fieldPath == "" {
 		return
 	}
-	f := e.frameForAssign(root)
+	fi := e.frameIdxForAssign(root)
+	f := &e.frames[fi]
 	setFrameBinding(f, root+"."+fieldPath, val)
+	e.propagatePtrField(fi, root, fieldPath, val)
 }
 
 func (e *localEnv) mergeField(root, fieldPath string, val localVal) {
 	if e == nil || root == "" || root == "_" || fieldPath == "" {
 		return
 	}
-	f := e.frameForAssign(root)
+	fi := e.frameIdxForAssign(root)
+	f := &e.frames[fi]
 	key := root + "." + fieldPath
 	cur := readFrameBinding(f, key)
 	setFrameBinding(f, key, mergeLocalVal(cur, val))
+	e.propagateToAliases(fi, key, val)
+	e.propagatePtrField(fi, root, fieldPath, val)
 }
 
 func assignLHSBinding(env *localEnv, res recvTypeResolver, lhs ast.Expr, val localVal, typ string, isDef bool) {
@@ -8094,6 +8120,11 @@ func isCollectionPassthroughCall(call *ast.CallExpr, imp importAliases, isShadow
 		isStdlibCall(call, imp, "maps", "Clone")
 }
 
+func isFreshCollectionCloneCall(call *ast.CallExpr, imp importAliases) bool {
+	return isStdlibCall(call, imp, "slices", "Clone", "Concat") ||
+		isStdlibCall(call, imp, "maps", "Clone")
+}
+
 func (e *localEnv) declareType(name, typ string) {
 	if e == nil || name == "" || name == "_" {
 		return
@@ -8164,6 +8195,10 @@ func writeSingleFrameBinding(f *localFrame, name string, val localVal) {
 	if len(val.lockAliases) > 0 && !(len(val.lockAliases) == 1 && val.lockAliases[0] == name) {
 		f.lockAliases[name] = slices.Clone(val.lockAliases)
 	}
+	delete(f.aliasKeys, name)
+	if len(val.aliasKeys) > 0 {
+		f.aliasKeys[name] = slices.Clone(val.aliasKeys)
+	}
 	if len(val.targets) > 0 {
 		f.bindings[name] = slices.Clone(val.targets)
 		return
@@ -8172,19 +8207,16 @@ func writeSingleFrameBinding(f *localFrame, name string, val localVal) {
 }
 
 func clearFrameFieldPrefix(f *localFrame, prefix string) {
-	for k := range f.bindings {
+	deleteMapPrefix(f.bindings, prefix)
+	deleteMapPrefix(f.lockAliases, prefix)
+	deleteMapPrefix(f.tryVars, prefix)
+	deleteMapPrefix(f.aliasKeys, prefix)
+}
+
+func deleteMapPrefix[V any](m map[string]V, prefix string) {
+	for k := range m {
 		if strings.HasPrefix(k, prefix) {
-			delete(f.bindings, k)
-		}
-	}
-	for k := range f.lockAliases {
-		if strings.HasPrefix(k, prefix) {
-			delete(f.lockAliases, k)
-		}
-	}
-	for k := range f.tryVars {
-		if strings.HasPrefix(k, prefix) {
-			delete(f.tryVars, k)
+			delete(m, k)
 		}
 	}
 }
@@ -8208,11 +8240,12 @@ func readFrameBinding(f *localFrame, key string) localVal {
 		targets:     slices.Clone(f.bindings[key]),
 		lockAliases: slices.Clone(f.lockAliases[key]),
 		tryLocks:    slices.Clone(f.tryVars[key]),
-		fields:      collectFrameStructFields(f, key+"."),
+		aliasKeys:   slices.Clone(f.aliasKeys[key]),
+		fields:      collectFrameStructFields(nil, -1, f, key+"."),
 	}
 }
 
-func collectFrameStructFields(f *localFrame, prefix string) map[string]localVal {
+func collectFrameStructFields(e *localEnv, frameIdx int, f *localFrame, prefix string) map[string]localVal {
 	var fields map[string]localVal
 	addKey := func(k string) {
 		rest, ok := strings.CutPrefix(k, prefix)
@@ -8225,10 +8258,15 @@ func collectFrameStructFields(f *localFrame, prefix string) map[string]localVal 
 		if _, seen := fields[rest]; seen {
 			return
 		}
+		ak := slices.Clone(f.aliasKeys[k])
+		if e != nil && frameIdx >= 0 {
+			ak = appendUniqueString(ak, e.ownAliasKey(frameIdx, k))
+		}
 		fields[rest] = localVal{
 			targets:     slices.Clone(f.bindings[k]),
 			lockAliases: slices.Clone(f.lockAliases[k]),
 			tryLocks:    slices.Clone(f.tryVars[k]),
+			aliasKeys:   ak,
 		}
 	}
 	for k := range f.bindings {
@@ -8240,6 +8278,9 @@ func collectFrameStructFields(f *localFrame, prefix string) map[string]localVal 
 	for k := range f.tryVars {
 		addKey(k)
 	}
+	for k := range f.aliasKeys {
+		addKey(k)
+	}
 	return fields
 }
 
@@ -8249,7 +8290,7 @@ func (e *localEnv) lookupStructFields(root string) map[string]localVal {
 	}
 	prefix := root + "."
 	for i := len(e.frames) - 1; i >= 0; i-- {
-		fields := collectFrameStructFields(&e.frames[i], prefix)
+		fields := collectFrameStructFields(e, i, &e.frames[i], prefix)
 		if len(fields) > 0 || e.frames[i].declared[root] {
 			return fields
 		}
@@ -8267,12 +8308,15 @@ func (e *localEnv) lookupFieldVal(root, fieldPath string) (localVal, bool) {
 		_, hasBind := f.bindings[key]
 		_, hasLock := f.lockAliases[key]
 		_, hasTry := f.tryVars[key]
-		sub := collectFrameStructFields(f, key+".")
-		if hasBind || hasLock || hasTry || len(sub) > 0 {
+		_, hasAlias := f.aliasKeys[key]
+		sub := collectFrameStructFields(e, i, f, key+".")
+		if hasBind || hasLock || hasTry || hasAlias || len(sub) > 0 {
+			ak := appendUniqueString(slices.Clone(f.aliasKeys[key]), e.ownAliasKey(i, key))
 			return localVal{
 				targets:     slices.Clone(f.bindings[key]),
 				lockAliases: slices.Clone(f.lockAliases[key]),
 				tryLocks:    slices.Clone(f.tryVars[key]),
+				aliasKeys:   ak,
 				fields:      sub,
 			}, true
 		}
@@ -8281,6 +8325,160 @@ func (e *localEnv) lookupFieldVal(root, fieldPath string) (localVal, bool) {
 		}
 	}
 	return localVal{}, false
+}
+
+func appendUniqueString(dst []string, s string) []string {
+	if s == "" || slices.Contains(dst, s) {
+		return dst
+	}
+	return append(dst, s)
+}
+
+func (e *localEnv) ownAliasKey(fi int, key string) string {
+	root := key
+	if dot := strings.IndexByte(key, '.'); dot >= 0 {
+		root = key[:dot]
+	}
+	if !e.frames[fi].declared[root] {
+		return "pkg:" + key
+	}
+	return strconv.Itoa(fi) + ":" + key
+}
+
+func (e *localEnv) lookupDeclaredAliasKeys(name string) ([]string, bool) {
+	if e == nil || name == "" || name == "_" {
+		return nil, false
+	}
+	root := name
+	if dot := strings.IndexByte(name, '.'); dot >= 0 {
+		root = name[:dot]
+	}
+	for i := len(e.frames) - 1; i >= 0; i-- {
+		f := &e.frames[i]
+		if f.declared[root] {
+			ak := appendUniqueString(slices.Clone(f.aliasKeys[name]), e.ownAliasKey(i, name))
+			return ak, true
+		}
+	}
+	return nil, false
+}
+
+func (r recvTypeResolver) lookupIdentAliasKeys(name string) []string {
+	if ak, ok := r.env.lookupDeclaredAliasKeys(name); ok {
+		return ak
+	}
+	if r.pkg != nil && r.fn != nil && len(r.pkg.pkgVarsByDir[r.fn.dir][name]) > 0 {
+		return []string{"pkg:" + name}
+	}
+	return nil
+}
+
+func (r recvTypeResolver) attachPtrAliasKeys(expr ast.Expr, val localVal) localVal {
+	var target string
+	switch x := unwrapCallFun(expr).(type) {
+	case *ast.Ident:
+		target = x.Name
+	case *ast.SelectorExpr:
+		if root, fieldPath, _, ok := selectorFieldPath(x); ok {
+			target = root + "." + fieldPath
+		}
+	}
+	if target == "" || target == "_" {
+		return val
+	}
+	for _, ak := range r.lookupIdentAliasKeys(target) {
+		if strings.HasPrefix(ak, "ptr:") {
+			val.aliasKeys = appendUniqueString(val.aliasKeys, ak)
+			continue
+		}
+		val.aliasKeys = appendUniqueString(val.aliasKeys, "ptr:"+ak)
+	}
+	return val
+}
+
+func (e *localEnv) aliasKeySet(fi int, key string, ptrOnly bool) map[string]bool {
+	keys := map[string]bool{}
+	own := e.ownAliasKey(fi, key)
+	if ptrOnly {
+		keys["ptr:"+own] = true
+	} else {
+		keys[own] = true
+	}
+	for _, ak := range e.frames[fi].aliasKeys[key] {
+		if ptrOnly == strings.HasPrefix(ak, "ptr:") {
+			keys[ak] = true
+		}
+	}
+	return keys
+}
+
+func (e *localEnv) frameMatchingAliasKeys(fi int, keys map[string]bool, ptrOnly bool) []string {
+	f := &e.frames[fi]
+	seen := map[string]bool{}
+	var out []string
+	check := func(k string) {
+		if seen[k] || (ptrOnly && strings.Contains(k, ".")) {
+			return
+		}
+		seen[k] = true
+		own := e.ownAliasKey(fi, k)
+		if ptrOnly {
+			own = "ptr:" + own
+		}
+		if keys[own] || slices.ContainsFunc(f.aliasKeys[k], func(ak string) bool { return keys[ak] }) {
+			out = append(out, k)
+		}
+	}
+	for k := range f.declared {
+		check(k)
+	}
+	for k := range f.bindings {
+		check(k)
+	}
+	for k := range f.aliasKeys {
+		check(k)
+	}
+	return out
+}
+
+func (e *localEnv) propagateToAliases(fi int, key string, val localVal) {
+	keys := e.aliasKeySet(fi, key, false)
+	prop := clearLocalValAliasKeys(val)
+	for j := range e.frames {
+		for _, k := range e.frameMatchingAliasKeys(j, keys, false) {
+			if j == fi && k == key {
+				continue
+			}
+			cur := readFrameBinding(&e.frames[j], k)
+			setFrameBinding(&e.frames[j], k, mergeLocalVal(cur, prop))
+		}
+	}
+	for ak := range keys {
+		pkgKey, ok := strings.CutPrefix(ak, "pkg:")
+		if !ok || pkgKey == "" || (fi == 0 && pkgKey == key) {
+			continue
+		}
+		if _, exists := e.frames[0].bindings[pkgKey]; exists {
+			continue
+		}
+		cur := readFrameBinding(&e.frames[0], pkgKey)
+		setFrameBinding(&e.frames[0], pkgKey, mergeLocalVal(cur, prop))
+	}
+}
+
+func (e *localEnv) propagatePtrField(fi int, root, fieldPath string, val localVal) {
+	keys := e.aliasKeySet(fi, root, true)
+	prop := clearLocalValAliasKeys(val)
+	for j := range e.frames {
+		for _, otherRoot := range e.frameMatchingAliasKeys(j, keys, true) {
+			if j == fi && otherRoot == root {
+				continue
+			}
+			dstKey := otherRoot + "." + fieldPath
+			cur := readFrameBinding(&e.frames[j], dstKey)
+			setFrameBinding(&e.frames[j], dstKey, mergeLocalVal(cur, prop))
+		}
+	}
 }
 
 func (e *localEnv) lookupBindings(name string) ([]localTarget, bool) {
@@ -8445,6 +8643,9 @@ func mergeFrameInto(dst, src *localFrame) bool {
 	if mergeSetMap(dst.lockAliases, src.lockAliases, "", func(a, b string) bool { return a == b }) {
 		changed = true
 	}
+	if mergeStringSetMap(dst.aliasKeys, src.aliasKeys) {
+		changed = true
+	}
 	if mergeVarTypesMap(dst.varTypes, src.varTypes) {
 		changed = true
 	}
@@ -8452,6 +8653,23 @@ func mergeFrameInto(dst, src *localFrame) bool {
 		if !slices.Equal(src.tryVars[name], locks) {
 			delete(dst.tryVars, name)
 			changed = true
+		}
+	}
+	return changed
+}
+
+func mergeStringSetMap(dst, src map[string][]string) bool {
+	changed := false
+	for k, vals := range src {
+		cur := dst[k]
+		for _, v := range vals {
+			if !slices.Contains(cur, v) {
+				cur = append(cur, v)
+				changed = true
+			}
+		}
+		if len(cur) > 0 {
+			dst[k] = cur
 		}
 	}
 	return changed
@@ -9391,7 +9609,7 @@ func (w *lockWalker) evalRHSBinding(rhs ast.Expr) localVal {
 		return mergeLocalVal(val, w.evalRHSBinding(x.X))
 	case *ast.UnaryExpr:
 		if x.Op == token.AND {
-			return mergeLocalVal(val, w.evalRHSBinding(x.X))
+			return mergeLocalVal(val, w.recvResolver().attachPtrAliasKeys(x.X, w.evalRHSBinding(x.X)))
 		}
 	case *ast.StarExpr:
 		return mergeLocalVal(val, w.evalRHSBinding(x.X))
@@ -9402,10 +9620,14 @@ func (w *lockWalker) evalRHSBinding(rhs ast.Expr) localVal {
 }
 
 func (w *lockWalker) evalCallRHSBinding(call *ast.CallExpr, val localVal) localVal {
-	if isCollectionPassthroughCall(call, effectiveImports(w.fn.imports, w.env), w.isBuiltinShadowed) {
+	imp := effectiveImports(w.fn.imports, w.env)
+	if isCollectionPassthroughCall(call, imp, w.isBuiltinShadowed) {
 		res := w.recvResolver()
 		for _, arg := range call.Args {
 			val = mergeLocalVal(val, evalCollectionArgVal(w.env, res, arg, w.evalRHSBinding))
+		}
+		if isFreshCollectionCloneCall(call, imp) {
+			val.aliasKeys = nil
 		}
 		return val
 	}
@@ -9421,6 +9643,7 @@ func (w *lockWalker) evalIdentBinding(id *ast.Ident, val localVal) localVal {
 	}
 	val.tryLocks = slices.Clone(w.env.lookupTryVar(id.Name))
 	val.fields = w.env.lookupStructFields(id.Name)
+	val.aliasKeys = w.recvResolver().lookupIdentAliasKeys(id.Name)
 	if targets, found := w.env.lookupBindings(id.Name); found {
 		val.targets = slices.Clone(targets)
 		return val
@@ -9436,6 +9659,7 @@ func (w *lockWalker) evalCompositeLitBinding(lit *ast.CompositeLit) localVal {
 			out = mergeLocalVal(out, w.evalRHSBinding(compositeLitEltValue(elt)))
 		}
 	}
+	out.aliasKeys = nil
 	if fields := evalStructLitFields(w.pkg, w.fn.dir, lit, w.evalRHSBinding); len(fields) > 0 {
 		out = mergeLocalVal(out, localVal{fields: fields})
 	}
@@ -9694,6 +9918,7 @@ func fieldListParams(fl *ast.FieldList) []paramSpec {
 }
 
 func filterParamVal(typ ast.Expr, v localVal) localVal {
+	v = clearLocalValAliasKeys(v)
 	mayFn, mayLock, mayBool := classifyParamType(typ)
 	if !mayFn {
 		v.targets = nil
@@ -9707,6 +9932,19 @@ func filterParamVal(typ ast.Expr, v localVal) localVal {
 	if !mayFn && !mayLock {
 		v.fields = nil
 	}
+	return v
+}
+
+func clearLocalValAliasKeys(v localVal) localVal {
+	v.aliasKeys = nil
+	if len(v.fields) == 0 {
+		return v
+	}
+	out := make(map[string]localVal, len(v.fields))
+	for k, fv := range v.fields {
+		out[k] = clearLocalValAliasKeys(fv)
+	}
+	v.fields = out
 	return v
 }
 
@@ -9759,6 +9997,7 @@ func mergeLocalVal(a, b localVal) localVal {
 		targets:     slices.Clone(a.targets),
 		lockAliases: slices.Clone(a.lockAliases),
 		tryLocks:    slices.Clone(a.tryLocks),
+		aliasKeys:   slices.Clone(a.aliasKeys),
 		fields:      mergeLocalValFields(a.fields, b.fields),
 	}
 	for _, tgt := range b.targets {
@@ -9767,14 +10006,13 @@ func mergeLocalVal(a, b localVal) localVal {
 		}
 	}
 	for _, s := range b.lockAliases {
-		if !slices.Contains(out.lockAliases, s) {
-			out.lockAliases = append(out.lockAliases, s)
-		}
+		out.lockAliases = appendUniqueString(out.lockAliases, s)
 	}
 	for _, s := range b.tryLocks {
-		if !slices.Contains(out.tryLocks, s) {
-			out.tryLocks = append(out.tryLocks, s)
-		}
+		out.tryLocks = appendUniqueString(out.tryLocks, s)
+	}
+	for _, s := range b.aliasKeys {
+		out.aliasKeys = appendUniqueString(out.aliasKeys, s)
 	}
 	return out
 }

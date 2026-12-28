@@ -7713,3 +7713,257 @@ func assertCheckDSLExprCases(t *testing.T, files map[string]string, cases []chec
 		}
 	}
 }
+
+func TestCheckDSLCollectionAliasWrites(t *testing.T) {
+	files := map[string]string{
+		"pkg/a/a.go": `package a
+
+import (
+	"maps"
+	"slices"
+	"sync"
+)
+
+var mu sync.Mutex
+
+func emit()      {}
+func authorize() {}
+func noop()      {}
+
+type Holder struct {
+	cb  func()
+	cbs []func()
+}
+
+var pkgNoopSlice = []func(){noop}
+
+func Start() {
+	mu.Lock()
+	callbacks := []func(){noop}
+	alias := callbacks
+	alias[0] = emit
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func SubsliceCopyAlias() {
+	mu.Lock()
+	callbacks := []func(){noop}
+	sub := callbacks[:]
+	copy(sub, []func(){emit})
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func ReverseAliasWrite() {
+	mu.Lock()
+	callbacks := []func(){noop}
+	alias := callbacks
+	callbacks[0] = emit
+	alias[0]()
+	mu.Unlock()
+}
+
+func TransitiveSubsliceAlias() {
+	mu.Lock()
+	callbacks := []func(){noop}
+	a := callbacks
+	b := a[:]
+	b[0] = emit
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func SiblingAliases() {
+	mu.Lock()
+	callbacks := []func(){noop}
+	a1 := callbacks
+	a2 := callbacks
+	a1[0] = emit
+	a2[0]()
+	mu.Unlock()
+}
+
+func BranchAlias(cond bool) {
+	mu.Lock()
+	a := []func(){noop}
+	b := []func(){noop}
+	var alias []func()
+	if cond {
+		alias = a
+	} else {
+		alias = b
+	}
+	alias[0] = emit
+	a[0]()
+	mu.Unlock()
+}
+
+func MapAliasWrite() {
+	mu.Lock()
+	m := map[string]func(){"k": noop}
+	alias := m
+	alias["k"] = emit
+	m["k"]()
+	mu.Unlock()
+}
+
+func MapAliasCopy() {
+	mu.Lock()
+	m := map[string]func(){"k": noop}
+	alias := m
+	maps.Copy(alias, map[string]func(){"k": emit})
+	m["k"]()
+	mu.Unlock()
+}
+
+func StructFieldAliasesSlice() {
+	mu.Lock()
+	callbacks := []func(){noop}
+	s := Holder{cbs: callbacks}
+	s.cbs[0] = emit
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func SubsliceAliasesStructField() {
+	mu.Lock()
+	s := Holder{cbs: []func(){noop}}
+	sub := s.cbs[:]
+	copy(sub, []func(){emit})
+	s.cbs[0]()
+	mu.Unlock()
+}
+
+func StructValueCopySharesSliceField() {
+	mu.Lock()
+	s := Holder{cbs: []func(){noop}}
+	t := s
+	t.cbs[0] = emit
+	s.cbs[0]()
+	mu.Unlock()
+}
+
+func StructPtrAliasWrite() {
+	mu.Lock()
+	s := Holder{cb: noop}
+	p := &s
+	p.cb = emit
+	s.cb()
+	mu.Unlock()
+}
+
+func StructPtrAliasReverseWrite() {
+	mu.Lock()
+	s := Holder{cb: noop}
+	p := &s
+	q := p
+	s.cb = emit
+	q.cb()
+	mu.Unlock()
+}
+
+func PkgSliceAliasWrite() {
+	mu.Lock()
+	alias := pkgNoopSlice
+	alias[0] = emit
+	pkgNoopSlice[0]()
+	mu.Unlock()
+}
+
+func PkgSliceReverseAliasWrite() {
+	mu.Lock()
+	alias := pkgNoopSlice
+	pkgNoopSlice[0] = emit
+	alias[0]()
+	mu.Unlock()
+}
+
+func OrderAliasWrite() {
+	callbacks := []func(){noop}
+	sub := callbacks[:]
+	copy(sub, []func(){emit})
+	callbacks[0]()
+	authorize()
+}
+
+func RequireAliasWrite() {
+	callbacks := []func(){noop}
+	alias := callbacks
+	alias[0] = authorize
+	callbacks[0]()
+}
+
+func SafeReassignedAlias() {
+	mu.Lock()
+	callbacks := []func(){noop}
+	alias := callbacks
+	alias = []func(){noop}
+	alias[0] = emit
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func SafeClonedSlice() {
+	mu.Lock()
+	callbacks := []func(){noop}
+	cloned := slices.Clone(callbacks)
+	cloned[0] = emit
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func SafeClonedMap() {
+	mu.Lock()
+	m := map[string]func(){"k": noop}
+	cloned := maps.Clone(m)
+	cloned["k"] = emit
+	m["k"]()
+	mu.Unlock()
+}
+
+func SafeStructValueCopyScalarField() {
+	mu.Lock()
+	s := Holder{cb: noop}
+	t := s
+	t.cb = emit
+	s.cb()
+	mu.Unlock()
+}
+
+func SafeDistinctSliceLiteralsWithSharedFn() {
+	mu.Lock()
+	fn := noop
+	s1 := []func(){fn}
+	s2 := []func(){fn}
+	s1[0] = emit
+	s2[0]()
+	mu.Unlock()
+}
+`,
+	}
+	assertCheckDSLExprCases(t, files, []checkDSLExprCase{
+		{"no_call_under_lock(mu -> emit) func=Start", true},
+		{"no_call_under_lock(mu -> emit) func=SubsliceCopyAlias", true},
+		{"no_call_under_lock(mu -> emit) func=ReverseAliasWrite", true},
+		{"no_call_under_lock(mu -> emit) func=TransitiveSubsliceAlias", true},
+		{"no_call_under_lock(mu -> emit) func=SiblingAliases", true},
+		{"no_call_under_lock(mu -> emit) func=BranchAlias", true},
+		{"no_call_under_lock(mu -> emit) func=MapAliasWrite", true},
+		{"no_call_under_lock(mu -> emit) func=MapAliasCopy", true},
+		{"no_call_under_lock(mu -> emit) func=StructFieldAliasesSlice", true},
+		{"no_call_under_lock(mu -> emit) func=SubsliceAliasesStructField", true},
+		{"no_call_under_lock(mu -> emit) func=StructValueCopySharesSliceField", true},
+		{"no_call_under_lock(mu -> emit) func=StructPtrAliasWrite", true},
+		{"no_call_under_lock(mu -> emit) func=StructPtrAliasReverseWrite", true},
+		{"no_call_under_lock(mu -> emit) func=PkgSliceAliasWrite", true},
+		{"no_call_under_lock(mu -> emit) func=PkgSliceReverseAliasWrite", true},
+		{"call_order(authorize < emit) func=OrderAliasWrite", true},
+		{"require_call(authorize) func=RequireAliasWrite", false},
+		{"no_call_under_lock(mu -> emit) func=SafeReassignedAlias", false},
+		{"no_call_under_lock(mu -> emit) func=SafeClonedSlice", false},
+		{"no_call_under_lock(mu -> emit) func=SafeClonedMap", false},
+		{"no_call_under_lock(mu -> emit) func=SafeStructValueCopyScalarField", false},
+		{"no_call_under_lock(mu -> emit) func=SafeDistinctSliceLiteralsWithSharedFn", false},
+	})
+}
