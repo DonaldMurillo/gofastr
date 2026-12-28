@@ -49,6 +49,10 @@ invariants:
     rule: internal/telemetry does not link the OpenTelemetry SDK; otelspan is the one package that does.
     enforced_by:
       - test: internal/telemetry.TestStoreDoesNotLinkTheOTelSDK
+  - id: root-takes-its-own-spans
+    rule: otelspan tells the collector, when a span starts, which root it runs under, and a root that ends takes the buffered spans that started under it, those under a span of its own that is still open among them. It takes no span of another root of its trace, running at the same time or ended before, and a span whose start was not seen (the collector holds at most maxLiveSpans) goes by its chain of finished parents.
+    enforced_by:
+      - test: internal/telemetry/otelspan.TestRootTakesStepsUnderItsOpenSpan
   - id: otelspan-reads-the-span
     rule: otelspan makes a span with no parent or a remote parent a root, names a request by method and route (the pattern alone when it already holds the method) made readable, marks a client-kind root Stray and a root that is not server-kind a Job, and takes the failure metadata from error.code, error.type, exception.type, or the standard HTTP status phrase (never status description or exception.message) and the stack from the exception.stacktrace attribute, then the event's.
     enforced_by:
