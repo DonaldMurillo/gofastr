@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -407,18 +406,33 @@ func startOverlapOrder(t *testing.T, handle func(w http.ResponseWriter, r *http.
 	return ctx
 }
 
+func waitCommitsOut(t *testing.T, ctx context.Context, n int) {
+	t.Helper()
+	mustPollf(t, ctx, fmt.Sprintf(`document.getElementById('ol').__huiN === %d`, n), "the list never came down to %d commits in flight", n)
+}
+
 func overlapStatusOrder(t *testing.T, firstStatus, laterStatus int) string {
 	t.Helper()
-	var n atomic.Int32
-	ctx := startOverlapOrder(t, func(w http.ResponseWriter, _ *http.Request) {
-		if n.Add(1) == 1 {
-			time.Sleep(700 * time.Millisecond)
-			w.WriteHeader(firstStatus)
+	release := make(chan struct{})
+	ctx := startOverlapOrder(t, func(w http.ResponseWriter, r *http.Request) {
+		if order := r.PostForm.Get("order"); order != "b,a,c" {
+			if order != "b,c,a" {
+				t.Errorf("the second commit sent %q, want b,c,a", order)
+			}
+			w.WriteHeader(laterStatus)
 			return
 		}
-		w.WriteHeader(laterStatus)
+		select {
+		case <-release:
+		case <-time.After(30 * time.Second):
+		}
+		w.WriteHeader(firstStatus)
 	})
-	time.Sleep(1500 * time.Millisecond)
+	answer := sync.OnceFunc(func() { close(release) })
+	defer answer()
+	waitCommitsOut(t, ctx, 1)
+	answer()
+	waitCommitsOut(t, ctx, 0)
 	return evalString(t, ctx, sortKeysOf("ol"))
 }
 
@@ -437,60 +451,118 @@ func TestE2E_SortableLateSaveAfterANewerFailureShowsTheSave(t *testing.T) {
 }
 
 func TestE2E_SortableLateFailureDoesNotRevertALaterSave(t *testing.T) {
-	var n atomic.Int32
-	var saved atomic.Value
-	saved.Store("")
-	ctx := startOverlapOrder(t, func(w http.ResponseWriter, r *http.Request) {
-		if n.Add(1) == 1 {
-			time.Sleep(700 * time.Millisecond)
-			w.WriteHeader(http.StatusInternalServerError)
-			return
-		}
-		saved.Store(r.PostForm.Get("order"))
-		w.WriteHeader(http.StatusNoContent)
-	})
-	time.Sleep(1500 * time.Millisecond)
-	s := saved.Load().(string)
-	if s != "b,c,a" {
-		t.Fatalf("the second commit saved %q, want b,c,a", s)
-	}
-	if shown := evalString(t, ctx, sortKeysOf("ol")); shown != s {
-		t.Fatalf("the server saved order %q but the list shows %q", s, shown)
+	if got := overlapStatusOrder(t, http.StatusInternalServerError, http.StatusNoContent); got != "b,c,a" {
+		t.Fatalf("the server saved order b,c,a but the list shows %q", got)
 	}
 }
 
 func TestE2E_SortableSupersededFailureLeavesTheNewerMoveShown(t *testing.T) {
-	firstDone := make(chan struct{})
-	secondArrived := make(chan struct{})
-	releaseSecond := make(chan struct{})
-	var firstOnce, secondOnce sync.Once
+	secondArrived, releaseSecond := make(chan struct{}), make(chan struct{})
+	arrived, answer := sync.OnceFunc(func() { close(secondArrived) }), sync.OnceFunc(func() { close(releaseSecond) })
 	ctx := startOverlapOrder(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.PostForm.Get("order") == "b,a,c" {
-			select {
-			case <-secondArrived:
-			case <-time.After(5 * time.Second):
-			}
-			w.WriteHeader(http.StatusInternalServerError)
-			firstOnce.Do(func() { close(firstDone) })
-			return
+		wait, status := secondArrived, http.StatusInternalServerError
+		if r.PostForm.Get("order") != "b,a,c" {
+			arrived()
+			wait, status = releaseSecond, http.StatusNoContent
 		}
-		secondOnce.Do(func() { close(secondArrived) })
 		select {
-		case <-releaseSecond:
-		case <-time.After(5 * time.Second):
+		case <-wait:
+		case <-time.After(30 * time.Second):
 		}
-		w.WriteHeader(http.StatusNoContent)
+		w.WriteHeader(status)
 	})
-	<-firstDone
-	time.Sleep(200 * time.Millisecond)
+	defer answer()
+	waitCommitsOut(t, ctx, 1)
 	if shown := evalString(t, ctx, sortKeysOf("ol")); shown != "b,c,a" {
-		close(releaseSecond)
 		t.Fatalf("with the newer commit still out, list shows %q, want b,c,a", shown)
 	}
-	close(releaseSecond)
-	time.Sleep(300 * time.Millisecond)
+	answer()
+	waitCommitsOut(t, ctx, 0)
 	if shown := evalString(t, ctx, sortKeysOf("ol")); shown != "b,c,a" {
 		t.Fatalf("after the newer commit saved b,c,a the list shows %q", shown)
+	}
+}
+
+type heldGrabCase struct {
+	name         string
+	status       int
+	arrow, newer bool
+	held, want   string
+}
+
+// heldGrabPage answers the b,a,c commit with status once release
+// closes and every other commit once done closes.
+func heldGrabPage(t *testing.T, status int, release <-chan struct{}) context.Context {
+	t.Helper()
+	done := make(chan struct{})
+	list := string(SortableList(SortableListProps{ID: "ol", Label: "Order", RPCPath: "/__hui/order", Version: "v1", ConflictRPC: "/__hui/rows", Items: []SortableItem{
+		{Key: "a", Label: "A"}, {Key: "b", Label: "B"}, {Key: "c", Label: "C"},
+	}}, nil))
+	_, ctx := openBehaviorMux(t, list, func(mux *http.ServeMux) {
+		mux.HandleFunc("/__hui/rows", func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `<li data-hui-sortable-item data-hui-sort-key="c" tabindex="0">C</li><li data-hui-sortable-item data-hui-sort-key="b" tabindex="0">B</li>`)
+		})
+		mux.HandleFunc("/__hui/order", func(w http.ResponseWriter, r *http.Request) {
+			wait := release
+			if r.FormValue("order") != "b,a,c" {
+				wait = done
+			}
+			select {
+			case <-wait:
+			case <-done:
+			}
+			w.WriteHeader(status)
+		})
+	}, "headless-sortablelist")
+	t.Cleanup(func() { close(done) })
+	return ctx
+}
+
+func grabRow(t *testing.T, ctx context.Context, key string, then ...string) {
+	t.Helper()
+	chromedptest.MustDo(t, ctx, chromedp.Focus(chromedp.CSS(`[data-hui-sort-key="`+key+`"]`)), chromedp.KeyEvent(" "))
+	for _, k := range then {
+		chromedptest.MustDo(t, ctx, chromedp.KeyEvent(k))
+	}
+}
+
+func checkHeldGrab(t *testing.T, tc heldGrabCase) {
+	release := make(chan struct{})
+	ctx := heldGrabPage(t, tc.status, release)
+	grabRow(t, ctx, "a", kb.ArrowDown, " ")
+	out := 0
+	if tc.newer {
+		grabRow(t, ctx, "c", kb.ArrowUp, " ")
+		out = 1
+	}
+	grabRow(t, ctx, tc.held)
+	if tc.arrow {
+		chromedptest.MustDo(t, ctx, chromedp.KeyEvent(kb.ArrowUp))
+	}
+	if shown := evalString(t, ctx, sortKeysOf("ol")); !strings.Contains(shown, tc.held+"*") {
+		t.Fatalf("before the answer the list shows %q, want %s held", shown, tc.held)
+	}
+	close(release)
+	waitCommitsOut(t, ctx, out)
+	mustPoll(t, ctx, sortKeysOf("ol")+` === '`+tc.want+`'`, "the list does not show "+tc.want)
+	if tc.status == http.StatusConflict {
+		return
+	}
+	mustPoll(t, ctx, `document.activeElement.getAttribute('data-hui-sort-key') === '`+tc.held+`'`, "the held row lost the focus")
+	chromedptest.MustDo(t, ctx, chromedp.KeyEvent(kb.Escape))
+	want := strings.ReplaceAll(tc.want, "*", "")
+	mustPoll(t, ctx, sortKeysOf("ol")+` === '`+want+`'`, "Escape does not go back to "+want)
+}
+
+func TestE2E_SortableRepaintKeepsAHeldRow(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []heldGrabCase{
+		{name: "failed save, row held", status: http.StatusInternalServerError, held: "c", want: "a,b,c*"},
+		{name: "failed save, row held and moved", status: http.StatusInternalServerError, arrow: true, held: "c", want: "a,b,c*"},
+		{name: "conflict refresh ends the grab", status: http.StatusConflict, arrow: true, held: "c", want: "c,b"},
+		{name: "superseded failure repaints nothing", status: http.StatusInternalServerError, newer: true, held: "b", want: "b*,c,a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) { checkHeldGrab(t, tc) })
 	}
 }
 

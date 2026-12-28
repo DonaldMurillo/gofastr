@@ -98,7 +98,7 @@
   // Mirrors the feedback module's copy path: blank then set text after
   // ~30ms so AT re-reads. raw is a server-provided message (the bounded
   // 409 detail), said as it is; every other sentence is the list's own.
-  function announce(list, key, map, raw, seq) {
+  function announce(list, key, seq, raw, map) {
     let live = doc.getElementById('hui-sortable-live');
     if (!live) {
       live = doc.createElement('div');
@@ -136,7 +136,7 @@
 
   function position(item, moved) {
     const list = listOf(item);
-    announce(list, moved ? 'data-hui-sortable-s-moved' : 'data-hui-sortable-s-position',
+    announce(list, moved ? 'data-hui-sortable-s-moved' : 'data-hui-sortable-s-position', 0, '',
       { position: rowsOf(list).indexOf(item) + 1, list: attr(list, 'aria-label') });
   }
 
@@ -177,20 +177,21 @@
       if (l.__huiBad === l.__huiSeq) {
         const r = l.__huiRefresh;
         if (r) {
+          if (kbSrc === l || l.contains(kbGrab)) kbEnd();
           if (i) putBack(l, l.__huiAck);
           delete l.__huiRefresh;
           l.innerHTML = NS._html?.(r.html) ?? r.html;
           if (r.next) l.setAttribute(VERSION, r.next);
           l.__huiAck = rowsOf(l);
           l.__huiOk = r.seq;
-          if (!r.msg || r.seq !== l.__huiSeq) announce(l, 'data-hui-sortable-s-conflict-refreshed', null, null, l.__huiSeq);
+          if (!r.msg || r.seq !== l.__huiSeq) announce(l, 'data-hui-sortable-s-conflict-refreshed', l.__huiSeq);
           return false;
         }
         if (ok || latest) putBack(l, l.__huiAck);
       }
       return latest;
     }).every(Boolean);
-    const fail = key => { if (record(false) && key) announce(dest, key, null, null, mine[0]); };
+    const fail = key => { if (record(false) && key) announce(dest, key, mine[0]); };
     p.then(res => {
       // A followed 3xx (an expired session sent the commit to the
       // sign-in page) is another URL's 200, not this commit's: the
@@ -206,8 +207,8 @@
         announce(dest, 'data-hui-sortable-s-saved');
         return;
       }
-      const is409 = res?.status === 409;
-      if (!is409 || !was) return fail(is409 ? 'data-hui-sortable-s-conflict-reverted' : 'data-hui-sortable-s-reverted');
+      if (res?.status !== 409) return fail('data-hui-sortable-s-reverted');
+      if (!was) return fail('data-hui-sortable-s-conflict-reverted');
       const ownsDest = () => mine[0] === dest.__huiSeq, newerAck = () => dest.__huiOk > mine[0];
       conflictMessage(res).then(msg => {
         if (newerAck()) return record(false);
@@ -224,12 +225,12 @@
         // short-circuit on a page with no kernel (a bare test page),
         // where the live region stays the always-on surface.
         if (msg && ownsDest()) {
-          announce(dest, '', null, msg, mine[0]);
+          announce(dest, '', mine[0], msg);
           NS.loadModule?.('headless-feedback').then(() => {
             if (ownsDest()) NS.toast?.({ variant: 'danger', title: msg, ttl: 6000 });
           }, () => {});
         }
-        const reverted = msg ? '' : 'data-hui-sortable-s-conflict-reverted';
+        const reverted = !msg && 'data-hui-sortable-s-conflict-reverted';
         if (!crpc || !NS._originOK?.(crpc)) return fail(reverted);
         let next = '';
         NS.fetch(crpc, { credentials: 'same-origin' })
@@ -280,12 +281,17 @@
   }));
 
   // putBack undoes a live move: every row of the source list returns
-  // to its old place, the moved row included wherever it went.
+  // to its old place, the moved row included wherever it went. A row
+  // the keyboard holds stays held and focused, and its grab now
+  // cancels to this order, not to one the server has refused since.
   function putBack(src, prev) {
+    const k = doc.activeElement;
+    if (src === kbSrc) kbPrev = prev;
     for (const row of prev || []) {
       if (attr(src, FIELD)) row.lastElementChild.name = attr(src, FIELD);
       src.append(row);
     }
+    if (doc.activeElement !== k) k.focus();
   }
 
   // ── Keyboard ───────────────────────────────────────────────────────
@@ -293,7 +299,7 @@
   let kbGrab, kbKey, kbPrev, kbSrc; // kbPrev: the source list's rows at grab
 
   // kbEnd ends the grab: keep commits the move, else it reverts and
-  // says so. It returns the control that held the grab.
+  // says so.
   function kbEnd(keep) {
     const t = kbGrab, k = kbKey;
     t.classList.remove('is-grabbed');
@@ -302,7 +308,6 @@
     if (keep) settle(t, kbSrc, kbPrev);
     else putBack(kbSrc, kbPrev), announce(listOf(t), 'data-hui-sortable-s-cancelled');
     kbGrab = kbKey = kbPrev = kbSrc = null;
-    return k;
   }
 
   // A grabbed row whose control loses focus (Tab away, a click
@@ -339,13 +344,13 @@
       kbPrev = rowsOf(kbSrc);
       t.classList.add('is-grabbed');
       if (k !== t) k.ariaPressed = true;
-      announce(kbSrc, 'data-hui-sortable-s-grabbed', { label: attr(k, 'aria-label') });
+      announce(kbSrc, 'data-hui-sortable-s-grabbed', 0, '', { label: attr(k, 'aria-label') });
       return;
     }
 
     if (key === 'Escape' && kbGrab === t) {
       ev.preventDefault();
-      kbEnd().focus();
+      kbEnd();
       return;
     }
 
@@ -364,7 +369,6 @@
     if (key === 'ArrowLeft' || key === 'ArrowRight') {
       ev.preventDefault();
       const list = listOf(t), cols = peers(list, t), idx = cols.indexOf(list);
-      if (idx < 0) return;
       // The columns run in document order along the inline axis: in a
       // right-to-left board the next column sits on the left, so the
       // arrows follow the screen, as the tabs and the carousel do.
@@ -381,10 +385,9 @@
   // arrives after load (a conflict refresh, an island swap) needs no
   // per-root pass; the scanner exists because the kernel's contract
   // hands every inserted subtree to the module.
-  function scan() {}
   // The pointer drag (headless-sortabledrag, which requires this
   // module) ends its drags through the same commit and announcements.
   NS._sortable = { settle, announce, listOf, rowsOf, peers, cancelGrab: () => kbGrab && kbEnd() };
   NS._moduleScanners ||= {};
-  NS._moduleScanners[NAME] = scan;
+  NS._moduleScanners[NAME] = () => {};
 })();
