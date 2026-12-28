@@ -588,6 +588,10 @@ function test(name) { return name; }
 const it = helper.it('a property call');
 test.describe('a page', () => {
 	test('opens', async () => {});
+	test.fixme('known broken', async () => {});
+	test.describe.fixme('a broken page', () => {
+		test('inside a fixme group', async () => {});
+	});
 });
 `
 
@@ -606,6 +610,8 @@ func TestATestFileEnforcerNamesATestThatRuns(t *testing.T) {
 		"web/test_billing.py::TestBilling::test_prorates",
 		"web/test_billing.py::test_sometimes",
 		"web/test_billing.py::test_rows",
+		"web/test_billing.py::Suite::test_case",
+		"web/test_billing.py::WrappedSuite::test_wrapped",
 		"web/tests/billing.rs",
 	} {
 		cases[ref] = ""
@@ -632,6 +638,11 @@ func TestATestFileEnforcerNamesATestThatRuns(t *testing.T) {
 		"web/test_billing.py::test_off_too":           "does not run",
 		"web/test_billing.py::TestOff::test_inside":   "does not run",
 		"web/test_billing.py::test_inside":            "does not run",
+		"web/billing.test.ts::known broken":           "does not run",
+		"web/billing.test.ts::inside a fixme group":   "does not run",
+		"web/billing.test.ts::a broken page":          "does not run",
+		"web/test_billing.py::Helpers::test_never":    "does not run",
+		"web/test_billing.py::test_never":             "does not run",
 		"web/billing.test.ts::":                       "does not run",
 		"web/test_billing.py::helper":                 "does not run",
 		"web/tests/billing.rs::refunds":               "tests in rust files cannot be listed",
@@ -653,7 +664,9 @@ func TestATestFileEnforcerNamesATestThatRuns(t *testing.T) {
 			"@pytest.mark.skip(\n    reason=\"a long reason (with a bracket\",\n)\ndef test_off_wrapped():\n    pass\n\n"+
 			"@pytest.mark.skip\n\n# rows\n@pytest.mark.parametrize(\n    \"n\",\n    [1, 2],\n)\ndef test_off_above():\n    pass\n\n"+
 			"x = call(\n    1,\n)\n@pytest.mark.parametrize(\n    \"n\", [1],\n)\ndef test_rows():\n    pass\n\n"+
-			"@pytest.mark.skipif(WINDOWS, reason=\"posix\")\ndef test_sometimes():\n    pass\n\n@unittest.skip(\"off\")\nclass TestOff:\n    def test_inside(self):\n        pass\n")
+			"@pytest.mark.skipif(WINDOWS, reason=\"posix\")\ndef test_sometimes():\n    pass\n\n@unittest.skip(\"off\")\nclass TestOff:\n    def test_inside(self):\n        pass\n\n"+
+			"class Helpers:\n    def test_never(self):\n        pass\n\nclass Suite(unittest.TestCase):\n    def test_case(self):\n        pass\n\n"+
+			"class WrappedSuite(\n    Mixin,\n    unittest.TestCase,\n):\n    def test_wrapped(self):\n        pass\n")
 		write(t, root, "web/tests/billing.rs", "#[test]\nfn refunds() {}\n")
 		got := strings.Join(lint(t, root), "\n")
 		if tc.want == "" && got != "" {

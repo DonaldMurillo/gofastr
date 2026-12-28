@@ -25,6 +25,19 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`GOFASTR2008` reports a session cookie with a camel-case name again.**
+  `userSession`, `appSession` and `JWTToken` are read as words, like
+  `user_session`. Since v0.104.0 only names split at `_`, `-` or `.` were.
+  See [Contracts](framework/docs/content/contracts.md).
+
+- **A `test_file` rule cannot name a test its runner never runs.** Lint now
+  refuses a Playwright test or group marked `fixme`, and a `test_` method of
+  a Python class that is named neither `Test...` nor after a `TestCase`
+  base. See
+  [the registry format](primitives/README.md#tests-in-other-languages).
+
 ## [0.105.0] - 2026-12-28
 
 ### Added
