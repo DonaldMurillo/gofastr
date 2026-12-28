@@ -204,8 +204,11 @@ of an `it`, `test`, `describe` or `suite` call in JavaScript and
 TypeScript, or the name of a `test_` function in Python. Lint refuses a
 title that sits in a comment or a string, one spelled `skip`, `todo` or
 with a leading `x`, one inside a group that is skipped, a group in which
-no test runs, and a title built from a template value. A Rust test file
-can be named, but not a test in it. `test_file` ranks in the `example`
+no test runs, and a title that is not one plain string, such as two
+strings joined or a template that takes a value. In Python it refuses a
+function under `@pytest.mark.skip` or `@unittest.skip`, and every test of
+a class under one; `skipif` and `skipIf` run sometimes and count. A Rust
+test file can be named, but not a test in it. `test_file` ranks in the `example`
 tier. Lint checks that the test exists and would run; running it is the
 job of the project's own test command, and `prove` breaks Go guards only.
 
@@ -381,7 +384,8 @@ in `.claude/settings.json`).
   a custom one) must have a `code` owner. The scan skips directories that
   start with a dot, `testdata`, `node_modules`, `vendor` and `dist`. It
   reads a directory that starts with an underscore, which only Go
-  ignores. A Go file that `owned_go` also covers is reported once.
+  ignores, so a Go file there needs an owner although `owned_go` skips
+  it. A Go file that both scans read is reported once.
 - In strict mode (the default), a missing primitive or north star, any
   primitive without a covering north star, or a twin still waiting to merge.
   A root `AGENTS.md` must end at least one numbered instruction with a

@@ -575,6 +575,8 @@ describe('billing', () => {
 	it.each([[1, 2]])("adds %i", () => {});
 	test.concurrent(` + "`plain template`" + `, async () => {});
 	it(` + "`takes ${value}`" + `, () => {});
+	it('joined' + ' title', () => {});
+	it(titleFor('computed'), () => {});
 	describe.skip('switched off', () => {
 		it('inside a skipped group', () => {});
 	});
@@ -600,6 +602,7 @@ func TestATestFileEnforcerNamesATestThatRuns(t *testing.T) {
 		{"web/billing.test.ts::a page::opens", ""},
 		{"web/test_billing.py::test_refund", ""},
 		{"web/test_billing.py::TestBilling::test_prorates", ""},
+		{"web/test_billing.py::test_sometimes", ""},
 		{"web/tests/billing.rs", ""},
 		{"web/billing.test.ts::a commented test", `"a commented test" does not run in web/billing.test.ts`},
 		{"web/billing.test.ts::in a string", "does not run"},
@@ -612,6 +615,13 @@ func TestATestFileEnforcerNamesATestThatRuns(t *testing.T) {
 		{"web/billing.test.ts::takes ${value}", "does not run"},
 		{"web/billing.test.ts::a property call", "does not run"},
 		{"web/billing.test.ts::days", "does not run"},
+		{"web/billing.test.ts::joined", "does not run"},
+		{"web/billing.test.ts::joined title", "does not run"},
+		{"web/billing.test.ts::computed", "does not run"},
+		{"web/test_billing.py::test_off", "does not run"},
+		{"web/test_billing.py::test_off_too", "does not run"},
+		{"web/test_billing.py::TestOff::test_inside", "does not run"},
+		{"web/test_billing.py::test_inside", "does not run"},
 		{"web/billing.test.ts::", "does not run"},
 		{"web/test_billing.py::helper", "does not run"},
 		{"web/tests/billing.rs::refunds", "tests in rust files cannot be listed"},
@@ -626,7 +636,9 @@ func TestATestFileEnforcerNamesATestThatRuns(t *testing.T) {
 		write(t, root, "web/billing.test.ts", jsSpec)
 		write(t, root, "web/billing.ts", "export const days = 1;\n")
 		write(t, root, "web/notes.txt", "notes\n")
-		write(t, root, "web/test_billing.py", "def helper():\n    pass\n\ndef test_refund():\n    pass\n\nclass TestBilling:\n    def test_prorates(self):\n        pass\n")
+		write(t, root, "web/test_billing.py", "def helper():\n    pass\n\ndef test_refund():\n    pass\n\nclass TestBilling:\n    def test_prorates(self):\n        pass\n\n"+
+			"@pytest.mark.skip(reason=\"later\")\ndef test_off():\n    pass\n\n@other\n@unittest.skip\ndef test_off_too():\n    pass\n\n"+
+			"@pytest.mark.skipif(WINDOWS, reason=\"posix\")\ndef test_sometimes():\n    pass\n\n@unittest.skip(\"off\")\nclass TestOff:\n    def test_inside(self):\n        pass\n")
 		write(t, root, "web/tests/billing.rs", "#[test]\nfn refunds() {}\n")
 		got := strings.Join(lint(t, root), "\n")
 		if tc.want == "" && got != "" {
