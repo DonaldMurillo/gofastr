@@ -8,11 +8,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
+
 	"slices"
 	"strings"
 
 	coreapp "github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
@@ -44,9 +45,9 @@ func stampStatic(page string) string {
 	return page
 }
 
-var baseAttrURL = regexp.MustCompile(`(?i)([\s])(src|href|poster|action|formaction|data-cui-push-state|data-cui-match-prefix|data-cui-poll-src|data-hui-action-endpoint|data-hui-action-untoggle|data-cui-rpc|data-cui-rpc-navigate|data-cui-intercept-panel|data-search-page)="/([^/])`)
+var baseAttrURL = lazyre.Pattern{Expr: `(?i)([\s])(src|href|poster|action|formaction|data-cui-push-state|data-cui-match-prefix|data-cui-poll-src|data-hui-action-endpoint|data-hui-action-untoggle|data-cui-rpc|data-cui-rpc-navigate|data-cui-intercept-panel|data-search-page)="/([^/])`}
 
-var pageLinkAttr = regexp.MustCompile(`(?i)([\s](?:href|action|data-cui-push-state)=")(/[^"?#]*)([?#][^"]*)?"`)
+var pageLinkAttr = lazyre.Pattern{Expr: `(?i)([\s](?:href|action|data-cui-push-state)=")(/[^"?#]*)([?#][^"]*)?"`}
 
 func (b *Builder) slashPageLinks(page string, pages map[string]bool) string {
 	return pageLinkAttr.ReplaceAllStringFunc(page, func(m string) string {
@@ -284,7 +285,7 @@ func prefixRoot(p, base string) string {
 	return p
 }
 
-var baseSrcsetAttr = regexp.MustCompile(`(?i)([\s](?:srcset|imagesrcset)=")([^"]*)"`)
+var baseSrcsetAttr = lazyre.Pattern{Expr: `(?i)([\s](?:srcset|imagesrcset)=")([^"]*)"`}
 
 func prefixSrcset(v, base string) string {
 	space := func(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' }
@@ -317,9 +318,9 @@ func prefixSrcset(v, base string) string {
 	return sb.String()
 }
 
-var baseLocales = regexp.MustCompile(`(<script type="application/json" id="gofastr-locales">[^<]*?)"base":""`)
+var baseLocales = lazyre.Pattern{Expr: `(<script type="application/json" id="gofastr-locales">[^<]*?)"base":""`}
 
-var baseRouteGraph = regexp.MustCompile(`(?s)(<script type="application/json" id="gofastr-routes">)(.*?)(</script>)`)
+var baseRouteGraph = lazyre.Pattern{Expr: `(?s)(<script type="application/json" id="gofastr-routes">)(.*?)(</script>)`}
 
 func (b *Builder) keepUnprefixed(p string) bool {
 	dec, err := url.PathUnescape(p)

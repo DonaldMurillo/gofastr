@@ -96,7 +96,7 @@ func TestCommentThreadRequiresLabel(t *testing.T) {
 }
 
 func TestCommentThreadSheetUsesTokens(t *testing.T) {
-	css := sheetCSS(commentThreadStyle)
+	css := sheetCSS(&commentThreadStyle)
 	mustContainS(t, css, "--ui-comment-thread-indent", "var(--color-border", "@container", "overflow-wrap: anywhere")
 }
 
@@ -539,7 +539,7 @@ func TestDetailListSpreadVariant(t *testing.T) {
 }
 
 func TestDetailListLabelTrackKnob(t *testing.T) {
-	mustContainS(t, sheetCSS(detailListStyle), "grid-template-columns: var(--ui-detail-list-label-track, minmax(7rem, 13rem)) minmax(0, 1fr);")
+	mustContainS(t, sheetCSS(&detailListStyle), "grid-template-columns: var(--ui-detail-list-label-track, minmax(7rem, 13rem)) minmax(0, 1fr);")
 }
 
 const samplePatch = `--- a/foo.go
@@ -620,7 +620,7 @@ func TestEntryListRequiresLabel(t *testing.T) {
 }
 
 func TestEntryListSheetUsesTokens(t *testing.T) {
-	css := sheetCSS(entryListStyle)
+	css := sheetCSS(&entryListStyle)
 	mustContainS(t, css, "::marker", "var(--color-text-muted", "--ui-entry-list-rank-width")
 	item := css[strings.Index(css, ".fui-entry-list__item {"):]
 	item = item[:strings.Index(item, "}")]
@@ -1147,7 +1147,7 @@ func TestJSONViewerScalarAndColonPartsCarryClasses(t *testing.T) {
 }
 
 func TestJSONViewerCSSColoursStringsAndSpacesColons(t *testing.T) {
-	css := sheetCSS(jsonViewerStyle)
+	css := sheetCSS(&jsonViewerStyle)
 	mustContainS(t, css, `.fui-json-viewer__str { color:`, ".fui-json-viewer__colon {", "margin-inline-end")
 }
 
@@ -1156,7 +1156,7 @@ func TestJSONViewerEllipsizeStringsKeepsTheFullValue(t *testing.T) {
 	h := string(JSONViewer(JSONViewerConfig{Value: map[string]any{"token": long}, EllipsizeStrings: true}))
 	mustContainS(t, h, "fui-json-viewer--ellipsis", "&quot;"+long+"&quot;")
 	mustNotContainS(t, string(JSONViewer(JSONViewerConfig{Value: "x"})), "fui-json-viewer--ellipsis")
-	css := sheetCSS(jsonViewerStyle)
+	css := sheetCSS(&jsonViewerStyle)
 	at := strings.Index(css, `.fui-json-viewer--ellipsis .fui-json-viewer__item > .fui-json-viewer__str {`)
 	fatalIf(t, at < 0, "no ellipsis rule for the string span:\n%s", css)
 	rule := css[at : at+strings.IndexByte(css[at:], '}')]
@@ -1654,7 +1654,7 @@ func TestTimelineVariantDotsKeepTheBaseDotClass(t *testing.T) {
 func TestTimelineTitleKeepsItsOwnRuleWithoutMeta(t *testing.T) {
 	h := string(Timeline(TimelineConfig{Events: []TimelineEvent{{Title: "Deployed"}}}))
 	mustContainS(t, h, `class="fui-timeline__title"`)
-	css := sheetCSS(timelineStyle)
+	css := sheetCSS(&timelineStyle)
 	mustNotContainS(t, css, "> p")
 	mustContainS(t, css, ".fui-timeline__detail")
 }
@@ -1662,7 +1662,7 @@ func TestTimelineTitleKeepsItsOwnRuleWithoutMeta(t *testing.T) {
 func TestTimelineBodyRidesInTheBodyWrapper(t *testing.T) {
 	h := string(Timeline(TimelineConfig{Events: []TimelineEvent{{Title: "Deployed", Body: render.HTML("<p>Exit 0.</p>")}}}))
 	mustContainS(t, h, `<div class="fui-timeline__body"><p>Exit 0.</p></div>`)
-	mustContainS(t, sheetCSS(timelineStyle), ".fui-timeline__body")
+	mustContainS(t, sheetCSS(&timelineStyle), ".fui-timeline__body")
 }
 
 func TestTimelineExtraAttrsCannotOverrideOwned(t *testing.T) {
@@ -1677,7 +1677,7 @@ func TestTimelineExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestTimelineVariantDotRulesAreScoped(t *testing.T) {
-	css := sheetCSS(timelineStyle)
+	css := sheetCSS(&timelineStyle)
 	for _, v := range []string{"success", "warn", "danger", "info"} {
 		mustContainS(t, css, `[data-cui-comp="ui-timeline"] .fui-timeline__dot--`+v)
 	}
@@ -1692,7 +1692,7 @@ func TestTimelineIDLandsOnTheRoot(t *testing.T) {
 func TestTimelineLeadReplacesTitle(t *testing.T) {
 	h := string(Timeline(TimelineConfig{Events: []TimelineEvent{{Lead: render.HTML(`<strong>dom</strong> edited <a href="/r/1">INV-1</a>`), Meta: "2h ago"}}}))
 	mustContainS(t, h, `<p class="fui-timeline__title" data-lead=""><strong>dom</strong> edited <a href="/r/1">INV-1</a></p>`)
-	mustContainS(t, flatCSS(sheetCSS(timelineStyle)), ".fui-timeline__title[data-lead] { font-weight: var(--font-weight-normal, 400);")
+	mustContainS(t, flatCSS(sheetCSS(&timelineStyle)), ".fui-timeline__title[data-lead] { font-weight: var(--font-weight-normal, 400);")
 	defer func() {
 		fatalIf(t, recover() == nil, "an event with both Title and Lead should panic")
 	}()
@@ -1701,7 +1701,7 @@ func TestTimelineLeadReplacesTitle(t *testing.T) {
 
 func TestDetailListSpreadValueDoesNotClipFocusOutline(t *testing.T) {
 	t.Parallel()
-	css := sheetCSS(detailListStyle)
+	css := sheetCSS(&detailListStyle)
 	marker := `[data-cui-comp="ui-detail-list"].fui-detail-list--spread .fui-detail-list__value {`
 	idx := strings.Index(css, marker)
 	if idx < 0 {

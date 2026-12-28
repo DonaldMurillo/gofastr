@@ -44,7 +44,7 @@ func serveRuntimeJS(w http.ResponseWriter, r *http.Request) bool {
 
 func menuPage(t *testing.T, body string, js bool) string {
 	t.Helper()
-	css := kitCSS(sectionMenuStyle) + "\n" + sectionMenuDrawerStyle.Entry().CSSFor(style.Theme{})
+	css := kitCSS(&sectionMenuStyle) + "\n" + sectionMenuDrawerStyle.Entry().CSSFor(style.Theme{})
 	script := ""
 	if js {
 		script = `<script src="/__menu-runtime.js"></script><script>` + mustActiveLink(t) + "</script><script>" + sectionMenuJS + "</script>"
@@ -84,7 +84,7 @@ func reqWithMeta(r *http.Request, withOrigin bool) context.Context {
 func serveSectionMenu(t *testing.T, menu func(r *http.Request) SectionMenuConfig) string {
 	t.Helper()
 	activeLink := mustActiveLink(t)
-	css := kitCSS(sectionMenuStyle)
+	css := kitCSS(&sectionMenuStyle)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if serveRuntimeJS(w, r) {
 			return
@@ -143,7 +143,7 @@ func menuSite(t *testing.T, opts menuSiteOpts) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	css := kitCSS(sectionMenuStyle)
+	css := kitCSS(&sectionMenuStyle)
 	if opts.menu == nil {
 		opts.menu = func(path string) SectionMenuConfig {
 			return SectionMenuConfig{AriaLabel: "Docs", Filter: true, CurrentPath: path, Groups: []SectionGroup{
@@ -896,7 +896,7 @@ func TestMenuFilterKeepsLocaleDigits(t *testing.T) {
 
 func TestSectionMenuFreshLoadRevealsReloadKeeps(t *testing.T) {
 	activeLink := mustActiveLink(t)
-	css := kitCSS(sectionMenuStyle)
+	css := kitCSS(&sectionMenuStyle)
 	page := func(path string) string {
 		cfg := longMenu()
 		cfg.FillColumn = true

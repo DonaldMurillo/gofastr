@@ -195,8 +195,9 @@ func comboboxPickInput(pick *ComboboxPick) render.HTML {
 
 // Combobox renders the search input with its listbox.
 func Combobox(p ComboboxProps, s Classes) render.HTML {
+	ensureComboboxBehavior()
 	checkComboboxProps(p)
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	debounce := p.DebounceMS
 	if debounce == 0 {
 		debounce = 250

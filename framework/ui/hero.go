@@ -55,6 +55,7 @@ type heroNode struct {
 }
 
 func (n heroNode) RenderTo(w *render.Buf) {
+	heroStyle.Register()
 	label := orDefaultStr(n.cfg.AriaLabel, n.cfg.Title)
 	mediaHTML, hasMedia := resolveOptionalNode(n.cfg.Media)
 	w.WriteString(`<section`)

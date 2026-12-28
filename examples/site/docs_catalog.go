@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 
 	htmltoken "golang.org/x/net/html"
 
@@ -267,7 +268,7 @@ func resolveDoc(ctx context.Context) (docRef, error) {
 	if _, own := ownPageDocs[slug]; own {
 		return docRef{}, fmt.Errorf("docs: %q is served at %s: %w", slug, docPagePath(slug), app.ErrNotFound)
 	}
-	body, err := renderDoc(slug)
+	body, err := renderDocCtx(ctx, slug)
 	if err != nil {
 		return docRef{}, err
 	}
@@ -282,7 +283,7 @@ func docsGroup() (*app.ScreenGroup, docsOutlets) {
 		Resolve(resolvedDoc.From(resolveDoc)).
 		Fill(out.Rail, app.NewContextComponent(func(ctx context.Context) render.HTML {
 			if ref, err := resolvedDoc.Get(ctx); err == nil {
-				return articleOutline(ref.Body)
+				return articleOutlineCtx(ctx, ref.Body)
 			}
 			return ""
 		})), nil)
@@ -325,14 +326,16 @@ func (s *DocPageScreen) Render() render.HTML {
 	return s.body
 }
 
-func renderDoc(slug string) (render.HTML, error) {
+func renderDoc(slug string) (render.HTML, error) { return renderDocCtx(context.Background(), slug) }
+
+func renderDocCtx(ctx context.Context, slug string) (render.HTML, error) {
 	body, err := docs.Get(slug)
 	if err != nil {
 		return "", err
 	}
-	article := ui.Markdown(ui.MarkdownConfig{Source: string(body)})
+	article := ui.Markdown(ui.MarkdownConfig{Ctx: ctx, Source: string(body)})
 	if slug == "browser-runtime" {
-		article = browserGuide(string(body))
+		article = browserGuideCtx(ctx, string(body))
 	}
 	return articleBookmarks(slug, render.HTML(siteDocLinks(string(article)))), nil
 }
@@ -417,6 +420,10 @@ func finishOutlineHeading(heading ui.TOCItem) ui.TOCItem {
 }
 
 func articleOutline(body render.HTML) render.HTML {
+	return articleOutlineCtx(context.Background(), body)
+}
+
+func articleOutlineCtx(ctx context.Context, body render.HTML) render.HTML {
 	tokens := htmltoken.NewTokenizer(strings.NewReader(string(body)))
 	var items []ui.TOCItem
 	var heading ui.TOCItem
@@ -426,7 +433,7 @@ func articleOutline(body render.HTML) render.HTML {
 	if len(items) < 2 {
 		return ""
 	}
-	return contentsRail(items)
+	return contentsRailCtx(ctx, items)
 }
 
 func stepArticleOutline(tokens *htmltoken.Tokenizer, kind htmltoken.TokenType, items []ui.TOCItem, heading ui.TOCItem) ([]ui.TOCItem, ui.TOCItem) {
@@ -531,7 +538,7 @@ func readingPosition(ctx context.Context) (interactive.SectionGroup, int, string
 
 const docsDrawer = "docs-section-menu"
 
-func docsSectionMenuConfig() interactive.SectionMenuConfig {
+var docsSectionMenuConfig = sync.OnceValue(func() interactive.SectionMenuConfig {
 	groups := make([]interactive.SectionGroup, 0, len(docIntents)+3)
 	examples := []interactive.SectionItem{
 		{Label: "Reference apps", Href: "/examples"},
@@ -574,4 +581,4 @@ func docsSectionMenuConfig() interactive.SectionMenuConfig {
 		Filter: true, FilterPlaceholder: "Filter documentation",
 		Lead: &interactive.SectionItem{Label: "All docs", Href: "/docs/"}, Groups: groups,
 	}
-}
+})

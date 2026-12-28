@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"slices"
+	"sync"
 
+	"github.com/DonaldMurillo/gofastr/battery/sitesearch"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
@@ -15,9 +17,17 @@ import (
 )
 
 func mainLayout(docsLink *app.Outlet) *app.Layout {
-	return app.NewLayout("main", app.LayoutSpec{Outlets: []*app.Outlet{docsLink}}, func(ctx context.Context, l *app.LayoutTree) render.HTML {
-		return ui.Stack(ui.StackConfig{Screen: true, StickyHeader: true, Gap: ui.GapNone},
-			siteHeader(ctx, l.Place(docsLink)), l.Primary(), siteFooter(), siteradio.Payload())
+	return app.NewNodeLayout("main", app.LayoutSpec{Outlets: []*app.Outlet{docsLink}}, func(ctx context.Context, l *app.LayoutTree) render.Node {
+		if sitesearch.Indexing(ctx) {
+			return render.Func(func(w *render.Buf) {
+				w.WriteString("<header>")
+				l.PlaceNode(docsLink).RenderTo(w)
+				w.WriteString("</header>")
+				l.PrimaryNode().RenderTo(w)
+			})
+		}
+		return ui.StackNode(ui.StackConfig{Screen: true, StickyHeader: true, Gap: ui.GapNone},
+			siteHeader(ctx, l.Place(docsLink)), l.PrimaryNode(), siteFooter(), siteradio.Payload())
 	})
 }
 
@@ -32,17 +42,17 @@ const siteRailID = "site-rail"
 
 func sectionDocLayout(name string, buildMenu func() interactive.SectionMenuConfig) (*app.Layout, docsOutlets) {
 	o := docsOutlets{Crumbs: app.NewOutlet("crumbs"), Pager: app.NewOutlet("pager"), Rail: app.NewOutlet("rail")}
-	return app.NewLayout(name, app.LayoutSpec{Outlets: []*app.Outlet{o.Crumbs, o.Pager, o.Rail}}, func(ctx context.Context, l *app.LayoutTree) render.HTML {
+	return app.NewNodeLayout(name, app.LayoutSpec{Outlets: []*app.Outlet{o.Crumbs, o.Pager, o.Rail}}, func(ctx context.Context, l *app.LayoutTree) render.Node {
 		menu := buildMenu()
 		menu.Ctx, menu.DrawerName, menu.ID = ctx, "", siteRailID
-		return docpage.Layer(docpage.LayerConfig{
-			Nav: interactive.SectionMenu(menu), Crumbs: l.Place(o.Crumbs),
-			Body: l.Primary(), Pager: l.Place(o.Pager), Rail: l.Place(o.Rail),
+		return docpage.LayerNode(docpage.LayerNodeConfig{
+			Nav: interactive.SectionMenu(menu), Crumbs: l.PlaceNode(o.Crumbs),
+			Body: l.PrimaryNode(), Pager: l.PlaceNode(o.Pager), Rail: l.PlaceNode(o.Rail),
 		})
 	}), o
 }
 
-func docsRailMenuConfig() interactive.SectionMenuConfig {
+var docsRailMenuConfig = sync.OnceValue(func() interactive.SectionMenuConfig {
 	menu := docsSectionMenuConfig()
 	menu.Groups = slices.Clone(menu.Groups)
 	for i := range menu.Groups {
@@ -52,7 +62,7 @@ func docsRailMenuConfig() interactive.SectionMenuConfig {
 		}
 	}
 	return menu
-}
+})
 
 func groupScreen(path string, comp component.Component, opts ...app.ScreenOption) *app.Screen {
 	s := app.NewScreen(path, comp)

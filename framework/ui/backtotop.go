@@ -133,9 +133,9 @@ func BackToTop(cfg BackToTopConfig) render.HTML {
 		href = "#" + fragmentEscape(target)
 	}
 
-	classes := backToTopClasses
+	classes := backToTopClasses.get()
 	if cfg.ShowLabel {
-		classes = backToTopLabelledClasses
+		classes = backToTopLabelledClasses.get()
 	}
 
 	return backToTopStyle.WrapHTML(headless.BackToTop(headless.BackToTopProps{
@@ -149,7 +149,7 @@ func BackToTop(cfg BackToTopConfig) render.HTML {
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id", "href",
 			"aria-label", "data-hui-back-to-top", "data-hui-back-to-top-target"),
 		Parts:   parts,
-		Strings: StringsFor(cfg.Ctx),
+		Strings: stringsForReadOnly(cfg.Ctx),
 	}, classes))
 }
 
@@ -168,12 +168,16 @@ func fragmentEscape(id string) string {
 	return b.String()
 }
 
-var backToTopClasses = headless.Classes{
-	headless.PartRoot: "fui-back-to-top", headless.PartIcon: "fui-back-to-top__icon",
-	headless.PartLabel: "fui-visually-hidden",
-}
+var backToTopClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot: "fui-back-to-top", headless.PartIcon: "fui-back-to-top__icon",
+		headless.PartLabel: "fui-visually-hidden",
+	}
+}}
 
-var backToTopLabelledClasses = headless.Classes{
-	headless.PartRoot: "fui-back-to-top", headless.PartIcon: "fui-back-to-top__icon",
-	headless.PartLabel: "fui-back-to-top__label",
-}
+var backToTopLabelledClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot: "fui-back-to-top", headless.PartIcon: "fui-back-to-top__icon",
+		headless.PartLabel: "fui-back-to-top__label",
+	}
+}}

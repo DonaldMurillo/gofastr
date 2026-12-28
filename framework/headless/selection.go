@@ -25,6 +25,8 @@ type SelectionProps struct {
 
 // Selection renders the rows and their bar.
 func Selection(p SelectionProps, s Classes) render.HTML {
+	ensureBehavior()
+	ensureSelectionCopyBehavior()
 	requireTrimmed("Selection", "Bar", string(p.Bar), "with nothing to act on the selection, render Body alone")
 	requireTrimmed("Selection", "Body", string(p.Body), "the rows the bar acts on")
 	if p.Signal != "" {
@@ -39,7 +41,7 @@ func Selection(p SelectionProps, s Classes) render.HTML {
 	if p.CustomBar {
 		return b.El("div", PartRoot, root, body, b.El("div", PartActions, nil, p.Bar))
 	}
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	before, after, _ := strings.Cut(w.SelectionCount, "{{n}}")
 	bar := []render.HTML{
 		b.El("span", PartStatus, Internal(nil), render.Text(before), render.Tag("span", map[string]string{"data-hui-selection-count": ""}, render.Text(w.Number(0))), render.Text(after)),
@@ -104,7 +106,7 @@ func registerSpec_selection_1() {
 				specCase("above", "the bar sits above the rows it acts on and shows only while one is checked, so a list nobody is selecting from carries no action form",
 					Selection(SelectionProps{Bar: bar, Body: body}, s)),
 				specCase("copy", "a floating bar can copy the checked rows as CSV: the wrapper around the control names the export route and the toasts' words, and the behaviour gathers the checked rows' ids when it is pressed, since only the page knows them",
-					Selection(SelectionProps{Floating: true, Form: "bulk", Copy: render.Tag("button", kv("type", "button", "class", s[PartControl]), render.Text((*Strings)(nil).Resolve().SelectionCopy)), CopyURL: "/api/apps/_export.csv", Bar: bar, Body: body}, s)),
+					Selection(SelectionProps{Floating: true, Form: "bulk", Copy: render.Tag("button", kv("type", "button", "class", s[PartControl]), render.Text((*Strings)(nil).readOnly().SelectionCopy)), CopyURL: "/api/apps/_export.csv", Bar: bar, Body: body}, s)),
 				specCase("floating", "a floating bar comes after the rows so it can stay in view at the bottom of the screen, says how many rows it acts on, and clears them by resetting their form, which needs no script",
 					Selection(SelectionProps{Floating: true, Form: "bulk", Bar: bar, Body: body}, s)),
 				specCase("custom-signal", "a custom floating bar with Signal keeps the floating pill and behaviour hooks while letting the caller own the bar chrome and bind other regions to the checked count",

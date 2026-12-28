@@ -52,6 +52,8 @@ type FormProps struct {
 
 // Form renders the form; it panics on an empty or unsafe Action.
 func Form(p FormProps, s Classes, fields ...render.HTML) render.HTML {
+	ensureBehavior()
+	ensureReadyBehavior()
 	requireNonEmpty("Form", "Action", p.Action, "with none the form posts to the page it is on, and a failed submit quietly renders the same page again")
 	if urlsafe.CleanAnchor(p.Action) == "" {
 		panic("headless: Form Action " + strconv.Quote(p.Action) + " is not a URL the anchor policy allows")
@@ -86,6 +88,8 @@ func Form(p FormProps, s Classes, fields ...render.HTML) render.HTML {
 }
 
 func markLeaveGuard(own html.Attrs, p FormProps) {
+	ensureLeaveGuardBehavior()
+	ensureCarryBehavior()
 	if p.LeaveGuard == "" {
 		return
 	}

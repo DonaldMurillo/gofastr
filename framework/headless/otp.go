@@ -57,8 +57,9 @@ type OneTimeCodeProps struct {
 // JavaScript, the canonical input submits the code directly. The bound digit
 // group takes its name from that input's label, falling back to OneTimeCodeGroup.
 func OneTimeCode(p OneTimeCodeProps, s Classes) render.HTML {
+	ensureOTPBehavior()
 	digits, enter := validateOTPProps(p)
-	w, b := p.Strings.Resolve(), p.Parts.Box(s)
+	w, b := p.Strings.readOnly(), p.Parts.Box(s)
 	val, placeholder, digitLen := cleanOTPDigits(p.Value, digits), scrubControlBytes(p.Placeholder), strconv.Itoa(digits)
 	cellsAttrs := Mark(kv("role", "group", "aria-label", w.OneTimeCodeGroup), "data-hui-otp-cells")
 	root := Flag(html.Attrs{"data-hui-otp": ""}, "data-invalid", p.Invalid)

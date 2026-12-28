@@ -71,7 +71,7 @@ func filterRowSelect(id, name, label string, opts []SelectOption, selected strin
 	}
 	return render.Join(
 		render.Tag("label", map[string]string{"for": id, "class": "fui-visually-hidden"}, render.Text(label)),
-		selectStyle.WrapHTML(headless.Select(headless.SelectProps{Name: name, ID: id, Options: hopts, Selected: selected}, selectClasses)),
+		selectStyle.WrapHTML(headless.Select(headless.SelectProps{Name: name, ID: id, Options: hopts, Selected: selected}, selectClasses.get())),
 	)
 }
 

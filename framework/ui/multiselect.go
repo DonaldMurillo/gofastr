@@ -53,7 +53,7 @@ func MultiSelect(cfg MultiSelectConfig) render.HTML {
 		Placeholder: cfg.Placeholder,
 		ID:          cfg.ID,
 		ExtraAttrs:  headless.Safe(cfg.ExtraAttrs, "class", "id"),
-		Strings:     StringsFor(cfg.Ctx),
+		Strings:     stringsForReadOnly(cfg.Ctx),
 		Ctx:         cfg.Ctx,
 	}, classes)
 	return multiselectStyle.WrapHTML(out)

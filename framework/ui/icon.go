@@ -39,8 +39,8 @@ func Icon(name string, cfg IconConfig) render.HTML {
 		"xmlns", "width", "height", "viewBox", "fill", "stroke",
 		"stroke-width", "stroke-linecap", "stroke-linejoin",
 		"role", "aria-label", "aria-hidden")
-	if attrs == nil {
-		attrs = map[string]string{}
+	if len(attrs) == 0 {
+		return renderIconFast(body, size, cls, cfg.ID, cfg.AriaLabel)
 	}
 	attrs["class"] = cls
 	attrs["xmlns"] = "http://www.w3.org/2000/svg"
@@ -65,6 +65,39 @@ func Icon(name string, cfg IconConfig) render.HTML {
 	return render.Tag("svg", attrs, render.HTML(body))
 }
 
+func renderIconFast(body, size, cls, id, ariaLabel string) render.HTML {
+	escSize := render.Escape(size)
+	var b strings.Builder
+	b.Grow(len(body) + len(cls) + 2*len(escSize) + len(id) + len(ariaLabel) + 210)
+	b.WriteString(`<svg`)
+	if ariaLabel != "" {
+		b.WriteString(` aria-label="`)
+		b.WriteString(render.Escape(ariaLabel))
+		b.WriteByte('"')
+	} else {
+		b.WriteString(` aria-hidden="true"`)
+	}
+	b.WriteString(` class="`)
+	b.WriteString(render.Escape(cls))
+	b.WriteString(`" fill="none" height="`)
+	b.WriteString(escSize)
+	b.WriteByte('"')
+	if id != "" {
+		b.WriteString(` id="`)
+		b.WriteString(render.Escape(id))
+		b.WriteByte('"')
+	}
+	if ariaLabel != "" {
+		b.WriteString(` role="img"`)
+	}
+	b.WriteString(` stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24" width="`)
+	b.WriteString(escSize)
+	b.WriteString(`" xmlns="http://www.w3.org/2000/svg">`)
+	b.WriteString(body)
+	b.WriteString(`</svg>`)
+	return render.HTML(b.String())
+}
+
 // IconRegistered reports whether Icon draws the name.
 func IconRegistered(name string) bool {
 	_, ok := lookupIcon(name)
@@ -86,10 +119,13 @@ func lookupIcon(name string) (string, bool) {
 func RegisterIcon(name, body string) {
 	iconRegistryMu.Lock()
 	defer iconRegistryMu.Unlock()
+	if iconRegistry == nil {
+		iconRegistry = map[string]string{}
+	}
 	iconRegistry[name] = strings.TrimSpace(body)
 }
 
 var (
 	iconRegistryMu sync.RWMutex
-	iconRegistry   = map[string]string{}
+	iconRegistry   map[string]string
 )

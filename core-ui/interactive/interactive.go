@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
@@ -277,10 +278,49 @@ func LiveSearch(form render.HTML, action Action, debounceMs int) render.HTML {
 	return wrapped
 }
 
-var revealStyle = registry.RegisterStyle("cui-reveal", revealCSS)
+var interactiveRegOnce sync.Once
+
+func init() {
+	registry.OnPrepare(EnsureRegistered)
+	registry.OnResolveBehavior(resolveBuiltinBehavior)
+}
+
+func resolveBuiltinBehavior(name string) bool {
+	switch name {
+	case "sectionmenu":
+		ensureSectionMenuBehavior()
+	case "phonesheet":
+		ensurePhoneSheetBehavior()
+	default:
+		return false
+	}
+	return true
+}
+
+// EnsureRegistered registers all built-in core-ui/interactive styles and behaviors once.
+func EnsureRegistered() {
+	interactiveRegOnce.Do(func() {
+		for _, s := range []*registry.LazyStyle{
+			&revealStyle,
+			&dropdownStyle,
+			&sectionMenuStyle,
+			&sectionMenuDrawerStyle,
+			&sheetPillStyle,
+			&sheetHeadStyle,
+			&phoneSheetStyle,
+		} {
+			s.Register()
+		}
+		ensureSectionMenuBehavior()
+		ensurePhoneSheetBehavior()
+	})
+}
+
+var revealStyle = registry.LazyStyle{Name: "cui-reveal", CSS: revealCSS}
 
 // Reveal wraps an element so it animates in when it enters the viewport.
 func Reveal(html render.HTML, animationType string) render.HTML {
+	revealStyle.Register()
 	if animationType == "" {
 		animationType = "fade-in"
 	}
@@ -332,7 +372,7 @@ func ToggleLocal(html render.HTML, signalName string) render.HTML {
 }
 
 // Dropdown wraps a trigger and a panel into a click-toggle dropdown.
-var dropdownStyle = registry.RegisterStyle("cui-dropdown", dropdownCSS)
+var dropdownStyle = registry.LazyStyle{Name: "cui-dropdown", CSS: dropdownCSS}
 
 func Dropdown(trigger, panel render.HTML) render.HTML {
 	triggerAttrs := map[string]string{

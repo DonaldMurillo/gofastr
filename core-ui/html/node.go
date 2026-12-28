@@ -75,6 +75,11 @@ func HeadingNode(cfg HeadingConfig, text string) render.Node {
 	return render.El(tag, attrs, render.TextNode(text))
 }
 
+// UnorderedListNode returns a lazy [render.Node] for a <ul> element with role="list".
+func UnorderedListNode(cfg ListConfig, children ...render.Node) render.Node {
+	return render.El("ul", listAttrs(cfg), children...)
+}
+
 type linkNode struct {
 	href  string
 	text  string

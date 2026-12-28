@@ -1443,3 +1443,53 @@ func TestHTTPErrorClampsStatus(t *testing.T) {
 		t.Fatalf("4xx got %d", w.Code)
 	}
 }
+
+func TestDefineTableRegistersAndEnforcesConflicts(t *testing.T) {
+	var a, b Phrase
+	DefineTable([]*Phrase{&a, &b}, "\x1f"+
+		"test.table.alpha\x00Alpha\x1f"+
+		"test.table.beta\x00Beta {{n}}\x1f")
+	if a.Key() != "test.table.alpha" || a.English() != "Alpha" {
+		t.Fatalf("a = %q / %q", a.Key(), a.English())
+	}
+	if got := b.Format(map[string]any{"n": 3}); got != "Beta 3" {
+		t.Fatalf("b.Format = %q", got)
+	}
+	all := Phrases()
+	if all["test.table.alpha"] != "Alpha" || all["test.table.beta"] != "Beta {{n}}" {
+		t.Fatalf("Phrases missing table entries: %q / %q", all["test.table.alpha"], all["test.table.beta"])
+	}
+	// Redefining with same English is allowed.
+	if got := Define("test.table.alpha", "Alpha"); got != a {
+		t.Fatalf("same-English Define = %v, want %v", got, a)
+	}
+	// Redefining via Define with different English panics.
+	mustPanic := func(name string, fn func()) {
+		t.Helper()
+		defer func() {
+			if recover() == nil {
+				t.Errorf("%s did not panic", name)
+			}
+		}()
+		fn()
+	}
+	mustPanic("Define conflicts with DefineTable", func() {
+		Define("test.table.alpha", "Different")
+	})
+	mustPanic("DefineTable conflicts with Define", func() {
+		var c Phrase
+		DefineTable([]*Phrase{&c}, "\x1ftest.phrase.too_long\x00other\x1f")
+	})
+	mustPanic("DefineTable intra-table conflict", func() {
+		var c, d Phrase
+		DefineTable([]*Phrase{&c, &d}, "\x1ftest.table.dup\x00one\x1ftest.table.dup\x00two\x1f")
+	})
+	mustPanic("DefineTable bad key", func() {
+		var c Phrase
+		DefineTable([]*Phrase{&c}, "\x1fnodot\x00ok\x1f")
+	})
+	mustPanic("DefineTable empty english", func() {
+		var c Phrase
+		DefineTable([]*Phrase{&c}, "\x1ftest.table.empty\x00\x1f")
+	})
+}

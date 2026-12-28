@@ -707,6 +707,12 @@ func TestNodeBuildersMatchHTMLBuilders(t *testing.T) {
 			t.Errorf("%s mismatch:\ngot:  %s\nwant: %s", tc.name, tc.got, tc.want)
 		}
 	}
+	list := ListConfig{ID: "l", Class: "menu", ExtraAttrs: Attrs{"Role": "none", "data-x": "1"}}
+	item := ListItemConfig{ID: "i", Class: "row", ExtraAttrs: Attrs{"data-x": "1"}}
+	if got, want := render.Render(UnorderedListNode(list, ListItem(item, render.Text("a&b")))),
+		UnorderedList(list, ListItem(item, render.Text("a&b"))); got != want {
+		t.Errorf("UnorderedListNode mismatch:\ngot:  %s\nwant: %s", got, want)
+	}
 }
 
 func TestNodeBuildersPanicOnMissingRequiredFields(t *testing.T) {

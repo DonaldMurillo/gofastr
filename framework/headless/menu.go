@@ -119,6 +119,8 @@ type MenuProps struct {
 
 // Menu renders the dropdown.
 func Menu(p MenuProps, s Classes) render.HTML {
+	ensureMenuBehavior()
+	ensureCopyBehavior()
 	if p.TriggerElement == "" && p.TriggerHTML == "" {
 		checkLabel("Menu", "Label", p.Label)
 	}

@@ -50,6 +50,7 @@ func (p DisclosureProps) Validate() {
 
 // Disclosure renders the native details disclosure.
 func Disclosure(p DisclosureProps, s Classes) render.HTML {
+	ensureDisclosureBehavior()
 	p.Validate()
 	b := p.Parts.Box(s, PartSummary, PartPanel)
 	own := Flag(Flag(Flag(Mark(putKV(rootAttrs(p.ExtraAttrs, p.ID, "open", "name"),

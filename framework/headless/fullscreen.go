@@ -46,7 +46,8 @@ type FullscreenProps struct {
 // content node into the dialog (preserving state and avoiding duplicate IDs)
 // and moves it back on close or Escape.
 func Fullscreen(p FullscreenProps, s Classes, children ...render.HTML) render.HTML {
-	w := p.Strings.Resolve()
+	ensureFullscreenBehavior()
+	w := p.Strings.readOnly()
 	b := p.Parts.Box(s)
 	openLabel := orDefault(p.TriggerLabel, w.FullscreenOpen)
 	closeLabel := orDefault(p.CloseLabel, w.FullscreenClose)

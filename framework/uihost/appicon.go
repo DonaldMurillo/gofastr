@@ -37,6 +37,8 @@ func WithAppIcons(icons map[int][]byte) Option {
 			served[appIconPath(size)] = bytes.Clone(b)
 		}
 		ds.appIcons = served
+		ds.mountAppIconsFn = ds.mountAppIcons
+		ds.reconcileIconsFn = ds.reconcileAppIcons
 		ds.headTags = append(ds.headTags,
 			fmt.Sprintf(`<link rel="icon" type="image/png" sizes="32x32" href="%s">`, appIconPath(32)),
 			fmt.Sprintf(`<link rel="icon" type="image/png" sizes="192x192" href="%s">`, appIconPath(192)),

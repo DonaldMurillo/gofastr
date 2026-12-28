@@ -35,14 +35,14 @@ type StatusVariantCSS struct {
 // empty or odd Props, Hover or Focus, or after the ui-button sheet was built.
 func RegisterButtonVariant(name string, css VariantCSS) ButtonVariant {
 	buttonMods.register("RegisterButtonVariant", name, kindVariant, css)
-	buttonClasses[headless.Part("root--"+name)] = "fui-button--" + name
+	buttonClasses.get()[headless.Part("root--"+name)] = "fui-button--" + name
 	return ButtonVariant(name)
 }
 
 // RegisterButtonSize is RegisterButtonVariant for a ButtonSize.
 func RegisterButtonSize(name string, css VariantCSS) ButtonSize {
 	buttonMods.register("RegisterButtonSize", name, kindSize, css)
-	buttonClasses[headless.Part("root--"+name)] = "fui-button--" + name
+	buttonClasses.get()[headless.Part("root--"+name)] = "fui-button--" + name
 	return ButtonSize(name)
 }
 
@@ -64,6 +64,9 @@ func RegisterStatusVariant(name string, css StatusVariantCSS) StatusVariant {
 	}
 	statusMods.register("RegisterStatusVariant", name, kindVariant, VariantCSS{})
 	statusMods.mu.Lock()
+	if statusMods.status == nil {
+		statusMods.status = map[string]StatusVariantCSS{}
+	}
 	statusMods.status[name] = css
 	statusMods.version.Add(1)
 	statusMods.mu.Unlock()
@@ -79,7 +82,7 @@ const (
 
 type variantSet struct {
 	sheet    string
-	reserved map[string]bool
+	reserved []string
 
 	mu      sync.RWMutex
 	sealed  bool
@@ -92,62 +95,87 @@ type variantSet struct {
 var (
 	buttonMods = &variantSet{
 		sheet:    "ui-button",
-		reserved: map[string]bool{"primary": true, "secondary": true, "danger": true, "ghost": true, "small": true, "large": true},
+		reserved: []string{"primary", "secondary", "danger", "ghost", "small", "large"},
 	}
 	cardMods = &variantSet{
 		sheet:    "ui-card",
-		reserved: map[string]bool{"outlined": true, "flat": true, "row": true, "interactive": true},
+		reserved: []string{"outlined", "flat", "row", "interactive"},
 	}
 	statusMods = &variantSet{
 		sheet: "ui-badge, ui-tag, ui-callout, ui-notification",
-		reserved: map[string]bool{
-			"success": true, "warning": true, "danger": true, "info": true, "neutral": true, "interactive": true, "floating": true,
-			"at-top-right": true, "at-top-left": true, "at-bottom-right": true, "at-bottom-left": true,
+		reserved: []string{
+			"success", "warning", "danger", "info",
+			"neutral", "interactive", "floating",
+			"at-top-right", "at-top-left",
+			"at-bottom-right", "at-bottom-left",
 		},
-		status: map[string]StatusVariantCSS{},
 	}
 )
 
 var (
-	buttonClasses = headless.Classes{
-		headless.PartRoot: "fui-button", headless.PartIcon: "fui-button__icon",
-		"root--primary": "fui-button--primary", "root--secondary": "fui-button--secondary",
-		"root--danger": "fui-button--danger", "root--ghost": "fui-button--ghost",
-		"root--small": "fui-button--small", "root--large": "fui-button--large", "root--icon": "fui-button--icon",
-	}
-	fieldClasses             = headless.Classes{headless.PartRoot: "fui-field", headless.PartLabel: "fui-field__label", headless.PartHint: "fui-field__hint", headless.PartError: "fui-field__error"}
-	formClasses              = headless.Classes{headless.PartRoot: "fui-form", headless.PartFormBody: "fui-form__body", headless.PartFormActions: "fui-form__actions"}
-	inputClasses             = headless.Classes{headless.PartRoot: "fui-input"}
-	selectClasses            = headless.Classes{headless.PartRoot: "fui-select", headless.PartOption: "fui-select__option"}
-	inputGroupClasses        = headless.Classes{headless.PartRoot: "fui-input-group"}
-	validationSummaryClasses = headless.Classes{
-		headless.PartRoot: "fui-validation-summary", headless.PartTitle: "fui-validation-summary__title",
-		headless.PartErrorList: "fui-validation-summary__list", headless.PartErrorItem: "fui-validation-summary__item", headless.PartErrorLink: "fui-validation-summary__link",
-	}
-	choiceClasses      = headless.Classes{headless.PartRoot: "fui-choice", headless.PartControl: "fui-choice__input", headless.PartText: "fui-choice__text", headless.PartHint: "fui-choice__hint"}
-	switchClasses      = headless.Classes{headless.PartRoot: "fui-switch", headless.PartControl: "fui-switch__input", headless.PartText: "fui-switch__text"}
-	choiceGroupClasses = headless.Classes{headless.PartRoot: "fui-choice-group", headless.PartLabel: "fui-choice-group__legend"}
-	passwordClasses    = headless.Classes{headless.PartRoot: "fui-password", headless.PartControl: "fui-password__input", headless.PartAffixButton: "fui-password__reveal"}
-	oneTimeCodeClasses = headless.Classes{
-		headless.PartRoot: "fui-otp", headless.PartOneTimeCodeCells: "fui-otp__cells",
-		headless.PartOneTimeCodeCell: "fui-otp__cell", headless.PartOneTimeCodeSeparator: "fui-otp__sep", headless.PartControl: "fui-otp__input",
-	}
-	colorClasses  = headless.Classes{headless.PartRoot: "fui-color", headless.PartControl: "fui-color__text", headless.PartAffixSwatch: "fui-color__swatch"}
-	uploadClasses = headless.Classes{
-		headless.PartRoot: "fui-upload", headless.PartDropZone: "fui-upload__zone", headless.PartText: "fui-upload__label",
-		headless.PartDropCTA: "fui-upload__cta", headless.PartDropHint: "fui-upload__hint", headless.PartDropInput: "fui-upload__input",
-		headless.PartDropList: "fui-upload__list", headless.PartDropClear: "fui-upload__clear", headless.PartStatus: "fui-upload__status",
-	}
-	textAreaClasses = headless.Classes{headless.PartRoot: "fui-textarea"}
-	whenClasses     = headless.Classes{headless.PartRoot: "fui-when"}
+	buttonClasses = lazyClasses{fn: func() headless.Classes {
+		return headless.Classes{
+			headless.PartRoot: "fui-button", headless.PartIcon: "fui-button__icon",
+			"root--primary": "fui-button--primary", "root--secondary": "fui-button--secondary",
+			"root--danger": "fui-button--danger", "root--ghost": "fui-button--ghost",
+			"root--small": "fui-button--small", "root--large": "fui-button--large", "root--icon": "fui-button--icon",
+		}
+	}}
+	fieldClasses = lazyClasses{fn: func() headless.Classes {
+		return headless.Classes{headless.PartRoot: "fui-field", headless.PartLabel: "fui-field__label", headless.PartHint: "fui-field__hint", headless.PartError: "fui-field__error"}
+	}}
+	formClasses = lazyClasses{fn: func() headless.Classes {
+		return headless.Classes{headless.PartRoot: "fui-form", headless.PartFormBody: "fui-form__body", headless.PartFormActions: "fui-form__actions"}
+	}}
+	inputClasses  = lazyClasses{fn: func() headless.Classes { return headless.Classes{headless.PartRoot: "fui-input"} }}
+	selectClasses = lazyClasses{fn: func() headless.Classes {
+		return headless.Classes{headless.PartRoot: "fui-select", headless.PartOption: "fui-select__option"}
+	}}
+	inputGroupClasses        = lazyClasses{fn: func() headless.Classes { return headless.Classes{headless.PartRoot: "fui-input-group"} }}
+	validationSummaryClasses = lazyClasses{fn: func() headless.Classes {
+		return headless.Classes{
+			headless.PartRoot: "fui-validation-summary", headless.PartTitle: "fui-validation-summary__title",
+			headless.PartErrorList: "fui-validation-summary__list", headless.PartErrorItem: "fui-validation-summary__item", headless.PartErrorLink: "fui-validation-summary__link",
+		}
+	}}
+	choiceClasses = lazyClasses{fn: func() headless.Classes {
+		return headless.Classes{headless.PartRoot: "fui-choice", headless.PartControl: "fui-choice__input", headless.PartText: "fui-choice__text", headless.PartHint: "fui-choice__hint"}
+	}}
+	switchClasses = lazyClasses{fn: func() headless.Classes {
+		return headless.Classes{headless.PartRoot: "fui-switch", headless.PartControl: "fui-switch__input", headless.PartText: "fui-switch__text"}
+	}}
+	choiceGroupClasses = lazyClasses{fn: func() headless.Classes {
+		return headless.Classes{headless.PartRoot: "fui-choice-group", headless.PartLabel: "fui-choice-group__legend"}
+	}}
+	passwordClasses = lazyClasses{fn: func() headless.Classes {
+		return headless.Classes{headless.PartRoot: "fui-password", headless.PartControl: "fui-password__input", headless.PartAffixButton: "fui-password__reveal"}
+	}}
+	oneTimeCodeClasses = lazyClasses{fn: func() headless.Classes {
+		return headless.Classes{
+			headless.PartRoot: "fui-otp", headless.PartOneTimeCodeCells: "fui-otp__cells",
+			headless.PartOneTimeCodeCell: "fui-otp__cell", headless.PartOneTimeCodeSeparator: "fui-otp__sep", headless.PartControl: "fui-otp__input",
+		}
+	}}
+	colorClasses = lazyClasses{fn: func() headless.Classes {
+		return headless.Classes{headless.PartRoot: "fui-color", headless.PartControl: "fui-color__text", headless.PartAffixSwatch: "fui-color__swatch"}
+	}}
+	uploadClasses = lazyClasses{fn: func() headless.Classes {
+		return headless.Classes{
+			headless.PartRoot: "fui-upload", headless.PartDropZone: "fui-upload__zone", headless.PartText: "fui-upload__label",
+			headless.PartDropCTA: "fui-upload__cta", headless.PartDropHint: "fui-upload__hint", headless.PartDropInput: "fui-upload__input",
+			headless.PartDropList: "fui-upload__list", headless.PartDropClear: "fui-upload__clear", headless.PartStatus: "fui-upload__status",
+		}
+	}}
+	textAreaClasses = lazyClasses{fn: func() headless.Classes { return headless.Classes{headless.PartRoot: "fui-textarea"} }}
+	whenClasses     = lazyClasses{fn: func() headless.Classes { return headless.Classes{headless.PartRoot: "fui-when"} }}
 )
 
 func buttonClassTokens(variant ButtonVariant, size ButtonSize) string {
 	variant = orPrimary(variant)
 	return joinNonEmpty(
-		buttonClasses.Class(headless.PartRoot),
-		buttonClasses.Variant(headless.PartRoot, string(variant)),
-		buttonClasses.Variant(headless.PartRoot, string(size)),
+		buttonClasses.get().Class(headless.PartRoot),
+		buttonClasses.get().Variant(headless.PartRoot, string(variant)),
+		buttonClasses.get().Variant(headless.PartRoot, string(size)),
 	)
 }
 
@@ -160,7 +188,7 @@ func (s *variantSet) register(api, name string, kind variantKind, css VariantCSS
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.reserved[name] {
+	if slices.Contains(s.reserved, name) {
 		panic("ui: " + api + "(" + name + "): name collides with a built-in " + s.sheet + " class")
 	}
 	if _, dup := s.kinds[name]; dup {

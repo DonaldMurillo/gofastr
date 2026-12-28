@@ -456,8 +456,8 @@ func TestSliderAndRangeSliderPutValueBesideLabel(t *testing.T) {
 		name string
 		css  string
 	}{
-		{"slider", sheetCSS(sliderStyle)},
-		{"range-slider", sheetCSS(rangeSliderStyle)},
+		{"slider", sheetCSS(&sliderStyle)},
+		{"range-slider", sheetCSS(&rangeSliderStyle)},
 	} {
 		mustContainS(t, tc.css, `grid-template-columns: minmax(0, 1fr) auto;`, `grid-column: 2;`, `grid-column: 1 / -1;`)
 	}
@@ -476,15 +476,15 @@ func TestSweepPickersDatePickerSignalIsPerPicker(t *testing.T) {
 }
 
 func TestSweepPickersDatePickerSheetKeysStatesOnAttributes(t *testing.T) {
-	css := sheetCSS(datePickerStyle)
+	css := sheetCSS(&datePickerStyle)
 	mustEq(t, regexp.MustCompile(`\.is-[a-z-]+`).FindString(css), "")
 	mustContainS(t, css, `[aria-selected="true"]`, `[aria-current="date"]`, `[aria-disabled="true"]`, `[data-hui-datepicker-range="inside"]`)
 }
 
 func TestSweepPickersRuntimeChipsKeyOnHooks(t *testing.T) {
 	sheets := map[string][]string{
-		sheetCSS(multiselectStyle): {`[data-cui-comp="ui-multiselect"] [data-hui-multiselect-chip] {`, `[data-cui-comp="ui-multiselect"] [data-hui-multiselect-remove] {`},
-		tagInputCSS(style.Theme{}): {`[data-cui-comp="ui-tag-input"] [data-hui-tag-input-remove] {`, `[data-cui-comp="ui-tag-input"] [data-hui-tag-input-remove] > button {`},
+		sheetCSS(&multiselectStyle): {`[data-cui-comp="ui-multiselect"] [data-hui-multiselect-chip] {`, `[data-cui-comp="ui-multiselect"] [data-hui-multiselect-remove] {`},
+		tagInputCSS(style.Theme{}):  {`[data-cui-comp="ui-tag-input"] [data-hui-tag-input-remove] {`, `[data-cui-comp="ui-tag-input"] [data-hui-tag-input-remove] > button {`},
 	}
 	for css, wants := range sheets {
 		for _, want := range wants {
@@ -524,7 +524,7 @@ func TestSweepPickersSegmentedLabelReservesBoldWidth(t *testing.T) {
 	for _, label := range []string{"Grid", "List view"} {
 		mustContainS(t, h, `<span class="fui-segmented__label" data-label="`+label+`">`+label+`</span>`)
 	}
-	mustContainS(t, sheetCSS(segmentedStyle), "content: attr(data-label);")
+	mustContainS(t, sheetCSS(&segmentedStyle), "content: attr(data-label);")
 }
 
 func TestSweepPickersDropzoneDropsEveryHuiKey(t *testing.T) {
@@ -541,7 +541,7 @@ func TestSweepPickersComboboxSheetRidesTheWrapper(t *testing.T) {
 }
 
 func TestSweepPickersRatingSizeKeepsTheTapTarget(t *testing.T) {
-	css := sheetCSS(ratingStyle)
+	css := sheetCSS(&ratingStyle)
 	for _, size := range []string{"small", "large"} {
 		rule := regexp.MustCompile(`\.fui-rating--` + size + ` \{([^}]*)\}`).FindStringSubmatch(css)
 		fatalIf(t, rule == nil, "no rule for the %s size", size)
@@ -1105,7 +1105,7 @@ func classTokenPrefixPresent(h, prefix string) bool {
 	return false
 }
 
-func sheetCSS(s *registry.Style) string { return s.Entry().CSSFor(style.DefaultTheme()) }
+func sheetCSS(s *registry.LazyStyle) string { return s.Entry().CSSFor(style.DefaultTheme()) }
 func flatCSS(s string) string {
 	for {
 		i := strings.Index(s, "/*")

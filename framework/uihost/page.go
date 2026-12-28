@@ -11,9 +11,11 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
-	"regexp"
+	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 
@@ -30,6 +32,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
+	"github.com/DonaldMurillo/gofastr/internal/devmode"
 	"github.com/DonaldMurillo/gofastr/internal/redirecturl"
 	"github.com/DonaldMurillo/gofastr/internal/renderdiag"
 	"github.com/DonaldMurillo/gofastr/internal/retired"
@@ -156,7 +159,7 @@ func (ds *UIHost) answerPageMarkdown(w http.ResponseWriter, r *http.Request) boo
 	if !ds.negotiatesMarkdown() {
 		return false
 	}
-	if acceptsMarkdown(r) && ds.serveMarkdownForPage(w, r) {
+	if acceptsMarkdown(r) && ds.serveMarkdownPageFn != nil && ds.serveMarkdownPageFn(w, r) {
 		return true
 	}
 	w.Header().Add("Vary", "Accept")
@@ -300,13 +303,23 @@ func (ds *UIHost) finishPageDocument(w http.ResponseWriter, r *http.Request, ctx
 	parts := ds.buildChromeParts(ctx, page, path, sessionID, boundedPresenceParam(r), true, comp, inline, status)
 	headData := headDataBlock(ctx, parts.page, parts.headOpenInsert, parts.headMeta.String(), parts.headAfterComp.String(), confirmTpl, widgets)
 
-	ds.writeAgentLinkHeaders(ctx, w, r)
+	if ds.writeAgentLinksFn != nil {
+		ds.writeAgentLinksFn(ctx, w, r)
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if status != 0 && status != http.StatusOK {
 		w.WriteHeader(status)
 	}
 	writeDocumentStream(w, parts, headData, confirmTpl, widgets)
 	parts.release()
+	if devmode.ProductionRuntime() {
+		ds.firstRenderFreeOnce.Do(func() {
+			time.AfterFunc(150*time.Millisecond, func() {
+				styleDeflaters.EvictNow()
+				debug.FreeOSMemory()
+			})
+		})
+	}
 }
 
 func writeDocumentStream(w io.Writer, parts chromeParts, headData, confirmTpl, widgets string) {
@@ -562,7 +575,42 @@ func (ds *UIHost) injectChromeMode(ctx context.Context, page, pagePath, sessionI
 }
 
 func (ds *UIHost) injectChromeModeFor(ctx context.Context, page, pagePath, sessionID, presenceTopic string, bundle bool, comp component.Component) string {
-	return ds.injectChromeDoc(ctx, coverSafeArea(page), pagePath, sessionID, presenceTopic, bundle, comp, nil, 0)
+	parts := ds.buildChromeParts(ctx, page, pagePath, sessionID, presenceTopic, bundle, comp, nil, 0)
+	defer parts.release()
+	b := borrowBuilder()
+	defer returnBuilder(b)
+	b.Grow(len(parts.page) + len(parts.headOpenInsert) + parts.headMeta.Len() + parts.headAfterComp.Len() + parts.headTail.Len() + parts.scripts.Len() + 32)
+	writeDocumentStream(b, parts, "", "", "")
+	return b.String()
+}
+
+func (ds *UIHost) injectSearchHeadMeta(ctx context.Context, page, pagePath string, comp component.Component) string {
+	if ds.App == nil || pagePath == "" || routeMetaOff(ctx) {
+		return page
+	}
+	screen, _, ok := ds.App.Router.Resolve(pagePath)
+	if !ok {
+		return page
+	}
+	var headParts []string
+	if resolved := resolveScreenSEOFor(ctx, screen, comp); resolved.Robots != "" {
+		headParts = append(headParts, fmt.Sprintf(
+			`<meta name="robots" content="%s" data-cui-page-meta="">`,
+			stdhtml.EscapeString(resolved.Robots),
+		))
+	}
+	if src, ok := screenSource(screen, comp).(SEOScreen); ok {
+		raw := src.HeadHTML()
+		if lower := strings.ToLower(raw); strings.Contains(lower, "robots") || strings.Contains(lower, "<title") {
+			if h := stripInlineScripts(raw); h != "" {
+				headParts = append(headParts, markScreenHead(h))
+			}
+		}
+	}
+	if len(headParts) == 0 {
+		return page
+	}
+	return replaceChromeMarker(page, "</head>", strings.Join(headParts, "\n")+"\n</head>", "head chrome (SEO/CSS/scripts)")
 }
 
 func coverSafeArea(page string) string {
@@ -637,7 +685,7 @@ func (ds *UIHost) buildChromeParts(ctx context.Context, page, pagePath, sessionI
 
 	return chromeParts{
 		page:           page,
-		headOpenInsert: colorSchemeMeta + colorSchemeTag(inlined, bundle),
+		headOpenInsert: colorSchemeHeadInsert(inlined, bundle),
 		headMeta:       headMeta,
 		inlined:        inlined,
 		headAfterComp:  headAfterComp,
@@ -696,8 +744,8 @@ func (ds *UIHost) writeChromeMeta(ctx context.Context, headClose *strings.Builde
 	if host, _ := ds.hostHead(); host != "" {
 		headParts = append(headParts, host)
 	}
-	if ds.pwaConfig != nil {
-		headParts = append(headParts, pwaManifestLink(ctx))
+	if ds.pwaOps != nil {
+		headParts = append(headParts, ds.pwaOps.manifestLink(ctx))
 	}
 	headParts = append(headParts, ds.headTags...)
 	if ld := ds.organizationJSONLD(); ld != "" {
@@ -817,15 +865,32 @@ func (ds *UIHost) writeExtraScriptTags(scripts *strings.Builder, pagePath string
 	}
 }
 
-func colorSchemeTag(inlined *firstPaintPlan, bundle bool) string {
+var (
+	bundledColorSchemeHeadInsertOnce sync.Once
+	bundledColorSchemeHeadInsertVal  string
+)
+
+const plainColorSchemeHeadInsert = colorSchemeMeta + `<script src="/__gofastr/color-scheme.js"></script>`
+
+func bundledColorSchemeHeadInsert() string {
+	bundledColorSchemeHeadInsertOnce.Do(func() {
+		bundledColorSchemeHeadInsertVal = colorSchemeMeta + `<script src="/__gofastr/color-scheme.js?v=` + colorSchemeHash() + `"></script>`
+	})
+	return bundledColorSchemeHeadInsertVal
+}
+
+func colorSchemeHeadInsert(inlined *firstPaintPlan, bundle bool) string {
 	switch {
 	case inlined != nil:
+		if inlined.scheme.tagHTML != "" {
+			return inlined.scheme.tagHTML
+		}
 		//gofastr:allow(GOFASTR1805) hashed first-paint script: the CSP carries its sha256
-		return "<script>" + inlined.scheme.body + "</script>"
+		return colorSchemeMeta + "<script>" + inlined.scheme.body + "</script>"
 	case bundle:
-		return `<script src="/__gofastr/color-scheme.js?v=` + colorSchemeHash() + `"></script>`
+		return bundledColorSchemeHeadInsert()
 	default:
-		return `<script src="/__gofastr/color-scheme.js"></script>`
+		return plainColorSchemeHeadInsert
 	}
 }
 
@@ -849,10 +914,37 @@ func (ds *UIHost) documentShellLang(ctx context.Context, path, lang, title, body
 		i18n.Dir(lang), stdhtml.EscapeString(lang), stdhtml.EscapeString(title), body)
 }
 
-var screenMetaTagPrefix = regexp.MustCompile(`(?i)<(meta|link)\b`)
-
 func markScreenHead(head string) string {
-	return screenMetaTagPrefix.ReplaceAllString(head, `<$1 data-cui-page-meta=""`)
+	var b strings.Builder
+	last := 0
+	for i := 0; i+5 <= len(head); i++ {
+		if head[i] != '<' {
+			continue
+		}
+		tag := head[i+1 : i+5]
+		if !strings.EqualFold(tag, "meta") && !strings.EqualFold(tag, "link") {
+			continue
+		}
+		if i+5 < len(head) && isASCIIWordByte(head[i+5]) {
+			continue
+		}
+		if b.Cap() == 0 {
+			b.Grow(len(head) + 64)
+		}
+		b.WriteString(head[last : i+5])
+		b.WriteString(` data-cui-page-meta=""`)
+		last = i + 5
+		i += 4
+	}
+	if last == 0 {
+		return head
+	}
+	b.WriteString(head[last:])
+	return b.String()
+}
+
+func isASCIIWordByte(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
 }
 
 func withRouteMatch(ctx context.Context, router *app.Router, path string) context.Context {

@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"strings"
+	"sync"
 
 	gofastr "github.com/DonaldMurillo/gofastr"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
@@ -20,7 +21,9 @@ var cookiesSource string
 //go:embed pages/built-with.md
 var builtWithSource string
 
-var builtWithBody = ui.Markdown(ui.MarkdownConfig{Source: builtWithSource, ID: "built-with"})
+var builtWithBody = sync.OnceValue(func() render.HTML {
+	return ui.Markdown(ui.MarkdownConfig{Source: builtWithSource, ID: "built-with"})
+})
 
 type projectPage struct {
 	Path, File, Title, Desc string
@@ -67,12 +70,14 @@ func licenseSource(file string) string {
 
 type sitePage struct {
 	Path, Title, Desc string
-	body              render.HTML
+	body              func() render.HTML
 }
 
-func newSitePage(path, title, desc, id, source string) *sitePage {
-	body := ui.Markdown(ui.MarkdownConfig{Source: source, ID: id})
-	return &sitePage{Path: path, Title: title, Desc: desc, body: render.HTML(siteLinksFrom(".", string(body)))}
+// newSitePage renders source's Markdown on the first view and keeps it.
+func newSitePage(path, title, desc, id string, source func() string) *sitePage {
+	return &sitePage{Path: path, Title: title, Desc: desc, body: sync.OnceValue(func() render.HTML {
+		return render.HTML(siteLinksFrom(".", string(ui.Markdown(ui.MarkdownConfig{Source: source(), ID: id}))))
+	})}
 }
 
 func newProjectDocScreen(p projectPage) *sitePage {
@@ -80,16 +85,16 @@ func newProjectDocScreen(p projectPage) *sitePage {
 	if p.source != nil {
 		src = p.source
 	}
-	return newSitePage(p.Path, p.Title, p.Desc, strings.TrimPrefix(p.Path, "/")+"-doc", src(p.File))
+	return newSitePage(p.Path, p.Title, p.Desc, strings.TrimPrefix(p.Path, "/")+"-doc", func() string { return src(p.File) })
 }
 
 var sitePages = []*sitePage{
-	newSitePage("/faq", "FAQ", "Answers to common questions about GoFastr, including production use, cost, databases, hosting, and upgrades.", "faq", faqSource),
-	newSitePage("/cookies", "Cookies", "Every cookie gofastr.dev sets, what each one does, and how long it lasts. No analytics, ads or tracking.", "cookies", cookiesSource),
+	newSitePage("/faq", "FAQ", "Answers to common questions about GoFastr, including production use, cost, databases, hosting, and upgrades.", "faq", func() string { return faqSource }),
+	newSitePage("/cookies", "Cookies", "Every cookie gofastr.dev sets, what each one does, and how long it lasts. No analytics, ads or tracking.", "cookies", func() string { return cookiesSource }),
 }
 
 func (s *sitePage) ScreenTitle(context.Context) string       { return s.Title }
 func (s *sitePage) ScreenDescription(context.Context) string { return s.Desc }
 func (*sitePage) ScreenType() app.ScreenType                 { return app.ScreenPage }
-func (s *sitePage) Render() render.HTML                      { return s.body }
-func (s *sitePage) TOC() render.HTML                         { return articleOutline(s.body) }
+func (s *sitePage) Render() render.HTML                      { return s.body() }
+func (s *sitePage) TOC() render.HTML                         { return articleOutline(s.body()) }

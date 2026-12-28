@@ -39,7 +39,7 @@ type JSONTreeProps struct {
 
 // JSONTree renders the value as a collapsible tree.
 func JSONTree(p JSONTreeProps, s Classes) render.HTML {
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	raw, err := json.Marshal(p.Value)
 	if err != nil {
 		panic("headless: JSONTree cannot marshal Value — " + err.Error())

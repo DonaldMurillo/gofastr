@@ -37,6 +37,7 @@ type PaneHostProps struct {
 
 // PaneHost renders the shell.
 func PaneHost(p PaneHostProps, s Classes) render.HTML {
+	ensurePaneHostBehavior()
 	requireNonEmpty("PaneHost", "Primary", string(p.Primary), "the host is the primary pane's frame; without it there is no host")
 	if p.DeepLinkParam != "" {
 		checkNoControlBytes("PaneHost", "DeepLinkParam", p.DeepLinkParam)
@@ -59,7 +60,7 @@ func PaneHost(p PaneHostProps, s Classes) render.HTML {
 	putKV(root, "data-hui-pane-open", strings.Join(open, " "), "data-hui-pane-deeplink", p.DeepLinkParam)
 
 	children := []render.HTML{b.El("div", PartPane, kv("data-hui-pane", "primary", "class", b.Classes.Variant(PartPane, "primary")), p.Primary)}
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	if p.Secondary != "" {
 		children = append(children, paneHostSlot(b, "secondary", w.PaneSecondary, p.SecondaryLabel, secondaryOpen, p.Secondary))
 	}

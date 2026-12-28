@@ -2,6 +2,7 @@ package i18n
 
 import (
 	_ "embed"
+	"sort"
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/internal/casing"
@@ -11,31 +12,49 @@ import (
 //go:embed cldr_langnames.bin.gz
 var cldrLangNamesBinGZ []byte
 
-type cldrLangNamesData struct {
+type cldrSelfNamesData struct {
 	selfNames  map[string]string
-	regionIdx  map[string]int
-	parents    []int
-	regionRows []map[int]string
-	matcher    language.Matcher
 	scriptZzzz language.Script
 	regionZZ   language.Region
 }
 
-var (
-	cldrLangNamesOnce sync.Once
-	cldrLangNamesVal  cldrLangNamesData
-)
-
-func loadCLDRLangNames() *cldrLangNamesData {
-	cldrLangNamesOnce.Do(func() {
-		cldrLangNamesVal = decodeCLDRLangNames(cldrLangNamesBinGZ)
-	})
-	return &cldrLangNamesVal
+type regionNameEntry struct {
+	idx  uint16
+	name string
 }
 
-func decodeCLDRLangNames(gz []byte) cldrLangNamesData {
+type cldrRegionNamesData struct {
+	regionIdx map[string]uint16
+	parents   []int32
+	rowOff    []int32
+	entries   []regionNameEntry
+	matcher   language.Matcher
+}
+
+var (
+	cldrSelfNamesOnce   sync.Once
+	cldrSelfNamesVal    cldrSelfNamesData
+	cldrRegionNamesOnce sync.Once
+	cldrRegionNamesVal  cldrRegionNamesData
+)
+
+func loadCLDRSelfNames() *cldrSelfNamesData {
+	cldrSelfNamesOnce.Do(func() {
+		cldrSelfNamesVal = decodeCLDRSelfNames(cldrLangNamesBinGZ)
+	})
+	return &cldrSelfNamesVal
+}
+
+func loadCLDRRegionNames() *cldrRegionNamesData {
+	cldrRegionNamesOnce.Do(func() {
+		cldrRegionNamesVal = decodeCLDRRegionNames(cldrLangNamesBinGZ)
+	})
+	return &cldrRegionNamesVal
+}
+
+func decodeCLDRSelfNames(gz []byte) cldrSelfNamesData {
 	r := newCLDRBinReader(gz)
-	var out cldrLangNamesData
+	var out cldrSelfNamesData
 	out.scriptZzzz = language.MustParseScript("Zzzz")
 	out.regionZZ = language.MustParseRegion("ZZ")
 
@@ -45,31 +64,39 @@ func decodeCLDRLangNames(gz []byte) cldrLangNamesData {
 		k := r.str()
 		out.selfNames[k] = r.str()
 	}
+	return out
+}
 
+func decodeCLDRRegionNames(gz []byte) cldrRegionNamesData {
+	r := newCLDRBinReader(gz)
+	nSelf := int(r.uvarint())
+	for range nSelf {
+		_ = r.str()
+		_ = r.str()
+	}
+
+	var out cldrRegionNamesData
 	nReg := int(r.uvarint())
-	out.regionIdx = make(map[string]int, nReg)
+	out.regionIdx = make(map[string]uint16, nReg)
 	for i := range nReg {
-		out.regionIdx[r.str()] = i
+		out.regionIdx[r.str()] = uint16(i)
 	}
 
 	nLoc := int(r.uvarint())
 	tags := make([]language.Tag, nLoc)
-	out.parents = make([]int, nLoc)
-	out.regionRows = make([]map[int]string, nLoc)
+	out.parents = make([]int32, nLoc)
+	out.rowOff = make([]int32, nLoc+1)
 	for i := range nLoc {
 		tags[i] = language.Raw.MustParse(r.str())
-		out.parents[i] = int(r.uvarint()) - 1
+		out.parents[i] = int32(int(r.uvarint()) - 1)
 		nDeltas := int(r.uvarint())
-		if nDeltas > 0 {
-			row := make(map[int]string, nDeltas)
-			prev := 0
-			for range nDeltas {
-				idx := prev + int(r.uvarint())
-				row[idx] = r.str()
-				prev = idx
-			}
-			out.regionRows[i] = row
+		prev := 0
+		for range nDeltas {
+			idx := prev + int(r.uvarint())
+			out.entries = append(out.entries, regionNameEntry{idx: uint16(idx), name: r.str()})
+			prev = idx
 		}
+		out.rowOff[i+1] = int32(len(out.entries))
 	}
 	out.matcher = language.NewMatcher(tags)
 	return out
@@ -84,7 +111,7 @@ func maximizedScript(b language.Base) language.Script {
 	return scr
 }
 
-func (d *cldrLangNamesData) selfName(x any) string {
+func (d *cldrSelfNamesData) selfName(x any) string {
 	t, err := language.All.Compose(x)
 	if err != nil {
 		return ""
@@ -113,7 +140,7 @@ func (d *cldrLangNamesData) selfName(x any) string {
 	return name
 }
 
-func (d *cldrLangNamesData) lookupSelfName(lang string, scr language.Script, reg language.Region) (string, language.Script, bool) {
+func (d *cldrSelfNamesData) lookupSelfName(lang string, scr language.Script, reg language.Region) (string, language.Script, bool) {
 	if scr != (language.Script{}) {
 		if name, ok := d.selfNames[lang+"-"+scr.String()]; ok {
 			return name, language.Script{}, true
@@ -135,7 +162,7 @@ func effectiveBaseScript(base language.Base, cached language.Script) language.Sc
 	return maximizedScript(base)
 }
 
-func (d *cldrLangNamesData) regionName(t language.Tag, region language.Region) string {
+func (d *cldrRegionNamesData) regionName(t language.Tag, region language.Region) string {
 	_, idx, conf := d.matcher.Match(t)
 	if conf == language.No {
 		return ""
@@ -149,11 +176,14 @@ func (d *cldrLangNamesData) regionName(t language.Tag, region language.Region) s
 	if !ok {
 		return ""
 	}
-	for cur := idx; cur >= 0; cur = d.parents[cur] {
-		if row := d.regionRows[cur]; row != nil {
-			if name, found := row[rIdx]; found {
-				return name
-			}
+	for cur := int32(idx); cur >= 0; cur = d.parents[cur] {
+		row := d.entries[d.rowOff[cur]:d.rowOff[cur+1]]
+		if len(row) == 0 {
+			continue
+		}
+		j := sort.Search(len(row), func(i int) bool { return row[i].idx >= rIdx })
+		if j < len(row) && row[j].idx == rIdx {
+			return row[j].name
 		}
 	}
 	return ""
@@ -166,7 +196,7 @@ func LanguageName(tag string) string {
 	if err != nil {
 		return tag
 	}
-	d := loadCLDRLangNames()
+	d := loadCLDRSelfNames()
 	name := d.selfName(t)
 	if name == "" {
 		return tag
@@ -175,7 +205,7 @@ func LanguageName(tag string) string {
 	region, conf := t.Region()
 	if conf == language.Exact {
 		if bt, err := language.Compose(base); err == nil && d.selfName(bt) == name {
-			rname := d.regionName(t, region)
+			rname := loadCLDRRegionNames().regionName(t, region)
 			if rname == "" {
 				rname = region.String()
 			}

@@ -34,5 +34,3 @@ func chartEmpty(ctx context.Context, id, labelledBy, class, message string, extr
 }
 
 var chartEmptyStyle = registerStaticCSS("ui-chart-empty", "ui_chart_empty.css")
-
-var _ = chartEmptyStyle

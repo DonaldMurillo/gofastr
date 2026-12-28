@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"maps"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -186,25 +185,42 @@ func runtimeModulePreloadLinksExtra(pageHTML, extraHTML string, skip ...string) 
 		return ""
 	}
 	var b strings.Builder
+	b.Grow(len(mods) * 112)
 	for _, name := range mods {
 		if slices.Contains(skip, name) {
 			continue
 		}
-		href := "/__gofastr/runtime/" + name + ".js"
-		if hash := widget.RuntimeModuleHash(name); hash != "" {
-			href += "?v=" + hash
-		}
 		if b.Len() > 0 {
 			b.WriteByte('\n')
 		}
-		b.WriteString(`<link rel="preload" as="script" fetchpriority="low" href="` + href + `">`)
+		b.WriteString(`<link rel="preload" as="script" fetchpriority="low" href="/__gofastr/runtime/`)
+		b.WriteString(name)
+		b.WriteString(`.js`)
+		if hash := widget.RuntimeModuleHash(name); hash != "" {
+			b.WriteString(`?v=`)
+			b.WriteString(hash)
+		}
+		b.WriteString(`">`)
 	}
 	return b.String()
 }
 
 func escapeJSONForScript(buf []byte) string { return strings.ReplaceAll(string(buf), "</", `<\/`) }
 
-var validNameRe = regexp.MustCompile(`^[a-zA-Z0-9_:.-]+$`)
+func isValidAssetName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+			c == '_' || c == ':' || c == '.' || c == '-'
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
 
 type headScrubber struct {
 	out        strings.Builder

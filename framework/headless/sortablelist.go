@@ -59,6 +59,8 @@ func RenewSortableVersion(w http.ResponseWriter, version string) {
 
 // SortableList renders the list.
 func SortableList(p SortableListProps, s Classes) render.HTML {
+	ensureSortableListBehavior()
+	ensureSortableDragBehavior()
 	b := p.Parts.Box(s)
 	return b.El("ol", PartRoot, sortableRootAttrs(p), sortableRows(p, b, false)...)
 }
@@ -83,7 +85,7 @@ func sortableRootAttrs(p SortableListProps) html.Attrs {
 	if p.ConflictRPC != "" {
 		checkSameOrigin("SortableList", "ConflictRPC", p.ConflictRPC)
 	}
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	return Mark(putKV(rootAttrs(p.ExtraAttrs, p.ID, "aria-label", "id", "role"),
 		"aria-label", p.Label, "role", role,
 		"data-hui-sortable-name", p.Name, "data-hui-sortable-rpc", p.RPCPath,
@@ -123,7 +125,7 @@ func sortableRowBody(b Box, it SortableItem, fragment bool, liOwn, gripOwn html.
 
 // sortableRows renders the rows; fragment is true when they have no wrapping <ol>.
 func sortableRows(p SortableListProps, b Box, fragment bool) []render.HTML {
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	rows := make([]render.HTML, 0, len(p.Items))
 	for _, it := range p.Items {
 		if it.Key == "" {

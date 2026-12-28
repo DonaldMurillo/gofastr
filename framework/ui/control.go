@@ -129,7 +129,7 @@ func Control(cfg ControlConfig) render.HTML {
 }
 
 func inputHTML(p headless.InputProps, class string) render.HTML {
-	return headless.Input(p, withRootClass(inputClasses, class))
+	return headless.Input(p, withRootClass(inputClasses.get(), class))
 }
 
 func withRootClass(m headless.Classes, class string) headless.Classes {

@@ -3,11 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/markdown"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/docs"
@@ -187,7 +188,7 @@ func gsBody() render.HTML {
 	return ui.Stack(ui.StackConfig{ID: "gs-steps", Gap: ui.Gap2XL}, steps...)
 }
 
-var gsNextItem = regexp.MustCompile(`^- \[([^\]]+)\]\(([^)\s]+)\):\s*(.+)$`)
+var gsNextItem = lazyre.Pattern{Expr: `^- \[([^\]]+)\]\(([^)\s]+)\):\s*(.+)$`}
 
 func gsNext() render.HTML {
 	var cards []render.HTML
@@ -284,7 +285,7 @@ func (*ExamplesScreen) ScreenDescription(context.Context) string {
 }
 func (*ExamplesScreen) ScreenType() app.ScreenType { return app.ScreenPage }
 func (*ExamplesScreen) Render() render.HTML {
-	return pageBody(exHero(), ui.Stack(ui.StackConfig{Gap: ui.Gap2XL}, exRowItems()...), builtWithBody)
+	return pageBody(exHero(), ui.Stack(ui.StackConfig{Gap: ui.Gap2XL}, exRowItems()...), builtWithBody())
 }
 
 func exHero() render.HTML {
@@ -451,12 +452,14 @@ func (*PhilosophyScreen) ScreenDescription(context.Context) string {
 	return mustDocEntry("philosophy").Desc
 }
 func (*PhilosophyScreen) ScreenType() app.ScreenType { return app.ScreenPage }
-func (*PhilosophyScreen) Render() render.HTML        { return phArticle }
+func (*PhilosophyScreen) Render() render.HTML        { return phArticle() }
 
-func phTOC() render.HTML { return articleOutline(phArticle) }
+func phTOC() render.HTML { return articleOutline(phArticle()) }
 
-var phArticle = articleBookmarks("philosophy", render.HTML(siteDocLinks(string(
-	ui.Markdown(ui.MarkdownConfig{Source: mustDoc("philosophy"), ID: "philosophy-essay"})))))
+var phArticle = sync.OnceValue(func() render.HTML {
+	return articleBookmarks("philosophy", render.HTML(siteDocLinks(string(
+		ui.Markdown(ui.MarkdownConfig{Source: mustDoc("philosophy"), ID: "philosophy-essay"})))))
+})
 
 // /404
 

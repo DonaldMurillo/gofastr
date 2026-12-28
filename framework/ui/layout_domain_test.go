@@ -246,7 +246,7 @@ func TestContainerPadModifierClass(t *testing.T) {
 		mustContainS(t, h, `class="fui-container `+cls+` x"`)
 	}
 	mustNotContainS(t, string(Container(ContainerConfig{})), "--pad-")
-	css := sheetCSS(containerStyle)
+	css := sheetCSS(&containerStyle)
 	mustContainS(t, css, ".fui-container--pad-page { padding-block: var(--ui-container-pad-start, clamp(40px, 6vw, 64px)) var(--ui-container-pad-end, clamp(48px, 7vw, 80px)); }", ".fui-container--pad-end { padding-block-end: var(--ui-container-pad-end, clamp(48px, 7vw, 80px)); }")
 	defer func() { _ = recover() }()
 	Container(ContainerConfig{Pad: "loose"})
@@ -270,7 +270,7 @@ func TestContainerWidthVariantClass(t *testing.T) {
 }
 
 func TestEveryContainerWidthHasARule(t *testing.T) {
-	css := sheetCSS(containerStyle)
+	css := sheetCSS(&containerStyle)
 	want := map[ContainerWidth]string{
 		ContainerNarrow: "max-inline-size: var(--size-narrow-width", ContainerWide: "max-inline-size: var(--size-wide-width",
 		ContainerPage: "max-inline-size: calc(var(--size-page-width", ContainerFull: "max-inline-size: none",
@@ -308,7 +308,7 @@ func TestContainerQueryOptIn(t *testing.T) {
 	mustContainS(t, h, "fui-container--query card-slot")
 	nodeHTML := string(render.Render(ContainerNode(ContainerConfig{Width: ContainerNarrow, Query: true, Class: "card-slot"}, render.Text("x"))))
 	mustTrue(t, nodeHTML == h, "ContainerNode mismatch with Container:\nnode: %s\nhtml: %s", nodeHTML, h)
-	css := sheetCSS(containerStyle)
+	css := sheetCSS(&containerStyle)
 	mustContainS(t, css, `.fui-container--query { container-type: inline-size; }`)
 }
 
@@ -431,7 +431,7 @@ func TestHeroSplitMediaWideEmitsModifier(t *testing.T) {
 }
 
 func TestHeroSplitCSSCollapsesInNarrowContainers(t *testing.T) {
-	css := sheetCSS(heroSplitStyle)
+	css := sheetCSS(&heroSplitStyle)
 	fatalIf(t, !strings.Contains(css, "@container fui-hero-split (inline-size <= 980px)"), "HeroSplit must collapse to a single column in narrow containers (≤980px):\n%s", css)
 	mobile := css[strings.Index(css, "@container fui-hero-split (inline-size <= 980px)"):]
 	mustContainS(t, mobile, "grid-template-columns: minmax(0, 1fr)")
@@ -439,7 +439,7 @@ func TestHeroSplitCSSCollapsesInNarrowContainers(t *testing.T) {
 }
 
 func TestHeroSplitGridChildrenSetMinInlineSizeZero(t *testing.T) {
-	css := sheetCSS(heroSplitStyle)
+	css := sheetCSS(&heroSplitStyle)
 	mustContainS(t, css, "min-inline-size: 0")
 }
 
@@ -459,7 +459,7 @@ func TestHeroSplitExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestHeroSplitMobileTrackCanShrink(t *testing.T) {
-	css := sheetCSS(heroStyle)
+	css := sheetCSS(&heroStyle)
 	_, narrow, ok := strings.Cut(css, "@container fui-hero (inline-size <= 980px)")
 	if !ok || !strings.Contains(narrow, "fui-hero__grid { grid-template-columns: minmax(0, 1fr);") {
 		t.Errorf("hero split mobile track must be minmax(0, 1fr):\n%s", css)
@@ -666,7 +666,7 @@ func TestBoxBounded(t *testing.T) {
 	if strings.Contains(string(Box(BoxConfig{}, render.Text("x"))), "fui-box--bounded") {
 		t.Fatal("an unbounded Box carries the bounded class")
 	}
-	css := sheetCSS(layoutStyle)
+	css := sheetCSS(&layoutStyle)
 	i := strings.Index(css, ".fui-box--bounded {")
 	fatalIf(t, i < 0, "layout sheet has no .fui-box--bounded rule:\n%s", css)
 	rule := css[i : i+strings.Index(css[i:], "}")]
@@ -682,7 +682,7 @@ func TestBoxBoundedIsKeyboardFocusable(t *testing.T) {
 	if strings.Contains(unbounded, `tabindex=`) {
 		t.Fatalf("unbounded Box should not emit tabindex:\n%s", unbounded)
 	}
-	css := sheetCSS(layoutStyle)
+	css := sheetCSS(&layoutStyle)
 	mustContainS(t, css, ".fui-box--bounded:focus-visible")
 }
 
@@ -757,7 +757,7 @@ func TestGridAppliesClassOnTheRoot(t *testing.T) {
 }
 
 func TestListDetailViewportResetKeysContentRow(t *testing.T) {
-	css := sheetCSS(listDetailStyle)
+	css := sheetCSS(&listDetailStyle)
 	mustContainS(t, css, ".fui-content-row--viewport .fui-list-detail__detail > .layout-content")
 	fatalIf(t, !strings.Contains(css, "container-type: inline-size") || !strings.Contains(css, "@container (max-width: 37.99rem)"), "ListDetail must adapt via a container query so narrow containers beside a sidebar collapse cleanly:\n%s", css)
 	mustContainS(t, css, "min(var(--ui-list-detail-list-width, 20rem), 42%)")
@@ -800,7 +800,7 @@ func TestPaneHostBreakpointParity(t *testing.T) {
 	mustNoErr(t, err)
 	mq := regexp.MustCompile(`const MQ = '([^']+)';`).FindSubmatch(js)
 	fatalIf(t, mq == nil, "panehost.js declares no MQ constant")
-	media := regexp.MustCompile(`@media ([^{]+?) \{\n  \[data-cui-comp="ui-pane-host"\],`).FindAllStringSubmatch(sheetCSS(paneHostStyle), -1)
+	media := regexp.MustCompile(`@media ([^{]+?) \{\n  \[data-cui-comp="ui-pane-host"\],`).FindAllStringSubmatch(sheetCSS(&paneHostStyle), -1)
 	fatalIf(t, len(media) != 1, "want one @media rule collapsing the pane host grid, found %d", len(media))
 	mustTrue(t, media[0][1] == string(mq[1]), "the sheet collapses the grid at %s but the module switches to overlay at %s", media[0][1], mq[1])
 }
@@ -948,7 +948,7 @@ func TestPaneHostNoInlineStyle(t *testing.T) {
 }
 
 func TestPaneHostCSSHasBreakpoint(t *testing.T) {
-	css := sheetCSS(paneHostStyle)
+	css := sheetCSS(&paneHostStyle)
 	mustContainS(t, css, "@media (max-width: 768px) {")
 	mustContainS(t, css, `[data-hui-pane-mode="overlay"] [data-hui-pane="secondary"]:not([hidden]),`, `[data-hui-pane-mode="overlay"] [data-hui-pane="tertiary"]:not([hidden]) {`)
 	mustNotContainS(t, css, `data-fui-pane=`)
@@ -980,7 +980,7 @@ func TestResizableStructureAndPresets(t *testing.T) {
 
 	mustContainS(t, h, `data-cui-comp="ui-resizable"`, `class="fui-resizable custom-stage"`, `id="stage-1"`, `data-test="ok"`, `data-hui-resizable=""`, `data-hui-resizable-axis="horizontal"`, `data-hui-resizable-min="240"`, `data-hui-resizable-max="800"`, `data-hui-resizable-initial="480"`, `data-hui-resizable-pane=""`, `data-hui-resizable-handle=""`, `role="separator"`, `aria-orientation="vertical"`, `tabindex="0"`, `data-hui-resizable-preset="320"`, `data-hui-resizable-preset="480"`, `aria-pressed="true"`, `data-hui-resizable-preset="0"`, `>Full</button>`, `data-hui-resizable-size=""`, `>480px</span>`, `Inside`)
 	mustNotContainS(t, h, "spoof")
-	css := sheetCSS(resizableStyle)
+	css := sheetCSS(&resizableStyle)
 	mustContainS(t, css, `container-type: inline-size;`, `min(var(--hui-resizable-size, 100%), 100%)`, `touch-action: none;`, `.fui-resizable__handle:not(:empty)::before`, `@media (pointer: coarse)`, `@media (forced-colors: active)`)
 }
 
@@ -1090,7 +1090,7 @@ func TestStackScreenOption(t *testing.T) {
 	mustContainS(t, out, "fui-stack--screen")
 	out = string(Stack(StackConfig{}, render.Text("a")))
 	mustNotContainS(t, out, "fui-stack--screen")
-	css := sheetCSS(layoutStyle)
+	css := sheetCSS(&layoutStyle)
 	mustContainS(t, css, `.fui-stack--screen { min-block-size: 100dvh; }`, `.fui-stack--screen > :last-child { margin-block-start: auto; }`)
 }
 
@@ -1099,7 +1099,7 @@ func TestStickyEmitsZTierAttr(t *testing.T) {
 }
 
 func TestStickyZTierWiredToCSS(t *testing.T) {
-	css := sheetCSS(stickyStyle)
+	css := sheetCSS(&stickyStyle)
 	for _, tier := range []string{"dropdown", "modal", "popover", "toast"} {
 		mustContainS(t, css, `[data-fui-z-tier="`+tier+`"]`, "var(--z-"+tier)
 	}
@@ -1126,7 +1126,7 @@ func TestSweepLayoutPaneHostBreakpointMatchesModule(t *testing.T) {
 	mustNoErr(t, err)
 	m := regexp.MustCompile(`const MQ = '([^']+)'`).FindSubmatch(js)
 	fatalIf(t, m == nil, "framework/headless/panehost.js declares no const MQ")
-	if css := sheetCSS(paneHostStyle); !strings.Contains(css, "@media "+string(m[1])+" {") {
+	if css := sheetCSS(&paneHostStyle); !strings.Contains(css, "@media "+string(m[1])+" {") {
 		t.Errorf("the ui-pane-host sheet collapses at a different width than the module's MQ %s", m[1])
 	}
 }
@@ -1166,10 +1166,10 @@ func TestSweepLayoutContentRowClaimsNoViewportHeight(t *testing.T) {
 func TestSweepLayoutSelfScrollingRegionsResetStickyTop(t *testing.T) {
 	md := rowBreakpointCSS{scope: ":not(.fui-content-row--stack-below-lg)", maxw: "47.99rem", minw: "48rem"}
 	cases := []struct{ name, css, selector string }{
-		{"ListDetail list", sheetCSS(listDetailStyle), ".fui-list-detail__list {"},
-		{"Workbench rail", sheetCSS(workbenchStyle), `[data-cui-comp="ui-workbench"] .fui-workbench__rail {`},
-		{"PaneHost drawer", sheetCSS(paneHostStyle), `[data-hui-pane-mode="overlay"] [data-hui-pane="tertiary"]:not([hidden]) {`},
-		{"Box bounded", sheetCSS(layoutStyle), ".fui-box--bounded {"},
+		{"ListDetail list", sheetCSS(&listDetailStyle), ".fui-list-detail__list {"},
+		{"Workbench rail", sheetCSS(&workbenchStyle), `[data-cui-comp="ui-workbench"] .fui-workbench__rail {`},
+		{"PaneHost drawer", sheetCSS(&paneHostStyle), `[data-hui-pane-mode="overlay"] [data-hui-pane="tertiary"]:not([hidden]) {`},
+		{"Box bounded", sheetCSS(&layoutStyle), ".fui-box--bounded {"},
 		{"ContentRow sticky nav", md.stickyCSS(), ".fui-content-row__nav {"},
 		{"ContentRow viewport columns", md.viewportCSS(), ".fui-content-row__workspace > .layout-content { min-block-size: 0; overflow-y: auto;"},
 	}
@@ -1181,8 +1181,8 @@ func TestSweepLayoutSelfScrollingRegionsResetStickyTop(t *testing.T) {
 func TestSweepLayoutTopStickyPartsReadStickyTop(t *testing.T) {
 	cases := []struct{ name, css, selector string }{
 		{"AnchoredRail", anchoredRailCSS(style.Theme{}), `[data-cui-comp="ui-anchored-rail"] {`},
-		{"Sticky top", sheetCSS(stickyStyle), ".fui-sticky--top {"},
-		{"Sticky offset", sheetCSS(stickyStyle), ".fui-sticky--offset-md {"},
+		{"Sticky top", sheetCSS(&stickyStyle), ".fui-sticky--top {"},
+		{"Sticky offset", sheetCSS(&stickyStyle), ".fui-sticky--offset-md {"},
 		{"ContentRow sticky frame", contentRowCSS(style.Theme{}), ".fui-content-row--sticky {"},
 	}
 	for _, c := range cases {
@@ -1219,7 +1219,7 @@ func TestSweepLayoutListDetailRequiresListLabel(t *testing.T) {
 }
 
 func TestSweepLayoutResponsiveRulesUseChildCombinator(t *testing.T) {
-	css := sheetCSS(responsiveStyle)
+	css := sheetCSS(&responsiveStyle)
 	rules := regexp.MustCompile(`\.fui-responsive[^{]*\{ display: none`).FindAllString(css, -1)
 	fatalIf(t, len(rules) != 4, "want four hiding rules, got %d:\n%s", len(rules), css)
 	for _, r := range rules {
@@ -1230,7 +1230,7 @@ func TestSweepLayoutResponsiveRulesUseChildCombinator(t *testing.T) {
 }
 
 func TestSweepLayoutSheetCompoundsMarkerAndClass(t *testing.T) {
-	css := sheetCSS(layoutStyle)
+	css := sheetCSS(&layoutStyle)
 	if regexp.MustCompile(`\[data-cui-comp="ui-layout"\]\)? \.fui-`).MatchString(css) {
 		t.Errorf("the ui-layout sheet reaches a layout class as a descendant of the marker, not on the same element")
 	}
@@ -1238,7 +1238,7 @@ func TestSweepLayoutSheetCompoundsMarkerAndClass(t *testing.T) {
 }
 
 func TestSweepLayoutGridMinLadderCoversWholeRems(t *testing.T) {
-	css := sheetCSS(layoutStyle)
+	css := sheetCSS(&layoutStyle)
 	for n := 1; n <= 64; n++ {
 		want := fmt.Sprintf(`.fui-grid[data-min="%drem"] { --ui-grid-min: %drem; }`, n, n)
 		mustContainS(t, css, want)
@@ -1267,7 +1267,7 @@ func TestSweepLayoutPaneHostOpensOnlyAFilledPane(t *testing.T) {
 }
 
 func TestSweepLayoutPaneHostColumnsFollowTheHook(t *testing.T) {
-	css := sheetCSS(paneHostStyle)
+	css := sheetCSS(&paneHostStyle)
 	media := strings.Index(css, "@media")
 	rules := 0
 	for _, r := range regexp.MustCompile(`([^{}]+)\{([^}]*)\}`).FindAllStringSubmatch(css[:media], -1) {
@@ -1290,7 +1290,7 @@ func TestSweepLayoutContentRowStickyNavDoesNotStretch(t *testing.T) {
 }
 
 func TestWorkbenchRailScrollsIndependently(t *testing.T) {
-	css := sheetCSS(workbenchStyle)
+	css := sheetCSS(&workbenchStyle)
 	rail := sectionOf(t, css, `[data-cui-comp="ui-workbench"] .fui-workbench__rail`)
 	fatalIf(t, !strings.Contains(rail, "overflow-y: auto"), "the rail does not scroll on its own:\n%s", rail)
 	root := sectionOf(t, css, `[data-cui-comp="ui-workbench"] {`)
@@ -1301,7 +1301,7 @@ func TestWorkbenchRailScrollsIndependently(t *testing.T) {
 }
 
 func TestWorkbenchPaneFillsAnIframe(t *testing.T) {
-	rule := sectionOf(t, sheetCSS(workbenchStyle), `[data-cui-comp="ui-workbench"] .fui-workbench__pane > iframe`)
+	rule := sectionOf(t, sheetCSS(&workbenchStyle), `[data-cui-comp="ui-workbench"] .fui-workbench__pane > iframe`)
 	mustContainS(t, rule, "inline-size: 100%", "block-size: 100%", "border: 0")
 }
 
@@ -1319,7 +1319,7 @@ func TestWorkbenchRailWidthIsANamedModifier(t *testing.T) {
 		mustContainS(t, root, tc.class)
 		mustNotContainS(t, root, "style=")
 	}
-	css := sheetCSS(workbenchStyle)
+	css := sheetCSS(&workbenchStyle)
 	mustContainS(t, css, "var(--ui-workbench-rail-narrow, 240px)", "var(--ui-workbench-rail-wide, 480px)")
 }
 
@@ -1339,7 +1339,7 @@ func TestWorkbenchRendersBothRegions(t *testing.T) {
 }
 
 func TestWorkbenchStacksOnNarrowViewports(t *testing.T) {
-	css := sheetCSS(workbenchStyle)
+	css := sheetCSS(&workbenchStyle)
 	fatalIf(t, !strings.Contains(css, "@media (max-width: 720px)"), "no narrow-viewport rule — the 320px rail would sit beside the pane on a phone")
 	tail := css[strings.Index(css, "@media (max-width: 720px)"):]
 	mustContainS(t, tail, "display: block")

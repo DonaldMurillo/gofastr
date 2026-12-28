@@ -248,6 +248,33 @@ func TestLLMsTxt_AutoLinksSkipHostSectionsThatCoverThem(t *testing.T) {
 	wantEqual(t, strings.Count(body, "/openapi.json"), 1, "openapi.json count")
 }
 
+func TestLLMsFullTxtFuncWinsOverText(t *testing.T) {
+	built := 0
+	lazy := func() string { built++; return "# Lazy\n" }
+	for name, opts := range map[string][]Option{
+		"one bundle":           {WithAgentReady(AgentReadyConfig{FullText: "# Eager\n", FullTextFunc: lazy})},
+		"merged over a bundle": {WithAgentReady(AgentReadyConfig{FullText: "# Old\n"}), WithAgentReady(AgentReadyConfig{FullText: "# Eager\n", FullTextFunc: lazy})},
+		"set after text":       {WithLLMsFullTxt("# Eager\n"), WithAgentReady(AgentReadyConfig{FullTextFunc: lazy})},
+	} {
+		built = 0
+		srv := httptest.NewServer(newAgentReadyHost(opts...))
+		t.Cleanup(srv.Close)
+		for range 2 {
+			if body, resp := getBody(t, srv.URL+"/llms-full.txt"); resp.StatusCode != 200 || body != "# Lazy\n" {
+				t.Errorf("%s: status %d body %q, want the FullTextFunc text", name, resp.StatusCode, body)
+			}
+		}
+		if built != 1 {
+			t.Errorf("%s: FullTextFunc ran %d times, want 1", name, built)
+		}
+	}
+	srv := httptest.NewServer(newAgentReadyHost(WithAgentReady(AgentReadyConfig{FullTextFunc: lazy}), WithAgentReady(AgentReadyConfig{FullText: "# Later\n"})))
+	t.Cleanup(srv.Close)
+	if body, _ := getBody(t, srv.URL+"/llms-full.txt"); body != "# Later\n" {
+		t.Errorf("a later bundle's FullText: body %q, want it to replace the earlier FullTextFunc", body)
+	}
+}
+
 // --- A2A agent card & skills ---
 
 func firstCardIface(t *testing.T, doc map[string]any) map[string]any {

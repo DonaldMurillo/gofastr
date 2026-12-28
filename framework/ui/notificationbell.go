@@ -9,9 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
 	"github.com/DonaldMurillo/gofastr/core/render"
-
 	"github.com/DonaldMurillo/gofastr/framework/headless"
-
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
 )
 
@@ -96,8 +94,8 @@ func NotificationBellTrigger(ctx context.Context, cfg NotificationBellConfig) re
 			"class", "aria-describedby",
 			"data-hui-notification-bell", "data-hui-notification-count", "data-hui-notification-count-fmt"),
 		Parts:   parts,
-		Strings: StringsFor(ctx),
-	}, notificationBellClasses))
+		Strings: stringsForReadOnly(ctx),
+	}, notificationBellClasses.get()))
 }
 
 // NotificationBell returns a trigger snapshot resolved with cfg.Ctx and a
@@ -224,7 +222,9 @@ var _ component.Component = (*notificationBellSlot)(nil)
 
 var notificationBellStyle = registerStaticCSS("ui-notification-bell", "notificationBell.css")
 
-var notificationBellClasses = headless.Classes{
-	headless.PartRoot: "fui-notification-bell", headless.PartIcon: "fui-notification-bell__icon",
-	headless.PartMarker: "fui-notification-bell__badge", headless.PartText: "fui-notification-bell__count",
-}
+var notificationBellClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot: "fui-notification-bell", headless.PartIcon: "fui-notification-bell__icon",
+		headless.PartMarker: "fui-notification-bell__badge", headless.PartText: "fui-notification-bell__count",
+	}
+}}

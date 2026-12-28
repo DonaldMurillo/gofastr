@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	_ "embed"
 	"strings"
 
@@ -17,12 +18,16 @@ var browserGuideJS string
 var _ = registry.RegisterBehavior("site-browser-guide", browserGuideJS, registry.Markers("[data-site-browser-guide]"))
 
 func browserGuide(source string) render.HTML {
+	return browserGuideCtx(context.Background(), source)
+}
+
+func browserGuideCtx(ctx context.Context, source string) render.HTML {
 	intro, rest, inspector := strings.Cut(source, "<!-- browser-inspector -->")
 	concepts, rest, capture := strings.Cut(rest, "<!-- browser-response -->")
 	response, rest, example := strings.Cut(rest, "<!-- browser-example -->")
 	layout, updates, tail := strings.Cut(rest, "<!-- browser-updates -->")
 	markdown := func(text string) render.HTML {
-		return ui.Markdown(ui.MarkdownConfig{Source: strings.TrimSpace(text)})
+		return ui.Markdown(ui.MarkdownConfig{Ctx: ctx, Source: strings.TrimSpace(text)})
 	}
 	if !inspector || !capture || !example || !tail {
 		return markdown(source)

@@ -166,9 +166,10 @@ func resizableHandle(b Box, p ResizableProps, axis string, minSize int, w *Strin
 }
 
 func Resizable(p ResizableProps, s Classes, children ...render.HTML) render.HTML {
+	ensureResizableBehavior()
 	axis, minSize, step := validateResizableBounds(p)
 	split := p.Secondary != ""
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	b := p.Parts.Box(s)
 
 	root := Mark(putKV(rootAttrs(p.ExtraAttrs, p.ID, "id"),

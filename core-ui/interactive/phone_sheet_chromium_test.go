@@ -18,9 +18,9 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-func kitCSS(own *registry.Style) string {
+func kitCSS(own *registry.LazyStyle) string {
 	var b strings.Builder
-	for _, s := range []*registry.Style{own, sheetPillStyle, sheetHeadStyle} {
+	for _, s := range []*registry.LazyStyle{own, &sheetPillStyle, &sheetHeadStyle} {
 		b.WriteString(s.Entry().CSSFor(style.Theme{}))
 		b.WriteByte('\n')
 	}
@@ -35,7 +35,7 @@ func sheetPage(t *testing.T) string {
 	}
 	sheet := PhoneSheet(PhoneSheetConfig{ID: "toc-sheet", Title: "On this page", SwapAt: SwapMD},
 		render.HTML(`<nav aria-label="On this page" id="list"><ol>`+items.String()+`</ol></nav>`))
-	css := kitCSS(phoneSheetStyle)
+	css := kitCSS(&phoneSheetStyle)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprintf(w, `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width">
@@ -207,7 +207,7 @@ func TestPhoneSheetPillSkipsLinkChips(t *testing.T) {
 func TestPhoneSheetTopBarPinsUnderHeader(t *testing.T) {
 	sheet := PhoneSheet(PhoneSheetConfig{ID: "toc-sheet", Title: "On this page", SwapAt: SwapMD, Top: true},
 		render.HTML(`<nav aria-label="On this page"><ol><li><a href="#s0" aria-current="true">Overview</a></li></ol></nav>`))
-	css := kitCSS(phoneSheetStyle)
+	css := kitCSS(&phoneSheetStyle)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprintf(w, `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width">

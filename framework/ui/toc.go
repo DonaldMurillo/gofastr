@@ -9,6 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
+	"github.com/DonaldMurillo/gofastr/internal/searchmode"
 )
 
 // TOCItem is one entry in the contents list.
@@ -50,6 +51,9 @@ type TOCConfig struct {
 
 // TableOfContents renders a server-built contents nav of Items.
 func TableOfContents(cfg TOCConfig) render.HTML {
+	if searchmode.ContentOnly(cfg.Ctx) {
+		return ""
+	}
 	items := make([]headless.TOCItem, len(cfg.Items))
 	for i, it := range cfg.Items {
 		items[i] = headless.TOCItem{ID: it.ID, Label: it.Label, Level: it.Level}
@@ -75,7 +79,7 @@ func TableOfContents(cfg TOCConfig) render.HTML {
 		TargetSelector: cfg.Target,
 		ID:             cfg.ID,
 		ExtraAttrs:     headless.Safe(cfg.ExtraAttrs, "class", "id", "aria-label"),
-		Strings:        StringsFor(cfg.Ctx),
+		Strings:        stringsForReadOnly(cfg.Ctx),
 	}, classes)
 	nav = tocStyle.WrapHTML(nav)
 	if !cfg.PhoneSheet {

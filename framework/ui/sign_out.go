@@ -58,5 +58,3 @@ func SignOut(cfg SignOutConfig) render.HTML {
 }
 
 var signOutStyle = registerStaticStyle("ui-sign-out", `[data-cui-comp="ui-sign-out"] { display: inline-flex; margin: 0; }`)
-
-var _ = signOutStyle

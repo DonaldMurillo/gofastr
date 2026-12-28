@@ -121,7 +121,7 @@ func Rating(cfg RatingDisplayConfig) render.HTML {
 		if math.Trunc(cfg.Value) == cfg.Value {
 			n = int(cfg.Value)
 		}
-		label = i18n.FillContext(cfg.Ctx, StringsFor(cfg.Ctx).RatingChoice, map[string]any{"n": n, "max": maxVal})
+		label = i18n.FillContext(cfg.Ctx, stringsForReadOnly(cfg.Ctx).RatingChoice, map[string]any{"n": n, "max": maxVal})
 	}
 	cls := []string{"fui-rating-display"}
 	if cfg.Icon == "" && cfg.Shape != RatingShapeStar {

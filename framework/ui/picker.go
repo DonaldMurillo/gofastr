@@ -78,7 +78,7 @@ func Picker(cfg PickerConfig) render.HTML {
 			Control:     &c,
 			EmptyText:   cfg.EmptyText,
 			ExtraAttrs:  headless.Safe(cfg.ExtraAttrs),
-			Strings:     StringsFor(ctx),
+			Strings:     stringsForReadOnly(ctx),
 		}, classes))
 		box = headless.Own(comboboxStyle.WrapHTML(render.Tag("div", map[string]string{"class": "fui-combobox fui-combobox--fill"}, box)))
 		if cfg.Action == "" {
@@ -93,7 +93,7 @@ func Picker(cfg PickerConfig) render.HTML {
 		Error:    cfg.Error,
 		Required: cfg.Required,
 		Parts:    rootClassParts(cfg.Class),
-	}, fieldClasses, control))
+	}, fieldClasses.get(), control))
 }
 
 // PickerRows renders a picker endpoint's answer for the picker whose ID

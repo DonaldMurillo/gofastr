@@ -25,6 +25,7 @@ func WithComponentCSS(document render.HTML, theme style.Theme) render.HTML {
 // ComponentCSS returns the served sheets of the components document renders.
 // The host still emits the theme's custom properties.
 func ComponentCSS(document render.HTML, theme style.Theme) string {
+	EnsureRegistered()
 	var css strings.Builder
 	hash := style.ThemeHash(theme)
 	for _, name := range registry.Scan(string(document)) {

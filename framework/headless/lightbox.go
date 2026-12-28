@@ -50,7 +50,7 @@ func LightboxViewer(p LightboxViewerProps, s Classes) render.HTML {
 	if p.Wiring.Nav && p.Wiring.Viewer == "" {
 		panic("headless: LightboxViewer Wiring.Nav without Wiring.Viewer — the nav opt-in is the framework binder's attribute; name the viewer it belongs to")
 	}
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	b := p.Parts.Box(s)
 	wired := p.Wiring.Viewer != ""
 	own := rootAttrs(p.ExtraAttrs, p.ID)

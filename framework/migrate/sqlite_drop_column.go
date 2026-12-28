@@ -3,13 +3,13 @@ package migrate
 import (
 	"fmt"
 	"maps"
-	"regexp"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
 
-var reOwnForeignKey = regexp.MustCompile(`(?i)\bFOREIGN\s+KEY\s*\(([^)]*)\)`)
+var reOwnForeignKey = lazyre.Pattern{Expr: `(?i)\bFOREIGN\s+KEY\s*\(([^)]*)\)`}
 
 func addLowerCols(dst map[string]bool, cols []string) {
 	for _, c := range cols {

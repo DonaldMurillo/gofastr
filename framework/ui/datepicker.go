@@ -75,23 +75,27 @@ type DatePickerConfig struct {
 	Ctx        context.Context
 }
 
-var datePickerClasses = headless.Classes{
-	headless.PartRoot: "fui-datepicker", headless.PartLabel: "fui-field__label",
-	headless.PartDatePickerInputs: "fui-datepicker__inputs", headless.PartDatePickerInput: "fui-input",
-	headless.PartDatePickerCalendar: "fui-datepicker__calendar",
-	headless.PartDatePickerMonth:    "fui-datepicker__month", headless.PartVisuallyHidden: "fui-visually-hidden",
-	headless.PartDatePickerHeader: "fui-datepicker__header", headless.PartDatePickerNav: "fui-datepicker__nav",
-	headless.PartDatePickerCaption: "fui-datepicker__caption", headless.PartDatePickerGrid: "fui-datepicker__grid",
-	headless.PartDatePickerWeekday: "fui-datepicker__weekday", headless.PartDatePickerCell: "fui-datepicker__cell",
-	headless.PartDatePickerDay: "fui-datepicker__day", headless.PartDatePickerNote: "fui-datepicker__note",
-	headless.PartDatePickerStatus: "fui-visually-hidden",
-}
+var datePickerClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot: "fui-datepicker", headless.PartLabel: "fui-field__label",
+		headless.PartDatePickerInputs: "fui-datepicker__inputs", headless.PartDatePickerInput: "fui-input",
+		headless.PartDatePickerCalendar: "fui-datepicker__calendar",
+		headless.PartDatePickerMonth:    "fui-datepicker__month", headless.PartVisuallyHidden: "fui-visually-hidden",
+		headless.PartDatePickerHeader: "fui-datepicker__header", headless.PartDatePickerNav: "fui-datepicker__nav",
+		headless.PartDatePickerCaption: "fui-datepicker__caption", headless.PartDatePickerGrid: "fui-datepicker__grid",
+		headless.PartDatePickerWeekday: "fui-datepicker__weekday", headless.PartDatePickerCell: "fui-datepicker__cell",
+		headless.PartDatePickerDay: "fui-datepicker__day", headless.PartDatePickerNote: "fui-datepicker__note",
+		headless.PartDatePickerStatus: "fui-visually-hidden",
+	}
+}}
 
-var datePickerGroupClasses = headless.Classes{
-	headless.PartRoot: "fui-datepicker-group", headless.PartLegend: "fui-field__label",
-	headless.PartGroupDesc: "fui-field__hint", headless.PartGroupError: "fui-field__error",
-	headless.PartFields: "fui-datepicker-group__fields",
-}
+var datePickerGroupClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot: "fui-datepicker-group", headless.PartLegend: "fui-field__label",
+		headless.PartGroupDesc: "fui-field__hint", headless.PartGroupError: "fui-field__error",
+		headless.PartFields: "fui-datepicker-group__fields",
+	}
+}}
 
 func (cfg DatePickerConfig) props(c *headless.FieldControl) headless.DatePickerProps {
 	if cfg.Endpoint == "" {
@@ -106,7 +110,7 @@ func (cfg DatePickerConfig) props(c *headless.FieldControl) headless.DatePickerP
 		Path:      cfg.Path, Query: cfg.Query, MonthParam: cfg.MonthParam,
 		Required: cfg.Required, Disabled: cfg.Disabled, Control: c,
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs),
-		Strings:    StringsFor(ctx),
+		Strings:    stringsForReadOnly(ctx),
 	}
 	if r := cfg.Range; r != nil {
 		p.Range = &headless.DateRange{StartName: r.StartName, EndName: r.EndName,
@@ -128,17 +132,17 @@ func DatePicker(cfg DatePickerConfig) render.HTML {
 		panic("ui: DatePicker requires ID and Label")
 	}
 	if cfg.Range != nil {
-		picker := headless.Own(datePickerStyle.WrapHTML(headless.DatePicker(cfg.props(nil), datePickerClasses)))
+		picker := headless.Own(datePickerStyle.WrapHTML(headless.DatePicker(cfg.props(nil), datePickerClasses.get())))
 		return formFieldStyle.WrapHTML(headless.Fieldset(headless.FieldsetProps{
 			Legend:      cfg.Label,
 			Description: cfg.Help,
 			Error:       cfg.Error,
 			ID:          cfg.ID + "-group",
 			Parts:       rootClassParts(cfg.Class),
-		}, datePickerGroupClasses, picker))
+		}, datePickerGroupClasses.get(), picker))
 	}
 	control := func(c headless.FieldControl) render.HTML {
-		return headless.Own(datePickerStyle.WrapHTML(headless.DatePicker(cfg.props(&c), datePickerClasses)))
+		return headless.Own(datePickerStyle.WrapHTML(headless.DatePicker(cfg.props(&c), datePickerClasses.get())))
 	}
 	return formFieldStyle.WrapHTML(headless.Field(headless.FieldProps{
 		Label:    cfg.Label,
@@ -147,14 +151,14 @@ func DatePicker(cfg DatePickerConfig) render.HTML {
 		Error:    cfg.Error,
 		Required: cfg.Required,
 		Parts:    rootClassParts(cfg.Class),
-	}, fieldClasses, control))
+	}, fieldClasses.get(), control))
 }
 
 // DatePickerMonth renders the endpoint's answer: the calendar for
 // cfg.Month, swapped into the page's picker in place. Pass the config
 // the page built, with Month set from the request's MonthParam.
 func DatePickerMonth(cfg DatePickerConfig) render.HTML {
-	return headless.DatePickerMonth(cfg.props(nil), datePickerClasses)
+	return headless.DatePickerMonth(cfg.props(nil), datePickerClasses.get())
 }
 
 var datePickerStyle = registerStaticCSS("ui-datepicker", "datePicker.css")

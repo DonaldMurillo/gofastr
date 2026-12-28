@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/mediatype"
@@ -26,6 +27,7 @@ type AgentReadyConfig struct {
 	Summary            string           // the /llms.txt lede and the card's description fallback
 	Sections           []LLMsTxtSection // nil links /llm-pages.md when WithPublicLLMMD is on
 	FullText           string           // served verbatim at /llms-full.txt
+	FullTextFunc       func() string    // lazy alternative to FullText; built once on first /llms-full.txt request
 	AgentCard          *AgentCardConfig // nil derives a card from Title and Summary
 	AllowAIBots        *bool            // adds an allow or deny robots.txt block for AI crawlers
 	ContentSignals     string           // a robots.txt Content-Signal value, e.g. "ai-train=no"
@@ -117,6 +119,7 @@ func buildAgentReadyConfig(cfg AgentReadyConfig) *agentReadyConfig {
 		baseURL:        cfg.BaseURL,
 		openAPI:        cfg.OpenAPIEndpoint,
 		fullTxt:        cfg.FullText,
+		fullTxtFn:      cfg.FullTextFunc,
 		contentSignals: cfg.ContentSignals,
 		linkHeaders:    cfg.LinkHeaders == nil || *cfg.LinkHeaders,
 	}
@@ -140,14 +143,13 @@ func buildAgentReadyConfig(cfg AgentReadyConfig) *agentReadyConfig {
 
 func (ar *agentReadyConfig) isEmpty() bool {
 	return ar.llms == nil && ar.card == nil && ar.allowAIBots == nil &&
-		ar.baseURL == "" && !ar.contentNeg && ar.openAPI == "" && ar.contentSignals == "" && ar.fullTxt == ""
+		ar.baseURL == "" && !ar.contentNeg && ar.openAPI == "" && ar.contentSignals == "" && !ar.hasFullText()
 }
 
 func mergeAgentReady(cur, ar *agentReadyConfig, cfg AgentReadyConfig) {
 	cur.baseURL = cmp.Or(ar.baseURL, cur.baseURL)
 	cur.openAPI = cmp.Or(ar.openAPI, cur.openAPI)
 	cur.contentSignals = cmp.Or(ar.contentSignals, cur.contentSignals)
-	cur.fullTxt = cmp.Or(ar.fullTxt, cur.fullTxt)
 	if ar.llms != nil {
 		cur.llms = mergeLLMsCfg(cur.llms, ar.llms)
 	}
@@ -165,12 +167,18 @@ func mergeAgentReady(cur, ar *agentReadyConfig, cfg AgentReadyConfig) {
 	if cfg.ContentNegotiation != nil {
 		cur.contentNeg = *cfg.ContentNegotiation
 	}
+	if ar.hasFullText() {
+		cur.fullTxt, cur.fullTxtFn = ar.fullTxt, ar.fullTxtFn
+	}
 }
 
 func (ds *UIHost) ensureAgentReady() *agentReadyConfig {
 	if ds.agentReady == nil {
 		ds.agentReady = &agentReadyConfig{}
 	}
+	ds.mountAgentReadyFn = ds.mountAgentReady
+	ds.writeAgentLinksFn = ds.writeAgentLinkHeaders
+	ds.serveMarkdownPageFn = ds.serveMarkdownForPage
 	return ds.agentReady
 }
 
@@ -229,7 +237,7 @@ func WithLLMsTxt(title, summary string, sections []LLMsTxtSection) Option {
 
 // WithLLMsFullTxt serves the given markdown verbatim at /llms-full.txt.
 func WithLLMsFullTxt(content string) Option {
-	return func(ds *UIHost) { ds.ensureAgentReady().fullTxt = content }
+	return func(ds *UIHost) { cur := ds.ensureAgentReady(); cur.fullTxt, cur.fullTxtFn = content, nil }
 }
 
 // WithAgentCard serves /.well-known/agent-card.json.
@@ -263,7 +271,22 @@ type agentReadyConfig struct {
 	openAPI        string
 	contentSignals string
 	fullTxt        string
+	fullTxtFn      func() string
+	fullTxtOnce    sync.Once
 	signing        *agentCardSigning
+}
+
+func (c *agentReadyConfig) hasFullText() bool {
+	return c.fullTxt != "" || c.fullTxtFn != nil
+}
+
+func (c *agentReadyConfig) resolveFullText() string {
+	if c.fullTxtFn != nil {
+		c.fullTxtOnce.Do(func() {
+			c.fullTxt = c.fullTxtFn()
+		})
+	}
+	return c.fullTxt
 }
 
 type llmsCfg struct {
@@ -281,7 +304,7 @@ func (ds *UIHost) mountAgentReady(r *router.Router) {
 	if ds.agentReady.llms != nil {
 		r.Get("/llms.txt", http.HandlerFunc(ds.handleLLMsTxt))
 	}
-	if ds.agentReady.fullTxt != "" {
+	if ds.agentReady.hasFullText() {
 		r.Get("/llms-full.txt", http.HandlerFunc(ds.handleLLMsFullTxt))
 	}
 	if ds.agentReady.card != nil {
@@ -315,7 +338,7 @@ func (ds *UIHost) handleLLMsTxt(w http.ResponseWriter, req *http.Request) {
 }
 
 func (ds *UIHost) handleLLMsFullTxt(w http.ResponseWriter, req *http.Request) {
-	full := ds.agentReady.fullTxt
+	full := ds.agentReady.resolveFullText()
 	if full == "" {
 		http.NotFound(w, req)
 		return

@@ -38,14 +38,24 @@ type LayerConfig struct {
 	Nav, Crumbs, Body, Pager, Rail render.HTML
 }
 
+// LayerNodeConfig is [LayerConfig] with streamed cells.
+type LayerNodeConfig struct {
+	Nav, Crumbs, Body, Pager, Rail render.Node
+}
+
 func Layer(cfg LayerConfig) render.HTML {
-	return Style.Scope(html.Div(html.DivConfig{},
+	return render.Render(LayerNode(LayerNodeConfig{Nav: cfg.Nav, Crumbs: cfg.Crumbs, Body: cfg.Body, Pager: cfg.Pager, Rail: cfg.Rail}))
+}
+
+// LayerNode streams the shell into the page buffer without copying the article.
+func LayerNode(cfg LayerNodeConfig) render.Node {
+	return html.DivNode(html.DivConfig{ExtraAttrs: html.Attrs{"data-cui-scope": Style.OwnedSheet().Name()}},
 		ui.SkipLink(ui.SkipLinkConfig{Target: "docs-article", Text: "Skip to article"}),
-		html.Div(html.DivConfig{Class: Style.Nav()}, cfg.Nav),
-		html.Div(html.DivConfig{Class: Style.Rail()}, cfg.Rail),
-		html.Article(html.ArticleConfig{Class: Style.Content(), ID: "docs-article", ExtraAttrs: html.Attrs{"tabindex": "-1"}},
-			html.Div(html.DivConfig{Class: Style.Crumbs()}, cfg.Crumbs), cfg.Body, cfg.Pager),
-	))
+		html.DivNode(html.DivConfig{Class: Style.Nav()}, cfg.Nav),
+		html.DivNode(html.DivConfig{Class: Style.Rail()}, cfg.Rail),
+		render.El("article", html.Attrs{"class": Style.Content(), "id": "docs-article", "tabindex": "-1"},
+			html.DivNode(html.DivConfig{Class: Style.Crumbs()}, cfg.Crumbs), cfg.Body, cfg.Pager),
+	)
 }
 
 func Crumbs(ctx context.Context, label string, items []ui.Crumb) render.HTML {

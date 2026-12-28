@@ -45,7 +45,7 @@ func ConditionalField(cfg ConditionalFieldConfig) render.HTML {
 			Values:     cfg.WhenValues,
 			ExtraAttrs: html.SafeExtraAttrs(cfg.ExtraAttrs, "hidden", "aria-hidden"),
 		},
-		withRootClass(whenClasses, cfg.Class),
+		withRootClass(whenClasses.get(), cfg.Class),
 		cfg.Children...))
 }
 

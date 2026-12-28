@@ -90,8 +90,8 @@ func Banner(cfg BannerConfig) render.HTML {
 		ExtraAttrs:   headless.Safe(cfg.ExtraAttrs, "role", "aria-live"),
 		Parts:        bannerRootParts(cfg.Class),
 		DOMID:        cfg.ID,
-		Strings:      StringsFor(ctx),
-	}, bannerClasses))
+		Strings:      stringsForReadOnly(ctx),
+	}, bannerClasses.get()))
 }
 
 func bannerRootParts(class string) headless.Parts {
@@ -139,20 +139,22 @@ func orDefaultStr(s, fallback string) string {
 	return s
 }
 
-var bannerClasses = headless.Classes{
-	headless.PartRoot:           "fui-banner",
-	headless.PartVisuallyHidden: "fui-visually-hidden",
-	headless.PartIcon:           "fui-banner__icon",
-	headless.PartTitle:          "fui-banner__title",
-	headless.PartText:           "fui-banner__body",
-	headless.PartActions:        "fui-banner__action",
-	headless.PartDismiss:        "fui-banner__dismiss",
+var bannerClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:           "fui-banner",
+		headless.PartVisuallyHidden: "fui-visually-hidden",
+		headless.PartIcon:           "fui-banner__icon",
+		headless.PartTitle:          "fui-banner__title",
+		headless.PartText:           "fui-banner__body",
+		headless.PartActions:        "fui-banner__action",
+		headless.PartDismiss:        "fui-banner__dismiss",
 
-	"root--info":    "fui-banner--info",
-	"root--success": "fui-banner--success",
-	"root--warning": "fui-banner--warn",
-	"root--danger":  "fui-banner--danger",
-}
+		"root--info":    "fui-banner--info",
+		"root--success": "fui-banner--success",
+		"root--warning": "fui-banner--warn",
+		"root--danger":  "fui-banner--danger",
+	}
+}}
 
 var bannerStyle = registerStaticCSS("ui-banner", "banner.css")
 

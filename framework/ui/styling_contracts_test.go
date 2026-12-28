@@ -46,14 +46,14 @@ func TestStepRailMetaLinkActiveAndMobileStretch(t *testing.T) {
 		Items: []StepRailItem{{Number: "01", Anchor: "one", Label: "One"}, {Number: "02", Anchor: "two", Label: "Two"}},
 	}))
 	mustContainS(t, html, `class="fui-step-rail__item" data-state="current"`)
-	css := sheetCSS(stepRailStyle)
+	css := sheetCSS(&stepRailStyle)
 	mustContainS(t, css, `[data-cui-comp="ui-step-rail"] .fui-step-rail__meta a`, `[data-cui-comp="ui-step-rail"] .fui-step-rail__item[data-state="current"] .fui-step-rail__link`, `[data-cui-comp="ui-step-rail"] .fui-step-rail__item[data-state="current"] .fui-step-rail__num`, `color: var(--color-text, currentColor);`, `font-weight: var(--font-weight-semibold);`, `align-self: stretch;`, `inline-size: 100%;`)
 }
 
 func TestTouchTargetsFloorOnCoarsePointers(t *testing.T) {
 	cases := map[string]string{
-		"tree": sheetCSS(treeStyle), "drawerbar": sheetCSS(drawerBarStyle), "copybutton": sheetCSS(copyButtonStyle), "counter": sheetCSS(counterStyle),
-		"themetoggle": sheetCSS(themeToggleStyle), "carousel": sheetCSS(carouselStyle),
+		"tree": sheetCSS(&treeStyle), "drawerbar": sheetCSS(&drawerBarStyle), "copybutton": sheetCSS(&copyButtonStyle), "counter": sheetCSS(&counterStyle),
+		"themetoggle": sheetCSS(&themeToggleStyle), "carousel": sheetCSS(&carouselStyle),
 	}
 	for _, css := range cases {
 		mustContainS(t, css, "var(--spacing-touch-target, 44px)", "(pointer: coarse)")
@@ -510,25 +510,25 @@ func TestForcedColorsFallbacks(t *testing.T) {
 	th := theme.Default()
 	for _, c := range []struct {
 		name  string
-		style *registry.Style
+		style *registry.LazyStyle
 		want  []string // each must appear inside the forced-colors block
 	}{
-		{"checkbox tick", toggleStyle, []string{".fui-choice--checkbox .fui-choice__input:checked", "HighlightText calc(50% - 1px)", "forced-color-adjust: none"}},
-		{"radio dot", toggleStyle, []string{".fui-choice--radio .fui-choice__input:checked", "radial-gradient(circle at center, Highlight"}},
-		{"switch thumb", toggleStyle, []string{".fui-switch__input:checked", "radial-gradient(circle, HighlightText"}},
-		{"spinner", spinnerStyle, []string{".fui-spinner__ring", "border-top-color: Highlight", ".fui-spinner__dot"}},
-		{"divider", dividerStyle, []string{".fui-divider__line", "background: CanvasText"}},
-		{"selected tab", tabsStyle, []string{`.fui-tab[aria-selected="true"]`, "border-color:Highlight"}},
-		{"tab nav current", tabNavStyle, []string{".fui-tab-nav__link { border-block-end-color: Canvas; }", `[aria-current="page"] { border-block-end-color: Highlight; }`}},
-		{"segmented links current", segmentedLinksStyle, []string{`.fui-seglinks__item[aria-current="true"]`, "solid Highlight", `[aria-current="true"]:focus-visible`}},
-		{"segmented pill", segmentedStyle, []string{".fui-segmented__input:checked", "solid Highlight", ":has(.fui-segmented__input:focus-visible) { outline-offset: var(--stroke-focus-offset"}},
-		{"menu caret", menuStyle, []string{".fui-menu__caret", "forced-color-adjust: none; background: CanvasText"}},
-		{"multiselect chevron", multiselectStyle, []string{".fui-multiselect__summary::after", "forced-color-adjust: none; background: CanvasText"}},
-		{"sidebar chevron", sidebarStyle, []string{".fui-sidebar__group-toggle::after", "forced-color-adjust: none; background: CanvasText"}},
-		{"sort icon", dataTableStyle, []string{".fui-data-table__sort::after", "forced-color-adjust: none; background: CanvasText"}},
-		{"carousel dot and play glyph", carouselStyle, []string{".fui-carousel__dot[aria-current=\"true\"]::after { background: Highlight; }", ".fui-carousel__pause[aria-pressed=\"true\"]::before { forced-color-adjust: none; background: ButtonText; }"}},
-		{"indeterminate progress band", progressStyle, []string{".fui-progress__bar:indeterminate", "forced-color-adjust: none", "linear-gradient(90deg, transparent, Highlight, transparent)"}},
-		{"collapsible chevron", collapsibleStyle, []string{".fui-collapsible__summary::after", "forced-color-adjust:none;background:CanvasText"}},
+		{"checkbox tick", &toggleStyle, []string{".fui-choice--checkbox .fui-choice__input:checked", "HighlightText calc(50% - 1px)", "forced-color-adjust: none"}},
+		{"radio dot", &toggleStyle, []string{".fui-choice--radio .fui-choice__input:checked", "radial-gradient(circle at center, Highlight"}},
+		{"switch thumb", &toggleStyle, []string{".fui-switch__input:checked", "radial-gradient(circle, HighlightText"}},
+		{"spinner", &spinnerStyle, []string{".fui-spinner__ring", "border-top-color: Highlight", ".fui-spinner__dot"}},
+		{"divider", &dividerStyle, []string{".fui-divider__line", "background: CanvasText"}},
+		{"selected tab", &tabsStyle, []string{`.fui-tab[aria-selected="true"]`, "border-color:Highlight"}},
+		{"tab nav current", &tabNavStyle, []string{".fui-tab-nav__link { border-block-end-color: Canvas; }", `[aria-current="page"] { border-block-end-color: Highlight; }`}},
+		{"segmented links current", &segmentedLinksStyle, []string{`.fui-seglinks__item[aria-current="true"]`, "solid Highlight", `[aria-current="true"]:focus-visible`}},
+		{"segmented pill", &segmentedStyle, []string{".fui-segmented__input:checked", "solid Highlight", ":has(.fui-segmented__input:focus-visible) { outline-offset: var(--stroke-focus-offset"}},
+		{"menu caret", &menuStyle, []string{".fui-menu__caret", "forced-color-adjust: none; background: CanvasText"}},
+		{"multiselect chevron", &multiselectStyle, []string{".fui-multiselect__summary::after", "forced-color-adjust: none; background: CanvasText"}},
+		{"sidebar chevron", &sidebarStyle, []string{".fui-sidebar__group-toggle::after", "forced-color-adjust: none; background: CanvasText"}},
+		{"sort icon", &dataTableStyle, []string{".fui-data-table__sort::after", "forced-color-adjust: none; background: CanvasText"}},
+		{"carousel dot and play glyph", &carouselStyle, []string{".fui-carousel__dot[aria-current=\"true\"]::after { background: Highlight; }", ".fui-carousel__pause[aria-pressed=\"true\"]::before { forced-color-adjust: none; background: ButtonText; }"}},
+		{"indeterminate progress band", &progressStyle, []string{".fui-progress__bar:indeterminate", "forced-color-adjust: none", "linear-gradient(90deg, transparent, Highlight, transparent)"}},
+		{"collapsible chevron", &collapsibleStyle, []string{".fui-collapsible__summary::after", "forced-color-adjust:none;background:CanvasText"}},
 	} {
 		css := c.style.Entry().CSSFor(th)
 		i := strings.Index(css, "@media (forced-colors: active)")
@@ -776,13 +776,13 @@ func TestKitTypography(t *testing.T) {
 	th := theme.Default()
 	for _, c := range []struct {
 		name  string
-		style *registry.Style
+		style *registry.LazyStyle
 		want  []string
 	}{
-		{"hero", heroStyle, []string{"text-wrap: balance", "calc(var(--text-2xl, 1.5rem) + 3vw)", "calc(var(--text-sm, 0.875rem) + 0.6vw)"}},
-		{"page header", pageHeaderStyle, []string{"text-wrap:balance"}},
-		{"card heading", cardStyle, []string{"text-wrap: balance"}},
-		{"inline code", inlineCodeStyle, []string{"@supports (font-size-adjust: 0.5)", "font-size-adjust: 0.5"}},
+		{"hero", &heroStyle, []string{"text-wrap: balance", "calc(var(--text-2xl, 1.5rem) + 3vw)", "calc(var(--text-sm, 0.875rem) + 0.6vw)"}},
+		{"page header", &pageHeaderStyle, []string{"text-wrap:balance"}},
+		{"card heading", &cardStyle, []string{"text-wrap: balance"}},
+		{"inline code", &inlineCodeStyle, []string{"@supports (font-size-adjust: 0.5)", "font-size-adjust: 0.5"}},
 	} {
 		css := c.style.Entry().CSSFor(th)
 		for _, w := range c.want {
@@ -1105,6 +1105,7 @@ func everyHeadlessStringField(t *testing.T, w *headless.Strings, fn func(name, v
 }
 
 func TestStringsForMapsEveryField(t *testing.T) {
+	stringsKeys := stringsKeysMap()
 	typ := reflect.TypeFor[headless.Strings]()
 	fields := map[string]bool{}
 	for i := range typ.NumField() {
@@ -1141,6 +1142,7 @@ func TestStringsForNoTranslatorIsHeadlessEnglish(t *testing.T) {
 }
 
 func TestStringsForTranslatesEveryField(t *testing.T) {
+	stringsKeys := stringsKeysMap()
 	entries := map[i18n.Phrase]string{}
 	for _, key := range stringsKeys {
 		entries[key] = "fr·" + key.English()
@@ -1234,11 +1236,11 @@ func TestPressKnobsReachClickables(t *testing.T) {
 		{"button", buttonCSS(th), `.fui-button:hover:not(:disabled, [aria-disabled="true"])`, `.fui-button:active:not(:disabled, [aria-disabled="true"])`, "button", "var(--ui-button-shadow, var(--shadow-xs))", "--fui-button-state-shadow"},
 		{"card", cardCSS(th), `[data-cui-comp="ui-card"].fui-card--interactive:hover`, `[data-cui-comp="ui-card"].fui-card--interactive:active`, "card", "var(--shadow-sm)", "box-shadow"},
 		{"tag", tagCSS(th), `[data-cui-comp="ui-tag"].fui-tag--interactive:hover`, `[data-cui-comp="ui-tag"].fui-tag--interactive:active`, "tag", "none", "box-shadow"},
-		{"gallery", sheetCSS(galleryStyle), `[data-cui-comp="ui-gallery"] .fui-gallery__item:hover`, `[data-cui-comp="ui-gallery"] .fui-gallery__item:active`, "gallery-item", "none", "box-shadow"},
-		{"back-to-top", sheetCSS(backToTopStyle), `[data-cui-comp="ui-back-to-top"]:hover`, `[data-cui-comp="ui-back-to-top"]:active`, "back-to-top", "var(--shadow-lg, 0 10px 15px -3px rgba(0,0,0,.1))", "box-shadow"},
-		{"theme-toggle", sheetCSS(themeToggleStyle), `:where(button)[data-cui-comp="ui-theme-toggle"]:hover`, `:where(button)[data-cui-comp="ui-theme-toggle"]:active`, "theme-toggle", "none", "box-shadow"},
-		{"copy-btn", sheetCSS(copyButtonStyle), `[data-cui-comp="ui-copy-btn"] .fui-copy-btn:hover`, `[data-cui-comp="ui-copy-btn"] .fui-copy-btn:active`, "copy-btn", "var(--ui-copy-btn-shadow, var(--shadow-xs))", "box-shadow"},
-		{"carousel-arrow", sheetCSS(carouselStyle), `[data-cui-comp="ui-carousel"] .fui-carousel__next:hover`, `[data-cui-comp="ui-carousel"] .fui-carousel__next:active`, "carousel-arrow", "var(--shadow-xs)", "box-shadow"},
+		{"gallery", sheetCSS(&galleryStyle), `[data-cui-comp="ui-gallery"] .fui-gallery__item:hover`, `[data-cui-comp="ui-gallery"] .fui-gallery__item:active`, "gallery-item", "none", "box-shadow"},
+		{"back-to-top", sheetCSS(&backToTopStyle), `[data-cui-comp="ui-back-to-top"]:hover`, `[data-cui-comp="ui-back-to-top"]:active`, "back-to-top", "var(--shadow-lg, 0 10px 15px -3px rgba(0,0,0,.1))", "box-shadow"},
+		{"theme-toggle", sheetCSS(&themeToggleStyle), `:where(button)[data-cui-comp="ui-theme-toggle"]:hover`, `:where(button)[data-cui-comp="ui-theme-toggle"]:active`, "theme-toggle", "none", "box-shadow"},
+		{"copy-btn", sheetCSS(&copyButtonStyle), `[data-cui-comp="ui-copy-btn"] .fui-copy-btn:hover`, `[data-cui-comp="ui-copy-btn"] .fui-copy-btn:active`, "copy-btn", "var(--ui-copy-btn-shadow, var(--shadow-xs))", "box-shadow"},
+		{"carousel-arrow", sheetCSS(&carouselStyle), `[data-cui-comp="ui-carousel"] .fui-carousel__next:hover`, `[data-cui-comp="ui-carousel"] .fui-carousel__next:active`, "carousel-arrow", "var(--shadow-xs)", "box-shadow"},
 		{"menu-trigger", menuCSS(th), `[data-cui-comp="ui-menu"] > summary.fui-menu__trigger:hover`, `[data-cui-comp="ui-menu"] > summary.fui-menu__trigger:active`, "menu-trigger", "var(--shadow-xs)", "box-shadow"},
 	} {
 		hoverT, activeT, hoverS, activeS := pressChain(c.comp, c.rest)
@@ -1283,7 +1285,7 @@ func TestPressSkipsRowsAndChrome(t *testing.T) {
 		body := ruleBody(t, card, sel)
 		mustContainS(t, body, "translate: none", "box-shadow: none")
 	}
-	code := sheetCSS(codeBlockStyle)
+	code := sheetCSS(&codeBlockStyle)
 	for _, knob := range []string{"hover-shadow", "active-shadow", "hover-translate", "active-translate"} {
 		mustContainS(t, code, "--ui-copy-btn-"+knob+": none;")
 	}
@@ -1295,12 +1297,12 @@ func TestTextCaseKnobs(t *testing.T) {
 		{buttonCSS(th), ".fui-button", "var(--ui-button-case, none)"},
 		{statusBadgeCSS(th), `[data-cui-comp="ui-badge"]`, "var(--ui-badge-case, none)"},
 		{tagCSS(th), `[data-cui-comp="ui-tag"]`, "var(--ui-tag-case, none)"},
-		{sheetCSS(sectionStyle), `[data-cui-comp="ui-section"] .fui-section__eyebrow`, "var(--ui-section-eyebrow-case, none)"},
+		{sheetCSS(&sectionStyle), `[data-cui-comp="ui-section"] .fui-section__eyebrow`, "var(--ui-section-eyebrow-case, none)"},
 		{pageHeaderCSS(th), ".fui-page-header__eyebrow", "var(--ui-page-header-eyebrow-case, none)"},
 		{recordSummaryCSS(th), ".fui-record-summary__eyebrow", "var(--ui-record-summary-eyebrow-case, none)"},
 		{anchoredRailCSS(th), ".fui-anchored-rail__eyebrow", "var(--ui-anchored-rail-eyebrow-case, none)"},
-		{sheetCSS(statusPillStyle), `[data-cui-comp="ui-status-pill"]`, "var(--ui-status-pill-case, none)"},
-		{sheetCSS(pricingCardStyle), ".fui-pricing-card__badge", "var(--ui-pricing-card-badge-case, none)"},
+		{sheetCSS(&statusPillStyle), `[data-cui-comp="ui-status-pill"]`, "var(--ui-status-pill-case, none)"},
+		{sheetCSS(&pricingCardStyle), ".fui-pricing-card__badge", "var(--ui-pricing-card-badge-case, none)"},
 	} {
 		body := ruleBody(t, c.css, c.sel)
 		failIf(t, !strings.Contains(body, "text-transform: "+c.want) && !strings.Contains(body, "text-transform:"+c.want), "%s must set text-transform from %s, got:\n%s", c.sel, c.want, body)
@@ -1308,16 +1310,16 @@ func TestTextCaseKnobs(t *testing.T) {
 }
 
 func TestLayoutGapKnobs(t *testing.T) {
-	css := sheetCSS(layoutStyle)
+	css := sheetCSS(&layoutStyle)
 	md := "gap: var(--ui-layout-gap-md, var(--spacing-md, 8px));"
 	for _, sel := range []string{"fui-stack", "fui-cluster", "fui-grid"} {
 		mustContainS(t, ruleBody(t, css, `:where([data-cui-comp="ui-layout"]).`+sel), md)
 	}
-	body := ruleBody(t, sheetCSS(sectionStyle), `[data-cui-comp="ui-section"] .fui-section__body`)
+	body := ruleBody(t, sheetCSS(&sectionStyle), `[data-cui-comp="ui-section"] .fui-section__body`)
 	if want := "gap: var(--ui-section-body-gap, var(--ui-layout-gap-lg, var(--spacing-lg, 16px)));"; !strings.Contains(body, want) {
 		t.Errorf("section body must read %s, got:\n%s", want, body)
 	}
-	car := sheetCSS(carouselStyle)
+	car := sheetCSS(&carouselStyle)
 	cg := "var(--ui-carousel-gap, var(--ui-layout-gap-md, var(--spacing-md, 8px)))"
 	if body := ruleBody(t, car, `[data-cui-comp="ui-carousel"] .fui-carousel__track`); !strings.Contains(body, "gap: "+cg+";") {
 		t.Errorf("carousel track must read gap: %s, got:\n%s", cg, body)
@@ -1325,7 +1327,7 @@ func TestLayoutGapKnobs(t *testing.T) {
 	if body := ruleBody(t, car, `[data-cui-comp="ui-carousel"] .fui-carousel__slide`); !strings.Contains(body, "* "+cg+")") {
 		t.Errorf("carousel slide width must subtract %s, got:\n%s", cg, body)
 	}
-	gal := sheetCSS(galleryStyle)
+	gal := sheetCSS(&galleryStyle)
 	if root := ruleBody(t, gal, `[data-cui-comp="ui-gallery"]`); strings.Contains(root, "--ui-gallery-gap:") ||
 		!strings.Contains(root, "--_gallery-gap: var(--ui-gallery-gap, var(--ui-layout-gap-md, var(--spacing-md, 8px)));") {
 		t.Errorf("gallery root must resolve --_gallery-gap from the knob without setting it, got:\n%s", root)
@@ -1415,7 +1417,7 @@ func TestDangerButtonColorTokens(t *testing.T) {
 }
 
 func TestBellBadgeColorTokens(t *testing.T) {
-	css := sheetCSS(notificationBellStyle)
+	css := sheetCSS(&notificationBellStyle)
 	i := strings.Index(css, ".fui-notification-bell__badge {")
 	fatalIf(t, i < 0, "badge rule missing")
 	rule := css[i:]
@@ -1502,7 +1504,7 @@ func assertBridgeChainsToCanonical(t *testing.T, name, css string) {
 }
 
 func TestFuiBridgeChainsToColorTokens(t *testing.T) {
-	for name, css := range map[string]string{"counter": sheetCSS(counterStyle), "tabs": tabsCSS(style.DefaultTheme()), "toggle": signalToggleCSS(style.DefaultTheme())} {
+	for name, css := range map[string]string{"counter": sheetCSS(&counterStyle), "tabs": tabsCSS(style.DefaultTheme()), "toggle": signalToggleCSS(style.DefaultTheme())} {
 		mustContainS(t, css, "var(--fui-")
 		assertBridgeChainsToCanonical(t, name, css)
 	}
@@ -1599,7 +1601,7 @@ func TestSweepCoreVariantRegistrationNamesItsFault(t *testing.T) {
 		{"taken", ok, false, "collides"},
 		{"late", ok, true, "called after"},
 	} {
-		set := &variantSet{sheet: "ui-sweep", reserved: map[string]bool{"taken": true}}
+		set := &variantSet{sheet: "ui-sweep", reserved: []string{"taken"}}
 		if tc.seal {
 			set.sealAndSnapshot()
 		}
@@ -1743,10 +1745,10 @@ func TestButtonSheetServesVariantCSS(t *testing.T) {
 }
 
 func TestRegisteredVariantLandsInTheClassMap(t *testing.T) {
-	mustEq(t, buttonClasses.Variant(headless.PartRoot, "brand"), "fui-button--brand")
-	mustEq(t, buttonClasses.Variant(headless.PartRoot, "hero"), "fui-button--hero")
-	mustEq(t, buttonClasses.Class(headless.PartRoot), "fui-button")
-	mustEq(t, buttonClasses.Class(headless.PartIcon), "fui-button__icon")
+	mustEq(t, buttonClasses.get().Variant(headless.PartRoot, "brand"), "fui-button--brand")
+	mustEq(t, buttonClasses.get().Variant(headless.PartRoot, "hero"), "fui-button--hero")
+	mustEq(t, buttonClasses.get().Class(headless.PartRoot), "fui-button")
+	mustEq(t, buttonClasses.get().Class(headless.PartIcon), "fui-button__icon")
 }
 
 func TestUnregisteredVariantStillPanics(t *testing.T) {

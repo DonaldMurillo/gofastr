@@ -61,11 +61,9 @@ func mustReadScript(files fs.FS, path string) string {
 }
 
 var (
-	bundleOnce  sync.Once
-	bundleData  string
-	bundleErr   error
-	modulesOnce sync.Once
-	modulesData map[string]string
+	bundleOnce sync.Once
+	bundleData string
+	bundleErr  error
 )
 
 const iifeHeader = "// GoFastr Core-UI Runtime v0.4, ES2020+ (composed: full = kernel+signals+nav+widgets-boot)\n" +
@@ -278,33 +276,18 @@ func Module(name string) (string, bool) {
 	return registeredModule(name)
 }
 
-func loadModules() {
-	entries, err := fs.ReadDir(runtimeAssetsFS, "src")
+func readEmbeddedModuleSource(name string) (string, bool) {
+	switch name {
+	case "rpc":
+		return rpcSource(), true
+	case "envelope":
+		return envelopeSource(), true
+	}
+	raw, err := fs.ReadFile(runtimeAssetsFS, "src/"+name+".js")
 	if err != nil {
-		modulesData = map[string]string{}
-		return
+		return "", false
 	}
-	modulesData = make(map[string]string, len(entries))
-	for _, e := range entries {
-		n := e.Name()
-		if !strings.HasSuffix(n, ".js") {
-			continue
-		}
-		name := strings.TrimSuffix(n, ".js")
-		switch name {
-		case "rpc":
-			modulesData[name] = minify.ServedJS(rpcSource())
-			continue
-		case "envelope":
-			modulesData[name] = minify.ServedJS(envelopeSource())
-			continue
-		}
-		raw, err := fs.ReadFile(runtimeAssetsFS, "src/"+n)
-		if err != nil {
-			continue
-		}
-		modulesData[name] = minify.ServedJS(string(raw))
-	}
+	return string(raw), true
 }
 
 // ModuleSize returns the byte size of a module, or 0.

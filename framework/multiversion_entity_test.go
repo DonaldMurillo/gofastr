@@ -1905,9 +1905,9 @@ func readHandlersAfter(t *testing.T, app *App, user context.Context, n int) int 
 			must(t, err2(app.Reader(user, name)))
 		}
 	}
-	held := 0
-	app.readHandlers.Range(func(_, _ any) bool { held++; return true })
-	return held
+	app.readHandlersMu.RLock()
+	defer app.readHandlersMu.RUnlock()
+	return len(app.readHandlers)
 }
 
 // App.Reader refuses an entity whose CRUD routes mount in a route group,

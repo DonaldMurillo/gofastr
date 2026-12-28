@@ -1,13 +1,19 @@
 package headless
 
 import (
+	"sync"
+
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
-
-var carouselJS = behaviorsFS.MustString("carousel.js")
 
 // CarouselBehaviorName is the runtime module that binds the carousel's data-hui-* hooks.
 const CarouselBehaviorName = "headless-carousel"
 
-var _ = uiregistry.RegisterBehavior(CarouselBehaviorName, carouselJS,
-	uiregistry.Markers("[data-hui-carousel]"))
+var ensureCarouselBehaviorOnce sync.Once
+
+func ensureCarouselBehavior() {
+	uiregistry.RegisterBuiltinsOnce(&ensureCarouselBehaviorOnce, func() {
+		_ = uiregistry.RegisterBehavior(CarouselBehaviorName, behaviorsFS.MustString("carousel.js"),
+			uiregistry.Markers("[data-hui-carousel]"))
+	})
+}

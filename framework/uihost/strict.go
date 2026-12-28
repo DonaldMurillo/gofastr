@@ -10,13 +10,13 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework/axecov"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
@@ -153,6 +153,8 @@ func WithStrict(cfg ...StrictConfig) Option {
 	return func(ds *UIHost) {
 		ds.strict = true
 		ds.strictConfig = conf
+		ds.enforceStrictFn = ds.enforceStrict
+		ds.validateBootStrictFn = ds.validateBootStrict
 	}
 }
 
@@ -175,6 +177,13 @@ func (ds *UIHost) enforceStrict() {
 	ds.enforceFindings(findings)
 }
 
+func (ds *UIHost) validateBootStrict() {
+	if !ds.strict || ds.strictConfig.level(strictCheckInternalLinks) == StrictOff {
+		return
+	}
+	ds.enforceFindings(ds.strictChromeLinkFindings(ds.strictConfig))
+}
+
 // ValidateBoot runs the boot checks that need the complete route and screen
 // tables: it compiles late screens' actions, refuses server actions on
 // embeddable screens, builds the behaviour registry and, under [WithStrict],
@@ -183,12 +192,13 @@ func (ds *UIHost) enforceStrict() {
 func (ds *UIHost) ValidateBoot() {
 	ds.ensureToastStack()
 	ds.AutoCompileActions()
-	ds.enforceNoServerActionsOnEmbeds()
-	runtime.BehaviorsJSON()
-	if !ds.strict || ds.strictConfig.level(strictCheckInternalLinks) == StrictOff {
-		return
+	if ds.enforceEmbedFn != nil {
+		ds.enforceEmbedFn()
 	}
-	ds.enforceFindings(ds.strictChromeLinkFindings(ds.strictConfig))
+	runtime.BehaviorsJSON()
+	if ds.validateBootStrictFn != nil {
+		ds.validateBootStrictFn()
+	}
 }
 
 func (ds *UIHost) enforceFindings(findings []strictFinding) {
@@ -307,7 +317,7 @@ func (ds *UIHost) strictLayouts() []*app.Layout {
 	return layouts
 }
 
-var chromeHrefRe = regexp.MustCompile(`[\s<]href\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+var chromeHrefRe = lazyre.Pattern{Expr: `[\s<]href\s*=\s*(?:"([^"]*)"|'([^']*)')`}
 
 func extractChromeHrefs(html string) []string {
 	var out []string

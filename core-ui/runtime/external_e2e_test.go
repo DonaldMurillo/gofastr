@@ -10,7 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/render"
-	_ "github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
@@ -25,6 +25,8 @@ import (
 	"testing/fstest"
 	"time"
 )
+
+func init() { ui.EnsureRegistered() }
 
 const computeWorkerJS = `
 var calls = 0;
@@ -1379,6 +1381,7 @@ func navRefusesNonHTML(t *testing.T, srv *httptest.Server, c nonHTMLCase) {
 
 // TestRegisteredBehaviourRowsAreServable holds the moduleAttrs keys a registered behaviour owns to the contract.
 func TestRegisteredBehaviourRowsAreServable(t *testing.T) {
+	ui.EnsureRegistered()
 	for _, name := range []string{"headless-feedback"} {
 		if _, ok := runtime.Module(name); !ok {
 			t.Errorf("%s is a moduleAttrs row owned by a registered behaviour, and it is not servable in this binary — the link seam above broke", name)

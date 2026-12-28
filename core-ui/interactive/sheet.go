@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"strings"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
@@ -14,8 +15,14 @@ import (
 //go:embed phone_sheet.js
 var phoneSheetJS string
 
-var _ = registry.RegisterBehavior("phonesheet", phoneSheetJS,
-	registry.Markers(`[data-cui-comp="cui-phone-sheet"]`))
+var phoneSheetBehOnce sync.Once
+
+func ensurePhoneSheetBehavior() {
+	registry.RegisterBuiltinsOnce(&phoneSheetBehOnce, func() {
+		_ = registry.RegisterBehavior("phonesheet", phoneSheetJS,
+			registry.Markers(`[data-cui-comp="cui-phone-sheet"]`))
+	})
+}
 
 // SwapWidth picks the viewport width where a desktop surface (a SectionMenu's rail, a PhoneSheet's
 // inline body) gives way to the phone pill and its sheet.
@@ -118,7 +125,7 @@ func SheetPill(cfg SheetPillConfig) render.HTML {
 // number or count: the pill that names the current entry reads the link's text without it.
 const SheetChipClass = "cui-sheet-chip"
 
-var sheetPillStyle = registry.RegisterStyle("cui-sheet-pill", sheetPillCSS)
+var sheetPillStyle = registry.LazyStyle{Name: "cui-sheet-pill", CSS: sheetPillCSS}
 
 func sheetPillCSS(_ style.Theme) string {
 	var b strings.Builder
@@ -267,7 +274,7 @@ func sheetHeadWithLabel(ctx context.Context, title, id, label string, closeAttrs
 	))
 }
 
-var sheetHeadStyle = registry.RegisterStyle("cui-sheet-head", sheetHeadCSS)
+var sheetHeadStyle = registry.LazyStyle{Name: "cui-sheet-head", CSS: sheetHeadCSS}
 
 func sheetHeadCSS(_ style.Theme) string {
 	return `[data-cui-comp="cui-sheet-head"] {
@@ -318,6 +325,7 @@ type PhoneSheetConfig struct {
 // PhoneSheet renders body in normal flow at and above the swap width, and below it as a bottom
 // sheet a floating SheetPill opens.
 func PhoneSheet(cfg PhoneSheetConfig, body render.HTML) render.HTML {
+	ensurePhoneSheetBehavior()
 	if cfg.ID == "" {
 		panic("interactive: PhoneSheet requires ID: the pill opens the sheet by its id")
 	}
@@ -348,7 +356,7 @@ func PhoneSheet(cfg PhoneSheetConfig, body render.HTML) render.HTML {
 	))
 }
 
-var phoneSheetStyle = registry.RegisterStyle("cui-phone-sheet", phoneSheetCSS)
+var phoneSheetStyle = registry.LazyStyle{Name: "cui-phone-sheet", CSS: phoneSheetCSS}
 
 func phoneSheetCSS(_ style.Theme) string {
 	var b strings.Builder

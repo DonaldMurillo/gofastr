@@ -70,7 +70,7 @@ func FileUpload(p FileUploadProps, s Classes) render.HTML {
 
 	var clear render.HTML
 	if p.Clearable {
-		clear = b.El("button", PartDropClear, DropClearHooks(), render.Text(p.Strings.Resolve().FileClear))
+		clear = b.El("button", PartDropClear, DropClearHooks(), render.Text(p.Strings.readOnly().FileClear))
 	}
 	return b.El("div", PartRoot, LimitDrop(DropHooks(p.ID, p.Strings), p.MaxMB, p.Strings),
 		b.El("label", PartDropZone, internalKV("for", p.ID), zoneKids...),
@@ -84,14 +84,16 @@ func FileUpload(p FileUploadProps, s Classes) render.HTML {
 // DropHooks returns the attributes the drop module finds a drop root by:
 // the root mark, the id of the input it watches and the sentences it says.
 func DropHooks(inputID string, s *Strings) html.Attrs {
-	w := s.Resolve()
+	ensureUploadBehavior()
+	ensureBehavior()
+	w := s.readOnly()
 	return Mark(kv("data-hui-drop-input", inputID, "data-hui-drop-type", w.FileWrongType, "data-hui-drop-one", w.FileSelected, "data-hui-drop-many", w.FilesSelected), "data-hui-drop")
 }
 
 // LimitDrop adds the size limit, in megabytes, to a drop root's hooks. 0 adds nothing.
 func LimitDrop(root html.Attrs, maxMB int, s *Strings) html.Attrs {
 	if maxMB > 0 {
-		root = putKV(root, "data-hui-drop-max", strconv.Itoa(maxMB), "data-hui-drop-big", s.Resolve().FileTooBig)
+		root = putKV(root, "data-hui-drop-max", strconv.Itoa(maxMB), "data-hui-drop-big", s.readOnly().FileTooBig)
 	}
 	return root
 }

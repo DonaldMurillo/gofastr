@@ -12,8 +12,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 
 	// framework/ui registers the component sheets the scan reads.
-	_ "github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
+
+func init() { ui.EnsureRegistered() }
 
 // The retired alias tokens (--color-muted, --color-warn, …) are gone:
 // no theme emits them and no reader may reference one. A reintroduced

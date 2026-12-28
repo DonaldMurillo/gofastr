@@ -194,7 +194,7 @@ func commandPalette(cfg CommandPaletteConfig, build func(context.Context) Comman
 			emptyLabel:    i18nui.HuiComboboxNoResults.Text(ctx),
 			searchPage:    c.SearchPage,
 			allLabel:      i18nui.SearchResultsAll.Text(ctx),
-			words:         StringsFor(ctx),
+			words:         stringsForReadOnly(ctx),
 			extraAttrs:    html.SafeExtraAttrs(c.ExtraAttrs),
 		}
 	}}
@@ -245,7 +245,7 @@ func PaletteResults(ctx context.Context, name string, cmds []PaletteCommand, emp
 	for i := range opts {
 		opts[i].ID = listboxID + "-res-" + strconv.Itoa(i)
 	}
-	return headless.ComboboxRows(listboxID, opts, paletteComboboxClasses)
+	return headless.ComboboxRows(listboxID, opts, paletteComboboxClasses.get())
 }
 
 func paletteCommandsToOptions(cmds []PaletteCommand) []headless.ComboboxOption {
@@ -259,13 +259,15 @@ func paletteCommandsToOptions(cmds []PaletteCommand) []headless.ComboboxOption {
 	return opts
 }
 
-var paletteComboboxClasses = headless.Classes{
-	headless.PartRoot: "fui-cmd-palette__field", headless.PartLabel: "fui-visually-hidden",
-	headless.PartComboboxInput: "fui-cmd-palette__input", headless.PartComboboxForm: "fui-cmd-palette__combobox",
-	headless.PartComboboxListbox: "fui-cmd-palette__listbox", headless.PartComboboxOption: "fui-cmd-palette__option",
-	headless.PartComboboxEmpty: "fui-cmd-palette__empty", headless.PartText: "fui-cmd-palette__option-label",
-	headless.PartComboboxMeta: "fui-cmd-palette__option-meta", headless.PartComboboxStatus: "fui-visually-hidden",
-}
+var paletteComboboxClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot: "fui-cmd-palette__field", headless.PartLabel: "fui-visually-hidden",
+		headless.PartComboboxInput: "fui-cmd-palette__input", headless.PartComboboxForm: "fui-cmd-palette__combobox",
+		headless.PartComboboxListbox: "fui-cmd-palette__listbox", headless.PartComboboxOption: "fui-cmd-palette__option",
+		headless.PartComboboxEmpty: "fui-cmd-palette__empty", headless.PartText: "fui-cmd-palette__option-label",
+		headless.PartComboboxMeta: "fui-cmd-palette__option-meta", headless.PartComboboxStatus: "fui-visually-hidden",
+	}
+}}
 
 type commandPaletteSlot struct {
 	widgetName    string
@@ -343,7 +345,7 @@ func (s *commandPaletteSlot) Render() render.HTML {
 		Inline:         true,
 		Parts:          parts,
 		Strings:        s.words,
-	}, paletteComboboxClasses)
+	}, paletteComboboxClasses.get())
 
 	closeBtn := render.Tag("button", map[string]string{
 		"class":           "fui-cmd-palette__close",
@@ -380,7 +382,7 @@ func hintChip(key, label string) render.HTML {
 
 var _ component.Component = (*commandPaletteSlot)(nil)
 
-var commandPaletteStyle = registry.RegisterStyle("ui-cmd-palette", commandPaletteCSS)
+var commandPaletteStyle = registry.LazyStyle{Name: "ui-cmd-palette", CSS: commandPaletteCSS}
 
 func commandPaletteCSS(_ style.Theme) string {
 	return staticCSS("commandPalette.css") + style.TouchFloor("var(--text-base, 1rem)") + staticCSS("commandPalette_2.css")

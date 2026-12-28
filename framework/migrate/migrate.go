@@ -9,11 +9,11 @@ import (
 	"iter"
 	"log/slog"
 	"maps"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	coremig "github.com/DonaldMurillo/gofastr/core/migrate"
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -21,8 +21,8 @@ import (
 )
 
 var (
-	jsonNumberLiteral = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`)
-	reWord            = regexp.MustCompile(`\w+`)
+	jsonNumberLiteral = lazyre.Pattern{Expr: `^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`}
+	reWord            = lazyre.Pattern{Expr: `\w+`}
 	connErrFrags      = []string{
 		"unable to open database file", "connection refused", "connection reset",
 		"no such host", "dial tcp", "i/o timeout", "broken pipe",

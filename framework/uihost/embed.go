@@ -52,6 +52,8 @@ func WithEmbed(h *fembed.Host) Option {
 	return func(ds *UIHost) {
 		ds.embedHost = h
 		if h != nil {
+			ds.mountEmbedFn = ds.mountEmbed
+			ds.enforceEmbedFn = ds.enforceNoServerActionsOnEmbeds
 			h.SetWidgetReach(func(name, surfacePath string) bool {
 				def, ok := widget.Lookup(name)
 				return ok && def.IsAvailableOn(surfacePath)

@@ -1,14 +1,20 @@
 package headless
 
 import (
+	"sync"
+
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
-
-var numbersJS = behaviorsFS.MustString("numbers.js")
 
 // NumbersBehaviorName is the runtime module that writes a number-mode
 // signal (data-cui-signal-mode="number") in the page's locale.
 const NumbersBehaviorName = "headless-numbers"
 
-var _ = uiregistry.RegisterBehavior(NumbersBehaviorName, numbersJS,
-	uiregistry.Markers(`[data-cui-signal-mode="number"]`))
+var ensureNumbersBehaviorOnce sync.Once
+
+func ensureNumbersBehavior() {
+	uiregistry.RegisterBuiltinsOnce(&ensureNumbersBehaviorOnce, func() {
+		_ = uiregistry.RegisterBehavior(NumbersBehaviorName, behaviorsFS.MustString("numbers.js"),
+			uiregistry.Markers(`[data-cui-signal-mode="number"]`))
+	})
+}

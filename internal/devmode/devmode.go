@@ -29,6 +29,21 @@ func ProductionLike() bool {
 	return false
 }
 
+// ProductionRuntime reports whether the process is running as a compiled
+// binary outside dev mode (GOFASTR_DEV=1) and outside `go test`.
+func ProductionRuntime() bool {
+	if Enabled() {
+		return false
+	}
+	if len(os.Args) > 0 {
+		arg0 := os.Args[0]
+		if strings.HasSuffix(arg0, ".test") || strings.HasSuffix(arg0, ".test.exe") {
+			return false
+		}
+	}
+	return true
+}
+
 const MCPEnv = "GOFASTR_DEV_MCP"
 
 // MCPOptedOut reports whether MCPEnv turns the dev MCP surface off.

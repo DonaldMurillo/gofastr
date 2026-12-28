@@ -109,7 +109,7 @@ func Tag(p TagProps, s Classes) render.HTML {
 func tagDismissEl(b Box, p TagProps) render.HTML {
 	aria := p.DismissAriaLabel
 	if aria == "" {
-		w := p.Strings.Resolve()
+		w := p.Strings.readOnly()
 		aria = w.fill(w.RemoveLabelled, "label", p.Label)
 	}
 	requireIsland("Tag with DismissHref", p.Island)
@@ -159,11 +159,12 @@ func ToolbarPinHooks() html.Attrs {
 
 // Toolbar renders a row of control-height children: ToolbarGroup, ToolbarSpacer and ToolbarSearch.
 func Toolbar(p ToolbarProps, s Classes, children ...render.HTML) render.HTML {
+	ensureToolbarBehavior()
 	own := rootAttrs(p.ExtraAttrs, p.ID)
 	if !p.Overflow {
 		return El("div", s, PartRoot, own, children...)
 	}
-	label := orDefault(p.OverflowLabel, p.Strings.Resolve().ToolbarMore)
+	label := orDefault(p.OverflowLabel, p.Strings.readOnly().ToolbarMore)
 	Mark(own, "data-hui-toolbar-overflow")
 	triggerOwned := p.OverflowTrigger == "" || ownedSlot(p.OverflowTrigger)
 	trigger := orDefaultHTML(p.OverflowTrigger, render.Tag("span", kv("aria-hidden", "true"), render.Text("⋯")))
@@ -249,7 +250,7 @@ func Pagination(p PaginationProps, s Classes) render.HTML {
 	if p.Page < 1 || p.Page > p.Pages {
 		panic("headless: Pagination Page " + strconv.Itoa(p.Page) + " outside 1.." + strconv.Itoa(p.Pages))
 	}
-	b, w := p.Parts.Box(s), p.Strings.Resolve()
+	b, w := p.Parts.Box(s), p.Strings.readOnly()
 	links := make([]render.HTML, 0, 10)
 	if !p.OmitPrevNext {
 		links = append(links, paginationLink(b, p, p.Page-1, orDefault(p.PrevLabel, w.Previous), p.Page == 1, false))
@@ -269,6 +270,7 @@ func Pagination(p PaginationProps, s Classes) render.HTML {
 }
 
 func paginationLink(b Box, p PaginationProps, page int, label string, disabled, current bool) render.HTML {
+	ensureBehavior()
 	attrs := html.Attrs{}
 	if current {
 		attrs["aria-current"] = "page"
@@ -361,7 +363,7 @@ type StepsProps struct {
 // Steps renders a progress rail of states, of which at most one is current.
 func Steps(p StepsProps, s Classes) render.HTML {
 	validateStepsProps(p)
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	items := make([]render.HTML, len(p.Steps))
 	for i, st := range p.Steps {
 		items[i] = stepItemEl(s, w, p.Current, i, st)
@@ -467,6 +469,7 @@ type BackToTopProps struct {
 
 // BackToTop renders the jump link the headless-navigation module shows past the threshold.
 func BackToTop(p BackToTopProps, s Classes) render.HTML {
+	ensureNavigationBehavior()
 	requireNonEmpty("BackToTop", "Href", p.Href, "a jump control with no destination is a dead link on the no-script page")
 	href := urlsafe.CleanAnchor(p.Href)
 	if href == "" {
@@ -477,7 +480,7 @@ func BackToTop(p BackToTopProps, s Classes) render.HTML {
 	}
 	checkNonNegative("BackToTop", "Threshold", p.Threshold, "an offset before the top of the page is no threshold")
 
-	b, label := p.Parts.Box(s), orDefault(p.Label, p.Strings.Resolve().BackToTop)
+	b, label := p.Parts.Box(s), orDefault(p.Label, p.Strings.readOnly().BackToTop)
 	own := Flag(Mark(putKV(rootAttrs(p.ExtraAttrs, p.ID, "href"),
 		"href", href, "aria-label", label, "data-hui-back-to-top-target", p.Target),
 		"data-hui-back-to-top"), "data-hui-back-to-top-smooth", p.Smooth)

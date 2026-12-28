@@ -213,4 +213,10 @@ func WithFontPreload(dir string, fonts ...style.WebFont) Option {
 func WithStaticDir(dir string) Option { return func(ds *UIHost) { ds.staticDir = dir } }
 
 // WithPublicLLMMD mounts /llm-pages.md and each screen's llm.md.
-func WithPublicLLMMD() Option { return func(ds *UIHost) { ds.llmMDPublic = true } }
+func WithPublicLLMMD() Option {
+	return func(ds *UIHost) {
+		ds.llmMDPublic = true
+		ds.mountLLMMDFn = ds.mountPageLLMMD
+		ds.serveDynLLMMDFn = ds.serveDynamicPageLLMMD
+	}
+}

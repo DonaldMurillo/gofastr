@@ -98,7 +98,15 @@ type hubTOCFill struct{ items []ui.TOCItem }
 func (f *hubTOCFill) Render() render.HTML { return contentsRail(f.items) }
 
 func contentsRail(items []ui.TOCItem) render.HTML {
-	return outlineSheet(ui.TableOfContents(ui.TOCConfig{Label: "On this page", Items: items, Target: "main", Sticky: true}))
+	return contentsRailCtx(context.Background(), items)
+}
+
+func contentsRailCtx(ctx context.Context, items []ui.TOCItem) render.HTML {
+	toc := ui.TableOfContents(ui.TOCConfig{Ctx: ctx, Label: "On this page", Items: items, Target: "main", Sticky: true})
+	if toc == "" {
+		return ""
+	}
+	return outlineSheet(toc)
 }
 
 func outlineSheet(body render.HTML) render.HTML {

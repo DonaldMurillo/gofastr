@@ -67,6 +67,8 @@ invariants:
       - test: core/middleware.TestDefaultIdempotencyStoreHolds100000Entries
       - test: core/middleware.TestDefaultIdempotencyStoreKeeps1MiBFor24Hours
       - test: framework.TestExportReads1000RowsAPage
+      - test: framework.TestProdMemoryLimitIs80PercentOfAContainerOf64MiBOrMore
+      - test: framework.TestProdMemoryPolicyCollectsAt50Percent
       - test: framework.TestReadinessChecksHave5Seconds
       - test: framework.TestReadinessDrainIs5SecondsInProduction
       - test: framework.TestRetentionIsSweptHourly

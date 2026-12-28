@@ -41,7 +41,7 @@ func fieldToJSONSchema(f Field) map[string]any {
 	prop := FieldProperty(f)
 	switch f.Type {
 	case UUID:
-		prop["pattern"] = uuidRe.String()
+		prop["pattern"] = uuidPattern
 	case Relation:
 		prop["format"] = "relation"
 	case File:

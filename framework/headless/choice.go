@@ -25,6 +25,7 @@ type ChoiceProps struct {
 
 // Choice renders label > input + span(text).
 func Choice(p ChoiceProps, s Classes) render.HTML {
+	ensureValidityBehavior()
 	requireNonEmpty("Choice", "Label", p.Label, "an unlabelled choice is a bug, not a variant")
 	if p.Type != "checkbox" && p.Type != "radio" {
 		panic("headless: Choice Type must be checkbox or radio, not " + strconv.Quote(p.Type) + " — any other type is a text input that breaks the group")
@@ -60,6 +61,7 @@ type SwitchProps struct {
 
 // Switch renders a checkbox with role=switch, wrapped by its label.
 func Switch(p SwitchProps, s Classes) render.HTML {
+	ensureValidityBehavior()
 	requireNonEmpty("Switch", "Label", p.Label, "an on/off switch about nothing is a bug, not a variant")
 	requireNonEmpty("Switch", "Name", p.Name, "a control with no name submits nothing")
 	input := Flag(Flag(putKV(Safe(p.Extra), "type", "checkbox", "role", "switch", "name", p.Name, "value", p.Value, "id", p.ID), "checked", p.Checked), "disabled", p.Disabled)

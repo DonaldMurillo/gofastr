@@ -56,12 +56,14 @@ type ProgressStepsConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var progressStepsClasses = headless.Classes{
-	headless.PartRoot: "fui-progress-steps__list", headless.PartStep: "fui-progress-steps__item",
-	headless.PartStepRow: "fui-progress-steps__row", headless.PartMarker: "fui-progress-steps__marker",
-	headless.PartStepText: "fui-progress-steps__text", headless.PartLabel: "fui-progress-steps__label",
-	headless.PartStepHint: "fui-progress-steps__hint",
-}
+var progressStepsClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot: "fui-progress-steps__list", headless.PartStep: "fui-progress-steps__item",
+		headless.PartStepRow: "fui-progress-steps__row", headless.PartMarker: "fui-progress-steps__marker",
+		headless.PartStepText: "fui-progress-steps__text", headless.PartLabel: "fui-progress-steps__label",
+		headless.PartStepHint: "fui-progress-steps__hint",
+	}
+}}
 
 func buildProgressSteps(raw []ProgressStep) []headless.Step {
 	steps := make([]headless.Step, len(raw))
@@ -137,8 +139,8 @@ func ProgressSteps(cfg ProgressStepsConfig) render.HTML {
 
 	list, err := registry.InjectAttribute(headless.Steps(headless.StepsProps{
 		Steps:   buildProgressSteps(cfg.Steps),
-		Strings: StringsFor(cfg.Ctx),
-	}, progressStepsClasses), "data-cui-internal", "")
+		Strings: stringsForReadOnly(cfg.Ctx),
+	}, progressStepsClasses.get()), "data-cui-internal", "")
 	if err != nil {
 		panic(err)
 	}
