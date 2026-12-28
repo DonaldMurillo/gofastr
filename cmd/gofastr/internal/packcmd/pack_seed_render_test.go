@@ -115,10 +115,10 @@ func TestSeedHookReturnsHandlerErrors(t *testing.T) {
 	assertContains(t, appgen.RenderAppSpecMain(websitesAppSpec()), `return fmt.Errorf("seed %s: no handler: %w", s.Entity, err)`)
 }
 
-func TestSeedHookReturnsCountAllErrors(t *testing.T) {
+func TestSeedStopsOnAnUnreadableTable(t *testing.T) {
 	main := appgen.RenderAppSpecMain(websitesAppSpec())
-	assertNotContains(t, main, "err == nil && n > 0")
-	assertContains(t, main, `return fmt.Errorf("seed %s: count: %w", s.Entity, err)`)
+	assertNotContains(t, main, "err == nil && !empty")
+	assertContains(t, main, `return fmt.Errorf("seed %s: read the table: %w", s.Entity, err)`)
 }
 
 func checkSeedVerdictMatchesBoot(t *testing.T, field world.Field, row map[string]any) {
