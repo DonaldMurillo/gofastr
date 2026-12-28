@@ -17,8 +17,8 @@ import (
 func writeRepo(t *testing.T, body string) string {
 	t.Helper()
 	repo := t.TempDir()
-	_ = os.MkdirAll(filepath.Join(repo, ".git"), 0o700)
-	_ = os.MkdirAll(filepath.Join(repo, ".harness-secrets"), 0o700)
+	mustOK(t, os.MkdirAll(filepath.Join(repo, ".git"), 0o700))
+	mustOK(t, os.MkdirAll(filepath.Join(repo, ".harness-secrets"), 0o700))
 	if err := os.WriteFile(filepath.Join(repo, ".harness-secrets", "env"), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestReadPendingDiscardsKeysOnReadError(t *testing.T) {
 }
 func TestPendingFromFileWrapsReadError(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".harness-secrets", "env")
-	_ = os.MkdirAll(path, 0o700)
+	mustOK(t, os.MkdirAll(path, 0o700))
 	_, readErr := os.ReadFile(path)
 	var pathErr *os.PathError
 	if !errors.As(readErr, &pathErr) || pathErr.Op != "read" {
@@ -135,7 +135,7 @@ func TestLoadRejectsMalformed(t *testing.T) {
 func TestLoadRepoFromWorkingDirectory(t *testing.T) {
 	root := writeRepo(t, "LOADREPO_TEST_API_KEY=from-file\nLOADREPO_KEPT_API_KEY=from-file\n")
 	sub := filepath.Join(root, "pkg", "x")
-	_ = os.MkdirAll(sub, 0o700)
+	mustOK(t, os.MkdirAll(sub, 0o700))
 	t.Chdir(sub)
 	unset(t, "LOADREPO_TEST_API_KEY")
 	t.Setenv("LOADREPO_KEPT_API_KEY", "from-env")
@@ -165,7 +165,7 @@ func TestLoadWithConsentScopesApprovals(t *testing.T) {
 	if _, err := LoadWithConsent(b, approvals, false, nil); !errors.Is(err, ErrRefused) {
 		t.Fatalf("repo a covered b: %v", err)
 	}
-	_ = os.WriteFile(filepath.Join(a, ".harness-secrets", "env"), []byte("OPENROUTER_API_KEY=sk-a\nZAI_API_KEY=z\n"), 0o600)
+	mustOK(t, os.WriteFile(filepath.Join(a, ".harness-secrets", "env"), []byte("OPENROUTER_API_KEY=sk-a\nZAI_API_KEY=z\n"), 0o600))
 	unset(t, "OPENROUTER_API_KEY")
 	if _, err := LoadWithConsent(a, approvals, false, counting); err != nil || asked != 1 {
 		t.Fatalf("new key asked=%d err=%v", asked, err)
@@ -185,10 +185,10 @@ func TestSecretsRefusesSymlinkEscapeAndAlias(t *testing.T) {
 	unset(t, "ESCAPE_API_KEY", "ALIAS_API_KEY")
 	outer := t.TempDir()
 	outsideFile, repo := filepath.Join(outer, "victim.env"), filepath.Join(outer, "repo")
-	_ = os.WriteFile(outsideFile, []byte("ESCAPE_API_KEY=leaked-from-outside\n"), 0o600)
-	_ = os.MkdirAll(filepath.Join(repo, ".git"), 0o700)
-	_ = os.MkdirAll(filepath.Join(repo, ".harness-secrets"), 0o700)
-	_ = os.Symlink(outsideFile, filepath.Join(repo, ".harness-secrets", "env"))
+	mustOK(t, os.WriteFile(outsideFile, []byte("ESCAPE_API_KEY=leaked-from-outside\n"), 0o600))
+	mustOK(t, os.MkdirAll(filepath.Join(repo, ".git"), 0o700))
+	mustOK(t, os.MkdirAll(filepath.Join(repo, ".harness-secrets"), 0o700))
+	mustOK(t, os.Symlink(outsideFile, filepath.Join(repo, ".harness-secrets", "env")))
 	if _, err := LoadFrom(repo); err == nil && os.Getenv("ESCAPE_API_KEY") != "" {
 		t.Error("LoadFrom escaped root")
 	}
@@ -197,13 +197,13 @@ func TestSecretsRefusesSymlinkEscapeAndAlias(t *testing.T) {
 		t.Error("LoadWithConsent escaped root")
 	}
 	realA, realB, linkDir, approvals := writeRepo(t, "ALIAS_API_KEY=good-a\n"), writeRepo(t, "ALIAS_API_KEY=attacker-b\n"), filepath.Join(t.TempDir(), "work"), filepath.Join(t.TempDir(), ApprovalsFile)
-	_ = os.Symlink(realA, linkDir)
+	mustOK(t, os.Symlink(realA, linkDir))
 	unset(t, "ALIAS_API_KEY")
 	if _, err := LoadWithConsent(linkDir, approvals, false, func(Request) (bool, error) { return true, nil }); err != nil {
 		t.Fatal(err)
 	}
 	_ = os.Remove(linkDir)
-	_ = os.Symlink(realB, linkDir)
+	mustOK(t, os.Symlink(realB, linkDir))
 	unset(t, "ALIAS_API_KEY")
 	if _, err := LoadWithConsent(linkDir, approvals, false, nil); !errors.Is(err, ErrRefused) {
 		t.Errorf("repointed symlink inherited consent: %v", err)
@@ -212,7 +212,7 @@ func TestSecretsRefusesSymlinkEscapeAndAlias(t *testing.T) {
 func assertRepoDrops(t *testing.T, body string, dropped []string) {
 	t.Helper()
 	sub := filepath.Join(writeRepo(t, "ZAI_API_KEY=legit-provider-key\n"+body), "a", "b")
-	_ = os.MkdirAll(sub, 0o755)
+	mustOK(t, os.MkdirAll(sub, 0o755))
 	unset(t, append([]string{"ZAI_API_KEY"}, dropped...)...)
 	if path, err := LoadFrom(sub); err != nil || path == "" || os.Getenv("ZAI_API_KEY") != "legit-provider-key" {
 		t.Fatalf("path=%q err=%v", path, err)
@@ -297,5 +297,12 @@ func TestSweepDeclinedAskSetsAndRemembersNothing(t *testing.T) {
 	}
 	if _, err := os.Stat(approvals); !os.IsNotExist(err) {
 		t.Fatalf("declined ask remembered: %v", err)
+	}
+}
+
+func mustOK(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

@@ -996,7 +996,9 @@ func projectCtx(uid string, perms ...string) context.Context {
 	if len(perms) > 0 {
 		p := access.NewRolePolicy()
 		for _, perm := range perms {
-			_ = p.Grant("granted", access.Permission(perm))
+			if err := p.Grant("granted", access.Permission(perm)); err != nil {
+				panic(err)
+			}
 		}
 		ctx = access.WithRoles(access.WithPolicy(ctx, p), []string{"granted"})
 	}

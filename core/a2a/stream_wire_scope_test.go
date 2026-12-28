@@ -958,8 +958,8 @@ func TestStoresFilterTasksByScope(t *testing.T) {
 			}
 			session, token := rec("alice", "t-session", string(TaskStateCompleted), t0), rec("alice", "t-token", string(TaskStateCompleted), t0)
 			token.Scope = narrow
-			_ = st.CreateTask(ctx, session)
-			_ = st.CreateTask(ctx, token)
+			mustOK(t, st.CreateTask(ctx, session))
+			mustOK(t, st.CreateTask(ctx, token))
 			if got, err := st.GetTask(ctx, "alice", "t-token"); err != nil || got.Scope != narrow {
 				t.Fatalf("got=%+v %v", got, err)
 			}
@@ -1557,8 +1557,8 @@ func checkStoreTenantFilter(t *testing.T, st Store) {
 	}
 	inA, inB := rec("alice", "t-a", string(TaskStateWorking), t0), rec("alice", "t-b", string(TaskStateCompleted), t0)
 	inA.Tenant, inB.Tenant = "A", "B"
-	_ = st.CreateTask(ctx, inA)
-	_ = st.CreateTask(ctx, inB)
+	mustOK(t, st.CreateTask(ctx, inA))
+	mustOK(t, st.CreateTask(ctx, inB))
 	got, err := st.GetTask(ctx, "alice", "t-a")
 	if err != nil || got.Tenant != "A" {
 		t.Fatalf("got=%+v %v", got, err)
