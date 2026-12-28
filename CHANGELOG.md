@@ -56,6 +56,10 @@ few lines, and link the PR or the docs page for the rest.
   user, and it cannot have a policy. See
   [Shared pages and CDNs](framework/docs/content/shared-pages.md).
 
+## [0.105.0] - 2026-12-28
+
+### Added
+
 - **A registry rule can name a test in TypeScript, JavaScript or Python.**
   `enforced_by` takes `test_file: <file>` or `<file>::<test name>`, and
   lint refuses a name the file does not run, such as a skipped test. The
