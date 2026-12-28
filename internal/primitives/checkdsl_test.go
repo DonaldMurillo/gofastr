@@ -7317,3 +7317,205 @@ func SafeShadowedStruct(cond bool) {
 		}
 	}
 }
+
+func TestCheckDSLBuiltinCopyCallbacks(t *testing.T) {
+	files := map[string]string{
+		"pkg/a/a.go": `package a
+
+import (
+	"maps"
+	"slices"
+	"sync"
+)
+
+var mu sync.Mutex
+
+func emit()      {}
+func authorize() {}
+func noop()      {}
+
+type Holder struct {
+	cb  func()
+	cbs []func()
+}
+
+var (
+	pkgEmitSlice = []func(){emit}
+	pkgNoopSlice = []func(){noop}
+	pkgHolders   = []Holder{{cb: emit}}
+)
+
+func Start() {
+	mu.Lock()
+	callbacks := []func(){noop}
+	copy(callbacks, []func(){emit})
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func CopySubsliceDst() {
+	mu.Lock()
+	callbacks := []func(){noop, noop}
+	copy(callbacks[1:], []func(){emit})
+	callbacks[1]()
+	mu.Unlock()
+}
+
+func CopyStructSliceField() {
+	mu.Lock()
+	s := Holder{cbs: []func(){noop}}
+	copy(s.cbs, []func(){emit})
+	s.cbs[0]()
+	mu.Unlock()
+}
+
+func CopyFromPkgSlice() {
+	mu.Lock()
+	callbacks := []func(){noop}
+	copy(callbacks, pkgEmitSlice)
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func CopyIntoPkgSlice() {
+	mu.Lock()
+	copy(pkgNoopSlice, []func(){emit})
+	pkgNoopSlice[0]()
+	mu.Unlock()
+}
+
+func CopyStructSliceFromPkg() {
+	mu.Lock()
+	hs := make([]Holder, 1)
+	copy(hs, pkgHolders)
+	hs[0].cb()
+	mu.Unlock()
+}
+
+func CopyInAssignExpr() {
+	mu.Lock()
+	callbacks := []func(){noop}
+	n := copy(callbacks, []func(){emit})
+	_ = n
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func CopyInCondExpr() {
+	mu.Lock()
+	callbacks := []func(){noop}
+	if copy(callbacks, []func(){emit}) > 0 {
+		callbacks[0]()
+	}
+	mu.Unlock()
+}
+
+func CopyInClosure() {
+	mu.Lock()
+	callbacks := []func(){noop}
+	func() {
+		copy(callbacks, []func(){emit})
+	}()
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func CopyDeferredLIFO() {
+	callbacks := []func(){noop}
+	mu.Lock()
+	defer func() { callbacks[0]() }()
+	defer copy(callbacks, []func(){emit})
+}
+
+func MapsCopyCallbacks() {
+	mu.Lock()
+	dst := map[string]func(){"ok": noop}
+	maps.Copy(dst, map[string]func(){"bad": emit})
+	dst["bad"]()
+	mu.Unlock()
+}
+
+func SlicesCloneCallbacks() {
+	mu.Lock()
+	cloned := slices.Clone([]func(){emit})
+	cloned[0]()
+	mu.Unlock()
+}
+
+func SlicesConcatCallbacks() {
+	mu.Lock()
+	all := slices.Concat([]func(){noop}, []func(){emit})
+	all[1]()
+	mu.Unlock()
+}
+
+func MapsCloneCallbacks() {
+	mu.Lock()
+	cloned := maps.Clone(map[string]func(){"bad": emit})
+	cloned["bad"]()
+	mu.Unlock()
+}
+
+func OrderCopyCallbacks() {
+	callbacks := []func(){noop}
+	copy(callbacks, []func(){emit})
+	callbacks[0]()
+	authorize()
+}
+
+func RequireCopyCallbacks() {
+	callbacks := []func(){noop}
+	copy(callbacks, []func(){authorize})
+	callbacks[0]()
+}
+
+func SafeCopyNoop() {
+	mu.Lock()
+	callbacks := make([]func(), 1)
+	copy(callbacks, []func(){noop})
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func SafeShadowedCopy() {
+	mu.Lock()
+	copy := func(a, b []func()) {}
+	callbacks := []func(){noop}
+	copy(callbacks, []func(){emit})
+	callbacks[0]()
+	mu.Unlock()
+}
+`,
+	}
+	for _, tc := range []struct {
+		expr     string
+		wantFail bool
+	}{
+		{"no_call_under_lock(mu -> emit) func=Start", true},
+		{"no_call_under_lock(mu -> emit) func=CopySubsliceDst", true},
+		{"no_call_under_lock(mu -> emit) func=CopyStructSliceField", true},
+		{"no_call_under_lock(mu -> emit) func=CopyFromPkgSlice", true},
+		{"no_call_under_lock(mu -> emit) func=CopyIntoPkgSlice", true},
+		{"no_call_under_lock(mu -> emit) func=CopyStructSliceFromPkg", true},
+		{"no_call_under_lock(mu -> emit) func=CopyInAssignExpr", true},
+		{"no_call_under_lock(mu -> emit) func=CopyInCondExpr", true},
+		{"no_call_under_lock(mu -> emit) func=CopyInClosure", true},
+		{"no_call_under_lock(mu -> emit) func=CopyDeferredLIFO", true},
+		{"no_call_under_lock(mu -> emit) func=MapsCopyCallbacks", true},
+		{"no_call_under_lock(mu -> emit) func=SlicesCloneCallbacks", true},
+		{"no_call_under_lock(mu -> emit) func=SlicesConcatCallbacks", true},
+		{"no_call_under_lock(mu -> emit) func=MapsCloneCallbacks", true},
+		{"call_order(authorize < emit) func=OrderCopyCallbacks", true},
+		{"require_call(authorize) func=RequireCopyCallbacks", false},
+		{"no_call_under_lock(mu -> emit) func=SafeCopyNoop", false},
+		{"no_call_under_lock(mu -> emit) func=SafeShadowedCopy", false},
+	} {
+		got := evalSpecOnMap(t, files, tc.expr, []string{"pkg/a/"})
+		if tc.wantFail && len(got) == 0 {
+			t.Errorf("%s unexpectedly passed", tc.expr)
+		}
+		if !tc.wantFail && len(got) != 0 {
+			t.Errorf("%s unexpectedly failed: %v", tc.expr, got)
+		}
+	}
+}

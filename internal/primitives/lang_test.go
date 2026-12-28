@@ -4493,3 +4493,227 @@ export interface Merged {
 		t.Fatalf("expected swapping merged interface overload order to change ExportedAPI")
 	}
 }
+
+func TestPythonOverloadOrderPreserved(t *testing.T) {
+	py := PythonAdapter()
+	apiOf := func(src []byte) string {
+		s, ok := py.APISurface(TriggerExportedAPI, src)
+		if !ok {
+			t.Fatalf("APISurface returned ok=false")
+		}
+		return s
+	}
+
+	fnBase := []byte(`from typing import Any, overload
+
+@overload
+def parse(x: int | str) -> Any: ...
+@overload
+def parse(x: str | bytes) -> str: ...
+def parse(x: int | str | bytes) -> Any:
+    return x
+
+def other(x: int) -> int:
+    return x
+`)
+	fnSwapped := []byte(`from typing import Any, overload
+
+@overload
+def parse(x: str | bytes) -> str: ...
+@overload
+def parse(x: int | str) -> Any: ...
+def parse(x: int | str | bytes) -> Any:
+    return x
+
+def other(x: int) -> int:
+    return x
+`)
+	fnReorderedUnrelated := []byte(`from typing import Any, overload
+
+def other(x: int) -> int:
+    return x
+
+@overload
+def parse(x: int | str) -> Any: ...
+@overload
+def parse(x: str | bytes) -> str: ...
+def parse(x: int | str | bytes) -> Any:
+    return x
+`)
+	if apiOf(fnBase) == apiOf(fnSwapped) {
+		t.Fatalf("expected swapping Python @overload functions to change ExportedAPI")
+	}
+	if apiOf(fnBase) != apiOf(fnReorderedUnrelated) {
+		t.Fatalf("expected reordering unrelated Python functions to preserve ExportedAPI")
+	}
+
+	aliasedBase := []byte(`import typing as t
+from warnings import deprecated
+
+@deprecated("use v2 (soon)")
+@t.overload
+def parse(x: int | str) -> t.Any: ...
+@t.overload
+def parse(x: str | bytes) -> str: ...
+`)
+	aliasedSwapped := []byte(`import typing as t
+from warnings import deprecated
+
+@t.overload
+def parse(x: str | bytes) -> str: ...
+@deprecated("use v2 (soon)")
+@t.overload
+def parse(x: int | str) -> t.Any: ...
+`)
+	if apiOf(aliasedBase) == apiOf(aliasedSwapped) {
+		t.Fatalf("expected swapping aliased/stacked decorated Python overloads to change ExportedAPI")
+	}
+
+	classBase := []byte(`from typing import Any, overload
+
+class Parser:
+    @overload
+    def __init__(self, x: int | str) -> None: ...
+    @overload
+    def __init__(self, x: str | bytes) -> None: ...
+    def __init__(self, x: Any) -> None:
+        pass
+
+    @overload
+    def parse(self, x: int | str) -> Any: ...
+    @overload
+    def parse(self, x: str | bytes) -> str: ...
+    def parse(self, x: Any) -> Any:
+        return x
+
+    @overload
+    @classmethod
+    def create(cls, x: int | str) -> Any: ...
+    @overload
+    @classmethod
+    def create(cls, x: str | bytes) -> str: ...
+    @classmethod
+    def create(cls, x: Any) -> Any:
+        return x
+
+    @property
+    def value(self) -> str:
+        return ""
+    @value.setter
+    def value(self, v: str) -> None:
+        pass
+    @value.deleter
+    def value(self) -> None:
+        pass
+
+    def helper(self) -> None:
+        pass
+
+    class Inner:
+        @overload
+        def decode(self, x: int | str) -> Any: ...
+        @overload
+        def decode(self, x: str | bytes) -> str: ...
+        def decode(self, x: Any) -> Any:
+            return x
+`)
+	classMethodSwapped := []byte(strings.Replace(
+		string(classBase),
+		"    @overload\n    def parse(self, x: int | str) -> Any: ...\n    @overload\n    def parse(self, x: str | bytes) -> str: ...",
+		"    @overload\n    def parse(self, x: str | bytes) -> str: ...\n    @overload\n    def parse(self, x: int | str) -> Any: ...",
+		1,
+	))
+	classInitSwapped := []byte(strings.Replace(
+		string(classBase),
+		"    @overload\n    def __init__(self, x: int | str) -> None: ...\n    @overload\n    def __init__(self, x: str | bytes) -> None: ...",
+		"    @overload\n    def __init__(self, x: str | bytes) -> None: ...\n    @overload\n    def __init__(self, x: int | str) -> None: ...",
+		1,
+	))
+	classInnerSwapped := []byte(strings.Replace(
+		string(classBase),
+		"        @overload\n        def decode(self, x: int | str) -> Any: ...\n        @overload\n        def decode(self, x: str | bytes) -> str: ...",
+		"        @overload\n        def decode(self, x: str | bytes) -> str: ...\n        @overload\n        def decode(self, x: int | str) -> Any: ...",
+		1,
+	))
+	classAccessorsSwapped := []byte(strings.Replace(
+		string(classBase),
+		"    @value.setter\n    def value(self, v: str) -> None:\n        pass\n    @value.deleter\n    def value(self) -> None:\n        pass",
+		"    @value.deleter\n    def value(self) -> None:\n        pass\n    @value.setter\n    def value(self, v: str) -> None:\n        pass",
+		1,
+	))
+	if apiOf(classBase) == apiOf(classMethodSwapped) {
+		t.Fatalf("expected swapping class method overloads to change ExportedAPI")
+	}
+	if apiOf(classBase) == apiOf(classInitSwapped) {
+		t.Fatalf("expected swapping __init__ overloads to change ExportedAPI")
+	}
+	if apiOf(classBase) == apiOf(classInnerSwapped) {
+		t.Fatalf("expected swapping nested class overloads to change ExportedAPI")
+	}
+	if apiOf(classBase) != apiOf(classAccessorsSwapped) {
+		t.Fatalf("expected reordering property setter/deleter to preserve ExportedAPI")
+	}
+
+	condBase := []byte(`import sys
+from typing import Any, overload
+
+if sys.version_info >= (3, 11):
+    @overload
+    def parse(x: int | str) -> Any: ...
+    @overload
+    def parse(x: str | bytes) -> str: ...
+    def parse(x: Any) -> Any:
+        return x
+`)
+	condSwapped := []byte(`import sys
+from typing import Any, overload
+
+if sys.version_info >= (3, 11):
+    @overload
+    def parse(x: str | bytes) -> str: ...
+    @overload
+    def parse(x: int | str) -> Any: ...
+    def parse(x: Any) -> Any:
+        return x
+`)
+	if apiOf(condBase) == apiOf(condSwapped) {
+		t.Fatalf("expected swapping conditional branch Python overloads to change ExportedAPI")
+	}
+
+	root := t.TempDir()
+	write(t, root, NeutralConfigFile, "strict: false\n")
+	write(t, root, "pkg/parser.py", string(fnBase))
+	write(t, root, "docs/parser.md", "# Parser\n")
+	write(t, root, "primitives/parser/primitive.yml", `primitive: parser
+summary: Python overloaded parser API.
+code: [pkg/]
+docs: [docs/parser.md]
+obligations:
+  - kind: co_change
+    when: exported_api_changed
+    targets: [docs/parser.md]
+`)
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("Load: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+
+	readMap := func(m map[string][]byte) func(string) ([]byte, error) {
+		return func(p string) ([]byte, error) { return m[p], nil }
+	}
+	if vs := c.EvaluateCoChange(
+		[]string{"pkg/parser.py"},
+		readMap(map[string][]byte{"pkg/parser.py": fnBase}),
+		readMap(map[string][]byte{"pkg/parser.py": fnSwapped}),
+	); len(vs) != 1 || vs[0].When != TriggerExportedAPI {
+		t.Fatalf("expected exported_api_changed violation on Python overload swap, got %+v", vs)
+	}
+	if vs := c.EvaluateCoChange(
+		[]string{"pkg/parser.py", "docs/parser.md"},
+		readMap(map[string][]byte{"pkg/parser.py": fnBase}),
+		readMap(map[string][]byte{"pkg/parser.py": fnSwapped}),
+	); len(vs) != 0 {
+		t.Fatalf("expected companion doc update to satisfy Python overload swap, got %+v", vs)
+	}
+}

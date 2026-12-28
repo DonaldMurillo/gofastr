@@ -3045,12 +3045,15 @@ func (w *requireCallWalker) walkCallExpr(call *ast.CallExpr) {
 	w.walkExpr(call.Fun)
 	skipLits := w.callHasLocalOrPkgBody(call)
 	argVals := w.evalCallArgs(call.Args, skipLits)
+	captured := &callArgBindings{recv: w.evalCallRecv(call), args: argVals}
+	if applyCollectionCopyCall(w.env, w.recvResolver(), call, w.evalRHSBinding, captured) {
+		return
+	}
 	if !skipLits {
 		for _, arg := range call.Args {
 			w.walkEscapingLocalFunc(arg)
 		}
 	}
-	captured := &callArgBindings{recv: w.evalCallRecv(call), args: argVals}
 	w.visitCall(call, captured)
 }
 
@@ -5293,6 +5296,9 @@ func (w *callOrderWalker) execDeferredOrderCall(dc callOrderDefer, seen, sync bo
 	if len(dc.targets) > 0 {
 		return w.evalTargetsCall(dc.call, dc.targets, dc.captured, seen, sync)
 	}
+	if applyCollectionCopyCall(w.env, w.recvResolver(), dc.call, w.evalRHSBinding, dc.captured) {
+		return seen
+	}
 	return w.visitResolvedCall(dc.call, dc.call.Pos(), dc.imp, dc.boundRecv, dc.captured, seen, sync)
 }
 
@@ -6315,6 +6321,9 @@ func (w *callOrderWalker) walkCallExpr(call *ast.CallExpr, seen, sync bool) bool
 	skipLits := w.callHasLocalOrPkgBody(call)
 	argVals, seen := w.evalCallArgs(call.Args, skipLits, seen, sync)
 	captured := &callArgBindings{recv: w.evalCallRecv(call), args: argVals}
+	if applyCollectionCopyCall(w.env, w.recvResolver(), call, w.evalRHSBinding, captured) {
+		return seen
+	}
 	return w.visitCall(call, captured, seen, sync)
 }
 
@@ -7021,7 +7030,7 @@ func (r recvTypeResolver) evalCallableSelectorVal(sel *ast.SelectorExpr) localVa
 }
 
 func (r recvTypeResolver) evalCallableCallVal(call *ast.CallExpr) localVal {
-	if isBuiltinCall(call, "append", r.isBuiltinShadowed) {
+	if isCollectionPassthroughCall(call, effectiveImports(r.fn.imports, r.env), r.isBuiltinShadowed) {
 		var out localVal
 		for _, arg := range call.Args {
 			out = mergeLocalVal(out, r.evalCallableVal(arg))
@@ -7570,7 +7579,7 @@ func (r recvTypeResolver) returnExprLocalVal(owner *checkFuncInfo, expr ast.Expr
 }
 
 func (r recvTypeResolver) returnCallExprLocalVal(owner *checkFuncInfo, x *ast.CallExpr, sigEnv *localEnv, seen map[string]bool, val localVal) localVal {
-	if isBuiltinCall(x, "append", func(nm string) bool {
+	if isCollectionPassthroughCall(x, effectiveImports(owner.imports, sigEnv), func(nm string) bool {
 		return sigEnv.isDeclared(nm) || r.pkg.isPkgBuiltinShadowed(owner.dir, owner.imports, nm)
 	}) {
 		for _, arg := range x.Args {
@@ -7584,7 +7593,7 @@ func (r recvTypeResolver) returnCallExprLocalVal(owner *checkFuncInfo, x *ast.Ca
 	return val
 }
 
-func (r recvTypeResolver) resolvePkgVarFieldVal(owner *checkFuncInfo, name, fieldPath string, seen map[string]bool) (localVal, bool) {
+func (r recvTypeResolver) resolvePkgVarLocalVal(owner *checkFuncInfo, name string, seen map[string]bool) (localVal, bool) {
 	pvs := r.pkg.pkgVarsByDir[owner.dir][name]
 	if len(pvs) == 0 || seen[name] {
 		return localVal{}, false
@@ -7594,17 +7603,20 @@ func (r recvTypeResolver) resolvePkgVarFieldVal(owner *checkFuncInfo, name, fiel
 	}
 	seen[name] = true
 	var out localVal
-	found := false
 	for _, pv := range pvs {
 		pvFn := pkgVarFuncInfo(owner, pv)
 		pvRes := recvTypeResolver{pkg: r.pkg, fn: pvFn}
-		v := pvRes.returnExprLocalVal(pvFn, pv.expr, nil, seen)
-		if fv, ok := lookupLocalValField(v, fieldPath); ok {
-			out = mergeLocalVal(out, fv)
-			found = true
-		}
+		out = mergeLocalVal(out, pvRes.returnExprLocalVal(pvFn, pv.expr, nil, seen))
 	}
-	return out, found
+	return out, true
+}
+
+func (r recvTypeResolver) resolvePkgVarFieldVal(owner *checkFuncInfo, name, fieldPath string, seen map[string]bool) (localVal, bool) {
+	v, ok := r.resolvePkgVarLocalVal(owner, name, seen)
+	if !ok {
+		return localVal{}, false
+	}
+	return lookupLocalValField(v, fieldPath)
 }
 
 func returnExprLockAliases(expr ast.Expr, sigEnv *localEnv) []string {
@@ -7959,14 +7971,21 @@ func mergeSelectorFieldBinding(env *localEnv, res recvTypeResolver, root, fieldP
 }
 
 func assignIndexedLHSBinding(env *localEnv, res recvTypeResolver, idx *ast.IndexExpr, val localVal) {
-	switch base := unwrapCallFun(idx.X).(type) {
+	mergeCollectionTarget(env, res, idx.X, val)
+}
+
+func mergeCollectionTarget(env *localEnv, res recvTypeResolver, dst ast.Expr, val localVal) {
+	if env == nil || dst == nil {
+		return
+	}
+	switch base := unwrapCopyDst(dst).(type) {
 	case *ast.Ident:
 		if base.Name == "_" {
 			return
 		}
 		if !env.isDeclared(base.Name) && res.pkg != nil && res.fn != nil {
-			if pkgTargets := res.resolvePkgVarIterTargets(res.fn, base.Name, nil); len(pkgTargets) > 0 {
-				val = mergeLocalVal(localVal{targets: pkgTargets}, val)
+			if pv, ok := res.resolvePkgVarLocalVal(res.fn, base.Name, nil); ok {
+				val = mergeLocalVal(pv, val)
 			}
 		}
 		env.mergeAssign(base.Name, val)
@@ -7975,6 +7994,51 @@ func assignIndexedLHSBinding(env *localEnv, res recvTypeResolver, idx *ast.Index
 			mergeSelectorFieldBinding(env, res, root, fieldPath, val)
 		}
 	}
+}
+
+func unwrapCopyDst(e ast.Expr) ast.Expr {
+	for {
+		switch x := e.(type) {
+		case *ast.ParenExpr:
+			e = x.X
+		case *ast.SliceExpr:
+			e = x.X
+		case *ast.IndexExpr:
+			e = x.X
+		case *ast.IndexListExpr:
+			e = x.X
+		default:
+			return e
+		}
+	}
+}
+
+func evalCopySrcVal(env *localEnv, res recvTypeResolver, src ast.Expr, evalRHS func(ast.Expr) localVal, captured *callArgBindings) localVal {
+	if id, ok := unwrapCopyDst(src).(*ast.Ident); ok && !env.isDeclared(id.Name) && res.pkg != nil && res.fn != nil {
+		if pv, ok := res.resolvePkgVarLocalVal(res.fn, id.Name, nil); ok {
+			return pv
+		}
+	}
+	if captured != nil && len(captured.args) >= 2 {
+		return captured.args[1]
+	}
+	if evalRHS != nil {
+		return evalRHS(src)
+	}
+	return localVal{}
+}
+
+func applyCollectionCopyCall(env *localEnv, res recvTypeResolver, call *ast.CallExpr, evalRHS func(ast.Expr) localVal, captured *callArgBindings) bool {
+	if env == nil || call == nil || len(call.Args) != 2 || res.fn == nil {
+		return false
+	}
+	imp := effectiveImports(res.fn.imports, env)
+	if !isBuiltinCall(call, "copy", res.isBuiltinShadowed) && !isStdlibCall(call, imp, "maps", "Copy") {
+		return false
+	}
+	srcVal := evalCopySrcVal(env, res, call.Args[1], evalRHS, captured)
+	mergeCollectionTarget(env, res, call.Args[0], srcVal)
+	return true
 }
 
 func isBuiltinCall(call *ast.CallExpr, name string, isShadowed func(string) bool) bool {
@@ -7986,6 +8050,26 @@ func isBuiltinCall(call *ast.CallExpr, name string, isShadowed func(string) bool
 		return false
 	}
 	return isShadowed == nil || !isShadowed(name)
+}
+
+func isStdlibCall(call *ast.CallExpr, imp importAliases, pkgPath string, names ...string) bool {
+	if call == nil {
+		return false
+	}
+	sel, ok := unwrapCallFun(call.Fun).(*ast.SelectorExpr)
+	if !ok || !slices.Contains(names, sel.Sel.Name) {
+		return false
+	}
+	id, ok := unwrapCallFun(sel.X).(*ast.Ident)
+	return ok && imp.byAlias[id.Name] == pkgPath
+}
+
+func isCollectionPassthroughCall(call *ast.CallExpr, imp importAliases, isShadowed func(string) bool) bool {
+	if isBuiltinCall(call, "append", isShadowed) {
+		return true
+	}
+	return isStdlibCall(call, imp, "slices", "Clone", "Concat", "Clip", "Grow") ||
+		isStdlibCall(call, imp, "maps", "Clone")
 }
 
 func (e *localEnv) declareType(name, typ string) {
@@ -8841,6 +8925,10 @@ func (w *lockWalker) execDeferredCall(dc deferredCall, held map[string]int, stac
 		w.evalTargetsCall(dc.call, dc.targets, dc.args, held, stack)
 		return
 	}
+	w.ensureEnv()
+	if applyCollectionCopyCall(w.env, w.recvResolver(), dc.call, w.evalRHSBinding, dc.args) {
+		return
+	}
 	h := callHit{file: w.fn.file, line: w.pkg.fset.Position(dc.call.Pos()).Line, call: dc.call, imp: dc.imp}
 	w.checkCallWhileHeld(h, dc.boundRecv, dc.args, held, stack)
 }
@@ -9292,7 +9380,7 @@ func (w *lockWalker) evalRHSBinding(rhs ast.Expr) localVal {
 }
 
 func (w *lockWalker) evalCallRHSBinding(call *ast.CallExpr, val localVal) localVal {
-	if isBuiltinCall(call, "append", w.isBuiltinShadowed) {
+	if isCollectionPassthroughCall(call, effectiveImports(w.fn.imports, w.env), w.isBuiltinShadowed) {
 		for _, arg := range call.Args {
 			val = mergeLocalVal(val, w.evalRHSBinding(arg))
 		}
@@ -10594,6 +10682,10 @@ func (w *lockWalker) lookupCallFunTargets(call *ast.CallExpr) ([]localTarget, bo
 func (w *lockWalker) visitExprCall(call *ast.CallExpr, held map[string]int, stack map[*checkFuncInfo]bool) {
 	if targets, found := w.lookupCallFunTargets(call); found {
 		w.evalTargetsCall(call, targets, nil, held, stack)
+		return
+	}
+	w.ensureEnv()
+	if applyCollectionCopyCall(w.env, w.recvResolver(), call, w.evalRHSBinding, nil) {
 		return
 	}
 	if names, isUnlock, isRead := w.lockOps(call); len(names) > 0 && !isUnlock {
