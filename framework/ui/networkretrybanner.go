@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
@@ -90,6 +91,6 @@ var networkRetryClasses = lazyClasses{fn: func() headless.Classes {
 	}
 }}
 
-var networkRetryBannerStyle = lazyStyle{name: "ui-network-retry-banner", fn: func(_ style.Theme) string {
+var networkRetryBannerStyle = registry.LazyStyle{Name: "ui-network-retry-banner", CSS: func(_ style.Theme) string {
 	return staticCSS("ui_network_retry_banner.css")
 }}

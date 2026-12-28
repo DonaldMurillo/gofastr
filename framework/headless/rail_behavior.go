@@ -12,7 +12,7 @@ const RailBehaviorName = "headless-rail"
 var ensureRailBehaviorOnce sync.Once
 
 func ensureRailBehavior() {
-	registerLazyBehavior(&ensureRailBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureRailBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(RailBehaviorName, behaviorsFS.MustString("rail.js"),
 			uiregistry.Markers("[data-hui-rail]"))
 	})

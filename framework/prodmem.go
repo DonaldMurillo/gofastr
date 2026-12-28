@@ -21,7 +21,13 @@ const (
 	maxCgroupMemoryLimit     = 1 << 48
 )
 
-var prodMemOnce sync.Once
+var (
+	prodMemOnce            sync.Once
+	cgroupMemoryLimitFiles = []string{
+		"/sys/fs/cgroup/memory.max",
+		"/sys/fs/cgroup/memory/memory.limit_in_bytes",
+	}
+)
 
 func applyProdMemoryPolicy() {
 	if !devmode.ProductionRuntime() {
@@ -38,10 +44,7 @@ func configureProdRuntimeMemory() {
 	}
 	if _, set := os.LookupEnv("GOMEMLIMIT"); !set && debug.SetMemoryLimit(-1) == math.MaxInt64 {
 		if limit, ok := detectCgroupMemoryLimit(); ok {
-			soft := (limit / prodCgroupMemFractionDen) * prodCgroupMemFractionNum
-			if soft >= minCgroupMemoryLimit/2 {
-				debug.SetMemoryLimit(soft)
-			}
+			debug.SetMemoryLimit(limit / prodCgroupMemFractionDen * prodCgroupMemFractionNum)
 		}
 	}
 }
@@ -58,10 +61,7 @@ func detectCgroupMemoryLimit() (int64, bool) {
 	if runtime.GOOS != "linux" {
 		return 0, false
 	}
-	for _, path := range []string{
-		"/sys/fs/cgroup/memory.max",
-		"/sys/fs/cgroup/memory/memory.limit_in_bytes",
-	} {
+	for _, path := range cgroupMemoryLimitFiles {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			continue

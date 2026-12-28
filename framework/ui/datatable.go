@@ -5,7 +5,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -138,19 +137,9 @@ type DataTableConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var (
-	dataTableClassesOnce sync.Once
-	dataTableClasses     headless.Classes
-)
+var dataTableClasses = lazyClasses{fn: buildDataTableClasses}
 
 var phoneSlots = []PhoneSlot{PhoneLead, PhoneTitle, PhoneSubtitle, PhoneMeta, PhoneDetail, PhoneEnd}
-
-func getDataTableClasses() headless.Classes {
-	dataTableClassesOnce.Do(func() {
-		dataTableClasses = buildDataTableClasses()
-	})
-	return dataTableClasses
-}
 
 func buildDataTableClasses() headless.Classes {
 	m := headless.Classes{
@@ -323,7 +312,7 @@ func DataTableRows(cfg DataTableConfig, columns []Column, rows []Row) render.HTM
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id"),
 		Parts:      dataTableParts(cfg, empty),
 		Strings:    stringsForReadOnly(ctx),
-	}, getDataTableClasses()))
+	}, dataTableClasses.get()))
 }
 
 func dataTableColumns(columns []Column, mode ResponsiveMode, empty bool) []headless.Column {

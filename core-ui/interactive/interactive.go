@@ -278,16 +278,7 @@ func LiveSearch(form render.HTML, action Action, debounceMs int) render.HTML {
 	return wrapped
 }
 
-type lazyStyle struct {
-	name string
-	fn   func(style.Theme) string
-	once sync.Once
-	reg  *registry.Style
-}
-
-var (
-	interactiveRegOnce sync.Once
-)
+var interactiveRegOnce sync.Once
 
 func init() {
 	registry.OnPrepare(EnsureRegistered)
@@ -309,7 +300,7 @@ func resolveBuiltinBehavior(name string) bool {
 // EnsureRegistered registers all built-in core-ui/interactive styles and behaviors once.
 func EnsureRegistered() {
 	interactiveRegOnce.Do(func() {
-		for _, s := range []*lazyStyle{
+		for _, s := range []*registry.LazyStyle{
 			&revealStyle,
 			&dropdownStyle,
 			&sectionMenuStyle,
@@ -318,30 +309,18 @@ func EnsureRegistered() {
 			&sheetHeadStyle,
 			&phoneSheetStyle,
 		} {
-			s.ensure()
+			s.Register()
 		}
 		ensureSectionMenuBehavior()
 		ensurePhoneSheetBehavior()
 	})
 }
 
-func (s *lazyStyle) ensure() *registry.Style {
-	s.once.Do(func() {
-		registry.RegisterBuiltins(func() {
-			s.reg = registry.RegisterStyle(s.name, s.fn)
-		})
-	})
-	return s.reg
-}
-
-func (s *lazyStyle) Entry() *registry.Entry             { return s.ensure().Entry() }
-func (s *lazyStyle) WrapHTML(h render.HTML) render.HTML { return s.ensure().WrapHTML(h) }
-
-var revealStyle = lazyStyle{name: "cui-reveal", fn: revealCSS}
+var revealStyle = registry.LazyStyle{Name: "cui-reveal", CSS: revealCSS}
 
 // Reveal wraps an element so it animates in when it enters the viewport.
 func Reveal(html render.HTML, animationType string) render.HTML {
-	revealStyle.ensure()
+	revealStyle.Register()
 	if animationType == "" {
 		animationType = "fade-in"
 	}
@@ -393,7 +372,7 @@ func ToggleLocal(html render.HTML, signalName string) render.HTML {
 }
 
 // Dropdown wraps a trigger and a panel into a click-toggle dropdown.
-var dropdownStyle = lazyStyle{name: "cui-dropdown", fn: dropdownCSS}
+var dropdownStyle = registry.LazyStyle{Name: "cui-dropdown", CSS: dropdownCSS}
 
 func Dropdown(trigger, panel render.HTML) render.HTML {
 	triggerAttrs := map[string]string{

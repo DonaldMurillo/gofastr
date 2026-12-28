@@ -13,7 +13,7 @@ var ensureSortableDragBehaviorOnce sync.Once
 
 func ensureSortableDragBehavior() {
 	ensureSortableListBehavior()
-	registerLazyBehavior(&ensureSortableDragBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureSortableDragBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(SortableDragBehaviorName, behaviorsFS.MustString("sortabledrag.js"),
 			uiregistry.Markers("[data-hui-sortable]"),
 			uiregistry.Requires(SortableListBehaviorName))

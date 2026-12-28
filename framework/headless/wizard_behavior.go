@@ -12,7 +12,7 @@ const WizardBehaviorName = "headless-wizard"
 var ensureWizardBehaviorOnce sync.Once
 
 func ensureWizardBehavior() {
-	registerLazyBehavior(&ensureWizardBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureWizardBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(WizardBehaviorName, behaviorsFS.MustString("wizard.js"),
 			uiregistry.Markers("[data-hui-step-wizard]"))
 	})

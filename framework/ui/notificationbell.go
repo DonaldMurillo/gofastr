@@ -5,6 +5,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
@@ -226,7 +227,7 @@ func whenStringSpan(s, cls string) render.HTML {
 
 var _ component.Component = (*notificationBellSlot)(nil)
 
-var notificationBellStyle = lazyStyle{name: "ui-notification-bell", fn: notificationBellCSS}
+var notificationBellStyle = registry.LazyStyle{Name: "ui-notification-bell", CSS: notificationBellCSS}
 
 func notificationBellCSS(_ style.Theme) string {
 	return staticCSS("notificationBell.css")

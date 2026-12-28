@@ -12,7 +12,7 @@ const BehaviorName = "headless"
 var ensureBehaviorOnce sync.Once
 
 func ensureBehavior() {
-	registerLazyBehavior(&ensureBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(BehaviorName, behaviorsFS.MustString("behavior.js"),
 			uiregistry.Markers("[data-hui-reveal]", "[data-hui-color]",
 				"[data-hui-form-errors]", "[data-hui-action]", "[data-hui-drop]",

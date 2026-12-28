@@ -18,16 +18,16 @@ type ListItemConfig struct {
 
 // OrderedList produces an <ol> element with role="list".
 func OrderedList(cfg ListConfig, children ...render.HTML) render.HTML {
-	attrs := buildAttrs(cfg.ExtraAttrs, cfg.ID, cfg.Class)
-	setAttr(attrs, "role", RoleList)
-	return render.Tag("ol", attrs, children...)
+	return render.Tag("ol", listAttrs(cfg), children...)
+}
+
+func listAttrs(cfg ListConfig) Attrs {
+	return setAttr(buildAttrs(cfg.ExtraAttrs, cfg.ID, cfg.Class), "role", RoleList)
 }
 
 // UnorderedList produces a <ul> element with role="list".
 func UnorderedList(cfg ListConfig, children ...render.HTML) render.HTML {
-	attrs := buildAttrs(cfg.ExtraAttrs, cfg.ID, cfg.Class)
-	setAttr(attrs, "role", RoleList)
-	return render.Tag("ul", attrs, children...)
+	return render.Tag("ul", listAttrs(cfg), children...)
 }
 
 // ListItem produces an <li> element. It writes no role: an <li> is a

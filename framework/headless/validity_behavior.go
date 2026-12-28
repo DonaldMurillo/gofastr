@@ -13,7 +13,7 @@ const ValidityBehaviorName = "headless-validity"
 var ensureValidityBehaviorOnce sync.Once
 
 func ensureValidityBehavior() {
-	registerLazyBehavior(&ensureValidityBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureValidityBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(ValidityBehaviorName, behaviorsFS.MustString("validity.js"),
 			uiregistry.Markers("[data-hui-field]", "[data-hui-choice]", "[data-hui-validation-live]"))
 	})

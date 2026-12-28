@@ -5,6 +5,7 @@ import (
 	"maps"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -101,7 +102,7 @@ func ColorField(cfg ColorFieldConfig) render.HTML {
 	}, withRootClass(colorClasses.get(), cfg.Class)))
 }
 
-var colorFieldStyle = lazyStyle{name: "ui-color-field", fn: colorFieldCSS}
+var colorFieldStyle = registry.LazyStyle{Name: "ui-color-field", CSS: colorFieldCSS}
 
 func colorFieldCSS(theme style.Theme) string {
 	return staticCSS("colorField.css") + style.TextControlCSS(".fui-color__text", theme) + staticCSS("colorField_2.css")

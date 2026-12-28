@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -78,7 +79,7 @@ func AnimatedCounter(cfg AnimatedCounterConfig) render.HTML {
 		map[string]string{"class": "fui-animated-counter"}, kids...))
 }
 
-var animatedCounterStyle = lazyStyle{name: "ui-animated-counter", fn: animatedCounterCSS}
+var animatedCounterStyle = registry.LazyStyle{Name: "ui-animated-counter", CSS: animatedCounterCSS}
 
 func animatedCounterCSS(_ style.Theme) string {
 	return staticCSS("animatedCounter.css")

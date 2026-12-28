@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -52,7 +53,7 @@ func InputGroup(cfg InputGroupConfig) render.HTML {
 	}, withRootClass(inputGroupClasses.get(), cfg.Class), children...))
 }
 
-var inputGroupStyle = lazyStyle{name: "ui-input-group", fn: inputGroupCSS}
+var inputGroupStyle = registry.LazyStyle{Name: "ui-input-group", CSS: inputGroupCSS}
 
 func inputGroupCSS(theme style.Theme) string {
 	return staticCSS("inputGroup.css") + style.TextControlCSS(".fui-input-group > input, .fui-input-group > select", theme) + staticCSS("inputGroup_2.css")

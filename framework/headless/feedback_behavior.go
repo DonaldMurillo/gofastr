@@ -13,7 +13,7 @@ const FeedbackBehaviorName = "headless-feedback"
 var ensureFeedbackBehaviorOnce sync.Once
 
 func ensureFeedbackBehavior() {
-	registerLazyBehavior(&ensureFeedbackBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureFeedbackBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(FeedbackBehaviorName, behaviorsFS.MustString("feedback.js"),
 			uiregistry.Markers("[data-hui-copy]", "[data-hui-toast-stack]",
 				"[data-cui-toast-stack]", "[data-hui-network-retry]"))

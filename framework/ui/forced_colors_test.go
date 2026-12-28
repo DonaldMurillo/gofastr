@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
 )
 
@@ -16,7 +17,7 @@ func TestForcedColorsFallbacks(t *testing.T) {
 	th := theme.Default()
 	for _, c := range []struct {
 		name  string
-		style *lazyStyle
+		style *registry.LazyStyle
 		want  []string // each must appear inside the forced-colors block
 	}{
 		{"checkbox tick", &toggleStyle, []string{".fui-choice--checkbox .fui-choice__input:checked", "HighlightText calc(50% - 1px)", "forced-color-adjust: none"}},

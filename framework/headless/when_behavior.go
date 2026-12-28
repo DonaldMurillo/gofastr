@@ -13,7 +13,7 @@ const WhenBehaviorName = "headless-when"
 var ensureWhenBehaviorOnce sync.Once
 
 func ensureWhenBehavior() {
-	registerLazyBehavior(&ensureWhenBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureWhenBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(WhenBehaviorName, behaviorsFS.MustString("when.js"),
 			uiregistry.Markers("[data-hui-when]"))
 	})

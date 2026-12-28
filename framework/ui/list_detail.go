@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -103,7 +104,7 @@ func ListDetailPlaceholder(body render.HTML) render.HTML {
 	return listDetailStyle.WrapHTML(html.Div(html.DivConfig{Class: "fui-list-detail__placeholder"}, body))
 }
 
-var listDetailStyle = lazyStyle{name: "ui-list-detail", fn: listDetailCSS}
+var listDetailStyle = registry.LazyStyle{Name: "ui-list-detail", CSS: listDetailCSS}
 
 func listDetailCSS(_ style.Theme) string {
 	return staticCSS("listDetail.css")

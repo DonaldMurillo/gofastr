@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -122,7 +123,7 @@ func Resizable(cfg ResizableConfig, children ...render.HTML) render.HTML {
 	}, resizableClasses.get(), children...))
 }
 
-var resizableStyle = lazyStyle{name: "ui-resizable", fn: resizableCSS}
+var resizableStyle = registry.LazyStyle{Name: "ui-resizable", CSS: resizableCSS}
 
 func resizableCSS(_ style.Theme) string {
 	return staticCSS("resizable.css")

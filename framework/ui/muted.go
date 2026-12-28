@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
@@ -16,7 +17,7 @@ func EmptyValue() render.HTML {
 	return Muted(render.Text("—"))
 }
 
-var mutedStyle = lazyStyle{name: "ui-muted", fn: mutedCSS}
+var mutedStyle = registry.LazyStyle{Name: "ui-muted", CSS: mutedCSS}
 
 func mutedCSS(_ style.Theme) string {
 	return `[data-cui-comp="ui-muted"] { color: var(--color-text-muted, #52525B); }

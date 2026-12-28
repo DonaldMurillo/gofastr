@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
 )
@@ -21,7 +22,7 @@ func TestControlBordersMeetNonTextContrast(t *testing.T) {
 	t.Parallel()
 	th := theme.Default()
 	for _, c := range []struct {
-		style    *lazyStyle
+		style    *registry.LazyStyle
 		selector string
 	}{
 		{&toggleStyle, ".fui-choice__input {"},

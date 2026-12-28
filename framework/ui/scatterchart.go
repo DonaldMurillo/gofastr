@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
@@ -287,7 +288,7 @@ func exactText(ctx context.Context, v float64) string {
 	return s
 }
 
-var scatterChartStyle = lazyStyle{name: "ui-scatter-chart", fn: scatterChartCSS}
+var scatterChartStyle = registry.LazyStyle{Name: "ui-scatter-chart", CSS: scatterChartCSS}
 
 func scatterChartCSS(_ style.Theme) string {
 	return staticCSS("scatterChart.css")

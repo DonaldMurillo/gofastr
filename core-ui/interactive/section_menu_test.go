@@ -125,7 +125,7 @@ func TestSectionMenuSheetGroupHeadingLinks(t *testing.T) {
 			`<div class="cui-section-menu__group-summary"><span class="cui-section-menu__eyebrow">01</span>` +
 			`<a class="cui-section-menu__group-label" data-cui-activelink="" href="/lab">` + label + `</a>` +
 			`<span class="cui-section-menu__count">1</span></div>` +
-			details + `<summary aria-label="` + label + `" class="cui-section-menu__group-summary">` + sectionMenuChevronSVG + `</summary>`
+			details + `<summary aria-label="` + label + `" class="cui-section-menu__group-summary">` + string(sectionMenuChevron) + `</summary>`
 		if h := sheet(tc.collapsed, tc.active); !strings.Contains(h, want) {
 			t.Errorf("collapsed %v, active item %v:\n got %s\nwant %s", tc.collapsed, tc.active, h, want)
 		}
@@ -415,9 +415,6 @@ func TestSectionMenuActivePathEdgeCases(t *testing.T) {
 	}
 	if ok, _ := sectionMenuMatcher(SectionMenuConfig{}, "")("/docs"); ok {
 		t.Error("an empty current path should match nothing")
-	}
-	if m := mapWith(nil, "a", "1"); m["a"] != "1" {
-		t.Errorf("mapWith(nil) = %v", m)
 	}
 	flat := SectionMenuConfig{
 		CurrentPath: "/overview",

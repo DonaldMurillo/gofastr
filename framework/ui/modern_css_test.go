@@ -30,7 +30,7 @@ func TestKitTypography(t *testing.T) {
 	th := theme.Default()
 	for _, c := range []struct {
 		name  string
-		style *lazyStyle
+		style *registry.LazyStyle
 		want  []string
 	}{
 		{"hero", &heroStyle, []string{"text-wrap: balance", "calc(var(--text-2xl, 1.5rem) + 3vw)", "calc(var(--text-sm, 0.875rem) + 0.6vw)"}},

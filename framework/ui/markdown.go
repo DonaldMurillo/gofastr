@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/lazyre"
@@ -39,7 +40,7 @@ type markdownNode struct {
 }
 
 func (n markdownNode) RenderTo(w *render.Buf) {
-	markdownStyle.ensure()
+	markdownStyle.Register()
 	w.WriteString(`<div class="fui-markdown`)
 	if n.cfg.Compact {
 		w.WriteString(" fui-markdown--compact")
@@ -269,7 +270,7 @@ func splitFenceMeta(meta string) []string {
 	return toks
 }
 
-var markdownStyle = lazyStyle{name: "ui-markdown", fn: markdownCSS}
+var markdownStyle = registry.LazyStyle{Name: "ui-markdown", CSS: markdownCSS}
 
 func markdownCSS(_ style.Theme) string {
 	return staticCSS("markdown.css")

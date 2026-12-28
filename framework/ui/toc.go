@@ -6,6 +6,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -103,7 +104,7 @@ func TableOfContents(cfg TOCConfig) render.HTML {
 	return interactive.PhoneSheet(interactive.PhoneSheetConfig{ID: sheetID, Title: label, SwapAt: swap, Top: cfg.PhoneSheetTop, CloseLabel: cfg.CloseLabel, Ctx: cfg.Ctx}, nav)
 }
 
-var tocStyle = lazyStyle{name: "ui-toc", fn: tocCSS}
+var tocStyle = registry.LazyStyle{Name: "ui-toc", CSS: tocCSS}
 
 func tocCSS(_ style.Theme) string {
 	return staticCSS("toc.css")

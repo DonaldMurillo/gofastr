@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -121,7 +122,7 @@ func jsonSentence(on bool, ctx context.Context) string {
 	return i18nui.TextAreaInvalidJSON.Text(ctx)
 }
 
-var textAreaStyle = lazyStyle{name: "ui-textarea", fn: textAreaCSS}
+var textAreaStyle = registry.LazyStyle{Name: "ui-textarea", CSS: textAreaCSS}
 
 func textAreaCSS(theme style.Theme) string {
 	return style.TextControlCSS(".fui-textarea", theme) + staticCSS("textArea.css")

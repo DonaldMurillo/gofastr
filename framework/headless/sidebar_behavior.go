@@ -13,7 +13,7 @@ var ensureSidebarBehaviorOnce sync.Once
 
 func ensureSidebarBehavior() {
 	ensureDisclosureBehavior()
-	registerLazyBehavior(&ensureSidebarBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureSidebarBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(SidebarBehaviorName, behaviorsFS.MustString("sidebar.js"),
 			uiregistry.Markers("[data-hui-sidebar]", "[data-hui-sidebar-group-toggle]"),
 			uiregistry.Requires("widgets"))

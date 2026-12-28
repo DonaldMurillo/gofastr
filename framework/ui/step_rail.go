@@ -129,7 +129,7 @@ func StepRail(cfg StepRailConfig) render.HTML {
 	return stepRailStyle.WrapHTML(render.Tag("aside", attrs, body...))
 }
 
-var stepRailStyle = lazyStyle{name: "ui-step-rail", fn: stepRailCSS}
+var stepRailStyle = registry.LazyStyle{Name: "ui-step-rail", CSS: stepRailCSS}
 
 func stepRailCSS(_ style.Theme) string {
 	return staticCSS("stepRail.css")

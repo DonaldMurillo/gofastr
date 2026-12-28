@@ -2,6 +2,7 @@ primitive: uiregistry
 summary: The process-global component catalog of core-ui/registry - RegisterStyle and its handle, which stamps data-cui-comp on a component root, the per-theme CSS and version caches, the SSR marker scan and the freeze - and IsolateForTest, which swaps every registry the package holds.
 code:
   - core-ui/registry/registry.go
+  - core-ui/registry/lazy.go
   - core-ui/registry/render.go
 docs:
   - framework/docs/content/runtime-contract.md
@@ -26,13 +27,21 @@ invariants:
       - test: core-ui/registry.TestReadersWaitForPreparers
     judge: Does this change read the catalog (Lookup, All, Behaviors, Template, IsMarkerAttr) inside an OnPrepare function, or inside a sync.Once body one of them runs?
   - id: kit-is-listed-before-any-render
-    rule: framework/ui, framework/headless and core-ui/interactive queue their registration with OnPrepare from init, so a manifest built before the first page render, as when manifest.js is the first request after a deploy, lists every kit style and behaviour.
+    rule: framework/ui, framework/headless and core-ui/interactive queue their registration with OnPrepare from init, so a manifest built before the first page render, as when manifest.js is the first request after a deploy, lists every kit style and behaviour, and each behaviour they declare resolves by name.
     enforced_by:
       - test: benchmarks/apps.TestManifestBeforeAnyPageListsTheKit
+      - test: framework/ui.TestCatalogHoldsTheWholeKitBeforeAnyRender
   - id: freeze-outlives-builtin-registration
     rule: Freeze waits for a RegisterBuiltins already running, so the catalog is frozen once both return.
     enforced_by:
       - test: core-ui/registry.TestFreezeOutlivesBuiltinRegistration
+  - id: lazy-style-registers-on-first-use
+    rule: A LazyStyle enters the catalog the first time Register, Entry or WrapHTML is called on it, with its declared name, CSS and load mode, once however many callers race for it, and after Freeze too, as does anything run by RegisterBuiltinsOnce.
+    enforced_by:
+      - test: core-ui/registry.TestLazyStyleRegistersOnFirstUse
+      - test: core-ui/registry.TestLazyStyleRegistersOnceForEveryCaller
+      - test: core-ui/registry.TestRegisterBuiltinsOnceRunsOncePastTheFreeze
+    judge: Does this change pair a sync.Once with RegisterBuiltins or RegisterStyle by hand where a LazyStyle or RegisterBuiltinsOnce would do?
   - id: version-addresses-served-bytes
     rule: An entry's CSS, served CSS and version are cached per theme hash, the version is the hash of the theme hash and the served (minified when Enabled) bytes, and EvictTheme drops all three for that hash from every entry.
     enforced_by:
@@ -106,6 +115,18 @@ decisions:
       - option: Accept late registrations silently.
         why: The runtime loads sheets and modules from the catalog it was handed, so a soft navigation to the late component's first page shows it unstyled and its marker stays dead.
     upholds: [catalog-freezes]
+  - id: one-lazy-style-type
+    date: 2026-12-28
+    status: accepted
+    decision: The kit packages declare their deferred stylesheets with registry.LazyStyle, a plain struct with exported fields, and need nothing registered before one, because every read of the catalog runs the whole kit's registration first.
+    rejected:
+      - option: A lazy style type in each kit package.
+        why: core-ui/interactive and framework/ui each had one, and a change to how a deferred style registers would have to be made twice.
+      - option: A constructor that returns the handle.
+        why: It would run once per style at package init, the start-up work and memory the deferral removes.
+      - option: A wrapper in framework/ui that registers its ambient resources before each style.
+        why: Preparers finish before any read, so the wrapper changed nothing a reader could see, and every new style had to remember to use it.
+    upholds: [lazy-style-registers-on-first-use, preparers-finish-before-a-read]
   - id: version-over-served-bytes
     date: 2026-11-20
     status: accepted

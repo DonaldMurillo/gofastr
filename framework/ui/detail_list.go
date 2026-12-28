@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -86,7 +87,7 @@ func DetailList(cfg DetailListConfig) render.HTML {
 	}, detailListClasses.get()))
 }
 
-var detailListStyle = lazyStyle{name: "ui-detail-list", fn: detailListCSS}
+var detailListStyle = registry.LazyStyle{Name: "ui-detail-list", CSS: detailListCSS}
 
 func detailListCSS(_ style.Theme) string {
 	return staticCSS("detailList.css")

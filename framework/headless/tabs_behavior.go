@@ -12,7 +12,7 @@ const TabsBehaviorName = "headless-tabs"
 var ensureTabsBehaviorOnce sync.Once
 
 func ensureTabsBehavior() {
-	registerLazyBehavior(&ensureTabsBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureTabsBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(TabsBehaviorName, behaviorsFS.MustString("tabs.js"),
 			uiregistry.Markers("[data-hui-tabs]"))
 	})

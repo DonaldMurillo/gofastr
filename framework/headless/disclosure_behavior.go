@@ -12,7 +12,7 @@ const DisclosureBehaviorName = "headless-disclosure"
 var ensureDisclosureBehaviorOnce sync.Once
 
 func ensureDisclosureBehavior() {
-	registerLazyBehavior(&ensureDisclosureBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureDisclosureBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(DisclosureBehaviorName, behaviorsFS.MustString("disclosure.js"),
 			uiregistry.Markers("[data-hui-disclosure]"),
 			uiregistry.Requires("overlay"))

@@ -95,12 +95,6 @@ func resolveBuiltinBehavior(name string) bool {
 	return true
 }
 
-func registerLazyBehavior(once *sync.Once, fn func()) {
-	once.Do(func() {
-		uiregistry.RegisterBuiltins(fn)
-	})
-}
-
 // EnsureCoreRegistered registers the ambient headless behaviors whose markers
 // can appear without calling a specific headless component constructor
 // (toasts/feedback, SPA/confirm readiness, locale numbers, and disclosures).

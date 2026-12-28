@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -161,7 +162,7 @@ func (cfg GlobalSearchConfig) Rows(opts []ComboboxOption) render.HTML {
 	return GlobalSearchRows(cfg.ID, opts)
 }
 
-var globalSearchStyle = lazyStyle{name: "ui-global-search", fn: globalSearchCSS}
+var globalSearchStyle = registry.LazyStyle{Name: "ui-global-search", CSS: globalSearchCSS}
 
 func globalSearchCSS(theme style.Theme) string {
 	return staticCSS("globalSearch.css") + style.TextControlCSS(`[data-cui-comp="ui-global-search"] .fui-global-search__input`, theme) + staticCSS("globalSearch_2.css")

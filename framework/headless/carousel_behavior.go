@@ -12,7 +12,7 @@ const CarouselBehaviorName = "headless-carousel"
 var ensureCarouselBehaviorOnce sync.Once
 
 func ensureCarouselBehavior() {
-	registerLazyBehavior(&ensureCarouselBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureCarouselBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(CarouselBehaviorName, behaviorsFS.MustString("carousel.js"),
 			uiregistry.Markers("[data-hui-carousel]"))
 	})

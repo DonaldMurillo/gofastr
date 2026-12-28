@@ -13,7 +13,7 @@ const FullscreenBehaviorName = "headless-fullscreen"
 var ensureFullscreenBehaviorOnce sync.Once
 
 func ensureFullscreenBehavior() {
-	registerLazyBehavior(&ensureFullscreenBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureFullscreenBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(FullscreenBehaviorName, behaviorsFS.MustString("fullscreen.js"),
 			uiregistry.Markers("[data-hui-fullscreen]"))
 	})

@@ -186,7 +186,7 @@ func renderToastTemplate(strs *headless.Strings) render.HTML {
 	return headless.ToastTemplate(headless.ToastTemplateProps{
 		Glyphs:    glyphs,
 		Variants:  variants,
-		StyleName: notificationStyle.Name(),
+		StyleName: notificationStyle.Name,
 		Strings:   strs,
 	}, classes)
 }

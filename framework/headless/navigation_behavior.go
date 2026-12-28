@@ -12,7 +12,7 @@ const NavigationBehaviorName = "headless-navigation"
 var ensureNavigationBehaviorOnce sync.Once
 
 func ensureNavigationBehavior() {
-	registerLazyBehavior(&ensureNavigationBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureNavigationBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(NavigationBehaviorName, behaviorsFS.MustString("navigation.js"),
 			uiregistry.Markers("[data-hui-back-to-top]", "[data-hui-theme-toggle]", "[data-hui-theme-picker]",
 				"[data-hui-shortcut-focus]", "[data-hui-shortcut-click]"))

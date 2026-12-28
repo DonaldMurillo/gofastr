@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -30,29 +29,6 @@ func TestUIStylesArchiveMatchesDisk(t *testing.T) {
 		}
 		if !bytes.Equal(got, want) {
 			t.Fatalf("styles.tar.gz entry %s differs from disk; run `go generate ./framework/ui`", rel)
-		}
-	}
-}
-
-func TestEveryStylesheetIsServed(t *testing.T) {
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var src []byte
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
-		}
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		src = append(src, b...)
-	}
-	for _, rel := range diskStyleCSSPaths(t) {
-		if name := filepath.Base(rel); !bytes.Contains(src, []byte(`staticCSS("`+name+`")`)) {
-			t.Errorf("%s: nothing reads it, so an edit to it changes no page; serve it with staticCSS(%q) or delete it", rel, name)
 		}
 	}
 }

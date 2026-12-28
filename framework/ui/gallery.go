@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
@@ -185,7 +186,7 @@ func Gallery(cfg GalleryConfig) render.HTML {
 	return galleryStyle.WrapHTML(out)
 }
 
-var galleryStyle = lazyStyle{name: "ui-gallery", fn: galleryCSS}
+var galleryStyle = registry.LazyStyle{Name: "ui-gallery", CSS: galleryCSS}
 
 func galleryCSS(_ style.Theme) string {
 	return staticCSS("gallery.css")

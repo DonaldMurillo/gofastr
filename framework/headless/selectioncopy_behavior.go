@@ -13,7 +13,7 @@ const SelectionCopyBehaviorName = "headless-selection-copy"
 var ensureSelectionCopyBehaviorOnce sync.Once
 
 func ensureSelectionCopyBehavior() {
-	registerLazyBehavior(&ensureSelectionCopyBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureSelectionCopyBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(SelectionCopyBehaviorName, behaviorsFS.MustString("selectioncopy.js"),
 			uiregistry.Markers("[data-hui-selection-copy]"))
 	})

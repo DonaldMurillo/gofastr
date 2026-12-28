@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -154,7 +155,7 @@ func copyButtonParts(cfg CopyButtonConfig) headless.Parts {
 	return headless.Parts{Attrs: attrs}
 }
 
-var copyButtonStyle = lazyStyle{name: "ui-copy-btn", fn: copyButtonCSS}
+var copyButtonStyle = registry.LazyStyle{Name: "ui-copy-btn", CSS: copyButtonCSS}
 
 func copyButtonCSS(_ style.Theme) string {
 	return staticCSS("copyButton.css")

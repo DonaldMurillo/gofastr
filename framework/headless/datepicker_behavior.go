@@ -14,7 +14,7 @@ const DatePickerBehaviorName = "headless-datepicker"
 var ensureDatePickerBehaviorOnce sync.Once
 
 func ensureDatePickerBehavior() {
-	registerLazyBehavior(&ensureDatePickerBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureDatePickerBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(DatePickerBehaviorName, behaviorsFS.MustString("datepicker.js"),
 			uiregistry.Markers("[data-hui-datepicker]"),
 			uiregistry.Interactions(

@@ -18,11 +18,9 @@ var phoneSheetJS string
 var phoneSheetBehOnce sync.Once
 
 func ensurePhoneSheetBehavior() {
-	phoneSheetBehOnce.Do(func() {
-		registry.RegisterBuiltins(func() {
-			_ = registry.RegisterBehavior("phonesheet", phoneSheetJS,
-				registry.Markers(`[data-cui-comp="cui-phone-sheet"]`))
-		})
+	registry.RegisterBuiltinsOnce(&phoneSheetBehOnce, func() {
+		_ = registry.RegisterBehavior("phonesheet", phoneSheetJS,
+			registry.Markers(`[data-cui-comp="cui-phone-sheet"]`))
 	})
 }
 
@@ -127,7 +125,7 @@ func SheetPill(cfg SheetPillConfig) render.HTML {
 // number or count: the pill that names the current entry reads the link's text without it.
 const SheetChipClass = "cui-sheet-chip"
 
-var sheetPillStyle = lazyStyle{name: "cui-sheet-pill", fn: sheetPillCSS}
+var sheetPillStyle = registry.LazyStyle{Name: "cui-sheet-pill", CSS: sheetPillCSS}
 
 func sheetPillCSS(_ style.Theme) string {
 	var b strings.Builder
@@ -276,7 +274,7 @@ func sheetHeadWithLabel(ctx context.Context, title, id, label string, closeAttrs
 	))
 }
 
-var sheetHeadStyle = lazyStyle{name: "cui-sheet-head", fn: sheetHeadCSS}
+var sheetHeadStyle = registry.LazyStyle{Name: "cui-sheet-head", CSS: sheetHeadCSS}
 
 func sheetHeadCSS(_ style.Theme) string {
 	return `[data-cui-comp="cui-sheet-head"] {
@@ -358,7 +356,7 @@ func PhoneSheet(cfg PhoneSheetConfig, body render.HTML) render.HTML {
 	))
 }
 
-var phoneSheetStyle = lazyStyle{name: "cui-phone-sheet", fn: phoneSheetCSS}
+var phoneSheetStyle = registry.LazyStyle{Name: "cui-phone-sheet", CSS: phoneSheetCSS}
 
 func phoneSheetCSS(_ style.Theme) string {
 	var b strings.Builder

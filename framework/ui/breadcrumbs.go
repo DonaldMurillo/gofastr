@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -75,7 +76,7 @@ func Breadcrumbs(cfg BreadcrumbsConfig, crumbs ...Crumb) render.HTML {
 	return breadcrumbsStyle.WrapHTML(nav)
 }
 
-var breadcrumbsStyle = lazyStyle{name: "ui-breadcrumbs", fn: breadcrumbsCSS}
+var breadcrumbsStyle = registry.LazyStyle{Name: "ui-breadcrumbs", CSS: breadcrumbsCSS}
 
 func breadcrumbsCSS(_ style.Theme) string {
 	return staticCSS("breadcrumbs.css") + compactBreadcrumbsCSS

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -79,7 +80,7 @@ func TagInput(cfg TagInputConfig) render.HTML {
 	}, tagInputClasses.get()))
 }
 
-var tagInputStyle = lazyStyle{name: "ui-tag-input", fn: tagInputCSS}
+var tagInputStyle = registry.LazyStyle{Name: "ui-tag-input", CSS: tagInputCSS}
 
 func tagInputCSS(theme style.Theme) string {
 	return staticCSS("tagInput.css") + style.TextControlCSS(`[data-cui-comp="ui-tag-input"] .fui-tag-input__field`, theme) + staticCSS("tagInput_2.css")

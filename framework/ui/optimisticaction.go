@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -92,6 +93,6 @@ var optimisticActionClasses = lazyClasses{fn: func() headless.Classes {
 	}
 }}
 
-var optimisticActionStyle = lazyStyle{name: "ui-optimistic-action", fn: func(_ style.Theme) string {
+var optimisticActionStyle = registry.LazyStyle{Name: "ui-optimistic-action", CSS: func(_ style.Theme) string {
 	return staticCSS("ui_optimistic_action.css")
 }}

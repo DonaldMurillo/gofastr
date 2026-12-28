@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,12 +30,10 @@ var sectionMenuJS string
 var sectionMenuBehOnce sync.Once
 
 func ensureSectionMenuBehavior() {
-	sectionMenuBehOnce.Do(func() {
-		registry.RegisterBuiltins(func() {
-			_ = registry.RegisterBehavior("sectionmenu", sectionMenuJS,
-				registry.Markers(`[data-cui-comp="cui-section-menu"]`),
-				registry.Requires("activelink"))
-		})
+	registry.RegisterBuiltinsOnce(&sectionMenuBehOnce, func() {
+		_ = registry.RegisterBehavior("sectionmenu", sectionMenuJS,
+			registry.Markers(`[data-cui-comp="cui-section-menu"]`),
+			registry.Requires("activelink"))
 	})
 }
 
@@ -111,33 +110,15 @@ func SectionMenu(cfg SectionMenuConfig) render.HTML {
 	if cfg.Class != "" {
 		cls += " " + cfg.Class
 	}
-	totalItems := 0
-	for _, g := range cfg.Groups {
-		totalItems += len(g.Items)
-	}
-	var b strings.Builder
-	b.Grow(512 + len(cfg.Groups)*256 + totalItems*128)
-	b.WriteString(`<nav aria-label="`)
-	b.WriteString(render.Escape(aria))
-	b.WriteString(`" class="`)
-	b.WriteString(render.Escape(cls))
-	b.WriteByte('"')
+	attrs := html.Attrs{"aria-label": aria, "class": cls}
 	if cfg.ID != "" {
-		b.WriteString(` id="`)
-		b.WriteString(render.Escape(cfg.ID))
-		b.WriteByte('"')
+		attrs["id"] = cfg.ID
 	}
-	b.WriteString(` data-cui-comp="cui-section-menu">`)
-	if cfg.DrawerName != "" {
-		b.WriteString(string(sectionMenuTrigger(cfg)))
-	}
-	b.WriteString(`<div class="cui-section-menu__rail">`)
-	if cfg.Filter {
-		b.WriteString(string(sectionMenuFilter(cfg)))
-	}
-	writeSectionMenuBody(&b, cfg, true, resolvedPath, match)
-	b.WriteString(`</div></nav>`)
-	return sectionMenuStyle.WrapHTML(render.Raw(b.String()))
+	return sectionMenuStyle.WrapHTML(render.Render(render.El("nav", attrs,
+		render.WhenNode(cfg.DrawerName != "", func() render.Node { return sectionMenuTrigger(cfg) }),
+		html.DivNode(html.DivConfig{Class: "cui-section-menu__rail"},
+			render.WhenNode(cfg.Filter, func() render.Node { return sectionMenuFilter(cfg) }),
+			sectionMenuBody(cfg, true, resolvedPath, match)))))
 }
 
 func sectionMenuTrigger(cfg SectionMenuConfig) render.HTML {
@@ -263,11 +244,11 @@ func (s sectionMenuDrawerSlot) RenderCtx(ctx context.Context) render.HTML {
 	if aria == "" {
 		aria = sectionsLabel.Text(cfg.Ctx)
 	}
-	return sectionMenuStyle.WrapHTML(render.Tag("nav",
+	return sectionMenuStyle.WrapHTML(render.Render(render.El("nav",
 		map[string]string{"class": cls, "aria-label": aria},
 		sectionMenuDrawerStyle.WrapHTML(html.Div(html.DivConfig{Class: "cui-section-menu__sheet-top"}, top...)),
 		sectionMenuBody(cfg, false, resolvedPath, match),
-	))
+	)))
 }
 
 var _ component.Component = sectionMenuDrawerSlot{}
@@ -412,24 +393,14 @@ func sectionMenuHostName(name string) (string, bool) {
 	return sectionMenuNormalizeIPv4(decoded)
 }
 
-var (
-	sectionMenuIDNAOnce sync.Once
-	sectionMenuIDNAVal  *idna.Profile
-)
-
-func sectionMenuIDNAProfile() *idna.Profile {
-	sectionMenuIDNAOnce.Do(func() {
-		sectionMenuIDNAVal = idna.New(idna.MapForLookup())
-	})
-	return sectionMenuIDNAVal
-}
+var sectionMenuIDNA = sync.OnceValue(func() *idna.Profile { return idna.New(idna.MapForLookup()) })
 
 func sectionMenuDecodeHost(name string) (string, bool) {
 	decoded, err := url.PathUnescape(name)
 	if err != nil || decoded == "" {
 		return "", false
 	}
-	ascii, err := sectionMenuIDNAProfile().ToASCII(decoded)
+	ascii, err := sectionMenuIDNA().ToASCII(decoded)
 	if err != nil || ascii == "" {
 		return "", false
 	}
@@ -712,229 +683,141 @@ func sectionMenuScope(cfg SectionMenuConfig) string {
 	}
 }
 
-func sectionMenuBody(cfg SectionMenuConfig, rail bool, resolvedPath string, match func(string) (bool, bool)) render.HTML {
-	totalItems := 0
-	for _, g := range cfg.Groups {
-		totalItems += len(g.Items)
-	}
-	var b strings.Builder
-	b.Grow(256 + len(cfg.Groups)*256 + totalItems*128)
-	writeSectionMenuBody(&b, cfg, rail, resolvedPath, match)
-	return render.Raw(b.String())
-}
-
-func writeSectionMenuBody(b *strings.Builder, cfg SectionMenuConfig, rail bool, resolvedPath string, match func(string) (bool, bool)) {
+func sectionMenuBody(cfg SectionMenuConfig, rail bool, resolvedPath string, match func(string) (bool, bool)) render.Node {
+	body := html.DivConfig{Class: "cui-section-menu__body"}
 	scope := ""
 	if rail && !cfg.NoPersist {
 		scope = sectionMenuScope(cfg)
+		body.ExtraAttrs = html.Attrs{"data-cui-scroll-persist": "sm:" + scope}
 	}
-	b.WriteString(`<div class="cui-section-menu__body"`)
-	if scope != "" {
-		b.WriteString(` data-cui-scroll-persist="sm:`)
-		b.WriteString(render.Escape(scope))
-		b.WriteByte('"')
-	}
-	b.WriteByte('>')
+	children := make([]render.Node, 0, len(cfg.Groups)+2)
 	if cfg.Lead != nil {
-		writeSectionMenuLink(b, *cfg.Lead, "cui-section-menu__lead")
+		children = append(children, sectionMenuLink(*cfg.Lead, "cui-section-menu__lead"))
 	}
 	// One current link per menu: a lead or item mark wins over every group heading, and among
 	// the headings the first that matches wins, the rule the activelink module keeps after
 	// hydration.
 	_, _, claimed := activeItem(cfg)
-	getMatch := func() func(string) (bool, bool) {
+	current := func(href string) bool {
+		if claimed {
+			return false
+		}
 		if match == nil {
 			match = sectionMenuMatcher(cfg, resolvedPath)
 		}
-		return match
+		claimed, _ = match(href)
+		return claimed
 	}
 	for _, g := range cfg.Groups {
-		writeSectionMenuGroup(b, cfg.Ctx, g, rail, scope, getMatch, &claimed)
+		children = append(children, sectionMenuGroup(cfg.Ctx, g, rail, scope, current))
 	}
 	if cfg.Filter {
 		empty := cfg.FilterEmpty
 		if empty == "" {
 			empty = noMatches.Text(cfg.Ctx)
 		}
-		b.WriteString(`<p class="cui-section-menu__empty" hidden="" role="status">`)
-		b.WriteString(render.Escape(empty))
-		b.WriteString(`</p>`)
+		children = append(children, render.El("p", map[string]string{
+			"class": "cui-section-menu__empty", "role": "status", "hidden": "",
+		}, render.TextNode(empty)))
 	}
-	b.WriteString(`</div>`)
+	return html.DivNode(body, children...)
 }
 
-func groupHasActiveItem(g SectionGroup) bool {
-	for _, it := range g.Items {
-		if it.marked() {
-			return true
-		}
-	}
-	return false
-}
+func groupHasActiveItem(g SectionGroup) bool { return slices.ContainsFunc(g.Items, SectionItem.marked) }
 
-func writeSectionMenuItems(b *strings.Builder, g SectionGroup, scope string) {
-	b.WriteString(`<ul class="cui-section-menu__list" role="list">`)
+func sectionMenuItems(g SectionGroup, scope string) render.Node {
+	items := make([]render.Node, 0, len(g.Items))
 	for start := 0; start < len(g.Items); {
 		name := g.Items[start].Subgroup
 		end := start + 1
-		active := g.Items[start].marked()
 		for end < len(g.Items) && g.Items[end].Subgroup == name {
-			if g.Items[end].marked() {
-				active = true
-			}
 			end++
 		}
 		if name == "" {
-			writeSectionMenuListItems(b, g.Items[start:end])
+			items = append(items, sectionMenuListItems(g.Items[start:end])...)
 		} else {
-			writeSectionMenuSubgroup(b, g.Label, name, scope, active, g.Items[start:end])
+			items = append(items, sectionMenuSubgroup(g.Label, name, scope, g.Items[start:end]))
 		}
 		start = end
 	}
-	b.WriteString("</ul>")
+	return html.UnorderedListNode(html.ListConfig{Class: "cui-section-menu__list"}, items...)
 }
 
-func writeSectionMenuListItems(b *strings.Builder, items []SectionItem) {
-	for _, item := range items {
-		b.WriteString(`<li class="cui-section-menu__item">`)
-		writeSectionMenuLink(b, item, "cui-section-menu__link")
-		b.WriteString("</li>")
+func sectionMenuListItems(items []SectionItem) []render.Node {
+	nodes := make([]render.Node, len(items))
+	for i, item := range items {
+		nodes[i] = render.El("li", sectionMenuItemAttrs, sectionMenuLink(item, "cui-section-menu__link"))
 	}
+	return nodes
 }
 
-func writeSectionMenuSubgroup(b *strings.Builder, groupLabel, name, scope string, active bool, items []SectionItem) {
-	b.WriteString(`<li><details class="cui-section-menu__subgroup" data-hui-disclosure=""`)
+func sectionMenuSubgroup(groupLabel, name, scope string, items []SectionItem) render.Node {
+	attrs := map[string]string{"class": "cui-section-menu__subgroup", "data-hui-disclosure": ""}
 	if scope != "" {
-		b.WriteString(` data-hui-disclosure-persist="sm:`)
-		b.WriteString(render.Escape(scope))
-		b.WriteByte(':')
-		b.WriteString(render.Escape(groupLabel))
-		b.WriteByte(':')
-		b.WriteString(render.Escape(name))
-		b.WriteByte('"')
+		attrs["data-hui-disclosure-persist"] = "sm:" + scope + ":" + groupLabel + ":" + name
 	}
-	if active {
-		b.WriteString(` open=""`)
+	if slices.ContainsFunc(items, SectionItem.marked) {
+		attrs["open"] = ""
 	}
-	b.WriteString(`><summary>`)
-	b.WriteString(render.Escape(name))
-	b.WriteString(`</summary><ul class="cui-section-menu__list" role="list">`)
-	writeSectionMenuListItems(b, items)
-	b.WriteString(`</ul></details></li>`)
+	return render.El("li", nil, render.El("details", attrs,
+		render.El("summary", nil, render.TextNode(name)),
+		html.UnorderedListNode(html.ListConfig{Class: "cui-section-menu__list"}, sectionMenuListItems(items)...)))
 }
 
-const sectionMenuChevronSVG = `<svg class="cui-section-menu__chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>`
+const sectionMenuChevron = render.HTML(`<svg class="cui-section-menu__chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>`)
 
-func writeSectionMenuGroupLabel(b *strings.Builder, ctx context.Context, g SectionGroup, getMatch func() func(string) (bool, bool), claimed *bool) {
-	if g.Eyebrow != "" {
-		b.WriteString(`<span class="cui-section-menu__eyebrow">`)
-		b.WriteString(render.Escape(g.Eyebrow))
-		b.WriteString(`</span>`)
-	}
+func sectionMenuGroupLabel(ctx context.Context, g SectionGroup, current func(href string) bool) render.Node {
+	label := html.SpanNode(html.TextConfig{Class: "cui-section-menu__group-label"}, render.TextNode(g.Label))
 	if g.Href != "" {
-		groupActive := false
-		if !*claimed {
-			current, _ := getMatch()(g.Href)
-			groupActive = current
-			*claimed = groupActive
-		}
-		writeSectionMenuLink(b, SectionItem{Label: g.Label, Href: g.Href, Active: groupActive}, "cui-section-menu__group-label")
-	} else {
-		b.WriteString(`<span class="cui-section-menu__group-label">`)
-		b.WriteString(render.Escape(g.Label))
-		b.WriteString(`</span>`)
+		label = sectionMenuLink(SectionItem{Label: g.Label, Href: g.Href, Active: current(g.Href)}, "cui-section-menu__group-label")
 	}
-	b.WriteString(`<span class="cui-section-menu__count">`)
-	b.WriteString(render.Escape(i18n.Number(ctx, len(g.Items))))
-	b.WriteString(`</span>`)
+	return render.Group(
+		render.WhenNode(g.Eyebrow != "", func() render.Node {
+			return html.SpanNode(html.TextConfig{Class: "cui-section-menu__eyebrow"}, render.TextNode(g.Eyebrow))
+		}),
+		label,
+		html.SpanNode(html.TextConfig{Class: "cui-section-menu__count"}, render.TextNode(i18n.Number(ctx, len(g.Items)))))
 }
 
-func writeSectionMenuGroup(b *strings.Builder, ctx context.Context, g SectionGroup, rail bool, scope string, getMatch func() func(string) (bool, bool), claimed *bool) {
+func sectionMenuGroup(ctx context.Context, g SectionGroup, rail bool, scope string, current func(href string) bool) render.Node {
+	list, label := sectionMenuItems(g, scope), sectionMenuGroupLabel(ctx, g, current)
+	group := func(content render.Node) render.Node {
+		return html.DivNode(html.DivConfig{Class: "cui-section-menu__group", Role: "group", ExtraAttrs: html.Attrs{"aria-label": g.Label}},
+			html.DivNode(html.DivConfig{Class: "cui-section-menu__group-summary"}, label), content)
+	}
 	if rail {
-		b.WriteString(`<div aria-label="`)
-		b.WriteString(render.Escape(g.Label))
-		b.WriteString(`" class="cui-section-menu__group" role="group"><div class="cui-section-menu__group-summary">`)
-		writeSectionMenuGroupLabel(b, ctx, g, getMatch, claimed)
-		b.WriteString(`</div>`)
-		writeSectionMenuItems(b, g, scope)
-		b.WriteString(`</div>`)
-		return
+		return group(list)
 	}
-	open := !g.Collapsed || groupHasActiveItem(g)
+	attrs := map[string]string{"data-hui-disclosure": ""}
+	if !g.Collapsed || groupHasActiveItem(g) {
+		attrs["open"] = ""
+	}
 	if g.Href != "" {
-		b.WriteString(`<div aria-label="`)
-		b.WriteString(render.Escape(g.Label))
-		b.WriteString(`" class="cui-section-menu__group" role="group"><div class="cui-section-menu__group-summary">`)
-		writeSectionMenuGroupLabel(b, ctx, g, getMatch, claimed)
-		b.WriteString(`</div><details data-hui-disclosure=""`)
-		if open {
-			b.WriteString(` open=""`)
-		}
-		b.WriteString(`><summary aria-label="`)
-		b.WriteString(render.Escape(g.Label))
-		b.WriteString(`" class="cui-section-menu__group-summary">`)
-		b.WriteString(sectionMenuChevronSVG)
-		b.WriteString(`</summary>`)
-		writeSectionMenuItems(b, g, scope)
-		b.WriteString(`</details></div>`)
-		return
+		toggle := map[string]string{"class": "cui-section-menu__group-summary", "aria-label": g.Label}
+		return group(render.El("details", attrs, render.El("summary", toggle, sectionMenuChevron), list))
 	}
-	b.WriteString(`<details class="cui-section-menu__group" data-hui-disclosure=""`)
-	if open {
-		b.WriteString(` open=""`)
-	}
-	b.WriteString(`><summary class="cui-section-menu__group-summary">`)
-	writeSectionMenuGroupLabel(b, ctx, g, getMatch, claimed)
-	b.WriteString(sectionMenuChevronSVG)
-	b.WriteString(`</summary>`)
-	writeSectionMenuItems(b, g, scope)
-	b.WriteString(`</details>`)
-}
-
-func writeSectionMenuLink(b *strings.Builder, it SectionItem, cls string) {
-	if it.Href == "" {
-		panic("html: Link requires Href")
-	}
-	if it.Label == "" {
-		panic("html: Link requires Text")
-	}
-	marked := it.marked()
-	b.WriteString("<a")
-	if marked {
-		b.WriteString(` aria-current="page"`)
-	}
-	if cls != "" || marked {
-		b.WriteString(` class="`)
-		b.WriteString(render.Escape(cls))
-		if marked {
-			b.WriteString(" is-active")
-		}
-		b.WriteByte('"')
-	}
-	b.WriteString(` data-cui-activelink=""`)
-	if urlsafe.OK(it.Href, urlsafe.Anchor) {
-		b.WriteString(` href="`)
-		b.WriteString(render.Escape(it.Href))
-		b.WriteByte('"')
-	}
-	b.WriteByte('>')
-	b.WriteString(render.Escape(it.Label))
-	b.WriteString("</a>")
-}
-
-func mapWith(m map[string]string, k, v string) map[string]string {
-	if v != "" {
-		if m == nil {
-			m = map[string]string{}
-		}
-		m[k] = v
-	}
-	return m
+	attrs["class"] = "cui-section-menu__group"
+	return render.El("details", attrs,
+		render.El("summary", map[string]string{"class": "cui-section-menu__group-summary"}, label, sectionMenuChevron), list)
 }
 
 var (
-	sectionMenuStyle       = lazyStyle{name: "cui-section-menu", fn: sectionMenuCSS}
-	sectionMenuDrawerStyle = lazyStyle{name: "cui-section-menu-drawer", fn: sectionMenuDrawerCSS}
+	sectionMenuItemAttrs    = html.Attrs{"class": "cui-section-menu__item"}
+	sectionMenuLinkAttrs    = html.Attrs{"data-cui-activelink": ""}
+	sectionMenuCurrentAttrs = html.Attrs{"data-cui-activelink": "", "aria-current": "page"}
+)
+
+func sectionMenuLink(it SectionItem, cls string) render.Node {
+	attrs := sectionMenuLinkAttrs
+	if it.marked() {
+		cls, attrs = cls+" is-active", sectionMenuCurrentAttrs
+	}
+	return html.LinkNode(html.LinkConfig{Href: it.Href, Text: it.Label, Class: cls, ExtraAttrs: attrs})
+}
+
+var (
+	sectionMenuStyle       = registry.LazyStyle{Name: "cui-section-menu", CSS: sectionMenuCSS}
+	sectionMenuDrawerStyle = registry.LazyStyle{Name: "cui-section-menu-drawer", CSS: sectionMenuDrawerCSS}
 )
 
 func sectionMenuCSS(theme style.Theme) string {

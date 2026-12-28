@@ -1122,7 +1122,8 @@ the phrases `runtime.RegisterStrings` holds, and every other reader waits
 for it, so `fn` must not read either itself. Code that keeps its own list
 filled by such a function calls `registry.Prepare()` before reading it. The built-in kit registers this way (`ui.EnsureRegistered`,
 `headless.EnsureRegistered`, `interactive.EnsureRegistered`).
-`registry.RegisterBuiltins` is for the kit only: it registers past the
+`registry.RegisterBuiltins`, `registry.RegisterBuiltinsOnce` and
+`registry.LazyStyle` are for the kit only: they register past the
 freeze, where a name the manifest already left out stays out until the
 process restarts. A requirement
 graph the loader cannot satisfy (a cycle, an unknown module) stops a

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
@@ -187,7 +188,7 @@ func searchExcerpt(segs []SearchSegment) render.HTML {
 	return render.Tag("p", map[string]string{"class": "fui-search-results__excerpt"}, runs...)
 }
 
-var searchResultsStyle = lazyStyle{name: "ui-search-results", fn: searchResultsCSS}
+var searchResultsStyle = registry.LazyStyle{Name: "ui-search-results", CSS: searchResultsCSS}
 
 func searchResultsCSS(_ style.Theme) string {
 	return staticCSS("searchResults.css")

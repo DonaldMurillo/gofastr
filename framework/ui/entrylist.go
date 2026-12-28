@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
@@ -91,7 +92,7 @@ func EntryList(cfg EntryListConfig) render.HTML {
 	return entryListStyle.WrapHTML(render.Tag(tag, attrs, items...))
 }
 
-var entryListStyle = lazyStyle{name: "ui-entry-list", fn: entryListCSS}
+var entryListStyle = registry.LazyStyle{Name: "ui-entry-list", CSS: entryListCSS}
 
 func entryListCSS(_ style.Theme) string {
 	return staticCSS("entryList.css")

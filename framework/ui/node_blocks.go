@@ -56,7 +56,7 @@ func resolveOptionalNodes(nodes []render.Node) (render.HTML, bool) {
 }
 
 func (n cardNode) RenderTo(w *render.Buf) {
-	cardStyle.ensure()
+	cardStyle.Register()
 	headerHTML, hasHeader := resolveOptionalNode(n.cfg.Header)
 	headingContentHTML, hasHeadingContent := resolveOptionalNode(n.cfg.HeadingContent)
 	if n.cfg.Href != "" || n.cfg.HeadingHref != "" || hasHeader || hasHeadingContent {
@@ -180,7 +180,7 @@ type collapsibleNode struct {
 }
 
 func (n collapsibleNode) RenderTo(w *render.Buf) {
-	collapsibleStyle.ensure()
+	collapsibleStyle.Register()
 	headless.EnsureDisclosureRegistered()
 	class := "fui-collapsible"
 	if n.cfg.Class != "" {
@@ -243,7 +243,7 @@ type statCardNode struct {
 }
 
 func (n statCardNode) RenderTo(w *render.Buf) {
-	statCardStyle.ensure()
+	statCardStyle.Register()
 	if n.cfg.Icon != "" || n.cfg.Href != "" || n.cfg.Action != "" || n.cfg.Trend != "" {
 		w.WriteHTML(StatCard(n.cfg))
 		return

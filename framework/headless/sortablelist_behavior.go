@@ -13,7 +13,7 @@ const SortableListBehaviorName = "headless-sortablelist"
 var ensureSortableListBehaviorOnce sync.Once
 
 func ensureSortableListBehavior() {
-	registerLazyBehavior(&ensureSortableListBehaviorOnce, func() {
+	uiregistry.RegisterBuiltinsOnce(&ensureSortableListBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(SortableListBehaviorName, behaviorsFS.MustString("sortablelist.js"),
 			uiregistry.Markers("[data-hui-sortable]"), func(e *uiregistry.BehaviorEntry) {
 				e.Source = mediatype.WithJSONResponseCheck(e.Source)

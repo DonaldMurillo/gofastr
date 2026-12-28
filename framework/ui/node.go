@@ -100,7 +100,7 @@ type containerNode struct {
 }
 
 func (n containerNode) RenderTo(w *render.Buf) {
-	containerStyle.ensure()
+	containerStyle.Register()
 	tag := "div"
 	if n.cfg.As != "" {
 		tag = render.SafeTagName(n.cfg.As)
@@ -152,7 +152,7 @@ type stackNode struct {
 }
 
 func (n stackNode) RenderTo(w *render.Buf) {
-	layoutStyle.ensure()
+	layoutStyle.Register()
 	extra := n.cfg.Class
 	if n.cfg.TrimMargins {
 		extra = cls(extra, "fui-stack--trim-margins")
@@ -180,7 +180,7 @@ type clusterNode struct {
 }
 
 func (n clusterNode) RenderTo(w *render.Buf) {
-	layoutStyle.ensure()
+	layoutStyle.Register()
 	cc := clusterClasses.get()
 	var nowrap string
 	if n.cfg.NoWrap {
@@ -203,7 +203,7 @@ type gridNode struct {
 }
 
 func (n gridNode) RenderTo(w *render.Buf) {
-	layoutStyle.ensure()
+	layoutStyle.Register()
 	min := n.cfg.Min
 	if min == "" {
 		min = "16rem"
@@ -252,7 +252,7 @@ type statusBadgeNode struct {
 }
 
 func (n statusBadgeNode) RenderTo(w *render.Buf) {
-	statusBadgeStyle.ensure()
+	statusBadgeStyle.Register()
 	cls := "fui-badge--" + string(n.v)
 	if n.cfg.Dot {
 		cls += " fui-badge--dot"
@@ -284,7 +284,7 @@ type toggleActionNode struct {
 }
 
 func (n toggleActionNode) RenderTo(w *render.Buf) {
-	toggleActionStyle.ensure()
+	toggleActionStyle.Register()
 	headless.EnsureBehaviorRegistered()
 	if n.cfg.IdleIcon != "" || n.cfg.CommittedIcon != "" {
 		w.WriteHTML(ToggleAction(n.cfg))
@@ -391,7 +391,7 @@ type buttonNode struct {
 }
 
 func (n buttonNode) RenderTo(w *render.Buf) {
-	buttonStyle.ensure()
+	buttonStyle.Register()
 	if n.cfg.Icon != "" || n.cfg.IconOnly || n.cfg.Shortcut != "" {
 		w.WriteHTML(Button(n.cfg))
 		return
@@ -620,7 +620,7 @@ type dataTableNode struct {
 }
 
 func (n dataTableNode) RenderTo(w *render.Buf) {
-	dataTableStyle.ensure()
+	dataTableStyle.Register()
 	headless.EnsureBehaviorRegistered()
 	cfg := n.cfg
 	rowCount := len(cfg.Rows)
@@ -716,7 +716,7 @@ func renderCellTemplate(col headless.Column, internal bool) string {
 	}
 	cb.WriteByte('<')
 	cb.WriteString(tag)
-	if cls := getDataTableClasses().Variant(headless.PartCell, col.Variant); cls != "" {
+	if cls := dataTableClasses.get().Variant(headless.PartCell, col.Variant); cls != "" {
 		cb.WriteString(` class="`)
 		cb.WriteString(render.Escape(cls))
 		cb.WriteByte('"')
@@ -824,7 +824,7 @@ func writeDataTableCaptionAndHead(w *render.Buf, ctx context.Context, cfg DataTa
 				}
 				hdrReady = true
 			}
-			w.WriteHTML(hdrProps.HeaderCell(getDataTableClasses(), col))
+			w.WriteHTML(hdrProps.HeaderCell(dataTableClasses.get(), col))
 			continue
 		}
 		writeDataTableHeaderCell(w, col)
@@ -837,7 +837,7 @@ func writeDataTableHeaderCell(w *render.Buf, col headless.Column) {
 	if col.Header == "" {
 		w.WriteString(` aria-hidden="true"`)
 	}
-	if cls := getDataTableClasses().Variant(headless.PartHeader, col.Variant); cls != "" {
+	if cls := dataTableClasses.get().Variant(headless.PartHeader, col.Variant); cls != "" {
 		w.WriteAttr("class", cls)
 	}
 	w.WriteString(` role="columnheader" scope="col">`)

@@ -34,25 +34,23 @@ var (
 
 func ensureDictateRegistered() {
 	ensureCoreUI()
-	dictateRegOnce.Do(func() {
-		registry.RegisterBuiltins(func() {
-			_ = registry.RegisterStyle("ui-dictate", dictateCSS)
-			_ = registry.RegisterTemplate(preset.DictateButtonTemplate, dictateButtonTemplate)
-			_ = registry.RegisterBehavior("dictate-audio", dictateAssetsFS.MustString("dictate-audio.js"), registry.OnRequest())
-			_ = registry.RegisterBehavior("dictate-ui", dictateAssetsFS.MustString("dictate-ui.js"), registry.OnRequest())
-			_ = registry.RegisterBehavior(
-				"dictate",
-				dictateAssetsFS.MustString("dictate.js"),
-				registry.Markers("[data-cui-dictate]"),
-				registry.Requires("compute", "dictate-audio", "dictate-ui"),
-				registry.Interactions(
-					registry.Interaction{
-						Event:    "click",
-						Selector: "[data-cui-dictate-trigger]",
-					},
-				),
-			)
-		})
+	registry.RegisterBuiltinsOnce(&dictateRegOnce, func() {
+		_ = registry.RegisterStyle("ui-dictate", dictateCSS)
+		_ = registry.RegisterTemplate(preset.DictateButtonTemplate, dictateButtonTemplate)
+		_ = registry.RegisterBehavior("dictate-audio", dictateAssetsFS.MustString("dictate-audio.js"), registry.OnRequest())
+		_ = registry.RegisterBehavior("dictate-ui", dictateAssetsFS.MustString("dictate-ui.js"), registry.OnRequest())
+		_ = registry.RegisterBehavior(
+			"dictate",
+			dictateAssetsFS.MustString("dictate.js"),
+			registry.Markers("[data-cui-dictate]"),
+			registry.Requires("compute", "dictate-audio", "dictate-ui"),
+			registry.Interactions(
+				registry.Interaction{
+					Event:    "click",
+					Selector: "[data-cui-dictate-trigger]",
+				},
+			),
+		)
 		gofastrruntime.RegisterStrings(
 			dictateButtonLabel,
 			dictateRecordingPhrase,

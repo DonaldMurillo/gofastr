@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -103,7 +104,7 @@ func TimePicker(cfg TimePickerConfig) render.HTML {
 	}))
 }
 
-var timePickerStyle = lazyStyle{name: "ui-time-picker", fn: timePickerCSS}
+var timePickerStyle = registry.LazyStyle{Name: "ui-time-picker", CSS: timePickerCSS}
 
 func timePickerCSS(theme style.Theme) string {
 	return staticCSS("timePicker.css") + style.TextControlCSS(`[data-cui-comp="ui-time-picker"] .fui-time-picker__input`, theme) + staticCSS("timePicker_2.css")
