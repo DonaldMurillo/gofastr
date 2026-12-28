@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func writeMCPStub(t *testing.T) string {
@@ -41,4 +42,17 @@ done
 		t.Fatal(err)
 	}
 	return path
+}
+
+func TestCloseIgnoresAGrandchildOnStderr(t *testing.T) {
+	const script = `sleep 6 >/dev/null </dev/null & while read l; do echo '{"jsonrpc":"2.0","id":1,"result":{}}'; done`
+	c, err := Spawn(t.Context(), "/bin/sh", []string{"-c", script}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_ = c.Close()
+	if took := time.Since(start); took > 3*time.Second {
+		t.Fatalf("Close waited %v for a grandchild that kept stderr open", took)
+	}
 }

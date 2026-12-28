@@ -160,10 +160,10 @@ func TestIconsAppearInListings(t *testing.T) {
 	icon := Icon{Src: "https://example.com/i.png", MimeType: "image/png", Sizes: []string{"48x48"}, Theme: "dark"}
 	const want = `"icons":[{"src":"https://example.com/i.png","mimeType":"image/png","sizes":["48x48"],"theme":"dark"}]`
 	s := NewServer()
-	_ = s.RegisterTool("t", "d", map[string]any{"type": "object"}, noopTool, WithToolIcons(icon))
-	_ = s.RegisterResource("r://x", "x", "text/plain", func(context.Context) (ResourceContents, error) { return ResourceContents{Text: "x"}, nil }, WithResourceIcons(icon))
+	mustOK(t, s.RegisterTool("t", "d", map[string]any{"type": "object"}, noopTool, WithToolIcons(icon)))
+	mustOK(t, s.RegisterResource("r://x", "x", "text/plain", func(context.Context) (ResourceContents, error) { return ResourceContents{Text: "x"}, nil }, WithResourceIcons(icon)))
 	_ = s.RegisterResourceTemplate("r://{id}", "rt", "text/plain", WithResourceTemplateIcons(icon))
-	_ = s.RegisterPrompt("p", noopPrompt, WithPromptIcons(icon))
+	mustOK(t, s.RegisterPrompt("p", noopPrompt, WithPromptIcons(icon)))
 	for _, m := range []string{"tools/list", "resources/list", "resources/templates/list", "prompts/list"} {
 		if got := listJSON(t, s, m); !strings.Contains(got, want) {
 			t.Errorf("%s=%s", m, got)
@@ -214,7 +214,7 @@ func TestServerDetailsInInitialize(t *testing.T) {
 func TestArgsRefusalIsToolExecutionError(t *testing.T) {
 	s, ran := NewServer(), false
 	schema := map[string]any{"type": "object", "properties": map[string]any{"n": map[string]any{"type": "integer"}}, "required": []string{"n"}}
-	_ = s.RegisterTool("t", "d", schema, func(context.Context, map[string]any) (any, error) { ran = true; return "ok", nil })
+	mustOK(t, s.RegisterTool("t", "d", schema, func(context.Context, map[string]any) (any, error) { ran = true; return "ok", nil }))
 	resp := callRawParams(s, "tools/call", `{"name":"t","arguments":{"n":"x"}}`)
 	if b, _ := json.Marshal(resp); resp.Error != nil || !strings.Contains(string(b), `"isError":true`) || !strings.Contains(string(b), "arguments.n") || ran {
 		t.Fatalf("tools/call=%s ran=%v", b, ran)
@@ -238,7 +238,7 @@ func TestNotFoundCodes(t *testing.T) {
 
 func TestIconSizesAreCopied(t *testing.T) {
 	sizes, s := []string{"48x48"}, NewServer()
-	_ = s.RegisterTool("t", "d", map[string]any{"type": "object"}, noopTool, WithToolIcons(Icon{Src: "https://example.com/i.png", Sizes: sizes}))
+	mustOK(t, s.RegisterTool("t", "d", map[string]any{"type": "object"}, noopTool, WithToolIcons(Icon{Src: "https://example.com/i.png", Sizes: sizes})))
 	server := []Icon{{Src: "https://example.com/s.png", Sizes: []string{"16x16"}}}
 	_ = s.SetServerDetails(ServerDetails{Icons: server})
 	sizes[0], server[0].Sizes[0] = "1x1", "1x1"
@@ -250,10 +250,10 @@ func TestIconSizesAreCopied(t *testing.T) {
 func TestNestedArgsRefusalIsNotTheCallersToolError(t *testing.T) {
 	s := NewServer()
 	inner := map[string]any{"type": "object", "properties": map[string]any{"n": map[string]any{"type": "integer"}}, "required": []string{"n"}}
-	_ = s.RegisterTool("inner", "d", inner, noopTool)
-	_ = s.RegisterTool("outer", "d", map[string]any{"type": "object"}, func(ctx context.Context, _ map[string]any) (any, error) {
+	mustOK(t, s.RegisterTool("inner", "d", inner, noopTool))
+	mustOK(t, s.RegisterTool("outer", "d", map[string]any{"type": "object"}, func(ctx context.Context, _ map[string]any) (any, error) {
 		return s.CallTool(ctx, "inner", map[string]any{"n": "x"})
-	})
+	}))
 	resp := callRawParams(s, "tools/call", `{"name":"outer","arguments":{}}`)
 	if b, _ := json.Marshal(resp); resp.Error == nil || resp.Error.Code != ErrInvalidParams || strings.Contains(string(b), `"isError"`) {
 		t.Fatalf("outer=%s", b)
@@ -263,7 +263,7 @@ func TestNestedArgsRefusalIsNotTheCallersToolError(t *testing.T) {
 func TestGateHiddenToolIsNotFoundNotToolError(t *testing.T) {
 	s := NewServer()
 	schema := map[string]any{"type": "object", "properties": map[string]any{"n": map[string]any{"type": "integer"}}, "required": []string{"n"}}
-	_ = s.RegisterTool("hidden", "d", schema, noopTool, WithToolGate(func(context.Context) error { return errors.New("no") }))
+	mustOK(t, s.RegisterTool("hidden", "d", schema, noopTool, WithToolGate(func(context.Context) error { return errors.New("no") })))
 	resp := callRawParams(s, "tools/call", `{"name":"hidden","arguments":{"n":"x"}}`)
 	if b, _ := json.Marshal(resp); resp.Error == nil || resp.Error.Code != ErrInvalidParams || !strings.Contains(resp.Error.Message, "not found") || strings.Contains(string(b), `"isError"`) {
 		t.Fatalf("hidden=%s", b)
@@ -305,14 +305,14 @@ func TestIsListingCheckDistinguishesListFromCall(t *testing.T) {
 		t.Fatal("nil/Background reported true")
 	}
 	srv, seen := NewServer(), []bool(nil)
-	_ = srv.RegisterTool("secret_tool", "Secret", map[string]any{"type": "object"},
+	mustOK(t, srv.RegisterTool("secret_tool", "Secret", map[string]any{"type": "object"},
 		func(ctx context.Context, _ map[string]any) (any, error) {
 			if IsListingCheck(ctx) || IsNotificationCheck(ctx) {
 				t.Error("handler saw marker")
 			}
 			return "ok", nil
 		},
-		WithToolGate(func(ctx context.Context) error { seen = append(seen, IsListingCheck(ctx)); return nil }))
+		WithToolGate(func(ctx context.Context) error { seen = append(seen, IsListingCheck(ctx)); return nil })))
 	_ = srv.HandleRequest(context.Background(), Request{JSONRPC: "2.0", ID: 1, Method: "tools/list"})
 	_ = callRawParams(srv, "tools/call", `{"name":"secret_tool","arguments":{}}`)
 	_, _ = srv.CallTool(withListingCheck(context.Background()), "secret_tool", nil)
@@ -345,18 +345,18 @@ func assertDirectPromptAndResourceClearMarker(t *testing.T) {
 		}
 		return nil
 	}
-	_ = srv.RegisterPrompt("p1", func(ctx context.Context, _ map[string]string) ([]PromptMessage, error) {
+	mustOK(t, srv.RegisterPrompt("p1", func(ctx context.Context, _ map[string]string) ([]PromptMessage, error) {
 		if IsListingCheck(ctx) {
 			t.Error("prompt handler saw IsListingCheck")
 		}
 		return []PromptMessage{{Role: "user", Content: TextContent("hi")}}, nil
-	}, WithPromptGate(noList))
-	_ = srv.RegisterResource("doc://one", "One", "text/plain", func(ctx context.Context) (ResourceContents, error) {
+	}, WithPromptGate(noList)))
+	mustOK(t, srv.RegisterResource("doc://one", "One", "text/plain", func(ctx context.Context) (ResourceContents, error) {
 		if IsListingCheck(ctx) {
 			t.Error("resource handler saw IsListingCheck")
 		}
 		return ResourceContents{Text: "body"}, nil
-	}, WithResourceGate(noList))
+	}, WithResourceGate(noList)))
 	marked := withListingCheck(context.Background())
 	if r := srv.HandleRequest(marked, Request{JSONRPC: "2.0", ID: 1, Method: "prompts/get", Params: []byte(`{"name":"p1"}`)}); r.Error != nil {
 		t.Fatal(r.Error)
@@ -387,13 +387,13 @@ func assertNotificationCheckMarker(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); srv.ServeSSE("/mcp").ServeHTTP(rec, req) }()
 	<-rec.ready
-	_ = srv.RegisterTool("live_notify_tool", "Notify", map[string]any{"type": "object"}, noopTool,
+	mustOK(t, srv.RegisterTool("live_notify_tool", "Notify", map[string]any{"type": "object"}, noopTool,
 		WithToolGate(func(ctx context.Context) error {
 			mu.Lock()
 			itemNotif, itemList = IsNotificationCheck(ctx), IsListingCheck(ctx)
 			mu.Unlock()
 			return nil
-		}))
+		})))
 	<-rec.notif
 	cancel()
 	<-done
@@ -406,10 +406,10 @@ func assertNotificationCheckMarker(t *testing.T) {
 
 func TestToolAnnotationsServedInToolsList(t *testing.T) {
 	s, readOnly := NewServer(), Bool(true)
-	_ = s.RegisterTool("lookup", "Look up", map[string]any{"type": "object"}, noopTool,
-		WithAnnotations(Annotations{Title: "Look something up", ReadOnlyHint: readOnly, DestructiveHint: Bool(false), OpenWorldHint: Bool(false)}))
+	mustOK(t, s.RegisterTool("lookup", "Look up", map[string]any{"type": "object"}, noopTool,
+		WithAnnotations(Annotations{Title: "Look something up", ReadOnlyHint: readOnly, DestructiveHint: Bool(false), OpenWorldHint: Bool(false)})))
 	*readOnly = false
-	_ = s.RegisterTool("plain", "Plain", map[string]any{"type": "object"}, noopTool)
+	mustOK(t, s.RegisterTool("plain", "Plain", map[string]any{"type": "object"}, noopTool))
 	_ = s.RegisterApp(AppConfig{Name: "widget", Description: "Widget", InputSchema: map[string]any{"type": "object"}, Handler: noopTool, ResourceURI: "ui://w/app.html", HTML: "<p>hi</p>", Annotations: &Annotations{ReadOnlyHint: Bool(true)}})
 	tools := listedTools(t, s)
 	want := map[string]any{"title": "Look something up", "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false}
@@ -429,23 +429,23 @@ func TestAnnotationWarningsNameMissingHints(t *testing.T) {
 	scrubtest.InstallDefault(t, sink)
 	full := WithAnnotations(Annotations{ReadOnlyHint: Bool(true), DestructiveHint: Bool(false), OpenWorldHint: Bool(false)})
 	s := NewServer()
-	_ = s.RegisterTool("quiet_off", "", nil, noopTool)
+	mustOK(t, s.RegisterTool("quiet_off", "", nil, noopTool))
 	if sink.Get("tool") != "" {
 		t.Fatalf("warned off: %#v", sink.Attrs())
 	}
 	s.SetAnnotationWarnings(true)
-	_ = s.RegisterTool("bare", "", nil, noopTool)
+	mustOK(t, s.RegisterTool("bare", "", nil, noopTool))
 	if sink.Get("tool") != "bare" || sink.Get("missing") != "readOnlyHint, destructiveHint, openWorldHint" {
 		t.Fatalf("bare=%#v", sink.Attrs())
 	}
 	sink.Reset()
-	_ = s.RegisterTool("partial", "", nil, noopTool, WithAnnotations(Annotations{ReadOnlyHint: Bool(false), IdempotentHint: Bool(true)}))
+	mustOK(t, s.RegisterTool("partial", "", nil, noopTool, WithAnnotations(Annotations{ReadOnlyHint: Bool(false), IdempotentHint: Bool(true)})))
 	if sink.Get("tool") != "partial" || sink.Get("missing") != "destructiveHint, openWorldHint" {
 		t.Fatalf("partial=%#v", sink.Attrs())
 	}
 	sink.Reset()
-	_ = s.RegisterTool("full", "", nil, noopTool, full)
-	_ = s.RegisterTool("dev_only", "", nil, noopTool, WithDevImplied())
+	mustOK(t, s.RegisterTool("full", "", nil, noopTool, full))
+	mustOK(t, s.RegisterTool("dev_only", "", nil, noopTool, WithDevImplied()))
 	if sink.Get("tool") != "" {
 		t.Fatalf("warned hinted/dev: %#v", sink.Attrs())
 	}
@@ -472,7 +472,7 @@ func TestInitializeServesInstructions(t *testing.T) {
 func TestRequestMetaReachesHandlerAsCopy(t *testing.T) {
 	s := NewServer()
 	var seen, again map[string]any
-	_ = s.RegisterTool("echo", "", map[string]any{"type": "object"}, func(ctx context.Context, _ map[string]any) (any, error) {
+	mustOK(t, s.RegisterTool("echo", "", map[string]any{"type": "object"}, func(ctx context.Context, _ map[string]any) (any, error) {
 		seen = RequestMeta(ctx)
 		if seen != nil {
 			seen["openai/subject"] = "forged"
@@ -480,7 +480,7 @@ func TestRequestMetaReachesHandlerAsCopy(t *testing.T) {
 		}
 		again = RequestMeta(ctx)
 		return "ok", nil
-	})
+	}))
 	if r := callRawParams(s, "tools/call", `{"name":"echo","arguments":{},"_meta":{"openai/subject":"anon-1","openai/locale":"fr-FR","openai/userLocation":{"city":"Lyon"},"n":3}}`); r.Error != nil {
 		t.Fatal(r.Error)
 	}
@@ -498,7 +498,7 @@ func TestRequestMetaReachesHandlerAsCopy(t *testing.T) {
 
 func TestRequestMetaRefusals(t *testing.T) {
 	s, ran := NewServer(), false
-	_ = s.RegisterTool("echo", "", nil, func(context.Context, map[string]any) (any, error) { ran = true; return "ok", nil })
+	mustOK(t, s.RegisterTool("echo", "", nil, func(context.Context, map[string]any) (any, error) { ran = true; return "ok", nil }))
 	for name, params := range map[string]string{
 		"string": `{"name":"echo","_meta":"x"}`,
 		"array":  `{"name":"echo","_meta":[1]}`,
@@ -557,7 +557,7 @@ func TestAnnotationWarningsCoverEarlierTools(t *testing.T) {
 	full := WithAnnotations(Annotations{ReadOnlyHint: Bool(true), DestructiveHint: Bool(false), OpenWorldHint: Bool(false)})
 	s := NewServer()
 	for name, opts := range map[string][]ToolOption{"b_bare": nil, "a_bare": nil, "full": {full}, "dev_only": {WithDevImplied()}} {
-		_ = s.RegisterTool(name, "", nil, noopTool, opts...)
+		mustOK(t, s.RegisterTool(name, "", nil, noopTool, opts...))
 	}
 	if warned.take() != "" {
 		t.Fatal("warned early")
@@ -568,12 +568,12 @@ func TestAnnotationWarningsCoverEarlierTools(t *testing.T) {
 	}
 	s.SetAnnotationWarnings(false)
 	s.SetAnnotationWarnings(true)
-	_ = s.RegisterTool("late_bare", "", nil, noopTool)
+	mustOK(t, s.RegisterTool("late_bare", "", nil, noopTool))
 	if got := warned.take(); got != "late_bare" {
 		t.Fatalf("got %q", got)
 	}
 	s.UnregisterTool("a_bare")
-	_ = s.RegisterTool("a_bare", "", nil, noopTool)
+	mustOK(t, s.RegisterTool("a_bare", "", nil, noopTool))
 	if got := warned.take(); got != "a_bare" {
 		t.Fatalf("got %q", got)
 	}
@@ -581,7 +581,7 @@ func TestAnnotationWarningsCoverEarlierTools(t *testing.T) {
 
 func TestListedToolsCarryAnnotationCopies(t *testing.T) {
 	s := NewServer()
-	_ = s.RegisterTool("lookup", "", nil, noopTool, WithAnnotations(Annotations{ReadOnlyHint: Bool(true)}))
+	mustOK(t, s.RegisterTool("lookup", "", nil, noopTool, WithAnnotations(Annotations{ReadOnlyHint: Bool(true)})))
 	*s.ListTools()[0].Annotations.ReadOnlyHint = false
 	listed, err := s.ListToolsFor(context.Background())
 	if err != nil || !*listed[0].Annotations.ReadOnlyHint {
@@ -1240,7 +1240,7 @@ func TestElicitFormCanceledContext(t *testing.T) {
 func TestFormStateBindsArgumentsBeforeHandlerMutation(t *testing.T) {
 	cfg := formFixture(false)
 	s := NewServer()
-	_ = s.RegisterTool("form", "form", map[string]any{"type": "object"}, func(ctx context.Context, args map[string]any) (any, error) {
+	mustOK(t, s.RegisterTool("form", "form", map[string]any{"type": "object"}, func(ctx context.Context, args map[string]any) (any, error) {
 		delete(args, "project")
 		args["nested"].(map[string]any)["items"].([]any)[0] = "normalized"
 		answer, pending, err := ElicitForm(ctx, cfg)
@@ -1248,7 +1248,7 @@ func TestFormStateBindsArgumentsBeforeHandlerMutation(t *testing.T) {
 			return pending, err
 		}
 		return ToolResult{Content: []Content{TextContent(answer.Action)}}, nil
-	})
+	}))
 	mkArgs := func(project, item string) map[string]any {
 		return map[string]any{"project": project, "nested": map[string]any{"items": []any{item}}}
 	}
@@ -1544,11 +1544,11 @@ func TestRegisterFiresListChangedOnStream(t *testing.T) {
 
 func TestGatedResourceUpdatedRespectsGate(t *testing.T) {
 	s := NewServer()
-	_ = s.RegisterResource("secret://books", "Books", "text/csv",
+	mustOK(t, s.RegisterResource("secret://books", "Books", "text/csv",
 		func(context.Context) (ResourceContents, error) {
 			return ResourceContents{Text: "id,amount\n1,49.00"}, nil
 		},
-		WithResourceGate(requireUser))
+		WithResourceGate(requireUser)))
 	ts := newNotificationServer(t, s)
 	authedEvents, anonEvents := openStream(t, ts, true), openStream(t, ts, false)
 	waitForSubscribers(t, s, 2)
@@ -1923,8 +1923,8 @@ func TestLoweredSSELimitDoesNotEvictRefusedReplacement(t *testing.T) {
 func TestRegisterHookFiredOnRegister(t *testing.T) {
 	s, got := NewServer(), []string(nil)
 	s.SetRegisterHook(func(name string) { got = append(got, name) })
-	_ = s.RegisterTool("a", "desc", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) { return nil, nil })
-	_ = s.RegisterTool("b", "desc", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) { return nil, nil })
+	mustOK(t, s.RegisterTool("a", "desc", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) { return nil, nil }))
+	mustOK(t, s.RegisterTool("b", "desc", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) { return nil, nil }))
 	if len(got) != 2 || got[0] != "a" || got[1] != "b" {
 		t.Fatalf("got=%v", got)
 	}
@@ -1946,11 +1946,11 @@ func TestCallGateBlocksDisabledTool(t *testing.T) {
 		}
 		return nil
 	})
-	_ = s.RegisterTool("blocked", "desc", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) {
+	mustOK(t, s.RegisterTool("blocked", "desc", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) {
 		t.Fatal("handler should not run")
 		return nil, nil
-	})
-	_ = s.RegisterTool("open", "desc", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) { return "ok", nil })
+	}))
+	mustOK(t, s.RegisterTool("open", "desc", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) { return "ok", nil }))
 	if _, err := s.CallTool(context.Background(), "blocked", nil); err == nil {
 		t.Fatal("expected error from gated tool")
 	}
@@ -1962,7 +1962,7 @@ func TestCallGateBlocksDisabledTool(t *testing.T) {
 func TestCallGateNilIsNoop(t *testing.T) {
 	s := NewServer()
 	s.SetCallGate(nil)
-	_ = s.RegisterTool("x", "desc", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) { return "ran", nil })
+	mustOK(t, s.RegisterTool("x", "desc", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) { return "ran", nil }))
 	if res, err := s.CallTool(context.Background(), "x", nil); err != nil || res != "ran" {
 		t.Fatalf("res=%v err=%v", res, err)
 	}
@@ -1976,8 +1976,8 @@ func TestListToolsExcludesGated(t *testing.T) {
 		}
 		return nil
 	})
-	_ = s.RegisterTool("blocked", "desc", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) { return nil, nil })
-	_ = s.RegisterTool("open", "desc", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) { return nil, nil })
+	mustOK(t, s.RegisterTool("blocked", "desc", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) { return nil, nil }))
+	mustOK(t, s.RegisterTool("open", "desc", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) { return nil, nil }))
 	found := false
 	for _, tool := range s.ListTools() {
 		if tool.Name == "blocked" {
@@ -1998,7 +1998,7 @@ func TestCallGateGenericRefusalMessage(t *testing.T) {
 		}
 		return nil
 	})
-	_ = s.RegisterTool("blocked", "desc", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) { return nil, nil })
+	mustOK(t, s.RegisterTool("blocked", "desc", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) { return nil, nil }))
 	_, err := s.CallTool(context.Background(), "blocked", nil)
 	rpcErr, ok := err.(*RPCError)
 	if !ok || rpcErr.Code != ErrInvalidParams || rpcErr.Message != `tool "blocked" not found` {
@@ -2014,7 +2014,7 @@ func TestCallGateGenericRefusalMessage(t *testing.T) {
 func TestCallGateConcurrentSafe(t *testing.T) {
 	s := NewServer()
 	s.SetCallGate(func(string) error { return nil })
-	_ = s.RegisterTool("hot", "desc", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) { return "ok", nil })
+	mustOK(t, s.RegisterTool("hot", "desc", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) { return "ok", nil }))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -2434,7 +2434,7 @@ func TestResourcesReadURINeverNormalizes(t *testing.T) {
 
 func TestRegisterTool_AppearsInList(t *testing.T) {
 	s := NewServer()
-	_ = s.RegisterTool("greet", "Say hello", map[string]any{"type": "object", "properties": map[string]any{"name": map[string]any{"type": "string"}}}, noopTool)
+	mustOK(t, s.RegisterTool("greet", "Say hello", map[string]any{"type": "object", "properties": map[string]any{"name": map[string]any{"type": "string"}}}, noopTool))
 	resp := s.HandleRequest(context.Background(), Request{JSONRPC: "2.0", ID: 1, Method: "tools/list"})
 	res, ok := resp.Result.(toolsListResult)
 	if resp.Error != nil || !ok || len(res.Tools) != 1 || res.Tools[0].Name != "greet" || res.Tools[0].Description != "Say hello" || res.Tools[0].InputSchema == nil {
@@ -2444,10 +2444,10 @@ func TestRegisterTool_AppearsInList(t *testing.T) {
 
 func TestCallTool_ValidParams(t *testing.T) {
 	s := NewServer()
-	_ = s.RegisterTool("add", "Add numbers", map[string]any{"type": "object", "properties": map[string]any{"a": map[string]any{"type": "integer"}, "b": map[string]any{"type": "integer"}}},
+	mustOK(t, s.RegisterTool("add", "Add numbers", map[string]any{"type": "object", "properties": map[string]any{"a": map[string]any{"type": "integer"}, "b": map[string]any{"type": "integer"}}},
 		func(_ context.Context, p map[string]any) (any, error) {
 			return map[string]any{"sum": p["a"].(float64) + p["b"].(float64)}, nil
-		})
+		}))
 	resp := sweepCall(t, s, "tools/call", map[string]any{"name": "add", "arguments": map[string]any{"a": 3, "b": 4}})
 	res, ok := resp.Result.(toolsCallResult)
 	var parsed map[string]any
@@ -2499,7 +2499,7 @@ func TestHTTPTransport_Post(t *testing.T) {
 
 func TestHTTPTransport_ToolsCall(t *testing.T) {
 	s := NewServer()
-	_ = s.RegisterTool("echo", "Echo", nil, func(_ context.Context, p map[string]any) (any, error) { return p["msg"], nil })
+	mustOK(t, s.RegisterTool("echo", "Echo", nil, func(_ context.Context, p map[string]any) (any, error) { return p["msg"], nil }))
 	w := postRPC(s, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"echo","arguments":{"msg":"hello"}}}`)
 	var resp Response
 	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil || resp.Error != nil {
@@ -2513,7 +2513,7 @@ func TestHTTPTransport_ToolsCall(t *testing.T) {
 func TestToolHandler_ReceivesContext(t *testing.T) {
 	s := NewServer()
 	var gotCtx context.Context
-	_ = s.RegisterTool("check_ctx", "Check context", nil, func(ctx context.Context, _ map[string]any) (any, error) { gotCtx = ctx; return "ok", nil })
+	mustOK(t, s.RegisterTool("check_ctx", "Check context", nil, func(ctx context.Context, _ map[string]any) (any, error) { gotCtx = ctx; return "ok", nil }))
 	ctx := context.WithValue(context.Background(), testKey{}, "test-value")
 	if resp := s.HandleRequest(ctx, Request{JSONRPC: "2.0", ID: 10, Method: "tools/call", Params: json.RawMessage(`{"name":"check_ctx"}`)}); resp.Error != nil || gotCtx == nil || gotCtx.Value(testKey{}) != "test-value" {
 		t.Fatalf("err=%v ctx=%v", resp.Error, gotCtx)
@@ -2522,7 +2522,7 @@ func TestToolHandler_ReceivesContext(t *testing.T) {
 
 func TestStdioTransport(t *testing.T) {
 	s := NewServer()
-	_ = s.RegisterTool("ping", "Ping", nil, func(context.Context, map[string]any) (any, error) { return "pong", nil })
+	mustOK(t, s.RegisterTool("ping", "Ping", nil, func(context.Context, map[string]any) (any, error) { return "pong", nil }))
 	var out bytes.Buffer
 	in := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}` + "\n" + `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ping"}}` + "\n"
 	if err := s.ServeStdio(context.Background(), strings.NewReader(in), &out); err != nil {
@@ -2542,7 +2542,7 @@ func TestStdioTransport(t *testing.T) {
 
 func TestStdioLineLimit(t *testing.T) {
 	s := NewServer()
-	_ = s.RegisterTool("echo", "Echo", nil, func(_ context.Context, p map[string]any) (any, error) { return len(p["text"].(string)), nil })
+	mustOK(t, s.RegisterTool("echo", "Echo", nil, func(_ context.Context, p map[string]any) (any, error) { return len(p["text"].(string)), nil }))
 	call := func(n int) string {
 		return `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{"text":"` + strings.Repeat("x", n) + `"}}}` + "\n"
 	}
@@ -2616,7 +2616,7 @@ func TestRegisterTool_NilHandler(t *testing.T) {
 
 func TestCallTool_HandlerError(t *testing.T) {
 	s := NewServer()
-	_ = s.RegisterTool("fail", "Always fails", nil, func(context.Context, map[string]any) (any, error) { return nil, fmt.Errorf("boom") })
+	mustOK(t, s.RegisterTool("fail", "Always fails", nil, func(context.Context, map[string]any) (any, error) { return nil, fmt.Errorf("boom") }))
 	if resp := sweepCall(t, s, "tools/call", map[string]any{"name": "fail"}); resp.Error == nil || resp.Error.Code != ErrInternalError {
 		t.Fatalf("resp=%+v", resp)
 	}
@@ -2626,8 +2626,8 @@ func TestSweepPanickingGatesMaskAsUnknown(t *testing.T) {
 	sweepQuiet(t)
 	boom := func(context.Context) error { panic("boom") }
 	s := NewServer()
-	_ = s.RegisterTool("listed", "", nil, noopTool, WithToolGate(boom))
-	_ = s.RegisterTool("wrapped", "", nil, Gated(boom, noopTool))
+	mustOK(t, s.RegisterTool("listed", "", nil, noopTool, WithToolGate(boom)))
+	mustOK(t, s.RegisterTool("wrapped", "", nil, Gated(boom, noopTool)))
 	mustRegisterPrompt(t, s, "p", noopPrompt, WithPromptGate(boom))
 	if res, ok := sweepCall(t, s, "tools/list", map[string]any{}).Result.(toolsListResult); !ok || len(res.Tools) != 0 {
 		t.Fatalf("panicking WithToolGate and Gated gates must hide their tools from tools/list, got %+v", res)
@@ -2636,7 +2636,7 @@ func TestSweepPanickingGatesMaskAsUnknown(t *testing.T) {
 		t.Fatalf("wrapped=%+v", call.Error)
 	}
 	inner := Gated(boom, noopTool)
-	_ = s.RegisterTool("closure", "", nil, func(ctx context.Context, p map[string]any) (any, error) { return inner(ctx, p) })
+	mustOK(t, s.RegisterTool("closure", "", nil, func(ctx context.Context, p map[string]any) (any, error) { return inner(ctx, p) }))
 	if call := sweepCall(t, s, "tools/call", map[string]any{"name": "closure"}); call.Error == nil || call.Error.Code != ErrInvalidParams || call.Error.Message != `tool "closure" not found` {
 		t.Fatalf("closure=%+v", call.Error)
 	}
@@ -2658,9 +2658,9 @@ func TestSweepDevImpliedToolsWithdrawnAndBarred(t *testing.T) {
 	sweepQuiet(t)
 	s := NewServer()
 	for _, name := range []string{"b-dev", "a-dev"} {
-		_ = s.RegisterTool(name, "", nil, noopTool, WithDevImplied())
+		mustOK(t, s.RegisterTool(name, "", nil, noopTool, WithDevImplied()))
 	}
-	_ = s.RegisterTool("explicit", "", nil, noopTool)
+	mustOK(t, s.RegisterTool("explicit", "", nil, noopTool))
 	if got := s.UnregisterDevImpliedTools(); !slices.Equal(got, []string{"a-dev", "b-dev"}) || !s.HasTool("explicit") || s.HasTool("a-dev") {
 		t.Fatalf("withdrawn=%v", got)
 	}
@@ -2675,7 +2675,7 @@ func TestSweepDevImpliedToolsWithdrawnAndBarred(t *testing.T) {
 func TestSweepHugeIntegerArgumentKeepsDigits(t *testing.T) {
 	var got map[string]any
 	s := NewServer()
-	_ = s.RegisterTool("t", "", nil, func(_ context.Context, p map[string]any) (any, error) { got = p; return nil, nil })
+	mustOK(t, s.RegisterTool("t", "", nil, func(_ context.Context, p map[string]any) (any, error) { got = p; return nil, nil }))
 	if resp := callRawParams(s, "tools/call", `{"name":"t","arguments":{"big":9007199254740993,"small":7,"frac":1.5}}`); resp.Error != nil {
 		t.Fatal(resp.Error)
 	}
@@ -2716,7 +2716,7 @@ func TestSweepDefaultSeatCapIsSixteen(t *testing.T) {
 func TestSweepEmptyListingsAnswerArrays(t *testing.T) {
 	refuse := func(context.Context) error { return errors.New("no") }
 	s := NewServer()
-	_ = s.RegisterTool("t", "", nil, noopTool, WithToolGate(refuse))
+	mustOK(t, s.RegisterTool("t", "", nil, noopTool, WithToolGate(refuse)))
 	mustRegisterPrompt(t, s, "p", noopPrompt, WithPromptGate(refuse))
 	mustRegisterTemplate(t, s, "ui://t/{id}", "t", WithResourceTemplateGate(refuse))
 	_ = staticResource(s, "ui://r", "r", "text/markdown", "x", WithResourceGate(refuse))

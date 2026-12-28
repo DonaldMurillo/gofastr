@@ -59,7 +59,7 @@ func evalUser(e *Evaluator, tenant, user string) bool {
 
 func TestBoolDefaultFailsClosed(t *testing.T) {
 	mem := NewMemoryStore()
-	_ = mem.Set(Flag{Key: "kill-payments", Enabled: true, Rollout: 100})
+	mustOK(t, mem.Set(Flag{Key: "kill-payments", Enabled: true, Rollout: 100}))
 	for _, tc := range []struct {
 		name  string
 		store Store
@@ -79,7 +79,7 @@ func TestBoolDefaultFailsClosed(t *testing.T) {
 
 func TestBoolStoreErrorFailsClosed(t *testing.T) {
 	mem := NewMemoryStore()
-	_ = mem.Set(Flag{Key: "danger", Enabled: true, Rollout: 100})
+	mustOK(t, mem.Set(Flag{Key: "danger", Enabled: true, Rollout: 100}))
 	ctx := context.Background()
 	var nilEval *Evaluator
 	for _, e := range []*Evaluator{NewEvaluator(&errOnNthGet{inner: mem, fail: 1}), NewEvaluator(nil), nilEval} {
@@ -112,7 +112,7 @@ func TestSQLTableNameGuardShapes(t *testing.T) {
 func TestSQLCorruptListColumnsFailLoud(t *testing.T) {
 	db, s := openSQLStore(t)
 	ctx := context.Background()
-	_ = s.Set(Flag{Key: "checkout", Enabled: true, Rollout: 100, Users: []string{"u1"}})
+	mustOK(t, s.Set(Flag{Key: "checkout", Enabled: true, Rollout: 100, Users: []string{"u1"}}))
 	for _, col := range []string{"users", "tenants", "envs"} {
 		if _, err := db.ExecContext(ctx, "UPDATE feature_flags SET "+col+" = ? WHERE key = 'checkout'", "not-json"); err != nil {
 			t.Fatalf("corrupt %s: %v", col, err)
@@ -132,7 +132,7 @@ func TestSQLCorruptListColumnsFailLoud(t *testing.T) {
 func TestSQLAdversarialKeyRoundTrips(t *testing.T) {
 	_, s := openSQLStore(t)
 	ctx := context.Background()
-	_ = s.Set(Flag{Key: "stable", Enabled: true})
+	mustOK(t, s.Set(Flag{Key: "stable", Enabled: true}))
 	evil := "x'; DROP TABLE feature_flags; --"
 	if err := s.Set(Flag{Key: evil, Enabled: true, Rollout: 100}); err != nil {
 		t.Fatal(err)
@@ -169,7 +169,7 @@ func TestSQLStore_GetMissingNil(t *testing.T) {
 
 func TestSQLStore_UpsertReplacesExisting(t *testing.T) {
 	_, s := openSQLStore(t)
-	_ = s.Set(Flag{Key: "x", Enabled: false})
+	mustOK(t, s.Set(Flag{Key: "x", Enabled: false}))
 	if err := s.Set(Flag{Key: "x", Enabled: true, Rollout: 100, Users: []string{"u"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestSQLStore_DriveEvaluator(t *testing.T) {
 func TestSQLStore_EnvListRequiresJSONArray(t *testing.T) {
 	db, s := openSQLStore(t)
 	ctx := context.Background()
-	_ = s.Set(Flag{Key: "checkout", Enabled: true, Rollout: 100})
+	mustOK(t, s.Set(Flag{Key: "checkout", Enabled: true, Rollout: 100}))
 	e := NewEvaluator(s)
 	if !e.BoolDefault(ctx, "checkout", false) {
 		t.Fatal("empty env list should allow all")
@@ -415,7 +415,9 @@ func featureflagCtx(ctx context.Context, user, tenant, env string) context.Conte
 
 func memEval(f Flag) *Evaluator {
 	s := NewMemoryStore()
-	_ = s.Set(f)
+	if err := s.Set(f); err != nil {
+		panic(err)
+	}
 	return NewEvaluator(s)
 }
 
@@ -706,16 +708,23 @@ func TestSweepFeatureflagContextEvaluatorWins(t *testing.T) {
 
 func TestSweepFeatureflagGetReturnsACopy(t *testing.T) {
 	s := NewMemoryStore()
-	_ = s.Set(Flag{Key: "f", Enabled: true, Users: []string{"1"}})
+	mustOK(t, s.Set(Flag{Key: "f", Enabled: true, Users: []string{"1"}}))
 	got, _ := s.Get(context.Background(), "f")
 	got.Users[0] = "2"
 	if again, _ := s.Get(context.Background(), "f"); again.Users[0] != "1" {
 		t.Fatal("Get returned aliased slice")
 	}
 	in := Flag{Key: "g", Enabled: true, Users: []string{"1"}}
-	_ = s.Set(in)
+	mustOK(t, s.Set(in))
 	in.Users[0] = "2"
 	if g, _ := s.Get(context.Background(), "g"); g.Users[0] != "1" {
 		t.Fatal("Set aliased caller slice")
+	}
+}
+
+func mustOK(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

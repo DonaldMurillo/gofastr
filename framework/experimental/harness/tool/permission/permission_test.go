@@ -2,6 +2,7 @@ package permission
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -95,7 +96,7 @@ func TestEveryAnswerScopeMapsTheDecisionAlike(t *testing.T) {
 func TestArgvSummaryRoundTripsThroughQuietMode(t *testing.T) {
 	base, outside := t.TempDir(), t.TempDir()
 	for _, d := range []string{"src", "my dir"} {
-		_ = os.MkdirAll(filepath.Join(base, d), 0o700)
+		mustOK(t, os.MkdirAll(filepath.Join(base, d), 0o700))
 	}
 	for _, tc := range []struct {
 		tool string
@@ -189,7 +190,7 @@ func TestPersistentRulesSurviveEngineRestart(t *testing.T) {
 }
 func TestPersistentRulesScopedByTool(t *testing.T) {
 	e := permissionEngine(t)
-	_ = e.AddPersistentRule(Rule{Tool: "Bash", ArgvGlob: "*", Glob: true, Action: DecisionAllow})
+	mustOK(t, e.AddPersistentRule(Rule{Tool: "Bash", ArgvGlob: "*", Glob: true, Action: DecisionAllow}))
 	e.StrictPermissions = true
 	if e.Evaluate(ids.NewSessionID(), "Write", "/tmp/x", true) == DecisionAllow {
 		t.Error("Bash rule leaked into Write")
@@ -215,19 +216,19 @@ func TestAddPersistentRule_RoundTrip(t *testing.T) {
 }
 func TestRuleFilesAreReplacedWhole(t *testing.T) {
 	preset := filepath.Join(t.TempDir(), "preset.json")
-	_ = SavePreset(preset, &PresetFile{Rules: []Rule{{Tool: "Read", Action: DecisionAllow}}})
+	mustOK(t, SavePreset(preset, &PresetFile{Rules: []Rule{{Tool: "Read", Action: DecisionAllow}}}))
 	filepermtest.AssertReplacesWhole(t, preset, func() error {
 		return SavePreset(preset, &PresetFile{Rules: []Rule{{Tool: "Ls", Action: DecisionAllow}}})
 	})
 	filepermtest.AssertOwnerOnly(t, preset, 0o600)
 	e := permissionEngine(t)
-	_ = e.AddPersistentRule(Rule{Tool: "Read", Action: DecisionAllow})
+	mustOK(t, e.AddPersistentRule(Rule{Tool: "Read", Action: DecisionAllow}))
 	filepermtest.AssertReplacesWhole(t, e.PersistencePath, func() error { return e.AddPersistentRule(Rule{Tool: "Ls", Action: DecisionAllow}) })
 	filepermtest.AssertOwnerOnly(t, e.PersistencePath, 0o600)
 }
 func TestPromoteDenyOverridesPresetAllow(t *testing.T) {
 	presetPath := filepath.Join(t.TempDir(), "preset.json")
-	_ = SavePreset(presetPath, &PresetFile{Rules: []Rule{{Tool: "Bash", ArgvGlob: "make deploy", Action: DecisionAllow}}})
+	mustOK(t, SavePreset(presetPath, &PresetFile{Rules: []Rule{{Tool: "Bash", ArgvGlob: "make deploy", Action: DecisionAllow}}}))
 	pf, _ := LoadPreset(presetPath)
 	e, sess := New(pf.Rules), ids.NewSessionID()
 	e.AddSessionRule(sess, Rule{Tool: "Bash", ArgvGlob: "make deploy", Action: DecisionDeny})
@@ -241,10 +242,10 @@ func TestPromoteDenyOverridesPresetAllow(t *testing.T) {
 func TestRuleFilesAreOwnerOnly(t *testing.T) {
 	dir := t.TempDir()
 	presetPath := filepath.Join(dir, "p", "preset.json")
-	_ = SavePreset(presetPath, &PresetFile{Rules: []Rule{{Tool: "Read", Action: DecisionAllow}}})
+	mustOK(t, SavePreset(presetPath, &PresetFile{Rules: []Rule{{Tool: "Read", Action: DecisionAllow}}}))
 	e := New(nil)
 	e.PersistencePath = filepath.Join(dir, "q", "permissions.json")
-	_ = e.AddPersistentRule(Rule{Tool: "Read", Action: DecisionAllow})
+	mustOK(t, e.AddPersistentRule(Rule{Tool: "Read", Action: DecisionAllow}))
 	for _, p := range []string{presetPath, e.PersistencePath} {
 		filepermtest.AssertOwnerOnly(t, p, 0o600)
 		filepermtest.AssertOwnerOnly(t, filepath.Dir(p), 0o700)
@@ -260,11 +261,11 @@ func TestPromoteRefusesShadowedRule(t *testing.T) {
 	for name, setup := range map[string]func(*Engine, string){
 		"persistent allow": func(e *Engine, _ string) {
 			e.WorkingDir = "/repo"
-			_ = e.AddPersistentRule(Rule{Tool: "Bash", ArgvGlob: "make deploy", Action: DecisionAllow})
+			mustOK(t, e.AddPersistentRule(Rule{Tool: "Bash", ArgvGlob: "make deploy", Action: DecisionAllow}))
 		},
 		"live profile allow": func(e *Engine, _ string) { e.profileRules = []Rule{{Tool: "Bash", Action: DecisionAllow}} },
 		"saved preset allow": func(_ *Engine, p string) {
-			_ = SavePreset(p, &PresetFile{Rules: []Rule{{Tool: "*", Action: DecisionAllow}}})
+			mustOK(t, SavePreset(p, &PresetFile{Rules: []Rule{{Tool: "*", Action: DecisionAllow}}}))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -281,5 +282,41 @@ func TestPromoteRefusesShadowedRule(t *testing.T) {
 				t.Fatalf("wrote preset: %+v", pf.Rules)
 			}
 		})
+	}
+}
+
+func summaryOf(t *testing.T, tool string, args map[string]any) string {
+	t.Helper()
+	b, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ArgvSummary(tool, b)
+}
+
+func assertForeignFieldIgnored(t *testing.T, tool, field string, args map[string]any) {
+	t.Helper()
+	want := summaryOf(t, tool, args)
+	for _, wrong := range []any{1, []string{"x"}, map[string]any{"x": 1}} {
+		extra := maps.Clone(args)
+		extra[field] = wrong
+		if got := summaryOf(t, tool, extra); got != want || got == tool {
+			t.Errorf("SECURITY: %s with %s=%v is summarised as %q, want %q: a deny rule no longer sees it", tool, field, wrong, got, want)
+		}
+	}
+}
+
+func TestArgvSummaryReadsOnlyTheToolsOwnFields(t *testing.T) {
+	for tool, args := range map[string]map[string]any{
+		"Bash": {"cmd": "rm -rf x", "cwd": "sub", "env": map[string]string{"A": "b"}},
+		"Read": {"path": "/etc/passwd"}, "Write": {"path": "/etc/passwd"}, "Edit": {"path": "/etc/passwd"}, "Ls": {"path": "/etc"},
+		"Glob": {"pattern": "*", "root": "/etc"}, "Grep": {"pattern": "root", "path": "/etc", "glob": "*.conf"},
+		"WebFetch": {"url": "https://example.com/"},
+	} {
+		for _, field := range []string{"cmd", "cwd", "env", "path", "pattern", "root", "glob", "url", "content"} {
+			if _, reads := args[field]; !reads {
+				assertForeignFieldIgnored(t, tool, field, args)
+			}
+		}
 	}
 }

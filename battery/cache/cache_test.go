@@ -487,7 +487,7 @@ func checkSharedTTLRule(t *testing.T, def, ttl, want time.Duration) {
 	mc := newMemCache(t, WithTTL(def), WithCleanupInterval(time.Hour))
 	cl := newGoRedisLikeClient()
 	for _, c := range []Cache{mc, NewRedisCache(cl, WithTTL(def))} {
-		_ = c.Set(ctx, "k", 1, time.Hour)
+		mustNoErr(t, c.Set(ctx, "k", 1, time.Hour))
 		mustNoErr(t, c.Set(ctx, "k", 2, ttl))
 	}
 	mc.mu.Lock()

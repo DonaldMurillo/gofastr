@@ -61,7 +61,7 @@ func SpawnWithConfig(ctx context.Context, cmd string, args []string, expectedSHA
 		}
 	}
 	c := exec.CommandContext(ctx, cmd, args...)
-	c.Env, c.Stderr, c.WaitDelay = buildChildEnv(cfg), io.Discard, 5*time.Second
+	c.Env, c.WaitDelay = buildChildEnv(cfg), 5*time.Second
 	stdin, err := c.StdinPipe()
 	if err != nil {
 		return nil, err
