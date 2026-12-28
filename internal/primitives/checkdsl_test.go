@@ -719,6 +719,92 @@ func Bad(cond bool) {
 			wantFail: true,
 		},
 		{
+			name: "call-order-clause-matches-before-the-case-that-calls-first",
+			expr: "call_order(first < second) func=F",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() bool { return true }
+func other() bool { return true }
+func second() {}
+func F(b bool, x int) {
+	switch {
+	case b:
+	case first():
+	}
+	second()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-tagged-clause-matches-before-the-case-that-calls-first",
+			expr: "call_order(first < second) func=F",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() bool { return true }
+func other() bool { return true }
+func second() {}
+func F(b bool, x int) {
+	switch b {
+	case x > 1:
+	case first():
+	}
+	second()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-break-before-the-case-that-calls-first",
+			expr: "call_order(first < second) func=F",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() bool { return true }
+func other() bool { return true }
+func second() {}
+func F(b bool, x int) {
+	switch {
+	case b:
+		if x > 1 {
+			break
+		}
+		first()
+	case first():
+	default:
+	}
+	second()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-clause-before-first-case-returns-ok",
+			expr: "call_order(first < second) func=F",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() bool { return true }
+func other() bool { return true }
+func second() {}
+func F(b bool, x int) {
+	switch {
+	case b:
+		return
+	case first():
+	}
+	second()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-first-case-expression-calls-first-ok",
+			expr: "call_order(first < second) func=F",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() bool { return true }
+func other() bool { return true }
+func second() {}
+func F(b bool, x int) {
+	switch {
+	case first():
+	case b:
+	}
+	second()
+}`},
+			wantFail: false,
+		},
+		{
 			name: "call-order-both-branches-dominate-ok",
 			expr: "call_order(first < second) func=Good",
 			files: map[string]string{"pkg/a/a.go": `package a
@@ -4584,7 +4670,29 @@ func Start(subtle fake) {
 
 func TestForbidPatternMultiline(t *testing.T) {
 	scope := []string{"web/"}
+	nestedPy := map[string]string{
+		"web/a.py":    "class Outer:\n    class Inner:\n        def a(self):\n            danger()\n    def b(self):\n        danger()\n",
+		"web/safe.py": "def a():\n    pass\nclass Inner:\n    def a(self):\n        pass\nclass Outer:\n    def b(self):\n        pass\n",
+	}
 	cases := []checkDSLCase{
+		{
+			name:     "py-nested-method-by-bare-name-fails",
+			expr:     `forbid_pattern("danger") in web/ func=a`,
+			files:    nestedPy,
+			wantFail: true,
+		},
+		{
+			name:     "py-nested-method-by-nearest-class-fails",
+			expr:     `forbid_pattern("danger") in web/ func=Inner.a`,
+			files:    nestedPy,
+			wantFail: true,
+		},
+		{
+			name:     "py-method-after-nested-class-fails",
+			expr:     `forbid_pattern("danger") in web/ func=Outer.b`,
+			files:    nestedPy,
+			wantFail: true,
+		},
 		{
 			name:     "js-eval-across-newline-fails",
 			expr:     `forbid_pattern("\beval\s*\(") in web/`,
@@ -7217,8 +7325,8 @@ func StructSliceRangeField() {
 func SliceOfHoldersField() {
 	mu.Lock()
 	hs := []Holder{{cb: emit}, {cb: noop}}
-	hs[0].cb = noop
-	hs[1].cb()
+	hs[1].cb = noop
+	hs[0].cb()
 	mu.Unlock()
 }
 
