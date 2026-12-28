@@ -696,9 +696,6 @@ func exportedTypeSpecLine(fset *token.FileSet, s *ast.TypeSpec) string {
 func exportedValueSpecItems(fset *token.FileSet, tok token.Token, specIdx int, s *ast.ValueSpec, effType ast.Expr, effVals []ast.Expr) ([]string, []ast.Node) {
 	var out []string
 	var nodes []ast.Node
-	if effType != nil {
-		nodes = append(nodes, effType)
-	}
 	for i, nm := range s.Names {
 		if !nm.IsExported() {
 			continue
@@ -708,6 +705,9 @@ func exportedValueSpecItems(fset *token.FileSet, tok token.Token, specIdx int, s
 			nodes = append(nodes, valNode)
 		}
 		out = append(out, fmt.Sprintf("%s:%s:%s%s", tok, nm.Name, formatASTNode(fset, effType), val))
+	}
+	if len(out) > 0 && effType != nil {
+		nodes = append(nodes, effType)
 	}
 	return out, nodes
 }

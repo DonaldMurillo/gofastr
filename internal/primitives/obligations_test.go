@@ -613,6 +613,12 @@ func TestGoExportedAPIBuildConstraints(t *testing.T) {
 			after:      map[string][]byte{"a.go": []byte("//go:build linux\n\n// Package api v2.\npackage api\n// Config holds fields v2.\ntype Config struct {\n\t// X doc changed.\n\tX int // inline changed\n}\n")},
 			wantChange: false,
 		},
+		{
+			name:       "unexported-typed-const-and-var-ignored",
+			before:     map[string][]byte{"a.go": []byte("package api\nfunc Run() {}\n")},
+			after:      map[string][]byte{"a.go": []byte("package api\nfunc Run() {}\ntype mode uint8\nconst ( modeA mode = iota; modeB )\nvar defaultMode mode = modeA\n")},
+			wantChange: false,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

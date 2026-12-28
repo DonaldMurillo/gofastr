@@ -761,21 +761,23 @@ func braceBlockEndPosAt(structLines []string, startIdx, startCol int) (int, int)
 }
 
 func collectSigHeader(lines, structLines []string, start int, stopChar byte) (string, int) {
-	var parts []string
+	mode := apiSpaceRust
+	if stopChar == ':' {
+		mode = apiSpacePy
+	}
+	var chunks []string
 	paren, bracket := 0, 0
 	for i := start; i < len(lines); i++ {
 		chunk, done := scanHeaderLine(lines[i], structLines[i], stopChar, &paren, &bracket)
-		if norm := strings.Join(strings.Fields(chunk), " "); norm != "" {
-			parts = append(parts, norm)
-		}
+		chunks = append(chunks, chunk)
 		if done {
-			return strings.Join(parts, " "), i
+			return normalizeBlockLinesMode(chunks, mode), i
 		}
 		if paren == 0 && bracket == 0 && !headerContinuesNextLine(structLines, i, stopChar) {
-			return strings.Join(parts, " "), i
+			return normalizeBlockLinesMode(chunks, mode), i
 		}
 	}
-	return strings.Join(parts, " "), len(lines) - 1
+	return normalizeBlockLinesMode(chunks, mode), len(lines) - 1
 }
 
 func headerContinuesNextLine(structLines []string, i int, stopChar byte) bool {
@@ -836,21 +838,19 @@ func (s *jsHeaderState) atTop() bool {
 }
 
 func collectJSSigHeader(lines, structLines []string, start int) (string, int, int) {
-	var parts []string
+	var chunks []string
 	var st jsHeaderState
 	for i := start; i < len(lines); i++ {
 		chunk, bodyCol, done := scanJSHeaderLine(lines[i], structLines[i], &st)
-		if norm := strings.Join(strings.Fields(chunk), " "); norm != "" {
-			parts = append(parts, norm)
-		}
+		chunks = append(chunks, chunk)
 		if done {
-			return strings.Join(parts, " "), i, bodyCol
+			return normalizeBlockLinesMode(chunks, apiSpaceJS), i, bodyCol
 		}
 		if st.atTop() && !headerContinuesNextLine(structLines, i, '{') {
-			return strings.Join(parts, " "), i, -1
+			return normalizeBlockLinesMode(chunks, apiSpaceJS), i, -1
 		}
 	}
-	return strings.Join(parts, " "), len(lines) - 1, -1
+	return normalizeBlockLinesMode(chunks, apiSpaceJS), len(lines) - 1, -1
 }
 
 func scanJSHeaderLine(raw, structural string, st *jsHeaderState) (string, int, bool) {
@@ -2107,13 +2107,13 @@ func jsMultiVarDeclSurface(lines, structLines []string, i int) ([]string, int, b
 		return nil, i, false
 	}
 	_, stmtEnd := collectStatementUntilSemiOrClose(lines, structLines, i)
-	rawStmt := strings.Join(lines[i:stmtEnd+1], " ")
-	structStmt := strings.Join(structLines[i:stmtEnd+1], " ")
+	rawStmt := strings.Join(lines[i:stmtEnd+1], "\n")
+	structStmt := strings.Join(structLines[i:stmtEnd+1], "\n")
 	loc := reJSVarDeclPrefix.FindStringIndex(structStmt)
 	if loc == nil || loc[1] > len(rawStmt) {
 		return nil, i, false
 	}
-	prefix := strings.Join(strings.Fields(rawStmt[:loc[1]]), " ")
+	prefix := normalizeAPISpace(rawStmt[:loc[1]], apiSpaceJS)
 	rawRest, structRest := trimAlignedPair(rawStmt[loc[1]:], structStmt[loc[1]:])
 	if strings.HasSuffix(structRest, ";") {
 		rawRest = rawRest[:len(rawRest)-1]
@@ -2432,26 +2432,36 @@ func collectTypeSurface(lines, structLines []string, start int) (string, int, bo
 }
 
 func collectStatementUntilSemiOrClose(lines, structLines []string, start int) (string, int) {
-	return collectStatementUntil(lines, structLines, start, func(_, next string) bool {
+	return collectStatementUntilMode(lines, structLines, start, apiSpaceJS, func(_, next string) bool {
+		return looksLikeNewDecl(next) || strings.TrimSpace(next) == ""
+	})
+}
+
+func collectRustStatementUntilSemiOrClose(lines, structLines []string, start int) (string, int) {
+	return collectStatementUntilMode(lines, structLines, start, apiSpaceRust, func(_, next string) bool {
 		return looksLikeNewDecl(next) || strings.TrimSpace(next) == ""
 	})
 }
 
 func collectStatementUntil(lines, structLines []string, start int, stopBefore func(cur, next string) bool) (string, int) {
+	return collectStatementUntilMode(lines, structLines, start, apiSpaceJS, stopBefore)
+}
+
+func collectStatementUntilMode(lines, structLines []string, start int, mode apiSpaceMode, stopBefore func(cur, next string) bool) (string, int) {
 	paren, bracket, brace := 0, 0, 0
 	for i := start; i < len(lines); i++ {
 		for j := 0; j < len(structLines[i]); j++ {
 			ch := structLines[i][j]
 			if paren == 0 && bracket == 0 && brace == 0 && ch == ';' {
-				return normalizeBlockLines(lines[start : i+1]), i
+				return normalizeBlockLinesMode(lines[start:i+1], mode), i
 			}
 			updateRustDelims(ch, &paren, &bracket, &brace)
 		}
 		if paren == 0 && bracket == 0 && brace == 0 && (i+1 >= len(lines) || stopBefore(structLines[i], structLines[i+1])) {
-			return normalizeBlockLines(lines[start : i+1]), i
+			return normalizeBlockLinesMode(lines[start:i+1], mode), i
 		}
 	}
-	return normalizeBlockLines(lines[start:]), len(lines) - 1
+	return normalizeBlockLinesMode(lines[start:], mode), len(lines) - 1
 }
 
 func jsExportedClassSurface(lines, structLines []string, header string, openIdx, bodyCol int, className string) ([]string, int) {
@@ -3658,7 +3668,7 @@ func collectPyBalancedStmt(lines, structLines []string, startIdx int) (string, i
 			break
 		}
 	}
-	return normalizeBlockLines(lines[startIdx : endIdx+1]), endIdx
+	return normalizeBlockLinesMode(lines[startIdx:endIdx+1], apiSpacePy), endIdx
 }
 
 func scanPyLineBalance(line string, depth int, quote byte, triple bool) (int, byte, bool) {
@@ -3876,12 +3886,12 @@ func pyBodyFieldEntry(className string, bodyLines, structBody []string, i int, t
 		if includeDefaults {
 			stmt, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
 			_, rest, _ := strings.Cut(stmt, ":")
-			return className + "." + fm[1] + ":" + strings.Join(strings.Fields(rest), " "), endIdx
+			return className + "." + fm[1] + ":" + normalizeAPISpace(rest, apiSpacePy), endIdx
 		}
 		if rawFM := rePyField.FindStringSubmatch(strings.TrimSpace(bodyLines[i])); rawFM != nil {
-			return className + "." + rawFM[1] + ":" + strings.Join(strings.Fields(rawFM[2]), " "), i
+			return className + "." + rawFM[1] + ":" + normalizeAPISpace(rawFM[2], apiSpacePy), i
 		}
-		return className + "." + fm[1] + ":" + strings.Join(strings.Fields(fm[2]), " "), i
+		return className + "." + fm[1] + ":" + normalizeAPISpace(fm[2], apiSpacePy), i
 	}
 	if includeDefaults {
 		if m := rePyPubVar.FindStringSubmatch(trimmed); m != nil && !slices.Contains(pyKWSkip, m[1]) {
@@ -3982,7 +3992,7 @@ func rustImplHeader(lines, structLines []string, i int) (string, int, bool) {
 	if !ok {
 		return "", 0, false
 	}
-	target := rustImplTarget(normalizeBlockLines(lines[i : openIdx+1]))
+	target := rustImplTarget(normalizeBlockLinesMode(lines[i:openIdx+1], apiSpaceRust))
 	return target, openIdx, target != ""
 }
 
@@ -4309,7 +4319,7 @@ func (st *rustSurfaceState) recordPrivateModPubSubmod(i int, subName string, att
 	subPath := joinRustModPath(st.modPath, subName)
 	openIdx, ok := findBraceOpen(st.structLines, i)
 	if !ok {
-		stmt, endIdx := collectStatementUntilSemiOrClose(st.lines, st.structLines, i)
+		stmt, endIdx := collectRustStatementUntilSemiOrClose(st.lines, st.structLines, i)
 		st.recordModExport(subName, []string{st.modPath + "::" + prefixRustAttrs(attrs, stmt)})
 		return endIdx
 	}
@@ -4323,7 +4333,7 @@ func (st *rustSurfaceState) recordPrivateModPubSubmod(i int, subName string, att
 }
 
 func (st *rustSurfaceState) recordPrivateModPubUse(i int, attrs []string) int {
-	stmt, endIdx := collectStatementUntilSemiOrClose(st.lines, st.structLines, i)
+	stmt, endIdx := collectRustStatementUntilSemiOrClose(st.lines, st.structLines, i)
 	prefixed := st.modPath + "::" + prefixRustAttrs(attrs, stmt)
 	bindings, globs := parseRustPubUseExports(stmt)
 	for _, nm := range bindings {
@@ -4394,7 +4404,7 @@ func (st *rustSurfaceState) stepExternBlock(openIdx int, header string, blockAtt
 }
 
 func (st *rustSurfaceState) stepExternMemberLine(bodyLines, structBody []string, j int, blockPrefix string, attrs []string) int {
-	stmt, endIdx := collectStatementUntilSemiOrClose(bodyLines, structBody, j)
+	stmt, endIdx := collectRustStatementUntilSemiOrClose(bodyLines, structBody, j)
 	if !reRsPub.MatchString(structBody[j]) {
 		return endIdx
 	}
@@ -4507,7 +4517,7 @@ func rustSliceBetween(lines, structLines []string, openIdx, openCol, closeIdx, c
 		rawParts = append(rawParts, lines[closeIdx][:limit])
 		structParts = append(structParts, structLines[closeIdx][:limit])
 	}
-	return strings.Join(rawParts, " "), strings.Join(structParts, " ")
+	return strings.Join(rawParts, "\n"), strings.Join(structParts, "\n")
 }
 
 func rustMacroMatchers(name, rawInner, structInner string) []string {
@@ -4522,7 +4532,7 @@ func rustMacroMatchers(name, rawInner, structInner string) []string {
 		if end <= pos {
 			break
 		}
-		out = append(out, name+"."+normalizeBlockLines([]string{rawInner[pos:end]}))
+		out = append(out, name+"."+normalizeAPISpace(rawInner[pos:end], apiSpaceRust))
 		pos = skipJSSpaceAndSemi(structInner, end)
 		if !isJSArrowAt(structInner, pos, n) {
 			break
@@ -4566,17 +4576,17 @@ func (st *rustSurfaceState) recordPrivateDecl(i int, attrs []string) (int, bool)
 		return st.recordPrivateModDecl(i, m[1], attrs), true
 	}
 	if reRsPrivUse.MatchString(sline) {
-		stmt, endIdx := collectStatementUntilSemiOrClose(st.lines, st.structLines, i)
+		stmt, endIdx := collectRustStatementUntilSemiOrClose(st.lines, st.structLines, i)
 		parseRustUseBindings(stmt, attrs, st.modPath, st.localDecls)
 		return endIdx, true
 	}
 	if m := reRsPrivTypeAlias.FindStringSubmatch(sline); m != nil {
-		stmt, endIdx := collectStatementUntilSemiOrClose(st.lines, st.structLines, i)
+		stmt, endIdx := collectRustStatementUntilSemiOrClose(st.lines, st.structLines, i)
 		st.addPrivateDecl(m[1], prefixRustAttrs(attrs, stmt))
 		return endIdx, true
 	}
 	if m := reRsPrivConst.FindStringSubmatch(sline); m != nil {
-		stmt, endIdx := collectStatementUntilSemiOrClose(st.lines, st.structLines, i)
+		stmt, endIdx := collectRustStatementUntilSemiOrClose(st.lines, st.structLines, i)
 		st.addPrivateDecl(m[1], prefixRustAttrs(attrs, stmt))
 		return endIdx, true
 	}
@@ -4606,7 +4616,7 @@ func (st *rustSurfaceState) addPrivateDecl(name, item string) {
 func (st *rustSurfaceState) recordPrivateModDecl(i int, modName string, attrs []string) int {
 	openIdx, ok := findBraceOpen(st.structLines, i)
 	if !ok {
-		_, endIdx := collectStatementUntilSemiOrClose(st.lines, st.structLines, i)
+		_, endIdx := collectRustStatementUntilSemiOrClose(st.lines, st.structLines, i)
 		return endIdx
 	}
 	bodyCol := strings.IndexByte(st.structLines[openIdx], '{')
@@ -4969,7 +4979,7 @@ func collectRustAttr(lines, structLines []string, startIdx int) (string, int) {
 			break
 		}
 	}
-	return normalizeBlockLines(lines[startIdx : endIdx+1]), endIdx
+	return normalizeBlockLinesMode(lines[startIdx:endIdx+1], apiSpaceRust), endIdx
 }
 
 func rustAttrName(attr string) string {
@@ -5197,7 +5207,7 @@ func rustTraitBlockSurface(blockHeader string, lines, structLines []string, open
 	bodyLines, structBody := jsNamespaceBodyLines(lines, structLines, openIdx, openCol, end, closeCol)
 	walkRustBlockMembers(bodyLines, structBody, func(j int, attrs []string) int {
 		if reRsAssocItem.MatchString(structBody[j]) {
-			stmt, nextIdx := collectStatementUntilSemiOrClose(bodyLines, structBody, j)
+			stmt, nextIdx := collectRustStatementUntilSemiOrClose(bodyLines, structBody, j)
 			out = append(out, blockHeader+"::"+prefixRustAttrs(attrs, stmt))
 			return nextIdx
 		}
@@ -5249,9 +5259,9 @@ func rustTraitDeclSurface(lines, structLines []string, i int, prefix string, att
 func rustStructEnumSurface(lines, structLines []string, i int, prefix string, attrs []string) (string, int) {
 	if openIdx, ok := findBraceOpen(structLines, i); ok {
 		end := braceBlockEnd(structLines, openIdx)
-		return prefixRustAttrs(attrs, prefix+normalizeBlockLines(lines[i:end])), end - 1
+		return prefixRustAttrs(attrs, prefix+normalizeBlockLinesMode(lines[i:end], apiSpaceRust)), end - 1
 	}
-	stmt, endIdx := collectStatementUntilSemiOrClose(lines, structLines, i)
+	stmt, endIdx := collectRustStatementUntilSemiOrClose(lines, structLines, i)
 	return prefixRustAttrs(attrs, prefix+stmt), endIdx
 }
 
@@ -5260,7 +5270,7 @@ var reRsPubMod = regexp.MustCompile(`^\s*pub(?:\([^)]*\))?\s+mod\s+([A-Za-z_][A-
 func rustPubModSurface(lines, structLines []string, i int, modName, prefix string, attrs []string) ([]string, int) {
 	openIdx, ok := findBraceOpen(structLines, i)
 	if !ok {
-		stmt, endIdx := collectStatementUntilSemiOrClose(lines, structLines, i)
+		stmt, endIdx := collectRustStatementUntilSemiOrClose(lines, structLines, i)
 		return []string{prefixRustAttrs(attrs, prefix+stmt)}, endIdx
 	}
 	header, _ := collectSigHeader(lines, structLines, i, '{')
@@ -5287,7 +5297,7 @@ func rustPubItemSurface(lines, structLines []string, i int, curImpl string, attr
 		return rustPubModSurface(lines, structLines, i, m[1], prefix, attrs)
 	}
 	if reRsPubUse.MatchString(sline) || (reRsPubValueOrType.MatchString(sline) && !reRsFn.MatchString(sline)) {
-		stmt, endIdx := collectStatementUntilSemiOrClose(lines, structLines, i)
+		stmt, endIdx := collectRustStatementUntilSemiOrClose(lines, structLines, i)
 		return []string{prefixRustAttrs(attrs, prefix+stmt)}, endIdx
 	}
 	if reRsPubTrait.MatchString(sline) {
@@ -5332,7 +5342,7 @@ func rustInlineBlockItems(blockHeader, rawLine, structLine string, pubOnly bool)
 		} else if !reRsAssocItem.MatchString(bodyStruct) && !reRsFn.MatchString(bodyStruct) {
 			continue
 		}
-		norm := normalizeBlockLines([]string{bodyRaw})
+		norm := normalizeAPISpace(bodyRaw, apiSpaceRust)
 		if norm != "" {
 			out = append(out, blockHeader+"::"+prefixRustAttrs(combineRustAttrs(innerAttrs, attrs), norm))
 		}
@@ -5449,7 +5459,7 @@ func splitLeadingRustPrefixAttrs(raw, structural, prefix string) ([]string, stri
 		if end < 0 {
 			return attrs, strings.TrimSpace(raw), strings.TrimSpace(structural)
 		}
-		attr := normalizeBlockLines([]string{raw[:end]})
+		attr := normalizeAPISpace(raw[:end], apiSpaceRust)
 		if isRustAPIAttr(attr) {
 			attrs = append(attrs, attr)
 		}
@@ -5483,6 +5493,10 @@ func isSpaceByte(c byte) bool {
 }
 
 func braceFieldsSurface(lines, structLines []string, headRe *regexp.Regexp, allowTuple bool) string {
+	mode := apiSpaceJS
+	if allowTuple {
+		mode = apiSpaceRust
+	}
 	var out []string
 	for i := 0; i < len(lines); i++ {
 		m := headRe.FindStringSubmatch(structLines[i])
@@ -5503,39 +5517,112 @@ func braceFieldsSurface(lines, structLines []string, headRe *regexp.Regexp, allo
 			continue
 		}
 		end := braceBlockEnd(structLines, openIdx)
-		out = append(out, extractBraceFieldEntries(m[1], lines, openIdx, end)...)
+		out = append(out, extractBraceFieldEntries(m[1], lines, openIdx, end, mode)...)
 		i = end - 1
 	}
 	slices.Sort(out)
 	return strings.Join(out, "\n")
 }
 
-func extractBraceFieldEntries(name string, lines []string, openIdx, end int) []string {
+func extractBraceFieldEntries(name string, lines []string, openIdx, end int, mode apiSpaceMode) []string {
 	var out []string
 	if openIdx == end-1 {
 		line := lines[openIdx]
 		l, r := strings.IndexByte(line, '{'), strings.LastIndexByte(line, '}')
 		if l >= 0 && r > l {
-			if fld := strings.Join(strings.Fields(line[l+1:r]), " "); fld != "" {
+			if fld := normalizeAPISpace(line[l+1:r], mode); fld != "" {
 				out = append(out, name+"."+fld)
 			}
 		}
 		return out
 	}
 	for _, bodyLine := range lines[openIdx+1 : max(openIdx+1, end-1)] {
-		if fld := strings.Join(strings.Fields(bodyLine), " "); fld != "" {
+		if fld := normalizeAPISpace(bodyLine, mode); fld != "" {
 			out = append(out, name+"."+fld)
 		}
 	}
 	return out
 }
 
+type apiSpaceMode uint8
+
+const (
+	apiSpaceJS apiSpaceMode = iota
+	apiSpacePy
+	apiSpaceRust
+)
+
 func normalizeBlockLines(lines []string) string {
-	parts := make([]string, 0, len(lines))
-	for _, l := range lines {
-		if s := strings.Join(strings.Fields(l), " "); s != "" {
-			parts = append(parts, s)
+	return normalizeBlockLinesMode(lines, apiSpaceJS)
+}
+
+func normalizeBlockLinesMode(lines []string, mode apiSpaceMode) string {
+	return normalizeAPISpace(strings.Join(lines, "\n"), mode)
+}
+
+func normalizeAPISpace(s string, mode apiSpaceMode) string {
+	b := []byte(s)
+	var out strings.Builder
+	out.Grow(len(b))
+	pendingSpace := false
+	for i := 0; i < len(b); {
+		if isSpaceByte(b[i]) {
+			pendingSpace = out.Len() > 0
+			i++
+			continue
+		}
+		if pendingSpace {
+			out.WriteByte(' ')
+			pendingSpace = false
+		}
+		if next, ok := skipAPILiteral(b, i, mode); ok {
+			out.Write(b[i:next])
+			i = next
+			continue
+		}
+		out.WriteByte(b[i])
+		i++
+	}
+	return out.String()
+}
+
+func skipAPILiteral(b []byte, i int, mode apiSpaceMode) (int, bool) {
+	if mode == apiSpaceRust {
+		if next, ok := skipRustRawString(b, i); ok {
+			return next, true
 		}
 	}
-	return strings.Join(parts, " ")
+	switch b[i] {
+	case '"':
+		if mode == apiSpacePy && i+2 < len(b) && b[i+1] == '"' && b[i+2] == '"' {
+			return skipTripleQuoted(b, i, '"'), true
+		}
+		return skipQuoted(b, i, '"'), true
+	case '\'':
+		return skipAPISingleQuote(b, i, mode)
+	case '`':
+		if mode == apiSpaceJS {
+			sc := cStyleScanner{out: b, opts: jsCommentOpts, noCloseBrkAt: -1}
+			return sc.scanJSTemplate(i), true
+		}
+	case '/':
+		if mode == apiSpaceJS {
+			sc := cStyleScanner{out: b, opts: jsCommentOpts, noCloseBrkAt: -1}
+			return sc.skipJSRegex(i)
+		}
+	}
+	return 0, false
+}
+
+func skipAPISingleQuote(b []byte, i int, mode apiSpaceMode) (int, bool) {
+	if mode == apiSpaceRust {
+		if !isRustCharLit(b, i) {
+			return 0, false
+		}
+		return skipQuoted(b, i, '\''), true
+	}
+	if mode == apiSpacePy && i+2 < len(b) && b[i+1] == '\'' && b[i+2] == '\'' {
+		return skipTripleQuoted(b, i, '\''), true
+	}
+	return skipQuoted(b, i, '\''), true
 }
