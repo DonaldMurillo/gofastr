@@ -22,7 +22,7 @@ import (
 
 // TestPopoverClosedDuringStyleLoadLeavesTriggerIdle: anchoring waits for the widget's stylesheet before it measures.
 func TestPopoverClosedDuringStyleLoadLeavesTriggerIdle(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
@@ -47,7 +47,7 @@ func TestPopoverClosedDuringStyleLoadLeavesTriggerIdle(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var state string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Click(chromedp.ID(`bell`)), chromedp.Sleep(400*time.Millisecond), chromedp.Evaluate[chromedp.Void](`window.__gofastr.closeWidget('notes'); true`), chromedp.Sleep(2500*time.Millisecond), chromedptest.EvalInto(`(() => {
 			const b = document.getElementById('bell');
@@ -105,7 +105,7 @@ const notesHidden = notesRaised + ` && getComputedStyle(` + notesRoot + `).visib
 func openNotes(t *testing.T, trigger string) context.Context {
 	t.Helper()
 	srv := inViewServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`ready`)),
@@ -134,20 +134,20 @@ func hidesWhileAway(t *testing.T, trigger, away, back, where string) {
 // A trigger clipped by a box that scrolls hides its popover, which stays
 // open, and scrolling the trigger back shows it again.
 func TestPopoverHidesWhileItsTriggerIsClippedOut(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	hidesWhileAway(t, `#bell-box`, `document.getElementById('box').scrollTop = 300`, `document.getElementById('box').scrollTop = 0`, "out of its box")
 }
 
 // The same for a trigger the page scrolls out of the viewport.
 func TestPopoverHidesWhileItsTriggerIsScrolledOffThePage(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	hidesWhileAway(t, `#bell-page`, `window.scrollTo(0, 1500)`, `window.scrollTo(0, 0)`, "off the page")
 }
 
 // A trigger taken off the page without a navigation or a scroll (an
 // island swap, a poll replacing its region) closes its popover at once.
 func TestPopoverClosesWhenItsTriggerIsRemoved(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	ctx := openNotes(t, `#bell-box`)
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Evaluate[chromedp.Void](`document.getElementById('bell-box').remove()`))
 	chromedptest.MustDof(t, ctx, "the popover stayed open after its trigger was removed with no scroll (%v)", until(notesRoot+`.hasAttribute('hidden') && !`+notesRoot+`.matches(':popover-open')`))
@@ -156,7 +156,7 @@ func TestPopoverClosesWhenItsTriggerIsRemoved(t *testing.T) {
 // A popover closed while its trigger was out of view opens drawn the
 // next time.
 func TestPopoverClosedWhileHiddenOpensDrawn(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	ctx := openNotes(t, `#bell-box`)
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Evaluate[chromedp.Void](`document.getElementById('box').scrollTop = 300`), until(notesHidden), chromedp.Evaluate[chromedp.Void](`window.__gofastr.closeWidget('notes')`), until(notesRoot+`.hasAttribute('hidden')`), chromedp.Evaluate[chromedp.Void](`document.getElementById('box').scrollTop = 0`), chromedp.Click(chromedp.ID(`bell-page`)))
 	chromedptest.MustDof(t, ctx, "a popover closed while hidden opened hidden from a trigger in view (%v)", until(notesDrawn))
@@ -164,7 +164,7 @@ func TestPopoverClosedWhileHiddenOpensDrawn(t *testing.T) {
 
 // An observer that delivers several changes at once (the trigger left and came back before the callback ran) is read.
 func TestPopoverReadsTheLatestTriggerChange(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	shown := openStubbed(t, `window.IntersectionObserver = class {
 			constructor(cb) { this.cb = cb; }
 			observe(target) { this.cb([{ target, isIntersecting: false, intersectionRatio: 0 }, { target, isIntersecting: true, intersectionRatio: 1 }], this); }
@@ -196,7 +196,7 @@ func drawnAfterBoxScroll(t *testing.T, steps ...chromedp.Action[chromedp.Void]) 
 
 // Closing a popover stops watching its trigger: the trigger scrolling away afterwards does not hide the closed root,.
 func TestPopoverClosedStopsWatchingItsTrigger(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	ctx := openNotes(t, `#bell-box`)
 	var vis string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Evaluate[chromedp.Void](`window.__gofastr.closeWidget('notes')`), until(notesRoot+`.hasAttribute('hidden')`), chromedp.Evaluate[chromedp.Void](`document.getElementById('box').scrollTop = 300`), frames(), chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('notes')`), until(`!`+notesRoot+`.hasAttribute('hidden')`), chromedptest.EvalInto(`getComputedStyle(`+notesRoot+`).visibility`, &vis))
@@ -207,7 +207,7 @@ func TestPopoverClosedStopsWatchingItsTrigger(t *testing.T) {
 
 // Anchoring a popover to another trigger stops watching the first one.
 func TestPopoverReanchoredStopsWatchingTheOldTrigger(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	if !drawnAfterBoxScroll(t,
 		chromedp.Evaluate[chromedp.Void](`window.__gofastr._anchorPopover('notes', document.getElementById('bell-page'), 'bottom')`),
 		until(`window.__gofastr._widgets.notes.anchorTrigger === document.getElementById('bell-page') && `+notesDrawn),
@@ -222,7 +222,7 @@ func TestPopoverReanchoredStopsWatchingTheOldTrigger(t *testing.T) {
 // A popover holding focus stays drawn while its trigger is out of view,
 // so focus is not dropped to <body>; it hides once focus leaves it.
 func TestPopoverHoldingFocusStaysDrawn(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	ctx := openNotes(t, `#bell-page`)
 	var state string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Evaluate[chromedp.Void](`document.getElementById('note-btn').focus()`), chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 1500)`), frames(), chromedptest.EvalInto(`[document.activeElement.id, getComputedStyle(`+notesRoot+`).visibility].join('|')`, &state))
@@ -241,7 +241,7 @@ func TestPopoverHoldingFocusStaysDrawn(t *testing.T) {
 // A popover closed while hidden does not stay hidden: opened again with
 // no trigger to anchor to, it is drawn.
 func TestPopoverClosedWhileHiddenOpensDrawnUnanchored(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	ctx := openNotes(t, `#bell-box`)
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Evaluate[chromedp.Void](`document.getElementById('box').scrollTop = 300`), until(notesHidden), chromedp.Evaluate[chromedp.Void](`window.__gofastr.closeWidget('notes')`), until(notesRoot+`.hasAttribute('hidden')`), chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('notes')`), until(`!`+notesRoot+`.hasAttribute('hidden')`))
 	var vis string
@@ -253,7 +253,7 @@ func TestPopoverClosedWhileHiddenOpensDrawnUnanchored(t *testing.T) {
 
 // Escape with focus inside a popover kept drawn while its trigger is out of view returns focus to the trigger.
 func TestPopoverEscapedWithFocusInsideOpensDrawn(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	ctx := openNotes(t, `#bell-box`)
 	var vis string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Evaluate[chromedp.Void](`document.getElementById('note-btn').focus()`), chromedp.Evaluate[chromedp.Void](`document.getElementById('box').scrollTop = 300`), frames(), chromedp.KeyEvent(kb.Escape), until(notesRoot+`.hasAttribute('hidden')`), frames(), chromedp.Evaluate[chromedp.Void](`document.getElementById('box').scrollTop = 0`), chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('notes')`), until(`!`+notesRoot+`.hasAttribute('hidden')`), chromedptest.EvalInto(`getComputedStyle(`+notesRoot+`).visibility`, &vis))
@@ -264,14 +264,14 @@ func TestPopoverEscapedWithFocusInsideOpensDrawn(t *testing.T) {
 
 // A trigger removed while already out of view, so its in-view state does not change, still closes its popover at once.
 func TestPopoverClosesWhenItsHiddenTriggerIsRemoved(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for name, prep := range map[string]string{
 		"text":  ``,
 		"empty": `(() => { const b = document.getElementById('bell-box'); b.textContent = ''; b.style.padding = '10px'; })()`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := inViewServer(t)
-			ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 			acts := []chromedp.Action[chromedp.Void]{
 				chromedp.Navigate(srv.URL + "/"),
 				chromedp.WaitVisible(chromedp.ID(`ready`)),
@@ -304,9 +304,9 @@ func TestPopoverClosesWhenItsHiddenTriggerIsRemoved(t *testing.T) {
 // Closing a popover or anchoring it elsewhere stops watching the old
 // trigger's size: no ResizeObserver is left on it.
 func TestPopoverLeavesNoSizeWatchOnItsOldTrigger(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := inViewServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	const watching = `window.__ro.filter((o) => o.t.has(document.getElementById('bell-box'))).length`
 	var afterReanchor, afterClose int
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), until(runtimeReady), chromedp.Evaluate[chromedp.Void](`(() => { const R = window.ResizeObserver; window.__ro = [];
@@ -322,9 +322,9 @@ func TestPopoverLeavesNoSizeWatchOnItsOldTrigger(t *testing.T) {
 
 // A clipping box with no height shows none of a trigger straddling it: the browser counts the trigger as touching.
 func TestPopoverHidesInAnEmptyClippingBox(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := inViewServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), until(runtimeReady), chromedp.Evaluate[chromedp.Void](`(() => { const e = document.createElement('div');
 			e.style.cssText = 'overflow: hidden; height: 0; width: 300px; margin-top: 60px';
 			e.innerHTML = '<div style="transform: translateY(-10px)"><button id="bell-empty" type="button" data-cui-open="notes" data-cui-popover-anchor="bottom">Empty</button></div>';
@@ -336,7 +336,7 @@ func TestPopoverHidesInAnEmptyClippingBox(t *testing.T) {
 }
 
 func TestPopoverClosesWithoutTrigger(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, phase := range []string{"anchor", "scroll"} {
 		for _, change := range []string{"remove", "hide"} {
 			t.Run(phase+"/"+change, func(t *testing.T) { popoverClosesWithoutTrigger(t, phase, change) })
@@ -347,7 +347,7 @@ func TestPopoverClosesWithoutTrigger(t *testing.T) {
 // popoverClosesWithoutTrigger removes or hides (change) an open row popover's trigger, then anchors or scrolls.
 func popoverClosesWithoutTrigger(t *testing.T, phase, change string) {
 	url := ctxSwitchServer(t, "")
-	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second), chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(url),
 		chromedp.WaitVisible(chromedp.ID(`ready`)),
@@ -385,11 +385,11 @@ func popoverClosesWithoutTrigger(t *testing.T, phase, change string) {
 }
 
 func TestPopoverIgnoresStalePlacement(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, action := range []string{"reopen", "reanchor"} {
 		t.Run(action, func(t *testing.T) {
 			url := ctxSwitchServer(t, "")
-			ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second), chromedptest.Reusable())
 			chromedptest.MustDo(t, ctx,
 				chromedp.Navigate(url),
 				chromedp.WaitVisible(chromedp.ID(`ready`)),
@@ -454,10 +454,10 @@ const (
 )
 
 func TestAnchoredPopoverOpensAboveTheTopLayer(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var fetches atomic.Int32
 	srv := openAnchorServer(t, &fetches)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var first, second string
 	var gap float64
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), until(runtimeReady), chromedp.Evaluate[chromedp.Void](coverPage), chromedp.Evaluate[chromedp.Void](`document.getElementById('bell').click()`), until(notesRaised), chromedptest.EvalInto(onTop, &first), chromedptest.EvalInto(notesRoot+`.getBoundingClientRect().top - document.getElementById('bell').getBoundingClientRect().bottom`, &gap), chromedp.Evaluate[chromedp.Void](`window.__gofastr.closeWidget('notes')`), until(`!`+notesRoot+` || !`+notesRoot+`.matches(':popover-open')`), chromedp.Evaluate[chromedp.Void](`document.getElementById('bell').click()`), until(notesRaised), chromedptest.EvalInto(onTop, &second))
@@ -475,10 +475,10 @@ func TestAnchoredPopoverOpensAboveTheTopLayer(t *testing.T) {
 // A popover root that leaves the page while open (a swap's re-attach)
 // comes back out of the top layer and rises again.
 func TestReattachedPopoverRisesAgain(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var fetches atomic.Int32
 	srv := openAnchorServer(t, &fetches)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), until(runtimeReady), chromedp.Evaluate[chromedp.Void](`document.getElementById('bell').click()`), until(notesRaised), chromedp.Evaluate[chromedp.Void](`(() => { `+notesRoot+`.remove(); window.__gofastr._reattachWidgets(); })()`))
 	if err := chromedp.Do(ctx, until(notesRaised)); err != nil {
 		t.Fatal("after a re-attach the popover did not rise again")
@@ -487,9 +487,9 @@ func TestReattachedPopoverRisesAgain(t *testing.T) {
 
 // A popover opened from inside a modal dialog widget mounts inside the dialog, its trigger with it.
 func TestPopoverInAClosingDialogClosesWithIt(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := sheetAnchorServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var inside bool
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), until(runtimeReady), chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('dlg')`), until(`!!document.querySelector('dialog[data-cui-widget="dlg"]')?.open`), chromedp.Click(chromedp.ID(`bell-dlg`)), until(notesRaised), chromedptest.EvalInto(`document.querySelector('dialog[data-cui-widget="dlg"]').contains(`+notesRoot+`)`, &inside), chromedp.Evaluate[chromedp.Void](`window.__gofastr.closeWidget('dlg')`))
 	if !inside {
@@ -528,9 +528,9 @@ func inlineAnchorServer(t *testing.T) *httptest.Server {
 // A hydrated popover, only re-hidden on close, leaves the top layer then,
 // so when it reopens it rises above a popover opened while it was closed.
 func TestHydratedPopoverReopensAboveALaterPopover(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := inlineAnchorServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var first, second string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), until(runtimeReady), chromedp.Evaluate[chromedp.Void](`document.getElementById('bell').click()`), until(notesRaised), chromedptest.EvalInto(onTop, &first), chromedp.Evaluate[chromedp.Void](`window.__gofastr.closeWidget('notes')`), until(notesRoot+`.hasAttribute('hidden')`), chromedp.Evaluate[chromedp.Void](coverPage), chromedp.Evaluate[chromedp.Void](`document.getElementById('bell').click()`), until(`!`+notesRoot+`.hasAttribute('hidden') && `+notesRoot+`.hasAttribute('data-cui-popover-side')`), chromedptest.EvalInto(onTop, &second))
 	if first != "on top" {
@@ -547,7 +547,7 @@ func openStubbed(t *testing.T, stub, probe string) string {
 	t.Helper()
 	var fetches atomic.Int32
 	srv := openAnchorServer(t, &fetches)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var out string
 	chromedptest.MustDof(t, ctx, "chromedp: %v (placement did not run)", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), until(runtimeReady), chromedp.Evaluate[chromedp.Void](stub), chromedp.Evaluate[chromedp.Void](`document.getElementById('bell').click()`), until(`!!`+notesRoot+` && `+notesRoot+`.hasAttribute('data-cui-popover-side')`), chromedptest.EvalInto(probe, &out))
 	return out
@@ -555,7 +555,7 @@ func openStubbed(t *testing.T, stub, probe string) string {
 
 // A popover the browser refuses to raise (showPopover throws) drops the popover attribute, so it still draws in.
 func TestPopoverTheBrowserWillNotRaiseStillDraws(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	shown := openStubbed(t,
 		`HTMLElement.prototype.showPopover = function () { throw new DOMException('refused', 'InvalidStateError'); }`,
 		`(() => { const w = `+notesRoot+`; return w.hasAttribute('popover') ? 'kept the popover attribute' : getComputedStyle(w).display === 'none' ? 'not drawn' : 'drawn'; })()`)
@@ -566,7 +566,7 @@ func TestPopoverTheBrowserWillNotRaiseStillDraws(t *testing.T) {
 
 // A browser without the Popover API (no showPopover, and :popover-open an invalid selector) still gets the popover.
 func TestPopoverWithoutThePopoverAPIIsStillPlaced(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	state := openStubbed(t, `(() => {
 			delete HTMLElement.prototype.showPopover;
 			const m = Element.prototype.matches;
@@ -620,9 +620,9 @@ const sheetOpen = `document.getElementById('sheet').matches(':popover-open')`
 
 // A popover opened from a trigger in an open auto popover (the phone sheet) lives inside it, so a click in the.
 func TestPopoverInsideASheetStaysWithTheSheet(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := sheetAnchorServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var sheetAfterClick, focusInside bool
 	var parent string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), until(runtimeReady), chromedp.Evaluate[chromedp.Void](`document.getElementById('sheet').showPopover()`), chromedp.Click(chromedp.ID(`bell-in`)), until(notesRaised), chromedp.Click(chromedp.ID(`note-body`)), chromedp.Sleep(200*time.Millisecond), chromedptest.EvalInto(sheetOpen+` && `+notesRaised, &sheetAfterClick), chromedptest.EvalInto(``+notesRoot+`.contains(document.activeElement)`, &focusInside))
@@ -646,9 +646,9 @@ func TestPopoverInsideASheetStaysWithTheSheet(t *testing.T) {
 // A client navigation that swaps the trigger off the page closes the
 // popover it anchored, rather than leaving it over the new page.
 func TestNavigationAwayFromTheTriggerClosesThePopover(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := sheetAnchorServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), until(runtimeReady), chromedp.Click(chromedp.ID(`bell-main`)), until(notesRaised), chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/inbox')`), until(`!!document.getElementById('inbox')`))
 	if err := chromedp.Do(ctx, until(`!`+notesRoot+` || `+notesRoot+`.hasAttribute('hidden')`)); err != nil {
 		t.Fatal("the popover stayed open after a navigation took its trigger off the page")
@@ -657,9 +657,9 @@ func TestNavigationAwayFromTheTriggerClosesThePopover(t *testing.T) {
 
 // A sheet closed while its popover was still loading takes the popover with it: the popover finds its trigger in a.
 func TestPopoverOpenedAsItsSheetClosesStaysClosed(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := sheetAnchorServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var state string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), until(runtimeReady), chromedp.Evaluate[chromedp.Void](`(() => { const s = document.createElement('style');
 			s.textContent = '#sheet { transition: display 1s allow-discrete, overlay 1s allow-discrete; }';
@@ -683,9 +683,9 @@ func TestPopoverOpenedAsItsSheetClosesStaysClosed(t *testing.T) {
 
 // A widget dialog open inside the sheet keeps a popover opened from it: the widget runtime mounts the popover inside.
 func TestPopoverInADialogInsideASheetStaysLive(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := sheetAnchorServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var inDialog bool
 	var hit string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), until(runtimeReady), chromedp.Evaluate[chromedp.Void](`document.getElementById('sheet').showPopover()`), chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('sheetdlg')`), until(`!!document.querySelector('dialog[data-cui-widget="sheetdlg"]').open`), chromedp.Click(chromedp.ID(`bell-sheetdlg`)), until(notesRaised), chromedptest.EvalInto(`document.querySelector('dialog[data-cui-widget="sheetdlg"]').contains(`+notesRoot+`)`, &inDialog), chromedptest.EvalInto(onTop, &hit))
@@ -751,9 +751,9 @@ func sheetCacheServer(t *testing.T) *httptest.Server {
 
 // A popover moved into a sheet inside the cached slot is not saved with the page: following a link while it is open.
 func TestPopoverMovedIntoASheetIsNotCachedWithThePage(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := sheetCacheServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var state string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), until(runtimeReady), chromedp.Evaluate[chromedp.Void](`document.getElementById('msheet').showPopover()`), chromedp.Click(chromedp.ID(`bell-msheet`)), until(notesRaised+` && document.getElementById('msheet').contains(`+notesRoot+`)`), chromedp.Click(chromedp.ID(`goA`)), until(`!!document.getElementById('screen-a')`), chromedp.Evaluate[chromedp.Void](`history.back()`), until(`!!document.getElementById('bell-msheet')`), chromedp.Sleep(300*time.Millisecond), chromedptest.EvalInto(`(() => { const all = document.querySelectorAll('[data-cui-widget="notes"]'); const m = document.querySelector('main'); return [all.length, [...all].filter((n) => m.contains(n)).length, [...all].filter((n) => n.hasAttribute('popover')).length].join('|'); })()`, &state))
 	if state != "1|0|0" {
@@ -769,9 +769,9 @@ func TestPopoverMovedIntoASheetIsNotCachedWithThePage(t *testing.T) {
 
 // A navigation closes an open modal after the page it leaves is cached, so the cached trigger still says expanded;.
 func TestModalTriggerIsNotExpandedAfterBack(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := sheetCacheServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var state string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), until(runtimeReady), chromedp.Click(chromedp.ID(`open-pnl`)), until(`document.getElementById('open-pnl').getAttribute('aria-expanded') === 'true'`), chromedp.Click(chromedp.ID(`open-mdl`)), until(`!!document.querySelector('dialog[data-cui-widget="mdl"]')?.open && document.getElementById('open-mdl').getAttribute('aria-expanded') === 'true'`), chromedp.Click(chromedp.ID(`mdl-go`)), until(`!!document.getElementById('screen-a')`), chromedp.Evaluate[chromedp.Void](`history.back()`), until(`!!document.getElementById('open-mdl')`), chromedp.Sleep(300*time.Millisecond), chromedptest.EvalInto(`(() => { const d = document.querySelector('dialog[data-cui-widget="mdl"]');
 			const p = document.querySelector('[data-cui-widget="pnl"]');
@@ -784,9 +784,9 @@ func TestModalTriggerIsNotExpandedAfterBack(t *testing.T) {
 
 // A navigation that keeps the trigger on the page (shared chrome outside the swapped slot) keeps its popover open,.
 func TestPopoverWithItsTriggerInSharedChromeKeepsItsMarks(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := sheetCacheServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var marks string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), until(runtimeReady), chromedp.Click(chromedp.ID(`bell-hdr`)), until(notesRaised), chromedp.Click(chromedp.ID(`note-go`)), until(`!!document.getElementById('screen-a')`), chromedp.Sleep(300*time.Millisecond), chromedptest.EvalInto(`(() => { const b = document.getElementById('bell-hdr');
 			return [`+notesRaised+`, b.classList.contains('is-popover-trigger-active'), b.hasAttribute('data-cui-popover-trigger'), b.getAttribute('aria-expanded')].join('|'); })()`, &marks))
@@ -798,9 +798,9 @@ func TestPopoverWithItsTriggerInSharedChromeKeepsItsMarks(t *testing.T) {
 // A trigger the navigation fetched fresh arrives with no aria-expanded;
 // for a panel still open from the page before, the navigation says so.
 func TestFetchedTriggerOfAnOpenPanelSaysExpanded(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := sheetCacheServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var state string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/a"), chromedp.WaitVisible(chromedp.ID(`ready`)), until(runtimeReady), chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('pnl')`), until(`!!document.querySelector('[data-cui-widget="pnl"]') && !document.querySelector('[data-cui-widget="pnl"]').hidden`), chromedp.Click(chromedp.ID(`goHome`)), until(`!!document.getElementById('open-pnl')`), chromedp.Sleep(300*time.Millisecond), chromedptest.EvalInto(`(() => { const p = document.querySelector('[data-cui-widget="pnl"]');
 			return (p && !p.hidden ? 'open' : 'closed') + '|' + document.getElementById('open-pnl').getAttribute('aria-expanded'); })()`, &state))
@@ -888,7 +888,7 @@ func hoverEl(tab *e2eTab, id string) {
 }
 
 func TestHoverPrefetchServesClick(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base, requests := newPreloadURL(t)
 	tab := openTab(t, base+"/hub", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#hub-screen")
@@ -909,7 +909,7 @@ func TestHoverPrefetchServesClick(t *testing.T) {
 }
 
 func TestPrefetchedRedirectNotCached(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base, requests := newPreloadURL(t)
 	tab := openTab(t, base+"/hub", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#hub-screen")
@@ -927,7 +927,7 @@ func TestPrefetchedRedirectNotCached(t *testing.T) {
 }
 
 func TestInterceptedRouteNeverPrefetched(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base, requests := newPreloadURL(t)
 	tab := openTab(t, base+"/hub", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#hub-screen")
@@ -940,7 +940,7 @@ func TestInterceptedRouteNeverPrefetched(t *testing.T) {
 }
 
 func TestPrefetchTTLExpiryRefetches(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base, requests := newPreloadURL(t)
 	tab := openTab(t, base+"/hub", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#hub-screen")
@@ -956,7 +956,7 @@ func TestPrefetchTTLExpiryRefetches(t *testing.T) {
 }
 
 func TestInvalidateEvictsPrefetched(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base, requests := newPreloadURL(t)
 	tab := openTab(t, base+"/hub", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#hub-screen")
@@ -1018,7 +1018,7 @@ func (p *prefetchPriorities) seen(path string) chromedp.Action[chromedp.Void] {
 }
 
 func TestPrefetchPriorityFollowsIntent(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base, _ := newPreloadURL(t)
 	tab := openTab(t, "", chromedptest.Timeout(90*time.Second))
 	prio := listenPrefetchPriorities(tab.ctx)
@@ -1042,7 +1042,7 @@ func TestPrefetchPriorityFollowsIntent(t *testing.T) {
 }
 
 func TestPollFetchIsLowPriority(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := newRuntimeSite(t,
 		pageRoute("/", `<div id="region" data-cui-poll="5s" data-cui-poll-src="/fresh">stale</div>`),
 		htmlRoute("/fresh", `<span>fresh</span>`),
@@ -1108,7 +1108,7 @@ func (s *stateRequests) await(want int, every time.Duration, fail func(int, erro
 }
 
 func TestWidgetPollFetchIsLowPriority(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	const widgetHTML = `<div class="cui-widget cui-pos-bottom-right" data-cui-widget="poller" role="status"><span data-cui-signal="count">0</span></div>`
 	base := newRuntimeSite(t,
 		pageRoute("/", widgetHTML),
@@ -1140,7 +1140,7 @@ func TestWidgetPollFetchIsLowPriority(t *testing.T) {
 }
 
 func TestPrefetchRetriesAfterFailedFetch(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	mod, ok := Module("widgetfocus")
 	if !ok {
 		t.Fatal("widgetfocus module not embedded")
@@ -1174,7 +1174,7 @@ func TestPrefetchRetriesAfterFailedFetch(t *testing.T) {
 }
 
 func TestPrefetchDecodesEncodedSwapKey(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, tc := range []struct {
 		name, side string
 		outlet     bool
@@ -1238,7 +1238,7 @@ func prefetchEncodedSwapKeyCase(t *testing.T, side string, outlet bool) {
 }
 
 func TestInflightPrefetchInvalidated(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var version atomic.Int64
 	version.Store(1)
 	arrived, release := make(chan struct{}, 1), make(chan struct{})
@@ -1289,7 +1289,7 @@ func TestInflightPrefetchInvalidated(t *testing.T) {
 }
 
 func TestHoverPrefetchKeepsQuery(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var mu sync.Mutex
 	var detail []string
 	const routesJSON = `[{"path":"/hub","layouts":["l:site"]},{"path":"/detail","layouts":["l:site"],"preload":"hover"}]`
@@ -1324,7 +1324,7 @@ func TestHoverPrefetchKeepsQuery(t *testing.T) {
 }
 
 func TestPrefetchDroppedAtSessionEnd(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, tc := range []struct {
 		name, expiresIn string
 		bodyDelay, wait time.Duration
@@ -1391,7 +1391,7 @@ func clickAfterPrefetch(t *testing.T, expiresIn string, bodyDelay, wait time.Dur
 func TestVisiblePreloadDropsDetachedLinks(t *testing.T) {
 	t.Parallel()
 	base, _ := newPreloadURL(t)
-	tab := openTab(t, "")
+	tab := &e2eTab{t: t, ctx: chromedptest.Context(t)}
 	tab.do(
 		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 			_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `

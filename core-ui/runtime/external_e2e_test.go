@@ -95,7 +95,7 @@ var sumWASM = []byte{
 }
 
 func TestComputeMarkerPreloads(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	got := runtime.NeededModules(`<div data-cui-compute></div>`)
 	if want := []string{"compute"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("NeededModules=%v want %v", got, want)
@@ -103,9 +103,9 @@ func TestComputeMarkerPreloads(t *testing.T) {
 }
 
 func TestComputeTaskRoundTrip(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := startComputeServer(t)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var raw string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(base+"/"), chromedp.Poll[chromedp.Void](`window.__gofastr && window.__gofastr.compute`), chromedp.Evaluate[chromedp.Void](`window.__computeRoundTrip = 'pending'; (async function () {
   var c = window.__gofastr.compute;
@@ -142,9 +142,9 @@ func TestComputeTaskRoundTrip(t *testing.T) {
 }
 
 func TestComputeTaskRejects(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := startComputeServer(t)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var raw string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(base+"/"), chromedp.Poll[chromedp.Void](`window.__gofastr && window.__gofastr.compute`), chromedp.Evaluate[chromedp.Void](`window.__computeRejects = 'pending'; (async function () {
   var c = window.__gofastr.compute;
@@ -176,9 +176,9 @@ func TestComputeTaskRejects(t *testing.T) {
 }
 
 func TestComputeModuleProgressEventsTransferAndTimeouts(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := startComputeServer(t)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var raw string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(base+"/"), chromedp.Poll[chromedp.Void](`window.__gofastr && window.__gofastr.compute`), chromedp.Evaluate[chromedp.Void](`window.__computeExt = 'pending'; (async function () {
   const c = window.__gofastr.compute;
@@ -491,12 +491,12 @@ func newEnvelopeApplyRig(t *testing.T, markers string) *envelopeApplyRig {
 
 // TestNestedTargetsFullLoads: an envelope whose fills address two NESTED regions — the outer area cell contains.
 func TestNestedTargetsFullLoads(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	rig := newEnvelopeApplyRig(t, `<div data-cui-area="l:site~wrap" id="wrap"><div data-cui-outlet="l:site#aside" id="aside">HOME-ASIDE</div></div>`)
 	rig.envelope = `<template data-cui-fill="l:site">A-CONTENT</template>` +
 		`<template data-cui-fill="l:site~wrap"><div data-cui-outlet="l:site#aside" id="aside">WRAP-OUTER</div></template>` +
 		`<template data-cui-fill="l:site#aside">INNER-ASIDE</template>`
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 
 	var mainTxt, asideTxt string
 	chromedptest.MustDof(t, ctx, "run", chromedp.Navigate(rig.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`goA`)), chromedp.Click(chromedp.ID(`goA`)), chromedp.Sleep(500*time.Millisecond), chromedptest.EvalInto(`document.getElementById('main')?.textContent || ''`, &mainTxt), chromedptest.EvalInto(`document.getElementById('aside')?.textContent || ''`, &asideTxt))
@@ -516,11 +516,11 @@ func TestNestedTargetsFullLoads(t *testing.T) {
 
 // TestEnvelopeMissingTargetFullLoads: an envelope whose fills name an address no DOM holds (l:site#ghost) is a.
 func TestEnvelopeMissingTargetFullLoads(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	rig := newEnvelopeApplyRig(t, `<div data-cui-outlet="l:site#aside" id="aside">HOME-ASIDE</div>`)
 	rig.envelope = `<template data-cui-fill="l:site">A-CONTENT</template>` +
 		`<template data-cui-fill="l:site#ghost">GHOST</template>`
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 
 	var mainTxt, asideTxt string
 	chromedptest.MustDof(t, ctx, "run", chromedp.Navigate(rig.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`goA`)), chromedp.Click(chromedp.ID(`goA`)), chromedp.Sleep(500*time.Millisecond), chromedptest.EvalInto(`document.getElementById('main')?.textContent || ''`, &mainTxt), chromedptest.EvalInto(`document.getElementById('aside')?.textContent || ''`, &asideTxt))
@@ -537,11 +537,11 @@ func TestEnvelopeMissingTargetFullLoads(t *testing.T) {
 
 // TestEnvelopeScriptsDoNotRun: a fill's bytes are markup, not code — parsed into the inert detached template and.
 func TestEnvelopeScriptsDoNotRun(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	rig := newEnvelopeApplyRig(t, `<div data-cui-outlet="l:site#aside" id="aside">HOME-ASIDE</div>`)
 	rig.envelope = `<template data-cui-fill="l:site">A-CONTENT</template>` +
 		`<template data-cui-fill="l:site#aside"><script>window.__pwned=1</script><img onerror="window.__imgPwned=1"><span id="fill-body">FILL</span></template>`
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 
 	var pwned, imgPwned, hasScript bool
 	chromedptest.MustDof(t, ctx, "run", chromedp.Navigate(rig.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`goA`)), chromedp.Click(chromedp.ID(`goA`)), chromedp.WaitVisible(chromedp.ID(`fill-body`)), chromedp.Sleep(300*time.Millisecond), chromedptest.EvalInto(`window.__pwned === undefined`, &pwned), chromedptest.EvalInto(`window.__imgPwned === undefined`, &imgPwned), chromedptest.EvalInto(`!!document.querySelector('#aside script')`, &hasScript))
@@ -634,9 +634,9 @@ func leaveCaptureServer(t *testing.T, outlet ...bool) *httptest.Server {
 }
 
 func TestLeaveCaptureScrubsOutletRPC(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	server := leaveCaptureServer(t, true)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var state string
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(server.URL), chromedp.WaitVisible(chromedp.ID(`rb`)), chromedp.Click(chromedp.ID(`rb`)), chromedp.Poll[chromedp.Void](`document.getElementById('rb').classList.contains('cui-loading')`), chromedp.Click(chromedp.ID(`goA`)), chromedp.WaitVisible(chromedp.ID(`screen-a`)), chromedp.Evaluate[chromedp.Void](`history.back(); true`), chromedp.WaitVisible(chromedp.ID(`screen-home`)), chromedp.Sleep(2100*time.Millisecond), chromedptest.EvalInto(`(() => {const button=document.getElementById('rb');return JSON.stringify({disabled:button.disabled,busy:button.getAttribute('aria-busy'),loading:button.classList.contains('cui-loading')});})()`, &state))
 	if state != `{"disabled":false,"busy":null,"loading":false}` {
@@ -646,9 +646,9 @@ func TestLeaveCaptureScrubsOutletRPC(t *testing.T) {
 
 // TestLeaveCaptureDropsInFlightState: leaving a page while an rpc is in flight captured the live markup with the.
 func TestLeaveCaptureDropsInFlightState(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := leaveCaptureServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 
 	var state string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`rb`)), chromedp.Sleep(500*time.Millisecond), chromedp.Click(chromedp.ID(`rb`)), chromedp.Sleep(200*time.Millisecond), chromedp.Click(chromedp.ID(`goA`)), chromedp.WaitVisible(chromedp.ID(`screen-a`)), chromedp.Evaluate[chromedp.Void](`history.back(); true`), chromedp.WaitVisible(chromedp.ID(`rb`)), chromedp.Sleep(3*time.Second), chromedptest.EvalInto(`(() => {
@@ -671,7 +671,7 @@ type addressAside struct{}
 func (*addressAside) Render() render.HTML { return render.Text("READY-ASIDE") }
 
 func TestDeferredParamUsesServerAddress(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, param := range []string{"{project}", ":project"} {
 		t.Run(param, func(t *testing.T) {
 			server, parts := addressServer(t, param)
@@ -738,7 +738,7 @@ func addressServer(t *testing.T, param string) (*httptest.Server, chan addressPa
 
 // deferredAddressFollows navigates from the project page at path to its detail page and checks the deferred part and.
 func deferredAddressFollows(t *testing.T, server *httptest.Server, parts chan addressPart, projectPath, value string) {
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	path := projectPath + "/detail"
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(server.URL+projectPath), chromedp.Evaluate[chromedp.Void](`window.__gofastr.loadModule('envelope')`), chromedp.Poll[chromedp.Void](`!!window.__gofastr?._navHooks?.envelope`, chromedp.WithPollingTimeout(5*time.Second)), chromedp.Evaluate[chromedp.Void](`window.stamp=1;window.naved='';window.filled=[];window.addEventListener('gofastr:navigate',()=>window.naved=location.pathname);window.addEventListener('gofastr:fill',event=>window.filled.push(event.detail.addr))`), chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate(`+strconv.Quote(path)+`)`))
 	want := "g:/projects/" + value + "/:project"
@@ -844,9 +844,9 @@ func envelopeSeedServer(t *testing.T) *httptest.Server {
 
 // A cache replay through the envelope navigator restores the page's page-scoped signals, not only its route.* keys.
 func TestEnvelopeReplayRestoresPageSignals(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := envelopeSeedServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	qty := func(dst *string) chromedp.Action[chromedp.Void] {
 		return chromedptest.EvalInto(`String(__gofastr.getSignal('quantity'))`, dst)
 	}
@@ -875,9 +875,9 @@ func TestEnvelopeReplayRestoresPageSignals(t *testing.T) {
 
 // A fill and a cache replay through the envelope navigator paint the stored global into the markup they bring.
 func TestEnvelopeSwapShowsStoredGlobal(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := envelopeSeedServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var onA, back string
 	var soft bool
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`screen-home`)), chromedp.Sleep(500*time.Millisecond), chromedp.Evaluate[chromedp.Void](`window.__softMark = 1; __gofastr.setSignal('cart', 3); true`), chromedp.Click(chromedp.ID(`goA`)), chromedp.WaitVisible(chromedp.ID(`screen-a`)), chromedptest.Into(&onA, chromedp.Text(chromedp.ID(`a-cart`))), chromedp.Evaluate[chromedp.Void](`__gofastr.setSignal('cart', 4); history.back(); true`), chromedp.WaitVisible(chromedp.ID(`screen-home`)), chromedp.Sleep(200*time.Millisecond), chromedptest.Into(&back, chromedp.Text(chromedp.ID(`home-cart`))), chromedptest.EvalInto(`window.__softMark === 1`, &soft))
@@ -893,9 +893,9 @@ func TestEnvelopeSwapShowsStoredGlobal(t *testing.T) {
 }
 
 func TestEnvelopeSeedsPrototypeNamedGlobals(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := envelopeSeedServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	type snapshot struct {
 		Name, Value, Text string
 		Own, Global       bool
@@ -958,9 +958,9 @@ func assertEnvelopePagePrototypeKeys(t *testing.T, ctx context.Context, baseURL 
 
 // A page whose cache entry was invalidated while it was live still leaves with its own page-scoped seed.
 func TestInvalidatedPageKeepsSeed(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := envelopeSeedServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var back, fwd string
 	var soft bool
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`screen-home`)), chromedp.Sleep(500*time.Millisecond), chromedp.Evaluate[chromedp.Void](`window.__softMark = 1; true`), chromedp.Click(chromedp.ID(`goA`)), chromedp.WaitVisible(chromedp.ID(`screen-a`)), chromedp.Sleep(200*time.Millisecond), chromedp.Evaluate[chromedp.Void](`__gofastr.invalidate('/a'); true`), chromedp.Evaluate[chromedp.Void](`history.back(); true`), chromedp.WaitVisible(chromedp.ID(`screen-home`)), chromedp.Sleep(200*time.Millisecond), chromedptest.EvalInto(`String(__gofastr.getSignal('quantity'))`, &back), chromedp.Evaluate[chromedp.Void](`history.forward(); true`), chromedp.WaitVisible(chromedp.ID(`screen-a`)), chromedp.Sleep(200*time.Millisecond), chromedptest.EvalInto(`String(__gofastr.getSignal('quantity'))`, &fwd), chromedptest.EvalInto(`window.__softMark === 1`, &soft))
@@ -977,10 +977,10 @@ func TestInvalidatedPageKeepsSeed(t *testing.T) {
 
 // A plain partial (no envelope) the envelope navigator applied keeps its seed when the page is re-captured on leave.
 func TestEnvelopePlainPartialKeepsSeed(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := plainPartialSeedServer(t)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var onP, home1, replayP string
 	var soft bool
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`screen-home`)), chromedp.Sleep(500*time.Millisecond), chromedp.Evaluate[chromedp.Void](`window.__softMark = 1; true`), chromedp.Click(chromedp.ID(`goP`)), chromedp.WaitVisible(chromedp.ID(`screen-p`)), chromedp.Sleep(200*time.Millisecond), chromedptest.EvalInto(`String(__gofastr.getSignal('quantity'))`, &onP), chromedp.Evaluate[chromedp.Void](`history.back(); true`), chromedp.WaitVisible(chromedp.ID(`screen-home`)), chromedp.Sleep(200*time.Millisecond), chromedptest.EvalInto(`String(__gofastr.getSignal('quantity'))`, &home1), chromedp.Evaluate[chromedp.Void](`history.forward(); true`), chromedp.WaitVisible(chromedp.ID(`screen-p`)), chromedp.Sleep(200*time.Millisecond), chromedptest.EvalInto(`String(__gofastr.getSignal('quantity'))`, &replayP), chromedp.Evaluate[chromedp.Void](`__gofastr.invalidate('*'); true`), chromedp.Click(chromedp.ID(`goHome`)), chromedp.WaitVisible(chromedp.ID(`screen-home`)), chromedp.Sleep(200*time.Millisecond), chromedptest.EvalInto(`window.__softMark === 1`, &soft))
@@ -1054,7 +1054,7 @@ func plainPartialSeedServer(t *testing.T) *httptest.Server {
 
 // A whole document the envelope navigator swaps in applies its page-scoped seed: the cross-chain swap (/c) folded.
 func TestEnvelopeDocSwapAppliesPageSignals(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := envelopeSeedServer(t)
 	for _, tc := range []struct{ link, screen, want string }{
 		{"#goC", "#screen-c", "7"},
@@ -1067,7 +1067,7 @@ func TestEnvelopeDocSwapAppliesPageSignals(t *testing.T) {
 
 // docSwapAppliesSeed follows link from the boot page to the swapped-in document showing screen and checks its.
 func docSwapAppliesSeed(t *testing.T, srv *httptest.Server, link, screen, want string) {
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var qty, back, cart string
 	var soft bool
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`screen-home`)), chromedp.Sleep(500*time.Millisecond), chromedp.Evaluate[chromedp.Void](`window.__softMark = 1; __gofastr.setSignal('cart', 3); true`), chromedp.Click(chromedp.CSS(link)), chromedp.WaitVisible(chromedp.CSS(screen)), chromedp.Sleep(200*time.Millisecond), chromedptest.EvalInto(`String(__gofastr.getSignal('quantity'))`, &qty), chromedptest.EvalInto(`String(__gofastr.getSignal('cart'))`, &cart), chromedptest.EvalInto(`window.__softMark === 1`, &soft), chromedp.Evaluate[chromedp.Void](`history.back(); true`), chromedp.WaitVisible(chromedp.ID(`screen-home`)), chromedp.Evaluate[chromedp.Void](`history.forward(); true`), chromedp.WaitVisible(chromedp.CSS(screen)), chromedp.Sleep(200*time.Millisecond), chromedptest.EvalInto(`String(__gofastr.getSignal('quantity'))`, &back))
@@ -1087,9 +1087,9 @@ func docSwapAppliesSeed(t *testing.T, srv *httptest.Server, link, screen, want s
 
 // The entry a cross-chain swap caches holds the document's seed, so a Back inside the new chain replays it: /c's.
 func TestEnvelopeCrossChainEntryKeepsSeed(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := envelopeSeedServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var onC2, back string
 	var soft bool
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`screen-home`)), chromedp.Sleep(500*time.Millisecond), chromedp.Evaluate[chromedp.Void](`window.__softMark = 1; true`), chromedp.Click(chromedp.ID(`goC`)), chromedp.WaitVisible(chromedp.ID(`screen-c`)), chromedp.Sleep(200*time.Millisecond), chromedp.Click(chromedp.ID(`goC2`)), chromedp.WaitVisible(chromedp.ID(`screen-c2`)), chromedp.Sleep(200*time.Millisecond), chromedptest.EvalInto(`String(__gofastr.getSignal('quantity'))`, &onC2), chromedp.Evaluate[chromedp.Void](`history.back(); true`), chromedp.WaitVisible(chromedp.ID(`screen-c`)), chromedp.Sleep(200*time.Millisecond), chromedptest.EvalInto(`String(__gofastr.getSignal('quantity'))`, &back), chromedptest.EvalInto(`window.__softMark === 1`, &soft))
@@ -1195,9 +1195,9 @@ func nestedBackServer(t *testing.T) *httptest.Server {
 
 // Back to the first page of a visit keeps a shared nested layout's DOM (2026-10-27 bug bash R17).
 func TestPlainBackKeepsSharedNestedLayout(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := nestedBackServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var screen, typed, desc, qtyB, qtyBack string
 	var same, soft bool
 	var layers int
@@ -1284,7 +1284,7 @@ func nonHTMLServer(t *testing.T, envelope bool) *httptest.Server {
 }
 
 func TestNavAcceptsMixedCaseHTMLAnswer(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, envelope := range []bool{false, true} {
 		t.Run(fmt.Sprintf("envelope=%v", envelope), func(t *testing.T) { navAcceptsMixedCaseHTML(t, envelope) })
 	}
@@ -1294,7 +1294,7 @@ func TestNavAcceptsMixedCaseHTMLAnswer(t *testing.T) {
 // through the envelope navigator when envelope.
 func navAcceptsMixedCaseHTML(t *testing.T, envelope bool) {
 	srv := nonHTMLServer(t, envelope)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second), chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.CSS("#screen-home")))
 	if envelope {
 		chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`void window.__gofastr.loadModule('envelope')`))
@@ -1331,7 +1331,7 @@ func TestEnvelopeFallsBackWithoutNavCore(t *testing.T) {
 
 // A 200 answer that is not HTML (2026-10-27 bug bash W4: a docs site's raw-markdown route under its catch-all) is.
 func TestNavRefusesNonHTMLAnswer(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	cases := []nonHTMLCase{
 		{"", "#goRaw", "screen-home", "HOME", "/"},
 		{"", "#goRawX", "screen-home", "HOME", "/"},
@@ -1350,7 +1350,7 @@ func TestNavRefusesNonHTMLAnswer(t *testing.T) {
 type nonHTMLCase struct{ via, link, keep, text, at string }
 
 func navRefusesNonHTML(t *testing.T, srv *httptest.Server, c nonHTMLCase) {
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	acts := []chromedp.Action[chromedp.Void]{
 		chromedp.Navigate(srv.URL + "/"),
 		chromedp.WaitVisible(chromedp.ID(`screen-home`)),
@@ -1388,9 +1388,9 @@ func TestRegisteredBehaviourRowsAreServable(t *testing.T) {
 
 // The anchor store holds 50 pages.
 func TestScrollAnchorsEvictOldest(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := leaveCaptureServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	seed := `(() => { const o = {'/': {a: null, e: {}}}; for (let i = 0; i < 49; i++) o['/z' + String(i).padStart(2, '0')] = {a: null, e: {}};
 		sessionStorage.setItem('gofastr:anchors', JSON.stringify(o)); return true; })()`
 	var kept string

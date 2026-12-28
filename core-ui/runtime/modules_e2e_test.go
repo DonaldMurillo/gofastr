@@ -31,7 +31,7 @@ import (
 
 // A browser that refuses Web Storage (blocked site data, some private modes, a sandboxed frame) makes every.
 func TestColorSchemeToggleWorksWithStorageBlocked(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := ColorSchemeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +42,7 @@ Object.defineProperty(window, 'localStorage', { configurable: true, get() { thro
 </script><script>`+js+`</script></head><body>Theme</body></html>`)
 	}))
 	defer srv.Close()
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 	var scheme, got, theme, themeGot string
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL), chromedp.Evaluate[chromedp.Void](`__gofastr_colorScheme.set(document.documentElement.dataset.colorScheme === 'dark' ? 'light' : 'dark'); 0`), chromedptest.EvalInto(`document.documentElement.dataset.colorScheme`, &scheme), chromedptest.EvalInto(`__gofastr_colorScheme.get()`, &got), chromedptest.EvalInto(`__gofastr_theme.set('cui-theme-abc'); [...document.documentElement.classList].join(' ')`, &theme), chromedptest.EvalInto(`__gofastr_theme.get()`, &themeGot))
 	if got != scheme {
@@ -59,7 +59,7 @@ Object.defineProperty(window, 'localStorage', { configurable: true, get() { thro
 }
 
 func TestColorSchemeAndThemeFollowOtherTabs(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := ColorSchemeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +68,7 @@ func TestColorSchemeAndThemeFollowOtherTabs(t *testing.T) {
 		fmt.Fprint(w, "<!doctype html><html><head><script>"+js+"</script></head><body>Theme</body></html>")
 	}))
 	defer srv.Close()
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL), chromedp.Evaluate[chromedp.Void](`__gofastr_colorScheme.set('light')`))
 	other, cancel := chromedp.NewContext(ctx)
 	defer cancel()
@@ -80,7 +80,7 @@ func TestColorSchemeAndThemeFollowOtherTabs(t *testing.T) {
 
 // desktop.available is the boolean the d.ts and the docs promise: false in a plain browser, so a truthiness guard.
 func TestDesktopAvailableIsABoolean(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	module, ok := Module("desktop")
 	if !ok {
 		t.Fatal("desktop module not embedded")
@@ -93,7 +93,7 @@ func TestDesktopAvailableIsABoolean(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp navigate", chromedp.Navigate(server.URL))
 	var plain, marked string
 	chromedptest.MustDof(t, ctx, "chromedp evaluate", chromedptest.EvalInto(`typeof __gofastr.desktop.available + ':' + __gofastr.desktop.available + ':' + (__gofastr.desktop.available ? 'guarded-in' : 'guarded-out')`, &plain), chromedptest.EvalInto(`window.__gofastr_desktop = {}; typeof __gofastr.desktop.available + ':' + __gofastr.desktop.available`, &marked))
@@ -106,7 +106,7 @@ func TestDesktopAvailableIsABoolean(t *testing.T) {
 }
 
 func TestDesktopStartDragUsesWebView2Channel(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	module, ok := Module("desktop")
 	if !ok {
 		t.Fatal("desktop module not embedded")
@@ -121,7 +121,7 @@ func TestDesktopStartDragUsesWebView2Channel(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp navigate", chromedp.Navigate(server.URL))
 	var got string
 	chromedptest.MustDof(t, ctx, "chromedp evaluate", chromedptest.EvalInto(`window.__dragMessages[0]`, &got))
@@ -132,7 +132,7 @@ func TestDesktopStartDragUsesWebView2Channel(t *testing.T) {
 
 // A drag region may be a whole card holding controls.
 func TestWindowDragSkipsControlsAndRightClick(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	module, ok := Module("desktop")
 	if !ok {
 		t.Fatal("desktop module not embedded")
@@ -153,7 +153,7 @@ func TestWindowDragSkipsControlsAndRightClick(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp navigate", chromedp.Navigate(server.URL))
 	press := func(id string, button int) int {
 		t.Helper()
@@ -182,7 +182,7 @@ func TestWindowDragSkipsControlsAndRightClick(t *testing.T) {
 }
 
 func TestDropdownEscapeRestoresPanelFocusWithoutStealingOtherDismissals(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 
 	dropdownJS, ok := Module("dropdown")
 	if !ok {
@@ -216,7 +216,7 @@ func TestDropdownEscapeRestoresPanelFocusWithoutStealingOtherDismissals(t *testi
 
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var result map[string]any
 	chromedptest.MustDof(t, ctx, "modal precedence", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`nested-two`)), chromedp.Sleep(300*time.Millisecond), chromedp.Evaluate[chromedp.Void](`window.__gofastr._modalStack = ['modal']; document.getElementById('nested-two').focus()`), chromedp.KeyEvent("\x1b"), chromedp.Sleep(50*time.Millisecond), chromedptest.EvalInto(`({
@@ -259,7 +259,7 @@ func TestDropdownEscapeRestoresPanelFocusWithoutStealingOtherDismissals(t *testi
 }
 
 func TestNestedDropdownKeepsAncestors(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := startPollServer(t, `<!doctype html><html><head><title>Nested menus</title></head><body>
 <div data-cui-dropdown-wrap><button id="outer" data-cui-dropdown>Outer</button><div id="outer-panel" data-cui-dropdown-panel hidden>
   <div data-cui-dropdown-wrap><button id="middle" data-cui-dropdown>Middle</button><div id="middle-panel" data-cui-dropdown-panel hidden>
@@ -268,7 +268,7 @@ func TestNestedDropdownKeepsAncestors(t *testing.T) {
   </div></div>
 </div></div>
 <button id="outside">Outside</button><script src="/__gofastr/runtime.js"></script></body></html>`, nil)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(base), chromedp.Poll[chromedp.Void](`window.__gofastr?.loadedModules?.dropdown`), chromedp.Click(chromedp.ID(`outer`)), chromedp.Click(chromedp.ID(`middle`)), chromedp.Evaluate[chromedp.Void](`document.getElementById('inner').firstElementChild.click()`))
 	var state string
 	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`['outer','middle','inner'].map(id => document.getElementById(id).getAttribute('aria-expanded') + ':' + !document.getElementById(id+'-panel').hidden).join('|')`, &state))
@@ -293,7 +293,7 @@ func TestNestedDropdownKeepsAncestors(t *testing.T) {
 
 // TestFanout_ProducerUpdatesConsumersWithoutPerConsumerRequests is the headline proof of the store primitive: one.
 func TestFanout_ProducerUpdatesConsumersWithoutPerConsumerRequests(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 
 	var renameHits, unexpectedHits int64
 	var unexpectedMu sync.Mutex
@@ -339,7 +339,7 @@ func TestFanout_ProducerUpdatesConsumersWithoutPerConsumerRequests(t *testing.T)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var c1Before, c2Before, c1After, c2After string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedptest.Into(&c1Before, chromedp.Text(chromedp.ID(`c1`))), chromedptest.Into(&c2Before, chromedp.Text(chromedp.ID(`c2`))), chromedp.Click(chromedp.ID(`producer`)), chromedp.Poll[chromedp.Void](`document.getElementById('c1').textContent === 'NewCo'`), chromedptest.Into(&c1After, chromedp.Text(chromedp.ID(`c1`))), chromedptest.Into(&c2After, chromedp.Text(chromedp.ID(`c2`))))
@@ -362,7 +362,7 @@ func TestFanout_ProducerUpdatesConsumersWithoutPerConsumerRequests(t *testing.T)
 }
 
 func TestHelpersLoadWithoutWidgets(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	cases := map[string]string{
 		"fill":                   `<input id="target"><button data-cui-fill-input="#target">Fill</button>`,
 		"elapsed":                `<span data-cui-tick-elapsed="1"></span>`,
@@ -396,7 +396,7 @@ func helpersLoadOnDemand(t *testing.T, name, markup, body string, inserted bool)
 		t.Error("server preloads omit the helper module")
 	}
 	url := widgetHelpersServer(t, body)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(url),
 		chromedp.Poll[chromedp.Void](`typeof window.__gofastr?.loadModule === 'function'`),
@@ -451,7 +451,7 @@ func helpersFollowValidity(t *testing.T, ctx context.Context, name string) {
 
 // An unmarked control inserted into a form the helper already wired takes part at once: a submitter starts disabled.
 func TestValidityTracksInsertedControls(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	cases := map[string]struct{ body, insert, want string }{
 		"submitter":          {`<form id="vf" data-cui-disable-when-invalid><input required><button>Save</button></form>`, `document.getElementById('vf').insertAdjacentHTML('beforeend', '<button id="late">Again</button>')`, `document.getElementById('late').disabled`},
 		"external-submitter": {`<form id="vf" data-cui-disable-when-invalid><input required><button>Save</button></form>`, `document.querySelector('main').insertAdjacentHTML('beforeend', '<input id="late" type="image" form="vf" alt="Again">')`, `document.getElementById('late').disabled`},
@@ -459,7 +459,7 @@ func TestValidityTracksInsertedControls(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			ctx := chromedptest.Context(t)
+			ctx := chromedptest.Context(t, chromedptest.Reusable())
 			chromedptest.MustDof(t, ctx, "inserted control did not follow form validity", chromedp.Navigate(widgetHelpersServer(t, tc.body)), chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.widgethelpers`, chromedp.WithPollingTimeout(2*time.Second)), chromedp.Sleep(100*time.Millisecond), chromedp.Evaluate[chromedp.Void](tc.insert), chromedp.Poll[chromedp.Void](tc.want, chromedp.WithPollingTimeout(2*time.Second)))
 		})
 	}
@@ -467,7 +467,7 @@ func TestValidityTracksInsertedControls(t *testing.T) {
 
 // TestHostTransportCarriesRequests: a transport installed after boot carries the client navigation and the RPC form.
 func TestHostTransportCarriesRequests(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 
 	var (
 		mu   sync.Mutex
@@ -817,7 +817,7 @@ func TestLightbox_MultiInstanceNoCrossTalk(t *testing.T) {
 </body></html>`, block)
 	base := startPollServer(t, page, nil)
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var lbCall string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(base+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Evaluate[chromedp.Void](`window.__gofastr._signals=window.__gofastr._signals||{}; window.__gofastr._signals.group={value:'grpB'}; window.__gofastr._signals.src={value:'img1.jpg'};`), chromedp.Poll[chromedp.Void](`!!(window.__gofastr&&window.__gofastr.lightbox&&window.__gofastr.lightbox.rescan)`, chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)), chromedp.Poll[chromedp.Void](`!!(window.__gofastr&&window.__gofastr.loadedModules&&window.__gofastr.loadedModules.widgets)`, chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)), chromedp.Evaluate[chromedp.Void](`window.__lbCall='';window.__gofastr.openWidget=function(name,opts){window.__lbCall=name+':'+(((opts&&opts.params)||{}).src||'');};`), chromedp.Click(chromedp.ID(`bNext`)), chromedp.Sleep(500*time.Millisecond), chromedptest.EvalInto(`window.__lbCall`, &lbCall))
 	if lbCall != "lbB:img2.jpg" {
@@ -1237,7 +1237,7 @@ func TestDeferredMarkerPageBootLoadsEnvelope(t *testing.T) {
 
 // A lazily-mounted widget's chrome is appended to <body> as a single root element that itself carries the module marker (e.g.
 func TestModuleLoadsForRootMarkerNode(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 
 	mod, ok := Module("dragdismiss")
 	if !ok {
@@ -1261,7 +1261,7 @@ func TestModuleLoadsForRootMarkerNode(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var loaded bool
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Evaluate[chromedp.Void](`(() => {
@@ -1280,7 +1280,7 @@ func TestModuleLoadsForRootMarkerNode(t *testing.T) {
 
 // The reveal module loads after first paint (it is demand-loaded off its marker once the document has parsed).
 func TestRevealDoesNotHidePaintedContent(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	page := `<!doctype html><html><head><script>
 window.__hid = [];
 // A record whose OLD class list held cui-hidden proves the element was
@@ -1294,7 +1294,7 @@ new MutationObserver((ms) => { for (const m of ms) if ((m.oldValue || '').split(
 <script src="/__gofastr/runtime.js"></script>
 </body></html>`
 	url := startPollServer(t, page, nil)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 	var hid []string
 	var heroClass, belowClass, insertedClass string
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(url+"/"), chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.reveal)`), chromedptest.EvalInto(`window.__hid`, &hid), chromedptest.EvalInto(`document.getElementById('hero').className`, &heroClass), chromedptest.EvalInto(`document.getElementById('below').className`, &belowClass))
@@ -1324,6 +1324,7 @@ new MutationObserver((ms) => { for (const m of ms) if ((m.oldValue || '').split(
 
 // A reveal section captured before it scrolled into view comes back from the live-DOM cache as a copy of its hidden markup.
 func TestRevealReplayedSectionReveals(t *testing.T) {
+	chromedptest.Parallel(t)
 
 	mux := http.NewServeMux()
 	mountCoreJS(t, mux)
@@ -1350,7 +1351,7 @@ func TestRevealReplayedSectionReveals(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)))
 	if !pollTrue(ctx, `window.__ready === true && document.getElementById('sec').classList.contains('cui-hidden')`) {
 		t.Fatal("the reveal module never hid the below-the-fold section")
@@ -1380,7 +1381,7 @@ var (
 
 // A phrase the catalog check accepts must read the same from the browser's say() as from Phrase.Text: i18n.Fill.
 func TestRuntimeSayFillsLikeGo(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	catalog := i18n.NewMapCatalog()
 	catalog.Set("fr", sayFillCanonical.Key(), i18n.Message{Text: "Bonjour, {{name}} !"})
 	catalog.Set("fr", sayFillSpaced.Key(), i18n.Message{Text: "Bonjour, {{ name }} !"})
@@ -1419,7 +1420,7 @@ func TestRuntimeSayFillsLikeGo(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	browser := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	browser := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var got []string
 	chromedptest.MustDof(t, browser, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`m`)), chromedptest.EvalInto(`(`+string(callJSON)+`).map((call) => __gofastr.say(call.key, call.en, `+string(paramJSON)+`))`, &got))
 	if len(got) != len(want) {
@@ -1435,7 +1436,7 @@ func TestRuntimeSayFillsLikeGo(t *testing.T) {
 // A demand module's re-scan after SPA navigation must bind swapped-in elements before the user can click them.
 func TestNavSwappedElementsBindWithoutAFrame(t *testing.T) {
 	srv := invalidationSrv(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	steps := []chromedp.Action[chromedp.Void]{
 		chromedp.Navigate(srv.URL + "/"),
@@ -1479,7 +1480,7 @@ func widgetConfirmerCatalog() string {
 
 // TestWidgetRPC_ConfirmHonored: inside a widget, a data-cui-confirm button MUST call window.confirm and ABORT on cancel.
 func TestWidgetRPC_ConfirmHonored(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var mu sync.Mutex
 	delHits := 0
 
@@ -1502,7 +1503,7 @@ func TestWidgetRPC_ConfirmHonored(t *testing.T) {
 		},
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var confirmCalls int
 
 	// --- cancel: confirm returns false → RPC MUST NOT fire ---
@@ -1529,7 +1530,7 @@ func TestWidgetRPC_ConfirmHonored(t *testing.T) {
 
 // TestWidgetRPC_GetFormEncodesToQuery: inside a widget, a GET-method form RPC MUST encode its fields as the query string.
 func TestWidgetRPC_GetFormEncodesToQuery(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var mu sync.Mutex
 	var gotMethod, gotQuery string
 	var gotBodyLen int
@@ -1568,7 +1569,7 @@ func TestWidgetRPC_GetFormEncodesToQuery(t *testing.T) {
 		},
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(base+"/"), chromedp.WaitVisible(chromedp.ID(`go`)), chromedp.Click(chromedp.ID(`go`)), chromedp.Sleep(800*time.Millisecond))
 	mu.Lock()
 	h := getHits
@@ -1604,11 +1605,11 @@ func detachPage(body string) string {
 // TestAnimate_TearsDownOnNonNavigateDetach: removing an animate node
 // without navigating MUST splice its listener out of the signal slot.
 func TestAnimate_TearsDownOnNonNavigateDetach(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	body := `<div id="host"><div id="t" data-cui-animate-signal="a" data-cui-animate-class="on">x</div></div>`
 	base := startPollServer(t, detachPage(body), nil)
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var before, after float64
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(base+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Poll[chromedp.Void](`(window.__gofastr?._signals?.["a"]?.listeners?.length ?? -1) >= 1`, chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)), chromedptest.EvalInto(`window.__gofastr._signals["a"].listeners.length`, &before), chromedp.Evaluate[chromedp.Void](`document.getElementById('host').innerHTML='<span>swapped</span>'`), chromedp.Sleep(400*time.Millisecond), chromedptest.EvalInto(`window.__gofastr._signals["a"].listeners.length`, &after))
 	if before < 1 {
@@ -1621,11 +1622,11 @@ func TestAnimate_TearsDownOnNonNavigateDetach(t *testing.T) {
 
 // TestComputed_TearsDownOnNonNavigateDetach: same shape for a computed node, its recompute closure must leave the.
 func TestComputed_TearsDownOnNonNavigateDetach(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	body := `<div id="host"><div id="c" data-cui-computed="echo" data-cui-computed-deps="a" data-cui-signal="total">0</div></div>`
 	base := startPollServer(t, detachPage(body), nil)
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var before, after float64
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(base+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Evaluate[chromedp.Void](`window.__gofastr._reducers={echo:function(v){return v.a}}; window.__gofastr.loadModule && window.__gofastr.loadModule('computed');`), chromedp.Poll[chromedp.Void](`(window.__gofastr?._signals?.["a"]?.listeners?.length ?? -1) >= 1`, chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)), chromedptest.EvalInto(`window.__gofastr._signals["a"].listeners.length`, &before), chromedp.Evaluate[chromedp.Void](`document.getElementById('host').innerHTML='<span>swapped</span>'`), chromedp.Sleep(400*time.Millisecond), chromedptest.EvalInto(`window.__gofastr._signals["a"].listeners.length`, &after))
 	if before < 1 {
@@ -1791,12 +1792,12 @@ func loadWidgetHelpers() chromedp.Action[chromedp.Void] {
 
 // The character counter and the elapsed ticker wrote "1234 chars" and "2.4s" on every locale (2026-10-27 R4): both.
 func TestHelpersSayCountsInPageLocale(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	start := time.Now().Add(-2300 * time.Millisecond).UnixMilli()
 	url := widgetHelpersServer(t, fmt.Sprintf(`<textarea id="src">%s</textarea>
 <span id="count" data-cui-charcount-source="#src"></span>
 <span id="tick" data-cui-tick-elapsed="%d"></span>`, strings.Repeat("a", 1234), start))
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var count, want, tick string
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(url), loadWidgetHelpers(), chromedp.Poll[chromedp.Void](`document.getElementById('count').textContent !== ''`, chromedp.WithPollingTimeout(10*time.Second)), chromedptest.EvalInto(`document.getElementById('count').textContent`, &count), chromedptest.EvalInto(`(1234).toLocaleString('fr') + ' caractères'`, &want), chromedp.Poll[chromedp.Void](`document.getElementById('tick').textContent !== ''`, chromedp.WithPollingTimeout(10*time.Second)), chromedptest.EvalInto(`document.getElementById('tick').textContent`, &tick))
 	if count != want {
@@ -1811,9 +1812,9 @@ func TestHelpersSayCountsInPageLocale(t *testing.T) {
 
 // The elapsed ticker ran querySelectorAll five times a second for the life of the page, after a navigation removed.
 func TestTickerStopsWithNoNodes(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url := widgetHelpersServer(t, fmt.Sprintf(`<span id="tick" data-cui-tick-elapsed="%d"></span>`, time.Now().UnixMilli()))
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "ticker kept running after its last node left", chromedp.Navigate(url), loadWidgetHelpers(), chromedp.Poll[chromedp.Void](`document.getElementById('tick').textContent !== ''`, chromedp.WithPollingTimeout(10*time.Second)), chromedp.Evaluate[chromedp.Void](`document.getElementById('tick').remove()`), chromedp.Poll[chromedp.Void](`window.__cleared > 0`, chromedp.WithPollingTimeout(3*time.Second)))
 	// A ticker that arrives later (the next navigation's page) starts it
 	// again when the module's scanner sees it.
