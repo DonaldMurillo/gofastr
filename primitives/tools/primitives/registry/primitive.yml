@@ -243,3 +243,16 @@ decisions:
         why: Historical overlays in evals/primitives carry older entries from before this rule, so putting it in Lint() would break replay eval cells unrelated to the task.
     revisit_if: Historical replay overlays in evals/primitives are updated or retired so Lint() can enforce primitive decision hygiene directly as well as north-star decision hygiene.
     upholds: [superseded-decisions-are-retired, accepted-decisions-record-date-and-rejected]
+  - id: call-checks-stop-at-simple-callbacks
+    date: 2026-12-28
+    status: accepted
+    decision: The call checks (call_order, require_call, no_call_under_lock) follow direct calls, same-package helpers and most callbacks set on the path they check. primitives/README.md gives examples of what they miss, and one more missed callback pattern is a known limit, not a defect that blocks a change.
+    rejected:
+      - option: Add each callback pattern a review finds.
+        why: Every review round found another pattern, while one registry rule uses no_call_under_lock.
+      - option: Report every call the check cannot resolve.
+        why: Calls through interfaces, channels and other packages are ordinary code, so most reports would name nothing wrong and the checks would be switched off.
+      - option: Use a type-checked pointer analysis.
+        why: It needs a tree that compiles, and these checks also run on staged files and on repositories without Go modules.
+    revisit_if: A registry rule misses a real violation because of a callback the checks do not follow.
+    upholds: [check-dsl-evaluates-and-catches-bypasses]
