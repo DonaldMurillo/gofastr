@@ -1,6 +1,7 @@
 package appspec
 
 import (
+	"cmp"
 	"go/ast"
 	"go/token"
 )
@@ -23,6 +24,117 @@ func ReadGeneratedApp(appFile, mainFile *ast.File) AppSpecApp {
 		readMainFileConfig(mainFile, &app)
 	}
 	return app
+}
+
+type accessCheck func(subject, key string, value ast.Expr) error
+
+// accessSettings are the config keys that limit who gets in or what is shown.
+var accessSettings = map[string]map[string]accessCheck{
+	"AuthConfig": {"InviteOnly": unheldSetting, "DefaultRoles": unheldSetting},
+	"AppConfig":  {"NoLLMMD": CheckLiteral[bool]},
+	"admin.Config": {
+		"AdminRole": CheckLiteral[string], "Authorize": unheldSetting, "Entities": unheldSetting, "AllEntities": onlyTrue,
+	},
+}
+
+const limitNotInSpec = "the app spec has no equivalent, so an app generated from it would run without this limit"
+
+func unheldSetting(subject, key string, value ast.Expr) error {
+	if packZeroLiteral(value) {
+		return nil
+	}
+	return Unreadable(subject, key, value, limitNotInSpec)
+}
+
+func onlyTrue(subject, key string, value ast.Expr) error {
+	if AstBool(value) {
+		return nil
+	}
+	return Unreadable(subject, key, value, limitNotInSpec)
+}
+
+// UnreadableAppSetting returns an UnreadableError for a setting in a generated app.go or main.go that limits access and
+// that ReadGeneratedApp would misread or drop.
+func UnreadableAppSetting(file *ast.File) error {
+	var found error
+	configOf := map[string]string{}
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch t := n.(type) {
+		case *ast.CompositeLit:
+			found = cmp.Or(found, unreadableConfig(t))
+		case *ast.AssignStmt:
+			found = cmp.Or(found, accessSetLater(t, configOf))
+		case *ast.IfStmt:
+			found = cmp.Or(found, conditionalDisclosure(t.Body), conditionalDisclosure(t.Else))
+		case *ast.CaseClause:
+			found = cmp.Or(found, conditionalDisclosure(t))
+		}
+		return found == nil
+	})
+	return found
+}
+
+func accessConfigName(e ast.Expr) string {
+	lit, ok := unwrapPtr(e).(*ast.CompositeLit)
+	if !ok {
+		return ""
+	}
+	name := AstSelLast(lit.Type)
+	if name == "Config" {
+		if FieldVals(lit)["PathPrefix"] == nil {
+			return ""
+		}
+		name = AstSelPkg(lit.Type) + "." + name
+	}
+	if accessSettings[name] == nil {
+		return ""
+	}
+	return name
+}
+
+func unreadableConfig(lit *ast.CompositeLit) error {
+	name := accessConfigName(lit)
+	for _, el := range lit.Elts {
+		kv, ok := el.(*ast.KeyValueExpr)
+		if !ok {
+			continue
+		}
+		if check := accessSettings[name][AstSelLast(kv.Key)]; check != nil {
+			if err := check(name, AstSelLast(kv.Key), kv.Value); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func accessSetLater(assign *ast.AssignStmt, configOf map[string]string) error {
+	for i, lhs := range assign.Lhs {
+		if id, ok := lhs.(*ast.Ident); ok && len(assign.Rhs) == len(assign.Lhs) {
+			configOf[id.Name] = accessConfigName(assign.Rhs[i])
+		}
+		name, key := configOf[AstSelPkg(lhs)], AstSelLast(lhs)
+		if accessSettings[name][key] != nil {
+			return Unreadable(name, key, lhs, "pack reads only the config literal, and this is set after it; set it in the literal")
+		}
+	}
+	return nil
+}
+
+func conditionalDisclosure(branch ast.Node) error {
+	var found error
+	if branch == nil {
+		return nil
+	}
+	ast.Inspect(branch, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok && found == nil {
+			if option := AstSelLast(call.Fun); option == "WithPublicOpenAPI" || option == "WithPublicLLMMD" {
+				found = Unreadable("app option", option, call, "the app sets it only under a condition, and the app spec can only set it for every run")
+			}
+		}
+		return found == nil
+	})
+	return found
 }
 
 func readFileStringConsts(file *ast.File) map[string]string {

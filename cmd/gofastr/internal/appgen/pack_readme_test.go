@@ -80,6 +80,73 @@ func registerLedger(app *framework.App) {
 	}
 }
 
+func TestPackRefusesScopeItCannotRead(t *testing.T) {
+	const before, after = `package entities
+
+const (
+	flagConst = true
+	textConst = "team_id"
+)
+
+var (
+	flagVar = true
+	textVar = "team_id"
+)
+
+func registerLedger(app *framework.App) {
+	app.Entity("ledger", framework.EntityConfig{
+		Fields: []schema.Field{{Name: "title", Type: schema.String}},
+		Scope: &framework.ScopeConfig{
+			`, `,
+		},
+	})
+}
+`
+	flags, texts := []string{"flagConst", "flagVar", "!flagVar", "enabled()"}, []string{"textConst", "textVar", `"team" + "_id"`, "column()"}
+	for _, tc := range []struct {
+		setting string
+		values  []string
+	}{
+		{"MultiTenant", flags}, {"TenantField", texts}, {"SoftDelete", flags}, {"OwnerField", texts}, {"CrossOwnerRead", texts},
+	} {
+		for _, value := range tc.values {
+			dir := t.TempDir()
+			mustWriteFile(t, filepath.Join(dir, "entities", "ledger.go"), before+tc.setting+": "+value+after)
+			at := fmt.Sprintf("entities/ledger.go:17:%d", 6+len(tc.setting))
+			decls, err := PackReadEntities(dir)
+			if err == nil {
+				t.Errorf("Scope{%s: %s} packed as %+v; want a refusal", tc.setting, value, decls[0].Scope)
+				continue
+			}
+			assertErrContains(t, err, tc.setting+": "+value, at, `entity "ledger"`, "Scope."+tc.setting)
+			if decls, err := readEntitiesForCodegen(dir); err != nil || len(decls) != 1 || len(decls[0].Fields) != 1 {
+				t.Errorf("Scope{%s: %s}: readEntitiesForCodegen = %+v, %v; want ledger with its field", tc.setting, value, decls, err)
+			}
+		}
+	}
+}
+
+func TestCodegenRefusesAnUnreadableValueItNeeds(t *testing.T) {
+	for value, field := range map[string]string{
+		"Max":      `Type: schema.String, Max: titleMax`,
+		"WireName": `Type: schema.String, WireName: "heading"`,
+		"Type":     `Type: titleType`,
+	} {
+		dir := t.TempDir()
+		mustWriteFile(t, filepath.Join(dir, "entities", "ledger.go"), `package entities
+
+func registerLedger(app *framework.App) {
+	app.Entity("ledger", framework.EntityConfig{
+		Scope:  &framework.ScopeConfig{OwnerField: ownerColumn},
+		Fields: []schema.Field{{Name: "title", `+field+`}},
+	})
+}
+`)
+		_, err := readEntitiesForCodegen(dir)
+		assertErrContains(t, err, field, "entities/ledger.go:6:", `entity "ledger": Fields "title": `+value)
+	}
+}
+
 //gofastr:test-reads framework/docs/content/tutorial-app-spec.md
 func TestReadmeQuickstartAppSpecRuns(t *testing.T) {
 	clitest.VariantBuild(t, "framework/docs/content/tutorial-app-spec.md")
