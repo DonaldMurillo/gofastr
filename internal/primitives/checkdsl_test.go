@@ -6420,3 +6420,151 @@ func GoodOtherSliceRange(ys []Other) {
 		}
 	}
 }
+
+func TestCheckDSLForbidTypeAssertLexicalScopeAndMultiResult(t *testing.T) {
+	files := map[string]string{
+		"pkg/a/types.go": `package a
+type Client interface{ Send() }
+type Other interface{ Run() }
+type svc struct{}
+func pair() (int, Client) { return 0, nil }
+func (svc) pairMethod() (string, Client) { return "", nil }
+`,
+		"pkg/a/a.go": `package a
+
+func BadOuterShadowedLater(c Client) {
+	_ = c.(interface{ Extra() })
+	{
+		var c Other
+		_ = c
+	}
+}
+
+func BadAfterInnerShadow(c Client) {
+	{
+		var c Other
+		_ = c
+	}
+	_ = c.(interface{ Extra() })
+}
+
+func GoodInnerShadowedToOther(client Client) {
+	{
+		var client Other
+		_ = client.(interface{ Extra() })
+	}
+}
+
+func BadInnerShadowToClient(c Other) {
+	{
+		var c Client
+		_ = c.(interface{ Extra() })
+	}
+	_ = c.(interface{ Extra() })
+}
+
+func BadClosureShadow(c Client) {
+	fn := func(c Other) {
+		_ = c.(interface{ Extra() })
+	}
+	_ = fn
+	_ = c.(interface{ Extra() })
+}
+
+func BadOuterAnyAssignedInIf(src Client, ok bool) {
+	var c any
+	if ok {
+		c = src
+	}
+	_ = c.(interface{ Extra() })
+}
+
+func BadSelfShadowAssign(c Client) {
+	c := c.(interface{ Extra() })
+	_ = c
+}
+
+func BadSelectRecv(ch <-chan Client) {
+	select {
+	case c := <-ch:
+		_ = c.(interface{ Extra() })
+	default:
+	}
+}
+
+func BadMultiResultFunc() {
+	_, c := pair()
+	_ = c.(interface{ Extra() })
+}
+
+func BadMultiResultMethod(s svc) {
+	_, c := s.pairMethod()
+	_ = c.(interface{ Extra() })
+}
+
+func BadMultiResultVarDecl() {
+	var _, c = pair()
+	_ = c.(interface{ Extra() })
+}
+
+func BadMultiResultFuncParam(fn func() (int, Client)) {
+	_, c := fn()
+	_ = c.(interface{ Extra() })
+}
+
+func GoodMultiResultFirstSlot() {
+	n, _ := pair()
+	_ = any(n).(int)
+}
+
+func BadMapCommaOkVal(m map[string]Client) {
+	v, _ := m["k"]
+	_ = v.(interface{ Extra() })
+}
+
+func GoodMapCommaOkFlag(m map[string]Client) {
+	_, ok := m["k"]
+	_ = any(ok).(bool)
+}
+
+func BadParallelSwap(a Client, b Other) {
+	var x, y any = a, b
+	x, y = y, x
+	_ = y.(interface{ Extra() })
+}
+
+func GoodParallelSwap(a Client, b Other) {
+	var x, y any = a, b
+	x, y = y, x
+	_ = x.(interface{ Extra() })
+}
+`,
+	}
+	cases := []struct {
+		expr string
+		want int
+	}{
+		{"forbid_type_assert(Client) func=BadOuterShadowedLater", 1},
+		{"forbid_type_assert(Client) func=BadAfterInnerShadow", 1},
+		{"forbid_type_assert(Client) func=GoodInnerShadowedToOther", 0},
+		{"forbid_type_assert(Client) func=BadInnerShadowToClient", 1},
+		{"forbid_type_assert(Client) func=BadClosureShadow", 1},
+		{"forbid_type_assert(Client) func=BadOuterAnyAssignedInIf", 1},
+		{"forbid_type_assert(Client) func=BadSelfShadowAssign", 1},
+		{"forbid_type_assert(Client) func=BadSelectRecv", 1},
+		{"forbid_type_assert(Client) func=BadMultiResultFunc", 1},
+		{"forbid_type_assert(Client) func=BadMultiResultMethod", 1},
+		{"forbid_type_assert(Client) func=BadMultiResultVarDecl", 1},
+		{"forbid_type_assert(Client) func=BadMultiResultFuncParam", 1},
+		{"forbid_type_assert(Client) func=GoodMultiResultFirstSlot", 0},
+		{"forbid_type_assert(Client) func=BadMapCommaOkVal", 1},
+		{"forbid_type_assert(Client) func=GoodMapCommaOkFlag", 0},
+		{"forbid_type_assert(Client) func=BadParallelSwap", 1},
+		{"forbid_type_assert(Client) func=GoodParallelSwap", 0},
+	}
+	for _, tc := range cases {
+		if got := evalSpecOnMap(t, files, tc.expr, []string{"pkg/a/"}); len(got) != tc.want {
+			t.Errorf("%s = %v, want %d finding(s)", tc.expr, got, tc.want)
+		}
+	}
+}
