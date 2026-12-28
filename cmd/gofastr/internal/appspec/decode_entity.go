@@ -19,7 +19,7 @@ import (
 var entityAllowedKeys = keySet(
 	"name", "table", "fields", "relations", "endpoints", "scope", "pagination", "exposure",
 	"soft_delete", "multi_tenant", "tenant_field", "owner_field", "cross_owner_read", "search_fields",
-	"access", "public", "timestamps", "crud", "mcp", "cursor_field", "cursor_fields",
+	"strict_input", "access", "public", "timestamps", "crud", "mcp", "cursor_field", "cursor_fields",
 	"max_list_limit", "indices", "properties", "renames", "read_scope", "display", "states", "primary_key",
 )
 
@@ -35,10 +35,14 @@ func decodeAppSpecEntity(item *coreyaml.Node, context string) (framework.EntityD
 	if err := rejectUnknownKeys(m, entityAllowedKeys, context); err != nil {
 		return framework.EntityDeclaration{}, err
 	}
+	strictInput, err := protectiveBool(m, "strict_input", context)
+	if err != nil {
+		return framework.EntityDeclaration{}, err
+	}
 	decl := framework.EntityDeclaration{
 		Name: stringValue(m["name"]), Table: stringValue(m["table"]),
-		SearchFields: stringListValue(m["search_fields"]), Properties: mapValue(m["properties"]),
-		Renames: stringStringMapValue(m["renames"]),
+		SearchFields: stringListValue(m["search_fields"]), StrictInput: strictInput,
+		Properties: mapValue(m["properties"]), Renames: stringStringMapValue(m["renames"]),
 	}
 	if err := decodeEntityKeyAndMeta(m, context, &decl); err != nil {
 		return framework.EntityDeclaration{}, err

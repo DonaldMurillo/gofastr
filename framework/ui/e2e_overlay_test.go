@@ -31,10 +31,12 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
@@ -1848,4 +1850,244 @@ func TestTooltipDismissedOneLetsTheOpenOneClose(t *testing.T) {
 	settle()
 	fatalIf(t, tipOpen(ctx, "tip2"), "the second pop stayed open after the pointer left it for a dismissed tooltip")
 	fatalIf(t, tipOpen(ctx, "tip"), "the dismissed pop came back")
+}
+
+func lightboxPageServer(t *testing.T, cfg ui.LightboxConfig, noModule bool, body string) *httptest.Server {
+	t.Helper()
+	r := router.New()
+	widget.MountBuilder(r, ui.Lightbox(cfg))
+	widget.MountRuntime(r)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var width, height int
+		size, _ := fmt.Sscanf(req.URL.Path, "/%dx%d.svg", &width, &height)
+		sheet, isSheet := strings.CutPrefix(req.URL.Path, "/__gofastr/comp/")
+		switch {
+		case noModule && req.URL.Path == "/__gofastr/runtime/lightbox.js":
+			http.NotFound(w, req)
+		case size == 2:
+			w.Header().Set("Content-Type", "image/svg+xml")
+			fmt.Fprintf(w, `<svg xmlns="http://www.w3.org/2000/svg" width="%[1]d" height="%[2]d" viewBox="0 0 %[1]d %[2]d"><rect width="%[1]d" height="%[2]d" fill="#2563eb"/></svg>`, width, height)
+		case isSheet:
+			e, ok := registry.Lookup(strings.TrimSuffix(sheet, ".css"))
+			if !ok {
+				http.NotFound(w, req)
+				return
+			}
+			w.Header().Set("Content-Type", "text/css; charset=utf-8")
+			fmt.Fprint(w, e.CSSFor(theme.Default()))
+		case req.URL.Path == "/":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, `<!doctype html><meta charset=utf-8>`+phoneKitHead("body{margin:0}")+body+`<div id="ready">ready</div>`+widget.RuntimeTag())
+		default:
+			r.ServeHTTP(w, req)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func lightboxPanelTestServer(t *testing.T, noModule bool) *httptest.Server {
+	t.Helper()
+	return lightboxPageServer(t, ui.LightboxConfig{Name: "lb", NavArrows: true, ShowCaption: true, AllowDownload: true}, noModule,
+		`<button id="open-sq" type="button" data-cui-open="lb" data-fui-lightbox-group="g" data-cui-deeplink="src=/300x300.svg&alt=Square&caption=Square+shot&group=g">Open square</button>
+<button id="open-wide" type="button" data-cui-open="lb" data-fui-lightbox-group="g" data-cui-deeplink="src=/700x120.svg&alt=Wide&caption=Wide+shot&group=g">Open wide</button>`)
+}
+
+func lightboxOpenTrigger(t *testing.T, ctx context.Context, id string) {
+	t.Helper()
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(id))); err != nil {
+		t.Fatalf("click %s: %v", id, err)
+	}
+	if !pollJS(ctx, `(() => {
+		const m = document.querySelector('[data-cui-widget="lb"]');
+		const img = m && m.querySelector('[data-fui-lightbox-image]');
+		return !!(m && m.matches(':modal') && img && img.complete && img.getBoundingClientRect().width > 50);
+	})()`) {
+		t.Fatalf("lightbox did not open with loaded image for %s", id)
+	}
+}
+
+func lightboxWaitClosed(t *testing.T, ctx context.Context, why string) {
+	t.Helper()
+	if !pollJS(ctx, `!document.querySelector('[data-cui-widget="lb"]')?.matches(':modal')`) {
+		t.Fatalf("%s did not close lightbox", why)
+	}
+}
+
+func lightboxAssertFocus(t *testing.T, ctx context.Context, want, why string) {
+	t.Helper()
+	if focused := evalStr(t, ctx, `document.activeElement?.id || ''`); focused != want {
+		t.Errorf("%s focus = %q, want %s", why, focused, want)
+	}
+}
+
+func TestE2E_LightboxPanelAndClose(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("browser E2E disabled in short mode")
+	}
+	srv := lightboxPanelTestServer(t, false)
+	ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(1280, 800))
+	mustPollJS(t, ctx, `!!window.__gofastr`, "runtime did not boot")
+
+	lightboxOpenTrigger(t, ctx, "open-sq")
+	var sq struct {
+		PanelW     float64 `json:"panelW"`
+		ImgW       float64 `json:"imgW"`
+		CloseLast  bool    `json:"closeLast"`
+		CloseLabel string  `json:"closeLabel"`
+		BackdropX  float64 `json:"backdropX"`
+		BackdropY  float64 `json:"backdropY"`
+	}
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`(() => {
+		const m = document.querySelector('[data-cui-widget="lb"]');
+		const panel = m.querySelector('.cui-panel').getBoundingClientRect();
+		const img = m.querySelector('[data-fui-lightbox-image]').getBoundingClientRect();
+		const tb = m.querySelector('.fui-lightbox__toolbar');
+		const close = m.querySelector('[data-cui-action="close"]');
+		return {
+			panelW: panel.width,
+			imgW: img.width,
+			closeLast: !!(tb && close && tb.lastElementChild === close),
+			closeLabel: close ? (close.getAttribute('aria-label') || '') : '',
+			backdropX: Math.max(10, img.left - 80),
+			backdropY: img.top + img.height / 2,
+		};
+	})()`, &sq))
+	if sq.PanelW > sq.ImgW+40 {
+		t.Errorf("panel width %.1f is much wider than image %.1f", sq.PanelW, sq.ImgW)
+	}
+	if !sq.CloseLast || sq.CloseLabel == "" {
+		t.Fatalf("close button missing, not last in toolbar, or unnamed: %+v", sq)
+	}
+
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`[data-cui-widget="lb"] [data-cui-action="close"]`)))
+	lightboxWaitClosed(t, ctx, "close button")
+	lightboxAssertFocus(t, ctx, "open-sq", "close button")
+
+	lightboxOpenTrigger(t, ctx, "open-sq")
+	chromedptest.MustDo(t, ctx, chromedp.MouseClickXY(sq.BackdropX, sq.BackdropY))
+	lightboxWaitClosed(t, ctx, "backdrop click outside image")
+
+	lightboxOpenTrigger(t, ctx, "open-wide")
+	lightboxClickBesideToolbar(t, ctx)
+	lightboxWaitClosed(t, ctx, "click beside toolbar")
+
+	lightboxOpenTrigger(t, ctx, "open-wide")
+	chromedptest.MustDo(t, ctx, chromedp.KeyEvent(kb.Escape))
+	lightboxWaitClosed(t, ctx, "Escape")
+	lightboxAssertFocus(t, ctx, "open-wide", "Escape")
+}
+
+func lightboxClickBesideToolbar(t *testing.T, ctx context.Context) {
+	t.Helper()
+	var at struct {
+		X float64 `json:"x"`
+		Y float64 `json:"y"`
+	}
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`(() => {
+		const m = document.querySelector('[data-cui-widget="lb"]');
+		const panel = m.querySelector('.cui-panel').getBoundingClientRect();
+		const tb = m.querySelector('.fui-lightbox__toolbar').getBoundingClientRect();
+		return {x: panel.left + 20, y: tb.top + tb.height / 2};
+	})()`, &at))
+	chromedptest.MustDo(t, ctx, chromedp.MouseClickXY(at.X, at.Y))
+}
+
+// The viewer shows before its own module arrives, and a click beside the
+// image must close it then too.
+func TestE2E_LightboxClosesBeforeItsModuleLoads(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("browser E2E disabled in short mode")
+	}
+	srv := lightboxPanelTestServer(t, true)
+	ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(1280, 800))
+	mustPollJS(t, ctx, `!!window.__gofastr`, "runtime did not boot")
+	lightboxOpenTrigger(t, ctx, "open-wide")
+	var open bool
+	chromedptest.MustDo(t, ctx,
+		chromedp.Click(chromedp.CSS(`[data-cui-widget="lb"] figcaption`)),
+		chromedptest.EvalInto(`!window.__gofastr.loadedModules.lightbox && document.querySelector('[data-cui-widget="lb"]').matches(':modal')`, &open))
+	if !open {
+		t.Fatal("a click on the caption closed the lightbox, or its module loaded")
+	}
+	lightboxClickBesideToolbar(t, ctx)
+	lightboxWaitClosed(t, ctx, "click beside toolbar without the module")
+}
+
+func TestE2E_GalleryOverlayCaptionClicks(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("browser E2E disabled in short mode")
+	}
+	gal := ui.Gallery(ui.GalleryConfig{
+		ID: "strip", Label: "Strip gallery", Variant: ui.GalleryStrip, Lightbox: "lb", CaptionMode: ui.GalleryCaptionOverlay,
+		Items: []ui.GalleryItem{{Src: "/600x100.svg", Alt: "Banner", Caption: "Flight banner", Width: 600, Height: 100}},
+	})
+	srv := lightboxPageServer(t, ui.LightboxConfig{Name: "lb", ShowCaption: true}, false, `<style>body{padding:24px}</style>`+string(gal))
+	ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(1280, 800))
+	mustPollJS(t, ctx, `!!window.__gofastr`, "runtime did not boot")
+
+	var pts struct {
+		Pos    string  `json:"pos"`
+		EmptyX float64 `json:"emptyX"`
+		EmptyY float64 `json:"emptyY"`
+		TxtX1  float64 `json:"txtX1"`
+		TxtX2  float64 `json:"txtX2"`
+		TxtY   float64 `json:"txtY"`
+	}
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`(() => {
+		const cap = document.querySelector('#strip .fui-gallery__caption');
+		const r = cap.getBoundingClientRect();
+		const range = document.createRange();
+		range.selectNodeContents(cap);
+		const tr = range.getBoundingClientRect();
+		return {
+			pos: getComputedStyle(cap).position,
+			emptyX: r.right - 20,
+			emptyY: r.top + r.height / 2,
+			txtX1: tr.left + 2,
+			txtX2: tr.right - 2,
+			txtY: tr.top + tr.height / 2,
+		};
+	})()`, &pts))
+	if pts.Pos != "absolute" {
+		t.Fatalf("caption position = %q, want absolute (sheet not applied)", pts.Pos)
+	}
+
+	chromedptest.MustDo(t, ctx,
+		chromedp.MouseEvent(chromedp.MouseMoved, pts.EmptyX, pts.EmptyY),
+		chromedp.MouseClickXY(pts.EmptyX, pts.EmptyY),
+	)
+	if !pollJS(ctx, `document.querySelector('[data-cui-widget="lb"]')?.matches(':modal')`) {
+		t.Fatalf("clicking empty part of caption bar at (%.0f, %.0f) did not open lightbox", pts.EmptyX, pts.EmptyY)
+	}
+
+	chromedptest.MustDo(t, ctx, chromedp.KeyEvent(kb.Escape))
+	if !pollJS(ctx, `!document.querySelector('[data-cui-widget="lb"]')?.matches(':modal')`) {
+		t.Fatal("Escape did not close lightbox")
+	}
+
+	chromedptest.MustDo(t, ctx,
+		chromedp.MouseEvent(chromedp.MouseMoved, pts.TxtX1, pts.TxtY),
+		chromedp.MouseEvent(chromedp.MousePressed, pts.TxtX1, pts.TxtY, chromedp.ButtonLeft, chromedp.ClickCount(1)),
+		chromedp.MouseEvent(chromedp.MouseMoved, (pts.TxtX1+pts.TxtX2)/2, pts.TxtY, chromedp.ButtonLeft, func(p *input.DispatchMouseEventParams) { p.Buttons = 1 }),
+		chromedp.MouseEvent(chromedp.MouseMoved, pts.TxtX2, pts.TxtY, chromedp.ButtonLeft, func(p *input.DispatchMouseEventParams) { p.Buttons = 1 }),
+		chromedp.MouseEvent(chromedp.MouseReleased, pts.TxtX2, pts.TxtY, chromedp.ButtonLeft, chromedp.ClickCount(1)),
+	)
+	var afterDrag struct {
+		Selection string `json:"selection"`
+		Open      bool   `json:"open"`
+	}
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`({
+		selection: String(window.getSelection() || '').trim(),
+		open: !!document.querySelector('[data-cui-widget="lb"]')?.matches(':modal'),
+	})`, &afterDrag))
+	if afterDrag.Selection == "" {
+		t.Errorf("dragging across caption text produced empty selection")
+	}
+	if afterDrag.Open {
+		t.Errorf("selecting caption text unexpectedly opened lightbox (selection=%q)", afterDrag.Selection)
+	}
 }

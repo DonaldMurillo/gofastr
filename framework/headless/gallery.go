@@ -90,7 +90,7 @@ func galleryItem(b Box, i int, it GalleryItem, p GalleryProps) render.HTML {
 		return b.El("li", PartControl, Internal(nil), link)
 	}
 	return b.El("li", PartControl, Internal(nil),
-		b.El("figure", PartHeader, nil, link, b.El("figcaption", PartText, nil, render.Text(scrubControlBytes(it.Caption)))))
+		b.El("figure", PartHeader, nil, link, b.El("figcaption", PartText, nil, render.Tag("span", nil, render.Text(scrubControlBytes(it.Caption))))))
 }
 
 func applyGalleryLightbox(linkAttrs html.Attrs, it GalleryItem, alt string, lb GalleryLightbox) {

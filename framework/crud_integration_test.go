@@ -1092,17 +1092,13 @@ func mockPostsHandler(t *testing.T, fields ...schema.Field) (sqlmock.Sqlmock, *c
 
 func TestCrudCreate_SkipsReadOnlyFields(t *testing.T) {
 	mock, ch := mockPostsHandler(t, reqStr("title"), schema.Field{Name: "status", Type: schema.String, ReadOnly: true})
-	mock.ExpectBegin()
 	mock.ExpectQuery(`INSERT INTO posts .*`).WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg()).WillReturnRows(sqlmock.NewRows([]string{"id", "title", "status"}).AddRow("test-id", "Hello", ""))
-	mock.ExpectCommit()
 	wantStatus(t, serveAuthedCrud(t, ch.Create(), "POST", "/posts", "", map[string]any{"title": "Hello", "status": "published"}), http.StatusCreated)
 }
 
 func TestCrudCreate_SkipsHiddenFields(t *testing.T) {
 	mock, ch := mockPostsHandler(t, reqStr("title"), schema.Field{Name: "internal_flag", Type: schema.String, Hidden: true})
-	mock.ExpectBegin()
 	mock.ExpectQuery(`INSERT INTO posts .*`).WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg()).WillReturnRows(sqlmock.NewRows([]string{"id", "title"}).AddRow("test-id", "Hello"))
-	mock.ExpectCommit()
 	serveAuthedCrud(t, ch.Create(), "POST", "/posts", "", map[string]any{"title": "Hello", "internal_flag": "secret"})
 }
 

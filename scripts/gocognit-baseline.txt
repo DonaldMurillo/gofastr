@@ -201,7 +201,6 @@
 20 battery/telemetry/telemetryui/telemetryui_test.go TestIssuesGroupFailuresAndLeadToTheirRequests
 29 battery/webhook/auth.go (Auth).validate
 27 battery/webhook/bridge.go BridgeWithOptions
-21 benchmarks/apps/registration_test.go TestBenchRejectsInvalidEntities
 24 cmd/affected/main.go (*testReadSet).parse
 26 cmd/affected/main.go namedImports
 18 cmd/affected/main.go ownerDirs
@@ -1177,7 +1176,6 @@
 23 internal/telemetry/telemetrygen/gen.go (*gen).day
 27 internal/telemetry/writer.go (*Writer).sealPast
 16 internal/telemetry/writer.go (*Writer).write
-22 internal/testapps/ecommerce/app/axe_test.go TestAxeEveryScreen
 27 internal/testapps/ecommerce/app/entities/client/client.go (*Client).watchSSE
 25 internal/testapps/ecommerce/app/entities/client/client.go encodeMultipart
 21 internal/testapps/ecommerce/app/entities/client/client.go sseLineSplitter

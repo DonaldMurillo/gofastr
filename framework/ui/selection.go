@@ -17,7 +17,9 @@ type SelectionConfig struct {
 	Bar render.HTML
 	// Body holds the selectable rows. Required.
 	Body render.HTML
-	// Floating pins the bar to the screen's bottom with a count.
+	// Floating pins the bar to the screen's bottom with a count. The bar takes
+	// the text colour, so give its buttons ButtonSecondary: a primary one can
+	// have the bar's own colour.
 	Floating bool
 	// CustomBar, with Floating, renders Bar alone inside the floating pill
 	// without the built-in count, copy or clear chrome.

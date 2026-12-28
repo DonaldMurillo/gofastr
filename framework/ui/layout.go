@@ -77,6 +77,7 @@ type StackConfig struct {
 	ID      string
 	Class   string
 	// TrimMargins drops direct children's block margins so Gap owns the vertical rhythm.
+	// On touch a dismissible Tag keeps the margin that holds its touch target.
 	TrimMargins bool
 	// Screen makes the stack the page column, at least one viewport tall with its
 	// last child at the bottom. Put the site header inside it; never nest two.

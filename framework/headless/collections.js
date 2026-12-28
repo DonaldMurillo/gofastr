@@ -75,31 +75,37 @@
     return li;
   }
 
-  function commit(input) {
-    const v = (input.value || '').trim();
+  function commit(input, keepDraft = false) {
     const root = tagRoot(input);
-    if (!root || !v) return false;
-    const list = root.querySelector('[data-hui-tag-input-list]');
-    if (!list) return false;
-    // The cap applies first, in characters (code points, the server's
-    // runes: a UTF-16 slice can cut an emoji in half), so the
-    // duplicate check compares what would be stored.
-    const cap = parseInt(root.getAttribute('data-hui-tag-input-maxlength') || '0', 10);
-    let val = v;
-    if (cap > 0) {
-      const chars = Array.from(val);
-      if (chars.length > cap) val = chars.slice(0, cap).join('');
+    const list = root?.querySelector('[data-hui-tag-input-list]');
+    if (!list) return;
+    const parts = input.value.split(',');
+    input.value = keepDraft ? parts.pop() : '';
+    for (const part of parts) {
+      const value = part.trim();
+      if (value) addTag(root, list, value);
     }
+  }
+
+  // capped cuts a tag at the length limit in characters (code points, the
+  // server's runes: a UTF-16 slice can cut an emoji in half).
+  function capped(root, val) {
+    const cap = parseInt(root.getAttribute('data-hui-tag-input-maxlength') || '0', 10);
+    return cap > 0 ? Array.from(val).slice(0, cap).join('') : val;
+  }
+
+  function addTag(root, list, val) {
+    // The cap applies first, so the duplicate check compares what would
+    // be stored.
+    val = capped(root, val);
     // A chip already holding the value is a duplicate: the draft
     // clears and nothing else happens.
     for (const h of hiddensOf(root)) {
-      if (h.value === val) { input.value = ''; return false; }
+      if (h.value === val) return;
     }
     list.appendChild(makeChip(root, val));
-    input.value = '';
     const status = statusOf(root);
     if (status) say(status, (status.getAttribute('data-hui-tag-input-added') || '').replaceAll('{{name}}', () => val));
-    return true;
   }
 
   function removeChip(chip) {
@@ -142,8 +148,20 @@
 
   document.addEventListener('pointerdown', function () { suppressSubmit = false; }, true);
 
+  // The draft has no native maxlength: it would refuse the comma after a
+  // full tag and cut a pasted list before it could be split.
+  function splitTags(ev) {
+    const field = ev.target;
+    if (ev.isComposing || !field.matches?.('[data-hui-tag-input-field]')) return;
+    if (field.value.includes(',')) commit(field, ev.inputType !== 'insertFromPaste');
+    const root = tagRoot(field), draft = root ? capped(root, field.value) : field.value;
+    if (draft !== field.value) field.value = draft;
+  }
+  document.addEventListener('input', splitTags);
+  document.addEventListener('compositionend', splitTags);
+
   document.addEventListener('keydown', function (ev) {
-    if (ev.key !== 'Enter' && ev.key !== ',') suppressSubmit = false;
+    if (ev.key !== 'Enter') suppressSubmit = false;
     const t = ev.target;
     if (!t || !t.matches || !t.matches('[data-hui-tag-input-field]')) return;
     // IME composition (CJK input): the Enter that confirms a
@@ -152,7 +170,7 @@
     // raw romaji as a tag. Safari sends the confirming keydown with
     // isComposing already false and the IME's keyCode 229.
     if (ev.isComposing || ev.keyCode === 229) return;
-    if (ev.key === 'Enter' || ev.key === ',') {
+    if (ev.key === 'Enter') {
       ev.preventDefault();
       suppressSubmit = true;
       setTimeout(function () { suppressSubmit = false; }, 0);

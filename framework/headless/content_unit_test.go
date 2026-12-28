@@ -577,7 +577,7 @@ func TestGalleryRendersNamedListWithSafeLinks(t *testing.T) {
 		{Src: "/two.png", Alt: "The settings", Thumb: "/two-thumb.png", Width: 100, Height: 50},
 	}})
 	hasAll(t, h, `<ul aria-label="Screenshots">`, `href="/one.png"`, `alt="The dashboard" height="150" src="/one.png" width="200"`,
-		`src="/two-thumb.png"`, `height="50" src="/two-thumb.png" width="100"`, `<figcaption>Overview</figcaption>`)
+		`src="/two-thumb.png"`, `height="50" src="/two-thumb.png" width="100"`, `<figcaption><span>Overview</span></figcaption>`)
 }
 
 func TestGalleryHrefFnAndPerItemAttrs(t *testing.T) {
@@ -1605,5 +1605,77 @@ func TestE2E_LiveValidationSummaryMirrorsClientPatternAndBlocksSubmit(t *testing
 	}
 	if focusedID != "sum" || subs != 0 {
 		t.Errorf("blocked submit: activeElement=%q subs=%d; want sum and 0", focusedID, subs)
+	}
+}
+
+func TestTagInputCommaAndPaste(t *testing.T) {
+	t.Parallel()
+	body := TagInput(TagInputProps{Name: "tags", Label: "Tags"}, nil)
+	ctx := behaviorPage(t, startBehaviorServer(t, "<form>"+string(body)+"</form>"))
+	if !pollTrue(ctx, controlsLoadedExpr(CollectionsBehaviorName)) {
+		t.Fatal("collections did not load")
+	}
+	chromedptest.MustDof(t, ctx, "typing a comma",
+		chromedp.Evaluate[chromedp.Void](`document.addEventListener('submit', e => {e.preventDefault(); window.submitted = true})`),
+		chromedp.SendKeys(`[data-hui-tag-input-field]`, "desktop,"))
+	got := evalString(t, ctx, `(() => {
+		if (window.submitted) return 'submitted';
+		const field = document.querySelector('[data-hui-tag-input-field]');
+		const send = (value, inputType, isComposing = false) => {
+			field.value = value;
+			field.dispatchEvent(new InputEvent('input', {bubbles: true, inputType, isComposing}));
+		};
+		field.dispatchEvent(new KeyboardEvent('keydown', {key: 'Unidentified', keyCode: 229, bubbles: true}));
+		send('one,', 'insertText');
+		send('a,b,a', 'insertFromPaste');
+		send('日本,', 'insertCompositionText', true);
+		if (field.value !== '日本,') return 'committed during composition';
+		field.dispatchEvent(new CompositionEvent('compositionend', {bubbles: true}));
+		if (field.value) return 'composition left a draft';
+
+		// A paste before the module loaded left text but no input event to handle.
+		field.value = 'early,late';
+		field.blur();
+		return new FormData(field.form).getAll('tags').join('|') + ';' + field.value;
+	})()`)
+	if got != "desktop|one|a|b|日本|early|late;" {
+		t.Fatalf("committed tags and draft = %q", got)
+	}
+}
+
+// A native maxlength on the draft would refuse the comma after a full tag
+// and cut a pasted list, so the script holds each tag to the cap instead.
+// The keys and the paste are real: setting value skips the native limit.
+func TestTagInputCommaAtTheLengthCap(t *testing.T) {
+	t.Parallel()
+	body := TagInput(TagInputProps{Name: "tags", Label: "Tags", MaxLength: 3}, nil)
+	ctx := behaviorPage(t, startBehaviorServer(t, "<form>"+string(body)+"</form>"))
+	if !pollTrue(ctx, controlsLoadedExpr(CollectionsBehaviorName)) {
+		t.Fatal("collections did not load")
+	}
+	const state = `(() => {
+		const field = document.querySelector('[data-hui-tag-input-field]');
+		return new FormData(field.form).getAll('tags').join('|') + ';' + field.value;
+	})()`
+	chromedptest.MustDof(t, ctx, "typing a full tag and a comma",
+		chromedp.SendKeys(`[data-hui-tag-input-field]`, "abc,"))
+	if got := evalString(t, ctx, state); got != "abc;" {
+		t.Fatalf("after typing abc, tags and draft = %q, want abc;", got)
+	}
+	chromedptest.MustDof(t, ctx, "typing past the cap",
+		chromedp.SendKeys(`[data-hui-tag-input-field]`, "wxyz"))
+	if got := evalString(t, ctx, state); got != "abc;wxy" {
+		t.Fatalf("after typing wxyz, tags and draft = %q, want abc;wxy", got)
+	}
+	evalString(t, ctx, `(() => {
+		const field = document.querySelector('[data-hui-tag-input-field]');
+		field.focus();
+		field.select();
+		document.execCommand('insertText', false, 'one,two,three');
+		field.blur();
+		return '';
+	})()`)
+	if got := evalString(t, ctx, state); got != "abc|one|two|thr;" {
+		t.Fatalf("after pasting a list, tags and draft = %q, want abc|one|two|thr;", got)
 	}
 }

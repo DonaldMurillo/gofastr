@@ -118,7 +118,7 @@ func appToMap(a appspec.AppSpecApp) map[string]any {
 }
 
 func entityToMap(e framework.EntityDeclaration) map[string]any {
-	m := packFields(nil, e, "Name", "Table", "PrimaryKey", "SearchFields", "Timestamps", "Properties", "Renames")
+	m := packFields(nil, e, "Name", "Table", "PrimaryKey", "SearchFields", "StrictInput", "Timestamps", "Properties", "Renames")
 	if e.Scope != nil {
 		m["scope"] = packFields(nil, e.Scope, "SoftDelete", "MultiTenant", "TenantField", "OwnerField", "CrossOwnerRead")
 	}

@@ -539,7 +539,7 @@ func TestDetailListSpreadVariant(t *testing.T) {
 }
 
 func TestDetailListLabelTrackKnob(t *testing.T) {
-	mustContainS(t, sheetCSS(detailListStyle), "grid-template-columns: var(--ui-detail-list-label-track, minmax(7rem, 13rem)) 1fr;")
+	mustContainS(t, sheetCSS(detailListStyle), "grid-template-columns: var(--ui-detail-list-label-track, minmax(7rem, 13rem)) minmax(0, 1fr);")
 }
 
 const samplePatch = `--- a/foo.go

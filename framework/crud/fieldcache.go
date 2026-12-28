@@ -12,6 +12,8 @@ import (
 type fieldCacheData struct {
 	fields           []schema.Field
 	visible          []string
+	visibleSet       map[string]struct{}
+	rawColumnSet     map[string]struct{} // visible columns without a custom WireName
 	visibleJSONs     []string
 	wireKeyOf        map[string]string
 	columnOfWire     map[string]string
@@ -24,6 +26,8 @@ type fieldCacheData struct {
 	dateColumns      map[string]struct{}
 	timestampColumns map[string]struct{}
 	boolColumns      map[string]struct{}
+	keyCols          []string
+	autoKeys         bool
 	jsonCase         JSONCase
 }
 
@@ -54,8 +58,9 @@ func newFieldCache(ch *CrudHandler) *fieldCache {
 var fieldCacheInitMu sync.Mutex
 
 func (ch *CrudHandler) snapshot() *fieldCacheData {
+	keyCols := ch.keyCols()
 	if fc := ch.fcache; fc != nil {
-		if s := fc.load(); s != nil && s.jsonCase == ch.JSONCase {
+		if s := fc.load(); s != nil && s.jsonCase == ch.JSONCase && slices.Equal(s.keyCols, keyCols) {
 			return s
 		}
 	}
@@ -64,7 +69,7 @@ func (ch *CrudHandler) snapshot() *fieldCacheData {
 	if ch.fcache == nil {
 		ch.fcache = newFieldCache(ch)
 	}
-	if s := ch.fcache.load(); s == nil || s.jsonCase != ch.JSONCase {
+	if s := ch.fcache.load(); s == nil || s.jsonCase != ch.JSONCase || !slices.Equal(s.keyCols, keyCols) {
 		ch.fcache.publish(buildFieldSnapshot(ch))
 	}
 	return ch.fcache.load()
@@ -79,6 +84,8 @@ func (ch *CrudHandler) republishFieldSnapshot() {
 
 func buildFieldSnapshot(ch *CrudHandler) *fieldCacheData {
 	s := &fieldCacheData{
+		visibleSet:       map[string]struct{}{},
+		rawColumnSet:     map[string]struct{}{},
 		wireKeyOf:        map[string]string{},
 		columnOfWire:     map[string]string{},
 		columnOfCamel:    map[string]string{},
@@ -100,7 +107,24 @@ func buildFieldSnapshot(ch *CrudHandler) *fieldCacheData {
 		s.addField(f, ch.wireKeyOfField(f))
 	}
 	s.visibleJSONs = convertedKeys(s.visible, func(col string) string { return s.wireKeyOf[col] })
+	s.keyCols = slices.Clone(ch.keyCols())
+	s.autoKeys = allKeysUUID(s.keyCols, s.fields)
 	return s
+}
+
+// allKeysUUID reports whether every key column is a UUID made here before
+// INSERT, which no other row can hold. AutoIncrement is assigned by the DB; on
+// SQLite composite or non-rowid PKs it can come back NULL and relies on
+// refuseNullKey rolling back inside inTx.
+func allKeysUUID(keyCols []string, fields []schema.Field) bool {
+	for _, kc := range keyCols {
+		if !slices.ContainsFunc(fields, func(f schema.Field) bool {
+			return f.Name == kc && f.AutoGenerate == schema.AutoUUID
+		}) {
+			return false
+		}
+	}
+	return len(keyCols) > 0
 }
 
 func (s *fieldCacheData) addField(f schema.Field, wk string) {
@@ -127,6 +151,10 @@ func (s *fieldCacheData) addField(f schema.Field, wk string) {
 	}
 	if !f.Hidden {
 		s.visible = append(s.visible, f.Name)
+		s.visibleSet[f.Name] = struct{}{}
+		if f.WireName == "" {
+			s.rawColumnSet[f.Name] = struct{}{}
+		}
 	}
 }
 

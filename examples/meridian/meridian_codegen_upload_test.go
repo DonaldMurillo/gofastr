@@ -256,14 +256,12 @@ func checkUploadJS(t *testing.T, session *http.Client, base, token string, logo 
   window.__result = { name: created.name, logo: created.logo };
 })().catch((e) => { window.__result = { fatal: String((e && e.stack) || e) }; }); true`
 	var result map[string]any
-	if err := chromedp.Do(ctx,
+	chromedptest.MustDof(t, ctx, "browser",
 		chromedp.Navigate(base+"/docs/api"),
 		chromedp.WaitReady(chromedp.CSS("body")),
 		chromedp.Evaluate[chromedp.Void](scenario),
 		chromedptest.PollInto(`window.__result`, &result, chromedp.WithPollingTimeout(30*time.Second)),
-	); err != nil {
-		t.Fatalf("browser: %v", err)
-	}
+	)
 	if fatal, ok := result["fatal"]; ok {
 		t.Fatalf("browser scenario failed: %v", fatal)
 	}
@@ -273,9 +271,7 @@ func checkUploadJS(t *testing.T, session *http.Client, base, token string, logo 
 }
 
 func TestUploadRoundTrip(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds + boots the binary")
-	}
+	skipShort(t)
 	bin := t.TempDir()
 	gofastr, meridian := filepath.Join(bin, "gofastr"), filepath.Join(bin, "meridian")
 	for out, pkg := range map[string]string{gofastr: "../../cmd/gofastr", meridian: "./cmd/meridian"} {

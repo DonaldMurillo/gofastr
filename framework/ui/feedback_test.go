@@ -134,7 +134,7 @@ func TestBannerCSSStacksTheActionInNarrowContainers(t *testing.T) {
 	i := strings.Index(css, "@container fui-banner (inline-size <= 30rem)")
 	fatalIf(t, i < 0, "bannerCSS has no narrow-container rule:\n%s", css)
 	narrow := css[i:]
-	mustContainS(t, narrow, ".fui-banner__action) { grid-column: 2 / 4; }", ".fui-banner__action { grid-row: 3;", ".fui-banner__dismiss { grid-row: 1 / span 3;")
+	mustContainS(t, narrow, ".fui-banner__action) { grid-column: 2 / 4; }", ".fui-banner__action {\n    grid-row: 3;", ".fui-banner__dismiss {\n    grid-row: 1 / span 3;")
 }
 
 func checkBellTriggerCombo(t *testing.T, ctx context.Context, cfg NotificationBellConfig, countWord string) {
@@ -1365,5 +1365,5 @@ func TestTooltipsWithoutAScopeGetDistinctIDs(t *testing.T) {
 
 func TestTooltipCSSNoHiddenOverflowAndPopoverBackdropNone(t *testing.T) {
 	css := sheetCSS(tooltipStyle)
-	mustContainS(t, css, "display: none;", "display: block;", "block-size: max-content;", ".fui-tooltip__pop[popover]::backdrop { display: none;")
+	mustContainS(t, css, "display: none;", "display: block;", "block-size: max-content;", ".fui-tooltip__pop[popover]::backdrop {\n  display: none;")
 }

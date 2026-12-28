@@ -608,7 +608,7 @@ func TestAppSpecOwnerField(t *testing.T) {
 }
 
 func TestFlatProtectiveBoolErrorsFromLoad(t *testing.T) {
-	for _, key := range []string{"multi_tenant", "soft_delete"} {
+	for _, key := range []string{"multi_tenant", "soft_delete", "strict_input"} {
 		wantLoadErr(t, "app:\n  name: app\n  module: local/app\nentities:\n  - name: tickets\n    fields:\n      - name: title\n        type: string\n    "+key+": yes\n", key)
 	}
 }

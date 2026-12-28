@@ -18,7 +18,9 @@ type FileUploadConfig struct {
 	Name  string
 	Label string
 	// ID is the input's id. Defaults to Name.
-	ID       string
+	ID string
+	// Accept lists extensions and MIME types; a file outside them is refused as it is chosen.
+	// Windows can report a CSV as a spreadsheet, so list the extension too: ".csv,text/csv".
 	Accept   string
 	Multiple bool
 	Required bool

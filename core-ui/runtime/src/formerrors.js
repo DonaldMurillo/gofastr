@@ -191,7 +191,9 @@
   for (const k of ['input', 'change']) document.addEventListener(k, ({ target: t }) => {
     const field = t.closest(FIELD), box = field || t.closest(CHOICE);
     const on = box ? [...box.querySelectorAll('*')].filter(bad) : [];
-    if (!on[0]) return;
+    // A file field's own refusal answers this very change, and the module
+    // that wrote it takes it away.
+    if (!on[0] || box.querySelector('[data-hui-drop-error]')) return;
     const p = field ? box.querySelector(':scope>' + ERR) : box.nextElementSibling;
     if (p?.matches(ERR)) drop(p, on);
     // What the browser or a JSON field's own check still refuses stays marked.

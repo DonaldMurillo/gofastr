@@ -14,8 +14,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
+	"uuid"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
@@ -25,6 +28,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/event"
 	"github.com/DonaldMurillo/gofastr/framework/hook"
+	"github.com/DonaldMurillo/gofastr/framework/owner"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
 	"github.com/DonaldMurillo/gofastr/internal/pgtest"
 )
 
@@ -1472,4 +1477,333 @@ func TestCascadeChildKeyWireName(t *testing.T) {
 	if m, _ := firstOf(t, got["tagged"]).(map[string]any); m["noteKey"] != lead["noteKey"] {
 		t.Fatalf("linked note = %v, want {noteKey: %v}", got["tagged"], lead["noteKey"])
 	}
+}
+
+type txCountingDB struct {
+	*sql.DB
+	begins atomic.Int64
+}
+
+func (c *txCountingDB) BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error) {
+	c.begins.Add(1)
+	return c.DB.BeginTx(ctx, opts)
+}
+
+type noopOutbox struct{}
+
+func (noopOutbox) AppendFor(context.Context, DBExecutor, string, string, any) (string, error) {
+	return "ev-1", nil
+}
+func (noopOutbox) Nudge() {}
+
+const simpleNotesDDL = `CREATE TABLE notes (id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT, updated_at TEXT)`
+
+func publicEntity(table string, fields ...schema.Field) entity.EntityConfig {
+	return entity.EntityConfig{Table: table, Fields: fields, Exposure: &entity.ExposureConfig{Public: true}}
+}
+
+func countingHandler(t *testing.T, ddl string, cfg entity.EntityConfig) (*CrudHandler, *txCountingDB) {
+	t.Helper()
+	cdb := &txCountingDB{DB: setupDB(t, ddl)}
+	return NewCrudHandler(entity.Define(cfg.Table, cfg), cdb), cdb
+}
+
+func createBegins(t *testing.T, ctx context.Context, ch *CrudHandler, body map[string]any, want int64) {
+	t.Helper()
+	_, err := ch.CreateOne(ctx, body)
+	mustNoErr(t, err)
+	mustEq(t, "BeginTx count", ch.DB.(*txCountingDB).begins.Load(), want)
+}
+
+func TestSimpleCreateSkipsTransaction(t *testing.T) {
+	ch, cdb := countingHandler(t, simpleNotesDDL, publicEntity("notes", strField("title", true)))
+	ch.Hooks = hook.NewHookRegistry() // empty registry, as App.wireCrudHandler attaches
+
+	wantStatus(t, doHTTP(t, ch.Create(), http.MethodPost, "/notes", `{"title":"one"}`), http.StatusCreated)
+	mustEq(t, "BeginTx count of an HTTP create", cdb.begins.Load(), 0)
+
+	row, err := ch.CreateOne(context.Background(), map[string]any{"title": "two"})
+	mustNoErr(t, err)
+	mustEq(t, "CreateOne title", row["title"], any("two"))
+	mustEq(t, "BeginTx count of CreateOne", cdb.begins.Load(), 0)
+}
+
+func TestComplexCreateUsesTransaction(t *testing.T) {
+	bg, notes, titled := context.Background(), publicEntity("notes", strField("title", true)), map[string]any{"title": "one"}
+	t.Run("BeforeCreate hook", func(t *testing.T) { testCreateHookUsesTx(t, hook.BeforeCreate) })
+	t.Run("AfterCreate hook", func(t *testing.T) { testCreateHookUsesTx(t, hook.AfterCreate) })
+	t.Run("Outbox", func(t *testing.T) {
+		ch, _ := countingHandler(t, simpleNotesDDL, notes)
+		ch.Outbox = noopOutbox{}
+		createBegins(t, bg, ch, titled, 1)
+	})
+	t.Run("Cascade write", func(t *testing.T) {
+		ch := authoredPosts(t, entity.Relation{CascadeWrite: true}, false)
+		createBegins(t, bg, ch, map[string]any{"title": "linked", "author": map[string]any{"name": "Ada"}}, 1)
+	})
+	t.Run("Non-auto primary key", func(t *testing.T) {
+		cfg := publicEntity("codes", strField("code", true), strField("label", true)).WithTimestamps(false)
+		cfg.PrimaryKey = []string{"code"}
+		ch, _ := countingHandler(t, `CREATE TABLE codes (code TEXT PRIMARY KEY, label TEXT NOT NULL)`, cfg)
+		createBegins(t, bg, ch, map[string]any{"code": "A1", "label": "Alpha"}, 1)
+	})
+	t.Run("OwnerField", func(t *testing.T) {
+		prev := owner.GetExtractor()
+		owner.SetExtractor(func(context.Context) (any, bool) { return "u1", true })
+		t.Cleanup(func() { owner.SetExtractor(prev) })
+		cfg := publicEntity("docs", strField("title", true), strField("user_id"))
+		cfg.Scope = &entity.ScopeConfig{OwnerField: "user_id"}
+		ch, _ := countingHandler(t, `CREATE TABLE docs (id TEXT PRIMARY KEY, title TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT, updated_at TEXT)`, cfg)
+		createBegins(t, bg, ch, titled, 1)
+	})
+	t.Run("MultiTenant", func(t *testing.T) {
+		cfg := publicEntity("items", strField("title", true))
+		cfg.Scope = &entity.ScopeConfig{MultiTenant: true}
+		ch, _ := countingHandler(t, `CREATE TABLE items (id TEXT PRIMARY KEY, title TEXT NOT NULL, tenant_id TEXT NOT NULL, created_at TEXT, updated_at TEXT)`, cfg)
+		createBegins(t, tenant.SetTenantID(bg, "t1"), ch, titled, 1)
+	})
+	t.Run("Active ReadScope", func(t *testing.T) { createBegins(t, bg, readScopedPosts(t, ""), titled, 1) })
+	t.Run("AutoIncrement NULL key rolls back in tx", testCreateAutoIncrementNullRollsBack)
+	t.Run("BelongsTo reference relation", func(t *testing.T) {
+		ch := authoredPosts(t, entity.Relation{}, true)
+		mustExec(t, ch.DB, `INSERT INTO authors (id, name) VALUES ('a1', 'Ada')`)
+		createBegins(t, bg, ch, map[string]any{"title": "ref", "author_id": "a1"}, 1)
+	})
+	t.Run("Ambient tx rollback", func(t *testing.T) {
+		ch, cdb := countingHandler(t, simpleNotesDDL, notes)
+		tx := mustBeginTx(t, cdb.DB)
+		ctx, _ := db.WithTxQueue(bg, tx)
+		createBegins(t, ctx, ch, titled, 0)
+		mustNoErr(t, tx.Rollback())
+		mustEq(t, "rows after the ambient rollback", rowCount(t, cdb.DB, "notes"), 0)
+	})
+	t.Run("Mutated PrimaryKey invalidates autoKeys", func(t *testing.T) {
+		ch, _ := countingHandler(t, `CREATE TABLE notes (id TEXT, code TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT, updated_at TEXT)`,
+			publicEntity("notes", strField("code", true), strField("title", true)))
+		ch.PrimaryKey = []string{"code"}
+		createBegins(t, bg, ch, map[string]any{"code": "C1", "title": "mutated"}, 1)
+	})
+	t.Run("Uploaded files", func(t *testing.T) {
+		ch, _ := countingHandler(t, simpleNotesDDL, notes)
+		createBegins(t, WithUploadedKeys(bg, "uploads/photo.png"), ch, titled, 1)
+	})
+	t.Run("ReadScope the caller is exempt from", testCreateExemptReadScopeUsesTx)
+	t.Run("Given key", func(t *testing.T) {
+		ch, cdb := countingHandler(t, simpleNotesDDL, notes)
+		_, err := ch.CreateWithID(bg, uuid.NewV4().String(), titled)
+		mustNoErr(t, err)
+		mustEq(t, "BeginTx count", cdb.begins.Load(), 1)
+	})
+	t.Run("Timestamp key", func(t *testing.T) {
+		cfg := publicEntity("ticks", schema.Field{Name: "at", Type: schema.String, AutoGenerate: schema.AutoTimestamp}, strField("title", true)).WithTimestamps(false)
+		cfg.PrimaryKey = []string{"at"}
+		ch, _ := countingHandler(t, `CREATE TABLE ticks (at TEXT PRIMARY KEY, title TEXT NOT NULL)`, cfg)
+		createBegins(t, bg, ch, titled, 1)
+	})
+}
+
+func testCreateHookUsesTx(t *testing.T, ht hook.HookType) {
+	ch, _ := countingHandler(t, simpleNotesDDL, publicEntity("notes", strField("title", true)))
+	ch.Hooks = hook.NewHookRegistry()
+	ch.Hooks.RegisterHook(ht, func(ctx context.Context, _ any) error {
+		if _, ok := db.TxFromContext(ctx); !ok {
+			t.Errorf("hook %v did not receive transaction on ctx", ht)
+		}
+		return nil
+	})
+	createBegins(t, context.Background(), ch, map[string]any{"title": "hooked"}, 1)
+}
+
+// authoredPosts is posts that belong to authors through rel.
+func authoredPosts(t *testing.T, rel entity.Relation, softDelete bool) *CrudHandler {
+	t.Helper()
+	rel.Name, rel.Type, rel.Entity, rel.ForeignKey = "author", entity.RelManyToOne, "authors", []string{"author_id"}
+	authors, posts := publicEntity("authors", strField("name", true)), publicEntity("posts", strField("title", true), strField("author_id"))
+	authors.Scope = &entity.ScopeConfig{SoftDelete: softDelete}
+	posts.Relations = []entity.Relation{rel}
+	ch, cdb := countingHandler(t, `CREATE TABLE posts (id TEXT PRIMARY KEY, title TEXT NOT NULL, author_id TEXT, created_at TEXT, updated_at TEXT)`, posts)
+	mustExec(t, cdb.DB, `CREATE TABLE authors (id TEXT PRIMARY KEY, name TEXT NOT NULL, deleted_at TEXT, created_at TEXT, updated_at TEXT)`)
+	reg := newTestRegistry(t)
+	reg.add(t, entity.Define("authors", authors))
+	reg.add(t, ch.Entity)
+	ch.Registry = reg
+	return ch
+}
+
+func readScopedPosts(t *testing.T, unrestricted string) *CrudHandler {
+	t.Helper()
+	cfg := publicEntity("posts", strField("title", true), schema.Field{Name: "status", Type: schema.String, Default: "draft"})
+	cfg.Exposure.ReadScope = &entity.ReadScopeConfig{Filter: []entity.RowPredicate{{Field: "status", Value: "published"}}, Unrestricted: unrestricted}
+	ch, _ := countingHandler(t, `CREATE TABLE posts (id TEXT PRIMARY KEY, title TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT, updated_at TEXT)`, cfg)
+	return ch
+}
+
+func testCreateExemptReadScopeUsesTx(t *testing.T) {
+	for _, permission := range []string{"", "posts:all"} {
+		ch := readScopedPosts(t, permission)
+		policy := access.NewRolePolicy()
+		policy.Grant("editor", "posts:all")
+		ctx := access.WithRoles(access.WithPolicy(handler.SetUser(context.Background(), "ada"), policy), []string{"editor"})
+		if len(readScopeFilters(ctx, ch.Entity, nil)) != 0 {
+			t.Fatalf("Unrestricted %q: the caller is not exempt, so this proves nothing", permission)
+		}
+		createBegins(t, ctx, ch, map[string]any{"title": "draft"}, 1)
+	}
+}
+
+// SQLite aliases rowid for INTEGER PRIMARY KEY only, so omitting this INT key
+// inserts NULL, and refuseNullKey has to roll it back.
+func testCreateAutoIncrementNullRollsBack(t *testing.T) {
+	cfg := publicEntity("seq_items", schema.Field{Name: "id", Type: schema.Int, AutoGenerate: schema.AutoIncrement}, strField("title", true)).WithTimestamps(false)
+	cfg.PrimaryKey, cfg.Unmanaged = []string{"id"}, true
+	ch, cdb := countingHandler(t, `CREATE TABLE seq_items (id INT PRIMARY KEY, title TEXT NOT NULL)`, cfg)
+	_, err := ch.CreateOne(context.Background(), map[string]any{"title": "bad"})
+	mustErr(t, err)
+	mustEq(t, "BeginTx count", cdb.begins.Load(), 1)
+	mustEq(t, "rows after refuseNullKey", rowCount(t, cdb.DB, "seq_items"), 0)
+}
+
+type aroundInsertDB struct {
+	*sql.DB
+	before, after func()
+}
+
+func (d *aroundInsertDB) QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row {
+	if !strings.HasPrefix(q, "INSERT") {
+		return d.DB.QueryRowContext(ctx, q, args...)
+	}
+	if d.before != nil {
+		d.before()
+	}
+	row := d.DB.QueryRowContext(ctx, q, args...)
+	if d.after != nil {
+		d.after()
+	}
+	return row
+}
+
+func simpleNotes(t *testing.T, after func()) (*CrudHandler, func() int) {
+	t.Helper()
+	rawDB := setupDB(t, simpleNotesDDL)
+	ch := NewCrudHandler(entity.Define("notes", publicEntity("notes", strField("title", true))), &aroundInsertDB{DB: rawDB, after: after})
+	ch.Hooks = hook.NewHookRegistry()
+	return ch, func() int { return rowCount(t, rawDB, "notes") }
+}
+
+func TestSimpleCreateOutlivesCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	ch, stored := simpleNotes(t, func() {
+		cancel()
+		time.Sleep(20 * time.Millisecond) // time for database/sql to act on the cancel
+	})
+	if _, err := ch.CreateOne(ctx, map[string]any{"title": "kept"}); err != nil {
+		t.Errorf("create canceled after its INSERT = %v with %d rows stored, want success", err, stored())
+	}
+	if _, err := ch.CreateOne(ctx, map[string]any{"title": "late"}); !errors.Is(err, context.Canceled) {
+		t.Errorf("create on a canceled context = %v, want context.Canceled", err)
+	}
+	mustEq(t, "rows stored", stored(), 1)
+}
+
+func TestCreateCanceledPastTheGraceTellsTheTruth(t *testing.T) {
+	t.Run("after the INSERT", func(t *testing.T) { synctest.Test(t, testCancelAfterInsert) })
+	t.Run("before the INSERT", func(t *testing.T) { synctest.Test(t, testCancelBeforeInsert) })
+	t.Run("database gone", func(t *testing.T) { synctest.Test(t, testCancelThenDatabaseGone) })
+}
+
+// pastGrace cancels and lets the grace run out, on synctest's clock.
+func pastGrace(cancel context.CancelFunc) {
+	cancel()
+	time.Sleep(createSettleTime + time.Second)
+	synctest.Wait()
+}
+
+func testCancelAfterInsert(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	plain, _ := simpleNotes(t, nil)
+	want, err := plain.CreateOne(ctx, map[string]any{"title": "kept"})
+	mustNoErr(t, err)
+	ch, stored := simpleNotes(t, func() { pastGrace(cancel) })
+	got, err := ch.CreateOne(ctx, map[string]any{"title": "kept"})
+	if err != nil || stored() != 1 {
+		t.Fatalf("create = %v with %d rows stored, want success with 1", err, stored())
+	}
+	if w, g := typesByKey(want), typesByKey(got); got["title"] != "kept" || !maps.Equal(w, g) {
+		t.Errorf("row = %v with types %v, want the types %v a plain create answers", got, g, w)
+	}
+}
+
+func typesByKey(row map[string]any) map[string]string {
+	out := make(map[string]string, len(row))
+	for k, v := range row {
+		out[k] = fmt.Sprintf("%T", v)
+	}
+	return out
+}
+
+func testCancelBeforeInsert(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	ch, stored := simpleNotes(t, nil)
+	ch.DB.(*aroundInsertDB).before = func() { pastGrace(cancel) }
+	_, err := ch.CreateOne(ctx, map[string]any{"title": "lost"})
+	if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "may be stored") || stored() != 0 {
+		t.Errorf("create = %v with %d rows stored, want a plain context.Canceled with none", err, stored())
+	}
+}
+
+func testCancelThenDatabaseGone(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	ch, _ := simpleNotes(t, nil)
+	db := ch.DB.(*aroundInsertDB)
+	db.after = func() {
+		pastGrace(cancel)
+		_ = db.Close()
+	}
+	_, err := ch.CreateOne(ctx, map[string]any{"title": "unsure"})
+	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "may be stored") {
+		t.Errorf("create = %v, want context.Canceled that says the row may be stored", err)
+	}
+}
+
+func TestSimpleCreateIgnoresAHookRegisteredMidway(t *testing.T) {
+	var ch *CrudHandler
+	register := sync.OnceFunc(func() {
+		ch.Hooks.RegisterHook(hook.AfterCreate, func(context.Context, any) error { return errors.New("refused") })
+	})
+	ch, stored := simpleNotes(t, func() { register() })
+	if _, err := ch.CreateOne(context.Background(), map[string]any{"title": "one"}); err != nil {
+		t.Errorf("create with a hook registered after its INSERT = %v with %d rows stored, want success", err, stored())
+	}
+	if _, err := ch.CreateOne(context.Background(), map[string]any{"title": "two"}); err == nil {
+		t.Error("the next create ignored the hook")
+	}
+	mustEq(t, "rows stored", stored(), 1)
+}
+
+func TestOutliveCancelStopsAfterTheGrace(t *testing.T) {
+	parent, cancel := context.WithCancel(context.Background())
+	out, stop := outliveCancel(parent, 30*time.Millisecond)
+	defer stop()
+	cancel()
+	if out.Err() != nil {
+		t.Fatal("canceled with its parent, before the grace")
+	}
+	waitChan(t, out.Done(), 5*time.Second, "still running long after the grace")
+}
+
+func BenchmarkSimpleCreateVsTx(b *testing.B) {
+	run := func(b *testing.B, withHook bool) {
+		rawDB := openTestDB(b, `CREATE TABLE notes (id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT, created_at TEXT, updated_at TEXT)`)
+		ch := NewCrudHandler(entity.Define("notes", publicEntity("notes", strField("title", true), schema.Field{Name: "body", Type: schema.Text})), rawDB)
+		if withHook {
+			ch.Hooks = hook.NewHookRegistry()
+			ch.Hooks.RegisterHook(hook.BeforeCreate, func(context.Context, any) error { return nil })
+		}
+		b.ResetTimer()
+		for b.Loop() {
+			wantStatus(b, doHTTP(b, ch.Create(), http.MethodPost, "/notes", `{"title":"hello","body":"world"}`), http.StatusCreated)
+		}
+	}
+	b.Run("simple_no_tx", func(b *testing.B) { run(b, false) })
+	b.Run("hooked_in_tx", func(b *testing.B) { run(b, true) })
 }

@@ -798,15 +798,12 @@ func TestE2E_BackToTop_ScrollShowsButton(t *testing.T) {
 }
 
 func TestE2E_BackToTop_ClickScrollsToTop(t *testing.T) {
-	ctx, _ := e2eVisit(t, "/components/backtotop",
+	e2eVisit(t, "/components/backtotop",
 		evalVoid(`window.scrollTo(0, 800)`),
 		waitFor(`!!document.querySelector('[data-hui-back-to-top][data-hui-back-to-top-visible]')`),
 		evalVoid(`document.querySelector('[data-hui-back-to-top][data-hui-back-to-top-visible]')?.click()`),
-		waitFor(`window.scrollY < 500 && Math.abs(document.getElementById('guide-btt-anchor').getBoundingClientRect().top) <= 120`),
+		waitFor(`window.scrollY === 0 && !document.querySelector('[data-hui-back-to-top-visible]')`),
 	)
-	if y := evalInt(t, ctx, `Math.round(window.scrollY)`); y >= 500 {
-		t.Errorf("expected scrollY < 500, got %d", y)
-	}
 }
 
 func TestE2E_Card_HeadingInsideTheCard(t *testing.T) {
@@ -877,11 +874,11 @@ func TestE2E_FileUpload_NativeInputAndDropZone(t *testing.T) {
 
 func TestE2E_FileUpload_PreviewShowsFilename(t *testing.T) {
 	ctx, _ := e2eVisit(t, "/components/fileupload",
-		evalVoid(`const input = document.querySelector('input[name="guide-attachments"]'); if (input) { const dt = new DataTransfer(); dt.items.add(new File(["img"], "photo.jpg", {type: "image/jpeg"})); input.files = dt.files; input.dispatchEvent(new Event('change', {bubbles: true})); }`),
-		waitFor(`(document.querySelector('[data-cui-comp="ui-fileupload"] [data-hui-drop-list]')?.textContent || '').includes('photo.jpg')`),
+		evalVoid(`const input = document.querySelector('input[name="guide-attachments"]'); if (input) { const dt = new DataTransfer(); dt.items.add(new File(["ok"], "build.log", {type: "text/plain"})); input.files = dt.files; input.dispatchEvent(new Event('change', {bubbles: true})); }`),
+		waitFor(`(document.querySelector('[data-cui-comp="ui-fileupload"] [data-hui-drop-list]')?.textContent || '').includes('build.log')`),
 	)
-	if p := evalStr(t, ctx, `document.querySelector('[data-cui-comp="ui-fileupload"] [data-hui-drop-list]')?.textContent || ''`); !strings.Contains(p, "photo.jpg") {
-		t.Errorf("chosen-files list = %q, want photo.jpg", p)
+	if p := evalStr(t, ctx, `document.querySelector('[data-cui-comp="ui-fileupload"] [data-hui-drop-list]')?.textContent || ''`); !strings.Contains(p, "build.log") {
+		t.Errorf("chosen-files list = %q, want build.log", p)
 	}
 }
 

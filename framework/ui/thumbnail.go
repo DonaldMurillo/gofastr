@@ -2,7 +2,6 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
@@ -31,11 +30,7 @@ type ThumbnailConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var thumbnailStyle = registerStaticStyle("ui-thumbnail", `[data-cui-comp="ui-thumbnail"] { display: inline-block; flex-shrink: 0; vertical-align: middle; inline-size: var(--ui-thumbnail-size, 4rem); block-size: var(--ui-thumbnail-size, 4rem); border-radius: var(--radii-md, 8px); border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7); background: var(--color-surface-soft, #F4F4F5); overflow: clip; }
-:where([data-cui-comp="ui-thumbnail"]).fui-thumbnail--sm { inline-size: var(--ui-thumbnail-size-sm, 2rem); block-size: var(--ui-thumbnail-size-sm, 2rem); border-radius: var(--radii-sm, 6px); }
-:where([data-cui-comp="ui-thumbnail"]).fui-thumbnail--lg { inline-size: var(--ui-thumbnail-size-lg, 8rem); block-size: var(--ui-thumbnail-size-lg, 8rem); border-radius: var(--radii-lg, 10px); }
-[data-cui-comp="ui-thumbnail"] .fui-thumbnail__img { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; }
-`)
+var thumbnailStyle = registerStaticCSS("ui-thumbnail", "thumbnail.css")
 
 // Thumbnail renders a lazily loaded image covering a square box. It
 // returns "" when Src is empty or refused.
@@ -56,8 +51,4 @@ func Thumbnail(cfg ThumbnailConfig) render.HTML {
 		ExtraAttrs: html.Attrs{"loading": "lazy", "decoding": "async", "data-cui-internal": ""},
 	})
 	return thumbnailStyle.WrapHTML(html.Span(html.TextConfig{Class: cls, ID: cfg.ID, ExtraAttrs: html.SafeExtraAttrs(cfg.ExtraAttrs)}, img))
-}
-
-func thumbnailCSS(_ style.Theme) string {
-	return staticCSS("thumbnail.css")
 }

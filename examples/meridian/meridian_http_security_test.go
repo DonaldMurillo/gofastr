@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
 	"os"
+	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -19,28 +20,42 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework"
 )
 
-func e2eFreeAddr(t *testing.T) string {
+func skipShort(t *testing.T) {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	if testing.Short() {
+		t.Skip("-short: builds and boots the binary")
 	}
-	defer l.Close()
-	return l.Addr().String()
 }
 
-func e2eWaitReady(t *testing.T, base string) {
+// e2eAnyPort has the server take a free port itself. A port picked here and
+// handed over can go to another process in between.
+const e2eAnyPort = "127.0.0.1:0"
+
+// e2eListening is the base URL srv prints below its own PID once it listens,
+// or "" before that.
+func e2eListening(srv *exec.Cmd) string {
+	data, _ := os.ReadFile(srv.Stdout.(*os.File).Name())
+	_, own, _ := strings.Cut(string(data), "PID: "+strconv.Itoa(srv.Process.Pid)+"\n")
+	_, rest, _ := strings.Cut(own, "Listening: ")
+	base, _, _ := strings.Cut(rest, "\n")
+	return strings.TrimSpace(base)
+}
+
+// e2eWaitReady waits until srv answers and returns its base URL.
+func e2eWaitReady(t *testing.T, srv *exec.Cmd) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	for ctx.Err() == nil {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if r, err := http.DefaultClient.Do(req); err == nil {
-			r.Body.Close()
-			return
+		if base := e2eListening(srv); base != "" {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r, err := http.DefaultClient.Do(req); err == nil {
+				r.Body.Close()
+				return base
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -48,6 +63,7 @@ func e2eWaitReady(t *testing.T, base string) {
 		}
 	}
 	t.Fatal("server did not become ready")
+	return ""
 }
 
 func e2eDo(t *testing.T, client *http.Client, method, u, body string) (int, string) {
@@ -199,9 +215,7 @@ func checkE2EAuthedCRUD(t *testing.T, base, adminPass string) {
 }
 
 func TestE2E(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds + boots the binary")
-	}
+	skipShort(t)
 	_ = dotenv.LoadAndApply(framework.DefaultDotEnvPaths()...)
 	adminPass := os.Getenv("ADMIN_SEED_PASSWORD")
 	if adminPass == "" {
@@ -238,9 +252,7 @@ func bearerDo(t *testing.T, base, token, method, path, payload string) (int, str
 }
 
 func TestMeridianTokenAuth(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds + boots the binary")
-	}
+	skipShort(t)
 	base := e2eBootApp(t)
 	session := plansGateAdmin(t, base)
 	code, body := e2eDo(t, session, "POST", base+"/auth/tokens", `{"name":"cli-e2e","scopes":["customers:*"]}`)
@@ -347,9 +359,7 @@ func ownerUniqueCount(t *testing.T, client *http.Client, base, path string) int 
 }
 
 func TestOwnersShareUniqueValues(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds + boots the binary")
-	}
+	skipShort(t)
 	_ = dotenv.LoadAndApply(framework.DefaultDotEnvPaths()...)
 	base := e2eBootApp(t)
 	alice, bob := plansGateUser(t, base, "alice@ownerunique.example"), plansGateUser(t, base, "bob@ownerunique.example")
@@ -376,9 +386,7 @@ func TestOwnersShareUniqueValues(t *testing.T) {
 }
 
 func TestPlansGateSessionWriteRefused(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds + boots the binary")
-	}
+	skipShort(t)
 	_ = dotenv.LoadAndApply(framework.DefaultDotEnvPaths()...)
 	base := e2eBootApp(t)
 	pleb := plansGateUser(t, base, "pleb@plansgate.example")
@@ -417,9 +425,7 @@ func TestPlansGateSessionWriteRefused(t *testing.T) {
 }
 
 func TestPlansGateMCPWriteRefused(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds + boots the binary")
-	}
+	skipShort(t)
 	_ = dotenv.LoadAndApply(framework.DefaultDotEnvPaths()...)
 	base := e2eBootApp(t)
 	pleb := plansGateUser(t, base, "mcppleb@plansgate.example")
@@ -647,9 +653,7 @@ func checkWebhooksScreenOps(t *testing.T, base, id, secret string, alice *http.C
 }
 
 func TestWebhooksScreen(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds + boots the binary")
-	}
+	skipShort(t)
 	base := e2eBootApp(t)
 	alice, bob := plansGateUser(t, base, "alice@webhooks.example"), plansGateUser(t, base, "bob@webhooks.example")
 	t.Run("anonymous is sent to sign in", func(t *testing.T) { checkWebhooksScreenAnon(t, base) })

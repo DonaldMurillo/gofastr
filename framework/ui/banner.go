@@ -2,7 +2,6 @@ package ui
 
 import (
 	"context"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"hash/fnv"
 	"net/http"
 	"strconv"
@@ -155,29 +154,7 @@ var bannerClasses = headless.Classes{
 	"root--danger":  "fui-banner--danger",
 }
 
-var bannerStyle = registerStaticStyle("ui-banner", `[data-cui-comp="ui-banner"] { container: fui-banner / inline-size; contain-intrinsic-inline-size: 24rem; inline-size: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; column-gap: var(--spacing-md, 8px); row-gap: var(--spacing-xs, 2px); align-items: start; padding: calc(var(--spacing-sm, 4px) * 3) var(--spacing-lg, 16px); border: var(--stroke-thin, 1px) solid color-mix(in oklab, var(--ui-banner-accent, var(--color-info, #1D4ED8)) 35%, var(--color-border, #E4E4E7)); border-radius: var(--radii-lg, 10px); background: var(--color-surface, #FFFFFF); color: var(--color-text, #09090B); }
-`+cssVisuallyHidden(`[data-cui-comp="ui-banner"] .fui-visually-hidden`)+`[data-cui-comp="ui-banner"] .fui-banner__icon { grid-column: 1; grid-row: 1 / span 2; display: inline-flex; color: var(--color-info, #1D4ED8); margin-top: var(--spacing-xs, 2px); }
-[data-cui-comp="ui-banner"] .fui-banner__title { grid-column: 2; grid-row: 1; min-width: 0; margin: 0; font-weight: var(--font-weight-semibold); font-size: var(--text-sm, 0.875rem); }
-[data-cui-comp="ui-banner"] .fui-banner__body { grid-column: 2; grid-row: 2; min-width: 0; margin: 0; color: var(--color-text-muted, #52525B); font-size: var(--text-sm, 0.875rem); line-height: var(--leading-normal, 1.5); }
-[data-cui-comp="ui-banner"] .fui-banner__action { grid-column: 3; grid-row: 1 / span 2; display: inline-flex; align-items: center; }
-[data-cui-comp="ui-banner"] .fui-banner__dismiss { grid-column: 4; grid-row: 1 / span 2; display: inline-flex; align-items: center; justify-content: center; min-block-size: var(--spacing-touch-target, 44px); min-inline-size: var(--spacing-touch-target, 44px); background: transparent; border: 0; color: var(--color-text-muted, #52525B); cursor: pointer; font-size: var(--text-lg, 1.125rem); line-height: 1; border-radius: var(--radii-sm, 6px); margin-block: calc(var(--spacing-md, 8px) * -1); margin-inline: 0 calc(var(--spacing-md, 8px) * -1); }
-[data-cui-comp="ui-banner"] .fui-banner__dismiss:hover { background: var(--color-surface-soft, #F4F4F5); color: var(--color-text, #09090B); }
-`+cssFocusRing(`[data-cui-comp="ui-banner"] .fui-banner__dismiss:focus-visible`)+`@container fui-banner (inline-size <= 30rem) {
-  [data-cui-comp="ui-banner"] :is(.fui-banner__title, .fui-banner__body, .fui-banner__action) { grid-column: 2 / 4; }
-  [data-cui-comp="ui-banner"] .fui-banner__action { grid-row: 3; }
-  [data-cui-comp="ui-banner"] .fui-banner__dismiss { grid-row: 1 / span 3; }
-}
-.fui-banner--success { --ui-banner-accent: var(--color-success, #166534); }
-.fui-banner--success .fui-banner__icon { color: var(--color-success, #166534); }
-.fui-banner--warn { --ui-banner-accent: var(--color-warning, #854D0E); }
-.fui-banner--warn .fui-banner__icon { color: var(--color-warning, #854D0E); }
-.fui-banner--danger { --ui-banner-accent: var(--color-danger, #B91C1C); }
-.fui-banner--danger .fui-banner__icon { color: var(--color-danger, #B91C1C); }
-:where([data-cui-comp="ui-banner"]).fui-banner--strip { display: block; text-align: center; font-size: var(--text-sm); line-height: var(--leading-normal, 1.5); border: 0; border-radius: 0; background: var(--color-surface-soft); padding: var(--spacing-sm) var(--spacing-lg); }
-[data-cui-comp="ui-banner"].fui-banner--strip .fui-banner__icon { display: none; }
-[data-cui-comp="ui-banner"].fui-banner--strip :is(.fui-banner__title, .fui-banner__body, .fui-banner__action) { display: inline; font-size: inherit; margin-inline-end: var(--spacing-sm); }
-[data-cui-comp="ui-banner"].fui-banner--strip .fui-banner__action > form { display: inline-grid; vertical-align: middle; margin-inline-start: var(--spacing-md); }
-[data-cui-comp="ui-banner"][hidden] { display: none; }`)
+var bannerStyle = registerStaticCSS("ui-banner", "banner.css")
 
 func bannerIcon(v BannerVariant) string {
 	name := "info"
@@ -190,10 +167,6 @@ func bannerIcon(v BannerVariant) string {
 		name = "danger"
 	}
 	return string(Icon(name, IconConfig{Size: "20"}))
-}
-
-func bannerCSS(_ style.Theme) string {
-	return staticCSS("banner.css")
 }
 
 func bannerIdentity(cfg BannerConfig) string {

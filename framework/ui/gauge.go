@@ -70,9 +70,13 @@ func Gauge(cfg GaugeConfig) render.HTML {
 	if text == "" {
 		text = chartNumber(cfg.Ctx, cfg.Value)
 	}
-	dial := renderGaugeDial(defaultSize(cfg.Size, 160), (v-lo)/(hi-lo), gaugeToneFor(cfg), text)
-	label := render.Tag("span", map[string]string{"class": "fui-gauge__label", "data-cui-internal": ""}, render.Text(cfg.Label))
-	return gaugeStyle.WrapHTML(render.Tag("div", gaugeRootAttrs(cfg, lo, hi, v, text), dial, label))
+	dial, fitsInDial := renderGaugeDial(defaultSize(cfg.Size, 160), (v-lo)/(hi-lo), gaugeToneFor(cfg), text)
+	kids := []render.HTML{dial}
+	if !fitsInDial {
+		kids = append(kids, render.Tag("span", map[string]string{"class": "fui-gauge__reading", "aria-hidden": "true", "data-cui-internal": ""}, render.Text(text)))
+	}
+	kids = append(kids, render.Tag("span", map[string]string{"class": "fui-gauge__label", "data-cui-internal": ""}, render.Text(cfg.Label)))
+	return gaugeStyle.WrapHTML(render.Tag("div", gaugeRootAttrs(cfg, lo, hi, v, text), kids...))
 }
 
 func validateGauge(cfg GaugeConfig) (lo, hi float64) {
@@ -104,7 +108,7 @@ func gaugeToneFor(cfg GaugeConfig) GaugeTone {
 	return tone
 }
 
-func renderGaugeDial(size int, frac float64, tone GaugeTone, text string) render.HTML {
+func renderGaugeDial(size int, frac float64, tone GaugeTone, text string) (render.HTML, bool) {
 	s := float64(size)
 	stroke := s / 10
 	r := s/2 - stroke/2 - 1
@@ -118,8 +122,12 @@ func renderGaugeDial(size int, frac float64, tone GaugeTone, text string) render
 	if frac > 0 {
 		writeGaugeArc(&sb, cx, cy, r, stroke, "fui-gauge__value fui-gauge__value--"+string(tone), frac)
 	}
-	sb.WriteString(`<text class="fui-gauge__text" x="` + ftoa(cx) + `" y="` + ftoa(cy-stroke/2) + `" font-size="` + ftoa(s/8) + `" text-anchor="middle">` + render.Escape(text) + `</text></svg>`)
-	return render.HTML(sb.String())
+	fs, fitsInDial := gaugeFitText(text, s, stroke, r)
+	if fitsInDial {
+		sb.WriteString(`<text class="fui-gauge__text" x="` + ftoa(cx) + `" y="` + ftoa(cy-stroke/4) + `" font-size="` + ftoa(fs) + `" text-anchor="middle">` + render.Escape(text) + `</text>`)
+	}
+	sb.WriteString(`</svg>`)
+	return render.HTML(sb.String()), fitsInDial
 }
 
 func writeGaugeArc(sb *strings.Builder, cx, cy, r, stroke float64, class string, frac float64) {
@@ -138,6 +146,61 @@ func gaugeRootAttrs(cfg GaugeConfig, lo, hi, v float64, text string) html.Attrs 
 	attrs["aria-valuenow"] = strconv.FormatFloat(v, 'f', -1, 64)
 	attrs["aria-valuetext"] = text
 	return attrs
+}
+
+func gaugeTextWidthEm(text string) float64 {
+	var w float64
+	for _, r := range text {
+		switch {
+		case r > 0x2E7F:
+			w += 1.05
+		case strings.ContainsRune("WM%@&#", r):
+			w += 0.95
+		case strings.ContainsRune("ijltfrI1.,:;·|!' ", r):
+			w += 0.38
+		case r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			w += 0.72
+		default:
+			w += 0.62
+		}
+	}
+	return w * 1.15
+}
+
+func gaugeFitText(text string, s, stroke, r float64) (float64, bool) {
+	baseFS := s / 8
+	em := gaugeTextWidthEm(text)
+	if em <= 0 {
+		return baseFS, true
+	}
+	rSafe := r - stroke/2 - max(4.0, s*0.045)
+	if rSafe <= 0 {
+		return 0, false
+	}
+	fits := func(f float64) bool {
+		dy := stroke/4 + 0.8*f
+		if dy >= rSafe {
+			return false
+		}
+		return em*f <= 2*math.Sqrt(rSafe*rSafe-dy*dy)
+	}
+	if fits(baseFS) {
+		return baseFS, true
+	}
+	minFS := min(baseFS, max(10.0, s/16))
+	if !fits(minFS) {
+		return 0, false
+	}
+	lo, hi := minFS, baseFS
+	for range 12 {
+		mid := (lo + hi) / 2
+		if fits(mid) {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	return math.Floor(lo*2) / 2, true
 }
 
 func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }

@@ -19,6 +19,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/verifycmd"
 	"github.com/DonaldMurillo/gofastr/core/cliplugin"
+	"github.com/DonaldMurillo/gofastr/internal/treetest"
 )
 
 //gofastr:test-reads /gofastr.settings.yml
@@ -352,7 +353,7 @@ func TestHelpFlagNeverRunsACommandWithoutItsOwnHelp(t *testing.T) {
 func TestUnknownCommandSuggestsPluginsUnlessTheyAreOff(t *testing.T) {
 	isolateWritablePluginEnv(t)
 	clitest.CovT_chdir(t, t.TempDir())
-	bin := buildMockPluginBinary(t, mockNativePluginSrc, t.TempDir(), "gofastr-native")
+	bin := treetest.BuildGo(t, mockNativePluginSrc, t.TempDir(), "gofastr-native")
 	if _, errOut, code := runDispatch(t, "plugin", "add", "native", bin); code != 0 {
 		t.Fatalf("plugin add: %d %s", code, errOut)
 	}
@@ -368,7 +369,7 @@ func TestUnknownCommandSuggestsPluginsUnlessTheyAreOff(t *testing.T) {
 func TestJSONHelpSkipsPluginHooks(t *testing.T) {
 	isolateWritablePluginEnv(t)
 	clitest.CovT_chdir(t, t.TempDir())
-	bin := buildMockPluginBinary(t, "package main\nimport (\"fmt\"; \"os\")\nfunc main() {\nif len(os.Args)==2 && os.Args[1]==\"--gofastr-plugin-manifest\" { fmt.Print(`{\"protocol_version\":1,\"name\":\"jhook\",\"version\":\"v0.1.0\",\"summary\":\"JSON pre-hook\",\"hooks\":[{\"phase\":\"pre\",\"command\":\"verify\"}]}`); return }\nos.Exit(9)\n}\n", t.TempDir(), "jhook")
+	bin := treetest.BuildGo(t, "package main\nimport (\"fmt\"; \"os\")\nfunc main() {\nif len(os.Args)==2 && os.Args[1]==\"--gofastr-plugin-manifest\" { fmt.Print(`{\"protocol_version\":1,\"name\":\"jhook\",\"version\":\"v0.1.0\",\"summary\":\"JSON pre-hook\",\"hooks\":[{\"phase\":\"pre\",\"command\":\"verify\"}]}`); return }\nos.Exit(9)\n}\n", t.TempDir(), "jhook")
 	if _, errOut, code := runDispatch(t, "plugin", "add", "jhook", bin, "--allow-hook", "pre:verify"); code != 0 {
 		t.Fatalf("plugin add: %d %s", code, errOut)
 	}
