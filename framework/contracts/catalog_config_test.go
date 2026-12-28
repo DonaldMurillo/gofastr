@@ -342,7 +342,7 @@ func TestMatchGlob(t *testing.T) {
 		{"cmd/**", "cmd/gofastr/main.go"}, {"**/testdata/**", "a/b/testdata/c/d.go"},
 		{"*.go", "main.go"}, {"**/*.go", "cmd/main.go"}, {"testdata", "a/testdata/b.go"},
 		{"cmd/", "cmd/a/b.go"}, {"core/**", "core"}, {"core/**", "core/router/x.go"},
-		{"a/*/c", "a/b/c"}, {`cmd\**`, "cmd/gofastr/main.go"},
+		{"a/*/c", "a/b/c"}, {`cmd\**`, "cmd/gofastr/main.go"}, {"ab**", "ab"},
 		{`examples\site\styles.go`, "examples/site/styles.go"},
 	}
 	unmatched := [][2]string{
@@ -616,6 +616,137 @@ func TestCoverageMinimumMustBeFinite(t *testing.T) {
 				t.Fatalf("accepted non-finite minimum %s", spelling)
 			}
 		})
+	}
+}
+
+var settingsRejections = []struct{ name, yml, wantSub string }{
+	{"exempt map", "contracts:\n  exempt:\n    a: b\n", "expected a string or a list of strings"},
+	{"exempt nested list", "contracts:\n  exempt:\n    - [a]\n", "expected a scalar value"},
+	{"strict word", "contracts:\n  strict: maybe\n", `expected true or false, got "maybe"`},
+	{"strict list", "contracts:\n  strict: [a]\n", "expected a scalar value"},
+	{"fail-on list", "contracts:\n  fail-on: [a]\n", "expected a scalar value"},
+	{"fail-on word", "contracts:\n  fail_on: banana\n", "unknown severity"},
+	{"coverage scalar", "contracts:\n  coverage: 5\n", "coverage must be a map"},
+	{"coverage minimum word", "contracts:\n  coverage:\n    minimum: abc\n", `expected a number, got "abc"`},
+	{"coverage minimum list", "contracts:\n  coverage:\n    minimum: [1]\n", "expected a scalar value"},
+	{"coverage minimum range", "contracts:\n  coverage:\n    minimum: 120\n", "is not a percentage"},
+	{"coverage profile list", "contracts:\n  coverage:\n    profile: [a]\n", "expected a scalar value"},
+	{"coverage routes word", "contracts:\n  coverage:\n    routes: maybe\n", "expected true or false"},
+	{"coverage unknown key", "contracts:\n  coverage:\n    bogus: 1\n", `unknown coverage key "bogus"`},
+	{"architecture scalar", "contracts:\n  architecture: 5\n", "architecture must be a map"},
+	{"architecture unknown key", "contracts:\n  architecture:\n    bogus: 1\n", `unknown architecture key "bogus"`},
+	{"forbid scalar", "contracts:\n  architecture:\n    forbid: 5\n", "architecture.forbid must be a list"},
+	{"forbid scalar entry", "contracts:\n  architecture:\n    forbid: [x]\n", "each forbid entry must be a map with from/to"},
+	{"forbid without from", "contracts:\n  architecture:\n    forbid:\n      - to: b\n", `missing "from"`},
+	{"forbid without to", "contracts:\n  architecture:\n    forbid:\n      - from: a\n", `missing "to"`},
+	{"layers scalar", "contracts:\n  architecture:\n    layers: 5\n", "layers must be an ordered list"},
+	{"layers scalar entry", "contracts:\n  layers: [x]\n", "each layer needs a name and packages"},
+	{"layer without name", "contracts:\n  layers:\n    - packages: [a]\n", `missing "name"`},
+	{"layer packages map", "contracts:\n  layers:\n    - name: app\n      packages:\n        a: b\n", "expected a string or a list of strings"},
+	{"capabilities scalar", "contracts:\n  capabilities: 5\n", "capabilities must be a map"},
+	{"capabilities unknown", "contracts:\n  capabilities:\n    bogus: warn\n", "bogus"},
+	{"capabilities entry list", "contracts:\n  capabilities:\n    security: [a]\n", `capability "security" must be a severity or a map`},
+	{"capability list", "contracts:\n  security: [a]\n", `capability "security" must be a severity or a map`},
+	{"capability enabled word", "contracts:\n  security:\n    enabled: maybe\n", "expected true or false"},
+	{"capability severity list", "contracts:\n  security:\n    severity: [a]\n", "expected a scalar value"},
+	{"capability severity word", "contracts:\n  security:\n    severity: banana\n", "security: unknown severity"},
+	{"capability exempt map", "contracts:\n  security:\n    exempt:\n      a: b\n", "expected a string or a list of strings"},
+	{"capability unknown key", "contracts:\n  security:\n    bogus: 1\n", `unknown key "bogus" under capability "security"`},
+	{"coverage key outside testing", "contracts:\n  security:\n    minimum: 80\n", `unknown key "minimum" under capability "security"`},
+	{"rules scalar", "contracts:\n  rules: 5\n", "rules must be a map of rule ID to severity"},
+	{"rule unknown key", "contracts:\n  rules:\n    GOFASTR1403:\n      bogus: 1\n", `unknown key "bogus" under rule GOFASTR1403`},
+	{"promote unknown rule", "code_audit:\n  promote: [NOPE9999]\n", `code_audit.promote: unknown rule "NOPE9999"`},
+	{"demote unknown rule", "code_audit:\n  demote: [NOPE9999]\n", `code_audit.demote: unknown rule "NOPE9999"`},
+	{"promote map", "code_audit:\n  promote:\n    a: b\n", "expected a string or a list of strings"},
+}
+
+func TestConfigRejectsMalformedValues(t *testing.T) {
+	for _, tc := range settingsRejections {
+		t.Run(tc.name, func(t *testing.T) { mustRejectSettings(t, tc.yml, tc.wantSub) })
+	}
+}
+
+func TestConfigExplicitPathMustExist(t *testing.T) {
+	_, err := LoadConfig(t.TempDir(), filepath.Join(t.TempDir(), "absent.yml"))
+	if err == nil || !strings.Contains(err.Error(), "read contracts config") {
+		t.Fatalf("LoadConfig(missing explicit path) err = %v", err)
+	}
+}
+
+func TestConfigScalarSpellingsParse(t *testing.T) {
+	cfg := mustLoadSettings(t, `contracts:
+  exclude: vendor/**
+  strict: "yes"
+  coverage:
+    min: "85%"
+    profile: 7
+    routes: "no"
+    permissions: "0"
+    entities: false
+  rules:
+    GOFASTR1403: false
+    GOFASTR1902: true
+  architecture:
+    forbid:
+      - from: ui/**
+        to: data/**
+        reason: go through the service layer
+`)
+	if len(cfg.Exempt) != 1 || cfg.Exempt[0] != "vendor/**" || cfg.FailOn != SeverityWarn {
+		t.Errorf("exempt=%v failOn=%v", cfg.Exempt, cfg.FailOn)
+	}
+	want := CoverageConfig{Minimum: 85, MinimumSet: true, Profile: "7"}
+	if cfg.Coverage != want {
+		t.Errorf("coverage = %+v, want %+v", cfg.Coverage, want)
+	}
+	if cfg.SeverityFor(mustRule(t, RuleHTMLConcat)) != SeverityOff || cfg.SeverityFor(mustRule(t, RuleUnguardedMutation)) != SeverityError {
+		t.Errorf("boolean rule severities not applied: %v", cfg.Relaxations())
+	}
+	wantForbid := ForbidRule{From: "ui/**", To: "data/**", Reason: "go through the service layer"}
+	if len(cfg.Architecture.Forbid) != 1 || cfg.Architecture.Forbid[0] != wantForbid || !cfg.Architecture.Configured() {
+		t.Errorf("forbid = %+v", cfg.Architecture.Forbid)
+	}
+}
+
+func TestConfigCoverageAliasesAndTopLevelLayers(t *testing.T) {
+	cfg := mustLoadSettings(t, "contracts:\n  strict: \"off\"\n  fail_on: info\n  testing:\n    line-minimum: 72.5\n    routes: false\n  layers:\n    - name: app\n      packages: app/**\n    - name: core\n      packages: [core/**, \" \"]\n")
+	if cfg.FailOn != SeverityInfo || cfg.Coverage.Minimum != 72.5 || !cfg.Coverage.MinimumSet || cfg.Coverage.Routes || !cfg.Coverage.Entities {
+		t.Errorf("failOn=%v coverage=%+v", cfg.FailOn, cfg.Coverage)
+	}
+	layers := cfg.Architecture.Layers
+	if len(layers) != 2 || layers[0].Name != "app" || len(layers[0].Packages) != 1 || layers[0].Packages[0] != "app/**" || len(layers[1].Packages) != 1 {
+		t.Errorf("layers = %+v", layers)
+	}
+	if empty := mustLoadSettings(t, "contracts:\n  exempt: \"\"\n  coverage:\n    profile: 1.5\n"); len(empty.Exempt) != 0 || empty.Coverage.Profile != "1.5" {
+		t.Errorf("exempt=%v profile=%q", empty.Exempt, empty.Coverage.Profile)
+	}
+	if got := mustLoadSettings(t, "contracts:\n  coverage:\n    profile: true\n").Coverage.Profile; got != "true" {
+		t.Errorf("boolean profile = %q", got)
+	}
+	if got := mustLoadSettings(t, "contracts:\n  coverage:\n    profile: ~\n").Coverage.Profile; got != "" {
+		t.Errorf("null profile = %q", got)
+	}
+}
+
+func TestCodeAuditLanesMoveRuleSeverity(t *testing.T) {
+	cfg := mustLoadSettings(t, "code_audit:\n  promote: [GOFASTR1902]\n  demote: GOFASTR1403\n")
+	if cfg.Path == "" || cfg.SeverityFor(mustRule(t, RuleUnguardedMutation)) != SeverityError || cfg.SeverityFor(mustRule(t, RuleHTMLConcat)) != SeverityInfo {
+		t.Errorf("path=%q relaxations=%v", cfg.Path, cfg.Relaxations())
+	}
+	if scalar := mustLoadSettings(t, "code_audit: nothing\n"); len(scalar.Relaxations()) != 0 {
+		t.Errorf("a scalar code_audit section changed severities: %v", scalar.Relaxations())
+	}
+}
+
+func TestNilConfigAndEmptyPathAreNeverExempt(t *testing.T) {
+	rule := mustRule(t, RuleHTMLConcat)
+	var none *Config
+	if none.SeverityFor(rule) != rule.Severity || none.ExemptFor(rule, "a.go") || none.ExemptPath("a.go") || none.Relaxations() != nil {
+		t.Error("nil config relaxed a rule")
+	}
+	cfg := mustLoadSettings(t, "contracts:\n  exempt: [\"**\"]\n")
+	if cfg.ExemptFor(rule, "") || !cfg.ExemptFor(rule, "a.go") {
+		t.Error("ExemptFor: a fileless finding must stay, a matching path must be exempt")
 	}
 }
 
@@ -1304,6 +1435,100 @@ func TestFormatExplainCoversTheWholeRule(t *testing.T) {
 	assertContainsAll(t, out, rule.ID, rule.Title, "What", "Why", "Fix", "Example", "Docs", "Suppress once", "Relax project-wide", rule.Doc)
 }
 
+func TestFormatTextRendersTimingsExamplesAndColor(t *testing.T) {
+	rule := mustRule(t, RuleIgnoredExec)
+	rule.Examples = []Example{{Caption: "Check the result", Bad: "db.Exec(q)\nreturn nil", Good: "_, err := db.Exec(q)"}}
+	find := Diagnostic{
+		RuleID: rule.ID, Slug: rule.Slug, Capability: rule.Capability, Severity: SeverityInfo, Rule: &rule,
+		File: "a.go", Line: 3, Message: "discarded", Snippet: strings.Repeat("x", 200),
+		Suggestion: "check the error", Fix: &SuggestedFix{Description: "wrap the call"},
+	}
+	r := &Report{
+		FailOn: SeverityError, Diagnostics: []Diagnostic{find}, Duration: 2500 * time.Microsecond,
+		Timings: []AnalyzerTiming{{Name: "one", Millis: 1.5, Diagnostics: 1}, {Name: "two", Millis: 0.25, Diagnostics: 2}},
+	}
+	r.summarize()
+	out := FormatText(r, TextOptions{Verbose: true, Timings: true, Color: true})
+	assertContainsAll(t, out, "\033[2m· info \033[0m", "\033[1m"+rule.ID+"\033[0m",
+		strings.Repeat("x", 109)+"…", "check the error", "\033[32mautofix:\033[0m wrap the call",
+		"example:\033[0m Check the result", "\033[31m✗\033[0m db.Exec(q)\n", "\033[31m✗\033[0m return nil\n", "\033[32m✓\033[0m _, err := db.Exec(q)\n",
+		"1 info", "Analyzer timings", "1.5ms  1 finding\n", "0.2ms  2 findings\n", "2.5ms\n")
+	if strings.Contains(out, strings.Repeat("x", 110)) {
+		t.Error("a 200-byte snippet was not truncated")
+	}
+
+	assertContainsAll(t, FormatExplain(rule, false), "Example: Check the result\n  ✗ db.Exec(q)\n  ✗ return nil\n  ✓ _, err := db.Exec(q)\n")
+
+	clean := FormatText(&Report{Timings: r.Timings, Duration: r.Duration}, TextOptions{Timings: true})
+	assertContainsAll(t, clean, "no findings", "Analyzer timings", "one")
+	if quiet := FormatText(&Report{}, TextOptions{Timings: true}); strings.Contains(quiet, "Analyzer timings") {
+		t.Errorf("a run with no timings printed a timings table:\n%s", quiet)
+	}
+}
+
+func TestFormatTextCountsEachSeverityAndFallsBackWithoutARule(t *testing.T) {
+	r := &Report{Diagnostics: []Diagnostic{
+		{RuleID: "ACME101", Capability: CapSecurity, Severity: SeverityError, Message: "one"},
+		{RuleID: "ACME101", Capability: CapSecurity, Severity: SeverityError, Message: "two"},
+		{RuleID: "ACME102", Capability: CapSecurity, Severity: SeverityWarn, Message: "three"},
+	}}
+	r.summarize()
+	out := FormatText(r, TextOptions{})
+	assertContainsAll(t, out, "✗ error ACME101  ACME101", "⚠ warn  ACME102  ACME102", "2 errors, 1 warning\n")
+	if strings.Contains(out, "why:") || strings.Contains(out, "docs:") {
+		t.Errorf("a finding without a catalog rule printed rule prose:\n%s", out)
+	}
+	if got := r.Summary[0].Total(); got != 3 {
+		t.Errorf("Summary[0].Total() = %d, want 3", got)
+	}
+	if wrap("  ", 10, "") != "" || wrap("aaa bbb ccc", 7, "> ") != "aaa bbb\n> ccc" {
+		t.Errorf("wrap = %q", wrap("aaa bbb ccc", 7, "> "))
+	}
+}
+
+func TestFormatSARIFJoinsSuggestionAndDropsAnInvertedRegionEnd(t *testing.T) {
+	rule := mustRule(t, RuleSQLStringConcat)
+	data, err := FormatSARIF(&Report{Root: "proj", Diagnostics: []Diagnostic{{
+		RuleID: rule.ID, Rule: &rule, Severity: SeverityInfo, File: "a.go", Line: 9, EndLine: 4, Message: "concatenated", Suggestion: "bind it",
+	}}}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertContainsAll(t, string(data), `"text": "concatenated: bind it"`, `"level": "note"`, `"startLine": 9`, `"uri": "file:///proj/"`)
+	if strings.Contains(string(data), "endLine") {
+		t.Errorf("an end line before the start line was emitted:\n%s", data)
+	}
+	empty, err := FormatSARIF(&Report{}, "test")
+	if err != nil || !strings.Contains(string(empty), `"rules": []`) || !strings.Contains(string(empty), `"results": []`) {
+		t.Errorf("empty report SARIF = %s, %v", empty, err)
+	}
+}
+
+func TestDiagnosticsSortBreaksTiesByLineRuleThenMessage(t *testing.T) {
+	at := func(line int, rule, msg string) Diagnostic {
+		return Diagnostic{Severity: SeverityWarn, Capability: CapRouting, File: "a.go", Line: line, RuleID: rule, Message: msg}
+	}
+	ds := []Diagnostic{at(2, "B", "x"), at(1, "B", "z"), at(1, "B", "y"), at(1, "A", "z")}
+	sortDiagnostics(ds)
+	var got []string
+	for _, d := range ds {
+		got = append(got, fmt.Sprintf("%d%s%s", d.Line, d.RuleID, d.Message))
+	}
+	if strings.Join(got, " ") != "1Az 1By 1Bz 2Bx" {
+		t.Errorf("order = %v", got)
+	}
+	if Capability("").Title() != "" || CapData.Title() != "Data" {
+		t.Errorf("titles = %q, %q", Capability("").Title(), CapData.Title())
+	}
+}
+
+func TestReportApplyNeedsAnExistingRoot(t *testing.T) {
+	r := editReport(filepath.Join(t.TempDir(), "gone"), RuleHTMLConcat, "a.go", TextEdit{Start: 0, End: 0, New: "x"})
+	if applied, err := r.Apply(); err == nil || !strings.Contains(err.Error(), "apply fixes: open root") || len(applied) != 0 {
+		t.Errorf("Apply on a missing root = %v, %v", applied, err)
+	}
+}
+
 // Baseline ratchet.
 
 func baselineReport(files map[string]int) *Report {
@@ -1393,6 +1618,46 @@ func TestBaselineRejectsAFutureSchema(t *testing.T) {
 	path := writeTemp(t, t.TempDir(), "b.json", `{"schema":99,"counts":{}}`)
 	if _, err := ReadBaseline(path); err == nil {
 		t.Fatal("future schema accepted")
+	}
+}
+
+func TestBaselineDiskEdges(t *testing.T) {
+	dir := t.TempDir()
+	nested := filepath.Join(dir, "a", "b", "baseline.json")
+	if err := WriteBaseline(nested, &Baseline{Schema: BaselineSchemaVersion}); err != nil {
+		t.Fatalf("WriteBaseline into a missing directory: %v", err)
+	}
+	if b, err := ReadBaseline(nested); err != nil || b.Counts == nil || b.Total() != 0 {
+		t.Errorf("ReadBaseline(no counts) = %+v, %v", b, err)
+	}
+	blocker := writeTemp(t, dir, "file", "x")
+	if err := WriteBaseline(filepath.Join(blocker, "sub", "b.json"), &Baseline{}); err == nil || !strings.Contains(err.Error(), "create ") {
+		t.Errorf("WriteBaseline under a regular file = %v", err)
+	}
+	if _, err := ReadBaseline(writeTemp(t, dir, "bad.json", "{not json")); err == nil || !strings.Contains(err.Error(), "parse baseline") {
+		t.Errorf("ReadBaseline(malformed) = %v", err)
+	}
+	if _, err := ReadBaseline(filepath.Join(blocker, "b.json")); err == nil || !strings.Contains(err.Error(), "read baseline") {
+		t.Errorf("ReadBaseline(under a regular file) = %v", err)
+	}
+	var none *Baseline
+	if none.Total() != 0 {
+		t.Error("nil baseline has a total")
+	}
+}
+
+func TestBaselineFixedEntriesSortByFileThenRule(t *testing.T) {
+	base := &Baseline{Schema: BaselineSchemaVersion, Counts: map[string]map[string]int{
+		RuleUnguardedMutation: {"b.go": 1, "a.go": 2}, RuleHTMLConcat: {"a.go": 1},
+	}}
+	res := (&Report{FailOn: SeverityWarn}).ApplyBaseline(base)
+	var got []string
+	for _, f := range res.Fixed {
+		got = append(got, fmt.Sprintf("%s|%s|%d>%d", f.File, f.RuleID, f.Baseline, f.Current))
+	}
+	want := []string{"a.go|" + RuleHTMLConcat + "|1>0", "a.go|" + RuleUnguardedMutation + "|2>0", "b.go|" + RuleUnguardedMutation + "|1>0"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("fixed = %v, want %v", got, want)
 	}
 }
 
@@ -1542,6 +1807,131 @@ func TestRunRefusesWhenNoAnalyzersAreRegistered(t *testing.T) {
 	}
 }
 
+func panicText(f func()) (msg string) {
+	defer func() { msg = fmt.Sprint(recover()) }()
+	f()
+	return ""
+}
+
+func TestSeverityTextFormsRoundTrip(t *testing.T) {
+	for sev, level := range map[Severity]string{SeverityError: "error", SeverityWarn: "warning", SeverityInfo: "note", SeverityOff: "note"} {
+		text, _ := sev.MarshalText()
+		var back Severity
+		if err := back.UnmarshalText(text); err != nil || back != sev || sev.sarifLevel() != level {
+			t.Errorf("%v: text=%q back=%v err=%v sarif=%q", sev, text, back, err, sev.sarifLevel())
+		}
+	}
+	kept := SeverityWarn
+	if err := kept.UnmarshalText([]byte("loud")); err == nil || kept != SeverityWarn {
+		t.Errorf("UnmarshalText(loud) = %v, left %v", err, kept)
+	}
+	if got := Severity(42).String(); got != "severity(42)" {
+		t.Errorf("unknown severity renders as %q", got)
+	}
+}
+
+func TestValidateRuleNamesTheBrokenIdentityField(t *testing.T) {
+	mutations := map[string]func(*Rule){
+		"must be an uppercase prefix":  func(r *Rule) { r.ID = "sweep1" },
+		"must be kebab-case":           func(r *Rule) { r.Slug = "Data/Sweep" },
+		`unknown capability "nowhere"`: func(r *Rule) { r.Capability = "nowhere" },
+		"does not match capability":    func(r *Rule) { r.Slug = "routing/sweep" },
+	}
+	for want, mutate := range mutations {
+		r := sweepValidRule("SWEEPA103")
+		mutate(&r)
+		if err := validateRule(r); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("validateRule err = %v, want %q", err, want)
+		}
+	}
+	if docless := (Rule{}); docless.DocURL() != "" || docless.DocCommand() != "" {
+		t.Errorf("a rule without a doc topic advertises %q / %q", docless.DocURL(), docless.DocCommand())
+	}
+}
+
+func TestRegisterRulesRefusesDuplicatesAndInvalidRules(t *testing.T) {
+	existing := mustRule(t, RuleHTMLConcat)
+	reused := sweepValidRule("SWEEPA104")
+	reused.Slug, reused.Capability = existing.Slug, existing.Capability
+	cases := map[string]Rule{
+		"duplicate rule ID " + existing.ID: existing,
+		"duplicate rule slug":              reused,
+		"contracts: rule ID":               {ID: "bad"},
+	}
+	for want, rule := range cases {
+		if msg := panicText(func() { RegisterRules(rule) }); !strings.Contains(msg, want) {
+			t.Errorf("RegisterRules panic = %q, want %q", msg, want)
+		}
+	}
+	if _, ok := LookupRule("SWEEPA104"); ok {
+		t.Error("a refused rule reached the catalog")
+	}
+}
+
+func TestRegisterRefusesIncompleteAndDuplicateAnalyzers(t *testing.T) {
+	registerTripAnalyzer()
+	run := func(*Pass) ([]Diagnostic, error) { return nil, nil }
+	cases := map[string]*Analyzer{
+		"analyzer needs a name":        nil,
+		"sweep-norun has no Run":       {Name: "sweep-norun", Rules: []string{RuleHTMLConcat}},
+		"sweep-norules declares no":    {Name: "sweep-norules", Run: run},
+		"duplicate analyzer test-trip": {Name: "test-trip", Rules: []string{RuleHTMLConcat}, Run: run},
+	}
+	before := len(Analyzers())
+	for want, a := range cases {
+		if msg := panicText(func() { Register(a) }); !strings.Contains(msg, want) {
+			t.Errorf("Register panic = %q, want %q", msg, want)
+		}
+	}
+	if len(Analyzers()) != before {
+		t.Errorf("a refused analyzer was registered: %d -> %d", before, len(Analyzers()))
+	}
+}
+
+func TestHasAnalyzerRuleMatching(t *testing.T) {
+	registerTripAnalyzer()
+	if !HasAnalyzerRuleMatching(func(id string) bool { return id == RuleHTMLConcat }) {
+		t.Error("a declared rule was not found")
+	}
+	if HasAnalyzerRuleMatching(func(string) bool { return false }) {
+		t.Error("a predicate that matches nothing reported a match")
+	}
+}
+
+func TestRunRefusesUnusablePassesAndUnknownAnalyzers(t *testing.T) {
+	registerTripAnalyzer()
+	if _, err := Run(nil, RunOptions{}); err == nil || !strings.Contains(err.Error(), "nil pass") {
+		t.Errorf("Run(nil) err = %v", err)
+	}
+	if _, err := Run(mustPass(t, t.TempDir(), nil), RunOptions{}); err == nil || !strings.Contains(err.Error(), "no analysable source files") {
+		t.Errorf("Run(empty tree) err = %v", err)
+	}
+	dir := t.TempDir()
+	writeTemp(t, dir, "a.go", "package a\n")
+	if _, err := Run(mustPass(t, dir, nil), RunOptions{Analyzers: []string{"sweep-absent"}}); err == nil || !strings.Contains(err.Error(), `unknown analyzer "sweep-absent"`) {
+		t.Errorf("Run(unknown analyzer) err = %v", err)
+	}
+}
+
+func TestRunReportsAnalyzerErrorsAndUnknownSuppressedRules(t *testing.T) {
+	registerTempAnalyzer(t, &Analyzer{
+		Name: "sweep-failing", Rules: []string{RuleHTMLConcat},
+		Run: func(*Pass) ([]Diagnostic, error) { return nil, fmt.Errorf("index unavailable") },
+	})
+	dir := t.TempDir()
+	writeTemp(t, dir, "a.go", "package a\n\n//gofastr:allow() no rule named\nfunc f() {}\n")
+	report, err := Run(mustPass(t, dir, nil), RunOptions{Analyzers: []string{"sweep-failing"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Errors) != 1 || report.Errors[0] != "sweep-failing: index unavailable" || report.Passed() {
+		t.Errorf("errors = %v passed = %v", report.Errors, report.Passed())
+	}
+	if len(report.Diagnostics) != 1 || report.Diagnostics[0].RuleID != RuleSuppressionMalformed || !strings.Contains(report.Diagnostics[0].Message, "`//gofastr:allow()` names no rule") {
+		t.Errorf("diagnostics = %+v", report.Diagnostics)
+	}
+}
+
 func assertSuppressedLines(t *testing.T, sup *suppressionSet, file string, rule Rule, cases map[int]bool) {
 	t.Helper()
 	for line, want := range cases {
@@ -1571,6 +1961,13 @@ func TestSweepConfigStandaloneDirectiveCoversItsLineAndTheNextCode(t *testing.T)
 	})
 	assertSuppressedLines(t, sup, "a.go", mustRule(t, RuleHTMLConcat), map[int]bool{3: true, 5: true, 6: false})
 	assertSuppressedLines(t, sup, "a.go", mustRule(t, RuleUntestedRoute), map[int]bool{5: true})
+}
+
+func TestStandaloneDirectiveCoversAMultiLineStringLiteral(t *testing.T) {
+	_, sup := probePass(t, map[string]string{
+		"a.go": "package a\n\n//gofastr:allow(GOFASTR1403) reviewed template\nvar page = `<div>\n` + trip() + `\n</div>`\n\nvar other = trip()\n",
+	})
+	assertSuppressedLines(t, sup, "a.go", mustRule(t, RuleHTMLConcat), map[int]bool{4: true, 5: true, 6: false, 8: false})
 }
 
 func TestTrailingCSSSuppressionCoversItsOwnLine(t *testing.T) {
@@ -2006,6 +2403,16 @@ func TestStaleSuppressionIsWaivableLikeAnyFinding(t *testing.T) {
 	}, nil)
 	if countStaleFindings(exempt) != 0 {
 		t.Errorf("exempt stale findings = %+v", exempt.Diagnostics)
+	}
+}
+
+func TestStaleSuppressionRuleCanBeTurnedOff(t *testing.T) {
+	off := tripRunFiles(t, map[string]string{
+		"a.go":                 "package a\n\n//gofastr:allow(GOFASTR1403) no longer trips\nfunc f() {}\n",
+		"gofastr.settings.yml": "contracts:\n  rules:\n    GOFASTR0002: off\n",
+	}, nil)
+	if countStaleFindings(off) != 0 || len(off.Diagnostics) != 0 {
+		t.Errorf("stale rule off still reported: %+v", off.Diagnostics)
 	}
 }
 
