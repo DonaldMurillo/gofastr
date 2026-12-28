@@ -149,10 +149,10 @@ type goLineCounts struct {
 	testFiles               int
 }
 
-func countGoLines(fsys fs.FS) (goLineCounts, error) {
+func countGoLines(fsys fs.FS, directivePrefixes ...string) (goLineCounts, error) {
 	var lines goLineCounts
 	err := walkGoProse(fsys, func(path string) error {
-		c, n, err := scanGoFileComments(fsys, path)
+		c, n, err := scanGoFileComments(fsys, path, directivePrefixes)
 		if err != nil {
 			return err
 		}
@@ -191,6 +191,18 @@ var (
 	goDirective = regexp.MustCompile(`^//(go:|gofastr:|nolint|line |export | ?\+build)`)
 )
 
+func isDirectiveComment(text string, extra []string) bool {
+	if goDirective.MatchString(text) {
+		return true
+	}
+	for _, p := range extra {
+		if validDirectivePrefix(p) && strings.HasPrefix(text, p) {
+			return true
+		}
+	}
+	return false
+}
+
 func generatedSource(data []byte) bool {
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	file := token.NewFileSet().AddFile("", -1, len(data))
@@ -207,7 +219,7 @@ func generatedSource(data []byte) bool {
 	}
 }
 
-func scanGoFileComments(fsys fs.FS, path string) (comments, total int, err error) {
+func scanGoFileComments(fsys fs.FS, path string, directivePrefixes []string) (comments, total int, err error) {
 	data, err := fs.ReadFile(fsys, path)
 	if err != nil || generatedSource(data) {
 		return 0, 0, err
@@ -218,7 +230,7 @@ func scanGoFileComments(fsys fs.FS, path string) (comments, total int, err error
 			continue
 		}
 		total++
-		if bytes.HasPrefix(line, []byte("//")) && !goDirective.Match(line) {
+		if bytes.HasPrefix(line, []byte("//")) && !isDirectiveComment(string(line), directivePrefixes) {
 			comments++
 		}
 	}

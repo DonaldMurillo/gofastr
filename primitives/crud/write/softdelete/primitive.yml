@@ -30,6 +30,7 @@ invariants:
       - test: framework/softdelete.TestHelpersJoinAmbientTx
   - id: helpers-skip-every-scope
     rule: The helpers apply no tenant, owner or access filter, so a caller authorises the id before calling one.
+    where: "SoftDelete|Restore|ForceDelete"
     judge: Does this change call softdelete.SoftDelete, Restore or ForceDelete with an id a client supplied, without first checking the caller may change that row?
   - id: trashed-is-opt-in
     rule: WithTrashed is true only for ?trashed=true, and ApplySoftDeleteFilter adds deleted_at IS NULL unless showTrashed.
@@ -37,6 +38,7 @@ invariants:
       - test: framework/softdelete.TestTrashedFlagAndFilter
   - id: trashed-needs-authorisation
     rule: WithTrashed authorises nothing, so its answer reaches a query only after the caller is checked for permission to see deleted rows.
+    where: "WithTrashed"
     judge: Does this change pass softdelete.WithTrashed's result into a query without a permission check on the caller?
 decisions:
   - id: deleted-at-bound-not-now

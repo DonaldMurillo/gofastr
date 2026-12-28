@@ -9,6 +9,7 @@
 package primitives
 
 import (
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -18,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 func TestProjectConfigEdits(t *testing.T) {
@@ -66,6 +68,43 @@ func TestStrictSettingEdits(t *testing.T) {
 	}
 	if got := DiffRules(ConfigFile, []byte(projectSettings("strict: true")), nil); len(got) != 0 {
 		t.Errorf("deleting a redundant strict setting relaxed no checks: %v", got)
+	}
+}
+
+func TestNeutralConfigAndConceptDiffEdits(t *testing.T) {
+	if files := RuleFiles([]string{NeutralConfigFile}); !slices.Equal(files, []string{NeutralConfigFile}) {
+		t.Fatalf("NeutralConfigFile should be recognized as a rule file: %v", files)
+	}
+	base := []byte(`strict: true
+path_aliases:
+  - match: '\btheme\b'
+    paths: [src/ui]
+concepts:
+  - effect: raw_html
+    match: '\bdangerouslySetInnerHTML\b'
+    rule: ui/no-raw-html
+    severity: block
+`)
+	weakened := []byte(`strict: false
+path_aliases: []
+concepts:
+  - effect: raw_html
+    match: '\bdangerouslySetInnerHTML\b'
+    rule: ui/no-raw-html
+    severity: guard
+`)
+	got := DiffRules(NeutralConfigFile, base, weakened)
+	var ids []string
+	for _, e := range got {
+		ids = append(ids, e.ID)
+	}
+	for _, want := range []string{"strict", "concepts", "path_aliases"} {
+		if !slices.Contains(ids, want) {
+			t.Fatalf("DiffRules(primitives.yml) missing %q in %+v", want, got)
+		}
+	}
+	if clean := DiffRules(NeutralConfigFile, base, base); len(clean) != 0 {
+		t.Fatalf("unchanged primitives.yml should emit no edits: %+v", clean)
 	}
 }
 
@@ -481,6 +520,25 @@ func TestDiffRulesReportsWeakenedImportBans(t *testing.T) {
 	}
 	if got := DiffRules(rel, []byte(head), []byte(before)); len(got) != 0 {
 		t.Errorf("first bans: got %+v, want none", got)
+	}
+}
+
+func TestDiffRulesAdversarialConfigAndObligations(t *testing.T) {
+	beforeCfg := []byte("strict: true\ntool_command: primitives\nimport_check_pkg: example.org/chk\ndirective_prefixes: ['//mytool:']\nconcepts:\n  - effect: raw\n    match: 'raw'\n    rule: a/r\n    severity: block\n    primitives: [a]\n")
+	for name, after := range map[string]string{
+		"tool-command":       strings.Replace(string(beforeCfg), "tool_command: primitives", "tool_command: other", 1),
+		"import-check-pkg":   strings.Replace(string(beforeCfg), "example.org/chk", "example.org/other", 1),
+		"directive-prefixes": strings.Replace(string(beforeCfg), "'//mytool:'", "'//other:'", 1),
+		"concept-primitives": strings.Replace(string(beforeCfg), "primitives: [a]", "primitives: []", 1),
+	} {
+		if edits := DiffRules(NeutralConfigFile, beforeCfg, []byte(after)); len(edits) == 0 {
+			t.Errorf("%s edit was not reported by DiffRules", name)
+		}
+	}
+	beforeGate := []byte("primitive: a\nsummary: A.\ncode: [a/]\nobligations:\n  - kind: manual_gate\n    surface: visual_browser\n    instruction: Check contrast in Chromium.\n")
+	afterGate := []byte(strings.Replace(string(beforeGate), "Check contrast in Chromium.", "ok", 1))
+	if edits := DiffRules("primitives/a/primitive.yml", beforeGate, afterGate); !slices.ContainsFunc(edits, func(e RuleEdit) bool { return e.Kind == "obligation" }) {
+		t.Fatalf("manual_gate instruction gutting not flagged: %+v", edits)
 	}
 }
 
@@ -1087,4 +1145,148 @@ func TestStrictInheritedCoverageAndGuide(t *testing.T) {
 	if got := strings.Join(lint(t, empty), "\n"); !strings.Contains(got, "no primitive") {
 		t.Errorf("empty registry: %s", got)
 	}
+}
+
+// oneFileFS is an fs.FS with one file added or replaced.
+type oneFileFS struct {
+	fs.FS
+	name, src string
+}
+
+func (o oneFileFS) Open(name string) (fs.File, error) {
+	if name == o.name {
+		return fstest.MapFS{name: {Data: []byte(o.src)}}.Open(name)
+	}
+	return o.FS.Open(name)
+}
+
+// TestWhereSelectorsReachTheViolation changes one file into code that breaks a
+// judged rule and wants the rule's question asked about that file.
+//
+//gofastr:test-reads primitives/
+func TestWhereSelectorsReachTheViolation(t *testing.T) {
+	c, findings, err := Load("../..")
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("load: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+	repo := c.fsys
+	for _, tc := range []struct{ invariant, name, file, src string }{
+		{"pagination/offset-math-goes-through-offsetforpage", "limit field", "battery/admin/x.go",
+			"package admin\n\nfunc f(page, limit int) opts { return opts{Limit: limit, Skip: (page - 1) * limit} }\n"},
+		{"pagination/offset-math-goes-through-offsetforpage", "size first", "battery/sitesearch/x.go",
+			"package sitesearch\n\nfunc f(q query, size int) int { return size * q.Page }\n"},
+		{"pagination/offset-math-goes-through-offsetforpage", "builder call", "framework/crud/x.go",
+			"package crud\n\nfunc f(b builder, n int) { b.Offset(n) }\n"},
+		{"app.serve.lifecycle/registration-rechecks-under-the-lock", "append without whileLive", "framework/lifecycle/x.go",
+			"package lifecycle\n\nfunc (lc *Lifecycle) Early(d Drainer) { lc.drainers = append(lc.drainers, d) }\n"},
+		{"app.serve.lifecycle/registration-rechecks-under-the-lock", "checker without whileLive", "framework/lifecycle/x.go",
+			"package lifecycle\n\nfunc (lc *Lifecycle) Early(h HealthChecker) { lc.checkers = append(lc.checkers, h) }\n"},
+		{"widget/ephemeral-surfaces-never-deep-link", "exported toast field", "core-ui/widget/x.go",
+			"package widget\n\nfunc f(d *Definition, r *http.Request) { d.OpenToast = r.FormValue(\"t\") }\n"},
+		{"widget/ephemeral-surfaces-never-deep-link", "exported dropdown field", "core-ui/widget/x.go",
+			"package widget\n\nfunc f(d *Definition) { d.Href = \"?open=\" + d.DropdownID }\n"},
+		{"mcp.tools/request-meta-never-logged", "value handed to a helper", "core/mcp/toolargs.go",
+			"package mcp\n\nfunc f(meta map[string]any) error { return fmt.Errorf(\"bad call %v\", meta) }\n"},
+		{"ui/option-variables-only-at-boundaries", "style declaration", "framework/ui/x.go",
+			"package ui\n\nvar d = style.Declaration{Name: \"--fui-button-radius\", Value: \"0\"}\n"},
+		{"desktop.platform.ffi/callers-keep-go-memory-alive", "through the linux call wrapper", "battery/desktop/linux/x.go",
+			"package linux\n\nfunc f(event uintptr) { var x float64; call(sym, event, uintptr(unsafe.Pointer(&x))) }\n"},
+		{"desktop.platform.ffi/any-thread-callbacks-stay-off-the-ui", "body away from its registration", "battery/desktop/macos/shell_darwin_notify.go",
+			"package macos\n\nfunc bridgeWillPresentNotification(a *ffi.Args) uintptr { return objc.Send(win, objc.Sel(\"display\")) }\n"},
+		{"outbox.legacy/reads-drain-before-writes", "update without a context", "framework/outbox/time_compat.go",
+			"package outbox\n\nfunc f(tx *sql.Tx) { tx.Exec(\"UPDATE outbox SET created_at = ?\") }\n"},
+		{"testdb.pgtest/unused-dsn-connects-late", "ping under BaseDSN", "internal/pgtest/x.go",
+			"package pgtest\n\nfunc warm(db *sql.DB) { PingRetry(db, 1, 0, 0) }\n"},
+	} {
+		t.Run(tc.invariant+"/"+tc.name, func(t *testing.T) {
+			c.fsys = oneFileFS{FS: repo, name: tc.file, src: tc.src}
+			for _, check := range c.Checks([]string{tc.file}) {
+				if check.Primitive+"/"+check.Invariant == tc.invariant {
+					return
+				}
+			}
+			t.Errorf("changing %s this way asks no question for %s:\n%s", tc.file, tc.invariant, tc.src)
+		})
+	}
+}
+
+// TestChecksReachTheViolation breaks a rule in one real file and wants one of
+// the rule's own checks to report it.
+//
+//gofastr:test-reads primitives/ *.go
+func TestChecksReachTheViolation(t *testing.T) {
+	c, findings, err := Load("../..")
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("load: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+	for _, tc := range []struct{ invariant, name, file, old, new string }{
+		{"access.store/lock-order", "another file of the package", "framework/access/decider.go", "",
+			"\nfunc (s *GrantStore) x() {\n\ts.fanoutMu.Lock()\n\ts.transitionMu.Lock()\n\ts.transitionMu.Unlock()\n\ts.fanoutMu.Unlock()\n}\n"},
+		{"admin.entities/write-routes-carry-the-entity", "patch route first", "battery/admin/entities.go",
+			"\tr = crud.EntityRouter(r, e)\n", "\tr.Patch(rec, nil)\n\tr = crud.EntityRouter(r, e)\n"},
+		{"app.modules/toggles-serialized", "dependents read before the lock", "framework/module.go",
+			"mm.auditToggle(ctx, name, false)\n\t\t}\n\t}()\n\tmm.toggleMu.Lock()\n", "mm.auditToggle(ctx, name, false)\n\t\t}\n\t}()\n\t_ = mm.dependents(name)\n\tmm.toggleMu.Lock()\n"},
+		{"cli.harness/mcp-logs-to-stderr-only", "cli.Info", "cmd/gofastr/internal/harnesscmd/harness_mcp.go",
+			"\tdefer h.Shutdown()\n", "\tdefer h.Shutdown()\n\tcli.Info(\"serving\")\n"},
+		{"scratchdir/root-never-opened", "walk of Root", "internal/scratchdir/scratchdir.go",
+			"\treturn removeTree(dir)\n", "\t_ = filepath.Walk(filepath.Dir(dir), nil)\n\treturn removeTree(dir)\n"},
+		{"telemetry.fixtures/seed-writes-through-root", "another helper", "internal/telemetry/telemetrytest/append.go", "",
+			"\nfunc x(p string, b []byte) { _ = os.WriteFile(p, b, 0o600) }\n"},
+		{"uihost.assets/variant-lock-before-registry", "another function", "framework/uihost/themevariant.go", "",
+			"\nfunc (ds *UIHost) x() {\n\tds.variants.mu.Lock()\n\tregistry.EvictTheme(\"x\")\n\tds.variants.mu.Unlock()\n}\n"},
+		{"uiregistry/package-lock-before-entry-lock", "another file of the package", "core-ui/registry/render.go", "",
+			"\nfunc (e *Entry) x() {\n\te.mu.Lock()\n\tmu.Lock()\n\tmu.Unlock()\n\te.mu.Unlock()\n}\n"},
+	} {
+		t.Run(tc.invariant+"/"+tc.name, func(t *testing.T) {
+			changed := replaceInRepoFile(t, c.fsys, tc.file, tc.old, tc.new)
+			for _, spec := range repoCheckSpecs(t, c, tc.invariant) {
+				if got := EvaluateCheck(c.fsys, spec, nil); len(got) != 0 {
+					t.Fatalf("%s reports unchanged code: %v", spec.Op, got)
+				}
+				if len(EvaluateCheck(oneFileFS{FS: c.fsys, name: tc.file, src: changed}, spec, nil)) != 0 {
+					return
+				}
+			}
+			t.Errorf("no check of %s reports %s in %s", tc.invariant, tc.name, tc.file)
+		})
+	}
+}
+
+// replaceInRepoFile returns file with old replaced by text, or text appended
+// when old is empty.
+func replaceInRepoFile(t *testing.T, fsys fs.FS, file, old, text string) string {
+	t.Helper()
+	src, err := fs.ReadFile(fsys, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old == "" {
+		return string(src) + text
+	}
+	if !strings.Contains(string(src), old) {
+		t.Fatalf("%s no longer holds %q", file, old)
+	}
+	return strings.Replace(string(src), old, text, 1)
+}
+
+func repoCheckSpecs(t *testing.T, c *Registry, ref string) []CheckSpec {
+	t.Helper()
+	inv := c.Invariant(nil, ref)
+	if inv == nil {
+		t.Fatalf("invariant %s no longer exists", ref)
+	}
+	var specs []CheckSpec
+	for _, e := range inv.EnforcedBy {
+		if e.Kind != KindCheck {
+			continue
+		}
+		spec, err := ParseCheckSpec(e.Ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		specs = append(specs, spec)
+	}
+	return specs
 }
