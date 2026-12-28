@@ -3884,19 +3884,17 @@ func (a pyAdapter) FuncSpans(_ string, src []byte) []FuncSpan {
 		for len(classes) > 0 && i >= classes[len(classes)-1].End {
 			classes = classes[:len(classes)-1]
 		}
-		in := ""
-		if len(classes) > 0 {
-			in = classes[len(classes)-1].Name + "."
-		}
 		if m := rePyClass.FindStringSubmatch(line); m != nil {
 			_, headerEnd, end := pyHeaderAndEnd(lines, structLines, i, len(m[1]))
-			class := FuncSpan{Name: in + m[2], Start: i + 1, End: end}
+			class := FuncSpan{Name: m[2], Start: i + 1, End: end}
 			out, classes = append(out, class), append(classes, class)
 			i = headerEnd
 			continue
 		}
 		if defIndent, nm, ok := matchPyDef(line); ok {
-			nm = in + nm
+			if len(classes) > 0 {
+				nm = classes[len(classes)-1].Name + "." + nm
+			}
 			_, headerEnd, end := pyHeaderAndEnd(lines, structLines, i, len(defIndent))
 			out = append(out, FuncSpan{Name: nm, Start: i + 1, End: end})
 			i = headerEnd
