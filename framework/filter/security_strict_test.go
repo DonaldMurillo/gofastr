@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/query"
@@ -282,23 +281,17 @@ func TestSearchSQLPayloadParameterized(t *testing.T) {
 }
 
 func TestUnknownFilterKeyIsBounded(t *testing.T) {
-	fields := make([]schema.Field, 30)
-	for i := range fields {
-		fields[i] = schema.Field{Name: fmt.Sprintf("field_%02d", i), Type: schema.String}
-	}
-	q := url.Values{strings.Repeat("x", 8<<20): {"1"}}
-	done := make(chan error, 1)
-	go func() {
-		_, err := ParseFiltersValues(q, fields)
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		if err == nil || strings.Contains(err.Error(), "did you mean") {
-			t.Fatalf("oversized key err = %v", err)
-		}
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("unknown-filter parse did not return promptly")
+	for _, n := range []int{64, 65, 8 << 20} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			fields := []schema.Field{{Name: strings.Repeat("x", min(n, 1<<10)-1) + "y", Type: schema.String}}
+			_, err := ParseFiltersValues(url.Values{strings.Repeat("x", n): {"1"}}, fields)
+			if err == nil {
+				t.Fatal("an unknown filter key was accepted")
+			}
+			if hinted, want := strings.Contains(err.Error(), "did you mean"), n <= 64; hinted != want {
+				t.Fatalf("a %d-byte key compared with the field names = %v, want %v", n, hinted, want)
+			}
+		})
 	}
 }
 

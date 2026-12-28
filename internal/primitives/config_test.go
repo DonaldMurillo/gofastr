@@ -149,6 +149,17 @@ func TestProjectConfigRefusals(t *testing.T) {
 		{"contracts:\n  catalog: nope.go", "nope.go"},
 		{"contracts:\n  catalog: go.mod", ".go file"},
 		{"analyzers:\n  dir: no-such-dir\n  suite: cmd/quality/main.go", "no-such-dir"},
+		{"concepts: nope", "concepts must be a list"},
+		{"concepts:\n  - effect: bad\n    match: '['", "match regex"},
+		{"concepts:\n  - effect: bad\n    match: foo\n    severity: warn", "block or guard"},
+		{"concepts:\n  - effect: bad\n    match: foo\n    severity: block", "without rule"},
+		{"concepts:\n  - effect: bad\n    match: foo\n    rule: store/missing", "does not name an invariant"},
+		{"concepts:\n  - effect: bad\n    match: foo\n    primitives: [ghost]", "does not exist"},
+		{"concepts:\n  - effect: bad\n    match: foo\n    paths: [no/such/path]", "does not exist"},
+		{"path_aliases: nope", "path_aliases must be a list"},
+		{"path_aliases:\n  - match: '['\n    paths: [pkg/store]", "match regex"},
+		{"path_aliases:\n  - match: foo\n    paths: []", "at least one path"},
+		{"path_aliases:\n  - match: foo\n    paths: [no/such/path]", "does not exist"},
 	} {
 		t.Run(tc.body, func(t *testing.T) {
 			root := projectSources(t)
@@ -159,6 +170,34 @@ func TestProjectConfigRefusals(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNeutralConfigRefusals(t *testing.T) {
+	t.Run("case-mismatch", func(t *testing.T) {
+		root := strictFixture(t)
+		write(t, root, "Primitives.yml", "strict: false\n")
+		got := strings.Join(lint(t, root), "\n")
+		if !strings.Contains(got, "rename Primitives.yml to primitives.yml") {
+			t.Fatalf("expected case mismatch refusal, got %q", got)
+		}
+	})
+	t.Run("both-configs", func(t *testing.T) {
+		root := strictFixture(t)
+		write(t, root, ConfigFile, projectSettings("strict: true"))
+		write(t, root, NeutralConfigFile, "strict: false\n")
+		got := strings.Join(lint(t, root), "\n")
+		if !strings.Contains(got, "both gofastr.settings.yml and primitives.yml exist") {
+			t.Fatalf("expected dual-config refusal, got %q", got)
+		}
+	})
+	t.Run("wrapper-stray-key", func(t *testing.T) {
+		root := strictFixture(t)
+		write(t, root, NeutralConfigFile, "primitives:\n  strict: false\ntypo_top: true\n")
+		got := strings.Join(lint(t, root), "\n")
+		if !strings.Contains(got, "unknown key \"typo_top\"") {
+			t.Fatalf("expected wrapper stray key refusal, got %q", got)
+		}
+	})
 }
 
 func TestProjectGoOwnership(t *testing.T) {
@@ -177,5 +216,49 @@ func TestProjectGoOwnership(t *testing.T) {
 	got := strings.Join(lint(t, root), "\n")
 	if strings.Count(got, "no owner") != 2 || !strings.Contains(got, "pkg/heavy/heavy.go") || !strings.Contains(got, "pkg/tool/main.go") {
 		t.Errorf("expected both unowned source files: %s", got)
+	}
+}
+
+func TestConfigAdversarialToolAndDirectives(t *testing.T) {
+	root := strictFixture(t)
+	write(t, root, NeutralConfigFile, "strict: false\ntool_command: \"primitives; rm -rf /\"\n")
+	if got := strings.Join(lint(t, root), "\n"); !strings.Contains(got, "shell metacharacters") {
+		t.Fatalf("expected shell metacharacter refusal, got %q", got)
+	}
+	if err := InstallHook(root); err == nil {
+		t.Fatal("InstallHook accepted unsafe tool_command")
+	}
+
+	root2 := strictFixture(t)
+	write(t, root2, NeutralConfigFile, "strict: false\ndirective_prefixes: ['//']\n")
+	if got := strings.Join(lint(t, root2), "\n"); !strings.Contains(got, "directive_prefixes") {
+		t.Fatalf("expected overly broad directive_prefixes refusal, got %q", got)
+	}
+}
+
+func TestConfigAdversarialExplicitFileAndImportAlias(t *testing.T) {
+	root := strictFixture(t)
+	c, findings, err := LoadWithOptions(root, Options{ConfigFile: "missing.yml"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if len(findings) == 0 || !strings.Contains(findings[0].Msg, "config file not found") || HasRegistryErrors(findings) {
+		t.Fatalf("unexpected missing ConfigFile findings: %v", findings)
+	}
+
+	root2 := coveredStore(t)
+	write(t, root2, NeutralConfigFile, "strict: false\nimport_check_pkg: \"example.org/app/customchk\"\n")
+	c2, f2, err := Load(root2)
+	if err != nil || len(f2) != 0 {
+		t.Fatalf("Load: err=%v findings=%v", err, f2)
+	}
+	defer c2.Close()
+	out, err := c2.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src := string(out["pkg/store/"+ImportsTestFile]); !strings.Contains(src, `importcheck "example.org/app/customchk"`) {
+		t.Fatalf("generated test missing importcheck alias:\n%s", src)
 	}
 }
