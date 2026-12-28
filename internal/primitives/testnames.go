@@ -1,6 +1,7 @@
 package primitives
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -21,14 +22,47 @@ func namesTest(names []string, ref string) bool {
 	})
 }
 
+// TestNames lists the test_ functions of a Python test file, with their
+// class. It leaves out one that a skip decorator switches off, on the
+// function or on its class.
 func (a pyAdapter) TestNames(rel string, src []byte) []string {
+	if !a.IsTestFile(rel) {
+		return nil
+	}
+	lines := splitLines(src)
+	skipped := map[string]bool{}
 	var out []string
-	for _, sym := range a.IndexSymbols(rel, src) {
-		if sym.IsTest {
-			out = append(out, strings.ReplaceAll(sym.Name, ".", "::"))
+	for _, span := range a.FuncSpans(rel, src) {
+		class, name, inClass := strings.Cut(span.Name, ".")
+		if !inClass {
+			name = class
+		}
+		if pySkipDecorated(lines, span.Start) {
+			skipped[span.Name] = true
+			continue
+		}
+		if strings.HasPrefix(name, "test_") && !(inClass && skipped[class]) {
+			out = append(out, strings.ReplaceAll(span.Name, ".", "::"))
 		}
 	}
 	return out
+}
+
+var rePySkip = regexp.MustCompile(`^@(?:pytest\.mark\.|unittest\.)?skip\s*(?:\(|$)`)
+
+// pySkipDecorated reports an unconditional skip among the decorators above
+// the declaration at the 1-based line start. skipif and skipIf run sometimes.
+func pySkipDecorated(lines []string, start int) bool {
+	for i := start - 2; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if !strings.HasPrefix(line, "@") {
+			return false
+		}
+		if rePySkip.MatchString(line) {
+			return true
+		}
+	}
+	return false
 }
 
 var (
@@ -126,7 +160,7 @@ func jsTestCallAt(text, shape []byte, start, end int) (jsTestCall, bool) {
 			continue
 		}
 		call.open, call.end = i, closing
-		call.title = jsStringAt(text, skipJSSpace(text, i+1))
+		call.title = jsTitleAt(text, shape, skipJSSpace(text, i+1))
 		return call, true
 	}
 	return jsTestCall{}, false
@@ -205,11 +239,22 @@ func matchJSParen(shape []byte, open int) int {
 	return len(shape)
 }
 
-// jsStringAt reads the string literal that starts at i. It returns "" for
-// anything else, and for a template that takes a value.
-func jsStringAt(text []byte, i int) string {
-	if i >= len(text) || (text[i] != '\'' && text[i] != '"' && text[i] != '`') {
+// jsTitleAt reads the title at i: one string literal that is the whole
+// argument. It returns "" for anything else, such as two strings joined.
+func jsTitleAt(text, shape []byte, i int) string {
+	title, end := jsStringAt(text, i)
+	if next := skipJSSpace(shape, end); next >= len(shape) || (shape[next] != ',' && shape[next] != ')') {
 		return ""
+	}
+	return title
+}
+
+// jsStringAt reads the string literal that starts at i and returns the
+// offset after it. It returns "" for anything else, and for a template
+// that takes a value.
+func jsStringAt(text []byte, i int) (string, int) {
+	if i >= len(text) || (text[i] != '\'' && text[i] != '"' && text[i] != '`') {
+		return "", i
 	}
 	quote := text[i]
 	var b strings.Builder
@@ -219,14 +264,14 @@ func jsStringAt(text []byte, i int) string {
 			i++
 			b.WriteByte(text[i])
 		case c == quote:
-			return b.String()
+			return b.String(), i + 1
 		case c == '\n' && quote != '`':
-			return ""
+			return "", i
 		case c == '$' && quote == '`' && i+1 < len(text) && text[i+1] == '{':
-			return ""
+			return "", i
 		default:
 			b.WriteByte(c)
 		}
 	}
-	return ""
+	return "", len(text)
 }

@@ -130,8 +130,8 @@ func (l *linter) checkGoOwners(owners map[string][]*Primitive) {
 }
 
 // checkSourceOwners requires an owner for every non-test file a language
-// adapter reads below owned_source. A Go file that owned_go already
-// reported is not reported twice.
+// adapter reads below owned_source. A Go file that the owned_go scan
+// reads is left to it, so it is not reported twice.
 func (l *linter) checkSourceOwners(owners map[string][]*Primitive) {
 	l.file = l.c.config.file
 	for _, ref := range l.c.config.ownedSource {
@@ -150,9 +150,20 @@ func (l *linter) underOwnedGo(file string) bool {
 	if !strings.HasSuffix(file, ".go") {
 		return false
 	}
+	dir := path.Dir(file)
 	return slices.ContainsFunc(l.c.config.ownedGo, func(ref Ref) bool {
-		return containsTree(ref.Value, path.Dir(file))
+		return containsTree(ref.Value, dir) && !goScanSkips(ref.Value, dir)
 	})
+}
+
+// goScanSkips reports a directory below root that the owned_go scan does
+// not read, so a file in it is left to owned_source.
+func goScanSkips(root, dir string) bool {
+	below := strings.TrimPrefix(strings.TrimPrefix(dir, root), "/")
+	if root == "." {
+		below = dir
+	}
+	return below != "." && slices.ContainsFunc(strings.Split(below, "/"), skipProseDir)
 }
 
 // skipOwnedDir leaves out what no project writes by hand. A directory that

@@ -234,12 +234,13 @@ func TestProjectSourceOwnership(t *testing.T) {
 	write(t, root, "web/readme.md", "notes\n")
 	write(t, root, "tools/gen.py", "print(1)\n")
 	write(t, root, "cmd/tool/main.go", "package main\n")
+	write(t, root, "pkg/_generated/main.go", "package main\n")
 	for _, name := range []string{"testdata", ".next", "vendor", "dist", "node_modules"} {
 		write(t, root, "web/"+name+"/ignored.ts", "export {};\n")
 	}
 	got := strings.Join(lint(t, root), "\n")
 	want := []string{"cmd/tool/main.go", "framework/contracts/catalog.go", "internal/analyzers/orderly/orderly.go",
-		"internal/analyzers/suite/suite.go", "pkg/heavy/heavy.go", "tools/gen.py", "web/app/[id]/page.tsx", "web/app/_parts/row.tsx"}
+		"internal/analyzers/suite/suite.go", "pkg/_generated/main.go", "pkg/heavy/heavy.go", "tools/gen.py", "web/app/[id]/page.tsx", "web/app/_parts/row.tsx"}
 	for _, file := range want {
 		if strings.Count(got, file+" has no owner") != 1 {
 			t.Errorf("%s is not reported once: %s", file, got)
@@ -248,7 +249,7 @@ func TestProjectSourceOwnership(t *testing.T) {
 	if n := strings.Count(got, "has no owner"); n != len(want) {
 		t.Errorf("%d findings for %d unowned source files: %s", n, len(want), got)
 	}
-	write(t, root, "primitives/web/primitive.yml", "primitive: web\nsummary: The pages.\ncode: [web/, tools/, cmd/, pkg/heavy/, framework/, internal/]\n")
+	write(t, root, "primitives/web/primitive.yml", "primitive: web\nsummary: The pages.\ncode: [web/, tools/, cmd/, pkg/heavy/, pkg/_generated/, framework/, internal/]\n")
 	write(t, root, "primitives/northstars/security.yml", strings.Replace(validNorthStar, "  - store\n", "  - store\n  - web\n", 1))
 	if got := lint(t, root); len(got) != 0 {
 		t.Fatalf("owned source still has findings: %s", strings.Join(got, "\n"))
