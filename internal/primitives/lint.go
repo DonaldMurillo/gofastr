@@ -231,12 +231,13 @@ func (l *linter) twin(twin Twin) {
 func (l *linter) invariants(p *Primitive) {
 	seen := map[string]bool{}
 	for _, inv := range p.Invariants {
-		l.checkInvariantBase(inv, seen)
+		l.checkInvariantBase(p, inv, seen)
 		l.checkInvariantApplies(p, inv)
 	}
 }
 
-func (l *linter) checkInvariantBase(inv Invariant, seen map[string]bool) {
+// checkInvariantBase checks an invariant of p, or of a north star if p is nil.
+func (l *linter) checkInvariantBase(p *Primitive, inv Invariant, seen map[string]bool) {
 	if seen[inv.ID] {
 		l.errf(inv.Line, "invariant %q is declared twice", inv.ID)
 	}
@@ -252,7 +253,7 @@ func (l *linter) checkInvariantBase(inv Invariant, seen map[string]bool) {
 	}
 	for _, e := range inv.EnforcedBy {
 		if e.Kind == KindCheck {
-			l.lintCheckEnforcer(e, l.p, inv)
+			l.lintCheckEnforcer(e, p, inv)
 			continue
 		}
 		l.enforcer(e)
