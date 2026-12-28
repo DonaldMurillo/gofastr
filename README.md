@@ -167,7 +167,8 @@ func main() {
 	host := uihost.New(ui,
 		uihost.WithDescription("A tiny notes app."),
 		uihost.WithOpenGraph(uihost.OG{Title: "Notes", Type: "website"}),
-		uihost.WithSitemap(uihost.SitemapConfig{BaseURL: "https://notes.example"}),
+		uihost.WithSitemap(uihost.SitemapConfig{BaseURL: "https://notes.example", AutoCanonical: true}),
+		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}),
 	)
 
 	// MCP for agents.
@@ -310,7 +311,7 @@ or removing app data. See the [desktop reference](framework/docs/content/desktop
 - **Security scopes live in the declaration, fail-closed.** `owner_field` makes auto-CRUD per-user (anonymous → 401, cross-user → 404), `access:` gates operations behind RBAC permissions (403), `multi_tenant` scopes by tenant, and `gofastr validate` flags PII-shaped fields (email, phone, address, …) exposed without any of them. The MCP tools respect the same scopes as the REST routes.
 - **You own the output.** The generated code is normal Go you read, debug, commit, edit, and compose from your own `main`. Registration is ordinary Go in the generated files; no reflection discovers your entities, and no platform sits between your binary and your server.
 - **Batteries are separate packages.** Auth, cache, email, queue, search, storage sit behind narrow interfaces; swap any one without forking.
-- **The framework checks whether you're still using it well.** `gofastr verify` runs the 85 rules of the contract catalog (routing, permissions, security, rendering, accessibility) and measures semantic coverage: not "did this line run" but "did a request ever reach this route, did this permission ever get evaluated". Error-severity findings fail the run (`--strict` makes warnings fail too), with per-line waivers and a baseline mode for existing codebases. See [contracts](framework/docs/content/contracts.md).
+- **Check an app before you push.** Run `gofastr verify` in its directory. It runs vet, Go tests and the 97 rules of the contract catalog. The report shows which routes, permissions and entities your tests exercised. Chrome checks public pages for accessibility, SEO, technical SEO and Core Web Vitals. Record a pending decision with its exact target and reason in `gofastr.settings.yml`. Verification keeps it visible and `gofastr build` blocks unresolved items. See [contracts](framework/docs/content/contracts.md).
 - **The app generator scaffolds the whole app when you want a head start.** One `gofastr.yml` generates the screens and the API in one pass; then it's plain Go you own and edit, and the running app never needs the app spec again ([app spec tutorial](framework/docs/content/tutorial-app-spec.md)).
 
 ## The repo in 60 seconds

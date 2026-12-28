@@ -102,6 +102,15 @@ type CatalogItemScreen struct {
 	id string
 }
 
+// Each shareable detail URL belongs in static exports and the sitemap.
+func (*CatalogItemScreen) StaticPaths(context.Context) []map[string]string {
+	paths := make([]map[string]string, 0, len(catalogItems))
+	for _, item := range catalogItems {
+		paths = append(paths, map[string]string{"id": item.ID})
+	}
+	return paths
+}
+
 func (s *CatalogItemScreen) SetParams(p map[string]string) { s.id = p["id"] }
 func (s *CatalogItemScreen) ScreenType() app.ScreenType    { return app.ScreenPage }
 func (s *CatalogItemScreen) ScreenTitle(ctx context.Context) string {

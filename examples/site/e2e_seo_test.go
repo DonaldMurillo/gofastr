@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -106,6 +107,27 @@ func TestE2ESitemapXML(t *testing.T) {
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("sitemap missing %s\n%s", want, body)
+		}
+	}
+}
+
+func TestCatalogAndSearchIndexing(t *testing.T) {
+	app := newTestApp(t)
+	sitemap := httptest.NewRecorder()
+	app.Router().ServeHTTP(sitemap, httptest.NewRequest("GET", "/sitemap.xml", nil))
+	doc := sitemap.Body.String()
+	if strings.Contains(doc, "<loc>"+siteOrigin+"/search</loc>") {
+		t.Error("noindex search results must stay out of the sitemap")
+	}
+	for _, item := range catalogItems {
+		path := "/examples/catalog/" + item.ID
+		if strings.Count(doc, "<loc>"+siteOrigin+path+"</loc>") != 1 {
+			t.Errorf("missing or duplicate sitemap entry for %s", path)
+		}
+		page := httptest.NewRecorder()
+		app.Router().ServeHTTP(page, httptest.NewRequest("GET", path, nil))
+		if page.Code != http.StatusOK || !hasHeadElement(t, page.Body.String(), "link", map[string]string{"rel": "canonical", "href": siteOrigin + path}) {
+			t.Errorf("missing canonical page at %s", path)
 		}
 	}
 }

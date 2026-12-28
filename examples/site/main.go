@@ -192,11 +192,13 @@ func setupServer() *framework.App {
 			URL:   siteOrigin,
 			Type:  "website",
 		}),
-		// No global WithCanonicalURL, a fixed canonical on every page would
-		// declare the homepage canonical site-wide. Pages that need one
-		// implement ScreenCanonical (see /seo); the rest omit it.
-		// Sitewide SEO endpoints backing the /seo demo page.
-		uihost.WithSitemap(uihost.SitemapConfig{BaseURL: siteOrigin}),
+		// Give each screen its own public URL, including the deployment
+		// prefix. Explicit canonicals on /seo and /seo-bundle still win.
+		uihost.WithSitemap(uihost.SitemapConfig{
+			BaseURL:       siteOrigin,
+			AutoCanonical: true,
+			ExcludePaths:  []string{"/search"}, // Search results declare noindex.
+		}),
 		// Open to crawlers but keep internal runtime endpoints out of the index.
 		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}),
 		// Agent-readiness bundle: /llms.txt + A2A agent card + AI-bot

@@ -135,7 +135,7 @@ var docIntents = []docIntent{
 			{"desktop", "Desktop host", "Experimental: run the app in the OS WebView from a CGO_ENABLED=0 binary, with a typed JS bridge to native capabilities (macOS today)."},
 			{"local-apps", "Local apps", "framework/localapp: the data directory a one-person app keeps on its own device (SQLite DB, session secret, owner identity), shared by the desktop, service and mobile hosts."},
 			{"service", "OS service host", "Experimental: install the app binary as a per-user launchd, systemd or Task Scheduler service and sign the browser in to its loopback UI."},
-			{"seo", "SEO", "Meta tags, Open Graph, JSON-LD, sitemap, robots, and the one-image icon surface."},
+			{"seo", "SEO", "Public page checks in Chrome, Core Web Vitals, canonical URLs, sitemap, robots and structured data."},
 			{"accessibility", "Accessibility", "Built-in ARIA guarantees, the guided audit command, and the build gate."},
 			{"porting", "Porting an existing frontend", "The escape hatch for a foreign DOM contract: html/template screens + static.Mount, deliberately unsupported."},
 			{"strict-mode", "Strict mode", "WithStrict: missing SEO and missing per-screen axe tests fail boot instead of shipping."},

@@ -20,8 +20,7 @@ import (
 //
 // NOTE: The site has no global WithCanonicalURL, that is intentional (a
 // fixed global canonical would declare the homepage canonical on every page).
-// Only /seo and /seo-bundle emit a canonical; sub-tests that check for it
-// target /seo rather than /.
+// Explicit and automatic canonicals must each appear exactly once.
 // ---------------------------------------------------------------------------
 
 // collectHeadHTML navigates to url and returns document.head.innerHTML.
@@ -72,9 +71,7 @@ func TestE2E_HeadInjection_AllGlobalTagsPresent(t *testing.T) {
 	}
 }
 
-// TestE2E_HeadInjection_CanonicalOnSEOPage verifies that /seo emits a
-// canonical <link> while the home page (which has no canonical configured)
-// does not. The site intentionally omits a global canonical.
+// Check both an explicit screen canonical and the sitemap-derived default.
 func TestE2E_HeadInjection_CanonicalOnSEOPage(t *testing.T) {
 	if testing.Short() {
 		t.Skip("e2e: -short")
@@ -82,23 +79,15 @@ func TestE2E_HeadInjection_CanonicalOnSEOPage(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 
-	// /seo implements ScreenCanonical, must emit a canonical link.
-	seoHead := collectHeadHTML(t, ctx, base+"/seo")
-	var canonical string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.head.querySelector('link[rel="canonical"]')?.href || ""`, &canonical)); err != nil {
-		t.Fatal(err)
-	}
-	if canonical != siteOrigin+"/seo" {
-		t.Errorf("/seo should emit a canonical link; head:\n%s", seoHead)
-	}
-
-	// Home page has no canonical configured, must NOT emit one.
-	homeHead := collectHeadHTML(t, ctx, base+"/")
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.head.querySelector('link[rel="canonical"]')?.href || ""`, &canonical)); err != nil {
-		t.Fatal(err)
-	}
-	if canonical != "" {
-		t.Errorf("home page should NOT emit a canonical link (no global canonical configured); head:\n%s", homeHead)
+	for _, path := range []string{"/seo", "/", "/get-started", "/examples", "/docs/seo"} {
+		head := collectHeadHTML(t, ctx, base+path)
+		var links []string
+		if err := chromedp.Run(ctx, chromedp.Evaluate(`Array.from(document.head.querySelectorAll('link[rel="canonical"]'), l => l.href)`, &links)); err != nil {
+			t.Fatal(err)
+		}
+		if len(links) != 1 || links[0] != siteOrigin+path {
+			t.Errorf("%s canonicals = %v, want only %s\n%s", path, links, siteOrigin+path, head)
+		}
 	}
 }
 
