@@ -1,6 +1,7 @@
 package packcmd
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -1249,5 +1250,147 @@ func TestPackWritesQuotedEntityPropertyKey(t *testing.T) {
 	got := mustDecodeSpec(t, mustRunPackStdout(t, bp))
 	if len(got.Entities) != 1 || got.Entities[0].Properties["host:port"] != "localhost" {
 		t.Fatalf("packed entities = %#v", got.Entities)
+	}
+}
+
+const gatedAppSpec = `app:
+  name: Gate
+  module: example.com/gate
+  entity_llm_md: false
+  auth:
+    enabled: true
+    dev_mode: true
+  admin:
+    enabled: true
+    role: boss
+    login_path: /login
+entities:
+  - name: notes
+    fields:
+      - name: title
+        type: string
+screens:
+  - name: reports
+    route: /reports
+    title: Reports
+    access:
+      role: boss
+    body:
+      - kind: text
+        text: Hi
+  - name: notes
+    route: /notes
+    title: Notes
+    access:
+      role: boss
+    body:
+      - kind: entity_list
+        entity: notes
+        create: true
+        fields:
+          - title
+  - name: note_detail
+    route: "/notes/{id}"
+    title: Note
+    access:
+      role: boss
+    body:
+      - kind: entity_detail
+        entity: notes
+nav:
+  - label: Notes
+    href: /notes
+    role: boss
+  - label: Office
+    items:
+      - label: Admin
+        href: /admin
+        role: boss
+`
+
+func editGatedApp(t *testing.T, file, old, replacement string) (dir, at string) {
+	t.Helper()
+	dir = materializeAppSpec(t, mustLoadSpecYAML(t, gatedAppSpec))
+	src := clitest.ReadFile(t, dir, file)
+	before, after, found := strings.Cut(src, old)
+	if !found {
+		t.Fatalf("%s holds no %q", file, old)
+	}
+	mustWriteFile(t, filepath.Join(dir, file), before+replacement+after)
+	return dir, fmt.Sprintf("read %s:%d:", file, strings.Count(before, "\n")+1)
+}
+
+func TestPackRefusesAccessItCannotRead(t *testing.T) {
+	const (
+		reports     = `.WithPolicy(authPolicy("/login", "boss"))`
+		create      = `&NotesCreateScreen{}).WithTitle("New Note").WithPolicy(authPolicy("/login", "boss"))`
+		record      = "site.RegisterScreen(record, appLayout)"
+		nav         = `{Label: chromeTextNotes.Text(ctx), Href: "/notes", Roles: []string{"boss"}}`
+		childRoles  = `Href: "/admin", Roles: []string{"boss"}`
+		adminHooks  = "applyAdminBatteryConfigurators(&adminCfg)"
+		returnNav   = "return cfg"
+		authLiteral = "auth.AuthConfig{DevMode: true"
+	)
+	for _, tc := range []struct{ file, old, replacement, subject, key string }{
+		{"screen_reports.go", reports, `.WithPolicy(authPolicy("/login", bossRole))`, `screen "reports"`, "authPolicy role"},
+		{"screen_reports.go", reports, `.WithPolicy(authPolicy("/login", bossRole()))`, `screen "reports"`, "authPolicy role"},
+		{"screen_reports.go", reports, `.WithPolicy(authPolicy("/login", "bo"+"ss"))`, `screen "reports"`, "authPolicy role"},
+		{"screen_reports.go", reports, `.WithPolicy(authPolicy("boss"))`, `screen "reports"`, "WithPolicy"},
+		{"screen_reports.go", reports, `.WithPolicy(authPolicy("/login", "boss", "staff"))`, `screen "reports"`, "WithPolicy"},
+		{"screen_reports.go", reports, `.WithPolicy(bossOnly)`, `screen "reports"`, "WithPolicy"},
+		{"screen_reports.go", reports, `.WithPolicy(app.PolicyFunc(bossOnly))`, `screen "reports"`, "WithPolicy"},
+		{"screen_reports.go", reports, `.WithPolicy(requireAll("staff", "boss"))`, `screen "reports"`, "WithPolicy"},
+		{"screen_reports.go", reports, reports + `.WithPolicy(authPolicy("/login", "chief"))`, `screen "reports"`, "WithPolicy"},
+		{"screen_notes_crud.go", record, "record.WithPolicy(bossOnly); " + record, `screen "note_detail"`, "WithPolicy"},
+		{"screen_notes_crud.go", record, record + `; record = record.WithTitle("Note").WithPolicy(authPolicy("/login", chief))`, `screen "note_detail"`, "authPolicy role"},
+		{"screen_notes_crud.go", create, strings.Replace(create, "boss", "chief", 1), `screen "notes_create"`, "WithPolicy"},
+		{"app.go", nav, strings.Replace(nav, `"boss"`, "bossRole", 1), `nav item "Notes"`, "Roles"},
+		{"app.go", nav, strings.Replace(nav, `[]string{"boss"}`, "bossRoles", 1), `nav item "Notes"`, "Roles"},
+		{"app.go", nav, strings.Replace(nav, `"boss"`, `"boss", "staff"`, 1), `nav item "Notes"`, "Roles"},
+		{"app.go", childRoles, strings.Replace(childRoles, `"boss"`, "bossRole", 1), `nav item "Admin"`, "Roles"},
+		{"app.go", nav, `navLink("Notes", "/notes", "boss")`, "nav", "Items"},
+		{"app.go", nav, `{"Notes", "/notes", "", nil, []string{"boss"}, false, "", "", false}`, "nav", "Items"},
+		{"app.go", returnNav, `cfg.Items[1].Roles = []string{"boss"}; ` + returnNav, "nav", "Roles"},
+		{"app.go", authLiteral, authLiteral + ", InviteOnly: true", "AuthConfig", "InviteOnly"},
+		{"app.go", authLiteral, authLiteral + `, DefaultRoles: []string{"pending"}`, "AuthConfig", "DefaultRoles"},
+		{"main.go", "NoLLMMD: true", "NoLLMMD: hideDocs", "AppConfig", "NoLLMMD"},
+		{"main.go", `AdminRole: "boss"`, "AdminRole: bossRole", "admin.Config", "AdminRole"},
+		{"main.go", "AllEntities: true", `Entities: []string{"notes"}`, "admin.Config", "Entities"},
+		{"main.go", "AllEntities: true", "AllEntities: false", "admin.Config", "AllEntities"},
+		{"main.go", adminHooks, "adminCfg.Authorize = bossOnly", "admin.Config", "Authorize"},
+	} {
+		dir, at := editGatedApp(t, tc.file, tc.old, tc.replacement)
+		got, err := packAppSpec(dir)
+		ue, ok := errors.AsType[*appspec.UnreadableError](err)
+		if !ok || ue.Subject != tc.subject || ue.Key != tc.key || !strings.HasPrefix(err.Error(), at) {
+			t.Errorf("%s: %s packed with err %v and screens %+v; want %q for %s at %q", tc.file, tc.replacement, err, got.Screens, tc.key, tc.subject, at)
+		}
+	}
+}
+
+func TestPackKeepsTheRoleOfEveryPolicy(t *testing.T) {
+	const reports = `.WithPolicy(authPolicy("/login", "boss"))`
+	const record = `&NoteDetailScreen{}).WithTitle("Note")`
+	want := mustPackDir(t, materializeAppSpec(t, mustLoadSpecYAML(t, gatedAppSpec)))
+	for _, tc := range [][3]string{
+		{"screen_reports.go", reports, `.WithPolicy(authPolicy("/login", ""))` + reports},
+		{"screen_reports.go", reports, reports + `.WithPolicy(authPolicy("/login", ""))`},
+		{"screen_reports.go", reports, reports + `.WithPolicy(guestPolicy(home))`},
+		{"screen_reports.go", reports, strings.Replace(reports, `"/login"`, "loginPath", 1)},
+		{"screen_notes_crud.go", record + reports, record + "\n\trecord.WithPolicy(authPolicy(\"/login\", \"boss\"))"},
+		{"app.go", "auth.AuthConfig{DevMode: true", "auth.AuthConfig{DevMode: true, InviteOnly: false, DefaultRoles: nil"},
+	} {
+		dir, _ := editGatedApp(t, tc[0], tc[1], tc[2])
+		assertSpecEqual(t, mustPackDir(t, dir), want)
+	}
+}
+
+func TestPackRefusesALegacyScreenPolicy(t *testing.T) {
+	dir := t.TempDir()
+	mustWriteFile(t, filepath.Join(dir, "screens.go"), "package main\n\ntype HomeScreen struct{}\n")
+	mustWriteFile(t, filepath.Join(dir, "app.go"), "package main\n\nfunc RegisterGenerated() {\n\tsite.RegisterScreen(app.NewScreen(\"/\", &HomeScreen{}).WithPolicy(membersOnly), nil)\n}\n")
+	got, err := packReadScreens(dir)
+	if err == nil || !strings.HasPrefix(err.Error(), `read app.go:4:67: screen "home": WithPolicy: `) {
+		t.Errorf("packed %+v, %v; want the policy refused where it stands", got, err)
 	}
 }

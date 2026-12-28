@@ -1,13 +1,11 @@
 package appspec
 
 import (
-	"fmt"
 	"go/ast"
 	"go/token"
-	"maps"
 	"math"
-	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/DonaldMurillo/gofastr/framework"
 	fwentity "github.com/DonaldMurillo/gofastr/framework/entity"
@@ -78,7 +76,7 @@ func numberLit(e ast.Expr) (string, token.Token, bool) {
 	if !ok || (lit.Kind != token.INT && lit.Kind != token.FLOAT) {
 		return "", token.ILLEGAL, false
 	}
-	return sign + lit.Value, lit.Kind, true
+	return sign + strings.ReplaceAll(lit.Value, "_", ""), lit.Kind, true
 }
 
 func AstStringSlice(e ast.Expr) []string {
@@ -116,7 +114,7 @@ func AstAny(e ast.Expr) any {
 
 func parseAstNumber(text string, kind token.Token) any {
 	if kind == token.INT {
-		if i, err := strconv.ParseInt(text, 10, 64); err == nil {
+		if i, err := strconv.ParseInt(text, 0, 64); err == nil {
 			return i
 		}
 	} else if f, err := strconv.ParseFloat(text, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
@@ -202,13 +200,13 @@ var schemaTypeToYAML = map[string]string{
 	"Relation": "relation", "Image": "image", "File": "file",
 }
 
-func relationTypeFromConstName(name string) framework.RelationType {
+func relationTypeFromConstName(name string) (framework.RelationType, bool) {
 	for _, k := range RelationKinds {
 		if k.ConstName == name {
-			return k.Typ
+			return k.Typ, true
 		}
 	}
-	return framework.RelManyToOne
+	return framework.RelManyToOne, false
 }
 
 func packDisplayFromExpr(e ast.Expr) *fwentity.DisplayConfig {
@@ -364,70 +362,22 @@ func displayIsEmpty(d *fwentity.DisplayConfig) bool {
 		d.Nav == nil && d.Form == nil && d.Card == nil
 }
 
-// UnreadableError names the entity and key pack could not read.
-type UnreadableError struct {
-	Entity, Key string
-	Err         error
-}
-
-func (e *UnreadableError) Error() string {
-	return fmt.Sprintf("entity %q: %s: %v", e.Entity, e.Key, e.Err)
-}
-func (e *UnreadableError) Unwrap() error { return e.Err }
-
 // PackEntityDeclFromCall rebuilds an EntityDeclaration from an app.Entity(name, config) call.
 func PackEntityDeclFromCall(call *ast.CallExpr) (framework.EntityDeclaration, error) {
-	decl := framework.EntityDeclaration{Name: AstString(call.Args[0])}
-	if _, err := keyedLiteralFields(call.Args[1]); err != nil {
-		return decl, &UnreadableError{Entity: decl.Name, Key: "config", Err: err}
-	}
-	_, builders := unwrapBuilderCalls(call.Args[1])
-	cfg := FieldVals(call.Args[1])
-	packEntityKeys(&decl, cfg)
-	if v, ok := cfg["Scope"]; ok {
-		decl.Scope = packScopeDecl(v)
-	}
-	if v, ok := cfg["Pagination"]; ok {
-		decl.Pagination = packPaginationDecl(v)
-	}
-	packEntityExtras(&decl, cfg)
-	decl.Timestamps = packTimestamps(cfg, builders)
-	var unreadable error
-	strict, err := astLiteralFlag(cfg["StrictInput"])
-	if err != nil {
-		unreadable = &UnreadableError{Entity: decl.Name, Key: "StrictInput", Err: err}
-	}
-	decl.StrictInput = strict
-	if v, ok := cfg["Exposure"]; ok {
-		exposure, err := packExposureDecl(v)
-		if err != nil {
-			unreadable = &UnreadableError{Entity: decl.Name, Key: "Exposure", Err: err}
-		}
-		decl.Exposure = exposure
-	}
-	decl, err = packEntityLists(decl, cfg)
-	if err != nil {
-		return decl, err
-	}
-	return decl, unreadable
-}
-
-func packEntityKeys(decl *framework.EntityDeclaration, cfg map[string]ast.Expr) {
-	decl.Table = AstString(cfg["Table"])
-	decl.PrimaryKey = AstStringSlice(cfg["PrimaryKey"])
-	decl.SearchFields = AstStringSlice(cfg["SearchFields"])
-}
-
-func packEntityExtras(decl *framework.EntityDeclaration, cfg map[string]ast.Expr) {
-	if v, ok := cfg["Display"]; ok {
-		decl.Display = packDisplayFromExpr(v)
-	}
-	if v, ok := cfg["States"]; ok {
-		decl.States = packStatesFromExpr(v)
+	config, builders := unwrapBuilderCalls(call.Args[1])
+	cfg := FieldVals(config)
+	decl := framework.EntityDeclaration{
+		Name: AstString(call.Args[0]), Table: AstString(cfg["Table"]),
+		PrimaryKey: AstStringSlice(cfg["PrimaryKey"]), SearchFields: AstStringSlice(cfg["SearchFields"]),
+		StrictInput: AstBool(cfg["StrictInput"]), Timestamps: packTimestamps(cfg, builders),
+		Scope: packScopeDecl(cfg["Scope"]), Exposure: packExposureDecl(cfg["Exposure"]), Pagination: packPaginationDecl(cfg["Pagination"]),
+		Fields: packReadFields(cfg["Fields"]), Relations: packReadRelations(cfg["Relations"]), Indices: packReadIndices(cfg["Indices"]),
+		Display: packDisplayFromExpr(cfg["Display"]), States: packStatesFromExpr(cfg["States"]),
 	}
 	if m, ok := AstAny(cfg["Properties"]).(map[string]any); ok && len(m) > 0 {
 		decl.Properties = m
 	}
+	return decl, unreadableSetting(call)
 }
 
 func packScopeDecl(v ast.Expr) *framework.ScopeDeclaration {
@@ -468,220 +418,47 @@ func packTimestamps(cfg map[string]ast.Expr, builders map[string][]ast.Expr) *bo
 	return nil
 }
 
-func packExposureDecl(v ast.Expr) (*framework.ExposureDeclaration, error) {
-	x, err := literalFields(v)
-	if err != nil {
-		return nil, fmt.Errorf("Exposure: %w", err)
+func packExposureDecl(v ast.Expr) *framework.ExposureDeclaration {
+	x := FieldVals(v)
+	exposure := &framework.ExposureDeclaration{
+		MCP: AstBool(x["MCP"]), Public: AstBool(x["Public"]), Reader: AstBool(x["Reader"]),
+		Access: packAccessDecl(x["Access"]), ReadScope: packReadScopeDecl(x["ReadScope"]),
 	}
-	exposure := &framework.ExposureDeclaration{}
-	for _, flag := range []boolDst{{"MCP", &exposure.MCP}, {"Public", &exposure.Public}, {"Reader", &exposure.Reader}} {
-		if *flag.dst, err = astLiteralFlag(x[flag.key]); err != nil {
-			return nil, fmt.Errorf("Exposure.%s: %w", flag.key, err)
-		}
-	}
-	if exposure.CRUD, err = astCRUDFlag(x["CRUD"]); err != nil {
-		return nil, fmt.Errorf("Exposure.CRUD: %w", err)
-	}
-	if exposure.Access, err = packAccessDecl(x["Access"]); err != nil {
-		return nil, fmt.Errorf("Exposure.%w", err)
-	}
-	if exposure.ReadScope, err = packReadScopeDecl(x["ReadScope"]); err != nil {
-		return nil, fmt.Errorf("Exposure.%w", err)
+	if crud, ok := astPtrCallBool(x["CRUD"]); ok {
+		exposure.CRUD = &crud
 	}
 	if *exposure == (framework.ExposureDeclaration{}) {
-		return nil, nil
+		return nil
 	}
-	return exposure, nil
+	return exposure
 }
 
-func literalFields(e ast.Expr) (map[string]ast.Expr, error) {
-	if e == nil || isNilIdent(e) {
-		return map[string]ast.Expr{}, nil
-	}
-	if _, builders := unwrapBuilderCalls(e); len(builders) > 0 {
-		return nil, fmt.Errorf("pack cannot read what a method call sets here; write the value as a struct literal")
-	}
-	return keyedLiteralFields(e)
-}
-
-func keyedLiteralFields(e ast.Expr) (map[string]ast.Expr, error) {
-	inner, _ := unwrapBuilderCalls(e)
-	if ptr, ok := inner.(*ast.UnaryExpr); ok && ptr.Op == token.AND {
-		inner = ptr.X
-	}
-	cl, ok := inner.(*ast.CompositeLit)
-	if !ok {
-		return nil, fmt.Errorf("pack reads only an inline struct literal here; write the value inline")
-	}
-	for _, el := range cl.Elts {
-		if kv, ok := el.(*ast.KeyValueExpr); !ok || !isIdent(kv.Key) {
-			return nil, fmt.Errorf("pack reads only keyed struct fields here; name each field")
-		}
-	}
-	return FieldVals(e), nil
-}
-
-func isPtrHelper(fun ast.Expr) bool {
-	id, ok := fun.(*ast.Ident)
-	return ok && (id.Name == "boolPtr" || id.Name == "new")
-}
-
-func isIdent(e ast.Expr) bool    { _, ok := e.(*ast.Ident); return ok }
-func isNilIdent(e ast.Expr) bool { id, ok := e.(*ast.Ident); return ok && id.Name == "nil" }
-
-func astLiteralFlag(e ast.Expr) (bool, error) {
-	if e == nil {
-		return false, nil
-	}
-	if id, ok := e.(*ast.Ident); ok && (id.Name == "true" || id.Name == "false") {
-		return id.Name == "true", nil
-	}
-	return false, fmt.Errorf("pack reads only the literal true or false here; write the value inline")
-}
-
-func astCRUDFlag(e ast.Expr) (*bool, error) {
-	if e == nil || isNilIdent(e) {
-		return nil, nil
-	}
-	call, ok := e.(*ast.CallExpr)
-	if !ok || len(call.Args) != 1 || !isPtrHelper(call.Fun) {
-		return nil, fmt.Errorf("pack reads only boolPtr(true|false) or new(true|false) here; write the value inline")
-	}
-	on, err := astLiteralFlag(call.Args[0])
-	if err != nil {
-		return nil, err
-	}
-	return &on, nil
-}
-
-func astLiteralString(e ast.Expr) (string, error) {
-	if e == nil {
-		return "", nil
-	}
-	if lit, ok := e.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-		return strconv.Unquote(lit.Value)
-	}
-	return "", fmt.Errorf("pack reads only a string literal here; write the value inline")
-}
-
-func packAccessDecl(v ast.Expr) (*framework.AccessDeclaration, error) {
+func packAccessDecl(v ast.Expr) *framework.AccessDeclaration {
 	if v == nil {
-		return nil, nil
+		return nil
 	}
-	a, err := literalFields(v)
-	if err != nil {
-		return nil, fmt.Errorf("Access: %w", err)
+	a := FieldVals(v)
+	return &framework.AccessDeclaration{
+		Read: astAccessPerm(a["Read"]), Create: astAccessPerm(a["Create"]),
+		Update: astAccessPerm(a["Update"]), Delete: astAccessPerm(a["Delete"]),
 	}
-	out := &framework.AccessDeclaration{}
-	for _, perm := range []scalarDst{{"Read", &out.Read}, {"Create", &out.Create}, {"Update", &out.Update}, {"Delete", &out.Delete}} {
-		if *perm.dst, err = astLiteralPerm(a[perm.key]); err != nil {
-			return nil, fmt.Errorf("Access.%s: %w", perm.key, err)
-		}
-	}
-	return out, nil
 }
 
-func astLiteralPerm(e ast.Expr) (string, error) {
-	if p := astAccessPerm(e); p == fwentity.Anyone {
-		return p, nil
-	}
-	return astLiteralString(e)
-}
-
-func packReadScopeDecl(v ast.Expr) (*framework.ReadScopeDeclaration, error) {
-	if v == nil {
-		return nil, nil
-	}
-	r, err := literalFields(v)
-	if err != nil {
-		return nil, fmt.Errorf("ReadScope: %w", err)
-	}
-	rs := &framework.ReadScopeDeclaration{}
-	if rs.Unrestricted, err = astLiteralString(r["Unrestricted"]); err != nil {
-		return nil, fmt.Errorf("ReadScope.Unrestricted: %w", err)
-	}
-	if rs.Filter, err = packRowPredicates(r["Filter"]); err != nil {
-		return nil, fmt.Errorf("ReadScope.Filter: %w", err)
+func packReadScopeDecl(v ast.Expr) *framework.ReadScopeDeclaration {
+	r := FieldVals(v)
+	rs := &framework.ReadScopeDeclaration{
+		Unrestricted: AstString(r["Unrestricted"]),
+		Filter: packCompositeSlice(r["Filter"], func(p map[string]ast.Expr) framework.RowPredicateDeclaration {
+			return framework.RowPredicateDeclaration{
+				Field: AstString(p["Field"]), Op: AstString(p["Op"]),
+				Value: AstString(p["Value"]), Values: AstStringSlice(p["Values"]),
+			}
+		}),
 	}
 	if rs.Unrestricted == "" && len(rs.Filter) == 0 {
-		return nil, nil
+		return nil
 	}
-	return rs, nil
-}
-
-func packRowPredicates(v ast.Expr) ([]framework.RowPredicateDeclaration, error) {
-	if v == nil || isNilIdent(v) {
-		return nil, nil
-	}
-	cl, ok := v.(*ast.CompositeLit)
-	if !ok {
-		return nil, fmt.Errorf("pack reads only an inline slice literal here; write the value inline")
-	}
-	out := make([]framework.RowPredicateDeclaration, 0, len(cl.Elts))
-	for _, item := range cl.Elts {
-		pred, err := packRowPredicate(item)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, pred)
-	}
-	return out, nil
-}
-
-func packRowPredicate(item ast.Expr) (framework.RowPredicateDeclaration, error) {
-	var pred framework.RowPredicateDeclaration
-	p, err := literalFields(item)
-	if err != nil {
-		return pred, err
-	}
-	for _, f := range []scalarDst{{"Field", &pred.Field}, {"Op", &pred.Op}, {"Value", &pred.Value}} {
-		if *f.dst, err = astLiteralString(p[f.key]); err != nil {
-			return pred, fmt.Errorf("%s: %w", f.key, err)
-		}
-	}
-	if pred.Values, err = astLiteralStrings(p["Values"]); err != nil {
-		return pred, fmt.Errorf("Values: %w", err)
-	}
-	return pred, nil
-}
-
-func astLiteralStrings(e ast.Expr) ([]string, error) {
-	if e == nil || isNilIdent(e) {
-		return nil, nil
-	}
-	cl, ok := e.(*ast.CompositeLit)
-	if !ok {
-		return nil, fmt.Errorf("pack reads only an inline slice of string literals here; write the value inline")
-	}
-	out := make([]string, 0, len(cl.Elts))
-	for _, el := range cl.Elts {
-		s, err := astLiteralString(el)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, s)
-	}
-	return out, nil
-}
-
-func packEntityLists(decl framework.EntityDeclaration, cfg map[string]ast.Expr) (framework.EntityDeclaration, error) {
-	var err error
-	if v, ok := cfg["Fields"]; ok {
-		if decl.Fields, err = packReadFields(v); err != nil {
-			return decl, err
-		}
-	}
-	if v, ok := cfg["Relations"]; ok {
-		if decl.Relations, err = packReadRelations(v); err != nil {
-			return decl, err
-		}
-	}
-	if v, ok := cfg["Indices"]; ok {
-		if decl.Indices, err = packReadIndices(v); err != nil {
-			return decl, &UnreadableError{Entity: decl.Name, Key: "Indices", Err: err}
-		}
-	}
-	return decl, nil
+	return rs
 }
 
 var packHeldFieldKeys = keySet(
@@ -699,106 +476,41 @@ func packZeroLiteral(e ast.Expr) bool {
 	return false
 }
 
-func packReadFields(e ast.Expr) ([]framework.FieldDeclaration, error) {
-	cl, ok := e.(*ast.CompositeLit)
-	if !ok {
-		return nil, nil
-	}
-	out := make([]framework.FieldDeclaration, 0, len(cl.Elts))
-	for _, el := range cl.Elts {
-		f, err := packReadField(FieldVals(el))
-		if err != nil {
-			return out, err
+func packReadFields(e ast.Expr) []framework.FieldDeclaration {
+	return packCompositeSlice(e, func(fv map[string]ast.Expr) framework.FieldDeclaration {
+		typ := "string"
+		if v, set := fv["Type"]; set {
+			typ = schemaTypeToYAML[AstSelName(v)]
 		}
-		out = append(out, f)
-	}
-	return out, nil
+		return framework.FieldDeclaration{
+			Name: AstString(fv["Name"]), Type: typ, Required: AstBool(fv["Required"]), Unique: AstBool(fv["Unique"]),
+			ReadOnly: AstBool(fv["ReadOnly"]), Hidden: AstBool(fv["Hidden"]), NoQuery: AstBool(fv["NoQuery"]),
+			Pattern: AstString(fv["Pattern"]), To: AstString(fv["To"]), Many: AstBool(fv["Many"]),
+			Default: AstAny(fv["Default"]), Values: AstStringSlice(fv["Values"]),
+			Max: packFieldBound(fv["Max"]), Min: packFieldBound(fv["Min"]),
+			AutoGenerate: autoGenConstToYAML[AstSelName(fv["AutoGenerate"])],
+		}
+	})
 }
 
-func packReadField(fv map[string]ast.Expr) (framework.FieldDeclaration, error) {
-	name := AstString(fv["Name"])
-	for _, key := range slices.Sorted(maps.Keys(fv)) {
-		if !packHeldFieldKeys[key] && !packZeroLiteral(fv[key]) {
-			return framework.FieldDeclaration{}, fmt.Errorf("field %q: schema.Field key %s has no app spec equivalent; pack would drop it", name, key)
-		}
+func packFieldBound(v ast.Expr) *float64 {
+	if n, ok := astPtrCallFloat(v); ok {
+		return &n
 	}
-	typeName := "String"
-	if v, set := fv["Type"]; set {
-		typeName = AstSelName(v)
-	}
-	typ, ok := schemaTypeToYAML[typeName]
-	if !ok {
-		return framework.FieldDeclaration{}, fmt.Errorf("field %q: Type %s has no app spec name", name, typeName)
-	}
-	maxVal, err := packFieldBound(name, "Max", fv["Max"])
-	if err != nil {
-		return framework.FieldDeclaration{}, err
-	}
-	minVal, err := packFieldBound(name, "Min", fv["Min"])
-	if err != nil {
-		return framework.FieldDeclaration{}, err
-	}
-	autoGen, err := packFieldAutoGen(name, fv["AutoGenerate"])
-	if err != nil {
-		return framework.FieldDeclaration{}, err
-	}
-	return framework.FieldDeclaration{
-		Name: name, Type: typ, Required: AstBool(fv["Required"]), Unique: AstBool(fv["Unique"]),
-		ReadOnly: AstBool(fv["ReadOnly"]), Hidden: AstBool(fv["Hidden"]), NoQuery: AstBool(fv["NoQuery"]),
-		Pattern: AstString(fv["Pattern"]), To: AstString(fv["To"]), Many: AstBool(fv["Many"]),
-		Default: AstAny(fv["Default"]), Values: AstStringSlice(fv["Values"]),
-		Max: maxVal, Min: minVal, AutoGenerate: autoGen,
-	}, nil
-}
-
-func packFieldBound(fieldName, key string, v ast.Expr) (*float64, error) {
-	if v == nil || packZeroLiteral(v) {
-		return nil, nil
-	}
-	n, ok := astPtrCallFloat(v)
-	if !ok {
-		return nil, fmt.Errorf("field %q: %s is not a literal number pack can read", fieldName, key)
-	}
-	return &n, nil
+	return nil
 }
 
 var autoGenConstToYAML = map[string]string{
-	"AutoUUID": "uuid", "AutoTimestamp": "timestamp", "AutoIncrement": "increment",
+	"AutoNone": "", "AutoUUID": "uuid", "AutoTimestamp": "timestamp", "AutoIncrement": "increment",
 }
 
-func packFieldAutoGen(fieldName string, v ast.Expr) (string, error) {
-	if v == nil {
-		return "", nil
-	}
-	sel := AstSelName(v)
-	if sel == "AutoNone" {
-		return "", nil
-	}
-	yamlVal := autoGenConstToYAML[sel]
-	if yamlVal == "" {
-		return "", fmt.Errorf("field %q: AutoGenerate %s has no app spec name", fieldName, sel)
-	}
-	return yamlVal, nil
-}
-
-func packReadIndices(e ast.Expr) ([]framework.Index, error) {
-	cl, ok := e.(*ast.CompositeLit)
-	if !ok {
-		return nil, nil
-	}
-	out := make([]framework.Index, 0, len(cl.Elts))
-	for i, el := range cl.Elts {
-		iv := FieldVals(el)
-		name := AstString(iv["Name"])
-		expression, err := astLiteralString(iv["Expression"])
-		if err != nil {
-			return nil, fmt.Errorf("index %d %q: cannot read a non-literal Expression", i, name)
+func packReadIndices(e ast.Expr) []framework.Index {
+	return packCompositeSlice(e, func(iv map[string]ast.Expr) framework.Index {
+		return framework.Index{
+			Name: AstString(iv["Name"]), Columns: AstStringSlice(iv["Columns"]),
+			Unique: AstBool(iv["Unique"]), Expression: AstString(iv["Expression"]),
 		}
-		out = append(out, framework.Index{
-			Name: name, Columns: AstStringSlice(iv["Columns"]), Unique: AstBool(iv["Unique"]), Expression: expression,
-		})
-	}
-	return out, nil
+	})
 }
 
 var onDeleteConstMap = map[string]framework.OnDeleteAction{
@@ -806,37 +518,23 @@ var onDeleteConstMap = map[string]framework.OnDeleteAction{
 	"OnDeleteRestrict": framework.OnDeleteRestrict, "OnDeleteNoAction": framework.OnDeleteNoAction,
 }
 
-func packReadRelations(e ast.Expr) ([]framework.Relation, error) {
-	cl, ok := e.(*ast.CompositeLit)
-	if !ok {
-		return nil, nil
-	}
-	out := make([]framework.Relation, 0, len(cl.Elts))
-	for _, el := range cl.Elts {
-		rv := FieldVals(el)
-		var onDelete framework.OnDeleteAction
-		if rawOD := rv["OnDelete"]; rawOD != nil {
-			od := AstSelName(rawOD)
-			var known bool
-			if onDelete, known = onDeleteConstMap[od]; !known {
-				return nil, fmt.Errorf("unsupported OnDelete action %q", od)
-			}
-		}
-		out = append(out, framework.Relation{
-			Type: relationTypeFromConstName(AstSelName(rv["Type"])), Name: AstString(rv["Name"]),
+func packReadRelations(e ast.Expr) []framework.Relation {
+	return packCompositeSlice(e, func(rv map[string]ast.Expr) framework.Relation {
+		typ, _ := relationTypeFromConstName(AstSelName(rv["Type"]))
+		return framework.Relation{
+			Type: typ, Name: AstString(rv["Name"]),
 			Entity: AstString(rv["Entity"]), ForeignKey: AstStringSlice(rv["ForeignKey"]),
 			Through: AstString(rv["Through"]), LocalKey: AstString(rv["LocalKey"]),
-			ForeignKeyTarget: AstString(rv["ForeignKeyTarget"]), OnDelete: onDelete,
+			ForeignKeyTarget: AstString(rv["ForeignKeyTarget"]), OnDelete: onDeleteConstMap[AstSelName(rv["OnDelete"])],
 			CascadeWrite: AstBool(rv["CascadeWrite"]), Hidden: AstBool(rv["Hidden"]),
-		})
-	}
-	return out, nil
+		}
+	})
 }
 
 func AstInt(e ast.Expr) (int, bool) {
 	if text, kind, ok := numberLit(e); ok && kind == token.INT {
-		if n, err := strconv.Atoi(text); err == nil {
-			return n, true
+		if n, err := strconv.ParseInt(text, 0, strconv.IntSize); err == nil {
+			return int(n), true
 		}
 	}
 	return 0, false

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"go/parser"
 	"go/token"
@@ -17,10 +18,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/battery/admin"
+	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/packages"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -495,6 +499,66 @@ func TestReadGeneratedAppTakesOneAdminConfigWhole(t *testing.T) {
 	}
 	if got := ReadGeneratedApp(f, f).Admin; got != (AppSpecAdmin{Enabled: true, LoginPath: "/login"}) {
 		t.Errorf("Admin = %+v, want the last literal and nothing from the first", got)
+	}
+}
+
+func refusedAppSetting(t *testing.T, body string) (subject, key string) {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), "main.go", "package main\n\nfunc run() {\n"+body+"\n}\n", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ue, ok := errors.AsType[*UnreadableError](UnreadableAppSetting(f)); ok {
+		return ue.Subject, ue.Key
+	}
+	return "", ""
+}
+
+func TestUnreadableAppSettingNamesEveryAccessSetting(t *testing.T) {
+	types := map[string]reflect.Type{
+		"AuthConfig": reflect.TypeFor[auth.AuthConfig](), "AppConfig": reflect.TypeFor[framework.AppConfig](), "admin.Config": reflect.TypeFor[admin.Config](),
+	}
+	check := func(name, key string) {
+		if _, ok := types[name].FieldByName(key); !ok {
+			t.Errorf("%s has no field %s", types[name], key)
+		}
+		for _, body := range []string{
+			name + "{PathPrefix: \"/ops\", " + key + ": limit}",
+			"cfg := &" + name + "{PathPrefix: \"/ops\"}\ncfg." + key + " = limit",
+		} {
+			if subject, got := refusedAppSetting(t, body); subject != name || got != key {
+				t.Errorf("%s: refused %q of %q, want %s of %s", body, got, subject, key, name)
+			}
+		}
+	}
+	for name, keys := range accessSettings {
+		for key := range keys {
+			check(name, key)
+		}
+	}
+}
+
+func TestUnreadableAppSettingRefusesAConditionalDisclosure(t *testing.T) {
+	for _, option := range []string{"WithPublicOpenAPI", "WithPublicLLMMD"} {
+		for _, body := range []string{"if dev {\nuse(%s())\n}", "if dev {\n} else {\nuse(%s())\n}", "switch {\ncase dev:\nuse(%s())\n}"} {
+			if _, key := refusedAppSetting(t, fmt.Sprintf(body, option)); key != option {
+				t.Errorf("%s under %q: refused %q", option, body, key)
+			}
+		}
+	}
+}
+
+func TestUnreadableAppSettingPassesWhatReadsBack(t *testing.T) {
+	for _, body := range []string{
+		`admin.Config{PathPrefix: "/ops", AdminRole: "boss", AllEntities: true, Authorize: nil}`,
+		"print.Config{AdminRole: boss, Authorize: only}",
+		"AppConfig{NoLLMMD: false}",
+		"use(WithPublicOpenAPI())",
+		"cfg := print.Config{}\ncfg.AdminRole = boss",
+	} {
+		if subject, key := refusedAppSetting(t, body); key != "" {
+			t.Errorf("%s: refused %s of %s, want it read", body, key, subject)
+		}
 	}
 }
 
