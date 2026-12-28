@@ -3638,6 +3638,12 @@ func (st *pySurfaceState) stepLine(i, end, baseIndent int, branchChain *[]string
 		return st.walkSuite(end, baseIndent, headerEnd, colonCol, cond)
 	}
 	*branchChain = nil
+	if !isPyDefOrClassLine(line) {
+		if rawParts, structParts, endIdx, ok := splitPySimpleStmt(st.lines, st.structLines, i); ok {
+			st.walkSimpleParts(rawParts, structParts)
+			return endIdx
+		}
+	}
 	if rePyImportStart.MatchString(trimmed) {
 		stmt, endIdx := collectPyBalancedStmt(st.lines, st.structLines, i)
 		reexports, barrel := parsePyImportStmt(stmt, st.localImports, st.importAliases, true)
@@ -3653,21 +3659,38 @@ func (st *pySurfaceState) stepLine(i, end, baseIndent int, branchChain *[]string
 	return nextIdx
 }
 
+func isPyDefOrClassLine(line string) bool {
+	if _, _, ok := matchPyDef(line); ok {
+		return true
+	}
+	return rePyClass.MatchString(line)
+}
+
+func (st *pySurfaceState) walkSimpleParts(rawParts, structParts []string) {
+	for k := range rawParts {
+		st.runChildBlock(strings.Split(rawParts[k], "\n"), strings.Split(structParts[k], "\n"), st.condStack)
+	}
+}
+
+func (st *pySurfaceState) runChildBlock(rawLines, structLines, conds []string) {
+	child := &pySurfaceState{
+		lines:         rawLines,
+		structLines:   structLines,
+		localDecls:    st.localDecls,
+		localImports:  st.localImports,
+		importAliases: st.importAliases,
+		condStack:     conds,
+	}
+	child.walkBlock(0, len(rawLines), 0)
+	st.out = append(st.out, child.out...)
+	st.barrelCandidates = append(st.barrelCandidates, child.barrelCandidates...)
+	st.hasNonImportCode = st.hasNonImportCode || child.hasNonImportCode
+}
+
 func (st *pySurfaceState) walkSuite(end, baseIndent, headerEnd, colonCol int, cond string) int {
 	nextConds := append(slices.Clone(st.condStack), cond)
 	if rawInline, structInline, ok := pySuiteInlineLines(st.lines, st.structLines, headerEnd, colonCol); ok {
-		child := &pySurfaceState{
-			lines:         rawInline,
-			structLines:   structInline,
-			localDecls:    st.localDecls,
-			localImports:  st.localImports,
-			importAliases: st.importAliases,
-			condStack:     nextConds,
-		}
-		child.walkBlock(0, len(rawInline), 0)
-		st.out = append(st.out, child.out...)
-		st.barrelCandidates = append(st.barrelCandidates, child.barrelCandidates...)
-		st.hasNonImportCode = st.hasNonImportCode || child.hasNonImportCode
+		st.runChildBlock(rawInline, structInline, nextConds)
 		return headerEnd
 	}
 	blockEnd := min(end, pyBlockEnd(st.structLines, headerEnd, baseIndent))
@@ -4374,6 +4397,11 @@ func pyCollectTypeCheckingBlock(lines, structLines []string, i, limit, baseInden
 				j = walkPySuiteBody(raw, st, end, blockIndent, subHeaderEnd, subColonCol, walk)
 				continue
 			}
+			if rawParts, structParts, endIdx, ok := splitPySimpleStmt(raw, st, j); ok {
+				walkPySimpleParts(rawParts, structParts, walk)
+				j = endIdx
+				continue
+			}
 			if rePyImportStart.MatchString(trimmed) {
 				stmt, endIdx := collectPyBalancedStmt(raw, st, j)
 				parsePyImportStmt(stmt, localImports, aliases, false)
@@ -4384,6 +4412,13 @@ func pyCollectTypeCheckingBlock(lines, structLines []string, i, limit, baseInden
 		}
 	}
 	return walkPySuiteBody(lines, structLines, limit, baseIndent, headerEnd, colonCol, walk)
+}
+
+func walkPySimpleParts(rawParts, structParts []string, walk func(raw, st []string, start, end, indent int)) {
+	for k := range rawParts {
+		pRaw, pSt := strings.Split(rawParts[k], "\n"), strings.Split(structParts[k], "\n")
+		walk(pRaw, pSt, 0, len(pRaw), 0)
+	}
 }
 
 func recordPyBlockBindings(raw, st []string, j int, trimmed string, localDecls map[string][]string) int {
@@ -4636,6 +4671,13 @@ func collectPyBalancedStmt(lines, structLines []string, startIdx int) (string, i
 }
 
 func collectPyBalancedStmtPair(lines, structLines []string, startIdx int) (string, string, int) {
+	endIdx := pyBalancedStmtEnd(structLines, startIdx)
+	return normalizeBlockLinesMode(lines[startIdx:endIdx+1], apiSpacePy),
+		normalizeBlockLinesMode(structLines[startIdx:endIdx+1], apiSpacePy),
+		endIdx
+}
+
+func pyBalancedStmtEnd(structLines []string, startIdx int) int {
 	depth := 0
 	var quote byte
 	triple := false
@@ -4647,9 +4689,30 @@ func collectPyBalancedStmtPair(lines, structLines []string, startIdx int) (strin
 			break
 		}
 	}
-	return normalizeBlockLinesMode(lines[startIdx:endIdx+1], apiSpacePy),
-		normalizeBlockLinesMode(structLines[startIdx:endIdx+1], apiSpacePy),
-		endIdx
+	return endIdx
+}
+
+func splitPySimpleStmt(lines, structLines []string, startIdx int) ([]string, []string, int, bool) {
+	endIdx := pyBalancedStmtEnd(structLines, startIdx)
+	structJoined := strings.Join(structLines[startIdx:endIdx+1], "\n")
+	if !hasPyTopLevelSemi(structJoined) {
+		return nil, nil, endIdx, false
+	}
+	rawJoined := strings.Join(lines[startIdx:endIdx+1], "\n")
+	rawParts, structParts := splitPyInlineSuite(rawJoined, structJoined)
+	return rawParts, structParts, endIdx, true
+}
+
+func hasPyTopLevelSemi(s string) bool {
+	paren, bracket, brace := 0, 0, 0
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if paren == 0 && bracket == 0 && brace == 0 && ch == ';' {
+			return true
+		}
+		updateRustDelims(ch, &paren, &bracket, &brace)
+	}
+	return false
 }
 
 func scanPyLineBalance(line string, depth int, quote byte, triple bool) (int, byte, bool) {
@@ -4867,6 +4930,14 @@ func pyBodyFieldsStep(className string, raw, st []string, i, end, fieldIndent in
 		return prefixPyCondItems([]string{cond}, sub), next
 	}
 	*branchChain = nil
+	if rawParts, structParts, endIdx, ok := splitPySimpleStmt(raw, st, i); ok {
+		var out []string
+		for k := range rawParts {
+			pRaw, pSt := strings.Split(rawParts[k], "\n"), strings.Split(structParts[k], "\n")
+			out = append(out, pyBodyFieldsRange(className, pRaw, pSt, 0, len(pSt), 0, opts)...)
+		}
+		return out, endIdx
+	}
 	entry, nextIdx := pyBodyFieldEntry(className, raw, st, i, trimmed, opts)
 	if entry == "" {
 		return nil, nextIdx
