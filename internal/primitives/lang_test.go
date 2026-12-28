@@ -3295,3 +3295,125 @@ func TestJSMultilineClassSameLineMembers(t *testing.T) {
 		},
 	)
 }
+
+func TestAPISurfaceReadsWholeJSDeclarations(t *testing.T) {
+	base := []byte(`export interface Reply<Body = any, Headers = {}> {
+  status: number;
+  body: Body;
+}
+
+export type Handler =
+  (request: Request) => Reply;
+
+export type Choice<
+  A,
+> = {
+  first: A;
+};
+
+export const curry =
+  (a: number) => (b: number) => a + b;
+
+export class Font {
+  static for(data: Uint8Array): Font {
+    const mark = 1;
+    return new Font();
+  }
+  catch(reason: string): void {}
+  has?(key: string): boolean;
+  static defaults: { size: number } = { size: 1 };
+  static { register(Font); }
+}
+
+export function pick(a: string): (string | number)[] {
+  const seen = 1;
+  return [a];
+}
+`)
+	js := JSAdapter()
+	assertAPISurfaceCases(t, js, base,
+		[]apiSurfaceCase{
+			{"member of an interface with a braced default", "status: number;", "status: string;"},
+			{"alias on the next line", "(request: Request) => Reply;", "(request: Request, id: number) => Reply;"},
+			{"alias with a header over several lines", "first: A;", "first: A[];"},
+			{"arrow on the line after =", "(a: number) => (b", "(a: string) => (b"},
+			{"static method named for", "for(data: Uint8Array)", "for(data: string)"},
+			{"method named catch", "catch(reason: string)", "catch(reason: Error)"},
+			{"optional method", "has?(key: string)", "has?(key: number)"},
+			{"static property with a braced type", "static defaults: { size: number }", "static defaults: { size: string }"},
+		},
+		[]apiSurfaceCase{
+			{"body of a static method named for", "const mark = 1;", "const mark = 2;"},
+			{"static block", "register(Font);", "register(Font, 1);"},
+			{"body after a union array result", "const seen = 1;", "const seen = 2;"},
+		},
+	)
+	before, _ := js.APISurface(TriggerStructField, base)
+	after, _ := js.APISurface(TriggerStructField, bytes.Replace(base, []byte("status: number;"), []byte("state: number;"), 1))
+	if before == after {
+		t.Fatalf("renaming a field of an interface with a braced default left the fields unchanged:\n%s", before)
+	}
+}
+
+func TestAPISurfaceReadsPastUnindentedPythonText(t *testing.T) {
+	base := []byte(`class Report:
+    def head(self):
+        query = """
+SELECT 1
+"""
+        return query
+
+    def tail(self, limit):
+        rows = call(
+1,
+        )
+        return rows
+
+    def last(self, name):
+        return name
+
+
+def after(x):
+    return x
+`)
+	py := PythonAdapter()
+	assertAPISurfaceCases(t, py, base,
+		[]apiSurfaceCase{
+			{"method after a triple-quoted text", "def tail(self, limit)", "def tail(self, limit, offset)"},
+			{"method after an open bracket", "def last(self, name)", "def last(self, name, sep)"},
+			{"function after the class", "def after(x)", "def after(x, y)"},
+		},
+		[]apiSurfaceCase{
+			{"text inside a method", "SELECT 1", "SELECT 2"},
+			{"argument inside a method", "\n1,\n", "\n2,\n"},
+		},
+	)
+	var names []string
+	for _, span := range py.FuncSpans("a.py", base) {
+		names = append(names, span.Name)
+	}
+	if want := []string{"Report", "Report.head", "Report.tail", "Report.last", "after"}; !slices.Equal(names, want) {
+		t.Fatalf("spans = %v, want %v", names, want)
+	}
+}
+
+func TestAPISurfaceReadsRustGenericsOverSeveralLines(t *testing.T) {
+	base := []byte(`pub fn mount<
+    Source: Arg,
+    Target: Arg,
+>(
+    source: Source,
+    target: Target,
+) -> Result<()> {
+    let flags = 1;
+    call(source, target)
+}
+`)
+	assertAPISurfaceCases(t, RustAdapter(), base,
+		[]apiSurfaceCase{
+			{"parameter", "target: Target,\n)", "target: Option<Target>,\n)"},
+			{"result", "Result<()>", "Result<u8>"},
+		},
+		[]apiSurfaceCase{{"body", "let flags = 1;", "let flags = 2;"}},
+	)
+}
