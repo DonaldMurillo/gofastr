@@ -1960,6 +1960,9 @@ func TestBusyRefreshDoesNotDeferNext(t *testing.T) {
 	if hasNew() {
 		t.Fatal("the refresh ran with every slot taken")
 	}
+	if set, err := res.resolve(context.Background(), ref); !errors.Is(err, ErrResolverBusy) {
+		t.Fatalf("with every slot taken the lapsed keys answered: set %v, err %v; want ErrResolverBusy", set != nil, err)
+	}
 	for range cap(res.sem) {
 		<-res.sem
 	}
