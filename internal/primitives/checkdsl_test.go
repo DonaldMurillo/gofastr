@@ -6893,3 +6893,170 @@ func SafeMapParam() {
 		}
 	}
 }
+
+func TestCheckDSLIndexedAssignmentAndAppendCallbacks(t *testing.T) {
+	files := map[string]string{
+		"pkg/a/a.go": `package a
+
+import "sync"
+
+var mu sync.Mutex
+var pkgEmitSlice = []func(){emit, noop}
+var pkgNoopSlice = []func(){noop}
+
+func noop() {}
+func authorize() {}
+func emit() {}
+
+func getPair() (func(), func()) {
+	return noop, emit
+}
+
+func Start() {
+	mu.Lock()
+	callbacks := []func(){noop}
+	callbacks[0] = emit
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func MapIndexAssign() {
+	mu.Lock()
+	callbacks := make(map[string]func())
+	callbacks["go"] = emit
+	callbacks["go"]()
+	mu.Unlock()
+}
+
+func NestedIndexAssign() {
+	mu.Lock()
+	callbacks := [][]func(){{noop}}
+	callbacks[0][0] = emit
+	callbacks[0][0]()
+	mu.Unlock()
+}
+
+func PreserveOtherIndex() {
+	mu.Lock()
+	callbacks := []func(){emit, noop}
+	callbacks[1] = noop
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func LoopIndexAssign() {
+	mu.Lock()
+	callbacks := []func(){noop}
+	for i := 0; i < 5; i++ {
+		callbacks[0] = emit
+	}
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func ClosureIndexAssign() {
+	callbacks := []func(){noop}
+	set := func() { callbacks[0] = emit }
+	set()
+	mu.Lock()
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func MultiReturnIndexAssign() {
+	mu.Lock()
+	callbacks := []func(){noop, noop}
+	callbacks[0], callbacks[1] = getPair()
+	callbacks[1]()
+	mu.Unlock()
+}
+
+func AppendAndSlice() {
+	mu.Lock()
+	var callbacks []func()
+	callbacks = append(callbacks, emit)
+	sub := callbacks[:1]
+	sub[0]()
+	mu.Unlock()
+}
+
+func PkgSliceKeepExisting() {
+	mu.Lock()
+	pkgEmitSlice[1] = noop
+	pkgEmitSlice[0]()
+	mu.Unlock()
+}
+
+func PkgSliceAddEmit() {
+	mu.Lock()
+	pkgNoopSlice[0] = emit
+	pkgNoopSlice[0]()
+	mu.Unlock()
+}
+
+func IndexedLockAssign() {
+	locks := make([]*sync.Mutex, 1)
+	locks[0] = &mu
+	locks[0].Lock()
+	emit()
+	locks[0].Unlock()
+}
+
+func OrderIndexAssign() {
+	callbacks := []func(){noop}
+	callbacks[0] = emit
+	callbacks[0]()
+	authorize()
+}
+
+func OrderAppend() {
+	var callbacks []func()
+	callbacks = append(callbacks, emit)
+	callbacks[0]()
+	authorize()
+}
+
+func RequireIndexAssign() {
+	callbacks := []func(){noop}
+	callbacks[0] = authorize
+	callbacks[0]()
+}
+
+func SafeIndexAssign() {
+	mu.Lock()
+	callbacks := []func(){noop}
+	callbacks[0] = noop
+	callbacks[0]()
+	mu.Unlock()
+}
+`,
+	}
+	for _, tc := range []struct {
+		expr     string
+		wantFail bool
+	}{
+		{"no_call_under_lock(mu -> emit) func=Start", true},
+		{"no_call_under_lock(mu -> emit) func=MapIndexAssign", true},
+		{"no_call_under_lock(mu -> emit) func=NestedIndexAssign", true},
+		{"no_call_under_lock(mu -> emit) func=PreserveOtherIndex", true},
+		{"no_call_under_lock(mu -> emit) func=LoopIndexAssign", true},
+		{"no_call_under_lock(mu -> emit) func=ClosureIndexAssign", true},
+		{"no_call_under_lock(mu -> emit) func=MultiReturnIndexAssign", true},
+		{"no_call_under_lock(mu -> emit) func=AppendAndSlice", true},
+		{"no_call_under_lock(mu -> emit) func=PkgSliceKeepExisting", true},
+		{"no_call_under_lock(mu -> emit) func=PkgSliceAddEmit", true},
+		{"no_call_under_lock(mu -> emit) func=IndexedLockAssign", true},
+		{"call_order(authorize < emit) func=OrderIndexAssign", true},
+		{"call_order(authorize < emit) func=OrderAppend", true},
+		{"require_call(authorize) func=RequireIndexAssign", false},
+		{"no_call_under_lock(mu -> emit) func=SafeIndexAssign", false},
+	} {
+		got := evalSpecOnMap(t, files, tc.expr, []string{"pkg/a/"})
+		if tc.wantFail && len(got) == 0 {
+			t.Errorf("%s unexpectedly passed", tc.expr)
+		}
+		if !tc.wantFail && len(got) != 0 {
+			t.Errorf("%s unexpectedly failed: %v", tc.expr, got)
+		}
+	}
+}
