@@ -739,9 +739,7 @@
 19 framework/host_lifecycle_test.go TestShutdownDuringBootBudgetRace
 19 framework/host_lifecycle_test.go TestShutdownDuringBootKeepsTheStopsBudget
 23 framework/host_lifecycle_test.go TestShutdownDuringBootLogsFailureAfterCallerDeadline
-16 framework/host_lifecycle_test.go TestStartInteractiveSetupStopWinsDeferredStart
 45 framework/host_run_test.go TestRunAdmission
-28 framework/host_run_test.go TestRunRefusesOnReadyWithoutListener
 41 framework/host_run_test.go TestRunRollsBackFailures
 24 framework/host_run_test.go TestRunServicesHostLocalInstallation
 27 framework/host_run_test.go TestRunShutdownRaceInvariants
