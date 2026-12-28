@@ -2746,7 +2746,7 @@ func (w *requireCallWalker) walkForStmt(s *ast.ForStmt) {
 		w.walkExpr(s.Cond)
 	}
 	loopEnv := w.env.clone()
-	for range 2 {
+	for range maxCheckFixpointPasses {
 		w.env = loopEnv.clone()
 		w.walkBlock(s.Body)
 		if s.Post != nil {
@@ -2761,6 +2761,8 @@ func (w *requireCallWalker) walkForStmt(s *ast.ForStmt) {
 	}
 	w.env = loopEnv
 }
+
+const maxCheckFixpointPasses = 64
 
 func (w *requireCallWalker) walkRangeStmt(s *ast.RangeStmt) {
 	w.pushEnv()
@@ -2778,7 +2780,7 @@ func (w *requireCallWalker) walkRangeStmt(s *ast.RangeStmt) {
 		}
 	}
 	loopEnv := w.env.clone()
-	for range 2 {
+	for range maxCheckFixpointPasses {
 		w.env = loopEnv.clone()
 		w.bindRangeVars(s)
 		w.walkBlock(s.Body)
@@ -4993,16 +4995,27 @@ func (w *callOrderWalker) recordOrderGoto(label string, seen bool) {
 		w.gotoLabels = map[string]*orderGotoState{}
 	}
 	st, ok := w.gotoLabels[label]
+	grew := !ok
 	if !ok {
 		st = &orderGotoState{allSeen: true}
 		w.gotoLabels[label] = st
 	}
-	if !seen {
+	if !seen && st.allSeen {
 		st.allSeen = false
+		grew = true
 	}
-	st.envs = append(st.envs, w.env.clone())
-	st.defs = append(st.defs, w.defers.clone())
-	if w.visitedLabels[label] {
+	if len(st.envs) == 0 {
+		st.envs = []*localEnv{w.env.clone()}
+		grew = true
+	} else if mergeEnvInto(st.envs[0], w.env) {
+		grew = true
+	}
+	if len(st.defs) == 0 {
+		st.defs = []*callOrderDeferStack{w.defers.clone()}
+	} else {
+		st.defs[0].appendMaybe(w.defers, 0)
+	}
+	if w.visitedLabels[label] && grew {
 		w.hasBackGoto = true
 	}
 }
@@ -5057,10 +5070,16 @@ func (w *callOrderWalker) walkFuncExitSeen(body *ast.BlockStmt, seen, sync bool)
 	entryEnv := w.env.clone()
 	w.gotoLabels, w.visitedLabels, w.hasBackGoto = nil, nil, false
 	fallSeen, exited := w.runFuncBodyPass(body, seen, sync)
-	if w.hasBackGoto {
+	for range maxCheckFixpointPasses {
+		if !w.hasBackGoto {
+			break
+		}
 		w.visitedLabels, w.hasBackGoto = nil, false
 		w.env = entryEnv.clone()
 		fallSeen, exited = w.runFuncBodyPass(body, seen, sync)
+	}
+	if w.hasBackGoto {
+		w.addOrderNonConvergenceViolation(body.Pos(), "call_order goto analysis did not converge")
 	}
 	fallsThrough := !exited
 	if fallsThrough {
@@ -5901,7 +5920,7 @@ func (w *callOrderWalker) walkForStmt(label string, s *ast.ForStmt, seen, sync b
 	}
 	target := w.pushOrderTarget(label, true)
 	defer w.popOrderTarget()
-	w.walkOrderLoopBackEdges(target, bodySeen, s.Cond == nil, func(iterSeen bool) (bool, *localEnv, bool) {
+	w.walkOrderLoopBackEdges(target, s.Pos(), bodySeen, s.Cond == nil, func(iterSeen bool) (bool, *localEnv, bool) {
 		return w.walkForIter(target, s, iterSeen, &exitSeen, sync)
 	})
 	if s.Cond == nil && target.hasBreak {
@@ -5930,7 +5949,7 @@ func (w *callOrderWalker) walkForIter(target *orderBranchTarget, s *ast.ForStmt,
 	return postSeen, w.env.clone(), true
 }
 
-func (w *callOrderWalker) walkOrderLoopBackEdges(target *orderBranchTarget, seen, infinite bool, runIter func(iterSeen bool) (bool, *localEnv, bool)) {
+func (w *callOrderWalker) walkOrderLoopBackEdges(target *orderBranchTarget, loopPos token.Pos, seen, infinite bool, runIter func(iterSeen bool) (bool, *localEnv, bool)) {
 	entryEnv := w.env.clone()
 	baseDef := w.defers.clone()
 	baseLen := len(baseDef.items)
@@ -5939,27 +5958,41 @@ func (w *callOrderWalker) walkOrderLoopBackEdges(target *orderBranchTarget, seen
 	backSeen, backEnv, reachesBack := runIter(seen)
 	allDefs := []*callOrderDeferStack{w.defers}
 	if reachesBack {
-		allDefs = w.runOrderBackEdgeFixpoint(baseDef, backSeen, backEnv, allDefs, runIter)
+		allDefs = w.runOrderBackEdgeFixpoint(loopPos, baseDef, backSeen, backEnv, allDefs, runIter)
 	}
 	w.finalizeOrderLoopState(target, entryEnv, backEnv, reachesBack, infinite, baseDef, baseLen, allDefs)
 }
 
-func (w *callOrderWalker) runOrderBackEdgeFixpoint(baseDef *callOrderDeferStack, backSeen bool, backEnv *localEnv, allDefs []*callOrderDeferStack, runIter func(iterSeen bool) (bool, *localEnv, bool)) []*callOrderDeferStack {
-	for range 4 {
+func (w *callOrderWalker) runOrderBackEdgeFixpoint(loopPos token.Pos, baseDef *callOrderDeferStack, backSeen bool, backEnv *localEnv, allDefs []*callOrderDeferStack, runIter func(iterSeen bool) (bool, *localEnv, bool)) []*callOrderDeferStack {
+	converged := false
+	for range maxCheckFixpointPasses {
 		w.env = backEnv.clone()
 		w.defers = baseDef.clone()
 		nextSeen, nextEnv, nextReaches := runIter(backSeen)
 		allDefs = append(allDefs, w.defers)
 		if !nextReaches {
+			converged = true
 			break
 		}
 		prevSeen := backSeen
 		backSeen = backSeen && nextSeen
 		if !mergeEnvInto(backEnv, nextEnv) && backSeen == prevSeen {
+			converged = true
 			break
 		}
 	}
+	if !converged {
+		w.addOrderNonConvergenceViolation(loopPos, "call_order loop analysis did not converge")
+	}
 	return allDefs
+}
+
+func (w *callOrderWalker) addOrderNonConvergenceViolation(pos token.Pos, detail string) {
+	if w.fn == nil || w.pkg == nil || w.pkg.fset == nil {
+		return
+	}
+	line := w.pkg.fset.Position(pos).Line
+	w.addViolation(fmt.Sprintf("%s:%d: %s", w.fn.file, line, detail))
 }
 
 func (w *callOrderWalker) finalizeOrderLoopState(target *orderBranchTarget, entryEnv, backEnv *localEnv, reachesBack, infinite bool, baseDef *callOrderDeferStack, baseLen int, allDefs []*callOrderDeferStack) {
@@ -6018,7 +6051,7 @@ func (w *callOrderWalker) walkRangeStmt(label string, s *ast.RangeStmt, seen, sy
 	}
 	target := w.pushOrderTarget(label, true)
 	defer w.popOrderTarget()
-	w.walkOrderLoopBackEdges(target, seen, false, func(iterSeen bool) (bool, *localEnv, bool) {
+	w.walkOrderLoopBackEdges(target, s.Pos(), seen, false, func(iterSeen bool) (bool, *localEnv, bool) {
 		w.bindRangeVars(s)
 		return w.walkLoopBodyPostSeen(target, s.Body, iterSeen, sync)
 	})
@@ -7896,24 +7929,41 @@ func (w *lockWalker) recordLockGoto(label string, held map[string]int, defers *d
 		w.gotoLabels = map[string]*lockGotoState{}
 	}
 	st, ok := w.gotoLabels[label]
+	grew := !ok
 	if !ok {
 		st = &lockGotoState{held: map[string]int{}}
 		w.gotoLabels[label] = st
 	}
+	prevSum := lockMapSum(st.held)
 	mergeLockMap(st.held, held)
-	st.envs = append(st.envs, w.env.clone())
-	st.defs = append(st.defs, defers.clone())
-	if w.visitedLabels[label] {
+	if lockMapSum(st.held) != prevSum {
+		grew = true
+	}
+	if len(st.envs) == 0 {
+		st.envs = []*localEnv{w.env.clone()}
+		grew = true
+	} else if mergeEnvInto(st.envs[0], w.env) {
+		grew = true
+	}
+	if len(st.defs) == 0 {
+		st.defs = []*deferStack{defers.clone()}
+	} else {
+		st.defs[0].appendMaybe(defers, 0)
+	}
+	if w.visitedLabels[label] && grew {
 		w.hasBackGoto = true
 	}
 }
 
-func lockGotoTotal(m map[string]*lockGotoState) int {
-	sum := 0
-	for _, st := range m {
-		sum += lockMapSum(st.held)
+func (w *lockWalker) addLockNonConvergenceViolation(pos token.Pos, detail string) {
+	if w.fn == nil || w.pkg == nil || w.pkg.fset == nil {
+		return
 	}
-	return sum
+	line := w.pkg.fset.Position(pos).Line
+	msg := fmt.Sprintf("%s:%d: %s", w.fn.file, line, detail)
+	if !slices.Contains(w.violations, msg) {
+		w.violations = append(w.violations, msg)
+	}
 }
 
 func mergeOptionalEnv(dst, src *localEnv) *localEnv {
@@ -7953,17 +8003,16 @@ func (w *lockWalker) walkFuncExitLocks(body *ast.BlockStmt, held map[string]int,
 	entryEnv := w.env.clone()
 	w.gotoLabels, w.visitedLabels, w.hasBackGoto = nil, nil, false
 	after, subDef, ret, exited := w.runLockBodyPass(body, held, baseDepth, stack)
-	for range 4 {
+	for range maxCheckFixpointPasses {
 		if !w.hasBackGoto {
 			break
 		}
-		prevSum := lockGotoTotal(w.gotoLabels)
 		w.visitedLabels, w.hasBackGoto = nil, false
 		w.env = entryEnv.clone()
 		after, subDef, ret, exited = w.runLockBodyPass(body, held, baseDepth, stack)
-		if lockGotoTotal(w.gotoLabels) == prevSum {
-			break
-		}
+	}
+	if w.hasBackGoto {
+		w.addLockNonConvergenceViolation(body.Pos(), "lock goto analysis did not converge")
 	}
 	fallsThrough := !exited
 	exit := cloneLockMap(ret)
@@ -8453,7 +8502,8 @@ func (w *lockWalker) walkLoopFixpoint(label string, isRange bool, cond ast.Expr,
 	entryEnv := w.env.clone()
 	condExit := map[string]int{}
 	var lastDef *deferStack
-	for range 8 {
+	converged := false
+	for range maxCheckFixpointPasses {
 		prevBreaks := lockMapSum(target.breakHeld)
 		prevExit := lockMapSum(condExit)
 		target.breakEnvGrew = false
@@ -8461,8 +8511,12 @@ func (w *lockWalker) walkLoopFixpoint(label string, isRange bool, cond ast.Expr,
 		grew := w.walkLoopIter(target, cond, body, post, entry, entryEnv, condExit, loopDef, stack)
 		lastDef = loopDef
 		if !grew && lockMapSum(target.breakHeld) == prevBreaks && lockMapSum(condExit) == prevExit && !target.breakEnvGrew {
+			converged = true
 			break
 		}
+	}
+	if !converged {
+		w.addLockNonConvergenceViolation(body.Pos(), "lock loop analysis did not converge")
 	}
 	defers.appendMaybe(lastDef, baseLen)
 	if cond == nil && !isRange && target.hasBreak {

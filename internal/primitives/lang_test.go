@@ -3963,3 +3963,53 @@ class Regular:
 		},
 	)
 }
+
+func TestPythonStubFileObligations(t *testing.T) {
+	py := PythonAdapter()
+	if !slices.Contains(py.Extensions(), ".pyi") {
+		t.Fatalf("expected PythonAdapter extensions to include .pyi, got %v", py.Extensions())
+	}
+	if py.IsTestFile("pkg/api.pyi") || !py.IsTestFile("pkg/api_test.pyi") {
+		t.Fatalf("unexpected IsTestFile result for .pyi files")
+	}
+
+	root := t.TempDir()
+	write(t, root, NeutralConfigFile, "strict: false\n")
+	write(t, root, "pkg/api.pyi", "PORT: int\ndef configure(x: int) -> None: ...\n")
+	write(t, root, "docs/api.md", "# API\n")
+	write(t, root, "primitives/api/primitive.yml", `primitive: api
+summary: Python API stubs.
+code: [pkg/]
+docs: [docs/api.md]
+obligations:
+  - kind: co_change
+    when: exported_api_changed
+    targets: [docs/api.md]
+`)
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("Load: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+
+	readMap := func(m map[string][]byte) func(string) ([]byte, error) {
+		return func(p string) ([]byte, error) { return m[p], nil }
+	}
+	before := []byte("PORT: int\ndef configure(x: int) -> None: ...\n")
+	after := []byte("PORT: int\ndef configure(x: str) -> None: ...\n")
+	vs := c.EvaluateCoChange(
+		[]string{"pkg/api.pyi"},
+		readMap(map[string][]byte{"pkg/api.pyi": before}),
+		readMap(map[string][]byte{"pkg/api.pyi": after}),
+	)
+	if len(vs) != 1 || vs[0].When != TriggerExportedAPI {
+		t.Fatalf("expected exported_api_changed violation on .pyi edit, got %+v", vs)
+	}
+	if vsDoc := c.EvaluateCoChange(
+		[]string{"pkg/api.pyi", "docs/api.md"},
+		readMap(map[string][]byte{"pkg/api.pyi": before}),
+		readMap(map[string][]byte{"pkg/api.pyi": after}),
+	); len(vsDoc) != 0 {
+		t.Fatalf("expected companion doc update to satisfy .pyi obligation, got %+v", vsDoc)
+	}
+}

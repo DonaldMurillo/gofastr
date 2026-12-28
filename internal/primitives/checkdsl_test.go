@@ -1,6 +1,7 @@
 package primitives
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -6566,5 +6567,104 @@ func GoodParallelSwap(a Client, b Other) {
 		if got := evalSpecOnMap(t, files, tc.expr, []string{"pkg/a/"}); len(got) != tc.want {
 			t.Errorf("%s = %v, want %d finding(s)", tc.expr, got, tc.want)
 		}
+	}
+}
+
+func TestCheckDSLLoopFixpointConvergenceAndFailClosed(t *testing.T) {
+	files := map[string]string{
+		"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func noop() {}
+func authorize() {}
+func emit() {}
+
+func Start() {
+	a, b, c, d, e := noop, noop, noop, noop, noop
+	for i := 0; i < 20; i++ {
+		a()
+		a, b, c, d, e = b, c, d, e, emit
+	}
+	authorize()
+	emit()
+}
+
+func GotoShift() {
+	a, b, c, d, e := noop, noop, noop, noop, noop
+	i := 0
+top:
+	if i < 20 {
+		a()
+		a, b, c, d, e = b, c, d, e, emit
+		i++
+		goto top
+	}
+	authorize()
+	emit()
+}
+
+func LockShift() {
+	mu.Lock()
+	defer mu.Unlock()
+	a, b, c, d, e, f, g, h, j, k := noop, noop, noop, noop, noop, noop, noop, noop, noop, noop
+	for i := 0; i < 20; i++ {
+		a()
+		a, b, c, d, e, f, g, h, j, k = b, c, d, e, f, g, h, j, k, emit
+	}
+}
+
+func GoodShift() {
+	authorize()
+	a, b, c, d, e := noop, noop, noop, noop, noop
+	for i := 0; i < 20; i++ {
+		a()
+		a, b, c, d, e = b, c, d, e, emit
+	}
+}
+`,
+	}
+	for _, tc := range []struct {
+		expr     string
+		wantFail bool
+	}{
+		{"call_order(authorize < emit) func=Start", true},
+		{"call_order(authorize < emit) func=GotoShift", true},
+		{"no_call_under_lock(mu -> emit) func=LockShift", true},
+		{"call_order(authorize < emit) func=GoodShift", false},
+	} {
+		got := evalSpecOnMap(t, files, tc.expr, []string{"pkg/a/"})
+		if tc.wantFail && len(got) == 0 {
+			t.Errorf("%s unexpectedly passed", tc.expr)
+		}
+		if !tc.wantFail && len(got) != 0 {
+			t.Errorf("%s unexpectedly failed: %v", tc.expr, got)
+		}
+	}
+
+	const chainLen = 70
+	var vars, initVals, shiftRHS []string
+	for i := range chainLen {
+		vars = append(vars, "v"+strconv.Itoa(i))
+		initVals = append(initVals, "noop")
+		if i+1 < chainLen {
+			shiftRHS = append(shiftRHS, "v"+strconv.Itoa(i+1))
+		} else {
+			shiftRHS = append(shiftRHS, "emit")
+		}
+	}
+	lhs := strings.Join(vars, ", ")
+	inits := strings.Join(initVals, ", ")
+	rhs := strings.Join(shiftRHS, ", ")
+	var sb strings.Builder
+	sb.WriteString("package a\nimport \"sync\"\nvar mu sync.Mutex\nfunc noop() {}\nfunc authorize() {}\nfunc emit() {}\n")
+	sb.WriteString("func DeepOrder() {\n\t" + lhs + " := " + inits + "\n\tfor i := 0; i < 100; i++ {\n\t\tv0()\n\t\t" + lhs + " = " + rhs + "\n\t}\n\tauthorize()\n\temit()\n}\n")
+	sb.WriteString("func DeepLock() {\n\tmu.Lock()\n\tdefer mu.Unlock()\n\t" + lhs + " := " + inits + "\n\tfor i := 0; i < 100; i++ {\n\t\tv0()\n\t\t" + lhs + " = " + rhs + "\n\t}\n}\n")
+
+	deepFiles := map[string]string{"pkg/a/a.go": sb.String()}
+	if got := evalSpecOnMap(t, deepFiles, "call_order(authorize < emit) func=DeepOrder", []string{"pkg/a/"}); len(got) == 0 {
+		t.Fatalf("expected non-converging call_order loop to fail closed")
+	}
+	if got := evalSpecOnMap(t, deepFiles, "no_call_under_lock(mu -> emit) func=DeepLock", []string{"pkg/a/"}); len(got) == 0 {
+		t.Fatalf("expected non-converging lock loop to fail closed")
 	}
 }
