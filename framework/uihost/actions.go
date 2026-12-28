@@ -103,9 +103,10 @@ func (ds *UIHost) GetActionJS() string {
 
 // getActionJSFor returns compiled action JS concatenated, sorted by
 // component id, restricted to components whose type is in types (and when
-// screens is non-nil, excluding screen-owned registries outside screens).
-func (ds *UIHost) getActionJSFor(types map[reflect.Type]bool, screens map[*app.Screen]bool) string {
-	if len(types) == 0 {
+// screens is non-nil, excluding screen-owned registries outside screens) and
+// to the named ids no screen owns.
+func (ds *UIHost) getActionJSFor(types map[reflect.Type]bool, screens map[*app.Screen]bool, named map[string]bool) string {
+	if len(types) == 0 && len(named) == 0 {
 		return ""
 	}
 	ds.mu.RLock()
@@ -114,19 +115,22 @@ func (ds *UIHost) getActionJSFor(types map[reflect.Type]bool, screens map[*app.S
 	sb := borrowBuilder()
 	defer returnBuilder(sb)
 	for _, name := range slices.Sorted(maps.Keys(ds.actionJS)) {
-		if screens != nil {
-			if scr := ds.actionScreens[name]; scr != nil && !screens[scr] {
-				continue
-			}
+		if named[name] && ds.actionScreens[name] == nil || ds.actionReachedLocked(name, types, screens) {
+			sb.WriteString(ds.actionJS[name])
+			sb.WriteString("\n")
 		}
-		comp := ds.actionComps[name]
-		if comp == nil || !types[componentTypeKey(reflect.TypeOf(comp))] {
-			continue
-		}
-		sb.WriteString(ds.actionJS[name])
-		sb.WriteString("\n")
 	}
 	return sb.String()
+}
+
+// actionReachedLocked reports whether the component compiled under name is of
+// one of types and, when it has an owning screen, that screen is in screens.
+func (ds *UIHost) actionReachedLocked(name string, types map[reflect.Type]bool, screens map[*app.Screen]bool) bool {
+	if scr := ds.actionScreens[name]; screens != nil && scr != nil && !screens[scr] {
+		return false
+	}
+	comp := ds.actionComps[name]
+	return comp != nil && types[componentTypeKey(reflect.TypeOf(comp))]
 }
 
 // HasActions reports whether any component has compiled action JS,

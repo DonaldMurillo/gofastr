@@ -18,7 +18,7 @@ esac
 
 if ! out=$(cd "$(dirname "$0")/.." && GOWORK=off go run ./cmd/mergegate "$@" <<<"$payload"); then
   # A checkout that does not build still needs git merge to be repaired.
-  if ! grep -qiE '(^|[^a-z]|\\[nt])(gh|curl)([^a-z]|$)|stack\.sh|merge_pull_request|auto_merge' <<<"$payload"; then exit 0; fi
+  if ! grep -qiE '(^|[^a-z]|\\[nt])(gh|curl)([^a-z]|$)|stack\.sh|merge_pull_request|pull_request_merge|auto_merge' <<<"$payload"; then exit 0; fi
   out="Merge check failed to run, so this command is refused. Run go build ./cmd/mergegate to see why."
   if [ "${1:-}" = -json ]; then out="{\"decision\":\"deny\",\"reason\":\"$out\"}"; fi
 fi

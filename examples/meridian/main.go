@@ -118,7 +118,11 @@ func buildApp() (*framework.App, string, error) {
 			if err != nil {
 				continue
 			}
-			if n, err := ch.CountAll(ctx, framework.ListOptions{}); err == nil && n > 0 {
+			empty, err := ch.TableEmpty(ctx)
+			if err != nil {
+				return fmt.Errorf("seed %s: read the table: %w", s.Entity, err)
+			}
+			if !empty {
 				continue
 			}
 			for _, row := range s.Rows {

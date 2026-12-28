@@ -31,6 +31,10 @@ invariants:
       - test: core/webbotauth.TestSlowTrailingDotCannotStarveSlots
       - test: core/webbotauth.TestFetchSlotWaitIsBounded
       - test: core/webbotauth.TestBusyKeyFetchIsRetryable
+  - id: busy-resolver-defers-nothing
+    rule: A refresh that found the resolver busy was never tried, so it leaves the held entry as it was and does not defer its next refetch.
+    enforced_by:
+      - test: core/webbotauth.TestBusyRefreshDoesNotDeferNext
   - id: cache-evidence-rules
     rule: Concurrent resolves of one identifier share one fetch; a success replaces the entry wholesale for max-age or Expires clamped to 1m-24h (1h without either); a failure never evicts a held entry and defers its refetch by the negative TTL, caches 5 minutes negative only when nothing is held, and caches nothing for a cancel, a deadline or a busy resolver; junk identifiers churn only the negative LRU.
     enforced_by:

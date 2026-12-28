@@ -639,7 +639,6 @@ func updateToolSchema(ent *entity.Entity, reg entity.Registry, args []string) ma
 		props[a] = keyArgSchema(ent, tf, a)
 	}
 	out["required"] = slices.Clone(args)
-	out["additionalProperties"] = false
 	return out
 }
 

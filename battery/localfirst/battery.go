@@ -133,6 +133,9 @@ func (b *Battery) Init(app *framework.App) error {
 	if err != nil {
 		return err
 	}
+	if err := browserTables(app); err != nil {
+		return err
+	}
 	b.app = app
 	if b.inBrowser {
 		b.device = newDevice(app, b.host, b.cfg, entities)

@@ -712,3 +712,18 @@ func TestSweepChartsLineAreaClosesUnderDrawnPoints(t *testing.T) {
 	nan := math.NaN()
 	mustContain(t, LineChart(LineChartConfig{Series: []LineSeries{{Name: "s", Values: []float64{nan, 1, 2, nan}, Area: true}}}), ` L240,200 L120,200 Z"`)
 }
+
+// A reference line is a limit, and a limit the data has not reached is the
+// case worth drawing. Without an axis the chart scaled to the data alone and
+// dropped the line.
+func TestLineChartDrawsReferenceOutsideData(t *testing.T) {
+	for _, axis := range []bool{false, true} {
+		for _, ref := range []float64{50, 500, 5, -20} {
+			html := string(LineChart(LineChartConfig{ShowAxis: axis, Series: []LineSeries{{Name: "a", Values: []float64{10, 40, 100}}},
+				Reference: &ChartReference{Value: ref, Label: "limit"}}))
+			if !strings.Contains(html, "limit") {
+				t.Errorf("ShowAxis=%v reference=%v: the line is not drawn", axis, ref)
+			}
+		}
+	}
+}

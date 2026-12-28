@@ -2,6 +2,7 @@ primitive: contracts.analyzers.app
 summary: The app-shape rules read from the static route and entity table - routes, auth, entities, permissions, test coverage, accessibility and import direction.
 code:
   - framework/contracts/analyzers/routes.go
+  - framework/contracts/analyzers/useguards.go
   - framework/contracts/analyzers/routing.go
   - framework/contracts/analyzers/entities.go
   - framework/contracts/analyzers/crudflag.go
@@ -31,6 +32,18 @@ invariants:
     rule: A route is guarded when its handler argument is framework or access RequirePermission, or battery/auth RequireAuth, RequireRole or RequireSession, applied to a handler, alone or in a middleware.Chain, or a call whose only argument is one; a scope check that admits anonymous callers, a guard on one of several arguments, and a guard built but not applied are not.
     enforced_by:
       - test: framework/contracts/analyzers.TestAWrappedHandlerIsGuarded
+  - id: use-guards-its-routes
+    rule: A guard passed to Use on an app, router or group variable, in the block that declares it, guards that variable's routes and those of every group made from it, registered before the call or, when no return, goto past the Use, or break or continue out of that block lies between the two, after it; a Use that may not run, one in another function, and a variable assigned again guard nothing.
+    enforced_by:
+      - test: framework/contracts/analyzers.TestUseGuardsItsRoutes
+  - id: public-word-before-the-sensitive-one
+    rule: GOFASTR1906 is quiet when docs, health, metrics, public, register or signup comes before the sensitive segment, or login, signin or logout is anywhere in the path.
+    enforced_by:
+      - test: framework/contracts/analyzers.TestPublicWordsAfterASensitiveOne
+  - id: auth-cookie-is-a-whole-word
+    rule: GOFASTR2008 splits a cookie's name at underscore, hyphen and dot and compares whole words with its list of session and token names.
+    enforced_by:
+      - test: framework/contracts/analyzers.TestAuthCookiesMatchWholeWords
   - id: method-case-finding
     rule: GOFASTR1005 names an unrecognised verb as such with no fix, and offers the uppercase edit only when the quoted verb appears once on its line.
     enforced_by:

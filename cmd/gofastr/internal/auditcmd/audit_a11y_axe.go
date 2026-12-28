@@ -2,7 +2,6 @@ package auditcmd
 
 import (
 	"context"
-	"encoding/xml"
 	"errors"
 	"fmt"
 	"net/http"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
+	"github.com/DonaldMurillo/gofastr/internal/uiaudit"
 	"github.com/chromedp/chromedp"
 )
 
@@ -48,91 +48,6 @@ func (r axeAuditRun) onlyLogin() bool {
 }
 
 func (r axeAuditRun) Incomplete() bool { return len(r.Unreachable) > 0 || r.onlyLogin() }
-
-type a11ySitemap struct {
-	XMLName xml.Name
-	Pages   []string `xml:"url>loc"`
-	Parts   []string `xml:"sitemap>loc"`
-}
-
-var errA11ySitemapMissing = errors.New("sitemap not found")
-
-func discoverA11yPages(readSitemap func(path string) (a11ySitemap, error)) ([]string, error) {
-	root, err := readSitemap("/sitemap.xml")
-	if errors.Is(err, errA11ySitemapMissing) {
-		return []string{"/"}, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("sitemap /sitemap.xml: %w", err)
-	}
-	var locations []string
-	switch root.XMLName.Local {
-	case "urlset":
-		locations = root.Pages
-	case "sitemapindex":
-		seenParts := map[string]bool{}
-		for _, loc := range root.Parts {
-			part, err := url.Parse(strings.TrimSpace(loc))
-			if err != nil || !strings.HasPrefix(part.Path, "/") {
-				return nil, fmt.Errorf("invalid sitemap part location %q", loc)
-			}
-			path := part.RequestURI()
-			if seenParts[path] {
-				continue
-			}
-			seenParts[path] = true
-			doc, err := readSitemap(path)
-			if err != nil {
-				return nil, fmt.Errorf("sitemap part %s: %w", path, err)
-			}
-			if doc.XMLName.Local != "urlset" {
-				return nil, fmt.Errorf("sitemap part %s: expected a URL set, got %s", path, doc.XMLName.Local)
-			}
-			locations = append(locations, doc.Pages...)
-		}
-	default:
-		return nil, fmt.Errorf("sitemap /sitemap.xml: expected a URL set or sitemap index, got %q", root.XMLName.Local)
-	}
-	var pages []string
-	seen := map[string]bool{}
-	for _, loc := range locations {
-		loc = strings.TrimSpace(loc)
-		u, err := url.Parse(loc)
-		if err != nil {
-			continue
-		}
-		switch u.Scheme {
-		case "http", "https":
-			if u.Hostname() == "" {
-				continue
-			}
-		case "":
-			if !strings.HasPrefix(loc, "/") || strings.HasPrefix(loc, "//") {
-				continue
-			}
-		default:
-			continue
-		}
-		p := u.EscapedPath()
-		if p == "" {
-			p = "/"
-		}
-		if !seen[p] {
-			seen[p] = true
-			pages = append(pages, p)
-		}
-	}
-	if len(pages) == 0 {
-		return nil, fmt.Errorf("sitemap /sitemap.xml: no page URLs found")
-	}
-	return pages, nil
-}
-
-func readA11ySitemap(source string) (a11ySitemap, error) {
-	var doc a11ySitemap
-	err := xml.Unmarshal([]byte(source), &doc)
-	return doc, err
-}
 
 func auditA11yURL(base string, pages []string, credentials a11yCredentials) (axeAuditRun, error) {
 	base = strings.TrimRight(base, "/")
@@ -233,7 +148,7 @@ func loginA11y(browser context.Context, base string, credentials a11yCredentials
 }
 
 func discoverA11yPagesFromBrowser(browser context.Context, base string) ([]string, error) {
-	return discoverA11yPages(func(path string) (a11ySitemap, error) {
+	return uiaudit.DiscoverSitemapPages(func(path string) (uiaudit.Sitemap, error) {
 		ctx, cancel := axetest.NewTabContext(browser, 15*time.Second)
 		defer cancel()
 		var source string
@@ -248,22 +163,22 @@ func discoverA11yPagesFromBrowser(browser context.Context, base string) ([]strin
 			}),
 		)
 		if err != nil {
-			return a11ySitemap{}, err
+			return uiaudit.Sitemap{}, err
 		}
 		if resp == nil {
-			return a11ySitemap{}, fmt.Errorf("sitemap request returned no response")
+			return uiaudit.Sitemap{}, fmt.Errorf("sitemap request returned no response")
 		}
 		if !samePage(base+path, resp.URL) {
-			return a11ySitemap{}, fmt.Errorf("sitemap request did not return a document at the requested path (HTTP %d)", resp.Status)
+			return uiaudit.Sitemap{}, fmt.Errorf("sitemap request did not return a document at the requested path (HTTP %d)", resp.Status)
 		}
 		switch resp.Status {
 		case http.StatusNotFound, http.StatusGone:
-			return a11ySitemap{}, fmt.Errorf("HTTP %d: %w", resp.Status, errA11ySitemapMissing)
+			return uiaudit.Sitemap{}, fmt.Errorf("HTTP %d: %w", resp.Status, uiaudit.ErrSitemapMissing)
 		case http.StatusOK:
 		default:
-			return a11ySitemap{}, fmt.Errorf("sitemap request returned HTTP %d", resp.Status)
+			return uiaudit.Sitemap{}, fmt.Errorf("sitemap request returned HTTP %d", resp.Status)
 		}
-		return readA11ySitemap(source)
+		return uiaudit.ParseSitemap([]byte(source))
 	})
 }
 

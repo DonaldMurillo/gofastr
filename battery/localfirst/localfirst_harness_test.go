@@ -979,7 +979,12 @@ func TestEntityABrowserCannotCopyIsRefused(t *testing.T) {
 		`route group "/admin"`: func(app *framework.App) {
 			app.GroupEntity(app.Group("/admin"), "notes", framework.EntityConfig{Fields: []schema.Field{title}})
 		},
-		"Unmanaged":                            reg(framework.EntityConfig{Unmanaged: true, Fields: []schema.Field{{Name: "id", Type: schema.String}, title}}),
+		"Unmanaged":                   reg(framework.EntityConfig{Unmanaged: true, Fields: []schema.Field{{Name: "id", Type: schema.String}, title}}),
+		`"main.notes" names a schema`: reg(framework.EntityConfig{Table: "main.notes", Fields: []schema.Field{title}}),
+		`"archive.logs" names a schema`: func(app *framework.App) {
+			app.Entity("logs", framework.EntityConfig{Table: "archive.logs", Fields: []schema.Field{title}})
+			with()(app)
+		},
 		"the database numbers":                 with(schema.Field{Name: "id", Type: schema.Int, AutoGenerate: schema.AutoIncrement}),
 		"has 2 columns":                        reg(framework.EntityConfig{PrimaryKey: []string{"book", "page"}, Fields: []schema.Field{{Name: "book", Type: schema.String, Required: true}, {Name: "page", Type: schema.String, Required: true}, title}}),
 		"token is hidden, required and unique": with(unique),

@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=0b98853f2fab7028
+//gofastr:generated generator=app kind=scaffold version=dev sum=fab02fcacd8c2e3f
 
 package main
 
@@ -202,7 +202,8 @@ func seedDemoData(ctx context.Context, fwApp *framework.App, db *sql.DB) error {
 	return nil
 }
 
-// seedEntityRows creates one entity's seed rows when its table is empty.
+// seedEntityRows creates one entity's seed rows when its table holds no row,
+// counting the deleted ones and those read_scope hides.
 // They share a transaction: a start skips a table that has rows, so a row
 // that fails takes the ones before it with it and the next start tries again.
 func seedEntityRows(ctx context.Context, fwApp *framework.App, s seedEntity) error {
@@ -210,11 +211,11 @@ func seedEntityRows(ctx context.Context, fwApp *framework.App, s seedEntity) err
 	if err != nil {
 		return fmt.Errorf("seed %s: no handler: %w", s.Entity, err)
 	}
-	n, err := ch.CountAll(ctx, framework.ListOptions{})
+	empty, err := ch.TableEmpty(ctx)
 	if err != nil {
-		return fmt.Errorf("seed %s: count: %w", s.Entity, err)
+		return fmt.Errorf("seed %s: read the table: %w", s.Entity, err)
 	}
-	if n > 0 {
+	if !empty {
 		return nil
 	}
 	return fwApp.InTx(ctx, func(ctx context.Context, _ *sql.Tx) error {
