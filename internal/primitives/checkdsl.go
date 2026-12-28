@@ -641,12 +641,16 @@ func (p *checkGoPkg) recordPkgSpecNames(dir string, sp ast.Spec) {
 	}
 }
 
-func (p *checkGoPkg) isPkgFalseShadowed(dir string, imp importAliases) bool {
-	if p != nil && p.pkgDeclNamesByDir[dir]["false"] {
+func (p *checkGoPkg) isPkgBuiltinShadowed(dir string, imp importAliases, name string) bool {
+	if p != nil && p.pkgDeclNamesByDir[dir][name] {
 		return true
 	}
-	_, isImp := imp.byAlias["false"]
+	_, isImp := imp.byAlias[name]
 	return isImp
+}
+
+func (p *checkGoPkg) isPkgFalseShadowed(dir string, imp importAliases) bool {
+	return p.isPkgBuiltinShadowed(dir, imp, "false")
 }
 
 func (p *checkGoPkg) recordPkgTypeDecls(dir string, d *ast.GenDecl) {
@@ -1189,18 +1193,26 @@ func fieldListHasIdent(fl *ast.FieldList, name string) bool {
 	return false
 }
 
-func funcTypeShadowsFalse(ft *ast.FuncType) bool {
+func funcTypeShadowsIdent(ft *ast.FuncType, name string) bool {
 	if ft == nil {
 		return false
 	}
-	return fieldListHasIdent(ft.Params, "false") || fieldListHasIdent(ft.Results, "false")
+	return fieldListHasIdent(ft.Params, name) || fieldListHasIdent(ft.Results, name)
 }
 
-func funcDeclShadowsFalse(decl *ast.FuncDecl) bool {
+func funcDeclShadowsIdent(decl *ast.FuncDecl, name string) bool {
 	if decl == nil {
 		return false
 	}
-	return fieldListHasIdent(decl.Recv, "false") || funcTypeShadowsFalse(decl.Type)
+	return fieldListHasIdent(decl.Recv, name) || funcTypeShadowsIdent(decl.Type, name)
+}
+
+func funcTypeShadowsFalse(ft *ast.FuncType) bool {
+	return funcTypeShadowsIdent(ft, "false")
+}
+
+func funcDeclShadowsFalse(decl *ast.FuncDecl) bool {
+	return funcDeclShadowsIdent(decl, "false")
 }
 
 func exprIsIdent(e ast.Expr, name string) bool {
@@ -2270,12 +2282,12 @@ func collectPkgVarTypes(pkg *checkGoPkg, dir string) map[string]string {
 		if path.Dir(rel) != dir {
 			continue
 		}
-		collectFilePkgVarTypes(pkg.files[rel], out)
+		collectFilePkgVarTypes(pkg.files[rel], pkg.isPkgBuiltinShadowed(dir, pkg.fileImports[rel], "new"), out)
 	}
 	return out
 }
 
-func collectFilePkgVarTypes(f *ast.File, out map[string]string) {
+func collectFilePkgVarTypes(f *ast.File, newShadowed bool, out map[string]string) {
 	if f == nil {
 		return
 	}
@@ -2286,13 +2298,13 @@ func collectFilePkgVarTypes(f *ast.File, out map[string]string) {
 		}
 		for _, sp := range gd.Specs {
 			if vs, ok := sp.(*ast.ValueSpec); ok {
-				recordPkgVarSpecTypes(vs, out)
+				recordPkgVarSpecTypes(vs, newShadowed, out)
 			}
 		}
 	}
 }
 
-func recordPkgVarSpecTypes(vs *ast.ValueSpec, out map[string]string) {
+func recordPkgVarSpecTypes(vs *ast.ValueSpec, newShadowed bool, out map[string]string) {
 	declType := recvTypeFromExpr(vs.Type)
 	for i, nm := range vs.Names {
 		if nm.Name == "_" {
@@ -2303,24 +2315,26 @@ func recordPkgVarSpecTypes(vs *ast.ValueSpec, out map[string]string) {
 			continue
 		}
 		if i < len(vs.Values) {
-			if t := inferPkgVarInitType(vs.Values[i]); t != "" {
+			if t := inferPkgVarInitType(vs.Values[i], newShadowed); t != "" {
 				out[nm.Name] = t
 			}
 		}
 	}
 }
 
-func inferPkgVarInitType(e ast.Expr) string {
+func inferPkgVarInitType(e ast.Expr, newShadowed bool) string {
 	switch x := unwrapCallFun(e).(type) {
 	case *ast.CompositeLit:
 		return recvTypeFromExpr(x.Type)
 	case *ast.UnaryExpr:
 		if x.Op == token.AND {
-			return inferPkgVarInitType(x.X)
+			return inferPkgVarInitType(x.X, newShadowed)
 		}
 	case *ast.CallExpr:
-		if id, ok := unwrapCallFun(x.Fun).(*ast.Ident); ok && id.Name == "new" && len(x.Args) == 1 {
-			return recvTypeFromExpr(x.Args[0])
+		if !newShadowed {
+			if id, ok := unwrapCallFun(x.Fun).(*ast.Ident); ok && id.Name == "new" && len(x.Args) == 1 {
+				return recvTypeFromExpr(x.Args[0])
+			}
 		}
 	}
 	return ""
@@ -2371,7 +2385,7 @@ func (w *requireCallWalker) evalRHSBinding(rhs ast.Expr) localVal {
 	case *ast.FuncLit:
 		return localVal{targets: []localTarget{{fn: x}}}
 	case *ast.Ident:
-		if isBuiltinBoolOrNil(x.Name) {
+		if isBuiltinBoolOrNil(x.Name) && !w.isBuiltinShadowed(x.Name) {
 			return localVal{}
 		}
 		if targets, found := w.env.lookupBindings(x.Name); found {
@@ -2400,7 +2414,7 @@ func (w *requireCallWalker) walkBlockStmts(block *ast.BlockStmt) {
 	}
 	for _, st := range block.List {
 		w.walkStmt(st)
-		if stmtTerminates(st) {
+		if stmtTerminates(st, w.isBuiltinShadowed("panic")) {
 			break
 		}
 	}
@@ -2546,8 +2560,8 @@ func (w *requireCallWalker) walkValueSpec(vs *ast.ValueSpec) {
 	}
 }
 
-func (w *requireCallWalker) isFalseShadowed() bool {
-	return w.env.isDeclared("false") || w.pkg.isPkgFalseShadowed(w.fn.dir, w.fn.imports)
+func (w *requireCallWalker) isBuiltinShadowed(name string) bool {
+	return w.env.isDeclared(name) || w.pkg.isPkgBuiltinShadowed(w.fn.dir, w.fn.imports, name)
 }
 
 func (w *requireCallWalker) walkIfStmt(s *ast.IfStmt) {
@@ -2556,7 +2570,7 @@ func (w *requireCallWalker) walkIfStmt(s *ast.IfStmt) {
 	if s.Init != nil {
 		w.walkStmt(s.Init)
 	}
-	if isDeadFalseIf(s) && !w.isFalseShadowed() {
+	if isDeadFalseIf(s) && !w.isBuiltinShadowed("false") {
 		if s.Else != nil {
 			w.walkStmt(s.Else)
 		}
@@ -2564,9 +2578,10 @@ func (w *requireCallWalker) walkIfStmt(s *ast.IfStmt) {
 	}
 	w.walkExpr(s.Cond)
 	postInitEnv := w.env.clone()
+	panicShadowed := w.isBuiltinShadowed("panic")
 	w.walkBlock(s.Body)
 	thenEnv := w.env
-	thenStops := stmtTerminates(s.Body)
+	thenStops := stmtTerminates(s.Body, panicShadowed)
 	w.env = postInitEnv
 	if s.Else == nil {
 		if !thenStops {
@@ -2575,7 +2590,7 @@ func (w *requireCallWalker) walkIfStmt(s *ast.IfStmt) {
 		return
 	}
 	w.walkStmt(s.Else)
-	w.env = mergeIfElseEnv(thenEnv, w.env, thenStops, stmtTerminates(s.Else))
+	w.env = mergeIfElseEnv(thenEnv, w.env, thenStops, stmtTerminates(s.Else, panicShadowed))
 }
 
 func (w *requireCallWalker) walkSwitchStmt(init ast.Stmt, header ast.Node, body *ast.BlockStmt) {
@@ -2597,19 +2612,10 @@ func (w *requireCallWalker) walkSwitchStmt(init ast.Stmt, header ast.Node, body 
 	var exitEnvs []*localEnv
 	hasDef := false
 	for _, st := range body.List {
-		w.env = headerEnv.clone()
-		w.pushEnv()
-		stmts, isDef := w.walkClauseHeader(st)
+		exitEnv, isDef := w.walkSwitchClause(st, headerEnv)
 		hasDef = hasDef || isDef
-		for _, sub := range stmts {
-			w.walkStmt(sub)
-			if stmtTerminates(sub) {
-				break
-			}
-		}
-		w.popEnv()
-		if clauseContinuesAfterSwitch(stmts) {
-			exitEnvs = append(exitEnvs, w.env.clone())
+		if exitEnv != nil {
+			exitEnvs = append(exitEnvs, exitEnv)
 		}
 	}
 	if !hasDef {
@@ -2620,6 +2626,24 @@ func (w *requireCallWalker) walkSwitchStmt(init ast.Stmt, header ast.Node, body 
 	} else {
 		w.env = headerEnv
 	}
+}
+
+func (w *requireCallWalker) walkSwitchClause(st ast.Stmt, headerEnv *localEnv) (*localEnv, bool) {
+	w.env = headerEnv.clone()
+	w.pushEnv()
+	stmts, isDef := w.walkClauseHeader(st)
+	clausePanicShadowed := w.isBuiltinShadowed("panic")
+	for _, sub := range stmts {
+		w.walkStmt(sub)
+		if stmtTerminates(sub, w.isBuiltinShadowed("panic")) {
+			break
+		}
+	}
+	w.popEnv()
+	if clauseContinuesAfterSwitch(stmts, clausePanicShadowed) {
+		return w.env.clone(), isDef
+	}
+	return nil, isDef
 }
 
 func (w *requireCallWalker) walkClauseHeader(stmt ast.Stmt) ([]ast.Stmt, bool) {
@@ -3247,9 +3271,18 @@ func (r recvTypeResolver) inferExprType(e ast.Expr) string {
 	return ""
 }
 
+func (r recvTypeResolver) isBuiltinShadowed(name string) bool {
+	if r.env.isDeclared(name) {
+		return true
+	}
+	return r.fn != nil && r.pkg.isPkgBuiltinShadowed(r.fn.dir, r.fn.imports, name)
+}
+
 func (r recvTypeResolver) inferCallExprType(call *ast.CallExpr) string {
-	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok && id.Name == "new" && len(call.Args) == 1 {
-		return recvTypeFromExpr(call.Args[0])
+	if !r.isBuiltinShadowed("new") {
+		if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok && id.Name == "new" && len(call.Args) == 1 {
+			return recvTypeFromExpr(call.Args[0])
+		}
 	}
 	if tname := recvTypeFromExpr(call.Fun); tname != "" && !strings.Contains(tname, ".") && r.pkg.typeNamesByDir[r.fn.dir][tname] {
 		return tname
@@ -3909,8 +3942,8 @@ func (w *callOrderWalker) recvResolver() recvTypeResolver {
 	return recvTypeResolver{pkg: w.pkg, fn: w.fn, env: w.env, varTypes: w.varTypes}
 }
 
-func (w *callOrderWalker) isFalseShadowed() bool {
-	return w.env.isDeclared("false") || w.pkg.isPkgFalseShadowed(w.fn.dir, w.fn.imports)
+func (w *callOrderWalker) isBuiltinShadowed(name string) bool {
+	return w.env.isDeclared(name) || w.pkg.isPkgBuiltinShadowed(w.fn.dir, w.fn.imports, name)
 }
 
 func (w *callOrderWalker) pushOrderTarget(label string, isLoop bool) *orderBranchTarget {
@@ -4024,7 +4057,7 @@ func (w *callOrderWalker) evalRHSBinding(rhs ast.Expr) localVal {
 	case *ast.FuncLit:
 		return localVal{targets: []localTarget{{fn: x}}}
 	case *ast.Ident:
-		if isBuiltinBoolOrNil(x.Name) {
+		if isBuiltinBoolOrNil(x.Name) && !w.isBuiltinShadowed(x.Name) {
 			return localVal{}
 		}
 		if targets, found := w.env.lookupBindings(x.Name); found {
@@ -4286,7 +4319,7 @@ func (w *callOrderWalker) walkLabeledOrderStmtExited(label string, stmt ast.Stmt
 		seen = w.enterOrderLabel(s.Label.Name, seen)
 		return w.walkLabeledOrderStmtExited(s.Label.Name, s.Stmt, seen, sync)
 	default:
-		return w.walkLabeledOrderStmt(label, stmt, seen, sync), stmtExitsFlow(stmt)
+		return w.walkLabeledOrderStmt(label, stmt, seen, sync), stmtExitsFlow(stmt, w.isBuiltinShadowed("panic"))
 	}
 }
 
@@ -4315,7 +4348,7 @@ func (w *callOrderWalker) walkLeafStmt(stmt ast.Stmt, seen, sync bool) bool {
 	switch s := stmt.(type) {
 	case *ast.ExprStmt:
 		seen = w.walkExpr(s.X, seen, sync)
-		if isPanicCall(s.X) {
+		if isPanicCall(s.X) && !w.isBuiltinShadowed("panic") {
 			w.recordOrderPanic(seen, sync)
 		}
 		return seen
@@ -4504,7 +4537,7 @@ func (w *callOrderWalker) walkIfStmtExited(s *ast.IfStmt, seen, sync bool) (bool
 	if s.Init != nil {
 		seen = w.walkStmt(s.Init, seen, sync)
 	}
-	if isDeadFalseIf(s) && !w.isFalseShadowed() {
+	if isDeadFalseIf(s) && !w.isBuiltinShadowed("false") {
 		if s.Else != nil {
 			return w.walkLabeledOrderStmtExited("", s.Else, seen, sync)
 		}
@@ -4801,14 +4834,14 @@ func clauseEndsWithFallthrough(stmts []ast.Stmt) bool {
 	return ok && br.Tok == token.FALLTHROUGH
 }
 
-func clauseContinuesAfterSwitch(stmts []ast.Stmt) bool {
+func clauseContinuesAfterSwitch(stmts []ast.Stmt, panicShadowed bool) bool {
 	if len(stmts) == 0 {
 		return true
 	}
 	if clauseHasSwitchBreak(stmts) {
 		return true
 	}
-	return !stmtTerminates(stmts[len(stmts)-1])
+	return !blockTerminates(stmts, panicShadowed)
 }
 
 func clauseHasSwitchBreak(stmts []ast.Stmt) bool {
@@ -5026,7 +5059,7 @@ func (w *callOrderWalker) walkBinaryCondExpr(x *ast.BinaryExpr, seen, sync bool)
 		rt, rf := w.walkShortCircuitRHS(x.Y, lf, sync)
 		return lt && rt, rf, true
 	case token.EQL, token.NEQ:
-		other, val, ok := boolCompareParts(x.X, x.Y)
+		other, val, ok := boolCompareParts(x.X, x.Y, w.isBuiltinShadowed)
 		if !ok {
 			return false, false, false
 		}
@@ -5517,8 +5550,8 @@ func (w *lockWalker) recvResolver() recvTypeResolver {
 	return recvTypeResolver{pkg: w.pkg, fn: w.fn, env: w.env, varTypes: w.varTypes}
 }
 
-func (w *lockWalker) isFalseShadowed() bool {
-	return w.env.isDeclared("false") || w.pkg.isPkgFalseShadowed(w.fn.dir, w.fn.imports)
+func (w *lockWalker) isBuiltinShadowed(name string) bool {
+	return w.env.isDeclared(name) || w.pkg.isPkgBuiltinShadowed(w.fn.dir, w.fn.imports, name)
 }
 
 type localTarget struct {
@@ -6256,28 +6289,64 @@ func isPanicCall(e ast.Expr) bool {
 	return ok && id.Name == "panic"
 }
 
-func nodeContainsRecover(node ast.Node) bool {
-	if node == nil {
+func nodeContainsRecover(node ast.Node, shadowed bool) bool {
+	if node == nil || shadowed {
 		return false
 	}
-	found := false
-	ast.Inspect(node, func(n ast.Node) bool {
-		if found {
+	switch x := node.(type) {
+	case *ast.FuncDecl:
+		return nodeContainsRecover(x.Body, funcDeclShadowsIdent(x, "recover"))
+	case *ast.FuncLit:
+		return nodeContainsRecover(x.Body, funcTypeShadowsIdent(x.Type, "recover"))
+	case *ast.BlockStmt:
+		return stmtsContainRecover(x.List)
+	case *ast.IfStmt:
+		return nodeContainsRecover(x.Init, false) || (!stmtDeclaresIdent(x.Init, "recover") &&
+			(nodeContainsRecover(x.Cond, false) || nodeContainsRecover(x.Body, false) || nodeContainsRecover(x.Else, false)))
+	case *ast.CaseClause:
+		return slices.ContainsFunc(x.List, func(e ast.Expr) bool { return nodeContainsRecover(e, false) }) || stmtsContainRecover(x.Body)
+	case *ast.CommClause:
+		return nodeContainsRecover(x.Comm, false) || (!stmtDeclaresIdent(x.Comm, "recover") && stmtsContainRecover(x.Body))
+	case *ast.CallExpr:
+		if id, ok := unwrapCallFun(x.Fun).(*ast.Ident); ok && id.Name == "recover" {
+			return true
+		}
+	}
+	return childContainsRecover(node)
+}
+
+func stmtsContainRecover(stmts []ast.Stmt) bool {
+	for _, st := range stmts {
+		if nodeContainsRecover(st, false) {
+			return true
+		}
+		if stmtDeclaresIdent(st, "recover") {
 			return false
 		}
-		if call, ok := n.(*ast.CallExpr); ok {
-			if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok && id.Name == "recover" {
-				found = true
-				return false
-			}
+	}
+	return false
+}
+
+func childContainsRecover(node ast.Node) bool {
+	found := false
+	ast.Inspect(node, func(child ast.Node) bool {
+		if found || child == nil {
+			return false
 		}
-		return true
+		if child == node {
+			return true
+		}
+		if nodeContainsRecover(child, false) {
+			found = true
+		}
+		return false
 	})
 	return found
 }
 
 func (r recvTypeResolver) deferredCallMayRecover(call *ast.CallExpr, imp importAliases, boundRecv string, targets []localTarget, fl *ast.FuncLit) bool {
-	if (fl != nil && nodeContainsRecover(fl)) || (call != nil && nodeContainsRecover(call)) {
+	recShadowed := r.isBuiltinShadowed("recover")
+	if (fl != nil && nodeContainsRecover(fl, recShadowed)) || (call != nil && nodeContainsRecover(call, recShadowed)) {
 		return true
 	}
 	for _, t := range targets {
@@ -6289,7 +6358,7 @@ func (r recvTypeResolver) deferredCallMayRecover(call *ast.CallExpr, imp importA
 }
 
 func (r recvTypeResolver) localTargetMayRecover(t localTarget, imp importAliases) bool {
-	if t.fn != nil && nodeContainsRecover(t.fn) {
+	if t.fn != nil && nodeContainsRecover(t.fn, r.targetRecoverShadowed(t)) {
 		return true
 	}
 	if t.expr == nil {
@@ -6301,16 +6370,38 @@ func (r recvTypeResolver) localTargetMayRecover(t localTarget, imp importAliases
 	return r.calleeBodyContainsRecover(&ast.CallExpr{Fun: t.expr}, imp, t.recvType)
 }
 
+func (r recvTypeResolver) targetRecoverShadowed(t localTarget) bool {
+	fn := r.fn
+	if t.closureFn != nil {
+		fn = t.closureFn
+	}
+	if fn != nil && r.pkg.isPkgBuiltinShadowed(fn.dir, fn.imports, "recover") {
+		return true
+	}
+	if t.closureHop > 0 {
+		return r.env.ancestor(t.closureHop).isDeclared("recover")
+	}
+	if t.closureHop < 0 {
+		return false
+	}
+	if t.closureEnv != nil {
+		return t.closureEnv.isDeclared("recover")
+	}
+	return r.env.isDeclared("recover")
+}
+
 func (r recvTypeResolver) calleeBodyContainsRecover(call *ast.CallExpr, imp importAliases, boundRecv string) bool {
 	callees, _ := r.samePkgCallees(call, imp, boundRecv)
 	for _, fn := range callees {
-		if fn.decl.Body != nil && nodeContainsRecover(fn.decl.Body) {
+		shadowed := funcDeclShadowsIdent(fn.decl, "recover") || r.pkg.isPkgBuiltinShadowed(fn.dir, fn.imports, "recover")
+		if fn.decl.Body != nil && nodeContainsRecover(fn.decl.Body, shadowed) {
 			return true
 		}
 	}
 	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok {
 		for _, pv := range r.pkg.pkgVarsByDir[r.fn.dir][id.Name] {
-			if pv.expr != nil && nodeContainsRecover(pv.expr) {
+			shadowed := r.pkg.isPkgBuiltinShadowed(r.fn.dir, pv.imports, "recover")
+			if pv.expr != nil && nodeContainsRecover(pv.expr, shadowed) {
 				return true
 			}
 		}
@@ -6510,7 +6601,7 @@ func (w *lockWalker) walkLabeledOrStmtExited(label string, stmt ast.Stmt, held m
 		return w.walkIfStmtExited(s, held, defers, stack)
 	default:
 		w.walkLabeledOrStmt(label, stmt, held, defers, stack)
-		return stmtExitsFlow(stmt)
+		return stmtExitsFlow(stmt, w.isBuiltinShadowed("panic"))
 	}
 }
 
@@ -6533,7 +6624,7 @@ func (w *lockWalker) walkLabeledOrStmt(label string, stmt ast.Stmt, held map[str
 		w.walkDeclStmt(s, held, defers, stack)
 	case *ast.ExprStmt:
 		w.handleCallEffects(s.X, held, defers, stack)
-		if isPanicCall(s.X) {
+		if isPanicCall(s.X) && !w.isBuiltinShadowed("panic") {
 			w.recordPanicLocks(held, defers, stack)
 		}
 	case *ast.ForStmt:
@@ -6744,7 +6835,7 @@ func (w *lockWalker) bindLocal(name string, val localVal, isDef bool) {
 
 func (w *lockWalker) evalRHSBinding(rhs ast.Expr) localVal {
 	var val localVal
-	if raw := lockArgName(rhs); raw != "" && !isBuiltinBoolOrNil(raw) {
+	if raw := lockArgName(rhs); raw != "" && !(isBuiltinBoolOrNil(raw) && !w.isBuiltinShadowed(raw)) {
 		val.lockAliases = w.resolveLockNames(raw)
 	}
 	inner := unwrapCallFun(rhs)
@@ -6757,7 +6848,7 @@ func (w *lockWalker) evalRHSBinding(rhs ast.Expr) localVal {
 		return val
 	}
 	if id, ok := inner.(*ast.Ident); ok {
-		if isBuiltinBoolOrNil(id.Name) {
+		if isBuiltinBoolOrNil(id.Name) && !w.isBuiltinShadowed(id.Name) {
 			return val
 		}
 		val.tryLocks = slices.Clone(w.env.lookupTryVar(id.Name))
@@ -7025,7 +7116,7 @@ func (w *lockWalker) walkIfStmtExited(s *ast.IfStmt, held map[string]int, defers
 	if s.Init != nil {
 		w.walkStmt(s.Init, held, defers, stack)
 	}
-	if isDeadFalseIf(s) && !w.isFalseShadowed() {
+	if isDeadFalseIf(s) && !w.isBuiltinShadowed("false") {
 		if s.Else != nil {
 			return w.walkLabeledOrStmtExited("", s.Else, held, defers, stack)
 		}
@@ -7093,9 +7184,12 @@ func (w *lockWalker) evalBinaryCondExpr(bin *ast.BinaryExpr, inHeld map[string]i
 		rt, rf := w.evalShortCircuitRHS(bin.Y, lf, defers, stack)
 		return unionLockMaps(lt, rt), rf, true
 	case token.EQL, token.NEQ:
-		other, val, ok := boolCompareParts(bin.X, bin.Y)
+		other, val, ok := boolCompareParts(bin.X, bin.Y, w.isBuiltinShadowed)
 		if !ok {
-			return nil, nil, false
+			xt, xf := w.evalCondExpr(bin.X, inHeld, defers, stack)
+			yt, yf := w.evalCondExpr(bin.Y, unionLockMaps(xt, xf), defers, stack)
+			merged := unionLockMaps(yt, yf)
+			return merged, cloneLockMap(merged), true
 		}
 		t, f := w.evalCondExpr(other, inHeld, defers, stack)
 		if (bin.Op == token.EQL) == val {
@@ -7180,19 +7274,19 @@ func decodeTryLockRef(ref string) (string, bool) {
 	return ref, false
 }
 
-func boolCompareParts(x, y ast.Expr) (ast.Expr, bool, bool) {
-	if v, ok := boolLiteralIdent(x); ok {
+func boolCompareParts(x, y ast.Expr, isShadowed func(string) bool) (ast.Expr, bool, bool) {
+	if v, ok := boolLiteralIdent(x, isShadowed); ok {
 		return y, v, true
 	}
-	if v, ok := boolLiteralIdent(y); ok {
+	if v, ok := boolLiteralIdent(y, isShadowed); ok {
 		return x, v, true
 	}
 	return nil, false, false
 }
 
-func boolLiteralIdent(e ast.Expr) (bool, bool) {
+func boolLiteralIdent(e ast.Expr, isShadowed func(string) bool) (bool, bool) {
 	id, ok := unwrapCallFun(e).(*ast.Ident)
-	if !ok {
+	if !ok || (isShadowed != nil && isShadowed(id.Name)) {
 		return false, false
 	}
 	if id.Name == "true" {
@@ -7370,37 +7464,66 @@ func lockMapSum(m map[string]int) int {
 	return sum
 }
 
-func stmtTerminates(stmt ast.Stmt) bool {
+func stmtTerminates(stmt ast.Stmt, panicShadowed bool) bool {
 	switch s := stmt.(type) {
 	case *ast.ReturnStmt:
 		return true
+	case *ast.LabeledStmt:
+		return stmtTerminates(s.Stmt, panicShadowed)
 	case *ast.BlockStmt:
-		if len(s.List) == 0 {
-			return false
-		}
-		return stmtTerminates(s.List[len(s.List)-1])
+		return blockTerminates(s.List, panicShadowed)
 	case *ast.IfStmt:
-		return s.Else != nil && stmtTerminates(s.Body) && stmtTerminates(s.Else)
+		if stmtDeclaresIdent(s.Init, "panic") {
+			panicShadowed = true
+		}
+		return s.Else != nil && stmtTerminates(s.Body, panicShadowed) && stmtTerminates(s.Else, panicShadowed)
 	case *ast.ExprStmt:
-		return isPanicCall(s.X)
+		return !panicShadowed && isPanicCall(s.X)
 	}
 	return false
 }
 
-func stmtExitsFlow(stmt ast.Stmt) bool {
+func blockTerminates(stmts []ast.Stmt, panicShadowed bool) bool {
+	for i, st := range stmts {
+		if i == len(stmts)-1 {
+			return stmtTerminates(st, panicShadowed)
+		}
+		if stmtDeclaresIdent(st, "panic") {
+			panicShadowed = true
+		}
+	}
+	return false
+}
+
+func stmtExitsFlow(stmt ast.Stmt, panicShadowed bool) bool {
 	switch s := stmt.(type) {
 	case *ast.ReturnStmt:
 		return true
 	case *ast.BranchStmt:
 		return s.Tok == token.BREAK || s.Tok == token.CONTINUE || s.Tok == token.GOTO || s.Tok == token.FALLTHROUGH
 	case *ast.LabeledStmt:
-		return stmtExitsFlow(s.Stmt)
+		return stmtExitsFlow(s.Stmt, panicShadowed)
 	case *ast.BlockStmt:
-		return slices.ContainsFunc(s.List, stmtExitsFlow)
+		return blockExitsFlow(s.List, panicShadowed)
 	case *ast.IfStmt:
-		return s.Else != nil && stmtExitsFlow(s.Body) && stmtExitsFlow(s.Else)
+		if stmtDeclaresIdent(s.Init, "panic") {
+			panicShadowed = true
+		}
+		return s.Else != nil && stmtExitsFlow(s.Body, panicShadowed) && stmtExitsFlow(s.Else, panicShadowed)
 	case *ast.ExprStmt:
-		return isPanicCall(s.X)
+		return !panicShadowed && isPanicCall(s.X)
+	}
+	return false
+}
+
+func blockExitsFlow(stmts []ast.Stmt, panicShadowed bool) bool {
+	for _, st := range stmts {
+		if stmtExitsFlow(st, panicShadowed) {
+			return true
+		}
+		if stmtDeclaresIdent(st, "panic") {
+			panicShadowed = true
+		}
 	}
 	return false
 }
@@ -7728,7 +7851,7 @@ func (w *lockWalker) inspectExprCalls(node ast.Node, held map[string]int, defers
 		return
 	}
 	ast.Inspect(node, func(n ast.Node) bool {
-		if isDeadFalseIf(n) && !w.isFalseShadowed() && !stmtDeclaresIdent(n.(*ast.IfStmt).Init, "false") {
+		if isDeadFalseIf(n) && !w.isBuiltinShadowed("false") && !stmtDeclaresIdent(n.(*ast.IfStmt).Init, "false") {
 			w.inspectDeadFalseIf(n.(*ast.IfStmt), held, defers, stack)
 			return false
 		}

@@ -5247,3 +5247,191 @@ func Start(cond bool) {
 	}
 	runCheckDSLCases(t, cases, scope)
 }
+
+func TestCheckDSLShadowedPanicAndBuiltins(t *testing.T) {
+	scope := []string{"pkg/a/"}
+	cases := []checkDSLCase{
+		{
+			name: "no-call-under-lock-local-shadowed-panic-fails",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start() {
+	panic := func(any) {}
+	panic(nil)
+	mu.Lock()
+	emit()
+	mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "no-call-under-lock-pkg-shadowed-panic-fails",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func panic(any) {}
+func Start() {
+	panic(nil)
+	mu.Lock()
+	emit()
+	mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "no-call-under-lock-param-shadowed-panic-fails",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start(panic func(any)) {
+	panic(nil)
+	mu.Lock()
+	emit()
+	mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "no-call-under-lock-unshadowed-panic-skips-dead-tail-passes",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start() {
+	panic("boom")
+	mu.Lock()
+	emit()
+	mu.Unlock()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-local-shadowed-panic-continues-fails",
+			expr: "call_order(authorize < emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func authorize() {}
+func emit() {}
+func Start() {
+	panic := func(any) {}
+	panic(nil)
+	emit()
+	authorize()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-pkg-shadowed-panic-if-branch-fails",
+			expr: "call_order(authorize < emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func authorize() {}
+func emit() {}
+func panic(any) {}
+func Start(flag bool) {
+	if flag {
+		panic(nil)
+	} else {
+		authorize()
+	}
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "require-call-local-shadowed-panic-continues-passes",
+			expr: "require_call(authorize) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func authorize() {}
+func Start() {
+	panic := func(any) {}
+	panic(nil)
+	authorize()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "require-call-if-branch-shadowed-panic-does-not-terminate-fails",
+			expr: "require_call(authorize) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+type Checker interface{ Check() }
+type A struct{}
+func (A) Check() { authorize() }
+type B struct{}
+func (B) Check() {}
+func authorize() {}
+func Start(flag bool) {
+	var v Checker = A{}
+	if flag {
+		panic := func(any) {}
+		v = B{}
+		panic(nil)
+	}
+	v.Check()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "no-call-under-lock-shadowed-true-in-trylock-compare-fails",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start() {
+	true := false
+	if mu.TryLock() == true {
+		return
+	}
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-shadowed-new-resolves-to-callee-return-type-fails",
+			expr: "call_order(authorize < emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+type A struct{}
+func (A) Check() { authorize() }
+type B struct{}
+func (B) Check() {}
+func authorize() {}
+func emit() {}
+func new(x any) B { return B{} }
+func Start() {
+	v := new(A{})
+	v.Check()
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "no-call-under-lock-shadowed-recover-does-not-return-lock-passes",
+			expr: "no_call_under_lock(mu -> emit) func=Outer",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func acquireAndPanic() {
+	defer func() {
+		recover := func() {}
+		recover()
+	}()
+	mu.Lock()
+	panic("boom")
+}
+func Outer() {
+	acquireAndPanic()
+	emit()
+}`},
+			wantFail: false,
+		},
+	}
+	runCheckDSLCases(t, cases, scope)
+}
