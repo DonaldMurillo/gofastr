@@ -202,12 +202,14 @@ another language, `enforced_by` takes `test_file`:
 The file must be a test file of its language. After `::` comes the title
 of an `it`, `test`, `describe` or `suite` call in JavaScript and
 TypeScript, or the name of a `test_` function in Python. Lint refuses a
-title that sits in a comment or a string, one spelled `skip`, `todo` or
-with a leading `x`, one inside a group that is skipped, a group in which
-no test runs, and a title that is not one plain string, such as two
-strings joined or a template that takes a value. In Python it refuses a
+title that sits in a comment or a string, one spelled `skip`, `todo`,
+`fixme` or with a leading `x`, one inside a group that is skipped, a group
+in which no test runs, and a title that is not one plain string, such as
+two strings joined or a template that takes a value. In Python it refuses a
 function under `@pytest.mark.skip` or `@unittest.skip`, and every test of
-a class under one; `skipif` and `skipIf` run sometimes and count. A Rust
+a class under one; `skipif` and `skipIf` run sometimes and count. It also
+refuses a method of a class that no runner collects: one whose name does
+not start with `Test` and that names no `TestCase` base. A Rust
 test file can be named, but not a test in it. `test_file` ranks in the `example`
 tier. Lint checks that the test exists and would run; running it is the
 job of the project's own test command, and `prove` breaks Go guards only.
