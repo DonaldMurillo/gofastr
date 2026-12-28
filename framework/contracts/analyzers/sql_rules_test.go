@@ -149,6 +149,15 @@ func TestFieldAssignedTableCovers(t *testing.T) {
 	assertNot(t, ds, contracts.RuleEraseCover, "field-assigned planes")
 }
 
+func TestForeignClosureParamIsNotTheStore(t *testing.T) {
+	ds := fixture1(t, "battery/vault/t.go", "package vault\nimport \"example.com/app/other\"\n"+ecImports+
+		"type Store struct{ db interface{ Exec(string, ...any) }; table string }\n"+
+		"func WithAudit(run func(func(*other.Audit))) func(*Store) { return func(s *Store) { run(func(s *other.Audit) { s.table = \"sessions\" }) } }\n"+
+		"func (s *Store) ensure() { s.db.Exec(fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (id TEXT NOT NULL, user_id TEXT NOT NULL)`, s.table)) }\n"+
+		"func init() { datexport.RegisterEraser(datexport.DataEraser{Name: \"sessions\", Table: \"sessions\", Column: \"user_id\"}); datexport.Register(datexport.DataExporter{Name: \"sessions\", Table: \"sessions\"}) }\n")
+	assertHas(t, ds, contracts.RuleEraseCover)
+}
+
 func TestEraseCoverWiderColumns(t *testing.T) {
 	ds := fixture1(t, "core/wide/wide.go", "package wide\nfunc ensure(db interface{ Exec(string, ...any) }) {\n"+
 		"\tdb.Exec(\"CREATE TABLE IF NOT EXISTS a (id TEXT PRIMARY KEY, uid TEXT)\")\n"+
@@ -438,6 +447,8 @@ func TestInlineUniqueBesideEntityNeverRuns(t *testing.T) {
 	}
 	hs2, _ := dcFixture(t, "REFERENCES users(id)", "", "")
 	assertOne(t, hs2, contracts.RuleDDLConstraint, "ticket REFERENCES")
+	computed := strings.Replace(src, `{Name: "ticket"`, `{Name: "ticket" + suffix`, 1)
+	assertNot(t, fixture1(t, "battery/vault/tickets.go", computed), contracts.RuleDDLConstraint, "a field name with an unread part is not ticket")
 }
 
 func TestUniqueDeclaredBesideStandaloneIndex(t *testing.T) {
@@ -607,6 +618,8 @@ func TestNullableKeyRuleMatchesSQLite(t *testing.T) {
 		{"composite integer key", `CREATE TABLE t (a INTEGER, b INTEGER NOT NULL, PRIMARY KEY (a, b))`, `INSERT INTO t (a, b) VALUES (NULL, 1)`, "a", true, "column a "},
 		{"composite key, all not null", `CREATE TABLE t (a TEXT NOT NULL, b TEXT NOT NULL, PRIMARY KEY (a, b))`, `INSERT INTO t (a, b) VALUES ('x', NULL)`, "b", false, ""},
 		{"named key constraint", `CREATE TABLE t (a TEXT, v TEXT, CONSTRAINT t_pk PRIMARY KEY (a))`, `INSERT INTO t (a) VALUES (NULL)`, "a", true, "column a "},
+		{"apostrophe in a line comment", "CREATE TABLE t (v TEXT, -- the row's note\n w TEXT, id TEXT PRIMARY KEY)", `INSERT INTO t (id) VALUES (NULL)`, "id", true, "column id "},
+		{"apostrophe in a block comment", "CREATE TABLE t (v TEXT /* it's */, id TEXT PRIMARY KEY)", `INSERT INTO t (id) VALUES (NULL)`, "id", true, "column id "},
 		{"quoted key column", `CREATE TABLE t ("Key" TEXT, v TEXT, PRIMARY KEY ("Key"))`, `INSERT INTO t ("Key") VALUES (NULL)`, `"Key"`, true, "column key "},
 	}
 	for _, c := range cases {

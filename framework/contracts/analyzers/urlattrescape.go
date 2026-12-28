@@ -196,14 +196,18 @@ func bindEscaped(lhs, rhs []ast.Expr, aliases map[string]string, out map[string]
 	}
 }
 
+// escapeCallExpr returns a call spelled pkg.Escape or pkg.EscapeString, and whether it is render's or html's own.
 func escapeCallExpr(e ast.Expr, aliases map[string]string) (*ast.CallExpr, bool) {
-	if call, ok := qualifiedCall(e, aliases, "core/render", "Escape"); ok && len(call.Args) > 0 {
-		return call, true
+	recv, method, call, ok := selectorCall(e)
+	if !ok || len(call.Args) == 0 || method != "Escape" && method != "EscapeString" {
+		return nil, false
 	}
-	if call, ok := qualifiedCall(e, aliases, "html", "EscapeString"); ok && len(call.Args) > 0 {
-		return call, true
+	if _, ok := recv.(*ast.Ident); !ok {
+		return nil, false
 	}
-	return nil, false
+	_, ofRender := qualifiedCall(e, aliases, "core/render", "Escape")
+	_, ofHTML := qualifiedCall(e, aliases, "html", "EscapeString")
+	return call, ofRender || ofHTML
 }
 
 func cleanedIdents(body ast.Node) map[string]bool {

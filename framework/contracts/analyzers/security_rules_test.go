@@ -288,8 +288,10 @@ func TestAbsoluteAttemptsWrappedIsReported(t *testing.T) {
 		"\t\"UPDATE jobs SET attempts = COALESCE($1, 0), status = $2 WHERE id = $3\",\n"+
 		"\t\"UPDATE jobs SET status = $1, attempts = LEAST($2, max_attempts) WHERE id = $3\",\n"+
 		"\t`UPDATE jobs SET \"attempts\" = $1 WHERE id = $2`,\n"+
-		"\t\"UPDATE jobs SET attempts = $1::int WHERE id = $2\",\n}\n")
-	assertCount(t, ds, contracts.RuleAbsoluteAttempts, 5)
+		"\t\"UPDATE jobs SET attempts = $1::int WHERE id = $2\",\n"+
+		"\t`UPDATE jobs SET attempts = $1 -- the worker's count\n, note = attempts WHERE id = $3`,\n"+
+		"\t`WITH c AS (UPDATE jobs SET attempts = $1), d AS (SELECT attempts FROM jobs) SELECT 1`,\n}\n")
+	assertCount(t, ds, contracts.RuleAbsoluteAttempts, 7)
 }
 
 func TestAbsoluteAttemptsWrappedRelativeQuiet(t *testing.T) {
@@ -348,6 +350,8 @@ func TestURLAttrEscapeQuoteAndVarReported(t *testing.T) {
 		"func viaVar(b *strings.Builder, u string) { esc := render.Escape(u); b.WriteString(\"<a href=\\\"\" + esc + \"\\\">\") }\n"+
 		"func viaVarSprintf(u string) string { safe := html.EscapeString(u); return fmt.Sprintf(\"<form action=\\\"%s\\\">\", safe) }\n")
 	assertCount(t, ds, contracts.RuleURLAttrEscape, 4)
+	own := fixture1(t, "link.go", "package ui\nimport \"example.com/app/internal/safe\"\nfunc link(u string) string { x := safe.Escape(u); return \"<a href=\\\"\" + x + \"\\\">\" }\n")
+	assertCount(t, own, contracts.RuleURLAttrEscape, 1)
 }
 
 func TestURLAttrEscapeCleanVarIsQuiet(t *testing.T) {

@@ -1056,14 +1056,14 @@ func ecValueType(e ast.Expr) string {
 
 func ecLitParamType(name string, lits []*ast.FuncType) string {
 	for i := len(lits) - 1; i >= 0; i-- {
-		found := ""
-		eachParam(lits[i].Params, func(_ int, param string, typ ast.Expr) {
-			if found == "" && param == name {
-				found = ecBaseType(typ)
+		var typ ast.Expr
+		eachParam(lits[i].Params, func(_ int, param string, t ast.Expr) {
+			if typ == nil && param == name {
+				typ = t
 			}
 		})
-		if found != "" {
-			return found
+		if typ != nil {
+			return ecBaseType(typ) // "" for another package's type: it still shadows an outer name
 		}
 	}
 	return ""
