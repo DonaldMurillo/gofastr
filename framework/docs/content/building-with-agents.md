@@ -156,6 +156,7 @@ Set paths under `primitives` in the `gofastr.settings.yml` next to `primitives/`
 primitives:
   strict: true
   owned_go: [.]
+  owned_source: [web/src]
   tool_command: "primitives"
   import_check_pkg: "example.com/myrepo/internal/importcheck"
   docs_prefixes: [docs/]
@@ -178,7 +179,16 @@ primitives:
       primitives: [ui]
 ```
 
-`owned_go: [.]` requires a primitive to own every non-test Go file, including files in nested modules. It skips the same directories as the Markdown scan. To start with specific directories, use `owned_go: [cmd, internal]`. The review report flags lost coverage. Expanding `[cmd, internal]` to `[.]` keeps the original coverage. `import_check_pkg` overrides the Go import-checker package that `gen` imports in generated `primitives_imports_test.go` files (defaulting to `github.com/DonaldMurillo/gofastr/cmd/primitives/importcheck`). `path_aliases` and `concepts` let any repository define its own Pass-1 `plan` domain grounding and hard-rule blocks in YAML without modifying Go code.
+`owned_go: [.]` requires a primitive to own every non-test Go file, including files in nested modules. It skips the same directories as the Markdown scan. To start with specific directories, use `owned_go: [cmd, internal]`. The review report flags lost coverage. Expanding `[cmd, internal]` to `[.]` keeps the original coverage. `owned_source: [web/src]` does the same for every language the registry reads: each non-test Go, JavaScript, TypeScript, Python or Rust file below those roots needs an owner. It also reads directories that start with an underscore, which the Go scan skips. `import_check_pkg` overrides the Go import-checker package that `gen` imports in generated `primitives_imports_test.go` files (defaulting to `github.com/DonaldMurillo/gofastr/cmd/primitives/importcheck`). `path_aliases` and `concepts` let any repository define its own Pass-1 `plan` domain grounding and hard-rule blocks in YAML without modifying Go code.
+
+A rule in a TypeScript, JavaScript or Python project names its test with `test_file`, as a file or as `<file>::<test name>`:
+
+```yaml
+    enforced_by:
+      - test_file: 'src/lib/billing/proration.test.ts::refunds the unused days'
+```
+
+Lint refuses a file that is no test file and a name the file does not run, such as a skipped test. Run the tests with your own command. [The registry format](https://github.com/DonaldMurillo/gofastr/blob/main/primitives/README.md#tests-in-other-languages) has the details.
 
 With these paths, `enforced_by` can name `analyzer: orderly` if `cmd/quality/main.go` imports your module's `lint/orderly` package. A `contract: RULE1` reference needs a string constant with the value `"RULE1"` in `api/rules.go`. Lint reads Go source to verify these references. Run the analyzers and contract checks in your own test or CI commands.
 
@@ -211,7 +221,7 @@ func TestProjectRules(t *testing.T) {
 }
 ```
 
-For project-specific tests, inspect `reg.Primitives`, `reg.NorthStars`, `reg.NorthStarsOf(id)`, `reg.Languages()`, and `reg.PlanWork` directly (using the re-exported `GraphVersion`, `Status*`, `Node*`, and `Edge*` constants). `primitives.EnforcerKinds()` lists the supported `enforced_by` keys. `primitives.FindRoot()` locates the nearest `primitives/` beside either `go.mod` or `primitives.yml` and returns `primitives.ErrNoRegistry` when none exists.
+For project-specific tests, inspect `reg.Primitives`, `reg.NorthStars`, `reg.NorthStarsOf(id)`, `reg.Languages()`, and `reg.PlanWork` directly (using the re-exported `GraphVersion`, `Status*`, `Node*`, and `Edge*` constants). `primitives.EnforcerKinds()` lists the supported `enforced_by` keys. A custom `LanguageAdapter` that also implements `primitives.TestLister` lets `test_file` name a test in its files. `primitives.FindRoot()` locates the nearest `primitives/` beside either `go.mod` or `primitives.yml` and returns `primitives.ErrNoRegistry` when none exists.
 
 ## Reviewing the change
 
