@@ -1624,11 +1624,9 @@ func TestNavIgnoresUnrelatedSheet(t *testing.T) {
 	chromedptest.Parallel(t)
 	srv, _ := navCSSSite{aChain: true, bChain: true, partial: true}.serve(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
-	var ms float64
-	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/a"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Evaluate[chromedp.Void](`window.__gofastr.loadComponentCSS('slow-probe'); true`), chromedp.Poll[chromedp.Void](`!!document.querySelector('link[data-cui-style="slow-probe"]').sheet`), chromedp.Evaluate[chromedp.Void](`window.__gofastr.loadComponentCSS('stall-probe'); window.__t0 = performance.now(); true`), chromedp.Click(chromedp.ID(`go`)), chromedp.WaitVisible(chromedp.ID(`probe`)), chromedptest.EvalInto(`performance.now() - window.__t0`, &ms))
-	if ms > 1500 {
-		t.Fatalf("the navigation took %.0fms: it waited on a sheet its page does not render", ms)
-	}
+	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/a"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Evaluate[chromedp.Void](`window.__gofastr.loadComponentCSS('slow-probe'); true`), chromedp.Poll[chromedp.Void](`!!document.querySelector('link[data-cui-style="slow-probe"]').sheet`), chromedp.Evaluate[chromedp.Void](`window.__gofastr.loadComponentCSS('stall-probe'); true`))
+	// Without the timer that ends a wait for a sheet, waiting for this one never ends.
+	chromedptest.MustDof(t, ctx, "the navigation waited on a sheet its page does not render", chromedp.Evaluate[chromedp.Void](`((later) => { window.setTimeout = (run, ms, ...rest) => ms > 1000 ? 0 : later(run, ms, ...rest); })(window.setTimeout); true`), chromedp.Click(chromedp.ID(`go`)), chromedp.WaitVisible(chromedp.ID(`probe`)))
 }
 
 // TestEnvelopeNavOnOlderKernel: a tab opened before a deploy keeps its kernel and demand-loads the new envelope module.
