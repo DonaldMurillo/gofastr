@@ -13,7 +13,7 @@
 #                    the comment that opened its thread
 #   previous.txt     the summary comment of the last review
 #   rules.txt        the registry's review questions for the changed files, after
-#                    a line that says so if the pull request is merged already
+#                    a line that says so if the checkout has the merged change in it
 #   lines.tsv        path and number of every line that can take a comment, and
 #                    its row in diff.patch, once for each row of a long line
 #   parts.json       the line ranges of diff.patch that one session each reads
@@ -115,8 +115,8 @@ prepare() {
       >"$OUT/parts.json"
 
   : >"$OUT/rules.txt"
-  if [ -n "$merged" ]; then
-    echo "This pull request is merged already, so the default branch here has the change in it." >"$OUT/rules.txt"
+  if [ -n "$merged" ] && git merge-base --is-ancestor "$merged" HEAD; then
+    echo "This pull request is merged already, and the checkout here has the change in it." >"$OUT/rules.txt"
   fi
   # This checkout's tool and registry, asked about the changed paths by name.
   git diff --name-only -z --no-renames refs/claude-review/base...refs/claude-review/head |
