@@ -78,7 +78,7 @@ invariants:
   - id: package-lock-before-entry-lock
     rule: Where both are held, the package mutex is taken before an entry's mutex, and no entry method takes the package mutex.
     enforced_by:
-      - check: "lock_order(mu < e.mu) in core-ui/registry/registry.go"
+      - check: "lock_order(mu < e.mu) in core-ui/registry/"
     judge: Does this change take core-ui/registry's package mutex while holding an Entry's mutex, or call a package-level registry function from an Entry method?
 decisions:
   - id: handle-based-registration

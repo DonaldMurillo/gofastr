@@ -408,3 +408,83 @@ func TestWhereSelectorsReachTheViolation(t *testing.T) {
 		})
 	}
 }
+
+// TestChecksReachTheViolation breaks a rule in one real file and wants one of
+// the rule's own checks to report it.
+//
+//gofastr:test-reads primitives/ *.go
+func TestChecksReachTheViolation(t *testing.T) {
+	c, findings, err := Load("../..")
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("load: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+	for _, tc := range []struct{ invariant, name, file, old, new string }{
+		{"access.store/lock-order", "another file of the package", "framework/access/decider.go", "",
+			"\nfunc (s *GrantStore) x() {\n\ts.fanoutMu.Lock()\n\ts.transitionMu.Lock()\n\ts.transitionMu.Unlock()\n\ts.fanoutMu.Unlock()\n}\n"},
+		{"admin.entities/write-routes-carry-the-entity", "patch route first", "battery/admin/entities.go",
+			"\tr = crud.EntityRouter(r, e)\n", "\tr.Patch(rec, nil)\n\tr = crud.EntityRouter(r, e)\n"},
+		{"app.modules/toggles-serialized", "dependents read before the lock", "framework/module.go",
+			"mm.auditToggle(ctx, name, false)\n\t\t}\n\t}()\n\tmm.toggleMu.Lock()\n", "mm.auditToggle(ctx, name, false)\n\t\t}\n\t}()\n\t_ = mm.dependents(name)\n\tmm.toggleMu.Lock()\n"},
+		{"cli.harness/mcp-logs-to-stderr-only", "cli.Info", "cmd/gofastr/internal/harnesscmd/harness_mcp.go",
+			"\tdefer h.Shutdown()\n", "\tdefer h.Shutdown()\n\tcli.Info(\"serving\")\n"},
+		{"scratchdir/root-never-opened", "walk of Root", "internal/scratchdir/scratchdir.go",
+			"\treturn removeTree(dir)\n", "\t_ = filepath.Walk(filepath.Dir(dir), nil)\n\treturn removeTree(dir)\n"},
+		{"telemetry.fixtures/seed-writes-through-root", "another helper", "internal/telemetry/telemetrytest/append.go", "",
+			"\nfunc x(p string, b []byte) { _ = os.WriteFile(p, b, 0o600) }\n"},
+		{"uihost.assets/variant-lock-before-registry", "another function", "framework/uihost/themevariant.go", "",
+			"\nfunc (ds *UIHost) x() {\n\tds.variants.mu.Lock()\n\tregistry.EvictTheme(\"x\")\n\tds.variants.mu.Unlock()\n}\n"},
+		{"uiregistry/package-lock-before-entry-lock", "another file of the package", "core-ui/registry/render.go", "",
+			"\nfunc (e *Entry) x() {\n\te.mu.Lock()\n\tmu.Lock()\n\tmu.Unlock()\n\te.mu.Unlock()\n}\n"},
+	} {
+		t.Run(tc.invariant+"/"+tc.name, func(t *testing.T) {
+			changed := replaceInRepoFile(t, c.fsys, tc.file, tc.old, tc.new)
+			for _, spec := range repoCheckSpecs(t, c, tc.invariant) {
+				if got := EvaluateCheck(c.fsys, spec, nil); len(got) != 0 {
+					t.Fatalf("%s reports unchanged code: %v", spec.Op, got)
+				}
+				if len(EvaluateCheck(oneFileFS{FS: c.fsys, name: tc.file, src: changed}, spec, nil)) != 0 {
+					return
+				}
+			}
+			t.Errorf("no check of %s reports %s in %s", tc.invariant, tc.name, tc.file)
+		})
+	}
+}
+
+// replaceInRepoFile returns file with old replaced by text, or text appended
+// when old is empty.
+func replaceInRepoFile(t *testing.T, fsys fs.FS, file, old, text string) string {
+	t.Helper()
+	src, err := fs.ReadFile(fsys, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old == "" {
+		return string(src) + text
+	}
+	if !strings.Contains(string(src), old) {
+		t.Fatalf("%s no longer holds %q", file, old)
+	}
+	return strings.Replace(string(src), old, text, 1)
+}
+
+func repoCheckSpecs(t *testing.T, c *Catalog, ref string) []CheckSpec {
+	t.Helper()
+	inv := c.Invariant(nil, ref)
+	if inv == nil {
+		t.Fatalf("invariant %s no longer exists", ref)
+	}
+	var specs []CheckSpec
+	for _, e := range inv.EnforcedBy {
+		if e.Kind != KindCheck {
+			continue
+		}
+		spec, err := ParseCheckSpec(e.Ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		specs = append(specs, spec)
+	}
+	return specs
+}

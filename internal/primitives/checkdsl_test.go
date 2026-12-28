@@ -2793,6 +2793,8 @@ var a func()
 var b = a
 func init() { a = b }
 func Start() {
+	mu.Lock()
+	mu.Unlock()
 	a = b
 	b()
 	emit()
@@ -4133,6 +4135,8 @@ func (Safe) Work() {}
 type Bad struct{}
 func (Bad) Work() { a.Lock(); a.Unlock() }
 func Start() {
+	a.Lock()
+	a.Unlock()
 	s := Safe{}
 	b.Lock()
 	s.Work()
@@ -5306,6 +5310,8 @@ import "sync"
 var mu sync.Mutex
 func emit() {}
 func Start() {
+	mu.Lock()
+	mu.Unlock()
 	panic("boom")
 	mu.Lock()
 	emit()
@@ -6092,4 +6098,84 @@ func Start(x int) {
 		},
 	}
 	runCheckDSLCases(t, cases, scope)
+}
+
+func TestCheckDSLFunctionsWithoutABody(t *testing.T) {
+	files := map[string]string{"pkg/a/a.go": `package a
+
+import (
+	"os"
+	"sync"
+)
+
+type S struct{ mu, reg sync.Mutex }
+
+func add(x, y int) int
+
+func (s *S) peek() int
+
+func (s *S) Run() {
+	s.mu.Lock()
+	s.reg.Lock()
+	add(1, s.peek())
+	os.Getpid()
+	s.reg.Unlock()
+	s.mu.Unlock()
+}
+`}
+	for _, target := range []string{"", " func=add", " func=S.peek"} {
+		for _, expr := range []string{
+			"forbid_call(os.Open)", "require_call(os.Getpid)", "forbid_type_assert(S)",
+			"lock_order(mu < reg)", "no_call_under_lock(mu -> os.Open)",
+		} {
+			got := evalSpecOnMap(t, files, expr+target, []string{"pkg/a/"})
+			if target == "" && len(got) != 0 {
+				t.Errorf("%s = %v, want clean", expr, got)
+			}
+		}
+	}
+	for expr, want := range map[string]int{
+		"call_order(add < os.Getpid) func=Run": 0,
+		"call_order(add < os.Getpid) func=add": 1,
+		"symbol_pin(func: add)":                0,
+	} {
+		if got := evalSpecOnMap(t, files, expr, []string{"pkg/a/"}); len(got) != want {
+			t.Errorf("%s = %v, want %d finding(s)", expr, got, want)
+		}
+	}
+}
+
+func TestCheckDSLReportsALockNobodyTakes(t *testing.T) {
+	files := map[string]string{"pkg/a/a.go": `package a
+
+import "sync"
+
+type S struct {
+	mu  sync.RWMutex
+	reg sync.Mutex
+}
+
+func (s *S) helper() { s.reg.Lock(); s.reg.Unlock() }
+
+func (s *S) Run() {
+	if s.mu.TryRLock() {
+		s.helper()
+		s.mu.RUnlock()
+	}
+}
+`}
+	for expr, want := range map[string]string{
+		"lock_order(mu < reg)":                          "",
+		"lock_order(mu < reg) func=Run":                 "",
+		"no_call_under_lock(mu -> os.Open) func=Run":    "",
+		"lock_order(renamed < reg)":                     "lock renamed is never taken",
+		"lock_order(mu < reg, renamed)":                 "lock renamed is never taken",
+		"no_call_under_lock(renamed -> os.Open)":        "lock renamed is never taken",
+		"no_call_under_lock(reg -> os.Open) func=other": "not found",
+	} {
+		got := strings.Join(evalSpecOnMap(t, files, expr, []string{"pkg/a/"}), "\n")
+		if (want == "") != (got == "") || !strings.Contains(got, want) {
+			t.Errorf("%s = %q, want %q", expr, got, want)
+		}
+	}
 }

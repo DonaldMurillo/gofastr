@@ -186,7 +186,7 @@ read; a rule or a reason is one sentence on one line.
 
 ### Declarative `check`, typed `obligations`, and `where` selectors
 
-- **`enforced_by: - check: "<expr>"`** runs a bounded, zero-LLM static check directly through `fs.FS` during `lint` and `check --staged` (ranked in the `formal` tier). Supported ops: `forbid_call(a, b)`, `require_call(a)`, `forbid_type_assert(Type)` (covering type assertions and type-switch cases), `call_order(first < second) func=<Name>` (requiring `first` to dominate `second` across branches), `lock_order(aMu < bMu, cMu)`, `no_call_under_lock(mu -> target)`, `symbol_pin(<var|const|type|func>: Name)`, `forbid_pattern("<re2>")`, and `file_parity(<pathA> == <pathB>)`. Optional trailing clauses (not accepted on `file_parity`): `in <path>...`, `func=<Name>`, `exclude=<path>,...`. Default scope when `in` is omitted is the primitive's `code` plus any invariant `applies`.
+- **`enforced_by: - check: "<expr>"`** runs a bounded, zero-LLM static check directly through `fs.FS` during `lint` and `check --staged` (ranked in the `formal` tier). Supported ops: `forbid_call(a, b)`, `require_call(a)`, `forbid_type_assert(Type)` (covering type assertions and type-switch cases), `call_order(first < second) func=<Name>` (requiring `first` to dominate `second` across branches), `lock_order(aMu < bMu, cMu)`, `no_call_under_lock(mu -> target)`, `symbol_pin(<var|const|type|func>: Name)`, `forbid_pattern("<re2>")`, and `file_parity(<pathA> == <pathB>)`. Optional trailing clauses (not accepted on `file_parity`): `in <path>...`, `func=<Name>`, `exclude=<path>,...`. Default scope when `in` is omitted is the primitive's `code` plus any invariant `applies`. A lock that `lock_order` or `no_call_under_lock` names and nothing in the scope takes is a finding, so renaming a mutex cannot leave its check passing on nothing.
 - **`obligations:`** declares executable post-change duties on a primitive:
   - `kind: extra_tests` with `targets: [<pkg dir>...]` (or a non-Go `command:` with optional path `targets:`) — for Go packages, `primitives stop` automatically vets and tests those downstream packages whenever the primitive's non-test code changes.
   - `kind: co_change` with `when: any_code_changed | exported_api_changed | struct_field_changed` and `targets: [<path>...]` — `primitives check` and `primitives stop` block if the language-adapter API surface trigger fires and none of `targets` changed in the diff (supports Go, JS/TS, Python, Rust, and custom adapters; test files are ignored).
@@ -379,7 +379,8 @@ in `.claude/settings.json`).
   the catalog.
 - A `check` enforcer with an unknown op, malformed syntax, invalid `forbid_pattern`
   regular expression, nonexistent `in`/`exclude`/`file_parity` path, missing `func=`
-  on `call_order`, or a live violation against the checked tree.
+  on `call_order`, a lock that nothing in the scope takes, or a live violation
+  against the checked tree.
 - A `where` selector on an invariant without `judge`, or whose value is not a valid
   regular expression.
 - An `obligations` entry with an unknown `kind`, an `extra_tests` entry missing both `targets` and `command` or naming a target that is not a Go package/test directory (or, when `command:` is set, matches no file), a `co_change` entry with an unknown `when` trigger or nonexistent target, a `run_gen` entry missing `command` or a valid `verified_by` Go test (`<pkg>.<TestName>`) or non-Go test file, or a `manual_gate` entry with an unknown `surface` or empty `instruction`.
