@@ -50,7 +50,7 @@ func (g gate) hold(m merge) []string {
 		return nil
 	}
 	if m.repo == "" || m.number == "" {
-		return []string{"write the repository (-R owner/name) and pull request number out in the command, without variables, and use REST rather than GraphQL, so the labels can be checked first"}
+		return []string{"write the repository (-R owner/name) and pull request number out in the command or the merge tool's input, without variables, and use REST rather than GraphQL, so the labels can be checked first"}
 	}
 	if m.permitted {
 		return nil
@@ -105,6 +105,9 @@ func (g gate) stackUpTo(m merge) ([]string, error) {
 				return numbers, nil
 			}
 		}
+	}
+	if m.layered {
+		return nil, fmt.Errorf("%s#%s: GitHub lists no stack for it, so the layers below it cannot be checked; merge it without the stack option", m.repo, m.number)
 	}
 	return []string{m.number}, nil
 }

@@ -1081,3 +1081,52 @@ func TestCoverageUsesPreparedScope(t *testing.T) {
 	writeFixture(t, scope, "./battery/admin\n./battery/auth\n")
 	check(false, "FAIL  ./battery/auth/ — affected, but no statements")
 }
+
+//gofastr:test-reads scripts/required-checks-live.sh
+func TestLiveRequiredChecksMatchTheList(t *testing.T) {
+	t.Parallel()
+	requireReleaseGateTools(t)
+	for name, tc := range map[string]struct {
+		live, token, api string
+		pass             bool
+		want             []string
+	}{
+		"the same names":         {live: "lint (blocking)\nsandbox · linux (blocking)\n", pass: true, want: []string{"requires the 2 checks"}},
+		"one GitHub lacks":       {live: "lint (blocking)\n", want: []string{"does not require: sandbox · linux (blocking)"}},
+		"one the list lacks":     {live: "lint (blocking)\nsandbox · linux (blocking)\nold (blocking)\n", want: []string{"not in the list: old (blocking)"}},
+		"main requires nothing":  {want: []string{"does not require: lint (blocking)", "does not require: sandbox · linux (blocking)"}},
+		"gh has no login":        {token: "exit 1", pass: true, want: []string{"skipped"}},
+		"GitHub does not answer": {api: "echo 'HTTP 502' >&2; exit 1", want: []string{"could not read"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writeFixture(t, filepath.Join(dir, "list.txt"), "# a comment\n\nlint (blocking)\n  sandbox · linux (blocking)\n")
+			writeFixture(t, filepath.Join(dir, "live.txt"), tc.live)
+			gh := filepath.Join(dir, "gh")
+			writeFixture(t, gh, "#!/bin/bash\ncase \"$1 $2\" in\n\"auth token\") "+orTrue(tc.token)+" ;;\n"+
+				"\"api repos/o/r/branches/main\") "+orTrue(tc.api)+"; cat '"+dir+"/live.txt' ;;\n*) echo \"unexpected gh $*\" >&2; exit 9 ;;\nesac\n")
+			if err := os.Chmod(gh, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("bash", filepath.Join("..", "..", "scripts", "required-checks-live.sh"), "o/r", filepath.Join(dir, "list.txt"))
+			cmd.Env = append(os.Environ(), "GH_BIN="+gh)
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != tc.pass {
+				t.Errorf("err = %v, want pass %v\n%s", err, tc.pass, out)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(string(out), want) {
+					t.Errorf("output lacks %q:\n%s", want, out)
+				}
+			}
+		})
+	}
+}
+
+func orTrue(cmd string) string {
+	if cmd == "" {
+		return "true"
+	}
+	return cmd
+}
