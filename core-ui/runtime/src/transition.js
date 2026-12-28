@@ -9,7 +9,7 @@
   // _entryVT tracks the pick of the entry the DOM shows: every
   // navigation records the pick it landed with on the entry navigated
   let _navPick = '';
-  let _entryVT = (history.state && history.state.vt) || '';
+  let _entryVT = history.state?.vt || '';
   // The navigation state the entry points record and the navigator's
   // entry binds: _pending holds what pop()/reload() recorded (a
   let _pending = null;
@@ -29,7 +29,7 @@
   const _recordVT = () => {
     _entryVT = _navPick;
     try {
-      history.replaceState(Object.assign({}, history.state, { vt: _navPick }), '', location.href);
+      history.replaceState({ ...history.state, vt: _navPick }, '', location.href);
     } catch (_) { /* a hostile URL: the state is cosmetic */ }
   };
   // _vtNames mirrors every data-cui-vt cell onto the CSSOM
@@ -39,8 +39,7 @@
       const n = el.getAttribute('data-cui-vt');
       if (!n) continue;
       const c = el.getAttribute('data-cui-vt-when');
-      const on = !c || (window.matchMedia && matchMedia(c).matches);
-      try { el.style.viewTransitionName = on ? n : ''; } catch (_) { /* invalid name: nothing to mirror */ }
+      el.style.viewTransitionName = !c || matchMedia(c).matches ? n : '';
     }
   };
   // _pickFor decides this navigation's keyed pick and returns its
@@ -52,8 +51,6 @@
     _recordVT();
     return _navPick;
   };
-  let _activeVT = null;
-  const _vtReduced = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
   NS._navHooks.transition = {
     // Bind the direction and the pick-edge rule to the navigation
@@ -67,7 +64,7 @@
         // A recorded pick was gated by its own page's vocabulary when it
         // was recorded; the document here is the page being left, so it
         types = [id < _lastId ? 'back' : 'forward']; decided = true;
-        _navPick = types[0] === 'back' ? _entryVT : ((history.state && history.state.vt) || '');
+        _navPick = types[0] === 'back' ? _entryVT : (history.state?.vt || '');
         _recordVT();
       }
       _pushed = null;
@@ -92,55 +89,60 @@
       };
       // The direction and the pick-edge rule come from the record the
       // navigation's ENTRY bound to this epoch; a navigation the entry
-      const r0 = _rec && _rec.epoch === epoch ? _rec : null;
-      const pick = _pickFor(pickSrc, !!(r0 && r0.decided), markup);
+      const r0 = _rec?.epoch === epoch ? _rec : null;
+      const pick = _pickFor(pickSrc, r0?.decided, markup);
       const sVT = document.startViewTransition;
-      if (!sVT || _vtReduced()) { run(); return; }
+      if (!sVT || matchMedia('(prefers-reduced-motion: reduce)').matches) { run(); return; }
       const t = (r0 ? r0.types : ['forward']).slice();
       if (pick) t.push(pick);
       if (!document.dispatchEvent(new CustomEvent('gofastr:transition', {
         cancelable: true,
         detail: { from, to, types: t.slice() },
       }))) { run(); return; }
-      if (_activeVT) { try { _activeVT.skipTransition(); } catch (_) {} }
       _vtNames(); // the old-state snapshot must see the names
       let vt = null;
       try { vt = sVT.call(document, { update: run, types: t }); }
       catch (_) { run(); return; }
-      _activeVT = vt;
       // A skip before the animation is ready (the next commit, or a
       // click during it) rejects ready: the skip is ours, not an error.
       vt.ready.catch(() => {});
-      vt.finished.catch(() => {}).finally(() => { if (_activeVT === vt) _activeVT = null; });
+      vt.finished.catch(() => {});
       return vt.updateCallbackDone;
     },
   };
 
   // A running view transition hit-tests every point to <html>, so a
   // click during the animation reaches no element. Capture-phase,
-  let _held = [];
+  let _held = [], _press;
+  const _at = (e) => document.elementFromPoint(e.clientX, e.clientY);
   const _deliverHeld = () => {
-    for (const c of _held.splice(0)) {
-      const el = document.elementFromPoint(c.clientX, c.clientY);
+    for (const [c, press] of _held.splice(0)) {
+      let el = _at(c);
+      const from = press && _at(press);
+      while (from && el && !el.contains(from)) el = el.parentElement;
       if (!el || el === document.documentElement) continue;
       // A dispatched MouseEvent carries the real click's modality
       // (detail 1, the pointer shape) and its coordinates; el.click()
-      try {
-        el.dispatchEvent(new MouseEvent('click', {
-          bubbles: true, cancelable: true,
-          detail: c.detail || 1, clientX: c.clientX, clientY: c.clientY,
-        }));
-      } catch (_) { /* a detached element between the checks */ }
+      el.dispatchEvent(new MouseEvent('click', {
+        bubbles: true, cancelable: true,
+        detail: c.detail || 1, clientX: c.clientX, clientY: c.clientY,
+      }));
     }
   };
+  document.addEventListener('pointerdown', (e) => { _press = document.activeViewTransition && e; }, true);
   document.addEventListener('click', (e) => {
     const vt = document.activeViewTransition;
-    if (!vt || e.target !== document.documentElement) return _deliverHeld();
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    _held.push(e);
-    vt.skipTransition();
-    vt.finished.finally(_deliverHeld);
+    if ((vt || _press) && e.target === document.documentElement) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      _held.push([e, _press]);
+      if (vt) {
+        vt.skipTransition();
+        vt.finished.finally(_deliverHeld);
+        return;
+      }
+    }
+    _deliverHeld();
   }, true);
 
   // ─── Self-attachment ────────────────────────────────────────────────
@@ -158,10 +160,10 @@
     return _origRefresh.apply(this, a);
   };
   window.addEventListener('gofastr:navigate', (e) => {
-    const root = e.detail && e.detail.root;
-    const c = root && (root.matches('[data-cui-vt-kinds]')
-      ? root : root.querySelector('[data-cui-vt-kinds]'));
-    const kinds = c && c.getAttribute('data-cui-vt-kinds');
+    const root = e.detail?.root;
+    const c = root?.matches('[data-cui-vt-kinds]')
+      ? root : root?.querySelector('[data-cui-vt-kinds]');
+    const kinds = c?.getAttribute('data-cui-vt-kinds');
     // setAttribute directly: the attribute is module-owned (the
     // kernel's manifest allowlist carries no word for it).
     if (kinds) document.documentElement.setAttribute('data-cui-vt-kinds', kinds);

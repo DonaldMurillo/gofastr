@@ -357,7 +357,9 @@ func TestRapidBackForwardKeepsForwardScroll(t *testing.T) {
 	snap := `JSON.stringify({st: history.state, ss: sessionStorage.getItem('gofastr:scroll'), y: scrollY, path: location.pathname})`
 	var after string
 	var y float64
-	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/tall-a"), chromedp.WaitVisible(chromedp.ID(`screen-a`)), chromedp.Click(chromedp.ID(`to-other`)), chromedp.WaitVisible(chromedp.ID(`screen-b`)), chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 800)`), chromedp.Sleep(250*time.Millisecond), chromedp.Evaluate[chromedp.Void](`history.back(); setTimeout(() => history.forward(), 30)`), chromedp.Sleep(600*time.Millisecond), chromedptest.EvalInto(snap, &after), chromedptest.EvalInto(`window.scrollY`, &y))
+	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/tall-a"), chromedp.WaitVisible(chromedp.ID(`screen-a`)), chromedp.Click(chromedp.ID(`to-other`)), chromedp.WaitVisible(chromedp.ID(`screen-b`)), chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 800)`), chromedp.Sleep(250*time.Millisecond), chromedp.Evaluate[chromedp.Void](`addEventListener('popstate', () => setTimeout(() => history.forward(), 30), { once: true }); history.back()`))
+	pollTrue(ctx, `location.pathname === '/tall-b' && !!document.getElementById('screen-b') && !document.documentElement.hasAttribute('aria-busy') && scrollY > 0`)
+	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Sleep(400*time.Millisecond), chromedptest.EvalInto(snap, &after), chromedptest.EvalInto(`window.scrollY`, &y))
 	if y < 600 || y > 1000 {
 		t.Errorf("scrollY after rapid back+forward = %v, want ≈800 — a superseded nav's settle write clobbered the restore\n  final: %s", y, after)
 	}

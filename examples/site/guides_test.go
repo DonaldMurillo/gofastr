@@ -221,6 +221,7 @@ func TestE2E_ToolbarGuide(t *testing.T) {
 		clickCSS(`[data-hui-menu="guide-toolbar-doc-menu"] > summary`), waitFor(`document.querySelector('[data-hui-menu="guide-toolbar-doc-menu"]').open === true`),
 		chromedp.KeyEvent(kb.Escape),
 		chromedp.EmulateViewport(390, 844),
+		waitFor(`document.querySelector('.cui-phone-sheet__body').offsetHeight === 0`),
 		waitFor(`document.querySelector('#guide-toolbar-editor > [data-hui-toolbar-overflow-menu]').hidden === false && document.querySelector('#guide-toolbar-editor > [aria-label="Text style"]') !== null && document.querySelector('#guide-toolbar-editor > [aria-label="Insert"]') !== null && document.querySelector('#guide-toolbar-editor [data-hui-toolbar-overflow-panel] [aria-label="Copy and export"]') !== null && document.querySelector('#guide-toolbar-plain .fui-toolbar__group').getAttribute('aria-label') === 'Publish'`),
 		clickCSS(`#guide-toolbar-editor > [data-hui-toolbar-overflow-menu] > summary`), waitFor(`document.querySelector('#guide-toolbar-editor > [data-hui-toolbar-overflow-menu]').open === true`),
 		chromedp.KeyEvent(kb.Escape),
