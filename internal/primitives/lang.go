@@ -1293,17 +1293,17 @@ type jsSurfaceState struct {
 func jsExportedSurface(lines, structLines []string) string {
 	lines, structLines = expandJSInlineTopStmts(lines, structLines)
 	out := jsExportedSurfaceItemsMode(lines, structLines, false, !jsIsExternalModule(structLines))
-	out = jsGroupOverloadOrder(out)
+	out = groupOrderedItems(out, jsOverloadGroupKey)
 	slices.Sort(out)
 	return strings.Join(out, "\n")
 }
 
-func jsGroupOverloadOrder(items []string) []string {
+func groupOrderedItems(items []string, keyFn func(string) string) []string {
 	groups := map[string][]string{}
 	order := make([]string, 0, len(items))
 	var out []string
 	for _, item := range items {
-		key := jsOverloadGroupKey(item)
+		key := keyFn(item)
 		if key == "" {
 			out = append(out, item)
 			continue
@@ -3969,8 +3969,91 @@ func pyExportedSurface(lines, structLines []string) string {
 	st.out = appendReferencedDecls(st.out, nil, st.localDecls, st.localImports, func(item string, enqueue func(string)) {
 		scanPyItemRefs(item, st.localDecls, st.localImports, enqueue)
 	})
+	st.out = groupOrderedItems(st.out, pyOverloadGroupKey)
 	slices.Sort(st.out)
 	return strings.Join(st.out, "\n")
+}
+
+func pyOverloadGroupKey(item string) string {
+	cond, rest := splitPyCondPrefix(item)
+	scope, rest := splitPyClassPrefix(rest)
+	decs, rest := stripPyItemDecorators(rest)
+	for _, dec := range decs {
+		if isPyAccessorDecorator(dec) {
+			return ""
+		}
+	}
+	m := rePyDefHead.FindStringSubmatch(rest)
+	if m == nil {
+		return ""
+	}
+	return cond + scope + "def:" + m[2]
+}
+
+func splitPyClassPrefix(item string) (string, string) {
+	s := strings.TrimSpace(item)
+	var scope strings.Builder
+	for {
+		dot := strings.IndexByte(s, '.')
+		if dot <= 0 || !isPyTargetIdent(s[:dot]) {
+			return scope.String(), s
+		}
+		scope.WriteString(s[:dot+1])
+		s = strings.TrimSpace(s[dot+1:])
+	}
+}
+
+func stripPyItemDecorators(s string) ([]string, string) {
+	var decs []string
+	cur := strings.TrimSpace(s)
+	for {
+		dec, next, ok := skipPyDecoratorToken(cur)
+		if !ok {
+			return decs, cur
+		}
+		decs = append(decs, dec)
+		cur = next
+	}
+}
+
+func skipPyDecoratorToken(s string) (string, string, bool) {
+	if !strings.HasPrefix(s, "@") {
+		return "", s, false
+	}
+	i := 1
+	for i < len(s) && (isIdentByte(s[i]) || s[i] == '.') {
+		i++
+	}
+	if i < len(s) && s[i] == '(' {
+		i = skipPyBalancedParen(s, i)
+	}
+	return s[:i], strings.TrimSpace(s[i:]), true
+}
+
+func skipPyBalancedParen(s string, open int) int {
+	depth := 0
+	for i := open; i < len(s); i++ {
+		switch s[i] {
+		case '\'', '"':
+			i = skipQuoted([]byte(s), i, s[i]) - 1
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return len(s)
+}
+
+func isPyAccessorDecorator(dec string) bool {
+	s := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(dec), "@"))
+	if idx := strings.IndexByte(s, '('); idx >= 0 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	return strings.HasSuffix(s, ".setter") || strings.HasSuffix(s, ".deleter") || strings.HasSuffix(s, ".getter")
 }
 
 func (st *pySurfaceState) walkBlock(start, end, baseIndent int) {
@@ -4133,15 +4216,22 @@ func prefixPyCondItems(conds, items []string) []string {
 }
 
 func stripPyCondPrefix(item string) string {
+	_, rest := splitPyCondPrefix(item)
+	return rest
+}
+
+func splitPyCondPrefix(item string) (string, string) {
 	s := item
+	var prefix strings.Builder
 	for strings.HasPrefix(s, "[") {
 		end := strings.Index(s, "] ")
 		if end < 0 {
 			break
 		}
+		prefix.WriteString(s[:end+2])
 		s = s[end+2:]
 	}
-	return s
+	return prefix.String(), s
 }
 
 func pySkipBlockEnd(structLines []string, i, end, baseIndent int) int {
