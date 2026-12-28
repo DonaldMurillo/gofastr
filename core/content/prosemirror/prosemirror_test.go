@@ -37,6 +37,13 @@ func TestEncodeRefusesWhatTheEditorWouldDrop(t *testing.T) {
 	if _, err := content.Open(both.Format(), bold); err != nil {
 		t.Errorf("a Tiptap whose code mark excludes nothing: %v", err)
 	}
+	// "id" is dropped from the standard marks only.
+	term := prosemirror.Tiptap()
+	term.Marks["term"] = "term"
+	own := content.Document{Blocks: []content.Block{{Type: content.Paragraph, Text: []content.Span{{Text: "x", Marks: []content.Mark{{Type: "term", Props: map[string]any{"id": "t1"}}}}}}}}
+	if _, err := content.Open(term.Format(), own); err != nil {
+		t.Errorf("an app's own mark with a property named id: %v", err)
+	}
 }
 
 func TestALineBreakAloneIsText(t *testing.T) {

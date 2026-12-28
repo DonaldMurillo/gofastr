@@ -292,7 +292,7 @@ func (f *format) decodeMarks(n *Node) ([]content.Mark, error) {
 			name = m.Type
 		}
 		as := content.Block{Type: name}
-		f.takeAttrs(&as, &Node{Type: m.Type, Attrs: m.Attrs}, known)
+		f.takeAttrs(&as, &Node{Type: m.Type, Attrs: m.Attrs}, content.StandardMark(name))
 		out = append(out, content.Mark{Type: name, Props: as.Props})
 	}
 	return out, nil
