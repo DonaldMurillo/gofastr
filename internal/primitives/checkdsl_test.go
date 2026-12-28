@@ -4860,3 +4860,390 @@ func Start() {
 	}
 	runCheckDSLCases(t, cases, scope)
 }
+
+func TestCheckDSLScopedReceiverReassignmentAndShadowedFalse(t *testing.T) {
+	scope := []string{"pkg/a/"}
+	cases := []checkDSLCase{
+		{
+			name: "call-order-if-reassignment-outer-receiver-fails",
+			expr: "call_order(authorize < emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+type Checker interface{ Check() }
+type A struct{}
+func (A) Check() { authorize() }
+type B struct{}
+func (B) Check() {}
+func authorize() {}
+func emit() {}
+func Start(flag bool) {
+	var v Checker
+	v = A{}
+	if flag {
+		v = B{}
+	}
+	v.Check()
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "require-call-if-reassignment-outer-receiver-fails",
+			expr: "require_call(authorize) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+type Checker interface{ Check() }
+type A struct{}
+func (A) Check() { authorize() }
+type B struct{}
+func (B) Check() {}
+func authorize() {}
+func Start(flag bool) {
+	var v Checker
+	v = A{}
+	if flag {
+		v = B{}
+	}
+	v.Check()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "no-call-under-lock-if-reassignment-outer-receiver-fails",
+			expr: "no_call_under_lock(mu -> bad) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+type Checker interface{ Check() }
+type A struct{}
+func (A) Check() {}
+type B struct{}
+func (B) Check() { bad() }
+func bad() {}
+func Start(flag bool) {
+	var v Checker
+	v = A{}
+	if flag {
+		v = B{}
+	}
+	mu.Lock()
+	v.Check()
+	mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-inner-shadow-preserves-outer-receiver-passes",
+			expr: "call_order(authorize < emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+type Checker interface{ Check() }
+type A struct{}
+func (A) Check() { authorize() }
+type B struct{}
+func (B) Check() {}
+func authorize() {}
+func emit() {}
+func Start(flag bool) {
+	var v Checker
+	v = A{}
+	if flag {
+		v := B{}
+		_ = v
+	}
+	v.Check()
+	emit()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-early-return-branch-preserves-outer-receiver-passes",
+			expr: "call_order(authorize < emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+type Checker interface{ Check() }
+type A struct{}
+func (A) Check() { authorize() }
+type B struct{}
+func (B) Check() {}
+func authorize() {}
+func emit() {}
+func Start(flag bool) {
+	var v Checker
+	v = A{}
+	if flag {
+		v = B{}
+		return
+	}
+	v.Check()
+	emit()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-both-branches-assign-same-receiver-passes",
+			expr: "call_order(authorize < emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+type Checker interface{ Check() }
+type A struct{}
+func (A) Check() { authorize() }
+type B struct{}
+func (B) Check() {}
+func authorize() {}
+func emit() {}
+func Start(flag bool) {
+	var v Checker
+	if flag {
+		v = A{}
+	} else {
+		v = A{}
+	}
+	v.Check()
+	emit()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-loop-reassignment-outer-receiver-fails",
+			expr: "call_order(authorize < emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+type Checker interface{ Check() }
+type A struct{}
+func (A) Check() { authorize() }
+type B struct{}
+func (B) Check() {}
+func authorize() {}
+func emit() {}
+func Start(n int) {
+	var v Checker = A{}
+	for i := 0; i < n; i++ {
+		v = B{}
+	}
+	v.Check()
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-switch-reassignment-outer-receiver-fails",
+			expr: "call_order(authorize < emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+type Checker interface{ Check() }
+type A struct{}
+func (A) Check() { authorize() }
+type B struct{}
+func (B) Check() {}
+func authorize() {}
+func emit() {}
+func Start(x int) {
+	var v Checker = A{}
+	switch x {
+	case 1:
+		v = B{}
+	}
+	v.Check()
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-helper-callback-reassignment-outer-receiver-fails",
+			expr: "call_order(authorize < emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+type Checker interface{ Check() }
+type A struct{}
+func (A) Check() { authorize() }
+type B struct{}
+func (B) Check() {}
+func authorize() {}
+func emit() {}
+func run(cb func()) { cb() }
+func Start() {
+	var v Checker = A{}
+	run(func() { v = B{} })
+	v.Check()
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "require-call-closure-reassignment-outer-receiver-fails",
+			expr: "require_call(authorize) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+type Checker interface{ Check() }
+type A struct{}
+func (A) Check() { authorize() }
+type B struct{}
+func (B) Check() {}
+func authorize() {}
+func Start() {
+	var v Checker = A{}
+	cb := func() { v = B{} }
+	cb()
+	v.Check()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "forbid-call-local-shadowed-false-fails",
+			expr: "forbid_call(emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func emit() {}
+func Start() {
+	false := true
+	if false {
+		emit()
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "forbid-call-file-scope-local-shadowed-false-fails",
+			expr: "forbid_call(emit)",
+			files: map[string]string{"pkg/a/a.go": `package a
+func emit() {}
+func Start() {
+	false := true
+	if false {
+		emit()
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "forbid-call-param-shadowed-false-fails",
+			expr: "forbid_call(emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func emit() {}
+func Start(false bool) {
+	if false {
+		emit()
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "forbid-call-const-shadowed-false-fails",
+			expr: "forbid_call(emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func emit() {}
+func Start() {
+	const false = true
+	if false {
+		emit()
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "forbid-call-if-init-shadowed-false-fails",
+			expr: "forbid_call(emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func emit() {}
+func Start() {
+	if false := true; false {
+		emit()
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "forbid-call-pkg-var-shadowed-false-fails",
+			expr: "forbid_call(emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+var false = true
+func emit() {}
+func Start() {
+	if false {
+		emit()
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "forbid-call-shadowed-false-value-ref-fails",
+			expr: "forbid_call(emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func emit() {}
+func Start() {
+	false := true
+	if false {
+		fn := emit
+		fn()
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "no-call-under-lock-shadowed-false-fails",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start() {
+	false := true
+	mu.Lock()
+	if false {
+		emit()
+	}
+	mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-shadowed-false-fails",
+			expr: "call_order(authorize < emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func authorize() {}
+func emit() {}
+func Start() {
+	false := true
+	if false {
+		emit()
+	}
+	authorize()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "require-call-unshadowed-false-still-dead-fails",
+			expr: "require_call(authorize) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func authorize() {}
+func Start() {
+	if false {
+		authorize()
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "forbid-call-unshadowed-false-before-later-shadow-passes",
+			expr: "forbid_call(emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func emit() {}
+func Start() {
+	if false {
+		emit()
+	}
+	false := true
+	_ = false
+}`},
+			wantFail: false,
+		},
+		{
+			name: "forbid-call-inner-block-shadow-does-not-leak-passes",
+			expr: "forbid_call(emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func emit() {}
+func Start(cond bool) {
+	if cond {
+		false := true
+		_ = false
+	}
+	if false {
+		emit()
+	}
+}`},
+			wantFail: false,
+		},
+	}
+	runCheckDSLCases(t, cases, scope)
+}
