@@ -76,7 +76,11 @@ func TestSpareThreadsAreEnoughAtAFullLimit(t *testing.T) {
 	if tasks, err := os.ReadDir("/proc/self/task"); err != nil || len(tasks) < 2+probeSpareThreads {
 		t.Fatalf("%d threads once the reserving goroutines ended (%v), want at least %d kept", len(tasks), err, 2+probeSpareThreads)
 	}
-	if err := syscall.Setrlimit(syscall.RLIMIT_DATA, &syscall.Rlimit{}); err != nil {
+	var before syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_DATA, &before); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Setrlimit(syscall.RLIMIT_DATA, &syscall.Rlimit{Max: before.Max}); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
@@ -88,4 +92,8 @@ func TestSpareThreadsAreEnoughAtAFullLimit(t *testing.T) {
 		_ = syscall.Close(p[1])
 	}
 	wg.Wait()
+	// A -cover run allocates its report after the test returns.
+	if err := syscall.Setrlimit(syscall.RLIMIT_DATA, &before); err != nil {
+		t.Fatal(err)
+	}
 }
