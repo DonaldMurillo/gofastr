@@ -3600,3 +3600,80 @@ if sys.platform == 'haiku':
 		},
 	)
 }
+
+func TestTSComputedPropertyKeysInTypeDecls(t *testing.T) {
+	js := JSAdapter()
+	before := []byte("const key = \"foo\";\nexport interface Options { [key]: string; }\n")
+	after := []byte("const key = \"bar\";\nexport interface Options { [key]: string; }\n")
+	sBefore, ok := js.APISurface(TriggerExportedAPI, before)
+	sAfter, _ := js.APISurface(TriggerExportedAPI, after)
+	if !ok || sBefore == sAfter || !strings.Contains(sBefore, `const key = "foo";`) {
+		t.Fatalf("expected computed key constant in exported interface to be traced:\nbefore=%q\nafter=%q", sBefore, sAfter)
+	}
+
+	base := []byte(`const aliasKey = "a";
+const rootPart = "r";
+const methodKey = rootPart + "_m";
+const KEYS = { ITEM: "item" } as const;
+const noSemiKey = "ns";
+const paramKey = "p";
+const nsKey = "nk";
+const nsClsKey = "nc";
+const idxName = "ignored_idx";
+const K = "ignored_mapped";
+const plain = "ignored_plain";
+const unused = "ignored_unused";
+
+export type AliasOpts = {
+  readonly [aliasKey]?: number;
+};
+
+export interface Methods {
+  [methodKey](): void;
+  [KEYS.ITEM]: boolean;
+}
+
+export interface NoSemi {
+  plain: string
+  [noSemiKey]: number
+}
+
+export function apply(opts: { [paramKey]: string }): void {
+  return;
+}
+
+export namespace NS {
+  export interface Opts {
+    [nsKey]: string;
+  }
+  export class C {
+    [nsClsKey]: number;
+  }
+}
+
+export interface IndexSig {
+  [idxName: string]: number;
+}
+
+export type Mapped<T> = {
+  [K in keyof T]: T[K];
+};
+`)
+	assertAPISurfaceCases(t, js, base,
+		[]apiSurfaceCase{
+			{"type-alias-computed-key", `const aliasKey = "a";`, `const aliasKey = "b";`},
+			{"interface-method-transitive-key", `const rootPart = "r";`, `const rootPart = "r2";`},
+			{"interface-dotted-key", `const KEYS = { ITEM: "item" } as const;`, `const KEYS = { ITEM: "other" } as const;`},
+			{"multiline-nosemi-computed-key", `const noSemiKey = "ns";`, `const noSemiKey = "ns2";`},
+			{"fn-param-inline-object-computed-key", `const paramKey = "p";`, `const paramKey = "p2";`},
+			{"namespace-interface-computed-key", `const nsKey = "nk";`, `const nsKey = "nk2";`},
+			{"namespace-class-computed-key", `const nsClsKey = "nc";`, `const nsClsKey = "nc2";`},
+		},
+		[]apiSurfaceCase{
+			{"index-signature-param-ignored", `const idxName = "ignored_idx";`, `const idxName = "changed_idx";`},
+			{"mapped-type-var-ignored", `const K = "ignored_mapped";`, `const K = "changed_mapped";`},
+			{"plain-prop-name-collision-ignored", `const plain = "ignored_plain";`, `const plain = "changed_plain";`},
+			{"unused-const-ignored", `const unused = "ignored_unused";`, `const unused = "changed_unused";`},
+		},
+	)
+}
