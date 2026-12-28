@@ -4942,10 +4942,34 @@ func pyAnnotatedFieldEntry(className string, bodyLines, structBody []string, i i
 		}
 		return className + "." + fieldSig, endIdx
 	}
-	if rawFM := rePyField.FindStringSubmatch(strings.TrimSpace(bodyLines[i])); rawFM != nil {
-		return className + "." + rawFM[1] + ":" + normalizeAPISpace(rawFM[2], apiSpacePy), i
+	stmt, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
+	return className + "." + fm[1] + ":" + pyFieldAnnotationWithoutDefault(stmt), endIdx
+}
+
+func pyFieldAnnotationWithoutDefault(stmt string) string {
+	_, rest, ok := strings.Cut(stmt, ":")
+	if !ok {
+		return normalizeAPISpace(stmt, apiSpacePy)
 	}
-	return className + "." + fm[1] + ":" + normalizeAPISpace(fm[2], apiSpacePy), i
+	paren, bracket, brace := 0, 0, 0
+	var quote byte
+	triple := false
+	for k := 0; k < len(rest); k++ {
+		if quote != 0 {
+			k, quote, triple = advancePyQuote(rest, k, quote, triple)
+			continue
+		}
+		if rest[k] == '"' || rest[k] == '\'' {
+			k, quote, triple = openPyQuote(rest, k)
+			continue
+		}
+		if paren == 0 && bracket == 0 && brace == 0 && rest[k] == '=' && isPyBareAssignEq(rest, k) {
+			rest = rest[:k]
+			break
+		}
+		updateRustDelims(rest[k], &paren, &bracket, &brace)
+	}
+	return normalizeAPISpace(rest, apiSpacePy)
 }
 
 func recordPyDataclassInitField(opts pyFieldOpts, fieldSig string) {

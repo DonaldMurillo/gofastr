@@ -6179,3 +6179,119 @@ func (s *S) Run() {
 		}
 	}
 }
+
+func TestCheckDSLVariadicAndMultiResultArgs(t *testing.T) {
+	files := map[string]string{"pkg/a/a.go": `package a
+
+import "sync"
+
+var mu sync.Mutex
+
+func noop() {}
+func emit() {}
+func auth() {}
+
+func runVariadicIdx(cb ...func()) { cb[1]() }
+func runVariadicLoop(cb ...func()) {
+	for _, f := range cb {
+		f()
+	}
+}
+func runSecond(_ int, cb func()) { cb() }
+func pairEmit() (int, func()) { return 1, emit }
+func pairSafe() (int, func()) { return 1, noop }
+func twoCbs() (func(), func()) { return noop, emit }
+func forwardPair(cb func()) (int, func()) { return 1, cb }
+func nestedPair() (int, func()) { return pairEmit() }
+
+func BadVariadicIdx() {
+	mu.Lock()
+	defer mu.Unlock()
+	runVariadicIdx(noop, emit)
+}
+
+func BadVariadicLoop() {
+	mu.Lock()
+	defer mu.Unlock()
+	runVariadicLoop(noop, emit)
+}
+
+func BadMultiResult() {
+	mu.Lock()
+	defer mu.Unlock()
+	runSecond(pairEmit())
+}
+
+func BadMultiIntoVariadic() {
+	mu.Lock()
+	defer mu.Unlock()
+	runVariadicIdx(twoCbs())
+}
+
+func BadForwardMulti() {
+	mu.Lock()
+	defer mu.Unlock()
+	runSecond(forwardPair(emit))
+}
+
+func BadNestedMulti() {
+	mu.Lock()
+	defer mu.Unlock()
+	runSecond(nestedPair())
+}
+
+func BadMultiAssign() {
+	mu.Lock()
+	defer mu.Unlock()
+	_, cb := pairEmit()
+	cb()
+}
+
+func GoodVariadicAndMulti() {
+	mu.Lock()
+	defer mu.Unlock()
+	runVariadicIdx(noop, noop)
+	runSecond(pairSafe())
+}
+
+func BadOrderMulti() {
+	runSecond(pairEmit())
+	auth()
+}
+
+func GoodOrderMulti() {
+	auth()
+	runSecond(pairEmit())
+}
+
+func GoodRequireMulti() {
+	runSecond(pairEmit())
+}
+
+func GoodRequireVariadic() {
+	runVariadicIdx(noop, emit)
+}
+`}
+	cases := []struct {
+		expr string
+		want int
+	}{
+		{"no_call_under_lock(mu -> emit) func=BadVariadicIdx", 1},
+		{"no_call_under_lock(mu -> emit) func=BadVariadicLoop", 1},
+		{"no_call_under_lock(mu -> emit) func=BadMultiResult", 1},
+		{"no_call_under_lock(mu -> emit) func=BadMultiIntoVariadic", 1},
+		{"no_call_under_lock(mu -> emit) func=BadForwardMulti", 1},
+		{"no_call_under_lock(mu -> emit) func=BadNestedMulti", 1},
+		{"no_call_under_lock(mu -> emit) func=BadMultiAssign", 1},
+		{"no_call_under_lock(mu -> emit) func=GoodVariadicAndMulti", 0},
+		{"call_order(auth < emit) func=BadOrderMulti", 1},
+		{"call_order(auth < emit) func=GoodOrderMulti", 0},
+		{"require_call(emit) func=GoodRequireMulti", 0},
+		{"require_call(emit) func=GoodRequireVariadic", 0},
+	}
+	for _, tc := range cases {
+		if got := evalSpecOnMap(t, files, tc.expr, []string{"pkg/a/"}); len(got) != tc.want {
+			t.Errorf("%s = %v, want %d finding(s)", tc.expr, got, tc.want)
+		}
+	}
+}

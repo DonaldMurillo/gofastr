@@ -2467,12 +2467,20 @@ func (w *requireCallWalker) walkAssignStmt(s *ast.AssignStmt) {
 	}
 	w.walkExprs(s.Rhs)
 	var retTypes []string
+	var retVals []localVal
 	if len(s.Rhs) == 1 && (isDef || s.Tok == token.ASSIGN) {
 		retTypes = w.inferCallReturnTypes(s.Rhs[0])
+		if call, ok := unwrapCallFun(s.Rhs[0]).(*ast.CallExpr); ok {
+			retVals = w.recvResolver().resolveCallReturnSlots(call)
+		}
 	}
 	for i, lhs := range s.Lhs {
 		if id, ok := lhs.(*ast.Ident); ok && id.Name != "_" {
-			w.bindLocal(id.Name, localVal{}, isDef)
+			var v localVal
+			if i < len(retVals) {
+				v = retVals[i]
+			}
+			w.bindLocal(id.Name, v, isDef)
 			setEnvVarType(w.env, id.Name, sliceTypeAt(retTypes, i), isDef)
 		}
 	}
@@ -2781,28 +2789,49 @@ func (w *requireCallWalker) walkRangeStmt(s *ast.RangeStmt) {
 	w.env = loopEnv
 }
 
-func bindRangeVarsInEnv(env *localEnv, s *ast.RangeStmt) {
+func rangeElemLocalVal(env *localEnv, rangeExpr ast.Expr, evalRHS func(ast.Expr) localVal) localVal {
+	if rangeExpr == nil || evalRHS == nil {
+		return localVal{}
+	}
+	inner := unwrapCallFun(rangeExpr)
+	if id, ok := inner.(*ast.Ident); ok {
+		if env == nil || !env.isDeclared(id.Name) {
+			return localVal{}
+		}
+		return evalRHS(id)
+	}
+	if lit, ok := inner.(*ast.CompositeLit); ok {
+		if _, isArr := lit.Type.(*ast.ArrayType); isArr {
+			return evalRHS(lit)
+		}
+	}
+	return localVal{}
+}
+
+func bindRangeVarsInEnv(env *localEnv, s *ast.RangeStmt, evalRHS func(ast.Expr) localVal) {
 	isDef := s.Tok == token.DEFINE
 	if env == nil || (!isDef && s.Tok != token.ASSIGN) {
 		return
 	}
-	for _, expr := range []ast.Expr{s.Key, s.Value} {
+	bindOne := func(expr ast.Expr, val localVal) {
 		if id, ok := expr.(*ast.Ident); ok && id.Name != "_" {
 			if isDef {
-				env.declare(id.Name, localVal{})
+				env.declare(id.Name, val)
 			} else {
-				env.assign(id.Name, localVal{})
+				env.assign(id.Name, val)
 			}
 			setEnvVarType(env, id.Name, "", isDef)
 		}
 	}
+	bindOne(s.Key, localVal{})
+	bindOne(s.Value, rangeElemLocalVal(env, s.X, evalRHS))
 }
 
 func (w *requireCallWalker) bindRangeVars(s *ast.RangeStmt) {
 	if w.env == nil {
 		w.env = newLocalEnv()
 	}
-	bindRangeVarsInEnv(w.env, s)
+	bindRangeVarsInEnv(w.env, s, w.evalRHSBinding)
 }
 
 func (w *requireCallWalker) walkDeferOrGo(call *ast.CallExpr) {
@@ -2897,6 +2926,17 @@ func (w *requireCallWalker) walkCallExpr(call *ast.CallExpr) {
 func (w *requireCallWalker) evalCallArgs(args []ast.Expr, skipLits bool) []localVal {
 	if len(args) == 0 {
 		return nil
+	}
+	if len(args) == 1 {
+		if !(skipLits && isFuncLitExpr(args[0])) {
+			w.walkExpr(args[0])
+		}
+		if call, ok := unwrapCallFun(args[0]).(*ast.CallExpr); ok {
+			if slots := w.recvResolver().resolveCallReturnSlots(call); len(slots) > 1 {
+				return slots
+			}
+		}
+		return []localVal{w.evalRHSBinding(args[0])}
 	}
 	vals := make([]localVal, len(args))
 	for i, arg := range args {
@@ -4467,12 +4507,20 @@ func (w *callOrderWalker) walkAssignStmt(s *ast.AssignStmt, seen, sync bool) boo
 	}
 	seen = w.walkExprs(s.Rhs, seen, sync)
 	var retTypes []string
+	var retVals []localVal
 	if len(s.Rhs) == 1 && (isDef || s.Tok == token.ASSIGN) {
 		retTypes = w.recvResolver().inferCallReturnTypes(s.Rhs[0])
+		if call, ok := unwrapCallFun(s.Rhs[0]).(*ast.CallExpr); ok {
+			retVals = w.recvResolver().resolveCallReturnSlots(call)
+		}
 	}
 	for i, lhs := range s.Lhs {
 		if id, ok := lhs.(*ast.Ident); ok && id.Name != "_" {
-			w.bindLocal(id.Name, localVal{}, isDef)
+			var v localVal
+			if i < len(retVals) {
+				v = retVals[i]
+			}
+			w.bindLocal(id.Name, v, isDef)
 			setEnvVarType(w.env, id.Name, sliceTypeAt(retTypes, i), isDef)
 		}
 	}
@@ -5136,7 +5184,7 @@ func (w *callOrderWalker) walkRangeStmt(label string, s *ast.RangeStmt, seen, sy
 
 func (w *callOrderWalker) bindRangeVars(s *ast.RangeStmt) {
 	w.ensureEnv()
-	bindRangeVarsInEnv(w.env, s)
+	bindRangeVarsInEnv(w.env, s, w.evalRHSBinding)
 }
 
 func (w *callOrderWalker) walkExprs(exprs []ast.Expr, seen, sync bool) bool {
@@ -5269,6 +5317,17 @@ func (w *callOrderWalker) walkCallExpr(call *ast.CallExpr, seen, sync bool) bool
 func (w *callOrderWalker) evalCallArgs(args []ast.Expr, skipFuncLits, seen, sync bool) ([]localVal, bool) {
 	if len(args) == 0 {
 		return nil, seen
+	}
+	if len(args) == 1 {
+		if !(skipFuncLits && isFuncLitExpr(args[0])) {
+			seen = w.walkExpr(args[0], seen, sync)
+		}
+		if call, ok := unwrapCallFun(args[0]).(*ast.CallExpr); ok {
+			if slots := w.recvResolver().resolveCallReturnSlots(call); len(slots) > 1 {
+				return slots, seen
+			}
+		}
+		return []localVal{w.evalRHSBinding(args[0])}, seen
 	}
 	vals := make([]localVal, len(args))
 	for i, arg := range args {
@@ -5924,6 +5983,14 @@ func (r recvTypeResolver) evalCallableRHS(rhs ast.Expr) []localTarget {
 		return []localTarget{{expr: x, imp: effectiveImportsPtr(r.fn.imports, r.env), recvType: recvType, isMethodExpr: isME}}
 	case *ast.CallExpr:
 		return r.resolveCallReturnTargets(x)
+	case *ast.CompositeLit:
+		if _, isArr := x.Type.(*ast.ArrayType); isArr {
+			var out []localTarget
+			for _, elt := range x.Elts {
+				out = append(out, r.evalCallableRHS(elt)...)
+			}
+			return out
+		}
 	}
 	return nil
 }
@@ -5947,6 +6014,9 @@ func (r recvTypeResolver) resolveRangeIterTargets(expr ast.Expr) []localTarget {
 }
 
 func (r recvTypeResolver) resolveIdentRangeIterTargets(id *ast.Ident) []localTarget {
+	if typ, ok := r.env.lookupVarType(id.Name); ok && typ == "[]" {
+		return nil
+	}
 	if targets, found := r.env.lookupBindings(id.Name); found {
 		return r.filterCallableIterTargets(targets)
 	}
@@ -5954,15 +6024,46 @@ func (r recvTypeResolver) resolveIdentRangeIterTargets(id *ast.Ident) []localTar
 		return nil
 	}
 	if r.pkg.hasSamePkgFunc(r.fn.dir, id.Name) {
-		return []localTarget{{expr: id, imp: effectiveImportsPtr(r.fn.imports, r.env)}}
+		if r.anySamePkgFuncMatchesIter(id.Name) {
+			return []localTarget{{expr: id, imp: effectiveImportsPtr(r.fn.imports, r.env)}}
+		}
+		return nil
 	}
 	return r.resolvePkgVarIterTargets(r.fn, id.Name, nil)
+}
+
+func funcTypeMayBeRangeIter(ft *ast.FuncType) bool {
+	if ft == nil || len(fieldListParams(ft.Params)) != 1 {
+		return false
+	}
+	return len(fieldListParams(ft.Results)) == 0
+}
+
+func (r recvTypeResolver) anySamePkgFuncMatchesIter(name string) bool {
+	for _, fn := range r.pkg.funcsByDir[r.fn.dir][name] {
+		if fn.recv == "" && fn.decl != nil && funcTypeMayBeRangeIter(fn.decl.Type) {
+			return true
+		}
+	}
+	return false
+}
+
+func anyCalleeMatchesIter(callees []*checkFuncInfo) bool {
+	for _, c := range callees {
+		if c.decl != nil && funcTypeMayBeRangeIter(c.decl.Type) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r recvTypeResolver) resolveSelectorRangeIterTargets(sel *ast.SelectorExpr) []localTarget {
 	imp := effectiveImports(r.fn.imports, r.env)
 	if callees, _ := r.samePkgCallees(&ast.CallExpr{Fun: sel}, imp, ""); len(callees) > 0 {
-		return []localTarget{{expr: sel, imp: effectiveImportsPtr(r.fn.imports, r.env), recvType: r.inferExprType(sel.X)}}
+		if anyCalleeMatchesIter(callees) {
+			return []localTarget{{expr: sel, imp: effectiveImportsPtr(r.fn.imports, r.env), recvType: r.inferExprType(sel.X)}}
+		}
+		return nil
 	}
 	if isImportedPkgSelector(sel, imp) {
 		return []localTarget{{expr: sel, imp: effectiveImportsPtr(r.fn.imports, r.env)}}
@@ -5977,7 +6078,9 @@ func (r recvTypeResolver) filterCallableIterTargets(targets []localTarget) []loc
 			continue
 		}
 		if tgt.fn != nil {
-			out = append(out, tgt)
+			if funcTypeMayBeRangeIter(tgt.fn.Type) {
+				out = append(out, tgt)
+			}
 			continue
 		}
 		if tgt.expr == nil {
@@ -5996,12 +6099,18 @@ func (r recvTypeResolver) resolveBoundExprIterTargets(tgt localTarget) []localTa
 	switch x := unwrapCallFun(tgt.expr).(type) {
 	case *ast.Ident:
 		if r.pkg.hasSamePkgFunc(r.fn.dir, x.Name) {
-			return []localTarget{tgt}
+			if r.anySamePkgFuncMatchesIter(x.Name) {
+				return []localTarget{tgt}
+			}
+			return nil
 		}
 		return r.resolvePkgVarIterTargets(r.fn, x.Name, nil)
 	case *ast.SelectorExpr:
 		if callees, _ := r.samePkgCallees(&ast.CallExpr{Fun: x}, imp, tgt.recvType); len(callees) > 0 {
-			return []localTarget{tgt}
+			if anyCalleeMatchesIter(callees) {
+				return []localTarget{tgt}
+			}
+			return nil
 		}
 		if isImportedPkgSelector(x, imp) {
 			return []localTarget{tgt}
@@ -6052,36 +6161,101 @@ func (r recvTypeResolver) resolveCallReturnTargets(call *ast.CallExpr) []localTa
 }
 
 func (r recvTypeResolver) resolveCallReturnTargetsSeen(call *ast.CallExpr, seen map[string]bool) []localTarget {
-	if call == nil {
+	slots := r.resolveCallReturnSlotsSeen(call, seen)
+	if len(slots) == 0 {
+		return nil
+	}
+	return slots[0].targets
+}
+
+func (r recvTypeResolver) resolveCallReturnSlots(call *ast.CallExpr) []localVal {
+	return r.resolveCallReturnSlotsSeen(call, nil)
+}
+
+func (r recvTypeResolver) resolveCallReturnSlotsSeen(call *ast.CallExpr, seen map[string]bool) []localVal {
+	if call == nil || len(seen) >= 12 {
 		return nil
 	}
 	imp := effectiveImports(r.fn.imports, r.env)
 	if fl, ok := unwrapCallFun(call.Fun).(*ast.FuncLit); ok {
-		return r.bodyReturnedTargets(r.fn, fl.Body, r.env, seen)
+		return r.funcLitReturnedSlots(r.fn, fl, r.env, call.Args, seen)
 	}
-	var out []localTarget
+	var out []localVal
 	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok {
 		if targets, found := r.env.lookupBindings(id.Name); found {
 			for _, tgt := range targets {
-				out = append(out, r.targetReturnedTargets(call, tgt, seen)...)
+				out = mergeLocalValSlots(out, r.targetReturnedSlots(call, tgt, seen))
 			}
 			return out
 		}
 	}
 	callees, _ := r.samePkgCallees(call, imp, "")
 	for _, callee := range callees {
-		out = append(out, r.calleeReturnedTargets(callee, seen)...)
+		out = mergeLocalValSlots(out, r.calleeReturnedSlots(callee, call.Args, seen))
 	}
 	return out
 }
 
-func (r recvTypeResolver) targetReturnedTargets(call *ast.CallExpr, tgt localTarget, seen map[string]bool) []localTarget {
+func cloneSeenWithKey(seen map[string]bool, key string) (map[string]bool, bool) {
+	if seen[key] {
+		return nil, false
+	}
+	next := make(map[string]bool, len(seen)+1)
+	for k, v := range seen {
+		next[k] = v
+	}
+	next[key] = true
+	return next, true
+}
+
+func (r recvTypeResolver) evalSlotArgVals(args []ast.Expr, seen map[string]bool) []localVal {
+	if len(args) == 0 {
+		return nil
+	}
+	if len(args) == 1 {
+		if call, ok := unwrapCallFun(args[0]).(*ast.CallExpr); ok {
+			if slots := r.resolveCallReturnSlotsSeen(call, seen); len(slots) > 1 {
+				return slots
+			}
+		}
+	}
+	out := make([]localVal, len(args))
+	for i, arg := range args {
+		out[i] = r.returnExprLocalVal(r.fn, arg, r.env, seen)
+	}
+	return out
+}
+
+func (r recvTypeResolver) funcLitReturnedSlots(owner *checkFuncInfo, fl *ast.FuncLit, closureEnv *localEnv, args []ast.Expr, seen map[string]bool) []localVal {
+	if fl == nil || fl.Body == nil {
+		return nil
+	}
+	nextSeen, ok := cloneSeenWithKey(seen, fmt.Sprintf("lit:%p", fl))
+	if !ok {
+		return nil
+	}
+	subEnv := newLocalEnv()
+	if closureEnv != nil {
+		subEnv = closureEnv.clone()
+	}
+	subEnv.push()
+	if fl.Type != nil {
+		bindFieldListVals(subEnv, fl.Type.Params, r.evalSlotArgVals(args, nextSeen))
+	}
+	var results *ast.FieldList
+	if fl.Type != nil {
+		results = fl.Type.Results
+	}
+	return r.bodyReturnedSlots(owner, results, fl.Body, subEnv, nextSeen)
+}
+
+func (r recvTypeResolver) targetReturnedSlots(call *ast.CallExpr, tgt localTarget, seen map[string]bool) []localVal {
 	if tgt.fn != nil {
 		owner := r.fn
 		if tgt.closureFn != nil {
 			owner = tgt.closureFn
 		}
-		return r.bodyReturnedTargets(owner, tgt.fn.Body, tgt.closureEnv, seen)
+		return r.funcLitReturnedSlots(owner, tgt.fn, tgt.closureEnv, call.Args, seen)
 	}
 	if tgt.expr == nil {
 		return nil
@@ -6092,64 +6266,139 @@ func (r recvTypeResolver) targetReturnedTargets(call *ast.CallExpr, tgt localTar
 	}
 	synth := &ast.CallExpr{Fun: tgt.expr, Lparen: call.Lparen, Args: call.Args, Rparen: call.Rparen}
 	callees, _ := r.samePkgCallees(synth, imp, tgt.recvType)
-	var out []localTarget
+	var out []localVal
 	for _, callee := range callees {
-		out = append(out, r.calleeReturnedTargets(callee, seen)...)
+		out = mergeLocalValSlots(out, r.calleeReturnedSlots(callee, call.Args, seen))
 	}
 	return out
 }
 
-func (r recvTypeResolver) calleeReturnedTargets(callee *checkFuncInfo, seen map[string]bool) []localTarget {
+func (r recvTypeResolver) calleeReturnedSlots(callee *checkFuncInfo, args []ast.Expr, seen map[string]bool) []localVal {
 	if callee == nil || callee.decl == nil || callee.decl.Body == nil {
 		return nil
 	}
-	return r.bodyReturnedTargets(callee, callee.decl.Body, calleeSigEnv(callee), seen)
+	nextSeen, ok := cloneSeenWithKey(seen, fmt.Sprintf("fn:%p", callee))
+	if !ok {
+		return nil
+	}
+	subEnv := calleeSigEnv(callee)
+	if callee.decl.Type != nil {
+		bindFieldListVals(subEnv, callee.decl.Type.Params, r.evalSlotArgVals(args, nextSeen))
+	}
+	var results *ast.FieldList
+	if callee.decl.Type != nil {
+		results = callee.decl.Type.Results
+	}
+	return r.bodyReturnedSlots(callee, results, callee.decl.Body, subEnv, nextSeen)
 }
 
-func (r recvTypeResolver) bodyReturnedTargets(owner *checkFuncInfo, body *ast.BlockStmt, sigEnv *localEnv, seen map[string]bool) []localTarget {
-	retExprs := collectFuncReturnExprs(body)
-	if len(retExprs) == 0 {
+func (r recvTypeResolver) bodyReturnedSlots(owner *checkFuncInfo, results *ast.FieldList, body *ast.BlockStmt, sigEnv *localEnv, seen map[string]bool) []localVal {
+	rets := collectFuncReturns(body)
+	if len(rets) == 0 {
 		return nil
 	}
 	if sigEnv == nil {
 		sigEnv = newLocalEnv()
 	}
 	subRes := recvTypeResolver{pkg: r.pkg, fn: owner, env: sigEnv}
-	var out []localTarget
-	for _, expr := range retExprs {
-		out = append(out, subRes.returnExprIterTargets(owner, expr, sigEnv, seen)...)
+	nResults := len(fieldListParams(results))
+	var out []localVal
+	for _, ret := range rets {
+		out = mergeLocalValSlots(out, subRes.evalReturnStmtSlots(owner, nResults, ret, sigEnv, seen))
 	}
 	return out
 }
 
-func (r recvTypeResolver) returnExprIterTargets(owner *checkFuncInfo, expr ast.Expr, sigEnv *localEnv, seen map[string]bool) []localTarget {
-	switch x := unwrapCallFun(expr).(type) {
-	case *ast.FuncLit:
-		return []localTarget{{fn: x, closureEnv: sigEnv.clone(), closureFn: owner}}
-	case *ast.Ident:
-		if r.pkg.hasSamePkgFunc(owner.dir, x.Name) {
-			return []localTarget{{expr: x, imp: &owner.imports}}
-		}
-		return r.resolvePkgVarIterTargets(owner, x.Name, seen)
-	case *ast.SelectorExpr:
-		if callees, _ := r.samePkgCallees(&ast.CallExpr{Fun: x}, owner.imports, ""); len(callees) > 0 || isImportedPkgSelector(x, owner.imports) {
-			return []localTarget{{expr: x, imp: &owner.imports, recvType: r.inferExprType(x.X)}}
-		}
+func (r recvTypeResolver) evalReturnStmtSlots(owner *checkFuncInfo, nResults int, ret *ast.ReturnStmt, sigEnv *localEnv, seen map[string]bool) []localVal {
+	if len(ret.Results) == 0 {
+		return nil
 	}
-	return nil
+	if len(ret.Results) == 1 {
+		if nResults > 1 {
+			if innerCall, ok := unwrapCallFun(ret.Results[0]).(*ast.CallExpr); ok {
+				return r.resolveCallReturnSlotsSeen(innerCall, seen)
+			}
+		}
+		return []localVal{r.returnExprLocalVal(owner, ret.Results[0], sigEnv, seen)}
+	}
+	row := make([]localVal, len(ret.Results))
+	for i, expr := range ret.Results {
+		row[i] = r.returnExprLocalVal(owner, expr, sigEnv, seen)
+	}
+	return row
 }
 
-func collectFuncReturnExprs(body *ast.BlockStmt) []ast.Expr {
+func (r recvTypeResolver) returnExprLocalVal(owner *checkFuncInfo, expr ast.Expr, sigEnv *localEnv, seen map[string]bool) localVal {
+	val := localVal{lockAliases: returnExprLockAliases(expr, sigEnv)}
+	switch x := unwrapCallFun(expr).(type) {
+	case *ast.FuncLit:
+		val.targets = []localTarget{{fn: x, closureEnv: sigEnv.clone(), closureFn: owner}}
+	case *ast.Ident:
+		val.targets = r.returnIdentTargets(owner, x, sigEnv, seen)
+	case *ast.SelectorExpr:
+		if callees, _ := r.samePkgCallees(&ast.CallExpr{Fun: x}, owner.imports, ""); len(callees) > 0 || isImportedPkgSelector(x, owner.imports) {
+			val.targets = []localTarget{{expr: x, imp: &owner.imports, recvType: r.inferExprType(x.X)}}
+		}
+	case *ast.CallExpr:
+		if slots := r.resolveCallReturnSlotsSeen(x, seen); len(slots) > 0 {
+			val = mergeLocalVal(val, slots[0])
+		}
+	case *ast.CompositeLit:
+		val = mergeLocalVal(val, r.returnCompositeLitVal(owner, x, sigEnv, seen))
+	}
+	return val
+}
+
+func returnExprLockAliases(expr ast.Expr, sigEnv *localEnv) []string {
+	raw := lockArgName(expr)
+	if raw == "" || isBuiltinBoolOrNil(raw) {
+		return nil
+	}
+	if sigEnv != nil {
+		if aliases, ok := sigEnv.lookupLockAliases(raw); ok && len(aliases) > 0 {
+			return slices.Clone(aliases)
+		}
+	}
+	return []string{raw}
+}
+
+func (r recvTypeResolver) returnCompositeLitVal(owner *checkFuncInfo, lit *ast.CompositeLit, sigEnv *localEnv, seen map[string]bool) localVal {
+	if _, isArr := lit.Type.(*ast.ArrayType); !isArr {
+		return localVal{}
+	}
+	var out localVal
+	for _, elt := range lit.Elts {
+		out = mergeLocalVal(out, r.returnExprLocalVal(owner, elt, sigEnv, seen))
+	}
+	return out
+}
+
+func (r recvTypeResolver) returnIdentTargets(owner *checkFuncInfo, id *ast.Ident, sigEnv *localEnv, seen map[string]bool) []localTarget {
+	if isBuiltinBoolOrNil(id.Name) {
+		return nil
+	}
+	if sigEnv != nil {
+		if targets, found := sigEnv.lookupBindings(id.Name); found {
+			return slices.Clone(targets)
+		}
+	}
+	if r.pkg.hasSamePkgFunc(owner.dir, id.Name) {
+		return []localTarget{{expr: id, imp: &owner.imports}}
+	}
+	return r.resolvePkgVarIterTargets(owner, id.Name, seen)
+}
+
+func collectFuncReturns(body *ast.BlockStmt) []*ast.ReturnStmt {
 	if body == nil {
 		return nil
 	}
-	var out []ast.Expr
+	var out []*ast.ReturnStmt
 	ast.Inspect(body, func(n ast.Node) bool {
 		if _, ok := n.(*ast.FuncLit); ok {
 			return false
 		}
-		if ret, ok := n.(*ast.ReturnStmt); ok && len(ret.Results) == 1 {
-			out = append(out, ret.Results[0])
+		if ret, ok := n.(*ast.ReturnStmt); ok {
+			out = append(out, ret)
 			return false
 		}
 		return true
@@ -7342,11 +7591,13 @@ func (w *lockWalker) walkRangeStmt(label string, s *ast.RangeStmt, held map[stri
 }
 
 func (w *lockWalker) bindRangeIdents(s *ast.RangeStmt, isDef bool) {
-	for _, expr := range []ast.Expr{s.Key, s.Value} {
-		if id, ok := expr.(*ast.Ident); ok && id.Name != "_" {
-			w.bindLocal(id.Name, localVal{}, isDef)
-			setEnvVarType(w.env, id.Name, "", isDef)
-		}
+	if id, ok := s.Key.(*ast.Ident); ok && id.Name != "_" {
+		w.bindLocal(id.Name, localVal{}, isDef)
+		setEnvVarType(w.env, id.Name, "", isDef)
+	}
+	if id, ok := s.Value.(*ast.Ident); ok && id.Name != "_" {
+		w.bindLocal(id.Name, rangeElemLocalVal(w.env, s.X, w.evalRHSBinding), isDef)
+		setEnvVarType(w.env, id.Name, "", isDef)
 	}
 }
 
@@ -7511,35 +7762,47 @@ func (w *lockWalker) evalRHSBinding(rhs ast.Expr) localVal {
 	if raw := lockArgName(rhs); raw != "" && !(isBuiltinBoolOrNil(raw) && !w.isBuiltinShadowed(raw)) {
 		val.lockAliases = w.resolveLockNames(raw)
 	}
-	inner := unwrapCallFun(rhs)
-	if fl, ok := inner.(*ast.FuncLit); ok {
-		val.targets = []localTarget{{fn: fl}}
-		return val
-	}
 	if locks := w.tryLockRefs(rhs); len(locks) > 0 {
 		val.tryLocks = locks
 		return val
 	}
-	if id, ok := inner.(*ast.Ident); ok {
-		if isBuiltinBoolOrNil(id.Name) && !w.isBuiltinShadowed(id.Name) {
-			return val
-		}
-		val.tryLocks = slices.Clone(w.env.lookupTryVar(id.Name))
-		if targets, found := w.env.lookupBindings(id.Name); found {
-			val.targets = slices.Clone(targets)
-			return val
-		}
-		val.targets = []localTarget{{expr: inner, imp: effectiveImportsPtr(w.fn.imports, w.env)}}
-		return val
-	}
-	if sel, ok := inner.(*ast.SelectorExpr); ok {
-		val.targets = []localTarget{w.selectorLocalTarget(sel)}
-		return val
-	}
-	if call, ok := inner.(*ast.CallExpr); ok {
-		val.targets = w.recvResolver().resolveCallReturnTargets(call)
+	switch x := unwrapCallFun(rhs).(type) {
+	case *ast.FuncLit:
+		val.targets = []localTarget{{fn: x}}
+	case *ast.Ident:
+		return w.evalIdentBinding(x, val)
+	case *ast.SelectorExpr:
+		val.targets = []localTarget{w.selectorLocalTarget(x)}
+	case *ast.CallExpr:
+		val.targets = w.recvResolver().resolveCallReturnTargets(x)
+	case *ast.CompositeLit:
+		return mergeLocalVal(val, w.evalCompositeLitBinding(x))
 	}
 	return val
+}
+
+func (w *lockWalker) evalIdentBinding(id *ast.Ident, val localVal) localVal {
+	if isBuiltinBoolOrNil(id.Name) && !w.isBuiltinShadowed(id.Name) {
+		return val
+	}
+	val.tryLocks = slices.Clone(w.env.lookupTryVar(id.Name))
+	if targets, found := w.env.lookupBindings(id.Name); found {
+		val.targets = slices.Clone(targets)
+		return val
+	}
+	val.targets = []localTarget{{expr: id, imp: effectiveImportsPtr(w.fn.imports, w.env)}}
+	return val
+}
+
+func (w *lockWalker) evalCompositeLitBinding(lit *ast.CompositeLit) localVal {
+	if _, isArr := lit.Type.(*ast.ArrayType); !isArr {
+		return localVal{}
+	}
+	var out localVal
+	for _, elt := range lit.Elts {
+		out = mergeLocalVal(out, w.evalRHSBinding(elt))
+	}
+	return out
 }
 
 func isBuiltinBoolOrNil(name string) bool {
@@ -7577,12 +7840,18 @@ func (w *lockWalker) walkAssignStmt(s *ast.AssignStmt, held map[string]int, defe
 		w.inspectExprCalls(rhs, held, defers, stack)
 	}
 	var retTypes []string
+	var retVals []localVal
 	if len(s.Rhs) == 1 && (isDef || s.Tok == token.ASSIGN) {
 		retTypes = w.recvResolver().inferCallReturnTypes(s.Rhs[0])
+		retVals = w.resolveMultiReturnSlots(s.Rhs[0])
 	}
 	for i, lhs := range s.Lhs {
 		if id, ok := lhs.(*ast.Ident); ok && id.Name != "_" {
-			w.bindLocal(id.Name, localVal{}, isDef)
+			var v localVal
+			if i < len(retVals) {
+				v = retVals[i]
+			}
+			w.bindLocal(id.Name, v, isDef)
 			setEnvVarType(w.env, id.Name, sliceTypeAt(retTypes, i), isDef)
 		}
 	}
@@ -7719,11 +7988,39 @@ func (w *lockWalker) evalArgVals(args []ast.Expr) []localVal {
 	if len(args) == 0 {
 		return nil
 	}
+	if len(args) == 1 {
+		if slots := w.resolveMultiReturnSlots(args[0]); len(slots) > 1 {
+			return slots
+		}
+	}
 	out := make([]localVal, len(args))
 	for i, arg := range args {
 		out[i] = w.evalRHSBinding(arg)
 	}
 	return out
+}
+
+func (w *lockWalker) resolveMultiReturnSlots(expr ast.Expr) []localVal {
+	call, ok := unwrapCallFun(expr).(*ast.CallExpr)
+	if !ok {
+		return nil
+	}
+	slots := w.recvResolver().resolveCallReturnSlots(call)
+	for i := range slots {
+		if len(slots[i].lockAliases) == 0 {
+			continue
+		}
+		var resolved []string
+		for _, raw := range slots[i].lockAliases {
+			for _, nm := range w.resolveLockNames(raw) {
+				if !slices.Contains(resolved, nm) {
+					resolved = append(resolved, nm)
+				}
+			}
+		}
+		slots[i].lockAliases = resolved
+	}
+	return slots
 }
 
 func (w *lockWalker) resolveCallArgVals(args []ast.Expr, captured *callArgBindings) []localVal {
@@ -7781,11 +8078,15 @@ func filterParamVal(typ ast.Expr, v localVal) localVal {
 
 func classifyParamType(typ ast.Expr) (mayFn, mayLock, mayBool bool) {
 	switch t := typ.(type) {
+	case *ast.Ellipsis:
+		return classifyParamType(t.Elt)
+	case *ast.ArrayType:
+		return classifyParamType(t.Elt)
 	case *ast.FuncType:
 		return true, false, false
 	case *ast.StarExpr, *ast.StructType:
 		return false, true, false
-	case *ast.ArrayType, *ast.MapType, *ast.ChanType:
+	case *ast.MapType, *ast.ChanType:
 		return false, false, false
 	case *ast.Ident:
 		return classifyIdentParamType(t.Name)
@@ -7812,19 +8113,58 @@ func classifyIdentParamType(name string) (mayFn, mayLock, mayBool bool) {
 	return true, true, false
 }
 
+func mergeLocalVal(a, b localVal) localVal {
+	out := localVal{
+		targets:     append(slices.Clone(a.targets), b.targets...),
+		lockAliases: slices.Clone(a.lockAliases),
+		tryLocks:    slices.Clone(a.tryLocks),
+	}
+	for _, s := range b.lockAliases {
+		if !slices.Contains(out.lockAliases, s) {
+			out.lockAliases = append(out.lockAliases, s)
+		}
+	}
+	for _, s := range b.tryLocks {
+		if !slices.Contains(out.tryLocks, s) {
+			out.tryLocks = append(out.tryLocks, s)
+		}
+	}
+	return out
+}
+
+func mergeLocalValSlots(dst, src []localVal) []localVal {
+	if len(src) > len(dst) {
+		grown := make([]localVal, len(src))
+		copy(grown, dst)
+		dst = grown
+	}
+	for i, v := range src {
+		dst[i] = mergeLocalVal(dst[i], v)
+	}
+	return dst
+}
+
 func bindFieldListVals(env *localEnv, fl *ast.FieldList, vals []localVal) {
 	if env == nil || fl == nil {
 		return
 	}
 	for i, p := range fieldListParams(fl) {
 		var v localVal
-		if i < len(vals) {
+		_, isVariadic := p.typ.(*ast.Ellipsis)
+		if isVariadic {
+			for j := i; j < len(vals); j++ {
+				v = mergeLocalVal(v, filterParamVal(p.typ, vals[j]))
+			}
+		} else if i < len(vals) {
 			v = filterParamVal(p.typ, vals[i])
 		}
 		env.declare(p.name, v)
 		tname := recvTypeFromExpr(p.typ)
 		if tname == "any" {
 			tname = ""
+		}
+		if _, isArr := p.typ.(*ast.ArrayType); isVariadic || isArr {
+			tname = "[]"
 		}
 		env.declareType(p.name, tname)
 	}
