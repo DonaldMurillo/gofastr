@@ -52,17 +52,19 @@ type FormRepeaterConfig struct {
 	Ctx context.Context
 }
 
-var formRepeaterClasses = headless.Classes{
-	headless.PartRoot:           "fui-form-repeater",
-	headless.PartLabel:          "fui-visually-hidden",
-	headless.PartRepeaterItems:  "fui-form-repeater__items",
-	headless.PartRepeaterItem:   "fui-form-repeater__item",
-	headless.PartRepeaterFields: "fui-form-repeater__item-fields",
-	headless.PartActions:        "fui-form-repeater__item-actions",
-	headless.PartDismiss:        buttonClassTokens(ButtonDanger, ButtonSizeDefault) + " fui-form-repeater__remove",
-	headless.PartRepeaterAdd:    buttonClassTokens(ButtonSecondary, ButtonSizeDefault) + " fui-form-repeater__add",
-	headless.PartStatus:         "fui-visually-hidden",
-}
+var formRepeaterClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:           "fui-form-repeater",
+		headless.PartLabel:          "fui-visually-hidden",
+		headless.PartRepeaterItems:  "fui-form-repeater__items",
+		headless.PartRepeaterItem:   "fui-form-repeater__item",
+		headless.PartRepeaterFields: "fui-form-repeater__item-fields",
+		headless.PartActions:        "fui-form-repeater__item-actions",
+		headless.PartDismiss:        buttonClassTokens(ButtonDanger, ButtonSizeDefault) + " fui-form-repeater__remove",
+		headless.PartRepeaterAdd:    buttonClassTokens(ButtonSecondary, ButtonSizeDefault) + " fui-form-repeater__add",
+		headless.PartStatus:         "fui-visually-hidden",
+	}
+}}
 
 // FormRepeater renders repeating field groups whose Add submits
 // <Name>_add=1 and whose Remove submits <Name>_remove=<index>.
@@ -99,9 +101,9 @@ func FormRepeater(cfg FormRepeaterConfig) render.HTML {
 	if cfg.Class != "" {
 		parts.Attrs = headless.PartAttrs{headless.PartRoot: {"class": cfg.Class}}
 	}
-	classes := formRepeaterClasses
+	classes := formRepeaterClasses.get()
 	if cfg.AddIconOnly || cfg.RemoveIconOnly {
-		classes = cloneClasses(formRepeaterClasses)
+		classes = cloneClasses(formRepeaterClasses.get())
 		if cfg.AddIconOnly {
 			classes[headless.PartRepeaterAdd] += " fui-button--icon-only"
 		}
@@ -128,7 +130,7 @@ func FormRepeater(cfg FormRepeaterConfig) render.HTML {
 		ID:            scopedControlID(cfg.Ctx, cfg.ID, cfg.Name, "-items"),
 		ExtraAttrs:    headless.Safe(cfg.ExtraAttrs, "class", "id", "role", "aria-label", "aria-live"),
 		Parts:         parts,
-		Strings:       StringsFor(ctx),
+		Strings:       stringsForReadOnly(ctx),
 	}, classes))
 }
 
@@ -184,7 +186,7 @@ func RepeaterAddButton(cfg RepeaterAddButtonConfig) render.HTML {
 	}
 	label := cfg.Label
 	if label == "" {
-		label = StringsFor(ctx).RepeaterAdd
+		label = stringsForReadOnly(ctx).RepeaterAdd
 	}
 	v := cfg.Variant
 	if v == "" {
@@ -219,7 +221,7 @@ func RepeaterAddButton(cfg RepeaterAddButtonConfig) render.HTML {
 		Action:      cfg.RPCPath,
 		Island:      island,
 		ExtraAttrs:  headless.Safe(cfg.ExtraAttrs, "class", "type", "name", "value", "disabled", "aria-label"),
-		Strings:     StringsFor(ctx),
+		Strings:     stringsForReadOnly(ctx),
 	}, headless.Classes{headless.PartRoot: cls}, content...))
 }
 
@@ -287,7 +289,7 @@ func RepeaterRemoveButton(cfg RepeaterRemoveButtonConfig) render.HTML {
 		Action:      cfg.RPCPath,
 		Island:      island,
 		ExtraAttrs:  headless.Safe(cfg.ExtraAttrs, "class", "type", "name", "value", "disabled", "aria-label"),
-		Strings:     StringsFor(ctx),
+		Strings:     stringsForReadOnly(ctx),
 	}, headless.Classes{headless.PartRoot: cls}, content...))
 }
 

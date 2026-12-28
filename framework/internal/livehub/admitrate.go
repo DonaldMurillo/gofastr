@@ -1,7 +1,6 @@
 package livehub
 
 import (
-	"errors"
 	"maps"
 	"net/url"
 	"sync"
@@ -15,7 +14,7 @@ const (
 	admitSweepEvery = time.Second
 )
 
-var errAdmitRate = errors.New("live: this client asked for too many channel joins; try again shortly")
+const errAdmitRate sentinelError = "live: this client asked for too many channel joins; try again shortly"
 
 // LimitAdmission charges the joins q names to client and refuses one past its rate.
 func (h *Hub) LimitAdmission(client string, q url.Values) error {

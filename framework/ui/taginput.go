@@ -6,6 +6,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -34,18 +35,20 @@ type TagInputConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var tagInputClasses = headless.Classes{
-	headless.PartRoot:          "fui-tag-input",
-	headless.PartLabel:         "fui-tag-input__label",
-	headless.PartTagInputZone:  "fui-tag-input__zone",
-	headless.PartTagInputList:  "fui-tag-input__list",
-	headless.PartTagInputTag:   "fui-tag-input__chip",
-	headless.PartDismiss:       "fui-tag-input__chip-remove",
-	headless.PartTagInputField: "fui-tag-input__field",
-	headless.PartTagInputAdd:   "fui-tag-input__add",
-	headless.PartHint:          "fui-tag-input__help",
-	headless.PartStatus:        "fui-visually-hidden",
-}
+var tagInputClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:          "fui-tag-input",
+		headless.PartLabel:         "fui-tag-input__label",
+		headless.PartTagInputZone:  "fui-tag-input__zone",
+		headless.PartTagInputList:  "fui-tag-input__list",
+		headless.PartTagInputTag:   "fui-tag-input__chip",
+		headless.PartDismiss:       "fui-tag-input__chip-remove",
+		headless.PartTagInputField: "fui-tag-input__field",
+		headless.PartTagInputAdd:   "fui-tag-input__add",
+		headless.PartHint:          "fui-tag-input__help",
+		headless.PartStatus:        "fui-visually-hidden",
+	}
+}}
 
 // TagInput renders free-text tags as chips, each with its hidden input
 // and a named remove control.
@@ -72,12 +75,12 @@ func TagInput(cfg TagInputConfig) render.HTML {
 		ID:          cfg.ID,
 		ExtraAttrs:  headless.Safe(cfg.ExtraAttrs, "class", "id", "role", "aria-label"),
 		Parts:       parts,
-		Strings:     StringsFor(cfg.Ctx),
+		Strings:     stringsForReadOnly(cfg.Ctx),
 		Ctx:         cfg.Ctx,
-	}, tagInputClasses))
+	}, tagInputClasses.get()))
 }
 
-var tagInputStyle = registry.RegisterStyle("ui-tag-input", tagInputCSS)
+var tagInputStyle = registry.LazyStyle{Name: "ui-tag-input", CSS: tagInputCSS}
 
 func tagInputCSS(theme style.Theme) string {
 	return staticCSS("tagInput.css") + style.TextControlCSS(`[data-cui-comp="ui-tag-input"] .fui-tag-input__field`, theme) + staticCSS("tagInput_2.css")

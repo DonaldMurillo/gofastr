@@ -25,6 +25,7 @@ type ChoiceProps struct {
 
 // Choice renders label > input + span(text).
 func Choice(p ChoiceProps, s Classes) render.HTML {
+	ensureValidityBehavior()
 	if p.Label == "" {
 		panic("headless: Choice requires Label — an unlabelled choice is a bug, not a variant")
 	}
@@ -73,6 +74,7 @@ type SwitchProps struct {
 
 // Switch renders a checkbox with role=switch, wrapped by its label.
 func Switch(p SwitchProps, s Classes) render.HTML {
+	ensureValidityBehavior()
 	if p.Label == "" {
 		panic("headless: Switch requires Label — an on/off switch about nothing is a bug, not a variant")
 	}

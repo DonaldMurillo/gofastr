@@ -3,9 +3,10 @@ package style
 import (
 	"fmt"
 	"reflect"
-	"regexp"
 	"strings"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 )
 
 // Theme is the canonical typed design system.
@@ -274,7 +275,7 @@ func (t Theme) Validate() error {
 	return t.validatePairContrast()
 }
 
-var knobKeyPattern = regexp.MustCompile(`^ui-[a-z0-9]+(-[a-z0-9]+)*$`)
+var knobKeyPattern = lazyre.Pattern{Expr: `^ui-[a-z0-9]+(-[a-z0-9]+)*$`}
 
 func validateKnobs(knobs map[string]string) error {
 	for _, k := range sortedMapKeys(knobs) {
@@ -363,7 +364,7 @@ func inkPairError(where, name, bg, fg string) error {
 // control's boundary must clear against the surface it sits on.
 const ControlBoundaryFloor = 3.0
 
-var paletteRef = regexp.MustCompile(`^var\(\s*--color-([a-z0-9-]+)\s*(?:,[^)]*)?\)$`)
+var paletteRef = lazyre.Pattern{Expr: `^var\(\s*--color-([a-z0-9-]+)\s*(?:,[^)]*)?\)$`}
 
 func ContrastWarnings(t Theme) []string {
 	light := map[string]string{}

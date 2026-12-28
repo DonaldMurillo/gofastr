@@ -35,7 +35,7 @@ func (guide componentGuide) render(ctx context.Context, screen *ComponentShowcas
 	blocks := []render.HTML{ui.PageHeader(ui.PageHeaderConfig{Title: entry.Name, Subtitle: guide.Use})}
 	for index, example := range guide.Examples {
 		blocks = append(blocks, example.section(ctx, index == 0))
-		if index == 0 {
+		if index == 0 && !sitesearch.Indexing(ctx) {
 			blocks = append(blocks, componentCLI(entry.Slug))
 		}
 	}
@@ -54,6 +54,9 @@ func (guide componentGuide) render(ctx context.Context, screen *ComponentShowcas
 }
 
 func (example componentExample) section(ctx context.Context, first bool) render.HTML {
+	if sitesearch.Indexing(ctx) {
+		return ui.Section(ui.SectionConfig{ID: example.ID, Heading: example.Title, Description: example.Description, Compact: true})
+	}
 	var preview render.HTML
 	if example.RenderCtx != nil {
 		preview = example.RenderCtx(ctx)

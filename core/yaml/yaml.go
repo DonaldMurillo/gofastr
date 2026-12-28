@@ -3,7 +3,6 @@ package yaml
 import (
 	"fmt"
 	"maps"
-	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -350,7 +349,27 @@ func flowMapError(line, column int) error {
 	return fmt.Errorf(`yaml:%d:%d: flow mapping "{ ... }" is not supported; use block style (one "key: value" per indented line)`, line, column)
 }
 
-var blockScalarHeader = regexp.MustCompile(`^[|>]([1-9]?[+-]?|[+-][1-9])$`)
+type blockScalarHeaderMatcher struct{}
+
+func (blockScalarHeaderMatcher) MatchString(s string) bool {
+	if len(s) == 0 || (s[0] != '|' && s[0] != '>') {
+		return false
+	}
+	switch len(s) {
+	case 1:
+		return true
+	case 2:
+		return isYAMLIndent(s[1]) || isYAMLChomp(s[1])
+	case 3:
+		return (isYAMLIndent(s[1]) && isYAMLChomp(s[2])) || (isYAMLChomp(s[1]) && isYAMLIndent(s[2]))
+	}
+	return false
+}
+
+func isYAMLIndent(c byte) bool { return c >= '1' && c <= '9' }
+func isYAMLChomp(c byte) bool  { return c == '+' || c == '-' }
+
+var blockScalarHeader blockScalarHeaderMatcher
 
 func parseScalar(raw string, line, column, depth int) (*Node, error) {
 	if depth >= maxNestingDepth {

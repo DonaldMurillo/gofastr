@@ -3,6 +3,7 @@ package ui
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -48,22 +49,24 @@ type TimelineConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var timelineClasses = headless.Classes{
-	headless.PartRoot:         "fui-timeline",
-	headless.PartTimelineItem: "fui-timeline__item",
-	headless.PartTimelineMark: "fui-timeline__dot",
-	headless.PartTimelineHead: "fui-timeline__header",
-	headless.PartTimelineMeta: "fui-timeline__meta",
-	headless.PartTimelineTime: "fui-timeline__meta",
-	headless.PartTimelineBody: "fui-timeline__content",
-	headless.PartTitle:        "fui-timeline__title",
-	headless.PartDesc:         "fui-timeline__detail",
+var timelineClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:         "fui-timeline",
+		headless.PartTimelineItem: "fui-timeline__item",
+		headless.PartTimelineMark: "fui-timeline__dot",
+		headless.PartTimelineHead: "fui-timeline__header",
+		headless.PartTimelineMeta: "fui-timeline__meta",
+		headless.PartTimelineTime: "fui-timeline__meta",
+		headless.PartTimelineBody: "fui-timeline__content",
+		headless.PartTitle:        "fui-timeline__title",
+		headless.PartDesc:         "fui-timeline__detail",
 
-	headless.Part("timeline-mark--success"): "fui-timeline__dot--success",
-	headless.Part("timeline-mark--warn"):    "fui-timeline__dot--warn",
-	headless.Part("timeline-mark--danger"):  "fui-timeline__dot--danger",
-	headless.Part("timeline-mark--info"):    "fui-timeline__dot--info",
-}
+		headless.Part("timeline-mark--success"): "fui-timeline__dot--success",
+		headless.Part("timeline-mark--warn"):    "fui-timeline__dot--warn",
+		headless.Part("timeline-mark--danger"):  "fui-timeline__dot--danger",
+		headless.Part("timeline-mark--info"):    "fui-timeline__dot--info",
+	}
+}}
 
 // Timeline renders events as an ordered list on a vertical rail, on
 // headless.Timeline. It panics on no events or an unknown Variant.
@@ -115,10 +118,10 @@ func Timeline(cfg TimelineConfig) render.HTML {
 		ID:     cfg.ID,
 		Events: events,
 		Parts:  parts,
-	}, timelineClasses))
+	}, timelineClasses.get()))
 }
 
-var timelineStyle = registry.RegisterStyle("ui-timeline", timelineCSS)
+var timelineStyle = registry.LazyStyle{Name: "ui-timeline", CSS: timelineCSS}
 
 func timelineCSS(_ style.Theme) string {
 	return staticCSS("timeline.css")

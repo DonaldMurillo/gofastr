@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
@@ -27,6 +28,7 @@ type AgentReadyConfig struct {
 	Summary            string           // the /llms.txt lede and the card's description fallback
 	Sections           []LLMsTxtSection // nil links /llm-pages.md when WithPublicLLMMD is on
 	FullText           string           // served verbatim at /llms-full.txt
+	FullTextFunc       func() string    // lazy alternative to FullText; built once on first /llms-full.txt request
 	AgentCard          *AgentCardConfig // nil derives a card from Title and Summary
 	AllowAIBots        *bool            // adds an allow or deny robots.txt block for AI crawlers
 	ContentSignals     string           // a robots.txt Content-Signal value, e.g. "ai-train=no"
@@ -104,8 +106,28 @@ type AgentSecurityScheme map[string]any
 // WithMarkdownNegotiation, WithAgentLinkHeaders) in either order; a field
 // the bundle sets wins.
 func WithAgentReady(cfg AgentReadyConfig) Option {
-	ar := &agentReadyConfig{baseURL: cfg.BaseURL}
+	ar := buildAgentReadyConfig(cfg)
+	return func(ds *UIHost) {
+		if ar.isEmpty() {
+			return
+		}
+		if ds.agentReady == nil {
+			ds.agentReady = &agentReadyConfig{}
+		}
+		mergeAgentReadyConfig(ds.agentReady, ar, cfg)
+		ds.enableAgentReady()
+	}
+}
 
+func buildAgentReadyConfig(cfg AgentReadyConfig) *agentReadyConfig {
+	ar := &agentReadyConfig{
+		baseURL:        cfg.BaseURL,
+		openAPI:        cfg.OpenAPIEndpoint,
+		fullTxt:        cfg.FullText,
+		fullTxtFn:      cfg.FullTextFunc,
+		contentSignals: cfg.ContentSignals,
+		linkHeaders:    true,
+	}
 	if cfg.Title != "" || cfg.Summary != "" || cfg.Sections != nil || cfg.WhenToUse != "" || cfg.CLI != nil {
 		ar.llms = &llmsCfg{
 			title:     cfg.Title,
@@ -115,74 +137,60 @@ func WithAgentReady(cfg AgentReadyConfig) Option {
 			cli:       cfg.CLI,
 		}
 	}
-
-	switch {
-	case cfg.AgentCard != nil:
+	if cfg.AgentCard != nil {
 		ar.card = cfg.AgentCard
-	case cfg.Title != "":
+	} else if cfg.Title != "" {
 		ar.card = &AgentCardConfig{Name: cfg.Title, Description: cfg.Summary}
 	}
-
 	if cfg.AllowAIBots != nil {
 		b := *cfg.AllowAIBots
 		ar.allowAIBots = &b
 	}
-
-	lh := true
 	if cfg.LinkHeaders != nil {
-		lh = *cfg.LinkHeaders
+		ar.linkHeaders = *cfg.LinkHeaders
 	}
-	ar.linkHeaders = lh
-
 	if cfg.ContentNegotiation != nil {
 		ar.contentNeg = *cfg.ContentNegotiation
 	}
+	return ar
+}
 
-	ar.openAPI = cfg.OpenAPIEndpoint
-	ar.fullTxt = cfg.FullText
-	ar.contentSignals = cfg.ContentSignals
+func (c *agentReadyConfig) isEmpty() bool {
+	return c.llms == nil && c.card == nil && c.allowAIBots == nil &&
+		c.baseURL == "" && !c.contentNeg && c.openAPI == "" && c.contentSignals == "" &&
+		c.fullTxt == "" && c.fullTxtFn == nil
+}
 
-	return func(ds *UIHost) {
-		if ar.llms == nil && ar.card == nil && ar.allowAIBots == nil &&
-			ar.baseURL == "" && !ar.contentNeg && ar.openAPI == "" && ar.contentSignals == "" &&
-			ar.fullTxt == "" {
-			return
-		}
-		cur := ds.agentReady
-		if cur == nil {
-			cur = &agentReadyConfig{}
-		}
-		if ar.baseURL != "" {
-			cur.baseURL = ar.baseURL
-		}
-		if ar.llms != nil {
-			cur.llms = mergeLLMsCfg(cur.llms, ar.llms)
-		}
-		if ar.card != nil {
-			cur.card = mergeAgentCardCfg(cur.card, ar.card)
-		}
-		if ar.allowAIBots != nil {
-			cur.allowAIBots = ar.allowAIBots
-		}
-		if cfg.LinkHeaders != nil {
-			cur.linkHeaders = *cfg.LinkHeaders
-		} else {
-			cur.linkHeaders = cur.linkHeaders || ar.linkHeaders
-		}
-		if cfg.ContentNegotiation != nil {
-			cur.contentNeg = *cfg.ContentNegotiation
-		}
-		if ar.openAPI != "" {
-			cur.openAPI = ar.openAPI
-		}
-		if ar.contentSignals != "" {
-			cur.contentSignals = ar.contentSignals
-		}
-		if ar.fullTxt != "" {
-			cur.fullTxt = ar.fullTxt
-		}
-		ds.agentReady = cur
+func mergeAgentReadyConfig(cur, ar *agentReadyConfig, cfg AgentReadyConfig) {
+	cur.baseURL = cmp.Or(ar.baseURL, cur.baseURL)
+	cur.openAPI = cmp.Or(ar.openAPI, cur.openAPI)
+	cur.contentSignals = cmp.Or(ar.contentSignals, cur.contentSignals)
+	if ar.llms != nil {
+		cur.llms = mergeLLMsCfg(cur.llms, ar.llms)
 	}
+	if ar.card != nil {
+		cur.card = mergeAgentCardCfg(cur.card, ar.card)
+	}
+	if ar.allowAIBots != nil {
+		cur.allowAIBots = ar.allowAIBots
+	}
+	if cfg.LinkHeaders != nil {
+		cur.linkHeaders = *cfg.LinkHeaders
+	} else {
+		cur.linkHeaders = cur.linkHeaders || ar.linkHeaders
+	}
+	if cfg.ContentNegotiation != nil {
+		cur.contentNeg = *cfg.ContentNegotiation
+	}
+	if ar.fullTxt != "" || ar.fullTxtFn != nil {
+		cur.fullTxt, cur.fullTxtFn = ar.fullTxt, ar.fullTxtFn
+	}
+}
+
+func (ds *UIHost) enableAgentReady() {
+	ds.mountAgentReadyFn = ds.mountAgentReady
+	ds.writeAgentLinksFn = ds.writeAgentLinkHeaders
+	ds.serveMarkdownPageFn = ds.serveMarkdownForPage
 }
 
 func mergeLLMsCfg(previous, next *llmsCfg) *llmsCfg {
@@ -238,6 +246,7 @@ func WithLLMsTxt(title, summary string, sections []LLMsTxtSection) Option {
 			ds.agentReady = &agentReadyConfig{}
 		}
 		ds.agentReady.llms = &llmsCfg{title: title, summary: summary, sections: sections}
+		ds.enableAgentReady()
 	}
 }
 
@@ -248,6 +257,8 @@ func WithLLMsFullTxt(content string) Option {
 			ds.agentReady = &agentReadyConfig{}
 		}
 		ds.agentReady.fullTxt = content
+		ds.agentReady.fullTxtFn = nil
+		ds.enableAgentReady()
 	}
 }
 
@@ -259,6 +270,7 @@ func WithAgentCard(cfg AgentCardConfig) Option {
 		}
 		cc := cfg
 		ds.agentReady.card = &cc
+		ds.enableAgentReady()
 	}
 }
 
@@ -270,6 +282,7 @@ func WithMarkdownNegotiation() Option {
 			ds.agentReady = &agentReadyConfig{}
 		}
 		ds.agentReady.contentNeg = true
+		ds.enableAgentReady()
 	}
 }
 
@@ -281,6 +294,7 @@ func WithAgentLinkHeaders() Option {
 			ds.agentReady = &agentReadyConfig{}
 		}
 		ds.agentReady.linkHeaders = true
+		ds.enableAgentReady()
 	}
 }
 
@@ -300,7 +314,22 @@ type agentReadyConfig struct {
 	openAPI        string
 	contentSignals string
 	fullTxt        string
+	fullTxtFn      func() string
+	fullTxtOnce    sync.Once
 	signing        *agentCardSigning
+}
+
+func (c *agentReadyConfig) hasFullText() bool {
+	return c.fullTxt != "" || c.fullTxtFn != nil
+}
+
+func (c *agentReadyConfig) resolveFullText() string {
+	if c.fullTxtFn != nil {
+		c.fullTxtOnce.Do(func() {
+			c.fullTxt = c.fullTxtFn()
+		})
+	}
+	return c.fullTxt
 }
 
 type llmsCfg struct {
@@ -318,7 +347,7 @@ func (ds *UIHost) mountAgentReady(r *router.Router) {
 	if ds.agentReady.llms != nil {
 		r.Get("/llms.txt", http.HandlerFunc(ds.handleLLMsTxt))
 	}
-	if ds.agentReady.fullTxt != "" {
+	if ds.agentReady.hasFullText() {
 		r.Get("/llms-full.txt", http.HandlerFunc(ds.handleLLMsFullTxt))
 	}
 	if ds.agentReady.card != nil {
@@ -357,7 +386,7 @@ func (ds *UIHost) handleLLMsTxt(w http.ResponseWriter, req *http.Request) {
 }
 
 func (ds *UIHost) handleLLMsFullTxt(w http.ResponseWriter, req *http.Request) {
-	full := ds.agentReady.fullTxt
+	full := ds.agentReady.resolveFullText()
 	if full == "" {
 		http.NotFound(w, req)
 		return

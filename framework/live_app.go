@@ -80,7 +80,7 @@ func (a *App) buildLive() {
 		h.SetWindow(a.live.minWindow, a.live.maxWindow)
 	}
 	a.live.hub = h
-	a.live.handle = livehub.NewLive(h).(*live.Live)
+	a.live.handle = live.NewFromHub(h)
 	var s changesink.Sink = h
 	a.live.sink.Store(&s)
 	if a.fanout != nil {

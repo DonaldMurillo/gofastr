@@ -438,7 +438,7 @@ func TestSearchPageOffsetsAndCounts(t *testing.T) {
 func TestCappedTextEndsOnWord(t *testing.T) {
 	text := strings.Repeat("walrus ", 400) // 2800 runes
 	idx := Build([]Page{{URL: "/w", Title: "W", Sections: []Section{{Text: text}}}})
-	kept := idx.pages[0].Sections[0].Text
+	kept := idx.page(0).Sections[0].Text
 	if !strings.HasSuffix(kept, "walrus…") {
 		t.Errorf("kept text ends %q, want a whole word and …", kept[len(kept)-12:])
 	}

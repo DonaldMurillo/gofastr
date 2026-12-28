@@ -40,7 +40,6 @@ func newMailQueue(name string) *mailQueue {
 		name:    name,
 		timeout: mailSendTimeout,
 		workers: mailQueueWorkers,
-		queue:   make(chan mailJob, mailQueueCapacity),
 	}
 }
 
@@ -54,6 +53,7 @@ func (q *mailQueue) enqueue(requestCtx context.Context, to string, send func(ctx
 	}
 	if !q.started {
 		q.started = true
+		q.queue = make(chan mailJob, mailQueueCapacity)
 		q.ctx, q.cancel = context.WithCancel(context.Background())
 		for range q.workers {
 			q.wg.Add(1)

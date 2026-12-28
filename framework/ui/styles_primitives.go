@@ -9,16 +9,16 @@ import (
 )
 
 var (
-	layoutStyle      = registry.RegisterStyle("ui-layout", layoutCSS)
-	stickyStyle      = registry.RegisterStyle("ui-sticky", stickyCSS)
-	aspectRatioStyle = registry.RegisterStyle("ui-aspect-ratio", aspectRatioCSS)
-	cardStyle        = registry.RegisterStyle("ui-card", cardCSS)
-	imageStyle       = registry.RegisterStyle("ui-image", imageCSS)
-	toggleStyle      = registry.RegisterStyle("ui-toggle", toggleCSS)
-	tooltipStyle     = registry.RegisterStyle("ui-tooltip", tooltipCSS)
-	tagStyle         = registry.RegisterStyle("ui-tag", tagCSS)
-	spinnerStyle     = registry.RegisterStyle("ui-spinner", spinnerCSS)
-	dividerStyle     = registry.RegisterStyle("ui-divider", dividerCSS)
+	layoutStyle      = registry.LazyStyle{Name: "ui-layout", CSS: layoutCSS}
+	stickyStyle      = registry.LazyStyle{Name: "ui-sticky", CSS: stickyCSS}
+	aspectRatioStyle = registry.LazyStyle{Name: "ui-aspect-ratio", CSS: aspectRatioCSS}
+	cardStyle        = registry.LazyStyle{Name: "ui-card", CSS: cardCSS}
+	imageStyle       = registry.LazyStyle{Name: "ui-image", CSS: imageCSS}
+	toggleStyle      = registry.LazyStyle{Name: "ui-toggle", CSS: toggleCSS}
+	tooltipStyle     = registry.LazyStyle{Name: "ui-tooltip", CSS: tooltipCSS}
+	tagStyle         = registry.LazyStyle{Name: "ui-tag", CSS: tagCSS}
+	spinnerStyle     = registry.LazyStyle{Name: "ui-spinner", CSS: spinnerCSS}
+	dividerStyle     = registry.LazyStyle{Name: "ui-divider", CSS: dividerCSS}
 )
 
 func gridMinStepsCSS() string {

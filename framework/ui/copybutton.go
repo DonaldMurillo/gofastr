@@ -5,6 +5,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -54,15 +55,17 @@ type CopyButtonConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var copyButtonClasses = headless.Classes{
-	headless.PartRoot:       "fui-copy-btn-wrap",
-	headless.PartControl:    "fui-copy-btn",
-	headless.PartIcon:       "fui-copy-btn__icon",
-	headless.PartLabel:      "fui-copy-btn__label",
-	headless.PartCopyCopied: "fui-copy-btn__copied",
-	headless.PartCopyFailed: "fui-copy-btn__failed",
-	headless.PartStatus:     "fui-visually-hidden",
-}
+var copyButtonClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:       "fui-copy-btn-wrap",
+		headless.PartControl:    "fui-copy-btn",
+		headless.PartIcon:       "fui-copy-btn__icon",
+		headless.PartLabel:      "fui-copy-btn__label",
+		headless.PartCopyCopied: "fui-copy-btn__copied",
+		headless.PartCopyFailed: "fui-copy-btn__failed",
+		headless.PartStatus:     "fui-visually-hidden",
+	}
+}}
 
 // CopyButton renders the button.
 func CopyButton(cfg CopyButtonConfig) render.HTML {
@@ -73,7 +76,7 @@ func CopyButton(cfg CopyButtonConfig) render.HTML {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	strings := StringsFor(ctx)
+	strings := stringsForReadOnly(ctx)
 	title := ""
 	if cfg.Tile {
 		title = cfg.Label
@@ -106,7 +109,7 @@ func CopyButton(cfg CopyButtonConfig) render.HTML {
 		ExtraAttrs:     html.SafeExtraAttrs(cfg.ExtraAttrs),
 		Parts:          copyButtonParts(cfg),
 		Strings:        strings,
-	}, copyButtonClasses))
+	}, copyButtonClasses.get()))
 }
 
 func copyButtonIcon(cfg CopyButtonConfig) render.HTML {
@@ -152,7 +155,7 @@ func copyButtonParts(cfg CopyButtonConfig) headless.Parts {
 	return headless.Parts{Attrs: attrs}
 }
 
-var copyButtonStyle = registry.RegisterStyle("ui-copy-btn", copyButtonCSS)
+var copyButtonStyle = registry.LazyStyle{Name: "ui-copy-btn", CSS: copyButtonCSS}
 
 func copyButtonCSS(_ style.Theme) string {
 	return staticCSS("copyButton.css")

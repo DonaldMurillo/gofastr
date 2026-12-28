@@ -193,7 +193,7 @@ func serveSectionMenu(t *testing.T, menu func(r *http.Request) SectionMenuConfig
 	if !ok {
 		t.Fatal("activelink module not embedded")
 	}
-	css := kitCSS(sectionMenuStyle)
+	css := kitCSS(&sectionMenuStyle)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/__menu-runtime.js" {
 			w.Header().Set("Content-Type", "application/javascript")

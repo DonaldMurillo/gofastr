@@ -11,6 +11,7 @@ import (
 // ui-headless.md lists every headless primitive and every headless runtime
 // module by name.
 func TestHeadlessPageListsEveryPrimitiveAndModule(t *testing.T) {
+	headless.EnsureRegistered()
 	body, err := Get("ui-headless")
 	if err != nil {
 		t.Fatal(err)

@@ -5,6 +5,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -38,17 +39,19 @@ type RepeaterConfig struct {
 	Ctx context.Context
 }
 
-var repeaterClasses = headless.Classes{
-	headless.PartRoot:           "fui-repeater",
-	headless.PartLabel:          "fui-repeater__label",
-	headless.PartRepeaterItems:  "fui-repeater__items",
-	headless.PartRepeaterItem:   "fui-repeater__item",
-	headless.PartRepeaterFields: "fui-repeater__item-fields",
-	headless.PartActions:        "fui-repeater__item-actions",
-	headless.PartDismiss:        buttonClassTokens(ButtonGhost, ButtonSizeDefault) + " fui-repeater__remove",
-	headless.PartRepeaterAdd:    buttonClassTokens(ButtonSecondary, ButtonSizeDefault) + " fui-repeater__add",
-	headless.PartStatus:         "fui-visually-hidden",
-}
+var repeaterClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:           "fui-repeater",
+		headless.PartLabel:          "fui-repeater__label",
+		headless.PartRepeaterItems:  "fui-repeater__items",
+		headless.PartRepeaterItem:   "fui-repeater__item",
+		headless.PartRepeaterFields: "fui-repeater__item-fields",
+		headless.PartActions:        "fui-repeater__item-actions",
+		headless.PartDismiss:        buttonClassTokens(ButtonGhost, ButtonSizeDefault) + " fui-repeater__remove",
+		headless.PartRepeaterAdd:    buttonClassTokens(ButtonSecondary, ButtonSizeDefault) + " fui-repeater__add",
+		headless.PartStatus:         "fui-visually-hidden",
+	}
+}}
 
 func repeaterFields(item render.HTML) []render.HTML {
 	if item == "" {
@@ -73,9 +76,9 @@ func buildRepeaterItems(cfg RepeaterConfig) []headless.RepeaterItem {
 
 func resolveRepeaterClasses(addIconOnly, removeIconOnly bool) headless.Classes {
 	if !addIconOnly && !removeIconOnly {
-		return repeaterClasses
+		return repeaterClasses.get()
 	}
-	classes := cloneClasses(repeaterClasses)
+	classes := cloneClasses(repeaterClasses.get())
 	if addIconOnly {
 		classes[headless.PartRepeaterAdd] += " fui-button--icon-only"
 	}
@@ -126,11 +129,11 @@ func Repeater(cfg RepeaterConfig) render.HTML {
 		ID:            id,
 		ExtraAttrs:    headless.Safe(cfg.ExtraAttrs, "class", "id", "role", "aria-label"),
 		Parts:         rootClassParts(cfg.Class),
-		Strings:       StringsFor(ctx),
+		Strings:       stringsForReadOnly(ctx),
 	}, resolveRepeaterClasses(cfg.AddIconOnly, cfg.RemoveIconOnly)))
 }
 
-var repeaterStyle = registry.RegisterStyle("ui-repeater", repeaterCSS)
+var repeaterStyle = registry.LazyStyle{Name: "ui-repeater", CSS: repeaterCSS}
 
 func repeaterCSS(t style.Theme) string {
 	return staticCSS("repeater.css")

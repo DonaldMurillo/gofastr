@@ -48,7 +48,7 @@ func Breadcrumbs(p BreadcrumbsProps, s Classes) render.HTML {
 	if len(p.Items) == 0 {
 		panic("headless: Breadcrumbs requires Items — an empty trail is a navigation landmark that names nothing; render nothing at all instead")
 	}
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	for i, it := range p.Items {
 		checkLabel("Breadcrumb "+strconv.Itoa(i), "Text", it.Text)
 	}

@@ -264,6 +264,10 @@ type dashIslandPusher interface {
 // broadcasts identical HTML to every viewer (AuthorizeTopic gates the join,
 // not the payload). See docs/live-dashboards "Tenant isolation".
 func (s *liveDashState) pushAll(push dashIslandPusher) {
+	sessions := push.PresenceSessions(liveDashTopic)
+	if len(sessions) == 0 {
+		return
+	}
 	snap := s.snapshot()
 	islands := []struct {
 		id string
@@ -275,7 +279,7 @@ func (s *liveDashState) pushAll(push dashIslandPusher) {
 	}
 	for _, isl := range islands {
 		update := island.IslandUpdate{IslandID: isl.id, HTML: string(isl.h)}
-		for _, sid := range push.PresenceSessions(liveDashTopic) {
+		for _, sid := range sessions {
 			push.PushUpdate(update, sid)
 		}
 	}

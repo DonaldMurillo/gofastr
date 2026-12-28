@@ -6,6 +6,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -40,6 +41,7 @@ type FileUploadConfig struct {
 
 // FileUpload renders a drag-drop file picker whose zone is a label for the real file input.
 func FileUpload(cfg FileUploadConfig) render.HTML {
+	headless.EnsureValidityRegistered()
 	if cfg.Name == "" {
 		panic("ui: FileUpload requires Name")
 	}
@@ -72,14 +74,14 @@ func FileUpload(cfg FileUploadConfig) render.HTML {
 		Required:  cfg.Required,
 		Disabled:  cfg.Disabled,
 		Invalid:   cfg.Error != "",
-		Strings:   StringsFor(ctx),
+		Strings:   stringsForReadOnly(ctx),
 		DescribedBy: func() string {
 			if cfg.Error != "" {
 				return id + "-error"
 			}
 			return ""
 		}(),
-	}, uploadClasses)
+	}, uploadClasses.get())
 	children := []render.HTML{headless.Own(field)}
 	if cfg.Error != "" {
 		children = append(children, render.Tag("p", html.Attrs{
@@ -122,7 +124,7 @@ func uploadHelpText(cfg FileUploadConfig) string {
 	return strings.Join(bits, " · ")
 }
 
-var fileUploadStyle = registry.RegisterStyle("ui-fileupload", fileUploadCSS)
+var fileUploadStyle = registry.LazyStyle{Name: "ui-fileupload", CSS: fileUploadCSS}
 
 func fileUploadCSS(_ style.Theme) string {
 	return staticCSS("fileUpload.css")

@@ -8,10 +8,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"regexp"
 	"strconv"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/docs"
@@ -79,7 +79,7 @@ func llmsFullText() string {
 	return b.String()
 }
 
-var siblingDocLink = regexp.MustCompile(`\]\(([a-z0-9][a-z0-9-]*)\.md(#[^)\s]*)?\)`)
+var siblingDocLink = lazyre.Pattern{Expr: `\]\(([a-z0-9][a-z0-9-]*)\.md(#[^)\s]*)?\)`}
 
 func siblingLinksUnderDocs(md []byte, served map[string]bool) []byte {
 	return siblingDocLink.ReplaceAllFunc(md, func(m []byte) []byte {
@@ -150,7 +150,7 @@ func (e *llmsExport) ExportFiles(ctx context.Context) (map[string][]byte, error)
 	return files, nil
 }
 
-var rootRelativeLink = regexp.MustCompile(`\]\((/[^)\s]*)\)`)
+var rootRelativeLink = lazyre.Pattern{Expr: `\]\((/[^)\s]*)\)`}
 
 func rewriteRootRelativeLinks(md []byte, prefix, rootDest string) []byte {
 	return rootRelativeLink.ReplaceAllFunc(md, func(m []byte) []byte {
@@ -171,7 +171,7 @@ func exportedDocMarkdown(md []byte) []byte {
 	})
 }
 
-var repoRelativeLink = regexp.MustCompile(`\]\((\.\./[^)\s]*)\)`)
+var repoRelativeLink = lazyre.Pattern{Expr: `\]\((\.\./[^)\s]*)\)`}
 
 func repoRelativeLinksToGitHub(md []byte) []byte {
 	return rewriteOutsideFences(md, repoRelativeLinksToGitHubRaw)

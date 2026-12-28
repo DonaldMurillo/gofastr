@@ -47,10 +47,47 @@ func jsStripComments(src string) string {
 	return jsLineComment.ReplaceAllString(jsBlockComment.ReplaceAllString(src, " "), " ")
 }
 
-// moduleSources is every behaviour module source this package
-// registers, one entry per RegisterBehavior. The gates read them all:
-// a hook may be declared by one component and bound by any module in
-var moduleSources = []string{behaviorJS, controlsJS, collectionsJS, wizardJS, feedbackJS, copyJS, uploadJS, readyJS, navigationJS, whenJS, railJS, tocJS, disclosureJS, menuJS, comboboxJS, tabsJS, carouselJS, panehostJS, sidebarJS, treeJS, sortablelistJS, sortabledragJS, multiselectJS, leaveguardJS, carryJS, bellJS, selectionCopyJS, datepickerJS, validityJS, tooltipJS, toolbarJS, otpJS, resizableJS, fullscreenJS, overlayJS}
+var (
+	behaviorJS    = behaviorsFS.MustString("behavior.js")
+	controlsJS    = behaviorsFS.MustString("controls.js")
+	collectionsJS = behaviorsFS.MustString("collections.js")
+	wizardJS      = behaviorsFS.MustString("wizard.js")
+)
+
+var moduleSources = []string{
+	behaviorJS, controlsJS, collectionsJS, wizardJS,
+	behaviorsFS.MustString("feedback.js"),
+	behaviorsFS.MustString("copy.js"),
+	behaviorsFS.MustString("upload.js"),
+	behaviorsFS.MustString("ready.js"),
+	behaviorsFS.MustString("navigation.js"),
+	behaviorsFS.MustString("when.js"),
+	behaviorsFS.MustString("rail.js"),
+	behaviorsFS.MustString("toc.js"),
+	behaviorsFS.MustString("disclosure.js"),
+	behaviorsFS.MustString("menu.js"),
+	behaviorsFS.MustString("combobox.js"),
+	behaviorsFS.MustString("tabs.js"),
+	behaviorsFS.MustString("carousel.js"),
+	behaviorsFS.MustString("panehost.js"),
+	behaviorsFS.MustString("sidebar.js"),
+	behaviorsFS.MustString("tree.js"),
+	behaviorsFS.MustString("sortablelist.js"),
+	behaviorsFS.MustString("sortabledrag.js"),
+	behaviorsFS.MustString("multiselect.js"),
+	behaviorsFS.MustString("leaveguard.js"),
+	behaviorsFS.MustString("carry.js"),
+	behaviorsFS.MustString("bell.js"),
+	behaviorsFS.MustString("selectioncopy.js"),
+	behaviorsFS.MustString("datepicker.js"),
+	behaviorsFS.MustString("validity.js"),
+	behaviorsFS.MustString("tooltip.js"),
+	behaviorsFS.MustString("toolbar.js"),
+	behaviorsFS.MustString("otp.js"),
+	behaviorsFS.MustString("resizable.js"),
+	behaviorsFS.MustString("fullscreen.js"),
+	behaviorsFS.MustString("overlay.js"),
+}
 
 // others' hooks unbound. The list grows as the package registers
 // more modules (headless-controls, headless-collections,

@@ -14,6 +14,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
 // Host is one app's view of its entities; App.EntityUI implements it.
@@ -65,6 +66,7 @@ type UI struct {
 // built-in tab or action key, an action with no Run, a Kind with neither
 // Input nor Cell, and Jobs on a Host that is not a BulkHost.
 func New(h Host, ext Extensions) (*UI, error) {
+	ui.EnsureCoreRegistered()
 	if h == nil {
 		return nil, fmt.Errorf("entityui: New needs a Host")
 	}

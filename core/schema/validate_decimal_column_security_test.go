@@ -146,6 +146,8 @@ func TestDecimalColumn(t *testing.T) {
 		{"", 19, 4, true},
 		{"NUMERIC(10,2)", 10, 2, true},
 		{" Decimal ( 8 ) ", 8, 0, true},
+		{"\tNUMERIC\n( 8 ,\r2\f)", 8, 2, true},
+		{"NUMERIC(8,2)\v", 0, 0, false},
 		{"NUMERIC", 0, 0, false},
 		{"NUMERIC(3,5)", 0, 0, false},
 		{"NUMERIC(0)", 0, 0, false},

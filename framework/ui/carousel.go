@@ -6,6 +6,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -105,13 +106,13 @@ func Carousel(cfg CarouselConfig) render.HTML {
 		NoArrows:       cfg.NoArrows,
 		ID:             id,
 		ExtraAttrs:     headless.Safe(cfg.ExtraAttrs, "class", "role", "aria-roledescription", "aria-label"),
-		Strings:        StringsFor(ctx),
+		Strings:        stringsForReadOnly(ctx),
 		Ctx:            ctx,
 	}, classes)
 	return carouselStyle.WrapHTML(out)
 }
 
-var carouselStyle = registry.RegisterStyle("ui-carousel", carouselCSS)
+var carouselStyle = registry.LazyStyle{Name: "ui-carousel", CSS: carouselCSS}
 
 func carouselCSS(_ style.Theme) string {
 	return staticCSS("carousel.css") + inlineScrollEdgesCSS(`[data-cui-comp="ui-carousel"] .fui-carousel__track`)

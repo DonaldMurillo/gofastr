@@ -354,7 +354,7 @@ func rowKey(row map[string]any, col string) (string, bool) {
 	return valueString(v), true
 }
 
-var timestampLayouts = []string{schema.TimestampLayout, time.RFC3339Nano, "2006-01-02 15:04:05.999999999-07:00", "2006-01-02 15:04:05.999999999", "2006-01-02T15:04:05.999999999"}
+var timestampLayouts = [...]string{schema.TimestampLayout, time.RFC3339Nano, "2006-01-02 15:04:05.999999999-07:00", "2006-01-02 15:04:05.999999999", "2006-01-02T15:04:05.999999999"}
 
 // Version is a record of entity's version (live/version-prefers-the-declared-column).
 func (h *Hub) Version(entity string, row map[string]any) string {

@@ -101,8 +101,9 @@ type DatePickerProps struct {
 // DatePicker renders the native input (or the range's two), the
 // calendar for the shown month, and its status region.
 func DatePicker(p DatePickerProps, s Classes) render.HTML {
+	ensureDatePickerBehavior()
 	p.check()
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	b := p.Parts.Box(s)
 
 	rootAttrs := Safe(p.ExtraAttrs, "role")
@@ -146,7 +147,7 @@ func DatePicker(p DatePickerProps, s Classes) render.HTML {
 // endpoint's answer; Month is the MonthParam query value.
 func DatePickerMonth(p DatePickerProps, s Classes) render.HTML {
 	p.check()
-	return datePickerMonth(p.Parts.Box(s), p, p.Strings.Resolve())
+	return datePickerMonth(p.Parts.Box(s), p, p.Strings.readOnly())
 }
 
 func datePickerInput(b Box, p DatePickerProps, id, name, value, label, which string, c *FieldControl) render.HTML {

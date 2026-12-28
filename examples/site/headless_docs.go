@@ -924,13 +924,20 @@ func (s *HeadlessPrimitiveScreen) previewHeadingAndDesc(live render.HTML) (headi
 	}
 }
 
-func (s *HeadlessPrimitiveScreen) previewSection() render.HTML {
+func (s *HeadlessPrimitiveScreen) previewSection(ctx context.Context) render.HTML {
+	guide := headlessGuides[s.Spec.Name]
+	if sitesearch.Indexing(ctx) && guide.Demo != nil && guide.StyledDemo {
+		heading, desc := s.previewHeadingAndDesc("")
+		return ui.Section(ui.SectionConfig{ID: "preview", Heading: heading, Description: desc, Compact: true})
+	}
 	live := s.previewHTML()
 	if live == "" {
 		return ""
 	}
-	guide := headlessGuides[s.Spec.Name]
 	heading, desc := s.previewHeadingAndDesc(live)
+	if sitesearch.Indexing(ctx) {
+		return ui.Section(ui.SectionConfig{ID: "preview", Heading: heading, Description: desc, Compact: true})
+	}
 	content := live
 	if guide.Demo != nil {
 		content = headlesspreview.Wrap(live)
@@ -980,14 +987,14 @@ func (s *HeadlessPrimitiveScreen) RenderCtx(ctx context.Context) render.HTML {
 		}),
 	})
 	blocks := []render.HTML{head}
-	if preview := s.previewSection(); preview != "" {
+	if preview := s.previewSection(ctx); preview != "" {
 		blocks = append(blocks, preview)
 	}
 	blocks = append(blocks,
-		s.usageSection(),
+		s.usageSection(ctx),
 		s.anatomySection(),
 	)
-	if markup := s.markupSection(); markup != "" {
+	if markup := s.markupSection(ctx); markup != "" {
 		blocks = append(blocks, markup)
 	}
 	if styled := s.styledSection(); styled != "" {
@@ -997,9 +1004,20 @@ func (s *HeadlessPrimitiveScreen) RenderCtx(ctx context.Context) render.HTML {
 	return ui.Stack(ui.StackConfig{Gap: ui.Gap2XL, Class: docpage.Style.Catalog()}, blocks...)
 }
 
-func (s *HeadlessPrimitiveScreen) usageSection() render.HTML {
+func (s *HeadlessPrimitiveScreen) usageSection(ctx context.Context) render.HTML {
 	guide := headlessGuides[s.Spec.Name]
 	desc := guide.Description
+	if len(guide.Source) == 0 {
+		desc = "Pass a headless.Classes map to attach your stylesheet classes to each part, or pass nil to render pure semantic HTML with zero class attributes."
+	}
+	if sitesearch.Indexing(ctx) {
+		return ui.Section(ui.SectionConfig{
+			ID:          "usage",
+			Heading:     "Class map and usage",
+			Description: desc,
+			Compact:     true,
+		})
+	}
 	var code string
 	if len(guide.Source) > 0 {
 		var chunks []string
@@ -1012,7 +1030,6 @@ func (s *HeadlessPrimitiveScreen) usageSection() render.HTML {
 		}
 		code = strings.Join(chunks, "\n\n")
 	} else {
-		desc = "Pass a headless.Classes map to attach your stylesheet classes to each part, or pass nil to render pure semantic HTML with zero class attributes."
 		code = starterClassesCode(s.Spec)
 	}
 	parts := []render.HTML{
@@ -1068,13 +1085,22 @@ func (s *HeadlessPrimitiveScreen) anatomySection() render.HTML {
 	))
 }
 
-func (s *HeadlessPrimitiveScreen) markupSection() render.HTML {
+func (s *HeadlessPrimitiveScreen) markupSection(ctx context.Context) render.HTML {
 	if s.Spec.Cases == nil {
 		return ""
 	}
 	cases := s.Spec.Cases(headless.Kit{})
 	if len(cases) == 0 {
 		return ""
+	}
+	const desc = "Exact unstyled HTML emitted when headless.Classes is nil, showing the tags, ARIA attributes, and data-hui-* hooks your CSS and scripts can target."
+	if sitesearch.Indexing(ctx) {
+		return ui.Section(ui.SectionConfig{
+			ID:          "markup",
+			Heading:     "Rendered HTML",
+			Description: desc,
+			Compact:     true,
+		})
 	}
 	nodes := make([]render.HTML, 0, len(cases))
 	for i, c := range cases {
@@ -1104,7 +1130,7 @@ func (s *HeadlessPrimitiveScreen) markupSection() render.HTML {
 	return ui.Section(ui.SectionConfig{
 		ID:          "markup",
 		Heading:     "Rendered HTML",
-		Description: "Exact unstyled HTML emitted when headless.Classes is nil, showing the tags, ARIA attributes, and data-hui-* hooks your CSS and scripts can target.",
+		Description: desc,
 		Compact:     true,
 	}, ui.Stack(ui.StackConfig{Gap: ui.GapMD, ExtraAttrs: html.Attrs{sitesearch.IgnoreAttr: "true"}}, nodes...))
 }

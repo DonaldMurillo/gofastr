@@ -113,24 +113,26 @@ func Notification(cfg NotificationConfig) render.HTML {
 		ID:           cfg.ID,
 		ExtraAttrs:   headless.Safe(cfg.ExtraAttrs, "role", "aria-live"),
 		Parts:        parts,
-		Strings:      StringsFor(ctx),
-	}, notificationClasses))
+		Strings:      stringsForReadOnly(ctx),
+	}, notificationClasses.get()))
 }
 
-var notificationClasses = headless.Classes{
-	headless.PartRoot:          "fui-notification",
-	headless.PartToastToneWord: "fui-visually-hidden",
-	headless.PartIcon:          "fui-notification__icon",
-	headless.PartTitle:         "fui-notification__title",
-	headless.PartBody:          "fui-notification__body",
-	headless.PartDismiss:       "fui-notification__dismiss",
-	headless.PartToastAction:   "fui-notification__action",
+var notificationClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:          "fui-notification",
+		headless.PartToastToneWord: "fui-visually-hidden",
+		headless.PartIcon:          "fui-notification__icon",
+		headless.PartTitle:         "fui-notification__title",
+		headless.PartBody:          "fui-notification__body",
+		headless.PartDismiss:       "fui-notification__dismiss",
+		headless.PartToastAction:   "fui-notification__action",
 
-	"root--info":    "fui-notification--info",
-	"root--success": "fui-notification--success",
-	"root--warning": "fui-notification--warning",
-	"root--danger":  "fui-notification--danger",
-}
+		"root--info":    "fui-notification--info",
+		"root--success": "fui-notification--success",
+		"root--warning": "fui-notification--warning",
+		"root--danger":  "fui-notification--danger",
+	}
+}}
 
 func notificationGlyph(v StatusVariant) string {
 	switch v {

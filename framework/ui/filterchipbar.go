@@ -6,6 +6,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -123,7 +124,7 @@ func FilterChipBar(cfg FilterChipBarConfig) render.HTML {
 	return filterChipBarStyle.WrapHTML(render.Tag("div", flattenAttrs(wrapAttrs), items...))
 }
 
-var filterChipBarStyle = registry.RegisterStyle("ui-filter-bar", filterChipBarCSS)
+var filterChipBarStyle = registry.LazyStyle{Name: "ui-filter-bar", CSS: filterChipBarCSS}
 
 func filterChipBarCSS(_ style.Theme) string {
 	return staticCSS("filterChipBar.css")

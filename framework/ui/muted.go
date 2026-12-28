@@ -17,7 +17,7 @@ func EmptyValue() render.HTML {
 	return Muted(render.Text("—"))
 }
 
-var mutedStyle = registry.RegisterStyle("ui-muted", mutedCSS)
+var mutedStyle = registry.LazyStyle{Name: "ui-muted", CSS: mutedCSS}
 
 func mutedCSS(_ style.Theme) string {
 	return `[data-cui-comp="ui-muted"] { color: var(--color-text-muted, #52525B); }

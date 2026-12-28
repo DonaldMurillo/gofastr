@@ -22,25 +22,25 @@ func TestControlBordersMeetNonTextContrast(t *testing.T) {
 	t.Parallel()
 	th := theme.Default()
 	for _, c := range []struct {
-		style    *registry.Style
+		style    *registry.LazyStyle
 		selector string
 	}{
-		{toggleStyle, ".fui-choice__input {"},
-		{toggleStyle, ".fui-switch__input {"},
-		{formFieldStyle, ".fui-input {"},
-		{textAreaStyle, ".fui-textarea {"},
-		{selectStyle, ".fui-select {"},
-		{comboboxStyle, ".fui-combobox__input {"},
-		{inputGroupStyle, ".fui-input-group {"},
-		{multiselectStyle, `[data-cui-comp="ui-multiselect"] details {`},
-		{numberInputStyle, ".fui-number-input__row {"},
-		{passwordInputStyle, ".fui-password {"},
-		{searchInputStyle, ".fui-search {"},
-		{tagInputStyle, ".fui-tag-input__zone {"},
-		{colorFieldStyle, ".fui-color__text {"},
-		{colorPickerStyle, ".fui-color-picker__input {"},
-		{timePickerStyle, ".fui-time-picker__input {"},
-		{globalSearchStyle, ".fui-global-search__input {"},
+		{&toggleStyle, ".fui-choice__input {"},
+		{&toggleStyle, ".fui-switch__input {"},
+		{&formFieldStyle, ".fui-input {"},
+		{&textAreaStyle, ".fui-textarea {"},
+		{&selectStyle, ".fui-select {"},
+		{&comboboxStyle, ".fui-combobox__input {"},
+		{&inputGroupStyle, ".fui-input-group {"},
+		{&multiselectStyle, `[data-cui-comp="ui-multiselect"] details {`},
+		{&numberInputStyle, ".fui-number-input__row {"},
+		{&passwordInputStyle, ".fui-password {"},
+		{&searchInputStyle, ".fui-search {"},
+		{&tagInputStyle, ".fui-tag-input__zone {"},
+		{&colorFieldStyle, ".fui-color__text {"},
+		{&colorPickerStyle, ".fui-color-picker__input {"},
+		{&timePickerStyle, ".fui-time-picker__input {"},
+		{&globalSearchStyle, ".fui-global-search__input {"},
 	} {
 		css := c.style.Entry().CSSFor(th)
 		// The rule that draws the box opens a multi-line block; a text

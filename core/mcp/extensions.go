@@ -3,10 +3,10 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 )
 
-var extensionName = regexp.MustCompile(`^[A-Za-z]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z]([A-Za-z0-9-]*[A-Za-z0-9])?)*/[A-Za-z0-9]([A-Za-z0-9_.-]*[A-Za-z0-9])?$`)
+var extensionName = lazyre.Pattern{Expr: `^[A-Za-z]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z]([A-Za-z0-9-]*[A-Za-z0-9])?)*/[A-Za-z0-9]([A-Za-z0-9_.-]*[A-Za-z0-9])?$`}
 
 // RegisterExtension advertises a named extension capability in discovery and
 // initialization. Register during setup; duplicate names fail rather than

@@ -3,7 +3,6 @@ package livehub
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -14,8 +13,12 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
+type sentinelError string
+
+func (e sentinelError) Error() string { return string(e) }
+
 // ErrConflict is returned by a mutation whose version no longer matches.
-var ErrConflict = errors.New("live: version conflict")
+const ErrConflict sentinelError = "live: version conflict"
 
 // ChannelSpec is a registered channel.
 type ChannelSpec struct {
@@ -345,6 +348,3 @@ func validID(id string) bool {
 }
 
 func contains(list []string, s string) bool { return slices.Contains(list, s) }
-
-// NewLive wraps a hub in framework/live's handle; framework/live sets it.
-var NewLive func(*Hub) any

@@ -98,10 +98,8 @@ func Tag(p TagProps, s Classes) render.HTML {
 	if p.Label == "" {
 		panic("headless: Tag requires Label")
 	}
-	if p.Href != "" {
-		if urlsafe.CleanAnchor(p.Href) == "" {
-			panic("headless: Tag Href " + strconv.Quote(p.Href) + " is not a URL the anchor policy allows")
-		}
+	if p.Href != "" && urlsafe.CleanAnchor(p.Href) == "" {
+		panic("headless: Tag Href " + strconv.Quote(p.Href) + " is not a URL the anchor policy allows")
 	}
 	kids := []render.HTML{}
 	if p.Icon != "" {
@@ -110,38 +108,7 @@ func Tag(p TagProps, s Classes) render.HTML {
 	}
 	kids = append(kids, b.El("span", PartLabel, Internal(nil), render.Text(p.Label)))
 	if p.DismissHref != "" {
-		aria := p.DismissAriaLabel
-		if aria == "" {
-			w := p.Strings.Resolve()
-			aria = w.fill(w.RemoveLabelled, "label", p.Label)
-		}
-		requireIsland("Tag with DismissHref", p.Island)
-		if urlsafe.CleanAnchor(p.DismissHref) == "" {
-			panic("headless: Tag DismissHref " + strconv.Quote(p.DismissHref) + " is not a URL the anchor policy allows")
-		}
-		dismiss := Attrs(map[string]string{
-			"href":       p.DismissHref,
-			"aria-label": aria,
-		})
-		method := strings.ToUpper(p.DismissMethod)
-		switch method {
-		case "":
-			method = "GET"
-		case "GET", "POST", "PUT", "PATCH", "DELETE":
-		default:
-			panic("headless: Tag DismissMethod " + strconv.Quote(p.DismissMethod) + " is not a method the runtime sends")
-		}
-		dismiss = Merge(dismiss, p.Island.attrs(p.DismissHref, method))
-		if p.DismissBody != "" {
-			if method == "GET" {
-				panic("headless: Tag DismissBody needs a DismissMethod other than GET — a GET sends no body")
-			}
-			if !json.Valid([]byte(p.DismissBody)) {
-				panic("headless: Tag DismissBody is not JSON — the runtime sends it verbatim and the server refuses it")
-			}
-			dismiss["data-cui-rpc-body"] = p.DismissBody
-		}
-		kids = append(kids, b.El("a", PartBadgeDismiss, Internal(dismiss), render.Text("×")))
+		kids = append(kids, tagDismissEl(b, p))
 	}
 
 	rootAttrs := Merge(Safe(p.ExtraAttrs), Attrs(map[string]string{"id": p.ID}))
@@ -151,6 +118,41 @@ func Tag(p TagProps, s Classes) render.HTML {
 		rootAttrs["href"] = urlsafe.CleanAnchor(p.Href)
 	}
 	return b.El(tag, PartRoot, rootAttrs, kids...)
+}
+
+func tagDismissEl(b Box, p TagProps) render.HTML {
+	aria := p.DismissAriaLabel
+	if aria == "" {
+		w := p.Strings.readOnly()
+		aria = w.fill(w.RemoveLabelled, "label", p.Label)
+	}
+	requireIsland("Tag with DismissHref", p.Island)
+	if urlsafe.CleanAnchor(p.DismissHref) == "" {
+		panic("headless: Tag DismissHref " + strconv.Quote(p.DismissHref) + " is not a URL the anchor policy allows")
+	}
+	dismiss := Attrs(map[string]string{
+		"href":       p.DismissHref,
+		"aria-label": aria,
+	})
+	method := strings.ToUpper(p.DismissMethod)
+	switch method {
+	case "":
+		method = "GET"
+	case "GET", "POST", "PUT", "PATCH", "DELETE":
+	default:
+		panic("headless: Tag DismissMethod " + strconv.Quote(p.DismissMethod) + " is not a method the runtime sends")
+	}
+	dismiss = Merge(dismiss, p.Island.attrs(p.DismissHref, method))
+	if p.DismissBody != "" {
+		if method == "GET" {
+			panic("headless: Tag DismissBody needs a DismissMethod other than GET — a GET sends no body")
+		}
+		if !json.Valid([]byte(p.DismissBody)) {
+			panic("headless: Tag DismissBody is not JSON — the runtime sends it verbatim and the server refuses it")
+		}
+		dismiss["data-cui-rpc-body"] = p.DismissBody
+	}
+	return b.El("a", PartBadgeDismiss, Internal(dismiss), render.Text("×"))
 }
 
 // ToolbarProps configures a toolbar, which claims no role of its own.
@@ -177,11 +179,12 @@ func ToolbarPinHooks() html.Attrs {
 
 // Toolbar renders a row of control-height children: ToolbarGroup, ToolbarSpacer and ToolbarSearch.
 func Toolbar(p ToolbarProps, s Classes, children ...render.HTML) render.HTML {
+	ensureToolbarBehavior()
 	rootAttrs := Merge(Safe(p.ExtraAttrs), Attrs(map[string]string{"id": p.ID}))
 	if !p.Overflow {
 		return El("div", s, PartRoot, rootAttrs, children...)
 	}
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	label := p.OverflowLabel
 	if label == "" {
 		label = w.ToolbarMore
@@ -294,7 +297,7 @@ func Pagination(p PaginationProps, s Classes) render.HTML {
 	if p.Page < 1 || p.Page > p.Pages {
 		panic("headless: Pagination Page " + strconv.Itoa(p.Page) + " outside 1.." + strconv.Itoa(p.Pages))
 	}
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	prev := orDefault(p.PrevLabel, w.Previous)
 	next := orDefault(p.NextLabel, w.Next)
 
@@ -324,6 +327,7 @@ func Pagination(p PaginationProps, s Classes) render.HTML {
 }
 
 func paginationLink(b Box, p PaginationProps, page int, label string, disabled, current bool) render.HTML {
+	ensureBehavior()
 	attrs := html.Attrs{}
 	if current {
 		attrs["aria-current"] = "page"
@@ -418,7 +422,18 @@ type StepsProps struct {
 
 // Steps renders a progress rail of states, of which at most one is current.
 func Steps(p StepsProps, s Classes) render.HTML {
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
+	validateStepsProps(p)
+	items := make([]render.HTML, 0, len(p.Steps))
+	for i, st := range p.Steps {
+		items = append(items, renderStepItem(i, st, p.Current, s, w))
+	}
+	return El("ol", s, PartRoot,
+		Merge(Safe(p.ExtraAttrs), Attrs(map[string]string{"id": p.ID})),
+		items...)
+}
+
+func validateStepsProps(p StepsProps) {
 	if len(p.Steps) == 0 {
 		panic("headless: Steps requires Steps")
 	}
@@ -427,81 +442,81 @@ func Steps(p StepsProps, s Classes) render.HTML {
 	}
 	explicit := -1
 	for i, st := range p.Steps {
-		if st.State == "current" {
-			if explicit >= 0 {
-				panic("headless: Steps marks steps " + strconv.Itoa(explicit+1) + " and " +
-					strconv.Itoa(i+1) + " current — exactly one step may be current")
-			}
-			explicit = i
+		if st.State != "current" {
+			continue
 		}
+		if explicit >= 0 {
+			panic("headless: Steps marks steps " + strconv.Itoa(explicit+1) + " and " +
+				strconv.Itoa(i+1) + " current — exactly one step may be current")
+		}
+		explicit = i
 	}
 	if explicit >= 0 && p.Current > 0 && p.Current != explicit+1 {
 		panic("headless: Steps Current is " + strconv.Itoa(p.Current) + " and step " +
 			strconv.Itoa(explicit+1) + " says State current — exactly one step may be current")
 	}
-	items := make([]render.HTML, 0, len(p.Steps))
-	for i, st := range p.Steps {
-		if st.Label == "" {
-			panic("headless: Step requires Label")
-		}
-		state, current := "todo", false
-		switch {
-		case i+1 < p.Current:
-			state = "done"
-		case i+1 == p.Current:
-			state, current = "current", true
-		}
-		if st.State != "" {
-			switch st.State {
-			case "done", "current", "todo":
-				state = st.State
-			default:
-				panic("headless: Step State " + strconv.Quote(st.State) + ` is not one of: "" (derived), done, current, todo`)
-			}
-		}
-		current = state == "current"
-		marker := st.Marker
-		if marker == "" {
-			if state == "done" {
-				marker = render.Text("✓")
-			} else {
-				marker = render.Text(w.Number(i + 1))
-			}
-		}
-		attrs := Attrs(map[string]string{"data-state": state})
-		if current {
-			attrs["aria-current"] = "step"
-		}
-		text := []render.HTML{El("span", s, PartLabel, nil, render.Text(st.Label))}
-		if st.Hint != "" {
-			text = append(text, El("span", s, PartStepHint, nil, render.Text(st.Hint)))
-		}
-		rowAttrs := Attrs(nil)
-		tag := "span"
-		if st.Href != "" {
-			href := urlsafe.CleanAnchor(st.Href)
-			if href == "" {
-				panic("headless: Step Href " + strconv.Quote(st.Href) + " is not a URL the anchor policy allows")
-			}
-			tag = "a"
-			rowAttrs["href"] = href
-		}
-		stepOwn, textOwn := html.Attrs(nil), Internal(nil)
-		if st.Marker == "" {
-			stepOwn, textOwn = Internal(nil), nil
-		}
-		items = append(items, El("li", s, PartStep, Merge(attrs, stepOwn),
-			El(tag, s, PartStepRow, rowAttrs,
-				El("span", s, PartMarker,
-					Attrs(map[string]string{"aria-hidden": "true"}), marker),
-				El("span", s, PartStepText, textOwn, text...),
-			),
-		))
-	}
+}
 
-	return El("ol", s, PartRoot,
-		Merge(Safe(p.ExtraAttrs), Attrs(map[string]string{"id": p.ID})),
-		items...)
+func resolveStepState(i, current int, explicit string) string {
+	state := "todo"
+	if i+1 < current {
+		state = "done"
+	} else if i+1 == current {
+		state = "current"
+	}
+	if explicit == "" {
+		return state
+	}
+	switch explicit {
+	case "done", "current", "todo":
+		return explicit
+	default:
+		panic("headless: Step State " + strconv.Quote(explicit) + ` is not one of: "" (derived), done, current, todo`)
+	}
+}
+
+func renderStepItem(i int, st Step, current int, s Classes, w *Strings) render.HTML {
+	if st.Label == "" {
+		panic("headless: Step requires Label")
+	}
+	state := resolveStepState(i, current, st.State)
+	marker := st.Marker
+	if marker == "" {
+		if state == "done" {
+			marker = render.Text("✓")
+		} else {
+			marker = render.Text(w.Number(i + 1))
+		}
+	}
+	attrs := Attrs(map[string]string{"data-state": state})
+	if state == "current" {
+		attrs["aria-current"] = "step"
+	}
+	text := []render.HTML{El("span", s, PartLabel, nil, render.Text(st.Label))}
+	if st.Hint != "" {
+		text = append(text, El("span", s, PartStepHint, nil, render.Text(st.Hint)))
+	}
+	rowAttrs := Attrs(nil)
+	tag := "span"
+	if st.Href != "" {
+		href := urlsafe.CleanAnchor(st.Href)
+		if href == "" {
+			panic("headless: Step Href " + strconv.Quote(st.Href) + " is not a URL the anchor policy allows")
+		}
+		tag = "a"
+		rowAttrs["href"] = href
+	}
+	stepOwn, textOwn := html.Attrs(nil), Internal(nil)
+	if st.Marker == "" {
+		stepOwn, textOwn = Internal(nil), nil
+	}
+	return El("li", s, PartStep, Merge(attrs, stepOwn),
+		El(tag, s, PartStepRow, rowAttrs,
+			El("span", s, PartMarker,
+				Attrs(map[string]string{"aria-hidden": "true"}), marker),
+			El("span", s, PartStepText, textOwn, text...),
+		),
+	)
 }
 
 func registerSpec_nav_1() {
@@ -700,6 +715,7 @@ type BackToTopProps struct {
 
 // BackToTop renders the jump link the headless-navigation module shows past the threshold.
 func BackToTop(p BackToTopProps, s Classes) render.HTML {
+	ensureNavigationBehavior()
 	if p.Href == "" {
 		panic("headless: BackToTop requires Href — a jump control with no destination is a dead link on the no-script page")
 	}
@@ -716,7 +732,7 @@ func BackToTop(p BackToTopProps, s Classes) render.HTML {
 	b := p.Parts.Box(s)
 	own := Merge(Safe(p.ExtraAttrs, "href"), Attrs(map[string]string{
 		"href":       urlsafe.CleanAnchor(p.Href),
-		"aria-label": orDefault(p.Label, p.Strings.Resolve().BackToTop),
+		"aria-label": orDefault(p.Label, p.Strings.readOnly().BackToTop),
 		"id":         p.ID,
 	}))
 	Mark(own, "data-hui-back-to-top")
@@ -729,7 +745,7 @@ func BackToTop(p BackToTopProps, s Classes) render.HTML {
 	if p.Smooth {
 		own["data-hui-back-to-top-smooth"] = ""
 	}
-	label := orDefault(p.Label, p.Strings.Resolve().BackToTop)
+	label := orDefault(p.Label, p.Strings.readOnly().BackToTop)
 	icon := p.Icon
 	if icon == "" {
 		icon = render.Text("↑")
