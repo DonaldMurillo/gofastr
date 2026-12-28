@@ -3779,3 +3779,136 @@ class Config:
 		t.Fatalf("expected second semicolon-separated class field in TriggerStructField:\nbefore=%q\nafter=%q", fBefore, fAfter)
 	}
 }
+
+func TestTSGlobalAndModuleAugmentations(t *testing.T) {
+	js := JSAdapter()
+	before := []byte("export {}; declare global { interface Window { service: number; } }\n")
+	after := []byte("export {}; declare global { interface Window { service: string; } }\n")
+	sBefore, ok := js.APISurface(TriggerExportedAPI, before)
+	sAfter, _ := js.APISurface(TriggerExportedAPI, after)
+	if !ok || sBefore == "" || sBefore == sAfter {
+		t.Fatalf("expected declare global augmentation in exported surface:\nbefore=%q\nafter=%q", sBefore, sAfter)
+	}
+
+	base := []byte(`import { ExtToken } from "./tokens";
+export {};
+
+interface LocalCfg {
+  retries: number;
+}
+interface UnusedLocal {
+  ignored: number;
+}
+const globalKey = "svc";
+const modKey = "uid";
+const unusedVal = 1;
+
+declare global {
+  interface Window {
+    cfg: LocalCfg;
+    token: ExtToken;
+    [globalKey]: number;
+  }
+  function boot(port: number): void;
+  var VERSION: string;
+  namespace App {
+    interface Env {
+      host: string;
+    }
+  }
+}
+
+declare module "express" {
+  interface Request {
+    userId: string;
+    [modKey]: number;
+  }
+}
+
+declare module "raw-text";
+`)
+	assertAPISurfaceCases(t, js, base,
+		[]apiSurfaceCase{
+			{"global-local-type-dep", "retries: number;", "retries: string;"},
+			{"global-import-dep", `from "./tokens"`, `from "./tokens-v2"`},
+			{"global-computed-key-dep", `const globalKey = "svc";`, `const globalKey = "svc2";`},
+			{"global-ambient-fn", "function boot(port: number): void;", "function boot(port: string): void;"},
+			{"global-ambient-var", "var VERSION: string;", "var VERSION: number;"},
+			{"global-nested-namespace", "host: string;", "host: number;"},
+			{"module-augment-field", "userId: string;", "userId: number;"},
+			{"module-augment-computed-key", `const modKey = "uid";`, `const modKey = "uid2";`},
+			{"module-augment-specifier", `declare module "express"`, `declare module "fastify"`},
+			{"module-shorthand-specifier", `declare module "raw-text";`, `declare module "plain-text";`},
+		},
+		[]apiSurfaceCase{
+			{"unreferenced-local-type", "ignored: number;", "ignored: string;"},
+			{"unreferenced-local-const", "const unusedVal = 1;", "const unusedVal = 2;"},
+		},
+	)
+}
+
+func TestRustConstFnDependencies(t *testing.T) {
+	rs := RustAdapter()
+	before := []byte("const fn size() -> usize { 1 }\npub type Data = [u8; size()];\n")
+	after := []byte("const fn size() -> usize { 2 }\npub type Data = [u8; size()];\n")
+	sBefore, ok := rs.APISurface(TriggerExportedAPI, before)
+	sAfter, _ := rs.APISurface(TriggerExportedAPI, after)
+	if !ok || sBefore == "" || sBefore == sAfter {
+		t.Fatalf("expected private const fn body in exported surface when referenced:\nbefore=%q\nafter=%q", sBefore, sAfter)
+	}
+
+	base := []byte(`const BASE: usize = 4;
+const fn scale() -> usize { BASE * 2 }
+const fn size() -> usize { scale() + 1 }
+const fn unused_priv() -> usize { 10 }
+pub const fn pub_size() -> usize { 6 }
+pub const fn unref_pub() -> usize { 11 }
+pub(crate) const fn crate_size() -> usize { 8 }
+
+mod inner {
+    const fn leaf() -> usize { 3 }
+    pub(super) const fn size() -> usize { leaf() }
+}
+
+pub mod pmod {
+    const fn step() -> usize { 5 }
+    pub const fn size() -> usize { step() }
+}
+
+struct Helper;
+impl Helper { const fn size() -> usize { 7 } }
+
+pub struct Config;
+impl Config {
+    const fn inner_len() -> usize { 9 }
+    const fn unused_method() -> usize { 12 }
+    pub const fn size() -> usize { Self::inner_len() }
+}
+
+pub type Data = [u8; size()];
+pub const TOTAL: usize = pub_size();
+pub type CrateBuf = [u8; crate_size()];
+pub type ModBuf = [u8; inner::size()];
+pub type PubModBuf = [u8; pmod::size()];
+pub type HelperBuf = [u8; Helper::size()];
+pub type CfgBuf = [u8; Config::size()];
+`)
+	assertAPISurfaceCases(t, rs, base,
+		[]apiSurfaceCase{
+			{"priv-const-fn-body", "scale() + 1", "scale() + 2"},
+			{"transitive-const-fn", "BASE * 2", "BASE * 3"},
+			{"transitive-priv-const", "const BASE: usize = 4;", "const BASE: usize = 5;"},
+			{"referenced-pub-const-fn", "pub const fn pub_size() -> usize { 6 }", "pub const fn pub_size() -> usize { 60 }"},
+			{"pub-crate-const-fn", "crate_size() -> usize { 8 }", "crate_size() -> usize { 80 }"},
+			{"priv-mod-const-fn-leaf", "const fn leaf() -> usize { 3 }", "const fn leaf() -> usize { 30 }"},
+			{"pub-mod-const-fn-step", "const fn step() -> usize { 5 }", "const fn step() -> usize { 50 }"},
+			{"inline-impl-const-fn", "const fn size() -> usize { 7 }", "const fn size() -> usize { 70 }"},
+			{"pub-impl-self-const-fn", "const fn inner_len() -> usize { 9 }", "const fn inner_len() -> usize { 90 }"},
+		},
+		[]apiSurfaceCase{
+			{"unreferenced-priv-const-fn", "unused_priv() -> usize { 10 }", "unused_priv() -> usize { 20 }"},
+			{"unreferenced-pub-const-fn", "unref_pub() -> usize { 11 }", "unref_pub() -> usize { 22 }"},
+			{"unreferenced-impl-const-fn", "unused_method() -> usize { 12 }", "unused_method() -> usize { 24 }"},
+		},
+	)
+}
