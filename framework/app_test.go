@@ -1099,3 +1099,40 @@ func TestWrapServerAfterShutdownPanics(t *testing.T) {
 	stop()
 	mustPanic(t, func() { app.WrapServer(func(h http.Handler) http.Handler { return h }) })
 }
+
+func TestAppWithStrictInput(t *testing.T) {
+	titled := func(table string) EntityConfig {
+		return EntityConfig{
+			Table:    table,
+			Fields:   []schema.Field{{Name: "title", Type: schema.String, Required: true}},
+			Exposure: &ExposureConfig{Public: true},
+		}
+	}
+	t.Run("App-wide WithStrictInput", func(t *testing.T) {
+		app, db := newSQLiteApp(t, WithStrictInput())
+		app.Entity("posts", titled("posts"))
+		app.GroupEntity(app.Group("/v2"), "notes", titled("notes"))
+		mustAutoMigrate(t, db, app)
+		for _, path := range []string{"/posts", "/v2/notes"} {
+			wantStatus(t, serveReq(t, app.Router(), http.MethodPost, path, `{"title":"ok","titel":"typo"}`, withJSON()), http.StatusBadRequest)
+			wantStatus(t, serveReq(t, app.Router(), http.MethodGet, path+"?page=0", nil), http.StatusBadRequest)
+			wantStatus(t, serveReq(t, app.Router(), http.MethodPost, path, `{"title":"ok"}`, withJSON()), http.StatusCreated)
+		}
+	})
+	t.Run("Per-entity StrictInput leaves sibling lenient", func(t *testing.T) {
+		decl := unmarshalJSON[entity.EntityDeclaration](t, []byte(`{
+			"name": "strict_items",
+			"strict_input": true,
+			"fields": [{"name": "title", "type": "string", "required": true}],
+			"exposure": {"public": true}
+		}`))
+		strictCfg, err := decl.Config()
+		must(t, err)
+		app, db := newSQLiteApp(t)
+		app.Entity("strict_items", strictCfg)
+		app.Entity("lenient_items", titled("lenient_items"))
+		mustAutoMigrate(t, db, app)
+		wantStatus(t, serveReq(t, app.Router(), http.MethodPost, "/strict_items", `{"title":"ok","extra":"bad"}`, withJSON()), http.StatusBadRequest)
+		wantStatus(t, serveReq(t, app.Router(), http.MethodPost, "/lenient_items", `{"title":"ok","extra":"ignored"}`, withJSON()), http.StatusCreated)
+	})
+}

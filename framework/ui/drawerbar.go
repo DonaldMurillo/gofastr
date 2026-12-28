@@ -37,15 +37,6 @@ func DrawerBar(cfg DrawerBarConfig) render.HTML {
 	}
 	ctx := bgCtx(cfg.Ctx)
 	kids := []render.HTML{
-		Button(ButtonConfig{
-			Ctx:        ctx,
-			Label:      i18nui.DialogClose.Text(ctx),
-			Icon:       "close",
-			IconOnly:   true,
-			Variant:    ButtonGhost,
-			Size:       ButtonSizeSmall,
-			ExtraAttrs: html.Attrs{"data-cui-intercept-close": ""},
-		}),
 		html.Code(html.TextConfig{Class: "fui-drawer-bar__path", ExtraAttrs: html.Attrs{"title": cfg.Path}}, render.Text(cfg.Path)),
 	}
 	if cfg.Prev != "" || cfg.Next != "" {
@@ -82,6 +73,15 @@ func DrawerBar(cfg DrawerBarConfig) render.HTML {
 			ExtraAttrs: html.Attrs{"data-cui-intercept-page": ""},
 		}))
 	}
+	kids = append(kids, Button(ButtonConfig{
+		Ctx:        ctx,
+		Label:      i18nui.DialogClose.Text(ctx),
+		Icon:       "close",
+		IconOnly:   true,
+		Variant:    ButtonGhost,
+		Size:       ButtonSizeSmall,
+		ExtraAttrs: html.Attrs{"data-cui-intercept-close": ""},
+	}))
 	kids = append([]render.HTML{headless.Own(render.Join(kids...))}, cfg.Actions...)
 	return drawerBarStyle.WrapHTML(html.Div(html.DivConfig{Class: "fui-drawer-bar", ExtraAttrs: html.SafeExtraAttrs(cfg.ExtraAttrs)}, kids...))
 }

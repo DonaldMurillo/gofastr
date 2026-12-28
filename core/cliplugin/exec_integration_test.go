@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/childexit/childexittest"
+	"github.com/DonaldMurillo/gofastr/internal/treetest"
 )
 
 func TestRunReportsItsOwnExitWithAProgramLeftRunning(t *testing.T) {
@@ -41,19 +41,7 @@ func TestRunReportsItsOwnExitWithAProgramLeftRunning(t *testing.T) {
 
 func buildTestPlugin(t *testing.T, src string) string {
 	t.Helper()
-	dir := t.TempDir()
-	srcPath := filepath.Join(dir, "main.go")
-	if err := os.WriteFile(srcPath, []byte(src), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	binPath := filepath.Join(dir, "testplugin")
-	if runtime.GOOS == "windows" {
-		binPath += ".exe"
-	}
-	if out, err := exec.Command("go", "build", "-o", binPath, srcPath).CombinedOutput(); err != nil {
-		t.Fatalf("build test plugin: %v\n%s", err, out)
-	}
-	return binPath
+	return treetest.BuildGo(t, src, t.TempDir(), "testplugin")
 }
 
 const standardPluginSrc = `package main

@@ -1117,3 +1117,92 @@ func TestE2EPrintRouteStatuses(t *testing.T) {
 		}
 	}
 }
+
+func TestFullscreenHistory(t *testing.T) {
+	skipShort(t)
+	open := []chromedp.Action[chromedp.Void]{clickCSS("[data-hui-fullscreen-trigger]"), waitFor(`!!document.querySelector('dialog:modal')`)}
+	e2eVisit(t, "/components/sidebar", waitMod("headless-fullscreen"),
+		chromedp.Steps(open...),
+		clickCSS(`dialog:modal a[href="/components/tabs"]`),
+		waitFor(`location.pathname==='/components/tabs' && !document.documentElement.style.overflow`),
+		chromedp.NavigateBack(),
+		waitFor(`!!document.querySelector('[data-hui-fullscreen-trigger][aria-expanded="false"]') && !document.querySelector('dialog[open]')`),
+		chromedp.Steps(open...),
+		evalVoid(`document.querySelector('dialog:modal [data-hui-fullscreen-content]').replaceChildren('Updated')`),
+		clickCSS("dialog:modal [data-hui-fullscreen-close]"),
+		waitFor(`!document.documentElement.style.overflow && document.querySelector('[data-hui-fullscreen-slot]').textContent === 'Updated'`),
+		chromedp.NavigateForward(),
+		waitFor(`location.pathname==='/components/tabs' && !document.documentElement.style.overflow`),
+	)
+}
+
+func TestBackToTopHistory(t *testing.T) {
+	skipShort(t)
+	ctx, _ := e2eVisit(t, "/components/backtotop", waitMod("headless-navigation"),
+		clickCSS(`a[href="/components/backtotop?guide-pos=bc"]`),
+		waitFor(`location.search==='?guide-pos=bc'`), chromedp.NavigateBack(),
+		waitFor(`location.search==='' && !!document.querySelector('#guide-btt-secondary.fui-back-to-top--br')`))
+	for range 2 {
+		mustDo(t, ctx, evalVoid(`window.scrollTo(0,700)`),
+			waitFor(`getComputedStyle(document.querySelector('#guide-btt-secondary')).opacity === '1'`),
+			clickID("guide-btt-secondary"),
+			waitFor(`scrollY===0 && !document.querySelector('[data-hui-back-to-top-visible]')`))
+	}
+}
+
+// swipeUp drags one finger up the page. Chrome's own scroll gesture lifts
+// the finger without moving it on Linux, so each move is sent here.
+func swipeUp(x, y, distance float64) chromedp.Action[chromedp.Void] {
+	touch := func(typ input.DispatchTouchEventType, points ...*input.TouchPoint) chromedp.Action[chromedp.Void] {
+		return chromedptest.Send(input.DispatchTouchEvent, input.DispatchTouchEventParams{Type: typ, TouchPoints: append([]*input.TouchPoint{}, points...)})
+	}
+	steps := []chromedp.Action[chromedp.Void]{touch(input.DispatchTouchEventTypeTouchStart, &input.TouchPoint{X: x, Y: y})}
+	for moved := 20.0; moved <= distance; moved += 20 {
+		steps = append(steps, touch(input.DispatchTouchEventTypeTouchMove, &input.TouchPoint{X: x, Y: y - moved}),
+			chromedp.Sleep(16*time.Millisecond)) // deliberate: paces the drag at one move per frame
+	}
+	steps = append(steps, touch(input.DispatchTouchEventTypeTouchEnd))
+	return chromedp.Steps(steps...)
+}
+
+func TestFullscreenTouchScroll(t *testing.T) {
+	skipShort(t)
+	base := siteE2EServer(t)
+	for _, tc := range []struct {
+		slug string
+		act  []chromedp.Action[chromedp.Void]
+	}{
+		// Rounding can leave the box a pixel shorter than the Workbench. A
+		// box that scrolled would take the whole swipe for that pixel.
+		{"workbench", []chromedp.Action[chromedp.Void]{
+			evalVoid(`(() => {
+				const box = document.querySelector('dialog:modal .fui-box--bounded');
+				box.style.cssText = 'flex:none;height:' + (box.offsetHeight - 3) + 'px';
+			})()`),
+			swipeUp(170, 420, 220),
+			waitFor(`document.querySelector('dialog:modal [data-hui-fullscreen-body]').scrollTop > 0`),
+		}},
+		{"panehost", []chromedp.Action[chromedp.Void]{
+			clickCSS(`dialog:modal [data-hui-pane-open-control="secondary"]`),
+			waitFor(`!!document.querySelector('dialog:modal [data-hui-pane-mode="overlay"]')`),
+			waitFor(`(() => {
+				const exit = document.querySelector('dialog:modal [data-hui-fullscreen-close]');
+				const r = exit.getBoundingClientRect();
+				return exit.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+			})()`),
+		}},
+	} {
+		t.Run(tc.slug, func(t *testing.T) {
+			ctx := siteBrowserCtx(t)
+			mustDo(t, ctx,
+				chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 360, Height: 500, DeviceScaleFactor: 1, Mobile: true}),
+				chromedptest.Send(emulation.SetTouchEmulationEnabled, emulation.SetTouchEmulationEnabledParams{Enabled: true}),
+				chromedp.Navigate(base+"/components/"+tc.slug), pageReady(), waitMod("headless-fullscreen"),
+				clickCSS("[data-hui-fullscreen-trigger]"),
+				waitFor(`document.querySelector('dialog:modal')?.getAnimations().length === 0`))
+			mustDo(t, ctx, tc.act...)
+			mustDo(t, ctx, clickCSS("dialog:modal [data-hui-fullscreen-close]"),
+				waitFor(`!document.documentElement.style.overflow && !document.querySelector('dialog[open]')`))
+		})
+	}
+}

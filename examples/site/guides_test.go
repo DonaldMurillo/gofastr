@@ -991,7 +991,7 @@ func TestE2E_FilterGuides(t *testing.T) {
 		clickCSS(`#filter-toolbar-demo button[type="submit"]`),
 		waitFor(`location.search.includes('status=Overdue') && location.search.includes('order=amount-desc') && document.querySelector('#filter-toolbar-results tbody tr:first-child').textContent.includes('Studio K')`),
 		chromedp.Navigate(base+"/components/filterchipbar?q=studio&status=Overdue&order=amount-desc"), pageReady(),
-		waitFor(`document.querySelectorAll('#filter-chip-bar .fui-tag__dismiss').length === 3 && Array.from(document.querySelectorAll('#filter-chip-bar .fui-tag__dismiss')).every(link => { const r = link.getBoundingClientRect(); return r.width >= 44 && r.height >= 44; })`),
+		waitFor(`document.querySelectorAll('#filter-chip-bar .fui-tag__dismiss').length === 3 && Array.from(document.querySelectorAll('#filter-chip-bar .fui-tag__dismiss')).every(link => { const target = getComputedStyle(link, '::after'); return parseFloat(target.width) >= 44 && parseFloat(target.height) >= 44; })`),
 		clickCSS(`#filter-chip-bar a[aria-label*="Status"]`),
 		waitFor(`!location.search.includes('status') && location.search.includes('q=studio') && document.querySelectorAll('#filter-chip-bar [data-cui-comp="ui-tag"]').length === 2 && !document.querySelector('#filter-chip-toolbar input[value="Overdue"]').checked`),
 		clickCSS(`#filter-chip-bar .fui-filter-bar__clear`),
@@ -1269,5 +1269,82 @@ func TestSortableMoveRenewsVersion(t *testing.T) {
 	}
 	if b := rec.Body.String(); strings.Index(b, `data-hui-sort-key="k2"`) > strings.Index(b, `data-hui-sort-key="k1"`) {
 		t.Fatalf("conflict refresh rows not k2,k1: %s", b)
+	}
+}
+
+func TestRecordsExamplesUseDemoFrame(t *testing.T) {
+	t.Parallel()
+	for _, tc := range [][2]string{
+		{"/components/entrylist", `id="guide-entry-list-ranked"`},
+		{"/components/timeline", `id="guide-timeline-deploy"`},
+		{"/components/commentthread", `id="guide-comment-thread"`},
+	} {
+		page := body(t, tc[0])
+		at := strings.Index(page, tc[1])
+		if at < 0 {
+			t.Fatalf("%s: missing %s", tc[0], tc[1])
+		}
+		mustContain(t, tc[0]+": the frame before "+tc[1], page[max(0, at-200):at], `fui-box fui-box--pad-lg fui-box--outlined`)
+	}
+}
+
+func TestGuideLayouts(t *testing.T) {
+	skipShort(t)
+	base := siteE2EServer(t)
+	const contrast = `
+		document.querySelector('.fui-selection__body input[type=checkbox]:not([data-hui-table-select-all])').click();
+		const bar = document.querySelector('.fui-selection__bar'), button = bar.querySelector('button[type=submit]');
+		const canvas = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
+		const luminance = (color) => {
+			canvas.fillStyle = color;
+			canvas.fillRect(0, 0, 1, 1);
+			const [r, g, b] = [...canvas.getImageData(0, 0, 1, 1).data].map(v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+			return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+		};
+		const ratio = (a, b) => { const [x, y] = [luminance(a), luminance(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+		return ['dark', 'light'].every(scheme => {
+			document.documentElement.setAttribute('data-color-scheme', scheme);
+			for (const transition of button.getAnimations()) transition.finish();
+			const style = getComputedStyle(button);
+			return button.offsetWidth && ratio(style.backgroundColor, getComputedStyle(bar).backgroundColor) >= 3 && ratio(style.backgroundColor, style.color) >= 4.5;
+		});`
+	for _, tc := range []struct{ slug, check string }{
+		{"selection", contrast},
+		{"datatable", contrast},
+		{"container", `
+			const root = document.querySelector('[data-hui-resizable]');
+			root.style.width = '140px';
+			root.dir = 'rtl';
+			return [...root.querySelectorAll('[data-hui-resizable-preset]')].every(preset => {
+				preset.scrollIntoView({block: 'center'});
+				const r = preset.getBoundingClientRect();
+				if (!preset.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2))) return false;
+				preset.click();
+				const active = root.querySelectorAll('[data-hui-resizable-preset][aria-pressed=true]');
+				return active.length === 1 && active[0] === preset;
+			});`},
+		{"formframe", `
+			const root = document.querySelector('#guide-formframe-resizable');
+			root.closest('[data-hui-fullscreen]')?.querySelector('[data-hui-fullscreen-trigger]').click();
+			const columns = (preset) => {
+				root.querySelector('[data-hui-resizable-preset="' + preset + '"]').click();
+				return getComputedStyle(root.querySelector('.fui-form-frame__columns')).gridTemplateColumns.split(' ').length;
+			};
+			return columns(820) === 2 && columns(640) === 1;`},
+		{"grid", `
+			const example = document.querySelector('#auto-fill'), grid = example.querySelector('.fui-grid');
+			return example.innerText.includes('14rem minimum') && [[688,3], [687,2], [456,2], [455,1]].every(([width, count]) => {
+				grid.style.width = width + 'px';
+				return getComputedStyle(grid).gridTemplateColumns.split(' ').length === count;
+			});`},
+		{"tabnav", `const nav = document.querySelector('.fui-tab-nav-row .fui-tab-nav'); return nav.scrollHeight === nav.clientHeight;`},
+	} {
+		t.Run(tc.slug, func(t *testing.T) {
+			ctx := siteBrowserCtx(t)
+			mustDo(t, ctx, chromedp.EmulateViewport(1280, 900), chromedp.Navigate(base+"/components/"+tc.slug), pageReady())
+			if !evalBool(t, ctx, "(()=>{"+tc.check+"})()") {
+				t.Errorf("%s guide layout check failed", tc.slug)
+			}
+		})
 	}
 }

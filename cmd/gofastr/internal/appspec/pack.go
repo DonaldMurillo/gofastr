@@ -393,6 +393,11 @@ func PackEntityDeclFromCall(call *ast.CallExpr) (framework.EntityDeclaration, er
 	packEntityExtras(&decl, cfg)
 	decl.Timestamps = packTimestamps(cfg, builders)
 	var unreadable error
+	strict, err := astLiteralFlag(cfg["StrictInput"])
+	if err != nil {
+		unreadable = &UnreadableError{Entity: decl.Name, Key: "StrictInput", Err: err}
+	}
+	decl.StrictInput = strict
 	if v, ok := cfg["Exposure"]; ok {
 		exposure, err := packExposureDecl(v)
 		if err != nil {
@@ -400,7 +405,7 @@ func PackEntityDeclFromCall(call *ast.CallExpr) (framework.EntityDeclaration, er
 		}
 		decl.Exposure = exposure
 	}
-	decl, err := packEntityLists(decl, cfg)
+	decl, err = packEntityLists(decl, cfg)
 	if err != nil {
 		return decl, err
 	}

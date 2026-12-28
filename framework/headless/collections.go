@@ -80,9 +80,6 @@ func TagInput(p TagInputProps, s Classes) render.HTML {
 	field := Flag(putKV(html.Attrs{
 		"type": "text", "id": fieldID, "data-hui-tag-input-field": "", "aria-label": p.Label, "autocomplete": "off",
 	}, "placeholder", p.Placeholder, "aria-describedby", hintID), "disabled", p.Disabled)
-	if p.MaxLength > 0 {
-		field["maxlength"] = strconv.Itoa(p.MaxLength)
-	}
 	add := Flag(html.Attrs{"type": "button", "aria-label": w.fill(w.TagInputAdd, "label", p.Label), "data-hui-tag-input-add": ""}, "disabled", p.Disabled)
 	zone := b.El("div", PartTagInputZone, Internal(nil),
 		b.El("ul", PartTagInputList, html.Attrs{"role": "list", "data-hui-tag-input-list": ""}, chips...),

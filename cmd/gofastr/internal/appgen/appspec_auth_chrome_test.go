@@ -610,7 +610,7 @@ func TestGeneratedE2ERequiresASession(t *testing.T) {
 	}
 	mustWriteFile(t, filepath.Join(dir, "e2e_test.go"), renderAppSpecE2ETest(authBaseSpec("")))
 	mustWriteFile(t, filepath.Join(dir, "main.go"), `package main
-import ("fmt"; "net/http"; "os"; "strings")
+import ("fmt"; "net"; "net/http"; "os"; "strings")
 func page(w http.ResponseWriter, text string) { fmt.Fprint(w, "<html><body>acct "+text+" ", strings.Repeat("padding ", 30), "</body></html>") }
 func main() {
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { page(w, "home") })
@@ -624,7 +624,10 @@ func main() {
 		if os.Getenv("FAKE_LOGIN") == "ok" { http.SetCookie(w, &http.Cookie{Name: "sess", Value: "ok", Path: "/"}) }
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	})
-	if err := http.ListenAndServe(os.Getenv("PORT"), nil); err != nil { panic(err) }
+	ln, err := net.Listen("tcp", os.Getenv("PORT"))
+	if err != nil { panic(err) }
+	fmt.Printf("Now Listening: Podcasts server ready\nPID: %d\nListening: http://%s\n", os.Getpid(), ln.Addr())
+	if err := http.Serve(ln, nil); err != nil { panic(err) }
 }
 `)
 	for _, mode := range []string{"ok", "none"} {
@@ -1050,6 +1053,27 @@ func TestFontFamilyCannotInjectCSS(t *testing.T) {
 	for in, want := range map[string]string{"Inter": "Inter", "'Playfair Display', serif": "Playfair Display", "IBM Plex Sans": "IBM Plex Sans"} {
 		if got := appSpecFontFamilyName(in); got != want {
 			t.Errorf("appSpecFontFamilyName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A port the test picks and hands over can be taken before the server binds
+// it: CI lost one that way on 2026-12-27.
+func TestE2EServerPicksItsOwnPort(t *testing.T) {
+	const port, ready = `"PORT="+e2eAnyPort`, "e2eWaitReady(t, srv)"
+	for _, driver := range []string{"sqlite", "postgres"} {
+		var bp appspec.AppSpec
+		bp.App.DBDriver = driver
+		for name, src := range map[string]string{
+			"e2e_test.go": e2eTestGo(t, driver),
+			"axe_test.go": renderAppSpecAxeTest(bp),
+		} {
+			if strings.Contains(src, "net.Listen(") {
+				t.Errorf("%s %s picks a port before the server starts", driver, name)
+			}
+			if !strings.Contains(src, port) || !strings.Contains(src, ready) {
+				t.Errorf("%s %s does not take the address the server reports", driver, name)
+			}
 		}
 	}
 }

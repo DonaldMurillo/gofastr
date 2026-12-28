@@ -30,9 +30,11 @@ type LightboxViewerProps struct {
 	Nav          bool        // the prev/next buttons
 	Caption      bool        // a figcaption bound to the caption signal
 	Download     bool        // an anchor whose href is bound to the src signal
+	Close        bool        // a close button at the end of the toolbar wired with data-cui-action="close"
 	PrevIcon     render.HTML // decorative; the names come from Strings
 	NextIcon     render.HTML
 	DownloadIcon render.HTML
+	CloseIcon    render.HTML
 	Wiring       LightboxWiring // renders the framework module's attributes instead of the hooks
 
 	ID         string
@@ -88,7 +90,7 @@ func LightboxViewer(p LightboxViewerProps, s Classes) render.HTML {
 		figKids = append(figKids, b.El("figcaption", PartCaption, Bind{Signal: "caption"}.attrs()))
 	}
 	kids := []render.HTML{b.El("figure", PartFigure, Internal(nil), figKids...)}
-	if p.Nav || p.Download {
+	if p.Nav || p.Download || p.Close {
 		kids = append(kids, lightboxToolbar(p, w, b, wired))
 	}
 	return b.El("div", PartRoot, own, kids...)
@@ -112,18 +114,22 @@ func lightboxToolbar(p LightboxViewerProps, w *Strings, b Box, wired bool) rende
 		dlAttrs := internalIf(p.DownloadIcon == "", Merge(Mark(kv("aria-label", w.LightboxDownload), "download"), Bind{Signal: "src", Mode: "attr", Attr: "href"}.attrs()))
 		tools = append(tools, b.El("a", PartDownload, dlAttrs, p.DownloadIcon))
 	}
+	if p.Close {
+		cls := internalIf(p.CloseIcon == "", kv("type", "button", "aria-label", w.OverlayClose, "data-cui-action", "close"))
+		tools = append(tools, b.El("button", PartDismiss, cls, p.CloseIcon))
+	}
 	return b.El("div", PartToolbar, nil, tools...)
 }
 
 func registerSpec_lightbox_1() {
 	registerBuiltin(Spec{
 		Name:    "LightboxViewer",
-		Anatomy: []Part{PartRoot, PartVisuallyHidden, PartFigure, PartViewport, PartImage, PartStatus, PartCaption, PartToolbar, PartPrev, PartNext, PartDownload},
+		Anatomy: []Part{PartRoot, PartVisuallyHidden, PartFigure, PartViewport, PartImage, PartStatus, PartCaption, PartToolbar, PartPrev, PartNext, PartDownload, PartDismiss},
 		Hooks:   []string{"data-hui-lightbox", "data-hui-lightbox-nav", "data-hui-lightbox-image", "data-hui-lightbox-prev", "data-hui-lightbox-next"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return LightboxViewer(LightboxViewerProps{
-				Name: "specimen", Nav: true, Caption: true, Download: true,
-				PrevIcon: SpecimenGlyph, NextIcon: SpecimenGlyph, DownloadIcon: SpecimenGlyph,
+				Name: "specimen", Nav: true, Caption: true, Download: true, Close: true,
+				PrevIcon: SpecimenGlyph, NextIcon: SpecimenGlyph, DownloadIcon: SpecimenGlyph, CloseIcon: SpecimenGlyph,
 				Wiring: LightboxWiring{Viewer: "specimen", Nav: true}, Parts: parts,
 			}, s)
 		},
@@ -131,13 +137,13 @@ func registerSpec_lightbox_1() {
 			s := k.Classes
 			return []Case{
 				specCase("full", "the working end of a gallery: nav, caption and download all on, so every hook, binding and button a module or a signal could lose is on the page",
-					LightboxViewer(LightboxViewerProps{Name: "photos", Nav: true, Caption: true, Download: true, PrevIcon: SpecimenGlyph, NextIcon: SpecimenGlyph, DownloadIcon: SpecimenGlyph}, s)),
+					LightboxViewer(LightboxViewerProps{Name: "photos", Nav: true, Caption: true, Download: true, Close: true, PrevIcon: SpecimenGlyph, NextIcon: SpecimenGlyph, DownloadIcon: SpecimenGlyph, CloseIcon: SpecimenGlyph}, s)),
 				specCase("bare", "the minimum a viewer is: a named image and its accessible name, nothing optional — a markdown figure or a single inline photo needs no nav and saves the buttons",
 					LightboxViewer(LightboxViewerProps{Name: "figure"}, s)),
 				specCase("framework wiring",
 					//gofastr:allow(layerprefix) the panic names the family Wiring renders so the caller knows which spelling they got
 					"the binder's spellings instead of the hooks: the same identity, nav opt-in, buttons and zoom target as data-fui-lightbox*, for the framework module a styled lightbox ships — the hui twins are suppressed here; they render exactly when the host's own module is the intended binder",
-					LightboxViewer(LightboxViewerProps{Name: "photos", Nav: true, Download: true, Wiring: LightboxWiring{Viewer: "photos", Nav: true}}, s)),
+					LightboxViewer(LightboxViewerProps{Name: "photos", Nav: true, Download: true, Close: true, Wiring: LightboxWiring{Viewer: "photos", Nav: true}}, s)),
 			}
 		},
 	})

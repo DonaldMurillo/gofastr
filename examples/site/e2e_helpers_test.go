@@ -132,17 +132,13 @@ func e2eRunVP(t *testing.T, base string, w, h int64, path string, actions ...chr
 
 func mustDo(t *testing.T, ctx context.Context, actions ...chromedp.Action[chromedp.Void]) {
 	t.Helper()
-	if err := chromedp.Do(ctx, actions...); err != nil {
-		t.Fatal(err)
-	}
+	chromedptest.MustDo(t, ctx, actions...)
 }
 
 func evalInto[T any](t *testing.T, ctx context.Context, js string) T {
 	t.Helper()
 	var out T
-	if err := chromedp.Do(ctx, chromedptest.EvalInto(js, &out)); err != nil {
-		t.Fatalf("eval %s: %v", js, err)
-	}
+	chromedptest.MustDof(t, ctx, fmt.Sprintf("eval %s", js), chromedptest.EvalInto(js, &out))
 	return out
 }
 

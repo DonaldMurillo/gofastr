@@ -23,6 +23,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
@@ -1516,5 +1517,416 @@ func TestMetricBandPhoneEdgeHasNoBorder(t *testing.T) {
 	}
 	if want := []string{"2:|.|..", "2:|.|.|."}; fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("columns and end borders = %v, want %v", got, want)
+	}
+}
+
+func TestCommentThreadNarrowIndentVisible(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("browser E2E disabled in short mode")
+	}
+	head := phoneKitHead("")
+	body := ui.CommentThread(ui.CommentThreadConfig{
+		ID:    "ct",
+		Label: "Discussion",
+		Comments: []ui.Comment{{
+			ID:     "c0",
+			Byline: render.Text("mina"),
+			Body:   html.Paragraph(html.TextConfig{}, render.Text("Root comment text.")),
+			Replies: []ui.Comment{{
+				ID:     "c1",
+				Byline: render.Text("devon"),
+				Body:   html.Paragraph(html.TextConfig{}, render.Text("First reply level.")),
+				Replies: []ui.Comment{{
+					ID:     "c2",
+					Byline: render.Text("aiko"),
+					Body:   html.Paragraph(html.TextConfig{}, render.Text("Second reply level with https://example.com/very/long/path/segment.")),
+				}},
+			}},
+		}},
+	})
+	for _, width := range []int64{320, 360} {
+		srv := themeTestPageWithHead(t, head, `<div style="padding: 16px; box-sizing: border-box; inline-size: 100%">`+string(body)+`</div>`)
+		ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(width, 800), prefersScheme("dark"))
+		var got struct {
+			ContainerType string  `json:"containerType"`
+			Step1         float64 `json:"step1"`
+			Step2         float64 `json:"step2"`
+			BorderWidth   float64 `json:"borderWidth"`
+			OverflowX     bool    `json:"overflowX"`
+		}
+		geom := `(() => {
+			const root = document.getElementById('ct');
+			const c0 = document.getElementById('c0').getBoundingClientRect().left;
+			const c1 = document.getElementById('c1').getBoundingClientRect().left;
+			const c2 = document.getElementById('c2').getBoundingClientRect().left;
+			const replies = root.querySelector('.fui-comment-thread__replies');
+			return {
+				containerType: getComputedStyle(root).containerType,
+				step1: c1 - c0,
+				step2: c2 - c1,
+				borderWidth: parseFloat(getComputedStyle(replies).borderInlineStartWidth) || 0,
+				overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+			};
+		})()`
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(geom, &got)); err != nil {
+			t.Fatalf("width %d: geometry: %v", width, err)
+		}
+		if got.ContainerType != "inline-size" {
+			t.Fatalf("width %d: containerType = %q, want inline-size (sheet not applied)", width, got.ContainerType)
+		}
+		if got.Step1 < 10 || got.Step2 < 10 {
+			t.Errorf("width %d: nested reply indent too narrow: step1=%.1f step2=%.1f (want >= 10px)", width, got.Step1, got.Step2)
+		}
+		if got.BorderWidth < 2 {
+			t.Errorf("width %d: thread line width = %.1fpx, want >= 2px", width, got.BorderWidth)
+		}
+		if got.OverflowX {
+			t.Errorf("width %d: nested thread overflows viewport horizontally", width)
+		}
+	}
+}
+
+func TestDetailListLongValueWraps(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("browser E2E disabled in short mode")
+	}
+	head := phoneKitHead("")
+	body := ui.DetailList(ui.DetailListConfig{
+		ExtraAttrs: map[string]string{"data-test": "dl"},
+		Items: []ui.DetailItem{
+			{Label: "Webhook endpoint", Value: render.Text("https://hooks.payments.internal.example.com/v2/events/invoices-and-settlements")},
+			{Label: "Notes", Value: render.Text(strings.Repeat("a", 120))},
+		},
+	})
+	for _, width := range []int64{360, 768} {
+		srv := themeTestPageWithHead(t, head, `<div id="wrap" style="padding: 16px; box-sizing: border-box; inline-size: 100%">`+string(body)+`</div>`)
+		ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(width, 800), prefersScheme("light"))
+		var got struct {
+			RowDisplay  string  `json:"rowDisplay"`
+			WrapRight   float64 `json:"wrapRight"`
+			DLRight     float64 `json:"dlRight"`
+			MaxValRight float64 `json:"maxValRight"`
+			Overflow    bool    `json:"overflow"`
+		}
+		geom := `(() => {
+			const wrap = document.getElementById('wrap');
+			const dl = document.querySelector('[data-test="dl"]');
+			const row = dl.querySelector('.fui-detail-list__row');
+			const dds = Array.from(dl.querySelectorAll('dd'));
+			const wrapRight = wrap.getBoundingClientRect().right;
+			const dlRight = dl.getBoundingClientRect().right;
+			let maxValRight = 0;
+			let overflow = false;
+			for (const dd of dds) {
+				const r = dd.getBoundingClientRect().right;
+				if (r > maxValRight) maxValRight = r;
+				if (r > dlRight + 1 || r > wrapRight + 1 || dd.scrollWidth > dd.clientWidth + 1) overflow = true;
+			}
+			return {
+				rowDisplay: getComputedStyle(row).display,
+				wrapRight,
+				dlRight,
+				maxValRight,
+				overflow,
+			};
+		})()`
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(geom, &got)); err != nil {
+			t.Fatalf("width %d: geometry: %v", width, err)
+		}
+		if got.RowDisplay != "grid" {
+			t.Fatalf("width %d: row display = %q, want grid (sheet not applied)", width, got.RowDisplay)
+		}
+		if got.Overflow || got.DLRight > got.WrapRight+1 {
+			t.Errorf("width %d: long value overflows container: %+v", width, got)
+		}
+	}
+}
+
+type gaugeOverlapResult struct {
+	ID         string  `json:"id"`
+	HasText    bool    `json:"hasText"`
+	HasReading bool    `json:"hasReading"`
+	MaxDist    float64 `json:"maxDist"`
+	RInner     float64 `json:"rInner"`
+	ReadingGap float64 `json:"readingGap"`
+	Overflow   bool    `json:"overflow"`
+	StrokeCap  string  `json:"strokeCap"`
+}
+
+func assertGaugeClear(t *testing.T, width int64, res gaugeOverlapResult) {
+	t.Helper()
+	if res.StrokeCap != "round" {
+		t.Fatalf("width %d %s: stroke-linecap = %q, want round (sheet not applied)", width, res.ID, res.StrokeCap)
+	}
+	if !res.HasText && !res.HasReading {
+		t.Errorf("width %d %s: neither SVG text nor below-arc reading rendered", width, res.ID)
+	}
+	if res.HasText && res.MaxDist >= res.RInner-2 {
+		t.Errorf("width %d %s: SVG text overlaps or touches arc (max corner dist %.1f >= inner radius %.1f - 2)", width, res.ID, res.MaxDist, res.RInner)
+	}
+	if res.HasReading && res.ReadingGap < -1 {
+		t.Errorf("width %d %s: below-arc reading overlaps SVG (gap %.1fpx)", width, res.ID, res.ReadingGap)
+	}
+	if res.Overflow {
+		t.Errorf("width %d %s: gauge overflows its container", width, res.ID)
+	}
+}
+
+func TestGaugeTextNeverOverlapsArc(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("browser E2E disabled in short mode")
+	}
+	head := phoneKitHead("body{font-family:var(--font-body,sans-serif)}")
+	bands := []ui.GaugeBand{
+		{From: 0, Tone: ui.GaugeSuccess},
+		{From: 70, Tone: ui.GaugeWarning},
+		{From: 90, Tone: ui.GaugeDanger},
+	}
+	body := ui.Cluster(ui.ClusterConfig{Gap: ui.GapLG, Align: ui.AlignCenter},
+		ui.Gauge(ui.GaugeConfig{ID: "g-short", Label: "CPU", Value: 42, ValueText: "42%", Bands: bands}),
+		ui.Gauge(ui.GaugeConfig{ID: "g-healthy", Label: "Worker pool", Value: 38, ValueText: "38% · Healthy", Bands: bands, Size: 180}),
+		ui.Gauge(ui.GaugeConfig{ID: "g-elevated", Label: "Queue depth", Value: 76, ValueText: "76% · Elevated", Bands: bands, Size: 180}),
+		ui.Gauge(ui.GaugeConfig{ID: "g-critical", Label: "Disk quota", Value: 94, ValueText: "94% · Critical", Bands: bands, Size: 180}),
+		ui.Gauge(ui.GaugeConfig{ID: "g-long", Label: "Cluster capacity", Value: 94, ValueText: "94% · Critical disk quota threshold exceeded", Bands: bands, Size: 180}),
+		ui.Gauge(ui.GaugeConfig{ID: "g-small", Label: "Small", Value: 76, ValueText: "76% · Elevated", Bands: bands, Size: 110}),
+	)
+
+	const measure = `(() => {
+		const wrap = document.getElementById('wrap');
+		const wrapRight = wrap.getBoundingClientRect().right;
+		return Array.from(document.querySelectorAll('[data-cui-comp="ui-gauge"]')).map(el => {
+			const svg = el.querySelector('svg');
+			const track = svg.querySelector('.fui-gauge__track');
+			const vb = svg.viewBox.baseVal;
+			const s = vb.width;
+			const stroke = parseFloat(track.getAttribute('stroke-width'));
+			const r = s / 2 - stroke / 2 - 1;
+			const cx = s / 2;
+			const cy = stroke / 2 + 1 + r;
+			const rInner = r - stroke / 2;
+			const txt = svg.querySelector('.fui-gauge__text');
+			const reading = el.querySelector('.fui-gauge__reading');
+			let maxDist = 0;
+			if (txt) {
+				const b = txt.getBBox();
+				const pts = [
+					[b.x, b.y],
+					[b.x + b.width, b.y],
+					[b.x, b.y + b.height],
+					[b.x + b.width, b.y + b.height],
+				];
+				for (const [px, py] of pts) {
+					const dy = Math.max(0, cy - py);
+					const d = Math.hypot(px - cx, dy);
+					if (d > maxDist) maxDist = d;
+				}
+			}
+			const readingGap = reading ? reading.getBoundingClientRect().top - svg.getBoundingClientRect().bottom : 0;
+			const rBox = el.getBoundingClientRect();
+			const overflow = rBox.right > wrapRight + 1 || (reading ? reading.scrollWidth > reading.clientWidth + 1 : false);
+			return {
+				id: el.id,
+				hasText: !!txt,
+				hasReading: !!reading,
+				maxDist,
+				rInner,
+				readingGap,
+				overflow,
+				strokeCap: getComputedStyle(track).strokeLinecap,
+			};
+		});
+	})()`
+
+	for _, width := range []int64{240, 360, 768, 1280} {
+		srv := themeTestPageWithHead(t, head, `<div id="wrap" style="padding: 16px; box-sizing: border-box; inline-size: 100%">`+string(body)+`</div>`)
+		ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(width, 900), prefersScheme("light"))
+		var got []gaugeOverlapResult
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(measure, &got)); err != nil {
+			t.Fatalf("width %d: measure: %v", width, err)
+		}
+		for _, res := range got {
+			assertGaugeClear(t, width, res)
+		}
+	}
+}
+
+type tagMetrics struct {
+	Display   string    `json:"display"`
+	Coarse    bool      `json:"coarse"`
+	Heights   []float64 `json:"heights"`
+	LabelTops []float64 `json:"labelTops"`
+	LabelBtm  []float64 `json:"labelBtm"`
+	FontSizes []string  `json:"fontSizes"`
+	HitW      float64   `json:"hitW"`
+	HitH      float64   `json:"hitH"`
+	OverflowX bool      `json:"overflowX"`
+}
+
+func assertTagMetrics(t *testing.T, name string, coarse bool, got tagMetrics) {
+	t.Helper()
+	if got.Display != "flex" && got.Display != "inline-flex" {
+		t.Fatalf("%s: display = %q, want flex/inline-flex (sheet not applied)", name, got.Display)
+	}
+	if coarse && !got.Coarse {
+		t.Fatalf("%s: expected (pointer: coarse) media match", name)
+	}
+	assertFloatsClose(t, name+" heights", got.Heights)
+	assertFloatsClose(t, name+" label baselines", got.LabelBtm)
+	for i := 1; i < len(got.FontSizes); i++ {
+		if got.FontSizes[i] != got.FontSizes[0] {
+			t.Errorf("%s: tag font sizes differ: %v", name, got.FontSizes)
+			break
+		}
+	}
+	if coarse && (got.HitW < 44 || got.HitH < 44) {
+		t.Errorf("%s: dismiss touch target = %.1fx%.1f, want >= 44x44", name, got.HitW, got.HitH)
+	}
+	if got.OverflowX {
+		t.Errorf("%s: tags cause horizontal overflow", name)
+	}
+}
+
+func assertFloatsClose(t *testing.T, label string, vals []float64) {
+	t.Helper()
+	for i := 1; i < len(vals); i++ {
+		if diff := vals[i] - vals[0]; diff > 1 || diff < -1 {
+			t.Errorf("%s differ: %v", label, vals)
+			return
+		}
+	}
+}
+
+func phoneKitHead(extraCSS string) string {
+	return `<meta name="viewport" content="width=device-width, initial-scale=1">` + kitStyleTag(extraCSS)
+}
+
+func touchPointer() []chromedp.Action[chromedp.Void] {
+	return []chromedp.Action[chromedp.Void]{
+		chromedptest.Send(emulation.SetTouchEmulationEnabled, emulation.SetTouchEmulationEnabledParams{Enabled: true, MaxTouchPoints: 5}),
+		chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{
+			Features: []*emulation.MediaFeature{{Name: "pointer", Value: "coarse"}},
+		}),
+	}
+}
+
+func TestTagUniformHeightAndBaseline(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("browser E2E disabled in short mode")
+	}
+	head := phoneKitHead("")
+	island := headless.Island{Endpoint: "/tags", Signal: "tags"}
+	body := ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
+		ui.Tag(ui.TagConfig{ID: "t-icon", Label: "go", Icon: ui.Icon("tag", ui.IconConfig{Size: "14"})}),
+		ui.Tag(ui.TagConfig{ID: "t-link", Label: "filter: ssr", Variant: ui.StatusInfo, Href: "/?filter=ssr"}),
+		ui.Tag(ui.TagConfig{ID: "t-plain", Label: "deprecated", Variant: ui.StatusWarning}),
+		ui.Tag(ui.TagConfig{ID: "t-dismiss", Label: "beta", Variant: ui.StatusInfo, Dismiss: "/?dismiss=beta", Island: island}),
+	)
+
+	const geom = `(() => {
+		const ids = ['t-icon', 't-link', 't-plain', 't-dismiss'];
+		const els = ids.map(id => document.getElementById(id));
+		const heights = els.map(el => el.getBoundingClientRect().height);
+		const labels = els.map(el => el.querySelector('.fui-tag__label').getBoundingClientRect());
+		const fontSizes = els.map(el => getComputedStyle(el).fontSize);
+		const dismiss = document.querySelector('#t-dismiss .fui-tag__dismiss');
+		const after = getComputedStyle(dismiss, '::after');
+		const parsePx = v => parseFloat(v) || 0;
+		return {
+			display: getComputedStyle(els[0]).display,
+			coarse: matchMedia('(pointer: coarse)').matches,
+			heights,
+			labelTops: labels.map(r => r.top),
+			labelBtm: labels.map(r => r.bottom),
+			fontSizes,
+			hitW: Math.max(dismiss.getBoundingClientRect().width, parsePx(after.width)),
+			hitH: Math.max(dismiss.getBoundingClientRect().height, parsePx(after.height)),
+			overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+		};
+	})()`
+
+	cases := []struct {
+		name   string
+		width  int64
+		coarse bool
+	}{
+		{name: "desktop-fine", width: 1280, coarse: false},
+		{name: "phone-coarse", width: 360, coarse: true},
+		{name: "tablet-coarse", width: 1280, coarse: true},
+	}
+	for _, tc := range cases {
+		srv := themeTestPageWithHead(t, head, `<div style="padding: 16px">`+string(body)+`</div>`)
+		pre := []chromedp.Action[chromedp.Void]{chromedp.EmulateViewport(tc.width, 800), prefersScheme("light")}
+		if tc.coarse {
+			pre = append(pre, touchPointer()...)
+		}
+		ctx := moduleTestCtxURL(t, srv.URL, pre...)
+		var got tagMetrics
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(geom, &got)); err != nil {
+			t.Fatalf("%s: geometry: %v", tc.name, err)
+		}
+		assertTagMetrics(t, tc.name, tc.coarse, got)
+	}
+}
+
+// A dismiss's touch target reaches past its chip, so on a wrapped row it must
+// not cover the chip above, below or beside it: a tap there would remove the
+// wrong filter.
+func TestTagTouchTargetsStayApart(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("browser E2E disabled in short mode")
+	}
+	const probe = `(() => {
+		const bad = [];
+		const owner = (x, y, sel) => document.elementFromPoint(x, y)?.closest(sel);
+		const rows = new Set();
+		for (const chip of document.querySelectorAll('[data-cui-comp="ui-tag"]')) {
+			const r = chip.getBoundingClientRect(), name = chip.textContent.trim();
+			rows.add(Math.round(r.top));
+			for (const fx of [0.05, 0.5, 0.95]) for (const fy of [0.1, 0.5, 0.9]) {
+				const hit = owner(r.left + r.width * fx, r.top + r.height * fy, '[data-cui-comp="ui-tag"]');
+				if (hit !== chip) bad.push(name + ' at ' + fx + ',' + fy + ' hits ' + (hit?.textContent.trim() || 'nothing'));
+			}
+			const x = chip.querySelector('.fui-tag__dismiss');
+			if (!x) continue;
+			const rtl = getComputedStyle(chip).direction === 'rtl';
+			const mid = r.top + r.height / 2;
+			const into = d => rtl ? r.left + d : r.right - d;
+			for (const [px, py] of [[into(1), mid - 21], [into(1), mid + 21], [into(43), mid - 21], [into(43), mid + 21]])
+				if (owner(px, py, '.fui-tag__dismiss') !== x) bad.push(name + ' target misses ' + Math.round(px - r.left) + ',' + Math.round(py - mid));
+		}
+		if (!matchMedia('(pointer: coarse)').matches) bad.push('not a coarse pointer');
+		if (rows.size < 2) bad.push('the chips did not wrap');
+		return bad;
+	})()`
+	chips := []ui.FilterChip{}
+	for _, l := range []string{"Status: open", "i", "Owner: mina", "Region: us-east-1", "Plan: team", "Tag: beta", "Year: 2026"} {
+		chips = append(chips, ui.FilterChip{Label: l, DismissPath: "/filters"})
+	}
+	links := ui.Cluster(ui.ClusterConfig{Gap: ui.GapXS},
+		ui.Tag(ui.TagConfig{Label: "beta", Dismiss: "/?d=1", Island: headless.Island{Endpoint: "/tags", Signal: "tags"}}),
+		ui.Tag(ui.TagConfig{Label: "filter: ssr", Href: "/?filter=ssr"}),
+		ui.Tag(ui.TagConfig{Label: "deprecated"}),
+	)
+	column := ui.Stack(ui.StackConfig{Gap: ui.GapXS, TrimMargins: true},
+		ui.Tag(ui.TagConfig{Label: "first row", Dismiss: "/?d=1", Island: headless.Island{Endpoint: "/tags", Signal: "tags"}}),
+		ui.Tag(ui.TagConfig{Label: "second row", Dismiss: "/?d=2", Island: headless.Island{Endpoint: "/tags", Signal: "tags"}}),
+	)
+	bar := ui.FilterChipBar(ui.FilterChipBarConfig{ID: "bar", Label: "Filters", Filters: chips})
+	for _, dir := range []string{"ltr", "rtl"} {
+		srv := themeTestPageWithHead(t, phoneKitHead(""), `<div dir="`+dir+`" style="padding: 24px">`+string(bar)+string(links)+string(column)+`</div>`)
+		pre := append([]chromedp.Action[chromedp.Void]{chromedp.EmulateViewport(360, 800)}, touchPointer()...)
+		ctx := moduleTestCtxURL(t, srv.URL, pre...)
+		var bad []string
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(probe, &bad)); err != nil {
+			t.Fatal(err)
+		}
+		for _, b := range bad {
+			t.Errorf("%s: %s", dir, b)
+		}
 	}
 }

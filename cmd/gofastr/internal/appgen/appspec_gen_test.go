@@ -293,7 +293,7 @@ func TestGeneratedE2ESetsSemanticCoverageEnv(t *testing.T) {
 	for _, driver := range []string{"sqlite", "postgres"} {
 		t.Run(driver, func(t *testing.T) {
 			e2e := e2eTestGo(t, driver)
-			common := strings.Index(e2e, `srv.Env = append(os.Environ(), "PORT="+addr, "GOFASTR_SEMANTIC_COVERAGE=1")`)
+			common := strings.Index(e2e, `srv.Env = append(os.Environ(), "PORT="+e2eAnyPort, "GOFASTR_SEMANTIC_COVERAGE=1")`)
 			database := strings.Index(e2e, `srv.Env = append(srv.Env, "DATABASE_URL`)
 			if common < 0 || database < common {
 				t.Error("semantic coverage must be set before driver-specific env")
@@ -1128,7 +1128,7 @@ func TestAppSpecNoEnvWithoutSecrets(t *testing.T) {
 func TestDSNRedactionFailsClosed(t *testing.T) {
 	for name, c := range map[string]struct{ dsn, redacted string }{
 		"unparseable url":    {"postgres://app:pa%zzword@db:5432/app", "postgres://app@db:5432/app"},
-		"quoted kv password": {"host=db user=app password='se cret' dbname=x", "host=db user=app dbname=x"},
+		"quoted kv password": {"host=db user=app password='se cret' dbname=x", "host=db user=app dbname=x"}, // not-a-secret: made-up DSN for the redaction test
 		"plain kv password":  {"host=db password=pw dbname=x", "host=db dbname=x"},
 	} {
 		if !dsnredact.HasSecret(c.dsn) {

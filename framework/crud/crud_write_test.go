@@ -10,6 +10,7 @@ import (
 	"log"
 	"maps"
 	"math"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -4227,4 +4228,186 @@ func TestCascadeLinkRefusesInexactIntID(t *testing.T) {
 	target := entity.Define("counters", entity.EntityConfig{Table: "counters", Fields: []schema.Field{intField("id")}}.WithTimestamps(false))
 	mustFail(coerceLinkPK(nil, target, "id", "tagged.0", float64(1<<60)))(t)
 	wantEq(t, mustOK(coerceLinkPK(nil, target, "id", "tagged.0", float64(7)))(t), any(int64(7)), "7.0")
+}
+
+func setupStrictInputPosts(t *testing.T, strict bool) *CrudHandler {
+	t.Helper()
+	db := setupDB(t,
+		`CREATE TABLE authors (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT, updated_at TEXT)`,
+		`CREATE TABLE posts (id TEXT PRIMARY KEY, title TEXT NOT NULL, body_text TEXT, custom_col TEXT, secret_note TEXT,
+			author_id TEXT, secret_author_id TEXT, created_at TEXT, updated_at TEXT)`)
+	cfg := publicEntity("posts",
+		strField("title", true),
+		schema.Field{Name: "body_text", Type: schema.Text},
+		schema.Field{Name: "custom_col", Type: schema.String, WireName: "customWire"},
+		schema.Field{Name: "secret_note", Type: schema.String, Hidden: true},
+		strField("author_id"),
+		schema.Field{Name: "secret_author_id", Type: schema.String, Hidden: true},
+	)
+	cfg.StrictInput = strict
+	cfg.Relations = []entity.Relation{
+		{Name: "author", Type: entity.RelManyToOne, Entity: "authors", ForeignKey: []string{"author_id"}, CascadeWrite: true},
+		{Name: "reviewer", Type: entity.RelManyToOne, Entity: "authors", ForeignKey: []string{"author_id"}, CascadeWrite: false},
+		{Name: "secret_author", Type: entity.RelManyToOne, Entity: "authors", ForeignKey: []string{"secret_author_id"}, CascadeWrite: true, Hidden: true},
+	}
+	posts, reg := entity.Define("posts", cfg), newTestRegistry(t)
+	reg.add(t, entity.Define("authors", publicEntity("authors", strField("name", true))))
+	reg.add(t, posts)
+	ch := NewCrudHandler(posts, db).WithJSONCase(CaseCamel)
+	ch.Registry = reg
+	return ch
+}
+
+func wantStrict(t *testing.T, rec *httptest.ResponseRecorder, reason, names string) {
+	t.Helper()
+	wantStatus(t, rec, http.StatusBadRequest)
+	if got := decodeJSON[map[string]any](t, rec)["reason"]; got != reason {
+		t.Fatalf("reason = %q, want %q (body=%s)", got, reason, rec.Body.String())
+	}
+	if names != "" && !strings.Contains(rec.Body.String(), `\"`+names+`\"`) {
+		t.Fatalf("error body %s should name %s", rec.Body.String(), names)
+	}
+}
+
+func TestStrictInputOffKeepsLenientBehavior(t *testing.T) {
+	ch := setupStrictInputPosts(t, false)
+	wantStatus(t, doHTTP(t, ch.Create(), http.MethodPost, "/posts", `{"title":"hi","titel":"ignored"}`), http.StatusCreated)
+	wantStatus(t, doHTTP(t, ch.List(), http.MethodGet, "/posts?page=abc&limit=-5&offset=nope", nil), http.StatusOK)
+}
+
+func TestStrictInputLeavesInProcessWritesLenient(t *testing.T) {
+	ch := setupStrictInputPosts(t, true)
+	row, err := ch.CreateOne(t.Context(), map[string]any{
+		"title": "hi", "titel": "ignored", "author": map[string]any{"name": "Ada", "nmae": "ignored"},
+	})
+	mustNoErr(t, err)
+	_, err = ch.UpdateOne(t.Context(), row["id"].(string), map[string]any{"title": "ho", "titel": "ignored"})
+	mustNoErr(t, err)
+}
+
+func TestStrictInputRejectsUnknownBodyFields(t *testing.T) {
+	ch := setupStrictInputPosts(t, true)
+	post := func(t *testing.T, payload string) *httptest.ResponseRecorder {
+		t.Helper()
+		return doHTTP(t, ch.Create(), http.MethodPost, "/posts", payload)
+	}
+	rec := post(t, `{"title":"hello","bodyText":"world","_csrf":"tok","author":{"name":"Ada"}}`)
+	wantStatus(t, rec, http.StatusCreated)
+	id, _ := decodeSingleResponse(t, rec.Body.Bytes())["id"].(string)
+
+	t.Run("create typos hidden and wire names", func(t *testing.T) {
+		wantStrict(t, post(t, `{"title":"hello","titel":"typo"}`), "unknown_field", "titel")
+		for _, payload := range []string{
+			`{"title":"hello","secretNote":"probe"}`,
+			`{"title":"hello","secretAuthor":{"name":"Ghost"}}`,
+			`{"title":"hello","secretAuthor":null}`,
+			`{"title":"hello","secret_author":null}`,
+			`{"title":"hello","reviewer":{"name":"Bob"}}`,
+			`{"title":"hello","BodyText":"wrong-case"}`,
+			`{"title":"hello","custom_col":"bypassed-wirename"}`,
+			`{"title":"hello","customCol":"bypassed-wirename"}`,
+		} {
+			wantStrict(t, post(t, payload), "unknown_field", "")
+		}
+		wantStatus(t, post(t, `{"title":"hello","customWire":"ok"}`), http.StatusCreated)
+	})
+
+	t.Run("update cascade batch and multipart", func(t *testing.T) {
+		wantStrict(t, doHTTP(t, ch.Update(), http.MethodPatch, "/posts/"+id, `{"title":"updated","boddy":"typo"}`, withPathID(id)), "unknown_field", "")
+		wantStrict(t, doHTTP(t, ch.BatchCreate(), http.MethodPost, "/posts/_batch", `{"items":[{"title":"ok","bogus":1}]}`), "batch_item", "bogus")
+		wantStrict(t, doHTTP(t, ch.BatchUpdate(), http.MethodPatch, "/posts/_batch", `{"items":[{"id":"`+id+`","title":"ok","extra":1}]}`), "batch_item", "extra")
+		wantStrict(t, post(t, `{"title":"hello","author":{"name":"Grace","nmae":"typo"}}`), "validation_failed", "")
+		wantStrict(t, post(t, `{"title":"hello","author":{"name":"Grace","_csrf":"nested-not-allowed"}}`), "validation_failed", "")
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		_ = mw.WriteField("title", "from-form")
+		_ = mw.WriteField("typo_field", "bad")
+		_ = mw.Close()
+		wantStrict(t, doHTTP(t, ch.Create(), http.MethodPost, "/posts", buf.Bytes(), withHeader("Content-Type", mw.FormDataContentType())), "unknown_field", "")
+	})
+}
+
+func TestStrictInputRejectsMalformedPagination(t *testing.T) {
+	ch := setupStrictInputPosts(t, false).WithStrictInput()
+	for _, tc := range []struct{ query, reason string }{
+		{"?page=0", "invalid_pagination"},
+		{"?page=-1", "invalid_pagination"},
+		{"?page=abc", "invalid_pagination"},
+		{"?page=", "invalid_pagination"},
+		{"?page=+1", "invalid_pagination"},
+		{"?limit=0", "invalid_pagination"},
+		{"?limit=-5", "invalid_pagination"},
+		{"?limit=abc", "invalid_pagination"},
+		{"?limit=", "invalid_pagination"},
+		{"?per_page=0", "invalid_pagination"},
+		{"?per_page=abc", "invalid_pagination"},
+		{"?offset=-1", "invalid_offset"},
+		{"?offset=abc", "invalid_offset"},
+		{"?offset=", "invalid_offset"},
+		{"?offset=+2", "invalid_offset"},
+		// Huge all-digit page still reports offset_too_large from requireBoundedOffset.
+		{"?page=99999999999999999999999999", "offset_too_large"},
+		// Overflowing page suppressed by offset or cursor is still rejected.
+		{"?offset=0&page=99999999999999999999999999", "invalid_pagination"},
+		{"?cursor=&page=99999999999999999999999999", "invalid_pagination"},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			wantStrict(t, doHTTP(t, ch.List(), http.MethodGet, "/posts"+tc.query, nil), tc.reason, "")
+		})
+	}
+	for _, q := range []string{"", "?page=1&limit=10", "?per_page=5", "?offset=0&limit=5"} {
+		wantStatus(t, doHTTP(t, ch.List(), http.MethodGet, "/posts"+q, nil), http.StatusOK)
+	}
+	stream := func(w http.ResponseWriter, r *http.Request) {
+		ch.ServeStreamingList(r.Context(), w, r, ch.VisibleFields(), nil, nil, nil, 1, 20, nil)
+	}
+	wantStrict(t, doHTTP(t, stream, http.MethodGet, "/posts?offset=bad", nil), "invalid_offset", "")
+}
+
+func TestStrictInputCaseSnakeAndMCPSchema(t *testing.T) {
+	cfg := publicEntity("notes", strField("body_text"))
+	cfg.StrictInput = true
+	ent := entity.Define("notes", cfg)
+	ch := NewCrudHandler(ent, setupDB(t, `CREATE TABLE notes (id TEXT PRIMARY KEY, body_text TEXT, created_at TEXT, updated_at TEXT)`)).WithJSONCase(CaseSnake)
+	wantStrict(t, doHTTP(t, ch.Create(), http.MethodPost, "/notes", `{"bodyText":"nope"}`), "unknown_field", "")
+	wantStatus(t, doHTTP(t, ch.Create(), http.MethodPost, "/notes", `{"body_text":"ok"}`), http.StatusCreated)
+
+	// MCP write schema sets additionalProperties: false when StrictInput is on and no visible CascadeWrite exists.
+	if ap, ok := writeToolSchema(ent, nil)["additionalProperties"].(bool); !ok || ap {
+		t.Fatalf("writeToolSchema additionalProperties = %v, want false", writeToolSchema(ent, nil)["additionalProperties"])
+	}
+}
+
+func TestStrictCreateToolAndCascades(t *testing.T) {
+	ctx := handler.SetUser(context.Background(), &testUser{id: "u1"})
+	open := strictTools(t, false)
+	if _, err := open.CallTool(ctx, "posts_create", map[string]any{"title": "a", "author": map[string]any{"name": "Ada"}}); err != nil {
+		t.Errorf("nested create through a visible cascade: %v", err)
+	}
+	if _, err := open.CallTool(ctx, "posts_create", map[string]any{"title": "a", "titel": "b"}); err == nil {
+		t.Error("the route accepted an unknown argument on an entity with a visible cascade")
+	}
+
+	closed := strictTools(t, true)
+	if _, err := closed.CallTool(ctx, "posts_create", map[string]any{"title": "a"}); err != nil {
+		t.Errorf("plain create: %v", err)
+	}
+	_, err := closed.CallTool(ctx, "posts_create", map[string]any{"title": "a", "author": map[string]any{"name": "Ada"}})
+	if err == nil || !strings.Contains(err.Error(), `unknown argument "author"`) {
+		t.Errorf("nested create through a hidden cascade = %v, want the schema to refuse author", err)
+	}
+}
+
+func strictTools(t *testing.T, hideAuthor bool) *mcp.Server {
+	t.Helper()
+	ch := setupStrictInputPosts(t, true)
+	for i := range ch.Entity.Config.Relations {
+		if ch.Entity.Config.Relations[i].Name == "author" {
+			ch.Entity.Config.Relations[i].Hidden = hideAuthor
+		}
+	}
+	r, srv := router.New(), mcp.NewServer()
+	RegisterCrudRoutes(r, ch, "/posts")
+	mustNoErr(t, RegisterEntityMCPTools(srv, ch, r))
+	return srv
 }

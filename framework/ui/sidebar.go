@@ -2,7 +2,6 @@ package ui
 
 import (
 	"context"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
@@ -644,8 +643,4 @@ func mountSidebar(r WidgetMounter, cfg SidebarConfig, build func(context.Context
 // WidgetMounter hosts a widget on a router, through widget.Mount.
 type WidgetMounter interface {
 	MountWidget(def *widget.Definition)
-}
-
-func sidebarCSS(_ style.Theme) string {
-	return staticCSS("sidebar.css")
 }

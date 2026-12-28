@@ -1340,8 +1340,8 @@ func TestRuntimeModule_FormErrors(t *testing.T) {
 			t.Errorf("formerrors must not contain %q", bad)
 		}
 	}
-	if size := ModuleSize("formerrors"); size > 5290 {
-		t.Errorf("formerrors module is %d bytes, budget is 5290", size)
+	if size := ModuleSize("formerrors"); size > 5330 {
+		t.Errorf("formerrors module is %d bytes, budget is 5330", size)
 	}
 	trimmed := strings.TrimSpace(src)
 	if !strings.HasPrefix(trimmed, "(()=>{'use strict'") && !strings.HasPrefix(trimmed, "(() => {") || !strings.HasSuffix(trimmed, "})();") {

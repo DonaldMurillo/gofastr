@@ -259,6 +259,8 @@ func TestE2E_FileDropzone_PreviewStripRendersThumbnails(t *testing.T) {
 			const input = document.querySelector('input[data-fui-dropzone-preview]');
 			if (!input) return;
 			const dt = new DataTransfer();
+			input.multiple = true;
+			input.accept += ',text/plain';
 			dt.items.add(new File(['x'], '"><img src=x onerror="window.__stripXSS=1">.png', {type: 'image/png'}));
 			dt.items.add(new File(['y'], 'notes.txt', {type: 'text/plain'}));
 			input.files = dt.files;
@@ -565,3 +567,60 @@ func TestSearchInputActionVariantPixels(t *testing.T) {
 	}
 	fmt.Printf("measured: form=%.0f label=%.0f input=%.0f\n", formW, labelW, inputW)
 }
+
+func TestUploadPickAndDrop(t *testing.T) {
+	skipShort(t)
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	for _, slug := range []string{"fileupload", "dropzone"} {
+		mustDo(t, ctx, chromedp.Navigate(base+"/components/"+slug), pageReady(), waitMod("headless-upload", "headless"))
+		if got := evalStr(t, ctx, uploadPickAndDropJS); got != "ok" {
+			t.Errorf("%s: %s", slug, got)
+		}
+	}
+}
+
+const uploadPickAndDropJS = `(() => {
+	const input = document.querySelector('#guide-upload-err,#guide-dz-err'), root = input.closest('[data-hui-drop]');
+	const other = Object.assign(document.createElement('p'), {id: 'other-error', textContent: 'unrelated'});
+	other.setAttribute('data-hui-field-error', '');
+	input.closest('[data-hui-field]').append(other);
+	const files = (name, type, size = 1) => {
+		const dt = new DataTransfer();
+		dt.items.add(new File([new Uint8Array(size)], name, {type}));
+		return dt;
+	};
+	const pick = (el, dt) => { el.files = dt.files; el.dispatchEvent(new Event('change', {bubbles: true})); };
+	const choose = (drop, ...file) => drop ? root.dispatchEvent(new DragEvent('drop', {bubbles: true, dataTransfer: files(...file)})) : pick(input, files(...file));
+	const error = () => document.getElementById(input.id + '-error');
+	const name = input.multiple ? 'image.png' : 'cert.PEM';
+	if (!error()) return 'missing server error';
+	choose(false, name, 'image/png');
+	if (error() || !other.isConnected) return 'wrong server error cleared';
+	for (const drop of [true, false]) {
+		for (const args of [['wrong.exe', 'application/octet-stream'], ['large.pem', 'image/png', 6*1048576]]) {
+			choose(drop, ...args);
+			if (input.files.length || !error()?.hasAttribute('data-hui-drop-error') || root.querySelector('li')) return 'accepted ' + args[0];
+		}
+		choose(drop, name, 'image/png');
+		const refs = input.getAttribute('aria-describedby') || '';
+		if (!other.isConnected || error() || input.getAttribute('aria-invalid') === 'true' || refs.includes('-error')) return 'stale error';
+		if (input.multiple && !refs.includes('-help')) return 'lost help';
+		if (root.querySelectorAll('li').length !== 1 || root.querySelector('li').textContent !== name) return 'wrong list';
+		if (getComputedStyle(root.querySelector('[data-hui-drop-status]')).clipPath === 'none') return 'announcement duplicates the visible list';
+	}
+	for (const [accept, name, type, kept] of [
+		['.tar.gz, text/csv, image/*', 'backup.TAR.GZ', '', true], ['.tar.gz, text/csv, image/*', 'backup.gz', 'application/gzip', false],
+		['image/*', 'photo.heic', '', true], ['image/*', 'notes.txt', 'text/plain', false], ['.pdf', 'notes', '', false],
+		['*/*', 'notes.txt', 'text/plain', true], ['pdf', 'notes.txt', 'text/plain', true], ['pdf, .png', 'notes.txt', 'text/plain', false],
+	]) {
+		input.accept = accept;
+		choose(false, name, type);
+		if (!!input.files.length !== kept) return accept + ' with ' + name + ' kept ' + !kept;
+	}
+	input.accept = 'text/csv';
+	const fresh = input.cloneNode();
+	input.replaceWith(fresh);
+	pick(fresh, files('test.csv', 'text/csv'));
+	return fresh.files.length && other.isConnected && !error() ? 'ok' : 'replacement input';
+})()`

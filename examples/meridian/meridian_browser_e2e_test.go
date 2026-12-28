@@ -50,10 +50,9 @@ func e2eBootAppIn(t *testing.T, prepare func(dir string)) string {
 	if prepare != nil {
 		prepare(dir)
 	}
-	addr := e2eFreeAddr(t)
 	srv := exec.Command(bin)
 	srv.Dir = dir
-	srv.Env = append(os.Environ(), "PORT="+addr, "DATABASE_URL=file:"+filepath.Join(dir, "e2e.db"))
+	srv.Env = append(os.Environ(), "PORT="+e2eAnyPort, "DATABASE_URL=file:"+filepath.Join(dir, "e2e.db"))
 	serverLog, err := os.CreateTemp(dir, "server-*.log")
 	if err != nil {
 		t.Fatal(err)
@@ -71,29 +70,24 @@ func e2eBootAppIn(t *testing.T, prepare func(dir string)) string {
 		t.Fatalf("start: %v", err)
 	}
 	t.Cleanup(func() { _ = srv.Process.Kill(); _, _ = srv.Process.Wait() })
-	base := "http://" + addr
-	e2eWaitReady(t, base)
+	base := e2eWaitReady(t, srv)
 	return base
 }
 
 func e2eLogin(t *testing.T, ctx context.Context, base string) {
 	t.Helper()
-	if err := chromedp.Do(ctx,
+	chromedptest.MustDof(t, ctx, "login",
 		chromedp.Navigate(base+"/login"),
 		chromedp.WaitVisible(chromedp.CSS(`#auth-email`)),
 		chromedp.SendKeys(chromedp.CSS(`#auth-email`), "admin@meridian.dev"),
 		chromedp.SendKeys(chromedp.CSS(`#auth-password`), os.Getenv("ADMIN_SEED_PASSWORD")),
 		chromedp.Click(chromedp.CSS(`button[type="submit"]`)),
 		chromedp.WaitVisible(chromedp.CSS(`a[href="/app/customers"]`)),
-	); err != nil {
-		t.Fatalf("login: %v", err)
-	}
+	)
 }
 
 func TestE2E_QuickAddModal(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds + boots the binary")
-	}
+	skipShort(t)
 	base := e2eBootApp(t)
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
 	e2eLogin(t, ctx, base)
@@ -101,7 +95,7 @@ func TestE2E_QuickAddModal(t *testing.T) {
 	const closedJS = `(() => { const w = document.querySelector('[data-cui-widget="customer-quick-add"]'); return !w || w.hidden; })()`
 	var panelBG string
 	var closedAfterEsc, closedAfterSave, countBumped bool
-	if err := chromedp.Do(ctx,
+	chromedptest.MustDof(t, ctx, "modal flow",
 		chromedp.Navigate(base+"/app/customers"),
 		chromedp.WaitVisible(chromedp.CSS(`button[data-cui-open="customer-quick-add"]`)),
 		chromedp.Click(chromedp.CSS(`button[data-cui-open="customer-quick-add"]`)),
@@ -117,9 +111,7 @@ func TestE2E_QuickAddModal(t *testing.T) {
 		chromedp.Click(chromedp.CSS(`[data-cui-widget="customer-quick-add"] button[type="submit"]`)),
 		chromedptest.PollInto(closedJS, &closedAfterSave, chromedp.WithPollingTimeout(8*time.Second)),
 		chromedptest.PollInto(`document.body.innerText.includes("11 customers")`, &countBumped, chromedp.WithPollingTimeout(8*time.Second)),
-	); err != nil {
-		t.Fatalf("modal flow: %v", err)
-	}
+	)
 	if panelBG == "" || panelBG == "rgba(0, 0, 0, 0)" || panelBG == "transparent" {
 		t.Errorf("modal panel background = %q", panelBG)
 	}
@@ -129,9 +121,7 @@ func TestE2E_QuickAddModal(t *testing.T) {
 }
 
 func TestE2E_CustomersSortQueryNav(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds + boots the binary")
-	}
+	skipShort(t)
 	base := e2eBootApp(t)
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
 	e2eLogin(t, ctx, base)
@@ -139,7 +129,7 @@ func TestE2E_CustomersSortQueryNav(t *testing.T) {
 	const sortAnchor = `.fui-data-table th:first-child a.fui-data-table__sort`
 	var mark int
 	var first, loc string
-	if err := chromedp.Do(ctx,
+	chromedptest.MustDof(t, ctx, "sort flow",
 		chromedp.Navigate(base+"/app/customers"),
 		chromedp.WaitVisible(chromedp.CSS(`.fui-data-table`)),
 		chromedp.Evaluate[chromedp.Void](`window.__e2eMark = 1`),
@@ -150,25 +140,21 @@ func TestE2E_CustomersSortQueryNav(t *testing.T) {
 		chromedptest.EvalInto(`document.querySelector('.fui-data-table tbody tr td').innerText`, &first),
 		chromedptest.EvalInto(`window.__e2eMark || 0`, &mark),
 		chromedptest.EvalInto(`location.search`, &loc),
-	); err != nil {
-		t.Fatalf("sort flow: %v", err)
-	}
+	)
 	if first != "Tim Berners-Lee" || mark != 1 || loc != "?dir=desc&sort=name" {
 		t.Errorf("first=%q mark=%d loc=%q", first, mark, loc)
 	}
 }
 
 func TestE2E_CustomersPageQueryNav(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds + boots the binary")
-	}
+	skipShort(t)
 	base := e2eBootApp(t)
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
 	e2eLogin(t, ctx, base)
 
 	var mark, rows int
 	var loc string
-	if err := chromedp.Do(ctx,
+	chromedptest.MustDof(t, ctx, "page flow",
 		chromedp.Navigate(base+"/app/customers"),
 		chromedp.WaitVisible(chromedp.CSS(`.fui-data-table`)),
 		chromedp.Evaluate[chromedp.Void](`window.__e2eMark = 1`),
@@ -177,9 +163,7 @@ func TestE2E_CustomersPageQueryNav(t *testing.T) {
 		chromedptest.EvalInto(`document.querySelectorAll('.fui-data-table tbody tr').length`, &rows),
 		chromedptest.EvalInto(`window.__e2eMark || 0`, &mark),
 		chromedptest.EvalInto(`location.search`, &loc),
-	); err != nil {
-		t.Fatalf("page flow: %v", err)
-	}
+	)
 	if rows != 2 || mark != 1 || loc != "?page=2" {
 		t.Errorf("rows=%d mark=%d loc=%q", rows, mark, loc)
 	}
@@ -204,9 +188,7 @@ func openPhoneDrawer(t *testing.T, path string, extra ...chromedp.Action[chromed
 	}
 	actions = append(actions, extra...)
 	actions = append(actions, chromedptest.Into(&text, chromedp.Text(chromedp.CSS(drawerSel))), chromedptest.Into(&shot, chromedp.CaptureScreenshot()))
-	if err := chromedp.Do(ctx, actions...); err != nil {
-		t.Fatalf("open phone drawer on %s: %v", path, err)
-	}
+	chromedptest.MustDof(t, ctx, fmt.Sprintf("open phone drawer on %s", path), actions...)
 	if err := os.WriteFile(filepath.Join(t.ArtifactDir(), "drawer.png"), shot, 0o600); err != nil {
 		t.Fatalf("write screenshot: %v", err)
 	}
@@ -214,18 +196,14 @@ func openPhoneDrawer(t *testing.T, path string, extra ...chromedp.Action[chromed
 }
 
 func TestE2E_PhoneDrawerOffersSignOut(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds + boots the binary")
-	}
+	skipShort(t)
 	if text := openPhoneDrawer(t, "/app/customers"); !strings.Contains(text, "Sign out") {
 		t.Errorf("phone drawer missing Sign out:\n%s", text)
 	}
 }
 
 func TestE2E_PhoneDrawerMarksCurrent(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds + boots the binary")
-	}
+	skipShort(t)
 	var current string
 	openPhoneDrawer(t, "/app/customers", chromedptest.EvalInto(`(() => { const a = document.querySelector('`+drawerSel+` a[aria-current="page"]'); return a ? a.getAttribute('href') : ''; })()`, &current))
 	if current != "/app/customers" {
@@ -234,9 +212,7 @@ func TestE2E_PhoneDrawerMarksCurrent(t *testing.T) {
 }
 
 func TestE2E_PhoneDrawerButtonsUseAppFont(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds + boots the binary")
-	}
+	skipShort(t)
 	var fonts map[string]string
 	openPhoneDrawer(t, "/app/customers", chromedptest.EvalInto(`(() => {
 		const f = (s) => { const el = document.querySelector('`+drawerSel+` ' + s); return el ? getComputedStyle(el).fontFamily : 'missing'; };
@@ -250,9 +226,7 @@ func TestE2E_PhoneDrawerButtonsUseAppFont(t *testing.T) {
 }
 
 func TestE2E_SignInStaysInBarAt390(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds + boots the binary")
-	}
+	skipShort(t)
 	base := e2eBootApp(t)
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
 	const h = `[data-cui-scope="meridian-siteheader"]`
@@ -266,7 +240,7 @@ func TestE2E_SignInStaysInBarAt390(t *testing.T) {
 		return "(() => { const el = document.querySelector(`" + sel + "`); if (!el) return {present: false}; const r = el.getBoundingClientRect(); return {present: true, visible: r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden', width: r.width, right: r.right}; })()"
 	}
 	var signIn, toggle, menuToggle, menuSignIn rect
-	if err := chromedp.Do(ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.EmulateViewport(390, 844),
 		chromedp.Navigate(base+"/"),
 		chromedp.WaitReady(chromedp.CSS("body")),
@@ -276,9 +250,7 @@ func TestE2E_SignInStaysInBarAt390(t *testing.T) {
 		chromedp.WaitVisible(chromedp.CSS(h+` details[open] .panel-links`)),
 		chromedptest.EvalInto(measure(h+` details[open] .panel-actions [data-cui-comp="ui-theme-toggle"]`), &menuToggle),
 		chromedptest.EvalInto(measure(h+` details[open] a[href="/login"]`), &menuSignIn),
-	); err != nil {
-		t.Fatal(err)
-	}
+	)
 	if !signIn.Present || !signIn.Visible || signIn.Right > 390 {
 		t.Fatalf("Sign in bar rect invalid at 390px: %+v", signIn)
 	}
@@ -288,9 +260,7 @@ func TestE2E_SignInStaysInBarAt390(t *testing.T) {
 }
 
 func TestAdminTriggersRequestLocale(t *testing.T) {
-	if testing.Short() {
-		t.Skip("browser e2e builds and boots Meridian")
-	}
+	skipShort(t)
 	base := e2eBootApp(t)
 	browser := axetest.NewBrowser(t)
 	ctx, cancel := axetest.NewTab(t, browser)
@@ -301,14 +271,12 @@ func TestAdminTriggersRequestLocale(t *testing.T) {
 		{"/es/admin", "Abrir la paleta de comandos", "Atajos de teclado"},
 	} {
 		var label, keys string
-		if err := chromedp.Do(ctx,
+		chromedptest.MustDo(t, ctx,
 			chromedp.Navigate(base+req.path),
 			chromedp.WaitVisible(chromedp.CSS(`.fui-cmd-trigger`)),
 			chromedptest.AttrInto(&label, chromedp.AttributeValue(chromedp.CSS(`.fui-cmd-trigger`), "aria-label")),
 			chromedptest.AttrInto(&keys, chromedp.AttributeValue(chromedp.CSS(`[data-cui-open="admin-keys"]`), "aria-label")),
-		); err != nil {
-			t.Fatal(err)
-		}
+		)
 		if label != req.label || keys != req.keys {
 			t.Errorf("%s: label=%q (want %q), keys=%q (want %q)", req.path, label, req.label, keys, req.keys)
 		}
@@ -360,9 +328,7 @@ const overflowProbe = `(() => {
 })()`
 
 func TestE2E_AdminPseudoLocaleOverflow(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds + boots the binary")
-	}
+	skipShort(t)
 	t.Setenv("GOFASTR_PSEUDO_LOCALE", "1")
 	base := e2eBootApp(t)
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(5*time.Minute))
@@ -370,16 +336,14 @@ func TestE2E_AdminPseudoLocaleOverflow(t *testing.T) {
 
 	var paths []string
 	var record string
-	if err := chromedp.Do(ctx,
+	chromedptest.MustDof(t, ctx, "collect admin screens",
 		chromedp.Navigate(base+"/admin"),
 		chromedp.WaitVisible(chromedp.CSS(`main`)),
 		chromedptest.EvalInto(`[...new Set([...document.querySelectorAll('nav a[href^="/admin"]')].map(a => a.getAttribute('href')))]`, &paths),
 		chromedp.Navigate(base+"/admin/entities/customers"),
 		chromedp.WaitVisible(chromedp.CSS(`main`)),
 		chromedptest.EvalInto(`(document.querySelector('tbody a[href^="/admin/entities/customers/"]') || {}).getAttribute?.('href') || ''`, &record),
-	); err != nil {
-		t.Fatalf("collect admin screens: %v", err)
-	}
+	)
 	if len(paths) < 5 || record == "" {
 		t.Fatalf("setup: sidebar links %v, record %q", paths, record)
 	}
@@ -396,13 +360,11 @@ func checkLocaleOverflow(t *testing.T, ctx context.Context, base, tag, dashboard
 	t.Helper()
 	prefix := "/" + strings.ToLower(tag)
 	var heading string
-	if err := chromedp.Do(ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.EmulateViewport(1280, 800),
 		chromedp.Navigate(base+prefix+"/admin"),
 		chromedptest.Into(&heading, chromedp.Text(chromedp.CSS(`h1`))),
-	); err != nil {
-		t.Fatal(err)
-	}
+	)
 	if !strings.Contains(heading, dashboard) {
 		t.Fatalf("setup: admin in %s heading=%q, want %q", tag, heading, dashboard)
 	}
@@ -412,15 +374,13 @@ func checkLocaleOverflow(t *testing.T, ctx context.Context, base, tag, dashboard
 	}{{"desktop", 1280, 800}, {"phone", 375, 812}} {
 		for _, path := range paths {
 			var problems []string
-			if err := chromedp.Do(ctx,
+			chromedptest.MustDof(t, ctx, fmt.Sprintf("%s %s %s", tag, size.name, path),
 				chromedp.EmulateViewport(size.w, size.h),
 				chromedp.Navigate(base+prefix+path),
 				chromedp.WaitVisible(chromedp.CSS(`main`)),
 				chromedp.Sleep(300*time.Millisecond),
 				chromedptest.EvalInto(overflowProbe, &problems),
-			); err != nil {
-				t.Fatalf("%s %s %s: %v", tag, size.name, path, err)
-			}
+			)
 			for _, p := range problems {
 				t.Errorf("%s %s %s: %s", tag, size.name, path, p)
 			}
@@ -440,14 +400,10 @@ type visualInkBandMetrics struct {
 }
 
 func TestE2EVisualSurfaces(t *testing.T) {
-	if testing.Short() {
-		t.Skip("visual e2e: builds + boots the binary")
-	}
+	skipShort(t)
 	base := e2eBootApp(t)
 	browser := axetest.NewBrowser(t)
-	if err := chromedp.Do(browser, chromedp.Navigate("about:blank")); err != nil {
-		t.Fatalf("chrome warm-up: %v", err)
-	}
+	chromedptest.MustDof(t, browser, "chrome warm-up", chromedp.Navigate("about:blank"))
 	for _, s := range []struct{ name, path string }{
 		{"marketing", "/"}, {"auth", "/login"}, {"sdkdocs", "/docs/api"}, {"sdkdocs-entity", "/docs/api/entities/customers"},
 	} {

@@ -142,7 +142,7 @@ var feedbackGuides = map[string]componentGuide{
 	),
 	"commentthread": cg(
 		"Nested discussion tree where replies indent under their parent comment. Use Timeline for flat chronological activity logs.",
-		"Label is required and sets aria-label on the root <ul role=\"list\">. Each Comment renders an <article> with optional ID, Byline, Body, and recursive Replies. The root declares container-type: inline-size so reply indentation automatically tightens from 16px to 4px below 30rem on narrow screens.",
+		"Label is required and sets aria-label on the root <ul role=\"list\">. Each Comment renders an <article> with optional ID, Byline, Body, and recursive Replies. The root declares container-type: inline-size so reply indentation automatically tightens from 16px to 12px below 30rem on narrow screens.",
 		"CommentThread CommentThreadConfig Comment", "timeline entrylist changelist",
 		exCtx("example", "Nested replies and narrow-container indentation", "Multi-level replies with distinct comment IDs and multi-paragraph bodies. Clicking any author handle highlights that participant via ?user=.", exampleCommentThreadNested, "exampleCommentThreadNested"),
 	),
@@ -973,7 +973,7 @@ func exampleEntryListRankedAndWrapping(ctx context.Context) render.HTML {
 		Entries: entries,
 	})
 	if author == "" && topic == "" {
-		return list
+		return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true}, list)
 	}
 	filterParts := make([]string, 0, 2)
 	if author != "" {
@@ -990,9 +990,11 @@ func exampleEntryListRankedAndWrapping(ctx context.Context) render.HTML {
 		),
 	)
 	if len(entries) == 0 {
-		return banner
+		return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true}, banner)
 	}
-	return ui.Stack(ui.StackConfig{Gap: ui.GapMD}, banner, list)
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapMD}, banner, list),
+	)
 }
 
 func exampleEntryListUnrankedDirectory() render.HTML {
@@ -1082,7 +1084,9 @@ func exampleTimelineDatedAndDetailed(ctx context.Context) render.HTML {
 		events = append(events, item.event)
 	}
 	if actor == "" {
-		return ui.Timeline(ui.TimelineConfig{ID: "guide-timeline-deploy", Events: events})
+		return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+			ui.Timeline(ui.TimelineConfig{ID: "guide-timeline-deploy", Events: events}),
+		)
 	}
 	banner := ui.Callout(ui.CalloutConfig{Variant: ui.StatusInfo, Title: "Filtering events by actor: " + actor},
 		render.Join(
@@ -1091,11 +1095,13 @@ func exampleTimelineDatedAndDetailed(ctx context.Context) render.HTML {
 		),
 	)
 	if len(events) == 0 {
-		return banner
+		return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true}, banner)
 	}
-	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
-		banner,
-		ui.Timeline(ui.TimelineConfig{ID: "guide-timeline-deploy", Events: events}),
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+			banner,
+			ui.Timeline(ui.TimelineConfig{ID: "guide-timeline-deploy", Events: events}),
+		),
 	)
 }
 
@@ -1146,16 +1152,18 @@ func exampleCommentThreadNested(ctx context.Context) render.HTML {
 		},
 	})
 	if user == "" {
-		return thread
+		return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true}, thread)
 	}
-	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
-		ui.Callout(ui.CalloutConfig{Variant: ui.StatusInfo, Title: "Viewing participant: @" + user},
-			render.Join(
-				render.Text("Highlighted matching comments for ?user="+user+". "),
-				ui.Link(ui.LinkConfig{Href: "/components/commentthread", Text: "Clear participant"}),
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+			ui.Callout(ui.CalloutConfig{Variant: ui.StatusInfo, Title: "Viewing participant: @" + user},
+				render.Join(
+					render.Text("Highlighted matching comments for ?user="+user+". "),
+					ui.Link(ui.LinkConfig{Href: "/components/commentthread", Text: "Clear participant"}),
+				),
 			),
+			thread,
 		),
-		thread,
 	)
 }
 

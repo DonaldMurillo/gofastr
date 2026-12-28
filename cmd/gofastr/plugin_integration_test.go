@@ -34,25 +34,9 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/internal/sqltest"
+	"github.com/DonaldMurillo/gofastr/internal/treetest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
-
-func buildMockPluginBinary(t *testing.T, src string, dir, name string) string {
-	t.Helper()
-	srcPath := filepath.Join(dir, name+".go")
-	if err := os.WriteFile(srcPath, []byte(src), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	binPath := filepath.Join(dir, name)
-	if runtime.GOOS == "windows" {
-		binPath += ".exe"
-	}
-	cmd := exec.Command("go", "build", "-o", binPath, srcPath)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("go build mock plugin %s: %v\n%s", name, err, out)
-	}
-	return binPath
-}
 
 const mockNativePluginSrc = `package main
 
@@ -284,7 +268,7 @@ func TestNativePluginLifecycle(t *testing.T) {
 	work := t.TempDir()
 	clitest.CovT_chdir(t, work)
 
-	bin := buildMockPluginBinary(t, mockNativePluginSrc, t.TempDir(), "gofastr-native")
+	bin := treetest.BuildGo(t, mockNativePluginSrc, t.TempDir(), "gofastr-native")
 
 	// 1. Register native plugin.
 	out, errOut, code := runDispatch(t, "plugin", "add", "native", bin)
@@ -344,7 +328,7 @@ func TestProjectPluginTrustAndTamper(t *testing.T) {
 	if err := os.MkdirAll(toolsDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	bin := buildMockPluginBinary(t, mockNativePluginSrc, toolsDir, "local-native")
+	bin := treetest.BuildGo(t, mockNativePluginSrc, toolsDir, "local-native")
 	relBin := "./tools/" + filepath.Base(bin)
 
 	settingsBody := "version: 1\nplugins:\n  - name: localtool\n    description: Local helper\n    command: [\"" + relBin + "\"]\n"
@@ -370,7 +354,7 @@ func TestProjectPluginTrustAndTamper(t *testing.T) {
 
 	// 3. Rebuild/modify binary on disk -> SHA-256 mismatch refuses execution!
 	tamperedSrc := strings.Replace(mockNativePluginSrc, "v0.2.0", "v0.2.1", 1)
-	_ = buildMockPluginBinary(t, tamperedSrc, toolsDir, "local-native")
+	_ = treetest.BuildGo(t, tamperedSrc, toolsDir, "local-native")
 	_, errOut, code = runDispatch(t, "localtool", "doctor")
 	if code == 0 || !strings.Contains(errOut, "changed since it was trusted") {
 		t.Fatalf("SECURITY: tampered project plugin was not blocked: code=%d err=%q", code, errOut)
@@ -421,7 +405,7 @@ func TestOptInHooksOverridesAndBuiltinBypass(t *testing.T) {
 	if err := os.WriteFile(specPath, []byte("app:\n  name: Demo\n  module: example.com/demo\nentities:\n  - name: posts\n    fields:\n      - name: title\n        type: string\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	bin := buildMockPluginBinary(t, mockSeamPluginSrc, t.TempDir(), "seamer")
+	bin := treetest.BuildGo(t, mockSeamPluginSrc, t.TempDir(), "seamer")
 	logPath := filepath.Join(proj, "seam.log")
 	t.Setenv("SEAM_LOG", logPath)
 
@@ -463,7 +447,7 @@ func TestPluginCLIVersionMismatchRefused(t *testing.T) {
 	isolatePluginEnv(t)
 	clitest.CovT_chdir(t, t.TempDir())
 
-	futureBin := buildMockPluginBinary(t, `package main
+	futureBin := treetest.BuildGo(t, `package main
 import "fmt"
 func main() {
 	fmt.Print(`+"`"+`{"protocol_version":1,"name":"future","version":"v1.0.0","summary":"Needs future CLI","min_gofastr_version":"v99.0.0"}`+"`"+`)
@@ -495,7 +479,7 @@ func TestOverrideWrapperCallsBuiltin(t *testing.T) {
 		t.Fatalf("build gofastr: %v\n%s", err, out)
 	}
 
-	wrapperBin := buildMockPluginBinary(t, `package main
+	wrapperBin := treetest.BuildGo(t, `package main
 
 import (
 	"context"
@@ -558,7 +542,7 @@ func TestJSONOverrideWritesToStdout(t *testing.T) {
 	isolateWritablePluginEnv(t)
 	clitest.CovT_chdir(t, t.TempDir())
 
-	bin := buildMockPluginBinary(t, `package main
+	bin := treetest.BuildGo(t, `package main
 import (
 	"fmt"
 	"os"
@@ -592,7 +576,7 @@ func main() {
 func TestAgentEventSurvivesPluginInput(t *testing.T) {
 	isolateWritablePluginEnv(t)
 	clitest.CovT_chdir(t, t.TempDir())
-	bin := buildMockPluginBinary(t, `package main
+	bin := treetest.BuildGo(t, `package main
 import (
 	"fmt"
 	"io"
@@ -661,7 +645,7 @@ func TestJSONPreHookFailureEmitsJSONError(t *testing.T) {
 	isolateWritablePluginEnv(t)
 	clitest.CovT_chdir(t, t.TempDir())
 
-	bin := buildMockPluginBinary(t, `package main
+	bin := treetest.BuildGo(t, `package main
 import (
 	"fmt"
 	"os"
@@ -695,7 +679,7 @@ func TestPluginAddPreservesJSONAfterTerminator(t *testing.T) {
 	cfgPath := isolateWritablePluginEnv(t)
 	clitest.CovT_chdir(t, t.TempDir())
 
-	bin := buildMockPluginBinary(t, `package main
+	bin := treetest.BuildGo(t, `package main
 import (
 	"fmt"
 	"os"
@@ -732,7 +716,7 @@ func TestTrustRequiresExplicitGrants(t *testing.T) {
 	if err := os.MkdirAll(toolsDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	bin := buildMockPluginBinary(t, mockSeamPluginSrc, toolsDir, "seamer")
+	bin := treetest.BuildGo(t, mockSeamPluginSrc, toolsDir, "seamer")
 	relBin := "./tools/" + filepath.Base(bin)
 	settingsBody := "version: 1\nplugins:\n  - name: seamer\n    command: [\"" + relBin + "\"]\n    hooks: [\"pre:validate\"]\n    overrides: [\"validate\"]\n"
 	if err := os.WriteFile(filepath.Join(proj, "gofastr.settings.yml"), []byte(settingsBody), 0o600); err != nil {
@@ -752,7 +736,7 @@ func TestTrustRequiresExplicitGrants(t *testing.T) {
 	}
 
 	// Trusting a second plugin in the same project with an overlapping override must fail.
-	bin2 := buildMockPluginBinary(t, strings.Replace(mockSeamPluginSrc, `"name":"seamer"`, `"name":"seamer2"`, 1), toolsDir, "seamer2")
+	bin2 := treetest.BuildGo(t, strings.Replace(mockSeamPluginSrc, `"name":"seamer"`, `"name":"seamer2"`, 1), toolsDir, "seamer2")
 	relBin2 := "./tools/" + filepath.Base(bin2)
 	bothBody := settingsBody + "  - name: seamer2\n    command: [\"" + relBin2 + "\"]\n    overrides: [\"validate\"]\n"
 	if err := os.WriteFile(filepath.Join(proj, "gofastr.settings.yml"), []byte(bothBody), 0o600); err != nil {
@@ -777,7 +761,7 @@ func TestGlobalHookSurvivesHostileRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	bin := buildMockPluginBinary(t, mockSeamPluginSrc, t.TempDir(), "seamer")
+	bin := treetest.BuildGo(t, mockSeamPluginSrc, t.TempDir(), "seamer")
 	t.Setenv("SEAM_FAIL_PRE", "1")
 	_, errOut, code := runDispatch(t, "plugin", "add", "seamer", bin, "--allow-hook", "pre:validate")
 	if code != 0 {

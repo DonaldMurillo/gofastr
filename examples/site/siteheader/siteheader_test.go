@@ -57,9 +57,7 @@ func TestBrandAcrossThemesAndViewports(t *testing.T) {
 func checkBrandAtWidth(t *testing.T, url string, width int) {
 	t.Helper()
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(width, 800), chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Do(ctx, chromedp.Navigate(url), chromedp.WaitVisible(chromedp.CSS("header .brand-mark svg"))); err != nil {
-		t.Fatal(err)
-	}
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(url), chromedp.WaitVisible(chromedp.CSS("header .brand-mark svg")))
 	colors := map[string]string{}
 	for _, scheme := range []string{"light", "dark"} {
 		var res struct {
@@ -75,9 +73,7 @@ func checkBrandAtWidth(t *testing.T, url string, width int) {
 			const ink = lum(color), paper = lum(getComputedStyle(logo.closest('header')).backgroundColor);
 			return {visible: bounds.width >= 70 && bounds.height >= 45 && bounds.top >= header.top && bounds.bottom <= header.bottom, named: link.getAttribute('href') === '/' && link.getAttribute('aria-label').startsWith('gofastr, dev'), outlined: !!logo.querySelector('#fastr path') && !!logo.querySelector('#symbol path') && !logo.querySelector('text, image'), inherits: [...logo.querySelectorAll('path')].every(p => getComputedStyle(p).fill === color), contrasts: (Math.max(ink, paper) + .05) / (Math.min(ink, paper) + .05) >= 4.5, noOverflow: document.documentElement.scrollWidth <= innerWidth, color};
 		})()`, scheme)
-		if err := chromedp.Do(ctx, chromedptest.EvalInto(script, &res, chromedp.EvalAwaitPromise)); err != nil {
-			t.Fatal(err)
-		}
+		chromedptest.MustDo(t, ctx, chromedptest.EvalInto(script, &res, chromedp.EvalAwaitPromise))
 		if !res.Visible || !res.Named || !res.Outlined || !res.Inherits || !res.Contrasts || !res.NoOverflow {
 			t.Errorf("%s brand failed: %+v", scheme, res)
 		}
@@ -95,7 +91,7 @@ func TestHeaderControlsStayReachable(t *testing.T) {
 		t.Run(fmt.Sprintf("%dx%d", w, h), func(t *testing.T) {
 			ctx := chromedptest.Context(t, chromedptest.WindowSize(w, h), chromedptest.Timeout(60*time.Second))
 			var blocked []string
-			if err := chromedp.Do(ctx,
+			chromedptest.MustDo(t, ctx,
 				chromedp.EmulateViewport(int64(w), int64(h)), chromedp.Navigate(server.URL), chromedp.WaitVisible(chromedp.CSS("header .brand-mark svg")),
 				chromedptest.EvalInto(`(() => {
 					window.scrollTo(0, document.body.scrollHeight);
@@ -106,9 +102,7 @@ func TestHeaderControlsStayReachable(t *testing.T) {
 						return r.width < 44 || r.height < 44 || r.left < 0 || r.right > innerWidth || !c.contains(document.elementFromPoint(r.left + r.width/2, r.top + r.height/2));
 					});
 				})()`, &blocked),
-			); err != nil {
-				t.Fatal(err)
-			}
+			)
 			if len(blocked) > 0 {
 				t.Errorf("unreachable or undersized header controls: %v", blocked)
 			}

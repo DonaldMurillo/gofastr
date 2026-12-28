@@ -1606,3 +1606,29 @@ func TestCovInTxCommitError(t *testing.T) {
 		t.Fatalf("expected injected commit error, got %v", err)
 	}
 }
+
+type beginCounter struct {
+	*sql.DB
+	begins int
+}
+
+func (c *beginCounter) BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error) {
+	c.begins++
+	return c.DB.BeginTx(ctx, opts)
+}
+
+func TestAppCreateKeepsTheTransaction(t *testing.T) {
+	app, sqlDB := newSQLiteApp(t)
+	execSQL(t, sqlDB, `CREATE TABLE notes (id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT, updated_at TEXT)`)
+	app.Entity("notes", EntityConfig{
+		Table:    "notes",
+		Fields:   []schema.Field{{Name: "title", Type: schema.String, Required: true}},
+		Exposure: &ExposureConfig{Public: true},
+	})
+	ch, err := app.CrudHandler("notes")
+	must(t, err)
+	db := &beginCounter{DB: sqlDB}
+	ch.DB = db
+	txCreate(t, t.Context(), ch, map[string]any{"title": "one"})
+	wantEq(t, db.begins, 1, "transactions begun by a create on an app with no live data")
+}

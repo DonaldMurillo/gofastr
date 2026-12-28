@@ -62,6 +62,13 @@ takes the drop module's hooks from `DropHooks(inputID, strings)` on its root,
 `DropListHooks()` on the list of picked names and `DropStatusHooks()` on the
 status that announces them, the attributes `FileUpload` renders.
 
+Each pick or drop replaces the selection, even with `Multiple`. Both
+`ui.FileUpload` and `ui.FileDropzone` check each file against `MaxSizeMB`
+and `Accept` (extensions, MIME types or wildcards like `image/*`). One
+invalid file rejects the batch. A new selection clears the old error.
+The server must still verify size and content. Browser file types can be
+empty or inaccurate.
+
 A `Card` with `TitleHref` accepts audio and video in `TitleContent` when the
 media has no `controls` attribute. Interactive content belongs outside the title link.
 

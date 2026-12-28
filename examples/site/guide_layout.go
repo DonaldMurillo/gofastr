@@ -38,7 +38,7 @@ var layoutGuides = map[string]componentGuide{
 		"Min defaults to \"16rem\" and caps each track with min(Min, 100%) so narrow viewports never overflow. Whole-rem values from 1rem through 64rem work across every browser under strict CSP via data-min rules. Set Fill: true to switch from auto-fit to auto-fill so a short last row keeps the same column width as a full row.",
 		"Grid GridConfig", "resizable cluster stack card container",
 		ex("example", "Minimum track width changes column count", "Drag the right handle or tap width presets to watch four tiles pack into more columns at Min 10rem than at Min 20rem.", exampleGridMinWidth, "exampleGridMinWidth"),
-		ex("auto-fill", "Auto-fill preserves track width", "Drag or switch width presets: with Fill: true, two items keep their 14rem grid track width instead of stretching across the entire row.", exampleGridAutoFill, "exampleGridAutoFill"),
+		ex("auto-fill", "Auto-fill reserves empty columns", "Each column has a 14rem minimum. With Fill: true, empty columns keep their share of the row. Narrow the pane to fit only two columns, then one.", exampleGridAutoFill, "exampleGridAutoFill"),
 	),
 	"resizable": cg(
 		"Wrap responsive content in an interactive drag-resizable container-query stage, an up-and-down vertical height box, or a two-pane split view.",
@@ -335,7 +335,7 @@ func exampleGridAutoFill() render.HTML {
 		ui.Grid(ui.GridConfig{Min: "14rem", Gap: ui.GapMD, Fill: true},
 			ui.Card(ui.CardConfig{
 				Heading:     "Starter",
-				Description: "Keeps its 14rem track width instead of stretching across the row.",
+				Description: "Shares the row with every column that fits.",
 				Variant:     ui.CardOutlined,
 			}),
 			ui.Card(ui.CardConfig{
