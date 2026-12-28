@@ -100,6 +100,17 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`gofastr pack` and `--add` stop on any entity setting they cannot read**
+  instead of leaving it out. `MultiTenant`, `TenantField`, `SoftDelete`,
+  `OwnerField` or `CrossOwnerRead` held in a constant or variable came back
+  unset, so an app generated from that spec showed every tenant's or owner's
+  rows. `Hidden`, state move permissions and every other setting had the same
+  gap. The error names the entity, the setting, and the file, line and column:
+  write the value inline. Entity files from before settings were grouped
+  (`OwnerField` directly on `EntityConfig`) are refused too. If you packed an
+  app that holds settings in constants, check that spec against the app. See
+  [`gofastr pack`](framework/docs/content/cli.md#generators--packages).
+
 - **A Mac desktop app with updates turned on no longer opens ten seconds
   late.** With `Config.Update` set, the window waited out a ten-second timeout
   on every launch, and the version an update replaced stayed beside the app as

@@ -77,16 +77,25 @@ func PackReadEntities(dir string) ([]framework.EntityDeclaration, error) {
 }
 
 func readEntitiesForCodegen(dir string) ([]framework.EntityDeclaration, error) {
-	return packReadEntities(dir, func(call *ast.CallExpr) (framework.EntityDeclaration, error) {
-		decl, err := appspec.PackEntityDeclFromCall(call)
-		if _, ok := errors.AsType[*appspec.UnreadableError](err); ok {
-			return decl, nil
-		}
-		return decl, err
-	})
+	return packReadEntities(dir, readPastUnneeded)
 }
 
 type declReader func(*ast.CallExpr) (framework.EntityDeclaration, error)
+
+func readPastUnneeded(call *ast.CallExpr) (framework.EntityDeclaration, error) {
+	decl, err := appspec.PackEntityDeclFromCall(call)
+	if ue, ok := errors.AsType[*appspec.UnreadableError](err); ok && !ue.Needed {
+		return decl, nil
+	}
+	return decl, err
+}
+
+func readError(fset *token.FileSet, rel string, err error) error {
+	if ue, ok := errors.AsType[*appspec.UnreadableError](err); ok {
+		rel = fset.Position(ue.Pos).String()
+	}
+	return fmt.Errorf("read %s: %w", rel, err)
+}
 
 func packReadEntities(dir string, read declReader) ([]framework.EntityDeclaration, error) {
 	root, err := os.OpenRoot(dir)
@@ -144,7 +153,8 @@ func packReadPerEntityFiles(root *os.Root, entRel string, read declReader) ([]fr
 		if rerr != nil {
 			continue
 		}
-		file, perr := parser.ParseFile(token.NewFileSet(), rel, src, 0)
+		fset := token.NewFileSet()
+		file, perr := parser.ParseFile(fset, rel, src, 0)
 		if perr != nil {
 			return nil, fmt.Errorf("parse %s: %w", rel, perr)
 		}
@@ -154,7 +164,7 @@ func packReadPerEntityFiles(root *os.Root, entRel string, read declReader) ([]fr
 		}
 		decl, err := read(call)
 		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", rel, err)
+			return nil, readError(fset, rel, err)
 		}
 		found = append(found, ordered{order: packEntityOrder(file), decl: decl})
 	}
@@ -230,7 +240,8 @@ func packReadLegacyRegister(root *os.Root, rel string, read declReader) ([]frame
 	if err != nil {
 		return nil, nil
 	}
-	file, err := parser.ParseFile(token.NewFileSet(), rel, src, 0)
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, rel, src, 0)
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", rel, err)
 	}
@@ -250,7 +261,7 @@ func packReadLegacyRegister(root *os.Root, rel string, read declReader) ([]frame
 		}
 		decl, err := read(call)
 		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", rel, err)
+			return nil, readError(fset, rel, err)
 		}
 		out = append(out, decl)
 	}
