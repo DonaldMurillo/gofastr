@@ -5,6 +5,8 @@
 # pull request merge that cmd/mergegate finds a reason to hold. A refusal is
 # the reason on stderr and exit 2, or a deny decision on stdout with -json.
 # A check that cannot run refuses anything that could merge a pull request.
+# Without -json, a merge that may go ahead can still print advice for the agent,
+# as hook output on stdout with exit 0.
 set -uo pipefail
 
 payload=$(cat)
@@ -21,6 +23,9 @@ if ! out=$(cd "$(dirname "$0")/.." && GOWORK=off go run ./cmd/mergegate "$@" <<<
   if [ "${1:-}" = -json ]; then out="{\"decision\":\"deny\",\"reason\":\"$out\"}"; fi
 fi
 if [ -z "$out" ]; then exit 0; fi
+case "$out" in
+  '{"hookSpecificOutput"'*) printf '%s\n' "$out"; exit 0 ;;
+esac
 if [ "${1:-}" = -json ]; then printf '%s\n' "$out"; exit 0; fi
 printf '%s\n' "$out" >&2
 exit 2
