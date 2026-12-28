@@ -173,6 +173,16 @@ invariants:
       - test: internal/primitives.TestCheckCallOrderAndAdversarialBypasses
       - test: internal/primitives.TestCheckLockOrderAndNoCallUnderLock
       - test: internal/primitives.TestCheckSymbolPinForbidPatternAndFileParity
+  - id: check-scopes-reach-the-violation
+    rule: The checks for lock order, write routes, module toggles, MCP stdout, the scratch root and fixture writes still report known violations made outside the function or call they first named.
+    enforced_by:
+      - test: internal/primitives.TestChecksReachTheViolation
+  - id: a-check-reads-every-go-file-and-names-a-real-lock
+    rule: A check evaluates a file whose functions have no Go body, as an assembly declaration has none, and reports a lock it names that nothing in its scope takes.
+    enforced_by:
+      - test: internal/primitives.TestCheckDSLFunctionsWithoutABody
+      - test: internal/primitives.TestCheckDSLReportsALockNobodyTakes
+      - test: internal/primitives.TestLintRefuses
   - id: typed-obligations-and-where-selectors
     rule: Typed obligations validate in lint, resolve extra_tests and run_gen packages, evaluate AST-diff co_change triggers, surface manual_gate notices, track removals in DiffRules, and where site selectors narrow judged invariants while skipping Go comments.
     enforced_by:

@@ -27,10 +27,10 @@ invariants:
   - id: root-never-opened
     rule: Package, Make and Remove never open or stat Root itself, only the scratch package under it.
     enforced_by:
-      - check: "forbid_call(os.MkdirAll, os.RemoveAll, os.Open, os.Stat, os.OpenFile, os.OpenRoot, os.ReadFile, os.DirFS, filepath.WalkDir) in internal/scratchdir/scratchdir.go func=Make"
-      - check: "forbid_call(os.MkdirAll, os.RemoveAll, os.Open, os.Stat, os.OpenFile, os.OpenRoot, os.ReadFile, os.DirFS, filepath.WalkDir) in internal/scratchdir/scratchdir.go func=Remove"
-      - check: "forbid_call(os.MkdirAll, os.RemoveAll, os.Open, os.Stat, os.OpenFile, os.OpenRoot, os.ReadFile, os.DirFS, filepath.WalkDir) in internal/scratchdir/scratchdir.go func=removeTree"
-      - check: "forbid_call(os.MkdirAll, os.RemoveAll, os.Open, os.OpenFile, os.OpenRoot, os.ReadFile, os.DirFS, filepath.WalkDir) in internal/scratchdir/scratchdir.go func=Package"
+      - check: "forbid_call(os.MkdirAll, os.RemoveAll, os.Open, os.Stat, os.OpenFile, os.OpenRoot, os.ReadFile, os.DirFS, filepath.Walk, filepath.WalkDir, filepath.Glob) in internal/scratchdir/scratchdir.go func=Make"
+      - check: "forbid_call(os.MkdirAll, os.RemoveAll, os.Open, os.Stat, os.OpenFile, os.OpenRoot, os.ReadFile, os.DirFS, filepath.Walk, filepath.WalkDir, filepath.Glob) in internal/scratchdir/scratchdir.go func=Remove"
+      - check: "forbid_call(os.MkdirAll, os.RemoveAll, os.Open, os.Stat, os.OpenFile, os.OpenRoot, os.ReadFile, os.DirFS, filepath.Walk, filepath.WalkDir, filepath.Glob) in internal/scratchdir/scratchdir.go func=removeTree"
+      - check: "forbid_call(os.MkdirAll, os.RemoveAll, os.Open, os.OpenFile, os.OpenRoot, os.ReadFile, os.DirFS, filepath.Walk, filepath.WalkDir, filepath.Glob) in internal/scratchdir/scratchdir.go func=Package"
     judge: Does this change make Package, Make or Remove open, stat, list or remove Root itself, through os.MkdirAll, os.RemoveAll or otherwise?
     where: "Root|os\\.(Open|Stat|Lstat|Mkdir|Remove|ReadDir)"
 decisions:
