@@ -1038,7 +1038,8 @@ var (
 	reJSCJSClassRHS        = regexp.MustCompile(`^class(?:\s+([A-Za-z_$][A-Za-z0-9_$]*))?\b`)
 	reJSBarrel             = regexp.MustCompile(`^\s*export\s*(?:type\s*)?(?:\{|\*)`)
 	reJSExportDefaultIdent = regexp.MustCompile(`^\s*export\s+default\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:;|$)`)
-	reJSTest               = regexp.MustCompile(`(?:\.(?:test|spec)\.(?:[cm]?js|tsx?|jsx)$)`)
+	reJSTest               = regexp.MustCompile(`(?:\.(?:test|spec)\.(?:[cm]?[jt]s|tsx|jsx)$)`)
+	reJSMemberModPrefix    = regexp.MustCompile(`^(?:public|protected|private|static|readonly|abstract|override|declare|async)\b|^\*`)
 	jsMethodSkip           = []string{"if", "for", "while", "switch", "catch", "return", "new", "super", "function"}
 )
 
@@ -1049,7 +1050,7 @@ func JSAdapter() LanguageAdapter { return jsAdapter{} }
 
 func (jsAdapter) Name() string { return "js" }
 func (jsAdapter) Extensions() []string {
-	return []string{".js", ".mjs", ".cjs", ".ts", ".mts", ".tsx", ".jsx"}
+	return []string{".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx", ".jsx"}
 }
 
 func (jsAdapter) IsTestFile(rel string) bool {
@@ -1417,11 +1418,12 @@ func jsCJSExportSurface(lines, structLines []string, i int) ([]string, []string,
 			items, locals := jsCJSObjectSurface(lhs, lines, structLines, endIdx, bodyCol, end)
 			return items, locals, end - 1
 		}
-		nextIdx := endIdx
-		if end := braceBlockEndAt(structLines, endIdx, bodyCol); end > endIdx+1 {
-			nextIdx = end - 1
+		bodyEnd, closeCol := braceBlockEndPosAt(structLines, endIdx, bodyCol)
+		nextIdx := max(endIdx, bodyEnd-1)
+		if jsHeaderHasExplicitReturn(jsSliceHeaderRange(structLines, i, endIdx, bodyCol)) {
+			return []string{header}, nil, nextIdx
 		}
-		return []string{header}, nil, nextIdx
+		return []string{jsSliceBlockBody(lines, i, bodyEnd, closeCol)}, nil, nextIdx
 	}
 	stmt, stmtEnd := collectStatementUntilSemiOrClose(lines, structLines, i)
 	var locals []string
@@ -1434,8 +1436,8 @@ func jsCJSExportSurface(lines, structLines []string, i int) ([]string, []string,
 }
 
 func jsCJSObjectSurface(lhs string, lines, structLines []string, openIdx, bodyCol, end int) ([]string, []string) {
-	rawJoined := strings.Join(lines[openIdx:end], " ")
-	structJoined := strings.Join(structLines[openIdx:end], " ")
+	rawJoined := strings.Join(lines[openIdx:end], "\n")
+	structJoined := strings.Join(structLines[openIdx:end], "\n")
 	closeIdx := strings.LastIndexByte(structJoined, '}')
 	if bodyCol < 0 || closeIdx <= bodyCol || closeIdx > len(rawJoined) {
 		return nil, nil
@@ -1466,7 +1468,10 @@ func jsCJSObjectMember(lhs, rawM, structM string) (string, string) {
 	}
 	if jsClassMethodName(structM) != "" || jsClassMethodName(rawM) != "" {
 		var st jsHeaderState
-		chunk, _, _ := scanJSHeaderLine(rawM, structM, &st)
+		chunk, bodyCol, _ := scanJSHeaderLine(rawM, structM, &st)
+		if bodyCol >= 0 && !jsClassMethodHasExplicitReturn(structM[:bodyCol]) {
+			return lhs + "." + normalizeBlockLines([]string{rawM}), ""
+		}
 		return lhs + "." + normalizeBlockLines([]string{chunk}), ""
 	}
 	if colon := findTopLevelColon(structM); colon >= 0 {
@@ -1492,6 +1497,9 @@ func jsCJSFuncValueSig(rawVal, structVal string) (string, bool) {
 	structHead := structVal[:bodyCol]
 	if !strings.Contains(structHead, "=>") && !strings.Contains(structHead, "function") {
 		return "", false
+	}
+	if !jsFuncHeadHasReturnType(structHead) {
+		return normalizeBlockLines([]string{rawVal}), true
 	}
 	return normalizeBlockLines([]string{chunk}), true
 }
@@ -1635,7 +1643,7 @@ func scanJSValueRefs(item string, localDecls map[string][]string, enqueue func(s
 	if reJSType.MatchString(item) || reJSEnum.MatchString(item) {
 		return
 	}
-	for _, expr := range []string{jsItemValueExpr(item), jsComputedMemberKeyExpr(item)} {
+	for _, expr := range []string{jsItemValueExpr(item), jsComputedMemberKeyExpr(item), jsItemBodyExpr(item)} {
 		if expr == "" {
 			continue
 		}
@@ -1649,6 +1657,19 @@ func scanJSValueRefs(item string, localDecls map[string][]string, enqueue func(s
 			}
 		}
 	}
+}
+
+func jsItemBodyExpr(item string) string {
+	if !strings.Contains(item, "{") || reJSClass.MatchString(item) {
+		return ""
+	}
+	structItem := string(blankCStyleStructure([]byte(item), jsCommentOpts))
+	var st jsHeaderState
+	_, bodyCol, _ := scanJSHeaderLine(item, structItem, &st)
+	if bodyCol < 0 || bodyCol >= len(item) {
+		return ""
+	}
+	return item[bodyCol:]
 }
 
 func jsComputedMemberKeyExpr(item string) string {
@@ -2086,8 +2107,10 @@ func jsValueDeclSurface(lines, structLines []string, i int) ([]string, int) {
 			stmt, stmtEnd := collectStatementUntilSemiOrClose(lines, structLines, i)
 			return []string{stmt}, stmtEnd
 		}
-		if end := braceBlockEndAt(structLines, endIdx, bodyCol); end > endIdx+1 {
-			nextIdx = end - 1
+		bodyEnd, closeCol := braceBlockEndPosAt(structLines, endIdx, bodyCol)
+		nextIdx = max(endIdx, bodyEnd-1)
+		if !jsHeaderHasExplicitReturn(jsSliceHeaderRange(structLines, i, endIdx, bodyCol)) {
+			return []string{jsSliceBlockBody(lines, i, bodyEnd, closeCol)}, nextIdx
 		}
 	}
 	if !reJSFunc.MatchString(sline) {
@@ -2275,7 +2298,10 @@ func jsSingleVarDeclaratorSurface(prefix, rawD, structD string) string {
 		if stripped, ok := jsStripTypedExprArrow(fullRaw[:bodyCol], fullStruct[:bodyCol]); ok {
 			return stripped
 		}
-		return normalizeBlockLines([]string{chunk})
+		if jsHeaderHasExplicitReturn(fullStruct[:bodyCol]) {
+			return normalizeBlockLines([]string{chunk})
+		}
+		return normalizeBlockLines([]string{fullRaw})
 	}
 	if stripped, ok := jsStripTypedExprArrow(fullRaw, fullStruct); ok {
 		return stripped
@@ -2620,14 +2646,19 @@ func jsInlineMethodMember(rawRest, structRest string, pos, endPos int) (string, 
 	var st jsHeaderState
 	chunk, bodyCol, done := scanJSHeaderLine(rawRest, structRest, &st)
 	nextPos, complete := endPos, false
+	bodyEnd := 0
 	if bodyCol >= 0 {
 		end, closed := skipBalancedBracesChecked(structRest, bodyCol)
+		bodyEnd = end
 		nextPos, complete = pos+end, closed
 	} else if done {
 		nextPos, complete = pos+len(chunk), true
 	}
 	if reJSPrivate.MatchString(structRest) {
 		return "", nextPos, complete
+	}
+	if bodyCol >= 0 && !jsClassMethodHasExplicitReturn(structRest[:bodyCol]) {
+		return normalizeBlockLines([]string{rawRest[:bodyEnd]}), nextPos, complete
 	}
 	return normalizeBlockLines([]string{chunk}), nextPos, complete
 }
@@ -2643,7 +2674,10 @@ func jsInlineClassPropMember(rawRest, structRest string, pos int) (string, int, 
 		if stripped, ok := jsStripTypedExprArrow(rawRest[:bodyCol], structRest[:bodyCol]); ok {
 			return stripped, pos + end, closed
 		}
-		return normalizeBlockLines([]string{chunk}), pos + end, closed
+		if jsHeaderHasExplicitReturn(structRest[:bodyCol]) {
+			return normalizeBlockLines([]string{chunk}), pos + end, closed
+		}
+		return normalizeBlockLines([]string{rawRest[:end]}), pos + end, closed
 	}
 	end, hasSemi := findJSInlineStmtEnd(structRest)
 	if reJSPrivate.MatchString(structRest) {
@@ -2874,13 +2908,18 @@ func jsClassMemberSurface(lines, structLines []string, j int, className string) 
 func jsClassCallableSurface(lines, structLines []string, j int, className string) (string, int) {
 	mHeader, endIdx, bodyCol := collectJSSigHeader(lines, structLines, j)
 	next := endIdx
+	bodyEnd, closeCol := endIdx+1, -1
 	if bodyCol >= 0 {
-		if bodyEnd := braceBlockEndAt(structLines, endIdx, bodyCol); bodyEnd > endIdx+1 {
+		bodyEnd, closeCol = braceBlockEndPosAt(structLines, endIdx, bodyCol)
+		if bodyEnd > endIdx+1 {
 			next = bodyEnd - 1
 		}
 	}
 	if reJSPrivate.MatchString(structLines[j]) {
 		return "", next
+	}
+	if bodyCol >= 0 && !jsClassMethodHasExplicitReturn(jsSliceHeaderRange(structLines, j, endIdx, bodyCol)) {
+		return className + "." + jsSliceBlockBody(lines, j, bodyEnd, closeCol), next
 	}
 	return className + "." + mHeader, next
 }
@@ -2888,17 +2927,18 @@ func jsClassCallableSurface(lines, structLines []string, j int, className string
 func jsClassPropSurface(lines, structLines []string, j int, className string) (string, int) {
 	header, endIdx, bodyCol := collectJSSigHeader(lines, structLines, j)
 	if bodyCol >= 0 && jsStructRangeHasFuncExpr(structLines, j, endIdx, bodyCol) {
-		next := endIdx
-		if bodyEnd := braceBlockEndAt(structLines, endIdx, bodyCol); bodyEnd > endIdx+1 {
-			next = bodyEnd - 1
-		}
+		bodyEnd, closeCol := braceBlockEndPosAt(structLines, endIdx, bodyCol)
+		next := max(endIdx, bodyEnd-1)
 		if reJSPrivate.MatchString(structLines[j]) {
 			return "", next
 		}
 		if stripped, ok := jsStripTypedExprArrowLines(lines[j:endIdx+1], structLines[j:endIdx+1]); ok {
 			return className + "." + stripped, next
 		}
-		return className + "." + header, next
+		if jsHeaderHasExplicitReturn(jsSliceHeaderRange(structLines, j, endIdx, bodyCol)) {
+			return className + "." + header, next
+		}
+		return className + "." + jsSliceBlockBody(lines, j, bodyEnd, closeCol), next
 	}
 	prop, propEnd := collectStatementUntil(lines, structLines, j, jsClassPropStopsBefore)
 	if reJSPrivate.MatchString(structLines[j]) {
@@ -2908,6 +2948,127 @@ func jsClassPropSurface(lines, structLines []string, j int, className string) (s
 		return className + "." + stripped, propEnd
 	}
 	return className + "." + prop, propEnd
+}
+
+func jsSliceHeaderRange(structLines []string, start, end, bodyCol int) string {
+	parts := make([]string, 0, end-start+1)
+	for idx := start; idx <= end && idx < len(structLines); idx++ {
+		seg := structLines[idx]
+		if idx == end && bodyCol >= 0 && bodyCol <= len(seg) {
+			seg = seg[:bodyCol]
+		}
+		parts = append(parts, seg)
+	}
+	return strings.Join(parts, "\n")
+}
+
+func jsSliceBlockBody(lines []string, start, bodyEnd, closeCol int) string {
+	if bodyEnd <= start || bodyEnd > len(lines) {
+		return normalizeBlockLines(lines[start:])
+	}
+	parts := make([]string, 0, bodyEnd-start)
+	for idx := start; idx < bodyEnd; idx++ {
+		seg := lines[idx]
+		if idx == bodyEnd-1 && closeCol >= 0 && closeCol < len(seg) {
+			seg = seg[:closeCol+1]
+		}
+		parts = append(parts, seg)
+	}
+	return normalizeBlockLines(parts)
+}
+
+func jsHeaderHasExplicitReturn(structHead string) bool {
+	if eq := findJSTopLevelAssign(structHead); eq >= 0 {
+		if findTopLevelColon(structHead[:eq]) >= 0 {
+			return true
+		}
+		return jsFuncHeadHasReturnType(structHead[eq+1:])
+	}
+	return jsFuncHeadHasReturnType(structHead)
+}
+
+func jsClassMethodHasExplicitReturn(structHead string) bool {
+	return jsIsConstructorOrSetter(structHead) || jsFuncHeadHasReturnType(structHead)
+}
+
+func jsIsConstructorOrSetter(structHead string) bool {
+	s := strings.TrimSpace(structHead)
+	for {
+		m := reJSMemberModPrefix.FindStringIndex(s)
+		if m == nil {
+			break
+		}
+		s = strings.TrimSpace(s[m[1]:])
+	}
+	if strings.HasPrefix(s, "constructor") {
+		rest := s[len("constructor"):]
+		return rest == "" || isSpaceByte(rest[0]) || rest[0] == '(' || rest[0] == '<'
+	}
+	if strings.HasPrefix(s, "set") && len(s) > 3 && isSpaceByte(s[3]) {
+		rest := strings.TrimSpace(s[3:])
+		return rest != "" && rest[0] != '(' && rest[0] != '<'
+	}
+	return false
+}
+
+type jsHeadDepth struct {
+	paren          int
+	bracket        int
+	angle          int
+	brace          int
+	lastParamClose int
+}
+
+func (d *jsHeadDepth) atTop() bool {
+	return d.paren == 0 && d.bracket == 0 && d.angle == 0 && d.brace == 0
+}
+
+func (d *jsHeadDepth) step(s string, i int) {
+	ch := s[i]
+	if ch == '>' && i > 0 && s[i-1] == '=' {
+		return
+	}
+	switch ch {
+	case '(':
+		d.paren++
+	case ')':
+		if d.paren == 1 && d.bracket == 0 && d.angle == 0 && d.brace == 0 {
+			d.lastParamClose = i
+		}
+		d.paren = max(0, d.paren-1)
+	case '[':
+		d.bracket++
+	case ']':
+		d.bracket = max(0, d.bracket-1)
+	case '<':
+		if d.paren == 0 && d.bracket == 0 && d.brace == 0 {
+			d.angle++
+		}
+	case '>':
+		if d.paren == 0 && d.bracket == 0 && d.brace == 0 && d.angle > 0 {
+			d.angle--
+		}
+	case '{':
+		d.brace++
+	case '}':
+		d.brace = max(0, d.brace-1)
+	}
+}
+
+func jsFuncHeadHasReturnType(structHead string) bool {
+	d := jsHeadDepth{lastParamClose: -1}
+	stop := len(structHead)
+	for i := 0; i < len(structHead); i++ {
+		if d.atTop() && isJSArrowAt(structHead, i, len(structHead)) {
+			stop = i
+			break
+		}
+		d.step(structHead, i)
+	}
+	if d.lastParamClose < 0 || d.lastParamClose >= stop {
+		return false
+	}
+	return strings.HasPrefix(strings.TrimSpace(structHead[d.lastParamClose+1:stop]), ":")
 }
 
 func jsClassPropStopsBefore(cur, next string) bool {

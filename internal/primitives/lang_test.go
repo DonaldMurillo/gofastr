@@ -1292,19 +1292,20 @@ func TestLanguageAdapterCommonJSExports(t *testing.T) {
 	}
 
 	base := []byte(`const { parse, unusedReq } = require('./parser-v1');
-function localRun(x) {
+function localRun(x: number): number {
   return x + 1;
 }
-function unexportedHelper(n) {
+function unexportedHelper(n: number): number {
   return n * 2;
 }
-exports.configure = function(opts) { return opts; };
-module.exports.format = (val) => {
+exports.configure = function(opts: unknown): unknown { return opts; };
+module.exports.format = (val: unknown): string => {
   return String(val);
 };
+exports.inferred = function(v: number) { return v; };
 exports.VERSION = "1.0";
 exports.Client = class Client {
-  fetch(id) {
+  fetch(id: string): string {
     return id;
   }
   #secret() {
@@ -1314,28 +1315,29 @@ exports.Client = class Client {
 module.exports = {
   parse,
   run: localRun,
-  inline(a) { return a; },
-  arrow: (b) => { return b; },
+  inline(a: number): number { return a; },
+  arrow: (b: number): number => { return b; },
   MAX: 10,
 };
 `)
 	assertAPISurfaceCases(t, js, base,
 		[]apiSurfaceCase{
-			{"remove-exports-fn", "exports.configure = function(opts) { return opts; };\n", ""},
-			{"change-exports-fn-param", "function(opts)", "function(opts, strict)"},
-			{"change-module-exports-arrow-param", "(val) =>", "(val, fmt) =>"},
+			{"remove-exports-fn", "exports.configure = function(opts: unknown): unknown { return opts; };\n", ""},
+			{"change-exports-fn-param", "function(opts: unknown)", "function(opts: unknown, strict: boolean)"},
+			{"change-module-exports-arrow-param", "(val: unknown): string =>", "(val: unknown, fmt: string): string =>"},
+			{"change-exports-inferred-return", "exports.inferred = function(v: number) { return v; };", "exports.inferred = function(v: number) { return String(v); };"},
 			{"change-exports-const", `exports.VERSION = "1.0";`, `exports.VERSION = "2.0";`},
 			{"change-destructured-require-source", "require('./parser-v1')", "require('./parser-v2')"},
-			{"change-local-exported-fn-sig", "function localRun(x)", "function localRun(x, y)"},
-			{"change-object-inline-method-sig", "inline(a)", "inline(a, b)"},
-			{"change-object-arrow-sig", "arrow: (b) =>", "arrow: (b, c) =>"},
-			{"change-cjs-class-method-sig", "fetch(id)", "fetch(id, opts)"},
+			{"change-local-exported-fn-sig", "function localRun(x: number): number", "function localRun(x: number, y: number): number"},
+			{"change-object-inline-method-sig", "inline(a: number): number", "inline(a: number, b: number): number"},
+			{"change-object-arrow-sig", "arrow: (b: number): number =>", "arrow: (b: number, c: number): number =>"},
+			{"change-cjs-class-method-sig", "fetch(id: string): string", "fetch(id: string, opts: unknown): string"},
 		},
 		[]apiSurfaceCase{
 			{"edit-exports-fn-body", "return opts;", "return null;"},
 			{"edit-module-exports-arrow-body", "return String(val);", "return '';"},
 			{"edit-local-exported-fn-body", "return x + 1;", "return x + 2;"},
-			{"edit-unexported-helper", "function unexportedHelper(n)", "function unexportedHelper(n, k)"},
+			{"edit-unexported-helper", "function unexportedHelper(n: number): number", "function unexportedHelper(n: number, k: number): number"},
 			{"edit-unused-require-sibling", ", unusedReq", ", unusedReq2"},
 			{"edit-object-inline-method-body", "return a;", "return a + 1;"},
 			{"edit-object-arrow-body", "return b;", "return b + 1;"},
@@ -2863,6 +2865,161 @@ class Plain:
 			{"dataclass-init-false-decorator-ignored", "class NoInit:\n    _port: int = 80", "class NoInit:\n    _port: str = '80'"},
 			{"dataclass-custom-init-ignored", "class CustomInit:\n    _port: int = 80", "class CustomInit:\n    _port: str = '80'"},
 			{"plain-class-private-ignored", "_secret: int = 1", "_secret: str = 'x'"},
+		},
+	)
+}
+
+func TestTSInferredReturnTypesAndCTSExtension(t *testing.T) {
+	js := JSAdapter()
+	if ad := adapterForPath(DefaultLanguages(), "src/api.cts"); ad == nil || ad.Name() != "js" {
+		t.Fatalf("expected .cts to resolve to js adapter, got %v", ad)
+	}
+	if !js.IsTestFile("src/api.test.cts") || !js.IsTestFile("src/api.spec.mts") || js.IsTestFile("src/api.cts") {
+		t.Fatalf("unexpected IsTestFile results for .cts/.mts files")
+	}
+
+	root := t.TempDir()
+	write(t, root, "docs/api.md", "# API docs\n")
+	write(t, root, "primitives/api/primitive.yml", `primitive: api
+summary: CommonJS TypeScript API
+code:
+  - src/
+obligations:
+  - kind: co_change
+    when: exported_api_changed
+    targets:
+      - docs/api.md
+    why: Update API docs when .cts exports change.
+`)
+	beforeCTS := []byte("export function configure() { return 1; }\n")
+	afterCTS := []byte("export function configure() { return \"bad\"; }\n")
+	write(t, root, "src/api.cts", string(afterCTS))
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("Load: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+	readMap := func(m map[string][]byte) func(string) ([]byte, error) {
+		return func(p string) ([]byte, error) { return m[p], nil }
+	}
+	if v := c.EvaluateCoChange(
+		[]string{"src/api.cts"},
+		readMap(map[string][]byte{"src/api.cts": beforeCTS}),
+		readMap(map[string][]byte{"src/api.cts": afterCTS}),
+	); len(v) != 1 || v[0].When != TriggerExportedAPI {
+		t.Fatalf(".cts exported_api_changed expected 1 violation, got %+v", v)
+	}
+
+	base := []byte(`import { makeVal } from './v1';
+import { bodyOnlyImp } from './body-v1';
+
+const BASE = 1;
+const EXPLICIT_HELPER = 10;
+
+function helper() {
+  return BASE;
+}
+
+function explicitBodyHelper() {
+  return EXPLICIT_HELPER;
+}
+
+export function configure() {
+  return 1;
+}
+
+export function fromHelper() {
+  return helper();
+}
+
+export function fromImp() {
+  return makeVal();
+}
+
+export function withDefault(cb = (x: number): number => x) {
+  return cb(1);
+}
+
+export const build = () => {
+  return 2;
+};
+
+export const make = function() {
+  return 3;
+};
+
+export const mA = () => { return 4; }, mB = (): number => { return 5; };
+
+export class Service {
+  constructor(x: number) {
+    this.count = x;
+  }
+  count: number;
+  run() {
+    return 6;
+  }
+  get tag() {
+    return "v1";
+  }
+  set tag(v: string) {
+    this.count = v.length;
+  }
+  step = () => {
+    return 7;
+  };
+  explicitMethod(): number {
+    return explicitBodyHelper();
+  }
+  typedProp: () => number = () => {
+    return 8;
+  };
+}
+
+export class Inline { run() { return 9; } explicit(): number { return 10; } }
+
+export function explicitFn(): number {
+  return bodyOnlyImp();
+}
+
+export const typedArrow = (): number => {
+  return 11;
+};
+
+export const lhsTyped: () => number = () => {
+  return 12;
+};
+
+export const lhsTypedFn: () => number = function() {
+  return 13;
+};
+`)
+	assertAPISurfaceCases(t, js, base,
+		[]apiSurfaceCase{
+			{"inferred-fn-return", "export function configure() {\n  return 1;", "export function configure() {\n  return \"bad\";"},
+			{"inferred-fn-transitive-const", "const BASE = 1;", "const BASE = \"bad\";"},
+			{"inferred-fn-import-dep", "import { makeVal } from './v1';", "import { makeVal } from './v2';"},
+			{"inferred-fn-default-param-arrow", "  return cb(1);", "  return \"bad\";"},
+			{"inferred-block-arrow", "export const build = () => {\n  return 2;", "export const build = () => {\n  return \"bad\";"},
+			{"inferred-fn-expr", "export const make = function() {\n  return 3;", "export const make = function() {\n  return \"bad\";"},
+			{"inferred-multi-var-arrow", "mA = () => { return 4; }", "mA = () => { return \"bad\"; }"},
+			{"inferred-class-method", "  run() {\n    return 6;", "  run() {\n    return \"bad\";"},
+			{"inferred-class-getter", "  get tag() {\n    return \"v1\";", "  get tag() {\n    return 123;"},
+			{"inferred-class-arrow-prop", "  step = () => {\n    return 7;", "  step = () => {\n    return \"bad\";"},
+			{"inferred-inline-class-method", "Inline { run() { return 9; }", "Inline { run() { return \"bad\"; }"},
+		},
+		[]apiSurfaceCase{
+			{"explicit-fn-body", "  return bodyOnlyImp();", "  return 99;"},
+			{"explicit-fn-body-import", "import { bodyOnlyImp } from './body-v1';", "import { bodyOnlyImp } from './body-v2';"},
+			{"explicit-method-body", "    return explicitBodyHelper();", "    return 99;"},
+			{"explicit-method-helper-const", "const EXPLICIT_HELPER = 10;", "const EXPLICIT_HELPER = 20;"},
+			{"explicit-multi-var-arrow", "mB = (): number => { return 5; };", "mB = (): number => { return 55; };"},
+			{"explicit-typed-arrow", "  return 11;", "  return 111;"},
+			{"explicit-lhs-typed-arrow", "  return 12;", "  return 122;"},
+			{"explicit-lhs-typed-fn-expr", "  return 13;", "  return 133;"},
+			{"explicit-class-constructor", "    this.count = x;", "    this.count = x + 1;"},
+			{"explicit-class-setter", "    this.count = v.length;", "    this.count = 0;"},
+			{"explicit-class-typed-prop", "    return 8;", "    return 88;"},
+			{"explicit-inline-class-method", "explicit(): number { return 10; }", "explicit(): number { return 100; }"},
 		},
 	)
 }
