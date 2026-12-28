@@ -128,7 +128,7 @@ func TestSweepCoreVariantRegistrationNamesItsFault(t *testing.T) {
 		{"taken", ok, false, "collides"},
 		{"late", ok, true, "called after"},
 	} {
-		set := &variantSet{sheet: "ui-sweep", reserved: map[string]bool{"taken": true}}
+		set := &variantSet{sheet: "ui-sweep", reserved: []string{"taken"}}
 		if tc.seal {
 			set.sealAndSnapshot()
 		}

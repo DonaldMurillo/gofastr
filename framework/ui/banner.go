@@ -10,6 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -95,8 +96,8 @@ func Banner(cfg BannerConfig) render.HTML {
 		ExtraAttrs:   headless.Safe(cfg.ExtraAttrs, "role", "aria-live"),
 		Parts:        bannerRootParts(cfg.Class),
 		DOMID:        cfg.ID,
-		Strings:      StringsFor(ctx),
-	}, bannerClasses))
+		Strings:      stringsForReadOnly(ctx),
+	}, bannerClasses.get()))
 }
 
 func bannerRootParts(class string) headless.Parts {
@@ -144,22 +145,24 @@ func orDefaultStr(s, fallback string) string {
 	return s
 }
 
-var bannerClasses = headless.Classes{
-	headless.PartRoot:           "fui-banner",
-	headless.PartVisuallyHidden: "fui-visually-hidden",
-	headless.PartIcon:           "fui-banner__icon",
-	headless.PartTitle:          "fui-banner__title",
-	headless.PartText:           "fui-banner__body",
-	headless.PartActions:        "fui-banner__action",
-	headless.PartDismiss:        "fui-banner__dismiss",
+var bannerClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:           "fui-banner",
+		headless.PartVisuallyHidden: "fui-visually-hidden",
+		headless.PartIcon:           "fui-banner__icon",
+		headless.PartTitle:          "fui-banner__title",
+		headless.PartText:           "fui-banner__body",
+		headless.PartActions:        "fui-banner__action",
+		headless.PartDismiss:        "fui-banner__dismiss",
 
-	"root--info":    "fui-banner--info",
-	"root--success": "fui-banner--success",
-	"root--warning": "fui-banner--warn",
-	"root--danger":  "fui-banner--danger",
-}
+		"root--info":    "fui-banner--info",
+		"root--success": "fui-banner--success",
+		"root--warning": "fui-banner--warn",
+		"root--danger":  "fui-banner--danger",
+	}
+}}
 
-var bannerStyle = registry.RegisterStyle("ui-banner", bannerCSS)
+var bannerStyle = registry.LazyStyle{Name: "ui-banner", CSS: bannerCSS}
 
 func bannerIcon(v BannerVariant) string {
 	name := "info"

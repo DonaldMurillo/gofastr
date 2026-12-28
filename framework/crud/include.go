@@ -25,7 +25,7 @@ const (
 	maxIncludeRows = 20000
 )
 
-var errIncludeBudget = i18n.NewError(reasonIncludeBudget)
+var errIncludeBudget error
 
 type includeBudget struct{ remaining int }
 

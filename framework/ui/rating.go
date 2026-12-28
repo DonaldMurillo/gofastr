@@ -6,6 +6,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -74,12 +75,14 @@ type RatingConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var ratingClasses = headless.Classes{
-	headless.PartRoot:         "fui-rating",
-	headless.PartControl:      "fui-rating__input",
-	headless.PartOptionChoice: "fui-rating__choice",
-	headless.PartIcon:         "fui-rating__star",
-}
+var ratingClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:         "fui-rating",
+		headless.PartControl:      "fui-rating__input",
+		headless.PartOptionChoice: "fui-rating__choice",
+		headless.PartIcon:         "fui-rating__star",
+	}
+}}
 
 // RatingInput renders a rating as a radio group that submits
 // Name=<1..Max> with the surrounding form.
@@ -147,9 +150,9 @@ func RatingInput(cfg RatingConfig) render.HTML {
 		ID:         cfg.ID,
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id", "role", "aria-label"),
 		Parts:      parts,
-		Strings:    StringsFor(cfg.Ctx),
+		Strings:    stringsForReadOnly(cfg.Ctx),
 		Ctx:        cfg.Ctx,
-	}, ratingClasses))
+	}, ratingClasses.get()))
 }
 
 func ratingIconBody(shape RatingShape) string {
@@ -175,7 +178,7 @@ func ratingIcon(shape RatingShape) string {
 	return `<svg viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg">` + ratingIconBody(shape) + `</svg>`
 }
 
-var ratingStyle = registry.RegisterStyle("ui-rating", ratingCSS)
+var ratingStyle = registry.LazyStyle{Name: "ui-rating", CSS: ratingCSS}
 
 func ratingCSS(_ style.Theme) string {
 	return staticCSS("rating.css")

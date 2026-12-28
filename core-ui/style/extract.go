@@ -1,12 +1,13 @@
 package style
 
 import (
-	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 )
 
-var classAttrRe = regexp.MustCompile(`class="([^"]*)"`)
+var classAttrRe = lazyre.Pattern{Expr: `class="([^"]*)"`}
 
 // CSSExtractor scans rendered HTML and extracts used utility classes to
 // generate CSS for them.

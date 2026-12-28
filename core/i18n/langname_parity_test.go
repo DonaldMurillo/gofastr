@@ -61,7 +61,7 @@ func TestLanguageNameMatchesDisplayExhaustively(t *testing.T) {
 	}
 
 	// Also verify every (supported locale, region) pair matches display.Regions identically.
-	d := loadCLDRLangNames()
+	d := loadCLDRRegionNames()
 	regions := display.Values.Regions()
 	for _, loc := range display.Supported.Tags() {
 		namer := display.Regions(loc)

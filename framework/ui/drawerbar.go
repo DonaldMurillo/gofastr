@@ -7,6 +7,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -107,7 +108,7 @@ func drawerStep(ctx context.Context, href, icon string, key i18n.Phrase) render.
 	})
 }
 
-var drawerBarStyle = registry.RegisterStyle("ui-drawer-bar", drawerBarCSS)
+var drawerBarStyle = registry.LazyStyle{Name: "ui-drawer-bar", CSS: drawerBarCSS}
 
 func drawerBarCSS(_ style.Theme) string {
 	return staticCSS("drawerBar.css")

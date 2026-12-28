@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"strings"
+	"sync"
 
 	gofastr "github.com/DonaldMurillo/gofastr"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
@@ -26,7 +27,17 @@ var cookiesSource string
 //go:embed pages/built-with.md
 var builtWithSource string
 
-var builtWithBody = ui.Markdown(ui.MarkdownConfig{Source: builtWithSource, ID: "built-with"})
+var (
+	builtWithOnce sync.Once
+	builtWithHTML render.HTML
+)
+
+func getBuiltWithBody() render.HTML {
+	builtWithOnce.Do(func() {
+		builtWithHTML = ui.Markdown(ui.MarkdownConfig{Source: builtWithSource, ID: "built-with"})
+	})
+	return builtWithHTML
+}
 
 // projectPage is one page that renders a project document.
 type projectPage struct {
@@ -87,7 +98,7 @@ func licenseSource(file string) string {
 // ProjectDocScreen renders one project document from the repo root.
 type ProjectDocScreen struct {
 	Page projectPage
-	body render.HTML
+	body func() render.HTML
 }
 
 func newProjectDocScreen(p projectPage) *ProjectDocScreen {
@@ -95,25 +106,30 @@ func newProjectDocScreen(p projectPage) *ProjectDocScreen {
 	if p.source != nil {
 		src = p.source
 	}
-	body := ui.Markdown(ui.MarkdownConfig{Source: src(p.File), ID: strings.TrimPrefix(p.Path, "/") + "-doc"})
-	return &ProjectDocScreen{Page: p, body: render.HTML(siteLinksFrom(".", string(body)))}
+	return &ProjectDocScreen{Page: p, body: projectBody(strings.TrimPrefix(p.Path, "/")+"-doc", func() string { return src(p.File) })}
+}
+
+// projectBody renders source's Markdown on the first call and keeps it.
+func projectBody(id string, source func() string) func() render.HTML {
+	return sync.OnceValue(func() render.HTML {
+		return render.HTML(siteLinksFrom(".", string(ui.Markdown(ui.MarkdownConfig{Source: source(), ID: id}))))
+	})
 }
 
 func (s *ProjectDocScreen) ScreenTitle(context.Context) string       { return s.Page.Title }
 func (s *ProjectDocScreen) ScreenDescription(context.Context) string { return s.Page.Desc }
 func (s *ProjectDocScreen) ScreenType() app.ScreenType               { return app.ScreenPage }
-func (s *ProjectDocScreen) Render() render.HTML                      { return s.body }
-func (s *ProjectDocScreen) TOC() render.HTML                         { return articleOutline(s.body) }
+func (s *ProjectDocScreen) Render() render.HTML                      { return s.body() }
+func (s *ProjectDocScreen) TOC() render.HTML                         { return articleOutline(s.body()) }
 
 // sitePage is one page written for the site itself, from a file in pages/.
 type sitePage struct {
 	Path, Title, Desc string
-	body              render.HTML
+	body              func() render.HTML
 }
 
 func newSitePage(path, title, desc, source string) *sitePage {
-	body := ui.Markdown(ui.MarkdownConfig{Source: source, ID: strings.TrimPrefix(path, "/")})
-	return &sitePage{Path: path, Title: title, Desc: desc, body: render.HTML(siteLinksFrom(".", string(body)))}
+	return &sitePage{Path: path, Title: title, Desc: desc, body: projectBody(strings.TrimPrefix(path, "/"), func() string { return source })}
 }
 
 // sitePages answers what visitors ask before trying GoFastr, and lists
@@ -128,5 +144,5 @@ var sitePages = []*sitePage{
 func (s *sitePage) ScreenTitle(context.Context) string       { return s.Title }
 func (s *sitePage) ScreenDescription(context.Context) string { return s.Desc }
 func (s *sitePage) ScreenType() app.ScreenType               { return app.ScreenPage }
-func (s *sitePage) Render() render.HTML                      { return s.body }
-func (s *sitePage) TOC() render.HTML                         { return articleOutline(s.body) }
+func (s *sitePage) Render() render.HTML                      { return s.body() }
+func (s *sitePage) TOC() render.HTML                         { return articleOutline(s.body()) }

@@ -75,8 +75,8 @@ func TestScreenDoesNotBlockItsBuild(t *testing.T) {
 		t.Fatal("the index build waited on itself through the search page")
 	}
 	idx, _ := bat.Index(context.Background())
-	for _, p := range idx.pages {
-		if p.URL == "/search" {
+	for _, p := range idx.metas {
+		if p.url == "/search" {
 			t.Error("the search page indexed itself")
 		}
 	}

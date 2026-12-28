@@ -7,12 +7,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/embed"
@@ -90,9 +90,9 @@ type TokenSpec struct {
 	Prefix string
 }
 
-var tokenPrefixPattern = regexp.MustCompile(`^[a-z][a-z0-9]{0,14}_$`)
+var tokenPrefixPattern = lazyre.Pattern{Expr: `^[a-z][a-z0-9]{0,14}_$`}
 
-var scopePattern = regexp.MustCompile(`^[a-z0-9_*-]+:[a-z0-9_*-]+$`)
+var scopePattern = lazyre.Pattern{Expr: `^[a-z0-9_*-]+:[a-z0-9_*-]+$`}
 
 // ErrInvalidTokenSpec marks an IssueToken refusal caused by the caller's spec.
 var ErrInvalidTokenSpec = errors.New("auth: invalid token spec")

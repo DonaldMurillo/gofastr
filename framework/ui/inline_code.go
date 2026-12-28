@@ -18,7 +18,7 @@ func InlineCodeDanger(text string) render.HTML {
 		map[string]string{"class": "fui-code fui-code--danger"}, render.Text(text)))
 }
 
-var inlineCodeStyle = registry.RegisterStyle("ui-code", inlineCodeCSS)
+var inlineCodeStyle = registry.LazyStyle{Name: "ui-code", CSS: inlineCodeCSS}
 
 func inlineCodeCSS(_ style.Theme) string {
 	return staticCSS("inlineCode.css")

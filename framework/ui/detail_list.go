@@ -5,6 +5,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -33,12 +34,14 @@ type DetailListConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var detailListClasses = headless.Classes{
-	headless.PartRoot:        "fui-detail-list",
-	headless.PartDetailRow:   "fui-detail-list__row",
-	headless.PartDetailTerm:  "fui-detail-list__label",
-	headless.PartDetailValue: "fui-detail-list__value",
-}
+var detailListClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:        "fui-detail-list",
+		headless.PartDetailRow:   "fui-detail-list__row",
+		headless.PartDetailTerm:  "fui-detail-list__label",
+		headless.PartDetailValue: "fui-detail-list__value",
+	}
+}}
 
 // DetailList renders a label/value <dl> on headless.DetailList. An item
 // with no Value draws the empty-value mark; no items renders nothing.
@@ -81,10 +84,10 @@ func DetailList(cfg DetailListConfig) render.HTML {
 		Parts: headless.Parts{Attrs: headless.PartAttrs{
 			headless.PartRoot: attrs,
 		}},
-	}, detailListClasses))
+	}, detailListClasses.get()))
 }
 
-var detailListStyle = registry.RegisterStyle("ui-detail-list", detailListCSS)
+var detailListStyle = registry.LazyStyle{Name: "ui-detail-list", CSS: detailListCSS}
 
 func detailListCSS(_ style.Theme) string {
 	return staticCSS("detailList.css")

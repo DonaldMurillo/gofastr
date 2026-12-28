@@ -97,6 +97,31 @@ func (p SidebarProps) groupIDPrefix() string {
 
 // Sidebar renders the shell: the drawer trigger, the inline column with the collapse toggle, and the region.
 func Sidebar(p SidebarProps, s Classes) render.HTML {
+	ensureSidebarBehavior()
+	p = normalizeSidebarProps(p)
+	b := p.Parts.Box(s)
+	own := sidebarRootAttrs(p)
+
+	children := []render.HTML{}
+	if p.DrawerName != "" && !p.HideDrawerTrigger {
+		children = append(children, sidebarDrawerTrigger(b, p, PartSidebarDrawer))
+	}
+
+	inlineID := p.groupIDPrefix()
+	regionChildren, hasContent := sidebarRegionChildren(b, p, false)
+	inline := append([]render.HTML{}, regionChildren...)
+	if p.Variant == "collapsible" {
+		inline = append(inline, sidebarToggleButton(b, p, inlineID, hasContent))
+	}
+	inlineOwn := Attrs(map[string]string{"id": inlineID})
+	if !hasContent {
+		inlineOwn = Internal(inlineOwn)
+	}
+	children = append(children, b.El("div", PartSidebarInline, inlineOwn, inline...))
+	return b.El("div", PartRoot, own, children...)
+}
+
+func normalizeSidebarProps(p SidebarProps) SidebarProps {
 	if p.NavLabel == "" {
 		panic("headless: Sidebar requires NavLabel — an unnamed navigation landmark is a region a screen reader cannot jump to")
 	}
@@ -124,8 +149,10 @@ func Sidebar(p SidebarProps, s Classes) render.HTML {
 		checkEnum("Sidebar", "GroupMarkup", p.GroupMarkup, "details", "button")
 	}
 	checkNoControlBytes("Sidebar", "GroupIDPrefix", p.groupIDPrefix())
-	b := p.Parts.Box(s)
+	return p
+}
 
+func sidebarRootAttrs(p SidebarProps) html.Attrs {
 	own := Safe(p.ExtraAttrs, "aria-label", "data-collapsed")
 	Mark(own, "data-hui-sidebar")
 	own["data-hui-sidebar-variant"] = p.Variant
@@ -141,57 +168,38 @@ func Sidebar(p SidebarProps, s Classes) render.HTML {
 	if p.ServerCollapsed != nil {
 		own["data-collapsed"] = boolWord(*p.ServerCollapsed)
 	}
+	return own
+}
 
-	children := []render.HTML{}
-	if p.DrawerName != "" && !p.HideDrawerTrigger {
-		children = append(children, sidebarDrawerTrigger(b, p, PartSidebarDrawer))
+func sidebarToggleButton(b Box, p SidebarProps, inlineID string, hasContent bool) render.HTML {
+	collapsed := p.ServerCollapsed != nil && *p.ServerCollapsed
+	collapseLabel := orDefault(p.CollapseLabel, p.NavLabel)
+	expandLabel := orDefault(p.ExpandLabel, p.NavLabel)
+	label := collapseLabel
+	if collapsed {
+		label = expandLabel
 	}
-
-	inlineID := p.groupIDPrefix()
-	hasToggle := p.Variant == "collapsible"
-	regionChildren, hasContent := sidebarRegionChildren(b, p, false)
-	inline := append([]render.HTML{}, regionChildren...)
-	if hasToggle {
-		collapsed := p.ServerCollapsed != nil && *p.ServerCollapsed
-		collapseLabel, expandLabel := p.CollapseLabel, p.ExpandLabel
-		if collapseLabel == "" {
-			collapseLabel = p.NavLabel
-		}
-		if expandLabel == "" {
-			expandLabel = p.NavLabel
-		}
-		label := collapseLabel
-		if collapsed {
-			label = expandLabel
-		}
-		toggleAttrs := Attrs(map[string]string{
-			"type":                            "button",
-			"aria-controls":                   inlineID,
-			"aria-expanded":                   boolWord(!collapsed),
-			"aria-label":                      scrubControlBytes(label),
-			"data-hui-sidebar-collapse-label": scrubControlBytes(collapseLabel),
-			"data-hui-sidebar-expand-label":   scrubControlBytes(expandLabel),
-		})
-		Mark(toggleAttrs, "data-hui-sidebar-toggle")
-		if hasContent {
-			toggleAttrs = Internal(toggleAttrs)
-		}
-		mark := p.ToggleIcon
-		if mark == "" {
-			mark = render.Text("‹")
-		}
-		face := []render.HTML{render.Tag("span", html.Attrs{"aria-hidden": "true"}, mark)}
-		if p.ToggleText != "" {
-			face = append(face, b.El("span", PartText, nil, render.Text(scrubControlBytes(p.ToggleText))))
-		}
-		inline = append(inline, b.El("button", PartSidebarToggle, toggleAttrs, face...))
+	toggleAttrs := Attrs(map[string]string{
+		"type":                            "button",
+		"aria-controls":                   inlineID,
+		"aria-expanded":                   boolWord(!collapsed),
+		"aria-label":                      scrubControlBytes(label),
+		"data-hui-sidebar-collapse-label": scrubControlBytes(collapseLabel),
+		"data-hui-sidebar-expand-label":   scrubControlBytes(expandLabel),
+	})
+	Mark(toggleAttrs, "data-hui-sidebar-toggle")
+	if hasContent {
+		toggleAttrs = Internal(toggleAttrs)
 	}
-	inlineOwn := Attrs(map[string]string{"id": inlineID})
-	if !hasContent {
-		inlineOwn = Internal(inlineOwn)
+	mark := p.ToggleIcon
+	if mark == "" {
+		mark = render.Text("‹")
 	}
-	children = append(children, b.El("div", PartSidebarInline, inlineOwn, inline...))
-	return b.El("div", PartRoot, own, children...)
+	face := []render.HTML{render.Tag("span", html.Attrs{"aria-hidden": "true"}, mark)}
+	if p.ToggleText != "" {
+		face = append(face, b.El("span", PartText, nil, render.Text(scrubControlBytes(p.ToggleText))))
+	}
+	return b.El("button", PartSidebarToggle, toggleAttrs, face...)
 }
 
 // SidebarDrawerTrigger renders the shell's drawer trigger on its own; empty DrawerName renders nothing.
@@ -209,7 +217,7 @@ func sidebarDrawerTrigger(b Box, p SidebarProps, part Part) render.HTML {
 	})
 	label := p.DrawerLabel
 	if strings.TrimSpace(label) == "" {
-		label = p.Strings.Resolve().SidebarOpenDrawer
+		label = p.Strings.readOnly().SidebarOpenDrawer
 	}
 	drawerAttrs["aria-label"] = scrubControlBytes(label)
 	glyphAttrs := html.Attrs{"aria-hidden": "true"}

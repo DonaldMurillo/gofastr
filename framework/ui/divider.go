@@ -25,12 +25,14 @@ type DividerConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var dividerClasses = headless.Classes{
-	headless.PartRoot:                      "fui-divider",
-	headless.Part("root--orient-vertical"): "fui-divider--vertical",
-	headless.PartDividerLine:               "fui-divider__line",
-	headless.PartText:                      "fui-divider__label",
-}
+var dividerClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:                      "fui-divider",
+		headless.Part("root--orient-vertical"): "fui-divider--vertical",
+		headless.PartDividerLine:               "fui-divider__line",
+		headless.PartText:                      "fui-divider__label",
+	}
+}}
 
 // Divider renders a separator: an <hr>, or a labelled div role=separator.
 func Divider(cfg DividerConfig) render.HTML {
@@ -44,7 +46,7 @@ func Divider(cfg DividerConfig) render.HTML {
 		ID:         cfg.ID,
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id", "role", "aria-orientation"),
 		Parts:      rootClassParts(cls),
-	}, dividerClasses))
+	}, dividerClasses.get()))
 }
 func joinNonEmpty(parts ...string) string {
 	out := ""

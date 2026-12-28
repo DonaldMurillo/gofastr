@@ -41,40 +41,85 @@ func AsViolation(err error) Violation {
 
 // The built-in validation phrases, under "validation.<code>".
 var (
-	ReasonRequired                 = i18n.Define("validation.required", "is required")
-	ReasonInvalid                  = i18n.Define("validation.invalid", "is invalid: {{detail}}")
-	ReasonUnsupportedType          = i18n.Define("validation.unsupported_type", "has unsupported field type {{type}}")
-	ReasonNotString                = i18n.Define("validation.not_string", "must be a string")
-	ReasonInvalidText              = i18n.Define("validation.invalid_text", "must be valid UTF-8 without NUL bytes")
-	ReasonMinLength                = i18n.Define("validation.min_length", "must be at least {{min}} characters")
-	ReasonMaxLength                = i18n.Define("validation.max_length", "must be at most {{max}} characters")
-	ReasonPatternInvalid           = i18n.Define("validation.pattern_invalid", "has an invalid pattern: {{detail}}")
-	ReasonPattern                  = i18n.Define("validation.pattern", "must match pattern {{pattern}}")
-	ReasonNotInteger               = i18n.Define("validation.not_integer", "must be an integer")
-	ReasonMin                      = i18n.Define("validation.min", "must be at least {{min}}")
-	ReasonMax                      = i18n.Define("validation.max", "must be at most {{max}}")
-	ReasonNotNumber                = i18n.Define("validation.not_number", "must be a number")
-	ReasonNotFinite                = i18n.Define("validation.not_finite", "must be a finite number")
-	ReasonNotDecimalString         = i18n.Define("validation.not_decimal_string", "must be a decimal string")
-	ReasonNotDecimal               = i18n.Define("validation.not_decimal", "must be a valid decimal number")
-	ReasonNotFiniteDecimal         = i18n.Define("validation.not_finite_decimal", "must be a finite decimal number")
-	ReasonDecimalExponent          = i18n.Define("validation.decimal_exponent", "must have an exponent between -{{max}} and {{max}}")
-	ReasonDecimalIntegerDigits     = i18n.Define("validation.decimal_integer_digits", "must have at most {{max}} digits before the decimal point")
-	ReasonDecimalFractionDigits    = i18n.Define("validation.decimal_fraction_digits", "must have at most {{max}} digits after the decimal point")
-	ReasonDecimalSignificantDigits = i18n.Define("validation.decimal_significant_digits", "must have at most {{max}} significant digits")
-	ReasonDecimalRounding          = i18n.Define("validation.decimal_rounding", "must be sent as a plain integer to avoid rounding in SQLite")
-	ReasonDecimalUnderflow         = i18n.Define("validation.decimal_underflow", "must be 0 or at least {{min}} in absolute value")
-	ReasonNotTrueFalse             = i18n.Define("validation.not_true_false", "must be true or false")
-	ReasonNotBoolean               = i18n.Define("validation.not_boolean", "must be a boolean")
-	ReasonNotOneOf                 = i18n.Define("validation.not_one_of", "must be one of {{values}}")
-	ReasonNotUUID                  = i18n.Define("validation.not_uuid", "must be a valid UUID")
-	ReasonNotTimestamp             = i18n.Define("validation.not_timestamp", "must be a valid RFC 3339 timestamp")
-	ReasonNotDate                  = i18n.Define("validation.not_date", "must be a valid date (YYYY-MM-DD)")
-	ReasonNotJSON                  = i18n.Define("validation.not_json", "must be valid JSON")
-	ReasonJSONNumberRange          = i18n.Define("validation.json_number_range", "must hold no number with more than {{integer}} digits before the decimal point or {{fraction}} after it")
-	ReasonNotReference             = i18n.Define("validation.not_reference", "must be a string reference")
-	ReasonEmptyReference           = i18n.Define("validation.empty_reference", "must be a non-empty reference")
-	ReasonNotPath                  = i18n.Define("validation.not_path", "must be a string path or URL")
-	ReasonEmptyPath                = i18n.Define("validation.empty_path", "must be a non-empty path or URL")
-	ReasonUniqueTaken              = i18n.Define("validation.unique_taken", "is already in use")
+	ReasonRequired                 i18n.Phrase
+	ReasonInvalid                  i18n.Phrase
+	ReasonUnsupportedType          i18n.Phrase
+	ReasonNotString                i18n.Phrase
+	ReasonInvalidText              i18n.Phrase
+	ReasonMinLength                i18n.Phrase
+	ReasonMaxLength                i18n.Phrase
+	ReasonPatternInvalid           i18n.Phrase
+	ReasonPattern                  i18n.Phrase
+	ReasonNotInteger               i18n.Phrase
+	ReasonMin                      i18n.Phrase
+	ReasonMax                      i18n.Phrase
+	ReasonNotNumber                i18n.Phrase
+	ReasonNotFinite                i18n.Phrase
+	ReasonNotDecimalString         i18n.Phrase
+	ReasonNotDecimal               i18n.Phrase
+	ReasonNotFiniteDecimal         i18n.Phrase
+	ReasonDecimalExponent          i18n.Phrase
+	ReasonDecimalIntegerDigits     i18n.Phrase
+	ReasonDecimalFractionDigits    i18n.Phrase
+	ReasonDecimalSignificantDigits i18n.Phrase
+	ReasonDecimalRounding          i18n.Phrase
+	ReasonDecimalUnderflow         i18n.Phrase
+	ReasonNotTrueFalse             i18n.Phrase
+	ReasonNotBoolean               i18n.Phrase
+	ReasonNotOneOf                 i18n.Phrase
+	ReasonNotUUID                  i18n.Phrase
+	ReasonNotTimestamp             i18n.Phrase
+	ReasonNotDate                  i18n.Phrase
+	ReasonNotJSON                  i18n.Phrase
+	ReasonJSONNumberRange          i18n.Phrase
+	ReasonNotReference             i18n.Phrase
+	ReasonEmptyReference           i18n.Phrase
+	ReasonNotPath                  i18n.Phrase
+	ReasonEmptyPath                i18n.Phrase
+	ReasonUniqueTaken              i18n.Phrase
 )
+
+func init() {
+	i18n.DefineTable(phraseDsts_violation[:], packedPhrases_violation)
+}
+
+var phraseDsts_violation = [...]*i18n.Phrase{
+	&ReasonRequired,
+	&ReasonInvalid,
+	&ReasonUnsupportedType,
+	&ReasonNotString,
+	&ReasonInvalidText,
+	&ReasonMinLength,
+	&ReasonMaxLength,
+	&ReasonPatternInvalid,
+	&ReasonPattern,
+	&ReasonNotInteger,
+	&ReasonMin,
+	&ReasonMax,
+	&ReasonNotNumber,
+	&ReasonNotFinite,
+	&ReasonNotDecimalString,
+	&ReasonNotDecimal,
+	&ReasonNotFiniteDecimal,
+	&ReasonDecimalExponent,
+	&ReasonDecimalIntegerDigits,
+	&ReasonDecimalFractionDigits,
+	&ReasonDecimalSignificantDigits,
+	&ReasonDecimalRounding,
+	&ReasonDecimalUnderflow,
+	&ReasonNotTrueFalse,
+	&ReasonNotBoolean,
+	&ReasonNotOneOf,
+	&ReasonNotUUID,
+	&ReasonNotTimestamp,
+	&ReasonNotDate,
+	&ReasonNotJSON,
+	&ReasonJSONNumberRange,
+	&ReasonNotReference,
+	&ReasonEmptyReference,
+	&ReasonNotPath,
+	&ReasonEmptyPath,
+	&ReasonUniqueTaken,
+}
+
+const packedPhrases_violation = "\x1fvalidation.required\x00is required\x1fvalidation.invalid\x00is invalid: {{detail}}\x1fvalidation.unsupported_type\x00has unsupported field type {{type}}\x1fvalidation.not_string\x00must be a string\x1fvalidation.invalid_text\x00must be valid UTF-8 without NUL bytes\x1fvalidation.min_length\x00must be at least {{min}} characters\x1fvalidation.max_length\x00must be at most {{max}} characters\x1fvalidation.pattern_invalid\x00has an invalid pattern: {{detail}}\x1fvalidation.pattern\x00must match pattern {{pattern}}\x1fvalidation.not_integer\x00must be an integer\x1fvalidation.min\x00must be at least {{min}}\x1fvalidation.max\x00must be at most {{max}}\x1fvalidation.not_number\x00must be a number\x1fvalidation.not_finite\x00must be a finite number\x1fvalidation.not_decimal_string\x00must be a decimal string\x1fvalidation.not_decimal\x00must be a valid decimal number\x1fvalidation.not_finite_decimal\x00must be a finite decimal number\x1fvalidation.decimal_exponent\x00must have an exponent between -{{max}} and {{max}}\x1fvalidation.decimal_integer_digits\x00must have at most {{max}} digits before the decimal point\x1fvalidation.decimal_fraction_digits\x00must have at most {{max}} digits after the decimal point\x1fvalidation.decimal_significant_digits\x00must have at most {{max}} significant digits\x1fvalidation.decimal_rounding\x00must be sent as a plain integer to avoid rounding in SQLite\x1fvalidation.decimal_underflow\x00must be 0 or at least {{min}} in absolute value\x1fvalidation.not_true_false\x00must be true or false\x1fvalidation.not_boolean\x00must be a boolean\x1fvalidation.not_one_of\x00must be one of {{values}}\x1fvalidation.not_uuid\x00must be a valid UUID\x1fvalidation.not_timestamp\x00must be a valid RFC 3339 timestamp\x1fvalidation.not_date\x00must be a valid date (YYYY-MM-DD)\x1fvalidation.not_json\x00must be valid JSON\x1fvalidation.json_number_range\x00must hold no number with more than {{integer}} digits before the decimal point or {{fraction}} after it\x1fvalidation.not_reference\x00must be a string reference\x1fvalidation.empty_reference\x00must be a non-empty reference\x1fvalidation.not_path\x00must be a string path or URL\x1fvalidation.empty_path\x00must be a non-empty path or URL\x1fvalidation.unique_taken\x00is already in use\x1f"

@@ -131,6 +131,7 @@ func Textarea(p TextareaProps, s Classes) render.HTML {
 	Flag(attrs, "data-cui-autogrow", p.Autogrow)
 	applyDictateAttrs(attrs, p.Dictate, p.DictateModel, p.DictateWorker, p.DictateLang, p.DictateStatus)
 	if p.JSON != "" {
+		ensureControlsBehavior()
 		attrs["data-hui-json"] = scrubControlBytes(p.JSON)
 	}
 	Flag(attrs, "required", p.Required)
@@ -243,6 +244,7 @@ type PasswordProps struct {
 
 // Password renders a password input and a reveal toggle in an affix shell.
 func Password(p PasswordProps, s Classes) render.HTML {
+	ensureBehavior()
 	b := p.Parts.Box(s)
 	if p.Name == "" {
 		panic("headless: Password requires Name — a control with no name submits nothing")
@@ -267,7 +269,7 @@ func Password(p PasswordProps, s Classes) render.HTML {
 		input["aria-invalid"] = "true"
 	}
 
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	reveal := html.Attrs{
 		"type":                       "button",
 		"data-hui-reveal":            "",
@@ -308,6 +310,7 @@ type ColorProps struct {
 
 // Color renders an unnamed swatch beside the hex text input that submits.
 func Color(p ColorProps, s Classes) render.HTML {
+	ensureBehavior()
 	b := p.Parts.Box(s)
 	if p.Name == "" {
 		panic("headless: Color requires Name — the hex field is what submits, and without a name it sends nothing")
@@ -317,7 +320,7 @@ func Color(p ColorProps, s Classes) render.HTML {
 		value = "#000000"
 	}
 
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	swatch := html.Attrs{
 		"data-hui-affix-swatch": "",
 		"type":                  "color",

@@ -79,8 +79,9 @@ type TableProps struct {
 // Table renders a wrapper (PartRoot) holding a focusable scroll region around the
 // table, the footer, and a status the behaviour announces through.
 func Table(p TableProps, s Classes) render.HTML {
+	ensureBehavior()
 	b := p.Parts.Box(s)
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	validateTableProps(p)
 	hasContent := tableHasContent(p)
 
@@ -213,7 +214,7 @@ func (p TableProps) CaptionID() string {
 // TableAnnouncement returns the localized sort announcement combined with
 // p.Summary, matching the data-hui-table-announcement attribute emitted by [Table].
 func TableAnnouncement(p TableProps) string {
-	return tableAnnouncement(p, p.Strings.Resolve())
+	return tableAnnouncement(p, p.Strings.readOnly())
 }
 
 func tableHasContent(p TableProps) bool {
@@ -272,7 +273,7 @@ func (p TableProps) HeaderCell(s Classes, col Column) render.HTML {
 		p.Island.check()
 	}
 	b := p.Parts.Box(s)
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	sortParam := orDefault(p.SortParam, "sort")
 	dirParam := orDefault(p.DirParam, "dir")
 	return tableHeaderCell(b, p, w, col, sortParam, dirParam)

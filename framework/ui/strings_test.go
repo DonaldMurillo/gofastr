@@ -75,6 +75,7 @@ func TestStringsForMapsEveryField(t *testing.T) {
 		}
 		fields[f.Name] = true
 	}
+	stringsKeys := stringsKeysMap()
 	for name := range stringsKeys {
 		if !fields[name] {
 			t.Errorf("stringsKeys maps %q, which headless.Strings does not carry (a typo silently translates nothing)", name)
@@ -118,6 +119,7 @@ func TestStringsForNoTranslatorIsHeadlessEnglish(t *testing.T) {
 // (nothing filled by the bridge) is asserted on the same fields.
 func TestStringsForTranslatesEveryField(t *testing.T) {
 	t.Parallel()
+	stringsKeys := stringsKeysMap()
 	entries := map[i18n.Phrase]string{}
 	for _, key := range stringsKeys {
 		entries[key] = "fr·" + key.English()

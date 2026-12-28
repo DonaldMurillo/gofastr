@@ -87,9 +87,9 @@ func assertControlsWearKitButtonClasses(t *testing.T, h string, cases []kitButto
 func TestDefaultActionTakesNoClass(t *testing.T) {
 	t.Parallel()
 	for name, m := range map[string]headless.Classes{
-		"repeaterClasses":     repeaterClasses,
-		"formRepeaterClasses": formRepeaterClasses,
-		"stepWizardClasses":   stepWizardClasses,
+		"repeaterClasses":     repeaterClasses.get(),
+		"formRepeaterClasses": formRepeaterClasses.get(),
+		"stepWizardClasses":   stepWizardClasses.get(),
 	} {
 		if c := m.Class(headless.PartDefaultAction); c != "" {
 			t.Errorf("%s gives PartDefaultAction class %q", name, c)

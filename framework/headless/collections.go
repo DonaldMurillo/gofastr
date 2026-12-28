@@ -45,6 +45,7 @@ type TagInputProps struct {
 
 // TagInput renders the chips, the draft input and the add control.
 func TagInput(p TagInputProps, s Classes) render.HTML {
+	ensureCollectionsBehavior()
 	if p.Name == "" {
 		panic("headless: TagInput requires Name — a control with no name submits nothing")
 	}
@@ -65,7 +66,7 @@ func TagInput(p TagInputProps, s Classes) render.HTML {
 	if p.Help != "" {
 		hintID = fieldID + "-hint"
 	}
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	b := p.Parts.Box(s)
 
 	chips := make([]render.HTML, 0, len(p.Values))
@@ -211,6 +212,7 @@ type RepeaterProps struct {
 
 // Repeater renders the rows with their named add and remove submit controls.
 func Repeater(p RepeaterProps, s Classes) render.HTML {
+	ensureCollectionsBehavior()
 	if p.Name == "" {
 		panic("headless: Repeater requires Name — the group's identity and its controls' names derive from it")
 	}
@@ -237,7 +239,7 @@ func Repeater(p RepeaterProps, s Classes) render.HTML {
 		requireIsland("Repeater with Action", p.Island)
 	}
 
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	b := p.Parts.Box(s)
 	id := orDefault(p.ID, p.Name)
 	ops := Island{Endpoint: p.Action, Signal: p.Island.Signal}
@@ -451,7 +453,7 @@ func validateRepeaterControl(op, name string, index int, action string, island I
 
 func repeaterControl(op, name string, index int, controlName, value, ariaLabel string, disabled bool, action string, island Island, extra html.Attrs, parts Parts, stringsCfg *Strings, s Classes, content ...render.HTML) render.HTML {
 	validateRepeaterControl(op, name, index, action, island)
-	w := stringsCfg.Resolve()
+	w := stringsCfg.readOnly()
 	b := parts.Box(s)
 	own := Merge(Safe(extra, "type", "name", "value", "disabled", "aria-label"), html.Attrs{
 		"type":                     "submit",

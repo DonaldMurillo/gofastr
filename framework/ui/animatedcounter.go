@@ -7,6 +7,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -32,10 +33,12 @@ type AnimatedCounterConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var animatedCounterClasses = headless.Classes{
-	headless.PartRoot:         "fui-animated-counter",
-	headless.PartCounterValue: "fui-animated-counter__value",
-}
+var animatedCounterClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:         "fui-animated-counter",
+		headless.PartCounterValue: "fui-animated-counter__value",
+	}
+}}
 
 // AnimatedCounter renders To, animated from From on first appearance.
 func AnimatedCounter(cfg AnimatedCounterConfig) render.HTML {
@@ -64,8 +67,8 @@ func AnimatedCounter(cfg AnimatedCounterConfig) render.HTML {
 		ID:          cfg.ID,
 		ExtraAttrs:  headless.Safe(cfg.ExtraAttrs, "class", "id", "role", "aria-label"),
 		Parts:       parts,
-		Strings:     StringsFor(cfg.Ctx),
-	}, animatedCounterClasses)
+		Strings:     stringsForReadOnly(cfg.Ctx),
+	}, animatedCounterClasses.get())
 	kids = append(kids, headless.Own(inner))
 	if cfg.Suffix != "" {
 		kids = append(kids, render.Tag("span",
@@ -76,7 +79,7 @@ func AnimatedCounter(cfg AnimatedCounterConfig) render.HTML {
 		map[string]string{"class": "fui-animated-counter"}, kids...))
 }
 
-var animatedCounterStyle = registry.RegisterStyle("ui-animated-counter", animatedCounterCSS)
+var animatedCounterStyle = registry.LazyStyle{Name: "ui-animated-counter", CSS: animatedCounterCSS}
 
 func animatedCounterCSS(_ style.Theme) string {
 	return staticCSS("animatedCounter.css")

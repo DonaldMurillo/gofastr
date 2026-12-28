@@ -25,6 +25,8 @@ type SelectionProps struct {
 
 // Selection renders the rows and their bar.
 func Selection(p SelectionProps, s Classes) render.HTML {
+	ensureBehavior()
+	ensureSelectionCopyBehavior()
 	if strings.TrimSpace(string(p.Bar)) == "" {
 		panic("headless: Selection requires Bar — with nothing to act on the selection, render Body alone")
 	}
@@ -49,7 +51,7 @@ func Selection(p SelectionProps, s Classes) render.HTML {
 	if p.CustomBar {
 		return b.El("div", PartRoot, root, body, b.El("div", PartActions, nil, p.Bar))
 	}
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	before, after, _ := strings.Cut(w.SelectionCount, "{{n}}")
 	bar := []render.HTML{
 		b.El("span", PartStatus, Internal(nil),
@@ -147,7 +149,7 @@ func registerSpec_selection_1() {
 				Why:  "a floating bar can copy the checked rows as CSV: the wrapper around the control names the export route and the toasts' words, and the behaviour gathers the checked rows' ids when it is pressed, since only the page knows them",
 				HTML: Selection(SelectionProps{Floating: true, Form: "bulk",
 					Copy: render.Tag("button", Attrs(map[string]string{"type": "button", "class": s[PartControl]}),
-						render.Text((*Strings)(nil).Resolve().SelectionCopy)),
+						render.Text((*Strings)(nil).readOnly().SelectionCopy)),
 					CopyURL: "/api/apps/_export.csv",
 					Bar:     render.HTML(`<form id="bulk"></form>`),
 					Body:    render.HTML(`<p>rows</p>`)}, s),

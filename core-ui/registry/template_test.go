@@ -75,3 +75,21 @@ func TestIsolateForTestHidesAndRestoresTemplates(t *testing.T) {
 		t.Fatalf("after isolation the outer template is %q, %v; want the original", html, ok)
 	}
 }
+
+func TestTemplateLazyResolver(t *testing.T) {
+	IsolateForTest(t)
+	OnResolveTemplate(func(name string) bool {
+		if name != "lazy-row" {
+			return false
+		}
+		RegisterTemplate("lazy-row", rowA)
+		return true
+	})
+	html, ok := Template(context.Background(), "lazy-row")
+	if !ok || string(html) != "<p>a</p>" {
+		t.Fatalf("Template(lazy-row) = %q, %v; want <p>a</p>, true", html, ok)
+	}
+	if _, ok := Template(context.Background(), "unknown"); ok {
+		t.Fatal("unknown template should not resolve")
+	}
+}

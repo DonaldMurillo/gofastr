@@ -539,3 +539,56 @@ func TestTemplateScanIsLinearInComments(t *testing.T) {
 		}
 	}
 }
+
+func TestReadersWaitForPreparers(t *testing.T) {
+	IsolateForTest(t)
+	started, release := make(chan struct{}), make(chan struct{})
+	fn := func(style.Theme) string { return "" }
+	OnPrepare(func() {
+		close(started)
+		<-release
+		RegisterStyle("built-in", fn)
+	})
+	go Freeze()
+	<-started
+	read := make(chan int)
+	go func() { read <- len(All()) }()
+	select {
+	case n := <-read:
+		t.Errorf("a reader got %d entries while registration was still running", n)
+		close(release)
+	case <-time.After(50 * time.Millisecond):
+		close(release)
+		if n := <-read; n != 1 {
+			t.Errorf("after registration a reader got %d entries, want 1", n)
+		}
+	}
+}
+
+func TestFreezeOutlivesBuiltinRegistration(t *testing.T) {
+	IsolateForTest(t)
+	started, release := make(chan struct{}), make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		RegisterBuiltins(func() {
+			close(started)
+			<-release
+		})
+	}()
+	<-started
+	froze := make(chan struct{})
+	go func() { Freeze(); close(froze) }()
+	select {
+	case <-froze:
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	<-done
+	<-froze
+	mu.RLock()
+	defer mu.RUnlock()
+	if !frozen {
+		t.Error("a built-in registration that was running when Freeze was called left the catalog unfrozen")
+	}
+}

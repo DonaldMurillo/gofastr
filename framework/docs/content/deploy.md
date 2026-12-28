@@ -99,6 +99,17 @@ GoFastr reads config from real process environment variables. `NewApp` also load
 | `GOFASTR_REPLICAS`, `GOFASTR_DISK`, `GOFASTR_SCALE_TO_ZERO` | The [deploy shape](#deploy-shape-check-the-setup-against-the-host) the boot checks the setup against. |
 | `AuthConfig.JWTSecret` | Required in production (`DevMode=false`) when using `battery/auth`; `Init` fails closed if empty. |
 
+### Memory limits and garbage collection
+
+Outside dev mode, `NewApp` changes two Go runtime settings and `Run` returns unused boot memory to the operating system before it starts serving:
+
+| Setting | Value | Left alone when |
+|---|---|---|
+| GC percent | `50` instead of Go's `100`: a smaller heap for more CPU time spent collecting | `GOGC` is set, or the app called `debug.SetGCPercent` before `NewApp` |
+| Memory limit | On Linux, 80% of the container's cgroup limit when that limit is 64 MiB or more | `GOMEMLIMIT` is set, or the app called `debug.SetMemoryLimit` before `NewApp` |
+
+Set `GOGC=100` to get Go's own collection rate back, and `GOMEMLIMIT=off` to run without a memory limit. `GOMEMLIMIT` is a target the collector works towards, not a cap, so still give the container its own limit.
+
 ### Rotating secrets without logging everyone out
 
 Both session and JWT keys support dual verification during a rotation window—sign with the new secret, verify against new **or** previous, wait one token lifetime, then drop the old secret:

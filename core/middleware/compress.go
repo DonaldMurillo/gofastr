@@ -17,8 +17,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/flatepool"
 	"github.com/DonaldMurillo/gofastr/internal/headerlist"
 )
 
@@ -194,10 +196,12 @@ func compressibleType(ct string) bool {
 
 var gzipHeaderBytes = [10]byte{0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0, 0, 0xff}
 
-var flateWriters = sync.Pool{New: func() any {
-	fw, _ := flate.NewWriter(nil, flate.BestSpeed)
-	return fw
-}}
+const flatePoolIdleTTL = 250 * time.Millisecond
+
+var flateWriters = flatepool.Cache{
+	Level:   flate.BestSpeed,
+	IdleTTL: flatePoolIdleTTL,
+}
 
 type compressWriter struct {
 	rw             http.ResponseWriter
@@ -619,7 +623,7 @@ func (w *compressWriter) startStream() error {
 		w.buf.Reset()
 		return err
 	}
-	w.fw = flateWriters.Get().(*flate.Writer)
+	w.fw = flateWriters.Get()
 	w.fw.Reset(w.rw)
 	w.fwDirty = false
 	w.crc = 0
@@ -748,14 +752,12 @@ func (w *compressWriter) closeGzipWriter() {
 			}
 		}
 	}
-	w.fw.Reset(nil)
 	flateWriters.Put(w.fw)
 	w.fw = nil
 }
 
 func (w *compressWriter) abort() bool {
 	if w.fw != nil {
-		w.fw.Reset(nil)
 		flateWriters.Put(w.fw)
 		w.fw = nil
 	}
@@ -881,11 +883,42 @@ func cachedGzip(body []byte) []byte {
 	return gz
 }
 
+var (
+	gzipDefaultWriters = sync.Pool{New: func() any {
+		zw, _ := gzip.NewWriterLevel(io.Discard, gzip.DefaultCompression)
+		return zw
+	}}
+	gzipBestWriters = sync.Pool{New: func() any {
+		zw, _ := gzip.NewWriterLevel(io.Discard, gzip.BestCompression)
+		return zw
+	}}
+)
+
 func gzipOnce(body []byte, level int) []byte {
 	var out bytes.Buffer
-	zw, _ := gzip.NewWriterLevel(&out, level)
+	if n := len(body) / 4; n > 64 {
+		out.Grow(n)
+	}
+	var pool *sync.Pool
+	switch level {
+	case gzip.DefaultCompression:
+		pool = &gzipDefaultWriters
+	case gzip.BestCompression:
+		pool = &gzipBestWriters
+	}
+	var zw *gzip.Writer
+	if pool != nil {
+		zw = pool.Get().(*gzip.Writer)
+		zw.Reset(&out)
+	} else {
+		zw, _ = gzip.NewWriterLevel(&out, level)
+	}
 	_, _ = zw.Write(body)
 	_ = zw.Close()
+	if pool != nil {
+		zw.Reset(io.Discard)
+		pool.Put(zw)
+	}
 	return out.Bytes()
 }
 

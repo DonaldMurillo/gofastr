@@ -4,12 +4,13 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 )
 
 // ThemeToTokens flattens t into a map keyed by the CSS custom-property
@@ -353,7 +354,7 @@ func validateFreeFormCSS(v string) error {
 	return nil
 }
 
-var cssLength = regexp.MustCompile(`^(0|-?(\d+(\.\d+)?|\.\d+)(px|rem|em|ch|ex|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|%))$`)
+var cssLength = lazyre.Pattern{Expr: `^(0|-?(\d+(\.\d+)?|\.\d+)(px|rem|em|ch|ex|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|%))$`}
 
 var sizeFuncs = map[string]bool{"calc": true, "clamp": true, "min": true, "max": true, "var": true}
 
@@ -379,7 +380,7 @@ func validateSizeValue(v string) error {
 	return fmt.Errorf("not a CSS length (expected e.g. %q or %q, got %q)", "66rem", "clamp(20px, 5vw, 32px)", v)
 }
 
-var reStrokeLength = regexp.MustCompile(`^(?:0|\d*\.?\d+(?:px|rem|em))$`)
+var reStrokeLength = lazyre.Pattern{Expr: `^(?:0|\d*\.?\d+(?:px|rem|em))$`}
 
 func validateStrokeValue(v string) error {
 	if !reStrokeLength.MatchString(v) {
@@ -388,7 +389,7 @@ func validateStrokeValue(v string) error {
 	return nil
 }
 
-var reLineHeight = regexp.MustCompile(`^(?:\d*\.?\d+)(?:px|rem|em)?$`)
+var reLineHeight = lazyre.Pattern{Expr: `^(?:\d*\.?\d+)(?:px|rem|em)?$`}
 
 func validateLineHeightValue(v string) error {
 	if !reLineHeight.MatchString(v) {
@@ -397,7 +398,7 @@ func validateLineHeightValue(v string) error {
 	return nil
 }
 
-var reLetterSpacing = regexp.MustCompile(`^(?:0|-?\d*\.?\d+(?:px|rem|em))$`)
+var reLetterSpacing = lazyre.Pattern{Expr: `^(?:0|-?\d*\.?\d+(?:px|rem|em))$`}
 
 func validateLetterSpacingValue(v string) error {
 	if !reLetterSpacing.MatchString(v) {
@@ -406,7 +407,7 @@ func validateLetterSpacingValue(v string) error {
 	return nil
 }
 
-var reOpacity = regexp.MustCompile(`^(?:0(?:\.\d+)?|\.\d+|1(?:\.0+)?)$`)
+var reOpacity = lazyre.Pattern{Expr: `^(?:0(?:\.\d+)?|\.\d+|1(?:\.0+)?)$`}
 
 func validateOpacityValue(v string) error {
 	if !reOpacity.MatchString(v) {
@@ -461,7 +462,7 @@ var allowedCSSFuncs = map[string]bool{
 	"calc": true, "clamp": true, "min": true, "max": true,
 }
 
-var cssFuncCall = regexp.MustCompile(`(?i)(-?[a-z][a-z0-9-]*)\s*\(`)
+var cssFuncCall = lazyre.Pattern{Expr: `(?i)(-?[a-z][a-z0-9-]*)\s*\(`}
 
 func onlyAllowedFuncs(v string) bool {
 	for _, m := range cssFuncCall.FindAllStringSubmatch(v, -1) {

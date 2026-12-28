@@ -106,6 +106,62 @@ func TestSectionMenuCollapsedGroupClosed(t *testing.T) {
 	}
 }
 
+func TestSectionMenuSheetGroupHeadingLinks(t *testing.T) {
+	sheet := func(collapsed, active bool) string {
+		return string(sectionMenuDrawerSlot{cfg: SectionMenuConfig{DrawerName: "x", Groups: []SectionGroup{{
+			Label: `R&D "lab"`, Href: "/lab", Eyebrow: "01", Collapsed: collapsed,
+			Items: []SectionItem{{Label: "Notes", Href: "/lab/notes", Active: active}},
+		}}}}.Render())
+	}
+	const label = `R&amp;D &quot;lab&quot;`
+	for _, tc := range []struct{ collapsed, active, open bool }{
+		{false, false, true}, {true, false, false}, {true, true, true},
+	} {
+		details := `<details data-hui-disclosure="">`
+		if tc.open {
+			details = `<details data-hui-disclosure="" open="">`
+		}
+		want := `<div aria-label="` + label + `" class="cui-section-menu__group" role="group">` +
+			`<div class="cui-section-menu__group-summary"><span class="cui-section-menu__eyebrow">01</span>` +
+			`<a class="cui-section-menu__group-label" data-cui-activelink="" href="/lab">` + label + `</a>` +
+			`<span class="cui-section-menu__count">1</span></div>` +
+			details + `<summary aria-label="` + label + `" class="cui-section-menu__group-summary">` + string(sectionMenuChevron) + `</summary>`
+		if h := sheet(tc.collapsed, tc.active); !strings.Contains(h, want) {
+			t.Errorf("collapsed %v, active item %v:\n got %s\nwant %s", tc.collapsed, tc.active, h, want)
+		}
+	}
+}
+
+func TestSectionMenuEscapesItsClassAndID(t *testing.T) {
+	cfg := sampleMenu()
+	cfg.Class, cfg.ID = `mine" onclick="x`, `menu"><b>`
+	h := string(SectionMenu(cfg))
+	for _, want := range []string{` mine&quot; onclick=&quot;x"`, ` id="menu&quot;&gt;&lt;b&gt;"`} {
+		if !strings.Contains(h, want) {
+			t.Errorf("missing %s in:\n%s", want, h)
+		}
+	}
+}
+
+func TestSectionMenuLinksNeedAnAddressAndALabel(t *testing.T) {
+	for _, tc := range []struct {
+		item SectionItem
+		want string
+	}{
+		{SectionItem{Label: "Home"}, "html: Link requires Href"},
+		{SectionItem{Href: "/"}, "html: Link requires Text"},
+	} {
+		func() {
+			defer func() {
+				if got := recover(); got != tc.want {
+					t.Errorf("%+v panicked with %v, want %q", tc.item, got, tc.want)
+				}
+			}()
+			SectionMenu(SectionMenuConfig{Groups: []SectionGroup{{Label: "G", Items: []SectionItem{tc.item}}}})
+		}()
+	}
+}
+
 func TestSectionMenuLeadAndEyebrow(t *testing.T) {
 	h := string(SectionMenu(sampleMenu()))
 	if !strings.Contains(h, "cui-section-menu__lead") || !strings.Contains(h, "Overview") {
@@ -359,9 +415,6 @@ func TestSectionMenuActivePathEdgeCases(t *testing.T) {
 	}
 	if ok, _ := sectionMenuMatcher(SectionMenuConfig{}, "")("/docs"); ok {
 		t.Error("an empty current path should match nothing")
-	}
-	if m := mapWith(nil, "a", "1"); m["a"] != "1" {
-		t.Errorf("mapWith(nil) = %v", m)
 	}
 	flat := SectionMenuConfig{
 		CurrentPath: "/overview",

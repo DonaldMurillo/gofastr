@@ -7,10 +7,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
@@ -618,7 +618,7 @@ func fkKeepKey(table string, cols []string) string {
 	return strings.Join(parts, ".") + ":" + strings.Join(low, ",")
 }
 
-var reFKReferenceCols = regexp.MustCompile(`(?i)\bREFERENCES\s+("?[a-zA-Z0-9_]+"?(?:\."?[a-zA-Z0-9_]+"?)*)\s*(?:\(([^)]*)\))?`)
+var reFKReferenceCols = lazyre.Pattern{Expr: `(?i)\bREFERENCES\s+("?[a-zA-Z0-9_]+"?(?:\."?[a-zA-Z0-9_]+"?)*)\s*(?:\(([^)]*)\))?`}
 
 func recordedReferencesOnto(dialect Dialect, tableDDL map[string]string, table string) map[string][][]string {
 	out := map[string][][]string{}

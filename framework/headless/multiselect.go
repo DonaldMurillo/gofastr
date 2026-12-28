@@ -50,6 +50,7 @@ type MultiSelectProps struct {
 
 // MultiSelect renders the checkbox-group disclosure.
 func MultiSelect(p MultiSelectProps, s Classes) render.HTML {
+	ensureMultiSelectBehavior()
 	if p.Name == "" {
 		panic("headless: MultiSelect requires Name — the checkbox group submits under one field name; a group with none submits nothing")
 	}
@@ -63,7 +64,7 @@ func MultiSelect(p MultiSelectProps, s Classes) render.HTML {
 		}
 		checkLabel("MultiSelect option "+strconv.Itoa(i), "Label", opt.Label)
 	}
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	family := make([]string, len(p.Options))
 	for i := range p.Options {
 		family[i] = "-opt-" + strconv.Itoa(i)
