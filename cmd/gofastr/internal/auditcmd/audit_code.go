@@ -14,6 +14,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/auditgguf"
 	"github.com/DonaldMurillo/gofastr/internal/codeaudit"
 	"github.com/DonaldMurillo/gofastr/internal/primitives"
+	"github.com/DonaldMurillo/gofastr/internal/uiaudit"
 )
 
 func runAuditCode(args []string) {
@@ -27,6 +28,10 @@ func runAuditCode(args []string) {
 	}
 	opts := parseCodeArgs(args)
 	validateCodeArgs(opts)
+
+	if err := uiaudit.ResolveLLMConfig(opts.llmURL, opts.llmModel, "", opts.llmKeyEnv, false).Validate(); err != nil {
+		auditFail(2, "audit code: %v", err)
+	}
 
 	dir := opts.dir
 	if dir == "" {
@@ -51,7 +56,7 @@ func runAuditCode(args []string) {
 	} else {
 		cli.Print(codeaudit.FormatReport(graph))
 	}
-	if (opts.failOnVerify || opts.strict) && graph.HasBlockingFailures() {
+	if graph.HasBlockingFailures() {
 		cli.OsExit(1)
 	}
 }
@@ -367,8 +372,8 @@ func printAuditCodeHelp() {
 	fmt.Println()
 	fmt.Println("Runs GoFastr's 3-tier recipe-nudge and app-hygiene auditor against a project:")
 	fmt.Println("  - Shares the exact AST contract engine with `gofastr verify` (zero duplicate rules)")
-	fmt.Println("  - Separates blocking contract errors (`verify` lane) from optional best practices")
-	fmt.Println("    and recipe nudges (`audit code` advisory lane, exit 0 by default)")
+	fmt.Println("  - Separates blocking errors (`verify` lane, exit 1) from optional best practices")
+	fmt.Println("    and recipe nudges (`audit code` advisory lane, exit 0)")
 	fmt.Println("  - Move any rule between `audit code` and `verify` via gofastr.settings.yml")
 	fmt.Println("    (`contracts.rules.<ID>: error|advisory` or `code_audit.promote`/`demote`)")
 	fmt.Println("  - Adds built-in zero-download Local S1 triage for borderline unguarded GET routes,")
@@ -379,8 +384,7 @@ func printAuditCodeHelp() {
 	fmt.Println("  --rules <file>           Load custom code_audit YAML (default: `code_audit:` in gofastr.settings.yml)")
 	fmt.Println("  --promote <ID,...>       Temporarily promote advisory rule(s) into the blocking verify lane")
 	fmt.Println("  --demote <ID,...>        Temporarily demote verify rule(s) into the advisory audit lane")
-	fmt.Println("  --fail-on-verify         Exit 1 if any blocking verify-lane findings exist")
-	fmt.Println("  --strict                 Treat warn-level rules as blocking and exit 1 on blocking findings")
+	fmt.Println("  --strict                 Treat warn-level rules as blocking too")
 	fmt.Println("  --no-s1                  Disable Tier 1 calibrated Local S1 semantic triage")
 	fmt.Println("  --model <auto|gguf|off|path>  Pass 2 local model (default: auto = instant calibrated S1; gguf or path = pure-Go GGUF)")
 	fmt.Println("  --llm-url <url>          Optional Tier 2 BYO-LLM endpoint for ESCALATE items only")
@@ -393,7 +397,7 @@ type codeArgs struct {
 	dir, rules, model           string
 	llmURL, llmModel, llmKeyEnv string
 	promote, demote             []string
-	strict, failOnVerify, noS1  bool
+	strict, noS1                bool
 	jsonOut, help               bool
 	badFlag, missingValue       string
 }
@@ -414,12 +418,11 @@ func parseCodeArgs(args []string) codeArgs {
 			"--demote":  &out.demote,
 		},
 		bools: map[string]*bool{
-			"--help":           &out.help,
-			"-h":               &out.help,
-			"--strict":         &out.strict,
-			"--fail-on-verify": &out.failOnVerify,
-			"--no-s1":          &out.noS1,
-			"--json":           &out.jsonOut,
+			"--help":   &out.help,
+			"-h":       &out.help,
+			"--strict": &out.strict,
+			"--no-s1":  &out.noS1,
+			"--json":   &out.jsonOut,
 		},
 	})
 	out.badFlag = res.badFlag

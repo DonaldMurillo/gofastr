@@ -1,12 +1,16 @@
 package main
 
 import (
+	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -137,12 +141,16 @@ func TestWhatACommandMerges(t *testing.T) {
 
 func TestMergesReadsEveryEventShape(t *testing.T) {
 	for payload, want := range map[string]merge{
-		`{"cwd":"/w/gofastr","tool_name":"shell","tool_input":{"command":["bash","-lc","gh pr merge 5"]}}`:                              {repo: here, number: "5"},
-		`{"cwd":"/w/gofastr","toolCall":{"name":"run_command","args":{"CommandLine":"gh pr merge 5"}}}`:                                 {repo: here, number: "5"},
-		`{"tool_name":"mcp__github__merge_pull_request","tool_input":{"owner":"DonaldMurillo","repo":"gofastr","pullNumber":5}}`:        {repo: here, number: "5"},
-		`{"tool_name":"mcp__github__enable_pr_auto_merge","tool_input":{"owner":"DonaldMurillo","repo":"gofastr","pullNumber":"5"}}`:    {repo: here, number: "5"},
-		`{"tool_name":"mcp__x__github_merge_pull_request","tool_input":{"repository_full_name":"DonaldMurillo/gofastr","pr_number":5}}`: {repo: here, number: "5"},
-		`{"tool_name":"mcp__github__merge_pull_request","tool_input":{"repo":"gofastr","pullNumber":5}}`:                                {number: "5"},
+		`{"cwd":"/w/gofastr","tool_name":"shell","tool_input":{"command":["bash","-lc","gh pr merge 5"]}}`:                                        {repo: here, number: "5"},
+		`{"cwd":"/w/gofastr","toolCall":{"name":"run_command","args":{"CommandLine":"gh pr merge 5"}}}`:                                           {repo: here, number: "5"},
+		`{"tool_name":"mcp__github__merge_pull_request","tool_input":{"owner":"DonaldMurillo","repo":"gofastr","pullNumber":5}}`:                  {repo: here, number: "5"},
+		`{"tool_name":"mcp__github__enable_pr_auto_merge","tool_input":{"owner":"DonaldMurillo","repo":"gofastr","pullNumber":"5"}}`:              {repo: here, number: "5"},
+		`{"tool_name":"mcp__x__github_merge_pull_request","tool_input":{"repository_full_name":"DonaldMurillo/gofastr","pr_number":5}}`:           {repo: here, number: "5"},
+		`{"tool_name":"mcp__github__merge_pull_request","tool_input":{"repo":"gofastr","pullNumber":5}}`:                                          {number: "5"},
+		`{"tool_name":"mcp__t3-code__pull_request_merge","tool_input":{"repository":"DonaldMurillo/gofastr","number":5,"expectedHeadSha":"abc"}}`: {repo: here, number: "5"},
+		`{"tool_name":"mcp__t3-code__pull_request_merge","tool_input":{"repository":"DonaldMurillo/gofastr","expectedHeadSha":"abc"}}`:            {repo: here},
+		`{"tool_name":"mcp__t3-code__pull_request_merge","tool_input":{"number":5,"stack":false}}`:                                                {number: "5"},
+		`{"tool_name":"mcp__t3-code__pull_request_merge","tool_input":{"repository":"DonaldMurillo/gofastr","number":5,"stack":true}}`:            {repo: here, number: "5", stack: true, layered: true},
 	} {
 		ev, err := readEvent([]byte(payload))
 		if err != nil {
@@ -150,6 +158,15 @@ func TestMergesReadsEveryEventShape(t *testing.T) {
 		}
 		if got := fmt.Sprint(merges(ev, origins)); got != fmt.Sprint([]merge{want}) {
 			t.Errorf("%s: got %s, want %v", payload, got, want)
+		}
+	}
+}
+
+func TestToolsThatOnlyReadAPullRequestPass(t *testing.T) {
+	for _, name := range []string{"pull_request_read", "pull_request_update", "pull_request_merge_status"} {
+		ev := event{ToolName: "mcp__t3-code__" + name, ToolInput: input{"number": 5}}
+		if got := merges(ev, origins); got != nil {
+			t.Errorf("%s: got %v", name, got)
 		}
 	}
 }
@@ -188,6 +205,19 @@ func ready5() fake {
 }
 
 func (f fake) check(command string) string {
+	return f.call("Bash", map[string]any{"command": command})
+}
+
+func (f fake) call(tool string, in map[string]any) string {
+	g, payload := f.event(tool, in)
+	return strings.Join(g.check(payload), "\n")
+}
+
+func (f fake) gate(command string) (gate, []byte) {
+	return f.event("Bash", map[string]any{"command": command})
+}
+
+func (f fake) event(tool string, in map[string]any) (gate, []byte) {
 	g := gate{
 		gh: func(args ...string) ([]byte, error) {
 			out, ok := f[args[1]]
@@ -198,8 +228,45 @@ func (f fake) check(command string) string {
 		},
 		origin: func(string) string { return here },
 	}
-	payload, _ := json.Marshal(map[string]any{"cwd": ".", "tool_name": "Bash", "tool_input": map[string]string{"command": command}})
-	return strings.Join(g.check(payload), "\n")
+	payload, _ := json.Marshal(map[string]any{"cwd": ".", "tool_name": tool, "tool_input": in})
+	return g, payload
+}
+
+func TestAdviceNamesAnUnfinishedReview(t *testing.T) {
+	const status = "repos/" + here + "/commits/abc/status?per_page=100"
+	of := func(state string) string {
+		return `{"statuses":[{"context":"other","state":"success"},{"context":"GoFastr Agent Review","state":"` + state + `","description":"Why"}]}`
+	}
+	for _, c := range []struct{ name, command, status, want string }{
+		{"approved", "gh pr merge 5", of("success"), ""},
+		{"not finished", "gh pr merge 5", `{"statuses":[{"context":"other","state":"success"}]}`, "has not finished"},
+		{"broke off", "gh pr merge 5", of("error"), `comment "@gofastr-agent-review review"`},
+		{"not approved", "gh pr merge 5", of("failure"), "did not approve this commit"},
+		{"with permission", "MERGE_PERMISSION='merge it' gh pr merge 5", of("error"), "broke off"},
+		{"a stack", "scripts/stack.sh merge 5", of("error"), "#4: the GoFastr Agent Review"},
+		{"unreadable", "gh pr merge 5", "", ""},
+		{"no merge", "gh pr view 5", of("error"), ""},
+		{"no review there", "gh pr merge 5 -R " + native, of("error"), ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := ready5()
+			f["repos/"+here+"/stacks?pull_request=5"] = `[{"pull_requests":[{"number":4,"state":"open"},{"number":5,"state":"open"}]}]`
+			f["repos/"+here+"/pulls/4"] = f["repos/"+here+"/pulls/5"]
+			f["repos/"+native+"/pulls/5"] = f["repos/"+here+"/pulls/5"]
+			if c.status != "" {
+				f[status] = c.status
+				f["repos/"+native+"/commits/abc/status?per_page=100"] = c.status
+			}
+			g, payload := f.gate(c.command)
+			got := strings.Join(g.advice(payload), "\n")
+			if (got == "") != (c.want == "") || !strings.Contains(got, c.want) {
+				t.Errorf("got %q, want %q", got, c.want)
+			}
+			if strings.Contains(got, "Why") {
+				t.Errorf("the advice repeats the status's own text: %q", got)
+			}
+		})
+	}
 }
 
 func TestPullRequestState(t *testing.T) {
@@ -271,6 +338,43 @@ func TestAStackMergeChecksEveryLayer(t *testing.T) {
 	got := f.check("./scripts/stack.sh merge 5")
 	if !strings.Contains(got, "#4: it has the agent-working label") || strings.Contains(got, "#3") || strings.Contains(got, "#5") || strings.Contains(got, "#6") {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestTheGateChecksT3Merges(t *testing.T) {
+	const tool = "mcp__t3-code__pull_request_merge"
+	stacks := "repos/" + here + "/stacks?pull_request=5"
+	in := func(more ...any) map[string]any {
+		m := map[string]any{"repository": here, "expectedHeadSha": "abc"}
+		for i := 0; i < len(more); i += 2 {
+			m[more[i].(string)] = more[i+1]
+		}
+		return m
+	}
+	for _, c := range []struct {
+		name  string
+		in    map[string]any
+		stack string
+		want  string
+	}{
+		{"ready", in("number", 5), "", ""},
+		{"not ready", in("number", 4), "", "#4: it has the agent-working label"},
+		{"no number", in(), "", "pull request number"},
+		{"no repository", map[string]any{"number": 5}, "", "write the repository"},
+		{"layer not ready", in("number", 5, "stack", true),
+			`[{"pull_requests":[{"number":4,"state":"open"},{"number":5,"state":"open"}]}]`, "#4: it has the agent-working label"},
+		{"layers unknown", in("number", 5, "stack", true), `[]`, "lists no stack"},
+		{"stack of one", in("number", 5, "stack", true), `[{"pull_requests":[{"number":5,"state":"open"}]}]`, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := ready5()
+			f["repos/"+here+"/pulls/4"] = `{"labels":[{"name":"agent-working"}],"head":{"sha":"abc","ref":"a/b","repo":{"full_name":"someone/fork"}}}`
+			f[stacks] = c.stack
+			got := f.call(tool, c.in)
+			if (got == "") != (c.want == "") || !strings.Contains(got, c.want) {
+				t.Errorf("got %q, want %q", got, c.want)
+			}
+		})
 	}
 }
 
@@ -356,8 +460,10 @@ func TestScript(t *testing.T) {
 		{"cannot run, stack", `{"tool_input":{"command":"scripts/stack.sh merge 5"}}`, "exit 1", "", 2, "", "failed to run"},
 		{"cannot run, merge tool", `{"tool_name":"mcp__github__merge_pull_request"}`, "exit 1", "", 2, "", "failed to run"},
 		{"cannot run, auto-merge tool", `{"tool_name":"mcp__github__enable_pr_auto_merge"}`, "exit 1", "", 2, "", "failed to run"},
+		{"cannot run, T3 merge tool", `{"tool_name":"mcp__t3-code__pull_request_merge"}`, "exit 1", "", 2, "", "failed to run"},
 		{"cannot run, git merge", `{"tool_input":{"command":"git merge --abort"}}`, "exit 1", "", 0, "", ""},
 		{"cannot run, building the check", `{"tool_input":{"command":"go build ./cmd/mergegate"}}`, "exit 1", "", 0, "", ""},
+		{"advice", call, `echo '{"hookSpecificOutput":{}}'`, "", 0, `{"hookSpecificOutput":{}}`, ""},
 		{"refused as json", call, "echo why", "-json", 0, "why", ""},
 		{"cannot run as json", call, "exit 1", "-json", 0, `{"decision":"deny"`, ""},
 	} {
@@ -390,9 +496,12 @@ func TestCommand(t *testing.T) {
 import ("fmt"; "os"; "strings")
 
 func main() {
-	if a := strings.Join(os.Args[1:], " "); a == "api repos/DonaldMurillo/gofastr/pulls/5" {
-		fmt.Print("{\"labels\":[{\"name\":\"agent-working\"}]}")
-	} else if !strings.HasPrefix(a, "api graphql") {
+	switch a := strings.Join(os.Args[1:], " "); {
+	case a == "api repos/DonaldMurillo/gofastr/pulls/5":
+		fmt.Print("{\"labels\":[{\"name\":\"agent-working\"}],\"head\":{\"sha\":\"abc\"}}")
+	case a == "api repos/DonaldMurillo/gofastr/commits/abc/status?per_page=100":
+		fmt.Print("{\"statuses\":[]}")
+	case !strings.HasPrefix(a, "api graphql"):
 		os.Exit(1)
 	}
 }
@@ -422,15 +531,24 @@ func main() {
 	if err := json.Unmarshal([]byte(run(cmd, "-json")), &answer); err != nil || answer.Decision != "deny" || !strings.Contains(answer.Reason, "agent-working") {
 		t.Errorf("json: %+v, %v", answer, err)
 	}
-	if got := run("MERGE_PERMISSION='yes merge it' " + cmd); got != "" {
-		t.Errorf("permitted: got %q", got)
+	const permitted = "MERGE_PERMISSION='yes merge it' " + cmd
+	if got := run(permitted, "-json"); got != "" {
+		t.Errorf("permitted, json: got %q", got)
+	}
+	var advice struct {
+		HookSpecificOutput struct{ HookEventName, AdditionalContext string }
+	}
+	err := json.Unmarshal([]byte(run(permitted)), &advice)
+	if got := advice.HookSpecificOutput; err != nil || got.HookEventName != "PreToolUse" || !strings.Contains(got.AdditionalContext, "#5: the GoFastr Agent Review of this commit has not finished") {
+		t.Errorf("permitted: %+v, %v", got, err)
 	}
 }
 
 func TestEveryHarnessRunsTheGate(t *testing.T) {
-	const shellAndTools = "Bash|mcp__.*(merge_pull_request|enable_(pr_)?auto_merge)"
+	const shellAndTools = "Bash|mcp__.*(merge_pull_request|pull_request_merge|enable_(pr_)?auto_merge)"
 	const top = `top=$(git rev-parse --show-toplevel) && "$top/scripts/merge-gate.sh"`
 	root := filepath.Join("..", "..")
+	checkReachesMergeTools(t, shellAndTools)
 	for _, c := range []struct{ path, key, matcher, command string }{
 		{".claude/settings.json", "hooks", shellAndTools, `"$CLAUDE_PROJECT_DIR"/scripts/merge-gate.sh`},
 		{".codex/hooks.json", "hooks", shellAndTools, top},
@@ -467,8 +585,37 @@ func TestEveryHarnessRunsTheGate(t *testing.T) {
 			t.Errorf("%s: got %+v", c.path, e)
 		}
 	}
-	if info, err := os.Stat(filepath.Join(root, "scripts", "merge-gate.sh")); err != nil || runtime.GOOS != "windows" && info.Mode()&0o100 == 0 {
-		t.Errorf("scripts/merge-gate.sh is not executable: %v", err)
+	hooksAreWired(t, root)
+}
+
+// hooksAreWired checks that both scripts can run and that each config with
+// Stop hooks runs the review nudge there.
+func hooksAreWired(t *testing.T, root string) {
+	t.Helper()
+	for _, script := range []string{"merge-gate.sh", "review-nudge.sh"} {
+		if info, err := os.Stat(filepath.Join(root, "scripts", script)); err != nil || runtime.GOOS != "windows" && info.Mode()&0o100 == 0 {
+			t.Errorf("scripts/%s is not executable: %v", script, err)
+		}
+	}
+	for _, path := range []string{".claude/settings.json", ".codex/hooks.json", ".agents/hooks.json"} {
+		b, err := os.ReadFile(filepath.Join(root, path))
+		if err != nil {
+			t.Error(err)
+			continue
+		}
+		stop := string(b[max(bytes.Index(b, []byte(`"Stop"`)), 0):])
+		if !strings.Contains(stop, "scripts/review-nudge.sh") {
+			t.Errorf("%s: its Stop hooks do not run scripts/review-nudge.sh", path)
+		}
+	}
+}
+
+func checkReachesMergeTools(t *testing.T, matcher string) {
+	t.Helper()
+	for _, tool := range []string{"mcp__github__merge_pull_request", "mcp__github__enable_pr_auto_merge", "mcp__t3-code__pull_request_merge"} {
+		if !regexp.MustCompile("^(?:" + matcher + ")$").MatchString(tool) {
+			t.Errorf("the matcher %s does not reach %s", matcher, tool)
+		}
 	}
 }
 
@@ -492,5 +639,52 @@ func TestTheInheritedEnvironmentPicksTheRepository(t *testing.T) {
 		if got := merges(shellEvent(cmd), origins); len(got) != 1 || got[0].repo != want {
 			t.Errorf("%s: got %v, want %s", cmd, got, want)
 		}
+	}
+}
+
+func TestStopNudge(t *testing.T) {
+	const base = "repos/" + here
+	const pulls = base + "/pulls?state=open&head=DonaldMurillo%3Aa%2Fb"
+	const runs = base + "/commits/abc/check-runs?per_page=100"
+	const statuses = base + "/commits/abc/status?per_page=100"
+	pull := func(labels string) string {
+		return `[{"number":5,"labels":[{"name":"` + strings.ReplaceAll(labels, " ", `"},{"name":"`) + `"}],"head":{"sha":"abc"}}]`
+	}
+	green := `{"check_runs":[{"status":"completed","conclusion":"success"},{"status":"completed","conclusion":"skipped"}]}`
+	for _, c := range []struct {
+		name   string
+		set    fake
+		branch string
+		want   string
+	}{
+		{name: "green and never handed over", want: "--remove-label agent-working --add-label ready-to-merge"},
+		{name: "already ready", set: fake{pulls: pull("ready-to-merge")}},
+		{name: "changes needed", set: fake{pulls: pull("agent-working changes-needed")}},
+		{name: "waits for the owner", set: fake{pulls: pull("needs-owner")}},
+		{name: "no pull request", set: fake{pulls: `[]`}},
+		{name: "commits not pushed", set: fake{pulls: `[{"number":5,"head":{"sha":"old"}}]`}},
+		{name: "checks running", set: fake{runs: `{"check_runs":[{"status":"in_progress"}]}`}},
+		{name: "a check failed", set: fake{runs: `{"check_runs":[{"status":"completed","conclusion":"failure"}]}`}},
+		{name: "no checks yet", set: fake{runs: `{"check_runs":[]}`}},
+		{name: "review already read it", set: fake{statuses: `{"statuses":[{"context":"GoFastr Agent Review","state":"failure"}]}`}},
+		{name: "state cannot be read", set: fake{runs: `{`}},
+		{name: "detached head", branch: "HEAD"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := fake{pulls: pull("agent-working"), runs: green, statuses: `{"statuses":[]}`}
+			maps.Copy(f, c.set)
+			g, _ := f.gate("")
+			key, got := g.nudge(here, cmp.Or(c.branch, "a/b"), "abc")
+			if (got == "") != (c.want == "") || !strings.Contains(got, c.want) || (key == "") != (got == "") {
+				t.Errorf("got %q (key %q), want %q", got, key, c.want)
+			}
+		})
+	}
+	if _, got := (gate{}).nudge("someone/else", "a/b", "abc"); got != "" {
+		t.Errorf("a repository without the review app: got %q", got)
+	}
+	dir := t.TempDir()
+	if !firstTime(dir, "k") || firstTime(dir, "k") || !firstTime(dir, "other") {
+		t.Error("a nudge is told once for each key")
 	}
 }

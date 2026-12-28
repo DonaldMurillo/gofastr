@@ -14,6 +14,7 @@ import (
 	appui "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
@@ -179,4 +180,27 @@ func TestTwoFactorRecheckedAcrossAdmin(t *testing.T) {
 	if body := g.admin.request(t, adminTab, nil, false, 200); strings.Contains(body, g.dir.agent.Owner) {
 		t.Error("unverified session could read consent")
 	}
+}
+
+// A required passkey is a second step too. A session from before RequiredFor
+// named its person has not passed it, and the token routes refuse it.
+func TestRequiredPasskeyGuardsPages(t *testing.T) {
+	required := false
+	g := setupWithAuth(t, func(p *Plugin, m *auth.AuthManager) http.Handler {
+		m.Use(auth.NewCorePlugin().WithTwoFactorURL("/step"))
+		m.Use(auth.NewPasskeyPlugin(auth.PasskeyConfig{RPID: "example.com", Origins: []string{"https://example.com"},
+			TwoFactorURL: "/step", RequiredFor: func(context.Context, string) (bool, error) { return required, nil }}))
+		m.Use(p)
+		if err := m.Init(nil); err != nil {
+			t.Fatal(err)
+		}
+		r := router.New()
+		r.Use(auth.SessionMiddleware(m), auth.CSRF())
+		m.RegisterRoutes(r)
+		return r
+	})
+	g.admin.request(t, policy, nil, true, 200)
+	required = true
+	g.admin.request(t, policy, nil, true, 401)
+	g.owner.request(t, permissionsPath, nil, true, 401)
 }

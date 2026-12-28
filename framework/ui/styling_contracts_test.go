@@ -24,6 +24,7 @@ import (
 )
 
 func TestTouchInputsKeepBaseFontOnCoarsePointers(t *testing.T) {
+	t.Parallel()
 	sheets := map[string]string{
 		"combobox":      comboboxCSS(style.Theme{}),
 		"inputgroup":    inputGroupCSS(style.Theme{}),
@@ -41,6 +42,7 @@ func TestTouchInputsKeepBaseFontOnCoarsePointers(t *testing.T) {
 }
 
 func TestStepRailMetaLinkActiveAndMobileStretch(t *testing.T) {
+	t.Parallel()
 	html := string(StepRail(StepRailConfig{
 		Title: "Deploy", ActiveIndex: 1, Meta: "Docs", MetaHref: "/docs/",
 		Items: []StepRailItem{{Number: "01", Anchor: "one", Label: "One"}, {Number: "02", Anchor: "two", Label: "Two"}},
@@ -51,6 +53,7 @@ func TestStepRailMetaLinkActiveAndMobileStretch(t *testing.T) {
 }
 
 func TestTouchTargetsFloorOnCoarsePointers(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"tree": sheetCSS(&treeStyle), "drawerbar": sheetCSS(&drawerBarStyle), "copybutton": sheetCSS(&copyButtonStyle), "counter": sheetCSS(&counterStyle),
 		"themetoggle": sheetCSS(&themeToggleStyle), "carousel": sheetCSS(&carouselStyle),
@@ -63,6 +66,7 @@ func TestTouchTargetsFloorOnCoarsePointers(t *testing.T) {
 var firstID = regexp.MustCompile(`\sid="([^"]*)"`)
 
 func TestAutoIDsMatchInAnIsland(t *testing.T) {
+	t.Parallel()
 	slides := []CarouselSlide{{Content: render.Text("a")}}
 	comps := map[string]func(context.Context) render.HTML{
 		"carousel": func(ctx context.Context) render.HTML {
@@ -84,6 +88,7 @@ func TestAutoIDsMatchInAnIsland(t *testing.T) {
 }
 
 func TestRepeaterReservesExplicitID(t *testing.T) {
+	t.Parallel()
 	page := render.WithIDScope(context.Background())
 	row := func(int) render.HTML { return render.Text("row") }
 	first := string(Repeater(RepeaterConfig{ID: "rep", Name: "a", Label: "A", Ctx: page, Template: row}))
@@ -93,6 +98,7 @@ func TestRepeaterReservesExplicitID(t *testing.T) {
 }
 
 func TestWrittenIDsWinOnAPage(t *testing.T) {
+	t.Parallel()
 	row := func(int) render.HTML { return render.Text("row") }
 	cases := map[string]func(context.Context) (render.HTML, render.HTML){
 		"form repeater": func(ctx context.Context) (render.HTML, render.HTML) {
@@ -122,6 +128,7 @@ func TestWrittenIDsWinOnAPage(t *testing.T) {
 var systemID = regexp.MustCompile(`data-hui-system-id="([^"]*)"`)
 
 func TestBannerIdentityIsStable(t *testing.T) {
+	t.Parallel()
 	id := func(title string) string {
 		m := systemID.FindStringSubmatch(string(Banner(BannerConfig{Title: title, Dismissible: true, Ctx: context.Background()})))
 		fatalIf(t, m == nil, "banner has no system id")
@@ -147,6 +154,7 @@ func flagBeforeInstall(src string) string {
 }
 
 func TestFlagBeforeInstallReadsTheWriteNotTheInit(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, src string
 		ok        bool
@@ -163,6 +171,7 @@ func TestFlagBeforeInstallReadsTheWriteNotTheInit(t *testing.T) {
 }
 
 func TestActionAdaptersRequireThePrimitive(t *testing.T) {
+	t.Parallel()
 	for name := range map[string]struct{}{"optimisticaction": {}, "toggleaction": {}} {
 		if _, ok := registry.LookupBehavior(name); ok {
 			t.Fatalf("%s is still registered: the headless action module owns the button; delete the adapter with its source", name)
@@ -171,6 +180,7 @@ func TestActionAdaptersRequireThePrimitive(t *testing.T) {
 }
 
 func TestActionAdaptersSetLoadedFlagBeforeInstalling(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"optimisticaction", "toggleaction"} {
 		if _, ok := registry.LookupBehavior(name); ok {
 			t.Fatalf("%s is still registered: the headless action module owns the button", name)
@@ -179,6 +189,7 @@ func TestActionAdaptersSetLoadedFlagBeforeInstalling(t *testing.T) {
 }
 
 func TestOwnModulesAreRegistered(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"filedropzone", "searchinput", "lightbox"} {
 		if _, ok := registry.LookupBehavior(name); !ok {
 			t.Errorf("%s is not registered: framework/ui owns this behaviour (its .js sits beside the component)", name)
@@ -191,6 +202,7 @@ func rootOptionCSS(o theme.ComponentOptions) string {
 }
 
 func TestCompilerEmitsDensityVariables(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		density  theme.Density
 		controlH string
@@ -205,6 +217,7 @@ func TestCompilerEmitsDensityVariables(t *testing.T) {
 }
 
 func TestCompilerEmitsRadiusVariables(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		radius theme.ButtonRadius
 		value  string
@@ -219,6 +232,7 @@ func TestCompilerEmitsRadiusVariables(t *testing.T) {
 }
 
 func TestCompilerEmitsFieldVariables(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		layout  theme.FieldLayout
 		columns string
@@ -235,6 +249,7 @@ func TestCompilerEmitsFieldVariables(t *testing.T) {
 }
 
 func TestCompilerEmitsFieldRadiusVariables(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		radius theme.FieldRadius
 		value  string
@@ -282,6 +297,7 @@ func TestCompilerEmitsTreatmentVariables(t *testing.T) {
 }
 
 func TestCompilerEmitsTheCompleteSetAtRoot(t *testing.T) {
+	t.Parallel()
 	css := rootOptionCSS(theme.DefaultOptions)
 	for _, name := range []string{
 		"--fui-density-control-h", "--fui-density-gap",
@@ -295,6 +311,7 @@ func TestCompilerEmitsTheCompleteSetAtRoot(t *testing.T) {
 }
 
 func TestOptionlessThemeCarriesTheRootFloor(t *testing.T) {
+	t.Parallel()
 	css := style.DefaultTheme().CSSCustomProperties()
 	mustContainS(t, css, "--fui-density-control-h: var(--spacing-touch-target);", "--fui-density-gap: var(--spacing-md);", "--fui-button-radius: var(--radii-md);", "--fui-button-primary-bg: var(--color-primary);", "--fui-button-primary-fg: var(--color-primary-fg);", "--fui-button-primary-border: var(--ui-button-edge, transparent);", "--fui-button-danger-bg: var(--color-danger);", "--fui-button-danger-fg: var(--color-danger-fg);", "--fui-button-danger-border: var(--ui-button-edge, transparent);")
 	compact := rootOptionCSS(theme.ComponentOptions{Density: theme.Compact})
@@ -303,6 +320,7 @@ func TestOptionlessThemeCarriesTheRootFloor(t *testing.T) {
 }
 
 func TestPartialRootThemeKeepsDefaultFloor(t *testing.T) {
+	t.Parallel()
 	th := style.DefaultTheme()
 	th.Components = map[string]string{"density": "compact"}
 	css := th.CSSCustomProperties()
@@ -311,6 +329,7 @@ func TestPartialRootThemeKeepsDefaultFloor(t *testing.T) {
 }
 
 func TestOptionlessScopeDeclaresDefaults(t *testing.T) {
+	t.Parallel()
 	css := style.ThemeOverrideCSS("probe", style.Theme{})
 	mustContainS(t, css, "--fui-density-control-h: var(--spacing-touch-target);", "--fui-button-radius: var(--radii-md);", "--fui-button-primary-bg: var(--color-primary);", "--fui-field-radius: var(--radii-md);")
 }
@@ -324,6 +343,7 @@ func paletteOnlyTheme() style.Theme {
 }
 
 func TestPaletteOnlyScopeRebindsOptions(t *testing.T) {
+	t.Parallel()
 	css := style.ThemeOverrideCSS("h", paletteOnlyTheme())
 	for _, probe := range []struct{ block, opener string }{
 		{"light", ".cui-theme-h {\n"},
@@ -341,6 +361,7 @@ func TestPaletteOnlyScopeRebindsOptions(t *testing.T) {
 }
 
 func TestCompilerEmitsOptionsInsideScopeBlocks(t *testing.T) {
+	t.Parallel()
 	th := theme.Default(theme.Overrides{Components: theme.ComponentOptions{Density: theme.Compact, Button: theme.ButtonOptions{Treatment: theme.Outline, Radius: theme.Square}}})
 	ref := style.RegisterThemeOverride(th)
 	css := style.ThemeOverrideCSS(ref.Hash(), th)
@@ -360,6 +381,7 @@ func TestCompilerEmitsOptionsInsideScopeBlocks(t *testing.T) {
 }
 
 func TestCompilerPanicsOnNonMemberValue(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() {
 		th := theme.Default()
 		th.Components["density"] = "cozy"
@@ -368,6 +390,7 @@ func TestCompilerPanicsOnNonMemberValue(t *testing.T) {
 }
 
 func TestCompilerPanicsOnUnknownOption(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() {
 		th := theme.Default()
 		th.Components["banana.split"] = "ripe"
@@ -376,6 +399,7 @@ func TestCompilerPanicsOnUnknownOption(t *testing.T) {
 }
 
 func TestValidateCatchesUnknownVocabularyAtBoot(t *testing.T) {
+	t.Parallel()
 	th := theme.Default()
 	th.Components["density"] = "cozy"
 	err := th.Validate()
@@ -383,12 +407,14 @@ func TestValidateCatchesUnknownVocabularyAtBoot(t *testing.T) {
 }
 
 func TestThemeHashSeparatesOptionsUnderRealCompiler(t *testing.T) {
+	t.Parallel()
 	filled := theme.Default()
 	outline := theme.Default(theme.Overrides{Components: theme.ComponentOptions{Button: theme.ButtonOptions{Treatment: theme.Outline}}})
 	mustTrue(t, style.ThemeHash(filled) != style.ThemeHash(outline), "equal tokens with different treatments hash identically")
 }
 
 func TestButtonSheetConsumesTheDensityHeight(t *testing.T) {
+	t.Parallel()
 	css := buttonCSS(theme.Default())
 	mustContainS(t, css, "min-height: var(--fui-density-control-h)")
 }
@@ -403,6 +429,7 @@ func frenchWords(words map[i18n.Phrase]string) context.Context {
 }
 
 func TestDefaultLabelsSpeakCtx(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		phrase  i18n.Phrase
@@ -481,6 +508,7 @@ func TestDefaultLabelsSpeakCtx(t *testing.T) {
 }
 
 func TestNumbersSpeakCtx(t *testing.T) {
+	t.Parallel()
 	ar := i18n.WithContext(context.Background(), i18n.Locale{Tag: "ar-EG"})
 	slider := string(Slider(SliderConfig{Ctx: ar, Name: "v", Label: "Volume", Min: 0, Max: 40, Value: 10, ShowEdgeLabels: true}))
 	mustContainS(t, slider, "٤٠")
@@ -499,6 +527,7 @@ func TestNumbersSpeakCtx(t *testing.T) {
 }
 
 func TestStandaloneDocumentIncludesOnlyRenderedComponentCSS(t *testing.T) {
+	t.Parallel()
 	doc := render.Join(render.Raw("<!doctype html><html><head></head><body>"), Button(ButtonConfig{Label: "Save"}), render.Raw("</body></html>"))
 	out := string(WithComponentCSS(doc, style.DefaultTheme()))
 	fatalIf(t, !strings.Contains(out, "@layer gofastr-kit") || !strings.Contains(out, ".fui-button") || strings.Contains(out, ".fui-carousel"), "incorrect standalone component styles")
@@ -507,6 +536,7 @@ func TestStandaloneDocumentIncludesOnlyRenderedComponentCSS(t *testing.T) {
 }
 
 func TestForcedColorsFallbacks(t *testing.T) {
+	t.Parallel()
 	th := theme.Default()
 	for _, c := range []struct {
 		name  string
@@ -659,6 +689,7 @@ func TestCarouselGoToSlideTVars(t *testing.T) {
 }
 
 func TestSidebarDefaultNavLabelLocalized(t *testing.T) {
+	t.Parallel()
 	ctx := makeCtxWithLocale(i18nui.NavPrimary, "Principal")
 	out, err := component.SafeRenderCtx(ctx, Sidebar(SidebarConfig{Items: []SidebarItem{{Label: "Home", Href: "/"}}}))
 	fatalIf(t, err != nil, "sidebar render: %v", err)
@@ -676,11 +707,13 @@ func makeCtxWithLocale(key i18n.Phrase, translated string) context.Context {
 }
 
 func TestRepeaterCtxLocaleAdd(t *testing.T) {
+	t.Parallel()
 	ctx := makeCtxWithLocale(i18nui.RepeaterAdd, "Ajouter")
 	mustContain(t, Repeater(RepeaterConfig{Name: "x", Ctx: ctx}), "Ajouter")
 }
 
 func TestRepeaterCtxLocaleRemove(t *testing.T) {
+	t.Parallel()
 	ctx := makeCtxWithLocale(i18nui.RepeaterRemove, "Supprimer")
 	out := string(Repeater(RepeaterConfig{
 		Name: "x", Ctx: ctx,
@@ -690,38 +723,46 @@ func TestRepeaterCtxLocaleRemove(t *testing.T) {
 }
 
 func TestRepeaterNilCtxPreservesToday(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Repeater(RepeaterConfig{Name: "x"}), "Add item")
 }
 
 func TestPasswordInputCtxLocale(t *testing.T) {
+	t.Parallel()
 	ctx := makeCtxWithLocale(i18nui.PasswordInputShow, "Afficher le mot de passe")
 	mustContain(t, PasswordInput(PasswordInputConfig{Name: "pw", ID: "pw", Ctx: ctx}), "Afficher le mot de passe")
 }
 
 func TestPasswordInputNilCtxPreservesToday(t *testing.T) {
+	t.Parallel()
 	mustContain(t, PasswordInput(PasswordInputConfig{Name: "pw", ID: "pw"}), "Show password")
 }
 
 func TestStepWizardCtxLocaleBack(t *testing.T) {
+	t.Parallel()
 	ctx := makeCtxWithLocale(i18nui.StepWizardBack, "Retour")
 	mustContain(t, StepWizard(StepWizardConfig{Steps: []StepWizardStep{{Heading: "A"}, {Heading: "B"}}, CurrentStep: 1, Action: "/wiz", Ctx: ctx}), "Retour")
 }
 
 func TestStepWizardCtxLocaleSubmit(t *testing.T) {
+	t.Parallel()
 	ctx := makeCtxWithLocale(i18nui.StepWizardSubmit, "Envoyer")
 	mustContain(t, StepWizard(StepWizardConfig{Steps: []StepWizardStep{{Heading: "A"}, {Heading: "B"}}, CurrentStep: 1, Action: "/wiz", Ctx: ctx}), "Envoyer")
 }
 
 func TestStepWizardCtxLocaleNext(t *testing.T) {
+	t.Parallel()
 	ctx := makeCtxWithLocale(i18nui.StepWizardNext, "Continuer")
 	mustContain(t, StepWizard(StepWizardConfig{Steps: []StepWizardStep{{Heading: "A"}, {Heading: "B"}, {Heading: "C"}}, CurrentStep: 0, Action: "/wiz", Ctx: ctx}), "Continuer")
 }
 
 func TestStepWizardNilCtxPreservesToday(t *testing.T) {
+	t.Parallel()
 	mustContain(t, StepWizard(StepWizardConfig{Steps: []StepWizardStep{{Heading: "A"}}, Action: "/wiz"}), "Submit")
 }
 
 func TestLightboxCtxLocalePrev(t *testing.T) {
+	t.Parallel()
 	ctx := makeCtxWithLocale(i18nui.LightboxPrev, "Image précédente")
 	slot := &lightboxSlot{name: "lb", label: "x", navArrows: true}
 	out := string(slot.RenderCtx(ctx))
@@ -729,6 +770,7 @@ func TestLightboxCtxLocalePrev(t *testing.T) {
 }
 
 func TestLightboxCtxLocaleNext(t *testing.T) {
+	t.Parallel()
 	ctx := makeCtxWithLocale(i18nui.LightboxNext, "Image suivante")
 	slot := &lightboxSlot{name: "lb", label: "x", navArrows: true}
 	out := string(slot.RenderCtx(ctx))
@@ -736,6 +778,7 @@ func TestLightboxCtxLocaleNext(t *testing.T) {
 }
 
 func TestLightboxCtxLocaleDownload(t *testing.T) {
+	t.Parallel()
 	ctx := makeCtxWithLocale(i18nui.LightboxDownload, "Télécharger")
 	slot := &lightboxSlot{name: "lb", label: "x", allowDownload: true}
 	out := string(slot.RenderCtx(ctx))
@@ -743,12 +786,14 @@ func TestLightboxCtxLocaleDownload(t *testing.T) {
 }
 
 func TestLightboxNilCtxPreservesToday(t *testing.T) {
+	t.Parallel()
 	slot := &lightboxSlot{name: "lb", label: "x", navArrows: true, allowDownload: true}
 	out := string(slot.Render())
 	mustContainS(t, out, "Previous image")
 }
 
 func TestLightboxSlotUsesRequestCtx(t *testing.T) {
+	t.Parallel()
 	ctx := makeCtxWithLocale(i18nui.LightboxPrev, "Précédent")
 	b := Lightbox(LightboxConfig{Name: "test", NavArrows: true})
 	def := b.Definition()
@@ -766,6 +811,7 @@ func TestLightboxSlotUsesRequestCtx(t *testing.T) {
 }
 
 func TestKitMixesColoursInOklab(t *testing.T) {
+	t.Parallel()
 	th := theme.Default()
 	for _, e := range registry.All() {
 		mustNotContainS(t, e.CSSFor(th), "in srgb")
@@ -773,6 +819,7 @@ func TestKitMixesColoursInOklab(t *testing.T) {
 }
 
 func TestKitTypography(t *testing.T) {
+	t.Parallel()
 	th := theme.Default()
 	for _, c := range []struct {
 		name  string
@@ -795,6 +842,7 @@ func TestKitTypography(t *testing.T) {
 }
 
 func TestKitInvalidStateFollowsUserInvalid(t *testing.T) {
+	t.Parallel()
 	th := theme.Default()
 	invalidRe := regexp.MustCompile(`\[aria-invalid=["']?true["']?\]`)
 	pairedRe := regexp.MustCompile(`:is\(:user-invalid,\[aria-invalid=["']?true["']?\]\)`)
@@ -812,6 +860,7 @@ func TestKitInvalidStateFollowsUserInvalid(t *testing.T) {
 var deprecatedClip = regexp.MustCompile(`(^|[^-])clip\s*:`)
 
 func TestKitHidesWithClipPath(t *testing.T) {
+	t.Parallel()
 	th := theme.Default()
 	for _, e := range registry.All() {
 		if css := e.CSSFor(th); deprecatedClip.MatchString(css) {
@@ -821,6 +870,7 @@ func TestKitHidesWithClipPath(t *testing.T) {
 }
 
 func TestRequiredMarkKeepsAFallback(t *testing.T) {
+	t.Parallel()
 	th := theme.Default()
 	seen := 0
 	for _, e := range registry.All() {
@@ -870,6 +920,7 @@ func renderBody(t *testing.T, b *widget.Builder, ctx context.Context) string {
 }
 
 func TestConfirmDialogWordsPerRequest(t *testing.T) {
+	t.Parallel()
 	_, b := ConfirmAction(ConfirmActionConfig{Name: "del", TriggerLabel: "Delete", Title: "Delete?", Body: "Gone for good.", RPCPath: "/del"})
 	fr := renderBody(t, b, frenchWords(map[i18n.Phrase]string{i18nui.DialogConfirm: "Confirmer", i18nui.DialogCancel: "Annuler"}))
 	fatalIf(t, !strings.Contains(fr, "Confirmer") || !strings.Contains(fr, "Annuler"), "French request must get French buttons:\n%s", fr)
@@ -879,12 +930,14 @@ func TestConfirmDialogWordsPerRequest(t *testing.T) {
 }
 
 func TestBellEmptyTextPerRequest(t *testing.T) {
+	t.Parallel()
 	_, b := NotificationBell(NotificationBellConfig{Name: "bell", Label: "Notifications", Href: "/notifications"})
 	fr := renderBody(t, b, frenchWords(map[i18n.Phrase]string{i18nui.NotificationEmpty: "Aucune notification"}))
 	mustContainS(t, fr, "Aucune notification")
 }
 
 func TestShortcutSheetTitlePerRequest(t *testing.T) {
+	t.Parallel()
 	_, b := ShortcutSheet(ShortcutSheetConfig{FallbackHref: "/keys", Items: []ShortcutItem{{Chord: "/", Label: "Search"}}})
 	fr := renderBody(t, b, frenchWords(map[i18n.Phrase]string{i18nui.ShortcutSheetTitle: "Raccourcis clavier", i18nui.CommandPaletteClose: "Fermer"}))
 	if !strings.Contains(fr, "Raccourcis clavier") || !strings.Contains(fr, `aria-label="Fermer"`) {
@@ -893,6 +946,7 @@ func TestShortcutSheetTitlePerRequest(t *testing.T) {
 }
 
 func TestShortcutSheetFuncBuildsPerRequest(t *testing.T) {
+	t.Parallel()
 	b := ShortcutSheetFunc(func(ctx context.Context) ShortcutSheetConfig {
 		return ShortcutSheetConfig{FallbackHref: "/keys", Items: []ShortcutItem{{Chord: "/", Label: slotSearch.Text(ctx)}}}
 	})
@@ -901,12 +955,14 @@ func TestShortcutSheetFuncBuildsPerRequest(t *testing.T) {
 }
 
 func TestCommandPalettePlaceholderPerRequest(t *testing.T) {
+	t.Parallel()
 	_, b := CommandPalette(CommandPaletteConfig{RPCPath: "/palette", FallbackHref: "/search"})
 	fr := renderBody(t, b, frenchWords(map[i18n.Phrase]string{i18nui.CommandPalettePlaceholder: "Tapez une commande"}))
 	mustContainS(t, fr, "Tapez une commande")
 }
 
 func TestCommandPaletteFuncBuildsPerRequest(t *testing.T) {
+	t.Parallel()
 	b := CommandPaletteFunc(func(ctx context.Context) CommandPaletteConfig {
 		return CommandPaletteConfig{FallbackHref: "/search", Commands: []PaletteCommand{{Label: slotHome.Text(ctx), Href: "/"}}}
 	})
@@ -915,6 +971,7 @@ func TestCommandPaletteFuncBuildsPerRequest(t *testing.T) {
 }
 
 func TestInvalidateScreensHeader(t *testing.T) {
+	t.Parallel()
 	w := httptest.NewRecorder()
 	InvalidateScreens(w, "/orders")
 	if got := w.Header().Get("X-Gofastr-Invalidate"); got != `["/orders"]` {
@@ -923,6 +980,7 @@ func TestInvalidateScreensHeader(t *testing.T) {
 }
 
 func TestInvalidateScreensAccumulates(t *testing.T) {
+	t.Parallel()
 	w := httptest.NewRecorder()
 	InvalidateScreens(w, "/orders")
 	InvalidateScreens(w, "/dashboard?range=7d", "/reports")
@@ -933,6 +991,7 @@ func TestInvalidateScreensAccumulates(t *testing.T) {
 }
 
 func TestInvalidateScreensCommaInQuery(t *testing.T) {
+	t.Parallel()
 	w := httptest.NewRecorder()
 	InvalidateScreens(w, "/search?q=red,blue")
 	if got := w.Header().Get("X-Gofastr-Invalidate"); got != `["/search?q=red,blue"]` {
@@ -941,6 +1000,7 @@ func TestInvalidateScreensCommaInQuery(t *testing.T) {
 }
 
 func TestInvalidateScreensWildcard(t *testing.T) {
+	t.Parallel()
 	w := httptest.NewRecorder()
 	InvalidateScreens(w, "*")
 	if got := w.Header().Get("X-Gofastr-Invalidate"); got != `["*"]` {
@@ -949,6 +1009,7 @@ func TestInvalidateScreensWildcard(t *testing.T) {
 }
 
 func TestInvalidateScreensDropsInvalid(t *testing.T) {
+	t.Parallel()
 	w := httptest.NewRecorder()
 	InvalidateScreens(w, "", "https://evil.example/x", "//proto-relative", "orders", "/del\x7f", "/nl\n", "/tab\tx", "*", "/ok")
 	want := `["*","/ok"]`
@@ -958,6 +1019,7 @@ func TestInvalidateScreensDropsInvalid(t *testing.T) {
 }
 
 func TestInvalidateScreensNoValidPathsNoHeader(t *testing.T) {
+	t.Parallel()
 	w := httptest.NewRecorder()
 	InvalidateScreens(w)
 	InvalidateScreens(w, "", "relative", "https://x")
@@ -967,6 +1029,7 @@ func TestInvalidateScreensNoValidPathsNoHeader(t *testing.T) {
 }
 
 func TestInvalidateScreensReplacesMalformedExisting(t *testing.T) {
+	t.Parallel()
 	w := httptest.NewRecorder()
 	w.Header().Set("X-Gofastr-Invalidate", "not-json")
 	InvalidateScreens(w, "/orders")
@@ -976,6 +1039,7 @@ func TestInvalidateScreensReplacesMalformedExisting(t *testing.T) {
 }
 
 func TestSheetsSelectTheClassesTheirMarkupEmits(t *testing.T) {
+	t.Parallel()
 	src := packageSourceWithoutComments(t)
 	th := style.DefaultTheme()
 	for _, e := range registry.All() {
@@ -996,6 +1060,7 @@ func TestSheetsSelectTheClassesTheirMarkupEmits(t *testing.T) {
 }
 
 func TestRegisteredSheetNamesKeepTheirPrefix(t *testing.T) {
+	t.Parallel()
 	before := map[string]bool{"fui-collapsible": true, "fui-counter": true, "cui-dropdown": true,
 		"cui-reveal": true, "cui-section-menu": true, "fui-tabs": true, "fui-toggle": true}
 	for _, e := range registry.All() {
@@ -1028,6 +1093,7 @@ func packageSourceWithoutComments(t *testing.T) string {
 const longID = "c86a70b90b096dfa646910e48fd975dc"
 
 func TestShortIDCopiesTheFullValue(t *testing.T) {
+	t.Parallel()
 	out := string(ShortID(ShortIDConfig{Value: longID}))
 	code := regexp.MustCompile(`<code[^>]*>([^<]*)</code>`).FindStringSubmatch(out)
 	fatalIf(t, code == nil || code[1] != "c86a70b9…", "visible id = %v, want c86a70b9…:\n%s", code, out)
@@ -1039,6 +1105,7 @@ func TestShortIDCopiesTheFullValue(t *testing.T) {
 }
 
 func TestShortIDReadsFullValueOnce(t *testing.T) {
+	t.Parallel()
 	out := string(ShortID(ShortIDConfig{Value: longID}))
 	if !regexp.MustCompile(`<code[^>]*aria-hidden="true"`).MatchString(out) {
 		t.Fatalf("the shortened text is not hidden from screen readers:\n%s", out)
@@ -1046,29 +1113,35 @@ func TestShortIDReadsFullValueOnce(t *testing.T) {
 }
 
 func TestShortIDKeepsAShortValue(t *testing.T) {
+	t.Parallel()
 	out := string(ShortID(ShortIDConfig{Value: "job-42"}))
 	fatalIf(t, strings.Contains(out, "…") || strings.Count(out, ">job-42<") != 1, "a short id is cut or doubled:\n%s", out)
 	mustNotContainS(t, out, `aria-hidden="true">job-42`)
 }
 
 func TestShortIDCutsWholeRunes(t *testing.T) {
+	t.Parallel()
 	mustContain(t, ShortID(ShortIDConfig{Value: "ééééé", Length: 3}), ">ééé…<")
 }
 
 func TestShortIDRequiresValue(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { ShortID(ShortIDConfig{}) })
 }
 
 func TestCounterSliceOverload(t *testing.T) {
+	t.Parallel()
 	s := store.New("retro").Int("count", 5)
 	mustContain(t, Counter(CounterConfig{Slice: s}), `data-cui-signal="retro.count"`, `>5<`, `data-cui-signal-inc="retro.count"`)
 }
 
 func TestCounterStringOverloadUnchanged(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Counter(CounterConfig{SignalName: "qty"}), `data-cui-signal="qty"`, `>0<`)
 }
 
 func TestTabsSliceOverloadActiveIndex(t *testing.T) {
+	t.Parallel()
 	s := store.New("retro").Int("activeTab", 1)
 	html := string(Tabs(TabsConfig{Slice: s, Tabs: []TabItem{{Label: "A"}, {Label: "B"}}}))
 	mustContainS(t, html, `data-cui-signal="retro.activeTab"`, `data-active="1"`)
@@ -1076,6 +1149,7 @@ func TestTabsSliceOverloadActiveIndex(t *testing.T) {
 }
 
 func TestSignalToggleSliceOverloadDefaultTrue(t *testing.T) {
+	t.Parallel()
 	s := store.New("retro").Bool("dark", true)
 	mustContain(t, SignalToggle(SignalToggleConfig{Slice: s}), `data-cui-signal-toggle="retro.dark"`, `aria-checked="true"`, `>true</span>`)
 }
@@ -1105,6 +1179,7 @@ func everyHeadlessStringField(t *testing.T, w *headless.Strings, fn func(name, v
 }
 
 func TestStringsForMapsEveryField(t *testing.T) {
+	t.Parallel()
 	stringsKeys := stringsKeysMap()
 	typ := reflect.TypeFor[headless.Strings]()
 	fields := map[string]bool{}
@@ -1128,6 +1203,7 @@ func TestStringsForMapsEveryField(t *testing.T) {
 }
 
 func TestStringsForNoTranslatorIsHeadlessEnglish(t *testing.T) {
+	t.Parallel()
 	want := headless.DefaultStrings()
 	for name, ctx := range map[string]context.Context{"background": context.Background(), "nil": nil} {
 		t.Run(name, func(t *testing.T) {
@@ -1142,6 +1218,7 @@ func TestStringsForNoTranslatorIsHeadlessEnglish(t *testing.T) {
 }
 
 func TestStringsForTranslatesEveryField(t *testing.T) {
+	t.Parallel()
 	stringsKeys := stringsKeysMap()
 	entries := map[i18n.Phrase]string{}
 	for _, key := range stringsKeys {
@@ -1156,6 +1233,7 @@ func TestStringsForTranslatesEveryField(t *testing.T) {
 }
 
 func TestStringsForPartialCatalogKeepsEnglishForMisses(t *testing.T) {
+	t.Parallel()
 	got := StringsFor(stringsCtx(map[i18n.Phrase]string{i18nui.PaginationNext: "Suivant", i18nui.ToneInfo: "Renseignements"}))
 	for name, want := range map[string]string{
 		"Next":            "Suivant",            // hit
@@ -1170,6 +1248,7 @@ func TestStringsForPartialCatalogKeepsEnglishForMisses(t *testing.T) {
 }
 
 func TestStringsForDefaultsArePairwiseDistinct(t *testing.T) {
+	t.Parallel()
 	seen := map[string]string{}
 	everyHeadlessStringField(t, headless.DefaultStrings(), func(name, val string) {
 		if other, dup := seen[val]; dup {
@@ -1180,6 +1259,7 @@ func TestStringsForDefaultsArePairwiseDistinct(t *testing.T) {
 }
 
 func TestStringsForRefusesPlaceholderDrift(t *testing.T) {
+	t.Parallel()
 	got := StringsFor(stringsCtx(map[i18n.Phrase]string{
 		i18nui.DismissTitled:     "Fermer",                         // dropped {{title}}
 		i18nui.TagRemoveLabelled: "Retirer {label}",                // single braces
@@ -1231,6 +1311,7 @@ func pressChain(comp, rest string) (hoverT, activeT, hoverS, activeS string) {
 }
 
 func TestPressKnobsReachClickables(t *testing.T) {
+	t.Parallel()
 	th := style.DefaultTheme()
 	for _, c := range []struct{ name, css, hover, active, comp, rest, shadowProp string }{
 		{"button", buttonCSS(th), `.fui-button:hover:not(:disabled, [aria-disabled="true"])`, `.fui-button:active:not(:disabled, [aria-disabled="true"])`, "button", "var(--ui-button-shadow, var(--shadow-xs))", "--fui-button-state-shadow"},
@@ -1265,6 +1346,7 @@ func TestPressKnobsReachClickables(t *testing.T) {
 }
 
 func TestButtonStatesKeepOwnShadow(t *testing.T) {
+	t.Parallel()
 	css := buttonCSS(style.DefaultTheme())
 	for _, sel := range []string{`.fui-button:hover:not(:disabled, [aria-disabled="true"])`, `.fui-button:active:not(:disabled, [aria-disabled="true"])`} {
 		mustNotContainS(t, ruleBody(t, css, sel), "box-shadow:")
@@ -1279,6 +1361,7 @@ func TestButtonStatesKeepOwnShadow(t *testing.T) {
 }
 
 func TestPressSkipsRowsAndChrome(t *testing.T) {
+	t.Parallel()
 	th := style.DefaultTheme()
 	card := cardCSS(th)
 	for _, sel := range []string{`[data-cui-comp="ui-card"].fui-card--row.fui-card--interactive:hover`, `[data-cui-comp="ui-card"].fui-card--row.fui-card--interactive:active`} {
@@ -1292,6 +1375,7 @@ func TestPressSkipsRowsAndChrome(t *testing.T) {
 }
 
 func TestTextCaseKnobs(t *testing.T) {
+	t.Parallel()
 	th := style.DefaultTheme()
 	for _, c := range []struct{ css, sel, want string }{
 		{buttonCSS(th), ".fui-button", "var(--ui-button-case, none)"},
@@ -1310,6 +1394,7 @@ func TestTextCaseKnobs(t *testing.T) {
 }
 
 func TestLayoutGapKnobs(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&layoutStyle)
 	md := "gap: var(--ui-layout-gap-md, var(--spacing-md, 8px));"
 	for _, sel := range []string{"fui-stack", "fui-cluster", "fui-grid"} {
@@ -1347,17 +1432,20 @@ func TestLayoutGapKnobs(t *testing.T) {
 }
 
 func TestPageHeaderSectionTitleKnob(t *testing.T) {
+	t.Parallel()
 	body := ruleBody(t, pageHeaderCSS(style.DefaultTheme()), "h2.fui-page-header__title")
 	mustContainS(t, body, "var(--ui-page-header-section-title-size, var(--text-xl, 1.25rem))")
 	mustNotContainS(t, body, "--ui-page-header-title-size")
 }
 
 func TestPageHeaderSubsectionTitleSteps(t *testing.T) {
+	t.Parallel()
 	body := ruleBody(t, pageHeaderCSS(style.DefaultTheme()), ":is(h3, h4, h5, h6).fui-page-header__title")
 	mustContainS(t, body, "var(--ui-page-header-subsection-title-size, var(--text-base, 1rem))")
 }
 
 func TestMobileControlsFollowThemeBreakpoint(t *testing.T) {
+	t.Parallel()
 	theme := style.DefaultTheme()
 	theme.Breakpoints.MD.Value = 840
 	for _, entry := range registry.All() {
@@ -1375,6 +1463,7 @@ func TestMobileControlsFollowThemeBreakpoint(t *testing.T) {
 }
 
 func TestTextControlsFloorAt16pxOnTouch(t *testing.T) {
+	t.Parallel()
 	floor := regexp.QuoteMeta("{ font-size: max(16px, var(--text-base, 1rem)); }")
 	below := regexp.MustCompile(`@media \(max-width: 839\.98px\) \{\s*[^{}]+` + floor)
 	coarse := regexp.MustCompile(`@media \(pointer: coarse\) \{\s*[^{}]+` + floor)
@@ -1406,6 +1495,7 @@ func TestTextControlsFloorAt16pxOnTouch(t *testing.T) {
 }
 
 func TestDangerButtonColorTokens(t *testing.T) {
+	t.Parallel()
 	css := buttonCSS(style.DefaultTheme())
 	i := strings.Index(css, ".fui-button--danger {")
 	fatalIf(t, i < 0, "fui-button--danger rule missing")
@@ -1417,6 +1507,7 @@ func TestDangerButtonColorTokens(t *testing.T) {
 }
 
 func TestBellBadgeColorTokens(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&notificationBellStyle)
 	i := strings.Index(css, ".fui-notification-bell__badge {")
 	fatalIf(t, i < 0, "badge rule missing")
@@ -1426,6 +1517,7 @@ func TestBellBadgeColorTokens(t *testing.T) {
 }
 
 func TestButtonLargeUsesLargerTextToken(t *testing.T) {
+	t.Parallel()
 	css := buttonCSS(style.DefaultTheme())
 	fontSize := func(selector string) string {
 		t.Helper()
@@ -1444,6 +1536,7 @@ func TestButtonLargeUsesLargerTextToken(t *testing.T) {
 }
 
 func TestButtonWrapIsContainerDriven(t *testing.T) {
+	t.Parallel()
 	css := buttonCSS(style.DefaultTheme())
 	mustContainS(t, css, "flex: 0 0 auto", "max-inline-size: 100%", "overflow-wrap: break-word")
 	mustNotContainS(t, css, "overflow-wrap: anywhere", "white-space: nowrap", "@media (max-width: 40rem)")
@@ -1479,6 +1572,7 @@ func countFontSizeLiterals(css string) (int, []string) {
 }
 
 func TestFontSizeLiteralBudget(t *testing.T) {
+	t.Parallel()
 	const budget = 7
 	theme := style.DefaultTheme()
 	total := 0
@@ -1504,6 +1598,7 @@ func assertBridgeChainsToCanonical(t *testing.T, name, css string) {
 }
 
 func TestFuiBridgeChainsToColorTokens(t *testing.T) {
+	t.Parallel()
 	for name, css := range map[string]string{"counter": sheetCSS(&counterStyle), "tabs": tabsCSS(style.DefaultTheme()), "toggle": signalToggleCSS(style.DefaultTheme())} {
 		mustContainS(t, css, "var(--fui-")
 		assertBridgeChainsToCanonical(t, name, css)
@@ -1511,6 +1606,7 @@ func TestFuiBridgeChainsToColorTokens(t *testing.T) {
 }
 
 func TestSweepCoreScrubAttrsDropsHandlersAndControlBytes(t *testing.T) {
+	t.Parallel()
 	in := html.Attrs{"onclick": "x()", "OnLoad": "x()", "title": "a\x01b", "data-\x7fx": "v", "data-x": "ok", "aria-label": "fine"}
 	out := scrubAttrs(in)
 	fatalIf(t, len(out) != 2 || out["data-x"] != "ok" || out["aria-label"] != "fine", "scrubAttrs kept %v, want only data-x and aria-label", out)
@@ -1519,6 +1615,7 @@ func TestSweepCoreScrubAttrsDropsHandlersAndControlBytes(t *testing.T) {
 }
 
 func TestSweepCoreShortIDTargetIsTheSameOnEveryRender(t *testing.T) {
+	t.Parallel()
 	target := regexp.MustCompile(`data-hui-copy-target="([^"]+)"`)
 	first := target.FindStringSubmatch(string(ShortID(ShortIDConfig{Value: longID})))
 	second := target.FindStringSubmatch(string(ShortID(ShortIDConfig{Value: longID})))
@@ -1529,6 +1626,7 @@ func TestSweepCoreShortIDTargetIsTheSameOnEveryRender(t *testing.T) {
 }
 
 func TestSweepCoreInvalidateScreensDropsAHalfDecodedHeader(t *testing.T) {
+	t.Parallel()
 	w := httptest.NewRecorder()
 	w.Header().Set("X-Gofastr-Invalidate", `["/kept-by-mistake", 5]`)
 	InvalidateScreens(w, "/orders")
@@ -1538,6 +1636,7 @@ func TestSweepCoreInvalidateScreensDropsAHalfDecodedHeader(t *testing.T) {
 }
 
 func TestSweepCoreThemedWrapsInTheOverrideClass(t *testing.T) {
+	t.Parallel()
 	ref := style.RegisterThemeOverride(theme.Default(theme.Overrides{Primary: "#123456", Dark: &theme.Overrides{}}))
 	got := string(Themed(ref, render.Text("x")))
 	if want := `<div class="` + ref.Class() + `">x</div>`; got != want {
@@ -1546,6 +1645,7 @@ func TestSweepCoreThemedWrapsInTheOverrideClass(t *testing.T) {
 }
 
 func TestSweepCoreStatusIconRefusesCSSBreakers(t *testing.T) {
+	t.Parallel()
 	for i, icon := range []string{`"`, `\`, "a\nb", "a\rb"} {
 		wantPanic(t, "status icon "+icon, func() {
 			RegisterStatusVariant("sweep-icon-"+string(rune('a'+i)), StatusVariantCSS{Color: "#000", Icon: icon})
@@ -1554,12 +1654,14 @@ func TestSweepCoreStatusIconRefusesCSSBreakers(t *testing.T) {
 }
 
 func TestSweepCoreButtonClassTokensDefaultToPrimary(t *testing.T) {
+	t.Parallel()
 	if got := buttonClassTokens("", ButtonSizeDefault); got != "fui-button fui-button--primary" {
 		t.Fatalf("buttonClassTokens(\"\") = %q, want the primary variant", got)
 	}
 }
 
 func TestSweepCoreComponentCSSGoesInsideHead(t *testing.T) {
+	t.Parallel()
 	button := Button(ButtonConfig{Label: "Save"})
 	doc := render.Join(render.Raw("<html><head></head><body>"), button, render.Raw("</body></html>"))
 	if out := string(WithComponentCSS(doc, style.DefaultTheme())); !strings.HasPrefix(out, "<html><head><style>") {
@@ -1571,6 +1673,7 @@ func TestSweepCoreComponentCSSGoesInsideHead(t *testing.T) {
 }
 
 func TestSweepCoreButtonVariantRuleIsAPlainClassRule(t *testing.T) {
+	t.Parallel()
 	css := buttonCSS(style.DefaultTheme())
 	if !regexp.MustCompile(`(?m)^\.fui-button--brand \{`).MatchString(css) {
 		t.Fatalf("the registered variant is not a plain .fui-button--brand rule:\n%s", css)
@@ -1578,6 +1681,7 @@ func TestSweepCoreButtonVariantRuleIsAPlainClassRule(t *testing.T) {
 }
 
 func TestSweepCoreExtraAttrsSerializeSorted(t *testing.T) {
+	t.Parallel()
 	for range 20 {
 		if got := serializeExtraAttrs(html.Attrs{"c": "3", "a": "1", "b": "2", "d": "4"}); got != ` a="1" b="2" c="3" d="4"` {
 			t.Fatalf("serializeExtraAttrs = %q, want keys in order", got)
@@ -1586,6 +1690,7 @@ func TestSweepCoreExtraAttrsSerializeSorted(t *testing.T) {
 }
 
 func TestSweepCoreVariantRegistrationNamesItsFault(t *testing.T) {
+	t.Parallel()
 	ok := VariantCSS{Props: []string{"color", "red"}}
 	for _, tc := range []struct {
 		name string
@@ -1617,6 +1722,7 @@ func TestSweepCoreVariantRegistrationNamesItsFault(t *testing.T) {
 }
 
 func TestSweepCoreStatusVariantRefusesConsumerModifierNames(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"interactive", "floating", "at-top-right", "at-bottom-left"} {
 		wantPanic(t, "status variant "+name, func() {
 			RegisterStatusVariant(name, StatusVariantCSS{Color: "#000"})
@@ -1625,6 +1731,7 @@ func TestSweepCoreStatusVariantRefusesConsumerModifierNames(t *testing.T) {
 }
 
 func TestSweepCoreVariantSnapshotIsSorted(t *testing.T) {
+	t.Parallel()
 	set := &variantSet{sheet: "ui-sweep"}
 	for _, n := range []string{"delta", "alpha", "charlie", "bravo", "echo"} {
 		set.register("RegisterButtonVariant", n, kindVariant, VariantCSS{Props: []string{"color", "red"}})
@@ -1657,6 +1764,7 @@ func slotsHTML(b *widget.Builder) string {
 }
 
 func TestNoteOnlyComponentsRenderNoUIClassTokens(t *testing.T) {
+	t.Parallel()
 	items := []GalleryItem{{Src: "/a.png", Alt: "a", Caption: "cap"}, {Src: "/b.png", Alt: "b"}}
 	palette, paletteW := CommandPalette(CommandPaletteConfig{Name: "cp", RPCPath: "/commands/search", FallbackHref: "/search"})
 	confirm, confirmW := ConfirmAction(ConfirmActionConfig{Name: "del", TriggerLabel: "Delete", Title: "Delete?", Body: "Permanent.", RPCPath: "/del"})
@@ -1707,26 +1815,31 @@ func wantPanic(t *testing.T, msg string, fn func()) {
 }
 
 func TestRegisteredButtonVariantRenders(t *testing.T) {
+	t.Parallel()
 	h := Button(ButtonConfig{Label: "Buy", Variant: testBrandVariant})
 	mustContain(t, h, "fui-button--brand")
 }
 
 func TestLinkButtonHonorsButtonVariant(t *testing.T) {
+	t.Parallel()
 	h := LinkButton(LinkButtonConfig{Label: "Docs", Href: "/docs", Variant: testBrandVariant})
 	mustContain(t, h, "fui-button--brand", `href="/docs"`)
 }
 
 func TestRegisteredButtonSizeRenders(t *testing.T) {
+	t.Parallel()
 	h := Button(ButtonConfig{Label: "Go", Size: testHeroSize})
 	mustContain(t, h, "fui-button--hero")
 }
 
 func TestButtonVariantCSSInSheet(t *testing.T) {
+	t.Parallel()
 	css := buttonCSS(style.DefaultTheme())
 	mustContainS(t, css, `.fui-button--brand`, "var(--color-primary)", ".fui-button--brand:hover", ".fui-button--brand:focus-visible", `.fui-button--hero`)
 }
 
 func TestCustomVariantStylesToggleAction(t *testing.T) {
+	t.Parallel()
 	css := buttonCSS(style.DefaultTheme())
 	h := string(ToggleAction(ToggleActionConfig{Endpoint: "/x", IdleLabel: "A", CommittedLabel: "B", Variant: testBrandVariant, Size: testHeroSize}))
 	if !strings.Contains(h, `data-cui-comp="ui-toggle-action"`) ||
@@ -1738,6 +1851,7 @@ func TestCustomVariantStylesToggleAction(t *testing.T) {
 }
 
 func TestButtonSheetServesVariantCSS(t *testing.T) {
+	t.Parallel()
 	e, ok := registry.Lookup("ui-button")
 	fatalIf(t, !ok, "ui-button style not registered")
 	css := e.CSSFor(style.DefaultTheme())
@@ -1745,6 +1859,7 @@ func TestButtonSheetServesVariantCSS(t *testing.T) {
 }
 
 func TestRegisteredVariantLandsInTheClassMap(t *testing.T) {
+	t.Parallel()
 	mustEq(t, buttonClasses.get().Variant(headless.PartRoot, "brand"), "fui-button--brand")
 	mustEq(t, buttonClasses.get().Variant(headless.PartRoot, "hero"), "fui-button--hero")
 	mustEq(t, buttonClasses.get().Class(headless.PartRoot), "fui-button")
@@ -1752,6 +1867,7 @@ func TestRegisteredVariantLandsInTheClassMap(t *testing.T) {
 }
 
 func TestUnregisteredVariantStillPanics(t *testing.T) {
+	t.Parallel()
 	wantPanic(t, "Button unknown Variant", func() {
 		Button(ButtonConfig{Label: "x", Variant: ButtonVariant("nope")})
 	})
@@ -1776,12 +1892,14 @@ func TestUnregisteredVariantStillPanics(t *testing.T) {
 }
 
 func TestDuplicateVariantPanics(t *testing.T) {
+	t.Parallel()
 	wantPanic(t, "duplicate variant registration", func() {
 		RegisterButtonVariant("duptest", VariantCSS{Props: []string{"background", "#111"}})
 	})
 }
 
 func TestReservedVariantNamePanics(t *testing.T) {
+	t.Parallel()
 	wantPanic(t, "built-in button variant name", func() {
 		RegisterButtonVariant("primary", VariantCSS{Props: []string{"background", "#111"}})
 	})
@@ -1797,6 +1915,7 @@ func TestReservedVariantNamePanics(t *testing.T) {
 }
 
 func TestBadVariantShapePanics(t *testing.T) {
+	t.Parallel()
 	wantPanicNaming(t, "odd count", func() {
 		RegisterButtonVariant("odd-props", VariantCSS{Props: []string{"background"}})
 	})
@@ -1822,6 +1941,7 @@ func wantPanicNaming(t *testing.T, want string, fn func()) {
 }
 
 func TestRegisterAfterBuildPanics(t *testing.T) {
+	t.Parallel()
 	_ = buttonCSS(style.DefaultTheme()) // materializes the sheet → seals
 	wantPanic(t, "registration after the sheet was built", func() {
 		RegisterButtonVariant("too-late", VariantCSS{Props: []string{"background", "#111"}})
@@ -1829,18 +1949,21 @@ func TestRegisterAfterBuildPanics(t *testing.T) {
 }
 
 func TestCardUnknownVariantPanics(t *testing.T) {
+	t.Parallel()
 	wantPanic(t, "Card unknown Variant", func() {
 		Card(CardConfig{Variant: CardVariant("nope"), Heading: "x"})
 	})
 }
 
 func TestSidebarBadVariantPanics(t *testing.T) {
+	t.Parallel()
 	wantPanic(t, "Sidebar unknown Variant", func() {
 		_ = Sidebar(SidebarConfig{Variant: SidebarVariant("nope")}).Render()
 	})
 }
 
 func TestCardRegisteredVariantRenders(t *testing.T) {
+	t.Parallel()
 	h := Card(CardConfig{Variant: testPromoCard, Heading: "Deal"}, render.Text("body"))
 	mustContain(t, h, "fui-card--promo")
 	css := cardCSS(style.DefaultTheme())
@@ -1848,6 +1971,7 @@ func TestCardRegisteredVariantRenders(t *testing.T) {
 }
 
 func TestStatusVariantSpansComponents(t *testing.T) {
+	t.Parallel()
 	mustContain(t, StatusBadge(StatusBadgeConfig{Label: "Beta", Variant: testBetaStatus}), "fui-badge--beta")
 	mustContain(t, Callout(CalloutConfig{Title: "Beta", Variant: testBetaStatus}, render.Text("b")), "fui-callout--beta")
 	mustContain(t, Tag(TagConfig{Label: "Beta", Variant: testBetaStatus}), "fui-tag--beta")
@@ -1855,6 +1979,7 @@ func TestStatusVariantSpansComponents(t *testing.T) {
 }
 
 func TestStatusVariantCSSInAllSheets(t *testing.T) {
+	t.Parallel()
 	th := style.DefaultTheme()
 	cases := []struct {
 		sheet string
@@ -1873,6 +1998,7 @@ func TestStatusVariantCSSInAllSheets(t *testing.T) {
 }
 
 func TestStatusVariantIconFlowsThrough(t *testing.T) {
+	t.Parallel()
 	mustEq(t, notificationGlyph(testBetaStatus), "β")
 	mustContainS(t, calloutCSS(style.DefaultTheme()), `"β"`)
 }

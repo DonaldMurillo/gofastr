@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -97,8 +98,6 @@ func TestShutdownDuringBootLogsFailureAfterCallerDeadline(t *testing.T) {
 func TestStartInteractiveSetupLogsIndependentFailureDuringStop(t *testing.T) {
 	logs := &lifecycleLogWriter{}
 	run := newLocalRun(t, t.TempDir(), framework.WithSetup(&wizardSetup{}), framework.WithLogger(slog.New(slog.NewTextHandler(logs, nil))))
-	address := make(chan string, 1)
-	run.app.OnReady(func(value string) { address <- value })
 	var base atomic.Value
 	shutdown := make(chan error, 1)
 	hookError := errors.New("deferred license check failed during stop")
@@ -120,16 +119,8 @@ func TestStartInteractiveSetupLogsIndependentFailureDuringStop(t *testing.T) {
 		}
 		return errors.New("shutdown never started")
 	})
-	done := make(chan error, 1)
-	go func() { done <- run.app.Start("127.0.0.1:0") }()
-	select {
-	case value := <-address:
-		base.Store("http://" + value)
-	case err := <-done:
-		t.Fatalf("Start returned before OnReady: %v", err)
-	case <-time.After(10 * time.Second):
-		t.Fatal("OnReady never fired")
-	}
+	url, done := startSetupRun(t, run)
+	base.Store(url)
 	response, err := http.Get(base.Load().(string) + "/finish")
 	if err != nil {
 		t.Fatal(err)
@@ -192,13 +183,22 @@ func (o *teardownCtx) check(t *testing.T, step string, minLeft, maxLeft time.Dur
 	}
 }
 
+// hung is how long a wait lasts before it counts as one that never ends. A
+// start makes some 50 disk syncs, so a slow disk can hold one up for over 10 s.
+const hung = time.Minute
+
+func stacks() string {
+	buf := make([]byte, 1<<20)
+	return string(buf[:runtime.Stack(buf, true)])
+}
+
 func recv[T any](t *testing.T, ch <-chan T, what string) T {
 	t.Helper()
 	select {
 	case v := <-ch:
 		return v
-	case <-time.After(10 * time.Second):
-		t.Fatalf("timed out waiting for %s", what)
+	case <-time.After(hung):
+		t.Fatalf("timed out waiting for %s\n%s", what, stacks())
 		var zero T
 		return zero
 	}
@@ -642,8 +642,6 @@ func TestShutdownDuringBootBudgetRace(t *testing.T) {
 // never closes.
 func TestStartInteractiveSetupStopWinsDeferredStart(t *testing.T) {
 	r := newLocalRun(t, t.TempDir(), framework.WithSetup(&wizardSetup{}))
-	addr := make(chan string, 1)
-	r.app.OnReady(func(a string) { addr <- a })
 	var base atomic.Value
 	var stopSeen atomic.Bool
 	shut := make(chan error, 1)
@@ -671,16 +669,8 @@ func TestStartInteractiveSetupStopWinsDeferredStart(t *testing.T) {
 		}
 		return errors.New("the Shutdown never began")
 	})
-	done := make(chan error, 1)
-	go func() { done <- r.app.Start("127.0.0.1:0") }()
-	select {
-	case a := <-addr:
-		base.Store("http://" + a)
-	case err := <-done:
-		t.Fatalf("Start: %v", err)
-	case <-time.After(10 * time.Second):
-		t.Fatal("OnReady never fired")
-	}
+	url, done := startSetupRun(t, r)
+	base.Store(url)
 	resp, err := http.Get(base.Load().(string) + "/finish")
 	if err != nil {
 		t.Fatal(err)

@@ -241,6 +241,7 @@ func TestE2E_PaletteKeepsDocsRailVisible(t *testing.T) {
 }
 
 func TestE2E_SectionMenu_Gallery(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	for _, width := range []int64{1280, 320} {
@@ -310,6 +311,7 @@ func TestE2E_SectionMenu_CurrentPageAndSheetFilter(t *testing.T) {
 }
 
 func TestE2E_SectionMenu_SheetTouchScrolls(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	sheet := `document.querySelector('[data-cui-widget="docs-section-menu"]')`
@@ -433,6 +435,7 @@ func checkPhoneCodeFits(t *testing.T, ctx context.Context, base, path string) {
 }
 
 func TestE2E_PhoneCodeFits(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	for _, path := range []string{"/", "/philosophy", "/docs/overview", "/get-started", "/examples"} {
@@ -441,6 +444,7 @@ func TestE2E_PhoneCodeFits(t *testing.T) {
 }
 
 func TestE2E_PhoneOpeningOutlinesFit(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	for _, path := range []string{"/docs/overview", "/philosophy", "/docs/browser-runtime", "/get-started", "/docs/building-with-agents", "/docs/project-structure", "/docs/ui-getting-started"} {
@@ -807,6 +811,7 @@ func TestE2E_Modal_DeepLinkPopstateCloses(t *testing.T) {
 }
 
 func TestE2E_PaletteSearchFindsSection(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/docs/",
 		evalVoid(`document.querySelector('[data-cui-open="site-command-palette"]').click()`),

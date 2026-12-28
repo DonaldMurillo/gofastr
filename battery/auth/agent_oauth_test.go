@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -125,6 +126,18 @@ func agentResponse(t *testing.T, w *httptest.ResponseRecorder, want string) map[
 	return m
 }
 
+// agentSentOn is where a decision sends the browser. A form's 303 to another
+// origin is stopped by form-action 'self', which the default headers carry, so
+// the answer is a page of this origin that goes there.
+func agentSentOn(w *httptest.ResponseRecorder) string {
+	target, ok := strings.CutPrefix(w.Header().Get("Refresh"), "0;url=")
+	if !ok || w.Code != 200 || w.Header().Get("Location") != "" || w.Header().Get("Cache-Control") != "no-store" ||
+		!strings.Contains(w.Body.String(), `content="0;url=`+html.EscapeString(target)+`"`) {
+		return ""
+	}
+	return target
+}
+
 func (a *agentRig) decide(d AgentPage, decision string) *httptest.ResponseRecorder {
 	return a.do(d.Action, url.Values{"decision": {decision}, "ticket": {d.Ticket}}, true, "")
 }
@@ -136,8 +149,8 @@ func TestAgentOAuthCode(t *testing.T) {
 		t.Fatalf("unexpected review %+v", d)
 	}
 	w := a.decide(d, "allow")
-	u, err := url.Parse(w.Header().Get("Location"))
-	if err != nil || w.Code != 303 || u.Query().Get("state") != "client-state & return" || u.Query().Get("code") == "" {
+	u, err := url.Parse(agentSentOn(w))
+	if err != nil || !strings.HasPrefix(u.String(), agentCallback+"?") || u.Query().Get("state") != "client-state & return" || u.Query().Get("code") == "" {
 		t.Fatalf("approval: %d %s %v", w.Code, w.Body.String(), w.Header())
 	}
 	agentResponse(t, a.decide(d, "allow"), "invalid_grant")
@@ -220,8 +233,8 @@ func TestAgentOAuthConsent(t *testing.T) {
 	agentResponse(t, a.decide(d, "allow"), "invalid_request")
 	a.session.Value = old
 	w := a.decide(d, "deny")
-	if w.Code != 303 || !strings.Contains(w.Header().Get("Location"), "error=access_denied") {
-		t.Fatalf("denial %d", w.Code)
+	if !strings.HasPrefix(agentSentOn(w), agentCallback+"?") || !strings.Contains(agentSentOn(w), "error=access_denied") {
+		t.Fatalf("denial %d %v", w.Code, w.Header())
 	}
 	agentResponse(t, a.decide(d, "allow"), "invalid_grant")
 	if list, err := a.p.tokens.tokens.List(t.Context(), OwnerKindUser, a.uid); err != nil || len(list) != 0 {

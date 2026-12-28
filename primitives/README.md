@@ -184,9 +184,37 @@ decisions:
 Quote any string that holds `: ` or ` #`. Block scalars (`|`, `>`) are not
 read; a rule or a reason is one sentence on one line.
 
+### Tests in other languages
+
+`test`, `property`, `exhaustive` and `model` name Go tests. For a test in
+another language, `enforced_by` takes `test_file`:
+
+```yaml
+    enforced_by:
+      # The whole test file.
+      - test_file: src/lib/billing/proration.test.ts
+      # One test, with or without the groups around it.
+      - test_file: 'src/lib/billing/proration.test.ts::refunds the unused days'
+      - test_file: 'src/lib/billing/proration.test.ts::proration::refunds the unused days'
+      - test_file: tests/test_billing.py::TestBilling::test_prorates
+```
+
+The file must be a test file of its language. After `::` comes the title
+of an `it`, `test`, `describe` or `suite` call in JavaScript and
+TypeScript, or the name of a `test_` function in Python. Lint refuses a
+title that sits in a comment or a string, one spelled `skip`, `todo` or
+with a leading `x`, one inside a group that is skipped, a group in which
+no test runs, and a title that is not one plain string, such as two
+strings joined or a template that takes a value. In Python it refuses a
+function under `@pytest.mark.skip` or `@unittest.skip`, and every test of
+a class under one; `skipif` and `skipIf` run sometimes and count. A Rust
+test file can be named, but not a test in it. `test_file` ranks in the `example`
+tier. Lint checks that the test exists and would run; running it is the
+job of the project's own test command, and `prove` breaks Go guards only.
+
 ### Declarative `check`, typed `obligations`, and `where` selectors
 
-- **`enforced_by: - check: "<expr>"`** runs a bounded, zero-LLM static check directly through `fs.FS` during `lint` and `check --staged` (ranked in the `formal` tier). Supported ops: `forbid_call(a, b)`, `require_call(a)`, `forbid_type_assert(Type)` (covering type assertions and type-switch cases), `call_order(first < second) func=<Name>` (requiring `first` to dominate `second` across branches), `lock_order(aMu < bMu, cMu)`, `no_call_under_lock(mu -> target)`, `symbol_pin(<var|const|type|func>: Name)`, `forbid_pattern("<re2>")`, and `file_parity(<pathA> == <pathB>)`. Optional trailing clauses (not accepted on `file_parity`): `in <path>...`, `func=<Name>`, `exclude=<path>,...`. Default scope when `in` is omitted is the primitive's `code` plus any invariant `applies`. A lock that `lock_order` or `no_call_under_lock` names and nothing in the scope takes is a finding, so renaming a mutex cannot leave its check passing on nothing.
+- **`enforced_by: - check: "<expr>"`** runs a bounded, zero-LLM static check directly through `fs.FS` during `lint` and `check --staged` (ranked in the `formal` tier). Supported ops: `forbid_call(a, b)`, `require_call(a)`, `forbid_type_assert(Type)` (covering type assertions and type-switch cases), `call_order(first < second) func=<Name>` (requiring `first` to dominate `second` across branches), `lock_order(aMu < bMu, cMu)`, `no_call_under_lock(mu -> target)`, `symbol_pin(<var|const|type|func>: Name)`, `forbid_pattern("<re2>")`, and `file_parity(<pathA> == <pathB>)`. Optional trailing clauses (not accepted on `file_parity`): `in <path>...`, `func=<Name>`, `exclude=<path>,...`. Default scope when `in` is omitted is the primitive's `code` plus any invariant `applies`. A north star owns no code, so a check in one needs `in` or `applies`, except `file_parity`, which names its own paths. A lock that `lock_order` or `no_call_under_lock` names and nothing in the scope takes is a finding, so renaming a mutex cannot leave its check passing on nothing.
   The call checks (`call_order`, `require_call`, `no_call_under_lock`) read
   one package at a time without type-checking it. They follow direct calls,
   same-package helpers and methods, and most callbacks set on the path they
@@ -254,6 +282,7 @@ changing an enforcer source appears in the review packet.
 primitives:
   strict: true
   owned_go: [cmd, internal]
+  owned_source: [web/src]
   tool_command: "gofastr primitives"
   import_check_pkg: "github.com/DonaldMurillo/gofastr/cmd/primitives/importcheck"
   docs_prefixes: [docs/, framework/docs/content/]
@@ -349,6 +378,14 @@ in `.claude/settings.json`).
   source. Each non-test Go file below those roots must have a `code` owner.
   Use `[.]` for the whole project, including nested modules. The scan skips
   the same directories as the Markdown count.
+- An empty `owned_source` list, overlapping roots or a root with no
+  non-test source file. Each non-test file below those roots that a
+  language adapter reads (Go, JavaScript and TypeScript, Python, Rust or
+  a custom one) must have a `code` owner. The scan skips directories that
+  start with a dot, `testdata`, `node_modules`, `vendor` and `dist`. It
+  reads a directory that starts with an underscore, which only Go
+  ignores, so a Go file there needs an owner although `owned_go` skips
+  it. A Go file that both scans read is reported once.
 - In strict mode (the default), a missing primitive or north star, any
   primitive without a covering north star, or a twin still waiting to merge.
   A root `AGENTS.md` must end at least one numbered instruction with a
@@ -385,6 +422,10 @@ in `.claude/settings.json`).
   change). `property` accepts `Test*` or `Fuzz*` top-level functions (randomized property, differential, or fuzz checks); `exhaustive` (`Test*`) requires a finite-domain exhaustive check over every reachable state; `model` (`Test*`) requires a stateful trace/concurrency model check (ranked in the `property` tier); `test` and `parity` accept `Test*` only. Passing a `Fuzz*` name to `test`, `exhaustive`, `model`, or `parity` is refused. Test files starting with a dot or underscore do not count, because
   Go always ignores them. OS-specific and build-tagged test files still count
   so lint can validate references for other platforms and opt-in test runs.
+- A `test_file` that is not a file, that names a Go file or a file that is
+  no test file of a language the registry reads, or that names after `::`
+  a test the file does not run or a test in a language whose tests cannot
+  be listed.
 - An analyzer that is not registered or a contract rule that is not in
   the catalog.
 - A `check` enforcer with an unknown op, malformed syntax, invalid `forbid_pattern`

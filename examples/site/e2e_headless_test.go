@@ -250,6 +250,7 @@ func TestE2E_HeadlessLanding_NewsletterNoScriptRoundTrip(t *testing.T) {
 }
 
 func TestE2E_HeadlessLanding_FieldLayoutsUnderConstraint(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	for _, route := range landingRoutes {
@@ -399,6 +400,7 @@ func TestE2E_HeadlessDashboard_SortLinkRoundTripsNoScript(t *testing.T) {
 }
 
 func TestE2E_HeadlessLanding_NewThemeComputedStyles(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	for _, scheme := range []struct{ name, force string }{{"light", hlForceLight}, {"dark", `document.documentElement.setAttribute('data-color-scheme','dark')`}} {
@@ -468,6 +470,7 @@ func TestHeadlessThemeSwitcherSSR(t *testing.T) {
 }
 
 func TestE2E_HeadlessLanding_ThemeSwitcher(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)

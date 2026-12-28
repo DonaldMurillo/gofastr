@@ -25,6 +25,11 @@ invariants:
     rule: The data seed writes one entity's rows in one App.InTx, since a start skips a table that has rows, so a row that fails leaves neither the entity's earlier rows nor their audit entries and the next start writes them all.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestUnionApp
+  - id: seed-runs-once
+    rule: The data seed asks TableEmpty whether to write an entity's rows, so rows its read_scope hides or a soft delete marked stop a second seed, and a table it cannot read stops the boot.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestUnionApp
+      - test: cmd/gofastr/internal/packcmd.TestSeedStopsOnAnUnreadableTable
   - id: audit-log-where-it-is-read-or-needed
     rule: main.go turns on the audit log when the seed writes rows of an entity with states, since a state override is refused without one, and when the admin is on, since its audit page reads it.
     enforced_by:

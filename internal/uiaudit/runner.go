@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -67,6 +68,10 @@ func Run(ctx context.Context, cfg RunConfig) (*AuditGraph, error) {
 		routeStart := len(graph.Nodes)
 		probeRouteAcrossMatrix(ctx, sess, pageCtx, cfg, graph)
 		runRouteTasteCritic(ctx, cfg, graph, routeStart, pageCtx.Path)
+	}
+
+	if cfg.RuleSet != nil && len(graph.Nodes) > 0 {
+		graph.NotChecked = append(graph.NotChecked, rulesThatMatchedNothing(cfg.RuleSet.Rules, graph.Nodes)...)
 	}
 
 	if err := applyAndSaveBaselines(cfg, graph); err != nil {
@@ -174,7 +179,9 @@ func probeRouteAcrossMatrix(ctx context.Context, sess *ProbeSession, pageCtx Pag
 		for _, scheme := range cfg.Schemes {
 			snap, axeViols, err := sess.ProbePage(pageCtx, vp, scheme)
 			if err != nil {
-				if !errors.Is(err, errSkipGuestRoute) {
+				if errors.Is(err, errSkipGuestRoute) {
+					graph.NotChecked = append(graph.NotChecked, NotChecked{Check: "page", Route: pageCtx.Path, Reason: err.Error()})
+				} else {
 					graph.Unreachable = append(graph.Unreachable, Unreachable{
 						Route:  pageCtx.Path,
 						Reason: err.Error(),
@@ -208,15 +215,17 @@ func runRouteTasteCritic(ctx context.Context, cfg RunConfig, graph *AuditGraph, 
 	if cfg.TasteProfile != nil {
 		anchors = cfg.TasteProfile.Anchors
 	}
+	target := &graph.Nodes[escalateIdx]
 	sheetPNG, labels, err := BuildRouteContactSheet(graph.Nodes[routeStart:], routePath, anchors)
 	if err != nil {
+		target.notChecked("taste review", err.Error())
 		return
 	}
-	target := &graph.Nodes[escalateIdx]
 	_, mask := MaskLayoutSnapshot(target.Snapshot)
 	vFindings, notes, trace, cerr := critic.AuditTasteContactSheet(ctx, sheetPNG, labels, cfg.TasteProfile, target.Snapshot, mask)
 	target.Traces = append(target.Traces, trace)
 	if cerr != nil {
+		target.notChecked("taste review", cerr.Error())
 		return
 	}
 	beforeLen := len(target.Findings)
@@ -275,6 +284,9 @@ func EvaluateSnapshot(ctx context.Context, snap *PageSnapshot, axeViols []axetes
 		Snapshot:   snap,
 	}
 
+	if snap.PendingImages > 0 {
+		node.notChecked("broken images", fmt.Sprintf("%d image(s) still loading after %s", snap.PendingImages, imageLoadWait))
+	}
 	tier0Findings := evaluateTier0Stage(&node, snap, mask, cfg.Thresholds)
 	evaluateTasteStage(ctx, &node, snap, mask, cfg)
 	evaluateCustomRuleStage(ctx, &node, snap, mask, prompt, hash, cfg)
@@ -309,7 +321,9 @@ func evaluateTasteStage(ctx context.Context, node *AuditNode, snap *PageSnapshot
 	tTaste := time.Now()
 	tp := resolveEffectiveTasteProfile(cfg)
 	assessment, tasteFindings := EvaluateTasteProfile(snap, mask, tp, cfg.TasteModel)
-	fuseOptionalVisionProbe(ctx, assessment, snap, cfg)
+	if err := fuseOptionalVisionProbe(ctx, assessment, snap, cfg); err != nil {
+		node.notChecked("vision taste score", err.Error())
+	}
 	node.Taste = assessment
 	node.Findings = appendUniqueFindings(node.Findings, tasteFindings)
 	if assessment == nil {
@@ -340,17 +354,20 @@ func resolveEffectiveTasteProfile(cfg RunConfig) *TasteProfile {
 	return tp
 }
 
-func fuseOptionalVisionProbe(ctx context.Context, assessment *TasteAssessment, snap *PageSnapshot, cfg RunConfig) {
+func fuseOptionalVisionProbe(ctx context.Context, assessment *TasteAssessment, snap *PageSnapshot, cfg RunConfig) error {
 	if assessment == nil || cfg.VisionEmbedder == nil || cfg.VisionProbe == nil || len(snap.ScreenshotPNG) == 0 {
-		return
+		return nil
 	}
 	emb, err := cfg.VisionEmbedder.EmbedImage(ctx, snap.ScreenshotPNG)
 	if err != nil {
-		return
+		return err
 	}
-	if vScore, err := cfg.VisionProbe.Score(emb, snap.Scheme); err == nil {
-		FuseTasteAndVision(assessment, vScore)
+	vScore, err := cfg.VisionProbe.Score(emb, snap.Scheme)
+	if err != nil {
+		return err
 	}
+	FuseTasteAndVision(assessment, vScore)
+	return nil
 }
 
 func evaluateCustomRuleStage(ctx context.Context, node *AuditNode, snap *PageSnapshot, mask *NodeMask, prompt, hash string, cfg RunConfig) {
@@ -366,7 +383,8 @@ func evaluateCustomRuleStage(ctx context.Context, node *AuditNode, snap *PageSna
 			LatencyMs:  time.Since(tCustom).Milliseconds(),
 			Reason:     fmt.Sprintf("%d declarative custom rule finding(s)", len(declFindings)),
 		})
-		promptFindings, promptTraces := evaluateCustomPromptRules(ctx, cfg.RuleSet.Rules, snap, mask, prompt, cfg.BYOLLM)
+		promptFindings, promptTraces, notRun := evaluateCustomPromptRules(ctx, cfg.RuleSet.Rules, snap, mask, prompt, cfg.BYOLLM)
+		node.NotChecked = append(node.NotChecked, notRun...)
 		node.Findings = appendUniqueFindings(node.Findings, promptFindings)
 		node.Traces = append(node.Traces, promptTraces...)
 	}
@@ -426,6 +444,7 @@ func appendAxeViolations(node *AuditNode, axeViols []axetest.Violation, snap *Pa
 			SourceFile:     snap.Context.SourceFile,
 			Summary:        fmt.Sprintf("[%s] %s", v.ID, v.Help),
 			Evidence:       fmt.Sprintf("axe impact=%s nodes=%d (%s)", v.Impact, len(v.Nodes), v.HelpURL),
+			Measured:       &Measurement{Metric: "elements", Count: len(v.Nodes)},
 			FixHint:        v.Help,
 			Stage:          StageAxeCore,
 			Confidence:     1.0,
@@ -543,16 +562,16 @@ func runCalibratedS1Stage(node *AuditNode, snap *PageSnapshot, mask *NodeMask, t
 }
 
 func tryBYOLLMStage(ctx context.Context, node *AuditNode, snap *PageSnapshot, mask *NodeMask, prompt string, cfg RunConfig) {
-	res, err := cfg.BYOLLM.AuditLayout(ctx, prompt, snap)
-	if err != nil || res.RawText == "" {
-		return
-	}
-	parsed, perr := ParseAuditOutput(res.RawText)
-	if perr != nil {
-		return
-	}
-	verified, verr := verifyParsedOutputWithThresholds(parsed, snap, mask, StageBYOLLM, res.Confidence, cfg.Thresholds)
-	if verr != nil {
+	res, parsed, verified, err := requestLayoutReview(ctx, snap, mask, prompt, cfg)
+	if err != nil {
+		node.notChecked("LLM layout review", err.Error())
+		node.Traces = append(node.Traces, AuditTrace{
+			Stage:     StageBYOLLM,
+			Model:     res.ModelName,
+			Decision:  "ERROR",
+			LatencyMs: res.LatencyMs,
+			Reason:    err.Error(),
+		})
 		return
 	}
 	switch parsed.Tag {
@@ -583,7 +602,35 @@ func tryBYOLLMStage(ctx context.Context, node *AuditNode, snap *PageSnapshot, ma
 	})
 }
 
+// requestLayoutReview asks the LLM about one page and returns its verdict only
+// when the reply parses and agrees with what the browser measured.
+func requestLayoutReview(ctx context.Context, snap *PageSnapshot, mask *NodeMask, prompt string, cfg RunConfig) (NeuralAuditResult, ParsedAuditOutput, []AuditFinding, error) {
+	var parsed ParsedAuditOutput
+	res, err := cfg.BYOLLM.AuditLayout(ctx, prompt, snap)
+	if err != nil {
+		return res, parsed, nil, err
+	}
+	if strings.TrimSpace(res.RawText) == "" {
+		return res, parsed, nil, errors.New("the LLM sent an empty reply")
+	}
+	if parsed, err = ParseAuditOutput(res.RawText); err != nil {
+		return res, parsed, nil, fmt.Errorf("cannot parse the LLM reply: %w", err)
+	}
+	verified, err := verifyParsedOutputWithThresholds(parsed, snap, mask, StageBYOLLM, res.Confidence, cfg.Thresholds)
+	return res, parsed, verified, err
+}
+
+func (n *AuditNode) notChecked(check, reason string) {
+	n.NotChecked = append(n.NotChecked, NotChecked{
+		Check: check, Route: n.Route, Viewport: n.Viewport, Scheme: n.Scheme, Reason: reason,
+	})
+}
+
 func markBlockingFailure(node *AuditNode) {
+	if slices.ContainsFunc(node.NotChecked, func(n NotChecked) bool { return n.Blocking }) {
+		node.Status = AuditFail
+		return
+	}
 	for _, f := range node.Findings {
 		if !f.Advisory {
 			node.Status = AuditFail
@@ -599,13 +646,18 @@ func tier0Decision(n int) string {
 	return "PASS"
 }
 
+// appendUniqueFindings drops a finding dst already has. One rule can fail two
+// measurements on one element, and each of those is its own finding.
 func appendUniqueFindings(dst, add []AuditFinding) []AuditFinding {
+	key := func(f AuditFinding) string {
+		return f.RuleID + "|" + f.Selector + "|" + metricOf(f.Measured)
+	}
 	seen := make(map[string]bool, len(dst))
 	for _, f := range dst {
-		seen[f.RuleID+"|"+f.Selector] = true
+		seen[key(f)] = true
 	}
 	for _, f := range add {
-		k := f.RuleID + "|" + f.Selector
+		k := key(f)
 		if !seen[k] {
 			seen[k] = true
 			dst = append(dst, f)

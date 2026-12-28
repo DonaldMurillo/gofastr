@@ -1587,3 +1587,127 @@ func reset(w http.ResponseWriter, r *http.Request) {
 		t.Error("an email body was reported as a hand-rolled page")
 	}
 }
+
+const useGuardHead = `package main
+
+import (
+	"net/http"
+
+	"github.com/DonaldMurillo/gofastr/battery/auth"
+	mw "github.com/DonaldMurillo/gofastr/core/middleware"
+	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/framework"
+)
+
+func wire(app *framework.App, r *router.Router, h http.Handler, mine func(http.Handler) http.Handler, on bool) {
+`
+
+func TestUseGuardsItsRoutes(t *testing.T) {
+	const both = "g.Get(\"/admin/billing\", h)\n g.Post(\"/admin/billing\", h)\n"
+	for name, tc := range map[string]struct {
+		body    string
+		guarded bool
+	}{
+		"on the group":                    {`g := r.Group("/x"); g.Use(auth.RequireSession()); ` + both, true},
+		"on the router":                   {`g := app.Router(); g.Use(auth.RequireSession()); ` + both, true},
+		"on a parameter":                  {`g := r; r.Use(auth.RequireSession()); r.Get("/admin/billing", h); r.Post("/admin/billing", h); _ = g`, true},
+		"on the parent":                   {`r.Use(auth.RequireRole("admin")); g := r.Group("/x").Group("/y"); ` + both, true},
+		"on the parent, afterwards":       {`g := r.Group("/x"); ` + both + `; r.Use(auth.RequireSession())`, true},
+		"on the app":                      {`app.Use(mine, auth.RequireAuth("/login")); g := app.Group("/x"); ` + both, true},
+		"on the app's router":             {`app.Router().Use(auth.RequireSession()); g := app.Router(); ` + both, true},
+		"in a chain":                      {`r.Use(mw.Chain(mw.RequestID(), auth.RequireSession())); g := r.Group("/x"); ` + both, true},
+		"route in a nested block":         {`r.Use(auth.RequireSession()); if on { g := r.Group("/x"); ` + both + `}`, true},
+		"chained from the group":          {`r.Use(auth.RequireSession()); r.Group("/x").Get("/admin/billing", h); r.Group("/x").Post("/admin/billing", h)`, true},
+		"afterwards, past a loop's break": {`g := r.Group("/x"); ` + both + `; for { if on { break }; continue }; switch { case on: break }; g.Use(auth.RequireSession())`, true},
+		"afterwards, past an inner label": {`g := r.Group("/x"); ` + both + `; inner: for { for { break inner } }; if on { goto next }; next: _ = on; g.Use(auth.RequireSession())`, true},
+		"afterwards, past a closure":      {`g := r.Group("/x"); ` + both + `; f := func() { return }; _ = f; g.Use(auth.RequireSession())`, true},
+
+		"not a guard":                   {`g := r.Group("/x"); g.Use(mw.RequestID()); ` + both, false},
+		"a guard it cannot read":        {`g := r.Group("/x"); g.Use(mine); ` + both, false},
+		"a scope check":                 {`g := r.Group("/x"); g.Use(auth.RequireScope("a")); ` + both, false},
+		"only when switched on":         {`g := r.Group("/x"); if on { g.Use(auth.RequireSession()) }; ` + both, false},
+		"on a sibling":                  {`o := r.Group("/o"); o.Use(auth.RequireSession()); g := r.Group("/x"); ` + both, false},
+		"on a sub-group":                {`g := r.Group("/x"); s := g.Group("/s"); s.Use(auth.RequireSession()); ` + both, false},
+		"on a group never kept":         {`g := r.Group("/x"); g.Group("/s").Use(auth.RequireSession()); ` + both, false},
+		"on a variable of a name":       {`{ g := r.Group("/o"); g.Use(auth.RequireSession()) }; g := r.Group("/x"); ` + both, false},
+		"in a closure":                  {`g := r.Group("/x"); f := func(g *router.Router) { g.Use(auth.RequireSession()) }; _ = f; ` + both, false},
+		"in another func":               {"r.Use(auth.RequireSession())\n}\nfunc open(r *router.Router, h http.Handler) {\n r.Get(\"/admin/billing\", h)\n r.Post(\"/admin/billing\", h)", false},
+		"before a new value":            {`g := r.Group("/x"); g.Use(auth.RequireSession()); g = r.Group("/y"); ` + both, false},
+		"afterwards, past a return":     {`g := r.Group("/x"); ` + both + `; if on { return }; g.Use(auth.RequireSession())`, false},
+		"afterwards, past a continue":   {`for { g := r.Group("/x"); ` + both + `; if on { continue }; g.Use(auth.RequireSession()) }`, false},
+		"afterwards, past a break":      {`for { g := r.Group("/x"); ` + both + `; switch { case on: if on { break }; continue }; g.Use(auth.RequireSession()) }`, false},
+		"afterwards, past a goto":       {`g := r.Group("/x"); ` + both + `; if on { goto done }; g.Use(auth.RequireSession()); done: _ = on`, false},
+		"a return above it in its loop": {`g := r.Group("/x"); for i := 0; i < 2; i++ { if i == 1 { return }; ` + both + ` }; g.Use(auth.RequireSession())`, false},
+		"a goto over the Use":           {`g := r.Group("/x"); if on { goto reg }; g.Use(auth.RequireSession()); reg: ` + both, false},
+		"on the parent, past a return":  {`g := r.Group("/x"); ` + both + `; if on { return }; r.Use(auth.RequireSession())`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ds := fixture(t, map[string]string{"main.go": useGuardHead + tc.body + "\n}\n"})
+			for _, rule := range []string{contracts.RuleUnguardedMutation, contracts.RuleUnguardedSensitiveGet} {
+				if tc.guarded {
+					assertNot(t, ds, rule, name)
+				} else {
+					assertHas(t, ds, rule)
+				}
+			}
+		})
+	}
+}
+
+func TestPublicWordsAfterASensitiveOne(t *testing.T) {
+	for pattern, want := range map[string]string{
+		"/admin/metrics":           "admin",
+		"/admin/docs":              "admin",
+		"/admin/health":            "admin",
+		"/admin/users/{id}/public": "admin",
+		"/v1/users/{id}/public":    "users",
+		"/settings/register":       "settings",
+		"/docs/admin":              "",
+		"/public/users":            "",
+		"/v1/docs/billing":         "",
+		"/health/admin":            "",
+		"/metrics":                 "",
+		"/admin/login":             "",
+		"/admin/signin":            "",
+		"/account/logout":          "",
+		"/Admin/Login":             "",
+		"/signup/account":          "",
+		"/admin/orders":            "admin",
+	} {
+		got := ""
+		for _, d := range fixture(t, map[string]string{"main.go": useGuardHead + `r.Get("` + pattern + `", h)` + "\n}\n"}) {
+			if d.RuleID == contracts.RuleUnguardedSensitiveGet {
+				got = d.Evidence["segment"]
+			}
+		}
+		if got != want {
+			t.Errorf("%s: got %q, want %q", pattern, got, want)
+		}
+	}
+}
+
+func TestAuthCookiesMatchWholeWords(t *testing.T) {
+	cookie := func(name string) string {
+		return `package main
+
+import "net/http"
+
+func set(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{Name: "` + name + `", Value: "1", Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+}
+`
+	}
+	for name, want := range map[string]bool{
+		"sidebar_collapsed": false, "author_filter": false, "residence": false, "tokenizer.mode": false, "side-nav": false,
+		"sid": true, "connect.sid": true, "session_id": true, "app-session": true, "access_token": true,
+		"refresh_token": true, "auth": true, "my.JWT": true, "__Host-session": true, "Auth-Token": true,
+		"sessionid": true, "PHPSESSID": true, "JSESSIONID": true, "authToken": true, "sessionToken": true,
+	} {
+		ds := fixture(t, map[string]string{"main.go": cookie(name)})
+		if want {
+			t.Run(name, func(t *testing.T) { assertHas(t, ds, contracts.RuleHandrolledAuth) })
+		} else {
+			assertNot(t, ds, contracts.RuleHandrolledAuth, name)
+		}
+	}
+}

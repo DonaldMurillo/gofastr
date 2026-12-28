@@ -12,7 +12,8 @@
 #   earlier.txt      line comments by bots and maintainers, each after the ID of
 #                    the comment that opened its thread
 #   previous.txt     the summary comment of the last review
-#   rules.txt        the registry's review questions for the changed files
+#   rules.txt        the registry's review questions for the changed files, after
+#                    a line that says so if the checkout has the merged change in it
 #   lines.tsv        path and number of every line that can take a comment, and
 #                    its row in diff.patch, once for each row of a long line
 #   parts.json       the line ranges of diff.patch that one session each reads
@@ -50,8 +51,9 @@ head_now() {
 prepare() {
   mkdir -p "$OUT"
   gh api "repos/$REPO/pulls/$PR" >"$OUT/pull.json"
-  local base fork
+  local base fork merged from
   base=$(jq -r .base.ref "$OUT/pull.json")
+  merged=$(jq -r 'if .merged then .merge_commit_sha else "" end' "$OUT/pull.json")
   fork=$(jq -r '.head.repo.full_name != .base.repo.full_name' "$OUT/pull.json")
   jq -r '"\(.title)\n\n\(.body // "")"' "$OUT/pull.json" >"$OUT/description.txt"
   rm "$OUT/pull.json"
@@ -63,9 +65,13 @@ prepare() {
   gh api --paginate "repos/$REPO/issues/$PR/comments" --jq \
     '.[] | select(.user.type == "Bot" and (.body | startswith("'"$SUMMARY"'"))) | .body' >"$OUT/previous.txt"
 
+  from=${merged:-refs/heads/$base}
   git fetch --quiet --no-tags origin \
-    "+refs/heads/$base:refs/claude-review/base" \
+    "+$from:refs/claude-review/base" \
     "+refs/pull/$PR/head:refs/claude-review/head"
+  if [ -n "$merged" ]; then
+    git update-ref refs/claude-review/base "$merged^1"
+  fi
   # The label comes after the last edit of the description, which CI may not have seen.
   "$(dirname "$0")/session-links.sh" body <"$OUT/description.txt"
   "$(dirname "$0")/session-links.sh" commits refs/claude-review/base..refs/claude-review/head
@@ -108,12 +114,16 @@ prepare() {
     jq -Rnc '[inputs | split(" ") | map(tonumber)] | to_entries | map({part: (.key + 1), from: .value[0], to: .value[1]})' \
       >"$OUT/parts.json"
 
+  : >"$OUT/rules.txt"
+  if [ -n "$merged" ] && git merge-base --is-ancestor "$merged" HEAD; then
+    echo "This pull request is merged already: the checkout here is not from before the change, it has the change in it." >"$OUT/rules.txt"
+  fi
   # This checkout's tool and registry, asked about the changed paths by name.
   git diff --name-only -z --no-renames refs/claude-review/base...refs/claude-review/head |
     xargs -0 printf './%s\0' |
     xargs -0 go run ./cmd/primitives judge --json |
     jq -rs 'add // [] | unique_by([.primitive, .invariant])[]
-      | "\(.primitive)/\(.invariant)\n  rule: \(.rule)\n  ask:  \(.question)"' >"$OUT/rules.txt"
+      | "\(.primitive)/\(.invariant)\n  rule: \(.rule)\n  ask:  \(.question)"' >>"$OUT/rules.txt"
 
   echo "head=$(git rev-parse refs/claude-review/head)"
   echo "fork=$fork"

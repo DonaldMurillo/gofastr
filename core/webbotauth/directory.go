@@ -264,11 +264,7 @@ func (d *directoryResolver) resolve(ctx context.Context, ref *agentRef) (*jwkSet
 		if now.Before(e.expiresAt) || now.Before(e.retryAt) {
 			return &jwkSet{keys: e.keys}, nil
 		}
-		set, err := d.fetchCoalesced(ctx, ref)
-		if err != nil {
-			return &jwkSet{keys: e.keys}, nil
-		}
-		return set, nil
+		return d.refresh(ctx, ref, e)
 	}
 	if v, ok := d.neg.get(ref.identifier); ok {
 		e := v.(*negativeEntry)
@@ -284,6 +280,31 @@ func (d *directoryResolver) resolve(ctx context.Context, ref *agentRef) (*jwkSet
 		return nil, err
 	}
 	return set, nil
+}
+
+// refresh refetches a lapsed entry. A refetch that ran and failed keeps
+// serving the held keys.
+func (d *directoryResolver) refresh(ctx context.Context, ref *agentRef, e *cacheEntry) (*jwkSet, error) {
+	set, err := d.fetchCoalesced(ctx, ref)
+	if err == nil {
+		return set, nil
+	}
+	if errors.Is(err, ErrResolverBusy) || contextEnded(ctx) {
+		return d.heldIfChecked(ref, err)
+	}
+	return &jwkSet{keys: e.keys}, nil
+}
+
+// heldIfChecked answers a refresh that never ran: the held keys when another
+// request has refreshed or tried them since, and notRun otherwise.
+func (d *directoryResolver) heldIfChecked(ref *agentRef, notRun error) (*jwkSet, error) {
+	if v, ok := d.pos.get(ref.identifier); ok {
+		e := v.(*cacheEntry)
+		if now := d.now(); now.Before(e.expiresAt) || now.Before(e.retryAt) {
+			return &jwkSet{keys: e.keys}, nil
+		}
+	}
+	return nil, notRun
 }
 
 func fetchSite(fetchURL string) string {
@@ -386,6 +407,8 @@ func (d *directoryResolver) leadFetch(ctx context.Context, ref *agentRef, call *
 	case call.err == nil:
 		d.neg.delete(ref.identifier)
 		d.pos.put(ref.identifier, &cacheEntry{keys: call.set.keys, expiresAt: d.now().Add(call.set.ttl)})
+	case held && errors.Is(call.err, ErrResolverBusy):
+		// Never tried: the held keys stay, and the next request tries again.
 	case held && !contextEnded(ctx):
 		e := v.(*cacheEntry)
 		d.pos.put(ref.identifier, &cacheEntry{keys: e.keys, expiresAt: e.expiresAt, retryAt: d.now().Add(d.negativeTTL)})

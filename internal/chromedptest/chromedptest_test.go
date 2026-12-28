@@ -984,14 +984,9 @@ func TestReusableDiscardsFocusedWindow(t *testing.T) {
 	t.Run("focuses-window", func(t *testing.T) {
 		ctx := Context(t, Reusable())
 		firstBC, _ = slotIDs(ctx)
-		var focused bool
-		MustDo(t, ctx,
-			chromedp.Navigate(url),
-			Send(page.BringToFront, cdp.Empty{}),
-			EvalInto(`document.hasFocus()`, &focused),
-		)
-		if !focused {
-			t.Fatal("BringToFront did not focus the window")
+		MustDo(t, ctx, chromedp.Navigate(url), Send(page.BringToFront, cdp.Empty{}))
+		if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`document.hasFocus()`, chromedp.WithPollingInterval(50*time.Millisecond), chromedp.WithPollingTimeout(10*time.Second))); err != nil {
+			t.Fatalf("BringToFront did not focus the window: %v", err)
 		}
 	})
 	t.Run("next", func(t *testing.T) {

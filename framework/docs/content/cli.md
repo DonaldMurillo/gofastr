@@ -97,7 +97,7 @@ If the checker cannot start, for example after a broken `go.mod` edit, `stop` as
 
 - **`gofastr verify [capability...]`**: check your app against the contract rules covering routing, permissions, security, data, entities, architecture, rendering, accessibility, performance, testing, AI, and meta ([contracts](contracts.md)).
   - `--report`: print what the project uses, what it writes by hand that GoFastr already has, and which protections are off, with the reason on record for each ([report](contracts.md#ask-why)).
-  - `--audit`: also run the optional GoFastr code/recipe/hygiene audit alongside `verify` (exit code stays governed by blocking rules; `--json` attaches `"code_audit"`).
+  - `--audit`: also run the optional GoFastr code/recipe/hygiene audit alongside `verify` (a blocking finding from the audit exits 1, a broken `code_audit:` section exits 2; `--json` attaches `"code_audit"`).
   - `--list` / `--explain <rule>`: inspect rules, rationale, and worked fixes.
   - `--fix` / `--rule <id> --fix`: apply mechanical fixes and re-verify.
   - `--changed[=<ref>]`: report only findings in touched files (for pre-commit hooks and PR checks).
@@ -105,10 +105,10 @@ If the checker cannot start, for example after a broken `go.mod` edit, `stop` as
   - `--json` / `--sarif <file>`: machine-readable output (each JSON finding includes its full rule text).
   - `--analyzer <name>`, `--config <file>`, `--no-vet`.
 - **`gofastr audit a11y --url <base>`**: run a live axe-core accessibility scan in light and dark mode, and report a second skip link (`--email`, `--password -` reads from `GOFASTR_AUDIT_PASSWORD` or stdin).
-- **`gofastr audit ui --url <base>`**: run the 3-tier UI/UX layout, interaction, and advisory taste auditor (horizontal overflow, feedback layout shifts, sidebar scroll-out, visual hierarchy, Taste Profiles, offline local S1 + optional BYO-LLM contact-sheet escalation; [UI audit](audit-ui.md)).
-- **`gofastr audit code [flags]`** / **`gofastr audit code recipes [topic] [--json]`** / **`gofastr audit code hook`**: run the 3-tier recipe-nudge and app-hygiene auditor (hand-rolled HTML/auth/middleware/UI/jobs/SSE/uploads, unverified webhooks, tenant wiring/scoping, unguarded sensitive GET routes, missing tests, seamless `--promote`/`--demote` between `audit code` and `verify`, and Pass 2 pure-Go GGUF / Local S1 triage via `--dir` / `--model`), look up canonical GoFastr recipes (`recipes`), or run the PostToolUse edit hook (`hook`) ([UI & Code Audit](audit-ui.md)).
+- **`gofastr audit ui --url <base>`**: run the 3-tier UI/UX layout, interaction, and advisory taste auditor (horizontal overflow, feedback layout shifts, sidebar scroll-out, visual hierarchy, Taste Profiles, offline local S1 + optional BYO-LLM contact-sheet escalation). Exits 1 on a blocking defect, an unreachable page, or when it checked no page, and lists what it could not check ([UI audit](audit-ui.md#what-counts-as-a-failure)).
+- **`gofastr audit code [flags]`** / **`gofastr audit code recipes [topic] [--json]`** / **`gofastr audit code hook`**: run the 3-tier recipe-nudge and app-hygiene auditor (hand-rolled HTML/auth/middleware/UI/jobs/SSE/uploads, unverified webhooks, tenant wiring/scoping, unguarded sensitive GET routes, missing tests, seamless `--promote`/`--demote` between `audit code` and `verify`, and Pass 2 pure-Go GGUF / Local S1 triage via `--dir` / `--model`; exits 1 on a blocking finding, 0 on nudges), look up canonical GoFastr recipes (`recipes`), or run the PostToolUse edit hook (`hook`) ([UI & Code Audit](audit-ui.md)).
 - **`gofastr audit taste profile|label|train`**: inspect active Taste Profiles, record pairwise UI preferences, and fit local Bradley-Terry taste weights in pure Go ([UI audit](audit-ui.md)).
-- **`gofastr audit model status|install|verify [--code]`**: manage the optional pure-Go GGUF local S1 models used by `gofastr audit ui` and `gofastr audit code` ([UI audit](audit-ui.md)).
+- **`gofastr audit model status|install|verify [--code]`**: manage the optional pure-Go GGUF local S1 models used by `gofastr audit ui` and `gofastr audit code`; `install` needs `--file` or `--url`, as no default model is published yet ([UI audit](audit-ui.md)).
 - **`gofastr audit deps`**: list the calls to global registration APIs in a source tree, and any [unmounted](unmount.md) packages.
 
 ## Generators & packages

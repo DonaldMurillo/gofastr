@@ -22,10 +22,12 @@ import (
 )
 
 func TestAvatarNoStatusByDefault(t *testing.T) {
+	t.Parallel()
 	mustNotClass(t, string(Avatar(AvatarConfig{Name: "Ada Lovelace"})), "fui-avatar__status", "fui-avatar--has-status")
 }
 
 func TestAvatarStatusRendersDot(t *testing.T) {
+	t.Parallel()
 	out := string(Avatar(AvatarConfig{Name: "Ada Lovelace", Status: AvatarOnline}))
 	mustContainS(t, out, "fui-avatar__status fui-avatar__status--online")
 	mustClass(t, out, "fui-avatar--has-status")
@@ -33,6 +35,7 @@ func TestAvatarStatusRendersDot(t *testing.T) {
 }
 
 func TestAvatarStatusVariants(t *testing.T) {
+	t.Parallel()
 	for _, s := range []AvatarStatus{AvatarOnline, AvatarAway, AvatarBusy, AvatarOffline} {
 		out := string(Avatar(AvatarConfig{Name: "X", Status: s}))
 		want := "fui-avatar__status--" + string(s)
@@ -41,20 +44,24 @@ func TestAvatarStatusVariants(t *testing.T) {
 }
 
 func TestAvatarStatusLabelOverride(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Avatar(AvatarConfig{Name: "Ada", Status: AvatarBusy, StatusLabel: "In a meeting"}), `aria-label="In a meeting"`)
 }
 
 func TestAvatarStatusWithImage(t *testing.T) {
+	t.Parallel()
 	mustClass(t, string(Avatar(AvatarConfig{Name: "Ada", Src: "/a.png", Status: AvatarAway})), "fui-avatar__img", "fui-avatar__status--away")
 }
 
 func TestAvatarGroupRendersAll(t *testing.T) {
+	t.Parallel()
 	out := string(AvatarGroup(AvatarGroupConfig{Avatars: []AvatarConfig{{Name: "Alice"}, {Name: "Bob"}, {Name: "Carol"}}}))
 	mustContainS(t, out, `role="group"`, `aria-label="Avatars"`, "Alice", "Bob", "Carol")
 	mustNotClass(t, out, "fui-avatar-group__overflow")
 }
 
 func TestAvatarGroupOverflow(t *testing.T) {
+	t.Parallel()
 	avatars := []AvatarConfig{{Name: "Alice"}, {Name: "Bob"}, {Name: "Carol"}, {Name: "Dave"}, {Name: "Eve"}, {Name: "Frank"}, {Name: "Grace"}}
 	out := string(AvatarGroup(AvatarGroupConfig{Avatars: avatars, Max: 5}))
 	mustClass(t, out, "fui-avatar-group__overflow")
@@ -63,6 +70,7 @@ func TestAvatarGroupOverflow(t *testing.T) {
 }
 
 func TestAvatarGroupDefaultMaxFive(t *testing.T) {
+	t.Parallel()
 	avatars := make([]AvatarConfig, 7)
 	for i := range avatars {
 		avatars[i] = AvatarConfig{Name: string(rune('A'+i)) + "Person"}
@@ -72,52 +80,63 @@ func TestAvatarGroupDefaultMaxFive(t *testing.T) {
 }
 
 func TestAvatarGroupSizePropagates(t *testing.T) {
+	t.Parallel()
 	mustClass(t, string(AvatarGroup(AvatarGroupConfig{Avatars: []AvatarConfig{{Name: "Alice"}, {Name: "Bob"}}, Size: AvatarLg})), "fui-avatar-group--lg", "fui-avatar--lg")
 }
 
 func TestAvatarGroupChildSizeOverrides(t *testing.T) {
+	t.Parallel()
 	mustClass(t, string(AvatarGroup(AvatarGroupConfig{Avatars: []AvatarConfig{{Name: "Alice", Size: AvatarXl}, {Name: "Bob"}}, Size: AvatarLg})), "fui-avatar--xl")
 }
 
 func TestAvatarGroupPanicsOnEmpty(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { AvatarGroup(AvatarGroupConfig{}) })
 }
 
 func TestAvatarGroupCustomLabel(t *testing.T) {
+	t.Parallel()
 	mustContain(t, AvatarGroup(AvatarGroupConfig{Avatars: []AvatarConfig{{Name: "Alice"}}, Label: "Project team"}), `aria-label="Project team"`)
 }
 
 func TestAvatarGroupOverflowUsesAdaptiveSurfaceToken(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&avatarGroupStyle)
 	mustContainS(t, css, `background: var(--color-surface-soft, #F4F4F5)`, `margin-inline-start: calc(var(--ui-avatar-size, 2.5rem) * -0.25)`, `margin-inline-start: calc(var(--ui-avatar-size-sm, 1.5rem) * -0.25)`, `margin-inline-start: calc(var(--ui-avatar-size-lg, 3rem) * -0.25)`, `margin-inline-start: calc(var(--ui-avatar-size-xl, 4rem) * -0.25)`)
 	mustNotContainS(t, css, `var(--color-muted`)
 }
 
 func TestAvatarPresenceDotIsInsetInsideCorner(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&avatarStyle)
 	mustContainS(t, css, `inset-block-end: 0.0625rem`, `inset-inline-end: 0.0625rem`, `inline-size: 25%`, `min-inline-size: var(--ui-avatar-status-min-size, 6px)`, `max-inline-size: var(--ui-avatar-status-max-size, 12px)`)
 }
 
 func TestAvatarGroupExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := AvatarGroup(AvatarGroupConfig{Avatars: []AvatarConfig{{Name: "A"}}, ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
 }
 
 func TestCarouselRequiresSlides(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { Carousel(CarouselConfig{Label: "x"}) })
 }
 
 func TestCarouselRequiresLabel(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { Carousel(CarouselConfig{Slides: []CarouselSlide{{Content: render.Text("x")}}}) })
 }
 
 func TestCarouselCSSRestoresTheOverlaidChrome(t *testing.T) {
+	t.Parallel()
 	css := flatCSS(sheetCSS(&carouselStyle))
 	mustContainS(t, css, `[data-cui-comp="ui-carousel"] .fui-carousel__stage { position: relative; min-block-size: var(--spacing-touch-target, 44px); }`, "border-radius: var(--radii-full, 9999px);", ".fui-carousel__prev::before,", ".fui-carousel__dot::after {", "inline-size: var(--ui-carousel-dot-size, 10px);")
 }
 
 func TestCarouselArrowsFollowDirection(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&carouselStyle)
 	for _, want := range []struct{ button, angle string }{
 		{"prev", "45deg"},
@@ -130,43 +149,52 @@ func TestCarouselArrowsFollowDirection(t *testing.T) {
 }
 
 func TestCarouselSlideRequiresContent(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { Carousel(CarouselConfig{Label: "x", Slides: []CarouselSlide{{}}}) })
 }
 
 func TestCarouselRendersRegionAndSlideRoles(t *testing.T) {
+	t.Parallel()
 	h := string(Carousel(CarouselConfig{Label: "Featured products", Slides: []CarouselSlide{{Content: render.Text("one")}, {Content: render.Text("two")}}}))
 	mustContainS(t, h, `role="region"`, `aria-roledescription="carousel"`)
 	mustCount(t, h, `aria-roledescription="slide"`, 2)
 }
 
 func TestCarouselDotsByDefault(t *testing.T) {
+	t.Parallel()
 	h := string(Carousel(CarouselConfig{Label: "x", Slides: []CarouselSlide{{Content: render.Text("a")}, {Content: render.Text("b")}, {Content: render.Text("c")}}}))
 	mustCount(t, h, `class="fui-carousel__dot"`, 3)
 	mustContainS(t, h, `aria-current="true"`)
 }
 
 func TestCarouselNoDotsHidesPagination(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, Carousel(CarouselConfig{Label: "x", NoDots: true, Slides: []CarouselSlide{{Content: render.Text("a")}, {Content: render.Text("b")}}}), `class="fui-carousel__dot"`)
 }
 
 func TestCarouselArrowsByDefault(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Carousel(CarouselConfig{Label: "x", Slides: []CarouselSlide{{Content: render.Text("a")}, {Content: render.Text("b")}}}), "fui-carousel__prev", "fui-carousel__next")
 }
 
 func TestCarouselAutoRotateMarker(t *testing.T) {
+	t.Parallel()
 	h := string(Carousel(CarouselConfig{Label: "x", AutoRotateMs: 4000, Slides: []CarouselSlide{{Content: render.Text("a")}, {Content: render.Text("b")}}}))
 	mustContainS(t, h, `data-hui-carousel-rotate-ms="4000"`)
 }
 
 func TestCarouselLoopMarker(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Carousel(CarouselConfig{Label: "x", Loop: true, Slides: []CarouselSlide{{Content: render.Text("a")}, {Content: render.Text("b")}}}), `data-hui-carousel-loop`)
 }
 
 func TestCarouselVisiblePerViewClampedAndApplied(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Carousel(CarouselConfig{Label: "x", VisiblePerView: 99, Slides: []CarouselSlide{{Content: render.Text("a")}}}), "fui-carousel--cols-8")
 }
 
 func TestCarouselConcurrentRenderUniqueIDs(t *testing.T) {
+	t.Parallel()
 	const N = 32
 	ids := make([]string, N)
 	done := make(chan int, N)
@@ -197,6 +225,7 @@ func TestCarouselConcurrentRenderUniqueIDs(t *testing.T) {
 }
 
 func TestCarouselExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := Carousel(CarouselConfig{
 		Label:      "Featured",
 		Slides:     []CarouselSlide{{Content: render.Text("a")}},
@@ -209,27 +238,32 @@ func TestCarouselExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestCarouselCSSControlsContract(t *testing.T) {
+	t.Parallel()
 	css := flatCSS(sheetCSS(&carouselStyle))
 	mustContainS(t, css, `@media (scripting: none) { [data-cui-comp="ui-carousel"] :is(.fui-carousel__prev, .fui-carousel__next, .fui-carousel__dots, .fui-carousel__pause) { display: none; }`, "scrollbar-width: thin; touch-action: manipulation;", "cursor: pointer; touch-action: manipulation; transition:", "background: transparent; cursor: pointer; touch-action: manipulation; font-size: 0;", "color: var(--color-text-muted, #52525B); cursor: pointer; touch-action: manipulation;", ".fui-carousel__pause[aria-pressed=\"true\"]::before {", ":is(.fui-carousel__prev, .fui-carousel__next)[aria-disabled=\"true\"] {", "[data-cui-comp=\"ui-carousel\"] > .fui-carousel__pause { grid-column: 3; justify-self: end; }")
 }
 
 func TestCarouselAutoRotateDrawsThePauseButton(t *testing.T) {
+	t.Parallel()
 	h := string(Carousel(CarouselConfig{Label: "x", AutoRotateMs: 4000, Slides: []CarouselSlide{{Content: render.Text("a")}, {Content: render.Text("b")}}}))
 	mustContainS(t, h, `class="fui-carousel__pause"`, `>Pause slides</button>`)
 }
 
 func TestCodeBlockDefaultStaysBarePre(t *testing.T) {
+	t.Parallel()
 	h := string(CodeBlock(CodeBlockConfig{Code: "x := 1"}))
 	failIf(t, !strings.HasPrefix(strings.TrimSpace(h), "<pre"), "default CodeBlock should still be a bare <pre>:\n%s", h)
 	mustNotClass(t, h, "fui-code-block__head")
 }
 
 func TestCodeBlockFilenameRendersHead(t *testing.T) {
+	t.Parallel()
 	h := string(CodeBlock(CodeBlockConfig{Filename: "main.go", Code: "x"}))
 	mustContainS(t, h, `data-cui-comp="ui-code-block"`, "fui-code-block--framed", "fui-code-block__head", "fui-code-block__file", "main.go", "fui-code-block__body")
 }
 
 func TestCodeBlockShowCopyTargetsItsOwnBody(t *testing.T) {
+	t.Parallel()
 	h := string(CodeBlock(CodeBlockConfig{Filename: "main.go", Code: "x", ShowCopy: true}))
 	fatalIf(t, !strings.Contains(h, "data-hui-copy-target"), "ShowCopy should emit a copy button:\n%s", h)
 	target := regexp.MustCompile(`data-hui-copy-target="([^"]+)"`).FindStringSubmatch(h)
@@ -238,6 +272,7 @@ func TestCodeBlockShowCopyTargetsItsOwnBody(t *testing.T) {
 }
 
 func TestCodeBlockLineNumbersWrapLines(t *testing.T) {
+	t.Parallel()
 	h := string(CodeBlock(CodeBlockConfig{Filename: "main.go", LineNumbers: true, Lines: []render.HTML{render.Text("line one"), render.Text("line two")}}))
 	mustClass(t, h, "fui-code-block--numbered")
 	if n := classTokenCount(h, "fui-code-block__line"); n < 2 {
@@ -247,22 +282,26 @@ func TestCodeBlockLineNumbersWrapLines(t *testing.T) {
 }
 
 func TestCodeBlockLinesOverrideCode(t *testing.T) {
+	t.Parallel()
 	h := string(CodeBlock(CodeBlockConfig{Filename: "f", Code: "RAWCODE", Lines: []render.HTML{render.Text("LINE")}}))
 	mustNotContainS(t, h, "RAWCODE")
 	mustContainS(t, h, "LINE")
 }
 
 func TestCodeBlockScrollAddsModifierAndFrames(t *testing.T) {
+	t.Parallel()
 	mustClass(t, string(CodeBlock(CodeBlockConfig{Filename: "big.yml", Code: "x", Scroll: true})), "fui-code-block--scroll", "fui-code-block--framed")
 }
 
 func TestCodeBlockEscapesApostrophes(t *testing.T) {
+	t.Parallel()
 	h := string(CodeBlock(CodeBlockConfig{Code: "msg := \"it's quoted\""}))
 	mustContainS(t, h, "it&#39;s quoted")
 	mustNotContainS(t, h, "it's quoted")
 }
 
 func TestCodeBlockLabelNamesTheBlock(t *testing.T) {
+	t.Parallel()
 	named := string(CodeBlock(CodeBlockConfig{Code: "main.go:1", Language: "go", Label: `Call "stack"`}))
 	if !strings.Contains(named, `aria-label="Call &#34;stack&#34;"`) && !strings.Contains(named, `aria-label="Call &quot;stack&quot;"`) {
 		t.Errorf("Label did not name the block:\n%s", named)
@@ -275,6 +314,7 @@ func TestCodeBlockLabelNamesTheBlock(t *testing.T) {
 }
 
 func TestParseLineRanges(t *testing.T) {
+	t.Parallel()
 	ok := []struct {
 		in   string
 		want []LineRange
@@ -315,6 +355,7 @@ func rangesEqual(a, b []LineRange) bool {
 }
 
 func TestCodeBlockHighlightLineClasses(t *testing.T) {
+	t.Parallel()
 	ranges, err := ParseLineRanges("2,9-99")
 	fatalIf(t, err != nil, "ParseLineRanges: %v", err)
 	h := string(CodeBlock(CodeBlockConfig{Code: "one\ntwo\nthree", HighlightLines: ranges}))
@@ -325,11 +366,13 @@ func TestCodeBlockHighlightLineClasses(t *testing.T) {
 }
 
 func TestCodeBlockDiffLineClasses(t *testing.T) {
+	t.Parallel()
 	h := string(CodeBlock(CodeBlockConfig{Code: "+added\n-removed\n ctx\n+++ new.go\n--- old.go", Diff: true}))
 	mustContainS(t, h, `class="fui-code-block__line fui-code-block__line--added">+added`, `class="fui-code-block__line fui-code-block__line--removed">-removed`, `class="fui-code-block__line"> ctx`, `class="fui-code-block__line fui-code-block__line--added">+++ new.go`, `class="fui-code-block__line fui-code-block__line--removed">--- old.go`)
 }
 
 func TestCodeBlockDiffLinesPathTags(t *testing.T) {
+	t.Parallel()
 	h := string(CodeBlock(CodeBlockConfig{
 		Lines: []render.HTML{
 			render.HTML(`<span class="tk-pn">-</span><span class="tk-str">gone</span>`),
@@ -342,6 +385,7 @@ func TestCodeBlockDiffLinesPathTags(t *testing.T) {
 }
 
 func TestCodeBlockWordMarksEscapeSafe(t *testing.T) {
+	t.Parallel()
 	h := string(CodeBlock(CodeBlockConfig{Code: `call <b> & done`, HighlightWords: []string{"<b>", "done"}}))
 	if want := `<mark class="fui-code-block__mark">&lt;b&gt;</mark>`; !strings.Contains(h, want) {
 		t.Errorf("source-looking word must be marked as escaped text:\n%s", h)
@@ -354,6 +398,7 @@ func TestCodeBlockWordMarksEscapeSafe(t *testing.T) {
 }
 
 func TestCodeBlockWordsNeverMarkAcrossTags(t *testing.T) {
+	t.Parallel()
 	line := render.HTML(`foo<span class="tk-str">bar</span>baz`)
 	h := string(CodeBlock(CodeBlockConfig{Lines: []render.HTML{line}, HighlightWords: []string{"foobar"}}))
 	mustNotContainS(t, h, "<mark")
@@ -364,6 +409,7 @@ func TestCodeBlockWordsNeverMarkAcrossTags(t *testing.T) {
 }
 
 func TestCodeBlockWrapModifier(t *testing.T) {
+	t.Parallel()
 	bare := string(CodeBlock(CodeBlockConfig{Code: "x", Wrap: true}))
 	mustContainS(t, bare, `class="fui-code-block fui-code-block--wrap"`)
 	framed := string(CodeBlock(CodeBlockConfig{Code: "x", Filename: "f", Wrap: true}))
@@ -371,6 +417,7 @@ func TestCodeBlockWrapModifier(t *testing.T) {
 }
 
 func TestCodeBlockZeroConfigUnchanged(t *testing.T) {
+	t.Parallel()
 	bare := string(CodeBlock(CodeBlockConfig{Code: "x := 1\ny := 2\nit's <tagged>"}))
 	wantBare := "<pre aria-label=\"source code\" class=\"fui-code-block\" tabindex=\"0\" data-cui-comp=\"ui-code-block\"><code>x := 1\ny := 2\nit&#39;s &lt;tagged&gt;</code></pre>"
 	mustTrue(t, bare == wantBare, "bare zero-config output changed:\n got: %s\nwant: %s", bare, wantBare)
@@ -384,6 +431,7 @@ func TestCodeBlockZeroConfigUnchanged(t *testing.T) {
 }
 
 func TestCodeBlockCSSPerLineRules(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&codeBlockStyle)
 	mustContainS(t, css, "--ui-code-block-highlight-bg", "--ui-code-block-added-bg", "--ui-code-block-removed-bg", "--ui-code-block-mark-bg", "var(--color-primary", "var(--color-success", "var(--color-danger", "var(--color-warning", "margin-inline: calc(-1 * var(--spacing-lg, 16px))", "padding-inline: var(--spacing-lg, 16px)")
 	for _, line := range []string{"--highlight", "--added", "--removed"} {
@@ -396,6 +444,7 @@ func TestCodeBlockCSSPerLineRules(t *testing.T) {
 }
 
 func TestCodeBlockTrailingNewlineNoBlankRow(t *testing.T) {
+	t.Parallel()
 	out := string(CodeBlock(CodeBlockConfig{Code: "one\n", Diff: true}))
 	if n := strings.Count(out, `class="fui-code-block__line`); n != 1 {
 		t.Fatalf("line wrappers = %d, want 1 (a trailing newline is not a row):\n%s", n, out)
@@ -403,11 +452,13 @@ func TestCodeBlockTrailingNewlineNoBlankRow(t *testing.T) {
 }
 
 func TestCodeBlockNumberedBandsReachGutter(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&codeBlockStyle)
 	mustContainS(t, css, `.fui-code-block--numbered .fui-code-block__line--highlight,`, `margin-inline-start: calc(-1 * (var(--spacing-lg, 16px) + var(--ui-code-block-gutter-width, 28px) + var(--spacing-md, 8px)));`, `.fui-code-block--numbered .fui-code-block__line--removed::before`, `inset-inline-start: var(--spacing-lg, 16px);`)
 }
 
 func TestFramedCodeBlockIDsAreUniqueAndCopyTargetsBody(t *testing.T) {
+	t.Parallel()
 	for _, cfg := range []CodeBlockConfig{{ID: "sample", Scroll: true}, {ID: "sample", Filename: "main.go"}, {ID: "sample", ShowCopy: true}, {ID: "sample", Lines: []render.HTML{render.Text("line")}}} {
 		out := string(CodeBlock(cfg))
 		if strings.Count(out, `id="sample"`) != 1 || strings.Count(out, `id="sample-code"`) != 1 {
@@ -420,6 +471,7 @@ func TestFramedCodeBlockIDsAreUniqueAndCopyTargetsBody(t *testing.T) {
 }
 
 func TestCodeTabsRendersTabPerSample(t *testing.T) {
+	t.Parallel()
 	out := string(CodeTabs(CodeTabsConfig{Name: "install", Label: "Install"},
 		CodeSample{Label: "Go", Language: "go", Code: "package main"},
 		CodeSample{Label: "TypeScript", Language: "ts", Code: "const x = 1;"},
@@ -437,10 +489,12 @@ func TestCodeTabsRendersTabPerSample(t *testing.T) {
 }
 
 func TestCodeTabsEscapesSource(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, CodeTabs(CodeTabsConfig{Name: "x"}, CodeSample{Label: "JS", Language: "js", Code: `alert("<script>")`}), "<script>")
 }
 
 func TestCodeTabsPanics(t *testing.T) {
+	t.Parallel()
 	for _, fn := range map[string]func(){
 		"no name":    func() { CodeTabs(CodeTabsConfig{}, CodeSample{Label: "a", Code: "b"}) },
 		"no samples": func() { CodeTabs(CodeTabsConfig{Name: "x"}) },
@@ -453,18 +507,21 @@ func TestCodeTabsPanics(t *testing.T) {
 }
 
 func TestCodeTabsExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := CodeTabs(CodeTabsConfig{Name: "install", ExtraAttrs: map[string]string{"data-test": "hook"}}, CodeSample{Label: "Go", Code: "x"})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
 }
 
 func TestCodeTabsCSSLeavesPanelsToHiddenAndUnderlinesTheActiveTab(t *testing.T) {
+	t.Parallel()
 	css := codeTabsCSS(style.Theme{})
 	mustContainS(t, css, `[data-cui-comp="ui-code-tabs"] .fui-code-tabs__nav {`, `flex-wrap: nowrap;`, `overflow-x: auto;`, `box-shadow: inset 0 calc(-1 * var(--stroke-thin, 1px)) 0 var(--color-border`, `[data-cui-comp="ui-code-tabs"] .fui-code-tabs__strip[data-active="1"] .fui-code-tabs__tab[data-cui-tab-index="1"]{color:var(--color-primary`)
 	mustNotContainS(t, css, "fui-code-tabs__panel { display", "fui-code-tabs__panel[data-cui-tab-index")
 }
 
 func TestCodeTabsLabelNamesTablist(t *testing.T) {
+	t.Parallel()
 	out := string(CodeTabs(CodeTabsConfig{Name: "install", Label: "Install snippets"}, CodeSample{Label: "Go", Code: "go get x"}))
 	i := strings.Index(out, `role="tablist"`)
 	fatalIf(t, i < 0, "no tablist:\n%s", out)
@@ -475,20 +532,24 @@ func TestCodeTabsLabelNamesTablist(t *testing.T) {
 }
 
 func TestPageHeaderRequiresTitle(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { PageHeader(PageHeaderConfig{}) })
 }
 
 func TestPageHeaderRendersTitleAndOptionalParts(t *testing.T) {
+	t.Parallel()
 	h := PageHeader(PageHeaderConfig{Title: "Customers", Subtitle: "1,283 active", Eyebrow: "Admin", Actions: render.Text("ACTIONS_SLOT")})
 	mustContain(t, h, "Customers", "1,283 active", "Admin", "ACTIONS_SLOT", `"fui-page-header`, `"fui-page-header__eyebrow`, `"fui-page-header__actions`)
 }
 
 func TestPageHeaderOmitsActionsWhenEmpty(t *testing.T) {
+	t.Parallel()
 	h := PageHeader(PageHeaderConfig{Title: "x"})
 	mustNotContain(t, h, `"fui-page-header__actions"`)
 }
 
 func TestPageHeaderBadgeKeepsHeadingNameAndActionsSeparate(t *testing.T) {
+	t.Parallel()
 	h := string(PageHeader(PageHeaderConfig{
 		Title: "Billing", Badge: StatusBadge(StatusBadgeConfig{Label: "On track"}),
 		Subtitle: "Eight issues", Actions: Button(ButtonConfig{Label: "New issue"}),
@@ -502,11 +563,13 @@ func TestPageHeaderBadgeKeepsHeadingNameAndActionsSeparate(t *testing.T) {
 }
 
 func TestSectionRendersHeadingDescriptionBody(t *testing.T) {
+	t.Parallel()
 	h := Section(SectionConfig{Heading: "Settings", Description: "Account-wide"}, render.Text("BODY"))
 	mustContain(t, h, "Settings", "Account-wide", "BODY", `"fui-section__body`)
 }
 
 func TestSectionEyebrowRendersBeforeHeadingAndIsDecorative(t *testing.T) {
+	t.Parallel()
 	h := Section(SectionConfig{Eyebrow: "01 / what it generates", Heading: "One entity call"}, render.Text("BODY"))
 	s := string(h)
 	mustContain(t, h, `"fui-section__eyebrow`, "01 / what it generates", `aria-hidden="true"`)
@@ -516,22 +579,26 @@ func TestSectionEyebrowRendersBeforeHeadingAndIsDecorative(t *testing.T) {
 }
 
 func TestSectionDescriptionHTMLOverridesDescription(t *testing.T) {
+	t.Parallel()
 	h := Section(SectionConfig{Heading: "Forms", Description: "plain", DescriptionHTML: render.Raw(`lede with <code>.gofastr/</code>`)}, render.Text("BODY"))
 	mustContain(t, h, `<code>.gofastr/</code>`)
 	mustNotContain(t, h, ">plain<")
 }
 
 func TestSectionLabelUsedWhenNoHeading(t *testing.T) {
+	t.Parallel()
 	h := Section(SectionConfig{Label: "State of the project"}, render.Text("BODY"))
 	mustContain(t, h, `aria-label="State of the project"`)
 	mustNotContain(t, h, `aria-label="Section"`)
 }
 
 func TestFormFieldRequiresLabelForInput(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { FormField(FormFieldConfig{}) })
 }
 
 func TestFormFieldRequiresInputBuilder(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		fatalIf(t, r == nil, "expected panic on nil Input")
@@ -541,6 +608,7 @@ func TestFormFieldRequiresInputBuilder(t *testing.T) {
 }
 
 func TestFormFieldRequired(t *testing.T) {
+	t.Parallel()
 	h := FormField(FormFieldConfig{
 		Label: "Name", For: "name", Required: true,
 		Input: func(c headless.FieldControl) render.HTML {
@@ -551,6 +619,7 @@ func TestFormFieldRequired(t *testing.T) {
 }
 
 func TestFormFieldErrorSwitchesStyling(t *testing.T) {
+	t.Parallel()
 	h := FormField(FormFieldConfig{
 		Label: "Name", For: "n", Error: "Required field",
 		Help: "Your legal name",
@@ -563,6 +632,7 @@ func TestFormFieldErrorSwitchesStyling(t *testing.T) {
 }
 
 func TestFormFieldHelpRendersWhenNoError(t *testing.T) {
+	t.Parallel()
 	h := FormField(FormFieldConfig{Label: "x", For: "n", Help: "Hint",
 		Input: func(c headless.FieldControl) render.HTML {
 			return Control(ControlConfig{Field: c, Type: "text", Name: "n"})
@@ -571,6 +641,7 @@ func TestFormFieldHelpRendersWhenNoError(t *testing.T) {
 }
 
 func TestFormFieldHelpRendersAlongsideError(t *testing.T) {
+	t.Parallel()
 	h := FormField(FormFieldConfig{
 		Label: "Name", For: "n",
 		Input: func(c headless.FieldControl) render.HTML {
@@ -589,6 +660,7 @@ func TestFormFieldHelpRendersAlongsideError(t *testing.T) {
 }
 
 func TestFormFieldErrorAddsAriaInvalid(t *testing.T) {
+	t.Parallel()
 	h := FormField(FormFieldConfig{
 		Label: "Name", For: "n", Error: "Required",
 		Input: func(c headless.FieldControl) render.HTML {
@@ -600,6 +672,7 @@ func TestFormFieldErrorAddsAriaInvalid(t *testing.T) {
 }
 
 func TestFormFieldHelpAddsAriaDescribedBy(t *testing.T) {
+	t.Parallel()
 	h := FormField(FormFieldConfig{
 		Label: "Name", For: "n", Help: "Use your full name.",
 		Input: func(c headless.FieldControl) render.HTML {
@@ -611,6 +684,7 @@ func TestFormFieldHelpAddsAriaDescribedBy(t *testing.T) {
 }
 
 func TestFormFieldReserveErrorRendersAnEmptyWiredNode(t *testing.T) {
+	t.Parallel()
 	h := FormField(FormFieldConfig{
 		Label: "Token", For: "tok", ReserveError: true,
 		Input: func(c headless.FieldControl) render.HTML {
@@ -626,6 +700,7 @@ func TestFormFieldReserveErrorRendersAnEmptyWiredNode(t *testing.T) {
 }
 
 func TestButtonVariantsRenderClass(t *testing.T) {
+	t.Parallel()
 	for _, v := range []ButtonVariant{ButtonPrimary, ButtonSecondary, ButtonDanger, ButtonGhost} {
 		h := Button(ButtonConfig{Label: "Action", Variant: v})
 		want := "fui-button--" + string(v)
@@ -634,11 +709,13 @@ func TestButtonVariantsRenderClass(t *testing.T) {
 }
 
 func TestButtonDefaultsToPrimary(t *testing.T) {
+	t.Parallel()
 	h := Button(ButtonConfig{Label: "x"})
 	mustContain(t, h, "fui-button--primary")
 }
 
 func TestButtonRejectsUnknownVariant(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		fatalIf(t, r == nil, "Button with unknown Variant should panic")
@@ -650,6 +727,7 @@ func TestButtonRejectsUnknownVariant(t *testing.T) {
 }
 
 func TestButtonDangerEmitsSingleMarker(t *testing.T) {
+	t.Parallel()
 	h := string(Button(ButtonConfig{Label: "Delete", Variant: ButtonDanger}))
 	count := strings.Count(h, "data-cui-comp=")
 	mustTrue(t, count == 1, "Button{Variant: ButtonDanger} should emit exactly 1 data-cui-comp marker, got %d in:\n%s", count, h)
@@ -657,22 +735,27 @@ func TestButtonDangerEmitsSingleMarker(t *testing.T) {
 }
 
 func TestButtonSizeDefaultEmitsNoSizeClass(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, Button(ButtonConfig{Label: "x"}), "fui-button--small", "fui-button--large")
 }
 
 func TestButtonSizeSmallEmitsSmallClass(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Button(ButtonConfig{Label: "x", Size: ButtonSizeSmall}), "fui-button--small")
 }
 
 func TestButtonSizeLargeEmitsLargeClass(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Button(ButtonConfig{Label: "x", Size: ButtonSizeLarge}), "fui-button--large")
 }
 
 func TestLinkButtonRendersAnchorWithButtonClass(t *testing.T) {
+	t.Parallel()
 	mustContain(t, LinkButton(LinkButtonConfig{Label: "Get started", Href: "/get-started"}), `<a `, `href="/get-started"`, "fui-button fui-button--primary", `data-cui-comp="ui-button"`)
 }
 
 func TestLinkButtonExternalAddsTargetAndRel(t *testing.T) {
+	t.Parallel()
 	h := string(LinkButton(LinkButtonConfig{Label: "Repo", Href: "https://github.com/x", External: true}))
 	mustContainS(t, h, `target="_blank"`, `rel="noopener noreferrer"`)
 	smuggled := string(LinkButton(LinkButtonConfig{Label: "Repo", Href: "https://github.com/x", External: true, ExtraAttrs: html.Attrs{"TARGET": "_self", "REL": "opener"}}))
@@ -683,6 +766,7 @@ func TestLinkButtonExternalAddsTargetAndRel(t *testing.T) {
 }
 
 func TestLinkButtonRefusesUnsafeSchemes(t *testing.T) {
+	t.Parallel()
 	bad := []string{
 		"javascript:alert(1)", "  javascript:alert(1)", "JaVaScRiPt:alert(1)", "vbscript:msg", "data:text/html,<script>alert(1)</script>",
 		"data:image/png;base64,xx", "data:application/javascript,alert(1)", "//evil.example/x", `/\evil.example/x`, "/\t/evil.example/x",
@@ -711,6 +795,7 @@ func TestLinkButtonRefusesUnsafeSchemes(t *testing.T) {
 }
 
 func TestLinkButtonRequiresHref(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("LinkButton with empty Href should panic")
@@ -720,6 +805,7 @@ func TestLinkButtonRequiresHref(t *testing.T) {
 }
 
 func TestButtonRejectsUnknownSize(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		fatalIf(t, r == nil, "Button with unknown Size should panic")
@@ -730,6 +816,7 @@ func TestButtonRejectsUnknownSize(t *testing.T) {
 }
 
 func TestStatusBadgeVariantsRenderClass(t *testing.T) {
+	t.Parallel()
 	for _, v := range []StatusVariant{StatusSuccess, StatusWarning, StatusDanger, StatusInfo, StatusNeutral} {
 		h := StatusBadge(StatusBadgeConfig{Label: "x", Variant: v})
 		want := ` fui-badge--` + string(v) + `"` // boundary: follows the base class
@@ -738,11 +825,13 @@ func TestStatusBadgeVariantsRenderClass(t *testing.T) {
 }
 
 func TestStatusBadgeDefaultsToNeutral(t *testing.T) {
+	t.Parallel()
 	h := StatusBadge(StatusBadgeConfig{Label: "x"})
 	mustContain(t, h, ` fui-badge--neutral"`)
 }
 
 func TestStatusBadgeRejectsUnknownVariant(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Errorf("expected panic for unknown StatusBadge Variant, got none")
@@ -752,11 +841,13 @@ func TestStatusBadgeRejectsUnknownVariant(t *testing.T) {
 }
 
 func TestEmptyStateRendersTitleDescriptionAction(t *testing.T) {
+	t.Parallel()
 	h := EmptyState(EmptyStateConfig{Title: "No customers yet", Description: "Invite your first.", Action: render.Text("INVITE_BUTTON")})
 	mustContain(t, h, "No customers yet", "Invite your first.", "INVITE_BUTTON", `"fui-empty-state__action`)
 }
 
 func TestEmptyStateHeadingLevel(t *testing.T) {
+	t.Parallel()
 	mustContainS(t, string(EmptyState(EmptyStateConfig{Title: "x"})), "<h3")
 	if h := string(EmptyState(EmptyStateConfig{Title: "x", HeadingLevel: 2})); !strings.Contains(h, "<h2") {
 		t.Fatalf("HeadingLevel: 2 should render <h2>; got %s", h)
@@ -764,6 +855,7 @@ func TestEmptyStateHeadingLevel(t *testing.T) {
 }
 
 func TestEmptyStateCompact(t *testing.T) {
+	t.Parallel()
 	h := string(EmptyState(EmptyStateConfig{Title: "x", Compact: true, Class: "mine"}))
 	mustContainS(t, h, `class="fui-empty-state fui-empty-state--compact mine"`)
 	mustNotContainS(t, string(EmptyState(EmptyStateConfig{Title: "x"})), "--compact")
@@ -771,12 +863,14 @@ func TestEmptyStateCompact(t *testing.T) {
 }
 
 func TestCalloutCSSAvoidsSideStripe(t *testing.T) {
+	t.Parallel()
 	css := calloutCSS(style.Theme{})
 	mustNotContainS(t, css, "border-inline-start-width", "border-inline-start-color", "border-left-width", "border-left:")
 	mustContainS(t, css, "--ui-callout-accent", "::before", "--ui-callout-icon")
 }
 
 func TestCalloutRejectsUnknownVariant(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Errorf("expected panic for unknown Callout Variant, got none")
@@ -786,6 +880,7 @@ func TestCalloutRejectsUnknownVariant(t *testing.T) {
 }
 
 func TestCalloutRoleSwitchesForAlerts(t *testing.T) {
+	t.Parallel()
 	for _, v := range []StatusVariant{StatusDanger, StatusWarning} {
 		h := Callout(CalloutConfig{Title: "x", Variant: v}, render.Text("body"))
 		mustContain(t, h, `role="alert"`)
@@ -803,15 +898,18 @@ func TestCalloutRoleSwitchesForAlerts(t *testing.T) {
 	mustContain(t, h, "fui-callout--info")
 }
 func TestStatCardRequiresLabelAndValue(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { StatCard(StatCardConfig{Label: "x"}) })
 }
 
 func TestStatCardTrendDirection(t *testing.T) {
+	t.Parallel()
 	h := StatCard(StatCardConfig{Label: "Revenue", Value: "$12.4k", Trend: "+8%", Direction: TrendUp})
 	mustContain(t, h, ` fui-stat-card__trend--up"`, `data-direction="up"`)
 }
 
 func TestStatCardLinksLabelAndHoldsAction(t *testing.T) {
+	t.Parallel()
 	h := StatCard(StatCardConfig{Label: "Invoices", Value: "75", Href: "/admin/entities/invoices",
 		Icon: "receipt", Action: LinkButton(LinkButtonConfig{Label: "New", Href: "/admin/entities/invoices/create"})})
 	mustContain(t, h, `<a class="fui-stat-card__link" href="/admin/entities/invoices">Invoices</a>`, `<span aria-hidden="true" class="fui-stat-card__icon">`, `href="/admin/entities/invoices/create"`)
@@ -822,20 +920,24 @@ func TestStatCardLinksLabelAndHoldsAction(t *testing.T) {
 }
 
 func TestStatCardRefusesUnsafeHref(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { StatCard(StatCardConfig{Label: "x", Value: "1", Href: "javascript:alert(1)"}) })
 }
 
 func TestAvatarFallsBackToInitials(t *testing.T) {
+	t.Parallel()
 	h := Avatar(AvatarConfig{Name: "Donald Murillo"})
 	mustContain(t, h, "DM", "fui-avatar__initials")
 }
 
 func TestAvatarUsesImageWhenSrcSet(t *testing.T) {
+	t.Parallel()
 	h := Avatar(AvatarConfig{Name: "Alice", Src: "/avatars/alice.png"})
 	mustContain(t, h, `src="/avatars/alice.png"`, `alt="Alice"`)
 }
 
 func TestAvatarSizeVariantClass(t *testing.T) {
+	t.Parallel()
 	cases := map[AvatarSize]string{AvatarSm: "fui-avatar--sm", AvatarLg: "fui-avatar--lg", AvatarXl: "fui-avatar--xl"}
 	for size, want := range cases {
 		h := Avatar(AvatarConfig{Name: "x", Size: size})
@@ -846,6 +948,7 @@ func TestAvatarSizeVariantClass(t *testing.T) {
 }
 
 func TestInitialsHelper(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{"Donald Murillo": "DM", "alice": "A", "three name foo": "TF", "": ""}
 	for in, want := range cases {
 		got := initials(in)
@@ -854,11 +957,13 @@ func TestInitialsHelper(t *testing.T) {
 }
 
 func TestPageHeaderExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := PageHeader(PageHeaderConfig{Title: "x", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "PageHeader root")
 }
 
 func TestSectionExtraAttrsOnEveryRootShape(t *testing.T) {
+	t.Parallel()
 	extra := map[string]string{"data-test": "hook"}
 	for _, h := range map[string]render.HTML{
 		"heading": Section(SectionConfig{Heading: "x", ExtraAttrs: extra}, render.Text("b")),
@@ -869,6 +974,7 @@ func TestSectionExtraAttrsOnEveryRootShape(t *testing.T) {
 	}
 }
 func TestFormFieldExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := FormField(FormFieldConfig{
 		Label: "Name", For: "f",
 		Input: func(c headless.FieldControl) render.HTML {
@@ -881,6 +987,7 @@ func TestFormFieldExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestFormSectionExtraAttrsOnEveryRootShape(t *testing.T) {
+	t.Parallel()
 	extra := map[string]string{"data-test": "hook"}
 	for _, h := range map[string]render.HTML{
 		"div":      FormSection(FormSectionConfig{ExtraAttrs: extra}, render.Text("f")),
@@ -892,6 +999,7 @@ func TestFormSectionExtraAttrsOnEveryRootShape(t *testing.T) {
 }
 
 func TestFormSectionLegendCarriesTheSheetHeadingClass(t *testing.T) {
+	t.Parallel()
 	h := FormSection(FormSectionConfig{Heading: "Access"}, render.Text("f"))
 	mustContain(t, h, `<legend class="fui-form-section__heading" data-cui-internal="">`)
 	css := sheetCSS(&formSectionStyle)
@@ -899,20 +1007,24 @@ func TestFormSectionLegendCarriesTheSheetHeadingClass(t *testing.T) {
 }
 
 func TestStatusBadgeExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := StatusBadge(StatusBadgeConfig{Label: "ok", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "StatusBadge root")
 }
 
 func TestEmptyStateExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := EmptyState(EmptyStateConfig{Title: "No items", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "EmptyState root")
 }
 
 func TestStatCardExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := StatCard(StatCardConfig{Label: "l", Value: "1", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "StatCard root")
 }
 func TestCalloutExtraAttrsOnEveryRootShape(t *testing.T) {
+	t.Parallel()
 	extra := map[string]string{"data-test": "hook"}
 	for _, h := range map[string]render.HTML{
 		"titled":   Callout(CalloutConfig{Title: "t", ExtraAttrs: extra}, render.Text("b")),
@@ -925,6 +1037,7 @@ func TestCalloutExtraAttrsOnEveryRootShape(t *testing.T) {
 }
 
 func TestCodeBlockExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := CodeBlock(CodeBlockConfig{Code: "x", Language: "go", ExtraAttrs: map[string]string{"tabindex": "9", "ARIA-LABEL": "evil", "data-cui-comp": "spoof"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustNotContainS(t, root, `tabindex="9"`, `evil`, `spoof`)
@@ -932,12 +1045,14 @@ func TestCodeBlockExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestSkipLinkExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := SkipLink(SkipLinkConfig{ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
 }
 
 func TestSkipLinkTrimsHashAndFocusVisibleCSS(t *testing.T) {
+	t.Parallel()
 	h := string(SkipLink(SkipLinkConfig{Target: "#article body"}))
 	mustContainS(t, h, `href="#article%20body"`)
 	css := sheetCSS(&skipLinkStyle)
@@ -945,6 +1060,7 @@ func TestSkipLinkTrimsHashAndFocusVisibleCSS(t *testing.T) {
 }
 
 func TestButtonExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := Button(ButtonConfig{Label: "Save", ExtraAttrs: map[string]string{"data-test": "hook", "type": "evil", "Class": "evil", "aria-label": "evil"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`, `type="button"`)
@@ -953,6 +1069,7 @@ func TestButtonExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestButtonDisabled(t *testing.T) {
+	t.Parallel()
 	h := string(Button(ButtonConfig{Label: "Save", Disabled: true}))
 	mustContainS(t, h, "disabled")
 	plain := string(Button(ButtonConfig{Label: "Save"}))
@@ -973,6 +1090,7 @@ func TestButtonDisabled(t *testing.T) {
 }
 
 func TestButtonRoutesWiringThroughTheActionSeam(t *testing.T) {
+	t.Parallel()
 	h := string(Button(ButtonConfig{Label: "Edit", ExtraAttrs: html.Attrs{
 		"data-cui-open": "user-edit", "data-cui-deeplink": "user_id=42", "data-cui-prefetch": "menu",
 		"data-cui-signal-inc": "count:1", "data-hui-pane-open-control": "secondary", "data-cui-confirm": "Sure?", "data-site-ping": "1",
@@ -987,6 +1105,7 @@ func TestButtonRoutesWiringThroughTheActionSeam(t *testing.T) {
 }
 
 func TestButtonPanicsOnAWiringKeyOutsideTheVocabulary(t *testing.T) {
+	t.Parallel()
 	for _, k := range []string{"data-cui-comp", "data-cui-optimistic-endpoint", "data-cui-toggle-group", "data-cui-anything-else"} {
 		func() {
 			defer func() {
@@ -1003,6 +1122,7 @@ func TestButtonPanicsOnAWiringKeyOutsideTheVocabulary(t *testing.T) {
 }
 
 func TestLinkButtonWiringVocabulary(t *testing.T) {
+	t.Parallel()
 	h := string(LinkButton(LinkButtonConfig{Label: "Docs", Href: "/docs", ExtraAttrs: html.Attrs{
 		"data-cui-push-state": "/docs", "data-cui-prefetch": "menu",
 		"data-cui-open": "help", "data-cui-ctx": "release",
@@ -1014,6 +1134,7 @@ func TestLinkButtonWiringVocabulary(t *testing.T) {
 }
 
 func TestButtonAriaLabelOverridesVisibleLabel(t *testing.T) {
+	t.Parallel()
 	h := string(Button(ButtonConfig{Label: "Revoke", AriaLabel: "Revoke admin from Alice", ExtraAttrs: map[string]string{"aria-label": "ignored"}}))
 	root := h[:strings.Index(h, ">")+1]
 	mustContainS(t, root, `aria-label="Revoke admin from Alice"`)
@@ -1022,12 +1143,14 @@ func TestButtonAriaLabelOverridesVisibleLabel(t *testing.T) {
 }
 
 func TestButtonExtraAttrsCarriesWiring(t *testing.T) {
+	t.Parallel()
 	h := Button(ButtonConfig{Label: "Delete", ExtraAttrs: map[string]string{"data-cui-rpc": "/api/items/42", "data-cui-rpc-method": "DELETE", "data-cui-confirm": "Delete this item?"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-cui-rpc="/api/items/42"`, `data-cui-rpc-method="DELETE"`, `data-cui-confirm="Delete this item?"`)
 }
 
 func TestLinkButtonExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := LinkButton(LinkButtonConfig{Label: "Go", Href: "/real", ExtraAttrs: map[string]string{"data-test": "hook", "href": "javascript:alert(1)", "Class": "evil"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`, `href="/real"`)
@@ -1035,6 +1158,7 @@ func TestLinkButtonExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestLinkButtonExternalDropsCaseVariantTargetRel(t *testing.T) {
+	t.Parallel()
 	h := LinkButton(LinkButtonConfig{Label: "Docs", Href: "https://example.com", External: true, ExtraAttrs: map[string]string{"TARGET": "evil", "REL": "evil"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustNotContainS(t, root, "evil")
@@ -1042,6 +1166,7 @@ func TestLinkButtonExternalDropsCaseVariantTargetRel(t *testing.T) {
 }
 
 func TestLinkButtonExternalOwnsTargetAndRel(t *testing.T) {
+	t.Parallel()
 	h := LinkButton(LinkButtonConfig{Label: "Docs", Href: "https://example.com", External: true, ExtraAttrs: map[string]string{"target": "evil", "rel": "evil"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `target="_blank"`, `rel="noopener noreferrer"`)
@@ -1049,6 +1174,7 @@ func TestLinkButtonExternalOwnsTargetAndRel(t *testing.T) {
 }
 
 func TestButtonExtraAttrsRefuseTwoSpellings(t *testing.T) {
+	t.Parallel()
 	for _, attrs := range []html.Attrs{{"data-cui-open": "a", "DATA-CUI-OPEN": "b"}, {"data-test": "a", "Data-Test": "b"}} {
 		func() {
 			defer func() {
@@ -1060,6 +1186,7 @@ func TestButtonExtraAttrsRefuseTwoSpellings(t *testing.T) {
 }
 
 func TestFormSectionIDRootsTheDescriptionID(t *testing.T) {
+	t.Parallel()
 	a := string(FormSection(FormSectionConfig{Heading: "Access", Description: "Who may sign in."}))
 	b := string(FormSection(FormSectionConfig{Heading: "Access", Description: "Who may sign in.", ID: "access-2"}))
 	mustContainS(t, a, `id="fieldset-access-desc"`, `aria-describedby="fieldset-access-desc"`)
@@ -1069,10 +1196,12 @@ func TestFormSectionIDRootsTheDescriptionID(t *testing.T) {
 }
 
 func TestEmptyStateAppliesClassOnTheRoot(t *testing.T) {
+	t.Parallel()
 	mustContain(t, EmptyState(EmptyStateConfig{Title: "No apps", Class: "hero"}), `class="fui-empty-state hero"`)
 }
 
 func TestSectionBandStepsHeadingUp(t *testing.T) {
+	t.Parallel()
 	h := string(Section(SectionConfig{Heading: "Setup", Band: true}))
 	mustClass(t, h, "fui-section--band")
 	mustNotClass(t, string(Section(SectionConfig{Heading: "Setup"})), "fui-section--band")
@@ -1081,6 +1210,7 @@ func TestSectionBandStepsHeadingUp(t *testing.T) {
 }
 
 func TestFullscreenStructureAndOptions(t *testing.T) {
+	t.Parallel()
 	h := string(Fullscreen(FullscreenConfig{
 		ID: "fs-demo", Title: "Workbench studio", TriggerLabel: "Launch fullscreen", CloseLabel: "Close preview", Padded: true,
 		Class:      "extra-cls",
@@ -1094,34 +1224,41 @@ func TestFullscreenStructureAndOptions(t *testing.T) {
 }
 
 func TestFullscreenTriggerOnlyHidesInlineSlot(t *testing.T) {
+	t.Parallel()
 	h := string(Fullscreen(FullscreenConfig{Title: "Launch shell", TriggerOnly: true}, render.Text("Inside dialog")))
 	mustContainS(t, h, `fui-fullscreen--trigger-only`, `data-hui-fullscreen-slot=""`, `hidden=""`)
 }
 
 func TestGalleryRequiresItems(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { Gallery(GalleryConfig{}) })
 }
 
 func TestGalleryItemRequiresAlt(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { Gallery(GalleryConfig{Items: []GalleryItem{{Src: "/a.jpg"}}}) })
 }
 
 func TestGalleryRendersUlOfLis(t *testing.T) {
+	t.Parallel()
 	h := string(Gallery(GalleryConfig{Items: []GalleryItem{{Src: "/a.jpg", Alt: "A"}, {Src: "/b.jpg", Alt: "B"}, {Src: "/c.jpg", Alt: "C"}}}))
 	mustContainS(t, h, "<ul ")
 	mustCount(t, h, "<li ", 3)
 }
 
 func TestGalleryDefaultAnchorIsExternal(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Gallery(GalleryConfig{Items: []GalleryItem{{Src: "/full.jpg", Alt: "F"}}}), `href="/full.jpg"`, `target="_blank"`, `rel="noopener"`)
 }
 
 func TestGalleryLightboxModeEmitsTriggerAttrs(t *testing.T) {
+	t.Parallel()
 	h := string(Gallery(GalleryConfig{ID: "photos", Lightbox: "photo-viewer", Items: []GalleryItem{{Src: "/a.jpg", Alt: "A", Caption: "First"}}}))
 	mustContainS(t, h, `data-cui-open="photo-viewer"`, "data-cui-deeplink=", "caption=First", `data-fui-lightbox-group="photos"`)
 }
 
 func TestGalleryHrefFnOverridesDefault(t *testing.T) {
+	t.Parallel()
 	h := string(Gallery(GalleryConfig{
 		Items:  []GalleryItem{{Src: "/a.jpg", Alt: "A"}},
 		HrefFn: func(i int, it GalleryItem) string { return "/detail/" + it.Alt },
@@ -1130,38 +1267,46 @@ func TestGalleryHrefFnOverridesDefault(t *testing.T) {
 }
 
 func TestGalleryStripVariantClass(t *testing.T) {
+	t.Parallel()
 	mustClass(t, string(Gallery(GalleryConfig{Variant: GalleryStrip, Items: []GalleryItem{{Src: "/a.jpg", Alt: "A"}}})), "fui-gallery--strip")
 }
 
 func TestGalleryMasonryVariantClass(t *testing.T) {
+	t.Parallel()
 	mustClass(t, string(Gallery(GalleryConfig{Variant: GalleryMasonry, Items: []GalleryItem{{Src: "/a.jpg", Alt: "A"}}})), "fui-gallery--masonry")
 }
 
 func TestGalleryColumnsClassClampedTo12(t *testing.T) {
+	t.Parallel()
 	mustClass(t, string(Gallery(GalleryConfig{Columns: 24, Items: []GalleryItem{{Src: "/a.jpg", Alt: "A"}}})), "fui-gallery--cols-12")
 }
 
 func TestGalleryCaptionOverlayClass(t *testing.T) {
+	t.Parallel()
 	mustClass(t, string(Gallery(GalleryConfig{CaptionMode: GalleryCaptionOverlay, Items: []GalleryItem{{Src: "/a.jpg", Alt: "A", Caption: "C"}}})), "fui-gallery--cap-overlay")
 }
 
 func TestGalleryCaptionOffSkipsFigcaption(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, Gallery(GalleryConfig{CaptionMode: GalleryCaptionOff, Items: []GalleryItem{{Src: "/a.jpg", Alt: "A", Caption: "C"}}}), "<figcaption")
 }
 
 func TestGalleryRejectsUnknownVariant(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() {
 		Gallery(GalleryConfig{Variant: GalleryVariant("bogus"), Items: []GalleryItem{{Src: "/a.jpg", Alt: "A"}}})
 	})
 }
 
 func TestGalleryColumnsAreResponsiveMaximum(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&galleryStyle)
 	mustNotContainS(t, css, "repeat(var(--_gallery-cols), 1fr)")
 	mustContainS(t, css, "--ui-gallery-min", "repeat(auto-fill", "var(--_gallery-cols) - 1) * var(--_gallery-gap)", "column-width: var(--_gallery-min)")
 }
 
 func TestGalleryExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := Gallery(GalleryConfig{
 		Label:      "Trips",
 		Items:      []GalleryItem{{Src: "/a.jpg", Alt: "A trip"}},
@@ -1186,6 +1331,7 @@ func highlightJoined(code, lang string) string {
 }
 
 func TestHighlightGoClassifiesTokens(t *testing.T) {
+	t.Parallel()
 	src := "package main\n\ntype Pong struct {\n\tStatus string `json:\"status\"`\n}\n\n" +
 		"func h(req *http.Request, fs []schema.Field) error {\n" +
 		"\t// a comment with \"quotes\"\n" +
@@ -1212,6 +1358,7 @@ func TestHighlightGoClassifiesTokens(t *testing.T) {
 }
 
 func TestHighlightJSONAndYAMLKeys(t *testing.T) {
+	t.Parallel()
 	j := highlightJoined(`{"name": "gofastr", "ok": true, "n": 3}`, "json")
 	mustContainS(t, j, spanOf("tk-fn", "&quot;name&quot;"), spanOf("tk-str", "&quot;gofastr&quot;"), spanOf("tk-kw", "true"), spanOf("tk-num", "3"))
 
@@ -1221,6 +1368,7 @@ func TestHighlightJSONAndYAMLKeys(t *testing.T) {
 }
 
 func TestHighlightShellSQLAndJS(t *testing.T) {
+	t.Parallel()
 	sh := highlightJoined("$ go install ./cmd/gofastr # build\nmake test | tee out.log\n", "bash")
 	mustContainS(t, sh, spanOf("tk-fn", "go"), spanOf("tk-fn", "make"), spanOf("tk-fn", "tee"), spanOf("tk-com", "# build"))
 	mustNotContainS(t, sh, spanOf("tk-fn", "install"))
@@ -1242,6 +1390,7 @@ func TestHighlightShellSQLAndJS(t *testing.T) {
 }
 
 func TestHighlightPlainAndEscaping(t *testing.T) {
+	t.Parallel()
 	got := HighlightLines("<b>&\n", "text")
 	if len(got) != 1 || string(got[0]) != "&lt;b&gt;&amp;" {
 		t.Fatalf("plain text should be escaped and untokenized, got %q", got)
@@ -1251,6 +1400,7 @@ func TestHighlightPlainAndEscaping(t *testing.T) {
 }
 
 func TestIcon_BuiltInsRegistered(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{
 		"check", "close", "menu", "search", "chevron-up", "chevron-down",
 		"chevron-left", "chevron-right",
@@ -1265,6 +1415,7 @@ func TestIcon_BuiltInsRegistered(t *testing.T) {
 }
 
 func TestIcon_RendersInlineSVG(t *testing.T) {
+	t.Parallel()
 	got := string(Icon("check", IconConfig{}))
 	mustContainS(t, got, "<svg")
 	if !strings.Contains(got, `stroke="currentColor"`) && !strings.Contains(got, `fill="currentColor"`) {
@@ -1274,36 +1425,43 @@ func TestIcon_RendersInlineSVG(t *testing.T) {
 }
 
 func TestIcon_DefaultIsAriaHidden(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Icon("check", IconConfig{}), `aria-hidden="true"`)
 }
 
 func TestIcon_AriaLabelSetsRoleImg(t *testing.T) {
+	t.Parallel()
 	got := string(Icon("check", IconConfig{AriaLabel: "Saved"}))
 	mustContainS(t, got, `role="img"`, `aria-label="Saved"`)
 	mustNotContainS(t, got, `aria-hidden="true"`)
 }
 
 func TestIcon_SizeOverridesDefault(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Icon("check", IconConfig{Size: "1.25rem"}), `width="1.25rem"`, `height="1.25rem"`)
 }
 
 func TestIcon_CustomClass(t *testing.T) {
+	t.Parallel()
 	got := string(Icon("check", IconConfig{Class: "my-icon"}))
 	failIf(t, !classTokenPresent(got, "fui-icon") || !classTokenPresent(got, "my-icon"), "expected base + custom class, got: %s", got)
 }
 
 func TestIcon_UnknownNameRendersEmpty(t *testing.T) {
+	t.Parallel()
 	got := string(Icon("does-not-exist", IconConfig{}))
 	mustTrue(t, got == "", "expected empty render for unknown icon, got: %s", got)
 }
 
 func TestRegisterIcon_AddsCustomIcon(t *testing.T) {
+	t.Parallel()
 	RegisterIcon("test-square", `<rect x="2" y="2" width="20" height="20" stroke="currentColor" stroke-width="2"/>`)
 	fatalIf(t, !IconRegistered("test-square"), "expected test-square to be registered")
 	mustContain(t, Icon("test-square", IconConfig{}), "<rect")
 }
 
 func TestIconExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := Icon("check", IconConfig{ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
@@ -1335,6 +1493,7 @@ func TestIconBuiltinOverrideKeepsAliasIndependent(t *testing.T) {
 }
 
 func TestPlaceholderStoredIsPainted(t *testing.T) {
+	t.Parallel()
 	for _, c := range []string{
 		"data:image/png;base64,AAAA", "DATA:image/webp,AAAA", "data:image/svg+xml;base64,AAAA",
 		"data:text/html,<b>", " data:image/png,AAAA", "data:image/png,%0d%0aX", `data:image/png,a\b`,
@@ -1349,11 +1508,13 @@ func TestPlaceholderStoredIsPainted(t *testing.T) {
 const testPlaceholder = "data:image/jpeg;base64,/9j/4AAQSkZJRg=="
 
 func TestOptimizedImagePlaceholderPaints(t *testing.T) {
+	t.Parallel()
 	out := string(OptimizedImage(OptimizedImageConfig{Src: "/hero.jpg", Alt: "Hero", Width: 800, Height: 600, Placeholder: testPlaceholder}))
 	assertPlaceholderPainted(t, out)
 }
 
 func TestPipelineImagePlaceholderPaints(t *testing.T) {
+	t.Parallel()
 	out := string(PipelineImage(PipelineImageConfig{
 		Fallback: "/hero.jpg", Alt: "Hero", Width: 800, Height: 600,
 		Sources:     []PipelineSource{{URL: "/hero.webp", Width: 800, Type: "image/webp"}},
@@ -1372,6 +1533,7 @@ func assertPlaceholderPainted(t *testing.T, out string) {
 }
 
 func TestPlaceholderIsNotLazyOrAsync(t *testing.T) {
+	t.Parallel()
 	out := string(OptimizedImage(OptimizedImageConfig{Src: "/hero.jpg", Alt: "Hero", Width: 800, Height: 600, Placeholder: testPlaceholder}))
 	start := classTokenIndex(out, "fui-image__lqip")
 	fatalIf(t, start < 0, "no placeholder element rendered: %s", out)
@@ -1409,17 +1571,20 @@ func TestBadPlaceholderDegradesSilently(t *testing.T) {
 }
 
 func TestNoPlaceholderMeansNoExtraElement(t *testing.T) {
+	t.Parallel()
 	out := string(OptimizedImage(OptimizedImageConfig{Src: "/hero.jpg", Alt: "Hero", Width: 8, Height: 6}))
 	failIf(t, classTokenPresent(out, "fui-image__lqip") || classTokenPresent(out, "placeheld"), "unexpected placeholder markup: %s", out)
 }
 
 func TestPipelineImageSanitizesFallback(t *testing.T) {
+	t.Parallel()
 	out := string(PipelineImage(PipelineImageConfig{Fallback: "javascript:alert(1)", Alt: "x", Width: 8, Height: 6}))
 	mustNotContainS(t, out, "javascript:")
 	mustContainS(t, out, "/__gofastr/blank.png")
 }
 
 func TestPipelineImageSanitizesSources(t *testing.T) {
+	t.Parallel()
 	out := string(PipelineImage(PipelineImageConfig{
 		Fallback: "/ok.jpg", Alt: "x", Width: 8, Height: 6,
 		Sources: []PipelineSource{{URL: "javascript:alert(1)", Width: 320, Type: "image/webp"}, {URL: "/good.webp", Width: 640, Type: "image/webp"}},
@@ -1429,12 +1594,14 @@ func TestPipelineImageSanitizesSources(t *testing.T) {
 }
 
 func TestOptimizedImageEscapesSrcsetCommas(t *testing.T) {
+	t.Parallel()
 	out := string(OptimizedImage(OptimizedImageConfig{Src: "/a.jpg", Alt: "x", Width: 8, Height: 6, Sources: []ImageSource{{URL: "/img/a,b.jpg", Width: 320}}}))
 	mustNotContainS(t, out, "a,b.jpg")
 	mustContainS(t, out, "a%2Cb.jpg")
 }
 
 func TestImageSrcAcceptsRasterDataURL(t *testing.T) {
+	t.Parallel()
 	t.Run("OptimizedImage", func(t *testing.T) {
 		out := string(OptimizedImage(OptimizedImageConfig{Src: testPlaceholder, Alt: "Generated", Width: 20, Height: 20}))
 		mustNotContainS(t, out, "/__gofastr/blank.png")
@@ -1451,55 +1618,66 @@ func TestImageSrcAcceptsRasterDataURL(t *testing.T) {
 }
 
 func TestImageSrcRejectsNonRasterDataURL(t *testing.T) {
+	t.Parallel()
 	out := string(OptimizedImage(OptimizedImageConfig{Src: "data:text/html,<script>alert(1)</script>", Alt: "x", Width: 8, Height: 6}))
 	mustNotContainS(t, out, "text/html")
 	mustContainS(t, out, "/__gofastr/blank.png")
 }
 
 func TestGalleryThumbAcceptsRasterDataURL(t *testing.T) {
+	t.Parallel()
 	out := string(Gallery(GalleryConfig{Items: []GalleryItem{{Src: "/full.jpg", Thumb: testPlaceholder, Alt: "Generated"}}}))
 	mustNotContainS(t, out, "/__gofastr/blank.png")
 	mustContainS(t, out, testPlaceholder)
 }
 
 func TestGalleryThumbRejectsUnsafeScheme(t *testing.T) {
+	t.Parallel()
 	out := string(Gallery(GalleryConfig{Items: []GalleryItem{{Src: "/full.jpg", Thumb: "javascript:alert(1)", Alt: "x"}}}))
 	mustNotContainS(t, out, "javascript:")
 	mustContainS(t, out, "/__gofastr/blank.png")
 }
 
 func TestAvatarAcceptsRasterDataURL(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Avatar(AvatarConfig{Name: "Ada Lovelace", Src: testPlaceholder}), testPlaceholder)
 }
 
 func TestOptimizedImageRequiresSrc(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { OptimizedImage(OptimizedImageConfig{Alt: "x", Width: 1, Height: 1}) })
 }
 
 func TestOptimizedImageRequiresAlt(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { OptimizedImage(OptimizedImageConfig{Src: "/x.png", Width: 1, Height: 1}) })
 }
 
 func TestOptimizedImageRequiresWidthAndHeight(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { OptimizedImage(OptimizedImageConfig{Src: "/x.png", Alt: "x"}) })
 }
 
 func TestOptimizedImageEmitsLazyLoadingByDefault(t *testing.T) {
+	t.Parallel()
 	h := OptimizedImage(OptimizedImageConfig{Src: "/x.png", Alt: "x", Width: 100, Height: 50})
 	mustContain(t, h, `loading="lazy"`, `decoding="async"`, `width="100"`, `height="50"`)
 }
 
 func TestOptimizedImageEagerLoading(t *testing.T) {
+	t.Parallel()
 	h := OptimizedImage(OptimizedImageConfig{Src: "/x.png", Alt: "x", Width: 1, Height: 1, Eager: true})
 	mustContain(t, h, `loading="eager"`)
 }
 
 func TestOptimizedImageHighPriority(t *testing.T) {
+	t.Parallel()
 	h := OptimizedImage(OptimizedImageConfig{Src: "/x.png", Alt: "x", Width: 1, Height: 1, HighPriority: true})
 	mustContain(t, h, `fetchpriority="high"`)
 }
 
 func TestOptimizedImagePictureWithSrcset(t *testing.T) {
+	t.Parallel()
 	h := OptimizedImage(OptimizedImageConfig{
 		Src: "/x@1x.png", Alt: "x", Width: 200, Height: 100,
 		Sources: []ImageSource{{URL: "/x@1x.png", Width: 200}, {URL: "/x@2x.png", Width: 400}},
@@ -1508,6 +1686,7 @@ func TestOptimizedImagePictureWithSrcset(t *testing.T) {
 }
 
 func TestOptimizedImageCustomSizes(t *testing.T) {
+	t.Parallel()
 	h := OptimizedImage(OptimizedImageConfig{
 		Src: "/a.png", Alt: "x", Width: 1, Height: 1,
 		Sources: []ImageSource{{URL: "/a.png", Width: 200}},
@@ -1517,16 +1696,19 @@ func TestOptimizedImageCustomSizes(t *testing.T) {
 }
 
 func TestOptimizedImageAspectAndFitClasses(t *testing.T) {
+	t.Parallel()
 	h := OptimizedImage(OptimizedImageConfig{Src: "/a.png", Alt: "x", Width: 1, Height: 1, Aspect: ImageAspect16x9, Fit: ImageFitContain, Rounded: true})
 	mustContain(t, h, "fui-image--aspect-16-9", "fui-image--fit-contain", "fui-image--rounded")
 }
 
 func TestOptimizedImageDecorativeAllowsEmptyAlt(t *testing.T) {
+	t.Parallel()
 	h := OptimizedImage(OptimizedImageConfig{Src: "/a.png", Alt: "", Width: 1, Height: 1, Class: "fui-image--decorative"})
 	mustContain(t, h, `alt=""`)
 }
 
 func TestOptimizedImageExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	extra := map[string]string{"data-test": "hook"}
 	for _, h := range map[string]render.HTML{
 		"single":  OptimizedImage(OptimizedImageConfig{Src: "/a.png", Alt: "a", Width: 1, Height: 1, ExtraAttrs: extra}),
@@ -1538,6 +1720,7 @@ func TestOptimizedImageExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestImageHighPriorityLoadsEagerly(t *testing.T) {
+	t.Parallel()
 	for name, h := range map[string]render.HTML{
 		"optimized": OptimizedImage(OptimizedImageConfig{Src: "/x.png", Alt: "x", Width: 1, Height: 1, HighPriority: true}),
 		"pipeline":  PipelineImage(PipelineImageConfig{Fallback: "/x.png", Alt: "x", Width: 1, Height: 1, HighPriority: true}),
@@ -1550,6 +1733,7 @@ func TestImageHighPriorityLoadsEagerly(t *testing.T) {
 }
 
 func TestImageLowPriority(t *testing.T) {
+	t.Parallel()
 	for name, h := range map[string]render.HTML{
 		"optimized": OptimizedImage(OptimizedImageConfig{Src: "/x.png", Alt: "x", Width: 1, Height: 1, LowPriority: true}),
 		"pipeline":  PipelineImage(PipelineImageConfig{Fallback: "/x.png", Alt: "x", Width: 1, Height: 1, LowPriority: true}),
@@ -1561,6 +1745,7 @@ func TestImageLowPriority(t *testing.T) {
 }
 
 func TestAvatarImageHasDimensions(t *testing.T) {
+	t.Parallel()
 	for size, px := range map[AvatarSize]string{AvatarSm: "24", AvatarMd: "40", AvatarLg: "48", AvatarXl: "64"} {
 		h := Avatar(AvatarConfig{Name: "Ada", Src: "/a.png", Size: size})
 		mustContain(t, h, `width="`+px+`"`, `height="`+px+`"`, `loading="lazy"`)
@@ -1568,14 +1753,17 @@ func TestAvatarImageHasDimensions(t *testing.T) {
 }
 
 func TestInlineCodeEscapesText(t *testing.T) {
+	t.Parallel()
 	mustContain(t, InlineCode(`a < "b"`), `<code`, `data-cui-comp="ui-code"`, `a &lt; &quot;b&quot;`)
 }
 
 func TestInlineCodeDangerTone(t *testing.T) {
+	t.Parallel()
 	mustContain(t, InlineCodeDanger(`smtp: 451 <greylisted>`), `class="fui-code fui-code--danger"`, "&lt;greylisted&gt;")
 }
 
 func TestTabsRendersSignalSetOnButtons(t *testing.T) {
+	t.Parallel()
 	cfg := TabsConfig{SignalName: "activeTab", Tabs: []TabItem{{Label: "First"}, {Label: "Second"}, {Label: "Third"}}}
 	html := Tabs(cfg)
 	for i, _ := range cfg.Tabs {
@@ -1585,6 +1773,7 @@ func TestTabsRendersSignalSetOnButtons(t *testing.T) {
 }
 
 func TestTabsWrapperHasSignalAttr(t *testing.T) {
+	t.Parallel()
 	cfg := TabsConfig{SignalName: "tab", Tabs: []TabItem{{Label: "A"}}}
 	html := Tabs(cfg)
 	mustContain(t, html, `data-cui-signal="tab"`, `data-cui-signal-mode="attr"`, `data-cui-signal-attr="data-active"`, `data-active="0"`)
@@ -1593,12 +1782,14 @@ func TestTabsWrapperHasSignalAttr(t *testing.T) {
 }
 
 func TestTabsRendersAllPanels(t *testing.T) {
+	t.Parallel()
 	cfg := TabsConfig{SignalName: "p", Tabs: []TabItem{{Label: "A", Content: render.Text("Content A")}, {Label: "B", Content: render.Text("Content B")}}}
 	html := Tabs(cfg)
 	mustContain(t, html, "Content A", "Content B", `data-cui-tab-index="0"`, `data-cui-tab-index="1"`)
 }
 
 func TestTabsFirstButtonActive(t *testing.T) {
+	t.Parallel()
 	cfg := TabsConfig{SignalName: "t", Tabs: []TabItem{{Label: "First"}, {Label: "Second"}}}
 	html := Tabs(cfg)
 	mustContain(t, html, `data-active="0"`, `aria-selected="true"`)
@@ -1609,6 +1800,7 @@ func TestTabsFirstButtonActive(t *testing.T) {
 }
 
 func TestTabsActiveHighlightFollowsSignal(t *testing.T) {
+	t.Parallel()
 	css := tabsStyle.Entry().CSSFor(style.Theme{})
 	for i := range 3 {
 		btnRule := fmt.Sprintf(`[data-cui-comp="fui-tabs"][data-active="%d"]>.fui-tabs-nav>.fui-tab[data-cui-tab-index="%d"]`, i, i)
@@ -1618,6 +1810,7 @@ func TestTabsActiveHighlightFollowsSignal(t *testing.T) {
 }
 
 func TestTabsPanelRuleCoversManyTabs(t *testing.T) {
+	t.Parallel()
 	css := tabsStyle.Entry().CSSFor(style.Theme{})
 	last := tabsMaxPanels - 1
 	rule := fmt.Sprintf(`[data-cui-comp="fui-tabs"][data-active="%d"]>.fui-tabs-nav>.fui-tab[data-cui-tab-index="%d"]`, last, last)
@@ -1625,6 +1818,7 @@ func TestTabsPanelRuleCoversManyTabs(t *testing.T) {
 }
 
 func TestTabsStripScrollsRatherThanWraps(t *testing.T) {
+	t.Parallel()
 	css := tabsStyle.Entry().CSSFor(style.Theme{})
 	i := strings.Index(css, `.fui-tabs-nav{`)
 	fatalIf(t, i < 0, "no tab strip rule:\n%s", css)
@@ -1633,6 +1827,7 @@ func TestTabsStripScrollsRatherThanWraps(t *testing.T) {
 }
 
 func TestTabsRejectsTooManyTabs(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		fatalIf(t, r == nil, "expected panic for too many tabs")
@@ -1646,6 +1841,7 @@ func TestTabsRejectsTooManyTabs(t *testing.T) {
 }
 
 func TestTabsSecondButtonNotActive(t *testing.T) {
+	t.Parallel()
 	cfg := TabsConfig{SignalName: "t", Tabs: []TabItem{{Label: "A"}, {Label: "B"}}}
 	html := Tabs(cfg)
 	count := strings.Count(string(html), `aria-selected="false"`)
@@ -1653,6 +1849,7 @@ func TestTabsSecondButtonNotActive(t *testing.T) {
 }
 
 func TestTabsPanicMissingSignalName(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		fatalIf(t, r == nil, "expected panic for empty SignalName")
@@ -1662,6 +1859,7 @@ func TestTabsPanicMissingSignalName(t *testing.T) {
 }
 
 func TestTabsPanicEmptyTabs(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		fatalIf(t, r == nil, "expected panic for empty Tabs")
@@ -1671,18 +1869,21 @@ func TestTabsPanicEmptyTabs(t *testing.T) {
 }
 
 func TestTabsCustomClass(t *testing.T) {
+	t.Parallel()
 	cfg := TabsConfig{SignalName: "t", Tabs: []TabItem{{Label: "A"}}, Class: "my-extra"}
 	html := Tabs(cfg)
 	mustContain(t, html, `class="fui-tabs my-extra"`)
 }
 
 func TestTabsHasCompMarker(t *testing.T) {
+	t.Parallel()
 	cfg := TabsConfig{SignalName: "t", Tabs: []TabItem{{Label: "A"}}}
 	html := Tabs(cfg)
 	mustContain(t, html, `data-cui-comp="fui-tabs"`)
 }
 
 func TestTabsRoleSemantics(t *testing.T) {
+	t.Parallel()
 	cfg := TabsConfig{SignalName: "t", Tabs: []TabItem{{Label: "A"}, {Label: "B"}}}
 	html := Tabs(cfg)
 	mustContain(t, html, `role="tablist"`)
@@ -1691,12 +1892,14 @@ func TestTabsRoleSemantics(t *testing.T) {
 }
 
 func TestTabsSingleTab(t *testing.T) {
+	t.Parallel()
 	cfg := TabsConfig{SignalName: "t", Tabs: []TabItem{{Label: "Only"}}}
 	html := Tabs(cfg)
 	mustContain(t, html, `data-cui-signal-set="t:0"`, "Only", `data-active="0"`)
 }
 
 func TestTabsExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	html := Tabs(TabsConfig{SignalName: "t", Tabs: []TabItem{{Label: "A"}}, ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(html)[:strings.Index(string(html), ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
@@ -1861,6 +2064,7 @@ func stringifyPanic(r any) string {
 }
 
 func TestMarkdownMeasureCapsLineLength(t *testing.T) {
+	t.Parallel()
 	h := string(Markdown(MarkdownConfig{Source: "Hello.", Measure: true}))
 	mustContainS(t, h, "fui-markdown--measure")
 	mustNotContainS(t, string(Markdown(MarkdownConfig{Source: "Hello."})), "--measure")
@@ -1869,6 +2073,7 @@ func TestMarkdownMeasureCapsLineLength(t *testing.T) {
 }
 
 func TestMarkdownRequiresSource(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { Markdown(MarkdownConfig{}) })
 }
 
@@ -1885,18 +2090,22 @@ func TestMarkdownHTMLDrawsProseAsMarkdownDoes(t *testing.T) {
 }
 
 func TestMarkdownRendersHeadingsAndParas(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Markdown(MarkdownConfig{Source: "# Title\n\nHello **world**.\n"}), "<h1", "<p", "<strong")
 }
 
 func TestMarkdownCompactClass(t *testing.T) {
+	t.Parallel()
 	mustClass(t, string(Markdown(MarkdownConfig{Source: "Hello.", Compact: true})), "fui-markdown--compact")
 }
 
 func TestMarkdownDataFuiComp(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Markdown(MarkdownConfig{Source: "Hi"}), `data-cui-comp="ui-markdown"`)
 }
 
 func TestMarkdownFenceOptionsReachTheCodeBlock(t *testing.T) {
+	t.Parallel()
 	h := string(Markdown(MarkdownConfig{Source: "```go title=\"main.go\" showLineNumbers\nfunc main() {}\n```\n"}))
 	mustContainS(t, h, `class="fui-code-block__file">main.go<`)
 	mustClass(t, h, "fui-code-block--numbered")
@@ -1904,16 +2113,19 @@ func TestMarkdownFenceOptionsReachTheCodeBlock(t *testing.T) {
 }
 
 func TestMarkdownPlainFenceUnaffected(t *testing.T) {
+	t.Parallel()
 	h := string(Markdown(MarkdownConfig{Source: "```go\nfunc main() {}\n```\n"}))
 	mustContainS(t, h, `class="tk-kw"`)
 	mustNotContainS(t, h, "data-meta")
 }
 
 func TestMarkdownFenceScrollForwards(t *testing.T) {
+	t.Parallel()
 	mustClass(t, string(Markdown(MarkdownConfig{Source: "```go scroll\nx := 1\n```\n"})), "fui-code-block--scroll")
 }
 
 func TestMarkdownFenceHighlightForwards(t *testing.T) {
+	t.Parallel()
 	for _, meta := range []string{"highlight=2", "{2}"} {
 		h := string(Markdown(MarkdownConfig{Source: "```txt " + meta + "\nalpha\nbeta\n```\n"}))
 		mustContainS(t, h, `class="fui-code-block__line fui-code-block__line--highlight">beta<`)
@@ -1922,6 +2134,7 @@ func TestMarkdownFenceHighlightForwards(t *testing.T) {
 }
 
 func TestMarkdownFenceDiffForwards(t *testing.T) {
+	t.Parallel()
 	h := string(Markdown(MarkdownConfig{Source: "```diff title=\"p.diff\" diff\n--- a/main.go\n+++ b/main.go\n ctx\n-old\n+new\n```\n"}))
 	mustContainS(t, h, `--removed">--- a/main.go`, `--added">+++ b/main.go`, `--removed">-old`, `--added">+new`, `class="fui-code-block__line"> ctx`)
 	langOnly := string(Markdown(MarkdownConfig{Source: "```diff\n-x\n```\n"}))
@@ -1929,18 +2142,22 @@ func TestMarkdownFenceDiffForwards(t *testing.T) {
 }
 
 func TestMarkdownFenceWordsForwards(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Markdown(MarkdownConfig{Source: "```txt words=\"beta\"\nalpha beta\n```\n"}), `<mark class="fui-code-block__mark">beta</mark>`)
 }
 
 func TestMarkdownFenceWrapForwards(t *testing.T) {
+	t.Parallel()
 	mustClass(t, string(Markdown(MarkdownConfig{Source: "```txt wrap\nalpha\n```\n"})), "fui-code-block--wrap")
 }
 
 func TestMarkdownUnknownMetaKeptInDataMeta(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Markdown(MarkdownConfig{Source: "```txt foo=bar title=\"t.txt\"\nx\n```\n"}), `data-meta="foo=bar title=&quot;t.txt&quot;"`)
 }
 
 func TestParseFenceMeta(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in       string
 		filename string
@@ -1993,6 +2210,7 @@ func slicesEqual(a, b []string) bool {
 }
 
 func TestMarkdownExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := Markdown(MarkdownConfig{Source: "hi", ID: "real", ExtraAttrs: map[string]string{"data-test": "hook", "id": "evil", "Class": "evil"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`, `id="real"`)
@@ -2001,6 +2219,7 @@ func TestMarkdownExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestMarkdownTableScrollsInItsOwnBox(t *testing.T) {
+	t.Parallel()
 	h := string(Markdown(MarkdownConfig{Source: "| A | B |\n|---|---|\n| 1 | 2 |\n\n| C |\n|---|\n| 3 |\n"}))
 	mustCount(t, h, `<div class="fui-markdown__table" tabindex="0"><table>`, 2)
 	mustCount(t, h, "</table></div>", 2)
@@ -2009,6 +2228,7 @@ func TestMarkdownTableScrollsInItsOwnBox(t *testing.T) {
 }
 
 func TestMarkdownTopLevelLowersEveryHeading(t *testing.T) {
+	t.Parallel()
 	src := "# One\n\n### Three\n\n###### Six\n\n`<h1>` stays"
 	got := string(Markdown(MarkdownConfig{Source: src, TopLevel: 2}))
 	mustContainS(t, got, `<h2 id="one">One</h2>`, `<h4 id="three">Three</h4>`, `<h6 id="six">Six</h6>`, "&lt;h1&gt;")
@@ -2016,6 +2236,7 @@ func TestMarkdownTopLevelLowersEveryHeading(t *testing.T) {
 }
 
 func TestMarkdownInlineCodeWrapsInANarrowColumn(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&markdownStyle)
 	_, rule, _ := strings.Cut(css, "[data-cui-comp=\"ui-markdown\"] code {")
 	rule, _, _ = strings.Cut(rule, "}")
@@ -2023,6 +2244,7 @@ func TestMarkdownInlineCodeWrapsInANarrowColumn(t *testing.T) {
 }
 
 func TestMarkdownTitleWithoutLanguage(t *testing.T) {
+	t.Parallel()
 	got := string(Markdown(MarkdownConfig{Source: "```title=\"release notes.txt\" showLineNumbers\nhello\n```"}))
 	if !strings.Contains(got, `release notes.txt`) || !strings.Contains(got, `fui-code-block--numbered`) || strings.Contains(got, `language-title`) {
 		t.Fatalf("option-only fence did not use the native code component: %s", got)
@@ -2030,6 +2252,7 @@ func TestMarkdownTitleWithoutLanguage(t *testing.T) {
 }
 
 func TestMutedMarksAndWraps(t *testing.T) {
+	t.Parallel()
 	out := string(Muted(render.Text("3 drafts")))
 	mustContainS(t, out, `data-cui-comp="ui-muted"`)
 	if !strings.Contains(out, `class="fui-muted"`) || !strings.Contains(out, "3 drafts") {
@@ -2038,24 +2261,29 @@ func TestMutedMarksAndWraps(t *testing.T) {
 }
 
 func TestEmptyValueIsMutedDash(t *testing.T) {
+	t.Parallel()
 	out := string(EmptyValue())
 	fatalIf(t, !strings.Contains(out, "—") || !strings.Contains(out, "fui-muted"), "EmptyValue should be a muted em dash: %s", out)
 }
 
 func TestMutedCSSUsesToken(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&mutedStyle)
 	mustContainS(t, css, "var(--color-text-muted")
 }
 
 func TestPipelineImageRequiresFallback(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { PipelineImage(PipelineImageConfig{Alt: "x", Width: 1, Height: 1}) })
 }
 
 func TestPipelineImageRequiresAlt(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { PipelineImage(PipelineImageConfig{Fallback: "/x.jpg", Width: 1, Height: 1}) })
 }
 
 func TestPipelineImageOnlyWidthMissing(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{Fallback: "/p.jpg", Alt: "x", Height: 200})
 	out := string(h)
 	mustNotContainS(t, out, `width=`)
@@ -2063,6 +2291,7 @@ func TestPipelineImageOnlyWidthMissing(t *testing.T) {
 }
 
 func TestPipelineImageOnlyHeightMissing(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{Fallback: "/p.jpg", Alt: "x", Width: 300})
 	out := string(h)
 	mustContainS(t, out, `width="300"`)
@@ -2070,6 +2299,7 @@ func TestPipelineImageOnlyHeightMissing(t *testing.T) {
 }
 
 func TestPipelineImageZeroDimensionsRendersGracefully(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r != nil {
 			t.Fatalf("zero dims should not panic; got %v", r)
@@ -2082,6 +2312,7 @@ func TestPipelineImageZeroDimensionsRendersGracefully(t *testing.T) {
 }
 
 func TestPipelineImageEmitsOneSourcePerType(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{
 		Fallback: "/photo-md.jpg", Alt: "scenic",
 		Width: 800, Height: 600,
@@ -2103,11 +2334,13 @@ func TestPipelineImageEmitsOneSourcePerType(t *testing.T) {
 }
 
 func TestPipelineImageRendersPlaceholderDataURL(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{Fallback: "/p.jpg", Alt: "x", Width: 100, Height: 50, Placeholder: "data:image/jpeg;base64,Zm9v"})
 	mustContain(t, h, `class="fui-image__lqip"`, `src="data:image/jpeg;base64,Zm9v"`)
 }
 
 func TestPipelineImageRefusesRawBlurHash(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{Fallback: "/p.jpg", Alt: "x", Width: 100, Height: 50, Placeholder: "LEHV6nWB2yk8pyo0adR*.7kCMdnj"})
 	out := string(h)
 	mustNotContainS(t, out, "LEHV6nWB")
@@ -2115,6 +2348,7 @@ func TestPipelineImageRefusesRawBlurHash(t *testing.T) {
 }
 
 func TestPipelineImageHonoursSizes(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{
 		Fallback: "/p.jpg", Alt: "x", Width: 100, Height: 50,
 		Sources: []PipelineSource{{URL: "/p.webp", Width: 100, Type: "image/webp"}},
@@ -2124,16 +2358,19 @@ func TestPipelineImageHonoursSizes(t *testing.T) {
 }
 
 func TestPipelineImageDefaultsToLazyLoading(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{Fallback: "/p.jpg", Alt: "x", Width: 1, Height: 1})
 	mustContain(t, h, `loading="lazy"`)
 }
 
 func TestPipelineImageEagerFlipsLoading(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{Fallback: "/p.jpg", Alt: "x", Width: 1, Height: 1, Eager: true})
 	mustContain(t, h, `loading="eager"`)
 }
 
 func TestPipelineImageSortsByWidthWithinType(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{
 		Fallback: "/p.jpg", Alt: "x", Width: 1, Height: 1,
 		Sources: []PipelineSource{
@@ -2146,6 +2383,7 @@ func TestPipelineImageSortsByWidthWithinType(t *testing.T) {
 }
 
 func TestPipelineSourcesFromHeaders(t *testing.T) {
+	t.Parallel()
 	headers := []HeaderInfo{{Name: "photo-sm.jpg", Width: 320, MIME: "image/jpeg"}, {Name: "photo-md.webp", Width: 800, MIME: "image/webp"}}
 	got := PipelineSourcesFromHeaders(headers, func(name string) string { return "/uploads/" + name })
 	fatalIf(t, len(got) != 2, "len=%d, want 2", len(got))
@@ -2158,6 +2396,7 @@ func TestPipelineSourcesFromHeaders(t *testing.T) {
 }
 
 func TestPipelineImageDedupesIdenticalSources(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{
 		Fallback: "/p.jpg", Alt: "x", Width: 1, Height: 1,
 		Sources: []PipelineSource{{URL: "/a.webp", Width: 100, Type: "image/webp"}, {URL: "/a.webp", Width: 100, Type: "image/webp"}},
@@ -2167,6 +2406,7 @@ func TestPipelineImageDedupesIdenticalSources(t *testing.T) {
 }
 
 func TestPipelineImageEncodesSrcsetURLCommas(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{
 		Fallback: "/p.jpg", Alt: "x", Width: 1, Height: 1,
 		Sources: []PipelineSource{
@@ -2180,6 +2420,7 @@ func TestPipelineImageEncodesSrcsetURLCommas(t *testing.T) {
 }
 
 func TestPipelineImageTypeEscaped(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{
 		Fallback: "/x.jpg", Alt: "x", Width: 1, Height: 1,
 		Sources: []PipelineSource{{URL: "/a.webp", Width: 100, Type: `image/webp"><script>alert(1)</script>`}},
@@ -2192,6 +2433,7 @@ func TestPipelineImageTypeEscaped(t *testing.T) {
 }
 
 func TestPipelineImageSkipsInvalidSources(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{
 		Fallback: "/p.jpg", Alt: "x", Width: 1, Height: 1,
 		Sources: []PipelineSource{
@@ -2209,6 +2451,7 @@ func TestPipelineImageSkipsInvalidSources(t *testing.T) {
 const pngDataURL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 
 func TestSrcsetKeepsDataURIDelimiter(t *testing.T) {
+	t.Parallel()
 	fatalIf(t, safeImageURL(pngDataURL) == "", "precondition: safeImageURL must admit an inline raster data: URI")
 	out := string(OptimizedImage(OptimizedImageConfig{Src: "/fallback.png", Alt: "x", Width: 10, Height: 10, Sources: []ImageSource{{URL: pngDataURL, Width: 10}}}))
 
@@ -2218,6 +2461,7 @@ func TestSrcsetKeepsDataURIDelimiter(t *testing.T) {
 }
 
 func TestSrcsetEscapesDataPayloadCommas(t *testing.T) {
+	t.Parallel()
 	const dataURL = "data:image/png,payload,"
 	fatalIf(t, safeImageURL(dataURL) == "", "precondition: safeImageURL must admit the inline raster data URI")
 	tests := map[string]string{
@@ -2239,6 +2483,7 @@ func TestSrcsetEscapesDataPayloadCommas(t *testing.T) {
 }
 
 func TestPipelineImageExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{Fallback: "/img.jpg", Alt: "A", Width: 10, Height: 10, ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
@@ -2251,6 +2496,7 @@ func sweepBasicsPanics(fn func()) (panicked bool) {
 }
 
 func TestSweepBasicsSheetsOnlyConsumeOptionVariables(t *testing.T) {
+	t.Parallel()
 	th := style.DefaultTheme()
 	decl := regexp.MustCompile(`(?:^|[;{\s])(--fui-[a-z0-9-]+)\s*:`)
 	sheets := map[string]string{"buttonCSS": buttonCSS(th), "formFieldCSS": formFieldCSS(th)}
@@ -2264,6 +2510,7 @@ func TestSweepBasicsSheetsOnlyConsumeOptionVariables(t *testing.T) {
 }
 
 func TestSweepBasicsCodeBlockEmptyWordNeverMarks(t *testing.T) {
+	t.Parallel()
 	done := make(chan string, 1)
 	go func() {
 		done <- string(CodeBlock(CodeBlockConfig{Code: "ab", HighlightWords: []string{"", "b"}}))
@@ -2277,6 +2524,7 @@ func TestSweepBasicsCodeBlockEmptyWordNeverMarks(t *testing.T) {
 }
 
 func TestSweepBasicsCodeBlockLongestWordWins(t *testing.T) {
+	t.Parallel()
 	out := string(CodeBlock(CodeBlockConfig{Code: "error", HighlightWords: []string{"err", "error"}}))
 	if !strings.Contains(out, `<mark class="fui-code-block__mark">error</mark>`) || strings.Count(out, "<mark") != 1 {
 		t.Errorf("overlapping words must mark the longest once:\n%s", out)
@@ -2284,6 +2532,7 @@ func TestSweepBasicsCodeBlockLongestWordWins(t *testing.T) {
 }
 
 func TestSweepBasicsUnnamedCopyBlocksTargetTheirOwnBody(t *testing.T) {
+	t.Parallel()
 	target := regexp.MustCompile(`data-hui-copy-target="([^"]+)"`)
 	a := string(CodeBlock(CodeBlockConfig{Code: "a", ShowCopy: true}))
 	b := string(CodeBlock(CodeBlockConfig{Code: "b", ShowCopy: true}))
@@ -2293,12 +2542,14 @@ func TestSweepBasicsUnnamedCopyBlocksTargetTheirOwnBody(t *testing.T) {
 }
 
 func TestSweepBasicsButtonShortcutNeedsID(t *testing.T) {
+	t.Parallel()
 	if !sweepBasicsPanics(func() { Button(ButtonConfig{Label: "Save", Shortcut: "Mod+S"}) }) {
 		t.Error("a Button Shortcut without ID must panic: the chord names the button by its id")
 	}
 }
 
 func TestSweepBasicsIconOnlyNeedsARegisteredIcon(t *testing.T) {
+	t.Parallel()
 	for name, fn := range map[string]func(){
 		"Button":     func() { Button(ButtonConfig{Label: "Close", Icon: "no-such-icon", IconOnly: true}) },
 		"LinkButton": func() { LinkButton(LinkButtonConfig{Label: "Close", Href: "/", IconOnly: true}) },
@@ -2308,6 +2559,7 @@ func TestSweepBasicsIconOnlyNeedsARegisteredIcon(t *testing.T) {
 }
 
 func TestSweepBasicsIconOwnsItsAccessibilityAttrs(t *testing.T) {
+	t.Parallel()
 	out := string(Icon("check", IconConfig{AriaLabel: "Done", ExtraAttrs: map[string]string{"aria-hidden": "true", "role": "presentation"}}))
 	if strings.Contains(out, `aria-hidden`) || !strings.Contains(out, `role="img"`) {
 		t.Errorf("a labelled icon must keep role=img and drop a caller's aria-hidden:\n%s", out)
@@ -2315,19 +2567,23 @@ func TestSweepBasicsIconOwnsItsAccessibilityAttrs(t *testing.T) {
 }
 
 func TestSweepBasicsButtonSheetLoadsOnEveryPage(t *testing.T) {
+	t.Parallel()
 	mustTrue(t, buttonStyle.Entry().Load == registry.LoadAlways, "the ui-button sheet must be LoadAlways, or a button paints as a native control before its sheet arrives")
 }
 
 func TestSweepBasicsAvatarRootDoesNotClip(t *testing.T) {
+	t.Parallel()
 	root := ruleBody(t, sheetCSS(&avatarStyle), `[data-cui-comp="ui-avatar"]`)
 	failIf(t, strings.Contains(root, "overflow: hidden") || !strings.Contains(root, "position: relative"), "the avatar root must be position: relative without overflow: hidden, or the presence dot is clipped:\n%s", root)
 }
 
 func TestSweepBasicsPageHeaderClaimsNoRole(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, PageHeader(PageHeaderConfig{Title: "Orders", ExtraAttrs: map[string]string{"role": "banner"}}), "role=")
 }
 
 func TestSweepMediaAvatarGroupOverflowIsANamedImage(t *testing.T) {
+	t.Parallel()
 	out := string(AvatarGroup(AvatarGroupConfig{Avatars: []AvatarConfig{{Name: "Ada"}, {Name: "Grace"}, {Name: "Joan"}}, Max: 1}))
 	i := classTokenIndex(out, "fui-avatar-group__overflow")
 	fatalIf(t, i < 0, "no overflow pill:\n%s", out)
@@ -2338,6 +2594,7 @@ func TestSweepMediaAvatarGroupOverflowIsANamedImage(t *testing.T) {
 }
 
 func TestSweepMediaGalleryLightboxWinsOverHrefFn(t *testing.T) {
+	t.Parallel()
 	out := string(Gallery(GalleryConfig{
 		Items:    []GalleryItem{{Src: "/a.jpg", Alt: "A"}},
 		Lightbox: "viewer",
@@ -2348,6 +2605,7 @@ func TestSweepMediaGalleryLightboxWinsOverHrefFn(t *testing.T) {
 }
 
 func TestSweepMediaGalleryThumbsLoadLazily(t *testing.T) {
+	t.Parallel()
 	out := string(Gallery(GalleryConfig{Items: []GalleryItem{{Src: "/a.jpg", Alt: "A"}}}))
 	i := strings.Index(out, "<img")
 	fatalIf(t, i < 0, "no thumb:\n%s", out)
@@ -2356,6 +2614,7 @@ func TestSweepMediaGalleryThumbsLoadLazily(t *testing.T) {
 }
 
 func TestSweepMediaHighlightStringHidesCommentMarkers(t *testing.T) {
+	t.Parallel()
 	h := highlightJoined(`u := "http://a" // c`, "go")
 	if !strings.Contains(h, spanOf("tk-str", "&quot;http://a&quot;")) || !strings.Contains(h, spanOf("tk-com", "// c")) {
 		t.Errorf("a // inside a string was read as a comment:\n%s", h)
@@ -2363,17 +2622,20 @@ func TestSweepMediaHighlightStringHidesCommentMarkers(t *testing.T) {
 }
 
 func TestSweepMediaHighlightUnterminatedQuoteStopsAtLineEnd(t *testing.T) {
+	t.Parallel()
 	lines := HighlightLines("a := \"oops\nb := 1\n", "go")
 	failIf(t, len(lines) != 2 || !strings.Contains(string(lines[1]), spanOf("tk-num", "1")), "an unterminated string swallowed the next line: %q", lines)
 }
 
 func TestSweepMediaHighlightHashCommentNeedsWordBoundary(t *testing.T) {
+	t.Parallel()
 	for lang, src := range map[string]string{"bash": "echo ${#x} a#b\n", "yaml": "key: a#b\n"} {
 		mustNotContainS(t, highlightJoined(src, lang), "tk-com")
 	}
 }
 
 func TestSweepMediaHighlightLanguageFamilies(t *testing.T) {
+	t.Parallel()
 	h := highlightJoined("# note\nx = 'a' + 12\n", "python")
 	mustContainS(t, h, spanOf("tk-com", "# note"), spanOf("tk-str", "&#39;a&#39;"), spanOf("tk-num", "12"))
 	for _, lang := range []string{"", "text", "plain"} {
@@ -2382,12 +2644,14 @@ func TestSweepMediaHighlightLanguageFamilies(t *testing.T) {
 }
 
 func TestSweepMediaHighlightDropsTrailingBlankLine(t *testing.T) {
+	t.Parallel()
 	if lines := HighlightLines("a\nb\n", "go"); len(lines) != 2 {
 		t.Errorf("lines = %q, want two: a trailing newline is not a row", lines)
 	}
 }
 
 func TestSweepMediaCodeTabsCSSCoversEveryPanelIndex(t *testing.T) {
+	t.Parallel()
 	css := codeTabsCSS(style.Theme{})
 	for i := range headless.TabsMaxPanels() {
 		mustContainS(t, css, fmt.Sprintf(`.fui-code-tabs__strip[data-active="%d"] .fui-code-tabs__tab[data-cui-tab-index="%d"]{`, i, i))
@@ -2395,6 +2659,7 @@ func TestSweepMediaCodeTabsCSSCoversEveryPanelIndex(t *testing.T) {
 }
 
 func TestSweepMediaFenceMetaKeepsEarlierValidValue(t *testing.T) {
+	t.Parallel()
 	got := parseFenceMeta(`{1,3} highlight=5-3 words=a words=`)
 	if !rangesEqual(got.highlight, []LineRange{{From: 1}, {From: 3}}) {
 		t.Errorf("an invalid later highlight replaced a valid one: %v", got.highlight)
@@ -2405,6 +2670,7 @@ func TestSweepMediaFenceMetaKeepsEarlierValidValue(t *testing.T) {
 }
 
 func TestSweepMediaThemeToggleButtonsCarryLoaderMarker(t *testing.T) {
+	t.Parallel()
 	for _, v := range []ThemeToggleVariant{ThemeToggleIcon, ThemeToggleLabel, ThemeTogglePill} {
 		out := string(ThemeToggle(ThemeToggleConfig{Variant: v}))
 		root := out[:strings.Index(out, ">")+1]
@@ -2413,6 +2679,7 @@ func TestSweepMediaThemeToggleButtonsCarryLoaderMarker(t *testing.T) {
 }
 
 func TestSweepMediaPricingHeadingLevelFallsBack(t *testing.T) {
+	t.Parallel()
 	for level, want := range map[int]string{0: "<h3", 9: "<h3", 2: "<h2"} {
 		out := string(PricingCard(PricingCardConfig{Name: "Pro", Price: "$9", HeadingLevel: level}))
 		mustContainS(t, out, want+` class="fui-pricing-card__name"`)
@@ -2420,12 +2687,14 @@ func TestSweepMediaPricingHeadingLevelFallsBack(t *testing.T) {
 }
 
 func TestSweepMediaOptimizedImageLeavesCallerSourcesAlone(t *testing.T) {
+	t.Parallel()
 	sources := []ImageSource{{URL: "javascript:alert(1)", Width: 320}, {URL: "/a.jpg", Width: 640}}
 	OptimizedImage(OptimizedImageConfig{Src: "/a.jpg", Alt: "A", Width: 8, Height: 6, Sources: sources})
 	mustTrue(t, sources[0].URL == "javascript:alert(1)", "OptimizedImage rewrote the caller's Sources slice: %v", sources)
 }
 
 func TestSweepMediaCommentThreadMarksAnEmptyCommentAboveHeldReplies(t *testing.T) {
+	t.Parallel()
 	out := string(CommentThread(CommentThreadConfig{Label: "Comments", Comments: []Comment{{Replies: []Comment{{Body: render.HTML(`<i ` + sentinelAttr + `="1"></i>`)}}}}}))
 	for _, v := range markingViolations(out) {
 		t.Error(v)
@@ -2433,6 +2702,7 @@ func TestSweepMediaCommentThreadMarksAnEmptyCommentAboveHeldReplies(t *testing.T
 }
 
 func TestSweepMediaStepWizardClassesAreStyled(t *testing.T) {
+	t.Parallel()
 	out := string(StepWizard(StepWizardConfig{Action: "/w", Steps: []StepWizardStep{{Heading: "A", Description: "d"}, {Heading: "B"}}}))
 	css := stepWizardCSS(style.Theme{})
 	for _, m := range regexp.MustCompile(`class="([^"]*)"`).FindAllStringSubmatch(out, -1) {
@@ -2443,6 +2713,7 @@ func TestSweepMediaStepWizardClassesAreStyled(t *testing.T) {
 }
 
 func TestSweepMediaSourcesFromHeadersSkipIncomplete(t *testing.T) {
+	t.Parallel()
 	got := PipelineSourcesFromHeaders([]HeaderInfo{
 		{Name: "a", Width: 320, MIME: "image/webp"}, {Name: "b", Width: 640, MIME: "image/webp"},
 		{Name: "c", Width: 0, MIME: "image/webp"}, {Name: "d", Width: 800, MIME: ""},
@@ -2457,6 +2728,7 @@ func TestSweepMediaSourcesFromHeadersSkipIncomplete(t *testing.T) {
 }
 
 func TestSweepMediaPipelineImageOneSourcePerType(t *testing.T) {
+	t.Parallel()
 	out := string(PipelineImage(PipelineImageConfig{Fallback: "/a.jpg", Alt: "A", Width: 8, Height: 6, Sources: []PipelineSource{
 		{URL: "/a.webp", Width: 320, Type: "image/webp"}, {URL: "/b.webp", Width: 640, Type: "image/webp"},
 		{URL: "/a.jpg", Width: 320, Type: "image/jpeg"},
@@ -2465,11 +2737,13 @@ func TestSweepMediaPipelineImageOneSourcePerType(t *testing.T) {
 }
 
 func TestTerminalBlockRendersHeadDotBodyAndLines(t *testing.T) {
+	t.Parallel()
 	h := string(TerminalBlock(TerminalBlockConfig{Label: "$ install"}, render.Text("$ go install ...\n"), TerminalOK("→ done\n")))
 	mustContainS(t, h, `data-cui-comp="ui-terminal-block"`, "fui-terminal-block__head", "fui-terminal-block__dot", "$ install", "fui-terminal-block__body", "$ go install ...", "→ done")
 }
 
 func TestTerminalLineTones(t *testing.T) {
+	t.Parallel()
 	mustClass(t, string(TerminalOut("x")), "fui-terminal-block__out")
 	mustClass(t, string(TerminalOK("y")), "fui-terminal-block__ok")
 	mustClass(t, string(TerminalErr("z")), "fui-terminal-block__err")
@@ -2477,6 +2751,7 @@ func TestTerminalLineTones(t *testing.T) {
 }
 
 func TestTerminalBlockRequiresLabel(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("TerminalBlock with empty Label should panic")
@@ -2486,22 +2761,26 @@ func TestTerminalBlockRequiresLabel(t *testing.T) {
 }
 
 func TestTerminalBlockExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := TerminalBlock(TerminalBlockConfig{Label: "$ install", ExtraAttrs: map[string]string{"data-test": "hook"}}, render.Text("go install"))
 	wantRootHook(t, string(h), "wrapper div")
 }
 
 func TestThumbnailDrawsTheImage(t *testing.T) {
+	t.Parallel()
 	got := string(Thumbnail(ThumbnailConfig{Src: "/p.png", Alt: "Drill", Size: ThumbnailSM}))
 	mustContainS(t, got, `data-cui-comp="ui-thumbnail"`, "fui-thumbnail--sm", `src="/p.png"`, `alt="Drill"`, `loading="lazy"`)
 }
 
 func TestThumbnailRefusesUnsafeSrc(t *testing.T) {
+	t.Parallel()
 	for _, src := range []string{"", "javascript:alert(1)", "data:image/svg+xml,<svg onload=alert(1)>", "data:text/html,x"} {
 		mustEq(t, Thumbnail(ThumbnailConfig{Src: src, Alt: "x"}), "")
 	}
 }
 
 func TestVideoReservesItsBoxAndWaitsForPlay(t *testing.T) {
+	t.Parallel()
 	out := string(Video(VideoConfig{
 		Sources: []VideoSource{{URL: "/v/intro.webm", Type: "video/webm"}, {URL: "/v/intro.mp4", Type: "video/mp4"}},
 		Width:   1280, Height: 720,
@@ -2514,6 +2793,7 @@ func TestVideoReservesItsBoxAndWaitsForPlay(t *testing.T) {
 }
 
 func TestVideoDropsUnsafeURLsAndKeepsItsOwnAttributes(t *testing.T) {
+	t.Parallel()
 	out := string(Video(VideoConfig{
 		Sources: []VideoSource{{URL: "javascript:alert(1)"}, {URL: "/ok.mp4"}},
 		Width:   16, Height: 9,
@@ -2529,6 +2809,7 @@ func TestVideoDropsUnsafeURLsAndKeepsItsOwnAttributes(t *testing.T) {
 }
 
 func TestVideoPanicsOnMissingRequiredFields(t *testing.T) {
+	t.Parallel()
 	for name, cfg := range map[string]VideoConfig{
 		"no sources": {Width: 1, Height: 1},
 		"no size":    {Sources: []VideoSource{{URL: "/v.mp4"}}},

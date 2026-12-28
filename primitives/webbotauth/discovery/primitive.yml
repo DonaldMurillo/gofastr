@@ -31,6 +31,14 @@ invariants:
       - test: core/webbotauth.TestSlowTrailingDotCannotStarveSlots
       - test: core/webbotauth.TestFetchSlotWaitIsBounded
       - test: core/webbotauth.TestBusyKeyFetchIsRetryable
+  - id: busy-resolver-defers-nothing
+    rule: A refresh that found the resolver busy was never tried, so it leaves the held entry as it was and does not defer its next refetch.
+    enforced_by:
+      - test: core/webbotauth.TestBusyRefreshDoesNotDeferNext
+  - id: busy-refresh-verifies-nothing
+    rule: A refresh of a lapsed entry that never ran, because the resolver was busy or the caller's context ended first, returns that error and not the lapsed keys, so a signature is never verified against keys nobody could re-check; a busy one is retryable. The held keys answer only when another request refreshed or tried them in the meantime.
+    enforced_by:
+      - test: core/webbotauth.TestBusyRefreshDoesNotDeferNext
   - id: cache-evidence-rules
     rule: Concurrent resolves of one identifier share one fetch; a success replaces the entry wholesale for max-age or Expires clamped to 1m-24h (1h without either); a failure never evicts a held entry and defers its refetch by the negative TTL, caches 5 minutes negative only when nothing is held, and caches nothing for a cancel, a deadline or a busy resolver; junk identifiers churn only the negative LRU.
     enforced_by:
@@ -72,6 +80,14 @@ decisions:
       - option: Evict on failure.
         why: One directory outage would revoke an operator's keys at every verifier at once (draft 6.10); rotation still lands on the next successful fetch.
     upholds: [cache-evidence-rules]
+  - id: busy-fails-closed
+    date: 2026-12-28
+    status: accepted
+    decision: A refresh that was never tried for lack of a slot refuses the request as retryable; only a refetch that ran and failed keeps serving the held keys.
+    rejected:
+      - option: Serve the lapsed keys while the resolver is busy.
+        why: Whoever fills the fetch slots with slow origins decides how long a key removed from its directory keeps verifying; a directory outage cannot be caused that way, a busy resolver can.
+    upholds: [busy-refresh-verifies-nothing]
   - id: select-by-thumbprint
     date: 2026-11-19
     status: accepted

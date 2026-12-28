@@ -242,6 +242,7 @@ func keyframes(t *testing.T, css, name string) string {
 var motionProps = regexp.MustCompile(`\b(transform|translate|rotate|scale|background-position|inset|left|right|top|bottom|inline-size|block-size|width|height)\s*:`)
 
 func TestCollapsibleChevronTurnsOnlyWithoutReducedMotion(t *testing.T) {
+	t.Parallel()
 	css := collapsibleStyle.Entry().CSSFor(style.DefaultTheme())
 	inside, outside := mediaBlocks(css, "prefers-reduced-motion: no-preference")
 	if strings.Contains(outside, "transition") {
@@ -253,6 +254,7 @@ func TestCollapsibleChevronTurnsOnlyWithoutReducedMotion(t *testing.T) {
 }
 
 func TestSpinnerHoldsStillUnderReducedMotion(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&spinnerStyle)
 	inside, _ := mediaBlocks(css, "prefers-reduced-motion: reduce")
 	if len(inside) != 1 {
@@ -273,6 +275,7 @@ func TestSpinnerHoldsStillUnderReducedMotion(t *testing.T) {
 }
 
 func TestProgressIndeterminateSweepsAndHoldsStillUnderReducedMotion(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&progressStyle)
 	_, outside := mediaBlocks(css, "prefers-reduced-motion: reduce")
 	if !strings.Contains(outside, ".fui-progress__bar:indeterminate {") || !strings.Contains(outside, "animation: fui-progress-sweep") {
@@ -300,6 +303,7 @@ func TestProgressIndeterminateSweepsAndHoldsStillUnderReducedMotion(t *testing.T
 }
 
 func TestProgressNegativeValueIsIndeterminate(t *testing.T) {
+	t.Parallel()
 	h := string(Progress(ProgressConfig{Label: "Uploading", Value: -1}))
 	at := strings.Index(h, "<progress")
 	if at < 0 {

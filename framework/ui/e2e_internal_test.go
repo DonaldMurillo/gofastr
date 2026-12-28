@@ -17,6 +17,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
@@ -86,6 +87,7 @@ func chartBoundsPage(t *testing.T, markup string) context.Context {
 }
 
 func TestBarChartExtremeScaleStaysFinite(t *testing.T) {
+	chromedptest.Parallel(t)
 	var markup strings.Builder
 	for _, value := range []float64{1.4e308, 1.5e308, math.MaxFloat64, 1e-308, math.SmallestNonzeroFloat64} {
 		for _, fit := range []bool{false, true} {
@@ -105,6 +107,7 @@ func TestBarChartExtremeScaleStaysFinite(t *testing.T) {
 }
 
 func TestLineChartTinyHeightKeepsPlot(t *testing.T) {
+	chromedptest.Parallel(t)
 	var markup strings.Builder
 	for _, height := range []int{30, 1, -7} {
 		markup.WriteString(string(LineChart(LineChartConfig{
@@ -125,6 +128,7 @@ func TestLineChartTinyHeightKeepsPlot(t *testing.T) {
 }
 
 func TestLineChartLegendWrapsByRunes(t *testing.T) {
+	chromedptest.Parallel(t)
 	var markup strings.Builder
 	for index, names := range [][]string{
 		{"Northern region", "Southern region", "Eastern markets", "Western markets"},
@@ -153,6 +157,7 @@ func TestLineChartLegendWrapsByRunes(t *testing.T) {
 }
 
 func TestCodeBlockCopyKeepsBlankLines(t *testing.T) {
+	chromedptest.Parallel(t)
 	page := string(CodeBlock(CodeBlockConfig{
 		ExtraAttrs: html.Attrs{"data-cb": "lines"},
 		Filename:   "main.go", ShowCopy: true, LineNumbers: true,
@@ -213,6 +218,7 @@ func TestCodeBlockCopyKeepsBlankLines(t *testing.T) {
 }
 
 func TestColorSchemeSubtreeOverride(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser test disabled in short mode")
 	}
@@ -269,6 +275,7 @@ func TestColorSchemeSubtreeOverride(t *testing.T) {
 }
 
 func TestLightboxChevronsFlipInRTL(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -346,6 +353,7 @@ func paneHostDrawerBody() render.HTML {
 }
 
 func TestPaneHostOverlayDrawerChromium(t *testing.T) {
+	chromedptest.Parallel(t)
 	srv := paneHostTestPage(t, string(paneHostDrawerBody()))
 	ctx := chromedptest.Context(t)
 	var closedScrim, modeBefore, openAttr bool
@@ -384,6 +392,7 @@ func TestPaneHostOverlayDrawerChromium(t *testing.T) {
 }
 
 func TestPaneHostClientOpenChangesGridColumns(t *testing.T) {
+	chromedptest.Parallel(t)
 	srv := paneHostTestPage(t, string(paneHostDrawerBody()))
 	ctx := chromedptest.Context(t)
 	var before, after string
@@ -401,6 +410,7 @@ func TestPaneHostClientOpenChangesGridColumns(t *testing.T) {
 }
 
 func TestPaneHostEscapeDoesNotCloseAtWideViewport(t *testing.T) {
+	chromedptest.Parallel(t)
 	srv := paneHostTestPage(t, string(paneHostDrawerBody()))
 	ctx := chromedptest.Context(t)
 	var stillOpen, noMode bool
@@ -418,6 +428,7 @@ func TestPaneHostEscapeDoesNotCloseAtWideViewport(t *testing.T) {
 }
 
 func TestPaneHostKeysFollowFocusedHost(t *testing.T) {
+	chromedptest.Parallel(t)
 	drawer := func(p string) render.HTML {
 		return PaneHost(PaneHostConfig{
 			Primary: render.Text("list " + p),
@@ -452,6 +463,7 @@ func TestPaneHostKeysFollowFocusedHost(t *testing.T) {
 }
 
 func TestSSROpenDrawerTakesFocus(t *testing.T) {
+	chromedptest.Parallel(t)
 	body := PaneHost(PaneHostConfig{
 		Primary: render.Join(render.Tag("a", map[string]string{"id": "bg-nav", "href": "#nav"}, render.Text("Background nav")), render.Text("The list")),
 		Secondary: render.Join(
@@ -483,6 +495,7 @@ func TestSSROpenDrawerTakesFocus(t *testing.T) {
 }
 
 func TestResizeKeepsModalFocus(t *testing.T) {
+	chromedptest.Parallel(t)
 	body := render.Join(
 		PaneHost(PaneHostConfig{
 			Primary:       render.Text("The list"),
@@ -506,6 +519,7 @@ func TestResizeKeepsModalFocus(t *testing.T) {
 }
 
 func TestDrawerBodyTitleAlignsWithRows(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, compact := range []bool{false, true} {
 		cfg := SidebarConfig{
 			Title: "Meridian", Compact: compact, Prepend: app.NewStaticComponent(`<span id="pre">Section</span>`),
@@ -536,6 +550,48 @@ func TestDrawerBodyTitleAlignsWithRows(t *testing.T) {
 			if d := got[part] - got["row"]; d < -0.5 || d > 0.5 {
 				t.Errorf("compact=%v: %s text starts at %.1fpx, the rows' text at %.1fpx", compact, part, got[part], got["row"])
 			}
+		}
+	}
+}
+
+// A component that queries its own width cannot take that width from its
+// content. In a parent that sizes children to their content (a start-aligned
+// Stack, a Cluster) RecordSummary shrank to its padding and ListDetail to
+// nothing, so both ask their parent for the full width.
+func TestContainerQueryRootsKeepWidth(t *testing.T) {
+	th := theme.Default()
+	css := th.CSSCustomProperties()
+	for _, e := range registry.All() {
+		css += e.CSSFor(th)
+	}
+	summary := RecordSummary(RecordSummaryConfig{Title: "Order 1042", Description: "Ana, 3 items"})
+	detail := ListDetail(ListDetailConfig{ListLabel: "Orders", List: render.Text("one order in the list"), Detail: render.Text("the order detail")})
+	edit := Button(ButtonConfig{Label: "Edit"})
+	body := string(Cluster(ClusterConfig{}, summary, edit)) + string(Stack(StackConfig{Align: AlignStart}, summary, edit)) + string(Stack(StackConfig{Align: AlignStart}, detail, edit))
+	for _, root := range []render.HTML{
+		CommentThread(CommentThreadConfig{Label: "Comments", Comments: []Comment{{Byline: render.Text("Ana"), Body: render.Text("a comment long enough to need a line")}}}),
+		Waterfall(WaterfallConfig{Label: "Request", Total: time.Second, Steps: []WaterfallStep{{Label: "SELECT orders", Dur: time.Second}}}),
+		FilterRows(FilterRowsConfig{ID: "rows", FieldName: "f", OpName: "o", ValueName: "v", Legend: "Filters", FieldLabel: "Field", OpLabel: "Operator", ValueLabel: "Value",
+			Fields: []SelectOption{{Value: "name", Text: "Name"}}, Operators: []SelectOption{{Value: "eq", Text: "is"}}, Rows: []FilterRow{{}}}),
+		FilterToolbar(FilterToolbarConfig{Action: "/orders", Search: &FilterSearch{Name: "q", Label: "Search"}}),
+	} {
+		body += string(Stack(StackConfig{Align: AlignStart}, root, edit))
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, `<!doctype html><meta charset=utf-8><style>%s</style><body>%s</body>`, css, body)
+	}))
+	t.Cleanup(srv.Close)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var widths []float64
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL), chromedptest.EvalInto(
+		`[...document.querySelectorAll('[data-cui-comp="ui-record-summary"],[data-cui-comp="ui-list-detail"],[data-cui-comp="ui-comment-thread"],[data-cui-comp="ui-waterfall"],[data-cui-comp="ui-filter-rows"],[data-cui-comp="ui-filter-toolbar"]')].map((e) => e.getBoundingClientRect().width)`, &widths))
+	if len(widths) != 7 {
+		t.Fatalf("found %d components, want 7", len(widths))
+	}
+	for i, w := range widths {
+		if w < 200 {
+			t.Errorf("component %d is %.0fpx wide: it collapsed to its padding", i, w)
 		}
 	}
 }

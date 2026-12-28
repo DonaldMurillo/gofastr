@@ -28,6 +28,12 @@ invariants:
       - scripts/claude-review.sh
       - .github/workflows/claude-review.yml
       - .github/workflows/claude-review-run.yml
+  - id: a-merged-pull-request-is-reviewed
+    rule: A pull request that was merged before its review started is compared with the commit it was merged onto, so its diff is the one it had while open, and rules.txt tells the reviewer when the checkout has the change in it. Agents often merge within seconds of the label that starts the review, and against the current base that diff is empty.
+    enforced_by:
+      - test: internal/claudereview.TestAMergedPullRequestIsReviewed
+    applies:
+      - scripts/claude-review.sh
   - id: every-part-is-read
     rule: However large the pull request, prepare splits the numbered diff into parts that together hold every line once, none longer than one session is given. A long line is wrapped, since the Read tool cuts it off. One session reads each part, their answers become one review, and a part without an answer fails the run. A review too long for a GitHub comment is still posted, with what must be fixed first and a note that the rest did not fit.
     enforced_by:

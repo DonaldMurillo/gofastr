@@ -2,12 +2,15 @@ package uihost
 
 import (
 	"fmt"
+	"log/slog"
 	"maps"
 	"reflect"
+	"slices"
 	"sort"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
+	fembed "github.com/DonaldMurillo/gofastr/framework/embed"
 	"github.com/DonaldMurillo/gofastr/internal/actionscan"
 )
 
@@ -15,6 +18,8 @@ func (ds *UIHost) enforceNoServerActionsOnEmbeds() {
 	if ds.embedHost == nil {
 		return
 	}
+	ds.refuseNamedScreenActions()
+	ds.warnActionsNoFrameGets()
 	offenders := ds.serverActionOffenders()
 	if len(offenders) == 0 {
 		return
@@ -24,16 +29,7 @@ func (ds *UIHost) enforceNoServerActionsOnEmbeds() {
 		if !ok {
 			continue
 		}
-		path := resolved.Path()
-		scr, ok := ds.App.Router.ScreenByPattern(path)
-		if !ok || scr.Component == nil {
-			continue
-		}
-		reachable := reachableComponentTypes(scr.Component)
-		for _, off := range offenders {
-			if !reachable[off.typ] {
-				continue
-			}
+		if off, hit := ds.surfaceOffender(resolved, offenders); hit {
 			panic(fmt.Sprintf(
 				"uihost: embed surface %q renders screen %q, whose component "+
 					"tree reaches %s: a component with a registered server "+
@@ -47,8 +43,40 @@ func (ds *UIHost) enforceNoServerActionsOnEmbeds() {
 					"G.serverAction(...), with no whitespace before '('. Use an "+
 					"island RPC, a form POST, or polling instead: all three work "+
 					"in a frame.",
-				name, path, off.describe(), off.event,
+				name, resolved.Path(), off.describe(), off.event,
 			))
+		}
+	}
+}
+
+// surfaceOffender is the first offender the surface names in Components or
+// its screen reaches. The named ones are checked whether or not the screen
+// is registered yet, since the bundle ships them by name.
+func (ds *UIHost) surfaceOffender(resolved *fembed.ResolvedSurface, offenders []serverActionOffender) (serverActionOffender, bool) {
+	var reachable map[reflect.Type]bool
+	if scr, ok := ds.App.Router.ScreenByPattern(resolved.Path()); ok && scr.Component != nil {
+		reachable = reachableComponentTypes(scr.Component)
+	}
+	for _, off := range offenders {
+		if reachable[off.typ] || slices.Contains(resolved.Components, off.componentID) {
+			return off, true
+		}
+	}
+	return serverActionOffender{}, false
+}
+
+// refuseNamedScreenActions panics when a surface's Components names an id a
+// screen owns: naming it would hand a frame that screen's actions, which is
+// what the per-screen filter exists to stop.
+func (ds *UIHost) refuseNamedScreenActions() {
+	named := ds.embedNamedComponents()
+	ds.mu.RLock()
+	defer ds.mu.RUnlock()
+	for _, id := range slices.Sorted(maps.Keys(named)) {
+		if ds.actionScreens[id] != nil {
+			panic(fmt.Sprintf("uihost: an embed surface names %q in Components, and that id is a screen's own actions. "+
+				"Components takes the ids passed to CompileActions for components a screen builds while it renders; "+
+				"to show a screen in a frame, make it a surface.", id))
 		}
 	}
 }
@@ -259,9 +287,67 @@ func (ds *UIHost) embedReachableSurfaceComponents() (map[reflect.Type]bool, map[
 	return types, screens
 }
 
+// embedActionJS leaves out a named component that has a server action. Boot
+// refuses one, but a component may be compiled after boot.
 func (ds *UIHost) embedActionJS() string {
 	types, screens := ds.embedReachableSurfaceComponents()
-	return ds.getActionJSFor(types, screens)
+	named := ds.embedNamedComponents()
+	if len(named) > 0 {
+		for _, off := range ds.serverActionOffenders() {
+			delete(named, off.componentID)
+		}
+	}
+	return ds.getActionJSFor(types, screens, named)
+}
+
+// embedNamedComponents is the CompileActions ids the surfaces name in Components.
+func (ds *UIHost) embedNamedComponents() map[string]bool {
+	named := map[string]bool{}
+	if ds.embedHost == nil {
+		return named
+	}
+	for _, name := range ds.embedHost.Names() {
+		if resolved, ok := ds.embedHost.Lookup(name); ok {
+			for _, id := range resolved.Components {
+				named[id] = true
+			}
+		}
+	}
+	return named
+}
+
+// actionsNoFrameGets lists the ids compiled by a direct CompileActions call,
+// so with no owning screen, that no surface reaches or names. A frame that
+// renders such a component draws its buttons and ships no handler for them.
+func (ds *UIHost) actionsNoFrameGets() []string {
+	types, _ := ds.embedReachableSurfaceComponents()
+	named := ds.embedNamedComponents()
+	ds.mu.RLock()
+	defer ds.mu.RUnlock()
+	var out []string
+	for id, comp := range ds.actionComps {
+		if comp != nil && ds.actionScreens[id] == nil && !named[id] && !types[componentTypeKey(reflect.TypeOf(comp))] {
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (ds *UIHost) warnActionsNoFrameGets() {
+	named := ds.embedNamedComponents()
+	ds.mu.RLock()
+	for _, id := range slices.Sorted(maps.Keys(named)) {
+		if _, compiled := ds.actionJS[id]; !compiled {
+			slog.Warn("uihost: an embed surface names a component in Components that no CompileActions call has made yet; check the id",
+				"component", id)
+		}
+	}
+	ds.mu.RUnlock()
+	for _, id := range ds.actionsNoFrameGets() {
+		slog.Warn("uihost: no embed frame gets this component's actions; if a surface's screen builds it while rendering, name it in that Surface's Components",
+			"component", id)
+	}
 }
 
 func serverActionCall(clientJS string) bool {

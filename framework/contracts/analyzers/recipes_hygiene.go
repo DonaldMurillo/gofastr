@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -1234,10 +1235,14 @@ var sensitiveGetSegments = map[string]bool{
 	"api-keys": true, "apikeys": true, "secrets": true, "tenants": true,
 }
 
+// publicGetBypassSegments make a path public when they come before the
+// sensitive segment: /docs/admin is a page about admins, /admin/docs is not.
 var publicGetBypassSegments = map[string]bool{
-	"login": true, "signin": true, "signup": true, "register": true,
-	"logout": true, "health": true, "metrics": true, "public": true, "docs": true,
+	"signup": true, "register": true, "health": true, "metrics": true, "public": true, "docs": true,
 }
+
+// signInSegments make a path public anywhere: /admin/login has to be open.
+var signInSegments = map[string]bool{"login": true, "signin": true, "logout": true}
 
 func checkUnguardedSensitiveGet(p *contracts.Pass) []contracts.Diagnostic {
 	table := Routes(p)
@@ -1267,17 +1272,17 @@ func checkUnguardedSensitiveGet(p *contracts.Pass) []contracts.Diagnostic {
 }
 
 func matchedSensitiveSegment(pattern string) string {
-	clean := path.Clean("/" + strings.TrimSpace(pattern))
+	clean := path.Clean("/" + strings.TrimSpace(strings.ToLower(pattern)))
 	parts := strings.Split(strings.Trim(clean, "/"), "/")
-	for _, seg := range parts {
-		if publicGetBypassSegments[strings.ToLower(seg)] {
-			return ""
-		}
+	if slices.ContainsFunc(parts, func(seg string) bool { return signInSegments[seg] }) {
+		return ""
 	}
 	for _, seg := range parts {
-		low := strings.ToLower(seg)
-		if sensitiveGetSegments[low] {
-			return low
+		if publicGetBypassSegments[seg] {
+			return ""
+		}
+		if sensitiveGetSegments[seg] {
+			return seg
 		}
 	}
 	return ""
@@ -1294,7 +1299,11 @@ var (
 		"github.com/gorilla/sessions",
 		"github.com/alexedwards/scs",
 	}
-	sessionCookieHints  = []string{"session", "auth", "jwt", "token", "sid", "access_token", "refresh_token"}
+	// sessionCookieWords are compared with whole words of a cookie's name.
+	sessionCookieWords = map[string]bool{
+		"session": true, "sessionid": true, "sessid": true, "sid": true, "phpsessid": true, "jsessionid": true,
+		"auth": true, "jwt": true, "token": true, "sessiontoken": true, "authtoken": true, "accesstoken": true, "refreshtoken": true,
+	}
 	crossCuttingHeaders = map[string]string{
 		"access-control-allow-origin": "CORS middleware via app.Use",
 		"x-frame-options":             "GoFastr default security-headers middleware",
@@ -1481,11 +1490,16 @@ func sessionCookieName(arg ast.Expr) (string, bool) {
 		if !ok || !isIdentNamed(kv.Key, "Name") {
 			continue
 		}
-		if name, ok := stringLit(kv.Value); ok && containsAnySignal(strings.ToLower(name), sessionCookieHints) {
+		if name, ok := stringLit(kv.Value); ok && namesASession(name) {
 			return name, true
 		}
 	}
 	return "", false
+}
+
+func namesASession(cookie string) bool {
+	words := strings.FieldsFunc(strings.ToLower(cookie), func(r rune) bool { return strings.ContainsRune("_-.", r) })
+	return slices.ContainsFunc(words, func(w string) bool { return sessionCookieWords[w] })
 }
 
 func checkHandrolledLoginRoute(p *contracts.Pass, rel string) (contracts.Diagnostic, bool) {

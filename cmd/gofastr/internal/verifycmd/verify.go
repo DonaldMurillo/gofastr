@@ -1,6 +1,7 @@
 package verifycmd
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -96,25 +97,32 @@ func (v *verifyRun) run() (int, error) {
 	}
 	v.narrow()
 	if v.opts.audit {
-		v.runCodeAudit()
+		if err := v.runCodeAudit(); err != nil {
+			return 0, fmt.Errorf("--audit: %w", err)
+		}
 	}
 	v.report.Notices = v.notices
 	return v.print()
 }
 
-func (v *verifyRun) runCodeAudit() {
+func (v *verifyRun) runCodeAudit() error {
 	cfg, err := v.buildCodeAuditConfig()
 	if err != nil {
-		v.noteWarn("--audit: %v", err)
-		return
+		return err
 	}
 	g, err := codeaudit.Run(context.Background(), cfg)
 	if err != nil {
-		v.noteWarn("--audit: %v", err)
-		return
+		return err
 	}
 	v.narrowCodeAudit(g)
 	v.codeAudit = g
+	return nil
+}
+
+// auditBlocks reports whether --audit found a blocking error. The audit has
+// rules the contract run does not, so this can be true when every contract holds.
+func (v *verifyRun) auditBlocks() bool {
+	return v.codeAudit != nil && v.codeAudit.HasBlockingFailures()
 }
 
 func (v *verifyRun) buildCodeAuditConfig() (codeaudit.RunConfig, error) {
@@ -449,7 +457,7 @@ func (v *verifyRun) print() (int, error) {
 		}
 	case v.opts.report:
 		printReport(newChoiceReport(v.pass, v.report, v.waivers), v.report, v.opts.verbose)
-		printVerdict(v.report)
+		v.printVerdict()
 	case v.opts.sarifPath != "":
 		if !v.report.Passed() {
 			cli.Fail("%d error(s), %d warning(s): details in %s",
@@ -461,11 +469,14 @@ func (v *verifyRun) print() (int, error) {
 			Verbose: v.opts.verbose,
 			Timings: v.opts.timings,
 		}))
-		printVerifyOutcome(v.report, v.opts.fix)
+		v.printVerifyOutcome()
 	}
 	if !v.opts.json && v.codeAudit != nil {
 		fmt.Println()
 		cli.Print(codeaudit.FormatReport(v.codeAudit))
+	}
+	if v.auditBlocks() {
+		return 1, nil
 	}
 	return v.report.ExitCode(), nil
 }
@@ -491,6 +502,9 @@ func (v *verifyRun) printJSON() error {
 	}
 	if err == nil && v.codeAudit != nil {
 		data, err = withJSONField(data, "code_audit", v.codeAudit)
+		if v.auditBlocks() {
+			data = bytes.Replace(data, []byte("\n  \"passed\": true"), []byte("\n  \"passed\": false"), 1)
+		}
 	}
 	if err != nil {
 		return err
@@ -499,23 +513,31 @@ func (v *verifyRun) printJSON() error {
 	return nil
 }
 
-func printVerdict(report *contracts.Report) {
-	if report.Passed() {
-		cli.Success("Contracts verified.")
+func (v *verifyRun) printVerdict() {
+	if v.report.Passed() {
+		v.printPassed()
 		return
 	}
-	cli.Fail("%d error(s), %d warning(s).", report.Counts.Errors, report.Counts.Warnings)
+	cli.Fail("%d error(s), %d warning(s).", v.report.Counts.Errors, v.report.Counts.Warnings)
 }
 
-func printVerifyOutcome(report *contracts.Report, fixed bool) {
-	if report.Passed() {
-		fmt.Println()
-		cli.Success("Contracts verified.")
+func (v *verifyRun) printPassed() {
+	if v.auditBlocks() {
+		cli.Fail("The code audit found blocking errors: see below.")
 		return
 	}
+	cli.Success("Contracts verified.")
+}
+
+func (v *verifyRun) printVerifyOutcome() {
+	report := v.report
 	fmt.Println()
+	if report.Passed() {
+		v.printPassed()
+		return
+	}
 	cli.Fail("%d error(s), %d warning(s): see above.", report.Counts.Errors, report.Counts.Warnings)
-	if n := len(report.Fixable()); n > 0 && !fixed {
+	if n := len(report.Fixable()); n > 0 && !v.opts.fix {
 		cli.Info("%d finding(s) can be fixed mechanically: gofastr verify --fix", n)
 	}
 	if len(report.Diagnostics) > 0 {
@@ -815,8 +837,9 @@ severity unless a gofastr.settings.yml relaxes it, or a
                      already in the code. Exit codes stay the same; with --json
                      it adds a "report" field.
   --audit            Also run the optional GoFastr code/recipe/hygiene audit
-                     (same engine as 'gofastr audit code'). Exit codes stay the
-                     same for advisory nudges; with --json it adds "code_audit".
+                     (same engine as 'gofastr audit code'). A blocking audit
+                     finding exits 1 and a bad code_audit section exits 2;
+                     advisory notes do not. With --json it adds "code_audit".
   --sarif <file>     Write SARIF 2.1.0 for code scanning / IDE integration
   --fix              Apply the mechanical fixes, then re-verify
   --baseline-write   Write current gating findings as accepted debt to the

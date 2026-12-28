@@ -4,6 +4,7 @@ code:
   - cmd/gofastr/internal/appspec/seed.go
   - cmd/gofastr/internal/appspec/seed_boot.go
   - cmd/gofastr/internal/appspec/seed_refs.go
+  - cmd/gofastr/internal/appspec/seed_scope.go
   - cmd/gofastr/internal/appspec/seed_values.go
 docs:
   - framework/docs/content/app-spec.md
@@ -74,6 +75,15 @@ invariants:
     rule: The value an "@entity.field=value" reference is compared with is the one a create stores, so a read-only field holds its default whatever the row gives, a state field or its stamp holds the row's value unless the states are advisory, and a reference by a hidden field is always refused, because the lookup cannot filter on it.
     enforced_by:
       - test: cmd/gofastr/internal/appspec.TestSeedReferenceReadsTheStoredValue
+  - id: a-generated-key-names-no-row
+    rule: A seeded relation by an id or another field the app fills itself is refused even when a row sets that value, because a create replaces it; the message names a field to refer to the row by.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestSeedRefusesAReferenceNoRowAnswers
+  - id: a-reference-reads-through-read-scope
+    rule: Validate refuses a seeded relation, by value or by key, to a row the target's read_scope hides from the seed, naming that row and the filter, and judges a row as the framework does; a scope with no unrestricted permission hides nothing when the app seeds as its admin, and a row whose stored value the spec does not show is left alone.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestSeedRefusesAReferenceToAHiddenRow
+      - test: cmd/gofastr/internal/appspec.TestSeedScopeVerdictMatchesTheApp
   - id: a-blank-state-field-holds-its-first-state
     rule: A state field a seed row leaves out holds the first of the states' initial values when the spec gives it no default, for a required field, a unique value and a reference alike, because the app registers the field with that default.
     enforced_by:

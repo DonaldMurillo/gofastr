@@ -48,6 +48,7 @@ func liveDashConnected() chromedp.Action[chromedp.Void] {
 }
 
 func TestE2E_LiveDashboard_NoConsoleErrors(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
@@ -162,6 +163,7 @@ func TestIncidentCountsStayLive(t *testing.T) {
 // ── Canvas demo ──────────────────────────────────────────────────────────
 
 func TestE2E_CanvasDemo(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
@@ -285,7 +287,7 @@ func TestCanvasDemoRoutes(t *testing.T) {
 	r := router.New()
 	mountCanvasDemo(r)
 	for path, want := range map[string]string{
-		"/__site/canvas/latency": "requests in the last 10 minutes", "/__site/canvas/latency/select": "Drag a box",
+		"/__site/canvas/latency": `id="latency-summary"`, "/__site/canvas/latency/select": "Drag a box",
 		"/__site/canvas/pages": `id="docs-pages"`, "/__site/canvas/pages.png": "\x89PNG", "/__site/canvas/points": `id="points"`,
 	} {
 		mustContain(t, path, getStatus(t, r, path, http.StatusOK), want)
@@ -376,6 +378,7 @@ func TestSiteRadioCtoBAndPersistenceAcrossSPA(t *testing.T) {
 }
 
 func TestSiteRadioStaticExportIncludesTracksAndBasePath(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := newTestApp(t).ExportStatic(context.Background(), dir, "/gofastr"); err != nil {
 		t.Fatalf("ExportStatic: %v", err)

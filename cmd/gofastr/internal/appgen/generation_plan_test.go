@@ -523,6 +523,7 @@ func TestGenerationModuleCollisionAvoidsInvalidInitAdvice(t *testing.T) {
 }
 
 func TestConfigRefusesScaffoldGenerators(t *testing.T) {
+	t.Parallel()
 	for _, g := range Generators {
 		cfg := codegen.CodegenConfig{Generators: []codegen.GeneratorConfig{{Name: "sdk"}, {Name: g.Name}}}
 		err := checkConfigGenerators(cfg)
@@ -537,6 +538,7 @@ func TestConfigRefusesScaffoldGenerators(t *testing.T) {
 }
 
 func TestScaffoldGeneratorsAreExactlyTheOwnedWriters(t *testing.T) {
+	t.Parallel()
 	var scaffold []string
 	for _, g := range Generators {
 		if g.Kind == ScaffoldKind {
@@ -554,10 +556,12 @@ func TestScaffoldGeneratorsAreExactlyTheOwnedWriters(t *testing.T) {
 }
 
 func TestConfigAllowsExtensionNamedLikeScaffold(t *testing.T) {
+	t.Parallel()
 	mustNoErr(t, checkConfigGenerators(codegen.CodegenConfig{Generators: []codegen.GeneratorConfig{{Name: "app", Extension: "my-app-gen"}}}))
 }
 
 func TestStylesEntriesSplitFromEngine(t *testing.T) {
+	t.Parallel()
 	gens := []codegen.GeneratorConfig{
 		{Name: "sdk"},
 		{Name: "styles", Config: map[string]any{"patterns": []any{"./ui/...", "./site"}}},
@@ -583,6 +587,7 @@ func TestStylesEntriesSplitFromEngine(t *testing.T) {
 }
 
 func TestStylesEntryRejectsBadConfig(t *testing.T) {
+	t.Parallel()
 	for name, gen := range map[string]codegen.GeneratorConfig{
 		"output":      {Name: "styles", Output: "gen"},
 		"source":      {Name: "styles", Source: codegen.SourceConfig{Type: "json_file"}},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
@@ -69,9 +70,9 @@ func buildUIRunConfig(opts uiArgs) uiaudit.RunConfig {
 	if err != nil {
 		auditFail(2, "audit ui: %v", err)
 	}
-	schemes := opts.schemes
-	if len(schemes) == 0 {
-		schemes = []string{"light"}
+	schemes, err := parseSchemeList(opts.schemes)
+	if err != nil {
+		auditFail(2, "audit ui: %v", err)
 	}
 
 	var localNeural uiaudit.NeuralAuditor
@@ -84,6 +85,9 @@ func buildUIRunConfig(opts uiArgs) uiaudit.RunConfig {
 	// Wire optional Tier 2 BYO-LLM escalation for flagged/ESCALATE nodes.
 	var byoLLM uiaudit.NeuralAuditor
 	llmCfg := uiaudit.ResolveLLMConfig(opts.llmURL, opts.llmModel, opts.llmProvider, opts.llmKeyEnv, opts.llmImages)
+	if err := llmCfg.Validate(); err != nil {
+		auditFail(2, "audit ui: %v", err)
+	}
 	if llmCfg.Enabled() {
 		byoLLM = uiaudit.NewBYOLLMAuditor(llmCfg)
 	}
@@ -135,6 +139,9 @@ func resolveUIPassword(raw string) string {
 func resolveUIVision(opts uiArgs) (uiaudit.VisionEmbedder, *uiaudit.VisionLinearProbe) {
 	vCfg := uiaudit.ResolveVisionConfig(opts.visionURL, opts.visionModel)
 	if !vCfg.Enabled() {
+		if opts.visionHead != "" {
+			auditFail(2, "audit ui: --vision-head requires --vision-url (or GOFASTR_AUDIT_VISION_URL)")
+		}
 		return nil, nil
 	}
 	headPath := uiaudit.ResolveVisionHeadPath(opts.visionHead)
@@ -373,6 +380,23 @@ func parseViewportList(names []string) ([]uiaudit.ViewportSpec, error) {
 		if !seen[k] {
 			seen[k] = true
 			out = append(out, vp)
+		}
+	}
+	return out, nil
+}
+
+func parseSchemeList(names []string) ([]string, error) {
+	if len(names) == 0 {
+		return []string{"light"}, nil
+	}
+	var out []string
+	for _, n := range names {
+		scheme, ok := asciiLower(strings.TrimSpace(n))
+		if !ok || (scheme != "light" && scheme != "dark") {
+			return nil, fmt.Errorf("unknown color scheme %q (want light or dark)", n)
+		}
+		if !slices.Contains(out, scheme) {
+			out = append(out, scheme)
 		}
 	}
 	return out, nil

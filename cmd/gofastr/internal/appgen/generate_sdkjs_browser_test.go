@@ -338,6 +338,7 @@ func serveJSHarness(t *testing.T, clientJS string, extra func(*http.ServeMux)) s
 }
 
 func TestJSSDKKeepsBigIntegers(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("boots Chrome")
 	}
@@ -377,6 +378,7 @@ func TestJSSDKKeepsBigIntegers(t *testing.T) {
 }
 
 func TestJSSDKRefusesCommaInList(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("boots Chrome")
 	}
@@ -425,6 +427,7 @@ func TestJSSDKRefusesCommaInList(t *testing.T) {
 }
 
 func TestJSSDKRefusesArrayOnBareKey(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("boots Chrome")
 	}
@@ -472,6 +475,7 @@ func TestJSSDKRefusesArrayOnBareKey(t *testing.T) {
 }
 
 func TestJSSDKCompositeKeys(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("boots Chrome")
 	}
@@ -685,6 +689,7 @@ func dtsSection(t *testing.T, dts, open string) string {
 }
 
 func TestDTSOptionalFieldsTakeNull(t *testing.T) {
+	t.Parallel()
 	_, dts := renderJSSDKPair(t, "nulls", []framework.EntityDeclaration{{
 		Name: "posts", Table: "posts",
 		Fields: []framework.FieldDeclaration{
@@ -706,6 +711,7 @@ func TestDTSOptionalFieldsTakeNull(t *testing.T) {
 }
 
 func TestDTSTrashedIsTheValueTheServerReads(t *testing.T) {
+	t.Parallel()
 	decl := sdkDecl("posts", "posts")
 	dts := filesByName(renderSDKJSFiles(sdkSpec{Decls: []framework.EntityDeclaration{decl}, Entities: []cliEntity{buildEntityModel(decl, nil)}}))["client.d.ts"]
 	m := regexp.MustCompile(`(?s)/\*\*((?:[^*]|\*[^/])*)\*/\s*trashed\?: ([^;]+);`).FindStringSubmatch(dts)
@@ -769,6 +775,7 @@ func (s *uploadStub) check(t *testing.T, r map[string]any) {
 }
 
 func TestJSSDKUploadGuards(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("boots Chrome")
 	}

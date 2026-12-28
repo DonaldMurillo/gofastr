@@ -363,3 +363,61 @@ func TestSpanFailureMetadataGuards(t *testing.T) {
 		t.Errorf("declared error.code: Err = %q, want %q", kept[2].Err, "card_declined")
 	}
 }
+
+// A request can end before a span it opened: a timeout answers while
+// the handler runs on. The steps that had finished under that span
+// still belong to the request. Requests continuing one trace, at the
+// same time or one after the other, each keep their own steps, and a
+// step that ends after its request goes to no other.
+func TestRootTakesStepsUnderItsOpenSpan(t *testing.T) {
+	var got []telemetry.Trace
+	c, err := telemetry.NewCollector(telemetry.Config{Dir: "unused", SampleRate: 1}, func(tr telemetry.Trace) error {
+		got = append(got, tr)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tracer := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(otelspan.New(c))).Tracer("test")
+	failedStep := func(ctx context.Context, name string) {
+		_, step := tracer.Start(ctx, "UPDATE "+name)
+		step.SetAttributes(attribute.String("error.type", "deadlock "+name))
+		step.SetStatus(codes.Error, "")
+		step.End()
+	}
+	ctx, alone := tracer.Start(context.Background(), "alone")
+	ctx, open := tracer.Start(ctx, "place order")
+	failedStep(ctx, "alone")
+	alone.End()
+	open.End()
+
+	remote := trace.ContextWithRemoteSpanContext(context.Background(), trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID: trace.TraceID{1, 2, 3}, SpanID: trace.SpanID{9}, TraceFlags: trace.FlagsSampled, Remote: true,
+	}))
+	firstCtx, first := tracer.Start(remote, "first")
+	secondCtx, second := tracer.Start(remote, "second")
+	failedStep(firstCtx, "first")
+	secondCtx, secondOpen := tracer.Start(secondCtx, "place order")
+	failedStep(secondCtx, "second")
+	lateCtx, late := tracer.Start(firstCtx, "runs on")
+	first.End()
+	second.End()
+	secondOpen.End()
+	failedStep(lateCtx, "late")
+	late.End()
+	_, third := tracer.Start(remote, "third")
+	third.End()
+
+	if len(got) != 4 {
+		t.Fatalf("kept %d traces, want 4", len(got))
+	}
+	for i, name := range []string{"alone", "first", "second"} {
+		tr := got[i]
+		if len(tr.Spans) != 2 || tr.Spans[1].Name != "UPDATE "+name || tr.FailedSteps != 1 || tr.Err != "deadlock "+name {
+			t.Errorf("%s: spans=%+v failed=%d err=%q, want its own failed step and no other", name, tr.Spans, tr.FailedSteps, tr.Err)
+		}
+	}
+	if tr := got[3]; len(tr.Spans) != 1 || tr.FailedSteps != 0 {
+		t.Errorf("third: spans=%+v failed=%d, want none of the first request's late steps", tr.Spans, tr.FailedSteps)
+	}
+}

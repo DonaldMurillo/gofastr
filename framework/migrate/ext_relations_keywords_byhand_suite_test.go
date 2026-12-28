@@ -2698,3 +2698,221 @@ func TestRetypeKeepsDependentViewsParity(t *testing.T) {
 		}
 	})
 }
+
+// A SQLite rebuild drops the table, and with foreign keys on that DROP runs a
+// child's ON DELETE action. The snapshot cannot say a child holds no rows:
+// boot creates tables it never records, and an Unmanaged entity is never
+// recorded at all.
+func TestRebuildKeepsUnrecordedChildRows(t *testing.T) {
+	for _, c := range []childRowsCase{
+		{name: "made at boot, cascade", rows: true, act: entity.OnDeleteCascade},
+		{name: "made at boot, set null", rows: true, act: entity.OnDeleteSetNull},
+		{name: "made at boot, empty", act: entity.OnDeleteCascade},
+		{name: "made at boot, empty, keyword name", act: entity.OnDeleteCascade, child: "order"},
+		{name: "made by hand, no entity", act: entity.OnDeleteCascade, undeclared: true},
+		{name: "unmanaged, cascade", rows: true, act: entity.OnDeleteCascade, unmanaged: "CASCADE"},
+		{name: "unmanaged, set null", rows: true, act: entity.OnDeleteSetNull, unmanaged: "SET NULL"},
+		{name: "unmanaged, cascade only in its table", rows: true, unmanaged: "CASCADE"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			db, up1, up, err := c.generate(t)
+			if c.unmanaged != "" && c.act != "" {
+				if err == nil || !strings.Contains(err.Error(), "comments would delete or unlink their rows") {
+					t.Fatalf("generate = %v, want a refusal that names comments; file:\n%s", err, up)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("generate: %v", err)
+			}
+			c.checkRun(t, db, runGenerated(t, db, migrate.DialectSQLite, up1, up))
+		})
+	}
+}
+
+// The framework makes the pivot an Unmanaged entity declares, so an empty
+// one that boot made is no hand-made table and does not stop the rebuild.
+func TestRebuildPastUnmanagedEntitysPivot(t *testing.T) {
+	const d = migrate.DialectSQLite
+	posts := func(n schema.FieldType) *entity.Entity {
+		return entity.Define("posts", childRowsConfig("posts", schema.Field{Name: "n", Type: n}))
+	}
+	cfg := childRowsConfig("labels")
+	cfg.Unmanaged = true
+	cfg.Relations = []entity.Relation{entity.ManyToMany("posts", "posts", "label_posts", "label_id", "post_id")}
+	labels := entity.Define("labels", cfg)
+	db := testdb.Open(t, d)
+	up1, _, snap, err := migrate.GenerateMigration(fkReg{posts(schema.String)}, migrate.SchemaSnapshot{}, d)
+	if err == nil {
+		err = runGenerated(t, db, d, up1)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	fkExec(t, db, "CREATE TABLE labels (id TEXT PRIMARY KEY NOT NULL)", "INSERT INTO posts (id, n) VALUES ('p1','1')")
+	if err := migrate.AutoMigrate(db, fkReg{posts(schema.String), labels}); err != nil {
+		t.Fatal(err)
+	}
+	up, _, _, err := migrate.GenerateMigration(fkReg{posts(schema.Int), labels}, snap, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ran := runGenerated(t, db, d, up1, up); ran != nil {
+		t.Errorf("an empty pivot the framework made stopped the rebuild: %v", ran)
+	}
+}
+
+type childRowsCase struct {
+	name       string
+	child      string // the child's table, comments when empty
+	undeclared bool   // a second child, notes, that no entity declares, holds a row
+	unmanaged  string // its ON DELETE action as SQL, for a table made by hand
+	rows       bool
+	act        entity.OnDeleteAction
+}
+
+func (c childRowsCase) table() string {
+	if c.child != "" {
+		return c.child
+	}
+	return "comments"
+}
+
+// generate makes posts from a generated file and comments outside any file,
+// then generates the file that retypes posts.n.
+func (c childRowsCase) generate(t *testing.T) (db *sql.DB, up1, up string, err error) {
+	const d = migrate.DialectSQLite
+	posts := func(n schema.FieldType) *entity.Entity {
+		return entity.Define("posts", childRowsConfig("posts", schema.Field{Name: "n", Type: n}))
+	}
+	cfg := childRowsConfig(c.table(), schema.Field{Name: "post_id", Type: schema.String})
+	cfg.Unmanaged = c.unmanaged != ""
+	cfg.Relations = []entity.Relation{onDelete(entity.BelongsTo("post", "posts", "post_id"), c.act)}
+	comments := entity.Define(c.table(), cfg)
+
+	db = testdb.Open(t, d)
+	up1, _, snap, err := migrate.GenerateMigration(fkReg{posts(schema.String)}, migrate.SchemaSnapshot{}, d)
+	if err == nil {
+		err = runGenerated(t, db, d, up1)
+	}
+	if err == nil && !cfg.Unmanaged {
+		err = migrate.AutoMigrate(db, fkReg{posts(schema.String), comments})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Unmanaged {
+		fkExec(t, db, "CREATE TABLE comments (id TEXT PRIMARY KEY, post_id TEXT REFERENCES posts(id) ON DELETE "+c.unmanaged+")")
+	}
+	fkExec(t, db, "INSERT INTO posts (id, n) VALUES ('p1','1')")
+	if c.undeclared {
+		fkExec(t, db, "CREATE TABLE notes (id TEXT PRIMARY KEY, post_id TEXT REFERENCES posts(id) ON DELETE CASCADE)",
+			"INSERT INTO notes (id, post_id) VALUES ('n1','p1')")
+	}
+	if c.rows {
+		fkExec(t, db, "INSERT INTO comments (id, post_id) VALUES ('c1','p1'),('c2','p1')")
+	}
+	up, _, _, err = migrate.GenerateMigration(fkReg{posts(schema.Int), comments}, snap, d)
+	return db, up1, up, err
+}
+
+// handMade is the table with rows that no file made, if the case has one.
+func (c childRowsCase) handMade() string {
+	switch {
+	case c.undeclared:
+		return "notes"
+	case c.unmanaged != "":
+		return "comments"
+	}
+	return ""
+}
+
+// checkRun fails unless the file stopped and changed nothing over a child
+// with rows, or retyped posts.n over an empty one.
+func (c childRowsCase) checkRun(t *testing.T, db *sql.DB, ran error) {
+	t.Helper()
+	var linked int
+	var typ string
+	if err := db.QueryRow(`SELECT (SELECT count(*) FROM "`+c.table()+`" WHERE post_id = 'p1'), (SELECT type FROM pragma_table_info('posts') WHERE name = 'n')`).Scan(&linked, &typ); err != nil {
+		t.Fatal(err)
+	}
+	if hand := c.handMade(); hand != "" {
+		if ran == nil || !strings.Contains(ran.Error(), "a table the migrations did not make") || typ != "TEXT" || countRows(t, db, "SELECT count(*) FROM "+hand) == 0 {
+			t.Errorf("run = %v, posts.n is %s; want the file to stop over %s and change nothing", ran, typ, hand)
+		}
+		return
+	}
+	if !c.rows {
+		if ran != nil || typ != "INTEGER" {
+			t.Fatalf("empty child: run = %v, posts.n is %s", ran, typ)
+		}
+		return
+	}
+	if ran == nil || !strings.Contains(ran.Error(), "comments already holds rows") {
+		t.Errorf("run = %v, want the file to stop and name comments", ran)
+	}
+	if linked != 2 || typ != "TEXT" {
+		t.Errorf("%d comments still linked, posts.n is %s; want 2 and TEXT, nothing applied", linked, typ)
+	}
+}
+
+func runGenerated(t *testing.T, db *sql.DB, d migrate.Dialect, ups ...string) error {
+	t.Helper()
+	m := coremig.New(db, coremig.WithDialect(d))
+	for i, up := range ups {
+		if err := m.Register(coremig.Migration{Version: uint64(i + 1), Name: "m", Up: up}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return m.Up(context.Background())
+}
+
+func childRowsConfig(table string, more ...schema.Field) entity.EntityConfig {
+	return entity.EntityConfig{Table: table, PrimaryKey: []string{"id"},
+		Fields: append([]schema.Field{{Name: "id", Type: schema.String, Required: true}}, more...)}.WithTimestamps(false)
+}
+
+// ApplySchemaDiff rebuilds a SQLite table for a type change. The rebuild
+// drops every index of the old table, and it has no file to add one back to.
+func TestLiveRebuildKeepsHandMadeIndex(t *testing.T) {
+	// In the named schema, main holds a table and an index of the same names
+	// over another column, which the lookup must not read instead.
+	for table, master := range map[string]string{"posts": "sqlite_master", "aux.posts": "aux.sqlite_master"} {
+		t.Run(table, func(t *testing.T) { rebuildKeepsHandIndexes(t, table, master) })
+	}
+}
+
+func rebuildKeepsHandIndexes(t *testing.T, table, master string) {
+	db := testdb.Open(t, migrate.DialectSQLite)
+	if table != "posts" {
+		fkExec(t, db, "ATTACH DATABASE ':memory:' AS aux",
+			"CREATE TABLE posts (id TEXT PRIMARY KEY NOT NULL, gone TEXT)", "CREATE INDEX hand_email ON posts(gone)")
+	}
+	fkExec(t, db, "CREATE TABLE "+table+" (id TEXT PRIMARY KEY NOT NULL, n TEXT, email TEXT, gone TEXT)",
+		"CREATE UNIQUE INDEX "+strings.Replace(table, "posts", "hand_email", 1)+" ON posts(email)",
+		"CREATE INDEX "+strings.Replace(table, "posts", "hand_lower", 1)+" ON posts(lower(email))",
+		"CREATE INDEX "+strings.Replace(table, "posts", "hand_gone", 1)+" ON posts(gone)",
+		"CREATE INDEX "+strings.Replace(table, "posts", "hand_gone_lower", 1)+" ON posts(lower(gone))",
+		"CREATE INDEX "+strings.Replace(table, "posts", "hand_gone_where", 1)+" ON posts(email) WHERE gone IS NOT NULL",
+		"CREATE INDEX "+strings.Replace(table, "posts", "hand_gone_where_line", 1)+" ON posts(email)\nWHERE(gone IS NOT NULL)",
+		"INSERT INTO "+table+" (id, n, email) VALUES ('1','1','a')")
+	reg := fkReg{entity.Define("posts", childRowsConfig(table,
+		schema.Field{Name: "n", Type: schema.Int}, schema.Field{Name: "email", Type: schema.String}))}
+	changes, err := migrate.DiffSchema(t.Context(), db, reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrate.ApplySchemaDiffWithOptions(t.Context(), db, changes, migrate.ApplyOptions{AllowDestructive: true}); err != nil {
+		t.Fatal(err)
+	}
+	var left string
+	if err := db.QueryRow("SELECT coalesce(group_concat(name), '') FROM (SELECT name FROM " + master + " WHERE type = 'index' AND name LIKE 'hand_%' ORDER BY name)").Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != "hand_email,hand_lower" {
+		t.Errorf("hand-made indexes after the rebuild = %q, want hand_email,hand_lower (the others read the dropped column)", left)
+	}
+	if _, err := db.Exec("INSERT INTO " + table + " (id, n, email) VALUES ('2', 2, 'a')"); err == nil {
+		t.Error("a second row took an email the hand-made unique index covers")
+	}
+}

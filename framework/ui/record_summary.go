@@ -192,6 +192,8 @@ func recordSummaryCSS(t style.Theme) string {
 		Rule("&").Set(
 		"display", "grid",
 		"container-type", "inline-size",
+		"inline-size", "100%",
+		"box-sizing", "border-box",
 		"min-inline-size", "0",
 		"gap", "var(--spacing-lg, 16px)",
 		"padding", "clamp(var(--spacing-lg, 16px), 4vw, var(--spacing-2xl, 32px))",

@@ -5,8 +5,10 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log/slog"
 	"maps"
 
+	"regexp"
 	"slices"
 	"strings"
 
@@ -31,6 +33,7 @@ type SchemaChange struct {
 
 	sqliteRebuildOf string
 	rebuiltTable    string
+	clearedUniques  []string // the columns whose unique-alone index a rebuild is there to drop
 	deferredFKs     []SchemaChange
 	pgRetypes       []string
 	irreversible    bool
@@ -805,6 +808,7 @@ func (d *entityDiff) rebuildSQLite() error {
 		return err
 	}
 	rebuild.SQL = d.rebuildDropNotes + rebuild.SQL
+	rebuild.clearedUniques = d.uniqueCleared
 	d.changes = append(d.changes, rebuild)
 	return nil
 }
@@ -1010,13 +1014,20 @@ func undeclaredColumns(ent *entity.Entity, live map[string]string, keepAll bool)
 
 func execRebuild(ctx context.Context, exec execQueryer, c SchemaChange) error {
 	var triggers []string
+	var indexes []handIndex
 	if c.rebuiltTable != "" {
 		var err error
 		if triggers, err = sqliteTableTriggers(ctx, exec, c.rebuiltTable); err != nil {
 			return fmt.Errorf("read the table's triggers: %w", err)
 		}
+		if indexes, err = sqliteTableIndexes(ctx, exec, c.rebuiltTable); err != nil {
+			return fmt.Errorf("read the table's indexes: %w", err)
+		}
 	}
 	if _, err := exec.ExecContext(ctx, c.SQL); err != nil {
+		return err
+	}
+	if err := restoreIndexes(ctx, exec, c, indexes); err != nil {
 		return err
 	}
 	for _, ddl := range triggers {
@@ -1025,6 +1036,138 @@ func execRebuild(ctx context.Context, exec execQueryer, c SchemaChange) error {
 		}
 	}
 	return nil
+}
+
+// handIndex is an index of a table about to be rebuilt, as CREATE INDEX wrote it.
+type handIndex struct {
+	name, ddl string
+	unique    bool
+	cols      []string // "" for an expression
+}
+
+// frameworkNamed reports an index under the name the migrator gives a
+// declared index or unique field on those columns.
+func (x handIndex) frameworkNamed(table string) bool {
+	if slices.Contains(x.cols, "") {
+		return false
+	}
+	return strings.EqualFold(x.name, defaultIndexName(table, x.cols)) ||
+		(len(x.cols) == 1 && strings.EqualFold(x.name, entity.UniqueKeyName(table, x.cols[0])))
+}
+
+// sqliteTableIndexes reads the indexes a CREATE INDEX made on table. The ones
+// a UNIQUE or PRIMARY KEY constraint made have no sql and come back with the table.
+func sqliteTableIndexes(ctx context.Context, q queryer, table string) ([]handIndex, error) {
+	schema, base := splitTable(table)
+	rows, err := q.QueryContext(ctx, "SELECT name, sql FROM "+sqliteMaster(table)+
+		" WHERE type = 'index' AND tbl_name = ? COLLATE NOCASE AND sql IS NOT NULL ORDER BY rowid", base)
+	if err != nil {
+		return nil, err
+	}
+	var out []handIndex
+	for rows.Next() {
+		var x handIndex
+		if err := rows.Scan(&x.name, &x.ddl); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		x.unique = strings.HasPrefix(strings.ToUpper(strings.TrimSpace(x.ddl)), "CREATE UNIQUE")
+		x.ddl = inSchema(x.ddl, schema)
+		out = append(out, x)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if out[i].cols, err = sqliteNames(ctx, q, "SELECT coalesce(name, '') FROM "+pragmaFunc(schema, "index_info")+" ORDER BY seqno", out[i].name); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// pragmaFunc is a pragma's table function taking one argument, read from
+// schema when one is named. The schema goes in as the function's last
+// argument, the form SQLite documents; a schema prefix is not one.
+func pragmaFunc(schema, name string) string {
+	if schema != "" {
+		return "pragma_" + name + "(?, " + sqlText(schema) + ")"
+	}
+	return "pragma_" + name + "(?)"
+}
+
+func sqliteNames(ctx context.Context, q queryer, stmt string, args ...any) ([]string, error) {
+	rows, err := q.QueryContext(ctx, stmt, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		out = append(out, name)
+	}
+	return out, rows.Err()
+}
+
+// restoreIndexes creates again the hand-made indexes the rebuild's DROP TABLE
+// took. It leaves out an index on a column the rebuild dropped, one under a
+// name the migrator gives, and the unique index on one column that the
+// rebuild is there to drop.
+func restoreIndexes(ctx context.Context, exec execQueryer, c SchemaChange, indexes []handIndex) error {
+	if len(indexes) == 0 {
+		return nil
+	}
+	schema, base := splitTable(c.rebuiltTable)
+	now, err := sqliteNames(ctx, exec, "SELECT lower(name) FROM "+sqliteMaster(c.rebuiltTable)+" WHERE type = 'index' AND tbl_name = ? COLLATE NOCASE", base)
+	if err != nil {
+		return fmt.Errorf("read the rebuilt table's indexes: %w", err)
+	}
+	cols, err := sqliteNames(ctx, exec, "SELECT lower(name) FROM "+pragmaFunc(schema, "table_info"), base)
+	if err != nil {
+		return fmt.Errorf("read the rebuilt table's columns: %w", err)
+	}
+	for _, x := range indexes {
+		if slices.Contains(now, strings.ToLower(x.name)) || !x.comesBack(c, cols) {
+			continue
+		}
+		if _, err := exec.ExecContext(ctx, x.ddl); err != nil {
+			if !x.computed() {
+				return fmt.Errorf("recreate index %s the rebuild dropped: %w", x.name, err)
+			}
+			slog.Warn("migrate: a hand-made index was not made again after its table was rebuilt, since its expression or WHERE no longer fits the table",
+				"table", c.rebuiltTable, "index", x.name, "error", err)
+		}
+	}
+	return nil
+}
+
+// computed reports an index over an expression or with a WHERE. SQLite names
+// no column for either, so whether one still fits a rebuilt table is known
+// only by making it again.
+func (x handIndex) computed() bool {
+	return slices.Contains(x.cols, "") || whereKeyword.MatchString(x.ddl)
+}
+
+var whereKeyword = regexp.MustCompile(`(?i)\bWHERE\b`)
+
+// comesBack reports whether a rebuild that dropped x should create it again,
+// given the lower-cased columns the rebuilt table has.
+func (x handIndex) comesBack(c SchemaChange, cols []string) bool {
+	if x.unique && len(x.cols) == 1 && keyHas(c.clearedUniques, x.cols[0]) {
+		return false
+	}
+	if x.frameworkNamed(c.rebuiltTable) {
+		return false // the app declared it once and no longer does
+	}
+	return !slices.ContainsFunc(x.cols, func(col string) bool { return col != "" && !slices.Contains(cols, strings.ToLower(col)) })
 }
 
 func sqliteTableTriggers(ctx context.Context, q queryer, table string) ([]string, error) {

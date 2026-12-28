@@ -30,6 +30,19 @@ func (c LLMConfig) Enabled() bool {
 	return strings.TrimSpace(c.Endpoint) != "" && strings.TrimSpace(c.Model) != ""
 }
 
+// Validate refuses a configuration with only one of the endpoint and the model,
+// which would otherwise leave the LLM off without saying so.
+func (c LLMConfig) Validate() error {
+	hasURL, hasModel := strings.TrimSpace(c.Endpoint) != "", strings.TrimSpace(c.Model) != ""
+	switch {
+	case hasURL && !hasModel:
+		return errors.New("the LLM has a URL but no model: pass --llm-model or set GOFASTR_AUDIT_LLM_MODEL")
+	case hasModel && !hasURL:
+		return errors.New("the LLM has a model but no URL: pass --llm-url or set GOFASTR_AUDIT_LLM_URL")
+	}
+	return nil
+}
+
 // ResolveLLMConfig merges explicit CLI flags with GOFASTR_AUDIT_LLM_* env vars.
 func ResolveLLMConfig(endpoint, model, provider, keyEnv string, includeImage bool) LLMConfig {
 	if endpoint == "" {

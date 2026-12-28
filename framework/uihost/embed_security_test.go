@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -275,5 +276,88 @@ func TestEmbedGrantReachesItsSurfaceWidgets(t *testing.T) {
 		{"/core-ui/widget/u31-mine/other", http.StatusForbidden},
 	} {
 		wantEqual(t, get(h, c.path, embedGrantHeader, grant).Code, c.want, "GET "+c.path)
+	}
+}
+
+type builtInRenderChild struct{ server bool }
+
+func (*builtInRenderChild) Render() render.HTML {
+	return render.HTML(`<button data-component="built-child" data-action="built-child-act">x</button>`)
+}
+
+func (c *builtInRenderChild) Actions() {
+	js := "/* built-child-js */"
+	if c.server {
+		js = `G.serverAction("built-child-act")`
+	}
+	component.On("built-child-act", func(*component.ComponentContext) {}, component.WithClientJS(js))
+}
+
+type buildsChildInRender struct{}
+
+func (*buildsChildInRender) Render() render.HTML { return (&builtInRenderChild{}).Render() }
+
+// A frame gets the actions of the components its registered screen holds. A
+// child the screen builds inside Render is not among them: its button reached
+// the frame with no handler and did nothing. A surface names such a child.
+func TestEmbedFrameGetsNamedChildActions(t *testing.T) {
+	host := func(server bool, components ...string) *UIHost {
+		application := app.NewApp("built in render")
+		screen := app.NewScreen("/reports", &buildsChildInRender{})
+		application.RegisterScreen(screen, nil)
+		h := New(application, WithEmbed(newKeyedEmbedHost(t, fembed.Config{
+			Surfaces: []fembed.Surface{{Name: "reports", Screen: screen, Origins: []string{embedTestOrigin}, Components: components}},
+		})))
+		h.CompileActions("built-child", &builtInRenderChild{server: server})
+		return h
+	}
+	unnamed := host(false)
+	if strings.Contains(unnamed.embedActionJS(), "built-child-act") {
+		t.Error("a component no surface reaches or names shipped to the frame")
+	}
+	if got := unnamed.actionsNoFrameGets(); !slices.Equal(got, []string{"built-child"}) {
+		t.Errorf("components reported as reaching no frame = %v, want [built-child]", got)
+	}
+	named := host(false, "built-child")
+	if !strings.Contains(named.embedActionJS(), "built-child-act") {
+		t.Error("the frame did not get the actions of the component its surface names")
+	}
+	if got := named.actionsNoFrameGets(); len(got) != 0 {
+		t.Errorf("a named component is still reported: %v", got)
+	}
+	if got := panicFromMount(t, host(true, "built-child")); !strings.Contains(got, "built-child") {
+		t.Errorf("Mount = %q, want a refusal of the named component's server action", got)
+	}
+}
+
+// Naming a component must not widen what a frame gets: not to a screen's own
+// actions, and not to a server action compiled after boot checked for one.
+func TestEmbedNamedComponentLimits(t *testing.T) {
+	host := func(components ...string) *UIHost {
+		application := app.NewApp("named limits")
+		reports := app.NewScreen("/reports", &buildsChildInRender{})
+		application.RegisterScreen(reports, nil)
+		application.RegisterScreen(app.NewScreen("/admin", &adminOnlyActionComp{}), nil)
+		return New(application, WithEmbed(newKeyedEmbedHost(t, fembed.Config{
+			Surfaces: []fembed.Surface{{Name: "reports", Screen: reports, Origins: []string{embedTestOrigin}, Components: components}},
+		})))
+	}
+	screenOwned := host("admin")
+	if got := panicFromMount(t, screenOwned); !strings.Contains(got, "a screen's own actions") {
+		t.Errorf("Mount = %q, want a refusal of the screen-owned id", got)
+	}
+	if !strings.Contains(screenOwned.GetActionJS(), "admin-secret-purge") {
+		t.Fatal("setup: the admin screen compiled no action")
+	}
+	if strings.Contains(screenOwned.embedActionJS(), "admin-secret-purge") {
+		t.Error("a frame got the admin screen's actions because a surface named its id")
+	}
+	late := host("built-child")
+	if got := panicFromMount(t, late); got != "" {
+		t.Fatalf("Mount = %q, want none before the child is compiled", got)
+	}
+	late.CompileActions("built-child", &builtInRenderChild{server: true})
+	if strings.Contains(late.embedActionJS(), "built-child-act") {
+		t.Error("a frame got a named component's server action that was compiled after boot")
 	}
 }

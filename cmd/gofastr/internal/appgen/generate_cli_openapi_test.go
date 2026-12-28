@@ -505,6 +505,7 @@ func runOACLI(t *testing.T, bin string, env []string, args ...string) string {
 }
 
 func TestOpenAPIAPIKeyHeaderMustBeAToken(t *testing.T) {
+	t.Parallel()
 	doc := func(name string) map[string]any {
 		return mustDecodeDoc(t, `{"openapi":"3.0.3",
 		  "components":{"securitySchemes":{"k":{"type":"apiKey","in":"header","name":`+name+`}}},
@@ -552,6 +553,7 @@ func TestOpenAPIServerBasePath(t *testing.T) {
 }
 
 func TestOpenAPIBinaryMediaDeterministic(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ content, want string }{
 		{`"image/png":{"schema":{"format":"binary"}},"application/octet-stream":{},"application/gzip":{"schema":{"format":"binary"}}`, "application/octet-stream"},
 		{`"image/png":{"schema":{"format":"binary"}},"image/jpeg":{"schema":{"format":"binary"}},"image/gif":{"schema":{"format":"binary"}}`, "image/gif"},
@@ -591,6 +593,7 @@ func TestOpenAPIBasePathOnTheWire(t *testing.T) {
 }
 
 func TestOpenAPIOpParamOverridesPath(t *testing.T) {
+	t.Parallel()
 	doc := `{"openapi":"3.0.3","paths":{"/pet/{petId}":{
 	  "parameters":[{"name":"petId","in":"path","required":true,"description":"path-level id","schema":{"type":"string"}}],
 	  "get":{"operationId":"getPetById","parameters":[
@@ -613,6 +616,7 @@ func TestOpenAPIOpParamOverridesPath(t *testing.T) {
 }
 
 func TestOpenAPIParamDescription(t *testing.T) {
+	t.Parallel()
 	build := func(desc string) (cliSpec, error) {
 		doc := `{"openapi":"3.0.3","paths":{"/pet":{"get":{"operationId":"findPets","parameters":[
 		  {"name":"tag","in":"query","description":` + string(mustJSON(desc)) + `,"schema":{"type":"string"}}]}}}}`
@@ -629,6 +633,7 @@ func TestOpenAPIParamDescription(t *testing.T) {
 }
 
 func TestOpenAPIBodyFieldWithoutFlagUsesJSON(t *testing.T) {
+	t.Parallel()
 	doc := mustDecodeDoc(t, `{"openapi":"3.0.3","paths":{"/posts/{postId}/hooks":{"post":{
 	  "operationId":"createHook",
 	  "parameters":[
@@ -663,6 +668,7 @@ func TestOpenAPIBodyFieldWithoutFlagUsesJSON(t *testing.T) {
 }
 
 func TestOpenAPIBinaryBodySchema(t *testing.T) {
+	t.Parallel()
 	body := func(ct, schema string) map[string]any {
 		return mustDecodeDoc(t, `{"openapi":"3.0.3",
 		  "components":{"schemas":{"Upload":{"type":"string","format":"binary"}}},
@@ -778,6 +784,7 @@ func TestOpenAPICLICompositeKeys(t *testing.T) {
 }
 
 func TestOAKebabKeepsAcronymsWhole(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"getUserByID": "get-user-by-id", "HTTPCode": "http-code", "X-Request-ID": "x-request-id",
 		"listAPIKeys": "list-api-keys", "HTTPServer": "http-server", "getV2Users": "get-v2-users",
@@ -790,6 +797,7 @@ func TestOAKebabKeepsAcronymsWhole(t *testing.T) {
 }
 
 func TestOpenAPICLI_NullableTypeList(t *testing.T) {
+	t.Parallel()
 	spec := oaSpecFromFixture(t, `{"openapi":"3.1.0","paths":{"/items":{"post":{"operationId":"createItem",
 	  "parameters":[{"name":"limit","in":"query","schema":{"type":["integer","null"]}}],
 	  "requestBody":{"content":{"application/json":{"schema":{"type":"object","properties":{
@@ -840,6 +848,7 @@ func TestOpenAPIPathPlaceholderTwice(t *testing.T) {
 }
 
 func TestOpenAPIAllOfOfAScalar(t *testing.T) {
+	t.Parallel()
 	doc := mustDecodeDoc(t, `{"openapi":"3.0.2","components":{"schemas":{
 	  "Color":{"enum":["red","green"],"type":"string"},"Count":{"type":"integer"},
 	  "Item":{"type":"object","required":["name"],"properties":{
@@ -873,6 +882,7 @@ func TestOpenAPIAllOfOfAScalar(t *testing.T) {
 }
 
 func TestOpenAPIUnknownParamLocationFails(t *testing.T) {
+	t.Parallel()
 	for _, in := range []string{"querry", "body", "formData", ""} {
 		doc := mustDecodeDoc(t, `{"openapi":"3.0.3","paths":{"/a":{"get":{"operationId":"a","parameters":[
 		  {"name":"limit","in":"`+in+`","required":true,"schema":{"type":"integer"}}]}}}}`)
@@ -882,6 +892,7 @@ func TestOpenAPIUnknownParamLocationFails(t *testing.T) {
 }
 
 func TestOpenAPINonStringRefFails(t *testing.T) {
+	t.Parallel()
 	for _, ref := range []string{"5", "null", `["#/x"]`} {
 		doc := mustDecodeDoc(t, `{"openapi":"3.0.3","paths":{"/a":{"get":{"operationId":"a","parameters":[
 		  {"name":"v","in":"query","schema":{"$ref":`+ref+`}}]}}}}`)
@@ -891,6 +902,7 @@ func TestOpenAPINonStringRefFails(t *testing.T) {
 }
 
 func TestOpenAPINotVersion3Fails(t *testing.T) {
+	t.Parallel()
 	for _, head := range []string{`"swagger":"2.0"`, `"openapi":"2.0"`, `"openapi":"4.0.0"`} {
 		_, err := BuildOpenAPICLISpec(mustDecodeDoc(t, `{`+head+`,"paths":{"/a":{"get":{"operationId":"a"}}}}`), CliOptions{Binary: "x"}, "c")
 		assertErrContains(t, err, head, "OpenAPI 3")
@@ -1070,10 +1082,20 @@ const unflaggedDoc = `{"openapi":"3.0.3",
 
 func TestSECURITY_CLIBodyFieldIsNotTheServer(t *testing.T) {
 	bin := buildOAPets(t, oaTempModule(t), unflaggedDoc)
+	var mu sync.Mutex
 	var sent []string
+	take := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		got := strings.Join(sent, "\n")
+		sent = nil
+		return got
+	}
 	answer := func(who string) *oaRecorder {
 		return newOARecorder(t, "Authorization", func(_ http.ResponseWriter, r *http.Request) {
 			body, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			defer mu.Unlock()
 			sent = append(sent, strings.TrimSpace(who+" "+r.Method+" "+string(body)))
 		})
 	}
@@ -1092,11 +1114,10 @@ func TestSECURITY_CLIBodyFieldIsNotTheServer(t *testing.T) {
 		{"help", "create-hook --help", `"events", "token", "url"`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			sent = nil
 			cmd := exec.Command(bin, strings.Fields(strings.ReplaceAll(tc.args, "OTHER", other.URL))...)
 			cmd.Env = oaCLIEnv(t, "PETS_TOKEN=secret", "PETS_URL="+home.URL)
 			out, err := cmd.CombinedOutput()
-			if got := strings.Join(sent, "\n"); got != tc.want {
+			if got := take(); got != tc.want {
 				t.Errorf("sent %q, want %q\n%s", got, tc.want, out)
 			}
 			if refused := err != nil; refused != (tc.want == "" && tc.name != "help") || !strings.Contains(string(out), tc.says) {
