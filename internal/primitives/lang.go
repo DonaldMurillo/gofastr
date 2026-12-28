@@ -3516,13 +3516,20 @@ func pyClassSurfaceItems(name, headerItem string, decs, bodyLines, structBody []
 	var out []string
 	out = append(out, headerItem)
 	out = append(out, pyClassPublicMembers(name, bodyLines, structBody, aliases)...)
+	var initOrder []string
 	opts := pyFieldOpts{
 		publicOnly:      true,
 		includeDefaults: true,
 		dataclassInit:   isPyDataclassWithInit(decs, structBody, aliases),
 		aliases:         aliases,
 	}
+	if opts.dataclassInit {
+		opts.initOrder = &initOrder
+	}
 	out = append(out, pyBodyFields(name, bodyLines, structBody, opts)...)
+	if len(initOrder) > 0 {
+		out = append(out, name+".__dataclass_init__("+strings.Join(initOrder, "; ")+")")
+	}
 	return out
 }
 
@@ -4001,6 +4008,7 @@ type pyFieldOpts struct {
 	includeDefaults bool
 	dataclassInit   bool
 	aliases         map[string]string
+	initOrder       *[]string
 }
 
 func pyBodyFields(className string, bodyLines, structBody []string, opts pyFieldOpts) []string {
@@ -4071,17 +4079,29 @@ func pyAnnotatedFieldEntry(className string, bodyLines, structBody []string, i i
 			return "", endIdx
 		}
 		_, rest, _ := strings.Cut(stmt, ":")
-		return className + "." + fm[1] + ":" + normalizeAPISpace(rest, apiSpacePy), endIdx
+		fieldSig := fm[1] + ":" + normalizeAPISpace(rest, apiSpacePy)
+		recordPyDataclassInitField(opts, fieldSig)
+		return className + "." + fieldSig, endIdx
 	}
 	if opts.includeDefaults {
 		stmt, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
 		_, rest, _ := strings.Cut(stmt, ":")
-		return className + "." + fm[1] + ":" + normalizeAPISpace(rest, apiSpacePy), endIdx
+		fieldSig := fm[1] + ":" + normalizeAPISpace(rest, apiSpacePy)
+		if isPyDataclassInitField(opts, stmt) {
+			recordPyDataclassInitField(opts, fieldSig)
+		}
+		return className + "." + fieldSig, endIdx
 	}
 	if rawFM := rePyField.FindStringSubmatch(strings.TrimSpace(bodyLines[i])); rawFM != nil {
 		return className + "." + rawFM[1] + ":" + normalizeAPISpace(rawFM[2], apiSpacePy), i
 	}
 	return className + "." + fm[1] + ":" + normalizeAPISpace(fm[2], apiSpacePy), i
+}
+
+func recordPyDataclassInitField(opts pyFieldOpts, fieldSig string) {
+	if opts.initOrder != nil {
+		*opts.initOrder = append(*opts.initOrder, fieldSig)
+	}
 }
 
 func isPyDataclassWithInit(decs, structBody []string, aliases map[string]string) bool {
@@ -5843,30 +5863,47 @@ func braceFieldsSurface(lines, structLines []string, headRe *regexp.Regexp, allo
 		if !ok {
 			continue
 		}
-		end := braceBlockEnd(structLines, openIdx)
-		out = append(out, extractBraceFieldEntries(m[1], lines, openIdx, end, mode)...)
+		openCol := strings.IndexByte(structLines[openIdx], '{')
+		end, closeCol := braceBlockEndPosAt(structLines, openIdx, openCol)
+		out = append(out, extractBraceFieldEntries(m[1], lines, openIdx, openCol, end, closeCol, mode)...)
 		i = end - 1
 	}
 	slices.Sort(out)
 	return strings.Join(out, "\n")
 }
 
-func extractBraceFieldEntries(name string, lines []string, openIdx, end int, mode apiSpaceMode) []string {
+func extractBraceFieldEntries(name string, lines []string, openIdx, openCol, end, closeCol int, mode apiSpaceMode) []string {
 	var out []string
 	if openIdx == end-1 {
 		line := lines[openIdx]
-		l, r := strings.IndexByte(line, '{'), strings.LastIndexByte(line, '}')
-		if l >= 0 && r > l {
-			if fld := normalizeAPISpace(line[l+1:r], mode); fld != "" {
-				out = append(out, name+"."+fld)
-			}
+		r := closeCol
+		if r < 0 || r > len(line) {
+			r = strings.LastIndexByte(line, '}')
+		}
+		if openCol >= 0 && r > openCol {
+			out = appendBraceFieldEntry(out, name, line[openCol+1:r], mode)
 		}
 		return out
 	}
+	if openCol >= 0 && openCol+1 < len(lines[openIdx]) {
+		out = appendBraceFieldEntry(out, name, lines[openIdx][openCol+1:], mode)
+	}
 	for _, bodyLine := range lines[openIdx+1 : max(openIdx+1, end-1)] {
-		if fld := normalizeAPISpace(bodyLine, mode); fld != "" {
-			out = append(out, name+"."+fld)
+		out = appendBraceFieldEntry(out, name, bodyLine, mode)
+	}
+	if end-1 > openIdx && end-1 < len(lines) {
+		lastLine := lines[end-1]
+		if closeCol >= 0 && closeCol < len(lastLine) {
+			lastLine = lastLine[:closeCol]
 		}
+		out = appendBraceFieldEntry(out, name, lastLine, mode)
+	}
+	return out
+}
+
+func appendBraceFieldEntry(out []string, name, raw string, mode apiSpaceMode) []string {
+	if fld := normalizeAPISpace(raw, mode); fld != "" {
+		return append(out, name+"."+fld)
 	}
 	return out
 }
