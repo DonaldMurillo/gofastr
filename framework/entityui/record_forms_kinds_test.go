@@ -2141,6 +2141,34 @@ func TestSweepRecordDateInputValueIsDateOnly(t *testing.T) {
 	}
 }
 
+func TestCreateFormPrefillsARequiredIntAndReadOnlyEntitiesGetANotice(t *testing.T) {
+	low, high := 1.0, 9.0
+	ents := map[string]entity.EntityConfig{"gadgets": {Fields: fields(
+		schema.Field{Name: "qty", Type: schema.Int, Required: true, Min: &low, Max: &high},
+		schema.Field{Name: "label", Type: schema.String},
+	), Exposure: &entity.ExposureConfig{Public: true}}}
+	x := newTestUI(t, ents, nil, withAPI(map[string]string{"gadgets": "/api/gadgets"}))
+	ctx := x.userCtx("/gadgets/create", "", "u1")
+	form := string(x.ui.Create("gadgets").Base("/gadgets").Prefill(map[string]string{"qty": " 4 ", "label": "boxed"}).RenderCtx(ctx))
+	assertContains(t, form, `max="9" min="1" name="qty" required="" step="1" type="number" value="4"`, `name="label" type="text" value="boxed"`)
+
+	readOnly := newTestUI(t, ents, nil)
+	notice := string(readOnly.ui.Create("gadgets").Base("/gadgets").RenderCtx(ctx))
+	assertContains(t, notice, "New Gadget", i18nui.EntityReadOnly.Text(ctx, map[string]any{"entity": "Gadget"}))
+	assertNotContains(t, notice, "<form", `name="qty"`)
+
+	for typ, want := range map[schema.FieldType]string{schema.Date: "date", schema.Timestamp: "datetime-local", schema.Decimal: "number", schema.String: "text"} {
+		if got := inputType(schema.Field{Type: typ}); got != want {
+			t.Errorf("inputType(%v) = %q, want %q", typ, got, want)
+		}
+	}
+	for typ, want := range map[schema.FieldType]any{schema.Int: int64(1), schema.Float: float64(1), schema.Bool: true, schema.String: probeText} {
+		if got := probeValue(schema.Field{Type: typ}); got != want {
+			t.Errorf("probeValue(%v) = %#v, want %#v", typ, got, want)
+		}
+	}
+}
+
 func TestSweepRecordActivityHidesFieldMaskedOnlyOnThisRecord(t *testing.T) {
 	x := newInvoiceUI(t, withAudit(fakeAudit{entries: []AuditEntry{{
 		At: time.Now(), Actor: "u1", Operation: "update",
