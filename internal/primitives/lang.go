@@ -716,9 +716,9 @@ func looksLikeNewDecl(line string) bool {
 		"module.exports", "exports.", "exports[",
 		"declare ", "abstract ", "function ", "function*", "async function ", "async function*", "class ",
 		"interface ", "type ", "enum ", "namespace ", "module ", "const ", "let ", "var ",
-		"pub ", "pub(", "use ", "fn ", "async fn ", "unsafe fn ", "default ",
-		"const fn ", "extern ", "static ", "struct ", "union ", "trait ", "unsafe trait ",
-		"impl ", "impl<", "unsafe impl ", "mod ", "macro_rules!", "#[",
+		"pub ", "pub(", "use ", "fn ", "async fn ", "unsafe fn ", "safe fn ", "default ",
+		"const fn ", "extern ", "unsafe extern ", "static ", "struct ", "union ", "trait ", "unsafe trait ",
+		"impl ", "impl<", "unsafe impl ", "mod ", "macro_rules!", "#[", "#![",
 	} {
 		if strings.HasPrefix(s, pref) {
 			return true
@@ -2014,7 +2014,8 @@ func jsNamespaceBodyLines(lines, structLines []string, openIdx, bodyCol, end, cl
 	if n := min(len(lines[openIdx]), len(structLines[openIdx])); bodyCol+1 < n {
 		openRaw, openStruct := lines[openIdx][bodyCol+1:n], structLines[openIdx][bodyCol+1:n]
 		if strings.TrimSpace(openRaw) != "" {
-			appendJSNamespaceEdgeLines(openRaw, openStruct, &rawOut, &structOut)
+			rawOut = append(rawOut, openRaw)
+			structOut = append(structOut, openStruct)
 		}
 	}
 	for j := openIdx + 1; j < end-1; j++ {
@@ -2024,18 +2025,11 @@ func jsNamespaceBodyLines(lines, structLines []string, openIdx, bodyCol, end, cl
 	if closeCol > 0 && end-1 < len(lines) {
 		limit := min(closeCol, len(lines[end-1]), len(structLines[end-1]))
 		if strings.TrimSpace(lines[end-1][:limit]) != "" {
-			r, s := splitJSInlineTopStmts(lines[end-1][:limit], structLines[end-1][:limit])
-			rawOut = append(rawOut, r...)
-			structOut = append(structOut, s...)
+			rawOut = append(rawOut, lines[end-1][:limit])
+			structOut = append(structOut, structLines[end-1][:limit])
 		}
 	}
-	return rawOut, structOut
-}
-
-func appendJSNamespaceEdgeLines(rawTail, structTail string, rawOut, structOut *[]string) {
-	r, s := splitJSInlineTopStmts(rawTail, structTail)
-	*rawOut = append(*rawOut, r...)
-	*structOut = append(*structOut, s...)
+	return expandJSInlineTopStmts(rawOut, structOut)
 }
 
 func expandJSInlineTopStmts(lines, structLines []string) ([]string, []string) {
@@ -3996,7 +3990,10 @@ func pyClassFieldsStep(raw, st []string, i, end, baseIndent int) ([]string, int)
 	_, headerEnd, blockEnd := pyHeaderAndEnd(raw, st, i, baseIndent)
 	blockEnd = min(blockEnd, end)
 	bodyLines, structBody := pyClassBodyLines(raw, st, i, headerEnd, blockEnd)
-	out := pyBodyFields(m[2], bodyLines, structBody, pyFieldOpts{})
+	var out []string
+	if fields := pyBodyFields(m[2], bodyLines, structBody, pyFieldOpts{}); len(fields) > 0 {
+		out = append(out, strings.Join(fields, "\n"))
+	}
 	if childIndent := pyFirstChildIndent(structBody, 0, len(structBody)); childIndent >= 0 {
 		out = append(out, pyClassFieldsRange(bodyLines, structBody, 0, len(bodyLines), childIndent)...)
 	}
@@ -4440,6 +4437,7 @@ func indexSpanAndTypeSymbols(a LanguageAdapter, rel string, src []byte, typeRe *
 func (a rustAdapter) APISurface(trigger string, src []byte) (string, bool) {
 	lines := splitLines(a.BlankComments("", src))
 	structLines := splitLines(blankCStyleStructure(src, rustCommentOpts))
+	lines, structLines = expandJSInlineTopStmts(lines, structLines)
 	switch trigger {
 	case TriggerExportedAPI:
 		return rustExportedSurface(lines, structLines), true
@@ -5865,7 +5863,9 @@ func braceFieldsSurface(lines, structLines []string, headRe *regexp.Regexp, allo
 		}
 		openCol := strings.IndexByte(structLines[openIdx], '{')
 		end, closeCol := braceBlockEndPosAt(structLines, openIdx, openCol)
-		out = append(out, extractBraceFieldEntries(m[1], lines, openIdx, openCol, end, closeCol, mode)...)
+		if entries := extractBraceFieldEntries(m[1], lines, openIdx, openCol, end, closeCol, mode); len(entries) > 0 {
+			out = append(out, strings.Join(entries, "\n"))
+		}
 		i = end - 1
 	}
 	slices.Sort(out)

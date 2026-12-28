@@ -3122,3 +3122,59 @@ class Plain:
 		}
 	}
 }
+
+func TestRustSameLineDeclarationsAPISurface(t *testing.T) {
+	rs := RustAdapter()
+	before := []byte("pub fn a() {} pub fn b(x: u32) {}\n")
+	after := []byte("pub fn a() {} pub fn b(x: u64) {}\n")
+	sBefore, ok := rs.APISurface(TriggerExportedAPI, before)
+	sAfter, _ := rs.APISurface(TriggerExportedAPI, after)
+	if !ok || sBefore == sAfter || !strings.Contains(sBefore, "pub fn b(x: u32)") {
+		t.Fatalf("expected same-line Rust pub fn b to be collected:\nbefore=%q\nafter=%q", sBefore, sAfter)
+	}
+
+	base := []byte(`pub fn a() {} pub fn b(x: u32) {}
+pub fn m() {
+    let local = 1;
+} pub fn n(y: u32) {}
+pub struct Unit; pub fn after_unit(z: u32) {}
+#[cfg(feature = "a")] pub fn fa() {} #[cfg(feature = "b")] pub fn fb(k: u32) {}
+pub mod sub { pub fn sa() {} pub fn sb(p: u32) {} }
+pub struct API;
+impl API {
+    pub fn ia(&self) {} pub fn ib(&self, q: u32) {}
+}
+`)
+	assertAPISurfaceCases(t, rs, base,
+		[]apiSurfaceCase{
+			{"same-line-second-fn", "pub fn b(x: u32) {}", "pub fn b(x: u64) {}"},
+			{"after-multiline-fn-close-brace", "pub fn n(y: u32) {}", "pub fn n(y: u64) {}"},
+			{"after-unit-struct-semi", "pub fn after_unit(z: u32) {}", "pub fn after_unit(z: u64) {}"},
+			{"same-line-second-attributed-fn", "pub fn fb(k: u32) {}", "pub fn fb(k: u64) {}"},
+			{"same-line-second-attr-cfg", `#[cfg(feature = "b")]`, `#[cfg(feature = "c")]`},
+			{"same-line-pub-mod-second-fn", "pub fn sb(p: u32) {}", "pub fn sb(p: u64) {}"},
+			{"same-line-impl-second-method", "pub fn ib(&self, q: u32) {}", "pub fn ib(&self, q: u64) {}"},
+		},
+		[]apiSurfaceCase{
+			{"first-fn-body-edit", "pub fn a() {}", "pub fn a() { let _ = 1; }"},
+			{"multiline-fn-body-edit", "    let local = 1;", "    let local = 2;"},
+			{"impl-first-method-body-edit", "pub fn ia(&self) {}", "pub fn ia(&self) { let _ = 1; }"},
+		},
+	)
+
+	sfBefore := []byte("pub struct S1 { pub a: u32 } pub struct S2 { pub b: u32 }\n")
+	sfAfter := []byte("pub struct S1 { pub a: u32 } pub struct S2 { pub b: u64 }\n")
+	if b, _ := rs.APISurface(TriggerStructField, sfBefore); b == "" {
+		t.Fatalf("expected non-empty Rust TriggerStructField for same-line structs")
+	} else if a, _ := rs.APISurface(TriggerStructField, sfAfter); b == a {
+		t.Fatalf("expected same-line second Rust struct field edit to change TriggerStructField: %q", b)
+	}
+
+	ordBefore := []byte("pub struct Ordered {\n    pub host: String,\n    pub port: String,\n}\n")
+	ordAfter := []byte("pub struct Ordered {\n    pub port: String,\n    pub host: String,\n}\n")
+	if b, _ := rs.APISurface(TriggerStructField, ordBefore); b == "" {
+		t.Fatalf("expected non-empty Rust TriggerStructField")
+	} else if a, _ := rs.APISurface(TriggerStructField, ordAfter); b == a {
+		t.Fatalf("expected Rust struct field reorder to change TriggerStructField: %q", b)
+	}
+}
