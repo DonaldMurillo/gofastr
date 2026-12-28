@@ -484,8 +484,8 @@ func TestScreenDoesNotBlockItsBuild(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("index build waited on itself")
 	}
-	for _, p := range must(bat.Index(context.Background()))(t).pages {
-		expect(t, p.URL != "/search", "search page indexed itself")
+	for _, p := range must(bat.Index(context.Background()))(t).metas {
+		expect(t, p.url != "/search", "search page indexed itself")
 	}
 }
 
@@ -833,7 +833,7 @@ func TestSearchPageOffsetsAndCounts(t *testing.T) {
 }
 
 func TestCappedTextEndsOnWord(t *testing.T) {
-	kept := Build([]Page{{URL: "/w", Title: "W", Sections: []Section{{Text: strings.Repeat("walrus ", 400)}}}}).pages[0].Sections[0].Text
+	kept := Build([]Page{{URL: "/w", Title: "W", Sections: []Section{{Text: strings.Repeat("walrus ", 400)}}}}).page(0).Sections[0].Text
 	expect(t, strings.HasSuffix(kept, "walrus…") && utf8.RuneCountInString(kept) <= excerptRunes, "kept len=%d", utf8.RuneCountInString(kept))
 	expect(t, capRunes("short text", 20) == "short text" && capRunes(strings.Repeat("x", 30), 20) == strings.Repeat("x", 19)+"…", "capRunes")
 }
@@ -980,9 +980,9 @@ func fetched(t *testing.T, idx *Index, files map[string][]byte, q string) []stri
 	for _, term := range queryTerms(q) {
 		out = append(out, shardsFor(m, term)...)
 	}
-	pageOf := make(map[string]int, len(idx.pages))
-	for i, p := range idx.pages {
-		pageOf[p.URL] = i
+	pageOf := make(map[string]int, len(idx.metas))
+	for i, p := range idx.metas {
+		pageOf[p.url] = i
 	}
 	for _, r := range idx.Search(q, defaultLimit) {
 		out = append(out, pageFile(m, pageOf[r.URL]))
@@ -1297,5 +1297,29 @@ func TestPanickedRebuildWaitsToRetry(t *testing.T) {
 			settle(t, bat)
 			expect(t, calls.Load() == 2, "calls = %d", calls.Load())
 		})
+	}
+}
+
+func TestExtractFollowsLeftOutTags(t *testing.T) {
+	for name, tc := range map[string]struct{ page, want string }{
+		"hidden item":         {"<main><ul><li hidden>a<li>b</ul>c</main>", "b c"},
+		"hidden paragraph":    {"<main><p hidden>a<p>b</p>c</main>", "b c"},
+		"paragraph then div":  {"<main><p hidden>a<div>b</div>c</main>", "b c"},
+		"hidden row":          {"<main><table><tr hidden><td>a<tr><td>b</table>c</main>", "b c"},
+		"head without an end": {"<head><title>T</title><p>b</p>c", "b c"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			page := extract(t, "/left-out", tc.page)
+			if len(page.Sections) != 1 || page.Sections[0].Text != tc.want {
+				t.Errorf("extracted %+v, want the text %q", page.Sections, tc.want)
+			}
+		})
+	}
+}
+
+func TestSiteNoindexKeepsAPageWithoutHeadTags(t *testing.T) {
+	const page = `<!doctype html><title>T</title><meta name="robots" content="noindex"><p>b</p>`
+	if _, ok, err := extractHosted("/p", strings.NewReader(page)); err != nil || !ok {
+		t.Errorf("indexed = %v, %v; the site-wide robots tag dropped the page", ok, err)
 	}
 }

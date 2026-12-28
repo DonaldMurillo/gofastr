@@ -3,13 +3,15 @@ package ui
 import (
 	"context"
 	stdhtml "html"
-	"regexp"
+
 	"strconv"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/markdown"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/searchmode"
 )
 
 // MarkdownConfig configures a Markdown renderer.
@@ -35,6 +37,7 @@ type markdownNode struct {
 }
 
 func (n markdownNode) RenderTo(w *render.Buf) {
+	markdownStyle.Register()
 	w.WriteString(`<div class="fui-markdown`)
 	if n.cfg.Compact {
 		w.WriteString(" fui-markdown--compact")
@@ -73,7 +76,7 @@ func Markdown(cfg MarkdownConfig) render.HTML {
 }
 
 // core/markdown escapes the source's own tags, so every heading tag is one it wrote.
-var headingTag = regexp.MustCompile(`(</?h)([1-6])`)
+var headingTag = lazyre.Pattern{Expr: `(</?h)([1-6])`}
 
 func lowerHeadings(body string, top int) string {
 	if top <= 1 {
@@ -94,6 +97,10 @@ func scrollTables(body string) string {
 // enrichCodeBlocks re-renders each escaped <pre><code> block core/markdown
 // emits as a highlighted CodeBlock with a copy button.
 func enrichCodeBlocks(ctx context.Context, body string) string {
+	contentOnly := searchmode.ContentOnly(ctx)
+	if contentOnly && !strings.Contains(body, `data-meta="`) {
+		return body
+	}
 	const openPre = `<pre tabindex="0"><code`
 	const closer = `</code></pre>`
 	var out strings.Builder
@@ -117,32 +124,46 @@ func enrichCodeBlocks(ctx context.Context, body string) string {
 			out.WriteString(body[idx:])
 			break
 		}
-		lang := codeAttr(rest[:gt], `class="language-`)
-		metaAttr := codeAttr(rest[:gt], `data-meta="`)
-		meta := parseFenceMeta(metaAttr)
-		raw := stdhtml.UnescapeString(rest[gt+1 : gt+1+end])
-		extra := html.Attrs{}
-		if metaAttr != "" {
-			extra["data-meta"] = stdhtml.UnescapeString(metaAttr)
-		}
-		block := CodeBlock(CodeBlockConfig{
-			Lines:          HighlightLines(raw, lang),
-			Language:       lang,
-			Filename:       meta.filename,
-			LineNumbers:    meta.lineNumbers,
-			Scroll:         meta.scroll,
-			HighlightLines: meta.highlight,
-			Diff:           meta.diff,
-			HighlightWords: meta.words,
-			Wrap:           meta.wrap,
-			ShowCopy:       true,
-			ExtraAttrs:     extra,
-			Ctx:            ctx,
-		})
-		out.WriteString(string(block))
-		i = idx + len(openPre) + gt + 1 + end + len(closer)
+		blockEnd := idx + len(openPre) + gt + 1 + end + len(closer)
+		writeEnrichedCodeBlock(ctx, &out, contentOnly, rest[:gt], rest[gt+1:gt+1+end], body[idx:blockEnd])
+		i = blockEnd
 	}
 	return out.String()
+}
+
+func writeEnrichedCodeBlock(ctx context.Context, out *strings.Builder, contentOnly bool, attrs, inner, rawBlock string) {
+	metaAttr := codeAttr(attrs, `data-meta="`)
+	meta := parseFenceMeta(metaAttr)
+	if contentOnly {
+		if meta.filename != "" {
+			out.WriteString(`<span>`)
+			out.WriteString(render.Escape(meta.filename))
+			out.WriteString(`</span> `)
+		}
+		out.WriteString(rawBlock)
+		return
+	}
+	lang := codeAttr(attrs, `class="language-`)
+	raw := stdhtml.UnescapeString(inner)
+	extra := html.Attrs{}
+	if metaAttr != "" {
+		extra["data-meta"] = stdhtml.UnescapeString(metaAttr)
+	}
+	block := CodeBlock(CodeBlockConfig{
+		Lines:          HighlightLines(raw, lang),
+		Language:       lang,
+		Filename:       meta.filename,
+		LineNumbers:    meta.lineNumbers,
+		Scroll:         meta.scroll,
+		HighlightLines: meta.highlight,
+		Diff:           meta.diff,
+		HighlightWords: meta.words,
+		Wrap:           meta.wrap,
+		ShowCopy:       true,
+		ExtraAttrs:     extra,
+		Ctx:            ctx,
+	})
+	out.WriteString(string(block))
 }
 
 // codeAttr returns the quoted value after marker in a <code> tag's attributes, or "".

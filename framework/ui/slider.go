@@ -36,11 +36,13 @@ type SliderConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var sliderClasses = headless.Classes{
-	headless.PartRoot: "fui-slider", headless.PartLabel: "fui-slider__label",
-	headless.PartControl: "fui-slider__input", headless.PartSliderOutput: "fui-slider__value",
-	headless.PartSliderEdges: "fui-slider__edges", headless.PartSliderEdge: "fui-slider__edge",
-}
+var sliderClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot: "fui-slider", headless.PartLabel: "fui-slider__label",
+		headless.PartControl: "fui-slider__input", headless.PartSliderOutput: "fui-slider__value",
+		headless.PartSliderEdges: "fui-slider__edges", headless.PartSliderEdge: "fui-slider__edge",
+	}
+}}
 
 // Slider renders a labelled range input.
 func Slider(cfg SliderConfig) render.HTML {
@@ -68,9 +70,9 @@ func Slider(cfg SliderConfig) render.HTML {
 		ID:             cfg.ID,
 		ExtraAttrs:     headless.Safe(cfg.ExtraAttrs, "class", "id"),
 		Parts:          parts,
-		Strings:        StringsFor(cfg.Ctx),
+		Strings:        stringsForReadOnly(cfg.Ctx),
 		Ctx:            cfg.Ctx,
-	}, sliderClasses))
+	}, sliderClasses.get()))
 }
 
 var sliderStyle = registerStaticCSS("ui-slider", "slider.css")

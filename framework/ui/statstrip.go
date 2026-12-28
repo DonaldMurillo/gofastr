@@ -30,6 +30,7 @@ type statStripNode struct {
 }
 
 func (n statStripNode) RenderTo(w *render.Buf) {
+	statStripStyle.Register()
 	w.WriteString(`<div`)
 	if n.cfg.Label != "" {
 		w.WriteAttr("aria-label", n.cfg.Label)

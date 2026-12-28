@@ -49,6 +49,7 @@ type NumberInputProps struct {
 
 // NumberInput renders the number field between its steppers.
 func NumberInput(p NumberInputProps, s Classes) render.HTML {
+	ensureControlsBehavior()
 	requireNonEmpty("NumberInput", "Name", p.Name, "a control with no name submits nothing")
 	requireTrimmed("NumberInput", "Label", p.Label, "the control and both buttons are named from it")
 	step := resolveStep("NumberInput", p.Step)
@@ -56,7 +57,7 @@ func NumberInput(p NumberInputProps, s Classes) render.HTML {
 		checkIntRange("NumberInput", "Min", "Max", *p.Min, *p.Max, "an empty range is a configuration error, not a field")
 	}
 	id, value := instanceID(p.Ctx, p.ID, p.Name, "-hint", "-error"), scrubControlBytes(p.Value)
-	w, b := p.Strings.Resolve(), p.Parts.Box(s)
+	w, b := p.Strings.readOnly(), p.Parts.Box(s)
 	describedBy, hintID, errID := Describe(id, p.Help, p.Error)
 
 	input := putKV(html.Attrs{"type": "number", "step": strconv.Itoa(step)}, "value", value)
@@ -152,11 +153,12 @@ type SliderProps struct {
 
 // Slider renders the labelled range control.
 func Slider(p SliderProps, s Classes) render.HTML {
+	ensureControlsBehavior()
 	requireNonEmpty("Slider", "Name", p.Name, "a control with no name submits nothing")
 	requireTrimmed("Slider", "Label", p.Label, "the control is named by it")
 	minV, maxV, step := resolveSliderRange("Slider", p.Min, p.Max, p.Step)
 	value := clampInt(p.Value, minV, maxV)
-	id, w, b := instanceID(p.Ctx, p.ID, p.Name), p.Strings.Resolve(), p.Parts.Box(s)
+	id, w, b := instanceID(p.Ctx, p.ID, p.Name), p.Strings.readOnly(), p.Parts.Box(s)
 
 	input := Flag(html.Attrs{
 		"type": "range", "name": p.Name, "id": id,
@@ -235,11 +237,12 @@ func resolveRangePair(loPtr, hiPtr *int, minV, maxV int) (lo, hi int) {
 
 // RangeSlider renders the two-thumb range pair.
 func RangeSlider(p RangeSliderProps, s Classes) render.HTML {
+	ensureControlsBehavior()
 	requireNonEmpty("RangeSlider", "Name", p.Name, "a control with no name submits nothing")
 	requireTrimmed("RangeSlider", "Label", p.Label, "the group and both thumbs are named from it")
 	minV, maxV, step := resolveSliderRange("RangeSlider", p.Min, p.Max, p.Step)
 	lo, hi := resolveRangePair(p.ValueLow, p.ValueHigh, minV, maxV)
-	id, w, b := instanceID(p.Ctx, p.ID, p.Name, "-min", "-max"), p.Strings.Resolve(), p.Parts.Box(s)
+	id, w, b := instanceID(p.Ctx, p.ID, p.Name, "-min", "-max"), p.Strings.readOnly(), p.Parts.Box(s)
 
 	thumb := func(part Part, suffix, hook, name string, val int) render.HTML {
 		a := Flag(html.Attrs{
@@ -352,7 +355,7 @@ func Rating(p RatingProps, s Classes) render.HTML {
 		panic("headless: Rating Max " + strconv.Itoa(maxV) + " is below 1 — a rating with no choices is decoration")
 	}
 	value := clampInt(p.Value, 0, maxV)
-	w, b, glyph := p.Strings.Resolve(), p.Parts.Box(s), orDefaultHTML(p.Icon, render.Text("★"))
+	w, b, glyph := p.Strings.readOnly(), p.Parts.Box(s), orDefaultHTML(p.Icon, render.Text("★"))
 
 	own := putKV(rootAttrs(p.ExtraAttrs, p.ID, "role", "aria-label"), "role", "radiogroup", "aria-label", p.Label)
 	family := make([]string, maxV)

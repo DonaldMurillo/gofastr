@@ -16,3 +16,17 @@ invariants:
       - test: battery/sitesearch.TestExtractRobotsNoneDrops
       - test: battery/sitesearch.TestExtractIgnoredNoindexKeepsPage
       - test: battery/sitesearch.TestExtractNoindex
+  - id: left-out-tags-follow-the-parser
+    rule: A page that leaves out tags HTML makes optional (a closing p, li or tr, the head) indexes the text a browser shows, so a hidden element ends where the parser ends it.
+    enforced_by:
+      - test: battery/sitesearch.TestExtractFollowsLeftOutTags
+      - test: battery/sitesearch.TestSiteNoindexKeepsAPageWithoutHeadTags
+decisions:
+  - id: extract-walks-the-parsed-page
+    date: 2026-12-28
+    status: accepted
+    decision: Extract walks the tree html.Parse builds.
+    rejected:
+      - option: Read the tokens and keep our own stack of open tags.
+        why: It has to repeat the parser's rules for tags a page may leave out. Without them a hidden li with no closing tag took the visible items after it out of the index, and it saved under 1 ms and about 225 KB of short-lived memory a page.
+    upholds: [left-out-tags-follow-the-parser, hidden-and-ignored-stay-out]

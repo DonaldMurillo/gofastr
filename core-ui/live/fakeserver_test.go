@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/DonaldMurillo/gofastr/core-ui/live"
+	"github.com/DonaldMurillo/gofastr/core-ui/live"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/network"
@@ -2659,3 +2659,5 @@ func TestLiveAnswerRefreshesEveryHeldField(t *testing.T) {
 	until(t, a, texts("42", "priority")+` === 'urgent'`)
 	until(t, a, texts("42", "status")+` === 'triaged'`)
 }
+
+func init() { live.EnsureRegistered() }

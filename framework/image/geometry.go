@@ -3,18 +3,26 @@ package image
 import (
 	"fmt"
 	stdimage "image"
+	"image/draw"
 	"math"
 	"math/bits"
 
 	"github.com/DonaldMurillo/gofastr/framework/internal/exif"
+)
 
-	"golang.org/x/image/draw"
+type filterKind uint8
+
+const (
+	filterCatmullRom filterKind = iota
+	filterNearest
+	filterBiLinear
+	filterApproxBiLinear
 )
 
 // Filter selects a resampling kernel for Resize.
 type Filter struct {
-	name   string
-	interp draw.Interpolator
+	name string
+	kind filterKind
 }
 
 // Name returns the filter's identifier.
@@ -22,10 +30,10 @@ func (f Filter) Name() string { return f.name }
 
 // Resampling kernels. Lanczos3 is CatmullRom and Lanczos2 is BiLinear.
 var (
-	Nearest        = Filter{"nearest", draw.NearestNeighbor}
-	BiLinear       = Filter{"bilinear", draw.BiLinear}
-	ApproxBiLinear = Filter{"approx-bilinear", draw.ApproxBiLinear}
-	CatmullRom     = Filter{"catmull-rom", draw.CatmullRom}
+	Nearest        = Filter{"nearest", filterNearest}
+	BiLinear       = Filter{"bilinear", filterBiLinear}
+	ApproxBiLinear = Filter{"approx-bilinear", filterApproxBiLinear}
+	CatmullRom     = Filter{"catmull-rom", filterCatmullRom}
 	Lanczos3       = CatmullRom
 	Lanczos2       = BiLinear
 )
@@ -75,7 +83,7 @@ func (i *Image) Resize(width, height int, opts ...ResizeOption) *Image {
 		return i
 	}
 	dst := stdimage.NewRGBA(stdimage.Rect(0, 0, tw, th))
-	o.filter.interp.Scale(dst, dst.Bounds(), i.img, i.img.Bounds(), draw.Src, nil)
+	o.filter.kind.scaleRGBA(dst, i.img)
 	return i.derive(dst)
 }
 

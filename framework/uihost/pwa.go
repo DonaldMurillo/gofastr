@@ -14,7 +14,6 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -25,8 +24,19 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/core/router"
 )
+
+type pwaOps struct {
+	manifestLink    func(context.Context) string
+	manifestJSON    func(context.Context, string) ([]byte, error)
+	offlineHTML     func() string
+	serviceWorkerJS func(context.Context, string) (string, error)
+	staticSWJS      func(string, PWAStaticExport) (string, error)
+	registerJS      func(string) string
+}
 
 // PWADisplay is the manifest display mode.
 type PWADisplay string
@@ -82,11 +92,27 @@ type PWAConfig struct {
 func WithPWA(cfg PWAConfig) Option {
 	return func(ds *UIHost) {
 		ds.pwaConfig = &cfg
+		ds.mountPWAFn = ds.mountPWA
+		ds.pwaOps = &pwaOps{
+			manifestLink:    pwaManifestLink,
+			manifestJSON:    ds.buildPWAManifestJSON,
+			offlineHTML:     ds.buildPWAOfflineHTML,
+			serviceWorkerJS: ds.buildServiceWorkerJS,
+			staticSWJS:      ds.buildPWAStaticServiceWorkerJS,
+			registerJS:      ds.buildPWARegisterJS,
+		}
 		if cfg.ThemeColor != "" {
 			ds.headTags = append(ds.headTags, fmt.Sprintf(`<meta name="theme-color" content="%s">`, stdhtml.EscapeString(cfg.ThemeColor)))
 		}
 		ds.extraScripts = append(ds.extraScripts, externalScript{src: "/__gofastr/pwa/register.js"})
 	}
+}
+
+func (ds *UIHost) mountPWA(r *router.Router) {
+	r.Get("/manifest.webmanifest", http.HandlerFunc(ds.handlePWAManifest))
+	r.Get("/service-worker.js", http.HandlerFunc(ds.handlePWAServiceWorker))
+	r.Get("/__gofastr/pwa/register.js", http.HandlerFunc(ds.handlePWARegisterJS))
+	r.Get("/__gofastr/pwa/offline", http.HandlerFunc(ds.handlePWAOffline))
 }
 
 // PWAEnabled reports whether WithPWA was configured.
@@ -161,9 +187,11 @@ func pwaAllowedPrecache(p string, deny []string) bool {
 	return true
 }
 
-var pwaAssetURL = regexp.MustCompile(`<([a-zA-Z][a-zA-Z0-9-]*)\b[^>]*?\s(?:src|href)="(/[^"]+)"`)
+var pwaAssetURL = lazyre.Pattern{Expr: `<([a-zA-Z][a-zA-Z0-9-]*)\b[^>]*?\s(?:src|href)="(/[^"]+)"`}
 
-var pwaNavTags = map[string]bool{"a": true, "area": true, "base": true}
+func isPWANavTag(tag string) bool {
+	return tag == "a" || tag == "area" || tag == "base"
+}
 
 func (ds *UIHost) pwaPrecachePaths(ctx context.Context, cfg PWAConfig, offlineHTML string, live bool) []string {
 	set := map[string]bool{
@@ -172,19 +200,24 @@ func (ds *UIHost) pwaPrecachePaths(ctx context.Context, cfg PWAConfig, offlineHT
 		"/manifest.webmanifest":      true,
 		pwaOfflinePath:               true,
 	}
+	ds.addPWACorePrecache(ctx, set, live)
+	ds.addPWAExtraPrecache(set, cfg, offlineHTML)
+	out := make([]string, 0, len(set))
+	for p := range set {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (ds *UIHost) addPWACorePrecache(ctx context.Context, set map[string]bool, live bool) {
 	if ds.pathLocales != nil {
 		for _, tag := range ds.pathLocales.Prefixed {
 			set[ds.pathLocales.Path(tag, "/manifest.webmanifest")] = true
 		}
 	}
 	if live {
-		set["/__gofastr/runtime.js?v="+widget.RuntimeHash()] = true
-		set["/__gofastr/color-scheme.js?v="+colorSchemeHash()] = true
-		for _, lr := range ds.renderLocales(ctx) {
-			if mHash := ds.manifestFor(lr).hash; mHash != "" {
-				set["/__gofastr/manifest.js?v="+mHash] = true
-			}
-		}
+		ds.addPWALivePrecache(ctx, set)
 	}
 	if ds.App != nil {
 		set["/__gofastr/app.css"] = true
@@ -202,9 +235,22 @@ func (ds *UIHost) pwaPrecachePaths(ctx context.Context, cfg PWAConfig, offlineHT
 		}
 		set[u] = true
 	}
+}
+
+func (ds *UIHost) addPWALivePrecache(ctx context.Context, set map[string]bool) {
+	set["/__gofastr/runtime.js?v="+widget.RuntimeHash()] = true
+	set["/__gofastr/color-scheme.js?v="+colorSchemeHash()] = true
+	for _, lr := range ds.renderLocales(ctx) {
+		if mHash := ds.manifestFor(lr).hash; mHash != "" {
+			set["/__gofastr/manifest.js?v="+mHash] = true
+		}
+	}
+}
+
+func (ds *UIHost) addPWAExtraPrecache(set map[string]bool, cfg PWAConfig, offlineHTML string) {
 	deny := ds.pwaDenyPaths(cfg)
 	for _, m := range pwaAssetURL.FindAllStringSubmatch(offlineHTML, -1) {
-		if pwaNavTags[m[1]] {
+		if isPWANavTag(m[1]) {
 			continue
 		}
 		if u := stdhtml.UnescapeString(m[2]); pwaAllowedPrecache(u, deny) {
@@ -221,12 +267,6 @@ func (ds *UIHost) pwaPrecachePaths(ctx context.Context, cfg PWAConfig, offlineHT
 			set[p] = true
 		}
 	}
-	out := make([]string, 0, len(set))
-	for p := range set {
-		out = append(out, p)
-	}
-	sort.Strings(out)
-	return out
 }
 
 func pwaPrefix(basePath, p string) string {
@@ -268,6 +308,13 @@ func pwaManifestLink(ctx context.Context) string {
 // start_url carries the locale prefix. basePath prefixes the same-origin
 // paths for a static export under a subpath; pass "" for the live server.
 func (ds *UIHost) PWAManifestJSON(ctx context.Context, basePath string) ([]byte, error) {
+	if ds.pwaOps == nil {
+		return nil, fmt.Errorf("uihost: PWA not configured")
+	}
+	return ds.pwaOps.manifestJSON(ctx, basePath)
+}
+
+func (ds *UIHost) buildPWAManifestJSON(ctx context.Context, basePath string) ([]byte, error) {
 	if ds.pwaConfig == nil {
 		return nil, fmt.Errorf("uihost: PWA not configured")
 	}
@@ -299,6 +346,13 @@ const pwaOfflinePath = "/__gofastr/pwa/offline"
 // PWAOfflineHTML renders the offline fallback page in the document shell,
 // outside the app layout. It returns "" when WithPWA was not configured.
 func (ds *UIHost) PWAOfflineHTML() string {
+	if ds.pwaOps == nil {
+		return ""
+	}
+	return ds.pwaOps.offlineHTML()
+}
+
+func (ds *UIHost) buildPWAOfflineHTML() string {
 	if ds.pwaConfig == nil {
 		return ""
 	}
@@ -413,6 +467,13 @@ func (ds *UIHost) PWAServiceWorkerJS(basePath string) (string, error) {
 }
 
 func (ds *UIHost) serviceWorkerJS(ctx context.Context, basePath string) (string, error) {
+	if ds.pwaOps == nil {
+		return "", fmt.Errorf("uihost: PWA not configured")
+	}
+	return ds.pwaOps.serviceWorkerJS(ctx, basePath)
+}
+
+func (ds *UIHost) buildServiceWorkerJS(ctx context.Context, basePath string) (string, error) {
 	cfg, offlineHTML, manifest, err := ds.pwaWorkerBase()
 	if err != nil {
 		return "", err
@@ -479,6 +540,13 @@ func pwaMarshalPrefixed(basePath string, paths []string) ([]byte, error) {
 // PWAStaticServiceWorkerJS generates the worker for a static export: it
 // precaches the whole exported site and serves navigations cache-first.
 func (ds *UIHost) PWAStaticServiceWorkerJS(basePath string, export PWAStaticExport) (string, error) {
+	if ds.pwaOps == nil {
+		return "", fmt.Errorf("uihost: PWA not configured")
+	}
+	return ds.pwaOps.staticSWJS(basePath, export)
+}
+
+func (ds *UIHost) buildPWAStaticServiceWorkerJS(basePath string, export PWAStaticExport) (string, error) {
 	cfg, offlineHTML, manifest, err := ds.pwaWorkerBase()
 	if err != nil {
 		return "", err
@@ -658,6 +726,13 @@ function matchPage(pathname) {
 // "gofastr:pwa-update" on window when a new worker is waiting. It returns
 // "" when WithPWA was not configured.
 func (ds *UIHost) PWARegisterJS(basePath string) string {
+	if ds.pwaOps == nil {
+		return ""
+	}
+	return ds.pwaOps.registerJS(basePath)
+}
+
+func (ds *UIHost) buildPWARegisterJS(basePath string) string {
 	if ds.pwaConfig == nil {
 		return ""
 	}

@@ -6,11 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"reflect"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime/minify"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
@@ -80,6 +83,15 @@ func (e *Entry) layerCSS(css string) string {
 // gofastr-kit cascade layer (for example, an @scope-owned style sheet).
 func (e *Entry) IsUnlayered() bool { return e.unlayered }
 
+const minifiedLayerPrefix = "@layer gofastr-reset,gofastr-kit,gofastr-app;@layer " + kitLayer + "{"
+
+func (e *Entry) servedMinifiedCSS(css string) string {
+	if e.unlayered || strings.TrimSpace(css) == "" {
+		return minify.CSS(css)
+	}
+	return minifiedLayerPrefix + minify.CSS(css) + "}"
+}
+
 // ServedCSSFor returns browser CSS, layered by default and minified when minify.Enabled.
 func (e *Entry) ServedCSSFor(theme style.Theme) string {
 	return e.ServedCSSForHash(theme, themeHash(theme))
@@ -87,21 +99,49 @@ func (e *Entry) ServedCSSFor(theme style.Theme) string {
 
 // ServedCSSForHash is ServedCSSFor with the theme hash supplied.
 func (e *Entry) ServedCSSForHash(theme style.Theme, h string) string {
-	css := e.CSSForHash(theme, h)
 	if !minify.Enabled() {
-		return e.layerCSS(css)
+		return e.layerCSS(e.CSSForHash(theme, h))
 	}
 	e.mu.Lock()
-	defer e.mu.Unlock()
+	if out, ok := e.servedCache[h]; ok {
+		e.mu.Unlock()
+		return out
+	}
+	css, hasRaw := e.cssCache[h]
+	e.mu.Unlock()
+	if !hasRaw {
+		css = e.StyleFn(theme)
+	}
+	out := e.servedMinifiedCSS(css)
+	e.mu.Lock()
 	if e.servedCache == nil {
 		e.servedCache = make(map[string]string, 1)
 	}
-	if out, ok := e.servedCache[h]; ok {
-		return out
-	}
-	out := minify.CSS(e.layerCSS(css))
 	e.servedCache[h] = out
+	e.mu.Unlock()
 	return out
+}
+
+// ServedCSSNoCache returns the same bytes as ServedCSSForHash, reusing any
+// cached entry for h without populating cssCache or servedCache on a miss.
+func (e *Entry) ServedCSSNoCache(theme style.Theme, h string) string {
+	minOn := minify.Enabled()
+	e.mu.Lock()
+	if minOn {
+		if out, ok := e.servedCache[h]; ok {
+			e.mu.Unlock()
+			return out
+		}
+	}
+	css, hasRaw := e.cssCache[h]
+	e.mu.Unlock()
+	if !hasRaw {
+		css = e.StyleFn(theme)
+	}
+	if !minOn {
+		return e.layerCSS(css)
+	}
+	return e.servedMinifiedCSS(css)
 }
 
 // VersionFor returns the content hash of the served CSS under theme.
@@ -111,16 +151,33 @@ func (e *Entry) VersionFor(theme style.Theme) string {
 
 // VersionForHash is VersionFor with the theme hash supplied.
 func (e *Entry) VersionForHash(theme style.Theme, h string) string {
-	served := e.ServedCSSForHash(theme, h)
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if v, ok := e.versionCache[h]; ok {
+		e.mu.Unlock()
 		return v
 	}
-	sum := sha256.Sum256([]byte(h + "\x00" + served))
+	e.mu.Unlock()
+	served := e.ServedCSSNoCache(theme, h)
+	sum := hashThemeAndCSS(h, served)
 	v := hex.EncodeToString(sum[:6])
+	e.mu.Lock()
+	if e.versionCache == nil {
+		e.versionCache = make(map[string]string, 1)
+	}
 	e.versionCache[h] = v
+	e.mu.Unlock()
 	return v
+}
+
+func hashThemeAndCSS(h, served string) [sha256.Size]byte {
+	hasher := sha256.New()
+	_, _ = hasher.Write([]byte(h))
+	var sep [1]byte
+	_, _ = hasher.Write(sep[:])
+	_, _ = io.WriteString(hasher, served)
+	var sum [sha256.Size]byte
+	hasher.Sum(sum[:0])
+	return sum
 }
 
 // EvictTheme drops this entry's caches for hash.
@@ -136,7 +193,10 @@ func (e *Entry) EvictTheme(hash string) {
 func (e *Entry) HasCachedTheme(hash string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	_, ok := e.cssCache[hash]
+	if _, ok := e.cssCache[hash]; ok {
+		return true
+	}
+	_, ok := e.servedCache[hash]
 	return ok
 }
 
@@ -165,13 +225,146 @@ var (
 	behaviorsCache   []*BehaviorEntry
 	markerIndexCache map[string][]BehaviorMarkerMatch
 	frozen           bool
+
+	prepareRunMu        sync.Mutex
+	prepareMu           sync.Mutex
+	preparers           []func()
+	hasPreparers        atomic.Bool
+	behaviorResolvers   []func(string) bool
+	hasBehaviorResolver atomic.Bool
+	templateResolvers   []func(string) bool
+	hasTemplateResolver atomic.Bool
 )
+
+// OnPrepare registers a lazy initializer invoked before the first read or
+// Freeze of the catalog; concurrent readers wait until it returns, so fn may
+// register but must not read the catalog. Call it from init: a catalog built
+// before the call never lists what fn registers.
+func OnPrepare(fn func()) {
+	if fn == nil {
+		return
+	}
+	prepareMu.Lock()
+	preparers = append(preparers, fn)
+	hasPreparers.Store(true)
+	prepareMu.Unlock()
+}
+
+// OnResolveBehavior registers a lazy behavior resolver consulted when a
+// behavior name is looked up or required before its owning component rendered.
+func OnResolveBehavior(fn func(name string) bool) {
+	appendResolver(&behaviorResolvers, &hasBehaviorResolver, fn)
+}
+
+// ResolveBehavior invokes registered lazy behavior resolvers for name and
+// reports whether name is now registered.
+func ResolveBehavior(name string) bool {
+	return runResolvers(&behaviorResolvers, &hasBehaviorResolver, name, func() bool {
+		_, ok := behaviors[name]
+		return ok
+	})
+}
+
+// OnResolveTemplate registers a lazy template resolver consulted when a
+// template name is requested before its owning package registered it.
+func OnResolveTemplate(fn func(name string) bool) {
+	appendResolver(&templateResolvers, &hasTemplateResolver, fn)
+}
+
+// ResolveTemplate invokes registered lazy template resolvers for name and
+// reports whether name is now registered.
+func ResolveTemplate(name string) bool {
+	return runResolvers(&templateResolvers, &hasTemplateResolver, name, func() bool {
+		_, ok := templates[name]
+		return ok
+	})
+}
+
+func appendResolver(dst *[]func(string) bool, flag *atomic.Bool, fn func(string) bool) {
+	if fn == nil {
+		return
+	}
+	prepareMu.Lock()
+	*dst = append(*dst, fn)
+	flag.Store(true)
+	prepareMu.Unlock()
+}
+
+func runResolvers(src *[]func(string) bool, flag *atomic.Bool, name string, exists func() bool) bool {
+	if !flag.Load() {
+		return false
+	}
+	prepareMu.Lock()
+	resolvers := slices.Clone(*src)
+	prepareMu.Unlock()
+	for _, fn := range resolvers {
+		if !fn(name) {
+			continue
+		}
+		mu.RLock()
+		ok := exists()
+		mu.RUnlock()
+		if ok {
+			return true
+		}
+	}
+	return false
+}
+
+// Prepare runs every function OnPrepare queued and returns once they are done.
+// Reads of the catalog call it themselves; a reader of another list those
+// functions fill calls it first.
+func Prepare() {
+	if !hasPreparers.Load() {
+		return
+	}
+	prepareRunMu.Lock()
+	defer prepareRunMu.Unlock()
+	for {
+		prepareMu.Lock()
+		if len(preparers) == 0 {
+			hasPreparers.Store(false)
+			prepareMu.Unlock()
+			return
+		}
+		fns := preparers
+		preparers = nil
+		prepareMu.Unlock()
+		for _, fn := range fns {
+			fn()
+		}
+	}
+}
 
 // Freeze marks the catalog built; RegisterStyle and RegisterBehavior then refuse new names.
 func Freeze() {
+	Prepare()
+	prepareMu.Lock()
+	defer prepareMu.Unlock()
 	mu.Lock()
 	frozen = true
 	mu.Unlock()
+}
+
+// RegisterBuiltins executes fn while temporarily permitting built-in style and
+// behavior registrations even if Freeze was already called on a route that had
+// not yet rendered a framework/ui component.
+func RegisterBuiltins(fn func()) {
+	prepareMu.Lock()
+	defer prepareMu.Unlock()
+	mu.Lock()
+	wasFrozen := frozen
+	frozen = false
+	mu.Unlock()
+	defer func() {
+		mu.Lock()
+		frozen = wasFrozen
+		eagerCache = nil
+		behaviorsCache = nil
+		markerIndexCache = nil
+		mu.Unlock()
+	}()
+	fn()
 }
 
 // RegisterStyle registers a component's stylesheet builder under a unique name and returns its handle.
@@ -180,7 +373,7 @@ func RegisterStyle(name string, fn func(style.Theme) string, opts ...Option) *St
 }
 
 func registerStyle(name string, fn func(style.Theme) string, late bool, opts []Option) *Style {
-	if !behaviorName.MatchString(name) {
+	if !isValidBehaviorName(name) {
 		panic(fmt.Sprintf("registry.RegisterStyle: name %q must match ^[a-z][a-z0-9-]{0,63}$ — it is a URL segment and the data-cui-comp marker value", name))
 	}
 	if fn == nil {
@@ -218,6 +411,7 @@ func RegisterRuntimeStyle(name string, fn func(style.Theme) string, opts ...Opti
 
 // Lookup returns the entry registered under name.
 func Lookup(name string) (*Entry, bool) {
+	Prepare()
 	mu.RLock()
 	e, ok := entries[name]
 	mu.RUnlock()
@@ -226,6 +420,7 @@ func Lookup(name string) (*Entry, bool) {
 
 // All returns a snapshot of every registered entry, sorted by name.
 func All() []*Entry {
+	Prepare()
 	mu.RLock()
 	out := make([]*Entry, 0, len(entries))
 	for _, e := range entries {
@@ -266,6 +461,18 @@ type testCleanup interface{ Cleanup(func()) }
 // IsolateForTest gives the test an empty registry and restores the original
 // when it ends; tests that use it must not run in parallel.
 func IsolateForTest(t testCleanup) {
+	prepareMu.Lock()
+	savedPreparers := preparers
+	savedResolvers := behaviorResolvers
+	savedTemplateResolvers := templateResolvers
+	preparers = nil
+	behaviorResolvers = nil
+	templateResolvers = nil
+	hasPreparers.Store(false)
+	hasBehaviorResolver.Store(false)
+	hasTemplateResolver.Store(false)
+	prepareMu.Unlock()
+
 	mu.Lock()
 	saved := entries
 	savedBehaviors := behaviors
@@ -298,6 +505,15 @@ func IsolateForTest(t testCleanup) {
 		markerIndexCache = nil
 		frozen = savedFrozen
 		mu.Unlock()
+
+		prepareMu.Lock()
+		preparers = savedPreparers
+		behaviorResolvers = savedResolvers
+		templateResolvers = savedTemplateResolvers
+		hasPreparers.Store(len(preparers) > 0)
+		hasBehaviorResolver.Store(len(behaviorResolvers) > 0)
+		hasTemplateResolver.Store(len(templateResolvers) > 0)
+		prepareMu.Unlock()
 	})
 }
 

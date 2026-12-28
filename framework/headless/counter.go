@@ -45,8 +45,9 @@ type CounterProps struct {
 
 // Counter renders the value between its two buttons.
 func Counter(p CounterProps, s Classes) render.HTML {
+	ensureControlsBehavior()
 	step := validateCounterProps(p)
-	w, b := p.Strings.Resolve(), p.Parts.Box(s)
+	w, b := p.Strings.readOnly(), p.Parts.Box(s)
 	label := p.Label
 	if strings.TrimSpace(label) == "" {
 		label = w.CounterLabel

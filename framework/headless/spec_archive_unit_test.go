@@ -4,6 +4,7 @@ package headless
 
 import (
 	"bytes"
+	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -131,4 +132,21 @@ func firstDifference(want, got string) string {
 		return "the fixtures gained or lost lines: " + strconv.Itoa(len(w)) + " -> " + strconv.Itoa(len(g))
 	}
 	return "(no line differs; whitespace?)"
+}
+
+func init() { EnsureRegistered() }
+
+func TestResolveBuiltinBehaviorCoversAllRegisteredBehaviors(t *testing.T) {
+	EnsureRegistered()
+	for _, b := range uiregistry.Behaviors() {
+		if b.Name != BehaviorName && !bytes.HasPrefix([]byte(b.Name), []byte("headless-")) {
+			continue
+		}
+		if !resolveBuiltinBehavior(b.Name) {
+			t.Fatalf("resolveBuiltinBehavior(%q) = false; add a case in register.go", b.Name)
+		}
+	}
+	if resolveBuiltinBehavior("headless-does-not-exist") {
+		t.Fatal("resolveBuiltinBehavior unexpectedly matched unknown name")
+	}
 }

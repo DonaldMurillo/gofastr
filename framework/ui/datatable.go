@@ -137,55 +137,62 @@ type DataTableConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var dataTableClasses = headless.Classes{
-	headless.PartRoot:        "fui-data-table",
-	headless.PartScroll:      "fui-data-table__scroll",
-	headless.PartTable:       "fui-data-table__table",
-	headless.PartCaption:     "fui-data-table__caption",
-	headless.PartSort:        "fui-data-table__sort",
-	headless.PartEmpty:       "fui-data-table__empty",
-	headless.PartStatus:      "fui-visually-hidden",
-	headless.PartTableSelect: "fui-choice--checkbox fui-data-table__select",
-	headless.PartControl:     "fui-choice__input",
-
-	"header--fit":             "is-fit",
-	"header--center-fit":      "is-align-center is-fit",
-	"header--end-fit":         "is-align-end is-fit",
-	"cell--fit":               "is-fit",
-	"cell--center-fit":        "is-align-center is-fit",
-	"cell--end-fit":           "is-align-end is-fit",
-	"header--center":          "is-align-center",
-	"header--end":             "is-align-end",
-	"header--center-wrap":     "is-align-center",
-	"header--end-wrap":        "is-align-end",
-	"cell--center":            "is-align-center",
-	"cell--end":               "is-align-end",
-	"cell--wrap":              "is-wrap",
-	"cell--center-wrap":       "is-align-center is-wrap",
-	"cell--end-wrap":          "is-align-end is-wrap",
-	"cell--truncate":          "is-truncate",
-	"header--center-truncate": "is-align-center",
-	"cell--center-truncate":   "is-align-center is-truncate",
-	"header--end-truncate":    "is-align-end",
-	"cell--end-truncate":      "is-align-end is-truncate",
-}
+var dataTableClasses = lazyClasses{fn: buildDataTableClasses}
 
 var phoneSlots = []PhoneSlot{PhoneLead, PhoneTitle, PhoneSubtitle, PhoneMeta, PhoneDetail, PhoneEnd}
 
-func init() {
+func buildDataTableClasses() headless.Classes {
+	m := headless.Classes{
+		headless.PartRoot:        "fui-data-table",
+		headless.PartScroll:      "fui-data-table__scroll",
+		headless.PartTable:       "fui-data-table__table",
+		headless.PartCaption:     "fui-data-table__caption",
+		headless.PartSort:        "fui-data-table__sort",
+		headless.PartEmpty:       "fui-data-table__empty",
+		headless.PartStatus:      "fui-visually-hidden",
+		headless.PartTableSelect: "fui-choice--checkbox fui-data-table__select",
+		headless.PartControl:     "fui-choice__input",
+
+		"header--fit":             "is-fit",
+		"header--center-fit":      "is-align-center is-fit",
+		"header--end-fit":         "is-align-end is-fit",
+		"cell--fit":               "is-fit",
+		"cell--center-fit":        "is-align-center is-fit",
+		"cell--end-fit":           "is-align-end is-fit",
+		"header--center":          "is-align-center",
+		"header--end":             "is-align-end",
+		"header--center-wrap":     "is-align-center",
+		"header--end-wrap":        "is-align-end",
+		"cell--center":            "is-align-center",
+		"cell--end":               "is-align-end",
+		"cell--wrap":              "is-wrap",
+		"cell--center-wrap":       "is-align-center is-wrap",
+		"cell--end-wrap":          "is-align-end is-wrap",
+		"cell--truncate":          "is-truncate",
+		"header--center-truncate": "is-align-center",
+		"cell--center-truncate":   "is-align-center is-truncate",
+		"header--end-truncate":    "is-align-end",
+		"cell--end-truncate":      "is-align-end is-truncate",
+	}
 	base := map[headless.Part]string{"header--": "", "cell--": ""}
-	for k, v := range dataTableClasses {
+	for k, v := range m {
 		if strings.HasPrefix(string(k), "header--") || strings.HasPrefix(string(k), "cell--") {
 			base[k+"-"] = v
 		}
 	}
+	addDataTablePhoneClasses(m, base)
+	return m
+}
+
+func addDataTablePhoneClasses(m headless.Classes, base map[headless.Part]string) {
 	for k, v := range base {
+		isCell := strings.HasPrefix(string(k), "cell--")
 		for _, slot := range phoneSlots {
 			key := k + "phone-" + headless.Part(slot)
-			if strings.HasPrefix(string(k), "cell--") {
-				dataTableClasses[key] = strings.TrimSpace(v + " is-phone-" + string(slot))
+			if isCell {
+				m[key] = strings.TrimSpace(v + " is-phone-" + string(slot))
 			} else if v != "" {
-				dataTableClasses[key] = v
+				m[key] = v
 			}
 		}
 	}
@@ -302,7 +309,7 @@ func DataTableRows(cfg DataTableConfig, columns []Column, rows []Row) render.HTM
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id"),
 		Parts:      dataTableParts(cfg, empty),
 		Strings:    stringsForReadOnly(ctx),
-	}, dataTableClasses))
+	}, dataTableClasses.get()))
 }
 
 func dataTableColumns(columns []Column, mode ResponsiveMode, empty bool) []headless.Column {

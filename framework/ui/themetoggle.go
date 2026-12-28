@@ -44,6 +44,7 @@ type ThemeToggleConfig struct {
 // dark, light and auto on click, skipping a step that would not change
 // what the page shows; the pill offers all three.
 func ThemeToggle(cfg ThemeToggleConfig) render.HTML {
+	headless.EnsureNavigationRegistered()
 	variant := cfg.Variant
 	if variant == "" {
 		variant = ThemeToggleIcon

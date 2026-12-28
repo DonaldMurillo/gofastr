@@ -60,8 +60,9 @@ type CopyButtonProps struct {
 
 // CopyButton renders a clipboard copy control wired to headless-copy.
 func CopyButton(p CopyButtonProps, s Classes) render.HTML {
+	ensureCopyBehavior()
 	targetID := cleanCopyTarget(p.Target)
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	label := orDefault(p.Label, w.CopyLabel)
 	copied := orDefault(p.CopiedLabel, w.CopyCopied)
 	failedLabel := orDefault(p.FailedLabel, w.CopyNotCopied)

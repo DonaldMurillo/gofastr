@@ -45,11 +45,13 @@ type StepRailConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var stepRailClasses = headless.Classes{
-	headless.PartRoot: "fui-step-rail__list", headless.PartStep: "fui-step-rail__item",
-	headless.PartStepRow: "fui-step-rail__link", headless.PartMarker: "fui-step-rail__num",
-	headless.PartLabel: "fui-step-rail__label",
-}
+var stepRailClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot: "fui-step-rail__list", headless.PartStep: "fui-step-rail__item",
+		headless.PartStepRow: "fui-step-rail__link", headless.PartMarker: "fui-step-rail__num",
+		headless.PartLabel: "fui-step-rail__label",
+	}
+}}
 
 func buildStepRailSteps(items []StepRailItem, activeIndex int) []headless.Step {
 	steps := make([]headless.Step, len(items))
@@ -82,7 +84,7 @@ func StepRail(cfg StepRailConfig) render.HTML {
 	}
 
 	list, err := registry.InjectAttribute(
-		headless.Steps(headless.StepsProps{Steps: buildStepRailSteps(cfg.Items, cfg.ActiveIndex), Strings: StringsFor(cfg.Ctx)}, stepRailClasses),
+		headless.Steps(headless.StepsProps{Steps: buildStepRailSteps(cfg.Items, cfg.ActiveIndex), Strings: stringsForReadOnly(cfg.Ctx)}, stepRailClasses.get()),
 		"data-cui-internal", "")
 	if err != nil {
 		panic(err)
@@ -112,6 +114,7 @@ func StepRail(cfg StepRailConfig) render.HTML {
 	attrs["role"] = "complementary"
 	attrs["aria-label"] = aria
 	if cfg.ObserveSelector != "" {
+		headless.EnsureRailRegistered()
 		target := cfg.TargetSelector
 		if target == "" {
 			target = ".fui-section[id]"

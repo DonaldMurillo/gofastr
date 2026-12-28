@@ -4,9 +4,10 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 )
 
 // Extend returns a copy of t that also carries the app's own tokens.
@@ -80,7 +81,7 @@ func mergeDarkTokens(dark, values map[string]string, own []tokenField, owner str
 	return out
 }
 
-var tokenNamePattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+var tokenNamePattern = lazyre.Pattern{Expr: `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`}
 
 // ParseToken turns one custom-property key and CSS value into the typed token
 // it declares.

@@ -2,13 +2,15 @@ package main
 
 import (
 	"path"
-	"regexp"
+
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 )
 
 var (
-	docHref    = regexp.MustCompile(`href="([^"]*)"`)
-	docSibling = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*\.md$`)
+	docHref    = lazyre.Pattern{Expr: `href="([^"]*)"`}
+	docSibling = lazyre.Pattern{Expr: `^[a-z0-9][a-z0-9-]*\.md$`}
 )
 
 const (

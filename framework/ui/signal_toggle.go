@@ -7,12 +7,13 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
-var signalToggleStyle = registry.RegisterStyle("fui-toggle", signalToggleCSS)
+var signalToggleStyle = registry.LazyStyle{Name: "fui-toggle", CSS: signalToggleCSS}
 
 func signalToggleCSS(t style.Theme) string {
 	return staticCSS("signalToggle.css") +

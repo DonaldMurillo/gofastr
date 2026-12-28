@@ -9,14 +9,14 @@ import (
 )
 
 var (
-	layoutStyle      = registry.RegisterStyle("ui-layout", layoutCSS)
+	layoutStyle      = registry.LazyStyle{Name: "ui-layout", CSS: layoutCSS}
 	stickyStyle      = registerStaticCSS("ui-sticky", "sticky.css")
 	aspectRatioStyle = registerStaticCSS("ui-aspect-ratio", "aspectRatio.css")
-	cardStyle        = registry.RegisterStyle("ui-card", cardCSS)
+	cardStyle        = registry.LazyStyle{Name: "ui-card", CSS: cardCSS}
 	imageStyle       = registerStaticCSS("ui-image", "image.css")
-	toggleStyle      = registry.RegisterStyle("ui-toggle", toggleCSS)
+	toggleStyle      = registry.LazyStyle{Name: "ui-toggle", CSS: toggleCSS}
 	tooltipStyle     = registerStaticCSS("ui-tooltip", "tooltip.css")
-	tagStyle         = registry.RegisterStyle("ui-tag", tagCSS)
+	tagStyle         = registry.LazyStyle{Name: "ui-tag", CSS: tagCSS}
 	spinnerStyle     = registerStaticCSS("ui-spinner", "spinner.css")
 	dividerStyle     = registerStaticCSS("ui-divider", "divider.css")
 )

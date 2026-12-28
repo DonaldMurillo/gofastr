@@ -25,11 +25,11 @@ func renderSkeletonPreset(label string, ctx context.Context, lines int, id, clas
 }
 
 var (
-	skeletonCardClasses     = skeletonClasses("fui-card fui-skeleton-card")
-	skeletonRowClasses      = skeletonClasses("fui-skeleton-row")
-	skeletonTimelineClasses = skeletonClasses("fui-skeleton-timeline")
-	skeletonAvatarClasses   = skeletonClasses("fui-skeleton-avatar")
-	skeletonLineClasses     = skeletonClasses("fui-skeleton-line")
+	skeletonCardClasses     = lazyClasses{fn: func() headless.Classes { return skeletonClasses("fui-card fui-skeleton-card") }}
+	skeletonRowClasses      = lazyClasses{fn: func() headless.Classes { return skeletonClasses("fui-skeleton-row") }}
+	skeletonTimelineClasses = lazyClasses{fn: func() headless.Classes { return skeletonClasses("fui-skeleton-timeline") }}
+	skeletonAvatarClasses   = lazyClasses{fn: func() headless.Classes { return skeletonClasses("fui-skeleton-avatar") }}
+	skeletonLineClasses     = lazyClasses{fn: func() headless.Classes { return skeletonClasses("fui-skeleton-line") }}
 )
 
 // SkeletonCardConfig configures a SkeletonCard.
@@ -56,7 +56,7 @@ func SkeletonCard(cfg SkeletonCardConfig) render.HTML {
 		lines++
 		c = joinNonEmpty("fui-skeleton-card--footed", c)
 	}
-	return renderSkeletonPreset(cfg.Label, cfg.Ctx, lines, cfg.ID, c, headless.Safe(cfg.ExtraAttrs, "class", "id", "aria-hidden"), skeletonCardClasses)
+	return renderSkeletonPreset(cfg.Label, cfg.Ctx, lines, cfg.ID, c, headless.Safe(cfg.ExtraAttrs, "class", "id", "aria-hidden"), skeletonCardClasses.get())
 }
 
 // SkeletonRowConfig configures a SkeletonRow.
@@ -79,7 +79,7 @@ func SkeletonRow(cfg SkeletonRowConfig) render.HTML {
 	if !cfg.HideChevron {
 		c = joinNonEmpty("fui-skeleton-row--chevron", c)
 	}
-	return renderSkeletonPreset(cfg.Label, cfg.Ctx, 2, cfg.ID, c, headless.Safe(cfg.ExtraAttrs, "class", "id", "aria-hidden"), skeletonRowClasses)
+	return renderSkeletonPreset(cfg.Label, cfg.Ctx, 2, cfg.ID, c, headless.Safe(cfg.ExtraAttrs, "class", "id", "aria-hidden"), skeletonRowClasses.get())
 }
 
 // SkeletonTimelineConfig configures a SkeletonTimeline.
@@ -98,7 +98,7 @@ type SkeletonTimelineConfig struct {
 
 // SkeletonTimeline renders a loading placeholder in the shape of a ui.Timeline's events.
 func SkeletonTimeline(cfg SkeletonTimelineConfig) render.HTML {
-	return renderSkeletonPreset(cfg.Label, cfg.Ctx, defaultSize(cfg.Rows, 3)*4, cfg.ID, cfg.Class, headless.Safe(cfg.ExtraAttrs, "class", "id", "aria-hidden"), skeletonTimelineClasses)
+	return renderSkeletonPreset(cfg.Label, cfg.Ctx, defaultSize(cfg.Rows, 3)*4, cfg.ID, cfg.Class, headless.Safe(cfg.ExtraAttrs, "class", "id", "aria-hidden"), skeletonTimelineClasses.get())
 }
 
 // SkeletonAvatarConfig configures a SkeletonAvatar.
@@ -121,7 +121,7 @@ func SkeletonAvatar(cfg SkeletonAvatarConfig) render.HTML {
 	if cfg.HideSubline {
 		lines = 2
 	}
-	return renderSkeletonPreset(cfg.Label, cfg.Ctx, lines, cfg.ID, cfg.Class, headless.Safe(cfg.ExtraAttrs, "class", "id", "aria-hidden"), skeletonAvatarClasses)
+	return renderSkeletonPreset(cfg.Label, cfg.Ctx, lines, cfg.ID, cfg.Class, headless.Safe(cfg.ExtraAttrs, "class", "id", "aria-hidden"), skeletonAvatarClasses.get())
 }
 
 // SkeletonLineConfig configures a SkeletonLine.
@@ -138,7 +138,7 @@ type SkeletonLineConfig struct {
 
 // SkeletonLine renders one bar capped at a short run of text's width, for a one-line label.
 func SkeletonLine(cfg SkeletonLineConfig) render.HTML {
-	return renderSkeletonPreset(cfg.Label, cfg.Ctx, 1, cfg.ID, cfg.Class, headless.Safe(cfg.ExtraAttrs, "class", "id", "aria-hidden"), skeletonLineClasses)
+	return renderSkeletonPreset(cfg.Label, cfg.Ctx, 1, cfg.ID, cfg.Class, headless.Safe(cfg.ExtraAttrs, "class", "id", "aria-hidden"), skeletonLineClasses.get())
 }
 
 var skeletonPresetsStyle = registerStaticStyle("ui-skeleton-presets", skeletonPresetsCSS)

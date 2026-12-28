@@ -45,6 +45,7 @@ type TagInputProps struct {
 
 // TagInput renders the chips, the draft input and the add control.
 func TagInput(p TagInputProps, s Classes) render.HTML {
+	ensureCollectionsBehavior()
 	requireNonEmpty("TagInput", "Name", p.Name, "a control with no name submits nothing")
 	requireNonEmpty("TagInput", "Label", p.Label, "the field and its add control are named from it")
 	checkNonNegative("TagInput", "MaxLength", p.MaxLength, "a cap below zero caps nothing")
@@ -59,7 +60,7 @@ func TagInput(p TagInputProps, s Classes) render.HTML {
 	if p.Help != "" {
 		hintID = fieldID + "-hint"
 	}
-	w, b := p.Strings.Resolve(), p.Parts.Box(s)
+	w, b := p.Strings.readOnly(), p.Parts.Box(s)
 
 	chips := make([]render.HTML, 0, len(p.Values))
 	for _, v := range p.Values {
@@ -159,6 +160,7 @@ type RepeaterProps struct {
 
 // Repeater renders the rows with their named add and remove submit controls.
 func Repeater(p RepeaterProps, s Classes) render.HTML {
+	ensureCollectionsBehavior()
 	requireNonEmpty("Repeater", "Name", p.Name, "the group's identity and its controls' names derive from it")
 	p.AddName = orDefault(p.AddName, p.Name+"_add")
 	p.RemoveName = orDefault(p.RemoveName, p.Name+"_remove")
@@ -173,7 +175,7 @@ func Repeater(p RepeaterProps, s Classes) render.HTML {
 	}
 	checkRepeaterAction("Repeater", p.Action, p.Island)
 
-	w, b, id := p.Strings.Resolve(), p.Parts.Box(s), orDefault(p.ID, p.Name)
+	w, b, id := p.Strings.readOnly(), p.Parts.Box(s), orDefault(p.ID, p.Name)
 	ops := Island{Endpoint: p.Action, Signal: p.Island.Signal}
 	rows, anyFields := repeaterRows(b, p, ops, w)
 
@@ -346,7 +348,7 @@ func validateRepeaterControl(op, name string, index int, action string, island I
 
 func repeaterControl(op, name string, index int, controlName, value, ariaLabel string, disabled bool, action string, island Island, extra html.Attrs, parts Parts, stringsCfg *Strings, s Classes, content ...render.HTML) render.HTML {
 	validateRepeaterControl(op, name, index, action, island)
-	w, b := stringsCfg.Resolve(), parts.Box(s)
+	w, b := stringsCfg.readOnly(), parts.Box(s)
 	own := Flag(Merge(Safe(extra, "type", "name", "value", "disabled", "aria-label"),
 		html.Attrs{"type": "submit", "data-hui-repeater-action": op}), "disabled", disabled)
 	defaultText := w.RepeaterAdd

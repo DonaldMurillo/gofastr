@@ -36,9 +36,15 @@ func RegisterTemplate(name string, fn func(context.Context) render.HTML) string 
 
 // Template renders the template registered under name, or reports false.
 func Template(ctx context.Context, name string) (render.HTML, bool) {
-	mu.Lock()
+	Prepare()
+	mu.RLock()
 	fn, ok := templates[name]
-	mu.Unlock()
+	mu.RUnlock()
+	if !ok && ResolveTemplate(name) {
+		mu.RLock()
+		fn, ok = templates[name]
+		mu.RUnlock()
+	}
 	if !ok {
 		return "", false
 	}

@@ -117,7 +117,7 @@ func TestBannerActionRenders(t *testing.T) {
 }
 
 func TestBannerCSSAvoidsDecorativeSideStripe(t *testing.T) {
-	css := sheetCSS(bannerStyle)
+	css := sheetCSS(&bannerStyle)
 	mustNotContainS(t, css, "border-left:", "border-left-color")
 	mustContainS(t, css, "--ui-banner-accent")
 }
@@ -130,7 +130,7 @@ func TestBannerExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestBannerCSSStacksTheActionInNarrowContainers(t *testing.T) {
-	css := sheetCSS(bannerStyle)
+	css := sheetCSS(&bannerStyle)
 	i := strings.Index(css, "@container fui-banner (inline-size <= 30rem)")
 	fatalIf(t, i < 0, "bannerCSS has no narrow-container rule:\n%s", css)
 	narrow := css[i:]
@@ -1089,14 +1089,14 @@ func TestStatusPillExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestStatusPillHonorsHidden(t *testing.T) {
-	css := flatCSS(sheetCSS(statusPillStyle))
+	css := flatCSS(sheetCSS(&statusPillStyle))
 	mustContainS(t, css, `[data-cui-comp="ui-status-pill"][hidden]:not([hidden="until-found"]) { display: none; }`)
 }
 
 func TestStatusPillAndFactBoxKeepTheirHostKnobs(t *testing.T) {
-	pill := sheetCSS(statusPillStyle)
+	pill := sheetCSS(&statusPillStyle)
 	mustContainS(t, pill, "var(--ui-status-pill-accent-border,")
-	box := sheetCSS(factBoxStyle)
+	box := sheetCSS(&factBoxStyle)
 	mustContainS(t, box, "var(--ui-fact-box-value-size,", "var(--ui-fact-box-value-color,")
 }
 
@@ -1364,6 +1364,6 @@ func TestTooltipsWithoutAScopeGetDistinctIDs(t *testing.T) {
 }
 
 func TestTooltipCSSNoHiddenOverflowAndPopoverBackdropNone(t *testing.T) {
-	css := sheetCSS(tooltipStyle)
+	css := sheetCSS(&tooltipStyle)
 	mustContainS(t, css, "display: none;", "display: block;", "block-size: max-content;", ".fui-tooltip__pop[popover]::backdrop {\n  display: none;")
 }

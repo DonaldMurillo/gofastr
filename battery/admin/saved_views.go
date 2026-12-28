@@ -8,20 +8,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/datexport"
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 )
 
 var (
-	savedViewsTableRe  = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
+	savedViewsTableRe  = lazyre.Pattern{Expr: `^[a-z_][a-z0-9_]*$`}
 	errSavedViewNoUser = errors.New("admin: saved views need a signed-in user")
 )
 

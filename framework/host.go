@@ -88,6 +88,7 @@ func (a *App) Run(ctx context.Context, host Host) error {
 	if host == nil {
 		return errors.New("framework: Run: nil Host")
 	}
+	applyProdMemoryPolicy()
 	return a.run(ctx, host)
 }
 
@@ -118,6 +119,7 @@ func (a *App) run(ctx context.Context, host Host) (err error) {
 	if s == nil {
 		return a.abortRun(err)
 	}
+	releaseBootMemory()
 	if err := host.Run(hostCtx, s); err != nil {
 		return a.abortRun(err)
 	}

@@ -186,7 +186,7 @@ func renderAction(a action, s Classes) render.HTML {
 	b := cleanActionParts(a.parts).Box(s)
 	button := uiaction.Button{
 		Endpoint: a.endpoint, Method: a.method, State: a.state,
-		FailedText: orDefault(a.failedText, a.strings.Resolve().ActionFailed),
+		FailedText: orDefault(a.failedText, a.strings.readOnly().ActionFailed),
 		Idle:       actionLabel(b, a.idleLabel, a.idleIcon),
 		Done:       actionLabel(b, a.doneLabel, a.doneIcon),
 	}
@@ -200,6 +200,7 @@ func renderAction(a action, s Classes) render.HTML {
 }
 
 func buildActionOwnAttrs(a action, s Classes) html.Attrs {
+	ensureBehavior()
 	own := make(html.Attrs, 10)
 	if len(a.extra) > 0 {
 		own = Safe(a.extra, actionLifecycleAttrs...)

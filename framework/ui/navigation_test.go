@@ -113,7 +113,7 @@ func TestBackToTopDefaultsToBottomRight(t *testing.T) {
 }
 
 func TestBackToTopCSSCoarseTouchAndHoverGuard(t *testing.T) {
-	css := sheetCSS(backToTopStyle)
+	css := sheetCSS(&backToTopStyle)
 	mustContainS(t, css, "@media (hover: hover)", "@media (pointer: coarse)", "min-width: var(--spacing-touch-target, 44px);", "min-height: var(--spacing-touch-target, 44px);", "var(--ui-sticky-top, var(--fui-safe-block-start, 0px))", "@media (scripting: none)", "var(--ui-back-to-top-bg,", "var(--ui-back-to-top-fg,", "var(--ui-back-to-top-radius,", "var(--ui-back-to-top-offset,", ".fui-back-to-top--bc", ".fui-back-to-top--labelled")
 }
 
@@ -127,7 +127,7 @@ func TestBackToTopBottomCenterShowLabelAndCustomIcon(t *testing.T) {
 func TestBreadcrumbsSeparatorsAreGeneratedContent(t *testing.T) {
 	h := string(Breadcrumbs(BreadcrumbsConfig{}, Crumb{Text: "Home", Href: "/"}, Crumb{Text: "Docs", Href: "/docs/"}, Crumb{Text: "Here"}))
 	mustNotContainS(t, h, ">/<", "fui-breadcrumbs__sep")
-	css := sheetCSS(breadcrumbsStyle)
+	css := sheetCSS(&breadcrumbsStyle)
 	mustContainS(t, css, `.fui-breadcrumbs__item + .fui-breadcrumbs__item::before {`, `content: "/" / "";`, `.fui-breadcrumbs__item:nth-last-child(2)::before { content: none; }`, `a.fui-breadcrumbs__link:hover`, `a.fui-breadcrumbs__link:focus-visible`, `@media (pointer: coarse)`, `var(--spacing-touch-target`)
 	mustNotContainS(t, css, "] .fui-breadcrumbs__link:hover")
 }
@@ -177,7 +177,7 @@ func TestPaletteResultsEmptyRow(t *testing.T) {
 }
 
 func TestPaletteSheetStylesOptions(t *testing.T) {
-	css := sheetCSS(commandPaletteStyle)
+	css := sheetCSS(&commandPaletteStyle)
 	mustContainS(t, css, ".fui-cmd-palette__option {", ".fui-cmd-palette__option.is-active", ".fui-cmd-palette__option[hidden]")
 }
 
@@ -268,7 +268,7 @@ func TestCommandPaletteFallbackHrefRefusals(t *testing.T) {
 }
 
 func TestCommandPaletteCSSPadsTheInputRow(t *testing.T) {
-	css := sheetCSS(commandPaletteStyle)
+	css := sheetCSS(&commandPaletteStyle)
 	mustContainS(t, css, "[data-cui-comp=\"ui-cmd-palette\"] .fui-cmd-palette__combobox:has(> .fui-cmd-palette__input) {", "padding: var(--spacing-md, 8px);", "[data-cui-comp=\"ui-cmd-palette\"] .fui-cmd-palette__input {", "min-block-size: var(--spacing-touch-target, 44px);")
 	mustNotContainS(t, css, ".combobox__")
 }
@@ -776,7 +776,7 @@ func TestProgressStepsExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestProgressStepsVerticalConnectorGeometry(t *testing.T) {
-	css := sheetCSS(progressStepsStyle)
+	css := sheetCSS(&progressStepsStyle)
 	i := strings.Index(css, ".fui-progress-steps--vertical .fui-progress-steps__item:not(:last-child)::after")
 	fatalIf(t, i < 0, "the vertical connector rule is gone:\n%s", css)
 	rule := css[i:]
@@ -948,7 +948,7 @@ func TestShortcutHintExtraAttrsOnRoot(t *testing.T) {
 func TestShortcutHintAlwaysShow(t *testing.T) {
 	out := string(ShortcutHint(ShortcutHintConfig{Chord: "Alt+R", AlwaysShow: true}))
 	mustContainS(t, out, `fui-shortcut-hint--always`)
-	mustContainS(t, sheetCSS(shortcutHintStyle), `:not(.fui-shortcut-hint--always)`)
+	mustContainS(t, sheetCSS(&shortcutHintStyle), `:not(.fui-shortcut-hint--always)`)
 }
 
 func TestShortcutSheet(t *testing.T) {
@@ -967,7 +967,7 @@ func TestShortcutSheet(t *testing.T) {
 }
 
 func TestCollapsedSidebarLabelsStayAccessible(t *testing.T) {
-	css := sheetCSS(sidebarStyle)
+	css := sheetCSS(&sidebarStyle)
 	start := strings.Index(css, `[data-collapsed="true"] .fui-sidebar__label`)
 	fatalIf(t, start == -1, "no collapsed-state label rule found")
 	block := css[start:]
@@ -979,7 +979,7 @@ func TestCollapsedSidebarLabelsStayAccessible(t *testing.T) {
 }
 
 func TestGroupSublistHiddenAttributeWins(t *testing.T) {
-	css := sheetCSS(sidebarStyle)
+	css := sheetCSS(&sidebarStyle)
 	start := strings.Index(css, `.fui-sidebar__sublist[hidden]`)
 	fatalIf(t, start == -1, "no .fui-sidebar__sublist[hidden] rule found — closed groups render their links")
 	block := css[start:]
@@ -990,7 +990,7 @@ func TestGroupSublistHiddenAttributeWins(t *testing.T) {
 }
 
 func TestAutoHideVariantShipsRevealCSS(t *testing.T) {
-	css := sheetCSS(sidebarStyle)
+	css := sheetCSS(&sidebarStyle)
 	mustContainS(t, css, `.fui-sidebar__hamburger--auto-hide`)
 	if !strings.Contains(css, `.fui-sidebar--auto-hide:hover .fui-sidebar__inline`) {
 		t.Fatal("auto-hide must ship a :hover reveal rule in the component stylesheet")
@@ -1020,7 +1020,7 @@ func TestCalloutHiddenAttributeWins(t *testing.T) {
 }
 
 func TestSidebarPrependHidesWithTitleAndFooter(t *testing.T) {
-	css := sheetCSS(sidebarStyle)
+	css := sheetCSS(&sidebarStyle)
 	for _, state := range []string{
 		`[data-collapsed="true"] .fui-sidebar__prepend:not(:has(> [data-cui-comp="ui-sidebar-brand"]:only-child)),`,
 		`.fui-sidebar--auto-hide:not(:hover):not(:focus-within) .fui-sidebar__prepend,`,
@@ -1040,8 +1040,8 @@ func TestSidebarPrependHidesWithTitleAndFooter(t *testing.T) {
 
 func TestDrawerCloseAndToggleInheritFont(t *testing.T) {
 	for name, tc := range map[string]struct{ css, selector string }{
-		"drawer close": {sheetCSS(sidebarStyle), ".fui-sidebar__drawer-close {"},
-		"theme toggle": {sheetCSS(themeToggleStyle), `:where(button)[data-cui-comp="ui-theme-toggle"] {`},
+		"drawer close": {sheetCSS(&sidebarStyle), ".fui-sidebar__drawer-close {"},
+		"theme toggle": {sheetCSS(&themeToggleStyle), `:where(button)[data-cui-comp="ui-theme-toggle"] {`},
 	} {
 		start := strings.Index(tc.css, tc.selector)
 		fatalIf(t, start == -1, "%s: no %s rule found", name, tc.selector)
@@ -1058,11 +1058,11 @@ func TestSidebarRaisedCurrent(t *testing.T) {
 	mustContainS(t, string(sidebarComponent{cfg: SidebarConfig{RaisedCurrent: true, Variant: SidebarPersistent, Items: items}}.Render()), "fui-sidebar--raised-current")
 	mustNotContainS(t, string(sidebarComponent{cfg: SidebarConfig{Variant: SidebarPersistent, Items: items}}.Render()), "fui-sidebar--raised-current")
 	want := `[data-cui-comp="ui-sidebar"].fui-sidebar--raised-current .fui-sidebar__link[aria-current="page"] { background: var(--color-surface); box-shadow: var(--shadow-xs), 0 0 0 var(--stroke-thin, 1px) var(--color-border);`
-	mustContainS(t, flatCSS(sheetCSS(sidebarStyle)), want)
+	mustContainS(t, flatCSS(sheetCSS(&sidebarStyle)), want)
 }
 
 func TestSidebarLabelledTriggerSizesToContentOutsideCompactShell(t *testing.T) {
-	css := sheetCSS(sidebarStyle)
+	css := sheetCSS(&sidebarStyle)
 	mustContainS(t, css, `.fui-sidebar__hamburger--labelled { width: auto;`, `white-space: nowrap;`, `:where([data-cui-comp="ui-sidebar"].fui-sidebar--compact) .fui-sidebar__hamburger--labelled { width: 100%; }`)
 }
 
@@ -1373,7 +1373,7 @@ func TestStepRailExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestStepRailNumUsesMutedContrast(t *testing.T) {
-	css := sheetCSS(stepRailStyle)
+	css := sheetCSS(&stepRailStyle)
 	i := strings.Index(css, ".fui-step-rail__num {")
 	fatalIf(t, i < 0, "missing .fui-step-rail__num rule:\n%s", css)
 	rule := css[i : i+strings.Index(css[i:], "}")]
@@ -1631,7 +1631,7 @@ func TestTabNavExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestTabNavCSSSingleRowScrollAndCoarseTouchTarget(t *testing.T) {
-	css := sheetCSS(tabNavStyle)
+	css := sheetCSS(&tabNavStyle)
 	mustContainS(t, css, `flex-wrap: nowrap;`, `overflow: auto hidden;`, `white-space: nowrap;`, `@media (hover: hover)`, `@media (pointer: coarse)`, `min-block-size: var(--spacing-touch-target, 44px);`)
 }
 
@@ -1816,7 +1816,7 @@ func TestTOCPhoneSheetRefusesUnknownBreakpoint(t *testing.T) {
 }
 
 func TestTOCCSSStraightRailCoarseTouchAndHoverGuard(t *testing.T) {
-	css := sheetCSS(tocStyle)
+	css := sheetCSS(&tocStyle)
 	mustContainS(t, css, "border-start-end-radius: var(--radii-sm);", "border-end-end-radius: var(--radii-sm);", "@media (hover: hover)", "outline-offset: calc(-1 * var(--stroke-focus));", "@media (pointer: coarse)", "min-block-size: var(--spacing-touch-target);")
 	mustNotContainS(t, css, "border-radius:")
 }
@@ -1873,7 +1873,7 @@ func TestToolbarExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestToolbarCSSBetweenSuppressesSeparatorAndGroupsWrap(t *testing.T) {
-	css := sheetCSS(toolbarStyle)
+	css := sheetCSS(&toolbarStyle)
 	mustContainS(t, css, "flex-wrap: wrap;", "gap: var(--spacing-md, 8px);", "border-inline-start: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);", `[data-cui-comp="ui-toolbar"].fui-toolbar--between > .fui-toolbar__group:has(+ .fui-toolbar__group)::after`, "display: none;", `[data-cui-comp="ui-toolbar"][data-hui-toolbar-ready]`, "position-anchor: --hui-disclosure;")
 	btnCSS := buttonStyle.Entry().CSSFor(style.DefaultTheme())
 	mustContainS(t, btnCSS, `.fui-button--ghost:hover:not([aria-pressed="true"])`)

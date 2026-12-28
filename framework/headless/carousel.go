@@ -48,8 +48,9 @@ type CarouselProps struct {
 
 // Carousel renders the slider.
 func Carousel(p CarouselProps, s Classes) render.HTML {
+	ensureCarouselBehavior()
 	id, trackID, slidesData := resolveCarousel(p)
-	w, b := p.Strings.Resolve(), p.Parts.Box(s)
+	w, b := p.Strings.readOnly(), p.Parts.Box(s)
 
 	root := Flag(Mark(putKV(Safe(p.ExtraAttrs, "role", "aria-roledescription"),
 		"role", "region", "aria-roledescription", w.CarouselRole,

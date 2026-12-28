@@ -7,6 +7,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -176,7 +177,7 @@ type SidebarConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var sidebarStyle = registerStaticCSS("ui-sidebar", "sidebar.css", registry.WithLoad(registry.LoadPrewarm))
+var sidebarStyle = registry.LazyStyle{Name: "ui-sidebar", CSS: func(style.Theme) string { return staticCSS("sidebar.css") }, Load: registry.LoadPrewarm}
 
 func sidebarClasses(variant SidebarVariant) headless.Classes {
 	return headless.Classes{
@@ -621,6 +622,7 @@ func MountSidebarFunc(r WidgetMounter, build func(ctx context.Context) SidebarCo
 }
 
 func mountSidebar(r WidgetMounter, cfg SidebarConfig, build func(context.Context) SidebarConfig, pages []string) widget.Definition {
+	sidebarStyle.Register()
 	cfg = cfg.withDefaults()
 	title := cfg.DrawerTitle
 	if title == "" {

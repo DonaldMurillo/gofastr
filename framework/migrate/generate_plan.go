@@ -3,11 +3,12 @@ package migrate
 import (
 	"fmt"
 	"maps"
-	"regexp"
+
 	"slices"
 	"sort"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
@@ -376,7 +377,7 @@ func (g *generation) dropCircle(tables []string) SchemaChange {
 	}
 }
 
-var reForeignKeyDef = regexp.MustCompile(`^FOREIGN KEY \(([^)]*)\) REFERENCES ([^\s(]+)\s*\(([^)]*)\)(?: ON DELETE (.+))?$`)
+var reForeignKeyDef = lazyre.Pattern{Expr: `^FOREIGN KEY \(([^)]*)\) REFERENCES ([^\s(]+)\s*\(([^)]*)\)(?: ON DELETE (.+))?$`}
 
 // withoutForeignKeysOnto takes the foreign keys onto the tables that waits
 // names out of a recorded CREATE TABLE, and returns what adds each later.

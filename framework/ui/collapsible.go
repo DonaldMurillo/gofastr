@@ -8,13 +8,15 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
 
-var collapsibleStyle = registry.RegisterStyle("fui-collapsible", collapsibleCSS)
+var collapsibleStyle = registry.LazyStyle{Name: "fui-collapsible", CSS: collapsibleCSS}
 
-var collapsibleClasses = headless.Classes{
-	headless.PartRoot:    "fui-collapsible",
-	headless.PartSummary: "fui-collapsible__summary",
-	headless.PartPanel:   "fui-collapsible__content",
-}
+var collapsibleClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:    "fui-collapsible",
+		headless.PartSummary: "fui-collapsible__summary",
+		headless.PartPanel:   "fui-collapsible__content",
+	}
+}}
 
 func collapsibleCSS(_ style.Theme) string {
 	return `[data-cui-comp="fui-collapsible"]{border-bottom:var(--stroke-thin, 1px) solid var(--fui-border, var(--color-border, #E4E4E7));color:var(--fui-foreground, var(--color-text, #09090B))}` +

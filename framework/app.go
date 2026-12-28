@@ -242,7 +242,8 @@ type App struct {
 	events              *event.EventBus
 	hooksMu             sync.RWMutex // guards hooks: kiln's build mode registers while the app serves
 	hooks               map[string]*hook.HookRegistry
-	readHandlers        sync.Map // *entity.Entity to the *crud.CrudHandler App.Reader reads it through
+	readHandlersMu      sync.RWMutex
+	readHandlers        map[*entity.Entity]*crud.CrudHandler
 	mountables          []Mountable
 	noDefaults          bool
 
@@ -1261,6 +1262,7 @@ func defaultDotEnvPaths() []string {
 // It panics if dotenv loading fails or options are invalid.
 func NewApp(opts ...AppOption) *App {
 	loadDefaultDotEnv()
+	applyProdMemoryPolicy()
 	a := newAppShell()
 	for _, opt := range opts {
 		opt(a)

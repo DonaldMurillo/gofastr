@@ -1,0 +1,25 @@
+primitive: lazyre
+summary: A package-level regular expression compiled on its first use, in core/lazyre.
+code:
+  - core/lazyre/
+docs:
+  - framework/docs/content/core-packages.md
+invariants:
+  - id: compiles-once-on-first-use
+    rule: Pattern compiles its regular expression at most once on first match call and produces identical results to regexp.MustCompile.
+    enforced_by:
+      - test: core/lazyre.TestPattern
+      - test: cmd/gofastr/internal/unmountcmd.TestUnmountableBatteriesImportNoInternal
+  - id: invalid-expr-panics-on-first-use
+    rule: A Pattern whose Expr does not compile panics on its first use.
+    enforced_by:
+      - test: core/lazyre.TestInvalidExprPanicsOnFirstUse
+decisions:
+  - id: lazyre-lives-in-core
+    date: 2026-12-28
+    status: accepted
+    decision: Pattern lives in core/lazyre so framework, core-ui and the unmountable batteries auth and consent share one lazy pattern type.
+    rejected:
+      - option: internal/lazyre, with a copy of the type in battery/auth and battery/consent.
+        why: Those batteries cannot import internal/ and stay unmountable, and architecture/unmountable-batteries-and-core-leaves refuses copies kept only for that reason.
+    upholds: [compiles-once-on-first-use]

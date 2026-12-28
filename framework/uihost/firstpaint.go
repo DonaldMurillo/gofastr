@@ -3,7 +3,6 @@ package uihost
 import (
 	"bytes"
 	"compress/flate"
-	"compress/gzip"
 	"crypto/sha256"
 	"encoding/base64"
 	"hash/crc32"
@@ -13,12 +12,14 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime/minify"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
+	"github.com/DonaldMurillo/gofastr/internal/flatepool"
 )
 
 const firstPaintBudget = 16 << 10
@@ -42,20 +43,22 @@ type inlineBlock struct {
 	tagCRC   uint32 // IEEE CRC-32 of tagHTML
 }
 
-var styleDeflaters = sync.Pool{New: func() any {
-	w, _ := flate.NewWriter(io.Discard, flate.DefaultCompression)
-	return w
-}}
-var sizeWriters = sync.Pool{New: func() any { return gzip.NewWriter(io.Discard) }}
+const styleDeflaterIdleTTL = 100 * time.Millisecond
+
+var styleDeflaters = flatepool.Cache{
+	Level:   flate.DefaultCompression,
+	IdleTTL: styleDeflaterIdleTTL,
+	MaxIdle: 2,
+}
 
 func deflateSyncBlock(s string) ([]byte, uint32) {
 	if s == "" {
 		return nil, 0
 	}
 	var out bytes.Buffer
-	fw := styleDeflaters.Get().(*flate.Writer)
+	fw := styleDeflaters.Get()
 	fw.Reset(&out)
-	defer func() { fw.Reset(io.Discard); styleDeflaters.Put(fw) }()
+	defer styleDeflaters.Put(fw)
 	_, _ = io.WriteString(fw, s)
 	if err := fw.Flush(); err != nil {
 		return nil, 0
@@ -180,16 +183,17 @@ func (c *countWriter) Write(p []byte) (int, error) {
 }
 
 func gzipLen(parts ...string) int {
+	// RFC 1952 gzip with an empty header is 10 header bytes + raw deflate + 8 trailer bytes.
+	const gzipEnvelopeBytes = 18
 	var n countWriter
-	zw := sizeWriters.Get().(*gzip.Writer)
-	zw.Reset(&n)
+	fw := styleDeflaters.Get()
+	fw.Reset(&n)
 	for _, part := range parts {
-		_, _ = io.WriteString(zw, part)
+		_, _ = io.WriteString(fw, part)
 	}
-	_ = zw.Close()
-	zw.Reset(io.Discard)
-	sizeWriters.Put(zw)
-	return int(n)
+	_ = fw.Close()
+	styleDeflaters.Put(fw)
+	return gzipEnvelopeBytes + int(n)
 }
 
 type firstPaintCache struct {
@@ -230,6 +234,10 @@ func colorSchemeBlock() (inlineBlock, bool) {
 	schemeBlockOnce.Do(func() {
 		if js, err := runtime.ColorSchemeJS(); err == nil {
 			schemeBlock, schemeBlockOK = newInlineBlock(js)
+			if schemeBlockOK {
+				//gofastr:allow(GOFASTR1805) hashed first-paint script: the CSP carries its sha256
+				schemeBlock.tagHTML = colorSchemeMeta + "<script>" + schemeBlock.body + "</script>"
+			}
 		}
 	})
 	return schemeBlock, schemeBlockOK

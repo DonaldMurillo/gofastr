@@ -60,6 +60,7 @@ func TabsMaxPanels() int { return tabsMaxPanels }
 
 // Tabs renders the tab strip.
 func Tabs(p TabsProps, s Classes) render.HTML {
+	ensureTabsBehavior()
 	p = validateTabsProps(p)
 	b := p.Parts.Box(s)
 	tabs := renderTabLinks(p, b)

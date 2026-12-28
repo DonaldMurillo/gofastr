@@ -19,16 +19,17 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
 )
 
+func init() { EnsureRegistered() }
+
 func TestDictateAssetsArchiveMatchesDisk(t *testing.T) {
-	for _, tc := range []struct{ file, got string }{
-		{"dictate.js", dictateJS}, {"dictate-audio.js", dictateAudioJS}, {"dictate-ui.js", dictateUIJS},
-	} {
-		want, err := os.ReadFile(tc.file)
+	for _, file := range []string{"dictate.js", "dictate-audio.js", "dictate-ui.js"} {
+		got := dictateAssetsFS.MustString(file)
+		want, err := os.ReadFile(file)
 		if err != nil {
-			t.Fatalf("read %s: %v", tc.file, err)
+			t.Fatalf("read %s: %v", file, err)
 		}
-		if tc.got != string(want) {
-			t.Errorf("%s differs from dictate_assets.tar.gz (got %d B, want %d B); run `go generate ./framework/ui`", tc.file, len(tc.got), len(want))
+		if got != string(want) {
+			t.Errorf("%s differs from dictate_assets.tar.gz (got %d B, want %d B); run `go generate ./framework/ui`", file, len(got), len(want))
 		}
 	}
 }
@@ -252,7 +253,7 @@ func TestCollapsibleChevronTurnsOnlyWithoutReducedMotion(t *testing.T) {
 }
 
 func TestSpinnerHoldsStillUnderReducedMotion(t *testing.T) {
-	css := sheetCSS(spinnerStyle)
+	css := sheetCSS(&spinnerStyle)
 	inside, _ := mediaBlocks(css, "prefers-reduced-motion: reduce")
 	if len(inside) != 1 {
 		t.Fatalf("want one reduced-motion block in spinner sheet, got %d", len(inside))
@@ -272,7 +273,7 @@ func TestSpinnerHoldsStillUnderReducedMotion(t *testing.T) {
 }
 
 func TestProgressIndeterminateSweepsAndHoldsStillUnderReducedMotion(t *testing.T) {
-	css := sheetCSS(progressStyle)
+	css := sheetCSS(&progressStyle)
 	_, outside := mediaBlocks(css, "prefers-reduced-motion: reduce")
 	if !strings.Contains(outside, ".fui-progress__bar:indeterminate {") || !strings.Contains(outside, "animation: fui-progress-sweep") {
 		t.Errorf("indeterminate bar draws no sweep:\n%s", outside)

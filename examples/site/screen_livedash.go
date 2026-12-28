@@ -120,8 +120,11 @@ type dashIslandPusher interface {
 }
 
 func (s *liveDashState) pushAll(push dashIslandPusher) {
-	snap := s.snapshot()
 	sessions := push.PresenceSessions(liveDashTopic)
+	if len(sessions) == 0 {
+		return
+	}
+	snap := s.snapshot()
 	for _, isl := range []struct {
 		id string
 		h  render.HTML

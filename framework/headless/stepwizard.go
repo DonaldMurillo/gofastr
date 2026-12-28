@@ -42,6 +42,9 @@ type StepWizardProps struct {
 
 // StepWizard renders the form, its rail and its controls.
 func StepWizard(p StepWizardProps, s Classes) render.HTML {
+	ensureWizardBehavior()
+	ensureBehavior()
+	ensureReadyBehavior()
 	if len(p.Steps) == 0 {
 		panic("headless: StepWizard requires Steps — a flow with no steps is not a flow")
 	}
@@ -68,7 +71,7 @@ func StepWizard(p StepWizardProps, s Classes) render.HTML {
 		p.Island.check()
 	}
 
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	b := p.Parts.Box(s)
 	nextWord := w.StepNext
 	if p.Current == len(p.Steps)-1 {

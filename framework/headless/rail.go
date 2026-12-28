@@ -46,6 +46,7 @@ type RailProps struct {
 
 // Rail renders the sticky in-page navigation.
 func Rail(p RailProps, s Classes) render.HTML {
+	ensureRailBehavior()
 	checkLabel("Rail", "Label", p.Label)
 	if len(p.Items) == 0 {
 		panic("headless: Rail requires at least one item — an empty landmark is a name with nothing under it")

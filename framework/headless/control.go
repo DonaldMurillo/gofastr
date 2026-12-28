@@ -108,6 +108,9 @@ type TextareaProps struct {
 func Textarea(p TextareaProps, s Classes) render.HTML {
 	requireNonEmpty("Textarea", "Name", p.Name, "a control with no name submits nothing")
 	attrs := putKV(Safe(p.Extra), "placeholder", p.Placeholder, "data-hui-json", scrubControlBytes(p.JSON))
+	if p.JSON != "" {
+		ensureControlsBehavior()
+	}
 	if p.Rows > 0 {
 		attrs["rows"] = strconv.Itoa(p.Rows)
 	}
@@ -221,6 +224,7 @@ type PasswordProps struct {
 
 // Password renders a password input and a reveal toggle in an affix shell.
 func Password(p PasswordProps, s Classes) render.HTML {
+	ensureBehavior()
 	b := p.Parts.Box(s)
 	requireNonEmpty("Password", "Name", p.Name, "a control with no name submits nothing")
 	// The reveal retypes the input to text, where a spell checker (some
@@ -233,7 +237,7 @@ func Password(p PasswordProps, s Classes) render.HTML {
 	attrsSet(input, "placeholder", p.Placeholder)
 	applyControlAttrs(input, p.Name, p.ID, p.DescribedBy, p.Required, p.Disabled, p.Invalid)
 
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	reveal := Flag(html.Attrs{
 		"type": "button", "data-hui-reveal": "",
 		"data-hui-reveal-hide": w.RevealHide, "data-hui-reveal-hide-label": w.HidePassword,
@@ -266,6 +270,7 @@ type ColorProps struct {
 
 // Color renders an unnamed swatch beside the hex text input that submits.
 func Color(p ColorProps, s Classes) render.HTML {
+	ensureBehavior()
 	b := p.Parts.Box(s)
 	requireNonEmpty("Color", "Name", p.Name, "the hex field is what submits, and without a name it sends nothing")
 	value, pickable := swatchValue(p.Value)
@@ -273,7 +278,7 @@ func Color(p ColorProps, s Classes) render.HTML {
 		value = "#000000"
 	}
 
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	swatch := Flag(html.Attrs{
 		"data-hui-affix-swatch": "", "type": "color", "value": value,
 		"tabindex": "-1", "aria-label": w.fill(w.PickColor, "name", p.Name),

@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -136,7 +137,27 @@ func isErrno(errno syscall.Errno) func(error) bool {
 	return func(err error) bool { return errors.Is(err, errno) }
 }
 
+const probeSpareThreads = 6
+
+// keepSpareThreads leaves probeSpareThreads idle OS threads for the runtime to reuse, and runs Go
+// code on one at a time. At a full limit the runtime cannot start a thread, and it aborts.
+func keepSpareThreads() {
+	runtime.GOMAXPROCS(1)
+	var started, done sync.WaitGroup
+	started.Add(probeSpareThreads)
+	for range probeSpareThreads {
+		done.Go(func() {
+			runtime.LockOSThread()
+			defer runtime.UnlockOSThread()
+			started.Done()
+			started.Wait()
+		})
+	}
+	done.Wait()
+}
+
 func probeResourceLimitsBody() (ProbeStatus, string) {
+	keepSpareThreads()
 	pidLimit, err1 := strconv.Atoi(os.Getenv("GOFASTR_PROBE_PID_LIMIT"))
 	fdLimit, err2 := strconv.Atoi(os.Getenv("GOFASTR_PROBE_FD_LIMIT"))
 	memLimit, err3 := strconv.ParseInt(os.Getenv("GOFASTR_PROBE_MEM_LIMIT"), 10, 64)
@@ -250,6 +271,7 @@ func classifyMemHog(runErr error, timedOut bool, output string, want, limit int6
 }
 
 func runProbeMemHog(v string) int {
+	keepSpareThreads()
 	n, err := strconv.ParseInt(v, 10, 64)
 	if err != nil || n <= 0 || n > 1<<34 {
 		fmt.Println(probeOutUnreachable + " bad " + probeMemHogEnv + ": " + v)

@@ -109,7 +109,7 @@ func Form(cfg FormConfig, fields ...render.HTML) render.HTML {
 		ID:                 cfg.ID,
 		ExtraAttrs:         plain,
 		Parts:              rootClassParts(formRootClass(cfg)),
-	}, formClasses, body...))
+	}, formClasses.get(), body...))
 }
 
 func validateFormConfig(cfg FormConfig) string {
@@ -284,10 +284,10 @@ func ValidationSummary(cfg ValidationSummaryConfig) render.HTML {
 		Errors:  validationSummaryErrors(cfg),
 		Live:    cfg.Live,
 		ID:      cfg.ID,
-		Strings: StringsFor(ctx),
+		Strings: stringsForReadOnly(ctx),
 		ExtraAttrs: html.SafeExtraAttrs(cfg.ExtraAttrs,
 			"role", "tabindex", "aria-labelledby", "hidden"),
-	}, withRootClass(validationSummaryClasses, cfg.Class)))
+	}, withRootClass(validationSummaryClasses.get(), cfg.Class)))
 }
 
 var validationSummaryStyle = registerStaticCSS("ui-validation-summary", "validationSummary.css")

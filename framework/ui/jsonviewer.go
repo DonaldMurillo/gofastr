@@ -61,7 +61,7 @@ func JSONViewer(cfg JSONViewerConfig) render.HTML {
 		ID:           cfg.ID,
 		ExtraAttrs:   html.SafeExtraAttrs(cfg.ExtraAttrs),
 		Parts:        parts,
-		Strings:      StringsFor(cfg.Ctx),
+		Strings:      stringsForReadOnly(cfg.Ctx),
 	}, nil))
 }
 

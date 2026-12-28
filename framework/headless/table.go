@@ -79,7 +79,8 @@ type TableProps struct {
 // Table renders a wrapper (PartRoot) holding a focusable scroll region around the
 // table, the footer, and a status the behaviour announces through.
 func Table(p TableProps, s Classes) render.HTML {
-	b, w := p.Parts.Box(s), p.Strings.Resolve()
+	ensureBehavior()
+	b, w := p.Parts.Box(s), p.Strings.readOnly()
 	validateTableProps(p)
 	hasContent := tableHasContent(p)
 	sortParam, dirParam, capID := orDefault(p.SortParam, "sort"), orDefault(p.DirParam, "dir"), tableCaptionID(p)
@@ -178,7 +179,7 @@ func (p TableProps) CaptionID() string { return tableCaptionID(p) }
 
 // TableAnnouncement returns the localized sort announcement combined with
 // p.Summary, matching the data-hui-table-announcement attribute emitted by [Table].
-func TableAnnouncement(p TableProps) string { return tableAnnouncement(p, p.Strings.Resolve()) }
+func TableAnnouncement(p TableProps) string { return tableAnnouncement(p, p.Strings.readOnly()) }
 
 func tableHasContent(p TableProps) bool {
 	if len(p.Rows) == 0 {
@@ -233,7 +234,7 @@ func (p TableProps) HeaderCell(s Classes, col Column) render.HTML {
 	if !p.Island.zero() {
 		p.Island.check()
 	}
-	return tableHeaderCell(p.Parts.Box(s), p, p.Strings.Resolve(), col, orDefault(p.SortParam, "sort"), orDefault(p.DirParam, "dir"))
+	return tableHeaderCell(p.Parts.Box(s), p, p.Strings.readOnly(), col, orDefault(p.SortParam, "sort"), orDefault(p.DirParam, "dir"))
 }
 
 func tableHeaderBase(b Box, col Column, ariaSort string, ariaHidden bool) html.Attrs {

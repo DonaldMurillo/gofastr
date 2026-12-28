@@ -126,7 +126,7 @@ func setupServer() *framework.App {
 			Title:              "GoFastr",
 			Summary:            "Full-stack web apps in Go for one developer working with coding agents. Write the UI and server in plain Go, start small with progressive hydration and shared layouts, and ship one binary with SQLite or Postgres, auth, and MCP.",
 			Sections:           llmsSections(),
-			FullText:           llmsFullText(),
+			FullTextFunc:       llmsFullText,
 			AllowAIBots:        &allowAIBots,
 			ContentNegotiation: &markdownNeg,
 			ContentSignals:     "ai-train=no, search=yes, ai-input=yes",
@@ -607,7 +607,12 @@ func registerScreens(site *app.App, search *sitesearch.Battery, presence *Presen
 		showcase := &ComponentShowcaseScreen{Entry: entry}
 		detail := groupScreen("/components/"+entry.Slug, showcase).Fill(out.Crumbs, app.NewContextComponent(showcase.crumbs))
 		if guide := componentGuides[entry.Slug]; guide.published() && !guide.Wide {
-			detail.Fill(out.Rail, app.NewStaticComponent(guide.outline(entry.Slug, entry.Name)))
+			detail.Fill(out.Rail, app.NewContextComponent(func(ctx context.Context) render.HTML {
+				if sitesearch.Indexing(ctx) {
+					return ""
+				}
+				return guide.outline(entry.Slug, entry.Name)
+			}))
 		}
 		group.Screen(detail, nil)
 	}
@@ -635,7 +640,12 @@ func registerScreens(site *app.App, search *sitesearch.Battery, presence *Presen
 		prim := &HeadlessPrimitiveScreen{Spec: spec}
 		detail := groupScreen(headlessPath(spec.Name), prim).
 			Fill(hOut.Crumbs, app.NewContextComponent(prim.crumbs)).
-			Fill(hOut.Rail, app.NewStaticComponent(prim.outline()))
+			Fill(hOut.Rail, app.NewContextComponent(func(ctx context.Context) render.HTML {
+				if sitesearch.Indexing(ctx) {
+					return ""
+				}
+				return prim.outline()
+			}))
 		hGroup.Screen(detail, nil)
 	}
 	site.Router.ScreenGroup(hGroup)

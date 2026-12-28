@@ -3,7 +3,8 @@ package dsnredact
 import (
 	"errors"
 	"net/url"
-	"regexp"
+
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"strings"
 )
 
@@ -15,9 +16,9 @@ const (
 )
 
 var (
-	reURLInText     = regexp.MustCompile(`(?i)(parse )?["' ]*postgres(?:ql)?://[^\n]*`)
-	reKeywordInText = regexp.MustCompile(`missing "=" after "(?:[^"\\]|\\.)*" in connection info string`)
-	reSettingInText = regexp.MustCompile(`(?i)unrecognized configuration parameter ["' ]*postgres(?:ql)?://[^\n]*`)
+	reURLInText     = lazyre.Pattern{Expr: `(?i)(parse )?["' ]*postgres(?:ql)?://[^\n]*`}
+	reKeywordInText = lazyre.Pattern{Expr: `missing "=" after "(?:[^"\\]|\\.)*" in connection info string`}
+	reSettingInText = lazyre.Pattern{Expr: `(?i)unrecognized configuration parameter ["' ]*postgres(?:ql)?://[^\n]*`}
 )
 
 // Text is Error for an error that is only text.

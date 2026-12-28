@@ -53,12 +53,11 @@ var (
 	errWriteAfterReturn = errors.New("timeout middleware: write after the handler returned")
 	timeoutWorkCh       = make(chan *timeoutRun)
 	timeoutIdleWorkers  atomic.Int32
+	timeoutTimers       sync.Pool
 )
 
 func newTimeoutWriter(w http.ResponseWriter) *timeoutWriter {
-	tw := &timeoutWriter{w: w, h: w.Header().Clone(), body: timeoutBodies.Get().(*bytes.Buffer), code: http.StatusOK}
-	tw.hijackDone = sync.NewCond(&tw.mu)
-	return tw
+	return &timeoutWriter{w: w, h: w.Header().Clone(), body: timeoutBodies.Get().(*bytes.Buffer), code: http.StatusOK}
 }
 
 func (tw *timeoutWriter) release() {
@@ -189,7 +188,9 @@ func (tw *timeoutWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 			tw.streaming = true
 			tw.freeBodyLocked()
 		}
-		tw.hijackDone.Broadcast()
+		if tw.hijackDone != nil {
+			tw.hijackDone.Broadcast()
+		}
 		tw.mu.Unlock()
 	}()
 	conn, rw, err = http.NewResponseController(tw.w).Hijack()
@@ -267,6 +268,9 @@ func (tw *timeoutWriter) expire() bool {
 	tw.mu.Lock()
 	defer tw.mu.Unlock()
 	for tw.hijacking {
+		if tw.hijackDone == nil {
+			tw.hijackDone = sync.NewCond(&tw.mu)
+		}
 		tw.hijackDone.Wait()
 	}
 	if tw.streaming || tw.timedOut {
@@ -426,13 +430,27 @@ func Timeout(d time.Duration) Middleware {
 	}
 }
 
+func borrowTimeoutTimer(d time.Duration) *time.Timer {
+	if v := timeoutTimers.Get(); v != nil {
+		t := v.(*time.Timer)
+		t.Reset(d)
+		return t
+	}
+	return time.NewTimer(d)
+}
+
+func returnTimeoutTimer(t *time.Timer) {
+	t.Stop()
+	timeoutTimers.Put(t)
+}
+
 func serveWithTimeout(next http.Handler, w http.ResponseWriter, r *http.Request, effective time.Duration, rt RouteTimeout, hasRoute bool) {
 	ctx := &timeoutCtx{parent: r.Context(), done: make(chan struct{})}
 	defer ctx.cancel(context.Canceled)
 	defer context.AfterFunc(r.Context(), func() { ctx.cancel(r.Context().Err()) })()
 	deadline := time.Now().Add(effective)
-	timer := time.NewTimer(effective)
-	defer timer.Stop()
+	timer := borrowTimeoutTimer(effective)
+	defer returnTimeoutTimer(timer)
 
 	run := &timeoutRun{next: next, w: w, r: r, tw: newTimeoutWriter(w), ctx: ctx, done: make(chan struct{})}
 	select {

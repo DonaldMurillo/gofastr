@@ -59,14 +59,14 @@ func layoutModifierClasses(root string) headless.Classes {
 }
 
 var (
-	stackClasses   = layoutModifierClasses("fui-stack")
-	clusterClasses = func() headless.Classes {
+	stackClasses   = lazyClasses{fn: func() headless.Classes { return layoutModifierClasses("fui-stack") }}
+	clusterClasses = lazyClasses{fn: func() headless.Classes {
 		c := layoutModifierClasses("fui-cluster")
 		c["root--wrap-none"] = "fui-cluster--nowrap"
 		return c
-	}()
-	gridClasses   = layoutModifierClasses("fui-grid")
-	spacerClasses = headless.Classes{headless.PartRoot: "fui-layout fui-spacer"}
+	}}
+	gridClasses   = lazyClasses{fn: func() headless.Classes { return layoutModifierClasses("fui-grid") }}
+	spacerClasses = lazyClasses{fn: func() headless.Classes { return headless.Classes{headless.PartRoot: "fui-layout fui-spacer"} }}
 )
 
 // StackConfig configures a vertical stack.
@@ -176,7 +176,7 @@ func Center(cfg CenterConfig, children ...render.HTML) render.HTML {
 
 // Spacer renders an aria-hidden filler that grows to push a sibling to the far edge.
 func Spacer() render.HTML {
-	return layoutStyle.WrapHTML(headless.Spacer(headless.SpacerProps{Grow: 1}, spacerClasses))
+	return layoutStyle.WrapHTML(headless.Spacer(headless.SpacerProps{Grow: 1}, spacerClasses.get()))
 }
 
 // BoxPad selects a named padding value. "" is no padding.

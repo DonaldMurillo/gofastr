@@ -97,6 +97,7 @@ func (p SidebarProps) groupIDPrefix() string {
 
 // Sidebar renders the shell: the drawer trigger, the inline column with the collapse toggle, and the region.
 func Sidebar(p SidebarProps, s Classes) render.HTML {
+	ensureSidebarBehavior()
 	validateSidebarProps(&p)
 	b := p.Parts.Box(s)
 	own := Mark(putKV(rootAttrs(p.ExtraAttrs, p.ID, "aria-label", "data-collapsed"), "data-hui-sidebar-variant", p.Variant), "data-hui-sidebar")
@@ -171,7 +172,7 @@ func SidebarDrawerTrigger(p SidebarProps, s Classes) render.HTML {
 func sidebarDrawerTrigger(b Box, p SidebarProps, part Part) render.HTML {
 	label := p.DrawerLabel
 	if strings.TrimSpace(label) == "" {
-		label = p.Strings.Resolve().SidebarOpenDrawer
+		label = p.Strings.readOnly().SidebarOpenDrawer
 	}
 	drawerAttrs := internalIf(part != PartRoot, kv("type", "button", "data-cui-open", p.DrawerName, "aria-label", scrubControlBytes(label)))
 	glyphAttrs := internalIf(part == PartRoot, html.Attrs{"aria-hidden": "true"})

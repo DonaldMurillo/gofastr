@@ -87,13 +87,13 @@ func TestAvatarGroupCustomLabel(t *testing.T) {
 }
 
 func TestAvatarGroupOverflowUsesAdaptiveSurfaceToken(t *testing.T) {
-	css := sheetCSS(avatarGroupStyle)
+	css := sheetCSS(&avatarGroupStyle)
 	mustContainS(t, css, `background: var(--color-surface-soft, #F4F4F5)`, `margin-inline-start: calc(var(--ui-avatar-size, 2.5rem) * -0.25)`, `margin-inline-start: calc(var(--ui-avatar-size-sm, 1.5rem) * -0.25)`, `margin-inline-start: calc(var(--ui-avatar-size-lg, 3rem) * -0.25)`, `margin-inline-start: calc(var(--ui-avatar-size-xl, 4rem) * -0.25)`)
 	mustNotContainS(t, css, `var(--color-muted`)
 }
 
 func TestAvatarPresenceDotIsInsetInsideCorner(t *testing.T) {
-	css := sheetCSS(avatarStyle)
+	css := sheetCSS(&avatarStyle)
 	mustContainS(t, css, `inset-block-end: 0.0625rem`, `inset-inline-end: 0.0625rem`, `inline-size: 25%`, `min-inline-size: var(--ui-avatar-status-min-size, 6px)`, `max-inline-size: var(--ui-avatar-status-max-size, 12px)`)
 }
 
@@ -112,12 +112,12 @@ func TestCarouselRequiresLabel(t *testing.T) {
 }
 
 func TestCarouselCSSRestoresTheOverlaidChrome(t *testing.T) {
-	css := flatCSS(sheetCSS(carouselStyle))
+	css := flatCSS(sheetCSS(&carouselStyle))
 	mustContainS(t, css, `[data-cui-comp="ui-carousel"] .fui-carousel__stage { position: relative; min-block-size: var(--spacing-touch-target, 44px); }`, "border-radius: var(--radii-full, 9999px);", ".fui-carousel__prev::before,", ".fui-carousel__dot::after {", "inline-size: var(--ui-carousel-dot-size, 10px);")
 }
 
 func TestCarouselArrowsFollowDirection(t *testing.T) {
-	css := sheetCSS(carouselStyle)
+	css := sheetCSS(&carouselStyle)
 	for _, want := range []struct{ button, angle string }{
 		{"prev", "45deg"},
 		{"next", "-135deg"},
@@ -208,7 +208,7 @@ func TestCarouselExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestCarouselCSSControlsContract(t *testing.T) {
-	css := flatCSS(sheetCSS(carouselStyle))
+	css := flatCSS(sheetCSS(&carouselStyle))
 	mustContainS(t, css, `@media (scripting: none) { [data-cui-comp="ui-carousel"] :is(.fui-carousel__prev, .fui-carousel__next, .fui-carousel__dots, .fui-carousel__pause) { display: none; }`, "scrollbar-width: thin; touch-action: manipulation;", "cursor: pointer; touch-action: manipulation; transition:", "background: transparent; cursor: pointer; touch-action: manipulation; font-size: 0;", "color: var(--color-text-muted, #52525B); cursor: pointer; touch-action: manipulation;", ".fui-carousel__pause[aria-pressed=\"true\"]::before {", ":is(.fui-carousel__prev, .fui-carousel__next)[aria-disabled=\"true\"] {", "[data-cui-comp=\"ui-carousel\"] > .fui-carousel__pause { grid-column: 3; justify-self: end; }")
 }
 
@@ -383,7 +383,7 @@ func TestCodeBlockZeroConfigUnchanged(t *testing.T) {
 }
 
 func TestCodeBlockCSSPerLineRules(t *testing.T) {
-	css := sheetCSS(codeBlockStyle)
+	css := sheetCSS(&codeBlockStyle)
 	mustContainS(t, css, "--ui-code-block-highlight-bg", "--ui-code-block-added-bg", "--ui-code-block-removed-bg", "--ui-code-block-mark-bg", "var(--color-primary", "var(--color-success", "var(--color-danger", "var(--color-warning", "margin-inline: calc(-1 * var(--spacing-lg, 16px))", "padding-inline: var(--spacing-lg, 16px)")
 	for _, line := range []string{"--highlight", "--added", "--removed"} {
 		start := strings.Index(css, "fui-code-block__line"+line)
@@ -402,7 +402,7 @@ func TestCodeBlockTrailingNewlineNoBlankRow(t *testing.T) {
 }
 
 func TestCodeBlockNumberedBandsReachGutter(t *testing.T) {
-	css := sheetCSS(codeBlockStyle)
+	css := sheetCSS(&codeBlockStyle)
 	mustContainS(t, css, `.fui-code-block--numbered .fui-code-block__line--highlight,`, `margin-inline-start: calc(-1 * (var(--spacing-lg, 16px) + var(--ui-code-block-gutter-width, 28px) + var(--spacing-md, 8px)));`, `.fui-code-block--numbered .fui-code-block__line--removed::before`, `inset-inline-start: var(--spacing-lg, 16px);`)
 }
 
@@ -766,7 +766,7 @@ func TestEmptyStateCompact(t *testing.T) {
 	h := string(EmptyState(EmptyStateConfig{Title: "x", Compact: true, Class: "mine"}))
 	mustContainS(t, h, `class="fui-empty-state fui-empty-state--compact mine"`)
 	mustNotContainS(t, string(EmptyState(EmptyStateConfig{Title: "x"})), "--compact")
-	mustContainS(t, sheetCSS(emptyStateStyle), ".fui-empty-state--compact")
+	mustContainS(t, sheetCSS(&emptyStateStyle), ".fui-empty-state--compact")
 }
 
 func TestCalloutCSSAvoidsSideStripe(t *testing.T) {
@@ -893,7 +893,7 @@ func TestFormSectionExtraAttrsOnEveryRootShape(t *testing.T) {
 func TestFormSectionLegendCarriesTheSheetHeadingClass(t *testing.T) {
 	h := FormSection(FormSectionConfig{Heading: "Access"}, render.Text("f"))
 	mustContain(t, h, `<legend class="fui-form-section__heading" data-cui-internal="">`)
-	css := sheetCSS(formSectionStyle)
+	css := sheetCSS(&formSectionStyle)
 	mustContainS(t, css, ".fui-form-section__heading {", "display: flow-root;", "float: inline-start;", "clear: both;")
 }
 
@@ -939,7 +939,7 @@ func TestSkipLinkExtraAttrsOnRoot(t *testing.T) {
 func TestSkipLinkTrimsHashAndFocusVisibleCSS(t *testing.T) {
 	h := string(SkipLink(SkipLinkConfig{Target: "#article body"}))
 	mustContainS(t, h, `href="#article%20body"`)
-	css := sheetCSS(skipLinkStyle)
+	css := sheetCSS(&skipLinkStyle)
 	mustContainS(t, css, "box-shadow: var(--shadow-md", ":focus-visible", "outline: var(--stroke-focus")
 }
 
@@ -1075,7 +1075,7 @@ func TestSectionBandStepsHeadingUp(t *testing.T) {
 	h := string(Section(SectionConfig{Heading: "Setup", Band: true}))
 	mustClass(t, h, "fui-section--band")
 	mustNotClass(t, string(Section(SectionConfig{Heading: "Setup"})), "fui-section--band")
-	css := sheetCSS(sectionStyle)
+	css := sheetCSS(&sectionStyle)
 	mustContainS(t, css, `.fui-section--band > .fui-section__head > .fui-section__heading,`)
 }
 
@@ -1088,7 +1088,7 @@ func TestFullscreenStructureAndOptions(t *testing.T) {
 
 	mustContainS(t, h, `data-cui-comp="ui-fullscreen"`, `class="fui-fullscreen fui-fullscreen--padded extra-cls"`, `id="fs-demo"`, `data-test="ok"`, `data-hui-fullscreen=""`, `data-hui-fullscreen-trigger=""`, `Launch fullscreen`, `data-hui-fullscreen-slot=""`, `data-hui-fullscreen-content=""`, `Live app shell`, `<dialog`, `data-hui-fullscreen-dialog=""`, `aria-label="Workbench studio"`, `data-hui-fullscreen-close=""`, `Close preview`, `data-hui-fullscreen-body=""`, `<svg`)
 	mustNotContainS(t, h, "spoof")
-	css := sheetCSS(fullscreenStyle)
+	css := sheetCSS(&fullscreenStyle)
 	mustContainS(t, css, `.fui-fullscreen__dialog[open]`, `100dvw`, `100dvh`, `.fui-box--bounded) > [data-cui-comp="ui-workbench"]`, `@media (pointer: coarse)`)
 }
 
@@ -1155,7 +1155,7 @@ func TestGalleryRejectsUnknownVariant(t *testing.T) {
 }
 
 func TestGalleryColumnsAreResponsiveMaximum(t *testing.T) {
-	css := sheetCSS(galleryStyle)
+	css := sheetCSS(&galleryStyle)
 	mustNotContainS(t, css, "repeat(var(--_gallery-cols), 1fr)")
 	mustContainS(t, css, "--ui-gallery-min", "repeat(auto-fill", "var(--_gallery-cols) - 1) * var(--_gallery-gap)", "column-width: var(--_gallery-min)")
 }
@@ -1863,7 +1863,7 @@ func TestMarkdownMeasureCapsLineLength(t *testing.T) {
 	h := string(Markdown(MarkdownConfig{Source: "Hello.", Measure: true}))
 	mustContainS(t, h, "fui-markdown--measure")
 	mustNotContainS(t, string(Markdown(MarkdownConfig{Source: "Hello."})), "--measure")
-	css := sheetCSS(markdownStyle)
+	css := sheetCSS(&markdownStyle)
 	mustContainS(t, css, `.fui-markdown--measure { max-inline-size: var(--ui-markdown-measure, 72ch); }`)
 }
 
@@ -1991,7 +1991,7 @@ func TestMarkdownTableScrollsInItsOwnBox(t *testing.T) {
 	h := string(Markdown(MarkdownConfig{Source: "| A | B |\n|---|---|\n| 1 | 2 |\n\n| C |\n|---|\n| 3 |\n"}))
 	mustCount(t, h, `<div class="fui-markdown__table" tabindex="0"><table>`, 2)
 	mustCount(t, h, "</table></div>", 2)
-	css := flatCSS(sheetCSS(markdownStyle))
+	css := flatCSS(sheetCSS(&markdownStyle))
 	mustContainS(t, css, ".fui-markdown__table { overflow-x: auto; margin-block-start: 1.5em; container-type: inline-size;", "max-inline-size: 70cqi; overflow-wrap: break-word;")
 }
 
@@ -2003,7 +2003,7 @@ func TestMarkdownTopLevelLowersEveryHeading(t *testing.T) {
 }
 
 func TestMarkdownInlineCodeWrapsInANarrowColumn(t *testing.T) {
-	css := sheetCSS(markdownStyle)
+	css := sheetCSS(&markdownStyle)
 	_, rule, _ := strings.Cut(css, "[data-cui-comp=\"ui-markdown\"] code {")
 	rule, _, _ = strings.Cut(rule, "}")
 	mustContainS(t, rule, "overflow-wrap: break-word;")
@@ -2030,7 +2030,7 @@ func TestEmptyValueIsMutedDash(t *testing.T) {
 }
 
 func TestMutedCSSUsesToken(t *testing.T) {
-	css := sheetCSS(mutedStyle)
+	css := sheetCSS(&mutedStyle)
 	mustContainS(t, css, "var(--color-text-muted")
 }
 
@@ -2306,7 +2306,7 @@ func TestSweepBasicsButtonSheetLoadsOnEveryPage(t *testing.T) {
 }
 
 func TestSweepBasicsAvatarRootDoesNotClip(t *testing.T) {
-	root := ruleBody(t, sheetCSS(avatarStyle), `[data-cui-comp="ui-avatar"]`)
+	root := ruleBody(t, sheetCSS(&avatarStyle), `[data-cui-comp="ui-avatar"]`)
 	failIf(t, strings.Contains(root, "overflow: hidden") || !strings.Contains(root, "position: relative"), "the avatar root must be position: relative without overflow: hidden, or the presence dot is clipped:\n%s", root)
 }
 
@@ -2460,7 +2460,7 @@ func TestTerminalLineTones(t *testing.T) {
 	mustClass(t, string(TerminalOut("x")), "fui-terminal-block__out")
 	mustClass(t, string(TerminalOK("y")), "fui-terminal-block__ok")
 	mustClass(t, string(TerminalErr("z")), "fui-terminal-block__err")
-	mustContainS(t, flatCSS(sheetCSS(terminalBlockStyle)), ".fui-terminal-block__err { color: var(--ui-terminal-block-err-color, var(--color-danger")
+	mustContainS(t, flatCSS(sheetCSS(&terminalBlockStyle)), ".fui-terminal-block__err { color: var(--ui-terminal-block-err-color, var(--color-danger")
 }
 
 func TestTerminalBlockRequiresLabel(t *testing.T) {

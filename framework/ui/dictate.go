@@ -22,30 +22,54 @@ var dictateAssetsTarGZ []byte
 var dictateAssetsFS = &gzembed.TarFS{DataPtr: &dictateAssetsTarGZ}
 
 var (
-	dictateJS      = dictateAssetsFS.MustString("dictate.js")
-	dictateAudioJS = dictateAssetsFS.MustString("dictate-audio.js")
-	dictateUIJS    = dictateAssetsFS.MustString("dictate-ui.js")
+	dictateButtonLabel, dictateRecordingPhrase, dictateListeningPhrase    i18n.Phrase
+	dictateReceivingPhrase, dictateLoadingPhrase, dictateLoadingPctPhrase i18n.Phrase
+	dictateProcessingPhrase, dictateErrorPhrase, dictateTranscribing      i18n.Phrase
+	dictateDictatedPhrase, dictateNoSpeechPhrase, dictateDeniedPhrase     i18n.Phrase
+	dictateNoMicPhrase, dictateMicErrorPhrase, dictateFailedPhrase        i18n.Phrase
+	defaultDictateButtonOnce                                              sync.Once
+	defaultDictateButtonHTML                                              render.HTML
+	dictateRegOnce                                                        sync.Once
 )
 
-var (
-	dictateButtonLabel       = i18n.Define("ui.dictate.label", "Dictate")
-	dictateRecordingPhrase   = i18n.Define("ui.dictate.recording", "Recording")
-	dictateListeningPhrase   = i18n.Define("ui.dictate.listening", "Listening…")
-	dictateReceivingPhrase   = i18n.Define("ui.dictate.receiving", "Receiving audio")
-	dictateLoadingPhrase     = i18n.Define("ui.dictate.loading", "Loading {{file}}…")
-	dictateLoadingPctPhrase  = i18n.Define("ui.dictate.loading_pct", "Loading {{file}} · {{pct}}%")
-	dictateProcessingPhrase  = i18n.Define("ui.dictate.processing", "Processing…")
-	dictateErrorPhrase       = i18n.Define("ui.dictate.error", "Dictation error")
-	dictateTranscribing      = i18n.Define("ui.dictate.transcribing", "Transcribing")
-	dictateDictatedPhrase    = i18n.Define("ui.dictate.dictated", "Dictated: {{text}}")
-	dictateNoSpeechPhrase    = i18n.Define("ui.dictate.no_speech", "No speech detected.")
-	dictateDeniedPhrase      = i18n.Define("ui.dictate.denied", "Microphone permission denied.")
-	dictateNoMicPhrase       = i18n.Define("ui.dictate.no_mic", "No microphone found.")
-	dictateMicErrorPhrase    = i18n.Define("ui.dictate.mic_error", "Microphone error: {{error}}")
-	dictateFailedPhrase      = i18n.Define("ui.dictate.failed", "Transcription failed: {{error}}")
-	defaultDictateButtonOnce sync.Once
-	defaultDictateButtonHTML render.HTML
-)
+func ensureDictateRegistered() {
+	ensureCoreUI()
+	registry.RegisterBuiltinsOnce(&dictateRegOnce, func() {
+		_ = registry.RegisterStyle("ui-dictate", dictateCSS)
+		_ = registry.RegisterTemplate(preset.DictateButtonTemplate, dictateButtonTemplate)
+		_ = registry.RegisterBehavior("dictate-audio", dictateAssetsFS.MustString("dictate-audio.js"), registry.OnRequest())
+		_ = registry.RegisterBehavior("dictate-ui", dictateAssetsFS.MustString("dictate-ui.js"), registry.OnRequest())
+		_ = registry.RegisterBehavior(
+			"dictate",
+			dictateAssetsFS.MustString("dictate.js"),
+			registry.Markers("[data-cui-dictate]"),
+			registry.Requires("compute", "dictate-audio", "dictate-ui"),
+			registry.Interactions(
+				registry.Interaction{
+					Event:    "click",
+					Selector: "[data-cui-dictate-trigger]",
+				},
+			),
+		)
+		gofastrruntime.RegisterStrings(
+			dictateButtonLabel,
+			dictateRecordingPhrase,
+			dictateListeningPhrase,
+			dictateReceivingPhrase,
+			dictateLoadingPhrase,
+			dictateLoadingPctPhrase,
+			dictateProcessingPhrase,
+			dictateErrorPhrase,
+			dictateTranscribing,
+			dictateDictatedPhrase,
+			dictateNoSpeechPhrase,
+			dictateDeniedPhrase,
+			dictateNoMicPhrase,
+			dictateMicErrorPhrase,
+			dictateFailedPhrase,
+		)
+	})
+}
 
 func dictateButtonTemplate(ctx context.Context) render.HTML {
 	if !hasActiveTranslator(ctx) {
@@ -68,39 +92,25 @@ func renderDictateButtonTemplate(ctx context.Context) render.HTML {
 }
 
 func init() {
-	gofastrruntime.RegisterStrings(
-		dictateButtonLabel,
-		dictateRecordingPhrase,
-		dictateListeningPhrase,
-		dictateReceivingPhrase,
-		dictateLoadingPhrase,
-		dictateLoadingPctPhrase,
-		dictateProcessingPhrase,
-		dictateErrorPhrase,
-		dictateTranscribing,
-		dictateDictatedPhrase,
-		dictateNoSpeechPhrase,
-		dictateDeniedPhrase,
-		dictateNoMicPhrase,
-		dictateMicErrorPhrase,
-		dictateFailedPhrase,
-	)
+	i18n.DefineTable(phraseDsts_dictate[:], packedPhrases_dictate)
 }
 
-var (
-	_ = registry.RegisterTemplate(preset.DictateButtonTemplate, dictateButtonTemplate)
-	_ = registry.RegisterBehavior("dictate-audio", dictateAudioJS, registry.OnRequest())
-	_ = registry.RegisterBehavior("dictate-ui", dictateUIJS, registry.OnRequest())
-	_ = registry.RegisterBehavior(
-		"dictate",
-		dictateJS,
-		registry.Markers("[data-cui-dictate]"),
-		registry.Requires("compute", "dictate-audio", "dictate-ui"),
-		registry.Interactions(
-			registry.Interaction{
-				Event:    "click",
-				Selector: "[data-cui-dictate-trigger]",
-			},
-		),
-	)
-)
+var phraseDsts_dictate = [...]*i18n.Phrase{
+	&dictateButtonLabel,
+	&dictateRecordingPhrase,
+	&dictateListeningPhrase,
+	&dictateReceivingPhrase,
+	&dictateLoadingPhrase,
+	&dictateLoadingPctPhrase,
+	&dictateProcessingPhrase,
+	&dictateErrorPhrase,
+	&dictateTranscribing,
+	&dictateDictatedPhrase,
+	&dictateNoSpeechPhrase,
+	&dictateDeniedPhrase,
+	&dictateNoMicPhrase,
+	&dictateMicErrorPhrase,
+	&dictateFailedPhrase,
+}
+
+const packedPhrases_dictate = "\x1fui.dictate.label\x00Dictate\x1fui.dictate.recording\x00Recording\x1fui.dictate.listening\x00Listening…\x1fui.dictate.receiving\x00Receiving audio\x1fui.dictate.loading\x00Loading {{file}}…\x1fui.dictate.loading_pct\x00Loading {{file}} · {{pct}}%\x1fui.dictate.processing\x00Processing…\x1fui.dictate.error\x00Dictation error\x1fui.dictate.transcribing\x00Transcribing\x1fui.dictate.dictated\x00Dictated: {{text}}\x1fui.dictate.no_speech\x00No speech detected.\x1fui.dictate.denied\x00Microphone permission denied.\x1fui.dictate.no_mic\x00No microphone found.\x1fui.dictate.mic_error\x00Microphone error: {{error}}\x1fui.dictate.failed\x00Transcription failed: {{error}}\x1f"

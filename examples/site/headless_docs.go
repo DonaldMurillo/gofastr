@@ -424,12 +424,20 @@ func (s *HeadlessPrimitiveScreen) previewHeadingAndDesc(live render.HTML) (strin
 	}
 }
 
-func (s *HeadlessPrimitiveScreen) previewSection() render.HTML {
+func (s *HeadlessPrimitiveScreen) previewSection(ctx context.Context) render.HTML {
+	guide := headlessGuides[s.Spec.Name]
+	if sitesearch.Indexing(ctx) && guide.Demo != nil && guide.StyledDemo {
+		heading, desc := s.previewHeadingAndDesc("")
+		return ui.Section(ui.SectionConfig{ID: "preview", Heading: heading, Description: desc, Compact: true})
+	}
 	live := s.previewHTML()
 	if live == "" {
 		return ""
 	}
 	heading, desc := s.previewHeadingAndDesc(live)
+	if sitesearch.Indexing(ctx) {
+		return ui.Section(ui.SectionConfig{ID: "preview", Heading: heading, Description: desc, Compact: true})
+	}
 	content := live
 	if headlessGuides[s.Spec.Name].Demo != nil {
 		content = headlesspreview.Wrap(live)
@@ -462,7 +470,7 @@ func (s *HeadlessPrimitiveScreen) RenderCtx(ctx context.Context) render.HTML {
 		Actions: ui.Link(ui.LinkConfig{Href: headlessDocsBase + s.Spec.Name, Text: "pkg.go.dev ↗", External: true}),
 	})
 	blocks := []render.HTML{head}
-	for _, b := range []render.HTML{s.previewSection(), s.usageSection(), s.anatomySection(), s.markupSection(), s.styledSection(), s.referenceSection()} {
+	for _, b := range []render.HTML{s.previewSection(ctx), s.usageSection(ctx), s.anatomySection(), s.markupSection(ctx), s.styledSection(), s.referenceSection()} {
 		if b != "" {
 			blocks = append(blocks, b)
 		}
@@ -470,9 +478,16 @@ func (s *HeadlessPrimitiveScreen) RenderCtx(ctx context.Context) render.HTML {
 	return ui.Stack(ui.StackConfig{Gap: ui.Gap2XL, Class: docpage.Style.Catalog()}, blocks...)
 }
 
-func (s *HeadlessPrimitiveScreen) usageSection() render.HTML {
+func (s *HeadlessPrimitiveScreen) usageSection(ctx context.Context) render.HTML {
 	guide := headlessGuides[s.Spec.Name]
-	desc, code := guide.Description, ""
+	desc := guide.Description
+	if len(guide.Source) == 0 {
+		desc = "Pass a headless.Classes map to attach your stylesheet classes to each part, or pass nil to render pure semantic HTML with zero class attributes."
+	}
+	if sitesearch.Indexing(ctx) {
+		return ui.Section(ui.SectionConfig{ID: "usage", Heading: "Class map and usage", Description: desc, Compact: true})
+	}
+	var code string
 	if len(guide.Source) > 0 {
 		chunks := make([]string, len(guide.Source))
 		for i, name := range guide.Source {
@@ -484,7 +499,6 @@ func (s *HeadlessPrimitiveScreen) usageSection() render.HTML {
 		}
 		code = strings.Join(chunks, "\n\n")
 	} else {
-		desc = "Pass a headless.Classes map to attach your stylesheet classes to each part, or pass nil to render pure semantic HTML with zero class attributes."
 		code = starterClassesCode(s.Spec)
 	}
 	parts := []render.HTML{ui.CodeBlock(ui.CodeBlockConfig{
@@ -517,13 +531,22 @@ func (s *HeadlessPrimitiveScreen) anatomySection() render.HTML {
 	}, ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true}, ui.DetailList(ui.DetailListConfig{Items: details})))
 }
 
-func (s *HeadlessPrimitiveScreen) markupSection() render.HTML {
+func (s *HeadlessPrimitiveScreen) markupSection(ctx context.Context) render.HTML {
 	if s.Spec.Cases == nil {
 		return ""
 	}
 	cases := s.Spec.Cases(headless.Kit{})
 	if len(cases) == 0 {
 		return ""
+	}
+	const desc = "Exact unstyled HTML emitted when headless.Classes is nil, showing the tags, ARIA attributes, and data-hui-* hooks your CSS and scripts can target."
+	if sitesearch.Indexing(ctx) {
+		return ui.Section(ui.SectionConfig{
+			ID:          "markup",
+			Heading:     "Rendered HTML",
+			Description: desc,
+			Compact:     true,
+		})
 	}
 	nodes := make([]render.HTML, 0, len(cases))
 	for i, c := range cases {
@@ -547,8 +570,7 @@ func (s *HeadlessPrimitiveScreen) markupSection() render.HTML {
 		nodes = append(nodes, ui.Collapsible(ui.CollapsibleConfig{Summary: title}, body))
 	}
 	return ui.Section(ui.SectionConfig{
-		ID: "markup", Heading: "Rendered HTML", Compact: true,
-		Description: "Exact unstyled HTML emitted when headless.Classes is nil, showing the tags, ARIA attributes, and data-hui-* hooks your CSS and scripts can target.",
+		ID: "markup", Heading: "Rendered HTML", Description: desc, Compact: true,
 	}, ui.Stack(ui.StackConfig{Gap: ui.GapMD, ExtraAttrs: html.Attrs{sitesearch.IgnoreAttr: "true"}}, nodes...))
 }
 

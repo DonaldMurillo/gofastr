@@ -4,15 +4,16 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"regexp"
+
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
 var (
-	identRe       = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)*$`)
-	singleIdentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	identRe       = lazyre.Pattern{Expr: `^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)*$`}
+	singleIdentRe = lazyre.Pattern{Expr: `^[A-Za-z_][A-Za-z0-9_]*$`}
 )
 
 // IsSafeSingleIdent reports whether s is a single dotless ASCII SQL identifier

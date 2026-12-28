@@ -74,14 +74,16 @@ func NetworkRetryBanner(cfg NetworkRetryBannerConfig) render.HTML {
 			"data-fui-network-retry-health", "data-fui-network-retry-threshold"),
 		Parts:   bannerRootParts(cfg.Class),
 		DOMID:   cfg.ID,
-		Strings: StringsFor(cfg.Ctx),
-	}, networkRetryClasses))
+		Strings: stringsForReadOnly(cfg.Ctx),
+	}, networkRetryClasses.get()))
 }
 
-var networkRetryClasses = headless.Classes{
-	headless.PartRoot: "fui-network-retry-banner", headless.PartVisuallyHidden: "fui-visually-hidden",
-	headless.PartTitle: "fui-network-retry-banner__title", headless.PartText: "fui-network-retry-banner__desc",
-	headless.PartActions: "fui-network-retry-banner__actions",
-}
+var networkRetryClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot: "fui-network-retry-banner", headless.PartVisuallyHidden: "fui-visually-hidden",
+		headless.PartTitle: "fui-network-retry-banner__title", headless.PartText: "fui-network-retry-banner__desc",
+		headless.PartActions: "fui-network-retry-banner__actions",
+	}
+}}
 
 var networkRetryBannerStyle = registerStaticCSS("ui-network-retry-banner", "ui_network_retry_banner.css")

@@ -86,13 +86,15 @@ func ToggleAction(cfg ToggleActionConfig) render.HTML {
 		ExtraAttrs:       headless.Safe(cfg.ExtraAttrs, "type", "data-state", "aria-pressed"),
 		Parts:            parts,
 		Strings:          stringsForReadOnly(ctx),
-	}, toggleActionClasses))
+	}, toggleActionClasses.get()))
 }
 
-var toggleActionClasses = headless.Classes{
-	headless.PartRoot: "fui-button", headless.PartActionIdle: "fui-toggle-action__label",
-	headless.PartActionDone: "fui-toggle-action__label", headless.PartIcon: "fui-toggle-action__icon",
-	headless.PartVisuallyHidden: "fui-visually-hidden",
-}
+var toggleActionClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot: "fui-button", headless.PartActionIdle: "fui-toggle-action__label",
+		headless.PartActionDone: "fui-toggle-action__label", headless.PartIcon: "fui-toggle-action__icon",
+		headless.PartVisuallyHidden: "fui-visually-hidden",
+	}
+}}
 
 var toggleActionStyle = registerStaticCSS("ui-toggle-action", "ui_toggle_action.css")

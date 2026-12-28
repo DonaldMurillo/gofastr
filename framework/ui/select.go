@@ -7,6 +7,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -84,7 +85,7 @@ func Select(cfg SelectConfig) render.HTML {
 			ID:          c.ID,
 			Extra: html.SafeExtraAttrs(cfg.ExtraAttrs,
 				"name", "disabled", "required", "aria-invalid", "aria-describedby"),
-		}, selectClasses))
+		}, selectClasses.get()))
 		sel = render.Tag("div", map[string]string{"class": "fui-select__control", "data-cui-internal": ""}, sel)
 		if cfg.Action == "" {
 			return sel
@@ -98,10 +99,10 @@ func Select(cfg SelectConfig) render.HTML {
 		Error:    cfg.Error,
 		Required: cfg.Required,
 		Parts:    rootClassParts(strings.TrimSpace(modifierClass("fui-field--label-hidden", cfg.LabelHidden) + " " + cfg.Class)),
-	}, fieldClasses, control))
+	}, fieldClasses.get(), control))
 }
 
-var selectStyle = registry.RegisterStyle("ui-select", selectCSS)
+var selectStyle = registry.LazyStyle{Name: "ui-select", CSS: selectCSS}
 
 func selectCSS(theme style.Theme) string {
 	return staticCSS("select.css") + style.TextControlCSS(".fui-select", theme) + staticCSS("select_2.css")

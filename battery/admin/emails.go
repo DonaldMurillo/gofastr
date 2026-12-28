@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 
 	"github.com/DonaldMurillo/gofastr/battery/email"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
@@ -24,7 +24,7 @@ type EmailPreview struct {
 }
 
 var (
-	emailPreviewName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+	emailPreviewName = lazyre.Pattern{Expr: `^[a-z0-9][a-z0-9_-]{0,63}$`}
 	errPreviewPanic  = errors.New("admin: email preview panicked")
 )
 

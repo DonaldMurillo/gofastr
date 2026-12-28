@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -785,4 +786,136 @@ func FuzzTemplateShortcut(f *testing.F) {
 			t.Fatalf("%q opens a template and shortcut skipped it", html)
 		}
 	})
+}
+
+func TestReadersWaitForPreparers(t *testing.T) {
+	IsolateForTest(t)
+	started, release := make(chan struct{}), make(chan struct{})
+	fn := func(style.Theme) string { return "" }
+	OnPrepare(func() {
+		close(started)
+		<-release
+		RegisterStyle("built-in", fn)
+	})
+	go Freeze()
+	<-started
+	read := make(chan int)
+	go func() { read <- len(All()) }()
+	select {
+	case n := <-read:
+		t.Errorf("a reader got %d entries while registration was still running", n)
+		close(release)
+	case <-time.After(50 * time.Millisecond):
+		close(release)
+		if n := <-read; n != 1 {
+			t.Errorf("after registration a reader got %d entries, want 1", n)
+		}
+	}
+}
+
+func TestFreezeOutlivesBuiltinRegistration(t *testing.T) {
+	IsolateForTest(t)
+	started, release := make(chan struct{}), make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		RegisterBuiltins(func() {
+			close(started)
+			<-release
+		})
+	}()
+	<-started
+	froze := make(chan struct{})
+	go func() { Freeze(); close(froze) }()
+	select {
+	case <-froze:
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	<-done
+	<-froze
+	mu.RLock()
+	defer mu.RUnlock()
+	if !frozen {
+		t.Error("a built-in registration that was running when Freeze was called left the catalog unfrozen")
+	}
+}
+
+func TestTemplateLazyResolver(t *testing.T) {
+	IsolateForTest(t)
+	OnResolveTemplate(func(name string) bool {
+		if name != "lazy-row" {
+			return false
+		}
+		RegisterTemplate("lazy-row", rowA)
+		return true
+	})
+	html, ok := Template(context.Background(), "lazy-row")
+	if !ok || string(html) != "<p>a</p>" {
+		t.Fatalf("Template(lazy-row) = %q, %v; want <p>a</p>, true", html, ok)
+	}
+	if _, ok := Template(context.Background(), "unknown"); ok {
+		t.Fatal("unknown template should not resolve")
+	}
+}
+
+func TestLazyStyleRegistersOnFirstUse(t *testing.T) {
+	css := func(style.Theme) string { return ".lazy{}" }
+	for name, use := range map[string]func(*LazyStyle){
+		"Register": func(s *LazyStyle) { s.Register() },
+		"Entry":    func(s *LazyStyle) { s.Entry() },
+		"WrapHTML": func(s *LazyStyle) { s.WrapHTML("<p>x</p>") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			IsolateForTest(t)
+			s := &LazyStyle{Name: "lazy", CSS: css, Load: LoadAlways}
+			if _, ok := Lookup("lazy"); ok {
+				t.Fatal("declaring a lazy style registered it")
+			}
+			Freeze()
+			use(s)
+			e, ok := Lookup("lazy")
+			if !ok {
+				t.Fatal("using a lazy style after Freeze did not register it")
+			}
+			if e != s.Entry() || e.Load != LoadAlways || e.StyleFn(style.Theme{}) != ".lazy{}" {
+				t.Errorf("catalog entry = %+v, want the declared name, stylesheet and load mode", e)
+			}
+			if got, want := s.WrapHTML("<p>x</p>"), render.HTML(`<p data-cui-comp="lazy">x</p>`); got != want {
+				t.Errorf("WrapHTML = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+func TestLazyStyleRegistersOnceForEveryCaller(t *testing.T) {
+	IsolateForTest(t)
+	s := &LazyStyle{Name: "lazy", CSS: func(style.Theme) string { return "" }}
+	handles := make([]*Style, 8)
+	var wg sync.WaitGroup
+	for i := range handles {
+		wg.Go(func() { handles[i] = s.Register() })
+	}
+	wg.Wait()
+	for i, h := range handles {
+		if h == nil || h != handles[0] {
+			t.Errorf("caller %d got handle %p, the first got %p", i, h, handles[0])
+		}
+	}
+}
+
+func TestRegisterBuiltinsOnceRunsOncePastTheFreeze(t *testing.T) {
+	IsolateForTest(t)
+	Freeze()
+	var once sync.Once
+	runs := 0
+	for range 2 {
+		RegisterBuiltinsOnce(&once, func() {
+			runs++
+			_ = RegisterBehavior("late-kit", "export {}", Markers("[data-late-kit]"))
+		})
+	}
+	if runs != 1 {
+		t.Errorf("ran %d times, want 1", runs)
+	}
 }

@@ -119,7 +119,7 @@ func alertDismissEl(b Box, p AlertProps) render.HTML {
 		if target == "" {
 			panic("headless: Alert with DismissHref and no Title or Text requires DismissLabel — the dismiss control would be named after nothing")
 		}
-		w := p.Strings.Resolve()
+		w := p.Strings.readOnly()
 		label = w.fill(w.DismissTitled, "title", target)
 	}
 	return b.El("a", PartDismiss, Internal(Merge(kv("href", p.DismissHref, "aria-label", label), p.Island.attrs(p.DismissHref, "GET"))), render.Text("×"))

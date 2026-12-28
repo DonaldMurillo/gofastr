@@ -4,18 +4,19 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
-	"regexp"
+
 	"slices"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
 
 var (
-	reInlineKey     = regexp.MustCompile(`(?i)^(\S+) .*\bPRIMARY KEY\b`)
-	reUniqueIndexOn = regexp.MustCompile(`(?i)\bUNIQUE INDEX (?:IF NOT EXISTS )?\S+ ON (\S+) \(([^()]*)\)`)
-	reDefault       = regexp.MustCompile(`(?i)\bDEFAULT\b`)
+	reInlineKey     = lazyre.Pattern{Expr: `(?i)^(\S+) .*\bPRIMARY KEY\b`}
+	reUniqueIndexOn = lazyre.Pattern{Expr: `(?i)\bUNIQUE INDEX (?:IF NOT EXISTS )?\S+ ON (\S+) \(([^()]*)\)`}
+	reDefault       = lazyre.Pattern{Expr: `(?i)\bDEFAULT\b`}
 )
 
 // recordedKeys has an empty list for a table without foreign keys, and nothing

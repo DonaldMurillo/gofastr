@@ -3,12 +3,12 @@ package headless
 import (
 	"encoding/json"
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
@@ -65,7 +65,7 @@ func toneWord(tone string, w *Strings) string {
 func Toast(p ToastProps, s Classes) render.HTML {
 	validateToastProps(p)
 	title, body := scrubControlBytes(p.Title), scrubControlBytes(p.Body)
-	w, b := p.Strings.Resolve(), p.Parts.Box(s)
+	w, b := p.Strings.readOnly(), p.Parts.Box(s)
 	role := "status"
 	if p.Live == LiveAssertive {
 		role = "alert"
@@ -143,9 +143,9 @@ type toastVariant struct {
 	Glyph string `json:"glyph"`
 }
 
-var toastVariantRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+var toastVariantRe = lazyre.Pattern{Expr: `^[a-z0-9][a-z0-9-]*$`}
 
-var styleNameRe = regexp.MustCompile(`^[a-zA-Z0-9_:.-]+$`)
+var styleNameRe = lazyre.Pattern{Expr: `^[a-zA-Z0-9_:.-]+$`}
 
 // toastWordAttrs carries the dismiss label and the tone words a toast says,
 // on the stack for the server-rendered rows and on the template for the
@@ -162,7 +162,7 @@ func toastWordAttrs(w *Strings) html.Attrs {
 
 // ToastTemplate renders the row template, every part the module fills present and empty.
 func ToastTemplate(p ToastTemplateProps, s Classes) render.HTML {
-	w, b := p.Strings.Resolve(), p.Parts.Box(s)
+	w, b := p.Strings.readOnly(), p.Parts.Box(s)
 	rootOwn := Mark(html.Attrs{}, "data-hui-toast")
 	if p.StyleName != "" {
 		if !styleNameRe.MatchString(p.StyleName) {
@@ -221,11 +221,12 @@ type ToastStackProps struct {
 
 // ToastStack renders the region the toasts live in, named for both the kernel and the module.
 func ToastStack(p ToastStackProps, s Classes) render.HTML {
+	ensureFeedbackBehavior()
 	requireTrimmed("ToastStack", "Label", p.Label, "the stack is a landmark, and an unnamed landmark is a hole")
 	checkNonNegative("ToastStack", "Max", p.Max, "a capacity below one holds nothing")
 	own := Merge(Mark(putKV(rootAttrs(p.ExtraAttrs, p.ID, "role", "aria-label"),
 		"role", "region", "aria-label", p.Label, "data-cui-toast-stack", p.Label), "data-hui-toast-stack"),
-		toastWordAttrs(p.Strings.Resolve()))
+		toastWordAttrs(p.Strings.readOnly()))
 	if p.Max > 0 {
 		own["data-hui-toast-max"] = strconv.Itoa(p.Max)
 	}
@@ -264,6 +265,7 @@ func orDefaultHTML(v, fallback render.HTML) render.HTML {
 
 // NotificationBell renders the trigger: an anchor whose name says the count its badge shows.
 func NotificationBell(p NotificationBellProps, s Classes) render.HTML {
+	ensureBellBehavior()
 	requireTrimmed("NotificationBell", "Label", p.Label, "a bell glyph names nothing")
 	requireNonEmpty("NotificationBell", "Href", p.Href, "the no-script page needs the notifications page, and a bell that rings to nowhere is a dead link")
 	href := urlsafe.CleanAnchor(p.Href)
@@ -272,7 +274,7 @@ func NotificationBell(p NotificationBellProps, s Classes) render.HTML {
 	}
 	checkNonNegative("NotificationBell", "UnreadCount", p.UnreadCount, "unread news cannot be un-happened")
 
-	w, b := p.Strings.Resolve(), p.Parts.Box(s, PartText)
+	w, b := p.Strings.readOnly(), p.Parts.Box(s, PartText)
 	own := Mark(putKV(rootAttrs(p.ExtraAttrs, p.ID, "href", "aria-label"),
 		"href", href, "aria-label", p.Label+": "+w.fill(w.NotificationCount, "n", p.UnreadCount),
 		"data-hui-notification-count-fmt", w.NotificationCount, "data-hui-notification-label", p.Label),

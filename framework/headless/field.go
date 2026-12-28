@@ -49,6 +49,7 @@ type FieldControl struct {
 // Field renders the group around the control build returns; it panics
 // without Label or For.
 func Field(p FieldProps, s Classes, build func(FieldControl) render.HTML) render.HTML {
+	ensureValidityBehavior()
 	requireNonEmpty("Field", "Label", p.Label, "")
 	requireNonEmpty("Field", "For", p.For, "a label that names no control is decoration")
 	reserved := p.ReserveError && p.Error == ""
@@ -159,6 +160,7 @@ type ConditionalFieldProps struct {
 
 // ConditionalField renders the region visible; headless-when hides it.
 func ConditionalField(p ConditionalFieldProps, s Classes, children ...render.HTML) render.HTML {
+	ensureWhenBehavior()
 	requireNonEmpty("ConditionalField", "When", p.When, "a region that watches nothing is always shown")
 	own := putKV(rootAttrs(p.ExtraAttrs, p.ID, "data-hui-when", "data-hui-when-value", "data-hui-when-in"), "data-hui-when", p.When)
 	switch {

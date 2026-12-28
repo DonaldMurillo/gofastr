@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"regexp"
 	"strconv"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/docs"
@@ -63,9 +63,9 @@ func llmsFullText() string {
 }
 
 var (
-	siblingDocLink   = regexp.MustCompile(`\]\(([a-z0-9][a-z0-9-]*)\.md(#[^)\s]*)?\)`)
-	rootRelativeLink = regexp.MustCompile(`\]\((/[^)\s]*)\)`)
-	repoRelativeLink = regexp.MustCompile(`\]\((\.\./[^)\s]*)\)`)
+	siblingDocLink   = lazyre.Pattern{Expr: `\]\(([a-z0-9][a-z0-9-]*)\.md(#[^)\s]*)?\)`}
+	rootRelativeLink = lazyre.Pattern{Expr: `\]\((/[^)\s]*)\)`}
+	repoRelativeLink = lazyre.Pattern{Expr: `\]\((\.\./[^)\s]*)\)`}
 )
 
 func siblingLinksUnderDocs(md []byte, served map[string]bool) []byte {

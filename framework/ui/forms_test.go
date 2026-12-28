@@ -122,7 +122,7 @@ func TestActionList(t *testing.T) {
 	out := string(ActionList(ActionListConfig{Label: "Account", Items: []ActionListItem{{Label: "Account settings", Href: "/admin/account", Icon: "user"}, {Label: "Sign out", Action: new(interactive.Post("/auth/logout"))}}}))
 	mustContainS(t, out, `<ul aria-label="Account" class="fui-action-list"`, `<a class="fui-action-list__item" href="/admin/account"`, `<button class="fui-action-list__item" data-cui-rpc="/auth/logout" data-cui-rpc-method="POST" type="button"`, `data-cui-rpc="/auth/logout"`, `>Sign out<`)
 	mustNotContainS(t, out, `role="menu`)
-	css := sheetCSS(actionListStyle)
+	css := sheetCSS(&actionListStyle)
 	mustContainS(t, css, `min-height: var(--spacing-touch-target, 44px)`)
 	for _, bad := range []ActionListItem{{Label: "x"}, {Label: "x", Href: "/a", Action: new(interactive.Post("/b"))}, {Href: "/a"}, {Label: "x", Href: "/a", Icon: "nope"}} {
 		func() {
@@ -149,7 +149,7 @@ func TestActionListSeparatorDisabledExternalDescriptionAndDangerCSS(t *testing.T
 	}))
 	mustContainS(t, out, `class="fui-action-list__desc">Rotate tokens and webhooks<`, `href="https://pkg.go.dev" rel="noopener noreferrer" target="_blank"`, `<li aria-hidden="true" data-cui-internal=""><hr class="fui-action-list__sep"></li>`, `<span aria-disabled="true" class="fui-action-list__item fui-action-list__item--disabled"`, `<button class="fui-action-list__item fui-action-list__item--disabled" disabled="" type="button"`, `fui-action-list__item--danger`)
 	mustNotContainS(t, out, `href="/export"`)
-	css := sheetCSS(actionListStyle)
+	css := sheetCSS(&actionListStyle)
 	mustContainS(t, css, ".fui-action-list__item--danger svg { color: currentColor; }", "color-mix(in oklab, var(--color-danger, #B91C1C) 10%, transparent)", ".fui-action-list__item--disabled", ".fui-action-list__sep")
 }
 
@@ -157,9 +157,9 @@ func TestDropdownAvatarTrigger(t *testing.T) {
 	out := string(Dropdown(DropdownConfig{Label: "Account", Avatar: &AvatarConfig{Name: "Ada Lovelace"}, Content: "<p>x</p>", Align: DropdownEnd}))
 	mustContainS(t, out, "fui-dropmenu__trigger--avatar", ">AL<", `<span class="fui-visually-hidden" data-cui-internal="">Account</span></summary>`)
 	mustNotContainS(t, out, "fui-dropmenu__label")
-	ddCSS := sheetCSS(dropdownStyle)
+	ddCSS := sheetCSS(&dropdownStyle)
 	mustNotContainS(t, ddCSS, "[open] > summary.fui-dropmenu__trigger--avatar {\n  justify-content")
-	cdCSS := sheetCSS(confirmDialogStyle)
+	cdCSS := sheetCSS(&confirmDialogStyle)
 	mustContainS(t, cdCSS, "gap: var(--ui-confirm-dialog-actions-gap, var(--spacing-md, 8px));")
 	defer func() {
 		mustTrue(t, recover() != nil, "Avatar beside Icon did not panic")
@@ -173,7 +173,7 @@ func TestThemePillFill(t *testing.T) {
 	th := style.DefaultTheme()
 	th.Colors.Primary = style.Color{Name: "primary", Value: "#654321"}
 	mustContainS(t, string(ThemePicker(ThemePickerConfig{Themes: []ThemeChoice{{Label: testPhrase("Brutal"), Theme: style.RegisterThemeOverride(th)}}, Fill: true})), "fui-theme-toggle--fill")
-	mustContainS(t, sheetCSS(themeToggleStyle), `.fui-theme-toggle--fill .fui-theme-toggle__option { flex: 1 1 0; }`)
+	mustContainS(t, sheetCSS(&themeToggleStyle), `.fui-theme-toggle--fill .fui-theme-toggle__option { flex: 1 1 0; }`)
 }
 
 func TestParseButtonVariant(t *testing.T) {
@@ -206,25 +206,25 @@ const controlBorder = "var(--ui-control-border, var(--color-text-subtle))"
 func TestControlBordersMeetNonTextContrast(t *testing.T) {
 	th := theme.Default()
 	for _, c := range []struct {
-		style    *registry.Style
+		style    *registry.LazyStyle
 		selector string
 	}{
-		{toggleStyle, ".fui-choice__input {"},
-		{toggleStyle, ".fui-switch__input {"},
-		{formFieldStyle, ".fui-input {"},
-		{textAreaStyle, ".fui-textarea {"},
-		{selectStyle, ".fui-select {"},
-		{comboboxStyle, ".fui-combobox__input {"},
-		{inputGroupStyle, ".fui-input-group {"},
-		{multiselectStyle, `[data-cui-comp="ui-multiselect"] details {`},
-		{numberInputStyle, ".fui-number-input__row {"},
-		{passwordInputStyle, ".fui-password {"},
-		{searchInputStyle, ".fui-search {"},
-		{tagInputStyle, ".fui-tag-input__zone {"},
-		{colorFieldStyle, ".fui-color__text {"},
-		{colorPickerStyle, ".fui-color-picker__input {"},
-		{timePickerStyle, ".fui-time-picker__input {"},
-		{globalSearchStyle, ".fui-global-search__input {"},
+		{&toggleStyle, ".fui-choice__input {"},
+		{&toggleStyle, ".fui-switch__input {"},
+		{&formFieldStyle, ".fui-input {"},
+		{&textAreaStyle, ".fui-textarea {"},
+		{&selectStyle, ".fui-select {"},
+		{&comboboxStyle, ".fui-combobox__input {"},
+		{&inputGroupStyle, ".fui-input-group {"},
+		{&multiselectStyle, `[data-cui-comp="ui-multiselect"] details {`},
+		{&numberInputStyle, ".fui-number-input__row {"},
+		{&passwordInputStyle, ".fui-password {"},
+		{&searchInputStyle, ".fui-search {"},
+		{&tagInputStyle, ".fui-tag-input__zone {"},
+		{&colorFieldStyle, ".fui-color__text {"},
+		{&colorPickerStyle, ".fui-color-picker__input {"},
+		{&timePickerStyle, ".fui-time-picker__input {"},
+		{&globalSearchStyle, ".fui-global-search__input {"},
 	} {
 		matched, hasBorder := hasBorderRule(c.style.Entry().CSSFor(th), c.selector, "solid "+controlBorder)
 		if !matched {
@@ -414,7 +414,7 @@ func wantCopyModifier(t *testing.T, cfg CopyButtonConfig, class, rule string) {
 	t.Helper()
 	mustClass(t, string(CopyButton(cfg)), class)
 	mustNotClass(t, string(CopyButton(CopyButtonConfig{Target: "x", IconOnly: true})), class)
-	mustContainS(t, flatCSS(sheetCSS(copyButtonStyle)), "."+class+" { "+rule)
+	mustContainS(t, flatCSS(sheetCSS(&copyButtonStyle)), "."+class+" { "+rule)
 }
 
 func TestCopyButtonInline(t *testing.T) {
@@ -467,12 +467,12 @@ func TestCopyButtonTargetAcceptsID(t *testing.T) {
 func TestCopyButtonShowsAFailure(t *testing.T) {
 	h := string(CopyButton(CopyButtonConfig{Target: "code"}))
 	mustContainS(t, h, `class="fui-copy-btn__failed"`, ">Not copied<")
-	css := sheetCSS(copyButtonStyle)
+	css := sheetCSS(&copyButtonStyle)
 	mustContainS(t, css, `[data-hui-copy-state="failed"] .fui-copy-btn { background: color-mix(in oklab, var(--color-danger`, `[data-hui-copy-state] .fui-copy-btn .fui-copy-btn__label { opacity: 0; }`, `[data-hui-copy-state="failed"] .fui-copy-btn .fui-copy-btn__failed { display: inline;`, `.fui-copy-btn--tile :is(.fui-copy-btn__label, .fui-copy-btn__copied, .fui-copy-btn__failed)`)
 }
 
 func TestCopyButtonKeepsItsNameWhileAStateShows(t *testing.T) {
-	css := sheetCSS(copyButtonStyle)
+	css := sheetCSS(&copyButtonStyle)
 	mustNotContainS(t, css, `[data-hui-copy-state="done"] .fui-copy-btn .fui-copy-btn__label {display: none;}`, `[data-hui-copy-state="failed"] .fui-copy-btn .fui-copy-btn__label {display: none;}`)
 	mustNotContain(t, CopyButton(CopyButtonConfig{Target: "code"}), `class="fui-copy-btn__label" aria-hidden`, `aria-hidden="true" class="fui-copy-btn__label"`)
 }
@@ -591,12 +591,12 @@ func TestDropzoneErrorKeepsHelpDescribed(t *testing.T) {
 }
 
 func TestUploadAndDropzoneDisabledCSS(t *testing.T) {
-	upload := sheetCSS(fileUploadStyle)
+	upload := sheetCSS(&fileUploadStyle)
 	if !strings.Contains(upload, ".fui-upload-field:has(.fui-upload__input:disabled) .fui-upload__zone") ||
 		!strings.Contains(upload, "cursor: not-allowed") {
 		t.Fatalf("fileUploadCSS missing disabled not-allowed cursor rule:\n%s", upload)
 	}
-	drop := sheetCSS(dropzoneStyle)
+	drop := sheetCSS(&dropzoneStyle)
 	mustContainS(t, drop, ".fui-drop.is-disabled .fui-drop__label-wrap", ".fui-drop:not(.is-disabled) .fui-drop__label-wrap:hover .fui-drop__zone")
 }
 
@@ -862,7 +862,7 @@ func TestValidationSummaryRendersErrors(t *testing.T) {
 }
 
 func TestValidationSummaryLinksMeetTouchTargetFloor(t *testing.T) {
-	css := sheetCSS(validationSummaryStyle)
+	css := sheetCSS(&validationSummaryStyle)
 	mustContainS(t, css, "display: inline-flex", "min-block-size: var(--ui-validation-summary-link-min-height, 24px)")
 }
 
@@ -1464,7 +1464,7 @@ func TestControlAutoCapitalize(t *testing.T) {
 
 func TestOneTimeCodeRequiresFieldAndWaitsForBinding(t *testing.T) {
 	assertPanics(t, "missing Field.ID", func() { OneTimeCode(OneTimeCodeConfig{}) })
-	css := flatCSS(sheetCSS(oneTimeCodeStyle))
+	css := flatCSS(sheetCSS(&oneTimeCodeStyle))
 	failIf(t, strings.Contains(css, "scripting: enabled") || !strings.Contains(css, "[data-hui-otp-ready] .fui-otp__input"), "the submitted input must remain usable until the cells have been bound")
 	mustContainS(t, css, ".fui-otp__cells { direction: ltr;", ".fui-otp__input { direction: ltr;")
 }
@@ -1645,7 +1645,7 @@ func assertControlsWearKitButtonClasses(t *testing.T, h string, cases []kitButto
 }
 
 func TestDefaultActionTakesNoClass(t *testing.T) {
-	for _, m := range map[string]headless.Classes{"repeaterClasses": repeaterClasses, "formRepeaterClasses": formRepeaterClasses, "stepWizardClasses": stepWizardClasses} {
+	for _, m := range map[string]headless.Classes{"repeaterClasses": repeaterClasses.get(), "formRepeaterClasses": formRepeaterClasses.get(), "stepWizardClasses": stepWizardClasses.get()} {
 		mustEq(t, m.Class(headless.PartDefaultAction), "")
 	}
 	rendered := map[string]string{
@@ -1731,7 +1731,7 @@ func TestRepeaterExtraAttrsOnRoot(t *testing.T) {
 func TestRepeaterClassAndRowAlignment(t *testing.T) {
 	h := string(Repeater(RepeaterConfig{Name: "items", Class: "custom-rep"}))
 	mustContainS(t, h, "fui-repeater custom-rep")
-	css := sheetCSS(repeaterStyle)
+	css := sheetCSS(&repeaterStyle)
 	mustContainS(t, css, "align-items: flex-end;", "min-inline-size: 0;")
 }
 
@@ -1911,7 +1911,7 @@ func TestSegmentedControlRPC(t *testing.T) {
 }
 
 func TestSegmentedDisabledOptionDoesNotHoverHighlight(t *testing.T) {
-	css := sheetCSS(segmentedStyle)
+	css := sheetCSS(&segmentedStyle)
 	want := `.fui-segmented__option:not(:has(.fui-segmented__input:disabled)):hover`
 	mustContainS(t, css, want)
 }
@@ -1980,7 +1980,7 @@ func TestSegmentedLinks(t *testing.T) {
 }
 
 func TestSegmentedLinksCSSFocusHoverDisabledAndTouchTargets(t *testing.T) {
-	css := sheetCSS(segmentedLinksStyle)
+	css := sheetCSS(&segmentedLinksStyle)
 	mustContainS(t, css, `@media (hover: hover)`, `a.fui-seglinks__item:not([aria-disabled="true"]):hover`, `.fui-seglinks__item:focus-visible`, `.fui-seglinks__item[aria-disabled="true"]`, `@media (pointer: coarse)`, `min-block-size: var(--spacing-touch-target, 44px);`, `min-inline-size: var(--spacing-touch-target, 44px);`)
 }
 
@@ -3144,6 +3144,6 @@ func TestValidationSummaryExtraAttrsOnRoot(t *testing.T) {
 func TestValidationSummaryLiveRendersHiddenShell(t *testing.T) {
 	got := string(ValidationSummary(ValidationSummaryConfig{ID: "tsum-live", Live: true}))
 	mustContainS(t, got, `id="tsum-live"`, `data-hui-validation-live=""`, ` hidden`, `role="alert"`)
-	css := flatCSS(sheetCSS(validationSummaryStyle))
+	css := flatCSS(sheetCSS(&validationSummaryStyle))
 	mustContainS(t, css, ".fui-validation-summary[hidden] { display: none; }")
 }

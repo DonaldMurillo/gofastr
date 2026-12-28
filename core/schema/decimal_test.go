@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -112,6 +113,7 @@ func TestDecimalColumn(t *testing.T) {
 		bounded bool
 	}{
 		{"", 19, 4, true}, {"NUMERIC(10,2)", 10, 2, true}, {" Decimal ( 8 ) ", 8, 0, true},
+		{"\tNUMERIC\n( 8 ,\r2\f)", 8, 2, true}, {"NUMERIC(8,2)\v", 0, 0, false},
 		{"NUMERIC", 0, 0, false}, {"NUMERIC(3,5)", 0, 0, false}, {"NUMERIC(0)", 0, 0, false},
 		{"NUMERIC(1001)", 0, 0, false}, {"NUMERIC(10,-2)", 0, 0, false}, {"TEXT", 0, 0, false},
 		{"NUMERIC(10,2) NOT NULL", 0, 0, false},
@@ -1130,8 +1132,23 @@ func TestSweepSchemaJSONFieldHasNoTypeConstraint(t *testing.T) {
 }
 
 func TestSweepSchemaUUIDPatternMatchesValidator(t *testing.T) {
-	if prop := fieldToJSONSchema(Field{Name: "id", Type: UUID}); prop["pattern"] != uuidRe.String() {
-		t.Fatalf("UUID pattern %v != %v", prop["pattern"], uuidRe.String())
+	if prop := fieldToJSONSchema(Field{Name: "id", Type: UUID}); prop["pattern"] != uuidPattern {
+		t.Fatalf("UUID pattern %v != %v", prop["pattern"], uuidPattern)
+	}
+	re := regexp.MustCompile(uuidPattern)
+	samples := []string{
+		"550e8400-e29b-41d4-a716-446655440000",
+		"550E8400-E29B-41D4-A716-446655440000",
+		"550e8400-e29b-41d4-a716-44665544000",
+		"550e8400-e29b-41d4-a716-4466554400000",
+		"550e8400xe29b-41d4-a716-446655440000",
+		"550e8400-e29b-41d4-a716-44665544000g",
+		"",
+	}
+	for _, s := range samples {
+		if got, want := isValidUUID(s), re.MatchString(s); got != want {
+			t.Errorf("isValidUUID(%q) = %v, want %v", s, got, want)
+		}
 	}
 }
 

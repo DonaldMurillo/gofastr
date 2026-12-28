@@ -5,10 +5,11 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 )
 
-func registerStaticStyle(name, css string, opts ...registry.Option) *registry.Style {
-	return registry.RegisterStyle(name, func(_ style.Theme) string { return css }, opts...)
+// CSS comes before Name in both: the kit catalog test takes "LazyStyle{Name:" as the declaration of a sheet.
+func registerStaticStyle(name, css string) registry.LazyStyle {
+	return registry.LazyStyle{CSS: func(style.Theme) string { return css }, Name: name}
 }
 
-func registerStaticCSS(name, file string, opts ...registry.Option) *registry.Style {
-	return registry.RegisterStyle(name, func(_ style.Theme) string { return staticCSS(file) }, opts...)
+func registerStaticCSS(name, file string) registry.LazyStyle {
+	return registry.LazyStyle{CSS: func(style.Theme) string { return staticCSS(file) }, Name: name}
 }

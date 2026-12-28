@@ -5,6 +5,8 @@ import (
 	stdimage "image"
 	"image/draw"
 	"log/slog"
+	"slices"
+	"sort"
 )
 
 var defaultAppIconSizes = []int{32, 180, 192, 512}
@@ -17,28 +19,63 @@ func DeriveAppIcons(source []byte, sizes ...int) (map[int][]byte, error) {
 	if len(sizes) == 0 {
 		sizes = defaultAppIconSizes
 	}
-	for _, size := range sizes {
-		if size <= 0 {
-			return nil, fmt.Errorf("image: DeriveAppIcons size must be positive, got %d", size)
-		}
+	if err := validateAppIconSizes(sizes); err != nil {
+		return nil, err
 	}
 	src, err := DecodeBytes(source)
 	if err != nil {
 		return nil, err
 	}
 	sq := squareCrop(src.AutoOrient())
-	icons := make(map[int][]byte, len(sizes))
+	ordered := slices.Clone(sizes)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[j] < ordered[i] })
+	return encodeAppIcons(sq, ordered)
+}
+
+func validateAppIconSizes(sizes []int) error {
 	for _, size := range sizes {
+		if size <= 0 {
+			return fmt.Errorf("image: DeriveAppIcons size must be positive, got %d", size)
+		}
+	}
+	return nil
+}
+
+func encodeAppIcons(sq *Image, ordered []int) (map[int][]byte, error) {
+	icons := make(map[int][]byte, len(ordered))
+	cur := sq
+	for _, size := range ordered {
+		if _, dup := icons[size]; dup {
+			continue
+		}
 		if err := sq.checkResize(size, size); err != nil {
 			return nil, fmt.Errorf("image: DeriveAppIcons size %dpx: %w", size, err)
 		}
-		b, err := sq.Resize(size, size).PNG().Bytes()
+		resized, nextCur := resizeAppIcon(sq, cur, size)
+		cur = nextCur
+		b, err := resized.PNG().Bytes()
 		if err != nil {
 			return nil, fmt.Errorf("image: DeriveAppIcons encode %dpx: %w", size, err)
 		}
 		icons[size] = b
 	}
 	return icons, nil
+}
+
+func resizeAppIcon(sq, cur *Image, size int) (resized, nextCur *Image) {
+	base := sq
+	if cur.Bounds().Dx() >= size && cur.Bounds().Dx() < sq.Bounds().Dx() {
+		base = cur
+	}
+	resized = base
+	if base.Bounds().Dx() != size || base.Bounds().Dy() != size {
+		resized = base.Resize(size, size)
+	}
+	nextCur = cur
+	if size < sq.Bounds().Dx() {
+		nextCur = resized
+	}
+	return resized, nextCur
 }
 
 // AppIcons derives the standard 32, 180, 192 and 512 px PNG app icons from one

@@ -2,16 +2,15 @@ package ui
 
 import (
 	"context"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
-
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
 
-var counterStyle = registry.RegisterStyle("fui-counter", counterCSS)
+var counterStyle = registry.LazyStyle{Name: "fui-counter", CSS: counterCSS}
 
 func counterCSS(_ style.Theme) string {
 	return staticCSS("counter.css") +
@@ -72,12 +71,14 @@ func Counter(cfg CounterConfig) render.HTML {
 		ID:         scopedID(cfg.Ctx, "counter"),
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id", "role", "aria-label"),
 		Parts:      parts,
-		Strings:    StringsFor(ctx),
-	}, counterClasses))
+		Strings:    stringsForReadOnly(ctx),
+	}, counterClasses.get()))
 }
 
-var counterClasses = headless.Classes{
-	headless.PartRoot: "fui-counter", headless.PartCounterDecrement: "fui-counter__btn fui-counter__dec",
-	headless.PartCounterValue:     "fui-counter__value",
-	headless.PartCounterIncrement: "fui-counter__btn fui-counter__inc",
-}
+var counterClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot: "fui-counter", headless.PartCounterDecrement: "fui-counter__btn fui-counter__dec",
+		headless.PartCounterValue:     "fui-counter__value",
+		headless.PartCounterIncrement: "fui-counter__btn fui-counter__inc",
+	}
+}}
