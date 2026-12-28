@@ -170,6 +170,10 @@ was needed.
   and link the full list at the roll commit, as v0.96.0 (535852ce0) and
   v0.97.0 did. `TestChangelogSectionsFitReleaseBody` in
   `internal/upgrade` fails while a released section is over the limit.
+- **Compare the required checks first.** `scripts/required-checks-live.sh`
+  reads main's branch protection and names each check that only it or
+  only `scripts/release-required-checks.txt` has. Fix a difference by hand
+  in the branch protection, or in the list, before you push the tag.
 - **Publish by pushing the tag, never by hand.** Merge the release PR
   with a merge commit (the summary links the roll commit, which must
   stay on main), then push `vX.Y.Z` on the current head of main once
