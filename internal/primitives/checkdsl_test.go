@@ -4670,7 +4670,29 @@ func Start(subtle fake) {
 
 func TestForbidPatternMultiline(t *testing.T) {
 	scope := []string{"web/"}
+	nestedPy := map[string]string{
+		"web/a.py":    "class Outer:\n    class Inner:\n        def a(self):\n            danger()\n    def b(self):\n        danger()\n",
+		"web/safe.py": "def a():\n    pass\nclass Inner:\n    def a(self):\n        pass\nclass Outer:\n    def b(self):\n        pass\n",
+	}
 	cases := []checkDSLCase{
+		{
+			name:     "py-nested-method-by-bare-name-fails",
+			expr:     `forbid_pattern("danger") in web/ func=a`,
+			files:    nestedPy,
+			wantFail: true,
+		},
+		{
+			name:     "py-nested-method-by-nearest-class-fails",
+			expr:     `forbid_pattern("danger") in web/ func=Inner.a`,
+			files:    nestedPy,
+			wantFail: true,
+		},
+		{
+			name:     "py-method-after-nested-class-fails",
+			expr:     `forbid_pattern("danger") in web/ func=Outer.b`,
+			files:    nestedPy,
+			wantFail: true,
+		},
 		{
 			name:     "js-eval-across-newline-fails",
 			expr:     `forbid_pattern("\beval\s*\(") in web/`,
