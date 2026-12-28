@@ -31,6 +31,9 @@ const usage = `Usage: gofastr primitives [command]
   judge [--base <ref>] [--json]    List review questions for this change
   prove [--base <ref>] [--plan]    Test changed guards or preview the tests
   assurance [id] [--json]          Summarize how rules are verified
+  plan [--json] <task>...          Build a grounded work plan before editing
+  compile-rule [--json] [--primitive <id>] <english>...
+                                   Lower plain English into a check or obligation snippet
   hook | stop             Read an agent event from stdin
 
 Strict checks run by default. To opt out, set strict: false under primitives
@@ -44,7 +47,7 @@ func JSONMode(args []string) bool {
 		return false
 	}
 	switch args[0] {
-	case "check", "judge", "assurance":
+	case "check", "judge", "assurance", "plan", "compile-rule":
 		return cli.HasFlagBeforeTerminator(args, "--json")
 	}
 	return primitives.IsAgentCommand(args) && !cli.HasHelpFlagBeforeTerminator(args)
