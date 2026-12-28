@@ -59,7 +59,7 @@ invariants:
 		"formal:   1",
 		"property: 1",
 		"example:  1",
-		"invariants with kind: exhaustive=1, analyzer=0, contract=0, property=1, model=0, test=1",
+		"invariants with kind: exhaustive=1, analyzer=0, contract=0, check=0, property=1, model=0, test=1",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("missing %q in output:\n%s", want, out.String())

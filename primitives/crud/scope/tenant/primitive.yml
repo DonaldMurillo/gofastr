@@ -11,6 +11,7 @@ invariants:
       - test: framework/tenant.TestCrossTenantMarker
   - id: cross-tenant-only-server-side
     rule: AllowCrossTenant is called only from server-side code on routes the host gates itself, never from a header, query value or other client input.
+    where: "AllowCrossTenant"
     judge: Does this change call tenant.AllowCrossTenant on a value or branch a client controls, or on a route with no permission check?
   - id: no-client-tenant-header
     rule: TenantMiddleware takes the tenant only from handler.GetTenant and never reads the header it is passed.
