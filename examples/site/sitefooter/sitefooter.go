@@ -1,3 +1,4 @@
+// Package sitefooter is the GoFastr site's colophon.
 package sitefooter
 
 import (
