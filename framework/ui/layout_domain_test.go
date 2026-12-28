@@ -18,16 +18,19 @@ import (
 )
 
 func TestAuthCardRendersTitleAndFooter(t *testing.T) {
+	t.Parallel()
 	h := AuthCard(AuthCardConfig{Title: "Sign in", Footer: render.Text("No account?")})
 	mustContain(t, h, `data-cui-comp="ui-auth-card"`, "fui-auth-card__title", "Sign in", "No account?")
 }
 
 func TestAuthCardExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := AuthCard(AuthCardConfig{Title: "Sign in", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "root")
 }
 
 func TestAuthCardNoticeIsStatus(t *testing.T) {
+	t.Parallel()
 	h := string(AuthCard(AuthCardConfig{Title: "Sign in", Notice: render.Text("Account created.")}))
 	mustContain(t, render.HTML(h), `class="fui-auth-card__notice" role="status"`, "Account created.")
 	mustNotContainS(t, h, "fui-auth-card__alert", `role="alert"`)
@@ -40,6 +43,7 @@ func TestAuthCardNoticeIsStatus(t *testing.T) {
 }
 
 func TestCardHeadingHrefStretchesTheHeadingLink(t *testing.T) {
+	t.Parallel()
 	h := string(Card(CardConfig{Heading: "Release", HeadingHref: "/blog/r", Article: true, Footer: render.HTML(`<button type="button">Share</button>`)}, render.Text("body")))
 	mustContainS(t, h, `<article class="fui-card fui-card--interactive fui-card--stretched"`, `<a class="fui-card__heading-link" href="/blog/r">Release</a>`)
 	css := flatCSS(cardCSS(style.DefaultTheme()))
@@ -47,15 +51,18 @@ func TestCardHeadingHrefStretchesTheHeadingLink(t *testing.T) {
 }
 
 func TestCardHeadingHrefRefusesHeader(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { Card(CardConfig{Heading: "x", HeadingHref: "/b", Header: render.HTML(`<p>own header</p>`)}) })
 }
 
 func TestCardRendersHeadingAndBody(t *testing.T) {
+	t.Parallel()
 	h := Card(CardConfig{Heading: "Recent activity"}, render.Text("BODY"))
 	mustContain(t, h, `data-cui-comp="ui-card"`, "fui-card__heading", "Recent activity", "BODY")
 }
 
 func TestCardVariantsEmitClasses(t *testing.T) {
+	t.Parallel()
 	cases := map[CardVariant]string{CardOutlined: "fui-card--outlined", CardFlat: "fui-card--flat"}
 	for v, want := range cases {
 		h := Card(CardConfig{Variant: v, Heading: "x"})
@@ -64,33 +71,39 @@ func TestCardVariantsEmitClasses(t *testing.T) {
 }
 
 func TestCardElevatedHasNoModifier(t *testing.T) {
+	t.Parallel()
 	h := Card(CardConfig{Heading: "x"})
 	fatalIf(t, strings.Contains(string(h), "fui-card--outlined") || strings.Contains(string(h), "fui-card--flat"), "default elevated variant must emit no modifier:\n%s", h)
 }
 
 func TestCardInteractiveBecomesAnchor(t *testing.T) {
+	t.Parallel()
 	h := Card(CardConfig{Heading: "Click me", Href: "/x"})
 	mustContain(t, h, `href="/x"`, "fui-card--interactive")
 }
 
 func TestCardCustomHeaderReplacesAutoBlock(t *testing.T) {
+	t.Parallel()
 	h := Card(CardConfig{Header: render.Text("CUSTOM_HEADER")}, render.Text("body"))
 	mustContain(t, h, "CUSTOM_HEADER")
 	mustNotContain(t, h, "fui-card__heading")
 }
 
 func TestCardFooterRendersWhenSet(t *testing.T) {
+	t.Parallel()
 	h := Card(CardConfig{Heading: "x", Footer: render.Text("FOOTER")}, render.Text("body"))
 	mustContain(t, h, "fui-card__footer", "FOOTER")
 }
 
 func TestCardWithoutHeadingFallsBackToDiv(t *testing.T) {
+	t.Parallel()
 	h := Card(CardConfig{}, render.Text("body"))
 	mustNotContain(t, h, "aria-labelledby")
 	mustContain(t, h, `data-cui-comp="ui-card"`)
 }
 
 func TestCardExtraAttrsOnEveryRootShape(t *testing.T) {
+	t.Parallel()
 	extra := map[string]string{"data-test": "hook"}
 	for _, h := range map[string]render.HTML{
 		"div":     Card(CardConfig{ExtraAttrs: extra}),
@@ -103,6 +116,7 @@ func TestCardExtraAttrsOnEveryRootShape(t *testing.T) {
 }
 
 func TestCardExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := Card(CardConfig{Href: "/real", Class: "mine", ExtraAttrs: map[string]string{"Class": "evil", "href": "javascript:alert(1)", "data-cui-comp": "spoof"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustNotContainS(t, root, "evil", "javascript:", "spoof")
@@ -110,6 +124,7 @@ func TestCardExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestCardHeadingContentRendersInTheHeadingElement(t *testing.T) {
+	t.Parallel()
 	h := string(Card(CardConfig{HeadingLevel: 2, HeadingContent: render.HTML(`<span data-slot="x"></span>`)}, render.Text("BODY")))
 	want := `<h2 class="fui-card__heading"><span data-slot="x"></span></h2>`
 	fatalIf(t, !strings.Contains(h, want), "card = %s\nwant it to contain %s", h, want)
@@ -120,6 +135,7 @@ func TestCardHeadingContentRendersInTheHeadingElement(t *testing.T) {
 }
 
 func TestCardLinkWithHeadingContentIsNotInternal(t *testing.T) {
+	t.Parallel()
 	h := string(Card(CardConfig{Href: "/x", HeadingContent: render.HTML(`<span class="mine">x</span>`)}))
 	mustNotContainS(t, h, "data-cui-internal")
 	if plain := string(Card(CardConfig{Href: "/x", Heading: "x"})); !strings.Contains(plain, "data-cui-internal") {
@@ -128,6 +144,7 @@ func TestCardLinkWithHeadingContentIsNotInternal(t *testing.T) {
 }
 
 func TestCardTextWrapsLongTokens(t *testing.T) {
+	t.Parallel()
 	css := cardCSS(style.Theme{})
 	for _, sel := range []string{".fui-card__heading {", ".fui-card__description {"} {
 		i := strings.Index(css, sel)
@@ -138,17 +155,20 @@ func TestCardTextWrapsLongTokens(t *testing.T) {
 }
 
 func TestCardHeadingIDFollowsID(t *testing.T) {
+	t.Parallel()
 	h := string(Card(CardConfig{ID: "pay", Heading: "Payments", HeadingLevel: 2}))
 	mustContainS(t, h, `id="pay-title"`, ">Payments</h2>")
 	mustNotContainS(t, string(Card(CardConfig{Heading: "Payments"})), "-title")
 }
 
 func TestCollapsibleRegistersCSS(t *testing.T) {
+	t.Parallel()
 	css := collapsibleStyle.Entry().CSSFor(style.Theme{})
 	mustContainS(t, css, `[data-cui-comp="fui-collapsible"]`, ".fui-collapsible__summary", ".fui-collapsible__content")
 }
 
 func TestCollapsibleUsesCanonicalThemeTokens(t *testing.T) {
+	t.Parallel()
 	css := collapsibleStyle.Entry().CSSFor(style.DefaultTheme())
 	mustContainS(t, css, "var(--color-border", "var(--color-text", "var(--color-text-muted", "var(--duration-fast", "var(--easing-ease-out")
 	mustContainS(t, css, "var(--fui-border, var(--color-border", "var(--fui-foreground, var(--color-text", "var(--fui-muted, var(--color-text-muted")
@@ -156,12 +176,14 @@ func TestCollapsibleUsesCanonicalThemeTokens(t *testing.T) {
 }
 
 func TestCollapsibleIsAccordionRow(t *testing.T) {
+	t.Parallel()
 	css := collapsibleStyle.Entry().CSSFor(style.DefaultTheme())
 	mustContainS(t, css, `[data-cui-comp="fui-collapsible"]{border-bottom:var(--stroke-thin, 1px) solid`)
 	mustNotContainS(t, css, `fui-collapsible"]{border:1px`, `content:"\25B8"`, "--easing-standard")
 }
 
 func TestCollapsibleBasic(t *testing.T) {
+	t.Parallel()
 	h := Collapsible(CollapsibleConfig{Summary: "Details"}, render.Text("body content"))
 	s := string(h)
 	mustContain(t, h, "<details", "<summary", "Details", "body content", `class="fui-collapsible"`, `data-cui-comp="fui-collapsible"`, `fui-collapsible__summary`, `fui-collapsible__content`)
@@ -171,6 +193,7 @@ func TestCollapsibleBasic(t *testing.T) {
 }
 
 func TestCollapsibleOpen(t *testing.T) {
+	t.Parallel()
 	h := Collapsible(CollapsibleConfig{Summary: "Expanded", Open: true}, render.Text("visible"))
 	s := string(h)
 	idx := strings.Index(s, "<details ")
@@ -181,12 +204,14 @@ func TestCollapsibleOpen(t *testing.T) {
 }
 
 func TestCollapsibleDisclosure(t *testing.T) {
+	t.Parallel()
 	h := Collapsible(CollapsibleConfig{Summary: "Section"}, render.Text("content"))
 
 	mustContain(t, h, "data-hui-disclosure")
 }
 
 func TestCollapsibleMissingSummary(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		fatalIf(t, r == nil, "expected panic when Summary is empty")
@@ -198,23 +223,27 @@ func TestCollapsibleMissingSummary(t *testing.T) {
 }
 
 func TestCollapsibleCustomClassAndID(t *testing.T) {
+	t.Parallel()
 	h := Collapsible(CollapsibleConfig{Summary: "Custom", Class: "extra-class", ID: "my-collapsible"}, render.Text("content"))
 	s := string(h)
 	mustContainS(t, s, "extra-class", `id="my-collapsible"`)
 }
 
 func TestCollapsibleExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := Collapsible(CollapsibleConfig{Summary: "S", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "details root")
 }
 
 func TestCollapsibleNameGroupsSections(t *testing.T) {
+	t.Parallel()
 	h := Collapsible(CollapsibleConfig{Summary: "Billing", Name: "faq"})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `name="faq"`)
 }
 
 func TestDenseRecordSemantics(t *testing.T) {
+	t.Parallel()
 	row := string(Card(CardConfig{Variant: CardRow, Href: "/issues/1", Heading: "ISS-1", Description: "Fix invoice"}, render.Text("Open")))
 	mustContainS(t, row, `href="/issues/1"`, `<h3`, "ISS-1", "Fix invoice", "Open")
 	fields := string(DetailList(DetailListConfig{Inline: true, Items: []DetailItem{{Label: "Assignee", Value: render.Text("Ada")}}}))
@@ -222,6 +251,7 @@ func TestDenseRecordSemantics(t *testing.T) {
 }
 
 func TestCompactComponentsKeepAccessibleNames(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		body render.HTML
@@ -240,6 +270,7 @@ func TestCompactComponentsKeepAccessibleNames(t *testing.T) {
 }
 
 func TestContainerPadModifierClass(t *testing.T) {
+	t.Parallel()
 	cases := map[ContainerPad]string{ContainerPadPage: "fui-container--pad-page", ContainerPadEnd: "fui-container--pad-end"}
 	for p, cls := range cases {
 		h := string(Container(ContainerConfig{Pad: p, Class: "x"}))
@@ -254,14 +285,17 @@ func TestContainerPadModifierClass(t *testing.T) {
 }
 
 func TestContainerDefaultsToDiv(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Container(ContainerConfig{}, render.Text("body")), "<div ", "body")
 }
 
 func TestContainerAsTagOverride(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Container(ContainerConfig{As: "main"}, render.Text("x")), "<main ")
 }
 
 func TestContainerWidthVariantClass(t *testing.T) {
+	t.Parallel()
 	cases := map[ContainerWidth]string{ContainerNarrow: "fui-container--narrow", ContainerWide: "fui-container--wide", ContainerFull: "fui-container--full"}
 	for w, cls := range cases {
 		h := string(Container(ContainerConfig{Width: w}))
@@ -270,6 +304,7 @@ func TestContainerWidthVariantClass(t *testing.T) {
 }
 
 func TestEveryContainerWidthHasARule(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&containerStyle)
 	want := map[ContainerWidth]string{
 		ContainerNarrow: "max-inline-size: var(--size-narrow-width", ContainerWide: "max-inline-size: var(--size-wide-width",
@@ -288,14 +323,17 @@ func TestEveryContainerWidthHasARule(t *testing.T) {
 }
 
 func TestContainerDefaultWidthEmitsNoModifier(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, Container(ContainerConfig{}), "fui-container--")
 }
 
 func TestContainerRejectsUnknownWidth(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { Container(ContainerConfig{Width: ContainerWidth("huge")}) })
 }
 
 func TestContainerExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := Container(ContainerConfig{ID: "real", ExtraAttrs: map[string]string{"data-test": "hook", "id": "evil", "Class": "evil"}}, render.Text("x"))
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`, `id="real"`, "fui-container")
@@ -303,6 +341,7 @@ func TestContainerExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestContainerQueryOptIn(t *testing.T) {
+	t.Parallel()
 	mustNotContainS(t, string(Container(ContainerConfig{})), "fui-container--query")
 	h := string(Container(ContainerConfig{Width: ContainerNarrow, Query: true, Class: "card-slot"}, render.Text("x")))
 	mustContainS(t, h, "fui-container--query card-slot")
@@ -321,6 +360,7 @@ func renderRow(t *testing.T, cfg ContentRowConfig, main render.HTML) string {
 }
 
 func TestContentRowNavColumnIsTheSidebarLandmark(t *testing.T) {
+	t.Parallel()
 	out := renderRow(t, ContentRowConfig{}, render.Text("main"))
 	mustContainS(t, out, `aria-label="Sidebar" class="fui-content-row__nav"`)
 	mustCount(t, out, `<nav aria-label=`, 2)
@@ -329,6 +369,7 @@ func TestContentRowNavColumnIsTheSidebarLandmark(t *testing.T) {
 }
 
 func TestContentRowViewportAsideIsFocusable(t *testing.T) {
+	t.Parallel()
 	out := renderRow(t, ContentRowConfig{Viewport: true, Aside: render.Text("activity")}, render.Text("main"))
 	if !regexp.MustCompile(`<aside [^>]*tabindex="0"`).MatchString(out) {
 		t.Errorf("a Viewport aside should be focusable:\n%s", out)
@@ -340,6 +381,7 @@ func TestContentRowViewportAsideIsFocusable(t *testing.T) {
 }
 
 func TestContentRowAsideLandmark(t *testing.T) {
+	t.Parallel()
 	out := renderRow(t, ContentRowConfig{Aside: render.Text("activity")}, render.Text("main"))
 	mustContainS(t, out, `<aside aria-label="Context" class="fui-content-row__aside"`)
 	out = renderRow(t, ContentRowConfig{Aside: render.Text("x"), AsideLabel: "Activity"}, render.Text("main"))
@@ -349,6 +391,7 @@ func TestContentRowAsideLandmark(t *testing.T) {
 }
 
 func TestContentRowWorkspaceOnlyWithToolbar(t *testing.T) {
+	t.Parallel()
 	out := renderRow(t, ContentRowConfig{}, render.Text("main"))
 	mustNotContainS(t, out, "fui-content-row__workspace")
 	out = renderRow(t, ContentRowConfig{Toolbar: render.Text("crumbs")}, render.Text("main"))
@@ -356,6 +399,7 @@ func TestContentRowWorkspaceOnlyWithToolbar(t *testing.T) {
 }
 
 func TestContentRowToolbarIsARegion(t *testing.T) {
+	t.Parallel()
 	out := renderRow(t, ContentRowConfig{Toolbar: render.Text("crumbs")}, render.Text("main"))
 	if !regexp.MustCompile(`<section [^>]*aria-label="Toolbar"[^>]*class="fui-content-row__toolbar"`).MatchString(out) {
 		t.Errorf("toolbar should be a section labelled Toolbar:\n%s", out)
@@ -365,10 +409,12 @@ func TestContentRowToolbarIsARegion(t *testing.T) {
 }
 
 func TestContentRowClassAppendsToRoot(t *testing.T) {
+	t.Parallel()
 	mustContain(t, ContentRow(ContentRowConfig{Class: "lab-row"}, render.Text("main")), `class="fui-content-row lab-row"`)
 }
 
 func TestContentRowModifiersAndBreakpointValidation(t *testing.T) {
+	t.Parallel()
 	out := renderRow(t, ContentRowConfig{Viewport: true, PhoneNavFlush: true, PhoneAsideFlush: true}, render.Text("main"))
 	mustContainS(t, out, "fui-content-row--has-nav", "fui-content-row--viewport", "fui-content-row--phone-nav-flush", "fui-content-row--phone-aside-flush")
 	mustNotContainS(t, out, "fui-content-row--stack-below-lg")
@@ -380,27 +426,32 @@ func TestContentRowModifiersAndBreakpointValidation(t *testing.T) {
 }
 
 func TestContentRowStickyRefusesViewport(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { ContentRow(ContentRowConfig{Sticky: true, Viewport: true}, render.Text("main")) })
 }
 
 func TestDividerPlainEmitsHR(t *testing.T) {
+	t.Parallel()
 	h := Divider(DividerConfig{})
 	mustContain(t, h, "<hr", `data-cui-comp="ui-divider"`)
 	mustNotContain(t, h, `role="separator"`)
 }
 
 func TestDividerLabelledRendersDivWithRole(t *testing.T) {
+	t.Parallel()
 	h := Divider(DividerConfig{Label: "OR"})
 	mustContain(t, h, `role="separator"`, "OR", "fui-divider--labelled", "fui-divider__label")
 }
 
 func TestDividerVerticalIsAnOrientedHr(t *testing.T) {
+	t.Parallel()
 	h := Divider(DividerConfig{Orientation: DividerVertical})
 	mustContain(t, h, "<hr", `aria-orientation="vertical"`, "fui-divider--vertical")
 	mustNotContain(t, h, `role="separator"`)
 }
 
 func TestDividerExtraAttrsOnEveryRootShape(t *testing.T) {
+	t.Parallel()
 	extra := map[string]string{"data-test": "hook"}
 	for _, h := range map[string]render.HTML{
 		"hr":       Divider(DividerConfig{ExtraAttrs: extra}),
@@ -413,24 +464,29 @@ func TestDividerExtraAttrsOnEveryRootShape(t *testing.T) {
 }
 
 func TestHeroSplitRendersBothColumns(t *testing.T) {
+	t.Parallel()
 	h := string(HeroSplit(HeroSplitConfig{Copy: render.Raw(`<h1>Hello</h1>`), Media: render.Raw(`<pre>code</pre>`), AriaLabel: "Hero"}))
 	mustContainS(t, h, `data-cui-comp="ui-hero-split"`, `aria-label="Hero"`, `class="fui-hero-split__copy"`, `<h1>Hello</h1>`, `class="fui-hero-split__media"`, `<pre>code</pre>`)
 }
 
 func TestHeroSplitEqualRatioOmitsModifier(t *testing.T) {
+	t.Parallel()
 	h := string(HeroSplit(HeroSplitConfig{Copy: render.Raw("a"), Media: render.Raw("b"), AriaLabel: "x"}))
 	failIf(t, classTokenPrefixPresent(h, "fui-hero-split--"), "equal ratio should not emit a modifier class:\n%s", h)
 }
 
 func TestHeroSplitCopyWideEmitsModifier(t *testing.T) {
+	t.Parallel()
 	mustClass(t, string(HeroSplit(HeroSplitConfig{Copy: render.Raw("a"), Media: render.Raw("b"), Ratio: HeroSplitCopyWide, AriaLabel: "x"})), "fui-hero-split--copy")
 }
 
 func TestHeroSplitMediaWideEmitsModifier(t *testing.T) {
+	t.Parallel()
 	mustClass(t, string(HeroSplit(HeroSplitConfig{Copy: render.Raw("a"), Media: render.Raw("b"), Ratio: HeroSplitMediaWide, AriaLabel: "x"})), "fui-hero-split--media")
 }
 
 func TestHeroSplitCSSCollapsesInNarrowContainers(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&heroSplitStyle)
 	fatalIf(t, !strings.Contains(css, "@container fui-hero-split (inline-size <= 980px)"), "HeroSplit must collapse to a single column in narrow containers (≤980px):\n%s", css)
 	mobile := css[strings.Index(css, "@container fui-hero-split (inline-size <= 980px)"):]
@@ -439,11 +495,13 @@ func TestHeroSplitCSSCollapsesInNarrowContainers(t *testing.T) {
 }
 
 func TestHeroSplitGridChildrenSetMinInlineSizeZero(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&heroSplitStyle)
 	mustContainS(t, css, "min-inline-size: 0")
 }
 
 func TestHeroSplitRejectsUnknownRatio(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("expected panic for unknown Ratio")
@@ -453,12 +511,14 @@ func TestHeroSplitRejectsUnknownRatio(t *testing.T) {
 }
 
 func TestHeroSplitExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := HeroSplit(HeroSplitConfig{Copy: render.Raw("c"), Media: render.Raw("m"), ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
 }
 
 func TestHeroSplitMobileTrackCanShrink(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&heroStyle)
 	_, narrow, ok := strings.Cut(css, "@container fui-hero (inline-size <= 980px)")
 	if !ok || !strings.Contains(narrow, "fui-hero__grid { grid-template-columns: minmax(0, 1fr);") {
@@ -467,6 +527,7 @@ func TestHeroSplitMobileTrackCanShrink(t *testing.T) {
 }
 
 func TestHeroExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	extra := map[string]string{"data-test": "hook"}
 	for _, h := range map[string]render.HTML{
 		"single":   Hero(HeroConfig{Title: "T", ExtraAttrs: extra}),
@@ -479,6 +540,7 @@ func TestHeroExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestHeroLedeAndFooterSlots(t *testing.T) {
+	t.Parallel()
 	h := string(Hero(HeroConfig{
 		Title: "T", Subtitle: "plain lede", Lede: render.HTML(`<strong>rich</strong> lede`),
 		Actions: []render.HTML{render.HTML(`<a href="/go">Go</a>`)},
@@ -495,6 +557,7 @@ func TestHeroLedeAndFooterSlots(t *testing.T) {
 }
 
 func TestHeroHeadingLevel(t *testing.T) {
+	t.Parallel()
 	def := string(Hero(HeroConfig{Title: "Default"}))
 	mustContainS(t, def, `<h1 class="fui-hero__title"`)
 	nested := string(Hero(HeroConfig{Title: "Nested", HeadingLevel: 3}))
@@ -522,6 +585,7 @@ func layoutPanics(f func()) (did bool) {
 }
 
 func TestLayoutEnumsAreValidated(t *testing.T) {
+	t.Parallel()
 	cases := map[string]func(){
 		"AspectRatio Ratio empty (documented required)": func() {
 			AspectRatioComponent(AspectRatioConfig{}, render.HTML("<img alt=x src=/a.png>"))
@@ -545,6 +609,7 @@ func TestLayoutEnumsAreValidated(t *testing.T) {
 }
 
 func TestLayoutSidebarRootMatchPathNotEverywhere(t *testing.T) {
+	t.Parallel()
 	cfg := SidebarConfig{CurrentPath: "/customers", Items: []SidebarItem{{Label: "Home", Href: "/", MatchPath: "/"}, {Label: "Customers", Href: "/customers"}}}
 	out := string(Sidebar(cfg).Render())
 	n := strings.Count(out, `aria-current="page"`)
@@ -552,11 +617,13 @@ func TestLayoutSidebarRootMatchPathNotEverywhere(t *testing.T) {
 }
 
 func TestLayoutSidebarTrailingSlashMatchPathLightsRoot(t *testing.T) {
+	t.Parallel()
 	cfg := SidebarConfig{CurrentPath: "/customers", Items: []SidebarItem{{Label: "Customers", Href: "/customers/", MatchPath: "/customers/"}, {Label: "Orders", Href: "/orders"}}}
 	mustContain(t, Sidebar(cfg).Render(), `aria-current="page"`)
 }
 
 func TestLayoutSidebarRaisedCurrentOnBodyPaths(t *testing.T) {
+	t.Parallel()
 	cfg := SidebarConfig{RaisedCurrent: true, CurrentPath: "/a", Items: []SidebarItem{{Label: "A", Href: "/a"}}}
 	mustContainS(t, string(SidebarBody(cfg)), "fui-sidebar--raised-current")
 	cfg.DrawerName = "ui-sidebar-drawer"
@@ -570,6 +637,7 @@ func TestLayoutSidebarRaisedCurrentOnBodyPaths(t *testing.T) {
 var bbIDRe = regexp.MustCompile(` id="([^"]*)"`)
 
 func TestLayoutSectionNonLatinHeadingIDs(t *testing.T) {
+	t.Parallel()
 	a := string(Section(SectionConfig{Heading: "概要"}, render.HTML("<p>a</p>")))
 	b := string(Section(SectionConfig{Heading: "料金"}, render.HTML("<p>b</p>")))
 	if !strings.Contains(a, `<section`) || bbIDRe.FindStringSubmatch(a) == nil {
@@ -599,6 +667,7 @@ func TestLayoutSectionNonLatinHeadingIDs(t *testing.T) {
 }
 
 func TestLayoutHeroSplitNamedByItsHeading(t *testing.T) {
+	t.Parallel()
 	out := string(HeroSplit(HeroSplitConfig{Copy: render.HTML(`<h1 id="hero-title">Ship faster</h1>`), Media: render.HTML(`<p>media</p>`), HeadingID: "hero-title"}))
 	i := strings.Index(out, "<section")
 	root := out[i : i+strings.Index(out[i:], ">")]
@@ -606,61 +675,73 @@ func TestLayoutHeroSplitNamedByItsHeading(t *testing.T) {
 }
 
 func TestLayoutFormFrameSideOnlyIsOneColumn(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, FormFrame(FormFrameConfig{Side: []render.HTML{render.HTML("<p>status</p>")}}), "fui-form-frame--with-side")
 }
 
 func TestStackRendersDataFuiComp(t *testing.T) {
+	t.Parallel()
 	h := Stack(StackConfig{}, render.Text("A"), render.Text("B"))
 	mustContain(t, h, `data-cui-comp="ui-layout"`, "fui-stack", "A", "B")
 }
 
 func TestStackGapVariantClass(t *testing.T) {
+	t.Parallel()
 	h := Stack(StackConfig{Gap: GapLG}, render.Text("x"))
 	mustContain(t, h, "fui-layout--gap-lg")
 	mustNotContain(t, h, "fui-layout--gap-md")
 }
 
 func TestStackAlignJustifyEmitClasses(t *testing.T) {
+	t.Parallel()
 	h := Stack(StackConfig{Align: AlignCenter, Justify: JustifyBetween}, render.Text("x"))
 	mustContain(t, h, "fui-layout--align-center", "fui-layout--justify-between")
 }
 
 func TestClusterWrapDefaultsOnNoModifierEmitted(t *testing.T) {
+	t.Parallel()
 	h := Cluster(ClusterConfig{}, render.Text("x"))
 	mustNotContain(t, h, "fui-cluster--nowrap")
 }
 
 func TestClusterNoWrapAddsModifier(t *testing.T) {
+	t.Parallel()
 	h := Cluster(ClusterConfig{NoWrap: true}, render.Text("x"))
 	mustContain(t, h, "fui-cluster--nowrap")
 }
 
 func TestGridRendersMinAsDataAttribute(t *testing.T) {
+	t.Parallel()
 	h := Grid(GridConfig{Min: "20rem"}, render.Text("x"))
 	mustContain(t, h, `data-min="20rem"`, "fui-grid")
 }
 
 func TestGridDefaultMinFallback(t *testing.T) {
+	t.Parallel()
 	h := Grid(GridConfig{}, render.Text("x"))
 	mustContain(t, h, `data-min="16rem"`)
 }
 
 func TestCenterMinHeightVariantClass(t *testing.T) {
+	t.Parallel()
 	h := Center(CenterConfig{MinHeight: "viewport"}, render.Text("x"))
 	mustContain(t, h, "fui-center--viewport")
 }
 
 func TestSpacerHasAriaHidden(t *testing.T) {
+	t.Parallel()
 	h := Spacer()
 	mustContain(t, h, `aria-hidden="true"`, "fui-spacer")
 }
 
 func TestBoxVariantsCompose(t *testing.T) {
+	t.Parallel()
 	h := Box(BoxConfig{Pad: BoxPadLG, Surface: true, Outlined: true}, render.Text("x"))
 	mustContain(t, h, "fui-box", "fui-box--pad-lg", "fui-box--surface", "fui-box--outlined")
 }
 
 func TestBoxBounded(t *testing.T) {
+	t.Parallel()
 	h := Box(BoxConfig{Bounded: true}, render.Text("x"))
 	mustContain(t, h, "fui-box--bounded")
 	if strings.Contains(string(Box(BoxConfig{}, render.Text("x"))), "fui-box--bounded") {
@@ -674,6 +755,7 @@ func TestBoxBounded(t *testing.T) {
 }
 
 func TestBoxBoundedIsKeyboardFocusable(t *testing.T) {
+	t.Parallel()
 	bounded := string(Box(BoxConfig{Bounded: true}, render.Text("line")))
 	if !strings.Contains(bounded, `tabindex="0"`) {
 		t.Fatalf("Bounded Box must emit tabindex=\"0\" for keyboard scrolling:\n%s", bounded)
@@ -687,26 +769,31 @@ func TestBoxBoundedIsKeyboardFocusable(t *testing.T) {
 }
 
 func TestBoxNoPadEmitsNoPadClass(t *testing.T) {
+	t.Parallel()
 	h := Box(BoxConfig{}, render.Text("x"))
 	mustNotContain(t, h, "fui-box--pad-")
 }
 
 func TestLayoutCustomClassAppended(t *testing.T) {
+	t.Parallel()
 	h := Stack(StackConfig{Class: "my-extra"}, render.Text("x"))
 	mustContain(t, h, "my-extra")
 }
 
 func TestStackExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := Stack(StackConfig{ExtraAttrs: map[string]string{"data-test": "hook"}}, render.Text("x"))
 	wantRootHook(t, string(h), "Stack root")
 }
 
 func TestClusterExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := Cluster(ClusterConfig{ExtraAttrs: map[string]string{"data-test": "hook"}}, render.Text("x"))
 	wantRootHook(t, string(h), "Cluster root")
 }
 
 func TestGridExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := Grid(GridConfig{ExtraAttrs: map[string]string{"data-test": "hook", "data-min": "evil"}}, render.Text("x"))
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
@@ -714,16 +801,19 @@ func TestGridExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestCenterExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := Center(CenterConfig{ExtraAttrs: map[string]string{"data-test": "hook"}}, render.Text("x"))
 	wantRootHook(t, string(h), "Center root")
 }
 
 func TestBoxExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := Box(BoxConfig{ExtraAttrs: map[string]string{"data-test": "hook"}}, render.Text("x"))
 	wantRootHook(t, string(h), "Box root")
 }
 
 func TestStickyExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := Sticky(StickyConfig{ExtraAttrs: map[string]string{"data-test": "hook", "data-fui-z-tier": "modal"}}, render.Text("x"))
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
@@ -731,6 +821,7 @@ func TestStickyExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestAspectRatioExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := AspectRatioComponent(AspectRatioConfig{Ratio: AspectRatio16_9, ExtraAttrs: map[string]string{"data-test": "hook"}}, render.Text("x"))
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
@@ -738,6 +829,7 @@ func TestAspectRatioExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestStyledLayoutAdaptersRefuseHostileExtraAttrs(t *testing.T) {
+	t.Parallel()
 	hostile := map[string]string{"style": "color:red", "STYLE": "color:red", "data-cui-comp": "spoof", "data-hui-x": "1"}
 	kids := []render.HTML{render.Text("x")}
 	for _, h := range map[string]render.HTML{
@@ -753,10 +845,12 @@ func TestStyledLayoutAdaptersRefuseHostileExtraAttrs(t *testing.T) {
 }
 
 func TestGridAppliesClassOnTheRoot(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Grid(GridConfig{Class: "catalog", Min: "20rem"}, render.Text("x")), `class="fui-layout fui-grid catalog"`, `data-min="20rem"`)
 }
 
 func TestListDetailViewportResetKeysContentRow(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&listDetailStyle)
 	mustContainS(t, css, ".fui-content-row--viewport .fui-list-detail__detail > .layout-content")
 	fatalIf(t, !strings.Contains(css, "container-type: inline-size") || !strings.Contains(css, "@container (max-width: 37.99rem)"), "ListDetail must adapt via a container query so narrow containers beside a sidebar collapse cleanly:\n%s", css)
@@ -764,6 +858,7 @@ func TestListDetailViewportResetKeysContentRow(t *testing.T) {
 }
 
 func TestListDetailBackLinkInDetailPane(t *testing.T) {
+	t.Parallel()
 	out := string(ListDetail(ListDetailConfig{
 		ListLabel: "Issues", MobileSinglePane: true,
 		BackHref: "/projects/core", BackLabel: "Back to issues",
@@ -777,14 +872,17 @@ func TestListDetailBackLinkInDetailPane(t *testing.T) {
 }
 
 func TestListDetailBackLabelDefaultsToBack(t *testing.T) {
+	t.Parallel()
 	mustContain(t, ListDetail(ListDetailConfig{ListLabel: "Issues", MobileSinglePane: true, BackHref: "/issues"}), ">Back<")
 }
 
 func TestListDetailNoBackHrefNoLink(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, ListDetail(ListDetailConfig{ListLabel: "Issues", MobileSinglePane: true}), "fui-list-detail__back")
 }
 
 func TestListDetailBackHrefNeedsSinglePane(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		fatalIf(t, r == nil, "BackHref without MobileSinglePane was accepted")
@@ -796,6 +894,7 @@ func TestListDetailBackHrefNeedsSinglePane(t *testing.T) {
 }
 
 func TestPaneHostBreakpointParity(t *testing.T) {
+	t.Parallel()
 	js, err := os.ReadFile("../headless/panehost.js")
 	mustNoErr(t, err)
 	mq := regexp.MustCompile(`const MQ = '([^']+)';`).FindSubmatch(js)
@@ -806,15 +905,18 @@ func TestPaneHostBreakpointParity(t *testing.T) {
 }
 
 func TestPaneHostDeepLinkMarker(t *testing.T) {
+	t.Parallel()
 	h := PaneHost(PaneHostConfig{Primary: render.Text("P"), Secondary: render.Text("S"), DeepLinkParam: "pane"})
 	mustContain(t, h, `data-hui-pane-deeplink="pane"`)
 }
 
 func TestPaneHostNoDeepLinkMarkerByDefault(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, PaneHost(PaneHostConfig{Primary: render.Text("P"), Secondary: render.Text("S")}), "data-hui-pane-deeplink")
 }
 
 func TestPaneDeepLinkParse(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		query     string
@@ -847,6 +949,7 @@ func TestPaneDeepLinkParse(t *testing.T) {
 }
 
 func TestPaneDeepLinkDrivesSSROpen(t *testing.T) {
+	t.Parallel()
 	q, _ := url.ParseQuery("pane=tertiary:north")
 	slot, _, ok := PaneDeepLink(q, "pane")
 	fatalIf(t, !ok, "expected a parse")
@@ -889,6 +992,7 @@ func paneHasClass(t *testing.T, h, marker, token string) {
 }
 
 func TestPaneHostPanicsWithoutPrimary(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("PaneHost with empty Primary should panic")
@@ -898,6 +1002,7 @@ func TestPaneHostPanicsWithoutPrimary(t *testing.T) {
 }
 
 func TestPaneHostRootEmitsMarkerAttrs(t *testing.T) {
+	t.Parallel()
 	h := string(PaneHost(PaneHostConfig{Primary: render.Text("P")}))
 	mustContain(t, render.HTML(h), `data-cui-comp="ui-pane-host"`, `data-hui-panehost=""`, `data-hui-pane="primary"`, ">P<")
 	paneHasClass(t, h, `data-hui-panehost`, `fui-pane-host`)
@@ -905,6 +1010,7 @@ func TestPaneHostRootEmitsMarkerAttrs(t *testing.T) {
 }
 
 func TestPaneHostSSROpenPaneVisible(t *testing.T) {
+	t.Parallel()
 	h := string(PaneHost(PaneHostConfig{Primary: render.Text("P"), Secondary: render.Text("S"), SecondaryOpen: true, SecondaryLabel: "Details"}))
 	paneHasClass(t, h, `data-hui-panehost`, `fui-pane-host--secondary-open`)
 	mustContain(t, render.HTML(h), `data-hui-pane-open="secondary"`)
@@ -921,6 +1027,7 @@ func TestPaneHostSSROpenPaneVisible(t *testing.T) {
 }
 
 func TestPaneHostClosedOptionalPaneHidden(t *testing.T) {
+	t.Parallel()
 	h := string(PaneHost(PaneHostConfig{Primary: render.Text("P"), Secondary: render.Text("S")}))
 	mustContainS(t, h, `data-hui-pane="secondary" hidden`)
 	for _, tok := range paneClassTokens(t, h, `data-hui-panehost`) {
@@ -930,6 +1037,7 @@ func TestPaneHostClosedOptionalPaneHidden(t *testing.T) {
 }
 
 func TestPaneHostTertiaryLabelDefault(t *testing.T) {
+	t.Parallel()
 	h := string(PaneHost(PaneHostConfig{Primary: render.Text("P"), Tertiary: render.Text("T"), TertiaryOpen: true}))
 	mustContain(t, render.HTML(h), `aria-label="Tertiary"`)
 	paneHasClass(t, h, `data-hui-panehost`, `fui-pane-host--tertiary-open`)
@@ -937,6 +1045,7 @@ func TestPaneHostTertiaryLabelDefault(t *testing.T) {
 }
 
 func TestPaneHostNoInlineStyle(t *testing.T) {
+	t.Parallel()
 	h := string(PaneHost(PaneHostConfig{
 		Primary: render.Text("P"), Secondary: render.Text("S"), Tertiary: render.Text("T"), SecondaryOpen: true, TertiaryOpen: true,
 		SecondaryLabel: "A", TertiaryLabel: "B",
@@ -948,6 +1057,7 @@ func TestPaneHostNoInlineStyle(t *testing.T) {
 }
 
 func TestPaneHostCSSHasBreakpoint(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&paneHostStyle)
 	mustContainS(t, css, "@media (max-width: 768px) {")
 	mustContainS(t, css, `[data-hui-pane-mode="overlay"] [data-hui-pane="secondary"]:not([hidden]),`, `[data-hui-pane-mode="overlay"] [data-hui-pane="tertiary"]:not([hidden]) {`)
@@ -955,22 +1065,26 @@ func TestPaneHostCSSHasBreakpoint(t *testing.T) {
 }
 
 func TestPaneHostExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := PaneHost(PaneHostConfig{Primary: render.Text("p"), ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
 }
 
 func TestPricingCardRendersPlan(t *testing.T) {
+	t.Parallel()
 	h := string(PricingCard(PricingCardConfig{Name: "Pro", Price: "$99", Period: "/mo", Features: []string{"Seats: 10"}}))
 	mustContainS(t, h, `data-cui-comp="ui-pricing-card"`, "Pro", "$99", "/mo", "Seats: 10")
 }
 
 func TestPricingCardExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := PricingCard(PricingCardConfig{Name: "Pro", Price: "$99", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "PricingCard root")
 }
 
 func TestResizableStructureAndPresets(t *testing.T) {
+	t.Parallel()
 	h := string(Resizable(ResizableConfig{
 		ID: "stage-1", Min: 240, Max: 800, Initial: 480, ShowSize: true,
 		Presets:    []ResizablePreset{{Label: "Phone", Width: 320}, {Label: "Compact", Width: 480}, {Width: 0}},
@@ -985,6 +1099,7 @@ func TestResizableStructureAndPresets(t *testing.T) {
 }
 
 func TestResizableVerticalSplitAndCustomHandle(t *testing.T) {
+	t.Parallel()
 	v := string(Resizable(ResizableConfig{Axis: ResizableVertical, Min: 120, Initial: 200, HandleIcon: icons.MoreHorizontal, ShowSize: true}, render.Text("Top")))
 	mustContainS(t, v, `fui-resizable--vertical`, `data-hui-resizable-axis="vertical"`, `aria-orientation="horizontal"`, `aria-label="Resize height"`, `<svg`)
 
@@ -993,16 +1108,19 @@ func TestResizableVerticalSplitAndCustomHandle(t *testing.T) {
 }
 
 func TestResizableWithoutBar(t *testing.T) {
+	t.Parallel()
 	h := string(Resizable(ResizableConfig{}, render.Text("Bare")))
 	mustNotContainS(t, h, "fui-resizable__bar")
 	mustContainS(t, h, `data-hui-resizable-handle=""`)
 }
 
 func TestResponsiveEmitsBothVariants(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Responsive(ResponsiveConfig{}, render.Text("DESKTOP"), render.Text("MOBILE")), `data-cui-comp="ui-responsive"`, "DESKTOP", "fui-responsive__mobile", "MOBILE")
 }
 
 func TestResponsivePostureClass(t *testing.T) {
+	t.Parallel()
 	md := string(Responsive(ResponsiveConfig{}, render.Text("d"), render.Text("m")))
 	mustNotContainS(t, md, "fui-responsive--stack-below-lg")
 	lg := string(Responsive(ResponsiveConfig{Below: StackBelowLG}, render.Text("d"), render.Text("m")))
@@ -1010,6 +1128,7 @@ func TestResponsivePostureClass(t *testing.T) {
 }
 
 func TestResponsiveUnknownBreakpointPanics(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("an unknown Below value was accepted")
@@ -1019,12 +1138,14 @@ func TestResponsiveUnknownBreakpointPanics(t *testing.T) {
 }
 
 func TestResponsiveExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := Responsive(ResponsiveConfig{ExtraAttrs: map[string]string{"data-test": "hook"}}, render.Text("d"), render.Text("m"))
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
 }
 
 func TestSameHeadingSectionsGetUniqueIDs(t *testing.T) {
+	t.Parallel()
 	ctx := render.WithIDScope(context.Background())
 	a := string(Section(SectionConfig{Heading: "Features", Ctx: ctx}))
 	b := string(Section(SectionConfig{Heading: "Features", Ctx: ctx}))
@@ -1039,6 +1160,7 @@ func TestSameHeadingSectionsGetUniqueIDs(t *testing.T) {
 }
 
 func TestSameSignalTabsGetUniqueIDs(t *testing.T) {
+	t.Parallel()
 	ctx := render.WithIDScope(context.Background())
 	cfg := TabsConfig{SignalName: "view", Tabs: []TabItem{{Label: "One"}, {Label: "Two"}}, Ctx: ctx}
 	a, b := string(Tabs(cfg)), string(Tabs(cfg))
@@ -1060,6 +1182,7 @@ func noDuplicateIDs(t *testing.T, html string) {
 }
 
 func TestTitleSlugSkipsHeadingID(t *testing.T) {
+	t.Parallel()
 	ctx := render.WithIDScope(context.Background())
 	out := string(Section(SectionConfig{Heading: "Features", Ctx: ctx})) +
 		string(Section(SectionConfig{Heading: "Features title", Ctx: ctx}))
@@ -1073,6 +1196,7 @@ func TestTitleSlugSkipsHeadingID(t *testing.T) {
 }
 
 func TestExplicitSectionIDWins(t *testing.T) {
+	t.Parallel()
 	ids := render.NewRegionBatch(render.WithIDScope(context.Background()), 1)
 	ctx := ids.Context(0)
 	auto := Section(SectionConfig{Heading: "Features", Ctx: ctx})
@@ -1086,6 +1210,7 @@ func TestExplicitSectionIDWins(t *testing.T) {
 }
 
 func TestStackScreenOption(t *testing.T) {
+	t.Parallel()
 	out := string(Stack(StackConfig{Screen: true}, render.Text("a"), render.Text("b")))
 	mustContainS(t, out, "fui-stack--screen")
 	out = string(Stack(StackConfig{}, render.Text("a")))
@@ -1095,10 +1220,12 @@ func TestStackScreenOption(t *testing.T) {
 }
 
 func TestStickyEmitsZTierAttr(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Sticky(StickyConfig{ZIndexTier: "modal"}), `data-fui-z-tier="modal"`)
 }
 
 func TestStickyZTierWiredToCSS(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&stickyStyle)
 	for _, tier := range []string{"dropdown", "modal", "popover", "toast"} {
 		mustContainS(t, css, `[data-fui-z-tier="`+tier+`"]`, "var(--z-"+tier)
@@ -1108,6 +1235,7 @@ func TestStickyZTierWiredToCSS(t *testing.T) {
 }
 
 func TestStickyUnknownTierPanics(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { Sticky(StickyConfig{ZIndexTier: "overlay"}) })
 }
 
@@ -1122,6 +1250,7 @@ func sweepLayoutRule(t *testing.T, css, selector string) string {
 }
 
 func TestSweepLayoutPaneHostBreakpointMatchesModule(t *testing.T) {
+	t.Parallel()
 	js, err := os.ReadFile(filepath.Join("..", "headless", "panehost.js"))
 	mustNoErr(t, err)
 	m := regexp.MustCompile(`const MQ = '([^']+)'`).FindSubmatch(js)
@@ -1132,6 +1261,7 @@ func TestSweepLayoutPaneHostBreakpointMatchesModule(t *testing.T) {
 }
 
 func TestSweepLayoutContentRowPosturesAreExclusive(t *testing.T) {
+	t.Parallel()
 	scopes := map[string]string{
 		"48rem": ":not(.fui-content-row--stack-below-lg)", "47.99rem": ":not(.fui-content-row--stack-below-lg)",
 		"64rem": ".fui-content-row--stack-below-lg", "63.99rem": ".fui-content-row--stack-below-lg",
@@ -1157,6 +1287,7 @@ func TestSweepLayoutContentRowPosturesAreExclusive(t *testing.T) {
 }
 
 func TestSweepLayoutContentRowClaimsNoViewportHeight(t *testing.T) {
+	t.Parallel()
 	vh := regexp.MustCompile(`\d+d?vh\b`)
 	for _, line := range strings.Split(contentRowCSS(style.Theme{}), "\n") {
 		failIf(t, vh.MatchString(line) && !strings.Contains(line, "fui-content-row--viewport") && !strings.Contains(line, "fui-content-row--sticky"), "a content row rule outside Viewport and Sticky sizes to the viewport: %s", line)
@@ -1164,6 +1295,7 @@ func TestSweepLayoutContentRowClaimsNoViewportHeight(t *testing.T) {
 }
 
 func TestSweepLayoutSelfScrollingRegionsResetStickyTop(t *testing.T) {
+	t.Parallel()
 	md := rowBreakpointCSS{scope: ":not(.fui-content-row--stack-below-lg)", maxw: "47.99rem", minw: "48rem"}
 	cases := []struct{ name, css, selector string }{
 		{"ListDetail list", sheetCSS(&listDetailStyle), ".fui-list-detail__list {"},
@@ -1179,6 +1311,7 @@ func TestSweepLayoutSelfScrollingRegionsResetStickyTop(t *testing.T) {
 }
 
 func TestSweepLayoutTopStickyPartsReadStickyTop(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, css, selector string }{
 		{"AnchoredRail", anchoredRailCSS(style.Theme{}), `[data-cui-comp="ui-anchored-rail"] {`},
 		{"Sticky top", sheetCSS(&stickyStyle), ".fui-sticky--top {"},
@@ -1191,6 +1324,7 @@ func TestSweepLayoutTopStickyPartsReadStickyTop(t *testing.T) {
 }
 
 func TestSweepLayoutAnchoredRailStylesBothActiveSpellings(t *testing.T) {
+	t.Parallel()
 	rules := 0
 	for _, r := range regexp.MustCompile(`([^{}]+)\{[^}]*\}`).FindAllStringSubmatch(anchoredRailCSS(style.Theme{}), -1) {
 		sel := r[1]
@@ -1204,6 +1338,7 @@ func TestSweepLayoutAnchoredRailStylesBothActiveSpellings(t *testing.T) {
 }
 
 func TestSweepLayoutListDetailCarriesOnlyVTWiring(t *testing.T) {
+	t.Parallel()
 	out := string(ListDetail(ListDetailConfig{ListLabel: "Issues", ExtraAttrs: map[string]string{
 		"data-cui-vt": "detail", "data-cui-vt-when": "nav", "data-cui-rpc": "forged",
 		"DATA-CUI-POLL": "5s", "data-fui-pane": "forged", "data-test": "hook",
@@ -1215,10 +1350,12 @@ func TestSweepLayoutListDetailCarriesOnlyVTWiring(t *testing.T) {
 }
 
 func TestSweepLayoutListDetailRequiresListLabel(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { ListDetail(ListDetailConfig{List: render.Text("rows")}) })
 }
 
 func TestSweepLayoutResponsiveRulesUseChildCombinator(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&responsiveStyle)
 	rules := regexp.MustCompile(`\.fui-responsive[^{]*\{ display: none`).FindAllString(css, -1)
 	fatalIf(t, len(rules) != 4, "want four hiding rules, got %d:\n%s", len(rules), css)
@@ -1230,6 +1367,7 @@ func TestSweepLayoutResponsiveRulesUseChildCombinator(t *testing.T) {
 }
 
 func TestSweepLayoutSheetCompoundsMarkerAndClass(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&layoutStyle)
 	if regexp.MustCompile(`\[data-cui-comp="ui-layout"\]\)? \.fui-`).MatchString(css) {
 		t.Errorf("the ui-layout sheet reaches a layout class as a descendant of the marker, not on the same element")
@@ -1238,6 +1376,7 @@ func TestSweepLayoutSheetCompoundsMarkerAndClass(t *testing.T) {
 }
 
 func TestSweepLayoutGridMinLadderCoversWholeRems(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&layoutStyle)
 	for n := 1; n <= 64; n++ {
 		want := fmt.Sprintf(`.fui-grid[data-min="%drem"] { --ui-grid-min: %drem; }`, n, n)
@@ -1247,6 +1386,7 @@ func TestSweepLayoutGridMinLadderCoversWholeRems(t *testing.T) {
 }
 
 func TestSweepLayoutHeroNamedByTitle(t *testing.T) {
+	t.Parallel()
 	out := string(Hero(HeroConfig{Title: "Ship faster"}))
 	mustContainS(t, out, `aria-label="Ship faster"`)
 	out = string(Hero(HeroConfig{Title: "Ship faster", AriaLabel: "Intro"}))
@@ -1256,6 +1396,7 @@ func TestSweepLayoutHeroNamedByTitle(t *testing.T) {
 }
 
 func TestSweepLayoutHeroSplitAriaLabelWinsOverHeadingID(t *testing.T) {
+	t.Parallel()
 	out := string(HeroSplit(HeroSplitConfig{AriaLabel: "Intro", HeadingID: "intro-h"}))
 	if !strings.Contains(out, `aria-label="Intro"`) || strings.Contains(out, "aria-labelledby") {
 		t.Errorf("HeroSplit with AriaLabel and HeadingID must be named by AriaLabel alone:\n%s", out)
@@ -1263,10 +1404,12 @@ func TestSweepLayoutHeroSplitAriaLabelWinsOverHeadingID(t *testing.T) {
 }
 
 func TestSweepLayoutPaneHostOpensOnlyAFilledPane(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, PaneHost(PaneHostConfig{Primary: render.Text("p"), SecondaryOpen: true, TertiaryOpen: true}), "-open")
 }
 
 func TestSweepLayoutPaneHostColumnsFollowTheHook(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&paneHostStyle)
 	media := strings.Index(css, "@media")
 	rules := 0
@@ -1281,15 +1424,18 @@ func TestSweepLayoutPaneHostColumnsFollowTheHook(t *testing.T) {
 }
 
 func TestSweepLayoutContentRowEmptyAsideReleasesWidth(t *testing.T) {
+	t.Parallel()
 	mustContainS(t, contentRowCSS(style.Theme{}), ".fui-content-row__aside:has(> [data-cui-outlet]:empty) { display: none; }")
 }
 
 func TestSweepLayoutContentRowStickyNavDoesNotStretch(t *testing.T) {
+	t.Parallel()
 	md := rowBreakpointCSS{scope: ":not(.fui-content-row--stack-below-lg)", maxw: "47.99rem", minw: "48rem"}
 	mustContainS(t, sweepLayoutRule(t, md.stickyCSS(), ".fui-content-row__nav {"), "align-self: flex-start")
 }
 
 func TestWorkbenchRailScrollsIndependently(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&workbenchStyle)
 	rail := sectionOf(t, css, `[data-cui-comp="ui-workbench"] .fui-workbench__rail`)
 	fatalIf(t, !strings.Contains(rail, "overflow-y: auto"), "the rail does not scroll on its own:\n%s", rail)
@@ -1301,11 +1447,13 @@ func TestWorkbenchRailScrollsIndependently(t *testing.T) {
 }
 
 func TestWorkbenchPaneFillsAnIframe(t *testing.T) {
+	t.Parallel()
 	rule := sectionOf(t, sheetCSS(&workbenchStyle), `[data-cui-comp="ui-workbench"] .fui-workbench__pane > iframe`)
 	mustContainS(t, rule, "inline-size: 100%", "block-size: 100%", "border: 0")
 }
 
 func TestWorkbenchRailWidthIsANamedModifier(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		width WorkbenchRailWidth
 		class string
@@ -1324,10 +1472,12 @@ func TestWorkbenchRailWidthIsANamedModifier(t *testing.T) {
 }
 
 func TestWorkbenchUnknownRailWidthPanics(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { Workbench(WorkbenchConfig{RailWidth: "480px"}) })
 }
 
 func TestWorkbenchRendersBothRegions(t *testing.T) {
+	t.Parallel()
 	out := string(Workbench(WorkbenchConfig{Rail: render.Text("RAILCONTENT"), Pane: render.Text("PANECONTENT"), ExtraAttrs: html.Attrs{"aria-label": "Inspector"}}))
 	mustContainS(t, out, `data-cui-comp="ui-workbench"`)
 	if !strings.Contains(out, `aria-label="Inspector"`) {
@@ -1339,6 +1489,7 @@ func TestWorkbenchRendersBothRegions(t *testing.T) {
 }
 
 func TestWorkbenchStacksOnNarrowViewports(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&workbenchStyle)
 	fatalIf(t, !strings.Contains(css, "@media (max-width: 720px)"), "no narrow-viewport rule — the 320px rail would sit beside the pane on a phone")
 	tail := css[strings.Index(css, "@media (max-width: 720px)"):]
@@ -1356,6 +1507,7 @@ func sectionOf(t *testing.T, css, selector string) string {
 }
 
 func TestWorkbenchExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := string(Workbench(WorkbenchConfig{
 		RailWidth: WorkbenchRailWide, Class: "mine",
 		Rail: render.Text("rail"), Pane: render.Text("pane"),
@@ -1367,6 +1519,7 @@ func TestWorkbenchExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestContentRowAsideLandmarkAfterMain(t *testing.T) {
+	t.Parallel()
 	h := string(ContentRow(ContentRowConfig{Aside: render.Text("Events"), AsideLabel: "Activity", Toolbar: Toolbar(ToolbarConfig{Label: "Actions", Groups: []ToolbarGroup{{Children: []render.HTML{render.Text("Create")}}}})}, render.Tag("main", nil, render.Text("Detail"))))
 	if !strings.Contains(h, `aria-label="Activity"`) || strings.Index(h, "</main>") > strings.Index(h, "<aside") {
 		t.Fatalf("aside must be labelled and follow main: %s", h)
@@ -1375,6 +1528,7 @@ func TestContentRowAsideLandmarkAfterMain(t *testing.T) {
 }
 
 func TestListDetailAccessibleScrollRegion(t *testing.T) {
+	t.Parallel()
 	h := string(ListDetail(ListDetailConfig{ListLabel: "Issues", List: render.Text("List"), Detail: render.Text("Detail")}))
 	if !strings.Contains(h, `aria-label="Issues"`) || !strings.Contains(h, `tabindex="0"`) {
 		t.Fatalf("list must be a labelled keyboard-reachable region: %s", h)
@@ -1383,6 +1537,7 @@ func TestListDetailAccessibleScrollRegion(t *testing.T) {
 }
 
 func TestListDetailOnlyCarriesLayoutTransitionWiring(t *testing.T) {
+	t.Parallel()
 	h := string(ListDetail(ListDetailConfig{ListLabel: "Issues", ExtraAttrs: map[string]string{
 		"data-cui-vt": "detail-region", "data-cui-vt-when": "(max-width: 767px)",
 		"data-cui-comp": "spoof", "data-cui-open": "spoof", "DATA-CUI-RUN": "spoof",

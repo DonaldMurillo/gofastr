@@ -25,6 +25,7 @@ import (
 )
 
 func TestScreenAPIBaseMatchesTheFrameworkMount(t *testing.T) {
+	t.Parallel()
 	for _, prefix := range []string{"v1//api", "./v1/api", "v1/api/."} {
 		t.Run(prefix, func(t *testing.T) {
 			files := mustRenderSpec(t, "app:\n  name: Prefix\n  module: example.com/prefix\n  api_prefix: \""+prefix+"\"\n  db:\n    driver: sqlite\n    url: file:test.db\nentities:\n  - name: posts\n    fields:\n      - name: title\n        type: string\nscreens:\n  - name: write\n    route: /write\n    body:\n      - kind: entity_form\n        entity: posts\n        fields: [title]\n")
@@ -67,6 +68,7 @@ func TestAPIPrefixSpellingsShareTheFrameworkMount(t *testing.T) {
 }
 
 func TestAppSpecMainEmitsAppIcon(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo", Theme: map[string]string{"primary": "#4338CA"}}}
 	assertContains(t, RenderAppSpecMain(bp),
 		`uihost.WithAppIcons(fwimage.AppIcons(appIconPNG()))`,
@@ -77,11 +79,13 @@ func TestAppSpecMainEmitsAppIcon(t *testing.T) {
 }
 
 func TestAppSpecMainEmitsRobots(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo"}}
 	assertContains(t, RenderAppSpecMain(bp), `uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}})`)
 }
 
 func TestAppSpecIconStopsFallBackOnNonHexPrimary(t *testing.T) {
+	t.Parallel()
 	from, to := appSpecIconStops(appspec.AppSpec{App: appspec.AppSpecApp{Theme: map[string]string{"primary": "oklch(0.82 0.155 78)"}}})
 	if !strings.HasPrefix(from, "#") || len(from) != 7 || !strings.HasPrefix(to, "#") || len(to) != 7 {
 		t.Errorf("stops must be #RRGGBB, got %q %q", from, to)
@@ -89,6 +93,7 @@ func TestAppSpecIconStopsFallBackOnNonHexPrimary(t *testing.T) {
 }
 
 func TestAppSpecIconStopsDarkenPrimary(t *testing.T) {
+	t.Parallel()
 	from, to := appSpecIconStops(appspec.AppSpec{App: appspec.AppSpecApp{Theme: map[string]string{"primary": "#4338CA"}}})
 	if from != "#4338CA" || to == from {
 		t.Errorf("stops = %q %q, want #4338CA and darkened variant", from, to)
@@ -175,6 +180,7 @@ func appGoFor(t *testing.T, bp appspec.AppSpec) string {
 }
 
 func TestDarkOverlayKeepsDefaultPalette(t *testing.T) {
+	t.Parallel()
 	appGo := appGoFor(t, bpTheme(map[string]string{"primary": "#2563EB"}, map[string]string{"primary": "#ff0000"}))
 	seed := strings.Index(appGo, "theme.DarkColors = uitheme.Default().DarkColors")
 	over := strings.Index(appGo, `theme.DarkColors["primary"] = "#ff0000"`)
@@ -186,11 +192,13 @@ func TestDarkOverlayKeepsDefaultPalette(t *testing.T) {
 }
 
 func TestDarkOnlyThemeEmitsAppTheme(t *testing.T) {
+	t.Parallel()
 	appGo := appGoFor(t, bpTheme(map[string]string{}, map[string]string{"primary": "#ff0000"}))
 	assertContains(t, appGo, "func appTheme() style.Theme", "site.WithTheme(appTheme())", `theme.DarkColors["primary"] = "#ff0000"`)
 }
 
 func TestAppFollowsTheURLsEngine(t *testing.T) {
+	t.Parallel()
 	for url, driver := range map[string]string{
 		"postgres://demo@localhost/demo": "postgres", "PostgreSQL://demo:fixture@localhost/demo": "postgres",
 		"file:demo.db": "sqlite", "file:x.db?note=postgres://demo@localhost/x": "sqlite",
@@ -206,6 +214,7 @@ func TestAppFollowsTheURLsEngine(t *testing.T) {
 }
 
 func TestKeywordDSNNeedsADriver(t *testing.T) {
+	t.Parallel()
 	const dsn = `"host=db dbname=app password=fixture"`
 	_, err := RenderAppSpecCode(mustLoadAppSpec(t, e2eAppSpecYAML(t, "", dsn)))
 	assertErrContains(t, err, "keyword DSN without driver", "app.db.driver")
@@ -303,6 +312,7 @@ func TestGeneratedE2ESetsSemanticCoverageEnv(t *testing.T) {
 }
 
 func TestEnvValueReadsBackVerbatim(t *testing.T) {
+	t.Parallel()
 	for _, v := range []string{"plain", "a$b", " lead ${HOME}", `"quoted`, "'single", "tab\tend ", "x${PATH} ", ` x\`, ` a\$HOME`} {
 		got, err := dotenv.Parse(strings.NewReader("K=" + envQuote(v) + "\n"))
 		if err != nil {
@@ -315,10 +325,12 @@ func TestEnvValueReadsBackVerbatim(t *testing.T) {
 }
 
 func TestSiteDescriptionIsNeverEmpty(t *testing.T) {
+	t.Parallel()
 	assertFileContains(t, mustRenderSpec(t, "app:\n  name: Bare\n  module: example.com/bare\nscreens:\n  - name: home\n    route: /\n"), "main.go", `uihost.WithDescription("Bare, built with GoFastr.")`)
 }
 
 func TestFileSetShipsTestsAndNoCatalog(t *testing.T) {
+	t.Parallel()
 	files := renderSpecYAML(t, wiringSpec)
 	byName := filesByName(files)
 	for _, name := range []string{"axe_test.go", "e2e_test.go", "i18n_test.go", "i18n.go", "locales/README.md"} {
@@ -334,10 +346,12 @@ func TestFileSetShipsTestsAndNoCatalog(t *testing.T) {
 }
 
 func TestAuthFormScreenGetsTheHooksSeam(t *testing.T) {
+	t.Parallel()
 	assertContains(t, fileContent(renderSpecYAML(t, wiringSpec), "auth_hooks.go"), "func authError(ctx context.Context) render.HTML")
 }
 
 func TestPWAAppShipsItsIcons(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Pwa", Module: "example.com/pwa", StaticDir: "static", PWA: appspec.AppSpecPWA{Enabled: true}},
 		Screens: []appspec.AppSpecScreen{{Name: "home", Route: "/"}}}
 	icons := 0
@@ -352,12 +366,14 @@ func TestPWAAppShipsItsIcons(t *testing.T) {
 }
 
 func TestPWADoesNotTurnOnLLMMD(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Pwa", Module: "example.com/pwa", StaticDir: "static", PWA: appspec.AppSpecPWA{Enabled: true}},
 		Screens: []appspec.AppSpecScreen{{Name: "home", Route: "/"}}}
 	assertNotContains(t, fileContent(mustRenderAppSpecFiles(t, bp), "main.go"), "WithPublicLLMMD")
 }
 
 func TestDerivedDescriptionPluralizes(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Shop"}, Entities: []framework.EntityDeclaration{{Name: "category"}, {Name: "day"}, {Name: "news"}}}
 	if got, want := AppSpecSiteDescription(bp), "Shop: manage categories, days, and news."; got != want {
 		t.Errorf("description = %q, want %q", got, want)
@@ -365,16 +381,19 @@ func TestDerivedDescriptionPluralizes(t *testing.T) {
 }
 
 func TestAggregatedScreensImportNoSQL(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Agg", Module: "example.com/agg"}, Screens: []appspec.AppSpecScreen{{Name: "home", Route: "/"}}}
 	assertNotContains(t, RenderAppSpecScreens(bp), `"database/sql"`)
 	assertContains(t, fileContent(mustRenderAppSpecFiles(t, bp), "screen_home.go"), `"database/sql"`)
 }
 
 func TestAdminRoleDefaultsToAdmin(t *testing.T) {
+	t.Parallel()
 	assertContains(t, fileContent(renderSpecYAML(t, wiringSpec), "main.go"), `AdminRole: "admin"`)
 }
 
 func TestGitignoreShipsWithoutSecrets(t *testing.T) {
+	t.Parallel()
 	files := filesByName(renderSpecYAML(t, "app:\n  name: Plain\n  module: example.com/plain\nscreens:\n  - name: home\n    route: /\n"))
 	if files[".env"] != "" {
 		t.Fatal("secret-free spec emitted .env")
@@ -383,6 +402,7 @@ func TestGitignoreShipsWithoutSecrets(t *testing.T) {
 }
 
 func TestFooterLanguageMenuFollowsPrefixes(t *testing.T) {
+	t.Parallel()
 	const menu = "Language: ui.LanguageMenu(ui.LanguageMenuConfig{Ctx: ctx, Position: ui.MenuTopStart}),"
 	prefixed := strings.Replace(clitest.ChromeAppSpecYAML(), "  module: github.com/example/chroma\n", "  module: github.com/example/chroma\n  locale_prefixes: true\n", 1)
 	assertFileContains(t, mustRenderSpec(t, prefixed), "app.go", menu)
@@ -390,6 +410,7 @@ func TestFooterLanguageMenuFollowsPrefixes(t *testing.T) {
 }
 
 func TestMainReturnsDotenvError(t *testing.T) {
+	t.Parallel()
 	var sb strings.Builder
 	writeAppSpecMainPrelude(&sb)
 	assertNotContains(t, sb.String(), "_ = dotenv.LoadAndApply")
@@ -397,6 +418,7 @@ func TestMainReturnsDotenvError(t *testing.T) {
 }
 
 func TestMainBuildsTheAppInsideMainFunc(t *testing.T) {
+	t.Parallel()
 	for _, bp := range []appspec.AppSpec{
 		{App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo"}},
 		{App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo", Admin: appspec.AppSpecAdmin{Enabled: true}},
@@ -411,6 +433,7 @@ func TestMainBuildsTheAppInsideMainFunc(t *testing.T) {
 }
 
 func TestSetupErrorsReturnToBuildApp(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo", Auth: appspec.AppSpecAuth{Enabled: true}}}
 	appFns, mainFns, i18nFns := renderedFuncs(t, RenderAppSpecApp(bp)), renderedFuncs(t, RenderAppSpecMain(bp)), renderedFuncs(t, appSpecI18nGo)
 	for _, c := range []struct {
@@ -512,6 +535,7 @@ func nodeText(n ast.Node) string {
 }
 
 func TestScreenWordsArePhrases(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "Shop", Module: "example.com/shop"},
 		Screens: []appspec.AppSpecScreen{{
@@ -537,6 +561,7 @@ func TestScreenWordsArePhrases(t *testing.T) {
 }
 
 func TestCrudPhrasesOwnNamespace(t *testing.T) {
+	t.Parallel()
 	p, s, c := appSpecCrudPhrases("Shop", "orders", "orders_crud"), appSpecScreenPhrases("Shop", "orders", "orders"), appSpecChromePhrases("Shop")
 	got := []string{p.Use("Orders"), s.Use("Orders"), c.Use("Orders")}
 	if got[0] == got[1] || got[1] == got[2] || got[0] == got[2] {
@@ -551,6 +576,7 @@ func TestCrudPhrasesOwnNamespace(t *testing.T) {
 }
 
 func TestFoldedScreenNamesOwnKeys(t *testing.T) {
+	t.Parallel()
 	screen := func(name, route, title string) appspec.AppSpecScreen {
 		return appspec.AppSpecScreen{Name: name, Route: route, Title: title, Body: []appspec.AppSpecBlock{{Type: "paragraph", Text: title}}}
 	}
@@ -577,6 +603,7 @@ func TestFoldedScreenNamesOwnKeys(t *testing.T) {
 }
 
 func TestPhraseSlugCollisionNumbered(t *testing.T) {
+	t.Parallel()
 	p := appSpecScreenPhrases("Shop", "home", "home")
 	a, b := p.Use("Sign in"), p.Use("Sign in!")
 	if a == b || p.Decls[1].Key != "shop.screens.home.sign_in_2" || b != "homeScreenTextSignIn2" {
@@ -694,6 +721,7 @@ seed:
 `
 
 func TestGeneratedAppWiresRolesAndAccess(t *testing.T) {
+	t.Parallel()
 	notesFirst := strings.Replace(wiringSpec, "entities:\n  - name: posts\n", "entities:\n  - name: notes\n    fields:\n      - name: body\n        type: string\n  - name: posts\n", 1)
 	if notesFirst == wiringSpec {
 		t.Fatal("wiringSpec no longer lists posts first")
@@ -708,6 +736,7 @@ func TestGeneratedAppWiresRolesAndAccess(t *testing.T) {
 }
 
 func TestGeneratedSidebarResolvesPerRequest(t *testing.T) {
+	t.Parallel()
 	assertContains(t, fileContent(renderSpecYAML(t, wiringSpec), "app.go"),
 		"component.SafeRenderCtx(ctx, ui.Sidebar(sidebarConfig(ctx)))",
 		"ui.MountSidebarFunc(routerMounter{fwApp.Router()}, sidebarConfig)",
@@ -715,6 +744,7 @@ func TestGeneratedSidebarResolvesPerRequest(t *testing.T) {
 }
 
 func TestNavIconGoesThroughTheIconRegistry(t *testing.T) {
+	t.Parallel()
 	bp := loadSpecYAML(t, wiringSpec)
 	bp.Nav = append(bp.Nav, appspec.AppSpecNavItem{Label: "Bad", Href: "/bad", Icon: "<b>x</b>"})
 	appGo := fileContent(mustRenderAppSpecFiles(t, bp), "app.go")
@@ -723,12 +753,14 @@ func TestNavIconGoesThroughTheIconRegistry(t *testing.T) {
 }
 
 func TestAdminSeamShipsWithTheBackOffice(t *testing.T) {
+	t.Parallel()
 	files := filesByName(renderSpecYAML(t, wiringSpec))
 	assertFileContains(t, files, "admin_register.go", "var adminBatteryConfigurators []func(*admin.Config)")
 	assertFileContains(t, files, "main.go", "applyAdminBatteryConfigurators(&adminCfg)")
 }
 
 func TestSeedRunsAfterTheAdminUnderTheStateOverride(t *testing.T) {
+	t.Parallel()
 	main := fileContent(renderSpecYAML(t, wiringSpec), "main.go")
 	register, seed := strings.Index(main, "RegisterGenerated(fwApp, site, db)"), strings.Index(main, "fwApp.WithSeed(")
 	if register < 0 || seed < 0 || seed < register {
@@ -738,15 +770,18 @@ func TestSeedRunsAfterTheAdminUnderTheStateOverride(t *testing.T) {
 }
 
 func TestAdminTurnsOnTheAuditLog(t *testing.T) {
+	t.Parallel()
 	spec := strings.Replace(wiringSpec, "seed:\n  - entity: posts\n    rows:\n      - title: Hello\n        status: published\n", "", 1)
 	assertContains(t, fileContent(renderSpecYAML(t, spec), "main.go"), "fwApp.WithAuditLog(framework.AuditConfig{})")
 }
 
 func TestMissingWebfontWarnsAtBoot(t *testing.T) {
+	t.Parallel()
 	assertContains(t, fileContent(renderSpecYAML(t, wiringSpec), "main.go"), "webfont %s is missing", "inter.woff2")
 }
 
 func TestCardHeadingLevelFollowsItsAncestors(t *testing.T) {
+	t.Parallel()
 	assertContains(t, fileContent(renderSpecYAML(t, wiringSpec), "screen_home.go"),
 		`ui.Card(ui.CardConfig{Heading: homeScreenTextWelcome.Text(ctx), Description: "", HeadingLevel: 2})`,
 		`ui.Card(ui.CardConfig{Heading: homeScreenTextInside.Text(ctx), Description: ""})`,
@@ -754,6 +789,7 @@ func TestCardHeadingLevelFollowsItsAncestors(t *testing.T) {
 }
 
 func TestSelfReferencingSecretIsAPlaceholder(t *testing.T) {
+	t.Parallel()
 	spec := strings.Replace(wiringSpec, "    dev_mode: true\n", "    dev_mode: true\n    jwt_secret: ${JWT_SECRET}\n", 1)
 	env := fileContent(renderSpecYAML(t, spec), ".env")
 	assertNotContains(t, env, "JWT_SECRET=${JWT_SECRET}")
@@ -761,6 +797,7 @@ func TestSelfReferencingSecretIsAPlaceholder(t *testing.T) {
 }
 
 func TestOwnerScopedSeedRunsAsTheAdmin(t *testing.T) {
+	t.Parallel()
 	main := fileContent(renderSpecYAML(t, wiringSpec), "main.go")
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "main.go", main, 0)
@@ -791,6 +828,7 @@ func TestOwnerScopedSeedRunsAsTheAdmin(t *testing.T) {
 }
 
 func TestGeneratedCatchAllMountMatchesRouter(t *testing.T) {
+	t.Parallel()
 	screen := appspec.AppSpecScreen{Name: "docs", Route: "/docs/{path...}"}
 	router := app.NewRouter()
 	mounted := &app.Screen{Path: screen.Route, Component: screenRouteProbe{}}
@@ -815,6 +853,7 @@ func TestAddEquivalentScreenRoutesRefused(t *testing.T) {
 }
 
 func TestNavHrefRequiresGET(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App:       appspec.AppSpecApp{Auth: appspec.AppSpecAuth{Enabled: true, BasePath: "/session"}},
 		Entities:  []framework.EntityDeclaration{{Name: "posts"}},
@@ -828,6 +867,7 @@ func TestNavHrefRequiresGET(t *testing.T) {
 }
 
 func TestPostFormFollowsMountedScreenPatterns(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, route, action string
 		want                bool
@@ -862,6 +902,7 @@ func TestPostFormFollowsMountedScreenPatterns(t *testing.T) {
 }
 
 func TestCreateFormsOwnMountActionsAndControlIDs(t *testing.T) {
+	t.Parallel()
 	form := appspec.AppSpecBlock{Kind: "entity_form", Entity: "posts"}
 	screen := appspec.AppSpecScreen{Name: "forms", Body: []appspec.AppSpecBlock{form, {Kind: "stack", Children: []appspec.AppSpecBlock{form}}}}
 	entities := map[string]framework.EntityDeclaration{
@@ -888,6 +929,7 @@ func TestCreateFormsOwnMountActionsAndControlIDs(t *testing.T) {
 }
 
 func TestMarkdownH1LowersFollowingListHeading(t *testing.T) {
+	t.Parallel()
 	list := appspec.AppSpecBlock{Kind: "entity_list", Entity: "posts", Text: "Posts"}
 	screen := appspec.AppSpecScreen{Name: "home", Body: []appspec.AppSpecBlock{{Kind: "stack", Children: []appspec.AppSpecBlock{{Type: "markdown", Text: "# Overview"}}}, list}}
 	if !AppSpecScreenDrawsH1(screen.Body[:1]) {
@@ -899,6 +941,7 @@ func TestMarkdownH1LowersFollowingListHeading(t *testing.T) {
 }
 
 func TestScaffoldCSSUsesOwnedSheets(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Styles", Module: "example.com/styles", StaticDir: "static"}, Screens: []appspec.AppSpecScreen{{Name: "home", Route: "/", Title: "Home"}}}
 	files := filesByName(mustRenderAppSpecFiles(t, bp))
 	assertFileContains(t, files, "main.go", "WithCustomCSS(fontFaceCSS)", ".style.css")
@@ -907,6 +950,7 @@ func TestScaffoldCSSUsesOwnedSheets(t *testing.T) {
 }
 
 func TestHelperRedeclaringGeneratedFails(t *testing.T) {
+	t.Parallel()
 	bp := hookBp(validHook)
 	bp.Helpers = []appspec.AppSpecNamedStub{{Name: "register_generated"}}
 	_, err := RenderAppSpecFiles(bp)
@@ -914,6 +958,7 @@ func TestHelperRedeclaringGeneratedFails(t *testing.T) {
 }
 
 func TestHookShadowingImportFails(t *testing.T) {
+	t.Parallel()
 	h := validHook
 	h.Handler = "http"
 	bp := hookBp(h)
@@ -923,6 +968,7 @@ func TestHookShadowingImportFails(t *testing.T) {
 }
 
 func TestDistinctStubNamesRender(t *testing.T) {
+	t.Parallel()
 	bp := hookBp(validHook)
 	bp.Helpers = []appspec.AppSpecNamedStub{{Name: "format_price"}}
 	bp.Middleware = []appspec.AppSpecNamedStub{{Name: "audit"}}
@@ -932,16 +978,19 @@ func TestDistinctStubNamesRender(t *testing.T) {
 }
 
 func TestEndpointHandlerClashNamesTheEndpoint(t *testing.T) {
+	t.Parallel()
 	bp := loadSpecYAML(t, "app:\n  name: Clash\n  module: example.com/clash\n  db:\n    driver: sqlite\n    url: file:clash.db\nentities:\n  - name: posts\n    fields:\n      - name: title\n        type: string\nendpoints:\n  - name: feature\n    entity: posts\n    method: POST\n    path: \"{id}/feature\"\n    handler: entities/posts_endpoints.go#Posts\n")
 	_, err := RenderAppSpecFiles(bp)
 	assertErrContains(t, err, "endpoint handler clash", "PostsInput", "entities/posts_endpoints.go", "entities/posts.go", "endpoint handler")
 }
 
 func TestLoginFormNextIsARelativePath(t *testing.T) {
+	t.Parallel()
 	assertContains(t, fileContent(renderSpecYAML(t, wiringSpec), "screen_login.go"), `handler.SafeRelativePathOr(app.QueryFromContext(ctx).Get("next"), "/")`)
 }
 
 func TestSeedExpansionLeavesSpareCapacityAlone(t *testing.T) {
+	t.Parallel()
 	rows := make([]map[string]any, 1, 8)
 	rows[0] = map[string]any{"title": "authored"}
 	bp := appspec.AppSpec{
@@ -984,6 +1033,7 @@ func parsedFiles(t *testing.T, srcs map[string]string) []parsedGoFile {
 }
 
 func TestExternalTestPackageIsCheckedApart(t *testing.T) {
+	t.Parallel()
 	if err := assertAppSpecDeclsUnique(parsedFiles(t, map[string]string{
 		"app.go": "package main\n\nfunc helper() {}\n", "app_test.go": "package main_test\n\nfunc helper() {}\n",
 	})); err != nil {
@@ -992,6 +1042,7 @@ func TestExternalTestPackageIsCheckedApart(t *testing.T) {
 }
 
 func TestMajorVersionImportBindsTheModuleName(t *testing.T) {
+	t.Parallel()
 	if err := assertAppSpecDeclsUnique(parsedFiles(t, map[string]string{
 		"a.go": "package main\n\nimport \"example.com/widget/v2\"\n\nvar _ = widget.X\n", "b.go": "package main\n\nfunc widget() {}\n",
 	})); err == nil {
@@ -1005,6 +1056,7 @@ func TestMajorVersionImportBindsTheModuleName(t *testing.T) {
 }
 
 func TestStateSeedTurnsOnTheAuditLog(t *testing.T) {
+	t.Parallel()
 	spec := strings.Replace(wiringSpec, "  admin:\n    enabled: true\n    seed_email: admin@example.com\n    seed_password: correct-horse-battery\n", "", 1)
 	spec = strings.Replace(spec, "    owner_field: user_id\n", "", 1)
 	main := fileContent(renderSpecYAML(t, spec), "main.go")
@@ -1013,12 +1065,14 @@ func TestStateSeedTurnsOnTheAuditLog(t *testing.T) {
 }
 
 func TestDatabaseURLReferenceIsNoFallback(t *testing.T) {
+	t.Parallel()
 	main := fileContent(renderSpecYAML(t, strings.Replace(wiringSpec, "    url: file:wiring.db\n", "    url: ${DATABASE_URL}\n", 1)), "main.go")
 	assertContains(t, main, `getEnv("DATABASE_URL", "")`)
 	assertNotContains(t, main, `"${DATABASE_URL}"`)
 }
 
 func TestNoFallbackDSNRefusesAnEmptyDatabaseURL(t *testing.T) {
+	t.Parallel()
 	const refusal = "\tif dsn == \"\" {\n\t\treturn nil, fmt.Errorf(\"DATABASE_URL is not set"
 	for _, tc := range []struct {
 		driver, url string
@@ -1038,6 +1092,7 @@ func TestNoFallbackDSNRefusesAnEmptyDatabaseURL(t *testing.T) {
 }
 
 func TestDevBaseURLIsAConstant(t *testing.T) {
+	t.Parallel()
 	assertContains(t, fileContent(renderSpecYAML(t, wiringSpec), "main.go"), `getEnv("APP_BASE_URL", devBaseURL)`, "const devBaseURL = ")
 	declared := fileContent(renderSpecYAML(t, strings.Replace(wiringSpec, "  module: example.com/wiring\n", "  module: example.com/wiring\n  base_url: https://wiring.example\n", 1)), "main.go")
 	assertContains(t, declared, `getEnv("APP_BASE_URL", "https://wiring.example")`)
@@ -1045,6 +1100,7 @@ func TestDevBaseURLIsAConstant(t *testing.T) {
 }
 
 func TestPackageRefIsASelectorOnTheBareName(t *testing.T) {
+	t.Parallel()
 	for code, want := range map[string]bool{"html.Div(html.DivConfig{})": true, "x.html.Div": false, "html.div": false, `"html.Div"`: false} {
 		if got := emitsPkgRef(code, "html"); got != want {
 			t.Errorf("emitsPkgRef(%q) = %v, want %v", code, got, want)
@@ -1053,6 +1109,7 @@ func TestPackageRefIsASelectorOnTheBareName(t *testing.T) {
 }
 
 func TestScreenWithActionsWrapsItsStack(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "Acts", Module: "example.com/acts", APIPrefix: "api"},
 		Entities: []framework.EntityDeclaration{
@@ -1119,6 +1176,7 @@ screens:
 }
 
 func TestAppSpecNoEnvWithoutSecrets(t *testing.T) {
+	t.Parallel()
 	byName := mustRenderSpec(t, "app:\n  name: Plain\n  module: example.com/plain\nentities:\n  - name: posts\n    fields:\n      - name: title\n        type: string\n")
 	if env := byName[".env"]; env != "" {
 		t.Fatalf("secret-free spec emitted .env:\n%s", env)
@@ -1126,6 +1184,7 @@ func TestAppSpecNoEnvWithoutSecrets(t *testing.T) {
 }
 
 func TestDSNRedactionFailsClosed(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct{ dsn, redacted string }{
 		"unparseable url":    {"postgres://app:pa%zzword@db:5432/app", "postgres://app@db:5432/app"},
 		"quoted kv password": {"host=db user=app password='se cret' dbname=x", "host=db user=app dbname=x"}, // not-a-secret: made-up DSN for the redaction test
@@ -1141,26 +1200,31 @@ func TestDSNRedactionFailsClosed(t *testing.T) {
 }
 
 func TestAppSpecMainEmitsStrictDefaults(t *testing.T) {
+	t.Parallel()
 	assertContains(t, RenderAppSpecMain(appspec.AppSpec{App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo"}}),
 		`uihost.WithStrict()`, `uihost.WithSitemap(uihost.SitemapConfig{BaseURL: appBaseURL()`, `uihost.WithDescription(`, `func appBaseURL() string`, `APP_BASE_URL`)
 }
 
 func TestAppSpecSiteDescriptionPrefersAppSpecValue(t *testing.T) {
+	t.Parallel()
 	assertContains(t, RenderAppSpecMain(appspec.AppSpec{App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo", Description: "Freight quotes in seconds."}}),
 		`uihost.WithDescription("Freight quotes in seconds.")`)
 }
 
 func TestAppSpecSiteDescriptionDerivesFromEntities(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo"}, Entities: []framework.EntityDeclaration{{Name: "product"}, {Name: "order"}}}
 	assertContains(t, RenderAppSpecMain(bp), `uihost.WithDescription("Demo: manage products and orders.")`)
 }
 
 func TestAppSpecSitemapAndRobotsExcludeAdmin(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo", Admin: appspec.AppSpecAdmin{Enabled: true}}}
 	assertContains(t, RenderAppSpecMain(bp), `ExcludePaths: []string{"/admin"}`, `Disallow: []string{"/__gofastr/", "/admin"}`)
 }
 
 func TestAppSpecScreenWithoutDescriptionOptsOutViaScreenSEO(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo"}, Screens: []appspec.AppSpecScreen{{Name: "about", Route: "/about", Title: "About"}}}
 	got := RenderAppSpecScreens(bp)
 	assertContains(t, got, `func (s *AboutScreen) ScreenSEO(ctx context.Context) uihost.SEO { return uihost.SEO{} }`, `"github.com/DonaldMurillo/gofastr/framework/uihost"`)
@@ -1168,16 +1232,19 @@ func TestAppSpecScreenWithoutDescriptionOptsOutViaScreenSEO(t *testing.T) {
 }
 
 func TestAppSpecUntitledScreenFallsBackToName(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo"}, Screens: []appspec.AppSpecScreen{{Name: "about", Route: "/about"}}}
 	assertNotContains(t, RenderAppSpecScreens(bp), `ScreenTitle(ctx context.Context) string { return "" }`)
 }
 
 func TestAppSpecEmitsAxeTest(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo"}, Screens: []appspec.AppSpecScreen{{Name: "home", Route: "/", Title: "Home"}}}
 	assertContains(t, renderAppSpecAxeTest(bp), `func TestAxeEveryScreen(`, `framework/testkit/axetest`, `/sitemap.xml`, `allow-skip`, `axetest.Schemes`, `redirected to`, `var axeExtraPages []string`)
 }
 
 func TestAppSpecAxeTestScansGatedWithSeparateAuthedBrowser(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App:     appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo", Auth: appspec.AppSpecAuth{Enabled: true}, Admin: appspec.AppSpecAdmin{Enabled: true, SeedEmail: "a@x.io", SeedPassword: "pw123456"}}, // not-a-secret: synthetic test fixture
 		Screens: []appspec.AppSpecScreen{{Name: "home", Route: "/", Title: "Home"}, {Name: "board", Route: "/board", Title: "Board", Access: appspec.AppSpecAccess{Auth: true}}},
@@ -1186,6 +1253,7 @@ func TestAppSpecAxeTestScansGatedWithSeparateAuthedBrowser(t *testing.T) {
 }
 
 func TestAppSpecAxeTestFailsLoudlyOnGatedWithoutCreds(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App:     appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo", Auth: appspec.AppSpecAuth{Enabled: true}},
 		Screens: []appspec.AppSpecScreen{{Name: "home", Route: "/", Title: "Home"}, {Name: "board", Route: "/board", Title: "Board", Access: appspec.AppSpecAccess{Auth: true}}},
@@ -1196,11 +1264,13 @@ func TestAppSpecAxeTestFailsLoudlyOnGatedWithoutCreds(t *testing.T) {
 }
 
 func TestAppSpecMainTrimsAdminPathTrailingSlash(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo", Admin: appspec.AppSpecAdmin{Enabled: true, Path: "/admin/"}}}
 	assertContains(t, RenderAppSpecMain(bp), `ExcludePaths: []string{"/admin"}`, `Disallow: []string{"/__gofastr/", "/admin"}`)
 }
 
 func TestAppSpecGitignoreCoversManifestDir(t *testing.T) {
+	t.Parallel()
 	assertContains(t, appSpecGitignore, ".gofastr/")
 }
 
@@ -1245,6 +1315,7 @@ func TestStubsImportOnlyWhatTheEmittedStubsUse(t *testing.T) {
 }
 
 func TestAppSpec_NestedCRUDBlocksSynthesized(t *testing.T) {
+	t.Parallel()
 	section := func(children ...appspec.AppSpecBlock) []appspec.AppSpecBlock {
 		return []appspec.AppSpecBlock{{Kind: "section", Props: map[string]any{"heading": "Rows"}, Children: []appspec.AppSpecBlock{{Kind: "card", Children: children}}}}
 	}
@@ -1266,6 +1337,7 @@ func TestAppSpec_NestedCRUDBlocksSynthesized(t *testing.T) {
 }
 
 func TestAppSpec_ExtensionSeamShipsAlways(t *testing.T) {
+	t.Parallel()
 	assertContains(t, appSpecExtensionsGo, `"github.com/DonaldMurillo/gofastr/framework/entityui"`, "var appExtensions = entityui.Extensions{}")
 	assertNotContains(t, appSpecExtensionsGo, "appResources", "ui/resource")
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Seam", Module: "example.com/seam"}}

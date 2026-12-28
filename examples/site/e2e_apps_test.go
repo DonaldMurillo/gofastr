@@ -48,6 +48,7 @@ func liveDashConnected() chromedp.Action[chromedp.Void] {
 }
 
 func TestE2E_LiveDashboard_NoConsoleErrors(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
@@ -162,6 +163,7 @@ func TestIncidentCountsStayLive(t *testing.T) {
 // ── Canvas demo ──────────────────────────────────────────────────────────
 
 func TestE2E_CanvasDemo(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
@@ -376,6 +378,7 @@ func TestSiteRadioCtoBAndPersistenceAcrossSPA(t *testing.T) {
 }
 
 func TestSiteRadioStaticExportIncludesTracksAndBasePath(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := newTestApp(t).ExportStatic(context.Background(), dir, "/gofastr"); err != nil {
 		t.Fatalf("ExportStatic: %v", err)

@@ -317,6 +317,7 @@ func renderStatesShapes(t *testing.T, advisory bool) (goSrc, dts string) {
 }
 
 func TestTypedWriteShapesDropGuarded(t *testing.T) {
+	t.Parallel()
 	goSrc, dts := renderStatesShapes(t, false)
 	input := shapeBody(t, goSrc, "type InvoicesInput struct {")
 	assertContains(t, input, "Status ")
@@ -333,6 +334,7 @@ func TestTypedWriteShapesDropGuarded(t *testing.T) {
 }
 
 func TestCLIFlagsDropStamp(t *testing.T) {
+	t.Parallel()
 	for _, advisory := range []bool{false, true} {
 		decls := statesFixtureDecls()
 		decls[0].States.Advisory = advisory
@@ -348,6 +350,7 @@ func TestCLIFlagsDropStamp(t *testing.T) {
 }
 
 func TestAdvisoryWriteShapesKeepAll(t *testing.T) {
+	t.Parallel()
 	goSrc, dts := renderStatesShapes(t, true)
 	for _, open := range []string{"type InvoicesInput struct {", "type InvoicesPatch struct {", "type InvoicesBatchPatch struct {"} {
 		assertContains(t, shapeBody(t, goSrc, open), "Status ", "PaidOn")
@@ -357,6 +360,7 @@ func TestAdvisoryWriteShapesKeepAll(t *testing.T) {
 
 //gofastr:test-reads internal/analyzers/ cmd/vettool/
 func TestGeneratedCLIWithStatesPassesRepoVettool(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skipf("no go toolchain: %v", err)
 	}

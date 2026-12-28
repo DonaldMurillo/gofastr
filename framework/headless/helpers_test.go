@@ -737,6 +737,7 @@ func TestLeaveGuardCarriesTheOtherForm(t *testing.T) {
 }
 
 func TestLeaveGuardCarriesNothingElsewhere(t *testing.T) {
+	chromedptest.Parallel(t)
 	for name, c := range map[string]struct{ back, script string }{
 		"another page": {back: "/away"},
 		"a file":       {back: "/", script: `document.getElementById('file').dispatchEvent(new Event('change', {bubbles: true}));`},
@@ -818,6 +819,7 @@ func (c carryCase) run(t *testing.T) {
 }
 
 func TestLeaveGuardNeverCarriesToAnotherRecord(t *testing.T) {
+	chromedptest.Parallel(t)
 	token := func(saves int32) string {
 		return fmt.Sprintf(`<input type="hidden" name="_csrf" value="t%d"><input type="hidden" name="visit" value="v%d" data-hui-carry="new">`, saves, saves)
 	}
@@ -852,6 +854,7 @@ func TestLeaveGuardNeverCarriesToAnotherRecord(t *testing.T) {
 }
 
 func TestLeaveGuardAsksWhenTheAnswerCannotTakeTheWords(t *testing.T) {
+	chromedptest.Parallel(t)
 	for name, c := range map[string]struct{ fields, field, after string }{
 		"no guarded form comes back": {noteWords, ".words", ""},
 		"a typed password":           {`<input id="pw" type="password" name="pw">`, "#pw", noteRow("1")},
@@ -939,6 +942,7 @@ func TestLeaveGuardBringsBackOnlyWhatChanged(t *testing.T) {
 }
 
 func TestLeaveGuardSaysAChoiceWasNotSent(t *testing.T) {
+	chromedptest.Parallel(t)
 	for name, c := range map[string]struct{ field, edit, says string }{
 		"an option": {`<select id="c" name="pick"><option>Ann</option><option>Bo</option></select>`, `c.value = 'Bo'`, `Bo`},
 		"a tick":    {`<label><input type="checkbox" id="c" name="pick" value="1">Send a copy</label>`, `c.checked = true`, `Send a copy`},
@@ -957,6 +961,7 @@ func TestLeaveGuardSaysAChoiceWasNotSent(t *testing.T) {
 }
 
 func TestLeaveGuardDeclineRestoresInflightNavigation(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, envelope := range []bool{false, true} {
 		for _, themed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("envelope=%t/dialog=%t", envelope, themed), func(t *testing.T) {
@@ -1047,6 +1052,7 @@ func checkDeclinedNavigation(t *testing.T, ctx context.Context, stage string) {
 }
 
 func TestGuardStopsPendingPaneMount(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, accept := range []bool{false, true} {
 		t.Run(fmt.Sprint(accept), func(t *testing.T) { guardStopsPendingPaneMount(t, accept) })
 	}
@@ -1104,6 +1110,7 @@ func serveRecordPane(w http.ResponseWriter, r *http.Request) {
 }
 
 func TestPaneDeclineDropsPendingReply(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, action := range []string{"close", "return"} {
 		for _, reply := range []string{"layer", "query"} {
 			t.Run(action+"/"+reply, func(t *testing.T) { paneDeclineDropsPendingReply(t, action, reply) })
@@ -1577,6 +1584,7 @@ type menuTabCase struct {
 }
 
 func TestMenuTabClosesFromEveryTrigger(t *testing.T) {
+	chromedptest.Parallel(t)
 	btn := render.HTML(`<button type="button" id="cmds-trigger">Commands</button>`)
 	for _, tc := range []menuTabCase{
 		{name: "summary, rows disabled", disabled: true, openFocus: "summary"},
@@ -1903,6 +1911,7 @@ func TestBackToTopThresholdTracksPage(t *testing.T) {
 }
 
 func TestBackToTopRemovalLowersThreshold(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, thresholds := range [][2]int{{100, 800}, {170, 640}} {
 		t.Run(fmt.Sprint(thresholds), func(t *testing.T) {
 			page := fmt.Sprintf(`<a href="#" data-hui-back-to-top data-hui-back-to-top-threshold="%d">Top</a><div data-cui-signal="threshold" data-cui-signal-mode="html"><a href="#" data-hui-back-to-top data-hui-back-to-top-threshold="%d">Top</a></div>`, thresholds[0], thresholds[1])
@@ -2033,6 +2042,7 @@ func TestE2E_TabsFoundPanelSelectsItsTab(t *testing.T) {
 }
 
 func TestE2E_TabsFragmentOnLoadSelectsItsTab(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, tc := range []struct {
 		name, frag string
 		vacate     bool
@@ -2052,6 +2062,7 @@ func TestE2E_TabsFragmentOnLoadSelectsItsTab(t *testing.T) {
 }
 
 func TestTabsServerPaintsNoAriaHidden(t *testing.T) {
+	t.Parallel()
 	hasNot(t, Tabs(TabsProps{Name: "na", Tabs: []Tab{{Label: "One", Panel: render.Text("one")}, {Label: "Two", Panel: render.Text("two")}}}, nil), "aria-hidden", "no-script reveal would leave panel hidden from AT")
 }
 
@@ -2197,6 +2208,7 @@ func TestE2E_TOCListIsServerRenderedAndActiveStateMoves(t *testing.T) {
 }
 
 func TestE2E_RailSkipsSectionUnderStickyHeader(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, top := range []string{"--ui-sticky-top:100px", "--ui-sticky-top:calc(40px + calc(2 * 25px + 10px))", "--ui-sticky-top:40px;--ui-sheet-bar-offset:60px", "--ui-sheet-bar-offset:100px"} {
 		t.Run(top, func(t *testing.T) {
 			ctx := behaviorPage(t, startBehaviorServer(t, `<style>:root{`+top+`}</style>`+railPage(twoItemTOC())))
@@ -2230,6 +2242,7 @@ func TestE2E_RailReleasesRemovedNav(t *testing.T) {
 }
 
 func TestE2E_RailIgnoresSliverInBand(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, spacer := range []string{"0px", "100.4px"} {
 		t.Run(spacer, func(t *testing.T) {
 			page := `<style>body{margin:0}</style><div style="height:` + spacer + `"></div>` + string(twoItemTOC()) + `<div id="region"><section id="one" style="height:1000px">One</section><section id="two" style="height:2000px">Two</section></div>`
@@ -2282,6 +2295,7 @@ func TestE2E_RailScrollsToAndMarksAnEncodedFragment(t *testing.T) {
 var railPaths = []struct{ name, prefix string }{{"native", ""}, {"fallback", `<script>delete Element.prototype.checkVisibility</script>`}}
 
 func TestRailSkipsHiddenTargets(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, path := range railPaths {
 		t.Run(path.name, func(t *testing.T) {
 			for _, hidden := range []string{`<section id="concealed" hidden>Hidden</section>`, `<section id="concealed" style="display:none">Hidden</section>`, `<details><summary>More</summary><section id="concealed">Hidden</section></details>`} {
@@ -2299,6 +2313,7 @@ func TestRailSkipsHiddenTargets(t *testing.T) {
 }
 
 func TestRailBootSkipsHiddenTargets(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, path := range railPaths {
 		t.Run(path.name, func(t *testing.T) {
 			for _, sc := range []struct{ name, body, active string }{

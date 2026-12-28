@@ -43,6 +43,7 @@ func covT_writeAppSpec(t *testing.T) (dir, bp string) {
 }
 
 func TestRenderAppSpecNodeOnlyScreenBuilds(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skips module build in -short")
 	}
@@ -69,6 +70,7 @@ func TestRenderAppSpecNodeOnlyScreenBuilds(t *testing.T) {
 }
 
 func TestAppSpecDriverImports(t *testing.T) {
+	t.Parallel()
 	want := []string{"github.com/DonaldMurillo/gofastr/sqlite/stdlib", "github.com/lib/pq"}
 	for _, declared := range []string{"", "sqlite", "sqlite3", "postgres", "postgresql"} {
 		if got := appSpecDriverImports(declared); !slices.Equal(got, want) {
@@ -81,6 +83,7 @@ func TestAppSpecDriverImports(t *testing.T) {
 }
 
 func TestRenderAppSpecMainSqliteDefault(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "S", Module: "ex.com/s"}, Entities: []framework.EntityDeclaration{{Name: "x", Fields: []framework.FieldDeclaration{{Name: "n", Type: "string"}}}}}
 	out := RenderAppSpecMain(bp)
 	assertContains(t, out, `_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"`, `_ "github.com/lib/pq"`)
@@ -121,6 +124,7 @@ func TestRenderAppSpecNodeAppBuildsWithoutAuthoringEngine(t *testing.T) {
 }
 
 func TestEndpointStubPathFields(t *testing.T) {
+	t.Parallel()
 	spec := func(path string) appspec.AppSpec {
 		return appspec.AppSpec{
 			App:       appspec.AppSpecApp{Name: "S", Module: "example.com/s"},
@@ -135,6 +139,7 @@ func TestEndpointStubPathFields(t *testing.T) {
 }
 
 func TestColumnConstructorAll(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"int": "framework.NewIntColumn", "integer": "framework.NewIntColumn",
 		"float": "framework.NewFloatColumn", "decimal": "framework.NewFloatColumn",
@@ -159,6 +164,7 @@ func TestGenerateProjectDryRunJSONDiscoverError(t *testing.T) {
 }
 
 func TestParseGenerateOptionsFlags(t *testing.T) {
+	t.Parallel()
 	opts, err := ParseGenerateOptions([]string{"--dry-run", "--json", "--no-clean", "--config=c.yml", "--out=o"})
 	mustNoErr(t, err)
 	if !opts.dryRun || !opts.json || opts.clean || opts.ConfigPath != "c.yml" || opts.outputDir != "o" || !opts.cleanSet || !opts.outputSet {
@@ -171,6 +177,7 @@ func TestParseGenerateOptionsFlags(t *testing.T) {
 }
 
 func TestGenerateRejectsUnknownArgs(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"--from=f.yml"}, {"--force"}, {"--add"}, {"--config"}, {"--out", "--json"}} {
 		if _, err := ParseGenerateOptions(args); err == nil {
 			t.Errorf("parseGenerateOptions(%q) accepted it", args)
@@ -179,6 +186,7 @@ func TestGenerateRejectsUnknownArgs(t *testing.T) {
 }
 
 func TestGenerateAppArgs(t *testing.T) {
+	t.Parallel()
 	opts, err := parseAppGenerateArgs(nil)
 	if err != nil || opts.Spec != "gofastr.yml" {
 		t.Fatalf("default spec: opts = %#v, err = %v", opts, err)
@@ -314,6 +322,7 @@ func TestErrorDiagnosticFailsGeneration(t *testing.T) {
 }
 
 func TestRelationTypeConstAll(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[framework.RelationType]string{
 		framework.RelHasOne: "RelHasOne", framework.RelHasMany: "RelHasMany",
 		framework.RelManyToOne: "RelManyToOne", framework.RelManyToMany: "RelManyToMany",
@@ -326,6 +335,7 @@ func TestRelationTypeConstAll(t *testing.T) {
 }
 
 func TestSchemaConstNameAll(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"": "String", "string": "String", "text": "Text", "int": "Int", "integer": "Int",
 		"float": "Float", "number": "Float", "decimal": "Decimal", "bool": "Bool",
@@ -343,6 +353,7 @@ func TestSchemaConstNameAll(t *testing.T) {
 }
 
 func TestAutoGenerateConstNameAll(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"": "AutoNone", "none": "AutoNone", "uuid": "AutoUUID", "timestamp": "AutoTimestamp",
 		"increment": "AutoIncrement", "auto_increment": "AutoIncrement",
@@ -357,6 +368,7 @@ func TestAutoGenerateConstNameAll(t *testing.T) {
 }
 
 func TestGoTypeForFieldAll(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"int": "int", "integer": "int", "float": "float64", "number": "float64",
 		"bool": "bool", "boolean": "bool", "json": "any", "string": "string", "x": "string",
@@ -368,6 +380,7 @@ func TestGoTypeForFieldAll(t *testing.T) {
 }
 
 func TestRenderGoLiteralAllTypes(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   any
 		want string
@@ -394,6 +407,7 @@ func TestRenderGoLiteralAllTypes(t *testing.T) {
 }
 
 func TestRenderIndexLiteral(t *testing.T) {
+	t.Parallel()
 	assertContains(t, renderIndexLiteral(framework.Index{Name: "ix", Columns: []string{"a", "b"}, Unique: true}),
 		`Name: "ix"`, `Columns: []string{"a", "b"}`, "Unique: true")
 	if got := renderIndexLiteral(framework.Index{}); got != "{}" {
@@ -404,6 +418,7 @@ func TestRenderIndexLiteral(t *testing.T) {
 }
 
 func TestRenderRelationLiteralFull(t *testing.T) {
+	t.Parallel()
 	got := renderRelationLiteral(framework.Relation{
 		Type: framework.RelManyToMany, Name: "tags", Entity: "tag",
 		ForeignKey: []string{"fk"}, Through: "jt", LocalKey: "lk", ForeignKeyTarget: "fkt",
@@ -412,6 +427,7 @@ func TestRenderRelationLiteralFull(t *testing.T) {
 }
 
 func TestRenderFieldLiteralFull(t *testing.T) {
+	t.Parallel()
 	got, err := renderFieldLiteral(framework.FieldDeclaration{
 		Name: "score", Type: "float", Required: true, Unique: true, ReadOnly: true,
 		Hidden: true, Default: float64(1), AutoGenerate: "uuid",
@@ -425,6 +441,7 @@ func TestRenderFieldLiteralFull(t *testing.T) {
 }
 
 func TestRenderFieldLiteralErrors(t *testing.T) {
+	t.Parallel()
 	for _, f := range []framework.FieldDeclaration{
 		{Name: "x", Type: "bogus"},
 		{Name: "x", Type: "string", AutoGenerate: "bogus"},
@@ -455,6 +472,7 @@ func TestRenderEntityRegistrationFull(t *testing.T) {
 }
 
 func TestRenderEntityRegistrationFieldError(t *testing.T) {
+	t.Parallel()
 	if _, err := RenderEntityRegistration(framework.EntityDeclaration{Name: "x", Fields: []framework.FieldDeclaration{{Name: "f", Type: "bogus"}}}); err == nil {
 		t.Fatal("expected field error")
 	}
@@ -464,6 +482,7 @@ func TestRenderEntityRegistrationFieldError(t *testing.T) {
 }
 
 func TestRenderEntityModelRelations(t *testing.T) {
+	t.Parallel()
 	got := renderEntityModel(framework.EntityDeclaration{
 		Name:   "user",
 		Fields: []framework.FieldDeclaration{{Name: "id", Type: "string"}, {Name: "age", Type: "int"}},
@@ -476,6 +495,7 @@ func TestRenderEntityModelRelations(t *testing.T) {
 }
 
 func TestValidateOutputDir(t *testing.T) {
+	t.Parallel()
 	for _, d := range []string{"", " ", t.TempDir(), ".", "..", "../b"} {
 		if err := validateOutputDir(d); err == nil {
 			t.Errorf("validateOutputDir(%q) = nil, want error", d)
@@ -487,6 +507,7 @@ func TestValidateOutputDir(t *testing.T) {
 }
 
 func TestSafeCleanOutputDir(t *testing.T) {
+	t.Parallel()
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	mustNoErr(t, err)
 	mustNoErr(t, safeCleanOutputDir(filepath.Join(base, "nope")), "missing dir")
@@ -579,6 +600,7 @@ func TestGenerateFromAppSpecBadOutputDirJSON(t *testing.T) {
 }
 
 func TestFileSetFromGeneratedFiles(t *testing.T) {
+	t.Parallel()
 	fs, err := FileSetFromGeneratedFiles([]GeneratedFile{{Name: "a.go", Content: "package a\n"}, {Name: ".env", Content: "K=v\n", Mode: 0o600}}, "owner")
 	if err != nil {
 		t.Fatalf("fileSet err=%v", err)
@@ -599,6 +621,7 @@ func TestFileSetFromGeneratedFiles(t *testing.T) {
 }
 
 func TestFileSetFromGeneratedFilesFormatsGo(t *testing.T) {
+	t.Parallel()
 	fs, err := FileSetFromGeneratedFiles([]GeneratedFile{
 		{Name: "messy.go", Content: "package a\nfunc  F( ){\nreturn\n}\n"},
 		{Name: "data.json", Content: "{ \"x\":1 }"},
@@ -617,6 +640,7 @@ func TestFileSetFromGeneratedFilesFormatsGo(t *testing.T) {
 }
 
 func TestRenderGeneratedProjectEndpointsRejected(t *testing.T) {
+	t.Parallel()
 	decls := []framework.EntityDeclaration{{
 		Name: "users", Fields: []framework.FieldDeclaration{{Name: "email", Type: "string"}},
 		Endpoints: []framework.Endpoint{{Method: "GET", Path: "/x", Name: "x"}},
@@ -627,6 +651,7 @@ func TestRenderGeneratedProjectEndpointsRejected(t *testing.T) {
 }
 
 func TestRenderAppSpecBlockTypes(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		block appspec.AppSpecBlock
 		want  string
@@ -648,6 +673,7 @@ func TestRenderAppSpecBlockTypes(t *testing.T) {
 }
 
 func TestAppSpecActionNameAndEvent(t *testing.T) {
+	t.Parallel()
 	if appSpecActionName(appspec.AppSpecAction{Name: "Save"}) != "Save" || appSpecActionName(appspec.AppSpecAction{Event: "Submit"}) != "submit" || appspec.AppSpecActionEvent(appspec.AppSpecAction{}) != "click" {
 		t.Fatal("action name/event fallback mismatch")
 	}
@@ -690,6 +716,7 @@ func TestDSNParseSuccessAmbiguousSecretsStayOutOfSource(t *testing.T) {
 }
 
 func TestDSNQuerySecretsStayOutOfSource(t *testing.T) {
+	t.Parallel()
 	for _, dsn := range []string{
 		"postgres://db/app?password=fixturecredential",
 		"postgres://db/app?%70assword=fixturecredential",
@@ -700,6 +727,7 @@ func TestDSNQuerySecretsStayOutOfSource(t *testing.T) {
 }
 
 func TestSpacedDSNSecretsStayInEnv(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"password", "sslpassword"} {
 		assertDSNSecretsOutOfSource(t, fmt.Sprintf("host=db %s = fixturecredential dbname=store", key), "fixturecredential")
 	}
@@ -787,6 +815,7 @@ func findEntityCall(file *ast.File) *ast.CallExpr {
 }
 
 func TestEmitOwnerField(t *testing.T) {
+	t.Parallel()
 	reg, err := RenderEntityRegistration(framework.EntityDeclaration{
 		Pagination: &framework.PaginationDeclaration{},
 		Exposure:   &framework.ExposureDeclaration{},
@@ -1081,6 +1110,7 @@ func checkCodegenJSONPathCase(t *testing.T, outputDir string, dryRun bool) {
 }
 
 func TestE2ESkipsUnfillableConstraints(t *testing.T) {
+	t.Parallel()
 	for _, field := range []framework.FieldDeclaration{
 		{Name: "value", Type: "int", Required: true, Min: new(float64(10))},
 		{Name: "value", Type: "float", Required: true, Max: new(float64(-1))},
@@ -1101,6 +1131,7 @@ func TestE2ESkipsUnfillableConstraints(t *testing.T) {
 }
 
 func TestE2EHomeCheckNeedsHomeScreen(t *testing.T) {
+	t.Parallel()
 	const home = `e2eDo(t, e2eClient, "GET", base+"/", "")`
 	screen := func(name, route string) appspec.AppSpecScreen {
 		return appspec.AppSpecScreen{Name: name, Route: route, Title: name, Body: []appspec.AppSpecBlock{{Type: "heading", Text: name}}}
@@ -1113,6 +1144,7 @@ func TestE2EHomeCheckNeedsHomeScreen(t *testing.T) {
 }
 
 func TestE2EHomeCheckLooksForTheEscapedBrand(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App:     appspec.AppSpecApp{Name: `Ben & Jerry's "Best"`, Module: "example.com/ben", DBDriver: "sqlite", DBURL: "ben.db"},
 		Screens: []appspec.AppSpecScreen{{Name: "home", Route: "/", Title: "Home", Body: []appspec.AppSpecBlock{{Type: "heading", Text: "Home"}}}},
@@ -1124,6 +1156,7 @@ func TestE2EHomeCheckLooksForTheEscapedBrand(t *testing.T) {
 }
 
 func TestE2EExpects403ForRoleAdminLacks(t *testing.T) {
+	t.Parallel()
 	bp := authBaseSpec("")
 	bp.Screens = append(bp.Screens,
 		appspec.AppSpecScreen{Name: "editor", Route: "/editor", Layout: "app", Access: appspec.AppSpecAccess{Auth: true, Role: "editor"}, Body: []appspec.AppSpecBlock{{Kind: "text", Text: "ed"}}},
