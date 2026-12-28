@@ -24,19 +24,27 @@ import (
 
 // HTTPHandler serves Server over MCP streamable HTTP: POST for requests, GET for a keepalive stream, DELETE to end a session.
 type HTTPHandler struct {
-	Server                       *Server
-	Encoder                      *auth.Encoder
-	Revocations                  *auth.RevocationList
-	AllowedHosts, AllowedOrigins []string
-	Seats                        *control.SeatTable
-	recheck                      time.Duration
-	inflight                     *inflightTable
+	Server *Server
+	// Encoder verifies bearer tokens; nil refuses every request with 503.
+	Encoder     *auth.Encoder
+	Revocations *auth.RevocationList
+
+	// AllowedHosts are the exact Host headers admitted; empty admits any.
+	AllowedHosts []string
+	// AllowedOrigins are the exact browser Origins admitted; empty admits none.
+	AllowedOrigins []string
+
+	// Seats caps the GET streams per token; nil uses control.DefaultSeatTable.
+	Seats    *control.SeatTable
+	recheck  time.Duration
+	inflight *inflightTable
 }
 
 const sseWriteTimeout = 10 * time.Second
 
 var keepaliveTicker = realKeepaliveTicker
 
+// NewHTTPHandler returns an HTTPHandler; with a nil enc it refuses every request with 503.
 func NewHTTPHandler(s *Server, enc *auth.Encoder, rl *auth.RevocationList) *HTTPHandler {
 	return &HTTPHandler{Server: s, Encoder: enc, Revocations: rl, inflight: newInflightTable()}
 }

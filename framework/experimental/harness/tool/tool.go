@@ -81,6 +81,8 @@ func ctxVal[T any](ctx context.Context, k any) (T, bool) { v, ok := ctx.Value(k)
 func WithSession(ctx context.Context, s ids.SessionID) context.Context {
 	return context.WithValue(ctx, sessionCtxKey{}, s)
 }
+
+// SessionFromContext returns the session ID set by WithSession, or false when none is attached.
 func SessionFromContext(ctx context.Context) (ids.SessionID, bool) {
 	return ctxVal[ids.SessionID](ctx, sessionCtxKey{})
 }
@@ -100,6 +102,8 @@ func SpawnDepthFromContext(ctx context.Context) int {
 func WithSpawner(ctx context.Context, s Spawner) context.Context {
 	return context.WithValue(ctx, spawnerCtxKey{}, s)
 }
+
+// SpawnerFromContext returns the Spawner attached by WithSpawner, or false when none is attached.
 func SpawnerFromContext(ctx context.Context) (Spawner, bool) {
 	return ctxVal[Spawner](ctx, spawnerCtxKey{})
 }
@@ -120,6 +124,8 @@ func Chain(base Handler, ms ...Middleware) Handler {
 func NewRegistry() *Registry {
 	return &Registry{sources: map[string]ToolSource{}, tools: map[string]toolEntry{}}
 }
+
+// Register adds src and its tools, or errors and changes nothing when the source or a tool name is taken.
 func (r *Registry) Register(ctx context.Context, src ToolSource) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -139,6 +145,8 @@ func (r *Registry) Register(ctx context.Context, src ToolSource) error {
 	r.putLocked(src.Name(), tools)
 	return nil
 }
+
+// Replace swaps a registered source's tools for tools, or errors and changes nothing when another source owns a name.
 func (r *Registry) Replace(ctx context.Context, sourceName string, tools []Tool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -159,6 +167,8 @@ func (r *Registry) putLocked(source string, tools []Tool) {
 		r.tools[t.Name()] = toolEntry{t, source}
 	}
 }
+
+// Lookup returns the named tool, or an error wrapping ErrToolUnknown.
 func (r *Registry) Lookup(name string) (Tool, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

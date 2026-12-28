@@ -20,8 +20,9 @@ const (
 
 // Example is one usage example for a tool.
 type Example struct {
-	Summary string          `json:"summary,omitempty"`
-	Input   json.RawMessage `json:"input,omitempty"`
+	Summary string `json:"summary,omitempty"`
+	// Input is the example input object; empty skips validation.
+	Input json.RawMessage `json:"input,omitempty"`
 }
 
 // GroupOption configures one tool group.

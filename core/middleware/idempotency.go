@@ -62,8 +62,10 @@ type IdempotencyConfig struct {
 	Required, FailOpen             bool
 	Principal, Tenant, Scope       func(r *http.Request) string
 	Logger                         *slog.Logger
-	MaxStoreEntries                int
-	MaxStoreEntryBytes             int64
+	// MaxStoreEntries caps the default memory store's entries; 0 means 100_000. Ignored when Store is set.
+	MaxStoreEntries int
+	// MaxStoreEntryBytes caps one cached response in the default memory store; 0 means 1 MiB. Ignored when Store is set.
+	MaxStoreEntryBytes int64
 }
 
 var headersStrippedFromReplay = map[string]struct{}{

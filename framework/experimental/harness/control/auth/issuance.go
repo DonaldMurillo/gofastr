@@ -43,11 +43,13 @@ var (
 	ErrCodeExpired  = errors.New("auth: confirmation code expired (60s window)")
 )
 
+// NewIssuer returns an Issuer; with a nil channel every Begin returns ErrNoChannel.
 func NewIssuer(enc *Encoder, channel Channel) *Issuer {
 	return &Issuer{enc: enc, channel: channel, now: time.Now, ttl: 60 * time.Second, pending: map[string]pendingMint{}}
 }
 func (i *Issuer) WithClock(now func() time.Time) *Issuer { i.now = now; return i }
 
+// Begin shows a fresh code on the channel and returns the mint ID to pass to Confirm.
 func (i *Issuer) Begin(ctx context.Context, claims Claims, desc string) (string, error) {
 	if i.channel == nil {
 		return "", ErrNoChannel
@@ -69,6 +71,7 @@ func (i *Issuer) Begin(ctx context.Context, claims Claims, desc string) (string,
 	return mintID, nil
 }
 
+// Confirm returns the token when code matches; any attempt, right or wrong, ends the mint.
 func (i *Issuer) Confirm(mintID, code string) (string, error) {
 	i.mu.Lock()
 	p, ok := i.pending[mintID]
@@ -86,6 +89,7 @@ func (i *Issuer) Confirm(mintID, code string) (string, error) {
 	return i.enc.Encode(p.claims)
 }
 
+// IssueDirect encodes claims with no confirmation, for callers already trusted in process.
 func (i *Issuer) IssueDirect(claims Claims) (string, error) { return i.enc.Encode(claims) }
 
 // PrintTTYChannel is a Channel that writes the code to W.

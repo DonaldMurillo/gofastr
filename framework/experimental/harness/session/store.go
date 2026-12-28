@@ -22,11 +22,15 @@ type PastSession struct {
 // Store is the durable session event log and tool-call ledger.
 type Store interface {
 	AppendEvent(ctx context.Context, env control.EventEnvelope) error
+	// EventsSince returns up to limit events of session with id > since, in id order.
 	EventsSince(ctx context.Context, session ids.SessionID, since uint64, limit int) ([]control.EventEnvelope, error)
+	// ListPastSessions returns one row per session, newest last-seen first; limit <= 0 is unbounded and a non-empty only filters before the limit.
 	ListPastSessions(ctx context.Context, limit int, only []ids.SessionID) ([]PastSession, error)
 	RecordToolIntent(ctx context.Context, intent ToolIntent) error
 	RecordToolOutcome(ctx context.Context, outcome ToolOutcome) error
+	// OrphanIntents returns intent rows that have no outcome row.
 	OrphanIntents(ctx context.Context, session ids.SessionID) ([]ToolIntent, error)
+	// ApplyRetention replaces the payload of events older than ttl, keeping their metadata.
 	ApplyRetention(ctx context.Context, ttl time.Duration) (rowsAffected int64, err error)
 	Close() error
 }

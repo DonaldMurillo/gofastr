@@ -14,13 +14,20 @@ import (
 // The refusals of the Go operations below; the routes answer them with
 // 400, 409, 401 and 403.
 var (
-	ErrBadEvents  = errors.New("webhookapi: events must name one or more catalog events, each once")
-	ErrLimit      = errors.New("webhookapi: the webhook limit is reached")
-	ErrNotDead    = errors.New("webhookapi: only a dead delivery can be replayed")
+	// ErrBadEvents: the events name no catalog event, one outside it, or one twice.
+	ErrBadEvents = errors.New("webhookapi: events must name one or more catalog events, each once")
+	// ErrLimit: the scope already holds Limit webhooks.
+	ErrLimit = errors.New("webhookapi: the webhook limit is reached")
+	// ErrNotDead: only a dead delivery can be replayed.
+	ErrNotDead = errors.New("webhookapi: only a dead delivery can be replayed")
+	// ErrBadOverlap: a rotation overlap below zero or above MaxOverlap.
 	ErrBadOverlap = errors.New("webhookapi: the overlap is out of range")
-	ErrSignIn     = errors.New("webhookapi: sign in to manage webhooks")
-	ErrForbidden  = errors.New("webhookapi: you may not manage these webhooks")
-	ErrNeedHTTPS  = errors.New("webhookapi: the webhook URL must start with https://")
+	// ErrSignIn: the request has no signed-in caller.
+	ErrSignIn = errors.New("webhookapi: sign in to manage webhooks")
+	// ErrForbidden: Config.Authorize refused the request.
+	ErrForbidden = errors.New("webhookapi: you may not manage these webhooks")
+	// ErrNeedHTTPS: the URL is not https and Config.AllowHTTP is off.
+	ErrNeedHTTPS = errors.New("webhookapi: the webhook URL must start with https://")
 )
 
 // Events returns the catalog users may subscribe to.

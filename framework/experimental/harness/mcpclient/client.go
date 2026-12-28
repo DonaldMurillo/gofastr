@@ -33,20 +33,26 @@ type Client struct {
 	pending map[uint64]chan response
 	closed  atomic.Bool
 }
+
+// SpawnConfig adds child environment beyond the allowlist: Env entries ("KEY=VALUE") win on a name collision, InheritEnv names host vars to copy.
 type SpawnConfig struct{ Env, InheritEnv []string }
 type ToolDescriptor struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description,omitempty"`
 	InputSchema json.RawMessage `json:"inputSchema,omitempty"`
 }
+
+// SHA256MismatchError reports a server binary whose hash is not the configured one.
 type SHA256MismatchError struct{ Path, Expected, Actual string }
 
 func (e *SHA256MismatchError) Error() string {
 	return fmt.Sprintf("mcpclient: sha256 mismatch on %s: expected %s, got %s", e.Path, e.Expected, e.Actual)
 }
 
+// ErrClosed is returned by Call after Close.
 var ErrClosed = errors.New("mcpclient: closed")
 
+// Spawn starts the server with an allowlisted environment, refuses a binary whose hash differs from a non-empty expectedSHA256, and runs the initialize handshake.
 func Spawn(ctx context.Context, cmd string, args []string, expectedSHA256 string) (*Client, error) {
 	return SpawnWithConfig(ctx, cmd, args, expectedSHA256, SpawnConfig{})
 }
@@ -117,6 +123,8 @@ func (c *Client) ListTools(ctx context.Context) ([]ToolDescriptor, error) {
 	}
 	return parsed.Tools, nil
 }
+
+// CallTool sends tools/call for name with args and returns the raw result.
 func (c *Client) CallTool(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, error) {
 	return c.Call(ctx, "tools/call", map[string]any{"name": name, "arguments": args})
 }
@@ -141,6 +149,7 @@ type rpcError struct {
 	Message string `json:"message"`
 }
 
+// Call sends a JSON-RPC request and waits for its response, ctx, or a scanner error that stops the read loop while the call is pending.
 func (c *Client) Call(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	if c.closed.Load() {
 		return nil, ErrClosed
@@ -212,6 +221,8 @@ func (c *Client) readLoop() {
 		}
 	}
 }
+
+// Close kills the child process and waits for it; later calls return nil.
 func (c *Client) Close() error {
 	if !c.closed.CompareAndSwap(false, true) {
 		return nil
@@ -242,9 +253,12 @@ type Source struct {
 	tools           []ToolDescriptor
 }
 
+// NewSource returns a Source for the server c under name; discovery ("eager" or "lazy") is recorded but not yet acted on.
 func NewSource(name, discovery string, c *Client) *Source {
 	return &Source{client: c, name: name, discovery: discovery}
 }
+
+// Name returns "mcp:" plus the server name.
 func (s *Source) Name() string { return "mcp:" + s.name }
 func (s *Source) Tools(ctx context.Context) ([]tool.Tool, error) {
 	descs, err := s.client.ListTools(ctx)

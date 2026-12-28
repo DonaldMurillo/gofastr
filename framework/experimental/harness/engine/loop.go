@@ -17,15 +17,17 @@ import (
 
 // Engine runs the agent loop for one session.
 type Engine struct {
-	Session               ids.SessionID
-	Bus                   *Bus
-	Provider              provider.Provider
-	Model                 string
-	Dispatcher            *Dispatcher
-	Middleware            []RequestMiddleware
-	History               []provider.Message
-	Tools                 []provider.ToolSchema
-	Tree                  *CancelTree
+	Session    ids.SessionID
+	Bus        *Bus
+	Provider   provider.Provider
+	Model      string
+	Dispatcher *Dispatcher
+	Middleware []RequestMiddleware
+	History    []provider.Message
+	Tools      []provider.ToolSchema
+	// Tree is the root cancellation node every turn's context derives from.
+	Tree *CancelTree
+	// OnTurnEnd, when set, runs just before TurnEnded is published.
 	OnTurnEnd             func()
 	MaxStreamBytesPerTurn int // zero means DefaultMaxStreamBytesPerTurn
 }

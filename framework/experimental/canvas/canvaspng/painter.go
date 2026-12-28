@@ -40,14 +40,19 @@ const (
 
 type (
 	Options struct {
-		Theme      style.Theme
-		Dark       bool
-		Scale      float64
+		// Theme gives color tokens their values. The zero Theme is theme.Default.
+		Theme style.Theme
+		Dark  bool
+		// Scale is how many pixels one CSS pixel gets each way. 0 is 1.
+		Scale float64
+		// Background is painted behind the drawing. "" is the theme's background, and "transparent" leaves it clear.
 		Background canvas.Color
 		Fonts      []Font
 		Image      func(src string) (image.Image, error)
 	}
 	Font struct {
+		// Family is the canvas.Family this file stands for, such as
+		// canvas.BodyFont. "" stands for every family with no file of its own.
 		Family canvas.Family
 		Weight int
 		Italic bool

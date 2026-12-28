@@ -90,6 +90,7 @@ func New[O any](host Host[O], pool *sql.DB, entities entity.Registry) *App {
 
 // Effect is one thing a row lets its function do.
 type Effect struct {
+	// "read", "write", "enqueue", "send", or "read", "create" or "update as caller"
 	Verb    string   `json:"verb"`
 	Table   string   `json:"table,omitempty"`
 	Columns []string `json:"columns,omitempty"`
@@ -109,6 +110,7 @@ func (e Effect) String() string {
 
 // Site is one function and everything it can reach.
 type Site struct {
+	// "after create", "after update", "after delete", "page", "action" or "job"
 	Kind    string   `json:"kind"`
 	Name    string   `json:"name"`
 	Func    string   `json:"func"`
@@ -181,9 +183,12 @@ func (a *App) AddTool(server *mcp.Server) error {
 
 // Change is the write an After hook runs on, decoded into T by its json tags.
 type Change[T any] struct {
-	ID   string
-	Row  T
-	Was  *T
+	ID string
+	// the row as written; after a delete, the zero T
+	Row T
+	// the row before, nil on a create
+	Was *T
+	// the state move's key, empty for any other write
 	Move string
 }
 
@@ -714,6 +719,7 @@ type Keyed interface{ Key() string }
 
 // Queue is what carries jobs; the app writes it over its own queue.
 type Queue interface {
+	// Put adds j in tx. A Key that is taken is not an error.
 	Put(ctx context.Context, tx *sql.Tx, j Queued) error
 	Run(name string, fn func(ctx context.Context, payload []byte) error)
 }

@@ -46,12 +46,18 @@ var (
 
 // Handler upgrades GET /v1/ws?session=<id>[&lastEventId=N] to a WebSocket control connection.
 type Handler struct {
-	Mux                          *multiplex.Mux
-	Encoder                      *auth.Encoder
-	Revocations                  *auth.RevocationList
-	AllowedHosts, AllowedOrigins []string
-	Seats                        *control.SeatTable
-	recheck                      time.Duration
+	Mux         *multiplex.Mux
+	Encoder     *auth.Encoder
+	Revocations *auth.RevocationList
+
+	// AllowedHosts are the exact Host headers admitted; empty admits any.
+	AllowedHosts []string
+	// AllowedOrigins are the exact browser Origins admitted; empty admits none.
+	AllowedOrigins []string
+
+	// Seats caps the sockets per token; nil uses control.DefaultSeatTable.
+	Seats   *control.SeatTable
+	recheck time.Duration
 }
 type upgradeReq struct {
 	claims  auth.Claims

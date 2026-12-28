@@ -31,9 +31,16 @@ const (
 )
 
 type CacheConfig struct {
-	BaseURL      string
-	Dir          string
-	TTL          time.Duration
+	// BaseURL is the upstream prefix where each Catalog() Track.File lives,
+	// e.g. "https://github.com/owner/repo/releases/download/radio-v1".
+	// When empty, Mount and StaticExport serve the embedded demo tracks.
+	BaseURL string
+	// Dir is the local directory where fetched MP3s are cached on disk.
+	// When empty, NewCache creates a private directory with os.MkdirTemp.
+	Dir string
+	TTL time.Duration
+	// Token is an optional bearer token sent ONLY to BaseURL's host (stripped
+	// on cross-host redirects such as GitHub's 302 to S3/Fastly).
 	Token        string
 	AllowPrivate bool
 	Client       *http.Client
@@ -66,6 +73,8 @@ type Cache struct {
 	sf           singleflight.Group
 }
 
+// NewCache builds a disk-backed upstream track cache. When cfg.BaseURL is
+// empty it returns (nil, nil), signalling local embedded-track mode.
 func NewCache(cfg CacheConfig) (*Cache, error) {
 	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
 	if base == "" {
@@ -135,6 +144,12 @@ func (c *Cache) Close() error {
 
 func (c *Cache) FS() fs.FS { return c.root.FS() }
 
+// Ensure downloads filename (which must match an entry in Catalog()) into the
+// cache root if missing or past TTL. Concurrent requests for the same track
+// share one upstream fetch with its own bounded timeout so one disconnecting
+// listener never cancels the download for other waiters; each caller still
+// stops waiting if its own ctx is canceled. If a refresh fails while a stale
+// cached copy exists, the stale copy is kept instead of failing the listener.
 func (c *Cache) Ensure(ctx context.Context, filename string) error {
 	if !isAllowedCatalogFile(filename) {
 		return os.ErrNotExist
