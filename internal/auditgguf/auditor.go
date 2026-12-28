@@ -29,24 +29,6 @@ var DefaultModelFilenames = []string{
 	DefaultQ8Filename,
 }
 
-// ReleaseModelSpec describes an installable checksummed GGUF model artifact.
-type ReleaseModelSpec struct {
-	Name        string
-	Filename    string
-	URL         string
-	SHA256      string
-	Description string
-}
-
-// DefaultReleaseModel holds the default coordinates for `gofastr audit model install`.
-var DefaultReleaseModel = ReleaseModelSpec{
-	Name:        "smollm2-360m-gofastr-audit-s1-q4_0",
-	Filename:    DefaultQ4Filename,
-	URL:         "https://github.com/DonaldMurillo/gofastr/releases/download/audit-s1-v1/gofastr-audit-s1-q4_0.gguf",
-	SHA256:      "",
-	Description: "SmolLM2-360M-Instruct fine-tuned on audit-prompt-v1 -> audit-output-v1 (hybrid Q4_0/Q8_0 GGUF)",
-}
-
 // Auditor wraps a loaded pure-Go GGUF model and implements uiaudit.NeuralAuditor.
 type Auditor struct {
 	model        *Model

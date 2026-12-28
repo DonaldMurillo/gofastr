@@ -18,15 +18,16 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
+	"github.com/DonaldMurillo/gofastr/internal/uiaudit"
 )
 
-func sitemapFixture(documents map[string]string) func(string) (a11ySitemap, error) {
-	return func(path string) (a11ySitemap, error) {
+func sitemapFixture(documents map[string]string) func(string) (uiaudit.Sitemap, error) {
+	return func(path string) (uiaudit.Sitemap, error) {
 		source, ok := documents[path]
 		if !ok {
-			return a11ySitemap{}, fmt.Errorf("%s: %w", path, errA11ySitemapMissing)
+			return uiaudit.Sitemap{}, fmt.Errorf("%s: %w", path, uiaudit.ErrSitemapMissing)
 		}
-		return readA11ySitemap(source)
+		return uiaudit.ParseSitemap([]byte(source))
 	}
 }
 
@@ -38,7 +39,7 @@ func TestA11ySitemapDiscoversURLSet(t *testing.T) {
   <url><loc> </loc></url>
   <url><loc>/docs/intro</loc></url>
 </urlset>`})
-	pages, err := discoverA11yPages(read)
+	pages, err := uiaudit.DiscoverSitemapPages(read)
 	want := []string{"/", "/about", "/docs/intro"}
 	if err != nil || !slices.Equal(pages, want) {
 		t.Fatalf("discovered %v, error %v, want %v", pages, err, want)
@@ -46,7 +47,7 @@ func TestA11ySitemapDiscoversURLSet(t *testing.T) {
 }
 
 func TestA11ySitemapFallsBackToRoot(t *testing.T) {
-	pages, err := discoverA11yPages(sitemapFixture(nil))
+	pages, err := uiaudit.DiscoverSitemapPages(sitemapFixture(nil))
 	if err != nil || !slices.Equal(pages, []string{"/"}) {
 		t.Fatalf(`expected ["/"], got %v, error %v`, pages, err)
 	}
@@ -55,10 +56,10 @@ func TestA11ySitemapFallsBackToRoot(t *testing.T) {
 func TestA11ySitemapRootFailuresFailDiscovery(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		read func(string) (a11ySitemap, error)
+		read func(string) (uiaudit.Sitemap, error)
 	}{
-		{"unavailable", func(string) (a11ySitemap, error) {
-			return a11ySitemap{}, fmt.Errorf("HTTP 503")
+		{"unavailable", func(string) (uiaudit.Sitemap, error) {
+			return uiaudit.Sitemap{}, fmt.Errorf("HTTP 503")
 		}},
 		{"malformed", sitemapFixture(map[string]string{"/sitemap.xml": "<urlset>"})},
 		{"wrong document", sitemapFixture(map[string]string{"/sitemap.xml": "<html/>"})},
@@ -71,7 +72,7 @@ func TestA11ySitemapRootFailuresFailDiscovery(t *testing.T) {
 		})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			pages, err := discoverA11yPages(tc.read)
+			pages, err := uiaudit.DiscoverSitemapPages(tc.read)
 			if len(pages) != 0 || err == nil || !strings.Contains(err.Error(), "/sitemap.xml") {
 				t.Fatalf("discovered %v, error %v, want a failure naming the root sitemap", pages, err)
 			}
@@ -83,14 +84,14 @@ func TestA11ySitemapRejectsNonPageLocations(t *testing.T) {
 	for _, loc := range []string{"#help", "mailto:docs@example.test", "ftp://example.test/docs", "https:/missing-host", "//example.test/docs", "relative/path"} {
 		t.Run(loc, func(t *testing.T) {
 			urlSet := "<urlset><url><loc>" + loc + "</loc></url></urlset>"
-			for _, read := range []func(string) (a11ySitemap, error){
+			for _, read := range []func(string) (uiaudit.Sitemap, error){
 				sitemapFixture(map[string]string{"/sitemap.xml": urlSet}),
 				sitemapFixture(map[string]string{
 					"/sitemap.xml": "<sitemapindex><sitemap><loc>/part.xml</loc></sitemap></sitemapindex>",
 					"/part.xml":    urlSet,
 				}),
 			} {
-				pages, err := discoverA11yPages(read)
+				pages, err := uiaudit.DiscoverSitemapPages(read)
 				if len(pages) != 0 || err == nil || !strings.Contains(err.Error(), "no page URLs found") {
 					t.Errorf("discovered %v, error %v, want no page URLs", pages, err)
 				}
@@ -110,7 +111,7 @@ func TestA11ySitemapIndexDoesNotScanPartURLs(t *testing.T) {
 		"/sitemap/2.xml": `<urlset><url><loc>https://example.com/about</loc></url>
 <url><loc>/docs/intro</loc></url></urlset>`,
 	})
-	pages, err := discoverA11yPages(read)
+	pages, err := uiaudit.DiscoverSitemapPages(read)
 	if err != nil || !slices.Equal(pages, []string{"/", "/about", "/docs/intro"}) {
 		t.Fatalf("got %v, error %v, want unique application pages from both parts", pages, err)
 	}
@@ -120,7 +121,7 @@ func TestA11ySitemapMissingPartFailsDiscovery(t *testing.T) {
 	read := sitemapFixture(map[string]string{
 		"/sitemap.xml": `<sitemapindex><sitemap><loc>/sitemap/1.xml</loc></sitemap></sitemapindex>`,
 	})
-	pages, err := discoverA11yPages(read)
+	pages, err := uiaudit.DiscoverSitemapPages(read)
 	if len(pages) != 0 || err == nil || !strings.Contains(err.Error(), "/sitemap/1.xml") {
 		t.Fatalf("discovered %v, error %v, want a failure naming the missing part", pages, err)
 	}
@@ -227,7 +228,7 @@ func TestA11ySitemapReadsAnotherOriginAsALocalPath(t *testing.T) {
 		"/sitemap.xml":   `<sitemapindex><sitemap><loc>https://myapp.example/sitemap/1.xml</loc></sitemap></sitemapindex>`,
 		"/sitemap/1.xml": `<urlset><url><loc>https://myapp.example/pricing</loc></url><url><loc>https://myapp.example/</loc></url></urlset>`,
 	})
-	pages, err := discoverA11yPages(read)
+	pages, err := uiaudit.DiscoverSitemapPages(read)
 	if want := []string{"/pricing", "/"}; err != nil || !slices.Equal(pages, want) {
 		t.Fatalf("discovered %v, error %v, want %v read on the --url origin", pages, err, want)
 	}
@@ -438,7 +439,7 @@ func TestA11ySitemapIndexReadsEachPartOnce(t *testing.T) {
 		"/s/1.xml":       `<urlset><url><loc>/a</loc></url></urlset>`,
 		"/sitemap/x.xml": `<urlset/>`,
 	})
-	pages, err := discoverA11yPages(func(path string) (a11ySitemap, error) {
+	pages, err := uiaudit.DiscoverSitemapPages(func(path string) (uiaudit.Sitemap, error) {
 		reads[path]++
 		return inner(path)
 	})
@@ -452,8 +453,8 @@ func TestA11ySitemapPartMustBeAURLSet(t *testing.T) {
 		"/sitemap.xml": `<sitemapindex><sitemap><loc>/s/1.xml</loc></sitemap></sitemapindex>`,
 		"/s/1.xml":     `<sitemapindex><sitemap><loc>/s/2.xml</loc></sitemap></sitemapindex>`,
 	})
-	if pages, err := discoverA11yPages(read); err == nil || !strings.Contains(err.Error(), "expected a URL set") {
-		t.Fatalf("discoverA11yPages = %v, %v; want a nested index refused", pages, err)
+	if pages, err := uiaudit.DiscoverSitemapPages(read); err == nil || !strings.Contains(err.Error(), "expected a URL set") {
+		t.Fatalf("DiscoverSitemapPages = %v, %v; want a nested index refused", pages, err)
 	}
 }
 
@@ -539,7 +540,7 @@ func TestAuditA11yURLCountsRedirectsAsUnreachable(t *testing.T) {
 		fmt.Fprint(w, page)
 	}))
 	defer moved.Close()
-	if _, err := auditA11yURL(moved.URL, nil, a11yCredentials{}); err == nil || errors.Is(err, errA11ySitemapMissing) {
+	if _, err := auditA11yURL(moved.URL, nil, a11yCredentials{}); err == nil || errors.Is(err, uiaudit.ErrSitemapMissing) {
 		t.Fatalf("a redirected sitemap = %v, want discovery to fail", err)
 	}
 }

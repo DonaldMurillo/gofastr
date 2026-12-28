@@ -153,6 +153,11 @@ func runAuditTasteLabel(args []string) {
 	if betterPath == "" || worsePath == "" {
 		auditFail(2, "audit taste label: both --better and --worse are required")
 	}
+	schemes, err := parseSchemeList([]string{scheme})
+	if err != nil {
+		auditFail(2, "audit taste label (--scheme): %v", err)
+	}
+	scheme = schemes[0]
 
 	betterVec, err := extractTasteVectorFromInput(betterPath, scheme)
 	if err != nil {

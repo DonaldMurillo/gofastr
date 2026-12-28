@@ -907,6 +907,7 @@ func buildTasteFindings(snap *PageSnapshot, profile *TasteProfile, assessment *T
 			SourceFile:     snap.Context.SourceFile,
 			Summary:        sig.Summary,
 			Evidence:       fmt.Sprintf("profile=%s metric=%s measured=%.3f target=%s (taste_score=%.1f/100)", profile.Name, sig.Metric, sig.Measured, sig.TargetBand, assessment.Score),
+			Measured:       &Measurement{Metric: sig.Metric, Size: -sig.Contribution},
 			FixHint:        sig.FixHint,
 			Stage:          StageTasteEngine,
 			Confidence:     assessment.Confidence,

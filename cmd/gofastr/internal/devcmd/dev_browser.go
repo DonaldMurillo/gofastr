@@ -356,7 +356,14 @@ func (b *devBridge) browserAuditUI(ctx context.Context, params map[string]any) (
 	if err != nil {
 		return nil, err
 	}
+	// The tool takes no LLM arguments, so a prompt rule runs on the one the
+	// environment names, as gofastr audit ui does without its flags.
+	var byoLLM uiaudit.NeuralAuditor
+	if llm := uiaudit.ResolveLLMConfig("", "", "", "", false); llm.Enabled() && llm.Validate() == nil {
+		byoLLM = uiaudit.NewBYOLLMAuditor(llm)
+	}
 	graph, err := uiaudit.Run(ctx, uiaudit.RunConfig{
+		BYOLLM: byoLLM,
 		Introspection: uiaudit.IntrospectionOptions{
 			BaseURL:    devstate.URL(s.Addr),
 			ProjectDir: root,
