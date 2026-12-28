@@ -39,6 +39,7 @@ func checkHTML(t *testing.T, got string, has, lacks []string) {
 }
 
 func TestRender(t *testing.T) {
+	t.Parallel()
 	cfg := two()
 	cfg.Nodes[1].X, cfg.Class, cfg.ExtraAttrs = -9000, "mine", html.Attrs{"data-x": "y", "data-fui-board": "no", "id": "no"}
 	checkHTML(t, string(Render(cfg)), []string{
@@ -54,6 +55,7 @@ func TestRender(t *testing.T) {
 }
 
 func TestRefusals(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		change func(*Config)
 		want   string
@@ -113,6 +115,7 @@ func checkRequest[T comparable](t *testing.T, fn func(*http.Request) (T, error),
 }
 
 func TestMoved(t *testing.T) {
+	t.Parallel()
 	checkRequest(t, Moved, map[string]struct {
 		method, body string
 		want         Move
@@ -128,6 +131,7 @@ func TestMoved(t *testing.T) {
 }
 
 func TestConnected(t *testing.T) {
+	t.Parallel()
 	w := Wire{From: "1", Out: "yes", To: "2", In: "in"}
 	checkRequest(t, Connected, map[string]struct {
 		method, body string
@@ -139,6 +143,7 @@ func TestConnected(t *testing.T) {
 }
 
 func TestABodyFollowsItsTitle(t *testing.T) {
+	t.Parallel()
 	cfg := two()
 	cfg.Nodes[0].Icon, cfg.Nodes[0].Body = "<svg></svg>", render.HTML("<em>body</em>")
 	got := string(Render(cfg))
