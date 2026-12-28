@@ -162,7 +162,7 @@ func TestLegacyKeysStayReachable(t *testing.T)            { localSuite().LegacyK
 func caseSensitiveTempDir(t *testing.T) string {
 	t.Helper()
 	base := t.TempDir()
-	_ = os.WriteFile(filepath.Join(base, "probe-A"), nil, 0o600)
+	mustOK(t, os.WriteFile(filepath.Join(base, "probe-A"), nil, 0o600))
 	if _, err := os.Stat(filepath.Join(base, "probe-a")); err == nil {
 		t.Skip("filesystem folds case")
 	}
@@ -326,7 +326,7 @@ func TestSaveFollowsAReplacedBase(t *testing.T) {
 func TestReadsAndDeletesFollowAReplacedBase(t *testing.T) {
 	ctx := context.Background()
 	store, base := swapBase(t, replaceBase)
-	_ = os.WriteFile(filepath.Join(base, "here.txt"), []byte("here"), 0o600)
+	mustOK(t, os.WriteFile(filepath.Join(base, "here.txt"), []byte("here"), 0o600))
 	if ok, err := store.Exists(ctx, "here.txt"); err != nil || !ok {
 		t.Errorf("Exists(here) = %v %v", ok, err)
 	}
@@ -358,7 +358,7 @@ func TestReplacedBaseNeverFollowsAPlantedLink(t *testing.T) {
 		}
 		planted = true
 		moveAway(t, base)
-		_ = os.Symlink(outside, base)
+		mustOK(t, os.Symlink(outside, base))
 	}
 	t.Cleanup(func() { localseam.AfterResolve = nil })
 	_ = store.Save(context.Background(), "new.txt", strings.NewReader("ESCAPED"))
@@ -489,7 +489,7 @@ func TestSweepSaveCanceledAfterCopyKeepsObject(t *testing.T) {
 
 func TestSweepFoldWalkErrorNamesNoRoot(t *testing.T) {
 	base := t.TempDir()
-	_ = os.WriteFile(base+"/file.txt", []byte("x"), 0o600)
+	mustOK(t, os.WriteFile(base+"/file.txt", []byte("x"), 0o600))
 	err := RefuseFoldedKey("file.txt/child", "", base, nil)
 	if err == nil {
 		if runtime.GOOS == "windows" {
@@ -567,10 +567,10 @@ func TestServeHandlerBlocksTraversal(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	baseDir, secretDir := filepath.Join(root, "uploads"), filepath.Join(root, "secrets")
-	_ = os.MkdirAll(baseDir, 0o750)
-	_ = os.MkdirAll(secretDir, 0o750)
+	mustOK(t, os.MkdirAll(baseDir, 0o750))
+	mustOK(t, os.MkdirAll(secretDir, 0o750))
 	secret := "TRAVERSAL_SECRET_" + filepath.Base(root)
-	_ = os.WriteFile(filepath.Join(secretDir, "secret.txt"), []byte(secret), 0o600)
+	mustOK(t, os.WriteFile(filepath.Join(secretDir, "secret.txt"), []byte(secret), 0o600))
 	storage := newTestLocalStorage(t, baseDir)
 	saveKey(t, storage, "users/avatar/a.png", "png-body")
 	for _, key := range []string{"../secrets/secret.txt", "..\\secrets\\secret.txt", "..%2f..%2fsecrets/secret.txt", "/etc/passwd"} {
@@ -654,7 +654,7 @@ func TestServeHandlerAdvertisesAcceptRanges(t *testing.T) {
 
 func TestRangeServingKeepsScriptableGuard(t *testing.T) {
 	dir := t.TempDir()
-	_ = os.WriteFile(filepath.Join(dir, "x.svg"), []byte("<svg onload=alert(1)>"), 0o600)
+	mustOK(t, os.WriteFile(filepath.Join(dir, "x.svg"), []byte("<svg onload=alert(1)>"), 0o600))
 	rec := httptest.NewRecorder()
 	ServeHandler(newTestLocalStorage(t, dir)).ServeHTTP(rec, httptest.NewRequest("GET", "/x.svg", nil))
 	if rec.Header().Get("Content-Type") != "application/octet-stream" || rec.Header().Get("Content-Disposition") != "attachment" || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
@@ -674,7 +674,7 @@ func TestServeHandlerFallsBackWithoutRangeGetter(t *testing.T) {
 
 func TestLocalStorageImplementsRangeGetter(t *testing.T) {
 	dir := t.TempDir()
-	_ = os.WriteFile(filepath.Join(dir, "f.bin"), []byte("0123456789"), 0o600)
+	mustOK(t, os.WriteFile(filepath.Join(dir, "f.bin"), []byte("0123456789"), 0o600))
 	var s Storage = newTestLocalStorage(t, dir)
 	rg, ok := s.(RangeGetter)
 	if !ok {
@@ -1357,7 +1357,7 @@ func TestUploadBypass_SVGPayloads(t *testing.T) {
 				t.Fatal(err)
 			}
 			_ = ValidateMIME(strings.NewReader(tc.body), []string{"image/png"})
-			_ = newTestLocalStorage(t, t.TempDir()).Save(context.Background(), "test.svg", strings.NewReader(tc.body))
+			mustOK(t, newTestLocalStorage(t, t.TempDir()).Save(context.Background(), "test.svg", strings.NewReader(tc.body)))
 		})
 	}
 }
@@ -1578,4 +1578,11 @@ func FuzzSanitizeFilename(f *testing.F) {
 func TestMain(m *testing.M) {
 	fmt.Println("running upload tests")
 	os.Exit(m.Run())
+}
+
+func mustOK(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
 }

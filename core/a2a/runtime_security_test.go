@@ -154,7 +154,7 @@ func TestWorkingSkipsRepeatedWrites(t *testing.T) {
 func TestSilentTaskChangesPersist(t *testing.T) {
 	h := newHarness(t, nil)
 	r := rec("alice", "task", string(TaskStateWorking), t0)
-	_ = h.srv.store.CreateTask(context.Background(), r)
+	mustOK(t, h.srv.store.CreateTask(context.Background(), r))
 	runner := newTaskRun(h.srv, r, nil, nil, "alice")
 	if err := runner.mutate(func(task *Task) (*StreamResponse, error) { task.Metadata["progress"] = "changed"; return nil, nil }); err != nil {
 		t.Fatal(err)
@@ -550,5 +550,12 @@ func TestPushClientPanicContained(t *testing.T) {
 	}
 	if task := h.send("alice"); task.Status.State != TaskStateCompleted {
 		t.Fatalf("post-panic=%s", task.Status.State)
+	}
+}
+
+func mustOK(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

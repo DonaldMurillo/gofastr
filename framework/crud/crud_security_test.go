@@ -386,7 +386,7 @@ func TestOpenReadGatedWrite_AnonymousDeleteDenied(t *testing.T) {
 func TestOpenReadGatedWrite_AnonymousCreateDeniedWithPolicyInstalled(t *testing.T) {
 	ch, dbc := w2OpenReadGatedWrite(t)
 	policy := access.NewRolePolicy()
-	_ = policy.Grant("admin", access.Wildcard)
+	mustNoErr(t, policy.Grant("admin", access.Wildcard))
 	rec := doHTTP(t, ch.Create(), http.MethodPost, "/api/posts", `{"title":"anon"}`,
 		withCtx(func(ctx context.Context) context.Context {
 			return access.WithRoles(access.WithPolicy(ctx, policy), nil)

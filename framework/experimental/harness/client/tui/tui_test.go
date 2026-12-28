@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -662,7 +663,7 @@ func TestTextDeltaWithEmbeddedNewlines(t *testing.T) {
 			t.Errorf("scrollback[%d] has CR/LF: %q", i, line)
 		}
 	}
-	if len(tui.scrollback) == 0 || !strings.HasPrefix(tui.scrollback[0], "← ") || !hasLine(tui.scrollback, "## Scaffolding") {
+	if len(tui.scrollback) == 0 || !strings.HasPrefix(tui.scrollback[0], "← ") || !slices.ContainsFunc(tui.scrollback, func(line string) bool { return strings.TrimSpace(line) == "## Scaffolding" }) {
 		t.Errorf("multiline text delta mismatch: %v", tui.scrollback)
 	}
 }

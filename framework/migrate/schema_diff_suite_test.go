@@ -265,7 +265,7 @@ func TestSweepDiffRepeatedRoutineKeepsLastBody(t *testing.T) {
 func TestSweepDiffNextVersionIsPastTheHighest(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"10_b.sql", "9_a.sql"} {
-		_ = os.WriteFile(filepath.Join(dir, name), []byte("-- +migrate Up\n"), 0o644)
+		mustOK(t, os.WriteFile(filepath.Join(dir, name), []byte("-- +migrate Up\n"), 0o644))
 	}
 	if v := nextMigrationVersion(dir); v != 11 {
 		t.Fatalf("next version = %d, want 11", v)
@@ -312,7 +312,7 @@ func TestSweepDiffSharedKeyChangeStaysIrreversible(t *testing.T) {
 func TestSweepDiffReconcileNeedsTheSameDown(t *testing.T) {
 	dir := t.TempDir()
 	plan, up, _ := sweepPending(t)
-	_ = os.WriteFile(filepath.Join(dir, "0001_old.sql"), []byte(renderMigrationFile(1, "old", up, "SELECT 'another down'")), 0o644)
+	mustOK(t, os.WriteFile(filepath.Join(dir, "0001_old.sql"), []byte(renderMigrationFile(1, "old", up, "SELECT 'another down'")), 0o644))
 	if path, err := GenerateMigrationFile(plan, "next", MigrationFileOptions{MigrationsDir: dir, Dialect: DialectSQLite}); err != nil || path == "" {
 		t.Fatalf("different Down taken as same delta: path=%q err=%v", path, err)
 	}
@@ -321,8 +321,8 @@ func TestSweepDiffReconcileNeedsTheSameDown(t *testing.T) {
 func TestSweepDiffReconcileReadsTheHighestVersion(t *testing.T) {
 	dir := t.TempDir()
 	plan, up, down := sweepPending(t)
-	_ = os.WriteFile(filepath.Join(dir, "9_same.sql"), []byte(renderMigrationFile(9, "same", up, down)), 0o644)
-	_ = os.WriteFile(filepath.Join(dir, "10_other.sql"), []byte(renderMigrationFile(10, "other", "SELECT 1;", "")), 0o644)
+	mustOK(t, os.WriteFile(filepath.Join(dir, "9_same.sql"), []byte(renderMigrationFile(9, "same", up, down)), 0o644))
+	mustOK(t, os.WriteFile(filepath.Join(dir, "10_other.sql"), []byte(renderMigrationFile(10, "other", "SELECT 1;", "")), 0o644))
 	if path, err := GenerateMigrationFile(plan, "next", MigrationFileOptions{MigrationsDir: dir, Dialect: DialectSQLite}); err != nil || filepath.Base(path) != "0011_next.sql" {
 		t.Fatalf("wrote %q (%v), want 0011_next.sql", path, err)
 	}

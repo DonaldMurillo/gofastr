@@ -79,7 +79,7 @@ func TestGetMissing(t *testing.T) {
 }
 func TestRoundTripAcrossInstances(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "creds.enc")
-	_ = openStore(t, path, testKey).Put("zai", "default", "z-secret")
+	mustOK(t, openStore(t, path, testKey).Put("zai", "default", "z-secret"))
 	assertGet(t, openStore(t, path, testKey), "zai", "default", "z-secret")
 }
 func TestWrongKeyFailsDecrypt(t *testing.T) {
@@ -105,8 +105,8 @@ func TestList(t *testing.T) {
 }
 func TestDelimiterComponentsDoNotCollide(t *testing.T) {
 	s, first, second := newStore(t), Entry{"provider|account", "tail"}, Entry{"provider", "account|tail"}
-	_ = s.Put(first.Provider, first.Account, "first-secret")
-	_ = s.Put(second.Provider, second.Account, "second-secret")
+	mustOK(t, s.Put(first.Provider, first.Account, "first-secret"))
+	mustOK(t, s.Put(second.Provider, second.Account, "second-secret"))
 	assertGet(t, s, first.Provider, first.Account, "first-secret")
 	assertGet(t, s, second.Provider, second.Account, "second-secret")
 	assertListSet(t, s, first, second)
@@ -117,7 +117,7 @@ func TestLegacyCredentialKeysRemainReadableAndMigrateOnWrite(t *testing.T) {
 	s := newStore(t)
 	seedLegacy(t, s, map[string]string{"openrouter|default": "legacy-secret"})
 	assertGet(t, s, "openrouter", "default", "legacy-secret")
-	_ = s.Put("openrouter", "default", "new-secret")
+	mustOK(t, s.Put("openrouter", "default", "new-secret"))
 	assertGet(t, s, "openrouter", "default", "new-secret")
 	if _, exists := s.data.Entries["openrouter|default"]; exists {
 		t.Fatal("legacy key remained")
@@ -132,7 +132,7 @@ func TestAmbiguousLegacyKeyNeedsReentry(t *testing.T) {
 		}
 	}
 	assertListSet(t, s, Entry{"p|a", "b"}, Entry{"p", "a|b"})
-	_ = s.Put("p|a", "b", "reentered")
+	mustOK(t, s.Put("p|a", "b", "reentered"))
 	assertGet(t, s, "p|a", "b", "reentered")
 	if _, err := s.Get("p", "a|b"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("other err = %v", err)
@@ -163,7 +163,7 @@ func TestMachineKey(t *testing.T) {
 }
 func TestLoadFailureNotLatched(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "creds.enc")
-	_ = openStore(t, path, testKey).Put("zai", "default", "secret")
+	mustOK(t, openStore(t, path, testKey).Put("zai", "default", "secret"))
 	bad := openStore(t, path, testWrongKey)
 	if _, err := bad.Get("zai", "default"); err == nil {
 		t.Fatal("first Get succeeded")
@@ -200,7 +200,7 @@ func TestDirKeySaltIsOwnerOnly(t *testing.T) {
 		t.Skip("POSIX modes")
 	}
 	dir := t.TempDir()
-	_ = os.WriteFile(filepath.Join(dir, "salt"), []byte("short"), 0o644)
+	mustOK(t, os.WriteFile(filepath.Join(dir, "salt"), []byte("short"), 0o644))
 	if _, err := DirKey(dir, nil, "pass"); err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestDirKeySaltIsOwnerOnly(t *testing.T) {
 func TestStoreFileIsReplacedWhole(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "creds.enc")
 	s := openStore(t, path, testKey)
-	_ = s.Put("zai", "default", "one")
+	mustOK(t, s.Put("zai", "default", "one"))
 	filepermtest.AssertReplacesWhole(t, path, func() error { return s.Put("zai", "default", "two") })
 	filepermtest.AssertOwnerOnly(t, path, 0o600)
 }
@@ -220,7 +220,7 @@ func TestSweepStoreFileIsOwnerOnlyCiphertext(t *testing.T) {
 	if _, err := NewEncryptedFileStore(path, make([]byte, 31)); err == nil {
 		t.Fatal("31-byte key accepted")
 	}
-	_ = openStore(t, path, testKey).Put("zai", "default", "plain-secret")
+	mustOK(t, openStore(t, path, testKey).Put("zai", "default", "plain-secret"))
 	filepermtest.AssertOwnerOnly(t, path, 0o600)
 	if raw, err := os.ReadFile(path); err != nil || strings.Contains(string(raw), "plain-secret") {
 		t.Fatalf("plaintext leak: %v", err)
@@ -237,5 +237,12 @@ func TestSweepKeyDerivationIsStable(t *testing.T) {
 	if hex.EncodeToString(MachineKey("host-a", []byte("aux"))) != "b1439339fd4d73c280e309e67004cf301f2fed9e69fedd6ea380e65e441a26ab" ||
 		hex.EncodeToString(DeriveKey([]byte("pass"), []byte("salt"))) != "bda23529b56a51a4289dd0fae622d6dcbd4c15316dd3f4b12846dbb57f7c9b1b" {
 		t.Error("key derivation drifted")
+	}
+}
+
+func mustOK(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

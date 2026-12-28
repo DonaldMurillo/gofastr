@@ -38,7 +38,7 @@ func TestParseFile(t *testing.T) {
 func TestParseRefusesSymlinkedSKILLmd(t *testing.T) {
 	dir, outside := t.TempDir(), t.TempDir()
 	target := filepath.Join(outside, "SKILL.md")
-	_ = os.WriteFile(target, []byte("---\nname: x\ndescription: outside\n---\n\nOUTSIDE"), 0o644)
+	mustOK(t, os.WriteFile(target, []byte("---\nname: x\ndescription: outside\n---\n\nOUTSIDE"), 0o644))
 	path := filepath.Join(dir, "SKILL.md")
 	if err := os.Symlink(target, path); err != nil {
 		t.Skip(err)
@@ -49,7 +49,7 @@ func TestParseRefusesSymlinkedSKILLmd(t *testing.T) {
 }
 func TestParseFollowsALinkInsideTheDirectory(t *testing.T) {
 	dir := t.TempDir()
-	_ = os.WriteFile(filepath.Join(dir, "other.md"), []byte("---\nname: x\ndescription: inside\n---\n\nINSIDE"), 0o644)
+	mustOK(t, os.WriteFile(filepath.Join(dir, "other.md"), []byte("---\nname: x\ndescription: inside\n---\n\nINSIDE"), 0o644))
 	path := filepath.Join(dir, "SKILL.md")
 	if err := os.Symlink("other.md", path); err != nil {
 		t.Skip(err)
@@ -72,5 +72,12 @@ func TestParseBytesEnforcesSpecLimits(t *testing.T) {
 	}
 	if _, err := ParseBytes(doc(strings.Repeat("a", 64), strings.Repeat("d", 1024))); err != nil {
 		t.Errorf("limits inclusive: %v", err)
+	}
+}
+
+func mustOK(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

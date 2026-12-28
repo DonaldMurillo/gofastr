@@ -33,11 +33,11 @@ func runGrepBounded(t *testing.T, args map[string]any) *tool.ToolResult {
 
 func TestGrepSkipsFIFO(t *testing.T) {
 	dir := t.TempDir()
-	_ = os.WriteFile(filepath.Join(dir, "a.txt"), []byte("needle\n"), 0o600)
+	mustOK(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("needle\n"), 0o600))
 	if err := syscall.Mkfifo(filepath.Join(dir, "pipe"), 0o600); err != nil {
 		t.Skip("mkfifo:", err)
 	}
-	_ = os.Symlink(filepath.Join(dir, "pipe"), filepath.Join(dir, "link"))
+	mustOK(t, os.Symlink(filepath.Join(dir, "pipe"), filepath.Join(dir, "link")))
 	if res := runGrepBounded(t, map[string]any{"pattern": "needle", "path": dir}); res == nil || !strings.Contains(res.Content[0].Text, "a.txt:1: needle") {
 		t.Fatalf("result = %+v", res)
 	}

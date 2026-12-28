@@ -305,7 +305,7 @@ func TestLocalStoragePathTraversalBlocked(t *testing.T) {
 	dir := t.TempDir()
 	ls, ctx := newTestLocalStorage(t, dir), context.Background()
 	sentinel := filepath.Join(filepath.Dir(dir), "gofastr-storage-traversal-test")
-	_ = os.WriteFile(sentinel, []byte("secret"), 0o644)
+	mustNoErr(t, os.WriteFile(sentinel, []byte("secret"), 0o644))
 	defer os.Remove(sentinel)
 
 	for _, key := range []string{
@@ -377,8 +377,8 @@ func TestMemoryStorageSaveGetDeleteRoundTrip(t *testing.T) {
 
 func TestMemoryStorageOverwrite(t *testing.T) {
 	ms, ctx := NewMemoryStorage(), context.Background()
-	_ = ms.Save(ctx, "overwrite.txt", bytes.NewReader([]byte("v1")))
-	_ = ms.Save(ctx, "overwrite.txt", bytes.NewReader([]byte("v2")))
+	mustNoErr(t, ms.Save(ctx, "overwrite.txt", bytes.NewReader([]byte("v1"))))
+	mustNoErr(t, ms.Save(ctx, "overwrite.txt", bytes.NewReader([]byte("v2"))))
 	mustIf(t, string(readAllKey(t, ms, "overwrite.txt")) != "v2", "expected overwritten content")
 }
 
@@ -426,7 +426,7 @@ func TestMemoryStorageCancellationPreservesObjects(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	m := NewMemoryStorage()
-	_ = m.Save(context.Background(), "a", strings.NewReader("old"))
+	mustNoErr(t, m.Save(context.Background(), "a", strings.NewReader("old")))
 	for name, op := range keyOps(ctx, m) {
 		mustLogIf(t, !errors.Is(op("a"), context.Canceled), "%s: want context.Canceled", name)
 	}
