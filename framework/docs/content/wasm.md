@@ -64,7 +64,7 @@ python3 -m http.server --directory dist/browser 8090   # then open http://localh
 `dist/browser` holds `index.html`, `404.html`, `sw.js` and the two WebAssembly files. Upload them to any static host. A later build replaces them. With `-o` naming another directory, the build stops before it starts when one of those files is there and no build wrote it.
 
 - **Origin:** serve the files from the root of their own `https` origin, or from `localhost`. A service worker answers every request of that origin, so a subpath such as `/shop/` does not work.
-- **First visit:** the page says the app is starting while it downloads. `examples/teamwork` is a download of about 14 MB. Opening a deep link first needs a host that answers unknown paths with `404.html`, as GitHub Pages, Cloudflare Pages and Netlify do.
+- **First visit:** the page says the app is starting while it downloads. `examples/teamwork` is a download of about 10 MB. Opening a deep link first needs a host that answers unknown paths with `404.html`, as GitHub Pages, Cloudflare Pages and Netlify do.
 - **Content-Security-Policy:** most static hosts send none. If yours does, it has to allow the start page's inline script and style and the compiling of WebAssembly, or the page stays on "Starting the app". A GoFastr server's default policy blocks all three, so to serve the files from one, set this on it:
 
 ```go
@@ -149,7 +149,7 @@ npx wrangler deploy
 - **Deploys:** an app in use can keep running the old version for up to 5 minutes, Cloudflare's default. To switch at once, use `npx wrangler deploy --durable-objects-code-update-mode immediate` ([code updates](https://developers.cloudflare.com/durable-objects/deployments/durable-objects-code-updates/)).
 - **Logs:** how a line on stderr starts decides its level. A line that starts the way `slog`'s JSON or text handler writes a record, or its default handler with `log`'s standard flags, gets the level it names. Any other line is logged as an error, such as a panic, the later lines of a message with line breaks, or a record whose time or first fields `ReplaceAttr` writes in another form.
 - **One object runs the app.** Every request goes to one place in Cloudflare's network, and one process answers it. It does not run a copy near each visitor.
-- **Size:** Cloudflare accepts a Worker of up to 64 MiB before compression and gives it 128 MB of memory ([limits](https://developers.cloudflare.com/workers/platform/limits/)). The build stops when the app is larger. `examples/teamwork` is 58 MiB.
+- **Size:** Cloudflare accepts a Worker of up to 64 MiB before compression and gives it 128 MB of memory ([limits](https://developers.cloudflare.com/workers/platform/limits/)). The build stops when the app is larger. The Worker for `examples/teamwork` is 40 MiB, of which the app is 39.
 - **Sleep:** Cloudflare drops an idle object from memory and the next request starts the app again. [Cron](cron.md) jobs and [queue](queue.md) workers stop while it sleeps. To keep a schedule, add a cron trigger to `wrangler.jsonc`; each run wakes the app:
 
 ```jsonc
