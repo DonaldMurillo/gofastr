@@ -8,7 +8,7 @@
   const needs = (document.currentScript?.getAttribute('data-cui-visitor') || '').split(' ');
   const host = window.__gofastr_transport;
   const send = (input, init) => (typeof host == 'function' ? host(input, init) : fetch(input, init));
-  const meta = (name) => document.querySelector('meta[name="' + name + '"]');
+  const meta = (name) => document.querySelector('meta[name="' + CSS.escape(name) + '"]');
 
   let asked = null;
   const visitor = () => asked ||= send('/__gofastr/visitor', { cache: 'no-store', credentials: 'same-origin' })
