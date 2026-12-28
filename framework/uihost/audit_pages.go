@@ -1,0 +1,69 @@
+package uihost
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/framework/dev"
+)
+
+// handleAuditPages lists concrete public screens even if WithSitemap is
+// missing or deliberately excludes them. Never use the caller's session.
+func (ds *UIHost) handleAuditPages(w http.ResponseWriter, r *http.Request) {
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	if !dev.Enabled() || !net.ParseIP(host).IsLoopback() {
+		http.NotFound(w, r)
+		return
+	}
+	pages := []string{}
+	unexpanded := 0
+	for _, route := range ds.App.Routes() {
+		if route.RedirectTo != "" {
+			continue
+		}
+		locales := []string{""}
+		if ds.pathLocales != nil {
+			locales = ds.pathLocales.All()
+		}
+		expanded := false
+		for _, tag := range locales {
+			ctx := context.Background()
+			if ds.pathLocales != nil {
+				ctx = sitemapLocaleContext(*ds.pathLocales, tag)
+			}
+			for _, path := range expandRouteForSitemap(ctx, ds.App, route.Path) {
+				expanded = true
+				if !ds.sitemapPublic(ctx, path) {
+					continue
+				}
+				if ds.pathLocales != nil {
+					path = ds.pathLocales.Path(tag, path)
+				}
+				pages = append(pages, app.EscapeRoutePath(path))
+			}
+		}
+		if !expanded {
+			unexpanded++
+		}
+	}
+	// The public sitemap may live under a deployment prefix even when
+	// the local preview serves every route from /.
+	var basePath string
+	if cfg := ds.sitemapConfig; cfg != nil {
+		if u, err := url.Parse(cfg.BaseURL); err == nil {
+			basePath = strings.TrimRight(u.EscapedPath(), "/")
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(struct {
+		Pages      []string `json:"pages"`
+		Unexpanded int      `json:"unexpanded"`
+		BasePath   string   `json:"basePath,omitempty"`
+	}{pages, unexpanded, basePath})
+}

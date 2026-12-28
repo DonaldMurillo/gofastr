@@ -4106,6 +4106,11 @@ func (ds *UIHost) Mount(r *router.Router) {
 		ds.mountPageLLMMD(r)
 	}
 
+	// Local browser audits need an inventory independent of sitemap omissions.
+	if dev.Enabled() && ds.App != nil {
+		r.Get("/__gofastr/audit/pages", http.HandlerFunc(ds.handleAuditPages))
+	}
+
 	// SEO endpoints: only mounted when WithSitemap / WithRobots
 	// were passed, so apps that don't opt in don't accidentally
 	// expose either endpoint.

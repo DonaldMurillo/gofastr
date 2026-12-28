@@ -36,6 +36,10 @@ type SitemapConfig struct {
 	// --export-base /docs); the export then adds the subpath once.
 	BaseURL string
 
+	// AutoCanonical uses BaseURL and the concrete route path for a
+	// screen without its own canonical. Excluded routes stay unlisted.
+	AutoCanonical bool
+
 	// LastMod sets the <lastmod> timestamp emitted for every page.
 	// Zero defaults to the time the server started, which is a
 	// reasonable signal that anything older was content the build

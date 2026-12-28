@@ -346,8 +346,14 @@ func ScanSchemes(ctx context.Context, schemes []string, ruleAllowlist map[string
 // no-op; construct one with [WithDisabledRules] or [WithEnabledRules].
 type ScanOption func(*scanConfig)
 
-// scanConfig is the resolved set of axe.run() `rules` overrides.
+// WithCoverageDir records coverage for one app inside a larger Go module.
+func WithCoverageDir(dir string) ScanOption {
+	return func(c *scanConfig) { c.coverageDir = dir }
+}
+
+// scanConfig is the resolved set of axe.run() overrides and coverage options.
 type scanConfig struct {
+	coverageDir   string
 	disabledRules []string
 	enabledRules  []string
 }
@@ -466,7 +472,7 @@ func Scan(ctx context.Context, scheme string, ruleAllowlist map[string]string, o
 		v.Scheme = scheme
 		kept = append(kept, v)
 	}
-	recordCoverage(ctx, scheme)
+	recordCoverage(ctx, scheme, cfg.coverageDir)
 	return kept, nil
 }
 
@@ -477,7 +483,7 @@ func Scan(ctx context.Context, scheme string, ruleAllowlist map[string]string, o
 // test. Recording is best-effort: a manifest problem must never fail the
 // scan itself, so failures are logged and swallowed. Set
 // GOFASTR_AXE_COVERAGE=0 to disable recording entirely.
-func recordCoverage(ctx context.Context, scheme string) {
+func recordCoverage(ctx context.Context, scheme, dir string) {
 	if os.Getenv("GOFASTR_AXE_COVERAGE") == "0" {
 		return
 	}
@@ -490,7 +496,10 @@ func recordCoverage(ctx context.Context, scheme string) {
 	// resolution strict mode reads with, so the manifest lands where
 	// enforcement looks even when the test package dir and the server
 	// working directory differ (gofastr dev --dir <root> --pkg ./cmd/app).
-	if err := axecov.Record(axecov.DefaultDir(), loc, scheme); err != nil {
+	if dir == "" {
+		dir = axecov.DefaultDir()
+	}
+	if err := axecov.Record(dir, loc, scheme); err != nil {
 		log.Printf("axetest: coverage: %v", err)
 	}
 }
