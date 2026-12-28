@@ -1,6 +1,8 @@
 package packcmd
 
 import (
+	"cmp"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -19,8 +21,32 @@ type screenReg struct {
 	typeName string
 	route    string
 	layout   string
-	authed   bool
-	role     string
+	policies []ast.Expr
+	at       ast.Node
+}
+
+// access reads the screen's WithPolicy calls as the access the app spec holds.
+func (r screenReg) access() (appspec.AppSpecAccess, error) {
+	var access appspec.AppSpecAccess
+	subject := fmt.Sprintf("screen %q", typeNameToScreenName(r.typeName))
+	for _, p := range r.policies {
+		call, _ := p.(*ast.CallExpr)
+		if call != nil && appgen.IdentName(call.Fun) == "guestPolicy" {
+			continue
+		}
+		if call == nil || appgen.IdentName(call.Fun) != "authPolicy" || len(call.Args) != 2 {
+			return access, appspec.Unreadable(subject, "WithPolicy", p, "pack reads only authPolicy(loginPath, role) and guestPolicy(home) here; the packed screen would run without any other policy")
+		}
+		if err := appspec.CheckLiteral[string](subject, "authPolicy role", call.Args[1]); err != nil {
+			return access, err
+		}
+		role := appspec.AstString(call.Args[1])
+		if role != "" && access.Role != "" && role != access.Role {
+			return access, appspec.Unreadable(subject, "WithPolicy", p, "the app spec holds one role per screen, and an earlier policy asks for another")
+		}
+		access = appspec.AppSpecAccess{Auth: true, Role: cmp.Or(role, access.Role)}
+	}
+	return access, nil
 }
 
 func packReadScreens(dir string) ([]appspec.AppSpecScreen, error) {
@@ -81,15 +107,21 @@ func (d *screenDecls) collectBodies(file *ast.File, helpers map[string]ast.Expr)
 	}
 }
 
-func assembleScreens(regs []screenReg, decls *screenDecls, actions map[string][]packScreenAction) []appspec.AppSpecScreen {
+func assembleScreens(regs []screenReg, decls *screenDecls, actions map[string][]packScreenAction) ([]appspec.AppSpecScreen, error) {
 	var out []appspec.AppSpecScreen
+	var synthesized []synthesizedScreen
 	for _, r := range regs {
 		body := decls.bodies[r.typeName]
 		packAttachActions(body, actions[r.typeName])
+		access, err := r.access()
+		if err != nil {
+			return nil, err
+		}
 		if isSynthesizedBody(body) {
+			synthesized = append(synthesized, synthesizedScreen{reg: r, entity: body[0].Entity, access: access})
 			continue
 		}
-		s := appspec.AppSpecScreen{
+		out = append(out, appspec.AppSpecScreen{
 			Name:        typeNameToScreenName(r.typeName),
 			Route:       paramToBrace(r.route),
 			Title:       decls.titles[r.typeName],
@@ -97,21 +129,36 @@ func assembleScreens(regs []screenReg, decls *screenDecls, actions map[string][]
 			Type:        decls.types[r.typeName],
 			Layout:      r.layout,
 			Body:        body,
-		}
-		if r.authed {
-			s.Access = appspec.AppSpecAccess{Auth: true, Role: r.role}
-		}
-		out = append(out, s)
+			Access:      access,
+		})
 	}
-	return out
+	return out, synthesizedAccessLost(out, synthesized)
 }
 
-func parseRootFile(root *os.Root, rel string) (*ast.File, error) {
+type synthesizedScreen struct {
+	reg    screenReg
+	entity string
+	access appspec.AppSpecAccess
+}
+
+func synthesizedAccessLost(screens []appspec.AppSpecScreen, synthesized []synthesizedScreen) error {
+	for _, s := range synthesized {
+		list := appspec.AppSpecEntityListScreen(appspec.AppSpec{Screens: screens}, s.entity)
+		if list == nil || list.Access == s.access {
+			continue
+		}
+		return appspec.Unreadable(fmt.Sprintf("screen %q", typeNameToScreenName(s.reg.typeName)), "WithPolicy", s.reg.at,
+			fmt.Sprintf("the app spec gives this screen the access of the list screen %q, and the two differ; give both the same policy", list.Name))
+	}
+	return nil
+}
+
+func parseRootFile(fset *token.FileSet, root *os.Root, rel string) (*ast.File, error) {
 	src, err := appgen.ReadRegularSource(root, rel)
 	if err != nil {
 		return nil, err
 	}
-	file, err := parser.ParseFile(token.NewFileSet(), rel, src, 0)
+	file, err := parser.ParseFile(fset, rel, src, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -128,14 +175,15 @@ func packReadPerScreenFiles(dir string) ([]appspec.AppSpecScreen, error) {
 	if len(screenNames) == 0 {
 		return nil, nil
 	}
+	fset := token.NewFileSet()
 	var helperFiles, screenFiles []*ast.File
-	if appFile, aerr := parseRootFile(root, "app.go"); aerr == nil {
+	if appFile, aerr := parseRootFile(fset, root, "app.go"); aerr == nil {
 		helperFiles = append(helperFiles, appFile)
 	}
 	decls := newScreenDecls()
 	var orderedRegs []screenOrderReg
 	for _, name := range screenNames {
-		file, perr := parseRootFile(root, name)
+		file, perr := parseRootFile(fset, root, name)
 		if perr != nil {
 			continue // unreadable leaf (symlink outside the root) or unparsable: skip
 		}
@@ -157,7 +205,15 @@ func packReadPerScreenFiles(dir string) ([]appspec.AppSpecScreen, error) {
 	for i, r := range orderedRegs {
 		regs[i] = r.reg
 	}
-	return assembleScreens(regs, decls, actions), nil
+	return readScreens(fset, regs, decls, actions)
+}
+
+func readScreens(fset *token.FileSet, regs []screenReg, decls *screenDecls, actions map[string][]packScreenAction) ([]appspec.AppSpecScreen, error) {
+	screens, err := assembleScreens(regs, decls, actions)
+	if err != nil {
+		return nil, appgen.ReadError(fset, "screens", err)
+	}
+	return screens, nil
 }
 
 func perScreenFileNames(root *os.Root) []string {
@@ -232,13 +288,15 @@ func parseScreenRegStmt(stmt ast.Stmt, fn *ast.FuncDecl) (screenReg, bool) {
 				route:    appspec.AstString(call.Args[0]),
 				typeName: compositeTypeName(call.Args[1]),
 				layout:   layoutVarToName(call.Args[2]),
+				at:       call,
 			}, true
 		}
 	case "RegisterScreen":
 		if len(call.Args) == 2 {
-			r := screenReg{layout: layoutVarToName(call.Args[1])}
+			r := screenReg{layout: layoutVarToName(call.Args[1]), at: call}
 			arg := call.Args[0]
 			if fn != nil {
+				r.policies = variablePolicies(arg, fn)
 				arg = screenArg(arg, fn)
 			}
 			packWalkScreenChain(arg, &r)
@@ -265,13 +323,42 @@ func screenArg(e ast.Expr, fn *ast.FuncDecl) ast.Expr {
 	return e
 }
 
+func variablePolicies(e ast.Expr, fn *ast.FuncDecl) []ast.Expr {
+	screen, ok := e.(*ast.Ident)
+	if !ok {
+		return nil
+	}
+	var policies []ast.Expr
+	ast.Inspect(fn, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok && appspec.AstSelLast(call.Fun) == "WithPolicy" && chainRoot(call) == screen.Name {
+			policies = append(policies, call.Args...)
+		}
+		return true
+	})
+	return policies
+}
+
+func chainRoot(e ast.Expr) string {
+	for {
+		switch t := e.(type) {
+		case *ast.CallExpr:
+			e = t.Fun
+		case *ast.SelectorExpr:
+			e = t.X
+		default:
+			return appgen.IdentName(e)
+		}
+	}
+}
+
 func packReadLegacyScreens(dir string) ([]appspec.AppSpecScreen, error) {
-	appFile, err := packParsePhrases(filepath.Join(dir, "app.go"))
+	fset := token.NewFileSet()
+	appFile, err := packParsePhrases(fset, filepath.Join(dir, "app.go"))
 	if err != nil {
 		return nil, err
 	}
 	regs := packReadScreenRegs(appFile)
-	scrFile, err := packParsePhrases(filepath.Join(dir, "screens.go"))
+	scrFile, err := packParsePhrases(fset, filepath.Join(dir, "screens.go"))
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
@@ -281,7 +368,7 @@ func packReadLegacyScreens(dir string) ([]appspec.AppSpecScreen, error) {
 	decls := newScreenDecls()
 	decls.collectMeta(scrFile)
 	decls.collectBodies(scrFile, packHelperReturns(appFile, scrFile))
-	return assembleScreens(regs, decls, packScreenActions(scrFile)), nil
+	return readScreens(fset, regs, decls, packScreenActions(scrFile))
 }
 
 func packScreenType(fn *ast.FuncDecl) string {
@@ -317,11 +404,7 @@ func packWalkScreenChain(e ast.Expr, r *screenReg) {
 			r.route, r.typeName = appspec.AstString(call.Args[0]), compositeTypeName(call.Args[1])
 		}
 	case "WithPolicy":
-		if len(call.Args) == 1 {
-			if pc, ok := call.Args[0].(*ast.CallExpr); ok && len(pc.Args) == 2 {
-				r.authed, r.role = true, appspec.AstString(pc.Args[1])
-			}
-		}
+		r.policies = append(r.policies, call.Args...)
 	}
 	packWalkScreenChain(sel.X, r)
 }
