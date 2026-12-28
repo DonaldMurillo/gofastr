@@ -2521,15 +2521,13 @@ func (w *requireCallWalker) walkAssignStmt(s *ast.AssignStmt) {
 			retVals = w.recvResolver().resolveCallReturnSlots(call)
 		}
 	}
+	res := w.recvResolver()
 	for i, lhs := range s.Lhs {
-		if id, ok := lhs.(*ast.Ident); ok && id.Name != "_" {
-			var v localVal
-			if i < len(retVals) {
-				v = retVals[i]
-			}
-			w.bindLocal(id.Name, v, isDef)
-			setEnvVarType(w.env, id.Name, sliceTypeAt(retTypes, i), isDef)
+		var v localVal
+		if i < len(retVals) {
+			v = retVals[i]
 		}
+		assignLHSBinding(w.env, res, lhs, v, sliceTypeAt(retTypes, i), isDef)
 	}
 }
 
@@ -2547,11 +2545,9 @@ func (w *requireCallWalker) walkParallelAssign(lhsList, rhsList []ast.Expr, isDe
 		vals[i] = w.evalRHSBinding(rhs)
 		types[i] = w.inferExprType(rhs)
 	}
+	res := w.recvResolver()
 	for i, lhs := range lhsList {
-		if id, ok := lhs.(*ast.Ident); ok && id.Name != "_" {
-			w.bindLocal(id.Name, vals[i], isDef)
-			setEnvVarType(w.env, id.Name, types[i], isDef)
-		}
+		assignLHSBinding(w.env, res, lhs, vals[i], types[i], isDef)
 	}
 }
 
@@ -5421,15 +5417,13 @@ func (w *callOrderWalker) walkAssignStmt(s *ast.AssignStmt, seen, sync bool) boo
 			retVals = w.recvResolver().resolveCallReturnSlots(call)
 		}
 	}
+	res := w.recvResolver()
 	for i, lhs := range s.Lhs {
-		if id, ok := lhs.(*ast.Ident); ok && id.Name != "_" {
-			var v localVal
-			if i < len(retVals) {
-				v = retVals[i]
-			}
-			w.bindLocal(id.Name, v, isDef)
-			setEnvVarType(w.env, id.Name, sliceTypeAt(retTypes, i), isDef)
+		var v localVal
+		if i < len(retVals) {
+			v = retVals[i]
 		}
+		assignLHSBinding(w.env, res, lhs, v, sliceTypeAt(retTypes, i), isDef)
 	}
 	return seen
 }
@@ -5444,11 +5438,9 @@ func (w *callOrderWalker) walkParallelAssign(lhsList, rhsList []ast.Expr, isDef,
 		vals[i] = w.evalRHSBinding(rhs)
 		types[i] = w.recvResolver().inferExprType(rhs)
 	}
+	res := w.recvResolver()
 	for i, lhs := range lhsList {
-		if id, ok := lhs.(*ast.Ident); ok && id.Name != "_" {
-			w.bindLocal(id.Name, vals[i], isDef)
-			setEnvVarType(w.env, id.Name, types[i], isDef)
-		}
+		assignLHSBinding(w.env, res, lhs, vals[i], types[i], isDef)
 	}
 	return seen
 }
@@ -6903,17 +6895,34 @@ func (r recvTypeResolver) evalCallableRHS(rhs ast.Expr) []localTarget {
 		}
 		return []localTarget{{expr: x, imp: effectiveImportsPtr(r.fn.imports, r.env), recvType: recvType, isMethodExpr: isME}}
 	case *ast.CallExpr:
+		if isBuiltinCall(x, "append", r.isBuiltinShadowed) {
+			return r.evalCallableExprs(x.Args)
+		}
 		return r.resolveCallReturnTargets(x)
+	case *ast.SliceExpr:
+		return r.evalCallableRHS(x.X)
 	case *ast.CompositeLit:
 		if r.pkg.isCollectionCompositeLit(r.fn.dir, x) {
-			var out []localTarget
-			for _, elt := range x.Elts {
-				out = append(out, r.evalCallableRHS(compositeLitEltValue(elt))...)
-			}
-			return out
+			return r.evalCallableCompositeElts(x.Elts)
 		}
 	}
 	return nil
+}
+
+func (r recvTypeResolver) evalCallableExprs(exprs []ast.Expr) []localTarget {
+	var out []localTarget
+	for _, e := range exprs {
+		out = append(out, r.evalCallableRHS(e)...)
+	}
+	return out
+}
+
+func (r recvTypeResolver) evalCallableCompositeElts(elts []ast.Expr) []localTarget {
+	var out []localTarget
+	for _, elt := range elts {
+		out = append(out, r.evalCallableRHS(compositeLitEltValue(elt))...)
+	}
+	return out
 }
 
 func (r recvTypeResolver) lookupIndirectCallTargets(call *ast.CallExpr, evalComposite func(*ast.CompositeLit) []localTarget) ([]localTarget, bool) {
@@ -7307,9 +7316,19 @@ func (r recvTypeResolver) returnExprLocalVal(owner *checkFuncInfo, expr ast.Expr
 			val.targets = []localTarget{tgt}
 		}
 	case *ast.CallExpr:
+		if isBuiltinCall(x, "append", func(nm string) bool {
+			return sigEnv.isDeclared(nm) || r.pkg.isPkgBuiltinShadowed(owner.dir, owner.imports, nm)
+		}) {
+			for _, arg := range x.Args {
+				val = mergeLocalVal(val, r.returnExprLocalVal(owner, arg, sigEnv, seen))
+			}
+			return val
+		}
 		if slots := r.resolveCallReturnSlotsSeen(x, seen); len(slots) > 0 {
 			val = mergeLocalVal(val, slots[0])
 		}
+	case *ast.SliceExpr:
+		val = mergeLocalVal(val, r.returnExprLocalVal(owner, x.X, sigEnv, seen))
 	case *ast.CompositeLit:
 		val = mergeLocalVal(val, r.returnCompositeLitVal(owner, x, sigEnv, seen))
 	}
@@ -7597,6 +7616,64 @@ func (e *localEnv) assign(name string, val localVal) {
 	}
 	f := e.frameForAssign(name)
 	setFrameBinding(f, name, val)
+}
+
+func (e *localEnv) mergeAssign(name string, val localVal) {
+	if e == nil || name == "" || name == "_" {
+		return
+	}
+	f := e.frameForAssign(name)
+	cur := localVal{
+		targets:     f.bindings[name],
+		lockAliases: f.lockAliases[name],
+		tryLocks:    f.tryVars[name],
+	}
+	setFrameBinding(f, name, mergeLocalVal(cur, val))
+}
+
+func assignLHSBinding(env *localEnv, res recvTypeResolver, lhs ast.Expr, val localVal, typ string, isDef bool) {
+	if env == nil || lhs == nil {
+		return
+	}
+	if id, ok := lhs.(*ast.Ident); ok {
+		if id.Name == "_" {
+			return
+		}
+		if isDef {
+			env.declare(id.Name, val)
+		} else {
+			env.assign(id.Name, val)
+		}
+		setEnvVarType(env, id.Name, typ, isDef)
+		return
+	}
+	if idx, ok := lhs.(*ast.IndexExpr); ok {
+		assignIndexedLHSBinding(env, res, idx, val)
+	}
+}
+
+func assignIndexedLHSBinding(env *localEnv, res recvTypeResolver, idx *ast.IndexExpr, val localVal) {
+	id, ok := unwrapCallFun(idx.X).(*ast.Ident)
+	if !ok || id.Name == "_" {
+		return
+	}
+	if !env.isDeclared(id.Name) && res.pkg != nil && res.fn != nil {
+		if pkgTargets := res.resolvePkgVarIterTargets(res.fn, id.Name, nil); len(pkgTargets) > 0 {
+			val = mergeLocalVal(localVal{targets: pkgTargets}, val)
+		}
+	}
+	env.mergeAssign(id.Name, val)
+}
+
+func isBuiltinCall(call *ast.CallExpr, name string, isShadowed func(string) bool) bool {
+	if call == nil {
+		return false
+	}
+	id, ok := unwrapCallFun(call.Fun).(*ast.Ident)
+	if !ok || id.Name != name {
+		return false
+	}
+	return isShadowed == nil || !isShadowed(name)
 }
 
 func (e *localEnv) declareType(name, typ string) {
@@ -8762,7 +8839,15 @@ func (w *lockWalker) evalRHSBinding(rhs ast.Expr) localVal {
 	case *ast.SelectorExpr:
 		val.targets = []localTarget{w.selectorLocalTarget(x)}
 	case *ast.CallExpr:
+		if isBuiltinCall(x, "append", w.isBuiltinShadowed) {
+			for _, arg := range x.Args {
+				val = mergeLocalVal(val, w.evalRHSBinding(arg))
+			}
+			return val
+		}
 		val.targets = w.recvResolver().resolveCallReturnTargets(x)
+	case *ast.SliceExpr:
+		return mergeLocalVal(val, w.evalRHSBinding(x.X))
 	case *ast.CompositeLit:
 		return mergeLocalVal(val, w.evalCompositeLitBinding(x))
 	}
@@ -8833,15 +8918,13 @@ func (w *lockWalker) walkAssignStmt(s *ast.AssignStmt, held map[string]int, defe
 		retTypes = w.recvResolver().inferCallReturnTypes(s.Rhs[0])
 		retVals = w.resolveMultiReturnSlots(s.Rhs[0])
 	}
+	res := w.recvResolver()
 	for i, lhs := range s.Lhs {
-		if id, ok := lhs.(*ast.Ident); ok && id.Name != "_" {
-			var v localVal
-			if i < len(retVals) {
-				v = retVals[i]
-			}
-			w.bindLocal(id.Name, v, isDef)
-			setEnvVarType(w.env, id.Name, sliceTypeAt(retTypes, i), isDef)
+		var v localVal
+		if i < len(retVals) {
+			v = retVals[i]
 		}
+		assignLHSBinding(w.env, res, lhs, v, sliceTypeAt(retTypes, i), isDef)
 	}
 }
 
@@ -8855,11 +8938,9 @@ func (w *lockWalker) walkParallelAssign(lhsList, rhsList []ast.Expr, isDef bool,
 		vals[i] = w.evalRHSBinding(rhs)
 		types[i] = w.recvResolver().inferExprType(rhs)
 	}
+	res := w.recvResolver()
 	for i, lhs := range lhsList {
-		if id, ok := lhs.(*ast.Ident); ok && id.Name != "_" {
-			w.bindLocal(id.Name, vals[i], isDef)
-			setEnvVarType(w.env, id.Name, types[i], isDef)
-		}
+		assignLHSBinding(w.env, res, lhs, vals[i], types[i], isDef)
 	}
 }
 
@@ -9108,9 +9189,14 @@ func classifyIdentParamType(name string) (mayFn, mayLock, mayBool bool) {
 
 func mergeLocalVal(a, b localVal) localVal {
 	out := localVal{
-		targets:     append(slices.Clone(a.targets), b.targets...),
+		targets:     slices.Clone(a.targets),
 		lockAliases: slices.Clone(a.lockAliases),
 		tryLocks:    slices.Clone(a.tryLocks),
+	}
+	for _, tgt := range b.targets {
+		if !slices.ContainsFunc(out.targets, func(cur localTarget) bool { return sameTarget(cur, tgt) }) {
+			out.targets = append(out.targets, tgt)
+		}
 	}
 	for _, s := range b.lockAliases {
 		if !slices.Contains(out.lockAliases, s) {
