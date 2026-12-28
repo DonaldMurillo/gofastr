@@ -75,6 +75,7 @@ func checkGuideHeadlessLinks(t *testing.T, fetchPage func(string) string) {
 }
 
 func TestLiveGuides(t *testing.T) {
+	t.Parallel()
 	testApp := newTestApp(t)
 	fetchPage := func(path string) string { return appBody(t, testApp, path) }
 	slugs := strings.Fields("button link copybutton toolbar actionlist shortcuthint kbd optimisticaction toggleaction textfield textarea searchinput passwordinput onetimecode numberfield numberinput inputgroup counter checkbox checkboxgroup radio switch toggle select multiselect taginput segmented slider rangeslider rating colorpicker colorfield datefield datepicker datetimefield timepicker form formfield formsection formframe validationsummary conditionalfield formrepeater repeater fileupload dropzone stepwizard progresssteps container stack cluster grid resizable center box divider aspectratio sticky card pageheader listdetail workbench panehost fullscreen breadcrumbs tabs tabnav segmentedlinks sidebar sidebardrawertrigger sidebarbrand section-menu toc anchoredrail steprail backtotop skiplink tree languagemenu menu dropdown tooltip popover collapsible disclosure modal confirmaction drawer drawerbar bottomsheet banner consentbanner callout notification notificationbell toast emptystate spinner progress skeleton skeletontimeline skeletonline pollingindicator networkretrybanner recordsummary detaillist factbox entrylist timeline commentthread changelist shortid tag statusbadge statuspill rating-display statcard statstrip metricband animatedcounter gauge barchart linechart piechart scatterchart heatmap sparkline waterfall icon image pipelineimage thumbnail avatar avatargroup gallery lightbox carousel codeblock codetabs diffviewer jsonviewer markdown terminalblock hero herosplit pricingcard authcard themetoggle themepicker rpc-signal rpc-open-widget rpc-form-signal rpc-navigate optimisticinlineedit optimisticcreate optimisticdelete optimisticslow signal-store signal-animate scroll-reveal combobox globalsearch commandpalette searchresults filtertoolbar filterchipbar filterrows pagination selection columnpicker sortablelist")
@@ -118,6 +119,7 @@ func runGuideCases(t *testing.T, cases ...guideCase) {
 }
 
 func TestE2E_SearchGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	mustDo(t, siteBrowserCtx(t),
@@ -147,6 +149,7 @@ func TestE2E_SearchGuides(t *testing.T) {
 }
 
 func TestE2E_CopyButtonGuide(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	e2eRunVP(t, siteE2EServer(t), 320, 720, "/components/copybutton", waitMod("headless-copy"),
 		waitFor(`document.documentElement.scrollWidth <= innerWidth`),
@@ -160,6 +163,7 @@ func TestE2E_CopyButtonGuide(t *testing.T) {
 }
 
 func TestInvalidPriorityOrder(t *testing.T) {
+	t.Parallel()
 	site := newTestApp(t)
 	for _, order := range []string{"", "retry,search", "retry,search,retry", "export,search,unknown"} {
 		req := httptest.NewRequest(http.MethodPost, "/__site/sortable/move?list=priorities", strings.NewReader("priorities="+strings.ReplaceAll(order, ",", "&priorities=")))
@@ -173,6 +177,7 @@ func TestInvalidPriorityOrder(t *testing.T) {
 }
 
 func TestNativePriorityOrder(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest(http.MethodPost, "/__site/sortable/move?list=priorities", strings.NewReader("priorities=search&priorities=retry&priorities=export"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
@@ -183,6 +188,7 @@ func TestNativePriorityOrder(t *testing.T) {
 }
 
 func TestE2E_SortablePriorities(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	const order = `[...document.querySelectorAll('#priorities [data-hui-sort-key]')].map(item => item.dataset.huiSortKey).join()`
@@ -201,6 +207,7 @@ func TestE2E_SortablePriorities(t *testing.T) {
 }
 
 func TestE2E_ToolbarGuide(t *testing.T) {
+	chromedptest.Parallel(t)
 	guideDesk(t, "/components/toolbar",
 		waitFor(`document.querySelectorAll('#guide-toolbar-editor .fui-toolbar__group').length === 3`),
 		waitFor(`document.querySelector('#guide-toolbar-plain .fui-toolbar__group').getAttribute('aria-label') === 'Publish'`),
@@ -234,6 +241,7 @@ func TestE2E_ToolbarGuide(t *testing.T) {
 }
 
 func TestE2E_ActionListGuide(t *testing.T) {
+	chromedptest.Parallel(t)
 	guideDesk(t, "/components/actionlist",
 		waitFor(`document.getElementById('guide-actionlist-panel').getAttribute('role') === null && document.querySelectorAll('#guide-actionlist-panel .fui-action-list__sep').length === 1 && document.querySelector('#guide-actionlist-panel .fui-action-list__item--disabled').getAttribute('aria-disabled') === 'true'`),
 		clickCSS(`#guide-actionlist-panel .fui-action-list__item--danger`),
@@ -246,6 +254,7 @@ func TestE2E_ActionListGuide(t *testing.T) {
 }
 
 func TestE2E_ShortcutHintGuide(t *testing.T) {
+	chromedptest.Parallel(t)
 	guideDesk(t, "/components/shortcuthint",
 		waitFor(`document.getElementById('guide-shortcut-hint')?.getAttribute('data-hui-shortcut-click') === 'Mod+Shift+K' && document.getElementById('guide-shortcut-refresh')?.getAttribute('aria-keyshortcuts') === 'Alt+L'`),
 		evalVoid(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'K',code:'KeyK',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}))`),
@@ -261,6 +270,7 @@ func TestE2E_ShortcutHintGuide(t *testing.T) {
 }
 
 func TestE2E_KbdGuide(t *testing.T) {
+	chromedptest.Parallel(t)
 	guideDesk(t, "/components/kbd",
 		waitFor(`getComputedStyle(document.querySelector('#guide-kbd-chord kbd')).borderTopStyle === 'solid' && getComputedStyle(document.getElementById('guide-kbd-chord')).borderTopStyle === 'none' && document.querySelector('#reference a[href="https://pkg.go.dev/github.com/DonaldMurillo/gofastr/core-ui/html#Kbd"]') !== null`),
 		evalVoid(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'†',code:'KeyT',altKey:true,bubbles:true,cancelable:true}))`),
@@ -269,6 +279,7 @@ func TestE2E_KbdGuide(t *testing.T) {
 }
 
 func TestE2E_OptimisticActionGuide(t *testing.T) {
+	chromedptest.Parallel(t)
 	guideDesk(t, "/components/optimisticaction",
 		waitFor(`document.getElementById('guide-opt-disabled')?.disabled === true && document.querySelector('#headless a[href="/headless/optimisticaction"]') !== null`),
 		clickID("guide-opt-ok"), waitFor(`document.getElementById('guide-opt-ok').getAttribute('data-state') === 'committed'`),
@@ -279,6 +290,7 @@ func TestE2E_OptimisticActionGuide(t *testing.T) {
 }
 
 func TestE2E_ToggleActionGuide(t *testing.T) {
+	chromedptest.Parallel(t)
 	guideDesk(t, "/components/toggleaction",
 		waitFor(`document.getElementById('guide-toggle-disabled')?.disabled === true && document.querySelector('#headless a[href="/headless/toggleaction"]') !== null`),
 		clickID("guide-toggle-bookmark"), waitFor(`document.getElementById('guide-toggle-bookmark').getAttribute('aria-pressed') === 'true'`),
@@ -291,6 +303,7 @@ func TestE2E_ToggleActionGuide(t *testing.T) {
 }
 
 func TestE2E_TextFieldGuide(t *testing.T) {
+	chromedptest.Parallel(t)
 	guideDesk(t, "/components/textfield",
 		waitFor(`document.getElementById('guide-tf-domain')?.getAttribute('aria-invalid') === 'true' && document.getElementById('guide-tf-domain')?.getAttribute('aria-describedby') === 'guide-tf-domain-error guide-tf-domain-hint'`),
 		waitFor(`document.getElementById('guide-tf-region')?.disabled === true && getComputedStyle(document.getElementById('guide-tf-region')).cursor === 'not-allowed' && getComputedStyle(document.querySelector('label[for="guide-tf-note"]')).width === '1px'`),
@@ -302,6 +315,7 @@ func TestE2E_TextFieldGuide(t *testing.T) {
 }
 
 func TestE2E_TextAreaGuide(t *testing.T) {
+	chromedptest.Parallel(t)
 	guideDesk(t, "/components/textarea", waitMod("textarea", "headless-controls"),
 		evalVoid(`window.__taInitialH = document.getElementById('guide-ta-message').getBoundingClientRect().height`),
 		setVal("guide-ta-message", "Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6\nLine 7"),
@@ -328,6 +342,7 @@ func TestE2E_TextAreaGuide(t *testing.T) {
 }
 
 func TestE2E_SearchInputGuide(t *testing.T) {
+	chromedptest.Parallel(t)
 	guideDesk(t, "/components/searchinput", waitMod("searchinput"),
 		waitFor(`document.getElementById('guide-search-standalone')?.value === 'button' && !document.querySelector('label[for="guide-search-standalone"] .fui-search__clear')?.hasAttribute('hidden')`),
 		clickCSS(`label[for="guide-search-standalone"] .fui-search__clear`),
@@ -343,6 +358,7 @@ func TestE2E_SearchInputGuide(t *testing.T) {
 }
 
 func TestE2E_PasswordInputGuide(t *testing.T) {
+	chromedptest.Parallel(t)
 	guideDesk(t, "/components/passwordinput", waitMod("headless"),
 		waitFor(`document.getElementById('guide-pw-current')?.getAttribute('autocomplete') === 'current-password' && document.getElementById('guide-pw-current')?.getAttribute('spellcheck') === 'false' && document.getElementById('guide-pw-new')?.getAttribute('autocomplete') === 'new-password'`),
 		sendID("guide-pw-current", "hunter2secret"), clickCSS(`#guide-pw-form [data-hui-reveal]`),
@@ -359,6 +375,7 @@ func TestE2E_PasswordInputGuide(t *testing.T) {
 }
 
 func TestE2E_OneTimeCodeGuide(t *testing.T) {
+	chromedptest.Parallel(t)
 	guideDesk(t, "/components/onetimecode",
 		waitFor(`(() => { const el = document.getElementById('guide-otp-code'); const root = el && el.closest('[data-hui-otp]'); return root && root.hasAttribute('data-hui-otp-ready') && root.querySelectorAll('[data-hui-otp-cell]').length === 6 && el.type === 'text' && el.getAttribute('autocomplete') === 'one-time-code' && el.getAttribute('inputmode') === 'numeric' && el.getAttribute('pattern') === '[0-9]{6}'; })()`),
 		clickCSS(`#guide-otp-form [data-hui-otp-cell="0"]`), sendCSS(`#guide-otp-form [data-hui-otp-cell="0"]`, "0a42819"),
@@ -371,6 +388,7 @@ func TestE2E_OneTimeCodeGuide(t *testing.T) {
 }
 
 func TestE2E_NumberFieldGuide(t *testing.T) {
+	chromedptest.Parallel(t)
 	guideDesk(t, "/components/numberfield",
 		waitFor(`(() => { const el = document.getElementById('guide-nf-discount'); return el && el.type === 'number' && el.min === '0' && el.max === '100' && el.step === '0.5'; })()`),
 		setVal("guide-nf-discount", "150"), waitFor(`document.getElementById('guide-nf-discount').checkValidity() === false`),
@@ -386,6 +404,7 @@ func TestE2E_NumberFieldGuide(t *testing.T) {
 }
 
 func TestE2E_NumberInputGuide(t *testing.T) {
+	chromedptest.Parallel(t)
 	guideDesk(t, "/components/numberinput", waitMod("headless-controls"),
 		clickCSS(`[data-hui-number-input-for="guide-ni-retries"][data-hui-number-input-decrement]`), waitFor(`document.getElementById('guide-ni-retries')?.value === '1'`),
 		clickCSS(`[data-hui-number-input-for="guide-ni-retries"][data-hui-number-input-increment]`), waitFor(`document.getElementById('guide-ni-retries')?.value === '2'`),
@@ -396,6 +415,7 @@ func TestE2E_NumberInputGuide(t *testing.T) {
 }
 
 func TestE2E_InputGroupGuide(t *testing.T) {
+	chromedptest.Parallel(t)
 	guideDesk(t, "/components/inputgroup",
 		waitFor(`[...document.querySelectorAll('#guide-ig-amount-form .fui-input-group__prepend, #guide-ig-amount-form .fui-input-group__append')].every(el => el.getAttribute('aria-hidden') === 'true')`),
 		clickCSS(`#guide-ig-amount-form button[type="submit"]`),
@@ -407,6 +427,7 @@ func TestE2E_InputGroupGuide(t *testing.T) {
 }
 
 func TestE2E_CounterGuide(t *testing.T) {
+	chromedptest.Parallel(t)
 	guideDesk(t, "/components/counter",
 		waitFor(`document.querySelector('#example [role="group"]')?.getAttribute('aria-label') === 'Local clicks'`),
 		clickCSS(`#example .fui-counter__inc`),
@@ -422,6 +443,7 @@ func TestE2E_CounterGuide(t *testing.T) {
 }
 
 func TestE2E_CheckboxAndRadioGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	e2eRunVP(t, base, 1280, 900, "/components/checkbox",
@@ -444,6 +466,7 @@ func TestE2E_CheckboxAndRadioGuides(t *testing.T) {
 }
 
 func TestE2E_SwitchAndToggleGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	e2eRunVP(t, base, 1280, 900, "/components/switch",
@@ -465,6 +488,7 @@ func TestE2E_SwitchAndToggleGuides(t *testing.T) {
 }
 
 func TestE2E_SelectMultiSelectTagInputGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	e2eRunVP(t, base, 1280, 900, "/components/select",
@@ -498,6 +522,7 @@ func TestE2E_SelectMultiSelectTagInputGuides(t *testing.T) {
 }
 
 func TestE2E_RemainingChoiceAndSliderGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	e2eRunVP(t, base, 1280, 900, "/components/segmented",
@@ -529,6 +554,7 @@ func TestE2E_RemainingChoiceAndSliderGuides(t *testing.T) {
 }
 
 func TestE2E_DateAndTimeGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	e2eRunVP(t, base, 1280, 900, "/components/datefield",
@@ -554,6 +580,7 @@ func TestE2E_DateAndTimeGuides(t *testing.T) {
 }
 
 func TestE2E_FormValidationAndStructureGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	e2eRunVP(t, base, 1280, 900, "/components/form",
@@ -588,6 +615,7 @@ func TestE2E_FormValidationAndStructureGuides(t *testing.T) {
 }
 
 func TestE2E_RepeaterUploadAndWizardGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	runGuideCases(t,
 		guideCase{name: "formrepeater", path: "/components/formrepeater", do: []chromedp.Action[chromedp.Void]{
 			clickCSS(`#guide-fr-headers button[data-hui-repeater-action="add"]`),
@@ -637,6 +665,7 @@ func TestE2E_RepeaterUploadAndWizardGuides(t *testing.T) {
 }
 
 func TestE2E_LayoutAndStructureGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	runGuideCases(t,
 		guideCase{name: "listdetail-desktop", path: "/components/listdetail", do: []chromedp.Action[chromedp.Void]{
 			waitFor(`document.querySelector('[data-guide-ld-detail="layouts"]') !== null`),
@@ -670,6 +699,7 @@ func TestE2E_LayoutAndStructureGuides(t *testing.T) {
 }
 
 func TestE2E_NavigationGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	runGuideCases(t,
 		guideCase{name: "breadcrumbs", path: "/components/breadcrumbs", do: []chromedp.Action[chromedp.Void]{
 			waitFor(`document.querySelector('[data-guide-crumb-level="invoice"]') !== null`),
@@ -749,6 +779,7 @@ func TestE2E_NavigationGuides(t *testing.T) {
 }
 
 func TestE2E_MenusAndDialogsGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	run := func(name, path string, do ...chromedp.Action[chromedp.Void]) {
@@ -802,6 +833,7 @@ func TestE2E_MenusAndDialogsGuides(t *testing.T) {
 }
 
 func TestE2E_FeedbackAndLoadingGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	run := func(name, path string, do ...chromedp.Action[chromedp.Void]) {
@@ -836,6 +868,7 @@ func TestE2E_FeedbackAndLoadingGuides(t *testing.T) {
 }
 
 func TestE2E_RecordsAndCodeGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	run := func(name, path string, do ...chromedp.Action[chromedp.Void]) {
@@ -863,6 +896,7 @@ func TestE2E_RecordsAndCodeGuides(t *testing.T) {
 }
 
 func TestE2E_MetricsAndMediaGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	run := func(name, path string, do ...chromedp.Action[chromedp.Void]) {
@@ -890,6 +924,7 @@ func TestE2E_MetricsAndMediaGuides(t *testing.T) {
 }
 
 func TestE2E_InteractionRecipeGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	run := func(name, path string, do ...chromedp.Action[chromedp.Void]) {
@@ -916,6 +951,7 @@ func TestE2E_InteractionRecipeGuides(t *testing.T) {
 }
 
 func TestE2E_PagePatternsAndThemesGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	runGuideCases(t,
 		guideCase{name: "themetoggle", path: "/components/themetoggle", do: []chromedp.Action[chromedp.Void]{
 			clickCSS(`#guide-theme-pill [data-hui-theme-option="light"]`), waitFor(`document.documentElement.getAttribute('data-color-scheme') === 'light'`),
@@ -930,6 +966,7 @@ func TestE2E_PagePatternsAndThemesGuides(t *testing.T) {
 }
 
 func TestFilterGuidesReadTheQuery(t *testing.T) {
+	t.Parallel()
 	testApp := newTestApp(t)
 	for target, wants := range map[string][]string{
 		"/components/filtertoolbar?q=studio&status=Overdue&order=amount-desc": {"2 of 12 invoices", "<code", "amount-desc"},
@@ -947,6 +984,7 @@ func TestFilterGuidesReadTheQuery(t *testing.T) {
 }
 
 func TestFilterChipPostSwapsRegion(t *testing.T) {
+	t.Parallel()
 	rec := serve(t, http.MethodPost, "/components/filterchipbar?status=Paid&order=newest")
 	if rec.Code != http.StatusOK || rec.Header().Get("X-Gofastr-Push-State") != "/components/filterchipbar?status=Paid" {
 		t.Fatalf("POST: %d push=%q", rec.Code, rec.Header().Get("X-Gofastr-Push-State"))
@@ -956,6 +994,7 @@ func TestFilterChipPostSwapsRegion(t *testing.T) {
 }
 
 func TestFeedbackGuideQueryFilteringAndHighlight(t *testing.T) {
+	t.Parallel()
 	testApp := newTestApp(t)
 	slice := func(page, start, end string) string { return start + between(page, start, end) + end }
 	p := appBody(t, testApp, "/components/entrylist?author=mina")
@@ -983,6 +1022,7 @@ func TestFeedbackGuideQueryFilteringAndHighlight(t *testing.T) {
 }
 
 func TestE2E_FilterGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	e2eRunVP(t, base, 320, 720, "/components/filtertoolbar",
@@ -1003,6 +1043,7 @@ func TestE2E_FilterGuides(t *testing.T) {
 }
 
 func TestInvoiceGuideQueries(t *testing.T) {
+	t.Parallel()
 	testApp := newTestApp(t)
 	for query, want := range map[string]string{
 		"": "invoice-bulk--selected--row--1048", "?q=north&status=Paid": "invoice-bulk--selected--row--1039",
@@ -1016,6 +1057,7 @@ func TestInvoiceGuideQueries(t *testing.T) {
 }
 
 func TestE2E_InvoiceGuide(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
@@ -1060,6 +1102,7 @@ func renderListGuide(guide func(context.Context) render.HTML, query string) stri
 }
 
 func TestPagerKeepsStatus(t *testing.T) {
+	t.Parallel()
 	for query, wants := range map[string][]string{
 		"":                       {"1–4 of 12", `aria-current="page" href="?page=1"`, `href="?page=2"`},
 		"?status=Paid&page=2":    {"5–6 of 6", `href="?page=1&amp;status=Paid"`, "Rowan Labs"},
@@ -1071,6 +1114,7 @@ func TestPagerKeepsStatus(t *testing.T) {
 }
 
 func TestMarkPaidAndRestore(t *testing.T) {
+	t.Parallel()
 	start := renderListGuide(guideSelection, "")
 	if strings.Count(start, `id="mark-paid-`) != 6 || strings.Contains(start, `id="paid-receipt"`) {
 		t.Fatal("selection start: want 6 unpaid rows and no receipt")
@@ -1084,6 +1128,7 @@ func TestMarkPaidAndRestore(t *testing.T) {
 }
 
 func TestColumnPickerDrivesTable(t *testing.T) {
+	t.Parallel()
 	for query, want := range map[string]string{
 		"": "Customer Invoice Due date Amount", "?col=amount&col=bogus&col=amount&col=status": "Customer Amount Status", "?col=": "Customer",
 	} {
@@ -1102,6 +1147,7 @@ func TestColumnPickerDrivesTable(t *testing.T) {
 }
 
 func TestE2E_ListGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
@@ -1168,6 +1214,7 @@ func TestE2E_ListGuides(t *testing.T) {
 }
 
 func TestSuggestionsPostCatalogRows(t *testing.T) {
+	t.Parallel()
 	site := newTestApp(t)
 	for query, want := range map[string][]string{
 		`{"q":"date picker"}`: {`href="/components/datepicker"`, `class="fui-global-search__option"`, `id="component-search-listbox-opt-0"`, `href="/components/searchresults?q=date+picker"`},
@@ -1186,6 +1233,7 @@ func TestSuggestionsPostCatalogRows(t *testing.T) {
 }
 
 func TestSuggestionRequestValidation(t *testing.T) {
+	t.Parallel()
 	for payload, want := range map[string]int{`{"q":"date"}{}`: http.StatusBadRequest, `{"q":"` + strings.Repeat("a", 4096) + `"}`: http.StatusRequestEntityTooLarge} {
 		rec := httptest.NewRecorder()
 		serveComponentSuggestions(rec, httptest.NewRequest(http.MethodPost, suggestionsPath, strings.NewReader(payload)))
@@ -1196,6 +1244,7 @@ func TestSuggestionRequestValidation(t *testing.T) {
 }
 
 func TestCatalogResultsPageAndEmpty(t *testing.T) {
+	t.Parallel()
 	for query, want := range map[string][]string{
 		"?q=date": {"DatePicker", "DateField", "results for “date”"}, "?q=zzzz": {"No pages match “zzzz”"},
 		"?page=2": {`href="/components/` + componentGroups[0].Entries[6].Slug + `"`, `aria-current="page"`}, "?q=search&page=9": {`href="/components/sortablelist"`},
@@ -1208,12 +1257,14 @@ func TestCatalogResultsPageAndEmpty(t *testing.T) {
 }
 
 func TestHighlightMarksTheQuery(t *testing.T) {
+	t.Parallel()
 	if seg := highlight("Pick a Date range", "date"); len(seg) != 3 || !seg[1].Hit || seg[1].Text != "Date" {
 		t.Fatalf("highlight = %+v", seg)
 	}
 }
 
 func TestSearchPaletteMountsAndLinksResolve(t *testing.T) {
+	t.Parallel()
 	site := newTestApp(t)
 	mounted := false
 	for _, route := range site.Router().Routes() {
@@ -1253,6 +1304,7 @@ func newDemoCookieSender(router http.Handler) func(method, target, payload strin
 }
 
 func TestSortableMoveRenewsVersion(t *testing.T) {
+	t.Parallel()
 	send := newDemoCookieSender(setupServer().Router())
 	const hdr = "X-Gofastr-Sortable-Version"
 	for i, m := range []struct{ order, ver, next string }{{"k2,k1", "v1", "v2"}, {"k1,k2", "v2", "v3"}, {"k2,k1", "v3", "v4"}} {

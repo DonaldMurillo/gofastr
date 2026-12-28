@@ -16,6 +16,7 @@ import (
 
 	"github.com/chromedp/chromedp"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/DonaldMurillo/gofastr/internal/servertest"
 )
 
@@ -31,6 +32,7 @@ var (
 )
 
 func TestLandingPagesFitFirstRoundTrip(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for _, path := range []string{"/", "/framework"} {
 		doc := appBody(t, app, path)
@@ -52,6 +54,7 @@ func TestLandingPagesFitFirstRoundTrip(t *testing.T) {
 }
 
 func TestAppCSSReadsOnlyDeclaredProps(t *testing.T) {
+	t.Parallel()
 	css := body(t, "/__gofastr/app.css")
 	declared := map[string]bool{}
 	for _, m := range regexp.MustCompile(`(--[a-zA-Z0-9_-]+)\s*:`).FindAllStringSubmatch(css, -1) {
@@ -73,6 +76,7 @@ func TestAppCSSReadsOnlyDeclaredProps(t *testing.T) {
 
 //gofastr:test-reads examples/meridian/gofastr.yml
 func TestEmbeddedAppSpecsMatchSource(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, src, emb string }{
 		{"meridian", "../meridian/gofastr.yml", meridianAppSpecYAML},
 	} {
@@ -90,6 +94,7 @@ func TestEmbeddedAppSpecsMatchSource(t *testing.T) {
 
 //gofastr:test-reads /README.md
 func TestHeroTabsMatchReadmeQuickstart(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("../../README.md")
 	if err != nil {
 		t.Fatal(err)
@@ -110,6 +115,7 @@ func TestHeroTabsMatchReadmeQuickstart(t *testing.T) {
 }
 
 func TestFrameworkHubGoBlocksCompile(t *testing.T) {
+	t.Parallel()
 	blocks := extractGetStartedGoBlocks(t, string(frameworkHub().Render()))
 	if len(blocks) == 0 {
 		t.Fatal("no Go code blocks found on /framework hub")
@@ -150,6 +156,7 @@ func wrapHubFrameworkSnippet(source string) (string, bool) {
 }
 
 func TestGetStartedGoBlocksCompile(t *testing.T) {
+	chromedptest.Parallel(t)
 	page := string((&GetStartedScreen{}).Render())
 	mustContain(t, "/get-started", html.UnescapeString(gsTagRe.ReplaceAllString(page, "")),
 		"go install github.com/DonaldMurillo/gofastr/cmd/gofastr@latest",

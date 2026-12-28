@@ -49,6 +49,7 @@ func TestInstallTargetMatchesRenderedRelease(t *testing.T) {
 }
 
 func TestSessionCookieIsBrowserUsableOverLocalhost(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	set := appServe(app, http.MethodGet, "/").Header().Get("Set-Cookie")
 	mustContain(t, "loopback Set-Cookie", set, "gofastr-session=")
@@ -59,6 +60,7 @@ func TestSessionCookieIsBrowserUsableOverLocalhost(t *testing.T) {
 }
 
 func TestEveryDocSlugMapsToEmbeddedDoc(t *testing.T) {
+	t.Parallel()
 	for _, it := range docIntents {
 		for _, d := range it.Docs {
 			if _, err := docs.Get(d.Slug); err != nil {
@@ -69,6 +71,7 @@ func TestEveryDocSlugMapsToEmbeddedDoc(t *testing.T) {
 }
 
 func TestEveryEmbeddedDocIsInCatalog(t *testing.T) {
+	t.Parallel()
 	topics, err := docs.List()
 	if err != nil {
 		t.Fatalf("docs.List: %v", err)
@@ -83,6 +86,7 @@ func TestEveryEmbeddedDocIsInCatalog(t *testing.T) {
 }
 
 func TestDocCountMatchesCatalog(t *testing.T) {
+	t.Parallel()
 	n := 0
 	for _, it := range docIntents {
 		n += len(it.Docs)
@@ -94,6 +98,7 @@ func TestDocCountMatchesCatalog(t *testing.T) {
 }
 
 func TestDocIndexCardsAreLinks(t *testing.T) {
+	t.Parallel()
 	html := between(body(t, "/docs/"), "<article", "</article>")
 	for _, it := range docIntents {
 		for _, d := range it.Docs {
@@ -103,10 +108,12 @@ func TestDocIndexCardsAreLinks(t *testing.T) {
 }
 
 func TestDocPageRendersEmbeddedMarkdown(t *testing.T) {
+	t.Parallel()
 	mustContain(t, "/docs/entity-declarations", body(t, "/docs/entity-declarations"), `data-cui-comp="ui-markdown"`)
 }
 
 func TestPhilosophyContentsResolve(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	page := appBody(t, app, "/philosophy")
 	for _, link := range []string{"/docs/runtime-contract#registered-behaviours", "/docs/plugin-platform#building-a-custom-ui-plugin"} {
@@ -124,6 +131,7 @@ func TestPhilosophyContentsResolve(t *testing.T) {
 }
 
 func TestGetStartedRailAnchorsResolve(t *testing.T) {
+	t.Parallel()
 	html := body(t, "/get-started")
 	mustContain(t, "/get-started", html, `<nav aria-label="On this page"`, `id="gs-steps"`)
 	mustNotContain(t, "/get-started", html, `>Step 01<`)
@@ -140,6 +148,7 @@ func TestGetStartedRailAnchorsResolve(t *testing.T) {
 }
 
 func TestDocIndexRailAnchorsResolve(t *testing.T) {
+	t.Parallel()
 	html := body(t, "/docs/")
 	mustContain(t, "/docs/", html, `id="docs-sections"`)
 	ids := []string{"all-az"}
@@ -152,6 +161,7 @@ func TestDocIndexRailAnchorsResolve(t *testing.T) {
 }
 
 func TestPageTitlesSingleSuffix(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for _, path := range []string{"/", "/get-started", "/docs/", "/examples", "/kiln", "/philosophy", "/components/", "/components/button"} {
 		if title := between(appBody(t, app, path), "<title>", "</title>"); strings.Count(title, "— GoFastr") != 1 {
@@ -161,6 +171,7 @@ func TestPageTitlesSingleSuffix(t *testing.T) {
 }
 
 func TestExamplesHaveSourceLinksAndAnchors(t *testing.T) {
+	t.Parallel()
 	html := body(t, "/examples")
 	slugs := []string{"meridian", "site"}
 	for _, slug := range slugs {
@@ -173,10 +184,12 @@ func TestExamplesHaveSourceLinksAndAnchors(t *testing.T) {
 }
 
 func TestHomeReadingLinks(t *testing.T) {
+	t.Parallel()
 	mustContain(t, "/", body(t, "/"), `href="/philosophy/llm.md"`, `href="/philosophy"`, `href="/get-started"`, `href="/docs/browser-runtime"`)
 }
 
 func TestNotFoundEchoesRequestedPath(t *testing.T) {
+	t.Parallel()
 	rec := serve(t, http.MethodGet, "/no-such-page-xyz")
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("got %d, want 404", rec.Code)
@@ -186,6 +199,7 @@ func TestNotFoundEchoesRequestedPath(t *testing.T) {
 }
 
 func TestNoFictionalUnderscorePaths(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for _, path := range []string{"/", "/get-started", "/kiln", "/components/datatable"} {
 		mustNotContain(t, path, appBody(t, app, path), "/_/")
@@ -193,6 +207,7 @@ func TestNoFictionalUnderscorePaths(t *testing.T) {
 }
 
 func TestKilnPanelPortIsConsistent(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for _, path := range []string{"/", "/kiln"} {
 		mustNotContain(t, path, appBody(t, app, path), "localhost:8080/_/kiln", "8080/_/kiln")
@@ -200,6 +215,7 @@ func TestKilnPanelPortIsConsistent(t *testing.T) {
 }
 
 func TestComponentDemoLabels(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	heading := func(label string) *regexp.Regexp {
 		return regexp.MustCompile(`<h2[^>]*class="[^"]*\bfui-section__heading\b[^"]*"[^>]*>` + label + `</h2>`)
@@ -216,10 +232,12 @@ func TestComponentDemoLabels(t *testing.T) {
 }
 
 func TestDocShellCollapsesOnMobile(t *testing.T) {
+	t.Parallel()
 	mustContain(t, "/docs/entity-declarations", body(t, "/docs/entity-declarations"), `data-cui-scope="docsite-docpage"`)
 }
 
 func TestComponentPageHasSingleMain(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for _, path := range []string{"/components/", "/components/button"} {
 		if n := strings.Count(appBody(t, app, path), `id="main-content"`); n != 1 {
@@ -230,6 +248,7 @@ func TestComponentPageHasSingleMain(t *testing.T) {
 }
 
 func TestComponentPackageLinks(t *testing.T) {
+	t.Parallel()
 	for slug, want := range map[string]string{"button": "framework/ui", "modal": "core-ui/widget/preset", "pipelineimage": "framework/ui"} {
 		if got := componentPkg(slug); got != want {
 			t.Errorf("componentPkg(%s)=%q, want %q", slug, got, want)
@@ -239,6 +258,7 @@ func TestComponentPackageLinks(t *testing.T) {
 }
 
 func TestWizardsCategoryHoldsOnlyWizards(t *testing.T) {
+	t.Parallel()
 	for _, c := range componentCatalog {
 		if c.Category == "Wizards" && c.Slug != "stepwizard" && c.Slug != "progresssteps" {
 			t.Errorf("%q should not be in Wizards", c.Slug)
@@ -250,6 +270,7 @@ func TestWizardsCategoryHoldsOnlyWizards(t *testing.T) {
 }
 
 func TestCodeBlockHasFunctionalCopyButton(t *testing.T) {
+	t.Parallel()
 	out := string(codeBlock("x.go", []render.HTML{ln(kw("package"), render.Text(" main"))}))
 	m := regexp.MustCompile(`data-hui-copy-target="(ui-code-block-\d+)"`).FindStringSubmatch(out)
 	if m == nil {
@@ -259,10 +280,12 @@ func TestCodeBlockHasFunctionalCopyButton(t *testing.T) {
 }
 
 func TestBlankCodeLineGetsLineBox(t *testing.T) {
+	t.Parallel()
 	mustContain(t, "blank ln", string(ln()), "\u200b")
 }
 
 func TestCodeBlockLineCountMatchesLines(t *testing.T) {
+	t.Parallel()
 	mustContain(t, "line count", string(codeBlock("x.go", []render.HTML{ln(kw("a")), ln(), ln(kw("b"))})), "3 lines")
 }
 
@@ -324,6 +347,7 @@ func checkReadingOrderPagers(t *testing.T, fetchPage func(string) string, itemHr
 }
 
 func TestDocumentationTree(t *testing.T) {
+	t.Parallel()
 	menu := docsSectionMenuConfig()
 	labels := []string{"Start here", "Building interfaces", "Components", "Headless", "Routing and handlers", "Data and entities", "Application services", "Working with agents", "Generators and tooling", "Testing and deployment", "Examples", "Plugins", "Reference", "Experimental"}
 	if len(menu.Groups) != len(labels) {
@@ -358,6 +382,7 @@ func TestDocumentationTree(t *testing.T) {
 }
 
 func TestGuideDemoFormActionsUseCatalogSlugs(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	actionRE := regexp.MustCompile(`action="(/__gallery/demo-form[^"]*)"`)
 	checked := 0
@@ -381,6 +406,7 @@ func TestGuideDemoFormActionsUseCatalogSlugs(t *testing.T) {
 }
 
 func TestTagDismissEndpointAndNoJS(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	p := appBody(t, app, "/components/tag?dismissed=beta")
 	mustContain(t, "no-js tag dismiss", p, "Removed beta tag.")
@@ -397,6 +423,7 @@ func TestTagDismissEndpointAndNoJS(t *testing.T) {
 }
 
 func TestSortableMoveOversizedBodyReturns413(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	big := strings.Repeat("a", 8<<10)
 	for _, tc := range []struct{ path, ct, body string }{
@@ -415,6 +442,7 @@ func TestSortableMoveOversizedBodyReturns413(t *testing.T) {
 }
 
 func TestSiteOriginIsTheBareDomain(t *testing.T) {
+	t.Parallel()
 	u, err := url.Parse(publicURL())
 	if err != nil {
 		t.Fatalf("publicURL() %q: %v", publicURL(), err)
@@ -425,6 +453,7 @@ func TestSiteOriginIsTheBareDomain(t *testing.T) {
 }
 
 func TestSiteOriginHostMatchesTheDeployment(t *testing.T) {
+	t.Parallel()
 	u, err := url.Parse(publicURL())
 	if err != nil {
 		t.Fatalf("publicURL() %q: %v", publicURL(), err)
@@ -435,31 +464,37 @@ func TestSiteOriginHostMatchesTheDeployment(t *testing.T) {
 }
 
 func TestSiteOriginIsNotAPlaceholder(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, "publicURL", strings.ToLower(publicURL()), "example.com", "localhost", "127.0.0.1", "todo", "changeme")
 }
 
 func TestExportDir_FlagWithSpace(t *testing.T) {
+	t.Parallel()
 	if got := exportDir([]string{"--export", "/tmp/site"}); got != "/tmp/site" {
 		t.Errorf("got %q, want /tmp/site", got)
 	}
 }
 func TestExportDir_FlagEquals(t *testing.T) {
+	t.Parallel()
 	if got := exportDir([]string{"--export=/tmp/site"}); got != "/tmp/site" {
 		t.Errorf("got %q, want /tmp/site", got)
 	}
 }
 func TestExportDir_Absent(t *testing.T) {
+	t.Parallel()
 	if got := exportDir([]string{"--port", "8083"}); got != "" {
 		t.Errorf("got %q, want empty", got)
 	}
 }
 func TestExportDir_TrailingFlagWithoutValue(t *testing.T) {
+	t.Parallel()
 	if got := exportDir([]string{"--export"}); got != "" {
 		t.Errorf("got %q, want empty", got)
 	}
 }
 
 func TestSiteURLForListenAddr(t *testing.T) {
+	t.Parallel()
 	for addr, want := range map[string]string{
 		":8083": "http://localhost:8083", "127.0.0.1:10083": "http://127.0.0.1:10083",
 		"0.0.0.0:8083": "http://localhost:8083", "[::]:8083": "http://localhost:8083", "[::1]:8083": "http://[::1]:8083",
@@ -490,6 +525,7 @@ func assertIndexLinks(t *testing.T, index string, want []string) {
 }
 
 func TestComponentIndexLinksEveryPage(t *testing.T) {
+	t.Parallel()
 	var want []string
 	for _, g := range componentGroups {
 		for _, e := range g.Entries {
@@ -500,6 +536,7 @@ func TestComponentIndexLinksEveryPage(t *testing.T) {
 }
 
 func TestHeadlessIndexLinksEveryPage(t *testing.T) {
+	t.Parallel()
 	var want []string
 	for _, g := range headlessGroups {
 		for _, s := range g.Specs {
@@ -510,6 +547,7 @@ func TestHeadlessIndexLinksEveryPage(t *testing.T) {
 }
 
 func TestProjectPagesRender(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	href := regexp.MustCompile(`href="([^"]*)"`)
 	anchors := map[string]bool{}
@@ -593,6 +631,7 @@ func scanDocPageHref(t *testing.T, srcSlug, h string, fragments map[string][]str
 }
 
 func TestDocPagesLinkSiblingPages(t *testing.T) {
+	t.Parallel()
 	href := regexp.MustCompile(`href="([^"]*)"`)
 	pages, fragments, rewrote := map[string]string{}, map[string][]string{}, 0
 	ownPages := map[string]func() render.HTML{"/philosophy": (&PhilosophyScreen{}).Render, "/get-started": (&GetStartedScreen{}).Render}
@@ -617,6 +656,7 @@ func TestDocPagesLinkSiblingPages(t *testing.T) {
 }
 
 func TestSiteDocHref(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ in, want string }{
 		{"entity-declarations.md", "/docs/entity-declarations"}, {"a2a.md#tasks", "/docs/a2a#tasks"},
 		{"philosophy.md", "/philosophy"}, {"philosophy.md#start-small", "/philosophy#start-small"},
@@ -674,6 +714,7 @@ func collectStaticRoutePaths(site *coreapp.App) []string {
 }
 
 func TestDocsCatchAllURLSetUnchanged(t *testing.T) {
+	t.Parallel()
 	site := coreapp.NewApp("parity")
 	group, _ := docsGroup()
 	site.Router.ScreenGroup(group)
@@ -699,6 +740,7 @@ func TestDocsCatchAllURLSetUnchanged(t *testing.T) {
 }
 
 func TestDocsCatchAllUnknownSlug404s(t *testing.T) {
+	t.Parallel()
 	site := coreapp.NewApp("parity")
 	group, _ := docsGroup()
 	site.Router.ScreenGroup(group)
@@ -713,6 +755,7 @@ func TestDocsCatchAllUnknownSlug404s(t *testing.T) {
 }
 
 func TestDocsCatchAllKnownSlugResolves(t *testing.T) {
+	t.Parallel()
 	site := coreapp.NewApp("parity")
 	group, _ := docsGroup()
 	site.Router.ScreenGroup(group)
@@ -728,6 +771,7 @@ func TestDocsCatchAllKnownSlugResolves(t *testing.T) {
 }
 
 func TestOwnPageDocsHaveOneURL(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for slug, page := range ownPageDocs {
 		if _, _, ok := findDocEntry(slug); !ok {
@@ -743,6 +787,7 @@ func TestOwnPageDocsHaveOneURL(t *testing.T) {
 }
 
 func TestPresenceFanoutDocs(t *testing.T) {
+	t.Parallel()
 	text := body(t, "/examples/presence")
 	mustContain(t, "/examples/presence", text, "WithFanout", "no fanout")
 	mustNotContain(t, "/examples/presence", text, "future work")
@@ -756,6 +801,7 @@ func TestPresenceFanoutDocs(t *testing.T) {
 }
 
 func TestComponentCLISection(t *testing.T) {
+	t.Parallel()
 	if got := len(componentstarter.Slugs()); got != len(gallery.Catalog) {
 		t.Fatalf("got %d starters for %d gallery pages", got, len(gallery.Catalog))
 	}
@@ -787,6 +833,7 @@ func uiConfigComponentsInFile(t *testing.T, fset *token.FileSet, path string) []
 }
 
 func TestComponentGalleryCoversUI(t *testing.T) {
+	t.Parallel()
 	notShowcased := map[string]string{
 		"AspectRatioComponent": "shown as AspectRatio (slug aspectratio)",
 		"ConsentSettings":      "the cookie policy page's form, shown on the consentbanner page",
@@ -847,6 +894,7 @@ func TestComponentGalleryCoversUI(t *testing.T) {
 }
 
 func TestPublicMCPListsFrameworkDocsTools(t *testing.T) {
+	t.Parallel()
 	fwApp := newTestApp(t)
 	ready, startErr := make(chan string, 1), make(chan error, 1)
 	fwApp.OnReady(func(addr string) { ready <- addr })
@@ -929,6 +977,7 @@ func TestSiteRadioProductionCatalog(t *testing.T) {
 }
 
 func TestSearchTopResults(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for q, want := range map[string]string{
 		"form": "/components/form", "forms": "/components/form", "table": "/components/datatable",
@@ -956,6 +1005,7 @@ func TestSearchTopResults(t *testing.T) {
 }
 
 func TestSearchPageAnswers(t *testing.T) {
+	t.Parallel()
 	page := body(t, "/search?q=datatable")
 	first := strings.Index(page, `class="fui-search-results__title"`)
 	if first < 0 || !strings.Contains(page[first:min(len(page), first+120)], `/components/datatable`) {
@@ -976,15 +1026,18 @@ func TestStyleRegistry_PackageInitReachesAppCSS(t *testing.T) {
 }
 
 func TestArchSSR_HiddenWidgetNotInlined(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, "/components/modal", body(t, "/components/modal"), `data-cui-widget="site-demo-modal"`, `id="site-demo-modal-heading"`)
 }
 
 func TestArchSSR_DeepLinkWidgetInlined(t *testing.T) {
+	t.Parallel()
 	mustContain(t, "deep-link modal", body(t, "/components/modal?modal=user-edit&user_id=42"),
 		`data-cui-widget="site-demo-modal"`, `<dialog class="cui-widget cui-pos-center" data-cui-widget="site-demo-modal" open`)
 }
 
 func TestArchSSR_AutoMountWidgetInlined(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for _, path := range []string{"/", "/get-started", "/components/", "/components/modal"} {
 		mustContain(t, path, appBody(t, app, path), `data-cui-widget="site-toasts"`)
@@ -992,6 +1045,7 @@ func TestArchSSR_AutoMountWidgetInlined(t *testing.T) {
 }
 
 func TestArchSSR_DeepLinkWidgetIsOpen(t *testing.T) {
+	t.Parallel()
 	page := body(t, "/components/modal?modal=user-edit&user_id=42")
 	idx := strings.Index(page, `data-cui-widget="site-demo-modal"`)
 	if idx < 0 {
@@ -1002,6 +1056,7 @@ func TestArchSSR_DeepLinkWidgetIsOpen(t *testing.T) {
 }
 
 func TestArchSSR_BareURLHasNoHiddenWidgets(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for _, path := range []string{"/components/modal", "/components/popover"} {
 		mustNotContain(t, path, appBody(t, app, path),
@@ -1035,6 +1090,7 @@ func newSessionFetcher(t *testing.T, routes http.Handler) (func(path string) str
 }
 
 func TestArchSSR_ScopedWidgetsAbsentFromOtherPages(t *testing.T) {
+	t.Parallel()
 	fetch, session := newSessionFetcher(t, newTestApp(t).Router())
 	fetch("/")
 	if session() == nil {
@@ -1065,6 +1121,7 @@ func TestArchSSR_ScopedWidgetsAbsentFromOtherPages(t *testing.T) {
 }
 
 func TestArchSSR_InlineLocationIsBeforeBodyClose(t *testing.T) {
+	t.Parallel()
 	page := body(t, "/components/modal?modal=user-edit&user_id=42")
 	wIdx, bClose := strings.Index(page, `data-cui-widget="site-demo-modal"`), strings.LastIndex(page, "</body>")
 	if wIdx < 0 || bClose < 0 || wIdx > bClose {

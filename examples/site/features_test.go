@@ -34,6 +34,7 @@ import (
 // ── Home & tour ──────────────────────────────────────────────────────────
 
 func TestHomeMarkupUsesOnlyKitClasses(t *testing.T) {
+	t.Parallel()
 	out := string((&HomeScreen{}).Render()) + string(tourDemo((&TourScreen{}).Render())) + string(tourDemo((&TourScreen{showLayout: true}).Render()))
 	for _, m := range regexp.MustCompile(`class="([^"]*)"`).FindAllStringSubmatch(out, -1) {
 		for _, c := range strings.Fields(m[1]) {
@@ -46,6 +47,7 @@ func TestHomeMarkupUsesOnlyKitClasses(t *testing.T) {
 }
 
 func TestHomeKeepsCopyAndLinks(t *testing.T) {
+	t.Parallel()
 	out := body(t, "/")
 	if got := strings.Count(between(out, "<body", "</body>"), "fui-code-block--scroll"); got != 3 {
 		t.Errorf("want 3 scrolling example bodies, got %d", got)
@@ -64,6 +66,7 @@ func TestHomeKeepsCopyAndLinks(t *testing.T) {
 }
 
 func TestHomeLinksToGuides(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	home := appBody(t, app, "/")
 	for _, l := range []struct{ path, label string }{
@@ -80,12 +83,14 @@ func TestHomeLinksToGuides(t *testing.T) {
 }
 
 func TestHomeLLMMDCarriesHomepage(t *testing.T) {
+	t.Parallel()
 	mustContain(t, "/llm.md", body(t, "/llm.md"),
 		homeTitle, "one developer working with coding agents", "go install github.com/DonaldMurillo/gofastr/cmd/gofastr@",
 		"/philosophy", "/get-started", "/components/", "Progressive hydration", "Shared layouts", "/tour/counter/", "Working with agents")
 }
 
 func TestTourPagesShareTheCounter(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for path, sample := range map[string]string{tourCounterPath: "SignalName", tourLayoutPath: "NewLayout"} {
 		mustContain(t, path, appBody(t, app, path), "fui-counter", sample, `href="/"`, `href="/tour/counter/#tour-navigation"`, `href="/tour/layout/#tour-navigation"`, `href="/docs/layouts"`)
@@ -104,6 +109,7 @@ func deltaNav(site *router.Router, from, to string) *httptest.ResponseRecorder {
 }
 
 func TestHomeTourDelta(t *testing.T) {
+	t.Parallel()
 	site := newTestApp(t).Router()
 	for _, s := range []struct{ from, to, sample string }{{"/tour/counter/", "/tour/layout/", "NewLayout"}, {"/tour/layout/", "/tour/counter/", "SignalName"}} {
 		rec := deltaNav(site, s.from, s.to)
@@ -116,6 +122,7 @@ func TestHomeTourDelta(t *testing.T) {
 }
 
 func TestHomeDeltaNavigationBetweenDocs(t *testing.T) {
+	t.Parallel()
 	rec := deltaNav(newTestApp(t).Router(), "/docs/overview", "/components/datepicker")
 	if rec.Code != http.StatusOK || rec.Header().Get("X-Gofastr-Partial") != "true" || !strings.Contains(rec.Body.String(), "data-hui-datepicker") {
 		t.Fatal("expected partial navigation containing date picker")
@@ -126,6 +133,7 @@ func TestHomeDeltaNavigationBetweenDocs(t *testing.T) {
 }
 
 func TestE2EHomeReadingOrder(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
@@ -149,6 +157,7 @@ func TestE2EHomeReadingOrder(t *testing.T) {
 }
 
 func TestE2EHomeTourPreservesCounter(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	const kept = `window.tourCounter === document.querySelector('#tour-navigation .fui-counter') && window.tourCounter.querySelector('.fui-counter__value').textContent === '1'`
 	ctx, _ := e2eVisitSize(t, 390, 844, "/tour/counter/",
@@ -199,6 +208,7 @@ func checkHomeRuntimeDemoAtWidth(t *testing.T, base string, width int64) {
 }
 
 func TestE2EHomeRuntimeDemo(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	for _, width := range []int64{320, 390} {
@@ -211,6 +221,7 @@ func TestE2EHomeRuntimeDemo(t *testing.T) {
 // ── Plugins registry ─────────────────────────────────────────────────────
 
 func TestPluginRegistryVendoredCopy(t *testing.T) {
+	t.Parallel()
 	reg, err := parsePluginRegistry(pluginRegistryJSON)
 	if err != nil || len(reg.Plugins) < 2 {
 		t.Fatalf("vendored registry: err=%v plugins=%d", err, len(reg.Plugins))
@@ -248,6 +259,7 @@ func mutatePluginRegistryJSON(t *testing.T, edit func(map[string]any, []map[stri
 }
 
 func TestPluginRegistryGuardsEachFail(t *testing.T) {
+	t.Parallel()
 	for name, edit := range map[string]func(map[string]any, []map[string]any){
 		"no release stamp":             func(raw map[string]any, _ []map[string]any) { delete(raw, "release") },
 		"release stamp without commit": func(raw map[string]any, _ []map[string]any) { delete(raw["release"].(map[string]any), "commit") },
@@ -298,6 +310,7 @@ func TestPluginRegistryGuardsEachFail(t *testing.T) {
 }
 
 func TestPluginsIndexListsEveryPlugin(t *testing.T) {
+	t.Parallel()
 	reg, err := pluginReg()
 	if err != nil {
 		t.Fatal(err)
@@ -310,6 +323,7 @@ func TestPluginsIndexListsEveryPlugin(t *testing.T) {
 }
 
 func TestPluginPagesShowMountSnippet(t *testing.T) {
+	t.Parallel()
 	reg, err := pluginReg()
 	if err != nil {
 		t.Fatal(err)
@@ -331,6 +345,7 @@ func TestPluginPagesShowMountSnippet(t *testing.T) {
 }
 
 func TestPluginSummaryCutsAtFirstSentence(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"One sentence.": "One sentence.", "First sentence. Second sentence that goes on.": "First sentence.",
 		strings.Repeat("word ", 50) + "end":             strings.TrimSpace(strings.Repeat("word ", 36)) + "…",
@@ -343,6 +358,7 @@ func TestPluginSummaryCutsAtFirstSentence(t *testing.T) {
 }
 
 func TestTrustedPluginPageOmitsFrameRows(t *testing.T) {
+	t.Parallel()
 	reg, err := pluginReg()
 	if err != nil {
 		t.Fatal(err)
@@ -374,6 +390,7 @@ func corpusTopics(t *testing.T) []docs.Topic {
 }
 
 func TestLLMsTxtIndexesEveryDoc(t *testing.T) {
+	t.Parallel()
 	index := body(t, "/llms.txt")
 	for _, tp := range corpusTopics(t) {
 		mustContain(t, "/llms.txt", index, "(/docs/"+tp.Name+".md)")
@@ -382,6 +399,7 @@ func TestLLMsTxtIndexesEveryDoc(t *testing.T) {
 }
 
 func TestDocMarkdownRoutesServeRawDocs(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for _, tp := range corpusTopics(t) {
 		rec := appServe(app, http.MethodGet, "/docs/"+tp.Name+".md")
@@ -412,6 +430,7 @@ func assertFullTierLinks(t *testing.T, full string) {
 }
 
 func TestLLMsFullTxtCarriesTheCorpus(t *testing.T) {
+	t.Parallel()
 	full := body(t, "/llms-full.txt")
 	for _, tp := range corpusTopics(t) {
 		mustContain(t, "/llms-full.txt", full, "<!-- /docs/"+tp.Name+".md -->")
@@ -420,12 +439,14 @@ func TestLLMsFullTxtCarriesTheCorpus(t *testing.T) {
 }
 
 func TestDocMarkdownUnknownTopic404(t *testing.T) {
+	t.Parallel()
 	if rec := serve(t, http.MethodGet, "/docs/no-such-doc.md"); rec.Code != http.StatusNotFound {
 		t.Errorf("got %d, want 404", rec.Code)
 	}
 }
 
 func TestStaticExportWritesAgentFilesAndDetailPages(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := newTestApp(t).ExportStatic(context.Background(), dir, "/gofastr"); err != nil {
 		t.Fatalf("ExportStatic: %v", err)
@@ -481,6 +502,7 @@ func TestStaticExportWritesAgentFilesAndDetailPages(t *testing.T) {
 }
 
 func TestRewriteOutsideFencesSkipsCodeBlocks(t *testing.T) {
+	t.Parallel()
 	in := "See [Start](/get-started) and [Arch](../../../core-ui/ARCHITECTURE.md).\n\n```markdown\n[Example](/get-started) and [Repo](../../../core-ui/ARCHITECTURE.md)\n```\n\n~~~\n[Tilde](/#anchor)\n~~~\n\n    ```indented-not-a-fence\n\n```bad`info\nAfter [Home](/) and [Proto](//example.com/x).\n"
 	mustContain(t, "exportedDocMarkdown", string(exportedDocMarkdown([]byte(in))),
 		"[Start](../get-started)", "[Arch]("+repoBlobURL+"core-ui/ARCHITECTURE.md)", "[Example](/get-started)",
@@ -493,6 +515,7 @@ func TestRewriteOutsideFencesSkipsCodeBlocks(t *testing.T) {
 // ── Demo state & session store ───────────────────────────────────────────
 
 func TestIsValidDemoID(t *testing.T) {
+	t.Parallel()
 	for _, s := range []string{"0123456789abcdef0123456789abcdef", strings.Repeat("a", 32), strings.Repeat("0", 32)} {
 		if !isValidDemoID(s) {
 			t.Errorf("isValidDemoID(%q) = false", s)
@@ -506,6 +529,7 @@ func TestIsValidDemoID(t *testing.T) {
 }
 
 func TestReadDemoCookieRejectsOversized(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest(http.MethodPost, "/__site/interactive/counter", nil)
 	req.AddCookie(&http.Cookie{Name: demoCookieName, Value: strings.Repeat("a", 100000)})
 	if got := readDemoCookie(req); got != "" {
@@ -514,6 +538,7 @@ func TestReadDemoCookieRejectsOversized(t *testing.T) {
 }
 
 func TestSortableMoveDedupsCards(t *testing.T) {
+	t.Parallel()
 	app := setupServer()
 	moveReq := httptest.NewRequest(http.MethodPost, "/__site/sortable/move", strings.NewReader("container=todo&order=k1,k1,k1,k1,k1,k2&version=v1"))
 	moveReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -541,6 +566,7 @@ func TestSortableMoveDedupsCards(t *testing.T) {
 }
 
 func TestComponentShowcaseRenderNonEmpty(t *testing.T) {
+	t.Parallel()
 	for _, slug := range []string{"button", "sortablelist", "optimisticcreate", "optimisticdelete"} {
 		i := slices.IndexFunc(componentCatalog, func(e componentEntry) bool { return e.Slug == slug })
 		if i < 0 {
@@ -553,6 +579,7 @@ func TestComponentShowcaseRenderNonEmpty(t *testing.T) {
 }
 
 func TestDemoCookieSecureOnlyBehindListedProxy(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		trusted []string
@@ -579,6 +606,7 @@ func bareStore(max int, ttl time.Duration, now *time.Time) *demoSessionStore {
 }
 
 func TestDemoStoreGetOrCreateSeedsOnce(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0)
 	s := bareStore(0, 0, &now)
 	a, b := s.getOrCreate("k"), s.getOrCreate("k")
@@ -588,6 +616,7 @@ func TestDemoStoreGetOrCreateSeedsOnce(t *testing.T) {
 }
 
 func TestDemoStoreGetMissing(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0)
 	if _, ok := bareStore(0, 0, &now).get("nope"); ok {
 		t.Fatal("get on absent key returned ok=true")
@@ -595,6 +624,7 @@ func TestDemoStoreGetMissing(t *testing.T) {
 }
 
 func TestDemoStoreMaxEntriesEvictsLRU(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0)
 	s := bareStore(2, 0, &now)
 	s.getOrCreate("a")
@@ -610,6 +640,7 @@ func TestDemoStoreMaxEntriesEvictsLRU(t *testing.T) {
 }
 
 func TestDemoStoreTTLExpiry(t *testing.T) {
+	t.Parallel()
 	base := time.Unix(1_700_000_000, 0)
 	now := base
 	s := bareStore(0, time.Minute, &now)
@@ -627,6 +658,7 @@ func TestDemoStoreTTLExpiry(t *testing.T) {
 }
 
 func TestDemoStoreTTLTouchKeepsAlive(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0)
 	s := bareStore(0, time.Minute, &now)
 	s.getOrCreate("a")
@@ -640,6 +672,7 @@ func TestDemoStoreTTLTouchKeepsAlive(t *testing.T) {
 }
 
 func TestDemoStoreClear(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0)
 	s := bareStore(0, 0, &now)
 	s.getOrCreate("a")
@@ -651,6 +684,7 @@ func TestDemoStoreClear(t *testing.T) {
 }
 
 func TestDemoStoreConcurrentSingleSession(t *testing.T) {
+	t.Parallel()
 	s := newDemoSessionStore(100, 0)
 	var mu sync.Mutex
 	seen := map[*demoState]bool{}
@@ -696,6 +730,7 @@ func checkDemoValidation(t *testing.T, target, bad, wantField, okBody string, ok
 }
 
 func TestDemoFormBodiesCapped(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	big := strings.Repeat("x", 4<<20)
 	if c := postBody(app, "/forms/wizard", "application/x-www-form-urlencoded", "wizard_action=next&_step=2&wd_name="+big).Code; c != http.StatusRequestEntityTooLarge {
@@ -710,6 +745,7 @@ func TestDemoFormBodiesCapped(t *testing.T) {
 }
 
 func TestDemoSubmitDecodesStrictly(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for raw, want := range map[string]int{`{"message":"hello"}`: http.StatusOK, `{"message":"a","message":"b"}`: http.StatusBadRequest, `{"message":"a","Message":"b"}`: http.StatusBadRequest} {
 		if c := postBody(app, "/__site/interactive/submit", "application/json", raw).Code; c != want {
@@ -719,12 +755,14 @@ func TestDemoSubmitDecodesStrictly(t *testing.T) {
 }
 
 func TestTextareaSummaryDemoValidation(t *testing.T) {
+	t.Parallel()
 	checkDemoValidation(t, "/__site/textarea/summary", `{"incident_summary":"Too brief."}`, "incident_summary",
 		`{"incident_summary":"Primary replica stalled for 4m and failed over cleanly."}`, http.StatusNoContent,
 		`{"incident_summary":"`+strings.Repeat("x", 5<<10)+`"}`)
 }
 
 func TestSubdomainDemoValidation(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for sub, want := range map[any]int{
 		"acme-2": http.StatusOK, "123": http.StatusOK, 123: http.StatusBadRequest,
@@ -739,6 +777,7 @@ func TestSubdomainDemoValidation(t *testing.T) {
 }
 
 func TestTextFieldDemoValidation(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for _, tc := range []struct {
 		slug, domain, field string
@@ -759,11 +798,13 @@ func TestTextFieldDemoValidation(t *testing.T) {
 }
 
 func TestPasswordCheckDemoValidation(t *testing.T) {
+	t.Parallel()
 	checkDemoValidation(t, "/__site/password/check", `{"passphrase":"short"}`, "passphrase",
 		`{"passphrase":"correct-horse-battery-staple"}`, http.StatusNoContent, `{"passphrase":"`+strings.Repeat("x", 5<<10)+`"}`)
 }
 
 func TestOneTimeCodeDemoVerify(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	if rec := postBody(app, "/__site/onetimecode/verify", "application/json", `{"code":"042819"}`); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "042819") {
 		t.Errorf("valid code = %d (%s)", rec.Code, rec.Body.String())
@@ -772,30 +813,36 @@ func TestOneTimeCodeDemoVerify(t *testing.T) {
 }
 
 func TestNumberFieldSeatsDemoValidation(t *testing.T) {
+	t.Parallel()
 	checkDemoValidation(t, "/__site/numberfield/seats", `{"max_seats":"75"}`, "max_seats",
 		`{"max_seats":"25"}`, http.StatusNoContent, `{"max_seats":"`+strings.Repeat("9", 5<<10)+`"}`)
 }
 
 func TestCheckboxTermsDemoValidation(t *testing.T) {
+	t.Parallel()
 	checkDemoValidation(t, "/__site/checkbox/terms", `{}`, "terms",
 		`{"terms":"accepted"}`, http.StatusNoContent, `{"terms":"`+strings.Repeat("a", 5<<10)+`"}`)
 }
 
 func TestSwitchMFADemoValidation(t *testing.T) {
+	t.Parallel()
 	checkDemoValidation(t, "/__site/switch/mfa", `{}`, "enforce_mfa",
 		`{"enforce_mfa":"true"}`, http.StatusNoContent, `{"enforce_mfa":"`+strings.Repeat("t", 5<<10)+`"}`)
 }
 
 func TestSelectRegionDemoValidation(t *testing.T) {
+	t.Parallel()
 	checkDemoValidation(t, "/__site/select/region", `{"guide-tz":"UTC","region":""}`, "region",
 		`{"guide-tz":"UTC","region":"eu"}`, http.StatusNoContent, `{"region":"`+strings.Repeat("u", 5<<10)+`"}`)
 }
 
 func TestDatePickerSingleMonthDemo(t *testing.T) {
+	t.Parallel()
 	mustContain(t, "single-month", body(t, "/__site/datepicker/single-month?single_month=2027-01"), "January 2027")
 }
 
 func TestFormProjectDemoValidation(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	if rec := postBody(app, "/__site/form/project", "application/json", `{"project_slug":"Bad Slug!","seat_limit":"0"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "project_slug") || !strings.Contains(rec.Body.String(), "seat_limit") {
 		t.Errorf("invalid project = %d (%s)", rec.Code, rec.Body.String())
@@ -805,12 +852,14 @@ func TestFormProjectDemoValidation(t *testing.T) {
 }
 
 func TestInputGroupGuideShowsItsPattern(t *testing.T) {
+	t.Parallel()
 	if n := strings.Count(body(t, "/components/inputgroup"), "subdomainPattern"); n != 2 {
 		t.Errorf("subdomainPattern count = %d, want 2", n)
 	}
 }
 
 func TestWizardDemoValidatesBeforeAdvancing(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	post := func(raw string) string {
 		rec := postBody(app, wizardDemoPath, "application/x-www-form-urlencoded", raw)
@@ -840,6 +889,7 @@ func TestWizardDemoValidatesBeforeAdvancing(t *testing.T) {
 }
 
 func TestWizardDemoNativePostRendersThroughTheHost(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	rec := postBody(app, wizardDemoPath, "application/x-www-form-urlencoded", "wizard_action=next&_step=0&wd-name=Ada+Lovelace&wd-email=ada@example.com")
 	if rec.Code != http.StatusOK || rec.Header().Get("Location") != "" || !strings.Contains(rec.Header().Get("Cache-Control"), "no-store") {
@@ -850,6 +900,7 @@ func TestWizardDemoNativePostRendersThroughTheHost(t *testing.T) {
 }
 
 func TestWizardDemoIslandAnswersTheRegion(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	rec := postBody(app, wizardDemoPath, "application/json", `{"wizard_action":"next","_step":"0","wd-name":"","wd-email":""}`)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Cache-Control"), "no-store") {
@@ -866,6 +917,7 @@ func TestWizardDemoIslandAnswersTheRegion(t *testing.T) {
 }
 
 func TestWizardRefusesMalformedForm(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for _, raw := range []string{"wd_name=%zz", "wizard_action=%G1", "wd_email=%Q2", "wd_name=a;b=c"} {
 		if rec := postBody(app, wizardDemoPath, "application/x-www-form-urlencoded", raw); rec.Code != http.StatusBadRequest || rec.Body.String() != "invalid form\n" {
@@ -875,6 +927,7 @@ func TestWizardRefusesMalformedForm(t *testing.T) {
 }
 
 func TestWizardIslandRefusesMalformedJSON(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for _, raw := range []string{`{"wd-name":`, `{"wd-name":"a","wd-name":"b"}`, `{"wd-name":"a","WD-NAME":"b"}`, `{"wd-name":"a","is_admin":"yes"}`, `{"wd-name":["a","b"]}`} {
 		if rec := postBody(app, wizardDemoPath, "application/json", raw); rec.Code != http.StatusBadRequest || rec.Body.String() != "invalid JSON body\n" {
@@ -886,6 +939,7 @@ func TestWizardIslandRefusesMalformedJSON(t *testing.T) {
 // ── Workflow demo ────────────────────────────────────────────────────────
 
 func TestFlowsAreReadAsWritten(t *testing.T) {
+	t.Parallel()
 	for _, text := range []string{startFlow, "~none", "order1--40-0-1~none", "order1-0-0_if2-8000--8000-2~1next2"} {
 		if f, err := readFlow(text); err != nil || f.String() != text {
 			t.Errorf("%q -> %q, %v", text, f, err)
@@ -905,6 +959,7 @@ func TestFlowsAreReadAsWritten(t *testing.T) {
 }
 
 func TestAWorkflowAddressIsReadOrRefused(t *testing.T) {
+	t.Parallel()
 	const fl = "flow=order1-1-1~none"
 	for q, want := range map[string]string{"": "?flow=" + startFlow, "utm_source=mail": "?flow=" + startFlow, fl: "?" + fl, "run=1&" + fl: "?" + fl + "&run=1"} {
 		if v, err := readWorkflow(q); err != nil || v.query() != want {
@@ -919,6 +974,7 @@ func TestAWorkflowAddressIsReadOrRefused(t *testing.T) {
 }
 
 func TestAnAddressWithoutItsWires(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for query, want := range map[string]string{
 		"flow=order1-1-1~": "?flow=order1-1-1~none", "run=1&flow=order1-1-1_mail2-9-9~": "?flow=order1-1-1_mail2-9-9~none&run=1",
@@ -963,6 +1019,7 @@ func editFlow(t *testing.T, what, fl, query string) string {
 }
 
 func TestWorkflowEdits(t *testing.T) {
+	t.Parallel()
 	const fl = "order1-40-40_mail2-340-40_wait3-340-200~1next2"
 	for name, tc := range map[string]struct{ what, query, want string }{
 		"move":      {"move", "&node=2&x=-20&y=60.4", "order1-40-40_mail2--20-60_wait3-340-200~1next2"},
@@ -1027,6 +1084,7 @@ func TestWorkflowEdits(t *testing.T) {
 }
 
 func TestOrdersGoThroughTheFlow(t *testing.T) {
+	t.Parallel()
 	for text, want := range map[string][]int{
 		startFlow: {20, 8, 8, 12}, "order1-0-0_if2-0-0-2_mail3-0-0_mail4-0-0~2yes3_1next2_2no3_3next4": {4, 20, 16, 20},
 		"mail1-0-0_mail2-0-0~1next2": {0}, "order1-0-0_mail2-0-0_mail3-0-0_mail4-0-0~1next2_1next3_2next4_3next4": {20, 20, 20, 20},
@@ -1063,6 +1121,7 @@ func knot(wires int) string {
 }
 
 func TestAKnottedFlow(t *testing.T) {
+	t.Parallel()
 	f, err := readFlow(knot(maxWires))
 	if err != nil {
 		t.Fatal(err)
@@ -1097,6 +1156,7 @@ func TestAKnottedFlow(t *testing.T) {
 }
 
 func TestStepsOfAKindAreNumbered(t *testing.T) {
+	t.Parallel()
 	f, err := readFlow("mail1-0-0_wait3-0-0_mail2-0-0_mail5-0-0~none")
 	if err != nil {
 		t.Fatal(err)
@@ -1109,6 +1169,7 @@ func TestStepsOfAKindAreNumbered(t *testing.T) {
 }
 
 func TestE2E_Workflow(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
@@ -1165,6 +1226,7 @@ func TestE2E_Workflow(t *testing.T) {
 }
 
 func TestABadWorkflowAddressIsRefused(t *testing.T) {
+	chromedptest.Parallel(t)
 	app := newTestApp(t)
 	for _, query := range []string{"flow=x", "flow=", "flow=%zz", "flow=" + startFlow + "&run=2", "flow=" + knot(maxWires+1)} {
 		rec := appServe(app, http.MethodGet, "/examples/workflow?"+query)

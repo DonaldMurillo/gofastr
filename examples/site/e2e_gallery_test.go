@@ -23,6 +23,7 @@ import (
 )
 
 func TestDrawerTriggerDemoOpens(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisitSize(t, 700, 900, "/components/sidebardrawertrigger",
 		clickCSS(`main [data-cui-open="ui-sidebar-drawer"]`),
 		waitFor(`!!document.querySelector('[data-cui-widget="ui-sidebar-drawer"]:not([hidden])')`))
@@ -39,6 +40,7 @@ func TestDrawerTriggerDemoOpens(t *testing.T) {
 }
 
 func TestGalleryFormPostsSucceed(t *testing.T) {
+	chromedptest.Parallel(t)
 	base := siteE2EServer(t)
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	for _, tc := range []struct{ slug, submit, check string }{
@@ -62,11 +64,13 @@ func TestGalleryFormPostsSucceed(t *testing.T) {
 }
 
 func TestImageDemoLoadsRaster(t *testing.T) {
+	chromedptest.Parallel(t)
 	e2eVisit(t, "/components/image", chromedp.ScrollIntoView(`#guide-image-responsive img`),
 		waitFor(`(()=>{const i=document.querySelector('#guide-image-responsive img');return i?.complete && i.naturalWidth>0 && i.naturalHeight>0 && i.naturalWidth===i.naturalHeight})()`))
 }
 
 func TestLanguageDemoHasNoDeadLinks(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/languagemenu")
 	if n := evalInt(t, ctx, `document.querySelectorAll('[data-hui-menu-radio="guide-locale"]').length`); n != 3 {
 		t.Fatalf("language preview has %d choices, want 3", n)
@@ -77,6 +81,7 @@ func TestLanguageDemoHasNoDeadLinks(t *testing.T) {
 }
 
 func TestFilterChipNoScriptNoopSupportsGETAndPOST(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
 		t.Run(method, func(t *testing.T) {
 			rec := serve(t, method, "/__site/toggle/noop")
@@ -88,6 +93,7 @@ func TestFilterChipNoScriptNoopSupportsGETAndPOST(t *testing.T) {
 }
 
 func TestTagDemoDismisses(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, base := e2eVisit(t, "/components/tag",
 		clickCSS(`a[aria-label="Remove beta tag"]`),
 		waitFor(`!document.querySelector('a[aria-label="Remove beta tag"]') && document.querySelectorAll('main').length===1 && document.querySelectorAll('[data-cui-signal="guide-tag-dismiss"]').length===1`))
@@ -96,6 +102,7 @@ func TestTagDemoDismisses(t *testing.T) {
 }
 
 func TestFilterChipDemoPostsSucceed(t *testing.T) {
+	chromedptest.Parallel(t)
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
 	responses := make(chan int, 4)
@@ -143,6 +150,7 @@ func saveVisualShot(t *testing.T, ctx context.Context, name string, viewportOnly
 }
 
 func TestIconCatalogBrowser(t *testing.T) {
+	chromedptest.Parallel(t)
 	base := siteE2EServer(t)
 	browser := axetest.NewBrowser(t)
 	for _, width := range []int{1280, 390} {
@@ -201,6 +209,7 @@ func checkIconCatalogViewport(t *testing.T, browser context.Context, base string
 }
 
 func TestIconCatalogNativeGETWithoutRuntime(t *testing.T) {
+	chromedptest.Parallel(t)
 	base := siteE2EServer(t)
 	ctx, cancel := axetest.NewTab(t, axetest.NewBrowser(t))
 	defer cancel()
@@ -218,6 +227,7 @@ func TestIconCatalogNativeGETWithoutRuntime(t *testing.T) {
 }
 
 func TestIconCatalogStickyHeaderBoundary(t *testing.T) {
+	chromedptest.Parallel(t)
 	base := siteE2EServer(t)
 	browser := axetest.NewBrowser(t)
 	for _, width := range []int{1280, 390} {
