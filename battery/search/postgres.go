@@ -246,10 +246,12 @@ func (p *PostgresSearch) ensurePrefixColumn(ctx context.Context) error {
 	if err := p.ensurePrefixTrigger(ctx); err != nil {
 		return err
 	}
-	switch comment {
-	case vectorsCurrentComment:
+	if comment == vectorsCurrentComment {
 		return nil
-	case prefixFilledComment, vectorsStaleComment:
+	}
+	// A column that was already there may hold vectors an older release
+	// split, whatever its comment says: a first fill cut short left none.
+	if has {
 		if err := p.resplitVectors(ctx); err != nil {
 			return err
 		}
@@ -278,31 +280,35 @@ func (p *PostgresSearch) commentPrefix(ctx context.Context, comment string) erro
 	return nil
 }
 
-// resplitVectors writes tsv and tsv_prefix again on a table an older release
-// filled, a batch at a time in id order, and says so on the column first. No
-// row is emptied, so each stays as findable as it was until its turn comes.
-// A start that is cut short begins again at the first row.
+// resplitVectors writes tsv and tsv_prefix again for every row an older
+// release filled, a batch at a time in id order, and says so on the column
+// first. No row is emptied, so each stays as findable as it was until its
+// turn comes. It ends when no id is left to pick, not when a batch writes
+// nothing, since another session may delete the rows a batch picked. A start
+// that is cut short begins again at the first row.
 func (p *PostgresSearch) resplitVectors(ctx context.Context) error {
 	if err := p.commentPrefix(ctx, vectorsStaleComment); err != nil {
 		return err
 	}
 	tsv, args := p.tsvFromRow()
 	args = append(args, "")
-	resplit := fmt.Sprintf(`WITH done AS (
-			UPDATE %[1]s SET text = text, tsv = %[2]s
-			WHERE id IN (SELECT id FROM %[1]s WHERE id > $%[3]d ORDER BY id LIMIT $1) RETURNING id)
-		SELECT count(*), coalesce(max(id), '') FROM done`, p.quotedTable, tsv, len(args))
+	resplit := fmt.Sprintf(`WITH picked AS (
+			SELECT id FROM %[1]s WHERE id > $%[3]d AND tsv_prefix IS NOT NULL ORDER BY id LIMIT $1),
+		done AS (
+			UPDATE %[1]s SET text = text, tsv = %[2]s WHERE id IN (SELECT id FROM picked) RETURNING id)
+		SELECT (SELECT count(*) FROM picked), coalesce((SELECT max(id) FROM picked), ''), (SELECT count(*) FROM done)`,
+		p.quotedTable, tsv, len(args))
 	for {
 		args[0] = prefixBackfillBatch
-		var n int64
-		if err := p.db.QueryRowContext(ctx, resplit, args...).Scan(&n, &args[len(args)-1]); err != nil {
+		var picked, written int64
+		if err := p.db.QueryRowContext(ctx, resplit, args...).Scan(&picked, &args[len(args)-1], &written); err != nil {
 			return fmt.Errorf("search: split the vectors again: %w", err)
 		}
-		if afterPrefixBatch != nil {
-			afterPrefixBatch(n)
-		}
-		if n == 0 {
+		if picked == 0 {
 			return nil
+		}
+		if afterPrefixBatch != nil {
+			afterPrefixBatch(written)
 		}
 	}
 }

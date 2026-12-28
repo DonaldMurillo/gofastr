@@ -1235,36 +1235,47 @@ func TestPostgresPrefixBackfillsOldTable(t *testing.T) {
 // number -1234, which a query split at the hyphen does not match. The first
 // start after the upgrade writes its vectors again.
 func TestPostgresResplitsOldVectors(t *testing.T) {
+	for name, c := range map[string]resplitCase{
+		"filled by an older release": {comment: "'" + prefixFilledComment + "'"},
+		"first fill cut short":       {comment: "NULL"},
+		"a batch deleted under it":   {comment: "'" + prefixFilledComment + "'", deleteSecond: true},
+	} {
+		t.Run(name, c.run)
+	}
+}
+
+type resplitCase struct {
+	comment      string // the comment the older release left on tsv_prefix, as SQL
+	deleteSecond bool   // another session deletes the second batch's row while it is written
+}
+
+func (c resplitCase) run(t *testing.T) {
 	ctx, db := context.Background(), openSearchPG(t)
 	idx := openPostgresSearch(t, db, PostgresConfig{WeightedFields: map[string]byte{"title": 'B'}})
-	if err := idx.Index(ctx, Document{ID: "1", Text: "invoice INV-1234", Fields: map[string]any{"title": "PO-77 widget"}}); err != nil {
-		t.Fatal(err)
-	}
-	for id, text := range map[string]string{"2": "invoice two", "3": "invoice three"} {
-		if err := idx.Index(ctx, Document{ID: id, Text: text}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, stmt := range []string{
-		`ALTER TABLE search_documents DISABLE TRIGGER USER`,
-		`UPDATE search_documents SET tsv = to_tsvector('english', text || ' ' || coalesce(fields->>'title', '')), tsv_prefix = to_tsvector('simple', text || ' ' || coalesce(fields->>'title', ''))`,
-		`ALTER TABLE search_documents ENABLE TRIGGER USER`,
-		`COMMENT ON COLUMN search_documents.tsv_prefix IS '` + prefixFilledComment + `'`,
+	for _, doc := range []Document{
+		{ID: "1", Text: "invoice INV-1234", Fields: map[string]any{"title": "PO-77 widget"}},
+		{ID: "2", Text: "invoice two"},
+		{ID: "3", Text: "invoice INV-3333"},
 	} {
-		if _, err := db.Exec(stmt); err != nil {
+		if err := idx.Index(ctx, doc); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if res := mustSearch(t, idx, Query{Text: "1234"}); len(res) != 0 {
-		t.Fatalf("the old vectors already answer 1234 (%d hits), so this proves nothing", len(res))
-	}
+	c.splitTheOldWay(t, db, idx)
 	// The rows are written again a batch at a time and none is emptied first:
 	// a search in between finds all of them.
 	defer func(n int) { prefixBackfillBatch = n }(prefixBackfillBatch)
 	prefixBackfillBatch = 1
 	batches := 0
+	var commit sync.WaitGroup
 	afterPrefixBatch = func(int64) {
 		batches++
+		if c.deleteSecond {
+			if batches == 1 {
+				deleteLater(t, pgtest.Replica(t, db), &commit, "2")
+			}
+			return
+		}
 		if res := mustSearch(t, idx, Query{Text: "invoi"}); len(res) != 3 {
 			t.Errorf("batch %d: %d of 3 documents found while the vectors are written again", batches, len(res))
 		}
@@ -1273,16 +1284,56 @@ func TestPostgresResplitsOldVectors(t *testing.T) {
 	if err := idx.EnsureSchema(ctx); err != nil {
 		t.Fatal(err)
 	}
+	commit.Wait()
 	if batches < 3 {
 		t.Errorf("the vectors were written again in %d batches, want >= 3", batches)
 	}
 	for _, q := range []string{"INV-1234", "1234", "PO-77", "77 widg"} {
 		assertSingleID(t, idx, Query{Text: q}, "1")
 	}
+	assertSingleID(t, idx, Query{Text: "3333"}, "3")
 	batches = 0
 	if err := idx.EnsureSchema(ctx); err != nil || batches != 0 {
 		t.Errorf("second start: %v, %d batches, want none", err, batches)
 	}
+}
+
+// splitTheOldWay writes every row's vectors as a release before the hyphen
+// split did, and leaves that release's comment.
+func (c resplitCase) splitTheOldWay(t *testing.T, db *sql.DB, idx *PostgresSearch) {
+	t.Helper()
+	for _, stmt := range []string{
+		`ALTER TABLE search_documents DISABLE TRIGGER USER`,
+		`UPDATE search_documents SET tsv = to_tsvector('english', text || ' ' || coalesce(fields->>'title', '')), tsv_prefix = to_tsvector('simple', text || ' ' || coalesce(fields->>'title', ''))`,
+		`ALTER TABLE search_documents ENABLE TRIGGER USER`,
+		`COMMENT ON COLUMN search_documents.tsv_prefix IS ` + c.comment,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if res := mustSearch(t, idx, Query{Text: "1234"}); len(res) != 0 {
+		t.Fatalf("the old vectors already answer 1234 (%d hits), so this proves nothing", len(res))
+	}
+}
+
+// deleteLater deletes a document in another session and commits a moment
+// later, so the statement that picked the row waits and then finds it gone.
+func deleteLater(t *testing.T, replica *sql.DB, commit *sync.WaitGroup, id string) {
+	other, err := replica.Begin()
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	if _, err := other.Exec(`DELETE FROM search_documents WHERE id = $1`, id); err != nil {
+		_ = other.Rollback()
+		t.Error(err)
+		return
+	}
+	commit.Go(func() {
+		time.Sleep(300 * time.Millisecond)
+		_ = other.Commit()
+	})
 }
 
 func TestPostgresBackfillLeavesTableOpen(t *testing.T) {
