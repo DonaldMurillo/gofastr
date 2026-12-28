@@ -1,5 +1,7 @@
 [data-cui-comp="ui-filter-toolbar"] {
   container-type: inline-size;
+  inline-size: 100%;
+  min-inline-size: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
