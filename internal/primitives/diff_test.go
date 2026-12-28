@@ -38,6 +38,7 @@ func TestProjectConfigEdits(t *testing.T) {
 		{projectSettings("owned_go: [pkg/sub]\n" + localSources), []string{"owned_go"}},
 		{projectSettings("owned_go: [pkg2]\n" + localSources), []string{"owned_go"}},
 		{projectSettings("owned_go: [.]\n" + localSources), nil},
+		{projectSettings("owned_source: [pkg]\n" + localSources), []string{"owned_go"}},
 	} {
 		got := DiffRules(ConfigFile, before, []byte(tc.after))
 		var ids []string
@@ -55,6 +56,22 @@ func TestProjectConfigEdits(t *testing.T) {
 	for _, prev := range [][]byte{nil, []byte("version: 1\n"), []byte(projectSettings("owned_go: [pkg/a, pkg/b]\n" + localSources))} {
 		if got := DiffRules(ConfigFile, prev, before); len(got) != 0 {
 			t.Errorf("new project config: %v", got)
+		}
+	}
+}
+
+func TestSourceOwnershipEdits(t *testing.T) {
+	before := []byte(projectSettings("owned_source: [web, pkg]"))
+	for after, want := range map[string]int{
+		"owned_source: [web]":           1,
+		"owned_source: [web/app, pkg]":  1,
+		"owned_go: [web, pkg]":          1,
+		"owned_source: [.]":             0,
+		"owned_source: [pkg, web, cmd]": 0,
+	} {
+		got := DiffRules(ConfigFile, before, []byte(projectSettings(after)))
+		if len(got) != want || (want == 1 && got[0].ID != "owned_source") {
+			t.Errorf("%s: %v", after, got)
 		}
 	}
 }

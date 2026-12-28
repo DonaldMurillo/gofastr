@@ -38,6 +38,7 @@ func (c *Registry) lint(strict bool) []Finding {
 	}
 	l.checkSharedOwnership(owners)
 	l.checkGoOwners(owners)
+	l.checkSourceOwners(owners)
 	for _, ns := range c.NorthStars {
 		l.northStar(ns)
 	}
@@ -292,6 +293,8 @@ func (l *linter) enforcer(e Enforcer) {
 		l.checkGoTestRef(e, false)
 	case KindProperty:
 		l.checkGoTestRef(e, true)
+	case KindTestFile:
+		l.checkTestFileRef(e)
 	case KindMaxMarkdownFiles:
 		l.markdownLimit(e)
 	case KindMaxGoCommentPercent:
@@ -472,6 +475,42 @@ func (l *linter) checkGoTestRef(e Enforcer, allowFuzz bool) {
 	}
 	if !allowFuzz && !isTestName(name) {
 		l.errf(e.Line, "%s %s is a Fuzz function; only property accepts Fuzz*", e.Kind, name)
+	}
+}
+
+// checkTestFileRef checks a test in a language other than Go: the file is
+// a test file of its language, and a test named after "::" is one the
+// file declares and its runner runs.
+func (l *linter) checkTestFileRef(e Enforcer) {
+	file, name, named := strings.Cut(e.Ref, "::")
+	ad := adapterForPath(l.c.languages, file)
+	switch {
+	case !fs.ValidPath(file) || file == ".":
+		l.errf(e.Line, "%s %q must be <test file> or <test file>::<test name>", e.Kind, e.Ref)
+	case ad != nil && ad.Name() == "go":
+		l.errf(e.Line, "%s %q names a Go file: use test with <package dir>.<TestName>", e.Kind, e.Ref)
+	case !l.isFile(file):
+		l.errf(e.Line, "%s %s is not a file", e.Kind, file)
+	case ad == nil || !ad.IsTestFile(file):
+		l.errf(e.Line, "%s %s is not a test file of a language the registry reads", e.Kind, file)
+	case named:
+		l.checkTestFileName(e, ad, file, name)
+	}
+}
+
+func (l *linter) checkTestFileName(e Enforcer, ad LanguageAdapter, file, name string) {
+	lister, ok := ad.(TestLister)
+	if !ok {
+		l.errf(e.Line, "%s %q names a test, and tests in %s files cannot be listed: name the file alone", e.Kind, e.Ref, ad.Name())
+		return
+	}
+	src, err := fs.ReadFile(l.c.fsys, file)
+	if err != nil {
+		l.errf(e.Line, "cannot read %s: %v", file, err)
+		return
+	}
+	if name == "" || !namesTest(lister.TestNames(file, src), name) {
+		l.errf(e.Line, "%s %q does not run in %s", e.Kind, name, file)
 	}
 }
 

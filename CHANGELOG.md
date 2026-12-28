@@ -27,6 +27,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **A registry rule can name a test in TypeScript, JavaScript or Python.**
+  `enforced_by` takes `test_file: <file>` or `<file>::<test name>`, and
+  lint refuses a name the file does not run, such as a skipped test. The
+  new `owned_source` setting requires an owner for every source file of
+  any language the registry reads. See
+  [the registry format](primitives/README.md#tests-in-other-languages).
 - **People can approve an agent to act for them.** `auth.AgentPlugin` serves
   `/auth/agent/*`: a registered client asks for one HTTPS resource, such as an
   MCP endpoint, the person signs in and allows or denies it, and the client

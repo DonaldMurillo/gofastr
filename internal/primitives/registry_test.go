@@ -176,6 +176,8 @@ func TestLintRefuses(t *testing.T) {
 	t.Run("test filename policy", TestLintTestFilenamePolicy)
 	t.Run("strict project checks", TestStrictPolicies)
 	t.Run("project configuration", TestProjectConfigRefusals)
+	t.Run("source ownership", TestProjectSourceOwnership)
+	t.Run("test file enforcer", TestATestFileEnforcerNamesATestThatRuns)
 	for _, tc := range []struct {
 		name, old, new, want string
 	}{
@@ -559,6 +561,80 @@ func TestACommentedOutTestEnforcesNothing(t *testing.T) {
 	write(t, root, "pkg/store/store_test.go", "package store\n\n/*\nfunc TestOrder(t *testing.T) {}\n*/\n")
 	if got := strings.Join(lint(t, root), "\n"); !strings.Contains(got, "test TestOrder does not exist in pkg/store") {
 		t.Fatalf("a test inside a block comment was accepted as enforcing:\n%s", got)
+	}
+}
+
+const jsSpec = `import { describe, expect, it, test } from 'vitest';
+
+// it('a commented test', () => {});
+describe('billing', () => {
+	it('refunds the unused days', () => { expect(/x/.test('it("in a string")')).toBe(true); });
+	it.skip('skipped case', () => {});
+	it.todo('later case');
+	xit('crossed out', () => {});
+	it.each([[1, 2]])("adds %i", () => {});
+	test.concurrent(` + "`plain template`" + `, async () => {});
+	it(` + "`takes ${value}`" + `, () => {});
+	describe.skip('switched off', () => {
+		it('inside a skipped group', () => {});
+	});
+	describe('empty group', () => {
+		it.skip('only a skipped case', () => {});
+	});
+});
+function test(name) { return name; }
+const it = helper.it('a property call');
+test.describe('a page', () => {
+	test('opens', async () => {});
+});
+`
+
+func TestATestFileEnforcerNamesATestThatRuns(t *testing.T) {
+	for _, tc := range []struct{ ref, want string }{
+		{"web/billing.test.ts", ""},
+		{"web/billing.test.ts::refunds the unused days", ""},
+		{"web/billing.test.ts::billing::refunds the unused days", ""},
+		{"web/billing.test.ts::billing", ""},
+		{"web/billing.test.ts::adds %i", ""},
+		{"web/billing.test.ts::plain template", ""},
+		{"web/billing.test.ts::a page::opens", ""},
+		{"web/test_billing.py::test_refund", ""},
+		{"web/test_billing.py::TestBilling::test_prorates", ""},
+		{"web/tests/billing.rs", ""},
+		{"web/billing.test.ts::a commented test", `"a commented test" does not run in web/billing.test.ts`},
+		{"web/billing.test.ts::in a string", "does not run"},
+		{"web/billing.test.ts::skipped case", "does not run"},
+		{"web/billing.test.ts::later case", "does not run"},
+		{"web/billing.test.ts::crossed out", "does not run"},
+		{"web/billing.test.ts::inside a skipped group", "does not run"},
+		{"web/billing.test.ts::switched off", "does not run"},
+		{"web/billing.test.ts::empty group", "does not run"},
+		{"web/billing.test.ts::takes ${value}", "does not run"},
+		{"web/billing.test.ts::a property call", "does not run"},
+		{"web/billing.test.ts::days", "does not run"},
+		{"web/billing.test.ts::", "does not run"},
+		{"web/test_billing.py::helper", "does not run"},
+		{"web/tests/billing.rs::refunds", "tests in rust files cannot be listed"},
+		{"web/gone.test.ts", "test_file web/gone.test.ts is not a file"},
+		{"web/billing.ts", "is not a test file"},
+		{"web/notes.txt", "is not a test file"},
+		{"../billing.test.ts", "must be <test file> or <test file>::<test name>"},
+		{"pkg/store/store_test.go", "names a Go file"},
+	} {
+		root := fixture(t, strings.Replace(validPrimitive, "- test: pkg/store.TestOrder\n", "- test_file: '"+tc.ref+"'\n", 1))
+		write(t, root, ConfigFile, projectSettings("strict: false"))
+		write(t, root, "web/billing.test.ts", jsSpec)
+		write(t, root, "web/billing.ts", "export const days = 1;\n")
+		write(t, root, "web/notes.txt", "notes\n")
+		write(t, root, "web/test_billing.py", "def helper():\n    pass\n\ndef test_refund():\n    pass\n\nclass TestBilling:\n    def test_prorates(self):\n        pass\n")
+		write(t, root, "web/tests/billing.rs", "#[test]\nfn refunds() {}\n")
+		got := strings.Join(lint(t, root), "\n")
+		if tc.want == "" && got != "" {
+			t.Errorf("%s: a test that runs was refused:\n%s", tc.ref, got)
+		}
+		if tc.want != "" && !strings.Contains(got, tc.want) {
+			t.Errorf("%s: got %q, want %q", tc.ref, got, tc.want)
+		}
 	}
 }
 
