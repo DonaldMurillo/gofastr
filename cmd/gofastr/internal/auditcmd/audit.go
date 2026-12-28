@@ -234,6 +234,7 @@ func RunAudit(args []string) {
 		fmt.Println("  deps    List packages that perform init-time global registrations")
 		fmt.Println("  lint    Scan for AI-typical mistakes (ignored Exec, missing CSRF, render.HTML concat, t.Skip, …)")
 		fmt.Println("          SUPERSEDED by `gofastr verify security data`: see below")
+		fmt.Println("  seo     Audit public pages in Chrome with --url <origin> (see `gofastr audit seo --help`)")
 		fmt.Println("  a11y    Accessibility audit: static lint of core-ui/html usage, or a full")
 		fmt.Println("          axe-core scan of a running app with --url (see `gofastr audit a11y --help`)")
 		fmt.Println()
@@ -245,7 +246,7 @@ func RunAudit(args []string) {
 	// `audit --help` (or a help flag on deps/lint) prints the usage and
 	// exits 0. Asking for help is not a usage error. a11y owns its
 	// flags and prints its own richer help.
-	if len(args) > 0 && args[0] != "a11y" {
+	if len(args) > 0 && args[0] != "a11y" && args[0] != "seo" {
 		for _, a := range args {
 			if a == "--help" || a == "-h" {
 				auditUsage()
@@ -302,6 +303,8 @@ func RunAudit(args []string) {
 		if len(findings) > 0 {
 			cli.OsExit(1)
 		}
+	case "seo":
+		runAuditSEO(args[1:])
 	case "a11y":
 		runAuditA11y(args[1:])
 	default:

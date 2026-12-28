@@ -11,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/appgen"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/seoaudit"
 	"github.com/DonaldMurillo/gofastr/codegen"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 )
@@ -110,16 +111,25 @@ func RunBuild(args []string) {
 		cli.Success("no embeddable surface registers a server action")
 	}
 
-	// Step 4b: the contract analyzers. Only findings at the fail-on
-	// severity (error by default) stop the build. Warnings print and let
-	// it through, because a build that fails on "this route has no test"
-	// is a build people learn to bypass. `gofastr verify` is where the
-	// full picture lives; this is the floor.
-	if !opts.noContracts {
+	// Step 4b: enforce the configured threshold and all pending deferrals.
+	if opts.noContracts {
+		// Skipping the ordinary contract scan cannot release deferred work.
+		cfg, err := contracts.LoadConfig(".", "")
+		if err != nil {
+			cli.Fail("contracts: %v", err)
+			cli.OsExit(1)
+			return
+		}
+		if len(cfg.Deferrals) > 0 && !checkBuildContracts(".", cfg, true) {
+			cli.OsExit(1)
+			return
+		}
+	} else {
 		cli.Info("Verifying contracts...")
 		if !buildContractsGate(".") {
-			cli.Fail("Contract verification failed. Run `gofastr verify` for the full report, or skip once with --no-contracts")
+			cli.Fail("Contract verification failed. Run `gofastr verify` for the full report.")
 			cli.OsExit(1)
+			return
 		}
 		cli.Success("contracts verified")
 	}
@@ -149,9 +159,18 @@ func buildContractsGate(root string) bool {
 		cli.Fprintf(os.Stderr, "contracts: %v\n", err)
 		return false
 	}
+	return checkBuildContracts(root, cfg, false)
+}
+
+func checkBuildContracts(root string, cfg *contracts.Config, onlyDeferred bool) bool {
 	pass, err := contracts.NewPass(root, cfg)
 	if err != nil {
 		cli.Fprintf(os.Stderr, "contracts: %v\n", err)
+		return false
+	}
+	pass.RequireSEO = !onlyDeferred
+	if err := seoaudit.Refresh(pass); err != nil {
+		cli.Fail("SEO audit: %v", err)
 		return false
 	}
 	report, err := contracts.Run(pass, contracts.RunOptions{})
@@ -159,11 +178,16 @@ func buildContractsGate(root string) bool {
 		cli.Fprintf(os.Stderr, "contracts: %v\n", err)
 		return false
 	}
+	if onlyDeferred {
+		fmt.Print(report.FormatDeferred())
+		for _, msg := range report.Errors {
+			cli.Fail("%s", msg)
+		}
+		return report.PendingDeferrals() == 0 && len(report.Errors) == 0
+	}
 	// `gofastr verify --baseline-write` is how an existing app adopts
 	// contracts: accept what is there, fail on what is added. The build
-	// gate has to honour the same file, or recording a baseline fixes
-	// `verify` and leaves `build` permanently red, and the only exit a
-	// user finds from that is --no-contracts, which turns everything off.
+	// gate honours the same baseline for ordinary findings.
 	baseline, baselineErr := contracts.ReadBaseline(filepath.Join(root, contracts.BaselineFileName))
 	if baselineErr != nil {
 		cli.Fprintf(os.Stderr, "contracts: %v\n", baselineErr)
@@ -172,11 +196,11 @@ func buildContractsGate(root string) bool {
 	if baseline != nil {
 		report.ApplyBaseline(baseline)
 	}
-	if report.Passed() && report.Counts.Warnings == 0 {
+	if report.Passed() && report.Counts.Warnings == 0 && len(report.Deferred) == 0 {
 		return true
 	}
 	fmt.Print(contracts.FormatText(report, contracts.TextOptions{Color: cli.StdoutIsTTY}))
-	return report.Passed()
+	return report.Passed() && report.PendingDeferrals() == 0
 }
 
 // buildEmbedGate runs the embed-surface server-action check for `gofastr build`

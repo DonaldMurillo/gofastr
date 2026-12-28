@@ -287,12 +287,13 @@ directive for GoFastr, and the GoFastr module itself skip the check.
   the address answers 503 with what happened (the build error
   included) instead of refusing connections.
 - `gofastr build`: codegen + `go vet` + accessibility lint + the embed
-  server-action gate + contract verification + `go build`. Only
-  error-severity contract findings stop the build (`gofastr verify` is
-  the full report; an existing app adopts the gate with a baseline, see
-  [contracts](contracts.md)). Flags: `--no-a11y` skips the a11y lint,
-  `--no-embed-check` skips the embed gate, `--no-contracts` skips the
-  contract gate, `--no-generate` skips codegen, `--pkg` selects the main
+  server-action gate + contract verification + `go build`. Contract
+  errors and unresolved [deferrals](contracts.md#deferring-work-until-production)
+  stop the build by default. Screen apps also need a current
+  [SEO audit](seo.md#browser-audit). Set `GOFASTR_SEO_URL` to run it
+  against an already running app during the build. `--no-a11y` skips the a11y lint,
+  `--no-embed-check` skips the embed gate, `--no-contracts` skips ordinary
+  findings while still enforcing deferrals, `--no-generate` skips codegen, `--pkg` selects the main
   package, and `-o`/`--output` names the binary (default `bin/server`).
   `--allow-unverified-embeds` keeps proven embed violations fatal while
   downgrading a surface the analyzer cannot follow ([embed](embed.md)).
@@ -573,9 +574,19 @@ the registry — the check has no serving cost and no link on
 
 ## Verify
 
-- `gofastr verify [capability...]`: the contract analyzers. Covers routing,
+- `gofastr defer GOFASTR1101 --route "GET /orders" --reason "Fixtures pending"`
+  records one production requirement in `gofastr.settings.yml`. See
+  [supported targets](contracts.md#deferring-work-until-production).
+- `gofastr defer --list` and `gofastr verify --deferred` show the checklist.
+  Both accept `--json`. Run `gofastr defer --clean` after tests to remove
+  resolved entries. All three accept `--root <dir>`.
+- `gofastr verify` runs vet, Go tests and contracts in an app directory.
+  It reuses a matching dev server or starts a temporary app for Chrome
+  to check public screens for accessibility, SEO and Core Web Vitals.
+  Only use it on trusted projects. Select an app with `gofastr verify examples/site`.
+- `gofastr verify [capability...]` filters the contract analyzers. Covers routing,
   permissions, security, data, entities, architecture, rendering,
-  accessibility, performance, testing, ai. Strict by default; relax in
+  accessibility, performance, testing, seo, ai. Strict by default; relax in
   `gofastr.settings.yml` or waive one instance with
   `//gofastr:allow(RULE) reason` ([contracts](contracts.md)).
 - `gofastr verify --list` / `--explain <rule>`: the rule catalog, and
@@ -597,9 +608,11 @@ the registry — the check has no serving cost and no link on
 
 ## Audit
 
-The `audit` subcommands predate `verify` and remain for the two things it
-does not cover: a runtime browser scan, and the dependency report.
-
+- `gofastr audit seo --url <origin> [--pages /a,/b] [--root <dir>] [--json]`
+  checks [public pages in Chrome](seo.md#browser-audit), including lab
+  limits for LCP, CLS and a keyboard INP sample. Extra paths
+  extend automatic discovery. `gofastr verify seo` reads the last audit.
+  `GOFASTR_SEO_URL` requests a live scan during verification or build.
 - `gofastr audit a11y --url <base>`: axe-core scan of a running app in
   both color schemes (`--email`/`--password` log in first). The
   password takes the `-` marker and is then read from

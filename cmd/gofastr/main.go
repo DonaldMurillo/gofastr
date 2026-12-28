@@ -101,12 +101,15 @@ func printHelp() {
                         --list  list every topic; --grep <term> search across docs
   verify [capability]   Check the app against the GoFastr contract: routing, permissions,
                         security, data, entities, architecture, rendering, accessibility,
-                        performance, testing, ai. Strict by default; relax in
+                        performance, testing, seo, ai. Strict by default; relax in
                         gofastr.settings.yml or waive a line with //gofastr:allow(RULE).
                         --list catalog · --explain <rule> · --json · --sarif <file> · --fix
+  defer <rule>          Record unfinished work in gofastr.settings.yml. Build blocks
+                        until resolved. Use --list to inspect or --clean to remove resolved entries.
   audit <sub>           Inspect the project for security- and accessibility-relevant patterns
                         deps  list packages that perform init-time global registrations
                         lint  scan for AI-typical mistakes (ignored Exec, missing CSRF, …)
+                        seo   check public SEO and Core Web Vitals in Chrome with --url <origin>
                         a11y  guided accessibility lint; --url <base> runs the full
                               axe-core scan against a running app (both color schemes)
   upgrade               Guide the app to a newer GoFastr release: shows every
@@ -161,6 +164,7 @@ func main() {
 var ownsHelp = map[string]bool{
 	"audit":    true,
 	"verify":   true,
+	"defer":    true,
 	"upgrade":  true,
 	"unmount":  true,
 	"remount":  true,
@@ -271,6 +275,8 @@ func dispatch(args []string) {
 		auditcmd.RunAudit(cmdArgs)
 	case "verify":
 		verifycmd.RunVerify(cmdArgs)
+	case "defer":
+		verifycmd.RunDefer(cmdArgs)
 	case "upgrade":
 		upgradecmd.RunUpgrade(cmdArgs)
 	case "unmount":
@@ -297,7 +303,7 @@ func dispatch(args []string) {
 
 // suggestions are the command names an unknown command is matched
 // against (aliases left out).
-var suggestions = []string{"init", "new", "generate", "pack", "validate", "build", "dev", "export", "migrate", "test", "semantic", "harness", "docs", "agents", "desktop", "audit", "verify", "upgrade", "unmount", "remount", "theme", "version", "help"}
+var suggestions = []string{"init", "new", "generate", "pack", "validate", "build", "dev", "export", "migrate", "test", "semantic", "harness", "docs", "agents", "desktop", "audit", "verify", "defer", "upgrade", "unmount", "remount", "theme", "version", "help"}
 
 // knownCommand reports whether name is a command dispatch runs, an
 // alias included.
@@ -314,7 +320,7 @@ var versionCheckedCommands = map[string]bool{
 	"theme": true, "generate": true, "gen": true, "g": true, "pack": true, "validate": true,
 	"build": true, "dev": true, "export": true, "new": true, "migrate": true, "m": true,
 	"test": true, "t": true, "semantic": true, "harness": true, "agents": true, "audit": true,
-	"verify": true, "unmount": true, "remount": true, "desktop": true,
+	"verify": true, "defer": true, "unmount": true, "remount": true, "desktop": true,
 }
 
 // versionCheckApplies reports whether warnVersionMismatch speaks for

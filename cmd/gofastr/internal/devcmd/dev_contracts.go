@@ -117,7 +117,7 @@ func (w *devContractWatch) analyse() {
 		report.RestrictTo(files)
 	}
 
-	if len(report.Diagnostics) == 0 {
+	if len(report.Diagnostics) == 0 && len(report.Deferred) == 0 {
 		w.mu.Lock()
 		hadFindings := w.lastSummary != ""
 		w.lastSummary = ""
@@ -158,6 +158,9 @@ func (w *devContractWatch) printErrOnce(err error) {
 // has (2026-09-05 red-probe round).
 func (w *devContractWatch) Summarise(r *contracts.Report) string {
 	var b strings.Builder
+	if len(r.Deferred) > 0 {
+		b.WriteString(r.FormatDeferred())
+	}
 	shown := 0
 	for _, d := range r.Diagnostics {
 		if shown == devContractMaxLines {
