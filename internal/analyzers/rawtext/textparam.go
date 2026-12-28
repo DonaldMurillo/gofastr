@@ -19,7 +19,7 @@ type textParamDecl struct {
 func textParams(pass *analysis.Pass) map[*types.Func]map[int]bool {
 	decls := collectTextParamDecls(pass)
 	out := map[*types.Func]map[int]bool{}
-	facts.Fixpoint(64, func() bool {
+	facts.Fixpoint(0, func() bool {
 		changed := false
 		for _, d := range decls {
 			if scanTextParamDecl(pass, d, out) {

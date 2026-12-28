@@ -11,6 +11,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"maps"
 	"slices"
 
 	"golang.org/x/tools/go/analysis"
@@ -237,11 +238,15 @@ func (c *checker) collectAssignStores(n *ast.AssignStmt, fd *ast.FuncDecl) {
 }
 
 func (c *checker) collectLitStores(lit *ast.CompositeLit, fd *ast.FuncDecl) {
-	fields := astx.StructLitFields(c.pass, lit)
-	if fields == nil {
+	t := astx.DerefAll(c.pass.TypesInfo.TypeOf(lit))
+	if t == nil {
 		return
 	}
-	st := astx.DerefAll(c.pass.TypesInfo.TypeOf(lit)).Underlying().(*types.Struct)
+	st, ok := t.Underlying().(*types.Struct)
+	if !ok {
+		return
+	}
+	fields := maps.Collect(astx.StructLitFields(c.pass, lit))
 	positional := len(lit.Elts) > 0 && isPositional(lit)
 	for i := range st.NumFields() {
 		v := st.Field(i)

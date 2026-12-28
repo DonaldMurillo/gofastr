@@ -34,7 +34,7 @@ var writeFuncs = map[string]bool{
 func run(pass *analysis.Pass) (any, error) {
 	for _, f := range astx.ProdFiles(pass) {
 		guarded := singleEntryGuards(pass, f)
-		bound := localflow.LastBindings(pass, f)
+		bound := localflow.LastBindings(pass, f, false)
 		checkDirectWrites(pass, f, bound, guarded)
 		for _, d := range f.Decls {
 			if fn, ok := d.(*ast.FuncDecl); ok && fn.Body != nil {
@@ -261,7 +261,7 @@ func lenOneGuard(pass *analysis.Pass, iff *ast.IfStmt) (guardRange, bool) {
 		return guardRange{}, false
 	}
 	call, ok := lenCall.(*ast.CallExpr)
-	if !ok || len(call.Args) != 1 || astx.CalleeName(call.Fun) != "len" {
+	if !ok || len(call.Args) != 1 || !astx.IsBuiltin(pass, call, "len") {
 		return guardRange{}, false
 	}
 	g := guardRange{from: iff.Body.Pos(), to: iff.Body.End(), expr: types.ExprString(call.Args[0])}
@@ -272,10 +272,11 @@ func lenOneGuard(pass *analysis.Pass, iff *ast.IfStmt) (guardRange, bool) {
 }
 
 func isWriterish(pass *analysis.Pass, recv ast.Expr) bool {
-	t := astx.DerefAll(pass.TypesInfo.TypeOf(recv))
-	if t == nil {
-		return false
+	tv, ok := pass.TypesInfo.Types[recv]
+	if !ok {
+		return false // a package name: pkg.Write is no method
 	}
+	t := astx.DerefAll(tv.Type)
 	name := t.String()
 	return strings.HasSuffix(name, "strings.Builder") ||
 		strings.HasSuffix(name, "bytes.Buffer") ||
