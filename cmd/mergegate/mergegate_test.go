@@ -430,9 +430,12 @@ func TestCommand(t *testing.T) {
 import ("fmt"; "os"; "strings")
 
 func main() {
-	if a := strings.Join(os.Args[1:], " "); a == "api repos/DonaldMurillo/gofastr/pulls/5" {
-		fmt.Print("{\"labels\":[{\"name\":\"agent-working\"}]}")
-	} else if !strings.HasPrefix(a, "api graphql") {
+	switch a := strings.Join(os.Args[1:], " "); {
+	case a == "api repos/DonaldMurillo/gofastr/pulls/5":
+		fmt.Print("{\"labels\":[{\"name\":\"agent-working\"}],\"head\":{\"sha\":\"abc\"}}")
+	case a == "api repos/DonaldMurillo/gofastr/commits/abc/status?per_page=100":
+		fmt.Print("{\"statuses\":[]}")
+	case !strings.HasPrefix(a, "api graphql"):
 		os.Exit(1)
 	}
 }
@@ -462,8 +465,16 @@ func main() {
 	if err := json.Unmarshal([]byte(run(cmd, "-json")), &answer); err != nil || answer.Decision != "deny" || !strings.Contains(answer.Reason, "agent-working") {
 		t.Errorf("json: %+v, %v", answer, err)
 	}
-	if got := run("MERGE_PERMISSION='yes merge it' " + cmd); got != "" {
-		t.Errorf("permitted: got %q", got)
+	const permitted = "MERGE_PERMISSION='yes merge it' " + cmd
+	if got := run(permitted, "-json"); got != "" {
+		t.Errorf("permitted, json: got %q", got)
+	}
+	var advice struct {
+		HookSpecificOutput struct{ HookEventName, AdditionalContext string }
+	}
+	err := json.Unmarshal([]byte(run(permitted)), &advice)
+	if got := advice.HookSpecificOutput; err != nil || got.HookEventName != "PreToolUse" || !strings.Contains(got.AdditionalContext, "#5: the GoFastr Agent Review of this commit has not finished") {
+		t.Errorf("permitted: %+v, %v", got, err)
 	}
 }
 
