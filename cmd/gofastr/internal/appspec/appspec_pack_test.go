@@ -6,9 +6,11 @@ import (
 	"go/parser"
 	"math"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework"
 )
 
@@ -183,5 +185,136 @@ func TestPackRefusesNonLiteralStrictInput(t *testing.T) {
 		if decl, err := PackEntityDeclFromCall(call); err != nil || decl.StrictInput != want {
 			t.Errorf("{%s} packed as strict %v, %v; want %v", config, decl.StrictInput, err, want)
 		}
+	}
+}
+
+var packReportedEntityKeys = []string{
+	"Name", "Endpoints", "Unmanaged", "Seed", "SeedFS", "SeedPath", "LenientFilters", "AllowedFilterParams", "Renames",
+}
+
+type settingVisit func(path []string, t reflect.Type, config func(value string) string)
+
+// eachEntitySetting calls visit once per setting under t, nested ones included; config(value) is a config that sets
+// only that one.
+func eachEntitySetting(t reflect.Type, path []string, config func(string) string, visit settingVisit) {
+	for i := range t.NumField() {
+		f := t.Field(i)
+		if len(path) == 0 && slices.Contains(packReportedEntityKeys, f.Name) || f.Name == "Items" && slices.Contains(path, "Items") {
+			continue
+		}
+		at := append(slices.Clone(path), f.Name)
+		set := func(value string) string { return config(f.Name + ": " + value) }
+		visit(at, f.Type, set)
+		eachNestedSetting(f.Type, at, set, visit)
+	}
+}
+
+func eachNestedSetting(t reflect.Type, path []string, set func(string) string, visit settingVisit) {
+	elem, open, end := t, "", ""
+	switch t.Kind() {
+	case reflect.Pointer:
+		elem, open = t.Elem(), "&"
+	case reflect.Slice:
+		elem, open, end = t.Elem(), "[]T{", "}"
+	case reflect.Map:
+		elem, open, end = t.Elem(), `map[string]T{"key": `, "}"
+	}
+	if elem.Kind() != reflect.Struct {
+		if end != "" {
+			visit(path, elem, func(value string) string { return set(open + value + end) })
+		}
+		return
+	}
+	companion := ""
+	if elem == reflect.TypeFor[framework.StatesConfig]() {
+		companion = `Field: "status", `
+	}
+	eachEntitySetting(elem, path, func(fields string) string { return set(open + "T{" + companion + fields + "}" + end) }, visit)
+}
+
+func TestPackRefusesEverySettingItCannotRead(t *testing.T) {
+	seen := map[string]bool{}
+	eachEntitySetting(reflect.TypeFor[framework.EntityConfig](), nil, func(fields string) string { return fields }, func(path []string, _ reflect.Type, config func(string) string) {
+		seen[strings.Join(path, ".")] = true
+		for _, value := range []string{"setting", "config.Setting", "setting()", "!setting", `"a" + setting`, "&setting", "(true)"} {
+			src := `app.Entity("ledger", T{` + config(value) + `})`
+			decl, err := PackEntityDeclFromCall(parseEntityCall(t, src))
+			ue, ok := errors.AsType[*UnreadableError](err)
+			if !ok {
+				t.Errorf("%s packed as %+v, %v; want a refusal", src, decl, err)
+				continue
+			}
+			if ue.Entity != "ledger" || ue.Key != path[0] || !strings.HasPrefix(src[ue.Pos-1:], value) || !strings.Contains(err.Error(), path[len(path)-1]) {
+				t.Errorf("%s refused with %v (key %s, at %q); want it to name ledger, %v and the value's position", src, err, ue.Key, src[ue.Pos-1:], path)
+			}
+		}
+	})
+	for _, setting := range []string{"Scope.MultiTenant", "Scope.OwnerField", "Exposure.Access.Read", "Exposure.ReadScope.Filter.Value", "States.Transitions.Permission", "Fields.Hidden", "Relations.Hidden", "Display.Form.Main.Row"} {
+		if !seen[setting] {
+			t.Errorf("no case covered %s", setting)
+		}
+	}
+}
+
+func TestPackDropsNoLiteralSetting(t *testing.T) {
+	literals := map[reflect.Type][2]string{
+		reflect.TypeFor[bool]():                     {"true", "false"},
+		reflect.TypeFor[string]():                   {`"x"`, `"y"`},
+		reflect.TypeFor[int]():                      {"7", "8"},
+		reflect.TypeFor[any]():                      {`"x"`, "-2.5"},
+		reflect.TypeFor[*bool]():                    {"boolPtr(true)", "new(false)"},
+		reflect.TypeFor[*float64]():                 {"ptr(5)", "new(0.5)"},
+		reflect.TypeFor[schema.FieldType]():         {"schema.Text", "schema.Int"},
+		reflect.TypeFor[schema.AutoGenerate]():      {"schema.AutoUUID", "schema.AutoNone"},
+		reflect.TypeFor[framework.RelationType]():   {"framework.RelHasMany", "framework.RelManyToOne"},
+		reflect.TypeFor[framework.OnDeleteAction](): {"framework.OnDeleteCascade", "framework.OnDeleteSetNull"},
+	}
+	eachEntitySetting(reflect.TypeFor[framework.EntityConfig](), nil, func(fields string) string { return fields }, func(path []string, typ reflect.Type, config func(string) string) {
+		if path[0] == "Fields" && len(path) > 1 && !packHeldFieldKeys[path[1]] {
+			return
+		}
+		if literals[typ][0] == "" {
+			if kind := typ.Kind(); kind != reflect.Struct && kind != reflect.Pointer && kind != reflect.Slice && kind != reflect.Map {
+				t.Errorf("%v holds a %s; add two literals of it here", path, typ)
+			}
+			return
+		}
+		one, two := packEntityConfig(t, config(literals[typ][0])), packEntityConfig(t, config(literals[typ][1]))
+		if reflect.DeepEqual(one, two) {
+			t.Errorf("%v packed as %+v for both %v, so pack drops it", path, one, literals[typ])
+		}
+	})
+}
+
+func TestPackRefusesALiteralItWouldMisread(t *testing.T) {
+	for _, tc := range []struct{ call, key string }{
+		{`app.Entity(ledgerName, framework.EntityConfig{})`, "name"},
+		{`app.Entity("ledger", framework.EntityConfig{}.WithTimestamps(stamped))`, "Timestamps"},
+		{`app.Entity("ledger", framework.EntityConfig{}.WithSystemFields())`, "config"},
+		{`app.Entity("ledger", framework.EntityConfig{Timestamps: enabled(true)})`, "Timestamps"},
+		{`app.Entity("ledger", framework.EntityConfig{OwnerField: "user_id"})`, "OwnerField"},
+		{`app.Entity("ledger", framework.EntityConfig{Fields: []schema.Field{{Name: "n", Max: ptr(limit)}}})`, "Fields"},
+		{`app.Entity("ledger", framework.EntityConfig{PrimaryKey: []string{0: "id"}})`, "PrimaryKey"},
+		{`app.Entity("ledger", framework.EntityConfig{Relations: []framework.Relation{framework.BelongsTo("owner", "users", "user_id")}})`, "Relations"},
+		{`app.Entity("ledger", framework.EntityConfig{Relations: []framework.Relation{{Type: framework.RelManyToOne, ForeignKey: "user_id"}}})`, "Relations"},
+		{`app.Entity("ledger", framework.EntityConfig{Relations: []framework.Relation{framework.Relation{Name: "owner"}.Cascade()}})`, "Relations"},
+		{`app.Entity("ledger", framework.EntityConfig{Pagination: &framework.PaginationConfig{MaxListLimit: 1e3}})`, "Pagination"},
+		{`app.Entity("ledger", framework.EntityConfig{Display: &framework.DisplayConfig{Fields: map[string]framework.FieldDisplay{column: {Label: "x"}}}})`, "Display"},
+		{`app.Entity("ledger", framework.EntityConfig{Properties: map[string]any{key: 1}})`, "Properties"},
+		{`app.Entity("ledger", framework.EntityConfig{Properties: map[string]any{"a": []any{point{X: 1}}}})`, "Properties"},
+		{`app.Entity("ledger", framework.EntityConfig{Properties: map[string]any{"a": 'x'}})`, "Properties"},
+		{`app.Entity("ledger", framework.EntityConfig{Properties: map[string]any{"a": 18446744073709551615}})`, "Properties"},
+	} {
+		decl, err := PackEntityDeclFromCall(parseEntityCall(t, tc.call))
+		if ue, ok := errors.AsType[*UnreadableError](err); !ok || ue.Key != tc.key {
+			t.Errorf("%s packed as %+v, %v; want an UnreadableError for %s", tc.call, decl, err, tc.key)
+		}
+	}
+}
+
+func TestPackReadsEveryIntegerSpelling(t *testing.T) {
+	decl := packEntityConfig(t, `Pagination: &framework.PaginationConfig{MaxListLimit: 1_000}, Properties: map[string]any{"mask": 0x1F, "limit": 1_000}`)
+	if decl.Pagination == nil || decl.Pagination.MaxListLimit != 1000 || decl.Properties["mask"] != int64(31) || decl.Properties["limit"] != int64(1000) {
+		t.Errorf("packed as %+v, %v; want 1000, 31 and 1000", decl.Pagination, decl.Properties)
 	}
 }
