@@ -2600,3 +2600,63 @@ if __name__ == "__main__":
 		t.Fatalf("expected TriggerStructField to ignore function-local conditional class: %q vs %q", f1, fLocal)
 	}
 }
+
+func TestTypeScriptSameLineDecoratorsAPISurface(t *testing.T) {
+	js := JSAdapter()
+
+	apiNum := []byte("export class API {\n    @logged run(x: number): void {}\n}\n")
+	apiStr := []byte("export class API {\n    @logged run(x: string): void {}\n}\n")
+	sNum, ok := js.APISurface(TriggerExportedAPI, apiNum)
+	sStr, _ := js.APISurface(TriggerExportedAPI, apiStr)
+	if !ok || sNum == sStr || !strings.Contains(sNum, "API.run(x: number): void") {
+		t.Fatalf("expected same-line decorated method to appear in exported surface: num=%q str=%q", sNum, sStr)
+	}
+
+	base := []byte(`
+export class API {
+    @logged run(x: number): void {
+        return;
+    }
+    @a @pkg.dec<string>("tag", { k: 1 }) public readonly port: number = 8080;
+    @logged [Symbol.iterator](): number {
+        return 1;
+    }
+    @logged({
+        level: "info",
+    }) handle(req: string): void {}
+    @(getDec(
+        "opt"
+    ))(1) dispatch(id: number): void {}
+    @logged private secret(v: number): void {}
+    @logged #hidden(v: number): void {}
+}
+
+export class InlineAPI { @logged execute(n: number): void {}; @dec(1) label: string }
+
+@logged export class DecoratedTop {
+    ping(ms: number): void {}
+}
+
+export @logged class PostExportDecorated {
+    pong(ms: number): void {}
+}
+`)
+	assertAPISurfaceCases(t, js, base,
+		[]apiSurfaceCase{
+			{"same-line-decorated-method", "@logged run(x: number): void {", "@logged run(x: string): void {"},
+			{"stacked-generic-decorated-prop", "public readonly port: number = 8080;", "public readonly port: string = '8080';"},
+			{"same-line-decorated-computed-method", "@logged [Symbol.iterator](): number {", "@logged [Symbol.iterator](): string {"},
+			{"multiline-decorator-same-line-method", "}) handle(req: string): void {}", "}) handle(req: number): void {}"},
+			{"multiline-paren-decorator-chained-call", ")(1) dispatch(id: number): void {}", ")(1) dispatch(id: string): void {}"},
+			{"inline-class-decorated-method", "@logged execute(n: number): void {}", "@logged execute(n: string): void {}"},
+			{"inline-class-decorated-prop", "@dec(1) label: string", "@dec(1) label: number"},
+			{"top-level-same-line-decorated-class", "ping(ms: number): void {}", "ping(ms: string): void {}"},
+			{"post-export-same-line-decorated-class", "pong(ms: number): void {}", "pong(ms: string): void {}"},
+		},
+		[]apiSurfaceCase{
+			{"same-line-decorated-private-method-ignored", "@logged private secret(v: number): void {}", "@logged private secret(v: string): void {}"},
+			{"same-line-decorated-hash-private-method-ignored", "@logged #hidden(v: number): void {}", "@logged #hidden(v: string): void {}"},
+			{"multiline-decorator-arg-ignored", `level: "info",`, `level: "debug",`},
+		},
+	)
+}
