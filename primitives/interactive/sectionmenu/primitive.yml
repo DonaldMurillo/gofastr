@@ -21,6 +21,10 @@ invariants:
       - test: core-ui/interactive.TestSectionMenuActiveGroupForcedOpen
       - test: core-ui/interactive.TestSectionMenuCollapsedGroupClosed
       - test: core-ui/interactive.TestSectionMenuActiveItemMarked
+  - id: linked-group-heading-is-not-the-toggle
+    rule: In the sheet a group with an Href renders its heading as a link beside a disclosure whose summary is only the chevron, named by the group's label, so following the link never opens or closes the group.
+    enforced_by:
+      - test: core-ui/interactive.TestSectionMenuSheetGroupHeadingLinks
   - id: drawer-needs-a-name
     rule: SectionMenuDrawer panics without a DrawerName, SectionMenu renders no trigger pill without one, and SectionMenuDrawerFunc keeps the mount-time DrawerName on every rebuild.
     enforced_by:

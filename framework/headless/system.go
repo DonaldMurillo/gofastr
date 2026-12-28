@@ -45,9 +45,10 @@ type SystemBannerProps struct {
 // SystemBanner renders the message: role=status, or role=alert when Offline
 // (role=alert implies aria-live=assertive without doubling the announcement).
 func SystemBanner(p SystemBannerProps, s Classes) render.HTML {
+	ensureBehavior()
 	b := p.Parts.Box(s)
 	tone := validateSystemBannerProps(p)
-	word := toneWord(tone, p.Strings.Resolve())
+	word := toneWord(tone, p.Strings.readOnly())
 
 	own := Merge(Safe(p.ExtraAttrs, "role", "aria-live", "hidden"), Attrs(map[string]string{
 		"data-hui-system-id": p.ID,
@@ -109,7 +110,7 @@ func systemBannerKids(b Box, p SystemBannerProps, title []render.HTML) []render.
 		kids = append(kids, b.El("div", PartActions, internalIf(ownedSlot(p.Action), nil), p.Action))
 	}
 	if p.Dismiss == nil || *p.Dismiss {
-		w := p.Strings.Resolve()
+		w := p.Strings.readOnly()
 		dismiss := Internal(Mark(Attrs(map[string]string{
 			"type":       "button",
 			"aria-label": orDefault(p.DismissLabel, w.fill(w.DismissTitled, "title", p.Title)),

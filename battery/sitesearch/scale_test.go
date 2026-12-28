@@ -124,8 +124,8 @@ func fetched(t *testing.T, idx *Index, files map[string][]byte, q string) []stri
 		out = append(out, shardsFor(m, term)...)
 	}
 	pageOf := map[string]int{}
-	for i, p := range idx.pages {
-		pageOf[p.URL] = i
+	for i, p := range idx.metas {
+		pageOf[p.url] = i
 	}
 	for _, r := range idx.Search(q, defaultLimit) {
 		out = append(out, pageFile(m, pageOf[r.URL]))

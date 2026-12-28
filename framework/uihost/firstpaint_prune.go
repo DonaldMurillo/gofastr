@@ -3,6 +3,7 @@ package uihost
 import (
 	_ "embed"
 	"strings"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
@@ -10,7 +11,13 @@ import (
 //go:embed fullbundle.js
 var fullBundleJS string
 
-var _ = registry.RegisterBehavior("fullbundle", fullBundleJS, registry.Markers("[data-cui-bundle-href]"))
+var fullBundleRegOnce sync.Once
+
+func ensureFullBundleRegistered() {
+	fullBundleRegOnce.Do(func() {
+		registry.RegisterBehavior("fullbundle", fullBundleJS, registry.Markers("[data-cui-bundle-href]"))
+	})
+}
 
 const subsetPrefix = "fui-"
 

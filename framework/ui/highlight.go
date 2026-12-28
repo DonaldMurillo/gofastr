@@ -85,69 +85,93 @@ func normalizeLang(lang string) string {
 	}
 }
 
-var goKeywords = newSet(
-	"break", "case", "chan", "const", "continue", "default", "defer", "else",
-	"fallthrough", "for", "func", "go", "goto", "if", "import", "interface",
-	"map", "package", "range", "return", "select", "struct", "switch", "type",
-	"var",
-)
-
-var goBuiltins = newSet(
-	"append", "cap", "close", "complex", "copy", "delete", "imag", "len",
-	"make", "new", "panic", "print", "println", "real", "recover",
-	"true", "false", "nil", "iota",
-)
-
-var goTypes = newSet(
-	"bool", "byte", "complex64", "complex128", "error", "float32", "float64",
-	"int", "int8", "int16", "int32", "int64", "rune", "string", "uint",
-	"uint8", "uint16", "uint32", "uint64", "uintptr", "any",
-)
-
-var jsKeywords = newSet(
-	"async", "await", "break", "case", "catch", "class", "const", "continue",
-	"default", "delete", "do", "else", "export", "extends", "finally", "for",
-	"from", "function", "if", "import", "in", "instanceof", "interface", "let",
-	"new", "of", "return", "static", "switch", "this", "throw", "try", "type",
-	"typeof", "var", "void", "while", "yield", "true", "false", "null",
-	"undefined",
-)
-
-var jsTypes = newSet(
-	"string", "number", "boolean", "any", "unknown", "never", "object",
-	"Promise", "Record", "Array",
-)
-
-var sqlKeywords = newSet(
-	"select", "from", "where", "and", "or", "not", "insert", "into", "values",
-	"update", "set", "delete", "create", "table", "index", "unique", "on",
-	"primary", "key", "references", "foreign", "default", "null", "is", "in",
-	"as", "join", "left", "right", "inner", "outer", "group", "by", "order",
-	"limit", "offset", "having", "returning", "alter", "add", "drop", "if",
-	"exists", "begin", "commit", "rollback", "with", "distinct", "case",
-	"when", "then", "else", "end", "asc", "desc", "true", "false", "like",
-	"between", "conflict", "do", "nothing", "cascade", "constraint", "check",
-	"view", "trigger", "using", "union", "all",
-)
-
-var sqlTypes = newSet(
-	"integer", "int", "bigint", "smallint", "text", "varchar", "char",
-	"boolean", "bool", "real", "numeric", "decimal", "timestamp",
-	"timestamptz", "date", "time", "uuid", "jsonb", "json", "blob", "bytea",
-	"serial", "bigserial",
-)
-
-var shellKeywords = newSet(
-	"if", "then", "else", "elif", "fi", "for", "in", "do", "done", "while",
-	"case", "esac", "function", "export", "local", "return", "set", "unset",
-)
-
-func newSet(words ...string) map[string]bool {
-	m := make(map[string]bool, len(words))
-	for _, w := range words {
-		m[w] = true
+func isGoKeyword(w string) bool {
+	switch w {
+	case "break", "case", "chan", "const", "continue", "default", "defer", "else",
+		"fallthrough", "for", "func", "go", "goto", "if", "import", "interface",
+		"map", "package", "range", "return", "select", "struct", "switch", "type",
+		"var":
+		return true
 	}
-	return m
+	return false
+}
+
+func isGoBuiltin(w string) bool {
+	switch w {
+	case "append", "cap", "close", "complex", "copy", "delete", "imag", "len",
+		"make", "new", "panic", "print", "println", "real", "recover",
+		"true", "false", "nil", "iota":
+		return true
+	}
+	return false
+}
+
+func isGoType(w string) bool {
+	switch w {
+	case "bool", "byte", "complex64", "complex128", "error", "float32", "float64",
+		"int", "int8", "int16", "int32", "int64", "rune", "string", "uint",
+		"uint8", "uint16", "uint32", "uint64", "uintptr", "any":
+		return true
+	}
+	return false
+}
+
+func isJSKeyword(w string) bool {
+	switch w {
+	case "async", "await", "break", "case", "catch", "class", "const", "continue",
+		"default", "delete", "do", "else", "export", "extends", "finally", "for",
+		"from", "function", "if", "import", "in", "instanceof", "interface", "let",
+		"new", "of", "return", "static", "switch", "this", "throw", "try", "type",
+		"typeof", "var", "void", "while", "yield", "true", "false", "null",
+		"undefined":
+		return true
+	}
+	return false
+}
+
+func isJSType(w string) bool {
+	switch w {
+	case "string", "number", "boolean", "any", "unknown", "never", "object",
+		"Promise", "Record", "Array":
+		return true
+	}
+	return false
+}
+
+func isSQLKeyword(w string) bool {
+	switch w {
+	case "select", "from", "where", "and", "or", "not", "insert", "into", "values",
+		"update", "set", "delete", "create", "table", "index", "unique", "on",
+		"primary", "key", "references", "foreign", "default", "null", "is", "in",
+		"as", "join", "left", "right", "inner", "outer", "group", "by", "order",
+		"limit", "offset", "having", "returning", "alter", "add", "drop", "if",
+		"exists", "begin", "commit", "rollback", "with", "distinct", "case",
+		"when", "then", "else", "end", "asc", "desc", "true", "false", "like",
+		"between", "conflict", "do", "nothing", "cascade", "constraint", "check",
+		"view", "trigger", "using", "union", "all":
+		return true
+	}
+	return false
+}
+
+func isSQLType(w string) bool {
+	switch w {
+	case "integer", "int", "bigint", "smallint", "text", "varchar", "char",
+		"boolean", "bool", "real", "numeric", "decimal", "timestamp",
+		"timestamptz", "date", "time", "uuid", "jsonb", "json", "blob", "bytea",
+		"serial", "bigserial":
+		return true
+	}
+	return false
+}
+
+func isShellKeyword(w string) bool {
+	switch w {
+	case "if", "then", "else", "elif", "fi", "for", "in", "do", "done", "while",
+		"case", "esac", "function", "export", "local", "return", "set", "unset":
+		return true
+	}
+	return false
 }
 
 // hashComments reports whether # starts a line comment in the family.
@@ -245,57 +269,73 @@ func classifyWord(src string, i, j int, word, lang string, prev []hlToken) strin
 	callSite := j < len(src) && src[j] == '('
 	switch lang {
 	case langGo:
-		switch {
-		case goKeywords[word], goBuiltins[word]:
-			return "tk-kw"
-		case goTypes[word]:
-			return "tk-type"
-		case callSite:
-			return "tk-fn"
-		case goTypePosition(src, i, j, word, prev):
-			return "tk-type"
-		}
+		return classifyGoWord(src, i, j, word, callSite, prev)
 	case langJS:
-		switch {
-		case jsKeywords[word]:
-			return "tk-kw"
-		case jsTypes[word]:
-			return "tk-type"
-		case callSite:
-			return "tk-fn"
-		case isMappingKey(src, i, j, lang):
-			return "tk-fn"
-		case isUpperASCII(word[0]) && (prevWord(prev) == "new" || prevWord(prev) == "class" || prevWord(prev) == "extends"):
-			return "tk-type"
-		}
+		return classifyJSWord(src, i, j, word, lang, callSite, prev)
 	case langSQL:
-		lw := strings.ToLower(word)
-		switch {
-		case sqlKeywords[lw]:
-			return "tk-kw"
-		case sqlTypes[lw]:
-			return "tk-type"
-		case callSite:
-			return "tk-fn"
-		}
+		return classifySQLWord(strings.ToLower(word), callSite)
 	case langShell:
-		switch {
-		case shellKeywords[word]:
+		if isShellKeyword(word) {
 			return "tk-kw"
-		case atCommandStart(src, i):
+		}
+		if atCommandStart(src, i) {
 			return "tk-fn"
 		}
 	case langYAML:
-		switch {
-		case isMappingKey(src, i, j, lang):
+		if isMappingKey(src, i, j, lang) {
 			return "tk-fn"
-		case word == "true" || word == "false" || word == "null":
+		}
+		if isLiteralKeyword(word) {
 			return "tk-kw"
 		}
 	case langJSON:
-		if word == "true" || word == "false" || word == "null" {
+		if isLiteralKeyword(word) {
 			return "tk-kw"
 		}
+	}
+	return ""
+}
+
+func isLiteralKeyword(word string) bool {
+	return word == "true" || word == "false" || word == "null"
+}
+
+func classifyGoWord(src string, i, j int, word string, callSite bool, prev []hlToken) string {
+	switch {
+	case isGoKeyword(word), isGoBuiltin(word):
+		return "tk-kw"
+	case isGoType(word):
+		return "tk-type"
+	case callSite:
+		return "tk-fn"
+	case goTypePosition(src, i, j, word, prev):
+		return "tk-type"
+	}
+	return ""
+}
+
+func classifyJSWord(src string, i, j int, word, lang string, callSite bool, prev []hlToken) string {
+	switch {
+	case isJSKeyword(word):
+		return "tk-kw"
+	case isJSType(word):
+		return "tk-type"
+	case callSite, isMappingKey(src, i, j, lang):
+		return "tk-fn"
+	case isUpperASCII(word[0]) && (prevWord(prev) == "new" || prevWord(prev) == "class" || prevWord(prev) == "extends"):
+		return "tk-type"
+	}
+	return ""
+}
+
+func classifySQLWord(lw string, callSite bool) string {
+	switch {
+	case isSQLKeyword(lw):
+		return "tk-kw"
+	case isSQLType(lw):
+		return "tk-type"
+	case callSite:
+		return "tk-fn"
 	}
 	return ""
 }

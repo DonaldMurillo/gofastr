@@ -3,6 +3,7 @@ package schema
 import (
 	"encoding/json"
 	"math"
+	"regexp"
 	"testing"
 )
 
@@ -44,8 +45,23 @@ func TestSweepSchemaJSONFieldHasNoTypeConstraint(t *testing.T) {
 
 func TestSweepSchemaUUIDPatternMatchesValidator(t *testing.T) {
 	prop := fieldToJSONSchema(Field{Name: "id", Type: UUID})
-	if prop["pattern"] != uuidRe.String() {
-		t.Fatalf("UUID pattern %v, validator %v", prop["pattern"], uuidRe.String())
+	if prop["pattern"] != uuidPattern {
+		t.Fatalf("UUID pattern %v, validator %v", prop["pattern"], uuidPattern)
+	}
+	re := regexp.MustCompile(uuidPattern)
+	samples := []string{
+		"550e8400-e29b-41d4-a716-446655440000",
+		"550E8400-E29B-41D4-A716-446655440000",
+		"550e8400-e29b-41d4-a716-44665544000",
+		"550e8400-e29b-41d4-a716-4466554400000",
+		"550e8400xe29b-41d4-a716-446655440000",
+		"550e8400-e29b-41d4-a716-44665544000g",
+		"",
+	}
+	for _, s := range samples {
+		if got, want := isValidUUID(s), re.MatchString(s); got != want {
+			t.Errorf("isValidUUID(%q) = %v, want %v", s, got, want)
+		}
 	}
 }
 

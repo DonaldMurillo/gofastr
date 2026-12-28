@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
-	"regexp"
+
 	"sort"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
 
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/internal/attrscan"
 	"github.com/DonaldMurillo/gofastr/internal/deepcopy"
 )
@@ -128,7 +129,7 @@ func routeSeedDue(ctx context.Context, html string) bool {
 	return routeDepRe.MatchString(html)
 }
 
-var routeDepRe = regexp.MustCompile(`data-cui-computed-deps="(?:[^"]*?,)?route\.`)
+var routeDepRe = lazyre.Pattern{Expr: `data-cui-computed-deps="(?:[^"]*?,)?route\.`}
 
 // MarkRouteArea marks the request's chain as carrying a RouteArea, so the route family seeds.
 func MarkRouteArea(ctx context.Context) {

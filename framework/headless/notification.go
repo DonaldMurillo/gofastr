@@ -3,12 +3,12 @@ package headless
 import (
 	"encoding/json"
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
@@ -63,29 +63,11 @@ func toneWord(tone string, w *Strings) string {
 
 // Toast renders one notification row.
 func Toast(p ToastProps, s Classes) render.HTML {
-	if p.Title == "" && p.Body == "" {
-		panic("headless: Toast requires Title or Body — a notification that says nothing is decoration pretending to be news")
-	}
-	switch p.Tone {
-	case "", "info", "success", "warning", "danger":
-	default:
-		panic("headless: Toast Tone " + strconv.Quote(p.Tone) + ` is not one of: "" (info), info, success, warning, danger`)
-	}
-	switch p.Live {
-	case LiveOff, LivePolite, LiveAssertive:
-	default:
-		panic("headless: Toast Live " + strconv.Quote(string(p.Live)) + ` is not one of: "" (polite), polite, assertive`)
-	}
-	if p.TTLMS < 0 {
-		panic("headless: Toast TTLMS " + strconv.Itoa(p.TTLMS) + " is negative — a lifetime before the toast exists is no lifetime")
-	}
-	if p.TTLMS > math.MaxInt32 {
-		panic("headless: Toast TTLMS " + strconv.Itoa(p.TTLMS) + " is past the timer's range — 0 is the lifetime without end")
-	}
+	validateToastProps(p)
 
 	title := scrubControlBytes(p.Title)
 	body := scrubControlBytes(p.Body)
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	b := p.Parts.Box(s)
 	own := Merge(Safe(p.ExtraAttrs, "role"), Attrs(map[string]string{"id": p.ID}))
 	Mark(own, "data-hui-toast")
@@ -116,21 +98,47 @@ func Toast(p ToastProps, s Classes) render.HTML {
 		kids = append(kids, b.El("span", PartBody, Internal(nil), render.Text(body)))
 	}
 	if p.DismissHref != "" {
-		requireIsland("Toast with DismissHref", p.Island)
-		if urlsafe.CleanAnchor(p.DismissHref) == "" {
-			panic("headless: Toast DismissHref " + strconv.Quote(p.DismissHref) + " is not a URL the anchor policy allows")
-		}
-		label := p.DismissLabel
-		if label == "" {
-			label = w.fill(w.DismissTitled, "title", orDefault(title, body))
-		}
-		kids = append(kids, b.El("a", PartDismiss, Internal(Merge(html.Attrs{
-			"href":                   p.DismissHref,
-			"aria-label":             label,
-			"data-hui-toast-dismiss": "",
-		}, p.Island.attrs(p.DismissHref, "GET"))), render.Text("×")))
+		kids = append(kids, toastDismissEl(b, p, w, title, body))
 	}
 	return b.El("div", PartRoot, own, kids...)
+}
+
+func validateToastProps(p ToastProps) {
+	if p.Title == "" && p.Body == "" {
+		panic("headless: Toast requires Title or Body — a notification that says nothing is decoration pretending to be news")
+	}
+	switch p.Tone {
+	case "", "info", "success", "warning", "danger":
+	default:
+		panic("headless: Toast Tone " + strconv.Quote(p.Tone) + ` is not one of: "" (info), info, success, warning, danger`)
+	}
+	switch p.Live {
+	case LiveOff, LivePolite, LiveAssertive:
+	default:
+		panic("headless: Toast Live " + strconv.Quote(string(p.Live)) + ` is not one of: "" (polite), polite, assertive`)
+	}
+	if p.TTLMS < 0 {
+		panic("headless: Toast TTLMS " + strconv.Itoa(p.TTLMS) + " is negative — a lifetime before the toast exists is no lifetime")
+	}
+	if p.TTLMS > math.MaxInt32 {
+		panic("headless: Toast TTLMS " + strconv.Itoa(p.TTLMS) + " is past the timer's range — 0 is the lifetime without end")
+	}
+}
+
+func toastDismissEl(b Box, p ToastProps, w *Strings, title, body string) render.HTML {
+	requireIsland("Toast with DismissHref", p.Island)
+	if urlsafe.CleanAnchor(p.DismissHref) == "" {
+		panic("headless: Toast DismissHref " + strconv.Quote(p.DismissHref) + " is not a URL the anchor policy allows")
+	}
+	label := p.DismissLabel
+	if label == "" {
+		label = w.fill(w.DismissTitled, "title", orDefault(title, body))
+	}
+	return b.El("a", PartDismiss, Internal(Merge(html.Attrs{
+		"href":                   p.DismissHref,
+		"aria-label":             label,
+		"data-hui-toast-dismiss": "",
+	}, p.Island.attrs(p.DismissHref, "GET"))), render.Text("×"))
 }
 
 // ToastTemplateProps configures the inert <template> the headless-feedback
@@ -152,9 +160,9 @@ type toastVariant struct {
 	Glyph string `json:"glyph"`
 }
 
-var toastVariantRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+var toastVariantRe = lazyre.Pattern{Expr: `^[a-z0-9][a-z0-9-]*$`}
 
-var styleNameRe = regexp.MustCompile(`^[a-zA-Z0-9_:.-]+$`)
+var styleNameRe = lazyre.Pattern{Expr: `^[a-zA-Z0-9_:.-]+$`}
 
 // toastWordAttrs carries the dismiss label and the tone words a toast says,
 // on the stack for the server-rendered rows and on the template for the
@@ -171,7 +179,7 @@ func toastWordAttrs(w *Strings) html.Attrs {
 
 // ToastTemplate renders the row template, every part the module fills present and empty.
 func ToastTemplate(p ToastTemplateProps, s Classes) render.HTML {
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	b := p.Parts.Box(s)
 	rootOwn := Mark(html.Attrs{}, "data-hui-toast")
 	if p.StyleName != "" {
@@ -237,6 +245,7 @@ type ToastStackProps struct {
 
 // ToastStack renders the region the toasts live in, named for both the kernel and the module.
 func ToastStack(p ToastStackProps, s Classes) render.HTML {
+	ensureFeedbackBehavior()
 	if strings.TrimSpace(p.Label) == "" {
 		panic("headless: ToastStack requires Label — the stack is a landmark, and an unnamed landmark is a hole")
 	}
@@ -254,7 +263,7 @@ func ToastStack(p ToastStackProps, s Classes) render.HTML {
 	if p.Max > 0 {
 		own["data-hui-toast-max"] = strconv.Itoa(p.Max)
 	}
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	own = Merge(own, toastWordAttrs(w))
 	kids := append([]render.HTML{}, p.Toasts...)
 	return b.El("div", PartRoot, own, kids...)
@@ -290,8 +299,7 @@ func orDefaultHTML(v, fallback render.HTML) render.HTML {
 	return v
 }
 
-// NotificationBell renders the trigger: an anchor whose name says the count its badge shows.
-func NotificationBell(p NotificationBellProps, s Classes) render.HTML {
+func validateNotificationBell(p NotificationBellProps) {
 	if strings.TrimSpace(p.Label) == "" {
 		panic("headless: NotificationBell requires Label — a bell glyph names nothing")
 	}
@@ -304,8 +312,14 @@ func NotificationBell(p NotificationBellProps, s Classes) render.HTML {
 	if p.UnreadCount < 0 {
 		panic("headless: NotificationBell UnreadCount " + strconv.Itoa(p.UnreadCount) + " is negative — unread news cannot be un-happened")
 	}
+}
 
-	w := p.Strings.Resolve()
+// NotificationBell renders the trigger: an anchor whose name says the count its badge shows.
+func NotificationBell(p NotificationBellProps, s Classes) render.HTML {
+	ensureBellBehavior()
+	validateNotificationBell(p)
+
+	w := p.Strings.readOnly()
 	b := p.Parts.Box(s, PartText)
 	own := Merge(Safe(p.ExtraAttrs, "href", "aria-label"), Attrs(map[string]string{
 		"href":                            urlsafe.CleanAnchor(p.Href),

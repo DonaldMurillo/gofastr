@@ -48,6 +48,39 @@ type CarouselProps struct {
 
 // Carousel renders the slider.
 func Carousel(p CarouselProps, s Classes) render.HTML {
+	ensureCarouselBehavior()
+	p, id, trackID := prepareCarousel(p)
+	w := p.Strings.readOnly()
+	b := p.Parts.Box(s)
+
+	rootAttrs := carouselRootAttrs(p, w, id)
+	slides := carouselSlideEls(b, p, w)
+	status := w.fill(w.CarouselSlide, "n", 1, "total", len(p.Slides))
+	hasContent := carouselSlidesHaveContent(p.Slides)
+	track := carouselTrackEl(b, p, w, trackID, status, slides)
+
+	children := []render.HTML{
+		carouselStageEl(b, p, w, track, hasContent),
+		b.El("span", PartVisuallyHidden, Internal(html.Attrs{
+			"aria-live":              carouselLive(p.AutoRotateMS),
+			"aria-atomic":            "true",
+			"data-hui-carousel-live": "",
+		}), render.Text(status)),
+	}
+	if !p.NoDots {
+		children = append(children, carouselDotsEl(b, p, w))
+	}
+	if p.AutoRotateMS > 0 {
+		children = append(children, b.El("button", PartCarouselPause, carouselArrowAttrs(hasContent, html.Attrs{
+			"type":                    "button",
+			"aria-pressed":            "false",
+			"data-hui-carousel-pause": "",
+		}), render.Text(w.CarouselPause)))
+	}
+	return b.El("div", PartRoot, rootAttrs, children...)
+}
+
+func prepareCarousel(p CarouselProps) (CarouselProps, string, string) {
 	checkLabel("Carousel", "Label", p.Label)
 	if len(p.Slides) == 0 {
 		panic("headless: Carousel requires at least one slide — an empty track is not a carousel")
@@ -61,12 +94,7 @@ func Carousel(p CarouselProps, s Classes) render.HTML {
 	if p.VisiblePerView == 0 {
 		p.VisiblePerView = 1
 	}
-	if p.VisiblePerView > 8 {
-		p.VisiblePerView = 8
-	}
-	w := p.Strings.Resolve()
-
-	b := p.Parts.Box(s)
+	p.VisiblePerView = min(p.VisiblePerView, 8)
 	family := []string{"-track"}
 	for i, sl := range p.Slides {
 		if sl.ID == "" {
@@ -82,7 +110,6 @@ func Carousel(p CarouselProps, s Classes) render.HTML {
 		render.ReserveID(p.Ctx, id, family...)
 	}
 	trackID := id + "-track"
-
 	p.Slides = slices.Clone(p.Slides)
 	ids := make([]string, 0, len(p.Slides))
 	for i := range p.Slides {
@@ -93,7 +120,10 @@ func Carousel(p CarouselProps, s Classes) render.HTML {
 		ids = append(ids, p.Slides[i].ID)
 	}
 	checkNoDuplicateIDs("Carousel", ids)
+	return p, id, trackID
+}
 
+func carouselRootAttrs(p CarouselProps, w *Strings, id string) html.Attrs {
 	rootAttrs := Merge(Safe(p.ExtraAttrs, "role", "aria-roledescription"), html.Attrs{
 		"role":                 "region",
 		"aria-roledescription": w.CarouselRole,
@@ -107,7 +137,10 @@ func Carousel(p CarouselProps, s Classes) render.HTML {
 	if p.Loop {
 		Mark(rootAttrs, "data-hui-carousel-loop")
 	}
+	return rootAttrs
+}
 
+func carouselSlideEls(b Box, p CarouselProps, w *Strings) []render.HTML {
 	slides := make([]render.HTML, 0, len(p.Slides))
 	for i, sl := range p.Slides {
 		label := sl.Label
@@ -125,23 +158,28 @@ func Carousel(p CarouselProps, s Classes) render.HTML {
 		}
 		slides = append(slides, b.El("div", PartCarouselSlide, own, sl.Content))
 	}
+	return slides
+}
 
+func carouselTrackEl(b Box, p CarouselProps, w *Strings, trackID, status string, slides []render.HTML) render.HTML {
 	trackAttrs := Attrs(map[string]string{
 		"id":       trackID,
 		"tabindex": "0",
 	})
 	Mark(trackAttrs, "data-hui-carousel-track")
-	status := w.fill(w.CarouselSlide, "n", 1, "total", len(p.Slides))
 	trackAttrs["data-hui-carousel-status"] = status
 	trackAttrs["data-hui-carousel-status-fmt"] = w.CarouselSlide + "|" + strconv.Itoa(len(p.Slides))
-	hasContent := carouselSlidesHaveContent(p.Slides)
-	arrowOwn := func(a html.Attrs) html.Attrs {
-		if hasContent {
-			return Internal(a)
-		}
-		return a
+	return b.El("div", PartCarouselTrack, trackAttrs, slides...)
+}
+
+func carouselArrowAttrs(hasContent bool, a html.Attrs) html.Attrs {
+	if hasContent {
+		return Internal(a)
 	}
-	track := b.El("div", PartCarouselTrack, trackAttrs, slides...)
+	return a
+}
+
+func carouselStageEl(b Box, p CarouselProps, w *Strings, track render.HTML, hasContent bool) render.HTML {
 	var stage []render.HTML
 	if !p.NoArrows {
 		prev := html.Attrs{"type": "button", "data-hui-carousel-prev": ""}
@@ -153,8 +191,8 @@ func Carousel(p CarouselProps, s Classes) render.HTML {
 			}
 		}
 		stage = append(stage,
-			b.El("button", PartCarouselPrev, arrowOwn(prev), render.Text(w.Previous)),
-			b.El("button", PartCarouselNext, arrowOwn(next), render.Text(w.Next)),
+			b.El("button", PartCarouselPrev, carouselArrowAttrs(hasContent, prev), render.Text(w.Previous)),
+			b.El("button", PartCarouselNext, carouselArrowAttrs(hasContent, next), render.Text(w.Next)),
 		)
 	}
 	stage = append(stage, track)
@@ -162,39 +200,25 @@ func Carousel(p CarouselProps, s Classes) render.HTML {
 	if !hasContent {
 		stageOwn = Internal(nil)
 	}
-	children := []render.HTML{b.El("div", PartCarouselStage, stageOwn, stage...),
-		b.El("span", PartVisuallyHidden, Internal(html.Attrs{
-			"aria-live":              carouselLive(p.AutoRotateMS),
-			"aria-atomic":            "true",
-			"data-hui-carousel-live": "",
-		}), render.Text(status)),
-	}
+	return b.El("div", PartCarouselStage, stageOwn, stage...)
+}
 
-	if !p.NoDots {
-		dots := make([]render.HTML, 0, len(p.Slides))
-		for i := range p.Slides {
-			own := html.Attrs{
-				"type":                   "button",
-				"aria-label":             w.fill(w.CarouselGoTo, "n", i+1),
-				"data-hui-carousel-goto": strconv.Itoa(i),
-			}
-			if i == 0 {
-				own["aria-current"] = "true"
-			}
-			dots = append(dots, b.El("button", PartCarouselDot, own, render.Text(w.Number(i+1))))
+func carouselDotsEl(b Box, p CarouselProps, w *Strings) render.HTML {
+	dots := make([]render.HTML, 0, len(p.Slides))
+	for i := range p.Slides {
+		own := html.Attrs{
+			"type":                   "button",
+			"aria-label":             w.fill(w.CarouselGoTo, "n", i+1),
+			"data-hui-carousel-goto": strconv.Itoa(i),
 		}
-		children = append(children, b.El("nav", PartMarker, Internal(html.Attrs{
-			"aria-label": scrubControlBytes(p.Label),
-		}), dots...))
+		if i == 0 {
+			own["aria-current"] = "true"
+		}
+		dots = append(dots, b.El("button", PartCarouselDot, own, render.Text(w.Number(i+1))))
 	}
-	if p.AutoRotateMS > 0 {
-		children = append(children, b.El("button", PartCarouselPause, arrowOwn(html.Attrs{
-			"type":                    "button",
-			"aria-pressed":            "false",
-			"data-hui-carousel-pause": "",
-		}), render.Text(w.CarouselPause)))
-	}
-	return b.El("div", PartRoot, rootAttrs, children...)
+	return b.El("nav", PartMarker, Internal(html.Attrs{
+		"aria-label": scrubControlBytes(p.Label),
+	}), dots...)
 }
 
 // carouselLive is the live region's politeness at render: off while rotating, else polite.

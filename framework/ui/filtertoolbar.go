@@ -9,6 +9,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -478,7 +479,7 @@ func cls(base, extra string) string {
 	return base + " " + extra
 }
 
-var filterToolbarStyle = registry.RegisterStyle("ui-filter-toolbar", filterToolbarCSS)
+var filterToolbarStyle = registry.LazyStyle{Name: "ui-filter-toolbar", CSS: filterToolbarCSS}
 
 func filterToolbarCSS(_ style.Theme) string {
 	return staticCSS("filterToolbar.css")

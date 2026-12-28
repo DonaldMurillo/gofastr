@@ -91,16 +91,37 @@ type LayerConfig struct {
 // are this package's; the cells inside them belong to the layout, so a
 // navigation that re-fills an outlet swaps only that cell.
 func Layer(cfg LayerConfig) render.HTML {
-	return Style.Scope(html.Div(html.DivConfig{},
+	return render.Render(LayerNode(LayerNodeConfig{
+		Nav:    cfg.Nav,
+		Crumbs: cfg.Crumbs,
+		Body:   cfg.Body,
+		Pager:  cfg.Pager,
+		Rail:   cfg.Rail,
+	}))
+}
+
+// LayerNodeConfig is the streaming [render.Node] counterpart of [LayerConfig].
+type LayerNodeConfig struct {
+	Nav    render.Node
+	Crumbs render.Node
+	Body   render.Node
+	Pager  render.Node
+	Rail   render.Node
+}
+
+// LayerNode streams the docs shell directly into the page buffer without
+// materializing intermediate copies of the article body.
+func LayerNode(cfg LayerNodeConfig) render.Node {
+	return html.DivNode(html.DivConfig{ExtraAttrs: html.Attrs{"data-cui-scope": Style.OwnedSheet().Name()}},
 		ui.SkipLink(ui.SkipLinkConfig{Target: "docs-article", Text: "Skip to article"}),
-		html.Div(html.DivConfig{Class: Style.Nav()}, cfg.Nav),
-		html.Div(html.DivConfig{Class: Style.Rail()}, cfg.Rail),
-		html.Article(html.ArticleConfig{Class: Style.Content(), ID: "docs-article", ExtraAttrs: html.Attrs{"tabindex": "-1"}},
-			html.Div(html.DivConfig{Class: Style.Crumbs()}, cfg.Crumbs),
+		html.DivNode(html.DivConfig{Class: Style.Nav()}, cfg.Nav),
+		html.DivNode(html.DivConfig{Class: Style.Rail()}, cfg.Rail),
+		render.El("article", html.Attrs{"class": Style.Content(), "id": "docs-article", "tabindex": "-1"},
+			html.DivNode(html.DivConfig{Class: Style.Crumbs()}, cfg.Crumbs),
 			cfg.Body,
 			cfg.Pager,
 		),
-	))
+	)
 }
 
 // Crumbs builds the breadcrumb trail. ctx resolves the trail's strings

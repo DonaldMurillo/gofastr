@@ -234,6 +234,54 @@ func (t *LayoutTree) finishRouteAreaBuf(ab *render.RegionBatch, w *render.Buf, s
 	ab.SettleBuf(0, w, start)
 }
 
+// PlaceNode returns a lazy [render.Node] counterpart to [LayoutTree.Place],
+// streaming the outlet directly into the layout buffer without forcing a
+// materialized-slot HTML rescan of surrounding chrome.
+func (t *LayoutTree) PlaceNode(o *Outlet) render.Node {
+	if t.collect || o == nil {
+		return render.HTML("")
+	}
+	if t.layout != nil && o.owner != t.layout {
+		return render.HTML("")
+	}
+	return render.Func(func(w *render.Buf) {
+		t.writePlace(w, o)
+	})
+}
+
+func (t *LayoutTree) writePlace(w *render.Buf, o *Outlet) {
+	exclStart := w.Len()
+	addr := t.key + "#" + o.Name()
+	attrs := html.Attrs{"data-cui-outlet": addr}
+	pick, tr := "", o.Transition
+	if len(o.Transitions) > 0 {
+		pick, tr = keyedPick(t.ctx, o.TransitionFor, o.Transitions)
+	}
+	for k, v := range t.vtCellAttrs(tr, keyedSlotName(o.Name(), pick)) {
+		attrs[k] = v
+	}
+	w.WriteString("<div")
+	w.WriteAttrs(attrs)
+	w.PutByte('>')
+	if t.fills != nil {
+		if tf, ok := t.fills.get(addr); ok {
+			w.WriteHTML(tf.html)
+		}
+	}
+	w.WriteString("</div>")
+	if tpl := loadingTemplate(t.ctx, addr, o.Loading); tpl != "" {
+		w.WriteHTML(tpl)
+	}
+	t.recordChromeExcl(w, exclStart)
+}
+
+func hasMaterializedSlotMarker(seg []byte) bool {
+	return bytes.Contains(seg, []byte("data-cui-layout-slot")) ||
+		bytes.Contains(seg, []byte("data-cui-outlet")) ||
+		bytes.Contains(seg, []byte("data-cui-area")) ||
+		bytes.Contains(seg, []byte("data-cui-loading"))
+}
+
 func settleChromeBatch(cb *render.RegionBatch, w *render.Buf, start int, t *LayoutTree, excl [][2]int, fills *fillSet) {
 	reserveChromeSlices(cb, w.Bytes(), start, w.Len(), excl, t)
 	settles := make([]func(render.HTML) render.HTML, 0, 1+len(t.pendingAreas))
@@ -252,7 +300,7 @@ func reserveChromeSlices(b *render.RegionBatch, buf []byte, start, end int, excl
 		if !bytes.ContainsAny(seg, "iI") {
 			return
 		}
-		if t.usedMaterializedSlot && t.key != "" {
+		if t.usedMaterializedSlot && t.key != "" && hasMaterializedSlotMarker(seg) {
 			reserveChromeExcludingSlots(b, seg, t.key)
 			return
 		}

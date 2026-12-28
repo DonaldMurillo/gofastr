@@ -1,0 +1,253 @@
+package ui
+
+import (
+	"sync"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
+	"github.com/DonaldMurillo/gofastr/framework/headless"
+)
+
+type lazyClasses struct {
+	once sync.Once
+	fn   func() headless.Classes
+	val  headless.Classes
+}
+
+func (c *lazyClasses) get() headless.Classes {
+	c.once.Do(func() { c.val = c.fn() })
+	return c.val
+}
+
+var (
+	coreUIOnce   sync.Once
+	builtinsOnce sync.Once
+)
+
+func init() {
+	registry.OnPrepare(EnsureRegistered)
+	registry.OnResolveTemplate(resolveBuiltinTemplate)
+	registry.OnResolveBehavior(resolveBuiltinBehavior)
+}
+
+func resolveBuiltinTemplate(name string) bool {
+	switch name {
+	case preset.ConfirmTemplate, preset.ToastTemplate:
+		ensureCoreUI()
+	case preset.DictateButtonTemplate:
+		ensureDictateRegistered()
+	default:
+		return false
+	}
+	return true
+}
+
+func resolveBuiltinBehavior(name string) bool {
+	switch name {
+	case "dictate", "dictate-audio", "dictate-ui":
+		ensureDictateRegistered()
+	case "filedropzone":
+		ensureFileDropzoneBehavior()
+	case "lightbox", "lightbox-zoom":
+		ensureLightboxBehavior()
+	case "searchinput":
+		ensureSearchInputBehavior()
+	default:
+		return false
+	}
+	return true
+}
+
+// EnsureCoreRegistered registers only the ambient framework/ui resources
+// (button LoadAlways sheet, toast/confirm templates, component options
+// compiler, and core headless behaviors) without forcing
+// unused UI component stylesheets or behaviors into the binary.
+func EnsureCoreRegistered() {
+	ensureCoreUI()
+}
+
+func ensureCoreUI() {
+	coreUIOnce.Do(func() {
+		headless.EnsureCoreRegistered()
+		buttonStyle.Register()
+		registry.RegisterBuiltins(func() {
+			_ = registry.RegisterStyle("ui-toast-stack", toastStackCSS)
+			_ = registry.RegisterTemplate(preset.ConfirmTemplate, confirmDialogTemplate)
+			_ = registry.RegisterTemplate(preset.ToastTemplate, toastTemplate)
+		})
+	})
+}
+
+// EnsureRegistered registers all built-in framework/ui styles, templates,
+// behaviors, component options, and framework/headless behaviors once.
+// It is safe to call concurrently and is invoked automatically by
+// ui.ComponentCSS and full-bundle tests so non-UI apps pay zero init or
+// binary cost.
+func EnsureRegistered() {
+	builtinsOnce.Do(registerBuiltins)
+}
+
+var builtinStyles = []*registry.LazyStyle{
+	&actionListStyle,
+	&anchoredRailStyle,
+	&animatedCounterStyle,
+	&aspectRatioStyle,
+	&authCardStyle,
+	&avatarGroupStyle,
+	&avatarStyle,
+	&backToTopStyle,
+	&bannerStyle,
+	&barChartStyle,
+	&breadcrumbsStyle,
+	&buttonStyle,
+	&calloutStyle,
+	&cardStyle,
+	&carouselStyle,
+	&changeListStyle,
+	&chartEmptyStyle,
+	&codeBlockStyle,
+	&codeTabsStyle,
+	&collapsibleStyle,
+	&colorFieldStyle,
+	&colorPickerStyle,
+	&columnPickerStyle,
+	&comboboxStyle,
+	&commandPaletteStyle,
+	&commandPaletteTriggerStyle,
+	&commentThreadStyle,
+	&conditionalFieldStyle,
+	&confirmActionStyle,
+	&confirmDialogStyle,
+	&containerStyle,
+	&contentRowStyle,
+	&copyButtonStyle,
+	&counterStyle,
+	&dataTableStyle,
+	&datePickerStyle,
+	&detailListStyle,
+	&diffViewerStyle,
+	&dividerStyle,
+	&drawerBarStyle,
+	&dropdownStyle,
+	&dropzoneStyle,
+	&emptyStateStyle,
+	&entryListStyle,
+	&factBoxStyle,
+	&fileUploadStyle,
+	&filterChipBarStyle,
+	&filterRowsStyle,
+	&filterToolbarStyle,
+	&formFieldStyle,
+	&formFrameStyle,
+	&formRepeaterStyle,
+	&formSectionStyle,
+	&formStyle,
+	&fullscreenStyle,
+	&galleryStyle,
+	&gaugeStyle,
+	&globalSearchStyle,
+	&heatmapStyle,
+	&heroSplitStyle,
+	&heroStyle,
+	&imageStyle,
+	&inlineCodeStyle,
+	&inlineEditStyle,
+	&inputGroupStyle,
+	&jsonViewerStyle,
+	&layoutStyle,
+	&lightboxStyle,
+	&lineChartStyle,
+	&linkStyle,
+	&listDetailStyle,
+	&markdownStyle,
+	&menuStyle,
+	&metricBandStyle,
+	&multiselectStyle,
+	&mutedStyle,
+	&networkRetryBannerStyle,
+	&notificationBellStyle,
+	&notificationStyle,
+	&numberInputStyle,
+	&oneTimeCodeStyle,
+	&optimisticActionStyle,
+	&pageHeaderStyle,
+	&paginationStyle,
+	&paneHostStyle,
+	&passwordInputStyle,
+	&pickerStyle,
+	&pieChartStyle,
+	&pollingIndicatorStyle,
+	&pricingCardStyle,
+	&progressStepsStyle,
+	&progressStyle,
+	&rangeSliderStyle,
+	&ratingDisplayStyle,
+	&ratingStyle,
+	&recordSummaryStyle,
+	&repeaterStyle,
+	&resizableStyle,
+	&responsiveStyle,
+	&scatterChartStyle,
+	&searchInputStyle,
+	&searchResultsStyle,
+	&sectionStyle,
+	&segmentedLinksStyle,
+	&segmentedStyle,
+	&selectStyle,
+	&selectionStyle,
+	&shortIDStyle,
+	&shortcutHintStyle,
+	&shortcutListStyle,
+	&shortcutSheetStyle,
+	&sidebarBrandStyle,
+	&sidebarStyle,
+	&signOutStyle,
+	&signalToggleStyle,
+	&skeletonPresetsStyle,
+	&skipLinkStyle,
+	&sliderStyle,
+	&sortablelistStyle,
+	&sparklineStyle,
+	&spinnerStyle,
+	&statCardStyle,
+	&statStripStyle,
+	&statusBadgeStyle,
+	&statusPillStyle,
+	&stepRailStyle,
+	&stepWizardStyle,
+	&stickyStyle,
+	&tabNavStyle,
+	&tabsStyle,
+	&tagInputStyle,
+	&tagStyle,
+	&terminalBlockStyle,
+	&textAreaStyle,
+	&themeToggleStyle,
+	&thumbnailStyle,
+	&timePickerStyle,
+	&timelineStyle,
+	&tocStyle,
+	&toggleActionStyle,
+	&toggleStyle,
+	&toolbarStyle,
+	&tooltipStyle,
+	&treeStyle,
+	&validationSummaryStyle,
+	&videoStyle,
+	&waterfallStyle,
+	&workbenchStyle,
+}
+
+func registerBuiltins() {
+	ensureCoreUI()
+	headless.EnsureRegistered()
+	interactive.EnsureRegistered()
+	for _, s := range builtinStyles {
+		s.Register()
+	}
+	ensureDictateRegistered()
+	ensureFileDropzoneBehavior()
+	ensureLightboxBehavior()
+	ensureSearchInputBehavior()
+}

@@ -3,16 +3,17 @@ package style
 import (
 	"fmt"
 	"maps"
-	"regexp"
 	"sort"
 	"sync"
+
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 )
 
-var componentKeyRe = regexp.MustCompile(`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`)
+var componentKeyRe = lazyre.Pattern{Expr: `^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`}
 
-var componentValueRe = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+var componentValueRe = lazyre.Pattern{Expr: `^[a-z][a-z0-9-]*$`}
 
-var customPropNameRe = regexp.MustCompile(`^--[a-zA-Z][a-zA-Z0-9-]*$`)
+var customPropNameRe = lazyre.Pattern{Expr: `^--[a-zA-Z][a-zA-Z0-9-]*$`}
 
 func validateComponents(m map[string]string) (err error) {
 	keys := make([]string, 0, len(m))

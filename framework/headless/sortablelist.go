@@ -59,6 +59,8 @@ func RenewSortableVersion(w http.ResponseWriter, version string) {
 
 // SortableList renders the list.
 func SortableList(p SortableListProps, s Classes) render.HTML {
+	ensureSortableListBehavior()
+	ensureSortableDragBehavior()
 	b := p.Parts.Box(s)
 	return b.El("ol", PartRoot, sortableRootAttrs(p), sortableRows(p, b, false)...)
 }
@@ -96,7 +98,7 @@ func sortableRootAttrs(p SortableListProps) html.Attrs {
 	if p.Container != "" {
 		own["data-hui-sortable-container"] = p.Container
 	}
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	if p.Version != "" {
 		own["data-hui-sortable-version"] = p.Version
 	}
@@ -127,7 +129,7 @@ func sortablePreview(item SortableItem, attrs html.Attrs) render.HTML {
 
 // sortableRows renders the rows; fragment is true when they have no wrapping <ol>.
 func sortableRows(p SortableListProps, b Box, fragment bool) []render.HTML {
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	rows := make([]render.HTML, 0, len(p.Items))
 	for _, it := range p.Items {
 		if it.Key == "" {
@@ -178,7 +180,7 @@ func sortableField(p SortableListProps, liOwn html.Attrs) render.HTML {
 }
 
 func sortableInteractiveRow(p SortableListProps, b Box, it SortableItem, fragment bool) render.HTML {
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	liOwn := Attrs(map[string]string{"data-hui-sort-key": scrubControlBytes(it.Key)})
 	Mark(liOwn, "data-hui-sortable-item")
 	gripOwn := Attrs(map[string]string{

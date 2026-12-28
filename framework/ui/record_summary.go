@@ -5,6 +5,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
@@ -183,8 +184,8 @@ func MetricBand(cfg MetricBandConfig) render.HTML {
 	return metricBandStyle.WrapHTML(render.Tag("dl", attrs, items...))
 }
 
-var recordSummaryStyle = registry.RegisterStyle("ui-record-summary", recordSummaryCSS)
-var metricBandStyle = registry.RegisterStyle("ui-metric-band", metricBandCSS)
+var recordSummaryStyle = registry.LazyStyle{Name: "ui-record-summary", CSS: recordSummaryCSS}
+var metricBandStyle = registry.LazyStyle{Name: "ui-metric-band", CSS: metricBandCSS}
 
 func recordSummaryCSS(t style.Theme) string {
 	return style.NewComponentSheet("ui-record-summary", t).

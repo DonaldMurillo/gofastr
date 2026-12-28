@@ -49,6 +49,7 @@ type FieldControl struct {
 // Field renders the group around the control build returns; it panics
 // without Label or For.
 func Field(p FieldProps, s Classes, build func(FieldControl) render.HTML) render.HTML {
+	ensureValidityBehavior()
 	if p.Label == "" {
 		panic("headless: Field requires Label")
 	}
@@ -225,6 +226,7 @@ type ConditionalFieldProps struct {
 
 // ConditionalField renders the region visible; headless-when hides it.
 func ConditionalField(p ConditionalFieldProps, s Classes, children ...render.HTML) render.HTML {
+	ensureWhenBehavior()
 	if p.When == "" {
 		panic("headless: ConditionalField requires When — a region that watches nothing is always shown")
 	}

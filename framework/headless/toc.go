@@ -41,13 +41,14 @@ type TableOfContentsProps struct {
 
 // TableOfContents renders the contents navigation.
 func TableOfContents(p TableOfContentsProps, s Classes) render.HTML {
+	ensureTOCBehavior()
 	if len(p.Items) == 0 {
 		panic("headless: TableOfContents requires Items — the server cannot promise a no-script contents list by inspecting a browser DOM it never sees; pass the headings you rendered")
 	}
 	if p.TargetSelector != "" {
 		checkSelector("TableOfContents", "TargetSelector", p.TargetSelector)
 	}
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	ids := make([]string, 0, len(p.Items))
 	for _, it := range p.Items {
 		checkFragmentID("TableOfContents item", "ID", it.ID)

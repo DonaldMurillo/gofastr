@@ -14,18 +14,16 @@ import (
 
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/bcrypt"
-
-	"github.com/DonaldMurillo/gofastr/core/i18n"
 )
 
 // RecommendedMinPasswordBytes is the minimum password length, in characters, ValidatePasswordStrength enforces.
 const RecommendedMinPasswordBytes = 8
 
 // ErrPasswordEmpty is HashPassword's and ValidatePasswordStrength's error for an empty password.
-var ErrPasswordEmpty error = i18n.NewError(reasonPasswordEmpty)
+var ErrPasswordEmpty error
 
 // ErrPasswordTooShort is ValidatePasswordStrength's error for a password under the minimum length.
-var ErrPasswordTooShort error = i18n.NewError(reasonPasswordTooShortField)
+var ErrPasswordTooShort error
 
 // PasswordHasher hashes and verifies passwords; BcryptHasher and Argon2Hasher ship with the package.
 type PasswordHasher interface {

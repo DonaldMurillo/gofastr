@@ -45,6 +45,7 @@ type ValidationSummaryProps struct {
 // ValidationSummary renders the focusable alert listing a form's errors,
 // nothing when there are none; it panics without ID or on an empty Message.
 func ValidationSummary(p ValidationSummaryProps, s Classes) render.HTML {
+	ensureValidityBehavior()
 	b := p.Parts.Box(s)
 	if p.ID == "" {
 		panic("headless: ValidationSummary requires ID — two summaries on one page would share one title id, breaking both labels")
@@ -83,7 +84,7 @@ func ValidationSummary(p ValidationSummaryProps, s Classes) render.HTML {
 	return b.El("div", PartRoot, own,
 		b.El(headingTag(p.Level), PartTitle,
 			Internal(Attrs(map[string]string{"id": titleIDFor(p.ID)})),
-			render.Text(orDefault(p.Title, p.Strings.Resolve().ThereIsAProblem))),
+			render.Text(orDefault(p.Title, p.Strings.readOnly().ThereIsAProblem))),
 		b.El("ul", PartErrorList, Internal(nil), items...),
 	)
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 
 	_ "embed"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 )
 
 // The built-in fields every local entity carries.
@@ -472,9 +473,9 @@ func (r *patternReader) open() error {
 	return nil
 }
 
-var quantifier = regexp.MustCompile(`^\{\d+(,\d*)?\}`)
+var quantifier = lazyre.Pattern{Expr: `^\{\d+(,\d*)?\}`}
 
-var timestampDefaultSyntax = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$`)
+var timestampDefaultSyntax = lazyre.Pattern{Expr: `^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$`}
 
 // validDefault checks a Default the way the form checks a submitted
 // value, and returns it as the browser stores it.

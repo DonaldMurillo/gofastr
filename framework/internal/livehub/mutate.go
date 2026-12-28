@@ -122,7 +122,7 @@ func (h *Hub) answerConflict(w http.ResponseWriter, r *http.Request, isForm bool
 		h.answer(w, r, isForm, http.StatusNotFound, nil)
 		return
 	}
-	h.answer(w, r, isForm, http.StatusConflict, conflictResponse{V: cur.V, F: cur.F, Error: reasonUpdatedElsewhere.Text(r.Context())})
+	h.answer(w, r, isForm, http.StatusConflict, conflictResponse{V: cur.V, F: cur.F, Error: reasonUpdatedElsewhere().Text(r.Context())})
 }
 
 func mutationMediaType(r *http.Request) bool {
@@ -195,7 +195,7 @@ func (h *Hub) answer(w http.ResponseWriter, r *http.Request, isForm bool, status
 	if isForm {
 		reason := i18n.StatusPhrase(status)
 		if status == http.StatusConflict {
-			reason = reasonUpdatedElsewhere
+			reason = reasonUpdatedElsewhere()
 		}
 		formError(w, r, status, reason)
 		return
@@ -214,7 +214,7 @@ func formError(w http.ResponseWriter, r *http.Request, status int, reason i18n.P
 		msg = http.StatusText(status)
 	}
 	body := ui.Callout(ui.CalloutConfig{Title: msg, Variant: ui.StatusDanger},
-		ui.Link(ui.LinkConfig{Href: sameOriginReferer(r), Text: reasonBackToPage.Text(ctx)}))
+		ui.Link(ui.LinkConfig{Href: sameOriginReferer(r), Text: reasonBackToPage().Text(ctx)}))
 	hd := w.Header()
 	hd.Set("Content-Type", "text/html; charset=utf-8")
 	hd.Set("X-Content-Type-Options", "nosniff")

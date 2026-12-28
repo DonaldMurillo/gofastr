@@ -23,6 +23,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 
 	htmltoken "golang.org/x/net/html"
 
@@ -366,7 +367,7 @@ func resolveDoc(ctx context.Context) (docRef, error) {
 	if _, own := ownPageDocs[slug]; own {
 		return docRef{}, fmt.Errorf("docs: %q is served at %s: %w", slug, docPagePath(slug), app.ErrNotFound)
 	}
-	body, err := renderDoc(slug)
+	body, err := renderDocCtx(ctx, slug)
 	if err != nil {
 		return docRef{}, err
 	}
@@ -392,7 +393,7 @@ func docsGroup() (*app.ScreenGroup, docsOutlets) {
 			if err != nil {
 				return ""
 			}
-			return articleOutline(ref.Body)
+			return articleOutlineCtx(ctx, ref.Body)
 		})), nil)
 	return group, out
 }
@@ -446,15 +447,19 @@ func (s *DocPageScreen) Render() render.HTML {
 }
 
 func renderDoc(slug string) (render.HTML, error) {
+	return renderDocCtx(context.Background(), slug)
+}
+
+func renderDocCtx(ctx context.Context, slug string) (render.HTML, error) {
 	body, err := docs.Get(slug)
 	if err != nil {
 		return "", err
 	}
 	var article render.HTML
 	if slug == "browser-runtime" {
-		article = browserGuide(string(body))
+		article = browserGuideCtx(ctx, string(body))
 	} else {
-		article = ui.Markdown(ui.MarkdownConfig{Source: string(body)})
+		article = ui.Markdown(ui.MarkdownConfig{Ctx: ctx, Source: string(body)})
 	}
 	return articleBookmarks(slug, render.HTML(siteDocLinks(string(article)))), nil
 }
@@ -532,6 +537,10 @@ var shortOutlineLabels = map[string]string{
 }
 
 func articleOutline(body render.HTML) render.HTML {
+	return articleOutlineCtx(context.Background(), body)
+}
+
+func articleOutlineCtx(ctx context.Context, body render.HTML) render.HTML {
 	tokens := htmltoken.NewTokenizer(strings.NewReader(string(body)))
 	var items []ui.TOCItem
 	var heading ui.TOCItem
@@ -567,7 +576,7 @@ func articleOutline(body render.HTML) render.HTML {
 	if len(items) < 2 {
 		return ""
 	}
-	return contentsRail(items)
+	return contentsRailCtx(ctx, items)
 }
 
 var readingGroups = func() map[string]interactive.SectionGroup {
@@ -657,51 +666,59 @@ func readingPosition(ctx context.Context) (interactive.SectionGroup, int, string
 
 const docsDrawer = "docs-section-menu"
 
+var (
+	docsSectionMenuOnce sync.Once
+	docsSectionMenuVal  interactive.SectionMenuConfig
+)
+
 func docsSectionMenuConfig() interactive.SectionMenuConfig {
-	groups := make([]interactive.SectionGroup, 0, len(docIntents)+3)
-	examples := []interactive.SectionItem{
-		{Label: "Reference apps", Href: "/examples"},
-		{Label: "Support workspace", Href: "/examples/workspace"},
-		{Label: "Catalog", Href: "/examples/catalog"},
-		{Label: "Live dashboard", Href: "/examples/live-dashboard"},
-		{Label: "Live presence", Href: "/examples/presence"},
-		{Label: "Canvas", Href: "/examples/canvas"},
-		{Label: "Workflow editor", Href: "/examples/workflow"},
-	}
-	for _, route := range landingRoutes {
-		examples = append(examples,
-			interactive.SectionItem{Label: route.Name + " landing", Href: landingRoutePath(route.Segment)},
-			interactive.SectionItem{Label: route.Name + " dashboard", Href: dashboardRoutePath(route.Segment)},
-		)
-	}
-	plugins := []interactive.SectionItem{{Label: "All plugins", Href: "/plugins"}}
-	if registry, err := pluginReg(); err == nil {
-		for _, plugin := range registry.Plugins {
-			plugins = append(plugins, interactive.SectionItem{Label: plugin.Name, Href: "/plugins/" + plugin.Name})
+	docsSectionMenuOnce.Do(func() {
+		groups := make([]interactive.SectionGroup, 0, len(docIntents)+3)
+		examples := []interactive.SectionItem{
+			{Label: "Reference apps", Href: "/examples"},
+			{Label: "Support workspace", Href: "/examples/workspace"},
+			{Label: "Catalog", Href: "/examples/catalog"},
+			{Label: "Live dashboard", Href: "/examples/live-dashboard"},
+			{Label: "Live presence", Href: "/examples/presence"},
+			{Label: "Canvas", Href: "/examples/canvas"},
+			{Label: "Workflow editor", Href: "/examples/workflow"},
 		}
-	}
-	for _, intent := range docIntents {
-		groups = append(groups, readingGroups[intent.Slug])
-		switch intent.Slug {
-		case "ui":
-			components, recipes := componentBranches()
-			interfaces := &groups[len(groups)-1]
-			interfaces.Items = append(interfaces.Items[:len(interfaces.Items):len(interfaces.Items)], recipes...)
-			groups = append(groups, components, headlessBranch())
-		case "shipping":
-			groups = append(groups,
-				interactive.SectionGroup{Label: "Examples", Items: examples, Collapsed: true},
-				interactive.SectionGroup{Label: "Plugins", Items: plugins, Collapsed: true},
+		for _, route := range landingRoutes {
+			examples = append(examples,
+				interactive.SectionItem{Label: route.Name + " landing", Href: landingRoutePath(route.Segment)},
+				interactive.SectionItem{Label: route.Name + " dashboard", Href: dashboardRoutePath(route.Segment)},
 			)
 		}
-	}
-	return interactive.SectionMenuConfig{
-		AriaLabel:         "Documentation sections",
-		TriggerLabel:      "Browse docs",
-		DrawerName:        docsDrawer,
-		Filter:            true,
-		FilterPlaceholder: "Filter documentation",
-		Lead:              &interactive.SectionItem{Label: "All docs", Href: "/docs/"},
-		Groups:            groups,
-	}
+		plugins := []interactive.SectionItem{{Label: "All plugins", Href: "/plugins"}}
+		if registry, err := pluginReg(); err == nil {
+			for _, plugin := range registry.Plugins {
+				plugins = append(plugins, interactive.SectionItem{Label: plugin.Name, Href: "/plugins/" + plugin.Name})
+			}
+		}
+		for _, intent := range docIntents {
+			groups = append(groups, readingGroups[intent.Slug])
+			switch intent.Slug {
+			case "ui":
+				components, recipes := componentBranches()
+				interfaces := &groups[len(groups)-1]
+				interfaces.Items = append(interfaces.Items[:len(interfaces.Items):len(interfaces.Items)], recipes...)
+				groups = append(groups, components, headlessBranch())
+			case "shipping":
+				groups = append(groups,
+					interactive.SectionGroup{Label: "Examples", Items: examples, Collapsed: true},
+					interactive.SectionGroup{Label: "Plugins", Items: plugins, Collapsed: true},
+				)
+			}
+		}
+		docsSectionMenuVal = interactive.SectionMenuConfig{
+			AriaLabel:         "Documentation sections",
+			TriggerLabel:      "Browse docs",
+			DrawerName:        docsDrawer,
+			Filter:            true,
+			FilterPlaceholder: "Filter documentation",
+			Lead:              &interactive.SectionItem{Label: "All docs", Href: "/docs/"},
+			Groups:            groups,
+		}
+	})
+	return docsSectionMenuVal
 }

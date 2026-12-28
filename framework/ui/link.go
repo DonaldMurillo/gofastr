@@ -3,6 +3,7 @@ package ui
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -80,7 +81,7 @@ func Link(cfg LinkConfig) render.HTML {
 	}))
 }
 
-var linkStyle = registry.RegisterStyle("ui-link", linkCSS)
+var linkStyle = registry.LazyStyle{Name: "ui-link", CSS: linkCSS}
 
 func linkCSS(_ style.Theme) string {
 	return staticCSS("link.css")

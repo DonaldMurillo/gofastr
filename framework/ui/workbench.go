@@ -6,6 +6,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
@@ -69,7 +70,7 @@ func Workbench(cfg WorkbenchConfig) render.HTML {
 	))
 }
 
-var workbenchStyle = registry.RegisterStyle("ui-workbench", workbenchCSS)
+var workbenchStyle = registry.LazyStyle{Name: "ui-workbench", CSS: workbenchCSS}
 
 func workbenchCSS(_ style.Theme) string {
 	return staticCSS("workbench.css")

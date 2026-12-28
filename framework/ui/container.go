@@ -5,6 +5,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -61,13 +62,15 @@ type ContainerConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var containerClasses = headless.Classes{
-	headless.PartRoot:                "fui-container",
-	headless.Part("root--size-sm"):   "fui-container--narrow",
-	headless.Part("root--size-lg"):   "fui-container--wide",
-	headless.Part("root--size-page"): "fui-container--page",
-	headless.Part("root--size-full"): "fui-container--full",
-}
+var containerClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:                "fui-container",
+		headless.Part("root--size-sm"):   "fui-container--narrow",
+		headless.Part("root--size-lg"):   "fui-container--wide",
+		headless.Part("root--size-page"): "fui-container--page",
+		headless.Part("root--size-full"): "fui-container--full",
+	}
+}}
 
 func containerModifierClass(cfg ContainerConfig) string {
 	class := strings.TrimSpace(cfg.Class)
@@ -112,10 +115,10 @@ func Container(cfg ContainerConfig, children ...render.HTML) render.HTML {
 		ID:         cfg.ID,
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id"),
 		Parts:      rootClassParts(class),
-	}, containerClasses, children...))
+	}, containerClasses.get(), children...))
 }
 
-var containerStyle = registry.RegisterStyle("ui-container", containerCSS)
+var containerStyle = registry.LazyStyle{Name: "ui-container", CSS: containerCSS}
 
 func containerCSS(_ style.Theme) string {
 	return staticCSS("container.css")

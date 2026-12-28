@@ -7,6 +7,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -100,7 +101,7 @@ func CodeTabs(cfg CodeTabsConfig, samples ...CodeSample) render.HTML {
 	))
 }
 
-var codeTabsStyle = registry.RegisterStyle("ui-code-tabs", codeTabsCSS)
+var codeTabsStyle = registry.LazyStyle{Name: "ui-code-tabs", CSS: codeTabsCSS}
 
 func codeTabsCSS(_ style.Theme) string {
 	var b strings.Builder

@@ -1,6 +1,7 @@
 package uihost
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	stdhtml "html"
@@ -16,6 +17,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
 )
 
@@ -37,7 +39,14 @@ func WithSitemap(cfg SitemapConfig) Option {
 		if ds.sitemapConfig.LastMod.IsZero() {
 			ds.sitemapConfig.LastMod = time.Now().UTC()
 		}
+		ds.mountSitemapFn = ds.mountSitemap
+		ds.sitemapFilesFn = ds.buildSitemapFiles
 	}
+}
+
+func (ds *UIHost) mountSitemap(r *router.Router) {
+	r.Get("/sitemap.xml", http.HandlerFunc(ds.handleSitemap))
+	r.Get("/sitemap/{part}", http.HandlerFunc(ds.handleSitemapPart))
 }
 
 // RobotsConfig configures the /robots.txt endpoint.
@@ -58,7 +67,13 @@ type RobotsConfig struct {
 func WithRobots(cfg RobotsConfig) Option {
 	return func(ds *UIHost) {
 		ds.robotsConfig = &cfg
+		ds.mountRobotsFn = ds.mountRobots
+		ds.robotsTXTFn = ds.buildRobotsTXT
 	}
+}
+
+func (ds *UIHost) mountRobots(r *router.Router) {
+	r.Get("/robots.txt", http.HandlerFunc(ds.handleRobots))
 }
 
 func (ds *UIHost) handleSitemap(w http.ResponseWriter, r *http.Request) {
@@ -156,6 +171,13 @@ func (ds *UIHost) SitemapXML(basePath string) (string, bool) {
 // asked about each page by its prefixed routing path (/es/about); a page
 // it refuses is neither an entry nor an alternate.
 func (ds *UIHost) SitemapFiles(basePath string, keep func(page string) bool) ([]SitemapFile, bool) {
+	if ds.sitemapFilesFn == nil || ds.App == nil {
+		return nil, false
+	}
+	return ds.sitemapFilesFn(basePath, keep)
+}
+
+func (ds *UIHost) buildSitemapFiles(basePath string, keep func(page string) bool) ([]SitemapFile, bool) {
 	if ds.sitemapConfig == nil || ds.App == nil {
 		return nil, false
 	}
@@ -342,51 +364,72 @@ func (ds *UIHost) robotsPaths(paths []string) []string {
 // locales each Allow and Disallow prefix repeats under every prefixed
 // locale. ok is false without WithRobots.
 func (ds *UIHost) RobotsTXT(basePath string) (string, bool) {
+	if ds.robotsTXTFn == nil {
+		return "", false
+	}
+	return ds.robotsTXTFn(basePath)
+}
+
+func (ds *UIHost) buildRobotsTXT(basePath string) (string, bool) {
 	if ds.robotsConfig == nil {
 		return "", false
 	}
 	cfg := ds.robotsConfig
-	ua := cfg.UserAgent
-	if ua == "" {
-		ua = "*"
-	}
+	ua := cmp.Or(cfg.UserAgent, "*")
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "User-agent: %s\n", ua)
-	if ds.agentReady != nil && ds.agentReady.allowAIBots != nil && *ds.agentReady.allowAIBots {
-		for _, bot := range aiBotUserAgents() {
-			fmt.Fprintf(&b, "User-agent: %s\n", bot)
-		}
-	}
+	ds.writeAllowedAIBots(&b)
 	if len(cfg.Allow) == 0 && len(cfg.Disallow) == 0 {
 		b.WriteString("Allow: /\n")
 	}
-	for _, p := range ds.robotsPaths(cfg.Allow) {
-		fmt.Fprintf(&b, "Allow: %s\n", p)
-	}
-	for _, p := range ds.robotsPaths(cfg.Disallow) {
-		fmt.Fprintf(&b, "Disallow: %s\n", p)
-	}
+	writeRobotsRules(&b, "Allow", ds.robotsPaths(cfg.Allow))
+	writeRobotsRules(&b, "Disallow", ds.robotsPaths(cfg.Disallow))
 	if cfg.CrawlDelay > 0 {
 		fmt.Fprintf(&b, "Crawl-delay: %d\n", cfg.CrawlDelay)
 	}
-	if ds.agentReady != nil && ds.agentReady.allowAIBots != nil && !*ds.agentReady.allowAIBots {
-		for _, bot := range aiBotUserAgents() {
-			b.WriteString("\n")
-			fmt.Fprintf(&b, "User-agent: %s\nDisallow: /\n", bot)
-		}
-	}
-	sm := cfg.SitemapURL
-	if sm == "" && ds.sitemapConfig != nil {
-		sm = joinBaseURL(ds.sitemapConfig.BaseURL, basePath) + "/sitemap.xml"
-	}
-	if sm != "" {
+	ds.writeDisallowedAIBots(&b)
+	if sm := ds.robotsSitemapURL(cfg, basePath); sm != "" {
 		fmt.Fprintf(&b, "Sitemap: %s\n", sm)
 	}
 	if ds.agentReady != nil && ds.agentReady.contentSignals != "" {
 		fmt.Fprintf(&b, "Content-Signal: %s\n", ds.agentReady.contentSignals)
 	}
 	return b.String(), true
+}
+
+func writeRobotsRules(b *strings.Builder, directive string, paths []string) {
+	for _, p := range paths {
+		fmt.Fprintf(b, "%s: %s\n", directive, p)
+	}
+}
+
+func (ds *UIHost) writeAllowedAIBots(b *strings.Builder) {
+	if ds.agentReady == nil || ds.agentReady.allowAIBots == nil || !*ds.agentReady.allowAIBots {
+		return
+	}
+	for _, bot := range aiBotUserAgents() {
+		fmt.Fprintf(b, "User-agent: %s\n", bot)
+	}
+}
+
+func (ds *UIHost) writeDisallowedAIBots(b *strings.Builder) {
+	if ds.agentReady == nil || ds.agentReady.allowAIBots == nil || *ds.agentReady.allowAIBots {
+		return
+	}
+	for _, bot := range aiBotUserAgents() {
+		fmt.Fprintf(b, "\nUser-agent: %s\nDisallow: /\n", bot)
+	}
+}
+
+func (ds *UIHost) robotsSitemapURL(cfg *RobotsConfig, basePath string) string {
+	if cfg.SitemapURL != "" {
+		return cfg.SitemapURL
+	}
+	if ds.sitemapConfig != nil {
+		return joinBaseURL(ds.sitemapConfig.BaseURL, basePath) + "/sitemap.xml"
+	}
+	return ""
 }
 
 func sitemapLocaleContext(set i18n.PathLocales, tag string) context.Context {

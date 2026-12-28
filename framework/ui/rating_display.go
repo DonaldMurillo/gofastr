@@ -9,6 +9,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -38,7 +39,7 @@ type RatingDisplayConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var ratingDisplayStyle = registry.RegisterStyle("ui-rating-display", ratingDisplayCSS)
+var ratingDisplayStyle = registry.LazyStyle{Name: "ui-rating-display", CSS: ratingDisplayCSS}
 
 func validateRatingDisplay(cfg RatingDisplayConfig) int {
 	maxVal := cfg.Max
@@ -123,7 +124,7 @@ func Rating(cfg RatingDisplayConfig) render.HTML {
 		if math.Trunc(cfg.Value) == cfg.Value {
 			n = int(cfg.Value)
 		}
-		label = i18n.FillContext(cfg.Ctx, StringsFor(cfg.Ctx).RatingChoice, map[string]any{"n": n, "max": maxVal})
+		label = i18n.FillContext(cfg.Ctx, stringsForReadOnly(cfg.Ctx).RatingChoice, map[string]any{"n": n, "max": maxVal})
 	}
 	cls := []string{"fui-rating-display"}
 	if cfg.Icon == "" && cfg.Shape != RatingShapeStar {

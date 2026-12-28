@@ -54,7 +54,7 @@ type syncResponse struct {
 	Denied  []string                        `json:"denied"` // value addresses the viewer may not read
 }
 
-var errGone = errors.New("live: gone")
+const errGone sentinelError = "live: gone"
 
 // statusCanceled answers a sync whose caller hung up; it logs nothing.
 const statusCanceled = 499
@@ -79,9 +79,13 @@ func crossSite(r *http.Request) bool {
 	return !netguard.OriginAllowed(r, nil) || handler.IsCrossSiteRequest(r)
 }
 
-var reasonUpdatedElsewhere = i18n.Define("live.updated_elsewhere", "Updated elsewhere")
+var (
+	reasonUpdatedElsewhereVal = i18n.Define("live.updated_elsewhere", "Updated elsewhere")
+	reasonBackToPageVal       = i18n.Define("live.back_to_page", "Back to the page")
+)
 
-var reasonBackToPage = i18n.Define("live.back_to_page", "Back to the page")
+func reasonUpdatedElsewhere() i18n.Phrase { return reasonUpdatedElsewhereVal }
+func reasonBackToPage() i18n.Phrase       { return reasonBackToPageVal }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	body, err := json.Marshal(v)
@@ -408,7 +412,7 @@ func (s *syncRun) readAllRecords() int {
 	return http.StatusOK
 }
 
-var errAnswerTooBig = errors.New("live: sync answer too big")
+const errAnswerTooBig sentinelError = "live: sync answer too big"
 
 func (s *syncRun) readFailed(entity string, err error) int {
 	switch {

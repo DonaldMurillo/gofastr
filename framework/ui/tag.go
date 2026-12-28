@@ -73,7 +73,7 @@ func Tag(cfg TagConfig) render.HTML {
 	}
 	dismissLabel := cfg.DismissLabel
 	if dismissLabel == "" && cfg.Dismiss != "" {
-		dismissLabel = i18n.FillContext(ctx, StringsFor(ctx).RemoveLabelled, map[string]any{"label": cfg.Label})
+		dismissLabel = i18n.FillContext(ctx, stringsForReadOnly(ctx).RemoveLabelled, map[string]any{"label": cfg.Label})
 	}
 	href := ""
 	if cfg.Href != "" {
@@ -94,16 +94,18 @@ func Tag(cfg TagConfig) render.HTML {
 		ID:               cfg.ID,
 		ExtraAttrs:       headless.Safe(cfg.ExtraAttrs, "class", "id", "href"),
 		Parts:            parts,
-		Strings:          StringsFor(ctx),
-	}, tagClasses))
+		Strings:          stringsForReadOnly(ctx),
+	}, tagClasses.get()))
 }
 
-var tagClasses = headless.Classes{
-	headless.PartRoot:         "fui-tag",
-	headless.PartIcon:         "fui-tag__icon",
-	headless.PartLabel:        "fui-tag__label",
-	headless.PartBadgeDismiss: "fui-tag__dismiss",
-}
+var tagClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:         "fui-tag",
+		headless.PartIcon:         "fui-tag__icon",
+		headless.PartLabel:        "fui-tag__label",
+		headless.PartBadgeDismiss: "fui-tag__dismiss",
+	}
+}}
 
 func flattenAttrs(in html.Attrs) map[string]string {
 	out := make(map[string]string, len(in))
