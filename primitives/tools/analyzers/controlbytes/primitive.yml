@@ -24,7 +24,7 @@ invariants:
     enforced_by:
       - test: internal/analyzers/controlbytes.TestControlBytes
   - id: scrubs-by-name-and-by-body
-    rule: A foreign callee, or a func value held in a variable, a field or a parameter, clears taint when its name says scrub, sanitize, escape, quote, redact or encode, but not on "clean" alone, so path.Clean and filepath.Clean clear nothing; a same-package function clears only when its body, or one callee hop, walks the parameter byte by byte against the control range or returns a scrub of it.
+    rule: A foreign callee clears taint when its name says scrub, sanitize, escape, quote, redact or encode, but not on "clean" alone, so path.Clean and filepath.Clean clear nothing; a same-package callee clears only when its body, or one callee hop, walks the parameter byte by byte against the control range or returns a scrub of it.
     enforced_by:
       - test: internal/analyzers/controlbytes.TestControlBytes
   - id: a-kept-verdict-vets
