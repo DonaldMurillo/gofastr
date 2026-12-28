@@ -605,6 +605,7 @@ func TestATestFileEnforcerNamesATestThatRuns(t *testing.T) {
 		"web/test_billing.py::test_refund",
 		"web/test_billing.py::TestBilling::test_prorates",
 		"web/test_billing.py::test_sometimes",
+		"web/test_billing.py::test_rows",
 		"web/tests/billing.rs",
 	} {
 		cases[ref] = ""
@@ -626,6 +627,8 @@ func TestATestFileEnforcerNamesATestThatRuns(t *testing.T) {
 		"web/billing.test.ts::joined title":           "does not run",
 		"web/billing.test.ts::computed":               "does not run",
 		"web/test_billing.py::test_off":               "does not run",
+		"web/test_billing.py::test_off_wrapped":       "does not run",
+		"web/test_billing.py::test_off_above":         "does not run",
 		"web/test_billing.py::test_off_too":           "does not run",
 		"web/test_billing.py::TestOff::test_inside":   "does not run",
 		"web/test_billing.py::test_inside":            "does not run",
@@ -647,6 +650,9 @@ func TestATestFileEnforcerNamesATestThatRuns(t *testing.T) {
 		write(t, root, "web/notes.txt", "notes\n")
 		write(t, root, "web/test_billing.py", "def helper():\n    pass\n\ndef test_refund():\n    pass\n\nclass TestBilling:\n    def test_prorates(self):\n        pass\n\n"+
 			"@pytest.mark.skip(reason=\"later\")\ndef test_off():\n    pass\n\n@other\n@unittest.skip\ndef test_off_too():\n    pass\n\n"+
+			"@pytest.mark.skip(\n    reason=\"a long reason (with a bracket\",\n)\ndef test_off_wrapped():\n    pass\n\n"+
+			"@pytest.mark.skip\n\n# rows\n@pytest.mark.parametrize(\n    \"n\",\n    [1, 2],\n)\ndef test_off_above():\n    pass\n\n"+
+			"x = call(\n    1,\n)\n@pytest.mark.parametrize(\n    \"n\", [1],\n)\ndef test_rows():\n    pass\n\n"+
 			"@pytest.mark.skipif(WINDOWS, reason=\"posix\")\ndef test_sometimes():\n    pass\n\n@unittest.skip(\"off\")\nclass TestOff:\n    def test_inside(self):\n        pass\n")
 		write(t, root, "web/tests/billing.rs", "#[test]\nfn refunds() {}\n")
 		got := strings.Join(lint(t, root), "\n")
