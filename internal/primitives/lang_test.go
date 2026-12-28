@@ -3721,3 +3721,61 @@ class Options:
 		t.Fatalf("expected literal default-only edit to keep TriggerStructField stable:\nbase=%q\ngot=%q", baseSurf, got)
 	}
 }
+
+func TestPythonSemicolonSeparatedSimpleStatements(t *testing.T) {
+	py := PythonAdapter()
+	before := []byte("_cache = None; PORT = 80\n")
+	after := []byte("_cache = None; PORT = '80'\n")
+	sBefore, ok := py.APISurface(TriggerExportedAPI, before)
+	sAfter, _ := py.APISurface(TriggerExportedAPI, after)
+	if !ok || sBefore == "" || sBefore == sAfter {
+		t.Fatalf("expected public binding after semicolon to appear in exported surface:\nbefore=%q\nafter=%q", sBefore, sAfter)
+	}
+
+	base := []byte(`from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    _T1 = int; _T2 = str
+
+from cfg import DEF; FROM_IMP = DEF
+_cache = None; PORT = 80
+_ref = 1; DERIVED = _ref
+setup(); AFTER_CALL = 1
+_multi = (
+    1,
+    2,
+); AFTER_MULTI = 3
+SEP = "a; b"
+
+def parse(raw: _T2) -> None:
+    pass
+
+class Config:
+    _secret: int = 1; port: int = 8080
+    host: str = "a"; timeout: int = 5
+`)
+	assertAPISurfaceCases(t, py, base,
+		[]apiSurfaceCase{
+			{"pub-after-private", "PORT = 80", "PORT = '80'"},
+			{"referenced-priv-before-semi", "_ref = 1", "_ref = 2"},
+			{"import-before-semi", "from cfg import DEF", "from cfg_v2 import DEF"},
+			{"pub-after-call", "AFTER_CALL = 1", "AFTER_CALL = 2"},
+			{"pub-after-multiline-priv", "AFTER_MULTI = 3", "AFTER_MULTI = 4"},
+			{"semi-in-string", `SEP = "a; b"`, `SEP = "a; c"`},
+			{"type-checking-second-binding", "_T2 = str", "_T2 = bytes"},
+			{"class-pub-after-priv", "port: int = 8080", "port: str = '8080'"},
+			{"class-second-pub-field", "timeout: int = 5", "timeout: float = 5.0"},
+		},
+		[]apiSurfaceCase{
+			{"unreferenced-priv-before-semi", "_cache = None", "_cache = {}"},
+			{"call-before-semi", "setup()", "setup(1)"},
+			{"multiline-priv-before-semi", "    1,\n    2,", "    9,\n    2,"},
+			{"class-priv-before-semi", "_secret: int = 1", "_secret: int = 2"},
+		},
+	)
+	fBefore, _ := py.APISurface(TriggerStructField, base)
+	fAfter, _ := py.APISurface(TriggerStructField, bytes.Replace(base, []byte("timeout: int = 5"), []byte("timeout: float = 5"), 1))
+	if fBefore == fAfter || !strings.Contains(fBefore, "Config.timeout:int") {
+		t.Fatalf("expected second semicolon-separated class field in TriggerStructField:\nbefore=%q\nafter=%q", fBefore, fAfter)
+	}
+}
