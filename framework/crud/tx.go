@@ -13,6 +13,14 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/hook"
 )
 
+// runWrite runs the write of body in inTx, or through runCreate when mayStandAlone.
+func (ch *CrudHandler) runWrite(ctx context.Context, mayStandAlone bool, body map[string]any, fn func(ctx context.Context, ch *CrudHandler) error) error {
+	if mayStandAlone {
+		return ch.runCreate(ctx, body, fn)
+	}
+	return ch.inTx(ctx, fn)
+}
+
 // runCreate runs fn inside inTx unless canSkipCreateTx allows a standalone
 // single-statement create directly on the pool.
 func (ch *CrudHandler) runCreate(ctx context.Context, body map[string]any, fn func(ctx context.Context, ch *CrudHandler) error) error {

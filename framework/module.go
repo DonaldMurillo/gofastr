@@ -1,6 +1,7 @@
 package framework
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -80,16 +81,14 @@ func NewInMemoryModuleStore() *InMemoryModuleStore {
 func (s *InMemoryModuleStore) Load(_ context.Context) (map[string]bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make(map[string]bool, len(s.data))
-	maps.Copy(out, s.data)
-	return out, nil
+	return maps.Clone(s.data), nil
 }
 
 // SetEnabled persists the enabled state in memory.
 func (s *InMemoryModuleStore) SetEnabled(_ context.Context, name string, enabled bool) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.data[name] = enabled
+	s.mu.Unlock()
 	return nil
 }
 
@@ -101,10 +100,7 @@ type SQLModuleStore struct {
 
 // NewSQLModuleStore creates the store, creating its table if missing.
 func NewSQLModuleStore(db *sql.DB) (*SQLModuleStore, error) {
-	s := &SQLModuleStore{
-		db:  db,
-		now: time.Now,
-	}
+	s := &SQLModuleStore{db: db, now: time.Now}
 	if err := s.ensureTable(); err != nil {
 		return nil, fmt.Errorf("module store: ensure table: %w", err)
 	}
@@ -112,7 +108,7 @@ func NewSQLModuleStore(db *sql.DB) (*SQLModuleStore, error) {
 }
 
 func (s *SQLModuleStore) ensureTable() error {
-	stmt := `CREATE TABLE IF NOT EXISTS gofastr_modules (
+	const stmt = `CREATE TABLE IF NOT EXISTS gofastr_modules (
 		name       TEXT PRIMARY KEY NOT NULL,
 		enabled    BOOLEAN NOT NULL,
 		updated_at TIMESTAMP NOT NULL
@@ -133,8 +129,7 @@ func registerModuleExport() {
 
 // Load returns every persisted enable/disable row.
 func (s *SQLModuleStore) Load(ctx context.Context) (map[string]bool, error) {
-	rows, err := s.db.QueryContext(ctx,
-		"SELECT name, enabled FROM gofastr_modules")
+	rows, err := s.db.QueryContext(ctx, "SELECT name, enabled FROM gofastr_modules")
 	if err != nil {
 		return nil, err
 	}
@@ -206,24 +201,23 @@ func NewModuleManager(db *sql.DB, f fanout.Fanout) *ModuleManager {
 		nodeID:   fanout.NewNodeID(),
 		db:       db,
 	}
-	if db != nil {
-		store, err := NewSQLModuleStore(db)
-		if err == nil {
-			mm.store = store
-		} else {
-			mm.storeErr = fmt.Errorf("create modules table: %w", err)
-		}
-	} else {
+	if db == nil {
 		mm.store = NewInMemoryModuleStore()
+		return mm
+	}
+	if store, err := NewSQLModuleStore(db); err == nil {
+		mm.store = store
+	} else {
+		mm.storeErr = fmt.Errorf("create modules table: %w", err)
 	}
 	return mm
 }
 
 func (mm *ModuleManager) register(name string, manifest ModuleManifest) {
 	mm.mu.Lock()
-	defer mm.mu.Unlock()
 	mm.modules[name] = &moduleEntry{manifest: manifest}
 	mm.order = append(mm.order, name)
+	mm.mu.Unlock()
 }
 
 func (mm *ModuleManager) setCurrent(name string) {
@@ -232,11 +226,7 @@ func (mm *ModuleManager) setCurrent(name string) {
 	mm.mu.Unlock()
 }
 
-func (mm *ModuleManager) clearCurrent() {
-	mm.mu.Lock()
-	mm.current = ""
-	mm.mu.Unlock()
-}
+func (mm *ModuleManager) clearCurrent() { mm.setCurrent("") }
 
 func (mm *ModuleManager) currentModule() string {
 	mm.mu.RLock()
@@ -279,11 +269,8 @@ func (mm *ModuleManager) loadFromStore(ctx context.Context) error {
 	mm.mu.Lock()
 	defer mm.mu.Unlock()
 	for name := range mm.modules {
-		if v, ok := state[name]; ok {
-			mm.enabled[name] = v
-		} else {
-			mm.enabled[name] = true
-		}
+		v, ok := state[name]
+		mm.enabled[name] = !ok || v
 	}
 	return nil
 }
@@ -297,12 +284,9 @@ func (mm *ModuleManager) Enabled(name string) bool {
 		mm.mu.RUnlock()
 		return pt != nil && pt.DesiredEnabled(name)
 	}
-	defer mm.mu.RUnlock()
 	v, ok := mm.enabled[name]
-	if !ok {
-		return true
-	}
-	return v
+	mm.mu.RUnlock()
+	return !ok || v
 }
 
 // EntityEnabled is Enabled of the module that registered ent, else true.
@@ -317,41 +301,31 @@ func (mm *ModuleManager) routeAllowed(key string) bool {
 	mm.mu.RLock()
 	owner := mm.routes[key]
 	mm.mu.RUnlock()
-	if owner == "" {
-		return true
-	}
-	return mm.Enabled(owner)
+	return owner == "" || mm.Enabled(owner)
 }
 
 func (mm *ModuleManager) toolAllowed(toolName string) error {
 	mm.mu.RLock()
 	owner := mm.tools[toolName]
 	mm.mu.RUnlock()
-	if owner == "" {
-		return nil
-	}
-	if !mm.Enabled(owner) {
+	if owner != "" && !mm.Enabled(owner) {
 		return fmt.Errorf("module %q is disabled", owner)
 	}
 	return nil
 }
 
 func (mm *ModuleManager) cronGate(moduleName string) func(string) bool {
-	return func(_ string) bool {
-		return mm.Enabled(moduleName)
-	}
+	return func(_ string) bool { return mm.Enabled(moduleName) }
 }
 
 func (mm *ModuleManager) queueGate(moduleName string) func(string) bool {
-	return func(_ string) bool {
-		return mm.Enabled(moduleName)
-	}
+	return mm.cronGate(moduleName)
 }
 
 func (mm *ModuleManager) hasModule(name string) bool {
 	mm.mu.RLock()
-	defer mm.mu.RUnlock()
 	_, ok := mm.modules[name]
+	mm.mu.RUnlock()
 	return ok
 }
 
@@ -360,14 +334,8 @@ func (mm *ModuleManager) dependents(name string) []string {
 	defer mm.mu.RUnlock()
 	var deps []string
 	for _, modName := range mm.order {
-		entry := mm.modules[modName]
-		if entry == nil {
-			continue
-		}
-		if slices.Contains(entry.manifest.DependsOn, name) {
-			if mm.enabled[modName] {
-				deps = append(deps, modName)
-			}
+		if entry := mm.modules[modName]; entry != nil && mm.enabled[modName] && slices.Contains(entry.manifest.DependsOn, name) {
+			deps = append(deps, modName)
 		}
 	}
 	return deps
@@ -439,8 +407,7 @@ func (mm *ModuleManager) Disable(ctx context.Context, name string) (err error) {
 	if !mm.hasModule(name) {
 		return fmt.Errorf("module %q is not registered", name)
 	}
-	deps := mm.dependents(name)
-	if len(deps) > 0 {
+	if deps := mm.dependents(name); len(deps) > 0 {
 		return fmt.Errorf("cannot disable module %q: enabled modules %v depend on it", name, deps)
 	}
 	if err := mm.setEnabled(ctx, name, false); err != nil {
@@ -460,8 +427,7 @@ func (mm *ModuleManager) publish(_ context.Context, name string, enabled bool) {
 		return
 	}
 	payload, _ := json.Marshal(moduleToggleMessage{Name: name, Enabled: enabled})
-	envelope := fanout.Wrap(mm.nodeID, payload)
-	if err := mm.fanout.Publish(context.Background(), "gofastr.modules", envelope); err != nil {
+	if err := mm.fanout.Publish(context.Background(), "gofastr.modules", fanout.Wrap(mm.nodeID, payload)); err != nil {
 		log.Printf("WARN: module manager: fanout publish for %q failed: %v: other replicas may be stale until restart", name, err)
 	}
 }
@@ -472,10 +438,7 @@ func (mm *ModuleManager) handleRemoteToggle(raw []byte) {
 		return
 	}
 	var msg moduleToggleMessage
-	if err := json.Unmarshal(body, &msg); err != nil {
-		return
-	}
-	if !mm.hasModule(msg.Name) {
+	if json.Unmarshal(body, &msg) != nil || !mm.hasModule(msg.Name) {
 		return
 	}
 	state, err := mm.store.Load(context.Background())
@@ -498,10 +461,34 @@ func (mm *ModuleManager) subscribeFanout() error {
 	if mm.fanout == nil {
 		return nil
 	}
-	_, err := mm.fanout.Subscribe("gofastr.modules", func(payload []byte) {
-		mm.handleRemoteToggle(payload)
-	})
+	_, err := mm.fanout.Subscribe("gofastr.modules", mm.handleRemoteToggle)
 	return err
+}
+
+func countOwned[K comparable](owners map[K]string, name string) int {
+	n := 0
+	for _, mod := range owners {
+		if mod == name {
+			n++
+		}
+	}
+	return n
+}
+
+func (mm *ModuleManager) moduleInfoLocked(name string, entry *moduleEntry) ModuleInfo {
+	m := entry.manifest
+	v, ok := mm.enabled[name]
+	return ModuleInfo{
+		Name:           name,
+		Version:        m.Version,
+		Description:    m.Description,
+		DependsOn:      append([]string{}, m.DependsOn...),
+		MigrationGroup: cmp.Or(m.MigrationGroup, name),
+		Enabled:        !ok || v,
+		EntityCount:    countOwned(mm.entities, name),
+		RouteCount:     countOwned(mm.routes, name),
+		ToolCount:      countOwned(mm.tools, name),
+	}
 }
 
 // List returns introspection info for every registered module.
@@ -511,49 +498,17 @@ func (mm *ModuleManager) List() []ModuleInfo {
 	process := maps.Clone(mm.process)
 	out := make([]ModuleInfo, 0, len(mm.order))
 	for _, name := range mm.order {
-		entry := mm.modules[name]
-		if entry == nil {
-			continue
+		if entry := mm.modules[name]; entry != nil {
+			out = append(out, mm.moduleInfoLocked(name, entry))
 		}
-		m := entry.manifest
-		mg := m.MigrationGroup
-		if mg == "" {
-			mg = name
-		}
-		var routes, tools, entities int
-		for _, mod := range mm.routes {
-			if mod == name {
-				routes++
-			}
-		}
-		for _, mod := range mm.tools {
-			if mod == name {
-				tools++
-			}
-		}
-		for _, mod := range mm.entities {
-			if mod == name {
-				entities++
-			}
-		}
-		enabled := mm.enabled[name]
-		if _, ok := mm.enabled[name]; !ok {
-			enabled = true
-		}
-		out = append(out, ModuleInfo{
-			Name:           name,
-			Version:        m.Version,
-			Description:    m.Description,
-			DependsOn:      append([]string{}, m.DependsOn...),
-			MigrationGroup: mg,
-			Enabled:        enabled,
-			EntityCount:    entities,
-			RouteCount:     routes,
-			ToolCount:      tools,
-		})
 	}
 	mm.mu.RUnlock()
 
+	applyProcessModuleInfo(out, pc, process)
+	return out
+}
+
+func applyProcessModuleInfo(out []ModuleInfo, pc processModuleCoordinator, process map[string]bool) {
 	pt, _ := pc.(processModuleToggler)
 	for i := range out {
 		info := &out[i]
@@ -571,7 +526,6 @@ func (mm *ModuleManager) List() []ModuleInfo {
 			info.LastExit = pi.LastExit
 		}
 	}
-	return out
 }
 
 type processModuleCoordinator interface {
@@ -614,6 +568,4 @@ func (a *App) RegisterModule(m Module) *App {
 }
 
 // Modules returns the app's module manager.
-func (a *App) Modules() *ModuleManager {
-	return a.modules
-}
+func (a *App) Modules() *ModuleManager { return a.modules }

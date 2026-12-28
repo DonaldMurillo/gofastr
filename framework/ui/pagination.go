@@ -44,18 +44,12 @@ type PaginationConfig struct {
 }
 
 var paginationClasses = lazyClasses{fn: func() headless.Classes {
-	return headless.Classes{
-		headless.PartPagination:    "pagination",
-		headless.PartPaginationGap: "pagination-gap",
-	}
+	return headless.Classes{headless.PartPagination: "pagination", headless.PartPaginationGap: "pagination-gap"}
 }}
 
 // Pagination renders the pager over a list's pages; Class lands on the list.
 func Pagination(cfg PaginationConfig) render.HTML {
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	label := cfg.AriaLabel
 	if label == "" {
 		label = i18nui.PaginationLabel.Text(ctx)

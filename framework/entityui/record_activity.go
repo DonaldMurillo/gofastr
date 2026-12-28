@@ -38,16 +38,11 @@ func probeValue(f schema.Field) any {
 	}
 }
 
-func hookMaskedFields(ctx context.Context, m *meta, id string, base map[string]any) map[string]bool {
-	if m.ch == nil || m.ch.Hooks == nil || len(m.ch.Hooks.HooksFor(hook.AfterGet)) == 0 {
-		return nil
-	}
-	probe := maps.Clone(base)
-	if probe == nil {
+func buildHookProbe(m *meta, base map[string]any) (probe map[string]any, before map[string]string, probed []string) {
+	if probe = maps.Clone(base); probe == nil {
 		probe = map[string]any{}
 	}
-	before := make(map[string]string, len(m.fields))
-	var probed []string
+	before = make(map[string]string, len(m.fields))
 	for _, f := range m.fields {
 		if m.isKey(f.Name) {
 			continue
@@ -58,6 +53,14 @@ func hookMaskedFields(ctx context.Context, m *meta, id string, base map[string]a
 		}
 		before[f.Name] = fieldtext.Cell(m.rowValue(probe, f.Name))
 	}
+	return probe, before, probed
+}
+
+func hookMaskedFields(ctx context.Context, m *meta, id string, base map[string]any) map[string]bool {
+	if m.ch == nil || m.ch.Hooks == nil || len(m.ch.Hooks.HooksFor(hook.AfterGet)) == 0 {
+		return nil
+	}
+	probe, before, probed := buildHookProbe(m, base)
 	hctx := crud.WithoutElevation(ctx)
 	r := appui.RequestFromContext(ctx)
 	if r != nil {
@@ -83,9 +86,7 @@ func hookMaskedFields(ctx context.Context, m *meta, id string, base map[string]a
 }
 
 type changeCacheKey struct{}
-
 type changeRecord struct{ entity, id string }
-
 type changeCache struct {
 	mu     sync.Mutex
 	masked map[changeRecord]map[string]bool
@@ -155,14 +156,13 @@ func (b *RecordBuilder) activityTab(ctx context.Context, m *meta, masked map[str
 	if len(entries) == 0 {
 		return ui.EmptyState(ui.EmptyStateConfig{Title: i18nui.EntityNoActivity.Text(ctx)})
 	}
-	var rows []map[string]any
+	rows := make([]map[string]any, 0, len(entries)*2)
 	for _, e := range entries {
 		rows = append(rows, e.Before, e.After)
 	}
 	s := &listState{m: m, masked: masked}
 	labels := b.ui.resolveRowLabels(ctx, s, rows, m.changeColumns(entries, masked))
-	now := time.Now()
-	events := make([]ui.TimelineEvent, len(entries))
+	now, events := time.Now(), make([]ui.TimelineEvent, len(entries))
 	for i, e := range entries {
 		events[i] = b.ui.activityEvent(ctx, s, labels, e, now)
 	}
@@ -187,9 +187,7 @@ func (b *RecordBuilder) activityCount(ctx context.Context, m *meta) string {
 func (u *UI) activityEvent(ctx context.Context, s *listState, labels labelResolver, e AuditEntry, now time.Time) ui.TimelineEvent {
 	changes := u.changes(ctx, s, labels, e.Before, e.After)
 	ev := ui.TimelineEvent{
-		Lead:    u.activityLead(ctx, s.m, e, len(changes) > 0),
-		Icon:    activityIcon(e.Operation),
-		Variant: activityVariant(e.Operation),
+		Lead: u.activityLead(ctx, s.m, e, len(changes) > 0), Icon: activityIcon(e.Operation), Variant: activityVariant(e.Operation),
 	}
 	if !e.At.IsZero() {
 		ev.Meta = ui.Ago(ctx, now, e.At)
@@ -307,14 +305,9 @@ func (u *UI) Changes(ctx context.Context, entityName string, before, after map[s
 	if err != nil || before == nil || after == nil {
 		return ""
 	}
-	e := AuditEntry{Before: before, After: after}
-	id := m.rowID(after)
-	if id == "" {
-		id = m.rowID(before)
-	}
-	masked := changeMask(ctx, m, id)
+	masked := changeMask(ctx, m, cmp.Or(m.rowID(after), m.rowID(before)))
 	s := &listState{m: m, masked: masked}
-	labels := u.resolveRowLabels(ctx, s, []map[string]any{before, after}, m.changeColumns([]AuditEntry{e}, masked))
+	labels := u.resolveRowLabels(ctx, s, []map[string]any{before, after}, m.changeColumns([]AuditEntry{{Before: before, After: after}}, masked))
 	changes := u.changes(ctx, s, labels, before, after)
 	if len(changes) == 0 {
 		return ""
@@ -350,10 +343,9 @@ func (m *meta) changeFields(before, after map[string]any, masked map[string]bool
 		if m.isKey(f.Name) || f.AutoGenerate != schema.AutoNone || m.hiddenFromCaller(f) || masked[f.Name] {
 			continue
 		}
-		if fieldtext.Cell(m.rowValue(before, f.Name)) == fieldtext.Cell(m.rowValue(after, f.Name)) {
-			continue
+		if fieldtext.Cell(m.rowValue(before, f.Name)) != fieldtext.Cell(m.rowValue(after, f.Name)) {
+			out = append(out, f)
 		}
-		out = append(out, f)
 	}
 	return out
 }
@@ -375,9 +367,4 @@ func (m *meta) changeColumns(entries []AuditEntry, masked map[string]bool) []str
 	return out
 }
 
-func (m *meta) hiddenFromCaller(f schema.Field) bool {
-	if f.NoQuery {
-		return true
-	}
-	return false
-}
+func (m *meta) hiddenFromCaller(f schema.Field) bool { return f.NoQuery }

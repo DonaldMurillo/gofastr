@@ -14,6 +14,16 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/fieldtext"
 )
 
+const defaultScale = 4
+
+var timeLayouts = []string{
+	time.RFC3339Nano,
+	"2006-01-02 15:04:05.999999999 -0700 MST",
+	"2006-01-02 15:04:05 -0700 MST",
+	"2006-01-02 15:04:05",
+	time.DateOnly,
+}
+
 func param(key, name string) string {
 	if key == "" {
 		return name
@@ -39,13 +49,7 @@ func parseTime(raw any) (time.Time, bool) {
 		return t, !t.IsZero()
 	}
 	val := fieldtext.Cell(raw)
-	for _, l := range []string{
-		time.RFC3339Nano,
-		"2006-01-02 15:04:05.999999999 -0700 MST",
-		"2006-01-02 15:04:05 -0700 MST",
-		"2006-01-02 15:04:05",
-		time.DateOnly,
-	} {
+	for _, l := range timeLayouts {
 		if parsed, err := time.Parse(l, val); err == nil {
 			return parsed, true
 		}
@@ -58,17 +62,11 @@ func twoPlaces(ctx context.Context, val string) (string, bool) {
 }
 
 func decimal(ctx context.Context, f schema.Field, val string) string {
-	scale := fractionDigits(f)
+	scale := columnScale(f, defaultScale)
 	if s, ok := i18n.Decimal(ctx, val, i18n.MinFraction(min(2, scale)), i18n.MaxFraction(scale)); ok {
 		return s
 	}
 	return val
-}
-
-const defaultScale = 4
-
-func fractionDigits(f schema.Field) int {
-	return columnScale(f, defaultScale)
 }
 
 func columnScale(f schema.Field, unbounded int) int {
@@ -79,19 +77,16 @@ func columnScale(f schema.Field, unbounded int) int {
 }
 
 func integer(ctx context.Context, val string) string {
-	n, err := strconv.ParseInt(val, 10, 64)
-	if err != nil {
-		return val
+	if n, err := strconv.ParseInt(val, 10, 64); err == nil {
+		return i18n.Number(ctx, n, i18n.NoGrouping())
 	}
-	return i18n.Number(ctx, n, i18n.NoGrouping())
+	return val
 }
 
 func enumVariant(v string) ui.StatusVariant {
 	switch strings.ToLower(v) {
 	case "active", "paid", "succeeded", "completed", "done", "published", "approved":
 		return ui.StatusSuccess
-	case "open", "trialing", "running", "review":
-		return ui.StatusInfo
 	case "past_due", "pending", "refunded":
 		return ui.StatusWarning
 	case "failed", "rejected":

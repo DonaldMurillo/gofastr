@@ -41,13 +41,16 @@ const (
 	ActionRead Action = "read"
 	// ActionWrite creates, changes, deletes, tests, rotates or replays.
 	ActionWrite Action = "write"
+	// DefaultOverlap is how long a rotated-out secret keeps signing when the
+	// rotate request names no overlap; MaxOverlap is the most it may ask for.
+	DefaultOverlap = 24 * time.Hour
+	MaxOverlap     = 7 * 24 * time.Hour
 )
 
 // Request is what Config.Authorize is asked about.
 type Request struct {
 	Action Action
-	// Scope is the webhooks the request reaches: the caller's own, or with
-	// Tenant set and Owner empty, their tenant's.
+	// Scope is the webhooks the request reaches: the caller's own, or with Tenant set and Owner empty, their tenant's.
 	Scope webhook.Scope
 }
 
@@ -63,8 +66,7 @@ func SessionsOnly(r *http.Request, _ Request) bool {
 }
 
 // AllowTokenScopes is an Authorizer that also lets a scope-restricted
-// caller through when it holds read for ActionRead or write for
-// ActionWrite (resource:verb, wildcards per access.ScopeMatch).
+// caller through when it holds read for ActionRead or write for ActionWrite.
 func AllowTokenScopes(read, write access.Permission) Authorizer {
 	return func(r *http.Request, req Request) bool {
 		need := read
@@ -75,19 +77,11 @@ func AllowTokenScopes(read, write access.Permission) Authorizer {
 	}
 }
 
-// DefaultOverlap is how long a rotated-out secret keeps signing when the
-// rotate request names no overlap; MaxOverlap is the most it may ask for.
-const (
-	DefaultOverlap = 24 * time.Hour
-	MaxOverlap     = 7 * 24 * time.Hour
-)
-
 // Config configures the routes.
 type Config struct {
 	// Manager must be built with Options.Scoped.
 	Manager *webhook.Manager
-	// Events is the catalog: users may subscribe only to these names,
-	// exactly. Required.
+	// Events is the catalog: users may subscribe only to these names, exactly. Required.
 	Events []Event
 	// Prefix is where the routes mount; default "/webhooks".
 	Prefix string
@@ -96,11 +90,9 @@ type Config struct {
 	// TenantRoutes also mounts the same routes at TenantPrefix, for
 	// tenant-wide webhooks managed by callers holding TenantPermission.
 	TenantRoutes bool
-	// TenantPrefix is where the tenant routes mount; default
-	// "/tenant-webhooks".
+	// TenantPrefix is where the tenant routes mount; default "/tenant-webhooks".
 	TenantPrefix string
-	// TenantPermission gates the tenant routes; default
-	// "webhooks:manage_tenant".
+	// TenantPermission gates the tenant routes; default "webhooks:manage_tenant".
 	TenantPermission access.Permission
 	// MaxPerTenant caps a tenant's tenant-wide webhooks; default 25.
 	MaxPerTenant int
@@ -108,8 +100,7 @@ type Config struct {
 	Authorize Authorizer
 	// Middleware wraps every route, outermost first (a rate limiter, say).
 	Middleware []router.Middleware
-	// AllowHTTP accepts http:// webhook URLs, for local development only;
-	// by default a user-entered URL must be https.
+	// AllowHTTP accepts http:// webhook URLs, for local development only; by default a user-entered URL must be https.
 	AllowHTTP bool
 	// SkipReauthorization lets New take a Manager built without
 	// webhook.Options.AuthorizeScoped. Without that hook a user's webhooks
@@ -126,20 +117,37 @@ type API struct {
 
 // New validates cfg and fills its defaults.
 func New(cfg Config) (*API, error) {
-	if cfg.Manager == nil {
-		return nil, errors.New("webhookapi: Config.Manager is required")
+	if err := validateManager(cfg); err != nil {
+		return nil, err
 	}
-	if !cfg.Manager.Scoped() {
-		return nil, errors.New("webhookapi: Config.Manager needs webhook.Options.Scoped")
+	catalog, err := buildCatalog(cfg.Events)
+	if err != nil {
+		return nil, err
 	}
-	if !cfg.Manager.AuthorizesScoped() && !cfg.SkipReauthorization {
-		return nil, errors.New("webhookapi: Config.Manager needs webhook.Options.AuthorizeScoped, so a suspended or demoted user's webhooks stop; set Config.SkipReauthorization to go without")
+	if err := applyConfigDefaults(&cfg); err != nil {
+		return nil, err
 	}
-	if len(cfg.Events) == 0 {
+	return &API{cfg: cfg, catalog: catalog}, nil
+}
+
+func validateManager(cfg Config) error {
+	switch {
+	case cfg.Manager == nil:
+		return errors.New("webhookapi: Config.Manager is required")
+	case !cfg.Manager.Scoped():
+		return errors.New("webhookapi: Config.Manager needs webhook.Options.Scoped")
+	case !cfg.Manager.AuthorizesScoped() && !cfg.SkipReauthorization:
+		return errors.New("webhookapi: Config.Manager needs webhook.Options.AuthorizeScoped, so a suspended or demoted user's webhooks stop; set Config.SkipReauthorization to go without")
+	}
+	return nil
+}
+
+func buildCatalog(events []Event) (map[string]bool, error) {
+	if len(events) == 0 {
 		return nil, errors.New("webhookapi: Config.Events is required: users may subscribe only to cataloged events")
 	}
-	catalog := map[string]bool{}
-	for _, e := range cfg.Events {
+	catalog := make(map[string]bool, len(events))
+	for _, e := range events {
 		if e.Name == "" || strings.ContainsAny(e.Name, "*") || !textsafe.Storable(e.Name) || textsafe.ContainsUnsafe(e.Name) {
 			return nil, fmt.Errorf("webhookapi: catalog event %q must be a plain event name", e.Name)
 		}
@@ -148,15 +156,19 @@ func New(cfg Config) (*API, error) {
 		}
 		catalog[e.Name] = true
 	}
+	return catalog, nil
+}
+
+func applyConfigDefaults(cfg *Config) error {
 	var err error
 	if cfg.Prefix, err = routePrefix(cfg.Prefix, "/webhooks", "Prefix"); err != nil {
-		return nil, err
+		return err
 	}
 	if cfg.TenantPrefix, err = routePrefix(cfg.TenantPrefix, "/tenant-webhooks", "TenantPrefix"); err != nil {
-		return nil, err
+		return err
 	}
 	if cfg.TenantRoutes && (nested(cfg.Prefix, cfg.TenantPrefix) || nested(cfg.TenantPrefix, cfg.Prefix)) {
-		return nil, errors.New("webhookapi: TenantPrefix and Prefix must not equal or contain each other")
+		return errors.New("webhookapi: TenantPrefix and Prefix must not equal or contain each other")
 	}
 	if cfg.MaxPerOwner <= 0 {
 		cfg.MaxPerOwner = 10
@@ -170,11 +182,9 @@ func New(cfg Config) (*API, error) {
 	if cfg.Authorize == nil {
 		cfg.Authorize = SessionsOnly
 	}
-	return &API{cfg: cfg, catalog: catalog}, nil
+	return nil
 }
 
-// routePrefix is raw ("" for def) as "/a/b", refusing the root, which
-// would mount /{id} over every path of the app.
 func routePrefix(raw, def, field string) (string, error) {
 	if raw == "" {
 		raw = def
@@ -186,19 +196,13 @@ func routePrefix(raw, def, field string) (string, error) {
 	return p, nil
 }
 
-// nested reports whether inner is outer or a path under it.
-func nested(outer, inner string) bool {
-	return inner == outer || strings.HasPrefix(inner, outer+"/")
-}
+func nested(outer, inner string) bool { return inner == outer || strings.HasPrefix(inner, outer+"/") }
 
 // Name implements framework.Plugin.
 func (a *API) Name() string { return "webhook-api" }
 
 // Init implements framework.Plugin: it mounts the routes on app's router.
-func (a *API) Init(app *framework.App) error {
-	a.RegisterRoutes(app.Router())
-	return nil
-}
+func (a *API) Init(app *framework.App) error { a.RegisterRoutes(app.Router()); return nil }
 
 var _ framework.Plugin = (*API)(nil)
 
@@ -212,9 +216,6 @@ func (a *API) RegisterRoutes(r *router.Router) {
 	}
 }
 
-// refuseCrossSite answers a forgeable cross-site write (including an opaque
-// Origin: null with no Fetch Metadata, such as a sandboxed iframe form post)
-// 403 before Config.Middleware or any route runs.
 func refuseCrossSite(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions &&
@@ -226,8 +227,6 @@ func refuseCrossSite(next http.Handler) http.Handler {
 	})
 }
 
-// noStore marks every answer no-store: the create answer carries the
-// secret, and every other one is one caller's own data.
 func noStore(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -235,7 +234,6 @@ func noStore(next http.Handler) http.Handler {
 	})
 }
 
-// scopeFunc resolves the caller's scope, writing the refusal itself.
 type scopeFunc func(w http.ResponseWriter, r *http.Request, act Action) (webhook.Scope, bool)
 
 func (a *API) mount(r *router.Router, base string, scope scopeFunc) {
@@ -252,21 +250,19 @@ func (a *API) mount(r *router.Router, base string, scope scopeFunc) {
 	r.PostFunc(base+"/{id}/deliveries/{delivery}/replay", h.replay)
 }
 
-// ownerScope is the signed-in caller's own scope, in their tenant.
 func (a *API) ownerScope(w http.ResponseWriter, r *http.Request, act Action) (webhook.Scope, bool) {
 	s, err := a.OwnerScope(r, act)
-	switch {
-	case errors.Is(err, ErrSignIn):
+	if errors.Is(err, ErrSignIn) {
 		writeFail(w, r, http.StatusUnauthorized, reasonSignIn)
 		return webhook.Scope{}, false
-	case err != nil:
+	}
+	if err != nil {
 		writeFail(w, r, http.StatusForbidden, reasonForbidden)
 		return webhook.Scope{}, false
 	}
 	return s, true
 }
 
-// tenantScope is the caller's tenant, for a caller holding TenantPermission.
 func (a *API) tenantScope(w http.ResponseWriter, r *http.Request, act Action) (webhook.Scope, bool) {
 	ctx := r.Context()
 	if _, ok := callerID(ctx); !ok {
@@ -274,11 +270,7 @@ func (a *API) tenantScope(w http.ResponseWriter, r *http.Request, act Action) (w
 		return webhook.Scope{}, false
 	}
 	s, err := webhook.TenantScope(tenant.GetTenantID(ctx))
-	if err != nil || !access.Can(ctx, a.cfg.TenantPermission) {
-		writeFail(w, r, http.StatusForbidden, reasonForbidden)
-		return webhook.Scope{}, false
-	}
-	if !a.cfg.Authorize(r, Request{Action: act, Scope: s}) {
+	if err != nil || !access.Can(ctx, a.cfg.TenantPermission) || !a.cfg.Authorize(r, Request{Action: act, Scope: s}) {
 		writeFail(w, r, http.StatusForbidden, reasonForbidden)
 		return webhook.Scope{}, false
 	}
@@ -294,8 +286,6 @@ func callerID(ctx context.Context) (string, bool) {
 	return id, id != ""
 }
 
-// checkEvents refuses an empty list, a name outside the catalog and a
-// repeat; it returns the list sorted.
 func (a *API) checkEvents(events []string) ([]string, bool) {
 	if len(events) == 0 {
 		return nil, false
@@ -310,8 +300,6 @@ func (a *API) checkEvents(events []string) ([]string, bool) {
 	return out, true
 }
 
-// checkURL refuses a URL that is not https, unless AllowHTTP; the SSRF and
-// shape checks are Subscribe's.
 func (a *API) checkURL(raw string) bool {
 	if a.cfg.AllowHTTP {
 		return true

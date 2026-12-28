@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
@@ -355,10 +356,8 @@ func parseAxeShard(v string) (shard, shards int, err error) {
 // TestAxe_AllPagesAreClean is the gate. It prints every page's violations
 // before failing so the full slate is visible, not just the first.
 func TestAxe_AllPagesAreClean(t *testing.T) {
-	if testing.Short() {
-		t.Skip("axe e2e: -short")
-	}
-	base := startE2EServer(t)
+	skipShort(t)
+	base := siteE2EServer(t)
 	pages := axePages(t)
 	if len(pages) == 0 {
 		t.Fatal("no pages discovered — axe gate is misconfigured")
@@ -366,9 +365,7 @@ func TestAxe_AllPagesAreClean(t *testing.T) {
 	browser := axetest.NewBrowser(t)
 	// Start Chrome on the LONG-LIVED browser context (a short-lived timeout
 	// child would kill the browser when it expires → later pages cancel).
-	if err := chromedp.Do(browser, chromedp.Navigate("about:blank")); err != nil {
-		t.Fatalf("chrome warm-up failed: %v", err)
-	}
+	chromedptest.MustDof(t, browser, "chrome warm-up failed", chromedp.Navigate("about:blank"))
 	items := axeWorkList(pages)
 	shard, shards := axeShard(t)
 	selected, err := shardItems(items, shard, shards)

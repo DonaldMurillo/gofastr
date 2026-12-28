@@ -8,7 +8,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -117,18 +116,13 @@ var lightboxClasses = lazyClasses{fn: lightboxClassTable}
 
 func lightboxClassTable() headless.Classes {
 	return headless.Classes{
-		headless.PartRoot:           "fui-lightbox cui-slot-bare",
-		headless.PartVisuallyHidden: "fui-visually-hidden",
-		headless.PartFigure:         "fui-lightbox__figure",
-		headless.PartViewport:       "fui-lightbox__viewport",
-		headless.PartImage:          "fui-lightbox__full",
-		headless.PartStatus:         "fui-visually-hidden",
-		headless.PartCaption:        "fui-lightbox__caption",
-		headless.PartToolbar:        "fui-lightbox__toolbar",
-		headless.PartPrev:           "fui-lightbox__nav fui-lightbox__nav--prev",
-		headless.PartNext:           "fui-lightbox__nav fui-lightbox__nav--next",
-		headless.PartDownload:       "fui-lightbox__download",
-		headless.PartDismiss:        "fui-lightbox__close",
+		headless.PartRoot: "fui-lightbox cui-slot-bare", headless.PartVisuallyHidden: "fui-visually-hidden",
+		headless.PartFigure: "fui-lightbox__figure", headless.PartViewport: "fui-lightbox__viewport",
+		headless.PartImage: "fui-lightbox__full", headless.PartStatus: "fui-visually-hidden",
+		headless.PartCaption: "fui-lightbox__caption", headless.PartToolbar: "fui-lightbox__toolbar",
+		headless.PartPrev: "fui-lightbox__nav fui-lightbox__nav--prev",
+		headless.PartNext: "fui-lightbox__nav fui-lightbox__nav--next", headless.PartDownload: "fui-lightbox__download",
+		headless.PartDismiss: "fui-lightbox__close",
 	}
 }
 
@@ -137,9 +131,7 @@ func (s *lightboxSlot) Render() render.HTML { return s.RenderCtx(context.Backgro
 
 // RenderCtx draws the viewer with its words in the request's locale.
 func (s *lightboxSlot) RenderCtx(ctx context.Context) render.HTML {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx = bgCtx(ctx)
 	return lightboxStyle.WrapHTML(headless.LightboxViewer(headless.LightboxViewerProps{
 		Name:         s.name,
 		Label:        s.label,
@@ -159,8 +151,4 @@ func (s *lightboxSlot) RenderCtx(ctx context.Context) render.HTML {
 
 var _ component.ContextComponent = (*lightboxSlot)(nil)
 
-var lightboxStyle = registry.LazyStyle{Name: "ui-lightbox", CSS: lightboxCSS}
-
-func lightboxCSS(_ style.Theme) string {
-	return staticCSS("lightbox.css")
-}
+var lightboxStyle = registerStaticCSS("ui-lightbox", "lightbox.css")

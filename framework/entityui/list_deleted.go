@@ -15,32 +15,24 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
-const deletedViewKey = "deleted"
+const (
+	deletedViewKey   = "deleted"
+	deletedBodyLimit = 8 << 10
+)
 
 func (b *ListBuilder) deletedActions(ctx context.Context, s *listState, row map[string]any) render.HTML {
-	m := s.m
-	id := m.rowID(row)
-	back := listHref(s.path, s.q)
+	m, id, back := s.m, s.m.rowID(row), listHref(s.path, s.q)
 	var forms []render.HTML
 	if canUpdate(ctx, m, id) {
-		forms = append(forms, deletedWriteForm(ctx,
-			m.api+"/"+m.idPath(id)+"/_restore",
-			i18nui.EntityRestore.Text(ctx), ui.ButtonSecondary, interactive.Confirm{},
-			back,
-		))
+		forms = append(forms, deletedWriteForm(ctx, m.api+"/"+m.idPath(id)+"/_restore",
+			i18nui.EntityRestore.Text(ctx), ui.ButtonSecondary, interactive.Confirm{}, back))
 	}
 	if canDelete(ctx, m, id) {
-		forms = append(forms, deletedWriteForm(ctx,
-			m.api+"/"+m.idPath(id)+"/_purge",
-			i18nui.EntityPurge.Text(ctx), ui.ButtonDanger,
-			interactive.Confirm{
+		forms = append(forms, deletedWriteForm(ctx, m.api+"/"+m.idPath(id)+"/_purge",
+			i18nui.EntityPurge.Text(ctx), ui.ButtonDanger, interactive.Confirm{
 				Title:   i18nui.EntityPurgeTitle.Text(ctx, map[string]any{"entity": m.noun(ctx, false)}),
-				Message: i18nui.EntityPurgeConfirm.Text(ctx),
-				Accept:  i18nui.EntityPurge.Text(ctx),
-				Danger:  true,
-			},
-			back,
-		))
+				Message: i18nui.EntityPurgeConfirm.Text(ctx), Accept: i18nui.EntityPurge.Text(ctx), Danger: true,
+			}, back))
 	}
 	if len(forms) == 0 {
 		return ""
@@ -49,24 +41,17 @@ func (b *ListBuilder) deletedActions(ctx context.Context, s *listState, row map[
 }
 
 func deletedWriteForm(ctx context.Context, action, label string, variant ui.ButtonVariant, confirm interactive.Confirm, back string) render.HTML {
-	rpc := interactive.Post(action).
-		OnSuccess(interactive.Navigate(back))
+	rpc := interactive.Post(action).OnSuccess(interactive.Navigate(back))
 	if confirm.Message != "" {
 		rpc = rpc.WithConfirmDialog(confirm)
 	}
 	return ui.Form(ui.FormConfig{
-		Action:     action,
-		Method:     http.MethodPost,
-		Ctx:        ctx,
-		HideSubmit: true,
-		ExtraAttrs: rpc.Attrs(),
+		Action: action, Method: http.MethodPost, Ctx: ctx, HideSubmit: true, ExtraAttrs: rpc.Attrs(),
 	},
 		hiddenInput("back", back),
 		ui.Button(ui.ButtonConfig{Ctx: ctx, Label: label, Type: "submit", Variant: variant}),
 	)
 }
-
-const deletedBodyLimit = 8 << 10
 
 // RestoreHandler serves POST <write base>/<id>/_restore under the caller's
 // context. A JSON caller gets a toast and a status, a form post a 303 to
@@ -84,36 +69,21 @@ func (u *UI) PurgeHandler(entityName string) http.Handler {
 
 // canReadTrashed matches crud's trashedAllowedQ rule: soft-deleted rows are
 // visible only to an authenticated caller, even on Public entities.
-func canReadTrashed(ctx context.Context) bool {
-	_, ok := handler.GetUser(ctx)
-	return ok
-}
+func canReadTrashed(ctx context.Context) bool { _, ok := handler.GetUser(ctx); return ok }
 
 func (u *UI) serveDeletedWrite(entityName, op string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return postFormHandler(i18n.StatusPhrase(http.StatusForbidden), func(w http.ResponseWriter, r *http.Request) {
 		u.handleDeletedWrite(w, r, entityName, op)
 	})
 }
 
 func (u *UI) handleDeletedWrite(w http.ResponseWriter, r *http.Request, entityName, op string) {
-	w.Header().Set("Cache-Control", "no-store")
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", http.MethodPost)
-		writeBulkError(w, r, http.StatusMethodNotAllowed, i18n.StatusPhrase(http.StatusMethodNotAllowed))
-		return
-	}
-	if refuseCrossSitePost(w, r, i18n.StatusPhrase(http.StatusForbidden)) {
-		return
-	}
 	ctx, m, id, ok := u.prepareDeletedWrite(w, r, entityName)
 	if !ok {
 		return
 	}
 	back, jsonCall, ok := decodeDeletedWriteBack(w, r)
-	if !ok {
-		return
-	}
-	if !u.requireDeletedRowVisible(ctx, w, r, m, op, id) {
+	if !ok || !u.requireDeletedRowVisible(ctx, w, r, m, op, id) {
 		return
 	}
 	if err := runDeletedWrite(ctx, m, op, id); err != nil {
@@ -129,15 +99,12 @@ func (u *UI) handleDeletedWrite(w http.ResponseWriter, r *http.Request, entityNa
 }
 
 func (u *UI) prepareDeletedWrite(w http.ResponseWriter, r *http.Request, entityName string) (context.Context, *meta, string, bool) {
-	ctx := crud.WithReadHooks(r.Context())
 	m, err := u.meta(entityName)
 	if err != nil || !m.hasAPI || !m.e.Config.Scope.SoftDelete {
-		writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
+		writeStatusError(w, r, http.StatusNotFound)
 		return nil, nil, "", false
 	}
-	if m.tr != nil {
-		ctx = i18n.WithTranslator(ctx, m.tr)
-	}
+	ctx := m.withTranslator(crud.WithReadHooks(r.Context()))
 	if !requireRead(w, r, ctx, m) {
 		return nil, nil, "", false
 	}
@@ -147,7 +114,7 @@ func (u *UI) prepareDeletedWrite(w http.ResponseWriter, r *http.Request, entityN
 	}
 	id := crud.PathRecordID(r, m.keys)
 	if id == "" {
-		writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
+		writeStatusError(w, r, http.StatusNotFound)
 		return nil, nil, "", false
 	}
 	return ctx, m, id, true
@@ -183,7 +150,7 @@ func (u *UI) requireDeletedRowVisible(ctx context.Context, w http.ResponseWriter
 		return false
 	}
 	if !visible {
-		writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
+		writeStatusError(w, r, http.StatusNotFound)
 		return false
 	}
 	return true
@@ -199,9 +166,9 @@ func runDeletedWrite(ctx context.Context, m *meta, op, id string) error {
 func writeDeletedWriteErr(ctx context.Context, w http.ResponseWriter, r *http.Request, m *meta, op string, writeErr error) {
 	switch {
 	case errors.Is(writeErr, crud.ErrForbidden):
-		writeBulkError(w, r, http.StatusForbidden, i18n.StatusPhrase(http.StatusForbidden))
+		writeStatusError(w, r, http.StatusForbidden)
 	case crud.IsNotFound(writeErr), errors.Is(writeErr, crud.ErrNoSoftDelete):
-		writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
+		writeStatusError(w, r, http.StatusNotFound)
 	case errors.Is(writeErr, crud.ErrNotSoftDeleted):
 		writeBulkError(w, r, http.StatusConflict, reasonNotDeleted)
 	case crud.IsHookRefusal(writeErr):
@@ -226,10 +193,11 @@ func (u *UI) hookedRowVisible(ctx context.Context, m *meta, id string) (bool, er
 }
 
 func trashToast(ctx context.Context, m *meta, op string) string {
+	phrase := i18nui.EntityPurged
 	if op == "restore" {
-		return i18nui.EntityRestored.Text(ctx, map[string]any{"entity": m.singular(ctx)})
+		phrase = i18nui.EntityRestored
 	}
-	return i18nui.EntityPurged.Text(ctx, map[string]any{"entity": m.singular(ctx)})
+	return phrase.Text(ctx, map[string]any{"entity": m.singular(ctx)})
 }
 
 func scrubBackPath(s string) (string, bool) {

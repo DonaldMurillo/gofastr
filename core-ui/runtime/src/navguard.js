@@ -1,80 +1,6 @@
 // GoFastr runtime module, navigation guards
-//
-// One ordered list of guards that every managed departure asks before
-// anything the move would discard is lost: a link the router takes,
-// navigate() (which a GET form, an RPC redirect and a save's
-// data-cui-rpc-navigate go through), Back and Forward, and the
-// intercept stack's own departures (Esc, the backdrop, the close
-// control, Back or Forward inside the stack, a pane's query link, a
-// save returning to a layer). A script loads the module and registers:
-//
-//   await __gofastr.loadModule('navguard');
-//   const stop = __gofastr.guardNavigation(async (nav) => { ... });
-//
-// A guard gets the attempt and answers allow (true or undefined), deny
-// (false), or a promise of either; a throw (reading a returned value's
-// then included) or a rejection denies and is reported. Guards run in
-// registration order, one at a time, and the first denial ends the
-// decision, so a later guard is not asked. With no guard registered,
-// or when every guard answers synchronously with allow, the move runs
-// in the same tick, exactly as without the module. A move that
-// discards nothing (an intercept layer opening over the page, one
-// refused at the layer cap) is not asked about. A URL-only write
-// (replaceURL, an RPC's X-Gofastr-Push-State, a widget or pane deep
-// link) is not a departure and is not asked about either.
-//
-// The attempt (frozen): id, intent ('push' | 'replace' | 'traverse' |
-// 'overlay'), from {url, entry}, to {url, entry}, delta, signal and
-// affects(node). entry names the history entry: the Navigation API key
-// where the browser has the API, else the tag core writes on every
-// entry (a numbering, the position in it and the entry's id); null for
-// an entry that does not exist yet or that no router wrote. One URL can
-// name several entries, so the entry, never the URL, says which. delta
-// is the distance of a history move, null when unknown. signal aborts
-// when a newer move supersedes this one or its pending guard is
-// disposed: the decision no longer counts, and nothing the guard
-// already wrote is undone. affects(node) says whether the move discards
-// node: an overlay move discards only the layers it closes or
-// re-renders, a page move everything. A Back or Forward that changes
-// only a pane's or a widget's deep link is a page move too: the guards
-// cannot tell which surface it closes, so they are asked as if the
-// whole page went.
-//
-// Back and Forward have already moved the history when popstate fires.
-// A traversal the guards do not allow at once is undone first: the
-// engine takes the browser back to the entry the page still shows (by
-// key through the Navigation API, else history.go by the distance the
-// entries' tags give) and swallows that landing; an allow takes it to
-// the destination entry again, and that landing alone goes on to the
-// router, the leave guard and the intercept stack, without asking
-// again. Each landing counts only on the entry it was headed for. A
-// denial is reported once the undo has landed, on the entry the page
-// shows, with the history list as it was: no entry added, none
-// dropped. While one of the engine's own traversals is in flight, a
-// new link, navigate() or replaceURL() is refused (reason 'pending'
-// for a link): a push from the wrong entry would truncate the one being
-// restored.
-//
-// With no known way back (an entry no router wrote, one from another
-// numbering, the Navigation API refusing the traversal, a fallback
-// traversal that never lands), nothing is pushed: the browser stays on
-// the landing while the page stays on the entry it shows. An allow
-// sends the landing on to the router. A denial replaces that landing,
-// and only it, with the page's URL; the landing keeps its own identity
-// (no entry ever takes another's), and the report says 'unknown'.
-//
-// An open intercept stack keeps its own exact undo for moves between
-// its entries (they carry their positions): the stack asks through
-// _navGate, and the allow is bound to the entry its retry lands on. A
-// move off the stack to a page further afield is undone and replayed
-// like a page's own traversal.
-//
 // A blocked move fires gofastr:navigateblocked on window, detail
-// {attempt, reason, error}; reason is 'denied', 'error' (a guard threw
-// or rejected; error holds it), 'disposed' (the pending guard was
-// disposed), 'pending' or 'unknown' (refused where no way back was
-// known, as above; error holds a guard's throw if one caused it). A
-// superseded move does not report: a newer one replaced it.
+// Attributes: data-cui-rpc-navigate.
 (() => {
   'use strict';
   window.__gofastr = window.__gofastr || {};
@@ -90,15 +16,12 @@
   let move = null;
   // The entry the engine's own traversal is heading to, what to do if
   // it cannot get there, the steps taken toward it and the timer that
-  // gives up (or, after a stray landing, heads on).
   let heading = null;
   let lose = null;
   let tries = 0;
   let timer = 0;
   // The landing an approved history retry of the stack's will make,
   // and the stack's undo in flight: {go}, the retry it holds back.
-  // Chromium drops a history.go() made before the previous one has
-  // landed, so an allow that beats the undo waits for it.
   let approved = null;
   let undo = null;
   // The URL of the approved continuation running now: a synthetic
@@ -108,10 +31,6 @@
 
   // The entry the browser is on, {key, index, url}: the Navigation
   // API's entry, or one read off the tag core writes ({__fui: id,
-  // __fup: [numbering, position]}). key is numbering, position and id
-  // (a position alone would also name the entry a push put there after
-  // a Back), index the [numbering, position] pair; both null on an
-  // entry no router wrote.
   const cur = () => {
     if (N) return N.currentEntry;
     const s = history.state, p = s && s.__fup, ok = p && s.__fui && Number.isSafeInteger(p[1]);
@@ -143,7 +62,6 @@
   const abs = (u) => { try { return new URL(u, location.href).href; } catch (_) { return String(u); } };
   // The browser may not be on the entry the page shows: the engine's
   // own traversal is in flight, or a move with no known way back waits
-  // on its landing.
   const busy = () => !!heading || !!(move && move.stay);
 
   function attempt(intent, to, scope, delta, entry, from) {
@@ -163,8 +81,6 @@
 
   // Runs the guards in order. true or false when every guard answered
   // synchronously, else a promise of the answer. A guard disposed
-  // before its turn is skipped; one registered meanwhile waits for the
-  // next move.
   function decide(r) {
     const list = guards.slice();
     let i = 0;
@@ -201,7 +117,6 @@
 
   // Asks about r: true or false for a synchronous answer, null when a
   // guard moved meanwhile (r is over), undefined while pending, and
-  // done(ok) runs once the answer is in, if r is still the live one.
   function ask(r, done) {
     supersede('superseded');
     live = r;
@@ -235,8 +150,6 @@
 
   // Core's departure seam (a taken link, navigate(), the intercept
   // module's hand-back to the router). The link's scope comes from the
-  // intercept module: null = nothing departs, an element = the top
-  // pane re-renders, undefined = the page.
   NS._navAsk = (o, go) => {
     if (passing(o.to) || (o.held && held.delete(o.held) && o.held.to === abs(o.to))) return run(o.to, go);
     const scope = o.anchor && NS._interceptScope ? NS._interceptScope(o.to.split('#')[0], o.anchor) : undefined;
@@ -250,7 +163,6 @@
 
   // The approval a continuation runs under, kept for a later step of
   // the same move (a page link's walk back out of the stack): single
-  // use, bound to the URL.
   NS._navHold = () => {
     if (pass === null) return null;
     const t = { to: pass };
@@ -266,11 +178,6 @@
 
   // The intercept stack's guard hook: o = {scope, to, delta, pop, at}.
   // true = go ahead now; false = not now, and retry runs after an
-  // allow; null = not now, and the move is being undone here. pop: a
-  // history move the stack undoes exactly, whose retry lands where this
-  // one did, and the allow is bound to that landing; at: a history move
-  // off the stack to a page further afield (intent 'traverse'), undone
-  // and replayed here as a page's own traversal is.
   NS._navGate = (o, retry) => {
     if (passing(o.to)) return true;
     const e = cur();
@@ -327,8 +234,6 @@
 
   // Without the API: go the distance from where the browser is. A
   // landing elsewhere (a Back the browser ran first, or a go it
-  // dropped) heads on from there after a quiet moment, a few times at
-  // most; a traversal that never lands gives up.
   function step() {
     if (!heading) return;
     const d = dist(cur(), heading);
@@ -340,8 +245,6 @@
 
   // The traversal record m = {r, src, dst, ok, back, stay}: src is the
   // entry the page shows, dst the one the browser moved to; back is set
-  // once the undo has landed; stay, when there is no way back, resolves
-  // the decision where the browser is instead.
   function settle(m, ok) {
     if (move !== m) return;
     m.ok = ok;
@@ -358,9 +261,6 @@
 
   // The engine cannot take the browser where m needs it. On the page's
   // own entry: the undo is done, or the approved destination is out of
-  // reach ('unknown'). Still on the landing with no way back: m stays
-  // there. Anywhere else, a move of the user's own overtook it, and the
-  // browser's entry is asked about afresh.
   function lost(m) {
     if (move !== m) return;
     const e = cur();
@@ -380,8 +280,6 @@
 
   // No way back: the browser stays on the landing and the page on the
   // entry it shows. Allowed, the landing goes on to the router.
-  // Refused, only that landing takes the page's URL, keeping its own
-  // identity. A browser that moved on meanwhile belongs to that move.
   function stay(m) {
     const href = location.href, st = history.state;
     return (ok) => {
@@ -407,7 +305,6 @@
     if (heading) {
       // Only the engine's own landing counts. With the API a user move
       // processed before it is overtaken by it (the traversal is by
-      // key); without, the engine heads on from where it is.
       if (e.key !== heading.key) {
         if (!N) { clearTimeout(timer); timer = setTimeout(step, 100); }
         return true;
@@ -425,7 +322,6 @@
     if (NS._interceptOpen?.()) {
       // The approved retry's landing. The approval outlives the undo's
       // landing, which can arrive after the allow; any move the stack
-      // asks about meanwhile supersedes it.
       if (approved !== null && approved === here()) { approved = null; return legacy(); }
       // The first landing after an undo began is the undo's.
       const u = undo;

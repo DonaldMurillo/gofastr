@@ -15,11 +15,7 @@ import (
 // WithMCPControl installs the mutating MCP tools app_module_enable and
 // app_module_disable. They require the "admin" role unless
 // WithMCPControlGate replaces the gate.
-func WithMCPControl() AppOption {
-	return func(a *App) {
-		a.mcpControl = true
-	}
-}
+func WithMCPControl() AppOption { return func(a *App) { a.mcpControl = true } }
 
 // WithMCPControlGate restricts listing and calling control tools, including
 // those implied by development mode. The gate must refuse a caller with no
@@ -28,9 +24,7 @@ func WithMCPControlGate(gate func(ctx context.Context) error) AppOption {
 	if gate == nil {
 		panic("framework.WithMCPControlGate: nil gate: a nil precondition would silently allow every caller")
 	}
-	return func(a *App) {
-		a.mcpControlGate = gate
-	}
+	return func(a *App) { a.mcpControlGate = gate }
 }
 
 // WithMCPGate installs a precondition that every /mcp tools, resources and
@@ -40,36 +34,33 @@ func WithMCPGate(gate func(ctx context.Context) error) AppOption {
 	if gate == nil {
 		panic("framework.WithMCPGate: nil gate: a nil precondition would silently allow every caller")
 	}
-	return func(a *App) {
-		a.mcpGate = gate
+	return func(a *App) { a.mcpGate = gate }
+}
+
+func openToolSchema(required []string, props map[string]any) map[string]any {
+	s := map[string]any{"type": "object", "properties": props}
+	if len(required) > 0 {
+		s["required"] = required
 	}
+	return s
 }
 
 func (a *App) controlToolSpecs() []mcpToolSpec {
+	nameSchema := func() map[string]any {
+		return openToolSchema([]string{"name"}, map[string]any{"name": prop("string", "Module name as reported by app_modules.")})
+	}
 	return []mcpToolSpec{
 		{
 			name:        "app_module_enable",
 			description: "Enable a registered module on the running app. Persists through the module store and re-serves the module's routes/tools. Fails if a declared dependency is disabled. Use app_modules to list modules and their current state.",
-			schema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"name": map[string]any{"type": "string", "description": "Module name as reported by app_modules."},
-				},
-				"required": []string{"name"},
-			},
-			handler: a.toolModuleEnable,
+			schema:      nameSchema(),
+			handler:     func(ctx context.Context, p map[string]any) (any, error) { return a.toggleModule(ctx, p, true) },
 		},
 		{
 			name:        "app_module_disable",
 			description: "Disable a registered module on the running app. Persists through the module store; the module's routes/tools start refusing. Fails closed when enabled modules depend on it: disable dependents first. Use app_modules to list modules and their current state.",
-			schema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"name": map[string]any{"type": "string", "description": "Module name as reported by app_modules."},
-				},
-				"required": []string{"name"},
-			},
-			handler: a.toolModuleDisable,
+			schema:      nameSchema(),
+			handler:     func(ctx context.Context, p map[string]any) (any, error) { return a.toggleModule(ctx, p, false) },
 		},
 	}
 }
@@ -200,14 +191,6 @@ func (a *App) routerHasMCPRoute() bool {
 	return false
 }
 
-func (a *App) toolModuleEnable(ctx context.Context, params map[string]any) (any, error) {
-	return a.toggleModule(ctx, params, true)
-}
-
-func (a *App) toolModuleDisable(ctx context.Context, params map[string]any) (any, error) {
-	return a.toggleModule(ctx, params, false)
-}
-
 func (a *App) toggleModule(ctx context.Context, params map[string]any, enable bool) (any, error) {
 	name, _ := params["name"].(string)
 	if name == "" {
@@ -225,10 +208,7 @@ func (a *App) toggleModule(ctx context.Context, params map[string]any, enable bo
 		}
 		return nil, err
 	}
-	return map[string]any{
-		"name":    name,
-		"enabled": enable,
-	}, nil
+	return map[string]any{"name": name, "enabled": enable}, nil
 }
 
 func isModuleToggleRefusal(err error) bool {

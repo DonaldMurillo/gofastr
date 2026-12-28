@@ -31,19 +31,8 @@ func ValidateEntityEndpointRoutes(mount string, opts crud.CrudRouteOptions, with
 	}
 	held := newMuxReplay(existing)
 	if mount != "" {
-		for _, pattern := range crud.CrudRoutePatterns(mount, opts) {
-			taken[normalizeRoutePattern(pattern)] = "this entity's own generated CRUD route"
-			if conflict, refused := held.add(pattern, "this entity's own generated CRUD route"); refused {
-				return fmt.Errorf("generated CRUD route %s overlaps %s, %s", pattern, conflict.pattern, conflict.owner)
-			}
-		}
-		if withEntityUI {
-			for _, pattern := range entityUIRoutePatterns(mount) {
-				if conflict, refused := held.add(pattern, "this entity's EntityUI route"); refused {
-					return fmt.Errorf("EntityUI route %s overlaps %s, %s", pattern, conflict.pattern, conflict.owner)
-				}
-				taken[normalizeRoutePattern(pattern)] = "this entity's EntityUI route"
-			}
+		if err := reserveEntityMountRoutes(held, taken, mount, opts, withEntityUI); err != nil {
+			return err
 		}
 	}
 	for i, ep := range endpoints {
@@ -59,6 +48,25 @@ func ValidateEntityEndpointRoutes(mount string, opts crud.CrudRouteOptions, with
 			return &EndpointRouteError{Index: i, Err: fmt.Errorf("endpoint %q would register %s, which overlaps %s, %s: rename the endpoint path, or move entity routes under an APIPrefix", ep.Path, pattern, conflict.pattern, conflict.owner)}
 		}
 		taken[key] = "a sibling endpoint on this declaration"
+	}
+	return nil
+}
+
+func reserveEntityMountRoutes(held *muxReplay, taken map[string]string, mount string, opts crud.CrudRouteOptions, withEntityUI bool) error {
+	for _, pattern := range crud.CrudRoutePatterns(mount, opts) {
+		taken[normalizeRoutePattern(pattern)] = "this entity's own generated CRUD route"
+		if conflict, refused := held.add(pattern, "this entity's own generated CRUD route"); refused {
+			return fmt.Errorf("generated CRUD route %s overlaps %s, %s", pattern, conflict.pattern, conflict.owner)
+		}
+	}
+	if !withEntityUI {
+		return nil
+	}
+	for _, pattern := range entityUIRoutePatterns(mount) {
+		if conflict, refused := held.add(pattern, "this entity's EntityUI route"); refused {
+			return fmt.Errorf("EntityUI route %s overlaps %s, %s", pattern, conflict.pattern, conflict.owner)
+		}
+		taken[normalizeRoutePattern(pattern)] = "this entity's EntityUI route"
 	}
 	return nil
 }

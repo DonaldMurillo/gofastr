@@ -14,14 +14,11 @@ var frameworkTOML string
 
 // Embedded parses the built-in profile "default" or "framework"; any other name is an error.
 func Embedded(name string) (*Profile, error) {
-	var src string
 	switch name {
 	case "default":
-		src = defaultTOML
+		return Parse(strings.NewReader(defaultTOML))
 	case "framework":
-		src = frameworkTOML
-	default:
-		return nil, fmt.Errorf("profile: no embedded profile %q", name)
+		return Parse(strings.NewReader(frameworkTOML))
 	}
-	return Parse(strings.NewReader(src))
+	return nil, fmt.Errorf("profile: no embedded profile %q", name)
 }

@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 
@@ -95,14 +96,7 @@ func AstStringSlice(e ast.Expr) []string {
 // AstAny reads a literal as the YAML parser's types: string, int64, float64, bool, nil, map[string]any, []any.
 func AstAny(e ast.Expr) any {
 	if text, kind, ok := numberLit(e); ok {
-		if kind == token.INT {
-			if i, err := strconv.ParseInt(text, 10, 64); err == nil {
-				return i
-			}
-		} else if f, err := strconv.ParseFloat(text, 64); err == nil {
-			return f
-		}
-		return text
+		return parseAstNumber(text, kind)
 	}
 	switch t := e.(type) {
 	case *ast.BasicLit:
@@ -113,38 +107,55 @@ func AstAny(e ast.Expr) any {
 		}
 		return t.Value
 	case *ast.Ident:
-		switch t.Name {
-		case "true":
-			return true
-		case "false":
-			return false
-		case "nil":
-			return nil
-		}
-		return t.Name
+		return astIdentAny(t.Name)
 	case *ast.CompositeLit:
-		isMap := false
-		if _, ok := t.Type.(*ast.MapType); ok {
-			isMap = true
-		} else if len(t.Elts) > 0 {
-			_, isMap = t.Elts[0].(*ast.KeyValueExpr)
-		}
-		if isMap {
-			m := map[string]any{}
-			for _, el := range t.Elts {
-				if kv, ok := el.(*ast.KeyValueExpr); ok {
-					m[AstString(kv.Key)] = AstAny(kv.Value)
-				}
-			}
-			return m
-		}
-		out := make([]any, 0, len(t.Elts))
-		for _, el := range t.Elts {
-			out = append(out, AstAny(el))
-		}
-		return out
+		return astCompositeAny(t)
 	}
 	return nil
+}
+
+func parseAstNumber(text string, kind token.Token) any {
+	if kind == token.INT {
+		if i, err := strconv.ParseInt(text, 10, 64); err == nil {
+			return i
+		}
+	} else if f, err := strconv.ParseFloat(text, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+		return f
+	}
+	return text
+}
+
+func astIdentAny(name string) any {
+	switch name {
+	case "true":
+		return true
+	case "false":
+		return false
+	case "nil":
+		return nil
+	}
+	return name
+}
+
+func astCompositeAny(t *ast.CompositeLit) any {
+	_, isMap := t.Type.(*ast.MapType)
+	if !isMap && len(t.Elts) > 0 {
+		_, isMap = t.Elts[0].(*ast.KeyValueExpr)
+	}
+	if isMap {
+		m := map[string]any{}
+		for _, el := range t.Elts {
+			if kv, ok := el.(*ast.KeyValueExpr); ok {
+				m[AstString(kv.Key)] = AstAny(kv.Value)
+			}
+		}
+		return m
+	}
+	out := make([]any, 0, len(t.Elts))
+	for _, el := range t.Elts {
+		out = append(out, AstAny(el))
+	}
+	return out
 }
 
 func unwrapBuilderCalls(e ast.Expr) (ast.Expr, map[string][]ast.Expr) {
@@ -203,52 +214,20 @@ func relationTypeFromConstName(name string) framework.RelationType {
 func packDisplayFromExpr(e ast.Expr) *fwentity.DisplayConfig {
 	d := FieldVals(e)
 	out := &fwentity.DisplayConfig{
-		Singular:    AstString(d["Singular"]),
-		Plural:      AstString(d["Plural"]),
-		TitleFields: AstStringSlice(d["TitleFields"]),
-		Description: AstString(d["Description"]),
-		Columns:     AstStringSlice(d["Columns"]),
-		Facets:      AstStringSlice(d["Facets"]),
-		NoDuplicate: AstBool(d["NoDuplicate"]),
-		NoBulk:      AstBool(d["NoBulk"]),
-	}
-	if v, ok := d["PageSizes"]; ok {
-		if cl, ok := unwrapPtr(v).(*ast.CompositeLit); ok {
-			for _, elt := range cl.Elts {
-				if n, ok := AstInt(elt); ok {
-					out.PageSizes = append(out.PageSizes, n)
-				}
-			}
-		}
+		Singular: AstString(d["Singular"]), Plural: AstString(d["Plural"]),
+		TitleFields: AstStringSlice(d["TitleFields"]), Description: AstString(d["Description"]),
+		Columns: AstStringSlice(d["Columns"]), Facets: AstStringSlice(d["Facets"]),
+		NoDuplicate: AstBool(d["NoDuplicate"]), NoBulk: AstBool(d["NoBulk"]),
+		PageSizes: astIntSlice(d["PageSizes"]),
+		Views:     packDisplayViews(d["Views"]),
+		Fields:    packDisplayFields(d["Fields"]),
 	}
 	if v, ok := d["Nav"]; ok {
-		n := FieldVals(v)
-		nav := &fwentity.EntityNav{
-			Group: AstString(n["Group"]), Icon: AstString(n["Icon"]), Hide: AstBool(n["Hide"]),
-			HideCount: AstBool(n["HideCount"]),
-		}
-		if order, ok := AstInt(n["Order"]); ok {
-			nav.Order = order
-		}
-		out.Nav = nav
-	}
-	if v, ok := d["Views"]; ok {
-		if cl, ok := unwrapPtr(v).(*ast.CompositeLit); ok {
-			for _, elt := range cl.Elts {
-				m := FieldVals(elt)
-				out.Views = append(out.Views, fwentity.ListView{
-					Key: AstString(m["Key"]), Label: AstString(m["Label"]),
-					Where: AstString(m["Where"]), Sort: AstString(m["Sort"]),
-					As: AstString(m["As"]), Default: AstBool(m["Default"]),
-				})
-			}
-		}
+		out.Nav = packDisplayNav(v)
 	}
 	if v, ok := d["Form"]; ok {
 		f := FieldVals(v)
-		out.Form = &fwentity.EntityForm{
-			Main: packFormItems(f["Main"]), Side: packFormItems(f["Side"]),
-		}
+		out.Form = &fwentity.EntityForm{Main: packFormItems(f["Main"]), Side: packFormItems(f["Side"])}
 	}
 	if v, ok := d["Card"]; ok {
 		c := FieldVals(v)
@@ -257,49 +236,97 @@ func packDisplayFromExpr(e ast.Expr) *fwentity.DisplayConfig {
 			Badge: AstString(c["Badge"]), Meta: AstStringSlice(c["Meta"]),
 		}
 	}
-	if v, ok := d["Fields"]; ok {
-		if cl, ok := unwrapPtr(v).(*ast.CompositeLit); ok {
-			out.Fields = map[string]fwentity.FieldDisplay{}
-			for _, elt := range cl.Elts {
-				kv, ok := elt.(*ast.KeyValueExpr)
-				if !ok {
-					continue
-				}
-				h := FieldVals(kv.Value)
-				out.Fields[AstString(kv.Key)] = fwentity.FieldDisplay{
-					Label: AstString(h["Label"]), Help: AstString(h["Help"]),
-					Placeholder: AstString(h["Placeholder"]), Locked: AstBool(h["Locked"]),
-					Omit: AstBool(h["Omit"]), ShowWhen: AstString(h["ShowWhen"]),
-					Input: AstString(h["Input"]),
-				}
-			}
-		}
-	}
 	if displayIsEmpty(out) {
 		return nil
 	}
 	return out
 }
 
-func packFormItems(e ast.Expr) []fwentity.FormItem {
+func astIntSlice(e ast.Expr) []int {
 	cl, ok := unwrapPtr(e).(*ast.CompositeLit)
 	if !ok {
 		return nil
 	}
-	var out []fwentity.FormItem
+	var out []int
 	for _, elt := range cl.Elts {
-		m := FieldVals(elt)
-		item := fwentity.FormItem{
-			Field:     AstString(m["Field"]),
-			Row:       AstStringSlice(m["Row"]),
-			Section:   AstString(m["Section"]),
-			Help:      AstString(m["Help"]),
-			Collapsed: AstBool(m["Collapsed"]),
-			Items:     packFormItems(m["Items"]),
+		if n, ok := AstInt(elt); ok {
+			out = append(out, n)
 		}
-		out = append(out, item)
 	}
 	return out
+}
+
+func packDisplayNav(v ast.Expr) *fwentity.EntityNav {
+	n := FieldVals(v)
+	nav := &fwentity.EntityNav{
+		Group: AstString(n["Group"]), Icon: AstString(n["Icon"]),
+		Hide: AstBool(n["Hide"]), HideCount: AstBool(n["HideCount"]),
+	}
+	if order, ok := AstInt(n["Order"]); ok {
+		nav.Order = order
+	}
+	return nav
+}
+
+func packCompositeSlice[T any](v ast.Expr, decode func(map[string]ast.Expr) T) []T {
+	cl, ok := unwrapPtr(v).(*ast.CompositeLit)
+	if !ok {
+		return nil
+	}
+	out := make([]T, 0, len(cl.Elts))
+	for _, elt := range cl.Elts {
+		out = append(out, decode(FieldVals(elt)))
+	}
+	return out
+}
+
+func packDisplayViews(v ast.Expr) []fwentity.ListView {
+	cl, ok := unwrapPtr(v).(*ast.CompositeLit)
+	if !ok {
+		return nil
+	}
+	views := make([]fwentity.ListView, 0, len(cl.Elts))
+	for _, elt := range cl.Elts {
+		m := FieldVals(elt)
+		lv := fwentity.ListView{
+			Key: AstString(m["Key"]), Label: AstString(m["Label"]),
+			Where: AstString(m["Where"]), Sort: AstString(m["Sort"]),
+			As: AstString(m["As"]), Default: AstBool(m["Default"]),
+		}
+		views = append(views, lv)
+	}
+	return views
+}
+
+func packDisplayFields(v ast.Expr) map[string]fwentity.FieldDisplay {
+	cl, ok := unwrapPtr(v).(*ast.CompositeLit)
+	if !ok {
+		return nil
+	}
+	out := map[string]fwentity.FieldDisplay{}
+	for _, elt := range cl.Elts {
+		kv, ok := elt.(*ast.KeyValueExpr)
+		if !ok {
+			continue
+		}
+		h := FieldVals(kv.Value)
+		out[AstString(kv.Key)] = fwentity.FieldDisplay{
+			Label: AstString(h["Label"]), Help: AstString(h["Help"]),
+			Placeholder: AstString(h["Placeholder"]), Locked: AstBool(h["Locked"]),
+			Omit: AstBool(h["Omit"]), ShowWhen: AstString(h["ShowWhen"]), Input: AstString(h["Input"]),
+		}
+	}
+	return out
+}
+
+func packFormItems(e ast.Expr) []fwentity.FormItem {
+	return packCompositeSlice(e, func(m map[string]ast.Expr) fwentity.FormItem {
+		return fwentity.FormItem{
+			Field: AstString(m["Field"]), Row: AstStringSlice(m["Row"]),
+			Section: AstString(m["Section"]), Help: AstString(m["Help"]),
+			Collapsed: AstBool(m["Collapsed"]), Items: packFormItems(m["Items"]),
+		}
+	})
 }
 
 func packStatesFromExpr(e ast.Expr) *fwentity.StatesConfig {
@@ -308,19 +335,14 @@ func packStatesFromExpr(e ast.Expr) *fwentity.StatesConfig {
 		Field:    AstString(s["Field"]),
 		Initial:  AstStringSlice(s["Initial"]),
 		Advisory: AstBool(s["Advisory"]),
-	}
-	if v, ok := s["Transitions"]; ok {
-		if cl, ok := unwrapPtr(v).(*ast.CompositeLit); ok {
-			for _, elt := range cl.Elts {
-				m := FieldVals(elt)
-				out.Transitions = append(out.Transitions, fwentity.Transition{
-					Key: AstString(m["Key"]), Label: AstString(m["Label"]),
-					From: AstStringSlice(m["From"]), To: AstString(m["To"]),
-					Stamp: AstString(m["Stamp"]), Variant: AstString(m["Variant"]),
-					Permission: AstString(m["Permission"]), System: AstBool(m["System"]),
-				})
+		Transitions: packCompositeSlice(s["Transitions"], func(m map[string]ast.Expr) fwentity.Transition {
+			return fwentity.Transition{
+				Key: AstString(m["Key"]), Label: AstString(m["Label"]),
+				From: AstStringSlice(m["From"]), To: AstString(m["To"]),
+				Stamp: AstString(m["Stamp"]), Variant: AstString(m["Variant"]),
+				Permission: AstString(m["Permission"]), System: AstBool(m["System"]),
 			}
-		}
+		}),
 	}
 	if out.Field == "" {
 		return nil
@@ -351,7 +373,6 @@ type UnreadableError struct {
 func (e *UnreadableError) Error() string {
 	return fmt.Sprintf("entity %q: %s: %v", e.Entity, e.Key, e.Err)
 }
-
 func (e *UnreadableError) Unwrap() error { return e.Err }
 
 // PackEntityDeclFromCall rebuilds an EntityDeclaration from an app.Entity(name, config) call.
@@ -392,15 +413,9 @@ func PackEntityDeclFromCall(call *ast.CallExpr) (framework.EntityDeclaration, er
 }
 
 func packEntityKeys(decl *framework.EntityDeclaration, cfg map[string]ast.Expr) {
-	if v, ok := cfg["Table"]; ok {
-		decl.Table = AstString(v)
-	}
-	if v, ok := cfg["PrimaryKey"]; ok {
-		decl.PrimaryKey = AstStringSlice(v)
-	}
-	if v, ok := cfg["SearchFields"]; ok {
-		decl.SearchFields = AstStringSlice(v)
-	}
+	decl.Table = AstString(cfg["Table"])
+	decl.PrimaryKey = AstStringSlice(cfg["PrimaryKey"])
+	decl.SearchFields = AstStringSlice(cfg["SearchFields"])
 }
 
 func packEntityExtras(decl *framework.EntityDeclaration, cfg map[string]ast.Expr) {
@@ -410,10 +425,8 @@ func packEntityExtras(decl *framework.EntityDeclaration, cfg map[string]ast.Expr
 	if v, ok := cfg["States"]; ok {
 		decl.States = packStatesFromExpr(v)
 	}
-	if v, ok := cfg["Properties"]; ok {
-		if m, ok := AstAny(v).(map[string]any); ok && len(m) > 0 {
-			decl.Properties = m
-		}
+	if m, ok := AstAny(cfg["Properties"]).(map[string]any); ok && len(m) > 0 {
+		decl.Properties = m
 	}
 }
 
@@ -461,15 +474,10 @@ func packExposureDecl(v ast.Expr) (*framework.ExposureDeclaration, error) {
 		return nil, fmt.Errorf("Exposure: %w", err)
 	}
 	exposure := &framework.ExposureDeclaration{}
-	for _, flag := range []struct {
-		key string
-		dst *bool
-	}{{"MCP", &exposure.MCP}, {"Public", &exposure.Public}, {"Reader", &exposure.Reader}} {
-		on, err := astLiteralFlag(x[flag.key])
-		if err != nil {
+	for _, flag := range []boolDst{{"MCP", &exposure.MCP}, {"Public", &exposure.Public}, {"Reader", &exposure.Reader}} {
+		if *flag.dst, err = astLiteralFlag(x[flag.key]); err != nil {
 			return nil, fmt.Errorf("Exposure.%s: %w", flag.key, err)
 		}
-		*flag.dst = on
 	}
 	if exposure.CRUD, err = astCRUDFlag(x["CRUD"]); err != nil {
 		return nil, fmt.Errorf("Exposure.CRUD: %w", err)
@@ -518,15 +526,8 @@ func isPtrHelper(fun ast.Expr) bool {
 	return ok && (id.Name == "boolPtr" || id.Name == "new")
 }
 
-func isIdent(e ast.Expr) bool {
-	_, ok := e.(*ast.Ident)
-	return ok
-}
-
-func isNilIdent(e ast.Expr) bool {
-	id, ok := e.(*ast.Ident)
-	return ok && id.Name == "nil"
-}
+func isIdent(e ast.Expr) bool    { _, ok := e.(*ast.Ident); return ok }
+func isNilIdent(e ast.Expr) bool { id, ok := e.(*ast.Ident); return ok && id.Name == "nil" }
 
 func astLiteralFlag(e ast.Expr) (bool, error) {
 	if e == nil {
@@ -572,10 +573,7 @@ func packAccessDecl(v ast.Expr) (*framework.AccessDeclaration, error) {
 		return nil, fmt.Errorf("Access: %w", err)
 	}
 	out := &framework.AccessDeclaration{}
-	for _, perm := range []struct {
-		key string
-		dst *string
-	}{{"Read", &out.Read}, {"Create", &out.Create}, {"Update", &out.Update}, {"Delete", &out.Delete}} {
+	for _, perm := range []scalarDst{{"Read", &out.Read}, {"Create", &out.Create}, {"Update", &out.Update}, {"Delete", &out.Delete}} {
 		if *perm.dst, err = astLiteralPerm(a[perm.key]); err != nil {
 			return nil, fmt.Errorf("Access.%s: %w", perm.key, err)
 		}
@@ -636,10 +634,7 @@ func packRowPredicate(item ast.Expr) (framework.RowPredicateDeclaration, error) 
 	if err != nil {
 		return pred, err
 	}
-	for _, f := range []struct {
-		key string
-		dst *string
-	}{{"Field", &pred.Field}, {"Op", &pred.Op}, {"Value", &pred.Value}} {
+	for _, f := range []scalarDst{{"Field", &pred.Field}, {"Op", &pred.Op}, {"Value", &pred.Value}} {
 		if *f.dst, err = astLiteralString(p[f.key]); err != nil {
 			return pred, fmt.Errorf("%s: %w", f.key, err)
 		}
@@ -689,11 +684,10 @@ func packEntityLists(decl framework.EntityDeclaration, cfg map[string]ast.Expr) 
 	return decl, nil
 }
 
-var packHeldFieldKeys = map[string]bool{
-	"Name": true, "Type": true, "Required": true, "Unique": true, "Default": true,
-	"AutoGenerate": true, "ReadOnly": true, "Hidden": true, "NoQuery": true,
-	"Max": true, "Min": true, "Pattern": true, "Values": true, "To": true, "Many": true,
-}
+var packHeldFieldKeys = keySet(
+	"Name", "Type", "Required", "Unique", "Default", "AutoGenerate", "ReadOnly", "Hidden", "NoQuery",
+	"Max", "Min", "Pattern", "Values", "To", "Many",
+)
 
 func packZeroLiteral(e ast.Expr) bool {
 	switch t := e.(type) {
@@ -712,78 +706,79 @@ func packReadFields(e ast.Expr) ([]framework.FieldDeclaration, error) {
 	}
 	out := make([]framework.FieldDeclaration, 0, len(cl.Elts))
 	for _, el := range cl.Elts {
-		fv := FieldVals(el)
-		name := AstString(fv["Name"])
-		for _, key := range slices.Sorted(maps.Keys(fv)) {
-			if !packHeldFieldKeys[key] && !packZeroLiteral(fv[key]) {
-				return out, fmt.Errorf("field %q: schema.Field key %s has no app spec equivalent; pack would drop it", name, key)
-			}
-		}
-		typeName := "String"
-		if v, set := fv["Type"]; set {
-			typeName = AstSelName(v)
-		}
-		typ, ok := schemaTypeToYAML[typeName]
-		if !ok {
-			return out, fmt.Errorf("field %q: Type %s has no app spec name", name, typeName)
-		}
-		for _, key := range []string{"Max", "Min"} {
-			if v, set := fv[key]; set && !packZeroLiteral(v) {
-				if _, ok := astPtrCallFloat(v); !ok {
-					return out, fmt.Errorf("field %q: %s is not a literal number pack can read", name, key)
-				}
-			}
-		}
-		if v, set := fv["AutoGenerate"]; set && autoGenerateToYAML(AstSelName(v)) == "" && AstSelName(v) != "AutoNone" {
-			return out, fmt.Errorf("field %q: AutoGenerate %s has no app spec name", name, AstSelName(v))
-		}
-		f := framework.FieldDeclaration{
-			Name:     name,
-			Type:     typ,
-			Required: AstBool(fv["Required"]),
-			Unique:   AstBool(fv["Unique"]),
-			ReadOnly: AstBool(fv["ReadOnly"]),
-			Hidden:   AstBool(fv["Hidden"]),
-			NoQuery:  AstBool(fv["NoQuery"]),
-			Pattern:  AstString(fv["Pattern"]),
-			To:       AstString(fv["To"]),
-			Many:     AstBool(fv["Many"]),
-		}
-		if v, ok := fv["Default"]; ok {
-			f.Default = AstAny(v)
-		}
-		if v, ok := fv["Values"]; ok {
-			f.Values = AstStringSlice(v)
-		}
-		if v, ok := fv["Max"]; ok {
-			if n, ok := astPtrCallFloat(v); ok {
-				f.Max = &n
-			}
-		}
-		if v, ok := fv["Min"]; ok {
-			if n, ok := astPtrCallFloat(v); ok {
-				f.Min = &n
-			}
-		}
-		if v, ok := fv["AutoGenerate"]; ok {
-			f.AutoGenerate = autoGenerateToYAML(AstSelName(v))
+		f, err := packReadField(FieldVals(el))
+		if err != nil {
+			return out, err
 		}
 		out = append(out, f)
 	}
 	return out, nil
 }
 
-func autoGenerateToYAML(constName string) string {
-	switch constName {
-	case "AutoUUID":
-		return "uuid"
-	case "AutoTimestamp":
-		return "timestamp"
-	case "AutoIncrement":
-		return "increment"
-	default:
-		return ""
+func packReadField(fv map[string]ast.Expr) (framework.FieldDeclaration, error) {
+	name := AstString(fv["Name"])
+	for _, key := range slices.Sorted(maps.Keys(fv)) {
+		if !packHeldFieldKeys[key] && !packZeroLiteral(fv[key]) {
+			return framework.FieldDeclaration{}, fmt.Errorf("field %q: schema.Field key %s has no app spec equivalent; pack would drop it", name, key)
+		}
 	}
+	typeName := "String"
+	if v, set := fv["Type"]; set {
+		typeName = AstSelName(v)
+	}
+	typ, ok := schemaTypeToYAML[typeName]
+	if !ok {
+		return framework.FieldDeclaration{}, fmt.Errorf("field %q: Type %s has no app spec name", name, typeName)
+	}
+	maxVal, err := packFieldBound(name, "Max", fv["Max"])
+	if err != nil {
+		return framework.FieldDeclaration{}, err
+	}
+	minVal, err := packFieldBound(name, "Min", fv["Min"])
+	if err != nil {
+		return framework.FieldDeclaration{}, err
+	}
+	autoGen, err := packFieldAutoGen(name, fv["AutoGenerate"])
+	if err != nil {
+		return framework.FieldDeclaration{}, err
+	}
+	return framework.FieldDeclaration{
+		Name: name, Type: typ, Required: AstBool(fv["Required"]), Unique: AstBool(fv["Unique"]),
+		ReadOnly: AstBool(fv["ReadOnly"]), Hidden: AstBool(fv["Hidden"]), NoQuery: AstBool(fv["NoQuery"]),
+		Pattern: AstString(fv["Pattern"]), To: AstString(fv["To"]), Many: AstBool(fv["Many"]),
+		Default: AstAny(fv["Default"]), Values: AstStringSlice(fv["Values"]),
+		Max: maxVal, Min: minVal, AutoGenerate: autoGen,
+	}, nil
+}
+
+func packFieldBound(fieldName, key string, v ast.Expr) (*float64, error) {
+	if v == nil || packZeroLiteral(v) {
+		return nil, nil
+	}
+	n, ok := astPtrCallFloat(v)
+	if !ok {
+		return nil, fmt.Errorf("field %q: %s is not a literal number pack can read", fieldName, key)
+	}
+	return &n, nil
+}
+
+var autoGenConstToYAML = map[string]string{
+	"AutoUUID": "uuid", "AutoTimestamp": "timestamp", "AutoIncrement": "increment",
+}
+
+func packFieldAutoGen(fieldName string, v ast.Expr) (string, error) {
+	if v == nil {
+		return "", nil
+	}
+	sel := AstSelName(v)
+	if sel == "AutoNone" {
+		return "", nil
+	}
+	yamlVal := autoGenConstToYAML[sel]
+	if yamlVal == "" {
+		return "", fmt.Errorf("field %q: AutoGenerate %s has no app spec name", fieldName, sel)
+	}
+	return yamlVal, nil
 }
 
 func packReadIndices(e ast.Expr) ([]framework.Index, error) {
@@ -800,13 +795,15 @@ func packReadIndices(e ast.Expr) ([]framework.Index, error) {
 			return nil, fmt.Errorf("index %d %q: cannot read a non-literal Expression", i, name)
 		}
 		out = append(out, framework.Index{
-			Name:       name,
-			Columns:    AstStringSlice(iv["Columns"]),
-			Unique:     AstBool(iv["Unique"]),
-			Expression: expression,
+			Name: name, Columns: AstStringSlice(iv["Columns"]), Unique: AstBool(iv["Unique"]), Expression: expression,
 		})
 	}
 	return out, nil
+}
+
+var onDeleteConstMap = map[string]framework.OnDeleteAction{
+	"OnDeleteCascade": framework.OnDeleteCascade, "OnDeleteSetNull": framework.OnDeleteSetNull,
+	"OnDeleteRestrict": framework.OnDeleteRestrict, "OnDeleteNoAction": framework.OnDeleteNoAction,
 }
 
 func packReadRelations(e ast.Expr) ([]framework.Relation, error) {
@@ -818,32 +815,19 @@ func packReadRelations(e ast.Expr) ([]framework.Relation, error) {
 	for _, el := range cl.Elts {
 		rv := FieldVals(el)
 		var onDelete framework.OnDeleteAction
-		if rawOD, ok := rv["OnDelete"]; ok && rawOD != nil {
+		if rawOD := rv["OnDelete"]; rawOD != nil {
 			od := AstSelName(rawOD)
-			switch od {
-			case "OnDeleteCascade":
-				onDelete = framework.OnDeleteCascade
-			case "OnDeleteSetNull":
-				onDelete = framework.OnDeleteSetNull
-			case "OnDeleteRestrict":
-				onDelete = framework.OnDeleteRestrict
-			case "OnDeleteNoAction":
-				onDelete = framework.OnDeleteNoAction
-			default:
+			var known bool
+			if onDelete, known = onDeleteConstMap[od]; !known {
 				return nil, fmt.Errorf("unsupported OnDelete action %q", od)
 			}
 		}
 		out = append(out, framework.Relation{
-			Type:             relationTypeFromConstName(AstSelName(rv["Type"])),
-			Name:             AstString(rv["Name"]),
-			Entity:           AstString(rv["Entity"]),
-			ForeignKey:       AstStringSlice(rv["ForeignKey"]),
-			Through:          AstString(rv["Through"]),
-			LocalKey:         AstString(rv["LocalKey"]),
-			ForeignKeyTarget: AstString(rv["ForeignKeyTarget"]),
-			OnDelete:         onDelete,
-			CascadeWrite:     AstBool(rv["CascadeWrite"]),
-			Hidden:           AstBool(rv["Hidden"]),
+			Type: relationTypeFromConstName(AstSelName(rv["Type"])), Name: AstString(rv["Name"]),
+			Entity: AstString(rv["Entity"]), ForeignKey: AstStringSlice(rv["ForeignKey"]),
+			Through: AstString(rv["Through"]), LocalKey: AstString(rv["LocalKey"]),
+			ForeignKeyTarget: AstString(rv["ForeignKeyTarget"]), OnDelete: onDelete,
+			CascadeWrite: AstBool(rv["CascadeWrite"]), Hidden: AstBool(rv["Hidden"]),
 		})
 	}
 	return out, nil

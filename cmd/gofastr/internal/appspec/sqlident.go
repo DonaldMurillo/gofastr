@@ -53,44 +53,49 @@ func tableKey(table string) string {
 
 func validateAppSpecSQLNames(bp AppSpec) error {
 	var errs schemaErrors
-	tables := map[string]string{}
-	names := map[string]bool{}
+	tables, names := map[string]string{}, map[string]bool{}
 	for _, decl := range bp.Entities {
 		if decl.Name == "" || !project.IsGoIdentifier(ToCamelCase(decl.Name)) || names[decl.Name] {
 			continue
 		}
 		names[decl.Name] = true
-		table := entityTable(decl)
-		for part := range strings.SplitSeq(table, ".") {
-			if why := sqlNameProblem(part); why != "" {
-				errs.add(fmt.Errorf("app spec: entity %q table %q %s; set table: to another name", decl.Name, part, why))
-			}
+		validateEntitySQLNames(&errs, decl, tables)
+	}
+	return errs.err()
+}
+
+func validateEntitySQLNames(errs *schemaErrors, decl framework.EntityDeclaration, tables map[string]string) {
+	table := entityTable(decl)
+	for part := range strings.SplitSeq(table, ".") {
+		if why := sqlNameProblem(part); why != "" {
+			errs.add(fmt.Errorf("app spec: entity %q table %q %s; set table: to another name", decl.Name, part, why))
 		}
-		folded := tableKey(table)
-		if owner, ok := appSpecBatteryTables[folded]; ok {
-			errs.add(fmt.Errorf("app spec: entity %q uses the table %q, which is %s: the entity would be migrated onto it and serve or break its rows; rename the entity or set table: to another name", decl.Name, table, owner))
-		}
-		if prev, dup := tables[folded]; dup {
-			errs.add(fmt.Errorf("app spec: entities %q and %q both use the table %q: one table cannot hold two entities; set table: on one of them", prev, decl.Name, table))
-		} else {
-			tables[folded] = decl.Name
-		}
-		for _, f := range decl.Fields {
-			if !project.IsGoIdentifier(ToCamelCase(f.Name)) {
-				continue
-			}
+	}
+	folded := tableKey(table)
+	if owner, ok := appSpecBatteryTables[folded]; ok {
+		errs.add(fmt.Errorf("app spec: entity %q uses the table %q, which is %s: the entity would be migrated onto it and serve or break its rows; rename the entity or set table: to another name", decl.Name, table, owner))
+	}
+	if prev, dup := tables[folded]; dup {
+		errs.add(fmt.Errorf("app spec: entities %q and %q both use the table %q: one table cannot hold two entities; set table: on one of them", prev, decl.Name, table))
+	} else {
+		tables[folded] = decl.Name
+	}
+	validateEntityMemberSQLNames(errs, decl)
+}
+
+func validateEntityMemberSQLNames(errs *schemaErrors, decl framework.EntityDeclaration) {
+	for _, f := range decl.Fields {
+		if project.IsGoIdentifier(ToCamelCase(f.Name)) {
 			if why := sqlNameProblem(f.Name); why != "" {
 				errs.add(fmt.Errorf("app spec: entity %q field %q %s: the field is a column; rename the field", decl.Name, f.Name, why))
 			}
 		}
-		for _, idx := range decl.Indices {
-			if idx.Name == "" {
-				continue
-			}
+	}
+	for _, idx := range decl.Indices {
+		if idx.Name != "" {
 			if why := sqlNameProblem(idx.Name); why != "" {
 				errs.add(fmt.Errorf("app spec: entity %q index %q %s; rename the index", decl.Name, idx.Name, why))
 			}
 		}
 	}
-	return errs.err()
 }

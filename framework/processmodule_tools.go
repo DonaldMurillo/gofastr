@@ -7,9 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
-	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,45 +24,38 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
 
-const moduleToolPrefix = "module."
-
-const moduleToolSep = "."
+const (
+	moduleToolPrefix = "module."
+	moduleToolSep    = "."
+)
 
 func moduleToolNamespace(moduleName, toolID string) string {
 	return moduleToolPrefix + moduleName + moduleToolSep + toolID
 }
 
 func splitModuleTool(name string) (moduleName, toolID string, ok bool) {
-	if !strings.HasPrefix(name, moduleToolPrefix) {
+	rest, ok := strings.CutPrefix(name, moduleToolPrefix)
+	if !ok {
 		return "", "", false
 	}
-	rest := strings.TrimPrefix(name, moduleToolPrefix)
-	idx := strings.IndexByte(rest, moduleToolSep[0])
-	if idx <= 0 || idx == len(rest)-1 {
+	mod, tool, found := strings.Cut(rest, moduleToolSep)
+	if !found || mod == "" || tool == "" {
 		return "", "", false
 	}
-	return rest[:idx], rest[idx+1:], true
+	return mod, tool, true
 }
 
 // ModuleToolDigest is the hex SHA-256 of the tool's canonical JSON
 // ({id,name,description,input_schema}, then annotations when set), the value
 // [ToolDigest.SHA256] pins. It returns "" when the tool cannot be encoded.
 func ModuleToolDigest(tool moduleproto.Tool) string {
-	type canon struct {
+	raw, err := json.Marshal(struct {
 		ID          string                       `json:"id"`
 		Name        string                       `json:"name"`
 		Description string                       `json:"description"`
 		InputSchema json.RawMessage              `json:"input_schema"`
 		Annotations *moduleproto.ToolAnnotations `json:"annotations,omitempty"`
-	}
-	c := canon{
-		ID:          tool.ID,
-		Name:        tool.Name,
-		Description: tool.Description,
-		InputSchema: tool.InputSchema,
-		Annotations: tool.Annotations,
-	}
-	raw, err := json.Marshal(c)
+	}{tool.ID, tool.Name, tool.Description, tool.InputSchema, tool.Annotations})
 	if err != nil {
 		return ""
 	}
@@ -85,9 +79,8 @@ type ToolRegistrar interface {
 // ModuleToolRegistry implements [ToolRegistrar] against the host's
 // *mcp.Server and answers the call gate for module tools.
 type ModuleToolRegistry struct {
-	server *mcp.Server
-	sup    *ProcessModuleSupervisor
-
+	server   *mcp.Server
+	sup      *ProcessModuleSupervisor
 	opMu     sync.Mutex
 	mu       sync.Mutex
 	byModule map[string]map[string]struct{}
@@ -99,10 +92,8 @@ type ModuleToolRegistry struct {
 // unavailable.
 func NewModuleToolRegistry(server *mcp.Server, sup *ProcessModuleSupervisor) *ModuleToolRegistry {
 	return &ModuleToolRegistry{
-		server:   server,
-		sup:      sup,
-		byModule: make(map[string]map[string]struct{}),
-		owner:    make(map[string]string),
+		server: server, sup: sup,
+		byModule: make(map[string]map[string]struct{}), owner: make(map[string]string),
 	}
 }
 
@@ -124,8 +115,7 @@ func (r *ModuleToolRegistry) GateForModule(moduleName string) error {
 	if sl == nil {
 		return errors.New("processmodule: module not registered")
 	}
-	snap := sl.snapshot()
-	if !snap.enabled {
+	if !sl.snapshot().enabled {
 		return errors.New("processmodule: module disabled")
 	}
 	return nil
@@ -145,7 +135,6 @@ func (r *ModuleToolRegistry) RegisterTools(moduleName string, tools []moduleprot
 	}
 	r.opMu.Lock()
 	defer r.opMu.Unlock()
-
 	toInstall, err := r.planToolInstall(moduleName, tools)
 	if err != nil {
 		return err
@@ -185,20 +174,15 @@ func (r *ModuleToolRegistry) planToolInstall(moduleName string, tools []modulepr
 }
 
 func (r *ModuleToolRegistry) installTool(moduleName string, p pendingModuleTool) error {
-	schema := decodeModuleToolSchema(p.tool.InputSchema)
-	h := r.newToolHandler(moduleName, p.tool.ID)
 	var opts []mcp.ToolOption
 	if a := p.tool.Annotations; a != nil {
 		opts = append(opts, mcp.WithAnnotations(mcp.Annotations{
-			Title:           a.Title,
-			ReadOnlyHint:    a.ReadOnlyHint,
-			DestructiveHint: a.DestructiveHint,
-			IdempotentHint:  a.IdempotentHint,
-			OpenWorldHint:   a.OpenWorldHint,
+			Title: a.Title, ReadOnlyHint: a.ReadOnlyHint, DestructiveHint: a.DestructiveHint,
+			IdempotentHint: a.IdempotentHint, OpenWorldHint: a.OpenWorldHint,
 		}))
 	}
 	if r.server != nil {
-		if err := r.server.RegisterTool(p.namespaced, p.tool.Description, schema, h, opts...); err != nil {
+		if err := r.server.RegisterTool(p.namespaced, p.tool.Description, decodeModuleToolSchema(p.tool.InputSchema), r.newToolHandler(moduleName, p.tool.ID), opts...); err != nil {
 			return fmt.Errorf("processmodule: register tool %q: %w", p.namespaced, err)
 		}
 	}
@@ -216,18 +200,13 @@ func (r *ModuleToolRegistry) UnregisterTools(moduleName string) error {
 	r.opMu.Lock()
 	defer r.opMu.Unlock()
 	r.mu.Lock()
-	names := make([]string, 0, len(r.byModule[moduleName]))
-	for ns := range r.byModule[moduleName] {
-		names = append(names, ns)
-	}
+	names := slices.Collect(maps.Keys(r.byModule[moduleName]))
 	r.mu.Unlock()
-
 	if r.server != nil {
 		for _, ns := range names {
 			r.server.UnregisterTool(ns)
 		}
 	}
-
 	r.mu.Lock()
 	tracked := r.byModule[moduleName]
 	for _, ns := range names {
@@ -243,9 +222,10 @@ func (r *ModuleToolRegistry) UnregisterTools(moduleName string) error {
 	return nil
 }
 
-var _ ToolRegistrar = (*ModuleToolRegistry)(nil)
-
-var moduleToolCallID atomic.Uint64
+var (
+	_                ToolRegistrar = (*ModuleToolRegistry)(nil)
+	moduleToolCallID atomic.Uint64
+)
 
 func (r *ModuleToolRegistry) newToolHandler(moduleName, toolID string) mcp.ToolHandler {
 	return func(ctx context.Context, params map[string]any) (any, error) {
@@ -253,13 +233,10 @@ func (r *ModuleToolRegistry) newToolHandler(moduleName, toolID string) mcp.ToolH
 			return nil, errModuleToolUnavailable
 		}
 		raw, err := r.sup.dispatchToolCall(ctx, moduleName, toolID, params)
-		if err != nil {
-			if errors.Is(err, ErrModuleToolNotReady) {
-				return nil, errModuleToolUnavailable
-			}
-			return nil, err
+		if errors.Is(err, ErrModuleToolNotReady) {
+			return nil, errModuleToolUnavailable
 		}
-		return raw, nil
+		return raw, err
 	}
 }
 
@@ -279,11 +256,8 @@ func validModuleToolAnnotations(a *moduleproto.ToolAnnotations) error {
 }
 
 func decodeModuleToolSchema(raw json.RawMessage) map[string]any {
-	if len(raw) == 0 {
-		return map[string]any{}
-	}
 	var schema map[string]any
-	if err := jsonexact.Unmarshal(raw, &schema); err != nil {
+	if len(raw) == 0 || jsonexact.Unmarshal(raw, &schema) != nil {
 		return map[string]any{}
 	}
 	return schema
@@ -305,10 +279,8 @@ func (s *ProcessModuleSupervisor) dispatchToolCall(ctx context.Context, moduleNa
 	if peer == nil {
 		return nil, ErrModuleToolNotReady
 	}
-
-	callID := moduleToolCallID.Add(1)
 	mintReq := requestFromToolCtx(withDelegationModule(ctx, moduleName))
-	handle, release, err := s.mintDelegationSafely(mintReq, callID)
+	handle, release, err := s.mintDelegationSafely(mintReq, moduleToolCallID.Add(1))
 	if err != nil {
 		return nil, err
 	}
@@ -320,15 +292,9 @@ func (s *ProcessModuleSupervisor) dispatchToolCall(ctx context.Context, moduleNa
 	deadline := time.Now().Add(sl.callDeadline())
 	callCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-
 	raw, err := peer.CallWithID(callCtx, moduleproto.MethodToolCall, moduleproto.ToolCallParams{
-		ToolID:         toolID,
-		Arguments:      args,
-		Caller:         callerFromCtx(ctx, handle),
-		DeadlineUnixMs: deadline.UnixMilli(),
-	}, func(frameID uint64) {
-		go s.watchCancel(peer, frameID, callCtx)
-	})
+		ToolID: toolID, Arguments: args, Caller: callerFromCtx(ctx, handle), DeadlineUnixMs: deadline.UnixMilli(),
+	}, func(frameID uint64) { go s.watchCancel(peer, frameID, callCtx) })
 	if err != nil {
 		return nil, err
 	}
@@ -339,15 +305,19 @@ func (s *ProcessModuleSupervisor) dispatchToolCall(ctx context.Context, moduleNa
 	return res.Result, nil
 }
 
-func (s *ProcessModuleSupervisor) mintDelegationSafely(r *http.Request, callID uint64) (handle string, release func(), err error) {
-	defer func() {
-		if p := recover(); p != nil {
-			handle, release = "", func() {}
-			err = fmt.Errorf("processmodule: broker MintDelegation panic: %v\n%s", textsafe.Recovered(p), debug.Stack())
-		}
-	}()
-	handle, release = s.broker.MintDelegation(r, callID)
-	return handle, release, nil
+func (s *ProcessModuleSupervisor) mintDelegationSafely(r *http.Request, callID uint64) (string, func(), error) {
+	type minted struct {
+		handle  string
+		release func()
+	}
+	m, err := callSafely("processmodule: broker MintDelegation", func() (minted, error) {
+		h, rel := s.broker.MintDelegation(r, callID)
+		return minted{h, rel}, nil
+	})
+	if err != nil {
+		return "", func() {}, err
+	}
+	return m.handle, m.release, nil
 }
 
 func (s *ProcessModuleSupervisor) releaseDelegationSafely(release func()) {
@@ -356,12 +326,7 @@ func (s *ProcessModuleSupervisor) releaseDelegationSafely(release func()) {
 }
 
 func requestFromToolCtx(ctx context.Context) *http.Request {
-	r := &http.Request{
-		Method: http.MethodPost,
-		URL:    &url.URL{Path: "/"},
-		Header: map[string][]string{},
-	}
-	return r.WithContext(ctx)
+	return (&http.Request{Method: http.MethodPost, URL: &url.URL{Path: "/"}, Header: map[string][]string{}}).WithContext(ctx)
 }
 
 func callerFromCtx(ctx context.Context, handle string) moduleproto.Caller {

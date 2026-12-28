@@ -63,15 +63,7 @@ func (a *App) registerContractDevTools() error {
 				"entities, ai, meta). Runs the same analyzers as `gofastr verify`, minus its " +
 				"`go vet` stage: the dev loop's rebuild already reports compile errors. Dev-loop only. " +
 				"Call contracts_explain on any rule ID in the result for the full reasoning.",
-			schema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"capability": map[string]any{
-						"type":        "string",
-						"description": "Optional capability filter; omit to run every analyzer.",
-					},
-				},
-			},
+			schema:  openToolSchema(nil, map[string]any{"capability": prop("string", "Optional capability filter; omit to run every analyzer.")}),
 			handler: a.toolContractsVerify,
 			hints:   readOnlyToolHints(),
 		},
@@ -82,23 +74,9 @@ func (a *App) registerContractDevTools() error {
 				"single rule on purpose, so the edits stay reviewable. Only rules whose analyzer " +
 				"produces a mechanical edit can be fixed: contracts_explain reports whether a rule " +
 				"is autofixable. WRITES TO DISK. Dev-loop only; commit or stash first.",
-			schema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"rule": map[string]any{
-						"type":        "string",
-						"description": "Rule ID (GOFASTR1002) or slug (routing/colon-path-parameter).",
-					},
-				},
-				"required": []string{"rule"},
-			},
+			schema:  openToolSchema([]string{"rule"}, map[string]any{"rule": prop("string", "Rule ID (GOFASTR1002) or slug (routing/colon-path-parameter).")}),
 			handler: a.toolContractsFix,
-			hints: mcp.WithAnnotations(mcp.Annotations{
-				ReadOnlyHint:    mcp.Bool(false),
-				DestructiveHint: mcp.Bool(true),
-				IdempotentHint:  mcp.Bool(false),
-				OpenWorldHint:   mcp.Bool(false),
-			}),
+			hints:   actingToolHints(true),
 		},
 	}
 	return a.registerBuiltinTools("contract dev tool", tools, mcp.WithDevImplied())

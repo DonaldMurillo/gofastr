@@ -9,7 +9,6 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
-	"github.com/DonaldMurillo/gofastr/framework/migrate"
 )
 
 // RoleSwapper is the UserStore extension required by the admin role editor.
@@ -37,14 +36,10 @@ func (s *EntityUserStore) SwapRoles(ctx context.Context, userID string, previous
 	if !textsafe.Storable(userID) {
 		return false, ErrUserNotFound
 	}
-	q := fmt.Sprintf("SELECT CAST(%s AS TEXT) FROM %s WHERE %s = $1",
-		query.QuoteFolded(s.fieldMap.Roles), query.QuoteFolded(s.table), query.QuoteFolded(s.fieldMap.ID))
-	live, err := s.liveRows(ctx)
+	q, err := s.appendLive(ctx, fmt.Sprintf("SELECT CAST(%s AS TEXT) FROM %s WHERE %s = $1",
+		query.QuoteFolded(s.fieldMap.Roles), s.quoted(), query.QuoteFolded(s.fieldMap.ID)))
 	if err != nil {
 		return false, err
-	}
-	if live != "" {
-		q += " AND " + live
 	}
 	var stored string
 	err = s.db.QueryRowContext(ctx, q, userID).Scan(&stored)
@@ -71,32 +66,20 @@ func roleSet(roles []string) map[string]struct{} {
 func (s *EntityUserStore) writeRoles(ctx context.Context, userID string, roles []string, previous *string) (bool, error) {
 	b, _ := json.Marshal(roles)
 	roleColumn := query.QuoteFolded(s.fieldMap.Roles)
-	q := fmt.Sprintf(
-		"UPDATE %s SET %s = $1 WHERE %s = $2",
-		query.QuoteFolded(s.table),
-		roleColumn,
-		query.QuoteFolded(s.fieldMap.ID),
-	)
-	args := []any{string(b), userID}
-	live, err := s.liveRows(ctx)
+	q, err := s.appendLive(ctx, fmt.Sprintf("UPDATE %s SET %s = $1 WHERE %s = $2",
+		s.quoted(), roleColumn, query.QuoteFolded(s.fieldMap.ID)))
 	if err != nil {
 		return false, err
 	}
-	if live != "" {
-		q += " AND " + live
-	}
+	args := []any{string(b), userID}
 	if previous != nil {
 		collation := `"BINARY"`
-		if s.sqlDialect() == migrate.DialectPostgres {
+		if s.isPostgres() {
 			collation = `"C"`
 		}
 		q += fmt.Sprintf(" AND CAST(%s AS TEXT) COLLATE %s = $3", roleColumn, collation)
 		args = append(args, *previous)
 	}
-	res, err := s.db.ExecContext(ctx, q, args...)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
+	n, err := s.execCount(ctx, q, args...)
 	return n > 0, err
 }

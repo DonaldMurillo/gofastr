@@ -94,9 +94,7 @@ type ViewFunc struct {
 	Show   func(ctx context.Context) bool
 }
 
-func asCaller(ctx context.Context) context.Context {
-	return crud.WithoutElevation(ctx)
-}
+func asCaller(ctx context.Context) context.Context { return crud.WithoutElevation(ctx) }
 
 // Tab is an extra record tab; the zero Label shows Key.
 type Tab struct {
@@ -167,11 +165,12 @@ type ActionContext struct {
 	Run string
 }
 
-// InRequestCap is the most records a bulk action runs inside one request.
-const InRequestCap = 100
-
-// EveryMatchCap is the most records an "every match" selection resolves.
-const EveryMatchCap = 10000
+const (
+	// InRequestCap is the most records a bulk action runs inside one request.
+	InRequestCap = 100
+	// EveryMatchCap is the most records an "every match" selection resolves.
+	EveryMatchCap = 10000
+)
 
 // JobRunner runs a bulk action over more than InRequestCap records: its
 // worker calls UI.RunBulkJob with job.ID until it returns nil.
@@ -234,8 +233,7 @@ type BulkStore interface {
 	Claim(ctx context.Context, id, runner string, now, until time.Time) (bool, error)
 	// Pending returns up to limit ids not yet settled, in a stable order.
 	Pending(ctx context.Context, id string, limit int) ([]string, error)
-	// Settle records each id's outcome for the lease holder, else
-	// ErrBulkLeaseLost; a settled id leaves Pending.
+	// Settle records each id's outcome for the lease holder, else ErrBulkLeaseLost; a settled id leaves Pending.
 	Settle(ctx context.Context, id, runner string, outcomes map[string]string) error
 	// Tally counts the job's settled ids by outcome across every Settle.
 	Tally(ctx context.Context, id string) (map[string]int, error)
@@ -248,11 +246,12 @@ type BulkStore interface {
 	Prune(ctx context.Context, before time.Time) (int, error)
 }
 
-// ErrBulkLeaseLost answers a Settle or Finish from a runner that lost the lease.
-var ErrBulkLeaseLost = errors.New("entityui: bulk job lease lost")
-
-// ErrBulkJobBusy is RunBulkJob's answer while another runner holds the lease.
-var ErrBulkJobBusy = errors.New("entityui: bulk job held by another runner")
+var (
+	// ErrBulkLeaseLost answers a Settle or Finish from a runner that lost the lease.
+	ErrBulkLeaseLost = errors.New("entityui: bulk job lease lost")
+	// ErrBulkJobBusy is RunBulkJob's answer while another runner holds the lease.
+	ErrBulkJobBusy = errors.New("entityui: bulk job held by another runner")
+)
 
 // BulkHost is what a Host implements to back bulk actions: the snapshot
 // store and the audit rows. Without it runs stay in the request, unaudited.
@@ -263,10 +262,7 @@ type BulkHost interface {
 	AuditEvent(ctx context.Context, entity, op, recordID string, detail map[string]any) error
 }
 
-func (x Extensions) check(reg entity.Registry) error {
-	if x.FilesURL != "" && (!strings.HasPrefix(x.FilesURL, "/") || strings.HasPrefix(x.FilesURL, "//") || !strings.HasSuffix(x.FilesURL, "/")) {
-		return fmt.Errorf("entityui: FilesURL %q must be a same-origin path that starts and ends with /", x.FilesURL)
-	}
+func (x Extensions) checkKinds() error {
 	for _, name := range slices.Sorted(maps.Keys(x.Kinds)) {
 		k := x.Kinds[name]
 		if !entity.ValidKey(name) {
@@ -276,10 +272,15 @@ func (x Extensions) check(reg entity.Registry) error {
 			return fmt.Errorf("entityui: kind %q has neither Input nor Cell", name)
 		}
 	}
-	for _, e := range reg.AllSorted() {
-		if err := x.checkInputs(e); err != nil {
-			return err
-		}
+	return nil
+}
+
+func (x Extensions) check(reg entity.Registry) error {
+	if x.FilesURL != "" && (!strings.HasPrefix(x.FilesURL, "/") || strings.HasPrefix(x.FilesURL, "//") || !strings.HasSuffix(x.FilesURL, "/")) {
+		return fmt.Errorf("entityui: FilesURL %q must be a same-origin path that starts and ends with /", x.FilesURL)
+	}
+	if err := x.checkKinds(); err != nil {
+		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(x.Entities)) {
 		e, err := reg.Get(name)
@@ -291,6 +292,9 @@ func (x Extensions) check(reg entity.Registry) error {
 		}
 	}
 	for _, e := range reg.AllSorted() {
+		if err := x.checkInputs(e); err != nil {
+			return err
+		}
 		if err := x.checkViews(e); err != nil {
 			return err
 		}
@@ -331,10 +335,7 @@ func (x Extensions) checkViews(e *entity.Entity) error {
 	}
 	ext := x.Entities[e.GetName()]
 	for _, v := range d.Views {
-		if v.Where != "" {
-			continue
-		}
-		if vf, ok := ext.Views[v.Key]; !ok || vf.Filter == nil {
+		if v.Where == "" && ext.Views[v.Key].Filter == nil {
 			return fmt.Errorf("entityui: entity %q view %q has no where and no registered filter func", e.GetName(), v.Key)
 		}
 	}
@@ -350,9 +351,19 @@ func (u *UI) CheckEntity(e *entity.Entity) error {
 	return u.ext.checkViews(e)
 }
 
-func (x Extension) check(e *entity.Entity) error {
-	name := e.GetName()
-	declared := map[string]bool{}
+func checkExtKey(seen map[string]bool, entityName, kind, key string) error {
+	if !entity.ValidKey(key) {
+		return fmt.Errorf("entityui: entity %q: %s key %q is not a key", entityName, kind, key)
+	}
+	if seen[key] {
+		return fmt.Errorf("entityui: entity %q: duplicate %s %q", entityName, kind, key)
+	}
+	seen[key] = true
+	return nil
+}
+
+func (x Extension) checkViews(e *entity.Entity) error {
+	name, declared := e.GetName(), map[string]bool{}
 	if d := e.Config.Display; d != nil {
 		for _, v := range d.Views {
 			declared[v.Key] = true
@@ -366,57 +377,58 @@ func (x Extension) check(e *entity.Entity) error {
 			return fmt.Errorf("entityui: entity %q: view func %q sets neither Filter nor Show", name, key)
 		}
 	}
+	return nil
+}
+
+func (x Extension) check(e *entity.Entity) error {
+	name := e.GetName()
+	if err := x.checkViews(e); err != nil {
+		return err
+	}
 	seen := map[string]bool{}
 	for _, t := range x.Tabs {
-		switch {
-		case !entity.ValidKey(t.Key):
-			return fmt.Errorf("entityui: entity %q: tab key %q is not a key", name, t.Key)
-		case isBuiltinTab(t.Key):
+		if err := checkExtKey(seen, name, "tab", t.Key); err != nil {
+			return err
+		}
+		if isBuiltinTab(t.Key) {
 			return fmt.Errorf("entityui: entity %q: tab key %q is a built-in tab", name, t.Key)
-		case seen[t.Key]:
-			return fmt.Errorf("entityui: entity %q: duplicate tab %q", name, t.Key)
-		case t.Build == nil:
+		}
+		if t.Build == nil {
 			return fmt.Errorf("entityui: entity %q: tab %q has no Build", name, t.Key)
 		}
-		seen[t.Key] = true
 	}
 	seen = map[string]bool{}
 	for _, p := range x.Side {
-		switch {
-		case !entity.ValidKey(p.Key):
-			return fmt.Errorf("entityui: entity %q: side panel key %q is not a key", name, p.Key)
-		case seen[p.Key]:
-			return fmt.Errorf("entityui: entity %q: duplicate side panel %q", name, p.Key)
-		case p.Build == nil:
+		if err := checkExtKey(seen, name, "side panel", p.Key); err != nil {
+			return err
+		}
+		if p.Build == nil {
 			return fmt.Errorf("entityui: entity %q: side panel %q has no Build", name, p.Key)
 		}
-		seen[p.Key] = true
 	}
-	seen = map[string]bool{}
+	return x.checkActions(name)
+}
+
+func (x Extension) checkActions(name string) error {
+	seen := map[string]bool{}
 	for _, a := range x.Actions {
-		_, knownVariant := ui.ParseButtonVariant(string(a.Variant))
-		switch {
-		case !entity.ValidKey(a.Key):
-			return fmt.Errorf("entityui: entity %q: action key %q is not a key", name, a.Key)
-		case seen[a.Key]:
-			return fmt.Errorf("entityui: entity %q: duplicate action %q", name, a.Key)
-		case a.Run == nil:
+		if err := checkExtKey(seen, name, "action", a.Key); err != nil {
+			return err
+		}
+		if a.Run == nil {
 			return fmt.Errorf("entityui: entity %q: action %q has no Run", name, a.Key)
-		case a.Variant != "" && !knownVariant:
+		}
+		if _, known := ui.ParseButtonVariant(string(a.Variant)); a.Variant != "" && !known {
 			return fmt.Errorf("entityui: entity %q: action %q: unknown button variant %q", name, a.Key, a.Variant)
 		}
-		seen[a.Key] = true
 	}
 	return nil
 }
 
 func (x Extensions) clone() Extensions {
-	out := Extensions{Jobs: x.Jobs, FilesURL: x.FilesURL, Kinds: maps.Clone(x.Kinds), Entities: map[string]Extension{}}
+	out := Extensions{Jobs: x.Jobs, FilesURL: x.FilesURL, Kinds: maps.Clone(x.Kinds), Entities: make(map[string]Extension, len(x.Entities))}
 	for k, v := range x.Entities {
-		v.Views = maps.Clone(v.Views)
-		v.Tabs = slices.Clone(v.Tabs)
-		v.Side = slices.Clone(v.Side)
-		v.Actions = slices.Clone(v.Actions)
+		v.Views, v.Tabs, v.Side, v.Actions = maps.Clone(v.Views), slices.Clone(v.Tabs), slices.Clone(v.Side), slices.Clone(v.Actions)
 		out.Entities[k] = v
 	}
 	return out

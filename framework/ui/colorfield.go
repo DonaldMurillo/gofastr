@@ -78,10 +78,7 @@ func ColorField(cfg ColorFieldConfig) render.HTML {
 
 	rootAttrs := html.SafeExtraAttrs(cfg.ExtraAttrs)
 
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 
 	return colorFieldStyle.WrapHTML(headless.Color(headless.ColorProps{
 		Name:        cfg.Name,

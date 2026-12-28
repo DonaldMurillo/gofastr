@@ -22,53 +22,36 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
-// Page is one of the app's own admin pages, drawn in the shell behind the
-// gate.
+// Page is one of the app's own admin pages, drawn in the shell behind the gate.
 type Page struct {
-	// Path is the page's path under the admin, e.g. "/reports"; it may not
-	// take one of the admin's own paths.
+	// Path is the page's path under the admin, e.g. "/reports"; it may not take one of the admin's own paths.
 	Path string
-
 	// Title is the page title, its crumb and its nav and palette label.
 	Title i18n.Phrase
-
-	// TabTitle, when set, names the current view for the browser tab; an empty
-	// answer falls back to Title.
+	// TabTitle, when set, names the current view for the browser tab; an empty answer falls back to Title.
 	TabTitle func(ctx context.Context) string
-
-	// Nav places the page in the sidebar. Nil, or Hide, leaves it out of the
-	// sidebar but not the palette.
+	// Nav places the page in the sidebar. Nil, or Hide, leaves it out of the sidebar but not the palette.
 	Nav *entity.EntityNav
-
-	// Access narrows who sees the page beyond the admin gate; a refused caller
-	// gets 403. Nil admits every admin.
+	// Access narrows who sees the page beyond the admin gate; a refused caller gets 403. Nil admits every admin.
 	Access func(ctx context.Context) bool
-
-	// Build draws the page body with the caller's own context, never the
-	// admin's elevation.
+	// Build draws the page body with the caller's own context, never the admin's elevation.
 	Build func(r *http.Request) (component.Component, error)
-
-	// Part, when set, draws the piece of the page a polled region refreshes,
-	// served alone at PagePartPath.
+	// Part, when set, draws the piece of the page a polled region refreshes, served alone at PagePartPath.
 	Part func(r *http.Request) (component.Component, error)
-
 	// Action, when set, handles POST requests at PageActionPath behind the
 	// admin gate, cross-site check and Access, without admin elevation.
 	Action func(w http.ResponseWriter, r *http.Request)
-
 	// NoCache disables the client router's per-tab screen cache for this page
 	// so every navigation fetches fresh server state.
 	NoCache bool
 }
 
-// PagePartPath is where the admin at prefix serves the Part of the page at
-// pagePath.
+// PagePartPath is where the admin at prefix serves the Part of the page at pagePath.
 func PagePartPath(prefix, pagePath string) string {
 	return strings.TrimRight(prefix, "/") + "/_part" + pagePath
 }
 
-// PageActionPath is where the admin at prefix handles POST actions for the
-// page at pagePath.
+// PageActionPath is where the admin at prefix handles POST actions for the page at pagePath.
 func PageActionPath(prefix, pagePath string) string {
 	return strings.TrimRight(prefix, "/") + "/_action" + pagePath
 }
@@ -77,32 +60,29 @@ func PageActionPath(prefix, pagePath string) string {
 type Card struct {
 	// Key names the card: a lowercase slug, unique among Cards.
 	Key string
-
 	// Title is the card's heading, in the request's language.
 	Title i18n.Phrase
-
 	// Access narrows who sees the card beyond the admin gate; a refused caller
 	// never renders it and receives 403 on its poll route. Nil admits every admin.
 	Access func(ctx context.Context) bool
-
 	// Build draws the card body with the caller's own context.
 	Build func(r *http.Request) (component.Component, error)
-
-	// Poll, when positive, redraws the card on that interval. Zero draws it
-	// once.
+	// Poll, when positive, redraws the card on that interval. Zero draws it once.
 	Poll time.Duration
 }
 
 // Link is an extra sidebar link.
 type Link struct {
+
 	// Group is the nav group key; "" is the default group.
 	Group string
-	// Label is the link's text, in the request's language.
-	Label i18n.Phrase
 	// Href is a same-origin path.
 	Href string
 	// Icon is a registered kit icon name, or "".
 	Icon string
+
+	// Label is the link's text, in the request's language.
+	Label i18n.Phrase
 }
 
 func reservedPagePath(p string) bool {
@@ -152,24 +132,22 @@ func (b *Battery) mountPages(group *appui.ScreenGroup) {
 	}
 }
 
+func (b *Battery) allowCallback(ctx context.Context, name string, fn func(context.Context) bool) bool {
+	return fn == nil || b.askPolicy(name, func() bool { return fn(crud.WithoutElevation(ctx)) })
+}
+
 func (b *Battery) pageAllows(ctx context.Context, p Page) bool {
-	if p.Access == nil {
-		return true
-	}
-	return b.askPolicy("Page "+p.Path+" Access", func() bool { return p.Access(crud.WithoutElevation(ctx)) })
+	return b.allowCallback(ctx, "Page "+p.Path+" Access", p.Access)
 }
 
 func (b *Battery) cardAllows(ctx context.Context, c Card) bool {
-	if c.Access == nil {
-		return true
-	}
-	return b.askPolicy("Card "+c.Key+" Access", func() bool { return c.Access(crud.WithoutElevation(ctx)) })
+	return b.allowCallback(ctx, "Card "+c.Key+" Access", c.Access)
 }
 
 func (b *Battery) buildSlot(ctx context.Context, slot string, build func(*http.Request) (component.Component, error)) (out render.HTML) {
 	failed := func(reason string) render.HTML {
 		b.logger().Error("admin: app slot failed", "slot", slot, "reason", reason)
-		return ui.Callout(ui.CalloutConfig{Variant: ui.StatusDanger}, render.Text(i18nui.AdminFailed.Text(ctx)))
+		return callout(ui.StatusDanger, i18nui.AdminFailed.Text(ctx))
 	}
 	ctx = browserzone.With(crud.WithoutElevation(ctx), b.cfg.Time)
 	r := appui.RequestFromContext(ctx)
@@ -177,7 +155,7 @@ func (b *Battery) buildSlot(ctx context.Context, slot string, build func(*http.R
 		return failed("no request")
 	}
 	defer func() {
-		if rec := recover(); rec != nil {
+		if recover() != nil {
 			out = failed("panic")
 		}
 	}()
@@ -200,22 +178,23 @@ func (b *Battery) polledSlot(ctx context.Context, slot string, build func(*http.
 	return render.Join(b.buildSlot(ctx, slot, build), browserzone.Follow(ctx))
 }
 
-func (b *Battery) cardPath(key string) string {
-	return b.cfg.PathPrefix + "/_card/" + key
+func (b *Battery) cardPath(key string) string { return b.cfg.PathPrefix + "/_card/" + key }
+
+func (b *Battery) serveSlot(w http.ResponseWriter, r *http.Request, allowed bool, slot string, build func(*http.Request) (component.Component, error)) {
+	ctx := appui.WithRequest(r.Context(), r)
+	if !allowed {
+		w.Header().Set("Cache-Control", "private, no-store")
+		forbid(w, r)
+		return
+	}
+	writePrivateHTML(w, b.polledSlot(ctx, slot, build))
 }
 
 func (b *Battery) mountParts(r *router.Router) {
 	for _, p := range b.cfg.Pages {
 		if p.Part != nil {
 			r.Get(PagePartPath(b.cfg.PathPrefix, p.Path), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				ctx := appui.WithRequest(r.Context(), r)
-				w.Header().Set("Cache-Control", "private, no-store")
-				if !b.pageAllows(ctx, p) {
-					i18n.HTTPError(w, r, http.StatusForbidden, i18n.StatusPhrase(http.StatusForbidden))
-					return
-				}
-				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-				_, _ = w.Write([]byte(b.polledSlot(ctx, "page part "+p.Path, p.Part)))
+				b.serveSlot(w, r, b.pageAllows(appui.WithRequest(r.Context(), r), p), "page part "+p.Path, p.Part)
 			}))
 		}
 		if p.Action != nil {
@@ -223,7 +202,7 @@ func (b *Battery) mountParts(r *router.Router) {
 				ctx := appui.WithRequest(crud.WithoutElevation(r.Context()), r)
 				w.Header().Set("Cache-Control", "private, no-store")
 				if !b.pageAllows(ctx, p) {
-					i18n.HTTPError(w, r, http.StatusForbidden, i18n.StatusPhrase(http.StatusForbidden))
+					forbid(w, r)
 					return
 				}
 				p.Action(w, r.WithContext(browserzone.With(ctx, b.cfg.Time)))
@@ -236,14 +215,7 @@ func (b *Battery) mountCards(r *router.Router) {
 	r.Get(b.cfg.PathPrefix+"/_card/{key}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		for _, c := range b.cfg.Cards {
 			if c.Key == r.PathValue("key") && c.Poll > 0 {
-				ctx := appui.WithRequest(r.Context(), r)
-				w.Header().Set("Cache-Control", "private, no-store")
-				if !b.cardAllows(ctx, c) {
-					i18n.HTTPError(w, r, http.StatusForbidden, i18n.StatusPhrase(http.StatusForbidden))
-					return
-				}
-				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-				_, _ = w.Write([]byte(b.polledSlot(ctx, "card "+c.Key, c.Build)))
+				b.serveSlot(w, r, b.cardAllows(appui.WithRequest(r.Context(), r), c), "card "+c.Key, c.Build)
 				return
 			}
 		}

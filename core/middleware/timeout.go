@@ -32,41 +32,38 @@ type timeoutPreFlateSeg struct {
 }
 
 type timeoutWriter struct {
-	w http.ResponseWriter
-
-	mu          sync.Mutex
-	h           http.Header
-	body        *bytes.Buffer
-	pregz       []timeoutPreFlateSeg
-	wroteHeader bool
-	code        int
-	streaming   bool
-	hijacking   bool
-	hijackDone  *sync.Cond
-	timedOut    bool
-	returned    bool
+	w                                                     http.ResponseWriter
+	mu                                                    sync.Mutex
+	h                                                     http.Header
+	body                                                  *bytes.Buffer
+	pregz                                                 []timeoutPreFlateSeg
+	code                                                  int
+	wroteHeader, streaming, hijacking, timedOut, returned bool
+	hijackDone                                            *sync.Cond
 }
 
-var timeoutBodies = sync.Pool{New: func() any { return new(bytes.Buffer) }}
+const (
+	maxPooledBody         = 1 << 20
+	maxIdleTimeoutWorkers = 12
+	timeoutWorkerIdleTTL  = 500 * time.Millisecond
+)
 
-const maxPooledBody = 1 << 20
-
-var errWriteAfterReturn = errors.New("timeout middleware: write after the handler returned")
+var (
+	timeoutBodies       = sync.Pool{New: func() any { return new(bytes.Buffer) }}
+	errWriteAfterReturn = errors.New("timeout middleware: write after the handler returned")
+	timeoutWorkCh       = make(chan *timeoutRun)
+	timeoutIdleWorkers  atomic.Int32
+	timeoutTimers       sync.Pool
+)
 
 func newTimeoutWriter(w http.ResponseWriter) *timeoutWriter {
-	return &timeoutWriter{
-		w:    w,
-		h:    w.Header().Clone(),
-		body: timeoutBodies.Get().(*bytes.Buffer),
-		code: http.StatusOK,
-	}
+	return &timeoutWriter{w: w, h: w.Header().Clone(), body: timeoutBodies.Get().(*bytes.Buffer), code: http.StatusOK}
 }
 
 func (tw *timeoutWriter) release() {
 	tw.mu.Lock()
 	tw.freeBodyLocked()
-	tw.pregz = nil
-	tw.returned = true
+	tw.pregz, tw.returned = nil, true
 	tw.mu.Unlock()
 }
 
@@ -79,90 +76,65 @@ func (tw *timeoutWriter) freeBodyLocked() {
 	}
 }
 
-func poolableBody(b *bytes.Buffer) bool { return b.Cap() <= maxPooledBody }
-
-func (tw *timeoutWriter) Header() http.Header { return tw.h }
-
+func poolableBody(b *bytes.Buffer) bool               { return b.Cap() <= maxPooledBody }
+func (tw *timeoutWriter) Header() http.Header         { return tw.h }
 func (tw *timeoutWriter) Unwrap() http.ResponseWriter { return tw.w }
+
+func (tw *timeoutWriter) checkOpenLocked() error {
+	if tw.timedOut {
+		return http.ErrHandlerTimeout
+	}
+	if tw.returned {
+		return errWriteAfterReturn
+	}
+	return nil
+}
 
 func (tw *timeoutWriter) WriteHeader(code int) {
 	tw.mu.Lock()
 	defer tw.mu.Unlock()
-	if tw.timedOut || tw.returned || tw.wroteHeader {
+	if tw.timedOut || tw.returned || tw.wroteHeader || (code >= 100 && code < 200 && code != http.StatusSwitchingProtocols) {
 		return
 	}
-	if code >= 100 && code < 200 && code != http.StatusSwitchingProtocols {
-		return
-	}
-	tw.wroteHeader = true
-	tw.code = code
+	tw.wroteHeader, tw.code = true, code
 	if tw.streaming {
 		tw.copyHeadersToUnderlyingLocked()
 		tw.w.WriteHeader(code)
 	}
 }
 
-func (tw *timeoutWriter) Write(p []byte) (int, error) {
+func (tw *timeoutWriter) writeGuarded(streamFn, bufFn func() (int, error)) (int, error) {
 	tw.mu.Lock()
 	defer tw.mu.Unlock()
-	if tw.timedOut {
-		return 0, http.ErrHandlerTimeout
+	if err := tw.checkOpenLocked(); err != nil {
+		return 0, err
 	}
-	if tw.returned {
-		return 0, errWriteAfterReturn
-	}
-	if !tw.wroteHeader {
-		tw.wroteHeader = true
-	}
+	tw.wroteHeader = true
 	if tw.streaming {
-		return tw.w.Write(p)
+		return streamFn()
 	}
-	return tw.body.Write(p)
+	return bufFn()
+}
+
+func (tw *timeoutWriter) Write(p []byte) (int, error) {
+	return tw.writeGuarded(func() (int, error) { return tw.w.Write(p) }, func() (int, error) { return tw.body.Write(p) })
 }
 
 func (tw *timeoutWriter) WriteString(s string) (int, error) {
-	tw.mu.Lock()
-	defer tw.mu.Unlock()
-	if tw.timedOut {
-		return 0, http.ErrHandlerTimeout
-	}
-	if tw.returned {
-		return 0, errWriteAfterReturn
-	}
-	if !tw.wroteHeader {
-		tw.wroteHeader = true
-	}
-	if tw.streaming {
-		return io.WriteString(tw.w, s)
-	}
-	return tw.body.WriteString(s)
+	return tw.writeGuarded(func() (int, error) { return io.WriteString(tw.w, s) }, func() (int, error) { return tw.body.WriteString(s) })
 }
 
 func (tw *timeoutWriter) WritePrecompressedDeflate(flateBytes []byte, rawCRC uint32, raw string) (int, error) {
-	tw.mu.Lock()
-	defer tw.mu.Unlock()
-	if tw.timedOut {
-		return 0, http.ErrHandlerTimeout
-	}
-	if tw.returned {
-		return 0, errWriteAfterReturn
-	}
-	if !tw.wroteHeader {
-		tw.wroteHeader = true
-	}
-	if tw.streaming {
-		return writePreFlateOrRaw(tw.w, flateBytes, rawCRC, raw)
-	}
-	if len(flateBytes) == 0 {
-		return tw.body.WriteString(raw)
-	}
-	tw.pregz = append(tw.pregz, timeoutPreFlateSeg{
-		offset:     tw.body.Len(),
-		flateBytes: flateBytes,
-		rawCRC:     rawCRC,
-		raw:        raw,
-	})
-	return len(raw), nil
+	return tw.writeGuarded(
+		func() (int, error) { return writePreFlateOrRaw(tw.w, flateBytes, rawCRC, raw) },
+		func() (int, error) {
+			if len(flateBytes) == 0 {
+				return tw.body.WriteString(raw)
+			}
+			tw.pregz = append(tw.pregz, timeoutPreFlateSeg{tw.body.Len(), flateBytes, rawCRC, raw})
+			return len(raw), nil
+		},
+	)
 }
 
 func writePreFlateOrRaw(w http.ResponseWriter, flateBytes []byte, rawCRC uint32, raw string) (int, error) {
@@ -177,11 +149,8 @@ func (tw *timeoutWriter) Flush() { _ = tw.FlushError() }
 func (tw *timeoutWriter) FlushError() error {
 	tw.mu.Lock()
 	defer tw.mu.Unlock()
-	if tw.timedOut {
-		return http.ErrHandlerTimeout
-	}
-	if tw.returned {
-		return errWriteAfterReturn
+	if err := tw.checkOpenLocked(); err != nil {
+		return err
 	}
 	if !tw.streaming {
 		tw.streaming = true
@@ -262,8 +231,7 @@ func (tw *timeoutWriter) commitSegmentsLocked() error {
 	if tw.body != nil {
 		rawBuf = tw.body.Bytes()
 	}
-	pos := 0
-	var writeErr error
+	pos, writeErr := 0, error(nil)
 	for _, seg := range tw.pregz {
 		if seg.offset > pos {
 			if _, err := tw.w.Write(rawBuf[pos:seg.offset]); err != nil {
@@ -319,7 +287,6 @@ type handlerPanic struct {
 }
 
 func (p handlerPanic) Error() string { return textsafe.Recovered(p.v) }
-
 func (p handlerPanic) Unwrap() error { e, _ := p.v.(error); return e }
 
 func (tw *timeoutWriter) reraise(v any, stack []byte) any {
@@ -340,41 +307,29 @@ func (tw *timeoutWriter) reraise(v any, stack []byte) any {
 
 type timeoutCtx struct {
 	parent context.Context
-
-	mu   sync.Mutex
-	done chan struct{}
-	err  error
-}
-
-func newTimeoutCtx(parent context.Context) *timeoutCtx {
-	return &timeoutCtx{parent: parent, done: make(chan struct{})}
+	mu     sync.Mutex
+	done   chan struct{}
+	err    error
 }
 
 func (c *timeoutCtx) Deadline() (time.Time, bool) { return time.Time{}, false }
 func (c *timeoutCtx) Done() <-chan struct{}       { return c.done }
 func (c *timeoutCtx) Value(key any) any           { return c.parent.Value(key) }
-
-func (c *timeoutCtx) Err() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.err
-}
+func (c *timeoutCtx) Err() error                  { c.mu.Lock(); defer c.mu.Unlock(); return c.err }
 
 func (c *timeoutCtx) cancel(err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.err != nil {
-		return
+	if c.err == nil {
+		c.err = err
+		close(c.done)
 	}
-	c.err = err
-	close(c.done)
 }
 
 // RouteTimeout is the router's per-route timeout for a request: Budget > 0 replaces the Timeout duration, Budget <= 0 exempts the request; Method and Pattern name the route in the timeout log.
 type RouteTimeout struct {
-	Method  string
-	Pattern string
-	Budget  time.Duration
+	Method, Pattern string
+	Budget          time.Duration
 }
 
 type routeTimeoutKey struct{}
@@ -400,109 +355,11 @@ func handlerAlreadyFinished(done <-chan struct{}) bool {
 }
 
 func handlerBeatTheDeadline(done <-chan struct{}, finishedAt *time.Time, deadline time.Time) bool {
-	select {
-	case <-done:
-		return finishedAt.Before(deadline)
-	default:
-		return false
-	}
-}
-
-const (
-	maxIdleTimeoutWorkers = 12
-	timeoutWorkerIdleTTL  = 500 * time.Millisecond
-)
-
-type timeoutJob struct {
-	next       http.Handler
-	tw         *timeoutWriter
-	r          *http.Request
-	ctx        *timeoutCtx
-	done       chan struct{}
-	childPanic *any
-	childStack *[]byte
-	finishedAt *time.Time
-}
-
-var (
-	timeoutWorkCh      = make(chan timeoutJob)
-	timeoutIdleWorkers atomic.Int32
-)
-
-func dispatchTimeoutJob(job timeoutJob) {
-	select {
-	case timeoutWorkCh <- job:
-	default:
-		go timeoutWorkerLoop(job)
-	}
-}
-
-func timeoutWorkerLoop(job timeoutJob) {
-	runTimeoutJob(job)
-	if timeoutIdleWorkers.Add(1) > maxIdleTimeoutWorkers {
-		timeoutIdleWorkers.Add(-1)
-		return
-	}
-	timer := time.NewTimer(timeoutWorkerIdleTTL)
-	defer timer.Stop()
-	for {
-		select {
-		case nextJob := <-timeoutWorkCh:
-			timeoutIdleWorkers.Add(-1)
-			timer.Stop()
-			runTimeoutJob(nextJob)
-			if timeoutIdleWorkers.Add(1) > maxIdleTimeoutWorkers {
-				timeoutIdleWorkers.Add(-1)
-				return
-			}
-			timer.Reset(timeoutWorkerIdleTTL)
-		case <-timer.C:
-			timeoutIdleWorkers.Add(-1)
-			return
-		}
-	}
-}
-
-func runTimeoutJob(job timeoutJob) {
-	defer func() {
-		if v := recover(); v != nil {
-			*job.childPanic = v
-			if v != http.ErrAbortHandler {
-				*job.childStack = debug.Stack()
-			}
-		}
-		*job.finishedAt = time.Now()
-		close(job.done)
-	}()
-	job.next.ServeHTTP(job.tw, job.r.WithContext(job.ctx))
-}
-
-// Timeout returns middleware that answers 504 when the handler has not finished within d (or the route's RouteTimeout); zero or less means no deadline, and a response that flushed or hijacked is no longer bound by it.
-func Timeout(d time.Duration) Middleware {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			effective, rt, hasRoute := resolveTimeoutBudget(r.Context(), d)
-			if effective <= 0 {
-				next.ServeHTTP(w, r)
-				return
-			}
-			serveWithTimeout(next, w, r, effective, rt, hasRoute)
-		})
-	}
-}
-
-func resolveTimeoutBudget(ctx context.Context, d time.Duration) (time.Duration, RouteTimeout, bool) {
-	rt, hasRoute := RouteTimeoutFromContext(ctx)
-	if hasRoute {
-		if rt.Budget <= 0 {
-			return 0, rt, true
-		}
-		return rt.Budget, rt, true
-	}
-	return d, RouteTimeout{}, false
+	return handlerAlreadyFinished(done) && finishedAt.Before(deadline)
 }
 
 type timeoutRun struct {
+	next       http.Handler
 	w          http.ResponseWriter
 	r          *http.Request
 	tw         *timeoutWriter
@@ -513,7 +370,65 @@ type timeoutRun struct {
 	finishedAt time.Time
 }
 
-var timeoutTimers sync.Pool
+func timeoutWorkerLoop(run *timeoutRun) {
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
+	for {
+		run.exec()
+		if timeoutIdleWorkers.Add(1) > maxIdleTimeoutWorkers {
+			timeoutIdleWorkers.Add(-1)
+			return
+		}
+		if timer == nil {
+			timer = time.NewTimer(timeoutWorkerIdleTTL)
+		} else {
+			timer.Reset(timeoutWorkerIdleTTL)
+		}
+		select {
+		case run = <-timeoutWorkCh:
+			timeoutIdleWorkers.Add(-1)
+			timer.Stop()
+		case <-timer.C:
+			timeoutIdleWorkers.Add(-1)
+			return
+		}
+	}
+}
+
+func (tr *timeoutRun) exec() {
+	defer func() {
+		if v := recover(); v != nil {
+			tr.childPanic = v
+			if v != http.ErrAbortHandler {
+				tr.childStack = debug.Stack()
+			}
+		}
+		tr.finishedAt = time.Now()
+		close(tr.done)
+	}()
+	tr.next.ServeHTTP(tr.tw, tr.r.WithContext(tr.ctx))
+}
+
+// Timeout returns middleware that answers 504 when the handler has not finished within d (or the route's RouteTimeout); zero or less means no deadline, and a response that flushed or hijacked is no longer bound by it.
+func Timeout(d time.Duration) Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			effective, rt, hasRoute := d, RouteTimeout{}, false
+			if rrt, ok := RouteTimeoutFromContext(r.Context()); ok {
+				effective, rt, hasRoute = max(rrt.Budget, 0), rrt, true
+			}
+			if effective <= 0 {
+				next.ServeHTTP(w, r)
+				return
+			}
+			serveWithTimeout(next, w, r, effective, rt, hasRoute)
+		})
+	}
+}
 
 func borrowTimeoutTimer(d time.Duration) *time.Timer {
 	if v := timeoutTimers.Get(); v != nil {
@@ -530,35 +445,19 @@ func returnTimeoutTimer(t *time.Timer) {
 }
 
 func serveWithTimeout(next http.Handler, w http.ResponseWriter, r *http.Request, effective time.Duration, rt RouteTimeout, hasRoute bool) {
-	ctx := newTimeoutCtx(r.Context())
+	ctx := &timeoutCtx{parent: r.Context(), done: make(chan struct{})}
 	defer ctx.cancel(context.Canceled)
-	stop := context.AfterFunc(r.Context(), func() {
-		ctx.cancel(r.Context().Err())
-	})
-	defer stop()
-
+	defer context.AfterFunc(r.Context(), func() { ctx.cancel(r.Context().Err()) })()
 	deadline := time.Now().Add(effective)
 	timer := borrowTimeoutTimer(effective)
 	defer returnTimeoutTimer(timer)
 
-	run := &timeoutRun{
-		w:    w,
-		r:    r,
-		tw:   newTimeoutWriter(w),
-		ctx:  ctx,
-		done: make(chan struct{}),
+	run := &timeoutRun{next: next, w: w, r: r, tw: newTimeoutWriter(w), ctx: ctx, done: make(chan struct{})}
+	select {
+	case timeoutWorkCh <- run:
+	default:
+		go timeoutWorkerLoop(run)
 	}
-	dispatchTimeoutJob(timeoutJob{
-		next:       next,
-		tw:         run.tw,
-		r:          r,
-		ctx:        ctx,
-		done:       run.done,
-		childPanic: &run.childPanic,
-		childStack: &run.childStack,
-		finishedAt: &run.finishedAt,
-	})
-
 	select {
 	case <-run.done:
 		run.finishCompleted(deadline)
@@ -569,11 +468,15 @@ func serveWithTimeout(next http.Handler, w http.ResponseWriter, r *http.Request,
 	}
 }
 
-func (tr *timeoutRun) finishCompleted(deadline time.Time) {
+func (tr *timeoutRun) reraiseIfPanicked() {
 	if tr.childPanic != nil {
 		tr.tw.release()
 		panic(tr.tw.reraise(tr.childPanic, tr.childStack))
 	}
+}
+
+func (tr *timeoutRun) finishCompleted(deadline time.Time) {
+	tr.reraiseIfPanicked()
 	if !tr.finishedAt.Before(deadline) {
 		tr.abandon(context.DeadlineExceeded)
 		return
@@ -583,55 +486,43 @@ func (tr *timeoutRun) finishCompleted(deadline time.Time) {
 
 func (tr *timeoutRun) handleTimerFired(deadline time.Time, effective time.Duration, rt RouteTimeout, hasRoute bool) {
 	if handlerBeatTheDeadline(tr.done, &tr.finishedAt, deadline) {
-		if tr.childPanic != nil {
-			tr.tw.release()
-			panic(tr.tw.reraise(tr.childPanic, tr.childStack))
-		}
+		tr.reraiseIfPanicked()
 		tr.tw.finish()
 		return
 	}
-	if !tr.abandon(context.DeadlineExceeded) {
-		return
+	if tr.abandon(context.DeadlineExceeded) {
+		attrs := []any{
+			"method", textsafe.Truncate(safeLogMethod(tr.r.Method), maxRecoveryMethodLen),
+			"path", textsafe.Truncate(safeLogPath(tr.r.URL.Path), maxRecoveryPathLen),
+			"timeout", effective,
+		}
+		if hasRoute && rt.Pattern != "" {
+			attrs = append(attrs, "pattern", rt.Pattern)
+		}
+		slog.Warn("request timeout", attrs...)
 	}
-	logRequestTimeout(tr.r, effective, rt, hasRoute)
 }
 
 func (tr *timeoutRun) abandon(cause error) bool {
 	if !tr.tw.expire() {
 		<-tr.done
+		tr.reraiseIfPanicked()
 		tr.tw.release()
-		if tr.childPanic != nil {
-			panic(tr.tw.reraise(tr.childPanic, tr.childStack))
-		}
 		return false
 	}
 	tr.ctx.cancel(cause)
 	i18n.HTTPError(tr.w, tr.r, http.StatusGatewayTimeout, i18n.StatusPhrase(http.StatusGatewayTimeout))
-	go tr.reapAbandoned()
+	go func() {
+		<-tr.done
+		tr.tw.release()
+		if tr.childPanic != nil {
+			slog.Error("panic in timed-out handler",
+				"error", textsafe.Recovered(tr.childPanic),
+				"path", textsafe.Truncate(safeLogPath(tr.r.URL.Path), maxRecoveryPathLen),
+				"method", textsafe.Truncate(safeLogMethod(tr.r.Method), maxRecoveryMethodLen),
+				"stack", textsafe.Truncate(string(tr.childStack), maxRecoveryStackLen),
+			)
+		}
+	}()
 	return true
-}
-
-func (tr *timeoutRun) reapAbandoned() {
-	<-tr.done
-	tr.tw.release()
-	if tr.childPanic != nil {
-		slog.Error("panic in timed-out handler",
-			"error", textsafe.Recovered(tr.childPanic),
-			"path", textsafe.Truncate(safeLogPath(tr.r.URL.Path), maxRecoveryPathLen),
-			"method", textsafe.Truncate(safeLogMethod(tr.r.Method), maxRecoveryMethodLen),
-			"stack", textsafe.Truncate(string(tr.childStack), maxRecoveryStackLen),
-		)
-	}
-}
-
-func logRequestTimeout(r *http.Request, effective time.Duration, rt RouteTimeout, hasRoute bool) {
-	attrs := []any{
-		"method", textsafe.Truncate(safeLogMethod(r.Method), maxRecoveryMethodLen),
-		"path", textsafe.Truncate(safeLogPath(r.URL.Path), maxRecoveryPathLen),
-		"timeout", effective,
-	}
-	if hasRoute && rt.Pattern != "" {
-		attrs = append(attrs, "pattern", rt.Pattern)
-	}
-	slog.Warn("request timeout", attrs...)
 }

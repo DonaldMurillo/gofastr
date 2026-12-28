@@ -1,33 +1,5 @@
 package main
 
-// A dedicated, full-page example of ui.PaneHost used as a real
-// master-detail workspace, the intended use of the primitive, at the
-// scale it's designed for (not a component-card demo).
-//
-// Flow, all without a page navigation:
-//   - The primary pane is a support queue (a list of ticket rows).
-//   - Clicking a row opens the secondary pane AND fires a GET RPC that
-//     returns the ticket's detail HTML, which the runtime swaps into a
-//     data-cui-signal="ws-ticket" (mode=html) region inside that pane.
-//   - "View customer" inside the detail opens the tertiary pane and
-//     loads the customer HTML the same way, a link filling a pane
-//     instead of navigating.
-//   - Below 768px the open side pane collapses to an overlay drawer
-//     (backdrop, focus trap, ESC), handled entirely by the pane-host
-//     runtime module.
-//
-// The ticket pane round-trips through the URL: opening one writes
-// ?pane=secondary:<id>, refreshing or sharing that link renders the pane
-// open and filled from the SERVER (RenderCtx below), and Back closes it.
-// The customer pane deliberately does NOT, its trigger carries no pane
-// key, so it opens without touching the URL. That is the intended split:
-// address the state worth sharing, leave the rest as in-page state.
-//
-// PaneHost owns only the pane lifecycle; the content-fill is the
-// ordinary data-cui-rpc + data-cui-rpc-signal rail (see
-// framework/docs/content/pane-host.md). The GET handlers live in
-// setupServer (main.go) under /__site/workspace/*.
-
 import (
 	"context"
 
@@ -39,38 +11,27 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
-// wsPaneParam is the query parameter the workspace's pane state rides
-// on. Shared by the PaneHost config (which tells the runtime what to
-// write) and RenderCtx (which reads it back for first paint), so the two
-// halves can never disagree.
 const wsPaneParam = "pane"
 
-// wsTicket / wsCustomer are the in-memory demo records. Package-level
-// slices, read both at render time (to build the list) and in the RPC
-// handlers (to look one up by id), the gallery.DemoCompany placement idiom.
 type wsTicket struct {
-	ID, Subject, Requester, Priority, Body, CustomerID string
-	Status                                             ui.StatusVariant
-	StatusLabel                                        string
+	ID, Subject, Requester, Priority, Body, CustomerID, StatusLabel string
+	Status                                                          ui.StatusVariant
 }
 
-type wsCustomer struct {
-	ID, Name, Plan, Note string
-	OpenTickets          string
-}
+type wsCustomer struct{ ID, Name, Plan, Note, OpenTickets string }
 
 var wsTickets = []wsTicket{
-	{ID: "4021", Subject: "SSO login loops back to sign-in", Requester: "dana@northwind.io", Priority: "High", Status: ui.StatusDanger, StatusLabel: "Open", CustomerID: "north", Body: "After the Okta redirect the app bounces straight back to /login. Started this morning; other SSO tenants are unaffected. Suspecting the Sec-Fetch-Site cookie guard."},
-	{ID: "4019", Subject: "CSV export truncates at 10k rows", Requester: "sam@acme.test", Priority: "Normal", Status: ui.StatusWarning, StatusLabel: "Pending", CustomerID: "acme", Body: "The invoices export stops at exactly 10,000 rows with no error. Likely a default page cap on the cursor stream."},
-	{ID: "4008", Subject: "Webhook retries fire twice", Requester: "lee@globex.co", Priority: "Normal", Status: ui.StatusWarning, StatusLabel: "Pending", CustomerID: "globex", Body: "Downstream sees two deliveries per event during a redeploy. Reads like an at-least-once outbox with a consumer that isn't idempotent yet."},
-	{ID: "3990", Subject: "Dark-mode chart labels unreadable", Requester: "dana@northwind.io", Priority: "Low", Status: ui.StatusInfo, StatusLabel: "Triaged", CustomerID: "north", Body: "Axis labels render near-black on the dark surface. A token wired to the wrong --color-* variable, most likely."},
-	{ID: "3971", Subject: "Add SAML group → role mapping", Requester: "sam@acme.test", Priority: "Low", Status: ui.StatusSuccess, StatusLabel: "Shipped", CustomerID: "acme", Body: "Feature request to map IdP groups onto app roles at login. Shipped in the last release; keeping open until the customer confirms."},
+	{"4021", "SSO login loops back to sign-in", "dana@northwind.io", "High", "After the Okta redirect the app bounces straight back to /login. Started this morning; other SSO tenants are unaffected. Suspecting the Sec-Fetch-Site cookie guard.", "north", "Open", ui.StatusDanger},
+	{"4019", "CSV export truncates at 10k rows", "sam@acme.test", "Normal", "The invoices export stops at exactly 10,000 rows with no error. Likely a default page cap on the cursor stream.", "acme", "Pending", ui.StatusWarning},
+	{"4008", "Webhook retries fire twice", "lee@globex.co", "Normal", "Downstream sees two deliveries per event during a redeploy. Reads like an at-least-once outbox with a consumer that isn't idempotent yet.", "globex", "Pending", ui.StatusWarning},
+	{"3990", "Dark-mode chart labels unreadable", "dana@northwind.io", "Low", "Axis labels render near-black on the dark surface. A token wired to the wrong --color-* variable, most likely.", "north", "Triaged", ui.StatusInfo},
+	{"3971", "Add SAML group → role mapping", "sam@acme.test", "Low", "Feature request to map IdP groups onto app roles at login. Shipped in the last release; keeping open until the customer confirms.", "acme", "Shipped", ui.StatusSuccess},
 }
 
 var wsCustomers = map[string]wsCustomer{
-	"north":  {ID: "north", Name: "Northwind Trading", Plan: "Enterprise", OpenTickets: "2 open tickets", Note: "SSO via Okta. Renewal in 3 months. Treat auth issues as priority."},
-	"acme":   {ID: "acme", Name: "Acme Corp", Plan: "Growth", OpenTickets: "2 open tickets", Note: "Heavy export/API user. Sensitive to data-completeness bugs."},
-	"globex": {ID: "globex", Name: "Globex", Plan: "Growth", OpenTickets: "1 open ticket", Note: "Runs its own webhook consumers; cares about delivery semantics."},
+	"north":  {"north", "Northwind Trading", "Enterprise", "SSO via Okta. Renewal in 3 months. Treat auth issues as priority.", "2 open tickets"},
+	"acme":   {"acme", "Acme Corp", "Growth", "Heavy export/API user. Sensitive to data-completeness bugs.", "2 open tickets"},
+	"globex": {"globex", "Globex", "Growth", "Runs its own webhook consumers; cares about delivery semantics.", "1 open ticket"},
 }
 
 func wsTicketByID(id string) (wsTicket, bool) {
@@ -82,126 +43,62 @@ func wsTicketByID(id string) (wsTicket, bool) {
 	return wsTicket{}, false
 }
 
-// WorkspaceScreen renders the /examples/workspace page. It embeds
-// component.ContextOnly so implementing RenderCtx alone satisfies the
-// Component contract (the Render() shim delegates to RenderCtx).
 type WorkspaceScreen struct{ component.ContextOnly }
 
-func (s *WorkspaceScreen) ScreenTitle(ctx context.Context) string { return "Workspace example" }
-func (s *WorkspaceScreen) ScreenDescription(ctx context.Context) string {
+func (*WorkspaceScreen) ScreenTitle(context.Context) string { return "Workspace example" }
+func (*WorkspaceScreen) ScreenDescription(context.Context) string {
 	return "A full-page master-detail workspace built on ui.PaneHost. Click a ticket to load its detail into a pane, no navigation."
 }
-func (s *WorkspaceScreen) ScreenType() app.ScreenType { return app.ScreenPage }
+func (*WorkspaceScreen) ScreenType() app.ScreenType { return app.ScreenPage }
 
-func (s *WorkspaceScreen) RenderCtx(ctx context.Context) render.HTML {
-	// ?pane=secondary:<ticket-id>, the deep link the pane host writes
-	// when a row is clicked. The server owns first paint, so resolve it
-	// here: a shared or refreshed link must arrive with the pane already
-	// open AND already filled, not open-then-flash.
+func (*WorkspaceScreen) RenderCtx(ctx context.Context) render.HTML {
 	slot, key, linked := ui.PaneDeepLink(app.QueryFromContext(ctx), wsPaneParam)
 	openTicket, ticketLinked := wsTicket{}, false
 	if linked && slot == "secondary" {
-		// key is untrusted URL input: look it up, never reflect it. An
-		// unknown id just renders the ordinary empty state.
 		openTicket, ticketLinked = wsTicketByID(key)
 	}
 
-	// Primary pane: the support queue.
-	rows := make([]render.HTML, 0, len(wsTickets))
-	for _, t := range wsTickets {
-		rows = append(rows, workspaceRow(t))
+	rows := make([]render.HTML, len(wsTickets))
+	for i, t := range wsTickets {
+		action := interactive.Get("/__site/workspace/ticket?id=" + t.ID).OnSuccess(interactive.SetSignal("ws-ticket"))
+		open := interactive.PaneKey(ui.Button(ui.ButtonConfig{
+			Label: "#" + t.ID + " " + t.Subject, AriaLabel: "Open ticket " + t.ID + ": " + t.Subject, Variant: ui.ButtonGhost,
+			ExtraAttrs: html.MergeAttrs(html.Attrs{"data-hui-pane-open-control": "secondary"}, action.Attrs()),
+		}), t.ID)
+		rows[i] = ui.Card(ui.CardConfig{Variant: ui.CardRow},
+			ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter, Gap: ui.GapSM}, ui.StatusBadge(ui.StatusBadgeConfig{Label: t.StatusLabel, Variant: t.Status}), open))
 	}
-	primary := ui.Stack(ui.StackConfig{Gap: ui.GapSM},
-		html.Heading(html.HeadingConfig{Level: 2}, render.Text("Support queue")),
-		ui.Stack(ui.StackConfig{Gap: ui.GapXS}, rows...),
-	)
+	primary := ui.Stack(ui.StackConfig{Gap: ui.GapSM}, html.Heading(html.HeadingConfig{Level: 2}, render.Text("Support queue")), ui.Stack(ui.StackConfig{Gap: ui.GapXS}, rows...))
 
-	// Secondary pane: a header + the ticket region. Filled server-side
-	// when the URL names a ticket; otherwise the RPC fills it on click.
-	ticketRegion := ui.EmptyState(ui.EmptyStateConfig{
-		Title:        "Select a ticket",
-		Description:  "Choose a row on the left to load its detail here.",
-		HeadingLevel: 3,
-	})
+	ticketRegion := ui.EmptyState(ui.EmptyStateConfig{Title: "Select a ticket", Description: "Choose a row on the left to load its detail here.", HeadingLevel: 3})
 	if ticketLinked {
 		ticketRegion = renderTicketDetail(openTicket)
 	}
-	secondary := ui.Stack(ui.StackConfig{},
-		paneHeader("Ticket", "secondary"),
-		interactive.BindHTML(render.Tag("div", nil, ticketRegion), "ws-ticket"),
-	)
-
-	// Tertiary pane: the RPC-filled customer region.
-	tertiary := ui.Stack(ui.StackConfig{},
-		paneHeader("Customer", "tertiary"),
-		interactive.BindHTML(render.Tag("div", nil, ui.EmptyState(ui.EmptyStateConfig{
-			Title:        "No customer open",
-			Description:  "Open a ticket, then choose “View customer”.",
-			HeadingLevel: 3,
-		})), "ws-customer"),
-	)
+	secondary := ui.Stack(ui.StackConfig{}, paneHeader("Ticket", "secondary"), interactive.BindHTML(render.Tag("div", nil, ticketRegion), "ws-ticket"))
+	tertiary := ui.Stack(ui.StackConfig{}, paneHeader("Customer", "tertiary"),
+		interactive.BindHTML(render.Tag("div", nil, ui.EmptyState(ui.EmptyStateConfig{Title: "No customer open", Description: "Open a ticket, then choose “View customer”.", HeadingLevel: 3})), "ws-customer"))
 
 	return ui.Stack(ui.StackConfig{Gap: ui.GapLG},
 		ui.PageHeader(ui.PageHeaderConfig{
-			Eyebrow: "Example · Pane host",
-			Title:   "Support workspace",
-			Subtitle: "A master-detail layout on ui.PaneHost. Clicking a ticket loads its detail into the pane beside the list via an RPC without page navigation, and “View customer” fills a third pane the same way. " +
-				"Narrow the window to see the pane become an overlay drawer.",
+			Eyebrow:  "Example · Pane host",
+			Title:    "Support workspace",
+			Subtitle: "A master-detail layout on ui.PaneHost. Clicking a ticket loads its detail into the pane beside the list via an RPC without page navigation, and “View customer” fills a third pane the same way. Narrow the window to see the pane become an overlay drawer.",
 		}),
 		ui.PaneHost(ui.PaneHostConfig{
-			Ctx:            ctx,
-			ID:             "workspace",
-			Primary:        primary,
-			Secondary:      secondary,
-			Tertiary:       tertiary,
-			SecondaryLabel: "Ticket detail",
-			TertiaryLabel:  "Customer detail",
-			DeepLinkParam:  wsPaneParam,
-			SecondaryOpen:  ticketLinked,
+			Ctx: ctx, ID: "workspace", Primary: primary, Secondary: secondary, Tertiary: tertiary,
+			SecondaryLabel: "Ticket detail", TertiaryLabel: "Customer detail", DeepLinkParam: wsPaneParam, SecondaryOpen: ticketLinked,
 		}),
 	)
 }
 
-// workspaceRow is one ticket row: a semantic <button> (not an <a>, so
-// there's no navigation to intercept) after the ticket's status. The
-// button carries two independent delegated behaviors:
-// data-hui-pane-open-control reveals the secondary pane and data-cui-rpc
-// GETs the detail into the ws-ticket signal region. The ticket pane is
-// addressable, so the button carries a pane key: clicking it writes
-// ?pane=secondary:<id>, and Back replays it by re-clicking this same
-// button, which re-runs the RPC and refills the region.
-func workspaceRow(t wsTicket) render.HTML {
-	action := interactive.Get("/__site/workspace/ticket?id=" + t.ID).OnSuccess(interactive.SetSignal("ws-ticket"))
-	open := interactive.PaneKey(ui.Button(ui.ButtonConfig{
-		Label:      "#" + t.ID + " " + t.Subject,
-		AriaLabel:  "Open ticket " + t.ID + ": " + t.Subject,
-		Variant:    ui.ButtonGhost,
-		ExtraAttrs: html.MergeAttrs(html.Attrs{"data-hui-pane-open-control": "secondary"}, action.Attrs()),
-	}), t.ID)
-	return ui.Card(ui.CardConfig{Variant: ui.CardRow},
-		ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter, Gap: ui.GapSM},
-			ui.StatusBadge(ui.StatusBadgeConfig{Label: t.StatusLabel, Variant: t.Status}),
-			open,
-		),
-	)
-}
-
-// paneHeader is the title + Close button strip at the top of a side pane.
 func paneHeader(title, pane string) render.HTML {
 	return ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyBetween, Align: ui.AlignCenter},
 		html.Heading(html.HeadingConfig{Level: 2}, render.Text(title)),
-		interactive.ClosePaneOnClick(ui.Button(ui.ButtonConfig{
-			Label:   "Close",
-			Variant: ui.ButtonGhost,
-		}), pane),
+		interactive.ClosePaneOnClick(ui.Button(ui.ButtonConfig{Label: "Close", Variant: ui.ButtonGhost}), pane),
 	)
 }
 
-// renderTicketDetail builds the HTML fragment the ticket RPC returns. It
-// is rendered to a string and swapped into the secondary pane's signal
-// region as trusted server HTML.
 func renderTicketDetail(t wsTicket) render.HTML {
-	cust := wsCustomers[t.CustomerID]
 	return ui.Stack(ui.StackConfig{},
 		html.Heading(html.HeadingConfig{Level: 3}, render.Text(t.Subject)),
 		ui.DetailList(ui.DetailListConfig{Inline: true, Items: []ui.DetailItem{
@@ -209,26 +106,21 @@ func renderTicketDetail(t wsTicket) render.HTML {
 			{Label: "Status", Value: ui.StatusBadge(ui.StatusBadgeConfig{Label: t.StatusLabel, Variant: t.Status})},
 			{Label: "Priority", Value: render.Text(t.Priority)},
 			{Label: "Requester", Value: render.Text(t.Requester)},
-			{Label: "Customer", Value: render.Text(cust.Name)},
+			{Label: "Customer", Value: render.Text(wsCustomers[t.CustomerID].Name)},
 		}}),
 		html.Paragraph(html.TextConfig{}, render.Text(t.Body)),
 		ui.Cluster(ui.ClusterConfig{}, ui.Button(ui.ButtonConfig{
-			Label:   "View customer",
-			Variant: ui.ButtonSecondary,
+			Label: "View customer", Variant: ui.ButtonSecondary,
 			ExtraAttrs: html.MergeAttrs(html.Attrs{"data-hui-pane-open-control": "tertiary"},
 				interactive.Get("/__site/workspace/customer?id="+t.CustomerID).OnSuccess(interactive.SetSignal("ws-customer")).Attrs()),
 		})),
 	)
 }
 
-// renderCustomerDetail builds the HTML fragment the customer RPC returns.
 func renderCustomerDetail(c wsCustomer) render.HTML {
 	return ui.Stack(ui.StackConfig{},
 		html.Heading(html.HeadingConfig{Level: 3}, render.Text(c.Name)),
-		ui.DetailList(ui.DetailListConfig{Inline: true, Items: []ui.DetailItem{
-			{Label: "Plan", Value: render.Text(c.Plan)},
-			{Label: "Activity", Value: render.Text(c.OpenTickets)},
-		}}),
+		ui.DetailList(ui.DetailListConfig{Inline: true, Items: []ui.DetailItem{{Label: "Plan", Value: render.Text(c.Plan)}, {Label: "Activity", Value: render.Text(c.OpenTickets)}}}),
 		html.Paragraph(html.TextConfig{}, render.Text(c.Note)),
 	)
 }

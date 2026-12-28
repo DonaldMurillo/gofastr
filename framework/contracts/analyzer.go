@@ -109,17 +109,8 @@ type RunOptions struct {
 }
 
 func (o RunOptions) wants(a *Analyzer) bool {
-	if len(o.Analyzers) > 0 {
-		found := false
-		for _, name := range o.Analyzers {
-			if name == a.Name {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return false
-		}
+	if len(o.Analyzers) > 0 && !slices.Contains(o.Analyzers, a.Name) {
+		return false
 	}
 	return len(o.Capabilities) == 0 || slices.ContainsFunc(a.Capabilities(), o.includesCapability)
 }
@@ -156,13 +147,8 @@ func Run(p *Pass, opts RunOptions) (*Report, error) {
 	sup := collectSuppressions(p)
 
 	report := &Report{
-		Root:         p.Root,
-		ConfigPath:   p.Config.Path,
-		Unparsed:     len(p.Unparsed()),
-		Capabilities: opts.Capabilities,
-		Timings:      timings,
-		FailOn:       p.Config.FailOn,
-		Relaxations:  p.Config.Relaxations(),
+		Root: p.Root, ConfigPath: p.Config.Path, Unparsed: len(p.Unparsed()),
+		Capabilities: opts.Capabilities, Timings: timings, FailOn: p.Config.FailOn, Relaxations: p.Config.Relaxations(),
 	}
 	for _, t := range timings {
 		if t.Error != "" {
@@ -177,9 +163,7 @@ func Run(p *Pass, opts RunOptions) (*Report, error) {
 			kept = append(kept, d)
 		}
 	}
-	kept = append(kept, settle.stale(selected)...)
-
-	kept = dedupe(kept)
+	kept = dedupe(append(kept, settle.stale(selected)...))
 	sortDiagnostics(kept)
 	report.Diagnostics = kept
 	report.Duration = time.Since(start)
@@ -244,16 +228,13 @@ func (s settlement) keep(d Diagnostic) (Diagnostic, bool) {
 			return d, false
 		}
 	}
-	d.Slug = rule.Slug
-	d.Capability = rule.Capability
-	d.Severity = sev
+	d.Slug, d.Capability, d.Severity, d.Rule = rule.Slug, rule.Capability, sev, &rule
 	if d.Suggestion == "" {
 		d.Suggestion = rule.Fix
 	}
 	if d.Snippet == "" && d.Line > 0 && !d.RedactSnippet {
 		d.Snippet = s.pass.Line(d.File, d.Line)
 	}
-	d.Rule = &rule
 	return d, true
 }
 
@@ -287,8 +268,7 @@ func (s settlement) stale(selected []*Analyzer) []Diagnostic {
 		if s.waived(d, rule) {
 			continue
 		}
-		d.Slug, d.Capability, d.Severity = rule.Slug, rule.Capability, config.SeverityFor(rule)
-		d.Rule = &rule
+		d.Slug, d.Capability, d.Severity, d.Rule = rule.Slug, rule.Capability, config.SeverityFor(rule), &rule
 		d.Fix = sup.deletion(s.pass)
 		out = append(out, d)
 	}
@@ -306,65 +286,54 @@ func (s settlement) activeRules(selected []*Analyzer) func(Rule) bool {
 	}
 }
 
+type analyzerResult struct {
+	diags  []Diagnostic
+	timing AnalyzerTiming
+}
+
+func runOneAnalyzer(p *Pass, a *Analyzer) (res analyzerResult) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			res = analyzerResult{timing: AnalyzerTiming{Name: a.Name, Error: fmt.Sprintf("panic: %v", rec)}}
+		}
+	}()
+	started := time.Now()
+	diags, err := a.Run(p)
+	dur := time.Since(started)
+	t := AnalyzerTiming{Name: a.Name, Duration: dur, Millis: float64(dur.Microseconds()) / 1000, Diagnostics: len(diags)}
+	if err != nil {
+		t.Error = err.Error()
+	}
+	declared := make(map[string]bool, len(a.Rules))
+	for _, id := range a.Rules {
+		declared[id] = true
+	}
+	filtered := diags[:0]
+	for _, d := range diags {
+		if !declared[d.RuleID] {
+			t.Error = strings.TrimSpace(t.Error + fmt.Sprintf(" emitted undeclared rule %s at %s;", d.RuleID, d.Location()))
+			continue
+		}
+		filtered = append(filtered, d)
+	}
+	return analyzerResult{diags: filtered, timing: t}
+}
+
 func runAll(p *Pass, selected []*Analyzer, parallel int) ([]Diagnostic, []AnalyzerTiming) {
 	if parallel <= 0 {
 		parallel = runtime.GOMAXPROCS(0)
 	}
-	if parallel > len(selected) {
-		parallel = len(selected)
-	}
-	if parallel < 1 {
-		parallel = 1
-	}
-
-	type result struct {
-		idx    int
-		diags  []Diagnostic
-		timing AnalyzerTiming
-	}
-	results := make([]result, len(selected))
+	parallel = max(1, min(parallel, len(selected)))
+	results := make([]analyzerResult, len(selected))
 	sem := make(chan struct{}, parallel)
 	var wg sync.WaitGroup
-
 	for i, a := range selected {
 		wg.Add(1)
 		go func(i int, a *Analyzer) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			defer func() {
-				if rec := recover(); rec != nil {
-					results[i] = result{idx: i, timing: AnalyzerTiming{
-						Name:  a.Name,
-						Error: fmt.Sprintf("panic: %v", rec),
-					}}
-				}
-			}()
-			started := time.Now()
-			diags, err := a.Run(p)
-			t := AnalyzerTiming{
-				Name:        a.Name,
-				Duration:    time.Since(started),
-				Diagnostics: len(diags),
-			}
-			t.Millis = float64(t.Duration.Microseconds()) / 1000
-			if err != nil {
-				t.Error = err.Error()
-			}
-			declared := map[string]bool{}
-			for _, id := range a.Rules {
-				declared[id] = true
-			}
-			filtered := diags[:0]
-			for _, d := range diags {
-				if !declared[d.RuleID] {
-					t.Error = strings.TrimSpace(t.Error + fmt.Sprintf(
-						" emitted undeclared rule %s at %s;", d.RuleID, d.Location()))
-					continue
-				}
-				filtered = append(filtered, d)
-			}
-			results[i] = result{idx: i, diags: filtered, timing: t}
+			results[i] = runOneAnalyzer(p, a)
 		}(i, a)
 	}
 	wg.Wait()

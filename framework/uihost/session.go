@@ -44,20 +44,14 @@ func selfMintedSessionKey() []byte {
 }
 
 // SetSessionKey replaces the session-signing key and drops any previous keys.
-func (ds *UIHost) SetSessionKey(key []byte) {
-	ds.mu.Lock()
-	defer ds.mu.Unlock()
-	ds.sessionKey = key
-	ds.previousSessionKeys = nil
-}
+func (ds *UIHost) SetSessionKey(key []byte) { ds.SetSessionKeys(key) }
 
 // SetSessionKeys signs new tokens with current and still verifies tokens
 // signed by any of previous.
 func (ds *UIHost) SetSessionKeys(current []byte, previous ...[]byte) {
 	ds.mu.Lock()
-	defer ds.mu.Unlock()
-	ds.sessionKey = current
-	ds.previousSessionKeys = previous
+	ds.sessionKey, ds.previousSessionKeys = current, previous
+	ds.mu.Unlock()
 }
 
 func (ds *UIHost) verifySessionToken(token string) (string, bool) {
@@ -65,8 +59,7 @@ func (ds *UIHost) verifySessionToken(token string) (string, bool) {
 		return "", false
 	}
 	ds.mu.RLock()
-	current := ds.sessionKey
-	previous := ds.previousSessionKeys
+	current, previous := ds.sessionKey, ds.previousSessionKeys
 	ds.mu.RUnlock()
 	return sessiontoken.VerifyAny(current, previous, token, time.Now(), sessionMaxAge)
 }
@@ -85,9 +78,10 @@ func (ds *UIHost) CreateSession() *Session {
 	return &Session{ID: id, Created: now, Token: token}
 }
 
-const sessionCookieSecureName = "__Host-gofastr-session"
-
-const sessionCookieDevName = "gofastr-session"
+const (
+	sessionCookieSecureName = "__Host-gofastr-session"
+	sessionCookieDevName    = "gofastr-session"
+)
 
 func requestIsSecure(r *http.Request, trusted clientip.Proxies) bool {
 	return clientip.IsHTTPS(r, trusted)
@@ -98,8 +92,7 @@ func requestIsLoopback(r *http.Request) bool {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
-	host = strings.TrimPrefix(strings.TrimSuffix(host, "]"), "[")
-	switch strings.ToLower(host) {
+	switch strings.ToLower(strings.TrimPrefix(strings.TrimSuffix(host, "]"), "[")) {
 	case "localhost", "127.0.0.1", "::1":
 		return true
 	}
@@ -110,14 +103,17 @@ func useSecureSessionCookie(r *http.Request, trusted clientip.Proxies) bool {
 	return requestIsSecure(r, trusted) || !requestIsLoopback(r)
 }
 
+func sessionCookieName(secure bool) string {
+	if secure {
+		return sessionCookieSecureName
+	}
+	return sessionCookieDevName
+}
+
 var plaintextRemoteWarnOnce sync.Once
 
 func setSessionCookieWith(w http.ResponseWriter, r *http.Request, id string, trusted clientip.Proxies) {
 	secure := useSecureSessionCookie(r, trusted)
-	name := sessionCookieDevName
-	if secure {
-		name = sessionCookieSecureName
-	}
 	if secure && !requestIsSecure(r, trusted) {
 		plaintextRemoteWarnOnce.Do(func() {
 			slog.Default().Warn("uihost: session cookie sent Secure over a plaintext non-loopback origin: browsers will drop it and every session check will 401",
@@ -126,21 +122,13 @@ func setSessionCookieWith(w http.ResponseWriter, r *http.Request, id string, tru
 		})
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name:     name,
-		Value:    id,
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   secure,
-		SameSite: http.SameSiteStrictMode,
+		Name: sessionCookieName(secure), Value: id, Path: "/",
+		HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode,
 	})
 }
 
 func readSessionCookieWith(r *http.Request, trusted clientip.Proxies) string {
-	name := sessionCookieDevName
-	if useSecureSessionCookie(r, trusted) {
-		name = sessionCookieSecureName
-	}
-	if c, err := r.Cookie(name); err == nil && c.Value != "" {
+	if c, err := r.Cookie(sessionCookieName(useSecureSessionCookie(r, trusted))); err == nil && c.Value != "" {
 		return c.Value
 	}
 	return ""

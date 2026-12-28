@@ -14,13 +14,13 @@ import (
 	"go/types"
 	"regexp"
 	"strings"
-	"sync"
+
+	"golang.org/x/tools/go/analysis"
 
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/astx"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/dominance"
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/httpshape"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/logsink"
-	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/pathflow"
-	"golang.org/x/tools/go/analysis"
 )
 
 var Analyzer = &analysis.Analyzer{
@@ -29,118 +29,130 @@ var Analyzer = &analysis.Analyzer{
 	Run:  run,
 }
 
-var scrubName = regexp.MustCompile(`(?i)scrub|sanitiz|escape|quote|redact|encode`)
+var (
+	scrubName     = regexp.MustCompile(`(?i)scrub|sanitiz|escape|quote|redact|encode`)
+	validatorName = regexp.MustCompile(`(?i)valid|allow|permit|accept|match|safe`)
+	stripName     = regexp.MustCompile(`(?i)strip|scrub|sanitiz|remove|drop`)
+	encoderName   = regexp.MustCompile(`(?i)escape|quote|encode`)
+)
 
-func scrubTrusted(name string) bool {
-	return scrubName.MatchString(name)
-}
+func scrubTrusted(name string) bool { return scrubName.MatchString(name) }
 
 func isStdlibNormalizer(pass *analysis.Pass, sel *ast.SelectorExpr) bool {
 	p := astx.PkgPathOf(pass, sel)
 	return p == "path" || p == "path/filepath"
 }
 
-func run(pass *analysis.Pass) (any, error) {
-	decls := map[types.Object]*ast.FuncDecl{}
-	for _, f := range pass.Files {
-		for _, d := range f.Decls {
-			fn, ok := d.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
-			}
-			if obj := pass.TypesInfo.Defs[fn.Name]; obj != nil {
-				decls[obj] = fn
-			}
-		}
-	}
+type passEnv struct {
+	pass     *analysis.Pass
+	decls    map[*types.Func]*ast.FuncDecl
+	carrying map[*types.Named]map[string]bool
+	sinks    []sink
+}
 
-	carrying := carryingStructs(pass, decls)
-	for _, f := range pass.Files {
-		if pathflow.IsTestFile(pass, f) {
-			continue
-		}
+func run(pass *analysis.Pass) (any, error) {
+	env := &passEnv{
+		pass:  pass,
+		decls: astx.FuncDecls(pass),
+		sinks: buildSinks(pass),
+	}
+	env.carrying = env.carryingStructs()
+	for _, f := range astx.ProdFiles(pass) {
 		checkGuardThenScrub(pass, f)
-		for _, d := range f.Decls {
-			switch d := d.(type) {
-			case *ast.FuncDecl:
-				if d.Body != nil {
-					checkBody(pass, decls, carrying, d.Body, nil)
-				}
-			case *ast.GenDecl:
-				for _, spec := range d.Specs {
-					vs, ok := spec.(*ast.ValueSpec)
-					if !ok {
-						continue
-					}
-					for _, val := range vs.Values {
-						if lit, ok := val.(*ast.FuncLit); ok {
-							checkBody(pass, decls, carrying, lit.Body, nil)
-						}
-					}
-				}
-			}
-		}
+		env.checkFileDecls(f)
 	}
 	return nil, nil
 }
 
-func checkBody(pass *analysis.Pass, decls map[types.Object]*ast.FuncDecl, carrying map[*types.Named]map[string]bool, body *ast.BlockStmt, parent *taint) {
-	t := newTaint(pass, decls, carrying, body, parent)
-	guards := testedValues(pass, body, t)
-	for _, stmt := range body.List {
-		walkStmt(pass, decls, carrying, t, guards, stmt)
+func (e *passEnv) checkFileDecls(f *ast.File) {
+	for _, d := range f.Decls {
+		switch d := d.(type) {
+		case *ast.FuncDecl:
+			if d.Body != nil {
+				e.checkBody(d.Body, nil)
+			}
+		case *ast.GenDecl:
+			e.checkGenDeclLits(d)
+		}
 	}
 }
 
-func walkStmt(pass *analysis.Pass, decls map[types.Object]*ast.FuncDecl, carrying map[*types.Named]map[string]bool, t *taint, guards map[types.Object][]guard, stmt ast.Stmt) {
+func (e *passEnv) checkGenDeclLits(d *ast.GenDecl) {
+	for _, spec := range d.Specs {
+		vs, ok := spec.(*ast.ValueSpec)
+		if !ok {
+			continue
+		}
+		for _, val := range vs.Values {
+			if lit, ok := val.(*ast.FuncLit); ok {
+				e.checkBody(lit.Body, nil)
+			}
+		}
+	}
+}
+
+func (e *passEnv) checkBody(body *ast.BlockStmt, parent *taint) {
+	t := e.newTaint(body, parent)
+	guards := testedValues(e.pass, body, t)
+	for _, stmt := range body.List {
+		e.walkStmt(t, guards, stmt)
+	}
+}
+
+func (e *passEnv) walkStmt(t *taint, guards map[types.Object][]guard, stmt ast.Stmt) {
 	ast.Inspect(stmt, func(n ast.Node) bool {
-		switch n := n.(type) {
+		switch x := n.(type) {
 		case *ast.FuncLit:
-			checkBody(pass, decls, carrying, n.Body, t)
+			e.checkBody(x.Body, t)
 			return false
 		case *ast.KeyValueExpr:
-			if id, ok := n.Key.(*ast.Ident); ok && id.Name == "Detail" {
-				checkDetailValue(pass, t, guards, n.Value, n.Pos())
+			if id, ok := x.Key.(*ast.Ident); ok && id.Name == "Detail" {
+				checkDetailValue(e.pass, t, guards, x.Value, x.Pos())
 			}
-			return true
 		case *ast.AssignStmt:
-			for _, lhs := range n.Lhs {
-				if sel, ok := ast.Unparen(lhs).(*ast.SelectorExpr); ok && sel.Sel.Name == "Detail" {
-					checkDetailValue(pass, t, guards, ast.Unparen(n.Rhs[0]), n.Pos())
-				}
-			}
-			return true
+			e.checkDetailAssign(t, guards, x)
 		case *ast.CallExpr:
-			for _, s := range sinks {
-				if !s.matches(t, n) {
-					continue
-				}
-				for _, arg := range s.args(n) {
-					if id, ok := ast.Unparen(arg).(*ast.Ident); ok {
-						if testedAt(guards[pass.TypesInfo.ObjectOf(id)], n.Pos()) {
-							continue
-						}
-					}
-					t.location = s.location || locationHeaderSet(pass, s, n)
-					tainted := t.source(arg)
-					if !tainted && s.seam {
-						tainted = t.sourceSeam(arg)
-					}
-					t.location = false
-					if tainted {
-						pass.Reportf(n.Pos(),
-							"controlbytes: request-derived value reaches %s unscrubbed; C0/DEL bytes forge log lines and header values (scrub or escape at the sink)",
-							s.diagnosticName(pass, n))
-						break
-					}
-				}
-			}
+			e.checkSinkCall(t, guards, x)
 		}
 		return true
 	})
 }
 
-var validatorName = regexp.MustCompile(`(?i)valid|allow|permit|accept|match|safe`)
+func (e *passEnv) checkDetailAssign(t *taint, guards map[types.Object][]guard, as *ast.AssignStmt) {
+	for _, lhs := range as.Lhs {
+		if sel, ok := ast.Unparen(lhs).(*ast.SelectorExpr); ok && sel.Sel.Name == "Detail" {
+			checkDetailValue(e.pass, t, guards, ast.Unparen(as.Rhs[0]), as.Pos())
+		}
+	}
+}
+
+func (e *passEnv) checkSinkCall(t *taint, guards map[types.Object][]guard, call *ast.CallExpr) {
+	for _, s := range e.sinks {
+		if !s.matches(t, call) {
+			continue
+		}
+		if e.sinkArgTainted(t, guards, s, call) {
+			e.pass.Reportf(call.Pos(),
+				"controlbytes: request-derived value reaches %s unscrubbed; C0/DEL bytes forge log lines and header values (scrub or escape at the sink)",
+				s.diagnosticName(e.pass, call))
+		}
+	}
+}
+
+func (e *passEnv) sinkArgTainted(t *taint, guards map[types.Object][]guard, s sink, call *ast.CallExpr) bool {
+	for _, arg := range s.args(call) {
+		if id, ok := ast.Unparen(arg).(*ast.Ident); ok && testedAt(guards[e.pass.TypesInfo.ObjectOf(id)], call.Pos()) {
+			continue
+		}
+		t.location = s.location || locationHeaderSet(e.pass, s, call)
+		tainted := t.source(arg) || (s.seam && t.sourceSeam(arg))
+		t.location = false
+		if tainted {
+			return true
+		}
+	}
+	return false
+}
 
 type guard struct {
 	pos, end token.Pos
@@ -159,48 +171,42 @@ func testedValues(pass *analysis.Pass, body *ast.BlockStmt, provenance *taint) m
 	out := map[types.Object][]guard{}
 	dropped := droppedVerdicts(pass, body)
 	ast.Inspect(body, func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.CallExpr:
-			var name string
-			switch fun := ast.Unparen(n.Fun).(type) {
-			case *ast.Ident:
-				name = fun.Name
-			case *ast.SelectorExpr:
-				name = fun.Sel.Name
-			}
-			if !validatorName.MatchString(name) || dropped[n] {
-				return true
-			}
-			for _, a := range n.Args {
-				if id, ok := ast.Unparen(a).(*ast.Ident); ok {
-					if obj := pass.TypesInfo.ObjectOf(id); obj != nil {
-						out[obj] = append(out[obj], guard{pos: n.Pos()})
-					}
-				}
-			}
-		case *ast.IfStmt:
-			markMembership(out, pass, n.Cond, n.Body.End())
-			markNegatedDenial(out, pass, n)
-		case *ast.SwitchStmt:
-		case *ast.CaseClause:
-			for _, e := range n.List {
-				markMembership(out, pass, e, n.End())
-			}
-		}
+		collectGuards(out, pass, dropped, n)
 		return true
 	})
-	endAt := func(id *ast.Ident) {
-		obj := pass.TypesInfo.ObjectOf(id)
-		if obj == nil {
-			return
+	closeGuardsAtRebinds(pass, body, provenance, out)
+	return out
+}
+
+func collectGuards(out map[types.Object][]guard, pass *analysis.Pass, dropped map[*ast.CallExpr]bool, n ast.Node) {
+	switch x := n.(type) {
+	case *ast.CallExpr:
+		markValidatorArgs(out, pass, dropped, x)
+	case *ast.IfStmt:
+		markMembership(out, pass, x.Cond, x.Body.End())
+		markNegatedDenial(out, pass, x)
+	case *ast.CaseClause:
+		for _, e := range x.List {
+			markMembership(out, pass, e, x.End())
 		}
-		gs := out[obj]
-		for i, g := range gs {
-			if id.Pos() > g.pos && (g.end == 0 || id.Pos() < g.end) {
-				gs[i].end = id.Pos()
+	}
+}
+
+func markValidatorArgs(out map[types.Object][]guard, pass *analysis.Pass, dropped map[*ast.CallExpr]bool, call *ast.CallExpr) {
+	name := astx.CalleeName(ast.Unparen(call.Fun))
+	if !validatorName.MatchString(name) || dropped[call] {
+		return
+	}
+	for _, a := range call.Args {
+		if id, ok := ast.Unparen(a).(*ast.Ident); ok {
+			if obj := pass.TypesInfo.ObjectOf(id); obj != nil {
+				out[obj] = append(out[obj], guard{pos: call.Pos()})
 			}
 		}
 	}
+}
+
+func closeGuardsAtRebinds(pass *analysis.Pass, body *ast.BlockStmt, provenance *taint, out map[types.Object][]guard) {
 	topLevel := map[ast.Stmt]bool{}
 	for _, st := range body.List {
 		topLevel[st] = true
@@ -209,44 +215,71 @@ func testedValues(pass *analysis.Pass, body *ast.BlockStmt, provenance *taint) m
 		if _, ok := n.(*ast.FuncLit); ok {
 			return false
 		}
-		a, ok := n.(*ast.AssignStmt)
-		if !ok || topLevel[a] {
-			return true
-		}
-		for _, lhs := range a.Lhs {
-			if id, ok := lhs.(*ast.Ident); ok && id.Name != "_" && readsRequest(provenance, a.Rhs, pass.TypesInfo.ObjectOf(id)) {
-				endAt(id)
-			}
+		if a, ok := n.(*ast.AssignStmt); ok && !topLevel[a] {
+			closeNestedAssignGuards(pass, provenance, out, a)
 		}
 		return true
 	})
 	for _, st := range body.List {
-		var idents []*ast.Ident
-		switch a := st.(type) {
-		case *ast.AssignStmt:
-			for _, lhs := range a.Lhs {
-				if id, ok := lhs.(*ast.Ident); ok && id.Name != "_" {
-					idents = append(idents, id)
-				}
-			}
-		case *ast.DeclStmt:
-			gd, ok := a.Decl.(*ast.GenDecl)
-			if !ok || gd.Tok != token.VAR {
-				continue
-			}
-			for _, spec := range gd.Specs {
-				if vs, ok := spec.(*ast.ValueSpec); ok {
-					idents = append(idents, vs.Names...)
-				}
-			}
-		default:
-			continue
-		}
-		for _, id := range idents {
-			endAt(id)
+		for _, id := range topLevelBoundIdents(st) {
+			endGuardsAt(pass, out, id)
 		}
 	}
-	return out
+}
+
+func closeNestedAssignGuards(pass *analysis.Pass, provenance *taint, out map[types.Object][]guard, a *ast.AssignStmt) {
+	for _, lhs := range a.Lhs {
+		if id, ok := lhs.(*ast.Ident); ok && id.Name != "_" && readsRequest(provenance, a.Rhs, pass.TypesInfo.ObjectOf(id)) {
+			endGuardsAt(pass, out, id)
+		}
+	}
+}
+
+func topLevelBoundIdents(st ast.Stmt) []*ast.Ident {
+	switch a := st.(type) {
+	case *ast.AssignStmt:
+		return assignLHSIdents(a)
+	case *ast.DeclStmt:
+		return varDeclNames(a)
+	}
+	return nil
+}
+
+func assignLHSIdents(a *ast.AssignStmt) []*ast.Ident {
+	var idents []*ast.Ident
+	for _, lhs := range a.Lhs {
+		if id, ok := lhs.(*ast.Ident); ok && id.Name != "_" {
+			idents = append(idents, id)
+		}
+	}
+	return idents
+}
+
+func varDeclNames(d *ast.DeclStmt) []*ast.Ident {
+	gd, ok := d.Decl.(*ast.GenDecl)
+	if !ok || gd.Tok != token.VAR {
+		return nil
+	}
+	var idents []*ast.Ident
+	for _, spec := range gd.Specs {
+		if vs, ok := spec.(*ast.ValueSpec); ok {
+			idents = append(idents, vs.Names...)
+		}
+	}
+	return idents
+}
+
+func endGuardsAt(pass *analysis.Pass, out map[types.Object][]guard, id *ast.Ident) {
+	obj := pass.TypesInfo.ObjectOf(id)
+	if obj == nil {
+		return
+	}
+	gs := out[obj]
+	for i, g := range gs {
+		if id.Pos() > g.pos && (g.end == 0 || id.Pos() < g.end) {
+			gs[i].end = id.Pos()
+		}
+	}
 }
 
 func readsRequest(provenance *taint, exprs []ast.Expr, self types.Object) bool {
@@ -260,37 +293,12 @@ func readsRequest(provenance *taint, exprs []ast.Expr, self types.Object) bool {
 
 func droppedVerdicts(pass *analysis.Pass, body *ast.BlockStmt) map[*ast.CallExpr]bool {
 	out := map[*ast.CallExpr]bool{}
-	mark := func(e ast.Expr) {
-		c, ok := ast.Unparen(e).(*ast.CallExpr)
-		if !ok {
-			return
-		}
+	for c := range astx.DiscardedCalls(body) {
 		if t, ok := pass.TypesInfo.TypeOf(c).(*types.Tuple); ok && t.Len() == 0 {
-			return
+			continue
 		}
 		out[c] = true
 	}
-	ast.Inspect(body, func(n ast.Node) bool {
-		switch s := n.(type) {
-		case *ast.ExprStmt:
-			mark(s.X)
-		case *ast.GoStmt:
-			mark(s.Call)
-		case *ast.DeferStmt:
-			mark(s.Call)
-		case *ast.AssignStmt:
-			if len(s.Rhs) != 1 {
-				return true
-			}
-			for _, l := range s.Lhs {
-				if id, ok := l.(*ast.Ident); !ok || id.Name != "_" {
-					return true
-				}
-			}
-			mark(s.Rhs[0])
-		}
-		return true
-	})
 	return out
 }
 
@@ -299,66 +307,58 @@ func markMembership(out map[types.Object][]guard, pass *analysis.Pass, cond ast.
 		return
 	}
 	ast.Inspect(cond, func(n ast.Node) bool {
-		idx, ok := n.(*ast.IndexExpr)
-		if !ok {
-			return true
-		}
-		id, ok := idx.Index.(*ast.Ident)
-		if !ok {
-			return true
-		}
-		if t := pass.TypesInfo.TypeOf(idx.X); t != nil {
-			if _, ok := t.Underlying().(*types.Map); ok {
-				if obj := pass.TypesInfo.ObjectOf(id); obj != nil {
-					out[obj] = append(out[obj], guard{pos: idx.Pos(), end: end})
-				}
-			}
+		if idx, ok := n.(*ast.IndexExpr); ok {
+			recordMapIndexGuard(out, pass, idx, end)
 		}
 		return true
 	})
+}
+
+func recordMapIndexGuard(out map[types.Object][]guard, pass *analysis.Pass, idx *ast.IndexExpr, end token.Pos) {
+	id, ok := idx.Index.(*ast.Ident)
+	if !ok {
+		return
+	}
+	if _, isMap := astx.MapUnderlying(pass, idx.X); isMap {
+		if obj := pass.TypesInfo.ObjectOf(id); obj != nil {
+			out[obj] = append(out[obj], guard{pos: idx.Pos(), end: end})
+		}
+	}
 }
 
 func markNegatedDenial(out map[types.Object][]guard, pass *analysis.Pass, ifst *ast.IfStmt) {
 	if ifst.Body == nil || !containsDenialExit(ifst.Body) {
 		return
 	}
-	var idx *ast.IndexExpr
-	cond := ast.Unparen(ifst.Cond)
-	negated := false
-	if u, ok := cond.(*ast.UnaryExpr); ok && u.Op == token.NOT {
-		negated = true
-		cond = ast.Unparen(u.X)
+	u, ok := ast.Unparen(ifst.Cond).(*ast.UnaryExpr)
+	if !ok || u.Op != token.NOT {
+		return
 	}
-	if as, ok := ifst.Init.(*ast.AssignStmt); ok && len(as.Lhs) == 2 && len(as.Rhs) == 1 {
-		if i, ok := ast.Unparen(as.Rhs[0]).(*ast.IndexExpr); ok {
-			if okID, ok := as.Lhs[1].(*ast.Ident); ok && negated {
-				if id, ok := ast.Unparen(cond).(*ast.Ident); ok && pass.TypesInfo.ObjectOf(id) == pass.TypesInfo.ObjectOf(okID) {
-					idx = i
-				}
-			}
-		}
-	}
-	if idx == nil && negated {
-		if i, ok := cond.(*ast.IndexExpr); ok {
-			idx = i
-		}
-	}
+	cond := ast.Unparen(u.X)
+	idx := initMapLookup(pass, ifst.Init, cond)
 	if idx == nil {
-		return
+		idx, _ = cond.(*ast.IndexExpr)
 	}
-	id, ok := idx.Index.(*ast.Ident)
+	if idx != nil {
+		recordMapIndexGuard(out, pass, idx, 0)
+	}
+}
+
+func initMapLookup(pass *analysis.Pass, init ast.Stmt, cond ast.Expr) *ast.IndexExpr {
+	as, ok := init.(*ast.AssignStmt)
+	if !ok || len(as.Lhs) != 2 || len(as.Rhs) != 1 {
+		return nil
+	}
+	idx, ok := ast.Unparen(as.Rhs[0]).(*ast.IndexExpr)
 	if !ok {
-		return
+		return nil
 	}
-	t := pass.TypesInfo.TypeOf(idx.X)
-	if t == nil {
-		return
+	okID, ok1 := as.Lhs[1].(*ast.Ident)
+	id, ok2 := cond.(*ast.Ident)
+	if ok1 && ok2 && pass.TypesInfo.ObjectOf(id) == pass.TypesInfo.ObjectOf(okID) {
+		return idx
 	}
-	if _, isMap := t.Underlying().(*types.Map); isMap {
-		if obj := pass.TypesInfo.ObjectOf(id); obj != nil {
-			out[obj] = append(out[obj], guard{pos: idx.Pos()})
-		}
-	}
+	return nil
 }
 
 func containsDenialExit(body *ast.BlockStmt) bool {
@@ -379,52 +379,49 @@ func containsDenialExit(body *ast.BlockStmt) bool {
 	return found
 }
 
-func carryingStructs(pass *analysis.Pass, decls map[types.Object]*ast.FuncDecl) map[*types.Named]map[string]bool {
+func (e *passEnv) carryingStructs() map[*types.Named]map[string]bool {
 	carrying := map[*types.Named]map[string]bool{}
-	empty := map[*types.Named]map[string]bool{}
-	for _, f := range pass.Files {
-		if pathflow.IsTestFile(pass, f) {
-			continue
-		}
+	for _, f := range astx.ProdFiles(e.pass) {
 		for _, fn := range astx.AllFuncs(f) {
-			t := newTaint(pass, decls, empty, astx.BodyOf(fn), nil)
-			t.carryingPass = true
-			ast.Inspect(astx.BodyOf(fn), func(n ast.Node) bool {
-				lit, ok := n.(*ast.CompositeLit)
-				if !ok {
-					return true
-				}
-				named, ok := pass.TypesInfo.TypeOf(lit).(*types.Named)
-				if !ok {
-					return true
-				}
-				if obj := named.Obj(); obj == nil || obj.Pkg() != pass.Pkg {
-					return true
-				}
-				if _, isStruct := named.Underlying().(*types.Struct); !isStruct {
-					return true
-				}
-				for _, elt := range lit.Elts {
-					kv, ok := elt.(*ast.KeyValueExpr)
-					if !ok {
-						continue
-					}
-					key, ok := kv.Key.(*ast.Ident)
-					if !ok {
-						continue
-					}
-					if t.source(kv.Value) {
-						if carrying[named] == nil {
-							carrying[named] = map[string]bool{}
-						}
-						carrying[named][key.Name] = true
-					}
-				}
-				return true
-			})
+			e.scanCarryingBody(astx.BodyOf(fn), carrying)
 		}
 	}
 	return carrying
+}
+
+func (e *passEnv) scanCarryingBody(body *ast.BlockStmt, carrying map[*types.Named]map[string]bool) {
+	t := e.newTaint(body, nil)
+	t.carryingPass = true
+	ast.Inspect(body, func(n ast.Node) bool {
+		if lit, ok := n.(*ast.CompositeLit); ok {
+			e.recordCarryingLit(t, lit, carrying)
+		}
+		return true
+	})
+}
+
+func (e *passEnv) recordCarryingLit(t *taint, lit *ast.CompositeLit, carrying map[*types.Named]map[string]bool) {
+	named, ok := e.pass.TypesInfo.TypeOf(lit).(*types.Named)
+	if !ok || named.Obj() == nil || named.Obj().Pkg() != e.pass.Pkg {
+		return
+	}
+	if _, isStruct := named.Underlying().(*types.Struct); !isStruct {
+		return
+	}
+	for _, elt := range lit.Elts {
+		kv, ok := elt.(*ast.KeyValueExpr)
+		if !ok {
+			continue
+		}
+		key, ok := kv.Key.(*ast.Ident)
+		if !ok || !t.source(kv.Value) {
+			continue
+		}
+		if carrying[named] == nil {
+			carrying[named] = map[string]bool{}
+		}
+		carrying[named][key.Name] = true
+	}
 }
 
 type sink struct {
@@ -444,27 +441,24 @@ func (s sink) diagnosticName(pass *analysis.Pass, call *ast.CallExpr) string {
 	return s.name
 }
 
-var logSinks = func() []sink {
-	out := make([]sink, 0, len(logsink.Shapes))
-	for _, s := range logsink.Shapes {
+func buildSinks(pass *analysis.Pass) []sink {
+	shapes := logsink.ForPass(pass)
+	out := make([]sink, 0, len(shapes)+len(messageSinks))
+	for _, s := range shapes {
 		out = append(out, sink{
 			name:    s.Name,
 			matches: func(t *taint, call *ast.CallExpr) bool { return s.Matches(t.pass, call) },
 			args:    s.Args,
 		})
 	}
-	return out
-}()
+	return append(out, messageSinks...)
+}
 
 var messageSinks = []sink{
 	{
 		name: "attribute.String",
 		matches: func(t *taint, call *ast.CallExpr) bool {
-			sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
-			if !ok {
-				return false
-			}
-			return astx.PkgFuncName(t.pass, sel) == "attribute.String"
+			return astx.PkgFuncName(t.pass, ast.Unparen(call.Fun)) == "attribute.String"
 		},
 		args: logsink.ValueArg1,
 	},
@@ -472,20 +466,11 @@ var messageSinks = []sink{
 		name: "http.Header.Set/Add",
 		matches: func(t *taint, call *ast.CallExpr) bool {
 			sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
-			if !ok {
-				return false
-			}
-			if sel.Sel.Name != "Set" && sel.Sel.Name != "Add" {
+			if !ok || (sel.Sel.Name != "Set" && sel.Sel.Name != "Add") {
 				return false
 			}
 			s, ok := t.pass.TypesInfo.Selections[sel]
-			if !ok {
-				return false
-			}
-			if !astx.IsNamed(astx.Deref(s.Recv()), "net/http", "Header") {
-				return false
-			}
-			return !t.outboundHeaderMap(sel.X)
+			return ok && astx.IsNamed(astx.Deref(s.Recv()), "net/http", "Header") && !t.outboundHeaderMap(sel.X)
 		},
 		args: logsink.ValueArg1,
 	},
@@ -498,24 +483,16 @@ var messageSinks = []sink{
 				return false
 			}
 			s, ok := t.pass.TypesInfo.Selections[sel]
-			if !ok {
-				return false
-			}
-			return astx.IsNamed(astx.Deref(s.Recv()), "net/smtp", "Client")
+			return ok && astx.IsNamed(astx.Deref(s.Recv()), "net/smtp", "Client")
 		},
-		args: func(call *ast.CallExpr) []ast.Expr {
-			if len(call.Args) >= 1 {
-				return call.Args[:1]
-			}
-			return nil
-		},
+		args: firstArgSlice,
 	},
 	{
 		name: "message header-line write",
 		seam: true,
 		matches: func(t *taint, call *ast.CallExpr) bool {
 			sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
-			if !ok || (sel.Sel.Name != "WriteString" && sel.Sel.Name != "Write") {
+			if !ok || (sel.Sel.Name != "WriteString" && sel.Sel.Name != "Write") || len(call.Args) == 0 {
 				return false
 			}
 			s, ok := t.pass.TypesInfo.Selections[sel]
@@ -523,22 +500,15 @@ var messageSinks = []sink{
 				return false
 			}
 			recv := astx.Deref(s.Recv())
-			if !astx.IsNamed(recv, "strings", "Builder") && !astx.IsNamed(recv, "bytes", "Buffer") {
-				return false
-			}
-			return len(call.Args) > 0 && headerShaped(call.Args[0])
+			return (astx.IsNamed(recv, "strings", "Builder") || astx.IsNamed(recv, "bytes", "Buffer")) && headerShaped(call.Args[0])
 		},
-		args: func(call *ast.CallExpr) []ast.Expr { return call.Args[:1] },
+		args: firstArgSlice,
 	},
 	{
 		name:     "http.Redirect Location",
 		location: true,
 		matches: func(t *taint, call *ast.CallExpr) bool {
-			sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
-			if !ok || sel.Sel.Name != "Redirect" {
-				return false
-			}
-			return astx.PkgPathOf(t.pass, sel) == "net/http"
+			return astx.QualifiedFunc(t.pass, call.Fun) == "net/http.Redirect"
 		},
 		args: func(call *ast.CallExpr) []ast.Expr {
 			if len(call.Args) >= 3 {
@@ -549,13 +519,16 @@ var messageSinks = []sink{
 	},
 }
 
-var sinks = append(logSinks, messageSinks...)
+func firstArgSlice(call *ast.CallExpr) []ast.Expr {
+	if len(call.Args) >= 1 {
+		return call.Args[:1]
+	}
+	return nil
+}
 
 func checkDetailValue(pass *analysis.Pass, t *taint, guards map[types.Object][]guard, val ast.Expr, pos token.Pos) {
-	if id, ok := ast.Unparen(val).(*ast.Ident); ok {
-		if testedAt(guards[pass.TypesInfo.ObjectOf(id)], pos) {
-			return
-		}
+	if id, ok := ast.Unparen(val).(*ast.Ident); ok && testedAt(guards[pass.TypesInfo.ObjectOf(id)], pos) {
+		return
 	}
 	if t.source(val) {
 		pass.Reportf(val.Pos(),
@@ -565,31 +538,24 @@ func checkDetailValue(pass *analysis.Pass, t *taint, guards map[types.Object][]g
 
 func headerShaped(e ast.Expr) bool {
 	crlf, colon := false, false
-	var walk func(e ast.Expr)
+	var walk func(ast.Expr)
 	walk = func(e ast.Expr) {
-		be, ok := ast.Unparen(e).(*ast.BinaryExpr)
-		if !ok || be.Op != token.ADD {
-			if lit, ok := ast.Unparen(e).(*ast.BasicLit); ok && lit.Kind == token.STRING {
-				if strings.Contains(lit.Value, "\\r\\n") || strings.Contains(lit.Value, "\r\n") {
-					crlf = true
-				}
-				if strings.Contains(lit.Value, ":") {
-					colon = true
-				}
-			}
+		if be, ok := ast.Unparen(e).(*ast.BinaryExpr); ok && be.Op == token.ADD {
+			walk(be.X)
+			walk(be.Y)
 			return
 		}
-		walk(be.X)
-		walk(be.Y)
+		if lit, ok := ast.Unparen(e).(*ast.BasicLit); ok && lit.Kind == token.STRING {
+			crlf = crlf || strings.Contains(lit.Value, "\\r\\n") || strings.Contains(lit.Value, "\r\n")
+			colon = colon || strings.Contains(lit.Value, ":")
+		}
 	}
 	walk(e)
 	return crlf && colon
 }
 
 type taint struct {
-	pass         *analysis.Pass
-	decls        map[types.Object]*ast.FuncDecl
-	carrying     map[*types.Named]map[string]bool
+	*passEnv
 	seamWide     bool
 	carryingPass bool
 	location     bool
@@ -597,41 +563,22 @@ type taint struct {
 }
 
 func bindable(t types.Type) bool {
-	if carriesStrings(t) {
-		return true
-	}
-	n, ok := astx.Deref(t).(*types.Named)
-	if !ok {
-		return false
-	}
-	return astx.IsNamed(n, "net/http", "Request") || astx.IsNamed(n, "net/http", "Cookie")
+	return carriesStrings(t) || httpshape.IsRequest(t) || astx.IsNamed(astx.Deref(t), "net/http", "Cookie")
 }
 
-func newTaint(pass *analysis.Pass, decls map[types.Object]*ast.FuncDecl, carrying map[*types.Named]map[string]bool, body *ast.BlockStmt, parent *taint) *taint {
-	t := &taint{pass: pass, decls: decls, carrying: carrying, bind: map[types.Object][]ast.Expr{}}
+func (e *passEnv) newTaint(body *ast.BlockStmt, parent *taint) *taint {
+	t := &taint{passEnv: e, bind: map[types.Object][]ast.Expr{}}
 	if parent != nil {
 		for obj, exprs := range parent.bind {
 			t.bind[obj] = append([]ast.Expr(nil), exprs...)
 		}
 	}
 	ast.Inspect(body, func(n ast.Node) bool {
-		switch n := n.(type) {
+		switch x := n.(type) {
 		case *ast.AssignStmt:
-			bindAssign(t, pass, n)
-			return true
+			t.bindAssign(x)
 		case *ast.RangeStmt:
-			for _, e := range []ast.Expr{n.Key, n.Value} {
-				id := rangeIdent(e)
-				if id == nil {
-					continue
-				}
-				obj, ok := pass.TypesInfo.ObjectOf(id).(*types.Var)
-				if !ok || !carriesStrings(obj.Type()) && !t.samePackageStruct(obj.Type()) && !isCookieType(obj.Type()) {
-					continue
-				}
-				t.bind[obj] = append(t.bind[obj], n.X)
-			}
-			return true
+			t.bindRange(x)
 		case *ast.FuncLit:
 			return false
 		}
@@ -640,39 +587,44 @@ func newTaint(pass *analysis.Pass, decls map[types.Object]*ast.FuncDecl, carryin
 	return t
 }
 
-func bindAssign(t *taint, pass *analysis.Pass, assign *ast.AssignStmt) {
+func (t *taint) bindRange(rs *ast.RangeStmt) {
+	for _, e := range []ast.Expr{rs.Key, rs.Value} {
+		id := rangeIdent(e)
+		if id == nil {
+			continue
+		}
+		obj, ok := t.pass.TypesInfo.ObjectOf(id).(*types.Var)
+		if ok && (carriesStrings(obj.Type()) || t.samePackageStruct(obj.Type()) || isCookieType(obj.Type())) {
+			t.bind[obj] = append(t.bind[obj], rs.X)
+		}
+	}
+}
+
+func (t *taint) bindAssign(assign *ast.AssignStmt) {
 	if len(assign.Lhs) == len(assign.Rhs) {
 		for i, lhs := range assign.Lhs {
-			id, ok := lhs.(*ast.Ident)
-			if !ok {
-				continue
-			}
-			if i < len(assign.Rhs) && astx.IsRecover(pass, assign.Rhs[i]) {
-				if obj, ok := pass.TypesInfo.ObjectOf(id).(*types.Var); ok {
-					t.bind[obj] = append(t.bind[obj], assign.Rhs[i])
-				}
-				continue
-			}
-			obj, ok := pass.TypesInfo.ObjectOf(id).(*types.Var)
-			if !ok || !bindable(obj.Type()) && !t.samePackageStruct(obj.Type()) {
-				continue
-			}
-			t.bind[obj] = append(t.bind[obj], assign.Rhs[i])
+			t.bindPair(lhs, assign.Rhs[i], true)
 		}
 		return
 	}
 	if len(assign.Lhs) > 1 && len(assign.Rhs) == 1 {
 		for _, lhs := range assign.Lhs {
-			id, ok := lhs.(*ast.Ident)
-			if !ok {
-				continue
-			}
-			obj, ok := pass.TypesInfo.ObjectOf(id).(*types.Var)
-			if !ok || !bindable(obj.Type()) {
-				continue
-			}
-			t.bind[obj] = append(t.bind[obj], assign.Rhs[0])
+			t.bindPair(lhs, assign.Rhs[0], false)
 		}
+	}
+}
+
+func (t *taint) bindPair(lhs, rhs ast.Expr, allowStructOrRecover bool) {
+	id, ok := lhs.(*ast.Ident)
+	if !ok {
+		return
+	}
+	obj, ok := t.pass.TypesInfo.ObjectOf(id).(*types.Var)
+	if !ok {
+		return
+	}
+	if bindable(obj.Type()) || (allowStructOrRecover && (astx.IsRecover(t.pass, rhs) || t.samePackageStruct(obj.Type()))) {
+		t.bind[obj] = append(t.bind[obj], rhs)
 	}
 }
 
@@ -687,9 +639,7 @@ func rangeIdent(e ast.Expr) *ast.Ident {
 	return id
 }
 
-func (t *taint) source(e ast.Expr) bool {
-	return t.orig(e, map[types.Object]bool{}, 0)
-}
+func (t *taint) source(e ast.Expr) bool { return t.orig(e, map[types.Object]bool{}, 0) }
 
 func (t *taint) sourceSeam(e ast.Expr) bool {
 	saved := t.seamWide
@@ -702,77 +652,75 @@ func (t *taint) orig(e ast.Expr, seen map[types.Object]bool, depth int) bool {
 	if depth > 24 {
 		return false
 	}
-	switch e := ast.Unparen(e).(type) {
+	switch x := ast.Unparen(e).(type) {
 	case *ast.Ident:
-		obj := t.pass.TypesInfo.ObjectOf(e)
-		if obj == nil || seen[obj] {
-			return false
-		}
-		if isChildOutputParam(obj) {
-			return true
-		}
-		seen[obj] = true
-		for _, b := range t.bind[obj] {
-			if t.orig(b, seen, depth+1) {
-				return true
-			}
-		}
-		return false
+		return t.origIdent(x, seen, depth)
 	case *ast.CallExpr:
-		if t.carryingPass && astx.IsRecover(t.pass, e) {
-			return true
-		}
-		if isRequestSourceCall(t.pass, e) {
-			return true
-		}
-		if t.callCleared(e, seen, depth) {
-			return false
-		}
-		if sel, ok := ast.Unparen(e.Fun).(*ast.SelectorExpr); ok && astx.PkgPathOf(t.pass, sel) == "" {
-			if !t.structPayload(sel.X) && t.orig(sel.X, seen, depth+1) {
-				return true
-			}
-		}
-		for _, arg := range e.Args {
-			if t.structPayload(arg) {
-				continue
-			}
-			if t.orig(arg, seen, depth+1) {
-				return true
-			}
-		}
-		return false
+		return t.origCall(x, seen, depth)
 	case *ast.BinaryExpr:
-		return t.orig(e.X, seen, depth+1) || t.orig(e.Y, seen, depth+1)
+		return t.orig(x.X, seen, depth+1) || t.orig(x.Y, seen, depth+1)
 	case *ast.SelectorExpr:
-		if isRequestSelector(t.pass, e) {
-			return true
-		}
-		if e.Sel.Name == "Value" && t.cookieValue(e.X) {
-			return true
-		}
-		if t.seamField(e) {
-			return true
-		}
-		return t.orig(e.X, seen, depth+1)
+		return t.origSelector(x, seen, depth)
 	case *ast.CompositeLit:
-		for _, elt := range e.Elts {
-			if t.orig(elt, seen, depth+1) {
-				return true
-			}
-		}
-		return false
+		return t.origAny(x.Elts, seen, depth)
 	case *ast.KeyValueExpr:
-		return t.orig(e.Value, seen, depth+1)
+		return t.orig(x.Value, seen, depth+1)
 	case *ast.IndexExpr:
-		return t.orig(e.X, seen, depth+1)
+		return t.orig(x.X, seen, depth+1)
 	case *ast.TypeAssertExpr:
-		return t.orig(e.X, seen, depth+1)
+		return t.orig(x.X, seen, depth+1)
 	case *ast.UnaryExpr:
-		return t.orig(e.X, seen, depth+1)
-	default:
+		return t.orig(x.X, seen, depth+1)
+	}
+	return false
+}
+
+func (t *taint) origIdent(id *ast.Ident, seen map[types.Object]bool, depth int) bool {
+	obj := t.pass.TypesInfo.ObjectOf(id)
+	if obj == nil || seen[obj] {
 		return false
 	}
+	if isChildOutputParam(obj) {
+		return true
+	}
+	seen[obj] = true
+	return t.origAny(t.bind[obj], seen, depth)
+}
+
+func (t *taint) origAny(exprs []ast.Expr, seen map[types.Object]bool, depth int) bool {
+	for _, expr := range exprs {
+		if t.orig(expr, seen, depth+1) {
+			return true
+		}
+	}
+	return false
+}
+
+func (t *taint) origCall(call *ast.CallExpr, seen map[types.Object]bool, depth int) bool {
+	if (t.carryingPass && astx.IsRecover(t.pass, call)) || isRequestSourceCall(t.pass, call) {
+		return true
+	}
+	if t.callCleared(call, seen, depth) {
+		return false
+	}
+	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && astx.PkgPathOf(t.pass, sel) == "" {
+		if !t.structPayload(sel.X) && t.orig(sel.X, seen, depth+1) {
+			return true
+		}
+	}
+	for _, arg := range call.Args {
+		if !t.structPayload(arg) && t.orig(arg, seen, depth+1) {
+			return true
+		}
+	}
+	return false
+}
+
+func (t *taint) origSelector(sel *ast.SelectorExpr, seen map[types.Object]bool, depth int) bool {
+	if isRequestSelector(t.pass, sel) || (sel.Sel.Name == "Value" && t.cookieValue(sel.X)) || t.seamField(sel) {
+		return true
+	}
+	return t.orig(sel.X, seen, depth+1)
 }
 
 func (t *taint) callCleared(call *ast.CallExpr, seen map[types.Object]bool, depth int) bool {
@@ -780,54 +728,69 @@ func (t *taint) callCleared(call *ast.CallExpr, seen map[types.Object]bool, dept
 	for obj := range seen {
 		local[obj] = true
 	}
-	seen = local
-	var fn types.Object
+	fn, trustPkg := t.resolveCallScrub(call)
+	if trustPkg {
+		return true
+	}
+	if fn == nil {
+		return false
+	}
+	decl := t.decls[fn.Origin()]
+	if decl == nil {
+		return scrubTrusted(fn.Name())
+	}
+	sig := fn.Signature()
+	if decl.Body == nil || (sig.Variadic() && call.Ellipsis.IsValid()) {
+		return false
+	}
+	return t.allTaintedArgsCleared(call.Args, decl, sig.Params(), local, depth)
+}
+
+// funcOrScrubValue returns obj as a function; a func value, which has no body to read, is trusted by its name.
+func funcOrScrubValue(obj types.Object) (*types.Func, bool) {
+	if fn, ok := obj.(*types.Func); ok {
+		return fn, false
+	}
+	return nil, obj != nil && scrubTrusted(obj.Name())
+}
+
+func (t *taint) resolveCallScrub(call *ast.CallExpr) (*types.Func, bool) {
 	switch fun := ast.Unparen(call.Fun).(type) {
 	case *ast.Ident:
-		fn = t.pass.TypesInfo.ObjectOf(fun)
+		return funcOrScrubValue(t.pass.TypesInfo.ObjectOf(fun))
 	case *ast.SelectorExpr:
 		if sel, ok := t.pass.TypesInfo.Selections[fun]; ok {
-			fn = sel.Obj()
-		} else if scrubTrusted(fun.Sel.Name) && !isStdlibNormalizer(t.pass, fun) {
-			return true
+			return funcOrScrubValue(sel.Obj())
 		}
-	default:
-		return false
+		if scrubTrusted(fun.Sel.Name) && !isStdlibNormalizer(t.pass, fun) {
+			return nil, true
+		}
 	}
-	trusted := fn != nil && scrubTrusted(fn.Name()) && t.decls[fn] == nil
-	if fn == nil || trusted {
-		return trusted
-	}
-	decl, ok := t.decls[fn]
-	if !ok || decl.Body == nil {
-		return false
-	}
-	sig, ok := fn.Type().(*types.Signature)
-	if !ok || sig.Variadic() && call.Ellipsis.IsValid() {
-		return false
-	}
-	params := sig.Params()
-	cleared, any := true, false
-	for i, arg := range call.Args {
+	return nil, false
+}
+
+func (t *taint) allTaintedArgsCleared(args []ast.Expr, decl *ast.FuncDecl, params *types.Tuple, seen map[types.Object]bool, depth int) bool {
+	any := false
+	for i, arg := range args {
 		if !t.orig(arg, seen, depth+1) {
 			continue
 		}
 		any = true
-		if i >= params.Len() {
-			cleared = false
-			break
-		}
-		p := params.At(i)
-		if !astx.IsString(p.Type()) || !(c0FilterBody(decl, t.pass, p) || returnsScrubOf(decl, t.pass, p)) {
-			cleared = false
-			break
-		}
-		if t.location && exemptsC0(decl.Body, t.pass, 0) {
-			cleared = false
-			break
+		if i >= params.Len() || !t.paramClears(decl, params.At(i)) {
+			return false
 		}
 	}
-	return any && cleared
+	return any
+}
+
+func (t *taint) paramClears(decl *ast.FuncDecl, p *types.Var) bool {
+	if !astx.IsString(p.Type()) {
+		return false
+	}
+	if !(t.c0FilterBody(decl, p) || t.returnsScrubOf(decl, p)) {
+		return false
+	}
+	return !t.location || !t.exemptsC0(decl.Body, 0)
 }
 
 func locationHeaderSet(pass *analysis.Pass, s sink, call *ast.CallExpr) bool {
@@ -838,17 +801,17 @@ func locationHeaderSet(pass *analysis.Pass, s sink, call *ast.CallExpr) bool {
 	return ok && strings.EqualFold(k, "Location")
 }
 
-func exemptsC0(body ast.Node, pass *analysis.Pass, depth int) bool {
+func (e *passEnv) exemptsC0(body ast.Node, depth int) bool {
 	if c0ExemptionIn(body) {
 		return true
 	}
+	if depth >= 1 {
+		return false
+	}
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
-		if found {
-			return false
-		}
-		if call, ok := n.(*ast.CallExpr); ok && depth < 1 {
-			if fd := sameDecl(pass, call.Fun); fd != nil && exemptsC0(fd.Body, pass, depth+1) {
+		if call, ok := n.(*ast.CallExpr); !found && ok {
+			if fd := e.sameDecl(call.Fun); fd != nil && e.exemptsC0(fd.Body, depth+1) {
 				found = true
 			}
 		}
@@ -860,41 +823,31 @@ func exemptsC0(body ast.Node, pass *analysis.Pass, depth int) bool {
 func c0ExemptionIn(body ast.Node) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
-		if found {
-			return false
-		}
-		be, ok := n.(*ast.BinaryExpr)
-		if !ok {
-			return true
-		}
-		switch be.Op {
-		case token.NEQ:
-			for _, e := range []ast.Expr{be.X, be.Y} {
-				if v, ok := litValue(e); ok && v >= 0x01 && v < 0x20 {
-					found = true
-				}
-			}
-		case token.LAND, token.LOR:
-			var eqC0, boundary bool
-			for _, o := range boolOperands(be, nil) {
-				c, ok := o.(*ast.BinaryExpr)
-				if !ok {
-					continue
-				}
-				if c.Op == token.EQL && (c0Literal(c.X) || c0Literal(c.Y)) {
-					eqC0 = true
-				}
-				if boundaryComparison(c) {
-					boundary = true
-				}
-			}
-			if eqC0 && boundary {
-				found = true
-			}
+		if be, ok := n.(*ast.BinaryExpr); !found && ok && binaryExemptsC0(be) {
+			found = true
 		}
 		return !found
 	})
 	return found
+}
+
+func binaryExemptsC0(be *ast.BinaryExpr) bool {
+	switch be.Op {
+	case token.NEQ:
+		return c0Literal(be.X) || c0Literal(be.Y)
+	case token.LAND, token.LOR:
+		var eqC0, boundary bool
+		for _, o := range boolOperands(be, nil) {
+			c, ok := o.(*ast.BinaryExpr)
+			if !ok {
+				continue
+			}
+			eqC0 = eqC0 || (c.Op == token.EQL && (c0Literal(c.X) || c0Literal(c.Y)))
+			boundary = boundary || boundaryComparison(c)
+		}
+		return eqC0 && boundary
+	}
+	return false
 }
 
 func boolOperands(be *ast.BinaryExpr, out []ast.Expr) []ast.Expr {
@@ -916,39 +869,26 @@ func c0Literal(e ast.Expr) bool {
 func boundaryComparison(c *ast.BinaryExpr) bool {
 	switch c.Op {
 	case token.LSS, token.LEQ, token.GTR, token.GEQ:
-	default:
-		return false
-	}
-	for _, e := range []ast.Expr{c.X, c.Y} {
-		if v, ok := litValue(e); ok && (v == 0x1f || v == 0x20) {
-			return true
-		}
+		v1, ok1 := litValue(c.X)
+		v2, ok2 := litValue(c.Y)
+		return (ok1 && (v1 == 0x1f || v1 == 0x20)) || (ok2 && (v2 == 0x1f || v2 == 0x20))
 	}
 	return false
 }
 
-func sameDecl(pass *analysis.Pass, fun ast.Expr) *ast.FuncDecl {
-	var callee types.Object
-	switch f := ast.Unparen(fun).(type) {
-	case *ast.Ident:
-		callee = pass.TypesInfo.ObjectOf(f)
-	case *ast.SelectorExpr:
-		if sel, ok := pass.TypesInfo.Selections[f]; ok {
-			callee = sel.Obj()
-		} else {
-			callee = pass.TypesInfo.ObjectOf(f.Sel)
-		}
-	}
-	if callee == nil {
+func (e *passEnv) sameDecl(fun ast.Expr) *ast.FuncDecl {
+	fn := astx.Callee(e.pass, fun)
+	if fn == nil {
 		return nil
 	}
-	if fd, ok := declsOf(pass)[callee]; ok && fd.Body != nil {
-		return fd
+	fd := e.decls[fn.Origin()]
+	if fd == nil || fd.Body == nil {
+		return nil
 	}
-	return nil
+	return fd
 }
 
-func returnsScrubOf(fn *ast.FuncDecl, pass *analysis.Pass, p *types.Var) bool {
+func (e *passEnv) returnsScrubOf(fn *ast.FuncDecl, p *types.Var) bool {
 	found, returns := 0, 0
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		ret, ok := n.(*ast.ReturnStmt)
@@ -956,101 +896,85 @@ func returnsScrubOf(fn *ast.FuncDecl, pass *analysis.Pass, p *types.Var) bool {
 			return true
 		}
 		returns++
-		for _, res := range ret.Results {
-			call, ok := ast.Unparen(res).(*ast.CallExpr)
-			if !ok {
-				continue
-			}
-			var name string
-			switch fun := ast.Unparen(call.Fun).(type) {
-			case *ast.Ident:
-				name = fun.Name
-			case *ast.SelectorExpr:
-				if isStdlibNormalizer(pass, fun) {
-					continue
-				}
-				name = fun.Sel.Name
-			}
-			if !scrubTrusted(name) {
-				continue
-			}
-			if decl := sameDecl(pass, call.Fun); decl != nil {
-				callee := pass.TypesInfo.Defs[decl.Name].(*types.Func)
-				params := callee.Signature().Params()
-				if params.Len() == 0 || !c0FilterBody(decl, pass, params.At(0)) {
-					continue
-				}
-			}
-			for _, a := range call.Args {
-				if id, ok := ast.Unparen(a).(*ast.Ident); ok && pass.TypesInfo.ObjectOf(id) == p {
-					found++
-					return true
-				}
-			}
+		if e.returnScrubsParam(ret, p) {
+			found++
 		}
 		return true
 	})
 	return returns > 0 && found == returns
 }
 
+func (e *passEnv) returnScrubsParam(ret *ast.ReturnStmt, p *types.Var) bool {
+	for _, res := range ret.Results {
+		if call, ok := ast.Unparen(res).(*ast.CallExpr); ok && e.callScrubsParam(call, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *passEnv) callScrubsParam(call *ast.CallExpr, p *types.Var) bool {
+	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && isStdlibNormalizer(e.pass, sel) {
+		return false
+	}
+	if !scrubTrusted(astx.CalleeName(ast.Unparen(call.Fun))) {
+		return false
+	}
+	if decl := e.sameDecl(call.Fun); decl != nil {
+		params := e.pass.TypesInfo.Defs[decl.Name].(*types.Func).Signature().Params()
+		if params.Len() == 0 || !e.c0FilterBody(decl, params.At(0)) {
+			return false
+		}
+	}
+	for _, a := range call.Args {
+		if id, ok := ast.Unparen(a).(*ast.Ident); ok && e.pass.TypesInfo.ObjectOf(id) == p {
+			return true
+		}
+	}
+	return false
+}
+
 func indexesBytes(fn *ast.FuncDecl, pass *analysis.Pass, p *types.Var) bool {
 	found := false
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		var x ast.Expr
 		switch n := n.(type) {
 		case *ast.IndexExpr:
-			if id, ok := n.X.(*ast.Ident); ok && pass.TypesInfo.ObjectOf(id) == p {
-				found = true
-			}
+			x = n.X
 		case *ast.RangeStmt:
-			if id, ok := n.X.(*ast.Ident); ok && pass.TypesInfo.ObjectOf(id) == p {
-				found = true
-			}
+			x = n.X
+		}
+		if id, ok := x.(*ast.Ident); ok && pass.TypesInfo.ObjectOf(id) == p {
+			found = true
 		}
 		return !found
 	})
 	return found
 }
 
-func c0FilterBody(fn *ast.FuncDecl, pass *analysis.Pass, p *types.Var) bool {
-	if !indexesBytes(fn, pass, p) {
-		return false
-	}
-	return c0ComparisonIn(fn.Body, pass, 0)
+func (e *passEnv) c0FilterBody(fn *ast.FuncDecl, p *types.Var) bool {
+	return indexesBytes(fn, e.pass, p) && e.c0ComparisonIn(fn.Body, 0)
 }
 
-func c0ComparisonIn(body ast.Node, pass *analysis.Pass, depth int) bool {
+func (e *passEnv) c0ComparisonIn(body ast.Node, depth int) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
 		if found {
 			return false
 		}
-		switch n := n.(type) {
+		switch x := n.(type) {
 		case *ast.BinaryExpr:
-			if !comparisonOp(n.Op) {
-				return true
-			}
-			if ctlLiteral(n.X) || ctlLiteral(n.Y) {
-				found = true
-			}
+			found = astx.IsComparison(x.Op) && (ctlLiteral(x.X) || ctlLiteral(x.Y))
 		case *ast.CallExpr:
-			if depth >= 1 {
-				return true
-			}
-			if decl := sameDecl(pass, n.Fun); decl != nil {
-				found = c0ComparisonIn(decl.Body, pass, depth+1)
+			if depth < 1 {
+				if decl := e.sameDecl(x.Fun); decl != nil {
+					found = e.c0ComparisonIn(decl.Body, depth+1)
+				}
 			}
 		}
 		return !found
 	})
 	return found
-}
-
-func comparisonOp(op token.Token) bool {
-	switch op {
-	case token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ:
-		return true
-	}
-	return false
 }
 
 func ctlLiteral(e ast.Expr) bool {
@@ -1066,45 +990,15 @@ func litValue(e ast.Expr) (uint64, bool) {
 	return constant.Uint64Val(constant.MakeFromLiteral(lit.Value, lit.Kind, 0))
 }
 
-var declsOfMemo = struct {
-	byPass map[*analysis.Pass]map[types.Object]*ast.FuncDecl
-	sync.Mutex
-}{byPass: map[*analysis.Pass]map[types.Object]*ast.FuncDecl{}}
-
-func declsOf(pass *analysis.Pass) map[types.Object]*ast.FuncDecl {
-	declsOfMemo.Lock()
-	defer declsOfMemo.Unlock()
-	if m, ok := declsOfMemo.byPass[pass]; ok {
-		return m
-	}
-	m := map[types.Object]*ast.FuncDecl{}
-	for _, f := range pass.Files {
-		for _, d := range f.Decls {
-			if fn, ok := d.(*ast.FuncDecl); ok && fn.Body != nil {
-				if obj := pass.TypesInfo.Defs[fn.Name]; obj != nil {
-					m[obj] = fn
-				}
-			}
-		}
-	}
-	declsOfMemo.byPass[pass] = m
-	return m
-}
-
 func isRequestSelector(pass *analysis.Pass, e *ast.SelectorExpr) bool {
 	switch e.Sel.Name {
 	case "Method", "Host", "RemoteAddr", "RequestURI", "Header":
-		return isRequestTyped(pass, e.X)
+		return httpshape.IsRequest(pass.TypesInfo.TypeOf(e.X))
 	case "Path", "RawQuery":
 		inner, ok := e.X.(*ast.SelectorExpr)
-		if !ok || inner.Sel.Name != "URL" {
-			return false
-		}
-		tv, ok := pass.TypesInfo.Types[inner]
-		if !ok || !astx.IsNamed(astx.Deref(tv.Type), "net/url", "URL") {
-			return false
-		}
-		return isRequestTyped(pass, inner.X)
+		return ok && inner.Sel.Name == "URL" &&
+			astx.IsNamedDeref(pass.TypesInfo.TypeOf(inner), "net/url", "URL") &&
+			httpshape.IsRequest(pass.TypesInfo.TypeOf(inner.X))
 	}
 	return false
 }
@@ -1116,46 +1010,29 @@ func isRequestSourceCall(pass *analysis.Pass, call *ast.CallExpr) bool {
 	}
 	switch sel.Sel.Name {
 	case "FormValue", "PathValue", "PostFormValue", "Referer", "UserAgent", "BasicAuth":
-		return isRequestTyped(pass, sel.X)
+		return httpshape.IsRequest(pass.TypesInfo.TypeOf(sel.X))
 	case "Get", "Values":
-		tv, ok := pass.TypesInfo.Types[sel.X]
-		if !ok {
-			return false
-		}
-		t := astx.Deref(tv.Type)
-		if astx.IsNamed(t, "net/url", "Values") {
+		t := pass.TypesInfo.TypeOf(sel.X)
+		if astx.IsNamedDeref(t, "net/url", "Values") {
 			return true
 		}
-		if !astx.IsNamed(t, "net/http", "Header") {
+		if !astx.IsNamedDeref(t, "net/http", "Header") {
 			return false
 		}
 		hdr, ok := ast.Unparen(sel.X).(*ast.SelectorExpr)
-		return ok && hdr.Sel.Name == "Header" && isRequestTyped(pass, hdr.X)
+		return ok && hdr.Sel.Name == "Header" && httpshape.IsRequest(pass.TypesInfo.TypeOf(hdr.X))
 	}
 	return false
 }
 
-func isRequestTyped(pass *analysis.Pass, e ast.Expr) bool {
-	tv, ok := pass.TypesInfo.Types[e]
-	if !ok {
-		return false
-	}
-	return astx.IsNamed(astx.Deref(tv.Type), "net/http", "Request")
-}
-
 func isRequestCookieCall(pass *analysis.Pass, call *ast.CallExpr) bool {
 	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
-	return ok && sel.Sel.Name == "Cookie" && isRequestTyped(pass, sel.X)
+	return ok && (sel.Sel.Name == "Cookie" || sel.Sel.Name == "Cookies") && httpshape.IsRequest(pass.TypesInfo.TypeOf(sel.X))
 }
 
 func isChildOutputParam(obj types.Object) bool {
 	v, ok := obj.(*types.Var)
-	if !ok || v.Kind() != types.ParamVar {
-		return false
-	}
-	switch v.Name() {
-	case "stderr", "stdout":
-	default:
+	if !ok || v.Kind() != types.ParamVar || (v.Name() != "stderr" && v.Name() != "stdout") {
 		return false
 	}
 	if astx.IsString(v.Type()) {
@@ -1168,11 +1045,6 @@ func isChildOutputParam(obj types.Object) bool {
 	return false
 }
 
-func isRequestCookiesCall(pass *analysis.Pass, call *ast.CallExpr) bool {
-	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
-	return ok && sel.Sel.Name == "Cookies" && isRequestTyped(pass, sel.X)
-}
-
 func (t *taint) cookieValue(e ast.Expr) bool {
 	x := ast.Unparen(e)
 	for {
@@ -1183,7 +1055,8 @@ func (t *taint) cookieValue(e ast.Expr) bool {
 		x = ast.Unparen(ix.X)
 	}
 	if call, ok := x.(*ast.CallExpr); ok {
-		return isRequestCookiesCall(t.pass, call)
+		sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+		return ok && sel.Sel.Name == "Cookies" && httpshape.IsRequest(t.pass.TypesInfo.TypeOf(sel.X))
 	}
 	id, ok := x.(*ast.Ident)
 	if !ok {
@@ -1194,47 +1067,30 @@ func (t *taint) cookieValue(e ast.Expr) bool {
 		return false
 	}
 	for _, b := range t.bind[obj] {
-		call, ok := ast.Unparen(b).(*ast.CallExpr)
-		if !ok {
-			continue
-		}
-		if isRequestCookieCall(t.pass, call) || isRequestCookiesCall(t.pass, call) {
+		if call, ok := ast.Unparen(b).(*ast.CallExpr); ok && isRequestCookieCall(t.pass, call) {
 			return true
 		}
 	}
 	return false
 }
 
-func isCookieType(t types.Type) bool {
-	return astx.IsNamed(astx.Deref(t), "net/http", "Cookie")
-}
+func isCookieType(t types.Type) bool { return astx.IsNamed(astx.Deref(t), "net/http", "Cookie") }
 
 func (t *taint) structPayload(e ast.Expr) bool {
 	typ := t.pass.TypesInfo.TypeOf(e)
-	if typ == nil {
-		return false
-	}
-	return t.samePackageStruct(typ)
+	return typ != nil && t.samePackageStruct(typ)
 }
 
 func (t *taint) seamField(e *ast.SelectorExpr) bool {
 	sel, ok := t.pass.TypesInfo.Selections[e]
-	if !ok || sel.Kind() != types.FieldVal {
-		return false
-	}
-	if !carriesStrings(sel.Type()) {
-		return false
-	}
-	if !t.seamRooted(e.X, 0) {
+	if !ok || sel.Kind() != types.FieldVal || !carriesStrings(sel.Type()) || !t.seamRooted(e.X, 0) {
 		return false
 	}
 	if t.seamWide {
 		return true
 	}
-	if n, ok := astx.Deref(sel.Recv()).(*types.Named); ok {
-		return t.carrying[n][e.Sel.Name]
-	}
-	return false
+	n, ok := astx.Deref(sel.Recv()).(*types.Named)
+	return ok && t.carrying[n][e.Sel.Name]
 }
 
 func (t *taint) seamRooted(e ast.Expr, depth int) bool {
@@ -1255,7 +1111,6 @@ func (t *taint) seamRooted(e ast.Expr, depth int) bool {
 				return true
 			}
 		}
-		return false
 	case *ast.SelectorExpr:
 		return t.seamRooted(x.X, depth+1)
 	case *ast.IndexExpr:
@@ -1274,11 +1129,7 @@ func (t *taint) samePackageStruct(typ types.Type) bool {
 		typ = m.Elem()
 	}
 	n, ok := astx.Deref(typ).(*types.Named)
-	if !ok {
-		return false
-	}
-	obj := n.Obj()
-	if obj == nil || obj.Pkg() != t.pass.Pkg {
+	if !ok || n.Obj() == nil || n.Obj().Pkg() != t.pass.Pkg {
 		return false
 	}
 	_, isStruct := n.Underlying().(*types.Struct)
@@ -1286,23 +1137,28 @@ func (t *taint) samePackageStruct(typ types.Type) bool {
 }
 
 func (t *taint) outboundHeaderMap(e ast.Expr) bool {
-	var hdr *ast.SelectorExpr
+	hdr := t.findHeaderSelector(e)
+	return hdr != nil && t.requestNotParam(hdr.X, map[types.Object]bool{})
+}
+
+func (t *taint) findHeaderSelector(e ast.Expr) *ast.SelectorExpr {
 	if s, ok := ast.Unparen(e).(*ast.SelectorExpr); ok && s.Sel.Name == "Header" {
-		hdr = s
-	} else if id, ok := ast.Unparen(e).(*ast.Ident); ok {
-		if obj, ok := t.pass.TypesInfo.ObjectOf(id).(*types.Var); ok {
-			for _, b := range t.bind[obj] {
-				if s, ok := ast.Unparen(b).(*ast.SelectorExpr); ok && s.Sel.Name == "Header" {
-					hdr = s
-					break
-				}
-			}
+		return s
+	}
+	id, ok := ast.Unparen(e).(*ast.Ident)
+	if !ok {
+		return nil
+	}
+	obj, ok := t.pass.TypesInfo.ObjectOf(id).(*types.Var)
+	if !ok {
+		return nil
+	}
+	for _, b := range t.bind[obj] {
+		if s, ok := ast.Unparen(b).(*ast.SelectorExpr); ok && s.Sel.Name == "Header" {
+			return s
 		}
 	}
-	if hdr == nil {
-		return false
-	}
-	return t.requestNotParam(hdr.X, map[types.Object]bool{})
+	return nil
 }
 
 func (t *taint) requestNotParam(e ast.Expr, seen map[types.Object]bool) bool {
@@ -1314,10 +1170,7 @@ func (t *taint) requestNotParam(e ast.Expr, seen map[types.Object]bool) bool {
 		return true
 	}
 	obj, ok := t.pass.TypesInfo.ObjectOf(id).(*types.Var)
-	if !ok || obj.Kind() == types.ParamVar {
-		return false
-	}
-	if seen[obj] {
+	if !ok || obj.Kind() == types.ParamVar || seen[obj] {
 		return false
 	}
 	seen[obj] = true
@@ -1330,15 +1183,11 @@ func (t *taint) requestNotParam(e ast.Expr, seen map[types.Object]bool) bool {
 }
 
 func requestTypedExpr(pass *analysis.Pass, e ast.Expr) bool {
-	tv, ok := pass.TypesInfo.Types[e]
-	if !ok {
-		return false
-	}
-	t := tv.Type
+	t := pass.TypesInfo.TypeOf(e)
 	if tup, ok := t.(*types.Tuple); ok && tup.Len() > 0 {
 		t = tup.At(0).Type()
 	}
-	return astx.IsNamed(astx.Deref(t), "net/http", "Request")
+	return httpshape.IsRequest(t)
 }
 
 func carriesStrings(t types.Type) bool {
@@ -1353,56 +1202,59 @@ func carriesStrings(t types.Type) bool {
 	return false
 }
 
-var (
-	stripName   = regexp.MustCompile(`(?i)strip|scrub|sanitiz|remove|drop`)
-	encoderName = regexp.MustCompile(`(?i)escape|quote|encode`)
-)
-
 func checkGuardThenScrub(pass *analysis.Pass, f *ast.File) {
 	ast.Inspect(f, func(n ast.Node) bool {
 		iff, ok := n.(*ast.IfStmt)
 		if !ok || iff.Cond == nil {
 			return true
 		}
-		subj := nonEmptyTest(pass, iff.Cond)
-		if subj == nil {
-			return true
+		if subj := nonEmptyTest(pass, iff.Cond); subj != nil {
+			checkScrubInBody(pass, iff.Body, types.ExprString(subj))
 		}
-		key := types.ExprString(subj)
-		parents := dominance.Parents(iff.Body)
-		reassigned := token.NoPos
-		ast.Inspect(iff.Body, func(m ast.Node) bool {
-			if _, lit := m.(*ast.FuncLit); lit {
-				return false
-			}
-			if as, ok := m.(*ast.AssignStmt); ok && reassigned == token.NoPos {
-				for _, l := range as.Lhs {
-					if types.ExprString(l) == key {
-						reassigned = as.Pos()
-					}
-				}
-			}
-			call, ok := m.(*ast.CallExpr)
-			if !ok || len(call.Args) != 1 || types.ExprString(ast.Unparen(call.Args[0])) != key {
-				return true
-			}
-			if reassigned != token.NoPos && reassigned < call.Pos() {
-				return true
-			}
-			name := astx.CalleeName(call.Fun)
-			if !stripName.MatchString(name) || encoderName.MatchString(name) {
-				return true
-			}
-			if !writtenAsField(pass, parents[call], call) {
-				return true
-			}
-			pass.Reportf(call.Pos(),
-				"controlbytes: %s is tested for emptiness before %s strips it: a value made only of stripped bytes passes the test and writes an empty field (an empty SSE \"id:\" line resets Last-Event-ID); strip first, then test the result",
-				key, name)
-			return true
-		})
 		return true
 	})
+}
+
+func checkScrubInBody(pass *analysis.Pass, body *ast.BlockStmt, key string) {
+	parents := dominance.Parents(body)
+	reassigned := token.NoPos
+	ast.Inspect(body, func(m ast.Node) bool {
+		if _, lit := m.(*ast.FuncLit); lit {
+			return false
+		}
+		if as, ok := m.(*ast.AssignStmt); ok && reassigned == token.NoPos && assignsKey(as, key) {
+			reassigned = as.Pos()
+		}
+		if call, ok := m.(*ast.CallExpr); ok {
+			reportGuardThenScrub(pass, call, key, reassigned, parents[call])
+		}
+		return true
+	})
+}
+
+func assignsKey(as *ast.AssignStmt, key string) bool {
+	for _, l := range as.Lhs {
+		if types.ExprString(l) == key {
+			return true
+		}
+	}
+	return false
+}
+
+func reportGuardThenScrub(pass *analysis.Pass, call *ast.CallExpr, key string, reassigned token.Pos, parent ast.Node) {
+	if len(call.Args) != 1 || types.ExprString(ast.Unparen(call.Args[0])) != key {
+		return
+	}
+	if reassigned != token.NoPos && reassigned < call.Pos() {
+		return
+	}
+	name := astx.CalleeName(call.Fun)
+	if !stripName.MatchString(name) || encoderName.MatchString(name) || !writtenAsField(parent, call) {
+		return
+	}
+	pass.Reportf(call.Pos(),
+		"controlbytes: %s is tested for emptiness before %s strips it: a value made only of stripped bytes passes the test and writes an empty field (an empty SSE \"id:\" line resets Last-Event-ID); strip first, then test the result",
+		key, name)
 }
 
 func nonEmptyTest(pass *analysis.Pass, cond ast.Expr) ast.Expr {
@@ -1416,48 +1268,54 @@ func nonEmptyTest(pass *analysis.Pass, cond ast.Expr) ast.Expr {
 		}
 		return nonEmptyTest(pass, b.Y)
 	}
-	lenOf := func(e ast.Expr) ast.Expr {
-		call, ok := ast.Unparen(e).(*ast.CallExpr)
-		if !ok || len(call.Args) != 1 {
-			return nil
-		}
-		if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok && id.Name == "len" {
-			if _, builtin := pass.TypesInfo.Uses[id].(*types.Builtin); builtin {
-				return ast.Unparen(call.Args[0])
-			}
-		}
-		return nil
-	}
-	intConst := func(e ast.Expr) (int64, bool) {
-		tv := pass.TypesInfo.Types[e]
-		if tv.Value == nil || tv.Value.Kind() != constant.Int {
-			return 0, false
-		}
-		return constant.Int64Val(tv.Value)
-	}
 	switch b.Op {
 	case token.NEQ:
-		for _, pair := range [][2]ast.Expr{{b.X, b.Y}, {b.Y, b.X}} {
-			if k, ok := astx.StringConstant(pass, pair[1]); ok && k == "" && astx.IsString(pass.TypesInfo.TypeOf(pair[0])) {
-				return ast.Unparen(pair[0])
-			}
-			if x := lenOf(pair[0]); x != nil {
-				if n, ok := intConst(pair[1]); ok && n == 0 && astx.IsString(pass.TypesInfo.TypeOf(x)) {
-					return x
-				}
-			}
-		}
+		return nonEmptyNeq(pass, b.X, b.Y)
 	case token.GTR, token.GEQ:
-		if x := lenOf(b.X); x != nil && astx.IsString(pass.TypesInfo.TypeOf(x)) {
-			if n, ok := intConst(b.Y); ok && (b.Op == token.GTR && n == 0 || b.Op == token.GEQ && n == 1) {
-				return x
+		return nonEmptyLenGt(pass, b.Op, b.X, b.Y)
+	}
+	return nil
+}
+
+func nonEmptyNeq(pass *analysis.Pass, x, y ast.Expr) ast.Expr {
+	for _, pair := range [][2]ast.Expr{{x, y}, {y, x}} {
+		if k, ok := astx.StringConstant(pass, pair[1]); ok && k == "" && astx.IsString(pass.TypesInfo.TypeOf(pair[0])) {
+			return ast.Unparen(pair[0])
+		}
+		if s := stringLenArg(pass, pair[0]); s != nil {
+			if n, ok := astx.IntConst(pass, pair[1]); ok && n == 0 {
+				return s
 			}
 		}
 	}
 	return nil
 }
 
-func writtenAsField(pass *analysis.Pass, parent ast.Node, call *ast.CallExpr) bool {
+func nonEmptyLenGt(pass *analysis.Pass, op token.Token, x, y ast.Expr) ast.Expr {
+	s := stringLenArg(pass, x)
+	if s == nil {
+		return nil
+	}
+	n, ok := astx.IntConst(pass, y)
+	if ok && ((op == token.GTR && n == 0) || (op == token.GEQ && n == 1)) {
+		return s
+	}
+	return nil
+}
+
+func stringLenArg(pass *analysis.Pass, e ast.Expr) ast.Expr {
+	call, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 || !astx.IsBuiltin(pass, call, "len") {
+		return nil
+	}
+	arg := ast.Unparen(call.Args[0])
+	if !astx.IsString(pass.TypesInfo.TypeOf(arg)) {
+		return nil
+	}
+	return arg
+}
+
+func writtenAsField(parent ast.Node, call *ast.CallExpr) bool {
 	switch p := parent.(type) {
 	case *ast.KeyValueExpr:
 		return p.Value == call

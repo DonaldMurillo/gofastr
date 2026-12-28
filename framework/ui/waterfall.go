@@ -8,9 +8,6 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -233,10 +230,7 @@ func waterfallRootAttrs(cfg WaterfallConfig) html.Attrs {
 	if attrs == nil {
 		attrs = html.Attrs{}
 	}
-	cls := "fui-waterfall"
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
+	cls := cls("fui-waterfall", cfg.Class)
 	attrs["class"] = cls
 	if cfg.ID != "" {
 		attrs["id"] = cfg.ID
@@ -244,8 +238,4 @@ func waterfallRootAttrs(cfg WaterfallConfig) html.Attrs {
 	return attrs
 }
 
-var waterfallStyle = registry.LazyStyle{Name: "ui-waterfall", CSS: waterfallCSS}
-
-func waterfallCSS(_ style.Theme) string {
-	return staticCSS("waterfall.css")
-}
+var waterfallStyle = registerStaticCSS("ui-waterfall", "waterfall.css")

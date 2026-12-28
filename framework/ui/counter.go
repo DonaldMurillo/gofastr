@@ -2,10 +2,8 @@ package ui
 
 import (
 	"context"
-
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -59,10 +57,7 @@ func Counter(cfg CounterConfig) render.HTML {
 		panic("ui: Counter requires SignalName or Slice")
 	}
 
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	parts := headless.Parts{}
 	if cfg.Class != "" {
 		parts.Attrs = headless.PartAttrs{headless.PartRoot: {"class": cfg.Class}}
@@ -82,8 +77,7 @@ func Counter(cfg CounterConfig) render.HTML {
 
 var counterClasses = lazyClasses{fn: func() headless.Classes {
 	return headless.Classes{
-		headless.PartRoot:             "fui-counter",
-		headless.PartCounterDecrement: "fui-counter__btn fui-counter__dec",
+		headless.PartRoot: "fui-counter", headless.PartCounterDecrement: "fui-counter__btn fui-counter__dec",
 		headless.PartCounterValue:     "fui-counter__value",
 		headless.PartCounterIncrement: "fui-counter__btn fui-counter__inc",
 	}

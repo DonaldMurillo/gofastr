@@ -1,6 +1,8 @@
 package routeseg
 
-import "testing"
+import (
+	"testing"
+)
 
 func TestConstraintOKByName(t *testing.T) {
 	for _, c := range []struct {
@@ -45,5 +47,14 @@ func TestOverlapMatchesTheMatchers(t *testing.T) {
 				t.Errorf("Overlap(%q, %q) = %v, samples say %v", a, b, Overlap(a, b), shared)
 			}
 		}
+	}
+}
+
+func TestUnknownConstraintOverlapsAndPasses(t *testing.T) {
+	if !Overlap("int", "bogus") || !Overlap("", "uuid") {
+		t.Error("an unknown or empty constraint must overlap every other")
+	}
+	if !ConstraintOK(":id:bogus", "anything") {
+		t.Error("an unknown constraint must pass at resolve; Valid refuses it at registration")
 	}
 }

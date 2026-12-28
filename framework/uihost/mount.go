@@ -145,9 +145,7 @@ func (ds *UIHost) mountDiscoveryAndPWA(r *router.Router) {
 		ds.mountRobotsFn(r)
 	}
 	if ds.mountAppIconsFn != nil {
-		ds.mountAppIconsFn(func(path string, h http.HandlerFunc) {
-			r.Get(path, h)
-		})
+		ds.mountAppIconsFn(func(path string, h http.HandlerFunc) { r.Get(path, h) })
 	}
 	if ds.mountPWAFn != nil {
 		ds.mountPWAFn(r)
@@ -162,10 +160,9 @@ func (ds *UIHost) RoutePatterns() []string {
 	routes := ds.App.Routes()
 	patterns := make([]string, 0, len(routes))
 	for _, route := range routes {
-		if route.RedirectTo != "" {
-			continue
+		if route.RedirectTo == "" {
+			patterns = append(patterns, route.Path)
 		}
-		patterns = append(patterns, route.Path)
 	}
 	return patterns
 }
@@ -184,42 +181,30 @@ func servesAPIIndex(rt router.RegisteredRoute) bool {
 
 func (ds *UIHost) mountPageLLMMD(r *router.Router) {
 	coreApp := ds.App
-
 	if coreApp.NoLLMMD {
 		return
 	}
-
 	r.Get("/llm-pages.md", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		setPageMarkdownHeaders(w)
 		ctx := ds.requestCtx(req.Context(), req)
 		if !slices.ContainsFunc(r.Routes(), servesAPIIndex) {
 			ctx = app.WithoutAPIIndex(ctx)
 		}
-		w.Write([]byte(app.AppLLMMDCtx(ctx, coreApp)))
+		_, _ = w.Write([]byte(app.AppLLMMDCtx(ctx, coreApp)))
 	}))
 
 	seen := make(map[string]bool)
 	for _, routePath := range coreApp.Router.Paths() {
 		screen, ok := coreApp.Router.ScreenByPattern(routePath)
-		if !ok {
+		if !ok || screen.NoLLMMD {
 			continue
 		}
-		if screen.NoLLMMD {
-			continue
-		}
-		sc := screen
-		base := routePath
 		_, exact := coreApp.Router.Screens()[routePath]
-		clean := strings.TrimRight(routePath, "/")
-		route := clean + "/llm.md"
-		if clean == "" {
-			route = "/llm.md"
+		route := strings.TrimRight(routePath, "/") + "/llm.md"
+		if !seen[route] {
+			seen[route] = true
+			r.Get(route, ds.pageLLMMDHandler(routePath, screen, exact))
 		}
-		if seen[route] {
-			continue
-		}
-		seen[route] = true
-		r.Get(route, ds.pageLLMMDHandler(base, sc, exact))
 	}
 }
 
@@ -238,14 +223,11 @@ func (ds *UIHost) pageLLMMDHandler(base string, sc *app.Screen, exact bool) http
 			return
 		}
 		setPageMarkdownHeaders(w)
-		var md string
-		if d.Kind != app.DecisionAllow {
-			md = app.ScreenLLMMDWithheld(sc)
-		} else {
-			prefix := ds.llmMDSEOPrefix(ctx, base, sc, sc.Title, nil)
-			md = app.ScreenLLMMDWithMeta(ctx, sc, prefix)
+		md := app.ScreenLLMMDWithheld(sc)
+		if d.Kind == app.DecisionAllow {
+			md = app.ScreenLLMMDWithMeta(ctx, sc, ds.llmMDSEOPrefix(ctx, base, sc, sc.Title, nil))
 		}
-		w.Write([]byte(md))
+		_, _ = w.Write([]byte(md))
 	}
 }
 
@@ -253,11 +235,11 @@ func (ds *UIHost) isScreenPath(r *http.Request) bool {
 	if ds.App == nil || ds.App.Router == nil {
 		return false
 	}
-	path := routePath(r)
-	if target, ok := ds.App.ResolveRedirect(path); ok && handler.IsSafeRelativePath(target) {
+	p := routePath(r)
+	if target, ok := ds.App.ResolveRedirect(p); ok && handler.IsSafeRelativePath(target) {
 		return false
 	}
-	_, _, ok := ds.App.Router.Resolve(path)
+	_, _, ok := ds.App.Router.Resolve(p)
 	return ok
 }
 

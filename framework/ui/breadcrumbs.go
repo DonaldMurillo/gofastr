@@ -2,11 +2,11 @@ package ui
 
 import (
 	"context"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/internal/searchmode"
@@ -54,10 +54,8 @@ func Breadcrumbs(cfg BreadcrumbsConfig, crumbs ...Crumb) render.HTML {
 		items = append(items, headless.Breadcrumb{Text: c.Text, Href: c.Href, Current: c.Current})
 	}
 	classes := headless.Classes{
-		headless.PartRoot:           "fui-breadcrumbs",
-		headless.PartBreadcrumbList: "fui-breadcrumbs__list",
-		headless.PartBreadcrumbItem: "fui-breadcrumbs__item",
-		headless.PartBreadcrumbLink: "fui-breadcrumbs__link",
+		headless.PartRoot: "fui-breadcrumbs", headless.PartBreadcrumbList: "fui-breadcrumbs__list",
+		headless.PartBreadcrumbItem: "fui-breadcrumbs__item", headless.PartBreadcrumbLink: "fui-breadcrumbs__link",
 	}
 	if cfg.CompactMobile {
 		classes[headless.PartRoot] += " fui-breadcrumbs--compact-mobile"
@@ -86,17 +84,8 @@ func breadcrumbsCSS(_ style.Theme) string {
 const compactBreadcrumbsCSS = `@media (max-width: 47.99rem) {
   [data-cui-comp="ui-breadcrumbs"].fui-breadcrumbs--compact-mobile .fui-breadcrumbs__item:not(:nth-last-child(-n+2)) { display: none; }
   [data-cui-comp="ui-breadcrumbs"].fui-breadcrumbs--compact-mobile .fui-breadcrumbs__item:nth-last-child(2)::before { content: none; }
-  /* One line on a phone: the crumbs ellipsize instead of stacking the
-     trail over two lines of the toolbar, the parent giving way before
-     the page's own name. The trail narrows only as far as its
-     container lets it (a Shrink cluster in a toolbar). */
   [data-cui-comp="ui-breadcrumbs"].fui-breadcrumbs--compact-mobile .fui-breadcrumbs__list { flex-wrap: nowrap; }
   [data-cui-comp="ui-breadcrumbs"].fui-breadcrumbs--compact-mobile .fui-breadcrumbs__item { min-inline-size: 0; flex-shrink: 4; }
   [data-cui-comp="ui-breadcrumbs"].fui-breadcrumbs--compact-mobile .fui-breadcrumbs__item:last-child { flex-shrink: 1; }
-  [data-cui-comp="ui-breadcrumbs"].fui-breadcrumbs--compact-mobile .fui-breadcrumbs__link {
-    min-inline-size: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+  [data-cui-comp="ui-breadcrumbs"].fui-breadcrumbs--compact-mobile .fui-breadcrumbs__link { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }`

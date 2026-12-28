@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -17,18 +18,78 @@ import (
 	"testing"
 	"time"
 
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
-
 	"github.com/DonaldMurillo/gofastr/battery/cache"
 	"github.com/DonaldMurillo/gofastr/battery/telemetry"
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
 	itel "github.com/DonaldMurillo/gofastr/internal/telemetry"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 )
+
+func TestTelemetryDeployShapeWarnings(t *testing.T) {
+	cases := []struct {
+		name  string
+		cfg   telemetry.Config
+		shape deploy.Shape
+		says  []string
+	}{
+		{name: "one persistent replica", cfg: telemetry.Config{Heartbeat: "https://hc.example.com/ping"}, shape: deploy.Shape{Replicas: 1, Disk: deploy.Persistent}},
+		{name: "ephemeral disk", shape: deploy.Shape{Replicas: 1, Disk: deploy.Ephemeral}, says: []string{"ephemeral disk loses"}},
+		{name: "replicas with alerts", shape: deploy.Shape{Replicas: 3}, says: []string{"Each of the 3 replicas checks telemetry alerts"}},
+		{name: "replicas without alerts", cfg: telemetry.Config{NoAlerts: true}, shape: deploy.Shape{Replicas: 3}},
+		{name: "scaled to zero without a heartbeat", shape: deploy.Shape{Replicas: 1, ScaleToZero: true}},
+		{name: "replicas on a shared disk", cfg: telemetry.Config{NoAlerts: true}, shape: deploy.Shape{Replicas: 2, Disk: deploy.Shared}, says: []string{"is on the shared disk"}},
+		{name: "heartbeat scaled to zero", cfg: telemetry.Config{Heartbeat: "https://hc.example.com/ping"}, shape: deploy.Shape{Replicas: 1, ScaleToZero: true}, says: []string{"heartbeat stops"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			app := start(t, tc.cfg)
+			got := app.tel.CheckDeployShape(tc.shape)
+			if len(got) != len(tc.says) {
+				t.Fatalf("%+v, want %d findings", got, len(tc.says))
+			}
+			for i, f := range got {
+				if f.Refuse || !strings.Contains(f.Problem, tc.says[i]) {
+					t.Fatalf("finding %d: %+v, want a warning saying %q", i, f, tc.says[i])
+				}
+			}
+		})
+	}
+}
+
+func TestMCPToolsCarryListingHints(t *testing.T) {
+	const read = `{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}`
+	for name, setup := range map[string]struct {
+		dev string
+		cfg telemetry.Config
+	}{
+		"opted in":    {"", telemetry.Config{EnableMCP: true}},
+		"dev implied": {"1", telemetry.Config{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("GOFASTR_DEV", setup.dev)
+			t.Setenv("GOFASTR_ENV", "")
+			seen := 0
+			for _, tool := range start(t, setup.cfg).app.MCP.ListTools() {
+				if !strings.HasPrefix(tool.Name, "telemetry_") {
+					continue
+				}
+				seen++
+				if raw, _ := json.Marshal(tool.Annotations); string(raw) != read {
+					t.Errorf("%s: annotations %s, want %s", tool.Name, raw, read)
+				}
+			}
+			if seen != 5 {
+				t.Fatalf("saw %d telemetry tools, want 5", seen)
+			}
+		})
+	}
+}
 
 type humanPrincipal struct{ id string }
 
@@ -622,45 +683,33 @@ func TestVisitorPanicFinalizesAccountingAndNoCookieArrivalFallback(t *testing.T)
 func TestVisitorAnonymousResolvesTrustedProxyIP(t *testing.T) {
 	trusted := clientip.ParseProxies([]string{"10.0.0.1"})
 
+	countXFFVisitors := func(remoteAddr string, n, baseOctet int) int64 {
+		h := start(t, telemetry.Config{})
+		h.app.Router().Get("/landing", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		for i := range n {
+			req := httptest.NewRequest(http.MethodGet, "/landing", nil)
+			req = req.WithContext(clientip.WithTrusted(req.Context(), trusted))
+			req.RemoteAddr = remoteAddr
+			req.Header.Set("User-Agent", "Mozilla/5.0 SameUA")
+			req.Header.Set("X-Forwarded-For", fmt.Sprintf("203.0.113.%d", i+baseOctet))
+			h.app.Router().ServeHTTP(httptest.NewRecorder(), req)
+		}
+		vis, _, err := h.tel.Reader().Visitors(time.Now().Add(-time.Hour), time.Now().Add(time.Minute), time.Minute, h.tel.Visitors())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return vis.Anonymous
+	}
+
 	// Untrusted peer spoofing X-Forwarded-For collapses to 1 unique anonymous visitor deterministically.
-	untrustedApp := start(t, telemetry.Config{})
-	untrustedApp.app.Router().Get("/landing", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	for i := range 5 {
-		req := httptest.NewRequest(http.MethodGet, "/landing", nil)
-		req = req.WithContext(clientip.WithTrusted(req.Context(), trusted))
-		req.RemoteAddr = "198.51.100.5:50001"
-		req.Header.Set("User-Agent", "Mozilla/5.0 SameUA")
-		req.Header.Set("X-Forwarded-For", fmt.Sprintf("203.0.113.%d", i+1))
-		untrustedApp.app.Router().ServeHTTP(httptest.NewRecorder(), req)
-	}
-	uVis, _, err := untrustedApp.tel.Reader().Visitors(time.Now().Add(-time.Hour), time.Now().Add(time.Minute), time.Minute, untrustedApp.tel.Visitors())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if uVis.Anonymous != 1 {
-		t.Fatalf("untrusted spoofed XFF Anonymous = %d, want 1", uVis.Anonymous)
+	if got := countXFFVisitors("198.51.100.5:50001", 5, 1); got != 1 {
+		t.Fatalf("untrusted spoofed XFF Anonymous = %d, want 1", got)
 	}
 
 	// 20 distinct browsers behind the trusted proxy produce distinct fingerprints (vs 1 if RemoteAddr were used).
-	trustedApp := start(t, telemetry.Config{})
-	trustedApp.app.Router().Get("/landing", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	for i := range 20 {
-		req := httptest.NewRequest(http.MethodGet, "/landing", nil)
-		req = req.WithContext(clientip.WithTrusted(req.Context(), trusted))
-		req.RemoteAddr = "10.0.0.1:40001"
-		req.Header.Set("User-Agent", "Mozilla/5.0 SameUA")
-		req.Header.Set("X-Forwarded-For", fmt.Sprintf("203.0.113.%d", i+10))
-		trustedApp.app.Router().ServeHTTP(httptest.NewRecorder(), req)
-	}
-	tVis, _, err := trustedApp.tel.Reader().Visitors(time.Now().Add(-time.Hour), time.Now().Add(time.Minute), time.Minute, trustedApp.tel.Visitors())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if tVis.Anonymous < 15 {
-		t.Fatalf("trusted proxy XFF Anonymous = %d, want >= 15 (20 distinct clients)", tVis.Anonymous)
+	if got := countXFFVisitors("10.0.0.1:40001", 20, 10); got < 15 {
+		t.Fatalf("trusted proxy XFF Anonymous = %d, want >= 15 (20 distinct clients)", got)
 	}
 }

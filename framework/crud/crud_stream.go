@@ -2,20 +2,18 @@ package crud
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
 
-	"github.com/DonaldMurillo/gofastr/core/i18n"
-	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
 	"github.com/DonaldMurillo/gofastr/framework/hook"
 	"github.com/DonaldMurillo/gofastr/framework/pagination"
 )
 
-// streamListThreshold is the limit at which List streams its rows.
 const streamListThreshold = 1000
 
 // ServeStreamingList writes the list envelope List answers, encoding the
@@ -33,7 +31,7 @@ func (ch *CrudHandler) ServeStreamingList(ctx context.Context, w http.ResponseWr
 	}
 	q, err := ch.readQuery(r)
 	if err != nil {
-		writeErrJSON(w, r, http.StatusBadRequest, err, reasonInvalidQuery)
+		writeBadQuery(w, r, err)
 		return
 	}
 	if !ch.requireBoundedOffset(w, r, q.Get("offset"), strconv.Itoa(page), limit) {
@@ -43,121 +41,60 @@ func (ch *CrudHandler) ServeStreamingList(ctx context.Context, w http.ResponseWr
 }
 
 func (ch *CrudHandler) serveStreamingList(ctx context.Context, w http.ResponseWriter, r *http.Request, q url.Values, cols []string, filters []filter.ParsedFilter, nested []nestedFilter, sorts []filter.ParsedSort, page, limit int, extraWhere []hook.WhereClause) {
-	countQb := query.Count(ch.Entity.GetTable())
-	filter.ApplyToCountQuery(countQb, filters)
-	ch.ApplyTenantScopeCount(countQb, r)
-	ch.ApplyOwnerScopeCount(countQb, r)
-	ch.ApplyReadScopeCount(countQb, r)
-	ch.applySoftDeleteFilterCountQ(countQb, q, r.Context())
-	applyNestedFilters(
-		func(sql string, args ...any) { countQb.Where(sql, args...) },
-		ch.Entity.GetTable(), ch.keyCols(), nested,
-	)
-	for _, c := range extraWhere {
-		countQb.Where(c.SQL, c.Args...)
-	}
-	countSQL, countArgs := countQb.Build()
-	var total int
-	if err := ch.conn(ctx).QueryRowContext(ctx, countSQL, countArgs...).Scan(&total); err != nil {
-		logf("crud: stream count failed: %v", err)
-		writeJSONError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+	total, err := ch.countListRows(ctx, r, q, filters, nested, extraWhere)
+	if err != nil {
+		writeInternalError(w, r, "crud: stream count failed: %v", err)
 		return
 	}
-
-	qb := query.Select(cols...).From(ch.Entity.GetTable())
-	filter.ApplyToQuery(qb, filters)
-	ch.ApplyTenantScope(qb, r)
-	ch.ApplyOwnerScope(qb, r)
-	ch.ApplyReadScope(qb, r)
-	ch.applySoftDeleteFilterQ(qb, q, r.Context())
-	applyNestedFilters(
-		func(sql string, args ...any) { qb.Where(sql, args...) },
-		ch.Entity.GetTable(), ch.keyCols(), nested,
-	)
-	for _, c := range extraWhere {
-		qb.Where(c.SQL, c.Args...)
-	}
-	filter.ApplySortToQuery(qb, ch.sortTerms(ctx, sorts))
-	qb.Limit(limit)
-	if o, ok := explicitOffsetValues(q); ok {
-		if o > 0 {
-			qb.Offset(o)
-		}
-		if limit > 0 {
-			page = o/limit + 1
-		}
-	} else if offset := pagination.OffsetForPage(page, limit); offset > 0 {
+	qb, offset, page := ch.buildListSelect(ctx, r, q, cols, filters, nested, sorts, page, limit, extraWhere)
+	if offset > 0 {
 		qb.Offset(offset)
 	}
-
 	dataSQL, dataArgs := qb.Build()
 	rows, err := ch.conn(ctx).QueryContext(ctx, dataSQL, dataArgs...)
 	if err != nil {
-		logf("crud: stream query failed: %v", err)
-		writeJSONError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		writeInternalError(w, r, "crud: stream query failed: %v", err)
 		return
 	}
 	defer rows.Close()
 
 	w.Header().Set("Content-Type", "application/json")
-	flusher, _ := w.(http.Flusher)
-
-	enc := json.NewEncoder(w)
 	if _, err := fmt.Fprintf(w, `{"data":[`); err != nil {
 		return
 	}
+	if !ch.streamRowsJSON(ctx, w, rows, cols) {
+		return
+	}
+	fmt.Fprintf(w, `],"total":%d,"page":%d,"perPage":%d,"totalPages":%d}`, total, page, limit, pagination.TotalPages(total, limit))
+}
 
-	first := true
+func (ch *CrudHandler) streamRowsJSON(ctx context.Context, w http.ResponseWriter, rows *sql.Rows, cols []string) bool {
+	flusher, _ := w.(http.Flusher)
+	enc := json.NewEncoder(w)
 	boolCols := databaseBoolColumnsForEntity(rows, len(cols), ch.snapshotFields(), cols)
-	for rows.Next() {
-		row, err := scanRowsOne(rows, cols, ch.convertKey, boolCols)
+	for first := true; rows.Next(); first = false {
+		row, err := scanRowWithBoolColumns(rows, cols, ch.convertKey, boolCols)
 		if err != nil {
 			logf("crud: stream scan failed: %v", err)
-			return
+			return false
 		}
 		ch.decodeReadFields(row)
 		ch.maskOwn(ctx, row)
 		if !first {
 			if _, err := w.Write([]byte(",")); err != nil {
-				return
+				return false
 			}
 		}
 		if err := enc.Encode(row); err != nil {
-			return
+			return false
 		}
-		first = false
 		if flusher != nil {
 			flusher.Flush()
 		}
 	}
 	if err := rows.Err(); err != nil {
 		logf("crud: stream rows failed: %v", err)
-		return
+		return false
 	}
-	totalPages := pagination.TotalPages(total, limit)
-	fmt.Fprintf(w, `],"total":%d,"page":%d,"perPage":%d,"totalPages":%d}`, total, page, limit, totalPages)
-}
-
-// scanRowsOne scans the current row of rows into a map keyed by keyFunc.
-func scanRowsOne(rows interface {
-	Scan(...any) error
-}, cols []string, keyFunc func(string) string, boolColumns ...[]bool) (map[string]any, error) {
-	vals := make([]any, len(cols))
-	ptrs := make([]any, len(cols))
-	for i := range vals {
-		ptrs[i] = &vals[i]
-	}
-	if err := rows.Scan(ptrs...); err != nil {
-		return nil, err
-	}
-	row := make(map[string]any, len(cols))
-	boolCols := []bool(nil)
-	if len(boolColumns) > 0 {
-		boolCols = boolColumns[0]
-	}
-	for i, c := range cols {
-		isBool := i < len(boolCols) && boolCols[i]
-		row[keyFunc(c)] = convertDatabaseValue(vals[i], isBool)
-	}
-	return row, nil
+	return true
 }

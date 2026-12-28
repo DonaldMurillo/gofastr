@@ -125,59 +125,59 @@ func randPropsYAML(r *rand.Rand, indent int, depth int) (string, map[string]any)
 		if _, dup := out[key]; dup {
 			continue
 		}
-		switch r.IntN(7) {
-		case 0: // scalar
-			lit, want := randScalarLiteral(r)
-			sb.WriteString(pad + key + ": " + lit + "\n")
-			out[key] = want
-		case 1: // flow list of scalars
-			items := make([]string, 1+r.IntN(3))
-			want := make([]any, len(items))
-			for j := range items {
-				lit, w := randScalarLiteral(r)
-				items[j] = lit
-				want[j] = w
-			}
-			sb.WriteString(pad + key + ": [" + strings.Join(items, ", ") + "]\n")
-			out[key] = want
-		case 2: // block list of maps (items nested +2 under their key)
-			sb.WriteString(pad + key + ":\n")
-			want := make([]any, 0, 2)
-			for range 1 + r.IntN(2) {
-				k2 := randSafeKey(r)
-				lit, w := randScalarLiteral(r)
-				sb.WriteString(pad + "  - " + k2 + ": " + lit + "\n")
-				want = append(want, map[string]any{k2: w})
-			}
-			out[key] = want
-		case 3: // MIXED block list: map item + scalar item (the Finding B context)
-			sb.WriteString(pad + key + ":\n")
+		out[key] = randPropsEntry(r, &sb, pad, key, indent, depth)
+	}
+	return sb.String(), out
+}
+
+func randPropsEntry(r *rand.Rand, sb *strings.Builder, pad, key string, indent, depth int) any {
+	switch r.IntN(7) {
+	case 0:
+		lit, want := randScalarLiteral(r)
+		sb.WriteString(pad + key + ": " + lit + "\n")
+		return want
+	case 1:
+		items := make([]string, 1+r.IntN(3))
+		want := make([]any, len(items))
+		for j := range items {
+			items[j], want[j] = randScalarLiteral(r)
+		}
+		sb.WriteString(pad + key + ": [" + strings.Join(items, ", ") + "]\n")
+		return want
+	case 2:
+		sb.WriteString(pad + key + ":\n")
+		want := make([]any, 0, 2)
+		for range 1 + r.IntN(2) {
 			k2 := randSafeKey(r)
 			lit, w := randScalarLiteral(r)
 			sb.WriteString(pad + "  - " + k2 + ": " + lit + "\n")
-			sLit, sWant := randScalarLiteral(r)
-			sb.WriteString(pad + "  - " + sLit + "\n")
-			out[key] = []any{map[string]any{k2: w}, sWant}
-		case 4: // empty map
-			sb.WriteString(pad + key + ":\n")
-			out[key] = map[string]any{}
-		case 5: // empty list
-			sb.WriteString(pad + key + ": []\n")
-			out[key] = []any{}
-		default: // nested map
-			if depth > 0 {
-				body, want := randPropsYAML(r, indent+2, depth-1)
-				sb.WriteString(pad + key + ":\n")
-				sb.WriteString(body)
-				out[key] = want
-			} else {
-				lit, want := randScalarLiteral(r)
-				sb.WriteString(pad + key + ": " + lit + "\n")
-				out[key] = want
-			}
+			want = append(want, map[string]any{k2: w})
 		}
+		return want
+	case 3:
+		sb.WriteString(pad + key + ":\n")
+		k2 := randSafeKey(r)
+		lit, w := randScalarLiteral(r)
+		sb.WriteString(pad + "  - " + k2 + ": " + lit + "\n")
+		sLit, sWant := randScalarLiteral(r)
+		sb.WriteString(pad + "  - " + sLit + "\n")
+		return []any{map[string]any{k2: w}, sWant}
+	case 4:
+		sb.WriteString(pad + key + ":\n")
+		return map[string]any{}
+	case 5:
+		sb.WriteString(pad + key + ": []\n")
+		return []any{}
+	default:
+		if depth > 0 {
+			body, want := randPropsYAML(r, indent+2, depth-1)
+			sb.WriteString(pad + key + ":\n" + body)
+			return want
+		}
+		lit, want := randScalarLiteral(r)
+		sb.WriteString(pad + key + ": " + lit + "\n")
+		return want
 	}
-	return sb.String(), out
 }
 
 // randomAppSpecYAML authors a hostile but decodable gofastr.yml.
@@ -404,43 +404,48 @@ entities:
 // the document stays readable.
 func TestPackValueContextFidelityMatrix(t *testing.T) {
 	for _, v := range hostileValueCorpus {
-		if quoteYAMLString(v) != v {
-			continue // the quoted path is covered by the corpus round-trip above
+		if quoteYAMLString(v) == v {
+			checkValueContextFidelity(t, v)
 		}
-		// Context A: block map value.
-		doc := "k: " + v + "\nz: end\n"
-		if m, err := parseProbeDoc(doc); err != nil {
-			t.Errorf("value %q as block value: re-parse errors: %v\ndoc:\n%s", v, err, doc)
-		} else if got := scalarText(m, "k"); got != v {
-			t.Errorf("value %q as block value: re-parsed as %q", v, got)
-		}
-		// Context B: flow list member.
-		doc = "k: [" + v + ", z]\n"
-		if m, err := parseProbeDoc(doc); err != nil {
-			t.Errorf("value %q as flow member: re-parse errors: %v\ndoc:\n%s", v, err, doc)
-		} else if list, ok := listNode(m, "k"); !ok || len(list) != 2 {
-			t.Errorf("value %q as flow member: list count changed to %d\ndoc:\n%s", v, len(list), doc)
-		} else if got := nodeScalarText(list[0]); got != v {
-			t.Errorf("value %q as flow member: re-parsed as %q", v, got)
-		}
-		// Context C: block scalar item after a map item (mixed list). A
-		// bare colon-bearing item is cut into a map by parseList — that is
-		// precisely the hazard writeYAMLListItem's colon rule exists for,
-		// pinned end-to-end by TestPackColonScalarInMixedBlockListRoundTrips.
-		// Here, verify the residue: every non-colon value stays a faithful
-		// scalar item.
-		if !strings.Contains(v, ":") {
-			doc = "lst:\n  - a: b\n  - " + v + "\n"
-			if m, err := parseProbeDoc(doc); err != nil {
-				t.Errorf("value %q as block item: re-parse errors: %v\ndoc:\n%s", v, err, doc)
-			} else if list, ok := listNode(m, "lst"); !ok || len(list) != 2 {
-				t.Errorf("value %q as block item: item count changed to %d\ndoc:\n%s", v, len(list), doc)
-			} else if list[1].Kind != coreyaml.Scalar || list[1].Map != nil {
-				t.Errorf("value %q as block item: re-parsed as %s, not a scalar", v, kindName(list[1]))
-			} else if got := fmt.Sprint(list[1].Value); got != v {
-				t.Errorf("value %q as block item: re-parsed as %q", v, got)
-			}
-		}
+	}
+}
+
+func checkValueContextFidelity(t *testing.T, v string) {
+	t.Helper()
+	doc := "k: " + v + "\nz: end\n"
+	if m, err := parseProbeDoc(doc); err != nil {
+		t.Errorf("value %q as block value: re-parse errors: %v\ndoc:\n%s", v, err, doc)
+	} else if got := scalarText(m, "k"); got != v {
+		t.Errorf("value %q as block value: re-parsed as %q", v, got)
+	}
+	doc = "k: [" + v + ", z]\n"
+	if m, err := parseProbeDoc(doc); err != nil {
+		t.Errorf("value %q as flow member: re-parse errors: %v\ndoc:\n%s", v, err, doc)
+	} else if list, ok := listNode(m, "k"); !ok || len(list) != 2 {
+		t.Errorf("value %q as flow member: list count changed to %d\ndoc:\n%s", v, len(list), doc)
+	} else if got := nodeScalarText(list[0]); got != v {
+		t.Errorf("value %q as flow member: re-parsed as %q", v, got)
+	}
+	if !strings.Contains(v, ":") {
+		checkMixedListScalarFidelity(t, v)
+	}
+}
+
+func checkMixedListScalarFidelity(t *testing.T, v string) {
+	t.Helper()
+	doc := "lst:\n  - a: b\n  - " + v + "\n"
+	m, err := parseProbeDoc(doc)
+	if err != nil {
+		t.Errorf("value %q as block item: re-parse errors: %v\ndoc:\n%s", v, err, doc)
+		return
+	}
+	list, ok := listNode(m, "lst")
+	if !ok || len(list) != 2 {
+		t.Errorf("value %q as block item: item count changed to %d\ndoc:\n%s", v, len(list), doc)
+	} else if list[1].Kind != coreyaml.Scalar || list[1].Map != nil {
+		t.Errorf("value %q as block item: re-parsed as %s, not a scalar", v, kindName(list[1]))
+	} else if got := fmt.Sprint(list[1].Value); got != v {
+		t.Errorf("value %q as block item: re-parsed as %q", v, got)
 	}
 }
 

@@ -10,7 +10,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
-
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
 
@@ -51,10 +50,7 @@ func Tag(cfg TagConfig) render.HTML {
 		v = StatusNeutral
 	}
 	checkStatusVariant("Tag", v)
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 
 	var mods []string
 	mods = append(mods, "fui-tag--"+string(v))
@@ -100,10 +96,8 @@ func Tag(cfg TagConfig) render.HTML {
 
 var tagClasses = lazyClasses{fn: func() headless.Classes {
 	return headless.Classes{
-		headless.PartRoot:         "fui-tag",
-		headless.PartIcon:         "fui-tag__icon",
-		headless.PartLabel:        "fui-tag__label",
-		headless.PartBadgeDismiss: "fui-tag__dismiss",
+		headless.PartRoot: "fui-tag", headless.PartIcon: "fui-tag__icon",
+		headless.PartLabel: "fui-tag__label", headless.PartBadgeDismiss: "fui-tag__dismiss",
 	}
 }}
 

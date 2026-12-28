@@ -56,9 +56,7 @@ func StepWizard(p StepWizardProps, s Classes) render.HTML {
 	if p.Current < 0 || p.Current >= len(p.Steps) {
 		panic("headless: StepWizard Current " + strconv.Itoa(p.Current) + " is outside 0.." + strconv.Itoa(len(p.Steps)-1))
 	}
-	if p.Action == "" {
-		panic("headless: StepWizard requires Action — the transition is a form POST, and a form with no action posts to a page that cannot answer with the next step")
-	}
+	requireNonEmpty("StepWizard", "Action", p.Action, "the transition is a form POST, and a form with no action posts to a page that cannot answer with the next step")
 	if urlsafe.CleanAnchor(p.Action) == "" {
 		panic("headless: StepWizard Action " + strconv.Quote(p.Action) + " is not a URL the anchor policy allows")
 	}
@@ -75,16 +73,12 @@ func StepWizard(p StepWizardProps, s Classes) render.HTML {
 
 	w := p.Strings.readOnly()
 	b := p.Parts.Box(s)
-	total := len(p.Steps)
-	dots := stepWizardDots(b, p.Steps, p.Current, w)
-	step := p.Steps[p.Current]
 	nextWord := w.StepNext
-	if p.Current == total-1 {
+	if p.Current == len(p.Steps)-1 {
 		nextWord = w.StepSubmit
 	}
-	kids := stepWizardBodyKids(b, p, step, dots, nextWord, w)
-	own := stepWizardRootAttrs(p, method)
-	return b.El("form", PartRoot, own, kids...)
+	kids := stepWizardBodyKids(b, p, p.Steps[p.Current], stepWizardDots(b, p.Steps, p.Current, w), nextWord, w)
+	return b.El("form", PartRoot, stepWizardRootAttrs(p, method), kids...)
 }
 
 func stepWizardDots(b Box, steps []WizardStep, current int, w *Strings) []render.HTML {
@@ -106,10 +100,8 @@ func stepWizardDots(b Box, steps []WizardStep, current int, w *Strings) []render
 			marker = w.Number(i + 1)
 		}
 		dots = append(dots, b.El("li", PartStep, attrs,
-			b.El("span", PartStepRow,
-				Attrs(map[string]string{"aria-label": w.fill(w.StepName, "step", i+1, "heading", st.Heading)}),
-				b.El("span", PartMarker, Attrs(map[string]string{"aria-hidden": "true"}),
-					render.Text(marker)),
+			b.El("span", PartStepRow, kv("aria-label", w.fill(w.StepName, "step", i+1, "heading", st.Heading)),
+				b.El("span", PartMarker, kv("aria-hidden", "true"), render.Text(marker)),
 				b.El("span", PartStepText, nil, render.Text(st.Heading)),
 			),
 		))
@@ -118,26 +110,19 @@ func stepWizardDots(b Box, steps []WizardStep, current int, w *Strings) []render
 }
 
 func stepWizardBodyKids(b Box, p StepWizardProps, step WizardStep, dots []render.HTML, nextWord string, w *Strings) []render.HTML {
-	total := len(p.Steps)
+	stepOf := w.fill(w.StepOf, "step", p.Current+1, "total", len(p.Steps))
 	kids := []render.HTML{
 		b.El("button", PartDefaultAction, Internal(html.Attrs{
-			"type":                        "submit",
-			"name":                        "wizard_action",
-			"value":                       "next",
-			"data-hui-step-wizard-action": "next",
-			"hidden":                      "",
-			"tabindex":                    "-1",
+			"type": "submit", "name": "wizard_action", "value": "next",
+			"data-hui-step-wizard-action": "next", "hidden": "", "tabindex": "-1",
 		}), render.Text(nextWord)),
-		b.El("ol", PartSteps, Internal(html.Attrs{
-			"aria-label": w.fill(w.StepOf, "step", p.Current+1, "total", total),
-		}), dots...),
+		b.El("ol", PartSteps, internalKV("aria-label", stepOf), dots...),
 	}
 	if p.Errors != "" {
 		kids = append(kids, p.Errors)
 	}
 	if step.Heading != "" {
-		kids = append(kids, b.El("h2", PartTitle,
-			Internal(html.Attrs{"tabindex": "-1"}), render.Text(step.Heading)))
+		kids = append(kids, b.El("h2", PartTitle, internalKV("tabindex", "-1"), render.Text(step.Heading)))
 	}
 	if step.Description != "" {
 		kids = append(kids, b.El("p", PartDesc, Internal(nil), render.Text(step.Description)))
@@ -147,88 +132,57 @@ func stepWizardBodyKids(b Box, p StepWizardProps, step WizardStep, dots []render
 	}
 	kids = append(kids, p.HiddenFields...)
 
-	back := render.HTML("")
+	var back render.HTML
 	if p.Current > 0 {
-		back = b.El("button", PartPrev, html.Attrs{
-			"type":                        "submit",
-			"name":                        "wizard_action",
-			"value":                       "back",
-			"data-hui-step-wizard-action": "back",
-		}, render.Text(w.StepBack))
+		back = b.El("button", PartPrev, html.Attrs{"type": "submit", "name": "wizard_action", "value": "back", "data-hui-step-wizard-action": "back"}, render.Text(w.StepBack))
 	}
-	next := b.El("button", PartNext, html.Attrs{
-		"type":                        "submit",
-		"name":                        "wizard_action",
-		"value":                       "next",
-		"data-hui-step-wizard-action": "next",
-	}, render.Text(nextWord))
+	next := b.El("button", PartNext, html.Attrs{"type": "submit", "name": "wizard_action", "value": "next", "data-hui-step-wizard-action": "next"}, render.Text(nextWord))
 	return append(kids,
 		b.El("div", PartActions, Internal(nil), back, next),
-		b.El("span", PartStatus, Internal(html.Attrs{
-			"role":                        "status",
-			"data-hui-step-wizard-status": "",
-		}), render.Text(w.fill(w.StepOf, "step", p.Current+1, "total", total))),
+		b.El("span", PartStatus, Internal(html.Attrs{"role": "status", "data-hui-step-wizard-status": ""}), render.Text(stepOf)),
 	)
 }
 
 func stepWizardRootAttrs(p StepWizardProps, method string) html.Attrs {
-	own := Merge(Safe(p.ExtraAttrs, "method", "action"), Attrs(map[string]string{
-		"id":     p.ID,
-		"action": p.Action,
-		"method": method,
-	}))
-	Mark(own, "data-hui-step-wizard")
-	own["data-hui-step-wizard-current"] = strconv.Itoa(p.Current)
-	if p.Errors != "" {
-		Mark(own, "data-hui-form-errors")
-	}
+	own := Flag(Mark(putKV(rootAttrs(p.ExtraAttrs, p.ID, "method", "action"),
+		"action", p.Action, "method", method, "data-hui-step-wizard-current", strconv.Itoa(p.Current),
+	), "data-hui-step-wizard"), "data-hui-form-errors", p.Errors != "")
 	if !p.Island.zero() {
-		own = Merge(own, p.Island.attrs("", method))
-	} else if p.SPA {
-		Mark(own, "data-cui-spa")
+		return Merge(own, p.Island.attrs("", method))
 	}
-	return own
+	return Flag(own, "data-cui-spa", p.SPA)
 }
 
 func registerSpec_stepwizard_1() {
 	registerBuiltin(Spec{
 		Name: "StepWizard",
 		Anatomy: []Part{PartRoot, PartDefaultAction, PartSteps, PartStep, PartStepRow, PartMarker,
-			PartStepText, PartTitle, PartDesc, PartBody, PartActions, PartPrev,
-			PartNext, PartStatus},
-		Hooks: []string{"data-hui-step-wizard", "data-hui-step-wizard-current",
-			"data-hui-step-wizard-action", "data-hui-step-wizard-status"},
+			PartStepText, PartTitle, PartDesc, PartBody, PartActions, PartPrev, PartNext, PartStatus},
+		Hooks: []string{"data-hui-step-wizard", "data-hui-step-wizard-current", "data-hui-step-wizard-action", "data-hui-step-wizard-status"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
-			return StepWizard(StepWizardProps{
-				Action: "/setup", Steps: []WizardStep{{Heading: "Source"}}, Parts: parts}, s)
+			return StepWizard(StepWizardProps{Action: "/setup", Steps: []WizardStep{{Heading: "Source"}}, Parts: parts}, s)
 		},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
 			steps := []WizardStep{
-				{Heading: "Source", Fields: []render.HTML{
-					Input(InputProps{Name: "repo", AriaLabel: "Repository"}, s)}},
+				{Heading: "Source", Fields: []render.HTML{Input(InputProps{Name: "repo", AriaLabel: "Repository"}, s)}},
 				{Heading: "Build", Description: "About a minute"},
 				{Heading: "Deploy"},
 			}
 			field := Input(InputProps{Name: "repo", AriaLabel: "Repository"}, s)
-			return []Case{{
-				Name: "the first step",
-				HTML: StepWizard(StepWizardProps{Action: "/setup",
-					Steps: []WizardStep{{Heading: "Source", Fields: []render.HTML{field}},
-						{Heading: "Build", Description: "About a minute"}, {Heading: "Deploy"}},
-					Current: 0}, s),
-				Why: "the transition is a plain form POST with wizard_action=next — the no-script page walks the whole flow — and the first step renders no Back because there is nothing to go back to",
-			}, {
-				Name: "mid-flow, with Back",
-				Why:  "the rail names every dot (the step and its heading) and says where the reader is (step of total), the current dot carries aria-current, and Back submits the same form with the other value",
-				HTML: StepWizard(StepWizardProps{Action: "/setup", Steps: steps, Current: 1}, s),
-			}, {
-				Name: "the last step, an island, a failed submit",
-				Why:  "the last step's weighted action says Submit, the failed submit's summary rides the form the existing headless module already focuses, and the Island makes the answer a region update the wizard module announces through the server's step-of sentence",
-				HTML: StepWizard(StepWizardProps{Action: "/setup", Steps: steps, Current: 2, ID: "setup",
-					Errors: ValidationSummary(ValidationSummaryProps{ID: "setup-errors", Errors: []FieldError{{Message: "Pick a region"}}}, k.For("ValidationSummary")),
-					Island: Island{Endpoint: "/island/setup", Signal: "setup"}}, s),
-			}}
+			return []Case{
+				specCase("the first step",
+					"the transition is a plain form POST with wizard_action=next — the no-script page walks the whole flow — and the first step renders no Back because there is nothing to go back to",
+					StepWizard(StepWizardProps{Action: "/setup", Steps: []WizardStep{{Heading: "Source", Fields: []render.HTML{field}}, {Heading: "Build", Description: "About a minute"}, {Heading: "Deploy"}}, Current: 0}, s)),
+				specCase("mid-flow, with Back",
+					"the rail names every dot (the step and its heading) and says where the reader is (step of total), the current dot carries aria-current, and Back submits the same form with the other value",
+					StepWizard(StepWizardProps{Action: "/setup", Steps: steps, Current: 1}, s)),
+				specCase("the last step, an island, a failed submit",
+					"the last step's weighted action says Submit, the failed submit's summary rides the form the existing headless module already focuses, and the Island makes the answer a region update the wizard module announces through the server's step-of sentence",
+					StepWizard(StepWizardProps{Action: "/setup", Steps: steps, Current: 2, ID: "setup",
+						Errors: ValidationSummary(ValidationSummaryProps{ID: "setup-errors", Errors: []FieldError{{Message: "Pick a region"}}}, k.For("ValidationSummary")),
+						Island: Island{Endpoint: "/island/setup", Signal: "setup"}}, s)),
+			}
 		},
 	})
 }

@@ -2,68 +2,13 @@ package dotenv
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 )
 
-// Property: a parse error reports WHERE the file is wrong without echoing
-// WHAT the file contains. A .env is by definition secrets; the error
-// string travels to callers that log it verbatim (host apps wrap
-// LoadAndApply in log.Fatal), so a malformed line's payload must not ride
-// along into the log.
-//
-// The missing-'=' branch quoted the whole raw line. The realistic shape is
-// a secret typed with a space or a missing equals, exactly the line whose
-// value must not reach stderr.
-func TestParseErrorDoesNotEchoValue(t *testing.T) {
-	cases := []struct {
-		name string
-		in   string
-	}{
-		{"missing equals leaks the secret", "API_TOKEN sk-live-QQ77zzWWvvUU11223344\n"},
-		{"space instead of equals", "PASSWORD hunter2 with spaces\n"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := Parse(strings.NewReader(tc.in))
-			if err == nil {
-				t.Fatalf("expected a parse error for %q", tc.in)
-			}
-			// The raw payload (everything after the key) must not appear.
-			if strings.Contains(err.Error(), "sk-live-QQ77") ||
-				strings.Contains(err.Error(), "hunter2") {
-				t.Errorf("SECURITY: [dotenv] parse error echoes file content: %v", err)
-			}
-		})
-	}
-}
-
-// The happy-path error surfaces that already avoid echoing: an invalid key
-// names the key only, an unterminated quote names the shape only. Pin them
-// so a refactor cannot regress the branches that are already clean.
-func TestParseErrorNamesShapeNotContent(t *testing.T) {
-	_, err := Parse(strings.NewReader("BAD-KEY=\"some long secret value\""))
-	if err == nil {
-		t.Fatal("expected invalid-key error")
-	}
-	if strings.Contains(err.Error(), "some long secret value") {
-		t.Errorf("invalid-key error echoes the value: %v", err)
-	}
-
-	_, err = Parse(strings.NewReader("MSG=\"never closed\n"))
-	if err == nil {
-		t.Fatal("expected unterminated-quote error")
-	}
-	if strings.Contains(err.Error(), "never closed") {
-		t.Errorf("unterminated-quote error echoes the value: %v", err)
-	}
-}
-
-// bombEnv builds A=a followed by k lines where each key's double-quoted
-// value references the PREVIOUS key three times. Each ${PREV} lookup is
-// one stored, already-expanded value written verbatim; only the
-// cross-line compounding grows the output: 3^k.
 func bombEnv(k int) string {
 	lines := make([]string, 0, k+1)
 	lines = append(lines, "A=a")
@@ -74,83 +19,80 @@ func bombEnv(k int) string {
 	return strings.Join(lines, "\n")
 }
 
-// Property: cumulative ${VAR} expansion across lines is bounded by a
-// sane multiple of the input size. Parse (dotenv.go:74,78) expands each
-// double-quoted value against `out` — already-EXPANDED earlier keys —
-// and stores the expanded result back, so N refs per line over k lines
-// compounds to N^k total output with no budget anywhere in the package
-// (a billion-laughs file whose every line is well under the 1 MiB
-// scanner cap). Every GoFastr app boot runs this parser on .env files
-// from the process CWD (framework/app.go:1464), so an attacker-
-// influenced .env hangs or OOMs app start.
-//
-// The fixture is deliberately tiny: 12 lines x 3 refs = 3^12 = 531,441
-// bytes final value from a ~210-byte file (~3,800x). Today Parse
-// returns no error and ~800 KB of values; the 20-line/1000-ref variant
-// is the OOM. Acceptable outcomes: an expansion-budget error, or total
-// expanded bytes <= 10x input (a linear chain of legitimate references
-// stays under 3x, so 10x is generous headroom).
+func writeEnvFile(t *testing.T, dir, name, body string) string {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestParseErrorDoesNotEchoValue(t *testing.T) {
+	for _, tc := range []struct{ name, in string }{
+		{"missing equals leaks the secret", "API_TOKEN sk-live-QQ77zzWWvvUU11223344\n"},
+		{"space instead of equals", "PASSWORD hunter2 with spaces\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Parse(strings.NewReader(tc.in))
+			if err == nil {
+				t.Fatalf("expected a parse error for %q", tc.in)
+			}
+			if strings.Contains(err.Error(), "sk-live-QQ77") || strings.Contains(err.Error(), "hunter2") {
+				t.Errorf("SECURITY: [dotenv] parse error echoes file content: %v", err)
+			}
+		})
+	}
+}
+
+func TestParseErrorNamesShapeNotContent(t *testing.T) {
+	if _, err := Parse(strings.NewReader("BAD-KEY=\"some long secret value\"")); err == nil || strings.Contains(err.Error(), "some long secret value") {
+		t.Errorf("invalid-key error: %v", err)
+	}
+	if _, err := Parse(strings.NewReader("MSG=\"never closed\n")); err == nil || strings.Contains(err.Error(), "never closed") {
+		t.Errorf("unterminated-quote error: %v", err)
+	}
+}
+
 func TestParseExpansionOutputBounded(t *testing.T) {
 	in := bombEnv(12)
 	out, err := Parse(strings.NewReader(in))
 	if err != nil {
-		return // budget-exceeded error is an acceptable outcome
+		return
 	}
 	total := 0
 	for _, v := range out {
 		total += len(v)
 	}
 	if total > 10*len(in) {
-		t.Errorf("SECURITY: [dotenv] Parse expanded a %d-byte file into %d bytes of values (final key %d bytes) with no error — cross-line ${VAR} compounding is unbounded (dotenv.go:74-78); expected a budget error or <= 10x input",
-			len(in), total, len(out[string(rune('A'+12))]))
+		t.Errorf("SECURITY: [dotenv] expanded %d bytes to %d bytes without error", len(in), total)
 	}
 }
 
-// False-positive guard: a linear chain of legitimate single references
-// must still expand fully. A budget fix must not ban referencing
-// earlier keys outright.
 func TestParseLinearChainStillExpands(t *testing.T) {
 	out, err := Parse(strings.NewReader("A=hello\nB=\"${A} world\"\nC=\"${B}!\"\n"))
-	if err != nil {
-		t.Fatalf("legitimate reference chain must parse: %v", err)
-	}
-	if out["C"] != "hello world!" {
-		t.Errorf("chained expansion broken: C=%q", out["C"])
+	if err != nil || out["C"] != "hello world!" {
+		t.Fatalf("out=%v err=%v", out, err)
 	}
 }
 
-// Property: a value read through the ENV fallback (envFn) goes in
-// verbatim, so no cycle shape (a self-referential export, a mutual
-// pair, a local<->env loop) can recurse or compound: each lookup writes
-// one stored value and stops.
 func TestExpandEnvRecursionBounded(t *testing.T) {
 	env := func(k string) (string, bool) {
-		switch k {
-		case "SELF":
-			return "${SELF}", true
-		case "A":
-			return "${B}", true
-		case "B":
-			return "${A}", true
-		case "LOOP":
-			return "${LOCAL_LOOP}", true
-		}
-		return "", false
+		m := map[string]string{"SELF": "${SELF}", "A": "${B}", "B": "${A}", "LOOP": "${LOCAL_LOOP}"}
+		v, ok := m[k]
+		return v, ok
 	}
 	if got := Expand("${SELF}", nil, env); got != "${SELF}" {
-		t.Errorf("env self-reference = %q, want the stored text", got)
+		t.Errorf("env self-reference = %q", got)
 	}
 	if got := Expand("${A}", nil, env); got != "${B}" {
-		t.Errorf("env mutual cycle = %q, want the stored text", got)
+		t.Errorf("env mutual cycle = %q", got)
 	}
-	local := map[string]string{"LOCAL_LOOP": "${LOOP}"}
-	if got := Expand("${LOCAL_LOOP}", local, env); got != "${LOOP}" {
-		t.Errorf("local<->env cycle = %q, want the stored text", got)
+	if got := Expand("${LOCAL_LOOP}", map[string]string{"LOCAL_LOOP": "${LOOP}"}, env); got != "${LOOP}" {
+		t.Errorf("local<->env cycle = %q", got)
 	}
-
-	// A 40-link chain resolves one link: output is the first value.
 	chain := map[string]string{}
-	for i := 0; i < 40; i++ {
+	for i := range 40 {
 		chain[fmt.Sprintf("V%d", i)] = fmt.Sprintf("${V%d}", i+1)
 	}
 	if got := Expand("${V0}", chain, nil); got != "${V1}" {
@@ -158,30 +100,16 @@ func TestExpandEnvRecursionBounded(t *testing.T) {
 	}
 }
 
-// Property: the expansion-budget error reports counts only — never a
-// fragment of the file's values. It is the newest error string in Parse
-// and travels to log.Fatal exactly like the parse errors above.
 func TestParseBudgetErrorEchoesNoValues(t *testing.T) {
 	_, err := Parse(strings.NewReader(bombEnv(14)))
 	if err == nil {
-		t.Fatal("expansion budget failed to trip on a 14-line bomb; the bounded-output contract regressed")
+		t.Fatal("expansion budget failed to trip on a 14-line bomb")
 	}
-	msg := err.Error()
-	if strings.Contains(msg, "aaaaaa") {
-		t.Errorf("SECURITY: [dotenv] budget error echoes value content: %s. "+
-			"Attack: the expanded (secret-derived) bytes ride into stderr via log.Fatal.", msg)
-	}
-	if !strings.Contains(msg, "expansion") {
-		t.Errorf("budget error lost its diagnostic shape: %s", msg)
+	if msg := err.Error(); strings.Contains(msg, "aaaaaa") || !strings.Contains(msg, "expansion") {
+		t.Errorf("unexpected budget error: %s", msg)
 	}
 }
 
-// Property: the expansion budget stops a value WHILE it is being built.
-// Parse checked the 10x budget only after parseValue returned, so one
-// line of many ${A} references to a large A built the whole value
-// first: 65536 refs to a 64 KiB A is 4 GiB before the check runs. The
-// fixture is scaled down (16384 refs to 8 KiB, 128 MiB unguarded) so a
-// regression fails on bytes allocated instead of killing the run.
 func TestParseBudgetStopsWhileBuilding(t *testing.T) {
 	in := "A=" + strings.Repeat("a", 8<<10) + "\nB=\"" + strings.Repeat("${A}", 16384) + "\"\n"
 	var before, after runtime.MemStats
@@ -193,7 +121,113 @@ func TestParseBudgetStopsWhileBuilding(t *testing.T) {
 		t.Fatalf("one-line ${A} flood parsed without a budget error: %v", err)
 	}
 	if got, limit := after.TotalAlloc-before.TotalAlloc, uint64(16<<20); got > limit {
-		t.Errorf("SECURITY: [dotenv] Parse allocated %d bytes on a %d-byte file before refusing it (limit %d); "+
-			"the budget must cap the value as it is built", got, len(in), limit)
+		t.Errorf("SECURITY: [dotenv] allocated %d bytes (limit %d)", got, limit)
+	}
+}
+
+func TestKeysFollowASCIIGrammar(t *testing.T) {
+	for _, key := range []string{"é", "A١", "字"} {
+		if _, err := Parse(strings.NewReader(key + "=value")); err == nil {
+			t.Errorf("accepted non-ASCII key %q", key)
+		}
+	}
+}
+
+func TestInteriorQuotesStayInValue(t *testing.T) {
+	for input, want := range map[string]string{`KEY='it''s'`: `it''s`, `KEY='one'two'`: `one'two`, `KEY="one"two"`: `one"two`} {
+		if got, err := Parse(strings.NewReader(input)); err != nil || got["KEY"] != want {
+			t.Errorf("%s: KEY=%q err=%v want=%q", input, got["KEY"], err, want)
+		}
+	}
+}
+
+func TestParserRejectsNULValues(t *testing.T) {
+	_, err := Parse(strings.NewReader("# comment\nKEY=private-prefix\x00private-suffix"))
+	if err == nil {
+		t.Fatal("NUL value accepted")
+	}
+	if got := err.Error(); !strings.Contains(got, "line 2") || !strings.Contains(got, "NUL") || strings.Contains(got, "private-") {
+		t.Errorf("expected line and reason without the value, got %q", got)
+	}
+}
+
+func TestInvalidKeyErrorsDoNotEchoSecrets(t *testing.T) {
+	if _, err := Parse(strings.NewReader("PASSWORD hunter2 = typo")); err == nil || strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("invalid key error: %v", err)
+	}
+}
+
+func TestParseIgnoresLeadingUTF8BOM(t *testing.T) {
+	if got, err := Parse(strings.NewReader("\ufeffKEY=value\n")); err != nil || got["KEY"] != "value" {
+		t.Fatalf("Parse = %v, %v", got, err)
+	}
+}
+
+func TestParseStripsLeadingBOM(t *testing.T) {
+	if got, err := Parse(strings.NewReader("\ufeffFOO=bar\nBAZ=qux\n")); err != nil || got["FOO"] != "bar" || got["BAZ"] != "qux" {
+		t.Fatalf("got=%q err=%v", got, err)
+	}
+}
+
+func TestLoad_ExpandFallsBackToEnviron(t *testing.T) {
+	t.Setenv("GOFASTR_DOTENV_TEST_HOME", "/home/op")
+	p := writeEnvFile(t, t.TempDir(), ".env", `PATH_TPL="${GOFASTR_DOTENV_TEST_HOME}/bin"`+"\n")
+	if got, err := Load(p); err != nil || got["PATH_TPL"] != "/home/op/bin" {
+		t.Fatalf("PATH_TPL=%q err=%v", got["PATH_TPL"], err)
+	}
+}
+
+func TestLoad_ExpandReadsEarlierFileValue(t *testing.T) {
+	dir := t.TempDir()
+	local := writeEnvFile(t, dir, ".env.local", "DB_HOST=db.internal\n")
+	base := writeEnvFile(t, dir, ".env", "DB_HOST=localhost\nDATABASE_URL=\"postgres://${DB_HOST}/app\"\n")
+	got, err := Load(local, base)
+	if err != nil || got["DB_HOST"] != "db.internal" || got["DATABASE_URL"] != "postgres://db.internal/app" {
+		t.Fatalf("got=%v err=%v", got, err)
+	}
+}
+
+func TestLoad_EnvironBeatsFileKeys(t *testing.T) {
+	t.Setenv("GOFASTR_DOTENV_TEST_X", "from-env")
+	p := writeEnvFile(t, t.TempDir(), ".env", "GOFASTR_DOTENV_TEST_X=from-file\nY=\"${GOFASTR_DOTENV_TEST_X}\"\n")
+	if got, err := Load(p); err != nil || got["Y"] != "from-env" {
+		t.Fatalf("Y=%q err=%v", got["Y"], err)
+	}
+}
+
+func TestLoad_EnvironBeatsEarlierFile(t *testing.T) {
+	t.Setenv("GOFASTR_DOTENV_TEST_DBHOST", "prod")
+	dir := t.TempDir()
+	local := writeEnvFile(t, dir, ".env.local", "GOFASTR_DOTENV_TEST_DBHOST=db.internal\n")
+	base := writeEnvFile(t, dir, ".env", "URL=\"postgres://${GOFASTR_DOTENV_TEST_DBHOST}/app\"\n")
+	if got, err := Load(local, base); err != nil || got["URL"] != "postgres://prod/app" {
+		t.Fatalf("URL=%q err=%v", got["URL"], err)
+	}
+}
+
+func TestParse_ReadsNoEnvironment(t *testing.T) {
+	t.Setenv("GOFASTR_DOTENV_TEST_ENV", "leaked")
+	if got, err := Parse(strings.NewReader(`A="${GOFASTR_DOTENV_TEST_ENV}"`)); err != nil || got["A"] != "" {
+		t.Fatalf("A=%q err=%v", got["A"], err)
+	}
+}
+
+func TestLoad_EnvValueCountsAsBudgetInput(t *testing.T) {
+	t.Setenv("GOFASTR_DOTENV_TEST_BIG", strings.Repeat("p", 4096))
+	dir := t.TempDir()
+	if got, err := Load(writeEnvFile(t, dir, "once", `P="${GOFASTR_DOTENV_TEST_BIG}"`+"\n")); err != nil || len(got["P"]) != 4096 {
+		t.Fatalf("once: len=%d err=%v", len(got["P"]), err)
+	}
+	many := writeEnvFile(t, dir, "many", `P="`+strings.Repeat("${GOFASTR_DOTENV_TEST_BIG}", 64)+`"`+"\n")
+	if _, err := Load(many); err == nil || !strings.Contains(err.Error(), "expansion exceeded") {
+		t.Fatalf("many: err = %v", err)
+	}
+}
+
+func TestLoad_EnvCreditCarriesToLaterLines(t *testing.T) {
+	t.Setenv("GOFASTR_DOTENV_TEST_BIG", strings.Repeat("p", 4096))
+	p := writeEnvFile(t, t.TempDir(), ".env", `P="${GOFASTR_DOTENV_TEST_BIG}"`+"\nQ=plain\nR=\"${Q}\"\n")
+	if got, err := Load(p); err != nil || got["Q"] != "plain" || got["R"] != "plain" {
+		t.Fatalf("got=%v err=%v", got, err)
 	}
 }

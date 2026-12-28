@@ -6,7 +6,6 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -37,16 +36,11 @@ type TagInputConfig struct {
 
 var tagInputClasses = lazyClasses{fn: func() headless.Classes {
 	return headless.Classes{
-		headless.PartRoot:          "fui-tag-input",
-		headless.PartLabel:         "fui-tag-input__label",
-		headless.PartTagInputZone:  "fui-tag-input__zone",
-		headless.PartTagInputList:  "fui-tag-input__list",
-		headless.PartTagInputTag:   "fui-tag-input__chip",
-		headless.PartDismiss:       "fui-tag-input__chip-remove",
-		headless.PartTagInputField: "fui-tag-input__field",
-		headless.PartTagInputAdd:   "fui-tag-input__add",
-		headless.PartHint:          "fui-tag-input__help",
-		headless.PartStatus:        "fui-visually-hidden",
+		headless.PartRoot: "fui-tag-input", headless.PartLabel: "fui-tag-input__label",
+		headless.PartTagInputZone: "fui-tag-input__zone", headless.PartTagInputList: "fui-tag-input__list",
+		headless.PartTagInputTag: "fui-tag-input__chip", headless.PartDismiss: "fui-tag-input__chip-remove",
+		headless.PartTagInputField: "fui-tag-input__field", headless.PartTagInputAdd: "fui-tag-input__add",
+		headless.PartHint: "fui-tag-input__help", headless.PartStatus: "fui-visually-hidden",
 	}
 }}
 

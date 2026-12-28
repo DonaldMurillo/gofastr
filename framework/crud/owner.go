@@ -23,10 +23,8 @@ const (
 	opDelete
 )
 
-// permRefused is the permission of a write a declared Access block leaves blank.
 const permRefused = "(none)"
 
-// permissionForOp returns "" when op is not RBAC-gated.
 func (ch *CrudHandler) permissionForOp(op crudOp) string {
 	a := ch.Entity.Config.Exposure.Access
 	var perm string
@@ -80,7 +78,6 @@ func (ch *CrudHandler) CanReadRelatedScoped(ctx context.Context) bool {
 	return ch.relationReachable(ctx, "read") && ch.CanReadScoped(ctx)
 }
 
-// canCascadeWrite is requireScope for a cascade write reaching this entity.
 func (ch *CrudHandler) canCascadeWrite(ctx context.Context, r *http.Request, op crudOp, id string) bool {
 	if serverWrites(ctx) {
 		return true
@@ -88,7 +85,7 @@ func (ch *CrudHandler) canCascadeWrite(ctx context.Context, r *http.Request, op 
 	if (r == nil || !inProcess(r)) && !ch.relationReachable(ctx, "write") {
 		return false
 	}
-	if ch.requireOwnerContext(ctx) != nil || ch.requireTenantContext(ctx) != nil {
+	if ch.checkInProcessScope(ctx) != nil {
 		return false
 	}
 	if ch.sessionGated() && (r == nil || !inProcess(r)) {
@@ -103,10 +100,6 @@ func (ch *CrudHandler) canCascadeWrite(ctx context.Context, r *http.Request, op 
 	return ch.accessAllows(ctx, perm, id)
 }
 
-// relationReachable reports whether another entity's route may reach this
-// entity's rows through a relation (?include=, ?rel.field=, a cascade write).
-// A Reader's read reaches an entity with CRUD off only when it sets
-// Exposure.Reader.
 func (ch *CrudHandler) relationReachable(ctx context.Context, verb string) bool {
 	if x := ch.Entity.Config.Exposure; x.CRUD != nil && !*x.CRUD && (verb != "read" || !inScopedReader(ctx) || ch.readerShut()) {
 		return false
@@ -114,15 +107,11 @@ func (ch *CrudHandler) relationReachable(ctx context.Context, verb string) bool 
 	return access.ScopeAllows(ctx, access.Permission(ch.Entity.GetTable()+":"+verb))
 }
 
-// readerShut reports whether a Reader may not read this entity at all: its
-// CRUD routes are off and it does not set Exposure.Reader.
 func (ch *CrudHandler) readerShut() bool {
 	x := ch.Entity.Config.Exposure
 	return x.CRUD != nil && !*x.CRUD && !x.Reader
 }
 
-// canReadEntityGate is the read posture without owner and tenant: the
-// baseline session and RBAC.
 func (ch *CrudHandler) canReadEntityGate(ctx context.Context) bool {
 	return ch.sessionGate(ctx) == nil && ch.CanRead(ctx)
 }
@@ -131,7 +120,6 @@ func (ch *CrudHandler) requirePermission(w http.ResponseWriter, r *http.Request,
 	return ch.permissionGate(r.Context(), op, recordID).pass(w, r)
 }
 
-// gateRefusal is the answer a refusing gate writes; nil lets the caller through.
 type gateRefusal struct {
 	status int
 	reason i18n.Phrase
@@ -150,7 +138,6 @@ func (g *gateRefusal) pass(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
-// scopeGate is the refusal, if any, for ctx running op on record id.
 func (ch *CrudHandler) scopeGate(ctx context.Context, op crudOp, id string) *gateRefusal {
 	if g := ch.ownerGate(ctx); g != nil {
 		return g
@@ -265,7 +252,6 @@ func (ch *CrudHandler) ApplyOwnerScopeDelete(db *query.DeleteBuilder, r *http.Re
 	applyOwnerScope(ch, db, r, false)
 }
 
-// applyOwnerScope backs ApplyOwnerScope*; read allows the CrossOwnerRead lift.
 func applyOwnerScope[B interface{ Where(string, ...any) B }](ch *CrudHandler, b B, r *http.Request, read bool) {
 	field := ch.Entity.Config.Scope.OwnerField
 	if field == "" || owner.IsCrossOwner(r.Context()) {
@@ -279,8 +265,6 @@ func applyOwnerScope[B interface{ Where(string, ...any) B }](ch *CrudHandler, b 
 	}
 }
 
-// requireOwnerContext is the in-process RequireOwner. Unlike ownerGate it
-// honours owner.AllowCrossOwner.
 func (ch *CrudHandler) requireOwnerContext(ctx context.Context) error {
 	if ch.Entity.Config.Scope.OwnerField == "" {
 		return nil
@@ -302,6 +286,13 @@ func (ch *CrudHandler) requireTenantContext(ctx context.Context) error {
 		return errTenantRequired
 	}
 	return nil
+}
+
+func (ch *CrudHandler) checkInProcessScope(ctx context.Context) error {
+	if err := ch.requireOwnerContext(ctx); err != nil {
+		return err
+	}
+	return ch.requireTenantContext(ctx)
 }
 
 // InjectOwner sets the OwnerField of a create payload to ctx's owner id.

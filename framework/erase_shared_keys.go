@@ -4,9 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 
-	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/file"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
 )
@@ -17,6 +17,19 @@ type fileRefColumns struct {
 	variants []string
 }
 
+func filterLiveCols(cols []string, live map[string]string) []string {
+	var out []string
+	for _, col := range cols {
+		for name := range live {
+			if strings.EqualFold(name, col) {
+				out = append(out, col)
+				break
+			}
+		}
+	}
+	return out
+}
+
 func (a *App) collectFileRefColumns(ctx context.Context, dialect migrate.Dialect) ([]fileRefColumns, error) {
 	if a.Registry == nil {
 		return nil, nil
@@ -25,38 +38,17 @@ func (a *App) collectFileRefColumns(ctx context.Context, dialect migrate.Dialect
 	if err != nil {
 		return nil, err
 	}
-	var order []string
+	var out []fileRefColumns
 	for _, t := range g.sorted {
-		if dt := g.tables[t]; len(dt.fileCols)+len(dt.variantCols) > 0 {
-			order = append(order, t)
-		}
-	}
-	out := make([]fileRefColumns, 0, len(order))
-	for _, t := range order {
 		dt := g.tables[t]
+		if len(dt.fileCols)+len(dt.variantCols) == 0 {
+			continue
+		}
 		live, err := migrate.ReadLiveColumns(ctx, a.DB, t, dialect)
 		if err != nil {
 			return nil, fmt.Errorf("read columns of %q: %w", t, err)
 		}
-		has := func(col string) bool {
-			for name := range live {
-				if strings.EqualFold(name, col) {
-					return true
-				}
-			}
-			return false
-		}
-		kept := fileRefColumns{table: t}
-		for _, f := range dt.fileCols {
-			if has(f) {
-				kept.files = append(kept.files, f)
-			}
-		}
-		for _, v := range dt.variantCols {
-			if has(v) {
-				kept.variants = append(kept.variants, v)
-			}
-		}
+		kept := fileRefColumns{table: t, files: filterLiveCols(dt.fileCols, live), variants: filterLiveCols(dt.variantCols, live)}
 		if len(kept.files)+len(kept.variants) > 0 {
 			out = append(out, kept)
 		}
@@ -65,12 +57,39 @@ func (a *App) collectFileRefColumns(ctx context.Context, dialect migrate.Dialect
 }
 
 func appendUnique(s []string, v string) []string {
-	for _, x := range s {
-		if x == v {
-			return s
-		}
+	if slices.Contains(s, v) {
+		return s
 	}
 	return append(s, v)
+}
+
+func unnamedKeys(keys []string, named map[string]bool) []string {
+	var out []string
+	for _, k := range keys {
+		if !named[k] {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+func (a *App) markTableFileRefs(ctx context.Context, t fileRefColumns, candidates []string, named map[string]bool) error {
+	qt := qident(t.table)
+	for _, col := range t.files {
+		if err := a.markNamedInColumn(ctx, qt, qident(col), candidates, named); err != nil {
+			return fmt.Errorf("check %s.%s: %w", t.table, col, err)
+		}
+	}
+	for _, col := range t.variants {
+		open := unnamedKeys(candidates, named)
+		if len(open) == 0 {
+			break
+		}
+		if err := a.markNamedInVariants(ctx, qt, qident(col), open, named); err != nil {
+			return fmt.Errorf("check %s.%s: %w", t.table, col, err)
+		}
+	}
+	return nil
 }
 
 func (a *App) unsharedObjectKeys(ctx context.Context, dialect migrate.Dialect, keys []string) ([]string, error) {
@@ -89,34 +108,11 @@ func (a *App) unsharedObjectKeys(ctx context.Context, dialect migrate.Dialect, k
 	}
 	named := map[string]bool{}
 	for _, t := range tables {
-		qt := query.QuoteFolded(query.MustIdent(t.table))
-		for _, col := range t.files {
-			if err := a.markNamedInColumn(ctx, qt, query.QuoteFolded(query.MustIdent(col)), candidates, named); err != nil {
-				return nil, fmt.Errorf("check %s.%s: %w", t.table, col, err)
-			}
-		}
-		for _, col := range t.variants {
-			var open []string
-			for _, k := range candidates {
-				if !named[k] {
-					open = append(open, k)
-				}
-			}
-			if len(open) == 0 {
-				break
-			}
-			if err := a.markNamedInVariants(ctx, qt, query.QuoteFolded(query.MustIdent(col)), open, named); err != nil {
-				return nil, fmt.Errorf("check %s.%s: %w", t.table, col, err)
-			}
+		if err := a.markTableFileRefs(ctx, t, candidates, named); err != nil {
+			return nil, err
 		}
 	}
-	var out []string
-	for _, k := range candidates {
-		if !named[k] {
-			out = append(out, k)
-		}
-	}
-	return out, nil
+	return unnamedKeys(candidates, named), nil
 }
 
 func (a *App) markNamedInColumn(ctx context.Context, qt, qc string, keys []string, named map[string]bool) error {

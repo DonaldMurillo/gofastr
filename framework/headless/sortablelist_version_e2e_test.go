@@ -3,16 +3,18 @@ package headless
 import (
 	"context"
 	"fmt"
-	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 )
 
 // versionBoard is a move handler's store: the documented
@@ -372,4 +374,152 @@ func TestSortableConflictRenewsToken(t *testing.T) {
 			t.Fatalf("column %s shows %q, want %q", col, got, want)
 		}
 	}
+}
+
+func sortKeysOf(id string) string {
+	return `[...document.querySelectorAll('#` + id + ` [data-hui-sort-key]')].map(r => r.getAttribute('data-hui-sort-key') + (r.classList.contains('is-grabbed') ? '*' : '')).join(',')`
+}
+
+func overlapSortableList() string {
+	return string(SortableList(SortableListProps{ID: "ol", Label: "Order", RPCPath: "/__hui/order", Items: []SortableItem{
+		{Key: "a", Label: "A"}, {Key: "b", Label: "B"}, {Key: "c", Label: "C"},
+	}}, nil))
+}
+
+func startOverlapOrder(t *testing.T, handle func(w http.ResponseWriter, r *http.Request)) context.Context {
+	t.Helper()
+	_, ctx := openBehaviorMux(t, overlapSortableList(), func(mux *http.ServeMux) {
+		mux.HandleFunc("/__hui/order", func(w http.ResponseWriter, r *http.Request) {
+			r.Body = http.MaxBytesReader(w, r.Body, 4096)
+			if err := r.ParseForm(); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			handle(w, r)
+		})
+	}, "headless-sortablelist")
+	chromedptest.MustDo(t, ctx,
+		chromedp.Focus(chromedp.CSS(`[data-hui-sort-key="a"]`)),
+		chromedp.KeyEvent(" "), chromedp.KeyEvent(kb.ArrowDown), chromedp.KeyEvent(" "),
+		chromedp.Focus(chromedp.CSS(`[data-hui-sort-key="c"]`)),
+		chromedp.KeyEvent(" "), chromedp.KeyEvent(kb.ArrowUp), chromedp.KeyEvent(" "),
+	)
+	return ctx
+}
+
+func overlapStatusOrder(t *testing.T, firstStatus, laterStatus int) string {
+	t.Helper()
+	var n atomic.Int32
+	ctx := startOverlapOrder(t, func(w http.ResponseWriter, _ *http.Request) {
+		if n.Add(1) == 1 {
+			time.Sleep(700 * time.Millisecond)
+			w.WriteHeader(firstStatus)
+			return
+		}
+		w.WriteHeader(laterStatus)
+	})
+	time.Sleep(1500 * time.Millisecond)
+	return evalString(t, ctx, sortKeysOf("ol"))
+}
+
+func TestE2E_SortableOverlappingFailuresRestoreTheConfirmedOrder(t *testing.T) {
+	t.Parallel()
+	if got := overlapStatusOrder(t, http.StatusInternalServerError, http.StatusInternalServerError); got != "a,b,c" {
+		t.Fatalf("after both overlapping commits failed the list shows %q, want a,b,c", got)
+	}
+}
+
+func TestE2E_SortableLateSaveAfterANewerFailureShowsTheSave(t *testing.T) {
+	t.Parallel()
+	if got := overlapStatusOrder(t, http.StatusNoContent, http.StatusInternalServerError); got != "b,a,c" {
+		t.Fatalf("the older commit saved b,a,c after the newer one failed, but the list shows %q", got)
+	}
+}
+
+func TestE2E_SortableLateFailureDoesNotRevertALaterSave(t *testing.T) {
+	var n atomic.Int32
+	var saved atomic.Value
+	saved.Store("")
+	ctx := startOverlapOrder(t, func(w http.ResponseWriter, r *http.Request) {
+		if n.Add(1) == 1 {
+			time.Sleep(700 * time.Millisecond)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		saved.Store(r.PostForm.Get("order"))
+		w.WriteHeader(http.StatusNoContent)
+	})
+	time.Sleep(1500 * time.Millisecond)
+	s := saved.Load().(string)
+	if s != "b,c,a" {
+		t.Fatalf("the second commit saved %q, want b,c,a", s)
+	}
+	if shown := evalString(t, ctx, sortKeysOf("ol")); shown != s {
+		t.Fatalf("the server saved order %q but the list shows %q", s, shown)
+	}
+}
+
+func TestE2E_SortableSupersededFailureLeavesTheNewerMoveShown(t *testing.T) {
+	firstDone := make(chan struct{})
+	secondArrived := make(chan struct{})
+	releaseSecond := make(chan struct{})
+	var firstOnce, secondOnce sync.Once
+	ctx := startOverlapOrder(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.PostForm.Get("order") == "b,a,c" {
+			select {
+			case <-secondArrived:
+			case <-time.After(5 * time.Second):
+			}
+			w.WriteHeader(http.StatusInternalServerError)
+			firstOnce.Do(func() { close(firstDone) })
+			return
+		}
+		secondOnce.Do(func() { close(secondArrived) })
+		select {
+		case <-releaseSecond:
+		case <-time.After(5 * time.Second):
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	<-firstDone
+	time.Sleep(200 * time.Millisecond)
+	if shown := evalString(t, ctx, sortKeysOf("ol")); shown != "b,c,a" {
+		close(releaseSecond)
+		t.Fatalf("with the newer commit still out, list shows %q, want b,c,a", shown)
+	}
+	close(releaseSecond)
+	time.Sleep(300 * time.Millisecond)
+	if shown := evalString(t, ctx, sortKeysOf("ol")); shown != "b,c,a" {
+		t.Fatalf("after the newer commit saved b,c,a the list shows %q", shown)
+	}
+}
+
+func TestE2E_SortableCrossColumnArrowsFlipInRTL(t *testing.T) {
+	col := func(id, key string) string {
+		return string(SortableList(SortableListProps{ID: id, Label: id, Group: "board", Container: id, Items: []SortableItem{{Key: key, Label: key}}}, nil))
+	}
+	ctx := openBehavior(t, `<div dir="rtl">`+col("todo", "t1")+col("done", "d1")+`</div>`, "headless-sortablelist")
+	const where = `document.querySelector('[data-hui-sort-key="t1"]').closest('[data-hui-sortable]').id`
+	chromedptest.MustDo(t, ctx, chromedp.Focus(chromedp.CSS(`[data-hui-sort-key="t1"]`)), chromedp.KeyEvent(" "), chromedp.KeyEvent(kb.ArrowLeft))
+	if got := evalString(t, ctx, where); got != "done" {
+		t.Fatalf("ArrowLeft in RTL left the card in %q, want done", got)
+	}
+	chromedptest.MustDo(t, ctx, chromedp.KeyEvent(kb.ArrowRight))
+	if got := evalString(t, ctx, where); got != "todo" {
+		t.Fatalf("ArrowRight in RTL left the card in %q, want todo", got)
+	}
+}
+
+func TestE2E_SortableGrabEndsWhenFocusLeaves(t *testing.T) {
+	list := SortableList(SortableListProps{ID: "sl", Label: "Order", Items: []SortableItem{
+		{Key: "a", Label: "A"}, {Key: "b", Label: "B"}, {Key: "c", Label: "C"},
+	}}, nil)
+	ctx := openBehavior(t, string(list)+`<button id="elsewhere">x</button>`, "headless-sortablelist")
+	chromedptest.MustDo(t, ctx, chromedp.Focus(chromedp.CSS(`[data-hui-sort-key="a"]`)), chromedp.KeyEvent(" "), chromedp.KeyEvent(kb.ArrowDown), chromedp.KeyEvent(kb.ArrowDown))
+	time.Sleep(100 * time.Millisecond)
+	if got := evalString(t, ctx, sortKeysOf("sl")); got != "b,c,a*" {
+		t.Fatalf("two moves of a grabbed row read %q, want b,c,a*", got)
+	}
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.ID(`elsewhere`)))
+	mustPoll(t, ctx, sortKeysOf("sl")+` === 'a,b,c'`, "after focus left a grabbed row the grab did not cancel")
 }

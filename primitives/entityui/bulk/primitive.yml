@@ -63,6 +63,10 @@ invariants:
       - test: framework/entityui.TestBulkQueuedStopsWithoutPrincipal
       - test: framework/entityui.TestBulkPanickingPrincipalStopsTheRun
       - test: framework/entityui.TestBulkJobStopsWhenReadRevoked
+  - id: shutdown-is-not-a-refusal
+    rule: A refusal read on a cancelled run context is not saved as stopped; the run returns the context's error and the job stays queued, so a shutdown in the middle of a permission check never ends the job for good.
+    enforced_by:
+      - test: framework/entityui.TestBulkShutdownRefusalIsRetried
   - id: settling-writes-outlive-the-request
     rule: The audit summary row, a chunk's Settle, a refused job's abandon and a lease hand-back run on a context detached from cancellation and bounded by bulkSettleTimeout.
     enforced_by:

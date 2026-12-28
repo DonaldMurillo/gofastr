@@ -37,15 +37,8 @@ func validateDisplayQueries(ent *entity.Entity) error {
 	}
 	fields := ent.Config.Fields
 	for _, v := range d.Views {
-		if v.Where != "" {
-			if _, err := dsl.ParsePredicate(v.Where, fields); err != nil {
-				return fmt.Errorf("display view %q where: %w", v.Key, err)
-			}
-		}
-		if v.Sort != "" {
-			if _, err := dsl.ParseSort(v.Sort, fields); err != nil {
-				return fmt.Errorf("display view %q sort: %w", v.Key, err)
-			}
+		if err := validateDisplayView(v, fields); err != nil {
+			return err
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(d.Fields)) {
@@ -53,6 +46,20 @@ func validateDisplayQueries(ent *entity.Entity) error {
 			if err := checkShowWhen(name, sw, fields, d.Fields); err != nil {
 				return fmt.Errorf("display fields[%s] show_when: %w", name, err)
 			}
+		}
+	}
+	return nil
+}
+
+func validateDisplayView(v entity.ListView, fields []schema.Field) error {
+	if v.Where != "" {
+		if _, err := dsl.ParsePredicate(v.Where, fields); err != nil {
+			return fmt.Errorf("display view %q where: %w", v.Key, err)
+		}
+	}
+	if v.Sort != "" {
+		if _, err := dsl.ParseSort(v.Sort, fields); err != nil {
+			return fmt.Errorf("display view %q sort: %w", v.Key, err)
 		}
 	}
 	return nil
@@ -76,16 +83,15 @@ func checkShowWhen(target, text string, fields []schema.Field, hints map[string]
 	if p.Field == target {
 		return fmt.Errorf("field %q cannot depend on itself", target)
 	}
-	var ctl *schema.Field
-	for i := range fields {
-		if fields[i].Name == p.Field {
-			ctl = &fields[i]
-		}
-	}
-	if ctl == nil {
+	ctlIdx := slices.IndexFunc(fields, func(f schema.Field) bool { return f.Name == p.Field })
+	if ctlIdx < 0 {
 		return fmt.Errorf("names unknown field %q", p.Field)
 	}
-	if ctl.ReadOnly || ctl.AutoGenerate != schema.AutoNone || hints[ctl.Name].Omit || hints[ctl.Name].Locked {
+	return checkShowWhenValues(&fields[ctlIdx], hints[fields[ctlIdx].Name], p)
+}
+
+func checkShowWhenValues(ctl *schema.Field, hint entity.FieldDisplay, p *filter.Predicate) error {
+	if ctl.ReadOnly || ctl.AutoGenerate != schema.AutoNone || hint.Omit || hint.Locked {
 		return fmt.Errorf("controller %q is not an editable form field", ctl.Name)
 	}
 	var allowed []string

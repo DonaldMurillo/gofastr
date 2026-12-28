@@ -2,11 +2,9 @@ package ui
 
 import (
 	"context"
-
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
@@ -75,9 +73,7 @@ func shortcutSheetTitle(ctx context.Context, cfg ShortcutSheetConfig) string {
 // cfg.Ctx, resolving its default label.
 func ShortcutSheetTrigger(ctx context.Context, cfg ShortcutSheetConfig) render.HTML {
 	checkShortcutSheet(cfg)
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx = bgCtx(ctx)
 	name := cfg.Name
 	if name == "" {
 		name = "shortcut-sheet"

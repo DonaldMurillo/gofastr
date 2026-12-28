@@ -1,20 +1,4 @@
 // GoFastr runtime module, WebRTC rooms
-//
-// The browser half of the rtc signaling protocol (server package
-// battery/rtc): one room of peers over the 'ws' module's sequenced
-// WebSocket. One RTCPeerConnection per remote
-// peer, perfect negotiation, trickle ICE, negotiated data channels,
-// per-peer status documents, and renegotiation across WebSocket
-// generations. Media never touches the signaling server; SDP and
-// candidates cross it as opaque, addressed signal frames.
-//
-// Loaded on demand via __gofastr.loadModule('rtc'); there is no DOM
-// marker, an application calls the API directly:
-//
-//   const room = __gofastr.connectRoom(url, opts)
-//
-// The 'ws' module is loaded before each room's first socket opens. Nothing here logs: SDP, candidates, credentials,
-// status bodies, and close reasons never reach console output.
 (() => {
   'use strict';
   window.__gofastr = window.__gofastr || {};
@@ -26,108 +10,6 @@
 
   // connectRoom(url, opts) joins the room at url. The wire is the rtc
   // protocol: snapshot/join/leave/status envelopes reduced through
-  // createSequencedReducer, plus addressed, transient 'signal'
-  // envelopes that are never reduced (they are per-pair negotiation
-  // state, like the relayed frames of the remote-assist example).
-  //
-  // opts (all optional):
-  //   iceServers  extra RTCIceServer entries, appended AFTER the list
-  //               the server's snapshot carried
-  //   rtc         extra RTCConfiguration fields merged in
-  //   reconnect   false disables the ws module's reconnect
-  //   channels    data channels; entry i gets id i, created
-  //               negotiated:true on BOTH sides (no ondatachannel).
-  //               A string is a reliable ordered channel by that
-  //               label; an object {label, ...RTCDataChannelInit}
-  //               sets the rest (ordered:false, maxRetransmits:0 for
-  //               telemetry that must never queue behind old frames)
-  //   onSnapshot({room, self, peers})   after each hydration
-  //   onPeer(peer) / onPeerLeave(peer)  peer objects come and go
-  //   onTrack(peer, ev)                 RTCTrackEvent; again for the
-  //                                     same track on a new pc
-  //   onChannel(peer, ch)               a data channel opened
-  //   onMessage(peer, ch, ev)           MessageEvent on a channel
-  //   onPeerState(peer, state)          pc.connectionState changes
-  //   onStatus(peer, status)            remote status document changed
-  //   onPhase(phase)   'connecting'|'open'|'hydrated'|'closed:<class>'
-  //                    ('closed:refused' when the server accepted the
-  //                    socket only to refuse the join; the HTTP-like
-  //                    status is on room.status.refused and nothing
-  //                    retries)
-  //
-  // room.self is the PeerInfo or null before hydration; room.peers is
-  // the Map<id, peer>; room.status is {generation, phase, peers,
-  // refused}, mutated in place. room.send passes strings and binary
-  // (ArrayBuffer, a view, Blob) through and JSON-encodes the rest;
-  // room.replaceTrack swaps a sender's track with no renegotiation and
-  // keeps the module's own list current for connections built later. peer = { id, role, name, user, order, status,
-  // pc, polite, channels, state }. polite describes the REMOTE side:
-  // the peer with the greater join order is the polite one (ties
-  // break on the greater id), so this side defers in negotiation
-  // exactly when peer.polite is false.
-  //
-  // Perfect negotiation is the W3C pattern per peer: makingOffer,
-  // ignoreOffer, isSettingRemoteAnswerPending; the impolite side
-  // ignores a colliding offer, the polite side lets
-  // setRemoteDescription(offer) roll its local offer back implicitly,
-  // addIceCandidate rejections are swallowed (a candidate that
-  // outlived its offer is noise, and nothing here may log it).
-  //
-  // A locally-polite pc that has never negotiated (remoteDescription
-  // null) does not offer from onnegotiationneeded; Chrome re-fires it
-  // after the impolite side's offer is answered. (A round-1 probe
-  // measured an endless empty-offer loop after a first-offer rollback
-  // on that day's code; on Chrome 152 a plain rollback of a first
-  // offer converges too. The rebuild below is belt and braces on a pc
-  // with no transport to lose, kept because the glare test exercises
-  // it and it costs nothing.) A 1500 ms fallback per pc covers an impolite
-  // side with nothing to negotiate, and fires only while the pc is
-  // stable and no remote offer has been seen. If the two first offers
-  // still cross (the fallback and the impolite offer in flight at
-  // once), the polite side does not roll back: it discards the
-  // never-negotiated pc and answers from a fresh one, which has no
-  // transport to break. Mid-call collisions roll back as the pattern
-  // says. Offers are also burst-limited per pc: more than twelve in
-  // five seconds is a loop, and the pc is replaced to leave it. The far
-  // side can cause the loop, by refusing the data channels in every
-  // answer, so that counts towards the limits below.
-  //
-  // Chrome sometimes hands out a pc that cannot make a description
-  // ("Fingerprint provided but no identity available"). A pc that
-  // cannot make its first offer, or that refuses an offer from a far pc
-  // it has not negotiated with, is replaced, and the new one is given
-  // the offer and candidates the old one got. The second case also
-  // comes up in a call: the far side rebuilt its pc (see Generations,
-  // and the burst limit above), and its offer can list the media in an
-  // order the pc on this side refuses. A pc that refuses anything else
-  // is kept: in a call it still works, and a fresh pc might refuse the
-  // same description. Two limits slow down a peer that has pcs opened
-  // over and over. After three replacements in a row that never negotiated
-  // there are no more until the next generation. And five seconds,
-  // counted from the first replacement in them, have room for three: the
-  // next one waits, with its offer and up to 98 of the candidates that
-  // follow it.
-  //
-  // An answer says which offer it is for ('re', from the offer's o=
-  // line), and one for another offer is dropped. When a side replaces its
-  // pc, an answer to the old one can still be on its way, and the new pc
-  // may well take it. It would then refuse the answer meant for it.
-  // An offer that a newer one overtook gets no answer: the far side has
-  // given it up, and setLocalDescription would answer the newer one.
-  //
-  // Generations: a reconnect is a new WebSocket generation; peers
-  // still present in the reconnect snapshot keep their pc while it is
-  // connected or connecting (no renegotiation storm), anything else
-  // is recreated with tracks and channels re-added. A reconnect that
-  // lands under a NEW self id (the server mints one per socket when
-  // the host sets no Join.PeerID) rebuilds every pc: each remote saw
-  // this side leave and rebuilt its own, and a kept pc on this side
-  // would face a fresh one it never negotiated with. After hydration
-  // the remembered status is resent and the transport marked
-  // resynchronized. On 'failed' the pc restarts ICE once per
-  // generation, with the ICE list the latest snapshot or 'iceServers'
-  // event carried (applied to live pcs via setConfiguration, so the
-  // restart allocates with a credential that has not expired).
   NS.connectRoom = (url, opts) => {
     const o = opts || {};
     const status = { generation: 0, phase: 'connecting', peers: 0, refused: 0 };
@@ -157,10 +39,6 @@
       closePC(peer);
       // Unset until needed: offer (making one), ans (applying an answer),
       // remote (got an offer or answer), far (the id of the far pc this
-      // one negotiated with), ice (restarted), n (offers in the window).
-      // tries is handed from pc to pc: row (replacements since one last
-      // negotiated), n (replacements in the window from win) and wait (the
-      // timer of the next one).
       const st = { win: 0, rechan: 0, sigs: [], tries };
       nst.set(pc, st);
       peer.pc = pc;
@@ -182,14 +60,6 @@
       pc.onnegotiationneeded = () => {
         // The local side is polite when the remote is not (peer.polite
         // describes the remote). A locally-polite pc that has never
-        // negotiated (remoteDescription null) does not offer yet: the
-        // initial glare would mean rollback, which wedges Chrome's
-        // first ICE gathering (see the header). Chrome re-fires this
-        // event once the impolite side's offer is answered and
-        // signaling is stable again. It does not fire before that, so
-        // there is one fallback timer per pc: if no
-        // remote description has arrived when it fires, the impolite
-        // side had nothing to negotiate and the polite side offers.
         if (!peer.polite && !pc.remoteDescription) {
           setTimeout(() => { if (!st.remote && pc.signalingState === 'stable') offer(); }, 1500);
           return;
@@ -209,10 +79,6 @@
 
     // One negotiated channel on a pc. A channel dies with its SCTP
     // transport: when the remote rebuilt its pc after our reconnect,
-    // its offer restarts ICE and DTLS on our kept pc, the old
-    // association closes, and the pc stays connected with dead channel
-    // objects. Recreate on the live pc (same negotiated id), bounded
-    // per pc so a transport that is really gone cannot spin this.
     const mkChan = (peer, pc, st, i) => {
       const spec = typeof chans[i] === 'string' ? { label: chans[i] } : chans[i];
       const ch = pc.createDataChannel(spec.label, Object.assign({}, spec, { negotiated: true, id: i }));
@@ -229,12 +95,10 @@
 
     // Close one peer's pc, if its constructor did not throw. A fallback
     // timer still running does nothing: a closed pc is not stable. Nor
-    // would the timer of a replacement, but it holds on to an offer.
     const closePC = (peer) => { try { clearTimeout(nst.get(peer.pc).tries.wait); peer.pc.close(); } catch (_) {} };
 
     // Replace a pc that refused a description (see the header), if due()
     // still says so and the pc is open: a closed one was replaced or
-    // dropped already. Returns true when it has to wait for its turn.
     const replacePC = (peer, pc, due) => {
       const st = nst.get(pc), t = st.tries, now = performance.now();
       if (pc.signalingState === 'closed' || !due() || t.row > 2) return;
@@ -249,8 +113,6 @@
 
     // A join for an id already present is a peer that reconnected
     // (a replaced socket, or a leave the lossy lane dropped): its old
-    // pc belongs to a browser context that no longer exists, so it is
-    // dropped and rebuilt rather than leaked beside a second one.
     const makePeer = (info) => {
       if (peers.has(info.id)) dropPeer(info.id);
       const peer = {
@@ -295,18 +157,10 @@
         st.remote = true;
         // W3C perfect negotiation: on a colliding offer (this side is
         // mid-offer, or has one out) the impolite side ignores it and
-        // the polite side yields. An offer while an older one is being
-        // answered is no collision, it takes that one's place. ready
-        // reads the flag a still-pending setRemoteDescription(answer)
-        // left (st.ans): an offer that arrives during it is chained
-        // behind it on a connection that is stable by then, so it is no
-        // collision. Writing this frame's own type into the flag before
-        // the check turned that offer into one and dropped it for good.
         const ready = !st.offer && (pc.signalingState !== 'have-local-offer' || st.ans);
         if (!polite && offered && !ready) return;
         // The polite side yields by rollback only on a pc that has
         // negotiated before. A first-offer collision discards the pc
-        // and answers from a fresh one (see the header for why).
         if (offered && !ready && !pc.remoteDescription) {
           newPC(peer, st.tries);
           pc = peer.pc;
@@ -332,7 +186,6 @@
 
     // Reconcile the live peer objects against a fresh snapshot roster:
     // new peers get a pc, gone peers are closed, kept peers keep their
-    // pc only while connected or connecting with stable signaling.
     const reconcile = () => {
       roster.forEach((info, id) => {
         const peer = peers.get(id);
@@ -359,8 +212,6 @@
 
     // A refreshed ICE list (every snapshot, and the server's half-TTL
     // TURN credential push) reaches the live connections. A pc reads
-    // its servers once, at construction; without this a kept pc would
-    // restart ICE with a credential that has expired.
     const applyIce = () => {
       const cfg = iceCfg();
       peers.forEach((peer) => {
@@ -462,11 +313,9 @@
       },
       // A sender swap needs no renegotiation (camera switch, screen
       // share). The list new connections are built from is updated
-      // too; track surgery through peer.pc alone left it stale.
       replaceTrack: (oldTrack, newTrack) => {
         // replaceTrack(t, null) is the spec's "stop sending on this
         // sender"; a null entry would make the next connection's
-        // addTrack throw, so the entry goes rather than turning null.
         for (let i = tracks.length - 1; i >= 0; i--) {
           if (tracks[i].track !== oldTrack) continue;
           if (newTrack) tracks[i].track = newTrack; else tracks.splice(i, 1);

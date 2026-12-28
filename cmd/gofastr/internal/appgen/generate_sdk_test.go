@@ -6,6 +6,13 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/sdk"
+	"github.com/DonaldMurillo/gofastr/framework/sdkdocs"
+	"github.com/DonaldMurillo/gofastr/framework/uihost"
+	"golang.org/x/net/html"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,14 +23,6 @@ import (
 	"testing"
 	"testing/fstest"
 	"time"
-
-	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
-	"github.com/DonaldMurillo/gofastr/core-ui/app"
-	"github.com/DonaldMurillo/gofastr/framework"
-	"github.com/DonaldMurillo/gofastr/framework/sdk"
-	"github.com/DonaldMurillo/gofastr/framework/sdkdocs"
-	"github.com/DonaldMurillo/gofastr/framework/uihost"
-	"golang.org/x/net/html"
 )
 
 // sdkFixtureDecls covers the shapes the SDK emitters must handle: a plain
@@ -57,18 +56,14 @@ func sdkFixtureSpec(t *testing.T) sdkSpec {
 	t.Helper()
 	opts := SdkOptions{name: "myapp", sdkVersion: "1.2.3", baseURL: "https://api.example.com"}
 	spec, err := buildSDKSpec(sdkFixtureDecls(), &opts)
-	if err != nil {
-		t.Fatalf("buildSDKSpec: %v", err)
-	}
+	mustNoErr(t, err, "buildSDKSpec")
 	return spec
 }
 
 func renderedSDK(t *testing.T) map[string]string {
 	t.Helper()
 	files, err := renderSDKFiles(sdkFixtureSpec(t), []string{"go", "js"}, true)
-	if err != nil {
-		t.Fatalf("renderSDKFiles: %v", err)
-	}
+	mustNoErr(t, err, "renderSDKFiles")
 	out := map[string]string{}
 	for _, f := range files {
 		out[f.Name] = f.Content
@@ -95,9 +90,7 @@ func TestRenderSDKFiles_Layout(t *testing.T) {
 func TestSDKManifestMatchesDistFiles(t *testing.T) {
 	got := renderedSDK(t)
 	var m sdk.Manifest
-	if err := json.Unmarshal([]byte(got["dist/"+sdk.ManifestFile]), &m); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal([]byte(got["dist/"+sdk.ManifestFile]), &m))
 	if len(m.Artifacts) != 3 {
 		t.Fatalf("manifest lists %d artifacts, want 3", len(m.Artifacts))
 	}
@@ -110,69 +103,28 @@ func TestSDKManifestMatchesDistFiles(t *testing.T) {
 			t.Errorf("%s: manifest says %s (%d bytes), dist/%s is %s (%d bytes)", key, a.SHA256, a.Bytes, a.File, sum, len(data))
 		}
 	}
-	if !strings.Contains(got["dist/"+sdk.JSArtifact], "gofastr:generated generator=sdk") {
-		t.Errorf("dist/%s carries no marker", sdk.JSArtifact)
-	}
+	assertContains(t, got["dist/"+sdk.JSArtifact], "gofastr:generated generator=sdk")
 }
 
-func TestSDKGoArchiveAndInstallGuidesShareDirectory(t *testing.T) {
-	opts := SdkOptions{name: "My App", module: "local/my-app-sdk", sdkVersion: "1.2.3"}
-	spec, err := buildSDKSpec(sdkFixtureDecls(), &opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	files, err := renderSDKFiles(spec, []string{"go"}, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dist := fstest.MapFS{}
-	for _, f := range files {
-		if name, ok := strings.CutPrefix(f.Name, "dist/"); ok {
-			dist[name] = &fstest.MapFile{Data: []byte(f.Content)}
-		}
-	}
-	data := dist[sdk.GoArtifact].Data
+func extractGoArchiveDir(t *testing.T, data []byte) (*zip.Reader, string) {
+	t.Helper()
 	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var dir string
+	mustNoErr(t, err)
 	for _, f := range archive.File {
 		if prefix, ok := strings.CutSuffix(f.Name, "/go.mod"); ok {
-			dir = prefix
-			break
+			return archive, prefix
 		}
 	}
-	if dir == "" {
-		t.Fatal("Go SDK module missing from archive")
-	}
-	manifest, err := sdk.ReadManifest(dist)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := manifest.Artifacts["go"].Directory; got != dir {
-		t.Errorf("manifest directory = %q, archive directory = %q", got, dir)
-	}
-	want := "go mod edit -replace local/my-app-sdk=./" + dir
-	readme, err := archive.Open(dir + "/README.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer readme.Close()
-	var guide bytes.Buffer
-	if _, err := guide.ReadFrom(readme); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(guide.String(), want+"\n") {
-		t.Errorf("generated README lacks replace command for %q", dir)
-	}
+	t.Fatal("Go SDK module missing from archive")
+	return nil, ""
+}
 
+func servedSDKDocsText(t *testing.T, spec sdkSpec, dist fstest.MapFS) string {
+	t.Helper()
 	fwApp := framework.NewApp(framework.WithoutDefaultMiddleware())
 	for _, decl := range spec.Decls {
 		cfg, err := decl.Config()
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		fwApp.Entity(decl.Name, cfg)
 	}
 	coreApp := app.NewApp("My App")
@@ -197,9 +149,37 @@ func TestSDKGoArchiveAndInstallGuidesShareDirectory(t *testing.T) {
 	if tokens.Err() != io.EOF {
 		t.Fatal(tokens.Err())
 	}
-	if !strings.Contains(served.String(), want+"\n") {
-		t.Errorf("served install guide lacks replace command for %q", dir)
+	return served.String()
+}
+
+func TestSDKGoArchiveAndInstallGuidesShareDirectory(t *testing.T) {
+	opts := SdkOptions{name: "My App", module: "local/my-app-sdk", sdkVersion: "1.2.3"}
+	spec, err := buildSDKSpec(sdkFixtureDecls(), &opts)
+	mustNoErr(t, err)
+	files, err := renderSDKFiles(spec, []string{"go"}, true)
+	mustNoErr(t, err)
+	dist := fstest.MapFS{}
+	for _, f := range files {
+		if name, ok := strings.CutPrefix(f.Name, "dist/"); ok {
+			dist[name] = &fstest.MapFile{Data: []byte(f.Content)}
+		}
 	}
+	archive, dir := extractGoArchiveDir(t, dist[sdk.GoArtifact].Data)
+	manifest, err := sdk.ReadManifest(dist)
+	mustNoErr(t, err)
+	if got := manifest.Artifacts["go"].Directory; got != dir {
+		t.Errorf("manifest directory = %q, archive directory = %q", got, dir)
+	}
+	want := "go mod edit -replace local/my-app-sdk=./" + dir + "\n"
+	readme, err := archive.Open(dir + "/README.md")
+	mustNoErr(t, err)
+	defer readme.Close()
+	var guide bytes.Buffer
+	if _, err := guide.ReadFrom(readme); err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, guide.String(), want)
+	assertContains(t, servedSDKDocsText(t, spec, dist), want)
 }
 
 func TestSDKNeverEmitsHiddenFields(t *testing.T) {
@@ -207,9 +187,7 @@ func TestSDKNeverEmitsHiddenFields(t *testing.T) {
 		if strings.HasSuffix(name, ".zip") {
 			continue // binary; its inputs are the go/ files checked here
 		}
-		if strings.Contains(content, "secret_note") || strings.Contains(content, "secretNote") || strings.Contains(content, "SecretNote") {
-			t.Errorf("%s leaks the hidden field", name)
-		}
+		assertNotContains(t, content, "secret_note", "secretNote", "SecretNote")
 	}
 }
 
@@ -225,22 +203,14 @@ func TestSDKGoModule(t *testing.T) {
 		"func (c *Client) WatchDocuments(",
 		`"/doc_files"`,
 	} {
-		if !strings.Contains(got["go/client.go"], want) {
-			t.Errorf("go/client.go missing %q", want)
-		}
+		assertContains(t, got["go/client.go"], want)
 	}
-	if !strings.Contains(got["go/README.md"], "https://api.example.com") {
-		t.Error("go README should bake in the configured base URL")
-	}
-	if !strings.Contains(got["go/README.md"], "snake_case") {
-		t.Error("go README must document the query-param casing contract")
-	}
+	assertContains(t, got["go/README.md"], "https://api.example.com", "snake_case")
 }
 
 func TestSDKJSTypedSurface(t *testing.T) {
 	got := renderedSDK(t)
 	js, dts := got["js/client.js"], got["js/client.d.ts"]
-
 	for _, want := range []string{
 		"export class Client", "export class ApiError",
 		// Bracket, not dot: `this.<name> = …` is a JS statement position, and the
@@ -254,9 +224,7 @@ func TestSDKJSTypedSurface(t *testing.T) {
 		"watch(onEvent, opts)",
 		"_batch",
 	} {
-		if !strings.Contains(js, want) {
-			t.Errorf("client.js missing %q", want)
-		}
+		assertContains(t, js, want)
 	}
 	for _, want := range []string{
 		"export interface Posts {",
@@ -269,9 +237,7 @@ func TestSDKJSTypedSurface(t *testing.T) {
 		"readonly docFiles: Resource<Documents, DocumentsInput, DocumentsPatch>;",
 		"ListResponse<T>",
 	} {
-		if !strings.Contains(dts, want) {
-			t.Errorf("client.d.ts missing %q", want)
-		}
+		assertContains(t, dts, want)
 	}
 }
 
@@ -286,17 +252,11 @@ func TestSDKJSDeclarationsInSync(t *testing.T) {
 			continue
 		}
 		prop := strings.TrimPrefix(line[:strings.Index(line, " =")], "this.")
-		if !strings.Contains(dts, "readonly "+prop+": Resource<") {
-			t.Errorf("resource %q assigned in client.js but not declared in client.d.ts", prop)
-		}
+		assertContains(t, dts, "readonly "+prop+": Resource<")
 	}
 	for _, constLine := range []string{"postsFields", "docFilesFields"} {
-		if !strings.Contains(js, "export const "+constLine) {
-			t.Errorf("client.js missing %s constant", constLine)
-		}
-		if !strings.Contains(dts, "export declare const "+constLine) {
-			t.Errorf("client.d.ts missing %s declaration", constLine)
-		}
+		assertContains(t, js, "export const "+constLine)
+		assertContains(t, dts, "export declare const "+constLine)
 	}
 }
 
@@ -305,9 +265,7 @@ func TestSDKManifest(t *testing.T) {
 	m, err := sdk.ReadManifest(fstest.MapFS{
 		sdk.ManifestFile: {Data: []byte(got["dist/"+sdk.ManifestFile])},
 	})
-	if err != nil {
-		t.Fatalf("manifest: %v", err)
-	}
+	mustNoErr(t, err, "manifest")
 	if m.App != "myapp" || m.SDKVersion != "1.2.3" {
 		t.Fatalf("manifest stamping wrong: %+v", m)
 	}
@@ -320,9 +278,7 @@ func TestSDKManifest(t *testing.T) {
 		}
 	}
 	wantHash, err := SdkSchemaHash(sdkFixtureDecls())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if m.SchemaHash != wantHash {
 		t.Fatalf("manifest hash %s != live hash %s", m.SchemaHash, wantHash)
 	}
@@ -341,29 +297,19 @@ func TestSDKManifestDeterministicUnlessStamped(t *testing.T) {
 	if a != b {
 		t.Fatalf("two generations wrote different manifests:\n%s\n%s", a, b)
 	}
-	if strings.Contains(a, "generatedAt") {
-		t.Fatalf("an unstamped manifest carries generatedAt:\n%s", a)
-	}
+	assertNotContains(t, a, "generatedAt")
 	opts, err := parseSDKOptions([]string{"--stamp-time", "--name=myapp"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	spec, err := buildSDKSpec(sdkFixtureDecls(), &opts)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	files, err := renderSDKFiles(spec, []string{"js"}, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, f := range files {
 		if f.Name != "dist/"+sdk.ManifestFile {
 			continue
 		}
 		var m sdk.Manifest
-		if err := json.Unmarshal([]byte(f.Content), &m); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal([]byte(f.Content), &m))
 		if m.GeneratedAt.IsZero() {
 			t.Fatalf("--stamp-time wrote no generatedAt:\n%s", f.Content)
 		}
@@ -379,9 +325,7 @@ func TestSDKZipDeterministic(t *testing.T) {
 		t.Fatal("two generations of an unchanged schema produced different archives")
 	}
 	zr, err := zip.NewReader(bytes.NewReader([]byte(a)), int64(len(a)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var names []string
 	for _, f := range zr.File {
 		names = append(names, f.Name)
@@ -411,211 +355,83 @@ func TestBuildSDKSpecRejectsUnknownEntity(t *testing.T) {
 func TestBuildSDKSpecSelection(t *testing.T) {
 	opts := SdkOptions{name: "x", exclude: []string{"documents"}}
 	spec, err := buildSDKSpec(sdkFixtureDecls(), &opts)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(spec.Entities) != 1 || spec.Entities[0].Table != "posts" {
 		t.Fatalf("selection wrong: %+v", spec.Entities)
 	}
 }
 
-// End-to-end: real temp project → generate the app → generate the SDK →
-// unzip the downloadable Go artifact → `go build` it standalone. This is
-// the artifact a stranger downloads; it must compile with no replace
-// directives and no non-stdlib imports.
-func TestGenerateSDK_E2EDownloadedZipBuilds(t *testing.T) {
+func setupSDKAppProject(t *testing.T, specYAML, settingsYAML string) string {
+	t.Helper()
 	repoRoot, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
+	mustNoErr(t, err)
 	goVersion, err := clitest.RepoGoVersion(repoRoot)
-	if err != nil {
-		t.Fatalf("repoGoVersion: %v", err)
+	mustNoErr(t, err, "repoGoVersion")
+	dir := t.TempDir()
+	mustWriteFile(t, filepath.Join(dir, "go.mod"), "module example.com/sdkapp\n\ngo "+goVersion+"\n\nrequire github.com/DonaldMurillo/gofastr v0.0.0\n\nreplace github.com/DonaldMurillo/gofastr => "+repoRoot+"\n")
+	mustNoErr(t, clitest.CopyGoSum(repoRoot, dir), "copy go.sum")
+	mustWriteFile(t, filepath.Join(dir, "gofastr.yml"), specYAML)
+	if settingsYAML != "" {
+		mustWriteFile(t, filepath.Join(dir, "gofastr.settings.yml"), settingsYAML)
 	}
-	goMod := "module example.com/sdkapp\n\ngo " + goVersion + "\n\nrequire github.com/DonaldMurillo/gofastr v0.0.0\n\nreplace github.com/DonaldMurillo/gofastr => " + repoRoot + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := clitest.CopyGoSum(repoRoot, dir); err != nil {
-		t.Fatalf("copy go.sum: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "gofastr.yml"), []byte(`app:
-  name: sdkapp
-entities:
-  - name: posts
-    crud: true
-    public: true
-    fields:
-      - name: title
-        type: string
-        required: true
-      - name: views
-        type: int
-`), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	t.Chdir(dir)
+	return dir
+}
 
-	oldWD, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chdir(oldWD)
-	if err := os.Chdir(dir); err != nil {
-		t.Fatal(err)
-	}
-	RunGenerateApp([]string{"gofastr.yml"})
-	RunGenerateSDK(nil)
-
-	// Regenerating in place must succeed. Drift refresh is the whole point.
-	RunGenerateSDK(nil)
-
-	zipPath := filepath.Join(dir, "gen", "sdk", "dist", sdk.GoArtifact)
+func extractZipArchive(t *testing.T, zipPath, destRoot string) {
+	t.Helper()
 	raw, err := os.ReadFile(zipPath)
-	if err != nil {
-		t.Fatalf("zip not written: %v", err)
-	}
+	mustNoErr(t, err, "zip not written")
 	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	extract := filepath.Join(dir, "extracted")
+	mustNoErr(t, err)
 	for _, f := range zr.File {
 		rc, err := f.Open()
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var buf bytes.Buffer
-		if _, err := buf.ReadFrom(rc); err != nil {
-			t.Fatal(err)
-		}
+		_, err = buf.ReadFrom(rc)
 		rc.Close()
-		dest := filepath.Join(extract, f.Name)
-		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(dest, buf.Bytes(), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
+		clitest.WriteFileAll(t, filepath.Join(destRoot, f.Name), buf.String())
 	}
+}
 
-	moduleDir := filepath.Join(extract, "sdkapp-sdk")
+func TestGenerateSDK_E2EDownloadedZipBuilds(t *testing.T) {
+	dir := setupSDKAppProject(t, "app:\n  name: sdkapp\nentities:\n  - name: posts\n    crud: true\n    public: true\n    fields:\n      - name: title\n        type: string\n        required: true\n      - name: views\n        type: int\n", "")
+	RunGenerateApp([]string{"gofastr.yml"})
+	RunGenerateSDK(nil)
+	RunGenerateSDK(nil)
+	extract := filepath.Join(dir, "extracted")
+	extractZipArchive(t, filepath.Join(dir, "gen", "sdk", "dist", sdk.GoArtifact), extract)
 	cmd := exec.Command("go", "build", "./...")
-	cmd.Dir = moduleDir
-	out, err := cmd.CombinedOutput()
-	if err != nil {
+	cmd.Dir = filepath.Join(extract, "sdkapp-sdk")
+	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("downloaded Go SDK does not build standalone: %v\n%s", err, out)
 	}
-
-	// The manifest the app will serve must validate and match the entities.
 	m, err := sdk.ReadManifest(os.DirFS(filepath.Join(dir, "gen", "sdk", "dist")))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(m.Entities) != 1 || m.Entities[0] != "posts" {
 		t.Fatalf("manifest entities: %+v", m.Entities)
 	}
 }
 
-// A codegen config entry named "sdk" supplies defaults for the direct
-// command and drives `gofastr generate --config` via the registered
-// in-process generator.
 func TestGenerateSDK_CodegenConfigEntry(t *testing.T) {
-	repoRoot, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	goVersion, err := clitest.RepoGoVersion(repoRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	goMod := "module example.com/sdkapp\n\ngo " + goVersion + "\n\nrequire github.com/DonaldMurillo/gofastr v0.0.0\n\nreplace github.com/DonaldMurillo/gofastr => " + repoRoot + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := clitest.CopyGoSum(repoRoot, dir); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "gofastr.yml"), []byte(`app:
-  name: sdkapp
-entities:
-  - name: posts
-    crud: true
-    public: true
-    fields:
-      - name: title
-        type: string
-        required: true
-`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "gofastr.settings.yml"), []byte(`codegen:
-  output: gen
-  generators:
-    - name: sdk
-      output: sdk
-      config:
-        targets: [js]
-        name: configapp
-        base_url: "https://cfg.example.com"
-`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	oldWD, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chdir(oldWD)
-	if err := os.Chdir(dir); err != nil {
-		t.Fatal(err)
-	}
+	dir := setupSDKAppProject(t,
+		"app:\n  name: sdkapp\nentities:\n  - name: posts\n    crud: true\n    public: true\n    fields:\n      - name: title\n        type: string\n        required: true\n",
+		"codegen:\n  output: gen\n  generators:\n    - name: sdk\n      output: sdk\n      config:\n        targets: [js]\n        name: configapp\n        base_url: \"https://cfg.example.com\"\n",
+	)
 	RunGenerateApp([]string{"gofastr.yml"})
 	RunGenerateSDK(nil)
-
-	// Config-supplied name, target, and base URL took effect.
-	readme, err := os.ReadFile(filepath.Join(dir, "gen", "sdk", "js", "README.md"))
-	if err != nil {
-		t.Fatalf("js README not written: %v", err)
-	}
-	if !strings.Contains(string(readme), "https://cfg.example.com") {
-		t.Error("config base_url ignored")
-	}
-	if !strings.Contains(string(readme), "https://cfg.example.com/api") {
-		t.Error("direct SDK command did not inherit the app prefix")
-	}
-	if !strings.Contains(string(readme), "configapp") {
-		t.Error("config name ignored")
-	}
-	if _, err := os.Stat(filepath.Join(dir, "gen", "sdk", "go")); !os.IsNotExist(err) {
-		t.Error("targets: [js] should skip the go tree")
-	}
+	assertContains(t, mustReadFile(t, filepath.Join(dir, "gen", "sdk", "js", "README.md")), "https://cfg.example.com", "https://cfg.example.com/api", "configapp")
+	assertPathNotExists(t, filepath.Join(dir, "gen", "sdk", "go"))
 	m, err := sdk.ReadManifest(os.DirFS(filepath.Join(dir, "gen", "sdk", "dist")))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, ok := m.Artifacts["go"]; ok {
 		t.Error("manifest lists a go artifact that was not generated")
 	}
-
-	// The same entry must also run under `gofastr generate --config` via
-	// the registered in-process generator (the runner errors on
-	// unregistered names otherwise).
-	if err := os.RemoveAll(filepath.Join(dir, "gen", "sdk")); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.RemoveAll(filepath.Join(dir, "gen", "sdk")))
 	GenerateProject([]string{"--config=gofastr.settings.yml"})
-	if _, err := os.Stat(filepath.Join(dir, "gen", "sdk", "js", "client.js")); err != nil {
-		t.Fatalf("registry path did not emit client.js: %v", err)
-	}
-	registryReadme, err := os.ReadFile(filepath.Join(dir, "gen", "sdk", "js", "README.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(registryReadme), "https://cfg.example.com/api") {
-		t.Error("registered SDK generator did not inherit the app prefix")
-	}
+	assertPathExists(t, filepath.Join(dir, "gen", "sdk", "js", "client.js"))
+	assertContains(t, mustReadFile(t, filepath.Join(dir, "gen", "sdk", "js", "README.md")), "https://cfg.example.com/api")
 	if _, err := sdk.ReadManifest(os.DirFS(filepath.Join(dir, "gen", "sdk", "dist"))); err != nil {
 		t.Fatalf("registry path did not emit a valid manifest: %v", err)
 	}
@@ -628,20 +444,14 @@ func TestSDKEmptyOnlyClearsSettings(t *testing.T) {
 	clitest.WriteSettings(t, dir, "codegen:\n  generators:\n    - name: sdk\n      config:\n        only: [posts]\n        exclude: [tags]\n        api_prefix: api\n")
 	t.Chdir(dir)
 	opts, err := parseSDKOptions([]string{"--only=", "--exclude=", "--api-prefix="})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := ApplySDKConfigDefaults(&opts); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, ApplySDKConfigDefaults(&opts))
 	if len(opts.only) != 0 || len(opts.exclude) != 0 || opts.apiPrefix != "" {
 		t.Errorf("only %q, exclude %q, api prefix %q; want the empty flags to win", opts.only, opts.exclude, opts.apiPrefix)
 	}
 	// Unset flags still take the entry.
 	opts, _ = parseSDKOptions(nil)
-	if err := ApplySDKConfigDefaults(&opts); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, ApplySDKConfigDefaults(&opts))
 	if len(opts.only) != 1 || opts.apiPrefix != "api" {
 		t.Errorf("unset flags: only %q, api prefix %q; want the entry's", opts.only, opts.apiPrefix)
 	}

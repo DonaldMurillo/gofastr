@@ -91,8 +91,7 @@ func (d *entityDiff) moveIndexes() {
 		if d.dialect == DialectPostgres {
 			change.SQL, change.Down = renameIndexSQL(d.qtable, m.from, m.to), renameIndexSQL(d.qtable, m.to, m.from)
 		} else {
-			change.Destructive = x.givenUpBy(d.dialect, m.idx)
-			x.unique = m.idx.Unique
+			change.Destructive, x.unique = x.givenUpBy(d.dialect, m.idx), m.idx.Unique
 		}
 		d.changes = append(d.changes, change)
 		delete(d.lk.indexes, from)
@@ -103,12 +102,10 @@ func (d *entityDiff) moveIndexes() {
 func freeNamesFirst(moves []indexMove) []indexMove {
 	var out []indexMove
 	for len(moves) > 0 {
-		i := slices.IndexFunc(moves, func(m indexMove) bool {
+		i := max(slices.IndexFunc(moves, func(m indexMove) bool {
 			return !slices.ContainsFunc(moves, func(o indexMove) bool { return asciicase.EqualFold(o.from, m.to) })
-		})
-		i = max(i, 0)
-		out = append(out, moves[i])
-		moves = slices.Delete(moves, i, i+1)
+		}), 0)
+		out, moves = append(out, moves[i]), slices.Delete(moves, i, i+1)
 	}
 	return out
 }
@@ -117,10 +114,10 @@ func freeNamesFirst(moves []indexMove) []indexMove {
 // columns gave them before the renames, unless a declared index a rename does
 // not touch has that name.
 func (d *entityDiff) indexMoves(live map[string]liveIndex) []indexMove {
-	oldNames := map[string]string{}
+	oldByNew := map[string]string{}
 	for oldName, newName := range d.ent.Config.Renames {
 		if _, ok := d.renameNewByOld[asciicase.Lower(oldName)]; ok {
-			oldNames[asciicase.Lower(newName)] = oldName
+			oldByNew[asciicase.Lower(newName)] = oldName
 		}
 	}
 	var moves []indexMove
@@ -128,7 +125,7 @@ func (d *entityDiff) indexMoves(live map[string]liveIndex) []indexMove {
 	for _, idx := range entityIndices(d.ent) {
 		cols, renamed := slices.Clone(idx.Columns), false
 		for i, c := range cols {
-			if oldName, ok := oldNames[asciicase.Lower(c)]; ok {
+			if oldName, ok := oldByNew[asciicase.Lower(c)]; ok {
 				cols[i], renamed = oldName, true
 			}
 		}

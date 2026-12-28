@@ -10,14 +10,11 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
-	"github.com/DonaldMurillo/gofastr/framework/migrate"
 )
 
 // SQLPasskeyStore is a PasskeyStore in a SQLite or PostgreSQL table.
 type SQLPasskeyStore struct {
-	db      *sql.DB
-	table   string
-	dialect storeDialect
+	sqlTable
 }
 
 // NewSQLPasskeyStore returns a store on table (default "auth_passkeys").
@@ -29,27 +26,23 @@ func NewSQLPasskeyStore(db *sql.DB, table ...string) (*SQLPasskeyStore, error) {
 	if _, err := query.SafeIdent(t); err != nil {
 		return nil, fmt.Errorf("auth: passkey table %q: %w", t, err)
 	}
-	return &SQLPasskeyStore{db: db, table: t}, nil
+	return &SQLPasskeyStore{sqlTable: sqlTable{db: db, table: t}}, nil
 }
 
 // EnsureSchema creates the table and its user index.
 func (s *SQLPasskeyStore) EnsureSchema(ctx context.Context) error {
-	if err := refuseCaseKeptTable(ctx, s.db, s.dialect.of(s.db), s.table); err != nil {
+	if err := s.refuseCaseKept(ctx); err != nil {
 		return err
 	}
 	t := query.QuoteFolded(s.table)
-	stmts := []string{
-		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (id TEXT PRIMARY KEY NOT NULL, user_id TEXT NOT NULL, public_key TEXT NOT NULL, alg BIGINT NOT NULL, sign_count BIGINT NOT NULL DEFAULT 0, name TEXT NOT NULL DEFAULT '', backup_eligible INTEGER NOT NULL DEFAULT 0, backed_up INTEGER NOT NULL DEFAULT 0, created_at BIGINT NOT NULL, last_used_at BIGINT NOT NULL DEFAULT 0)`, t),
-		fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s (user_id)`,
-			query.IndexOn(s.dialect.of(s.db) == migrate.DialectSQLite, indexName("", s.table, "_user_id"), t)),
-	}
-	for _, q := range stmts {
-		if _, err := s.db.ExecContext(ctx, q); err != nil {
-			return err
-		}
+	if err := s.execAll(ctx,
+		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (id TEXT PRIMARY KEY NOT NULL, user_id TEXT NOT NULL, public_key TEXT NOT NULL, alg BIGINT NOT NULL, sign_count BIGINT NOT NULL DEFAULT 0, name TEXT NOT NULL DEFAULT '', backup_eligible INTEGER NOT NULL DEFAULT 0, backed_up INTEGER NOT NULL DEFAULT 0, created_at BIGINT NOT NULL, last_used_at BIGINT NOT NULL DEFAULT 0)`, query.QuoteFolded(s.table)),
+		fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s (user_id)`, query.IndexOn(s.isSQLite(), indexName("", s.table, "_user_id"), t)),
+	); err != nil {
+		return err
 	}
 	for _, col := range []string{"transports", "aaguid"} {
-		if err := addColumnIfMissing(ctx, s.db, s.dialect.of(s.db), s.table, col, "TEXT NOT NULL DEFAULT ''"); err != nil {
+		if err := s.addColumnIfMissing(ctx, col, "TEXT NOT NULL DEFAULT ''"); err != nil {
 			return err
 		}
 	}
@@ -80,7 +73,7 @@ func timeOrZero(sec int64) time.Time {
 }
 
 func (s *SQLPasskeyStore) begin(ctx context.Context, userID string) (*sql.Tx, error) {
-	if s.dialect.of(s.db) != migrate.DialectPostgres {
+	if !s.isPostgres() {
 		return s.db.BeginTx(ctx, nil)
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
@@ -97,7 +90,7 @@ func (s *SQLPasskeyStore) begin(ctx context.Context, userID string) (*sql.Tx, er
 
 // AddPasskey implements PasskeyStore, counting and inserting in one transaction under a per-user lock on Postgres.
 func (s *SQLPasskeyStore) AddPasskey(ctx context.Context, c PasskeyCredential, maxPerUser int) (err error) {
-	t := query.QuoteFolded(s.table)
+	t := s.quoted()
 	tx, err := s.begin(ctx, c.UserID)
 	if err != nil {
 		return err
@@ -162,7 +155,7 @@ func scanPasskey(row rowScanner) (PasskeyCredential, error) {
 
 // GetPasskey implements PasskeyStore.
 func (s *SQLPasskeyStore) GetPasskey(ctx context.Context, id []byte) (PasskeyCredential, error) {
-	q := fmt.Sprintf(`SELECT %s FROM %s WHERE id = $1`, passkeyColumns, query.QuoteFolded(s.table))
+	q := fmt.Sprintf(`SELECT %s FROM %s WHERE id = $1`, passkeyColumns, s.quoted())
 	c, err := scanPasskey(s.db.QueryRowContext(ctx, q, b64url.EncodeToString(id)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return PasskeyCredential{}, ErrPasskeyNotFound
@@ -172,7 +165,7 @@ func (s *SQLPasskeyStore) GetPasskey(ctx context.Context, id []byte) (PasskeyCre
 
 // ListPasskeys implements PasskeyStore, oldest first.
 func (s *SQLPasskeyStore) ListPasskeys(ctx context.Context, userID string) ([]PasskeyCredential, error) {
-	q := fmt.Sprintf(`SELECT %s FROM %s WHERE user_id = $1 ORDER BY created_at, id`, passkeyColumns, query.QuoteFolded(s.table))
+	q := fmt.Sprintf(`SELECT %s FROM %s WHERE user_id = $1 ORDER BY created_at, id`, passkeyColumns, s.quoted())
 	rows, err := s.db.QueryContext(ctx, q, userID)
 	if err != nil {
 		return nil, err
@@ -191,35 +184,18 @@ func (s *SQLPasskeyStore) ListPasskeys(ctx context.Context, userID string) ([]Pa
 
 // RecordPasskeyUse implements PasskeyStore as one conditional UPDATE.
 func (s *SQLPasskeyStore) RecordPasskeyUse(ctx context.Context, id []byte, old, next uint32, backedUp bool, at time.Time) (bool, error) {
-	q := fmt.Sprintf(`UPDATE %s SET sign_count = $1, backed_up = $2, last_used_at = $3 WHERE id = $4 AND sign_count = $5`, query.QuoteFolded(s.table))
-	res, err := s.db.ExecContext(ctx, q, int64(next), boolInt(backedUp), unixOrZero(at), b64url.EncodeToString(id), int64(old))
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	return n == 1, err
+	return s.execOne(ctx, s.qTable(`UPDATE %s SET sign_count = $1, backed_up = $2, last_used_at = $3 WHERE id = $4 AND sign_count = $5`),
+		int64(next), boolInt(backedUp), unixOrZero(at), b64url.EncodeToString(id), int64(old))
 }
 
 // RenamePasskey implements PasskeyStore.
 func (s *SQLPasskeyStore) RenamePasskey(ctx context.Context, userID string, id []byte, name string) (bool, error) {
-	q := fmt.Sprintf(`UPDATE %s SET name = $1 WHERE id = $2 AND user_id = $3`, query.QuoteFolded(s.table))
-	res, err := s.db.ExecContext(ctx, q, name, b64url.EncodeToString(id), userID)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	return n == 1, err
+	return s.execOne(ctx, s.qTable(`UPDATE %s SET name = $1 WHERE id = $2 AND user_id = $3`), name, b64url.EncodeToString(id), userID)
 }
 
 // DeletePasskey implements PasskeyStore.
 func (s *SQLPasskeyStore) DeletePasskey(ctx context.Context, userID string, id []byte) (bool, error) {
-	q := fmt.Sprintf(`DELETE FROM %s WHERE id = $1 AND user_id = $2`, query.QuoteFolded(s.table))
-	res, err := s.db.ExecContext(ctx, q, b64url.EncodeToString(id), userID)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	return n == 1, err
+	return s.execOne(ctx, s.qTable(`DELETE FROM %s WHERE id = $1 AND user_id = $2`), b64url.EncodeToString(id), userID)
 }
 
 // DeletePasskeyButLast implements PasskeyLastKeeper, under the lock AddPasskey takes.
@@ -249,6 +225,5 @@ func (s *SQLPasskeyStore) DeletePasskeyButLast(ctx context.Context, userID strin
 
 // DeletePasskeysForUser implements PasskeyStore.
 func (s *SQLPasskeyStore) DeletePasskeysForUser(ctx context.Context, userID string) (int, error) {
-	q := fmt.Sprintf(`DELETE FROM %s WHERE user_id = $1`, query.QuoteFolded(s.table))
-	return execPurgeCount(ctx, s.db, q, userID)
+	return s.execCount(ctx, s.qTable(`DELETE FROM %s WHERE user_id = $1`), userID)
 }

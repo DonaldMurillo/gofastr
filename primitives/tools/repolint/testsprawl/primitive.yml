@@ -1,0 +1,26 @@
+primitive: tools.repolint.testsprawl
+summary: The test-file-sprawl rule, which caps *_test.go files per package and blocks spawning small drive-by sibling test files when an existing same-package suite has room.
+code:
+  - cmd/repolint/testsprawl.go
+on_change:
+  - "Baseline entries in testFileCapBaseline and smallTestSiblingBaseline are ratchets: lower or delete entries as packages consolidate, never raise them without explicit review."
+invariants:
+  - id: package-test-file-count-capped
+    rule: Each Go package directory holds at most 4 non-generated *_test.go files (excluding primitives_imports_test.go), or at most its locked baseline count in testFileCapBaseline, else lintTestFileSprawl reports a test-file-sprawl finding.
+    enforced_by:
+      - test: cmd/repolint.TestLintTestFileSprawlFlagsExcessFiles
+      - test: cmd/repolint.TestLintRepoFlagsTestFileSprawl
+  - id: no-new-small-sibling-test-files
+    rule: A package group of non-generated, non-build-tagged *_test.go files (excluding OS/arch-suffixed files and primitives_imports_test.go) may not add a small (<150-line) file alongside a sibling whose combined length stays at or below 600 lines beyond its locked baseline in smallTestSiblingBaseline.
+    enforced_by:
+      - test: cmd/repolint.TestLintTestFileSprawlFlagsDriveBySmallSibling
+      - test: cmd/repolint.TestLintRepoFlagsTestFileSprawl
+decisions:
+  - id: cap-test-sprawl-by-file-layout-not-tighter-dupl
+    date: 2026-12-26
+    status: accepted
+    decision: Prevent test sprawl via per-package file caps, small-sibling detection, and test-to-prod ratio ceilings rather than tightening dupl below -t 80.
+    rejected:
+      - option: Lower dupl threshold to -t 50 on tests.
+        why: Tighter token-clone thresholds push authors to over-abstract coincidental similarities into tangled test helpers, upsetting the balance between simplicity and duplication.
+    upholds: [package-test-file-count-capped, no-new-small-sibling-test-files]

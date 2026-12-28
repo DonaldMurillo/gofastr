@@ -46,43 +46,27 @@ type ForeignKey struct {
 // and CRUD off. The PrimaryKey columns make the key, in column order; a
 // table with no key is allowed but cannot be referenced.
 func (t Table) ToEntity() *entity.Entity {
-	fields := make([]schema.Field, 0, len(t.Columns))
-	pk := []string{}
-	for _, c := range t.Columns {
-		fields = append(fields, schema.Field{
-			Name:         c.Name,
-			Type:         c.Type,
-			RawType:      c.RawType,
-			Required:     c.NotNull,
-			Unique:       c.Unique,
-			Default:      c.Default,
-			AutoGenerate: c.AutoGenerate,
-		})
+	fields, pk := make([]schema.Field, len(t.Columns)), []string{}
+	for i, c := range t.Columns {
+		fields[i] = schema.Field{
+			Name: c.Name, Type: c.Type, RawType: c.RawType, Required: c.NotNull,
+			Unique: c.Unique, Default: c.Default, AutoGenerate: c.AutoGenerate,
+		}
 		if c.PrimaryKey {
 			pk = append(pk, c.Name)
 		}
 	}
-	var relations []entity.Relation
-	for _, fk := range t.ForeignKeys {
-		relations = append(relations, entity.Relation{
-			Type:       entity.RelManyToOne,
-			Name:       strings.Join(fk.Columns, "_"),
-			Entity:     fk.RefTable,
-			ForeignKey: slices.Clone(fk.Columns),
-		})
+	relations := make([]entity.Relation, len(t.ForeignKeys))
+	for i, fk := range t.ForeignKeys {
+		relations[i] = entity.Relation{
+			Type: entity.RelManyToOne, Name: strings.Join(fk.Columns, "_"),
+			Entity: fk.RefTable, ForeignKey: slices.Clone(fk.Columns),
+		}
 	}
 	timestamps, crud := false, false
-	ent := &entity.Entity{Config: entity.EntityConfig{
-		Name:       t.Name,
-		Table:      t.Name,
-		Fields:     fields,
-		PrimaryKey: pk,
-		Indices:    t.Indices,
-		Relations:  relations,
-		Timestamps: &timestamps,
-		Scope:      &entity.ScopeConfig{},
-		Pagination: &entity.PaginationConfig{},
-		Exposure:   &entity.ExposureConfig{CRUD: &crud},
+	return &entity.Entity{Config: entity.EntityConfig{
+		Name: t.Name, Table: t.Name, Fields: fields, PrimaryKey: pk, Indices: t.Indices, Relations: relations,
+		Timestamps: &timestamps, Scope: &entity.ScopeConfig{}, Pagination: &entity.PaginationConfig{},
+		Exposure: &entity.ExposureConfig{CRUD: &crud},
 	}}
-	return ent
 }

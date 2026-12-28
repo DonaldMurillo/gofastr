@@ -4,12 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
-	"github.com/DonaldMurillo/gofastr/framework/migrate"
 	"github.com/DonaldMurillo/gofastr/framework/ratelimit"
 )
 
@@ -20,9 +20,7 @@ type RateLimitStore interface {
 
 // SQLRateLimitStore is a RateLimitStore in two SQLite or PostgreSQL tables: attempts and blocks.
 type SQLRateLimitStore struct {
-	db      *sql.DB
-	table   string
-	dialect storeDialect
+	sqlTable
 
 	schemaReady atomic.Bool // lock-free fast path once the schema exists
 	schemaMu    sync.Mutex  // serializes first-time schema creation
@@ -35,31 +33,23 @@ type SQLRateLimitStore struct {
 func NewSQLRateLimitStore(db *sql.DB, table string) *SQLRateLimitStore {
 	query.MustIdent(table)
 	query.MustIdent(table + "_attempts")
-	return &SQLRateLimitStore{db: db, table: table, lastSweep: map[string]time.Time{}}
+	return &SQLRateLimitStore{sqlTable: sqlTable{db: db, table: table}, lastSweep: map[string]time.Time{}}
 }
 
 // EnsureSchema creates both tables; Allow calls it until it first succeeds.
 func (s *SQLRateLimitStore) EnsureSchema(ctx context.Context) error {
 	for _, table := range []string{s.table, s.table + "_attempts"} {
-		if err := refuseCaseKeptTable(ctx, s.db, s.dialect.of(s.db), table); err != nil {
+		if err := refuseCaseKeptTable(ctx, s.db, s.sqlDialect(), table); err != nil {
 			return err
 		}
 	}
-	stmts := []string{
-		fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s (rl_key TEXT PRIMARY KEY NOT NULL, blocked_until_ms BIGINT NOT NULL)",
-			query.QuoteFolded(s.table)),
-		fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s (rl_key TEXT NOT NULL, attempted_at_ms BIGINT NOT NULL)",
-			query.QuoteFolded(s.table+"_attempts")),
+	attempts := query.QuoteFolded(s.table + "_attempts")
+	return s.execAll(ctx,
+		fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s (rl_key TEXT PRIMARY KEY NOT NULL, blocked_until_ms BIGINT NOT NULL)", s.quoted()),
+		fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s (rl_key TEXT NOT NULL, attempted_at_ms BIGINT NOT NULL)", attempts),
 		fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s (rl_key, attempted_at_ms)",
-			query.IndexOn(s.dialect.of(s.db) == migrate.DialectSQLite,
-				query.QuoteIndexName("idx_"+s.table+"_attempts_key_time"), query.QuoteFolded(s.table+"_attempts"))),
-	}
-	for _, stmt := range stmts {
-		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
-			return err
-		}
-	}
-	return nil
+			query.IndexOn(s.isSQLite(), query.QuoteIndexName("idx_"+s.table+"_attempts_key_time"), attempts)),
+	)
 }
 
 func (s *SQLRateLimitStore) ensureSchemaOnce(ctx context.Context) error {
@@ -83,54 +73,19 @@ func (s *SQLRateLimitStore) Allow(ctx context.Context, key string, cfg RateLimit
 	if err := s.ensureSchemaOnce(ctx); err != nil {
 		return false, 0, err
 	}
-
 	now := time.Now()
-	nowMs := now.UnixMilli()
-	cutoffMs := now.Add(-cfg.Window).UnixMilli()
-	blocks := query.QuoteFolded(s.table)
-	attempts := query.QuoteFolded(s.table + "_attempts")
+	nowMs, cutoffMs := now.UnixMilli(), now.Add(-cfg.Window).UnixMilli()
+	blocks, attempts := s.quoted(), query.QuoteFolded(s.table+"_attempts")
 
-	s.mu.Lock()
-	sweep := now.Sub(s.lastSweep[cfg.Scope]) >= cfg.Window
-	if sweep {
-		s.lastSweep[cfg.Scope] = now
-	}
-	s.mu.Unlock()
-	if sweep {
-		scopePrefix := ratelimit.NamespaceScope(cfg.Scope) + "|"
-		const inScope = "substr(a.rl_key, 1, length(CAST($1 AS TEXT))) = $1"
-		if _, err := s.db.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s AS a WHERE %s AND attempted_at_ms <= $2`, attempts, inScope), scopePrefix, cutoffMs); err != nil {
-			return false, 0, err
-		}
-		if _, err := s.db.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s AS a WHERE %s AND EXISTS (SELECT 1 FROM %s b WHERE b.rl_key = a.rl_key AND b.blocked_until_ms <= $2 AND a.attempted_at_ms < b.blocked_until_ms)`, attempts, inScope, blocks), scopePrefix, nowMs); err != nil {
-			return false, 0, err
-		}
-		if _, err := s.db.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s AS a WHERE %s AND blocked_until_ms <= $2`, blocks, inScope), scopePrefix, nowMs); err != nil {
-			return false, 0, err
-		}
-	}
-
-	var blockedUntilMs int64
-	err := s.db.QueryRowContext(ctx, fmt.Sprintf("SELECT blocked_until_ms FROM %s WHERE rl_key = $1", blocks), key).Scan(&blockedUntilMs)
-	switch {
-	case err == sql.ErrNoRows:
-	case err != nil:
+	if err := s.sweepScopeIfDue(ctx, cfg, now, nowMs, cutoffMs, blocks, attempts); err != nil {
 		return false, 0, err
-	case nowMs < blockedUntilMs:
-		return false, time.Duration(blockedUntilMs-nowMs) * time.Millisecond, nil
-	default:
-		if _, err := s.db.ExecContext(ctx, fmt.Sprintf("DELETE FROM %s WHERE rl_key = $1 AND blocked_until_ms = $2", blocks), key, blockedUntilMs); err != nil {
-			return false, 0, err
-		}
-		if _, err := s.db.ExecContext(ctx, fmt.Sprintf("DELETE FROM %s WHERE rl_key = $1 AND attempted_at_ms < $2", attempts), key, blockedUntilMs); err != nil {
-			return false, 0, err
-		}
 	}
-
+	if blocked, retry, err := s.checkActiveBlock(ctx, key, nowMs, blocks, attempts); err != nil || blocked {
+		return false, retry, err
+	}
 	if _, err := s.db.ExecContext(ctx, fmt.Sprintf("DELETE FROM %s WHERE rl_key = $1 AND attempted_at_ms <= $2", attempts), key, cutoffMs); err != nil {
 		return false, 0, err
 	}
-
 	if _, err := s.db.ExecContext(ctx, fmt.Sprintf("INSERT INTO %s (rl_key, attempted_at_ms) VALUES ($1, $2)", attempts), key, nowMs); err != nil {
 		return false, 0, err
 	}
@@ -147,4 +102,49 @@ func (s *SQLRateLimitStore) Allow(ctx context.Context, key string, cfg RateLimit
 		return false, cfg.BlockDuration, nil
 	}
 	return true, 0, nil
+}
+
+func (s *SQLRateLimitStore) sweepScopeIfDue(ctx context.Context, cfg RateLimiterConfig, now time.Time, nowMs, cutoffMs int64, blocks, attempts string) error {
+	s.mu.Lock()
+	due := now.Sub(s.lastSweep[cfg.Scope]) >= cfg.Window
+	if due {
+		s.lastSweep[cfg.Scope] = now
+	}
+	s.mu.Unlock()
+	if !due {
+		return nil
+	}
+	scopePrefix := ratelimit.NamespaceScope(cfg.Scope) + "|"
+	const inScope = "substr(a.rl_key, 1, length(CAST($1 AS TEXT))) = $1"
+	if _, err := s.db.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s AS a WHERE %s AND attempted_at_ms <= $2`, attempts, inScope), scopePrefix, cutoffMs); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s AS a WHERE %s AND EXISTS (SELECT 1 FROM %s b WHERE b.rl_key = a.rl_key AND b.blocked_until_ms <= $2 AND a.attempted_at_ms < b.blocked_until_ms)`, attempts, inScope, blocks), scopePrefix, nowMs); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s AS a WHERE %s AND blocked_until_ms <= $2`, blocks, inScope), scopePrefix, nowMs)
+	return err
+}
+
+func (s *SQLRateLimitStore) checkActiveBlock(ctx context.Context, key string, nowMs int64, blocks, attempts string) (bool, time.Duration, error) {
+	var blockedUntilMs int64
+	err := s.db.QueryRowContext(ctx, fmt.Sprintf("SELECT blocked_until_ms FROM %s WHERE rl_key = $1", blocks), key).Scan(&blockedUntilMs)
+	switch {
+	case err == sql.ErrNoRows:
+		return false, 0, nil
+	case err != nil:
+		return false, 0, err
+	case nowMs < blockedUntilMs:
+		waitMs := blockedUntilMs - nowMs
+		const maxWaitMs = math.MaxInt64 / int64(time.Millisecond)
+		if waitMs > maxWaitMs {
+			waitMs = maxWaitMs
+		}
+		return true, time.Duration(waitMs) * time.Millisecond, nil
+	}
+	if _, err := s.db.ExecContext(ctx, fmt.Sprintf("DELETE FROM %s WHERE rl_key = $1 AND blocked_until_ms = $2", blocks), key, blockedUntilMs); err != nil {
+		return false, 0, err
+	}
+	_, err = s.db.ExecContext(ctx, fmt.Sprintf("DELETE FROM %s WHERE rl_key = $1 AND attempted_at_ms < $2", attempts), key, blockedUntilMs)
+	return false, 0, err
 }

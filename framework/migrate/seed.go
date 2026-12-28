@@ -9,11 +9,16 @@ import (
 	"time"
 
 	coremig "github.com/DonaldMurillo/gofastr/core/migrate"
-	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
 
-const seedLedgerTable = "_gofastr_seeded"
+const (
+	seedLedgerTable   = "_gofastr_seeded"
+	seedRecordTimeout = 10 * time.Second
+	seedLease         = 60 * time.Second
+)
+
+var sqliteSeedGate = make(chan struct{}, 1)
 
 type seedLoggerKey struct{}
 
@@ -35,40 +40,30 @@ func seedLoggerFromCtx(ctx context.Context) *slog.Logger {
 }
 
 func ensureSeedLedger(ctx context.Context, db *sql.DB, dialect Dialect) error {
-	safe := query.MustIdent(seedLedgerTable)
 	ddl := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
 		entity_name TEXT NOT NULL PRIMARY KEY,
 		seeded_at TIMESTAMP NOT NULL DEFAULT %s
-	)`, query.QuoteFolded(safe), nowSQL(dialect))
+	)`, quotedLedger(seedLedgerTable), nowSQL(dialect))
 	_, err := db.ExecContext(ctx, ddl)
 	return err
 }
 
 func readSeededSet(ctx context.Context, db *sql.DB) (map[string]struct{}, error) {
-	safe := query.MustIdent(seedLedgerTable)
-	q := fmt.Sprintf("SELECT entity_name FROM %s", query.QuoteFolded(safe))
-	rows, err := db.QueryContext(ctx, q)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	set := make(map[string]struct{})
-	for rows.Next() {
+	set := map[string]struct{}{}
+	err := forEachRow(ctx, db, "SELECT entity_name FROM "+quotedLedger(seedLedgerTable), nil, func(rows *sql.Rows) error {
 		var name string
 		if err := rows.Scan(&name); err != nil {
-			return nil, err
+			return err
 		}
 		set[name] = struct{}{}
-	}
-	return set, rows.Err()
+		return nil
+	})
+	return set, err
 }
 
 func recordSeeded(ctx context.Context, db *sql.DB, dialect Dialect, name string) error {
-	safe := query.MustIdent(seedLedgerTable)
-	q := fmt.Sprintf(
-		"INSERT INTO %s (entity_name) VALUES (%s) ON CONFLICT (entity_name) DO NOTHING",
-		query.QuoteFolded(safe), placeholder(dialect, 1),
-	)
+	q := fmt.Sprintf("INSERT INTO %s (entity_name) VALUES (%s) ON CONFLICT (entity_name) DO NOTHING",
+		quotedLedger(seedLedgerTable), placeholder(dialect, 1))
 	_, err := db.ExecContext(ctx, q, name)
 	return err
 }
@@ -85,7 +80,6 @@ func RunSeeds(ctx context.Context, db *sql.DB, registry entity.Registry) error {
 		return nil
 	}
 	merged := tableEntities(registry)
-
 	hasSeed := false
 	for _, ent := range merged {
 		if ent.Config.Seed != nil {
@@ -100,14 +94,12 @@ func RunSeeds(ctx context.Context, db *sql.DB, registry entity.Registry) error {
 	if err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
-
-	poolSize := db.Stats().MaxOpenConnections
-	if dialect == DialectPostgres && poolSize != 1 {
-		return coremig.WithAdvisoryLockKey(ctx, db, dialect, coremig.SeedAdvisoryLockKey, func(_ *sql.Conn) error {
-			return runSeedsBody(ctx, db, dialect, merged)
-		})
-	}
-	if dialect == DialectPostgres && poolSize == 1 {
+	if dialect == DialectPostgres {
+		if db.Stats().MaxOpenConnections != 1 {
+			return coremig.WithAdvisoryLockKey(ctx, db, dialect, coremig.SeedAdvisoryLockKey, func(*sql.Conn) error {
+				return runSeedsBody(ctx, db, dialect, merged)
+			})
+		}
 		slog.Default().Warn("seed advisory lock skipped: Postgres pool has MaxOpenConns(1), so startup seeds are NOT serialized across replicas: raise MaxOpenConns above 1 to enable cross-replica seed coordination")
 	}
 	if dialect == DialectSQLite {
@@ -135,53 +127,47 @@ func runSeedsBody(ctx context.Context, db *sql.DB, dialect Dialect, all map[stri
 	if err := ensureSeedLedger(ctx, db, dialect); err != nil {
 		return fmt.Errorf("seed: ensure ledger: %w", err)
 	}
-
 	seeded, err := readSeededSet(ctx, db)
 	if err != nil {
 		return fmt.Errorf("seed: ledger read: %w", err)
 	}
 	logger.Debug("seed ledger read", "already_seeded", len(seeded))
-
 	ordered, err := topoSortEntities(all)
 	if err != nil {
 		return err
 	}
-
 	for _, ent := range ordered {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-
-		cfg := ent.Config
-		name := ent.GetName()
-		if cfg.Seed == nil {
-			continue
+		if err := runEntitySeed(ctx, db, dialect, logger, ent, seeded); err != nil {
+			return err
 		}
-		if _, ok := seeded[name]; ok {
-			logger.Debug("seed skip", "entity", name, "reason", "already_seeded")
-			continue
-		}
-
-		start := time.Now()
-		logger.Info("seed start", "entity", name)
-		seedCtx := entity.WithSeedDataContext(ctx, cfg.SeedFS, cfg.SeedPath)
-		if err := cfg.Seed(seedCtx, db); err != nil {
-			logger.Error("seed failed", "entity", name, "err", err)
-			return fmt.Errorf("seed %s: %w", name, err)
-		}
-		recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), seedRecordTimeout)
-		err := recordSeeded(recordCtx, db, dialect, name)
-		cancel()
-		if err != nil {
-			return fmt.Errorf("seed %s: record ledger: %w", name, err)
-		}
-		logger.Info("seed done", "entity", name, "elapsed", time.Since(start))
 	}
 	return nil
 }
 
-const seedRecordTimeout = 10 * time.Second
-
-var sqliteSeedGate = make(chan struct{}, 1)
-
-const seedLease = 60 * time.Second
+func runEntitySeed(ctx context.Context, db *sql.DB, dialect Dialect, logger *slog.Logger, ent *entity.Entity, seeded map[string]struct{}) error {
+	cfg, name := ent.Config, ent.GetName()
+	if cfg.Seed == nil {
+		return nil
+	}
+	if _, ok := seeded[name]; ok {
+		logger.Debug("seed skip", "entity", name, "reason", "already_seeded")
+		return nil
+	}
+	start := time.Now()
+	logger.Info("seed start", "entity", name)
+	if err := cfg.Seed(entity.WithSeedDataContext(ctx, cfg.SeedFS, cfg.SeedPath), db); err != nil {
+		logger.Error("seed failed", "entity", name, "err", err)
+		return fmt.Errorf("seed %s: %w", name, err)
+	}
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), seedRecordTimeout)
+	err := recordSeeded(recordCtx, db, dialect, name)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("seed %s: record ledger: %w", name, err)
+	}
+	logger.Info("seed done", "entity", name, "elapsed", time.Since(start))
+	return nil
+}

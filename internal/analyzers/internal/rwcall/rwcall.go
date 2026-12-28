@@ -11,11 +11,9 @@ import (
 	"golang.org/x/tools/go/analysis"
 
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/astx"
-	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/pathflow"
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/facts"
 )
 
-// IsWriter reports whether t is an http.ResponseWriter by its method
-// set.
 func IsWriter(t types.Type) bool {
 	if t == nil {
 		return false
@@ -69,58 +67,68 @@ func isTemplate(t types.Type) bool {
 	return n.Obj().Pkg().Path() == "html/template" || n.Obj().Pkg().Path() == "text/template"
 }
 
-// HelperIndex returns, for a callee, the argument indexes it writes as a
-// response writer (from the analyzer's fact or local computation).
 type HelperIndex func(fn *types.Func) []int
 
-// Target returns the writer expression a call writes a response to, nil
-// when the call writes none.
 func Target(pass *analysis.Pass, call *ast.CallExpr, helpers HelperIndex) ast.Expr {
 	fun := ast.Unparen(call.Fun)
-	if sel, ok := fun.(*ast.SelectorExpr); ok {
-		switch sel.Sel.Name {
-		case "WriteHeader", "Write":
-			if _, isMethod := pass.TypesInfo.Selections[sel]; isMethod && IsWriter(pass.TypesInfo.TypeOf(sel.X)) {
-				return sel.X
-			}
-		case "Encode":
-			if inner, ok := ast.Unparen(sel.X).(*ast.CallExpr); ok && len(inner.Args) == 1 &&
-				pathflow.QualifiedFunc(pass, ast.Unparen(inner.Fun)) == "encoding/json.NewEncoder" &&
-				IsWriter(pass.TypesInfo.TypeOf(inner.Args[0])) {
-				return inner.Args[0]
-			}
-		case "Execute", "ExecuteTemplate":
-			if isTemplate(pass.TypesInfo.TypeOf(sel.X)) && len(call.Args) > 0 && IsWriter(pass.TypesInfo.TypeOf(call.Args[0])) {
-				return call.Args[0]
-			}
-		}
+	if w := selectorTarget(pass, call, fun); w != nil {
+		return w
 	}
-	if writerFirst[pathflow.QualifiedFunc(pass, fun)] && len(call.Args) > 0 && IsWriter(pass.TypesInfo.TypeOf(call.Args[0])) {
+	if writerFirst[astx.QualifiedFunc(pass, fun)] && len(call.Args) > 0 && IsWriter(pass.TypesInfo.TypeOf(call.Args[0])) {
 		return call.Args[0]
 	}
-	if fn, ok := astx.CalleeFunc(pass, fun); ok && helpers != nil {
-		for _, i := range helpers(fn.Origin()) {
-			if i < len(call.Args) {
-				return call.Args[i]
-			}
+	return helperTarget(pass, call, fun, helpers)
+}
+
+func selectorTarget(pass *analysis.Pass, call *ast.CallExpr, fun ast.Expr) ast.Expr {
+	sel, ok := fun.(*ast.SelectorExpr)
+	if !ok {
+		return nil
+	}
+	switch sel.Sel.Name {
+	case "WriteHeader", "Write":
+		if _, isMethod := pass.TypesInfo.Selections[sel]; isMethod && IsWriter(pass.TypesInfo.TypeOf(sel.X)) {
+			return sel.X
+		}
+	case "Encode":
+		return jsonEncodeTarget(pass, sel.X)
+	case "Execute", "ExecuteTemplate":
+		if isTemplate(pass.TypesInfo.TypeOf(sel.X)) && len(call.Args) > 0 && IsWriter(pass.TypesInfo.TypeOf(call.Args[0])) {
+			return call.Args[0]
 		}
 	}
 	return nil
 }
 
-// Writers computes, to a fixed point over the package's function
-// declarations, the writer-parameter indexes each function writes,
-// seeded by imported facts through imported.
-func Writers(pass *analysis.Pass, imported HelperIndex) map[*types.Func][]int {
-	out := map[*types.Func][]int{}
-	var decls []*ast.FuncDecl
-	for _, f := range pass.Files {
-		for _, d := range f.Decls {
-			if fd, ok := d.(*ast.FuncDecl); ok && fd.Body != nil {
-				decls = append(decls, fd)
-			}
+func jsonEncodeTarget(pass *analysis.Pass, recv ast.Expr) ast.Expr {
+	inner, ok := ast.Unparen(recv).(*ast.CallExpr)
+	if !ok || len(inner.Args) != 1 {
+		return nil
+	}
+	if astx.QualifiedFunc(pass, inner.Fun) == "encoding/json.NewEncoder" && IsWriter(pass.TypesInfo.TypeOf(inner.Args[0])) {
+		return inner.Args[0]
+	}
+	return nil
+}
+
+func helperTarget(pass *analysis.Pass, call *ast.CallExpr, fun ast.Expr, helpers HelperIndex) ast.Expr {
+	if helpers == nil {
+		return nil
+	}
+	fn, ok := astx.CalleeFunc(pass, fun)
+	if !ok {
+		return nil
+	}
+	for _, i := range helpers(fn.Origin()) {
+		if i < len(call.Args) {
+			return call.Args[i]
 		}
 	}
+	return nil
+}
+
+func Writers(pass *analysis.Pass, imported HelperIndex) map[*types.Func][]int {
+	out := map[*types.Func][]int{}
 	lookup := func(fn *types.Func) []int {
 		if idx, ok := out[fn]; ok {
 			return idx
@@ -130,61 +138,67 @@ func Writers(pass *analysis.Pass, imported HelperIndex) map[*types.Func][]int {
 		}
 		return nil
 	}
-	for changed := true; changed; {
-		changed = false
-		for _, fd := range decls {
-			fn, ok := pass.TypesInfo.Defs[fd.Name].(*types.Func)
-			if !ok {
-				continue
-			}
-			params := map[types.Object]int{}
-			i := 0
-			for _, field := range fd.Type.Params.List {
-				names := field.Names
-				if len(names) == 0 {
-					i++
-					continue
-				}
-				for _, name := range names {
-					if obj := pass.TypesInfo.Defs[name]; obj != nil && IsWriter(obj.Type()) {
-						params[obj] = i
-					}
-					i++
-				}
-			}
-			if len(params) == 0 {
-				continue
-			}
-			ast.Inspect(fd.Body, func(n ast.Node) bool {
-				if _, ok := n.(*ast.FuncLit); ok {
-					return false
-				}
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				t := Target(pass, call, lookup)
-				id, ok := ast.Unparen(nonNil(t)).(*ast.Ident)
-				if !ok {
-					return true
-				}
-				idx, ok := params[pass.TypesInfo.Uses[id]]
-				if !ok || slices.Contains(out[fn], idx) {
-					return true
-				}
-				out[fn] = append(out[fn], idx)
-				slices.Sort(out[fn])
+	facts.Fixpoint(0, func() bool {
+		changed := false
+		for fn, fd := range astx.EachFuncDecl(pass) {
+			if scanWriterParams(pass, fn, fd, lookup, out) {
 				changed = true
-				return true
-			})
+			}
 		}
-	}
+		return changed
+	})
 	return out
 }
 
-func nonNil(e ast.Expr) ast.Expr {
-	if e == nil {
-		return &ast.BadExpr{}
+func writerParams(pass *analysis.Pass, ft *ast.FuncType) map[types.Object]int {
+	params := map[types.Object]int{}
+	for obj, idx := range astx.ParamIndexes(pass, ft) {
+		if IsWriter(obj.Type()) {
+			params[obj] = idx
+		}
 	}
-	return e
+	return params
+}
+
+func scanWriterParams(
+	pass *analysis.Pass,
+	fn *types.Func,
+	fd *ast.FuncDecl,
+	lookup HelperIndex,
+	out map[*types.Func][]int,
+) bool {
+	params := writerParams(pass, fd.Type)
+	if len(params) == 0 {
+		return false
+	}
+	changed := false
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		if _, ok := n.(*ast.FuncLit); ok {
+			return false
+		}
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if idx, ok := writtenParamIdx(pass, call, lookup, params); ok && !slices.Contains(out[fn], idx) {
+			out[fn] = append(out[fn], idx)
+			slices.Sort(out[fn])
+			changed = true
+		}
+		return true
+	})
+	return changed
+}
+
+func writtenParamIdx(pass *analysis.Pass, call *ast.CallExpr, lookup HelperIndex, params map[types.Object]int) (int, bool) {
+	t := Target(pass, call, lookup)
+	if t == nil {
+		return 0, false
+	}
+	id, ok := ast.Unparen(t).(*ast.Ident)
+	if !ok {
+		return 0, false
+	}
+	idx, ok := params[pass.TypesInfo.Uses[id]]
+	return idx, ok
 }

@@ -62,6 +62,10 @@ invariants:
     enforced_by:
       - test: framework.TestSupersededSpawnNeverInstalls
       - test: framework.TestStaleSpawnFailKeepsReady
+  - id: superseded-teardown-holds-no-lock
+    rule: A superseded spawn's child is torn down after the slot lock is released, so reading a module's state never waits for a child to exit.
+    enforced_by:
+      - test: framework.TestSupersededSpawnTearsDownUnlocked
   - id: late-exit-spares-replacement
     rule: The exit watcher and the fault watcher act only on the child whose instance ID the slot still holds, so a late exit or fault never touches a replacement.
     enforced_by:

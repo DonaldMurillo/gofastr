@@ -28,27 +28,18 @@ import (
 
 const proxyRetryAfter = "1"
 
-var moduleProxyAllowedHeaders = map[string]bool{
-	"Content-Type":     false,
-	"Accept":           true,
-	"Accept-Language":  true,
-	"Accept-Encoding":  true,
-	"User-Agent":       false,
-	"X-Request-ID":     false,
-	"X-Correlation-ID": false,
-}
-
-var moduleResponseHeaders = map[string]struct{}{
-	"Cache-Control":    {},
-	"Content-Language": {},
-	"Etag":             {},
-	"Expires":          {},
-	"Last-Modified":    {},
-	"Retry-After":      {},
-	"Vary":             {},
-}
-
-var proxyCallID atomic.Uint64
+var (
+	moduleProxyAllowedHeaders = map[string]bool{
+		"Content-Type": false, "Accept": true, "Accept-Language": true, "Accept-Encoding": true,
+		"User-Agent": false, "X-Request-ID": false, "X-Correlation-ID": false,
+	}
+	moduleResponseHeaders = map[string]struct{}{
+		"Cache-Control": {}, "Content-Language": {}, "Etag": {}, "Expires": {},
+		"Last-Modified": {}, "Retry-After": {}, "Vary": {},
+	}
+	proxyCallID           atomic.Uint64
+	errModuleBodyTooLarge = errors.New("processmodule: request body over the proxy cap")
+)
 
 // ProxyHandler returns the handler the host mounts for one declared route
 // of module name. It answers 503 with Retry-After while the module is not
@@ -66,24 +57,17 @@ func (s *ProcessModuleSupervisor) serveProxy(name, routeID string, w http.Respon
 		return
 	}
 	snap := sl.snapshot()
-
-	if !servingState(snap.state, snap.leaseFailing) {
+	if !servingState(snap.state, snap.leaseFailing) || snap.peer == nil {
 		writeProxy503(w, proxyRetryAfter)
 		return
 	}
 	peer := snap.peer
-	if peer == nil {
-		writeProxy503(w, proxyRetryAfter)
-		return
-	}
-
 	callID := proxyCallID.Add(1)
-	requestID := fmt.Sprintf("%s-%d", name, callID)
 	r = r.WithContext(withDelegationModule(r.Context(), name))
 	handle, release := s.broker.MintDelegation(r, callID)
 	defer release()
 
-	params, err := buildHTTPRequestParams(r, name, routeID, requestID, handle, sl.callDeadline())
+	params, err := buildHTTPRequestParams(r, name, routeID, fmt.Sprintf("%s-%d", name, callID), handle, sl.callDeadline())
 	if err == nil && !moduleHTTPFrameFits(params, sl.frameBytes()) {
 		err = errModuleBodyTooLarge
 	}
@@ -95,19 +79,13 @@ func (s *ProcessModuleSupervisor) serveProxy(name, routeID string, w http.Respon
 		writeProxy503(w, proxyRetryAfter)
 		return
 	}
-
-	deadline := time.UnixMilli(params.DeadlineUnixMs)
-	callCtx, cancel := context.WithDeadline(r.Context(), deadline)
+	callCtx, cancel := context.WithDeadline(r.Context(), time.UnixMilli(params.DeadlineUnixMs))
 	defer cancel()
 	raw, err := peer.CallWithID(callCtx, moduleproto.MethodHTTP, params, func(frameID uint64) {
 		go s.watchCancel(peer, frameID, callCtx)
 	})
-	if err != nil {
-		writeProxy503(w, proxyRetryAfter)
-		return
-	}
 	var res moduleproto.HTTPResponseResult
-	if jErr := json.Unmarshal(raw, &res); jErr != nil {
+	if err != nil || json.Unmarshal(raw, &res) != nil {
 		writeProxy503(w, proxyRetryAfter)
 		return
 	}
@@ -122,17 +100,11 @@ func (sl *moduleSlot) uiRenderer(ctx context.Context) *uinoderender.Renderer {
 	for _, rt := range routes {
 		byID[rt.ID] = rt.Path
 	}
-	return uinoderender.New(ctx, func(actionRef string) (string, bool) {
-		p, ok := byID[actionRef]
-		return p, ok
-	})
+	return uinoderender.New(ctx, func(actionRef string) (string, bool) { p, ok := byID[actionRef]; return p, ok })
 }
 
 func servingState(state ProcessState, leaseFailing bool) bool {
-	if leaseFailing {
-		return false
-	}
-	return state == StateReady
+	return !leaseFailing && state == StateReady
 }
 
 func writeProxy503(w http.ResponseWriter, retryAfter string) {
@@ -153,11 +125,9 @@ func buildHTTPRequestParams(r *http.Request, moduleName, routeID, requestID, del
 	}
 	headers := make(map[string]string, len(moduleProxyAllowedHeaders))
 	for k, listValued := range moduleProxyAllowedHeaders {
-		var v string
+		v := r.Header.Get(k)
 		if listValued {
 			v = headerlist.Combined(r.Header, k)
-		} else {
-			v = r.Header.Get(k)
 		}
 		if v != "" {
 			headers[k] = v
@@ -169,22 +139,15 @@ func buildHTTPRequestParams(r *http.Request, moduleName, routeID, requestID, del
 			query[k] = vs[0]
 		}
 	}
-	params := moduleproto.HTTPRequestParams{
-		RequestID:  requestID,
-		RouteID:    routeID,
-		Method:     moduleproto.HTTPMethod(r.Method),
-		PathParams: pathParamsFor(r, moduleName),
-		Query:      query,
-		Headers:    headers,
-		BodyB64:    base64.StdEncoding.EncodeToString(body),
+	return moduleproto.HTTPRequestParams{
+		RequestID: requestID, RouteID: routeID, Method: moduleproto.HTTPMethod(r.Method),
+		PathParams: pathParamsFor(r, moduleName), Query: query, Headers: headers,
+		BodyB64: base64.StdEncoding.EncodeToString(body),
 		Caller: moduleproto.Caller{
-			Subject:    subjectFromRequest(r),
-			Tenant:     tenant.GetTenantID(r.Context()),
-			Delegation: delegationHandle,
+			Subject: subjectFromRequest(r), Tenant: tenant.GetTenantID(r.Context()), Delegation: delegationHandle,
 		},
 		DeadlineUnixMs: time.Now().Add(deadline).UnixMilli(),
-	}
-	return params, nil
+	}, nil
 }
 
 func subjectFromRequest(r *http.Request) string {
@@ -202,20 +165,11 @@ func moduleHTTPFrameFits(params moduleproto.HTTPRequestParams, frameBytes int) b
 		return false
 	}
 	id := uint64(math.MaxUint64)
-	_, err = moduleproto.EncodeFrame(&moduleproto.Frame{
-		JSONRPC: "2.0",
-		ID:      &id,
-		Method:  moduleproto.MethodHTTP,
-		Params:  raw,
-	}, frameBytes)
+	_, err = moduleproto.EncodeFrame(&moduleproto.Frame{JSONRPC: "2.0", ID: &id, Method: moduleproto.MethodHTTP, Params: raw}, frameBytes)
 	return err == nil
 }
 
-var errModuleBodyTooLarge = errors.New("processmodule: request body over the proxy cap")
-
-func pathParamsFor(r *http.Request, _ string) map[string]string {
-	return router.Params(r)
-}
+func pathParamsFor(r *http.Request, _ string) map[string]string { return router.Params(r) }
 
 func (s *ProcessModuleSupervisor) watchCancel(peer *moduleproto.Peer, frameID uint64, callCtx context.Context) {
 	select {
@@ -226,9 +180,7 @@ func (s *ProcessModuleSupervisor) watchCancel(peer *moduleproto.Peer, frameID ui
 	if errors.Is(callCtx.Err(), context.Canceled) || errors.Is(callCtx.Err(), context.DeadlineExceeded) {
 		notifyCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 		defer cancel()
-		_ = peer.Notify(notifyCtx, moduleproto.MethodCancel, moduleproto.CancelParams{
-			RequestID: strconv.FormatUint(frameID, 10),
-		})
+		_ = peer.Notify(notifyCtx, moduleproto.MethodCancel, moduleproto.CancelParams{RequestID: strconv.FormatUint(frameID, 10)})
 	}
 }
 
@@ -249,9 +201,9 @@ func commitBufferedResponse(w http.ResponseWriter, res *moduleproto.HTTPResponse
 		}
 		if name == "Vary" {
 			w.Header().Add(name, res.Headers[k])
-			continue
+		} else {
+			w.Header().Set(name, res.Headers[k])
 		}
-		w.Header().Set(name, res.Headers[k])
 	}
 	if contentType != "" {
 		w.Header().Set("Content-Type", contentType)
@@ -296,21 +248,18 @@ type ProcessModuleInfo struct {
 	Name    string
 	Version string
 	State   ProcessState
-
-	// DesiredGeneration is the store row's generation at read time.
-	// Zero means no desired generation was available.
+	// DesiredGeneration is the store row's generation at read time; 0 means unavailable.
 	DesiredGeneration uint64
 	// ObservedGeneration is the generation this replica last reconciled.
 	ObservedGeneration uint64
-
-	InstanceID   string
-	RestartCount int
-	CircuitOpen  bool
-	LastExit     string
-	TrustTier    TrustTier
-	RouteCount   int
-	ToolCount    int
-	LeaseFailing bool
+	InstanceID         string
+	RestartCount       int
+	CircuitOpen        bool
+	LastExit           string
+	TrustTier          TrustTier
+	RouteCount         int
+	ToolCount          int
+	LeaseFailing       bool
 }
 
 // Info returns the introspection snapshot for name, or [ErrNoDesiredRow]
@@ -333,18 +282,10 @@ func (s *ProcessModuleSupervisor) Info(name string) (ProcessModuleInfo, error) {
 func (sl *moduleSlot) info() ProcessModuleInfo {
 	snap := sl.snapshot()
 	return ProcessModuleInfo{
-		Name:               sl.name,
-		Version:            sl.desc.Version,
-		State:              snap.state,
-		ObservedGeneration: snap.desiredGen,
-		InstanceID:         snap.instanceID,
-		RestartCount:       snap.restartCnt,
-		CircuitOpen:        snap.circuitOpen,
-		LastExit:           snap.lastExit,
-		TrustTier:          sl.desc.TrustTier,
-		RouteCount:         len(sl.desc.Routes),
-		ToolCount:          len(sl.desc.Tools),
-		LeaseFailing:       snap.leaseFailing,
+		Name: sl.name, Version: sl.desc.Version, State: snap.state, ObservedGeneration: snap.desiredGen,
+		InstanceID: snap.instanceID, RestartCount: snap.restartCnt, CircuitOpen: snap.circuitOpen,
+		LastExit: snap.lastExit, TrustTier: sl.desc.TrustTier, RouteCount: len(sl.desc.Routes),
+		ToolCount: len(sl.desc.Tools), LeaseFailing: snap.leaseFailing,
 	}
 }
 
@@ -353,10 +294,8 @@ func (sl *moduleSlot) info() ProcessModuleInfo {
 // available when that read fails.
 func (s *ProcessModuleSupervisor) List() []ProcessModuleInfo {
 	s.mu.Lock()
-	names := slices.Collect(maps.Keys(s.slots))
+	names := slices.Sorted(maps.Keys(s.slots))
 	s.mu.Unlock()
-	slices.Sort(names)
-
 	out := make([]ProcessModuleInfo, 0, len(names))
 	for _, name := range names {
 		if sl := s.Slot(name); sl != nil {
@@ -366,7 +305,6 @@ func (s *ProcessModuleSupervisor) List() []ProcessModuleInfo {
 	if len(out) == 0 {
 		return out
 	}
-
 	ctx, cancel := context.WithTimeout(context.Background(), desiredStateReadTimeout)
 	defer cancel()
 	rows, err := s.listDesiredSafely(ctx)
@@ -389,5 +327,5 @@ func (s *ProcessModuleSupervisor) DeclaredRoutes(name string) []RouteDeclaration
 	if sl == nil {
 		return nil
 	}
-	return append([]RouteDeclaration(nil), sl.desc.Routes...)
+	return slices.Clone(sl.desc.Routes)
 }

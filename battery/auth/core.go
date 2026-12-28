@@ -78,10 +78,7 @@ func (c *CorePlugin) Name() string { return "core" }
 // Init builds the login and register limiters.
 func (c *CorePlugin) Init(mgr *AuthManager) error {
 	c.mgr = mgr
-	if err := checkTwoFactorURL("core", "WithTwoFactorURL", c.twoFactorURL); err != nil {
-		return err
-	}
-	if err := requireTwoFactorURL(mgr, "core", "NewCorePlugin().WithTwoFactorURL", c.twoFactorURL, "a form login", "its next page"); err != nil {
+	if err := initTwoFactorRedirect(mgr, "core", "WithTwoFactorURL", "NewCorePlugin().WithTwoFactorURL", c.twoFactorURL, "a form login", "its next page"); err != nil {
 		return err
 	}
 	cfg := mgr.Config()
@@ -152,6 +149,52 @@ func mintSessionCookie(w http.ResponseWriter, cfg AuthConfig, token string, expi
 		c.Expires = expires
 	}
 	http.SetCookie(w, c)
+}
+
+func flowCookieName(secure bool, prodName, devName string) string {
+	if secure {
+		return prodName
+	}
+	return devName
+}
+
+func setFlowCookie(w http.ResponseWriter, name, value string, secure bool, sameSite http.SameSite, ttl time.Duration) {
+	c := &http.Cookie{
+		Name:     name,
+		Value:    value,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: sameSite,
+		MaxAge:   int(ttl / time.Second),
+	}
+	if value == "" {
+		c.MaxAge = -1
+		c.Expires = time.Unix(0, 0)
+	}
+	http.SetCookie(w, c)
+}
+
+func renderMailBody(ctx context.Context, link string, tmpl func(context.Context, string) string) string {
+	if tmpl != nil {
+		return tmpl(ctx, link)
+	}
+	return link
+}
+
+func deliverOrDevLog(w http.ResponseWriter, r *http.Request, plugin, email, secretField, secretVal string, devMode bool, unavailReason i18n.Phrase, send func() bool) bool {
+	if send != nil {
+		return send()
+	}
+	if devMode {
+		slog.Info(plugin+" dev",
+			"plugin", plugin,
+			"email_hash", hashedIdentifier(email),
+			secretField, hashedIdentifier(secretVal))
+		return true
+	}
+	writeAuthError(w, r, http.StatusServiceUnavailable, unavailReason)
+	return false
 }
 
 func (c *CorePlugin) loginHandler() http.HandlerFunc { return c.serveLogin }

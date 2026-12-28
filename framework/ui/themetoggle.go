@@ -57,10 +57,7 @@ func ThemeToggle(cfg ThemeToggleConfig) render.HTML {
 }
 
 func renderThemeToggleButton(cfg ThemeToggleConfig, extra html.Attrs, variant ThemeToggleVariant) render.HTML {
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	attrs := themeControlAttrs(extra, cfg.ID, i18nui.ThemeToggle.Text(ctx), "data-hui-theme-toggle")
 	attrs["type"] = "button"
 	attrs["data-hui-theme-cycle"] = ""
@@ -90,10 +87,7 @@ func renderThemeToggleButton(cfg ThemeToggleConfig, extra html.Attrs, variant Th
 }
 
 func renderThemeTogglePill(cfg ThemeToggleConfig, extra html.Attrs) render.HTML {
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	lightLabel := cfg.LightLabel
 	if lightLabel == "" {
 		lightLabel = i18nui.ThemeLight.Text(ctx)

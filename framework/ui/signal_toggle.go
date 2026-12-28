@@ -57,10 +57,7 @@ func SignalToggle(cfg SignalToggleConfig) render.HTML {
 	if label == "" {
 		label = name
 	}
-	cls := "fui-toggle"
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
+	cls := cls("fui-toggle", cfg.Class)
 	initStr := strconv.FormatBool(initial)
 
 	escName := render.Escape(name)

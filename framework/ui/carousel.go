@@ -2,12 +2,11 @@ package ui
 
 import (
 	"context"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -56,30 +55,16 @@ func Carousel(cfg CarouselConfig) render.HTML {
 	if cfg.Label == "" {
 		panic("ui: Carousel requires Label")
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 
 	classes := headless.Classes{
-		headless.PartRoot:           "fui-carousel",
-		headless.PartCarouselStage:  "fui-carousel__stage",
-		headless.PartCarouselTrack:  "fui-carousel__track",
-		headless.PartCarouselSlide:  "fui-carousel__slide",
-		headless.PartCarouselDot:    "fui-carousel__dot",
-		headless.PartCarouselPrev:   "fui-carousel__prev",
-		headless.PartCarouselNext:   "fui-carousel__next",
-		headless.PartCarouselPause:  "fui-carousel__pause",
-		headless.PartMarker:         "fui-carousel__dots",
-		headless.PartVisuallyHidden: "fui-visually-hidden",
+		headless.PartRoot: "fui-carousel", headless.PartCarouselStage: "fui-carousel__stage",
+		headless.PartCarouselTrack: "fui-carousel__track", headless.PartCarouselSlide: "fui-carousel__slide",
+		headless.PartCarouselDot: "fui-carousel__dot", headless.PartCarouselPrev: "fui-carousel__prev",
+		headless.PartCarouselNext: "fui-carousel__next", headless.PartCarouselPause: "fui-carousel__pause",
+		headless.PartMarker: "fui-carousel__dots", headless.PartVisuallyHidden: "fui-visually-hidden",
 	}
-	v := cfg.VisiblePerView
-	if v < 1 {
-		v = 1
-	}
-	if v > 8 {
-		v = 8
-	}
+	v := min(max(cfg.VisiblePerView, 1), 8)
 	classes[headless.PartRoot] += " fui-carousel--cols-" + strconv.Itoa(v)
 	if cfg.Class != "" {
 		classes[headless.PartRoot] += " " + cfg.Class

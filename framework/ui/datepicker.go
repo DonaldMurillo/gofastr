@@ -6,9 +6,6 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -80,32 +77,23 @@ type DatePickerConfig struct {
 
 var datePickerClasses = lazyClasses{fn: func() headless.Classes {
 	return headless.Classes{
-		headless.PartRoot:               "fui-datepicker",
-		headless.PartLabel:              "fui-field__label",
-		headless.PartDatePickerInputs:   "fui-datepicker__inputs",
-		headless.PartDatePickerInput:    "fui-input",
+		headless.PartRoot: "fui-datepicker", headless.PartLabel: "fui-field__label",
+		headless.PartDatePickerInputs: "fui-datepicker__inputs", headless.PartDatePickerInput: "fui-input",
 		headless.PartDatePickerCalendar: "fui-datepicker__calendar",
-		headless.PartDatePickerMonth:    "fui-datepicker__month",
-		headless.PartVisuallyHidden:     "fui-visually-hidden",
-		headless.PartDatePickerHeader:   "fui-datepicker__header",
-		headless.PartDatePickerNav:      "fui-datepicker__nav",
-		headless.PartDatePickerCaption:  "fui-datepicker__caption",
-		headless.PartDatePickerGrid:     "fui-datepicker__grid",
-		headless.PartDatePickerWeekday:  "fui-datepicker__weekday",
-		headless.PartDatePickerCell:     "fui-datepicker__cell",
-		headless.PartDatePickerDay:      "fui-datepicker__day",
-		headless.PartDatePickerNote:     "fui-datepicker__note",
-		headless.PartDatePickerStatus:   "fui-visually-hidden",
+		headless.PartDatePickerMonth:    "fui-datepicker__month", headless.PartVisuallyHidden: "fui-visually-hidden",
+		headless.PartDatePickerHeader: "fui-datepicker__header", headless.PartDatePickerNav: "fui-datepicker__nav",
+		headless.PartDatePickerCaption: "fui-datepicker__caption", headless.PartDatePickerGrid: "fui-datepicker__grid",
+		headless.PartDatePickerWeekday: "fui-datepicker__weekday", headless.PartDatePickerCell: "fui-datepicker__cell",
+		headless.PartDatePickerDay: "fui-datepicker__day", headless.PartDatePickerNote: "fui-datepicker__note",
+		headless.PartDatePickerStatus: "fui-visually-hidden",
 	}
 }}
 
 var datePickerGroupClasses = lazyClasses{fn: func() headless.Classes {
 	return headless.Classes{
-		headless.PartRoot:       "fui-datepicker-group",
-		headless.PartLegend:     "fui-field__label",
-		headless.PartGroupDesc:  "fui-field__hint",
-		headless.PartGroupError: "fui-field__error",
-		headless.PartFields:     "fui-datepicker-group__fields",
+		headless.PartRoot: "fui-datepicker-group", headless.PartLegend: "fui-field__label",
+		headless.PartGroupDesc: "fui-field__hint", headless.PartGroupError: "fui-field__error",
+		headless.PartFields: "fui-datepicker-group__fields",
 	}
 }}
 
@@ -113,10 +101,7 @@ func (cfg DatePickerConfig) props(c *headless.FieldControl) headless.DatePickerP
 	if cfg.Endpoint == "" {
 		panic("ui: DatePicker requires Endpoint — a month change is an island the page serves")
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	p := headless.DatePickerProps{
 		ID: cfg.ID, Label: cfg.Label, Name: cfg.Name, Value: cfg.Value,
 		Month: cfg.Month, Today: cfg.Today, Min: cfg.Min, Max: cfg.Max,
@@ -176,8 +161,4 @@ func DatePickerMonth(cfg DatePickerConfig) render.HTML {
 	return headless.DatePickerMonth(cfg.props(nil), datePickerClasses.get())
 }
 
-var datePickerStyle = registry.LazyStyle{Name: "ui-datepicker", CSS: datePickerCSS}
-
-func datePickerCSS(_ style.Theme) string {
-	return staticCSS("datePicker.css")
-}
+var datePickerStyle = registerStaticCSS("ui-datepicker", "datePicker.css")

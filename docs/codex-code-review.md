@@ -56,3 +56,13 @@ configuration branches. Flag instructions that send callers down an
 unsupported path or omit an exception that changes the outcome. See
 [inline-only migrations](https://github.com/DonaldMurillo/gofastr/pull/1041#discussion_r4825977505)
 and [generated versus supplied PWA offline pages](https://github.com/DonaldMurillo/gofastr/pull/979#discussion_r4739059590).
+
+## Keep tests in existing suites instead of spawning drive-by files
+
+Flag a PR that adds a new small `*_test.go` file for a bug fix, regression, or
+small feature when an existing same-package test file already has room, or that
+copies server/fixture setup instead of reusing the package's existing test
+helpers and table-driven tests. Separate files are warranted only for distinct
+build tags, OS/arch suffixes, external `_test` package isolation, or suites
+that are genuinely too large to hold together.
+

@@ -6,45 +6,45 @@ import (
 	"testing"
 )
 
-func TestParseBuiltin(t *testing.T) {
-	c, err := Parse("/help")
+func mustParse(t *testing.T, in string) Cmd {
+	t.Helper()
+	c, err := Parse(in)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("Parse(%q): %v", in, err)
 	}
-	if !c.IsBuiltin || c.Name != "help" || c.Namespace != "" {
+	return c
+}
+
+func assertArgs(t *testing.T, in string, want ...string) {
+	t.Helper()
+	if got := mustParse(t, in).Args; !reflect.DeepEqual(got, want) {
+		t.Errorf("Parse(%q).Args = %q, want %q", in, got, want)
+	}
+}
+
+func TestParseBuiltin(t *testing.T) {
+	if c := mustParse(t, "/help"); !c.IsBuiltin || c.Name != "help" || c.Namespace != "" {
 		t.Errorf("c = %+v", c)
 	}
 }
 
 func TestParseNamespaced(t *testing.T) {
-	c, err := Parse("/skills:gofastr-ui some arg")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c.IsBuiltin {
-		t.Error("IsBuiltin should be false")
-	}
-	if c.Namespace != "skills" || c.Name != "gofastr-ui" {
-		t.Errorf("ns=%q name=%q", c.Namespace, c.Name)
-	}
-	if !reflect.DeepEqual(c.Args, []string{"some", "arg"}) {
-		t.Errorf("args = %v", c.Args)
+	c := mustParse(t, "/skills:gofastr-ui some arg")
+	if c.IsBuiltin || c.Namespace != "skills" || c.Name != "gofastr-ui" || !reflect.DeepEqual(c.Args, []string{"some", "arg"}) {
+		t.Errorf("c = %+v", c)
 	}
 }
 
 func TestParseQuotedArgs(t *testing.T) {
-	c, _ := Parse(`/sessions:branch "session id with spaces" --at 5`)
-	want := []string{"session id with spaces", "--at", "5"}
-	if !reflect.DeepEqual(c.Args, want) {
-		t.Errorf("args = %v, want %v", c.Args, want)
-	}
+	assertArgs(t, `/sessions:branch "session id with spaces" --at 5`, "session id with spaces", "--at", "5")
 }
 
 func TestParseEscapesInsideQuotes(t *testing.T) {
-	c, _ := Parse(`/x:y "say \"hi\""`)
-	if len(c.Args) != 1 || c.Args[0] != `say "hi"` {
-		t.Errorf("args = %v", c.Args)
-	}
+	assertArgs(t, `/x:y "say \"hi\""`, `say "hi"`)
+}
+
+func TestParseEscapeSequences(t *testing.T) {
+	assertArgs(t, `/x "a\nb\tc\\d\"e" \q`, "a\nb\tc\\d\"e", "q")
 }
 
 func TestParseRejectsNonSlash(t *testing.T) {

@@ -108,10 +108,10 @@ var _ ReverseBroker = (*Broker)(nil)
 // InstallHandlers registers the six host.* reverse handlers on p, each
 // scoped to view.
 func (b *Broker) InstallHandlers(p *moduleproto.Peer, view ModuleGrantView) {
-	mustHandle(p, moduleproto.MethodHostEntityQuery, b.entityHandler(view, opQuery))
-	mustHandle(p, moduleproto.MethodHostEntityCreate, b.entityHandler(view, opCreate))
-	mustHandle(p, moduleproto.MethodHostEntityUpdate, b.entityHandler(view, opUpdate))
-	mustHandle(p, moduleproto.MethodHostEntityDelete, b.entityHandler(view, opDelete))
+	mustHandle(p, moduleproto.MethodHostEntityQuery, b.entityQueryHandler(view))
+	mustHandle(p, moduleproto.MethodHostEntityCreate, b.entityMutationHandler(view, opCreate))
+	mustHandle(p, moduleproto.MethodHostEntityUpdate, b.entityMutationHandler(view, opUpdate))
+	mustHandle(p, moduleproto.MethodHostEntityDelete, b.entityMutationHandler(view, opDelete))
 	mustHandle(p, moduleproto.MethodHostSearchQuery, b.searchHandler(view))
 	mustHandle(p, moduleproto.MethodHostEventEmit, b.eventHandler(view))
 }
@@ -175,50 +175,84 @@ func delegationModuleFromCtx(ctx context.Context) string {
 type entityOp int
 
 const (
-	opQuery entityOp = iota
-	opCreate
+	opCreate entityOp = iota
 	opUpdate
 	opDelete
 )
 
 func (op entityOp) verb() string {
-	switch op {
-	case opCreate, opUpdate:
-		return "write"
-	case opDelete:
+	if op == opDelete {
 		return "delete"
-	default:
-		return "read"
 	}
+	return "write"
 }
 
-func (b *Broker) entityHandler(view ModuleGrantView, op entityOp) moduleproto.Handler {
+func (b *Broker) entityQueryHandler(view ModuleGrantView) moduleproto.Handler {
 	return func(ctx context.Context, params json.RawMessage) (any, error) {
-		entityName, caller, err := parseEntityCall(op, params)
+		var p moduleproto.EntityQueryParams
+		if err := unmarshalParams(params, &p); err != nil {
+			return nil, err
+		}
+		ent, rctx, err := b.gate(ctx, p.Entity, "read", view, p.Caller)
 		if err != nil {
 			return nil, err
 		}
-		ent, rctx, err := b.gate(ctx, entityName, op.verb(), view, caller)
-		if err != nil {
-			return nil, err
+		if b.router == nil {
+			return nil, brokerDeny("no CRUD router configured")
 		}
-		return b.dispatchEntity(op, ent, rctx, params)
+		filtered, err := sanitizeFilter(ent, p.Filter)
+		if err != nil {
+			return nil, paramErr("filter: %v", err)
+		}
+		p.Filter = filtered
+		res, err := crud.Redispatch(rctx, b.router, http.MethodGet, b.entityPath(ent)+entityQuerySuffix(p), nil)
+		if err != nil {
+			return nil, mapRedispatchErr(err)
+		}
+		return mapQueryResult(res)
 	}
 }
 
-func parseEntityCall(op entityOp, params json.RawMessage) (entityName string, caller moduleproto.CallerRef, err error) {
-	if op == opQuery {
-		var p moduleproto.EntityQueryParams
-		if err = unmarshalParams(params, &p); err != nil {
-			return "", moduleproto.CallerRef{}, err
+func (b *Broker) entityMutationHandler(view ModuleGrantView, op entityOp) moduleproto.Handler {
+	return func(ctx context.Context, params json.RawMessage) (any, error) {
+		var p moduleproto.EntityMutationParams
+		if err := unmarshalParams(params, &p); err != nil {
+			return nil, err
 		}
-		return p.Entity, p.Caller, nil
+		ent, rctx, err := b.gate(ctx, p.Entity, op.verb(), view, p.Caller)
+		if err != nil {
+			return nil, err
+		}
+		return b.dispatchMutation(op, ent, rctx, p)
 	}
-	var p moduleproto.EntityMutationParams
-	if err = unmarshalParams(params, &p); err != nil {
-		return "", moduleproto.CallerRef{}, err
+}
+
+func (b *Broker) dispatchMutation(op entityOp, ent *entity.Entity, ctx context.Context, p moduleproto.EntityMutationParams) (any, error) {
+	if b.router == nil {
+		return nil, brokerDeny("no CRUD router configured")
 	}
-	return p.Entity, p.Caller, nil
+	path := b.entityPath(ent)
+	method := http.MethodPost
+	body := rawBody(p.Payload)
+	if op != opCreate {
+		id, err := singleID(p.IDs)
+		if err != nil {
+			return nil, err
+		}
+		path += "/" + url.PathEscape(id)
+		method = http.MethodPatch
+		if op == opDelete {
+			method, body = http.MethodDelete, nil
+		}
+	}
+	res, err := crud.Redispatch(ctx, b.router, method, path, body)
+	if err != nil {
+		return nil, mapRedispatchErr(err)
+	}
+	if op == opDelete {
+		return moduleproto.EntityMutationResult{Affected: 1}, nil
+	}
+	return mapMutationResult(res)
 }
 
 // gateView denies a view whose grants do not satisfy required, or that holds
@@ -240,35 +274,40 @@ func (b *Broker) gate(ctx context.Context, entityName, verb string, view ModuleG
 	if ent == nil {
 		return nil, nil, brokerDeny("entity %q is not a host resource", entityName)
 	}
-
 	if err := gateView(view, access.Permission(entityName+":"+verb)); err != nil {
 		return nil, nil, err
 	}
-
 	rctx, entry, err := b.resolveCaller(ctx, caller, view)
 	if err != nil {
 		return nil, nil, err
 	}
-
-	if cor := ent.Config.Scope.CrossOwnerRead; cor != "" {
-		policy := b.policy
-		roles := []string{moduleRole(view.Name)}
-		if entry != nil {
-			if entry.policy != nil {
-				policy = entry.policy
-			}
-			if len(entry.roles) > 0 {
-				roles = entry.roles
-			}
-		}
-		if policy == nil {
-			return nil, nil, brokerDeny("CrossOwnerRead is not brokerable through a module (no policy to evaluate)")
-		}
-		if access.Can(access.WithPolicy(access.WithRoles(ctx, roles), policy), access.Permission(cor)) {
-			return nil, nil, brokerDeny("CrossOwnerRead is not brokerable through a module")
-		}
+	if err := b.checkCrossOwnerRead(ctx, ent, view, entry); err != nil {
+		return nil, nil, err
 	}
 	return ent, rctx, nil
+}
+
+func (b *Broker) checkCrossOwnerRead(ctx context.Context, ent *entity.Entity, view ModuleGrantView, entry *delegationEntry) error {
+	cor := ent.Config.Scope.CrossOwnerRead
+	if cor == "" {
+		return nil
+	}
+	policy, roles := b.policy, []string{moduleRole(view.Name)}
+	if entry != nil {
+		if entry.policy != nil {
+			policy = entry.policy
+		}
+		if len(entry.roles) > 0 {
+			roles = entry.roles
+		}
+	}
+	if policy == nil {
+		return brokerDeny("CrossOwnerRead is not brokerable through a module (no policy to evaluate)")
+	}
+	if access.Can(access.WithPolicy(access.WithRoles(ctx, roles), policy), access.Permission(cor)) {
+		return brokerDeny("CrossOwnerRead is not brokerable through a module")
+	}
+	return nil
 }
 
 func (b *Broker) resolveCaller(ctx context.Context, caller moduleproto.CallerRef, view ModuleGrantView) (context.Context, *delegationEntry, error) {
@@ -297,71 +336,6 @@ func (b *Broker) resolveCaller(ctx context.Context, caller moduleproto.CallerRef
 	snap := snapshotRequest(entry)
 	rctx := mcp.WithRequest(ctx, snap)
 	return crud.WithBrokeredCall(rctx), &entry, nil
-}
-
-func (b *Broker) dispatchEntity(op entityOp, ent *entity.Entity, ctx context.Context, params json.RawMessage) (any, error) {
-	if b.router == nil {
-		return nil, brokerDeny("no CRUD router configured")
-	}
-	base := b.entityPath(ent)
-	switch op {
-	case opQuery:
-		var p moduleproto.EntityQueryParams
-		if err := unmarshalParams(params, &p); err != nil {
-			return nil, err
-		}
-		filtered, err := sanitizeFilter(ent, p.Filter)
-		if err != nil {
-			return nil, paramErr("filter: %v", err)
-		}
-		p.Filter = filtered
-		path := base + entityQuerySuffix(p)
-		res, err := crud.Redispatch(ctx, b.router, http.MethodGet, path, nil)
-		if err != nil {
-			return nil, mapRedispatchErr(err)
-		}
-		return mapQueryResult(res)
-	case opCreate:
-		var p moduleproto.EntityMutationParams
-		if err := unmarshalParams(params, &p); err != nil {
-			return nil, err
-		}
-		res, err := crud.Redispatch(ctx, b.router, http.MethodPost, base, rawBody(p.Payload))
-		if err != nil {
-			return nil, mapRedispatchErr(err)
-		}
-		return mapMutationResult(res)
-	case opUpdate:
-		var p moduleproto.EntityMutationParams
-		if err := unmarshalParams(params, &p); err != nil {
-			return nil, err
-		}
-		id, err := singleID(p.IDs)
-		if err != nil {
-			return nil, err
-		}
-		path := base + "/" + url.PathEscape(id)
-		res, err := crud.Redispatch(ctx, b.router, http.MethodPatch, path, rawBody(p.Payload))
-		if err != nil {
-			return nil, mapRedispatchErr(err)
-		}
-		return mapMutationResult(res)
-	case opDelete:
-		var p moduleproto.EntityMutationParams
-		if err := unmarshalParams(params, &p); err != nil {
-			return nil, err
-		}
-		id, err := singleID(p.IDs)
-		if err != nil {
-			return nil, err
-		}
-		path := base + "/" + url.PathEscape(id)
-		if _, err := crud.Redispatch(ctx, b.router, http.MethodDelete, path, nil); err != nil {
-			return nil, mapRedispatchErr(err)
-		}
-		return moduleproto.EntityMutationResult{Affected: 1}, nil
-	}
-	return nil, brokerDeny("unknown entity op")
 }
 
 func (b *Broker) searchHandler(view ModuleGrantView) moduleproto.Handler {
@@ -466,10 +440,10 @@ func entityQuerySuffix(p moduleproto.EntityQueryParams) string {
 	q := url.Values{}
 	expandRaw(q, p.Filter)
 	if len(p.Sort) > 0 {
-		q.Set("sort", sortParam(p.Sort))
+		q.Set("sort", csvOrStringParam(p.Sort))
 	}
 	if len(p.Select) > 0 {
-		if sel := selectParam(p.Select); sel != "" {
+		if sel := csvOrStringParam(p.Select); sel != "" {
 			q.Set("fields", sel)
 		}
 	}
@@ -547,35 +521,26 @@ func queryableFieldKeys(ent *entity.Entity) map[string]bool {
 		if f.Hidden || f.NoQuery {
 			continue
 		}
-		for _, k := range []string{f.Name, f.WireName} {
-			if k == "" {
-				continue
-			}
-			allowed[k] = true
-			for _, s := range filter.FilterSuffixes {
-				allowed[k+s.Suffix] = true
-			}
-			for _, op := range filter.BracketOps {
-				allowed[filter.BracketKey(k, op)] = true
-			}
-		}
+		addQueryableKey(allowed, f.Name)
+		addQueryableKey(allowed, f.WireName)
 	}
 	return allowed
 }
 
-func sortParam(raw json.RawMessage) string {
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		return s
+func addQueryableKey(allowed map[string]bool, k string) {
+	if k == "" {
+		return
 	}
-	var ss []string
-	if json.Unmarshal(raw, &ss) == nil {
-		return strings.Join(ss, ",")
+	allowed[k] = true
+	for _, s := range filter.FilterSuffixes {
+		allowed[k+s.Suffix] = true
 	}
-	return ""
+	for _, op := range filter.BracketOps {
+		allowed[filter.BracketKey(k, op)] = true
+	}
 }
 
-func selectParam(raw json.RawMessage) string {
+func csvOrStringParam(raw json.RawMessage) string {
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
 		return s
@@ -611,26 +576,33 @@ func unmarshalParams(raw json.RawMessage, dst any) error {
 	return nil
 }
 
-func mapQueryResult(res any) (any, error) {
-	env, ok := res.(map[string]any)
-	if !ok {
-		rows, err := json.Marshal(res)
-		if err != nil {
-			return nil, fmt.Errorf("encode query rows: %w", err)
-		}
-		return moduleproto.EntityQueryResult{Rows: rows}, nil
+func marshalEnvelopeData(res any, label string) (json.RawMessage, map[string]any, error) {
+	env, isEnv := res.(map[string]any)
+	target := res
+	if isEnv {
+		target = env["data"]
 	}
-	rows, err := json.Marshal(env["data"])
+	raw, err := json.Marshal(target)
 	if err != nil {
-		return nil, fmt.Errorf("encode query rows: %w", err)
+		return nil, nil, fmt.Errorf("encode %s: %w", label, err)
+	}
+	return raw, env, nil
+}
+
+func mapQueryResult(res any) (any, error) {
+	rows, env, err := marshalEnvelopeData(res, "query rows")
+	if err != nil {
+		return nil, err
 	}
 	total := 0
-	if raw, present := env["total"]; present {
-		t, ok := envelopeTotal(raw)
-		if !ok {
-			return nil, fmt.Errorf("query result envelope: %q must be an integer, got %T %v", "total", raw, raw)
+	if env != nil {
+		if raw, present := env["total"]; present {
+			t, ok := envelopeTotal(raw)
+			if !ok {
+				return nil, fmt.Errorf("query result envelope: %q must be an integer, got %T %v", "total", raw, raw)
+			}
+			total = t
 		}
-		total = t
 	}
 	return moduleproto.EntityQueryResult{Rows: rows, Total: total}, nil
 }
@@ -648,37 +620,26 @@ func envelopeTotal(raw any) (int, bool) {
 }
 
 func mapMutationResult(res any) (moduleproto.EntityMutationResult, error) {
-	if env, ok := res.(map[string]any); ok {
-		raw, err := json.Marshal(env["data"])
-		if err != nil {
-			return moduleproto.EntityMutationResult{}, fmt.Errorf("encode mutation rows: %w", err)
-		}
-		return moduleproto.EntityMutationResult{Affected: 1, Rows: raw}, nil
-	}
 	if res == nil {
 		return moduleproto.EntityMutationResult{Affected: 1}, nil
 	}
-	raw, err := json.Marshal(res)
+	raw, _, err := marshalEnvelopeData(res, "mutation rows")
 	if err != nil {
-		return moduleproto.EntityMutationResult{}, fmt.Errorf("encode mutation rows: %w", err)
+		return moduleproto.EntityMutationResult{}, err
 	}
 	return moduleproto.EntityMutationResult{Affected: 1, Rows: raw}, nil
 }
 
 func mapSearchResult(res any) (any, error) {
-	if env, ok := res.(map[string]any); ok {
-		raw, err := json.Marshal(env["data"])
-		if err != nil {
-			return nil, fmt.Errorf("encode search results: %w", err)
-		}
-		total, _ := envelopeTotal(env["total"])
-		return moduleproto.SearchQueryResult{Results: raw, Total: total}, nil
-	}
-	raw, err := json.Marshal(res)
+	raw, env, err := marshalEnvelopeData(res, "search results")
 	if err != nil {
-		return nil, fmt.Errorf("encode search results: %w", err)
+		return nil, err
 	}
-	return moduleproto.SearchQueryResult{Results: raw}, nil
+	var total int
+	if env != nil {
+		total, _ = envelopeTotal(env["total"])
+	}
+	return moduleproto.SearchQueryResult{Results: raw, Total: total}, nil
 }
 
 func mapRedispatchErr(err error) error {

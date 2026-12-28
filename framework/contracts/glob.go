@@ -28,25 +28,26 @@ func matchGlob(pattern, path string) bool {
 func matchSegments(pat, path []string) bool {
 	for len(pat) > 0 {
 		if pat[0] == "**" {
-			if len(pat) == 1 {
-				return true
-			}
-			for i := 0; i <= len(path); i++ {
-				if matchSegments(pat[1:], path[i:]) {
-					return true
-				}
-			}
-			return false
+			return matchDoubleStar(pat[1:], path)
 		}
-		if len(path) == 0 {
-			return false
-		}
-		if !matchSegment(pat[0], path[0]) {
+		if len(path) == 0 || !matchSegment(pat[0], path[0]) {
 			return false
 		}
 		pat, path = pat[1:], path[1:]
 	}
 	return len(path) == 0
+}
+
+func matchDoubleStar(rest, path []string) bool {
+	if len(rest) == 0 {
+		return true
+	}
+	for i := 0; i <= len(path); i++ {
+		if matchSegments(rest, path[i:]) {
+			return true
+		}
+	}
+	return false
 }
 
 func matchSegment(pat, seg string) bool {

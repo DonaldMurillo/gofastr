@@ -10,5 +10,5 @@ import (
 )
 
 func TestStatusRange(t *testing.T) {
-	analysistest.Run(t, analysistest.TestData(), allow.Guard(statusrange.Analyzer), "lib", "a")
+	analysistest.Run(t, analysistest.TestData(), allow.Guard(statusrange.Analyzer), "lib", "a", "elseexit")
 }

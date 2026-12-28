@@ -14,6 +14,8 @@ type Case struct {
 	HTML render.HTML
 }
 
+func specCase(name, why string, h render.HTML) Case { return Case{Name: name, Why: why, HTML: h} }
+
 // Spec declares one component to the harness: its parts, hooks and fixtures.
 type Spec struct {
 	// Name is the exported component function's name, exactly.
