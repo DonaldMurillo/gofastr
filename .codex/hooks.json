@@ -33,6 +33,12 @@
             "command": "top=$(git rev-parse --show-toplevel) && cd \"$top\" && go run ./cmd/primitives stop",
             "timeout": 420,
             "statusMessage": "Checking primitives registry and tests..."
+          },
+          {
+            "type": "command",
+            "command": "top=$(git rev-parse --show-toplevel) && \"$top/scripts/review-nudge.sh\"",
+            "timeout": 60,
+            "statusMessage": "Checking the pull request's review..."
           }
         ]
       }
