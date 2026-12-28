@@ -4013,3 +4013,141 @@ obligations:
 		t.Fatalf("expected companion doc update to satisfy .pyi obligation, got %+v", vsDoc)
 	}
 }
+
+func TestJSPrivateMemberDependenciesOfInferredMethods(t *testing.T) {
+	js := JSAdapter()
+	inlineBase := []byte(`export class API { private data = 1; private unused = 2; get value() { return this.data; } get typed(): number { return this.unused; } }`)
+	assertAPISurfaceCases(t, js, inlineBase,
+		[]apiSurfaceCase{
+			{"inline-private-data-type", "private data = 1;", "private data = 'bad';"},
+		},
+		[]apiSurfaceCase{
+			{"inline-private-only-in-typed-getter", "private unused = 2;", "private unused = 'ignored';"},
+		},
+	)
+
+	multilineBase := []byte(`const localSeed = 1;
+const unusedLocal = 9;
+
+export class API {
+  private data = 1;
+  private static cfg = 2;
+  #secret = localSeed;
+  private unused = 3;
+  private typedBacking = 4;
+
+  private helper() {
+    return this.#secret;
+  }
+
+  private typedHelper(): number {
+    return this.typedBacking;
+  }
+
+  get value() {
+    return this.data;
+  }
+
+  get chained() {
+    return this.helper();
+  }
+
+  get staticCfg() {
+    return API.cfg;
+  }
+
+  get destructured() {
+    const { data: d } = this;
+    return d;
+  }
+
+  get explicit(): number {
+    return this.typedBacking;
+  }
+
+  get callsTypedHelper() {
+    return this.typedHelper();
+  }
+
+  static unwrap(other: API) {
+    return other.#secret;
+  }
+}
+`)
+	assertAPISurfaceCases(t, js, multilineBase,
+		[]apiSurfaceCase{
+			{"multiline-private-field", "private data = 1;", "private data = 'bad';"},
+			{"multiline-private-static", "private static cfg = 2;", "private static cfg = 'bad';"},
+			{"multiline-hash-private-field", "#secret = localSeed;", "#secret = 'bad';"},
+			{"multiline-transitive-module-local", "const localSeed = 1;", "const localSeed = 'bad';"},
+			{"multiline-private-helper-body", "return this.#secret;", "return 'changed';"},
+			{"multiline-typed-private-helper-sig", "private typedHelper(): number", "private typedHelper(): string"},
+		},
+		[]apiSurfaceCase{
+			{"multiline-unreferenced-private", "private unused = 3;", "private unused = 'ignored';"},
+			{"multiline-private-only-in-explicit", "private typedBacking = 4;", "private typedBacking = 'ignored';"},
+			{"multiline-typed-private-helper-body", "return this.typedBacking;", "return 42;"},
+			{"multiline-unused-local", "const unusedLocal = 9;", "const unusedLocal = 'ignored';"},
+		},
+	)
+}
+
+func TestJSASISignificantLineTerminators(t *testing.T) {
+	js := JSAdapter()
+	base := []byte(`export function value() {
+  return 1;
+}
+
+export function obj() {
+  return { a: 1 };
+}
+
+export function* gen() {
+  yield 1;
+}
+
+export function fail() {
+  throw new Error("x");
+}
+
+export function inc(a: number, b: number) {
+  a++
+  b
+  return a;
+}
+
+export function condInc(x: number) {
+  let y = 0;
+  if (x > 0) ++y;
+  else ++y;
+  return y;
+}
+
+export function wrapped() {
+  return ( 1 );
+}
+
+export class API {
+  get item() {
+    return 1;
+  }
+}
+`)
+	assertAPISurfaceCases(t, js, base,
+		[]apiSurfaceCase{
+			{"return-newline-value", "return 1;", "return\n  1;"},
+			{"return-multiline-comment-asi", "return 1;", "return /*\n  */ 1;"},
+			{"return-newline-object", "return { a: 1 };", "return\n  { a: 1 };"},
+			{"yield-newline-value", "yield 1;", "yield\n  1;"},
+			{"throw-newline-expr", `throw new Error("x");`, "throw\n  new Error(\"x\");"},
+			{"postfix-vs-prefix-update", "a++\n  b", "a\n  ++b"},
+			{"getter-return-newline", "get item() {\n    return 1;", "get item() {\n    return\n    1;"},
+		},
+		[]apiSurfaceCase{
+			{"formatting-newline-after-open-paren", "return ( 1 );", "return (\n    1\n  );"},
+			{"formatting-singleline-comment-no-asi", "return 1;", "return /* ok */ 1;"},
+			{"formatting-newline-after-if-cond", "if (x > 0) ++y;", "if (x > 0)\n    ++y;"},
+			{"formatting-newline-after-else", "else ++y;", "else\n    ++y;"},
+		},
+	)
+}
