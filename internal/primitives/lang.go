@@ -1036,6 +1036,12 @@ var (
 	reJSPrivateMethodHead  = regexp.MustCompile(`^\s*(?:(?:static|async|get|set)\s+)*(?:\*\s*)?(#[A-Za-z_$][A-Za-z0-9_$]*)`)
 	reJSStaticBlock        = regexp.MustCompile(`^\s*static\s*\{`)
 	reJSClassProp          = regexp.MustCompile(`^\s*(?:(?:public|protected|private|readonly|static|declare|override|abstract|accessor)\s+)*(` + jsMemberNamePat + `)\s*[?!]?\s*(?::|=|;|$)`)
+	reJSPrivateClassProp   = regexp.MustCompile(`^\s*(?:(?:static|readonly|declare|override|abstract|accessor)\s+)*(#[A-Za-z_$][A-Za-z0-9_$]*)\s*[?!]?\s*(?::|=|;|$)`)
+	reJSPrivateDotRef      = regexp.MustCompile(`(?:\?\.\s*|\.\s*)(#?[A-Za-z_$][A-Za-z0-9_$]*)`)
+	reJSPrivateHashRef     = regexp.MustCompile(`#[A-Za-z_$][A-Za-z0-9_$]*`)
+	reJSPrivateBrkRef      = regexp.MustCompile(`\[\s*(?:"([^"\n\\]+)"|'([^'\n\\]+)')\s*\]`)
+	reJSPrivateDestruct    = regexp.MustCompile(`\{([^{}\n]+)\}\s*=`)
+	reJSCtorParamProp      = regexp.MustCompile(`\b(?:private|protected|public|readonly)\s+(?:readonly\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\b`)
 	reJSType               = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:interface|type)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
 	reJSInterface          = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?interface\s`)
 	reJSTypeUnfinished     = regexp.MustCompile(`(?:[=|&?:]|=>|\b(?:type|extends|keyof|typeof|readonly|infer|unique|asserts|is|new|abstract))\s*$`)
@@ -2830,24 +2836,235 @@ func sliceLinePrefix(seg []string, endCol int) []string {
 	return out
 }
 
+type jsClassMember struct {
+	item      string
+	privNames []string
+}
+
 func jsExportedClassSurface(lines, structLines []string, header string, openIdx, bodyCol int, className string) ([]string, int) {
 	end, closeCol := braceBlockEndPosAt(structLines, openIdx, bodyCol)
 	out := []string{header}
 	if end == openIdx+1 {
-		out = append(out, jsInlineClassMembers(lines[openIdx], structLines[openIdx], bodyCol, closeCol, className)...)
-		return out, end
+		members := jsInlineClassMembers(lines[openIdx], structLines[openIdx], bodyCol, closeCol, className)
+		return appendJSClassMembers(out, members, className), end
 	}
+	var members []jsClassMember
 	lineIdx, col := openIdx, bodyCol+1
 	for lineIdx < end {
-		members, nextLine, nextCol := jsClassBodyStep(lines, structLines, lineIdx, col, end, closeCol, className)
-		out = append(out, members...)
+		stepMembers, nextLine, nextCol := jsClassBodyStep(lines, structLines, lineIdx, col, end, closeCol, className)
+		members = append(members, stepMembers...)
 		if nextLine < lineIdx || (nextLine == lineIdx && nextCol <= col) {
 			lineIdx, col = lineIdx+1, 0
 			continue
 		}
 		lineIdx, col = nextLine, nextCol
 	}
-	return out, end
+	return appendJSClassMembers(out, members, className), end
+}
+
+func appendJSClassMembers(out []string, members []jsClassMember, className string) []string {
+	privDecls := map[string][]string{}
+	for _, m := range members {
+		if m.item == "" {
+			continue
+		}
+		if len(m.privNames) == 0 {
+			out = append(out, m.item)
+			continue
+		}
+		for _, nm := range m.privNames {
+			privDecls[nm] = append(privDecls[nm], m.item)
+		}
+	}
+	if len(privDecls) == 0 {
+		return out
+	}
+	return appendReferencedDecls(out, nil, privDecls, nil, func(item string, enqueue func(string)) {
+		scanJSClassPrivRefs(item, className, privDecls, enqueue)
+	})
+}
+
+func scanJSClassPrivRefs(item, className string, privDecls map[string][]string, enqueue func(string)) {
+	prefix := className + "."
+	rest, ok := strings.CutPrefix(item, prefix)
+	if !ok {
+		return
+	}
+	structRest := string(blankCStyleStructure([]byte(rest), jsCommentOpts))
+	for _, nm := range reJSPrivateHashRef.FindAllString(structRest, -1) {
+		if _, ok := privDecls[nm]; ok {
+			enqueue(nm)
+		}
+	}
+	scanJSClassReceiverRefs(rest, structRest, className, privDecls, enqueue)
+	for _, expr := range []string{jsItemBodyExpr(item), jsItemValueExpr(item), jsComputedMemberKeyExpr(item)} {
+		if expr == "" {
+			continue
+		}
+		scanJSClassExprPrivRefs(expr, privDecls, enqueue)
+	}
+}
+
+func scanJSClassReceiverRefs(raw, structural, className string, privDecls map[string][]string, enqueue func(string)) {
+	n := min(len(raw), len(structural))
+	for _, idx := range reJSIdentToken.FindAllStringIndex(structural[:n], -1) {
+		if idx[0] > 0 && structural[idx[0]-1] == '.' {
+			continue
+		}
+		tok := structural[idx[0]:idx[1]]
+		if tok != "this" && (className == "" || className == "default" || tok != className) {
+			continue
+		}
+		if nm := readJSReceiverMember(raw[:n], structural[:n], idx[1]); nm != "" {
+			if _, ok := privDecls[nm]; ok {
+				enqueue(nm)
+			}
+		}
+	}
+}
+
+func skipJSSpaces(s string, pos int) int {
+	for pos < len(s) && isSpaceByte(s[pos]) {
+		pos++
+	}
+	return pos
+}
+
+func readJSReceiverMember(raw, structural string, pos int) string {
+	pos = skipJSSpaces(structural, pos)
+	if pos >= len(structural) {
+		return ""
+	}
+	if structural[pos] == '[' {
+		return readJSBracketStringKey(raw[pos:])
+	}
+	if strings.HasPrefix(structural[pos:], "?.") {
+		pos += 2
+	} else if structural[pos] == '.' {
+		pos++
+	} else {
+		return ""
+	}
+	pos = skipJSSpaces(structural, pos)
+	if pos < len(structural) && structural[pos] == '[' {
+		return readJSBracketStringKey(raw[pos:])
+	}
+	return readJSMemberIdent(structural, pos)
+}
+
+func readJSMemberIdent(s string, pos int) string {
+	start := pos
+	if pos < len(s) && s[pos] == '#' {
+		pos++
+	}
+	for pos < len(s) && isJSWordByte(s[pos]) {
+		pos++
+	}
+	if pos == start || (pos == start+1 && s[start] == '#') {
+		return ""
+	}
+	return s[start:pos]
+}
+
+func readJSBracketStringKey(raw string) string {
+	m := reJSPrivateBrkRef.FindStringSubmatchIndex(raw)
+	if m == nil || m[0] != 0 {
+		return ""
+	}
+	if m[2] >= 0 {
+		return raw[m[2]:m[3]]
+	}
+	if m[4] >= 0 {
+		return raw[m[4]:m[5]]
+	}
+	return ""
+}
+
+func scanJSClassExprPrivRefs(expr string, privDecls map[string][]string, enqueue func(string)) {
+	structExpr := string(blankCStyleStructure([]byte(expr), jsCommentOpts))
+	for _, m := range reJSPrivateDotRef.FindAllStringSubmatch(structExpr, -1) {
+		if _, ok := privDecls[m[1]]; ok {
+			enqueue(m[1])
+		}
+	}
+	for _, m := range reJSPrivateBrkRef.FindAllStringSubmatch(expr, -1) {
+		nm := m[1]
+		if nm == "" {
+			nm = m[2]
+		}
+		if _, ok := privDecls[nm]; ok {
+			enqueue(nm)
+		}
+	}
+	for _, m := range reJSPrivateDestruct.FindAllStringSubmatch(structExpr, -1) {
+		for _, nm := range extractJSDestructPropKeys(m[1]) {
+			if _, ok := privDecls[nm]; ok {
+				enqueue(nm)
+			}
+		}
+	}
+}
+
+func extractJSDestructPropKeys(inner string) []string {
+	var out []string
+	for _, entry := range splitTopLevelComma(inner) {
+		e := strings.TrimSpace(entry)
+		if e == "" || strings.HasPrefix(e, "...") {
+			continue
+		}
+		if col := findTopLevelColon(e); col >= 0 {
+			e = strings.TrimSpace(e[:col])
+		} else if eq := findJSTopLevelAssign(e); eq >= 0 {
+			e = strings.TrimSpace(e[:eq])
+		}
+		if isJSIdent(e) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func jsClassMemberPrivNames(rawHead, structHead string, isMethod bool) []string {
+	if !reJSPrivate.MatchString(structHead) {
+		return nil
+	}
+	if isMethod {
+		if nm := jsMatchMethodHead(reJSPrivateMethodHead, structHead); nm != "" {
+			return []string{nm}
+		}
+		nm := jsMemberMethodName(structHead)
+		if nm == "" {
+			nm = jsMemberMethodName(rawHead)
+		}
+		if nm == "constructor" {
+			names := []string{"constructor"}
+			for _, m := range reJSCtorParamProp.FindAllStringSubmatch(rawHead, -1) {
+				names = append(names, m[1])
+			}
+			return names
+		}
+		return jsNormalizePrivMemberName(nm)
+	}
+	if m := reJSPrivateClassProp.FindStringSubmatch(structHead); m != nil {
+		return []string{m[1]}
+	}
+	if m := reJSClassProp.FindStringSubmatch(structHead); m != nil {
+		return jsNormalizePrivMemberName(m[1])
+	}
+	if m := reJSClassProp.FindStringSubmatch(rawHead); m != nil {
+		return jsNormalizePrivMemberName(m[1])
+	}
+	return nil
+}
+
+func jsNormalizePrivMemberName(nm string) []string {
+	if nm == "" {
+		return nil
+	}
+	if len(nm) >= 2 && ((nm[0] == '"' && nm[len(nm)-1] == '"') || (nm[0] == '\'' && nm[len(nm)-1] == '\'')) {
+		return []string{nm[1 : len(nm)-1]}
+	}
+	return []string{nm}
 }
 
 func jsClassLineLimit(lines, structLines []string, lineIdx, end, closeCol int) int {
@@ -2858,7 +3075,7 @@ func jsClassLineLimit(lines, structLines []string, lineIdx, end, closeCol int) i
 	return limit
 }
 
-func jsClassMultilineStep(lines, structLines []string, lineIdx, col, end, closeCol int, className string) (string, int, int) {
+func jsClassMultilineStep(lines, structLines []string, lineIdx, col, end, closeCol int, className string) (jsClassMember, int, int) {
 	mLines, mStruct := jsMaskedClassSlice(lines, structLines, lineIdx, col, end, closeCol)
 	m, relNext, nextCol := jsClassMemberSurface(mLines, mStruct, 0, className)
 	if nextCol >= 0 {
@@ -2867,14 +3084,14 @@ func jsClassMultilineStep(lines, structLines []string, lineIdx, col, end, closeC
 	return m, lineIdx + relNext + 1, 0
 }
 
-func jsClassBodyStep(lines, structLines []string, lineIdx, col, end, closeCol int, className string) ([]string, int, int) {
+func jsClassBodyStep(lines, structLines []string, lineIdx, col, end, closeCol int, className string) ([]jsClassMember, int, int) {
 	limit := jsClassLineLimit(lines, structLines, lineIdx, end, closeCol)
 	if col >= limit {
 		return nil, lineIdx + 1, 0
 	}
 	rawTail := lines[lineIdx][col:limit]
 	structTail := structLines[lineIdx][col:limit]
-	var out []string
+	var out []jsClassMember
 	for pos := 0; pos < len(rawTail); {
 		pos = skipJSSpaceAndSemi(rawTail, pos)
 		if pos >= len(rawTail) {
@@ -2883,13 +3100,14 @@ func jsClassBodyStep(lines, structLines []string, lineIdx, col, end, closeCol in
 		member, nextPos, complete := nextJSInlineMember(rawTail, structTail, pos)
 		if !complete {
 			m, nextLine, nextCol := jsClassMultilineStep(lines, structLines, lineIdx, col+pos, end, closeCol, className)
-			if m != "" {
+			if m.item != "" {
 				out = append(out, m)
 			}
 			return out, nextLine, nextCol
 		}
-		if member != "" {
-			out = append(out, className+"."+member)
+		if member.item != "" {
+			member.item = className + "." + member.item
+			out = append(out, member)
 		}
 		if nextPos <= pos {
 			break
@@ -2920,7 +3138,7 @@ func jsMaskedClassSlice(lines, structLines []string, openIdx, col, end, closeCol
 	return mLines, mStruct
 }
 
-func jsInlineClassMembers(line, sline string, open, closeCol int, className string) []string {
+func jsInlineClassMembers(line, sline string, open, closeCol int, className string) []jsClassMember {
 	if closeCol < 0 {
 		closeCol = strings.LastIndexByte(sline, '}')
 	}
@@ -2930,16 +3148,17 @@ func jsInlineClassMembers(line, sline string, open, closeCol int, className stri
 	return jsInlineClassMembersRange(line[open+1:closeCol], sline[open+1:closeCol], className)
 }
 
-func jsInlineClassMembersRange(rawBody, structBody, className string) []string {
-	var out []string
+func jsInlineClassMembersRange(rawBody, structBody, className string) []jsClassMember {
+	var out []jsClassMember
 	for pos := 0; pos < len(rawBody); {
 		pos = skipJSSpaceAndSemi(rawBody, pos)
 		if pos >= len(rawBody) {
 			break
 		}
 		member, nextPos, _ := nextJSInlineMember(rawBody, structBody, pos)
-		if member != "" {
-			out = append(out, className+"."+member)
+		if member.item != "" {
+			member.item = className + "." + member.item
+			out = append(out, member)
 		}
 		if nextPos <= pos {
 			break
@@ -2961,17 +3180,17 @@ func jsMatchesClassMethod(raw, structural string) bool {
 }
 
 func jsMatchesClassProp(raw, structural string) bool {
-	return reJSClassProp.MatchString(structural) || reJSClassProp.MatchString(raw)
+	return reJSClassProp.MatchString(structural) || reJSClassProp.MatchString(raw) || reJSPrivateClassProp.MatchString(structural)
 }
 
-func nextJSInlineMember(rawBody, structBody string, pos int) (string, int, bool) {
+func nextJSInlineMember(rawBody, structBody string, pos int) (jsClassMember, int, bool) {
 	if structBody[pos] == '@' {
 		afterDec, openP, openB, openBr := consumeJSDecoratorsInLine(structBody, pos)
 		if openP > 0 || openB > 0 || openBr > 0 {
-			return "", pos, false
+			return jsClassMember{}, pos, false
 		}
 		if afterDec >= len(structBody) {
-			return "", afterDec, true
+			return jsClassMember{}, afterDec, true
 		}
 		pos = afterDec
 	}
@@ -2980,7 +3199,7 @@ func nextJSInlineMember(rawBody, structBody string, pos int) (string, int, bool)
 	if reJSStaticBlock.MatchString(structRest) {
 		if braceIdx := strings.IndexByte(structRest, '{'); braceIdx >= 0 {
 			end, closed := skipBalancedBracesChecked(structRest, braceIdx)
-			return "", pos + end, closed
+			return jsClassMember{}, pos + end, closed
 		}
 	}
 	if jsMatchesClassMethod(rawRest, structRest) || jsIsPrivateMethod(structRest) {
@@ -2990,10 +3209,10 @@ func nextJSInlineMember(rawBody, structBody string, pos int) (string, int, bool)
 		return jsInlineClassPropMember(rawRest, structRest, pos)
 	}
 	end, closed := skipJSInlineUnknown(structRest)
-	return "", pos + end, closed
+	return jsClassMember{}, pos + end, closed
 }
 
-func jsInlineMethodMember(rawRest, structRest string, pos, endPos int) (string, int, bool) {
+func jsInlineMethodMember(rawRest, structRest string, pos, endPos int) (jsClassMember, int, bool) {
 	var st jsHeaderState
 	chunk, bodyCol, done := scanJSHeaderLine(rawRest, structRest, &st)
 	nextPos, complete := endPos, false
@@ -3005,39 +3224,32 @@ func jsInlineMethodMember(rawRest, structRest string, pos, endPos int) (string, 
 	} else if done {
 		nextPos, complete = pos+len(chunk), true
 	}
-	if reJSPrivate.MatchString(structRest) {
-		return "", nextPos, complete
-	}
+	privNames := jsClassMemberPrivNames(chunk, structRest, true)
 	if bodyCol >= 0 && !jsClassMethodHasExplicitReturn(structRest[:bodyCol]) {
-		return normalizeBlockLines([]string{rawRest[:bodyEnd]}), nextPos, complete
+		return jsClassMember{item: normalizeBlockLines([]string{rawRest[:bodyEnd]}), privNames: privNames}, nextPos, complete
 	}
-	return normalizeBlockLines([]string{chunk}), nextPos, complete
+	return jsClassMember{item: normalizeBlockLines([]string{chunk}), privNames: privNames}, nextPos, complete
 }
 
-func jsInlineClassPropMember(rawRest, structRest string, pos int) (string, int, bool) {
+func jsInlineClassPropMember(rawRest, structRest string, pos int) (jsClassMember, int, bool) {
 	var st jsHeaderState
 	chunk, bodyCol, _ := scanJSHeaderLine(rawRest, structRest, &st)
+	privNames := jsClassMemberPrivNames(rawRest, structRest, false)
 	if bodyCol >= 0 && jsStructHasFuncExpr(structRest[:bodyCol]) {
 		end, closed := skipBalancedBracesChecked(structRest, bodyCol)
-		if reJSPrivate.MatchString(structRest) {
-			return "", pos + end, closed
-		}
 		if stripped, ok := jsStripTypedExprArrow(rawRest[:bodyCol], structRest[:bodyCol]); ok {
-			return stripped, pos + end, closed
+			return jsClassMember{item: stripped, privNames: privNames}, pos + end, closed
 		}
 		if jsHeaderHasExplicitReturn(structRest[:bodyCol]) {
-			return normalizeBlockLines([]string{chunk}), pos + end, closed
+			return jsClassMember{item: normalizeBlockLines([]string{chunk}), privNames: privNames}, pos + end, closed
 		}
-		return normalizeBlockLines([]string{rawRest[:end]}), pos + end, closed
+		return jsClassMember{item: normalizeBlockLines([]string{rawRest[:end]}), privNames: privNames}, pos + end, closed
 	}
 	end, hasSemi := findJSInlineStmtEnd(structRest)
-	if reJSPrivate.MatchString(structRest) {
-		return "", pos + end, hasSemi
-	}
 	if stripped, ok := jsStripTypedExprArrow(rawRest[:end], structRest[:end]); ok {
-		return stripped, pos + end, hasSemi
+		return jsClassMember{item: stripped, privNames: privNames}, pos + end, hasSemi
 	}
-	return normalizeBlockLines([]string{rawRest[:end]}), pos + end, hasSemi
+	return jsClassMember{item: normalizeBlockLines([]string{rawRest[:end]}), privNames: privNames}, pos + end, hasSemi
 }
 
 func jsStructHasFuncExpr(s string) bool {
@@ -3235,17 +3447,17 @@ func jsNextColAfterBrace(closeCol int) int {
 	return closeCol + 1
 }
 
-func jsClassMemberSurface(lines, structLines []string, j int, className string) (string, int, int) {
+func jsClassMemberSurface(lines, structLines []string, j int, className string) (jsClassMember, int, int) {
 	rawLine := lines[j]
 	sline := structLines[j]
 	trimmed := strings.TrimSpace(rawLine)
 	if trimmed == "" {
-		return "", j, -1
+		return jsClassMember{}, j, -1
 	}
 	if strings.HasPrefix(trimmed, "@") {
 		endIdx, col := skipJSDecoratorsAt(structLines, j)
 		if col >= len(structLines[endIdx]) {
-			return "", endIdx, -1
+			return jsClassMember{}, endIdx, -1
 		}
 		mLines, mStruct := jsMaskedClassSlice(lines, structLines, endIdx, col, len(lines), -1)
 		member, relNext, nextCol := jsClassMemberSurface(mLines, mStruct, 0, className)
@@ -3256,15 +3468,15 @@ func jsClassMemberSurface(lines, structLines []string, j int, className string) 
 	}
 	if reJSStaticBlock.MatchString(sline) {
 		bodyEnd, closeCol := braceBlockEndPosAt(structLines, j, strings.IndexByte(sline, '{'))
-		return "", max(j, bodyEnd-1), jsNextColAfterBrace(closeCol)
+		return jsClassMember{}, max(j, bodyEnd-1), jsNextColAfterBrace(closeCol)
 	}
 	if jsMatchesClassProp(rawLine, sline) {
 		return jsClassPropSurface(lines, structLines, j, className)
 	}
-	return "", j, -1
+	return jsClassMember{}, j, -1
 }
 
-func jsClassCallableSurface(lines, structLines []string, j int, className string) (string, int, int) {
+func jsClassCallableSurface(lines, structLines []string, j int, className string) (jsClassMember, int, int) {
 	mHeader, endIdx, bodyCol, nextCol := collectJSSigHeaderPos(lines, structLines, j)
 	next := endIdx
 	bodyEnd, closeCol := endIdx+1, -1
@@ -3275,42 +3487,35 @@ func jsClassCallableSurface(lines, structLines []string, j int, className string
 		}
 		nextCol = jsNextColAfterBrace(closeCol)
 	}
-	if reJSPrivate.MatchString(structLines[j]) {
-		return "", next, nextCol
-	}
+	privNames := jsClassMemberPrivNames(mHeader, structLines[j], true)
 	if bodyCol >= 0 && !jsClassMethodHasExplicitReturn(jsSliceHeaderRange(structLines, j, endIdx, bodyCol)) {
-		return className + "." + jsSliceBlockBody(lines, j, bodyEnd, closeCol), next, nextCol
+		return jsClassMember{item: className + "." + jsSliceBlockBody(lines, j, bodyEnd, closeCol), privNames: privNames}, next, nextCol
 	}
-	return className + "." + mHeader, next, nextCol
+	return jsClassMember{item: className + "." + mHeader, privNames: privNames}, next, nextCol
 }
 
-func jsClassPropSurface(lines, structLines []string, j int, className string) (string, int, int) {
+func jsClassPropSurface(lines, structLines []string, j int, className string) (jsClassMember, int, int) {
 	header, endIdx, bodyCol := collectJSSigHeader(lines, structLines, j)
+	privNames := jsClassMemberPrivNames(lines[j], structLines[j], false)
 	if bodyCol >= 0 && jsStructRangeHasFuncExpr(structLines, j, endIdx, bodyCol) {
 		bodyEnd, closeCol := braceBlockEndPosAt(structLines, endIdx, bodyCol)
 		next := max(endIdx, bodyEnd-1)
 		nextCol := jsNextColAfterBrace(closeCol)
-		if reJSPrivate.MatchString(structLines[j]) {
-			return "", next, nextCol
-		}
 		if stripped, ok := jsStripTypedExprArrowLines(lines[j:endIdx+1], structLines[j:endIdx+1]); ok {
-			return className + "." + stripped, next, nextCol
+			return jsClassMember{item: className + "." + stripped, privNames: privNames}, next, nextCol
 		}
 		if jsHeaderHasExplicitReturn(jsSliceHeaderRange(structLines, j, endIdx, bodyCol)) {
-			return className + "." + header, next, nextCol
+			return jsClassMember{item: className + "." + header, privNames: privNames}, next, nextCol
 		}
-		return className + "." + jsSliceBlockBody(lines, j, bodyEnd, closeCol), next, nextCol
+		return jsClassMember{item: className + "." + jsSliceBlockBody(lines, j, bodyEnd, closeCol), privNames: privNames}, next, nextCol
 	}
 	prop, propEnd, nextCol := collectStatementUntilModePos(lines, structLines, j, apiSpaceJS, jsClassPropStopsBefore)
-	if reJSPrivate.MatchString(structLines[j]) {
-		return "", propEnd, nextCol
-	}
 	propRaw := sliceLinePrefix(lines[j:propEnd+1], nextCol)
 	propStruct := sliceLinePrefix(structLines[j:propEnd+1], nextCol)
 	if stripped, ok := jsStripTypedExprArrowLines(propRaw, propStruct); ok {
-		return className + "." + stripped, propEnd, nextCol
+		return jsClassMember{item: className + "." + stripped, privNames: privNames}, propEnd, nextCol
 	}
-	return className + "." + prop, propEnd, nextCol
+	return jsClassMember{item: className + "." + prop, privNames: privNames}, propEnd, nextCol
 }
 
 func jsSliceHeaderRange(structLines []string, start, end, bodyCol int) string {
@@ -3453,7 +3658,8 @@ func jsClassPropStopsBefore(cur, next string) bool {
 		jsClassMethodName(next) != "" ||
 		jsIsPrivateMethod(next) ||
 		reJSStaticBlock.MatchString(next) ||
-		reJSClassProp.MatchString(next)
+		reJSClassProp.MatchString(next) ||
+		reJSPrivateClassProp.MatchString(next)
 }
 
 var (
@@ -7120,30 +7326,149 @@ func normalizeBlockLinesMode(lines []string, mode apiSpaceMode) string {
 	return normalizeAPISpace(strings.Join(lines, "\n"), mode)
 }
 
+type jsASIState struct {
+	prevWord     string
+	prevAfterDot bool
+	prevExprEnd  bool
+	afterDot     bool
+	parenIsCond  []bool
+}
+
+func (s *jsASIState) needsSemiBefore(b []byte, i int) bool {
+	if !s.prevAfterDot {
+		switch s.prevWord {
+		case "return", "throw", "break", "continue", "yield":
+			return !isJSASITerminator(b[i])
+		case "async":
+			return isJSWordByte(b[i]) || b[i] == '*'
+		}
+	}
+	return s.prevExprEnd && isJSUpdateOpAt(b, i)
+}
+
+func (s *jsASIState) stepLiteral() {
+	s.prevWord = ""
+	s.prevAfterDot = false
+	s.prevExprEnd = true
+	s.afterDot = false
+}
+
+func (s *jsASIState) stepWord(word string) {
+	s.prevWord = word
+	s.prevAfterDot = s.afterDot
+	s.prevExprEnd = s.afterDot || !isJSNonExprEndKeyword(word)
+	s.afterDot = false
+}
+
+func (s *jsASIState) stepByte(ch byte) {
+	if ch == '(' {
+		s.parenIsCond = append(s.parenIsCond, !s.prevAfterDot && isJSStmtCondKeyword(s.prevWord))
+	}
+	exprEnd := ch == ']'
+	if ch == ')' {
+		exprEnd = true
+		if n := len(s.parenIsCond); n > 0 {
+			exprEnd = !s.parenIsCond[n-1]
+			s.parenIsCond = s.parenIsCond[:n-1]
+		}
+	}
+	s.prevWord = ""
+	s.prevAfterDot = false
+	s.prevExprEnd = exprEnd
+	s.afterDot = ch == '.'
+}
+
+func isJSASITerminator(ch byte) bool {
+	return ch == ';' || ch == '}' || ch == ')' || ch == ',' || ch == ':'
+}
+
+func isJSUpdateOpAt(b []byte, i int) bool {
+	return i+1 < len(b) && ((b[i] == '+' && b[i+1] == '+') || (b[i] == '-' && b[i+1] == '-'))
+}
+
+func isJSStmtCondKeyword(word string) bool {
+	return word == "if" || word == "while" || word == "for" || word == "with"
+}
+
+func isJSNonExprEndKeyword(word string) bool {
+	switch word {
+	case "if", "else", "for", "while", "do", "switch", "case", "default",
+		"try", "catch", "finally", "with", "in", "of", "instanceof",
+		"typeof", "void", "delete", "new", "await", "export", "import",
+		"const", "let", "var", "return", "throw", "break", "continue",
+		"yield", "async", "function", "class", "extends":
+		return true
+	}
+	return false
+}
+
 func normalizeAPISpace(s string, mode apiSpaceMode) string {
 	b := []byte(s)
 	var out strings.Builder
 	out.Grow(len(b))
-	pendingSpace := false
+	var asi jsASIState
 	for i := 0; i < len(b); {
-		if isSpaceByte(b[i]) {
-			pendingSpace = out.Len() > 0
-			i++
-			continue
-		}
-		if pendingSpace {
-			out.WriteByte(' ')
-			pendingSpace = false
-		}
-		if next, ok := skipAPILiteral(b, i, mode); ok {
-			out.Write(b[i:next])
+		next, sawNL := skipAPISpaceRun(b, i)
+		if next > i {
 			i = next
-			continue
+			if i >= len(b) {
+				break
+			}
+			if out.Len() > 0 {
+				writeAPISpace(&out, b, i, mode, sawNL, &asi)
+			}
 		}
-		out.WriteByte(b[i])
-		i++
+		i = writeNextAPIToken(&out, b, i, mode, &asi)
 	}
 	return out.String()
+}
+
+func skipAPISpaceRun(b []byte, i int) (int, bool) {
+	sawNL := false
+	for i < len(b) && isSpaceByte(b[i]) {
+		if b[i] == '\n' || b[i] == '\r' {
+			sawNL = true
+		}
+		i++
+	}
+	return i, sawNL
+}
+
+func writeAPISpace(out *strings.Builder, b []byte, i int, mode apiSpaceMode, sawNL bool, asi *jsASIState) {
+	if mode == apiSpaceJS && sawNL && asi.needsSemiBefore(b, i) {
+		out.WriteString("; ")
+		return
+	}
+	out.WriteByte(' ')
+}
+
+func writeNextAPIToken(out *strings.Builder, b []byte, i int, mode apiSpaceMode, asi *jsASIState) int {
+	if next, ok := skipAPILiteral(b, i, mode); ok {
+		out.Write(b[i:next])
+		asi.stepLiteral()
+		return next
+	}
+	if mode != apiSpaceJS {
+		out.WriteByte(b[i])
+		return i + 1
+	}
+	if isJSWordByte(b[i]) {
+		j := i + 1
+		for j < len(b) && isJSWordByte(b[j]) {
+			j++
+		}
+		out.Write(b[i:j])
+		asi.stepWord(string(b[i:j]))
+		return j
+	}
+	if isJSUpdateOpAt(b, i) {
+		out.Write(b[i : i+2])
+		asi.stepLiteral()
+		return i + 2
+	}
+	out.WriteByte(b[i])
+	asi.stepByte(b[i])
+	return i + 1
 }
 
 func skipAPILiteral(b []byte, i int, mode apiSpaceMode) (int, bool) {
