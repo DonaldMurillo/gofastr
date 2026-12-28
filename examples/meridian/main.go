@@ -114,10 +114,10 @@ func main() {
 		uihost.WithDescription("Meridian is the revenue console for modern SaaS: customers, subscriptions, invoices, and live MRR in one calm place."),
 		uihost.WithOpenGraph(uihost.OG{Title: "Meridian: billing that runs itself", URL: siteOrigin, Type: "website"}),
 		uihost.WithSitemap(uihost.SitemapConfig{
-			BaseURL:      siteOrigin,
+			BaseURL: siteOrigin, AutoCanonical: true,
 			ExcludePaths: []string{"/app", "/admin", "/login", "/signup"},
 		}),
-		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/app", "/admin", "/__gofastr/"}}),
+		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/app", "/admin", "/login", "/signup", "/__gofastr/"}}),
 	))
 	// Public SDK docs + downloads at /docs/api. The artifacts come from
 	// `gofastr generate sdk` (gen/sdk/dist is build output, not committed);

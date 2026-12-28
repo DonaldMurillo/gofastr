@@ -141,6 +141,10 @@ var labExportExcludes = []string{"/broken", "/mixfail", "/slowfail", "/partsfail
 func buildApp() *framework.App {
 	site := buildSite()
 	hostOpts := []uihost.Option{
+		uihost.WithDescription("Explore nested layouts, page transitions and failure handling in GoFastr."),
+		uihost.WithSitemap(uihost.SitemapConfig{BaseURL: "https://layoutlab.example", AutoCanonical: true}),
+		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}),
+
 		//: the computed reducers ride an external script after
 		// runtime.js (CSP-clean; the namespace assignment can't clobber
 		// them). Served from the route below.

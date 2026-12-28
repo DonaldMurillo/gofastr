@@ -37,3 +37,8 @@ Just create a new `.html` file in `pages/` and link to it:
 echo '<!DOCTYPE html><html>...' > pages/pricing.html
 # → available at http://localhost:3070/pricing.html
 ```
+
+## Verify before pushing
+
+Run `gofastr verify examples/static-site` from the repository root. See
+[the example checks](../README.md#check-an-example) for coverage and production requirements.

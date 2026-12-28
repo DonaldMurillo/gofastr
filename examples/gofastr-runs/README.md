@@ -74,3 +74,8 @@ HTTP `/mcp` stays behind the browser sign-in.
 registry. `cmd/gofastr`'s `TestE2E_DevLoop_Examples/gofastr-runs` boots
 the example under `gofastr dev` and checks the loopback gate answers.
 `battery/service` carries the bridge's own tests (`mcpbridge_test.go`).
+
+## Verify before pushing
+
+Run `gofastr verify examples/gofastr-runs` from the repository root. See
+[the example checks](../README.md#check-an-example) for coverage and production requirements.

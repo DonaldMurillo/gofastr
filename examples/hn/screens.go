@@ -14,6 +14,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/examples/hn/hnheader"
+	"github.com/DonaldMurillo/gofastr/framework"
 	ui "github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
 )
@@ -214,6 +215,18 @@ type itemScreen struct {
 	comments []ui.Comment
 }
 
+func (s *itemScreen) StaticPaths(ctx context.Context) []map[string]string {
+	rows, err := framework.NewTypedQuery[Story](s.st.stories).Order(colID.Asc()).Find(ctx)
+	if err != nil {
+		return nil
+	}
+	paths := make([]map[string]string, 0, len(rows))
+	for _, row := range rows {
+		paths = append(paths, map[string]string{"id": row.ID})
+	}
+	return paths
+}
+
 func (s *itemScreen) SetParams(p map[string]string) { s.id = p["id"] }
 
 func (s *itemScreen) Load(ctx context.Context) error {
@@ -327,6 +340,18 @@ type userScreen struct {
 
 	user        *User
 	submissions int
+}
+
+func (s *userScreen) StaticPaths(ctx context.Context) []map[string]string {
+	rows, err := framework.NewTypedQuery[User](s.st.users).Order(colID.Asc()).Find(ctx)
+	if err != nil {
+		return nil
+	}
+	paths := make([]map[string]string, 0, len(rows))
+	for _, row := range rows {
+		paths = append(paths, map[string]string{"id": row.ID})
+	}
+	return paths
 }
 
 func (s *userScreen) SetParams(p map[string]string) { s.id = p["id"] }

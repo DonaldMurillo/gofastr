@@ -23,3 +23,8 @@ other. Reload: the team is still there. Clear site data: it is gone.
 `browser_test.go` drives all of that in Chromium. Set
 `TEAM_BUILDER_SHOTS=<dir>` to also write screenshots (light, dark,
 desktop, phone).
+
+## Verify before pushing
+
+Run `gofastr verify examples/team-builder` from the repository root. See
+[the example checks](../README.md#check-an-example) for coverage and production requirements.

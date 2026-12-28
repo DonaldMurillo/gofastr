@@ -49,6 +49,10 @@ func buildApp() *framework.App {
 	site.RegisterScreen(uiapp.NewScreen("/", &TeamScreen{}).WithTitle("Your team"), nil)
 
 	fwApp := framework.NewApp(framework.WithConfig(framework.AppConfig{Name: "team-builder"}))
-	fwApp.Mount(uihost.New(site))
+	fwApp.Mount(uihost.New(site,
+		uihost.WithDescription("Build a team of six Pokémon and keep your picks in this browser."),
+		uihost.WithSitemap(uihost.SitemapConfig{BaseURL: "https://team-builder.example", AutoCanonical: true}),
+		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}),
+	))
 	return fwApp
 }

@@ -85,3 +85,8 @@ The tests seed a temporary database and drive the router in-process.
 They check every list at its first and last page, out-of-range pages,
 missing items and users, the nesting depth of the busiest thread, Ask
 rows linking to their own page, and the user page.
+
+## Verify before pushing
+
+Run `gofastr verify examples/hn` from the repository root. See
+[the example checks](../README.md#check-an-example) for coverage and production requirements.

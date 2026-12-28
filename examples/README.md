@@ -1,6 +1,46 @@
 # GoFastr examples
 
-Two kinds of example live here.
+## Check an example
+
+From the repository root, give `gofastr verify` the directory containing the app's Go code.
+
+```sh
+gofastr verify examples/site
+```
+
+Use the same command for any row below. For ShopFront the directory is
+`examples/ecommerce/app`. Inside the app directory, just run `gofastr verify`.
+
+| Check | What to look for |
+|---|---|
+| Vet and tests | Compile errors, failed tests and missing coverage of routes, permissions and entity operations |
+| Accessibility | Static checks and axe in light and dark mode on rendered public pages |
+| SEO | A title, a description and a canonical URL for each indexable page |
+| Technical SEO | Public HTTP responses, sitemap coverage and robots directives |
+| Core Web Vitals | Lab LCP up to 2.5 s, CLS up to 0.1 and a keyboard INP sample up to 200 ms. Missing samples fail too |
+
+A full run executes the app's tests. For web screens it uses Chrome and
+reuses a matching local dev server or runs a temporary copy. Large sites
+can take time because Chrome visits every discovered page. API and stdio
+examples have no browser stage. Layout lab deliberately serves broken
+pages to demonstrate error recovery, so expect findings there.
+
+If the launch domain for one page is still undecided, add the specific
+finding to the app's `gofastr.settings.yml`. For example, this keeps
+a missing canonical on `/pricing` visible locally. Production builds
+block until a new check proves the issue is fixed.
+
+```yaml
+contracts:
+  defer:
+    - rule: seo/missing-canonical
+      route: /pricing
+      reason: Waiting for the launch domain
+```
+
+Replace example domains with your own public origin before deployment.
+See [verification](../framework/docs/content/contracts.md) and the
+[public page checks](../framework/docs/content/seo.md#browser-audit).
 
 ## Go examples (runnable)
 
@@ -38,6 +78,8 @@ server, so `go run` it.
 | `site` | The framework's live component gallery and reference docs site: every UI component rendered one per page, the hosted examples, and the gofastr-plugins registry rendered from a vendored `plugins.json` (`scripts/vendor-plugins-json.sh` refreshes it). Run with `cd examples/site && gofastr dev`. |
 | `team-builder` | Records kept in the visitor's browser: a Pokémon team saved to IndexedDB through `framework/localentity` (a `ui.Form` saves, a `ui.Grid` of cards lists, every tab stays in step), no database and no app JavaScript. |
 | `hn` | A Hacker News reader in the [HNPWA](https://hnpwa.com/) shape, for comparing first loads with other frameworks: five ranked lists, story pages with full comment threads, user pages. Synthetic seeded data in SQLite through the entity layer, `ui.EntryList` and `ui.CommentThread`, no app CSS beyond its top bar. See [`hn/README.md`](hn/README.md). |
+| `acme-site` | Product site and help center with one sitemap entry per article. |
+| `tracker` | Project and issue routes, reports and nested layouts. |
 | `layoutlab` | Tree-layout outlets prototype a shell layout with outlets, a route area, and per-screen/group fills. |
 
 ## App spec examples (declarative)
@@ -47,7 +89,9 @@ These are **`gofastr.yml` app specs**, no Go. They describe a whole app
 from one with:
 
 ```bash
-cd examples/ecommerce && gofastr generate app gofastr.yml
+cd examples/lms
+gofastr generate app gofastr.yml
+gofastr verify
 ```
 
 | App spec | Domain |

@@ -142,6 +142,10 @@ func (m routerMounter) MountWidget(def *widget.Definition) {
 func buildApp() *framework.App {
 	site := buildSite()
 	host := uihost.New(site,
+		uihost.WithDescription("Browse projects, issues and reports in the Acme issue tracker."),
+		uihost.WithSitemap(uihost.SitemapConfig{BaseURL: "https://tracker.example", AutoCanonical: true, ExcludePaths: []string{"/settings", "/inbox"}}),
+		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/settings", "/inbox", "/__gofastr/"}}),
+
 		// An unknown URL renders inside the shell like any other page.
 		uihost.WithNotFoundScreen(&NotFoundScreen{}),
 		// A whole-page failure (LEG-40's store) gets the tracker's own

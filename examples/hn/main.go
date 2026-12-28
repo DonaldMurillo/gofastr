@@ -85,6 +85,10 @@ func buildApp(dbPath string) (*framework.App, error) {
 	// The pages hold no live islands, so the page asks for no
 	// server-push channel: nothing stays open after the load.
 	host := uihost.New(buildSite(st),
+		uihost.WithDescription("Browse ranked stories, discussions, jobs and reader profiles in a seeded news reader."),
+		uihost.WithSitemap(uihost.SitemapConfig{BaseURL: "https://hn.example", AutoCanonical: true}),
+		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}),
+
 		uihost.WithNotFoundScreen(&notFoundScreen{}),
 		uihost.WithNoLiveChannel(),
 	)

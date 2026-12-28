@@ -49,7 +49,11 @@ func buildApp(rt service.Runtime) (*framework.App, error) {
 	})
 	site.Register("/", &runsScreen{self: self}, layout)
 	site.Register("/runs/{id}", &runScreen{}, layout)
-	a.Mount(uihost.New(site))
+	a.Mount(uihost.New(site,
+		uihost.WithDescription("Inspect GoFastr processes running on this machine."),
+		uihost.WithRobotsMeta("noindex"),
+		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/"}}),
+	))
 	a.Router().Get(tablePath, http.HandlerFunc(serveTable))
 	return a, nil
 }

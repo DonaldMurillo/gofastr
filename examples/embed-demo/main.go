@@ -28,6 +28,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"slices"
@@ -36,8 +37,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/dev"
 	fembed "github.com/DonaldMurillo/gofastr/framework/embed"
 	"github.com/DonaldMurillo/gofastr/framework/isolation"
+	"github.com/DonaldMurillo/gofastr/framework/localrun"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
@@ -148,7 +151,24 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	listener, err := net.Listen("tcp", appAddr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer listener.Close()
 	appOrigin = localOrigin(appAddr)
+	// This standalone host uses net/http directly, so register its bound
+	// port just as framework.App.Start does for local development.
+	if dev.Enabled() {
+		dir, err := os.Getwd()
+		if err != nil {
+			log.Fatal(err)
+		}
+		origin := fmt.Sprintf("http://127.0.0.1:%d", listener.Addr().(*net.TCPAddr).Port)
+		if unregister, err := localrun.Register(localrun.Record{Name: "embed-demo", Dir: dir, Dev: true, URL: origin}); err == nil {
+			defer unregister()
+		}
+	}
 
 	secret := os.Getenv("GOFASTR_SECRET")
 	if secret == "" {
@@ -221,7 +241,11 @@ func main() {
 	// host standalone, so it derives the keys itself.
 	embeds.SetKeys(demoKey(secret, "nonce"), demoKey(secret, "grant"))
 
-	site := uihost.New(application, uihost.WithEmbed(embeds))
+	site := uihost.New(application,
+		uihost.WithDescription("View a report embedded in the customer site."),
+		uihost.WithRobotsMeta("noindex"),
+		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/"}}),
+		uihost.WithEmbed(embeds))
 
 	// The embed ROUTES verify the grant themselves, so first paint works
 	// without this. Everything the surface does afterwards does not: an island
@@ -242,9 +266,13 @@ func main() {
 	// should reach the surface's own routes and nothing more.
 	var appHandler http.Handler = embeds.Middleware()(site)
 
+	// Verification only needs the app. Leave the customer port free.
+	if dev.Enabled() && os.Getenv("GOFASTR_VERIFY_PREVIEW") == "1" {
+		log.Fatal(http.Serve(listener, appHandler))
+	}
 	go func() {
 		fmt.Printf("app        → %s\n", appOrigin)
-		if err := http.ListenAndServe(appAddr, appHandler); err != nil {
+		if err := http.Serve(listener, appHandler); err != nil {
 			log.Fatalf("app server: %v", err)
 		}
 	}()

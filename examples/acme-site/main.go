@@ -85,7 +85,11 @@ func main() {
 // so tests drive it in-process.
 func buildApp() *framework.App {
 	site := buildSite()
-	host := uihost.New(site)
+	host := uihost.New(site,
+		uihost.WithDescription("Explore Acme Tracker features, pricing, release notes and the help center."),
+		uihost.WithSitemap(uihost.SitemapConfig{BaseURL: "https://acme-site.example", AutoCanonical: true}),
+		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}),
+	)
 	fwApp := framework.NewApp(
 		framework.WithConfig(framework.AppConfig{Name: "acme-site"}),
 	)

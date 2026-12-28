@@ -98,3 +98,8 @@ one browser, and covers hydration, the peer-to-peer camera, chat over
 the data channel, mute as a status document, and the leave that
 removes the tile. It writes `/tmp/rtc-call-A.png` and
 `/tmp/rtc-call-B.png` as evidence for the reviewer.
+
+## Verify before pushing
+
+Run `gofastr verify examples/rtc-call` from the repository root. See
+[the example checks](../README.md#check-an-example) for coverage and production requirements.

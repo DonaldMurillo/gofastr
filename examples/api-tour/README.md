@@ -117,3 +117,8 @@ http://localhost:8080/docs/
 
 The spec describes every new endpoint (cursor params, _batch bodies,
 _events stream, oneOf list response).
+
+## Verify before pushing
+
+Run `gofastr verify examples/api-tour` from the repository root. See
+[the example checks](../README.md#check-an-example) for coverage and production requirements.
