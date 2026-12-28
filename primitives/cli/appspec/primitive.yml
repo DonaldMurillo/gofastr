@@ -13,6 +13,14 @@ docs:
   - framework/docs/content/app-spec.md
 on_change:
   - A change to a spec type in appspec.go updates the decoder, the validator and pack's reader in the same commit.
+obligations:
+  - kind: co_change
+    when: struct_field_changed
+    targets:
+      - cmd/gofastr/internal/appspec/decode.go
+      - cmd/gofastr/internal/appspec/validate.go
+      - cmd/gofastr/internal/packcmd/
+    why: AppSpec struct field changes must stay in sync with the decoder, validator, and pack serializer.
 invariants:
   - id: documentation-examples-load
     rule: App-spec YAML recipes use block mappings and load through the app-spec reader.

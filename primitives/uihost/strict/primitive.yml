@@ -50,6 +50,8 @@ invariants:
       - test: framework/uihost.TestBootMountsTheDefaultToastStack
   - id: validate-boot-builds-behaviours
     rule: ValidateBoot builds the behaviour registry's block, so a refused requirement graph stops the boot instead of the first page request.
+    enforced_by:
+      - check: "require_call(runtime.BehaviorsJSON) in framework/uihost/strict.go func=ValidateBoot"
     judge: Does this change stop ValidateBoot from building runtime.BehaviorsJSON, or move it after the listener binds?
   - id: screen-checks-cover-page-screens
     rule: The title and description checks cover every page screen by its pattern, constrained ones included, skip drawers, sheets and dialogs, and accept a ScreenSEO component without a description.

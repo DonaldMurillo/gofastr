@@ -8,6 +8,11 @@ docs:
 on_change:
   - The manifest's file name, location and JSON fields are read by framework/uihost/strict.go; change both in the same commit.
   - Several strict apps sharing one module or workspace share one manifest keyed by route path, so two apps with the same route satisfy each other's check unless each sets GOFASTR_AXE_COVERAGE_DIR for its tests and its server.
+obligations:
+  - kind: co_change
+    when: struct_field_changed
+    targets: [framework/uihost/strict.go]
+    why: Axe coverage manifest JSON field changes must update uihost strict-mode reader in the same commit.
 invariants:
   - id: record-merges-and-dedupes
     rule: Record adds a scheme to a page's list once and keeps the list sorted, leaving every other page in the manifest.
