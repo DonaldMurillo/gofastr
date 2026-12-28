@@ -25,6 +25,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+## [0.104.0] - 2026-12-28
+
 ### Added
 
 - **People can approve an agent to act for them.** `auth.AgentPlugin` serves
