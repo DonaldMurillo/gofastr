@@ -1,6 +1,8 @@
 package primitives
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -175,6 +177,38 @@ invariants:
 	edits = DiffRules("primitives/store/primitive.yml", []byte(withoutWhere), []byte(before))
 	if !slices.ContainsFunc(edits, func(e RuleEdit) bool { return e.Kind == "invariant" && e.Change == "edited" }) {
 		t.Fatalf("expected edited invariant when narrowing judge with a new where selector, got %+v", edits)
+	}
+}
+
+func TestWhereSelectorKeepsTheQuestionForADeletedFile(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, NeutralConfigFile, "strict: false\n")
+	write(t, root, "go.mod", "module example.test/ob\n")
+	write(t, root, "pkg/store/guard.go", "package store\n\nfunc guard() { kindName() }\n")
+	write(t, root, "primitives/store/primitive.yml", `primitive: store
+summary: Keeps rows.
+code:
+  - pkg/store/
+invariants:
+  - id: guard-is-called
+    rule: Names are kind.
+    where: "kindName"
+    judge: Does this change drop the guard?
+`)
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("load: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+	if got := c.Checks([]string{"pkg/store/guard.go"}); len(got) != 1 || len(got[0].Sites) != 1 {
+		t.Fatalf("present file: %+v, want one question with one site", got)
+	}
+	if err := os.Remove(filepath.Join(root, "pkg/store/guard.go")); err != nil {
+		t.Fatal(err)
+	}
+	got := c.Checks([]string{"pkg/store/guard.go"})
+	if len(got) != 1 || !slices.Equal(got[0].Files, []string{"pkg/store/guard.go"}) || len(got[0].Sites) != 0 {
+		t.Fatalf("deleted file: %+v, want the question for the file with no site", got)
 	}
 }
 

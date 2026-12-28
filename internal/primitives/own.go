@@ -122,7 +122,7 @@ type Check struct {
 // Checks lists the judge questions that apply to the changed files:
 // one per invariant on each file's owner chain or whose applies covers
 // the file, with its files grouped. When an invariant sets where, only
-// files with at least one matching site are included.
+// files with a matching site, or that cannot be read, are included.
 func (c *Registry) Checks(changed []string) []Check {
 	index := map[string]int{}
 	var out []Check
@@ -145,8 +145,9 @@ func (c *Registry) addCheckSite(ownerID string, inv Invariant, file string, inde
 	}
 	var sites []MatchedSite
 	if inv.Where != "" {
-		sites = c.matchWhereSites(file, inv.Where)
-		if len(sites) == 0 {
+		var read bool
+		sites, read = c.matchWhereSites(file, inv.Where)
+		if read && len(sites) == 0 {
 			return
 		}
 	}
@@ -161,14 +162,16 @@ func (c *Registry) addCheckSite(ownerID string, inv Invariant, file string, inde
 	(*out)[i].Sites = append((*out)[i].Sites, sites...)
 }
 
-func (c *Registry) matchWhereSites(file, pattern string) []MatchedSite {
+// matchWhereSites reports read=false when pattern could not be tried on
+// file, as for a file the change deletes.
+func (c *Registry) matchWhereSites(file, pattern string) (sites []MatchedSite, read bool) {
 	re, err := regexp.Compile(pattern)
 	if err != nil || c.fsys == nil {
-		return nil
+		return nil, false
 	}
 	src, err := fs.ReadFile(c.fsys, file)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	scan := src
 	var spans []FuncSpan
@@ -180,7 +183,6 @@ func (c *Registry) matchWhereSites(file, pattern string) []MatchedSite {
 	}
 	origLines := strings.Split(string(src), "\n")
 	scanLines := strings.Split(string(scan), "\n")
-	var out []MatchedSite
 	for idx, line := range scanLines {
 		if !re.MatchString(strings.TrimSuffix(line, "\r")) {
 			continue
@@ -190,14 +192,14 @@ func (c *Registry) matchWhereSites(file, pattern string) []MatchedSite {
 		if idx < len(origLines) {
 			snippet = strings.TrimSpace(origLines[idx])
 		}
-		out = append(out, MatchedSite{
+		sites = append(sites, MatchedSite{
 			File:    file,
 			Line:    lineNo,
 			Func:    enclosingSpanAt(spans, lineNo),
 			Snippet: snippet,
 		})
 	}
-	return out
+	return sites, true
 }
 
 func blankGoComments(file string, src []byte) []byte {

@@ -792,10 +792,10 @@ func headerContinuesNextLine(structLines []string, i int, stopChar byte) bool {
 	if next == "" || looksLikeNewDecl(next) {
 		return false
 	}
-	if stopChar == '{' && (strings.HasPrefix(next, "->") || strings.HasPrefix(next, "where ") || next == "where" || strings.HasPrefix(next, "{") || strings.HasPrefix(next, "|") || strings.HasPrefix(next, "&")) {
+	if stopChar == '{' && (strings.HasPrefix(next, "->") || strings.HasPrefix(next, "where ") || next == "where" || strings.HasPrefix(next, "{") || strings.HasPrefix(next, "|") || strings.HasPrefix(next, "&") || strings.HasPrefix(next, ">")) {
 		return true
 	}
-	for _, suf := range []string{"->", "=>", "where", ",", "|", "&", ":"} {
+	for _, suf := range []string{"->", "=>", "where", ",", "|", "&", ":", "=", "<"} {
 		if strings.HasSuffix(cur, suf) {
 			return true
 		}
@@ -1037,6 +1037,9 @@ var (
 	reJSStaticBlock        = regexp.MustCompile(`^\s*static\s*\{`)
 	reJSClassProp          = regexp.MustCompile(`^\s*(?:(?:public|protected|private|readonly|static|declare|override|abstract|accessor)\s+)*(` + jsMemberNamePat + `)\s*[?!]?\s*(?::|=|;|$)`)
 	reJSType               = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:interface|type)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
+	reJSInterface          = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?interface\s`)
+	reJSTypeUnfinished     = regexp.MustCompile(`(?:[=|&?:]|=>|\b(?:type|extends|keyof|typeof|readonly|infer|unique|asserts|is|new|abstract))\s*$`)
+	reJSTypeGoesOn         = regexp.MustCompile(`^(?:[=|&?:.]|extends\b|is\b)`)
 	reJSEnum               = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:const\s+)?enum\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
 	reJSNamespace          = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:namespace|module)\s+([A-Za-z_$][A-Za-z0-9_$.]*)\b`)
 	reJSDeclare            = regexp.MustCompile(`^\s*(?:export\s+)?declare\b`)
@@ -1204,11 +1207,17 @@ func jsSpanName(line, curClass string) string {
 }
 
 func jsClassMethodName(line string) string {
-	nm := jsMatchMethodHead(reJSMethodHead, line)
-	if nm == "" || slices.Contains(jsMethodSkip, nm) {
+	nm := jsMemberMethodName(line)
+	if slices.Contains(jsMethodSkip, nm) {
 		return ""
 	}
 	return nm
+}
+
+// jsMemberMethodName names the method a class or object member starts, which
+// may be a reserved word: `static for(x)`.
+func jsMemberMethodName(line string) string {
+	return jsMatchMethodHead(reJSMethodHead, line)
 }
 
 func jsIsPrivateMethod(line string) bool {
@@ -1221,6 +1230,9 @@ func jsMatchMethodHead(re *regexp.Regexp, line string) string {
 		return ""
 	}
 	rest := strings.TrimSpace(line[loc[1]:])
+	if strings.HasPrefix(rest, "?(") || strings.HasPrefix(rest, "?<") {
+		rest = rest[1:]
+	}
 	if strings.HasPrefix(rest, "<") {
 		after, closed := stripLeadingAngleGroupChecked(rest)
 		if !closed {
@@ -1245,7 +1257,7 @@ func (a jsAdapter) APISurface(trigger string, src []byte) (string, bool) {
 	case TriggerExportedAPI:
 		return jsExportedSurface(lines, structLines), true
 	case TriggerStructField:
-		return braceFieldsSurface(lines, structLines, reJSType, false), true
+		return jsTypeFieldsSurface(lines, structLines), true
 	default:
 		return "", false
 	}
@@ -1475,7 +1487,7 @@ func jsCJSObjectMember(lhs, rawM, structM string) (string, string) {
 		ident := strings.TrimSpace(structM[3:])
 		return lhs + "." + normalizeBlockLines([]string{rawM}), jsCJSIdentRoot(ident)
 	}
-	if jsClassMethodName(structM) != "" || jsClassMethodName(rawM) != "" {
+	if jsMatchesClassMethod(rawM, structM) {
 		var st jsHeaderState
 		chunk, bodyCol, _ := scanJSHeaderLine(rawM, structM, &st)
 		if bodyCol >= 0 && !jsClassMethodHasExplicitReturn(structM[:bodyCol]) {
@@ -2490,18 +2502,81 @@ func isJSIdent(s string) bool {
 }
 
 func collectTypeSurface(lines, structLines []string, start int) (string, int, bool) {
-	if strings.Contains(structLines[start], "{") {
-		end := braceBlockEnd(structLines, start)
+	if reJSType.MatchString(structLines[start]) {
+		end, _ := jsTypeSpan(structLines, start)
 		return normalizeBlockLines(lines[start:end]), end, true
-	}
-	if strings.Contains(structLines[start], "=") && !strings.HasSuffix(strings.TrimSpace(structLines[start]), "=") {
-		return "", 0, false
 	}
 	if openIdx, ok := findBraceOpen(structLines, start); ok {
 		end := braceBlockEnd(structLines, openIdx)
 		return normalizeBlockLines(lines[start:end]), end, true
 	}
 	return "", 0, false
+}
+
+// jsTypeSpan scans the interface or type alias whose head is on line start and
+// returns the line after its last and the braces open at its top level, as
+// {line, column}.
+func jsTypeSpan(structLines []string, start int) (end int, opens [][2]int) {
+	scan := jsTypeScan{alias: !reJSInterface.MatchString(structLines[start])}
+	for i := start; i < len(structLines); i++ {
+		if scan.line(structLines[i], i) || scan.depth == 0 && !jsTypeContinues(structLines, i, scan.alias) {
+			return i + 1, scan.opens
+		}
+	}
+	return len(structLines), scan.opens
+}
+
+type jsTypeScan struct {
+	alias bool
+	depth int
+	opens [][2]int
+}
+
+// line reads one line and reports whether the declaration ends on it.
+func (s *jsTypeScan) line(line string, at int) bool {
+	for j := 0; j < len(line); j++ {
+		if line[j] == '{' && s.depth == 0 {
+			s.opens = append(s.opens, [2]int{at, j})
+		}
+		s.depth += jsTypeBracket(line, j)
+		if s.depth < 0 {
+			return true
+		}
+		if s.depth == 0 && (line[j] == ';' || line[j] == '}' && !s.alias) {
+			return true
+		}
+	}
+	return false
+}
+
+// jsTypeBracket is +1 where line[j] opens a bracket and -1 where it closes one.
+// In a type, every < and > but the one in => is a bracket.
+func jsTypeBracket(line string, j int) int {
+	switch line[j] {
+	case '{', '(', '[', '<':
+		return 1
+	case '}', ')', ']':
+		return -1
+	case '>':
+		if j == 0 || line[j-1] != '=' {
+			return -1
+		}
+	}
+	return 0
+}
+
+func jsTypeContinues(structLines []string, i int, alias bool) bool {
+	next := ""
+	for j := i + 1; j < len(structLines) && next == ""; j++ {
+		next = strings.TrimSpace(structLines[j])
+	}
+	if next == "" {
+		return false
+	}
+	if !alias {
+		return !looksLikeNewDecl(next)
+	}
+	return reJSTypeUnfinished.MatchString(structLines[i]) || reJSTypeGoesOn.MatchString(next)
 }
 
 func collectStatementUntilSemiOrClose(lines, structLines []string, start int) (string, int) {
@@ -2679,7 +2754,7 @@ func skipJSSpaceAndSemi(s string, pos int) int {
 }
 
 func jsMatchesClassMethod(raw, structural string) bool {
-	return jsClassMethodName(structural) != "" || jsClassMethodName(raw) != ""
+	return jsMemberMethodName(structural) != "" || jsMemberMethodName(raw) != ""
 }
 
 func jsMatchesClassProp(raw, structural string) bool {
@@ -2976,7 +3051,7 @@ func jsClassMemberSurface(lines, structLines []string, j int, className string) 
 	if jsMatchesClassMethod(rawLine, sline) || jsIsPrivateMethod(sline) {
 		return jsClassCallableSurface(lines, structLines, j, className)
 	}
-	if strings.HasPrefix(strings.TrimSpace(sline), "static") && strings.Contains(sline, "{") {
+	if reJSStaticBlock.MatchString(sline) {
 		bodyEnd, closeCol := braceBlockEndPosAt(structLines, j, strings.IndexByte(sline, '{'))
 		return "", max(j, bodyEnd-1), jsNextColAfterBrace(closeCol)
 	}
@@ -3097,11 +3172,11 @@ func jsIsConstructorOrSetter(structHead string) bool {
 }
 
 type jsHeadDepth struct {
-	paren          int
-	bracket        int
-	angle          int
-	brace          int
-	lastParamClose int
+	paren      int
+	bracket    int
+	angle      int
+	brace      int
+	paramClose int
 }
 
 func (d *jsHeadDepth) atTop() bool {
@@ -3117,8 +3192,8 @@ func (d *jsHeadDepth) step(s string, i int) {
 	case '(':
 		d.paren++
 	case ')':
-		if d.paren == 1 && d.bracket == 0 && d.angle == 0 && d.brace == 0 {
-			d.lastParamClose = i
+		if d.paramClose < 0 && d.paren == 1 && d.bracket == 0 && d.angle == 0 && d.brace == 0 {
+			d.paramClose = i
 		}
 		d.paren = max(0, d.paren-1)
 	case '[':
@@ -3141,7 +3216,7 @@ func (d *jsHeadDepth) step(s string, i int) {
 }
 
 func jsFuncHeadHasReturnType(structHead string) bool {
-	d := jsHeadDepth{lastParamClose: -1}
+	d := jsHeadDepth{paramClose: -1}
 	stop := len(structHead)
 	for i := 0; i < len(structHead); i++ {
 		if d.atTop() && isJSArrowAt(structHead, i, len(structHead)) {
@@ -3150,10 +3225,10 @@ func jsFuncHeadHasReturnType(structHead string) bool {
 		}
 		d.step(structHead, i)
 	}
-	if d.lastParamClose < 0 || d.lastParamClose >= stop {
+	if d.paramClose < 0 || d.paramClose >= stop {
 		return false
 	}
-	return strings.HasPrefix(strings.TrimSpace(structHead[d.lastParamClose+1:stop]), ":")
+	return strings.HasPrefix(strings.TrimSpace(structHead[d.paramClose+1:stop]), ":")
 }
 
 func jsClassPropStopsBefore(cur, next string) bool {
@@ -3280,11 +3355,10 @@ func (a pyAdapter) FuncSpans(_ string, src []byte) []FuncSpan {
 	structLines := splitLines(blankPythonStructure(src))
 	var out []FuncSpan
 	curClass := ""
-	classIndent := -1
+	classIndent, classEnd := -1, 0
 	for i := 0; i < len(lines); i++ {
 		line := structLines[i]
-		indent := leadingSpaces(line)
-		if strings.TrimSpace(line) != "" && indent <= classIndent {
+		if i >= classEnd {
 			curClass = ""
 			classIndent = -1
 		}
@@ -3292,6 +3366,7 @@ func (a pyAdapter) FuncSpans(_ string, src []byte) []FuncSpan {
 			curClass = m[2]
 			classIndent = len(m[1])
 			_, headerEnd, end := pyHeaderAndEnd(lines, structLines, i, classIndent)
+			classEnd = end
 			out = append(out, FuncSpan{Name: curClass, Start: i + 1, End: end})
 			i = headerEnd
 			continue
@@ -4798,16 +4873,58 @@ func leadingSpaces(line string) int {
 
 func pyBlockEnd(structLines []string, startIdx, baseIndent int) int {
 	last := startIdx + 1
+	var open pyOpen
+	open.scan(structLines[startIdx])
 	for i := startIdx + 1; i < len(structLines); i++ {
+		continues := open.quote != "" || open.depth > 0
+		open.scan(structLines[i])
 		if strings.TrimSpace(structLines[i]) == "" {
 			continue
 		}
-		if leadingSpaces(structLines[i]) <= baseIndent {
+		if !continues && leadingSpaces(structLines[i]) <= baseIndent {
 			break
 		}
 		last = i + 1
 	}
 	return last
+}
+
+// pyOpen is what is still open where a line of blankPythonStructure text ends:
+// a line that starts inside a bracket or a triple-quoted string has no indent.
+type pyOpen struct {
+	depth int
+	quote string
+}
+
+func (o *pyOpen) scan(line string) {
+	for j := 0; j < len(line); {
+		if o.quote != "" {
+			at := strings.Index(line[j:], o.quote)
+			if at < 0 {
+				return
+			}
+			j += at + len(o.quote)
+			o.quote = ""
+			continue
+		}
+		switch ch := line[j]; ch {
+		case '(', '[', '{':
+			o.depth++
+		case ')', ']', '}':
+			o.depth = max(0, o.depth-1)
+		case '"', '\'':
+			o.quote = string(ch)
+			if triple := strings.Repeat(o.quote, 3); strings.HasPrefix(line[j:], triple) {
+				o.quote = triple
+			}
+			j += len(o.quote)
+			continue
+		}
+		j++
+	}
+	if len(o.quote) == 1 {
+		o.quote = ""
+	}
 }
 
 var (
@@ -4984,7 +5101,7 @@ func (a rustAdapter) APISurface(trigger string, src []byte) (string, bool) {
 	case TriggerExportedAPI:
 		return rustExportedSurface(lines, structLines), true
 	case TriggerStructField:
-		return braceFieldsSurface(lines, structLines, reRsFieldBlock, true), true
+		return rustFieldsSurface(lines, structLines), true
 	default:
 		return "", false
 	}
@@ -6379,18 +6496,35 @@ func isSpaceByte(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\r' || c == '\n'
 }
 
-func braceFieldsSurface(lines, structLines []string, headRe *regexp.Regexp, allowTuple bool) string {
-	mode := apiSpaceJS
-	if allowTuple {
-		mode = apiSpaceRust
-	}
+// jsTypeFieldsSurface lists the fields of every interface and type alias.
+func jsTypeFieldsSurface(lines, structLines []string) string {
 	var out []string
 	for i := 0; i < len(lines); i++ {
-		m := headRe.FindStringSubmatch(structLines[i])
+		m := reJSType.FindStringSubmatch(structLines[i])
 		if m == nil {
 			continue
 		}
-		if allowTuple && strings.Contains(structLines[i], "(") && !strings.Contains(structLines[i], "{") {
+		end, opens := jsTypeSpan(structLines, i)
+		for _, open := range opens {
+			endLine, endCol := braceBlockEndPosAt(structLines, open[0], open[1])
+			if entries := extractBraceFieldEntries(m[1], lines, open[0], open[1], endLine, endCol, apiSpaceJS); len(entries) > 0 {
+				out = append(out, strings.Join(entries, "\n"))
+			}
+		}
+		i = max(i, end-1)
+	}
+	slices.Sort(out)
+	return strings.Join(out, "\n")
+}
+
+func rustFieldsSurface(lines, structLines []string) string {
+	var out []string
+	for i := 0; i < len(lines); i++ {
+		m := reRsFieldBlock.FindStringSubmatch(structLines[i])
+		if m == nil {
+			continue
+		}
+		if strings.Contains(structLines[i], "(") && !strings.Contains(structLines[i], "{") {
 			header, endIdx := collectSigHeader(lines, structLines, i, ';')
 			out = append(out, m[1]+"."+header)
 			i = endIdx
@@ -6405,7 +6539,7 @@ func braceFieldsSurface(lines, structLines []string, headRe *regexp.Regexp, allo
 		}
 		openCol := strings.IndexByte(structLines[openIdx], '{')
 		end, closeCol := braceBlockEndPosAt(structLines, openIdx, openCol)
-		if entries := extractBraceFieldEntries(m[1], lines, openIdx, openCol, end, closeCol, mode); len(entries) > 0 {
+		if entries := extractBraceFieldEntries(m[1], lines, openIdx, openCol, end, closeCol, apiSpaceRust); len(entries) > 0 {
 			out = append(out, strings.Join(entries, "\n"))
 		}
 		i = end - 1
