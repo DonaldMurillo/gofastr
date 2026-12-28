@@ -18,6 +18,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/internal/shellword"
 	"github.com/DonaldMurillo/gofastr/internal/fileperm"
+	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
 
 // Decision is what the engine does with a tool call.
@@ -361,7 +362,7 @@ func ArgvSummary(toolName string, args []byte) string {
 
 func decodeArgs[T any](args []byte) T {
 	var a, none T
-	if json.Unmarshal(args, &a) != nil {
+	if jsonexact.Unmarshal(args, &a) != nil {
 		return none
 	}
 	return a

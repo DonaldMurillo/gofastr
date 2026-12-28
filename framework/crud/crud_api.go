@@ -87,7 +87,7 @@ func inProcess(r *http.Request) bool {
 	return v
 }
 
-func (ch *CrudHandler) runInProcessWrite(ctx context.Context, method string, body map[string]any, eventType string, run writeRunner, writeFn func(ctx context.Context, ch *CrudHandler, req *http.Request) (map[string]any, error)) (map[string]any, error) {
+func (ch *CrudHandler) runInProcessWrite(ctx context.Context, method string, body map[string]any, eventType string, mayStandAlone bool, writeFn func(ctx context.Context, ch *CrudHandler, req *http.Request) (map[string]any, error)) (map[string]any, error) {
 	ctx = withEventStamps(ctx)
 	if err := ch.checkInProcessScope(ctx); err != nil {
 		return nil, err
@@ -97,7 +97,7 @@ func (ch *CrudHandler) runInProcessWrite(ctx context.Context, method string, bod
 	}
 	req := syntheticRequest(ctx, method, "/")
 	var result, out map[string]any
-	err := run(ctx, body, func(ctx context.Context, ch *CrudHandler) error {
+	err := ch.runWrite(ctx, mayStandAlone, body, func(ctx context.Context, ch *CrudHandler) error {
 		res, err := writeFn(ctx, ch, req)
 		if err != nil {
 			return err
@@ -171,11 +171,7 @@ func (ch *CrudHandler) CreateOne(ctx context.Context, body map[string]any) (map[
 }
 
 func (ch *CrudHandler) createOne(ctx context.Context, body map[string]any, given map[string]string) (map[string]any, error) {
-	run := ch.runCreate
-	if given != nil {
-		run = ch.runInTx
-	}
-	return ch.runInProcessWrite(ctx, http.MethodPost, body, event.EntityCreated, run, func(ctx context.Context, ch *CrudHandler, req *http.Request) (map[string]any, error) {
+	return ch.runInProcessWrite(ctx, http.MethodPost, body, event.EntityCreated, given == nil, func(ctx context.Context, ch *CrudHandler, req *http.Request) (map[string]any, error) {
 		return ch.doCreate(context.WithValue(ctx, givenKeyKey{}, given), req, body)
 	})
 }
@@ -184,7 +180,7 @@ func (ch *CrudHandler) createOne(ctx context.Context, body map[string]any, given
 // as CreateOne does. The owner and tenant columns are never written from
 // body.
 func (ch *CrudHandler) UpdateOne(ctx context.Context, id string, body map[string]any) (map[string]any, error) {
-	return ch.runInProcessWrite(ctx, http.MethodPut, body, event.EntityUpdated, ch.runInTx, func(ctx context.Context, ch *CrudHandler, req *http.Request) (map[string]any, error) {
+	return ch.runInProcessWrite(ctx, http.MethodPut, body, event.EntityUpdated, false, func(ctx context.Context, ch *CrudHandler, req *http.Request) (map[string]any, error) {
 		return ch.doUpdate(ctx, req, id, body)
 	})
 }
