@@ -13,7 +13,10 @@ import (
 )
 
 // Source is the ToolSource of the built-in tools.
-type Source struct{ EnabledPacks []string }
+type Source struct {
+	// EnabledPacks limits the tools to these packs (see PackTools); empty exposes every built-in.
+	EnabledPacks []string
+}
 
 func (Source) Name() string { return "builtin" }
 

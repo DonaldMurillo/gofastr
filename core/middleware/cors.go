@@ -14,8 +14,18 @@ import (
 
 // CORSConfig holds configuration for the CORS middleware.
 type CORSConfig struct {
-	AllowedOrigins, AllowedMethods, AllowedHeaders []string
-	AllowAnyHeader, AllowAnyMethod                 bool
+
+	// AllowedOrigins lists the exact origins allowed, or "*" for all; empty denies every origin.
+	AllowedOrigins []string
+	// AllowedMethods defaults to GET, POST, PUT, DELETE, PATCH, OPTIONS.
+	AllowedMethods []string
+	// AllowedHeaders is the list of allowed request headers.
+	AllowedHeaders []string
+
+	// AllowAnyHeader answers an allowed origin's preflight with the well-formed header names it asked for, at most 64.
+	AllowAnyHeader bool
+	// AllowAnyMethod answers an allowed origin's preflight with the method token it asked for.
+	AllowAnyMethod bool
 }
 
 type corsPolicy struct {

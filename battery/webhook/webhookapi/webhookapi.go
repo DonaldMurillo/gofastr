@@ -50,7 +50,8 @@ const (
 // Request is what Config.Authorize is asked about.
 type Request struct {
 	Action Action
-	Scope  webhook.Scope
+	// Scope is the webhooks the request reaches: the caller's own, or with Tenant set and Owner empty, their tenant's.
+	Scope webhook.Scope
 }
 
 // Authorizer decides whether r may do req. It runs after the caller is
@@ -78,17 +79,33 @@ func AllowTokenScopes(read, write access.Permission) Authorizer {
 
 // Config configures the routes.
 type Config struct {
-	Manager             *webhook.Manager
-	Events              []Event
-	Prefix              string
-	MaxPerOwner         int
-	TenantRoutes        bool
-	TenantPrefix        string
-	TenantPermission    access.Permission
-	MaxPerTenant        int
-	Authorize           Authorizer
-	Middleware          []router.Middleware
-	AllowHTTP           bool
+	// Manager must be built with Options.Scoped.
+	Manager *webhook.Manager
+	// Events is the catalog: users may subscribe only to these names, exactly. Required.
+	Events []Event
+	// Prefix is where the routes mount; default "/webhooks".
+	Prefix string
+	// MaxPerOwner caps one user's webhooks in one tenant; default 10.
+	MaxPerOwner int
+	// TenantRoutes also mounts the same routes at TenantPrefix, for
+	// tenant-wide webhooks managed by callers holding TenantPermission.
+	TenantRoutes bool
+	// TenantPrefix is where the tenant routes mount; default "/tenant-webhooks".
+	TenantPrefix string
+	// TenantPermission gates the tenant routes; default "webhooks:manage_tenant".
+	TenantPermission access.Permission
+	// MaxPerTenant caps a tenant's tenant-wide webhooks; default 25.
+	MaxPerTenant int
+	// Authorize runs on every request; default SessionsOnly.
+	Authorize Authorizer
+	// Middleware wraps every route, outermost first (a rate limiter, say).
+	Middleware []router.Middleware
+	// AllowHTTP accepts http:// webhook URLs, for local development only; by default a user-entered URL must be https.
+	AllowHTTP bool
+	// SkipReauthorization lets New take a Manager built without
+	// webhook.Options.AuthorizeScoped. Without that hook a user's webhooks
+	// keep receiving after the user is suspended or demoted; set this only
+	// when nothing about a user can change after they create one.
 	SkipReauthorization bool
 }
 

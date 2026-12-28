@@ -73,7 +73,8 @@ type SupervisorConfig struct {
 	CircuitThreshold  int                // crashes in CircuitWindow to open circuit (default 5)
 	CircuitWindow     time.Duration      // circuit breaker window (default 60s)
 	Now               func() time.Time   // clock (default time.Now)
-	Logf              func(format string, args ...any)
+	// Logf receives diagnostic lines; nil discards them.
+	Logf func(format string, args ...any)
 }
 
 func defaultDur(dst *time.Duration, fallback time.Duration) {

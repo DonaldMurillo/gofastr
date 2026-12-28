@@ -19,10 +19,15 @@ import (
 
 // Host is one app's view of its entities; App.EntityUI implements it.
 type Host interface {
+	// Registry holds the app's entities.
 	Registry() entity.Registry
+	// Crud returns the entity's in-process CRUD handler, wired as the HTTP routes wire theirs.
 	Crud(e *entity.Entity) (*crud.CrudHandler, error)
+	// APIPath is the base of the entity's REST routes, false when it mounts none.
 	APIPath(e *entity.Entity) (string, bool)
+	// Translator is the app's catalog; nil when the app has none.
 	Translator() *i18n.Translator
+	// Audit reads audit rows; nil hides the Activity tab.
 	Audit() AuditReader
 }
 

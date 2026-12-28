@@ -221,15 +221,28 @@ const (
 // BulkStore keeps queued bulk runs and their ids. One runner at a time
 // holds a job's lease (Claim); Settle and Finish write only for it.
 type BulkStore interface {
+	// Create writes the job and its ids in one transaction, or returns the
+	// queued job with the same Key and writes nothing.
 	Create(ctx context.Context, job BulkJob, ids []string) (BulkJob, error)
+	// Enqueued records that the JobRunner accepted the job.
 	Enqueued(ctx context.Context, id string) error
+	// Job reads one job; an unknown id is an error.
 	Job(ctx context.Context, id string) (BulkJob, error)
+	// Claim gives or renews runner's lease until until; false when the job
+	// is not queued or another lease is live at now (expiry == now is expired).
 	Claim(ctx context.Context, id, runner string, now, until time.Time) (bool, error)
+	// Pending returns up to limit ids not yet settled, in a stable order.
 	Pending(ctx context.Context, id string, limit int) ([]string, error)
+	// Settle records each id's outcome for the lease holder, else ErrBulkLeaseLost; a settled id leaves Pending.
 	Settle(ctx context.Context, id, runner string, outcomes map[string]string) error
+	// Tally counts the job's settled ids by outcome across every Settle.
 	Tally(ctx context.Context, id string) (map[string]int, error)
+	// Finish sets the final status, keeps the tally and deletes the ids,
+	// for the lease holder only (else ErrBulkLeaseLost).
 	Finish(ctx context.Context, id, runner, status string, at time.Time) error
+	// Unenqueued lists queued jobs created before before that are unmarked or whose lease expired.
 	Unenqueued(ctx context.Context, before time.Time) ([]BulkJob, error)
+	// Prune deletes jobs finished before before and reports how many.
 	Prune(ctx context.Context, before time.Time) (int, error)
 }
 
@@ -243,7 +256,9 @@ var (
 // BulkHost is what a Host implements to back bulk actions: the snapshot
 // store and the audit rows. Without it runs stay in the request, unaudited.
 type BulkHost interface {
+	// BulkStore returns the snapshot store, nil when the host keeps none.
 	BulkStore() BulkStore
+	// AuditEvent writes one audit row, or nothing when there is no audit log.
 	AuditEvent(ctx context.Context, entity, op, recordID string, detail map[string]any) error
 }
 

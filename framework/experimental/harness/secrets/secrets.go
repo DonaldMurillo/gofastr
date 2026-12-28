@@ -20,6 +20,7 @@ import (
 
 // ApprovalsFile is the name of the file, in the harness config directory, that remembers approved repositories and keys.
 const (
+	// ApprovalsFile is the name of the file, in the harness config directory, that remembers approved repositories and keys.
 	ApprovalsFile       = "repo-secrets.json"
 	maxSecretsFileBytes = 1 << 20
 )
@@ -63,6 +64,8 @@ func LoadRepo() (string, error) {
 	}
 	return LoadFrom(start)
 }
+
+// LoadFrom walks up from dir to the repository root for .harness-secrets/env, loads it, and returns its path, or "" when there is none.
 func LoadFrom(dir string) (string, error) {
 	_, path, pending, found, err := findAndReadPending(dir)
 	if !found || err != nil {
@@ -70,6 +73,9 @@ func LoadFrom(dir string) (string, error) {
 	}
 	return path, apply(pending)
 }
+
+// LoadWithConsent sets the keys .harness-secrets/env above dir would supply only when an approval in approvalsPath covers them,
+// allow is true, or ask approves (and is remembered); otherwise it returns ErrRefused.
 func LoadWithConsent(dir, approvalsPath string, allow bool, ask Ask) (Result, error) {
 	repoDir, path, pending, found, err := findAndReadPending(dir)
 	if !found || err != nil || len(pending) == 0 {

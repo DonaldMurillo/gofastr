@@ -18,9 +18,16 @@ import (
 
 // Watch is a list view whose rows need someone, previewed in the dashboard's Needs attention panel.
 type Watch struct {
-	Entity, View string
-	Columns      []string
-	Rows         int
+
+	// Entity is an exposed entity's name.
+	Entity string
+	// View is a key of the entity's Display.Views.
+	View string
+
+	// Columns replaces the entity's list columns in the preview; empty keeps them.
+	Columns []string
+	// Rows is how many rows the preview shows: 5 when zero, at most 20.
+	Rows int
 }
 
 const (

@@ -25,6 +25,7 @@ import (
 // Runner spawns a process module's child. It verifies the artifact digest before
 // exec and wires stdio; the supervisor does the handshake.
 type Runner interface {
+	// Start spawns the child. ctx bounds the spawn, not the child's lifetime.
 	Start(ctx context.Context, spec ChildSpec) (RunningChild, error)
 }
 
@@ -44,10 +45,15 @@ type ChildSpec struct {
 type RunningChild interface {
 	Codec() *moduleproto.Codec
 	Stderr() *moduleproto.RingSink
+	// Pid returns the child's pid, or -1 before it started.
 	Pid() int
+	// ProcessGroup returns the child's Unix process group id, or 0.
 	ProcessGroup() int
+	// CloseStdin closes the child's stdin. It is idempotent.
 	CloseStdin() error
+	// Kill sends SIGKILL to the child's process group, or the child. It does not wait.
 	Kill() error
+	// Wait reaps the child and kills what is left of its process group. It is safe to call concurrently.
 	Wait() error
 }
 
@@ -55,7 +61,8 @@ type RunningChild interface {
 // process group and scratch dir, but no confinement.
 type TrustedProcessRunner struct {
 	EnvAllowlist []string // empty uses DefaultChildEnvAllowlist
-	NewCodec     func(r io.Reader, w io.Writer, maxFrameBytes int) (*moduleproto.Codec, error)
+	// NewCodec builds the protocol codec; nil uses [moduleproto.NewCodec].
+	NewCodec func(r io.Reader, w io.Writer, maxFrameBytes int) (*moduleproto.Codec, error)
 }
 
 // DefaultChildEnvAllowlist returns a fresh copy of the host variables a child gets
