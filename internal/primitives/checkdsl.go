@@ -3200,6 +3200,7 @@ func (w *requireCallWalker) walkFuncLit(tgt localTarget, args []ast.Expr, captur
 	if swapped {
 		updated := w.env
 		w.env, w.fn = restoreClosureScope(tgt, prevEnv, updated), prevFn
+		applySwappedClosurePkgVars(w.env, w.recvResolver(), updated)
 	}
 	applyFuncLitParamOuts(w.env, w.recvResolver(), fl, args, paramOuts)
 }
@@ -3349,6 +3350,7 @@ func (w *requireCallWalker) bindRequireHelperEnv(decl *ast.FuncDecl, call *ast.C
 		bindFieldListVals(subEnv, decl.Type.Results, nil)
 	}
 	bindHelperParamAliases(subEnv, decl)
+	seedHelperPkgVars(subEnv, w.env)
 	if hasClosure && w.env != nil {
 		subEnv.caller = w.env.clone()
 	}
@@ -6484,6 +6486,7 @@ func (w *callOrderWalker) walkFuncLitSeen(tgt localTarget, args []ast.Expr, capt
 	if swapped {
 		updated := w.env
 		w.env, w.fn = restoreClosureScope(tgt, prevEnv, updated), prevFn
+		applySwappedClosurePkgVars(w.env, w.recvResolver(), updated)
 	}
 	applyFuncLitParamOuts(w.env, w.recvResolver(), fl, args, paramOuts)
 	if !sync {
@@ -6735,6 +6738,7 @@ func (w *callOrderWalker) bindHelperEnv(decl *ast.FuncDecl, call *ast.CallExpr, 
 		bindFieldListVals(env, decl.Type.Results, nil)
 	}
 	bindHelperParamAliases(env, decl)
+	seedHelperPkgVars(env, w.env)
 	if hasClosure && w.env != nil {
 		env.caller = w.env.clone()
 	}
@@ -7102,22 +7106,21 @@ func (r recvTypeResolver) lookupIndirectCallTargets(call *ast.CallExpr, evalComp
 		if targets, found := r.env.lookupBindings(fn.Name); found {
 			return targets, true
 		}
-		if targets := r.resolvePkgVarIterTargets(r.fn, fn.Name, nil); len(targets) > 0 {
-			return targets, true
-		}
+		targets := r.resolvePkgVarIterTargets(r.fn, fn.Name, nil)
+		return targets, len(targets) > 0
 	case *ast.SelectorExpr:
-		if targets := r.lookupSelectorCallTargets(fn); len(targets) > 0 {
-			return targets, true
-		}
+		targets := r.lookupSelectorCallTargets(fn)
+		return targets, len(targets) > 0
 	case *ast.CallExpr:
-		if targets := r.resolveCallReturnTargets(fn); len(targets) > 0 {
-			return targets, true
-		}
+		targets := r.resolveCallReturnTargets(fn)
+		return targets, len(targets) > 0
+	case *ast.StarExpr:
+		targets := concreteLocalTargets(r.evalCallableVal(fn.X).targets)
+		return targets, len(targets) > 0
 	case *ast.CompositeLit:
 		if evalComposite != nil {
-			if targets := evalComposite(fn); len(targets) > 0 {
-				return targets, true
-			}
+			targets := evalComposite(fn)
+			return targets, len(targets) > 0
 		}
 	}
 	return nil, false
@@ -7952,8 +7955,9 @@ func (e *localEnv) assign(name string, val localVal) {
 	if name == "" || name == "_" {
 		return
 	}
-	f := e.frameForAssign(name)
-	setFrameBinding(f, name, val)
+	fi := e.frameIdxForAssign(name)
+	setFrameBinding(&e.frames[fi], name, val)
+	e.propagatePtrDeref(fi, name, val)
 }
 
 func (e *localEnv) mergeAssign(name string, val localVal) {
@@ -7973,8 +7977,10 @@ func (e *localEnv) assignField(root, fieldPath string, val localVal) {
 	}
 	fi := e.frameIdxForAssign(root)
 	f := &e.frames[fi]
-	setFrameBinding(f, root+"."+fieldPath, val)
+	key := root + "." + fieldPath
+	setFrameBinding(f, key, val)
 	e.propagatePtrField(fi, root, fieldPath, val)
+	e.propagatePtrDeref(fi, key, val)
 }
 
 func (e *localEnv) mergeField(root, fieldPath string, val localVal) {
@@ -7996,6 +8002,8 @@ func assignLHSBinding(env *localEnv, res recvTypeResolver, lhs ast.Expr, val loc
 		return
 	}
 	switch x := lhs.(type) {
+	case *ast.ParenExpr:
+		assignLHSBinding(env, res, x.X, val, typ, isDef)
 	case *ast.Ident:
 		if x.Name == "_" {
 			return
@@ -8016,6 +8024,38 @@ func assignLHSBinding(env *localEnv, res recvTypeResolver, lhs ast.Expr, val loc
 		}
 	case *ast.IndexExpr:
 		assignIndexedLHSBinding(env, res, x, val)
+	case *ast.StarExpr:
+		assignDerefLHSBinding(env, res, x.X, val)
+	}
+}
+
+func assignDerefLHSBinding(env *localEnv, res recvTypeResolver, base ast.Expr, val localVal) {
+	if env == nil || base == nil {
+		return
+	}
+	switch x := unwrapCallFun(base).(type) {
+	case *ast.Ident:
+		if x.Name == "_" {
+			return
+		}
+		fi := env.frameIdxForAssign(x.Name)
+		cur := readFrameBinding(&env.frames[fi], x.Name)
+		setFrameBinding(&env.frames[fi], x.Name, mergeLocalVal(cur, clearLocalValAliasKeys(val)))
+		env.propagatePtrDeref(fi, x.Name, val)
+	case *ast.SelectorExpr:
+		if root, fieldPath, _, ok := selectorFieldPath(x); ok && root != "_" {
+			fi := env.frameIdxForAssign(root)
+			key := root + "." + fieldPath
+			cur := readFrameBinding(&env.frames[fi], key)
+			setFrameBinding(&env.frames[fi], key, mergeLocalVal(cur, clearLocalValAliasKeys(val)))
+			env.propagatePtrDeref(fi, key, val)
+		}
+	case *ast.UnaryExpr:
+		if x.Op == token.AND {
+			assignLHSBinding(env, res, x.X, val, "", false)
+		}
+	case *ast.StarExpr:
+		assignDerefLHSBinding(env, res, x.X, val)
 	}
 }
 
@@ -8426,12 +8466,12 @@ func (e *localEnv) aliasKeySet(fi int, key string, ptrOnly bool) map[string]bool
 	return keys
 }
 
-func (e *localEnv) frameMatchingAliasKeys(fi int, keys map[string]bool, ptrOnly bool) []string {
+func (e *localEnv) frameMatchingAliasKeys(fi int, keys map[string]bool, ptrOnly, allowFields bool) []string {
 	f := &e.frames[fi]
 	seen := map[string]bool{}
 	var out []string
 	check := func(k string) {
-		if seen[k] || (ptrOnly && strings.Contains(k, ".")) {
+		if seen[k] || (!allowFields && strings.Contains(k, ".")) {
 			return
 		}
 		seen[k] = true
@@ -8456,10 +8496,18 @@ func (e *localEnv) frameMatchingAliasKeys(fi int, keys map[string]bool, ptrOnly 
 }
 
 func (e *localEnv) propagateToAliases(fi int, key string, val localVal) {
-	keys := e.aliasKeySet(fi, key, false)
+	e.propagateMatchingAliases(fi, key, val, false, "pkg:")
+}
+
+func (e *localEnv) propagatePtrDeref(fi int, key string, val localVal) {
+	e.propagateMatchingAliases(fi, key, val, true, "ptr:pkg:")
+}
+
+func (e *localEnv) propagateMatchingAliases(fi int, key string, val localVal, ptrOnly bool, pkgPrefix string) {
+	keys := e.aliasKeySet(fi, key, ptrOnly)
 	prop := clearLocalValAliasKeys(val)
 	for j := range e.frames {
-		for _, k := range e.frameMatchingAliasKeys(j, keys, false) {
+		for _, k := range e.frameMatchingAliasKeys(j, keys, ptrOnly, true) {
 			if j == fi && k == key {
 				continue
 			}
@@ -8468,7 +8516,7 @@ func (e *localEnv) propagateToAliases(fi int, key string, val localVal) {
 		}
 	}
 	for ak := range keys {
-		pkgKey, ok := strings.CutPrefix(ak, "pkg:")
+		pkgKey, ok := strings.CutPrefix(ak, pkgPrefix)
 		if !ok || pkgKey == "" || (fi == 0 && pkgKey == key) {
 			continue
 		}
@@ -8484,7 +8532,7 @@ func (e *localEnv) propagatePtrField(fi int, root, fieldPath string, val localVa
 	keys := e.aliasKeySet(fi, root, true)
 	prop := clearLocalValAliasKeys(val)
 	for j := range e.frames {
-		for _, otherRoot := range e.frameMatchingAliasKeys(j, keys, true) {
+		for _, otherRoot := range e.frameMatchingAliasKeys(j, keys, true, false) {
 			if j == fi && otherRoot == root {
 				continue
 			}
@@ -8492,6 +8540,15 @@ func (e *localEnv) propagatePtrField(fi int, root, fieldPath string, val localVa
 			cur := readFrameBinding(&e.frames[j], dstKey)
 			setFrameBinding(&e.frames[j], dstKey, mergeLocalVal(cur, prop))
 		}
+	}
+	for ak := range keys {
+		pkgRoot, ok := strings.CutPrefix(ak, "ptr:pkg:")
+		if !ok || pkgRoot == "" || (fi == 0 && pkgRoot == root) {
+			continue
+		}
+		dstKey := pkgRoot + "." + fieldPath
+		cur := readFrameBinding(&e.frames[0], dstKey)
+		setFrameBinding(&e.frames[0], dstKey, mergeLocalVal(cur, prop))
 	}
 }
 
@@ -9810,6 +9867,7 @@ func (w *lockWalker) walkFuncLit(tgt localTarget, args []ast.Expr, captured *cal
 	if swapped {
 		updated := w.env
 		w.env, w.fn = restoreClosureScope(tgt, prevEnv, updated), prevFn
+		applySwappedClosurePkgVars(w.env, w.recvResolver(), updated)
 	}
 	applyFuncLitParamOuts(w.env, w.recvResolver(), fl, args, paramOuts)
 	return exit
@@ -11305,8 +11363,9 @@ func applyHelperCallerEnvs(base *localEnv, updated []*localEnv) *localEnv {
 const helperParamShadowPrefix = "\x00param:"
 
 type helperArgOuts struct {
-	recv   []localVal
-	params []localVal
+	recv    []localVal
+	params  []localVal
+	pkgVars map[string]localVal
 }
 
 func bindHelperParamAliases(env *localEnv, decl *ast.FuncDecl) {
@@ -11391,7 +11450,91 @@ func extractHelperArgOuts(env *localEnv, decl *ast.FuncDecl) helperArgOuts {
 	if decl.Type != nil {
 		out.params = extractFieldListOuts(f, decl.Type.Params)
 	}
+	out.pkgVars = extractFramePkgVars(f)
 	return out
+}
+
+func extractFramePkgVars(f *localFrame) map[string]localVal {
+	if f == nil {
+		return nil
+	}
+	var out map[string]localVal
+	add := func(k string) {
+		if strings.HasPrefix(k, helperParamShadowPrefix) {
+			return
+		}
+		root, _, _ := strings.Cut(k, ".")
+		if f.declared[root] {
+			return
+		}
+		if _, seen := out[k]; seen {
+			return
+		}
+		v := localVal{
+			targets:     concreteLocalTargets(f.bindings[k]),
+			lockAliases: slices.Clone(f.lockAliases[k]),
+			tryLocks:    slices.Clone(f.tryVars[k]),
+		}
+		if isEmptyLocalVal(v) {
+			return
+		}
+		if out == nil {
+			out = map[string]localVal{}
+		}
+		out[k] = v
+	}
+	for k := range f.bindings {
+		add(k)
+	}
+	for k := range f.lockAliases {
+		add(k)
+	}
+	for k := range f.tryVars {
+		add(k)
+	}
+	return out
+}
+
+func seedHelperPkgVars(subEnv, callerEnv *localEnv) {
+	if subEnv == nil || callerEnv == nil || len(subEnv.frames) == 0 || len(callerEnv.frames) == 0 {
+		return
+	}
+	pkgVars := extractFramePkgVars(&callerEnv.frames[0])
+	if len(pkgVars) == 0 {
+		return
+	}
+	dst := &subEnv.frames[0]
+	for k, v := range pkgVars {
+		root, _, _ := strings.Cut(k, ".")
+		if dst.declared[root] {
+			continue
+		}
+		writeSingleFrameBinding(dst, k, v)
+	}
+}
+
+func applyHelperPkgVars(env *localEnv, res recvTypeResolver, pkgVars map[string]localVal) {
+	if env == nil || len(pkgVars) == 0 {
+		return
+	}
+	for k, v := range pkgVars {
+		root, fieldPath, hasDot := strings.Cut(k, ".")
+		if env.isDeclared(root) {
+			continue
+		}
+		if hasDot {
+			mergeSelectorFieldBinding(env, res, root, fieldPath, v)
+			continue
+		}
+		env.mergeAssign(k, v)
+	}
+}
+
+func applySwappedClosurePkgVars(env *localEnv, res recvTypeResolver, updated *localEnv) {
+	if env == nil || updated == nil || len(updated.frames) == 0 {
+		return
+	}
+	applyHelperPkgVars(env, res, extractFramePkgVars(&updated.frames[0]))
 }
 
 func extractFuncLitParamOuts(env *localEnv, fl *ast.FuncLit) []localVal {
@@ -11430,8 +11573,9 @@ func isEmptyLocalVal(v localVal) bool {
 }
 
 func applyHelperExitEnv(base *localEnv, res recvTypeResolver, helper *checkFuncInfo, call *ast.CallExpr, captured *callArgBindings, callerEnv *localEnv, outs helperArgOuts) *localEnv {
-	hasOuts := len(outs.recv) > 0 || len(outs.params) > 0
-	if callerEnv == nil && !hasOuts {
+	hasArgOuts := len(outs.recv) > 0 || len(outs.params) > 0
+	hasPkgOuts := len(outs.pkgVars) > 0
+	if callerEnv == nil && !hasArgOuts && !hasPkgOuts {
 		return nil
 	}
 	env := callerEnv.clone()
@@ -11442,7 +11586,8 @@ func applyHelperExitEnv(base *localEnv, res recvTypeResolver, helper *checkFuncI
 			env = newLocalEnv()
 		}
 	}
-	if !hasOuts || helper == nil || helper.decl == nil || call == nil {
+	applyHelperPkgVars(env, res, outs.pkgVars)
+	if !hasArgOuts || helper == nil || helper.decl == nil || call == nil {
 		return env
 	}
 	recvExpr, argExprs := splitHelperRecvArgExprs(helper.decl, call, isMethodExprBinding(res, call, captured))
@@ -11829,6 +11974,7 @@ func (w *lockWalker) bindHelperEnv(decl *ast.FuncDecl, call *ast.CallExpr, captu
 		bindFieldListVals(env, decl.Type.Results, nil)
 	}
 	bindHelperParamAliases(env, decl)
+	seedHelperPkgVars(env, w.env)
 	if hasClosure && w.env != nil {
 		env.caller = w.env.clone()
 	}
