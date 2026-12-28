@@ -581,6 +581,7 @@ func printInitNextSteps(name string, noEntity bool) {
 	fmt.Printf("  %s:\n", cli.Bold("Next steps"))
 	cli.Printf("    cd %s\n", name)
 	fmt.Println("    go mod tidy          : Resolve dependencies")
+	fmt.Println("    gofastr verify       : Check tests, contracts and public pages")
 	fmt.Println("    gofastr dev          : Start development server with hot-reload")
 	if !noEntity {
 		fmt.Println("    Note: /api/posts needs a session by default. Register at /register,")
@@ -672,7 +673,14 @@ func main() {
 	site := app.NewApp("%[2]s").WithTheme(uitheme.Default())
 	site.Register("/", &HomeScreen{}, nil)
 
-	fwApp.Mount(uihost.New(site))
+	fwApp.Mount(uihost.New(site,
+		uihost.WithDescription("Welcome to %[2]s."),
+		uihost.WithSitemap(uihost.SitemapConfig{
+			BaseURL: getEnv("APP_BASE_URL", "http://localhost:8080"),
+			AutoCanonical: true, ExcludePaths: []string{"/login", "/register"},
+		}),
+		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/login", "/register", "/__gofastr/"}}),
+	))
 
 	addr, err := runtimeIsolation.Addr(getEnv("PORT", "localhost:8080"))
 	if err != nil {
@@ -830,7 +838,14 @@ func main() {
 	site.Register("/login", &LoginScreen{}, nil)
 	site.Register("/register", &RegisterScreen{}, nil)
 
-	fwApp.Mount(uihost.New(site))
+	fwApp.Mount(uihost.New(site,
+		uihost.WithDescription("Welcome to %[2]s."),
+		uihost.WithSitemap(uihost.SitemapConfig{
+			BaseURL: getEnv("APP_BASE_URL", "http://localhost:8080"),
+			AutoCanonical: true, ExcludePaths: []string{"/login", "/register"},
+		}),
+		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/login", "/register", "/__gofastr/"}}),
+	))
 
 	// Run migrations
 	migrator := migrate.New(db, migrate.WithTableName("_migrations"), migrate.WithDialect(%[6]s))
@@ -1333,6 +1348,7 @@ built in: no internet needed, always matches your installed version.
 
 ## Quick reference
 
+- ` + "`" + `gofastr verify` + "`" + `      : tests, contracts and public page checks in Chrome
 - ` + "`" + `gofastr dev` + "`" + `         : dev server with hot-reload
 - ` + "`" + `gofastr build` + "`" + `       : production binary
 - ` + "`" + `gofastr docs` + "`" + `         : browse/search framework docs
