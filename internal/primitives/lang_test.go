@@ -3295,3 +3295,67 @@ func TestJSMultilineClassSameLineMembers(t *testing.T) {
 		},
 	)
 }
+
+func TestPythonEnumMemberOrder(t *testing.T) {
+	py := PythonAdapter()
+	before := []byte("from enum import Enum, auto\n\nclass Mode(Enum):\n    FIRST = auto()\n    SECOND = auto()\n")
+	after := []byte("from enum import Enum, auto\n\nclass Mode(Enum):\n    SECOND = auto()\n    FIRST = auto()\n")
+	sBefore, ok := py.APISurface(TriggerExportedAPI, before)
+	sAfter, _ := py.APISurface(TriggerExportedAPI, after)
+	if !ok || sBefore == sAfter {
+		t.Fatalf("expected swapping Python Enum auto() members to change exported API surface:\nbefore=%q\nafter=%q", sBefore, sAfter)
+	}
+
+	base := []byte(`from enum import Enum as E, IntEnum, auto as next_val
+from typing import NamedTuple
+from custom import CustomEnum
+
+class Aliased(E):
+    ONE = next_val()
+    TWO = next_val()
+
+class Custom(CustomEnum):
+    LEFT = next_val()
+    RIGHT = next_val()
+
+class Inline(IntEnum): A = next_val(); B = next_val()
+
+class WithUnderscore(E):
+    _INTERNAL = next_val()
+    PUBLIC = next_val()
+
+class Point(NamedTuple):
+    x: int
+    y: str
+
+class Container:
+    class Nested(E):
+        ALPHA = next_val()
+        BETA = next_val()
+
+class Plain:
+    port: int = 8080
+    host: str = "localhost"
+    _secret: str = "x"
+    def one(self) -> int:
+        return 1
+    def two(self) -> int:
+        return 2
+`)
+	assertAPISurfaceCases(t, py, base,
+		[]apiSurfaceCase{
+			{"aliased-enum-swap", "    ONE = next_val()\n    TWO = next_val()", "    TWO = next_val()\n    ONE = next_val()"},
+			{"custom-enum-swap", "    LEFT = next_val()\n    RIGHT = next_val()", "    RIGHT = next_val()\n    LEFT = next_val()"},
+			{"inline-enum-swap", "A = next_val(); B = next_val()", "B = next_val(); A = next_val()"},
+			{"underscore-enum-swap", "    _INTERNAL = next_val()\n    PUBLIC = next_val()", "    PUBLIC = next_val()\n    _INTERNAL = next_val()"},
+			{"namedtuple-field-swap", "    x: int\n    y: str", "    y: str\n    x: int"},
+			{"nested-enum-swap", "        ALPHA = next_val()\n        BETA = next_val()", "        BETA = next_val()\n        ALPHA = next_val()"},
+		},
+		[]apiSurfaceCase{
+			{"unrelated-class-reorder", "class Aliased(E):\n    ONE = next_val()\n    TWO = next_val()\n\nclass Custom(CustomEnum):\n    LEFT = next_val()\n    RIGHT = next_val()", "class Custom(CustomEnum):\n    LEFT = next_val()\n    RIGHT = next_val()\n\nclass Aliased(E):\n    ONE = next_val()\n    TWO = next_val()"},
+			{"plain-class-field-swap", "    port: int = 8080\n    host: str = \"localhost\"", "    host: str = \"localhost\"\n    port: int = 8080"},
+			{"method-reorder-only", "    def one(self) -> int:\n        return 1\n    def two(self) -> int:\n        return 2", "    def two(self) -> int:\n        return 2\n    def one(self) -> int:\n        return 1"},
+			{"non-enum-private-attr", `_secret: str = "x"`, `_secret: str = "y"`},
+		},
+	)
+}

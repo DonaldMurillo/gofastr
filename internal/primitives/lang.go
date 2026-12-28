@@ -3606,16 +3606,111 @@ func pyClassSurfaceItems(name, headerItem string, decs, bodyLines, structBody []
 		publicOnly:      true,
 		includeDefaults: true,
 		dataclassInit:   isPyDataclassWithInit(decs, structBody, aliases),
+		enumMembers:     isPyEnumClass(headerItem, aliases),
 		aliases:         aliases,
 	}
 	if opts.dataclassInit {
 		opts.initOrder = &initOrder
 	}
-	out = append(out, pyBodyFields(name, bodyLines, structBody, opts)...)
+	fields := pyBodyFields(name, bodyLines, structBody, opts)
+	out = append(out, fields...)
 	if len(initOrder) > 0 {
 		out = append(out, name+".__dataclass_init__("+strings.Join(initOrder, "; ")+")")
 	}
+	if len(fields) > 1 && (opts.enumMembers || isPyNamedTupleClass(headerItem, aliases) || pyFieldsUseAuto(fields, aliases)) {
+		out = append(out, name+".__ordered_fields__("+strings.Join(fields, "; ")+")")
+	}
 	return out
+}
+
+func pyClassHeaderBases(headerItem string) []string {
+	classLine := headerItem
+	if idx := strings.LastIndexByte(classLine, '\n'); idx >= 0 {
+		classLine = classLine[idx+1:]
+	}
+	open := strings.IndexByte(classLine, '(')
+	closeIdx := strings.LastIndexByte(classLine, ')')
+	if open < 0 || closeIdx <= open {
+		return nil
+	}
+	return splitTopLevelComma(classLine[open+1 : closeIdx])
+}
+
+func isPyEnumClass(headerItem string, aliases map[string]string) bool {
+	for _, rawBase := range pyClassHeaderBases(headerItem) {
+		base := strings.TrimSpace(rawBase)
+		if lhs, rhs, ok := strings.Cut(base, "="); ok {
+			if strings.TrimSpace(lhs) == "metaclass" && isPyEnumMetaName(strings.TrimSpace(rhs), aliases) {
+				return true
+			}
+			continue
+		}
+		if isPyEnumBaseName(base, aliases) {
+			return true
+		}
+	}
+	return false
+}
+
+func isPyNamedTupleClass(headerItem string, aliases map[string]string) bool {
+	for _, rawBase := range pyClassHeaderBases(headerItem) {
+		base := strings.TrimSpace(rawBase)
+		if strings.Contains(base, "=") {
+			continue
+		}
+		switch resolvePyDecoratorName(base, aliases) {
+		case "NamedTuple", "typing.NamedTuple":
+			return true
+		}
+	}
+	return false
+}
+
+func pyFieldsUseAuto(fields []string, aliases map[string]string) bool {
+	for _, field := range fields {
+		_, rhs, ok := strings.Cut(field, "=")
+		if !ok {
+			continue
+		}
+		if pyExprCallsAuto(rhs, aliases) {
+			return true
+		}
+	}
+	return false
+}
+
+func pyExprCallsAuto(rhs string, aliases map[string]string) bool {
+	for _, loc := range rePyDottedIdent.FindAllStringIndex(rhs, -1) {
+		end := loc[1]
+		for end < len(rhs) && isSpaceByte(rhs[end]) {
+			end++
+		}
+		if end >= len(rhs) || rhs[end] != '(' {
+			continue
+		}
+		switch resolvePyDecoratorName(rhs[loc[0]:loc[1]], aliases) {
+		case "auto", "enum.auto":
+			return true
+		}
+	}
+	return false
+}
+
+func isPyEnumBaseName(name string, aliases map[string]string) bool {
+	switch resolvePyDecoratorName(name, aliases) {
+	case "Enum", "IntEnum", "StrEnum", "Flag", "IntFlag", "ReprEnum",
+		"enum.Enum", "enum.IntEnum", "enum.StrEnum", "enum.Flag", "enum.IntFlag", "enum.ReprEnum":
+		return true
+	}
+	return false
+}
+
+func isPyEnumMetaName(name string, aliases map[string]string) bool {
+	switch resolvePyDecoratorName(name, aliases) {
+	case "EnumType", "EnumMeta", "enum.EnumType", "enum.EnumMeta":
+		return true
+	}
+	return false
 }
 
 func pyTopLevelVarSurface(lines, structLines []string, i int, localDecls map[string][]string, aliases map[string]string) ([]string, int) {
@@ -4095,6 +4190,7 @@ type pyFieldOpts struct {
 	publicOnly      bool
 	includeDefaults bool
 	dataclassInit   bool
+	enumMembers     bool
 	aliases         map[string]string
 	initOrder       *[]string
 }
@@ -4156,6 +4252,12 @@ func pyBodyFieldEntry(className string, bodyLines, structBody []string, i int, t
 			stmt, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
 			return className + "." + stmt, endIdx
 		}
+		if opts.enumMembers {
+			if m := rePyPrivVar.FindStringSubmatch(trimmed); m != nil && !strings.HasSuffix(m[1], "_") {
+				stmt, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
+				return className + "." + stmt, endIdx
+			}
+		}
 	}
 	return "", i
 }
@@ -4163,12 +4265,16 @@ func pyBodyFieldEntry(className string, bodyLines, structBody []string, i int, t
 func pyAnnotatedFieldEntry(className string, bodyLines, structBody []string, i int, fm []string, opts pyFieldOpts) (string, int) {
 	if opts.publicOnly && strings.HasPrefix(fm[1], "_") {
 		stmt, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
-		if !isPyDataclassInitField(opts, stmt) {
+		isEnum := opts.enumMembers && !strings.HasSuffix(fm[1], "_") && strings.Contains(stmt, "=")
+		isDC := isPyDataclassInitField(opts, stmt)
+		if !isDC && !isEnum {
 			return "", endIdx
 		}
 		_, rest, _ := strings.Cut(stmt, ":")
 		fieldSig := fm[1] + ":" + normalizeAPISpace(rest, apiSpacePy)
-		recordPyDataclassInitField(opts, fieldSig)
+		if isDC {
+			recordPyDataclassInitField(opts, fieldSig)
+		}
 		return className + "." + fieldSig, endIdx
 	}
 	if opts.includeDefaults {
