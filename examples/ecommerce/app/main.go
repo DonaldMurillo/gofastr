@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=6f962477915732b6
+//gofastr:generated generator=app kind=scaffold version=dev sum=bd0d8415df78060f
 
 package main
 
@@ -128,7 +128,7 @@ func main() {
 		}
 		return nil
 	})
-	fwApp.Mount(uihost.New(site, uihost.WithCustomCSS(fontFaceCSS+appBaseCSS()), uihost.WithDescription("ShopFront: manage categories, products, orders, order_items, and reviews."), uihost.WithAppIcon(appIconPNG()), uihost.WithSitemap(uihost.SitemapConfig{BaseURL: appBaseURL()}), uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}), uihost.WithStrict()))
+	fwApp.Mount(uihost.New(site, uihost.WithCustomCSS(fontFaceCSS+appBaseCSS()), uihost.WithDescription("ShopFront: manage categories, products, orders, order_items, and reviews."), uihost.WithAppIcon(appIconPNG()), uihost.WithSitemap(uihost.SitemapConfig{BaseURL: appBaseURL(), AutoCanonical: true}), uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}), uihost.WithStrict()))
 	addr, err := runtimeIsolation.Addr(getEnv("PORT", "localhost:8080"))
 	if err != nil {
 		log.Fatal(err)

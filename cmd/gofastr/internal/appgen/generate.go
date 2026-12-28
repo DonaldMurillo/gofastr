@@ -1200,10 +1200,12 @@ func generateAppSpec(bp appspec.AppSpec, options GenerateOptions) {
 		cli.Info("Pinned %s %s in go.mod, matching this CLI.", project.GofastrModule, pin.version)
 	}
 	devCmd := "gofastr dev"
+	verifyCmd := "gofastr verify"
 	if outDir != "" && outDir != "." {
 		// output_dir app specs put the app in a subpackage: plain
 		// `gofastr dev` would watch/build a root with no main package.
 		devCmd = "gofastr dev --dir " + outDir
+		verifyCmd += " " + outDir
 	}
 	fmt.Println()
 	// The generated code imports itself by module path (<module>/entities), so
@@ -1233,6 +1235,7 @@ func generateAppSpec(bp appspec.AppSpec, options GenerateOptions) {
 		}
 		printFrameworkGetStep(project.InstalledFrameworkVersion())
 		fmt.Println("    go mod tidy          : the generated code pulls new imports")
+		cli.Printf("    %-20s : tests, contracts and public page checks\n", verifyCmd)
 		cli.Printf("    %-20s : dev server with hot-reload\n", devCmd)
 		return
 	}
@@ -1241,6 +1244,7 @@ func generateAppSpec(bp appspec.AppSpec, options GenerateOptions) {
 		printFrameworkGetStep("")
 	}
 	fmt.Println("    go mod tidy          : the generated code pulls new imports")
+	cli.Printf("    %-20s : tests, contracts and public page checks\n", verifyCmd)
 	cli.Printf("    %-20s : dev server with hot-reload\n", devCmd)
 }
 
