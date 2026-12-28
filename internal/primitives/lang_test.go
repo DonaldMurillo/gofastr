@@ -3677,3 +3677,47 @@ export type Mapped<T> = {
 		},
 	)
 }
+
+func TestPythonMultilineStructFieldAnnotations(t *testing.T) {
+	py := PythonAdapter()
+	before := []byte("class Options:\n    value: tuple[\n        int,\n        str,\n    ]\n")
+	after := []byte("class Options:\n    value: tuple[\n        float,\n        str,\n    ]\n")
+	sBefore, ok := py.APISurface(TriggerStructField, before)
+	sAfter, _ := py.APISurface(TriggerStructField, after)
+	if !ok || sBefore == sAfter || !strings.Contains(sBefore, "int") {
+		t.Fatalf("expected multiline Python field annotation change to alter TriggerStructField:\nbefore=%q\nafter=%q", sBefore, sAfter)
+	}
+
+	withDefaults := []byte(`from typing import Literal
+
+class Options:
+    value: tuple[
+        int,
+        str,
+    ] = (
+        1,
+        "a",
+    )
+    mode: Literal[
+        "a=b",
+        "c=d",
+    ] = "a=b"
+`)
+	baseSurf, _ := py.APISurface(TriggerStructField, withDefaults)
+	changedAnn := bytes.Replace(withDefaults, []byte("int,"), []byte("float,"), 1)
+	if got, _ := py.APISurface(TriggerStructField, changedAnn); got == baseSurf {
+		t.Fatalf("expected multiline annotation edit with default to alter TriggerStructField:\nbase=%q\ngot=%q", baseSurf, got)
+	}
+	changedLit := bytes.Replace(withDefaults, []byte(`"c=d"`), []byte(`"e=f"`), 1)
+	if got, _ := py.APISurface(TriggerStructField, changedLit); got == baseSurf {
+		t.Fatalf("expected quoted = literal annotation edit to alter TriggerStructField:\nbase=%q\ngot=%q", baseSurf, got)
+	}
+	changedDefault := bytes.Replace(withDefaults, []byte("        1,"), []byte("        2,"), 1)
+	if got, _ := py.APISurface(TriggerStructField, changedDefault); got != baseSurf {
+		t.Fatalf("expected multiline default-only edit to keep TriggerStructField stable:\nbase=%q\ngot=%q", baseSurf, got)
+	}
+	changedLitDefault := bytes.Replace(withDefaults, []byte(`] = "a=b"`), []byte(`] = "c=d"`), 1)
+	if got, _ := py.APISurface(TriggerStructField, changedLitDefault); got != baseSurf {
+		t.Fatalf("expected literal default-only edit to keep TriggerStructField stable:\nbase=%q\ngot=%q", baseSurf, got)
+	}
+}
