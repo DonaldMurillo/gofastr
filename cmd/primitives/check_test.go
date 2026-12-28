@@ -591,6 +591,12 @@ const s1 = await handlers.get("session_stop")({ session_id: "omp-1", stop_hook_a
 if (s1 !== undefined) throw new Error("stop_hook_active should skip");
 const s2 = await handlers.get("session_stop")({ session_id: "omp-1", stop_hook_active: false }, ctx);
 if (s2?.decision !== "block" || s2?.reason !== "stop-reason") throw new Error("session_stop should return block: " + JSON.stringify(s2));
+writeFileSync(ctx.cwd + "/quiet-stop", "");
+const s3 = await handlers.get("session_stop")({ session_id: "omp-1", stop_hook_active: false }, ctx);
+if (s3 !== undefined) throw new Error("a review reminder that cannot run should say nothing: " + JSON.stringify(s3));
+writeFileSync(ctx.cwd + "/scripts/review-nudge.sh", "#!/bin/sh\ngrep -q '\"cwd\"' && printf '{\"decision\":\"block\",\"reason\":\"hand-it-over\"}\\n'\n", { mode: 0o755 });
+const s4 = await handlers.get("session_stop")({ session_id: "omp-1", stop_hook_active: false }, ctx);
+if (s4?.decision !== "block" || s4?.reason !== "hand-it-over") throw new Error("session_stop should pass the review reminder on: " + JSON.stringify(s4));
 `
 	cmd := exec.Command(bunBin, "-e", js)
 	cmd.Env = prependPathEnv(os.Environ(), binDir)
@@ -618,6 +624,9 @@ func main() {
 	case "hook":
 		fmt.Println(` + "`" + `{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"twin-notice"}}` + "`" + `)
 	case "stop":
+		if _, err := os.Stat("quiet-stop"); err == nil {
+			return
+		}
 		fmt.Println(` + "`" + `{"decision":"block","reason":"stop-reason"}` + "`" + `)
 	}
 }
@@ -634,7 +643,7 @@ func main() {
 	script := `#!/bin/sh
 case "$3" in
   hook) printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"twin-notice"}}\n' ;;
-  stop) printf '{"decision":"block","reason":"stop-reason"}\n' ;;
+  stop) [ -f quiet-stop ] || printf '{"decision":"block","reason":"stop-reason"}\n' ;;
 esac
 `
 	if err := os.WriteFile(fakeGo, []byte(script), 0o700); err != nil {

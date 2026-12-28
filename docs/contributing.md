@@ -312,9 +312,9 @@ it. It does not hold the merge for that.
 
 An agent that stops with a pushed, green PR that still lacks
 `ready-to-merge` is sent back once per commit by `scripts/review-nudge.sh`
-(a Stop hook in the Claude Code, Codex and Antigravity configs) with the
-command that swaps the labels, so nobody has to ask it to start the review.
-The omp extension does not run that reminder.
+(a Stop hook in the Claude Code, Codex and Antigravity configs, and the
+omp extension's `session_stop` handler) with the command that swaps the
+labels, so nobody has to ask it to start the review.
 
 Whoever merges also checks what labels cannot show: a review of the latest
 commit has nothing left to fix, including points in its body or summary, and
