@@ -3,9 +3,15 @@
 package main
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"path/filepath"
+
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/internal/primitives"
 	"io"
 	"os"
 	"os/exec"
@@ -41,6 +47,9 @@ func main() {
 			}
 			return repoFromURL(strings.TrimSpace(string(out)))
 		},
+	}
+	if len(os.Args) > 1 && os.Args[1] == "-stop" {
+		os.Exit(stopNudge(g, payload, run))
 	}
 	asJSON := len(os.Args) > 1 && os.Args[1] == "-json"
 	reasons := g.check(payload)
@@ -78,4 +87,48 @@ func advise(advice []string) {
 		return
 	}
 	fmt.Println(string(b))
+}
+
+// stopNudge answers a Stop event: once for each pushed commit, it sends the
+// agent back when the branch's pull request is green and was never handed to
+// the review app. It never holds a stop for a reason of its own.
+func stopNudge(g gate, payload []byte, run func(name string, args ...string) ([]byte, error)) int {
+	event, err := primitives.ReadHookEvent(bytes.NewReader(payload))
+	if err != nil || event.SkipStop() {
+		return 0
+	}
+	git := func(args ...string) string {
+		out, err := run("git", args...)
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(out))
+	}
+	key, text := g.nudge(g.origin("."), git("rev-parse", "--abbrev-ref", "HEAD"), git("rev-parse", "HEAD"))
+	if text != "" && !firstTime(nudgeDir(), key) {
+		text = ""
+	}
+	return primitives.WriteStopOutput(os.Stdout, event, text)
+}
+
+func nudgeDir() string {
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		dir = os.TempDir()
+	}
+	return filepath.Join(dir, "gofastr", "review-nudge")
+}
+
+// firstTime records key under dir and reports whether it was new. A
+// directory that cannot be written counts as told, so the nudge cannot loop.
+func firstTime(dir, key string) bool {
+	sum := sha256.Sum256([]byte(key))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return false
+	}
+	f, err := os.OpenFile(filepath.Join(dir, hex.EncodeToString(sum[:8])), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return false
+	}
+	return f.Close() == nil
 }
