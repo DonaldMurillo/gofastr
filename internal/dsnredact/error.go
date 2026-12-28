@@ -4,7 +4,7 @@ import (
 	"errors"
 	"net/url"
 
-	"github.com/DonaldMurillo/gofastr/internal/lazyre"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"strings"
 )
 

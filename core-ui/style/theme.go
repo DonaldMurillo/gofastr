@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DonaldMurillo/gofastr/internal/lazyre"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 )
 
 // Theme is the canonical typed design system.

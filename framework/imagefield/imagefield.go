@@ -10,10 +10,10 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/upload"
 	"github.com/DonaldMurillo/gofastr/framework/file"
 	fwimage "github.com/DonaldMurillo/gofastr/framework/image"
-	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 // Config declares what to derive from each uploaded image.

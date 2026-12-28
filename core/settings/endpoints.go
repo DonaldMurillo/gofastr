@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	coreyaml "github.com/DonaldMurillo/gofastr/core/yaml"
-	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 // Endpoint is one entry of the endpoints section: a custom route on an

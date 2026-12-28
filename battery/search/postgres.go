@@ -13,9 +13,9 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
-	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 // PostgresSearch is a full-text search backend backed by a single

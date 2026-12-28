@@ -6,7 +6,7 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/DonaldMurillo/gofastr/internal/lazyre"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 )
 
 var componentKeyRe = lazyre.Pattern{Expr: `^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`}

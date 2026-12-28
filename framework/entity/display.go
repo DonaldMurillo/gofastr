@@ -8,8 +8,8 @@ import (
 
 	"slices"
 
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/schema"
-	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 // DisplayConfig holds an entity's screen hints. Nil means every screen falls

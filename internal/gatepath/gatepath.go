@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
-	"github.com/DonaldMurillo/gofastr/internal/lazyre"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 )
 
 var rePrefix = lazyre.Pattern{Expr: `^(?:/[A-Za-z0-9._~-]+)+$`}
