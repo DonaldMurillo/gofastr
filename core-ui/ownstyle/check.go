@@ -11,8 +11,8 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/fuzzy"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
-	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 // Severity grades a Diagnostic.

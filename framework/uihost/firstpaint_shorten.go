@@ -9,7 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime/minify"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
-	"github.com/DonaldMurillo/gofastr/internal/lazyre"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 )
 
 // shortenSheets joins served sheets for a page that also carries the app sheet

@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
-	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 // Migration represents a single versioned database migration.

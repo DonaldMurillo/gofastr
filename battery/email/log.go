@@ -10,8 +10,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
-	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 var sensitiveHeaderNames = map[string]struct{}{

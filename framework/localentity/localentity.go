@@ -24,7 +24,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 
 	_ "embed"
-	"github.com/DonaldMurillo/gofastr/internal/lazyre"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 )
 
 // The built-in fields every local entity carries.

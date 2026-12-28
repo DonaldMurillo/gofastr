@@ -9,9 +9,9 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/render"
 
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/internal/attrscan"
 	"github.com/DonaldMurillo/gofastr/internal/deepcopy"
-	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 var refAttrs = []string{"signal-set", "signal-inc", "signal-toggle", "signal", "computed"}

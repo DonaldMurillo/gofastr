@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
-	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 // recordedKeys has an empty list for a table without foreign keys, and nothing

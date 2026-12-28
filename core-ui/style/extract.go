@@ -4,7 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/DonaldMurillo/gofastr/internal/lazyre"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 )
 
 var classAttrRe = lazyre.Pattern{Expr: `class="([^"]*)"`}

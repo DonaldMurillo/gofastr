@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DonaldMurillo/gofastr/internal/lazyre"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 )
 
 // ThemeToTokens flattens t into a map keyed by the CSS custom-property

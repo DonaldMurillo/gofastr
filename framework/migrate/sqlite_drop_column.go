@@ -5,8 +5,8 @@ import (
 
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
-	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 var reOwnForeignKey = lazyre.Pattern{Expr: `(?i)\bFOREIGN\s+KEY\s*\(([^)]*)\)`}

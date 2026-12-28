@@ -15,8 +15,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
-	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 // SchemaSnapshot is the committed schema state migrations have been

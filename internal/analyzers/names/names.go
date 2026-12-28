@@ -3,7 +3,7 @@
 package names
 
 import (
-	"github.com/DonaldMurillo/gofastr/internal/lazyre"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"slices"
 	"strings"
 	"unicode"

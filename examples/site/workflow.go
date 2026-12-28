@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/canvas/board"
-	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 // flow is a workflow: the steps on the board and the wires between them. It is

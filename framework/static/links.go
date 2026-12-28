@@ -13,8 +13,8 @@ import (
 	"strings"
 
 	coreapp "github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
-	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 func (b *Builder) applyStaticMode(ctx context.Context, page string) string {

@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/names"
-	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 // RuleRepeatedLiteral is GOFASTR1822 (warn).

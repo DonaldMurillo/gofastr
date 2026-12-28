@@ -5,7 +5,7 @@ import (
 
 	"strings"
 
-	"github.com/DonaldMurillo/gofastr/internal/lazyre"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 )
 
 // The docs corpus links the way GitHub and `gofastr docs` read it: a

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/DonaldMurillo/gofastr/internal/lazyre"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 )
 
 // Extend returns a copy of t that also carries the app's own tokens.

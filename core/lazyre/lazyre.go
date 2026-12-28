@@ -1,3 +1,4 @@
+// Package lazyre compiles a package-level regular expression on its first use.
 package lazyre
 
 import (
@@ -5,12 +6,15 @@ import (
 	"sync"
 )
 
+// Pattern is a regular expression compiled once, on its first use. Declare it
+// as a package variable with Expr set; an invalid Expr panics on that first use.
 type Pattern struct {
 	Expr string
 	once sync.Once
 	re   *regexp.Regexp
 }
 
+// Get returns the compiled expression.
 func (p *Pattern) Get() *regexp.Regexp {
 	p.once.Do(func() {
 		p.re = regexp.MustCompile(p.Expr)

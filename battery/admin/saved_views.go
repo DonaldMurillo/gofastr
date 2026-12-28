@@ -14,10 +14,10 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/datexport"
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
-	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 var savedViewsTableRe = lazyre.Pattern{Expr: `^[a-z_][a-z0-9_]*$`}

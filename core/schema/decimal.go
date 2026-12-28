@@ -56,21 +56,7 @@ func parseSmallUint(s string) (int, bool) {
 	return v, true
 }
 
-func trimASCIISpace(s string) string {
-	start := 0
-	for start < len(s) && isASCIISpace(s[start]) {
-		start++
-	}
-	end := len(s)
-	for end > start && isASCIISpace(s[end-1]) {
-		end--
-	}
-	return s[start:end]
-}
-
-func isASCIISpace(b byte) bool {
-	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f' || b == '\v'
-}
+func trimASCIISpace(s string) string { return strings.Trim(s, "\t\n\f\r ") }
 
 func declaredDecimal(f Field) (precision, scale int, ok bool) {
 	raw := f.RawType
