@@ -487,20 +487,21 @@ type pkgVarInit struct {
 }
 
 type checkGoPkg struct {
-	fset                 *token.FileSet
-	modPath              string
-	importPkgNames       map[string]string
-	files                map[string]*ast.File
-	fileImports          map[string]importAliases
-	funcsByDir           map[string]map[string][]*checkFuncInfo
-	pkgVarsByDir         map[string]map[string][]pkgVarInit
-	pkgDeclNamesByDir    map[string]map[string]bool
-	structFieldsByDir    map[string]map[string]map[string]string
-	structEmbedsByDir    map[string]map[string][]string
-	typeAliasesByDir     map[string]map[string]string
-	typeNamesByDir       map[string]map[string]bool
-	ifaceNamesByDir      map[string]map[string]bool
-	collectionTypesByDir map[string]map[string]bool
+	fset                  *token.FileSet
+	modPath               string
+	importPkgNames        map[string]string
+	files                 map[string]*ast.File
+	fileImports           map[string]importAliases
+	funcsByDir            map[string]map[string][]*checkFuncInfo
+	pkgVarsByDir          map[string]map[string][]pkgVarInit
+	pkgDeclNamesByDir     map[string]map[string]bool
+	structFieldsByDir     map[string]map[string]map[string]string
+	structFieldOrderByDir map[string]map[string][]string
+	structEmbedsByDir     map[string]map[string][]string
+	typeAliasesByDir      map[string]map[string]string
+	typeNamesByDir        map[string]map[string]bool
+	ifaceNamesByDir       map[string]map[string]bool
+	collectionTypesByDir  map[string]map[string]bool
 }
 
 func loadCheckGoScope(fsys fs.FS, scope, exclude []string) (*checkGoPkg, []string, error) {
@@ -513,20 +514,21 @@ func loadCheckGoScope(fsys fs.FS, scope, exclude []string) (*checkGoPkg, []strin
 		dirs[path.Dir(f)] = true
 	}
 	pkg := &checkGoPkg{
-		fset:                 token.NewFileSet(),
-		modPath:              readGoModulePath(fsys),
-		importPkgNames:       map[string]string{},
-		files:                map[string]*ast.File{},
-		fileImports:          map[string]importAliases{},
-		funcsByDir:           map[string]map[string][]*checkFuncInfo{},
-		pkgVarsByDir:         map[string]map[string][]pkgVarInit{},
-		pkgDeclNamesByDir:    map[string]map[string]bool{},
-		structFieldsByDir:    map[string]map[string]map[string]string{},
-		structEmbedsByDir:    map[string]map[string][]string{},
-		typeAliasesByDir:     map[string]map[string]string{},
-		typeNamesByDir:       map[string]map[string]bool{},
-		ifaceNamesByDir:      map[string]map[string]bool{},
-		collectionTypesByDir: map[string]map[string]bool{},
+		fset:                  token.NewFileSet(),
+		modPath:               readGoModulePath(fsys),
+		importPkgNames:        map[string]string{},
+		files:                 map[string]*ast.File{},
+		fileImports:           map[string]importAliases{},
+		funcsByDir:            map[string]map[string][]*checkFuncInfo{},
+		pkgVarsByDir:          map[string]map[string][]pkgVarInit{},
+		pkgDeclNamesByDir:     map[string]map[string]bool{},
+		structFieldsByDir:     map[string]map[string]map[string]string{},
+		structFieldOrderByDir: map[string]map[string][]string{},
+		structEmbedsByDir:     map[string]map[string][]string{},
+		typeAliasesByDir:      map[string]map[string]string{},
+		typeNamesByDir:        map[string]map[string]bool{},
+		ifaceNamesByDir:       map[string]map[string]bool{},
+		collectionTypesByDir:  map[string]map[string]bool{},
 	}
 	for dir := range dirs {
 		if err := pkg.loadDir(fsys, dir); err != nil {
@@ -568,6 +570,9 @@ func (p *checkGoPkg) initDirMaps(dir string) {
 	}
 	if p.structFieldsByDir[dir] == nil {
 		p.structFieldsByDir[dir] = map[string]map[string]string{}
+	}
+	if p.structFieldOrderByDir[dir] == nil {
+		p.structFieldOrderByDir[dir] = map[string][]string{}
 	}
 	if p.structEmbedsByDir[dir] == nil {
 		p.structEmbedsByDir[dir] = map[string][]string{}
@@ -733,6 +738,7 @@ func (p *checkGoPkg) recordStructFieldTypes(dir, structName string, fl *ast.Fiel
 		fields = map[string]string{}
 		p.structFieldsByDir[dir][structName] = fields
 	}
+	p.structFieldOrderByDir[dir][structName] = structFieldNamesFromFieldList(fl)
 	for _, fld := range fl.List {
 		tname := recvTypeFromExpr(fld.Type)
 		if tname == "" {
@@ -747,6 +753,80 @@ func (p *checkGoPkg) recordStructFieldTypes(dir, structName string, fl *ast.Fiel
 			fields[nm.Name] = tname
 		}
 	}
+}
+
+func structFieldNamesFromFieldList(fl *ast.FieldList) []string {
+	if fl == nil {
+		return nil
+	}
+	var out []string
+	for _, fld := range fl.List {
+		if len(fld.Names) == 0 {
+			out = append(out, unqualifiedTypeName(recvTypeFromExpr(fld.Type)))
+			continue
+		}
+		for _, nm := range fld.Names {
+			out = append(out, nm.Name)
+		}
+	}
+	return out
+}
+
+func (p *checkGoPkg) structFieldNames(dir string, typ ast.Expr) []string {
+	if st, ok := typ.(*ast.StructType); ok {
+		return structFieldNamesFromFieldList(st.Fields)
+	}
+	if p == nil {
+		return nil
+	}
+	name := recvTypeFromExpr(typ)
+	for range 8 {
+		if name == "" {
+			return nil
+		}
+		if order := p.structFieldOrderByDir[dir][name]; len(order) > 0 {
+			return order
+		}
+		next := p.typeAliasesByDir[dir][name]
+		if next == "" || next == name {
+			return nil
+		}
+		name = next
+	}
+	return nil
+}
+
+func evalStructLitFields(p *checkGoPkg, dir string, lit *ast.CompositeLit, evalElt func(ast.Expr) localVal) map[string]localVal {
+	if lit == nil || len(lit.Elts) == 0 || (lit.Type != nil && p.isCollectionCompositeLit(dir, lit)) {
+		return nil
+	}
+	var fieldNames []string
+	if lit.Type != nil {
+		fieldNames = p.structFieldNames(dir, lit.Type)
+	}
+	fields := map[string]localVal{}
+	for idx, elt := range lit.Elts {
+		if name, valExpr := structLitEltField(elt, idx, fieldNames); name != "" {
+			fields[name] = evalElt(valExpr)
+		}
+	}
+	if len(fields) == 0 {
+		return nil
+	}
+	return fields
+}
+
+func structLitEltField(elt ast.Expr, idx int, fieldNames []string) (string, ast.Expr) {
+	if kv, ok := elt.(*ast.KeyValueExpr); ok {
+		if id, ok := kv.Key.(*ast.Ident); ok && id.Name != "_" {
+			return id.Name, kv.Value
+		}
+		return "", nil
+	}
+	if idx < len(fieldNames) && fieldNames[idx] != "" && fieldNames[idx] != "_" {
+		return fieldNames[idx], elt
+	}
+	return "", nil
 }
 
 func recvTypeFromExpr(e ast.Expr) string {
@@ -2430,7 +2510,7 @@ func (w *requireCallWalker) bindLocal(name string, val localVal, isDef bool) {
 }
 
 func (w *requireCallWalker) evalRHSBinding(rhs ast.Expr) localVal {
-	return localVal{targets: w.recvResolver().evalCallableRHS(rhs)}
+	return w.recvResolver().evalCallableVal(rhs)
 }
 
 func (w *requireCallWalker) walkBlock(block *ast.BlockStmt) {
@@ -2844,6 +2924,14 @@ func rangeElemLocalVal(env *localEnv, rangeExpr ast.Expr, evalRHS func(ast.Expr)
 			return localVal{}
 		}
 		return evalRHS(id)
+	}
+	if sel, ok := inner.(*ast.SelectorExpr); ok {
+		if root, fieldPath, _, ok := selectorFieldPath(sel); ok && env != nil {
+			if fv, found := env.lookupFieldVal(root, fieldPath); found {
+				return fv
+			}
+		}
+		return localVal{}
 	}
 	if lit, ok := inner.(*ast.CompositeLit); ok {
 		return evalRHS(lit)
@@ -5088,7 +5176,7 @@ func (w *callOrderWalker) bindLocal(name string, val localVal, isDef bool) {
 }
 
 func (w *callOrderWalker) evalRHSBinding(rhs ast.Expr) localVal {
-	return localVal{targets: w.recvResolver().evalCallableRHS(rhs)}
+	return w.recvResolver().evalCallableVal(rhs)
 }
 
 func (w *callOrderWalker) addViolation(msg string) {
@@ -5545,6 +5633,9 @@ func (w *callOrderWalker) captureDeferTarget(call *ast.CallExpr, isLit bool) ([]
 		}
 	case *ast.SelectorExpr:
 		res := w.recvResolver()
+		if targets := res.lookupSelectorCallTargets(fn); len(targets) > 0 {
+			return targets, ""
+		}
 		if t := res.inferExprType(fn.X); t != "" {
 			return nil, t
 		}
@@ -6769,6 +6860,7 @@ type localVal struct {
 	targets     []localTarget
 	lockAliases []string
 	tryLocks    []string
+	fields      map[string]localVal
 }
 
 type callArgBindings struct {
@@ -6875,52 +6967,82 @@ func withTargetMethodExpr(captured *callArgBindings, synth *ast.CallExpr, tgt lo
 }
 
 func (r recvTypeResolver) evalCallableRHS(rhs ast.Expr) []localTarget {
+	return r.evalCallableVal(rhs).targets
+}
+
+func (r recvTypeResolver) evalCallableVal(rhs ast.Expr) localVal {
 	inner := unwrapCallFun(rhs)
 	switch x := inner.(type) {
 	case *ast.FuncLit:
-		return []localTarget{{fn: x}}
+		return localVal{targets: []localTarget{{fn: x}}}
 	case *ast.Ident:
-		if isBuiltinBoolOrNil(x.Name) && !r.isBuiltinShadowed(x.Name) {
-			return nil
-		}
-		if targets, found := r.env.lookupBindings(x.Name); found {
-			return slices.Clone(targets)
-		}
-		return []localTarget{{expr: x, imp: effectiveImportsPtr(r.fn.imports, r.env)}}
+		return r.evalCallableIdentVal(x)
 	case *ast.SelectorExpr:
-		recvType := r.inferExprType(x.X)
-		isME := false
-		if recvType == "" {
-			recvType, isME = r.methodExprType(x.X)
-		}
-		return []localTarget{{expr: x, imp: effectiveImportsPtr(r.fn.imports, r.env), recvType: recvType, isMethodExpr: isME}}
+		return r.evalCallableSelectorVal(x)
 	case *ast.CallExpr:
-		if isBuiltinCall(x, "append", r.isBuiltinShadowed) {
-			return r.evalCallableExprs(x.Args)
-		}
-		return r.resolveCallReturnTargets(x)
+		return r.evalCallableCallVal(x)
 	case *ast.SliceExpr:
-		return r.evalCallableRHS(x.X)
+		return r.evalCallableVal(x.X)
+	case *ast.UnaryExpr:
+		if x.Op == token.AND {
+			return r.evalCallableVal(x.X)
+		}
+	case *ast.StarExpr:
+		return r.evalCallableVal(x.X)
 	case *ast.CompositeLit:
-		if r.pkg.isCollectionCompositeLit(r.fn.dir, x) {
-			return r.evalCallableCompositeElts(x.Elts)
+		return r.evalCallableCompositeVal(x)
+	}
+	return localVal{}
+}
+
+func (r recvTypeResolver) evalCallableIdentVal(id *ast.Ident) localVal {
+	if isBuiltinBoolOrNil(id.Name) && !r.isBuiltinShadowed(id.Name) {
+		return localVal{}
+	}
+	val := localVal{fields: r.env.lookupStructFields(id.Name)}
+	if targets, found := r.env.lookupBindings(id.Name); found {
+		val.targets = slices.Clone(targets)
+		return val
+	}
+	val.targets = []localTarget{{expr: id, imp: effectiveImportsPtr(r.fn.imports, r.env)}}
+	return val
+}
+
+func (r recvTypeResolver) evalCallableSelectorVal(sel *ast.SelectorExpr) localVal {
+	if fv, ok := r.lookupSelectorFieldVal(sel, r.evalCallableVal); ok {
+		return fv
+	}
+	recvType := r.inferExprType(sel.X)
+	isME := false
+	if recvType == "" {
+		recvType, isME = r.methodExprType(sel.X)
+	}
+	return localVal{targets: []localTarget{{expr: sel, imp: effectiveImportsPtr(r.fn.imports, r.env), recvType: recvType, isMethodExpr: isME}}}
+}
+
+func (r recvTypeResolver) evalCallableCallVal(call *ast.CallExpr) localVal {
+	if isBuiltinCall(call, "append", r.isBuiltinShadowed) {
+		var out localVal
+		for _, arg := range call.Args {
+			out = mergeLocalVal(out, r.evalCallableVal(arg))
+		}
+		return out
+	}
+	if slots := r.resolveCallReturnSlots(call); len(slots) > 0 {
+		return slots[0]
+	}
+	return localVal{}
+}
+
+func (r recvTypeResolver) evalCallableCompositeVal(lit *ast.CompositeLit) localVal {
+	var out localVal
+	if r.pkg.isCollectionCompositeLit(r.fn.dir, lit) {
+		for _, elt := range lit.Elts {
+			out = mergeLocalVal(out, r.evalCallableVal(compositeLitEltValue(elt)))
 		}
 	}
-	return nil
-}
-
-func (r recvTypeResolver) evalCallableExprs(exprs []ast.Expr) []localTarget {
-	var out []localTarget
-	for _, e := range exprs {
-		out = append(out, r.evalCallableRHS(e)...)
-	}
-	return out
-}
-
-func (r recvTypeResolver) evalCallableCompositeElts(elts []ast.Expr) []localTarget {
-	var out []localTarget
-	for _, elt := range elts {
-		out = append(out, r.evalCallableRHS(compositeLitEltValue(elt))...)
+	if fields := evalStructLitFields(r.pkg, r.fn.dir, lit, r.evalCallableVal); len(fields) > 0 {
+		out = mergeLocalVal(out, localVal{fields: fields})
 	}
 	return out
 }
@@ -6932,6 +7054,10 @@ func (r recvTypeResolver) lookupIndirectCallTargets(call *ast.CallExpr, evalComp
 			return targets, true
 		}
 		if targets := r.resolvePkgVarIterTargets(r.fn, fn.Name, nil); len(targets) > 0 {
+			return targets, true
+		}
+	case *ast.SelectorExpr:
+		if targets := r.lookupSelectorCallTargets(fn); len(targets) > 0 {
 			return targets, true
 		}
 	case *ast.CallExpr:
@@ -6946,6 +7072,111 @@ func (r recvTypeResolver) lookupIndirectCallTargets(call *ast.CallExpr, evalComp
 		}
 	}
 	return nil, false
+}
+
+func (r recvTypeResolver) lookupSelectorCallTargets(sel *ast.SelectorExpr) []localTarget {
+	fv, ok := r.lookupSelectorFieldVal(sel, r.evalCallableVal)
+	if !ok {
+		return nil
+	}
+	return concreteLocalTargets(fv.targets)
+}
+
+func (r recvTypeResolver) lookupSelectorFieldVal(sel *ast.SelectorExpr, evalBase func(ast.Expr) localVal) (localVal, bool) {
+	if sel == nil {
+		return localVal{}, false
+	}
+	if root, fieldPath, _, ok := selectorFieldPath(sel); ok {
+		if fv, found := r.env.lookupFieldVal(root, fieldPath); found {
+			return fv, true
+		}
+		if !r.env.isDeclared(root) {
+			if fv, found := r.resolvePkgVarFieldVal(r.fn, root, fieldPath, nil); found {
+				return fv, true
+			}
+		}
+		return localVal{}, false
+	}
+	if evalBase == nil {
+		return localVal{}, false
+	}
+	base := evalBase(sel.X)
+	if fv, ok := lookupLocalValField(base, sel.Sel.Name); ok {
+		return fv, true
+	}
+	return localVal{}, false
+}
+
+func concreteLocalTargets(targets []localTarget) []localTarget {
+	var out []localTarget
+	for _, t := range targets {
+		if !t.unknown {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func lookupLocalValField(v localVal, fieldPath string) (localVal, bool) {
+	if len(v.fields) == 0 || fieldPath == "" {
+		return localVal{}, false
+	}
+	fv, ok := v.fields[fieldPath]
+	prefix := fieldPath + "."
+	var sub map[string]localVal
+	for k, sv := range v.fields {
+		if rest, cut := strings.CutPrefix(k, prefix); cut {
+			if sub == nil {
+				sub = map[string]localVal{}
+			}
+			sub[rest] = sv
+		}
+	}
+	if len(sub) > 0 {
+		fv = mergeLocalVal(fv, localVal{fields: sub})
+		ok = true
+	}
+	return fv, ok
+}
+
+func unwrapSelectorBase(e ast.Expr) (ast.Expr, bool) {
+	indexed := false
+	for {
+		switch x := e.(type) {
+		case *ast.ParenExpr:
+			e = x.X
+		case *ast.IndexExpr:
+			indexed = true
+			e = x.X
+		case *ast.IndexListExpr:
+			indexed = true
+			e = x.X
+		default:
+			return e, indexed
+		}
+	}
+}
+
+func selectorFieldPath(sel *ast.SelectorExpr) (string, string, bool, bool) {
+	if sel == nil {
+		return "", "", false, false
+	}
+	parts := []string{sel.Sel.Name}
+	cur, indexed := unwrapSelectorBase(sel.X)
+	for {
+		switch x := cur.(type) {
+		case *ast.Ident:
+			slices.Reverse(parts)
+			return x.Name, strings.Join(parts, "."), indexed, true
+		case *ast.SelectorExpr:
+			parts = append(parts, x.Sel.Name)
+			next, idx := unwrapSelectorBase(x.X)
+			indexed = indexed || idx
+			cur = next
+		default:
+			return "", "", false, false
+		}
+	}
 }
 
 func (r recvTypeResolver) resolveRangeIterTargets(expr ast.Expr) []localTarget {
@@ -7011,6 +7242,9 @@ func anyCalleeMatchesIter(callees []*checkFuncInfo) bool {
 }
 
 func (r recvTypeResolver) resolveSelectorRangeIterTargets(sel *ast.SelectorExpr) []localTarget {
+	if targets := r.lookupSelectorCallTargets(sel); len(targets) > 0 {
+		return r.filterCallableIterTargets(targets)
+	}
 	imp := effectiveImports(r.fn.imports, r.env)
 	if callees, _ := r.samePkgCallees(&ast.CallExpr{Fun: sel}, imp, ""); len(callees) > 0 {
 		if anyCalleeMatchesIter(callees) {
@@ -7311,28 +7545,66 @@ func (r recvTypeResolver) returnExprLocalVal(owner *checkFuncInfo, expr ast.Expr
 		val.targets = []localTarget{{fn: x, closureEnv: sigEnv.clone(), closureFn: owner}}
 	case *ast.Ident:
 		val.targets = r.returnIdentTargets(owner, x, sigEnv, seen)
+		val.fields = sigEnv.lookupStructFields(x.Name)
 	case *ast.SelectorExpr:
+		if fv, ok := r.lookupSelectorFieldVal(x, func(e ast.Expr) localVal {
+			return r.returnExprLocalVal(owner, e, sigEnv, seen)
+		}); ok {
+			return mergeLocalVal(val, fv)
+		}
 		if tgt, ok := r.selectorTarget(x, &owner.imports); ok {
 			val.targets = []localTarget{tgt}
 		}
 	case *ast.CallExpr:
-		if isBuiltinCall(x, "append", func(nm string) bool {
-			return sigEnv.isDeclared(nm) || r.pkg.isPkgBuiltinShadowed(owner.dir, owner.imports, nm)
-		}) {
-			for _, arg := range x.Args {
-				val = mergeLocalVal(val, r.returnExprLocalVal(owner, arg, sigEnv, seen))
-			}
-			return val
-		}
-		if slots := r.resolveCallReturnSlotsSeen(x, seen); len(slots) > 0 {
-			val = mergeLocalVal(val, slots[0])
-		}
+		return r.returnCallExprLocalVal(owner, x, sigEnv, seen, val)
 	case *ast.SliceExpr:
 		val = mergeLocalVal(val, r.returnExprLocalVal(owner, x.X, sigEnv, seen))
+	case *ast.UnaryExpr:
+		if x.Op == token.AND {
+			val = mergeLocalVal(val, r.returnExprLocalVal(owner, x.X, sigEnv, seen))
+		}
 	case *ast.CompositeLit:
 		val = mergeLocalVal(val, r.returnCompositeLitVal(owner, x, sigEnv, seen))
 	}
 	return val
+}
+
+func (r recvTypeResolver) returnCallExprLocalVal(owner *checkFuncInfo, x *ast.CallExpr, sigEnv *localEnv, seen map[string]bool, val localVal) localVal {
+	if isBuiltinCall(x, "append", func(nm string) bool {
+		return sigEnv.isDeclared(nm) || r.pkg.isPkgBuiltinShadowed(owner.dir, owner.imports, nm)
+	}) {
+		for _, arg := range x.Args {
+			val = mergeLocalVal(val, r.returnExprLocalVal(owner, arg, sigEnv, seen))
+		}
+		return val
+	}
+	if slots := r.resolveCallReturnSlotsSeen(x, seen); len(slots) > 0 {
+		val = mergeLocalVal(val, slots[0])
+	}
+	return val
+}
+
+func (r recvTypeResolver) resolvePkgVarFieldVal(owner *checkFuncInfo, name, fieldPath string, seen map[string]bool) (localVal, bool) {
+	pvs := r.pkg.pkgVarsByDir[owner.dir][name]
+	if len(pvs) == 0 || seen[name] {
+		return localVal{}, false
+	}
+	if seen == nil {
+		seen = map[string]bool{}
+	}
+	seen[name] = true
+	var out localVal
+	found := false
+	for _, pv := range pvs {
+		pvFn := pkgVarFuncInfo(owner, pv)
+		pvRes := recvTypeResolver{pkg: r.pkg, fn: pvFn}
+		v := pvRes.returnExprLocalVal(pvFn, pv.expr, nil, seen)
+		if fv, ok := lookupLocalValField(v, fieldPath); ok {
+			out = mergeLocalVal(out, fv)
+			found = true
+		}
+	}
+	return out, found
 }
 
 func returnExprLockAliases(expr ast.Expr, sigEnv *localEnv) []string {
@@ -7349,12 +7621,16 @@ func returnExprLockAliases(expr ast.Expr, sigEnv *localEnv) []string {
 }
 
 func (r recvTypeResolver) returnCompositeLitVal(owner *checkFuncInfo, lit *ast.CompositeLit, sigEnv *localEnv, seen map[string]bool) localVal {
-	if !r.pkg.isCollectionCompositeLit(owner.dir, lit) {
-		return localVal{}
-	}
 	var out localVal
-	for _, elt := range lit.Elts {
-		out = mergeLocalVal(out, r.returnExprLocalVal(owner, compositeLitEltValue(elt), sigEnv, seen))
+	if r.pkg.isCollectionCompositeLit(owner.dir, lit) {
+		for _, elt := range lit.Elts {
+			out = mergeLocalVal(out, r.returnExprLocalVal(owner, compositeLitEltValue(elt), sigEnv, seen))
+		}
+	}
+	if fields := evalStructLitFields(r.pkg, owner.dir, lit, func(e ast.Expr) localVal {
+		return r.returnExprLocalVal(owner, e, sigEnv, seen)
+	}); len(fields) > 0 {
+		out = mergeLocalVal(out, localVal{fields: fields})
 	}
 	return out
 }
@@ -7623,46 +7899,82 @@ func (e *localEnv) mergeAssign(name string, val localVal) {
 		return
 	}
 	f := e.frameForAssign(name)
-	cur := localVal{
-		targets:     f.bindings[name],
-		lockAliases: f.lockAliases[name],
-		tryLocks:    f.tryVars[name],
-	}
+	cur := readFrameBinding(f, name)
 	setFrameBinding(f, name, mergeLocalVal(cur, val))
+}
+
+func (e *localEnv) assignField(root, fieldPath string, val localVal) {
+	if e == nil || root == "" || root == "_" || fieldPath == "" {
+		return
+	}
+	f := e.frameForAssign(root)
+	setFrameBinding(f, root+"."+fieldPath, val)
+}
+
+func (e *localEnv) mergeField(root, fieldPath string, val localVal) {
+	if e == nil || root == "" || root == "_" || fieldPath == "" {
+		return
+	}
+	f := e.frameForAssign(root)
+	key := root + "." + fieldPath
+	cur := readFrameBinding(f, key)
+	setFrameBinding(f, key, mergeLocalVal(cur, val))
 }
 
 func assignLHSBinding(env *localEnv, res recvTypeResolver, lhs ast.Expr, val localVal, typ string, isDef bool) {
 	if env == nil || lhs == nil {
 		return
 	}
-	if id, ok := lhs.(*ast.Ident); ok {
-		if id.Name == "_" {
+	switch x := lhs.(type) {
+	case *ast.Ident:
+		if x.Name == "_" {
 			return
 		}
 		if isDef {
-			env.declare(id.Name, val)
+			env.declare(x.Name, val)
 		} else {
-			env.assign(id.Name, val)
+			env.assign(x.Name, val)
 		}
-		setEnvVarType(env, id.Name, typ, isDef)
-		return
-	}
-	if idx, ok := lhs.(*ast.IndexExpr); ok {
-		assignIndexedLHSBinding(env, res, idx, val)
+		setEnvVarType(env, x.Name, typ, isDef)
+	case *ast.SelectorExpr:
+		if root, fieldPath, indexed, ok := selectorFieldPath(x); ok && root != "_" {
+			if indexed {
+				mergeSelectorFieldBinding(env, res, root, fieldPath, val)
+				return
+			}
+			env.assignField(root, fieldPath, val)
+		}
+	case *ast.IndexExpr:
+		assignIndexedLHSBinding(env, res, x, val)
 	}
 }
 
-func assignIndexedLHSBinding(env *localEnv, res recvTypeResolver, idx *ast.IndexExpr, val localVal) {
-	id, ok := unwrapCallFun(idx.X).(*ast.Ident)
-	if !ok || id.Name == "_" {
-		return
-	}
-	if !env.isDeclared(id.Name) && res.pkg != nil && res.fn != nil {
-		if pkgTargets := res.resolvePkgVarIterTargets(res.fn, id.Name, nil); len(pkgTargets) > 0 {
-			val = mergeLocalVal(localVal{targets: pkgTargets}, val)
+func mergeSelectorFieldBinding(env *localEnv, res recvTypeResolver, root, fieldPath string, val localVal) {
+	if !env.isDeclared(root) && res.pkg != nil && res.fn != nil {
+		if pkgVal, found := res.resolvePkgVarFieldVal(res.fn, root, fieldPath, nil); found {
+			val = mergeLocalVal(pkgVal, val)
 		}
 	}
-	env.mergeAssign(id.Name, val)
+	env.mergeField(root, fieldPath, val)
+}
+
+func assignIndexedLHSBinding(env *localEnv, res recvTypeResolver, idx *ast.IndexExpr, val localVal) {
+	switch base := unwrapCallFun(idx.X).(type) {
+	case *ast.Ident:
+		if base.Name == "_" {
+			return
+		}
+		if !env.isDeclared(base.Name) && res.pkg != nil && res.fn != nil {
+			if pkgTargets := res.resolvePkgVarIterTargets(res.fn, base.Name, nil); len(pkgTargets) > 0 {
+				val = mergeLocalVal(localVal{targets: pkgTargets}, val)
+			}
+		}
+		env.mergeAssign(base.Name, val)
+	case *ast.SelectorExpr:
+		if root, fieldPath, _, ok := selectorFieldPath(base); ok && root != "_" {
+			mergeSelectorFieldBinding(env, res, root, fieldPath, val)
+		}
+	}
 }
 
 func isBuiltinCall(call *ast.CallExpr, name string, isShadowed func(string) bool) bool {
@@ -7732,6 +8044,12 @@ func (e *localEnv) isDeclared(name string) bool {
 }
 
 func setFrameBinding(f *localFrame, name string, val localVal) {
+	clearFrameFieldPrefix(f, name+".")
+	writeSingleFrameBinding(f, name, val)
+	writeFrameFieldBindings(f, name, val.fields, 0)
+}
+
+func writeSingleFrameBinding(f *localFrame, name string, val localVal) {
 	delete(f.tryVars, name)
 	if len(val.tryLocks) > 0 {
 		f.tryVars[name] = slices.Clone(val.tryLocks)
@@ -7745,6 +8063,118 @@ func setFrameBinding(f *localFrame, name string, val localVal) {
 		return
 	}
 	f.bindings[name] = []localTarget{{unknown: true}}
+}
+
+func clearFrameFieldPrefix(f *localFrame, prefix string) {
+	for k := range f.bindings {
+		if strings.HasPrefix(k, prefix) {
+			delete(f.bindings, k)
+		}
+	}
+	for k := range f.lockAliases {
+		if strings.HasPrefix(k, prefix) {
+			delete(f.lockAliases, k)
+		}
+	}
+	for k := range f.tryVars {
+		if strings.HasPrefix(k, prefix) {
+			delete(f.tryVars, k)
+		}
+	}
+}
+
+func writeFrameFieldBindings(f *localFrame, base string, fields map[string]localVal, depth int) {
+	if len(fields) == 0 || depth >= 6 {
+		return
+	}
+	for fieldPath, fv := range fields {
+		if fieldPath == "" {
+			continue
+		}
+		key := base + "." + fieldPath
+		writeSingleFrameBinding(f, key, fv)
+		writeFrameFieldBindings(f, key, fv.fields, depth+1)
+	}
+}
+
+func readFrameBinding(f *localFrame, key string) localVal {
+	return localVal{
+		targets:     slices.Clone(f.bindings[key]),
+		lockAliases: slices.Clone(f.lockAliases[key]),
+		tryLocks:    slices.Clone(f.tryVars[key]),
+		fields:      collectFrameStructFields(f, key+"."),
+	}
+}
+
+func collectFrameStructFields(f *localFrame, prefix string) map[string]localVal {
+	var fields map[string]localVal
+	addKey := func(k string) {
+		rest, ok := strings.CutPrefix(k, prefix)
+		if !ok || rest == "" {
+			return
+		}
+		if fields == nil {
+			fields = map[string]localVal{}
+		}
+		if _, seen := fields[rest]; seen {
+			return
+		}
+		fields[rest] = localVal{
+			targets:     slices.Clone(f.bindings[k]),
+			lockAliases: slices.Clone(f.lockAliases[k]),
+			tryLocks:    slices.Clone(f.tryVars[k]),
+		}
+	}
+	for k := range f.bindings {
+		addKey(k)
+	}
+	for k := range f.lockAliases {
+		addKey(k)
+	}
+	for k := range f.tryVars {
+		addKey(k)
+	}
+	return fields
+}
+
+func (e *localEnv) lookupStructFields(root string) map[string]localVal {
+	if e == nil || root == "" {
+		return nil
+	}
+	prefix := root + "."
+	for i := len(e.frames) - 1; i >= 0; i-- {
+		fields := collectFrameStructFields(&e.frames[i], prefix)
+		if len(fields) > 0 || e.frames[i].declared[root] {
+			return fields
+		}
+	}
+	return nil
+}
+
+func (e *localEnv) lookupFieldVal(root, fieldPath string) (localVal, bool) {
+	if e == nil || root == "" || fieldPath == "" {
+		return localVal{}, false
+	}
+	key := root + "." + fieldPath
+	for i := len(e.frames) - 1; i >= 0; i-- {
+		f := &e.frames[i]
+		_, hasBind := f.bindings[key]
+		_, hasLock := f.lockAliases[key]
+		_, hasTry := f.tryVars[key]
+		sub := collectFrameStructFields(f, key+".")
+		if hasBind || hasLock || hasTry || len(sub) > 0 {
+			return localVal{
+				targets:     slices.Clone(f.bindings[key]),
+				lockAliases: slices.Clone(f.lockAliases[key]),
+				tryLocks:    slices.Clone(f.tryVars[key]),
+				fields:      sub,
+			}, true
+		}
+		if f.declared[root] {
+			return localVal{}, false
+		}
+	}
+	return localVal{}, false
 }
 
 func (e *localEnv) lookupBindings(name string) ([]localTarget, bool) {
@@ -7766,11 +8196,15 @@ func (e *localEnv) lookupLockAliases(name string) ([]string, bool) {
 	if e == nil {
 		return nil, false
 	}
+	root := name
+	if dot := strings.IndexByte(name, '.'); dot >= 0 {
+		root = name[:dot]
+	}
 	for i := len(e.frames) - 1; i >= 0; i-- {
 		if a, ok := e.frames[i].lockAliases[name]; ok {
 			return a, true
 		}
-		if e.frames[i].declared[name] {
+		if e.frames[i].declared[root] {
 			return nil, false
 		}
 	}
@@ -8837,19 +9271,35 @@ func (w *lockWalker) evalRHSBinding(rhs ast.Expr) localVal {
 	case *ast.Ident:
 		return w.evalIdentBinding(x, val)
 	case *ast.SelectorExpr:
+		if fv, ok := w.recvResolver().lookupSelectorFieldVal(x, w.evalRHSBinding); ok {
+			return mergeLocalVal(val, fv)
+		}
 		val.targets = []localTarget{w.selectorLocalTarget(x)}
 	case *ast.CallExpr:
-		if isBuiltinCall(x, "append", w.isBuiltinShadowed) {
-			for _, arg := range x.Args {
-				val = mergeLocalVal(val, w.evalRHSBinding(arg))
-			}
-			return val
-		}
-		val.targets = w.recvResolver().resolveCallReturnTargets(x)
+		return w.evalCallRHSBinding(x, val)
 	case *ast.SliceExpr:
+		return mergeLocalVal(val, w.evalRHSBinding(x.X))
+	case *ast.UnaryExpr:
+		if x.Op == token.AND {
+			return mergeLocalVal(val, w.evalRHSBinding(x.X))
+		}
+	case *ast.StarExpr:
 		return mergeLocalVal(val, w.evalRHSBinding(x.X))
 	case *ast.CompositeLit:
 		return mergeLocalVal(val, w.evalCompositeLitBinding(x))
+	}
+	return val
+}
+
+func (w *lockWalker) evalCallRHSBinding(call *ast.CallExpr, val localVal) localVal {
+	if isBuiltinCall(call, "append", w.isBuiltinShadowed) {
+		for _, arg := range call.Args {
+			val = mergeLocalVal(val, w.evalRHSBinding(arg))
+		}
+		return val
+	}
+	if slots := w.recvResolver().resolveCallReturnSlots(call); len(slots) > 0 {
+		return mergeLocalVal(val, slots[0])
 	}
 	return val
 }
@@ -8859,6 +9309,7 @@ func (w *lockWalker) evalIdentBinding(id *ast.Ident, val localVal) localVal {
 		return val
 	}
 	val.tryLocks = slices.Clone(w.env.lookupTryVar(id.Name))
+	val.fields = w.env.lookupStructFields(id.Name)
 	if targets, found := w.env.lookupBindings(id.Name); found {
 		val.targets = slices.Clone(targets)
 		return val
@@ -8868,12 +9319,14 @@ func (w *lockWalker) evalIdentBinding(id *ast.Ident, val localVal) localVal {
 }
 
 func (w *lockWalker) evalCompositeLitBinding(lit *ast.CompositeLit) localVal {
-	if !w.pkg.isCollectionCompositeLit(w.fn.dir, lit) {
-		return localVal{}
-	}
 	var out localVal
-	for _, elt := range lit.Elts {
-		out = mergeLocalVal(out, w.evalRHSBinding(compositeLitEltValue(elt)))
+	if w.pkg.isCollectionCompositeLit(w.fn.dir, lit) {
+		for _, elt := range lit.Elts {
+			out = mergeLocalVal(out, w.evalRHSBinding(compositeLitEltValue(elt)))
+		}
+	}
+	if fields := evalStructLitFields(w.pkg, w.fn.dir, lit, w.evalRHSBinding); len(fields) > 0 {
+		out = mergeLocalVal(out, localVal{fields: fields})
 	}
 	return out
 }
@@ -9140,6 +9593,9 @@ func filterParamVal(typ ast.Expr, v localVal) localVal {
 	if !mayBool {
 		v.tryLocks = nil
 	}
+	if !mayFn && !mayLock {
+		v.fields = nil
+	}
 	return v
 }
 
@@ -9192,6 +9648,7 @@ func mergeLocalVal(a, b localVal) localVal {
 		targets:     slices.Clone(a.targets),
 		lockAliases: slices.Clone(a.lockAliases),
 		tryLocks:    slices.Clone(a.tryLocks),
+		fields:      mergeLocalValFields(a.fields, b.fields),
 	}
 	for _, tgt := range b.targets {
 		if !slices.ContainsFunc(out.targets, func(cur localTarget) bool { return sameTarget(cur, tgt) }) {
@@ -9206,6 +9663,24 @@ func mergeLocalVal(a, b localVal) localVal {
 	for _, s := range b.tryLocks {
 		if !slices.Contains(out.tryLocks, s) {
 			out.tryLocks = append(out.tryLocks, s)
+		}
+	}
+	return out
+}
+
+func mergeLocalValFields(a, b map[string]localVal) map[string]localVal {
+	if len(a) == 0 && len(b) == 0 {
+		return nil
+	}
+	out := make(map[string]localVal, len(a)+len(b))
+	for k, v := range a {
+		out[k] = v
+	}
+	for k, v := range b {
+		if cur, ok := out[k]; ok {
+			out[k] = mergeLocalVal(cur, v)
+		} else {
+			out[k] = v
 		}
 	}
 	return out
@@ -10007,18 +10482,26 @@ func (w *lockWalker) captureDefer(call *ast.CallExpr) deferredCall {
 		dc.targets = []localTarget{{fn: fn}}
 	case *ast.Ident:
 		if targets, found := w.env.lookupBindings(fn.Name); found {
-			if names, isUnlock, isRead := w.singleTargetLockOps(call, targets); len(names) > 0 {
-				setDeferredLockOps(&dc, names, isUnlock, isRead)
-				return dc
-			}
-			dc.targets = slices.Clone(targets)
+			w.setDeferredTargets(&dc, call, targets)
 		}
 	case *ast.SelectorExpr:
+		if targets := w.recvResolver().lookupSelectorCallTargets(fn); len(targets) > 0 {
+			w.setDeferredTargets(&dc, call, targets)
+			return dc
+		}
 		dc.boundRecv = w.recvResolver().inferExprType(fn.X)
 	case *ast.CompositeLit:
 		dc.targets = w.evalCompositeLitBinding(fn).targets
 	}
 	return dc
+}
+
+func (w *lockWalker) setDeferredTargets(dc *deferredCall, call *ast.CallExpr, targets []localTarget) {
+	if names, isUnlock, isRead := w.singleTargetLockOps(call, targets); len(names) > 0 {
+		setDeferredLockOps(dc, names, isUnlock, isRead)
+		return
+	}
+	dc.targets = slices.Clone(targets)
 }
 
 func setDeferredLockOps(dc *deferredCall, names []string, isUnlock, isRead bool) {

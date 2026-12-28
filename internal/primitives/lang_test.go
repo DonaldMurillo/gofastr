@@ -4307,3 +4307,189 @@ obligations:
 		t.Fatalf("expected companion doc update to satisfy api.d.ts obligation, got %+v", vs)
 	}
 }
+
+func TestTSOverloadOrderPreserved(t *testing.T) {
+	js := JSAdapter()
+	apiOf := func(src []byte) string {
+		s, ok := js.APISurface(TriggerExportedAPI, src)
+		if !ok {
+			t.Fatalf("APISurface returned ok=false")
+		}
+		return s
+	}
+
+	fnBase := []byte(`export function parse(x: string | number): number;
+export function parse(x: string | boolean): string;
+export function parse(x: string | number | boolean): number | string {
+  return typeof x === "boolean" ? "" : 0;
+}
+export function other(x: number): number { return x; }
+`)
+	fnSwapped := []byte(`export function parse(x: string | boolean): string;
+export function parse(x: string | number): number;
+export function parse(x: string | number | boolean): number | string {
+  return typeof x === "boolean" ? "" : 0;
+}
+export function other(x: number): number { return x; }
+`)
+	fnReorderedUnrelated := []byte(`export function other(x: number): number { return x; }
+export function parse(x: string | number): number;
+export function parse(x: string | boolean): string;
+export function parse(x: string | number | boolean): number | string {
+  return typeof x === "boolean" ? "" : 0;
+}
+`)
+	if apiOf(fnBase) == apiOf(fnSwapped) {
+		t.Fatalf("expected swapping exported function overloads to change ExportedAPI")
+	}
+	if apiOf(fnBase) != apiOf(fnReorderedUnrelated) {
+		t.Fatalf("expected reordering unrelated exported functions to preserve ExportedAPI")
+	}
+
+	ambientBase := []byte(`declare function decode(x: string | number): number;
+declare function decode(x: string | boolean): string;
+`)
+	ambientSwapped := []byte(`declare function decode(x: string | boolean): string;
+declare function decode(x: string | number): number;
+`)
+	if apiOf(ambientBase) == apiOf(ambientSwapped) {
+		t.Fatalf("expected swapping ambient declare function overloads to change ExportedAPI")
+	}
+
+	nsBase := []byte(`export namespace Codec {
+  export function parse(x: string | number): number;
+  export function parse(x: string | boolean): string;
+  export function parse(x: any): any { return x; }
+}
+`)
+	nsSwapped := []byte(`export namespace Codec {
+  export function parse(x: string | boolean): string;
+  export function parse(x: string | number): number;
+  export function parse(x: any): any { return x; }
+}
+`)
+	if apiOf(nsBase) == apiOf(nsSwapped) {
+		t.Fatalf("expected swapping namespace function overloads to change ExportedAPI")
+	}
+
+	classBase := []byte(`export class Parser {
+  constructor(x: string | number);
+  constructor(x: string | boolean);
+  constructor(x: any) {}
+
+  parse(x: string | number): number;
+  parse(x: string | boolean): string;
+  parse(x: any): any { return x; }
+
+  static create(x: string | number): number;
+  static create(x: string | boolean): string;
+  static create(x: any): any { return x; }
+
+  get value(): string { return ""; }
+  set value(v: string) {}
+  helper(): void {}
+}
+`)
+	classMethodSwapped := []byte(`export class Parser {
+  constructor(x: string | number);
+  constructor(x: string | boolean);
+  constructor(x: any) {}
+
+  parse(x: string | boolean): string;
+  parse(x: string | number): number;
+  parse(x: any): any { return x; }
+
+  static create(x: string | number): number;
+  static create(x: string | boolean): string;
+  static create(x: any): any { return x; }
+
+  get value(): string { return ""; }
+  set value(v: string) {}
+  helper(): void {}
+}
+`)
+	classCtorSwapped := []byte(`export class Parser {
+  constructor(x: string | boolean);
+  constructor(x: string | number);
+  constructor(x: any) {}
+
+  parse(x: string | number): number;
+  parse(x: string | boolean): string;
+  parse(x: any): any { return x; }
+
+  static create(x: string | number): number;
+  static create(x: string | boolean): string;
+  static create(x: any): any { return x; }
+
+  get value(): string { return ""; }
+  set value(v: string) {}
+  helper(): void {}
+}
+`)
+	classStaticSwapped := []byte(`export class Parser {
+  constructor(x: string | number);
+  constructor(x: string | boolean);
+  constructor(x: any) {}
+
+  parse(x: string | number): number;
+  parse(x: string | boolean): string;
+  parse(x: any): any { return x; }
+
+  static create(x: string | boolean): string;
+  static create(x: string | number): number;
+  static create(x: any): any { return x; }
+
+  get value(): string { return ""; }
+  set value(v: string) {}
+  helper(): void {}
+}
+`)
+	classReorderedSafe := []byte(`export class Parser {
+  helper(): void {}
+  set value(v: string) {}
+  get value(): string { return ""; }
+
+  static create(x: string | number): number;
+  static create(x: string | boolean): string;
+  static create(x: any): any { return x; }
+
+  parse(x: string | number): number;
+  parse(x: string | boolean): string;
+  parse(x: any): any { return x; }
+
+  constructor(x: string | number);
+  constructor(x: string | boolean);
+  constructor(x: any) {}
+}
+`)
+	if apiOf(classBase) == apiOf(classMethodSwapped) {
+		t.Fatalf("expected swapping class method overloads to change ExportedAPI")
+	}
+	if apiOf(classBase) == apiOf(classCtorSwapped) {
+		t.Fatalf("expected swapping constructor overloads to change ExportedAPI")
+	}
+	if apiOf(classBase) == apiOf(classStaticSwapped) {
+		t.Fatalf("expected swapping static method overloads to change ExportedAPI")
+	}
+	if apiOf(classBase) != apiOf(classReorderedSafe) {
+		t.Fatalf("expected reordering unrelated class methods and accessors to preserve ExportedAPI")
+	}
+
+	ifaceBase := []byte(`export interface Merged {
+  (x: string | number): number;
+}
+export interface Merged {
+  (x: string | boolean): string;
+}
+`)
+	ifaceSwapped := []byte(`export interface Merged {
+  (x: string | boolean): string;
+}
+export interface Merged {
+  (x: string | number): number;
+}
+`)
+	if apiOf(ifaceBase) == apiOf(ifaceSwapped) {
+		t.Fatalf("expected swapping merged interface overload order to change ExportedAPI")
+	}
+}
