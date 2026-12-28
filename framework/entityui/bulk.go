@@ -817,6 +817,13 @@ func (u *UI) finishBulkJob(ctx, actor context.Context, store BulkStore, m *meta,
 	return store.Finish(ctx, job.ID, runner, status, u.now())
 }
 
+func (u *UI) stopBulkJob(ctx, actor context.Context, store BulkStore, m *meta, job BulkJob, runner string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return u.finishBulkJob(ctx, actor, store, m, job, runner, BulkStopped)
+}
+
 func (u *UI) runBulkChunk(ctx context.Context, store BulkStore, m *meta, job BulkJob, runner string, ids []string) (done bool, err error) {
 	cctx, perr := u.jobPrincipal(ctx, job)
 	if len(ids) == 0 {
@@ -827,23 +834,15 @@ func (u *UI) runBulkChunk(ctx context.Context, store BulkStore, m *meta, job Bul
 	}
 	if perr != nil {
 		slog.WarnContext(ctx, "entityui: bulk job stopped: creator context", "entity", m.name, "job", job.ID, "error", perr)
-		return true, u.finishBulkJob(ctx, ctx, store, m, job, runner, BulkStopped)
+		return true, u.stopBulkJob(ctx, ctx, store, m, job, runner)
 	}
 	if !bulkOn(m) || !canRead(cctx, m.ch) {
-		fctx, cancel := settle.Context(ctx)
-		defer cancel()
-		actx, acancel := settle.Context(cctx)
-		defer acancel()
-		return true, u.finishBulkJob(fctx, actx, store, m, job, runner, BulkStopped)
+		return true, u.stopBulkJob(ctx, cctx, store, m, job, runner)
 	}
 	act, ok := findBulkAction(u.bulkActions(cctx, m), job.Action)
 	if !ok {
 		slog.WarnContext(ctx, "entityui: bulk job stopped: action no longer offered", "entity", m.name, "job", job.ID)
-		fctx, cancel := settle.Context(ctx)
-		defer cancel()
-		actx, acancel := settle.Context(cctx)
-		defer acancel()
-		return true, u.finishBulkJob(fctx, actx, store, m, job, runner, BulkStopped)
+		return true, u.stopBulkJob(ctx, cctx, store, m, job, runner)
 	}
 	visible, err := u.visibleIDs(cctx, m, ids)
 	if err != nil {

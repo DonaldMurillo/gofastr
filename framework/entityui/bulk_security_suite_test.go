@@ -2727,3 +2727,41 @@ func TestIntBoundClampsHugeBounds(t *testing.T) {
 		t.Errorf("intBound(NaN) = %d", got)
 	}
 }
+
+func TestBulkShutdownRefusalIsRetried(t *testing.T) {
+	ran := map[string]int{}
+	ext := Extensions{Entities: map[string]Extension{"invoices": {Actions: []Action{{Key: "remind", Bulk: true, Permission: "invoices.update", Run: func(_ context.Context, ac ActionContext) error {
+		for _, id := range ac.IDs {
+			ran[id]++
+		}
+		return nil
+	}}}}}}
+	x, mb, _ := guardedInvoices(t, entity.AccessControl{Read: "invoices.read", Create: "invoices.create", Update: "invoices.update", Delete: "invoices.delete"}, 150, ext, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	settled := false
+	creator := access.WithDecider(bulkCtx("u1", nil), func(context.Context, []string, access.Permission, access.Ref) access.Decision {
+		if settled {
+			cancel()
+			return access.DecisionDeny
+		}
+		return access.DecisionAllow
+	})
+	mb.principal = func(BulkJob) (context.Context, error) { return creator, nil }
+	ids := invoiceIDs(t, x)
+	if code, out := postBulk(t, x, creator, map[string]any{"action": "run:remind", "scope": "every", "match": matchDigest(ids)}); code != http.StatusAccepted {
+		t.Fatalf("status %d: %v", code, out)
+	}
+	id := mb.queued[0].ID
+	mb.onSettle = func(string) { settled = true }
+	if err := x.ui.RunBulkJob(ctx, id); !errors.Is(err, context.Canceled) || len(ran) != InRequestCap {
+		t.Fatalf("a run cut off by shutdown = %v after %d records, want context.Canceled after %d so the queue retries it", err, len(ran), InRequestCap)
+	}
+	mb.onSettle, settled = nil, false
+	if err := x.ui.RunBulkJob(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	if len(ran) != len(ids) {
+		t.Fatalf("the retry left the job at %d of %d records", len(ran), len(ids))
+	}
+}

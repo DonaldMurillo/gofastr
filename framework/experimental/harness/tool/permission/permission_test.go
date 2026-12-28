@@ -2,6 +2,7 @@ package permission
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -281,5 +282,41 @@ func TestPromoteRefusesShadowedRule(t *testing.T) {
 				t.Fatalf("wrote preset: %+v", pf.Rules)
 			}
 		})
+	}
+}
+
+func summaryOf(t *testing.T, tool string, args map[string]any) string {
+	t.Helper()
+	b, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ArgvSummary(tool, b)
+}
+
+func assertForeignFieldIgnored(t *testing.T, tool, field string, args map[string]any) {
+	t.Helper()
+	want := summaryOf(t, tool, args)
+	for _, wrong := range []any{1, []string{"x"}, map[string]any{"x": 1}} {
+		extra := maps.Clone(args)
+		extra[field] = wrong
+		if got := summaryOf(t, tool, extra); got != want || got == tool {
+			t.Errorf("SECURITY: %s with %s=%v is summarised as %q, want %q: a deny rule no longer sees it", tool, field, wrong, got, want)
+		}
+	}
+}
+
+func TestArgvSummaryReadsOnlyTheToolsOwnFields(t *testing.T) {
+	for tool, args := range map[string]map[string]any{
+		"Bash": {"cmd": "rm -rf x", "cwd": "sub", "env": map[string]string{"A": "b"}},
+		"Read": {"path": "/etc/passwd"}, "Write": {"path": "/etc/passwd"}, "Edit": {"path": "/etc/passwd"}, "Ls": {"path": "/etc"},
+		"Glob": {"pattern": "*", "root": "/etc"}, "Grep": {"pattern": "root", "path": "/etc", "glob": "*.conf"},
+		"WebFetch": {"url": "https://example.com/"},
+	} {
+		for _, field := range []string{"cmd", "cwd", "env", "path", "pattern", "root", "glob", "url", "content"} {
+			if _, reads := args[field]; !reads {
+				assertForeignFieldIgnored(t, tool, field, args)
+			}
+		}
 	}
 }

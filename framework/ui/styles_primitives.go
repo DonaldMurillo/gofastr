@@ -91,7 +91,7 @@ var (
 [data-cui-comp="ui-aspect-ratio"].fui-ar--2-3 { aspect-ratio: 2 / 3; }
 [data-cui-comp="ui-aspect-ratio"].fui-ar--auto > * { position: static; width: auto; height: auto; }`)
 	cardStyle  = registry.RegisterStyle("ui-card", cardCSS)
-	imageStyle = registerStaticStyle("ui-image", `[data-cui-comp="ui-image"] { display: inline-block; position: relative; line-height: 0; contain: layout style; }
+	imageStyle = registerStaticStyle("ui-image", `[data-cui-comp="ui-image"] { display: inline-block; position: relative; max-inline-size: 100%; overflow: hidden; line-height: 0; contain: layout style; }
 [data-cui-comp="ui-image"] .fui-image__img { display: block; max-inline-size: 100%; block-size: auto; object-fit: cover; background: var(--color-surface-soft, #F4F4F5); }
 [data-cui-comp="ui-image"].fui-image--fit-contain .fui-image__img { object-fit: contain; }
 [data-cui-comp="ui-image"].fui-image--fit-fill .fui-image__img { object-fit: fill; }

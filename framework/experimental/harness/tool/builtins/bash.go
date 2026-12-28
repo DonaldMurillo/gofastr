@@ -61,7 +61,7 @@ func (b bashImpl) Run(ctx context.Context, call tool.ToolCall, _ tool.EventSink)
 	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(cmdCtx, "/bin/sh", "-c", args.Cmd)
-	cmd.Dir, cmd.WaitDelay = args.Cwd, bashWaitDelay
+	cmd.Dir = args.Cwd
 	if len(args.Env) > 0 {
 		cmd.Env = cmd.Environ()
 		for k, v := range args.Env {
@@ -72,6 +72,7 @@ func (b bashImpl) Run(ctx context.Context, call tool.ToolCall, _ tool.EventSink)
 		cmd = b.SandboxFn(cmd)
 	}
 	killGroupOnCancel(cmd)
+	cmd.WaitDelay = bashWaitDelay
 	var out bytes.Buffer
 	cmd.Stdout = &cappedWriter{w: &out, max: 1 << 20}
 	cmd.Stderr = cmd.Stdout
