@@ -24,6 +24,24 @@ invariants:
     rule: A shell merge that quotes the user's permission in MERGE_PERMISSION on that same command skips the label and thread checks, but still has to name its repository and number.
     enforced_by:
       - test: cmd/mergegate.TestTheUserCanPermitAMerge
+  - id: t3-merge-tool-is-gated
+    rule: The Claude Code and Codex configs also run scripts/merge-gate.sh before T3 Code's pull_request_merge tool, which is refused without a pull request number or with a stack the gate cannot check.
+    enforced_by:
+      - test: cmd/mergegate.TestTheGateChecksT3Merges
+  - id: an-unfinished-review-is-named
+    rule: When a merge in this repository may go ahead and the GoFastr Agent Review of its commit has not finished, broke off or did not approve it, the hook adds what to do next to the agent's context, for each pull request the merge lands. The harness that takes only a JSON decision gets no advice, and a review state that cannot be read gives none. Advice never holds a merge.
+    enforced_by:
+      - test: cmd/mergegate.TestAdviceNamesAnUnfinishedReview
+      - test: cmd/mergegate.TestScript
+    applies:
+      - scripts/merge-gate.sh
+  - id: stop-nudges-a-green-pull-request-nobody-handed-over
+    rule: When an agent stops, scripts/review-nudge.sh sends it back once for each pushed commit if its branch's open pull request is at that commit, every check run finished without a failure, the review app has set no check on the commit, and the labels do not hold ready-to-merge, changes-needed or needs-owner; the message gives the command that swaps agent-working for ready-to-merge, which starts the review. In every other case, and when the state cannot be read, it says nothing. The Claude Code, Codex and Antigravity configs run it as a Stop hook.
+    enforced_by:
+      - test: cmd/mergegate.TestStopNudge
+      - test: cmd/mergegate.TestEveryHarnessRunsTheGate
+    applies:
+      - scripts/review-nudge.sh
   - id: every-harness-runs-it
     rule: The Claude Code, Codex and Antigravity configs run scripts/merge-gate.sh before shell commands, and the first two before merge tools; the omp extension does the same from its tool_call handler.
     enforced_by:
@@ -38,6 +56,14 @@ decisions:
       - option: A commit status posted by a pull_request_target workflow.
         why: GitHub blocks that trigger by default in public repositories, so every run failed to start; the owner chose hooks over allowing it.
     upholds: [ready-unblocked-and-resolved]
+  - id: the-review-is-advice
+    date: 2026-12-28
+    status: accepted
+    decision: The hook names an unfinished review and lets the merge through, because the owner accepts a review after the merge and asked for a nudge.
+    rejected:
+      - option: Refuse the merge until the review approves the commit.
+        why: Every push would hold its pull request for another review, four to eight minutes each, and a diff over 256 parts could never be merged.
+    upholds: [an-unfinished-review-is-named]
   - id: permission-is-quoted-by-the-agent
     date: 2026-12-22
     status: accepted

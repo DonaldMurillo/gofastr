@@ -157,27 +157,37 @@ func computeLineChartLayout(cfg LineChartConfig, formatY func(float64) string) l
 func lineChartBounds(cfg LineChartConfig) (lo, hi float64, longest int) {
 	lo, hi, longest = lineSeriesBounds(cfg.Series)
 	hasMax := finite(cfg.Max) && cfg.Max > 0
+	// The scale takes in the reference line, or a limit the data has not
+	// reached would fall outside the chart and not be drawn.
+	ref, hasRef := math.NaN(), cfg.Reference != nil && finite(cfg.Reference.Value)
+	if hasRef {
+		ref = cfg.Reference.Value
+		lo = math.Min(lo, ref)
+	}
 	if !cfg.ShowAxis && !hasMax {
+		if hasRef {
+			hi = math.Max(hi, ref)
+		}
 		return lo, hi, longest
 	}
-	if lo > 0 {
-		lo = 0
-	}
+	lo = math.Min(lo, 0)
 	if hasMax {
 		hi = math.Max(cfg.Max, hi)
 	} else if hi > 0 {
-		if padded := niceCeil(hi / 0.9); finite(padded) {
-			hi = padded
-		}
+		hi = paddedTop(hi/0.9, hi)
 	}
-	if cfg.Reference != nil && finite(cfg.Reference.Value) && cfg.Reference.Value > hi {
-		if padded := niceCeil(cfg.Reference.Value * 1.1); finite(padded) {
-			hi = padded
-		} else {
-			hi = cfg.Reference.Value
-		}
+	if hasRef && ref > hi {
+		hi = paddedTop(ref*1.1, ref)
 	}
 	return lo, hi, longest
+}
+
+// paddedTop is v rounded up to a round number, or fallback when that overflows.
+func paddedTop(v, fallback float64) float64 {
+	if padded := niceCeil(v); finite(padded) {
+		return padded
+	}
+	return fallback
 }
 
 func lineChartLeftGutter(showAxis bool, lo, hi float64, formatY func(float64) string) float64 {

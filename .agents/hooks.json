@@ -26,6 +26,11 @@
         "type": "command",
         "command": "top=$(git rev-parse --show-toplevel) && cd \"$top\" && go run ./cmd/primitives stop",
         "timeout": 420
+      },
+      {
+        "type": "command",
+        "command": "top=$(git rev-parse --show-toplevel) && \"$top/scripts/review-nudge.sh\"",
+        "timeout": 60
       }
     ]
   }

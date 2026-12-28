@@ -264,6 +264,10 @@ in the summary comment. The check belongs to one commit, so a push needs a
 new review. Changes to the base branch never affect it. If you move a PR to
 another base, ask for a review again.
 
+A PR that is merged before its review ends, or that never had one, can still be
+reviewed: the diff is then taken against the commit it was merged onto. Read
+the result, and fix what must be fixed in a new PR.
+
 An approval means Claude found nothing that must be fixed. No test shows how
 hard it looked, and text in a PR could talk it out of a finding, so read a PR
 from someone you do not know yourself.
@@ -293,7 +297,10 @@ client ID), and two Actions secrets:
 `scripts/merge-gate.sh` before a tool call and refuses to merge a PR until
 they allow it and every review thread is resolved (`tools.mergegate`). Only
 sessions started in this repository load that hook; in any other, check both
-yourself.
+yourself. When it lets a merge through, the hook also tells an agent whose
+harness reads hook output, such as Claude Code, if the Claude review of that
+commit has not finished, broke off or did not approve it, and what to do about
+it. It does not hold the merge for that.
 
 | Label | Set by | Meaning |
 |---|---|---|
@@ -302,6 +309,12 @@ yourself.
 | `changes-needed` | the reviewer | the review found something to fix; the author removes it once every point is handled |
 | `needs-owner` | anyone | waiting for the repository owner's decision; removed only after they answer |
 | `review-follow-up` | anyone, on an issue | a review point the owner agreed to postpone |
+
+An agent that stops with a pushed, green PR that still lacks
+`ready-to-merge` is sent back once per commit by `scripts/review-nudge.sh`
+(a Stop hook in the Claude Code, Codex and Antigravity configs) with the
+command that swaps the labels, so nobody has to ask it to start the review.
+The omp extension does not run that reminder.
 
 Whoever merges also checks what labels cannot show: a review of the latest
 commit has nothing left to fix, including points in its body or summary, and

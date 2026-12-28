@@ -25,7 +25,8 @@ type generation struct {
 	declared  map[string]bool   // the plan's tables, by tableKey
 	owners    map[string]string // the table each of the plan's index names is on
 	relations map[*entity.Entity][]declaredFK
-	recorded  *fkDiffEnv // what the snapshot's CREATE TABLEs hold
+	creates   map[string]SchemaChange // the CREATE TABLEs of this file, by tableKey
+	recorded  *fkDiffEnv              // what the snapshot's CREATE TABLEs hold
 }
 
 func newGeneration(plan Plan, prev SchemaSnapshot, dialect Dialect) (*generation, error) {
@@ -126,6 +127,7 @@ func (g *generation) tableChanges() ([]SchemaChange, error) {
 	if err := g.checkRebuilds(changes); err != nil {
 		return nil, err
 	}
+	changes = g.guardNewReferrers(changes)
 	drops, err := g.tableDrops()
 	return append(changes, drops...), err
 }
@@ -241,9 +243,13 @@ func retypedTables(changes []SchemaChange, dialect Dialect) map[string]bool {
 
 func (g *generation) checkRebuilds(changes []SchemaChange) error {
 	var rebuilt []*entity.Entity
+	g.creates = map[string]SchemaChange{}
 	for _, c := range changes {
 		if c.sqliteRebuildOf != "" {
 			rebuilt = append(rebuilt, g.all[c.sqliteRebuildOf])
+		}
+		if table, ok := createdTable(c.SQL); ok {
+			g.creates[tableKey(g.dialect, table)] = c
 		}
 	}
 	for _, check := range []func(*entity.Entity, []*entity.Entity) error{g.checkStranded, g.checkMutating, g.checkReferenced} {
@@ -276,7 +282,7 @@ func (g *generation) checkStranded(ent *entity.Entity, rebuilt []*entity.Entity)
 }
 
 func (g *generation) checkMutating(ent *entity.Entity, _ []*entity.Entity) error {
-	refs := slices.DeleteFunc(mutatingFKReferrers(ent, g.all), func(r string) bool { return len(lookupFoldVal(g.prev.Tables, r)) == 0 })
+	refs := slices.DeleteFunc(mutatingFKReferrers(ent, g.all), g.createsHere)
 	for _, t := range snapshotMutatingReferrers(g.dialect, g.prev, ent.GetTable()) {
 		if g.declares(t) && !strings.EqualFold(t, ent.GetTable()) && !keyHas(refs, t) {
 			refs = append(refs, t)
@@ -288,6 +294,110 @@ func (g *generation) checkMutating(ent *entity.Entity, _ []*entity.Entity) error
 	sort.Strings(refs)
 	return refuseRebuild("the ON DELETE CASCADE / SET NULL foreign keys in %s would delete or unlink their rows", refs)
 }
+
+// createsHere reports a table this file creates. Its absence from the
+// snapshot does not make it empty: boot creates tables the snapshot never
+// records, so guardNewReferrers has the file check for rows before the DROP.
+// An Unmanaged table is created by no file and is never exempt.
+func (g *generation) createsHere(table string) bool {
+	_, created := g.creates[tableKey(g.dialect, table)]
+	return created && len(lookupFoldVal(g.prev.Tables, table)) == 0
+}
+
+const createTablePrefix = "CREATE TABLE IF NOT EXISTS "
+
+func createdTable(stmt string) (string, bool) {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(stmt), createTablePrefix)
+	if !ok {
+		return "", false
+	}
+	name, _, ok := strings.Cut(rest, " (")
+	return strings.ReplaceAll(name, `"`, ""), ok
+}
+
+// guardNewReferrers puts, before each SQLite rebuild, the checks only the
+// database can answer, since DROP TABLE would delete or unlink the rows of an
+// ON DELETE CASCADE or SET NULL foreign key. One fails the file when a table
+// the migrations did not make holds such a key to the rebuilt table. Then, for every
+// table this file creates that holds one, come its CREATE TABLE and a
+// statement that fails the file when it holds a row.
+func (g *generation) guardNewReferrers(changes []SchemaChange) []SchemaChange {
+	out := make([]SchemaChange, 0, len(changes))
+	for _, c := range changes {
+		if c.sqliteRebuildOf != "" {
+			out = append(out, g.rebuildGuards(g.all[c.sqliteRebuildOf])...)
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func (g *generation) rebuildGuards(ent *entity.Entity) []SchemaChange {
+	out := []SchemaChange{handMadeReferrerGuard(ent.GetTable(), g.madeByMigrations())}
+	for _, r := range mutatingFKReferrers(ent, g.all) {
+		if g.createsHere(r) && !strings.EqualFold(r, ent.GetTable()) {
+			out = append(out, g.creates[tableKey(g.dialect, r)], rebuildGuard(r, ent.GetTable()))
+		}
+	}
+	return out
+}
+
+// rebuildGuard fails with its constraint's name, which SQLite prints, when
+// child holds a row. SQLite has no statement that raises outside a trigger.
+func rebuildGuard(child, parent string) SchemaChange {
+	return guardChange(
+		fmt.Sprintf("%s: stop if it holds rows, before %s is rebuilt", child, parent),
+		fmt.Sprintf("%s already holds rows and rebuilding %s would delete or unlink them, so write this migration by hand", child, parent),
+		"SELECT count(*) FROM "+ddlIdent(child))
+}
+
+// madeByMigrations is the tables the migrations make: every declared table
+// and pivot but an Unmanaged entity's own table, which is written by hand.
+func (g *generation) madeByMigrations() []string {
+	byHand := map[string]bool{}
+	for _, ent := range g.all {
+		if ent.Config.Unmanaged {
+			byHand[tableKey(g.dialect, ent.GetTable())] = true
+		}
+	}
+	return slices.DeleteFunc(declaredTableNames(g.all), func(t string) bool { return byHand[tableKey(g.dialect, t)] })
+}
+
+// handMadeReferrerGuard fails when a table outside made, one written by hand
+// or by a battery, holds an ON DELETE CASCADE, SET NULL or SET DEFAULT
+// foreign key to parent. Neither the registry nor the snapshot knows that
+// key: an Unmanaged entity declares a relation, and its table says what
+// happens on delete.
+func handMadeReferrerGuard(parent string, declared []string) SchemaChange {
+	schema, base := splitTable(parent)
+	known := make([]string, 0, len(declared))
+	for _, t := range declared {
+		known = append(known, sqlText(strings.ToLower(tableBase(t))))
+	}
+	fkList := "pragma_foreign_key_list(m.name)"
+	if schema != "" {
+		fkList = "pragma_foreign_key_list(m.name, " + sqlText(schema) + ")"
+	}
+	return guardChange(
+		fmt.Sprintf("%s: stop if a table the migrations did not make would lose or unlink rows when it is rebuilt", parent),
+		fmt.Sprintf("a table the migrations did not make holds an ON DELETE CASCADE, SET NULL or SET DEFAULT foreign key to %s, and rebuilding %s would delete or unlink its rows, so write this migration by hand", parent, parent),
+		"SELECT count(*) FROM "+sqliteMaster(parent)+" m JOIN "+fkList+" f WHERE m.type = 'table' AND lower(f.\"table\") = "+sqlText(strings.ToLower(base))+
+			" AND upper(f.on_delete) IN ('CASCADE', 'SET NULL', 'SET DEFAULT') AND lower(m.name) NOT IN ("+strings.Join(known, ", ")+")")
+}
+
+func guardChange(summary, why, count string) SchemaChange {
+	return SchemaChange{
+		Summary: summary,
+		SQL: joinStatements([]string{
+			fmt.Sprintf("CREATE TEMP TABLE gofastr_rebuild_guard (n INTEGER CONSTRAINT %q CHECK (n = 0))", why),
+			"INSERT INTO gofastr_rebuild_guard " + count,
+			"DROP TABLE gofastr_rebuild_guard",
+		}),
+		irreversible: true,
+	}
+}
+
+func sqlText(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
 // checkReferenced counts, beside the recorded foreign keys, the ones that
 // ent and the tables rebuilt before it hold by the time ent's is dropped.

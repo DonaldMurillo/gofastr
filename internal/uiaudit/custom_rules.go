@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"net/url"
 	"os"
 	"path"
 	"slices"
@@ -664,10 +665,33 @@ func (r DeclarativeRule) matchesScope(route, viewport, scheme string) bool {
 	return true
 }
 
+// rulesThatMatchedNothing lists the rules whose scope left them out of the whole
+// run. A narrowed run does this on purpose, so none of them blocks.
+func rulesThatMatchedNothing(rules []DeclarativeRule, nodes []AuditNode) []NotChecked {
+	var out []NotChecked
+	for _, r := range rules {
+		if slices.ContainsFunc(nodes, func(n AuditNode) bool { return r.matchesScope(n.Route, n.Viewport, n.Scheme) }) {
+			continue
+		}
+		reason := "its viewports and schemes match no audited page"
+		if !slices.ContainsFunc(nodes, func(n AuditNode) bool { return matchesAnyRoutePattern(n.Route, r.Routes) }) {
+			reason = "its routes (" + strings.Join(r.Routes, ", ") + ") match no audited page"
+		}
+		out = append(out, NotChecked{Check: r.ID, Reason: reason})
+	}
+	return out
+}
+
 func matchesAnyRoutePattern(route string, patterns []string) bool {
 	norm := routePathOnly(route)
+	// A pattern may be written as the path reads, /café, or as it is escaped.
+	readable, err := url.PathUnescape(norm)
+	if err != nil {
+		readable = norm
+	}
 	for _, pat := range patterns {
-		if matchesSingleRoutePattern(norm, strings.TrimSpace(pat)) {
+		pat = strings.TrimSpace(pat)
+		if matchesSingleRoutePattern(norm, pat) || matchesSingleRoutePattern(readable, pat) {
 			return true
 		}
 	}
@@ -675,8 +699,12 @@ func matchesAnyRoutePattern(route string, patterns []string) bool {
 }
 
 func matchesSingleRoutePattern(norm, pat string) bool {
-	if pat == "" || pat == "*" || pat == "/**" {
+	if pat == "" || pat == "*" {
 		return true
+	}
+	// A trailing /* already covers every depth, so /** means the same.
+	if prefix, ok := strings.CutSuffix(pat, "/**"); ok {
+		pat = prefix + "/*"
 	}
 	if prefix, ok := strings.CutSuffix(pat, "/*"); ok {
 		return norm == prefix || strings.HasPrefix(norm, prefix+"/")
@@ -782,7 +810,8 @@ func evaluateSingleDeclarativeRule(r DeclarativeRule, snap *PageSnapshot, hash s
 		return []AuditFinding{makeCustomFinding(r, snap, hash, r.Selector,
 			fmt.Sprintf("Invalid CSS selector %q", r.Selector),
 			fmt.Sprintf("document.querySelectorAll(%q) threw: %s", r.Selector, res.Error),
-			"Fix the CSS selector syntax in gofastr.settings.yml under ui_audit.rules.")}
+			"Fix the CSS selector syntax in gofastr.settings.yml under ui_audit.rules.",
+			Measurement{Metric: "invalid_selector"})}
 	}
 	elems := res.Elements
 	countFindings, stop := evaluateRuleCountAssertions(r, snap, hash, elems)
@@ -800,58 +829,80 @@ func evaluateRuleCountAssertions(r DeclarativeRule, snap *PageSnapshot, hash str
 		return []AuditFinding{makeCustomFinding(r, snap, hash, r.Selector,
 			nonEmpty(r.Summary, fmt.Sprintf("Required element %q is missing or hidden", r.Selector)),
 			fmt.Sprintf("0 visible matches for %q (must_exist=true)", r.Selector),
-			nonEmpty(r.FixHint, fmt.Sprintf("Render a visible element matching %q on this route/viewport.", r.Selector)))}, true
+			nonEmpty(r.FixHint, fmt.Sprintf("Render a visible element matching %q on this route/viewport.", r.Selector)),
+			Measurement{Metric: "must_exist"})}, true
 	}
 	if a.Forbid && len(elems) > 0 {
 		return []AuditFinding{makeCustomFinding(r, snap, hash, nonEmpty(elems[0].Selector, r.Selector),
 			nonEmpty(r.Summary, fmt.Sprintf("Forbidden element %q rendered (%d match(es))", r.Selector, len(elems))),
 			fmt.Sprintf("found %d visible match(es) for %q (forbid=true; first=%s)", len(elems), r.Selector, elems[0].Selector),
-			nonEmpty(r.FixHint, fmt.Sprintf("Remove or hide elements matching %q on this route/viewport.", r.Selector)))}, true
+			nonEmpty(r.FixHint, fmt.Sprintf("Remove or hide elements matching %q on this route/viewport.", r.Selector)),
+			Measurement{Metric: "forbid", Count: len(elems)})}, true
 	}
 	var out []AuditFinding
 	if a.MinCount != nil && len(elems) < *a.MinCount {
 		out = append(out, makeCustomFinding(r, snap, hash, r.Selector,
 			nonEmpty(r.Summary, fmt.Sprintf("Too few matches for %q (%d < %d)", r.Selector, len(elems), *a.MinCount)),
 			fmt.Sprintf("matched %d visible element(s) for %q, want at least %d", len(elems), r.Selector, *a.MinCount),
-			nonEmpty(r.FixHint, fmt.Sprintf("Ensure at least %d visible element(s) match %q.", *a.MinCount, r.Selector))))
+			nonEmpty(r.FixHint, fmt.Sprintf("Ensure at least %d visible element(s) match %q.", *a.MinCount, r.Selector)),
+			Measurement{Metric: "min_count", Size: float64(*a.MinCount - len(elems))}))
 	}
 	if a.MaxCount != nil && len(elems) > *a.MaxCount {
 		out = append(out, makeCustomFinding(r, snap, hash, nonEmpty(elems[0].Selector, r.Selector),
 			nonEmpty(r.Summary, fmt.Sprintf("Too many matches for %q (%d > %d)", r.Selector, len(elems), *a.MaxCount)),
 			fmt.Sprintf("matched %d visible element(s) for %q, want at most %d", len(elems), r.Selector, *a.MaxCount),
-			nonEmpty(r.FixHint, fmt.Sprintf("Reduce visible elements matching %q to at most %d.", r.Selector, *a.MaxCount))))
+			nonEmpty(r.FixHint, fmt.Sprintf("Reduce visible elements matching %q to at most %d.", r.Selector, *a.MaxCount)),
+			Measurement{Metric: "max_count", Size: float64(len(elems) - *a.MaxCount)}))
 	}
 	return out, false
 }
 
-func firstElementViolation(r DeclarativeRule, snap *PageSnapshot, hash string, elems []CustomSelectorElement,
-	violates func(CustomSelectorElement) bool,
+// firstElementViolation describes the first element past the limit and measures
+// all of them: how many there are, and how far past the worst one is.
+func firstElementViolation(r DeclarativeRule, snap *PageSnapshot, hash string, elems []CustomSelectorElement, metric string,
+	excess func(CustomSelectorElement) float64,
 	describe func(CustomSelectorElement) (summary, evidence, fix string),
 ) (AuditFinding, bool) {
-	for _, el := range elems {
-		if violates(el) {
-			summary, evidence, fix := describe(el)
-			return makeCustomFinding(r, snap, hash, nonEmpty(el.Selector, r.Selector),
-				nonEmpty(r.Summary, summary), evidence, nonEmpty(r.FixHint, fix)), true
+	first := -1
+	m := Measurement{Metric: metric}
+	for i, el := range elems {
+		past := excess(el)
+		if past <= 0 {
+			continue
 		}
+		if first < 0 {
+			first = i
+		}
+		m.Count++
+		m.Size = max(m.Size, past)
 	}
-	return AuditFinding{}, false
+	if first < 0 {
+		return AuditFinding{}, false
+	}
+	el := elems[first]
+	summary, evidence, fix := describe(el)
+	if m.Count > 1 {
+		evidence += fmt.Sprintf(" (first of %d such elements)", m.Count)
+	}
+	return makeCustomFinding(r, snap, hash, nonEmpty(el.Selector, r.Selector),
+		nonEmpty(r.Summary, summary), evidence, nonEmpty(r.FixHint, fix), m), true
 }
 
 func appendElementAssertion(out *[]AuditFinding, r DeclarativeRule, snap *PageSnapshot, hash string, elems []CustomSelectorElement,
-	active bool,
-	violates func(CustomSelectorElement) bool,
+	active bool, metric string,
+	excess func(CustomSelectorElement) float64,
 	describe func(CustomSelectorElement) (summary, evidence, fix string),
 ) {
 	if !active {
 		return
 	}
-	if f, ok := firstElementViolation(r, snap, hash, elems, violates, describe); ok {
+	if f, ok := firstElementViolation(r, snap, hash, elems, metric, excess, describe); ok {
 		*out = append(*out, f)
 	}
 }
 
 type dimThresholdCheck struct {
+	metric     string
 	limit      *float64
 	value      func(DOMRect) float64
 	isMin      bool
@@ -863,8 +914,8 @@ type dimThresholdCheck struct {
 func evaluateRuleDimensionAssertions(r DeclarativeRule, snap *PageSnapshot, hash string, vh float64, elems []CustomSelectorElement) []AuditFinding {
 	a := r.Assert
 	var out []AuditFinding
-	appendElementAssertion(&out, r, snap, hash, elems, a.AboveFold,
-		func(el CustomSelectorElement) bool { return el.Rect.Y < 0 || el.Rect.Bottom() > vh+24 },
+	appendElementAssertion(&out, r, snap, hash, elems, a.AboveFold, "above_fold",
+		func(el CustomSelectorElement) float64 { return max(-el.Rect.Y, el.Rect.Bottom()-(vh+24)) },
 		func(el CustomSelectorElement) (string, string, string) {
 			return fmt.Sprintf("Element %q falls outside the above-the-fold viewport", r.Selector),
 				fmt.Sprintf("%s bottom=%.0fpx exceeds viewport height %.0fpx (top=%.0fpx)", el.Selector, el.Rect.Bottom(), vh, el.Rect.Y),
@@ -872,6 +923,7 @@ func evaluateRuleDimensionAssertions(r DeclarativeRule, snap *PageSnapshot, hash
 		})
 	checks := []dimThresholdCheck{
 		{
+			metric:     "max_y_px",
 			limit:      a.MaxYPx,
 			value:      func(rc DOMRect) float64 { return rc.Y },
 			summaryFmt: "Element %q starts too low (y=%.0fpx > %.0fpx)",
@@ -879,6 +931,7 @@ func evaluateRuleDimensionAssertions(r DeclarativeRule, snap *PageSnapshot, hash
 			fixHint:    "Tighten above-the-fold chrome so this element begins higher on the page.",
 		},
 		{
+			metric:     "min_width_px",
 			limit:      a.MinWidthPx,
 			value:      func(rc DOMRect) float64 { return rc.Width },
 			isMin:      true,
@@ -887,6 +940,7 @@ func evaluateRuleDimensionAssertions(r DeclarativeRule, snap *PageSnapshot, hash
 			fixHint:    "Increase minimum inline width or allow sibling controls to wrap cleanly.",
 		},
 		{
+			metric:     "max_height_px",
 			limit:      a.MaxHeightPx,
 			value:      func(rc DOMRect) float64 { return rc.Height },
 			summaryFmt: "Element %q is too tall (%.0fpx > %.0fpx)",
@@ -907,13 +961,13 @@ func evalDimThresholdCheck(r DeclarativeRule, snap *PageSnapshot, hash string, e
 		return AuditFinding{}, false
 	}
 	lim := *chk.limit
-	return firstElementViolation(r, snap, hash, elems,
-		func(el CustomSelectorElement) bool {
+	return firstElementViolation(r, snap, hash, elems, chk.metric,
+		func(el CustomSelectorElement) float64 {
 			v := chk.value(el.Rect)
 			if chk.isMin {
-				return v < lim
+				return lim - v
 			}
-			return v > lim
+			return v - lim
 		},
 		func(el CustomSelectorElement) (string, string, string) {
 			v := chk.value(el.Rect)
@@ -926,23 +980,28 @@ func evalDimThresholdCheck(r DeclarativeRule, snap *PageSnapshot, hash string, e
 func evaluateRuleTypographyAndAlignAssertions(r DeclarativeRule, snap *PageSnapshot, hash string, elems []CustomSelectorElement) []AuditFinding {
 	a := r.Assert
 	var out []AuditFinding
-	appendElementAssertion(&out, r, snap, hash, elems, a.MaxLines != nil,
-		func(el CustomSelectorElement) bool { return el.LineCount > *a.MaxLines },
+	appendElementAssertion(&out, r, snap, hash, elems, a.MaxLines != nil, "max_lines",
+		func(el CustomSelectorElement) float64 { return float64(el.LineCount - *a.MaxLines) },
 		func(el CustomSelectorElement) (string, string, string) {
 			return fmt.Sprintf("Element %q wraps to %d lines (max %d)", r.Selector, el.LineCount, *a.MaxLines),
 				fmt.Sprintf("%s rendered %d line(s) > max_lines=%d (%q)", el.Selector, el.LineCount, *a.MaxLines, el.Text),
 				"Tighten copy length, widen the track, or apply line clamping so text stays within the line budget."
 		})
-	appendElementAssertion(&out, r, snap, hash, elems, a.MinFontPx != nil,
-		func(el CustomSelectorElement) bool { return el.FontSize > 0 && el.FontSize < *a.MinFontPx },
+	appendElementAssertion(&out, r, snap, hash, elems, a.MinFontPx != nil, "min_font_px",
+		func(el CustomSelectorElement) float64 {
+			if el.FontSize <= 0 {
+				return 0
+			}
+			return *a.MinFontPx - el.FontSize
+		},
 		func(el CustomSelectorElement) (string, string, string) {
 			return fmt.Sprintf("Element %q font size %.1fpx is below %.1fpx", r.Selector, el.FontSize, *a.MinFontPx),
 				fmt.Sprintf("%s computed font-size=%.1fpx < min_font_px=%.1fpx", el.Selector, el.FontSize, *a.MinFontPx),
 				"Increase typography token size to meet legibility floor."
 		})
-	appendElementAssertion(&out, r, snap, hash, elems, a.MinTouchTargetPx != nil,
-		func(el CustomSelectorElement) bool {
-			return el.Rect.Width < *a.MinTouchTargetPx || el.Rect.Height < *a.MinTouchTargetPx
+	appendElementAssertion(&out, r, snap, hash, elems, a.MinTouchTargetPx != nil, "min_touch_target_px",
+		func(el CustomSelectorElement) float64 {
+			return *a.MinTouchTargetPx - min(el.Rect.Width, el.Rect.Height)
 		},
 		func(el CustomSelectorElement) (string, string, string) {
 			return fmt.Sprintf("Element %q touch target %.0fx%.0fpx is below %.0fpx", r.Selector, el.Rect.Width, el.Rect.Height, *a.MinTouchTargetPx),
@@ -958,7 +1017,7 @@ func evaluateRuleTypographyAndAlignAssertions(r DeclarativeRule, snap *PageSnaps
 }
 
 func evaluateAlignedTopDelta(r DeclarativeRule, snap *PageSnapshot, hash string, elems []CustomSelectorElement, maxDelta float64) (AuditFinding, bool) {
-	worstDelta, worstA, worstB := findWorstRowTopDelta(elems, maxDelta)
+	worstDelta, misaligned, worstA, worstB := findWorstRowTopDelta(elems, maxDelta)
 	if worstDelta <= maxDelta {
 		return AuditFinding{}, false
 	}
@@ -966,11 +1025,15 @@ func evaluateAlignedTopDelta(r DeclarativeRule, snap *PageSnapshot, hash string,
 		nonEmpty(r.Summary, fmt.Sprintf("Sibling %q elements misaligned vertically by %.0fpx (max %.0fpx)", r.Selector, worstDelta, maxDelta)),
 		fmt.Sprintf("%s top=%.0fpx vs %s top=%.0fpx (delta=%.0fpx > aligned_top_delta_px=%.0fpx)",
 			worstA.Selector, worstA.Rect.Y, worstB.Selector, worstB.Rect.Y, worstDelta, maxDelta),
-		nonEmpty(r.FixHint, "Align sibling elements on one shared horizontal baseline or normalize preceding header heights.")), true
+		nonEmpty(r.FixHint, "Align sibling elements on one shared horizontal baseline or normalize preceding header heights."),
+		Measurement{Metric: "aligned_top_delta_px", Size: worstDelta - maxDelta, Count: misaligned}), true
 }
 
-func findWorstRowTopDelta(elems []CustomSelectorElement, maxDelta float64) (float64, CustomSelectorElement, CustomSelectorElement) {
+// findWorstRowTopDelta returns the largest offset between two elements in one
+// row, how many pairs are past maxDelta, and the worst pair.
+func findWorstRowTopDelta(elems []CustomSelectorElement, maxDelta float64) (float64, int, CustomSelectorElement, CustomSelectorElement) {
 	var worstDelta float64
+	pairs := 0
 	var worstA, worstB CustomSelectorElement
 	for i := 0; i < len(elems); i++ {
 		for j := i + 1; j < len(elems); j++ {
@@ -979,13 +1042,17 @@ func findWorstRowTopDelta(elems []CustomSelectorElement, maxDelta float64) (floa
 				continue
 			}
 			d := math.Abs(ea.Rect.Y - eb.Rect.Y)
-			if d > maxDelta && d > worstDelta {
+			if d <= maxDelta {
+				continue
+			}
+			pairs++
+			if d > worstDelta {
 				worstDelta = d
 				worstA, worstB = ea, eb
 			}
 		}
 	}
-	return worstDelta, worstA, worstB
+	return worstDelta, pairs, worstA, worstB
 }
 
 func elementsShareVisualRow(a, b CustomSelectorElement) bool {
@@ -995,7 +1062,7 @@ func elementsShareVisualRow(a, b CustomSelectorElement) bool {
 	return a.Rect.Bottom() > b.Rect.Y && b.Rect.Bottom() > a.Rect.Y
 }
 
-func makeCustomFinding(r DeclarativeRule, snap *PageSnapshot, hash, selector, summary, evidence, fixHint string) AuditFinding {
+func makeCustomFinding(r DeclarativeRule, snap *PageSnapshot, hash, selector, summary, evidence, fixHint string, measured Measurement) AuditFinding {
 	return AuditFinding{
 		RuleID:         r.ID,
 		Kind:           nonEmpty(r.Kind, "defect"),
@@ -1008,6 +1075,7 @@ func makeCustomFinding(r DeclarativeRule, snap *PageSnapshot, hash, selector, su
 		SourceFile:     snap.Context.SourceFile,
 		Summary:        summary,
 		Evidence:       evidence,
+		Measured:       &measured,
 		FixHint:        fixHint,
 		Stage:          StageCustomRule,
 		Confidence:     1.0,
@@ -1028,9 +1096,10 @@ func requestCustomRule(ctx context.Context, byo NeuralAuditor, rule DeclarativeR
 	return byo.AuditLayout(ctx, system+"\n\n"+user, snap)
 }
 
-func evaluateCustomPromptRules(ctx context.Context, rules []DeclarativeRule, snap *PageSnapshot, mask *NodeMask, basePrompt string, byo NeuralAuditor) ([]AuditFinding, []AuditTrace) {
+func evaluateCustomPromptRules(ctx context.Context, rules []DeclarativeRule, snap *PageSnapshot, mask *NodeMask, basePrompt string, byo NeuralAuditor) ([]AuditFinding, []AuditTrace, []NotChecked) {
 	var findings []AuditFinding
 	var traces []AuditTrace
+	var notRun []NotChecked
 	hash := snap.LayoutHash()
 	for _, r := range rules {
 		if r.Prompt == "" || !r.matchesScope(snap.Context.Path, snap.Viewport.Name, snap.Scheme) {
@@ -1041,8 +1110,15 @@ func evaluateCustomPromptRules(ctx context.Context, rules []DeclarativeRule, sna
 		if finding != nil {
 			findings = append(findings, *finding)
 		}
+		switch trace.Decision {
+		case "SKIP", "ERROR", "REJECTED":
+			notRun = append(notRun, NotChecked{
+				Check: r.ID, Route: snap.Context.Path, Viewport: snap.Viewport.Name, Scheme: snap.Scheme,
+				Reason: trace.Reason, Blocking: !r.IsAdvisory(),
+			})
+		}
 	}
-	return findings, traces
+	return findings, traces, notRun
 }
 
 func evaluateSinglePromptRule(ctx context.Context, r DeclarativeRule, snap *PageSnapshot, mask *NodeMask, basePrompt, hash string, byo NeuralAuditor) (*AuditFinding, AuditTrace) {
@@ -1051,7 +1127,7 @@ func evaluateSinglePromptRule(ctx context.Context, r DeclarativeRule, snap *Page
 			Stage:    StageCustomRule,
 			Model:    "custom:" + r.ID,
 			Decision: "SKIP",
-			Reason:   "custom_prompt_skipped_offline (pass --llm-url/--llm-model to evaluate subjective prompt rules)",
+			Reason:   "a prompt rule needs an LLM: pass --llm-url and --llm-model, or set GOFASTR_AUDIT_LLM_URL and GOFASTR_AUDIT_LLM_MODEL",
 		}
 	}
 	t0 := time.Now()
@@ -1086,7 +1162,8 @@ func evaluateSinglePromptRule(ctx context.Context, r DeclarativeRule, snap *Page
 	f := makeCustomFinding(r, snap, hash, sel,
 		nonEmpty(r.Summary, nonEmpty(reason, fmt.Sprintf("Custom rule %s flagged this page", r.ID))),
 		fmt.Sprintf("BYO-LLM custom prompt rule %s: %s", r.ID, nonEmpty(reason, "violation reported")),
-		nonEmpty(r.FixHint, "Review the flagged region against the custom rule prompt."))
+		nonEmpty(r.FixHint, "Review the flagged region against the custom rule prompt."),
+		Measurement{Metric: "prompt"})
 	f.NodeSlot = slot
 	f.Stage = StageBYOLLM
 	f.Confidence = res.Confidence

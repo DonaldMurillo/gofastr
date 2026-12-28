@@ -179,6 +179,9 @@ func parseModelConfig(f *GGUFFile, tok *Tokenizer) (ModelConfig, error) {
 	vocabSize := optPositiveKVInt(f, "llama.vocab_size", len(tok.tokens))
 	ctxLen := optPositiveKVInt(f, "llama.context_length", 2048)
 	ropeDim := optPositiveKVInt(f, "llama.rope.dimension_count", headDim)
+	if ropeDim%2 != 0 || ropeDim > headDim {
+		return ModelConfig{}, fmt.Errorf("gguf: llama.rope.dimension_count %d must be even and at most the head size %d", ropeDim, headDim)
+	}
 	ropeFreqBase := float64(optPositiveKVFloat32(f, "llama.rope.freq_base", 10000.0))
 	rmsEps := optPositiveKVFloat32(f, "llama.attention.layer_norm_rms_epsilon", 1e-5)
 	name, _ := f.kvString("general.name")

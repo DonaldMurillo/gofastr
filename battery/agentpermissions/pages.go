@@ -73,11 +73,8 @@ func (p *Plugin) human(ctx context.Context) bool {
 	if m == nil || m != p.manager || scoped || embedded || user == nil || user.GetID() == "" {
 		return false
 	}
-	if p.factor != nil {
-		enabled, err := p.factor.HasTwoFactorEnabled(ctx, user.GetID())
-		return err == nil && (!enabled || verified)
-	}
-	return true
+	enabled, err := m.TwoFactorEnabled(ctx, user.GetID())
+	return err == nil && (!enabled || verified)
 }
 
 func (p *Plugin) session(next http.Handler) http.Handler {

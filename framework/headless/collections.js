@@ -94,6 +94,13 @@
     return cap > 0 ? Array.from(val).slice(0, cap).join('') : val;
   }
 
+  // changed tells the page that what the form submits is different now. A
+  // tag is a hidden input, so no browser event says it was added or removed,
+  // and a leave guard that hears nothing takes the form for unedited.
+  function changed(from) {
+    for (const type of ['input', 'change']) from.dispatchEvent(new Event(type, { bubbles: true }));
+  }
+
   function addTag(root, list, val) {
     // The cap applies first, so the duplicate check compares what would
     // be stored.
@@ -103,7 +110,9 @@
     for (const h of hiddensOf(root)) {
       if (h.value === val) return;
     }
-    list.appendChild(makeChip(root, val));
+    const chip = makeChip(root, val);
+    list.appendChild(chip);
+    changed(chip.querySelector('input[type="hidden"]'));
     const status = statusOf(root);
     if (status) say(status, (status.getAttribute('data-hui-tag-input-added') || '').replaceAll('{{name}}', () => val));
   }
@@ -125,6 +134,7 @@
     const status = statusOf(root);
     if (status) say(status, (status.getAttribute('data-hui-tag-input-removed') || '').replaceAll('{{name}}', () => v));
     chip.remove();
+    changed(root);
     if (field) field.focus();
   }
 

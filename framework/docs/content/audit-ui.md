@@ -9,7 +9,7 @@ standard DOM-presence tests miss:
 - **Unexpected layout shifts on feedback** measures `PerformanceObserver("layout-shift")` CLS and scroll-adjusted element `DOMRect` jumps on GET submissions. The probe checks the clicked button’s method and encoding overrides and skips non-GET RPCs on the button or form. Use `--probe-mutations` only on a disposable development app. It allows writes and can bypass native validation on SPA and island forms to measure server-side feedback. Custom page scripts can still send requests independently of the probe.
 - **Dashboard sidebar scroll-out**: scrolls long pages and verifies that sidebars stay sticky or independently scrollable instead of disappearing off the top of the viewport.
 - **Visual hierarchy & wrap bloat**: detects stacked search/button/filter rows (including mobile-stacked filter `<aside>` blocks above card grids) consuming too much above-the-fold space before primary tables/lists/card grids, orphan inline button wraps, squeezed `<115px` toolbar search inputs, multi-line header nav/CTA wrapping or 3+ row mobile top bars (`header_wrap_bloat`), tiny mobile touch targets, and `<16px` mobile inputs that trigger iOS Safari auto-zoom, while exempting dedicated POST creation forms.
-- **Text crush, occlusion, clipping & media integrity**: detects text columns crushed into narrow vertical ribbons (`crushed_text_column`), overlapping sibling card/header elements, `DetailList`/`MetricBand` Range text collisions, or stuck-open initial dropdown overlays (`element_occlusion`), desktop tables clipping row actions inside scroll wrappers (`desktop_table_clip`), horizontally clipped headings, breadcrumbs, or detail values (`text_truncation_clip`), staggered sibling card cover-art baselines (`card_media_misaligned`), and broken visible `<img>` assets (`broken_media`).
+- **Text crush, occlusion, clipping & media integrity**: detects text columns crushed into narrow vertical ribbons (`crushed_text_column`), overlapping sibling card/header elements, `DetailList`/`MetricBand` Range text collisions, or stuck-open initial dropdown overlays (`element_occlusion`), desktop tables clipping row actions inside scroll wrappers (`desktop_table_clip`), horizontally clipped headings, breadcrumbs, or detail values (`text_truncation_clip`), staggered sibling card cover-art baselines (`card_media_misaligned`), and broken visible `<img>` assets (`broken_media`). Lazy images below the fold are loaded first, for up to 3 seconds; one still loading then is listed as not checked.
 - **Accessibility (`--a11y`)**: optionally includes axe-core scans on the same settled pages.
 
 ## Quick start
@@ -31,6 +31,31 @@ gofastr audit ui --url http://127.0.0.1:8080 --probe-mutations
 gofastr audit ui --url http://127.0.0.1:8080 --json --screenshots ./audit-shots
 ```
 
+`--schemes` takes `light`, `dark` or both, and exits 2 on anything else.
+
+### Which pages it checks
+
+With `--pages` it checks the pages you name. Otherwise it asks the app over MCP,
+and if that gives nothing it reads `/sitemap.xml`, following a sitemap index into
+its parts; a page keeps the query string the sitemap gives it. An app that
+answers 404 or 410 there has one known page, `/`. A sitemap
+that redirects, fails, does not parse or lists no page stops the run. Pass
+`--pages` to get past it.
+
+### What counts as a failure
+
+The run exits 1 when it finds a blocking defect, cannot reach a page, or checks no
+page at all. The report lists what did not run under **Not checked**:
+
+| Not checked | Fails the run |
+|---|---|
+| A `prompt` rule with no LLM set, a failed request, or a reply it could not use | When the rule is blocking |
+| A sign-in page that sent the signed-in session elsewhere | Only when no other page was checked |
+| A custom rule whose `routes`, `viewports` or `schemes` matched no checked page | No |
+| An LLM layout review, taste review or vision score that failed | No, but a page left for review stays unsettled in the report |
+
+`--json` has the same list in `not_checked`, on the run and on each page.
+
 ## 3-tier execution model
 
 1. **Tier 0 — Introspection & Geometry Invariants (`0 ms` model overhead)**:
@@ -48,6 +73,7 @@ gofastr audit ui --url http://127.0.0.1:8080 --json --screenshots ./audit-shots
    `GOFASTR_AUDIT_LLM_MODEL` / `GOFASTR_AUDIT_LLM_API_KEY`) to escalate only
    ambiguous (`ESCALATE:`) pages to your own OpenAI-compatible or Anthropic
    endpoint, optionally attaching viewport screenshots (`--llm-images`).
+   Setting only one of the URL and the model exits 2.
 
 ## Local GGUF model management
 
@@ -56,6 +82,9 @@ gofastr audit model status
 gofastr audit model install --file ./gofastr-audit-s1-q4_0.gguf [--sha256 <hex>]
 gofastr audit model verify
 ```
+
+No default model is published yet, so `install` needs `--file` or `--url` and
+exits 2 without one. The audits work without a model.
 
 ### Checking the UI audit benchmark
 
@@ -72,12 +101,19 @@ share synthetic templates. Test on real pages to assess generalization.
 
 ## Baseline waivers for CI
 
-Lock intentionally accepted exceptions by route, viewport, rule, and layout hash:
+Accept the findings you have today, and fail on new ones:
 
 ```sh
 gofastr audit ui --url http://127.0.0.1:8080 --write-baseline .gofastr/audit-ui-baseline.json
 gofastr audit ui --url http://127.0.0.1:8080 --baseline .gofastr/audit-ui-baseline.json
 ```
+
+A waiver covers one rule on one element, on one route, viewport and color scheme,
+while the page's layout hash stays the same. It also records how bad the defect
+was. The same rule on another element is reported, and so is the same element when
+the defect grows by a whole unit (a pixel, for most rules) or more elements break
+the rule. A smaller defect stays waived. Write the baseline again to accept a new
+finding.
 
 ## Custom UI rules (`ui_audit` in `gofastr.settings.yml`)
 
@@ -114,8 +150,16 @@ ui_audit:
     - id: custom.pricing_emphasis
       kind: taste
       routes: ["/pricing"]
-      prompt: "Flag if the recommended tier does not visually stand out."  # Tier 2 BYO-LLM only; skipped offline
+      prompt: "Flag if the recommended tier does not visually stand out."  # needs --llm-url and --llm-model
 ```
+
+A route ending in `/*` or `/**` matches that path and everything under it, so
+`/admin/**` covers `/admin` and `/admin/users/1`. The report names a rule that
+matched no checked page.
+
+A `prompt` rule needs an LLM. One that blocks, which is the default for every
+`kind` but `taste`, fails the run when it could not be asked. Set
+`blocking: false` on a rule you want skipped when no LLM is set.
 
 For each matching `prompt` rule the provider receives a separate request. It
 can return `PASS:` or a single `ISSUE:` with that rule's exact ID and a
@@ -173,8 +217,9 @@ gofastr audit taste train --pairs .gofastr/taste/pairs.jsonl --out .gofastr/tast
 
 ## Code, Recipe & App Hygiene Audit (`gofastr audit code`)
 
-`gofastr verify` enforces blocking contract errors (exit 1), while `gofastr audit code`
-runs the **optional best-practices and recipe-nudge lane** (exit 0 by default) over the
+`gofastr audit code` runs the contract errors `gofastr verify` enforces and an
+**optional best-practices and recipe-nudge lane**. A blocking error exits 1 and a
+nudge exits 0. Both lanes use the
 same shared `framework/contracts` AST engine plus a Tier 1 zero-download Local S1 semantic
 evaluator for borderline route/tenant/UI-kit cases (and optional Tier 2 BYO-LLM escalation
 on `ESCALATE` items).
@@ -213,8 +258,9 @@ GoFastr packages and wiring snippets (`screens-layout`, `auth`, `multi-tenant`,
 `batteries`).
 
 - **One-shot verify + audit**: run `gofastr verify --audit` to execute both blocking
-  contracts and optional recipe/hygiene nudges together (exit code stays driven by
-  blocking rules; `--json` attaches a `code_audit` field).
+  contracts and optional recipe/hygiene nudges together. A blocking finding from
+  either one exits 1, and a `code_audit:` section that cannot be read exits 2.
+  `--json` adds a `code_audit` field, and `passed` covers both.
 - **Post-edit agent hook**: scaffolded `.codex/hooks.json` and `.claude/settings.json`
   run `gofastr audit code hook` alongside `gofastr primitives hook` on Go edits,
   emitting compact non-blocking recipe nudges with zero noise on clean files.
@@ -238,9 +284,11 @@ Coding agents connected to `gofastr dev mcp` can call:
 - **`browser_audit_ui`**: run the local structural + advisory taste audit
   (Tier 0/0.5 geometry & taste probes plus Tier 1 local S1) with optional
   `path`, `as`, `a11y`, and `taste_profile` parameters, automatically applying
-  `ui_audit:` rules and Taste Profile settings from `gofastr.settings.yml`. For
-  Tier 2 BYO-LLM escalation, run `gofastr audit ui` from the CLI with
-  `--llm-url` and `--llm-model`.
+  `ui_audit:` rules and Taste Profile settings from `gofastr.settings.yml`. The
+  tool takes no LLM parameters: a `prompt:` rule and Tier 2 escalation run on
+  the LLM that `GOFASTR_AUDIT_LLM_URL` and `GOFASTR_AUDIT_LLM_MODEL` name in
+  the dev server's environment, and without them a `prompt:` rule does not
+  run, which fails the audit when the rule is blocking.
 
 ## Common mistakes
 

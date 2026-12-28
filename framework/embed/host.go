@@ -52,6 +52,10 @@ type Surface struct {
 	Theme ThemeConfig
 	// Reach lists extra path prefixes a grant may reach beyond the surface's route and the runtime.
 	Reach []string
+	// Components lists the ids passed to UIHost.CompileActions for components the screen builds while
+	// it renders. A frame gets the actions of the components its registered screen holds; one made
+	// inside Render is not among them, and its buttons do nothing in the frame unless it is named here.
+	Components []string
 }
 
 // SubjectResolver maps a grant subject to the request's user; an error fails closed.

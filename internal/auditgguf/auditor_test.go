@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/internal/uiaudit"
@@ -181,7 +182,7 @@ func syntheticQ4Bytes(rows, cols int) []byte {
 	return out
 }
 
-func writeSyntheticGGUF(t *testing.T, path string) {
+func writeSyntheticGGUF(t *testing.T, path string, ropeDim ...uint32) {
 	t.Helper()
 	const (
 		dim    = 32
@@ -213,7 +214,7 @@ func writeSyntheticGGUF(t *testing.T, path string) {
 	w.buf.WriteString("GGUF")
 	_ = binary.Write(&w.buf, binary.LittleEndian, uint32(3))
 	_ = binary.Write(&w.buf, binary.LittleEndian, uint64(len(tensors)))
-	_ = binary.Write(&w.buf, binary.LittleEndian, uint64(14))
+	_ = binary.Write(&w.buf, binary.LittleEndian, uint64(14+len(ropeDim)))
 
 	w.writeKVStr("general.architecture", "llama")
 	w.writeKVStr("general.name", "tiny-audit-s1")
@@ -225,6 +226,9 @@ func writeSyntheticGGUF(t *testing.T, path string) {
 	w.writeKVU32("llama.context_length", 512)
 	w.writeKVF32("llama.rope.freq_base", 10000.0)
 	w.writeKVF32("llama.attention.layer_norm_rms_epsilon", 1e-5)
+	for _, d := range ropeDim {
+		w.writeKVU32("llama.rope.dimension_count", d)
+	}
 	w.writeKVU32("tokenizer.ggml.eos_token_id", 1)
 	w.writeKVStrArr("tokenizer.ggml.tokens", vocab)
 	w.writeKVStrArr("tokenizer.ggml.merges", []string{"a e"})
@@ -370,5 +374,39 @@ func TestGenerateAndAuditorsRejectTruncatedOutput(t *testing.T) {
 	codeAud.maxNewTokens = 2
 	if _, err := codeAud.AuditCode(context.Background(), "code-audit-prompt-v1"); !errors.Is(err, ErrIncompleteGeneration) {
 		t.Fatalf("expected ErrIncompleteGeneration from AuditCode, got %v", err)
+	}
+}
+
+func TestVerifyRefusesBadRopeDimension(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rope.gguf")
+	for _, tc := range []struct {
+		dim    uint32
+		refuse bool
+	}{
+		{16, false}, // the head size of the synthetic model
+		{8, false},
+		{15, true},
+		{18, true},
+	} {
+		writeSyntheticGGUF(t, path, tc.dim)
+		_, _, err := VerifyGGUF(path, "")
+		if refused := err != nil && strings.Contains(err.Error(), "rope.dimension_count"); refused != tc.refuse {
+			t.Errorf("rope dimension %d refused=%t (err %v), want %t", tc.dim, refused, err, tc.refuse)
+		}
+	}
+
+	// Only the config is parsed here: without the check, loading a model with
+	// this value fills memory with rope tables.
+	writeSyntheticGGUF(t, path, 4294967294)
+	f, err := ReadGGUFFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := LoadTokenizer(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseModelConfig(f, tok); err == nil {
+		t.Error("rope dimension 4294967294 passed the config check")
 	}
 }
