@@ -2,9 +2,6 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -193,8 +190,4 @@ func Hero(cfg HeroConfig) render.HTML {
 	return render.Render(HeroNode(ncfg))
 }
 
-var heroStyle = registry.LazyStyle{Name: "ui-hero", CSS: heroCSS}
-
-func heroCSS(_ style.Theme) string {
-	return staticCSS("hero.css")
-}
+var heroStyle = registerStaticCSS("ui-hero", "hero.css")

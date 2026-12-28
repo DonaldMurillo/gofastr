@@ -4,9 +4,6 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -39,14 +36,11 @@ type MultiSelectConfig struct {
 // strip the module rebuilds from the checkboxes.
 func MultiSelect(cfg MultiSelectConfig) render.HTML {
 	classes := headless.Classes{
-		headless.PartRoot:             "fui-multiselect",
-		headless.PartMultiSelectChips: "fui-multiselect__chips",
-		headless.PartSummary:          "fui-multiselect__summary",
-		headless.PartPanel:            "fui-multiselect__panel",
-		headless.PartMultiSelectGroup: "fui-multiselect__group",
-		headless.PartMultiSelectRow:   "fui-multiselect__row",
-		headless.PartControl:          "fui-multiselect__check",
-		headless.PartLabel:            "fui-multiselect__row-label",
+		headless.PartRoot: "fui-multiselect", headless.PartMultiSelectChips: "fui-multiselect__chips",
+		headless.PartSummary: "fui-multiselect__summary", headless.PartPanel: "fui-multiselect__panel",
+		headless.PartMultiSelectGroup: "fui-multiselect__group", headless.PartMultiSelectRow: "fui-multiselect__row",
+		headless.PartControl: "fui-multiselect__check",
+		headless.PartLabel:   "fui-multiselect__row-label",
 	}
 	if cfg.Class != "" {
 		classes[headless.PartRoot] += " " + cfg.Class
@@ -65,8 +59,4 @@ func MultiSelect(cfg MultiSelectConfig) render.HTML {
 	return multiselectStyle.WrapHTML(out)
 }
 
-var multiselectStyle = registry.LazyStyle{Name: "ui-multiselect", CSS: multiselectCSS}
-
-func multiselectCSS(_ style.Theme) string {
-	return staticCSS("multiselect.css")
-}
+var multiselectStyle = registerStaticCSS("ui-multiselect", "multiselect.css")

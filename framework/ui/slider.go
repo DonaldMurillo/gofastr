@@ -5,9 +5,6 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -41,12 +38,9 @@ type SliderConfig struct {
 
 var sliderClasses = lazyClasses{fn: func() headless.Classes {
 	return headless.Classes{
-		headless.PartRoot:         "fui-slider",
-		headless.PartLabel:        "fui-slider__label",
-		headless.PartControl:      "fui-slider__input",
-		headless.PartSliderOutput: "fui-slider__value",
-		headless.PartSliderEdges:  "fui-slider__edges",
-		headless.PartSliderEdge:   "fui-slider__edge",
+		headless.PartRoot: "fui-slider", headless.PartLabel: "fui-slider__label",
+		headless.PartControl: "fui-slider__input", headless.PartSliderOutput: "fui-slider__value",
+		headless.PartSliderEdges: "fui-slider__edges", headless.PartSliderEdge: "fui-slider__edge",
 	}
 }}
 
@@ -81,8 +75,4 @@ func Slider(cfg SliderConfig) render.HTML {
 	}, sliderClasses.get()))
 }
 
-var sliderStyle = registry.LazyStyle{Name: "ui-slider", CSS: sliderCSS}
-
-func sliderCSS(_ style.Theme) string {
-	return staticCSS("slider.css")
-}
+var sliderStyle = registerStaticCSS("ui-slider", "slider.css")

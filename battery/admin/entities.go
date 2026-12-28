@@ -19,37 +19,44 @@ import (
 )
 
 func (b *Battery) entitiesToExpose() ([]*entity.Entity, error) {
-	byName := b.app.Registry.All()
-	seen := map[string]bool{}
-	var out []*entity.Entity
 	if len(b.cfg.Entities) > 0 {
-		for _, name := range b.cfg.Entities {
-			e, ok := byName[name]
-			if !ok {
-				return nil, fmt.Errorf("admin: Config.Entities names %q, which the app does not register", name)
-			}
-			if err := e.CheckRecordKey(); err != nil {
-				return nil, fmt.Errorf("admin: Config.Entities names %q: %w", name, err)
-			}
-			if seen[e.GetTable()] {
-				continue
-			}
-			seen[e.GetTable()] = true
-			out = append(out, e)
-		}
-		return out, nil
+		return b.namedEntities()
 	}
 	if !b.cfg.AllEntities {
 		return nil, nil
 	}
-	for _, e := range b.app.Registry.AllSorted() {
-		if !b.app.EntityCRUDMounted(e) || seen[e.GetTable()] {
-			continue
+	return b.allCRUDEntities(), nil
+}
+
+func (b *Battery) namedEntities() ([]*entity.Entity, error) {
+	byName, seen := b.app.Registry.All(), map[string]bool{}
+	var out []*entity.Entity
+	for _, name := range b.cfg.Entities {
+		e, ok := byName[name]
+		if !ok {
+			return nil, fmt.Errorf("admin: Config.Entities names %q, which the app does not register", name)
 		}
-		seen[e.GetTable()] = true
-		out = append(out, e)
+		if err := e.CheckRecordKey(); err != nil {
+			return nil, fmt.Errorf("admin: Config.Entities names %q: %w", name, err)
+		}
+		if !seen[e.GetTable()] {
+			seen[e.GetTable()] = true
+			out = append(out, e)
+		}
 	}
 	return out, nil
+}
+
+func (b *Battery) allCRUDEntities() []*entity.Entity {
+	seen := map[string]bool{}
+	var out []*entity.Entity
+	for _, e := range b.app.Registry.AllSorted() {
+		if b.app.EntityCRUDMounted(e) && !seen[e.GetTable()] {
+			seen[e.GetTable()] = true
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 func (b *Battery) exposed(e *entity.Entity) bool {
@@ -61,10 +68,8 @@ func (b *Battery) writable(e *entity.Entity) bool {
 }
 
 func (b *Battery) exposedNamed(name string) (*entity.Entity, bool) {
-	for _, e := range b.ents {
-		if e.GetName() == name {
-			return e, true
-		}
+	if i := slices.IndexFunc(b.ents, func(e *entity.Entity) bool { return e.GetName() == name }); i >= 0 {
+		return b.ents[i], true
 	}
 	return nil, false
 }
@@ -105,11 +110,7 @@ func recordPattern(e *entity.Entity) string {
 	if len(cols) == 1 {
 		return "/:id"
 	}
-	var b strings.Builder
-	for _, c := range cols {
-		b.WriteString("/:" + c)
-	}
-	return b.String()
+	return "/:" + strings.Join(cols, "/:")
 }
 
 func (b *Battery) recordHref(e *entity.Entity, id string) string {
@@ -194,18 +195,14 @@ func (b *Battery) relatedRecords(e *entity.Entity) []string {
 
 func (b *Battery) mountEntities(group *appui.ScreenGroup, r *router.Router) {
 	for _, e := range b.ents {
-		name := e.GetName()
-		base := "/entities/" + name
-		listPath := b.entityBase(e)
-		related := b.relatedTo(e)
+		name, base, listPath, related := e.GetName(), "/entities/"+e.GetName(), b.entityBase(e), b.relatedTo(e)
 		entityList := func() *entityui.ListBuilder {
 			return b.ui.List(name).Base(listPath).Bulk().Delete().Undo().Duplicate().
 				QueryBox().ColumnsMenu().LayoutSwitch().InlineEdit().Deleted().SavedViews().TabCounts()
 		}
-		list := b.screen(group, base, i18nui.AdminEntities, true, func(ctx context.Context, _ map[string]string) render.HTML {
+		b.entityTitle(b.screen(group, base, i18nui.AdminEntities, true, func(ctx context.Context, _ map[string]string) render.HTML {
 			return entityList().RenderCtx(ctx)
-		})
-		b.entityTitle(list, e, func(ctx context.Context, _ map[string]string) string { return b.plural(ctx, e) })
+		}), e, func(ctx context.Context, _ map[string]string) string { return b.plural(ctx, e) })
 
 		create := b.screen(group, base+"/create", i18nui.AdminEntities, true, func(ctx context.Context, _ map[string]string) render.HTML {
 			return b.ui.Create(name).Base(listPath).RenderCtx(ctx)
@@ -216,8 +213,8 @@ func (b *Battery) mountEntities(group *appui.ScreenGroup, r *router.Router) {
 		create.Intercept = &appui.Intercept{From: listPath, AlsoFrom: b.parentRecords(e), As: appui.ScreenDrawer}
 
 		record := b.screen(group, base+recordPattern(e), i18nui.AdminEntities, true, func(ctx context.Context, p map[string]string) render.HTML {
-			return b.ui.Record(name, recordID(e, p)).Base(listPath).Related(related...).Activity().Delete().Undo().Duplicate().Steps(entityList()).Panel().
-				API().Override().RenderCtx(ctx)
+			return b.ui.Record(name, recordID(e, p)).Base(listPath).Related(related...).Activity().Delete().Undo().Duplicate().
+				Steps(entityList()).Panel().API().Override().RenderCtx(ctx)
 		})
 		b.entityTitle(record, e, func(ctx context.Context, p map[string]string) string {
 			if t, ok := b.ui.RecordTitle(ctx, name, recordID(e, p)); ok {
@@ -232,9 +229,8 @@ func (b *Battery) mountEntities(group *appui.ScreenGroup, r *router.Router) {
 	b.mountCounts(r)
 }
 
-func (b *Battery) entityTitle(s *appui.Screen, e *entity.Entity, title func(ctx context.Context, p map[string]string) string) {
-	as := s.Component.(*adminScreen)
-	as.title = title
+func (b *Battery) entityTitle(s *appui.Screen, _ *entity.Entity, title func(ctx context.Context, p map[string]string) string) {
+	s.Component.(*adminScreen).title = title
 	s.Title = title(context.Background(), nil)
 }
 
@@ -252,7 +248,7 @@ func (b *Battery) mountEntityAPI(r *router.Router, e *entity.Entity) {
 			h.ServeHTTP(w, r.WithContext(b.elevate(r.Context())))
 		})
 	}
-	api := b.apiBase(e)
+	api, name := b.apiBase(e), e.GetName()
 	rec := api + crud.KeyPath(e.KeyColumns())
 	r = crud.EntityRouter(r, e)
 	r.Post(api, elevated(ch.Create()))
@@ -263,25 +259,26 @@ func (b *Battery) mountEntityAPI(r *router.Router, e *entity.Entity) {
 		r.Post(api+crud.TransitionPath(e.KeyColumns()), elevated(ch.Transition()))
 	}
 	if e.Config.States != nil {
-		r.Post(rec+"/_override", elevated(b.ui.OverrideHandler(e.GetName())))
+		r.Post(rec+"/_override", elevated(b.ui.OverrideHandler(name)))
 	}
 	if e.Config.Scope != nil && e.Config.Scope.SoftDelete {
-		r.Post(rec+"/_restore", elevated(b.ui.RestoreHandler(e.GetName())))
-		r.Post(rec+"/_purge", elevated(b.ui.PurgeHandler(e.GetName())))
+		r.Post(rec+"/_restore", elevated(b.ui.RestoreHandler(name)))
+		r.Post(rec+"/_purge", elevated(b.ui.PurgeHandler(name)))
 	}
-	r.Post(api+"/_bulk", elevated(b.ui.BulkHandler(e.GetName())))
-	r.Get(api+"/_export.csv", elevated(b.ui.ExportHandler(e.GetName())))
-	r.Post(api+"/_pick", elevated(b.ui.PickerHandler(e.GetName())))
+	r.Post(api+"/_bulk", elevated(b.ui.BulkHandler(name)))
+	r.Get(api+"/_export.csv", elevated(b.ui.ExportHandler(name)))
+	r.Post(api+"/_pick", elevated(b.ui.PickerHandler(name)))
 	if b.savedViews != nil {
-		views := elevated(b.ui.SavedViewsHandler(e.GetName()))
+		views := elevated(b.ui.SavedViewsHandler(name))
 		r.Post(api+"/_views", views)
 		r.Post(api+"/_views/_delete", views)
 	}
 }
 
-const countPoll = "60s"
-
-const manyRows = 10000
+const (
+	countPoll = "60s"
+	manyRows  = 10000
+)
 
 func (b *Battery) mountCounts(r *router.Router) {
 	r.Get(b.cfg.PathPrefix+"/_count/{entity}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -290,10 +287,7 @@ func (b *Battery) mountCounts(r *router.Router) {
 			http.NotFound(w, r)
 			return
 		}
-		ctx := b.elevate(r.Context())
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write([]byte(b.entityStat(appui.WithRequest(ctx, r), e)))
+		writeHTML(w, b.entityStat(appui.WithRequest(b.elevate(r.Context()), r), e))
 	}))
 }
 

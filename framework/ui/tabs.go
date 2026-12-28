@@ -67,11 +67,8 @@ func Tabs(cfg TabsConfig) render.HTML {
 		tabs[i] = headless.Tab{Label: t.Label, Panel: t.Content, Href: t.Href, Disabled: t.Disabled}
 	}
 	classes := headless.Classes{
-		headless.PartRoot:      "fui-tabs",
-		headless.PartTabsNav:   "fui-tabs-nav",
-		headless.PartTab:       "fui-tab",
-		headless.PartTabPanel:  "fui-tab-panel",
-		headless.PartTabsPanel: "fui-tabs-content",
+		headless.PartRoot: "fui-tabs", headless.PartTabsNav: "fui-tabs-nav", headless.PartTab: "fui-tab",
+		headless.PartTabPanel: "fui-tab-panel", headless.PartTabsPanel: "fui-tabs-content",
 	}
 	if cfg.Class != "" {
 		classes[headless.PartRoot] += " " + cfg.Class

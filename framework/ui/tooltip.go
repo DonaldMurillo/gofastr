@@ -71,8 +71,5 @@ func Tooltip(cfg TooltipConfig, trigger render.HTML) render.HTML {
 		Placement:  placement,
 		ID:         id,
 		ExtraAttrs: html.SafeExtraAttrs(cfg.ExtraAttrs),
-	}, headless.Classes{
-		headless.PartRoot:       root,
-		headless.PartTooltipPop: "fui-tooltip__pop",
-	}))
+	}, headless.Classes{headless.PartRoot: root, headless.PartTooltipPop: "fui-tooltip__pop"}))
 }

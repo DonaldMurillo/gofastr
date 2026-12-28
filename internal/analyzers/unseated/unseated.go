@@ -17,9 +17,9 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/astx"
-	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/pathflow"
 	"golang.org/x/tools/go/analysis"
+
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/astx"
 )
 
 var Analyzer = &analysis.Analyzer{
@@ -30,9 +30,10 @@ var Analyzer = &analysis.Analyzer{
 
 const unseatedMsg = "long-lived stream opened here with a park loop reachable in this package and no seat acquisition on the path: one principal can hold unbounded concurrent streams (a goroutine, a buffered channel, and per-socket pumps each) — admit through core/stream's seat policy (defaultSeatsPerPrincipal, SeatOverflowRefuse or SeatOverflowEvictOldest), the posture core/stream, core/mcp, and framework/crud already pin"
 
-var readLoopName = regexp.MustCompile(`^(Read|ReadFrame|ReadMessage|ReadPacket|ReadJSON|Recv|Receive)$`)
-
-var counterMapName = regexp.MustCompile(`(?i)(seat|subs|stream|peer)`)
+var (
+	readLoopName   = regexp.MustCompile(`^(Read|ReadFrame|ReadMessage|ReadPacket|ReadJSON|Recv|Receive)$`)
+	counterMapName = regexp.MustCompile(`(?i)(seat|subs|stream|peer)`)
+)
 
 type openSite struct {
 	call   *ast.CallExpr
@@ -45,6 +46,7 @@ type family struct {
 	callees map[*family]bool
 	opens   []openSite
 	closed  map[types.Object]bool
+	loops   []*parkLoop
 	parks   bool
 	seats   bool
 }
@@ -72,195 +74,191 @@ func (g *graph) resolve(call *ast.CallExpr) *family {
 	return nil
 }
 
+func (g *graph) parksAnywhere(f *family) bool {
+	for r := range g.floodOf(f) {
+		if r.parks {
+			return true
+		}
+	}
+	return false
+}
+
 func run(pass *analysis.Pass) (any, error) {
 	g := buildGraph(pass)
-	families := g.families
-	floodOf := g.floodOf
-	parksAnywhere := func(f *family) bool {
-		for r := range floodOf(f) {
-			if r.parks {
-				return true
-			}
-		}
-		return false
-	}
-
 	reported := map[ast.Node]bool{}
-	for _, fam := range families {
-		reach := floodOf(fam)
-		parked, seated := false, false
-		for r := range reach {
-			if r.parks {
-				parked = true
-			}
-			if r.seats {
-				seated = true
-			}
-		}
-		if !parked || seated {
-			continue
-		}
-		for r := range reach {
-			ownerParks := parksAnywhere(r)
-			for _, site := range r.opens {
-				if site.result != nil && r.closed != nil && r.closed[site.result] && !ownerParks {
-					continue
-				}
-				if !reported[site.call] {
-					reported[site.call] = true
-					pass.Reportf(site.call.Pos(), "%s", unseatedMsg)
-				}
-			}
-		}
+	for _, fam := range g.families {
+		reportUnseatedFamily(g, fam, reported)
 	}
 	return nil, nil
 }
 
-func buildGraph(pass *analysis.Pass) *graph {
-	funcs := map[string][]*ast.FuncDecl{}
-	methods := map[string][]*ast.FuncDecl{}
-	var families []*family
-
-	for _, f := range pass.Files {
-		if pathflow.IsTestFile(pass, f) {
-			continue
-		}
-		for _, decl := range f.Decls {
-			fd, ok := decl.(*ast.FuncDecl)
-			if !ok || fd.Body == nil {
+func reportUnseatedFamily(g *graph, fam *family, reported map[ast.Node]bool) {
+	reach := g.floodOf(fam)
+	parked, seated := false, false
+	for r := range reach {
+		parked = parked || r.parks
+		seated = seated || r.seats
+	}
+	if !parked || seated {
+		return
+	}
+	for r := range reach {
+		ownerParks := g.parksAnywhere(r)
+		for _, site := range r.opens {
+			if site.result != nil && r.closed[site.result] && !ownerParks {
 				continue
 			}
-			fam := &family{decl: fd, callees: map[*family]bool{}}
-			fam.bodies = append(fam.bodies, fd.Body)
-			astx.CollectLiterals(fd.Body, &fam.bodies)
-			families = append(families, fam)
-			if fd.Recv == nil {
-				funcs[fd.Name.Name] = append(funcs[fd.Name.Name], fd)
-			} else if base := astx.RecvBaseName(fd); base != "" {
-				methods[base+"."+fd.Name.Name] = append(methods[base+"."+fd.Name.Name], fd)
+			if !reported[site.call] {
+				reported[site.call] = true
+				g.pass.Reportf(site.call.Pos(), "%s", unseatedMsg)
 			}
 		}
 	}
+}
 
-	byDecl := map[*ast.FuncDecl]*family{}
-	for _, fam := range families {
-		byDecl[fam.decl] = fam
+func buildGraph(pass *analysis.Pass) *graph {
+	g := &graph{
+		pass:    pass,
+		funcs:   map[string][]*ast.FuncDecl{},
+		methods: map[string][]*ast.FuncDecl{},
+		byDecl:  map[*ast.FuncDecl]*family{},
+		floods:  map[*family]map[*family]bool{},
 	}
-
-	for _, fam := range families {
+	astx.EachTopFunc(pass, func(fd *ast.FuncDecl, _ *types.Func) {
+		fam := &family{decl: fd, callees: map[*family]bool{}, bodies: []*ast.BlockStmt{fd.Body}}
+		astx.CollectLiterals(fd.Body, &fam.bodies)
+		g.families = append(g.families, fam)
+		g.byDecl[fd] = fam
+		indexFamilyDecl(g, fd)
+	})
+	for _, fam := range g.families {
 		scanFamily(pass, fam)
-		for _, body := range fam.bodies {
-			ast.Inspect(body, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				if target := astx.ResolveCall(pass, call.Fun, funcs, methods); target != nil {
-					if t := byDecl[target]; t != nil && t != fam {
-						fam.callees[t] = true
-					}
-				}
-				return true
-			})
-		}
+		linkFamilyCallees(g, fam)
 	}
+	return g
+}
 
-	return &graph{pass: pass, families: families, funcs: funcs, methods: methods, byDecl: byDecl, floods: map[*family]map[*family]bool{}}
+func indexFamilyDecl(g *graph, fd *ast.FuncDecl) {
+	if fd.Recv == nil {
+		g.funcs[fd.Name.Name] = append(g.funcs[fd.Name.Name], fd)
+		return
+	}
+	if base := astx.RecvBaseName(fd); base != "" {
+		g.methods[base+"."+fd.Name.Name] = append(g.methods[base+"."+fd.Name.Name], fd)
+	}
+}
+
+func linkFamilyCallees(g *graph, fam *family) {
+	for _, body := range fam.bodies {
+		ast.Inspect(body, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok {
+				if t := g.resolve(call); t != nil && t != fam {
+					fam.callees[t] = true
+				}
+			}
+			return true
+		})
+	}
 }
 
 func scanFamily(pass *analysis.Pass, fam *family) {
-	name := fam.decl.Name.Name
-	chanParams := map[types.Object]bool{}
-	if fam.decl.Type.Params != nil {
-		for _, field := range fam.decl.Type.Params.List {
-			for _, id := range field.Names {
-				if obj := pass.TypesInfo.ObjectOf(id); obj != nil {
-					if _, ok := obj.Type().Underlying().(*types.Chan); ok {
-						chanParams[obj] = true
-					}
-				}
-			}
-		}
-	}
-
-	openResult := map[*ast.CallExpr]types.Object{}
-	for _, body := range fam.bodies {
-		ast.Inspect(body, func(n ast.Node) bool {
-			assign, ok := n.(*ast.AssignStmt)
-			if !ok {
-				return true
-			}
-			for i, rhs := range assign.Rhs {
-				call, ok := rhs.(*ast.CallExpr)
-				if !ok || i >= len(assign.Lhs) || !isUpgradeOrHijack(call) {
-					continue
-				}
-				if id, ok := assign.Lhs[i].(*ast.Ident); ok {
-					if obj := pass.TypesInfo.ObjectOf(id); obj != nil {
-						openResult[call] = obj
-					}
-				}
-			}
-			return true
-		})
-	}
+	openResult := collectOpenResults(pass, fam)
 	if len(openResult) > 0 {
-		fam.closed = map[types.Object]bool{}
-		for _, body := range fam.bodies {
-			ast.Inspect(body, func(n ast.Node) bool {
-				switch st := n.(type) {
-				case *ast.DeferStmt:
-					return true
-				case *ast.ExprStmt:
-					if call, ok := st.X.(*ast.CallExpr); ok {
-						markImmediateClose(pass, call, fam.closed)
-					}
-				case *ast.AssignStmt:
-					for _, rhs := range st.Rhs {
-						if call, ok := rhs.(*ast.CallExpr); ok {
-							markImmediateClose(pass, call, fam.closed)
-						}
-					}
-				}
-				return true
-			})
-		}
+		fam.closed = collectImmediateCloses(pass, fam)
 	}
-
+	fam.loops = collectLoops(pass, fam)
+	fam.parks = len(fam.loops) > 0
 	for _, body := range fam.bodies {
-		if !fam.parks {
-			fam.parks = bodyParks(pass, body, chanParams)
-		}
+		scanFamilyBody(pass, fam, body, openResult)
 	}
+}
+
+func collectOpenResults(pass *analysis.Pass, fam *family) map[*ast.CallExpr]types.Object {
+	out := map[*ast.CallExpr]types.Object{}
 	for _, body := range fam.bodies {
 		ast.Inspect(body, func(n ast.Node) bool {
-			switch e := n.(type) {
-			case *ast.CallExpr:
-				if isOpenSite(pass, e, name) {
-					fam.opens = append(fam.opens, openSite{call: e, result: openResult[e]})
-				}
-				if seatCall(e) {
-					fam.seats = true
-				}
-			case *ast.AssignStmt:
-				for _, lhs := range e.Lhs {
-					if idx, ok := lhs.(*ast.IndexExpr); ok && headerMapOpen(pass, idx, e) {
-						if call, ok := idx.X.(*ast.CallExpr); ok {
-							fam.opens = append(fam.opens, openSite{call: call})
-						}
-					}
-				}
-			case *ast.SelectorExpr:
-				if seatSelector(pass, e) {
-					fam.seats = true
-				}
-			case *ast.BinaryExpr:
-				if counterCompare(pass, e) {
-					fam.seats = true
-				}
+			if assign, ok := n.(*ast.AssignStmt); ok {
+				recordOpenResults(pass, assign, out)
 			}
 			return true
 		})
+	}
+	return out
+}
+
+func recordOpenResults(pass *analysis.Pass, assign *ast.AssignStmt, out map[*ast.CallExpr]types.Object) {
+	for i, rhs := range assign.Rhs {
+		call, ok := rhs.(*ast.CallExpr)
+		if !ok || i >= len(assign.Lhs) || !isUpgradeOrHijack(call) {
+			continue
+		}
+		if id, ok := assign.Lhs[i].(*ast.Ident); ok {
+			if obj := pass.TypesInfo.ObjectOf(id); obj != nil {
+				out[call] = obj
+			}
+		}
+	}
+}
+
+func collectImmediateCloses(pass *analysis.Pass, fam *family) map[types.Object]bool {
+	closed := map[types.Object]bool{}
+	for _, body := range fam.bodies {
+		ast.Inspect(body, func(n ast.Node) bool {
+			markStmtCloses(pass, n, closed)
+			return true
+		})
+	}
+	return closed
+}
+
+func markStmtCloses(pass *analysis.Pass, n ast.Node, closed map[types.Object]bool) {
+	switch st := n.(type) {
+	case *ast.ExprStmt:
+		if call, ok := st.X.(*ast.CallExpr); ok {
+			markImmediateClose(pass, call, closed)
+		}
+	case *ast.AssignStmt:
+		for _, rhs := range st.Rhs {
+			if call, ok := rhs.(*ast.CallExpr); ok {
+				markImmediateClose(pass, call, closed)
+			}
+		}
+	}
+}
+
+func scanFamilyBody(pass *analysis.Pass, fam *family, body *ast.BlockStmt, openResult map[*ast.CallExpr]types.Object) {
+	name := fam.decl.Name.Name
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch e := n.(type) {
+		case *ast.CallExpr:
+			if isOpenSite(pass, e, name) {
+				fam.opens = append(fam.opens, openSite{call: e, result: openResult[e]})
+			}
+			if seatCall(e) {
+				fam.seats = true
+			}
+		case *ast.AssignStmt:
+			scanHeaderMapOpens(pass, fam, e)
+		case *ast.SelectorExpr:
+			if seatSelector(pass, e) {
+				fam.seats = true
+			}
+		case *ast.BinaryExpr:
+			if counterCompare(pass, e) {
+				fam.seats = true
+			}
+		}
+		return true
+	})
+}
+
+func scanHeaderMapOpens(pass *analysis.Pass, fam *family, e *ast.AssignStmt) {
+	for _, lhs := range e.Lhs {
+		if idx, ok := lhs.(*ast.IndexExpr); ok && headerMapOpen(pass, idx, e) {
+			if call, ok := idx.X.(*ast.CallExpr); ok {
+				fam.opens = append(fam.opens, openSite{call: call})
+			}
+		}
 	}
 }
 
@@ -277,28 +275,19 @@ func markImmediateClose(pass *analysis.Pass, call *ast.CallExpr, closed map[type
 }
 
 func isUpgradeOrHijack(call *ast.CallExpr) bool {
-	switch fun := call.Fun.(type) {
-	case *ast.Ident:
-		return fun.Name == "Upgrade" || fun.Name == "Hijack"
-	case *ast.SelectorExpr:
-		return fun.Sel.Name == "Upgrade" || fun.Sel.Name == "Hijack"
-	}
-	return false
+	name := astx.CalleeName(call.Fun)
+	return name == "Upgrade" || name == "Hijack"
 }
 
 func isOpenSite(pass *analysis.Pass, call *ast.CallExpr, familyName string) bool {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
-		if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "Upgrade" {
-			return true
-		}
-		return false
+		id, ok := call.Fun.(*ast.Ident)
+		return ok && id.Name == "Upgrade"
 	}
 	switch sel.Sel.Name {
 	case "Set", "Add":
-		if len(call.Args) >= 2 && astx.EqualFoldStringLiteral(call.Args[0], "content-type") && litContains(pass, call.Args[1], "text/event-stream") {
-			return true
-		}
+		return len(call.Args) >= 2 && astx.EqualFoldStringLiteral(call.Args[0], "content-type") && litContains(pass, call.Args[1], "text/event-stream")
 	case "Upgrade":
 		return true
 	case "Hijack":
@@ -314,7 +303,7 @@ func litContains(pass *analysis.Pass, e ast.Expr, want string) bool {
 
 func headerMapOpen(pass *analysis.Pass, idx *ast.IndexExpr, as *ast.AssignStmt) bool {
 	call, ok := idx.X.(*ast.CallExpr)
-	if !ok || len(call.Args) != 0 {
+	if !ok || len(call.Args) != 0 || len(as.Rhs) != 1 {
 		return false
 	}
 	sel, ok := call.Fun.(*ast.SelectorExpr)
@@ -322,9 +311,6 @@ func headerMapOpen(pass *analysis.Pass, idx *ast.IndexExpr, as *ast.AssignStmt) 
 		return false
 	}
 	if s, ok := astx.StringConstant(pass, idx.Index); !ok || !strings.EqualFold(s, "content-type") {
-		return false
-	}
-	if len(as.Rhs) != 1 {
 		return false
 	}
 	comp, ok := ast.Unparen(as.Rhs[0]).(*ast.CompositeLit)
@@ -340,16 +326,8 @@ func headerMapOpen(pass *analysis.Pass, idx *ast.IndexExpr, as *ast.AssignStmt) 
 }
 
 func seatCall(call *ast.CallExpr) bool {
-	var name string
-	switch fun := call.Fun.(type) {
-	case *ast.Ident:
-		name = fun.Name
-	case *ast.SelectorExpr:
-		name = fun.Sel.Name
-	default:
-		return false
-	}
-	return strings.Contains(strings.ToLower(name), "seat")
+	name := astx.CalleeName(call.Fun)
+	return name != "" && strings.Contains(strings.ToLower(name), "seat")
 }
 
 func seatSelector(pass *analysis.Pass, sel *ast.SelectorExpr) bool {
@@ -357,39 +335,28 @@ func seatSelector(pass *analysis.Pass, sel *ast.SelectorExpr) bool {
 		return false
 	}
 	if tv, ok := pass.TypesInfo.Types[sel.X]; ok {
-		return fromStreamPkg(tv.Type) && typeSaysSeat(tv.Type)
+		named := streamNamed(tv.Type)
+		return named != nil && strings.Contains(strings.ToLower(named.Obj().Name()), "seat")
 	}
 	return false
 }
 
-func fromStreamPkg(t types.Type) bool {
+func streamNamed(t types.Type) *types.Named {
 	named := astx.NamedOf(t)
-	return named != nil && named.Obj() != nil && named.Obj().Pkg() != nil &&
-		strings.HasSuffix(named.Obj().Pkg().Path(), "core/stream")
-}
-
-func typeSaysSeat(t types.Type) bool {
-	named := astx.NamedOf(t)
-	return named != nil && named.Obj() != nil &&
-		strings.Contains(strings.ToLower(named.Obj().Name()), "seat")
+	if named == nil || named.Obj() == nil || named.Obj().Pkg() == nil ||
+		!strings.HasSuffix(named.Obj().Pkg().Path(), "core/stream") {
+		return nil
+	}
+	return named
 }
 
 func counterCompare(pass *analysis.Pass, be *ast.BinaryExpr) bool {
-	switch be.Op {
-	case token.GEQ, token.GTR, token.EQL, token.LSS, token.LEQ:
-	default:
+	if !astx.IsComparison(be.Op) || be.Op == token.NEQ {
 		return false
 	}
-	l, ok := ast.Unparen(be.X).(*ast.CallExpr)
-	if !ok || !isLen(l) {
-		l, ok = ast.Unparen(be.Y).(*ast.CallExpr)
-		if !ok || !isLen(l) {
-			return false
-		}
-	}
-	other := be.Y
-	if ast.Unparen(be.X) != ast.Expr(l) {
-		other = be.X
+	l, other := lenCompareOperands(pass, be)
+	if l == nil || len(l.Args) != 1 {
+		return false
 	}
 	if lit, ok := other.(*ast.BasicLit); ok && lit.Kind == token.INT && lit.Value == "0" {
 		return false
@@ -398,78 +365,67 @@ func counterCompare(pass *analysis.Pass, be *ast.BinaryExpr) bool {
 	return base != "" && counterMapName.MatchString(base)
 }
 
-func bodyParks(pass *analysis.Pass, body *ast.BlockStmt, chanParams map[types.Object]bool) bool {
-	parked := false
-	ast.Inspect(body, func(n ast.Node) bool {
-		if parked {
-			return false
-		}
-		switch st := n.(type) {
-		case *ast.FuncLit:
-			return false
-		case *ast.RangeStmt:
-			if _, ok := underlyingChan(typeOf(pass, st.X)); ok {
-				if id, isIdent := st.X.(*ast.Ident); isIdent {
-					if obj := pass.TypesInfo.Uses[id]; obj != nil && chanParams[obj] {
-						return true
-					}
-				}
-				parked = true
-				return false
-			}
-		case *ast.ForStmt:
-			if forLoopParks(pass, st) {
-				parked = true
-				return false
-			}
-		}
-		return true
-	})
-	return parked
+func lenCompareOperands(pass *analysis.Pass, be *ast.BinaryExpr) (*ast.CallExpr, ast.Expr) {
+	if l, ok := ast.Unparen(be.X).(*ast.CallExpr); ok && astx.IsBuiltin(pass, l.Fun, "len") {
+		return l, be.Y
+	}
+	if l, ok := ast.Unparen(be.Y).(*ast.CallExpr); ok && astx.IsBuiltin(pass, l.Fun, "len") {
+		return l, be.X
+	}
+	return nil, nil
 }
 
-func forLoopParks(pass *analysis.Pass, loop *ast.ForStmt) bool {
+func forLoopParks(loop *ast.ForStmt) bool {
 	blocks := false
 	ast.Inspect(loop.Body, func(n ast.Node) bool {
-		switch e := n.(type) {
-		case *ast.FuncLit:
+		if _, isLit := n.(*ast.FuncLit); isLit {
 			return false
-		case *ast.SelectStmt:
-			for _, cl := range e.Body.List {
-				comm, ok := cl.(*ast.CommClause)
-				if !ok || comm.Comm == nil {
-					continue
-				}
-				if receiveShaped(comm.Comm) {
-					blocks = true
-					return false
-				}
-			}
-		case *ast.AssignStmt:
-			for _, rhs := range e.Rhs {
-				if recv, ok := rhs.(*ast.UnaryExpr); ok && recv.Op == token.ARROW {
-					blocks = true
-					return false
-				}
-			}
-		case *ast.ExprStmt:
-			if recv, ok := e.X.(*ast.UnaryExpr); ok && recv.Op == token.ARROW {
-				blocks = true
-				return false
-			}
-		case *ast.CallExpr:
-			if sel, ok := e.Fun.(*ast.SelectorExpr); ok && readLoopName.MatchString(sel.Sel.Name) {
-				blocks = true
-				return false
-			}
+		}
+		if nodeParks(n) {
+			blocks = true
+			return false
 		}
 		return true
 	})
 	return blocks
 }
 
-func forLoopBlocks(pass *analysis.Pass, loop *ast.ForStmt) bool {
-	return bodyBlocks(pass, loop.Body)
+func nodeParks(n ast.Node) bool {
+	switch e := n.(type) {
+	case *ast.SelectStmt:
+		return selectHasRecv(e)
+	case *ast.AssignStmt:
+		return assignHasRecv(e)
+	case *ast.ExprStmt:
+		return isRecvExpr(e.X)
+	case *ast.CallExpr:
+		sel, ok := e.Fun.(*ast.SelectorExpr)
+		return ok && readLoopName.MatchString(sel.Sel.Name)
+	}
+	return false
+}
+
+func selectHasRecv(sel *ast.SelectStmt) bool {
+	for _, cl := range sel.Body.List {
+		if comm, ok := cl.(*ast.CommClause); ok && comm.Comm != nil && receiveShaped(comm.Comm) {
+			return true
+		}
+	}
+	return false
+}
+
+func assignHasRecv(a *ast.AssignStmt) bool {
+	for _, rhs := range a.Rhs {
+		if isRecvExpr(rhs) {
+			return true
+		}
+	}
+	return false
+}
+
+func isRecvExpr(e ast.Expr) bool {
+	recv, ok := e.(*ast.UnaryExpr)
+	return ok && recv.Op == token.ARROW
 }
 
 func bodyBlocks(pass *analysis.Pass, body ast.Node) bool {
@@ -484,29 +440,10 @@ func bodyBlocks(pass *analysis.Pass, body ast.Node) bool {
 				blocks = true
 				return false
 			}
-			for _, cl := range e.Body.List {
-				if comm, ok := cl.(*ast.CommClause); ok {
-					for _, x := range commOperands(comm.Comm) {
-						ast.Inspect(x, visit)
-					}
-					for _, st := range comm.Body {
-						ast.Inspect(st, visit)
-					}
-				}
-			}
+			visitSelectClauses(e, visit)
 			return false
-		case *ast.SendStmt:
-			blocks = true
-		case *ast.UnaryExpr:
-			if e.Op == token.ARROW {
-				blocks = true
-			}
-		case *ast.RangeStmt:
-			if _, ok := underlyingChan(typeOf(pass, e.X)); ok {
-				blocks = true
-			}
-		case *ast.CallExpr:
-			if sel, ok := e.Fun.(*ast.SelectorExpr); ok && readLoopName.MatchString(sel.Sel.Name) {
+		default:
+			if nodeBlocks(pass, n) {
 				blocks = true
 			}
 		}
@@ -514,6 +451,37 @@ func bodyBlocks(pass *analysis.Pass, body ast.Node) bool {
 	}
 	ast.Inspect(body, visit)
 	return blocks
+}
+
+func visitSelectClauses(sel *ast.SelectStmt, visit func(ast.Node) bool) {
+	for _, cl := range sel.Body.List {
+		comm, ok := cl.(*ast.CommClause)
+		if !ok {
+			continue
+		}
+		for _, x := range commOperands(comm.Comm) {
+			ast.Inspect(x, visit)
+		}
+		for _, st := range comm.Body {
+			ast.Inspect(st, visit)
+		}
+	}
+}
+
+func nodeBlocks(pass *analysis.Pass, n ast.Node) bool {
+	switch e := n.(type) {
+	case *ast.SendStmt:
+		return true
+	case *ast.UnaryExpr:
+		return e.Op == token.ARROW
+	case *ast.RangeStmt:
+		_, ok := underlyingChan(pass.TypesInfo.TypeOf(e.X))
+		return ok
+	case *ast.CallExpr:
+		sel, ok := e.Fun.(*ast.SelectorExpr)
+		return ok && readLoopName.MatchString(sel.Sel.Name)
+	}
+	return false
 }
 
 func selectHasDefault(s *ast.SelectStmt) bool {
@@ -548,15 +516,9 @@ func commOperands(comm ast.Stmt) []ast.Expr {
 func receiveShaped(comm ast.Stmt) bool {
 	switch c := comm.(type) {
 	case *ast.ExprStmt:
-		if recv, ok := c.X.(*ast.UnaryExpr); ok && recv.Op == token.ARROW {
-			return true
-		}
+		return isRecvExpr(c.X)
 	case *ast.AssignStmt:
-		for _, rhs := range c.Rhs {
-			if recv, ok := rhs.(*ast.UnaryExpr); ok && recv.Op == token.ARROW {
-				return true
-			}
-		}
+		return assignHasRecv(c)
 	}
 	return false
 }
@@ -577,24 +539,12 @@ func flood(f *family) map[*family]bool {
 	return seen
 }
 
-func typeOf(pass *analysis.Pass, e ast.Expr) types.Type {
-	if tv, ok := pass.TypesInfo.Types[e]; ok {
-		return tv.Type
-	}
-	return nil
-}
-
 func underlyingChan(t types.Type) (*types.Chan, bool) {
 	if t == nil {
 		return nil, false
 	}
 	c, ok := t.Underlying().(*types.Chan)
 	return c, ok
-}
-
-func isLen(call *ast.CallExpr) bool {
-	id, ok := call.Fun.(*ast.Ident)
-	return ok && id.Name == "len"
 }
 
 func indexBase(e ast.Expr) string {

@@ -25,24 +25,15 @@ type oaSDKSpec struct {
 
 type oaSDKOp struct {
 	cliOp
-	// JSName is the client.js method: the operationId when it is a JS
-	// identifier, else the Go name with its first letter lowered.
-	JSName string
-	// Fields name the Go field of each path, query and header parameter,
-	// in cliOp order.
+	JSName                                string
 	PathFields, QueryFields, HeaderFields []string
-	// ParamsType is the Go and TS type holding the parameters, "" for none.
-	ParamsType string
-	// Body types a JSON request body; nil for none or a binary one.
-	Body         *oaType
-	BodyNullable bool
-	// Result is "", "json" or "binary"; ResultType types a JSON one.
-	Result         string
-	ResultType     *oaType
-	ResultNullable bool
-	// Accept is the Accept header the operation sends: the JSON type it
-	// reads, or the binary types it takes; "" sends none.
-	Accept string
+	ParamsType                            string
+	Body                                  *oaType
+	BodyNullable                          bool
+	Result                                string
+	ResultType                            *oaType
+	ResultNullable                        bool
+	Accept                                string
 }
 
 var oaGoClientMembers = []string{"BaseURL", "HTTP", "Token", "Do", "DoRaw", "DoStream"}
@@ -151,76 +142,101 @@ func buildOASDKOp(ts *oaTypeSet, op cliOp) (oaSDKOp, error) {
 	if !isJSIdentifier(sop.JSName) {
 		sop.JSName = strings.ToLower(op.GoName[:1]) + op.GoName[1:]
 	}
+	if err := checkOASDKOpNames(op, sop.JSName); err != nil {
+		return sop, err
+	}
+	if err := populateOASDKParams(ts, &sop); err != nil {
+		return sop, err
+	}
+	if err := populateOASDKBody(ts, &sop); err != nil {
+		return sop, err
+	}
+	return sop, populateOASDKResult(ts, &sop)
+}
+
+func checkOASDKOpNames(op cliOp, jsName string) error {
 	if slices.Contains(oaGoClientMembers, op.GoName) {
-		return sop, fmt.Errorf("operationId %q derives the Go method Client.%s, which the client already declares; rename the operation", op.ID, op.GoName)
+		return fmt.Errorf("operationId %q derives the Go method Client.%s, which the client already declares; rename the operation", op.ID, op.GoName)
 	}
-	if slices.Contains(oaJSClientMembers, sop.JSName) || slices.Contains(jsObjectMembers, sop.JSName) {
-		return sop, fmt.Errorf("operationId %q derives the client.js method %s, which the client already defines; rename the operation", op.ID, sop.JSName)
+	if slices.Contains(oaJSClientMembers, jsName) || slices.Contains(jsObjectMembers, jsName) {
+		return fmt.Errorf("operationId %q derives the client.js method %s, which the client already defines; rename the operation", op.ID, jsName)
 	}
+	return nil
+}
 
+func populateOASDKParams(ts *oaTypeSet, sop *oaSDKOp) error {
 	fieldSeen := map[string]string{}
-	fields := func(params []cliOpParam) ([]string, error) {
-		var out []string
-		for _, p := range params {
-			f := oaGoName(p.Name)
-			if !oaValidIdent(f) {
-				return nil, fmt.Errorf("%s parameter %q does not derive a Go field name (letters, digits, - and _ only, not digit-led); rename it in the document (no auto-renaming)", p.In, p.Name)
-			}
-			if prev, dup := fieldSeen[f]; dup {
-				return nil, fmt.Errorf("%s parameter %q derives the Go field %s, already taken by %s; rename one in the document (no auto-renaming)", p.In, p.Name, f, prev)
-			}
-			fieldSeen[f] = fmt.Sprintf("%s parameter %q", p.In, p.Name)
-			out = append(out, f)
-		}
-		return out, nil
-	}
 	var err error
-	if sop.PathFields, err = fields(op.PathParams); err != nil {
-		return sop, err
+	if sop.PathFields, err = oaParamFields(sop.PathParams, fieldSeen); err != nil {
+		return err
 	}
-	if sop.QueryFields, err = fields(op.QueryParams); err != nil {
-		return sop, err
+	if sop.QueryFields, err = oaParamFields(sop.QueryParams, fieldSeen); err != nil {
+		return err
 	}
-	if sop.HeaderFields, err = fields(op.HeaderParams); err != nil {
-		return sop, err
+	if sop.HeaderFields, err = oaParamFields(sop.HeaderParams, fieldSeen); err != nil {
+		return err
 	}
-	if len(fieldSeen) > 0 {
-		sop.ParamsType = op.GoName + "Params"
-		if err := ts.claim(sop.ParamsType, fmt.Sprintf("the parameters of operationId %q", op.ID)); err != nil {
-			return sop, err
-		}
+	if len(fieldSeen) == 0 {
+		return nil
 	}
+	sop.ParamsType = sop.GoName + "Params"
+	return ts.claim(sop.ParamsType, fmt.Sprintf("the parameters of operationId %q", sop.ID))
+}
 
-	if op.BodyKind == "json" || op.BodyKind == "raw" {
-		body, err := oaRequestSchema(ts.root, op.node)
-		if err != nil {
-			return sop, err
+func oaParamFields(params []cliOpParam, seen map[string]string) ([]string, error) {
+	var out []string
+	for _, p := range params {
+		f := oaGoName(p.Name)
+		if !oaValidIdent(f) {
+			return nil, fmt.Errorf("%s parameter %q does not derive a Go field name (letters, digits, - and _ only, not digit-led); rename it in the document (no auto-renaming)", p.In, p.Name)
 		}
-		if sop.Body, sop.BodyNullable, err = ts.typeOf(body, op.GoName+"Request"); err != nil {
-			return sop, fmt.Errorf("request body: %w", err)
+		if prev, dup := seen[f]; dup {
+			return nil, fmt.Errorf("%s parameter %q derives the Go field %s, already taken by %s; rename one in the document (no auto-renaming)", p.In, p.Name, f, prev)
 		}
-		if version, _ := ts.root["openapi"].(string); version != "3.0" && !strings.HasPrefix(version, "3.0.") {
-			resolved, err := oaResolve(ts.root, body)
-			if err != nil {
-				return sop, fmt.Errorf("request body: %w", err)
-			}
-			if oaImplicitlyNullableBody(resolved) && oaImplicitlyNullableBody(body) {
-				sop.BodyNullable = true
-			}
-		}
+		seen[f] = fmt.Sprintf("%s parameter %q", p.In, p.Name)
+		out = append(out, f)
 	}
+	return out, nil
+}
 
-	result, schema, accept, err := oaResponse(ts.root, op.node)
+func populateOASDKBody(ts *oaTypeSet, sop *oaSDKOp) error {
+	if sop.BodyKind != "json" && sop.BodyKind != "raw" {
+		return nil
+	}
+	body, err := oaRequestSchema(ts.root, sop.node)
 	if err != nil {
-		return sop, err
+		return err
+	}
+	if sop.Body, sop.BodyNullable, err = ts.typeOf(body, sop.GoName+"Request"); err != nil {
+		return fmt.Errorf("request body: %w", err)
+	}
+	version, _ := ts.root["openapi"].(string)
+	if version == "3.0" || strings.HasPrefix(version, "3.0.") {
+		return nil
+	}
+	resolved, err := oaResolve(ts.root, body)
+	if err != nil {
+		return fmt.Errorf("request body: %w", err)
+	}
+	if oaImplicitlyNullableBody(resolved) && oaImplicitlyNullableBody(body) {
+		sop.BodyNullable = true
+	}
+	return nil
+}
+
+func populateOASDKResult(ts *oaTypeSet, sop *oaSDKOp) error {
+	result, schema, accept, err := oaResponse(ts.root, sop.node)
+	if err != nil {
+		return err
 	}
 	sop.Result, sop.Accept = result, accept
-	if result == "json" {
-		if sop.ResultType, sop.ResultNullable, err = ts.typeOf(schema, op.GoName+"Response"); err != nil {
-			return sop, fmt.Errorf("response: %w", err)
-		}
+	if result != "json" {
+		return nil
 	}
-	return sop, nil
+	if sop.ResultType, sop.ResultNullable, err = ts.typeOf(schema, sop.GoName+"Response"); err != nil {
+		return fmt.Errorf("response: %w", err)
+	}
+	return nil
 }
 
 func oaImplicitlyNullableBody(schema map[string]any) bool {
@@ -254,54 +270,64 @@ func oaRequestSchema(root, node map[string]any) (map[string]any, error) {
 
 func oaResponse(root, node map[string]any) (kind string, schema map[string]any, accept string, err error) {
 	responses, _ := node["responses"].(map[string]any)
-	codes := slices.DeleteFunc(slices.Sorted(maps.Keys(responses)), func(code string) bool {
-		return !(len(code) == 3 && code[0] == '2' && (code[1:] == "XX" || code[1:] == "xx" || code[1] >= '0' && code[1] <= '9' && code[2] >= '0' && code[2] <= '9'))
-	})
+	codes := slices.DeleteFunc(slices.Sorted(maps.Keys(responses)), func(code string) bool { return !isOA2xxCode(code) })
 	for _, code := range codes {
 		r, _ := responses[code].(map[string]any)
 		r, err := oaResolve(root, orEmpty(r))
 		if err != nil {
 			return "", nil, "", fmt.Errorf("response %s: %w", code, err)
 		}
-		content, _ := r["content"].(map[string]any)
-		if len(content) == 0 {
-			continue
+		if content, _ := r["content"].(map[string]any); len(content) > 0 {
+			kind, schema, accept = oaPickResponseMedia(root, content)
+			return kind, schema, accept, nil
 		}
-		pick, wildcard := "", ""
-		var binary []string
-		for _, ct := range slices.Sorted(maps.Keys(content)) {
-			base, _, err := mime.ParseMediaType(ct)
-			media, _ := content[ct].(map[string]any)
-			s, _ := media["schema"].(map[string]any)
-			switch {
-			case oaJSONMedia(ct) && (pick == "" || base == "application/json"):
-				pick = ct
-			case oaJSONMedia(ct):
-			case (base == "*/*" || base == "application/*") && oaJSONShaped(root, s):
-				wildcard = ct
-			case err == nil && !strings.ContainsFunc(base, isControlByte):
-				binary = append(binary, base)
-			}
-		}
-		accept := ""
-		if pick == "" && wildcard != "" {
-			pick, accept = wildcard, "application/json"
-		}
-		if pick == "" {
-			return "binary", nil, strings.Join(binary, ", "), nil
-		}
-		media, _ := content[pick].(map[string]any)
-		schema, _ = media["schema"].(map[string]any)
-		if accept == "" {
-			base, _, err := mime.ParseMediaType(pick)
-			accept = base
-			if err != nil || strings.ContainsFunc(base, isControlByte) {
-				accept = "application/json"
-			}
-		}
-		return "json", schema, accept, nil
 	}
 	return "", nil, "", nil
+}
+
+func isOA2xxCode(code string) bool {
+	if len(code) != 3 || code[0] != '2' {
+		return false
+	}
+	return code[1:] == "XX" || code[1:] == "xx" || (code[1] >= '0' && code[1] <= '9' && code[2] >= '0' && code[2] <= '9')
+}
+
+func oaPickResponseMedia(root, content map[string]any) (kind string, schema map[string]any, accept string) {
+	pick, wildcard := "", ""
+	var binary []string
+	for _, ct := range slices.Sorted(maps.Keys(content)) {
+		base, _, err := mime.ParseMediaType(ct)
+		media, _ := content[ct].(map[string]any)
+		s, _ := media["schema"].(map[string]any)
+		switch {
+		case oaJSONMedia(ct) && (pick == "" || base == "application/json"):
+			pick = ct
+		case oaJSONMedia(ct):
+		case (base == "*/*" || base == "application/*") && oaJSONShaped(root, s):
+			wildcard = ct
+		case err == nil && !strings.ContainsFunc(base, isControlByte):
+			binary = append(binary, base)
+		}
+	}
+	if pick == "" && wildcard != "" {
+		pick, accept = wildcard, "application/json"
+	}
+	if pick == "" {
+		return "binary", nil, strings.Join(binary, ", ")
+	}
+	media, _ := content[pick].(map[string]any)
+	schema, _ = media["schema"].(map[string]any)
+	return "json", schema, oaResponseAccept(pick, accept)
+}
+
+func oaResponseAccept(pick, accept string) string {
+	if accept != "" {
+		return accept
+	}
+	if base, _, err := mime.ParseMediaType(pick); err == nil && !strings.ContainsFunc(base, isControlByte) {
+		return base
+	}
+	return "application/json"
 }
 
 func oaJSONShaped(root, schema map[string]any) bool {
@@ -408,11 +434,10 @@ func oaGoParamString(v, goType string) string {
 	return v
 }
 
-func renderOASDKOperations(spec oaSDKSpec) string {
-	need := map[string]bool{"context": len(spec.Ops) > 0, "net/http": len(spec.Ops) > 0, "net/url": len(spec.Ops) > 0}
-	recursive := spec.Types.goRecursiveCodecs()
-	if len(recursive) > 0 {
-		need["reflect"] = true
+func oaSDKNeededImports(spec oaSDKSpec, recursive map[string]bool) map[string]bool {
+	need := map[string]bool{
+		"context": len(spec.Ops) > 0, "net/http": len(spec.Ops) > 0, "net/url": len(spec.Ops) > 0,
+		"reflect": len(recursive) > 0, "strings": oaHasJoined(spec.API.Ops),
 	}
 	for _, name := range spec.Types.order {
 		st := spec.Types.structs[name]
@@ -424,31 +449,35 @@ func renderOASDKOperations(spec oaSDKSpec) string {
 		}
 	}
 	for _, op := range spec.Ops {
-		if len(op.PathParams) > 0 || slices.ContainsFunc(op.HeaderParams, func(p cliOpParam) bool { return p.Repeated }) {
-			need["strings"] = true
-		}
-		for _, p := range slices.Concat(op.PathParams, op.QueryParams, op.HeaderParams) {
-			if !p.Repeated && p.GoType != "string" {
-				need["strconv"] = true
-			}
-		}
-		if op.Body != nil {
-			need["bytes"], need["encoding/json"] = true, true
-			if !op.BodyRequired {
-				need["io"] = true
-			}
-		}
-		if op.BodyKind == "binary" || op.Result == "binary" {
-			need["io"] = true
-		}
-		if op.ResultType != nil && op.ResultType.usesRaw() {
-			need["encoding/json"] = true
-		}
+		markOASDKOpImports(need, op)
 	}
-	if oaHasJoined(spec.API.Ops) {
+	return need
+}
+
+func markOASDKOpImports(need map[string]bool, op oaSDKOp) {
+	if len(op.PathParams) > 0 || slices.ContainsFunc(op.HeaderParams, func(p cliOpParam) bool { return p.Repeated }) {
 		need["strings"] = true
 	}
+	for _, p := range slices.Concat(op.PathParams, op.QueryParams, op.HeaderParams) {
+		if !p.Repeated && p.GoType != "string" {
+			need["strconv"] = true
+		}
+	}
+	if op.Body != nil {
+		need["bytes"], need["encoding/json"] = true, true
+		need["io"] = need["io"] || !op.BodyRequired
+	}
+	if op.BodyKind == "binary" || op.Result == "binary" {
+		need["io"] = true
+	}
+	if op.ResultType != nil && op.ResultType.usesRaw() {
+		need["encoding/json"] = true
+	}
+}
 
+func renderOASDKOperations(spec oaSDKSpec) string {
+	recursive := spec.Types.goRecursiveCodecs()
+	need := oaSDKNeededImports(spec, recursive)
 	var sb strings.Builder
 	sb.WriteString("package client\n\nimport (\n")
 	for _, imp := range slices.Sorted(maps.Keys(need)) {
@@ -503,58 +532,50 @@ func oaGoZero(t *oaType) string {
 	return "nil"
 }
 
-func renderOASDKMethod(sb *strings.Builder, op oaSDKOp) {
-	args := []string{"ctx context.Context"}
+type oaMethodSig struct {
+	args           []string
+	ret            string
+	zero           string
+	jsonResultType string
+}
+
+func (s oaMethodSig) fail(err string) string {
+	if s.zero == "" {
+		return "return " + err
+	}
+	return "return " + s.zero + ", " + err
+}
+
+func buildOAMethodSig(op oaSDKOp) oaMethodSig {
+	sig := oaMethodSig{args: []string{"ctx context.Context"}, ret: "error"}
 	if op.ParamsType != "" {
-		args = append(args, "params "+op.ParamsType)
+		sig.args = append(sig.args, "params "+op.ParamsType)
 	}
-	bodyType := ""
-	switch {
-	case op.Body != nil:
-		bodyType = op.Body.goExpr()
+	if op.Body != nil {
+		bt := op.Body.goExpr()
 		if !op.BodyRequired && op.Body.goPointer() {
-			bodyType = "*" + bodyType
+			bt = "*" + bt
 		}
-	case op.BodyKind == "binary":
-		bodyType = "io.Reader"
+		sig.args = append(sig.args, "body "+bt)
+	} else if op.BodyKind == "binary" {
+		sig.args = append(sig.args, "body io.Reader")
 	}
-	if bodyType != "" {
-		args = append(args, "body "+bodyType)
-	}
-	ret, zero := "error", ""
-	var jsonResultType string
 	switch op.Result {
 	case "json":
-		jsonResultType, zero = op.ResultType.goExpr(), oaGoZero(op.ResultType)
+		sig.jsonResultType, sig.zero = op.ResultType.goExpr(), oaGoZero(op.ResultType)
 		if op.ResultType.Kind == "struct" || (op.ResultNullable && op.ResultType.goPointer()) {
-			jsonResultType, zero = "*"+jsonResultType, "nil"
+			sig.jsonResultType, sig.zero = "*"+sig.jsonResultType, "nil"
 		}
-		ret = jsonResultType
+		sig.ret = "(" + sig.jsonResultType + ", error)"
 	case "binary":
-		ret, zero = "io.ReadCloser", "nil"
+		sig.ret, sig.zero = "(io.ReadCloser, error)", "nil"
 	}
-	if op.Result != "" {
-		ret = "(" + ret + ", error)"
-	}
-	fail := func(err string) string {
-		if zero == "" {
-			return "return " + err
-		}
-		return "return " + zero + ", " + err
-	}
+	return sig
+}
 
-	fmt.Fprintf(sb, "\n// %s calls %s %s.\n", op.GoName, op.Method, oaCommentText(op.PathTemplate))
-	if s := oaSummary(op.cliOp); s != "" {
-		if !strings.ContainsAny(s[len(s)-1:], ".!?:;)") {
-			s += "."
-		}
-		fmt.Fprintf(sb, "//\n// %s\n", s)
-	}
-	if op.Result == "binary" {
-		sb.WriteString("//\n// The caller reads and closes the returned body.\n")
-	}
-	fmt.Fprintf(sb, "func (c *Client) %s(%s) %s {\n", op.GoName, strings.Join(args, ", "), ret)
-
+func renderOASDKMethod(sb *strings.Builder, op oaSDKOp) {
+	sig := buildOAMethodSig(op)
+	writeOASDKMethodHeader(sb, op, sig)
 	fieldsOf := map[string][]string{"path": op.PathFields, "query": op.QueryFields, "header": op.HeaderFields}
 	writeOARequestParts(sb, op.cliOp, func(in string, i int, p cliOpParam) (list, value, cond string) {
 		f := "params." + fieldsOf[in][i]
@@ -566,37 +587,59 @@ func renderOASDKMethod(sb *strings.Builder, op oaSDKOp) {
 		}
 		return "", oaGoParamString(f, p.GoType), ""
 	})
-
 	if op.Accept != "" {
 		fmt.Fprintf(sb, "\tif hdr.Get(\"Accept\") == \"\" {\n\t\thdr.Set(\"Accept\", %q)\n\t}\n", op.Accept)
 	}
+	caller := writeOASDKMethodAuth(sb, op)
+	ct, rdr, errDeclared := writeOASDKMethodBody(sb, op, sig)
+	writeOASDKMethodCall(sb, op, sig, caller, fmt.Sprintf("(ctx, %q, path, q, hdr, %s, %s)", op.Method, ct, rdr), errDeclared)
+}
 
-	caller := "c"
-	if op.AuthHeader != "" {
-		caller = "authed"
-		token := "authed.Token"
-		if op.AuthPrefix != "" {
-			token = fmt.Sprintf("%q+authed.Token", op.AuthPrefix)
+func writeOASDKMethodHeader(sb *strings.Builder, op oaSDKOp, sig oaMethodSig) {
+	fmt.Fprintf(sb, "\n// %s calls %s %s.\n", op.GoName, op.Method, oaCommentText(op.PathTemplate))
+	if s := oaSummary(op.cliOp); s != "" {
+		if !strings.ContainsAny(s[len(s)-1:], ".!?:;)") {
+			s += "."
 		}
-		fmt.Fprintf(sb, "\tauthed := *c\n\tif authed.Token != \"\" {\n\t\thdr.Set(%q, %s)\n\t\tauthed.Token = \"\"\n\t}\n", op.AuthHeader, token)
+		fmt.Fprintf(sb, "//\n// %s\n", s)
 	}
+	if op.Result == "binary" {
+		sb.WriteString("//\n// The caller reads and closes the returned body.\n")
+	}
+	fmt.Fprintf(sb, "func (c *Client) %s(%s) %s {\n", op.GoName, strings.Join(sig.args, ", "), sig.ret)
+}
 
-	ct, rdr, errDeclared := `""`, "nil", false
+func writeOASDKMethodAuth(sb *strings.Builder, op oaSDKOp) string {
+	if op.AuthHeader == "" {
+		return "c"
+	}
+	token := "authed.Token"
+	if op.AuthPrefix != "" {
+		token = fmt.Sprintf("%q+authed.Token", op.AuthPrefix)
+	}
+	fmt.Fprintf(sb, "\tauthed := *c\n\tif authed.Token != \"\" {\n\t\thdr.Set(%q, %s)\n\t\tauthed.Token = \"\"\n\t}\n", op.AuthHeader, token)
+	return "authed"
+}
+
+func writeOASDKMethodBody(sb *strings.Builder, op oaSDKOp, sig oaMethodSig) (ct, rdr string, errDeclared bool) {
 	switch {
 	case op.Body != nil && op.BodyRequired:
-		fmt.Fprintf(sb, "\tpayload, err := json.Marshal(body)\n\tif err != nil {\n\t\t%s\n\t}\n", fail("err"))
-		ct, rdr, errDeclared = `"application/json"`, "bytes.NewReader(payload)", true
+		fmt.Fprintf(sb, "\tpayload, err := json.Marshal(body)\n\tif err != nil {\n\t\t%s\n\t}\n", sig.fail("err"))
+		return `"application/json"`, "bytes.NewReader(payload)", true
 	case op.Body != nil:
-		fmt.Fprintf(sb, "\tct := \"\"\n\tvar rdr io.Reader\n\tif body != nil {\n\t\tpayload, err := json.Marshal(body)\n\t\tif err != nil {\n\t\t\t%s\n\t\t}\n\t\tct, rdr = \"application/json\", bytes.NewReader(payload)\n\t}\n", fail("err"))
-		ct, rdr = "ct", "rdr"
+		fmt.Fprintf(sb, "\tct := \"\"\n\tvar rdr io.Reader\n\tif body != nil {\n\t\tpayload, err := json.Marshal(body)\n\t\tif err != nil {\n\t\t\t%s\n\t\t}\n\t\tct, rdr = \"application/json\", bytes.NewReader(payload)\n\t}\n", sig.fail("err"))
+		return "ct", "rdr", false
 	case op.BodyKind == "binary" && op.BodyRequired:
-		ct, rdr = fmt.Sprintf("%q", op.BodyContentType), "body"
+		return fmt.Sprintf("%q", op.BodyContentType), "body", false
 	case op.BodyKind == "binary":
 		fmt.Fprintf(sb, "\tct := \"\"\n\tif body != nil {\n\t\tct = %q\n\t}\n", op.BodyContentType)
-		ct, rdr = "ct", "body"
+		return "ct", "body", false
+	default:
+		return `""`, "nil", false
 	}
-	call := fmt.Sprintf("(ctx, %q, path, q, hdr, %s, %s)", op.Method, ct, rdr)
+}
 
+func writeOASDKMethodCall(sb *strings.Builder, op oaSDKOp, sig oaMethodSig, caller, call string, errDeclared bool) {
 	switch op.Result {
 	case "":
 		assign := ":="
@@ -607,12 +650,12 @@ func renderOASDKMethod(sb *strings.Builder, op oaSDKOp) {
 	case "binary":
 		fmt.Fprintf(sb, "\trc, _, err := %s.DoStream%s\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn rc, nil\n}\n", caller, call)
 	default:
-		fmt.Fprintf(sb, "\tdata, _, err := %s.DoRaw%s\n\tif err != nil {\n\t\t%s\n\t}\n", caller, call, fail("err"))
+		fmt.Fprintf(sb, "\tdata, _, err := %s.DoRaw%s\n\tif err != nil {\n\t\t%s\n\t}\n", caller, call, sig.fail("err"))
 		if op.ResultType.Kind == "struct" {
 			fmt.Fprintf(sb, "\tif len(data) == 0 {\n\t\treturn nil, nil\n\t}\n\tvar out *%s\n\tif err := decodeBody(data, &out); err != nil {\n\t\treturn nil, err\n\t}\n\treturn out, nil\n}\n", op.ResultType.Name)
 			return
 		}
-		fmt.Fprintf(sb, "\tvar out %s\n\tif len(data) > 0 {\n\t\tif err := decodeBody(data, &out); err != nil {\n\t\t\t%s\n\t\t}\n\t}\n\treturn out, nil\n}\n", jsonResultType, fail("err"))
+		fmt.Fprintf(sb, "\tvar out %s\n\tif len(data) > 0 {\n\t\tif err := decodeBody(data, &out); err != nil {\n\t\t\t%s\n\t\t}\n\t}\n\treturn out, nil\n}\n", sig.jsonResultType, sig.fail("err"))
 	}
 }
 

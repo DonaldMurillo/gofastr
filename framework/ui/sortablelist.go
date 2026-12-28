@@ -46,10 +46,8 @@ type SortableListConfig struct {
 // entry points share. The caller that renders the wrapper appends cfg.Class.
 func sortableListParts(cfg SortableListConfig) (headless.SortableListProps, headless.Classes) {
 	classes := headless.Classes{
-		headless.PartRoot:         "fui-sortablelist",
-		headless.PartSortableItem: "fui-sortablelist__item",
-		headless.PartSortableGrip: "fui-sortablelist__grip",
-		headless.PartLabel:        "fui-sortablelist__label",
+		headless.PartRoot: "fui-sortablelist", headless.PartSortableItem: "fui-sortablelist__item",
+		headless.PartSortableGrip: "fui-sortablelist__grip", headless.PartLabel: "fui-sortablelist__label",
 	}
 	if cfg.InteractiveItems {
 		classes[headless.PartRoot] += " fui-sortablelist--interactive"

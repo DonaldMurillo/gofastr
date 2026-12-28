@@ -42,6 +42,7 @@ it, is its registry entry.
 12. Watch every PR you open (`subscribe_pr_activity`); merge main in on a conflict, never force-push.
 13. Merge only after a reviewer has read the PR: a person, a review bot, or an adversarial review by agents that did not write it, and only with `ready-to-merge` on and no blocking label (a pre-tool hook refuses the merge otherwise). Put `agent-working` on a PR when you open it.
 14. One implementation per job; a copy stays only where code cannot be shared: `tools.primitives.registry/no-twin-waits-to-be-merged`, `tools.dupl/only-listed-groups-pass`.
+15. Extend existing `*_test.go` suites (and reuse package helpers / table-driven tests) instead of spawning new single-test or per-bug files: `tools.repolint.testsprawl/package-test-file-count-capped`, `tools.repolint.testsprawl/no-new-small-sibling-test-files`, `tools.primitives.registry/test-to-prod-ratio-stays-under-ceiling`.
 
 Rules 10 to 13, the merge labels, and 7 to 9 at length, are in `docs/contributing.md`.
 

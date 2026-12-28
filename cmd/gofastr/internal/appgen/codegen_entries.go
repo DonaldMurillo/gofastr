@@ -225,60 +225,47 @@ func checkOpenAPISDKOptions(opts SdkOptions) error {
 
 // ApplyCLIConfigDefaults fills unset flags from the cli entry --out or --binary names, else the only one, and reports whether it used one.
 func ApplyCLIConfigDefaults(opts *CliOptions) (bool, error) {
-	discovery, err := codegen.DiscoverConfig(".")
-	if err != nil {
+	_, entries, found, err := discoverGeneratorEntries(".", "cli", decodeCLIEntry)
+	if err != nil || !found {
 		return false, err
 	}
-	if !discovery.Found || !sameDir(discovery.ProjectDir, ".") {
-		return false, nil
+	picked, err := pickCLIEntry(entries, *opts)
+	if err != nil || picked == nil {
+		return false, err
 	}
-	type entry struct {
-		index int
-		opts  CliOptions
-	}
-	var entries []entry
-	for i, gen := range discovery.Config.Codegen.Generators {
-		if gen.Name != "cli" || gen.Extension != "" {
-			continue
+	return true, mergeCLIEntryDefaults(opts, picked)
+}
+
+func pickCLIEntry(entries []CliOptions, opts CliOptions) (*CliOptions, error) {
+	if opts.OutDir == "" && opts.Binary == "" {
+		if len(entries) == 1 {
+			return &entries[0], nil
 		}
-		decoded, err := decodeCLIEntry(i, gen)
-		if err != nil {
-			return false, err
+		if len(entries) > 1 {
+			return nil, fmt.Errorf("gofastr.settings.yml lists %d cli entries; pass --out or --binary to pick one", len(entries))
 		}
-		entries = append(entries, entry{i, decoded})
+		return nil, nil
 	}
 	abs, err := filepath.Abs(".")
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	defaultBinary := strings.ToLower(filepath.Base(abs))
-	var picked *CliOptions
-	switch {
-	case opts.OutDir != "" || opts.Binary != "":
-		for i := range entries {
-			e := &entries[i].opts
-			binary := cmp.Or(e.Binary, defaultBinary)
-			outDir := cmp.Or(e.OutDir, filepath.Join("cmd", binary))
-			if (opts.OutDir != "" && filepath.Clean(opts.OutDir) == filepath.Clean(outDir)) ||
-				(opts.OutDir == "" && opts.Binary == binary) {
-				picked = e
-				break
-			}
+	for i := range entries {
+		e := &entries[i]
+		binary := cmp.Or(e.Binary, defaultBinary)
+		outDir := cmp.Or(e.OutDir, filepath.Join("cmd", binary))
+		if (opts.OutDir != "" && filepath.Clean(opts.OutDir) == filepath.Clean(outDir)) ||
+			(opts.OutDir == "" && opts.Binary == binary) {
+			return e, nil
 		}
-	case len(entries) == 1:
-		picked = &entries[0].opts
-	case len(entries) > 1:
-		return false, fmt.Errorf("gofastr.settings.yml lists %d cli entries; pass --out or --binary to pick one", len(entries))
 	}
-	if picked == nil {
-		return false, nil
-	}
-	if opts.OutDir == "" {
-		opts.OutDir = picked.OutDir
-	}
-	if opts.Binary == "" {
-		opts.Binary = picked.Binary
-	}
+	return nil, nil
+}
+
+func mergeCLIEntryDefaults(opts, picked *CliOptions) error {
+	opts.OutDir = cmp.Or(opts.OutDir, picked.OutDir)
+	opts.Binary = cmp.Or(opts.Binary, picked.Binary)
 	opts.entryIndex = picked.entryIndex
 	if !opts.flagSet["from-openapi"] {
 		opts.FromOpenAPI = picked.FromOpenAPI
@@ -286,7 +273,7 @@ func ApplyCLIConfigDefaults(opts *CliOptions) (bool, error) {
 		if !opts.apiPrefixSet && picked.apiPrefixSet && sameOpenAPISource(picked.FromOpenAPI, opts.FromOpenAPI) {
 			opts.ApiPrefix, opts.apiPrefixSet = picked.ApiPrefix, true
 		}
-		return true, checkCLIOptions(*opts)
+		return checkCLIOptions(*opts)
 	}
 	if !opts.apiPrefixSet && picked.apiPrefixSet {
 		opts.ApiPrefix, opts.apiPrefixSet = picked.ApiPrefix, true
@@ -300,7 +287,7 @@ func ApplyCLIConfigDefaults(opts *CliOptions) (bool, error) {
 	if !opts.flagSet["verbs"] {
 		opts.verbs = picked.verbs
 	}
-	return true, checkCLIOptions(*opts)
+	return checkCLIOptions(*opts)
 }
 
 func sameOpenAPISource(a, b string) bool {

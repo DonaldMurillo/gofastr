@@ -6,9 +6,6 @@ import (
 	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -65,10 +62,7 @@ func ShortID(cfg ShortIDConfig) render.HTML {
 	if attrs == nil {
 		attrs = html.Attrs{}
 	}
-	cls := "fui-short-id"
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
+	cls := cls("fui-short-id", cfg.Class)
 	attrs["class"] = cls
 	if cfg.ID != "" {
 		attrs["id"] = cfg.ID
@@ -76,8 +70,4 @@ func ShortID(cfg ShortIDConfig) render.HTML {
 	return shortIDStyle.WrapHTML(render.Tag("span", attrs, append(shown, copyBtn)...))
 }
 
-var shortIDStyle = registry.LazyStyle{Name: "ui-short-id", CSS: shortIDCSS}
-
-func shortIDCSS(_ style.Theme) string {
-	return staticCSS("shortID.css")
-}
+var shortIDStyle = registerStaticCSS("ui-short-id", "shortID.css")

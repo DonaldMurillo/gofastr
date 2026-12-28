@@ -2,7 +2,6 @@ package middleware
 
 import (
 	"bufio"
-	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -13,44 +12,48 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
+func resolveLogger(getLogger func() *slog.Logger) *slog.Logger {
+	if getLogger != nil {
+		if l := getLogger(); l != nil {
+			return l
+		}
+	}
+	return slog.Default()
+}
+
+func safeLogMethod(m string) string { return textsafe.ScrubControlBytes(m) }
+func safeLogPath(p string) string   { return textsafe.ScrubControlBytes(p) }
+
+func logHTTPRequest(getLogger func() *slog.Logger, r *http.Request, status int, dur time.Duration, extra ...any) {
+	args := append([]any{
+		"method", textsafe.Truncate(safeLogMethod(r.Method), maxRecoveryMethodLen),
+		"path", textsafe.Truncate(safeLogPath(r.URL.Path), maxRecoveryPathLen),
+		"status", status,
+		"duration", dur.String(),
+	}, extra...)
+	resolveLogger(getLogger).Info("request", args...)
+}
+
 // LoggingFn returns middleware that logs each request through getLogger, called per request; slog.Default when it or its result is nil.
 func LoggingFn(getLogger func() *slog.Logger) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			start := time.Now()
-			wrapped := wrapResponseWriter(w)
+			start, wrapped := time.Now(), wrapResponseWriter(w)
 			next.ServeHTTP(reveal(wrapped), r)
-			duration := time.Since(start)
-
-			logger := slog.Default()
-			if getLogger != nil {
-				if l := getLogger(); l != nil {
-					logger = l
-				}
-			}
-			logger.Info("request",
-				"method", textsafe.Truncate(safeLogMethod(r.Method), maxRecoveryMethodLen),
-				"path", textsafe.Truncate(safeLogPath(r.URL.Path), maxRecoveryPathLen),
-				"status", wrapped.status,
-				"duration", duration.String(),
-			)
+			logHTTPRequest(getLogger, r, wrapped.status, time.Since(start))
 		})
 	}
 }
 
 // Logging is LoggingFn(nil).
-func Logging() Middleware {
-	return LoggingFn(nil)
-}
+func Logging() Middleware { return LoggingFn(nil) }
 
 // LoggingWithWriter returns logging middleware that writes JSON to w, or uses slog.Default when w is nil.
 func LoggingWithWriter(w io.Writer) Middleware {
 	if w == nil {
 		return LoggingFn(nil)
 	}
-	logger := slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{
-		Level: slog.LevelInfo,
-	}))
+	logger := slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	return LoggingFn(func() *slog.Logger { return logger })
 }
 
@@ -67,62 +70,33 @@ func SampledLoggingFn(sampleN int, slowThreshold time.Duration, getLogger func()
 	var counter atomic.Uint64
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			start := time.Now()
-			wrapped := wrapResponseWriter(w)
+			start, wrapped := time.Now(), wrapResponseWriter(w)
 			next.ServeHTTP(reveal(wrapped), r)
-			duration := time.Since(start)
-
-			logger := slog.Default()
-			if getLogger != nil {
-				if l := getLogger(); l != nil {
-					logger = l
-				}
-			}
-
-			if wrapped.status >= 400 || duration > slowThreshold {
-				logger.Info("request",
-					"method", textsafe.Truncate(safeLogMethod(r.Method), maxRecoveryMethodLen),
-					"path", textsafe.Truncate(safeLogPath(r.URL.Path), maxRecoveryPathLen),
-					"status", wrapped.status,
-					"duration", duration.String(),
-					"sampled", false,
-				)
+			dur := time.Since(start)
+			if wrapped.status >= 400 || dur > slowThreshold {
+				logHTTPRequest(getLogger, r, wrapped.status, dur, "sampled", false)
 				return
 			}
-
-			n := counter.Add(1)
-			if n%uint64(sampleN) == 1 {
-				logger.Info("request",
-					"method", textsafe.Truncate(safeLogMethod(r.Method), maxRecoveryMethodLen),
-					"path", textsafe.Truncate(safeLogPath(r.URL.Path), maxRecoveryPathLen),
-					"status", wrapped.status,
-					"duration", duration.String(),
-					"sampled", true,
-				)
+			if counter.Add(1)%uint64(sampleN) == 1 {
+				logHTTPRequest(getLogger, r, wrapped.status, dur, "sampled", true)
 			}
 		})
 	}
 }
-
-func safeLogMethod(m string) string { return textsafe.ScrubControlBytes(m) }
-
-func safeLogPath(p string) string { return textsafe.ScrubControlBytes(p) }
 
 // DiscardLogging returns middleware that logs nothing.
 func DiscardLogging() Middleware {
 	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			next.ServeHTTP(w, r)
-		})
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { next.ServeHTTP(w, r) })
 	}
 }
 
-// responseWriter is the statusRecorder the logging middleware wraps the
-// response in; reveal offers Flush, Hijack and Push only when the
-// underlying writer has them.
-type responseWriter struct {
-	statusRecorder
-}
+type (
+	responseWriter struct{ statusRecorder }
+	flushWriter    struct{ *responseWriter }
+	hijackWriter   struct{ *responseWriter }
+	pushWriter     struct{ *responseWriter }
+)
 
 func (rw *responseWriter) ReadFrom(src io.Reader) (int64, error) {
 	copied, err := io.Copy(rw.ResponseWriter, src)
@@ -132,43 +106,16 @@ func (rw *responseWriter) ReadFrom(src io.Reader) (int64, error) {
 	return copied, err
 }
 
-type flushWriter struct{ *responseWriter }
-
 func (f flushWriter) Flush() { _ = f.FlushError() }
-
 func (f flushWriter) FlushError() error {
 	f.responseWriter.latchImplicit()
 	return http.NewResponseController(f.responseWriter.ResponseWriter).Flush()
 }
-
-type hijackWriter struct{ *responseWriter }
-
 func (h hijackWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	if hj, ok := h.responseWriter.ResponseWriter.(http.Hijacker); ok {
-		return hj.Hijack()
-	}
-	return nil, nil, errors.New("middleware: underlying ResponseWriter does not implement http.Hijacker")
+	return hijackUnderlying(h.responseWriter.ResponseWriter, errNoHijacker)
 }
-
-type pushWriter struct{ *responseWriter }
-
 func (p pushWriter) Push(target string, opts *http.PushOptions) error {
-	if pu, ok := p.responseWriter.ResponseWriter.(http.Pusher); ok {
-		return pu.Push(target, opts)
-	}
-	return http.ErrNotSupported
-}
-
-type flushHijackWriter struct {
-	*responseWriter
-	flushWriter
-	hijackWriter
-}
-type flushHijackPushWriter struct {
-	*responseWriter
-	flushWriter
-	hijackWriter
-	pushWriter
+	return pushUnderlying(p.responseWriter.ResponseWriter, target, opts)
 }
 
 func wrapResponseWriter(w http.ResponseWriter) *responseWriter {
@@ -179,21 +126,20 @@ func reveal(rw *responseWriter) http.ResponseWriter {
 	_, fl := rw.ResponseWriter.(http.Flusher)
 	_, hj := rw.ResponseWriter.(http.Hijacker)
 	_, pu := rw.ResponseWriter.(http.Pusher)
-
 	switch {
 	case fl && hj && pu:
-		return flushHijackPushWriter{
-			responseWriter: rw,
-			flushWriter:    flushWriter{rw},
-			hijackWriter:   hijackWriter{rw},
-			pushWriter:     pushWriter{rw},
-		}
+		return struct {
+			*responseWriter
+			flushWriter
+			hijackWriter
+			pushWriter
+		}{rw, flushWriter{rw}, hijackWriter{rw}, pushWriter{rw}}
 	case fl && hj:
-		return flushHijackWriter{
-			responseWriter: rw,
-			flushWriter:    flushWriter{rw},
-			hijackWriter:   hijackWriter{rw},
-		}
+		return struct {
+			*responseWriter
+			flushWriter
+			hijackWriter
+		}{rw, flushWriter{rw}, hijackWriter{rw}}
 	case fl:
 		return struct {
 			*responseWriter

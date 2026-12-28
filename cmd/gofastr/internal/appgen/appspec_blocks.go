@@ -9,23 +9,30 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework"
 )
 
-func appSpecGapExpr(value string) string {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "none":
-		return "ui.GapNone"
-	case "xs":
-		return "ui.GapXS"
-	case "sm":
-		return "ui.GapSM"
-	case "lg":
-		return "ui.GapLG"
-	case "xl":
-		return "ui.GapXL"
-	case "2xl":
-		return "ui.Gap2XL"
-	default:
-		return "ui.GapMD"
+var (
+	appSpecGapMap = map[string]string{
+		"none": "ui.GapNone", "xs": "ui.GapXS", "sm": "ui.GapSM",
+		"lg": "ui.GapLG", "xl": "ui.GapXL", "2xl": "ui.Gap2XL",
 	}
+	appSpecAlignMap = map[string]string{
+		"center": "ui.AlignCenter", "end": "ui.AlignEnd", "baseline": "ui.AlignBaseline", "stretch": "ui.AlignStretch",
+	}
+	appSpecJustifyMap = map[string]string{
+		"center": "ui.JustifyCenter", "end": "ui.JustifyEnd", "between": "ui.JustifyBetween", "around": "ui.JustifyAround",
+	}
+)
+
+func lookupOr(m map[string]string, value, fallback string) string {
+	if v, ok := m[strings.ToLower(strings.TrimSpace(value))]; ok {
+		return v
+	}
+	return fallback
+}
+
+func appSpecGapExpr(value string) string   { return lookupOr(appSpecGapMap, value, "ui.GapMD") }
+func appSpecAlignExpr(value string) string { return lookupOr(appSpecAlignMap, value, "ui.AlignStart") }
+func appSpecJustifyExpr(value string) string {
+	return lookupOr(appSpecJustifyMap, value, "ui.JustifyStart")
 }
 
 func appSpecAxisFields(block appspec.AppSpecBlock) string {
@@ -37,36 +44,6 @@ func appSpecAxisFields(block appspec.AppSpecBlock) string {
 		out += ", Justify: " + appSpecJustifyExpr(v)
 	}
 	return out
-}
-
-func appSpecAlignExpr(value string) string {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "center":
-		return "ui.AlignCenter"
-	case "end":
-		return "ui.AlignEnd"
-	case "baseline":
-		return "ui.AlignBaseline"
-	case "stretch":
-		return "ui.AlignStretch"
-	default:
-		return "ui.AlignStart"
-	}
-}
-
-func appSpecJustifyExpr(value string) string {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "center":
-		return "ui.JustifyCenter"
-	case "end":
-		return "ui.JustifyEnd"
-	case "between":
-		return "ui.JustifyBetween"
-	case "around":
-		return "ui.JustifyAround"
-	default:
-		return "ui.JustifyStart"
-	}
 }
 
 func appSpecCardHeadingLevel(screen appspec.AppSpecScreen, path []int) string {
@@ -291,37 +268,37 @@ func renderAppSpecBlockForScreen(bp appspec.AppSpec, screen appspec.AppSpecScree
 		return expr
 	}
 	if appspec.AppSpecBlockUsesNodeRenderer(block) {
-		expr := renderAppSpecNodeExpressionForScreen(bp, screen, block, path, entityMap, apiBase)
-		if block.Island != "" {
-			return fmt.Sprintf("island.NewIsland(%q, nodeComponent{node: %s}).Render()", block.Island, expr)
-		}
-		if block.Widget != "" {
-			return fmt.Sprintf("component.NewWidget(%q, nodeComponent{node: %s}).Render()", block.Widget, expr)
-		}
-		return "noderender.RenderTrustedNode(" + expr + ")"
+		return renderWrappedNodeBlock(bp, screen, block, path, entityMap, apiBase)
 	}
+	return renderPlainHTMLBlock(bp, block)
+}
+
+func renderWrappedNodeBlock(bp appspec.AppSpec, screen appspec.AppSpecScreen, block appspec.AppSpecBlock, path []int, entityMap map[string]framework.EntityDeclaration, apiBase string) string {
+	expr := renderAppSpecNodeExpressionForScreen(bp, screen, block, path, entityMap, apiBase)
+	if block.Island != "" {
+		return fmt.Sprintf("island.NewIsland(%q, nodeComponent{node: %s}).Render()", block.Island, expr)
+	}
+	if block.Widget != "" {
+		return fmt.Sprintf("component.NewWidget(%q, nodeComponent{node: %s}).Render()", block.Widget, expr)
+	}
+	return "noderender.RenderTrustedNode(" + expr + ")"
+}
+
+var headingLevelByType = map[string]int{"h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
+
+func renderPlainHTMLBlock(bp appspec.AppSpec, block appspec.AppSpecBlock) string {
 	attrs := "nil"
 	if block.Class != "" {
 		attrs = fmt.Sprintf("map[string]string{\"class\": %q}", block.Class)
 	}
-	switch strings.ToLower(block.Type) {
+	typ := strings.ToLower(block.Type)
+	switch typ {
 	case "", "text", "p", "paragraph":
 		return fmt.Sprintf("html.Paragraph(html.TextConfig{Class: %q}, render.Text(%s))", block.Class, appSpecTx(bp, block.Text))
 	case "heading", "h1", "h2", "h3", "h4", "h5", "h6":
 		level := block.Level
 		if level == 0 {
-			switch strings.ToLower(block.Type) {
-			case "h2":
-				level = 2
-			case "h3":
-				level = 3
-			case "h4":
-				level = 4
-			case "h5":
-				level = 5
-			case "h6":
-				level = 6
-			default:
+			if level = headingLevelByType[typ]; level == 0 {
 				level = 1
 			}
 		}
@@ -356,56 +333,11 @@ func renderAppSpecNodeExpressionForScreen(bp appspec.AppSpec, screen appspec.App
 	if kind == "" {
 		kind = "div"
 	}
-	props := map[string]any{}
-	for k, v := range block.Props {
-		props[k] = v
-	}
-	if block.Text != "" {
-		props["text"] = block.Text
-	}
-	if block.Class != "" {
-		props["class"] = block.Class
-	}
-	if block.Href != "" {
-		props["href"] = block.Href
-	}
-	if block.Level != 0 {
-		props["level"] = int64(block.Level)
-	}
-	if len(block.Actions) > 0 {
-		for i, action := range block.Actions {
-			event := appspec.AppSpecActionEvent(action)
-			name := appSpecActionName(action)
-			if i == 0 {
-				if _, ok := props["data-action"]; !ok {
-					props["data-action"] = name
-				}
-				switch event {
-				case "input", "change", "submit":
-					if _, ok := props["data-action-type"]; !ok {
-						props["data-action-type"] = event
-					}
-				}
-				continue
-			}
-			if _, ok := props["data-action-"+event]; !ok {
-				props["data-action-"+event] = name
-			}
-		}
-	}
-	if bp.PhraseCollector() != nil {
-		for k, v := range props {
-			if s, ok := v.(string); ok && s != "" && appSpecNodeTextProps[k] {
-				props[k] = goExpr(appSpecTx(bp, s))
-			}
-		}
-	}
+	props := buildAppSpecNodeProps(bp, block)
 	var sb strings.Builder
-	sb.WriteString("uinode.Node{")
-	sb.WriteString(fmt.Sprintf("Kind: %q", kind))
+	fmt.Fprintf(&sb, "uinode.Node{Kind: %q", kind)
 	if len(props) > 0 {
-		literal, err := renderGoLiteral(props)
-		if err == nil {
+		if literal, err := renderGoLiteral(props); err == nil {
 			sb.WriteString(", Props: " + literal)
 		}
 	}
@@ -422,4 +354,48 @@ func renderAppSpecNodeExpressionForScreen(bp appspec.AppSpec, screen appspec.App
 	}
 	sb.WriteString("}")
 	return sb.String()
+}
+
+func buildAppSpecNodeProps(bp appspec.AppSpec, block appspec.AppSpecBlock) map[string]any {
+	props := make(map[string]any, len(block.Props)+4)
+	for k, v := range block.Props {
+		props[k] = v
+	}
+	for _, pair := range [][2]string{{"text", block.Text}, {"class", block.Class}, {"href", block.Href}} {
+		if pair[1] != "" {
+			props[pair[0]] = pair[1]
+		}
+	}
+	if block.Level != 0 {
+		props["level"] = int64(block.Level)
+	}
+	applyNodeActionProps(props, block.Actions)
+	if bp.PhraseCollector() != nil {
+		for k, v := range props {
+			if s, ok := v.(string); ok && s != "" && appSpecNodeTextProps[k] {
+				props[k] = goExpr(appSpecTx(bp, s))
+			}
+		}
+	}
+	return props
+}
+
+func applyNodeActionProps(props map[string]any, actions []appspec.AppSpecAction) {
+	setIfAbsent := func(k, v string) {
+		if _, ok := props[k]; !ok {
+			props[k] = v
+		}
+	}
+	for i, action := range actions {
+		event := appspec.AppSpecActionEvent(action)
+		name := appSpecActionName(action)
+		if i > 0 {
+			setIfAbsent("data-action-"+event, name)
+			continue
+		}
+		setIfAbsent("data-action", name)
+		if event == "input" || event == "change" || event == "submit" {
+			setIfAbsent("data-action-type", event)
+		}
+	}
 }

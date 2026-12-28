@@ -64,6 +64,13 @@ func (f SignatureFormat) Validate() error {
 	if f.Header == "" {
 		return errors.New("webhook: SignatureFormat.Header is required")
 	}
+	if err := f.validateHeaders(); err != nil {
+		return err
+	}
+	return f.validateTemplates()
+}
+
+func (f SignatureFormat) validateHeaders() error {
 	seen := map[string]string{}
 	for _, h := range []struct{ field, name string }{
 		{"Header", f.Header},
@@ -87,6 +94,10 @@ func (f SignatureFormat) Validate() error {
 		}
 		seen[canon] = h.field
 	}
+	return nil
+}
+
+func (f SignatureFormat) validateTemplates() error {
 	if !httpguts.ValidHeaderFieldValue(f.Prefix) {
 		return errors.New("webhook: SignatureFormat.Prefix holds a control byte; a header value cannot carry it")
 	}

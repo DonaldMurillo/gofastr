@@ -2,12 +2,11 @@ package ui
 
 import (
 	"context"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"net/url"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -66,10 +65,7 @@ func PaneHost(cfg PaneHostConfig) render.HTML {
 		rootCls += " " + cfg.Class
 	}
 
-	classes := headless.Classes{
-		headless.PartRoot: rootCls,
-		headless.PartPane: "fui-pane-host__pane",
-	}
+	classes := headless.Classes{headless.PartRoot: rootCls, headless.PartPane: "fui-pane-host__pane"}
 	classes[headless.Part("pane--secondary")] = "fui-pane-host__pane--secondary"
 	classes[headless.Part("pane--primary")] = "fui-pane-host__pane--primary"
 	classes[headless.Part("pane--tertiary")] = "fui-pane-host__pane--tertiary"

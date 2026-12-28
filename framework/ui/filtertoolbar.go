@@ -8,9 +8,6 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -189,10 +186,7 @@ func validateFilterToolbar(cfg *FilterToolbarConfig) (context.Context, string) {
 	if cfg.SortName == "" {
 		cfg.SortName = "sort"
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	if cfg.ID != "" {
 		ctx = render.WithIDNamespace(ctx, cfg.ID)
 	}
@@ -479,8 +473,4 @@ func cls(base, extra string) string {
 	return base + " " + extra
 }
 
-var filterToolbarStyle = registry.LazyStyle{Name: "ui-filter-toolbar", CSS: filterToolbarCSS}
-
-func filterToolbarCSS(_ style.Theme) string {
-	return staticCSS("filterToolbar.css")
-}
+var filterToolbarStyle = registerStaticCSS("ui-filter-toolbar", "filterToolbar.css")

@@ -3,26 +3,25 @@ package ids
 import "testing"
 
 func TestNewIDsAreValid(t *testing.T) {
-	if !ValidSession(NewSessionID()) {
-		t.Error("NewSessionID not valid")
+	checks := []struct {
+		name string
+		ok   bool
+	}{
+		{"Session", ValidSession(NewSessionID())},
+		{"Log", ValidLog(NewLogID())},
+		{"Call", ValidCall(NewCallID())},
+		{"JTI", ValidJTI(NewJTI())},
+		{"Client", ValidClient(NewClientID())},
 	}
-	if !ValidLog(NewLogID()) {
-		t.Error("NewLogID not valid")
-	}
-	if !ValidCall(NewCallID()) {
-		t.Error("NewCallID not valid")
-	}
-	if !ValidJTI(NewJTI()) {
-		t.Error("NewJTI not valid")
-	}
-	if !ValidClient(NewClientID()) {
-		t.Error("NewClientID not valid")
+	for _, c := range checks {
+		if !c.ok {
+			t.Errorf("New%sID not valid", c.name)
+		}
 	}
 }
 
 func TestParseRejectsWrongPrefix(t *testing.T) {
-	s := string(NewLogID()) // log_…
-	if _, err := ParseSession(s); err == nil {
+	if _, err := ParseSession(string(NewLogID())); err == nil {
 		t.Error("ParseSession accepted log_ prefix")
 	}
 }

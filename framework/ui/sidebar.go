@@ -177,29 +177,24 @@ type SidebarConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var sidebarStyle = registry.LazyStyle{Name: "ui-sidebar", CSS: sidebarCSS, Load: registry.LoadPrewarm}
+var sidebarStyle = registry.LazyStyle{Name: "ui-sidebar", CSS: func(style.Theme) string { return staticCSS("sidebar.css") }, Load: registry.LoadPrewarm}
 
 func sidebarClasses(variant SidebarVariant) headless.Classes {
 	return headless.Classes{
-		headless.PartRoot:                  "fui-sidebar fui-sidebar--" + string(variant),
-		headless.PartSidebarDrawer:         "fui-sidebar__hamburger fui-sidebar__hamburger--" + string(variant),
-		headless.PartSidebarInline:         "fui-sidebar__inline",
-		headless.PartSidebarToggle:         "fui-sidebar__collapse",
-		headless.PartTitle:                 "fui-sidebar__title",
-		headless.PartSidebarPrepend:        "fui-sidebar__prepend",
-		headless.PartSidebarNav:            "fui-sidebar__nav",
-		headless.PartBody:                  "fui-sidebar__list",
-		headless.PartSidebarItem:           "fui-sidebar__item",
+		headless.PartRoot:           "fui-sidebar fui-sidebar--" + string(variant),
+		headless.PartSidebarDrawer:  "fui-sidebar__hamburger fui-sidebar__hamburger--" + string(variant),
+		headless.PartSidebarInline:  "fui-sidebar__inline",
+		headless.PartSidebarToggle:  "fui-sidebar__collapse",
+		headless.PartTitle:          "fui-sidebar__title",
+		headless.PartSidebarPrepend: "fui-sidebar__prepend", headless.PartSidebarNav: "fui-sidebar__nav",
+		headless.PartBody: "fui-sidebar__list", headless.PartSidebarItem: "fui-sidebar__item",
 		headless.Part("sidebar-item--sub"): "fui-sidebar__item--sub",
-		headless.PartControl:               "fui-sidebar__link",
-		headless.PartSidebarGroup:          "fui-sidebar__group",
-		headless.PartSidebarGroupToggle:    "fui-sidebar__group-toggle",
-		headless.PartSidebarGroupList:      "fui-sidebar__sublist",
-		headless.PartIcon:                  "fui-sidebar__icon",
-		headless.Part("icon--fallback"):    "fui-sidebar__icon--fallback",
-		headless.PartText:                  "fui-sidebar__label",
-		headless.PartSidebarCount:          "fui-sidebar__count",
-		headless.PartFooter:                "fui-sidebar__footer",
+		headless.PartControl:               "fui-sidebar__link", headless.PartSidebarGroup: "fui-sidebar__group",
+		headless.PartSidebarGroupToggle: "fui-sidebar__group-toggle",
+		headless.PartSidebarGroupList:   "fui-sidebar__sublist", headless.PartIcon: "fui-sidebar__icon",
+		headless.Part("icon--fallback"): "fui-sidebar__icon--fallback",
+		headless.PartText:               "fui-sidebar__label", headless.PartSidebarCount: "fui-sidebar__count",
+		headless.PartFooter: "fui-sidebar__footer",
 	}
 }
 
@@ -247,9 +242,7 @@ func SidebarDrawerTrigger(cfg SidebarConfig) render.HTML {
 }
 
 func drawerTriggerClasses(variant SidebarVariant) headless.Classes {
-	return headless.Classes{
-		headless.PartRoot: "fui-sidebar__hamburger fui-sidebar__hamburger--" + string(variant),
-	}
+	return headless.Classes{headless.PartRoot: "fui-sidebar__hamburger fui-sidebar__hamburger--" + string(variant)}
 }
 
 // SetRolesExtractor installs the request's roles for SidebarItem.Roles; nil disables it.
@@ -480,10 +473,7 @@ func sidebarActive(currentPath string, it SidebarItem) bool {
 func SidebarBody(cfg SidebarConfig) render.HTML {
 	cfg = cfg.withDefaults()
 	checkSidebarGroupMarkup(cfg.GroupMarkup)
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	filtered := cfg.withFilteredItems(ctx)
 	if len(filtered.Items) == 0 && len(cfg.Items) > 0 {
 		return ""
@@ -655,8 +645,4 @@ func mountSidebar(r WidgetMounter, cfg SidebarConfig, build func(context.Context
 // WidgetMounter hosts a widget on a router, through widget.Mount.
 type WidgetMounter interface {
 	MountWidget(def *widget.Definition)
-}
-
-func sidebarCSS(_ style.Theme) string {
-	return staticCSS("sidebar.css")
 }

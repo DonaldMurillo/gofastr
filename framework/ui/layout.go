@@ -92,23 +92,7 @@ type StackConfig struct {
 
 // Stack renders children in a vertical column with a consistent gap.
 func Stack(cfg StackConfig, children ...render.HTML) render.HTML {
-	if cfg.TrimMargins {
-		cfg.Class = cls(cfg.Class, "fui-stack--trim-margins")
-	}
-	if cfg.Screen {
-		cfg.Class = cls(cfg.Class, "fui-stack--screen")
-	}
-	if cfg.StickyHeader {
-		cfg.Class = cls(cfg.Class, "fui-stack--sticky-header")
-	}
-	return layoutStyle.WrapHTML(headless.Stack(headless.StackProps{
-		Gap:        string(cfg.Gap),
-		Align:      string(cfg.Align),
-		Justify:    string(cfg.Justify),
-		ID:         cfg.ID,
-		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id"),
-		Parts:      rootClassParts(cfg.Class),
-	}, stackClasses.get(), children...))
+	return render.Render(StackNode(cfg, htmlNodes(children)...))
 }
 
 // ClusterConfig configures a horizontal cluster.
@@ -130,15 +114,7 @@ type ClusterConfig struct {
 
 // Cluster renders children in a horizontal row that wraps when narrow.
 func Cluster(cfg ClusterConfig, children ...render.HTML) render.HTML {
-	return layoutStyle.WrapHTML(headless.Cluster(headless.ClusterProps{
-		Gap:        string(cfg.Gap),
-		Align:      string(cfg.Align),
-		Justify:    string(cfg.Justify),
-		NoWrap:     cfg.NoWrap,
-		ID:         cfg.ID,
-		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id"),
-		Parts:      rootClassParts(clusterClass(cfg)),
-	}, clusterClasses.get(), children...))
+	return render.Render(ClusterNode(cfg, htmlNodes(children)...))
 }
 
 func clusterClass(cfg ClusterConfig) string {
@@ -164,27 +140,7 @@ type GridConfig struct {
 
 // Grid renders children in an auto-fitting CSS grid.
 func Grid(cfg GridConfig, children ...render.HTML) render.HTML {
-	min := cfg.Min
-	if min == "" {
-		min = "16rem"
-	}
-	attrs := headless.Safe(cfg.ExtraAttrs, "class", "id", "data-min")
-	if attrs == nil {
-		attrs = html.Attrs{}
-	}
-	attrs["data-min"] = min
-	class := cfg.Class
-	if cfg.Fill {
-		class = strings.TrimSpace("fui-grid--fill " + class)
-	}
-	if class != "" {
-		attrs["class"] = class
-	}
-	return layoutStyle.WrapHTML(headless.Grid(headless.GridProps{
-		Gap:   string(cfg.Gap),
-		ID:    cfg.ID,
-		Parts: headless.Parts{Attrs: headless.PartAttrs{headless.PartRoot: attrs}},
-	}, gridClasses.get(), children...))
+	return render.Render(GridNode(cfg, htmlNodes(children)...))
 }
 
 // CenterConfig configures a centered region.

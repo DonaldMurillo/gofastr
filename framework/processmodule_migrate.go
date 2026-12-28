@@ -115,12 +115,7 @@ func NewMigrationCoordinator(store ProcessModuleStore, adminDB *sql.DB, opts ...
 	if err != nil {
 		return nil, fmt.Errorf("processmodule: NewMigrationCoordinator: %w", err)
 	}
-	c := &MigrationCoordinator{
-		store:   store,
-		adminDB: adminDB,
-		dialect: dialect,
-		now:     time.Now,
-	}
+	c := &MigrationCoordinator{store: store, adminDB: adminDB, dialect: dialect, now: time.Now}
 	for _, opt := range opts {
 		opt(c)
 	}
@@ -152,16 +147,10 @@ func (c *MigrationCoordinator) Plan(desc ProcessModuleDescriptor, migs []Approve
 			return nil, coordErr(field+".sha256", "mismatch", "processmodule: migration %d (%s) digest mismatch: approved %s, computed %s", m.Version, m.Name, shortHash(m.SHA256), shortHash(computed))
 		}
 		hints := lintMigrationSQL(m.Up)
-		step := PlannedStep{
-			Version:   m.Version,
-			Name:      m.Name,
-			Up:        m.Up,
-			Down:      m.Down,
-			Computed:  computed,
-			Approved:  m.SHA256,
-			LintHints: hints,
-		}
-		plan.Steps = append(plan.Steps, step)
+		plan.Steps = append(plan.Steps, PlannedStep{
+			Version: m.Version, Name: m.Name, Up: m.Up, Down: m.Down,
+			Computed: computed, Approved: m.SHA256, LintHints: hints,
+		})
 		for _, h := range hints {
 			plan.Warnings = append(plan.Warnings, fmt.Sprintf("migration %d (%s): %s", m.Version, m.Name, h))
 		}
@@ -205,7 +194,6 @@ func (c *MigrationCoordinator) applyPostgres(ctx context.Context, desc ProcessMo
 	}
 	schema, role := moduleSchemaRole(desc.Name)
 	password := randomHex(24)
-
 	if err := provisionModuleSchemaRole(ctx, c.adminDB, schema, role, password); err != nil {
 		return fmt.Errorf("provision schema/role: %w", err)
 	}
@@ -222,10 +210,7 @@ func (c *MigrationCoordinator) applyPostgres(ctx context.Context, desc ProcessMo
 	if err := roleDB.PingContext(ctx); err != nil {
 		return fmt.Errorf("ping module-role db: %w", err)
 	}
-	if err := c.applyWithMigrator(ctx, roleDB, migrate.DialectPostgres, plan.Group, plan, ""); err != nil {
-		return err
-	}
-	return nil
+	return c.applyWithMigrator(ctx, roleDB, migrate.DialectPostgres, plan.Group, plan, "")
 }
 
 func (c *MigrationCoordinator) applyWithMigrator(ctx context.Context, db *sql.DB, dialect migrate.Dialect, group string, plan *CoordinatorPlan, _ string) error {
@@ -235,11 +220,7 @@ func (c *MigrationCoordinator) applyWithMigrator(ctx context.Context, db *sql.DB
 	}
 	for _, step := range plan.Steps {
 		if err := m.Register(coremig.Migration{
-			Version: step.Version,
-			Name:    step.Name,
-			Up:      step.Up,
-			Down:    step.Down,
-			Group:   group,
+			Version: step.Version, Name: step.Name, Up: step.Up, Down: step.Down, Group: group,
 		}); err != nil {
 			return fmt.Errorf("register migration %d: %w", step.Version, err)
 		}
@@ -274,23 +255,21 @@ func (c *MigrationCoordinator) stampApplied(ctx context.Context, module, artifac
 }
 
 func provisionModuleSchemaRole(ctx context.Context, adminDB *sql.DB, schema, role, password string) error {
-	stmts := moduleSchemaRoleStmts(schema, role, password)
-	return execModuleSchemaRoleStmts(ctx, adminDB, stmts)
+	return execModuleSchemaRoleStmts(ctx, adminDB, moduleSchemaRoleStmts(schema, role, password))
 }
 
 func moduleSchemaRoleStmts(schema, role, password string) []string {
+	qs, qr := query.QuoteFolded(schema), query.QuoteFolded(role)
+	roleAttrs := `LOGIN PASSWORD '` + password + `' NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`
 	return []string{
-		`CREATE SCHEMA IF NOT EXISTS ` + query.QuoteFolded(schema),
-		`DO $$ BEGIN
-  CREATE ROLE ` + query.QuoteFolded(role) + ` LOGIN PASSWORD '` + password + `' NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
-EXCEPTION WHEN duplicate_object THEN null;
-END $$`,
-		`ALTER ROLE ` + query.QuoteFolded(role) + ` WITH LOGIN PASSWORD '` + password + `' NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`,
-		`GRANT USAGE, CREATE ON SCHEMA ` + query.QuoteFolded(schema) + ` TO ` + query.QuoteFolded(role),
-		`ALTER ROLE ` + query.QuoteFolded(role) + ` SET search_path = ` + query.QuoteFolded(schema),
-		`ALTER ROLE ` + query.QuoteFolded(role) + ` SET statement_timeout = '30s'`,
-		`ALTER ROLE ` + query.QuoteFolded(role) + ` SET lock_timeout = '5s'`,
-		`REVOKE ALL ON SCHEMA public FROM ` + query.QuoteFolded(role),
+		`CREATE SCHEMA IF NOT EXISTS ` + qs,
+		`DO $$ BEGIN CREATE ROLE ` + qr + ` ` + roleAttrs + `; EXCEPTION WHEN duplicate_object THEN null; END $$`,
+		`ALTER ROLE ` + qr + ` WITH ` + roleAttrs,
+		`GRANT USAGE, CREATE ON SCHEMA ` + qs + ` TO ` + qr,
+		`ALTER ROLE ` + qr + ` SET search_path = ` + qs,
+		`ALTER ROLE ` + qr + ` SET statement_timeout = '30s'`,
+		`ALTER ROLE ` + qr + ` SET lock_timeout = '5s'`,
+		`REVOKE ALL ON SCHEMA public FROM ` + qr,
 	}
 }
 
@@ -435,22 +414,24 @@ func isPlainDDL(upper string) bool {
 func stripSQLComments(s string) string {
 	var out strings.Builder
 	out.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		if i+1 < len(s) && s[i] == '-' && s[i+1] == '-' {
-			for i < len(s) && s[i] != '\n' {
-				i++
+	for i := 0; i < len(s); {
+		switch {
+		case strings.HasPrefix(s[i:], "--"):
+			if nl := strings.IndexByte(s[i:], '\n'); nl >= 0 {
+				i += nl + 1
+			} else {
+				i = len(s)
 			}
-			continue
-		}
-		if i+1 < len(s) && s[i] == '/' && s[i+1] == '*' {
-			i += 2
-			for i+1 < len(s) && !(s[i] == '*' && s[i+1] == '/') {
-				i++
+		case strings.HasPrefix(s[i:], "/*"):
+			if end := strings.Index(s[i+2:], "*/"); end >= 0 {
+				i += 2 + end + 2
+			} else {
+				i = len(s)
 			}
+		default:
+			out.WriteByte(s[i])
 			i++
-			continue
 		}
-		out.WriteByte(s[i])
 	}
 	return strings.TrimSpace(out.String())
 }

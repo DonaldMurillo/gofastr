@@ -1,8 +1,8 @@
 package uihost
 
 import (
+	"cmp"
 	"encoding/json"
-	"strings"
 )
 
 // PostalAddress is the schema.org PostalAddress of an OrganizationConfig.
@@ -30,15 +30,11 @@ type OrganizationConfig struct {
 
 // WithOrganization embeds Organization JSON-LD in every full page head.
 func WithOrganization(cfg OrganizationConfig) Option {
-	return func(ds *UIHost) {
-		ds.organization = &cfg
-	}
+	return func(ds *UIHost) { ds.organization = &cfg }
 }
 
 func ldJSONScript(body []byte) string {
-	return `<script type="application/ld+json">` +
-		strings.ReplaceAll(string(body), "</", `<\/`) +
-		`</` + `script>`
+	return `<script type="application/ld+json">` + escapeJSONForScript(body) + `</` + `script>`
 }
 
 type ldContactPoint struct {
@@ -74,35 +70,19 @@ func (ds *UIHost) organizationJSONLD() string {
 		return ""
 	}
 	org := ldOrganization{
-		Context: "https://schema.org",
-		Type:    "Organization",
-		Name:    cfg.Name,
-		URL:     cfg.URL,
-		Logo:    cfg.Logo,
-		SameAs:  cfg.SameAs,
+		Context: "https://schema.org", Type: "Organization",
+		Name: cfg.Name, URL: cfg.URL, Logo: cfg.Logo, SameAs: cfg.SameAs,
 	}
 	if cfg.Email != "" || cfg.Phone != "" {
-		ct := cfg.ContactType
-		if ct == "" {
-			ct = "customer support"
-		}
 		org.ContactPoint = &ldContactPoint{
-			Type:        "ContactPoint",
-			ContactType: ct,
-			Email:       cfg.Email,
-			Telephone:   cfg.Phone,
+			Type: "ContactPoint", ContactType: cmp.Or(cfg.ContactType, "customer support"),
+			Email: cfg.Email, Telephone: cfg.Phone,
 		}
 	}
-	addr := cfg.Address
-	if addr.Street != "" || addr.Locality != "" || addr.Region != "" ||
-		addr.PostalCode != "" || addr.Country != "" {
+	if addr := cfg.Address; addr != (PostalAddress{}) {
 		org.Address = &ldPostalAddress{
-			Type:            "PostalAddress",
-			StreetAddress:   addr.Street,
-			AddressLocality: addr.Locality,
-			AddressRegion:   addr.Region,
-			PostalCode:      addr.PostalCode,
-			AddressCountry:  addr.Country,
+			Type: "PostalAddress", StreetAddress: addr.Street, AddressLocality: addr.Locality,
+			AddressRegion: addr.Region, PostalCode: addr.PostalCode, AddressCountry: addr.Country,
 		}
 	}
 	body, err := json.Marshal(org)

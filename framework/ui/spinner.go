@@ -43,24 +43,17 @@ type SpinnerConfig struct {
 
 var spinnerClasses = lazyClasses{fn: func() headless.Classes {
 	return headless.Classes{
-		headless.PartRoot:              "fui-spinner",
-		headless.PartSpinnerRing:       "fui-spinner__ring",
-		headless.PartSpinnerDots:       "fui-spinner__dots",
-		headless.PartSpinnerDot:        "fui-spinner__dot",
-		headless.PartSpinnerGrid:       "fui-spinner__grid",
-		headless.PartSpinnerCell:       "fui-spinner__cell",
-		headless.PartVisuallyHidden:    "fui-visually-hidden",
-		headless.Part("root--size-sm"): "fui-spinner--sm",
+		headless.PartRoot: "fui-spinner", headless.PartSpinnerRing: "fui-spinner__ring",
+		headless.PartSpinnerDots: "fui-spinner__dots", headless.PartSpinnerDot: "fui-spinner__dot",
+		headless.PartSpinnerGrid: "fui-spinner__grid", headless.PartSpinnerCell: "fui-spinner__cell",
+		headless.PartVisuallyHidden: "fui-visually-hidden", headless.Part("root--size-sm"): "fui-spinner--sm",
 		headless.Part("root--size-lg"): "fui-spinner--lg",
 	}
 }}
 
 // Spinner renders a loading indicator that announces its label as a status.
 func Spinner(cfg SpinnerConfig) render.HTML {
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	label := cfg.Label
 	if label == "" {
 		label = i18nui.Loading.Text(ctx)

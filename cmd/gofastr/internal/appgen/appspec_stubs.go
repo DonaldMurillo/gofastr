@@ -67,26 +67,14 @@ func writeStubImports(sb *strings.Builder, bp appspec.AppSpec) {
 			return ok
 		})
 	}
-	var imports []string
-	if slices.ContainsFunc(bp.Hooks, func(hook appspec.AppSpecHook) bool {
+	hasHooks := slices.ContainsFunc(bp.Hooks, func(hook appspec.AppSpecHook) bool {
 		return project.IsGoIdentifier(strings.TrimSpace(hook.Handler))
-	}) {
-		imports = append(imports, "context")
-	}
-	if stubbed(bp.Middleware) {
-		imports = append(imports, "net/http")
-	}
-	if stubbed(bp.Plugins) {
-		imports = append(imports, "github.com/DonaldMurillo/gofastr/framework")
-	}
-	if len(imports) == 0 {
-		return
-	}
-	sb.WriteString("import (\n")
-	for _, path := range imports {
-		fmt.Fprintf(sb, "\t%q\n", path)
-	}
-	sb.WriteString(")\n\n")
+	})
+	writeImportGroups(sb, []importSpec{
+		impIf(hasHooks, "context"),
+		impIf(stubbed(bp.Middleware), "net/http"),
+		impIf(stubbed(bp.Plugins), "github.com/DonaldMurillo/gofastr/framework"),
+	})
 }
 
 func writeHookStubs(sb *strings.Builder, hooks []appspec.AppSpecHook) {

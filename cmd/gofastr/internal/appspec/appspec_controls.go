@@ -36,41 +36,57 @@ func AppSpecChoices(b AppSpecBlock) ([]appSpecChoice, error) {
 	}
 	out := make([]appSpecChoice, 0, len(list))
 	for i, item := range list {
-		var c appSpecChoice
-		switch v := item.(type) {
-		case string:
-			c.Label = v
-		case map[string]any:
-			label, lok := v["label"].(string)
-			value, vok := v["value"].(string)
-			if _, present := v["value"]; present && !vok {
-				return nil, fmt.Errorf("options[%d].value must be a string", i)
-			}
-			if !lok {
-				return nil, fmt.Errorf("options[%d].label must be a string", i)
-			}
-			c.Label, c.Value = label, value
-			for _, key := range []string{"selected", "checked"} {
-				if on, present := v[key]; present {
-					flag, ok := on.(bool)
-					if !ok {
-						return nil, fmt.Errorf("options[%d].%s must be true or false", i, key)
-					}
-					c.On = c.On || flag
-				}
-			}
-		default:
-			return nil, fmt.Errorf("options[%d] must be a string or a {label, value} map", i)
-		}
-		if strings.TrimSpace(c.Label) == "" {
-			return nil, fmt.Errorf("options[%d] needs a label", i)
-		}
-		if c.Value == "" {
-			c.Value = c.Label
+		c, err := decodeAppSpecChoice(i, item)
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, c)
 	}
 	return out, nil
+}
+
+func decodeAppSpecChoice(i int, item any) (appSpecChoice, error) {
+	var c appSpecChoice
+	switch v := item.(type) {
+	case string:
+		c.Label = v
+	case map[string]any:
+		var err error
+		if c, err = decodeAppSpecChoiceMap(i, v); err != nil {
+			return appSpecChoice{}, err
+		}
+	default:
+		return appSpecChoice{}, fmt.Errorf("options[%d] must be a string or a {label, value} map", i)
+	}
+	if strings.TrimSpace(c.Label) == "" {
+		return appSpecChoice{}, fmt.Errorf("options[%d] needs a label", i)
+	}
+	if c.Value == "" {
+		c.Value = c.Label
+	}
+	return c, nil
+}
+
+func decodeAppSpecChoiceMap(i int, v map[string]any) (appSpecChoice, error) {
+	label, lok := v["label"].(string)
+	value, vok := v["value"].(string)
+	if _, present := v["value"]; present && !vok {
+		return appSpecChoice{}, fmt.Errorf("options[%d].value must be a string", i)
+	}
+	if !lok {
+		return appSpecChoice{}, fmt.Errorf("options[%d].label must be a string", i)
+	}
+	c := appSpecChoice{Label: label, Value: value}
+	for _, key := range []string{"selected", "checked"} {
+		if on, present := v[key]; present {
+			flag, ok := on.(bool)
+			if !ok {
+				return appSpecChoice{}, fmt.Errorf("options[%d].%s must be true or false", i, key)
+			}
+			c.On = c.On || flag
+		}
+	}
+	return c, nil
 }
 
 // AppSpecStringList reads a list-of-strings prop.
@@ -115,89 +131,112 @@ func AppSpecTableRows(b AppSpecBlock) ([][]string, error) {
 	return out, nil
 }
 
-func validateAppSpecControlBlock(screenName, kind string, b AppSpecBlock) error {
-	fail := func(format string, args ...any) error {
-		return fmt.Errorf("app spec: screen %q %s %s", screenName, kind, fmt.Sprintf(format, args...))
-	}
-	need := func(keys ...string) error {
-		for _, k := range keys {
-			if strings.TrimSpace(AppSpecProp(b, k)) == "" {
-				return fail("requires %s", k)
-			}
+type controlCheck struct {
+	screen, kind string
+	b            AppSpecBlock
+}
+
+func (c controlCheck) fail(format string, args ...any) error {
+	return fmt.Errorf("app spec: screen %q %s %s", c.screen, c.kind, fmt.Sprintf(format, args...))
+}
+
+func (c controlCheck) need(keys ...string) error {
+	for _, k := range keys {
+		if strings.TrimSpace(AppSpecProp(c.b, k)) == "" {
+			return c.fail("requires %s", k)
 		}
+	}
+	return nil
+}
+
+func (c controlCheck) oneOf(key string, values ...string) error {
+	v := AppSpecProp(c.b, key)
+	if v == "" {
 		return nil
 	}
-	oneOf := func(key string, values ...string) error {
-		v := AppSpecProp(b, key)
-		if v == "" {
+	for _, ok := range values {
+		if asciicase.Lower(v) == ok {
 			return nil
 		}
-		for _, ok := range values {
-			if asciicase.Lower(v) == ok {
-				return nil
-			}
-		}
-		return fail("%s %q must be one of %s", key, v, strings.Join(values, ", "))
 	}
+	return c.fail("%s %q must be one of %s", key, v, strings.Join(values, ", "))
+}
+
+func validateAppSpecControlBlock(screenName, kind string, b AppSpecBlock) error {
+	c := controlCheck{screen: screenName, kind: kind, b: b}
 	switch kind {
 	case "action_button":
-		if err := need("label"); err != nil {
+		if err := c.need("label"); err != nil {
 			return err
 		}
-		if err := oneOf("variant", "primary", "secondary", "ghost", "danger"); err != nil {
+		if err := c.oneOf("variant", "primary", "secondary", "ghost", "danger"); err != nil {
 			return err
 		}
-		return oneOf("type", "button", "submit", "reset")
+		return c.oneOf("type", "button", "submit", "reset")
 	case "text_field", "number_field", "checkbox", "switch":
-		return need("label", "name")
+		return c.need("label", "name")
 	case "select_field", "radio_group":
-		label := "label"
-		if kind == "radio_group" {
-			label = "legend"
-		}
-		if err := need(label, "name"); err != nil {
-			return err
-		}
-		choices, err := AppSpecChoices(b)
-		if err != nil {
-			return fail("%v", err)
-		}
-		if len(choices) == 0 {
-			return fail("requires options")
-		}
+		return c.validateChoiceControl()
 	case "custom_form":
-		if err := need("action"); err != nil {
-			return err
-		}
-		if action := AppSpecProp(b, "action"); !urlsafe.OK(action, urlsafe.Anchor) {
-			return fail("action %q is not a safe form action: use an http(s) or root-relative URL", action)
-		}
-		if appSpecBlocksHaveCustomForm(b.Children) {
-			return fail("cannot hold another custom_form: HTML forms do not nest")
-		}
-		return oneOf("method", "get", "post")
+		return c.validateCustomForm()
 	case "data_table":
-		columns, err := AppSpecStringList(b, "columns")
-		if err != nil {
-			return fail("%v", err)
-		}
-		if len(columns) == 0 {
-			return fail("requires columns")
-		}
-		if AppSpecBoolProp(b, "caption_hidden") && strings.TrimSpace(AppSpecProp(b, "caption")) == "" {
-			return fail("caption_hidden needs a caption: the caption names the table for assistive technology")
-		}
-		rows, err := AppSpecTableRows(b)
-		if err != nil {
-			return fail("%v", err)
-		}
-		for i, r := range rows {
-			if len(r) > len(columns) {
-				return fail("rows[%d] has %d cells for %d columns", i, len(r), len(columns))
-			}
-		}
+		return c.validateDataTable()
 	case "nav_links":
-		return need("label")
+		return c.need("label")
+	}
+	return nil
+}
+
+func (c controlCheck) validateChoiceControl() error {
+	label := "label"
+	if c.kind == "radio_group" {
+		label = "legend"
+	}
+	if err := c.need(label, "name"); err != nil {
+		return err
+	}
+	choices, err := AppSpecChoices(c.b)
+	if err != nil {
+		return c.fail("%v", err)
+	}
+	if len(choices) == 0 {
+		return c.fail("requires options")
+	}
+	return nil
+}
+
+func (c controlCheck) validateCustomForm() error {
+	if err := c.need("action"); err != nil {
+		return err
+	}
+	if action := AppSpecProp(c.b, "action"); !urlsafe.OK(action, urlsafe.Anchor) {
+		return c.fail("action %q is not a safe form action: use an http(s) or root-relative URL", action)
+	}
+	if appSpecBlocksHaveCustomForm(c.b.Children) {
+		return c.fail("cannot hold another custom_form: HTML forms do not nest")
+	}
+	return c.oneOf("method", "get", "post")
+}
+
+func (c controlCheck) validateDataTable() error {
+	columns, err := AppSpecStringList(c.b, "columns")
+	if err != nil {
+		return c.fail("%v", err)
+	}
+	if len(columns) == 0 {
+		return c.fail("requires columns")
+	}
+	if AppSpecBoolProp(c.b, "caption_hidden") && strings.TrimSpace(AppSpecProp(c.b, "caption")) == "" {
+		return c.fail("caption_hidden needs a caption: the caption names the table for assistive technology")
+	}
+	rows, err := AppSpecTableRows(c.b)
+	if err != nil {
+		return c.fail("%v", err)
+	}
+	for i, r := range rows {
+		if len(r) > len(columns) {
+			return c.fail("rows[%d] has %d cells for %d columns", i, len(r), len(columns))
+		}
 	}
 	return nil
 }

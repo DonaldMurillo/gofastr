@@ -3,7 +3,8 @@ package multiplex
 import (
 	"context"
 	"errors"
-	"sync"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,81 +15,144 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/tool"
 )
 
-// Re-implement minimal fake provider for these tests.
-type fakeProvider struct {
-	scripts [][]provider.StreamEvent
-	calls   int
-	mu      sync.Mutex
+type chatProvider func(context.Context, *provider.Request) (<-chan provider.StreamEvent, error)
+
+func (f chatProvider) Name() string { return "fake" }
+func (f chatProvider) Chat(ctx context.Context, r *provider.Request) (<-chan provider.StreamEvent, error) {
+	return f(ctx, r)
 }
-
-func (f *fakeProvider) Name() string { return "fake" }
-
-func (f *fakeProvider) Chat(ctx context.Context, req *provider.Request) (<-chan provider.StreamEvent, error) {
-	f.mu.Lock()
-	idx := f.calls
-	f.calls++
-	f.mu.Unlock()
-	ch := make(chan provider.StreamEvent, 8)
-	if idx < len(f.scripts) {
-		for _, ev := range f.scripts[idx] {
-			ch <- ev
-		}
-	}
-	close(ch)
-	return ch, nil
-}
-
-func (f *fakeProvider) Models(_ context.Context) ([]provider.Model, error) { return nil, nil }
-func (f *fakeProvider) TokenCount(_ context.Context, _ string, _ []provider.Message) (int, error) {
+func (chatProvider) Models(context.Context) ([]provider.Model, error) { return nil, nil }
+func (chatProvider) TokenCount(context.Context, string, []provider.Message) (int, error) {
 	return 0, nil
 }
 
-// stubClient implements control.Client without any real transport.
+func okStream(text string) <-chan provider.StreamEvent {
+	ch := make(chan provider.StreamEvent, 2)
+	ch <- provider.StreamEvent{Kind: provider.KindTextDelta, Text: text}
+	ch <- provider.StreamEvent{Kind: provider.KindStop, FinishReason: "stop"}
+	close(ch)
+	return ch
+}
+
+func okProv() provider.Provider {
+	return chatProvider(func(context.Context, *provider.Request) (<-chan provider.StreamEvent, error) {
+		return okStream("ok"), nil
+	})
+}
+
 type stubClient struct {
 	id        ids.ClientID
 	class     control.IdentityClass
 	principal ids.Principal
 }
 
+func newStub(class control.IdentityClass, principal ids.Principal) stubClient {
+	return stubClient{id: ids.NewClientID(), class: class, principal: principal}
+}
 func (s stubClient) ID() ids.ClientID { return s.id }
 func (s stubClient) Principal() ids.Principal {
-	if s.principal == "" {
-		return ids.Principal(s.id)
+	if s.principal != "" {
+		return s.principal
 	}
-	return s.principal
+	return ids.Principal(s.id)
 }
 func (s stubClient) IdentityClass() control.IdentityClass { return s.class }
-func (s stubClient) Subscribe(_ context.Context) <-chan control.EventEnvelope {
+func (stubClient) Subscribe(context.Context) <-chan control.EventEnvelope {
 	ch := make(chan control.EventEnvelope)
 	close(ch)
 	return ch
 }
-func (s stubClient) Send(_ context.Context, _ control.Command) error { return nil }
-func (s stubClient) Close() error                                    { return nil }
+func (stubClient) Send(context.Context, control.Command) error { return nil }
+func (stubClient) Close() error                                { return nil }
 
-func makeEngine(t *testing.T) (*engine.Engine, *fakeProvider) {
+func registerWith(t *testing.T, m *Mux, p provider.Provider) *engine.Engine {
 	t.Helper()
-	session := ids.NewSessionID()
-	bus := engine.NewBus(session)
-	reg := tool.NewRegistry()
-	d := engine.NewDispatcher(bus, reg)
-	prov := &fakeProvider{scripts: [][]provider.StreamEvent{{
-		{Kind: provider.KindTextDelta, Text: "ok"},
-		{Kind: provider.KindStop, FinishReason: "stop"},
-	}}}
-	return engine.NewEngine(session, bus, prov, "m", d), prov
+	sess := ids.NewSessionID()
+	bus := engine.NewBus(sess)
+	t.Cleanup(bus.Close)
+	e := engine.NewEngine(sess, bus, p, "m", engine.NewDispatcher(bus, tool.NewRegistry()))
+	m.RegisterEngine(e)
+	return e
+}
+
+func heldTurn(t *testing.T, m *Mux, owner control.Client) ids.SessionID {
+	t.Helper()
+	release := make(chan struct{})
+	e := registerWith(t, m, chatProvider(func(ctx context.Context, _ *provider.Request) (<-chan provider.StreamEvent, error) {
+		ch := make(chan provider.StreamEvent, 1)
+		go func() {
+			defer close(ch)
+			select {
+			case <-release:
+				ch <- provider.StreamEvent{Kind: provider.KindStop, FinishReason: "stop"}
+			case <-ctx.Done():
+			}
+		}()
+		return ch, nil
+	}))
+	t.Cleanup(func() {
+		close(release)
+		for deadline := time.Now().Add(2 * time.Second); m.engines[e.Session].turnBusy.Load() && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		}
+	})
+	if err := m.Dispatch(context.Background(), owner, control.SendInput{SessionID: e.Session, Content: engine.SimpleInput("go")}); err != nil {
+		t.Fatalf("owner SendInput: %v", err)
+	}
+	return e.Session
+}
+
+func turnEnd(t *testing.T, sub <-chan control.EventEnvelope) string {
+	t.Helper()
+	for deadline := time.After(3 * time.Second); ; {
+		select {
+		case env := <-sub:
+			if env.Kind != "TurnEnded" {
+				continue
+			}
+			ev, err := control.DecodeEvent(env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return ev.(control.TurnEnded).Reason
+		case <-deadline:
+			t.Fatal("no TurnEnded")
+			return ""
+		}
+	}
+}
+
+func assertApproved(t *testing.T, m *Mux, human control.Client, sess ids.SessionID, callID ids.CallID, ch <-chan engine.PermissionAnswer) {
+	t.Helper()
+	if err := m.Dispatch(context.Background(), human, control.AnswerPermission{SessionID: sess, CallID: callID, Decision: control.DecisionAllow}); err != nil {
+		t.Fatalf("human answer: %v", err)
+	}
+	select {
+	case ans := <-ch:
+		if !ans.Allow {
+			t.Errorf("Allow=%v, want true", ans.Allow)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("approval never arrived")
+	}
+}
+
+func assertClosedCh(t *testing.T, ch <-chan engine.PermissionAnswer) {
+	t.Helper()
+	select {
+	case _, ok := <-ch:
+		if ok {
+			t.Fatal("colliding Subscribe delivered an answer")
+		}
+	default:
+		t.Fatal("colliding Subscribe did not fail closed")
+	}
 }
 
 func TestAttachDetach(t *testing.T) {
 	m := New()
-	e, _ := makeEngine(t)
-	m.RegisterEngine(e)
-	c := stubClient{id: ids.NewClientID(), class: control.IdentityHuman}
-	if err := m.Attach(e.Session, c); err != nil {
-		t.Fatal(err)
-	}
-	if !m.HasHumanAttached(e.Session) {
-		t.Error("expected HasHumanAttached")
+	e, c := registerWith(t, m, okProv()), newStub(control.IdentityHuman, "")
+	if err := m.Attach(e.Session, c); err != nil || !m.HasHumanAttached(e.Session) {
+		t.Fatalf("Attach/HasHumanAttached failed: %v", err)
 	}
 	m.Detach(e.Session, c.ID())
 	if m.HasHumanAttached(e.Session) {
@@ -98,112 +162,207 @@ func TestAttachDetach(t *testing.T) {
 
 func TestSendInputRejectsMidTurn(t *testing.T) {
 	m := New()
-	e, prov := makeEngine(t)
-	// Long-running first turn: scripted to take a while.
-	prov.scripts = [][]provider.StreamEvent{
-		makeSlowScript(),
-		{
-			{Kind: provider.KindTextDelta, Text: "second"},
-			{Kind: provider.KindStop, FinishReason: "stop"},
-		},
-	}
-	m.RegisterEngine(e)
-	c1 := stubClient{id: ids.NewClientID(), class: control.IdentityHuman}
-	c2 := stubClient{id: ids.NewClientID(), class: control.IdentityHuman}
-	_ = m.Attach(e.Session, c1)
-	_ = m.Attach(e.Session, c2)
-
-	if err := m.Dispatch(context.Background(), c1, control.SendInput{
-		SessionID: e.Session,
-		Content:   engine.SimpleInput("first"),
-	}); err != nil {
-		t.Fatalf("first dispatch: %v", err)
-	}
-	// Immediate second SendInput from c2: should be rejected.
-	err := m.Dispatch(context.Background(), c2, control.SendInput{
-		SessionID: e.Session,
-		Content:   engine.SimpleInput("second"),
-	})
-	var tip *TurnInProgressError
-	if !errors.As(err, &tip) {
-		t.Fatalf("expected TurnInProgressError, got %v", err)
-	}
-	if tip.OriginatorID != c1.ID() {
-		t.Errorf("OriginatorID = %s, want %s", tip.OriginatorID, c1.ID())
+	c1, c2 := newStub(control.IdentityHuman, ""), newStub(control.IdentityHuman, "")
+	sess := heldTurn(t, m, c1)
+	err := m.Dispatch(context.Background(), c2, control.SendInput{SessionID: sess, Content: engine.SimpleInput("second")})
+	if tip, ok := errors.AsType[*TurnInProgressError](err); !ok || tip.OriginatorID != c1.ID() {
+		t.Fatalf("err = %v, want TurnInProgressError(%s)", err, c1.ID())
 	}
 }
 
 func TestAnswerPermissionAgentCannotSelfApprove(t *testing.T) {
 	m := New()
-	e, _ := makeEngine(t)
-	m.RegisterEngine(e)
-	agent := stubClient{id: ids.NewClientID(), class: control.IdentityAgent}
-	_ = m.Attach(e.Session, agent)
-
-	// Manually register a pending permission as if the engine had asked.
-	st := m.engines[e.Session]
-	callID := ids.NewCallID()
-	st.turnOriginator.Store(turnOwner{id: agent.ID(), principal: agent.Principal()})
-	st.pendingPerms[callID] = &pendingPermission{
-		principal: agent.Principal(),
-		answerCh:  make(chan engine.PermissionAnswer, 1),
-	}
-
-	err := m.Dispatch(context.Background(), agent, control.AnswerPermission{
-		SessionID: e.Session,
-		CallID:    callID,
-		Decision:  control.DecisionAllow,
-	})
-	if !errors.Is(err, ErrAgentCannotSelfApprove) {
+	e, agent, callID := registerWith(t, m, okProv()), newStub(control.IdentityAgent, ""), ids.NewCallID()
+	m.engines[e.Session].pendingPerms[callID] = &pendingPermission{principal: agent.Principal(), answerCh: make(chan engine.PermissionAnswer, 1)}
+	if err := m.Dispatch(context.Background(), agent, control.AnswerPermission{SessionID: e.Session, CallID: callID, Decision: control.DecisionAllow}); !errors.Is(err, ErrAgentCannotSelfApprove) {
 		t.Fatalf("err = %v, want ErrAgentCannotSelfApprove", err)
 	}
 }
 
 func TestAnswerPermissionHumanAllowed(t *testing.T) {
 	m := New()
-	e, _ := makeEngine(t)
-	m.RegisterEngine(e)
-	human := stubClient{id: ids.NewClientID(), class: control.IdentityHuman}
-	_ = m.Attach(e.Session, human)
-
-	st := m.engines[e.Session]
-	callID := ids.NewCallID()
-	answerCh := make(chan engine.PermissionAnswer, 1)
-	st.pendingPerms[callID] = &pendingPermission{
-		principal: ids.Principal(ids.NewJTI()), // not the human
-		answerCh:  answerCh,
-	}
-
-	err := m.Dispatch(context.Background(), human, control.AnswerPermission{
-		SessionID: e.Session,
-		CallID:    callID,
-		Decision:  control.DecisionAllow,
-		Scope:     control.ScopeArgvGlob,
-	})
-	if err != nil {
-		t.Fatalf("dispatch err: %v", err)
+	e, human, callID, ch := registerWith(t, m, okProv()), newStub(control.IdentityHuman, ""), ids.NewCallID(), make(chan engine.PermissionAnswer, 1)
+	m.engines[e.Session].pendingPerms[callID] = &pendingPermission{principal: ids.Principal(ids.NewJTI()), answerCh: ch}
+	if err := m.Dispatch(context.Background(), human, control.AnswerPermission{SessionID: e.Session, CallID: callID, Decision: control.DecisionAllow, Scope: control.ScopeArgvGlob}); err != nil {
+		t.Fatalf("dispatch: %v", err)
 	}
 	select {
-	case ans := <-answerCh:
-		if !ans.Allow {
-			t.Error("expected allow")
-		}
-		if ans.Scope != control.ScopeArgvGlob {
-			t.Errorf("scope = %v", ans.Scope)
+	case ans := <-ch:
+		if !ans.Allow || ans.Scope != control.ScopeArgvGlob {
+			t.Fatalf("got %+v", ans)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("answer not delivered")
 	}
 }
 
-func makeSlowScript() []provider.StreamEvent {
-	// 200ms of doing nothing (we use a channel-close delay to mimic
-	// the provider still streaming).
-	return []provider.StreamEvent{
-		{Kind: provider.KindTextDelta, Text: "slow"},
-		// no Stop, the channel close at the end of fakeProvider.Chat
-		// will end the stream after the test's first call returns
-		// from CollectStream. The race window is fine for this test.
-		{Kind: provider.KindStop, FinishReason: "stop"},
+func TestOtherAgentNeedsHumanToAnswer(t *testing.T) {
+	m := New()
+	e, other, callID := registerWith(t, m, okProv()), newStub(control.IdentityAgent, ""), ids.NewCallID()
+	m.engines[e.Session].pendingPerms[callID] = &pendingPermission{principal: ids.Principal(ids.NewJTI()), answerCh: make(chan engine.PermissionAnswer, 1)}
+	if err := m.Dispatch(context.Background(), other, control.AnswerPermission{SessionID: e.Session, CallID: callID, Decision: control.DecisionAllow}); !errors.Is(err, ErrHumanAnswerRequired) {
+		t.Fatalf("err = %v, want ErrHumanAnswerRequired", err)
+	}
+}
+
+func TestDuplicateCallIDCannotHijackApproval(t *testing.T) {
+	m, human := New(), newStub(control.IdentityHuman, "")
+	sess := heldTurn(t, m, human)
+	t.Run("duplicate unsubscribes first", func(t *testing.T) {
+		callID := ids.NewCallID()
+		firstCh, unsubFirst := m.Subscribe(sess, callID)
+		defer unsubFirst()
+		secondCh, unsubSecond := m.Subscribe(sess, callID)
+		assertClosedCh(t, secondCh)
+		unsubSecond()
+		assertApproved(t, m, human, sess, callID, firstCh)
+	})
+	t.Run("owner unsubscribes first", func(t *testing.T) {
+		callID := ids.NewCallID()
+		_, unsubFirst := m.Subscribe(sess, callID)
+		dupCh, unsubDup := m.Subscribe(sess, callID)
+		assertClosedCh(t, dupCh)
+		unsubFirst()
+		if err := m.Dispatch(context.Background(), human, control.AnswerPermission{SessionID: sess, CallID: callID, Decision: control.DecisionAllow}); !errors.Is(err, ErrNoPendingPermission) {
+			t.Fatalf("after owner unsub: %v, want ErrNoPendingPermission", err)
+		}
+		reusedCh, unsubReused := m.Subscribe(sess, callID)
+		defer unsubReused()
+		unsubDup()
+		assertApproved(t, m, human, sess, callID, reusedCh)
+	})
+}
+
+func sendWhenIdle(t *testing.T, ctx context.Context, m *Mux, c control.Client, sess ids.SessionID, text string) {
+	t.Helper()
+	var err error
+	for range 50 {
+		if err = m.Dispatch(ctx, c, control.SendInput{SessionID: sess, Content: engine.SimpleInput(text)}); err == nil {
+			return
+		}
+		if _, busy := errors.AsType[*TurnInProgressError](err); !busy {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("send %q: %v", text, err)
+}
+
+func cancelOneTurn(t *testing.T, failChat bool) {
+	m := New()
+	var calls atomic.Int32
+	e := registerWith(t, m, chatProvider(func(ctx context.Context, _ *provider.Request) (<-chan provider.StreamEvent, error) {
+		if calls.Add(1) != 1 {
+			return okStream("ok"), nil
+		}
+		if failChat {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		ch := make(chan provider.StreamEvent)
+		go func() { <-ctx.Done(); close(ch) }()
+		return ch, nil
+	}))
+	c, ctx := newStub(control.IdentityHuman, ""), t.Context()
+	sub := e.Bus.Subscribe(ctx)
+	sendWhenIdle(t, ctx, m, c, e.Session, "first")
+	time.Sleep(50 * time.Millisecond)
+	if err := m.Dispatch(ctx, c, control.CancelTurn{SessionID: e.Session}); err != nil {
+		t.Fatal(err)
+	}
+	if r := turnEnd(t, sub); r != "cancelled" {
+		t.Fatalf("cancelled turn ended %q", r)
+	}
+	sendWhenIdle(t, ctx, m, c, e.Session, "second")
+	if r := turnEnd(t, sub); r != "complete" {
+		t.Fatalf("turn after cancel ended %q", r)
+	}
+	_ = m.Dispatch(ctx, c, control.CancelTurn{SessionID: e.Session})
+	sendWhenIdle(t, ctx, m, c, e.Session, "third")
+	if r := turnEnd(t, sub); r != "complete" {
+		t.Fatalf("turn after idle cancel ended %q", r)
+	}
+}
+
+func TestCancelEndsOnlyThatTurn(t *testing.T) {
+	t.Run("mid-stream", func(t *testing.T) { cancelOneTurn(t, false) })
+	t.Run("while connecting", func(t *testing.T) { cancelOneTurn(t, true) })
+}
+
+func TestTurnOwnerIsThePrincipal(t *testing.T) {
+	m, tok := New(), ids.Principal(ids.NewJTI())
+	a, b := newStub(control.IdentityAgent, tok), newStub(control.IdentityAgent, tok)
+	sess := heldTurn(t, m, a)
+	if err := m.Attach(sess, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Attach(sess, b); err != nil {
+		t.Fatal(err)
+	}
+	err := m.Dispatch(context.Background(), b, control.SendInput{SessionID: sess, Content: engine.SimpleInput("again")})
+	tip, ok := errors.AsType[*TurnInProgressError](err)
+	if !ok || tip.OriginatorID != a.ID() || strings.Contains(tip.Error(), string(tok)) || strings.Contains(tip.Error(), string(a.ID())) {
+		t.Fatalf("second SendInput = %v, want clean TurnInProgressError(%s)", err, a.ID())
+	}
+	call := ids.NewCallID()
+	_, unsub := m.Subscribe(sess, call)
+	defer unsub()
+	if got := m.engines[sess].pendingPerms[call].principal; got != tok {
+		t.Errorf("prompt principal %q, want %q", got, tok)
+	}
+}
+
+func TestAgentCannotSelfApproveFromSecondConnection(t *testing.T) {
+	m, tok := New(), ids.Principal(ids.NewJTI())
+	raiser, sibling, other := newStub(control.IdentityAgent, tok), newStub(control.IdentityAgent, tok), newStub(control.IdentityAgent, ids.Principal(ids.NewJTI()))
+	sess, call := heldTurn(t, m, raiser), ids.NewCallID()
+	answers, unsub := m.Subscribe(sess, call)
+	defer unsub()
+	m.engines[sess].pendingPerms[call].autoApprove = true
+	ans := control.AnswerPermission{SessionID: sess, CallID: call, Decision: control.DecisionAllow}
+	if err := m.Dispatch(context.Background(), sibling, ans); !errors.Is(err, ErrAgentCannotSelfApprove) {
+		t.Fatalf("sibling = %v, want ErrAgentCannotSelfApprove", err)
+	}
+	if err := m.Dispatch(context.Background(), other, ans); err != nil {
+		t.Fatalf("other = %v", err)
+	}
+	select {
+	case a := <-answers:
+		if a.Source != other.ID() {
+			t.Errorf("source %s, want %s", a.Source, other.ID())
+		}
+	case <-time.After(time.Second):
+		t.Fatal("other agent answer never arrived")
+	}
+}
+
+func TestTurnOutlivesDispatchContext(t *testing.T) {
+	m, c := New(), newStub(control.IdentityHuman, "")
+	e := registerWith(t, m, chatProvider(func(ctx context.Context, _ *provider.Request) (<-chan provider.StreamEvent, error) {
+		ch := make(chan provider.StreamEvent)
+		go func() { <-ctx.Done(); close(ch) }()
+		return ch, nil
+	}))
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := m.Dispatch(ctx, c, control.SendInput{SessionID: e.Session, Content: engine.SimpleInput("hi")}); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	time.Sleep(200 * time.Millisecond)
+	if _, busy := errors.AsType[*TurnInProgressError](m.Dispatch(context.Background(), c, control.SendInput{SessionID: e.Session, Content: engine.SimpleInput("again")})); !busy {
+		t.Fatal("turn ended with dispatch ctx")
+	}
+	_ = m.Dispatch(context.Background(), c, control.CancelTurn{SessionID: e.Session})
+}
+
+func TestSlotFreeWhenTurnEndedArrives(t *testing.T) {
+	m, c := New(), newStub(control.IdentityHuman, "")
+	e := registerWith(t, m, okProv())
+	sub := e.Bus.Subscribe(t.Context())
+	for i := range 1000 {
+		if err := m.Dispatch(t.Context(), c, control.SendInput{SessionID: e.Session, Content: engine.SimpleInput("go")}); err != nil {
+			t.Fatalf("send %d right after TurnEnded: %v", i, err)
+		}
+		turnEnd(t, sub)
 	}
 }

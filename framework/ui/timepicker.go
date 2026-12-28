@@ -2,11 +2,9 @@ package ui
 
 import (
 	"strconv"
-	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -38,18 +36,12 @@ type TimePickerConfig struct {
 
 var timePickerClasses = lazyClasses{fn: func() headless.Classes {
 	return headless.Classes{
-		headless.PartRoot:  "fui-time-picker",
-		headless.PartLabel: "fui-time-picker__label",
-		headless.PartHint:  "fui-time-picker__help",
-		headless.PartError: "fui-time-picker__error",
+		headless.PartRoot: "fui-time-picker", headless.PartLabel: "fui-time-picker__label",
+		headless.PartHint: "fui-time-picker__help", headless.PartError: "fui-time-picker__error",
 	}
 }}
 
-var timePickerInputClasses = lazyClasses{fn: func() headless.Classes {
-	return headless.Classes{
-		headless.PartRoot: "fui-time-picker__input",
-	}
-}}
+var timePickerInputClasses = lazyClasses{fn: func() headless.Classes { return headless.Classes{headless.PartRoot: "fui-time-picker__input"} }}
 
 // TimePicker renders a styled native time input with a label.
 func TimePicker(cfg TimePickerConfig) render.HTML {
@@ -63,11 +55,7 @@ func TimePicker(cfg TimePickerConfig) render.HTML {
 	if id == "" {
 		id = cfg.Name
 	}
-	parts := headless.Parts{}
-	if rootClass := strings.TrimSpace(modifierClass("is-error", cfg.Error != "") +
-		" " + modifierClass("is-disabled", cfg.Disabled) + " " + cfg.Class); rootClass != "" {
-		parts.Attrs = headless.PartAttrs{headless.PartRoot: {"class": strings.TrimSpace(rootClass)}}
-	}
+	parts := fieldStateParts(cfg.Error != "", cfg.Disabled, cfg.Class)
 
 	owned := html.Attrs{}
 	if cfg.Min != "" {

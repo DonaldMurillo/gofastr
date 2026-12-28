@@ -1,7 +1,11 @@
+//gofastr:test-reads /framework/crud/crud_api.go
+
 package factory_test
 
 import (
 	"context"
+	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -59,5 +63,20 @@ func TestFactoryFromAppRegistryRunsTheAppPipeline(t *testing.T) {
 	}
 	if _, ok := row["display_name"]; !ok {
 		t.Errorf("factory row is not keyed in the app's snake_case: %v", row)
+	}
+}
+
+func TestPublicDocsMatchFactoryAPI(t *testing.T) {
+	for path, stale := range map[string]string{
+		"factory.go":          "Use [Suite] as the entry point",
+		"../crud/crud_api.go": "Returns the created row as a snake_cased map",
+	} {
+		source, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(source), stale) {
+			t.Errorf("%s documents an absent API or incorrect result casing: %s", path, stale)
+		}
 	}
 }

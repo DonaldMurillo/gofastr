@@ -98,46 +98,35 @@ func (p SidebarProps) groupIDPrefix() string {
 // Sidebar renders the shell: the drawer trigger, the inline column with the collapse toggle, and the region.
 func Sidebar(p SidebarProps, s Classes) render.HTML {
 	ensureSidebarBehavior()
-	p = normalizeSidebarProps(p)
+	validateSidebarProps(&p)
 	b := p.Parts.Box(s)
-	own := sidebarRootAttrs(p)
-
-	children := []render.HTML{}
+	own := Mark(putKV(rootAttrs(p.ExtraAttrs, p.ID, "aria-label", "data-collapsed"), "data-hui-sidebar-variant", p.Variant), "data-hui-sidebar")
+	if p.Collapse != "none" {
+		putKV(own, "data-hui-sidebar-collapse", p.Collapse, "data-hui-sidebar-storage", p.CollapseStorageKey)
+	}
+	if p.ServerCollapsed != nil {
+		own["data-collapsed"] = boolWord(*p.ServerCollapsed)
+	}
+	var drawer render.HTML
 	if p.DrawerName != "" && !p.HideDrawerTrigger {
-		children = append(children, sidebarDrawerTrigger(b, p, PartSidebarDrawer))
+		drawer = sidebarDrawerTrigger(b, p, PartSidebarDrawer)
 	}
-
 	inlineID := p.groupIDPrefix()
-	regionChildren, hasContent := sidebarRegionChildren(b, p, false)
-	inline := append([]render.HTML{}, regionChildren...)
+	inline, hasContent := sidebarRegionChildren(b, p, false)
 	if p.Variant == "collapsible" {
-		inline = append(inline, sidebarToggleButton(b, p, inlineID, hasContent))
+		inline = append(inline, sidebarToggleEl(b, p, inlineID, hasContent))
 	}
-	inlineOwn := Attrs(map[string]string{"id": inlineID})
-	if !hasContent {
-		inlineOwn = Internal(inlineOwn)
-	}
-	children = append(children, b.El("div", PartSidebarInline, inlineOwn, inline...))
-	return b.El("div", PartRoot, own, children...)
+	return b.El("div", PartRoot, own, drawer, b.El("div", PartSidebarInline, internalIf(!hasContent, kv("id", inlineID)), inline...))
 }
 
-func normalizeSidebarProps(p SidebarProps) SidebarProps {
-	if p.NavLabel == "" {
-		panic("headless: Sidebar requires NavLabel — an unnamed navigation landmark is a region a screen reader cannot jump to")
-	}
-	if strings.TrimSpace(p.NavLabel) == "" {
-		panic("headless: Sidebar NavLabel is only whitespace — an unnamed navigation landmark is a region a screen reader cannot jump to")
-	}
+func validateSidebarProps(p *SidebarProps) {
+	requireTrimmed("Sidebar", "NavLabel", p.NavLabel, "an unnamed navigation landmark is a region a screen reader cannot jump to")
 	if len(p.Items) == 0 {
 		panic("headless: Sidebar requires at least one item — an empty navigation is a landmark with nothing under its name")
 	}
-	if p.Variant == "" {
-		p.Variant = "persistent"
-	}
+	p.Variant = orDefault(p.Variant, "persistent")
 	checkEnum("Sidebar", "Variant", p.Variant, "persistent", "collapsible", "off-canvas", "auto-hide")
-	if p.Collapse == "" {
-		p.Collapse = "none"
-	}
+	p.Collapse = orDefault(p.Collapse, "none")
 	checkEnum("Sidebar", "Collapse", p.Collapse, "none", "auto")
 	if p.ServerCollapsed != nil && p.Collapse == "auto" {
 		panic("headless: Sidebar ServerCollapsed says the state is the server's while Collapse is auto — pick the owner: the attribute pair would have the module overwrite the server's bytes on hydration")
@@ -149,57 +138,27 @@ func normalizeSidebarProps(p SidebarProps) SidebarProps {
 		checkEnum("Sidebar", "GroupMarkup", p.GroupMarkup, "details", "button")
 	}
 	checkNoControlBytes("Sidebar", "GroupIDPrefix", p.groupIDPrefix())
-	return p
 }
 
-func sidebarRootAttrs(p SidebarProps) html.Attrs {
-	own := Safe(p.ExtraAttrs, "aria-label", "data-collapsed")
-	Mark(own, "data-hui-sidebar")
-	own["data-hui-sidebar-variant"] = p.Variant
-	if p.ID != "" {
-		own["id"] = p.ID
-	}
-	if p.Collapse != "none" {
-		own["data-hui-sidebar-collapse"] = p.Collapse
-		if p.CollapseStorageKey != "" {
-			own["data-hui-sidebar-storage"] = p.CollapseStorageKey
-		}
-	}
-	if p.ServerCollapsed != nil {
-		own["data-collapsed"] = boolWord(*p.ServerCollapsed)
-	}
-	return own
-}
-
-func sidebarToggleButton(b Box, p SidebarProps, inlineID string, hasContent bool) render.HTML {
+func sidebarToggleEl(b Box, p SidebarProps, inlineID string, hasContent bool) render.HTML {
 	collapsed := p.ServerCollapsed != nil && *p.ServerCollapsed
-	collapseLabel := orDefault(p.CollapseLabel, p.NavLabel)
-	expandLabel := orDefault(p.ExpandLabel, p.NavLabel)
+	collapseLabel, expandLabel := orDefault(p.CollapseLabel, p.NavLabel), orDefault(p.ExpandLabel, p.NavLabel)
 	label := collapseLabel
 	if collapsed {
 		label = expandLabel
 	}
-	toggleAttrs := Attrs(map[string]string{
-		"type":                            "button",
-		"aria-controls":                   inlineID,
-		"aria-expanded":                   boolWord(!collapsed),
-		"aria-label":                      scrubControlBytes(label),
-		"data-hui-sidebar-collapse-label": scrubControlBytes(collapseLabel),
-		"data-hui-sidebar-expand-label":   scrubControlBytes(expandLabel),
-	})
-	Mark(toggleAttrs, "data-hui-sidebar-toggle")
-	if hasContent {
-		toggleAttrs = Internal(toggleAttrs)
-	}
-	mark := p.ToggleIcon
-	if mark == "" {
-		mark = render.Text("‹")
-	}
-	face := []render.HTML{render.Tag("span", html.Attrs{"aria-hidden": "true"}, mark)}
+	toggleAttrs := internalIf(hasContent, Mark(kv(
+		"type", "button", "aria-controls", inlineID, "aria-expanded", boolWord(!collapsed),
+		"aria-label", scrubControlBytes(label),
+		"data-hui-sidebar-collapse-label", scrubControlBytes(collapseLabel),
+		"data-hui-sidebar-expand-label", scrubControlBytes(expandLabel),
+	), "data-hui-sidebar-toggle"))
+	var textEl render.HTML
 	if p.ToggleText != "" {
-		face = append(face, b.El("span", PartText, nil, render.Text(scrubControlBytes(p.ToggleText))))
+		textEl = b.El("span", PartText, nil, render.Text(scrubControlBytes(p.ToggleText)))
 	}
-	return b.El("button", PartSidebarToggle, toggleAttrs, face...)
+	return b.El("button", PartSidebarToggle, toggleAttrs,
+		render.Tag("span", html.Attrs{"aria-hidden": "true"}, orDefaultHTML(p.ToggleIcon, render.Text("‹"))), textEl)
 }
 
 // SidebarDrawerTrigger renders the shell's drawer trigger on its own; empty DrawerName renders nothing.
@@ -211,29 +170,18 @@ func SidebarDrawerTrigger(p SidebarProps, s Classes) render.HTML {
 }
 
 func sidebarDrawerTrigger(b Box, p SidebarProps, part Part) render.HTML {
-	drawerAttrs := Attrs(map[string]string{
-		"type":          "button",
-		"data-cui-open": p.DrawerName,
-	})
 	label := p.DrawerLabel
 	if strings.TrimSpace(label) == "" {
 		label = p.Strings.readOnly().SidebarOpenDrawer
 	}
-	drawerAttrs["aria-label"] = scrubControlBytes(label)
-	glyphAttrs := html.Attrs{"aria-hidden": "true"}
-	if part == PartRoot {
-		glyphAttrs = Internal(glyphAttrs)
-	} else {
-		drawerAttrs = Internal(drawerAttrs)
-	}
+	drawerAttrs := internalIf(part != PartRoot, kv("type", "button", "data-cui-open", p.DrawerName, "aria-label", scrubControlBytes(label)))
+	glyphAttrs := internalIf(part == PartRoot, html.Attrs{"aria-hidden": "true"})
 	return b.El("button", part, drawerAttrs, render.Tag("span", glyphAttrs, render.Text("☰")))
 }
 
 // SidebarRegion renders the navigation content alone, with no shell hooks.
 func SidebarRegion(p SidebarProps, s Classes) render.HTML {
-	if p.NavLabel == "" || strings.TrimSpace(p.NavLabel) == "" {
-		panic("headless: SidebarRegion requires NavLabel — an unnamed navigation landmark is a region a screen reader cannot jump to")
-	}
+	requireTrimmed("SidebarRegion", "NavLabel", p.NavLabel, "an unnamed navigation landmark is a region a screen reader cannot jump to")
 	if len(p.Items) == 0 {
 		panic("headless: SidebarRegion requires at least one item — an empty navigation is a landmark with nothing under its name")
 	}
@@ -241,20 +189,13 @@ func SidebarRegion(p SidebarProps, s Classes) render.HTML {
 		checkEnum("SidebarRegion", "GroupMarkup", p.GroupMarkup, "details", "button")
 	}
 	checkNoControlBytes("SidebarRegion", "GroupIDPrefix", p.groupIDPrefix())
-	return sidebarRegion(p.Parts.Box(s), p)
-}
-
-func sidebarRegion(b Box, p SidebarProps) render.HTML {
-	children, _ := sidebarRegionChildren(b, p, true)
-	return b.El("div", PartRoot, nil, children...)
+	children, _ := sidebarRegionChildren(p.Parts.Box(s), p, true)
+	return p.Parts.Box(s).El("div", PartRoot, nil, children...)
 }
 
 func sidebarItemsHaveOwnContent(items []SidebarItem) bool {
 	for _, it := range items {
-		if it.Icon != "" || it.Count != "" {
-			return true
-		}
-		if len(it.Children) > 0 && sidebarItemsHaveOwnContent(it.Children) {
+		if it.Icon != "" || it.Count != "" || (len(it.Children) > 0 && sidebarItemsHaveOwnContent(it.Children)) {
 			return true
 		}
 	}
@@ -264,29 +205,20 @@ func sidebarItemsHaveOwnContent(items []SidebarItem) bool {
 func sidebarRegionChildren(b Box, p SidebarProps, selfMark bool) ([]render.HTML, bool) {
 	itemsContent := sidebarItemsHaveOwnContent(p.Items)
 	hasContent := p.Prepend != "" || p.Footer != "" || itemsContent
-
-	children := []render.HTML{}
+	var children []render.HTML
 	if p.Title != "" {
-		titleOwn := html.Attrs(nil)
-		if hasContent || selfMark {
-			titleOwn = Internal(nil)
-		}
-		children = append(children, b.El("h2", PartTitle, titleOwn, render.Text(scrubControlBytes(p.Title))))
+		children = append(children, b.El("h2", PartTitle, internalIf(hasContent || selfMark, nil), render.Text(scrubControlBytes(p.Title))))
 	}
 	if p.Prepend != "" {
 		children = append(children, b.El("div", PartSidebarPrepend, nil, p.Prepend))
 	}
 	st := &sidebarWalk{buttons: p.GroupMarkup == "button", prefix: p.groupIDPrefix()}
-	items := make([]render.HTML, 0, len(p.Items))
-	for _, it := range p.Items {
-		items = append(items, sidebarItem(b, it, st, 0, itemsContent))
+	items := make([]render.HTML, len(p.Items))
+	for i, it := range p.Items {
+		items[i] = sidebarItem(b, it, st, 0, itemsContent)
 	}
-	navOwn := Attrs(map[string]string{"aria-label": scrubControlBytes(p.NavLabel)})
-	if !itemsContent && (hasContent || selfMark) {
-		navOwn = Internal(navOwn)
-	}
-	children = append(children,
-		b.El("nav", PartSidebarNav, navOwn, b.El("ul", PartBody, nil, items...)))
+	navOwn := internalIf(!itemsContent && (hasContent || selfMark), kv("aria-label", scrubControlBytes(p.NavLabel)))
+	children = append(children, b.El("nav", PartSidebarNav, navOwn, b.El("ul", PartBody, nil, items...)))
 	if p.Footer != "" {
 		children = append(children, b.El("div", PartFooter, nil, p.Footer))
 	}
@@ -304,97 +236,64 @@ func (st *sidebarWalk) groupID() string {
 	return st.prefix + "-g" + strconv.Itoa(st.seq)
 }
 
-func sidebarItem(b Box, it SidebarItem, st *sidebarWalk, depth int, mark bool) render.HTML {
-	if strings.TrimSpace(it.Label) == "" {
-		panic("headless: Sidebar item requires Label — a link with no text is not a link")
+func sidebarItemIcon(b Box, it SidebarItem, callerContent bool) render.HTML {
+	if it.Icon != "" {
+		return b.El("span", PartIcon, kv("aria-hidden", "true"), it.Icon)
 	}
+	if v := b.Classes.Variant(PartIcon, "fallback"); v != "" {
+		return b.El("span", PartIcon, internalIf(callerContent, kv("aria-hidden", "true", "class", v)), render.Text(sidebarInitial(it.Label)))
+	}
+	return ""
+}
+
+func sidebarItem(b Box, it SidebarItem, st *sidebarWalk, depth int, mark bool) render.HTML {
+	requireTrimmed("Sidebar item", "Label", it.Label, "a link with no text is not a link")
 	if len(it.Children) > 0 && it.Href != "" {
 		panic("headless: Sidebar item with Children cannot also set Href — a group parent is a disclosure, not a link; put the section's overview page in the group's first child link instead")
 	}
 	callerContent := it.Icon != "" || it.Count != ""
-	itemAttrs := html.Attrs(nil)
+	var itemAttrs html.Attrs
 	if depth > 0 {
 		if v := b.Classes.Variant(PartSidebarItem, "sub"); v != "" {
 			itemAttrs = html.Attrs{"class": v}
 		}
 	}
-	var icon render.HTML
-	if it.Icon != "" {
-		icon = b.El("span", PartIcon, Attrs(map[string]string{"aria-hidden": "true"}), it.Icon)
-	} else if v := b.Classes.Variant(PartIcon, "fallback"); v != "" {
-		fallback := Attrs(map[string]string{"aria-hidden": "true", "class": v})
-		if callerContent {
-			fallback = Internal(fallback)
-		}
-		icon = b.El("span", PartIcon, fallback, render.Text(sidebarInitial(it.Label)))
-	}
-	textOwn, controlMark := html.Attrs(nil), html.Attrs(nil)
-	if callerContent {
-		textOwn = Internal(nil)
-	} else if mark {
-		controlMark = Internal(nil)
-	}
+	textOwn, controlMark := internalIf(callerContent, nil), internalIf(!callerContent && mark, nil)
 	var count render.HTML
 	if it.Count != "" {
 		count = b.El("span", PartSidebarCount, nil, it.Count)
 	}
+	face := []render.HTML{sidebarItemIcon(b, it, callerContent), b.El("span", PartText, textOwn, render.Text(scrubControlBytes(it.Label))), count}
 	if len(it.Children) > 0 {
-		childMark := sidebarItemsHaveOwnContent(it.Children)
-		kids := make([]render.HTML, 0, len(it.Children))
-		for _, c := range it.Children {
-			kids = append(kids, sidebarItem(b, c, st, depth+1, childMark))
-		}
-		listOwn := html.Attrs(nil)
-		if mark && !childMark {
-			listOwn = Internal(nil)
-		}
-		if st.buttons {
-			id := st.groupID()
-			toggleAttrs := Attrs(map[string]string{
-				"type":          "button",
-				"aria-expanded": boolWord(it.Open),
-				"aria-controls": id,
-			})
-			Mark(toggleAttrs, "data-hui-sidebar-group-toggle")
-			if v := b.Classes.Class(PartSidebarGroupToggle); v != "" {
-				toggleAttrs["class"] = v
-			}
-			listAttrs := Merge(Attrs(map[string]string{"id": id}), listOwn)
-			if !it.Open {
-				Mark(listAttrs, "hidden")
-			}
-			return b.El("li", PartSidebarItem, itemAttrs,
-				b.El("button", PartControl, Merge(toggleAttrs, controlMark),
-					icon, b.El("span", PartText, textOwn, render.Text(scrubControlBytes(it.Label))), count),
-				b.El("ul", PartSidebarGroupList, listAttrs, kids...))
-		}
-		groupAttrs := Attrs(map[string]string{
-			"data-hui-disclosure-persist": st.groupID(),
-		})
-		Mark(groupAttrs, "data-hui-disclosure")
-		if it.Open {
-			Mark(groupAttrs, "open")
-		}
-		return b.El("li", PartSidebarItem, itemAttrs,
-			b.El("details", PartSidebarGroup, groupAttrs,
-				b.El("summary", PartControl, controlMark,
-					icon, b.El("span", PartText, textOwn, render.Text(scrubControlBytes(it.Label))), count),
-				b.El("ul", PartSidebarGroupList, listOwn, kids...)))
+		return sidebarGroupItem(b, it, st, depth, mark, itemAttrs, controlMark, face)
 	}
-	href := safeHref(it.Href)
-	own := Attrs(map[string]string{"href": href})
+	own := Mark(kv("href", safeHref(it.Href), "data-cui-match-prefix", scrubControlBytes(it.MatchPrefix)), "data-cui-activelink")
 	if it.Active {
 		own["aria-current"] = "page"
 	}
-	Mark(own, "data-cui-activelink")
-	if it.MatchPrefix != "" {
-		own["data-cui-match-prefix"] = scrubControlBytes(it.MatchPrefix)
+	return b.El("li", PartSidebarItem, itemAttrs, b.El("a", PartControl, Merge(own, controlMark), face...))
+}
+
+func sidebarGroupItem(b Box, it SidebarItem, st *sidebarWalk, depth int, mark bool, itemAttrs, controlMark html.Attrs, face []render.HTML) render.HTML {
+	childMark := sidebarItemsHaveOwnContent(it.Children)
+	kids := make([]render.HTML, len(it.Children))
+	for i, c := range it.Children {
+		kids[i] = sidebarItem(b, c, st, depth+1, childMark)
 	}
+	listOwn := internalIf(mark && !childMark, nil)
+	if st.buttons {
+		id := st.groupID()
+		toggleAttrs := Mark(kv("type", "button", "aria-expanded", boolWord(it.Open), "aria-controls", id, "class", b.Classes.Class(PartSidebarGroupToggle)), "data-hui-sidebar-group-toggle")
+		listAttrs := Flag(Merge(kv("id", id), listOwn), "hidden", !it.Open)
+		return b.El("li", PartSidebarItem, itemAttrs,
+			b.El("button", PartControl, Merge(toggleAttrs, controlMark), face...),
+			b.El("ul", PartSidebarGroupList, listAttrs, kids...))
+	}
+	groupAttrs := Flag(Mark(kv("data-hui-disclosure-persist", st.groupID()), "data-hui-disclosure"), "open", it.Open)
 	return b.El("li", PartSidebarItem, itemAttrs,
-		b.El("a", PartControl, Merge(own, controlMark),
-			icon,
-			b.El("span", PartText, textOwn, render.Text(scrubControlBytes(it.Label))),
-			count))
+		b.El("details", PartSidebarGroup, groupAttrs,
+			b.El("summary", PartControl, controlMark, face...),
+			b.El("ul", PartSidebarGroupList, listOwn, kids...)))
 }
 
 func sidebarInitial(label string) string {
@@ -405,130 +304,59 @@ func sidebarInitial(label string) string {
 	return strings.ToUpper(string(rs[0]))
 }
 
-func boolWord(v bool) string {
-	if v {
-		return "true"
-	}
-	return "false"
-}
+func boolWord(v bool) string { return strconv.FormatBool(v) }
 
 func registerSpec_sidebar_1() {
 	registerBuiltin(Spec{
-		Name: "Sidebar",
-		Anatomy: []Part{PartRoot, PartTitle, PartBody, PartFooter, PartIcon,
-			PartSidebarGroup, PartSidebarGroupList, PartSidebarToggle,
-			PartSidebarDrawer, PartSidebarInline, PartSidebarItem,
-			PartSidebarNav, PartSidebarPrepend, PartControl, PartText,
-			PartSidebarGroupToggle},
-		Hooks: []string{"data-hui-sidebar", "data-hui-sidebar-variant",
-			"data-hui-sidebar-collapse", "data-hui-sidebar-storage",
-			"data-hui-sidebar-toggle",
-			"data-hui-sidebar-collapse-label", "data-hui-sidebar-expand-label",
-			"data-hui-sidebar-group-toggle"},
+		Name: "Sidebar", Anatomy: []Part{PartRoot, PartTitle, PartBody, PartFooter, PartIcon, PartSidebarGroup, PartSidebarGroupList, PartSidebarToggle, PartSidebarDrawer, PartSidebarInline, PartSidebarItem, PartSidebarNav, PartSidebarPrepend, PartControl, PartText, PartSidebarGroupToggle},
+		Hooks: []string{"data-hui-sidebar", "data-hui-sidebar-variant", "data-hui-sidebar-collapse", "data-hui-sidebar-storage", "data-hui-sidebar-toggle", "data-hui-sidebar-collapse-label", "data-hui-sidebar-expand-label", "data-hui-sidebar-group-toggle"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
-			return Sidebar(SidebarProps{NavLabel: "Primary", Items: []SidebarItem{
-				{Label: "Home", Href: "/"},
-			}, Parts: parts}, s)
+			return Sidebar(SidebarProps{NavLabel: "Primary", Items: []SidebarItem{{Label: "Home", Href: "/"}}, Parts: parts}, s)
 		},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "a persistent sidebar",
-				Why:  "every leaf is a real link and every group a native details, so the whole navigation works with no script",
-				HTML: Sidebar(SidebarProps{NavLabel: "Primary", Title: "Workspace",
-					Prepend: render.Text("Workspace: acme"),
-					Footer:  render.Text("v1.2.3"), Items: []SidebarItem{
-						{Label: "Home", Href: "/", Active: true,
-							Icon: render.Text("◆")},
-						{Label: "Settings", Children: []SidebarItem{
-							{Label: "Profile", Href: "/settings/profile"},
-							{Label: "Team", Href: "/settings/team"},
-						}},
-					}}, s),
-			}, {
-				Name: "collapsible with storage",
-				Why:  "the collapse state is opt-in to storage through the key — without one the state is the server's, and the module never writes",
-				HTML: Sidebar(SidebarProps{NavLabel: "Primary", Variant: "collapsible",
-					Collapse: "auto", CollapseStorageKey: "nav.side", DrawerName: "nav-drawer",
-					DrawerLabel: "Open navigation", Items: []SidebarItem{{Label: "One", Href: "/one"}}}, s),
-			}, {
-				Name: "a server-collapsed sidebar with button groups",
-				Why:  "the collapsed state ships in the SSR bytes and the module never writes storage for it, and the button dialect is the shape host contracts pin",
-				HTML: Sidebar(SidebarProps{NavLabel: "Primary", Variant: "collapsible",
-					ServerCollapsed: new(true), CollapseLabel: "Collapse navigation",
-					ExpandLabel: "Expand navigation", GroupMarkup: "button",
-					Items: []SidebarItem{{Label: "One", Href: "/one"}, {Label: "Two", Children: []SidebarItem{
-						{Label: "Two A", Href: "/two-a"},
-					}}}}, s),
-			}}
+			return []Case{
+				specCase("a persistent sidebar", "every leaf is a real link and every group a native details, so the whole navigation works with no script",
+					Sidebar(SidebarProps{NavLabel: "Primary", Title: "Workspace", Prepend: render.Text("Workspace: acme"), Footer: render.Text("v1.2.3"),
+						Items: []SidebarItem{{Label: "Home", Href: "/", Active: true, Icon: render.Text("◆")}, {Label: "Settings", Children: []SidebarItem{{Label: "Profile", Href: "/settings/profile"}, {Label: "Team", Href: "/settings/team"}}}}}, s)),
+				specCase("collapsible with storage", "the collapse state is opt-in to storage through the key — without one the state is the server's, and the module never writes",
+					Sidebar(SidebarProps{NavLabel: "Primary", Variant: "collapsible", Collapse: "auto", CollapseStorageKey: "nav.side", DrawerName: "nav-drawer", DrawerLabel: "Open navigation", Items: []SidebarItem{{Label: "One", Href: "/one"}}}, s)),
+				specCase("a server-collapsed sidebar with button groups", "the collapsed state ships in the SSR bytes and the module never writes storage for it, and the button dialect is the shape host contracts pin",
+					Sidebar(SidebarProps{NavLabel: "Primary", Variant: "collapsible", ServerCollapsed: new(true), CollapseLabel: "Collapse navigation", ExpandLabel: "Expand navigation", GroupMarkup: "button",
+						Items: []SidebarItem{{Label: "One", Href: "/one"}, {Label: "Two", Children: []SidebarItem{{Label: "Two A", Href: "/two-a"}}}}}, s)),
+			}
 		},
 	})
-}
-
-func registerSpec_sidebar_2() {
 	registerBuiltin(Spec{
-		Name: "SidebarRegion",
-		Anatomy: []Part{PartRoot, PartTitle, PartBody, PartFooter, PartIcon,
-			PartSidebarNav, PartSidebarPrepend, PartSidebarGroup,
-			PartSidebarGroupList, PartSidebarItem, PartControl, PartText,
-			PartSidebarGroupToggle},
+		Name: "SidebarRegion", Anatomy: []Part{PartRoot, PartTitle, PartBody, PartFooter, PartIcon, PartSidebarNav, PartSidebarPrepend, PartSidebarGroup, PartSidebarGroupList, PartSidebarItem, PartControl, PartText, PartSidebarGroupToggle},
 		Hooks: []string{"data-hui-sidebar-group-toggle"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
-			return SidebarRegion(SidebarProps{NavLabel: "Primary", Items: []SidebarItem{
-				{Label: "Home", Href: "/"},
-			}, Parts: parts}, s)
+			return SidebarRegion(SidebarProps{NavLabel: "Primary", Items: []SidebarItem{{Label: "Home", Href: "/"}}, Parts: parts}, s)
 		},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "a region slotted into a host's chrome",
-				Why:  "no shell hooks render, so the module never treats the host's chrome as a sidebar root",
-				HTML: SidebarRegion(SidebarProps{NavLabel: "Sections", Title: "Docs",
-					GroupIDPrefix: "host-panel", GroupMarkup: "button",
-					Prepend: render.Text("Workspace: acme"),
-					Footer:  render.Text("v1.2.3"), Items: []SidebarItem{
-						{Label: "One", Href: "/one",
-							Icon: render.Text("◆")},
-						{Label: "Two", Children: []SidebarItem{
-							{Label: "Two A", Href: "/two-a"},
-						}},
-					}}, s),
-			}, {
-				Name: "a region with details groups",
-				Why:  "the default dialect is native details, so the region's groups open with no script at all",
-				HTML: SidebarRegion(SidebarProps{NavLabel: "Sections",
-					GroupIDPrefix: "host-panel", Items: []SidebarItem{
-						{Label: "Two", Children: []SidebarItem{
-							{Label: "Two A", Href: "/two-a"},
-						}},
-					}}, s),
-			}}
+			return []Case{
+				specCase("a region slotted into a host's chrome", "no shell hooks render, so the module never treats the host's chrome as a sidebar root",
+					SidebarRegion(SidebarProps{NavLabel: "Sections", Title: "Docs", GroupIDPrefix: "host-panel", GroupMarkup: "button", Prepend: render.Text("Workspace: acme"), Footer: render.Text("v1.2.3"),
+						Items: []SidebarItem{{Label: "One", Href: "/one", Icon: render.Text("◆")}, {Label: "Two", Children: []SidebarItem{{Label: "Two A", Href: "/two-a"}}}}}, s)),
+				specCase("a region with details groups", "the default dialect is native details, so the region's groups open with no script at all",
+					SidebarRegion(SidebarProps{NavLabel: "Sections", GroupIDPrefix: "host-panel", Items: []SidebarItem{{Label: "Two", Children: []SidebarItem{{Label: "Two A", Href: "/two-a"}}}}}, s)),
+			}
 		},
 	})
-}
-
-func registerSpec_sidebar_3() {
 	registerBuiltin(Spec{
-		Name:    "SidebarDrawerTrigger",
-		Anatomy: []Part{PartRoot},
+		Name: "SidebarDrawerTrigger", Anatomy: []Part{PartRoot},
 		WithParts: func(s Classes, parts Parts) render.HTML {
-			return SidebarDrawerTrigger(SidebarProps{NavLabel: "Primary", DrawerName: "nav-drawer",
-				DrawerLabel: "Open navigation", Items: []SidebarItem{{Label: "Home", Href: "/"}},
-				Parts: parts}, s)
+			return SidebarDrawerTrigger(SidebarProps{NavLabel: "Primary", DrawerName: "nav-drawer", DrawerLabel: "Open navigation", Items: []SidebarItem{{Label: "Home", Href: "/"}}, Parts: parts}, s)
 		},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "the hamburger on its own",
-				Why:  "the standalone trigger is the SAME button and widget contract as the shell's own — a host that relocates it into its header opens the same drawer, and the button is the component's root so the host's overrides land on it",
-				HTML: SidebarDrawerTrigger(SidebarProps{NavLabel: "Primary", DrawerName: "nav-drawer",
-					DrawerLabel: "Open navigation", Items: []SidebarItem{{Label: "Home", Href: "/"}}}, s),
-			}, {
-				Name: "an unlabelled copy",
-				Why:  "with no DrawerLabel the button is named from Strings (Open navigation): it is the phone's only way into the navigation, and an unnamed hamburger is one a screen reader calls button",
-				HTML: SidebarDrawerTrigger(SidebarProps{NavLabel: "Primary", DrawerName: "nav-drawer",
-					Items: []SidebarItem{{Label: "Home", Href: "/"}}}, s),
-			}}
+			return []Case{
+				specCase("the hamburger on its own", "the standalone trigger is the SAME button and widget contract as the shell's own — a host that relocates it into its header opens the same drawer, and the button is the component's root so the host's overrides land on it",
+					SidebarDrawerTrigger(SidebarProps{NavLabel: "Primary", DrawerName: "nav-drawer", DrawerLabel: "Open navigation", Items: []SidebarItem{{Label: "Home", Href: "/"}}}, s)),
+				specCase("an unlabelled copy", "with no DrawerLabel the button is named from Strings (Open navigation): it is the phone's only way into the navigation, and an unnamed hamburger is one a screen reader calls button",
+					SidebarDrawerTrigger(SidebarProps{NavLabel: "Primary", DrawerName: "nav-drawer", Items: []SidebarItem{{Label: "Home", Href: "/"}}}, s)),
+			}
 		},
 	})
 }

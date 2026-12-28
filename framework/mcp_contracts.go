@@ -20,15 +20,7 @@ func (a *App) registerContractTools() error {
 				"architecture, performance, data, entities, ai, meta). Call contracts_explain for " +
 				"the full reasoning and fix of any rule. Read this before writing app code: the " +
 				"rules describe what an idiomatic GoFastr application looks like.",
-			schema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"capability": map[string]any{
-						"type":        "string",
-						"description": "Optional capability filter",
-					},
-				},
-			},
+			schema:  openToolSchema(nil, map[string]any{"capability": prop("string", "Optional capability filter")}),
 			handler: a.toolContractsList,
 		},
 		{
@@ -38,16 +30,7 @@ func (a *App) registerContractTools() error {
 				"topic, and the exact suppression syntax. Accepts an ID (GOFASTR1002) or a slug " +
 				"(routing/colon-path-parameter). Call this when a `gofastr verify` finding needs " +
 				"acting on, or before writing code in an unfamiliar area.",
-			schema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"rule": map[string]any{
-						"type":        "string",
-						"description": "Rule ID (GOFASTR1002) or slug (routing/colon-path-parameter)",
-					},
-				},
-				"required": []string{"rule"},
-			},
+			schema:  openToolSchema([]string{"rule"}, map[string]any{"rule": prop("string", "Rule ID (GOFASTR1002) or slug (routing/colon-path-parameter)")}),
 			handler: a.toolContractsExplain,
 		},
 		{

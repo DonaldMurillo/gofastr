@@ -1,6 +1,7 @@
 package migrate
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -34,7 +35,7 @@ func recordedConstraints(ddl string) (map[string]colConstraint, bool) {
 	if !ok {
 		return nil, false
 	}
-	out := map[string]colConstraint{}
+	out := make(map[string]colConstraint, len(defs))
 	for _, def := range defs {
 		c := colConstraint{notNull: strings.Contains(" "+def.head+" ", " NOT NULL ")}
 		if def.dflt != "" {
@@ -82,17 +83,42 @@ func splitColumnDefs(body string) []string {
 	for i := 0; i < len(body); {
 		if j := skipInert(body, i); j > i {
 			i = j
-			continue
-		}
-		if strings.HasPrefix(body[i:], ",\n\t") {
+		} else if strings.HasPrefix(body[i:], ",\n\t") {
 			out = append(out, body[start:i])
 			i += len(",\n\t")
 			start = i
-			continue
+		} else {
+			i++
 		}
-		i++
 	}
 	return append(out, body[start:])
+}
+
+func pgConstraintAlters(entName, qtable, col, qcol string, was, now colConstraint, nullFlip, dfltFlip bool) []SchemaChange {
+	var alters []SchemaChange
+	if nullFlip {
+		set, unset, summary := "SET NOT NULL", "DROP NOT NULL", fmt.Sprintf("%s: set %s NOT NULL (fails while a row holds NULL)", entName, col)
+		if !now.notNull {
+			set, unset, summary = unset, set, fmt.Sprintf("%s: drop NOT NULL on %s", entName, col)
+		}
+		alters = append(alters, SchemaChange{
+			Summary: summary,
+			SQL:     fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s %s", ddlIdent(qtable), ddlIdent(qcol), set),
+			Down:    fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s %s", ddlIdent(qtable), ddlIdent(qcol), unset),
+		})
+	}
+	if dfltFlip {
+		summary := fmt.Sprintf("%s: set %s%s", entName, col, now.dflt)
+		if now.dflt == "" {
+			summary = fmt.Sprintf("%s: drop default on %s", entName, col)
+		}
+		alters = append(alters, SchemaChange{
+			Summary: summary,
+			SQL:     alterDefaultSQL(qtable, qcol, now.dflt),
+			Down:    alterDefaultSQL(qtable, qcol, was.dflt),
+		})
+	}
+	return alters
 }
 
 // constraintChanges compares each existing column's declared NOT NULL and
@@ -105,20 +131,13 @@ func constraintChanges(ent *entity.Entity, dialect Dialect, qtable, prevDDL stri
 	}
 	keys := ent.KeyColumns()
 	for _, f := range ent.GetFields() {
-		if slices.Contains(keys, f.Name) {
-			continue
-		}
-		src := strings.ToLower(f.Name)
-		if old, ok := renameOldByNew[src]; ok {
-			src = old
-		}
-		was, ok := prev[src]
-		if !ok {
+		low := strings.ToLower(f.Name)
+		was, ok := prev[cmp.Or(renameOldByNew[low], low)]
+		if !ok || slices.Contains(keys, f.Name) {
 			continue
 		}
 		now := declaredConstraint(f, keys, dialect, "")
-		nullFlip := now.notNull != was.notNull
-		dfltFlip := now.dflt != was.dflt && !defaultOwned[strings.ToLower(f.Name)]
+		nullFlip, dfltFlip := now.notNull != was.notNull, now.dflt != was.dflt && !defaultOwned[low]
 		if !nullFlip && !dfltFlip {
 			continue
 		}
@@ -130,30 +149,7 @@ func constraintChanges(ent *entity.Entity, dialect Dialect, qtable, prevDDL stri
 		if err != nil {
 			return nil, nil, fmt.Errorf("invalid column name %q: %w", f.Name, err)
 		}
-		if nullFlip {
-			set, unset := "SET NOT NULL", "DROP NOT NULL"
-			summary := fmt.Sprintf("%s: set %s NOT NULL (fails while a row holds NULL)", ent.GetName(), f.Name)
-			if !now.notNull {
-				set, unset = unset, set
-				summary = fmt.Sprintf("%s: drop NOT NULL on %s", ent.GetName(), f.Name)
-			}
-			alters = append(alters, SchemaChange{
-				Summary: summary,
-				SQL:     fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s %s", ddlIdent(qtable), ddlIdent(qcol), set),
-				Down:    fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s %s", ddlIdent(qtable), ddlIdent(qcol), unset),
-			})
-		}
-		if dfltFlip {
-			summary := fmt.Sprintf("%s: set %s%s", ent.GetName(), f.Name, now.dflt)
-			if now.dflt == "" {
-				summary = fmt.Sprintf("%s: drop default on %s", ent.GetName(), f.Name)
-			}
-			alters = append(alters, SchemaChange{
-				Summary: summary,
-				SQL:     alterDefaultSQL(qtable, qcol, now.dflt),
-				Down:    alterDefaultSQL(qtable, qcol, was.dflt),
-			})
-		}
+		alters = append(alters, pgConstraintAlters(ent.GetName(), qtable, f.Name, qcol, was, now, nullFlip, dfltFlip)...)
 	}
 	return alters, changed, nil
 }

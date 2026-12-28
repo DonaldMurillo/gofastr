@@ -1,6 +1,7 @@
 package framework
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -32,15 +33,19 @@ const (
 	DiskEphemeral = deploy.Ephemeral
 )
 
+func refuseFinding(problem, fix string) DeployFinding {
+	return DeployFinding{Refuse: true, Problem: problem, Fix: fix}
+}
+func warnFinding(problem, fix string) DeployFinding {
+	return DeployFinding{Problem: problem, Fix: fix}
+}
+
 // WithDeployShape declares the deploy shape. Each field it sets overrides
 // its variable (GOFASTR_REPLICAS, GOFASTR_DISK, GOFASTR_SCALE_TO_ZERO); a
 // field left at its zero value is read from the variable. The boot fails on
 // a negative replica count or an unknown disk.
 func WithDeployShape(s DeployShape) AppOption {
-	return func(a *App) {
-		a.deployShapeOpt = s
-		a.deployShapeSet = true
-	}
+	return func(a *App) { a.deployShapeOpt, a.deployShapeSet = s, true }
 }
 
 // DeployShape returns the declared deploy shape: WithDeployShape, else the
@@ -73,12 +78,8 @@ func resolveDeployShape(opt DeployShape, optSet bool) (DeployShape, error) {
 	if err != nil || !optSet {
 		return s, err
 	}
-	if opt.Replicas != 0 {
-		s.Replicas = opt.Replicas
-	}
-	if opt.Disk != "" {
-		s.Disk = opt.Disk
-	}
+	s.Replicas = cmp.Or(opt.Replicas, s.Replicas)
+	s.Disk = cmp.Or(opt.Disk, s.Disk)
 	s.ScaleToZero = s.ScaleToZero || opt.ScaleToZero
 	return s, validateShape(s)
 }
@@ -152,14 +153,17 @@ func (a *App) checkDeployShape(ctx context.Context, final bool) error {
 }
 
 func (a *App) deployShapeFindings(ctx context.Context, s DeployShape) ([]DeployFinding, error) {
-	var out []DeployFinding
-	out = append(out, a.sqliteShapeFindings(ctx, s)...)
-	out = append(out, a.replicaShapeFindings(s)...)
+	var cronFindings []DeployFinding
 	if a.cronShapeFindingsFn != nil {
-		out = append(out, a.cronShapeFindingsFn(s)...)
+		cronFindings = a.cronShapeFindingsFn(s)
 	}
-	out = append(out, a.sharedStateShapeFindings(s)...)
-	out = append(out, a.tlsShapeFindings(s)...)
+	out := slices.Concat(
+		a.sqliteShapeFindings(ctx, s),
+		a.replicaShapeFindings(s),
+		cronFindings,
+		a.sharedStateShapeFindings(s),
+		a.tlsShapeFindings(s),
+	)
 	setup, err := a.setupShapeFindings(ctx, s)
 	if err != nil {
 		return nil, err
@@ -197,10 +201,7 @@ func (a *App) deployShapeCheckers() ([]DeployShapeChecker, error) {
 	var out []DeployShapeChecker
 	add := func(v any) {
 		c, ok := v.(DeployShapeChecker)
-		if !ok || deploy.NilPointer(c) {
-			return
-		}
-		if slices.ContainsFunc(out, func(o DeployShapeChecker) bool { return deploy.Same(o, c) }) {
+		if !ok || deploy.NilPointer(c) || slices.ContainsFunc(out, func(o DeployShapeChecker) bool { return deploy.Same(o, c) }) {
 			return
 		}
 		out = append(out, c)
@@ -264,16 +265,14 @@ func (a *App) sqliteDatabases(ctx context.Context) (isSQLite bool, file string, 
 	for rows.Next() {
 		var seq int
 		var name, f string
-		if err := rows.Scan(&seq, &name, &f); err != nil {
+		if rows.Scan(&seq, &name, &f) != nil {
 			continue
 		}
 		isSQLite = true
 		if name == "main" && f == "" {
 			mainInMemory = true
 		}
-		if file == "" && f != "" {
-			file = f
-		}
+		file = cmp.Or(file, f)
 	}
 	if rows.Err() != nil {
 		return false, "", false
@@ -292,24 +291,19 @@ func (a *App) sqliteShapeFindings(ctx context.Context, s DeployShape) []DeployFi
 	}
 	var out []DeployFinding
 	if s.Replicas > 1 {
-		out = append(out, DeployFinding{
-			Refuse:  true,
-			Problem: fmt.Sprintf("%d replicas cannot share %s: each copy reads and writes its own.", s.Replicas, where),
-			Fix:     "Use Postgres, or run 1 replica.",
-		})
+		out = append(out, refuseFinding(
+			fmt.Sprintf("%d replicas cannot share %s: each copy reads and writes its own.", s.Replicas, where),
+			"Use Postgres, or run 1 replica."))
 	}
 	if file != "" && s.Disk == DiskEphemeral {
-		out = append(out, DeployFinding{
-			Refuse:  true,
-			Problem: "The data in " + where + " is lost on every redeploy of an ephemeral disk.",
-			Fix:     "Use Postgres, or put the file on a persistent volume and declare the disk persistent.",
-		})
+		out = append(out, refuseFinding(
+			"The data in "+where+" is lost on every redeploy of an ephemeral disk.",
+			"Use Postgres, or put the file on a persistent volume and declare the disk persistent."))
 	}
 	if mainInMemory && s.ScaleToZero {
-		out = append(out, DeployFinding{
-			Problem: "The data in an in-memory SQLite database is lost each time the host stops the idle app.",
-			Fix:     "Use Postgres, or a SQLite file on a persistent volume.",
-		})
+		out = append(out, warnFinding(
+			"The data in an in-memory SQLite database is lost each time the host stops the idle app.",
+			"Use Postgres, or a SQLite file on a persistent volume."))
 	}
 	return out
 }
@@ -320,17 +314,14 @@ func (a *App) replicaShapeFindings(s DeployShape) []DeployFinding {
 	}
 	var out []DeployFinding
 	if len(a.secret) == 0 && a.role != RoleWorker && a.mountsSessionHost() {
-		out = append(out, DeployFinding{
-			Refuse:  true,
-			Problem: "Without an app secret each replica signs UI sessions with its own boot key, so a session from one replica fails on the next.",
-			Fix:     "Set GOFASTR_SECRET (or WithSecret) to the same random value of 32 characters or more on every replica.",
-		})
+		out = append(out, refuseFinding(
+			"Without an app secret each replica signs UI sessions with its own boot key, so a session from one replica fails on the next.",
+			"Set GOFASTR_SECRET (or WithSecret) to the same random value of 32 characters or more on every replica."))
 	}
 	if a.fanout == nil {
-		out = append(out, DeployFinding{
-			Problem: "Live updates pushed over SSE reach only the browsers connected to the replica that sent them.",
-			Fix:     "Attach WithFanout (fanout.NewPostgres or core/fanout.NewRedis), or refresh with data-cui-poll.",
-		})
+		out = append(out, warnFinding(
+			"Live updates pushed over SSE reach only the browsers connected to the replica that sent them.",
+			"Attach WithFanout (fanout.NewPostgres or core/fanout.NewRedis), or refresh with data-cui-poll."))
 	}
 	return out
 }
@@ -356,17 +347,14 @@ func (a *App) cronShapeFindings(s DeployShape) []DeployFinding {
 		c, ok := raw.(*cron.Scheduler)
 		return ok && !c.HasLeaderElection()
 	}) {
-		out = append(out, DeployFinding{
-			Refuse:  true,
-			Problem: fmt.Sprintf("Each of the %d replicas fires every cron job, so each job runs %d times.", s.Replicas, s.Replicas),
-			Fix:     "Run cron in one GOFASTR_ROLE=worker process that declares GOFASTR_REPLICAS=1, and the replicas as GOFASTR_ROLE=serve, or give the scheduler WithLeaderElection.",
-		})
+		out = append(out, refuseFinding(
+			fmt.Sprintf("Each of the %d replicas fires every cron job, so each job runs %d times.", s.Replicas, s.Replicas),
+			"Run cron in one GOFASTR_ROLE=worker process that declares GOFASTR_REPLICAS=1, and the replicas as GOFASTR_ROLE=serve, or give the scheduler WithLeaderElection."))
 	}
 	if s.ScaleToZero {
-		out = append(out, DeployFinding{
-			Problem: "Cron jobs do not fire while the host has the app stopped.",
-			Fix:     "Keep one copy running, or trigger the jobs from the host's own scheduler.",
-		})
+		out = append(out, warnFinding(
+			"Cron jobs do not fire while the host has the app stopped.",
+			"Keep one copy running, or trigger the jobs from the host's own scheduler."))
 	}
 	return out
 }
@@ -377,32 +365,26 @@ func (a *App) sharedStateShapeFindings(s DeployShape) []DeployFinding {
 	}
 	var out []DeployFinding
 	if a.access != nil && a.fanout == nil {
-		out = append(out, DeployFinding{
-			Refuse:  true,
-			Problem: "Without a fanout a Grant or Revoke reaches only the replica that made it, so a revoked permission stays live on the others until they restart.",
-			Fix:     "Attach WithFanout (fanout.NewPostgres or core/fanout.NewRedis).",
-		})
+		out = append(out, refuseFinding(
+			"Without a fanout a Grant or Revoke reaches only the replica that made it, so a revoked permission stays live on the others until they restart.",
+			"Attach WithFanout (fanout.NewPostgres or core/fanout.NewRedis)."))
 	}
 	if len(a.modules.order) > 0 {
 		switch {
 		case a.DB == nil:
-			out = append(out, DeployFinding{
-				Refuse:  true,
-				Problem: "Without a database each replica keeps its own module toggles, so enabling a module turns it on in one replica only.",
-				Fix:     "Give the app a shared database (WithDB) and a fanout (WithFanout).",
-			})
+			out = append(out, refuseFinding(
+				"Without a database each replica keeps its own module toggles, so enabling a module turns it on in one replica only.",
+				"Give the app a shared database (WithDB) and a fanout (WithFanout)."))
 		case a.fanout == nil:
-			out = append(out, DeployFinding{
-				Problem: "Without a fanout a module enabled or disabled on one replica changes on the others only when they restart.",
-				Fix:     "Attach WithFanout (fanout.NewPostgres or core/fanout.NewRedis).",
-			})
+			out = append(out, warnFinding(
+				"Without a fanout a module enabled or disabled on one replica changes on the others only when they restart.",
+				"Attach WithFanout (fanout.NewPostgres or core/fanout.NewRedis)."))
 		}
 	}
 	if len(a.secret) == 0 && a.mcpAutoMount && a.role != RoleWorker {
-		out = append(out, DeployFinding{
-			Problem: "Without an app secret each replica signs MCP list cursors with its own key, so a page after the first fails when it reaches another replica.",
-			Fix:     "Set GOFASTR_SECRET (or WithSecret) to the same random value of 32 characters or more on every replica.",
-		})
+		out = append(out, warnFinding(
+			"Without an app secret each replica signs MCP list cursors with its own key, so a page after the first fails when it reaches another replica.",
+			"Set GOFASTR_SECRET (or WithSecret) to the same random value of 32 characters or more on every replica."))
 	}
 	return out
 }
@@ -415,25 +397,20 @@ func (a *App) tlsShapeFindings(s DeployShape) []DeployFinding {
 	var out []DeployFinding
 	if tc.AutoCert != nil {
 		if s.Replicated() {
-			out = append(out, DeployFinding{
-				Refuse:  true,
-				Problem: "With TLS AutoCert each replica orders its own certificate, and an ACME challenge the load balancer sends to another replica fails.",
-				Fix:     "Terminate TLS at the load balancer, or give every replica the same certificate through TLSConfig.Config.",
-			})
+			out = append(out, refuseFinding(
+				"With TLS AutoCert each replica orders its own certificate, and an ACME challenge the load balancer sends to another replica fails.",
+				"Terminate TLS at the load balancer, or give every replica the same certificate through TLSConfig.Config."))
 		}
 		if s.Disk == DiskEphemeral {
-			out = append(out, DeployFinding{
-				Refuse:  true,
-				Problem: "TLS AutoCert keeps certificates in " + tc.AutoCert.CacheDir + ", which an ephemeral disk loses, so every redeploy orders new ones and soon hits the issuer's rate limit.",
-				Fix:     "Put CacheDir on a persistent volume and declare the disk persistent, or terminate TLS at the host.",
-			})
+			out = append(out, refuseFinding(
+				"TLS AutoCert keeps certificates in "+tc.AutoCert.CacheDir+", which an ephemeral disk loses, so every redeploy orders new ones and soon hits the issuer's rate limit.",
+				"Put CacheDir on a persistent volume and declare the disk persistent, or terminate TLS at the host."))
 		}
 	}
 	if tc.LocalCA != nil && (s.Replicated() || s.Disk == DiskEphemeral) {
-		out = append(out, DeployFinding{
-			Problem: "TLS LocalCA creates its certificate authority in " + tc.LocalCA.Dir + ", so each replica, and each redeploy of an ephemeral disk, has a new one every device must trust again.",
-			Fix:     "Use LocalCA on one machine with a persistent disk, or a certificate from a public issuer.",
-		})
+		out = append(out, warnFinding(
+			"TLS LocalCA creates its certificate authority in "+tc.LocalCA.Dir+", so each replica, and each redeploy of an ephemeral disk, has a new one every device must trust again.",
+			"Use LocalCA on one machine with a persistent disk, or a certificate from a public issuer."))
 	}
 	return out
 }
@@ -448,17 +425,14 @@ func (a *App) setupShapeFindings(ctx context.Context, s DeployShape) ([]DeployFi
 	}
 	var out []DeployFinding
 	if s.Replicated() {
-		out = append(out, DeployFinding{
-			Refuse:  true,
-			Problem: "The setup wizard keeps its token and progress in one process, so a step that reaches another replica is refused.",
-			Fix:     "Finish setup on 1 replica first, or set every required setup value so setup runs headless.",
-		})
+		out = append(out, refuseFinding(
+			"The setup wizard keeps its token and progress in one process, so a step that reaches another replica is refused.",
+			"Finish setup on 1 replica first, or set every required setup value so setup runs headless."))
 	}
 	if s.ScaleToZero {
-		out = append(out, DeployFinding{
-			Problem: "The setup wizard loses its token and progress if the host stops the idle app before setup is finished.",
-			Fix:     "Set every required setup value so setup runs headless.",
-		})
+		out = append(out, warnFinding(
+			"The setup wizard loses its token and progress if the host stops the idle app before setup is finished.",
+			"Set every required setup value so setup runs headless."))
 	}
 	return out, nil
 }

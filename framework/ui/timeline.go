@@ -2,9 +2,6 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -121,8 +118,4 @@ func Timeline(cfg TimelineConfig) render.HTML {
 	}, timelineClasses.get()))
 }
 
-var timelineStyle = registry.LazyStyle{Name: "ui-timeline", CSS: timelineCSS}
-
-func timelineCSS(_ style.Theme) string {
-	return staticCSS("timeline.css")
-}
+var timelineStyle = registerStaticCSS("ui-timeline", "timeline.css")

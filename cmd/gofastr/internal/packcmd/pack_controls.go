@@ -6,15 +6,17 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/appspec"
 )
 
+var controlKindBySel = map[string]string{
+	"ui.Button": "action_button", "ui.Form": "custom_form",
+	"ui.TextField": "text_field", "ui.NumberField": "number_field",
+	"ui.Checkbox": "checkbox", "ui.Switch": "switch",
+	"ui.Select": "select_field", "ui.RadioGroup": "radio_group",
+	"ui.DataTableRows": "data_table", "html.OrderedList": "item_list",
+	"html.UnorderedList": "item_list", "html.Nav": "nav_links",
+}
+
 func reverseControlBlock(call *ast.CallExpr, helpers map[string]ast.Expr) (appspec.AppSpecBlock, bool) {
-	kind := map[string]string{
-		"ui.Button": "action_button", "ui.Form": "custom_form",
-		"ui.TextField": "text_field", "ui.NumberField": "number_field",
-		"ui.Checkbox": "checkbox", "ui.Switch": "switch",
-		"ui.Select": "select_field", "ui.RadioGroup": "radio_group",
-		"ui.DataTableRows": "data_table", "html.OrderedList": "item_list",
-		"html.UnorderedList": "item_list", "html.Nav": "nav_links",
-	}[callSel(call)]
+	kind := controlKindBySel[callSel(call)]
 	if kind == "" || len(call.Args) == 0 {
 		return appspec.AppSpecBlock{}, false
 	}
@@ -101,13 +103,7 @@ func reverseNavLinks(props map[string]any, call *ast.CallExpr, helpers map[strin
 }
 
 func reverseControlChildren(call *ast.CallExpr, helpers map[string]ast.Expr) []appspec.AppSpecBlock {
-	var children []appspec.AppSpecBlock
-	for _, argument := range call.Args[min(1, len(call.Args)):] {
-		if child, ok := reverseBlock(argument, helpers); ok {
-			children = append(children, child)
-		}
-	}
-	return children
+	return reverseChildren(call.Args[min(1, len(call.Args)):], helpers)
 }
 
 func reverseControlChoices(expression ast.Expr, radio bool) []any {

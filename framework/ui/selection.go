@@ -6,9 +6,6 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/internal/idslug"
@@ -56,10 +53,7 @@ func Selection(cfg SelectionConfig) render.HTML {
 	if strings.TrimSpace(string(cfg.Body)) == "" {
 		panic("ui: Selection requires Body — the rows the bar acts on")
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	w := stringsForReadOnly(ctx)
 	var copyBtn render.HTML
 	if cfg.Copy != "" && cfg.Floating && !cfg.CustomBar {
@@ -202,25 +196,17 @@ func (cfg SelectionConfig) checkbox(value, label string, hidden bool) render.HTM
 
 var selectionClasses = lazyClasses{fn: func() headless.Classes {
 	return headless.Classes{
-		headless.PartRoot:          "fui-selection",
-		headless.PartBody:          "fui-selection__body",
-		headless.PartActions:       "fui-selection__bar",
-		headless.PartStatus:        "fui-selection__count",
-		headless.PartControl:       "fui-selection__clear",
-		headless.PartSelectionCopy: "fui-selection__copy",
+		headless.PartRoot: "fui-selection", headless.PartBody: "fui-selection__body",
+		headless.PartActions: "fui-selection__bar", headless.PartStatus: "fui-selection__count",
+		headless.PartControl: "fui-selection__clear", headless.PartSelectionCopy: "fui-selection__copy",
 	}
 }}
 
 var selectionItemClasses = lazyClasses{fn: func() headless.Classes {
 	return headless.Classes{
-		headless.PartRoot:    "fui-selection__item",
-		headless.PartControl: "fui-selection__item-input",
-		headless.PartBody:    "fui-selection__item-content",
+		headless.PartRoot: "fui-selection__item", headless.PartControl: "fui-selection__item-input",
+		headless.PartBody: "fui-selection__item-content",
 	}
 }}
 
-var selectionStyle = registry.LazyStyle{Name: "ui-selection", CSS: selectionCSS}
-
-func selectionCSS(_ style.Theme) string {
-	return staticCSS("selection.css")
-}
+var selectionStyle = registerStaticCSS("ui-selection", "selection.css")

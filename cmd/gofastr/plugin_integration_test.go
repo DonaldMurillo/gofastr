@@ -1,35 +1,42 @@
+//gofastr:test-reads /.github/workflows/ci.yml
+//gofastr:test-reads scripts/go-pkg-shard.sh scripts/merge-test-shards.sh
+//gofastr:test-reads internal/testapps/real-estate/gofastr.yml
+//gofastr:test-reads internal/testapps/lms/gofastr.yml
+//gofastr:test-reads internal/testapps/portfolio/gofastr.yml
+
 package main
 
 import (
+	"archive/tar"
+	"context"
+	"database/sql"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/appspec"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"github.com/DonaldMurillo/gofastr/core/cliplugin"
+	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/access"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
+	"github.com/DonaldMurillo/gofastr/internal/treetest"
+	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
-
-func buildMockPluginBinary(t *testing.T, src string, dir, name string) string {
-	t.Helper()
-	srcPath := filepath.Join(dir, name+".go")
-	if err := os.WriteFile(srcPath, []byte(src), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	binPath := filepath.Join(dir, name)
-	if runtime.GOOS == "windows" {
-		binPath += ".exe"
-	}
-	cmd := exec.Command("go", "build", "-o", binPath, srcPath)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("go build mock plugin %s: %v\n%s", name, err, out)
-	}
-	return binPath
-}
 
 const mockNativePluginSrc = `package main
 
@@ -261,7 +268,7 @@ func TestNativePluginLifecycle(t *testing.T) {
 	work := t.TempDir()
 	clitest.CovT_chdir(t, work)
 
-	bin := buildMockPluginBinary(t, mockNativePluginSrc, t.TempDir(), "gofastr-native")
+	bin := treetest.BuildGo(t, mockNativePluginSrc, t.TempDir(), "gofastr-native")
 
 	// 1. Register native plugin.
 	out, errOut, code := runDispatch(t, "plugin", "add", "native", bin)
@@ -321,7 +328,7 @@ func TestProjectPluginTrustAndTamper(t *testing.T) {
 	if err := os.MkdirAll(toolsDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	bin := buildMockPluginBinary(t, mockNativePluginSrc, toolsDir, "local-native")
+	bin := treetest.BuildGo(t, mockNativePluginSrc, toolsDir, "local-native")
 	relBin := "./tools/" + filepath.Base(bin)
 
 	settingsBody := "version: 1\nplugins:\n  - name: localtool\n    description: Local helper\n    command: [\"" + relBin + "\"]\n"
@@ -347,7 +354,7 @@ func TestProjectPluginTrustAndTamper(t *testing.T) {
 
 	// 3. Rebuild/modify binary on disk -> SHA-256 mismatch refuses execution!
 	tamperedSrc := strings.Replace(mockNativePluginSrc, "v0.2.0", "v0.2.1", 1)
-	_ = buildMockPluginBinary(t, tamperedSrc, toolsDir, "local-native")
+	_ = treetest.BuildGo(t, tamperedSrc, toolsDir, "local-native")
 	_, errOut, code = runDispatch(t, "localtool", "doctor")
 	if code == 0 || !strings.Contains(errOut, "changed since it was trusted") {
 		t.Fatalf("SECURITY: tampered project plugin was not blocked: code=%d err=%q", code, errOut)
@@ -398,7 +405,7 @@ func TestOptInHooksOverridesAndBuiltinBypass(t *testing.T) {
 	if err := os.WriteFile(specPath, []byte("app:\n  name: Demo\n  module: example.com/demo\nentities:\n  - name: posts\n    fields:\n      - name: title\n        type: string\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	bin := buildMockPluginBinary(t, mockSeamPluginSrc, t.TempDir(), "seamer")
+	bin := treetest.BuildGo(t, mockSeamPluginSrc, t.TempDir(), "seamer")
 	logPath := filepath.Join(proj, "seam.log")
 	t.Setenv("SEAM_LOG", logPath)
 
@@ -440,7 +447,7 @@ func TestPluginCLIVersionMismatchRefused(t *testing.T) {
 	isolatePluginEnv(t)
 	clitest.CovT_chdir(t, t.TempDir())
 
-	futureBin := buildMockPluginBinary(t, `package main
+	futureBin := treetest.BuildGo(t, `package main
 import "fmt"
 func main() {
 	fmt.Print(`+"`"+`{"protocol_version":1,"name":"future","version":"v1.0.0","summary":"Needs future CLI","min_gofastr_version":"v99.0.0"}`+"`"+`)
@@ -472,7 +479,7 @@ func TestOverrideWrapperCallsBuiltin(t *testing.T) {
 		t.Fatalf("build gofastr: %v\n%s", err, out)
 	}
 
-	wrapperBin := buildMockPluginBinary(t, `package main
+	wrapperBin := treetest.BuildGo(t, `package main
 
 import (
 	"context"
@@ -535,7 +542,7 @@ func TestJSONOverrideWritesToStdout(t *testing.T) {
 	isolateWritablePluginEnv(t)
 	clitest.CovT_chdir(t, t.TempDir())
 
-	bin := buildMockPluginBinary(t, `package main
+	bin := treetest.BuildGo(t, `package main
 import (
 	"fmt"
 	"os"
@@ -569,7 +576,7 @@ func main() {
 func TestAgentEventSurvivesPluginInput(t *testing.T) {
 	isolateWritablePluginEnv(t)
 	clitest.CovT_chdir(t, t.TempDir())
-	bin := buildMockPluginBinary(t, `package main
+	bin := treetest.BuildGo(t, `package main
 import (
 	"fmt"
 	"io"
@@ -638,7 +645,7 @@ func TestJSONPreHookFailureEmitsJSONError(t *testing.T) {
 	isolateWritablePluginEnv(t)
 	clitest.CovT_chdir(t, t.TempDir())
 
-	bin := buildMockPluginBinary(t, `package main
+	bin := treetest.BuildGo(t, `package main
 import (
 	"fmt"
 	"os"
@@ -672,7 +679,7 @@ func TestPluginAddPreservesJSONAfterTerminator(t *testing.T) {
 	cfgPath := isolateWritablePluginEnv(t)
 	clitest.CovT_chdir(t, t.TempDir())
 
-	bin := buildMockPluginBinary(t, `package main
+	bin := treetest.BuildGo(t, `package main
 import (
 	"fmt"
 	"os"
@@ -709,7 +716,7 @@ func TestTrustRequiresExplicitGrants(t *testing.T) {
 	if err := os.MkdirAll(toolsDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	bin := buildMockPluginBinary(t, mockSeamPluginSrc, toolsDir, "seamer")
+	bin := treetest.BuildGo(t, mockSeamPluginSrc, toolsDir, "seamer")
 	relBin := "./tools/" + filepath.Base(bin)
 	settingsBody := "version: 1\nplugins:\n  - name: seamer\n    command: [\"" + relBin + "\"]\n    hooks: [\"pre:validate\"]\n    overrides: [\"validate\"]\n"
 	if err := os.WriteFile(filepath.Join(proj, "gofastr.settings.yml"), []byte(settingsBody), 0o600); err != nil {
@@ -729,7 +736,7 @@ func TestTrustRequiresExplicitGrants(t *testing.T) {
 	}
 
 	// Trusting a second plugin in the same project with an overlapping override must fail.
-	bin2 := buildMockPluginBinary(t, strings.Replace(mockSeamPluginSrc, `"name":"seamer"`, `"name":"seamer2"`, 1), toolsDir, "seamer2")
+	bin2 := treetest.BuildGo(t, strings.Replace(mockSeamPluginSrc, `"name":"seamer"`, `"name":"seamer2"`, 1), toolsDir, "seamer2")
 	relBin2 := "./tools/" + filepath.Base(bin2)
 	bothBody := settingsBody + "  - name: seamer2\n    command: [\"" + relBin2 + "\"]\n    overrides: [\"validate\"]\n"
 	if err := os.WriteFile(filepath.Join(proj, "gofastr.settings.yml"), []byte(bothBody), 0o600); err != nil {
@@ -754,7 +761,7 @@ func TestGlobalHookSurvivesHostileRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	bin := buildMockPluginBinary(t, mockSeamPluginSrc, t.TempDir(), "seamer")
+	bin := treetest.BuildGo(t, mockSeamPluginSrc, t.TempDir(), "seamer")
 	t.Setenv("SEAM_FAIL_PRE", "1")
 	_, errOut, code := runDispatch(t, "plugin", "add", "seamer", bin, "--allow-hook", "pre:validate")
 	if code != 0 {
@@ -897,5 +904,790 @@ func TestProjectPluginTrustBuildsGoPackage(t *testing.T) {
 	out, stderr, code = runDispatch(t, "seamer")
 	if code == 0 || !strings.Contains(out+stderr, "changed since it was trusted") {
 		t.Fatalf("modified artifact = %d: %s%s", code, out, stderr)
+	}
+}
+
+// TestTestJobFailsClosedOnShardFailure pins the branch-protection invariant for
+// sharded deterministic tests: because GitHub treats a skipped required check
+// as passing, `test` (build · vet · test (blocking)) must run under
+// `!cancelled()` and fail closed in its first step whenever `test-shards` did
+// not succeed.
+func TestTestJobFailsClosedOnShardFailure(t *testing.T) {
+	t.Parallel()
+	job, ok := ciJobs(t)["test"]
+	if !ok {
+		t.Fatal("ci.yml has no test job")
+	}
+	if !strings.Contains(job.If, "!cancelled()") {
+		t.Fatalf("test job if = %q; must include !cancelled() so a failed shard does not skip build · vet · test (blocking)", job.If)
+	}
+	if len(job.Steps) == 0 {
+		t.Fatal("test job has no steps")
+	}
+	first := job.Steps[0]
+	needs, _ := job.Needs.([]any)
+	bash := findCoverageBash(t)
+	for dependency, variable := range map[string]string{"test-shards": "SHARDS_RESULT", "test-prep": "PREP_RESULT"} {
+		if !slices.Contains(needs, any(dependency)) || first.Env[variable] != "${{ needs."+dependency+".result }}" {
+			t.Fatalf("test must depend on %s and check its result in %s", dependency, variable)
+		}
+		for _, result := range []string{"success", "failure", "skipped", "cancelled", ""} {
+			cmd := exec.Command(bash, "-e", "-c", first.Run)
+			cmd.Env = append(os.Environ(), "SHARDS_RESULT=success", "PREP_RESULT=success", variable+"="+result)
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != (result == "success") {
+				t.Errorf("%s=%q: gate returned %v, output %s", dependency, result, err, out)
+			}
+		}
+	}
+}
+
+//gofastr:test-reads /.github/workflows/ci.yml scripts/merge-test-shards.sh
+func TestMergeRequiresEveryShardMarker(t *testing.T) {
+	bash := findCoverageBash(t)
+	steps := ciJobs(t)["test"].Steps
+	i := slices.IndexFunc(steps, func(s ciStep) bool { return s.Name == "Merge shard outputs" })
+	if i < 0 {
+		t.Fatal("missing shard merge")
+	}
+	count := steps[i].Env["TEST_SHARDS"]
+	n, err := strconv.Atoi(count)
+	if err != nil || n < 1 {
+		t.Fatalf("invalid TEST_SHARDS %q", count)
+	}
+	root := t.TempDir()
+	check := func(wantOK bool) {
+		t.Helper()
+		cmd := exec.Command(bash, "-e", "-c", steps[i].Run)
+		cmd.Dir = filepath.Join("..", "..")
+		cmd.Env = append(os.Environ(), "GITHUB_REF=refs/pull/1/merge", "HOME="+root, "RUNNER_TEMP="+root, "TEST_SHARDS="+count)
+		if out, err := cmd.CombinedOutput(); (err == nil) != wantOK {
+			t.Fatalf("merge with wantOK=%t: %v, %s", wantOK, err, out)
+		}
+	}
+	for shard := range n {
+		id := strconv.Itoa(shard)
+		dir := filepath.Join(root, "shards", "test-shard-"+id)
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		marker := filepath.Join(dir, "meta.txt")
+		if shard == n-1 {
+			check(false)
+			if err := os.WriteFile(marker, []byte("shard="+count+"\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			check(false)
+		}
+		if err := os.WriteFile(marker, []byte("shard="+id+"\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(true)
+}
+
+func TestGoPkgShardPartitionAndFastPath(t *testing.T) {
+	t.Parallel()
+	script := filepath.ToSlash(filepath.Join("..", "..", "scripts", "go-pkg-shard.sh"))
+
+	pkgs := sampleShardPackages()
+	seen := collectShardAssignments(t, script, pkgs, 4)
+	if len(seen) != len(pkgs) {
+		t.Fatalf("union has %d packages, want %d", len(seen), len(pkgs))
+	}
+	top4 := []string{
+		"github.com/DonaldMurillo/gofastr/framework/dev",
+		"github.com/DonaldMurillo/gofastr/cmd/gofastr",
+		"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/initcmd",
+		"github.com/DonaldMurillo/gofastr/framework",
+	}
+	used := map[int]string{}
+	for _, p := range top4 {
+		s := seen[p]
+		if prev, dup := used[s]; dup {
+			t.Errorf("heavy packages %s and %s collided on shard %d", prev, p, s)
+		}
+		used[s] = p
+	}
+
+	assertSmallPRFastPath(t, script)
+	assertWrappedShardMode(t, script)
+}
+
+func sampleShardPackages() []string {
+	pkgs := []string{
+		"github.com/DonaldMurillo/gofastr/framework/dev",
+		"github.com/DonaldMurillo/gofastr/framework/ui",
+		"github.com/DonaldMurillo/gofastr/cmd/gofastr",
+		"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/initcmd",
+		"github.com/DonaldMurillo/gofastr/framework",
+		"github.com/DonaldMurillo/gofastr/core-ui/live",
+		"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/appgen",
+		"github.com/DonaldMurillo/gofastr/framework/uihost",
+	}
+	for i := range 20 {
+		pkgs = append(pkgs, "github.com/DonaldMurillo/gofastr/pkg/p"+string(rune('a'+i)))
+	}
+	slices.Sort(pkgs)
+	return pkgs
+}
+
+func collectShardAssignments(t *testing.T, script string, pkgs []string, n int) map[string]int {
+	t.Helper()
+	seen := map[string]int{}
+	input := strings.Join(pkgs, "\n") + "\n"
+	for k := range n {
+		got := runPkgShardList(t, script, k, n, input)
+		if len(got) == 0 {
+			t.Errorf("shard %d/%d got 0 packages", k, n)
+		}
+		for _, p := range got {
+			if prev, dup := seen[p]; dup {
+				t.Fatalf("package %s assigned to both shard %d and shard %d", p, prev, k)
+			}
+			seen[p] = k
+		}
+	}
+	return seen
+}
+
+func runPkgShardList(t *testing.T, script string, k, n int, stdin string) []string {
+	t.Helper()
+	cmd := exec.Command("bash", script, "--list", strconv.Itoa(k)+"/"+strconv.Itoa(n))
+	cmd.Stdin = strings.NewReader(stdin)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("shard %d/%d failed: %v\n%s", k, n, err, out)
+	}
+	return strings.Fields(string(out))
+}
+
+func assertSmallPRFastPath(t *testing.T, script string) {
+	t.Helper()
+	small := "github.com/DonaldMurillo/gofastr/core/dotenv\ngithub.com/DonaldMurillo/gofastr/core/fuzzy\n"
+	if got := runPkgShardList(t, script, 0, 3, small); len(got) != 2 {
+		t.Fatalf("small shard 0/3 got %v, want 2 packages", got)
+	}
+	for _, k := range []int{1, 2} {
+		if got := runPkgShardList(t, script, k, 3, small); len(got) != 0 {
+			t.Fatalf("small shard %d/3 got %v, want empty fast path", k, got)
+		}
+	}
+}
+
+func assertWrappedShardMode(t *testing.T, script string) {
+	t.Helper()
+	cmd := exec.Command("bash", script, "0/3", "printf", "%s\\n", "--",
+		"github.com/DonaldMurillo/gofastr/core/dotenv",
+		"github.com/DonaldMurillo/gofastr/core/fuzzy")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("wrapped mode failed: %v", err)
+	}
+	if got := strings.Fields(string(out)); len(got) != 2 {
+		t.Fatalf("wrapped shard 0/3 printed %v, want 2 packages", got)
+	}
+}
+
+func TestMergeTestShardsCombinesCoverageManifestsAndCache(t *testing.T) {
+	t.Parallel()
+	script := filepath.ToSlash(filepath.Join("..", "..", "scripts", "merge-test-shards.sh"))
+	root := t.TempDir()
+	shardsDir := filepath.Join(root, "shards")
+	covDir := filepath.Join(root, "cov")
+	cacheDir := filepath.Join(root, "go-build")
+	outCover := filepath.Join(root, "cover.out")
+
+	replayedPath := seedTestShardFixtures(t, shardsDir, cacheDir)
+
+	cmd := exec.Command("bash", script, shardsDir, outCover, covDir, "--merge-go-cache", cacheDir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("merge-test-shards failed: %v\n%s", err, out)
+	}
+
+	assertMergedCoverAndManifests(t, outCover, covDir)
+	assertMergedGoCache(t, replayedPath, cacheDir)
+	assertMergeRejectsModeMismatch(t, script, root, covDir)
+}
+
+func seedTestShardFixtures(t *testing.T, shardsDir, cacheDir string) string {
+	t.Helper()
+	writeShardFile(t, filepath.Join(shardsDir, "test-shard-0", "cover.out"),
+		"mode: set\ngithub.com/DonaldMurillo/gofastr/a/a.go:1.1,2.1 1 1\n")
+	writeShardFile(t, filepath.Join(shardsDir, "test-shard-1", "cover.out"),
+		"mode: set\ngithub.com/DonaldMurillo/gofastr/b/b.go:1.1,2.1 2 0\n")
+	writeShardFile(t, filepath.Join(shardsDir, "test-shard-2", "meta.txt"), "shard=2\n")
+
+	writeShardFile(t, filepath.Join(shardsDir, "test-shard-0", "gofastr-coverage", ".gofastr", "axe-coverage.json"),
+		`{"version":1,"pages":{"/a":["dark"]}}`)
+	writeShardFile(t, filepath.Join(shardsDir, "test-shard-1", "gofastr-coverage", ".gofastr", "axe-coverage.json"),
+		`{"version":1,"pages":{"/a":["light"],"/b":["dark"]}}`)
+	writeShardFile(t, filepath.Join(shardsDir, "test-shard-0", "gofastr-coverage", ".gofastr", "semantic-coverage.json"),
+		`{"version":1,"routes":{"/items":["GET"]},"permissions":["items.read"],"entities":{"item":["list"]}}`)
+	writeShardFile(t, filepath.Join(shardsDir, "test-shard-1", "gofastr-coverage", ".gofastr", "semantic-coverage.json"),
+		`{"version":1,"routes":{"/items":["POST"]},"permissions":["items.write"],"entities":{"item":["create"]},"roles":["admin"]}`)
+
+	replayedRel := filepath.Join("aa", "1111-a")
+	replayedPath := filepath.Join(cacheDir, replayedRel)
+	writeShardFile(t, replayedPath, "old-entry")
+	oldTime := time.Now().Add(-3 * time.Hour)
+	if err := os.Chtimes(replayedPath, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	writeShardFile(t, filepath.Join(shardsDir, "test-shard-0", "replayed.txt"), filepath.ToSlash(replayedRel)+"\n")
+	writeSingleFileTar(t, filepath.Join(shardsDir, "test-shard-1", "go-build-delta.tar"), "bb/2222-d", "new-entry")
+	return replayedPath
+}
+
+func assertMergedCoverAndManifests(t *testing.T, outCover, covDir string) {
+	t.Helper()
+	gotCover, err := os.ReadFile(outCover)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCover := "mode: set\ngithub.com/DonaldMurillo/gofastr/a/a.go:1.1,2.1 1 1\ngithub.com/DonaldMurillo/gofastr/b/b.go:1.1,2.1 2 0\n"
+	if string(gotCover) != wantCover {
+		t.Fatalf("merged cover.out =\n%s\nwant:\n%s", gotCover, wantCover)
+	}
+
+	var axe struct {
+		Pages map[string][]string `json:"pages"`
+	}
+	readShardJSON(t, filepath.Join(covDir, ".gofastr", "axe-coverage.json"), &axe)
+	if !slices.Equal(axe.Pages["/a"], []string{"dark", "light"}) || !slices.Equal(axe.Pages["/b"], []string{"dark"}) {
+		t.Fatalf("merged axe pages = %+v", axe.Pages)
+	}
+
+	var sem struct {
+		Routes map[string][]string `json:"routes"`
+		Roles  []string            `json:"roles"`
+	}
+	readShardJSON(t, filepath.Join(covDir, ".gofastr", "semantic-coverage.json"), &sem)
+	if !slices.Equal(sem.Routes["/items"], []string{"GET", "POST"}) || !slices.Equal(sem.Roles, []string{"admin"}) {
+		t.Fatalf("merged sem = %+v", sem)
+	}
+}
+
+func assertMergedGoCache(t *testing.T, replayedPath, cacheDir string) {
+	t.Helper()
+	info, err := os.Stat(replayedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(info.ModTime()) > time.Minute {
+		t.Fatalf("replayed cache entry mtime was not refreshed: %v", info.ModTime())
+	}
+	if got, err := os.ReadFile(filepath.Join(cacheDir, "bb", "2222-d")); err != nil || string(got) != "new-entry" {
+		t.Fatalf("delta cache entry missing or wrong: %q, %v", got, err)
+	}
+}
+
+func assertMergeRejectsModeMismatch(t *testing.T, script, root, covDir string) {
+	t.Helper()
+	badDir := filepath.Join(root, "bad-shards")
+	writeShardFile(t, filepath.Join(badDir, "s0", "cover.out"), "mode: set\na.go:1.1,2.1 1 1\n")
+	writeShardFile(t, filepath.Join(badDir, "s1", "cover.out"), "mode: count\nb.go:1.1,2.1 1 1\n")
+	if out, err := exec.Command("bash", script, badDir, filepath.Join(root, "bad.out"), covDir).CombinedOutput(); err == nil {
+		t.Fatalf("expected mode mismatch to fail, succeeded:\n%s", out)
+	}
+}
+
+func readShardJSON(t *testing.T, path string, dst any) {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, dst); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeShardFile(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeSingleFileTar(t *testing.T, tarPath, name, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(tarPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(tarPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	tw := tar.NewWriter(f)
+	if err := tw.WriteHeader(&tar.Header{
+		Name:    name,
+		Mode:    0o644,
+		Size:    int64(len(body)),
+		ModTime: time.Now().Add(-3 * time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write([]byte(body)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func realEstateApp(t *testing.T) (*framework.App, *sql.DB) {
+	t.Helper()
+	spec, err := appspec.LoadAppSpec("../../internal/testapps/real-estate/gofastr.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	database := sqltest.OpenMemory(t)
+	app := framework.NewApp(framework.WithDB(database))
+	for _, declaration := range spec.Entities {
+		config, err := declaration.Config()
+		if err != nil {
+			t.Fatal(err)
+		}
+		app.Entity(declaration.Name, config)
+	}
+	if err := framework.AutoMigrate(database, app.Registry); err != nil {
+		t.Fatal(err)
+	}
+	return app, database
+}
+
+func listingID(index int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", index) }
+
+func getAs(app *framework.App, caller context.Context, path string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodGet, path, nil).WithContext(caller)
+	rec := httptest.NewRecorder()
+	app.Router().ServeHTTP(rec, req)
+	return rec
+}
+
+func postAs(app *framework.App, ctx context.Context, path, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)).WithContext(ctx)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	app.Router().ServeHTTP(rec, req)
+	return rec
+}
+
+func TestStaffScreensRequireLogin(t *testing.T) {
+	if testing.Short() {
+		t.Skip("generates, builds, and boots an app")
+	}
+	clitest.VariantBuild(t, "internal/testapps/real-estate/gofastr.yml")
+	binary, directory := exampleTree(t, "../../internal/testapps/real-estate/gofastr.yml", "real-estate")
+	base, _, _ := bootGeneratedApp(t, "real-estate", binary, directory)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for _, path := range []string{"/agents", "/tours", "/inquiries", "/properties"} {
+		resp, err := client.Get(base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if path == "/properties" {
+			if resp.StatusCode != http.StatusOK {
+				t.Errorf("public catalog = %d; want 200", resp.StatusCode)
+			}
+			continue
+		}
+		loc, err := resp.Location()
+		if err != nil || loc.Path != "/login" || (resp.StatusCode != http.StatusFound && resp.StatusCode != http.StatusSeeOther) {
+			t.Errorf("anonymous %s = %d, Location=%q, %v; want login redirect", path, resp.StatusCode, resp.Header.Get("Location"), err)
+		}
+		assertScreenServesNoRows(t, "real-estate", base, path[1:])
+	}
+}
+
+type leadForm struct {
+	path, base, staffState, move, moved string
+}
+
+func TestVisitorCannotSetLeadStatus(t *testing.T) {
+	t.Parallel()
+	app, database := realEstateApp(t)
+	const property = "00000000-0000-4000-8000-000000000001"
+	if _, err := database.Exec(`INSERT INTO properties (id, title, slug, property_type, listing_type, price, location, city, status) VALUES (?, 'Home', 'home', 'house', 'sale', 1, 'Test location', 'Test city', 'active')`, property); err != nil {
+		t.Fatal(err)
+	}
+	leads := []leadForm{
+		{"/tours", `"property_id":"` + property + `","visitor_name":"V","visitor_email":"v@x.dev","scheduled_at":"2026-12-03T10:00:00Z"`, "confirmed", "confirm", "confirmed"},
+		{"/inquiries", `"property_id":"` + property + `","name":"V","email":"v@x.dev","message":"Hi"`, "converted", "contact", "contacted"},
+	}
+	policy := access.NewRolePolicy()
+	for _, perm := range []access.Permission{"tours:read", "tours:write", "inquiries:read", "inquiries:write"} {
+		if err := policy.Grant("staff", perm); err != nil {
+			t.Fatal(err)
+		}
+	}
+	staff := access.WithRoles(access.WithPolicy(handler.SetUser(context.Background(), map[string]any{"id": "agent"}), policy), []string{"staff"})
+	for _, lead := range leads {
+		t.Run(strings.TrimPrefix(lead.path, "/"), func(t *testing.T) {
+			checkLeadStatusIsStaffOnly(t, app, staff, lead)
+		})
+	}
+}
+
+func checkLeadStatusIsStaffOnly(t *testing.T, app *framework.App, staff context.Context, lead leadForm) {
+	t.Helper()
+	if resp := postAs(app, context.Background(), lead.path, "{"+lead.base+`,"status":"`+lead.staffState+`"}`); resp.Code != http.StatusUnprocessableEntity {
+		t.Errorf("anonymous create with status %q = %d; want 422", lead.staffState, resp.Code)
+	}
+	resp := postAs(app, context.Background(), lead.path, "{"+lead.base+"}")
+	if resp.Code != http.StatusCreated {
+		t.Fatalf("anonymous create = %d; want 201: %s", resp.Code, resp.Body.String())
+	}
+	var created struct {
+		Data map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(resp.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	id, _ := created.Data["id"].(string)
+	if id == "" {
+		t.Fatalf("no id in %s", resp.Body.String())
+	}
+	moved := postAs(app, staff, lead.path+"/"+id+"/transitions/"+lead.move, "")
+	if moved.Code != http.StatusOK || !strings.Contains(moved.Body.String(), `"`+lead.moved+`"`) {
+		t.Fatalf("staff %s = %d: %s, want %q", lead.move, moved.Code, moved.Body.String(), lead.moved)
+	}
+}
+
+func TestPublicListingsOnlyActive(t *testing.T) {
+	t.Parallel()
+	app, database := realEstateApp(t)
+	statuses := []string{"draft", "active", "pending", "sold", "rented", "withdrawn"}
+	for index, status := range statuses {
+		if _, err := database.Exec(`INSERT INTO properties (id, title, slug, property_type, listing_type, price, location, city, status) VALUES (?, ?, ?, 'house', 'sale', 1, 'Test location', 'Test city', ?)`, listingID(index), status, status, status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	policy := access.NewRolePolicy()
+	if err := policy.Grant("staff", "properties:write"); err != nil {
+		t.Fatal(err)
+	}
+	reader := handler.SetUser(context.Background(), map[string]any{"id": "reader"})
+	staff := access.WithRoles(access.WithPolicy(reader, policy), []string{"staff"})
+	for name, caller := range map[string]context.Context{"anonymous": context.Background(), "reader": reader, "staff": staff} {
+		t.Run(name, func(t *testing.T) { checkListingVisibility(t, app, name, caller, statuses) })
+	}
+}
+
+func checkListingVisibility(t *testing.T, app *framework.App, name string, caller context.Context, statuses []string) {
+	t.Helper()
+	resp := getAs(app, caller, "/properties")
+	var env struct {
+		Data []map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(resp.Body.Bytes(), &env); err != nil || resp.Code != http.StatusOK {
+		t.Fatalf("list = %d (%v)", resp.Code, err)
+	}
+	want := 1
+	if name == "staff" {
+		want = len(statuses)
+	}
+	if len(env.Data) != want {
+		t.Errorf("%s sees %d listings; want %d", name, len(env.Data), want)
+	}
+	for index, status := range statuses {
+		r := getAs(app, caller, "/properties/"+listingID(index))
+		wantCode := http.StatusNotFound
+		if name == "staff" || status == "active" {
+			wantCode = http.StatusOK
+		}
+		if r.Code != wantCode {
+			t.Errorf("%s reads %s = %d; want %d", name, status, r.Code, wantCode)
+		}
+	}
+}
+
+func registerAndLoginApp(t *testing.T, baseURL, email string) *http.Client {
+	t.Helper()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Jar: jar}
+	creds := fmt.Sprintf(`{"email":%q,"password":"str0ng-passphrase"}`, email)
+	for _, path := range []string{"/auth/register", "/auth/login"} {
+		resp, err := client.Post(baseURL+path, "application/json", strings.NewReader(creds))
+		if err != nil {
+			t.Fatalf("%s %s: %v", path, email, err)
+		}
+		out, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("%s %s = %d: %s", path, email, resp.StatusCode, out)
+		}
+	}
+	return client
+}
+
+func appAPIJSON(t *testing.T, client *http.Client, baseURL, method, path, body string) (int, map[string]any, string) {
+	t.Helper()
+	var rd io.Reader
+	if body != "" {
+		rd = strings.NewReader(body)
+	}
+	req, err := http.NewRequest(method, baseURL+path, rd)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	var m map[string]any
+	_ = json.Unmarshal(raw, &m)
+	return resp.StatusCode, m, string(raw)
+}
+
+func firstSeedID(t *testing.T, db *sql.DB, table string) string {
+	t.Helper()
+	var id string
+	if err := db.QueryRow("SELECT id FROM " + table + " LIMIT 1").Scan(&id); err != nil {
+		t.Fatalf("seed id for %s: %v", table, err)
+	}
+	return id
+}
+
+func extractRowID(row map[string]any) string {
+	if row == nil {
+		return ""
+	}
+	if data, ok := row["data"].(map[string]any); ok {
+		row = data
+	}
+	switch id := row["id"].(type) {
+	case float64:
+		return fmt.Sprintf("%.0f", id)
+	case string:
+		return id
+	}
+	return ""
+}
+
+func lmsPostRecord(t *testing.T, client *http.Client, baseURL, path, body string, appOut *clitest.SyncBuffer) map[string]any {
+	t.Helper()
+	code, m, raw := appAPIJSON(t, client, baseURL, http.MethodPost, path, body)
+	if code == http.StatusForbidden || code == http.StatusUnauthorized {
+		return nil
+	}
+	if code != http.StatusCreated && code != http.StatusOK {
+		t.Fatalf("POST %s = %d: %s\n%s", path, code, raw, appOut.String())
+	}
+	return m
+}
+
+func TestLmsGatesStudentRecords(t *testing.T) {
+	if testing.Short() {
+		t.Skip("generates, builds, and boots an app")
+	}
+	clitest.VariantBuild(t, "internal/testapps/lms/gofastr.yml")
+	bin, appDir := exampleTree(t, "../../internal/testapps/lms/gofastr.yml", "lms")
+	baseURL, appOut, bootDBPath := bootGeneratedApp(t, "lms", bin, appDir)
+	registrar := registerAndLoginApp(t, baseURL, "registrar@learnhub.test")
+	bootDB, err := sql.Open("sqlite3", "file:"+bootDBPath+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bootDB.Close() })
+	studentID, courseID, lessonID := firstSeedID(t, bootDB, "students"), firstSeedID(t, bootDB, "courses"), firstSeedID(t, bootDB, "lessons")
+
+	enrollment := lmsPostRecord(t, registrar, baseURL, "/api/enrollments", fmt.Sprintf(`{"student_id":%q,"course_id":%q,"status":"active"}`, studentID, courseID), appOut)
+	progress := lmsPostRecord(t, registrar, baseURL, "/api/progress", fmt.Sprintf(`{"student_id":%q,"lesson_id":%q,"status":"in_progress","score":95,"notes":"instructor notes"}`, studentID, lessonID), appOut)
+	certificate := lmsPostRecord(t, registrar, baseURL, "/api/certificates", fmt.Sprintf(`{"student_id":%q,"course_id":%q,"enrollment_id":%q,"final_score":95}`, studentID, courseID, extractRowID(enrollment)), appOut)
+
+	stranger := registerAndLoginApp(t, baseURL, "stranger@learnhub.test")
+	if code, _, raw := appAPIJSON(t, stranger, baseURL, http.MethodGet, "/api/enrollments", ""); code == http.StatusOK && (strings.Contains(raw, "studentId") || strings.Contains(raw, "student_id")) {
+		t.Errorf("stranger GET /api/enrollments = 200 with rows: %s", clitest.Truncate(raw, 200))
+	}
+	if pid := extractRowID(progress); pid != "" {
+		if code, _, raw := appAPIJSON(t, stranger, baseURL, http.MethodPatch, "/api/progress/"+pid, `{"score":0,"notes":"rewritten"}`); code == http.StatusOK {
+			t.Errorf("stranger PATCH /api/progress/%s = 200: %s", pid, clitest.Truncate(raw, 200))
+		}
+	}
+	if code, _, raw := appAPIJSON(t, stranger, baseURL, http.MethodGet, "/api/certificates", ""); code == http.StatusOK && (strings.Contains(raw, "code") || extractRowID(certificate) != "") {
+		t.Errorf("stranger GET /api/certificates = 200 with rows: %s", clitest.Truncate(raw, 200))
+	}
+}
+
+func checkLmsMCPCreateGated(t *testing.T, baseURL, moduleID string, appOut *clitest.SyncBuffer) {
+	t.Helper()
+	initPayload := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"lessons-red","version":"0"}}}`
+	if icode, ibody := postMCP(t, baseURL, initPayload); icode != http.StatusOK || !strings.Contains(ibody, `"result"`) {
+		t.Fatalf("POST /mcp initialize = %d: %s\n%s", icode, ibody, appOut.String())
+	}
+	const mcpTitle = "red-mcp-lesson"
+	callPayload := fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"lessons_create","arguments":{"title":%q,"module_id":%q,"lesson_type":"text","status":"published"}}}`, mcpTitle, moduleID)
+	ccode, cbody := postMCP(t, baseURL, callPayload)
+	if ccode != http.StatusOK {
+		t.Fatalf("POST /mcp tools/call = %d: %s", ccode, cbody)
+	}
+	var env struct {
+		Error  *struct{ Message string } `json:"error"`
+		Result struct {
+			Content []struct {
+				Text    string `json:"text"`
+				IsError bool   `json:"isError"`
+			} `json:"content"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(cbody), &env); err != nil {
+		t.Fatalf("decode tools/call: %v", err)
+	}
+	failure := ""
+	if env.Error != nil {
+		failure = env.Error.Message
+	}
+	for _, c := range env.Result.Content {
+		if c.IsError {
+			failure += " " + c.Text
+		}
+	}
+	refused := isAuthRefusal(failure)
+	if !refused && strings.Contains(failure, `tool "lessons_create" not found`) {
+		if _, lbody := postMCP(t, baseURL, `{"jsonrpc":"2.0","id":4,"method":"tools/list","params":{}}`); !strings.Contains(lbody, `"lessons_list"`) {
+			t.Fatalf("tools/list missing lessons_list: %s", clitest.Truncate(lbody, 400))
+		}
+		refused = true
+	}
+	if !refused {
+		t.Errorf("SECURITY: [lessons-create-ungated] MCP lessons_create not auth-refused (%q): %s", failure, clitest.Truncate(cbody, 200))
+	}
+	if gcode, _, grow := appAPIJSON(t, &http.Client{}, baseURL, http.MethodGet, "/api/lessons", ""); gcode == http.StatusOK && strings.Contains(grow, mcpTitle) {
+		t.Errorf("SECURITY: [lessons-create-ungated] MCP lesson persisted")
+	}
+}
+
+func isAuthRefusal(msg string) bool {
+	for _, tok := range []string{"status 401", "status 403", "authentication required", "missing permission", "access denied"} {
+		if strings.Contains(msg, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestLmsLessonsRedCreateGated(t *testing.T) {
+	if testing.Short() {
+		t.Skip("generates, builds, and boots an app")
+	}
+	clitest.VariantBuild(t, "internal/testapps/lms/gofastr.yml")
+	bin, appDir := exampleTree(t, "../../internal/testapps/lms/gofastr.yml", "lms")
+	baseURL, appOut, bootDBPath := bootGeneratedApp(t, "lms", bin, appDir)
+	bootDB, err := sql.Open("sqlite3", "file:"+bootDBPath+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bootDB.Close() })
+	moduleID, lessonID := firstSeedID(t, bootDB, "modules"), firstSeedID(t, bootDB, "lessons")
+	lessonBody := func(title string) string {
+		return fmt.Sprintf(`{"title":%q,"module_id":%q,"lesson_type":"text","status":"published"}`, title, moduleID)
+	}
+	anon := &http.Client{}
+	const anonTitle = "red-anon-lesson"
+	if code, _, raw := appAPIJSON(t, anon, baseURL, http.MethodPost, "/api/lessons", lessonBody(anonTitle)); code < http.StatusUnauthorized {
+		t.Errorf("SECURITY: [lessons-create-ungated] anon POST /api/lessons = %d: %s", code, clitest.Truncate(raw, 200))
+	}
+	if gcode, _, grow := appAPIJSON(t, anon, baseURL, http.MethodGet, "/api/lessons", ""); gcode == http.StatusOK && strings.Contains(grow, anonTitle) {
+		t.Errorf("SECURITY: [lessons-create-ungated] anon lesson persisted")
+	}
+	stranger := registerAndLoginApp(t, baseURL, "stranger@learnhub.test")
+	if code, _, raw := appAPIJSON(t, stranger, baseURL, http.MethodPost, "/api/lessons", lessonBody("red-stranger-lesson")); code < http.StatusUnauthorized {
+		t.Errorf("SECURITY: [lessons-create-ungated] stranger POST /api/lessons = %d: %s", code, clitest.Truncate(raw, 200))
+	}
+	checkLmsMCPCreateGated(t, baseURL, moduleID, appOut)
+	if code, _, _ := appAPIJSON(t, anon, baseURL, http.MethodPost, "/api/courses", `{"title":"red-contrast","topic":"x","level":"beginner","price":0,"status":"published"}`); code != http.StatusUnauthorized && code != http.StatusForbidden {
+		t.Fatalf("contrast: anon POST /api/courses = %d", code)
+	}
+	for _, leg := range []struct{ method, path, body string }{
+		{http.MethodPatch, "/api/lessons/" + lessonID, `{"title":"red-patch"}`},
+		{http.MethodDelete, "/api/lessons/" + lessonID, ""},
+	} {
+		if code, _, _ := appAPIJSON(t, anon, baseURL, leg.method, leg.path, leg.body); code != http.StatusUnauthorized && code != http.StatusForbidden {
+			t.Fatalf("contrast: anon %s %s = %d", leg.method, leg.path, code)
+		}
+	}
+	if code, _, _ := appAPIJSON(t, anon, baseURL, http.MethodGet, "/api/modules", ""); code != http.StatusOK {
+		t.Fatalf("contrast: anon GET /api/modules = %d", code)
+	}
+}
+
+func apiRows(t *testing.T, c *http.Client, baseURL, table string) []map[string]any {
+	t.Helper()
+	resp, err := c.Get(baseURL + "/api/" + table)
+	if err != nil {
+		t.Fatalf("GET /api/%s: %v", table, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/%s = %d, want 200", table, resp.StatusCode)
+	}
+	var env struct {
+		Data []map[string]any `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&env); err != nil {
+		t.Fatalf("decode /api/%s: %v", table, err)
+	}
+	return env.Data
+}
+
+func hasRowMatch(rows []map[string]any, key string, val any) bool {
+	for _, r := range rows {
+		if r[key] == val {
+			return true
+		}
+	}
+	return false
+}
+
+func TestExampleReadScopeBoots(t *testing.T) {
+	if testing.Short() {
+		t.Skip("generates, builds, and boots an app")
+	}
+	clitest.VariantBuild(t, "internal/testapps/portfolio/gofastr.yml")
+	bin, appDir := exampleTree(t, "../../internal/testapps/portfolio/gofastr.yml", "portfolio")
+	baseURL, _, _ := bootGeneratedApp(t, "portfolio", bin, appDir)
+	getPage := func(path string) string {
+		code, _, body := appAPIJSON(t, http.DefaultClient, baseURL, http.MethodGet, path, "")
+		if code != http.StatusOK {
+			t.Fatalf("GET %s = %d", path, code)
+		}
+		return body
+	}
+	home := getPage("/")
+	if strings.Contains(home, "Analytics Dashboard") || !strings.Contains(home, "Task Manager CLI") {
+		t.Error("home featured list pin broken")
+	}
+	if !strings.Contains(getPage("/projects"), "Analytics Dashboard") {
+		t.Error("/projects lost unfeatured project")
+	}
+	anonPosts := apiRows(t, http.DefaultClient, baseURL, "posts")
+	if len(anonPosts) == 0 || hasRowMatch(anonPosts, "status", "draft") {
+		t.Errorf("anon /api/posts invalid: %d rows", len(anonPosts))
+	}
+	anonTest := apiRows(t, http.DefaultClient, baseURL, "testimonials")
+	if len(anonTest) == 0 || hasRowMatch(anonTest, "approved", false) {
+		t.Errorf("anon /api/testimonials invalid: %d rows", len(anonTest))
+	}
+	client := registerAndLoginApp(t, baseURL, "readscope@example.com")
+	if !hasRowMatch(apiRows(t, client, baseURL, "posts"), "status", "draft") {
+		t.Error("signed-in /api/posts missing draft post")
+	}
+	if !hasRowMatch(apiRows(t, client, baseURL, "testimonials"), "approved", false) {
+		t.Error("signed-in /api/testimonials missing unapproved testimonial")
 	}
 }

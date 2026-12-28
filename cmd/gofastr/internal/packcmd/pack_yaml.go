@@ -29,83 +29,76 @@ func writeYAMLEntry(sb *strings.Builder, key string, val any, indent int, path s
 		return fmt.Errorf("cannot emit %q as a map key under %s: %s", key, where, reason)
 	}
 	child := joinYAMLPath(path, key)
-	keyText := coreyaml.FormatKey(key)
 	pad := strings.Repeat(" ", indent)
+	prefix := pad + coreyaml.FormatKey(key) + ":"
 	switch v := val.(type) {
 	case map[string]any:
+		sb.WriteString(prefix + "\n")
 		if len(v) == 0 {
-			sb.WriteString(pad + keyText + ":\n")
 			return nil
 		}
-		sb.WriteString(pad + keyText + ":\n")
 		return writeYAMLMap(sb, v, indent+2, orderFor(key), child)
 	case []any:
-		if len(v) == 0 {
-			sb.WriteString(pad + keyText + ": []\n")
-			return nil
-		}
-		if allScalars(v) {
-			sb.WriteString(pad + keyText + ": ")
-			writeFlowList(sb, v)
-			sb.WriteString("\n")
-			return nil
-		}
-		sb.WriteString(pad + keyText + ":\n")
-		for _, item := range v {
-			if err := writeYAMLListItem(sb, item, indent+2, orderFor(key), child); err != nil {
-				return err
-			}
-		}
-		return nil
+		return writeYAMLSlice(sb, prefix, v, indent+2, orderFor(key), child)
 	default:
-		sb.WriteString(pad + keyText + ": ")
+		sb.WriteString(prefix + " ")
 		writeScalarInline(sb, val)
 		sb.WriteString("\n")
 		return nil
 	}
 }
 
+func writeYAMLSlice(sb *strings.Builder, prefix string, list []any, itemIndent int, order []string, path string) error {
+	if len(list) == 0 {
+		sb.WriteString(prefix + " []\n")
+		return nil
+	}
+	if allScalars(list) {
+		sb.WriteString(prefix + " ")
+		writeFlowList(sb, list)
+		sb.WriteString("\n")
+		return nil
+	}
+	sb.WriteString(prefix + "\n")
+	for _, item := range list {
+		if err := writeYAMLListItem(sb, item, itemIndent, order, path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func writeYAMLListItem(sb *strings.Builder, item any, indent int, order []string, path string) error {
-	if m, ok := item.(map[string]any); ok {
-		if len(m) == 0 {
-			sb.WriteString(strings.Repeat(" ", indent) + "-\n")
+	pad := strings.Repeat(" ", indent)
+	switch v := item.(type) {
+	case map[string]any:
+		if len(v) == 0 {
+			sb.WriteString(pad + "-\n")
 			return nil
 		}
 		var tmp strings.Builder
-		if err := writeYAMLMap(&tmp, m, indent+2, order, path); err != nil {
+		if err := writeYAMLMap(&tmp, v, indent+2, order, path); err != nil {
 			return err
 		}
-		s := tmp.String()
-		sb.WriteString(strings.Repeat(" ", indent) + "- " + s[indent+2:])
+		sb.WriteString(pad + "- " + tmp.String()[indent+2:])
 		return nil
-	}
-	if list, ok := item.([]any); ok {
-		pad := strings.Repeat(" ", indent)
-		switch {
-		case len(list) == 0:
-			sb.WriteString(pad + "- []\n")
-		case allScalars(list):
-			sb.WriteString(pad + "- ")
-			writeFlowList(sb, list)
-			sb.WriteString("\n")
-		default:
-			sb.WriteString(pad + "-\n")
-			for _, inner := range list {
-				if err := writeYAMLListItem(sb, inner, indent+2, order, path); err != nil {
-					return err
-				}
-			}
+	case []any:
+		return writeYAMLSlice(sb, pad+"-", v, indent+2, order, path)
+	case string:
+		sb.WriteString(pad + "- ")
+		if strings.Contains(v, ":") {
+			sb.WriteString(quoteYAMLStringEscaped(v))
+		} else {
+			sb.WriteString(quoteYAMLString(v))
 		}
+		sb.WriteString("\n")
+		return nil
+	default:
+		sb.WriteString(pad + "- ")
+		writeScalarInline(sb, item)
+		sb.WriteString("\n")
 		return nil
 	}
-	sb.WriteString(strings.Repeat(" ", indent) + "- ")
-	if s, ok := item.(string); ok && strings.Contains(s, ":") {
-		sb.WriteString(quoteYAMLStringEscaped(s))
-	} else {
-		writeScalarInline(sb, item)
-	}
-	sb.WriteString("\n")
-	return nil
 }
 
 func joinYAMLPath(parent, key string) string {
@@ -229,47 +222,15 @@ var (
 	seedOrder      = []string{"entity", "count", "weights", "rows"}
 )
 
-func orderFor(key string) []string {
-	switch key {
-	case "app":
-		return appOrder
-	case "entities":
-		return entityOrder
-	case "screens":
-		return screenOrder
-	case "body", "children":
-		return blockOrder
-	case "fields":
-		return fieldOrder
-	case "relations":
-		return relationOrder
-	case "indices":
-		return indexOrder
-	case "nav", "items":
-		return navOrder
-	case "access":
-		return accessOrder
-	case "read_scope":
-		return readScopeOrder
-	case "filter":
-		return predicateOrder
-	case "db":
-		return dbOrder
-	case "auth":
-		return authOrder
-	case "admin":
-		return adminOrder
-	case "endpoints":
-		return endpointOrder
-	case "hints":
-		return hintOrder
-	case "actions":
-		return actionOrder
-	case "seed":
-		return seedOrder
-	case "middleware", "plugins", "helpers":
-		return stubOrder
-	default:
-		return nil
-	}
+var orderByKey = map[string][]string{
+	"app": appOrder, "entities": entityOrder, "screens": screenOrder,
+	"body": blockOrder, "children": blockOrder, "fields": fieldOrder,
+	"relations": relationOrder, "indices": indexOrder, "nav": navOrder,
+	"items": navOrder, "access": accessOrder, "read_scope": readScopeOrder,
+	"filter": predicateOrder, "db": dbOrder, "auth": authOrder,
+	"admin": adminOrder, "endpoints": endpointOrder, "hints": hintOrder,
+	"actions": actionOrder, "seed": seedOrder,
+	"middleware": stubOrder, "plugins": stubOrder, "helpers": stubOrder,
 }
+
+func orderFor(key string) []string { return orderByKey[key] }

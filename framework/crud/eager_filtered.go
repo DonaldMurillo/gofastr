@@ -11,102 +11,107 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/filter"
 )
 
-// loadIncludeNode loads one include node's rows for the parent ids into
-// result, shaped as EagerLoad's.
 func loadIncludeNode(ctx context.Context, db DBExecutor, parentTable string, parentKey []string, node *IncludeNode, ids []string, result map[string]map[string]any, budget *includeBudget) error {
+	safeEntity, safeParentTable, err := validateIncludeNodeIdents(parentTable, parentKey, node)
+	if err != nil {
+		return err
+	}
 	rel := node.Relation
-
-	if node.Target == nil {
-		return fmt.Errorf("eager filtered: relation %q has no resolved target entity", rel.Name)
-	}
-
-	softDeleteFilter := ""
-	if node.Target.Config.Scope.SoftDelete {
-		softDeleteFilter = " AND deleted_at IS NULL"
-	}
-
-	safeEntity, err := query.SafeIdent(node.Target.GetTable())
-	if err != nil {
-		return fmt.Errorf("eager filtered: invalid target table %q: %w", node.Target.GetTable(), err)
-	}
-	safeParentTable, err := query.SafeIdent(parentTable)
-	if err != nil {
-		return fmt.Errorf("eager filtered: invalid parent table %q: %w", parentTable, err)
-	}
-	if rel.Type == entity.RelManyToMany && len(parentKey) != 1 {
-		return fmt.Errorf("eager filtered: relation %q: %w", rel.Name, entity.ErrCompositeKey)
-	}
-	for _, k := range parentKey {
-		if _, err := query.SafeIdent(k); err != nil {
-			return fmt.Errorf("eager filtered: invalid parent PK %q: %w", k, err)
-		}
-	}
-
-	for _, f := range node.Filters {
-		if _, err := query.SafeIdent(f.Field); err != nil {
-			return fmt.Errorf("eager filtered: invalid filter field %q: %w", f.Field, err)
-		}
-	}
-
-	served := servedColumns(node.Target)
-
 	targetKey := node.Target.KeyColumns()
 	if rel.Type == entity.RelManyToMany && len(targetKey) > 1 {
 		targetKey = targetKey[:1]
 	}
 	hookPred, hookArgs := hookScopeSubquery(safeEntity, safeEntity, targetKey, node.HookScopes)
 	scope := hookScope{sql: hookPred, args: hookArgs}
+	tr := newTargetRead(safeEntity, nil, node, scope, budget)
 
 	switch rel.Type {
 	case entity.RelHasOne, entity.RelHasMany:
-		safeFKs, err := relationFKs(rel)
-		if err != nil {
-			return fmt.Errorf("eager filtered: %w", err)
-		}
-		if len(safeFKs) != len(parentKey) {
-			shape := entity.ErrForeignKeyShape
-			if len(safeFKs) == 1 {
-				shape = entity.ErrCompositeKey
-			}
-			return fmt.Errorf("eager filtered: relation %q: %w: its parent is keyed on (%s)", rel.Name, shape, strings.Join(parentKey, ", "))
-		}
-		return loadHasManyFiltered(ctx, db, safeEntity, safeFKs, rel, node.Target, node.Filters, node.ReadScopes, scope, ids, result, softDeleteFilter, served, budget)
+		return loadIncludeHasMany(ctx, db, parentKey, rel, tr, ids, result)
 	case entity.RelManyToOne:
-		safeFKs, err := relationFKs(rel)
-		if err != nil {
-			return fmt.Errorf("eager filtered: %w", err)
-		}
-		safeTargetKey, err := query.SafeColumns(targetKey, "column")
-		if err != nil {
-			return fmt.Errorf("eager filtered: invalid target key: %w", err)
-		}
-		if len(safeTargetKey) != len(safeFKs) {
-			return fmt.Errorf("eager filtered: relation %q: %w: %s is keyed on (%s)", rel.Name, entity.ErrForeignKeyShape, node.Target.GetName(), strings.Join(safeTargetKey, ", "))
-		}
-		return loadBelongsToFiltered(ctx, db, safeParentTable, parentKey, safeEntity, safeFKs, safeTargetKey, rel, node.Target, node.Filters, node.ReadScopes, scope, ids, result, softDeleteFilter, served, budget)
+		return loadIncludeBelongsTo(ctx, db, safeParentTable, parentKey, targetKey, node, tr, ids, result)
 	case entity.RelManyToMany:
-		mtmSoftDelete := softDeleteFilter
-		if mtmSoftDelete != "" {
-			mtmSoftDelete = " AND " + query.QuoteKeyword(safeEntity) + ".deleted_at IS NULL"
-		}
-		targetPK, err := node.Target.KeyColumn()
-		if err != nil {
-			return err
-		}
-		if targetPK, err = query.SafeIdent(targetPK); err != nil {
-			return fmt.Errorf("eager filtered: invalid target key %q: %w", targetPK, err)
-		}
-		pivotKeys, err := validatePivotIdentifiers(rel)
-		if err != nil {
-			return fmt.Errorf("eager filtered: %w", err)
-		}
-		return loadManyToManyFiltered(ctx, db, safeEntity, targetPK, pivotKeys, node, scope, ids, result, mtmSoftDelete, served, budget)
+		return loadIncludeManyToMany(ctx, db, safeEntity, node, scope, ids, result, tr)
 	}
 	return nil
 }
 
-// servedCols maps each served column, case-folded, to its declared name; nil
-// serves every column.
+func validateIncludeNodeIdents(parentTable string, parentKey []string, node *IncludeNode) (string, string, error) {
+	rel := node.Relation
+	if node.Target == nil {
+		return "", "", fmt.Errorf("eager filtered: relation %q has no resolved target entity", rel.Name)
+	}
+	safeEntity, err := query.SafeIdent(node.Target.GetTable())
+	if err != nil {
+		return "", "", fmt.Errorf("eager filtered: invalid target table %q: %w", node.Target.GetTable(), err)
+	}
+	safeParentTable, err := query.SafeIdent(parentTable)
+	if err != nil {
+		return "", "", fmt.Errorf("eager filtered: invalid parent table %q: %w", parentTable, err)
+	}
+	if rel.Type == entity.RelManyToMany && len(parentKey) != 1 {
+		return "", "", fmt.Errorf("eager filtered: relation %q: %w", rel.Name, entity.ErrCompositeKey)
+	}
+	for _, k := range parentKey {
+		if _, err := query.SafeIdent(k); err != nil {
+			return "", "", fmt.Errorf("eager filtered: invalid parent PK %q: %w", k, err)
+		}
+	}
+	for _, f := range node.Filters {
+		if _, err := query.SafeIdent(f.Field); err != nil {
+			return "", "", fmt.Errorf("eager filtered: invalid filter field %q: %w", f.Field, err)
+		}
+	}
+	return safeEntity, safeParentTable, nil
+}
+
+func loadIncludeHasMany(ctx context.Context, db DBExecutor, parentKey []string, rel entity.Relation, tr targetRead, ids []string, result map[string]map[string]any) error {
+	safeFKs, err := relationFKs(rel)
+	if err != nil {
+		return fmt.Errorf("eager filtered: %w", err)
+	}
+	if len(safeFKs) != len(parentKey) {
+		shape := entity.ErrForeignKeyShape
+		if len(safeFKs) == 1 {
+			shape = entity.ErrCompositeKey
+		}
+		return fmt.Errorf("eager filtered: relation %q: %w: its parent is keyed on (%s)", rel.Name, shape, strings.Join(parentKey, ", "))
+	}
+	tr.key = safeFKs
+	return tr.loadHasMany(ctx, db, rel, ids, result)
+}
+
+func loadIncludeBelongsTo(ctx context.Context, db DBExecutor, safeParentTable string, parentKey, targetKey []string, node *IncludeNode, tr targetRead, ids []string, result map[string]map[string]any) error {
+	safeFKs, err := relationFKs(node.Relation)
+	if err != nil {
+		return fmt.Errorf("eager filtered: %w", err)
+	}
+	safeTargetKey, err := query.SafeColumns(targetKey, "column")
+	if err != nil {
+		return fmt.Errorf("eager filtered: invalid target key: %w", err)
+	}
+	if len(safeTargetKey) != len(safeFKs) {
+		return fmt.Errorf("eager filtered: relation %q: %w: %s is keyed on (%s)", node.Relation.Name, entity.ErrForeignKeyShape, node.Target.GetName(), strings.Join(safeTargetKey, ", "))
+	}
+	tr.key = safeTargetKey
+	return tr.loadBelongsTo(ctx, db, safeParentTable, parentKey, safeFKs, node.Relation, ids, result)
+}
+
+func loadIncludeManyToMany(ctx context.Context, db DBExecutor, safeEntity string, node *IncludeNode, scope hookScope, ids []string, result map[string]map[string]any, tr targetRead) error {
+	targetPK, err := node.Target.KeyColumn()
+	if err != nil {
+		return err
+	}
+	if targetPK, err = query.SafeIdent(targetPK); err != nil {
+		return fmt.Errorf("eager filtered: invalid target key %q: %w", targetPK, err)
+	}
+	pivotKeys, err := validatePivotIdentifiers(node.Relation)
+	if err != nil {
+		return fmt.Errorf("eager filtered: %w", err)
+	}
+	return loadManyToManyFiltered(ctx, db, safeEntity, targetPK, pivotKeys, node, scope, ids, result, tr.mtmSoftDelete(), tr.served, tr.budget)
+}
+
 type servedCols map[string]string
 
 func (s servedCols) set(row map[string]any, c string, v any) {
@@ -119,7 +124,6 @@ func (s servedCols) set(row map[string]any, c string, v any) {
 	}
 }
 
-// foldIdent lowercases ASCII letters, as Postgres folds an unquoted name.
 func foldIdent(s string) string {
 	b := []byte(s)
 	for i, c := range b {
@@ -146,8 +150,6 @@ func servedColumns(target *entity.Entity) servedCols {
 	return set
 }
 
-// hookScope is a Before-hook predicate numbered from $1; a loader renders it
-// first and numbers its own placeholders from next.
 type hookScope struct {
 	sql  string
 	args []any
@@ -164,8 +166,6 @@ func (h hookScope) and(where string) string {
 
 const hookScopeShell = "SELECT 1 FROM t WHERE "
 
-// also is h AND o as one scope numbered from $1, renumbered by the query
-// builder.
 func (h hookScope) also(o hookScope) hookScope {
 	if o.sql == "" {
 		return h
@@ -181,7 +181,6 @@ func (h hookScope) also(o hookScope) hookScope {
 	return hookScope{sql: where, args: args}
 }
 
-// targetRead reads a relation target's rows by key, filtered and scoped.
 type targetRead struct {
 	table               string
 	key                 []string
@@ -193,7 +192,25 @@ type targetRead struct {
 	budget              *includeBudget
 }
 
-// each calls add with every row whose key is one of ids, and that key.
+func newTargetRead(table string, key []string, node *IncludeNode, scope hookScope, budget *includeBudget) targetRead {
+	sd := ""
+	if node.Target != nil && node.Target.Config.Scope.SoftDelete {
+		sd = " AND deleted_at IS NULL"
+	}
+	return targetRead{
+		table: table, key: key, target: node.Target,
+		filters: node.Filters, readScopes: node.ReadScopes, scope: scope,
+		softDeleteFilter: sd, served: servedColumns(node.Target), budget: budget,
+	}
+}
+
+func (tr targetRead) mtmSoftDelete() string {
+	if tr.softDeleteFilter == "" {
+		return ""
+	}
+	return " AND " + query.QuoteKeyword(tr.table) + ".deleted_at IS NULL"
+}
+
 func (tr targetRead) each(ctx context.Context, db DBExecutor, ids []string, add func(key string, row map[string]any)) error {
 	return eachKeyChunk(ids, len(tr.key), func(ids []string) error {
 		q, args, ok, err := tr.statement(ids)
@@ -222,8 +239,7 @@ func (tr targetRead) statement(ids []string) (string, []any, bool, error) {
 	}
 	q := fmt.Sprintf("SELECT * FROM %s WHERE %s%s%s%s",
 		query.QuoteKeyword(tr.table), tr.scope.and(where), extra, readClause, tr.softDeleteFilter)
-	args = append(args, extraArgs...)
-	return q, append(args, readArgs...), true, nil
+	return q, append(append(args, extraArgs...), readArgs...), true, nil
 }
 
 func (tr targetRead) scan(rows *sql.Rows, add func(key string, row map[string]any)) error {
@@ -255,28 +271,26 @@ func (tr targetRead) scan(rows *sql.Rows, add func(key string, row map[string]an
 	return rows.Err()
 }
 
-func loadHasManyFiltered(ctx context.Context, db DBExecutor, safeEntity string, safeFKs []string, rel entity.Relation, target *entity.Entity, filters, readScopes []filter.ParsedFilter, scope hookScope, ids []string, result map[string]map[string]any, softDeleteFilter string, served servedCols, budget *includeBudget) error {
-	children := targetRead{table: safeEntity, key: safeFKs, target: target, filters: filters, readScopes: readScopes, scope: scope, softDeleteFilter: softDeleteFilter, served: served, budget: budget}
-	return children.each(ctx, db, ids, func(parentID string, row map[string]any) {
+func (tr targetRead) loadHasMany(ctx context.Context, db DBExecutor, rel entity.Relation, ids []string, result map[string]map[string]any) error {
+	return tr.each(ctx, db, ids, func(parentID string, row map[string]any) {
 		attachChildRow(rel, parentID, row, result)
 	})
 }
 
-func loadBelongsToFiltered(ctx context.Context, db DBExecutor, parentTable string, parentKey []string, safeEntity string, safeFKs, targetKey []string, rel entity.Relation, target *entity.Entity, filters, readScopes []filter.ParsedFilter, scope hookScope, ids []string, result map[string]map[string]any, softDeleteFilter string, served servedCols, budget *includeBudget) error {
+func (tr targetRead) loadBelongsTo(ctx context.Context, db DBExecutor, parentTable string, parentKey, safeFKs []string, rel entity.Relation, ids []string, result map[string]map[string]any) error {
 	sourceToFK, fks, err := belongsToFKs(ctx, db, parentTable, parentKey, safeFKs, ids)
 	if err != nil {
 		return err
 	}
 	targetByID := map[string]map[string]any{}
-	targets := targetRead{table: safeEntity, key: targetKey, target: target, filters: filters, readScopes: readScopes, scope: scope, softDeleteFilter: softDeleteFilter, served: served, budget: budget}
-	err = targets.each(ctx, db, fks, func(id string, row map[string]any) { targetByID[id] = row })
-	if err != nil {
+	if err := tr.each(ctx, db, fks, func(id string, row map[string]any) { targetByID[id] = row }); err != nil {
 		return err
 	}
 	for srcID, fk := range sourceToFK {
-		tgt, found := targetByID[fk]
-		if entry, ok := result[srcID]; ok && found {
-			entry[rel.Name] = tgt
+		if tgt, found := targetByID[fk]; found {
+			if entry, ok := result[srcID]; ok {
+				entry[rel.Name] = tgt
+			}
 		}
 	}
 	return nil
@@ -312,7 +326,6 @@ func loadManyToManyFiltered(ctx context.Context, db DBExecutor, safeEntity, targ
 
 func loadLinkedRows(ctx context.Context, db DBExecutor, safeEntity, targetPK string, pivotKeys pivotIdentifiers, node *IncludeNode, scope hookScope, ids []string, result map[string]map[string]any, softDeleteFilter string, served servedCols, budget *includeBudget) error {
 	rel := node.Relation
-	target, filters, readScopes := node.Target, node.Filters, node.ReadScopes
 	placeholders := make([]string, len(ids))
 	args := make([]any, 0, len(scope.args)+len(ids))
 	args = append(args, scope.args...)
@@ -320,31 +333,18 @@ func loadLinkedRows(ctx context.Context, db DBExecutor, safeEntity, targetPK str
 		placeholders[i] = fmt.Sprintf("$%d", len(args)+1)
 		args = append(args, id)
 	}
-
-	extra, extraArgs := filterClauseQualified(filters, safeEntity, len(args)+1)
-	readClause, readArgs := renderReadScope(readScopes, safeEntity, len(args)+len(extraArgs)+1)
+	extra, extraArgs := filterClauseQualified(node.Filters, safeEntity, len(args)+1)
+	readClause, readArgs := renderReadScope(node.ReadScopes, safeEntity, len(args)+len(extraArgs)+1)
 	if readClause != "" {
 		readClause = " AND " + readClause
 	}
 	pivotWhere, pivotArgs := pivotClause(node.Pivot, node.PivotScopes, pivotKeys.through, len(args)+len(extraArgs)+len(readArgs)+1)
-	q := fmt.Sprintf(
-		"SELECT %s.*, %s.%s AS __parent_id FROM %s JOIN %s ON %s.%s = %s.%s WHERE %s%s.%s IN (%s)%s%s%s%s",
-		query.QuoteKeyword(safeEntity),
-		query.QuoteKeyword(pivotKeys.through), query.QuoteKeyword(pivotKeys.localKey),
-		query.QuoteKeyword(safeEntity), query.QuoteKeyword(pivotKeys.through),
-		query.QuoteKeyword(safeEntity), query.QuoteKeyword(targetPK), query.QuoteKeyword(pivotKeys.through), query.QuoteKeyword(pivotKeys.foreignKeyTarget),
-		scope.and(""), query.QuoteKeyword(pivotKeys.through), query.QuoteKeyword(pivotKeys.localKey),
-		strings.Join(placeholders, ", "),
-		extra,
-		readClause,
-		pivotWhere,
-		softDeleteFilter,
-	)
-	args = append(args, extraArgs...)
-	args = append(args, readArgs...)
-	args = append(args, pivotArgs...)
-
-	rows, err := db.QueryContext(ctx, q, args...)
+	qEntity, qThrough := query.QuoteKeyword(safeEntity), query.QuoteKeyword(pivotKeys.through)
+	qLocal, qFKTarget := query.QuoteKeyword(pivotKeys.localKey), query.QuoteKeyword(pivotKeys.foreignKeyTarget)
+	q := fmt.Sprintf("SELECT %s.*, %s.%s AS __parent_id FROM %s JOIN %s ON %s.%s = %s.%s WHERE %s%s.%s IN (%s)%s%s%s%s",
+		qEntity, qThrough, qLocal, qEntity, qThrough, qEntity, query.QuoteKeyword(targetPK), qThrough, qFKTarget,
+		scope.and(""), qThrough, qLocal, strings.Join(placeholders, ", "), extra, readClause, pivotWhere, softDeleteFilter)
+	rows, err := db.QueryContext(ctx, q, append(append(append(args, extraArgs...), readArgs...), pivotArgs...)...)
 	if err != nil {
 		return err
 	}
@@ -353,9 +353,8 @@ func loadLinkedRows(ctx context.Context, db DBExecutor, safeEntity, targetPK str
 	if err != nil {
 		return err
 	}
-	// The pivot key follows target.*. A target may itself declare __parent_id.
 	targetCols := cols[:len(cols)-1]
-	boolCols := databaseBoolColumnsForEntity(rows, len(targetCols), entityFieldsOf(target), targetCols)
+	boolCols := databaseBoolColumnsForEntity(rows, len(targetCols), entityFieldsOf(node.Target), targetCols)
 	vals := make([]any, len(targetCols))
 	ptrs := make([]any, len(cols))
 	for i := range vals {
@@ -379,13 +378,10 @@ func loadLinkedRows(ctx context.Context, db DBExecutor, safeEntity, targetPK str
 	return rows.Err()
 }
 
-// filterClause renders filters as " AND col OP $N ...", numbered from
-// startIdx, with a run of same-list IN values as one IN list.
 func filterClause(filters []filter.ParsedFilter, startIdx int) (string, []any) {
 	return renderFilterClause(filters, "", startIdx)
 }
 
-// filterClauseQualified is filterClause with each column qualified by table.
 func filterClauseQualified(filters []filter.ParsedFilter, table string, startIdx int) (string, []any) {
 	return renderFilterClause(filters, table, startIdx)
 }

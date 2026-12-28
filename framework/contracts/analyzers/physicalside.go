@@ -18,6 +18,8 @@ var (
 	reFourValue      = regexp.MustCompile(`^(?:margin|padding|inset|scroll-margin|scroll-padding|border-width|border-style|border-color)$`)
 	reDirOverride    = regexp.MustCompile(`:dir\((?:rtl|ltr)\)`)
 	reBackgroundPos  = regexp.MustCompile(`(?i)background-position`)
+	inlineSideMap    = map[string]string{"left": "start", "right": "end"}
+	blockSideMap     = map[string]string{"top": "start", "bottom": "end"}
 )
 
 func cssTokens(v string) []string {
@@ -49,15 +51,27 @@ func cssTokens(v string) []string {
 
 func physicalSide(prop, value string, bgMirrored bool) (lit, want string, ok bool) {
 	v := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(value), "!important"))
+	if lit, want, ok = physicalDirectProp(prop, v, bgMirrored); ok {
+		return lit, want, true
+	}
+	if m := rePhysicalEdge.FindStringSubmatch(prop); m != nil {
+		return prop, m[1] + "-inline-" + inlineSideMap[m[2]] + m[3], true
+	}
+	if m := rePhysicalCorner.FindStringSubmatch(prop); m != nil {
+		return prop, "border-" + blockSideMap[m[1]] + "-" + inlineSideMap[m[2]] + "-radius", true
+	}
+	return physicalShorthandProp(prop, v)
+}
+
+func physicalDirectProp(prop, v string, bgMirrored bool) (string, string, bool) {
 	switch prop {
 	case "left", "right":
 		if v == "50%" || v == "auto" || strings.HasPrefix(v, "=") || !strings.ContainsAny(v, "0123456789({") {
 			return "", "", false
 		}
-		side := map[string]string{"left": "start", "right": "end"}[prop]
-		return prop, "inset-inline-" + side, true
+		return prop, "inset-inline-" + inlineSideMap[prop], true
 	case "text-align", "float", "clear":
-		side := map[string]string{"left": "start", "right": "end"}[v]
+		side := inlineSideMap[v]
 		if side == "" {
 			return "", "", false
 		}
@@ -71,15 +85,10 @@ func physicalSide(prop, value string, bgMirrored bool) (lit, want string, ok boo
 		}
 		return prop + ": " + v, "a `:dir(rtl)` rule that mirrors it", true
 	}
-	if m := rePhysicalEdge.FindStringSubmatch(prop); m != nil {
-		side := map[string]string{"left": "start", "right": "end"}[m[2]]
-		return prop, m[1] + "-inline-" + side + m[3], true
-	}
-	if m := rePhysicalCorner.FindStringSubmatch(prop); m != nil {
-		block := map[string]string{"top": "start", "bottom": "end"}[m[1]]
-		inline := map[string]string{"left": "start", "right": "end"}[m[2]]
-		return prop, "border-" + block + "-" + inline + "-radius", true
-	}
+	return "", "", false
+}
+
+func physicalShorthandProp(prop, v string) (string, string, bool) {
 	if reFourValue.MatchString(prop) {
 		if t := cssTokens(v); len(t) == 4 && t[1] != t[3] {
 			return prop + ": " + v, prop + "-block and " + prop + "-inline", true
@@ -114,100 +123,122 @@ func checkGoPhysicalSides(p *contracts.Pass, rel string, body []byte, lines []st
 	var literalStarts []int
 	var previousEnd int
 	for node := range ast.Preorder(file) {
-		if lit, ok := node.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-			start, end := positions.Offset(lit.Pos()), positions.Offset(lit.End())
-			text := stripComments(string(body[start:end]))
-			for i := start; i < end; i++ {
-				css[i] = ' '
-			}
-			if previousEnd == 0 || strings.TrimSpace(stripComments(string(body[previousEnd:start]))) != "+" {
-				literalStarts = append(literalStarts, start)
-			}
-			copy(css[start+1:], text[1:len(text)-1])
-			previousEnd = end
+		lit, ok := node.(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			continue
 		}
+		start, end := positions.Offset(lit.Pos()), positions.Offset(lit.End())
+		text := stripComments(string(body[start:end]))
+		for i := start; i < end; i++ {
+			css[i] = ' '
+		}
+		if previousEnd == 0 || strings.TrimSpace(stripComments(string(body[previousEnd:start]))) != "+" {
+			literalStarts = append(literalStarts, start)
+		}
+		copy(css[start+1:], text[1:len(text)-1])
+		previousEnd = end
 	}
 	return scanPhysicalSides(rel, string(css), lines, physicalBuilderPairs(file, positions), literalStarts)
 }
 
-func physicalBuilderPairs(file *ast.File, positions *token.File) map[int][]cssDeclaration {
-	type builderCall struct {
+type (
+	physBuilderCall struct {
 		scope ast.Node
 		list  ast.Node
 		call  *ast.CallExpr
 		recv  ast.Expr
 		first int
 	}
-	type receiver struct {
+	physReceiver struct {
 		scope ast.Node
 		name  string
 	}
-	type ruleCall struct {
+	physRuleCall struct {
 		end  token.Pos
 		list ast.Node
 		dir  bool
 	}
-	ruleReceivers := make(map[receiver][]ruleCall)
-	var calls []builderCall
+)
+
+func physicalBuilderPairs(file *ast.File, positions *token.File) map[int][]cssDeclaration {
+	ruleReceivers, calls := collectBuilderCalls(file)
+	pairs := make(map[int][]cssDeclaration)
+	for _, candidate := range calls {
+		inDir, ok := resolveBuilderDir(candidate, ruleReceivers)
+		if !ok || inDir {
+			continue
+		}
+		recordBuilderPairArgs(candidate, positions, pairs)
+	}
+	return pairs
+}
+
+func collectBuilderCalls(file *ast.File) (map[physReceiver][]physRuleCall, []physBuilderCall) {
+	ruleReceivers := make(map[physReceiver][]physRuleCall)
+	var calls []physBuilderCall
 	ast.PreorderStack(file, nil, func(node ast.Node, stack []ast.Node) bool {
 		recv, method, call, ok := selectorCall(node)
 		if !ok {
 			return true
 		}
 		scope := cssBuilderScope(file, stack)
-		var first int
 		switch method {
 		case "Rule":
 			if id, ok := recv.(*ast.Ident); ok {
-				key := receiver{scope, id.Name}
-				list := builderStatementList(call, stack)
-				ruleReceivers[key] = append(ruleReceivers[key], ruleCall{call.End(), list, dirSelectorArg(call, false)})
+				key := physReceiver{scope, id.Name}
+				ruleReceivers[key] = append(ruleReceivers[key], physRuleCall{call.End(), builderStatementList(call, stack), dirSelectorArg(call, false)})
 			}
-			return true
 		case "Set":
+			calls = append(calls, physBuilderCall{scope, builderStatementList(call, stack), call, recv, 0})
 		case "Pseudo", "Child":
-			first = 1
-		default:
-			return true
+			calls = append(calls, physBuilderCall{scope, builderStatementList(call, stack), call, recv, 1})
 		}
-		calls = append(calls, builderCall{scope, builderStatementList(call, stack), call, recv, first})
 		return true
 	})
-	pairs := make(map[int][]cssDeclaration)
-	for _, candidate := range calls {
-		inDir, chained := styleRuleChain(candidate.recv)
-		if id, isIdent := candidate.recv.(*ast.Ident); isIdent && !chained {
-			rules, known := ruleReceivers[receiver{candidate.scope, id.Name}]
-			if !known {
-				continue
-			}
-			var latest token.Pos
-			for _, rule := range rules {
-				if rule.end <= candidate.call.Pos() && rule.end > latest {
-					latest = rule.end
-					inDir = rule.dir && rule.list != nil && rule.list == candidate.list
-				}
-			}
-		} else if !chained {
-			continue
+	return ruleReceivers, calls
+}
+
+func resolveBuilderDir(candidate physBuilderCall, ruleReceivers map[physReceiver][]physRuleCall) (inDir, ok bool) {
+	inDir, chained := styleRuleChain(candidate.recv)
+	if !chained {
+		id, isIdent := candidate.recv.(*ast.Ident)
+		if !isIdent {
+			return false, false
 		}
-		if candidate.first == 1 {
-			inDir = dirSelectorArg(candidate.call, inDir)
+		rules, known := ruleReceivers[physReceiver{candidate.scope, id.Name}]
+		if !known {
+			return false, false
 		}
-		if inDir {
-			continue
-		}
-		args := candidate.call.Args
-		for i := candidate.first; i+1 < len(args); i += 2 {
-			name, nameOK := stringLit(args[i])
-			value, valueOK := stringLit(args[i+1])
-			if nameOK && valueOK {
-				line := positions.PositionFor(args[i].Pos(), false).Line
-				pairs[line] = append(pairs[line], cssDeclaration{property: strings.ToLower(name), value: value})
-			}
+		inDir = latestRuleDir(candidate, rules)
+	}
+	if candidate.first == 1 {
+		inDir = dirSelectorArg(candidate.call, inDir)
+	}
+	return inDir, true
+}
+
+func latestRuleDir(candidate physBuilderCall, rules []physRuleCall) bool {
+	var latest token.Pos
+	inDir := false
+	for _, rule := range rules {
+		if rule.end <= candidate.call.Pos() && rule.end > latest {
+			latest = rule.end
+			inDir = rule.dir && rule.list != nil && rule.list == candidate.list
 		}
 	}
-	return pairs
+	return inDir
+}
+
+func recordBuilderPairArgs(candidate physBuilderCall, positions *token.File, pairs map[int][]cssDeclaration) {
+	args := candidate.call.Args
+	for i := candidate.first; i+1 < len(args); i += 2 {
+		name, nameOK := stringLit(args[i])
+		value, valueOK := stringLit(args[i+1])
+		if nameOK && valueOK {
+			line := positions.PositionFor(args[i].Pos(), false).Line
+			pairs[line] = append(pairs[line], cssDeclaration{property: strings.ToLower(name), value: value})
+		}
+	}
 }
 
 func builderStatementList(call *ast.CallExpr, stack []ast.Node) ast.Node {
@@ -248,15 +279,22 @@ func dirSelectorArg(call *ast.CallExpr, inherited bool) bool {
 	return selectorsHaveDir(ownstyle.Tokenize(selector), inherited, false)
 }
 
+func isDirTokenAt(tokens []ownstyle.Token, i int, rtlOnly bool) bool {
+	if i == 0 || i+2 >= len(tokens) || tokens[i].Text != "dir(" {
+		return false
+	}
+	if tokens[i-1].Type != ownstyle.TokenColon || tokens[i-1].End != tokens[i].Start || tokens[i+2].Type != ownstyle.TokenCloseParen {
+		return false
+	}
+	return tokens[i+1].Text == "rtl" || !rtlOnly && tokens[i+1].Text == "ltr"
+}
+
 func selectorsHaveDir(tokens []ownstyle.Token, inherited, rtlOnly bool) bool {
 	depth, directional := 0, inherited
 	for i, t := range tokens {
 		switch t.Type {
 		case ownstyle.TokenFunction, ownstyle.TokenOpenParen, ownstyle.TokenOpenSquare:
-			if depth == 0 && t.Text == "dir(" && i > 0 && i+2 < len(tokens) &&
-				tokens[i-1].Type == ownstyle.TokenColon && tokens[i-1].End == t.Start &&
-				(tokens[i+1].Text == "rtl" || !rtlOnly && tokens[i+1].Text == "ltr") &&
-				tokens[i+2].Type == ownstyle.TokenCloseParen {
+			if depth == 0 && isDirTokenAt(tokens, i, rtlOnly) {
 				directional = true
 			}
 			depth++
@@ -306,15 +344,7 @@ func cssBuilderScope(file *ast.File, stack []ast.Node) ast.Node {
 func scanPhysicalSides(rel, css string, lines []string, pairs map[int][]cssDeclaration, literalStarts []int) []contracts.Diagnostic {
 	var out []contracts.Diagnostic
 	directions := cssDirections(css, literalStarts)
-	bgMirrored := false
-	if directions != nil {
-		for _, match := range reBackgroundPos.FindAllStringIndex(css, -1) {
-			if directions[match[0]]&rtlScope != 0 {
-				bgMirrored = true
-				break
-			}
-		}
-	}
+	bgMirrored := hasMirroredBackgroundPos(css, directions)
 	offset := 0
 	for i, line := range strings.Split(css, "\n") {
 		var inDir []cssDirection
@@ -329,24 +359,31 @@ func scanPhysicalSides(rel, css string, lines []string, pairs map[int][]cssDecla
 	return out
 }
 
+func hasMirroredBackgroundPos(css string, directions []cssDirection) bool {
+	if directions == nil {
+		return false
+	}
+	for _, match := range reBackgroundPos.FindAllStringIndex(css, -1) {
+		if directions[match[0]]&rtlScope != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func checkPhysicalSides(rel string, lineNo int, decls []cssDeclaration, orig string, bgMirrored bool, inDir []cssDirection) []contracts.Diagnostic {
 	var out []contracts.Diagnostic
 	for _, decl := range decls {
 		if decl.offset < len(inDir) && inDir[decl.offset]&dirScope != 0 {
 			continue
 		}
-		lit, want, ok := physicalSide(decl.property, decl.value, bgMirrored)
-		if !ok {
-			continue
+		if lit, want, ok := physicalSide(decl.property, decl.value, bgMirrored); ok {
+			out = append(out, contracts.Diagnostic{
+				RuleID: contracts.RulePhysicalSide, File: rel, Line: lineNo,
+				Message: fmt.Sprintf("%s pins a physical side, which stays put under <html dir=\"rtl\">; write %s so the kit mirrors for right-to-left readers", lit, want),
+				Snippet: strings.TrimSpace(orig),
+			})
 		}
-		out = append(out, contracts.Diagnostic{
-			RuleID: contracts.RulePhysicalSide,
-			File:   rel,
-			Line:   lineNo,
-			Message: fmt.Sprintf("%s pins a physical side, which stays put under <html dir=\"rtl\">; write %s so the kit mirrors for right-to-left readers",
-				lit, want),
-			Snippet: strings.TrimSpace(orig),
-		})
 	}
 	return out
 }
@@ -372,6 +409,25 @@ func cssDirections(css string, literalStarts []int) []cssDirection {
 	return directions
 }
 
+func enterCSSDirScope(parent cssDirection, selector []ownstyle.Token) cssDirection {
+	scope := parent
+	if scope&dirScope == 0 && selectorsHaveDir(selector, false, false) {
+		scope |= dirScope
+	}
+	if scope&rtlScope == 0 && selectorsHaveDir(selector, false, true) {
+		scope |= rtlScope
+	}
+	return scope
+}
+
+func fillDirections(directions []cssDirection, start, end int, scope cssDirection) {
+	if scope != 0 {
+		for i := start; i < end; i++ {
+			directions[i] = scope
+		}
+	}
+}
+
 func markCSSDirections(css string, directions []cssDirection) {
 	if !reDirOverride.MatchString(css) {
 		return
@@ -381,15 +437,8 @@ func markCSSDirections(css string, directions []cssDirection) {
 	tokens := ownstyle.Tokenize(withoutBOM)
 	scopes := []cssDirection{0}
 	start, selectorStart, depth := 0, 0, 0
-	fill := func(end int) {
-		if scope := scopes[len(scopes)-1]; scope != 0 {
-			for i := start; i < end; i++ {
-				directions[i] = scope
-			}
-		}
-	}
-	for i, token := range tokens {
-		switch token.Type {
+	for i, tok := range tokens {
+		switch tok.Type {
 		case ownstyle.TokenFunction, ownstyle.TokenOpenParen, ownstyle.TokenOpenSquare:
 			depth++
 		case ownstyle.TokenCloseParen, ownstyle.TokenCloseSquare:
@@ -402,22 +451,14 @@ func markCSSDirections(css string, directions []cssDirection) {
 			if depth != 0 {
 				continue
 			}
-			fill(token.Start)
-			if token.Type == ownstyle.TokenOpenCurly {
-				scope := scopes[len(scopes)-1]
-				selector := tokens[selectorStart:i]
-				if scope&dirScope == 0 && selectorsHaveDir(selector, false, false) {
-					scope |= dirScope
-				}
-				if scope&rtlScope == 0 && selectorsHaveDir(selector, false, true) {
-					scope |= rtlScope
-				}
-				scopes = append(scopes, scope)
+			fillDirections(directions, start, tok.Start, scopes[len(scopes)-1])
+			if tok.Type == ownstyle.TokenOpenCurly {
+				scopes = append(scopes, enterCSSDirScope(scopes[len(scopes)-1], tokens[selectorStart:i]))
 			} else if len(scopes) > 1 {
 				scopes = scopes[:len(scopes)-1]
 			}
-			start, selectorStart = token.End, i+1
+			start, selectorStart = tok.End, i+1
 		}
 	}
-	fill(len(directions))
+	fillDirections(directions, start, len(directions), scopes[len(scopes)-1])
 }

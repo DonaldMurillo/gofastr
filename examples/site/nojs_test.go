@@ -20,10 +20,8 @@ type nojsPageResult struct {
 // links and the forms.
 func TestNoJS_AllPagesWork(t *testing.T) {
 	chromedptest.Parallel(t)
-	if testing.Short() {
-		t.Skip("no-JS e2e: -short")
-	}
-	base := startE2EServer(t)
+	skipShort(t)
+	base := siteE2EServer(t)
 	pages := axePages(t)
 	if len(pages) == 0 {
 		t.Fatal("no pages discovered — no-JS gate is misconfigured")

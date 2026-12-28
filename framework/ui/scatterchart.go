@@ -9,9 +9,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -67,10 +64,50 @@ const (
 	scatterCharW      = 7.0
 )
 
+type scatterLayout struct {
+	w, h                       int
+	xTicks, yTicks             []float64
+	xStep                      float64
+	yText                      []string
+	plotL, plotR, plotT, plotB float64
+	xLo, xHi, yLo, yHi         float64
+	slots                      []chartLegendSlot
+	lines                      int
+}
+
+func (l scatterLayout) px(x float64) float64 {
+	return l.plotL + (x/2-l.xLo/2)/(l.xHi/2-l.xLo/2)*(l.plotR-l.plotL)
+}
+
+func (l scatterLayout) py(y float64) float64 {
+	return l.plotB - (y/2-l.yLo/2)/(l.yHi/2-l.yLo/2)*(l.plotB-l.plotT)
+}
+
 // ScatterChart renders points on two numeric axes, both always drawn.
 func ScatterChart(cfg ScatterChartConfig) render.HTML {
-	xs, ys := []float64{}, []float64{}
-	for _, s := range cfg.Series {
+	xs, ys := scatterData(cfg.Series)
+	if len(xs) == 0 {
+		return chartEmpty(cfg.Ctx, cfg.ID, cfg.LabelledBy, cfg.Class, "", cfg.ExtraAttrs)
+	}
+	lay := computeScatterLayout(cfg, xs, ys)
+
+	var sb strings.Builder
+	chartRoot{
+		w: lay.w, h: lay.h, class: cls("fui-scatter-chart", cfg.Class),
+		id: cfg.ID, labelledBy: cfg.LabelledBy, comp: "ui-scatter-chart",
+		extra: html.SafeExtraAttrs(cfg.ExtraAttrs, chartRootKeys...),
+	}.write(&sb)
+	writeScatterAxes(&sb, cfg, lay)
+	tones := writeScatterPoints(&sb, cfg, lay)
+	if cfg.ShowLegend {
+		writeScatterLegend(&sb, cfg, lay, tones)
+	}
+	sb.WriteString(`</svg>`)
+	return scatterChartStyle.WrapHTML(render.HTML(sb.String()))
+}
+
+func scatterData(series []ScatterSeries) (xs, ys []float64) {
+	for _, s := range series {
 		if s.Name == "" {
 			panic("ui: ScatterChart Series.Name required")
 		}
@@ -80,16 +117,11 @@ func ScatterChart(cfg ScatterChartConfig) render.HTML {
 			}
 		}
 	}
-	if len(xs) == 0 {
-		return chartEmpty(cfg.Ctx, cfg.ID, cfg.LabelledBy, cfg.Class, "", cfg.ExtraAttrs)
-	}
-	w, h := cfg.Width, cfg.Height
-	if w <= 0 {
-		w = 360
-	}
-	if h <= 0 {
-		h = 220
-	}
+	return xs, ys
+}
+
+func computeScatterLayout(cfg ScatterChartConfig, xs, ys []float64) scatterLayout {
+	w, h := defaultSize(cfg.Width, 360), defaultSize(cfg.Height, 220)
 	xTicks, xStep := axisTicks(xs)
 	yTicks, yStep := axisTicks(ys)
 	yText := make([]string, len(yTicks))
@@ -105,125 +137,85 @@ func ScatterChart(cfg ScatterChartConfig) render.HTML {
 	if cfg.XLabel != "" {
 		bottom += scatterTitle
 	}
-	type legendSlot struct {
-		x    float64
-		line int
-	}
-	slots := make([]legendSlot, len(cfg.Series))
+	var slots []chartLegendSlot
 	lines := 0
 	if cfg.ShowLegend {
-		x := left
+		names := make([]string, len(cfg.Series))
 		for i, s := range cfg.Series {
-			ew := 12 + float64(utf8.RuneCountInString(s.Name))*scatterCharW
-			if x > left && x+ew > float64(w)-scatterRight {
-				lines, x = lines+1, left
-			}
-			slots[i] = legendSlot{x, lines}
-			x += ew + 12
+			names[i] = s.Name
 		}
-		lines++
+		slots, lines = wrapLegendSlots(names, left, float64(w)-scatterRight, scatterCharW, 12, 12)
 		bottom += scatterLegend + float64(lines-1)*scatterLegendLine
 	}
-	plotL, plotR := left, float64(w)-scatterRight
-	plotT, plotB := scatterTop, float64(h)-bottom
-	if plotR-plotL < 8 {
-		plotR = plotL + 8
+	plotL, plotR := left, max(float64(w)-scatterRight, left+8)
+	plotT, plotB := scatterTop, max(float64(h)-bottom, scatterTop+8)
+	return scatterLayout{
+		w: w, h: h, xTicks: xTicks, yTicks: yTicks, xStep: xStep, yText: yText,
+		plotL: plotL, plotR: plotR, plotT: plotT, plotB: plotB,
+		xLo: xTicks[0], xHi: xTicks[len(xTicks)-1], yLo: yTicks[0], yHi: yTicks[len(yTicks)-1],
+		slots: slots, lines: lines,
 	}
-	if plotB-plotT < 8 {
-		plotB = plotT + 8
-	}
-	xLo, xHi := xTicks[0], xTicks[len(xTicks)-1]
-	yLo, yHi := yTicks[0], yTicks[len(yTicks)-1]
-	px := func(x float64) float64 { return plotL + (x/2-xLo/2)/(xHi/2-xLo/2)*(plotR-plotL) }
-	py := func(y float64) float64 { return plotB - (y/2-yLo/2)/(yHi/2-yLo/2)*(plotB-plotT) }
+}
 
-	cls := "fui-scatter-chart"
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
+func writeScatterAxes(sb *strings.Builder, cfg ScatterChartConfig, lay scatterLayout) {
+	for i, t := range lay.yTicks {
+		y := lay.py(t)
+		writeChartLine(sb, lay.plotL, y, lay.plotR, y, "fui-scatter-chart__grid")
+		writeChartText(sb, lay.plotL-5, y+3, "end", "fui-scatter-chart__tick", lay.yText[i])
 	}
-	var sb strings.Builder
-	chartRoot{w: w, h: h, class: cls, id: cfg.ID, labelledBy: cfg.LabelledBy, comp: "ui-scatter-chart", extra: html.SafeExtraAttrs(cfg.ExtraAttrs, chartRootKeys...)}.write(&sb)
-
-	line := func(x1, y1, x2, y2 float64, class string) {
-		openChartShape(&sb, "line", svgNum{"x1", x1}, svgNum{"y1", y1}, svgNum{"x2", x2}, svgNum{"y2", y2})
-		sb.WriteString(` class="`)
-		sb.WriteString(class)
-		sb.WriteString(`" data-cui-internal=""/>`)
-	}
-	text := func(x, y float64, anchor, class, body string) {
-		writeChartText(&sb, x, y, anchor, class, body)
-	}
-	for i, t := range yTicks {
-		y := py(t)
-		line(plotL, y, plotR, y, "fui-scatter-chart__grid")
-		text(plotL-5, y+3, "end", "fui-scatter-chart__tick", yText[i])
-	}
-	for i, t := range xTicks {
-		x := px(t)
-		line(x, plotT, x, plotB, "fui-scatter-chart__grid")
+	for i, t := range lay.xTicks {
+		x := lay.px(t)
+		writeChartLine(sb, x, lay.plotT, x, lay.plotB, "fui-scatter-chart__grid")
 		anchor := "middle"
-		if i == len(xTicks)-1 {
+		if i == len(lay.xTicks)-1 {
 			anchor = "end"
 		}
-		text(x, plotB+14, anchor, "fui-scatter-chart__tick", tickText(cfg.Ctx, t, xStep))
+		writeChartText(sb, x, lay.plotB+14, anchor, "fui-scatter-chart__tick", tickText(cfg.Ctx, t, lay.xStep))
 	}
-	line(plotL, plotB, plotR, plotB, "fui-scatter-chart__axis")
-	line(plotL, plotT, plotL, plotB, "fui-scatter-chart__axis")
+	writeChartLine(sb, lay.plotL, lay.plotB, lay.plotR, lay.plotB, "fui-scatter-chart__axis")
+	writeChartLine(sb, lay.plotL, lay.plotT, lay.plotL, lay.plotB, "fui-scatter-chart__axis")
 	if cfg.XLabel != "" {
-		text((plotL+plotR)/2, plotB+30, "middle", "fui-scatter-chart__title", cfg.XLabel)
+		writeChartText(sb, (lay.plotL+lay.plotR)/2, lay.plotB+30, "middle", "fui-scatter-chart__title", cfg.XLabel)
 	}
 	if cfg.YLabel != "" {
-		mid := (plotT + plotB) / 2
-		sb.WriteString(`<text x="12" y="`)
-		sb.WriteString(ftoa(mid))
-		sb.WriteString(`" transform="rotate(-90 12 `)
-		sb.WriteString(ftoa(mid))
-		sb.WriteString(`)" class="fui-scatter-chart__title" data-cui-internal="" text-anchor="middle">`)
-		sb.WriteString(render.Escape(cfg.YLabel))
-		sb.WriteString(`</text>`)
+		mid := ftoa((lay.plotT + lay.plotB) / 2)
+		sb.WriteString(`<text x="12" y="` + mid + `" transform="rotate(-90 12 ` + mid + `)" class="fui-scatter-chart__title" data-cui-internal="" text-anchor="middle">` + render.Escape(cfg.YLabel) + `</text>`)
 	}
+}
 
+func writeScatterPoints(sb *strings.Builder, cfg ScatterChartConfig, lay scatterLayout) []chartTone {
 	tones := make([]chartTone, len(cfg.Series))
 	for i, s := range cfg.Series {
 		tones[i] = seriesTone(s.Color, i)
-		for _, p := range s.Points {
-			if !finite(p.X) || !finite(p.Y) {
-				continue
-			}
-			sb.WriteString(`<circle cx="`)
-			sb.WriteString(ftoa(px(p.X)))
-			sb.WriteString(`" cy="`)
-			sb.WriteString(ftoa(py(p.Y)))
-			sb.WriteString(`" r="4" class="fui-scatter-chart__point`)
-			tones[i].write(&sb, "fui-scatter-chart__point")
-			sb.WriteString(`><title>`)
-			point, params := i18nui.ScatterPoint, map[string]any{
-				"series": s.Name, "label": p.Label,
-				"x": exactText(cfg.Ctx, p.X), "y": exactText(cfg.Ctx, p.Y),
-			}
-			if p.Label == "" {
-				point = i18nui.ScatterPointBare
-			}
-			sb.WriteString(render.Escape(point.Text(cfg.Ctx, params)))
-			sb.WriteString(`</title></circle>`)
-		}
+		writeScatterSeries(sb, cfg.Ctx, lay, s, tones[i])
 	}
-	if cfg.ShowLegend {
-		for i, s := range cfg.Series {
-			x := slots[i].x
-			y := float64(h) - 8 - float64(lines-1-slots[i].line)*scatterLegendLine
-			sb.WriteString(`<circle cx="`)
-			sb.WriteString(ftoa(x + 4))
-			sb.WriteString(`" cy="`)
-			sb.WriteString(ftoa(y - 4))
-			sb.WriteString(`" r="4" class="fui-scatter-chart__point`)
-			tones[i].write(&sb, "fui-scatter-chart__point")
-			sb.WriteString(`/>`)
-			text(x+12, y, "start", "fui-scatter-chart__legend", s.Name)
+	return tones
+}
+
+func writeScatterSeries(sb *strings.Builder, ctx context.Context, lay scatterLayout, s ScatterSeries, tone chartTone) {
+	for _, p := range s.Points {
+		if !finite(p.X) || !finite(p.Y) {
+			continue
 		}
+		msg := i18nui.ScatterPoint
+		if p.Label == "" {
+			msg = i18nui.ScatterPointBare
+		}
+		title := msg.Text(ctx, map[string]any{
+			"series": s.Name, "label": p.Label,
+			"x": exactText(ctx, p.X), "y": exactText(ctx, p.Y),
+		})
+		writeChartCircle(sb, lay.px(p.X), lay.py(p.Y), 4, "fui-scatter-chart__point", tone, title)
 	}
-	sb.WriteString(`</svg>`)
-	return scatterChartStyle.WrapHTML(render.HTML(sb.String()))
+}
+
+func writeScatterLegend(sb *strings.Builder, cfg ScatterChartConfig, lay scatterLayout, tones []chartTone) {
+	for i, s := range cfg.Series {
+		x := lay.slots[i].x
+		y := float64(lay.h) - 8 - float64(lay.lines-1-lay.slots[i].line)*scatterLegendLine
+		writeChartCircle(sb, x+4, y-4, 4, "fui-scatter-chart__point", tones[i], "")
+		writeChartText(sb, x+12, y, "start", "fui-scatter-chart__legend", s.Name)
+	}
 }
 
 // axisTicks rounds the values' range out to about four clean steps and
@@ -288,8 +280,4 @@ func exactText(ctx context.Context, v float64) string {
 	return s
 }
 
-var scatterChartStyle = registry.LazyStyle{Name: "ui-scatter-chart", CSS: scatterChartCSS}
-
-func scatterChartCSS(_ style.Theme) string {
-	return staticCSS("scatterChart.css")
-}
+var scatterChartStyle = registerStaticCSS("ui-scatter-chart", "scatterChart.css")

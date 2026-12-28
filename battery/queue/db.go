@@ -432,17 +432,21 @@ func (q *DBQueue) addTextColumn(column string) error {
 }
 
 func (q *DBQueue) addColumn(column, def string) error {
+	return q.addTableColumn(q.qt(), column, def)
+}
+
+func (q *DBQueue) addTableColumn(quotedTable, column, def string) error {
 	ident, err := query.SafeIdent(column)
 	if err != nil {
 		return fmt.Errorf("queue: add column %q: %w", column, err)
 	}
 	if q.dialect == dialectPostgres {
-		_, err := q.db.Exec(fmt.Sprintf(
-			"ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s %s", q.qt(), ident, def))
+		_, err = q.db.Exec(fmt.Sprintf(
+			"ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s %s", quotedTable, ident, def))
 		return err
 	}
 	_, err = q.db.Exec(fmt.Sprintf(
-		"ALTER TABLE %s ADD COLUMN %s %s", q.qt(), ident, def))
+		"ALTER TABLE %s ADD COLUMN %s %s", quotedTable, ident, def))
 	if err != nil && isDuplicateColumnErr(err) {
 		return nil
 	}

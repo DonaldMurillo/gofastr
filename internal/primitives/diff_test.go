@@ -1,6 +1,20 @@
+//gofastr:test-reads **
+//gofastr:test-reads /AGENTS.md
+//gofastr:test-reads /CLAUDE.md
+//gofastr:test-reads primitives/ *.go
+//gofastr:test-reads primitives/
+//gofastr:test-reads *.go
+//gofastr:test-reads *.md
+
 package primitives
 
 import (
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -467,5 +481,610 @@ func TestDiffRulesReportsWeakenedImportBans(t *testing.T) {
 	}
 	if got := DiffRules(rel, []byte(head), []byte(before)); len(got) != 0 {
 		t.Errorf("first bans: got %+v, want none", got)
+	}
+}
+
+func TestHostEnvironmentDuringCrossCompilation(t *testing.T) {
+	t.Setenv("GOOS", runtime.GOOS)
+	t.Setenv("GOARCH", runtime.GOARCH)
+	t.Setenv("CC", "custom-cc")
+	t.Setenv("CGO_ENABLED", "1")
+	t.Setenv("GOAMD64", "v4")
+	env := HostEnv(exec.Command("go"))
+	if !slices.Contains(env, "CC=custom-cc") || !slices.Contains(env, "GOAMD64=v4") {
+		t.Error("native settings must be kept")
+	}
+	t.Setenv("GOOS", "js")
+	t.Setenv("GOARCH", "wasm")
+	for _, env := range [][]string{HostEnv(exec.Command("go")), ToolEnv(exec.Command("go"))} {
+		for _, target := range []string{"CC=custom-cc", "CGO_ENABLED=1", "GOAMD64=v4"} {
+			if slices.Contains(env, target) {
+				t.Errorf("cross-build setting %q reached a host command", target)
+			}
+		}
+	}
+}
+
+func TestWorkspaceLookupSkipsDirectories(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "app")
+	if err := os.MkdirAll(filepath.Join(dir, "go.work"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOWORK", "auto")
+	write(t, parent, "go.work", "go 1.27\nuse ./app\n")
+	if got := workspaceFile(dir); got != filepath.Join(parent, "go.work") {
+		t.Errorf("found %q instead of the parent workspace", got)
+	}
+}
+
+const validNorthStar = `northstar: security
+summary: Trust boundaries and fail-closed defaults.
+when:
+  - adding auth or session checks
+  - reading forwarding headers
+covers:
+  - store
+invariants:
+  - id: fail-closed
+    rule: Unknown inputs fail closed.
+    enforced_by:
+      - test: pkg/store.TestOrder
+    applies:
+      - pkg/heavy/
+decisions:
+  - id: old-trust
+    status: superseded
+    superseded_by: fail-closed-default
+    decision: Allow empty callers.
+  - id: fail-closed-default
+    date: 2026-12-09
+    status: accepted
+    decision: Reject unknown callers by default.
+    rejected:
+      - option: Fall back to anonymous access.
+        why: Silent fallbacks hide misconfiguration.
+    revisit_if: A public endpoint opts in explicitly.
+    upholds: [fail-closed, store/rows-keep-order]
+`
+
+func TestValidNorthStarIsClean(t *testing.T) {
+	root := coveredStore(t)
+	if got := lint(t, root); len(got) != 0 {
+		t.Fatalf("valid north star has findings:\n%s", strings.Join(got, "\n"))
+	}
+}
+
+func TestNorthStarLintRefuses(t *testing.T) {
+	for _, tc := range []struct {
+		name, file, old, new, want string
+	}{
+		{"wrong-declared-id", "primitives/northstars/security.yml", "northstar: security", "northstar: other", `northstar is "other" but the file name makes it "security"`},
+		{"bad-file-stem", "primitives/northstars/BadName.yml", "northstar: security", "northstar: BadName", "must be kebab-case"},
+		{"collides-with-primitive", "primitives/northstars/store.yml", "northstar: security", "northstar: store", `collides with primitive "store"`},
+		{"missing-when", "primitives/northstars/security.yml", "when:\n  - adding auth or session checks\n  - reading forwarding headers\n", "", "missing when"},
+		{"missing-covers", "primitives/northstars/security.yml", "covers:\n  - store\n", "", "missing covers"},
+		{"unknown-cover", "primitives/northstars/security.yml", "  - store", "  - missing-prim", `covers "missing-prim" names no primitive`},
+		{"duplicate-cover", "primitives/northstars/security.yml", "  - store", "  - store\n  - store", `covers "store" is listed twice`},
+		{"accepted-missing-date", "primitives/northstars/security.yml", "    date: 2026-12-09\n", "", "is missing date"},
+		{"accepted-missing-rejected", "primitives/northstars/security.yml", "    rejected:\n      - option: Fall back to anonymous access.\n        why: Silent fallbacks hide misconfiguration.\n", "", "has no rejected alternative"},
+		{"missing-decisions", "primitives/northstars/security.yml", "decisions:\n  - id: old-trust\n    status: superseded\n    superseded_by: fail-closed-default\n    decision: Allow empty callers.\n  - id: fail-closed-default\n    date: 2026-12-09\n    status: accepted\n    decision: Reject unknown callers by default.\n    rejected:\n      - option: Fall back to anonymous access.\n        why: Silent fallbacks hide misconfiguration.\n    revisit_if: A public endpoint opts in explicitly.\n    upholds: [fail-closed, store/rows-keep-order]\n", "", "missing decisions"},
+		{"duplicate-decision-id", "primitives/northstars/security.yml", "  - id: old-trust", "  - id: fail-closed-default", `decision "fail-closed-default" is declared twice`},
+		{"invalid-date", "primitives/northstars/security.yml", "date: 2026-12-09", "date: not-a-date", `date "not-a-date" for "fail-closed-default" must be YYYY-MM-DD`},
+		{"invalid-status", "primitives/northstars/security.yml", "status: accepted", "status: draft", `status "draft" for "fail-closed-default" must be accepted or superseded`},
+		{"accepted-with-superseded-by", "primitives/northstars/security.yml", "    status: accepted", "    status: accepted\n    superseded_by: old-trust", `decision "fail-closed-default" is accepted but names superseded_by`},
+		{"superseded-missing-successor", "primitives/northstars/security.yml", "superseded_by: fail-closed-default", "superseded_by: missing-id", `superseded_by must name another decision of this north star`},
+		{"superseded-self-successor", "primitives/northstars/security.yml", "superseded_by: fail-closed-default", "superseded_by: old-trust", `superseded_by must name another decision of this north star`},
+		{"superseded-with-upholds", "primitives/northstars/security.yml", "    decision: Allow empty callers.", "    decision: Allow empty callers.\n    upholds: [fail-closed]", "must not uphold live invariants"},
+		{"superseded-with-revisit", "primitives/northstars/security.yml", "    decision: Allow empty callers.", "    decision: Allow empty callers.\n    revisit_if: Later.", "must not carry revisit_if"},
+		{"unknown-upholds", "primitives/northstars/security.yml", "upholds: [fail-closed, store/rows-keep-order]", "upholds: [nope]", `upholds "nope" names no invariant`},
+		{"unknown-applies", "primitives/northstars/security.yml", "      - pkg/heavy/", "      - pkg/none/", `applies "pkg/none/" matches no file`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := fixture(t, validPrimitive)
+			body := strings.Replace(validNorthStar, tc.old, tc.new, 1)
+			write(t, root, tc.file, body)
+			got := lint(t, root)
+			if !strings.Contains(strings.Join(got, "\n"), tc.want) {
+				t.Errorf("want finding containing %q, got:\n%s", tc.want, strings.Join(got, "\n"))
+			}
+		})
+	}
+}
+
+func TestNorthStarOwnershipAndAbout(t *testing.T) {
+	root := fixture(t, validPrimitive)
+	write(t, root, "primitives/northstars/security.yml", validNorthStar)
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatal(err, findings)
+	}
+	defer c.Close()
+
+	if stars := c.NorthStarsForFile("pkg/store/store.go"); len(stars) != 1 || stars[0].ID != "security" {
+		t.Fatalf("NorthStarsForFile(store.go) = %+v, want [security]", stars)
+	}
+	if applied := c.AppliedTo("pkg/heavy/heavy.go"); len(applied) != 2 || applied[0].OwnerID() != "security" {
+		t.Fatalf("AppliedTo(heavy.go) = %+v, want security first then store", applied)
+	}
+	res := c.About("adding auth session checks")
+	if len(res.NorthStars) != 1 || res.NorthStars[0].NorthStar.ID != "security" {
+		t.Fatalf("About north stars = %+v, want [security]", res.NorthStars)
+	}
+	if len(res.Primitives) != 1 || res.Primitives[0].Primitive.ID != "store" {
+		t.Fatalf("About primitives = %+v, want [store] via north-star fallback", res.Primitives)
+	}
+}
+
+var sentenceBreak = regexp.MustCompile(`[.!?]\s+\S`)
+
+func TestRepoRegistryIsClean(t *testing.T) {
+	c, findings, err := Load("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	findings = append(findings, c.Lint()...)
+	for _, f := range findings {
+		t.Error(f)
+	}
+	if len(c.Primitives) == 0 {
+		t.Fatal("the repo registry holds no primitive: the check would pass on an empty tree")
+	}
+	stale, err := c.Stale()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range slices.Sorted(maps.Keys(stale)) {
+		t.Errorf("%s is %s: run `go run ./cmd/primitives gen`", rel, stale[rel])
+	}
+	for _, p := range c.Primitives {
+		if sentenceBreak.MatchString(p.Summary) {
+			t.Errorf("%s: summary must be one sentence, got %q", p.File, p.Summary)
+		}
+	}
+	for _, ns := range c.NorthStars {
+		if sentenceBreak.MatchString(ns.Summary) {
+			t.Errorf("%s: summary must be one sentence, got %q", ns.File, ns.Summary)
+		}
+	}
+}
+
+// agentsMDMaxLines is the guide/stays-short limit.
+const agentsMDMaxLines = 60
+
+func TestAgentsMDStaysShort(t *testing.T) {
+	guide, err := os.ReadFile(filepath.Join("..", "..", "AGENTS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := guideLineCount(guide)
+	if lines > agentsMDMaxLines {
+		t.Errorf("AGENTS.md is %d lines, over the %d-line limit (guide/stays-short): move the new rule into the primitive it governs, or into docs/contributing.md when no primitive can own it", lines, agentsMDMaxLines)
+	}
+}
+
+func TestClaudeMDOnlyImportsAgentsMD(t *testing.T) {
+	got, err := os.ReadFile(filepath.Join("..", "..", "CLAUDE.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(got)) != "@AGENTS.md" {
+		t.Errorf("CLAUDE.md holds %q, want only the line @AGENTS.md (guide/claude-md-only-imports): put the text in AGENTS.md, which every agent reads", got)
+	}
+}
+
+func TestRuleRefsIgnoreTheSeparator(t *testing.T) {
+	got := ruleRefs("1. A rule: `a/b-c`.\n2. Another rule \u2014 `ui.x/not-a-rule`.\n3. Survey `framework/ui` first.\n- not numbered `c/d`\n4. Two of them: `e.f/g`, `h/i-j`.\n")
+	want := [][2]string{{"a", "b-c"}, {"ui.x", "not-a-rule"}, {"e.f", "g"}, {"h", "i-j"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("ruleRefs = %v, want %v", got, want)
+	}
+}
+
+func TestAgentsMDNamesRealRules(t *testing.T) {
+	root := filepath.Join("..", "..")
+	guide, err := os.ReadFile(filepath.Join(root, "AGENTS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
+	named := 0
+	for _, ref := range ruleRefs(string(guide)) {
+		named++
+		p := c.Primitive(ref[0])
+		if p == nil {
+			t.Errorf("AGENTS.md names %s/%s, and there is no primitive %s", ref[0], ref[1], ref[0])
+			continue
+		}
+		if c.Invariant(p, ref[1]) == nil {
+			t.Errorf("AGENTS.md names %s/%s, which is not an invariant of %s", ref[0], ref[1], ref[0])
+		}
+	}
+	if named == 0 {
+		t.Fatal("AGENTS.md names no registry invariant: the hard rules lost their pointers")
+	}
+}
+
+// sweptTrees are the trees PLAN.md steps 2 and 4 cover (plus kiln): every non-test Go
+// file under one has an owner (app/every-file-has-an-owner).
+var sweptTrees = []string{"framework", "core", "core-ui", "battery", "cmd", "internal", "kiln"}
+
+func TestCoveredPackagesHaveNoUnownedFile(t *testing.T) {
+	c, _, err := Load("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	for _, tree := range sweptTrees {
+		err := walkGoSources(c.fsys, tree, skipSourceDir, func(rel string) {
+			if len(c.Chain(rel)) == 0 {
+				t.Errorf("%s has no owner: add it to the code list of the primitive whose job it does, or add a primitive", rel)
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestEveryPrimitiveHasANorthStar ensures no primitive sits outside the
+// top-level north stars under primitives/northstars/.
+func TestEveryPrimitiveHasANorthStar(t *testing.T) {
+	c, _, err := Load("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	l := c.newLinter()
+	l.requireCoverage()
+	for _, finding := range l.out {
+		t.Error(finding)
+	}
+}
+
+// TestNoTwinWaitsToBeMerged holds this repository to one implementation per
+// job (tools.primitives.registry/no-twin-waits-to-be-merged). The format
+// still reads an entry with no status, because older trees and the replay
+// eval's overlays hold such entries.
+func TestNoTwinWaitsToBeMerged(t *testing.T) {
+	c, _, err := Load("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	l := c.newLinter()
+	l.requireResolvedTwins()
+	for _, finding := range l.out {
+		t.Error(finding)
+	}
+}
+
+// TestSupersededDecisionsHoldNoUpholdsOrRevisitIf ensures superseded
+// decisions in this repository never claim to uphold live invariants or carry
+// stale revisit triggers (tooling/registry-records-enduring-trade-offs-only).
+func TestSupersededDecisionsHoldNoUpholdsOrRevisitIf(t *testing.T) {
+	c, _, err := Load("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	check := func(owner string, decisions []Decision) {
+		for _, d := range decisions {
+			if d.Status != StatusSuperseded {
+				continue
+			}
+			if len(d.Upholds) > 0 {
+				t.Errorf("%s/%s: superseded decision still upholds %v: move upholds to its replacement (%s) and remove upholds here", owner, d.ID, d.Upholds, d.SupersededBy)
+			}
+			if strings.TrimSpace(d.RevisitIf) != "" {
+				t.Errorf("%s/%s: superseded decision still carries revisit_if %q: remove revisit_if on superseded entries", owner, d.ID, d.RevisitIf)
+			}
+		}
+	}
+	for _, p := range c.Primitives {
+		check(p.ID, p.Decisions)
+	}
+	for _, ns := range c.NorthStars {
+		check("northstars/"+ns.ID, ns.Decisions)
+	}
+}
+
+// TestAcceptedDecisionsHaveDateAndRejected ensures every accepted decision in
+// this repository records both when it was made and at least one rejected
+// alternative (tooling/registry-records-enduring-trade-offs-only).
+func TestAcceptedDecisionsHaveDateAndRejected(t *testing.T) {
+	c, _, err := Load("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	check := func(owner string, decisions []Decision) {
+		for _, d := range decisions {
+			if d.Status != StatusAccepted {
+				continue
+			}
+			if strings.TrimSpace(d.Date) == "" {
+				t.Errorf("%s/%s: accepted decision has no date", owner, d.ID)
+			}
+			if len(d.Rejected) == 0 {
+				t.Errorf("%s/%s: accepted decision has no rejected option (record a decision only where something lost)", owner, d.ID)
+			}
+		}
+	}
+	for _, p := range c.Primitives {
+		check(p.ID, p.Decisions)
+	}
+	for _, ns := range c.NorthStars {
+		check("northstars/"+ns.ID, ns.Decisions)
+	}
+}
+
+type commentCeiling struct {
+	dir     string
+	codeBps int
+	testBps int
+}
+
+func TestCommentRatioStaysUnderCeiling(t *testing.T) {
+	root := filepath.Join("..", "..")
+	ceilings := []commentCeiling{
+		{dir: ".", codeBps: 487, testBps: 451},
+		{dir: "core", codeBps: 610, testBps: 197},
+		{dir: "core-ui", codeBps: 533, testBps: 857},
+		{dir: "framework", codeBps: 578, testBps: 382},
+		{dir: "battery", codeBps: 535, testBps: 250},
+		{dir: "cmd", codeBps: 272, testBps: 420},
+		{dir: "internal", codeBps: 357, testBps: 755},
+		{dir: "kiln", codeBps: 265, testBps: 986},
+		{dir: "examples", codeBps: 340, testBps: 322},
+	}
+	for _, c := range ceilings {
+		lines, err := countGoLines(os.DirFS(filepath.Join(root, c.dir)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkCommentBps(t, c.dir, "code", lines.codeComments, lines.codeLines, c.codeBps)
+		checkCommentBps(t, c.dir, "tests", lines.testComments, lines.testLines, c.testBps)
+	}
+}
+
+func checkCommentBps(t *testing.T, dir, kind string, comments, total, maxBps int) {
+	t.Helper()
+	if total == 0 {
+		t.Fatalf("%s (%s): no Go lines counted", dir, kind)
+	}
+	gotBps := comments * 10000 / total
+	if gotBps > maxBps {
+		t.Errorf("%s (%s): comment ratio %.2f%% (%d/%d) exceeds ceiling %.2f%% — move rules into primitives/ instead of adding code comments",
+			dir, kind, float64(gotBps)/100, comments, total, float64(maxBps)/100)
+	}
+}
+
+const repoTestFilesCeiling = 1410
+
+func TestTestToProdRatioStaysUnderCeiling(t *testing.T) {
+	root := filepath.Join("..", "..")
+	ceilings := []struct {
+		dir    string
+		maxBps int
+	}{
+		{".", 12500},
+		{"core", 15000},
+		{"core-ui", 23000},
+		{"framework", 15000},
+		{"battery", 13500},
+		{"cmd", 13500},
+		{"internal", 5500},
+		{"kiln", 17500},
+		{"examples", 6000},
+	}
+	for _, c := range ceilings {
+		lines, err := countGoLines(os.DirFS(filepath.Join(root, c.dir)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if lines.codeLines == 0 {
+			t.Fatalf("%s: no production Go lines counted", c.dir)
+		}
+		gotBps := lines.testLines * 10000 / lines.codeLines
+		if gotBps > c.maxBps {
+			t.Errorf("%s: test/prod line ratio %.2f%% (%d/%d) exceeds ceiling %.2f%% — use table-driven tests and shared fixtures instead of copy-pasted boilerplate",
+				c.dir, float64(gotBps)/100, lines.testLines, lines.codeLines, float64(c.maxBps)/100)
+		}
+		if c.dir == "." && lines.testFiles > repoTestFilesCeiling {
+			t.Errorf("non-generated *_test.go file count = %d > ceiling %d — extend existing test suites instead of spawning new files",
+				lines.testFiles, repoTestFilesCeiling)
+		}
+	}
+}
+
+const (
+	nonWebsiteMarkdownCeiling = 81
+	docsDirMarkdownCeiling    = 8
+)
+
+func TestNonWebsiteDocsStayUnderCeiling(t *testing.T) {
+	root := filepath.Join("..", "..")
+	total, docsCount := countNonWebsiteMarkdown(t, root)
+	if total > nonWebsiteMarkdownCeiling {
+		t.Errorf("non-website markdown count = %d > ceiling %d — add user docs to the website (framework/docs/content/) and rules to primitives/", total, nonWebsiteMarkdownCeiling)
+	}
+	if docsCount > docsDirMarkdownCeiling {
+		t.Errorf("docs/ markdown count = %d > ceiling %d — add user docs to the website (framework/docs/content/) and rules to primitives/", docsCount, docsDirMarkdownCeiling)
+	}
+}
+
+func countNonWebsiteMarkdown(t *testing.T, root string) (total, docsCount int) {
+	t.Helper()
+	files, err := markdownFiles(os.DirFS(root), "evals", "framework/docs/content", "examples/site")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range files {
+		if strings.HasPrefix(name, "docs/") {
+			docsCount++
+		}
+	}
+	return len(files), docsCount
+}
+
+func TestFormalAssuranceFloor(t *testing.T) {
+	c, findings, err := Load("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if len(findings) != 0 {
+		t.Fatalf("registry parse findings: %v", findings)
+	}
+	claims := []struct {
+		ref     string
+		minTier string
+	}{
+		{"crud.scope/unscoped-entity-requires-session", TierFormal},
+		{"crud.scope/blank-write-refused", TierFormal},
+		{"crud.scope/gates-ignore-cross-owner-marker", TierFormal},
+		{"crud.scope/gate-order", TierFormal},
+		{"crud.scope/missing-owner-or-tenant-is-401", TierFormal},
+		{"crud.scope/cross-owner-read-is-read-only", TierFormal},
+		{"crud.scope/read-scope-renders-safely", TierProperty},
+		{"crud.scope/events-read-scope-fails-closed", TierProperty},
+		{"stream.hub/broadcast-never-waits-on-a-connection", TierProperty},
+		{"stream.hub/watcher-ends-with-registration", TierProperty},
+		{"stream.hub/stop-closes-and-refuses", TierProperty},
+		{"tools.analyzers.readscopebuilder/readscope-only-through-builder", TierFormal},
+	}
+	for _, claim := range claims {
+		inv := c.Invariant(nil, claim.ref)
+		if inv == nil {
+			t.Errorf("pinned invariant %q no longer exists", claim.ref)
+			continue
+		}
+		if tierRank(inv.Tier()) < tierRank(claim.minTier) {
+			t.Errorf("invariant %q regressed to tier %q, want >= %q", claim.ref, inv.Tier(), claim.minTier)
+		}
+	}
+}
+
+func storeWithParity(t *testing.T) string {
+	t.Helper()
+	return fixture(t, strings.Replace(validPrimitive, "  - job: Sorting rows\n", "  - job: Sorting rows\n    status: apart\n    parity: [pkg/store.TestOrder]\n", 1))
+}
+
+func coveredStore(t *testing.T) string {
+	t.Helper()
+	root := storeWithParity(t)
+	write(t, root, "primitives/northstars/security.yml", validNorthStar)
+	write(t, root, "AGENTS.md", "1. See `store/rows-keep-order`.\n")
+	return root
+}
+
+func coverExample(t *testing.T, root, owner, rule string) {
+	t.Helper()
+	write(t, root, "AGENTS.md", "1. See `"+rule+"`.\n")
+	write(t, root, "primitives/northstars/architecture.yml", `northstar: architecture
+summary: Make project rules discoverable.
+when: [editing]
+covers: [`+owner+`]
+decisions:
+  - id: guide
+    date: 2026-12-20
+    status: accepted
+    decision: Cite rules in the guide.
+    rejected:
+      - option: Repeat the rules.
+        why: Copies drift.
+`)
+}
+
+func strictFixture(t *testing.T) string {
+	t.Helper()
+	root := coveredStore(t)
+	write(t, root, "primitives/store/query/primitive.yml", `primitive: store.query
+summary: Query rows.
+code: [pkg/store/store.go]
+invariants:
+  - id: small
+    rule: Keep queries small.
+    judge: Does this query load every row?
+`)
+	write(t, root, "AGENTS.md", "1. Use `pkg/store`, see `security/fail-closed`.\r\n2. Keep `store.query/small`, `store/rows-keep-order`.\r\n")
+	write(t, root, "CLAUDE.md", "@AGENTS.md\r\n")
+	return root
+}
+
+func TestStrictPolicies(t *testing.T) {
+	for _, tc := range []struct{ name, file, data, want string }{
+		{"missing guide", "AGENTS.md", "", "AGENTS.md"},
+		{"missing citations", "AGENTS.md", "# Build\n", "no invariant"},
+		{"unknown owner", "AGENTS.md", "1. See `unknown/policy`.\n", "unknown/policy"},
+		{"unknown rule", "AGENTS.md", "1. See `store.query/not-real`.\n", "store.query/not-real"},
+		{"not a rule", "AGENTS.md", "1. See `security/fail-closed-default`.\n", "security/fail-closed-default"},
+		{"diverged guide", "CLAUDE.md", "@AGENTS.md\nNew rules.\n", "only @AGENTS.md"},
+		{"waiting twin", "primitives/store/primitive.yml", validPrimitive, "waits to be merged"},
+		{"uncovered", "primitives/db/primitive.yml", "primitive: db\nsummary: Data.\ncode: [pkg/heavy/]\n", "no north star"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := strictFixture(t)
+			if tc.data == "" {
+				if err := os.Remove(filepath.Join(root, tc.file)); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				write(t, root, tc.file, tc.data)
+			}
+			if got := strings.Join(lint(t, root), "\n"); !strings.Contains(got, tc.want) {
+				t.Errorf("default lint should report %q, got %q", tc.want, got)
+			}
+			write(t, root, ConfigFile, projectSettings("strict: false"))
+			if out := lint(t, root); len(out) != 0 {
+				t.Errorf("explicit opt-out: %v", out)
+			}
+		})
+	}
+}
+
+func TestStrictInheritedCoverageAndGuide(t *testing.T) {
+	root := strictFixture(t)
+	if got := lint(t, root); len(got) != 0 {
+		t.Fatal(got)
+	}
+	write(t, root, "AGENTS.md", "1. Keep rows in order.\r\n   See `store/rows-keep-order`.\r\n")
+	if got := lint(t, root); len(got) != 0 {
+		t.Errorf("wrapped reference: %v", got)
+	}
+	write(t, root, "AGENTS.md", "1. Change `pkg/store`\n   following `store/rows-keep-order`.\n2. Also see `store/rows-keep-order`.")
+	if got := lint(t, root); len(got) != 0 {
+		t.Errorf("mistook an intermediate package path for a citation: %v", got)
+	}
+	write(t, root, "AGENTS.md", "1. See `store/rows-keep-order`\n   and `store/gone`.")
+	if got := strings.Join(lint(t, root), "\n"); !strings.Contains(got, "AGENTS.md:2: store/gone") {
+		t.Errorf("missed a citation after an earlier reference: %s", got)
+	}
+	write(t, root, "AGENTS.md", "1. See `store/rows-keep-order`.\n2. See\n   `store/gone`.\n")
+	if got := strings.Join(lint(t, root), "\n"); !strings.Contains(got, "AGENTS.md:3: store/gone") {
+		t.Errorf("missing broken reference on the continuation line: %s", got)
+	}
+	write(t, root, "AGENTS.md", "1. No reference here.\n\n   `store/rows-keep-order`.\n")
+	if got := strings.Join(lint(t, root), "\n"); !strings.Contains(got, "no invariant") {
+		t.Errorf("accepted a reference outside the list: %s", got)
+	}
+	write(t, root, "AGENTS.md", "1. See `store/rows-keep-order`.\n")
+	if err := os.Remove(filepath.Join(root, "CLAUDE.md")); err != nil {
+		t.Fatal(err)
+	}
+	if got := lint(t, root); len(got) != 0 {
+		t.Errorf("projects without Claude: %v", got)
+	}
+	empty := t.TempDir()
+	write(t, empty, "primitives/.gitkeep", "")
+	write(t, empty, ConfigFile, projectSettings("owned_go: [.]"))
+	if got := strings.Join(lint(t, empty), "\n"); !strings.Contains(got, "no primitive") {
+		t.Errorf("empty registry: %s", got)
 	}
 }

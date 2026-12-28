@@ -2,14 +2,28 @@ package middleware
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 )
 
-// statusRecorder records the final status a response sent. A 1xx other
-// than 101 is forwarded without being recorded, the first final status is
-// latched, and a Write before any WriteHeader records an implicit 200.
+var errNoHijacker = errors.New("middleware: underlying ResponseWriter does not implement http.Hijacker")
+
+func hijackUnderlying(w http.ResponseWriter, fallback error) (net.Conn, *bufio.ReadWriter, error) {
+	if hj, ok := w.(http.Hijacker); ok {
+		return hj.Hijack()
+	}
+	return nil, nil, fallback
+}
+
+func pushUnderlying(w http.ResponseWriter, target string, opts *http.PushOptions) error {
+	if pu, ok := w.(http.Pusher); ok {
+		return pu.Push(target, opts)
+	}
+	return http.ErrNotSupported
+}
+
 type statusRecorder struct {
 	http.ResponseWriter
 	status      int
@@ -24,11 +38,8 @@ func (w *statusRecorder) WriteHeader(code int) {
 		w.ResponseWriter.WriteHeader(code)
 		return
 	}
-	// Latch only once the call returned: net/http panics on a code outside
-	// 100-999 before sending anything, and Recovery still owes that 500.
 	w.ResponseWriter.WriteHeader(code)
-	w.status = code
-	w.wroteHeader = true
+	w.status, w.wroteHeader = code, true
 }
 
 func (w *statusRecorder) Write(b []byte) (int, error) {
@@ -38,24 +49,15 @@ func (w *statusRecorder) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
-// latchImplicit records the implicit 200 a flush or copy commits when no status was sent.
 func (w *statusRecorder) latchImplicit() {
 	if !w.wroteHeader {
-		w.status = http.StatusOK
-		w.wroteHeader = true
+		w.status, w.wroteHeader = http.StatusOK, true
 	}
 }
 
-func (w *statusRecorder) Unwrap() http.ResponseWriter {
-	return w.ResponseWriter
-}
+func (w *statusRecorder) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// statusWriter is the statusRecorder MetricsMiddleware and Tracing wrap
-// the response in: it always offers Flush, Hijack and Push, and a flush
-// commits the status.
-type statusWriter struct {
-	statusRecorder
-}
+type statusWriter struct{ statusRecorder }
 
 func newStatusWriter(w http.ResponseWriter) *statusWriter {
 	return &statusWriter{statusRecorder{ResponseWriter: w, status: http.StatusOK}}
@@ -65,53 +67,53 @@ func (w *statusWriter) ReadFrom(src io.Reader) (int64, error) {
 	return copyResponse(w, w.ResponseWriter, src)
 }
 
-// copyResponse writes the first byte read from source through wrapped, so
-// it records the implicit status, then copies the rest to underlying.
+func writeFirstChunk(dst io.Writer, b []byte) (int64, error) {
+	written, err := dst.Write(b)
+	if err != nil {
+		return int64(written), err
+	}
+	if written != len(b) {
+		return int64(written), io.ErrShortWrite
+	}
+	return int64(written), nil
+}
+
+func nonEOF(err error) error {
+	if err == io.EOF {
+		return nil
+	}
+	return err
+}
+
 func copyResponse(wrapped io.Writer, underlying http.ResponseWriter, source io.Reader) (int64, error) {
 	var first [1]byte
 	for {
 		count, readErr := source.Read(first[:])
-		var written int
 		if count > 0 {
-			var writeErr error
-			written, writeErr = wrapped.Write(first[:count])
-			if writeErr != nil {
-				return int64(written), writeErr
+			written, err := writeFirstChunk(wrapped, first[:count])
+			if err != nil {
+				return written, err
 			}
-			if written != count {
-				return int64(written), io.ErrShortWrite
+			if readErr != nil {
+				return written, nonEOF(readErr)
 			}
+			copied, err := io.Copy(underlying, source)
+			return written + copied, err
 		}
 		if readErr != nil {
-			if readErr == io.EOF {
-				readErr = nil
-			}
-			return int64(written), readErr
-		}
-		if count > 0 {
-			copied, err := io.Copy(underlying, source)
-			return int64(written) + copied, err
+			return 0, nonEOF(readErr)
 		}
 	}
 }
 
 func (w *statusWriter) Flush() { _ = w.FlushError() }
-
 func (w *statusWriter) FlushError() error {
 	w.latchImplicit()
 	return http.NewResponseController(w.ResponseWriter).Flush()
 }
-
 func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	if hj, ok := w.ResponseWriter.(http.Hijacker); ok {
-		return hj.Hijack()
-	}
-	return nil, nil, http.ErrNotSupported
+	return hijackUnderlying(w.ResponseWriter, http.ErrNotSupported)
 }
-
 func (w *statusWriter) Push(target string, opts *http.PushOptions) error {
-	if pu, ok := w.ResponseWriter.(http.Pusher); ok {
-		return pu.Push(target, opts)
-	}
-	return http.ErrNotSupported
+	return pushUnderlying(w.ResponseWriter, target, opts)
 }

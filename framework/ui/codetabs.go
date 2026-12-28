@@ -73,20 +73,15 @@ func CodeTabs(cfg CodeTabsConfig, samples ...CodeSample) render.HTML {
 		})
 	}
 
-	cls := "fui-code-tabs"
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
+	cls := cls("fui-code-tabs", cfg.Class)
 	rootAttrs := html.SafeExtraAttrs(cfg.ExtraAttrs)
 	if rootAttrs == nil {
 		rootAttrs = map[string]string{}
 	}
 	rootAttrs["class"] = cls
 	classes := headless.Classes{
-		headless.PartRoot:      "fui-code-tabs__strip",
-		headless.PartTabsNav:   "fui-code-tabs__nav",
-		headless.PartTab:       "fui-code-tabs__tab",
-		headless.PartTabPanel:  "fui-code-tabs__panel",
+		headless.PartRoot: "fui-code-tabs__strip", headless.PartTabsNav: "fui-code-tabs__nav",
+		headless.PartTab: "fui-code-tabs__tab", headless.PartTabPanel: "fui-code-tabs__panel",
 		headless.PartTabsPanel: "fui-code-tabs__panels",
 	}
 	var parts headless.Parts
@@ -107,10 +102,10 @@ func codeTabsCSS(_ style.Theme) string {
 	var b strings.Builder
 	b.WriteString(staticCSS("codeTabs.css"))
 	for i := range headless.TabsMaxPanels() {
-		b.WriteString(fmt.Sprintf(`[data-cui-comp="ui-code-tabs"] .fui-code-tabs__strip[data-active="%d"] .fui-code-tabs__tab[data-cui-tab-index="%d"]{color:var(--color-primary, #18181B);border-bottom-color:var(--color-primary, #18181B);font-weight:var(--font-weight-semibold)}`,
+		b.WriteString(fmt.Sprintf(`[data-cui-comp="ui-code-tabs"] .fui-code-tabs__strip[data-active="%d"] .fui-code-tabs__tab[data-cui-tab-index="%d"]{color:var(--color-primary, #18181B);border-bottom-color:var(--color-primary, #18181B);font-weight:var(--font-weight-semibold);}`,
 			i, i))
 	}
 	b.WriteString("\n@media (prefers-reduced-motion: reduce) {\n" +
-		`  [data-cui-comp="ui-code-tabs"] .fui-code-tabs__tab { transition: none; }` + "\n}\n")
+		`[data-cui-comp="ui-code-tabs"] .fui-code-tabs__tab { transition: none; }` + "\n}\n")
 	return b.String()
 }

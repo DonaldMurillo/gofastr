@@ -1,5 +1,3 @@
-// llms_tiers.go serves /llms.txt, /llms-full.txt, /docs/<slug>.md, and their static export.
-
 package main
 
 import (
@@ -22,32 +20,19 @@ import (
 func llmsSections() []uihost.LLMsTxtSection {
 	sections := []uihost.LLMsTxtSection{{
 		Title: "Full corpus",
-		Links: []uihost.LLMsTxtLink{{
-			Name:  "llms-full.txt",
-			URL:   "/llms-full.txt",
-			Notes: "every doc below concatenated into one markdown file",
-		}},
+		Links: []uihost.LLMsTxtLink{{Name: "llms-full.txt", URL: "/llms-full.txt", Notes: "every doc below concatenated into one markdown file"}},
 	}}
 	for _, it := range docIntents {
-		links := make([]uihost.LLMsTxtLink, 0, len(it.Docs))
-		for _, d := range it.Docs {
-			links = append(links, uihost.LLMsTxtLink{
-				Name:  d.Title,
-				URL:   "/docs/" + d.Slug + ".md",
-				Notes: d.Desc,
-			})
+		links := make([]uihost.LLMsTxtLink, len(it.Docs))
+		for i, d := range it.Docs {
+			links[i] = uihost.LLMsTxtLink{Name: d.Title, URL: "/docs/" + d.Slug + ".md", Notes: d.Desc}
 		}
 		sections = append(sections, uihost.LLMsTxtSection{Title: it.Title, Links: links})
 	}
-	sections = append(sections, uihost.LLMsTxtSection{
+	return append(sections, uihost.LLMsTxtSection{
 		Title: "Optional",
-		Links: []uihost.LLMsTxtLink{{
-			Name:  "Site pages",
-			URL:   "/llm-pages.md",
-			Notes: "markdown index of this site's screens (not the framework docs)",
-		}},
+		Links: []uihost.LLMsTxtLink{{Name: "Site pages", URL: "/llm-pages.md", Notes: "markdown index of this site's screens (not the framework docs)"}},
 	})
-	return sections
 }
 
 func llmsFullText() string {
@@ -56,9 +41,7 @@ func llmsFullText() string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("# GoFastr: full documentation\n\n")
-	b.WriteString("> All " + strconv.Itoa(len(topics)-1) + " embedded framework docs in one file. ")
-	b.WriteString("The index tier is llms.txt; each doc is also served alone at the docs/<name>.md path named before it.\n")
+	b.WriteString("# GoFastr: full documentation\n\n> All " + strconv.Itoa(len(topics)-1) + " embedded framework docs in one file. The index tier is llms.txt; each doc is also served alone at the docs/<name>.md path named before it.\n")
 	served := map[string]bool{}
 	for _, t := range topics {
 		served[t.Name] = t.Name != "README"
@@ -79,7 +62,11 @@ func llmsFullText() string {
 	return b.String()
 }
 
-var siblingDocLink = lazyre.Pattern{Expr: `\]\(([a-z0-9][a-z0-9-]*)\.md(#[^)\s]*)?\)`}
+var (
+	siblingDocLink   = lazyre.Pattern{Expr: `\]\(([a-z0-9][a-z0-9-]*)\.md(#[^)\s]*)?\)`}
+	rootRelativeLink = lazyre.Pattern{Expr: `\]\((/[^)\s]*)\)`}
+	repoRelativeLink = lazyre.Pattern{Expr: `\]\((\.\./[^)\s]*)\)`}
+)
 
 func siblingLinksUnderDocs(md []byte, served map[string]bool) []byte {
 	return siblingDocLink.ReplaceAllFunc(md, func(m []byte) []byte {
@@ -124,9 +111,8 @@ func (*llmsExport) ExportPage(string, string) error   { return nil }
 func (e *llmsExport) ExportFiles(ctx context.Context) (map[string][]byte, error) {
 	files := map[string][]byte{}
 	for _, p := range []string{"/llms.txt", "/llms-full.txt", "/.well-known/agent-card.json"} {
-		req := httptest.NewRequestWithContext(ctx, http.MethodGet, p, nil)
 		rec := httptest.NewRecorder()
-		e.handler.ServeHTTP(rec, req)
+		e.handler.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, p, nil))
 		if rec.Code != http.StatusOK {
 			return nil, fmt.Errorf("site: GET %s answered %d", p, rec.Code)
 		}
@@ -150,8 +136,6 @@ func (e *llmsExport) ExportFiles(ctx context.Context) (map[string][]byte, error)
 	return files, nil
 }
 
-var rootRelativeLink = lazyre.Pattern{Expr: `\]\((/[^)\s]*)\)`}
-
 func rewriteRootRelativeLinks(md []byte, prefix, rootDest string) []byte {
 	return rootRelativeLink.ReplaceAllFunc(md, func(m []byte) []byte {
 		dest := string(rootRelativeLink.FindSubmatch(m)[1])
@@ -171,16 +155,13 @@ func exportedDocMarkdown(md []byte) []byte {
 	})
 }
 
-var repoRelativeLink = lazyre.Pattern{Expr: `\]\((\.\./[^)\s]*)\)`}
-
 func repoRelativeLinksToGitHub(md []byte) []byte {
 	return rewriteOutsideFences(md, repoRelativeLinksToGitHubRaw)
 }
 
 func repoRelativeLinksToGitHubRaw(md []byte) []byte {
 	return repoRelativeLink.ReplaceAllFunc(md, func(m []byte) []byte {
-		href := string(repoRelativeLink.FindSubmatch(m)[1])
-		if to, ok := siteDocHref(href); ok {
+		if to, ok := siteDocHref(string(repoRelativeLink.FindSubmatch(m)[1])); ok {
 			return []byte("](" + to + ")")
 		}
 		return m
@@ -188,7 +169,6 @@ func repoRelativeLinksToGitHubRaw(md []byte) []byte {
 }
 
 func rewriteOutsideFences(md []byte, fn func([]byte) []byte) []byte {
-	lines := bytes.SplitAfter(md, []byte("\n"))
 	var out, prose bytes.Buffer
 	var fence byte
 	fenceLen := 0
@@ -198,7 +178,7 @@ func rewriteOutsideFences(md []byte, fn func([]byte) []byte) []byte {
 			prose.Reset()
 		}
 	}
-	for _, line := range lines {
+	for _, line := range bytes.SplitAfter(md, []byte("\n")) {
 		marker, n, rest := parseFenceLine(line)
 		if fence == 0 && marker != 0 && (marker != '`' || bytes.IndexByte(rest, '`') < 0) {
 			flush()
@@ -224,15 +204,10 @@ func parseFenceLine(line []byte) (byte, int, []byte) {
 	for spaces < len(line) && line[spaces] == ' ' {
 		spaces++
 	}
-	if spaces > 3 || spaces >= len(line) {
+	if spaces > 3 || spaces >= len(line) || (line[spaces] != '`' && line[spaces] != '~') {
 		return 0, 0, nil
 	}
-	rest := line[spaces:]
-	if rest[0] != '`' && rest[0] != '~' {
-		return 0, 0, nil
-	}
-	ch := rest[0]
-	n := 0
+	rest, ch, n := line[spaces:], line[spaces], 0
 	for n < len(rest) && rest[n] == ch {
 		n++
 	}

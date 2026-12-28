@@ -1,12 +1,12 @@
 package migrate
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
 	"maps"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
@@ -23,9 +23,7 @@ type liveKey struct {
 	indexes map[string]liveIndex
 }
 
-func sameKey(a, b []string) bool {
-	return slices.EqualFunc(a, b, strings.EqualFold)
-}
+func sameKey(a, b []string) bool { return slices.EqualFunc(a, b, strings.EqualFold) }
 
 func keyHas(cols []string, col string) bool {
 	return slices.ContainsFunc(cols, func(c string) bool { return strings.EqualFold(c, col) })
@@ -51,54 +49,53 @@ func readLiveKeysQ(ctx context.Context, q queryer, tables []string, dialect Dial
 		return readLiveKeysPostgres(ctx, q, tables)
 	}
 	for _, table := range tables {
-		pragma, err := sqlitePragma("table_info", table)
+		cols, err := readSQLiteKey(ctx, q, table)
 		if err != nil {
 			return nil, err
 		}
-		rows, err := q.QueryContext(ctx, pragma)
-		if err != nil {
-			return nil, err
+		if len(cols) > 0 {
+			out[table] = liveKey{cols: cols}
 		}
-		type keyCol struct {
-			name string
-			pos  int
+	}
+	return out, nil
+}
+
+func readSQLiteKey(ctx context.Context, q queryer, table string) ([]string, error) {
+	pragma, err := sqlitePragma("table_info", table)
+	if err != nil {
+		return nil, err
+	}
+	type keyCol struct {
+		name string
+		pos  int
+	}
+	var cols []keyCol
+	err = forEachRow(ctx, q, pragma, nil, func(rows *sql.Rows) error {
+		var cid, notnull, pk int
+		var name, typ string
+		var dflt any
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			return err
 		}
-		var cols []keyCol
-		for rows.Next() {
-			var (
-				cid, notnull, pk int
-				name, typ        string
-				dflt             any
-			)
-			if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			if pk > 0 {
-				cols = append(cols, keyCol{name, pk})
-			}
+		if pk > 0 {
+			cols = append(cols, keyCol{name, pk})
 		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return nil, err
-		}
-		if len(cols) == 0 {
-			continue
-		}
-		sort.Slice(cols, func(i, j int) bool { return cols[i].pos < cols[j].pos })
-		k := liveKey{}
-		for _, c := range cols {
-			k.cols = append(k.cols, c.name)
-		}
-		out[table] = k
+		return nil
+	})
+	if err != nil || len(cols) == 0 {
+		return nil, err
+	}
+	slices.SortFunc(cols, func(a, b keyCol) int { return cmp.Compare(a.pos, b.pos) })
+	out := make([]string, len(cols))
+	for i, c := range cols {
+		out[i] = c.name
 	}
 	return out, nil
 }
 
 func readLiveKeysPostgres(ctx context.Context, q queryer, tables []string) (map[string]liveKey, error) {
 	refs, args := pgTableRefs(tables)
-	rows, err := q.QueryContext(ctx, fmt.Sprintf(`
+	stmt := fmt.Sprintf(`
 		SELECT t.i, con.conname, a.attname
 		FROM %s
 		JOIN pg_namespace n ON n.nspname = coalesce(t.s, current_schema())
@@ -106,26 +103,24 @@ func readLiveKeysPostgres(ctx context.Context, q queryer, tables []string) (map[
 		JOIN pg_constraint con ON con.conrelid = c.oid AND con.contype = 'p'
 		CROSS JOIN LATERAL unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
 		JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
-		ORDER BY t.i, k.ord
-	`, refs), args...)
-	if err != nil {
-		return nil, fmt.Errorf("read primary keys: %w", err)
-	}
-	defer rows.Close()
+		ORDER BY t.i, k.ord`, refs)
 	out := make(map[string]liveKey, len(tables))
-	for rows.Next() {
+	err := forEachRow(ctx, q, stmt, args, func(rows *sql.Rows) error {
 		var i int
 		var constraint, col string
 		if err := rows.Scan(&i, &constraint, &col); err != nil {
-			return nil, err
+			return err
 		}
 		table := tables[i]
 		k := out[table]
-		k.constraint = constraint
-		k.cols = append(k.cols, col)
+		k.constraint, k.cols = constraint, append(k.cols, col)
 		out[table] = k
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read primary keys: %w", err)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func existingEntityTables(ordered []*entity.Entity, liveByTable map[string]map[string]string) []string {
@@ -143,31 +138,43 @@ func keyChangeSummary(from, to []string) string {
 	return fmt.Sprintf("change primary key (%s) → (%s)", strings.Join(from, ", "), strings.Join(to, ", "))
 }
 
+func quoteKeyCols(cols []string) (string, error) {
+	safe, err := query.SafeColumns(cols, "key column")
+	if err != nil {
+		return "", err
+	}
+	return strings.Join(ddlIdents(safe), ", "), nil
+}
+
+func dropNotNullStmts(ent *entity.Entity, tq string, cols, keep []string) (stmts []string, dropsUndeclared bool, err error) {
+	for _, col := range cols {
+		if keyHas(keep, col) {
+			continue
+		}
+		f, ok := declaredField(ent, col)
+		if !ok && !isFrameworkManagedColumn(strings.ToLower(col), ent) {
+			dropsUndeclared = true
+		}
+		if ok && f.Required && f.AutoGenerate == schema.AutoNone {
+			continue
+		}
+		qcol, err := query.SafeIdent(col)
+		if err != nil {
+			return nil, false, fmt.Errorf("invalid column name %q: %w", col, err)
+		}
+		stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s DROP NOT NULL", tq, ddlIdent(qcol)))
+	}
+	return stmts, dropsUndeclared, nil
+}
+
 // postgresKeyChange renders the Postgres DDL that moves a table from its
 // live key to the declared one; a nil tables map skips detaching the
 // foreign keys onto it.
 func postgresKeyChange(ent *entity.Entity, all map[string]*entity.Entity, qtable string, lk liveKey, tables map[string]map[string]string, extraKeep []string) (SchemaChange, error) {
-	newKey := ent.KeyColumns()
-	quoteAll := func(cols []string) (string, error) {
-		safe := make([]string, len(cols))
-		for i, c := range cols {
-			q, err := query.SafeIdent(c)
-			if err != nil {
-				return "", fmt.Errorf("invalid key column %q: %w", c, err)
-			}
-			safe[i] = ddlIdent(q)
-		}
-		return strings.Join(safe, ", "), nil
-	}
-	tq := ddlIdent(qtable)
-	keepsNotNull := func(col string) bool {
-		f, ok := declaredField(ent, col)
-		return ok && f.Required && f.AutoGenerate == schema.AutoNone
-	}
-	var up, down []string
-	reversible := true
-	var readd []string
+	newKey, tq := ent.KeyColumns(), ddlIdent(qtable)
+	var up, readd []string
 	var deferred []SchemaChange
+	reversible := true
 	if tables != nil && len(lk.cols) > 0 {
 		in, err := incomingForeignKeys(ent, all, tables, extraKeep)
 		if err != nil {
@@ -175,68 +182,58 @@ func postgresKeyChange(ent *entity.Entity, all map[string]*entity.Entity, qtable
 		}
 		if len(in.children) > 0 {
 			up = append(up, detachForeignKeysSQL(qtable, in.children, in.keep))
-			readd, deferred = in.readd, in.deferred
-			reversible = false
+			readd, deferred, reversible = in.readd, in.deferred, false
 		}
 	}
 	if len(lk.cols) > 0 {
 		//gofastr:allow(quoteident) lk.constraint was read from pg_constraint with its case kept
 		up = append(up, fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT %s", tq, query.QuoteIdent(lk.constraint)))
 	}
-	for _, col := range lk.cols {
-		if keyHas(newKey, col) {
-			continue
-		}
-		if _, ok := declaredField(ent, col); !ok && !isFrameworkManagedColumn(strings.ToLower(col), ent) {
-			reversible = false
-		}
-		if keepsNotNull(col) {
-			continue
-		}
-		qcol, err := query.SafeIdent(col)
-		if err != nil {
-			return SchemaChange{}, fmt.Errorf("invalid column name %q: %w", col, err)
-		}
-		up = append(up, fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s DROP NOT NULL", tq, ddlIdent(qcol)))
+	dropOld, dropsUndec, err := dropNotNullStmts(ent, tq, lk.cols, newKey)
+	if err != nil {
+		return SchemaChange{}, err
 	}
-	if len(newKey) > 0 {
-		cols, err := quoteAll(newKey)
-		if err != nil {
-			return SchemaChange{}, err
-		}
-		up = append(up, fmt.Sprintf("ALTER TABLE %s ADD PRIMARY KEY (%s)", tq, cols))
-		down = append(down, fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT %s", tq, ddlIdent(defaultPKName(ent.GetTable()))))
-		for _, col := range newKey {
-			if keyHas(lk.cols, col) || keepsNotNull(col) {
-				continue
-			}
-			qcol, err := query.SafeIdent(col)
-			if err != nil {
-				return SchemaChange{}, fmt.Errorf("invalid column name %q: %w", col, err)
-			}
-			down = append(down, fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s DROP NOT NULL", tq, ddlIdent(qcol)))
-		}
+	reversible = reversible && !dropsUndec
+	addUp, down, err := postgresKeyAddAndDown(ent, tq, lk.cols, newKey)
+	if err != nil {
+		return SchemaChange{}, err
 	}
-	if len(lk.cols) > 0 {
-		cols, err := quoteAll(lk.cols)
-		if err != nil {
-			return SchemaChange{}, err
-		}
-		down = append(down, fmt.Sprintf("ALTER TABLE %s ADD PRIMARY KEY (%s)", tq, cols))
-	}
-	up = append(up, readd...)
+	up = append(append(up, dropOld...), addUp...)
 	downSQL := ""
 	if reversible {
 		downSQL = strings.Join(down, ";\n")
 	}
 	return SchemaChange{
 		Summary:      fmt.Sprintf("%s: %s (destructive: fails if rows repeat the new key)", ent.GetName(), keyChangeSummary(lk.cols, newKey)),
-		SQL:          strings.Join(up, ";\n"),
+		SQL:          strings.Join(append(up, readd...), ";\n"),
 		Down:         downSQL,
 		Destructive:  true,
 		irreversible: !reversible,
 		deferredFKs:  deferred,
 	}, nil
+}
+
+func postgresKeyAddAndDown(ent *entity.Entity, tq string, oldKey, newKey []string) (up, down []string, err error) {
+	if len(newKey) > 0 {
+		cols, err := quoteKeyCols(newKey)
+		if err != nil {
+			return nil, nil, err
+		}
+		dropNew, _, err := dropNotNullStmts(ent, tq, newKey, oldKey)
+		if err != nil {
+			return nil, nil, err
+		}
+		up = append(up, fmt.Sprintf("ALTER TABLE %s ADD PRIMARY KEY (%s)", tq, cols))
+		down = append(append(down, fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT %s", tq, ddlIdent(defaultPKName(ent.GetTable())))), dropNew...)
+	}
+	if len(oldKey) > 0 {
+		cols, err := quoteKeyCols(oldKey)
+		if err != nil {
+			return nil, nil, err
+		}
+		down = append(down, fmt.Sprintf("ALTER TABLE %s ADD PRIMARY KEY (%s)", tq, cols))
+	}
+	return up, down, nil
 }
 
 func declaredField(ent *entity.Entity, col string) (schema.Field, bool) {
@@ -301,13 +298,12 @@ func checkKeyIsFree(ctx context.Context, exec execQueryer, table, qtable string,
 	if !populated {
 		return nil
 	}
+	const hint = "generate a migration with `gofastr migrate generate` and review it, or apply DiffSchema's changes with ApplySchemaDiffWithOptions and AllowDestructive"
 	if len(live) == 0 {
-		return fmt.Errorf("table %s has rows and no primary key, and the entity declares (%s): boot does not add a populated table's primary key; "+
-			"generate a migration with `gofastr migrate generate` and review it, or apply DiffSchema's changes with ApplySchemaDiffWithOptions and AllowDestructive",
+		return fmt.Errorf("table %s has rows and no primary key, and the entity declares (%s): boot does not add a populated table's primary key; "+hint,
 			table, strings.Join(declared, ", "))
 	}
-	return fmt.Errorf("table %s is keyed on (%s) but the entity declares (%s), and the table has rows: boot does not change a populated table's primary key; "+
-		"generate a migration with `gofastr migrate generate` and review it, or apply DiffSchema's changes with ApplySchemaDiffWithOptions and AllowDestructive",
+	return fmt.Errorf("table %s is keyed on (%s) but the entity declares (%s), and the table has rows: boot does not change a populated table's primary key; "+hint,
 		table, strings.Join(live, ", "), strings.Join(declared, ", "))
 }
 
@@ -318,7 +314,7 @@ func bootKeyChange(ctx context.Context, exec execQueryer, ent *entity.Entity, al
 		if err != nil {
 			return SchemaChange{}, err
 		}
-		tables := map[string]map[string]string{}
+		tables := make(map[string]map[string]string, len(referrers))
 		for _, t := range referrers {
 			if tables[t], err = readEntityColumnsQ(ctx, exec, t, dialect); err != nil {
 				return SchemaChange{}, fmt.Errorf("re-read columns for %s: %w", t, err)
@@ -403,36 +399,32 @@ func strandsReference(ent *entity.Entity, oldKey, refCols []string) bool {
 
 func sqliteStrandedReferrers(ctx context.Context, exec execQueryer, ent *entity.Entity, oldKey []string) ([]string, error) {
 	table := ent.GetTable()
-	rows, err := exec.QueryContext(ctx, `SELECT m.name, f.id, f."table", f."to"
-		FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f
-		WHERE m.type = 'table' AND lower(m.name) <> lower(?) AND lower(f."table") = lower(?)
-		ORDER BY m.name, f.id, f.seq`, table, table)
-	if err != nil {
-		return nil, fmt.Errorf("read foreign keys onto %s: %w", table, err)
-	}
-	defer rows.Close()
 	type fkRef struct {
 		child string
 		id    int
 	}
 	var order []fkRef
 	refs := map[fkRef][]string{}
-	for rows.Next() {
+	stmt := `SELECT m.name, f.id, f."table", f."to"
+		FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f
+		WHERE m.type = 'table' AND lower(m.name) <> lower(?) AND lower(f."table") = lower(?)
+		ORDER BY m.name, f.id, f.seq`
+	err := forEachRow(ctx, exec, stmt, []any{table, table}, func(rows *sql.Rows) error {
 		var k fkRef
 		var ref string
 		var to sql.NullString
 		if err := rows.Scan(&k.child, &k.id, &ref, &to); err != nil {
-			return nil, fmt.Errorf("read foreign keys onto %s: %w", table, err)
+			return err
 		}
 		if _, ok := refs[k]; !ok {
-			order = append(order, k)
-			refs[k] = nil
+			order, refs[k] = append(order, k), nil
 		}
 		if to.Valid && to.String != "" {
 			refs[k] = append(refs[k], to.String)
 		}
-	}
-	if err := rows.Err(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return nil, fmt.Errorf("read foreign keys onto %s: %w", table, err)
 	}
 	var out []string
