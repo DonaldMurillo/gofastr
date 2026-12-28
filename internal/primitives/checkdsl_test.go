@@ -5696,3 +5696,255 @@ func Start() {
 	}
 	runCheckDSLCases(t, cases, scope)
 }
+
+func TestCheckDSLMethodExpressions(t *testing.T) {
+	scope := []string{"pkg/a/"}
+	for _, tc := range []struct {
+		name     string
+		expr     string
+		src      string
+		wantFail bool
+	}{
+		{
+			name: "no-call-under-lock-value-method-expr-fails",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			src: `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+type A struct{}
+func (A) Run(cb func()) { cb() }
+func Start(a A) {
+	mu.Lock()
+	A.Run(a, emit)
+	mu.Unlock()
+}`,
+			wantFail: true,
+		},
+		{
+			name: "no-call-under-lock-pointer-method-expr-fails",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			src: `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+type A struct{}
+func (*A) Run(cb func()) { cb() }
+func Start(a A) {
+	mu.Lock()
+	(*A).Run(&a, emit)
+	mu.Unlock()
+}`,
+			wantFail: true,
+		},
+		{
+			name: "no-call-under-lock-local-alias-method-expr-fails",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			src: `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+type A struct{}
+func (A) Run(cb func()) { cb() }
+func Start(a A) {
+	fn := A.Run
+	mu.Lock()
+	fn(a, emit)
+	mu.Unlock()
+}`,
+			wantFail: true,
+		},
+		{
+			name: "no-call-under-lock-local-alias-then-shadowed-type-fails",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			src: `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+type A struct{}
+func (A) Run(cb func()) { cb() }
+func Start(a A) {
+	fn := A.Run
+	A := 1
+	_ = A
+	mu.Lock()
+	fn(a, emit)
+	mu.Unlock()
+}`,
+			wantFail: true,
+		},
+		{
+			name: "no-call-under-lock-method-expr-locks-receiver-mutex-fails",
+			expr: "no_call_under_lock(s.mu -> emit) func=Start",
+			src: `package a
+import "sync"
+func emit() {}
+type A struct{ mu sync.Mutex }
+func (a *A) LockAndRun(cb func()) {
+	a.mu.Lock()
+	cb()
+	a.mu.Unlock()
+}
+func Start() {
+	var s A
+	(*A).LockAndRun(&s, emit)
+}`,
+			wantFail: true,
+		},
+		{
+			name: "no-call-under-lock-pkgvar-method-expr-fails",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			src: `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+type A struct{}
+func (A) Run(cb func()) { cb() }
+var runFn = A.Run
+func Start(a A) {
+	mu.Lock()
+	runFn(a, emit)
+	mu.Unlock()
+}`,
+			wantFail: true,
+		},
+		{
+			name: "no-call-under-lock-deferred-method-expr-fails",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			src: `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+type A struct{}
+func (A) Run(cb func()) { cb() }
+func Start(a A) {
+	defer A.Run(a, emit)
+	mu.Lock()
+}`,
+			wantFail: true,
+		},
+		{
+			name: "no-call-under-lock-generic-method-expr-fails",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			src: `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+type Box[T any] struct{}
+func (Box[T]) Run(cb func()) { cb() }
+func Start(b Box[int]) {
+	mu.Lock()
+	Box[int].Run(b, emit)
+	mu.Unlock()
+}`,
+			wantFail: true,
+		},
+		{
+			name: "no-call-under-lock-sync-mutex-method-expr-fails",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			src: `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start() {
+	(*sync.Mutex).Lock(&mu)
+	emit()
+	(*sync.Mutex).Unlock(&mu)
+}`,
+			wantFail: true,
+		},
+		{
+			name: "no-call-under-lock-sync-mutex-method-expr-alias-fails",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			src: `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start() {
+	lockFn := (*sync.Mutex).Lock
+	lockFn(&mu)
+	emit()
+	mu.Unlock()
+}`,
+			wantFail: true,
+		},
+		{
+			name: "no-call-under-lock-shadowed-type-name-is-value-call-fails",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			src: `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+type A struct{}
+type B struct{}
+func (B) Run(cb func()) { cb() }
+func Start() {
+	A := B{}
+	mu.Lock()
+	A.Run(emit)
+	mu.Unlock()
+}`,
+			wantFail: true,
+		},
+		{
+			name: "call-order-method-expr-callback-out-of-order-fails",
+			expr: "call_order(init < run) func=Start",
+			src: `package a
+func init() {}
+func run() {}
+type A struct{}
+func (A) Run(cb func()) { cb() }
+func Start(a A) {
+	A.Run(a, run)
+}`,
+			wantFail: true,
+		},
+		{
+			name: "call-order-method-expr-alias-in-order-passes",
+			expr: "call_order(init < run) func=Start",
+			src: `package a
+func init() {}
+func run() {}
+type A struct{}
+func (A) Run(cb func()) { cb() }
+func Start(a A) {
+	fn := A.Run
+	fn(a, init)
+	run()
+}`,
+			wantFail: false,
+		},
+		{
+			name: "require-call-method-expr-direct-passes",
+			expr: "require_call(audit) func=Start",
+			src: `package a
+func audit() {}
+type A struct{}
+func (A) Run(cb func()) { cb() }
+func Start(a A) {
+	A.Run(a, audit)
+}`,
+			wantFail: false,
+		},
+		{
+			name: "require-call-method-expr-alias-passes",
+			expr: "require_call(audit) func=Start",
+			src: `package a
+func audit() {}
+type A struct{}
+func (*A) Run(cb func()) { cb() }
+func Start(a A) {
+	fn := (*A).Run
+	fn(&a, audit)
+}`,
+			wantFail: false,
+		},
+	} {
+		runCheckDSLCases(t, []checkDSLCase{{
+			name:     tc.name,
+			expr:     tc.expr,
+			files:    map[string]string{"pkg/a/a.go": tc.src},
+			wantFail: tc.wantFail,
+		}}, scope)
+	}
+}
