@@ -10,6 +10,12 @@ on_change:
   - A change to what IndexedDB or the Durable Object's tables hold must still read what an earlier build stored, because visitors' browsers and deployed objects keep it.
   - A new vendor/sqlite3.wasm comes from the npm archive THIRD_PARTY_NOTICES.md names; update the version, integrity and hash there and run sqlite/stdlib.TestDriverInWebAssembly.
   - The tests run in Node and skip without one new enough; CI sets GOFASTR_REQUIRE_NODE so they fail there instead.
+obligations:
+  - kind: extra_tests
+    targets:
+      - framework/internal/jshost
+      - sqlite/internal/wasmdriver
+    why: host.js gofastrHost is called by framework/internal/jshost and sqlite/internal/wasmdriver.
 invariants:
   - id: disk-acts-as-linux
     rule: A gofastrDisk answers each open, read, write, append, truncate, mkdir, rmdir, unlink and rename with the result or error code Linux gives, before and after its files are stored and loaded again.

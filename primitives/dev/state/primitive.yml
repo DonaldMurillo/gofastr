@@ -7,6 +7,8 @@ docs:
 invariants:
   - id: one-definition-of-the-tools
     rule: Tools is the one definition of dev_status and dev_output, served by the app's /mcp and by gofastr dev mcp alike.
+    enforced_by:
+      - check: "symbol_pin(func: Tools) in internal/devstate/tools.go"
     judge: Does this change define dev_status or dev_output, or read state.json or output.log, anywhere but internal/devstate?
   - id: status-explains-a-down-app
     rule: Status carries the build error after a failed build and the exit status with the app's last output after an exit, and reports starting until the address accepts connections.
