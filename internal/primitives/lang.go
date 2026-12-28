@@ -4140,6 +4140,7 @@ type rustSurfaceState struct {
 	localDecls     map[string][]string
 	modExports     map[string][]string
 	modGlobTargets map[string][]string
+	innerAttrs     []string
 	pendingAttrs   []string
 	depth          int
 }
@@ -4151,6 +4152,11 @@ func rustExportedSurface(lines, structLines []string) string {
 }
 
 func rustExportedSurfaceItems(lines, structLines []string) []string {
+	items, _ := rustExportedSurfaceItemsWithInner(lines, structLines)
+	return items
+}
+
+func rustExportedSurfaceItemsWithInner(lines, structLines []string) ([]string, []string) {
 	privTypes, privTraits := collectRustPrivateDecls(structLines)
 	var out []string
 	st := &rustSurfaceState{
@@ -4166,12 +4172,13 @@ func rustExportedSurfaceItems(lines, structLines []string) []string {
 	for i := 0; i < len(lines); i++ {
 		i = st.stepLine(i)
 	}
-	return appendReferencedDecls(out, nil, st.localDecls, nil, func(item string, enqueue func(string)) {
+	res := appendReferencedDecls(out, nil, st.localDecls, nil, func(item string, enqueue func(string)) {
 		scanRustItemRefs(item, st.localDecls, st.modExports, st.modGlobTargets, enqueue)
 	})
+	return prefixRustAttrsList(st.innerAttrs, res), st.innerAttrs
 }
 
-func (st *rustSurfaceState) indexPrivateMod(modPath string, bodyLines, structBody []string) {
+func (st *rustSurfaceState) indexPrivateMod(modPath string, bodyLines, structBody, outerAttrs []string) {
 	if _, exists := st.modExports[modPath]; !exists {
 		st.modExports[modPath] = nil
 	}
@@ -4186,6 +4193,7 @@ func (st *rustSurfaceState) indexPrivateMod(modPath string, bodyLines, structBod
 		localDecls:     st.localDecls,
 		modExports:     st.modExports,
 		modGlobTargets: st.modGlobTargets,
+		innerAttrs:     slices.Clone(outerAttrs),
 	}
 	for i := 0; i < len(bodyLines); i++ {
 		i = child.stepLine(i)
@@ -4201,6 +4209,9 @@ func (st *rustSurfaceState) stepLine(i int) int {
 	if trimmed == "" {
 		return i
 	}
+	if strings.HasPrefix(trimmed, "#![") {
+		return st.stepInnerAttrLine(i)
+	}
 	if strings.HasPrefix(trimmed, "#[") {
 		if nextIdx, ok := st.stepInlineAttrDecl(i); ok {
 			return nextIdx
@@ -4211,9 +4222,33 @@ func (st *rustSurfaceState) stepLine(i int) int {
 		}
 		return endIdx
 	}
-	attrs := st.pendingAttrs
+	attrs := st.scopedAttrs(st.pendingAttrs)
 	st.pendingAttrs = nil
 	return st.stepDecl(i, attrs)
+}
+
+func (st *rustSurfaceState) scopedAttrs(attrs []string) []string {
+	if st.modPath == "" {
+		return attrs
+	}
+	return combineRustAttrs(st.innerAttrs, attrs)
+}
+
+func (st *rustSurfaceState) stepInnerAttrLine(i int) int {
+	lineInner, restRaw, restStruct := splitLeadingRustInnerAttrs(st.lines[i], st.structLines[i])
+	if restStruct != "" && !strings.HasPrefix(restStruct, "#![") {
+		st.innerAttrs = append(st.innerAttrs, lineInner...)
+		origRaw, origStruct := st.lines[i], st.structLines[i]
+		st.lines[i], st.structLines[i] = restRaw, restStruct
+		nextIdx := st.stepLine(i)
+		st.lines[i], st.structLines[i] = origRaw, origStruct
+		return nextIdx
+	}
+	attr, endIdx := collectRustAttr(st.lines, st.structLines, i)
+	if isRustAPIAttr(attr) {
+		st.innerAttrs = append(st.innerAttrs, attr)
+	}
+	return endIdx
 }
 
 func (st *rustSurfaceState) stepInlineAttrDecl(i int) (int, bool) {
@@ -4221,7 +4256,7 @@ func (st *rustSurfaceState) stepInlineAttrDecl(i int) (int, bool) {
 	if restStruct == "" || strings.HasPrefix(restStruct, "#[") {
 		return i, false
 	}
-	attrs := append(st.pendingAttrs, lineAttrs...)
+	attrs := st.scopedAttrs(append(st.pendingAttrs, lineAttrs...))
 	st.pendingAttrs = nil
 	origRaw, origStruct := st.lines[i], st.structLines[i]
 	st.lines[i], st.structLines[i] = restRaw, restStruct
@@ -4282,7 +4317,7 @@ func (st *rustSurfaceState) recordPrivateModPubSubmod(i int, subName string, att
 	bodyCol := strings.IndexByte(st.structLines[openIdx], '{')
 	end, closeCol := braceBlockEndPosAt(st.structLines, openIdx, bodyCol)
 	bodyLines, structBody := jsNamespaceBodyLines(st.lines, st.structLines, openIdx, bodyCol, end, closeCol)
-	st.indexPrivateMod(subPath, bodyLines, structBody)
+	st.indexPrivateMod(subPath, bodyLines, structBody, attrs)
 	st.recordModExport(subName, []string{st.modPath + "::" + prefixRustAttrs(attrs, header)})
 	return end - 1
 }
@@ -4316,7 +4351,7 @@ func (st *rustSurfaceState) recordModExport(name string, items []string) {
 
 func (st *rustSurfaceState) stepTopLevelSpecial(i int, attrs []string) (int, bool) {
 	if _, openIdx, ok := rustImplHeader(st.lines, st.structLines, i); ok {
-		return st.stepImplBlock(i, openIdx), true
+		return st.stepImplBlock(i, openIdx, attrs), true
 	}
 	if header, openIdx, ok := rustExternBlockHeader(st.lines, st.structLines, i); ok {
 		return st.stepExternBlock(openIdx, header, attrs), true
@@ -4352,39 +4387,10 @@ func (st *rustSurfaceState) stepExternBlock(openIdx int, header string, blockAtt
 	end, closeCol := braceBlockEndPosAt(st.structLines, openIdx, bodyCol)
 	bodyLines, structBody := jsNamespaceBodyLines(st.lines, st.structLines, openIdx, bodyCol, end, closeCol)
 	blockPrefix := prefixRustAttrs(blockAttrs, header) + "::"
-	var pendingAttrs []string
-	for j := 0; j < len(bodyLines); j++ {
-		trimmed := strings.TrimSpace(structBody[j])
-		if trimmed == "" {
-			continue
-		}
-		if strings.HasPrefix(trimmed, "#[") {
-			j = st.stepExternAttrLine(bodyLines, structBody, j, blockPrefix, &pendingAttrs)
-			continue
-		}
-		attrs := pendingAttrs
-		pendingAttrs = nil
-		j = st.stepExternMemberLine(bodyLines, structBody, j, blockPrefix, attrs)
-	}
+	walkRustBlockMembers(bodyLines, structBody, func(j int, attrs []string) int {
+		return st.stepExternMemberLine(bodyLines, structBody, j, blockPrefix, attrs)
+	})
 	return end - 1
-}
-
-func (st *rustSurfaceState) stepExternAttrLine(bodyLines, structBody []string, j int, blockPrefix string, pendingAttrs *[]string) int {
-	lineAttrs, restRaw, restStruct := splitLeadingRustAttrs(bodyLines[j], structBody[j])
-	if restStruct != "" && !strings.HasPrefix(restStruct, "#[") {
-		attrs := append(*pendingAttrs, lineAttrs...)
-		*pendingAttrs = nil
-		origRaw, origStruct := bodyLines[j], structBody[j]
-		bodyLines[j], structBody[j] = restRaw, restStruct
-		nextIdx := st.stepExternMemberLine(bodyLines, structBody, j, blockPrefix, attrs)
-		bodyLines[j], structBody[j] = origRaw, origStruct
-		return nextIdx
-	}
-	attr, endIdx := collectRustAttr(bodyLines, structBody, j)
-	if isRustAPIAttr(attr) {
-		*pendingAttrs = append(*pendingAttrs, attr)
-	}
-	return endIdx
 }
 
 func (st *rustSurfaceState) stepExternMemberLine(bodyLines, structBody []string, j int, blockPrefix string, attrs []string) int {
@@ -4405,12 +4411,12 @@ func (st *rustSurfaceState) stepExternMemberLine(bodyLines, structBody []string,
 	return endIdx
 }
 
-func (st *rustSurfaceState) stepImplBlock(startIdx, openIdx int) int {
+func (st *rustSurfaceState) stepImplBlock(startIdx, openIdx int, attrs []string) int {
 	items, target, endIdx := rustImplBlockSurface(st.lines, st.structLines, startIdx, openIdx, st.privTypes, st.privTraits, st.modPath != "")
 	if len(items) == 0 {
 		return endIdx
 	}
-	prefixed := prefixRustModItems(st.modPath, items)
+	prefixed := prefixRustModItems(st.modPath, prefixRustAttrsList(attrs, items))
 	if target != "" {
 		key := joinRustModPath(st.modPath, target)
 		st.localDecls[key] = append(st.localDecls[key], prefixed...)
@@ -4557,7 +4563,7 @@ func skipBalancedRustDelim(s string, start int) int {
 func (st *rustSurfaceState) recordPrivateDecl(i int, attrs []string) (int, bool) {
 	sline := st.structLines[i]
 	if m := reRsPrivMod.FindStringSubmatch(sline); m != nil {
-		return st.recordPrivateModDecl(i, m[1]), true
+		return st.recordPrivateModDecl(i, m[1], attrs), true
 	}
 	if reRsPrivUse.MatchString(sline) {
 		stmt, endIdx := collectStatementUntilSemiOrClose(st.lines, st.structLines, i)
@@ -4597,7 +4603,7 @@ func (st *rustSurfaceState) addPrivateDecl(name, item string) {
 	st.localDecls[key] = append(st.localDecls[key], item)
 }
 
-func (st *rustSurfaceState) recordPrivateModDecl(i int, modName string) int {
+func (st *rustSurfaceState) recordPrivateModDecl(i int, modName string, attrs []string) int {
 	openIdx, ok := findBraceOpen(st.structLines, i)
 	if !ok {
 		_, endIdx := collectStatementUntilSemiOrClose(st.lines, st.structLines, i)
@@ -4606,7 +4612,7 @@ func (st *rustSurfaceState) recordPrivateModDecl(i int, modName string) int {
 	bodyCol := strings.IndexByte(st.structLines[openIdx], '{')
 	end, closeCol := braceBlockEndPosAt(st.structLines, openIdx, bodyCol)
 	bodyLines, structBody := jsNamespaceBodyLines(st.lines, st.structLines, openIdx, bodyCol, end, closeCol)
-	st.indexPrivateMod(joinRustModPath(st.modPath, modName), bodyLines, structBody)
+	st.indexPrivateMod(joinRustModPath(st.modPath, modName), bodyLines, structBody, attrs)
 	return end - 1
 }
 
@@ -4968,10 +4974,16 @@ func collectRustAttr(lines, structLines []string, startIdx int) (string, int) {
 
 func rustAttrName(attr string) string {
 	s := strings.TrimSpace(attr)
-	if !strings.HasPrefix(s, "#[") || !strings.HasSuffix(s, "]") {
+	prefixLen := 2
+	if strings.HasPrefix(s, "#![") {
+		prefixLen = 3
+	} else if !strings.HasPrefix(s, "#[") {
 		return ""
 	}
-	name := strings.TrimSpace(s[2 : len(s)-1])
+	if !strings.HasSuffix(s, "]") {
+		return ""
+	}
+	name := strings.TrimSpace(s[prefixLen : len(s)-1])
 	if idx := strings.IndexAny(name, "(="); idx >= 0 {
 		name = strings.TrimSpace(name[:idx])
 	}
@@ -4981,7 +4993,7 @@ func rustAttrName(attr string) string {
 func isRustAPIAttr(attr string) bool {
 	switch rustAttrName(attr) {
 	case "derive", "non_exhaustive", "repr", "must_use", "deprecated", "cfg", "cfg_attr", "serde", "macro_export",
-		"link", "link_name", "no_mangle", "export_name":
+		"link", "link_name", "no_mangle", "export_name", "no_std", "no_core":
 		return true
 	}
 	return false
@@ -4997,11 +5009,35 @@ func rustHasMacroExportAttr(attrs []string) bool {
 	return false
 }
 
+func combineRustAttrs(a, b []string) []string {
+	if len(a) == 0 {
+		return b
+	}
+	if len(b) == 0 {
+		return a
+	}
+	out := make([]string, 0, len(a)+len(b))
+	out = append(out, a...)
+	out = append(out, b...)
+	return out
+}
+
 func prefixRustAttrs(attrs []string, item string) string {
 	if len(attrs) == 0 {
 		return item
 	}
 	return strings.Join(attrs, " ") + " " + item
+}
+
+func prefixRustAttrsList(attrs, items []string) []string {
+	if len(attrs) == 0 || len(items) == 0 {
+		return items
+	}
+	out := make([]string, len(items))
+	for i, item := range items {
+		out[i] = prefixRustAttrs(attrs, item)
+	}
+	return out
 }
 
 func rustImplBlockSurface(lines, structLines []string, startIdx, openIdx int, privTypes, privTraits map[string]bool, inPrivMod bool) ([]string, string, int) {
@@ -5091,35 +5127,66 @@ func stripRustRefPrefix(s string) string {
 }
 
 func walkRustBlockMembers(lines, structLines []string, handle func(j int, attrs []string) int) {
-	var pendingAttrs []string
+	var innerAttrs, pendingAttrs []string
 	for j := 0; j < len(structLines); j++ {
 		trimmed := strings.TrimSpace(structLines[j])
 		if trimmed == "" {
 			continue
 		}
-		if strings.HasPrefix(trimmed, "#[") {
-			lineAttrs, restRaw, restStruct := splitLeadingRustAttrs(lines[j], structLines[j])
-			if restStruct != "" && !strings.HasPrefix(restStruct, "#[") {
-				attrs := append(pendingAttrs, lineAttrs...)
-				pendingAttrs = nil
-				origRaw, origStruct := lines[j], structLines[j]
-				lines[j], structLines[j] = restRaw, restStruct
-				nextIdx := handle(j, attrs)
-				lines[j], structLines[j] = origRaw, origStruct
-				j = nextIdx
-				continue
-			}
-			attr, endIdx := collectRustAttr(lines, structLines, j)
-			if isRustAPIAttr(attr) {
-				pendingAttrs = append(pendingAttrs, attr)
-			}
-			j = endIdx
+		if strings.HasPrefix(trimmed, "#![") {
+			j = stepRustBlockInnerAttr(lines, structLines, j, &innerAttrs, &pendingAttrs, handle)
 			continue
 		}
-		attrs := pendingAttrs
+		if strings.HasPrefix(trimmed, "#[") {
+			j = stepRustBlockOuterAttr(lines, structLines, j, innerAttrs, &pendingAttrs, handle)
+			continue
+		}
+		attrs := combineRustAttrs(innerAttrs, pendingAttrs)
 		pendingAttrs = nil
 		j = handle(j, attrs)
 	}
+}
+
+func stepRustBlockInnerAttr(lines, structLines []string, j int, innerAttrs, pendingAttrs *[]string, handle func(int, []string) int) int {
+	lineInner, restRaw, restStruct := splitLeadingRustInnerAttrs(lines[j], structLines[j])
+	if restStruct != "" && !strings.HasPrefix(restStruct, "#![") {
+		*innerAttrs = append(*innerAttrs, lineInner...)
+		origRaw, origStruct := lines[j], structLines[j]
+		lines[j], structLines[j] = restRaw, restStruct
+		var nextIdx int
+		if strings.HasPrefix(restStruct, "#[") {
+			nextIdx = stepRustBlockOuterAttr(lines, structLines, j, *innerAttrs, pendingAttrs, handle)
+		} else {
+			attrs := combineRustAttrs(*innerAttrs, *pendingAttrs)
+			*pendingAttrs = nil
+			nextIdx = handle(j, attrs)
+		}
+		lines[j], structLines[j] = origRaw, origStruct
+		return nextIdx
+	}
+	attr, endIdx := collectRustAttr(lines, structLines, j)
+	if isRustAPIAttr(attr) {
+		*innerAttrs = append(*innerAttrs, attr)
+	}
+	return endIdx
+}
+
+func stepRustBlockOuterAttr(lines, structLines []string, j int, innerAttrs []string, pendingAttrs *[]string, handle func(int, []string) int) int {
+	lineAttrs, restRaw, restStruct := splitLeadingRustAttrs(lines[j], structLines[j])
+	if restStruct != "" && !strings.HasPrefix(restStruct, "#[") {
+		attrs := combineRustAttrs(innerAttrs, append(*pendingAttrs, lineAttrs...))
+		*pendingAttrs = nil
+		origRaw, origStruct := lines[j], structLines[j]
+		lines[j], structLines[j] = restRaw, restStruct
+		nextIdx := handle(j, attrs)
+		lines[j], structLines[j] = origRaw, origStruct
+		return nextIdx
+	}
+	attr, endIdx := collectRustAttr(lines, structLines, j)
+	if isRustAPIAttr(attr) {
+		*pendingAttrs = append(*pendingAttrs, attr)
+	}
+	return endIdx
 }
 
 func rustTraitBlockSurface(blockHeader string, lines, structLines []string, openIdx, openCol, end, closeCol int) []string {
@@ -5199,11 +5266,13 @@ func rustPubModSurface(lines, structLines []string, i int, modName, prefix strin
 	header, _ := collectSigHeader(lines, structLines, i, '{')
 	bodyCol := strings.IndexByte(structLines[openIdx], '{')
 	end, closeCol := braceBlockEndPosAt(structLines, openIdx, bodyCol)
-	out := []string{prefixRustAttrs(attrs, prefix+header)}
 	bodyLines, structBody := jsNamespaceBodyLines(lines, structLines, openIdx, bodyCol, end, closeCol)
+	items, innerAttrs := rustExportedSurfaceItemsWithInner(bodyLines, structBody)
+	modAttrs := combineRustAttrs(attrs, innerAttrs)
+	out := []string{prefixRustAttrs(modAttrs, prefix+header)}
 	modPrefix := prefix + modName + "::"
-	for _, item := range rustExportedSurfaceItems(bodyLines, structBody) {
-		out = append(out, modPrefix+item)
+	for _, item := range items {
+		out = append(out, prefixRustAttrs(attrs, modPrefix+item))
 	}
 	return out, end - 1
 }
@@ -5249,6 +5318,7 @@ func rustInlineBlockItems(blockHeader, rawLine, structLine string, pubOnly bool)
 	}
 	rawBody := strings.TrimSpace(rawLine[open+1 : closeIdx])
 	structBody := strings.TrimSpace(structLine[open+1 : closeIdx])
+	innerAttrs, rawBody, structBody := splitLeadingRustInnerAttrs(rawBody, structBody)
 	var out []string
 	for _, item := range splitRustInlineItems(rawBody, structBody) {
 		attrs, bodyRaw, bodyStruct := splitLeadingRustAttrs(item.raw, item.structural)
@@ -5264,7 +5334,7 @@ func rustInlineBlockItems(blockHeader, rawLine, structLine string, pubOnly bool)
 		}
 		norm := normalizeBlockLines([]string{bodyRaw})
 		if norm != "" {
-			out = append(out, blockHeader+"::"+prefixRustAttrs(attrs, norm))
+			out = append(out, blockHeader+"::"+prefixRustAttrs(combineRustAttrs(innerAttrs, attrs), norm))
 		}
 	}
 	return out
@@ -5358,13 +5428,21 @@ func skipBalancedBracesChecked(s string, openIdx int) (int, bool) {
 }
 
 func splitLeadingRustAttrs(raw, structural string) ([]string, string, string) {
+	return splitLeadingRustPrefixAttrs(raw, structural, "#[")
+}
+
+func splitLeadingRustInnerAttrs(raw, structural string) ([]string, string, string) {
+	return splitLeadingRustPrefixAttrs(raw, structural, "#![")
+}
+
+func splitLeadingRustPrefixAttrs(raw, structural, prefix string) ([]string, string, string) {
 	var attrs []string
 	for {
 		trimmed := strings.TrimLeft(structural, " \t")
 		lead := len(structural) - len(trimmed)
 		raw = raw[lead:]
 		structural = trimmed
-		if !strings.HasPrefix(structural, "#[") {
+		if !strings.HasPrefix(structural, prefix) {
 			return attrs, strings.TrimSpace(raw), strings.TrimSpace(structural)
 		}
 		end := findRustAttrEnd(structural)

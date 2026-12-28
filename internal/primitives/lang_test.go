@@ -2660,3 +2660,91 @@ export @logged class PostExportDecorated {
 		},
 	)
 }
+
+func TestRustInnerAttributesAPISurface(t *testing.T) {
+	rs := RustAdapter()
+
+	one := []byte("#![cfg(feature = \"one\")]\npub fn configure(x: u32) {}\n")
+	two := []byte("#![cfg(feature = \"two\")]\npub fn configure(x: u32) {}\n")
+	sOne, ok := rs.APISurface(TriggerExportedAPI, one)
+	sTwo, _ := rs.APISurface(TriggerExportedAPI, two)
+	if !ok || sOne == sTwo || !strings.Contains(sOne, `#![cfg(feature = "one")]`) {
+		t.Fatalf("expected file-level inner cfg attribute to affect exported surface: one=%q two=%q", sOne, sTwo)
+	}
+
+	privOne := []byte("#![cfg(feature = \"one\")]\nfn internal_only() {}\n")
+	privTwo := []byte("#![cfg(feature = \"two\")]\nfn internal_only() {}\n")
+	if p1, _ := rs.APISurface(TriggerExportedAPI, privOne); p1 != "" {
+		t.Fatalf("expected file with no public exports to have empty surface, got %q", p1)
+	} else if p2, _ := rs.APISurface(TriggerExportedAPI, privTwo); p1 != p2 {
+		t.Fatalf("expected private-only file inner cfg edit to remain empty: %q vs %q", p1, p2)
+	}
+
+	base := []byte(`#![cfg(feature = "crate_one")]
+#![allow(dead_code)]
+
+pub fn configure(x: u32) {}
+
+pub mod sub {
+    #![cfg(
+        feature = "sub_one"
+    )]
+    #![warn(missing_docs)]
+    pub fn sub_fn(v: u32) {}
+}
+
+mod hidden {
+    #![cfg(feature = "hidden_one")]
+    pub fn reexported(v: u32) {}
+    pub fn unexported(v: u32) {}
+}
+pub use hidden::reexported;
+
+#[cfg(feature = "outer_hidden_one")]
+mod hidden_outer {
+    pub fn outer_reexported(v: u32) {}
+}
+pub use hidden_outer::outer_reexported;
+
+pub struct API;
+
+impl API {
+    #![cfg(feature = "impl_one")]
+    pub fn run(&self) {}
+}
+
+#[cfg(feature = "outer_impl_one")]
+impl API {
+    pub fn extra(&self) {}
+}
+
+pub trait Service {
+    #![cfg(feature = "trait_one")]
+    fn call(&self);
+}
+
+extern "C" {
+    #![cfg(feature = "extern_one")]
+    pub fn c_hook(n: u32);
+}
+
+impl API { #![cfg(feature = "inline_impl_one")] pub fn inline_run(&self) {} }
+`)
+	assertAPISurfaceCases(t, rs, base,
+		[]apiSurfaceCase{
+			{"file-inner-cfg", `#![cfg(feature = "crate_one")]`, `#![cfg(feature = "crate_two")]`},
+			{"pub-mod-multiline-inner-cfg", `feature = "sub_one"`, `feature = "sub_two"`},
+			{"private-mod-inner-cfg-reexported", `#![cfg(feature = "hidden_one")]`, `#![cfg(feature = "hidden_two")]`},
+			{"private-mod-outer-cfg-reexported", `#[cfg(feature = "outer_hidden_one")]`, `#[cfg(feature = "outer_hidden_two")]`},
+			{"impl-inner-cfg", `#![cfg(feature = "impl_one")]`, `#![cfg(feature = "impl_two")]`},
+			{"impl-outer-cfg", `#[cfg(feature = "outer_impl_one")]`, `#[cfg(feature = "outer_impl_two")]`},
+			{"trait-inner-cfg", `#![cfg(feature = "trait_one")]`, `#![cfg(feature = "trait_two")]`},
+			{"extern-inner-cfg", `#![cfg(feature = "extern_one")]`, `#![cfg(feature = "extern_two")]`},
+			{"inline-impl-inner-cfg", `#![cfg(feature = "inline_impl_one")]`, `#![cfg(feature = "inline_impl_two")]`},
+		},
+		[]apiSurfaceCase{
+			{"file-inner-allow-ignored", `#![allow(dead_code)]`, `#![allow(unused_variables)]`},
+			{"mod-inner-warn-ignored", `#![warn(missing_docs)]`, `#![warn(unused)]`},
+		},
+	)
+}
