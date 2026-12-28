@@ -33,7 +33,7 @@ invariants:
     enforced_by:
       - test: framework/contracts/analyzers.TestAWrappedHandlerIsGuarded
   - id: use-guards-its-routes
-    rule: A guard passed to Use on an app, router or group variable, in the block that declares it, guards that variable's routes and those of every group made from it, registered before the call or, when no return, goto, or break or continue out of that block lies between the two, after it; a Use that may not run, one in another function, and a variable assigned again guard nothing.
+    rule: A guard passed to Use on an app, router or group variable, in the block that declares it, guards that variable's routes and those of every group made from it, registered before the call or, when no return, goto past the Use, or break or continue out of that block lies between the two, after it; a Use that may not run, one in another function, and a variable assigned again guard nothing.
     enforced_by:
       - test: framework/contracts/analyzers.TestUseGuardsItsRoutes
   - id: public-word-before-the-sensitive-one

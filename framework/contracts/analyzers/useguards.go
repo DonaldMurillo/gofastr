@@ -89,18 +89,55 @@ func (u *guardUses) coversAt(recv ast.Expr, pos token.Pos) bool {
 	}) || v.value != nil && u.coversAt(v.value, pos)
 }
 
-// returnsBetween reports a statement between from and to that leaves block
-// before the one at to runs: a return of block's own function, a goto, or a
-// break or continue of a loop or switch around block.
-func returnsBetween(block *ast.BlockStmt, from, to token.Pos) bool {
-	s := leaveScan{from: from, to: to}
+// returnsBetween reports that the Use at use may not run though the route at
+// route is registered: a return of block's own function, a goto past the Use,
+// or a break or continue of a loop or switch around block lies between the
+// two, or a goto before the Use lands between it and a later route. A route
+// in a loop inside block counts from the loop's start, since a later pass can
+// leave from a statement written above it.
+func returnsBetween(block *ast.BlockStmt, route, use token.Pos) bool {
+	s := leaveScan{from: loopStart(block, route), to: use, labels: blockLabels(block)}
 	s.scan(block, false, false)
-	return s.found
+	return s.found || s.gotoLandsBefore(block, route)
 }
 
 type leaveScan struct {
 	from, to token.Pos
+	labels   map[string]token.Pos // the labels written in the block
 	found    bool
+}
+
+// loopStart is the start of the outermost loop in block that holds pos, or
+// pos when none does.
+func loopStart(block *ast.BlockStmt, pos token.Pos) token.Pos {
+	start := pos
+	ast.Inspect(block, func(n ast.Node) bool {
+		if n == nil || start != pos || pos < n.Pos() || n.End() <= pos {
+			return false
+		}
+		switch n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.ForStmt, *ast.RangeStmt:
+			start = n.Pos()
+		}
+		return true
+	})
+	return start
+}
+
+func blockLabels(block *ast.BlockStmt) map[string]token.Pos {
+	labels := map[string]token.Pos{}
+	ast.Inspect(block, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.LabeledStmt:
+			labels[n.Label.Name] = n.Pos()
+		}
+		return true
+	})
+	return labels
 }
 
 // scan walks n. loop and breakable say whether a for, or a for, switch or
@@ -126,7 +163,7 @@ func (s *leaveScan) scan(n ast.Node, loop, breakable bool) {
 		case *ast.ReturnStmt:
 			s.found = s.between(c.Pos())
 		case *ast.BranchStmt:
-			s.found = s.between(c.Pos()) && leavesBlock(c, loop, breakable)
+			s.found = s.between(c.Pos()) && s.leaves(c, loop, breakable)
 		}
 		return true
 	})
@@ -134,18 +171,38 @@ func (s *leaveScan) scan(n ast.Node, loop, breakable bool) {
 
 func (s *leaveScan) between(pos token.Pos) bool { return s.from < pos && pos < s.to }
 
-func leavesBlock(b *ast.BranchStmt, loop, breakable bool) bool {
-	switch {
-	case b.Tok == token.FALLTHROUGH:
+// leaves reports whether b skips the Use: a goto to a label outside the block
+// or after the Use, a break or continue to a label outside the block, or a
+// bare one that no loop or switch inside the block takes.
+func (s *leaveScan) leaves(b *ast.BranchStmt, loop, breakable bool) bool {
+	if b.Tok == token.FALLTHROUGH {
 		return false
-	case b.Label != nil:
-		return true
-	case b.Tok == token.BREAK:
-		return !breakable
-	case b.Tok == token.CONTINUE:
-		return !loop
 	}
-	return true
+	if b.Label != nil {
+		at, inside := s.labels[b.Label.Name]
+		return !inside || b.Tok == token.GOTO && at > s.to
+	}
+	return b.Tok == token.BREAK && !breakable || b.Tok == token.CONTINUE && !loop
+}
+
+// gotoLandsBefore reports a goto written before the Use whose label stands
+// between the Use and a route registered after it.
+func (s *leaveScan) gotoLandsBefore(block *ast.BlockStmt, route token.Pos) bool {
+	found := false
+	ast.Inspect(block, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.BranchStmt:
+			at := token.NoPos
+			if n.Label != nil {
+				at = s.labels[n.Label.Name]
+			}
+			found = found || n.Tok == token.GOTO && n.Pos() < s.to && s.to < at && at <= route
+		}
+		return !found
+	})
+	return found
 }
 
 // variable is where a name was declared. declared is nil when the name is

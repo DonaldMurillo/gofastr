@@ -333,7 +333,7 @@ func (g *generation) guardNewReferrers(changes []SchemaChange) []SchemaChange {
 }
 
 func (g *generation) rebuildGuards(ent *entity.Entity) []SchemaChange {
-	out := []SchemaChange{handMadeReferrerGuard(ent.GetTable(), declaredTableNames(g.managed()))}
+	out := []SchemaChange{handMadeReferrerGuard(ent.GetTable(), g.madeByMigrations())}
 	for _, r := range mutatingFKReferrers(ent, g.all) {
 		if g.createsHere(r) && !strings.EqualFold(r, ent.GetTable()) {
 			out = append(out, g.creates[tableKey(g.dialect, r)], rebuildGuard(r, ent.GetTable()))
@@ -351,15 +351,16 @@ func rebuildGuard(child, parent string) SchemaChange {
 		"SELECT count(*) FROM "+ddlIdent(child))
 }
 
-// managed is the entities whose tables the migrations make.
-func (g *generation) managed() map[string]*entity.Entity {
-	out := map[string]*entity.Entity{}
-	for name, ent := range g.all {
-		if !ent.Config.Unmanaged {
-			out[name] = ent
+// madeByMigrations is the tables the migrations make: every declared table
+// and pivot but an Unmanaged entity's own table, which is written by hand.
+func (g *generation) madeByMigrations() []string {
+	byHand := map[string]bool{}
+	for _, ent := range g.all {
+		if ent.Config.Unmanaged {
+			byHand[tableKey(g.dialect, ent.GetTable())] = true
 		}
 	}
-	return out
+	return slices.DeleteFunc(declaredTableNames(g.all), func(t string) bool { return byHand[tableKey(g.dialect, t)] })
 }
 
 // handMadeReferrerGuard fails when a table outside made, one written by hand

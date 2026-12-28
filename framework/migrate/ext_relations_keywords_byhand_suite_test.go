@@ -2730,6 +2730,38 @@ func TestRebuildKeepsUnrecordedChildRows(t *testing.T) {
 	}
 }
 
+// The framework makes the pivot an Unmanaged entity declares, so an empty
+// one that boot made is no hand-made table and does not stop the rebuild.
+func TestRebuildPastUnmanagedEntitysPivot(t *testing.T) {
+	const d = migrate.DialectSQLite
+	posts := func(n schema.FieldType) *entity.Entity {
+		return entity.Define("posts", childRowsConfig("posts", schema.Field{Name: "n", Type: n}))
+	}
+	cfg := childRowsConfig("labels")
+	cfg.Unmanaged = true
+	cfg.Relations = []entity.Relation{entity.ManyToMany("posts", "posts", "label_posts", "label_id", "post_id")}
+	labels := entity.Define("labels", cfg)
+	db := testdb.Open(t, d)
+	up1, _, snap, err := migrate.GenerateMigration(fkReg{posts(schema.String)}, migrate.SchemaSnapshot{}, d)
+	if err == nil {
+		err = runGenerated(t, db, d, up1)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	fkExec(t, db, "CREATE TABLE labels (id TEXT PRIMARY KEY NOT NULL)", "INSERT INTO posts (id, n) VALUES ('p1','1')")
+	if err := migrate.AutoMigrate(db, fkReg{posts(schema.String), labels}); err != nil {
+		t.Fatal(err)
+	}
+	up, _, _, err := migrate.GenerateMigration(fkReg{posts(schema.Int), labels}, snap, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ran := runGenerated(t, db, d, up1, up); ran != nil {
+		t.Errorf("an empty pivot the framework made stopped the rebuild: %v", ran)
+	}
+}
+
 type childRowsCase struct {
 	name       string
 	child      string // the child's table, comments when empty

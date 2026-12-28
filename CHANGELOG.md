@@ -183,8 +183,9 @@ few lines, and link the PR or the docs page for the rest.
   already existed with rows (made by an earlier boot or by hand), rebuilding
   its parent deleted those rows under `ON DELETE CASCADE` or cleared their keys
   under `SET NULL`. The migration now stops before the rebuild when the child
-  holds rows, and names the table. It also stops when a table no entity
-  declares holds such a key, and `generate` refuses an `Unmanaged` child. If
+  holds rows, and names the table. It also stops when a table the
+  migrations did not make, one written by hand, by a battery or for an
+  `Unmanaged` entity, holds such a key. If
   you ran a v0.103.0 migration that rebuilt a parent table, check
   its child tables against a backup. See
   [Migrations](framework/docs/content/migrations.md).
