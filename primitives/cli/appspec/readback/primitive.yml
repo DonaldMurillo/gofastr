@@ -72,6 +72,13 @@ invariants:
       - test: cmd/gofastr/internal/appspec.TestPackKeepsAnIndexExpression
       - test: cmd/gofastr/internal/appspec.TestPackRefusesNonLiteralIndexExpression
       - test: cmd/gofastr/internal/packcmd.TestPackRefusesExpressionIndex
+  - id: access-settings-read-back-or-fail
+    rule: UnreadableAppSetting, which pack runs over app.go and main.go, fails on a key of accessSettings that does not read back - AdminRole or NoLLMMD that is not a literal, a set Authorize, Entities, InviteOnly or DefaultRoles, AllEntities other than true, or any of them assigned after the config literal - and on WithPublicOpenAPI or WithPublicLLMMD called under an if or case. The error names the setting and the file, line and column.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestUnreadableAppSettingNamesEveryAccessSetting
+      - test: cmd/gofastr/internal/appspec.TestUnreadableAppSettingRefusesAConditionalDisclosure
+      - test: cmd/gofastr/internal/appspec.TestUnreadableAppSettingPassesWhatReadsBack
+      - test: cmd/gofastr/internal/packcmd.TestPackRefusesAccessItCannotRead
   - id: generated-defaults-read-as-unset
     rule: ReadGeneratedApp reads the admin path /admin and role admin as unset, takes the admin path only from admin.Config, reads base_url only from a literal getEnv("APP_BASE_URL", ...) fallback, and reads NoLLMMD as the inverse of entity_llm_md.
     enforced_by:
@@ -105,6 +112,16 @@ decisions:
       - option: Accept only helper names the generator writes, as for CRUD.
         why: gofastr init scaffolds ptrFloat and the local-entities guide shows ptr, so apps that follow them would stop packing. A bound opens no rows to anyone, unlike CRUD.
     upholds: [unreadable-settings-fail-the-pack]
+  - id: access-limits-are-refused-not-reported
+    date: 2026-12-28
+    status: accepted
+    decision: Pack refuses an admin.Config, AuthConfig or AppConfig key that limits access and that the app spec cannot hold (Authorize, Entities, InviteOnly, DefaultRoles), and reads past the other keys, which the check covers by naming the file.
+    rejected:
+      - option: Read past these too, as past a go-only entity key.
+        why: Losing one opens something, such as registration or every entity in the admin, and the check says only that the file differs.
+      - option: Refuse every key the app spec does not hold.
+        why: Setting a session lifetime or an admin dashboard card in owned code would leave the app with no spec, and losing one lets nobody in.
+    upholds: [access-settings-read-back-or-fail]
   - id: dev-base-url-is-a-constant
     date: 2026-11-28
     status: accepted

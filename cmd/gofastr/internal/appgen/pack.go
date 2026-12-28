@@ -90,7 +90,8 @@ func readPastUnneeded(call *ast.CallExpr) (framework.EntityDeclaration, error) {
 	return decl, err
 }
 
-func readError(fset *token.FileSet, rel string, err error) error {
+// ReadError wraps an error from reading rel, naming the line and column of an UnreadableError.
+func ReadError(fset *token.FileSet, rel string, err error) error {
 	if ue, ok := errors.AsType[*appspec.UnreadableError](err); ok {
 		rel = fset.Position(ue.Pos).String()
 	}
@@ -164,7 +165,7 @@ func packReadPerEntityFiles(root *os.Root, entRel string, read declReader) ([]fr
 		}
 		decl, err := read(call)
 		if err != nil {
-			return nil, readError(fset, rel, err)
+			return nil, ReadError(fset, rel, err)
 		}
 		found = append(found, ordered{order: packEntityOrder(file), decl: decl})
 	}
@@ -261,7 +262,7 @@ func packReadLegacyRegister(root *os.Root, rel string, read declReader) ([]frame
 		}
 		decl, err := read(call)
 		if err != nil {
-			return nil, readError(fset, rel, err)
+			return nil, ReadError(fset, rel, err)
 		}
 		out = append(out, decl)
 	}

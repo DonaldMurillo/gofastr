@@ -15,17 +15,39 @@ import (
 	fwentity "github.com/DonaldMurillo/gofastr/framework/entity"
 )
 
-// UnreadableError names the entity and key pack could not read and where the value is.
+// UnreadableError names the entity, or the other Subject, and the key pack could not read and where the value is.
 // Needed marks a value the derived generators use, so they refuse it as pack does.
 type UnreadableError struct {
 	Entity, Key string
+	Subject     string
 	Pos         token.Pos
 	Needed      bool
 	Err         error
 }
 
-func (e *UnreadableError) Error() string { return fmt.Sprintf("entity %q: %v", e.Entity, e.Err) }
+func (e *UnreadableError) Error() string {
+	return fmt.Sprintf("%s: %v", cmp.Or(e.Subject, fmt.Sprintf("entity %q", e.Entity)), e.Err)
+}
 func (e *UnreadableError) Unwrap() error { return e.Err }
+
+// Unreadable returns the UnreadableError for a setting at node that subject holds outside an entity.
+func Unreadable(subject, key string, node ast.Node, why string) error {
+	return &UnreadableError{Subject: subject, Key: key, Pos: node.Pos(), Err: fmt.Errorf("%s: %s", key, why)}
+}
+
+// CheckLiteral returns an UnreadableError when e, the value subject gives key, is set and does not read back as a T.
+func CheckLiteral[T any](subject, key string, e ast.Expr) error {
+	if e == nil {
+		return nil
+	}
+	c := &literalCheck{key: key}
+	c.value(key, reflect.TypeFor[T](), e)
+	if len(c.found) == 0 {
+		return nil
+	}
+	c.found[0].Subject = subject
+	return c.found[0]
+}
 
 var (
 	configType = reflect.TypeFor[framework.EntityConfig]()
