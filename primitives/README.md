@@ -187,6 +187,16 @@ read; a rule or a reason is one sentence on one line.
 ### Declarative `check`, typed `obligations`, and `where` selectors
 
 - **`enforced_by: - check: "<expr>"`** runs a bounded, zero-LLM static check directly through `fs.FS` during `lint` and `check --staged` (ranked in the `formal` tier). Supported ops: `forbid_call(a, b)`, `require_call(a)`, `forbid_type_assert(Type)` (covering type assertions and type-switch cases), `call_order(first < second) func=<Name>` (requiring `first` to dominate `second` across branches), `lock_order(aMu < bMu, cMu)`, `no_call_under_lock(mu -> target)`, `symbol_pin(<var|const|type|func>: Name)`, `forbid_pattern("<re2>")`, and `file_parity(<pathA> == <pathB>)`. Optional trailing clauses (not accepted on `file_parity`): `in <path>...`, `func=<Name>`, `exclude=<path>,...`. Default scope when `in` is omitted is the primitive's `code` plus any invariant `applies`. A lock that `lock_order` or `no_call_under_lock` names and nothing in the scope takes is a finding, so renaming a mutex cannot leave its check passing on nothing.
+  The call checks (`call_order`, `require_call`, `no_call_under_lock`) read
+  one package at a time without type-checking it. They follow direct calls,
+  same-package helpers and methods, and most callbacks set on the path they
+  check, in variables, parameters, slices, maps and struct fields. They do
+  not follow every callback. For example, they miss one that code outside
+  that path (`init` or another method) stored in a package variable or a
+  field, one appended through another slice of the same array, one read from
+  a channel or an `any`, and one handed to another package, such as
+  `sync.Once.Do`. A clean result says nothing about those: when a rule
+  depends on such a call, name a `test` or keep a `judge` beside the check.
 - **`obligations:`** declares executable post-change duties on a primitive:
   - `kind: extra_tests` with `targets: [<pkg dir>...]` (or a non-Go `command:` with optional path `targets:`) — for Go packages, `primitives stop` automatically vets and tests those downstream packages whenever the primitive's non-test code changes.
   - `kind: co_change` with `when: any_code_changed | exported_api_changed | struct_field_changed` and `targets: [<path>...]` — `primitives check` and `primitives stop` block if the language-adapter API surface trigger fires and none of `targets` changed in the diff (supports Go, JS/TS, Python, Rust, and custom adapters; test files are ignored).

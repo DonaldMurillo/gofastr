@@ -1075,13 +1075,7 @@ func TestStopManualGateNoticeOnceAndPlanDecisions(t *testing.T) {
 func writeFixtureTree(t *testing.T, root string, files map[string]string) {
 	t.Helper()
 	for name, body := range files {
-		p := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		putFixture(t, root, filepath.FromSlash(name), body)
 	}
 }
 
