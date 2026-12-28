@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -568,8 +571,28 @@ func TestEveryHarnessRunsTheGate(t *testing.T) {
 			t.Errorf("%s: got %+v", c.path, e)
 		}
 	}
-	if info, err := os.Stat(filepath.Join(root, "scripts", "merge-gate.sh")); err != nil || runtime.GOOS != "windows" && info.Mode()&0o100 == 0 {
-		t.Errorf("scripts/merge-gate.sh is not executable: %v", err)
+	hooksAreWired(t, root)
+}
+
+// hooksAreWired checks that both scripts can run and that each config with
+// Stop hooks runs the review nudge there.
+func hooksAreWired(t *testing.T, root string) {
+	t.Helper()
+	for _, script := range []string{"merge-gate.sh", "review-nudge.sh"} {
+		if info, err := os.Stat(filepath.Join(root, "scripts", script)); err != nil || runtime.GOOS != "windows" && info.Mode()&0o100 == 0 {
+			t.Errorf("scripts/%s is not executable: %v", script, err)
+		}
+	}
+	for _, path := range []string{".claude/settings.json", ".codex/hooks.json", ".agents/hooks.json"} {
+		b, err := os.ReadFile(filepath.Join(root, path))
+		if err != nil {
+			t.Error(err)
+			continue
+		}
+		stop := string(b[max(bytes.Index(b, []byte(`"Stop"`)), 0):])
+		if !strings.Contains(stop, "scripts/review-nudge.sh") {
+			t.Errorf("%s: its Stop hooks do not run scripts/review-nudge.sh", path)
+		}
 	}
 }
 
@@ -602,5 +625,52 @@ func TestTheInheritedEnvironmentPicksTheRepository(t *testing.T) {
 		if got := merges(shellEvent(cmd), origins); len(got) != 1 || got[0].repo != want {
 			t.Errorf("%s: got %v, want %s", cmd, got, want)
 		}
+	}
+}
+
+func TestStopNudge(t *testing.T) {
+	const base = "repos/" + here
+	const pulls = base + "/pulls?state=open&head=DonaldMurillo%3Aa%2Fb"
+	const runs = base + "/commits/abc/check-runs?per_page=100"
+	const statuses = base + "/commits/abc/status?per_page=100"
+	pull := func(labels string) string {
+		return `[{"number":5,"labels":[{"name":"` + strings.ReplaceAll(labels, " ", `"},{"name":"`) + `"}],"head":{"sha":"abc"}}]`
+	}
+	green := `{"check_runs":[{"status":"completed","conclusion":"success"},{"status":"completed","conclusion":"skipped"}]}`
+	for _, c := range []struct {
+		name   string
+		set    fake
+		branch string
+		want   string
+	}{
+		{name: "green and never handed over", want: "--remove-label agent-working --add-label ready-to-merge"},
+		{name: "already ready", set: fake{pulls: pull("ready-to-merge")}},
+		{name: "changes needed", set: fake{pulls: pull("agent-working changes-needed")}},
+		{name: "waits for the owner", set: fake{pulls: pull("needs-owner")}},
+		{name: "no pull request", set: fake{pulls: `[]`}},
+		{name: "commits not pushed", set: fake{pulls: `[{"number":5,"head":{"sha":"old"}}]`}},
+		{name: "checks running", set: fake{runs: `{"check_runs":[{"status":"in_progress"}]}`}},
+		{name: "a check failed", set: fake{runs: `{"check_runs":[{"status":"completed","conclusion":"failure"}]}`}},
+		{name: "no checks yet", set: fake{runs: `{"check_runs":[]}`}},
+		{name: "review already read it", set: fake{statuses: `{"statuses":[{"context":"GoFastr Agent Review","state":"failure"}]}`}},
+		{name: "state cannot be read", set: fake{runs: `{`}},
+		{name: "detached head", branch: "HEAD"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := fake{pulls: pull("agent-working"), runs: green, statuses: `{"statuses":[]}`}
+			maps.Copy(f, c.set)
+			g, _ := f.gate("")
+			key, got := g.nudge(here, cmp.Or(c.branch, "a/b"), "abc")
+			if (got == "") != (c.want == "") || !strings.Contains(got, c.want) || (key == "") != (got == "") {
+				t.Errorf("got %q (key %q), want %q", got, key, c.want)
+			}
+		})
+	}
+	if _, got := (gate{}).nudge("someone/else", "a/b", "abc"); got != "" {
+		t.Errorf("a repository without the review app: got %q", got)
+	}
+	dir := t.TempDir()
+	if !firstTime(dir, "k") || firstTime(dir, "k") || !firstTime(dir, "other") {
+		t.Error("a nudge is told once for each key")
 	}
 }
