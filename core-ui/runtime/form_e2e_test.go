@@ -27,12 +27,12 @@ import (
 
 // An Escape pressed while an IME is composing cancels the conversion: it belongs to the candidate window, so.
 func TestClearOnEscSkipsComposing(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	page := `<!doctype html><html><head><title>ime</title></head><body>
 <input id="clr" data-cui-clear-on-esc value="きょう">
 <script src="/__gofastr/runtime.js"></script></body></html>`
 	base := startPollServer(t, page, nil)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var composing, plain string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(base+"/"), chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr.loadModule)`, chromedp.WithPollingTimeout(10*time.Second)), chromedp.Evaluate[chromedp.Void](`window.__gofastr.loadModule('widgethelpers'), true`), chromedp.Poll[chromedp.Void](`!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.widgethelpers)`, chromedp.WithPollingTimeout(10*time.Second)), chromedp.Sleep(200*time.Millisecond), chromedptest.EvalInto(`(function(){
 			var c = document.getElementById('clr');
@@ -53,7 +53,7 @@ func TestClearOnEscSkipsComposing(t *testing.T) {
 
 // TestDispatchRPC_HiddenCheckboxPairIsScalar pins the HTML checkbox idiom: a hidden input followed by a checkbox of.
 func TestDispatchRPC_HiddenCheckboxPairIsScalar(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var mu sync.Mutex
 	var bodies []map[string]any
 
@@ -84,7 +84,7 @@ func TestDispatchRPC_HiddenCheckboxPairIsScalar(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`go`)), chromedp.Click(chromedp.ID(`go`)), chromedp.Sleep(700*time.Millisecond), chromedp.Click(chromedp.ID(`on`)), chromedp.Click(chromedp.ID(`off`)), chromedp.Click(chromedp.ID(`go`)), chromedp.Sleep(700*time.Millisecond))
 	mu.Lock()
 	defer mu.Unlock()
@@ -127,11 +127,11 @@ func namedControlPage(form, body string, hold bool) string {
 
 // TestNamedControlKeepsPlainFormClean: a control named querySelector shadows the form's method (HTML's named access).
 func TestNamedControlKeepsPlainFormClean(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	page := namedControlPage(`<form id="f" action="/rpc/save" method="POST" data-cui-spa>`,
 		`<input type="hidden" name="querySelector" value="x">`, false)
 	srv := formErrorsServer(t, page, func(int32) (int, string) { return 200, `{"ok":true}` })
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var results string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`save`)), chromedp.Click(chromedp.ID(`save`)), chromedp.Poll[chromedp.Void](`window.__results.length > 0`, chromedp.WithPollingTimeout(10*time.Second)), chromedp.Sleep(300*time.Millisecond), chromedptest.EvalInto(`JSON.stringify(window.__results)`, &results))
 	if results != `[true]` {
@@ -141,13 +141,13 @@ func TestNamedControlKeepsPlainFormClean(t *testing.T) {
 
 // TestNamedControlDetachedFormRefusal: a form whose control is named isConnected leaves the page while its submit is.
 func TestNamedControlDetachedFormRefusal(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	page := namedControlPage(`<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST" data-cui-rpc-signal="save-result">`,
 		`<input type="hidden" name="isConnected" value="x">`, true)
 	srv := formErrorsServer(t, page, func(int32) (int, string) {
 		return 422, `{"error":"validation failed","fields":{"email":["is taken"]}}`
 	})
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var signal string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`save`)), chromedp.Click(chromedp.ID(`save`)), chromedp.Poll[chromedp.Void](`!!window.__release`, chromedp.WithPollingTimeout(10*time.Second)), chromedp.Evaluate[chromedp.Void](`document.getElementById('f').remove(); window.__gofastr.setSignal('save-result', 'kept'); window.__release()`), chromedp.Sleep(500*time.Millisecond), chromedptest.EvalInto(`JSON.stringify(window.__gofastr.getSignal('save-result'))`, &signal))
 	if signal != `"kept"` {
@@ -157,12 +157,12 @@ func TestNamedControlDetachedFormRefusal(t *testing.T) {
 
 // TestRemovedFormIsNotAnnounced: formerrors announces a refusal after a 50ms beat.
 func TestRemovedFormIsNotAnnounced(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	page := namedControlPage(`<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST">`, ``, false)
 	srv := formErrorsServer(t, page, func(int32) (int, string) {
 		return 422, `{"error":"validation failed","fields":{"email":["is taken"]}}`
 	})
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var region string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`save`)), chromedp.Evaluate[chromedp.Void](`new MutationObserver((_, o) => {
   const f = document.getElementById('f');
@@ -175,12 +175,12 @@ func TestRemovedFormIsNotAnnounced(t *testing.T) {
 
 // TestNamedControlsLetTheFormFinish: controls named setAttribute, removeAttribute and reset shadow the form's own methods.
 func TestNamedControlsLetTheFormFinish(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	page := namedControlPage(`<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST" data-cui-rpc-reset>`,
 		`<input type="hidden" name="setAttribute" value="x"><input type="hidden" name="removeAttribute" value="x"><button type="button" name="reset">Reset</button>`, false)
 	var hits atomic.Int32
 	srv := formErrorsServer(t, page, func(n int32) (int, string) { hits.Store(n); return 200, `{"ok":true}` })
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var results, email string
 	var busy bool
 	if err := chromedp.Do(ctx,
@@ -208,11 +208,11 @@ func TestNamedControlsLetTheFormFinish(t *testing.T) {
 
 // TestSecondPressAfterAResetSendsNothing: the second press of a double click can land after the first one's answer emptied the form.
 func TestSecondPressAfterAResetSendsNothing(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	page := namedControlPage(`<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST" data-cui-rpc-reset>`, ``, false)
 	var hits atomic.Int32
 	srv := formErrorsServer(t, page, func(n int32) (int, string) { hits.Store(n); return 200, `{"ok":true}` })
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`save`)), chromedp.Evaluate[chromedp.Void](`(() => {
 			const f = document.getElementById('f'), save = document.getElementById('save');
 			f.addEventListener('gofastr:formresult', () => setTimeout(() => { window.__again = 1; save.click(); }, 50), { once: true });
@@ -232,7 +232,7 @@ const namedMatches = `<input type="hidden" name="matches" value="x">`
 
 // TestNamedMatchesKeepsSubmitIntercepted: a control named matches shadows the form's matches method (HTML's named access).
 func TestNamedMatchesKeepsSubmitIntercepted(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for name, form := range map[string]string{
 		"rpc":   `<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST">`,
 		"plain": `<form id="f" action="/rpc/save" method="POST" data-cui-spa>`,
@@ -243,7 +243,7 @@ func TestNamedMatchesKeepsSubmitIntercepted(t *testing.T) {
 
 func namedMatchesSubmit(t *testing.T, form string) {
 	srv := formErrorsServer(t, namedControlPage(form, namedMatches, false), func(int32) (int, string) { return 200, `{"ok":true}` })
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var results string
 	var stayed bool
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`save`)), chromedp.Evaluate[chromedp.Void](`window.__stay = true`), chromedp.Click(chromedp.ID(`save`)), chromedp.Sleep(800*time.Millisecond), chromedptest.EvalInto(`window.__stay === true`, &stayed), chromedptest.EvalInto(`JSON.stringify(window.__results || null)`, &results))
@@ -254,10 +254,10 @@ func namedMatchesSubmit(t *testing.T, form string) {
 
 // TestNamedMatchesFallbackReplays: a plain SPA form holding a control named matches, submitted while the RPC module fails to load.
 func TestNamedMatchesFallbackReplays(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	page := namedControlPage(`<form id="f" action="/rpc/save" method="POST" data-cui-spa>`, namedMatches, false)
 	srv := formErrorsServer(t, page, func(int32) (int, string) { return 200, `{"ok":true}` })
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	const spyReplay = `window.__replays = 0; HTMLFormElement.prototype.requestSubmit = function () { window.__replays++; }`
 	var replays int
 	var cold bool
@@ -271,7 +271,7 @@ func TestNamedMatchesFallbackReplays(t *testing.T) {
 }
 
 func TestFormIntercept_SubmitterPostOverrides(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, encoding := range []string{"application/json", "multipart/form-data", "text/plain"} {
 		t.Run(encoding, func(t *testing.T) { submitterPostOverrides(t, encoding) })
 	}
@@ -282,7 +282,7 @@ func TestFormIntercept_SubmitterPostOverrides(t *testing.T) {
 func submitterPostOverrides(t *testing.T, encoding string) {
 	var recv atomic.Pointer[formRequest]
 	base := startFormE2EServer(t, &recv)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(base+"/?spa=1"), chromedp.WaitVisible(chromedp.ID(`go`)), chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`(() => {
 			const form = document.getElementById('f'); form.method = 'get'; form.action = '/wrong';
 			const button = document.getElementById('go'); button.name = 'format'; button.value = 'selected';
@@ -303,10 +303,10 @@ func submitterPostOverrides(t *testing.T, encoding string) {
 }
 
 func TestFormIntercept_SubmitterTargetRemainsNative(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var recv atomic.Pointer[formRequest]
 	base := startFormE2EServer(t, &recv)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var original bool
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(base+"/?spa=1"), chromedp.WaitVisible(chromedp.ID(`go`)), chromedp.Evaluate[chromedp.Void](`(() => {
 			window.formDocumentProbe = 'kept';
@@ -320,7 +320,7 @@ func TestFormIntercept_SubmitterTargetRemainsNative(t *testing.T) {
 }
 
 func TestFormIntercept_GETBaseTargetRemainsNative(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var query atomic.Value
 	base := startPollServer(t, `<!doctype html><html><head><base target="answer"></head><body>
 	<iframe id="answer" name="answer"></iframe>
@@ -332,7 +332,7 @@ func TestFormIntercept_GETBaseTargetRemainsNative(t *testing.T) {
 			writeHTML(w, `<html><body><p id="native-result">done</p></body></html>`)
 		},
 	})
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var kept bool
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(base+"/"), chromedp.WaitVisible(chromedp.ID(`go`)), chromedp.Click(chromedp.ID(`go`)), chromedp.Poll[chromedp.Void](`!!document.getElementById('answer')?.contentDocument?.getElementById('native-result')`), chromedptest.EvalInto(`location.pathname === '/' && !!document.getElementById('get-form') && !!document.getElementById('answer').contentDocument.getElementById('native-result')`, &kept))
 	if !kept || query.Load() != "GET:files:grid" {
@@ -341,10 +341,10 @@ func TestFormIntercept_GETBaseTargetRemainsNative(t *testing.T) {
 }
 
 func TestFormIntercept_GETMethodFieldDoesNotClobberMethod(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var recv atomic.Pointer[formRequest]
 	base := startFormE2EServer(t, &recv)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var destination string
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(base+"/?spa=1"), chromedp.WaitVisible(chromedp.ID(`go`)), chromedp.Evaluate[chromedp.Void](`(() => {
 			const form = document.getElementById('f');
@@ -358,7 +358,7 @@ func TestFormIntercept_GETMethodFieldDoesNotClobberMethod(t *testing.T) {
 }
 
 func TestFormIntercept_GETMissingModulePreservesSubmitter(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var query atomic.Value
 	base := startPollServer(t, `<!doctype html><html><body>
 	<form method="post" action="/wrong" enctype="application/json" data-cui-spa>
@@ -370,7 +370,7 @@ func TestFormIntercept_GETMissingModulePreservesSubmitter(t *testing.T) {
 			writeHTML(w, `<html><body><div id="done">done</div></body></html>`)
 		},
 	})
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(base+"/"), chromedp.WaitVisible(chromedp.ID(`go`)), chromedp.Click(chromedp.ID(`go`)), chromedp.WaitVisible(chromedp.ID(`done`)))
 	if got := query.Load(); got != "notes:files" {
 		t.Fatalf("module failure lost the submitter or overrides: %v", got)
@@ -380,7 +380,7 @@ func TestFormIntercept_GETMissingModulePreservesSubmitter(t *testing.T) {
 // Exercise the real headless guard and themed asynchronous Cancel/Discard
 // path, rather than stubbing the guard API whose invocation is under test.
 func TestFormIntercept_GETRespectsLeaveGuard(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	guard, err := os.ReadFile("../../framework/headless/leaveguard.js")
 	if err != nil {
 		t.Fatal(err)
@@ -401,7 +401,7 @@ func TestFormIntercept_GETRespectsLeaveGuard(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var afterCancel, afterDiscard bool
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`go`)), chromedp.Poll[chromedp.Void](`typeof __gofastr._leaveGuard?.ok === 'function'`), chromedp.SendKeys(chromedp.ID(`edit`), "unsaved"), chromedp.Evaluate[chromedp.Void](`window.__gofastr._interceptScope = () => null; window.confirm = () => {throw new Error('themed guard required')}`), chromedp.Click(chromedp.ID(`go`)), chromedp.Poll[chromedp.Void](`!!document.querySelector('body > dialog[open]')`, chromedp.WithPollingTimeout(4*time.Second)), chromedp.Click(chromedp.CSS(`body > dialog [data-cui-confirm-part="cancel"]`)), chromedp.Sleep(150*time.Millisecond), chromedptest.EvalInto(`location.pathname === '/' && document.getElementById('edit').value === 'unsaved' && document.getElementById('dirty').hasAttribute('data-hui-dirty')`, &afterCancel), chromedp.Click(chromedp.ID(`go`)), chromedp.Poll[chromedp.Void](`!!document.querySelector('body > dialog[open]')`, chromedp.WithPollingTimeout(4*time.Second)), chromedp.Click(chromedp.CSS(`body > dialog [data-cui-confirm-part="accept-danger"]`)), chromedp.Poll[chromedp.Void](`location.pathname === '/away' && location.search === '?q=files' && location.hash === '#result'`), chromedptest.EvalInto(`!document.getElementById('dirty').hasAttribute('data-hui-dirty')`, &afterDiscard))
 	if !afterCancel || !afterDiscard {
@@ -412,12 +412,12 @@ func TestFormIntercept_GETRespectsLeaveGuard(t *testing.T) {
 // A data-cui-spa form with no method, or a non-GET one, keeps the fetch
 // it had before GET forms navigated: only an explicit GET goes to the URL.
 func TestFormIntercept_SPANonGETKeepsFetch(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, method := range []string{"", "patch"} {
 		t.Run("method="+method, func(t *testing.T) {
 			var recv atomic.Pointer[formRequest]
 			base := startFormE2EServer(t, &recv)
-			ctx := chromedptest.Context(t)
+			ctx := chromedptest.Context(t, chromedptest.Reusable())
 			chromedptest.MustDo(t, ctx, chromedp.Navigate(base+"/?spa=1"), chromedp.WaitVisible(chromedp.ID(`go`)), chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`(() => {
 					const form = document.getElementById('f');
 					if (%q) form.setAttribute('method', %q); else form.removeAttribute('method');
@@ -437,10 +437,10 @@ func TestFormIntercept_SPANonGETKeepsFetch(t *testing.T) {
 // A JSON form whose submitter picks GET navigates with the query; fetch
 // refuses a GET with a body, so the submission would otherwise be lost.
 func TestFormIntercept_JSONSubmitterGETNavigates(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var recv atomic.Pointer[formRequest]
 	base := startFormE2EServer(t, &recv)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var destination string
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(base+"/?enctype=application/json"), chromedp.WaitVisible(chromedp.ID(`go`)), chromedp.Evaluate[chromedp.Void](`(() => {
 			const form = document.getElementById('f');
@@ -454,7 +454,7 @@ func TestFormIntercept_JSONSubmitterGETNavigates(t *testing.T) {
 
 // With the rpc module down, a marked form the bridge would POST or PATCH is not replayed natively: the browser would.
 func TestFormIntercept_MissingModuleKeepsNonGETPut(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, method := range []string{"", "patch"} {
 		t.Run("method="+method, func(t *testing.T) {
 			var hits atomic.Int32
@@ -471,7 +471,7 @@ func TestFormIntercept_MissingModuleKeepsNonGETPut(t *testing.T) {
 					fmt.Fprint(w, `<html><body>saved</body></html>`)
 				},
 			})
-			ctx := chromedptest.Context(t)
+			ctx := chromedptest.Context(t, chromedptest.Reusable())
 			var path string
 			chromedptest.MustDo(t, ctx, chromedp.Navigate(base+"/"), chromedp.WaitVisible(chromedp.ID(`go`)), chromedp.Evaluate[chromedp.Void](`(() => { const warn = console.warn; console.warn = (...a) => { window.rpcWarned = true; warn(...a); }; })()`), chromedp.Click(chromedp.ID(`go`)), chromedp.Poll[chromedp.Void](`window.rpcWarned === true`, chromedp.WithPollingTimeout(5*time.Second)), chromedp.Sleep(300*time.Millisecond), chromedptest.EvalInto(`location.pathname + location.search`, &path))
 			if hits.Load() != 0 || path != "/" {
@@ -484,7 +484,7 @@ func TestFormIntercept_MissingModuleKeepsNonGETPut(t *testing.T) {
 // A JSON form whose submitter picks GET needs no JSON body, so a module
 // failure replays it as the browser's own GET.
 func TestFormIntercept_MissingModuleJSONGETReplays(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var query atomic.Value
 	base := startPollServer(t, `<!doctype html><html><body>
 	<form method="post" action="/wrong" enctype="application/json">
@@ -496,7 +496,7 @@ func TestFormIntercept_MissingModuleJSONGETReplays(t *testing.T) {
 			writeHTML(w, `<html><body><div id="done">done</div></body></html>`)
 		},
 	})
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(base+"/"), chromedp.WaitVisible(chromedp.ID(`go`)), chromedp.Click(chromedp.ID(`go`)), chromedp.WaitVisible(chromedp.ID(`done`)))
 	if got := query.Load(); got != "GET:notes" {
 		t.Fatalf("module failure dropped the JSON form's GET: %v", got)
@@ -542,10 +542,10 @@ func typeAndWaitForTimer() chromedp.Action[chromedp.Void] {
 
 // A submit that lands inside the debounce window sends the form once.
 func TestSubmitCancelsPendingInputRPC(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	url := debounceServer(t, &hits)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(url), chromedp.WaitVisible(chromedp.ID(`ready`)), typeAndWaitForTimer(), chromedp.Click(chromedp.ID(`go`)), chromedp.Sleep(1200*time.Millisecond))
 	if n := hits.Load(); n != 1 {
 		t.Fatalf("typing then submitting inside the debounce window sent %d POSTs, want 1", n)
@@ -554,10 +554,10 @@ func TestSubmitCancelsPendingInputRPC(t *testing.T) {
 
 // A form that leaves the page inside its debounce window sends nothing: the timer fired against the detached form.
 func TestDetachedFormSkipsPendingInputRPC(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	url := debounceServer(t, &hits)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(url), chromedp.WaitVisible(chromedp.ID(`ready`)), typeAndWaitForTimer(), chromedp.Evaluate[chromedp.Void](`document.getElementById('host').innerHTML = '<p>next page</p>'; true`), chromedp.Sleep(1200*time.Millisecond))
 	if n := hits.Load(); n != 0 {
 		t.Fatalf("a form removed inside its debounce window sent %d POSTs, want 0", n)
@@ -593,7 +593,7 @@ func serveInputTriggerRPC(t *testing.T, endpoint, pageHTML string) (string, *ato
 
 // TestInputTrigger drives one input-triggered RPC round trip per carrier shape a hand-written island can take: each.
 func TestInputTrigger(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	cases := []struct {
 		name      string
 		sel       string // the control waited for before driving it
@@ -650,7 +650,7 @@ func TestInputTrigger(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			base, hits, last := serveInputTriggerRPC(t, tc.endpoint, tc.pageHTML)
 
-			ctx := chromedptest.Context(t)
+			ctx := chromedptest.Context(t, chromedptest.Reusable())
 			chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(base+"/"), chromedp.WaitVisible(chromedp.ID(tc.sel)), tc.act, chromedp.Sleep(400*time.Millisecond))
 
 			if hits.Load() == 0 {
@@ -693,7 +693,7 @@ func plainFormPage(t *testing.T, head, form string, submit http.Handler, wrap fu
 // submitPlainForm clicks #go and waits for the bridge's formresult.
 func submitPlainForm(t *testing.T, url string, after ...chromedp.Action[chromedp.Void]) {
 	t.Helper()
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	actions := []chromedp.Action[chromedp.Void]{
 		chromedp.Navigate(url + "/"),
 		chromedp.WaitVisible(chromedp.ID(`go`)),
@@ -707,7 +707,7 @@ func submitPlainForm(t *testing.T, url string, after ...chromedp.Action[chromedp
 
 // A JSON body carries no form field middleware.CSRF can read, so the bridge sends the page's token as the.
 func TestJSONFormSendsCSRFHeader(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var status atomic.Int64
 	csrf := middleware.CSRF(middleware.CSRFConfig{CookieName: "auth_csrf"})
 	url := plainFormPage(t, `<meta name="csrf-token" content="{{tok}}">`,
@@ -740,7 +740,7 @@ func TestJSONFormSendsCSRFHeader(t *testing.T) {
 // A refused data-cui-spa submit shows the server's field errors in place,
 // like a refused data-cui-rpc form.
 func TestSPAFormShowsFieldErrors(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url := plainFormPage(t, "",
 		`<form id="f" action="/submit" method="POST" data-cui-spa>
   <div data-hui-field><input id="email" type="text" name="email" value="a@b.com"></div>
@@ -764,7 +764,7 @@ func TestSPAFormShowsFieldErrors(t *testing.T) {
 // A data-cui-spa submit answered 2xx with no redirect still delivers the
 // server's toast.
 func TestSPAFormDeliversToastHeader(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url := plainFormPage(t, "",
 		`<form id="f" action="/submit" method="POST" data-cui-spa>
   <input type="text" name="email" value="a@b.com">
@@ -786,7 +786,7 @@ func TestSPAFormDeliversToastHeader(t *testing.T) {
 
 // A plain form with enctype="application/json" posts every successful control, and a name that repeats (a checkbox.
 func TestPlainJSONForm_MultiValueFormKeys(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var mu sync.Mutex
 	var got map[string]any
 	hits := 0
@@ -826,7 +826,7 @@ func TestPlainJSONForm_MultiValueFormKeys(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`go`)), chromedp.Click(chromedp.ID(`go`)), chromedp.Sleep(700*time.Millisecond))
 	mu.Lock()
 	defer mu.Unlock()
@@ -862,7 +862,7 @@ func TestPlainJSONForm_MultiValueFormKeys(t *testing.T) {
 
 // A plain form the runtime intercepts (enctype="application/json", or data-cui-spa) and POSTs creates, exactly as a.
 func TestPlainFormPOSTResubmitInFlightSendsOnce(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	thrice := `(() => { const f = document.getElementById('f'); f.requestSubmit(); f.requestSubmit(); f.requestSubmit(); })()`
 	for _, tc := range []struct {
 		name, attrs string
@@ -880,7 +880,7 @@ func TestPlainFormPOSTResubmitInFlightSendsOnce(t *testing.T) {
 // plainFormResubmitSendsOnce submits a form with attrs three times at once, wanting want requests, and for a POST.
 func plainFormResubmitSendsOnce(t *testing.T, attrs, thrice string, want int32) {
 	srv, hits, hold := busyRig(t, `<form id="f" action="/rpc" `+attrs+`><input id="title" name="title" value="x"><button type="submit">Save</button></form>`)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var busy bool
 	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(srv.URL),
@@ -935,10 +935,10 @@ type formRequest struct {
 
 // The dispatcher hands marked GET forms to the existing navigator with a native-shaped query, rather than asking.
 func TestFormIntercept_GETUsesClientNavigation(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var recv atomic.Pointer[formRequest]
 	base := startFormE2EServer(t, &recv)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var destination string
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(base+"/?spa=1"), chromedp.WaitVisible(chromedp.ID(`go`)), chromedp.Poll[chromedp.Void](`typeof __gofastr.navigate === 'function'`), chromedp.Evaluate[chromedp.Void](`(() => {
 			const form = document.getElementById('f');
@@ -1024,10 +1024,10 @@ func startFormE2EServer(t *testing.T, recv *atomic.Pointer[formRequest]) string 
 }
 
 func TestFormIntercept_FormEnctypeSendsFormEncoded(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var recv atomic.Pointer[formRequest]
 	base := startFormE2EServer(t, &recv)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 
 	var finalURL string
 	err := chromedp.Do(ctx,
@@ -1061,7 +1061,7 @@ func submitFormE2E(t *testing.T, query string) *formRequest {
 	t.Helper()
 	var recv atomic.Pointer[formRequest]
 	base := startFormE2EServer(t, &recv)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 
 	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"+query),
@@ -1081,7 +1081,7 @@ func submitFormE2E(t *testing.T, query string) *formRequest {
 
 // TestFormIntercept_NativeByDefaultForNoEnctype pins the safe-by-default behaviour: a form with no enctype attribute.
 func TestFormIntercept_NativeByDefaultForNoEnctype(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	got := submitFormE2E(t, "")
 	if !strings.HasPrefix(strings.ToLower(got.contentType), "application/x-www-form-urlencoded") {
 		t.Errorf("expected native urlencoded for default-enctype form; Content-Type=%q (got intercepted?)", got.contentType)
@@ -1093,7 +1093,7 @@ func TestFormIntercept_NativeByDefaultForNoEnctype(t *testing.T) {
 
 // TestFormIntercept_JSONEnctypeIsIntercepted pins that explicit enctype="application/json" still opts INTO the SPA.
 func TestFormIntercept_JSONEnctypeIsIntercepted(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	got := submitFormE2E(t, "?enctype=application/json")
 	if !strings.HasPrefix(strings.ToLower(got.contentType), "application/json") {
 		t.Errorf("enctype=application/json should produce JSON; Content-Type=%q", got.contentType)
@@ -1105,7 +1105,7 @@ func TestFormIntercept_JSONEnctypeIsIntercepted(t *testing.T) {
 
 // TestFormIntercept_DataFuiSPAOptsIn pins that data-cui-spa on a plain urlencoded form opts INTO interception with.
 func TestFormIntercept_DataFuiSPAOptsIn(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	got := submitFormE2E(t, "?spa=1")
 	// data-cui-spa + no enctype → urlencoded body via the interceptor.
 	if !strings.HasPrefix(strings.ToLower(got.contentType), "application/x-www-form-urlencoded") {
@@ -1120,12 +1120,12 @@ func TestFormIntercept_DataFuiSPAOptsIn(t *testing.T) {
 var _ sync.Mutex
 
 func TestEnterSubmitsInsertedTextareas(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := startPollServer(t, `<!doctype html><html><head><title>Dynamic form</title></head><body>
 <form id="compose" data-cui-submit-on-enter><div id="part"><textarea id="initial"></textarea></div><input id="other"></form>
 <form id="peer" data-cui-submit-on-enter><textarea id="peer-text"></textarea></form>
 <script src="/__gofastr/runtime.js"></script></body></html>`, nil)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 	var got string
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(base), chromedp.Poll[chromedp.Void](`window.__gofastr?.loadedModules?.widgethelpers`), chromedptest.EvalInto(`(() => {
 			const counts = {compose: 0, peer: 0};
@@ -1157,12 +1157,12 @@ func TestEnterSubmitsInsertedTextareas(t *testing.T) {
 
 // The Enter that confirms an IME conversion belongs to the input method, so data-cui-submit-on-enter does not submit the form on it.
 func TestSubmitOnEnterSkipsComposing(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	page := `<!doctype html><html><head><title>ime</title></head><body>
 <form id="f" data-cui-submit-on-enter><textarea id="ta" name="requestSubmit">きょう</textarea></form>
 <script src="/__gofastr/runtime.js"></script></body></html>`
 	base := startPollServer(t, page, nil)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var got string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(base+"/"), chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr.loadModule)`, chromedp.WithPollingTimeout(10*time.Second)), chromedp.Evaluate[chromedp.Void](`window.__subs = 0; document.getElementById('f').addEventListener('submit', (e) => { e.preventDefault(); window.__subs++; }); true`), chromedp.Evaluate[chromedp.Void](`window.__gofastr.loadModule('widgethelpers'), true`), chromedp.Poll[chromedp.Void](`!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.widgethelpers)`, chromedp.WithPollingTimeout(10*time.Second)), chromedp.Sleep(200*time.Millisecond), chromedptest.EvalInto(`(function(){
 			var ta = document.getElementById('ta');
@@ -1357,7 +1357,7 @@ func TestRuntimeModule_FormErrors(t *testing.T) {
 }
 
 func TestOtherFormSuccessKeepsTheRefusalAnnouncement(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, tc := range []struct{ name, formB string }{
 		{"rpc", `<form id="b" data-cui-rpc="/rpc/ok" data-cui-rpc-method="POST">`},
 		{"plain form", `<form id="b" action="/rpc/ok" method="POST" data-cui-spa>`},
@@ -1394,7 +1394,7 @@ func TestOtherFormSuccessKeepsTheRefusalAnnouncement(t *testing.T) {
 }
 
 func TestFormErrorKeepsHintDescribedBy(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	page := htmlPage(`<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST"><div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value="" aria-describedby="email-hint"><p id="email-hint">We never share it.</p></div><button type="submit" id="go">Save</button></form>`)
 	var afterReport, afterClear string
 	refuseThenRetry(t, page, `{"email":["is not an address"]}`,
@@ -1408,7 +1408,7 @@ func TestFormErrorKeepsHintDescribedBy(t *testing.T) {
 }
 
 func TestRefusedSubmitFocusesFirstInvalidField(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	got := focusAfterRefusal(t, `<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST"><div data-hui-field=""><label for="name">Name</label><input id="name" name="name" value="ok"></div><div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div><div data-hui-field=""><label for="city">City</label><input id="city" name="city" value=""></div><button type="submit" id="go">Save</button></form>`,
 		`{"city":["is required"],"email":["is required"]}`, "city-error", nil, clickSave())
 	if got != "email" {
@@ -1417,7 +1417,7 @@ func TestRefusedSubmitFocusesFirstInvalidField(t *testing.T) {
 }
 
 func TestRefusedInputDispatchKeepsFocus(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	got := focusAfterRefusal(t, `<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST" data-cui-rpc-trigger="input" data-cui-rpc-debounce-ms="10"><div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div><div data-hui-field=""><label for="city">City</label><input id="city" name="city" value=""></div></form>`,
 		`{"email":["is required"]}`, "email-error", nil, chromedp.WaitVisible(chromedp.ID(`city`)), chromedp.SendKeys(chromedp.ID(`city`), "Lisbon"))
 	if got != "city" {
@@ -1426,7 +1426,7 @@ func TestRefusedInputDispatchKeepsFocus(t *testing.T) {
 }
 
 func TestRefusedSubmitFocusesAnExternalControl(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	got := focusAfterRefusal(t, `<div data-hui-field=""><label for="code">Code</label><input id="code" name="code" form="f" value=""></div><form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST"><div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div><button type="submit" id="go">Save</button></form>`,
 		`{"email":["is required"],"code":["is required"]}`, "code-error", nil, clickSave())
 	if got != "code" {
@@ -1435,7 +1435,7 @@ func TestRefusedSubmitFocusesAnExternalControl(t *testing.T) {
 }
 
 func TestLateRefusalLeavesFocusOutsideTheForm(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	release := make(chan struct{})
 	got := focusAfterRefusal(t, `<input id="search" aria-label="Search"><form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST"><div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div><button type="submit" id="go">Save</button></form>`,
 		`{"email":["is required"]}`, "email-error", release, clickSave(), chromedp.Focus(chromedp.ID(`search`)),
@@ -1446,7 +1446,7 @@ func TestLateRefusalLeavesFocusOutsideTheForm(t *testing.T) {
 }
 
 func TestRefusedClickDispatchKeepsFocus(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	got := focusAfterRefusal(t, `<form id="f"><div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div><button type="button" id="plan" data-cui-rpc="/rpc/save" name="plan" value="pro">Pro</button></form>`,
 		`{"email":["is required"]}`, "email-error", nil, chromedp.WaitVisible(chromedp.ID(`plan`)), chromedp.Click(chromedp.ID(`plan`)))
 	if got == "email" {
@@ -1455,7 +1455,7 @@ func TestRefusedClickDispatchKeepsFocus(t *testing.T) {
 }
 
 func TestRefusedSubmitSkipsAHiddenInput(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	got := focusAfterRefusal(t, `<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST"><div data-hui-field=""><label for="owner-q">Owner</label><input id="owner-q" value=""><input type="hidden" id="owner" name="owner" value=""></div><div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div><button type="submit" id="go">Save</button></form>`,
 		`{"owner":["is required"],"email":["is required"]}`, "email-error", nil, clickSave())
 	if got != "email" {
@@ -1464,7 +1464,7 @@ func TestRefusedSubmitSkipsAHiddenInput(t *testing.T) {
 }
 
 func TestRefusedSubmitFocusesTheCheckedRadio(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	got := focusAfterRefusal(t, `<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST"><fieldset data-hui-field=""><legend>Plan</legend><input type="radio" id="p-free" name="plan" value="free"><input type="radio" id="p-pro" name="plan" value="pro" checked><input type="radio" id="p-team" name="plan" value="team"></fieldset><button type="submit" id="go">Save</button></form>`,
 		`{"plan":["is not available"]}`, "p-team-error", nil, clickSave())
 	if got != "p-pro" {
@@ -1473,7 +1473,7 @@ func TestRefusedSubmitFocusesTheCheckedRadio(t *testing.T) {
 }
 
 func TestRefusedSubmitSkipsADisabledControl(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	got := focusAfterRefusal(t, `<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST"><div data-hui-field=""><label for="owner">Owner</label><input id="owner" name="owner" value="ann" disabled></div><div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div><button type="submit" id="go">Save</button></form>`,
 		`{"owner":["is required"],"email":["is required"]}`, "email-error", nil, clickSave())
 	if got != "email" {
@@ -1482,7 +1482,7 @@ func TestRefusedSubmitSkipsADisabledControl(t *testing.T) {
 }
 
 func TestRetryClearsAnExternalControlsError(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for name, outside := range map[string]string{
 		"field":       `<div data-hui-field=""><label for="code">Code</label><input id="code" name="code" form="f" value=""></div>`,
 		"bare choice": `<label data-hui-choice=""><input type="checkbox" id="code" name="code" form="f" value="yes"> Agree</label>`,
@@ -1510,7 +1510,7 @@ func TestRetryClearsAnExternalControlsError(t *testing.T) {
 }
 
 func TestRefusedSubmitSkipsADisabledFieldset(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	got := focusAfterRefusal(t, `<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST"><fieldset disabled><div data-hui-field=""><label for="owner">Owner</label><input id="owner" name="owner" value=""></div></fieldset><div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div><button type="submit" id="go">Save</button></form>`,
 		`{"owner":["is required"],"email":["is required"]}`, "email-error", nil, clickSave())
 	if got != "email" {
@@ -1519,7 +1519,7 @@ func TestRefusedSubmitSkipsADisabledFieldset(t *testing.T) {
 }
 
 func TestRefusedRadioGroupWithADisabledLastRadio(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for name, body := range map[string]string{
 		"adjacent":         `<fieldset data-hui-field=""><legend>Plan</legend><input type="radio" id="p-free" name="plan" value="free"><input type="radio" id="p-team" name="plan" value="team" disabled></fieldset><div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div>`,
 		"split by a field": `<div data-hui-field=""><input type="radio" id="p-free" name="plan" value="free" aria-label="Free"></div><div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div><div data-hui-field=""><input type="radio" id="p-team" name="plan" value="team" aria-label="Team" disabled></div>`,
@@ -1535,7 +1535,7 @@ func TestRefusedRadioGroupWithADisabledLastRadio(t *testing.T) {
 }
 
 func TestRefusedPlainFormSubmitFocusesFirstInvalidField(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	got := focusAfterRefusal(t, `<form id="f" action="/rpc/save" method="POST" data-cui-spa><div data-hui-field=""><label for="name">Name</label><input id="name" name="name" value="ok"></div><div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div><div data-hui-field=""><label for="city">City</label><input id="city" name="city" value=""></div><button type="submit" id="go">Save</button></form>`,
 		`{"city":["is required"],"email":["is required"]}`, "city-error", nil, clickSave())
 	if got != "email" {
@@ -1561,7 +1561,7 @@ func TestRefusedSubmitSkipsAnUnrenderedField(t *testing.T) {
 }
 
 func TestRefusalHeldAcrossNavigationIsDropped(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, kind := range []string{"rpc", "plain"} {
 		for _, inLayout := range []bool{false, true} {
 			name := kind + " detached"
@@ -1591,7 +1591,7 @@ func TestRefusalHeldAcrossNavigationIsDropped(t *testing.T) {
 }
 
 func TestPlainFormSuccessBeatsHeldErrorsModule(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	base := newRuntimeSite(t,
 		route("/__gofastr/runtime/", func(w http.ResponseWriter, r *http.Request) {
@@ -1635,7 +1635,7 @@ func TestPlainFormSuccessBeatsHeldErrorsModule(t *testing.T) {
 }
 
 func TestTwoRefusalsInOneBeatAreBothRead(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	refuse := func(field string) http.HandlerFunc {
 		return func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -1663,7 +1663,7 @@ func TestTwoRefusalsInOneBeatAreBothRead(t *testing.T) {
 }
 
 func TestRefusalNamingNoFieldStaysInTheForm(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url := typedRefusalServer(t, `<form id="typed" data-cui-rpc="/rpc/plain" data-cui-rpc-method="POST"><textarea name="body">words</textarea><button id="save" type="submit">Save</button></form>
 <form id="far" data-cui-rpc="/rpc/plain" data-cui-rpc-method="POST"><button id="top" type="submit">Save</button><textarea name="body">words</textarea>`+strings.Repeat("<p>line</p>", 80)+`</form>
 <form id="low" data-cui-rpc="/rpc/plain" data-cui-rpc-method="POST"><div id="tall" style="height:90vh"></div><textarea name="body">words</textarea><button id="again" type="submit">Save</button></form>
@@ -1691,7 +1691,7 @@ func TestRefusalNamingNoFieldStaysInTheForm(t *testing.T) {
 }
 
 func TestAChangedFieldLosesItsRefusal(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url := typedRefusalServer(t, `<form id="f" data-cui-rpc="/rpc/fields" data-cui-rpc-method="POST"><div data-hui-field><label for="a">A</label><input id="a" name="title" aria-describedby="hint"><p id="hint">Hint</p></div><div data-hui-field><label for="b">B</label><input id="b" name="other" aria-invalid="true" aria-describedby="b-error"><p id="b-error" data-hui-field-error="filled">Kept</p></div><button id="save" type="submit">Save</button></form>`, "title")
 	const state = `(() => { const a = document.getElementById('a'), b = document.getElementById('b'); return [a.getAttribute('aria-invalid'), a.getAttribute('aria-describedby'), document.querySelectorAll('#f [data-hui-field-error="live"]').length, b.getAttribute('aria-invalid')].join(); })()`
 	tab := openTab(t, url)
@@ -1708,7 +1708,7 @@ func TestAChangedFieldLosesItsRefusal(t *testing.T) {
 }
 
 func TestAChangedFieldKeepsAnotherChecksMark(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url := typedRefusalServer(t, `<form id="f" data-cui-rpc="/rpc/fields" data-cui-rpc-method="POST" novalidate><div data-hui-field><label for="a">A</label><input id="a" name="title"></div><div data-hui-field><label for="mail">M</label><input id="mail" name="mail" type="email"></div><button id="save" type="submit">Save</button></form><form><div data-hui-field><label for="json">J</label><input id="json" name="json"></div></form>`, "title")
 	const marks = `['a', 'json', 'mail'].map((id) => document.getElementById(id).getAttribute('aria-invalid')).join()`
 	tab := openTab(t, url)
@@ -1729,7 +1729,7 @@ document.addEventListener('focusout', ({target: t}) => { if (t.id === 'mail') se
 }
 
 func TestSaveAfterACorrectionTakesOneClick(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url := typedRefusalServer(t, `<form id="f" data-cui-rpc="/rpc/fields" data-cui-rpc-method="POST"><div data-hui-field><label for="a">A</label><input id="a" name="title"></div><button id="save" type="submit">Save</button></form>`, "title")
 	tab := openTab(t, url)
 	tab.click("#save")
@@ -1740,7 +1740,7 @@ func TestSaveAfterACorrectionTakesOneClick(t *testing.T) {
 }
 
 func TestARefusalTakesTheSavedNoticeAway(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url := typedRefusalServer(t, `<p id="saved" data-cui-clear-on-refusal>Saved.</p><p id="other">Stays.</p><form id="f" data-cui-rpc="/rpc/plain" data-cui-rpc-method="POST"><textarea name="body">words</textarea><button id="save" type="submit">Save</button></form>`, "title")
 	tab := openTab(t, url)
 	tab.click("#save")
@@ -1787,7 +1787,7 @@ func TestRefusalNamesTheGroupAndClearsOnNavigation(t *testing.T) {
 }
 
 func TestRefusalSentDuringNavigationIsDroppedAfterCommit(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, kind := range []string{"rpc", "plain"} {
 		for _, envelope := range []bool{false, true} {
 			name := kind + " plain navigator"
@@ -1821,7 +1821,7 @@ func refusalDuringNavCase(t *testing.T, kind string, envelope bool) {
 }
 
 func TestRefusalAfterFailedNavigationIsReported(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, kind := range []string{"rpc", "plain"} {
 		for _, inLayout := range []bool{false, true} {
 			name := kind + " in main"
@@ -1852,7 +1852,7 @@ func TestRefusalAfterFailedNavigationIsReported(t *testing.T) {
 }
 
 func TestPlainFormOlderSuccessKeepsNewerRefusal(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	head := `<script>window.__gofastr_transport=(i,n)=>{const p=fetch(i,n);return String((i&&i.url)||i).includes('/save')?new Promise(r=>{(window.__held||={})[String(n.body)]=()=>r(p);}):p;};
 addEventListener('gofastr:formresult',(e)=>(window.__results||=[]).push(e.detail.ok));</script>`
@@ -1901,7 +1901,7 @@ addEventListener('gofastr:formresult',(e)=>(window.__results||=[]).push(e.detail
 }
 
 func TestOneFormSuccessKeepsTheOthersRefusal(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	refuseOnce := func(field string) http.HandlerFunc {
 		var n atomic.Int32
 		return func(w http.ResponseWriter, _ *http.Request) {
@@ -1950,7 +1950,7 @@ const ssrErroredFormBody = `<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-m
 const ssrErrorState = `JSON.stringify({a:document.getElementById('a-error').textContent,b:document.getElementById('b-error').textContent,aInvalid:document.getElementById('a').getAttribute('aria-invalid')||'',bInvalid:document.getElementById('b').getAttribute('aria-invalid')||''})`
 
 func TestSSRErrorClearedOnJSRetry(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := formErrorsServer(t, htmlPage(ssrErroredFormBody), func(int32) (int, string) {
 		return http.StatusUnprocessableEntity, `{"error":"validation failed","fields":{"b":["B is still wrong"]}}`
 	})
@@ -1964,7 +1964,7 @@ func TestSSRErrorClearedOnJSRetry(t *testing.T) {
 }
 
 func TestSSRErrorClearedOnJSSuccess(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := formErrorsServer(t, htmlPage(ssrErroredFormBody), func(int32) (int, string) { return http.StatusOK, `{"ok":true}` })
 	tab := openTab(t, srv.URL+"/", chromedptest.Timeout(60*time.Second))
 	tab.waitVisible("#go")
@@ -1976,7 +1976,7 @@ func TestSSRErrorClearedOnJSSuccess(t *testing.T) {
 }
 
 func TestSSRExternalErrorClearedOnJSSuccess(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	outside := map[string]string{
 		"field":       `<div data-hui-field=""><label for="x">X</label><input id="x" name="x" form="f" value="" aria-invalid="true" aria-describedby="x-error"><p id="x-error" role="alert" data-hui-field-error="">X was wrong</p></div>`,
 		"bare choice": `<label data-hui-choice=""><input type="checkbox" id="x" name="x" form="f" value="yes" aria-invalid="true" aria-describedby="x-error"> X</label><p id="x-error" role="alert" data-hui-field-error="">X was wrong</p>`,
@@ -2006,7 +2006,7 @@ func TestSSRExternalErrorClearedOnJSSuccess(t *testing.T) {
 }
 
 func TestRetryClearsServerSummary(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	forms := map[string]string{
 		"rpc":   `<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST" data-hui-form-errors="">`,
 		"plain": `<form id="f" action="/rpc/save" method="POST" data-cui-spa data-hui-form-errors="">`,
@@ -2051,7 +2051,7 @@ func retryClearsSummaryCase(t *testing.T, formOpen string, warm bool, status int
 }
 
 func TestWireErrorsMatchNamesExactly(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, name := range []string{"addressLine1", "address_line1"} {
 		t.Run(name, func(t *testing.T) {
 			url := typedRefusalServer(t, fmt.Sprintf(`<form data-cui-rpc="/rpc/fields" data-cui-rpc-method="POST"><div data-hui-field><label for="author">Author</label><input id="author" name="%s"></div><button id="save" type="submit">Save</button></form>`, name), "addressLine1")
@@ -2069,7 +2069,7 @@ func TestWireErrorsMatchNamesExactly(t *testing.T) {
 }
 
 func TestFormErrorsReadTypedHandlerEnvelope(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url := typedRefusalServer(t, `<form id="f" data-cui-rpc="/rpc/fields" data-cui-rpc-method="POST"><div data-hui-field=""><label for="f-title">Title</label><input id="f-title" name="title" value=""></div><button type="submit" id="go">Save</button></form><form id="g" data-cui-rpc="/rpc/plain" data-cui-rpc-method="POST"><button type="submit" id="go2">Save</button></form>`)
 	tab := openTab(t, url, chromedptest.Timeout(60*time.Second))
 	tab.waitVisible("#ready")
@@ -2086,7 +2086,7 @@ func TestFormErrorsReadTypedHandlerEnvelope(t *testing.T) {
 }
 
 func TestRPCErrorToastReadsTypedHandlerEnvelope(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url := typedRefusalServer(t, `<button id="b" data-cui-rpc="/rpc/plain" data-cui-rpc-error-toast="Could not save">Go</button>`)
 	tab := openTab(t, url, chromedptest.Timeout(60*time.Second))
 	tab.waitVisible("#ready")

@@ -79,7 +79,7 @@ func openConfirmDialog(t *testing.T, base string) (*e2eTab, map[string]any) {
 }
 
 func TestDispatchRPC_ConfirmCancelDoesNotAbortInFlight(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := newRuntimeSite(t,
 		route("/rpc/slow", func(w http.ResponseWriter, _ *http.Request) {
 			time.Sleep(600 * time.Millisecond)
@@ -103,7 +103,7 @@ func TestDispatchRPC_ConfirmCancelDoesNotAbortInFlight(t *testing.T) {
 }
 
 func TestConfirmDialogGatesRPCButton(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	base := newRuntimeSite(t,
 		pageRoute("/", `<button id="b" data-cui-rpc="/act" data-cui-rpc-method="POST" data-cui-confirm="It cannot be undone." data-cui-confirm-title="Delete this invoice?" data-cui-confirm-accept="Delete" data-cui-confirm-cancel="Keep it" data-cui-confirm-tone="danger">Delete</button>`+confirmTemplate),
@@ -128,7 +128,7 @@ func TestConfirmDialogGatesRPCButton(t *testing.T) {
 }
 
 func TestConfirmDialogEscapeDeclines(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	base := newRuntimeSite(t,
 		pageRoute("/", `<button id="b" data-cui-rpc="/act" data-cui-rpc-method="POST" data-cui-confirm="Sure?">Go</button>`+confirmTemplate),
@@ -145,7 +145,7 @@ func TestConfirmDialogEscapeDeclines(t *testing.T) {
 }
 
 func TestConfirmDialogGatesRPCForm(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	base := newRuntimeSite(t,
 		pageRoute("/", `<form id="f" method="post" action="/act" data-cui-rpc="/act" data-cui-rpc-method="POST" data-cui-confirm="Purge it?"><input type="hidden" name="requestSubmit" value="field"><button id="b" type="submit">Purge</button></form>`+confirmTemplate),
@@ -164,7 +164,7 @@ func TestConfirmDialogGatesRPCForm(t *testing.T) {
 }
 
 func TestConfirmDialogGatesNativeForm(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	base := newRuntimeSite(t,
 		pageRoute("/", `<form id="f" method="post" action="/act"><button id="b" type="submit" name="op" value="disable" data-cui-confirm="Disable billing?">Disable</button></form>`+confirmTemplate),
@@ -184,7 +184,7 @@ func TestConfirmDialogGatesNativeForm(t *testing.T) {
 }
 
 func TestConfirmAsksAFormWithNamedControls(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	base := newRuntimeSite(t,
 		pageRoute("/", `<form id="f" method="post" action="/act" data-cui-confirm="Send it?"><input type="hidden" name="setAttribute" value="x"><input type="hidden" name="removeAttribute" value="x"><button id="b" type="submit">Send</button></form>`+confirmTemplate),
@@ -206,7 +206,7 @@ func TestConfirmAsksAFormWithNamedControls(t *testing.T) {
 }
 
 func TestConfirmIfAsksOnlyOverHeldWords(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	base := newRuntimeSite(t,
 		pageRoute("/", `<button id="b" data-cui-rpc="/act" data-cui-rpc-method="POST" data-cui-confirm="What you wrote is not sent." data-cui-confirm-if="#objection textarea">Approve</button><form id="objection"><textarea id="t"></textarea></form>`+confirmTemplate),
@@ -240,7 +240,7 @@ func TestConfirmIfAsksOnlyOverHeldWords(t *testing.T) {
 }
 
 func TestConfirmIfSubmitsAFormOnceLoaded(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	base := newRuntimeSite(t,
 		pageRoute("/", `<iframe name="to"></iframe><form action="/act" method="POST" target="to" data-cui-confirm="What you wrote is not sent." data-cui-confirm-if="#t"><button id="b">Approve</button></form><textarea id="t"></textarea>`+confirmTemplate),
@@ -261,7 +261,7 @@ func TestConfirmIfSubmitsAFormOnceLoaded(t *testing.T) {
 }
 
 func TestConfirmInsideModalWidgetOwnsKeyboard(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	base := newRuntimeSite(t,
 		jsonRoute("/__gofastr/widgets", `[{"hidden":true,"cfg":{"name":"dlg","chromePath":"/chrome/dlg","backdrop":true,"closeOnEscape":true}}]`),
@@ -306,7 +306,7 @@ func driveConfirmFixture(t *testing.T, accept bool, formBody string, routes ...s
 }
 
 func TestConfirmNativeFormCancelBlocks(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	calls, _ := driveConfirmFixture(t, false, `<form id="f" method="post" action="/act"><button id="b" type="submit" data-cui-confirm="Really?">Go</button></form>`,
 		route("/act", func(w http.ResponseWriter, _ *http.Request) { hits.Add(1); writeHTML(w, `<span id="done">hit</span>`) }))
@@ -316,7 +316,7 @@ func TestConfirmNativeFormCancelBlocks(t *testing.T) {
 }
 
 func TestConfirmNativeFormAcceptSubmits(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	base := newRuntimeSite(t,
 		pageRoute("/", `<form id="f" method="post" action="/act"><button id="b" type="submit" data-cui-confirm="Really?">Go</button></form>`),
@@ -333,7 +333,7 @@ func TestConfirmNativeFormAcceptSubmits(t *testing.T) {
 }
 
 func TestConfirmGating(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	cases := []struct {
 		name, formBody, path, ct, res, wantMsg string
 		accept                                 bool
@@ -362,7 +362,7 @@ func TestConfirmGating(t *testing.T) {
 }
 
 func TestConfirmWidgetPlainFormGated(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	calls, _ := driveConfirmFixture(t, false, "",
 		jsonRoute("/__gofastr/widgets", `[{"hidden":false,"cfg":{"name":"boxer","position":"bottom-right","backdrop":false,"closeOnEscape":false,"closeOnClick":false,"stylePath":"/core-ui/widget/boxer/style.css","chromePath":"/core-ui/widget/boxer/chrome"}}]`),
@@ -376,7 +376,7 @@ func TestConfirmWidgetPlainFormGated(t *testing.T) {
 }
 
 func TestPolledRegionWaitsForAnOpenConfirm(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var polls, sent atomic.Int32
 	base := newRuntimeSite(t,
 		pageRoute("/", `<div id="r" data-cui-poll="5s" data-cui-poll-src="/part"><form method="post" action="/act" data-cui-confirm="Sure?"><button id="b">Go</button></form></div>`+confirmTemplate),
@@ -396,7 +396,7 @@ func TestPolledRegionWaitsForAnOpenConfirm(t *testing.T) {
 }
 
 func TestConfirmWaitingOnSheetStaysOnItsPage(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	tpl := strings.Replace(confirmTemplate, `<dialog>`, `<dialog data-cui-comp="confirm-probe">`, 1)
 	for _, c := range confirmCarriers {
 		t.Run(c.name, func(t *testing.T) {
@@ -423,7 +423,7 @@ func TestConfirmWaitingOnSheetStaysOnItsPage(t *testing.T) {
 }
 
 func TestStaleConfirmLetsNextPageAsk(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	tpl := strings.Replace(confirmTemplate, `<dialog>`, `<dialog data-cui-comp="confirm-probe">`, 1)
 	for _, c := range confirmCarriers {
 		t.Run(c.name, func(t *testing.T) {
@@ -470,7 +470,7 @@ func confirmPage(t *testing.T, catalog, attrs string, sheets map[string]time.Dur
 }
 
 func TestConfirmDialogOpensStyled(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := newRuntimeSite(t,
 		htmlRoute("/", htmlDoc(
 			`<script>window.__gofastr_catalog={"confirm-probe":{stylePath:"/css/confirm-probe.css"}};</script>`,
@@ -493,7 +493,7 @@ func TestConfirmDialogOpensStyled(t *testing.T) {
 }
 
 func TestConfirmLoadsRootScopeSheet(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := confirmPage(t, `{"confirm-scope":{stylePath:"/css/confirm-scope.css"}}`,
 		`data-cui-scope="confirm-scope" data-probe="confirm-scope"`,
 		map[string]time.Duration{"confirm-scope": 800 * time.Millisecond}, okJSON)
@@ -508,7 +508,7 @@ func TestConfirmLoadsRootScopeSheet(t *testing.T) {
 }
 
 func TestConfirmAsksOneAtATime(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	base := confirmPage(t, `{"confirm-probe":{stylePath:"/css/confirm-probe.css"}}`,
 		`data-cui-comp="confirm-probe" data-probe="confirm-probe"`,
@@ -530,7 +530,7 @@ func TestConfirmAsksOneAtATime(t *testing.T) {
 }
 
 func TestConfirmIgnoresUnrelatedPrewarm(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := confirmPage(t, `{"confirm-probe":{stylePath:"/css/confirm-probe.css"},"slow-prewarm":{stylePath:"/css/slow-prewarm.css",loadMode:"prewarm"}}`,
 		`data-cui-comp="confirm-probe" data-probe="confirm-probe"`,
 		map[string]time.Duration{"confirm-probe": 0, "slow-prewarm": 2500 * time.Millisecond}, okJSON)
@@ -546,7 +546,7 @@ func TestConfirmIgnoresUnrelatedPrewarm(t *testing.T) {
 }
 
 func TestConfirmRemovedDialogFreesNextAsk(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := confirmPage(t, `{"confirm-probe":{stylePath:"/css/confirm-probe.css"}}`,
 		`data-cui-comp="confirm-probe" data-probe="confirm-probe"`,
 		map[string]time.Duration{"confirm-probe": 0}, okJSON)
@@ -560,7 +560,7 @@ func TestConfirmRemovedDialogFreesNextAsk(t *testing.T) {
 }
 
 func TestConfirmTeardownRunsInTheClosingTask(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := newRuntimeSite(t, pageRoute("/", `<button id="b">b</button>`+confirmTemplate))
 	tab := openTab(t, "")
 	for _, c := range []struct {
@@ -772,7 +772,7 @@ type e2eTab struct {
 
 func openTab(t *testing.T, url string, opts ...chromedptest.Option) *e2eTab {
 	t.Helper()
-	tab := &e2eTab{t: t, ctx: chromedptest.Context(t, opts...)}
+	tab := &e2eTab{t: t, ctx: chromedptest.Context(t, append(opts, chromedptest.Reusable())...)}
 	if url != "" {
 		tab.navigate(url)
 	}
@@ -872,7 +872,7 @@ func (tab *e2eTab) attr(sel, name string) string {
 }
 
 func TestEmbedContentPaintsStyled(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	embedJS, err := EmbedJS()
 	if err != nil {
 		t.Fatal(err)
@@ -906,7 +906,7 @@ func TestEmbedContentPaintsStyled(t *testing.T) {
 }
 
 func TestEmbedLoaderDestroyStopsWatchdog(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser test")
 	}
@@ -938,6 +938,7 @@ func TestEmbedLoaderDestroyStopsWatchdog(t *testing.T) {
 }
 
 func TestSPAFormBackToItsPageKeepsTheReadersPlace(t *testing.T) {
+	chromedptest.Parallel(t)
 	for name, c := range map[string]struct {
 		back string
 		want float64
@@ -951,7 +952,7 @@ func TestSPAFormBackToItsPageKeepsTheReadersPlace(t *testing.T) {
 <form id="f" action="/submit" method="POST" data-cui-spa><button id="go" type="submit">Save</button></form>
 <div style="height:3000px"></div>`,
 				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, c.back, http.StatusSeeOther) }), nil)
-			ctx := chromedptest.Context(t)
+			ctx := chromedptest.Context(t, chromedptest.Reusable())
 			chromedptest.MustDo(t, ctx,
 				chromedp.Navigate(url+"/"),
 				chromedp.Poll[chromedp.Void](`typeof __gofastr.loadModule === 'function'`),
