@@ -3537,3 +3537,66 @@ func TestAPISurfaceReadsRustGenericsOverSeveralLines(t *testing.T) {
 		[]apiSurfaceCase{{"body", "let flags = 1;", "let flags = 2;"}},
 	)
 }
+
+func TestPythonAvailabilityConditions(t *testing.T) {
+	py := PythonAdapter()
+	win := []byte("import sys\nif sys.platform == 'win32':\n    def configure(x: int): pass\n")
+	linux := []byte("import sys\nif sys.platform == 'linux':\n    def configure(x: int): pass\n")
+	sWin, ok := py.APISurface(TriggerExportedAPI, win)
+	sLinux, _ := py.APISurface(TriggerExportedAPI, linux)
+	if !ok || sWin == sLinux {
+		t.Fatalf("expected changing platform availability condition to alter exported API surface:\nwin=%q\nlinux=%q", sWin, sLinux)
+	}
+
+	base := []byte(`import sys
+
+_TARGET = 'win32'
+
+if sys.platform == _TARGET:
+    if sys.version_info >= (3, 12):
+        def nested_api(x: int) -> None:
+            pass
+
+if sys.platform == 'darwin':
+    pass
+else:
+    def non_darwin(v: str) -> str:
+        return v
+
+try:
+    from _fast import accel as accel
+except ImportError:
+    def accel(n: int) -> int:
+        return n
+
+match sys.platform:
+    case "bsd":
+        def bsd_only() -> None:
+            pass
+
+if sys.platform == 'aix': def aix_inline(x: int): pass
+
+class Config:
+    if sys.platform == 'solaris':
+        pipe: str = "p"
+        def connect(self) -> None:
+            pass
+
+if sys.platform == 'haiku':
+    _private_only = 1
+`)
+	assertAPISurfaceCases(t, py, base,
+		[]apiSurfaceCase{
+			{"outer-cond-const-dep", "_TARGET = 'win32'", "_TARGET = 'linux'"},
+			{"nested-inner-cond", "if sys.version_info >= (3, 12):", "if sys.version_info >= (3, 13):"},
+			{"else-affected-by-if-cond", "if sys.platform == 'darwin':", "if sys.platform == 'freebsd':"},
+			{"except-type-cond", "except ImportError:", "except OSError:"},
+			{"match-case-cond", `case "bsd":`, `case "openbsd":`},
+			{"inline-suite-cond", "if sys.platform == 'aix':", "if sys.platform == 'hpux':"},
+			{"class-suite-cond", "if sys.platform == 'solaris':", "if sys.platform == 'illumos':"},
+		},
+		[]apiSurfaceCase{
+			{"private-only-cond-ignored", "if sys.platform == 'haiku':", "if sys.platform == 'plan9':"},
+		},
+	)
+}

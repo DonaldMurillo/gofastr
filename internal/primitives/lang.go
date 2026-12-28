@@ -3425,6 +3425,7 @@ type pySurfaceState struct {
 	localImports     map[string][]string
 	importAliases    map[string]string
 	pendingDecs      []string
+	condStack        []string
 	hasNonImportCode bool
 }
 
@@ -3451,12 +3452,13 @@ func (st *pySurfaceState) walkBlock(start, end, baseIndent int) {
 	savedDecs := st.pendingDecs
 	st.pendingDecs = nil
 	defer func() { st.pendingDecs = savedDecs }()
+	var branchChain []string
 	for i := start; i < end; i++ {
-		i = st.stepLine(i, end, baseIndent)
+		i = st.stepLine(i, end, baseIndent, &branchChain)
 	}
 }
 
-func (st *pySurfaceState) stepLine(i, end, baseIndent int) int {
+func (st *pySurfaceState) stepLine(i, end, baseIndent int, branchChain *[]string) int {
 	line := st.structLines[i]
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" || leadingSpaces(line) != baseIndent {
@@ -3473,31 +3475,37 @@ func (st *pySurfaceState) stepLine(i, end, baseIndent int) int {
 	decs := st.pendingDecs
 	st.pendingDecs = nil
 	if rePyTypeChecking.MatchString(trimmed) {
+		*branchChain = pyStartSpecialIfChain(st.lines, st.structLines, i, end)
 		return pyCollectTypeCheckingBlock(st.lines, st.structLines, i, end, baseIndent, st.localDecls, st.localImports, st.importAliases)
 	}
 	if rePyMainGuard.MatchString(strings.TrimSpace(st.lines[i])) {
+		*branchChain = pyStartSpecialIfChain(st.lines, st.structLines, i, end)
 		st.hasNonImportCode = true
 		return pySkipBlockEnd(st.structLines, i, end, baseIndent)
 	}
 	if headerEnd, colonCol, ok := matchPySuiteHeader(st.structLines, i, end); ok {
-		return st.walkSuite(end, baseIndent, headerEnd, colonCol)
+		cond, nextChain := pyNextSuiteCond(*branchChain, pySuiteGuardHeader(st.lines, i, headerEnd, colonCol))
+		*branchChain = nextChain
+		return st.walkSuite(end, baseIndent, headerEnd, colonCol, cond)
 	}
+	*branchChain = nil
 	if rePyImportStart.MatchString(trimmed) {
 		stmt, endIdx := collectPyBalancedStmt(st.lines, st.structLines, i)
 		reexports, barrel := parsePyImportStmt(stmt, st.localImports, st.importAliases, true)
-		st.out = append(st.out, reexports...)
-		st.barrelCandidates = append(st.barrelCandidates, barrel...)
+		st.out = append(st.out, prefixPyCondItems(st.condStack, reexports)...)
+		st.barrelCandidates = append(st.barrelCandidates, prefixPyCondItems(st.condStack, barrel)...)
 		return endIdx
 	}
 	if !isPyDocstringStart(trimmed) {
 		st.hasNonImportCode = true
 	}
-	items, nextIdx := pyTopLevelItemSurface(st.lines, st.structLines, i, end, baseIndent, decs, st.localDecls, st.importAliases)
-	st.out = append(st.out, items...)
+	items, nextIdx := pyTopLevelItemSurface(st.lines, st.structLines, i, end, baseIndent, decs, st.condStack, st.localDecls, st.importAliases)
+	st.out = append(st.out, prefixPyCondItems(st.condStack, items)...)
 	return nextIdx
 }
 
-func (st *pySurfaceState) walkSuite(end, baseIndent, headerEnd, colonCol int) int {
+func (st *pySurfaceState) walkSuite(end, baseIndent, headerEnd, colonCol int, cond string) int {
+	nextConds := append(slices.Clone(st.condStack), cond)
 	if rawInline, structInline, ok := pySuiteInlineLines(st.lines, st.structLines, headerEnd, colonCol); ok {
 		child := &pySurfaceState{
 			lines:         rawInline,
@@ -3505,6 +3513,7 @@ func (st *pySurfaceState) walkSuite(end, baseIndent, headerEnd, colonCol int) in
 			localDecls:    st.localDecls,
 			localImports:  st.localImports,
 			importAliases: st.importAliases,
+			condStack:     nextConds,
 		}
 		child.walkBlock(0, len(rawInline), 0)
 		st.out = append(st.out, child.out...)
@@ -3514,9 +3523,77 @@ func (st *pySurfaceState) walkSuite(end, baseIndent, headerEnd, colonCol int) in
 	}
 	blockEnd := min(end, pyBlockEnd(st.structLines, headerEnd, baseIndent))
 	if childIndent := pyFirstChildIndent(st.structLines, headerEnd+1, blockEnd); childIndent > baseIndent {
+		saved := st.condStack
+		st.condStack = nextConds
 		st.walkBlock(headerEnd+1, blockEnd, childIndent)
+		st.condStack = saved
 	}
 	return max(headerEnd, blockEnd-1)
+}
+
+func pyStartSpecialIfChain(lines, structLines []string, start, limit int) []string {
+	if headerEnd, colonCol, ok := pySuiteHeaderColon(structLines, start, limit); ok {
+		return []string{pySuiteGuardHeader(lines, start, headerEnd, colonCol)}
+	}
+	return nil
+}
+
+func pySuiteGuardHeader(lines []string, start, headerEnd, colonCol int) string {
+	seg := sliceLinePrefix(lines[start:headerEnd+1], colonCol+1)
+	return normalizeBlockLinesMode(seg, apiSpacePy)
+}
+
+func pyNextSuiteCond(chain []string, header string) (string, []string) {
+	switch pySuiteKeyword(header) {
+	case "elif", "else", "except", "finally", "case":
+		if len(chain) > 0 {
+			nextChain := append(slices.Clone(chain), header)
+			return strings.Join(nextChain, " | "), nextChain
+		}
+		return header, []string{header}
+	case "if", "try", "match":
+		return header, []string{header}
+	default:
+		return header, nil
+	}
+}
+
+func pySuiteKeyword(header string) string {
+	fields := strings.Fields(header)
+	if len(fields) == 0 {
+		return ""
+	}
+	return strings.TrimSuffix(fields[0], ":")
+}
+
+func prefixPyCond(conds []string, item string) string {
+	if len(conds) == 0 || item == "" {
+		return item
+	}
+	return "[" + strings.Join(conds, " -> ") + "] " + item
+}
+
+func prefixPyCondItems(conds, items []string) []string {
+	if len(conds) == 0 || len(items) == 0 {
+		return items
+	}
+	out := make([]string, len(items))
+	for idx, it := range items {
+		out[idx] = prefixPyCond(conds, it)
+	}
+	return out
+}
+
+func stripPyCondPrefix(item string) string {
+	s := item
+	for strings.HasPrefix(s, "[") {
+		end := strings.Index(s, "] ")
+		if end < 0 {
+			break
+		}
+		s = s[end+2:]
+	}
+	return s
 }
 
 func pySkipBlockEnd(structLines []string, i, end, baseIndent int) int {
@@ -3584,14 +3661,14 @@ func isPyDocstringStart(line string) bool {
 	return strings.HasPrefix(trimmed, `"`) || strings.HasPrefix(trimmed, `'`)
 }
 
-func pyTopLevelItemSurface(lines, structLines []string, i, limit, baseIndent int, decs []string, localDecls map[string][]string, aliases map[string]string) ([]string, int) {
+func pyTopLevelItemSurface(lines, structLines []string, i, limit, baseIndent int, decs, conds []string, localDecls map[string][]string, aliases map[string]string) ([]string, int) {
 	line := structLines[i]
 	if _, name, ok := matchPyDef(line); ok {
 		header, headerEnd, end := pyHeaderAndEnd(lines, structLines, i, baseIndent)
 		next := max(headerEnd, min(end, limit)-1)
 		entry := prefixPyDecorators(decs, header)
 		if strings.HasPrefix(name, "_") {
-			localDecls[name] = append(localDecls[name], entry)
+			localDecls[name] = append(localDecls[name], prefixPyCond(conds, entry))
 			return nil, next
 		}
 		return []string{entry}, next
@@ -3603,12 +3680,12 @@ func pyTopLevelItemSurface(lines, structLines []string, i, limit, baseIndent int
 		bodyLines, structBody := pyClassBodyLines(lines, structLines, i, headerEnd, end)
 		items := pyClassSurfaceItems(m[2], prefixPyDecorators(decs, header), decs, bodyLines, structBody, aliases)
 		if strings.HasPrefix(m[2], "_") {
-			localDecls[m[2]] = append(localDecls[m[2]], items...)
+			localDecls[m[2]] = append(localDecls[m[2]], prefixPyCondItems(conds, items)...)
 			return nil, next
 		}
 		return items, next
 	}
-	return pyTopLevelVarSurface(lines, structLines, i, localDecls, aliases)
+	return pyTopLevelVarSurface(lines, structLines, i, conds, localDecls, aliases)
 }
 
 func pyClassBodyLines(lines, structLines []string, startIdx, headerEnd, end int) ([]string, []string) {
@@ -3743,7 +3820,7 @@ func isPyNamedTupleClass(headerItem string, aliases map[string]string) bool {
 
 func pyFieldsUseAuto(fields []string, aliases map[string]string) bool {
 	for _, field := range fields {
-		_, rhs, ok := strings.Cut(field, "=")
+		_, rhs, ok := strings.Cut(stripPyCondPrefix(field), "=")
 		if !ok {
 			continue
 		}
@@ -3788,12 +3865,12 @@ func isPyEnumMetaName(name string, aliases map[string]string) bool {
 	return false
 }
 
-func pyTopLevelVarSurface(lines, structLines []string, i int, localDecls map[string][]string, aliases map[string]string) ([]string, int) {
+func pyTopLevelVarSurface(lines, structLines []string, i int, conds []string, localDecls map[string][]string, aliases map[string]string) ([]string, int) {
 	line := strings.TrimSpace(structLines[i])
 	if name, ok := matchPyTypeAlias(line); ok {
 		stmt, endIdx := collectPyBalancedStmt(lines, structLines, i)
 		if strings.HasPrefix(name, "_") {
-			localDecls[name] = append(localDecls[name], stmt)
+			localDecls[name] = append(localDecls[name], prefixPyCond(conds, stmt))
 			return nil, endIdx
 		}
 		return []string{stmt}, endIdx
@@ -3809,8 +3886,9 @@ func pyTopLevelVarSurface(lines, structLines []string, i int, localDecls map[str
 			if len(pub) > 0 {
 				return []string{stmt}, endIdx
 			}
+			prefixed := prefixPyCond(conds, stmt)
 			for _, name := range priv {
-				localDecls[name] = append(localDecls[name], stmt)
+				localDecls[name] = append(localDecls[name], prefixed)
 			}
 			return nil, endIdx
 		}
@@ -3823,7 +3901,7 @@ func pyTopLevelVarSurface(lines, structLines []string, i int, localDecls map[str
 	if m := rePyPrivVar.FindStringSubmatch(line); m != nil {
 		stmt, endIdx := collectPyBalancedStmt(lines, structLines, i)
 		recordPyVarAlias(stmt, aliases)
-		localDecls[m[1]] = append(localDecls[m[1]], stmt)
+		localDecls[m[1]] = append(localDecls[m[1]], prefixPyCond(conds, stmt))
 		return nil, endIdx
 	}
 	return nil, i
@@ -4334,7 +4412,7 @@ func pyClassPublicMembers(className string, bodyLines, structBody []string, alia
 }
 
 func pyClassMembersRange(className string, raw, st []string, start, end, memberIndent int, aliases map[string]string) []string {
-	var out, pendingDecs []string
+	var out, pendingDecs, branchChain []string
 	for i := start; i < end; i++ {
 		trimmed := strings.TrimSpace(st[i])
 		if trimmed == "" {
@@ -4354,11 +4432,16 @@ func pyClassMembersRange(className string, raw, st []string, start, end, memberI
 		decs := pendingDecs
 		pendingDecs = nil
 		if headerEnd, colonCol, ok := matchPySuiteHeader(st, i, end); ok {
+			var cond string
+			cond, branchChain = pyNextSuiteCond(branchChain, pySuiteGuardHeader(raw, i, headerEnd, colonCol))
+			var sub []string
 			i = walkPySuiteBody(raw, st, end, memberIndent, headerEnd, colonCol, func(subRaw, subSt []string, s, e, ind int) {
-				out = append(out, pyClassMembersRange(className, subRaw, subSt, s, e, ind, aliases)...)
+				sub = append(sub, pyClassMembersRange(className, subRaw, subSt, s, e, ind, aliases)...)
 			})
+			out = append(out, prefixPyCondItems([]string{cond}, sub)...)
 			continue
 		}
+		branchChain = nil
 		items, nextIdx := pyClassMemberAt(className, raw, st, i, end, memberIndent, decs, aliases)
 		out = append(out, items...)
 		i = nextIdx
@@ -4595,7 +4678,7 @@ func pyBodyFields(className string, bodyLines, structBody []string, opts pyField
 }
 
 func pyBodyFieldsRange(className string, raw, st []string, start, end, fieldIndent int, opts pyFieldOpts) []string {
-	var out []string
+	var out, branchChain []string
 	for i := start; i < end; i++ {
 		trimmed := strings.TrimSpace(st[i])
 		if trimmed == "" {
@@ -4608,29 +4691,33 @@ func pyBodyFieldsRange(className string, raw, st []string, start, end, fieldInde
 		if ind != fieldIndent {
 			continue
 		}
-		items, nextIdx := pyBodyFieldsStep(className, raw, st, i, end, fieldIndent, trimmed, opts)
+		items, nextIdx := pyBodyFieldsStep(className, raw, st, i, end, fieldIndent, trimmed, opts, &branchChain)
 		out = append(out, items...)
 		i = nextIdx
 	}
 	return out
 }
 
-func pyBodyFieldsStep(className string, raw, st []string, i, end, fieldIndent int, trimmed string, opts pyFieldOpts) ([]string, int) {
+func pyBodyFieldsStep(className string, raw, st []string, i, end, fieldIndent int, trimmed string, opts pyFieldOpts, branchChain *[]string) ([]string, int) {
 	if strings.HasPrefix(trimmed, "@") {
 		_, next := collectPyBalancedStmt(raw, st, i)
 		return nil, next
 	}
 	if _, _, ok := matchPyDef(st[i]); ok || rePyClass.MatchString(st[i]) {
+		*branchChain = nil
 		_, headerEnd, blockEnd := pyHeaderAndEnd(raw, st, i, fieldIndent)
 		return nil, max(headerEnd, min(blockEnd, end)-1)
 	}
 	if headerEnd, colonCol, ok := matchPySuiteHeader(st, i, end); ok {
-		var out []string
+		cond, nextChain := pyNextSuiteCond(*branchChain, pySuiteGuardHeader(raw, i, headerEnd, colonCol))
+		*branchChain = nextChain
+		var sub []string
 		next := walkPySuiteBody(raw, st, end, fieldIndent, headerEnd, colonCol, func(subRaw, subSt []string, s, e, ind int) {
-			out = append(out, pyBodyFieldsRange(className, subRaw, subSt, s, e, ind, opts)...)
+			sub = append(sub, pyBodyFieldsRange(className, subRaw, subSt, s, e, ind, opts)...)
 		})
-		return out, next
+		return prefixPyCondItems([]string{cond}, sub), next
 	}
+	*branchChain = nil
 	entry, nextIdx := pyBodyFieldEntry(className, raw, st, i, trimmed, opts)
 	if entry == "" {
 		return nil, nextIdx
