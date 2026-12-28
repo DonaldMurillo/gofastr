@@ -596,6 +596,9 @@ func (p *checkGoPkg) loadFile(fsys fs.FS, dir, rel string) error {
 	for _, decl := range f.Decls {
 		switch d := decl.(type) {
 		case *ast.FuncDecl:
+			if d.Body == nil {
+				d.Body = &ast.BlockStmt{}
+			}
 			info := &checkFuncInfo{
 				file:    rel,
 				dir:     dir,
@@ -5637,27 +5640,32 @@ func (w *callOrderWalker) bindHelperEnv(decl *ast.FuncDecl, call *ast.CallExpr, 
 }
 
 func evalLockOrder(pkg *checkGoPkg, targetFiles []string, spec CheckSpec) []string {
-	return evalLockRule(pkg, targetFiles, spec.Func, func(fn *checkFuncInfo) *lockWalker {
+	return evalLockRule(pkg, targetFiles, spec.Func, append([]string{spec.First}, spec.Second...), func(fn *checkFuncInfo) *lockWalker {
 		return &lockWalker{pkg: pkg, fn: fn, orderFirst: spec.First, orderAfter: spec.Second}
 	})
 }
 
 func evalNoCallUnderLock(pkg *checkGoPkg, targetFiles []string, spec CheckSpec) []string {
-	return evalLockRule(pkg, targetFiles, spec.Func, func(fn *checkFuncInfo) *lockWalker {
+	return evalLockRule(pkg, targetFiles, spec.Func, []string{spec.First}, func(fn *checkFuncInfo) *lockWalker {
 		return &lockWalker{pkg: pkg, fn: fn, heldLock: spec.First, forbidCalls: spec.Second}
 	})
 }
 
-func evalLockRule(pkg *checkGoPkg, targetFiles []string, funcName string, makeWalker func(*checkFuncInfo) *lockWalker) []string {
+func evalLockRule(pkg *checkGoPkg, targetFiles []string, funcName string, locks []string, makeWalker func(*checkFuncInfo) *lockWalker) []string {
 	fns := allOrNamedFuncs(pkg, targetFiles, funcName)
 	if funcName != "" && len(fns) == 0 {
 		return []string{fmt.Sprintf("target function %q not found", funcName)}
 	}
 	memo := map[helperMemoKey]helperMemoVal{}
 	seen := map[string]bool{}
+	taken := map[string]bool{}
+	for _, lock := range locks {
+		taken[lock] = false
+	}
 	var violations []string
 	for _, fn := range fns {
 		w := makeWalker(fn)
+		w.taken = taken
 		w.env = newEntryFuncEnv(fn)
 		w.varTypes = collectPkgVarTypes(pkg, fn.dir)
 		w.pkgVarStack = map[ast.Expr]bool{}
@@ -5671,7 +5679,20 @@ func evalLockRule(pkg *checkGoPkg, targetFiles []string, funcName string, makeWa
 			}
 		}
 	}
+	for _, lock := range locks {
+		if !taken[lock] {
+			violations = append(violations, fmt.Sprintf("lock %s is never taken in the check scope, so nothing is checked: name the lock the code takes", lock))
+		}
+	}
 	return violations
+}
+
+func (w *lockWalker) noteTaken(name string) {
+	for lock := range w.taken {
+		if lockMatches(name, lock) {
+			w.taken[lock] = true
+		}
+	}
 }
 
 func allOrNamedFuncs(pkg *checkGoPkg, targetFiles []string, funcName string) []*checkFuncInfo {
@@ -5722,6 +5743,7 @@ type lockWalker struct {
 	orderAfter     []string
 	heldLock       string
 	forbidCalls    []string
+	taken          map[string]bool
 	env            *localEnv
 	varTypes       map[string]string
 	targets        []*branchTarget
@@ -8533,6 +8555,7 @@ func (w *lockWalker) applyLockOp(call *ast.CallExpr, name string, isUnlock, isRe
 		releaseLockCount(held, name, isRead)
 		return
 	}
+	w.noteTaken(name)
 	if w.orderFirst != "" && matchesFirstLock(name, w.orderFirst, w.orderAfter) {
 		for h, n := range held {
 			if n > 0 && slices.ContainsFunc(w.orderAfter, func(after string) bool { return lockMatches(h, after) }) {
@@ -8882,6 +8905,7 @@ func (w *lockWalker) runHelperLockCheck(helper *checkFuncInfo, call *ast.CallExp
 		orderAfter:  w.orderAfter,
 		heldLock:    w.heldLock,
 		forbidCalls: w.forbidCalls,
+		taken:       w.taken,
 		env:         subEnv,
 		varTypes:    w.varTypes,
 		litStack:    w.litStack,
@@ -9341,6 +9365,7 @@ func (w *lockWalker) tryLockRefs(e ast.Expr) []string {
 	out := make([]string, 0, len(names))
 	for _, n := range names {
 		if n != "" {
+			w.noteTaken(n)
 			out = append(out, encodeTryLockRef(n, isRead))
 		}
 	}

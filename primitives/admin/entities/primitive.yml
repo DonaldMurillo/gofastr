@@ -79,6 +79,7 @@ invariants:
     enforced_by:
       - check: "call_order(crud.EntityRouter < .Post) in battery/admin/entities.go func=mountEntityAPI"
       - check: "call_order(crud.EntityRouter < .Put) in battery/admin/entities.go func=mountEntityAPI"
+      - check: "call_order(crud.EntityRouter < .Patch) in battery/admin/entities.go func=mountEntityAPI"
       - check: "call_order(crud.EntityRouter < .Delete) in battery/admin/entities.go func=mountEntityAPI"
     judge: Does this change mount an admin write route for an entity outside the crud.EntityRouter(r, e) router in mountEntityAPI?
 decisions:

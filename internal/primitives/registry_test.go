@@ -241,6 +241,7 @@ func TestLintRefuses(t *testing.T) {
 		{"check with unknown op", "contract: RULE1", `check: "bogus_op(foo)"`, `unknown check op "bogus_op"`},
 		{"check failing on live code", "contract: RULE1", `check: "symbol_pin(var: MissingVar)"`, `pinned var "MissingVar" not found`},
 		{"check in nonexistent path", "contract: RULE1", `check: "forbid_call(os.Open) in pkg/gone/"`, `matches no file`},
+		{"check on a lock nothing takes", "contract: RULE1", `check: "no_call_under_lock(renamedMu -> os.Open)"`, `lock renamedMu is never taken`},
 		{"where without judge", "    enforced_by:\n", "    where: \"foo\"\n    enforced_by:\n", "requires a judge question"},
 		{"where with bad regex", "    judge: Is a name unkind?\n", "    where: \"[bad\"\n    judge: Is a name unkind?\n", "is not a valid regular expression"},
 		{"obligation with unknown kind", "decisions:\n", "obligations:\n  - kind: magic\ndecisions:\n", `obligation kind "magic" must be extra_tests, co_change, run_gen, or manual_gate`},
