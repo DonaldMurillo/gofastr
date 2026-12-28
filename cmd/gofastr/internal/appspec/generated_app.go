@@ -94,11 +94,12 @@ func readMainCompositeConfig(t *ast.CompositeLit, app *AppSpecApp) {
 			return
 		}
 		app.Admin.Enabled, app.Admin.LoginPath = true, AstString(cv["LoginPath"])
-		if p := AstString(cv["PathPrefix"]); p != "/admin" {
-			app.Admin.Path = p
+		app.Admin.Path, app.Admin.Role = AstString(cv["PathPrefix"]), AstString(cv["AdminRole"])
+		if app.Admin.Path == "/admin" {
+			app.Admin.Path = ""
 		}
-		if r := AstString(cv["AdminRole"]); r != "admin" {
-			app.Admin.Role = r
+		if app.Admin.Role == "admin" {
+			app.Admin.Role = ""
 		}
 	case "PWAConfig":
 		app.PWA = AppSpecPWA{
