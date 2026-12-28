@@ -49,6 +49,11 @@ invariants:
       - test: framework.TestCapRunHoldsEveryUnit
       - test: framework.TestClassifyMemHog
       - test: framework.TestMemHogUnconfinedBreaches
+  - id: p6-keeps-its-threads
+    rule: Before P6 or its allocating child fills a limit it holds six spare OS threads and drops to one running Go thread, so the Go runtime never has to start a thread at a full limit, where it aborts and a working sandbox reads as Unreachable.
+    enforced_by:
+      - test: framework.TestResourceLimitProbeReservesItsThreads
+      - test: framework.TestSpareThreadsAreEnoughAtAFullLimit
   - id: probe-child-dispatched-by-init
     rule: Any binary that links package framework runs one probe and exits, before main, when GOFASTR_SANDBOX_PROBE is set.
     enforced_by:
@@ -85,6 +90,16 @@ decisions:
     rejected:
       - option: A lower limit.
         why: An RLIMIT_DATA cap counts the Go runtime's arena index and cgo thread stacks, so a cgo-linked binary does not start under about 128 MiB.
+  - id: reserve-threads-before-the-cap
+    date: 2026-12-28
+    status: accepted
+    decision: P6 creates the threads Go may need before it fills a limit.
+    rejected:
+      - option: Count an abort in pthread_create as the cap firing.
+        why: The same abort follows from a machine short of memory or threads for its own reasons, so it proves nothing about this sandbox's limit.
+      - option: Retry a probe that crashed.
+        why: It hides the crash and only lowers its odds. A program that allocates little before the probe has no garbage collection to leave a thread behind, and aborted in 13 of 2,400 checks.
+    upholds: [p6-keeps-its-threads, p6-caps-must-fire]
   - id: cpu-not-probed
     date: 2026-11-16
     status: accepted
