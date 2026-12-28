@@ -44,6 +44,11 @@ func FormatReport(g *CodeGraph) string {
 			fmt.Fprintf(&b, "  - %s:%d (%s): %s\n", e.File, e.Line, e.Target, e.Reason)
 		}
 	}
+	for _, tr := range g.Traces {
+		if tr.Stage == StageBYOLLM && tr.Decision == "ERROR" {
+			fmt.Fprintf(&b, "\nLLM review failed, so the items above are not settled: %s\n", tr.Reason)
+		}
+	}
 
 	b.WriteString("\nTip: Move any rule between `gofastr audit code` (advisory) and `gofastr verify` (error) in gofastr.settings.yml:\n")
 	b.WriteString("  contracts:\n    rules:\n      GOFASTR2007: error      # promote recipe nudge into blocking verify error\n      GOFASTR1906: advisory   # demote verify rule into optional audit nudge\n")

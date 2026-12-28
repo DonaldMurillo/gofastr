@@ -61,7 +61,7 @@ func (m *AuthManager) requireTwoFASession(w http.ResponseWriter, r *http.Request
 	if sess.TwoFactorVerified {
 		return true
 	}
-	on, err := m.twoFactorEnabled(r.Context(), sess.UserID)
+	on, err := m.TwoFactorEnabled(r.Context(), sess.UserID)
 	if err != nil {
 		writeAuthError(w, r, http.StatusInternalServerError, reason2faLookupFailed)
 		return false

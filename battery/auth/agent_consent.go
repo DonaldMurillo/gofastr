@@ -90,11 +90,23 @@ func agentStateValid(state string) bool {
 }
 
 func agentRedirect(w http.ResponseWriter, r *http.Request, uri, state, field, value string) {
+	http.Redirect(w, r, agentCallbackURL(uri, state, field, value), http.StatusSeeOther)
+}
+
+func agentCallbackURL(uri, state, field, value string) string {
 	q := url.Values{field: {value}}
 	if state != "" {
 		q.Set("state", state)
 	}
-	http.Redirect(w, r, uri+"?"+q.Encode(), http.StatusSeeOther)
+	return uri + "?" + q.Encode()
+}
+
+// sendOn answers a decision with a page of this origin that takes the browser
+// to the client's callback. The decision is a form post, and a browser holds
+// the redirect of a form post to form-action, which the default headers set
+// to 'self': a 303 to the client would be blocked and the client told nothing.
+func (p *AgentPlugin) sendOn(w http.ResponseWriter, r *http.Request, uri, state, field, value string) {
+	writeSameSiteHop(w, r, p.tokens.mgr.config.Pages, agentCallbackURL(uri, state, field, value), sessionHopTitle)
 }
 
 func (p *AgentPlugin) activate(w http.ResponseWriter, r *http.Request) {
@@ -188,9 +200,9 @@ func (p *AgentPlugin) decide(w http.ResponseWriter, r *http.Request) {
 	case g.device():
 		p.Render(w, r, AgentPage{Result: decision})
 	case decision == "deny":
-		agentRedirect(w, r, g.Redirect, t.State, "error", "access_denied")
+		p.sendOn(w, r, g.Redirect, t.State, "error", "access_denied")
 	default:
-		agentRedirect(w, r, g.Redirect, t.State, "code", t.Code)
+		p.sendOn(w, r, g.Redirect, t.State, "code", t.Code)
 	}
 }
 

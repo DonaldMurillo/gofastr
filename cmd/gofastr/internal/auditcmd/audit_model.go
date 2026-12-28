@@ -42,7 +42,7 @@ func printAuditModelUsage() {
 	fmt.Println()
 	fmt.Println("Subcommands:")
 	fmt.Println("  status                            Show model cache directory and installed GGUF status")
-	fmt.Println("  install [--file <path>|--url <u>] Install and SHA-256 verify a local GGUF model")
+	fmt.Println("  install (--file <path>|--url <u>) Install a GGUF model; no default model is published yet")
 	fmt.Println("          [--sha256 <hex>]")
 	fmt.Println("  verify  [--path <file.gguf>]      Verify SHA-256, GGUF metadata, tensors, and tokenizer")
 	fmt.Println("          [--sha256 <hex>]")
@@ -88,16 +88,19 @@ func runAuditModelInstall(args []string) {
 		bools: map[string]*bool{"--help": &help, "-h": &help, "--code": &forCode},
 	})
 	if help {
-		fmt.Println("Usage: gofastr audit model install [--code] [--file <local.gguf> | --url <https://...>] [--sha256 <hex>] [--out <dest>]")
+		fmt.Println("Usage: gofastr audit model install [--code] (--file <local.gguf> | --url <https://...>) [--sha256 <hex>] [--out <dest>]")
 		cli.OsExit(0)
 	}
 	checkAuditFlagResult("audit model install", res)
+	if srcFile == "" && srcURL == "" {
+		auditFail(2, "audit model install: no default model is published yet; pass --file <local.gguf> or --url <https://...>")
+	}
 
 	dest, err := resolveModelInstallDest(dest, forCode)
 	if err != nil {
 		auditFail(1, "audit model install: %v", err)
 	}
-	digest, cfg, err := installAndVerifyModel(srcFile, srcURL, dest, wantSHA, forCode)
+	digest, cfg, err := installAndVerifyModel(srcFile, srcURL, dest, wantSHA)
 	if err != nil {
 		auditFail(1, "audit model install: %v", err)
 	}
@@ -105,7 +108,7 @@ func runAuditModelInstall(args []string) {
 		dest, digest, cfg.Arch, cfg.NLayers, cfg.Dim)
 }
 
-func installAndVerifyModel(srcFile, srcURL, dest, wantSHA string, forCode bool) (string, *auditgguf.ModelConfig, error) {
+func installAndVerifyModel(srcFile, srcURL, dest, wantSHA string) (string, *auditgguf.ModelConfig, error) {
 	dir := filepath.Dir(dest)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", nil, err
@@ -123,7 +126,7 @@ func installAndVerifyModel(srcFile, srcURL, dest, wantSHA string, forCode bool) 
 		}
 	}()
 
-	digest, err := installModelArtifact(srcFile, srcURL, staged, wantSHA, forCode)
+	digest, err := installModelArtifact(srcFile, srcURL, staged, wantSHA)
 	if err != nil {
 		return "", nil, err
 	}
@@ -148,22 +151,9 @@ func resolveModelInstallDest(dest string, forCode bool) (string, error) {
 	return auditgguf.DefaultModelPath()
 }
 
-func installModelArtifact(srcFile, srcURL, dest, wantSHA string, forCode bool) (string, error) {
+func installModelArtifact(srcFile, srcURL, dest, wantSHA string) (string, error) {
 	if srcFile != "" {
 		return auditgguf.InstallFromFile(srcFile, dest, wantSHA)
-	}
-	spec := auditgguf.DefaultReleaseModel
-	if forCode {
-		spec = auditgguf.DefaultCodeReleaseModel
-	}
-	if srcURL == "" {
-		srcURL = spec.URL
-		if wantSHA == "" {
-			wantSHA = spec.SHA256
-		}
-		if wantSHA == "" {
-			return "", fmt.Errorf("default release %s has no pinned SHA-256 yet; pass --sha256 <hex> or --file <local.gguf>", spec.Name)
-		}
 	}
 	return auditgguf.InstallFromURL(context.Background(), srcURL, dest, wantSHA)
 }

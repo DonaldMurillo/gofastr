@@ -1,10 +1,13 @@
 package auditcmd
 
 import (
+	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
+	"github.com/DonaldMurillo/gofastr/internal/uiaudit"
 )
 
 func TestParseUIArgsSpaceAndEqualsForms(t *testing.T) {
@@ -89,5 +92,84 @@ func TestBuildUIRunConfigDisablesS1ForAllDisableAliases(t *testing.T) {
 	cfgAuto := buildUIRunConfig(uiArgs{baseURL: "http://127.0.0.1:8080", model: "auto"})
 	if cfgAuto.DisableS1 {
 		t.Error("buildUIRunConfig(--model auto): DisableS1 = true, want false")
+	}
+}
+
+// noExit is what CovT_capExit returns when nothing exits.
+const noExit = -1
+
+func TestAuditLLMNeedsURLAndModel(t *testing.T) {
+	for _, v := range []string{"URL", "MODEL", "PROVIDER", "API_KEY"} {
+		t.Setenv("GOFASTR_AUDIT_LLM_"+v, "")
+	}
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"go.mod":       "module example.com/llm\n\ngo 1.26\n",
+		"main.go":      "package main\n\nfunc main() {}\n",
+		"main_test.go": "package main\n\nimport \"testing\"\n\nfunc TestMain(t *testing.T) {}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const llm = "http://127.0.0.1:1/v1"
+	for _, tc := range []struct {
+		name, flagURL, flagModel, envURL, envModel string
+		want                                       int
+	}{
+		{"url only", llm, "", "", "", 2},
+		{"model only", "", "m", "", "", 2},
+		{"env url only", "", "", llm, "", 2},
+		{"env model only", "", "", "", "m", 2},
+		{"flag and env", llm, "", "", "m", noExit},
+		{"neither", "", "", "", "", noExit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GOFASTR_AUDIT_LLM_URL", tc.envURL)
+			t.Setenv("GOFASTR_AUDIT_LLM_MODEL", tc.envModel)
+			ui := clitest.CovT_capExit(t, func() {
+				buildUIRunConfig(uiArgs{baseURL: "http://127.0.0.1:1", llmURL: tc.flagURL, llmModel: tc.flagModel})
+			})
+			var args []string
+			if tc.flagURL != "" {
+				args = append(args, "--llm-url", tc.flagURL)
+			}
+			if tc.flagModel != "" {
+				args = append(args, "--llm-model", tc.flagModel)
+			}
+			code := clitest.CovT_capExit(t, func() { RunAudit(append([]string{"code", "--dir", dir}, args...)) })
+			if ui != tc.want || code != tc.want {
+				t.Errorf("audit ui exit = %d, audit code exit = %d, want %d", ui, code, tc.want)
+			}
+		})
+	}
+}
+
+func TestVisionHeadNeedsVisionURL(t *testing.T) {
+	t.Setenv("GOFASTR_AUDIT_VISION_URL", "")
+	if code := clitest.CovT_capExit(t, func() {
+		buildUIRunConfig(uiArgs{baseURL: "http://127.0.0.1:1", visionHead: "head.json"})
+	}); code != 2 {
+		t.Fatalf("--vision-head without --vision-url exit = %d, want 2", code)
+	}
+}
+
+func TestAuditUISchemesAreLightOrDark(t *testing.T) {
+	for _, tc := range []struct {
+		schemes []string
+		want    int
+		run     []string
+	}{
+		{nil, noExit, []string{"light"}},
+		{[]string{"dark"}, noExit, []string{"dark"}},
+		{[]string{"Light", " dark", "dark"}, noExit, []string{"light", "dark"}},
+		{[]string{"drak"}, 2, nil},
+		{[]string{"light", "no-preference"}, 2, nil},
+	} {
+		var cfg uiaudit.RunConfig
+		code := clitest.CovT_capExit(t, func() { cfg = buildUIRunConfig(uiArgs{baseURL: "http://127.0.0.1:1", schemes: tc.schemes}) })
+		if code != tc.want || !slices.Equal(cfg.Schemes, tc.run) {
+			t.Errorf("--schemes %v: exit %d with schemes %v, want exit %d with %v", tc.schemes, code, cfg.Schemes, tc.want, tc.run)
+		}
 	}
 }

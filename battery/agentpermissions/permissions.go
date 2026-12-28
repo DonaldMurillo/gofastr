@@ -47,7 +47,6 @@ type Directory interface {
 // Plugin adds browser permission screens and JSON endpoints to an auth manager.
 // Configure once at startup with a SQLite DB, UI host, directory and catalog.
 type Plugin struct {
-	factor    *auth.TwoFAPlugin
 	DB        *sql.DB
 	Host      authui.Host
 	Directory Directory
@@ -120,13 +119,6 @@ func (p *Plugin) Init(m *auth.AuthManager) error {
 	}
 	p.catalog = slices.Clone(p.Actions)
 	p.manager = m
-	if _, ok := m.Plugin("twofa"); ok {
-		factor, err := auth.PluginAs[*auth.TwoFAPlugin](m, "twofa")
-		if err != nil {
-			return err
-		}
-		p.factor = factor
-	}
 	for _, stmt := range []string{
 		`CREATE TABLE IF NOT EXISTS agent_allow (
     company TEXT NOT NULL, agent TEXT NOT NULL, owner TEXT NOT NULL, generation INTEGER NOT NULL,

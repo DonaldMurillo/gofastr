@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -142,10 +144,15 @@ func (s *ProbeSession) ProbePage(pctx PageContext, vp ViewportSpec, scheme strin
 		return nil, nil, fmt.Errorf("%s returned HTTP %d", pctx.Path, status)
 	}
 
+	pendingImages, err := loadLazyImages(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
 	snap, err := captureLayoutSnapshot(ctx, pctx, vp, scheme, finalURL, status)
 	if err != nil {
 		return nil, nil, err
 	}
+	snap.PendingImages = pendingImages
 	if err := s.probeCustomSelectors(ctx, snap, pctx.Path, vp.Name, scheme); err != nil {
 		return nil, nil, err
 	}
@@ -207,12 +214,11 @@ func (s *ProbeSession) checkRedirectGuard(pctx PageContext, vp ViewportSpec, sch
 		return nil, nil
 	}
 	wantPath := strings.TrimRight(routePathOnly(pctx.Path), "/")
-	gotPath := strings.TrimRight(routePathOnly(fu.Path), "/")
-	if wantPath == gotPath {
+	if sameEscapedPath(wantPath, fu.EscapedPath()) {
 		return nil, nil
 	}
 	if (s.opts.Email != "" || s.opts.DevCookie != nil) && isGuestAuthRoute(wantPath) {
-		return nil, errSkipGuestRoute
+		return nil, fmt.Errorf("%w to %s", errSkipGuestRoute, fu.EscapedPath())
 	}
 	return &PageSnapshot{
 		Context:  pctx,
@@ -220,7 +226,52 @@ func (s *ProbeSession) checkRedirectGuard(pctx PageContext, vp ViewportSpec, sch
 		Status:   status,
 		Viewport: vp,
 		Scheme:   scheme,
-	}, fmt.Errorf("redirected from %s to %s", pctx.Path, fu.Path)
+	}, fmt.Errorf("redirected from %s to %s", pctx.Path, fu.EscapedPath())
+}
+
+// sameEscapedPath compares two escaped paths by segment, so %2f equals %2F
+// while /a%2Fb and /a/b stay two pages.
+func sameEscapedPath(a, b string) bool {
+	segments := func(p string) []string {
+		parts := strings.Split(strings.Trim(p, "/"), "/")
+		for i, part := range parts {
+			if decoded, err := url.PathUnescape(part); err == nil {
+				parts[i] = decoded
+			}
+		}
+		return parts
+	}
+	return slices.Equal(segments(a), segments(b))
+}
+
+// imageLoadWait caps how long a page may take to load the images it had put off.
+const imageLoadWait = 3 * time.Second
+
+// loadLazyImages asks for every loading="lazy" image now, because Chrome never
+// requests one far below the fold and a broken one would look the same as one
+// not loaded yet. It returns how many images were still loading at the limit.
+func loadLazyImages(ctx context.Context) (int, error) {
+	raw, err := evalString(ctx, jsLoadLazyImages(imageLoadWait), true)
+	if err != nil {
+		return 0, fmt.Errorf("load lazy images: %w", err)
+	}
+	pending, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("decode lazy image count: %w", err)
+	}
+	return pending, nil
+}
+
+func jsLoadLazyImages(limit time.Duration) string {
+	return fmt.Sprintf(`(async () => {
+  const lazy = Array.from(document.querySelectorAll('img[loading="lazy" i]'));
+  for (const img of lazy) img.loading = 'eager';
+  const pending = () => Array.from(document.images).filter(img => !img.complete).length;
+  const deadline = performance.now() + %d;
+  while (pending() > 0 && performance.now() < deadline) await new Promise(r => setTimeout(r, 25));
+  for (const img of lazy) img.loading = 'lazy';
+  return String(pending());
+})()`, limit.Milliseconds())
 }
 
 func captureLayoutSnapshot(ctx context.Context, pctx PageContext, vp ViewportSpec, scheme, finalURL string, status int) (*PageSnapshot, error) {
@@ -275,7 +326,7 @@ func (s *ProbeSession) probeCustomSelectors(ctx context.Context, snap *PageSnaps
 
 func probeSidebarScroll(ctx context.Context, snap *PageSnapshot) error {
 	defer func() {
-		_, _ = evalString(ctx, `window.scrollTo(0, 0); "ok"`, false)
+		_, _ = evalString(ctx, `window.scrollTo({ top: 0, left: 0, behavior: 'instant' }); "ok"`, false)
 	}()
 	sbRaw, err := evalString(ctx, jsProbeSidebarScroll, false)
 	if err != nil {
@@ -406,7 +457,7 @@ func findNodeIndexBySelector(nodes []LayoutNode, selector string) int {
 	return -1
 }
 
-var errSkipGuestRoute = errors.New("guest-only route redirected while authenticated")
+var errSkipGuestRoute = errors.New("the signed-in session was redirected")
 
 func isGuestAuthRoute(path string) bool {
 	switch strings.ToLower(strings.TrimRight(path, "/")) {
@@ -1309,7 +1360,8 @@ var jsProbeSidebarScroll = `(() => {
   }
 
   const scrollTarget = Math.min(maxScroll, Math.max(450, Math.round(initRect.height * 0.85)));
-  window.scrollTo(0, scrollTarget);
+  // 'instant', because a page with scroll-behavior: smooth has not moved yet when the next line measures.
+  window.scrollTo({ top: scrollTarget, left: 0, behavior: 'instant' });
   const afterRect = sidebar.getBoundingClientRect();
   const visibleTop = Math.max(0, afterRect.top);
   const visibleBottom = Math.min(vh, afterRect.bottom);

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -38,7 +37,9 @@ type DiscoveryResult struct {
 	BaseURL string
 }
 
-// DiscoverApp discovers routes and schemas via MCP introspection with fallback to sitemap.xml and "/".
+// DiscoverApp discovers routes and schemas from the dev MCP tools, else the
+// sitemap. An app with neither has one known page, "/"; a sitemap that cannot
+// be read is an error.
 func DiscoverApp(ctx context.Context, opts IntrospectionOptions) (DiscoveryResult, error) {
 	baseURL, mcpURL, mcpKey := resolveDiscoveryEndpoint(opts)
 	if baseURL == "" {
@@ -65,7 +66,10 @@ func DiscoverApp(ctx context.Context, opts IntrospectionOptions) (DiscoveryResul
 	}
 
 	res.Source = "sitemap"
-	res.Pages = discoverSitemapPages(ctx, httpClient, baseURL)
+	res.Pages, err = discoverSitemapPages(ctx, httpClient, baseURL)
+	if err != nil {
+		return DiscoveryResult{}, fmt.Errorf("%w (pass --pages to name the pages yourself)", err)
+	}
 	return res, nil
 }
 
@@ -191,10 +195,10 @@ func buildExplicitPages(paths []string, mcpPages []PageContext) []PageContext {
 	return out
 }
 
-func discoverSitemapPages(ctx context.Context, client *http.Client, baseURL string) []PageContext {
-	sitemapPages, err := fetchSitemapPages(ctx, client, baseURL)
+func discoverSitemapPages(ctx context.Context, client *http.Client, baseURL string) ([]PageContext, error) {
+	sitemapPages, err := DiscoverSitemapPages(httpSitemapReader(ctx, client, baseURL))
 	if err != nil {
-		return []PageContext{{Path: "/", PageKind: "custom"}}
+		return nil, err
 	}
 	out := make([]PageContext, 0, len(sitemapPages))
 	for _, p := range sitemapPages {
@@ -203,7 +207,7 @@ func discoverSitemapPages(ctx context.Context, client *http.Client, baseURL stri
 			PageKind: inferPageKind(p, "", nil),
 		})
 	}
-	return out
+	return out, nil
 }
 
 func callMCPTool(ctx context.Context, client *http.Client, mcpURL, devKey, tool string, args map[string]any) (map[string]any, error) {
@@ -481,13 +485,15 @@ func routePathOnly(p string) string {
 	return path
 }
 
+// normalizeRoutePath reduces a route or URL to its path and query. The path
+// stays escaped: decoded, /tags/c%23 would open /tags/c.
 func normalizeRoutePath(p string) string {
 	p = strings.TrimSpace(p)
 	if p == "" {
 		return "/"
 	}
 	if u, err := url.Parse(p); err == nil && (u.Path != "" || u.RawQuery != "") {
-		path := u.Path
+		path := u.EscapedPath()
 		if path == "" {
 			path = "/"
 		}
@@ -503,42 +509,4 @@ func normalizeRoutePath(p string) string {
 		p = "/" + p
 	}
 	return p
-}
-
-func fetchSitemapPages(ctx context.Context, client *http.Client, baseURL string) ([]string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/sitemap.xml", nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("sitemap status %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if err != nil {
-		return nil, err
-	}
-	var doc struct {
-		Pages []string `xml:"url>loc"`
-	}
-	if err := xml.Unmarshal(body, &doc); err != nil {
-		return nil, err
-	}
-	if len(doc.Pages) == 0 {
-		return []string{"/"}, nil
-	}
-	var out []string
-	seen := map[string]bool{}
-	for _, loc := range doc.Pages {
-		p := normalizeRoutePath(loc)
-		if !seen[p] {
-			seen[p] = true
-			out = append(out, p)
-		}
-	}
-	return out, nil
 }

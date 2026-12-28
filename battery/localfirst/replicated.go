@@ -49,6 +49,18 @@ func replicate(app *framework.App, names []string) ([]*replicated, error) {
 	return out, errors.Join(errs...)
 }
 
+// browserTables refuses a table the browser build cannot make. The build
+// makes one for every entity the app manages, copied or not.
+func browserTables(app *framework.App) error {
+	var errs []error
+	for _, e := range app.Registry.All() {
+		if !e.Config.Unmanaged && strings.Contains(e.GetTable(), ".") {
+			errs = append(errs, fmt.Errorf("localfirst: entity %q: its table %q names a schema, which the browser's one database file does not have; give it a table name without a dot", e.GetName(), e.GetTable()))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func (r *replicated) check(app *framework.App, names []string) error {
 	cfg := r.ent.Config
 	switch {
