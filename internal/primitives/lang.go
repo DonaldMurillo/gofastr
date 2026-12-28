@@ -1242,8 +1242,9 @@ func (a jsAdapter) APISurface(trigger string, src []byte) (string, bool) {
 }
 
 var (
-	reJSIdentToken  = regexp.MustCompile(`\b[A-Za-z_$][A-Za-z0-9_$]*\b`)
-	reJSTypeofIdent = regexp.MustCompile(`\btypeof\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
+	reJSIdentToken   = regexp.MustCompile(`\b[A-Za-z_$][A-Za-z0-9_$]*\b`)
+	reJSTypeofIdent  = regexp.MustCompile(`\btypeof\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
+	reJSExportPrefix = regexp.MustCompile(`^\s*export\s+(?:default\s+)?`)
 )
 
 type jsSurfaceState struct {
@@ -1300,6 +1301,21 @@ func (st *jsSurfaceState) stepLine(i int) int {
 }
 
 func (st *jsSurfaceState) stepDecl(i int, sline string) int {
+	if strings.HasPrefix(strings.TrimSpace(sline), "@") {
+		endIdx, col := skipJSDecoratorsAt(st.structLines, i)
+		if col >= len(st.structLines[endIdx]) {
+			return endIdx
+		}
+		pad := strings.Repeat(" ", col)
+		if col < len(st.lines[endIdx]) {
+			st.lines[endIdx] = pad + st.lines[endIdx][col:]
+		}
+		st.structLines[endIdx] = pad + st.structLines[endIdx][col:]
+		return st.stepDecl(endIdx, st.structLines[endIdx])
+	}
+	if nextIdx, ok := st.stepExportWithDecorators(i, sline); ok {
+		return nextIdx
+	}
 	if reJSExport.MatchString(sline) || (st.ambient && jsAmbientDeclStarts(sline)) {
 		items, locals, nextIdx := jsExportStmtSurface(st.lines, st.structLines, i, st.ambient)
 		st.out = append(st.out, items...)
@@ -1317,6 +1333,29 @@ func (st *jsSurfaceState) stepDecl(i int, sline string) int {
 	}
 	st.depth = updateBraceDepth(st.depth, sline)
 	return i
+}
+
+func (st *jsSurfaceState) stepExportWithDecorators(i int, sline string) (int, bool) {
+	loc := reJSExportPrefix.FindStringSubmatchIndex(sline)
+	if loc == nil {
+		return i, false
+	}
+	restStart := loc[1]
+	if restStart >= len(sline) || sline[restStart] != '@' {
+		return i, false
+	}
+	prefix := sline[:restStart]
+	endIdx, col := skipJSDecoratorsFrom(st.structLines, i, restStart)
+	if col >= len(st.structLines[endIdx]) {
+		if endIdx+1 < len(st.lines) {
+			st.lines[endIdx+1] = prefix + strings.TrimLeft(st.lines[endIdx+1], " \t")
+			st.structLines[endIdx+1] = prefix + strings.TrimLeft(st.structLines[endIdx+1], " \t")
+		}
+		return endIdx, true
+	}
+	st.lines[endIdx] = prefix + st.lines[endIdx][col:]
+	st.structLines[endIdx] = prefix + st.structLines[endIdx][col:]
+	return st.stepDecl(endIdx, st.structLines[endIdx]), true
 }
 
 func (st *jsSurfaceState) recordLocalDecl(i int, sline string) (int, bool) {
@@ -2539,6 +2578,16 @@ func jsMatchesClassProp(raw, structural string) bool {
 }
 
 func nextJSInlineMember(rawBody, structBody string, pos int) (string, int, bool) {
+	if structBody[pos] == '@' {
+		afterDec, openP, openB, openBr := consumeJSDecoratorsInLine(structBody, pos)
+		if openP > 0 || openB > 0 || openBr > 0 {
+			return "", pos, false
+		}
+		if afterDec >= len(structBody) {
+			return "", afterDec, true
+		}
+		pos = afterDec
+	}
 	rawRest := rawBody[pos:]
 	structRest := structBody[pos:]
 	if reJSStaticBlock.MatchString(structRest) {
@@ -2640,12 +2689,165 @@ func skipJSInlineUnknown(s string) (int, bool) {
 	return len(s), false
 }
 
+func skipJSDecoratorsAt(structLines []string, start int) (int, int) {
+	return skipJSDecoratorsFrom(structLines, start, 0)
+}
+
+func skipJSDecoratorsFrom(structLines []string, start, startCol int) (int, int) {
+	i := start
+	col := startCol
+	for i < len(structLines) {
+		s := structLines[i]
+		for col < len(s) && isSpaceByte(s[col]) {
+			col++
+		}
+		if col >= len(s) || s[col] != '@' {
+			return i, col
+		}
+		nextCol, p, b, br := consumeJSDecoratorsInLine(s, col)
+		if p == 0 && b == 0 && br == 0 {
+			return i, nextCol
+		}
+		i, col = finishMultilineJSDecorator(structLines, i+1, p, b, br)
+		i, col = consumeMultilineDecoratorPostfix(structLines, i, col)
+	}
+	return len(structLines) - 1, len(structLines[len(structLines)-1])
+}
+
+func consumeMultilineDecoratorPostfix(structLines []string, i, col int) (int, int) {
+	if i >= len(structLines) {
+		return i, col
+	}
+	s := structLines[i]
+	if col < len(s) && s[col] == '<' {
+		if end, ok := scanBalancedAngle(s, col); ok {
+			col = end
+		}
+	}
+	if col < len(s) && s[col] == '(' {
+		end, p, b, br := scanJSBalancedParen(s, col)
+		if p == 0 && b == 0 && br == 0 {
+			return i, end
+		}
+		return finishMultilineJSDecorator(structLines, i+1, p, b, br)
+	}
+	return i, col
+}
+
+func finishMultilineJSDecorator(structLines []string, start, p, b, br int) (int, int) {
+	for i := start; i < len(structLines); i++ {
+		s := structLines[i]
+		for j := 0; j < len(s); j++ {
+			updateRustDelims(s[j], &p, &b, &br)
+			if p == 0 && b == 0 && br == 0 {
+				return i, j + 1
+			}
+		}
+	}
+	return len(structLines) - 1, len(structLines[len(structLines)-1])
+}
+
+func consumeJSDecoratorsInLine(s string, pos int) (int, int, int, int) {
+	for pos < len(s) {
+		for pos < len(s) && isSpaceByte(s[pos]) {
+			pos++
+		}
+		if pos >= len(s) || s[pos] != '@' {
+			return pos, 0, 0, 0
+		}
+		nextPos, p, b, br := consumeOneJSDecorator(s, pos)
+		if p > 0 || b > 0 || br > 0 {
+			return nextPos, p, b, br
+		}
+		if nextPos <= pos {
+			return len(s), 0, 0, 0
+		}
+		pos = nextPos
+	}
+	return pos, 0, 0, 0
+}
+
+func consumeOneJSDecorator(s string, pos int) (int, int, int, int) {
+	p := pos + 1
+	for p < len(s) && isSpaceByte(s[p]) {
+		p++
+	}
+	if p >= len(s) {
+		return p, 0, 0, 0
+	}
+	if s[p] == '(' {
+		end, op, ob, obr := scanJSBalancedParen(s, p)
+		if op > 0 || ob > 0 || obr > 0 {
+			return end, op, ob, obr
+		}
+		p = end
+	} else {
+		p = scanJSDecoratorChain(s, p)
+	}
+	if p < len(s) && s[p] == '<' {
+		if end, ok := scanBalancedAngle(s, p); ok {
+			p = end
+		}
+	}
+	if p < len(s) && s[p] == '(' {
+		return scanJSBalancedParen(s, p)
+	}
+	return p, 0, 0, 0
+}
+
+func scanJSDecoratorChain(s string, p int) int {
+	for p < len(s) && (isJSIdentByte(s[p]) || s[p] == '.') {
+		p++
+	}
+	return p
+}
+
+func isJSIdentByte(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$'
+}
+
+func scanJSBalancedParen(s string, start int) (int, int, int, int) {
+	p, b, br := 0, 0, 0
+	for i := start; i < len(s); i++ {
+		updateRustDelims(s[i], &p, &b, &br)
+		if p == 0 && b == 0 && br == 0 {
+			return i + 1, 0, 0, 0
+		}
+	}
+	return len(s), p, b, br
+}
+
+func scanBalancedAngle(s string, start int) (int, bool) {
+	depth := 0
+	for i := start; i < len(s); i++ {
+		switch s[i] {
+		case '<':
+			depth++
+		case '>':
+			depth--
+			if depth == 0 {
+				return i + 1, true
+			}
+		}
+	}
+	return start, false
+}
+
 func jsClassMemberSurface(lines, structLines []string, j int, className string) (string, int) {
 	rawLine := lines[j]
 	sline := structLines[j]
 	trimmed := strings.TrimSpace(rawLine)
-	if trimmed == "" || strings.HasPrefix(trimmed, "@") {
+	if trimmed == "" {
 		return "", j
+	}
+	if strings.HasPrefix(trimmed, "@") {
+		endIdx, col := skipJSDecoratorsAt(structLines, j)
+		if col >= len(structLines[endIdx]) {
+			return "", endIdx
+		}
+		mLines, mStruct := jsMaskedClassSlice(lines, structLines, endIdx, col, len(lines), -1)
+		member, relNext := jsClassMemberSurface(mLines, mStruct, 0, className)
+		return member, endIdx + relNext
 	}
 	if jsMatchesClassMethod(rawLine, sline) {
 		return jsClassCallableSurface(lines, structLines, j, className)
