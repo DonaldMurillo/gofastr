@@ -81,9 +81,9 @@ func scrollAnchorSite(t *testing.T, delayMs int, padPx int) *httptest.Server {
 
 // TestScrollAnchoringDriftDoesNotCancelHashScroll pins the scroll settle's cancel test.
 func TestScrollAnchoringDriftDoesNotCancelHashScroll(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := scrollAnchorSite(t, 1200, 1500)
-	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var yDuringWait, deepEarly, yFinal, deepFinal float64
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/a"), chromedp.WaitVisible(chromedp.ID(`screen-a`)), chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 1200)`), chromedp.Evaluate[chromedp.Void](`window.__gofastr._cssReady = () => Promise.resolve()`), chromedp.Sleep(250*time.Millisecond), chromedp.Click(chromedp.ID(`to-b`)), chromedp.WaitVisible(chromedp.ID(`screen-b`)), chromedptest.EvalInto(`window.scrollY`, &yDuringWait), chromedptest.EvalInto(`document.getElementById('deep').offsetTop`, &deepEarly), chromedp.Sleep(2500*time.Millisecond), chromedptest.EvalInto(`window.scrollY`, &yFinal), chromedptest.EvalInto(`document.getElementById('deep').offsetTop`, &deepFinal))
 	if yDuringWait != 1200 {
@@ -101,9 +101,9 @@ func TestScrollAnchoringDriftDoesNotCancelHashScroll(t *testing.T) {
 
 // TestHashNavLandsWithSheetWait: with the navigation's own sheet wait in place, the destination enters the DOM.
 func TestHashNavLandsWithSheetWait(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := scrollAnchorSite(t, 1200, 1500)
-	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var deepAtSwap, yFinal, deepFinal float64
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/a"), chromedp.WaitVisible(chromedp.ID(`screen-a`)), chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 1200);
 			new MutationObserver(() => { const d = document.getElementById('screen-b') && document.getElementById('deep');
@@ -155,14 +155,14 @@ func hashDecodeSite(t *testing.T, regions string) *httptest.Server {
 // target's document offset.
 func runHashNav(t *testing.T, srv *httptest.Server, link, target string) (y, want float64) {
 	t.Helper()
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/a"), chromedp.WaitVisible(chromedp.ID(`screen-a`)), chromedp.Click(chromedp.CSS(link)), chromedp.WaitVisible(chromedp.ID(`screen-b`)), chromedp.Sleep(800*time.Millisecond), chromedptest.EvalInto(`scrollY`, &y), chromedptest.EvalInto(fmt.Sprintf(`document.getElementById(%q).getBoundingClientRect().top + scrollY`, target), &want))
 	return y, want
 }
 
 // A percent-encoded fragment lands on its decoded id, through the core navigator and through the envelope module; a.
 func TestEncodedHashScrollsToTarget(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, tc := range []struct{ name, regions string }{
 		{"core", ""},
 		{"envelope", `<aside data-cui-area="side"></aside>`},
@@ -180,7 +180,7 @@ func TestEncodedHashScrollsToTarget(t *testing.T) {
 			}
 			// No target and no decoded form: the top of the page, and
 			// no URIError thrown out of the scroll callback.
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 			var y float64
 			var errs []string
 			chromedptest.MustDof(t, ctx, "chromedp",
@@ -246,14 +246,14 @@ func querySite(t *testing.T, envelope bool) *httptest.Server {
 
 // A sort link changes only the query: the page swaps and the reader stays where they were.
 func TestQueryNavKeepsScroll(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	t.Run("core", func(t *testing.T) { queryNavKeepsScroll(t, false) })
 	t.Run("envelope", func(t *testing.T) { queryNavKeepsScroll(t, true) })
 }
 
 func queryNavKeepsScroll(t *testing.T, envelope bool) {
 	srv := querySite(t, envelope)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var heading string
 	var loaded bool
 	var sortY, awayY float64
@@ -317,9 +317,9 @@ func scrollSite(t *testing.T) *httptest.Server {
 }
 
 func TestBackRestoresScrollOffset(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := scrollSite(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var backY, forwardTopY float64
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/tall-a"), chromedp.WaitVisible(chromedp.ID(`screen-a`)), chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 1200)`), chromedp.Sleep(250*time.Millisecond), chromedp.Click(chromedp.ID(`to-other`)), chromedp.WaitVisible(chromedp.ID(`screen-b`)), chromedp.Sleep(150*time.Millisecond), chromedp.Evaluate[chromedp.Void](`history.back()`), chromedp.WaitVisible(chromedp.ID(`screen-a`)), chromedp.Sleep(300*time.Millisecond), chromedptest.EvalInto(`window.scrollY`, &backY), chromedp.Evaluate[chromedp.Void](`history.forward()`), chromedp.WaitVisible(chromedp.ID(`screen-b`)), chromedp.Sleep(300*time.Millisecond), chromedptest.EvalInto(`window.scrollY`, &forwardTopY))
@@ -333,9 +333,9 @@ func TestBackRestoresScrollOffset(t *testing.T) {
 }
 
 func TestForwardRestoresScrollOffset(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := scrollSite(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	// Trace the observable internals at every step: CI Chrome fails this flow in ways local Chrome doesn't, and the.
 	snap := `JSON.stringify({st: history.state, ss: sessionStorage.getItem('gofastr:scroll'), y: scrollY, path: location.pathname})`
@@ -350,9 +350,9 @@ func TestForwardRestoresScrollOffset(t *testing.T) {
 
 // Rapid back-then-forward: the back navigation's delayed settle write (scroll to top) must not land after, and.
 func TestRapidBackForwardKeepsForwardScroll(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := scrollSite(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	snap := `JSON.stringify({st: history.state, ss: sessionStorage.getItem('gofastr:scroll'), y: scrollY, path: location.pathname})`
 	var after string
@@ -364,9 +364,9 @@ func TestRapidBackForwardKeepsForwardScroll(t *testing.T) {
 }
 
 func TestReloadRestoresScrollViaSessionStorage(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := scrollSite(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var y float64
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/tall-a"), chromedp.WaitVisible(chromedp.ID(`screen-a`)), chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 900)`), chromedp.Sleep(300*time.Millisecond), chromedp.Reload(), chromedp.WaitVisible(chromedp.ID(`screen-a`)), chromedp.Sleep(300*time.Millisecond), chromedptest.EvalInto(`window.scrollY`, &y))
@@ -377,9 +377,9 @@ func TestReloadRestoresScrollViaSessionStorage(t *testing.T) {
 
 // TestScrollPersistsOncePerGesture: where the browser has scrollend, a smooth scroll writes the stored position.
 func TestScrollPersistsOncePerGesture(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := scrollSite(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var got struct {
 		Writes int     `json:"writes"`
@@ -408,9 +408,9 @@ func TestScrollPersistsOncePerGesture(t *testing.T) {
 
 // TestReloadRestoresScrollWithoutScrollEnd: a browser that never fires scrollend still keeps a reloaded page's.
 func TestReloadRestoresScrollWithoutScrollEnd(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := scrollSite(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var y float64
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/tall-a"), chromedp.WaitVisible(chromedp.ID(`screen-a`)), chromedp.Evaluate[chromedp.Void](`addEventListener('scrollend', (e) => e.stopImmediatePropagation(), { capture: true }); window.scrollTo(0, 900)`), chromedp.Sleep(300*time.Millisecond), chromedptest.EvalInto(`(JSON.parse(sessionStorage.getItem('gofastr:scroll')) || {})[history.state.__fui] ? 1 : 0`, &y))
@@ -425,7 +425,7 @@ func TestReloadRestoresScrollWithoutScrollEnd(t *testing.T) {
 
 // TestReloadRestoresDisclosuresAndElementScrollBeforePaint proves that persistent disclosures, keyed scroll.
 func TestReloadRestoresDisclosuresAndElementScrollBeforePaint(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
@@ -456,7 +456,7 @@ func TestReloadRestoresDisclosuresAndElementScrollBeforePaint(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var dcl struct {
 		G1      bool    `json:"g1"`
 		GActive bool    `json:"gActive"`
@@ -553,7 +553,7 @@ func leaveDocsScrolled(ctx context.Context, t *chromedp.Target) (chromedp.Void, 
 
 // A fresh load of a page (a link, a typed URL, location.assign) starts a new history entry: it restores none of the.
 func TestFreshLoadRestoresNoStaleRailOrTOC(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := restoreSite(t)
 	// Without the back/forward cache, Back loads the document again and
 	// the boot pass is what restores it.
@@ -592,9 +592,9 @@ func TestFreshLoadRestoresNoStaleRailOrTOC(t *testing.T) {
 
 // A URL fragment names the TOC anchor on any load, a fresh one too.
 func TestFreshLoadMarksTheFragmentAnchor(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := restoreSite(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var got bootRestore
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/docs#intro"), chromedp.Poll[chromedp.Void](`window.__dcl !== null`, chromedp.WithPollingInterval(50*time.Millisecond)), chromedptest.EvalInto(`window.__dcl`, &got))
@@ -606,9 +606,9 @@ func TestFreshLoadMarksTheFragmentAnchor(t *testing.T) {
 // The rail state rides the scroll store, so it shares its cap: past 50
 // entries the oldest go, and no separate, unbounded map is written.
 func TestScrollStoreCapsRailStateAt50(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := restoreSite(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var got struct {
 		Count   int     `json:"count"`
@@ -706,7 +706,7 @@ func railSite(t *testing.T, envelope bool) *httptest.Server {
 
 // TestBackForwardRestoresKeyedRail: a plain SPA Back or Forward that swaps in a fresh keyed container puts it back.
 func TestBackForwardRestoresKeyedRail(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, envelope := range []bool{false, true} {
 		name := "plain navigator"
 		if envelope {
@@ -719,7 +719,7 @@ func TestBackForwardRestoresKeyedRail(t *testing.T) {
 
 func backForwardRestoresKeyedRail(t *testing.T, envelope bool) {
 	srv := railSite(t, envelope)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var backTop, forwardTop float64
 	var restoredMark, envelopeRan bool
@@ -741,9 +741,9 @@ func backForwardRestoresKeyedRail(t *testing.T, envelope bool) {
 
 // TestFragmentBackRestoresKeyedRail: Back across an in-page #anchor jump stays on the page, and puts the keyed rail.
 func TestFragmentBackRestoresKeyedRail(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := railSite(t, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var backTop, forwardTop float64
 	var soft bool
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/rail-a"), chromedp.WaitVisible(chromedp.ID(`rail-a`)), chromedp.Evaluate[chromedp.Void](`window.__soft = 1; document.getElementById('rail').scrollTop = 50`), chromedp.Sleep(250*time.Millisecond), chromedp.Click(chromedp.ID(`to-frag`)), chromedp.Poll[chromedp.Void](`location.hash === '#frag'`, chromedp.WithPollingTimeout(5*time.Second)), chromedp.Sleep(150*time.Millisecond), chromedp.Evaluate[chromedp.Void](`document.getElementById('rail').scrollTop = 250`), chromedp.Sleep(250*time.Millisecond), chromedp.Evaluate[chromedp.Void](`history.back()`), chromedp.Poll[chromedp.Void](`location.hash === ''`, chromedp.WithPollingTimeout(5*time.Second)), chromedp.Sleep(400*time.Millisecond), chromedptest.EvalInto(`document.getElementById('rail').scrollTop`, &backTop), chromedp.Evaluate[chromedp.Void](`history.forward()`), chromedp.Poll[chromedp.Void](`location.hash === '#frag'`, chromedp.WithPollingTimeout(5*time.Second)), chromedp.Sleep(400*time.Millisecond), chromedptest.EvalInto(`document.getElementById('rail').scrollTop`, &forwardTop), chromedptest.EvalInto(`window.__soft === 1`, &soft))
@@ -760,9 +760,9 @@ func TestFragmentBackRestoresKeyedRail(t *testing.T) {
 
 // TestRapidFragmentBackForwardKeepsRail: Back and then Forward across an in-page #anchor jump while a component.
 func TestRapidFragmentBackForwardKeepsRail(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := railSite(t, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	const top = `document.getElementById('rail').scrollTop`
 	var forwardTop, backTop, forwardY, backY float64
 	var soft, pending bool
@@ -786,7 +786,7 @@ func TestRapidFragmentBackForwardKeepsRail(t *testing.T) {
 
 // TestInterruptedBackKeepsEachEntrysRail: a Back whose page is still loading leaves the page shown on screen, so a.
 func TestInterruptedBackKeepsEachEntrysRail(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, envelope := range []bool{false, true} {
 		name := "plain navigator"
 		if envelope {
@@ -806,7 +806,7 @@ window.__gofastr_transport = (input, init) => {
 
 func interruptedBackKeepsRail(t *testing.T, envelope bool) {
 	srv := railSite(t, envelope)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	const top = `document.getElementById('rail').scrollTop`
 	const settled = `!document.documentElement.hasAttribute('aria-busy')`
 	var heldTop, backTop float64
@@ -822,7 +822,7 @@ func interruptedBackKeepsRail(t *testing.T, envelope bool) {
 
 // TestTwoBacksAcrossAPendingFragment: Back from /rail-b to /rail-a#frag is still loading when a second Back reaches /rail-a.
 func TestTwoBacksAcrossAPendingFragment(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, envelope := range []bool{false, true} {
 		name := "plain navigator"
 		if envelope {
@@ -834,7 +834,7 @@ func TestTwoBacksAcrossAPendingFragment(t *testing.T) {
 
 func twoBacksAcrossPendingFragment(t *testing.T, envelope bool) {
 	srv := railSite(t, envelope)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	const top = `document.getElementById('rail').scrollTop`
 	const settled = `!document.documentElement.hasAttribute('aria-busy')`
 	var outgoingTop, backTop float64
@@ -853,7 +853,7 @@ func twoBacksAcrossPendingFragment(t *testing.T, envelope bool) {
 
 // TestStatefulBackKeepsThePendingRail: history /rail-a, /rail-a?pane=1 (a stateful pane param), /rail-b.
 func TestStatefulBackKeepsThePendingRail(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, envelope := range []bool{false, true} {
 		name := "plain navigator"
 		if envelope {
@@ -865,7 +865,7 @@ func TestStatefulBackKeepsThePendingRail(t *testing.T) {
 
 func statefulBackKeepsRail(t *testing.T, envelope bool) {
 	srv := railSite(t, envelope)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	const top = `document.getElementById('rail').scrollTop`
 	const settled = `!document.documentElement.hasAttribute('aria-busy')`
 	// The pane param is stateful: a marker outside main declares it.
@@ -883,7 +883,7 @@ func statefulBackKeepsRail(t *testing.T, envelope bool) {
 
 // TestStalledComponentCSSDoesNotBlockHashScroll pins the bound on the stylesheet wait.
 func TestStalledComponentCSSDoesNotBlockHashScroll(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var cssHits atomic.Int32
 
 	mux := http.NewServeMux()
@@ -938,7 +938,7 @@ func TestStalledComponentCSSDoesNotBlockHashScroll(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var reached bool
 	var y float64
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/tall-a"), chromedp.WaitVisible(chromedp.ID(`screen-a`)), chromedp.Click(chromedp.ID(`to-other`)), chromedp.WaitVisible(chromedp.ID(`screen-b`)), chromedptest.PollInto(`window.scrollY > 400`, &reached,
@@ -953,7 +953,7 @@ func TestStalledComponentCSSDoesNotBlockHashScroll(t *testing.T) {
 
 // TestEnvelopeBackRestoresEarlierVisitScroll: the envelope navigator's scroll anchors are recorded per PATH and win.
 func TestEnvelopeBackRestoresEarlierVisitScroll(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -997,7 +997,7 @@ func TestEnvelopeBackRestoresEarlierVisitScroll(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	settle := chromedp.Sleep(400 * time.Millisecond)
 	var second, first float64
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/list"), chromedp.WaitVisible(chromedp.ID(`list`)), chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 2000)`), chromedp.Sleep(250*time.Millisecond), chromedp.Click(chromedp.ID(`nav`)), chromedp.WaitVisible(chromedp.ID(`item`)), settle, chromedp.Click(chromedp.ID(`nav`)), chromedp.WaitVisible(chromedp.ID(`list`)), settle, chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 500)`), chromedp.Sleep(250*time.Millisecond), chromedp.Evaluate[chromedp.Void](`history.back()`), chromedp.WaitVisible(chromedp.ID(`item`)), settle, chromedp.Evaluate[chromedp.Void](`history.forward()`), chromedp.WaitVisible(chromedp.ID(`list`)), settle, chromedptest.EvalInto(`window.scrollY`, &second), chromedp.Evaluate[chromedp.Void](`history.back()`), chromedp.WaitVisible(chromedp.ID(`item`)), settle, chromedp.Evaluate[chromedp.Void](`history.back()`), chromedp.WaitVisible(chromedp.ID(`list`)), settle, chromedptest.EvalInto(`window.scrollY`, &first))
@@ -1010,6 +1010,7 @@ func TestEnvelopeBackRestoresEarlierVisitScroll(t *testing.T) {
 }
 
 func TestOverlayRollsSessionAndCache(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, status := range []int{http.StatusOK, http.StatusCreated, http.StatusNotFound, http.StatusForbidden} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			testOverlaySession(t, status)
@@ -1054,7 +1055,7 @@ func testOverlaySession(t *testing.T, status int) {
 	})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	settled := `document.getElementById('pane') !== null`
 	if status >= http.StatusBadRequest {
 		settled = `document.getElementById('path').textContent === '/rec/a'`
@@ -1078,6 +1079,7 @@ func testOverlaySession(t *testing.T, status int) {
 // An overlay answer names the viewer it was rendered for. One that a newer
 // move overtook may be for the viewer before, so the page keeps its own.
 func TestInterceptLateAnswerNamesNoViewer(t *testing.T) {
+	chromedptest.Parallel(t)
 	for name, late := range map[string]string{
 		"a navigation": `window.__gofastr.navigate('/other')`,
 		"another pane": `document.getElementById('pg-2').click()`,
@@ -1092,7 +1094,7 @@ func TestInterceptLateAnswerNamesNoViewer(t *testing.T) {
 				}
 				site.ServeHTTP(w, r)
 			})
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 			chromedptest.MustDo(t, ctx, chromedp.Navigate(s.srv.URL+"/list"), chromedp.WaitVisible(chromedp.ID(`ready`)),
 				chromedp.Evaluate[chromedp.Void](`document.head.appendChild(Object.assign(document.createElement('meta'), {name: 'gofastr-sse', content: '/__gofastr/sse?session=s&tab=bob'}))`))
 			stackStep(t, ctx, 0)
@@ -1191,6 +1193,7 @@ func fedServer(t *testing.T) string {
 
 // A slice a live feed fills holds a value other people wrote, and the page learns that from the feed's template: the.
 func TestFedSignalIsUntrustedOnEverySeedPath(t *testing.T) {
+	chromedptest.Parallel(t)
 	base := fedServer(t)
 	// The computed ran once its node shows the value, as text or markup.
 	computed := chromedp.Poll[chromedp.Void](`(() => { const o = document.getElementById('out'); return !!o && (o.textContent !== '' || o.childElementCount > 0); })()`, chromedp.WithPollingTimeout(10*time.Second))
@@ -1209,7 +1212,7 @@ func TestFedSignalIsUntrustedOnEverySeedPath(t *testing.T) {
 // fedStepsShowText runs steps in a new tab, then fails when an html binding of app.note, or of the computed over it,.
 func fedStepsShowText(t *testing.T, steps []chromedp.Action[chromedp.Void]) {
 	t.Helper()
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var evil bool
 	var raw, out string
 	steps = append(steps,
@@ -1281,6 +1284,7 @@ func fedLayoutServer(t *testing.T) (string, *atomic.Int32) {
 
 // A feed template that reaches the page in a navigation envelope's secondary fill, or in a deferred part (landing.
 func TestFedTemplateInAFillOrPartIsText(t *testing.T) {
+	chromedptest.Parallel(t)
 	base, parts := fedLayoutServer(t)
 	computed := chromedp.Poll[chromedp.Void](`(() => { const o = document.getElementById('out'); return !!o && (o.textContent !== '' || o.childElementCount > 0); })()`, chromedp.WithPollingTimeout(10*time.Second))
 	landed := chromedp.Poll[chromedp.Void](`!!document.querySelector('#aside template[data-cui-live-feed]')`, chromedp.WithPollingTimeout(10*time.Second))
@@ -1310,6 +1314,7 @@ func TestFedTemplateInAFillOrPartIsText(t *testing.T) {
 }
 
 func TestNavigationRefreshesCSRFToken(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, options := range []csrfNavOptions{
 		{}, {partial: true}, {missing: true}, {partial: true, missing: true},
 		{marked: true}, {partial: true, marked: true},
@@ -1328,7 +1333,7 @@ type csrfNavOptions struct{ partial, missing, marked, cached, envelope bool }
 func navigationRefreshesCSRF(t *testing.T, options csrfNavOptions) {
 	var rotated atomic.Bool
 	base := csrfNavPage(t, options, &rotated)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(base), chromedp.WaitVisible(`#go`),
 		chromedp.Evaluate[chromedp.Void](`window.stamp=1;window.naved='';
 window.addEventListener('gofastr:navigate',event=>{
@@ -1461,6 +1466,7 @@ func csrfNavStep(t *testing.T, ctx context.Context, link string) {
 }
 
 func TestPrefetchReplayKeepsRotatedCSRFToken(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, navigator := range []string{"frag", "envelope"} {
 		t.Run(navigator, func(t *testing.T) { prefetchReplayKeepsCSRF(t, navigator) })
 	}
@@ -1478,7 +1484,7 @@ func prefetchReplayKeepsCSRF(t *testing.T, navigator string) {
 	base := plainFormPage(t, head, body, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}), prefetchCSRFAnswer(navigator, &requests, &prefetches))
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(base), chromedp.WaitVisible(`#next`),
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-outlet]') && window.__gofastr.loadModule('envelope')`),
@@ -1545,6 +1551,7 @@ func prefetchCSRFAnswer(navigator string, requests, prefetches *atomic.Int32) fu
 }
 
 func TestFullNavSessionClearsCache(t *testing.T) {
+	chromedptest.Parallel(t)
 	for name, marker := range map[string]string{"plain": "", "envelope": `<div data-cui-outlet="side"></div>`} {
 		for _, changed := range []bool{false, true} {
 			suffix, session := "same", "old-id"
@@ -1567,7 +1574,7 @@ func fullNavSessionClearsCache(t *testing.T, marker, session string, changed boo
 		"/bridge": {shell: true, stream: oldStream, inner: okPage(`<a id="to-b" href="/b">B</a>`)},
 		"/b":      {stream: newStream, inner: okPage(`<p id="new-page">New identity</p>`)},
 	})
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(site.srv.URL+"/"),
 		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.navigate`),
@@ -1604,8 +1611,9 @@ func fullNavSessionClearsCache(t *testing.T, marker, session string, changed boo
 }
 
 func TestPageHeadRejectsUnsafeMetadata(t *testing.T) {
+	chromedptest.Parallel(t)
 	base := widgetHelpersServer(t, `<meta name="csrf-token" content="old">`)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var safe bool
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(base), chromedp.Poll[chromedp.Void](`!!window.__gofastr?._applyDocShell`), chromedptest.EvalInto(`(()=>{
 const carrier=document.createElement('template');
@@ -1622,8 +1630,9 @@ return document.head.querySelector('meta[name="description"]')?.content==='new' 
 
 // The sidebar storage-key encoding contract moved with the module: framework/headless.
 func TestPersistStorageKeyIsEncoded(t *testing.T) {
+	chromedptest.Parallel(t)
 	g := startGadgetServer(t, `[]`, `<div id="host"></div>`)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var foreign, namespaced string
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(g.Srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Evaluate[chromedp.Void](`window.__gofastr.loadModule('widgethelpers'); true`), chromedp.Poll[chromedp.Void](`!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.widgethelpers)`,
@@ -1651,7 +1660,7 @@ func computedServer(t *testing.T, head, body, reducers string) string {
 }
 
 func TestComputedModule_NoEval(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	src, err := os.ReadFile("src/computed.js")
 	if err != nil {
 		t.Fatal(err)
@@ -1664,7 +1673,7 @@ func TestComputedModule_NoEval(t *testing.T) {
 }
 
 func TestComputed_RecomputesOnDepChange(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url := computedServer(t, `<script type="application/json" id="gofastr-signals">{"org.company":"Acme"}</script>`,
 		`<span id="company" data-cui-signal="org.company">Acme</span><h1 id="greeting" data-cui-signal="org.greeting" data-cui-computed="greet" data-cui-computed-deps="org.company"></h1><button id="rename" data-cui-signal-set="org.company:Globex">rename</button>`,
 		`R.greet = (v) => 'Hello ' + v['org.company'];`)
@@ -1676,7 +1685,7 @@ func TestComputed_RecomputesOnDepChange(t *testing.T) {
 }
 
 func TestComputed_CycleStops(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url := computedServer(t, `<script type="application/json" id="gofastr-signals">{"c.x":0}</script>`,
 		`<span id="a" data-cui-signal="c.a" data-cui-computed="ra" data-cui-computed-deps="c.x,c.b"></span><span id="b" data-cui-signal="c.b" data-cui-computed="rb" data-cui-computed-deps="c.a"></span><button id="bump" data-cui-signal-set="c.x:1">bump</button>`,
 		`window.__raCalls = 0; R.ra = (v) => { window.__raCalls++; return String(v['c.x']) + 'a'; }; R.rb = (v) => String(v['c.a']) + 'b';`)
@@ -1695,7 +1704,7 @@ func TestComputed_CycleStops(t *testing.T) {
 }
 
 func TestComputedKeepsUntrustedFromDeps(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url := computedServer(t, ``,
 		`<div id="out" data-cui-signal="page.out" data-cui-signal-mode="html" data-cui-computed="echo" data-cui-computed-deps="page.q"></div>`,
 		`R.echo = (v) => v['page.q'] == null ? '' : String(v['page.q']);`)
@@ -1712,7 +1721,7 @@ func TestComputedKeepsUntrustedFromDeps(t *testing.T) {
 }
 
 func TestBackRestoresFirstPageSignals(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := newRuntimeSite(t,
 		route("/b", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("X-Gofastr-Partial", "true")
@@ -1744,7 +1753,7 @@ func TestBackRestoresFirstPageSignals(t *testing.T) {
 }
 
 func TestFullDocNavAppliesPageSignals(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	doc := func(seed, body string) string {
 		return htmlDoc(
 			`<title>t</title><script type="application/json" id="gofastr-routes">[{"path":"/"},{"path":"/c","layouts":["l:site"]},{"path":"/d"}]</script><script type="application/json" id="gofastr-signals">`+seed+`</script><script type="application/json" id="gofastr-signals-page">["quantity"]</script>`,
@@ -1776,6 +1785,7 @@ func TestFullDocNavAppliesPageSignals(t *testing.T) {
 }
 
 func TestFallbackToastUsesRoleOnly(t *testing.T) {
+	chromedptest.Parallel(t)
 	feedback, ok := Module("headless-feedback")
 	if !ok {
 		t.Fatal("headless-feedback module is not registered")
@@ -1877,6 +1887,7 @@ func checkSignalNode(t *testing.T, path string, node signalNode) {
 }
 
 func TestSignalRolesAvoidDuplicateLive(t *testing.T) {
+	chromedptest.Parallel(t)
 	base := newRuntimeSite(t, htmlRoute("/", htmlDoc(
 		`<script type="application/json" id="gofastr-routes">[{"path":"/"},{"path":"/next"}]</script>`,
 		`<main tabindex="-1">
@@ -1914,7 +1925,7 @@ func startSeedSite(t *testing.T, seedJSON string) string {
 }
 
 func TestSeed_GetSignalReturnsSeededValueBeforeInteraction(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	tab := openTab(t, startSeedSite(t, `{"greeting":"hello","count":5,"open":true}`)+"/", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#ready")
 	if tab.evalStr(`window.__gofastr.getSignal('greeting')`) != "hello" || tab.evalInt(`window.__gofastr.getSignal('count')`) != 5 || !tab.evalBool(`window.__gofastr.getSignal('open')`) {
@@ -1923,7 +1934,7 @@ func TestSeed_GetSignalReturnsSeededValueBeforeInteraction(t *testing.T) {
 }
 
 func TestSeed_NoBlockLeavesSignalsEmpty(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := newRuntimeSite(t, pageRoute("/", `<span id="ready">ready</span>`))
 	tab := openTab(t, base+"/", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#ready")
@@ -1933,7 +1944,7 @@ func TestSeed_NoBlockLeavesSignalsEmpty(t *testing.T) {
 }
 
 func TestSeed_MalformedBlockIsIgnored(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	tab := openTab(t, startSeedSite(t, `{not valid json`)+"/", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#ready")
 	if tab.evalStr(`document.getElementById('ready').textContent`) != "ready" {
@@ -1942,7 +1953,7 @@ func TestSeed_MalformedBlockIsIgnored(t *testing.T) {
 }
 
 func TestSignalAttrFalseRemovesBoolean(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	bind := func(sig, attr string) string {
 		return fmt.Sprintf(`data-cui-signal="%s" data-cui-signal-mode="attr" data-cui-signal-attr="%s"`, sig, attr)
 	}
@@ -1977,7 +1988,7 @@ func assertMapEq(t *testing.T, label string, got, want map[string]any) {
 }
 
 func TestSignalSetBareNameSetsEmptyString(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv, _, _ := busyRig(t, `<span id="out" data-cui-signal="draft">typed</span><button id="fill" data-cui-signal-set="draft:kept">fill</button><button id="clear" data-cui-signal-set="draft">clear</button><button id="colon" data-cui-signal-set="draft:">colon</button><button id="noname" data-cui-signal-set=":x">noname</button>`)
 	tab := openTab(t, srv.URL)
 	tab.waitReady("#clear")
@@ -1998,7 +2009,7 @@ func TestSignalSetBareNameSetsEmptyString(t *testing.T) {
 }
 
 func TestSetSignal_EscapesSpecialCharName(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := newRuntimeSite(t, pageRoute("/", `<span id="t" data-cui-signal='a"]b'>old</span><span id="ready">ready</span>`))
 	tab := openTab(t, base+"/", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#ready")
@@ -2011,7 +2022,7 @@ func TestSetSignal_EscapesSpecialCharName(t *testing.T) {
 }
 
 func TestBootSeedCreatesPrototypeNamedSignals(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := newRuntimeSite(t, htmlRoute("/", htmlDoc(`<script type="application/json" id="gofastr-signals">{"toString":"seeded","valueOf":"v"}</script>`, `<span id="ready">ready</span>`)))
 	tab := openTab(t, base+"/", chromedptest.Timeout(60*time.Second))
 	tab.waitVisible("#ready")
@@ -2023,7 +2034,7 @@ func TestBootSeedCreatesPrototypeNamedSignals(t *testing.T) {
 }
 
 func TestSwappedGlobalBindingShowsStore(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, arm := range []struct{ name, head string }{
 		{"page list", `<script type="application/json" id="gofastr-signals">{"quantity":1,"cart":0}</script><script type="application/json" id="gofastr-signals-page">["quantity"]</script>`},
 		{"globals only", `<script type="application/json" id="gofastr-signals">{"cart":0}</script>`},
@@ -2102,7 +2113,7 @@ func checkStreams(t *testing.T, body, script string) {
 }
 
 func TestSSERetriesBackOffWithJitter(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	checkStreams(t, `<div data-island="live" data-cui-push>Live</div>`, `(() => {
 		const failures = [], G = window.__gofastr;
 		const timeout = window.setTimeout, random = Math.random;
@@ -2152,7 +2163,7 @@ func waitAtomicInt32(v *atomic.Int32, want int32, timeout time.Duration) bool {
 }
 
 func TestSSEClosesStreamOnHardNav(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var active atomic.Int32
 	base := newRuntimeSite(t,
 		route("/__gofastr/sse", func(w http.ResponseWriter, r *http.Request) {
@@ -2177,7 +2188,7 @@ func TestSSEClosesStreamOnHardNav(t *testing.T) {
 }
 
 func TestSSE_IslandSwapLoadsComponentCSS(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var cssHits atomic.Int32
 	base := newRuntimeSite(t,
 		route("/__gofastr/sse", func(w http.ResponseWriter, r *http.Request) {
@@ -2207,7 +2218,7 @@ func TestSSE_IslandSwapLoadsComponentCSS(t *testing.T) {
 }
 
 func TestSSEIdleSessionRecovery(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var minted atomic.Int32
 	base := newRuntimeSite(t,
 		route("/__gofastr/sse", func(w http.ResponseWriter, r *http.Request) {
@@ -2303,7 +2314,7 @@ func openSSETab(t *testing.T, url string, opts ...chromedptest.Option) (*e2eTab,
 }
 
 func TestSSERescanDuringRetryOpensOneStream(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var n atomic.Int32
 	base := newRuntimeSite(t,
 		route("/__gofastr/sse", func(w http.ResponseWriter, r *http.Request) {
@@ -2361,7 +2372,7 @@ func sseDemandURL(t *testing.T) string {
 }
 
 func TestSSEClosedOnPageWithoutPushTargets(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	tab, log := openSSETab(t, sseDemandURL(t)+"/plain", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#plain")
 	time.Sleep(1500 * time.Millisecond)
@@ -2371,7 +2382,7 @@ func TestSSEClosedOnPageWithoutPushTargets(t *testing.T) {
 }
 
 func TestSSEOpensForIsland(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	tab, log := openSSETab(t, sseDemandURL(t)+"/", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#home")
 	tab.waitJS(`window.__gofastr?.sseStatus?.connected === true`, chromedp.WithPollingTimeout(15*time.Second), chromedp.WithPollingInterval(100*time.Millisecond))
@@ -2382,7 +2393,7 @@ func TestSSEOpensForIsland(t *testing.T) {
 }
 
 func TestSSEClosesAndReopensAcrossNavigation(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	tab, log := openSSETab(t, sseDemandURL(t)+"/", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#home")
 	tab.waitJS(`window.__gofastr?.sseStatus?.connected === true`, chromedp.WithPollingTimeout(15*time.Second), chromedp.WithPollingInterval(100*time.Millisecond))
@@ -2409,7 +2420,7 @@ func TestSSEClosesAndReopensAcrossNavigation(t *testing.T) {
 }
 
 func TestSSEClosesWhenLastIslandRemoved(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	tab, log := openSSETab(t, sseDemandURL(t)+"/", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#home")
 	tab.waitJS(`window.__gofastr?.sseStatus?.connected === true`, chromedp.WithPollingTimeout(15*time.Second), chromedp.WithPollingInterval(100*time.Millisecond))
@@ -2422,7 +2433,7 @@ func TestSSEClosesWhenLastIslandRemoved(t *testing.T) {
 }
 
 func TestRPCOnlyIslandNeverDemandsSSE(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	tab, log := openSSETab(t, sseDemandURL(t)+"/rpc")
 	tab.click("#rpc")
 	tab.waitJS(`document.getElementById('rpc').textContent === 'Done'`)
@@ -2444,7 +2455,7 @@ func TestRPCOnlyIslandNeverDemandsSSE(t *testing.T) {
 }
 
 func TestSSEFollowsMarkerChangesInPlace(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	tab, log := openSSETab(t, sseDemandURL(t)+"/rpc")
 	tab.waitVisible("#rpc")
 	for _, marker := range []string{"data-cui-push", "data-hui-system-offline"} {
@@ -2459,7 +2470,7 @@ func TestSSEFollowsMarkerChangesInPlace(t *testing.T) {
 }
 
 func TestPushSubscribersReconnectAcrossNavigation(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := sseDemandURL(t)
 	for _, r := range []string{"/presence", "/banner", "/subscriber"} {
 		t.Run(r, func(t *testing.T) {
@@ -2564,7 +2575,7 @@ func openLiveStream(t *testing.T, withErrTrap bool) (*e2eTab, *liveStreams, int)
 }
 
 func TestLiveGetsFramesWithTheirStream(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base, ls := liveHookSite(t, `<div data-island="i" data-cui-push></div>`)
 	tab := openTab(t, base+"/", chromedptest.Timeout(60*time.Second))
 	tab.waitVisible("#ready")
@@ -2582,7 +2593,7 @@ func TestLiveGetsFramesWithTheirStream(t *testing.T) {
 }
 
 func TestLiveSetChangeIsMakeBeforeBreak(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	tab, ls, a := openLiveStream(t, false)
 	tab.eval(`window.__j = 'J2'; window.__gofastr.sseRejoin()`)
 	b := waitOpen(t, ls)
@@ -2602,7 +2613,7 @@ func TestLiveSetChangeIsMakeBeforeBreak(t *testing.T) {
 }
 
 func TestLiveRejoinTakesOverWhenTheOldStreamFails(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	tab, ls, a := openLiveStream(t, true)
 	tab.eval(`window.__j = 'J2'; window.__gofastr.sseRejoin()`)
 	b := waitOpen(t, ls)
@@ -2622,7 +2633,7 @@ func TestLiveRejoinTakesOverWhenTheOldStreamFails(t *testing.T) {
 }
 
 func TestLiveChannelsArePushTargetsOnceLiveCanJoin(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base, ls := liveHookSite(t, `<div id="r" data-cui-live="d" data-cui-live-ch="a/1"></div><template id="f" data-cui-live-ch="b/2"></template>`)
 	tab := openTab(t, base+"/", chromedptest.Timeout(60*time.Second))
 	tab.waitVisible("#ready")
@@ -2646,7 +2657,7 @@ func TestLiveChannelsArePushTargetsOnceLiveCanJoin(t *testing.T) {
 }
 
 func TestLiveFailedRejoinTriesTheRejoinAgain(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	tab, ls, _ := openLiveStream(t, true)
 	tab.eval(`window.__j = 'J2'; window.__gofastr.sseRejoin()`)
 	b := waitOpen(t, ls)

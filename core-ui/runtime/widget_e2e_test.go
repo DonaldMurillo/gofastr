@@ -71,9 +71,9 @@ func modalCfg(name string) string {
 
 // Escape pressed while widgetfocus.js is still in flight closes the modal once it lands.
 func TestEscapeBeforeFocusModuleLoadsClosesModal(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url, free := heldFocusServer(t, "["+modalCfg("dlg")+"]")
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var loadedAtEsc, open bool
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(url+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('dlg')`, chromedp.EvalAsValue), chromedp.WaitVisible(chromedp.CSS(`[data-cui-widget="dlg"] button`)), chromedp.Poll[chromedp.Void](`document.activeElement === document.querySelector('[data-cui-widget="dlg"] button')`, chromedp.WithPollingTimeout(10*time.Second)), chromedptest.EvalInto(`!!window.__gofastr.loadedModules.widgetfocus`, &loadedAtEsc), chromedp.KeyEvent(kb.Escape), chromedp.Func(func(context.Context, *chromedp.Target) error { free(); return nil }), chromedp.Poll[chromedp.Void](`!!window.__gofastr.loadedModules.widgetfocus`, chromedp.WithPollingTimeout(10*time.Second)), chromedp.Sleep(300*time.Millisecond), chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="dlg"]:not([hidden])')`, &open))
 	if loadedAtEsc {
@@ -86,9 +86,9 @@ func TestEscapeBeforeFocusModuleLoadsClosesModal(t *testing.T) {
 
 // A held Escape meant for modal a does not close modal b, opened after a closed.
 func TestHeldEscapeSkipsALaterLayer(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url, free := heldFocusServer(t, "["+modalCfg("a")+","+modalCfg("b")+"]")
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var loadedAtEsc, open bool
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(url+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('a')`, chromedp.EvalAsValue), chromedp.WaitVisible(chromedp.CSS(`[data-cui-widget="a"] button`)), chromedp.Poll[chromedp.Void](`document.activeElement === document.querySelector('[data-cui-widget="a"] button')`, chromedp.WithPollingTimeout(10*time.Second)), chromedptest.EvalInto(`!!window.__gofastr.loadedModules.widgetfocus`, &loadedAtEsc), chromedp.KeyEvent(kb.Escape), chromedp.Evaluate[chromedp.Void](`window.__gofastr.closeWidget('a')`, chromedp.EvalAsValue), chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('b')`, chromedp.EvalAsValue), chromedp.WaitVisible(chromedp.CSS(`[data-cui-widget="b"] button`)), chromedp.Func(func(context.Context, *chromedp.Target) error { free(); return nil }), chromedp.Poll[chromedp.Void](`!!window.__gofastr.loadedModules.widgetfocus`, chromedp.WithPollingTimeout(10*time.Second)), chromedp.Sleep(300*time.Millisecond), chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="b"]:not([hidden])')`, &open))
 	if loadedAtEsc {
@@ -101,7 +101,7 @@ func TestHeldEscapeSkipsALaterLayer(t *testing.T) {
 
 // A modal that refuses Escape owns the key: Escape fell through to the popover stack and closed a popover under the scrim.
 func TestEscapeSparesPopoverUnderModal(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
@@ -127,7 +127,7 @@ func TestEscapeSparesPopoverUnderModal(t *testing.T) {
 
 	open := `(() => !!window.__gofastr._widgets && Object.keys(window.__gofastr._widgets).sort().join(','))()`
 	esc := `document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); true`
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var afterUnder, afterOver string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('under')`, chromedp.EvalAsValue), chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-widget="under"]')`, chromedp.WithPollingTimeout(10*time.Second)), chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('lock')`, chromedp.EvalAsValue), chromedp.Poll[chromedp.Void](`window.__gofastr._modalStack.length === 1`, chromedp.WithPollingTimeout(10*time.Second)), chromedp.Evaluate[chromedp.Void](esc), chromedp.Sleep(200*time.Millisecond), chromedptest.EvalInto(open, &afterUnder), chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('over')`, chromedp.EvalAsValue), chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-widget="over"]')`, chromedp.WithPollingTimeout(10*time.Second)), chromedp.Evaluate[chromedp.Void](esc), chromedp.Sleep(200*time.Millisecond), chromedptest.EvalInto(open, &afterOver))
 	if afterUnder != "lock,under" {
@@ -140,7 +140,7 @@ func TestEscapeSparesPopoverUnderModal(t *testing.T) {
 
 // Escape belongs to the newest layer.
 func TestEscapeClosesPopoverAboveModal(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
@@ -165,7 +165,7 @@ func TestEscapeClosesPopoverAboveModal(t *testing.T) {
 
 	open := `(() => Object.keys(window.__gofastr._widgets).filter((n) => window.__gofastr._widgets[n]).sort().join(','))()`
 	esc := `document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); true`
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var first, second string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('dlg')`, chromedp.EvalAsValue), chromedp.Poll[chromedp.Void](`window.__gofastr._modalStack.length === 1`, chromedp.WithPollingTimeout(10*time.Second)), chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('pop')`, chromedp.EvalAsValue), chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-widget="pop"]')`, chromedp.WithPollingTimeout(10*time.Second)), chromedp.Evaluate[chromedp.Void](`(() => {
 			window.imeEscapeKeptWidgets = true;
@@ -252,10 +252,10 @@ func startGadgetServer(t *testing.T, widgets, body string) *gadgetServer {
 
 // TestBehaviorAttrRejectsForeignSrc pins that `data-behavior` only loads the one script shape the framework emits.
 func TestBehaviorAttrRejectsForeignSrc(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	g := startGadgetServer(t, `[]`, `<div id="host"></div>`)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var pwned bool
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(g.Srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Evaluate[chromedp.Void](`document.getElementById('host').innerHTML =
 			'<div id="w" data-widget="w1" data-behavior="/evil.js" tabindex="0">widget</div>'; true`), chromedp.Sleep(150*time.Millisecond), chromedp.Evaluate[chromedp.Void](`document.getElementById('w').dispatchEvent(new Event('mouseenter')); true`), chromedp.Sleep(400*time.Millisecond), chromedptest.EvalInto(`window.__pwned === true`, &pwned))
@@ -267,7 +267,7 @@ func TestBehaviorAttrRejectsForeignSrc(t *testing.T) {
 
 // TestFormActionRejectsProtocolRelative pins that the SPA form-submit interceptor's cross-origin test cannot be.
 func TestFormActionRejectsProtocolRelative(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	// The action points back at this server so a hit proves the guard let it through, rather than proving an unreachable host failed.
 	assertGadgetEvilFetchNotHit(t,
 		`
@@ -285,7 +285,7 @@ func assertGadgetEvilFetchNotHit(t *testing.T, bodyHTML, evalJS, clickSel, failF
 	t.Helper()
 	g := startGadgetServer(t, `[]`, bodyHTML)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(g.Srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Evaluate[chromedp.Void](evalJS), chromedp.Click(chromedp.ID(clickSel)), chromedp.Sleep(400*time.Millisecond))
 	if h := g.EvilFetch.Load(); h > 0 {
 		t.Errorf(failFormat, h)
@@ -294,7 +294,7 @@ func assertGadgetEvilFetchNotHit(t *testing.T, bodyHTML, evalJS, clickSel, failF
 
 // TestRuntimeFetchRefusesForeignOrigin pins that a DOM-attribute-supplied RPC URL cannot point the runtime, and the.
 func TestRuntimeFetchRefusesForeignOrigin(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	// localhost and 127.0.0.1 are different origins to the browser
 	// but the same server here, so a hit is unambiguous evidence.
 	assertGadgetEvilFetchNotHit(t,
@@ -307,11 +307,11 @@ func TestRuntimeFetchRefusesForeignOrigin(t *testing.T) {
 
 // TestSetSignalRejectsProtoKey pins that a DOM-attribute-controlled signal name cannot re-parent the signal store.
 func TestSetSignalRejectsProtoKey(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	g := startGadgetServer(t, `[]`, `
 <button id="pollute" data-cui-signal-set="__proto__:POLLUTED">pollute</button>`)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var polluted, leaked string
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(g.Srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Click(chromedp.ID(`pollute`)), chromedp.Sleep(200*time.Millisecond), chromedptest.EvalInto(`String(({}).value)`, &polluted), chromedptest.EvalInto(`String(window.__gofastr.getSignal('never_set_anywhere'))`, &leaked))
 	if polluted != "undefined" {
@@ -324,7 +324,7 @@ func TestSetSignalRejectsProtoKey(t *testing.T) {
 
 // TestDeepLinkParamNeverReachesInnerHTML pins that a value seeded from location.search cannot be rendered as HTML.
 func TestDeepLinkParamNeverReachesInnerHTML(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	// hidden:true keeps the widget out of the boot auto-mount, so _syncDeepLinks is what opens it, that is the path that.
 	catalog := `[{"hidden":true,"cfg":{"name":"dl","deepLinkParams":["x"],` +
 		`"deepLinkKey":"pane","deepLinkValue":"dl","chromePath":"/chrome/dl",` +
@@ -332,7 +332,7 @@ func TestDeepLinkParamNeverReachesInnerHTML(t *testing.T) {
 	g := startGadgetServer(t, catalog, `
 <div id="sink" data-cui-signal="x" data-cui-signal-mode="html">initial</div>`)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var sink string
 	var pwned bool
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(g.Srv.URL+`/?pane=dl&x=%3Cimg+src%3Dx+onerror%3D%22window.__pwned%3Dtrue%22%3E`), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Sleep(600*time.Millisecond), chromedptest.EvalInto(`document.getElementById('sink').innerHTML`, &sink), chromedptest.EvalInto(`window.__pwned === true`, &pwned))
@@ -348,7 +348,7 @@ func TestDeepLinkParamNeverReachesInnerHTML(t *testing.T) {
 
 // TestPrefetchAttrRejectsForeignModule pins that `data-cui-prefetch` only ever loads a module name of the shape the.
 func TestPrefetchAttrRejectsForeignModule(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	cases := []struct {
 		label string
 		attr  string
@@ -367,7 +367,7 @@ func TestPrefetchAttrRejectsForeignModule(t *testing.T) {
 func prefetchAttrStaysInRuntime(t *testing.T, label, attr string) {
 	g := startGadgetServer(t, `[]`, `<div id="host"></div>`)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var pwned, other, pollLoaded bool
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(g.Srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Evaluate[chromedp.Void](fmt.Sprintf(
 		`document.getElementById('host').innerHTML = '<div id="pf" data-cui-prefetch="%s" tabindex="0">pf</div>'; true`, attr)), chromedp.Sleep(150*time.Millisecond), chromedp.Evaluate[chromedp.Void](`document.getElementById('pf').dispatchEvent(new Event('pointerover', {bubbles: true})); true`), chromedp.Sleep(500*time.Millisecond), chromedptest.EvalInto(`window.__pwned === true`, &pwned), chromedptest.EvalInto(`window.__other === true`, &other), chromedptest.EvalInto(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.poll)`, &pollLoaded))
@@ -391,6 +391,7 @@ func prefetchAttrStaysInRuntime(t *testing.T, label, attr string) {
 }
 
 func TestFailedPanelDoesNotReopen(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, navigator := range []string{"plain", "envelope"} {
 		t.Run(navigator, func(t *testing.T) { testFailedPanel(t, navigator == "envelope") })
 	}
@@ -399,7 +400,7 @@ func TestFailedPanelDoesNotReopen(t *testing.T) {
 func testFailedPanel(t *testing.T, envelope bool) {
 	t.Helper()
 	server := startInterceptStackServer(t)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(server.srv.URL+"/rec/a"))
 	if !pollTrue(ctx, `!!window.__gofastr?.loadedModules?.intercept`) {
 		t.Fatal("intercept did not load")
@@ -435,9 +436,10 @@ func testFailedPanel(t *testing.T, envelope bool) {
 }
 
 func TestPanelFetchFailureOpensPage(t *testing.T) {
+	chromedptest.Parallel(t)
 	server := startInterceptStackServer(t)
 	server.overlayMiss.Store("drop")
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(server.srv.URL+"/rec/a"), chromedp.WaitVisible(chromedp.ID(`to-panel`)))
 	if !pollTrue(ctx, `!!window.__gofastr?.loadedModules?.intercept`) {
 		t.Fatal("intercept did not load")
@@ -450,7 +452,7 @@ func TestPanelFetchFailureOpensPage(t *testing.T) {
 
 // TestToastButtonFallsBackWithoutStack: a data-cui-toast trigger on a page with no toast stack must still show the.
 func TestToastButtonFallsBackWithoutStack(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
@@ -465,7 +467,7 @@ func TestToastButtonFallsBackWithoutStack(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var text string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`tb`)), chromedp.Click(chromedp.ID(`tb`)), chromedp.Sleep(1500*time.Millisecond), chromedptest.EvalInto(`(document.querySelector('[data-cui-toast-fallback]') || {}).textContent || ''`, &text))
 	if !strings.Contains(text, "Saved it") {
@@ -475,7 +477,7 @@ func TestToastButtonFallsBackWithoutStack(t *testing.T) {
 
 // The navigate re-fetch asks for the destination's page, not its URL: a link to /b?x=1 lands on /b, and a widget.
 func TestNavCatalogDropsTheQuery(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 
 	var mu sync.Mutex
 	var pages []string
@@ -499,7 +501,7 @@ func TestNavCatalogDropsTheQuery(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var synced string
 	var inCatalog bool
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/a"), chromedp.WaitVisible(chromedp.ID(`screen-a`)), chromedp.Evaluate[chromedp.Void](`window.__synced = new Promise((done) => addEventListener('gofastr:widgets-synced', (e) => { if (e.detail.path !== '/a') done(e.detail.path); })); true`), chromedp.Evaluate[chromedp.Void](`document.getElementById('to-b').click(); true`), chromedp.WaitVisible(chromedp.ID(`screen-b`)), chromedptest.EvalInto(`window.__synced`, &synced, chromedp.EvalAwaitPromise), chromedptest.EvalInto(`!!(window.__gofastr._widgetCatalog && window.__gofastr._widgetCatalog.scoped)`, &inCatalog))
@@ -662,12 +664,12 @@ func closeWidget() chromedp.Action[chromedp.Void] {
 
 // TestWidgetChromeCtx_DistinctPerCtxAndCachedPerCtx pins #321: two open triggers with different data-cui-ctx must.
 func TestWidgetChromeCtx_DistinctPerCtxAndCachedPerCtx(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	body := `
 <button id="open-a" data-cui-open="dlg" data-cui-ctx="inv-42">A</button>
 <button id="open-b" data-cui-open="dlg" data-cui-ctx="inv-99">B</button>`
 	c := startChromeCtxServer(t, body)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second), chromedptest.Reusable())
 
 	var a1, b, a2 string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(c.Srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Sleep(200*time.Millisecond), chromedp.Click(chromedp.ID(`open-a`)), chromedp.WaitVisible(chromedp.CSS(`#ctxmark`)), chromedptest.Into(&a1, chromedp.Text(chromedp.CSS(`#ctxmark`))), closeWidget(), chromedp.Click(chromedp.ID(`open-b`)), chromedp.WaitVisible(chromedp.CSS(`#ctxmark`)), chromedptest.Into(&b, chromedp.Text(chromedp.CSS(`#ctxmark`))), closeWidget(), chromedp.Click(chromedp.ID(`open-a`)), chromedp.WaitVisible(chromedp.CSS(`#ctxmark`)), chromedptest.Into(&a2, chromedp.Text(chromedp.CSS(`#ctxmark`))), closeWidget())
@@ -695,12 +697,12 @@ func TestWidgetChromeCtx_DistinctPerCtxAndCachedPerCtx(t *testing.T) {
 
 // TestWidgetChromeCacheClearedOnPrincipalChange pins #329: the chrome cache lives on window and SPA navigation keeps.
 func TestWidgetChromeCacheClearedOnPrincipalChange(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	body := `
 <button id="open1" data-cui-open="dlg">Open</button>
 <a id="nav-out" href="/after">Sign out</a>`
 	c := startChromeCtxServer(t, body)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second), chromedptest.Reusable())
 
 	var before, after, path string
 	step := func(name string, acts ...chromedp.Action[chromedp.Void]) {
@@ -735,13 +737,13 @@ func TestWidgetChromeCacheClearedOnPrincipalChange(t *testing.T) {
 
 // TestWidgetChromeCtx_CacheCapped pins the bound on the (name, ctx) cache: a page with one delete dialog per row.
 func TestWidgetChromeCtx_CacheCapped(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var body strings.Builder
 	for i := range 34 {
 		fmt.Fprintf(&body, `<button id="open-%d" data-cui-open="dlg" data-cui-ctx="c%d">%d</button>`+"\n", i, i, i)
 	}
 	c := startChromeCtxServer(t, body.String())
-	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second), chromedptest.Reusable())
 
 	acts := []chromedp.Action[chromedp.Void]{
 		chromedp.Navigate(c.Srv.URL + "/"),
@@ -778,12 +780,12 @@ func TestWidgetChromeCtx_CacheCapped(t *testing.T) {
 
 // TestWidgetChromeCtx_FailedFetchAfterNavKeepsNewCache pins the error path of the chrome cache: a fetch that fails.
 func TestWidgetChromeCtx_FailedFetchAfterNavKeepsNewCache(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	body := `
 <button id="open-slow" data-cui-open="dlg" data-cui-ctx="slowfail">Slow</button>
 <a id="nav-out" href="/after">Go</a>`
 	c := startChromeCtxServer(t, body)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second), chromedptest.Reusable())
 
 	var mark string
 	step := func(name string, acts ...chromedp.Action[chromedp.Void]) {
@@ -841,14 +843,14 @@ func TestWidgetChromeCtx_FailedFetchAfterNavKeepsNewCache(t *testing.T) {
 
 // TestWidgetChromeCtx_LRURecency pins the RECENCY half of the LRU, which the cap test above does not: a cache HIT.
 func TestWidgetChromeCtx_LRURecency(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var body strings.Builder
 	// c0..c32: 33 distinct ctx buttons.
 	for i := range 33 {
 		fmt.Fprintf(&body, `<button id="open-%d" data-cui-open="dlg" data-cui-ctx="c%d">%d</button>`+"\n", i, i, i)
 	}
 	c := startChromeCtxServer(t, body.String())
-	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second), chromedptest.Reusable())
 
 	click := func(id string) chromedp.Action[chromedp.Void] {
 		return chromedp.Steps(
@@ -890,13 +892,13 @@ func TestWidgetChromeCtx_LRURecency(t *testing.T) {
 
 // TestWidgetChromeCtx_FailedFetchSurfacesToast pins #339: when a ctx-carrying trigger drops SSR-inlined chrome (its.
 func TestWidgetChromeCtx_FailedFetchSurfacesToast(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	body := `
 <div data-cui-widget="dlg" hidden><span>ssr chrome</span></div>
 <button id="open-ok" data-cui-open="dlg" data-cui-ctx="okctx">OK</button>
 <button id="open-slow" data-cui-open="dlg" data-cui-ctx="slowfail">Slow</button>`
 	c := startChromeCtxServer(t, body)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second), chromedptest.Reusable())
 
 	var okMark, toastTitle string
 	var happyToasts, failToasts, dlgNodes int
@@ -1044,9 +1046,9 @@ func startSSRChromeCtxServer(t *testing.T) *ssrCtxServer {
 
 // TestWidgetChromeCtx_SSRInlinedDeepLinkOpensPerCtx is the release blocker: a Hidden().DeepLink() widget SSR-inlined.
 func TestWidgetChromeCtx_SSRInlinedDeepLinkOpensPerCtx(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	s := startSSRChromeCtxServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second), chromedptest.Reusable())
 
 	var mark string
 	mounted := `window.__gofastr && window.__gofastr._widgets && !!window.__gofastr._widgets['user-edit']`
@@ -1127,9 +1129,9 @@ func ctxSwitchServer(t *testing.T, head string) string {
 
 // A per-entity widget follows the trigger that opened it.
 func TestWidgetOpenWithOtherCtxRemounts(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url := ctxSwitchServer(t, "")
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var mark string
 	var roots int
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(url), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Click(chromedp.ID(`a`)), chromedp.Poll[chromedp.Void](`(document.getElementById('rowmark') || {}).textContent === '1'`, chromedp.WithPollingTimeout(10*time.Second)), chromedp.Click(chromedp.ID(`b`)), chromedp.Sleep(600*time.Millisecond), chromedptest.EvalInto(`(document.getElementById('rowmark') || {}).textContent || ''`, &mark), chromedptest.EvalInto(`document.querySelectorAll('[data-cui-widget="row"]').length`, &roots))
@@ -1151,7 +1153,7 @@ func TestWidgetOpenWithOtherCtxRemounts(t *testing.T) {
 
 // A popover dismissed in the same task that mounted it (a fui:widget-open listener closing it at once) must leave no.
 func TestWidgetDismissedAtMountLeavesNoOutsideHandler(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url := ctxSwitchServer(t, `<script>
 (() => {
   const add = EventTarget.prototype.addEventListener, rem = EventTarget.prototype.removeEventListener;
@@ -1179,9 +1181,9 @@ func TestWidgetDismissedAtMountLeavesNoOutsideHandler(t *testing.T) {
 
 // The newest trigger wins whatever order the chromes land in: a click on the slow row and then on the slower one.
 func TestWidgetLateChromeOfEarlierOpenMountsNothing(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url := ctxSwitchServer(t, "")
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var mark string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(url), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Poll[chromedp.Void](`!!window.__gofastr._widgetCatalog && !!window.__gofastr._mountByName`, chromedp.WithPollingTimeout(10*time.Second)), chromedp.Evaluate[chromedp.Void](`document.getElementById('s').click(); document.getElementById('t').click(); true`), chromedp.Sleep(1600*time.Millisecond), chromedptest.EvalInto(`[...document.querySelectorAll('#rowmark')].map((n) => n.textContent).join(',')`, &mark))
 	if mark != "slower" {
@@ -1260,9 +1262,9 @@ func openDialog(name string) chromedp.Action[chromedp.Void] {
 // A default-chrome modal opens as a modal <dialog>: in the top layer, no
 // backdrop div, and the page scroll locked.
 func TestModalWidgetOpensAsNativeDialog(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url, _ := dialogServer(t, "["+dialogCfg("dlg", true, true)+"]", map[string]string{"dlg": dialogChrome("dlg", "")})
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var got struct {
 		Modal, Backdrop, Locked bool
 	}
@@ -1285,9 +1287,9 @@ func TestModalWidgetOpensAsNativeDialog(t *testing.T) {
 // #753: Tab pressed before widgetfocus loads never moves focus out of the
 // modal, because the browser makes the page inert from the moment it opens.
 func TestTabBeforeFocusModuleStaysInDialog(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url, _ := dialogServer(t, "["+dialogCfg("dlg", true, true)+"]", map[string]string{"dlg": dialogChrome("dlg", "")})
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var escaped []string
 	var tabs []chromedp.Action[chromedp.Void]
 	for range 5 {
@@ -1315,12 +1317,12 @@ func TestTabBeforeFocusModuleStaysInDialog(t *testing.T) {
 // Escape, with widgetfocus never loaded, closes the dialog and hands focus
 // back to the trigger; a modal that refuses Escape stays open.
 func TestDialogEscapeClosesWithoutFocusModule(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url, _ := dialogServer(t, "["+dialogCfg("dlg", true, true)+","+dialogCfg("stay", false, false)+"]", map[string]string{
 		"dlg":  dialogChrome("dlg", ""),
 		"stay": dialogChrome("stay", ` closedby="none"`),
 	})
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var closed, back, stayOpen, unlocked bool
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(url+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), openDialog("dlg"), chromedp.KeyEvent(kb.Escape), chromedptest.PollInto(`!document.querySelector('[data-cui-widget="dlg"]')`, &closed, chromedp.WithPollingTimeout(5*time.Second)), chromedptest.EvalInto(`document.activeElement?.id === 'trigger'`, &back), chromedptest.EvalInto(`document.documentElement.style.overflow === ''`, &unlocked), openDialog("stay"), chromedp.KeyEvent(kb.Escape), chromedp.Sleep(300*time.Millisecond), chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="stay"]')?.matches(':modal')`, &stayOpen))
 	if !closed {
@@ -1340,9 +1342,9 @@ func TestDialogEscapeClosesWithoutFocusModule(t *testing.T) {
 // A click on the scrim closes the dialog; a press that starts in the panel
 // and ends on the scrim (a dragged text selection) does not.
 func TestDialogBackdropClickCloses(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url, _ := dialogServer(t, "["+dialogCfg("dlg", true, true)+"]", map[string]string{"dlg": dialogChrome("dlg", "")})
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var afterDrag, afterClick bool
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.EmulateViewport(800, 600), chromedp.Navigate(url+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), openDialog("dlg"), chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 		var r struct{ X, Y float64 }
@@ -1366,14 +1368,14 @@ func TestDialogBackdropClickCloses(t *testing.T) {
 // A panel opened over a <dialog> modal mounts inside it, so it is not inert
 // under the top layer, and goes back to <body> when the modal closes.
 func TestPanelOverDialogMountsInside(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	panel := `{"hidden":true,"cfg":{"name":"pop","chromePath":"/chrome/pop","closeOnEscape":true}}`
 	url, free := dialogServer(t, "["+dialogCfg("dlg", true, true)+","+panel+"]", map[string]string{
 		"dlg": dialogChrome("dlg", ""),
 		"pop": `<div class="cui-widget cui-pos-top-right" data-cui-widget="pop"><button id="pop-btn">pop</button></div>`,
 	})
 	free()
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var inside, clickable, popEsc, dlgOpen, outBody bool
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(url+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), openDialog("dlg"), chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('pop')`, chromedp.EvalAsValue), chromedp.WaitVisible(chromedp.ID(`pop-btn`)), chromedptest.EvalInto(`document.querySelector('[data-cui-widget="dlg"]').contains(document.getElementById('pop-btn'))`, &inside), chromedptest.EvalInto(`(() => { const b = document.getElementById('pop-btn').getBoundingClientRect(); return document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.id === 'pop-btn'; })()`, &clickable), chromedp.Poll[chromedp.Void](`!!window.__gofastr.loadedModules.widgetfocus`, chromedp.WithPollingTimeout(10*time.Second)), chromedp.Focus(chromedp.ID(`pop-btn`)), chromedp.KeyEvent(kb.Escape), chromedp.Sleep(300*time.Millisecond), chromedptest.EvalInto(`!document.querySelector('[data-cui-widget="pop"]')`, &popEsc), chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="dlg"]')?.matches(':modal')`, &dlgOpen), chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('pop')`, chromedp.EvalAsValue), chromedp.WaitVisible(chromedp.ID(`pop-btn`)), chromedp.Evaluate[chromedp.Void](`window.__gofastr.closeWidget('dlg')`), chromedptest.EvalInto(`document.querySelector('[data-cui-widget="pop"]')?.parentElement === document.body`, &outBody))
 	if !inside {
@@ -1395,12 +1397,12 @@ func TestPanelOverDialogMountsInside(t *testing.T) {
 
 // A modal opened from inside a modal stacks: the inner one is on top and owns Tab, Escape and the scrim click, each.
 func TestStackedDialogsCloseOneAtATime(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	outer := `<dialog class="cui-widget cui-pos-center" data-cui-widget="a" aria-label="a" open><div class="cui-panel"><div class="cui-slot cui-slot-body">` +
 		`<button id="a-a">a</button><button id="a-b" data-cui-open="b">open b</button></div></div></dialog>`
 	url, free := dialogServer(t, "["+dialogCfg("a", true, true)+","+dialogCfg("b", true, true)+"]", map[string]string{"a": outer, "b": dialogChrome("b", "")})
 	free()
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	type state struct {
 		A, B, BOnTop, Locked bool
 		Active               string
@@ -1437,7 +1439,7 @@ func TestStackedDialogsCloseOneAtATime(t *testing.T) {
 
 // Clicking a modal's backdrop, tapping its close button, or closing it on a navigation/drag dismiss must not leave.
 func TestDialogBackdropClickDoesNotFocusLandmark(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	chrome := `<dialog class="cui-widget cui-pos-center" data-cui-widget="dlg" aria-label="dlg" open>` +
 		`<div class="cui-panel"><div class="cui-slot cui-slot-body">` +
 		`<button id="dlg-close" type="button" data-cui-action="close">Close</button>` +
@@ -1445,7 +1447,7 @@ func TestDialogBackdropClickDoesNotFocusLandmark(t *testing.T) {
 	url, _ := dialogServer(t, "["+dialogCfg("dlg", true, true)+"]", map[string]string{
 		"dlg": chrome,
 	})
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var activeAfterBackdrop, activeAfterCloseClick, activeAfterCloseKey, activeAfterDetachedNav string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(url+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Evaluate[chromedp.Void](`(() => { const m = document.querySelector('main'); m.tabIndex = -1; m.id = 'page-landmark'; m.focus(); })()`), chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('dlg', { btn: document.getElementById('trigger') })`), chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-widget="dlg"]')?.matches(':modal')`, chromedp.WithPollingTimeout(5*time.Second)), chromedp.MouseClickXY(5, 5), chromedp.Poll[chromedp.Void](`!document.querySelector('[data-cui-widget="dlg"]')`, chromedp.WithPollingTimeout(5*time.Second)), chromedptest.EvalInto(`document.activeElement?.id || document.activeElement?.tagName || ''`, &activeAfterBackdrop), chromedp.Evaluate[chromedp.Void](`(() => { document.getElementById('page-landmark').focus(); window.__gofastr.openWidget('dlg', { btn: document.getElementById('trigger') }); })()`), chromedp.Poll[chromedp.Void](`!!document.querySelector('#dlg-close')`, chromedp.WithPollingTimeout(5*time.Second)), chromedp.Click(chromedp.ID(`dlg-close`)), chromedp.Poll[chromedp.Void](`!document.querySelector('[data-cui-widget="dlg"]')`, chromedp.WithPollingTimeout(5*time.Second)), chromedptest.EvalInto(`document.activeElement?.id || document.activeElement?.tagName || ''`, &activeAfterCloseClick), chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('dlg', { btn: document.getElementById('trigger') })`), chromedp.Poll[chromedp.Void](`document.activeElement?.id === 'dlg-close'`, chromedp.WithPollingTimeout(5*time.Second)), chromedptest.PressEnter(), chromedp.Poll[chromedp.Void](`!document.querySelector('[data-cui-widget="dlg"]')`, chromedp.WithPollingTimeout(5*time.Second)), chromedptest.EvalInto(`document.activeElement?.id || document.activeElement?.tagName || ''`, &activeAfterCloseKey), chromedp.Evaluate[chromedp.Void](`(() => { document.getElementById('page-landmark').focus(); window.__gofastr.openWidget('dlg', { btn: document.getElementById('trigger') }); })()`), chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-widget="dlg"]')?.matches(':modal')`, chromedp.WithPollingTimeout(5*time.Second)), chromedp.Evaluate[chromedp.Void](`(() => { document.getElementById('trigger').remove(); window.__gofastr.closeWidget('dlg'); })()`), chromedp.Poll[chromedp.Void](`!document.querySelector('[data-cui-widget="dlg"]')`, chromedp.WithPollingTimeout(5*time.Second)), chromedptest.EvalInto(`document.activeElement?.id || document.activeElement?.tagName || ''`, &activeAfterDetachedNav))
 	if activeAfterBackdrop == "page-landmark" {
@@ -1463,7 +1465,7 @@ func TestDialogBackdropClickDoesNotFocusLandmark(t *testing.T) {
 }
 
 func TestPrototypeNamedWidgetsMount(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -1507,7 +1509,7 @@ document.addEventListener('fui:widget-close',function(event){window.__closes.pus
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	wait := chromedp.WithPollingTimeout(5 * time.Second)
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`open-notes`)), chromedp.Poll[chromedp.Void](`typeof __gofastr.loadModule === 'function'`, wait))
 	for _, name := range names {
@@ -1635,9 +1637,9 @@ var widgetPollOpts = chromedp.WithPollingTimeout(10 * time.Second)
 
 // TestAppwideWidgetRootsSurviveShellSwap pins the DOM lifetime contract for app-wide widgets (#409):
 func TestAppwideWidgetRootsSurviveShellSwap(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	site := startWidgetLifecycleServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var panelHydrated map[string]any
 	chromedptest.MustDof(t, ctx, "chromedp",
@@ -1758,9 +1760,9 @@ return n===2&&root.isConnected&&root.parentElement===document.body;})()`, &settl
 
 // TestSwappedSSRPanelMovesToFreshInline pins the other half of the lifetime contract: when the destination page.
 func TestSwappedSSRPanelMovesToFreshInline(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	site := startWidgetLifecycleServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var done map[string]any
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(site.srv.URL+"/one/a"), chromedp.WaitVisible(chromedp.ID(`screen-one-a`)), chromedp.Poll[chromedp.Void](`!!(window.__gofastr&&window.__gofastr._widgets&&window.__gofastr._widgets['appwide-panel'])`, widgetPollOpts), chromedp.Evaluate[chromedp.Void](`document.getElementById('panel-root').dataset.stamp='old'`), chromedp.Click(chromedp.ID(`to-two`)), chromedp.WaitVisible(chromedp.ID(`screen-two`)), chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-widget="appwide-panel"][data-stamp="old"]')&&document.querySelector('[data-cui-widget="appwide-panel"][data-stamp="old"]').parentElement===document.body`, widgetPollOpts), chromedp.Click(chromedp.ID(`to-one-a`)), chromedp.WaitVisible(chromedp.ID(`screen-one-a`)), chromedp.Poll[chromedp.Void](`(function(){
@@ -1835,10 +1837,10 @@ func openAnchorServer(t *testing.T, spaFetches *atomic.Int32) *httptest.Server {
 
 // TestOpenAnchorClickOpensWidgetWithoutNavigating: an anchor carrying data-cui-open is a widget trigger, not a navigation.
 func TestOpenAnchorClickOpensWidgetWithoutNavigating(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var fetches atomic.Int32
 	srv := openAnchorServer(t, &fetches)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var state string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Evaluate[chromedp.Void](`window.__stamp = 'live'; window.__navs = 0;
@@ -1896,10 +1898,10 @@ func TestOpenAnchorClickOpensWidgetWithoutNavigating(t *testing.T) {
 // On a right-to-left page a popover below its trigger lines up with
 // the trigger's right edge, the start of the line, not its left.
 func TestAnchoredPopoverAlignsToStartInRTL(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var fetches atomic.Int32
 	srv := openAnchorServer(t, &fetches)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var edges []int
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/rtl"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Click(chromedp.ID(`bell`)), chromedp.Sleep(700*time.Millisecond), chromedptest.EvalInto(`(() => {
@@ -1918,7 +1920,7 @@ func TestAnchoredPopoverAlignsToStartInRTL(t *testing.T) {
 
 // The mirror of TestStaleChromeSkipsNextPage: a widget opened WHILE a navigation is already in flight belongs to the.
 func TestOpenDuringNavigationSurvivesCommit(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	t.Run("chrome held", func(t *testing.T) { midNavOpenCase(t, "/chrome/late", false) })
 	t.Run("widgetlinks held", func(t *testing.T) { midNavOpenCase(t, "/__gofastr/runtime/widgetlinks.js", false) })
 	t.Run("modal lands before commit", func(t *testing.T) { midNavOpenCase(t, "", true) })
@@ -1929,7 +1931,7 @@ func midNavOpenCase(t *testing.T, held string, modal bool) {
 	g := newMidNavGates(t)
 	srv := midNavServer(t, held, modal, g)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var mounted bool
 	var search, who string
 	if err := chromedp.Do(ctx,
@@ -2148,7 +2150,7 @@ func hasLate(c context.Context) bool {
 
 // An SSR-inlined widget is hydrated in place and re-hidden on close, so every reopen mounts the same root.
 func TestHydratedWidgetReopenWiresOnce(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	testHydratedWidgetReopen(t, "")
 }
 
@@ -2196,7 +2198,7 @@ func testHydratedWidgetReopen(t *testing.T, statePath string) {
 
 	shown := `!document.querySelector('[data-cui-widget="dlg"]').hidden`
 	hidden := `document.querySelector('[data-cui-widget="dlg"]')?.hidden === true`
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var rootLeft bool
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`open`)), chromedp.Poll[chromedp.Void](`typeof __gofastr.loadModule === 'function'`), chromedp.Click(chromedp.ID(`open`)), chromedp.Poll[chromedp.Void](shown, chromedp.WithPollingTimeout(5*time.Second)), chromedp.Click(chromedp.ID(`close`)), chromedp.Poll[chromedp.Void](hidden, chromedp.WithPollingTimeout(5*time.Second)), chromedp.Click(chromedp.ID(`open`)), chromedp.Poll[chromedp.Void](shown, chromedp.WithPollingTimeout(5*time.Second)), chromedp.Click(chromedp.ID(`act`)), chromedp.Sleep(500*time.Millisecond), chromedp.Click(chromedp.ID(`close`)), chromedp.Sleep(300*time.Millisecond), chromedptest.EvalInto(hidden, &rootLeft))
 	if n := posts.Load(); n != 1 {
@@ -2209,7 +2211,7 @@ func testHydratedWidgetReopen(t *testing.T, statePath string) {
 
 // A signal control inside a widget root did nothing: the document delegate skipped widget roots and the widget's own.
 func TestSignalControlsWorkInWidget(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 
 	var posts atomic.Int64
 	catalog := `[{"hidden":true,"cfg":{"name":"dlg","position":"center","backdrop":false,` +
@@ -2252,7 +2254,7 @@ func TestSignalControlsWorkInWidget(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	shown := `!document.querySelector('[data-cui-widget="dlg"]').hidden`
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var count, tab string
 	var on bool
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`open`)), chromedp.Poll[chromedp.Void](`typeof __gofastr.loadModule === 'function'`), chromedp.Click(chromedp.ID(`open`)), chromedp.Poll[chromedp.Void](shown, chromedp.WithPollingTimeout(5*time.Second)), chromedp.Click(chromedp.ID(`inc`)), chromedp.Click(chromedp.ID(`inc`)), chromedp.Click(chromedp.ID(`set`)), chromedp.Click(chromedp.ID(`toggle`)), chromedp.Sleep(200*time.Millisecond), chromedptest.Into(&count, chromedp.Text(chromedp.ID(`count`))), chromedptest.EvalInto(`String(__gofastr.getSignal('tab'))`, &tab), chromedptest.EvalInto(`__gofastr.getSignal('on') === true`, &on))
@@ -2282,7 +2284,7 @@ func TestSignalControlsWorkInWidget(t *testing.T) {
 
 // An RPC control inside SSR-inlined widget chrome works before the widget catalog mounts that chrome.
 func TestSSRWidgetRPCWorksBeforeMount(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 
 	var hits atomic.Int32
 	release := make(chan struct{})
@@ -2319,7 +2321,7 @@ func TestSSRWidgetRPCWorksBeforeMount(t *testing.T) {
 		}
 	})
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`act`)), chromedp.Click(chromedp.ID(`act`)), chromedp.Sleep(800*time.Millisecond))
 	if n := hits.Load(); n != 1 {
 		t.Fatalf("a click on unmounted SSR widget chrome sent %d requests, want 1", n)
@@ -2339,7 +2341,7 @@ func TestSSRWidgetRPCWorksBeforeMount(t *testing.T) {
 
 // A widget opened on /a whose chrome is still loading when the reader navigates to /b must not open on /b.
 func TestStaleChromeSkipsNextPage(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	t.Run("chrome held", func(t *testing.T) { staleOpenCase(t, "/chrome/late") })
 	t.Run("modal stylesheet held", func(t *testing.T) { staleOpenCase(t, "/late.css") })
 	t.Run("widgetlinks held", func(t *testing.T) { staleOpenCase(t, "/__gofastr/runtime/widgetlinks.js") })
@@ -2404,7 +2406,7 @@ func staleOpenCase(t *testing.T, held string) {
 		waitForRequest = chromedp.Poll[chromedp.Void](`document.querySelector('link[data-cui-style="late"]') && performance.getEntriesByName(location.origin + '/chrome/late').length > 0`)
 	}
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var openedEarly, mounted bool
 	var search, who string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/a"), chromedp.WaitVisible(chromedp.ID(`screen-a`)), chromedp.Poll[chromedp.Void](`!!(window.__gofastr._widgetCatalog && window.__gofastr._widgetCatalog.late)`, chromedp.WithPollingTimeout(10*time.Second)), chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('late', {pushUrl: true, params: {who: 'stale'}}); true`), waitForRequest, chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="late"]')`, &openedEarly), chromedp.Click(chromedp.ID(`to-b`)), chromedp.WaitVisible(chromedp.ID(`screen-b`)), chromedp.Func(func(context.Context, *chromedp.Target) error { free(); return nil }), chromedp.Sleep(800*time.Millisecond), chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="late"]') || !!window.__gofastr._widgets.late`, &mounted), chromedptest.EvalInto(`location.search`, &search), chromedptest.EvalInto(`String(window.__gofastr.getSignal('who') ?? '')`, &who))
@@ -2444,15 +2446,15 @@ func serveTwoScreens(mux *http.ServeMux, toB string) {
 }
 
 func TestWidgetLifecycleUpdatesTriggerARIA(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	site := startWidgetLifecycleServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(site.srv.URL+"/one/a"), chromedp.Click(chromedp.ID(`open-drawer`)), chromedp.Poll[chromedp.Void](`document.getElementById('open-drawer').getAttribute('aria-expanded') === 'true' && document.getElementById('open-drawer').getAttribute('aria-controls') === 'drawer-root'`, widgetPollOpts), chromedp.Click(`[data-cui-widget="appwide-drawer"] [data-cui-action="close"]`), chromedp.Poll[chromedp.Void](`document.getElementById('open-drawer').getAttribute('aria-expanded') === 'false'`, widgetPollOpts))
 }
 
 // When the widgets module fails to load at boot, the catalog boot path must settle and stop.
 func TestWidgetsLoadFailureStopsBoot(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, tc := range []struct {
 		name    string
 		compose func() (string, error)
@@ -2491,7 +2493,7 @@ func TestWidgetsLoadFailureStopsBoot(t *testing.T) {
 			srv := httptest.NewServer(mux)
 			t.Cleanup(srv.Close)
 
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 			chromedptest.MustDof(t, ctx, "chromedp",
 				chromedp.Navigate(srv.URL+"/"),
 				chromedp.WaitVisible(chromedp.ID(`ready`)),
