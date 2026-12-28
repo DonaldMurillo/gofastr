@@ -44,11 +44,14 @@ var (
 	sayElapsedS  i18n.Phrase
 )
 
+func init() {
+	i18n.DefineTable(phraseDsts_phrases[:], packedPhrases_phrases)
+}
+
 var builtinStringsOnce sync.Once
 
 func ensureBuiltinStrings() {
 	builtinStringsOnce.Do(func() {
-		i18n.DefineTable(phraseDsts_phrases[:], packedPhrases_phrases)
 		registerStringsDirect(sayNotifications, sayDismissNotice, sayLoadFailedStatus, sayLoadFailed,
 			sayNeedsServer, sayPanelFailed, sayPanelLimit, sayPanelLimitHint, sayPartFailed, saySubmitFailed,
 			sayRequestFailed, sayRequestFailedCode, saySubmitOffline, saySubmitLost, sayNetworkError, sayAddressFailed, sayDone, sayEmbedFailed,

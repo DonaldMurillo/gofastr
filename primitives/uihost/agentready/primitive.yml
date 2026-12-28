@@ -24,6 +24,10 @@ invariants:
     enforced_by:
       - test: framework/uihost.TestWithAgentReady_MergesGranular
       - test: framework/uihost.TestAgentBundlePreservesUnsetFields
+  - id: full-text-func-wins
+    rule: A bundle that sets both FullText and FullTextFunc serves /llms-full.txt from FullTextFunc, which runs once on the first request, and a later option that sets either replaces what an earlier one set.
+    enforced_by:
+      - test: framework/uihost.TestLLMsFullTxtFuncWinsOverText
   - id: bundle-defaults
     rule: The bundle turns Link headers on unless LinkHeaders is false, leaves markdown negotiation alone unless ContentNegotiation is set, and serves /llms.txt when any of Title, Summary, Sections, WhenToUse or CLI is set.
     enforced_by:

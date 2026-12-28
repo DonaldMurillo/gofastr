@@ -98,40 +98,38 @@ func licenseSource(file string) string {
 // ProjectDocScreen renders one project document from the repo root.
 type ProjectDocScreen struct {
 	Page projectPage
+	body func() render.HTML
 }
 
 func newProjectDocScreen(p projectPage) *ProjectDocScreen {
-	return &ProjectDocScreen{Page: p}
+	src := mustProjectDoc
+	if p.source != nil {
+		src = p.source
+	}
+	return &ProjectDocScreen{Page: p, body: projectBody(strings.TrimPrefix(p.Path, "/")+"-doc", func() string { return src(p.File) })}
 }
 
-func (s *ProjectDocScreen) renderedBody() render.HTML {
-	src := mustProjectDoc
-	if s.Page.source != nil {
-		src = s.Page.source
-	}
-	body := ui.Markdown(ui.MarkdownConfig{Source: src(s.Page.File), ID: strings.TrimPrefix(s.Page.Path, "/") + "-doc"})
-	return render.HTML(siteLinksFrom(".", string(body)))
+// projectBody renders source's Markdown on the first call and keeps it.
+func projectBody(id string, source func() string) func() render.HTML {
+	return sync.OnceValue(func() render.HTML {
+		return render.HTML(siteLinksFrom(".", string(ui.Markdown(ui.MarkdownConfig{Source: source(), ID: id}))))
+	})
 }
 
 func (s *ProjectDocScreen) ScreenTitle(context.Context) string       { return s.Page.Title }
 func (s *ProjectDocScreen) ScreenDescription(context.Context) string { return s.Page.Desc }
 func (s *ProjectDocScreen) ScreenType() app.ScreenType               { return app.ScreenPage }
-func (s *ProjectDocScreen) Render() render.HTML                      { return s.renderedBody() }
-func (s *ProjectDocScreen) TOC() render.HTML                         { return articleOutline(s.renderedBody()) }
+func (s *ProjectDocScreen) Render() render.HTML                      { return s.body() }
+func (s *ProjectDocScreen) TOC() render.HTML                         { return articleOutline(s.body()) }
 
 // sitePage is one page written for the site itself, from a file in pages/.
 type sitePage struct {
 	Path, Title, Desc string
-	source            string
+	body              func() render.HTML
 }
 
 func newSitePage(path, title, desc, source string) *sitePage {
-	return &sitePage{Path: path, Title: title, Desc: desc, source: source}
-}
-
-func (s *sitePage) renderedBody() render.HTML {
-	body := ui.Markdown(ui.MarkdownConfig{Source: s.source, ID: strings.TrimPrefix(s.Path, "/")})
-	return render.HTML(siteLinksFrom(".", string(body)))
+	return &sitePage{Path: path, Title: title, Desc: desc, body: projectBody(strings.TrimPrefix(path, "/"), func() string { return source })}
 }
 
 // sitePages answers what visitors ask before trying GoFastr, and lists
@@ -146,5 +144,5 @@ var sitePages = []*sitePage{
 func (s *sitePage) ScreenTitle(context.Context) string       { return s.Title }
 func (s *sitePage) ScreenDescription(context.Context) string { return s.Desc }
 func (s *sitePage) ScreenType() app.ScreenType               { return app.ScreenPage }
-func (s *sitePage) Render() render.HTML                      { return s.renderedBody() }
-func (s *sitePage) TOC() render.HTML                         { return articleOutline(s.renderedBody()) }
+func (s *sitePage) Render() render.HTML                      { return s.body() }
+func (s *sitePage) TOC() render.HTML                         { return articleOutline(s.body()) }

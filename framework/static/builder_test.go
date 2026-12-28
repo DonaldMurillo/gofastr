@@ -14,6 +14,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
 
@@ -404,6 +405,18 @@ func TestBuildMarksPagesStaticAndInjectsNotice(t *testing.T) {
 	//    surface: framework/ui.Banner).
 	if !strings.Contains(s, "Static preview") {
 		t.Errorf("exported page must carry the run-locally notice")
+	}
+	_, body, _ := strings.Cut(s, "<body")
+	_, body, _ = strings.Cut(body, ">")
+	want := string(ui.Banner(ui.BannerConfig{
+		Title:       pageStaticTitle.English(),
+		Body:        pageStaticBody.English(),
+		Variant:     ui.BannerInfo,
+		Dismissible: true,
+		DismissID:   "gofastr-static-preview",
+	}))
+	if !strings.HasPrefix(body, want) {
+		t.Errorf("<body> opens with\n%.600s\nwant the kit's dismissible banner\n%s", body, want)
 	}
 }
 

@@ -4,6 +4,8 @@ import (
 	"path"
 
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 // The docs corpus links the way GitHub and `gofastr docs` read it: a
@@ -18,10 +20,10 @@ import (
 // scheme, a root path, a bare anchor) is left as written.
 
 // docHref matches an href attribute as core/markdown writes it.
-var docHref = lazyRegexp{expr: `href="([^"]*)"`}
+var docHref = lazyre.Pattern{Expr: `href="([^"]*)"`}
 
 // docSibling is a sibling doc's file name: the corpus's slug spelling.
-var docSibling = lazyRegexp{expr: `^[a-z0-9][a-z0-9-]*\.md$`}
+var docSibling = lazyre.Pattern{Expr: `^[a-z0-9][a-z0-9-]*\.md$`}
 
 const (
 	docsContentDir = "framework/docs/content"

@@ -182,11 +182,8 @@ func mergeAgentReadyConfig(cur, ar *agentReadyConfig, cfg AgentReadyConfig) {
 	if cfg.ContentNegotiation != nil {
 		cur.contentNeg = *cfg.ContentNegotiation
 	}
-	if ar.fullTxt != "" {
-		cur.fullTxt = ar.fullTxt
-		cur.fullTxtFn = nil
-	} else if ar.fullTxtFn != nil {
-		cur.fullTxtFn = ar.fullTxtFn
+	if ar.fullTxt != "" || ar.fullTxtFn != nil {
+		cur.fullTxt, cur.fullTxtFn = ar.fullTxt, ar.fullTxtFn
 	}
 }
 

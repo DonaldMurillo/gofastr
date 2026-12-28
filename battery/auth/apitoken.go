@@ -7,16 +7,15 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/embed"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 // TokenPrefix is the default brand every plaintext API token starts with.
@@ -91,20 +90,9 @@ type TokenSpec struct {
 	Prefix string
 }
 
-type lazyRegex struct {
-	expr string
-	once sync.Once
-	re   *regexp.Regexp
-}
+var tokenPrefixPattern = lazyre.Pattern{Expr: `^[a-z][a-z0-9]{0,14}_$`}
 
-func (p *lazyRegex) MatchString(s string) bool {
-	p.once.Do(func() { p.re = regexp.MustCompile(p.expr) })
-	return p.re.MatchString(s)
-}
-
-var tokenPrefixPattern = lazyRegex{expr: `^[a-z][a-z0-9]{0,14}_$`}
-
-var scopePattern = lazyRegex{expr: `^[a-z0-9_*-]+:[a-z0-9_*-]+$`}
+var scopePattern = lazyre.Pattern{Expr: `^[a-z0-9_*-]+:[a-z0-9_*-]+$`}
 
 // ErrInvalidTokenSpec marks an IssueToken refusal caused by the caller's spec.
 var ErrInvalidTokenSpec = errors.New("auth: invalid token spec")

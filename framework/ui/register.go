@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"context"
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
@@ -10,7 +9,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
-	"github.com/DonaldMurillo/gofastr/internal/staticbanner"
 )
 
 type lazyStyle struct {
@@ -100,8 +98,8 @@ func resolveBuiltinBehavior(name string) bool {
 }
 
 // EnsureCoreRegistered registers only the ambient framework/ui resources
-// (button LoadAlways sheet, toast/confirm templates, static banner renderer,
-// component options compiler, and core headless behaviors) without forcing
+// (button LoadAlways sheet, toast/confirm templates, component options
+// compiler, and core headless behaviors) without forcing
 // unused UI component stylesheets or behaviors into the binary.
 func EnsureCoreRegistered() {
 	ensureCoreUI()
@@ -111,16 +109,6 @@ func ensureCoreUI() {
 	coreUIOnce.Do(func() {
 		headless.EnsureCoreRegistered()
 		buttonStyle.registerOnly()
-		staticbanner.Render = func(ctx context.Context, title, body, dismissID string) string {
-			return string(Banner(BannerConfig{
-				Ctx:         ctx,
-				Title:       title,
-				Body:        body,
-				Variant:     BannerInfo,
-				Dismissible: true,
-				DismissID:   dismissID,
-			}))
-		}
 		registry.RegisterBuiltins(func() {
 			_ = registry.RegisterStyle("ui-toast-stack", toastStackCSS)
 			_ = registry.RegisterTemplate(preset.ConfirmTemplate, confirmDialogTemplate)
