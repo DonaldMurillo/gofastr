@@ -22,6 +22,10 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness/tool/builtins.TestBashTimeoutKillsBackgroundedChild
       - test: framework/experimental/harness/tool/builtins.TestBashTimeoutEndsPipeHolder
+  - id: output-wait-covers-the-sandboxed-command
+    rule: The bound on waiting for output held by a left-running program is set on the command that runs, after SandboxFn, so a sandbox wrapper that builds a new command keeps it.
+    enforced_by:
+      - test: framework/experimental/harness/tool/builtins.TestBashOutputWaitCoversASandboxedCommand
   - id: output-capped
     rule: Bash returns at most 1 MiB of combined stdout and stderr, followed by exactly one output truncated line whenever it dropped output, a write that ends on the cap included.
     enforced_by:

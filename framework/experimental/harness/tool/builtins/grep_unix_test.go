@@ -5,6 +5,7 @@ package builtins
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -49,5 +50,23 @@ func TestGrepRefusesFIFOPath(t *testing.T) {
 	}
 	if res := runGrepBounded(t, map[string]any{"pattern": "x", "path": p}); res == nil || !res.IsError {
 		t.Fatalf("result = %+v, want error", res)
+	}
+}
+
+func TestBashOutputWaitCoversASandboxedCommand(t *testing.T) {
+	old := bashWaitDelay
+	bashWaitDelay = 200 * time.Millisecond
+	t.Cleanup(func() { bashWaitDelay = old })
+	b := bashImpl{SandboxFn: func(c *exec.Cmd) *exec.Cmd {
+		wrapped := exec.CommandContext(t.Context(), "/usr/bin/env", c.Args...)
+		wrapped.Dir, wrapped.Env = c.Dir, c.Env
+		return wrapped
+	}}
+	start := time.Now()
+	if _, err := b.Run(t.Context(), mustCall(t, map[string]any{"cmd": "sleep 6 & echo started"}), nil); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > 3*time.Second {
+		t.Fatalf("Bash waited %v for a background child of a sandboxed command", took)
 	}
 }

@@ -894,3 +894,16 @@ func TestSlashCommandsSplitBetweenLocalAndEngine(t *testing.T) {
 		t.Fatalf("sent %#v, want SendInput", rec.cmds[0])
 	}
 }
+
+func TestSearchLeavesTheQuitKeysWorking(t *testing.T) {
+	tui := newBareTUI()
+	tui.handleKey([]byte{0x12})
+	if tui.handleKey([]byte{0x03}) || !tui.handleKey([]byte{0x03}) {
+		t.Error("with Ctrl-R search open, the second Ctrl-C should exit")
+	}
+	tui = newBareTUI()
+	tui.handleKey([]byte{0x12})
+	if !tui.handleKey([]byte{0x04}) {
+		t.Error("with Ctrl-R search open, Ctrl-D on an empty buffer should exit")
+	}
+}

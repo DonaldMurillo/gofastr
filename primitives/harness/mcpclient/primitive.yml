@@ -35,6 +35,10 @@ invariants:
     rule: When the read loop stops on a scanner error, it attempts to deliver that error to every call pending at that moment and keeps no error for later calls; a clean EOF fails no call.
     enforced_by:
       - test: framework/experimental/harness/mcpclient.TestUnreadableLineFailsPendingCalls
+  - id: close-ignores-stderr-holders
+    rule: Close returns once the server is killed, even while a process the server started still holds its stderr.
+    enforced_by:
+      - test: framework/experimental/harness/mcpclient.TestCloseIgnoresAGrandchildOnStderr
   - id: mcp-tools-are-mutating
     rule: Every tool a Source exposes reports Mutating true.
     enforced_by:
