@@ -1293,8 +1293,81 @@ type jsSurfaceState struct {
 func jsExportedSurface(lines, structLines []string) string {
 	lines, structLines = expandJSInlineTopStmts(lines, structLines)
 	out := jsExportedSurfaceItemsMode(lines, structLines, false, !jsIsExternalModule(structLines))
+	out = jsGroupOverloadOrder(out)
 	slices.Sort(out)
 	return strings.Join(out, "\n")
+}
+
+func jsGroupOverloadOrder(items []string) []string {
+	groups := map[string][]string{}
+	order := make([]string, 0, len(items))
+	var out []string
+	for _, item := range items {
+		key := jsOverloadGroupKey(item)
+		if key == "" {
+			out = append(out, item)
+			continue
+		}
+		if _, seen := groups[key]; !seen {
+			order = append(order, key)
+		}
+		groups[key] = append(groups[key], item)
+	}
+	for _, key := range order {
+		out = append(out, strings.Join(groups[key], "\n"))
+	}
+	return out
+}
+
+func jsOverloadGroupKey(item string) string {
+	scope, rest := splitJSQualPrefix(item)
+	if m := reJSFunc.FindStringSubmatch(rest); m != nil {
+		return scope + "func:" + m[1]
+	}
+	if reJSInterface.MatchString(rest) {
+		if m := reJSType.FindStringSubmatch(rest); m != nil {
+			return scope + "iface:" + m[1]
+		}
+	}
+	if scope != "" {
+		if key := jsMethodOverloadKey(rest); key != "" {
+			return scope + key
+		}
+	}
+	return ""
+}
+
+func jsMethodOverloadKey(rest string) string {
+	if reJSClass.MatchString(rest) || reJSType.MatchString(rest) || reJSEnum.MatchString(rest) ||
+		reJSNamespace.MatchString(rest) || reJSVarDecl.MatchString(rest) {
+		return ""
+	}
+	s := strings.TrimSpace(rest)
+	isStatic := false
+	for {
+		m := reJSMemberModPrefix.FindStringIndex(s)
+		if m == nil {
+			break
+		}
+		if strings.TrimSpace(s[:m[1]]) == "static" {
+			isStatic = true
+		}
+		s = strings.TrimSpace(s[m[1]:])
+	}
+	if strings.HasPrefix(s, "get ") || strings.HasPrefix(s, "set ") {
+		return ""
+	}
+	nm := jsMatchMethodHead(reJSPrivateMethodHead, s)
+	if nm == "" {
+		nm = jsMemberMethodName(s)
+	}
+	if nm == "" {
+		return ""
+	}
+	if isStatic {
+		return "static:" + nm
+	}
+	return "method:" + nm
 }
 
 func jsExportedSurfaceItems(lines, structLines []string, ambient bool) []string {
@@ -1895,18 +1968,27 @@ func jsHasTopLevelIn(s string) bool {
 }
 
 func stripJSQualPrefix(item string) string {
+	_, rest := splitJSQualPrefix(item)
+	return rest
+}
+
+func splitJSQualPrefix(item string) (string, string) {
 	s := strings.TrimSpace(item)
+	var scope strings.Builder
 	for {
 		if strings.HasPrefix(s, "declare module ") {
 			if rest, ok := stripJSDeclareModulePrefix(s); ok {
+				prefix := strings.TrimSpace(s[:len(s)-len(rest)])
+				scope.WriteString(prefix)
 				s = rest
 				continue
 			}
 		}
 		dot := strings.IndexByte(s, '.')
 		if dot <= 0 || !isJSIdent(s[:dot]) {
-			return s
+			return scope.String(), s
 		}
+		scope.WriteString(s[:dot+1])
 		s = strings.TrimSpace(s[dot+1:])
 	}
 }

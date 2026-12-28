@@ -7060,3 +7060,260 @@ func SafeIndexAssign() {
 		}
 	}
 }
+
+func TestCheckDSLStructFieldCallbacks(t *testing.T) {
+	files := map[string]string{
+		"pkg/a/a.go": `package a
+
+import "sync"
+
+var mu sync.Mutex
+
+func emit()      {}
+func authorize() {}
+func noop()      {}
+
+type Holder struct {
+	cb  func()
+	cbs []func()
+	m   *sync.Mutex
+}
+
+func (h Holder) Run() {
+	h.cb()
+}
+
+type Outer struct {
+	inner Holder
+}
+
+var globalHolder = Holder{cb: emit}
+
+func makeHolder() Holder {
+	return Holder{cb: emit}
+}
+
+func runHolder(h Holder) {
+	h.cb()
+}
+
+func runHolderPtr(h *Holder) {
+	h.cb()
+}
+
+func Start() {
+	mu.Lock()
+	s := struct{ cb func() }{cb: emit}
+	s.cb()
+	mu.Unlock()
+}
+
+func NamedKeyedStruct() {
+	mu.Lock()
+	s := Holder{cb: emit}
+	s.cb()
+	mu.Unlock()
+}
+
+func NamedPositionalStruct() {
+	mu.Lock()
+	s := Holder{emit, nil, nil}
+	s.cb()
+	mu.Unlock()
+}
+
+func PointerLiteralStruct() {
+	mu.Lock()
+	s := &Holder{cb: emit}
+	s.cb()
+	mu.Unlock()
+}
+
+func DerefPointerStruct() {
+	mu.Lock()
+	p := &Holder{cb: emit}
+	(*p).cb()
+	mu.Unlock()
+}
+
+func FieldReassign() {
+	mu.Lock()
+	var s Holder
+	s.cb = emit
+	s.cb()
+	mu.Unlock()
+}
+
+func NestedStructField() {
+	mu.Lock()
+	o := Outer{inner: Holder{cb: emit}}
+	o.inner.cb()
+	mu.Unlock()
+}
+
+func StructCopyAndAlias() {
+	mu.Lock()
+	s := Holder{cb: emit}
+	t := s
+	fn := t.cb
+	fn()
+	mu.Unlock()
+}
+
+func HelperParamStruct() {
+	mu.Lock()
+	runHolder(Holder{cb: emit})
+	mu.Unlock()
+}
+
+func HelperParamStructPtr() {
+	mu.Lock()
+	runHolderPtr(&Holder{cb: emit})
+	mu.Unlock()
+}
+
+func MethodReceiverField() {
+	mu.Lock()
+	s := Holder{cb: emit}
+	s.Run()
+	mu.Unlock()
+}
+
+func ReturnedStructField() {
+	mu.Lock()
+	makeHolder().cb()
+	mu.Unlock()
+}
+
+func DirectLiteralFieldCall() {
+	mu.Lock()
+	(struct{ cb func() }{cb: emit}).cb()
+	mu.Unlock()
+}
+
+func PkgGlobalStructField() {
+	mu.Lock()
+	globalHolder.cb()
+	mu.Unlock()
+}
+
+func StructSliceField() {
+	mu.Lock()
+	s := Holder{cbs: []func(){noop}}
+	s.cbs[0] = emit
+	s.cbs[0]()
+	mu.Unlock()
+}
+
+func StructSliceRangeField() {
+	mu.Lock()
+	s := Holder{cbs: []func(){emit}}
+	for _, fn := range s.cbs {
+		fn()
+	}
+	mu.Unlock()
+}
+
+func SliceOfHoldersField() {
+	mu.Lock()
+	hs := []Holder{{cb: emit}, {cb: noop}}
+	hs[0].cb = noop
+	hs[1].cb()
+	mu.Unlock()
+}
+
+func StructLockField() {
+	s := Holder{m: &mu}
+	s.m.Lock()
+	emit()
+	s.m.Unlock()
+}
+
+func DeferredStructField() {
+	s := Holder{cb: emit}
+	mu.Lock()
+	defer s.cb()
+}
+
+func OrderStructField() {
+	s := Holder{cb: emit}
+	s.cb()
+	authorize()
+}
+
+func OrderDeferredStructField() {
+	s := Holder{cb: emit}
+	defer s.cb()
+}
+
+func RequireStructField() {
+	s := Holder{cb: authorize}
+	s.cb()
+}
+
+func SafeOtherField() {
+	mu.Lock()
+	s := struct{ ok, bad func() }{ok: noop, bad: emit}
+	s.ok()
+	mu.Unlock()
+}
+
+func SafeOverwrittenField() {
+	mu.Lock()
+	s := Holder{cb: emit}
+	s.cb = noop
+	s.cb()
+	mu.Unlock()
+}
+
+func SafeShadowedStruct(cond bool) {
+	mu.Lock()
+	s := Holder{cb: emit}
+	if cond {
+		var s Holder
+		s.cb()
+	}
+	_ = s
+	mu.Unlock()
+}
+`,
+	}
+	for _, tc := range []struct {
+		expr     string
+		wantFail bool
+	}{
+		{"no_call_under_lock(mu -> emit) func=Start", true},
+		{"no_call_under_lock(mu -> emit) func=NamedKeyedStruct", true},
+		{"no_call_under_lock(mu -> emit) func=NamedPositionalStruct", true},
+		{"no_call_under_lock(mu -> emit) func=PointerLiteralStruct", true},
+		{"no_call_under_lock(mu -> emit) func=DerefPointerStruct", true},
+		{"no_call_under_lock(mu -> emit) func=FieldReassign", true},
+		{"no_call_under_lock(mu -> emit) func=NestedStructField", true},
+		{"no_call_under_lock(mu -> emit) func=StructCopyAndAlias", true},
+		{"no_call_under_lock(mu -> emit) func=HelperParamStruct", true},
+		{"no_call_under_lock(mu -> emit) func=HelperParamStructPtr", true},
+		{"no_call_under_lock(mu -> emit) func=MethodReceiverField", true},
+		{"no_call_under_lock(mu -> emit) func=ReturnedStructField", true},
+		{"no_call_under_lock(mu -> emit) func=DirectLiteralFieldCall", true},
+		{"no_call_under_lock(mu -> emit) func=PkgGlobalStructField", true},
+		{"no_call_under_lock(mu -> emit) func=StructSliceField", true},
+		{"no_call_under_lock(mu -> emit) func=StructSliceRangeField", true},
+		{"no_call_under_lock(mu -> emit) func=SliceOfHoldersField", true},
+		{"no_call_under_lock(mu -> emit) func=StructLockField", true},
+		{"no_call_under_lock(mu -> emit) func=DeferredStructField", true},
+		{"call_order(authorize < emit) func=OrderStructField", true},
+		{"call_order(authorize < emit) func=OrderDeferredStructField", true},
+		{"require_call(authorize) func=RequireStructField", false},
+		{"no_call_under_lock(mu -> emit) func=SafeOtherField", false},
+		{"no_call_under_lock(mu -> emit) func=SafeOverwrittenField", false},
+		{"no_call_under_lock(mu -> emit) func=SafeShadowedStruct", false},
+	} {
+		got := evalSpecOnMap(t, files, tc.expr, []string{"pkg/a/"})
+		if tc.wantFail && len(got) == 0 {
+			t.Errorf("%s unexpectedly passed", tc.expr)
+		}
+		if !tc.wantFail && len(got) != 0 {
+			t.Errorf("%s unexpectedly failed: %v", tc.expr, got)
+		}
+	}
+}
