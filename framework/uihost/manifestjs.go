@@ -19,46 +19,35 @@ func (ds *UIHost) manifestJS(ctx context.Context) (body, hash string) {
 	return m.body, m.hash
 }
 
+func appendManifestGlobal(b []byte, name string, data []byte) []byte {
+	b = append(b, name...)
+	if data != nil {
+		b = append(b, data...)
+	} else {
+		b = append(b, "{}"...)
+	}
+	return append(b, ";\n"...)
+}
+
 func (ds *UIHost) manifestFor(lr localeRender) manifestEntry {
 	return ds.manifests.get(lr.key, func() manifestEntry {
 		ds.markServingBegun()
-		var b []byte
-		b = append(b, "window.__gofastr_catalog="...)
-		if cat := catalogJSON(ds, ds.activeTheme(), ""); cat != nil {
-			b = append(b, cat...)
-		} else {
-			b = append(b, "{}"...)
-		}
-		b = append(b, ";\nwindow.__gofastr_runtime_modules="...)
-		if mods := widget.RuntimeModuleManifestJSON(); mods != nil {
-			b = append(b, mods...)
-		} else {
-			b = append(b, "{}"...)
-		}
-		b = append(b, ";\nwindow.__gofastr_behaviors="...)
-		if beh := runtime.BehaviorsJSON(); beh != nil {
-			b = append(b, beh...)
-		} else {
-			b = append(b, "{}"...)
-		}
-		b = append(b, ";\nwindow.__gofastr_actions="...)
 		ds.mu.RLock()
 		acts, err := json.Marshal(ds.actionHash)
 		ds.mu.RUnlock()
-		if err == nil {
-			b = append(b, acts...)
-		} else {
-			b = append(b, "{}"...)
+		if err != nil {
+			acts = nil
 		}
-		b = append(b, ";\n"...)
+		var b []byte
+		b = appendManifestGlobal(b, "window.__gofastr_catalog=", catalogJSON(ds, ds.activeTheme(), ""))
+		b = appendManifestGlobal(b, "window.__gofastr_runtime_modules=", widget.RuntimeModuleManifestJSON())
+		b = appendManifestGlobal(b, "window.__gofastr_behaviors=", runtime.BehaviorsJSON())
+		b = appendManifestGlobal(b, "window.__gofastr_actions=", acts)
 		if rs := strings.TrimSpace(ds.routeScriptFor(lr)); rs != "" {
-			b = append(b, rs...)
-			b = append(b, '\n')
+			b = append(append(b, rs...), '\n')
 		}
 		if loc := ds.localesJSON(""); loc != nil {
-			b = append(b, "window.__gofastr_locales="...)
-			b = append(b, loc...)
-			b = append(b, ";\n"...)
+			b = appendManifestGlobal(b, "window.__gofastr_locales=", loc)
 		}
 		body := string(b)
 		return manifestEntry{body: body, hash: hashStrings(body)}

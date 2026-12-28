@@ -4,8 +4,6 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -36,10 +34,7 @@ func ChangeList(cfg ChangeListConfig) render.HTML {
 	if len(cfg.Changes) == 0 {
 		panic("ui: ChangeList requires at least one Change")
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	from := i18nui.ChangeFrom.Text(ctx)
 	to := i18nui.ChangeTo.Text(ctx)
 	own := func(tag, class string, kids ...render.HTML) render.HTML {
@@ -70,10 +65,7 @@ func ChangeList(cfg ChangeListConfig) render.HTML {
 	if attrs == nil {
 		attrs = html.Attrs{}
 	}
-	cls := "fui-change-list"
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
+	cls := cls("fui-change-list", cfg.Class)
 	attrs["class"] = cls
 	if cfg.ID != "" {
 		attrs["id"] = cfg.ID
@@ -81,8 +73,4 @@ func ChangeList(cfg ChangeListConfig) render.HTML {
 	return changeListStyle.WrapHTML(render.Tag("ul", attrs, items...))
 }
 
-var changeListStyle = registry.RegisterStyle("ui-change-list", changeListCSS)
-
-func changeListCSS(_ style.Theme) string {
-	return staticCSS("changeList.css")
-}
+var changeListStyle = registerStaticCSS("ui-change-list", "changeList.css")

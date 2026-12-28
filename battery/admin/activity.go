@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"strings"
@@ -13,13 +14,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
-// actorText is how a page names an actor: name in full, and short for the
-// dashboard's line, which cuts an account's email at the "@".
 type actorText struct{ name, short string }
 
 func (b *Battery) actorNames(ctx context.Context, rows []auditRow) map[string]actorText {
-	names := map[string]actorText{}
-	tried := map[string]bool{}
+	names, tried := map[string]actorText{}, map[string]bool{}
 	for _, r := range rows {
 		id := r.ActorID.String
 		if !r.ActorID.Valid || id == "" || tried[id] {
@@ -35,25 +33,18 @@ func (b *Battery) actorNames(ctx context.Context, rows []auditRow) map[string]ac
 	return names
 }
 
-// actorName is the email of the account Auth holds for id, else the name
-// the app's UI gives it (entityui.UI.WithActorName).
 func (b *Battery) actorName(ctx context.Context, id string) string {
-	if email := b.accountEmail(ctx, id); email != "" {
-		return email
-	}
-	return b.cfg.UI.ActorName(ctx, id)
+	return cmp.Or(b.accountEmail(ctx, id), b.cfg.UI.ActorName(ctx, id))
 }
 
 func (b *Battery) accountEmail(ctx context.Context, id string) string {
 	if b.cfg.Auth == nil || id == "" {
 		return ""
 	}
-	store := b.cfg.Auth.UserStore()
-	if store == nil {
-		return ""
-	}
-	if u, err := store.FindByID(ctx, id); err == nil && u != nil {
-		return u.GetEmail()
+	if store := b.cfg.Auth.UserStore(); store != nil {
+		if u, err := store.FindByID(ctx, id); err == nil && u != nil {
+			return u.GetEmail()
+		}
 	}
 	return ""
 }
@@ -81,9 +72,7 @@ func (b *Battery) activityLead(ctx context.Context, names map[string]actorText, 
 		record = render.Join(ui.Muted(render.Text(kind)), render.Text(" "), record)
 	}
 	return i18nui.HTML(ctx, i18nui.AdminActivityLine, map[string]render.HTML{
-		"actor":  activityActor(ctx, names, r),
-		"verb":   render.Text(activityVerb(ctx, r.Op)),
-		"record": record,
+		"actor": activityActor(ctx, names, r), "verb": render.Text(activityVerb(ctx, r.Op)), "record": record,
 	})
 }
 
@@ -100,13 +89,19 @@ func (b *Battery) activityRecord(ctx context.Context, r auditRow, before, after 
 		return "", strings.TrimSpace(r.Entity + " " + r.RecordID), ""
 	}
 	t, live := b.auditTitle(ctx, e, r, before, after)
-	switch {
-	case live:
+	if live {
 		return b.singular(ctx, e), t, b.recordHref(e, r.RecordID)
-	case t != "":
+	}
+	if t != "" {
 		return b.singular(ctx, e), t, ""
 	}
 	return "", b.singular(ctx, e), ""
+}
+
+var bulkActivityVerbs = map[string]i18n.Phrase{
+	"delete":  i18nui.AdminVerbDelete,
+	"restore": i18nui.AdminVerbRestore,
+	"update":  i18nui.AdminVerbUpdate,
 }
 
 func (b *Battery) bulkLead(ctx context.Context, names map[string]actorText, r auditRow) render.HTML {
@@ -121,15 +116,8 @@ func (b *Battery) bulkLead(ctx context.Context, names map[string]actorText, r au
 	if json.Unmarshal([]byte(r.Diff.String), &d) != nil || d.Done <= 0 {
 		return ""
 	}
-	var verb i18n.Phrase
-	switch bulkOperation(d.Action) {
-	case "delete":
-		verb = i18nui.AdminVerbDelete
-	case "restore":
-		verb = i18nui.AdminVerbRestore
-	case "update":
-		verb = i18nui.AdminVerbUpdate
-	default:
+	verb, ok := bulkActivityVerbs[bulkOperation(d.Action)]
+	if !ok {
 		return ""
 	}
 	return i18nui.HTML(ctx, i18nui.AdminActivityBulkLine, map[string]render.HTML{
@@ -152,20 +140,16 @@ func entityNoun(ctx context.Context, e *entity.Entity, n int) string {
 }
 
 func (b *Battery) activityChanges(ctx context.Context, r auditRow, before, after map[string]any) render.HTML {
-	e, ok := b.exposedNamed(r.Entity)
-	if !ok || b.ui == nil {
-		return ""
+	if e, ok := b.exposedNamed(r.Entity); ok && b.ui != nil {
+		return b.ui.Changes(b.elevate(ctx), e.GetName(), before, after)
 	}
-	return b.ui.Changes(b.elevate(ctx), e.GetName(), before, after)
+	return ""
 }
 
 var activityVerbs = map[string]i18n.Phrase{
-	"create":         i18nui.AdminVerbCreate,
-	"update":         i18nui.AdminVerbUpdate,
-	"delete":         i18nui.AdminVerbDelete,
-	"restore":        i18nui.AdminVerbRestore,
-	"purge":          i18nui.AdminVerbPurge,
-	"bulk":           i18nui.AdminVerbBulk,
+	"create": i18nui.AdminVerbCreate, "update": i18nui.AdminVerbUpdate,
+	"delete": i18nui.AdminVerbDelete, "restore": i18nui.AdminVerbRestore,
+	"purge": i18nui.AdminVerbPurge, "bulk": i18nui.AdminVerbBulk,
 	"state_override": i18nui.AdminVerbStateOverride,
 }
 

@@ -156,6 +156,10 @@ invariants:
     rule: OptimizedImage panics unless Width and Height are both positive.
     enforced_by:
       - test: framework/ui.TestOptimizedImageRequiresWidthAndHeight
+  - id: image-never-outgrows-its-container
+    rule: The ui-image root is at most as wide as its container and clips what overflows, so an image that cannot shrink never scrolls the page sideways.
+    enforced_by:
+      - test: framework/ui.TestImageStaysInsideANarrowRow
   - id: pipeline-image-tolerates-missing-dimensions
     rule: PipelineImage renders with a zero Width or Height, omitting that attribute instead of panicking.
     enforced_by:
@@ -273,6 +277,10 @@ invariants:
     rule: Thumbnail returns "" for an empty Src or one the image policy refuses.
     enforced_by:
       - test: framework/ui.TestThumbnailRefusesUnsafeSrc
+  - id: collapsible-renders-a-blank-title
+    rule: Collapsible panics on an empty Summary and renders one made only of blanks, since a stored title can be blank and must not take the page down; CollapsibleNode panics on both.
+    enforced_by:
+      - test: framework/ui.TestCollapsibleRendersATitleOfBlanks
   - id: collapsible-chevron-motion-is-opt-in
     rule: The collapsible chevron's turn transition sits only inside a prefers-reduced-motion no-preference block, so a reader who asked for reduced motion sees it flip without animating.
     enforced_by:

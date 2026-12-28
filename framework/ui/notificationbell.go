@@ -5,15 +5,11 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
 	"github.com/DonaldMurillo/gofastr/core/render"
-
 	"github.com/DonaldMurillo/gofastr/framework/headless"
-
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
 )
 
@@ -76,9 +72,7 @@ func NotificationBellTrigger(ctx context.Context, cfg NotificationBellConfig) re
 	if cfg.Href == "#" {
 		panic("ui: NotificationBell Href '#' is not a destination — point it at the notifications page")
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx = bgCtx(ctx)
 
 	parts := headless.Parts{}
 	if cfg.Class != "" {
@@ -100,8 +94,8 @@ func NotificationBellTrigger(ctx context.Context, cfg NotificationBellConfig) re
 			"class", "aria-describedby",
 			"data-hui-notification-bell", "data-hui-notification-count", "data-hui-notification-count-fmt"),
 		Parts:   parts,
-		Strings: StringsFor(ctx),
-	}, notificationBellClasses))
+		Strings: stringsForReadOnly(ctx),
+	}, notificationBellClasses.get()))
 }
 
 // NotificationBell returns a trigger snapshot resolved with cfg.Ctx and a
@@ -226,15 +220,11 @@ func whenStringSpan(s, cls string) render.HTML {
 
 var _ component.Component = (*notificationBellSlot)(nil)
 
-var notificationBellStyle = registry.RegisterStyle("ui-notification-bell", notificationBellCSS)
+var notificationBellStyle = registerStaticCSS("ui-notification-bell", "notificationBell.css")
 
-func notificationBellCSS(_ style.Theme) string {
-	return staticCSS("notificationBell.css")
-}
-
-var notificationBellClasses = headless.Classes{
-	headless.PartRoot:   "fui-notification-bell",
-	headless.PartIcon:   "fui-notification-bell__icon",
-	headless.PartMarker: "fui-notification-bell__badge",
-	headless.PartText:   "fui-notification-bell__count",
-}
+var notificationBellClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot: "fui-notification-bell", headless.PartIcon: "fui-notification-bell__icon",
+		headless.PartMarker: "fui-notification-bell__badge", headless.PartText: "fui-notification-bell__count",
+	}
+}}

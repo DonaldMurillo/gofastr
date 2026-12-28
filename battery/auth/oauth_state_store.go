@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/deploy"
@@ -27,12 +26,9 @@ type OAuthStateStore interface {
 
 // SQLOAuthStateStore stores consumed nonce digests in SQLite or PostgreSQL.
 type SQLOAuthStateStore struct {
-	db        *sql.DB
-	table     string
-	dialect   migrate.Dialect
-	inMemory  bool
-	sweepMu   sync.Mutex
-	lastSweep time.Time
+	sqlTable
+	periodicSweep
+	inMemory bool
 }
 
 // NewSQLOAuthStateStore creates the replay table (oauth_state_replays by default).
@@ -52,7 +48,7 @@ func NewSQLOAuthStateStore(db *sql.DB, table ...string) (*SQLOAuthStateStore, er
 			return nil, fmt.Errorf("auth: OAuth state table identifier exceeds %d bytes", query.MaxIdentBytes)
 		}
 	}
-	s := &SQLOAuthStateStore{db: db, table: name}
+	s := &SQLOAuthStateStore{sqlTable: sqlTable{db: db, table: name}}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := s.ensureSchema(ctx); err != nil {
@@ -66,7 +62,7 @@ func (s *SQLOAuthStateStore) ensureSchema(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	s.dialect = dialect
+	s.dialect.set(dialect)
 	return coremigrate.WithAdvisoryLock(ctx, s.db, dialect, func(conn *sql.Conn) error {
 		if err := s.createTable(ctx, conn); err != nil || dialect != migrate.DialectSQLite {
 			return err
@@ -80,8 +76,8 @@ func (s *SQLOAuthStateStore) ensureSchema(ctx context.Context) error {
 }
 
 func (s *SQLOAuthStateStore) createTable(ctx context.Context, executor db.Executor) error {
-	_, err := executor.ExecContext(ctx, fmt.Sprintf(
-		`CREATE TABLE IF NOT EXISTS %s (nonce_hash TEXT PRIMARY KEY NOT NULL, expires_at BIGINT NOT NULL)`, query.QuoteFolded(s.table)))
+	_, err := executor.ExecContext(ctx, s.qTable(
+		`CREATE TABLE IF NOT EXISTS %s (nonce_hash TEXT PRIMARY KEY NOT NULL, expires_at BIGINT NOT NULL)`))
 	if err != nil {
 		return err
 	}
@@ -95,13 +91,13 @@ func (s *SQLOAuthStateStore) createTable(ctx context.Context, executor db.Execut
 
 func (s *SQLOAuthStateStore) checkReplayColumns(ctx context.Context, executor db.Executor) error {
 	var row *sql.Row
-	if s.dialect == migrate.DialectPostgres {
+	if s.isPostgres() {
 		row = executor.QueryRowContext(ctx, `SELECT attname FROM pg_attribute
 			WHERE attrelid = $1::regclass AND attnum > 0 AND NOT attisdropped
 			AND ((attnotnull AND NOT atthasdef AND attidentity = '' AND attname NOT IN ('nonce_hash', 'expires_at'))
 			OR (attname = 'nonce_hash' AND EXISTS (
 				SELECT 1 FROM pg_index WHERE indrelid = attrelid AND indisunique AND indisvalid
-				AND NOT indimmediate AND indnkeyatts = 1 AND indkey[0] = attnum))) LIMIT 1`, query.QuoteFolded(s.table))
+				AND NOT indimmediate AND indnkeyatts = 1 AND indkey[0] = attnum))) LIMIT 1`, s.quoted())
 	} else {
 		schema, name := foldedTableRef(s.table)
 		row = executor.QueryRowContext(ctx, `SELECT name FROM pragma_table_xinfo($1, NULLIF($2, ''))
@@ -124,7 +120,7 @@ func (s *SQLOAuthStateStore) checkReplayColumns(ctx context.Context, executor db
 }
 
 func (s *SQLOAuthStateStore) nowUnixExpr() string {
-	if s.dialect == migrate.DialectPostgres {
+	if s.isPostgres() {
 		return `CAST(FLOOR(EXTRACT(EPOCH FROM clock_timestamp())) AS BIGINT)`
 	}
 	return `CAST(strftime('%s', 'now') AS INTEGER)`
@@ -135,7 +131,7 @@ func (s *SQLOAuthStateStore) insertSQL() string {
 	// can remove an expired row while PostgreSQL is waiting to insert.
 	now := s.nowUnixExpr()
 	return fmt.Sprintf(`INSERT INTO %s (nonce_hash, expires_at) SELECT $1, $2 WHERE $2 > %s ON CONFLICT (nonce_hash) DO NOTHING RETURNING expires_at > %s`,
-		query.QuoteFolded(s.table), now, now)
+		s.quoted(), now, now)
 }
 
 // Consume accepts a live nonce once across processes and retains its digest until expiry.
@@ -157,8 +153,7 @@ func (s *SQLOAuthStateStore) Consume(ctx context.Context, nonce string, expiry t
 // Used reports a retained digest; expired states are rejected by the caller's signature check.
 func (s *SQLOAuthStateStore) Used(ctx context.Context, nonce string) (bool, error) {
 	var exists int
-	err := s.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT 1 FROM %s WHERE nonce_hash = $1`,
-		query.QuoteFolded(s.table)), sha256hex(nonce)).Scan(&exists)
+	err := s.db.QueryRowContext(ctx, s.qTable(`SELECT 1 FROM %s WHERE nonce_hash = $1`), sha256hex(nonce)).Scan(&exists)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
@@ -166,21 +161,13 @@ func (s *SQLOAuthStateStore) Used(ctx context.Context, nonce string) (bool, erro
 }
 
 func (s *SQLOAuthStateStore) sweepExpired(ctx context.Context) {
-	now := time.Now()
-	s.sweepMu.Lock()
-	if now.Sub(s.lastSweep) < nonceGCSweepInterval {
-		s.sweepMu.Unlock()
-		return
-	}
-	s.lastSweep = now
-	s.sweepMu.Unlock()
-	if _, err := s.db.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE expires_at <= %s`,
-		query.QuoteFolded(s.table), s.nowUnixExpr())); err != nil {
-		slog.Warn("auth: OAuth replay expiry cleanup failed", "err", err)
-		s.sweepMu.Lock()
-		s.lastSweep = time.Time{}
-		s.sweepMu.Unlock()
-	}
+	s.periodicSweep.run(time.Now(), nonceGCSweepInterval, 0,
+		func() error {
+			_, err := s.db.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE expires_at <= %s`, s.quoted(), s.nowUnixExpr()))
+			return err
+		},
+		func(err error) { slog.Warn("auth: OAuth replay expiry cleanup failed", "err", err) },
+	)
 }
 
 type oauthStateProvider interface {

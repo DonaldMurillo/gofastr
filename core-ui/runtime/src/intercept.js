@@ -1,46 +1,5 @@
 // GoFastr runtime module, intercepting routes
-//
-// A detail screen that presents as an overlay when you reach it from
-// inside the app, and as its own full page when you land on it directly.
-// Registered server-side with app.InterceptFrom("/products",
-// app.ScreenDrawer); the route manifest carries {from, also, as} per route and
-// core loads this module only when at least one route declares it.
-//
-// The rules that keep this honest:
-//
-//   - SSR-first is untouched. A hard load, a refresh, or an external
-//     link renders the canonical full page. Only a soft navigation that
-//     STARTED on the declared origin is diverted.
-//   - The server decides. We ask with X-Gofastr-Intercept and say where
-//     we came from; the response only counts as an overlay if it comes
-//     back with X-Gofastr-Overlay. No header, no overlay, we hand the
-//     navigation back to the normal loadPage path.
-//   - The page underneath stays mounted. Closing is a history move, so
-//     Back, ESC, the backdrop and any data-cui-intercept-close button
-//     uncover it without a refetch unless a save left it stale.
-//   - Intercepted HTML never enters the screen cache. The cache is
-//     keyed by path and holds canonical page renders; storing an
-//     overlay variant there would poison a later direct visit.
-//
-// Stacking: an intercepted link clicked INSIDE an open pane opens the
-// target as a new layer over the current one (the container's children,
-// in stack order), one raw pushState per open. At most four layers (a
-// record and three related records over it); a fifth open is refused
-// with a toast and changes nothing, so no layer's content is discarded
-// to make room.
-// Lower layers stay in the DOM untouched — their unsaved edits survive
-// — and go inert + aria-hidden; only the top layer takes focus and the
-// Tab trap. Back closes exactly the top layer and restores focus to the
-// control that opened it; a history move the leave guard declines is
-// undone with history.go back to the entry it left, so the history list
-// stays as it was in either direction.
-//
-// A link inside a pane that changes only the pane's own query re-renders
-// INSIDE the pane (the pane's URL gains one history entry per click,
-// the same contract a list at top level follows) and never drops the
-// pane by navigating the whole page. A link marked
-// data-cui-intercept-swap does the same for another path: the target
-// renders in the pane, fetched with the pane's own origin.
+// Attributes: data-cui-intercept-close, data-cui-intercept-swap.
 (() => {
   'use strict';
   window.__gofastr = window.__gofastr || {};
@@ -50,19 +9,15 @@
   const MAX_LAYERS = 4;
   // Each layer: { el, key, p0, cur, url, fromURL, restoreFocus }. A
   // layer owns the history entries p0..p0+cur (its open and its query
-  // changes), counted from the page under the stack at 0, so a layer
-  // opened over another starts one past the lower layer's current entry.
   const layers = [];
   let underPath = ''; // the page under the stack, captured at first open
   // Identity for history entries: stackId names the open stack, each
   // layer gets a key. RUN keeps entries from an earlier document load
-  // from matching this one's.
   const RUN = Math.random().toString(36).slice(2) + ':';
   let seq = 0;
   let stackId = '';
   // Bumped by every move that changes what the stack shows. A fetch
   // captures it and drops its answer when it moved meanwhile, so a pane
-  // closed (or superseded) mid-fetch is never written into or revived.
   let epoch = 0;
   // Both counts only go up, so an equal sum says that no move dropped a fetch.
   const moves = () => epoch + NS._navEpoch;
@@ -96,10 +51,6 @@
   const top = () => layers.at(-1);
   // An answer writes the address only when it is that of the content its control was
   // in. _paneOf is the content of the layer el is in, itself or by the widget w that
-  // was opened there, and none on the page. _pane is the content the address stands
-  // for: NaN, which equals nothing, while a move is on its way or the content of the
-  // top layer is still to come. A later move drops that refetch, and what the layer
-  // shows then stays.
   NS._paneOf = (el, w) => (Element.prototype.closest.call(el, '[data-cui-intercept-as]') || w?.layer?.isConnected && w.layer)?._cuiGen;
   NS._pane = () => away || top()?.loads === moves() ? NaN : top()?.el._cuiGen;
   // Does the route's intercept open over the origin route o? Its from
@@ -108,15 +59,6 @@
 
   // Every history write here is a RAW pushState on purpose: currentPath
   // must stay on the page UNDER the stack, so popstate diffs inside the
-  // router see no path change and never refetch the list underneath.
-  // The entry is tagged {s: stack, k: layer, i: index in the layer}, so
-  // popstate resolves the entry it landed on exactly (one URL can recur
-  // in a pane's history) and knows how far the move went. It carries
-  // core's entry tag as well (_entryTag: an id and its place in
-  // history), so a move off the stack has a known distance too. A
-  // replace keeps the entry's id and what other modules put on it (the
-  // leave guard's numbering).
-  // A browser that has had too many writes can ignore one: no entry is added.
   function rawPush(t, replace, url = t.url, cur = t.cur) {
     const was = history.state;
     history[replace ? 'replaceState' : 'pushState']({ ...replace && history.state, ...NS._entryTag(+!replace), cui: { s: stackId, k: t.key, i: cur } }, '', url);
@@ -137,8 +79,6 @@
 
   // A fresh render of a layer, wearing the presentation the server
   // chose for it. Each layer carries its own: a stack can mix them. The
-  // pane loads the stylesheet of each component it brings, as every
-  // other swap path does.
   function swap(t, res) {
     NS._closeInterceptWidgets?.(t.el);
     t.el._cuiGen = { el: t.el }; // equal to itself alone
@@ -198,29 +138,12 @@
 
   // The guard hooks: the navigation guards (src/navguard.js, once a
   // script registers one) and then the leave guard (headless-leaveguard,
-  // loaded when a data-hui-leave-guard form is on the page). scope is
-  // the element (or elements) whose content the move would discard; o
-  // describes the move to the navigation guards ({to, delta, pop,
-  // at}); retry makes the move again, for a guard that declines
-  // now and answers later (an asynchronous guard, the kit's dialog). A
-  // declined history move's retry goes the same distance again, after
-  // the undo has landed. null = declined, and the navigation guards
-  // undid the history move themselves.
   function guardOK(scope, retry, o) {
     return (!NS._navGate || NS._navGate({ scope, ...o }, retry)) && (NS._leaveGuard?.ok(scope, retry) ?? true);
   }
 
   // fetchOverlay asks the server for the overlay variant of path,
   // naming fromURL as the origin the way a host resolves it. Resolves
-  // null when the server declines (the caller falls back to a plain
-  // navigation) and rejects on network failure. It resolves once the
-  // pane's component sheets have loaded (kernel _cssReady), so the
-  // pane never paints unstyled; each caller's epoch check drops an
-  // answer a newer move overtook during that wait. An ordinary
-  // navigation started meanwhile (the shared epoch moved) drops every
-  // outcome, and it never settles: mounting would push the record's URL
-  // over the navigation's own, and a decline's or failure's fallback
-  // would navigate over it.
   function fetchOverlay(path, fromURL) {
     const n = NS._navEpoch, e = epoch;
     const hdrs = {
@@ -232,16 +155,12 @@
     return NS.fetch(path, { headers: hdrs, credentials: 'same-origin' }).then((r) => {
       // An intercepted response can invalidate regular screens even
       // though the overlay itself is never cached. An answer a newer move
-      // overtook may name the viewer before.
       if (n === NS._navEpoch && e === epoch) NS._viewer(r);
       if (r.ok) {
         NS._inval?.(r);
       }
       // A record that is gone (404/410) is gone as a page too: drop any
       // cached copy so the fallback navigation fetches the 404 page
-      // instead of replaying the record from before it went. The bare
-      // pathname drops every query variant of the record, and a history
-      // refetch's #fragment, which no cache key carries.
       else if (r.status === 404 || r.status === 410) NS.invalidate(NS._unlocalize?.(pathOf(path)) ?? pathOf(path));
       const as = r.headers.get('X-Gofastr-Overlay');
       // A redirect, signalled or followed, falls back to the navigator,
@@ -275,13 +194,10 @@
     focusFirst(t.el);
     // No explicit rescan: core's MutationObserver watches document.body
     // with subtree:true and demand-loads modules for markers in newly
-    // inserted nodes, which is exactly how dynamically-opened widget
-    // chrome gets wired.
   }
 
   // A query/hash-only change of the pane's own URL re-renders inside
   // the pane: one history entry per click, the contract a list at top
-  // level follows, never a whole-page navigation that drops the pane.
   function claimQuery(path, hash) {
     const t = top();
     const u = path + (hash || '');
@@ -301,8 +217,6 @@
 
   // Close the top layer from a direct gesture (Esc, the close control,
   // the backdrop): guard, drop the DOM, restore focus to the control
-  // that opened it, then consume the layer's history entries in one
-  // move. The popstate that follows finds the stack already settled.
   function closeTopDirect(t = top()) {
     if (!t || !layers.includes(t)) return;
     epoch++;
@@ -318,7 +232,6 @@
 
   // The top layer, or the page when none is left, has just been
   // uncovered: re-render it if a save above it went stale on it.
-  // The guards ask first: the re-render discards its edits.
   function uncover(focus) {
     const lay = top();
     if (!(lay ? lay.stale : pageStale)) return;
@@ -371,20 +284,11 @@
 
   // Hand a navigation back to the normal SPA path. loadPage is private
   // to core, so reach it the way the browser does: move the URL, then
-  // fire popstate, core's handler sees a path change and loads it. That
-  // avoids exporting anything new from a bundle with no room. It is a
-  // departure of its own (a declined overlay replaces the page it was
-  // to open over), so it asks the navigation guards first; held is the
-  // approval of the link that started it, when that link already asked
-  // about leaving the page.
   function fallbackNav(path, hash, held) {
     const u = path + (hash || '');
     NS._navAsk({ to: u, held }, () => {
       // Deliberately NOT NS._pushURL: the choke point syncs
       // currentPath, and the popstate handler below loads only when the
-      // URL DIFFERS from currentPath, a synced write would make the
-      // synthetic event a no-op. The raw push leaves currentPath stale
-      // on purpose and carries core's entry tag; the handler adopts it.
       history.pushState(NS._entryTag(1), '', u);
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
@@ -392,9 +296,6 @@
 
   // What a link to path, clicked at anchor, does here: null when the
   // module does not claim it, else { kind: 'query' | 'open' | 'refuse',
-  // origin }. The one decision both the link handler and the leave
-  // guard's scope query read, so the guard asks about exactly what the
-  // move will discard.
   function decide(path, anchor) {
     const cont = document.getElementById(OVERLAY_ID);
     const target = routeFor(pathOf(path));
@@ -406,7 +307,6 @@
       if (inPane && anchor.hasAttribute('data-cui-intercept-page')) return { kind: 'page' };
       // The pane's own URL, query-only change, or a link marked
       // data-cui-intercept-swap (a drawer's previous/next record): render
-      // in the pane, one history entry of the layer.
       if (inPane && (pathOf(path) === pathOf(t.url) || (anchor.hasAttribute('data-cui-intercept-swap') && NS._originOK?.(path)))) return { kind: 'query' };
       const origin = inPane ? t.url : underPath;
       if (!target?.intercept) return null;
@@ -424,9 +324,6 @@
 
   // The leave guard's question, asked from gofastr:beforenavigate before
   // core calls _intercept: what would this link discard? undefined = the
-  // module will not claim it (the router replaces the page: everything);
-  // null = nothing (a layer opens over what is there, or the cap refuses
-  // it); an element = that layer (a query move re-renders the top pane).
   NS._interceptScope = function (path, anchor) {
     const d = decide(path, anchor);
     if (!d || d.kind === 'page') return undefined;
@@ -439,7 +336,6 @@
 
   // Called by core's link handler before it pushes state, with the
   // link clicked: it tells a link inside the top pane from one on the
-  // page under the stack. Returning true claims the navigation.
   NS._intercept = function (path, hash, anchor) {
     if (claimPanel(anchor, path, hash)) return true;
     const d = decide(path, anchor);
@@ -451,12 +347,6 @@
     if (d.kind === 'page') {
       // Every entry the layers wrote goes first (each layer's open and
       // its pane's own query moves), so Back from the page returns to
-      // what was under the stack, not to a layer that is gone or a
-      // pane's earlier URL loaded as a page. Once the move lands on the
-      // page under the stack, the page is pushed over it the way
-      // fallbackNav hands a navigation to the router.
-      // The link asked about leaving the page already; the hand-back
-      // carries that approval.
       const n = top().p0 + top().cur;
       const held = NS._navHold?.();
       closeAllNow();
@@ -486,11 +376,6 @@
 
   // A link on a page marked data-cui-intercept-panel="<record>" is the
   // drawer's open-as-page in reverse: its href is the page the record
-  // opens over (a list), so the list takes the page's history entry,
-  // the router loads it, and the record mounts as the first layer over
-  // it. Back from the layer lands on the list. Without the module, or
-  // when the record's route does not open over that page, the link is
-  // a plain navigation to the list.
   let panel = null;
   NS._cancelPanel = () => { panel = null; };
   function claimPanel(anchor, path, hash) {
@@ -509,14 +394,6 @@
 
   // The rpc module asks this before a success navigation (a save that
   // names where to go next) made by node. When node sits in the top
-  // layer and the destination's path is a layer's own (the top one, or
-  // one under it) or the page under the stack, the stack returns there
-  // instead of leaving: the layers above it close, their history entries
-  // consumed in one move, and it re-renders in place with what the save
-  // changed. A create opened over a record lands back on the record, a
-  // save in a record pane keeps the pane. The leave guard asks first
-  // about what the move discards. true = handled; anywhere else is a
-  // real navigation, as before.
   NS._interceptReturn = function (path, node) {
     const t = top();
     if (!t || !node || !t.el.contains(node)) return false;
@@ -549,8 +426,6 @@
 
   // Core's popstate handler calls this FIRST: an open stack owns every
   // history move onto an entry one of its layers wrote. true = handled,
-  // the router stands down; false = no claim, load as usual (which
-  // includes the no-op diff back to the page underneath).
   NS._interceptPopstate = function () {
     const tag = history.state?.cui || {};
     if (repair) {
@@ -558,7 +433,6 @@
       repair = null;
       // A repair carrying then is a move that continues once it lands
       // (a page link's walk back to the page under the stack); run it
-      // after this handler, never inside it.
       if (r.k === tag.k && r.i === tag.i) { if (r.then) setTimeout(r.then); return true; }
     }
     epoch++;
@@ -598,13 +472,6 @@
     }
     // The entry belongs to none of the layers (the page under the
     // stack, or a page further afield): closing the whole stack still
-    // discards every layer's content, and a page further afield replaces
-    // the page under the stack too, so the guard has its say here as
-    // well (null scope = the whole document). Declined, go back to the
-    // stack (an entry outside it has no distance the stack knows, so
-    // the leave guard alone has the top's entry pushed again; the
-    // navigation guards undo the move themselves: null); accepted, drop
-    // the stack and let the router load the destination.
     const base = tag.s === stackId && !tag.k;
     const dest = location.href;
     const ok = guardOK(base ? layers.map((l) => l.el) : null, () => (base ? go(-t.p0 - t.cur) : NS.navigate(dest)), base ? { to: dest, delta: -t.p0 - t.cur, pop: 1 } : { to: dest, at: 1 });
@@ -624,9 +491,7 @@
 
   // A real client-side navigation took the URL: the stack's layers are
   // gone with the page they floated over. No history move — the
-  // navigation itself owns the entry.
-  // The navigation a data-cui-intercept-panel link handed over has
-  // landed on its page: open the record over it.
+  // Attributes: data-cui-intercept-panel.
   window.addEventListener('gofastr:navigate', () => {
     pageStale = false;
     closeAllNow();
@@ -660,9 +525,6 @@
 
   // Tab stays inside the top layer: the overlay is a modal surface
   // (fullscreen scrim, scroll lock), so focus must not reach the page
-  // underneath or the inert layers. Capture phase, like the widget
-  // focus module's trap; a modal widget opened inside the layer keeps
-  // its own trap, so defer to it.
   NS.loadModule?.('overlay')?.catch(() => {});
 
   document.addEventListener('keydown', (e) => {

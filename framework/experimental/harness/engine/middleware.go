@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
 	"sync"
 
-	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/provider"
 )
@@ -17,11 +17,7 @@ import (
 func SystemPromptMiddleware(header string) RequestMiddleware {
 	return func(ctx context.Context, req *provider.Request, next RequestHandler) (<-chan provider.StreamEvent, error) {
 		if header != "" {
-			if req.System == "" {
-				req.System = header
-			} else {
-				req.System = header + "\n\n" + req.System
-			}
+			req.System = strings.TrimSuffix(header+"\n\n"+req.System, "\n\n")
 		}
 		return next(ctx, req)
 	}
@@ -36,6 +32,8 @@ type ContextSection struct {
 	Content string
 }
 
+var boundaryTagRe = regexp.MustCompile(`(?i)<(/?untrusted-)`)
+
 // ContextInjectionMiddleware appends each non-empty section to the System prompt inside <untrusted-NAME> tags, after UntrustedContentNotice.
 func ContextInjectionMiddleware(inject ContextInjector) RequestMiddleware {
 	return func(ctx context.Context, req *provider.Request, next RequestHandler) (<-chan provider.StreamEvent, error) {
@@ -48,61 +46,18 @@ func ContextInjectionMiddleware(inject ContextInjector) RequestMiddleware {
 		}
 		var b strings.Builder
 		if req.System != "" {
-			b.WriteString(req.System)
-			b.WriteString("\n\n")
+			b.WriteString(req.System + "\n\n")
 		}
-		b.WriteString(UntrustedContentNotice)
-		b.WriteString("\n\n")
+		b.WriteString(UntrustedContentNotice + "\n\n")
 		for _, s := range sections {
-			if s.Content == "" {
-				continue
+			if s.Content != "" {
+				tag := "untrusted-" + strings.ToLower(s.Name)
+				fmt.Fprintf(&b, "<%s>\n%s\n</%s>\n\n", tag, boundaryTagRe.ReplaceAllString(s.Content, "< $1"), tag)
 			}
-			tag := "untrusted-" + strings.ToLower(s.Name)
-			fmt.Fprintf(&b, "<%s>\n%s\n</%s>\n\n", tag, neutralizeBoundaryTags(s.Content), tag)
 		}
 		req.System = strings.TrimSpace(b.String())
 		return next(ctx, req)
 	}
-}
-
-func neutralizeBoundaryTags(content string) string {
-	const open, closeT = "<untrusted-", "</untrusted-"
-	var b strings.Builder
-	b.Grow(len(content))
-	for i := 0; i < len(content); {
-		if content[i] == '<' {
-			rest := content[i:]
-			if hasPrefixFold(rest, closeT) {
-				b.WriteString("< /untrusted-")
-				i += len(closeT)
-				continue
-			}
-			if hasPrefixFold(rest, open) {
-				b.WriteString("< untrusted-")
-				i += len(open)
-				continue
-			}
-		}
-		b.WriteByte(content[i])
-		i++
-	}
-	return b.String()
-}
-
-func hasPrefixFold(s, prefix string) bool {
-	if len(s) < len(prefix) {
-		return false
-	}
-	for i := 0; i < len(prefix); i++ {
-		c := s[i]
-		if c >= 'A' && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		if c != prefix[i] {
-			return false
-		}
-	}
-	return true
 }
 
 // UntrustedContentNotice is the instruction placed before untrusted sections.
@@ -122,24 +77,15 @@ type CostTracker interface {
 
 // CostBudgetMiddleware refuses a request once tracker reports spend at or over capUSD; capUSD <= 0 disables it.
 func CostBudgetMiddleware(tracker CostTracker, session ids.SessionID, capUSD float64, bus *Bus, originator ids.ClientID) RequestMiddleware {
-	if capUSD <= 0 {
-		return passthrough
-	}
 	return func(ctx context.Context, req *provider.Request, next RequestHandler) (<-chan provider.StreamEvent, error) {
-		spent := tracker.SpentUSD(session)
-		if spent >= capUSD {
-			_, _ = bus.Publish(control.Error{
-				Reason:  "CostBudgetExceeded",
-				Message: fmt.Sprintf("session cost $%.4f exceeds cap $%.4f", spent, capUSD),
-			}, originator)
-			return nil, fmt.Errorf("cost budget $%.4f exceeded", capUSD)
+		if capUSD > 0 {
+			if spent := tracker.SpentUSD(session); spent >= capUSD {
+				publishErr(bus, originator, "CostBudgetExceeded", fmt.Sprintf("session cost $%.4f exceeds cap $%.4f", spent, capUSD))
+				return nil, fmt.Errorf("cost budget $%.4f exceeded", capUSD)
+			}
 		}
 		return next(ctx, req)
 	}
-}
-
-func passthrough(ctx context.Context, req *provider.Request, next RequestHandler) (<-chan provider.StreamEvent, error) {
-	return next(ctx, req)
 }
 
 // SimpleCostTracker is an in-memory CostTracker.
@@ -150,7 +96,7 @@ type SimpleCostTracker struct {
 
 // NewSimpleCostTracker returns an empty SimpleCostTracker.
 func NewSimpleCostTracker() *SimpleCostTracker {
-	return &SimpleCostTracker{totals: make(map[ids.SessionID]float64)}
+	return &SimpleCostTracker{totals: map[ids.SessionID]float64{}}
 }
 
 // SpentUSD returns the running USD total for a session.
@@ -166,8 +112,8 @@ func (c *SimpleCostTracker) Add(s ids.SessionID, usd float64) {
 		return
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.totals[s] += usd
+	c.mu.Unlock()
 }
 
 // ErrBudgetExceeded names a request CostBudgetMiddleware refused.

@@ -6,6 +6,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -61,12 +62,9 @@ func PasswordInput(cfg PasswordInputConfig) render.HTML {
 	if cfg.EnterKeyHint != "" {
 		inputExtra["enterkeyhint"] = cfg.EnterKeyHint
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 
-	words := StringsFor(ctx).Resolve()
+	words := stringsForReadOnly(ctx)
 	return passwordInputStyle.WrapHTML(headless.Password(headless.PasswordProps{
 		Name:        cfg.Name,
 		Placeholder: cfg.Placeholder,
@@ -84,10 +82,10 @@ func PasswordInput(cfg PasswordInputConfig) render.HTML {
 				"aria-invalid", "aria-describedby"),
 		}},
 		Strings: words,
-	}, withRootClass(passwordClasses, cfg.Class)))
+	}, withRootClass(passwordClasses.get(), cfg.Class)))
 }
 
-var passwordInputStyle = registry.RegisterStyle("ui-password-input", passwordInputCSS)
+var passwordInputStyle = registry.LazyStyle{Name: "ui-password-input", CSS: passwordInputCSS}
 
 func passwordInputCSS(theme style.Theme) string {
 	return staticCSS("passwordInput.css") + style.TextControlCSS(".fui-password__input", theme) + staticCSS("passwordInput_2.css")

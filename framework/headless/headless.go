@@ -211,6 +211,32 @@ func Internal(own html.Attrs) html.Attrs {
 	return out
 }
 
+func putKV(a html.Attrs, pairs ...string) html.Attrs {
+	if a == nil {
+		a = html.Attrs{}
+	}
+	for i := 0; i+1 < len(pairs); i += 2 {
+		if pairs[i+1] != "" {
+			a[pairs[i]] = pairs[i+1]
+		}
+	}
+	return a
+}
+
+func kv(pairs ...string) html.Attrs {
+	return putKV(make(html.Attrs, len(pairs)/2), pairs...)
+}
+
+func internalKV(pairs ...string) html.Attrs { return Internal(kv(pairs...)) }
+
+func rootAttrs(extra html.Attrs, id string, owned ...string) html.Attrs {
+	out := Safe(extra, owned...)
+	if id != "" {
+		out["id"] = id
+	}
+	return out
+}
+
 // Flag sets a boolean attribute when on.
 func Flag(a html.Attrs, name string, on bool) html.Attrs {
 	if on {

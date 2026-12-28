@@ -25,14 +25,10 @@ func (a *App) RegisterProcessModule(desc ProcessModuleDescriptor, approved Appro
 	}
 	if reg.Outcome == InstallGrantsChanged {
 		a.Logger().Warn("process module grants changed; disabled until an operator re-enables it",
-			"module", desc.Name,
-			"previous_grants", grantsAsStrings(reg.PreviousGrants),
-			"grants", grantsAsStrings(reg.EffectiveGrants))
+			"module", desc.Name, "previous_grants", grantsAsStrings(reg.PreviousGrants), "grants", grantsAsStrings(reg.EffectiveGrants))
 	}
 	a.modules.register(desc.Name, ModuleManifest{
-		Version:        desc.Version,
-		Description:    "process module: " + desc.Name,
-		MigrationGroup: desc.MigrationGroup,
+		Version: desc.Version, Description: "process module: " + desc.Name, MigrationGroup: desc.MigrationGroup,
 	})
 	for _, route := range desc.Routes {
 		a.modules.setCurrent(desc.Name)
@@ -60,9 +56,7 @@ func (a *App) ensureProcessModuleSupervisor() *ProcessModuleSupervisor {
 	broker := NewBroker(a.router, a.registryView(), a.Events(), a.apiPrefix())
 	tools := NewModuleToolRegistry(a.MCP, nil)
 	sup, err := NewProcessModuleSupervisor(SupervisorConfig{
-		Store:         store,
-		Broker:        broker,
-		ToolRegistrar: tools,
+		Store: store, Broker: broker, ToolRegistrar: tools,
 		Logf: func(format string, args ...any) {
 			a.Logger().Warn(textsafe.ScrubControlBytes(fmt.Sprintf(format, args...)))
 		},
@@ -70,9 +64,7 @@ func (a *App) ensureProcessModuleSupervisor() *ProcessModuleSupervisor {
 	if err != nil {
 		panic(fmt.Sprintf("framework: RegisterProcessModule supervisor: %v", err))
 	}
-	tools.sup = sup
-	a.processModules = sup
-	a.moduleTools = tools
+	tools.sup, a.processModules, a.moduleTools = sup, sup, tools
 	inProcessToolGate := a.modules.toolAllowed
 	a.MCP.SetCallGate(func(toolName string) error {
 		if mod, ok := tools.ModuleFor(toolName); ok {

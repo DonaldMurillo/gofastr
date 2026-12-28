@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/format"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -175,10 +177,7 @@ func (r *Report) noteSuppressed(ruleID string, d Diagnostic, reason string) {
 // Passed reports whether the run is a success: no analyzer error, no
 // unparsed file, no failed vet stage, and no finding at or above FailOn.
 func (r *Report) Passed() bool {
-	if len(r.Errors) > 0 || r.Unparsed > 0 {
-		return false
-	}
-	if r.Vet != nil && r.Vet.Ran && !r.Vet.Passed {
+	if len(r.Errors) > 0 || r.Unparsed > 0 || (r.Vet != nil && r.Vet.Ran && !r.Vet.Passed) {
 		return false
 	}
 	for _, d := range r.Diagnostics {
@@ -216,18 +215,14 @@ func (r *Report) Fixable() []Diagnostic {
 // OutsideChange counters are not.
 func (r *Report) Only(rules ...string) *Report {
 	want := make(map[string]bool, len(rules))
-	var unknown []string
+	out := narrowedShell(r)
 	for _, name := range rules {
 		if rule, ok := LookupRule(name); ok {
 			want[rule.ID] = true
-			continue
+		} else {
+			out.Errors = append(out.Errors,
+				fmt.Sprintf("narrowed to unknown rule %q: nothing matched; run `gofastr verify --list` for the catalog", name))
 		}
-		unknown = append(unknown, name)
-	}
-	out := narrowedShell(r)
-	for _, name := range unknown {
-		out.Errors = append(out.Errors,
-			fmt.Sprintf("narrowed to unknown rule %q: nothing matched; run `gofastr verify --list` for the catalog", name))
 	}
 	for _, d := range r.Diagnostics {
 		if want[d.RuleID] {
@@ -240,19 +235,13 @@ func (r *Report) Only(rules ...string) *Report {
 
 func narrowedShell(r *Report) *Report {
 	out := &Report{
-		Root:         r.Root,
-		ConfigPath:   r.ConfigPath,
-		FailOn:       r.FailOn,
-		Vet:          r.Vet,
-		Unparsed:     r.Unparsed,
-		Capabilities: r.Capabilities,
-		Notices:      r.Notices,
-		Fixed:        r.Fixed,
+		Root: r.Root, ConfigPath: r.ConfigPath, FailOn: r.FailOn, Vet: r.Vet,
+		Unparsed: r.Unparsed, Capabilities: r.Capabilities, Notices: r.Notices, Fixed: r.Fixed,
+		Errors:          append([]string(nil), r.Errors...),
+		Relaxations:     append([]string(nil), r.Relaxations...),
+		Timings:         append([]AnalyzerTiming(nil), r.Timings...),
+		baselineApplied: r.baselineApplied,
 	}
-	out.Errors = append(out.Errors, r.Errors...)
-	out.Relaxations = append(out.Relaxations, r.Relaxations...)
-	out.Timings = append(out.Timings, r.Timings...)
-	out.baselineApplied = r.baselineApplied
 	return out
 }
 
@@ -285,8 +274,28 @@ func localPath(rel string) (string, error) {
 // refuses cross-file fixes, paths outside the root, out-of-range, stale or
 // overlapping edits, and edits that break Go syntax. Go output keeps CRLF.
 func (r *Report) Apply() ([]Diagnostic, error) {
+	byFile, err := groupFixableByFile(r.Fixable())
+	if err != nil || len(byFile) == 0 {
+		return nil, err
+	}
+	rt, err := os.OpenRoot(r.Root)
+	if err != nil {
+		return nil, fmt.Errorf("apply fixes: open root: %w", err)
+	}
+	defer rt.Close()
+	var applied []Diagnostic
+	for _, rel := range slices.Sorted(maps.Keys(byFile)) {
+		if err := applyFileFixes(rt, rel, byFile[rel]); err != nil {
+			return applied, err
+		}
+		applied = append(applied, byFile[rel]...)
+	}
+	return applied, nil
+}
+
+func groupFixableByFile(fixable []Diagnostic) (map[string][]Diagnostic, error) {
 	byFile := map[string][]Diagnostic{}
-	for _, d := range r.Fixable() {
+	for _, d := range fixable {
 		name, err := localPath(d.File)
 		if err != nil {
 			return nil, err
@@ -305,73 +314,80 @@ func (r *Report) Apply() ([]Diagnostic, error) {
 		}
 		byFile[name] = append(byFile[name], d)
 	}
-	files := make([]string, 0, len(byFile))
-	for f := range byFile {
-		files = append(files, f)
-	}
-	sort.Strings(files)
+	return byFile, nil
+}
 
-	var applied []Diagnostic
-	if len(files) == 0 {
-		return applied, nil
-	}
-	rt, err := os.OpenRoot(r.Root)
+func applyFileFixes(rt *os.Root, rel string, diags []Diagnostic) error {
+	body, err := rt.ReadFile(rel)
 	if err != nil {
-		return applied, fmt.Errorf("apply fixes: open root: %w", err)
+		return fmt.Errorf("apply fixes to %s: %w", rel, err)
 	}
-	defer rt.Close()
-	for _, rel := range files {
-		body, err := rt.ReadFile(rel)
-		if err != nil {
-			return applied, fmt.Errorf("apply fixes to %s: %w", rel, err)
-		}
-		var edits []TextEdit
-		var owners []Diagnostic
-		for _, d := range byFile[rel] {
-			for _, e := range d.Fix.Edits {
-				if e.Start < 0 || e.End < e.Start || e.End > len(body) {
-					return applied, fmt.Errorf("apply fixes to %s: edit is out of range: the file changed since analysis, re-run verify", rel)
-				}
-				if e.Old != "" && string(body[e.Start:e.End]) != e.Old {
-					return applied, fmt.Errorf("apply fixes to %s: the text at %d–%d is not what the analyzer saw: the file changed since analysis, re-run verify", rel, e.Start, e.End)
-				}
-				edits = append(edits, e)
-			}
-			owners = append(owners, d)
-		}
-		sort.Slice(edits, func(i, j int) bool { return edits[i].Start > edits[j].Start })
-		prevStart := len(body) + 1
-		out := body
-		for _, e := range edits {
-			if e.End > prevStart {
-				return applied, fmt.Errorf("apply fixes to %s: two fixes overlap: apply one at a time", rel)
-			}
-			merged := make([]byte, 0, len(out)-(e.End-e.Start)+len(e.New))
-			merged = append(merged, out[:e.Start]...)
-			merged = append(merged, e.New...)
-			merged = append(merged, out[e.End:]...)
-			out = merged
-			prevStart = e.Start
-		}
-		if strings.HasSuffix(rel, ".go") {
-			if formatted, ferr := format.Source(out); ferr == nil {
-				if bytes.Contains(body, []byte("\r\n")) {
-					formatted = bytes.ReplaceAll(formatted, []byte("\n"), []byte("\r\n"))
-				}
-				out = formatted
-			} else if _, origErr := format.Source(body); origErr == nil {
-				return applied, fmt.Errorf("apply fixes to %s: the edit produces Go that no longer parses: the file changed since analysis, re-run verify", rel)
-			}
-		}
-		info, err := rt.Stat(rel)
-		mode := os.FileMode(0o644)
-		if err == nil {
-			mode = info.Mode().Perm()
-		}
-		if err := rt.WriteFile(rel, out, mode); err != nil {
-			return applied, fmt.Errorf("write %s: %w", rel, err)
-		}
-		applied = append(applied, owners...)
+	edits, err := collectCheckedEdits(rel, body, diags)
+	if err != nil {
+		return err
 	}
-	return applied, nil
+	out, err := spliceEdits(rel, body, edits)
+	if err != nil {
+		return err
+	}
+	if strings.HasSuffix(rel, ".go") {
+		if out, err = formatFixedGo(rel, body, out); err != nil {
+			return err
+		}
+	}
+	mode := os.FileMode(0o644)
+	if info, statErr := rt.Stat(rel); statErr == nil {
+		mode = info.Mode().Perm()
+	}
+	if err := rt.WriteFile(rel, out, mode); err != nil {
+		return fmt.Errorf("write %s: %w", rel, err)
+	}
+	return nil
+}
+
+func collectCheckedEdits(rel string, body []byte, diags []Diagnostic) ([]TextEdit, error) {
+	var edits []TextEdit
+	for _, d := range diags {
+		for _, e := range d.Fix.Edits {
+			if e.Start < 0 || e.End < e.Start || e.End > len(body) {
+				return nil, fmt.Errorf("apply fixes to %s: edit is out of range: the file changed since analysis, re-run verify", rel)
+			}
+			if e.Old != "" && string(body[e.Start:e.End]) != e.Old {
+				return nil, fmt.Errorf("apply fixes to %s: the text at %d–%d is not what the analyzer saw: the file changed since analysis, re-run verify", rel, e.Start, e.End)
+			}
+			edits = append(edits, e)
+		}
+	}
+	sort.Slice(edits, func(i, j int) bool { return edits[i].Start > edits[j].Start })
+	return edits, nil
+}
+
+func spliceEdits(rel string, body []byte, edits []TextEdit) ([]byte, error) {
+	prevStart := len(body) + 1
+	out := body
+	for _, e := range edits {
+		if e.End > prevStart {
+			return nil, fmt.Errorf("apply fixes to %s: two fixes overlap: apply one at a time", rel)
+		}
+		merged := make([]byte, 0, len(out)-(e.End-e.Start)+len(e.New))
+		merged = append(merged, out[:e.Start]...)
+		merged = append(merged, e.New...)
+		merged = append(merged, out[e.End:]...)
+		out, prevStart = merged, e.Start
+	}
+	return out, nil
+}
+
+func formatFixedGo(rel string, orig, out []byte) ([]byte, error) {
+	formatted, err := format.Source(out)
+	if err != nil {
+		if _, origErr := format.Source(orig); origErr == nil {
+			return nil, fmt.Errorf("apply fixes to %s: the edit produces Go that no longer parses: the file changed since analysis, re-run verify", rel)
+		}
+		return out, nil
+	}
+	if bytes.Contains(orig, []byte("\r\n")) {
+		formatted = bytes.ReplaceAll(formatted, []byte("\n"), []byte("\r\n"))
+	}
+	return formatted, nil
 }

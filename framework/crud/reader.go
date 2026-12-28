@@ -29,9 +29,6 @@ func (ch *CrudHandler) Reader(ctx context.Context) *Reader {
 	return &Reader{ch: ch, ctx: context.WithValue(WithReadHooks(ctx), scopedReaderKey{}, true)}
 }
 
-// shut refuses every read before its query when the entity's CRUD routes
-// are off and it does not set Exposure.Reader, or when a scope-restricted
-// caller (an API token, an embed grant) does not hold <table>:read.
 func (r *Reader) shut(op string) error {
 	if r.ch.readerShut() {
 		return fmt.Errorf("%s %s: CRUD routes are off and Exposure.Reader is not set: %w", op, r.ch.Entity.GetName(), ErrForbidden)
@@ -77,12 +74,16 @@ func (r *Reader) checkIncludes(includes []string) error {
 	return r.ch.checkIncludeReadable(r.ctx, nodes)
 }
 
+func (r *Reader) listReadGate(op string, includes []string) error {
+	if err := r.listGate(op); err != nil {
+		return err
+	}
+	return r.checkIncludes(includes)
+}
+
 // List returns the rows opts selects as GET /<entity> returns them.
 func (r *Reader) List(opts ListOptions) ([]map[string]any, error) {
-	if err := r.listGate("List"); err != nil {
-		return nil, err
-	}
-	if err := r.checkIncludes(opts.Includes); err != nil {
+	if err := r.listReadGate("List", opts.Includes); err != nil {
 		return nil, err
 	}
 	return r.ch.ListAll(r.ctx, opts)
@@ -90,10 +91,7 @@ func (r *Reader) List(opts ListOptions) ([]map[string]any, error) {
 
 // Count counts the rows List would return for opts, ignoring Limit and Offset.
 func (r *Reader) Count(opts ListOptions) (int, error) {
-	if err := r.listGate("Count"); err != nil {
-		return 0, err
-	}
-	if err := r.checkIncludes(opts.Includes); err != nil {
+	if err := r.listReadGate("Count", opts.Includes); err != nil {
 		return 0, err
 	}
 	return r.ch.CountAll(r.ctx, opts)
@@ -101,10 +99,7 @@ func (r *Reader) Count(opts ListOptions) (int, error) {
 
 // Exists reports whether Count would be above zero.
 func (r *Reader) Exists(opts ListOptions) (bool, error) {
-	if err := r.listGate("Exists"); err != nil {
-		return false, err
-	}
-	if err := r.checkIncludes(opts.Includes); err != nil {
+	if err := r.listReadGate("Exists", opts.Includes); err != nil {
 		return false, err
 	}
 	qb, err := r.ch.countSelect(r.ctx, "Exists", opts)

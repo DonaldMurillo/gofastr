@@ -2,7 +2,6 @@ package ui
 
 import (
 	"context"
-
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
@@ -73,10 +72,7 @@ func OneTimeCode(cfg OneTimeCodeConfig) render.HTML {
 	if name == "" {
 		name = "code"
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	return oneTimeCodeStyle.WrapHTML(headless.OneTimeCode(headless.OneTimeCodeProps{
 		Name:         name,
 		Digits:       cfg.Digits,
@@ -94,11 +90,11 @@ func OneTimeCode(cfg OneTimeCodeConfig) render.HTML {
 			"type", "name", "value", "autocomplete", "inputmode", "pattern",
 			"minlength", "maxlength", "spellcheck", "autocapitalize", "enterkeyhint",
 			"required", "disabled", "aria-invalid", "aria-describedby", "placeholder"),
-		Strings: StringsFor(ctx),
-	}, withRootClass(oneTimeCodeClasses, cfg.Class)))
+		Strings: stringsForReadOnly(ctx),
+	}, withRootClass(oneTimeCodeClasses.get(), cfg.Class)))
 }
 
-var oneTimeCodeStyle = registry.RegisterStyle("ui-onetimecode", oneTimeCodeCSS)
+var oneTimeCodeStyle = registry.LazyStyle{Name: "ui-onetimecode", CSS: oneTimeCodeCSS}
 
 func oneTimeCodeCSS(_ style.Theme) string {
 	return staticCSS("oneTimeCode.css") + style.TouchFloor("var(--text-base, 1rem)") + staticCSS("oneTimeCode_2.css") + style.TouchFloor("var(--text-lg, 1.125rem)") + staticCSS("oneTimeCode_3.css")

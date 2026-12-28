@@ -4,8 +4,6 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -110,8 +108,4 @@ func colpickMove(ctx context.Context, href, icon string, key i18n.Phrase, label 
 	return render.Tag(tag, attrs, Icon(icon, IconConfig{Size: "14"}))
 }
 
-var columnPickerStyle = registry.RegisterStyle("ui-column-picker", columnPickerCSS)
-
-func columnPickerCSS(_ style.Theme) string {
-	return staticCSS("columnPicker.css")
-}
+var columnPickerStyle = registerStaticCSS("ui-column-picker", "columnPicker.css")

@@ -3,14 +3,15 @@ package appgen
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/appspec"
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 )
 
 // addTestAppSpec is a minimal valid app spec with 2 entities and a module,
@@ -99,7 +100,6 @@ func TestAddOnlyOnGenerateApp(t *testing.T) {
 func TestAddChecksScreenInvalidation(t *testing.T) {
 	dir, bp := clitest.AddSetup(t, clitest.AddScreenBaseAppSpec("example.com/addtest"))
 	clitest.CovT_capStdout(t, func() { GenerateFromAppSpec(GenerateOptions{Spec: bp}) })
-
 	const register = "screens_register.go"
 	current := clitest.ReadFile(t, dir, register)
 	start := strings.Index(current, "func invalidateScreensOnWrite(")
@@ -109,8 +109,7 @@ func TestAddChecksScreenInvalidation(t *testing.T) {
 	}
 	legacy := strings.NewReplacer("\"net/http\"\n", "", "\"strings\"\n", "", "\"github.com/DonaldMurillo/gofastr/framework/ui\"\n", "").
 		Replace(current[:start] + current[end:])
-	clitest.WriteTestFile(t, filepath.Join(dir, register), legacy)
-
+	mustWriteFile(t, filepath.Join(dir, register), legacy)
 	for _, tc := range []struct {
 		name, body, file string
 		wantExit         int
@@ -132,7 +131,7 @@ func TestAddChecksScreenInvalidation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			frag := filepath.Join(dir, "fragment.yml")
-			clitest.WriteTestFile(t, frag, "screens:\n  - name: "+tc.name+"\n    route: /"+tc.name+"\n    title: Probe\n"+tc.body)
+			mustWriteFile(t, frag, "screens:\n  - name: "+tc.name+"\n    route: /"+tc.name+"\n    title: Probe\n"+tc.body)
 			var code int
 			out := clitest.CovT_capOutput(t, func() {
 				code = clitest.CovT_capExit(t, func() {
@@ -164,18 +163,11 @@ func TestOverwriteErrorNamesAddPath(t *testing.T) {
 	clitest.CovT_capStdout(t, func() { GenerateFromAppSpec(GenerateOptions{Spec: bp}) })
 	// Second plain generate (no --add, no --force) must refuse and name --add:
 	// the ✗ line goes to stderr, the hint lines to stdout.
-	var code int
-	out := clitest.CovT_capOutput(t, func() {
-		code = clitest.CovT_capExit(t, func() { GenerateFromAppSpec(GenerateOptions{Spec: bp}) })
-	})
+	code, out := capExitOut(t, func() { GenerateFromAppSpec(GenerateOptions{Spec: bp}) })
 	if code != 1 {
 		t.Fatalf("want exit 1 on conflict, got %d", code)
 	}
-	for _, want := range []string{"one-shot", "generate app <spec.yml> --add", "--force"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("conflict error missing %q:\n%s", want, out)
-		}
-	}
+	assertContains(t, out, "one-shot", "generate app <spec.yml> --add", "--force")
 }
 
 func TestGenerateRefusesOverwritingSettingsEndpoints(t *testing.T) {
@@ -194,17 +186,12 @@ func TestGenerateRefusesOverwritingSettingsEndpoints(t *testing.T) {
     path: "{id}/archive"
     handler: entities/posts_endpoints.go#ArchivePost
 `
-	clitest.WriteTestFile(t, filepath.Join(dir, "gofastr.settings.yml"), existing)
-	var code int
-	out := clitest.CovT_capOutput(t, func() {
-		code = clitest.CovT_capExit(t, func() { GenerateFromAppSpec(GenerateOptions{Spec: bp}) })
-	})
+	mustWriteFile(t, filepath.Join(dir, "gofastr.settings.yml"), existing)
+	code, out := capExitOut(t, func() { GenerateFromAppSpec(GenerateOptions{Spec: bp}) })
 	if code != 1 {
 		t.Fatalf("want exit 1 when the settings file holds other endpoints, got %d:\n%s", code, out)
 	}
-	if !strings.Contains(out, "gofastr.settings.yml (its endpoints section)") {
-		t.Errorf("conflict error does not name the endpoints section:\n%s", out)
-	}
+	assertContains(t, out, "gofastr.settings.yml (its endpoints section)")
 	if got := clitest.ReadFile(t, dir, "gofastr.settings.yml"); got != existing {
 		t.Errorf("settings file changed:\n%s", got)
 	}
@@ -274,12 +261,8 @@ func TestAddFragmentOrderContinuity(t *testing.T) {
 	// New entity file must exist with order 2 (base had 0,1).
 	commentsPath := filepath.Join(dir, "entities", "comments.go")
 	comments, err := os.ReadFile(commentsPath)
-	if err != nil {
-		t.Fatalf("comments.go not written: %v", err)
-	}
-	if !strings.Contains(string(comments), "registrar{order: 2") {
-		t.Errorf("comments.go missing order 2:\n%s", comments)
-	}
+	mustNoErr(t, err, "comments.go not written")
+	assertContains(t, string(comments), "registrar{order: 2")
 	// Existing files must be byte-identical.
 	if clitest.ReadFile(t, dir, "main.go") != mainBefore {
 		t.Error("main.go changed during --add")
@@ -314,9 +297,7 @@ func TestAddRedeclaredEntitySkipped(t *testing.T) {
 		t.Error("posts.go was overwritten during --add (should be skipped)")
 	}
 	// Output should mention skipping.
-	if !strings.Contains(out, "skipped") {
-		t.Errorf("expected skip mention in output:\n%s", out)
-	}
+	assertContains(t, out, "skipped")
 }
 
 // ---- Test 5: union compiles ----
@@ -349,9 +330,7 @@ func TestAddUnionPackRoundTrip(t *testing.T) {
 		GenerateFromAppSpec(GenerateOptions{Spec: frag, add: true})
 	})
 	got, err := PackReadEntities(dir)
-	if err != nil {
-		t.Fatalf("packReadEntities: %v", err)
-	}
+	mustNoErr(t, err, "packReadEntities")
 	want := []string{"posts", "tags", "comments"}
 	if len(got) != len(want) {
 		t.Fatalf("packed %d entities, want %d", len(got), len(want))
@@ -393,9 +372,7 @@ func TestAddDryRunJSONSkippedExisting(t *testing.T) {
 	plainJSON := clitest.CovT_capStdout(t, func() {
 		GenerateFromAppSpec(GenerateOptions{Spec: bp, dryRun: true, json: true, force: true})
 	})
-	if strings.Contains(plainJSON, "skipped_existing") {
-		t.Errorf("non-add JSON must not contain skipped_existing:\n%s", plainJSON)
-	}
+	assertNotContains(t, plainJSON, "skipped_existing")
 }
 
 // ---- Test 8: --add refuses the pre-0.15 aggregated entities layout ----
@@ -422,13 +399,9 @@ func RegisterAll(app *framework.App) {
 
 func TestAddRefusesLegacyLayout(t *testing.T) {
 	dir, _ := clitest.AddSetup(t, addTestAppSpec("example.com/addtest"))
-	if err := os.MkdirAll(filepath.Join(dir, "entities"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.MkdirAll(filepath.Join(dir, "entities"), 0o755))
 	regPath := filepath.Join(dir, "entities", "register.go")
-	if err := os.WriteFile(regPath, []byte(legacyRegisterGo), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	mustWriteFile(t, regPath, legacyRegisterGo)
 	frag := filepath.Join(dir, "fragment.yml")
 	os.WriteFile(frag, []byte(addFragmentAppSpec()), 0o644)
 	var code int
@@ -437,9 +410,8 @@ func TestAddRefusesLegacyLayout(t *testing.T) {
 			GenerateFromAppSpec(GenerateOptions{Spec: frag, add: true})
 		})
 	})
-	if strings.Contains(out, "gofastr pack") || strings.Contains(out, "--force") || !strings.Contains(out, "scratch") {
-		t.Errorf("diagnostic must preserve owned Go and offer scratch generation: %s", out)
-	}
+	assertNotContains(t, out, "gofastr pack", "--force")
+	assertContains(t, out, "scratch")
 	if code != 1 {
 		t.Fatalf("want exit 1 for --add into legacy layout, got %d", code)
 	}
@@ -470,9 +442,7 @@ func TestAddScreenFragmentWritesPerScreenFile(t *testing.T) {
 	})
 	// New standalone screen file written, continuing after the base's order 0.
 	contact := clitest.ReadFile(t, dir, "screen_contact.go")
-	if !strings.Contains(contact, "screenRegistrar{order: 1, fn: mountContactScreen}") {
-		t.Errorf("contact screen must continue order after the base (order 1):\n%s", contact)
-	}
+	assertContains(t, contact, "screenRegistrar{order: 1, fn: mountContactScreen}")
 	// Existing files byte-identical: additive never edits them.
 	if clitest.ReadFile(t, dir, "app.go") != appBefore {
 		t.Error("app.go changed during --add of a screen")
@@ -519,9 +489,7 @@ func TestAddEntityFragmentEmitsCrudScreenFile(t *testing.T) {
 	if !strings.Contains(reviewsCrud, `appUI.List("reviews")`) {
 		t.Errorf("screen_reviews_crud.go must render the reviews list through appUI:\n%s", reviewsCrud)
 	}
-	if !strings.Contains(reviewsCrud, "type ReviewsScreen struct") {
-		t.Errorf("screen_reviews_crud.go must define the ReviewsScreen:\n%s", reviewsCrud)
-	}
+	assertContains(t, reviewsCrud, "type ReviewsScreen struct")
 	if !clitest.FileExists(dir, "entities/reviews.go") {
 		t.Error("entities/reviews.go not written")
 	}
@@ -548,18 +516,12 @@ func TestAddEntityFragmentPreservesExtensionSeam(t *testing.T) {
 	clitest.CovT_capStdout(t, func() { GenerateFromAppSpec(GenerateOptions{Spec: bp}) })
 	extensionsPath := filepath.Join(dir, "extensions.go")
 	extensionsBefore := clitest.ReadFile(t, dir, "extensions.go") + "\n// app-owned hook\n"
-	if err := os.WriteFile(extensionsPath, []byte(extensionsBefore), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
+	mustWriteFile(t, extensionsPath, extensionsBefore)
 	fragment := filepath.Join(dir, "fragment.yml")
-	if err := os.WriteFile(fragment, []byte(addEntityWithScreenFragment()), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	mustWriteFile(t, fragment, addEntityWithScreenFragment())
 	clitest.CovT_capStdout(t, func() {
 		GenerateFromAppSpec(GenerateOptions{Spec: fragment, add: true})
 	})
-
 	if got := clitest.ReadFile(t, dir, "extensions.go"); got != extensionsBefore {
 		t.Fatal("--add rewrote the app-owned extensions.go seam")
 	}
@@ -637,9 +599,7 @@ func TestAddScreenOrderNoEntities(t *testing.T) {
 		GenerateFromAppSpec(GenerateOptions{Spec: frag, add: true})
 	})
 	contact := clitest.ReadFile(t, dir, "screen_contact.go")
-	if !strings.Contains(contact, "screenRegistrar{order: 1") {
-		t.Errorf("contact must continue after about's order 0 even with no entities:\n%s", contact)
-	}
+	assertContains(t, contact, "screenRegistrar{order: 1")
 }
 
 // ---- Test 14: seams + call sites are ALWAYS emitted (additive-ready) ----
@@ -683,9 +643,7 @@ func stripLine(t *testing.T, dir, rel, needle string) {
 	t.Helper()
 	path := filepath.Join(dir, rel)
 	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var kept []string
 	for _, line := range strings.Split(string(data), "\n") {
 		if strings.Contains(line, needle) {
@@ -693,9 +651,7 @@ func stripLine(t *testing.T, dir, rel, needle string) {
 		}
 		kept = append(kept, line)
 	}
-	if err := os.WriteFile(path, []byte(strings.Join(kept, "\n")), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(path, []byte(strings.Join(kept, "\n")), 0o644))
 }
 
 // A --add run warns when the base app no longer makes the call that mounts
@@ -718,9 +674,7 @@ func TestAddWarnsMissingWiringCall(t *testing.T) {
 			out := clitest.CovT_capStdout(t, func() {
 				GenerateFromAppSpec(GenerateOptions{Spec: frag, add: true})
 			})
-			if !strings.Contains(out, tc.warn) {
-				t.Errorf("expected a warn naming the missing %s call:\n%s", tc.warn, out)
-			}
+			assertContains(t, out, tc.warn)
 		})
 	}
 }
@@ -871,9 +825,7 @@ func TestAddEntityCaseVariantIsRedeclaration(t *testing.T) {
 		t.Error("entities/posts.go was rewritten by a case-variant redeclaration")
 	}
 	// It is reported as skipped, not silently dropped.
-	if !strings.Contains(out, "posts.go") || !strings.Contains(out, "skipped") {
-		t.Errorf("case-variant redeclaration should be reported skipped:\n%s", out)
-	}
+	assertContains(t, out, "posts.go", "skipped")
 	// The entities dir holds exactly one ENTITY .go file (posts.go); no
 	// second file for the case variant. (Can't assert on "Posts.go" directly:
 	// macOS's case-insensitive FS aliases it to posts.go.) register.go and
@@ -936,9 +888,8 @@ func TestAddRefusesAggregatedScreensLayout(t *testing.T) {
 			GenerateFromAppSpec(GenerateOptions{Spec: frag, add: true})
 		})
 	})
-	if strings.Contains(out, "gofastr pack") || strings.Contains(out, "--force") || !strings.Contains(out, "scratch") {
-		t.Errorf("diagnostic must preserve owned Go and offer scratch generation: %s", out)
-	}
+	assertNotContains(t, out, "gofastr pack", "--force")
+	assertContains(t, out, "scratch")
 	if code != 1 {
 		t.Fatalf("want exit 1 for --add into aggregated screens.go layout, got %d", code)
 	}
@@ -979,12 +930,9 @@ func TestAddEndpointIntoExistingHandlerFile(t *testing.T) {
 	if clitest.ReadFile(t, dir, "gofastr.settings.yml") != settingsBefore {
 		t.Fatal("the refused --add rewrote gofastr.settings.yml")
 	}
-
 	handlers := filepath.Join(dir, "entities", "posts_endpoints.go")
 	src := clitest.ReadFile(t, dir, "entities/posts_endpoints.go") + "\nfunc ArchivePost(ctx context.Context, in PublishPostInput) (*Posts, error) {\n\treturn nil, nil\n}\n"
-	if err := os.WriteFile(handlers, []byte(src), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustWriteFile(t, handlers, src)
 	out := clitest.CovT_capStdout(t, func() { GenerateFromAppSpec(GenerateOptions{Spec: frag, add: true, json: true}) })
 	if s := clitest.ReadFile(t, dir, "gofastr.settings.yml"); !strings.Contains(s, `name: "archive_post"`) || !strings.Contains(s, `name: "publish_post"`) {
 		t.Fatalf("settings after --add:\n%s", s)
@@ -1054,7 +1002,6 @@ func TestAddScreenIntoExistingCrudFileRefused(t *testing.T) {
 	os.WriteFile(frag, []byte(addCrudScreensFragment()), 0o644)
 	clitest.CovT_capStdout(t, func() { GenerateFromAppSpec(GenerateOptions{Spec: frag, add: true}) })
 	before := clitest.ReadFile(t, dir, "screen_comments_crud.go")
-
 	second := filepath.Join(dir, "second.yml")
 	os.WriteFile(second, []byte(`screens:
   - name: recent_comments
@@ -1142,7 +1089,7 @@ func TestAddRefusesUnreadableExposure(t *testing.T) {
 	if patched == posts {
 		t.Fatal("posts.go has no Fields: to patch")
 	}
-	clitest.WriteTestFile(t, filepath.Join(dir, "entities", "posts.go"), patched)
+	mustWriteFile(t, filepath.Join(dir, "entities", "posts.go"), patched)
 	frag := filepath.Join(dir, "fragment.yml")
 	os.WriteFile(frag, []byte(addFragmentAppSpec()), 0o644)
 	var code int
@@ -1156,5 +1103,292 @@ func TestAddRefusesUnreadableExposure(t *testing.T) {
 	}
 	if clitest.FileExists(dir, "entities/comments.go") {
 		t.Error("comments.go written after --add dropped an unreadable existing entity")
+	}
+}
+
+const addMountsBase = `app:
+  name: Mounts
+  module: example.com/addtest
+  api_prefix: v1
+  locale_prefixes: true
+  llm_md: true
+  pwa:
+    enabled: true
+  db:
+    driver: sqlite
+    url: file:test.db
+  auth:
+    enabled: true
+    dev_mode: true
+    base_path: /account
+  admin:
+    enabled: true
+    path: /backoffice
+    seed_email: admin@example.com
+    seed_password: secret123
+entities:
+  - name: posts
+    fields:
+      - name: title
+        type: string
+        required: true
+screens:
+  - name: about
+    route: /about
+    title: About
+`
+
+func TestAddRefusesProjectMountRoutes(t *testing.T) {
+	dir, bp := clitest.AddSetup(t, addMountsBase)
+	clitest.CovT_capStdout(t, func() { GenerateFromAppSpec(GenerateOptions{Spec: bp}) })
+	frag := filepath.Join(dir, "fragment.yml")
+	add := func(route string) (int, string) {
+		t.Helper()
+		mustWriteFile(t, frag, "screens:\n  - name: probe\n    route: "+route+"\n    title: Probe\n")
+		code, out := capExitOut(t, func() { GenerateFromAppSpec(GenerateOptions{Spec: frag, add: true}) })
+		return code, out
+	}
+	for _, tc := range []struct{ route, want string }{
+		{"/backoffice", "admin back-office"},
+		{"/backoffice/e/posts", "admin back-office"},
+		{"/manifest.webmanifest", "PWA manifest"},
+		{"/service-worker.js", "PWA service worker"},
+		{"/llm-pages.md", "llm.md page index"},
+		{"/guide/llm.md", "llm.md document"},
+		{"/account/me", "auth battery"},
+		{"/v1/posts", "CRUD API"},
+	} {
+		code, out := add(tc.route)
+		if code != 1 {
+			t.Errorf("route %s: want exit 1, got %d\n%s", tc.route, code, out)
+			continue
+		}
+		assertContains(t, out, tc.want)
+		if clitest.FileExists(dir, "screen_probe.go") {
+			t.Fatalf("route %s: screen_probe.go written despite the refusal", tc.route)
+		}
+	}
+	if code, out := add("/admin"); code != -1 || !clitest.FileExists(dir, "screen_probe.go") {
+		t.Fatalf("/admin is free when admin sits at /backoffice; got exit %d:\n%s", code, out)
+	}
+}
+
+func TestAddWarnsLocaleShapedRoute(t *testing.T) {
+	dir, bp := clitest.AddSetup(t, addMountsBase)
+	clitest.CovT_capStdout(t, func() { GenerateFromAppSpec(GenerateOptions{Spec: bp}) })
+	frag := filepath.Join(dir, "fragment.yml")
+	mustWriteFile(t, frag, "screens:\n  - name: spanish\n    route: /es/hola\n    title: Hola\n")
+	out := clitest.CovT_capStdout(t, func() { GenerateFromAppSpec(GenerateOptions{Spec: frag, add: true}) })
+	assertContains(t, out, `"/es/hola" starts with "es"`)
+	assertNotContains(t, out, "app.api_prefix", "app.admin.path")
+}
+
+const starterWithMount = `package main
+import "github.com/DonaldMurillo/gofastr/framework/uihost"
+func main() {
+	site.Register("/", &HomeScreen{}, nil)
+	// An owner-edit: preserve the bytes and placement of this comment.
+	fwApp.Mount(uihost.New(site))
+}
+`
+
+func starterScreenTestDir(t *testing.T, main string) string {
+	t.Helper()
+	dir := clitest.ScaffoldEmptyDir(t)
+	clitest.WriteFileAll(t, filepath.Join(dir, "main.go"), main)
+	clitest.WriteFileAll(t, filepath.Join(dir, "screens.go"), "package main\n\ntype HomeScreen struct{}\n")
+	return dir
+}
+
+func runStarterScreen(t *testing.T, args ...string) (int, string) {
+	t.Helper()
+	var out string
+	status := clitest.CovT_capExit(t, func() {
+		out = clitest.CovT_capStdout(t, func() { GenerateScaffoldScreen(args) })
+	})
+	return status, out
+}
+
+func TestStarterScreenGeneration(t *testing.T) {
+	dir := starterScreenTestDir(t, starterWithMount)
+	status, out := runStarterScreen(t, "about", "--dry-run", "--json")
+	var dry struct{ Updated []string }
+	if err := json.Unmarshal([]byte(out), &dry); status != -1 || err != nil || strings.Join(dry.Updated, "") != "main.go" {
+		t.Fatalf("dry-run result: exit %d, err %v, output %s", status, err, out)
+	}
+	if clitest.FileExists(dir, starterScreenLock) || clitest.FileExists(dir, "screen_about.go") || clitest.ReadFile(t, dir, "main.go") != starterWithMount {
+		t.Fatal("dry run changed files")
+	}
+	if status, output := runStarterScreen(t, "about"); status != -1 {
+		t.Fatalf("generate: exit %d, output %s", status, output)
+	}
+	want := strings.Replace(starterWithMount, "\tfwApp.Mount(", "\tsite.Register(\"/about\", &AboutScreen{}, nil)\n\tfwApp.Mount(", 1)
+	if got := clitest.ReadFile(t, dir, "main.go"); got != want {
+		t.Fatalf("main.go changed beyond the inserted registration:\n%s", got)
+	}
+	got := clitest.ReadFile(t, dir, "screen_about.go")
+	assertContains(t, got, "type AboutScreen")
+	assertNotContains(t, got, "screenRegistrars")
+}
+
+func TestStarterScreenRefusesCollisions(t *testing.T) {
+	for _, name := range []string{"route", "file", "type"} {
+		t.Run(name, func(t *testing.T) {
+			main := starterWithMount
+			if name == "route" {
+				main = strings.Replace(main, `Register("/"`, `Register("/about"`, 1)
+			}
+			dir := starterScreenTestDir(t, main)
+			switch name {
+			case "file":
+				clitest.WriteFileAll(t, filepath.Join(dir, "screen_about.go"), "package main\n// Owner edits\n")
+			case "type":
+				clitest.WriteFileAll(t, filepath.Join(dir, "existing.go"), "package main\ntype AboutScreen struct{}\n")
+			}
+			if status, _ := runStarterScreen(t, "about"); status != 1 {
+				t.Fatalf("expected conflict; exit %d", status)
+			}
+			if clitest.ReadFile(t, dir, "main.go") != main {
+				t.Fatal("conflict altered main.go")
+			}
+			assertStarterCollisionFile(t, dir, name == "file")
+		})
+	}
+}
+
+func assertStarterCollisionFile(t *testing.T, dir string, existed bool) {
+	t.Helper()
+	if existed {
+		if clitest.ReadFile(t, dir, "screen_about.go") != "package main\n// Owner edits\n" {
+			t.Fatal("conflict replaced owned screen")
+		}
+	} else if clitest.FileExists(dir, "screen_about.go") {
+		t.Fatal("conflict left a new screen file")
+	}
+}
+
+func TestStarterScreenUnknownMountStillScaffolds(t *testing.T) {
+	main := strings.Replace(starterWithMount, "uihost.New(site)", "uihost.New(customSite)", 1)
+	dir := starterScreenTestDir(t, main)
+	if status, _ := runStarterScreen(t, "about", "--json"); status != -1 {
+		t.Fatalf("exit %d", status)
+	}
+	if !clitest.FileExists(dir, "screen_about.go") || clitest.ReadFile(t, dir, "main.go") != main {
+		t.Fatal("custom mount must receive the new file without altering main.go")
+	}
+}
+
+func TestStarterScreenPreservesLayoutGuard(t *testing.T) {
+	dir := starterScreenTestDir(t, starterWithMount)
+	if status, output := runStarterScreen(t, "about"); status != -1 {
+		t.Fatalf("generate screen: %d %s", status, output)
+	}
+	frag := filepath.Join(dir, "fragment.yml")
+	clitest.WriteFileAll(t, frag, addScreenFragment())
+	for _, tc := range []struct {
+		name string
+		run  func()
+	}{
+		{"entity", func() { GenerateScaffoldEntity([]string{"invoices", "--json"}) }},
+		{"app --add", func() { GenerateFromAppSpec(GenerateOptions{Spec: frag, add: true, json: true}) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if status := clitest.CovT_capExit(t, tc.run); status != 1 {
+				t.Fatalf("expected init layout refusal, got %d", status)
+			}
+			if clitest.FileExists(dir, "entities/invoices.go") || clitest.FileExists(dir, "entities/register.go") || clitest.FileExists(dir, "screen_contact.go") {
+				t.Fatal("unsupported generator wrote files")
+			}
+		})
+	}
+}
+
+func TestStarterScreenRequiresManualRegistrationForNonliteralRoute(t *testing.T) {
+	main := strings.Replace(starterWithMount, "func main() {", "const existing = \"/about\"\nfunc main() {", 1)
+	main = strings.Replace(main, `Register("/"`, `Register(existing`, 1)
+	dir := starterScreenTestDir(t, main)
+	status, output := runStarterScreen(t, "about", "--json")
+	if status != -1 || !strings.Contains(output, "manual_registration") {
+		t.Fatalf("expected a manual registration warning, got %d %s", status, output)
+	}
+	if !clitest.FileExists(dir, "screen_about.go") || clitest.ReadFile(t, dir, "main.go") != main {
+		t.Fatal("must scaffold without shadowing the existing route")
+	}
+}
+
+func TestStarterScreenRequiresManualRegistrationForRegisterScreen(t *testing.T) {
+	main := strings.Replace(starterWithMount, `site.Register("/", &HomeScreen{}, nil)`, `site.RegisterScreen(&app.Screen{Path: "/about", Component: &HomeScreen{}}, nil)`, 1)
+	dir := starterScreenTestDir(t, main)
+	status, output := runStarterScreen(t, "about", "--json")
+	var result struct {
+		Manual  string   `json:"manual_registration"`
+		Updated []string `json:"updated"`
+	}
+	err := json.Unmarshal([]byte(output), &result)
+	if status != -1 || err != nil || result.Manual != `site.Register("/about", &AboutScreen{}, nil)` || len(result.Updated) != 0 {
+		t.Fatalf("expected manual wiring without updates, got %d %s (%v)", status, output, err)
+	}
+	if !clitest.FileExists(dir, "screen_about.go") || clitest.ReadFile(t, dir, "main.go") != main {
+		t.Fatal("scaffolding changed an existing RegisterScreen route")
+	}
+}
+
+func TestStarterScreenRollsBackWhenMainChanges(t *testing.T) {
+	dir := starterScreenTestDir(t, starterWithMount)
+	root, err := os.OpenRoot(dir)
+	mustNoErr(t, err)
+	defer root.Close()
+	bp := appspec.AppSpec{Screens: []appspec.AppSpecScreen{{Name: "about", Route: "/about", Type: "page"}}}
+	plan, err := planStarterScreen(root, dir, bp)
+	if err != nil || plan.mainAfter == nil {
+		t.Fatalf("plan not ready: %v", err)
+	}
+	want := starterWithMount + "\n// An intervening edit.\n"
+	clitest.WriteFileAll(t, filepath.Join(dir, "main.go"), want)
+	assertErrContains(t, writeStarterScreen(root, ".", plan), "stale plan", "changed while generating")
+	if clitest.ReadFile(t, dir, "main.go") != want || clitest.FileExists(dir, "screen_about.go") {
+		t.Fatal("failed generation did not roll back cleanly")
+	}
+}
+
+func TestStarterScreenLockPreventsOverlappingWrites(t *testing.T) {
+	switch runtime.GOOS {
+	case "darwin", "linux", "freebsd", "netbsd", "openbsd", "dragonfly", "windows":
+	default:
+		t.Skip("filelock has no backend on this OS")
+	}
+	dir := starterScreenTestDir(t, starterWithMount)
+	root, err := os.OpenRoot(dir)
+	mustNoErr(t, err)
+	defer root.Close()
+	lock, err := lockStarterScreens(root, ".")
+	mustNoErr(t, err)
+	defer lock.Close()
+	if status, _ := runStarterScreen(t, "about"); status != 1 {
+		t.Fatalf("overlapping generator was not refused: %d", status)
+	}
+	if clitest.FileExists(dir, "screen_about.go") || clitest.ReadFile(t, dir, "main.go") != starterWithMount {
+		t.Fatal("overlapping generator wrote source files")
+	}
+	mustNoErr(t, lock.Close())
+	for _, name := range []string{"about", "contact"} {
+		if status, output := runStarterScreen(t, name); status != -1 {
+			t.Fatalf("retry failed: %d %s", status, output)
+		}
+		if !clitest.FileExists(dir, "screen_"+name+".go") {
+			t.Fatalf("missing screen file for %s", name)
+		}
+	}
+	assertContains(t, clitest.ReadFile(t, dir, "main.go"), `Register("/about"`, `Register("/contact"`)
+}
+
+func TestStarterScreenDryRunRefusesReadOnlyMain(t *testing.T) {
+	dir := starterScreenTestDir(t, starterWithMount)
+	mustNoErr(t, os.Chmod(filepath.Join(dir, "main.go"), 0o444))
+	if status, _ := runStarterScreen(t, "about", "--dry-run"); status != 1 {
+		t.Fatalf("dry run accepted a read-only registration target: %d", status)
+	}
+	if clitest.FileExists(dir, starterScreenLock) || clitest.FileExists(dir, "screen_about.go") {
+		t.Fatal("dry run wrote files")
 	}
 }

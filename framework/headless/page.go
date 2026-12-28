@@ -35,23 +35,16 @@ type PageHeaderProps struct {
 // PageHeader renders a plain <header> that claims no role.
 func PageHeader(p PageHeaderProps, s Classes) render.HTML {
 	b := p.Parts.Box(s)
-	if p.Title == "" {
-		panic("headless: PageHeader requires Title — a header that names nothing is padding above the content")
-	}
+	requireNonEmpty("PageHeader", "Title", p.Title, "a header that names nothing is padding above the content")
 	textOwn, partOwn := Internal(nil), html.Attrs(nil)
 	if p.Badge != "" {
 		textOwn, partOwn = nil, Internal(nil)
 	}
 	kids := make([]render.HTML, 0, 3)
 	if p.Eyebrow != "" {
-		kids = append(kids, b.El("p", PartPageEyebrow,
-			Merge(Attrs(map[string]string{"aria-hidden": "true"}), partOwn), render.Text(p.Eyebrow)))
+		kids = append(kids, b.El("p", PartPageEyebrow, Merge(kv("aria-hidden", "true"), partOwn), render.Text(p.Eyebrow)))
 	}
-	level := p.Level
-	if level < 1 || level > 6 {
-		level = 1
-	}
-	title := b.El(headingTag(level), PartTitle, partOwn, render.Text(p.Title))
+	title := b.El(headingTagDefault(p.Level, 1), PartTitle, partOwn, render.Text(p.Title))
 	if p.Badge != "" {
 		title = b.El("div", PartPageTitleRow, nil, title, p.Badge)
 	}
@@ -59,46 +52,11 @@ func PageHeader(p PageHeaderProps, s Classes) render.HTML {
 	if p.Subtitle != "" {
 		kids = append(kids, b.El("p", PartPageSubtitle, partOwn, render.Text(p.Subtitle)))
 	}
-	text := b.El("div", PartPageText, textOwn, kids...)
-
-	out := []render.HTML{text}
+	out := []render.HTML{b.El("div", PartPageText, textOwn, kids...)}
 	if p.Actions != "" {
 		out = append(out, b.El("div", PartPageActions, nil, p.Actions))
 	}
-	return b.El("header", PartRoot,
-		Merge(Safe(p.ExtraAttrs, "role"), Attrs(map[string]string{"id": p.ID})),
-		out...)
-}
-
-func registerSpec_page_1() {
-	registerBuiltin(Spec{
-		Name: "PageHeader",
-		WithParts: func(s Classes, parts Parts) render.HTML {
-			return PageHeader(PageHeaderProps{Title: "Apps", Badge: Badge(BadgeProps{Label: "Ready"}, nil), Parts: parts}, s)
-		},
-		Anatomy: []Part{PartRoot, PartPageEyebrow, PartTitle, PartPageTitleRow, PartPageSubtitle, PartPageText, PartPageActions},
-		Cases: func(k Kit) []Case {
-			s := k.Classes
-			return []Case{{
-				Name: "page top",
-				Why:  "the title is the page's h1 and the actions beside it are the page's own — a reader who lands mid-scroll jumps here to learn where they are",
-				HTML: PageHeader(PageHeaderProps{Title: "Apps", Subtitle: "Eleven apps across three workers.",
-					Actions: Button(ButtonProps{Label: "New app", Variant: "primary"}, k.For("Button"))}, s),
-			}, {
-				Name: "status beside the title",
-				Why:  "a badge is the page's state, not part of its name: it rides beside the heading where the eye lands, and the screen reader hears the title alone",
-				HTML: PageHeader(PageHeaderProps{Title: "Billing", Badge: Badge(BadgeProps{Label: "On track"}, k.For("Badge"))}, s),
-			}, {
-				Name: "eyebrow",
-				Why:  "a kicker above the title is hidden from the tree: it repeats what the title or the navigation already says, and hearing the page's name twice is the alternative",
-				HTML: PageHeader(PageHeaderProps{Eyebrow: "Customers", Title: "Northwind Traders"}, s),
-			}, {
-				Name: "deeper in the outline",
-				Why:  "a header for a sub-page inside a page claims level 2 rather than a second h1 — the outline is how a screen reader user moves, and two h1s on one page is a hole in it",
-				HTML: PageHeader(PageHeaderProps{Title: "Deployment history", Level: 2}, s),
-			}}
-		},
-	})
+	return b.El("header", PartRoot, rootAttrs(p.ExtraAttrs, p.ID, "role"), out...)
 }
 
 // EmptyState parts.
@@ -125,28 +83,16 @@ type EmptyStateProps struct {
 // "<ID>-title" with an ID, through an aria-label of Title without one.
 func EmptyState(p EmptyStateProps, s Classes) render.HTML {
 	b := p.Parts.Box(s)
-	if p.Title == "" {
-		panic("headless: EmptyState requires Title — the title is also the region's name, and an unnamed region is a hole with a border")
-	}
-
-	level := p.Level
-	if level < 1 || level > 6 {
-		level = 3
-	}
+	requireNonEmpty("EmptyState", "Title", p.Title, "the title is also the region's name, and an unnamed region is a hole with a border")
 	titleAttrs := Internal(nil)
-	own := Merge(Safe(p.ExtraAttrs, "role", "aria-label", "aria-labelledby"), Attrs(map[string]string{
-		"id": p.ID,
-	}))
-	own["role"] = "region"
+	own := putKV(rootAttrs(p.ExtraAttrs, p.ID, "role", "aria-label", "aria-labelledby"), "role", "region")
 	if p.ID != "" {
-		titleAttrs = Internal(Attrs(map[string]string{"id": p.ID + "-title"}))
+		titleAttrs = internalKV("id", p.ID+"-title")
 		own["aria-labelledby"] = p.ID + "-title"
 	} else {
 		own["aria-label"] = p.Title
 	}
-	kids := []render.HTML{
-		b.El(headingTag(level), PartEmptyTitle, titleAttrs, render.Text(p.Title)),
-	}
+	kids := []render.HTML{b.El(headingTagDefault(p.Level, 3), PartEmptyTitle, titleAttrs, render.Text(p.Title))}
 	if p.Description != "" {
 		kids = append(kids, b.El("p", PartEmptyDesc, Internal(nil), render.Text(p.Description)))
 	}
@@ -154,31 +100,6 @@ func EmptyState(p EmptyStateProps, s Classes) render.HTML {
 		kids = append(kids, b.El("div", PartEmptyAct, nil, p.Action))
 	}
 	return b.El("div", PartRoot, own, kids...)
-}
-
-func registerSpec_page_2() {
-	registerBuiltin(Spec{
-		Name: "EmptyState",
-		WithParts: func(s Classes, parts Parts) render.HTML {
-			return EmptyState(EmptyStateProps{Title: "No apps", Parts: parts}, s)
-		},
-		Anatomy: []Part{PartRoot, PartEmptyTitle, PartEmptyDesc, PartEmptyAct},
-		Cases: func(k Kit) []Case {
-			s := k.Classes
-			return []Case{{
-				Name: "nothing here yet",
-				Why:  "the region is named by its own heading, so a reader who lands on it is told what is absent and offered the way out — a dead end with no action is a page the back button owns",
-				HTML: EmptyState(EmptyStateProps{Title: "No apps yet",
-					Description: "Deploy your first app and it will appear here.",
-					Action:      Button(ButtonProps{Label: "New app", Variant: "primary"}, k.For("Button"))}, s),
-			}, {
-				Name: "an empty result",
-				Why:  "a search that matched nothing names the absence after itself; with no explicit ID the name is an aria-label, so two panels that share a title share no id",
-				HTML: EmptyState(EmptyStateProps{Title: "No apps match", Level: 2,
-					Description: "Clear a filter or try another name."}, s),
-			}}
-		},
-	})
 }
 
 // StatCard parts.
@@ -207,12 +128,8 @@ type StatCardProps struct {
 // Validate checks p's required Label, Value, and Direction with the same rules
 // as [StatCard].
 func (p StatCardProps) Validate() {
-	if p.Label == "" {
-		panic("headless: StatCard requires Label — a value with no label is a number the reader has to guess at")
-	}
-	if p.Value == "" {
-		panic("headless: StatCard requires Value — a label with no value is a box with a caption")
-	}
+	requireNonEmpty("StatCard", "Label", p.Label, "a value with no label is a number the reader has to guess at")
+	requireNonEmpty("StatCard", "Value", p.Value, "a label with no value is a box with a caption")
 	switch p.Direction {
 	case "", "up", "down", "flat":
 	default:
@@ -224,12 +141,9 @@ func (p StatCardProps) Validate() {
 func StatCard(p StatCardProps, s Classes) render.HTML {
 	b := p.Parts.Box(s)
 	p.Validate()
-	trendAttrs := Attrs(nil)
+	trendAttrs := html.Attrs{}
 	if p.Trend != "" && p.Direction != "" {
-		trendAttrs["data-direction"] = p.Direction
-		if cls := s.Variant(PartStatTrend, p.Direction); cls != "" {
-			trendAttrs["class"] = cls
-		}
+		putKV(trendAttrs, "data-direction", p.Direction, "class", s.Variant(PartStatTrend, p.Direction))
 	}
 	label := render.Text(p.Label)
 	if p.Href != "" {
@@ -246,8 +160,7 @@ func StatCard(p StatCardProps, s Classes) render.HTML {
 		if p.Icon != "" {
 			head = append(head, b.El("span", PartIcon, html.Attrs{"aria-hidden": "true"}, p.Icon))
 		}
-		head = append(head, labelEl, p.Action)
-		kids = append(kids, b.El("div", PartHeader, nil, head...))
+		kids = append(kids, b.El("div", PartHeader, nil, append(head, labelEl, p.Action)...))
 	} else {
 		kids = append(kids, labelEl)
 	}
@@ -255,37 +168,7 @@ func StatCard(p StatCardProps, s Classes) render.HTML {
 	if p.Trend != "" {
 		kids = append(kids, b.El("p", PartStatTrend, Internal(trendAttrs), render.Text(p.Trend)))
 	}
-	return b.El("div", PartRoot,
-		Merge(Safe(p.ExtraAttrs), Attrs(map[string]string{"id": p.ID})), kids...)
-}
-
-func registerSpec_page_3() {
-	registerBuiltin(Spec{
-		Name: "StatCard",
-		WithParts: func(s Classes, parts Parts) render.HTML {
-			return StatCard(StatCardProps{Label: "Builds", Value: "12", Parts: parts}, s)
-		},
-		Anatomy: []Part{PartRoot, PartHeader, PartIcon, PartLabel, PartStatLink, PartStatValue, PartStatTrend},
-		Cases: func(k Kit) []Case {
-			s := k.Classes
-			return []Case{{
-				Name: "with a trend",
-				Why:  "label before value, and the trend's direction carried by its own words — the colour the class map paints from Direction is emphasis, never the only carrier",
-				HTML: StatCard(StatCardProps{Label: "Active users", Value: "12,483",
-					Trend: "+12% vs. last week", Direction: "up"}, s),
-			}, {
-				Name: "the number alone",
-				Why:  "a card with no trend renders without one, and the label still arrives before the value it names",
-				HTML: StatCard(StatCardProps{Label: "Queued builds", Value: "2"}, s),
-			}, {
-				Name: "linked, with an icon and an action",
-				Why:  "the label links to what it counts, the icon is hidden from assistive technology, and the action sits in the head outside the link so no interactive element nests in another",
-				HTML: StatCard(StatCardProps{Label: "Invoices", Value: "75", Href: "/admin/entities/invoices",
-					Icon:   SpecimenGlyph,
-					Action: Button(ButtonProps{Label: "New", Variant: "secondary"}, k.For("Button"))}, s),
-			}}
-		},
-	})
+	return b.El("div", PartRoot, rootAttrs(p.ExtraAttrs, p.ID), kids...)
 }
 
 // DetailList parts.
@@ -319,39 +202,85 @@ func DetailList(p DetailListProps, s Classes) render.HTML {
 	}
 	rows := make([]render.HTML, 0, len(p.Rows))
 	for _, r := range p.Rows {
-		if r.Label == "" {
-			panic("headless: DetailRow requires Label — a value with no term is a fact nobody can look up")
-		}
-		if r.Value == "" {
-			panic("headless: DetailRow requires Value — render the empty-value dash for a missing value, so the absence is deliberate")
-		}
+		requireNonEmpty("DetailRow", "Label", r.Label, "a value with no term is a fact nobody can look up")
+		requireNonEmpty("DetailRow", "Value", string(r.Value), "render the empty-value dash for a missing value, so the absence is deliberate")
 		rows = append(rows, b.El("div", PartDetailRow, internalIf(ownedSlot(r.Value), nil),
 			b.El("dt", PartDetailTerm, Internal(nil), render.Text(r.Label)),
 			b.El("dd", PartDetailValue, nil, r.Value),
 		))
 	}
-	return b.El("dl", PartRoot,
-		Merge(Safe(p.ExtraAttrs), Attrs(map[string]string{"id": p.ID})), rows...)
+	return b.El("dl", PartRoot, rootAttrs(p.ExtraAttrs, p.ID), rows...)
 }
 
-func registerSpec_page_4() {
+func registerSpec_page_1() {
 	registerBuiltin(Spec{
-		Name: "DetailList",
+		Name:    "PageHeader",
+		Anatomy: []Part{PartRoot, PartPageEyebrow, PartTitle, PartPageTitleRow, PartPageSubtitle, PartPageText, PartPageActions},
+		WithParts: func(s Classes, parts Parts) render.HTML {
+			return PageHeader(PageHeaderProps{Title: "Apps", Badge: Badge(BadgeProps{Label: "Ready"}, nil), Parts: parts}, s)
+		},
+		Cases: func(k Kit) []Case {
+			s := k.Classes
+			return []Case{
+				specCase("page top", "the title is the page's h1 and the actions beside it are the page's own — a reader who lands mid-scroll jumps here to learn where they are",
+					PageHeader(PageHeaderProps{Title: "Apps", Subtitle: "Eleven apps across three workers.", Actions: Button(ButtonProps{Label: "New app", Variant: "primary"}, k.For("Button"))}, s)),
+				specCase("status beside the title", "a badge is the page's state, not part of its name: it rides beside the heading where the eye lands, and the screen reader hears the title alone",
+					PageHeader(PageHeaderProps{Title: "Billing", Badge: Badge(BadgeProps{Label: "On track"}, k.For("Badge"))}, s)),
+				specCase("eyebrow", "a kicker above the title is hidden from the tree: it repeats what the title or the navigation already says, and hearing the page's name twice is the alternative",
+					PageHeader(PageHeaderProps{Eyebrow: "Customers", Title: "Northwind Traders"}, s)),
+				specCase("deeper in the outline", "a header for a sub-page inside a page claims level 2 rather than a second h1 — the outline is how a screen reader user moves, and two h1s on one page is a hole in it",
+					PageHeader(PageHeaderProps{Title: "Deployment history", Level: 2}, s)),
+			}
+		},
+	})
+	registerBuiltin(Spec{
+		Name:    "EmptyState",
+		Anatomy: []Part{PartRoot, PartEmptyTitle, PartEmptyDesc, PartEmptyAct},
+		WithParts: func(s Classes, parts Parts) render.HTML {
+			return EmptyState(EmptyStateProps{Title: "No apps", Parts: parts}, s)
+		},
+		Cases: func(k Kit) []Case {
+			s := k.Classes
+			return []Case{
+				specCase("nothing here yet", "the region is named by its own heading, so a reader who lands on it is told what is absent and offered the way out — a dead end with no action is a page the back button owns",
+					EmptyState(EmptyStateProps{Title: "No apps yet", Description: "Deploy your first app and it will appear here.", Action: Button(ButtonProps{Label: "New app", Variant: "primary"}, k.For("Button"))}, s)),
+				specCase("an empty result", "a search that matched nothing names the absence after itself; with no explicit ID the name is an aria-label, so two panels that share a title share no id",
+					EmptyState(EmptyStateProps{Title: "No apps match", Level: 2, Description: "Clear a filter or try another name."}, s)),
+			}
+		},
+	})
+	registerBuiltin(Spec{
+		Name:    "StatCard",
+		Anatomy: []Part{PartRoot, PartHeader, PartIcon, PartLabel, PartStatLink, PartStatValue, PartStatTrend},
+		WithParts: func(s Classes, parts Parts) render.HTML {
+			return StatCard(StatCardProps{Label: "Builds", Value: "12", Parts: parts}, s)
+		},
+		Cases: func(k Kit) []Case {
+			s := k.Classes
+			return []Case{
+				specCase("with a trend", "label before value, and the trend's direction carried by its own words — the colour the class map paints from Direction is emphasis, never the only carrier",
+					StatCard(StatCardProps{Label: "Active users", Value: "12,483", Trend: "+12% vs. last week", Direction: "up"}, s)),
+				specCase("the number alone", "a card with no trend renders without one, and the label still arrives before the value it names",
+					StatCard(StatCardProps{Label: "Queued builds", Value: "2"}, s)),
+				specCase("linked, with an icon and an action", "the label links to what it counts, the icon is hidden from assistive technology, and the action sits in the head outside the link so no interactive element nests in another",
+					StatCard(StatCardProps{Label: "Invoices", Value: "75", Href: "/admin/entities/invoices", Icon: SpecimenGlyph, Action: Button(ButtonProps{Label: "New", Variant: "secondary"}, k.For("Button"))}, s)),
+			}
+		},
+	})
+	registerBuiltin(Spec{
+		Name:    "DetailList",
+		Anatomy: []Part{PartRoot, PartDetailRow, PartDetailTerm, PartDetailValue},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return DetailList(DetailListProps{Rows: []DetailRow{{Label: "Name", Value: render.Text("blog")}}, Parts: parts}, s)
 		},
-		Anatomy: []Part{PartRoot, PartDetailRow, PartDetailTerm, PartDetailValue},
 		Cases: func(k Kit) []Case {
-			s := k.Classes
-			return []Case{{
-				Name: "a record",
-				Why:  "a dt and the dd after it are one pair to assistive technology in a way a grid of divs never is, and the pair survives every restyling because the relationship is the element",
-				HTML: DetailList(DetailListProps{Rows: []DetailRow{
+			return []Case{specCase("a record",
+				"a dt and the dd after it are one pair to assistive technology in a way a grid of divs never is, and the pair survives every restyling because the relationship is the element",
+				DetailList(DetailListProps{Rows: []DetailRow{
 					{Label: "Name", Value: render.Text("blog")},
 					{Label: "Status", Value: Badge(BadgeProps{Label: "running"}, k.For("Badge"))},
 					{Label: "Restarts", Value: render.Text("263")},
-				}}, s),
-			}}
+				}}, k.Classes))}
 		},
 	})
 }

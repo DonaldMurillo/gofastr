@@ -13,33 +13,29 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/db"
 )
 
-// placeholder also matches names, quoted text and comments whole, so that no $1 is found in them.
 var placeholder = regexp.MustCompile(`\$(\d+)|[A-Za-z_][\w$]*|'[^']*'|"[^"]*"|--[^\n]*|(?s:/\*.*?\*/|\$([A-Za-z_]\w*)?\$.*?\$([A-Za-z_]\w*)?\$)`)
 
 func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }
 
-// opens returns stmt's result columns and the tables it opens, both as the
-// database names them. It runs nothing and refuses all but one SELECT.
 func (c *checker) opens(stmt string) (columns, tables []string, err error) {
 	tx, err := c.app.db.BeginTx(c.ctx, &sql.TxOptions{ReadOnly: c.postgres})
 	if err != nil {
 		return nil, nil, err
 	}
-	defer func() { err = errors.Join(err, ignoreDone(tx.Rollback())) }()
-	args := make([]any, 0, 4)
-	for _, m := range placeholder.FindAllStringSubmatch(stmt, -1) {
-		if m[1] == "" {
-			continue
+	defer func() {
+		if rerr := tx.Rollback(); rerr != nil && !errors.Is(rerr, sql.ErrTxDone) {
+			err = errors.Join(err, rerr)
 		}
-		n, err := strconv.Atoi(m[1])
-		if err != nil || n > 100 {
-			return nil, nil, fmt.Errorf("the placeholder %s is out of range", m[0])
-		}
-		for len(args) < n {
-			args = append(args, nil)
-		}
+	}()
+	args, err := placeholderArgs(stmt)
+	if err != nil {
+		return nil, nil, err
 	}
-	tables, err = c.tables(tx, stmt, args)
+	if c.postgres {
+		tables, err = postgresTables(c.ctx, tx, stmt)
+	} else {
+		tables, err = sqliteTables(c.ctx, tx, stmt, args)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -51,21 +47,23 @@ func (c *checker) opens(stmt string) (columns, tables []string, err error) {
 	return columns, tables, errors.Join(err, rows.Close())
 }
 
-func ignoreDone(err error) error {
-	if errors.Is(err, sql.ErrTxDone) {
-		return nil
+func placeholderArgs(stmt string) ([]any, error) {
+	args := make([]any, 0, 4)
+	for _, m := range placeholder.FindAllStringSubmatch(stmt, -1) {
+		if m[1] == "" {
+			continue
+		}
+		n, err := strconv.Atoi(m[1])
+		if err != nil || n > 100 {
+			return nil, fmt.Errorf("the placeholder %s is out of range", m[0])
+		}
+		for len(args) < n {
+			args = append(args, nil)
+		}
 	}
-	return err
+	return args, nil
 }
 
-func (c *checker) tables(tx *sql.Tx, stmt string, args []any) ([]string, error) {
-	if c.postgres {
-		return postgresTables(c.ctx, tx, stmt)
-	}
-	return sqliteTables(c.ctx, tx, stmt, args)
-}
-
-// postgresTables prepares stmt, which locks each table it names, then reads the locks.
 func postgresTables(ctx context.Context, tx *sql.Tx, stmt string) ([]string, error) {
 	prepared, err := tx.PrepareContext(ctx, stmt)
 	if err != nil {
@@ -79,7 +77,6 @@ func postgresTables(ctx context.Context, tx *sql.Tx, stmt string) ([]string, err
 		AND c.oid <> 'pg_class'::regclass ORDER BY 1`)
 }
 
-// sqliteTables reads which root pages stmt's program opens, then whose they are.
 func sqliteTables(ctx context.Context, tx *sql.Tx, stmt string, args []any) ([]string, error) {
 	pages, err := sqlitePages(ctx, tx, stmt, args)
 	if err != nil {

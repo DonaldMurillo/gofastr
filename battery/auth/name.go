@@ -35,26 +35,15 @@ func CleanName(name string) (string, error) {
 	return name, nil
 }
 
-func (s *EntityUserStore) ensureNameColumn(ctx context.Context) error {
-	return addColumnIfMissing(ctx, s.db, s.dialect.of(s.db), s.table, s.fieldMap.Name, "TEXT NOT NULL DEFAULT ''")
-}
-
 // UserName reads the user's display name. Implements NameStore.
 func (s *EntityUserStore) UserName(ctx context.Context, userID string) (string, error) {
 	if !textsafe.Storable(userID) {
 		return "", ErrUserNotFound
 	}
-	q := fmt.Sprintf("SELECT %s FROM %s WHERE %s = $1",
-		query.QuoteFolded(s.fieldMap.Name),
-		query.QuoteFolded(s.table),
-		query.QuoteFolded(s.fieldMap.ID),
-	)
-	live, err := s.liveRows(ctx)
+	q, err := s.appendLive(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE %s = $1",
+		query.QuoteFolded(s.fieldMap.Name), s.quoted(), query.QuoteFolded(s.fieldMap.ID)))
 	if err != nil {
 		return "", err
-	}
-	if live != "" {
-		q += " AND " + live
 	}
 	var name string
 	err = s.db.QueryRowContext(ctx, q, userID).Scan(&name)
@@ -70,27 +59,5 @@ func (s *EntityUserStore) SetUserName(ctx context.Context, userID, name string) 
 	if err != nil {
 		return err
 	}
-	if !textsafe.Storable(userID) {
-		return ErrUserNotFound
-	}
-	q := fmt.Sprintf("UPDATE %s SET %s = $1 WHERE %s = $2",
-		query.QuoteFolded(s.table),
-		query.QuoteFolded(s.fieldMap.Name),
-		query.QuoteFolded(s.fieldMap.ID),
-	)
-	live, err := s.liveRows(ctx)
-	if err != nil {
-		return err
-	}
-	if live != "" {
-		q += " AND " + live
-	}
-	res, err := s.db.ExecContext(ctx, q, name, userID)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrUserNotFound
-	}
-	return nil
+	return s.execLiveUserUpdate(ctx, userID, query.QuoteFolded(s.fieldMap.Name)+" = $1", name)
 }

@@ -1,6 +1,7 @@
 package framework
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -20,7 +21,6 @@ import (
 	"runtime"
 	"runtime/pprof"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -242,7 +242,8 @@ type App struct {
 	events              *event.EventBus
 	hooksMu             sync.RWMutex // guards hooks: kiln's build mode registers while the app serves
 	hooks               map[string]*hook.HookRegistry
-	readHandlers        sync.Map // *entity.Entity to the *crud.CrudHandler App.Reader reads it through
+	readHandlersMu      sync.RWMutex
+	readHandlers        map[*entity.Entity]*crud.CrudHandler
 	mountables          []Mountable
 	noDefaults          bool
 
@@ -411,9 +412,7 @@ type App struct {
 	devFindPageFn            func(string) map[string]any
 }
 
-type servingHandler struct {
-	h http.Handler
-}
+type servingHandler struct{ h http.Handler }
 
 // AppOption is a functional option for configuring an App.
 type AppOption func(*App)
@@ -443,9 +442,7 @@ func WithConfig(config AppConfig) AppOption {
 	}
 }
 
-func defaultAppConfig() AppConfig {
-	return AppConfig{JSONCase: crud.CaseCamel}
-}
+func defaultAppConfig() AppConfig { return AppConfig{JSONCase: crud.CaseCamel} }
 
 func discardedConfigFields(old, replacement AppConfig) []string {
 	def := reflect.ValueOf(defaultAppConfig())
@@ -465,11 +462,7 @@ func discardedConfigFields(old, replacement AppConfig) []string {
 }
 
 // WithAPIPrefix sets AppConfig.APIPrefix; "api", "/api" and "/api/" are the same prefix.
-func WithAPIPrefix(prefix string) AppOption {
-	return func(a *App) {
-		a.Config.APIPrefix = prefix
-	}
-}
+func WithAPIPrefix(prefix string) AppOption { return func(a *App) { a.Config.APIPrefix = prefix } }
 
 // WithPublicOpenAPI sets AppConfig.PublicOpenAPI.
 func WithPublicOpenAPI() AppOption {
@@ -489,21 +482,15 @@ func WithStrictInput() AppOption {
 
 // WithSecurityHeaders sets AppConfig.SecurityHeaders; unset fields keep the strict defaults.
 func WithSecurityHeaders(cfg middleware.SecurityHeadersConfig) AppOption {
-	return func(a *App) {
-		a.Config.SecurityHeaders = cfg
-	}
+	return func(a *App) { a.Config.SecurityHeaders = cfg }
 }
 
 // WithHTTPServerTimeouts sets AppConfig.HTTPServerTimeouts.
 func WithHTTPServerTimeouts(cfg HTTPServerTimeoutsConfig) AppOption {
-	return func(a *App) {
-		a.Config.HTTPServerTimeouts = cfg
-	}
+	return func(a *App) { a.Config.HTTPServerTimeouts = cfg }
 }
 
-func (a *App) apiPrefix() string {
-	return mountpath.NormalizePrefix(a.Config.APIPrefix)
-}
+func (a *App) apiPrefix() string { return mountpath.NormalizePrefix(a.Config.APIPrefix) }
 
 // OpenAPISpec builds the /openapi.json document from the registry as it stands; title defaults to Config.Name.
 func (a *App) OpenAPISpec(title string) *coreoa.Spec {
@@ -522,9 +509,7 @@ func (a *App) OpenAPISpec(title string) *coreoa.Spec {
 	})
 }
 
-func (a *App) entityMountPath(table string) string {
-	return a.apiPrefix() + "/" + table
-}
+func (a *App) entityMountPath(table string) string { return a.apiPrefix() + "/" + table }
 
 func (a *App) entityGrouped(e *entity.Entity) bool {
 	return e.Version != "" || a.grouped[e]
@@ -556,14 +541,10 @@ func (a *App) entityCRUDEnabled(e *entity.Entity) bool {
 }
 
 // EntityCRUDMounted reports whether e's CRUD routes were registered, read-only view mounts included.
-func (a *App) EntityCRUDMounted(e *entity.Entity) bool {
-	return a.entityCrudMount(e).Mounted
-}
+func (a *App) EntityCRUDMounted(e *entity.Entity) bool { return a.entityCrudMount(e).Mounted }
 
 // EntityReadOnlyMounted reports whether e's mounted CRUD routes are read-only, as with a columned App.View.
-func (a *App) EntityReadOnlyMounted(e *entity.Entity) bool {
-	return a.entityCrudMount(e).ReadOnly
-}
+func (a *App) EntityReadOnlyMounted(e *entity.Entity) bool { return a.entityCrudMount(e).ReadOnly }
 
 func (a *App) entityCrudMount(e *entity.Entity) crud.MountInfo {
 	if !a.entityCRUDEnabled(e) {
@@ -591,67 +572,37 @@ func (a *App) pageIndexPath() string {
 }
 
 // WithRouter sets a custom router.
-func WithRouter(r *router.Router) AppOption {
-	return func(a *App) {
-		a.router = r
-	}
-}
+func WithRouter(r *router.Router) AppOption { return func(a *App) { a.router = r } }
 
 // Router returns the router custom routes go on; patterns use net/http ServeMux syntax ({id}, not :id).
 func (a *App) Router() *router.Router { return a.router }
 
 // WithMCPServer sets a custom MCP server.
-func WithMCPServer(s *mcp.Server) AppOption {
-	return func(a *App) {
-		a.MCP = s
-	}
-}
+func WithMCPServer(s *mcp.Server) AppOption { return func(a *App) { a.MCP = s } }
 
 // WithMCPTools runs register on the MCP server during InitPlugins, before the introspection tools; an error fails the boot, nil panics.
 func WithMCPTools(register func(*mcp.Server) error) AppOption {
 	if register == nil {
 		panic("framework.WithMCPTools: nil registrar")
 	}
-	return func(a *App) {
-		a.mcpRegistrars = append(a.mcpRegistrars, register)
-	}
+	return func(a *App) { a.mcpRegistrars = append(a.mcpRegistrars, register) }
 }
 
 // WithMCPInstructions sets the instructions the MCP server's initialize returns, telling a client when to use its tools.
-func WithMCPInstructions(text string) AppOption {
-	return func(a *App) {
-		a.mcpInstructions = text
-	}
-}
+func WithMCPInstructions(text string) AppOption { return func(a *App) { a.mcpInstructions = text } }
 
 // WithMCP serves the MCP server at /mcp over Streamable HTTP; mounting /mcp by hand as well panics.
-func WithMCP() AppOption {
-	return func(a *App) {
-		a.mcpAutoMount = true
-	}
-}
+func WithMCP() AppOption { return func(a *App) { a.mcpAutoMount = true } }
 
 // WithFileStorage sets the storage for Image and File fields; without it a multipart request on them fails.
-func WithFileStorage(s upload.Storage) AppOption {
-	return func(a *App) {
-		a.Storage = s
-	}
-}
+func WithFileStorage(s upload.Storage) AppOption { return func(a *App) { a.Storage = s } }
 
 // WithStripUploadMetadata strips EXIF, XMP and text metadata from stored upload originals, applying orientation first.
-func WithStripUploadMetadata() AppOption {
-	return func(a *App) {
-		a.stripUploadMetadata = true
-	}
-}
+func WithStripUploadMetadata() AppOption { return func(a *App) { a.stripUploadMetadata = true } }
 
 // WithImagePipeline derives renditions and a BlurHash for every schema.Image upload into the declared
 // <field>_blurhash, _placeholder and _variants columns. Requires WithFileStorage.
-func WithImagePipeline(d file.ImageDeriver) AppOption {
-	return func(a *App) {
-		a.imageDeriver = d
-	}
-}
+func WithImagePipeline(d file.ImageDeriver) AppOption { return func(a *App) { a.imageDeriver = d } }
 
 // WithImagePipelineFor overrides WithImagePipeline for one entity field; a nil deriver opts the field out.
 func WithImagePipelineFor(entityName, fieldName string, d file.ImageDeriver) AppOption {
@@ -667,11 +618,7 @@ func WithImagePipelineFor(entityName, fieldName string, d file.ImageDeriver) App
 }
 
 // WithoutAutoMigrate skips the entity DDL Start runs. Seeds still run, so a seeded entity with no table fails Start.
-func WithoutAutoMigrate() AppOption {
-	return func(a *App) {
-		a.noAutoMigrate = true
-	}
-}
+func WithoutAutoMigrate() AppOption { return func(a *App) { a.noAutoMigrate = true } }
 
 // WithOutbox stages CRUD lifecycle events in the write transaction and relays them at least once to the
 // WithOutboxConsumer consumers, not the live bus. Requires WithDB; opts go to outbox.New.
@@ -703,34 +650,22 @@ func WithFanout(f fanout.Fanout) AppOption {
 	if f == nil {
 		panic("framework: WithFanout(nil): construct a fanout first (framework/fanout.NewPostgres, core/fanout.NewRedis)")
 	}
-	return func(a *App) {
-		a.fanout = f
-	}
+	return func(a *App) { a.fanout = f }
 }
 
 // WithGrantStore registers the RBAC GrantStore; with WithFanout a Grant or Revoke makes every replica
 // re-read that role from the DB. Run EnsureSchema and LoadInto on it before Start.
-func WithGrantStore(gs *access.GrantStore) AppOption {
-	return func(a *App) {
-		a.access = gs
-	}
-}
+func WithGrantStore(gs *access.GrantStore) AppOption { return func(a *App) { a.access = gs } }
 
 // WithoutDefaultMiddleware skips DefaultMiddleware, leaving the chain to Use.
-func WithoutDefaultMiddleware() AppOption {
-	return func(a *App) {
-		a.noDefaults = true
-	}
-}
+func WithoutDefaultMiddleware() AppOption { return func(a *App) { a.noDefaults = true } }
 
 // WithLogger sets the App's logger, as SetLogger does. Panics if l is nil.
 func WithLogger(l *slog.Logger) AppOption {
 	if l == nil {
 		panic("framework: WithLogger(nil): use slog.DiscardHandler to silence logging")
 	}
-	return func(a *App) {
-		a.logger.Store(l)
-	}
+	return func(a *App) { a.logger.Store(l) }
 }
 
 // WithIdempotency adds the Idempotency-Key middleware innermost; unset Principal,
@@ -756,9 +691,7 @@ func WithIdempotency(cfg middleware.IdempotencyConfig) AppOption {
 	}
 }
 
-func requestTenantID(r *http.Request) string {
-	return handler.GetTenantID(r.Context())
-}
+func requestTenantID(r *http.Request) string { return handler.GetTenantID(r.Context()) }
 
 func heldScopeKey(r *http.Request) string {
 	held, scoped := access.HeldScopes(r.Context())
@@ -829,9 +762,7 @@ func WithMetrics() AppOption {
 // WithDebugAuthorize decides which authenticated caller may read the debug
 // endpoints, false answering 403; the default requires the "admin" role.
 func WithDebugAuthorize(fn func(ctx context.Context) bool) AppOption {
-	return func(a *App) {
-		a.debugAuthorize = fn
-	}
+	return func(a *App) { a.debugAuthorize = fn }
 }
 
 // WithTracing adds OpenTelemetry tracing to the default chain. Incompatible
@@ -913,9 +844,7 @@ func WithLocaleResolver(r i18n.LocaleResolver) AppOption {
 }
 
 // Logger returns the App's logger, never nil and independent of slog.Default.
-func (a *App) Logger() *slog.Logger {
-	return a.logger.Load()
-}
+func (a *App) Logger() *slog.Logger { return a.logger.Load() }
 
 // SetLogger replaces the App's logger while requests run. Panics if l is nil.
 func (a *App) SetLogger(l *slog.Logger) {
@@ -1145,11 +1074,7 @@ func (a *App) reserveEmbedPrefixes() {
 }
 
 // Mountables returns a copy of the Mountables registered via Mount, in order.
-func (a *App) Mountables() []Mountable {
-	out := make([]Mountable, len(a.mountables))
-	copy(out, a.mountables)
-	return out
-}
+func (a *App) Mountables() []Mountable { return slices.Clone(a.mountables) }
 
 // Group creates a route group under prefix.
 func (a *App) Group(prefix string, opts ...routegroup.GroupOption) *routegroup.RouteGroup {
@@ -1178,27 +1103,46 @@ func (a *App) GroupEntity(g *routegroup.RouteGroup, name string, config entity.E
 	}
 	a.grouped[e] = true
 
-	s := entityServing{router: g.Router(), base: g.Prefix(), rel: "/" + e.GetTable(), mcpTools: a.entityMCPTools(e), mount: groupMount(g, e),
-		what: fmt.Sprintf("entity %q in group %q", name, g.Prefix())}
+	s := entityServing{
+		router: g.Router(), base: g.Prefix(), rel: "/" + e.GetTable(),
+		mcpTools: a.entityMCPTools(e), mount: groupMount(g, e),
+		what: fmt.Sprintf("entity %q in group %q", name, g.Prefix()),
+	}
 	if a.entityCRUDEnabled(e) {
 		s.full = g.Prefix() + s.rel
 	}
-	if err := a.checkEntityMount(e, s.full); err != nil {
+	if err := a.registerConfiguredEntity(e, config.Endpoints, s); err != nil {
 		panic("framework: " + err.Error())
 	}
-	if err := a.validateEntityRegistration(e, config.Endpoints, s.mcpTools, s.full, s.mount); err != nil {
-		panic(fmt.Sprintf("framework: failed to register %s: %v", s.what, err))
+	return a
+}
+
+func (a *App) withQueuedEndpoints(name string, config entity.EntityConfig) entity.EntityConfig {
+	if queued := a.pendingEndpoints[name]; len(queued) > 0 {
+		config.Endpoints = append(slices.Clip(config.Endpoints), queued...)
+	}
+	return config
+}
+
+func (a *App) registerConfiguredEntity(e *entity.Entity, endpoints []entity.Endpoint, s entityServing) error {
+	if err := a.checkEntityMount(e, s.full); err != nil {
+		return err
+	}
+	if err := a.validateEntityRegistration(e, endpoints, s.mcpTools, s.full, s.mount); err != nil {
+		if s.mount.grouped {
+			return fmt.Errorf("failed to register %s: %w", s.what, err)
+		}
+		return fmt.Errorf("%s: %w", s.what, err)
 	}
 	if a.DB != nil {
 		e.SetDB(a.DB)
 	}
-
-	if err := a.serveEntity(e, config.Endpoints, s); err != nil {
-		panic("framework: " + err.Error())
+	if err := a.serveEntity(e, endpoints, s); err != nil {
+		return err
 	}
 	a.wireEntityHooks()
-	a.claimQueuedEndpoints(name)
-	return a
+	a.claimQueuedEndpoints(e.GetName())
+	return nil
 }
 
 type entityServing struct {
@@ -1320,6 +1264,7 @@ func defaultDotEnvPaths() []string {
 // It panics if dotenv loading fails or options are invalid.
 func NewApp(opts ...AppOption) *App {
 	loadDefaultDotEnv()
+	applyProdMemoryPolicy()
 	a := newAppShell()
 	for _, opt := range opts {
 		opt(a)
@@ -1456,31 +1401,20 @@ func (a *App) attachEventFanout() {
 		if err != nil {
 			panic("framework: WithFanout: " + err.Error())
 		}
-		a.lc.PrependDrainer(lifecycle.DrainFunc(func(ctx context.Context) error {
-			return a.drainWithDeadline(ctx, "event bridge stop", func() error {
-				stopBridge()
-				return nil
-			}, "event bridge stop abandoned after the drain deadline")
-		}))
+		a.prependBoundedStop("event bridge stop", stopBridge)
 	}
 }
 
 func (a *App) wireModules() {
 	a.modules = NewModuleManager(a.DB, a.fanout)
 	a.router.SetRegistrationOwner(a.modules.currentModule, a.modules.Enabled)
-	a.router.SetRegisterHook(func(method, pattern string) {
-		a.modules.recordRoute(method, pattern)
-	})
-	a.router.SetRouteGate(func(key string) bool {
-		return a.modules.routeAllowed(key)
-	})
+	a.router.SetRegisterHook(a.modules.recordRoute)
+	a.router.SetRouteGate(a.modules.routeAllowed)
 	a.MCP.SetRegisterHook(func(toolName string) {
 		a.devEntityMCPTools.Delete(toolName)
 		a.modules.recordTool(toolName)
 	})
-	a.MCP.SetCallGate(func(toolName string) error {
-		return a.modules.toolAllowed(toolName)
-	})
+	a.MCP.SetCallGate(a.modules.toolAllowed)
 	if a.fanout != nil {
 		if err := a.modules.subscribeFanout(); err != nil {
 			panic("framework: module fanout subscribe: " + err.Error())
@@ -1501,30 +1435,26 @@ func (a *App) attachAccessFanout() {
 		if err != nil {
 			panic("framework: access fanout subscribe: " + err.Error())
 		}
-		a.lc.PrependDrainer(lifecycle.DrainFunc(func(ctx context.Context) error {
-			return a.drainWithDeadline(ctx, "access store fanout stop", func() error {
-				stop()
-				return nil
-			}, "access store fanout stop abandoned after the drain deadline")
-		}))
+		a.prependBoundedStop("access store fanout stop", stop)
 	}
 }
 
 func (a *App) prepareIdempotency() {
-	if a.idempotency != nil && a.idempotency.Store == nil && a.fanout != nil {
+	if a.idempotency == nil || a.idempotency.Store != nil {
+		return
+	}
+	if a.fanout != nil {
 		a.Logger().Warn("framework: WithIdempotency keeps its keys in this process's memory, but WithFanout runs the app on several replicas: " +
 			"a retry that reaches another replica runs the handler again; set IdempotencyConfig.Store to a shared store (middleware.NewSQLIdempotencyStore)")
 	}
-	if a.idempotency != nil && a.idempotency.Store == nil {
-		opts := []middleware.MemoryIdempotencyOption{
-			middleware.WithMemoryStoreMaxEntries(a.idempotency.MaxStoreEntries),
-			middleware.WithMemoryStoreMaxEntryBytes(a.idempotency.MaxStoreEntryBytes),
-		}
-		if budget := a.requestBudget(); budget > 0 {
-			opts = append(opts, middleware.WithMemoryIdempotencyInFlightTTL(budget+idempotencyInFlightSlack))
-		}
-		a.idempotency.Store = middleware.NewMemoryIdempotencyStore(a.idempotency.TTL, opts...)
+	opts := []middleware.MemoryIdempotencyOption{
+		middleware.WithMemoryStoreMaxEntries(a.idempotency.MaxStoreEntries),
+		middleware.WithMemoryStoreMaxEntryBytes(a.idempotency.MaxStoreEntryBytes),
 	}
+	if budget := a.requestBudget(); budget > 0 {
+		opts = append(opts, middleware.WithMemoryIdempotencyInFlightTTL(budget+idempotencyInFlightSlack))
+	}
+	a.idempotency.Store = middleware.NewMemoryIdempotencyStore(a.idempotency.TTL, opts...)
 }
 
 func (a *App) checkCustomChainOptions() {
@@ -1536,17 +1466,17 @@ func (a *App) checkCustomChainOptions() {
 	if a.localePrefixes && a.installLocalePrefixesFn != nil {
 		a.installLocalePrefixesFn()
 	}
-	if a.noDefaults && a.metrics != nil {
-		panic("framework: WithMetrics is incompatible with WithoutDefaultMiddleware: " +
-			"mount middleware.MetricsMiddleware + middleware.MetricsHandler in your custom chain instead")
-	}
-	if a.noDefaults && a.isolateResources {
-		panic("framework: WithResourceIsolation is incompatible with WithoutDefaultMiddleware: " +
-			"mount handler.IsolateResources in your custom chain instead")
-	}
-	if a.noDefaults && a.tracing {
-		panic("framework: WithTracing is incompatible with WithoutDefaultMiddleware: " +
-			"mount middleware.Tracing() in your custom chain instead")
+	for _, c := range []struct {
+		bad bool
+		msg string
+	}{
+		{a.noDefaults && a.metrics != nil, "framework: WithMetrics is incompatible with WithoutDefaultMiddleware: mount middleware.MetricsMiddleware + middleware.MetricsHandler in your custom chain instead"},
+		{a.noDefaults && a.isolateResources, "framework: WithResourceIsolation is incompatible with WithoutDefaultMiddleware: mount handler.IsolateResources in your custom chain instead"},
+		{a.noDefaults && a.tracing, "framework: WithTracing is incompatible with WithoutDefaultMiddleware: mount middleware.Tracing() in your custom chain instead"},
+	} {
+		if c.bad {
+			panic(c.msg)
+		}
 	}
 }
 
@@ -1663,34 +1593,18 @@ func (a *App) TryEntity(name string, config entity.EntityConfig) (err error) {
 		return fmt.Errorf("entity %q has SeedFS set but SeedPath empty: point SeedPath at a file within the FS or unset SeedFS", name)
 	}
 
-	queued := a.pendingEndpoints[name]
-	if len(queued) > 0 {
-		config.Endpoints = append(slices.Clip(config.Endpoints), queued...)
-	}
-
+	config = a.withQueuedEndpoints(name, config)
 	e := entity.Define(name, config)
 
-	if a.DB != nil {
-		e.SetDB(a.DB)
+	s := entityServing{
+		router: a.router, base: a.apiPrefix(), rel: a.entityMountPath(e.GetTable()),
+		mcpTools: a.entityMCPTools(e), mount: a.plainMount(e),
+		what: fmt.Sprintf("entity %q", name),
 	}
-
-	s := entityServing{router: a.router, base: a.apiPrefix(), rel: a.entityMountPath(e.GetTable()), mcpTools: a.entityMCPTools(e), mount: a.plainMount(e),
-		what: fmt.Sprintf("entity %q", name)}
 	if a.entityCRUDEnabled(e) {
 		s.full = s.rel
 	}
-	if err := a.checkEntityMount(e, s.full); err != nil {
-		return err
-	}
-	if err := a.validateEntityRegistration(e, config.Endpoints, s.mcpTools, s.full, s.mount); err != nil {
-		return fmt.Errorf("%s: %w", s.what, err)
-	}
-	if err := a.serveEntity(e, config.Endpoints, s); err != nil {
-		return err
-	}
-	a.wireEntityHooks()
-	a.claimQueuedEndpoints(name)
-	return nil
+	return a.registerConfiguredEntity(e, config.Endpoints, s)
 }
 
 func (a *App) register(ent *entity.Entity) error {
@@ -1866,12 +1780,7 @@ func (a *App) MigrationPlan() migrate.Plan {
 
 // RegisterEntities calls App.Entity for each pair, in name order.
 func (a *App) RegisterEntities(entities map[string]entity.EntityConfig) *App {
-	names := make([]string, 0, len(entities))
-	for name := range entities {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
+	for _, name := range slices.Sorted(maps.Keys(entities)) {
 		a.Entity(name, entities[name])
 	}
 	return a
@@ -1987,20 +1896,29 @@ func (a *App) validateEntityRegistration(ent *entity.Entity, endpoints []entity.
 			return err
 		}
 	}
-	if len(endpoints) > 0 || (a.entityUI != nil && crudMount != "" && a.entityUIWouldOwn(ent)) {
-		resolved := make([]Endpoint, 0, len(endpoints))
-		for _, ep := range endpoints {
-			if openapi.EntityEndpointMethod(ep.Method) == "" || ep.Handler == nil {
-				continue
-			}
-			ep.Path, _ = m.endpointPaths(ep)
-			resolved = append(resolved, ep)
-		}
-		if err := ValidateEntityEndpointRoutes(crudMount, crud.CrudRouteOptions{NoLLMMD: a.Config.NoLLMMD, States: ent.Config.States, Key: ent.KeyColumns()}, a.entityUI != nil && a.entityUIWouldOwn(ent), resolved, a.router.Routes()...); err != nil {
-			return err
-		}
+	if err := a.validateEntityRoutes(ent, endpoints, crudMount, m); err != nil {
+		return err
 	}
+	return a.validateEntityMCPTools(ent, endpoints, mcpTools, m)
+}
 
+func (a *App) validateEntityRoutes(ent *entity.Entity, endpoints []entity.Endpoint, crudMount string, m registrationMount) error {
+	uiOwned := a.entityUI != nil && a.entityUIWouldOwn(ent)
+	if len(endpoints) == 0 && !(uiOwned && crudMount != "") {
+		return nil
+	}
+	resolved := make([]Endpoint, 0, len(endpoints))
+	for _, ep := range endpoints {
+		if openapi.EntityEndpointMethod(ep.Method) == "" || ep.Handler == nil {
+			continue
+		}
+		ep.Path, _ = m.endpointPaths(ep)
+		resolved = append(resolved, ep)
+	}
+	return ValidateEntityEndpointRoutes(crudMount, crud.CrudRouteOptions{NoLLMMD: a.Config.NoLLMMD, States: ent.Config.States, Key: ent.KeyColumns()}, uiOwned, resolved, a.router.Routes()...)
+}
+
+func (a *App) validateEntityMCPTools(ent *entity.Entity, endpoints []entity.Endpoint, mcpTools bool, m registrationMount) error {
 	claimed := map[string]bool{}
 	if mcpTools {
 		for _, name := range entityMCPToolNames(ent, m) {
@@ -2136,12 +2054,7 @@ func endpointMCPTwin(pattern string, h mcp.ToolHandler) mcp.ToolHandler {
 }
 
 // JSONCasing returns the configured JSON casing, CaseCamel by default.
-func (a *App) JSONCasing() crud.JSONCase {
-	if a.Config.JSONCase == "" {
-		return crud.CaseCamel
-	}
-	return a.Config.JSONCase
-}
+func (a *App) JSONCasing() crud.JSONCase { return cmp.Or(a.Config.JSONCase, crud.CaseCamel) }
 
 // RegisterPlugin registers a plugin. It panics once InitPlugins has run
 // or when the plugin manager refuses it.
@@ -2361,9 +2274,7 @@ func (a *App) AddQueue(q schedulerStartStop) *App {
 		start(ctx)
 		return nil
 	})
-	a.lc.PrependDrainer(lifecycle.DrainFunc(func(ctx context.Context) error {
-		return a.drainWithDeadline(ctx, "queue Close", stop, "queue Close abandoned after the drain deadline (a job handler ignored its cancelled context)")
-	}))
+	a.prependBoundedDrainer("queue Close", "queue Close abandoned after the drain deadline (a job handler ignored its cancelled context)", func(context.Context) error { return stop() })
 	return a
 }
 
@@ -2384,6 +2295,19 @@ func (a *App) startOnGoroutine(q schedulerStartStop) (start func(context.Context
 		return q.Close()
 	}
 	return start, stop
+}
+
+func (a *App) prependBoundedDrainer(what, deadlineMessage string, stop func(context.Context) error) {
+	a.lc.PrependDrainer(lifecycle.DrainFunc(func(ctx context.Context) error {
+		return a.drainWithDeadline(ctx, what, func() error { return stop(ctx) }, deadlineMessage)
+	}))
+}
+
+func (a *App) prependBoundedStop(what string, stop func()) {
+	a.prependBoundedDrainer(what, what+" abandoned after the drain deadline", func(context.Context) error {
+		stop()
+		return nil
+	})
 }
 
 func (a *App) drainWithDeadline(ctx context.Context, what string, drain func() error, deadlineMessage string) error {
@@ -2422,10 +2346,7 @@ func (a *App) trackConnState(c net.Conn, st http.ConnState) {
 
 func (a *App) closeNewConns() {
 	a.newConnsMu.Lock()
-	conns := make([]net.Conn, 0, len(a.newConns))
-	for c := range a.newConns {
-		conns = append(conns, c)
-	}
+	conns := slices.Collect(maps.Keys(a.newConns))
 	a.newConnsMu.Unlock()
 	for _, c := range conns {
 		_ = c.Close()
@@ -2558,15 +2479,7 @@ func (a *App) runStopHooks(ctx context.Context) error {
 	}
 	drainCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	err1 := a.lc.Shutdown(drainCtx)
-	err2 := a.lateLC.Shutdown(drainCtx)
-	if err1 != nil && err2 != nil {
-		return errors.Join(err1, err2)
-	}
-	if err1 != nil {
-		return err1
-	}
-	return err2
+	return joinErrors(a.lc.Shutdown(drainCtx), a.lateLC.Shutdown(drainCtx))
 }
 
 func (a *App) migrateAndSeed() error {
@@ -2763,10 +2676,7 @@ func (a *App) MountLLMMDAndDebugRoutes() (hasLLMMD bool) {
 	}
 	defer func() { a.docsDebugHasLLMMD = hasLLMMD }()
 	if len(a.Registry.All()) > 0 && !a.Config.NoLLMMD {
-		appName := a.Config.Name
-		if appName == "" {
-			appName = "GoFastr API"
-		}
+		appName := cmp.Or(a.Config.Name, "GoFastr API")
 		pagesIndex := a.pageIndexPath()
 		if a.Config.PublicOpenAPI {
 			doc := []byte(crud.RegistryLLMMD(a.Registry, appName, a.entityCrudMount, pagesIndex))
@@ -2823,14 +2733,9 @@ func (a *App) logCSPReport(r *http.Request, rep handler.CSPReport) {
 		return
 	}
 	a.Logger().WarnContext(r.Context(), "content security policy violation",
-		"directive", rep.EffectiveDirective,
-		"blocked", rep.BlockedURL,
-		"document", rep.DocumentURL,
-		"disposition", rep.Disposition,
-		"sample", rep.Sample,
-		"source", rep.SourceFile,
-		"line", rep.LineNumber,
-		"column", rep.ColumnNumber)
+		"directive", rep.EffectiveDirective, "blocked", rep.BlockedURL, "document", rep.DocumentURL,
+		"disposition", rep.Disposition, "sample", rep.Sample, "source", rep.SourceFile,
+		"line", rep.LineNumber, "column", rep.ColumnNumber)
 }
 
 func (a *App) finalizeRoutes() (hasAPI, hasLLMMD bool, err error) {
@@ -2877,11 +2782,7 @@ func (a *App) finalizeRoutes() (hasAPI, hasLLMMD bool, err error) {
 }
 
 func (a *App) mountOpenAPIRoutes() {
-	appName := a.Config.Name
-	if appName == "" {
-		appName = "GoFastr API"
-	}
-	spec := a.OpenAPISpec(appName)
+	spec := a.OpenAPISpec(cmp.Or(a.Config.Name, "GoFastr API"))
 	if a.Config.PublicOpenAPI {
 		a.router.Get("/openapi.json", coreoa.PublicHandler(spec))
 	} else {
@@ -2964,23 +2865,21 @@ func (a *App) mountMCPWellKnownDiscovery() {
 }
 
 func (a *App) mountOptionalWellKnownRoutes() {
-	if a.openAIAppsChallenge != "" {
-		a.router.Get("/.well-known/openai-apps-challenge", http.HandlerFunc(a.handleOpenAIAppsChallenge))
-	}
-	if a.oauthAuthServer != nil {
-		a.router.Get("/.well-known/oauth-authorization-server", http.HandlerFunc(a.handleOAuthAuthorizationServer))
-	}
-	if a.authMD != nil {
-		a.router.Get("/auth.md", http.HandlerFunc(a.handleAuthMD))
-	}
-	if a.webBotAuth != nil {
-		a.router.Get("/.well-known/http-message-signatures-directory", http.HandlerFunc(a.handleWebBotAuthDirectory))
-	}
-	if a.ucp != nil {
-		a.router.Get("/.well-known/ucp", http.HandlerFunc(a.handleUCP))
-	}
-	if a.acp != nil {
-		a.router.Get("/.well-known/acp.json", http.HandlerFunc(a.handleACP))
+	for _, r := range []struct {
+		on   bool
+		path string
+		h    http.HandlerFunc
+	}{
+		{a.openAIAppsChallenge != "", "/.well-known/openai-apps-challenge", a.handleOpenAIAppsChallenge},
+		{a.oauthAuthServer != nil, "/.well-known/oauth-authorization-server", a.handleOAuthAuthorizationServer},
+		{a.authMD != nil, "/auth.md", a.handleAuthMD},
+		{a.webBotAuth != nil, "/.well-known/http-message-signatures-directory", a.handleWebBotAuthDirectory},
+		{a.ucp != nil, "/.well-known/ucp", a.handleUCP},
+		{a.acp != nil, "/.well-known/acp.json", a.handleACP},
+	} {
+		if r.on {
+			a.router.Get(r.path, r.h)
+		}
 	}
 }
 
@@ -3014,32 +2913,33 @@ func (a *App) printStartupBanner(boundAddr, network, name string, hasAPI, hasLLM
 		w = os.Stdout
 	}
 	if a.role == RoleWorker {
-		fmt.Fprintf(w, "\n  %s %s worker ready\n", bold("GoFastr"), name)
-		fmt.Fprintf(w, "  %s PID: %d\n", arrow(), os.Getpid())
-		fmt.Fprintf(w, "  %s Health: %s/healthz %s/readyz\n", arrow(), base, base)
-		_, _ = fmt.Fprintln(w)
+		fmt.Fprintf(w, "\n  %s %s worker ready\n  %s PID: %d\n  %s Health: %s/healthz %s/readyz\n\n",
+			bold("GoFastr"), name, arrow(), os.Getpid(), arrow(), base, base)
 		return
 	}
-	fmt.Fprintf(w, "\n  %s %s server ready\n", bold("GoFastr"), name)
-	fmt.Fprintf(w, "  %s PID: %d\n", arrow(), os.Getpid())
-	fmt.Fprintf(w, "  %s Listening: %s\n", arrow(), listening)
+	fmt.Fprintf(w, "\n  %s %s server ready\n  %s PID: %d\n  %s Listening: %s\n",
+		bold("GoFastr"), name, arrow(), os.Getpid(), arrow(), listening)
 	if setupURL != "" {
 		fmt.Fprintf(w, "  %s Setup: %s\n", arrow(), setupURL)
 	}
 	if a.Config.DebugEndpoints {
 		fmt.Fprintf(w, "  %s Stats: %s/.debug/stats\n", arrow(), base)
 	}
+	a.printBannerEntities(w, base)
+	a.printBannerEndpoints(w, base, hasAPI, hasLLMMD)
+	_, _ = fmt.Fprintln(w)
+}
 
+func (a *App) printBannerEntities(w io.Writer, base string) {
 	skipped, gated := 0, 0
 	for _, e := range a.Registry.AllSorted() {
 		if !a.entityCRUDEnabled(e) {
 			skipped++
 			continue
 		}
-		mountPath := a.entityBase(e) + "/" + e.GetTable()
 		label := e.GetName()
 		if e.Version != "" {
-			label = e.GetName() + " (" + e.Version + ")"
+			label += " (" + e.Version + ")"
 		}
 		gate := "  (requires auth)"
 		if e.Config.Exposure != nil && e.Config.Exposure.Public {
@@ -3047,31 +2947,24 @@ func (a *App) printStartupBanner(boundAddr, network, name string, hasAPI, hasLLM
 		} else {
 			gated++
 		}
-		fmt.Fprintf(w, "  %s %-12s %s%s%s\n", arrow(), label, base, mountPath, gate)
+		fmt.Fprintf(w, "  %s %-12s %s%s/%s%s\n", arrow(), label, base, a.entityBase(e), e.GetTable(), gate)
 	}
 	if skipped > 0 {
-		noun := "entities"
-		if skipped == 1 {
-			noun = "entity"
-		}
-		fmt.Fprintf(w, "  %s %d more %s registered without CRUD routes\n", arrow(), skipped, noun)
+		fmt.Fprintf(w, "  %s %d more %s registered without CRUD routes\n", arrow(), skipped, boolLabel(skipped == 1, "entity", "entities"))
 	}
 	if gated > 0 && !a.authenticatorNoted.Load() {
 		fmt.Fprintf(w, "  %s No auth is wired: anonymous requests to the URLs above answer 401. Wire battery/auth, or set Exposure.Public on an entity anyone may read.\n", arrow())
 	}
+}
 
+func (a *App) printBannerEndpoints(w io.Writer, base string, hasAPI, hasLLMMD bool) {
 	if hasAPI {
-		apiGate := "  (requires auth: WithPublicOpenAPI() to expose)"
-		if a.Config.PublicOpenAPI {
-			apiGate = ""
-		}
-		fmt.Fprintf(w, "  %s OpenAPI:     %s/openapi.json%s\n", arrow(), base, apiGate)
-		fmt.Fprintf(w, "  %s API docs:    %s/api/docs/%s\n", arrow(), base, apiGate)
+		apiGate := boolLabel(a.Config.PublicOpenAPI, "", "  (requires auth: WithPublicOpenAPI() to expose)")
+		fmt.Fprintf(w, "  %s OpenAPI:     %s/openapi.json%s\n  %s API docs:    %s/api/docs/%s\n", arrow(), base, apiGate, arrow(), base, apiGate)
 		if hasLLMMD {
 			fmt.Fprintf(w, "  %s LLM Docs:    %s/api/llm.md%s\n", arrow(), base, apiGate)
 		}
 	}
-
 	if a.mcpAutoMount && a.MCP != nil {
 		mcpNote := ""
 		if n := len(a.MCP.ListTools()); n > 0 {
@@ -3079,7 +2972,6 @@ func (a *App) printStartupBanner(boundAddr, network, name string, hasAPI, hasLLM
 		}
 		fmt.Fprintf(w, "  %s MCP:         %s/mcp%s\n", arrow(), base, mcpNote)
 	}
-	_, _ = fmt.Fprintln(w)
 }
 
 // NoteAuthenticator records that something on this app signs callers in.
@@ -3119,30 +3011,28 @@ func (a *App) registerDebugEndpoints() {
 		if !a.debugAllowed(w, r) {
 			return
 		}
-		var m runtime.MemStats
-		runtime.ReadMemStats(&m)
-
+		rt := readRuntimeMetrics()
 		stats := map[string]any{
 			"app":        a.Config.Name,
 			"pid":        os.Getpid(),
-			"uptime":     time.Since(startTime).Round(time.Millisecond).String(),
-			"goroutines": runtime.NumGoroutine(),
+			"uptime":     rt.uptime.Round(time.Millisecond).String(),
+			"goroutines": rt.goroutines,
 			"cpuCores":   runtime.NumCPU(),
 			"goVersion":  runtime.Version(),
 			"memory": map[string]any{
-				"alloc":       formatBytes(m.Alloc),
-				"totalAlloc":  formatBytes(m.TotalAlloc),
-				"sys":         formatBytes(m.Sys),
-				"heapAlloc":   formatBytes(m.HeapAlloc),
-				"heapSys":     formatBytes(m.HeapSys),
-				"heapInUse":   formatBytes(m.HeapInuse),
-				"stackInUse":  formatBytes(m.StackInuse),
-				"gcCycles":    m.NumGC,
-				"gcPauseLast": fmt.Sprintf("%.3fms", float64(m.PauseNs[(m.NumGC+255)%256])/1e6),
+				"alloc":       formatBytes(rt.mem.Alloc),
+				"totalAlloc":  formatBytes(rt.mem.TotalAlloc),
+				"sys":         formatBytes(rt.mem.Sys),
+				"heapAlloc":   formatBytes(rt.mem.HeapAlloc),
+				"heapSys":     formatBytes(rt.mem.HeapSys),
+				"heapInUse":   formatBytes(rt.mem.HeapInuse),
+				"stackInUse":  formatBytes(rt.mem.StackInuse),
+				"gcCycles":    rt.mem.NumGC,
+				"gcPauseLast": fmt.Sprintf("%.3fms", rt.lastPauseMs),
 			},
 			"entities":       len(a.Registry.All()),
 			"jsonCase":       string(a.JSONCasing()),
-			"goroutineLeaks": goroutineLeakCount(),
+			"goroutineLeaks": rt.leaks,
 		}
 
 		b, err := json.Marshal(stats)

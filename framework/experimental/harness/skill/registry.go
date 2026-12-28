@@ -1,89 +1,71 @@
+// Package skill indexes and loads SKILL.md files across search paths.
 package skill
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/skill/skillmd"
 )
 
-// Registry indexes skills by name: Load reads name and description, Activate the body, SupportingFile the tier-3 files.
-type Registry struct {
-	mu          sync.RWMutex
-	skills      map[string]*entry
-	searchPaths []string
-}
-
-type entry struct {
-	tier1      skillmd.Tier1
-	path       string
-	sha256     string
-	body       string
-	bodyLoaded bool
-	triggers   []string
-	dir        string
-}
+type (
+	// Registry indexes skills by name: Load reads name and description, Activate the body, SupportingFile the tier-3 files.
+	Registry struct {
+		mu          sync.RWMutex
+		skills      map[string]*entry
+		searchPaths []string
+	}
+	entry struct {
+		tier1                   skillmd.Tier1
+		path, sha256, body, dir string
+		bodyLoaded              bool
+		triggers                []string
+	}
+)
 
 // NewRegistry returns a Registry over searchPaths; a later path's skill replaces an earlier one of the same name.
 func NewRegistry(searchPaths ...string) *Registry {
-	return &Registry{
-		skills:      make(map[string]*entry),
-		searchPaths: searchPaths,
-	}
+	return &Registry{skills: map[string]*entry{}, searchPaths: searchPaths}
 }
 
 // Load rescans the search paths, warning on stderr when a skill shadows another, and joins per-file errors.
 func (r *Registry) Load() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.skills = make(map[string]*entry)
+	r.skills = map[string]*entry{}
 	var errs []error
 	for _, root := range r.searchPaths {
 		_ = filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return nil
-			}
-			if d == nil || d.IsDir() {
-				return nil
-			}
-			if filepath.Base(path) != "SKILL.md" {
-				return nil
-			}
-			s, err := skillmd.Parse(path)
-			if err != nil {
-				errs = append(errs, fmt.Errorf("%s: %w", path, err))
-				return nil
-			}
-			if prev, exists := r.skills[s.Name]; exists && prev.path != path {
-				fmt.Fprintf(os.Stderr,
-					"skill: warning: %q from %s shadows the same-named skill from %s; the later path wins — verify both before trusting it\n",
-					s.Name, path, prev.path)
-			}
-			r.skills[s.Name] = &entry{
-				tier1:    s.Tier1(),
-				path:     path,
-				sha256:   s.SHA256,
-				triggers: s.Triggers,
-				dir:      s.Dir,
+			if walkErr == nil && d != nil && !d.IsDir() && filepath.Base(path) == "SKILL.md" {
+				if err := r.indexSkillLocked(path); err != nil {
+					errs = append(errs, err)
+				}
 			}
 			return nil
 		})
 	}
-
-	if len(errs) > 0 {
-		return errors.Join(errs...)
+	return errors.Join(errs...)
+}
+func (r *Registry) indexSkillLocked(path string) error {
+	s, err := skillmd.Parse(path)
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
 	}
+	if prev, exists := r.skills[s.Name]; exists && prev.path != path {
+		fmt.Fprintf(os.Stderr, "skill: warning: %q from %s shadows the same-named skill from %s; the later path wins — verify both before trusting it\n", s.Name, path, prev.path)
+	}
+	r.skills[s.Name] = &entry{tier1: s.Tier1(), path: path, sha256: s.SHA256, triggers: s.Triggers, dir: s.Dir}
 	return nil
 }
 
-// Tier1Catalog returns every loaded skill's name and description, sorted by name.
+// Tier1Catalog / Names / SHA256 inspect indexed skills.
 func (r *Registry) Tier1Catalog() []skillmd.Tier1 {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -91,8 +73,21 @@ func (r *Registry) Tier1Catalog() []skillmd.Tier1 {
 	for _, e := range r.skills {
 		out = append(out, e.tier1)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	slices.SortFunc(out, func(a, b skillmd.Tier1) int { return cmp.Compare(a.Name, b.Name) })
 	return out
+}
+func (r *Registry) Names() []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return slices.Sorted(maps.Keys(r.skills))
+}
+func (r *Registry) SHA256(name string) (string, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if e, ok := r.skills[name]; ok {
+		return e.sha256, true
+	}
+	return "", false
 }
 
 // Activate returns a skill's body, read from disk on the first call and cached after.
@@ -103,15 +98,13 @@ func (r *Registry) Activate(name string) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("skill %q not loaded", name)
 	}
-	if e.bodyLoaded {
-		return e.body, nil
+	if !e.bodyLoaded {
+		parsed, err := skillmd.Parse(e.path)
+		if err != nil {
+			return "", err
+		}
+		e.body, e.bodyLoaded = parsed.Body, true
 	}
-	parsed, err := skillmd.Parse(e.path)
-	if err != nil {
-		return "", err
-	}
-	e.body = parsed.Body
-	e.bodyLoaded = true
 	return e.body, nil
 }
 
@@ -135,25 +128,7 @@ func (r *Registry) SupportingFile(name, rel string) ([]byte, error) {
 	return root.ReadFile(clean)
 }
 
-// SHA256 returns the hex SHA-256 of the named skill's SKILL.md.
-func (r *Registry) SHA256(name string) (string, bool) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	e, ok := r.skills[name]
-	if !ok {
-		return "", false
-	}
-	return e.sha256, true
-}
-
-// Names returns the loaded skill names in sorted order.
-func (r *Registry) Names() []string {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return slices.Sorted(maps.Keys(r.skills))
-}
-
-// MatchesTrigger returns, sorted, the skills with a trigger glob (holding / or *) matching input or a keyword in it, case-insensitive.
+// MatchesTrigger returns, sorted, the skills with a trigger glob matching input or a keyword in it, case-insensitive.
 func (r *Registry) MatchesTrigger(input string) []string {
 	if input == "" {
 		return nil
@@ -163,21 +138,22 @@ func (r *Registry) MatchesTrigger(input string) []string {
 	var out []string
 	low := strings.ToLower(input)
 	for _, e := range r.skills {
-		for _, t := range e.triggers {
-			if t == "" {
-				continue
-			}
-			if strings.Contains(t, "/") || strings.Contains(t, "*") {
-				if ok, _ := filepath.Match(t, input); ok {
-					out = append(out, e.tier1.Name)
-					break
-				}
-			} else if strings.Contains(low, strings.ToLower(t)) {
-				out = append(out, e.tier1.Name)
-				break
-			}
+		if triggersMatch(e.triggers, input, low) {
+			out = append(out, e.tier1.Name)
 		}
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
+}
+func triggersMatch(triggers []string, input, low string) bool {
+	return slices.ContainsFunc(triggers, func(t string) bool {
+		if t == "" {
+			return false
+		}
+		if strings.ContainsAny(t, "/*") {
+			ok, _ := filepath.Match(t, input)
+			return ok
+		}
+		return strings.Contains(low, strings.ToLower(t))
+	})
 }

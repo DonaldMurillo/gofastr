@@ -34,9 +34,16 @@ func TestAssignmentsReadAsTheDriver(t *testing.T) {
 }
 
 func TestAssignmentsRefuseWithoutQuoting(t *testing.T) {
-	for _, dsn := range []string{"host=h password=a hunter2", "password='hunter2", "=hunter2", `password='hunter2\'`} {
+	for _, dsn := range []string{"host=h password=a hunter2", "password='hunter2", "=hunter2", `password='hunter2\'`} { // not-a-secret: test fixture
 		if all, err := Assignments(dsn); err == nil || strings.Contains(err.Error(), "hunter2") {
 			t.Errorf("Assignments(%q) = %q, %v; want an error that quotes nothing", dsn, all, err)
 		}
+	}
+}
+
+func TestQuoteInsideAnUnquotedPassword(t *testing.T) {
+	got := Redact("password=se'cret host=db")
+	if strings.Contains(got, "cret") || !strings.Contains(got, "host=db") {
+		t.Fatalf("Redact = %q", got)
 	}
 }

@@ -39,7 +39,7 @@ type JSONTreeProps struct {
 
 // JSONTree renders the value as a collapsible tree.
 func JSONTree(p JSONTreeProps, s Classes) render.HTML {
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	raw, err := json.Marshal(p.Value)
 	if err != nil {
 		panic("headless: JSONTree cannot marshal Value — " + err.Error())
@@ -49,18 +49,12 @@ func JSONTree(p JSONTreeProps, s Classes) render.HTML {
 		panic("headless: JSONTree cannot re-parse marshalled JSON — " + err.Error())
 	}
 	b := p.Parts.Box(s)
-	own := Merge(Safe(p.ExtraAttrs), Attrs(map[string]string{
-		"id": p.ID,
-	}))
-	return b.El("div", PartRoot, own, jsonNode(b, parsed, 0, p, w))
+	return b.El("div", PartRoot, rootAttrs(p.ExtraAttrs, p.ID), jsonNode(b, parsed, 0, p, w))
 }
 
 // jsonNode renders one value; only depth 0 carries the internal mark.
 func jsonNode(b Box, v any, depth int, p JSONTreeProps, w *Strings) render.HTML {
-	var own html.Attrs
-	if depth == 0 {
-		own = Internal(nil)
-	}
+	own := internalIf(depth == 0, nil)
 	switch t := v.(type) {
 	case nil:
 		return b.El("span", PartJSONNull, own, render.Text(w.JSONNull))
@@ -71,9 +65,8 @@ func jsonNode(b Box, v any, depth int, p JSONTreeProps, w *Strings) render.HTML 
 		}
 		return b.El("span", PartJSONBool, own, render.Text(word))
 	case float64:
-		s := strconv.FormatFloat(t, 'f', -1, 64)
 		//gofastr:allow(rawtext) a JSON viewer shows the document's own digits, the source a reader copies
-		return b.El("span", PartJSONNum, own, render.Text(s))
+		return b.El("span", PartJSONNum, own, render.Text(strconv.FormatFloat(t, 'f', -1, 64)))
 	case json.Number:
 		//gofastr:allow(rawtext) a JSON viewer shows the document's own digits, the source a reader copies
 		return b.El("span", PartJSONNum, own, render.Text(t.String()))
@@ -93,78 +86,52 @@ func jsonNode(b Box, v any, depth int, p JSONTreeProps, w *Strings) render.HTML 
 	panic("headless: JSONTree walked a value that is not JSON")
 }
 
-func jsonOpenAttr(p JSONTreeProps, depth int) html.Attrs {
-	if p.OpenDepth < 0 || depth <= p.OpenDepth {
-		return html.Attrs{"open": ""}
-	}
-	return nil
+func jsonCollectionEl(b Box, listTag, typeWord string, items []render.HTML, depth int, p JSONTreeProps, w *Strings, own html.Attrs) render.HTML {
+	summary := b.El("summary", PartTitle, nil, b.El("span", PartJSONType, nil, render.Text(typeWord)), b.El("span", PartJSONCount, nil, render.Text("("+w.Number(len(items))+")")))
+	return b.El("details", PartControl, Merge(Flag(nil, "open", p.OpenDepth < 0 || depth <= p.OpenDepth), own), summary, b.El(listTag, PartBody, nil, items...))
 }
+
+func jsonEntry(b Box, label string, val render.HTML) render.HTML {
+	return b.El("li", PartText, nil, b.El("span", PartLabel, nil, render.Text(label)), b.El("span", PartJSONColon, nil, render.Text(":")), val)
+}
+
 func jsonNodeArray(b Box, arr []any, depth int, p JSONTreeProps, w *Strings, own html.Attrs) render.HTML {
 	if len(arr) == 0 {
 		return b.El("span", PartJSONEmpty, own, render.Text(w.JSONEmptyArray))
 	}
 	items := make([]render.HTML, 0, len(arr))
 	for i, item := range arr {
-		key := b.El("span", PartLabel, nil, render.Text(w.Number(i)))
-		colon := b.El("span", PartJSONColon, nil, render.Text(":"))
-		items = append(items, b.El("li", PartText, nil, key, colon,
-			jsonNode(b, item, depth+1, p, w)))
+		items = append(items, jsonEntry(b, w.Number(i), jsonNode(b, item, depth+1, p, w)))
 	}
-	list := b.El("ol", PartBody, nil, items...)
-	count := b.El("span", PartJSONCount, nil, render.Text("("+w.Number(len(arr))+")"))
-	typ := b.El("span", PartJSONType, nil, render.Text(w.JSONArray))
-	summary := b.El("summary", PartTitle, nil, typ, count)
-	return b.El("details", PartControl, Merge(jsonOpenAttr(p, depth), own), summary, list)
+	return jsonCollectionEl(b, "ol", w.JSONArray, items, depth, p, w, own)
 }
+
 func jsonNodeObject(b Box, obj map[string]any, depth int, p JSONTreeProps, w *Strings, own html.Attrs) render.HTML {
 	if len(obj) == 0 {
 		return b.El("span", PartJSONEmpty, own, render.Text(w.JSONEmptyObject))
 	}
 	items := make([]render.HTML, 0, len(obj))
 	for _, k := range slices.Sorted(maps.Keys(obj)) {
-		key := b.El("span", PartLabel, nil, render.Text(`"`+k+`"`))
-		colon := b.El("span", PartJSONColon, nil, render.Text(":"))
-		items = append(items, b.El("li", PartText, nil, key, colon,
-			jsonNode(b, obj[k], depth+1, p, w)))
+		items = append(items, jsonEntry(b, `"`+k+`"`, jsonNode(b, obj[k], depth+1, p, w)))
 	}
-	list := b.El("ul", PartBody, nil, items...)
-	count := b.El("span", PartJSONCount, nil, render.Text("("+w.Number(len(obj))+")"))
-	typ := b.El("span", PartJSONType, nil, render.Text(w.JSONObject))
-	summary := b.El("summary", PartTitle, nil, typ, count)
-	return b.El("details", PartControl, Merge(jsonOpenAttr(p, depth), own), summary, list)
+	return jsonCollectionEl(b, "ul", w.JSONObject, items, depth, p, w, own)
 }
 
 func registerSpec_jsontree_1() {
 	registerBuiltin(Spec{
-		Name: "JSONTree",
-		Anatomy: []Part{PartRoot, PartControl, PartTitle, PartBody,
-			PartLabel, PartText, PartJSONColon, PartJSONType, PartJSONCount,
-			PartJSONStr, PartJSONNum, PartJSONBool, PartJSONNull, PartJSONEmpty},
+		Name:    "JSONTree",
+		Anatomy: []Part{PartRoot, PartControl, PartTitle, PartBody, PartLabel, PartText, PartJSONColon, PartJSONType, PartJSONCount, PartJSONStr, PartJSONNum, PartJSONBool, PartJSONNull, PartJSONEmpty},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return JSONTree(JSONTreeProps{Value: map[string]any{"a": 1}, Parts: parts}, s)
 		},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "an object tree",
-				Why:  "every collection is a native details, so the tree collapses and expands with no script",
-				HTML: JSONTree(JSONTreeProps{Value: map[string]any{
-					"name": "gofastr",
-					"tags": []any{"fast", "ssr"},
-					"meta": map[string]any{"stars": 42},
-				}}, s),
-			}, {
-				Name: "the scalar and empty words",
-				Why:  "an empty collection renders its word, not a details with nothing under it, and the null/boolean literals are words a translation owns",
-				HTML: JSONTree(JSONTreeProps{Value: map[string]any{
-					"nothing":   nil,
-					"on":        true,
-					"off":       false,
-					"emptyList": []any{},
-					"emptyMap":  map[string]any{},
-					"long":      "a string long enough to truncate",
-				}, MaxStringLen: 8}, s),
-			}}
+			return []Case{
+				specCase("an object tree", "every collection is a native details, so the tree collapses and expands with no script",
+					JSONTree(JSONTreeProps{Value: map[string]any{"name": "gofastr", "tags": []any{"fast", "ssr"}, "meta": map[string]any{"stars": 42}}}, s)),
+				specCase("the scalar and empty words", "an empty collection renders its word, not a details with nothing under it, and the null/boolean literals are words a translation owns",
+					JSONTree(JSONTreeProps{Value: map[string]any{"nothing": nil, "on": true, "off": false, "emptyList": []any{}, "emptyMap": map[string]any{}, "long": "a string long enough to truncate"}, MaxStringLen: 8}, s)),
+			}
 		},
 	})
 }

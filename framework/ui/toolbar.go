@@ -5,8 +5,6 @@ import (
 	"maps"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -117,21 +115,14 @@ func toolbarGroupNodes(groups []ToolbarGroup) []render.HTML {
 }
 
 func applyToolbarOverflow(props *headless.ToolbarProps, classes headless.Classes, cfg ToolbarConfig) {
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	props.Overflow = true
 	props.OverflowLabel = cfg.OverflowLabel
 	props.OverflowTrigger = headless.Own(Icon("more-horizontal", IconConfig{Size: "18"}))
-	props.Strings = StringsFor(ctx)
+	props.Strings = stringsForReadOnly(ctx)
 	classes[headless.PartToolbarOverflow] = "fui-toolbar__overflow"
 	classes[headless.PartToolbarOverflowTrigger] = "fui-toolbar__overflow-trigger"
 	classes[headless.PartToolbarOverflowPanel] = "fui-toolbar__overflow-panel"
 }
 
-var toolbarStyle = registry.RegisterStyle("ui-toolbar", toolbarCSS)
-
-func toolbarCSS(_ style.Theme) string {
-	return staticCSS("toolbar.css")
-}
+var toolbarStyle = registerStaticCSS("ui-toolbar", "toolbar.css")

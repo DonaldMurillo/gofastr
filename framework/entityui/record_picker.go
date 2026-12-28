@@ -1,6 +1,7 @@
 package entityui
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"net/url"
@@ -34,37 +35,37 @@ func (fb *formBuilder) relationPicker(ctx context.Context, f schema.Field, label
 	if err != nil {
 		return slotFailed(ctx)
 	}
-	valueLabel := ""
-	if cur != "" {
-		valueLabel = "—"
-		if !refused && fb.relationReadable(ctx, f, cur) {
-			valueLabel = cur
-			if other, err := fb.b.ui.entityFor(f.To); err == nil {
-				if t, ok := fb.b.ui.RecordTitle(ctx, other.GetName(), cur); ok && t != "" {
-					valueLabel = t
-				}
-			}
-		}
-	}
 	plural := f.To
-	if other, err := fb.b.ui.entityFor(f.To); err == nil {
-		if om, err := fb.b.ui.meta(other.GetName()); err == nil {
-			plural = strings.ToLower(om.plural(ctx))
-		}
+	if _, om, ok := fb.b.ui.targetMeta(f.To); ok {
+		plural = strings.ToLower(om.plural(ctx))
 	}
 	return ui.Picker(ui.PickerConfig{
 		Name: fb.m.inputName(f.Name), ID: id, Label: label, Help: help,
 		Required:    f.Required && !fb.masked[f.Name],
 		Value:       cur,
-		ValueLabel:  valueLabel,
+		ValueLabel:  fb.pickerValueLabel(ctx, f, cur, refused),
 		Form:        form,
 		Placeholder: i18nui.EntityPickerSearch.Text(ctx, map[string]any{"entities": plural}),
-		Options:     opts,
-		More:        more,
-		Endpoint:    fb.m.api + "/_pick?field=" + url.QueryEscape(f.Name),
-		Action:      render.Join(fb.relationOpen(ctx, f, cur), fb.relationNew(ctx, f)),
-		Ctx:         ctx,
+		Options:     opts, More: more,
+		Endpoint: fb.m.api + "/_pick?field=" + url.QueryEscape(f.Name),
+		Action:   render.Join(fb.relationOpen(ctx, f, cur), fb.relationNew(ctx, f)),
+		Ctx:      ctx,
 	})
+}
+
+func (fb *formBuilder) pickerValueLabel(ctx context.Context, f schema.Field, cur string, refused bool) string {
+	if cur == "" {
+		return ""
+	}
+	if refused || !fb.relationReadable(ctx, f, cur) {
+		return "—"
+	}
+	if other, err := fb.b.ui.entityFor(f.To); err == nil {
+		if t, ok := fb.b.ui.RecordTitle(ctx, other.GetName(), cur); ok && t != "" {
+			return t
+		}
+	}
+	return cur
 }
 
 func (fb *formBuilder) relationNew(ctx context.Context, f schema.Field) render.HTML {
@@ -72,12 +73,8 @@ func (fb *formBuilder) relationNew(ctx context.Context, f schema.Field) render.H
 	if !ok {
 		return ""
 	}
-	other, err := fb.b.ui.entityFor(f.To)
-	if err != nil {
-		return ""
-	}
-	om, err := fb.b.ui.meta(other.GetName())
-	if err != nil || !canCreate(ctx, om) {
+	other, om, ok := fb.b.ui.targetMeta(f.To)
+	if !ok || !canCreate(ctx, om) {
 		return ""
 	}
 	createPath := fb.b.ui.createScreenPath(other, base)
@@ -85,11 +82,8 @@ func (fb *formBuilder) relationNew(ctx context.Context, f schema.Field) render.H
 		return ""
 	}
 	return ui.LinkButton(ui.LinkButtonConfig{
-		Label:    i18nui.EntityNew.Text(ctx, map[string]any{"entity": om.singular(ctx)}),
-		Href:     createPath,
-		Variant:  ui.ButtonSecondary,
-		Icon:     "plus",
-		IconOnly: true,
+		Label: i18nui.EntityNew.Text(ctx, map[string]any{"entity": om.singular(ctx)}),
+		Href:  createPath, Variant: ui.ButtonSecondary, Icon: "plus", IconOnly: true,
 	})
 }
 
@@ -105,48 +99,52 @@ func (u *UI) pickerOptions(ctx context.Context, f schema.Field, q string) (opts 
 	if !canReadRelated(ctx, om.ch) {
 		return nil, "", true, nil
 	}
+	list, byTitle, needle := pickerListOptions(om, q)
+	rows, err := om.listRows(ctx, list)
+	if err != nil {
+		return nil, "", false, err
+	}
+	opts, more = u.collectPickerOptions(ctx, om, rows, byTitle, needle)
+	return opts, more, false, nil
+}
+
+func pickerListOptions(om *meta, q string) (list crud.ListOptions, byTitle bool, needle string) {
 	q = strings.TrimSpace(q)
 	if r := []rune(q); len(r) > maxPickerQuery {
 		q = string(r[:maxPickerQuery])
 	}
-	list := crud.ListOptions{Fields: om.readTitleFields(), Limit: pickerRows + 1, Sorts: []filter.ParsedSort{{Field: om.pk}}}
+	list = crud.ListOptions{Fields: om.readTitleFields(), Limit: pickerRows + 1, Sorts: []filter.ParsedSort{{Field: om.pk}}}
 	if tf := om.titleField(); tf != "" {
 		if tff, ok := om.field(tf); ok && !tff.NoQuery {
 			list.Sorts = []filter.ParsedSort{{Field: tf}, {Field: om.pk}}
 		}
 	}
-	byTitle := q != "" && len(om.e.Config.SearchFields) == 0
-	switch {
-	case byTitle:
+	byTitle = q != "" && len(om.e.Config.SearchFields) == 0
+	if byTitle {
 		list.Limit = pickerScan
-	case q != "":
+	} else if q != "" {
 		list.Search = q
 	}
-	rows, err := om.listRows(ctx, list)
-	if err != nil {
-		return nil, "", false, err
-	}
-	needle := strings.ToLower(q)
+	return list, byTitle, strings.ToLower(q)
+}
+
+func (u *UI) collectPickerOptions(ctx context.Context, om *meta, rows []map[string]any, byTitle bool, needle string) (opts []ui.PickerOption, more string) {
 	for _, r := range rows {
 		oid := fieldtext.Cell(om.rowValue(r, om.pk))
 		record := om.lookupRecord(ctx, oid, r)
 		if record == nil {
 			continue
 		}
-		label := u.rowTitles(ctx, om, []map[string]any{record}, 0)[0]
-		if label == "" {
-			label = oid
-		}
+		label := cmp.Or(u.rowTitles(ctx, om, []map[string]any{record}, 0)[0], oid)
 		if byTitle && !strings.Contains(strings.ToLower(label), needle) {
 			continue
 		}
 		if len(opts) == pickerRows {
-			more = i18nui.EntityPickerMore.Text(ctx, map[string]any{"n": pickerRows})
-			break
+			return opts, i18nui.EntityPickerMore.Text(ctx, map[string]any{"n": pickerRows})
 		}
 		opts = append(opts, ui.PickerOption{Value: oid, Label: label})
 	}
-	return opts, more, false, nil
+	return opts, ""
 }
 
 type pickerBody struct {
@@ -166,13 +164,10 @@ func (u *UI) PickerHandler(entityName string) http.Handler {
 func (u *UI) servePicker(w http.ResponseWriter, r *http.Request, entityName string) {
 	m, err := u.meta(entityName)
 	if err != nil || !m.hasAPI {
-		writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
+		writeStatusError(w, r, http.StatusNotFound)
 		return
 	}
-	ctx := r.Context()
-	if m.tr != nil {
-		ctx = i18n.WithTranslator(ctx, m.tr)
-	}
+	ctx := m.withTranslator(r.Context())
 	if !requireRead(w, r, ctx, m) {
 		return
 	}
@@ -190,7 +185,7 @@ func (u *UI) servePicker(w http.ResponseWriter, r *http.Request, entityName stri
 	}
 	opts, more, refused, err := u.pickerOptions(ctx, f, body.Q)
 	if err != nil {
-		writeBulkError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		writeStatusError(w, r, http.StatusInternalServerError)
 		return
 	}
 	if refused {
@@ -204,7 +199,7 @@ func (u *UI) servePicker(w http.ResponseWriter, r *http.Request, entityName stri
 func (u *UI) pickerField(w http.ResponseWriter, r *http.Request, m *meta) (schema.Field, bool) {
 	f, ok := m.field(r.URL.Query().Get("field"))
 	if !ok || f.Type != schema.Relation || m.system(f) || m.locked(f) || m.omitted(f.Name) {
-		writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
+		writeStatusError(w, r, http.StatusNotFound)
 		return schema.Field{}, false
 	}
 	return f, true

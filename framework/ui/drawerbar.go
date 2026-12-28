@@ -6,8 +6,6 @@ import (
 	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -37,10 +35,7 @@ func DrawerBar(cfg DrawerBarConfig) render.HTML {
 	if cfg.Path == "" {
 		panic("ui: DrawerBar requires Path")
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	kids := []render.HTML{
 		html.Code(html.TextConfig{Class: "fui-drawer-bar__path", ExtraAttrs: html.Attrs{"title": cfg.Path}}, render.Text(cfg.Path)),
 	}
@@ -107,8 +102,4 @@ func drawerStep(ctx context.Context, href, icon string, key i18n.Phrase) render.
 	})
 }
 
-var drawerBarStyle = registry.RegisterStyle("ui-drawer-bar", drawerBarCSS)
-
-func drawerBarCSS(_ style.Theme) string {
-	return staticCSS("drawerBar.css")
-}
+var drawerBarStyle = registerStaticCSS("ui-drawer-bar", "drawerBar.css")

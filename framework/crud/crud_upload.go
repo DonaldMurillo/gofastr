@@ -108,17 +108,22 @@ func limitJSONBody(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, MaxJSONBodyBytes)
 }
 
-func readBodyBytes(r *http.Request) ([]byte, error) {
-	//gofastr:allow(unboundedbody) every production caller caps the body first (limitRequestBody); decodeJSONBody is test-only
+func readCappedBody(r *http.Request) ([]byte, error) {
+	//gofastr:allow(unboundedbody) every production caller caps the body first (limitRequestBody/limitJSONBody); decodeJSONBody is test-only
 	data, err := io.ReadAll(r.Body)
 	if err != nil {
-		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			return nil, errBodyTooLarge
-		}
-		if strings.Contains(err.Error(), "request body too large") {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok || strings.Contains(err.Error(), "request body too large") {
 			return nil, errBodyTooLarge
 		}
 		return nil, bodyReadError(err)
+	}
+	return data, nil
+}
+
+func readBodyBytes(r *http.Request) ([]byte, error) {
+	data, err := readCappedBody(r)
+	if err != nil {
+		return nil, err
 	}
 	if err := handler.CheckUTF8(data); err != nil {
 		return nil, err
@@ -132,14 +137,6 @@ func bodyDecodeError(err error) error {
 
 func bodyReadError(err error) error {
 	return &i18n.Error{Reason: reasonInvalidBody, Params: map[string]any{"detail": handler.BodyReadDetail(err)}, Err: err}
-}
-
-func decodeJSONBody(r *http.Request, v any) error {
-	data, err := readBodyBytes(r)
-	if err != nil {
-		return err
-	}
-	return handler.UnmarshalStrict(data, v)
 }
 
 func (ch *CrudHandler) readRequestBody(r *http.Request) (map[string]any, []string, error) {
@@ -449,8 +446,7 @@ func writeBodyError(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	if _, ok := errors.AsType[*storageSaveError](err); ok {
-		logf("crud: upload save failed: %v", err)
-		writeJSONError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		writeInternalError(w, r, "crud: upload save failed: %v", err)
 		return
 	}
 	writeErrJSON(w, r, http.StatusBadRequest, err, reasonInvalidBody)
@@ -468,13 +464,16 @@ func (l *savedKeyLedger) Save(ctx context.Context, key string, src io.Reader) er
 
 func (l *savedKeyLedger) Delete(ctx context.Context, key string) error {
 	err := l.Storage.Delete(ctx, key)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		l.forget(key)
 	}
-	l.mu.Lock()
-	l.keys = deleteKey(l.keys, key)
-	l.mu.Unlock()
 	return err
+}
+
+func (l *savedKeyLedger) forget(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.keys = slices.DeleteFunc(l.keys, func(k string) bool { return k == key })
 }
 
 func (l *savedKeyLedger) saved() []string {
@@ -483,18 +482,7 @@ func (l *savedKeyLedger) saved() []string {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	out := make([]string, len(l.keys))
-	copy(out, l.keys)
-	return out
-}
-
-func deleteKey(keys []string, key string) []string {
-	for i, k := range keys {
-		if k == key {
-			return append(keys[:i], keys[i+1:]...)
-		}
-	}
-	return keys
+	return slices.Clone(l.keys)
 }
 
 func (ch *CrudHandler) deleteSavedUploads(ctx context.Context, keys []string) {

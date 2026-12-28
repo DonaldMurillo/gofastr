@@ -7,26 +7,25 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 )
 
-// refuseInexactDecimals refuses, on SQLite only, a Decimal its column would not store as sent.
+func decimalStringArg(v any) (string, bool) {
+	switch x := v.(type) {
+	case string:
+		return x, x != ""
+	case fmt.Stringer:
+		s := x.String()
+		return s, s != ""
+	}
+	return "", false
+}
+
 func (ch *CrudHandler) refuseInexactDecimals(ctx context.Context, body map[string]any) error {
 	var fields map[string][]schema.Violation
 	for _, f := range ch.entitySchema().Fields {
 		if f.Type != schema.Decimal {
 			continue
 		}
-		v, ok := body[f.Name]
-		if !ok || v == nil {
-			continue
-		}
-		s, ok := v.(string)
+		s, ok := decimalStringArg(body[f.Name])
 		if !ok {
-			st, isStringer := v.(fmt.Stringer)
-			if !isStringer {
-				continue
-			}
-			s = st.String()
-		}
-		if s == "" {
 			continue
 		}
 		violation, refused := schema.SQLiteDecimalRefusal(f.RawType, s)

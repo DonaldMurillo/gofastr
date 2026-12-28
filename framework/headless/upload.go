@@ -50,50 +50,30 @@ type FileUploadProps struct {
 // FileUpload renders a file input whose label is the drop zone; it panics without Name, ID or Label.
 func FileUpload(p FileUploadProps, s Classes) render.HTML {
 	b := p.Parts.Box(s)
-	if p.Name == "" {
-		panic("headless: FileUpload requires Name")
-	}
-	if p.ID == "" {
-		panic("headless: FileUpload requires ID — the zone is a label for it")
-	}
-	if p.Label == "" {
-		panic("headless: FileUpload requires Label")
-	}
+	requireNonEmpty("FileUpload", "Name", p.Name, "")
+	requireNonEmpty("FileUpload", "ID", p.ID, "the zone is a label for it")
+	requireNonEmpty("FileUpload", "Label", p.Label, "")
 	hintID := ""
 	if p.Hint != "" {
 		hintID = p.ID + "-accept"
 	}
-	describedBy := joinIDs(p.DescribedBy, hintID)
+	input := Flag(putKV(Safe(p.ExtraAttrs, "type", "id", "name"), "type", "file", "accept", p.Accept), "multiple", p.Multiple)
+	applyControlAttrs(input, p.Name, p.ID, joinClasses2(p.DescribedBy, hintID), p.Required, p.Disabled, p.Invalid)
 
-	input := Merge(Safe(p.ExtraAttrs, "type", "id", "name"), Attrs(map[string]string{
-		"type": "file", "id": p.ID, "name": p.Name,
-		"accept": p.Accept, "aria-describedby": describedBy,
-	}))
-	Flag(input, "multiple", p.Multiple)
-	Flag(input, "required", p.Required)
-	Flag(input, "disabled", p.Disabled)
-	if p.Invalid {
-		input["aria-invalid"] = "true"
-	}
-
-	zoneKids := []render.HTML{
-		b.El("span", PartText, nil, render.Text(p.Label)),
-	}
+	zoneKids := []render.HTML{b.El("span", PartText, nil, render.Text(p.Label))}
 	if p.CTA != "" {
 		zoneKids = append(zoneKids, b.El("span", PartDropCTA, nil, render.Text(p.CTA)))
 	}
 	if p.Hint != "" {
-		zoneKids = append(zoneKids, b.El("span", PartDropHint,
-			Attrs(map[string]string{"id": hintID}), render.Text(p.Hint)))
+		zoneKids = append(zoneKids, b.El("span", PartDropHint, kv("id", hintID), render.Text(p.Hint)))
 	}
 
-	root := LimitDrop(DropHooks(p.ID, p.Strings), p.MaxMB, p.Strings)
-	clear := render.HTML("")
+	var clear render.HTML
 	if p.Clearable {
-		clear = b.El("button", PartDropClear, DropClearHooks(), render.Text(p.Strings.Resolve().FileClear))
+		clear = b.El("button", PartDropClear, DropClearHooks(), render.Text(p.Strings.readOnly().FileClear))
 	}
-	return b.El("div", PartRoot, root,
-		b.El("label", PartDropZone, Internal(Attrs(map[string]string{"for": p.ID})), zoneKids...),
+	return b.El("div", PartRoot, LimitDrop(DropHooks(p.ID, p.Strings), p.MaxMB, p.Strings),
+		b.El("label", PartDropZone, internalKV("for", p.ID), zoneKids...),
 		b.El("input", PartDropInput, Internal(input)),
 		b.El("ul", PartDropList, DropListHooks()),
 		clear,
@@ -104,79 +84,49 @@ func FileUpload(p FileUploadProps, s Classes) render.HTML {
 // DropHooks returns the attributes the drop module finds a drop root by:
 // the root mark, the id of the input it watches and the sentences it says.
 func DropHooks(inputID string, s *Strings) html.Attrs {
-	w := s.Resolve()
-	return Mark(Attrs(map[string]string{
-		"data-hui-drop-input": inputID,
-		"data-hui-drop-type":  w.FileWrongType,
-		"data-hui-drop-one":   w.FileSelected,
-		"data-hui-drop-many":  w.FilesSelected,
-	}), "data-hui-drop")
+	ensureUploadBehavior()
+	ensureBehavior()
+	w := s.readOnly()
+	return Mark(kv("data-hui-drop-input", inputID, "data-hui-drop-type", w.FileWrongType, "data-hui-drop-one", w.FileSelected, "data-hui-drop-many", w.FilesSelected), "data-hui-drop")
 }
 
 // LimitDrop adds the size limit, in megabytes, to a drop root's hooks. 0 adds nothing.
 func LimitDrop(root html.Attrs, maxMB int, s *Strings) html.Attrs {
 	if maxMB > 0 {
-		if root == nil {
-			root = html.Attrs{}
-		}
-		root["data-hui-drop-max"] = strconv.Itoa(maxMB)
-		root["data-hui-drop-big"] = s.Resolve().FileTooBig
+		root = putKV(root, "data-hui-drop-max", strconv.Itoa(maxMB), "data-hui-drop-big", s.readOnly().FileTooBig)
 	}
 	return root
 }
 
 // DropClearHooks returns the attributes of the button that takes chosen files back; its words are Strings.FileClear.
 func DropClearHooks() html.Attrs {
-	return Internal(Mark(Attrs(map[string]string{"type": "button"}), "hidden", "data-hui-drop-clear"))
+	return Internal(Mark(kv("type", "button"), "hidden", "data-hui-drop-clear"))
 }
 
 // DropListHooks returns the attributes of the list the drop module fills with the picked names.
-func DropListHooks() html.Attrs {
-	return Internal(Mark(Attrs(map[string]string{"role": "list"}), "data-hui-drop-list"))
-}
+func DropListHooks() html.Attrs { return Internal(Mark(kv("role", "list"), "data-hui-drop-list")) }
 
 // DropStatusHooks returns the attributes of the status the drop module announces a pick in.
 func DropStatusHooks() html.Attrs {
-	return Internal(Mark(Attrs(map[string]string{"role": "status"}), "data-hui-drop-status"))
-}
-
-func joinIDs(a, b string) string {
-	switch {
-	case a == "":
-		return b
-	case b == "":
-		return a
-	default:
-		return a + " " + b
-	}
+	return Internal(Mark(kv("role", "status"), "data-hui-drop-status"))
 }
 
 func registerSpec_upload_1() {
 	registerBuiltin(Spec{
 		Name:    "FileUpload",
 		Anatomy: []Part{PartRoot, PartDropZone, PartText, PartDropCTA, PartDropHint, PartDropInput, PartDropList, PartDropClear, PartStatus},
-		Hooks: []string{"data-hui-drop", "data-hui-drop-input", "data-hui-drop-list",
-			"data-hui-drop-status", "data-hui-drop-one", "data-hui-drop-many",
-			"data-hui-drop-type", "data-hui-drop-max", "data-hui-drop-big", "data-hui-drop-clear"},
+		Hooks:   []string{"data-hui-drop", "data-hui-drop-input", "data-hui-drop-list", "data-hui-drop-status", "data-hui-drop-one", "data-hui-drop-many", "data-hui-drop-type", "data-hui-drop-max", "data-hui-drop-big", "data-hui-drop-clear"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
-			return FileUpload(FileUploadProps{Name: "seam-upload", ID: "seam-upload",
-				Label: "Drag an archive here, or ", CTA: "choose a file", Clearable: true, Parts: parts}, s)
+			return FileUpload(FileUploadProps{Name: "seam-upload", ID: "seam-upload", Label: "Drag an archive here, or ", CTA: "choose a file", Clearable: true, Parts: parts}, s)
 		},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "with a hint",
-				Why:  "the zone is a label around a real input, so the whole target opens the picker — and the call to action is styled text, because a button inside a label swallows the label's click",
-				HTML: FileUpload(FileUploadProps{Name: "backup", ID: "backup",
-					Label: "Drag an archive here, or ", CTA: "choose a file",
-					Hint: ".tar.gz up to 2 GB", Accept: ".tar.gz"}, s),
-			}, {
-				Name: "with a limit",
-				Why:  "a file over the limit is refused as it is chosen, and the chosen one can be taken back",
-				HTML: FileUpload(FileUploadProps{Name: "photo", ID: "photo",
-					Label: "Drag a photo here, or ", CTA: "choose a file",
-					Hint: "Up to 5 MB", MaxMB: 5, Clearable: true}, s),
-			}}
+			return []Case{
+				specCase("with a hint", "the zone is a label around a real input, so the whole target opens the picker — and the call to action is styled text, because a button inside a label swallows the label's click",
+					FileUpload(FileUploadProps{Name: "backup", ID: "backup", Label: "Drag an archive here, or ", CTA: "choose a file", Hint: ".tar.gz up to 2 GB", Accept: ".tar.gz"}, s)),
+				specCase("with a limit", "a file over the limit is refused as it is chosen, and the chosen one can be taken back",
+					FileUpload(FileUploadProps{Name: "photo", ID: "photo", Label: "Drag a photo here, or ", CTA: "choose a file", Hint: "Up to 5 MB", MaxMB: 5, Clearable: true}, s)),
+			}
 		},
 	})
 }

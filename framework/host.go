@@ -8,7 +8,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/DonaldMurillo/gofastr/framework/lifecycle"
 	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
 )
 
@@ -89,6 +88,7 @@ func (a *App) Run(ctx context.Context, host Host) error {
 	if host == nil {
 		return errors.New("framework: Run: nil Host")
 	}
+	applyProdMemoryPolicy()
 	return a.run(ctx, host)
 }
 
@@ -119,6 +119,7 @@ func (a *App) run(ctx context.Context, host Host) (err error) {
 	if s == nil {
 		return a.abortRun(err)
 	}
+	releaseBootMemory()
 	if err := host.Run(hostCtx, s); err != nil {
 		return a.abortRun(err)
 	}
@@ -474,13 +475,7 @@ func (a *App) startOutboxRelay() {
 	if !ok || ob == nil || !a.runsWorkers() {
 		return
 	}
-	stopRelay := ob.StartRelay(a.appCtx)
-	a.lc.PrependDrainer(lifecycle.DrainFunc(func(ctx context.Context) error {
-		return a.drainWithDeadline(ctx, "outbox relay stop", func() error {
-			stopRelay()
-			return nil
-		}, "outbox relay stop abandoned after the drain deadline")
-	}))
+	a.prependBoundedStop("outbox relay stop", ob.StartRelay(a.appCtx))
 }
 
 func (a *App) startDeferred() {

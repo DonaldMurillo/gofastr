@@ -11,6 +11,7 @@ invariants:
   - id: embedded-copy-matches-repo
     rule: embedded/gofastr-host-skill.md is byte for byte the repository's .claude/skills/gofastr-host/SKILL.md.
     enforced_by:
+      - check: "file_parity(.claude/skills/gofastr-host/SKILL.md == cmd/gofastr/internal/agentscmd/embedded/gofastr-host-skill.md)"
       - test: cmd/gofastr/internal/agentscmd.TestEmbeddedHostSkillMatchesRepo
   - id: hand-written-skill-is-refused
     rule: WriteHostSkill refuses to replace a SKILL.md whose frontmatter does not open with the generated header unless force is set, and replaces one that does, CRLF line endings included.

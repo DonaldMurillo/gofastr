@@ -1,17 +1,8 @@
-// Pins, found by the 2026-09-04 red-probe round, that the built-binary
-// size stat under the bench output dir joined paths lexically only, so
-// a symlinked name pointed the measurement at a file outside the dir;
-// fixed by routing the stat through an *os.Root, which refuses symlink
-// escapes in the kernel.
-//
-// Property: stats under the bench outDir must stay under it even when
-// the name is a symlink pointing outside. A real file still stats.
-//
-// Surfaces: statUnder (runOne's binary-size step).
 package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -43,5 +34,15 @@ func TestOutDirSymlinkStatRefused(t *testing.T) {
 	}
 	if n, ok := statUnder(outDir, "real"); !ok || n != 2 {
 		t.Errorf("control: statUnder(real) = %d, %v; want 2, true", n, ok)
+	}
+}
+
+// A running Go test binary holds well over a megabyte; ps reports kilobytes.
+func TestReadRSSIsBytes(t *testing.T) {
+	if _, err := exec.LookPath("ps"); err != nil {
+		t.Skip("no ps")
+	}
+	if got := readRSS(os.Getpid()); got < 1<<20 {
+		t.Fatalf("readRSS(self) = %d bytes, want at least 1 MiB", got)
 	}
 }

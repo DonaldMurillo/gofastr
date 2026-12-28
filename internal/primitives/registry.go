@@ -31,6 +31,7 @@ type Registry struct {
 	nsByID     map[string]*NorthStar
 	unparsed   map[string]bool
 	config     projectConfig
+	languages  []LanguageAdapter
 	dir        *os.Root
 	fsys       fs.FS
 }
@@ -44,17 +45,18 @@ func (c *Registry) Close() {
 }
 
 type Primitive struct {
-	ID         string
-	File       string
-	Line       int
-	Summary    string
-	Code       []Ref
-	Docs       []Ref
-	OnChange   []Ref
-	Imports    []ImportRule
-	Twins      []Twin
-	Invariants []Invariant
-	Decisions  []Decision
+	ID          string
+	File        string
+	Line        int
+	Summary     string
+	Code        []Ref
+	Docs        []Ref
+	OnChange    []Ref
+	Obligations []Obligation
+	Imports     []ImportRule
+	Twins       []Twin
+	Invariants  []Invariant
+	Decisions   []Decision
 }
 
 // Twin is one job done in more than one place. Why says what keeps the
@@ -101,6 +103,7 @@ type Invariant struct {
 	Rule       string
 	EnforcedBy []Enforcer
 	Judge      string
+	Where      string
 	// Applies lists files outside the primitive's own code that the rule
 	// also governs, in the same pattern form as Code.
 	Applies []Ref
@@ -121,6 +124,7 @@ const (
 	KindModel                     = "model"
 	KindAnalyzer                  = "analyzer"
 	KindContract                  = "contract"
+	KindCheck                     = "check"
 	KindMaxMarkdownFiles          = "max_markdown_files"
 	KindMaxGoCommentPercent       = "max_go_comment_percent"
 	KindMaxAgentsLines            = "max_agents_lines"
@@ -131,7 +135,7 @@ const (
 
 // EnforcerKinds names the supported registry checks in assurance report order.
 func EnforcerKinds() []string {
-	return []string{KindExhaustive, KindAnalyzer, KindContract, KindProperty, KindModel, KindTest,
+	return []string{KindExhaustive, KindAnalyzer, KindContract, KindCheck, KindProperty, KindModel, KindTest,
 		KindMaxMarkdownFiles, KindMaxGoCommentPercent, KindMaxAgentsLines,
 		KindMaxGoCommentLines, KindMaxGoInternalCommentLines, KindMaxGoDocCommentLines}
 }
@@ -183,20 +187,27 @@ var yamlErrorLine = regexp.MustCompile(`^yaml:(\d+):`)
 // root/primitives/northstars. Content problems come back as findings; only a
 // tree that cannot be read is an error.
 func Load(root string) (*Registry, []Finding, error) {
+	return LoadWithOptions(root, Options{})
+}
+
+// LoadWithOptions reads the registry with optional configuration overrides and
+// custom LanguageAdapter registrations.
+func LoadWithOptions(root string, opts Options) (*Registry, []Finding, error) {
 	dir, err := os.OpenRoot(root)
 	if err != nil {
 		return nil, nil, err
 	}
 	c := &Registry{
-		Root:     root,
-		byID:     map[string]*Primitive{},
-		nsByID:   map[string]*NorthStar{},
-		unparsed: map[string]bool{},
-		dir:      dir,
-		fsys:     dir.FS(),
+		Root:      root,
+		byID:      map[string]*Primitive{},
+		nsByID:    map[string]*NorthStar{},
+		unparsed:  map[string]bool{},
+		languages: resolveAdapters(opts.Languages),
+		dir:       dir,
+		fsys:      dir.FS(),
 	}
 	var findings []Finding
-	if err := c.loadConfig(&findings); err != nil {
+	if err := c.loadConfig(opts, &findings); err != nil {
 		return nil, nil, errors.Join(err, dir.Close())
 	}
 	if err := c.loadPrimitives(&findings); err != nil {
@@ -206,6 +217,24 @@ func Load(root string) (*Registry, []Finding, error) {
 		return nil, nil, errors.Join(err, dir.Close())
 	}
 	return c, findings, nil
+}
+
+// Languages returns the active language adapters registered on this Registry.
+func (c *Registry) Languages() []LanguageAdapter {
+	return slices.Clone(c.languages)
+}
+
+// IsSourceFile reports whether rel is a non-test source file recognized by an
+// active language adapter.
+func (c *Registry) IsSourceFile(rel string) bool {
+	ad := adapterForPath(c.languages, rel)
+	return ad != nil && !ad.IsTestFile(rel)
+}
+
+// IsTestFile reports whether rel is a test file recognized by an active
+// language adapter.
+func (c *Registry) IsTestFile(rel string) bool {
+	return isTestSourcePath(c.languages, rel)
 }
 
 func (c *Registry) loadPrimitives(findings *[]Finding) error {
@@ -407,7 +436,7 @@ func parsePrimitive(file, id string, src []byte, findings *[]Finding) *Primitive
 		d.yamlErr(err)
 		return nil
 	}
-	if !d.mapping(root, "primitive", "primitive", "summary", "code", "docs", "on_change", "imports", "twins", "invariants", "decisions") {
+	if !d.mapping(root, "primitive", "primitive", "summary", "code", "docs", "on_change", "obligations", "imports", "twins", "invariants", "decisions") {
 		return nil
 	}
 	p := &Primitive{ID: id, File: file, Line: root.Line}
@@ -421,11 +450,36 @@ func parsePrimitive(file, id string, src []byte, findings *[]Finding) *Primitive
 	p.Code = d.refs(root, "code")
 	p.Docs = d.refs(root, "docs")
 	p.OnChange = d.refs(root, "on_change")
+	p.Obligations = d.parseObligations(root)
 	p.Imports = d.parseImports(root)
 	p.Twins = d.parseTwins(root)
 	p.Invariants = d.parseInvariants(root)
 	p.Decisions = d.parseDecisions(root)
 	return p
+}
+
+func (d decoder) parseObligations(root *coreyaml.Node) []Obligation {
+	var out []Obligation
+	for _, n := range d.list(root, "obligations") {
+		if !d.mapping(n, "obligations entry", "kind", "when", "targets", "command", "verified_by", "surface", "instruction", "why") {
+			continue
+		}
+		ob := Obligation{
+			Kind:        d.str(n, "kind", true),
+			When:        d.str(n, "when", false),
+			Targets:     d.refs(n, "targets"),
+			Command:     d.str(n, "command", false),
+			Surface:     d.str(n, "surface", false),
+			Instruction: d.str(n, "instruction", false),
+			Why:         d.str(n, "why", false),
+			Line:        n.Line,
+		}
+		if vb := n.Map["verified_by"]; vb != nil {
+			ob.VerifiedBy = Ref{Value: d.scalar(vb, "verified_by"), Line: vb.Line}
+		}
+		out = append(out, ob)
+	}
+	return out
 }
 
 func (d decoder) parseImports(root *coreyaml.Node) []ImportRule {
@@ -473,10 +527,17 @@ func (d decoder) parseTwin(n *coreyaml.Node) Twin {
 func (d decoder) parseInvariants(root *coreyaml.Node) []Invariant {
 	var out []Invariant
 	for _, n := range d.list(root, "invariants") {
-		if !d.mapping(n, "invariant", "id", "rule", "enforced_by", "judge", "applies") {
+		if !d.mapping(n, "invariant", "id", "rule", "enforced_by", "judge", "where", "applies") {
 			continue
 		}
-		inv := Invariant{ID: d.id(n, "invariant"), Rule: d.str(n, "rule", true), Judge: d.str(n, "judge", false), Applies: d.refs(n, "applies"), Line: n.Line}
+		inv := Invariant{
+			ID:      d.id(n, "invariant"),
+			Rule:    d.str(n, "rule", true),
+			Judge:   d.str(n, "judge", false),
+			Where:   d.str(n, "where", false),
+			Applies: d.refs(n, "applies"),
+			Line:    n.Line,
+		}
 		inv.EnforcedBy = d.parseEnforcers(n)
 		out = append(out, inv)
 	}

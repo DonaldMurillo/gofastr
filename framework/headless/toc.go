@@ -41,13 +41,14 @@ type TableOfContentsProps struct {
 
 // TableOfContents renders the contents navigation.
 func TableOfContents(p TableOfContentsProps, s Classes) render.HTML {
+	ensureTOCBehavior()
 	if len(p.Items) == 0 {
 		panic("headless: TableOfContents requires Items — the server cannot promise a no-script contents list by inspecting a browser DOM it never sees; pass the headings you rendered")
 	}
 	if p.TargetSelector != "" {
 		checkSelector("TableOfContents", "TargetSelector", p.TargetSelector)
 	}
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	ids := make([]string, 0, len(p.Items))
 	for _, it := range p.Items {
 		checkFragmentID("TableOfContents item", "ID", it.ID)
@@ -58,20 +59,11 @@ func TableOfContents(p TableOfContentsProps, s Classes) render.HTML {
 		ids = append(ids, it.ID)
 	}
 	checkNoDuplicateIDs("TableOfContents", ids)
-	label := p.Label
-	if label == "" {
-		label = w.TableOfContentsLabel
-	}
 
 	b := p.Parts.Box(s)
-	own := Merge(Safe(p.ExtraAttrs, "aria-label"), Attrs(map[string]string{
-		"aria-label": label,
-		"id":         p.ID,
-	}))
-	Mark(own, "data-hui-toc")
-	if p.TargetSelector != "" {
-		own["data-hui-toc-target"] = p.TargetSelector
-	}
+	own := Mark(putKV(rootAttrs(p.ExtraAttrs, p.ID, "aria-label"),
+		"aria-label", orDefault(p.Label, w.TableOfContentsLabel), "data-hui-toc-target", p.TargetSelector,
+	), "data-hui-toc")
 
 	items := make([]render.HTML, 0, len(p.Items))
 	for _, it := range p.Items {
@@ -79,18 +71,10 @@ func TableOfContents(p TableOfContentsProps, s Classes) render.HTML {
 		if level == 0 {
 			level = 2
 		}
-		own := html.Attrs{}
-		if cls := s.Variant(PartTOCItem, "h"+strconv.Itoa(level)); cls != "" {
-			own["class"] = cls
-		}
-		items = append(items, b.El("li", PartTOCItem, own,
-			b.El("a", PartTOCLink, Attrs(map[string]string{"href": fragmentHref(it.ID)}),
-				render.Text(scrubControlBytes(it.Label)))))
+		items = append(items, b.El("li", PartTOCItem, kv("class", s.Variant(PartTOCItem, "h"+strconv.Itoa(level))),
+			b.El("a", PartTOCLink, kv("href", fragmentHref(it.ID)), render.Text(scrubControlBytes(it.Label)))))
 	}
-
-	return b.El("nav", PartRoot, own,
-		b.El("ol", PartTOCList, Internal(nil), items...),
-	)
+	return b.El("nav", PartRoot, own, b.El("ol", PartTOCList, Internal(nil), items...))
 }
 
 func registerSpec_toc_1() {
@@ -99,40 +83,18 @@ func registerSpec_toc_1() {
 		Anatomy: []Part{PartRoot, PartTOCList, PartTOCItem, PartTOCLink},
 		Hooks:   []string{"data-hui-toc", "data-hui-toc-target"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
-			return TableOfContents(TableOfContentsProps{
-				Items: []TOCItem{
-					{ID: "overview", Label: "Overview"},
-					{ID: "details", Label: "Details", Level: 3},
-				},
-				TargetSelector: "main", Parts: parts,
-			}, s)
+			return TableOfContents(TableOfContentsProps{Items: []TOCItem{{ID: "overview", Label: "Overview"}, {ID: "details", Label: "Details", Level: 3}}, TargetSelector: "main", Parts: parts}, s)
 		},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "an observed contents list",
-				Why:  "the entries are real links the server rendered, so the no-script reader gets the whole list, and the module only marks which entry is active",
-				HTML: TableOfContents(TableOfContentsProps{
-					Items: []TOCItem{
-						{ID: "modeling", Label: "Modeling"},
-						{ID: "serving", Label: "Serving"},
-						{ID: "tuning", Label: "Tuning", Level: 3},
-					},
-					TargetSelector: "main",
-				}, s),
-			}, {
-				Name: "a static contents list",
-				Why:  "with no target the links still work and nothing is marked — the active state is enhancement over a complete list, never the list's only source",
-				HTML: TableOfContents(TableOfContentsProps{Items: []TOCItem{
-					{ID: "one", Label: "One"},
-				}}, s),
-			}, {
-				Name: "the unlabelled landmark names itself",
-				Why:  "a contents navigation with no label of its own still names its landmark — the default word is the one Strings carries, so a translated page says it in the reader's language",
-				HTML: TableOfContents(TableOfContentsProps{Items: []TOCItem{
-					{ID: "one", Label: "One"},
-				}}, s),
-			}}
+			return []Case{
+				specCase("an observed contents list", "the entries are real links the server rendered, so the no-script reader gets the whole list, and the module only marks which entry is active",
+					TableOfContents(TableOfContentsProps{Items: []TOCItem{{ID: "modeling", Label: "Modeling"}, {ID: "serving", Label: "Serving"}, {ID: "tuning", Label: "Tuning", Level: 3}}, TargetSelector: "main"}, s)),
+				specCase("a static contents list", "with no target the links still work and nothing is marked — the active state is enhancement over a complete list, never the list's only source",
+					TableOfContents(TableOfContentsProps{Items: []TOCItem{{ID: "one", Label: "One"}}}, s)),
+				specCase("the unlabelled landmark names itself", "a contents navigation with no label of its own still names its landmark — the default word is the one Strings carries, so a translated page says it in the reader's language",
+					TableOfContents(TableOfContentsProps{Items: []TOCItem{{ID: "one", Label: "One"}}}, s)),
+			}
 		},
 	})
 }

@@ -34,21 +34,18 @@ func ParseCheckArgs(args []string) (CheckOptions, bool) {
 	var opts CheckOptions
 	modes := 0
 	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		switch {
-		case args[i] == "--strict" && !opts.Strict:
+		case arg == "--strict" && !opts.Strict:
 			opts.Strict = true
-		case args[i] == "--staged":
+		case arg == "--staged":
 			opts.Staged = true
 			modes++
-		case args[i] == "--json":
+		case arg == "--json" && !opts.AsJSON:
 			opts.AsJSON = true
-		case args[i] == "--base" && HasRevision(args, i):
-			i++
-			opts.Base = args[i]
+		case parseCheckRevFlag(args, &i, "--base", &opts.Base):
 			modes++
-		case args[i] == "--range" && HasRevision(args, i):
-			i++
-			opts.DiffSpec = args[i]
+		case parseCheckRevFlag(args, &i, "--range", &opts.DiffSpec):
 			modes++
 		default:
 			return CheckOptions{}, false
@@ -58,6 +55,20 @@ func ParseCheckArgs(args []string) (CheckOptions, bool) {
 		return CheckOptions{}, false
 	}
 	return opts, true
+}
+
+func parseCheckRevFlag(args []string, i *int, flag string, dst *string) bool {
+	arg := args[*i]
+	if arg == flag && HasRevision(args, *i) {
+		*i++
+		*dst = args[*i]
+		return true
+	}
+	if val, ok := strings.CutPrefix(arg, flag+"="); ok && val != "" && !strings.HasPrefix(val, "-") {
+		*dst = val
+		return true
+	}
+	return false
 }
 
 func IndexTree(root string) (string, error) {

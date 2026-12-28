@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 )
 
@@ -38,16 +37,10 @@ func (u *UI) saveAction(item, back string) string {
 // parameter; a refused write answers what the CRUD route answers, and a
 // missing or unsafe back answers 400.
 func (u *UI) SaveHandler(entityName string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
-			writeBulkError(w, r, http.StatusMethodNotAllowed, i18n.StatusPhrase(http.StatusMethodNotAllowed))
-			return
-		}
+	return postOnlyHandler(func(w http.ResponseWriter, r *http.Request) {
 		m, err := u.meta(entityName)
 		if err != nil || !m.hasAPI || crud.PathRecordID(r, m.keys) == "" {
-			writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
+			writeStatusError(w, r, http.StatusNotFound)
 			return
 		}
 		back, ok := scrubBackPath(r.URL.Query().Get("back"))
@@ -56,9 +49,7 @@ func (u *UI) SaveHandler(entityName string) http.Handler {
 			return
 		}
 		put := r.Clone(r.Context())
-		put.Method = http.MethodPut
-		put.URL.RawQuery = ""
-		put.RequestURI = ""
+		put.Method, put.URL.RawQuery, put.RequestURI = http.MethodPut, "", ""
 		rec := &saveRecorder{header: http.Header{}}
 		m.ch.Update()(rec, put)
 		if rec.status >= 200 && rec.status < 300 {

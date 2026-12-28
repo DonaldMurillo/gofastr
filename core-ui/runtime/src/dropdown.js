@@ -1,23 +1,9 @@
-// GoFastr runtime module, Dropdown click-toggle + outside-dismiss
-//
-// Composes with the existing disclosure infrastructure. Each dropdown
-// trigger has data-cui-dropdown; its panel sibling has
-// data-cui-dropdown-panel. The module handles:
-//
-//   - Click on trigger → toggle aria-expanded + show/hide panel
-//   - Click outside open panel → close
-//   - Escape → close (delegates to document-level handler)
-//   - SPA navigation → close all open dropdowns
-//
-// Loads on demand:
-//   - core.js's marker scanner picks up [data-cui-dropdown] on a page
-//     and idle-loads this module.
+// Dropdown runtime module: click-toggle, outside-dismiss, Escape focus-restore, and SPA-nav close.
 (() => {
   'use strict';
-  window.__gofastr = window.__gofastr || {};
-  const NS = window.__gofastr;
-
+  const NS = window.__gofastr = window.__gofastr || {};
   const IS_OPEN = 'data-cui-dropdown-open';
+  const OPEN_SEL = '[data-cui-dropdown-wrap][' + IS_OPEN + ']';
 
   const open = (trigger, panel) => {
     trigger.setAttribute('aria-expanded', 'true');
@@ -31,26 +17,16 @@
     trigger.closest('[data-cui-dropdown-wrap]')?.removeAttribute(IS_OPEN);
   };
 
-  const isOpen = (trigger) =>
-    trigger.getAttribute('aria-expanded') === 'true';
-
   const toggle = (trigger) => {
     const wrap = trigger.closest('[data-cui-dropdown-wrap]');
-    if (!wrap) return;
-    const panel = wrap.querySelector('[data-cui-dropdown-panel]');
+    const panel = wrap?.querySelector('[data-cui-dropdown-panel]');
     if (!panel) return;
-    if (isOpen(trigger)) {
-      close(trigger, panel);
-    } else {
-      // Close unrelated open dropdowns while keeping the ancestor branch.
-      closeAll(wrap);
-      open(trigger, panel);
-    }
+    if (trigger.getAttribute('aria-expanded') === 'true') close(trigger, panel);
+    else { closeAll(wrap); open(trigger, panel); }
   };
 
   const closeAll = (except) => {
-    const sel = '[data-cui-dropdown-wrap][' + IS_OPEN + ']';
-    for (const w of document.querySelectorAll(sel)) {
+    for (const w of document.querySelectorAll(OPEN_SEL)) {
       if (w === except || w.contains(except)) continue;
       const trig = w.querySelector('[data-cui-dropdown]');
       const panel = w.querySelector('[data-cui-dropdown-panel]');
@@ -59,79 +35,46 @@
   };
 
   const closeTopmost = () => {
-    const sel = '[data-cui-dropdown-wrap][' + IS_OPEN + ']';
-    const openWraps = Array.from(document.querySelectorAll(sel));
-    if (openWraps.length === 0) return;
-
+    const openWraps = [...document.querySelectorAll(OPEN_SEL)];
+    if (!openWraps.length) return;
     const active = document.activeElement;
-    // Innermost open wrap holding focus, on its trigger or in its panel.
-    const focusedWrap = openWraps.findLast((w) => w.contains(active));
-    const wrap = focusedWrap || openWraps[openWraps.length - 1];
+    const wrap = openWraps.findLast((w) => w.contains(active)) || openWraps[openWraps.length - 1];
     const trigger = wrap.querySelector('[data-cui-dropdown]');
     const panel = wrap.querySelector('[data-cui-dropdown-panel]');
     if (!trigger || !panel) return;
-
     const restoreFocus = panel.contains(active);
     close(trigger, panel);
     if (restoreFocus) trigger.focus();
   };
 
-  // Click on trigger → toggle.
   document.addEventListener('click', (e) => {
     const trigger = e.target.closest('[data-cui-dropdown]');
-    if (trigger) {
-      e.preventDefault();
-      toggle(trigger);
-      return;
-    }
-    // Click outside any open dropdown → close.
-    const openWrap = e.target.closest('[data-cui-dropdown-wrap][' + IS_OPEN + ']');
-    if (!openWrap) {
-      closeAll(null);
-    }
+    if (trigger) { e.preventDefault(); toggle(trigger); return; }
+    if (!e.target.closest(OPEN_SEL)) closeAll(null);
   });
 
-  // Escape → close the innermost focused or topmost dropdown.
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
-    // Defer to modal stack if one is active.
-    if (NS._modalStack && NS._modalStack.length > 0) return;
-    // Defer to native disclosure handler for details-based disclosures.
+    if (NS._modalStack?.length) return;
     closeTopmost();
   });
 
-  // SPA navigation → close all.
-  window.addEventListener('gofastr:navigate', () => {
-    closeAll(null);
-  });
+  window.addEventListener('gofastr:navigate', () => closeAll(null));
 
-  // Scan: wire up initial state for SSR'd dropdowns. The kernel hands
-  // the scanner each inserted node, and a node that IS the wrapper is
-  // set up like one inside a region.
+  const wire = (w) => {
+    const trigger = w.querySelector('[data-cui-dropdown]');
+    const panel = w.querySelector('[data-cui-dropdown-panel]');
+    if (!trigger || !panel) return;
+    w.hasAttribute(IS_OPEN) ? open(trigger, panel) : close(trigger, panel);
+  };
   const scan = (root) => {
-    const sel = '[data-cui-dropdown-wrap]';
-    const wraps = [...root.querySelectorAll(sel)];
-    if (root.matches && root.matches(sel)) wraps.push(root);
-    for (const w of wraps) {
-      const trigger = w.querySelector('[data-cui-dropdown]');
-      const panel = w.querySelector('[data-cui-dropdown-panel]');
-      if (!trigger || !panel) continue;
-      // Ensure panel starts hidden unless the wrapper says open.
-      if (w.hasAttribute(IS_OPEN)) {
-        open(trigger, panel);
-      } else {
-        close(trigger, panel);
-      }
-    }
+    if (NS._each) return NS._each(root, '[data-cui-dropdown-wrap]', wire);
+    const s = root?.querySelectorAll ? root : document;
+    if (s.matches?.('[data-cui-dropdown-wrap]')) wire(s);
+    s.querySelectorAll('[data-cui-dropdown-wrap]').forEach(wire);
   };
 
   scan(document);
-  window.addEventListener('gofastr:navigate', () => {
-    scan(document);
-  });
-
-  NS.loadedModules = NS.loadedModules || {};
-  NS.loadedModules.dropdown = true;
-  NS._moduleScanners = NS._moduleScanners || {};
-  NS._moduleScanners.dropdown = scan;
+  (NS.loadedModules ||= {}).dropdown = true;
+  (NS._moduleScanners ||= {}).dropdown = scan;
 })();

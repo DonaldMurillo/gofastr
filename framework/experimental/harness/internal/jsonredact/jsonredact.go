@@ -4,16 +4,16 @@ package jsonredact
 import "encoding/json"
 
 // Strings applies redact to every string in doc, object keys included; ok is false when doc is not valid JSON.
-func Strings(doc []byte, redact func(string) string) (out []byte, ok bool) {
+func Strings(doc []byte, redact func(string) string) ([]byte, bool) {
 	return Members(doc, func(_, s string) string { return redact(s) })
 }
 
 // Members is Strings that also passes the member name as key for a member's string value, and "" for every other string.
-func Members(doc []byte, redact func(key, s string) string) (out []byte, ok bool) {
+func Members(doc []byte, redact func(key, s string) string) ([]byte, bool) {
 	if !json.Valid(doc) {
 		return nil, false
 	}
-	out = make([]byte, 0, len(doc))
+	out := make([]byte, 0, len(doc))
 	var valueKey string
 	expectValue := false
 	for i := 0; i < len(doc); {
@@ -21,44 +21,41 @@ func Members(doc []byte, redact func(key, s string) string) (out []byte, ok bool
 			if expectValue && !isJSONSpace(doc[i]) && doc[i] != ':' {
 				expectValue, valueKey = false, ""
 			}
-			out = append(out, doc[i])
-			i++
+			out, i = append(out, doc[i]), i+1
 			continue
 		}
-		j := i + 1
-		for doc[j] != '"' {
-			if doc[j] == '\\' {
-				j++
-			}
-			j++
-		}
-		lit := doc[i : j+1]
-		i = j + 1
-		var s string
-		if err := json.Unmarshal(lit, &s); err != nil {
+		repl, next, ok := rewriteString(doc, i, &expectValue, &valueKey, redact)
+		if !ok {
 			return nil, false
 		}
-		key := ""
-		if expectValue {
-			key = valueKey
-			expectValue, valueKey = false, ""
-		} else if isMemberName(doc, i) {
-			expectValue, valueKey = true, s
-		}
-		r := redact(key, s)
-		if r == s {
-			out = append(out, lit...)
-			continue
-		}
-		enc, err := json.Marshal(r)
-		if err != nil {
-			return nil, false
-		}
-		out = append(out, enc...)
+		out, i = append(out, repl...), next
 	}
 	return out, true
 }
-
+func rewriteString(doc []byte, i int, expectValue *bool, valueKey *string, redact func(key, s string) string) ([]byte, int, bool) {
+	j := i + 1
+	for ; doc[j] != '"'; j++ {
+		if doc[j] == '\\' {
+			j++
+		}
+	}
+	lit, next := doc[i:j+1], j+1
+	var s string
+	if json.Unmarshal(lit, &s) != nil {
+		return nil, 0, false
+	}
+	key := ""
+	if *expectValue {
+		key, *expectValue, *valueKey = *valueKey, false, ""
+	} else if isMemberName(doc, next) {
+		*expectValue, *valueKey = true, s
+	}
+	if r := redact(key, s); r != s {
+		enc, err := json.Marshal(r)
+		return enc, next, err == nil
+	}
+	return lit, next, true
+}
 func isMemberName(doc []byte, i int) bool {
 	for ; i < len(doc); i++ {
 		if !isJSONSpace(doc[i]) {
@@ -67,7 +64,4 @@ func isMemberName(doc []byte, i int) bool {
 	}
 	return false
 }
-
-func isJSONSpace(c byte) bool {
-	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
-}
+func isJSONSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }

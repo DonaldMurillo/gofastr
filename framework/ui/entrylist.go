@@ -4,8 +4,6 @@ import (
 	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -91,8 +89,4 @@ func EntryList(cfg EntryListConfig) render.HTML {
 	return entryListStyle.WrapHTML(render.Tag(tag, attrs, items...))
 }
 
-var entryListStyle = registry.RegisterStyle("ui-entry-list", entryListCSS)
-
-func entryListCSS(_ style.Theme) string {
-	return staticCSS("entryList.css")
-}
+var entryListStyle = registerStaticCSS("ui-entry-list", "entryList.css")

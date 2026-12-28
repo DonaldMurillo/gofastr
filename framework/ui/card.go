@@ -48,17 +48,15 @@ type CardConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var cardClasses = headless.Classes{
-	headless.PartRoot:          "fui-card",
-	headless.PartTitle:         "fui-card__heading",
-	headless.PartDesc:          "fui-card__description",
-	headless.PartCardHeader:    "fui-card__header",
-	headless.PartCardAction:    "fui-card__action",
-	headless.PartCardBody:      "fui-card__body",
-	headless.PartCardInner:     "fui-card__inner",
-	headless.PartCardTitleLink: "fui-card__heading-link",
-	headless.PartFooter:        "fui-card__footer",
-}
+var cardClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot: "fui-card", headless.PartTitle: "fui-card__heading",
+		headless.PartDesc: "fui-card__description", headless.PartCardHeader: "fui-card__header",
+		headless.PartCardAction: "fui-card__action", headless.PartCardBody: "fui-card__body",
+		headless.PartCardInner: "fui-card__inner", headless.PartCardTitleLink: "fui-card__heading-link",
+		headless.PartFooter: "fui-card__footer",
+	}
+}}
 
 // Card renders a content card: an optional header, the body and an
 // optional footer. An unregistered Variant panics.
@@ -105,5 +103,5 @@ func Card(cfg CardConfig, body ...render.HTML) render.HTML {
 		ID:           cfg.ID,
 		ExtraAttrs:   headless.Safe(cfg.ExtraAttrs, "class", "id", "href"),
 		Parts:        parts,
-	}, cardClasses, body...))
+	}, cardClasses.get(), body...))
 }

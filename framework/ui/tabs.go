@@ -7,6 +7,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -43,7 +44,7 @@ type TabsConfig struct {
 	Ctx context.Context
 }
 
-var tabsStyle = registry.RegisterStyle("fui-tabs", tabsCSS)
+var tabsStyle = registry.LazyStyle{Name: "fui-tabs", CSS: tabsCSS}
 
 var tabsMaxPanels = headless.TabsMaxPanels()
 
@@ -66,11 +67,8 @@ func Tabs(cfg TabsConfig) render.HTML {
 		tabs[i] = headless.Tab{Label: t.Label, Panel: t.Content, Href: t.Href, Disabled: t.Disabled}
 	}
 	classes := headless.Classes{
-		headless.PartRoot:      "fui-tabs",
-		headless.PartTabsNav:   "fui-tabs-nav",
-		headless.PartTab:       "fui-tab",
-		headless.PartTabPanel:  "fui-tab-panel",
-		headless.PartTabsPanel: "fui-tabs-content",
+		headless.PartRoot: "fui-tabs", headless.PartTabsNav: "fui-tabs-nav", headless.PartTab: "fui-tab",
+		headless.PartTabPanel: "fui-tab-panel", headless.PartTabsPanel: "fui-tabs-content",
 	}
 	if cfg.Class != "" {
 		classes[headless.PartRoot] += " " + cfg.Class

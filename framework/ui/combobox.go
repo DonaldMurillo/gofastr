@@ -5,6 +5,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -54,24 +55,17 @@ type ComboboxConfig struct {
 
 // Combobox renders the suggestion input with its listbox.
 func Combobox(cfg ComboboxConfig) render.HTML {
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	labelClass := "fui-combobox__label"
 	if cfg.LabelHidden {
 		labelClass += " fui-visually-hidden"
 	}
 	classes := headless.Classes{
-		headless.PartLabel:           labelClass,
-		headless.PartComboboxForm:    "fui-combobox__form",
-		headless.PartComboboxInput:   "fui-combobox__input",
-		headless.PartComboboxListbox: "fui-combobox__listbox",
-		headless.PartComboboxOption:  "fui-combobox__option",
-		headless.PartComboboxEmpty:   "fui-combobox__empty",
-		headless.PartComboboxStatus:  "fui-visually-hidden",
-		headless.PartText:            "fui-combobox__option-label",
-		headless.PartComboboxMeta:    "fui-combobox__option-meta",
+		headless.PartLabel: labelClass, headless.PartComboboxForm: "fui-combobox__form",
+		headless.PartComboboxInput: "fui-combobox__input", headless.PartComboboxListbox: "fui-combobox__listbox",
+		headless.PartComboboxOption: "fui-combobox__option", headless.PartComboboxEmpty: "fui-combobox__empty",
+		headless.PartComboboxStatus: "fui-visually-hidden", headless.PartText: "fui-combobox__option-label",
+		headless.PartComboboxMeta: "fui-combobox__option-meta",
 	}
 	out := headless.Combobox(headless.ComboboxProps{
 		ID:             cfg.ID,
@@ -84,19 +78,16 @@ func Combobox(cfg ComboboxConfig) render.HTML {
 		EmptyText:      cfg.EmptyText,
 		Options:        cfg.Options,
 		ExtraAttrs:     headless.Safe(cfg.ExtraAttrs),
-		Strings:        StringsFor(ctx),
+		Strings:        stringsForReadOnly(ctx),
 	}, classes)
 	out = headless.Own(out)
 
-	cls := "fui-combobox"
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
+	cls := cls("fui-combobox", cfg.Class)
 	wrapAttrs := html.Attrs{"class": cls}
 	return comboboxStyle.WrapHTML(render.Tag("div", wrapAttrs, out))
 }
 
-var comboboxStyle = registry.RegisterStyle("ui-combobox", comboboxCSS)
+var comboboxStyle = registry.LazyStyle{Name: "ui-combobox", CSS: comboboxCSS}
 
 func comboboxCSS(theme style.Theme) string {
 	return staticCSS("combobox.css") + style.TextControlCSS(`[data-cui-comp="ui-combobox"] .fui-combobox__input`, theme) + staticCSS("combobox_2.css")

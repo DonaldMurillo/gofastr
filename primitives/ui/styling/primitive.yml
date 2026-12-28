@@ -142,6 +142,10 @@ invariants:
     applies:
       - core-ui/interactive/section_menu.go
       - framework/ui/
+  - id: every-stylesheet-file-is-served
+    rule: Every file in framework/ui/styles is read by a component through staticCSS, so its CSS has one copy and an edit to the file changes the page.
+    enforced_by:
+      - test: framework/ui.TestEveryStylesheetIsServed
 decisions:
   - id: generator-ships-no-css
     date: 2026-11-15

@@ -16,8 +16,10 @@ type Phrase struct {
 }
 
 var (
-	phrasesMu sync.RWMutex
-	phrases   = map[string]string{}
+	phrasesMu        sync.RWMutex
+	phrases          = map[string]string{}
+	phraseTables     []string
+	phraseTableCount int
 )
 
 // Define registers a phrase; it panics on a malformed key, empty English, or
@@ -31,28 +33,134 @@ func Define(key, english string) Phrase {
 	}
 	phrasesMu.Lock()
 	defer phrasesMu.Unlock()
-	if prev, ok := phrases[key]; ok && prev != english {
+	if prev, ok := lookupPhraseLocked(key); ok && prev != english {
 		panic(fmt.Sprintf("i18n.Define(%q): already defined as %q", key, prev))
 	}
 	phrases[key] = english
 	return Phrase{key: key, english: english}
 }
 
-func checkPhraseKey(key string) error {
-	segs := strings.Split(key, ".")
-	if len(segs) < 2 {
-		return fmt.Errorf("key %q needs a namespace (a.b)", key)
+// DefineTable registers a packed table of phrases into dsts. packed encodes
+// len(dsts) entries in the form "\x1f<key>\x00<english>" terminated by "\x1f".
+// It enforces the same validation and conflict checks as [Define] without
+// emitting per-phrase init code or allocating permanent map entries.
+func DefineTable(dsts []*Phrase, packed string) {
+	if len(dsts) == 0 {
+		return
 	}
-	for _, s := range segs {
-		if s == "" {
+	if len(packed) < 2 || packed[0] != '\x1f' || packed[len(packed)-1] != '\x1f' {
+		panic("i18n.DefineTable: malformed table framing")
+	}
+	phrasesMu.Lock()
+	defer phrasesMu.Unlock()
+	pos := 1
+	for i, dst := range dsts {
+		key, english, nextPos, ok := nextPackedEntry(packed, pos)
+		if !ok {
+			panic(fmt.Sprintf("i18n.DefineTable: truncated entry %d", i))
+		}
+		validateTableEntryLocked(key, english, packed[:pos])
+		*dst = Phrase{key: key, english: english}
+		pos = nextPos
+	}
+	if pos != len(packed) {
+		panic("i18n.DefineTable: trailing entries past dsts")
+	}
+	phraseTables = append(phraseTables, packed)
+	phraseTableCount += len(dsts)
+}
+
+func validateTableEntryLocked(key, english, prefix string) {
+	if err := checkPhraseKey(key); err != nil {
+		panic("i18n.Define: " + err.Error())
+	}
+	if english == "" {
+		panic(fmt.Sprintf("i18n.Define(%q): empty English text", key))
+	}
+	if prev, ok := lookupPhraseLocked(key); ok && prev != english {
+		panic(fmt.Sprintf("i18n.Define(%q): already defined as %q", key, prev))
+	}
+	if len(prefix) > 1 {
+		if prev, ok := lookupInPacked(prefix, key); ok && prev != english {
+			panic(fmt.Sprintf("i18n.Define(%q): already defined as %q", key, prev))
+		}
+	}
+}
+
+func nextPackedEntry(packed string, pos int) (key, english string, nextPos int, ok bool) {
+	rest := packed[pos:]
+	sep := strings.IndexByte(rest, 0)
+	if sep < 0 {
+		return "", "", 0, false
+	}
+	key = rest[:sep]
+	afterKey := rest[sep+1:]
+	end := strings.IndexByte(afterKey, '\x1f')
+	if end < 0 {
+		return "", "", 0, false
+	}
+	return key, afterKey[:end], pos + sep + 1 + end + 1, true
+}
+
+func lookupPhraseLocked(key string) (string, bool) {
+	if prev, ok := phrases[key]; ok {
+		return prev, true
+	}
+	for _, tbl := range phraseTables {
+		if prev, ok := lookupInPacked(tbl, key); ok {
+			return prev, true
+		}
+	}
+	return "", false
+}
+
+func lookupInPacked(tbl, key string) (string, bool) {
+	var needleBuf [128]byte
+	var needle string
+	if len(key)+2 <= len(needleBuf) {
+		needleBuf[0] = '\x1f'
+		copy(needleBuf[1:], key)
+		needleBuf[1+len(key)] = 0
+		needle = string(needleBuf[:len(key)+2])
+	} else {
+		needle = "\x1f" + key + "\x00"
+	}
+	idx := strings.Index(tbl, needle)
+	if idx < 0 {
+		return "", false
+	}
+	after := tbl[idx+len(needle):]
+	end := strings.IndexByte(after, '\x1f')
+	if end < 0 {
+		return "", false
+	}
+	return after[:end], true
+}
+
+func isPhraseKeyByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-'
+}
+
+func checkPhraseKey(key string) error {
+	dots := 0
+	segStart := 0
+	for i := 0; i <= len(key); i++ {
+		if i < len(key) && key[i] != '.' {
+			if !isPhraseKeyByte(key[i]) {
+				return fmt.Errorf("key %q has byte %#x outside [A-Za-z0-9_-]", key, key[i])
+			}
+			continue
+		}
+		if i == segStart {
 			return fmt.Errorf("key %q has an empty segment", key)
 		}
-		for i := 0; i < len(s); i++ {
-			c := s[i]
-			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
-				return fmt.Errorf("key %q has byte %#x outside [A-Za-z0-9_-]", key, c)
-			}
+		if i < len(key) {
+			dots++
+			segStart = i + 1
 		}
+	}
+	if dots == 0 {
+		return fmt.Errorf("key %q needs a namespace (a.b)", key)
 	}
 	return nil
 }
@@ -61,7 +169,22 @@ func checkPhraseKey(key string) error {
 func Phrases() map[string]string {
 	phrasesMu.RLock()
 	defer phrasesMu.RUnlock()
-	return maps.Clone(phrases)
+	if len(phraseTables) == 0 {
+		return maps.Clone(phrases)
+	}
+	out := make(map[string]string, len(phrases)+phraseTableCount)
+	for _, tbl := range phraseTables {
+		for pos := 1; pos < len(tbl); {
+			key, english, nextPos, ok := nextPackedEntry(tbl, pos)
+			if !ok {
+				break
+			}
+			out[key] = english
+			pos = nextPos
+		}
+	}
+	maps.Copy(out, phrases)
+	return out
 }
 
 // Key is the catalog key.

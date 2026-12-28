@@ -8,110 +8,83 @@ import (
 
 func TestNewIsValid(t *testing.T) {
 	for range 100 {
-		u, err := New()
-		if err != nil {
-			t.Fatalf("New: %v", err)
-		}
-		s := u.String()
-		if len(s) != Length {
-			t.Fatalf("length = %d, want %d (%q)", len(s), Length, s)
-		}
-		if !IsValid(s) {
-			t.Fatalf("IsValid(%q) = false", s)
+		if u, err := New(); err != nil || len(u.String()) != Length || !IsValid(u.String()) {
+			t.Fatalf("New() = %v, %v", u, err)
 		}
 	}
 }
-
 func TestRoundTrip(t *testing.T) {
 	for range 100 {
 		u, _ := New()
-		s := u.String()
-		parsed, err := Parse(s)
-		if err != nil {
-			t.Fatalf("Parse(%q): %v", s, err)
-		}
-		if parsed != u {
-			t.Fatalf("round-trip mismatch:\n got  %v\n want %v", parsed, u)
+		if parsed, err := Parse(u.String()); err != nil || parsed != u {
+			t.Fatalf("round-trip %q = %v, %v; want %v", u, parsed, err, u)
 		}
 	}
 }
-
 func TestTimeRecoverable(t *testing.T) {
 	now := time.Now().Truncate(time.Millisecond)
-	u, err := NewAt(now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := u.Time()
-	if !got.Equal(now) {
-		t.Fatalf("Time = %v, want %v", got, now)
+	if u, err := NewAt(now); err != nil || !u.Time().Equal(now) {
+		t.Fatalf("Time = %v, err=%v, want %v", u.Time(), err, now)
 	}
 }
-
 func TestSortable(t *testing.T) {
-	// Two ULIDs at different times should sort in time order.
 	earlier, _ := NewAt(time.UnixMilli(1000))
 	later, _ := NewAt(time.UnixMilli(2000))
 	if earlier.String() >= later.String() {
-		t.Fatalf("expected earlier < later lexicographically:\n earlier %s\n later   %s",
-			earlier.String(), later.String())
+		t.Fatalf("expected %s < %s", earlier, later)
 	}
 }
-
 func TestPrefixed(t *testing.T) {
 	s, err := NewPrefixed("sess")
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || !strings.HasPrefix(s, "sess_") {
+		t.Fatalf("NewPrefixed = %q, %v", s, err)
 	}
-	if !strings.HasPrefix(s, "sess_") {
-		t.Fatalf("missing prefix: %q", s)
-	}
-	prefix, _, err := SplitPrefixed(s)
-	if err != nil {
-		t.Fatalf("SplitPrefixed: %v", err)
-	}
-	if prefix != "sess" {
-		t.Fatalf("prefix = %q, want sess", prefix)
+	if prefix, _, err := SplitPrefixed(s); err != nil || prefix != "sess" {
+		t.Fatalf("SplitPrefixed = %q, %v; want sess", prefix, err)
 	}
 }
-
 func TestSplitPrefixedRejectsMalformed(t *testing.T) {
-	cases := []string{
-		"",
-		"sess",
-		"sess_",
-		"_01H123",
-		"sess_too-short",
-	}
-	for _, s := range cases {
+	for _, s := range []string{"", "sess", "sess_", "_01H123", "sess_too-short"} {
 		if _, _, err := SplitPrefixed(s); err == nil {
 			t.Errorf("SplitPrefixed(%q) = nil, want error", s)
 		}
 	}
 }
-
 func TestIsValidRejects(t *testing.T) {
-	cases := []string{
-		"",
-		"short",
-		strings.Repeat("Z", Length-1),
-		// First char > '7' → overflow.
-		"Z" + strings.Repeat("0", Length-1),
-		// Crockford excludes I/L/O/U.
-		"I" + strings.Repeat("0", Length-1),
-	}
-	for _, s := range cases {
+	z := strings.Repeat("0", Length-1)
+	for _, s := range []string{"", "short", strings.Repeat("Z", Length-1), "Z" + z, "I" + z} {
 		if IsValid(s) {
 			t.Errorf("IsValid(%q) = true, want false", s)
 		}
 	}
 }
-
 func TestFromSeedDeterministic(t *testing.T) {
-	seed := []byte("0123456789abcdef")
-	a := FromSeed(seed)
-	b := FromSeed(seed)
-	if a != b {
-		t.Fatalf("FromSeed not deterministic")
+	if seed := []byte("0123456789abcdef"); FromSeed(seed) != FromSeed(seed) {
+		t.Fatal("FromSeed not deterministic")
+	}
+}
+func TestParseIsValidAndSplitPrefixedAgree(t *testing.T) {
+	good, z := MustNew().String(), strings.Repeat("0", Length-1)
+	for _, s := range []string{good, strings.ToLower(good), "7ZZZZZZZZZZZZZZZZZZZZZZZZZ", "8" + z, "Z" + z, "I" + z, z + "U", z, z + "00", ""} {
+		u, err := Parse(s)
+		if IsValid(s) != (err == nil) {
+			t.Errorf("IsValid(%q) != Parse err=%v", s, err)
+		}
+		if _, su, serr := SplitPrefixed("p_" + s); (serr == nil) != (err == nil) || su != u {
+			t.Errorf("SplitPrefixed(p_%q) = %v, %v; Parse = %v, %v", s, su, serr, u, err)
+		}
+	}
+}
+func TestParseRefusesOverflowAndAcceptsLowercase(t *testing.T) {
+	over := "8" + strings.Repeat("0", Length-1)
+	if _, err := Parse(over); err == nil {
+		t.Error("Parse accepted overflow")
+	}
+	if _, _, err := SplitPrefixed("sess_" + over); err == nil {
+		t.Error("SplitPrefixed accepted overflow")
+	}
+	u := MustNew()
+	if got, err := Parse(strings.ToLower(u.String())); err != nil || got != u {
+		t.Errorf("lowercase Parse = %v, %v; want %v", got, err, u)
 	}
 }

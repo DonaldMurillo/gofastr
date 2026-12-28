@@ -4,10 +4,10 @@ import (
 	"context"
 	_ "embed"
 	"strings"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -16,8 +16,14 @@ import (
 //go:embed filedropzone.js
 var fileDropzoneJS string
 
-var _ = registry.RegisterBehavior("filedropzone", fileDropzoneJS,
-	registry.Markers("[data-fui-dropzone-preview]"))
+var fileDropzoneBehOnce sync.Once
+
+func ensureFileDropzoneBehavior() {
+	registry.RegisterBuiltinsOnce(&fileDropzoneBehOnce, func() {
+		_ = registry.RegisterBehavior("filedropzone", fileDropzoneJS,
+			registry.Markers("[data-fui-dropzone-preview]"))
+	})
+}
 
 // FileDropzoneConfig configures a FileDropzone.
 type FileDropzoneConfig struct {
@@ -100,7 +106,7 @@ func dropzoneRootAttrs(cfg FileDropzoneConfig, id string, ctx context.Context) m
 	if cfg.Class != "" {
 		cls += " " + cfg.Class
 	}
-	rootAttrs := headless.LimitDrop(headless.DropHooks(id, StringsFor(ctx)), cfg.MaxSizeMB, StringsFor(ctx))
+	rootAttrs := headless.LimitDrop(headless.DropHooks(id, stringsForReadOnly(ctx)), cfg.MaxSizeMB, stringsForReadOnly(ctx))
 	rootAttrs["data-hui-field"] = ""
 	rootAttrs["class"] = cls
 	merged := map[string]string{}
@@ -117,16 +123,15 @@ func dropzoneRootAttrs(cfg FileDropzoneConfig, id string, ctx context.Context) m
 
 // FileDropzone renders a hero file-drop surface.
 func FileDropzone(cfg FileDropzoneConfig) render.HTML {
+	ensureFileDropzoneBehavior()
+	headless.EnsureValidityRegistered()
 	if cfg.Name == "" {
 		panic("ui: FileDropzone requires Name")
 	}
 	if cfg.Label == "" {
 		panic("ui: FileDropzone requires Label")
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	id := cfg.ID
 	if id == "" {
 		id = cfg.Name
@@ -152,7 +157,7 @@ func FileDropzone(cfg FileDropzoneConfig) render.HTML {
 	list, status := headless.DropListHooks(), headless.DropStatusHooks()
 	clear := headless.DropClearHooks()
 	list["class"], status["class"], clear["class"] = "fui-drop__list", "fui-drop__status", "fui-drop__clear"
-	children := []render.HTML{zone, render.Tag("ul", list), render.Tag("button", clear, render.Text(StringsFor(ctx).FileClear)), render.Tag("span", status)}
+	children := []render.HTML{zone, render.Tag("ul", list), render.Tag("button", clear, render.Text(stringsForReadOnly(ctx).FileClear)), render.Tag("span", status)}
 	if cfg.ShowPreview {
 		children = append(children, render.Tag("div", map[string]string{
 			"class":                         "fui-drop__previews",
@@ -199,8 +204,4 @@ func dropzoneIcon() string {
 	return string(Icon("upload", IconConfig{Size: "40"}))
 }
 
-var dropzoneStyle = registry.RegisterStyle("ui-dropzone", dropzoneCSS)
-
-func dropzoneCSS(_ style.Theme) string {
-	return staticCSS("dropzone.css")
-}
+var dropzoneStyle = registerStaticCSS("ui-dropzone", "dropzone.css")

@@ -8,8 +8,6 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -70,10 +68,7 @@ func SearchResults(cfg SearchResultsConfig) render.HTML {
 	if cfg.Action == "" {
 		panic("ui: SearchResults requires Action")
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	id := cfg.ID
 	if id == "" {
 		id = "search"
@@ -113,10 +108,7 @@ func SearchResults(cfg SearchResultsConfig) render.HTML {
 			Query: url.Values{searchQueryParam: {cfg.Query}}, Ctx: ctx,
 		}))))
 	}
-	cls := "fui-search-results"
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
+	cls := cls("fui-search-results", cfg.Class)
 	attrs := headless.Safe(cfg.ExtraAttrs, "class")
 	if attrs == nil {
 		attrs = html.Attrs{}
@@ -187,8 +179,4 @@ func searchExcerpt(segs []SearchSegment) render.HTML {
 	return render.Tag("p", map[string]string{"class": "fui-search-results__excerpt"}, runs...)
 }
 
-var searchResultsStyle = registry.RegisterStyle("ui-search-results", searchResultsCSS)
-
-func searchResultsCSS(_ style.Theme) string {
-	return staticCSS("searchResults.css")
-}
+var searchResultsStyle = registerStaticCSS("ui-search-results", "searchResults.css")

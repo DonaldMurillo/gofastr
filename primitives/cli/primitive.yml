@@ -7,6 +7,12 @@ docs:
 on_change:
   - A new, renamed or removed subcommand or flag updates framework/docs/content/cli.md in the same commit.
   - Each subcommand's code and tests live in its own package under cmd/gofastr/internal, which main only imports, so a change to one selects that package's tests and its importers and not the whole CLI.
+obligations:
+  - kind: co_change
+    when: exported_api_changed
+    targets:
+      - framework/docs/content/cli.md
+    why: Exported CLI entry-point changes update framework/docs/content/cli.md in the same commit.
 invariants:
   - id: plugin-hooks-leave-agent-input
     rule: Pre and post plugins receive empty input for primitives hook and stop so the checker or refusal handler can read the agent event.

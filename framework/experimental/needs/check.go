@@ -24,8 +24,23 @@ type checker struct {
 	stmts    map[reflect.Type]grant
 	jobs     map[reflect.Type]string
 	writer   map[string]reflect.Type
-	owners   map[string][]*entity.Entity // by table
+	owners   map[string][]*entity.Entity
 }
+
+const ourHooks = "github.com/DonaldMurillo/gofastr/framework/experimental/needs.(*App).after"
+
+var (
+	capabilityType = reflect.TypeFor[capability]()
+	may            = []struct {
+		kind, a string
+		verbs   []string
+	}{
+		{kindHook, "a hook", []string{verbRead, verbReadAs, verbWrite, verbEnqueue}},
+		{kindPage, "a page", []string{verbRead, verbReadAs}},
+		{kindAction, "an action", []string{verbRead, verbReadAs, verbCreateAs, verbUpdateAs, verbEnqueue}},
+		{kindJob, "a job", []string{verbRead, verbWrite, verbEnqueue, verbSend}},
+	}
+)
 
 // Check reads every row, asks the database what each statement opens, and
 // refuses what breaks a rule. Until it passes, no function runs.
@@ -76,8 +91,6 @@ func (c *checker) passed(s *site, plan *[]grant) {
 	}
 }
 
-// then names what e sets off. A hook registered past needs is named by its Go
-// function, as nothing here knows what it reaches.
 func (a *App) then(entity string, e Effect) (out []string) {
 	var before, after hook.HookType
 	switch e.Verb {
@@ -97,17 +110,14 @@ func (a *App) then(entity string, e Effect) (out []string) {
 	}
 	ours, registry := len(out), a.host.HookRegistry(entity)
 	for _, fn := range append(registry.HooksFor(before), registry.HooksFor(after)...) {
-		name := funcName(fn)
-		if ours > 0 && strings.HasPrefix(name, ourHooks) {
+		if name := funcName(fn); ours > 0 && strings.HasPrefix(name, ourHooks) {
 			ours--
-			continue
+		} else {
+			out = append(out, "hook "+name)
 		}
-		out = append(out, "hook "+name)
 	}
 	return out
 }
-
-const ourHooks = "github.com/DonaldMurillo/gofastr/framework/experimental/needs.(*App).after"
 
 func (c *checker) takers() (errs []error) {
 	names := map[string]bool{}
@@ -146,16 +156,6 @@ func (c *checker) site(s *site, plan *[]grant) error {
 	return errors.Join(c.fields(s.row, nil, plan), c.rules(s.kind, *plan))
 }
 
-var may = []struct {
-	kind, a string
-	verbs   []string
-}{
-	{kindHook, "a hook", []string{verbRead, verbReadAs, verbWrite, verbEnqueue}},
-	{kindPage, "a page", []string{verbRead, verbReadAs}},
-	{kindAction, "an action", []string{verbRead, verbReadAs, verbCreateAs, verbUpdateAs, verbEnqueue}},
-	{kindJob, "a job", []string{verbRead, verbWrite, verbEnqueue, verbSend}},
-}
-
 func allowed(kind, verb string) (a string, ok bool, who string) {
 	var others []string
 	for _, m := range may {
@@ -192,13 +192,10 @@ func (c *checker) rules(kind string, plan []grant) error {
 	return errors.Join(errs...)
 }
 
-var capabilityType = reflect.TypeFor[capability]()
-
 func (c *checker) fields(row reflect.Type, at []int, plan *[]grant) error {
 	var errs []error
 	for i := range row.NumField() {
-		f := row.Field(i)
-		index := append(slices.Clone(at), i)
+		f, index := row.Field(i), append(slices.Clone(at), i)
 		var err error
 		switch {
 		case !f.IsExported():
@@ -225,15 +222,12 @@ func (c *checker) openTable(table string) bool {
 	return len(owners) > 0 && !slices.ContainsFunc(owners, func(ent *entity.Entity) bool { return !c.app.openToAll(ent) })
 }
 
-// openToAll reports whether nothing about ent's rows depends on who reads them.
 func (a *App) openToAll(ent *entity.Entity) bool {
 	scope, shown := ent.Config.Scope, ent.Config.Exposure
-	if readHooked(a.host.HookRegistry(ent.GetName())) {
+	if readHooked(a.host.HookRegistry(ent.GetName())) || slices.ContainsFunc(ent.GetFields(), func(f schema.Field) bool { return f.Mask != nil }) {
 		return false
 	}
-	masked := slices.ContainsFunc(ent.GetFields(), func(f schema.Field) bool { return f.Mask != nil })
-	anyRow := shown.ReadScope == nil && !scope.MultiTenant && scope.OwnerField == "" && !masked
-	return anyRow && (shown.Access.Read == entity.Anyone || shown.Public && shown.Access.Read == "")
+	return shown.ReadScope == nil && !scope.MultiTenant && scope.OwnerField == "" && (shown.Access.Read == entity.Anyone || shown.Public && shown.Access.Read == "")
 }
 
 func readHooked(of *hook.HookRegistry) bool {
@@ -275,12 +269,12 @@ func scanInto(t reflect.Type, columns []string) (into []int, err error) {
 	if len(left) != t.NumField() {
 		return nil, fmt.Errorf("%s has an unexported field, or two that name one column", t)
 	}
-	for _, column := range columns {
-		f, ok := left[fold(column)]
+	for _, col := range columns {
+		f, ok := left[fold(col)]
 		if !ok {
-			return nil, fmt.Errorf("%s has no field for the column %q", t, column)
+			return nil, fmt.Errorf("%s has no field for the column %q", t, col)
 		}
-		delete(left, fold(column))
+		delete(left, fold(col))
 		into = append(into, f.Index[0])
 	}
 	if extra := sortedKeys(left); len(extra) > 0 {
@@ -291,7 +285,7 @@ func scanInto(t reflect.Type, columns []string) (into []int, err error) {
 
 func (*Set[C]) plan(c *checker, tag reflect.StructTag) (grant, error) {
 	t := reflect.TypeFor[C]()
-	g, err := c.columns(t, tag, func(ent *entity.Entity, column schema.Field) error { return c.claim(ent, t, column) })
+	g, err := c.columns(t, tag, func(ent *entity.Entity, col schema.Field) error { return c.claim(ent, t, col) })
 	g.effects = []Effect{{Verb: verbWrite, Table: g.table, Columns: g.columns, With: t.String()}}
 	return g, err
 }
@@ -312,9 +306,9 @@ func column(ent *entity.Entity, t reflect.Type, f reflect.StructField) (schema.F
 	return found[0], nil
 }
 
-func (c *checker) claim(ent *entity.Entity, set reflect.Type, column schema.Field) error {
-	where := ent.GetTable() + "." + column.Name
-	if !column.ReadOnly {
+func (c *checker) claim(ent *entity.Entity, set reflect.Type, col schema.Field) error {
+	where := ent.GetTable() + "." + col.Name
+	if !col.ReadOnly {
 		return fmt.Errorf("a client can write %s too; declare it ReadOnly so %s is its one writer", where, set)
 	}
 	if other, taken := c.writer[where]; taken && other != set {
@@ -329,9 +323,9 @@ func (*Create[T]) plan(c *checker, tag reflect.StructTag) (grant, error) {
 	if err != nil {
 		return grant{}, err
 	}
-	for _, column := range g.handler.Entity.GetFields() {
-		if column.Required && column.Default == nil && callerWrites(g.handler.Entity, column) && !slices.Contains(g.columns, column.Name) {
-			return grant{}, fmt.Errorf("%s.%s is required, and %s has no field for it", g.table, column.Name, reflect.TypeFor[T]())
+	for _, col := range g.handler.Entity.GetFields() {
+		if col.Required && col.Default == nil && callerWrites(g.handler.Entity, col) && !slices.Contains(g.columns, col.Name) {
+			return grant{}, fmt.Errorf("%s.%s is required, and %s has no field for it", g.table, col.Name, reflect.TypeFor[T]())
 		}
 	}
 	return g, nil
@@ -343,19 +337,19 @@ func (*Update[T]) plan(c *checker, tag reflect.StructTag) (grant, error) {
 		return grant{}, err
 	}
 	states := g.handler.Entity.Config.States
-	for _, column := range g.columns {
-		if column == g.key || states != nil && !states.Advisory && column == states.Field {
-			return grant{}, fmt.Errorf("an update cannot change %s.%s", g.table, column)
+	for _, col := range g.columns {
+		if col == g.key || states != nil && !states.Advisory && col == states.Field {
+			return grant{}, fmt.Errorf("an update cannot change %s.%s", g.table, col)
 		}
 	}
 	return g, nil
 }
 
-func callerWrites(ent *entity.Entity, column schema.Field) bool {
+func callerWrites(ent *entity.Entity, col schema.Field) bool {
 	scope, states := ent.Config.Scope, ent.Config.States
-	set := column.Name == scope.OwnerField || scope.MultiTenant && column.Name == ent.Config.TenantColumn() ||
-		states != nil && !states.Advisory && slices.ContainsFunc(states.Transitions, func(t entity.Transition) bool { return t.Stamp == column.Name })
-	return !column.ReadOnly && !column.Hidden && column.AutoGenerate == schema.AutoNone && !set
+	set := col.Name == scope.OwnerField || scope.MultiTenant && col.Name == ent.Config.TenantColumn() ||
+		states != nil && !states.Advisory && slices.ContainsFunc(states.Transitions, func(t entity.Transition) bool { return t.Stamp == col.Name })
+	return !col.ReadOnly && !col.Hidden && col.AutoGenerate == schema.AutoNone && !set
 }
 
 func (c *checker) written(t reflect.Type, verb string, tag reflect.StructTag) (grant, error) {
@@ -366,9 +360,9 @@ func (c *checker) written(t reflect.Type, verb string, tag reflect.StructTag) (g
 	if ent := ch.Entity; !c.app.host.EntityCRUDMounted(ent) || c.app.host.EntityReadOnlyMounted(ent) {
 		return grant{}, fmt.Errorf("%s has no CRUD routes that write, so nothing says which callers may", ent.GetName())
 	}
-	g, err := c.columns(t, tag, func(ent *entity.Entity, column schema.Field) error {
-		if !callerWrites(ent, column) {
-			return fmt.Errorf("%s names %s.%s, which a caller cannot write", t, ent.GetTable(), column.Name)
+	g, err := c.columns(t, tag, func(ent *entity.Entity, col schema.Field) error {
+		if !callerWrites(ent, col) {
+			return fmt.Errorf("%s names %s.%s, which a caller cannot write", t, ent.GetTable(), col.Name)
 		}
 		return nil
 	})
@@ -471,8 +465,6 @@ func comesBack(t reflect.Type, seen map[reflect.Type]bool) error {
 	return nil
 }
 
-// coded reports whether a t field writes itself through W and reads itself
-// through R. They differ too when only *t writes, which needs an address.
 func coded[W, R any](t reflect.Type) (writes, reads bool) {
 	w, r, at := reflect.TypeFor[W](), reflect.TypeFor[R](), reflect.PointerTo(t)
 	writes = t.Implements(w)
@@ -513,12 +505,10 @@ func (*Read[T]) plan(c *checker, tag reflect.StructTag) (grant, error) {
 }
 
 func (c *checker) of(tag reflect.StructTag) (*crud.CrudHandler, error) {
-	name := tag.Get("of")
-	if name == "" {
-		return nil, errors.New(`an of:"entity" tag must name the entity`)
+	if name := tag.Get("of"); name != "" {
+		return c.app.host.CrudHandler(name)
 	}
-	return c.app.host.CrudHandler(name)
+	return nil, errors.New(`an of:"entity" tag must name the entity`)
 }
 
-// fold makes a Go field and the column it names compare equal, as OrderID and order_id do.
 func fold(name string) string { return strings.ToLower(strings.ReplaceAll(name, "_", "")) }

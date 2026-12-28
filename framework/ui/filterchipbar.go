@@ -5,8 +5,6 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -54,10 +52,7 @@ func FilterChipBar(cfg FilterChipBarConfig) render.HTML {
 	if cfg.ClearAllPath != "" {
 		checkRPCPath("FilterChipBar", "ClearAllPath", cfg.ClearAllPath)
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	label := cfg.Label
 	if label == "" {
 		label = i18nui.FilterChipBarLabel.Text(ctx)
@@ -67,10 +62,7 @@ func FilterChipBar(cfg FilterChipBarConfig) render.HTML {
 		clearLabel = i18nui.FilterClearAll.Text(ctx)
 	}
 
-	cls := "fui-filter-bar"
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
+	cls := cls("fui-filter-bar", cfg.Class)
 
 	wrapAttrs := html.SafeExtraAttrs(cfg.ExtraAttrs, "role", "aria-label")
 	if wrapAttrs == nil {
@@ -123,8 +115,4 @@ func FilterChipBar(cfg FilterChipBarConfig) render.HTML {
 	return filterChipBarStyle.WrapHTML(render.Tag("div", flattenAttrs(wrapAttrs), items...))
 }
 
-var filterChipBarStyle = registry.RegisterStyle("ui-filter-bar", filterChipBarCSS)
-
-func filterChipBarCSS(_ style.Theme) string {
-	return staticCSS("filterChipBar.css")
-}
+var filterChipBarStyle = registerStaticCSS("ui-filter-bar", "filterChipBar.css")

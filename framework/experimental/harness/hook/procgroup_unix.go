@@ -9,9 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/procgroup"
 )
 
-type hookGroup struct {
-	g *procgroup.Group
-}
+type hookGroup struct{ g *procgroup.Group }
 
 func startProcGroup(cmd *exec.Cmd) (*hookGroup, error) {
 	g, err := procgroup.New()
@@ -19,12 +17,8 @@ func startProcGroup(cmd *exec.Cmd) (*hookGroup, error) {
 		return nil, err
 	}
 	g.Join(cmd)
-	cmd.Cancel = func() error {
-		return g.Signal(syscall.SIGTERM)
-	}
+	cmd.Cancel = func() error { return g.Signal(syscall.SIGTERM) }
 	return &hookGroup{g: g}, nil
 }
 
-func (h *hookGroup) release(sweep bool) {
-	h.g.Release(sweep)
-}
+func (h *hookGroup) release(sweep bool) { h.g.Release(sweep) }

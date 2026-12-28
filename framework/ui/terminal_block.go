@@ -2,8 +2,6 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
@@ -24,10 +22,7 @@ func TerminalBlock(cfg TerminalBlockConfig, lines ...render.HTML) render.HTML {
 	if cfg.Label == "" {
 		panic("ui: TerminalBlock requires Label")
 	}
-	cls := "fui-terminal-block"
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
+	cls := cls("fui-terminal-block", cfg.Class)
 	head := html.Div(html.DivConfig{Class: "fui-terminal-block__head", ExtraAttrs: html.Attrs{"data-cui-internal": ""}},
 		html.Span(html.TextConfig{
 			Class:      "fui-terminal-block__dot",
@@ -60,8 +55,4 @@ func TerminalOK(s string) render.HTML {
 	return html.Span(html.TextConfig{Class: "fui-terminal-block__ok"}, render.Text(s))
 }
 
-var terminalBlockStyle = registry.RegisterStyle("ui-terminal-block", terminalBlockCSS)
-
-func terminalBlockCSS(_ style.Theme) string {
-	return staticCSS("terminalBlock.css")
-}
+var terminalBlockStyle = registerStaticCSS("ui-terminal-block", "terminalBlock.css")

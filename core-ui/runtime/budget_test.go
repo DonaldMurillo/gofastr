@@ -1615,8 +1615,11 @@ func TestCoreBudgetRejectsCliffOverflow(t *testing.T) {
 	if !ok {
 		t.Fatal("envelope module not embedded")
 	}
+	if extra, ok := Module("form"); ok {
+		filler += "\n" + extra
+	}
 
-	const replacedTailBytes = 8192
+	const replacedTailBytes = 12288
 	grown := core[:len(core)-replacedTailBytes]
 	// Replacing a tail gives the fixture enough level-6 headroom to
 	// build a level-1 cliff even when the real core sits two bytes

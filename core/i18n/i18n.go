@@ -378,12 +378,48 @@ func matchCatalog(tag string, available map[string]struct{}) string {
 	return ""
 }
 
+const maxTagCache = 256
+
+type parsedTagEntry struct {
+	tag language.Tag
+	ok  bool
+}
+
+var (
+	parsedTagMu       sync.RWMutex
+	parsedTagCache    = map[string]parsedTagEntry{}
+	tagFallbacksMu    sync.RWMutex
+	tagFallbacksCache = map[string][]string{}
+)
+
+func parseTagCached(tag string) (language.Tag, bool) {
+	if tag == "" || len(tag) > maxCLDRTag {
+		t, err := language.Parse(tag)
+		return t, err == nil
+	}
+	parsedTagMu.RLock()
+	if entry, ok := parsedTagCache[tag]; ok {
+		parsedTagMu.RUnlock()
+		return entry.tag, entry.ok
+	}
+	parsedTagMu.RUnlock()
+
+	t, err := language.Parse(tag)
+	entry := parsedTagEntry{tag: t, ok: err == nil}
+	parsedTagMu.Lock()
+	if len(parsedTagCache) < maxTagCache {
+		parsedTagCache[tag] = entry
+	}
+	parsedTagMu.Unlock()
+	return entry.tag, entry.ok
+}
+
 func canonicalAlias(tag, base string) string {
 	if len(tag) > maxCLDRTag {
 		return ""
 	}
-	canonical, err := language.Parse(tag)
-	if err != nil {
+	canonical, ok := parseTagCached(tag)
+	if !ok {
 		return ""
 	}
 	b, _, _ := canonical.Raw()
@@ -464,8 +500,8 @@ func Negotiate(tr *Translator, r *http.Request, opts ...NegotiateOption) Locale 
 			return Locale{Tag: tag}
 		}
 		if hit := matchCatalog(tag, available); hit != "" {
-			preference, err := language.Parse(tag)
-			if err != nil {
+			preference, ok := parseTagCached(tag)
+			if !ok {
 				return Locale{Tag: hit}
 			}
 			return Locale{Tag: retainCalendar(hit, preference, available)}
@@ -510,7 +546,7 @@ func acceptedCalendarPreference(tags, refused []string) language.Tag {
 		if want == "*" || slices.Contains(refused, want) {
 			continue
 		}
-		if preference, err := language.Parse(want); err == nil {
+		if preference, ok := parseTagCached(want); ok {
 			return preference
 		}
 	}
@@ -519,7 +555,7 @@ func acceptedCalendarPreference(tags, refused []string) language.Tag {
 
 func calendarPreferenceForMatch(preferred language.Tag, matchedRequest string, refused []string) language.Tag {
 	if strings.Contains(matchedRequest, "-u-") && calendarOverride(preferred) == "" && !slices.Contains(refused, matchedRequest) {
-		if matched, err := language.Parse(matchedRequest); err == nil && calendarOverride(matched) != "" {
+		if matched, ok := parseTagCached(matchedRequest); ok && calendarOverride(matched) != "" {
 			return matched
 		}
 	}
@@ -621,6 +657,26 @@ func tagFallbacks(tag string) []string {
 	if tag == "" {
 		return nil
 	}
+	if len(tag) <= maxCLDRTag {
+		tagFallbacksMu.RLock()
+		if cached, ok := tagFallbacksCache[tag]; ok {
+			tagFallbacksMu.RUnlock()
+			return cached
+		}
+		tagFallbacksMu.RUnlock()
+	}
+	out := computeTagFallbacks(tag)
+	if len(tag) <= maxCLDRTag {
+		tagFallbacksMu.Lock()
+		if len(tagFallbacksCache) < maxTagCache {
+			tagFallbacksCache[tag] = out
+		}
+		tagFallbacksMu.Unlock()
+	}
+	return out
+}
+
+func computeTagFallbacks(tag string) []string {
 	out := []string{tag}
 	for t := tag; ; {
 		i := strings.LastIndexByte(t, '-')

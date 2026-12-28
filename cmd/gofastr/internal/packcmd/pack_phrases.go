@@ -17,6 +17,19 @@ var packFrameworkPhrases = map[string]string{
 }
 
 func packResolvePhrases(file *ast.File) *ast.File {
+	english := collectDefinedPhrases(file)
+	astutil.Apply(file, nil, func(c *astutil.Cursor) bool {
+		if call, ok := c.Node().(*ast.CallExpr); ok {
+			if en, ok := PackPhraseEnglish(call, english); ok {
+				c.Replace(&ast.BasicLit{ValuePos: call.Pos(), Kind: token.STRING, Value: strconv.Quote(en)})
+			}
+		}
+		return true
+	})
+	return file
+}
+
+func collectDefinedPhrases(file *ast.File) map[string]string {
 	english := map[string]string{}
 	for _, d := range file.Decls {
 		gd, ok := d.(*ast.GenDecl)
@@ -24,30 +37,27 @@ func packResolvePhrases(file *ast.File) *ast.File {
 			continue
 		}
 		for _, spec := range gd.Specs {
-			vs, ok := spec.(*ast.ValueSpec)
-			if !ok || len(vs.Names) != 1 || len(vs.Values) != 1 {
-				continue
-			}
-			call, ok := vs.Values[0].(*ast.CallExpr)
-			if !ok || !PackIsSel(call.Fun, "i18n", "Define") || len(call.Args) != 2 {
-				continue
-			}
-			if lit, ok := call.Args[1].(*ast.BasicLit); ok && lit.Kind == token.STRING {
-				english[vs.Names[0].Name] = appspec.AstString(lit)
+			if name, text, ok := parsePhraseDefine(spec); ok {
+				english[name] = text
 			}
 		}
 	}
-	astutil.Apply(file, nil, func(c *astutil.Cursor) bool {
-		call, ok := c.Node().(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		if en, ok := PackPhraseEnglish(call, english); ok {
-			c.Replace(&ast.BasicLit{ValuePos: call.Pos(), Kind: token.STRING, Value: strconv.Quote(en)})
-		}
-		return true
-	})
-	return file
+	return english
+}
+
+func parsePhraseDefine(spec ast.Spec) (string, string, bool) {
+	vs, ok := spec.(*ast.ValueSpec)
+	if !ok || len(vs.Names) != 1 || len(vs.Values) != 1 {
+		return "", "", false
+	}
+	call, ok := vs.Values[0].(*ast.CallExpr)
+	if !ok || !PackIsSel(call.Fun, "i18n", "Define") || len(call.Args) != 2 {
+		return "", "", false
+	}
+	if lit, ok := call.Args[1].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+		return vs.Names[0].Name, appspec.AstString(lit), true
+	}
+	return "", "", false
 }
 
 // PackPhraseEnglish is the English a phrase read says, when call is one.

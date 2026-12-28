@@ -2,6 +2,7 @@ package inproc
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -13,60 +14,41 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/tool"
 )
 
-type fakeProvider struct{}
+type fakeProvider struct{ provider.Provider }
 
 func (fakeProvider) Name() string { return "fake" }
-func (fakeProvider) Chat(_ context.Context, _ *provider.Request) (<-chan provider.StreamEvent, error) {
+func (fakeProvider) Chat(context.Context, *provider.Request) (<-chan provider.StreamEvent, error) {
 	ch := make(chan provider.StreamEvent, 2)
 	ch <- provider.StreamEvent{Kind: provider.KindTextDelta, Text: "pong"}
 	ch <- provider.StreamEvent{Kind: provider.KindStop, FinishReason: "stop"}
 	close(ch)
 	return ch, nil
 }
-func (fakeProvider) Models(_ context.Context) ([]provider.Model, error) { return nil, nil }
-func (fakeProvider) TokenCount(_ context.Context, _ string, _ []provider.Message) (int, error) {
-	return 0, nil
+
+type countingDispatcher struct{ n int }
+
+func (d *countingDispatcher) Dispatch(context.Context, control.Client, control.Command) error {
+	d.n++
+	return nil
 }
 
 func TestInprocSendInputReachesEngine(t *testing.T) {
 	session := ids.NewSessionID()
-	bus := engine.NewBus(session)
+	bus, mux := engine.NewBus(session), multiplex.New()
 	defer bus.Close()
-	reg := tool.NewRegistry()
-	d := engine.NewDispatcher(bus, reg)
-	e := engine.NewEngine(session, bus, fakeProvider{}, "m", d)
-
-	mux := multiplex.New()
-	mux.RegisterEngine(e)
-
+	mux.RegisterEngine(engine.NewEngine(session, bus, fakeProvider{}, "m", engine.NewDispatcher(bus, tool.NewRegistry())))
 	c := New(ids.NewClientID(), control.IdentityHuman, bus, mux)
 	if err := mux.Attach(session, c); err != nil {
 		t.Fatal(err)
 	}
-
-	ctx := t.Context()
-	sub := c.Subscribe(ctx)
-
-	if err := c.Send(context.Background(), control.SendInput{
-		SessionID: session,
-		Content:   engine.SimpleInput("ping"),
-	}); err != nil {
+	sub := c.Subscribe(t.Context())
+	if err := c.Send(context.Background(), control.SendInput{SessionID: session, Content: engine.SimpleInput("ping")}); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
-
-	// Wait for at least one TextDelta plus TurnEnded.
-	gotText := false
-	gotEnd := false
-	deadline := time.After(2 * time.Second)
-	for !(gotText && gotEnd) {
+	for gotText, gotEnd, deadline := false, false, time.After(2*time.Second); !(gotText && gotEnd); {
 		select {
 		case env := <-sub:
-			switch env.Kind {
-			case "TextDelta":
-				gotText = true
-			case "TurnEnded":
-				gotEnd = true
-			}
+			gotText, gotEnd = gotText || env.Kind == "TextDelta", gotEnd || env.Kind == "TurnEnded"
 		case <-deadline:
 			t.Fatalf("timeout: gotText=%v gotEnd=%v", gotText, gotEnd)
 		}
@@ -75,8 +57,26 @@ func TestInprocSendInputReachesEngine(t *testing.T) {
 
 func TestInprocCloseStopsSend(t *testing.T) {
 	c := New(ids.NewClientID(), control.IdentityHuman, nil, nil)
-	c.Close()
+	_ = c.Close()
 	if !c.IsClosed() {
 		t.Fatal("expected IsClosed after Close")
+	}
+}
+
+func TestClosedClientRefusesSendAndEndsSubscribe(t *testing.T) {
+	d := &countingDispatcher{}
+	c := New(ids.NewClientID(), control.IdentityHuman, engine.NewBus(ids.NewSessionID()), d)
+	sub := c.Subscribe(context.Background())
+	_ = c.Close()
+	if err := c.Send(context.Background(), control.CancelTurn{}); !errors.Is(err, control.ErrClientClosed) || d.n != 0 {
+		t.Fatalf("Send after Close: err = %v, dispatched %d", err, d.n)
+	}
+	select {
+	case _, ok := <-sub:
+		if ok {
+			t.Fatal("Subscribe channel delivered after Close")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Subscribe channel stayed open after Close")
 	}
 }

@@ -6,8 +6,6 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -87,10 +85,7 @@ type FormConfig struct {
 // Form renders a <form>: an optional error summary, the fields, a submit button.
 func Form(cfg FormConfig, fields ...render.HTML) render.HTML {
 	method := validateFormConfig(cfg)
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 
 	body := formBody(method, cfg.Ctx, fields)
 	actions := formSubmitAction(ctx, cfg)
@@ -114,7 +109,7 @@ func Form(cfg FormConfig, fields ...render.HTML) render.HTML {
 		ID:                 cfg.ID,
 		ExtraAttrs:         plain,
 		Parts:              rootClassParts(formRootClass(cfg)),
-	}, formClasses, body...))
+	}, formClasses.get(), body...))
 }
 
 func validateFormConfig(cfg FormConfig) string {
@@ -187,21 +182,14 @@ func formShouldSPA(method string, cfg FormConfig, request html.Attrs) bool {
 }
 
 func splitFormAttrs(extra html.Attrs) (request, plain html.Attrs) {
-	request, plain = html.Attrs{}, html.Attrs{}
-	for k, v := range extra {
-		lk := strings.ToLower(k)
-		if _, dup := request[lk]; dup {
-			panic("ui: ExtraAttrs carries " + lk + " under two spellings; one attribute, one spelling")
+	request, plain = splitPrefixedAttrs(extra, func(lk string) int {
+		if strings.HasPrefix(lk, "data-cui-") || strings.HasPrefix(lk, "data-fui-") || strings.HasPrefix(lk, "data-action-") {
+			return attrSpecial
 		}
-		if _, dup := plain[lk]; dup {
-			panic("ui: ExtraAttrs carries " + lk + " under two spellings; one attribute, one spelling")
-		}
-		switch {
-		case strings.HasPrefix(lk, "data-cui-"), strings.HasPrefix(lk, "data-fui-"), strings.HasPrefix(lk, "data-action-"):
-			request[lk] = v
-		default:
-			plain[lk] = v
-		}
+		return attrPlain
+	})
+	if request == nil {
+		return html.Attrs{}, html.Attrs{}
 	}
 	return request, plain
 }
@@ -285,10 +273,7 @@ func ValidationSummary(cfg ValidationSummaryConfig) render.HTML {
 	if len(cfg.Errors) == 0 && cfg.General == "" && !cfg.Live {
 		return ""
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	titleText := cfg.Title
 	if titleText == "" {
 		titleText = i18nui.ValidationSummaryTitle.Text(ctx)
@@ -299,17 +284,13 @@ func ValidationSummary(cfg ValidationSummaryConfig) render.HTML {
 		Errors:  validationSummaryErrors(cfg),
 		Live:    cfg.Live,
 		ID:      cfg.ID,
-		Strings: StringsFor(ctx),
+		Strings: stringsForReadOnly(ctx),
 		ExtraAttrs: html.SafeExtraAttrs(cfg.ExtraAttrs,
 			"role", "tabindex", "aria-labelledby", "hidden"),
-	}, withRootClass(validationSummaryClasses, cfg.Class)))
+	}, withRootClass(validationSummaryClasses.get(), cfg.Class)))
 }
 
-var validationSummaryStyle = registry.RegisterStyle("ui-validation-summary", validationSummaryCSS)
-
-func validationSummaryCSS(_ style.Theme) string {
-	return staticCSS("validationSummary.css")
-}
+var validationSummaryStyle = registerStaticCSS("ui-validation-summary", "validationSummary.css")
 
 // formErrorsSummary renders the ValidationSummary Form and StepWizard share
 // when they carry errors or a summary. It panics when id is empty: the

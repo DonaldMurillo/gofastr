@@ -15,11 +15,12 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
-const dashboardRows = 5
+const (
+	dashboardRows = 5
+	probeDeadline = time.Second
+)
 
 var countDeadline = 2 * time.Second
-
-const probeDeadline = time.Second
 
 func (b *Battery) dashboardNew(ctx context.Context) render.HTML {
 	e, ok := b.exposedNamed(b.cfg.DashboardNew)
@@ -27,19 +28,15 @@ func (b *Battery) dashboardNew(ctx context.Context) render.HTML {
 		return ""
 	}
 	return ui.LinkButton(ui.LinkButtonConfig{
-		Label:   i18nui.EntityNew.Text(ctx, map[string]any{"entity": b.singular(ctx, e)}),
-		Href:    b.entityBase(e) + "/create",
-		Variant: ui.ButtonPrimary,
-		Icon:    "plus",
+		Label: i18nui.EntityNew.Text(ctx, map[string]any{"entity": b.singular(ctx, e)}),
+		Href:  b.entityBase(e) + "/create", Variant: ui.ButtonPrimary, Icon: "plus",
 	})
 }
 
 func (b *Battery) renderDashboard(ctx context.Context, _ map[string]string) render.HTML {
 	parts := []render.HTML{
 		ui.PageHeader(ui.PageHeaderConfig{
-			Title:    i18nui.AdminDashboard.Text(ctx),
-			Subtitle: i18nui.AdminDashboardSub.Text(ctx),
-			Actions:  b.dashboardNew(ctx),
+			Title: i18nui.AdminDashboard.Text(ctx), Subtitle: i18nui.AdminDashboardSub.Text(ctx), Actions: b.dashboardNew(ctx),
 		}),
 		resultNotice(ctx),
 	}
@@ -82,11 +79,7 @@ func (b *Battery) entityCards(ctx context.Context) []render.HTML {
 	}
 	out := make([]render.HTML, 0, len(order))
 	for _, g := range order {
-		label := i18nui.AdminEntities.Text(ctx)
-		if g != "" {
-			label = i18nui.NavGroupLabel(ctx, nil, g, "")
-		}
-		out = append(out, ui.Section(ui.SectionConfig{Ctx: ctx, Heading: label, Compact: true, Overline: true},
+		out = append(out, ui.Section(ui.SectionConfig{Ctx: ctx, Heading: groupLabel(ctx, g), Compact: true, Overline: true},
 			ui.Grid(ui.GridConfig{Min: "14rem", Fill: true}, byGroup[g]...)))
 	}
 	return out
@@ -127,21 +120,13 @@ func (b *Battery) entityStat(ctx context.Context, e *entity.Entity) render.HTML 
 	var action render.HTML
 	if b.canCreateEntity(ctx, e) {
 		action = ui.LinkButton(ui.LinkButtonConfig{
-			Label:   i18nui.AdminCardNew.Text(ctx),
-			Href:    b.entityBase(e) + "/create",
-			Variant: ui.ButtonSecondary,
-			Size:    ui.ButtonSizeSmall,
-			Icon:    "plus",
+			Label: i18nui.AdminCardNew.Text(ctx), Href: b.entityBase(e) + "/create",
+			Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall, Icon: "plus",
 		})
 	}
 	return ui.StatCard(ui.StatCardConfig{
-		Label:  b.plural(ctx, e),
-		Value:  count,
-		Trend:  updated,
-		Href:   b.entityBase(e),
-		Icon:   icon,
-		Tile:   true,
-		Action: action,
+		Label: b.plural(ctx, e), Value: count, Trend: updated,
+		Href: b.entityBase(e), Icon: icon, Tile: true, Action: action,
 	})
 }
 
@@ -149,8 +134,8 @@ func (b *Battery) canCreateEntity(ctx context.Context, e *entity.Entity) bool {
 	if !b.writable(e) {
 		return false
 	}
-	handler, err := b.app.CrudHandlerForEntity(e)
-	return err == nil && handler.CanReadScoped(ctx) && handler.CanCreateScoped(ctx)
+	h, err := b.app.CrudHandlerForEntity(e)
+	return err == nil && h.CanReadScoped(ctx) && h.CanCreateScoped(ctx)
 }
 
 func (b *Battery) failedJobs(ctx context.Context) render.HTML {
@@ -169,11 +154,9 @@ func (b *Battery) failedJobs(ctx context.Context) render.HTML {
 	_, replay := b.replayable()
 	return render.Join(
 		ui.PageHeader(ui.PageHeaderConfig{
-			Title:        i18nui.AdminFailedJobs.Text(ctx),
-			Badge:        count,
+			Title: i18nui.AdminFailedJobs.Text(ctx), Badge: count,
 			Actions:      headerLink(i18nui.AdminViewAll.Text(ctx), b.cfg.PathPrefix+"/queue?status=failed"),
-			HeadingLevel: 3,
-			Compact:      true,
+			HeadingLevel: 3, Compact: true,
 		}),
 		b.jobsTable(ctx, jobs, "failed", b.cfg.PathPrefix, replay, 3, nil, true),
 	)
@@ -191,18 +174,14 @@ func (b *Battery) recentCard(ctx context.Context) render.HTML {
 		return ui.Card(ui.CardConfig{Heading: title, HeadingLevel: 2},
 			ui.EmptyState(ui.EmptyStateConfig{Title: i18nui.AdminNoActivity.Text(ctx), HeadingLevel: 3}))
 	}
-	names := b.actorNames(ctx, rows)
-	now := time.Now()
+	names, now := b.actorNames(ctx, rows), time.Now()
 	events := make([]ui.TimelineEvent, len(rows))
 	ctx = entityui.WithChangeCache(ctx)
 	for i, r := range rows {
 		before, after := b.scopedSides(ctx, r)
 		events[i] = ui.TimelineEvent{
-			Lead:    b.activityLead(ctx, names, r, before, after),
-			Body:    b.activityChanges(ctx, r, before, after),
-			Meta:    ui.Ago(ctx, now, r.CreatedAt),
-			Variant: timelineVariant(r.Op),
-			Icon:    opIcon(r.Op),
+			Lead: b.activityLead(ctx, names, r, before, after), Body: b.activityChanges(ctx, r, before, after),
+			Meta: ui.Ago(ctx, now, r.CreatedAt), Variant: timelineVariant(r.Op), Icon: opIcon(r.Op),
 		}
 	}
 	return ui.Card(ui.CardConfig{Heading: title, HeadingLevel: 2, Action: all}, ui.Timeline(ui.TimelineConfig{Events: events}))
@@ -212,40 +191,33 @@ func headerLink(label, href string) render.HTML {
 	return ui.LinkButton(ui.LinkButtonConfig{Label: label, Href: href, Variant: ui.ButtonGhost, Size: ui.ButtonSizeSmall})
 }
 
+var opIcons = map[string]string{
+	"create": "plus", "update": "pencil", "delete": "trash", "purge": "trash",
+	"restore": "rotate-ccw", "transition": "repeat", "override": "repeat",
+	"replay": "repeat", "bump": "repeat", "grant": "shield", "revoke": "shield",
+}
+
 func opIcon(op string) string {
-	switch opKind(op) {
-	case "create":
-		return "plus"
-	case "update":
-		return "pencil"
-	case "delete", "purge":
-		return "trash"
-	case "restore":
-		return "rotate-ccw"
-	case "transition", "override", "replay", "bump":
-		return "repeat"
-	case "grant", "revoke":
-		return "shield"
+	if icon, ok := opIcons[opKind(op)]; ok {
+		return icon
 	}
 	return "activity"
 }
 
+var timelineVariants = map[ui.StatusVariant]ui.TimelineEventVariant{
+	ui.StatusSuccess: ui.TimelineSuccess,
+	ui.StatusDanger:  ui.TimelineDanger,
+	ui.StatusInfo:    ui.TimelineInfo,
+}
+
 func timelineVariant(op string) ui.TimelineEventVariant {
-	switch opVariant(op) {
-	case ui.StatusSuccess:
-		return ui.TimelineSuccess
-	case ui.StatusDanger:
-		return ui.TimelineDanger
-	case ui.StatusInfo:
-		return ui.TimelineInfo
+	if v, ok := timelineVariants[opVariant(op)]; ok {
+		return v
 	}
 	return ui.TimelineNeutral
 }
 
 func (b *Battery) appCards(ctx context.Context) render.HTML {
-	if len(b.cfg.Cards) == 0 {
-		return ""
-	}
 	cards := make([]render.HTML, 0, len(b.cfg.Cards))
 	for _, c := range b.cfg.Cards {
 		if !b.cardAllows(ctx, c) {
@@ -289,6 +261,5 @@ func (b *Battery) mountOps(r *router.Router) {
 	b.mountMetrics(r)
 }
 
-func pathSegment(s string) string { return url.PathEscape(s) }
-
+func pathSegment(s string) string    { return url.PathEscape(s) }
 func urlQueryEscape(s string) string { return url.QueryEscape(s) }

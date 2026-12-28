@@ -23,7 +23,6 @@ type eventStamps struct {
 	rows map[stampKey]rowStamp
 }
 
-// withEventStamps gives ctx a stamp holder unless it has one.
 func withEventStamps(ctx context.Context) context.Context {
 	if _, ok := ctx.Value(eventStampsKey{}).(*eventStamps); ok {
 		return ctx
@@ -39,8 +38,6 @@ func (ch *CrudHandler) stampColumns() (ownerCol, tenantCol string) {
 	return ownerCol, tenantCol
 }
 
-// stampRow reads row id's owner and tenant columns, unscoped, into ctx's
-// holder before a write changes the row.
 func (ch *CrudHandler) stampRow(ctx context.Context, id string) error {
 	st, ok := ctx.Value(eventStampsKey{}).(*eventStamps)
 	if !ok || id == "" {
@@ -71,6 +68,18 @@ func (ch *CrudHandler) stampRow(ctx context.Context, id string) error {
 	if err != nil {
 		return fmt.Errorf("read event owner: %w", err)
 	}
+	s, rowKey, hasKey := parseStampedRow(keys, oc, tc, vals)
+	table := ch.Entity.GetTable()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.rows[stampKey{table, id}] = s
+	if hasKey {
+		st.rows[stampKey{table, rowKey}] = s
+	}
+	return nil
+}
+
+func parseStampedRow(keys []string, oc, tc string, vals []sql.NullString) (rowStamp, string, bool) {
 	stored := make(map[string]any, len(keys))
 	for i, c := range keys {
 		if vals[i].Valid {
@@ -88,14 +97,8 @@ func (ch *CrudHandler) stampRow(ctx context.Context, id string) error {
 	if tc != "" && vals[i].Valid {
 		s.tenant = vals[i].String
 	}
-	table := ch.Entity.GetTable()
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	st.rows[stampKey{table, id}] = s
-	if key, ok := entity.RowKey(stored, keys, nil); ok {
-		st.rows[stampKey{table, key}] = s
-	}
-	return nil
+	key, ok := entity.RowKey(stored, keys, nil)
+	return s, key, ok
 }
 
 func (ch *CrudHandler) rowStampFor(ctx context.Context, record any) (rowStamp, bool) {

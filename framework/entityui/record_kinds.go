@@ -1,6 +1,7 @@
 package entityui
 
 import (
+	"cmp"
 	"context"
 	"strconv"
 
@@ -15,31 +16,29 @@ import (
 func builtinKind(name string) Kind {
 	switch name {
 	case "money":
-		show := func(cc CellContext) render.HTML {
-			if s := fieldtext.Cell(cc.Value); s != "" {
-				return render.Text(money(cc.Ctx, s))
-			}
-			return muted()
-		}
 		text := func(cc CellContext) string {
 			if s := fieldtext.Cell(cc.Value); s != "" {
 				return money(cc.Ctx, s)
 			}
 			return ""
 		}
+		show := func(cc CellContext) render.HTML {
+			if s := text(cc); s != "" {
+				return render.Text(s)
+			}
+			return muted()
+		}
 		return Kind{Input: moneyInput, Cell: show, Text: text}
 	case "email", "tel", "url", "color":
-		kindType := name
 		// An address, a number or a link is typed exactly: the browser
 		// offers the reader's own as a fill (the autocomplete token of
 		// the same name), and nothing spell-checks or capitalizes it.
-		exact := name != "color"
+		kindType, exact := name, name != "color"
 		return Kind{Input: func(ic InputContext) render.HTML {
-			t := kindType
+			t, auto := kindType, ""
 			if t == "color" && !simpleColor(ic.Value) {
 				t = "text"
 			}
-			auto := ""
 			if exact {
 				auto = kindType
 			}
@@ -48,8 +47,7 @@ func builtinKind(name string) Kind {
 				Input: func(c headless.FieldControl) render.HTML {
 					return ui.Control(ui.ControlConfig{
 						Field: c, Type: t, Name: ic.Name, Value: ic.Value, Placeholder: ic.Placeholder,
-						AutoComplete: auto, NoSpellCheck: exact,
-						ExtraAttrs: patternAttr(ic.Field.Pattern),
+						AutoComplete: auto, NoSpellCheck: exact, ExtraAttrs: patternAttr(ic.Field.Pattern),
 					})
 				},
 			})
@@ -57,10 +55,8 @@ func builtinKind(name string) Kind {
 	case "markdown", "code":
 		return Kind{Input: func(ic InputContext) render.HTML {
 			return ui.TextArea(ui.TextAreaConfig{
-				Ctx:  ic.Ctx,
-				Name: ic.Name, Label: ic.Label, ID: ic.Control.ID, Value: ic.Value,
-				Rows: 8, Placeholder: ic.Placeholder, Help: ic.Help, Monospace: true,
-				Required: ic.Control.Required,
+				Ctx: ic.Ctx, Name: ic.Name, Label: ic.Label, ID: ic.Control.ID, Value: ic.Value,
+				Rows: 8, Placeholder: ic.Placeholder, Help: ic.Help, Monospace: true, Required: ic.Control.Required,
 			})
 		}}
 	default:
@@ -112,10 +108,7 @@ func (fb *formBuilder) display(ctx context.Context, f schema.Field, row map[stri
 	case schema.Relation:
 		return fb.relationDisplay(ctx, f, v)
 	case schema.Image, schema.File:
-		if t := fb.b.ui.fileValue(f, fb.m.label(ctx, f.Name), fieldtext.Cell(v), ui.ThumbnailMD); t != "" {
-			return t
-		}
-		return muted()
+		return cmp.Or(fb.b.ui.fileValue(f, fb.m.label(ctx, f.Name), fieldtext.Cell(v), ui.ThumbnailMD), muted())
 	case schema.JSON:
 		if s := fieldtext.Cell(v); s != "" {
 			return ui.JSONViewer(ui.JSONViewerConfig{Ctx: ctx, Value: s, OpenDepth: 1})
@@ -130,12 +123,8 @@ func (fb *formBuilder) display(ctx context.Context, f schema.Field, row map[stri
 }
 
 func (fb *formBuilder) relationReadable(ctx context.Context, f schema.Field, id string) bool {
-	other, err := fb.b.ui.entityFor(f.To)
-	if err != nil {
-		return false
-	}
-	om, err := fb.b.ui.meta(other.GetName())
-	return err == nil && canReadRelated(ctx, om.ch) && canReadRecord(ctx, om.ch, id)
+	_, om, ok := fb.b.ui.targetMeta(f.To)
+	return ok && canReadRelated(ctx, om.ch) && canReadRecord(ctx, om.ch, id)
 }
 
 func (fb *formBuilder) relationDisplay(ctx context.Context, f schema.Field, v any) render.HTML {
@@ -143,20 +132,13 @@ func (fb *formBuilder) relationDisplay(ctx context.Context, f schema.Field, v an
 	if id == "" || !fb.relationReadable(ctx, f, id) {
 		return muted()
 	}
-	other, err := fb.b.ui.entityFor(f.To)
-	if err != nil {
-		return muted()
-	}
-	om, err := fb.b.ui.meta(other.GetName())
-	if err != nil {
+	_, om, ok := fb.b.ui.targetMeta(f.To)
+	if !ok {
 		return muted()
 	}
 	row, err := om.getRow(ctx, id)
 	if err != nil || row == nil {
 		return render.Text(id)
 	}
-	if t := fb.b.ui.rowTitles(ctx, om, []map[string]any{row}, 0)[0]; t != "" {
-		return render.Text(t)
-	}
-	return render.Text(id)
+	return render.Text(cmp.Or(fb.b.ui.rowTitles(ctx, om, []map[string]any{row}, 0)[0], id))
 }

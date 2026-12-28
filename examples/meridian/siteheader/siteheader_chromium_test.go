@@ -89,9 +89,7 @@ PanelSignIn:r(h+' details[open] a[href="/login"]')})})()`
 		actions = append(actions, act...)
 		var raw string
 		actions = append(actions, chromedptest.EvalInto(measure, &raw))
-		if err := chromedp.Do(ctx, actions...); err != nil {
-			t.Fatalf("chromedp at %d: %v", width, err)
-		}
+		chromedptest.MustDof(t, ctx, fmt.Sprintf("chromedp at %d", width), actions...)
 		var g geometry
 		if err := json.Unmarshal([]byte(raw), &g); err != nil {
 			t.Fatalf("decode %s: %v", raw, err)
@@ -201,9 +199,7 @@ Props:as.filter(a=>a.effect.target===p).map(a=>a.transitionProperty),Drawn:p.get
 		}
 		var raw string
 		actions = append(actions, chromedptest.EvalInto(probe, &raw))
-		if err := chromedp.Do(ctx, actions...); err != nil {
-			t.Fatalf("chromedp: %v", err)
-		}
+		chromedptest.MustDof(t, ctx, "chromedp", actions...)
 		var m motion
 		if err := json.Unmarshal([]byte(raw), &m); err != nil {
 			t.Fatalf("decode %s: %v", raw, err)

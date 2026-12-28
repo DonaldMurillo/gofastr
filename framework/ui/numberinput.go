@@ -37,16 +37,15 @@ type NumberInputConfig struct {
 	Ctx context.Context
 }
 
-var numberInputClasses = headless.Classes{
-	headless.PartRoot:            "fui-number-input",
-	headless.PartLabel:           "fui-number-input__label",
-	headless.PartFieldRow:        "fui-number-input__row",
-	headless.PartControl:         "fui-number-input__input",
-	headless.PartNumberDecrement: "fui-number-input__decrement",
-	headless.PartNumberIncrement: "fui-number-input__increment",
-	headless.PartHint:            "fui-number-input__help",
-	headless.PartError:           "fui-number-input__error",
-}
+var numberInputClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot: "fui-number-input", headless.PartLabel: "fui-number-input__label",
+		headless.PartFieldRow: "fui-number-input__row", headless.PartControl: "fui-number-input__input",
+		headless.PartNumberDecrement: "fui-number-input__decrement",
+		headless.PartNumberIncrement: "fui-number-input__increment", headless.PartHint: "fui-number-input__help",
+		headless.PartError: "fui-number-input__error",
+	}
+}}
 
 // NumberInput renders a number field with explicit +/- buttons.
 func NumberInput(cfg NumberInputConfig) render.HTML {
@@ -66,11 +65,7 @@ func NumberInput(cfg NumberInputConfig) render.HTML {
 		max = &m
 	}
 
-	parts := headless.Parts{}
-	if rootClass := strings.TrimSpace(modifierClass("is-error", cfg.Error != "") +
-		" " + modifierClass("is-disabled", cfg.Disabled) + " " + cfg.Class); rootClass != "" {
-		parts.Attrs = headless.PartAttrs{headless.PartRoot: {"class": strings.TrimSpace(rootClass)}}
-	}
+	parts := fieldStateParts(cfg.Error != "", cfg.Disabled, cfg.Class)
 
 	return numberInputStyle.WrapHTML(headless.NumberInput(headless.NumberInputProps{
 		Name:     cfg.Name,
@@ -88,9 +83,9 @@ func NumberInput(cfg NumberInputConfig) render.HTML {
 			"type", "name", "step", "value", "min", "max", "disabled", "required",
 			"aria-invalid", "aria-describedby"),
 		Parts:   parts,
-		Strings: StringsFor(cfg.Ctx),
+		Strings: stringsForReadOnly(cfg.Ctx),
 		Ctx:     cfg.Ctx,
-	}, numberInputClasses))
+	}, numberInputClasses.get()))
 }
 
 func modifierClass(name string, on bool) string {
@@ -100,7 +95,16 @@ func modifierClass(name string, on bool) string {
 	return name
 }
 
-var numberInputStyle = registry.RegisterStyle("ui-number-input", numberInputCSS)
+func fieldStateParts(hasErr, disabled bool, class string) headless.Parts {
+	parts := headless.Parts{}
+	if rootClass := strings.TrimSpace(modifierClass("is-error", hasErr) +
+		" " + modifierClass("is-disabled", disabled) + " " + class); rootClass != "" {
+		parts.Attrs = headless.PartAttrs{headless.PartRoot: {"class": rootClass}}
+	}
+	return parts
+}
+
+var numberInputStyle = registry.LazyStyle{Name: "ui-number-input", CSS: numberInputCSS}
 
 func numberInputCSS(theme style.Theme) string {
 	return staticCSS("numberInput.css") + style.TextControlCSS(`[data-cui-comp="ui-number-input"] .fui-number-input__input`, theme) + staticCSS("numberInput_2.css")

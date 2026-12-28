@@ -14,7 +14,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -127,11 +127,11 @@ func AddToastWarning(w http.ResponseWriter, title, body string, ttlMs int) {
 	AddToast(w, ToastTrigger{Variant: StatusWarning, Title: title, Body: body, TTL: ttlMs})
 }
 
-var toastTemplateClasses = func() headless.Classes {
-	c := maps.Clone(notificationClasses)
+var toastTemplateClasses = lazyClasses{fn: func() headless.Classes {
+	c := maps.Clone(notificationClasses.get())
 	c[headless.PartToastItem] = "fui-toast-stack__item"
 	return c
-}()
+}}
 
 var defaultToastTemplateCache struct {
 	mu      sync.RWMutex
@@ -157,7 +157,7 @@ func toastTemplate(ctx context.Context) render.HTML {
 			return h
 		}
 		defaultToastTemplateCache.mu.RUnlock()
-		h := renderToastTemplate(StringsFor(context.Background()))
+		h := renderToastTemplate(stringsForReadOnly(context.Background()))
 		defaultToastTemplateCache.mu.Lock()
 		if statusMods.version.Load() == ver {
 			defaultToastTemplateCache.version = ver
@@ -167,7 +167,7 @@ func toastTemplate(ctx context.Context) render.HTML {
 		defaultToastTemplateCache.mu.Unlock()
 		return h
 	}
-	return renderToastTemplate(StringsFor(ctx))
+	return renderToastTemplate(stringsForReadOnly(ctx))
 }
 
 func renderToastTemplate(strs *headless.Strings) render.HTML {
@@ -178,7 +178,7 @@ func renderToastTemplate(strs *headless.Strings) render.HTML {
 		"danger":  notificationGlyph(StatusDanger),
 	}
 	variants := append([]string{string(StatusNeutral)}, registeredStatusNames()...)
-	classes := maps.Clone(toastTemplateClasses)
+	classes := maps.Clone(toastTemplateClasses.get())
 	for _, v := range variants {
 		glyphs[v] = notificationGlyph(StatusVariant(v))
 		classes[headless.Part("root--"+v)] = "fui-notification--" + v
@@ -186,7 +186,7 @@ func renderToastTemplate(strs *headless.Strings) render.HTML {
 	return headless.ToastTemplate(headless.ToastTemplateProps{
 		Glyphs:    glyphs,
 		Variants:  variants,
-		StyleName: notificationStyle.Name(),
+		StyleName: notificationStyle.Name,
 		Strings:   strs,
 	}, classes)
 }
@@ -196,8 +196,6 @@ func registeredStatusNames() []string {
 	defer statusMods.mu.RUnlock()
 	return slices.Sorted(maps.Keys(statusMods.status))
 }
-
-var _ = registry.RegisterTemplate(preset.ToastTemplate, toastTemplate)
 
 type toastSlot struct{ name string }
 

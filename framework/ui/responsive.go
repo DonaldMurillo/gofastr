@@ -2,8 +2,6 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
@@ -52,8 +50,4 @@ func Responsive(cfg ResponsiveConfig, desktop, mobile render.HTML) render.HTML {
 	))
 }
 
-var responsiveStyle = registry.RegisterStyle("ui-responsive", responsiveCSS)
-
-func responsiveCSS(_ style.Theme) string {
-	return staticCSS("responsive.css")
-}
+var responsiveStyle = registerStaticCSS("ui-responsive", "responsive.css")

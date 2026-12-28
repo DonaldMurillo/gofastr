@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"sort"
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
@@ -71,9 +70,7 @@ func (bm *BatteryManager) log() *slog.Logger {
 
 // NewBatteryManager creates a new BatteryManager.
 func NewBatteryManager() *BatteryManager {
-	return &BatteryManager{
-		entries: make(map[string]*batteryEntry),
-	}
+	return &BatteryManager{entries: make(map[string]*batteryEntry)}
 }
 
 // Register adds a battery and the names of the batteries it depends on.
@@ -90,10 +87,7 @@ func (bm *BatteryManager) Register(b Battery, deps ...string) error {
 	if _, exists := bm.entries[name]; exists {
 		return fmt.Errorf("battery %q already registered", name)
 	}
-	bm.entries[name] = &batteryEntry{
-		battery: b,
-		deps:    deps,
-	}
+	bm.entries[name] = &batteryEntry{battery: b, deps: deps}
 	bm.order = append(bm.order, name)
 	return nil
 }
@@ -127,67 +121,66 @@ func getTyped[T any](kind, name string, v any, err error) (T, error) {
 	return typed, nil
 }
 
-func (bm *BatteryManager) resolveOrder() error {
-	for name, entry := range bm.entries {
-		for _, dep := range entry.deps {
-			if _, ok := bm.entries[dep]; !ok {
-				return fmt.Errorf("battery %q depends on unknown battery %q", name, dep)
-			}
-		}
-	}
-
-	inDegree := make(map[string]int)
-	adj := make(map[string][]string)
-
-	for name := range bm.entries {
-		inDegree[name] = 0
-	}
+func (bm *BatteryManager) buildDepGraph() (map[string]int, map[string][]string, error) {
+	inDegree := make(map[string]int, len(bm.entries))
+	adj := make(map[string][]string, len(bm.entries))
 	for name, entry := range bm.entries {
 		inDegree[name] = len(entry.deps)
 		for _, dep := range entry.deps {
+			if _, ok := bm.entries[dep]; !ok {
+				return nil, nil, fmt.Errorf("battery %q depends on unknown battery %q", name, dep)
+			}
 			adj[dep] = append(adj[dep], name)
 		}
 	}
+	return inDegree, adj, nil
+}
 
+func (bm *BatteryManager) resolveOrder() error {
+	inDegree, adj, err := bm.buildDepGraph()
+	if err != nil {
+		return err
+	}
 	var queue []string
 	for name, deg := range inDegree {
 		if deg == 0 {
 			queue = append(queue, name)
 		}
 	}
-	sort.Strings(queue)
+	slices.Sort(queue)
 
-	var sorted []string
+	sorted := make([]string, 0, len(bm.entries))
 	for len(queue) > 0 {
 		curr := queue[0]
 		queue = queue[1:]
 		sorted = append(sorted, curr)
-
 		dependents := adj[curr]
-		sort.Strings(dependents)
+		slices.Sort(dependents)
 		for _, dep := range dependents {
 			inDegree[dep]--
 			if inDegree[dep] == 0 {
 				queue = append(queue, dep)
-				sort.Strings(queue)
+				slices.Sort(queue)
 			}
 		}
 	}
-
 	if len(sorted) != len(bm.entries) {
-		var unresolved []string
-		for name, deg := range inDegree {
-			if deg > 0 {
-				unresolved = append(unresolved, name)
-			}
-		}
-		return fmt.Errorf("circular battery dependency involving: %v", unresolved)
+		return fmt.Errorf("circular battery dependency involving: %v", unresolvedBatteries(inDegree))
 	}
-
 	bm.mu.Lock()
 	bm.sorted = sorted
 	bm.mu.Unlock()
 	return nil
+}
+
+func unresolvedBatteries(inDegree map[string]int) []string {
+	var out []string
+	for name, deg := range inDegree {
+		if deg > 0 {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 func (bm *BatteryManager) resolved() []string {
@@ -294,26 +287,19 @@ func (bm *BatteryManager) StopAll(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// All returns all registered batteries in dependency-resolved order.
-func (bm *BatteryManager) All() []Battery {
-	sorted := bm.resolved()
-	result := make([]Battery, 0, len(sorted))
-	for _, name := range sorted {
-		result = append(result, bm.entries[name].battery)
-	}
-	return result
-}
-
-// registered is every battery in registration order; it needs no InitAll.
-func (bm *BatteryManager) registered() []Battery {
-	out := make([]Battery, 0, len(bm.order))
-	for _, name := range bm.order {
+func (bm *BatteryManager) batteriesByOrder(names []string) []Battery {
+	out := make([]Battery, 0, len(names))
+	for _, name := range names {
 		out = append(out, bm.entries[name].battery)
 	}
 	return out
 }
 
+// All returns all registered batteries in dependency-resolved order.
+func (bm *BatteryManager) All() []Battery { return bm.batteriesByOrder(bm.resolved()) }
+
+// registered is every battery in registration order; it needs no InitAll.
+func (bm *BatteryManager) registered() []Battery { return bm.batteriesByOrder(bm.order) }
+
 // Names returns battery names in dependency-resolved order.
-func (bm *BatteryManager) Names() []string {
-	return append([]string{}, bm.resolved()...)
-}
+func (bm *BatteryManager) Names() []string { return slices.Clone(bm.resolved()) }

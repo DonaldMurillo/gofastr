@@ -1,7 +1,7 @@
 package migrate
 
 import (
-	"regexp"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"strings"
 )
 
@@ -42,10 +42,8 @@ func DestructiveDrops(content string) []string {
 			for _, t := range qualNameRe.FindAllString(m[1], -1) {
 				drops = append(drops, "DROP TABLE "+unquoteQualIdent(t))
 			}
-			return
-		}
-		if t, c, ok := dropColumnTarget(stmt); ok {
-			drops = append(drops, "DROP COLUMN "+t+"."+c)
+		} else if m := dropColumnRe.FindStringSubmatch(stmt); m != nil {
+			drops = append(drops, "DROP COLUMN "+unquoteQualIdent(m[1])+"."+unquoteQualIdent(m[2]))
 		}
 	}, func(comment string) {
 		if m := rebuildDropNote.FindStringSubmatch(comment); m != nil {
@@ -78,38 +76,26 @@ func walkSQL(sql string, onStmt, onLineComment func(string)) {
 	var cur []byte
 	for i := 0; i < len(sql); {
 		switch c := sql[i]; {
-		case c == '\'':
-			escapes := i > 0 && (sql[i-1] == 'E' || sql[i-1] == 'e')
-			end := scanQuoted(sql, i, '\'', escapes)
-			cur = append(cur, sql[i:end]...)
-			i = end
-		case c == '"':
-			end := scanQuoted(sql, i, '"', false)
-			cur = append(cur, sql[i:end]...)
-			i = end
+		case c == '\'', c == '"':
+			end := scanQuoted(sql, i, c, c == '\'' && i > 0 && (sql[i-1] == 'E' || sql[i-1] == 'e'))
+			cur, i = append(cur, sql[i:end]...), end
 		case c == '$':
 			if end, ok := scanDollarQuoted(sql, i); ok {
-				cur = append(cur, sql[i:end]...)
-				i = end
+				cur, i = append(cur, sql[i:end]...), end
 				continue
 			}
-			cur = append(cur, c)
-			i++
+			cur, i = append(cur, c), i+1
 		case c == '-' && i+1 < len(sql) && sql[i+1] == '-':
-			end := scanLineComment(sql, i)
+			end := skipComment(sql, i)
 			onLineComment(sql[i:end])
-			cur = append(cur, ' ')
-			i = end
+			cur, i = append(cur, ' '), end
 		case c == '/' && i+1 < len(sql) && sql[i+1] == '*':
-			i = scanBlockComment(sql, i)
-			cur = append(cur, ' ')
+			cur, i = append(cur, ' '), scanBlockComment(sql, i)
 		case c == ';':
 			onStmt(string(cur))
-			cur = cur[:0]
-			i++
+			cur, i = cur[:0], i+1
 		default:
-			cur = append(cur, c)
-			i++
+			cur, i = append(cur, c), i+1
 		}
 	}
 	if strings.TrimSpace(string(cur)) != "" {
@@ -140,32 +126,20 @@ func scanDollarQuoted(sql string, start int) (int, bool) {
 	if delim == "" {
 		return 0, false
 	}
-	end := strings.Index(sql[start+len(delim):], delim)
-	if end < 0 {
-		return len(sql), true
+	if end := strings.Index(sql[start+len(delim):], delim); end >= 0 {
+		return start + len(delim)*2 + end, true
 	}
-	return start + len(delim)*2 + end, true
-}
-
-func scanLineComment(sql string, start int) int {
-	i := start
-	for i < len(sql) && sql[i] != '\n' {
-		i++
-	}
-	return i
+	return len(sql), true
 }
 
 func scanBlockComment(sql string, start int) int {
-	depth := 1
-	i := start + 2
+	depth, i := 1, start+2
 	for i < len(sql) && depth > 0 {
 		switch {
 		case strings.HasPrefix(sql[i:], "/*"):
-			depth++
-			i += 2
+			depth, i = depth+1, i+2
 		case strings.HasPrefix(sql[i:], "*/"):
-			depth--
-			i += 2
+			depth, i = depth-1, i+2
 		default:
 			i++
 		}
@@ -179,20 +153,12 @@ const (
 )
 
 var (
-	dollarQuoteRe   = regexp.MustCompile(`^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$`)
-	dropTableRe     = regexp.MustCompile(`(?i)^DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(` + qualName + `(?:\s*,\s*` + qualName + `)*)`)
-	qualNameRe      = regexp.MustCompile(qualName)
-	dropColumnRe    = regexp.MustCompile(`(?i)^ALTER\s+TABLE\s+(` + qualName + `)\s+DROP\s+COLUMN\s+(?:IF\s+EXISTS\s+)?(` + identPart + `)`)
-	rebuildDropNote = regexp.MustCompile(`^-- DROP COLUMN (` + qualName + `)\.(` + identPart + `) by table rebuild`)
+	dollarQuoteRe   = lazyre.Pattern{Expr: `^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$`}
+	dropTableRe     = lazyre.Pattern{Expr: `(?i)^DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(` + qualName + `(?:\s*,\s*` + qualName + `)*)`}
+	qualNameRe      = lazyre.Pattern{Expr: qualName}
+	dropColumnRe    = lazyre.Pattern{Expr: `(?i)^ALTER\s+TABLE\s+(` + qualName + `)\s+DROP\s+COLUMN\s+(?:IF\s+EXISTS\s+)?(` + identPart + `)`}
+	rebuildDropNote = lazyre.Pattern{Expr: `^-- DROP COLUMN (` + qualName + `)\.(` + identPart + `) by table rebuild`}
 )
-
-func dropColumnTarget(stmt string) (table, column string, ok bool) {
-	m := dropColumnRe.FindStringSubmatch(stmt)
-	if m == nil {
-		return "", "", false
-	}
-	return unquoteQualIdent(m[1]), unquoteQualIdent(m[2]), true
-}
 
 func unquoteQualIdent(s string) string {
 	parts := strings.Split(s, ".")

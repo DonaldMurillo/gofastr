@@ -44,14 +44,8 @@ func reverseNodeBlock(call *ast.CallExpr) (appspec.AppSpecBlock, bool) {
 
 func reverseNodeLit(e ast.Expr) (appspec.AppSpecBlock, bool) {
 	lit, ok := e.(*ast.CompositeLit)
-	if !ok {
+	if !ok || !isNodeLitType(lit.Type) {
 		return appspec.AppSpecBlock{}, false
-	}
-	if lit.Type != nil {
-		sel, ok := lit.Type.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "Node" {
-			return appspec.AppSpecBlock{}, false
-		}
 	}
 	fields := appspec.FieldVals(lit)
 	kind := appspec.AstString(fields["Kind"])
@@ -67,16 +61,36 @@ func reverseNodeLit(e ast.Expr) (appspec.AppSpecBlock, bool) {
 	if props, ok := appspec.AstAny(fields["Props"]).(map[string]any); ok && len(props) > 0 {
 		b.Props = props
 	}
-	if children, ok := fields["Children"].(*ast.CompositeLit); ok {
-		for _, el := range children.Elts {
-			child, ok := reverseNodeLit(el)
-			if !ok {
-				return appspec.AppSpecBlock{}, false
-			}
-			b.Children = append(b.Children, child)
-		}
+	children, ok := reverseNodeChildren(fields["Children"])
+	if !ok {
+		return appspec.AppSpecBlock{}, false
 	}
+	b.Children = children
 	return b, true
+}
+
+func isNodeLitType(t ast.Expr) bool {
+	if t == nil {
+		return true
+	}
+	sel, ok := t.(*ast.SelectorExpr)
+	return ok && sel.Sel.Name == "Node"
+}
+
+func reverseNodeChildren(expr ast.Expr) ([]appspec.AppSpecBlock, bool) {
+	children, ok := expr.(*ast.CompositeLit)
+	if !ok {
+		return nil, true
+	}
+	out := make([]appspec.AppSpecBlock, 0, len(children.Elts))
+	for _, el := range children.Elts {
+		child, ok := reverseNodeLit(el)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, child)
+	}
+	return out, true
 }
 
 type packScreenAction struct {
@@ -92,21 +106,7 @@ func packScreenActions(file *ast.File) map[string][]packScreenAction {
 		}
 		recv := astbase.RecvBaseName(fn)
 		for _, stmt := range fn.Body.List {
-			es, ok := stmt.(*ast.ExprStmt)
-			if !ok {
-				continue
-			}
-			call, ok := es.X.(*ast.CallExpr)
-			if !ok || callSel(call) != "component.On" || len(call.Args) < 2 {
-				continue
-			}
-			a := packScreenAction{name: appspec.AstString(call.Args[0])}
-			for _, opt := range call.Args[2:] {
-				if oc, ok := opt.(*ast.CallExpr); ok && callSel(oc) == "component.WithClientJS" && len(oc.Args) == 1 {
-					a.clientJS = appspec.AstString(oc.Args[0])
-				}
-			}
-			if a.name != "" {
+			if a, ok := parseScreenActionStmt(stmt); ok {
 				out[recv] = append(out[recv], a)
 			}
 		}
@@ -114,48 +114,76 @@ func packScreenActions(file *ast.File) map[string][]packScreenAction {
 	return out
 }
 
+func parseScreenActionStmt(stmt ast.Stmt) (packScreenAction, bool) {
+	es, ok := stmt.(*ast.ExprStmt)
+	if !ok {
+		return packScreenAction{}, false
+	}
+	call, ok := es.X.(*ast.CallExpr)
+	if !ok || callSel(call) != "component.On" || len(call.Args) < 2 {
+		return packScreenAction{}, false
+	}
+	a := packScreenAction{name: appspec.AstString(call.Args[0])}
+	for _, opt := range call.Args[2:] {
+		if oc, ok := opt.(*ast.CallExpr); ok && callSel(oc) == "component.WithClientJS" && len(oc.Args) == 1 {
+			a.clientJS = appspec.AstString(oc.Args[0])
+		}
+	}
+	return a, a.name != ""
+}
+
 func packAttachActions(blocks []appspec.AppSpecBlock, actions []packScreenAction) {
 	if len(actions) == 0 {
 		return
 	}
-	index := func(name string) int {
-		return slices.IndexFunc(actions, func(a packScreenAction) bool { return a.name == name })
-	}
 	for i := range blocks {
-		b := &blocks[i]
-		packAttachActions(b.Children, actions)
-		first, _ := b.Props["data-action"].(string)
-		if first == "" || index(first) < 0 {
+		attachBlockActions(&blocks[i], actions)
+	}
+}
+
+func attachBlockActions(b *appspec.AppSpecBlock, actions []packScreenAction) {
+	packAttachActions(b.Children, actions)
+	first, _ := b.Props["data-action"].(string)
+	firstIdx := actionIndex(actions, first)
+	if first == "" || firstIdx < 0 {
+		return
+	}
+	act := appspec.AppSpecAction{Name: first, ClientJS: actions[firstIdx].clientJS}
+	delete(b.Props, "data-action")
+	if ev, _ := b.Props["data-action-type"].(string); ev == "input" || ev == "change" || ev == "submit" {
+		act.Event = ev
+		delete(b.Props, "data-action-type")
+	}
+	b.Actions = append(b.Actions, act)
+	b.Actions = append(b.Actions, extractLaterActions(b.Props, actions)...)
+	if len(b.Props) == 0 {
+		b.Props = nil
+	}
+}
+
+func extractLaterActions(props map[string]any, actions []packScreenAction) []appspec.AppSpecAction {
+	var later []appspec.AppSpecAction
+	for key, v := range props {
+		name, _ := v.(string)
+		ev, ok := strings.CutPrefix(key, "data-action-")
+		idx := actionIndex(actions, name)
+		if !ok || ev == "type" || name == "" || idx < 0 {
 			continue
 		}
-		act := appspec.AppSpecAction{Name: first, ClientJS: actions[index(first)].clientJS}
-		delete(b.Props, "data-action")
-		if ev, _ := b.Props["data-action-type"].(string); ev == "input" || ev == "change" || ev == "submit" {
-			act.Event = ev
-			delete(b.Props, "data-action-type")
-		}
-		b.Actions = append(b.Actions, act)
-		var later []appspec.AppSpecAction
-		for key, v := range b.Props {
-			name, _ := v.(string)
-			ev, ok := strings.CutPrefix(key, "data-action-")
-			if !ok || ev == "type" || name == "" || index(name) < 0 {
-				continue
-			}
-			later = append(later, appspec.AppSpecAction{Name: name, Event: ev, ClientJS: actions[index(name)].clientJS})
-			delete(b.Props, key)
-		}
-		slices.SortStableFunc(later, func(x, y appspec.AppSpecAction) int {
-			if d := index(x.Name) - index(y.Name); d != 0 {
-				return d
-			}
-			return strings.Compare(x.Event, y.Event)
-		})
-		b.Actions = append(b.Actions, later...)
-		if len(b.Props) == 0 {
-			b.Props = nil
-		}
+		later = append(later, appspec.AppSpecAction{Name: name, Event: ev, ClientJS: actions[idx].clientJS})
+		delete(props, key)
 	}
+	slices.SortStableFunc(later, func(x, y appspec.AppSpecAction) int {
+		if d := actionIndex(actions, x.Name) - actionIndex(actions, y.Name); d != 0 {
+			return d
+		}
+		return strings.Compare(x.Event, y.Event)
+	})
+	return later
+}
+
+func actionIndex(actions []packScreenAction, name string) int {
+	return slices.IndexFunc(actions, func(a packScreenAction) bool { return a.name == name })
 }
 
 func packIsSynthesizedHeader(e ast.Expr) bool {

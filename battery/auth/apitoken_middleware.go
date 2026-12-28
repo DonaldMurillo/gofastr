@@ -5,11 +5,11 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/mountpath"
 	"github.com/DonaldMurillo/gofastr/core/router"
@@ -303,7 +303,7 @@ func RequireScope(scope string) middleware.Middleware {
 	}
 }
 
-var versionSegmentRe = regexp.MustCompile(`^v\d+(\.\d+)?$`)
+var versionSegmentRe = lazyre.Pattern{Expr: `^v\d+(\.\d+)?$`}
 
 func isVersionSegment(seg string) bool {
 	return versionSegmentRe.MatchString(seg)

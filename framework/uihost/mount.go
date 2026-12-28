@@ -27,6 +27,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
 	"github.com/DonaldMurillo/gofastr/internal/credheader"
+	"github.com/DonaldMurillo/gofastr/internal/searchmode"
 )
 
 func (ds *UIHost) handleRuntimeJS(w http.ResponseWriter, r *http.Request) {
@@ -39,16 +40,22 @@ func (ds *UIHost) Mount(r *router.Router) {
 	ds.coreRouter = r
 	dev.MaybeRegisterLiveReload(r)
 	dev.MaybeRegisterLayoutLayer(r)
-	ds.enforceStrict()
+	if ds.enforceStrictFn != nil {
+		ds.enforceStrictFn()
+	}
 	ds.AutoCompileActions()
 	ds.App.Router.ValidateFills()
 	ds.App.Router.ValidateRequires()
 	ds.App.Router.ValidateIntercepts()
 	ds.collectShared()
-	ds.enforceNoServerActionsOnEmbeds()
+	if ds.enforceEmbedFn != nil {
+		ds.enforceEmbedFn()
+	}
 
 	r.Get("/__gofastr/runtime.js", http.HandlerFunc(ds.handleRuntimeJS))
-	ds.mountEmbed(r)
+	if ds.mountEmbedFn != nil {
+		ds.mountEmbedFn(r)
+	}
 	r.Get("/__gofastr/color-scheme.js", http.HandlerFunc(ds.handleColorSchemeJS))
 	r.Get("/__gofastr/actions.js", http.HandlerFunc(ds.handleActionsJS))
 	r.Get("/__gofastr/manifest.js", http.HandlerFunc(ds.handleManifestJS))
@@ -131,26 +138,24 @@ func (ds *UIHost) widgetAuthenticated(req *http.Request) bool {
 }
 
 func (ds *UIHost) mountDiscoveryAndPWA(r *router.Router) {
-	if ds.App != nil && ds.llmMDPublic {
-		ds.mountPageLLMMD(r)
+	if ds.App != nil && ds.mountLLMMDFn != nil {
+		ds.mountLLMMDFn(r)
 	}
-	if ds.sitemapConfig != nil {
-		r.Get("/sitemap.xml", http.HandlerFunc(ds.handleSitemap))
-		r.Get("/sitemap/{part}", http.HandlerFunc(ds.handleSitemapPart))
+	if ds.mountSitemapFn != nil {
+		ds.mountSitemapFn(r)
 	}
-	if ds.robotsConfig != nil {
-		r.Get("/robots.txt", http.HandlerFunc(ds.handleRobots))
+	if ds.mountRobotsFn != nil {
+		ds.mountRobotsFn(r)
 	}
-	ds.mountAppIcons(func(path string, h http.HandlerFunc) {
-		r.Get(path, h)
-	})
-	if ds.pwaConfig != nil {
-		r.Get("/manifest.webmanifest", http.HandlerFunc(ds.handlePWAManifest))
-		r.Get("/service-worker.js", http.HandlerFunc(ds.handlePWAServiceWorker))
-		r.Get("/__gofastr/pwa/register.js", http.HandlerFunc(ds.handlePWARegisterJS))
-		r.Get("/__gofastr/pwa/offline", http.HandlerFunc(ds.handlePWAOffline))
+	if ds.mountAppIconsFn != nil {
+		ds.mountAppIconsFn(func(path string, h http.HandlerFunc) { r.Get(path, h) })
 	}
-	ds.mountAgentReady(r)
+	if ds.mountPWAFn != nil {
+		ds.mountPWAFn(r)
+	}
+	if ds.mountAgentReadyFn != nil {
+		ds.mountAgentReadyFn(r)
+	}
 }
 
 // RoutePatterns returns the screen patterns the host serves, redirects excluded.
@@ -158,10 +163,9 @@ func (ds *UIHost) RoutePatterns() []string {
 	routes := ds.App.Routes()
 	patterns := make([]string, 0, len(routes))
 	for _, route := range routes {
-		if route.RedirectTo != "" {
-			continue
+		if route.RedirectTo == "" {
+			patterns = append(patterns, route.Path)
 		}
-		patterns = append(patterns, route.Path)
 	}
 	return patterns
 }
@@ -180,42 +184,30 @@ func servesAPIIndex(rt router.RegisteredRoute) bool {
 
 func (ds *UIHost) mountPageLLMMD(r *router.Router) {
 	coreApp := ds.App
-
 	if coreApp.NoLLMMD {
 		return
 	}
-
 	r.Get("/llm-pages.md", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		setPageMarkdownHeaders(w)
 		ctx := ds.requestCtx(req.Context(), req)
 		if !slices.ContainsFunc(r.Routes(), servesAPIIndex) {
 			ctx = app.WithoutAPIIndex(ctx)
 		}
-		w.Write([]byte(app.AppLLMMDCtx(ctx, coreApp)))
+		_, _ = w.Write([]byte(app.AppLLMMDCtx(ctx, coreApp)))
 	}))
 
 	seen := make(map[string]bool)
 	for _, routePath := range coreApp.Router.Paths() {
 		screen, ok := coreApp.Router.ScreenByPattern(routePath)
-		if !ok {
+		if !ok || screen.NoLLMMD {
 			continue
 		}
-		if screen.NoLLMMD {
-			continue
-		}
-		sc := screen
-		base := routePath
 		_, exact := coreApp.Router.Screens()[routePath]
-		clean := strings.TrimRight(routePath, "/")
-		route := clean + "/llm.md"
-		if clean == "" {
-			route = "/llm.md"
+		route := strings.TrimRight(routePath, "/") + "/llm.md"
+		if !seen[route] {
+			seen[route] = true
+			r.Get(route, ds.pageLLMMDHandler(routePath, screen, exact))
 		}
-		if seen[route] {
-			continue
-		}
-		seen[route] = true
-		r.Get(route, ds.pageLLMMDHandler(base, sc, exact))
 	}
 }
 
@@ -234,14 +226,11 @@ func (ds *UIHost) pageLLMMDHandler(base string, sc *app.Screen, exact bool) http
 			return
 		}
 		setPageMarkdownHeaders(w)
-		var md string
-		if d.Kind != app.DecisionAllow {
-			md = app.ScreenLLMMDWithheld(sc)
-		} else {
-			prefix := ds.llmMDSEOPrefix(ctx, base, sc, sc.Title, nil)
-			md = app.ScreenLLMMDWithMeta(ctx, sc, prefix)
+		md := app.ScreenLLMMDWithheld(sc)
+		if d.Kind == app.DecisionAllow {
+			md = app.ScreenLLMMDWithMeta(ctx, sc, ds.llmMDSEOPrefix(ctx, base, sc, sc.Title, nil))
 		}
-		w.Write([]byte(md))
+		_, _ = w.Write([]byte(md))
 	}
 }
 
@@ -249,11 +238,11 @@ func (ds *UIHost) isScreenPath(r *http.Request) bool {
 	if ds.App == nil || ds.App.Router == nil {
 		return false
 	}
-	path := routePath(r)
-	if target, ok := ds.App.ResolveRedirect(path); ok && handler.IsSafeRelativePath(target) {
+	p := routePath(r)
+	if target, ok := ds.App.ResolveRedirect(p); ok && handler.IsSafeRelativePath(target) {
 		return false
 	}
-	_, _, ok := ds.App.Router.Resolve(path)
+	_, _, ok := ds.App.Router.Resolve(p)
 	return ok
 }
 
@@ -283,7 +272,7 @@ func (ds *UIHost) serveOrRender(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if ds.serveDynamicPageLLMMD(w, r, routePath(r)) {
+	if ds.serveDynLLMMDFn != nil && ds.serveDynLLMMDFn(w, r, routePath(r)) {
 		return
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead && ds.isScreenPath(r) {
@@ -477,6 +466,10 @@ func (ds *UIHost) RenderStaticPageResult(ctx context.Context, path string) (stri
 	}
 	if status := pageStatus(res, recorded()); status != 0 && status != http.StatusOK {
 		return "", nil, &StatusPageError{Path: path, Status: status}
+	}
+	if searchmode.ContentOnly(ctx) {
+		page := ds.injectSearchHeadMeta(ds.withOutcome(ctx, res), string(res.HTML), path, res.Component)
+		return page, res.FillFailures, nil
 	}
 	page := ds.injectChromeModeFor(ds.withOutcome(ctx, res), string(res.HTML), path, "", "", false, res.Component)
 	page = injectDictateTemplate(render.WithIDScopeFrom(ctx, context.Background()), page)

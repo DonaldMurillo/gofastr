@@ -4,8 +4,6 @@ import (
 	"maps"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
@@ -43,10 +41,7 @@ const (
 
 // FormFrame renders a record form's main and side columns, stacked when narrow.
 func FormFrame(cfg FormFrameConfig) render.HTML {
-	cls := "fui-form-frame"
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
+	cls := cls("fui-form-frame", cfg.Class)
 	switch cfg.SideWidth {
 	case FormFrameSideDefault, FormFrameSideNarrow, FormFrameSideWide:
 		if cfg.SideWidth != FormFrameSideDefault {
@@ -84,8 +79,4 @@ func FormFrame(cfg FormFrameConfig) render.HTML {
 	return formFrameStyle.WrapHTML(render.Tag("div", attrs, inner...))
 }
 
-var formFrameStyle = registry.RegisterStyle("ui-form-frame", formFrameCSS)
-
-func formFrameCSS(_ style.Theme) string {
-	return staticCSS("formFrame.css")
-}
+var formFrameStyle = registerStaticCSS("ui-form-frame", "formFrame.css")

@@ -41,7 +41,11 @@ invariants:
       - test: cmd/gofastr/internal/desktopcmd.TestWindowsBuildKeepsARunningBuild
   - id: sign-last
     rule: The resources folder is signed first, then the executable takes its digest and every other resource update, then signtool signs the executable, and WebView2Loader.dll is never re-signed.
+    enforced_by:
+      - check: "call_order(stageWindowsResources < writeWindowsVersionResource) in cmd/gofastr/internal/desktopcmd/desktop_build_windows.go func=stageWindowsDesktop"
+      - check: "call_order(stageWindowsResources < writeWindowsIconResource) in cmd/gofastr/internal/desktopcmd/desktop_build_windows.go func=stageWindowsDesktop"
     judge: Does this change write to the Windows executable after signWindowsExecutable runs, or sign WebView2Loader.dll?
+    where: "signWindows|WebView2Loader|writeWindows"
 decisions:
   - id: timestamp-by-default
     date: 2026-11-28

@@ -2,8 +2,6 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -57,6 +55,7 @@ type heroNode struct {
 }
 
 func (n heroNode) RenderTo(w *render.Buf) {
+	heroStyle.Register()
 	label := orDefaultStr(n.cfg.AriaLabel, n.cfg.Title)
 	mediaHTML, hasMedia := resolveOptionalNode(n.cfg.Media)
 	w.WriteString(`<section`)
@@ -191,8 +190,4 @@ func Hero(cfg HeroConfig) render.HTML {
 	return render.Render(HeroNode(ncfg))
 }
 
-var heroStyle = registry.RegisterStyle("ui-hero", heroCSS)
-
-func heroCSS(_ style.Theme) string {
-	return staticCSS("hero.css")
-}
+var heroStyle = registerStaticCSS("ui-hero", "hero.css")

@@ -6,8 +6,6 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -48,10 +46,7 @@ func InlineEdit(cfg InlineEditConfig) render.HTML {
 			panic("ui: InlineEdit Action and Return must be same-origin paths, not " + p)
 		}
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	save, saved := cfg.SaveLabel, cfg.Saved
 	if save == "" {
 		save = i18nui.InlineEditSave.Text(ctx)
@@ -85,15 +80,10 @@ func InlineEdit(cfg InlineEditConfig) render.HTML {
 		ID:         cfg.ID,
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "open", "class"),
 	}, headless.Classes{
-		headless.PartRoot:    "fui-inline-edit",
-		headless.PartSummary: "fui-inline-edit__trigger",
-		headless.PartPanel:   "fui-inline-edit__panel",
+		headless.PartRoot: "fui-inline-edit", headless.PartSummary: "fui-inline-edit__trigger",
+		headless.PartPanel: "fui-inline-edit__panel",
 	})
 	return inlineEditStyle.WrapHTML(out)
 }
 
-var inlineEditStyle = registry.RegisterStyle("ui-inline-edit", inlineEditCSS)
-
-func inlineEditCSS(_ style.Theme) string {
-	return staticCSS("inlineEdit.css")
-}
+var inlineEditStyle = registerStaticCSS("ui-inline-edit", "inlineEdit.css")

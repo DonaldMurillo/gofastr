@@ -7,6 +7,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -127,7 +128,7 @@ func ContentRow(cfg ContentRowConfig, main ...render.HTML) render.HTML {
 	}, body...))
 }
 
-var contentRowStyle = registry.RegisterStyle("ui-content-row", contentRowCSS)
+var contentRowStyle = registry.LazyStyle{Name: "ui-content-row", CSS: contentRowCSS}
 
 // rowBreakpointCSS is one posture of the sheet's responsive half, md or lg.
 type rowBreakpointCSS struct {
@@ -156,16 +157,8 @@ func (b rowBreakpointCSS) viewportCSS() string {
 	css := fmt.Sprintf(`@media (min-width: %s) {
   :where(.fui-content-row--viewport):SCOPE: { block-size: calc(100dvh - var(--size-header-height, 56px)); min-block-size: 0; flex: 1 1 auto; overflow: clip; }
   .fui-content-row--viewport:SCOPE: .fui-content-row__workspace { min-block-size: 0; }
-  .fui-content-row--viewport:SCOPE: .fui-content-row__nav,
-  .fui-content-row--viewport:SCOPE: .fui-content-row__aside,
-  .fui-content-row--viewport:SCOPE: > main,
-  .fui-content-row--viewport:SCOPE: > .layout-content,
-  .fui-content-row--viewport:SCOPE: .fui-content-row__workspace > main,
-  .fui-content-row--viewport:SCOPE: .fui-content-row__workspace > .layout-content { min-block-size: 0; overflow-y: auto; --ui-sticky-top: 0px; }
-  .fui-content-row--viewport:SCOPE: > main,
-  .fui-content-row--viewport:SCOPE: .fui-content-row__workspace > main,
-  .fui-content-row--viewport:SCOPE: > .layout-content,
-  .fui-content-row--viewport:SCOPE: .fui-content-row__workspace > .layout-content { padding: var(--spacing-lg); }
+  .fui-content-row--viewport:SCOPE: .fui-content-row__nav, .fui-content-row--viewport:SCOPE: .fui-content-row__aside, .fui-content-row--viewport:SCOPE: > main, .fui-content-row--viewport:SCOPE: > .layout-content, .fui-content-row--viewport:SCOPE: .fui-content-row__workspace > main, .fui-content-row--viewport:SCOPE: .fui-content-row__workspace > .layout-content { min-block-size: 0; overflow-y: auto; --ui-sticky-top: 0px; }
+  .fui-content-row--viewport:SCOPE: > main, .fui-content-row--viewport:SCOPE: .fui-content-row__workspace > main, .fui-content-row--viewport:SCOPE: > .layout-content, .fui-content-row--viewport:SCOPE: .fui-content-row__workspace > .layout-content { padding: var(--spacing-lg); }
   .fui-content-row--viewport:SCOPE: .fui-content-row__workspace .layout-content .layout-content { padding: 0; gap: 0; }
 }
 `, b.minw)
@@ -176,28 +169,13 @@ func (b rowBreakpointCSS) stackCSS() string {
 	css := fmt.Sprintf(`@media (max-width: %s) {
   :where(.fui-content-row):SCOPE: { display: block; }
   .fui-content-row:SCOPE: .fui-content-row__nav { border-inline-end: none; border-bottom: var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7); }
-  /* The stacked nav band holds the menu trigger. It takes main's inline
-     gutter, so the trigger lines up with the page content instead of
-     sitting flush in the viewport corner. */
   .fui-content-row--has-nav:SCOPE: .fui-content-row__nav { padding: var(--spacing-sm, 4px) clamp(var(--spacing-xl, 24px), 3vw, calc(var(--spacing-sm, 4px) * 10)); }
   .fui-content-row--viewport.fui-content-row--has-nav:SCOPE: .fui-content-row__nav { padding: var(--spacing-sm, 4px) var(--spacing-md, 8px); }
   .fui-content-row:SCOPE: .fui-content-row__aside { border-inline-start: none; border-block-start: var(--stroke-thin, 1px) solid var(--color-border); }
-  .fui-content-row--viewport:SCOPE: .fui-content-row__workspace > main,
-  .fui-content-row--viewport:SCOPE: .fui-content-row__workspace > .layout-content { padding: var(--spacing-md); }
+  .fui-content-row--viewport:SCOPE: .fui-content-row__workspace > main, .fui-content-row--viewport:SCOPE: .fui-content-row__workspace > .layout-content { padding: var(--spacing-md); }
   .fui-content-row--viewport:SCOPE: .fui-content-row__workspace .layout-content .layout-content { padding: 0; gap: 0; }
-  /* PhoneNavFlush: the caller says the sidebar's phone navigation lives
-     outside the column (a SectionMenu's floating pill, a NativeMobile
-     sidebar whose trigger the page header hosts), so the stacked band
-     renders empty and must not draw its separator. */
   .fui-content-row--phone-nav-flush:SCOPE: .fui-content-row__nav { border: 0; padding: 0; }
-  /* PhoneAsideFlush: the same for the aside, whose phone form (a
-     contents list's pill and sheet) floats over the page. */
   .fui-content-row--phone-aside-flush:SCOPE: .fui-content-row__aside { border: 0; padding: 0; }
-  /* An aside whose phone form is a bar pinned under the header (a
-     contents list's PhoneSheetTop) moves above the main column and
-     sticks there itself: the bar alone is as tall as the aside, so it
-     has no room to stick in, and stacked last it would trail the
-     article. The row turns to a column so the aside can move. */
   :where(.fui-content-row:has(> .fui-content-row__aside .cui-sheet-pill--bar)):SCOPE: { display: flex; flex-direction: column; }
   .fui-content-row:SCOPE: .fui-content-row__nav { order: -2; }
   .fui-content-row:SCOPE: .fui-content-row__aside:has(.cui-sheet-pill--bar) { order: -1; position: sticky; inset-block-start: var(--ui-sticky-top, 0px); z-index: calc(var(--z-sticky, 200) - 1); border: 0; padding: 0; }

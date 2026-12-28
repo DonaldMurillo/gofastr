@@ -52,6 +52,8 @@ func WithEmbed(h *fembed.Host) Option {
 	return func(ds *UIHost) {
 		ds.embedHost = h
 		if h != nil {
+			ds.mountEmbedFn = ds.mountEmbed
+			ds.enforceEmbedFn = ds.enforceNoServerActionsOnEmbeds
 			h.SetWidgetReach(func(name, surfacePath string) bool {
 				def, ok := widget.Lookup(name)
 				return ok && def.IsAvailableOn(surfacePath)
@@ -344,31 +346,26 @@ func (ds *UIHost) handleEmbedLoaderJS(w http.ResponseWriter, r *http.Request) {
 	credheader.StripAmbient(r.Header)
 	js, err := runtime.EmbedLoaderJS()
 	if err != nil {
-		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		writeInternalErr(w, r)
 		return
 	}
-	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cross-Origin-Resource-Policy", "cross-origin")
-	w.Header().Set("Cache-Control", "no-cache")
-	_, _ = w.Write([]byte(js))
+	writeText(w, "application/javascript; charset=utf-8", "no-cache", js)
 }
 
 func (ds *UIHost) handleEmbedRuntimeJS(w http.ResponseWriter, r *http.Request) {
 	credheader.StripAmbient(r.Header)
 	js, err := runtime.EmbedJS()
 	if err != nil {
-		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		writeInternalErr(w, r)
 		return
 	}
-	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "no-cache")
-	_, _ = w.Write([]byte(js))
 	if actions := ds.embedActionJS(); actions != "" {
-		_, _ = w.Write([]byte("\n"))
-		_, _ = w.Write([]byte(actions))
+		js += "\n" + actions
 	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	writeText(w, "application/javascript; charset=utf-8", "no-cache", js)
 }
 
 type embedExchangeRequest struct {
@@ -413,8 +410,7 @@ func (ds *UIHost) handleEmbedExchange(w http.ResponseWriter, r *http.Request) {
 	}
 	if res.Replay {
 		slog.Warn("embed: nonce exchanged more than once",
-			"surface", res.Surface,
-			"origin", req.Origin,
+			"surface", res.Surface, "origin", req.Origin,
 			"hint", "one replay is normal (prefetch, refresh); repeated replays mean "+
 				"the page carrying the nonce is cached: mint a fresh nonce per render, "+
 				"or every visitor of that cached copy acts as the same subject")
@@ -439,9 +435,7 @@ func (ds *UIHost) handleEmbedRefresh(w http.ResponseWriter, r *http.Request) {
 func (ds *UIHost) writeEmbedGrant(w http.ResponseWriter, grant string, expiresUnixMS int64) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	nowMS := time.Now().UnixMilli()
-	ttl := max(expiresUnixMS-nowMS, 0)
-	_ = json.NewEncoder(w).Encode(embedGrantResponse{Grant: grant, ExpiresInMS: ttl})
+	_ = json.NewEncoder(w).Encode(embedGrantResponse{Grant: grant, ExpiresInMS: max(expiresUnixMS-time.Now().UnixMilli(), 0)})
 }
 
 func (ds *UIHost) embedGrant(r *http.Request) (fembed.Grant, bool) {
@@ -453,31 +447,23 @@ func (ds *UIHost) embedGrant(r *http.Request) (fembed.Grant, bool) {
 		return fembed.Grant{}, false
 	}
 	g, err := ds.embedHost.VerifyGrant(r.Context(), token)
-	if err != nil {
-		return fembed.Grant{}, false
-	}
-	return g, true
+	return g, err == nil
 }
 
-func (ds *UIHost) embedGrantOK(r *http.Request) bool {
-	_, ok := ds.embedGrant(r)
-	return ok
-}
+func (ds *UIHost) embedGrantOK(r *http.Request) bool { _, ok := ds.embedGrant(r); return ok }
 
 func (ds *UIHost) embedSurfacePath(g fembed.Grant) string {
 	if ds.embedHost == nil {
 		return ""
 	}
-	s, ok := ds.embedHost.Lookup(g.Surface)
-	if !ok {
-		return ""
+	if s, ok := ds.embedHost.Lookup(g.Surface); ok {
+		return s.Path()
 	}
-	return s.Path()
+	return ""
 }
 
 func (ds *UIHost) resolveEmbedSurface(w http.ResponseWriter, r *http.Request) (*fembed.ResolvedSurface, bool) {
-	name := r.PathValue("surface")
-	s, ok := ds.embedHost.Lookup(name)
+	s, ok := ds.embedHost.Lookup(r.PathValue("surface"))
 	if !ok {
 		embedError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound), "unknown surface", nil)
 		return nil, false
@@ -506,25 +492,14 @@ func (ds *UIHost) handleEmbedShell(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	applyEmbedFraming(w, ds.embedShellOrigins(r, s))
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
-
-	cfg := map[string]string{
-		"surface":  s.Name,
-		"content":  content,
-		"exchange": embedExchangePath,
-		"refresh":  embedRefreshPath,
-		"path":     page,
-	}
-	cfgJSON, _ := json.Marshal(cfg)
-
+	cfgJSON, _ := json.Marshal(map[string]string{
+		"surface": s.Name, "content": content, "exchange": embedExchangePath, "refresh": embedRefreshPath, "path": page,
+	})
 	appCSS := "/__gofastr/app.css"
+	shellTheme := ds.activeTheme()
 	variantKey := ds.embedThemeKey(s, r.URL.Query().Get("theme"))
 	if variantKey != "" {
 		appCSS += "?t=" + variantKey
-	}
-	shellTheme := ds.activeTheme()
-	if variantKey != "" {
 		if t, ok := ds.themeVariant(variantKey); ok {
 			shellTheme = t
 		}
@@ -532,57 +507,41 @@ func (ds *UIHost) handleEmbedShell(w http.ResponseWriter, r *http.Request) {
 
 	var b strings.Builder
 	lang := ds.LangFor(r.Context(), page)
-	b.WriteString("<!DOCTYPE html>\n<html dir=\"" + i18n.Dir(lang) + "\" lang=\"" + stdhtml.EscapeString(lang) + "\">\n<head>\n")
-	b.WriteString(`<meta charset="utf-8">` + "\n")
-	b.WriteString(`<meta name="viewport" content="width=device-width, viewport-fit=cover, initial-scale=1">` + "\n")
-	b.WriteString(`<meta name="robots" content="noindex, nofollow">` + "\n")
-	fmt.Fprintf(&b, `<meta name="gofastr-embed" content="%s">`+"\n", stdhtml.EscapeString(string(cfgJSON)))
-	b.WriteString(colorSchemeMeta + "\n")
-	b.WriteString(`<script src="/__gofastr/color-scheme.js"></script>` + "\n")
-	fmt.Fprintf(&b, `<link rel="stylesheet" href="%s" id="cui-app-css">`+"\n", stdhtml.EscapeString(appCSS))
-	if catalog := catalogJSONScriptFor(ds, shellTheme, variantKey); catalog != "" {
-		b.WriteString(catalog)
-		b.WriteByte('\n')
+	fmt.Fprintf(&b, "<!DOCTYPE html>\n<html dir=\"%s\" lang=\"%s\">\n<head>\n"+
+		"<meta charset=\"utf-8\">\n"+
+		"<meta name=\"viewport\" content=\"width=device-width, viewport-fit=cover, initial-scale=1\">\n"+
+		"<meta name=\"robots\" content=\"noindex, nofollow\">\n"+
+		"<meta name=\"gofastr-embed\" content=\"%s\">\n"+
+		"%s\n<script src=\"/__gofastr/color-scheme.js\"></script>\n",
+		i18n.Dir(lang), stdhtml.EscapeString(lang), stdhtml.EscapeString(string(cfgJSON)),
+		colorSchemeMeta)
+	fmt.Fprintf(&b, "<link rel=\"stylesheet\" href=\"%s\" id=\"cui-app-css\">\n", stdhtml.EscapeString(appCSS))
+	for _, block := range []string{
+		catalogJSONScriptFor(ds, shellTheme, variantKey),
+		runtimeModuleManifestScript(),
+		runtimeStringsScript(r.Context()),
+		string(widget.ComputeManifestScript()),
+		string(registry.DataBlocksHTML()),
+	} {
+		writeLineIf(&b, block)
 	}
-	if manifest := runtimeModuleManifestScript(); manifest != "" {
-		b.WriteString(manifest)
-		b.WriteByte('\n')
-	}
-	if strs := runtimeStringsScript(r.Context()); strs != "" {
-		b.WriteString(strs)
-		b.WriteByte('\n')
-	}
-	if cm := widget.ComputeManifestScript(); cm != "" {
-		b.WriteString(string(cm))
-		b.WriteByte('\n')
-	}
-	if db := registry.DataBlocksHTML(); db != "" {
-		b.WriteString(string(db))
-		b.WriteByte('\n')
-	}
-	b.WriteString("</head>\n<body>\n")
-	b.WriteString(`<div id="gofastr-embed-root" data-cui-embed-state="loading"></div>` + "\n")
-	b.WriteString(`<script src="` + embedRuntimePath + `"></script>` + "\n")
-	b.WriteString("</body>\n</html>\n")
-
-	_, _ = w.Write([]byte(b.String()))
+	b.WriteString("</head>\n<body>\n<div id=\"gofastr-embed-root\" data-cui-embed-state=\"loading\"></div>\n" +
+		"<script src=\"" + embedRuntimePath + "\"></script>\n</body>\n</html>\n")
+	writeText(w, "text/html; charset=utf-8", "no-cache", b.String())
 }
 
 func (ds *UIHost) embedThemeKey(s *fembed.ResolvedSurface, encoded string) string {
-	if encoded == "" || len(s.Theme.AllowTokens) == 0 {
-		return ""
-	}
-	if len(encoded) > maxEmbedThemeParam {
+	if encoded == "" || len(s.Theme.AllowTokens) == 0 || len(encoded) > maxEmbedThemeParam {
 		return ""
 	}
 	if key, found := ds.embedThemes.lookup(s.Name, encoded); found {
 		return key
 	}
-	max := s.Theme.MaxVariants
-	if max <= 0 {
-		max = fembed.DefaultMaxThemeVariants
+	maxV := s.Theme.MaxVariants
+	if maxV <= 0 {
+		maxV = fembed.DefaultMaxThemeVariants
 	}
-	admitted, evicted, dup := ds.embedThemes.reserve(s.Name, encoded, max)
+	admitted, evicted, dup := ds.embedThemes.reserve(s.Name, encoded, maxV)
 	for _, key := range evicted {
 		ds.ReleaseThemeVariant(key)
 	}
@@ -594,7 +553,7 @@ func (ds *UIHost) embedThemeKey(s *fembed.ResolvedSurface, encoded string) strin
 	}
 	if !admitted {
 		slog.Default().Warn("uihost: embed theme variants all in flight: rendering under the app theme",
-			"surface", s.Name, "max", max)
+			"surface", s.Name, "max", maxV)
 		return ""
 	}
 	key, ok := ds.resolveEmbedTheme(s, encoded)
@@ -618,16 +577,12 @@ func (ds *UIHost) resolveEmbedTheme(s *fembed.ResolvedSurface, encoded string) (
 	if err := handler.UnmarshalStrict(raw, &tokens); err != nil || len(tokens) == 0 {
 		return "", false
 	}
-	allowed := make(map[string]struct{}, len(s.Theme.AllowTokens))
-	for _, t := range s.Theme.AllowTokens {
-		allowed[t] = struct{}{}
-	}
+	allowed := setOf(s.Theme.AllowTokens)
 	filtered := make(map[string]string, len(tokens))
 	for k, v := range tokens {
-		if _, ok := allowed[k]; !ok {
-			continue
+		if _, ok := allowed[k]; ok {
+			filtered[k] = v
 		}
-		filtered[k] = v
 	}
 	if len(filtered) == 0 {
 		return "", false
@@ -666,8 +621,7 @@ func (ds *UIHost) handleEmbedContent(w http.ResponseWriter, r *http.Request) {
 
 	ctx := ds.requestCtx(r.Context(), r)
 	ds.observeScreen(ctx, page)
-	ctx = store.WithValues(ctx)
-	ctx = fembed.WithGrant(ctx, grant)
+	ctx = fembed.WithGrant(store.WithValues(ctx), grant)
 	ctx, _, reason, err := ds.embedHost.InstallSubject(ctx, grant.Subject)
 	if err != nil {
 		embedError(w, r, http.StatusForbidden, i18n.StatusPhrase(http.StatusForbidden), reason, err)
@@ -678,17 +632,13 @@ func (ds *UIHost) handleEmbedContent(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, app.ErrScreenPanicked) {
 			slog.Default().Error("uihost: embed surface screen render panicked; serving 500",
-				"surface", s.Name,
-				"path", textsafe.ScrubControlBytes(page),
-				"panic", textsafe.Recovered(err))
+				"surface", s.Name, "path", textsafe.ScrubControlBytes(page), "panic", textsafe.Recovered(err))
 			ds.serveServerError(w, r, page)
 			return
 		}
 		if pe, ok := errors.AsType[*app.PageError](err); !ok || !pe.Policy {
 			slog.Default().Warn("uihost: embed surface screen render failed; serving 404",
-				"surface", s.Name,
-				"path", textsafe.ScrubControlBytes(page),
-				"err", textsafe.Recovered(err))
+				"surface", s.Name, "path", textsafe.ScrubControlBytes(page), "err", textsafe.Recovered(err))
 		}
 		http.NotFound(w, r)
 		return
@@ -707,9 +657,8 @@ func (ds *UIHost) handleEmbedContent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	applyEmbedFraming(w, []string{grant.Origin})
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	res.HTML = appendDictateTemplate(render.WithIDScopeFrom(ctx, context.Background()), res.HTML)
-	_, _ = w.Write([]byte(app.EmbedLayout().WrapCtx(ctx, res.HTML)))
+	writeText(w, "text/html; charset=utf-8", "", string(app.EmbedLayout().WrapCtx(ctx, res.HTML)))
 }

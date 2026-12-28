@@ -4,8 +4,6 @@ import (
 	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
@@ -64,7 +62,13 @@ type VideoConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var videoTrackKinds = map[string]bool{"captions": true, "subtitles": true, "descriptions": true, "chapters": true, "metadata": true}
+func isVideoTrackKind(kind string) bool {
+	switch kind {
+	case "captions", "subtitles", "descriptions", "chapters", "metadata":
+		return true
+	}
+	return false
+}
 
 // Video renders a <video> with player controls that reserves its box from
 // Width and Height and downloads nothing before play unless Eager is set.
@@ -78,6 +82,13 @@ func Video(cfg VideoConfig) render.HTML {
 	if cfg.Width <= 0 || cfg.Height <= 0 {
 		panic("ui: Video requires Width and Height > 0 to prevent layout shift")
 	}
+	kids := videoChildren(cfg)
+	attrs := videoAttrs(cfg)
+	cls := videoClass(cfg)
+	return videoStyle.WrapHTML(html.Video(html.VideoConfig{ID: cfg.ID, Class: cls, ExtraAttrs: attrs}, kids...))
+}
+
+func videoChildren(cfg VideoConfig) []render.HTML {
 	kids := make([]render.HTML, 0, len(cfg.Sources)+len(cfg.Tracks))
 	for _, s := range cfg.Sources {
 		if !urlsafe.OK(s.URL, urlsafe.Resource) {
@@ -90,29 +101,38 @@ func Video(cfg VideoConfig) render.HTML {
 		kids = append(kids, render.VoidTag("source", attrs))
 	}
 	for _, tr := range cfg.Tracks {
-		kind := tr.Kind
-		if kind == "" {
-			kind = "captions"
+		if tag, ok := videoTrackTag(tr); ok {
+			kids = append(kids, tag)
 		}
-		if !videoTrackKinds[kind] {
-			panic(`ui: Video track unknown Kind "` + kind + `". Pick one of: captions, subtitles, descriptions, chapters, metadata`)
-		}
-		if !urlsafe.OK(tr.URL, urlsafe.Resource) {
-			continue
-		}
-		attrs := map[string]string{"src": tr.URL, "kind": kind, "data-cui-internal": ""}
-		if tr.Lang != "" {
-			attrs["srclang"] = tr.Lang
-		}
-		if tr.Label != "" {
-			attrs["label"] = tr.Label
-		}
-		if tr.Default {
-			attrs["default"] = ""
-		}
-		kids = append(kids, render.VoidTag("track", attrs))
 	}
+	return kids
+}
 
+func videoTrackTag(tr VideoTrack) (render.HTML, bool) {
+	kind := tr.Kind
+	if kind == "" {
+		kind = "captions"
+	}
+	if !isVideoTrackKind(kind) {
+		panic(`ui: Video track unknown Kind "` + kind + `". Pick one of: captions, subtitles, descriptions, chapters, metadata`)
+	}
+	if !urlsafe.OK(tr.URL, urlsafe.Resource) {
+		return "", false
+	}
+	attrs := map[string]string{"src": tr.URL, "kind": kind, "data-cui-internal": ""}
+	if tr.Lang != "" {
+		attrs["srclang"] = tr.Lang
+	}
+	if tr.Label != "" {
+		attrs["label"] = tr.Label
+	}
+	if tr.Default {
+		attrs["default"] = ""
+	}
+	return render.VoidTag("track", attrs), true
+}
+
+func videoAttrs(cfg VideoConfig) html.Attrs {
 	attrs := html.SafeExtraAttrs(cfg.ExtraAttrs, "src", "poster", "preload", "width", "height", "controls", "playsinline")
 	if attrs == nil {
 		attrs = html.Attrs{}
@@ -131,6 +151,10 @@ func Video(cfg VideoConfig) render.HTML {
 	if cfg.Label != "" {
 		attrs["aria-label"] = cfg.Label
 	}
+	return attrs
+}
+
+func videoClass(cfg VideoConfig) string {
 	cls := "fui-video"
 	if cfg.Aspect != ImageAspectAuto {
 		cls += " fui-video--aspect-" + string(cfg.Aspect)
@@ -141,11 +165,7 @@ func Video(cfg VideoConfig) render.HTML {
 	if cfg.Class != "" {
 		cls += " " + cfg.Class
 	}
-	return videoStyle.WrapHTML(html.Video(html.VideoConfig{ID: cfg.ID, Class: cls, ExtraAttrs: attrs}, kids...))
+	return cls
 }
 
-var videoStyle = registry.RegisterStyle("ui-video", videoCSS)
-
-func videoCSS(_ style.Theme) string {
-	return staticCSS("video.css")
-}
+var videoStyle = registerStaticCSS("ui-video", "video.css")

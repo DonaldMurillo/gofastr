@@ -5,8 +5,6 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -38,14 +36,13 @@ type RangeSliderConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var rangeSliderClasses = headless.Classes{
-	headless.PartRoot:        "fui-range-slider",
-	headless.PartLabel:       "fui-range-slider__label",
-	headless.PartRangeLow:    "fui-range-slider__input",
-	headless.PartRangeHigh:   "fui-range-slider__input",
-	headless.PartRangeOutput: "fui-range-slider__value",
-	headless.PartRangeTrack:  "fui-range-slider__track",
-}
+var rangeSliderClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot: "fui-range-slider", headless.PartLabel: "fui-range-slider__label",
+		headless.PartRangeLow: "fui-range-slider__input", headless.PartRangeHigh: "fui-range-slider__input",
+		headless.PartRangeOutput: "fui-range-slider__value", headless.PartRangeTrack: "fui-range-slider__track",
+	}
+}}
 
 // RangeSlider renders a dual-thumb range input.
 func RangeSlider(cfg RangeSliderConfig) render.HTML {
@@ -73,13 +70,9 @@ func RangeSlider(cfg RangeSliderConfig) render.HTML {
 		ID:         cfg.ID,
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id", "role", "aria-label"),
 		Parts:      parts,
-		Strings:    StringsFor(cfg.Ctx),
+		Strings:    stringsForReadOnly(cfg.Ctx),
 		Ctx:        cfg.Ctx,
-	}, rangeSliderClasses))
+	}, rangeSliderClasses.get()))
 }
 
-var rangeSliderStyle = registry.RegisterStyle("ui-range-slider", rangeSliderCSS)
-
-func rangeSliderCSS(_ style.Theme) string {
-	return staticCSS("rangeSlider.css")
-}
+var rangeSliderStyle = registerStaticCSS("ui-range-slider", "rangeSlider.css")

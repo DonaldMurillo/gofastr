@@ -21,8 +21,7 @@ type Observation struct {
 func Observe(done func(Observation)) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			seen := Observation{Request: r, Started: time.Now()}
-			ww := newStatusWriter(w)
+			seen, ww := Observation{Request: r, Started: time.Now()}, newStatusWriter(w)
 			defer func() {
 				v := recover()
 				if v != nil {

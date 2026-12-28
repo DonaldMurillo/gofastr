@@ -19,14 +19,12 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/filter"
 )
 
-// Read-scope operators the filter package does not define.
 const (
 	readOpNeq        filter.FilterOp = "neq"
 	readOpNotIn      filter.FilterOp = "not_in"
 	readOpFailClosed filter.FilterOp = "fail_closed"
 )
 
-// entityReadScope returns nil when ent has no Exposure block.
 func entityReadScope(ent *entity.Entity) *entity.ReadScopeConfig {
 	if ent == nil || ent.Config.Exposure == nil {
 		return nil
@@ -34,7 +32,6 @@ func entityReadScope(ent *entity.Entity) *entity.ReadScopeConfig {
 	return ent.Config.Exposure.ReadScope
 }
 
-// readScopeFilters is nil when the caller is unrestricted.
 func readScopeFilters(ctx context.Context, ent *entity.Entity, reg entity.Registry) []filter.ParsedFilter {
 	rs := entityReadScope(ent)
 	if rs == nil || len(rs.Filter) == 0 || readScopeUnrestricted(ctx, ent) {
@@ -105,8 +102,6 @@ func readScopeUnrestricted(ctx context.Context, ent *entity.Entity) bool {
 	return signedIn
 }
 
-// renderReadScope renders preds as one parenthesised AND fragment, columns
-// qualified by qualifier when set, placeholders numbered from startIdx.
 func renderReadScope(preds []filter.ParsedFilter, qualifier string, startIdx int) (string, []any) {
 	if len(preds) == 0 {
 		return "", nil
@@ -171,19 +166,22 @@ func applyReadScopeWhere(addWhere func(sql string, args ...any), preds []filter.
 	addWhere(clause, args...)
 }
 
+func applyReadScope[B interface{ Where(string, ...any) B }](ch *CrudHandler, b B, ctx context.Context) {
+	applyReadScopeWhere(func(sql string, args ...any) { b.Where(sql, args...) }, readScopeFilters(ctx, ch.Entity, ch.Registry))
+}
+
 // ApplyReadScope ANDs the entity's ReadScope predicates for the request's
 // caller into a SELECT on the entity's own table. It adds nothing when the
 // entity declares none or the caller is unrestricted. Writes do not take it.
 func (ch *CrudHandler) ApplyReadScope(qb *query.QueryBuilder, r *http.Request) {
-	applyReadScopeWhere(func(sql string, args ...any) { qb.Where(sql, args...) }, readScopeFilters(r.Context(), ch.Entity, ch.Registry))
+	applyReadScope(ch, qb, r.Context())
 }
 
 // ApplyReadScopeCount mirrors ApplyReadScope for count queries.
 func (ch *CrudHandler) ApplyReadScopeCount(cb *query.CountBuilder, r *http.Request) {
-	applyReadScopeWhere(func(sql string, args ...any) { cb.Where(sql, args...) }, readScopeFilters(r.Context(), ch.Entity, ch.Registry))
+	applyReadScope(ch, cb, r.Context())
 }
 
-// readScopeAllowsRecord evaluates the read scope against an _events record.
 func (ch *CrudHandler) readScopeAllowsRecord(record any) bool {
 	rs := entityReadScope(ch.Entity)
 	if rs == nil || len(rs.Filter) == 0 {
@@ -261,7 +259,6 @@ func scopeTextIn(ft schema.FieldType, got string, values []string) (matched, ok 
 	return matched, true
 }
 
-// scopeText spells v the way readScopeAllowsRecord compares it.
 func scopeText(ft schema.FieldType, v any) (string, bool) {
 	if ft == schema.JSON {
 		return "", false

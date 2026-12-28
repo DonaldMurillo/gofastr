@@ -3,6 +3,9 @@ package routegroup_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"reflect"
+	"regexp"
 	"slices"
 	"testing"
 
@@ -116,6 +119,73 @@ func gateStopsEverySurface(t *testing.T) {
 	for _, s := range gatedSurfaces() {
 		if code, order := rig.serve(r, s.method, s.path); code != http.StatusForbidden || !slices.Equal(order, []string{"access"}) {
 			t.Errorf("denied %s %s %s: status %d, ran %v; want 403 and only the gate", s.name, s.method, s.path, code, order)
+		}
+	}
+}
+
+func TestDocumentedGroupMethodsExist(t *testing.T) {
+	source, err := os.ReadFile("group.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	methodSet := reflect.TypeFor[*routegroup.RouteGroup]()
+	for _, call := range regexp.MustCompile(`(?m)^//\s+(?:api|v1|v2|admin)\.(\w+)\(`).FindAllSubmatch(source, -1) {
+		if _, ok := methodSet.MethodByName(string(call[1])); !ok {
+			t.Errorf("package example calls missing RouteGroup.%s", call[1])
+		}
+	}
+}
+
+func TestNestedPrefixComposesEveryEnclosingGroup(t *testing.T) {
+	inner := routegroup.New(router.New(), "/api").Group("/v2")
+	if got := inner.Prefix(); got != "/api/v2" {
+		t.Fatalf("nested Prefix() = %q, want /api/v2", got)
+	}
+}
+
+// TestVerbsRegisterUnderPrefix drives every verb registrar, Use, Handle,
+// Router, and the MCP namespace accessors: each registration must answer
+// on the prefixed path with the group middleware applied.
+func TestVerbsRegisterUnderPrefix(t *testing.T) {
+	r := router.New()
+	g := routegroup.New(r, "/api", routegroup.WithMCPNamespace("admin"))
+	g.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			w.Header().Set("X-Group", "yes")
+			next.ServeHTTP(w, req)
+		})
+	})
+	echo := func(tag string) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(tag)) })
+	}
+	g.Post("/items", echo("post"))
+	g.Put("/items/{id}", echo("put"))
+	g.Delete("/items/{id}", echo("delete"))
+	g.Patch("/items/{id}", echo("patch"))
+	g.Handle(http.MethodOptions, "/items", echo("options"))
+	if g.Router() == nil {
+		t.Fatal("Router() returned nil")
+	}
+	if got := g.MCPNamespace(); got != "admin" {
+		t.Fatalf("MCPNamespace = %q, want admin", got)
+	}
+	if got := g.MCPToolName("users", "list"); got != "admin.users.list" {
+		t.Fatalf("MCPToolName = %q", got)
+	}
+	for _, c := range []struct{ method, path, want string }{
+		{http.MethodPost, "/api/items", "post"},
+		{http.MethodPut, "/api/items/1", "put"},
+		{http.MethodDelete, "/api/items/1", "delete"},
+		{http.MethodPatch, "/api/items/1", "patch"},
+		{http.MethodOptions, "/api/items", "options"},
+	} {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(c.method, c.path, nil))
+		if rec.Code != http.StatusOK || rec.Body.String() != c.want {
+			t.Fatalf("%s %s: code=%d body=%q, want 200 %q", c.method, c.path, rec.Code, rec.Body.String(), c.want)
+		}
+		if rec.Header().Get("X-Group") != "yes" {
+			t.Fatalf("%s %s: group middleware did not run", c.method, c.path)
 		}
 	}
 }

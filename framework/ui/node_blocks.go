@@ -56,6 +56,7 @@ func resolveOptionalNodes(nodes []render.Node) (render.HTML, bool) {
 }
 
 func (n cardNode) RenderTo(w *render.Buf) {
+	cardStyle.Register()
 	headerHTML, hasHeader := resolveOptionalNode(n.cfg.Header)
 	headingContentHTML, hasHeadingContent := resolveOptionalNode(n.cfg.HeadingContent)
 	if n.cfg.Href != "" || n.cfg.HeadingHref != "" || hasHeader || hasHeadingContent {
@@ -179,36 +180,21 @@ type collapsibleNode struct {
 }
 
 func (n collapsibleNode) RenderTo(w *render.Buf) {
+	collapsibleStyle.Register()
+	headless.EnsureDisclosureRegistered()
 	class := "fui-collapsible"
 	if n.cfg.Class != "" {
 		class += " " + n.cfg.Class
 	}
-	safe := headless.Safe(n.cfg.ExtraAttrs, "open", "name")
-	w.WriteString("<details")
-	if len(safe) == 0 {
-		w.WriteAttr("class", class)
-		w.WriteString(` data-hui-disclosure=""`)
-		if n.cfg.ID != "" {
-			w.WriteAttr("id", n.cfg.ID)
-		}
-		if n.cfg.Name != "" {
-			w.WriteAttr("name", n.cfg.Name)
-		}
-		if n.cfg.Open {
-			w.WriteString(` open=""`)
-		}
-	} else {
-		var stack [16]attrKV
-		kvs := appendSafeMap(stack[:0], safe)
-		kvs = append(kvs, attrKV{k: "class", v: class}, attrKV{k: "data-hui-disclosure", v: ""})
-		kvs = appendAttrKV(kvs, "id", n.cfg.ID)
-		kvs = appendAttrKV(kvs, "name", n.cfg.Name)
-		if n.cfg.Open {
-			kvs = append(kvs, attrKV{k: "open", v: ""})
-		}
-		writeSortedAttrs(w, kvs)
+	var fixed [5]attrKV
+	kvs := append(fixed[:0], attrKV{k: "class", v: class}, attrKV{k: "data-hui-disclosure", v: ""})
+	kvs = appendAttrKV(kvs, "id", n.cfg.ID)
+	kvs = appendAttrKV(kvs, "name", n.cfg.Name)
+	if n.cfg.Open {
+		kvs = append(kvs, attrKV{k: "open", v: ""})
 	}
-	w.WriteString(` data-cui-comp="fui-collapsible"><summary class="fui-collapsible__summary" data-cui-internal=""><span data-cui-internal="">`)
+	writeRootOpen(w, "details", "fui-collapsible", headless.Safe(n.cfg.ExtraAttrs, "open", "name"), kvs...)
+	w.WriteString(`<summary class="fui-collapsible__summary" data-cui-internal=""><span data-cui-internal="">`)
 	w.WriteEscaped(n.cfg.Summary)
 	w.WriteString(`</span></summary><div class="fui-collapsible__content"`)
 	if len(n.body) == 0 {
@@ -226,12 +212,16 @@ func (n collapsibleNode) RenderTo(w *render.Buf) {
 	w.WriteString(`</div></details>`)
 }
 
-// CollapsibleNode returns a lazy [render.Node] for [Collapsible].
+// CollapsibleNode returns a lazy [render.Node] for [Collapsible]. It panics on a Summary of blanks too.
 func CollapsibleNode(cfg CollapsibleConfig, body ...render.Node) render.Node {
+	return newCollapsibleNode(cfg, render.Text(cfg.Summary), body)
+}
+
+func newCollapsibleNode(cfg CollapsibleConfig, summary render.HTML, body []render.Node) render.Node {
 	if cfg.Summary == "" {
 		panic("ui: Collapsible requires Summary — a details whose summary says nothing is a button with no name")
 	}
-	headless.DisclosureProps{Summary: render.Text(cfg.Summary), Name: cfg.Name}.Validate()
+	headless.DisclosureProps{Summary: summary, Name: cfg.Name}.Validate()
 	return collapsibleNode{cfg: cfg, body: body}
 }
 
@@ -240,6 +230,7 @@ type statCardNode struct {
 }
 
 func (n statCardNode) RenderTo(w *render.Buf) {
+	statCardStyle.Register()
 	if n.cfg.Icon != "" || n.cfg.Href != "" || n.cfg.Action != "" || n.cfg.Trend != "" {
 		w.WriteHTML(StatCard(n.cfg))
 		return

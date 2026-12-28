@@ -24,7 +24,7 @@ func tierRank(tier string) int {
 
 func (e Enforcer) Tier() string {
 	switch e.Kind {
-	case KindAnalyzer, KindContract, KindExhaustive, KindMaxMarkdownFiles, KindMaxGoCommentPercent, KindMaxAgentsLines,
+	case KindAnalyzer, KindContract, KindCheck, KindExhaustive, KindMaxMarkdownFiles, KindMaxGoCommentPercent, KindMaxAgentsLines,
 		KindMaxGoCommentLines, KindMaxGoInternalCommentLines, KindMaxGoDocCommentLines:
 		return TierFormal
 	case KindProperty, KindModel:

@@ -4,8 +4,6 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
@@ -95,8 +93,4 @@ func renderSegmentLink(it SegmentLink, iconOnly bool) render.HTML {
 	return render.Tag(tag, attrs, body...)
 }
 
-var segmentedLinksStyle = registry.RegisterStyle("ui-segmented-links", segmentedLinksCSS)
-
-func segmentedLinksCSS(_ style.Theme) string {
-	return staticCSS("segmentedLinks.css")
-}
+var segmentedLinksStyle = registerStaticCSS("ui-segmented-links", "segmentedLinks.css")

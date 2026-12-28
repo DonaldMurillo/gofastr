@@ -2,8 +2,6 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -33,13 +31,10 @@ type TreeConfig struct {
 // static branches work without script.
 func Tree(cfg TreeConfig) render.HTML {
 	classes := headless.Classes{
-		headless.PartRoot:       "fui-tree",
-		headless.PartTreeItem:   "fui-tree__item",
-		headless.PartTreeRow:    "fui-tree__row",
-		headless.PartTreeToggle: "fui-tree__toggle",
-		headless.PartTreeIcon:   "fui-tree__icon",
-		headless.PartTreeGroup:  "fui-tree__group",
-		headless.PartLabel:      "fui-tree__label",
+		headless.PartRoot: "fui-tree", headless.PartTreeItem: "fui-tree__item",
+		headless.PartTreeRow: "fui-tree__row", headless.PartTreeToggle: "fui-tree__toggle",
+		headless.PartTreeIcon: "fui-tree__icon", headless.PartTreeGroup: "fui-tree__group",
+		headless.PartLabel: "fui-tree__label",
 	}
 	if cfg.Compact {
 		classes[headless.PartRoot] += " fui-tree--compact"
@@ -62,8 +57,4 @@ func Tree(cfg TreeConfig) render.HTML {
 	return treeStyle.WrapHTML(out)
 }
 
-var treeStyle = registry.RegisterStyle("ui-tree", treeCSS)
-
-func treeCSS(_ style.Theme) string {
-	return staticCSS("tree.css")
-}
+var treeStyle = registerStaticCSS("ui-tree", "tree.css")

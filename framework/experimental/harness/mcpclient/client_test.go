@@ -10,98 +10,29 @@ import (
 	"time"
 )
 
-// writeStubServer creates a tiny MCP server fixture that answers initialize
-// + tools/list + tools/call for one tool. The platform-specific implementation
-// uses a shell script on Unix and a compiled helper on Windows.
-func writeStubServer(t *testing.T) string {
-	return writeMCPStub(t, false)
-}
-
-func TestSpawnAndListTools(t *testing.T) {
-	server := writeStubServer(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	c, err := Spawn(ctx, server, nil, "")
+func spawnStub(t *testing.T, timeout time.Duration, cfg SpawnConfig, args ...string) (context.Context, *Client) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	t.Cleanup(cancel)
+	c, err := SpawnWithConfig(ctx, writeMCPStub(t), args, "", cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
+	t.Cleanup(func() { _ = c.Close() })
+	return ctx, c
+}
 
-	tools, err := c.ListTools(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(tools) != 1 || tools[0].Name != "echo" {
-		t.Fatalf("tools = %+v", tools)
+func assertBoundedClose(t *testing.T, c *Client) {
+	t.Helper()
+	closed := make(chan error, 1)
+	go func() { closed <- c.Close() }()
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Error("SECURITY: Close() did not return promptly")
 	}
 }
 
-func TestCallTool(t *testing.T) {
-	server := writeStubServer(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	c, err := Spawn(ctx, server, nil, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
-
-	out, err := c.CallTool(ctx, "echo", json.RawMessage(`{}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(out), "hello from stub") {
-		t.Errorf("result = %s", string(out))
-	}
-}
-
-func TestSHA256Mismatch(t *testing.T) {
-	server := writeStubServer(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_, err := Spawn(ctx, server, nil, "0000000000000000000000000000000000000000000000000000000000000000")
-	if err == nil {
-		t.Fatal("expected sha256 mismatch")
-	}
-	if _, ok := err.(*SHA256MismatchError); !ok {
-		t.Errorf("err type = %T", err)
-	}
-}
-
-func TestSourceWraps(t *testing.T) {
-	server := writeStubServer(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	c, err := Spawn(ctx, server, nil, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
-	src := NewSource("stub", "eager", c)
-	tools, err := src.Tools(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(tools) != 1 {
-		t.Fatalf("got %d tools", len(tools))
-	}
-	if tools[0].Name() != "stub.echo" {
-		t.Errorf("name = %q", tools[0].Name())
-	}
-}
-
-// writeEnvDumpingStub writes an MCP server fixture that dumps its
-// received environment to its first argument ($1, via `env`) before
-// answering the initialize handshake, so Spawn returns only after the
-// dump is on disk. The dump path is threaded through ARGV, not env, so
-// the same stub works whether or not the caller scrubs/passes env. The
-// script needs only PATH (to resolve env/sed/printf), which the default
-// allowlist provides.
-func writeEnvDumpingStub(t *testing.T) string {
-	return writeMCPStub(t, true)
-}
-
-// readDump reads the env dump the child wrote, failing if it is missing.
 func readDump(t *testing.T, p string) string {
 	t.Helper()
 	data, err := os.ReadFile(p)
@@ -111,73 +42,128 @@ func readDump(t *testing.T, p string) string {
 	return string(data)
 }
 
-// TestSpawn_ScrubsInheritedEnv is the core security fix: the default Spawn
-// must NOT hand the child the host's os.Environ(). A planted canary secret
-// must be absent, while the minimal allowlist (PATH) the child genuinely
-// needs to exec must survive. With the pre-fix nil-Env Spawn this fails
-// (the canary leaks). The dump path rides on argv ($1) so it is available
-// regardless of env scrubbing.
-func TestSpawn_ScrubsInheritedEnv(t *testing.T) {
-	t.Setenv("MCPCLIENT_CANARY_SECRET", "super-secret-value")
-
-	dump := filepath.Join(t.TempDir(), "env.txt")
-	stub := writeEnvDumpingStub(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	c, err := Spawn(ctx, stub, []string{dump}, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
-
-	got := readDump(t, dump)
-	if strings.Contains(got, "MCPCLIENT_CANARY_SECRET") {
-		t.Errorf("scrubbed child env leaked canary:\n%s", got)
-	}
-	if !strings.Contains(got, "PATH=") {
-		t.Errorf("scrubbed child env missing allowlisted PATH:\n%s", got)
+func TestSpawnAndListTools(t *testing.T) {
+	ctx, c := spawnStub(t, 5*time.Second, SpawnConfig{})
+	if tools, err := c.ListTools(ctx); err != nil || len(tools) != 1 || tools[0].Name != "echo" {
+		t.Fatalf("ListTools = (%+v, %v)", tools, err)
 	}
 }
 
-// TestSpawnWithConfig_AllowlistAndExtras covers the explicit opt-in: caller
-// KEY=VALUE pairs in Env appear verbatim, InheritEnv names copy host vars
-// through, and a host var that is neither allowlisted nor named in
-// InheritEnv is still scrubbed. The dump path rides on argv ($1).
+func TestCallTool(t *testing.T) {
+	ctx, c := spawnStub(t, 5*time.Second, SpawnConfig{})
+	if out, err := c.CallTool(ctx, "echo", json.RawMessage(`{}`)); err != nil || !strings.Contains(string(out), "hello from stub") {
+		t.Fatalf("CallTool = (%s, %v)", out, err)
+	}
+}
+
+func TestSHA256Mismatch(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := Spawn(ctx, writeMCPStub(t), nil, strings.Repeat("0", 64)); func() bool { _, ok := err.(*SHA256MismatchError); return !ok }() {
+		t.Fatalf("err = %T (%v), want *SHA256MismatchError", err, err)
+	}
+}
+
+func TestSourceWraps(t *testing.T) {
+	ctx, c := spawnStub(t, 5*time.Second, SpawnConfig{})
+	if tools, err := NewSource("stub", "eager", c).Tools(ctx); err != nil || len(tools) != 1 || tools[0].Name() != "stub.echo" {
+		t.Fatalf("Tools = (%v, %v)", tools, err)
+	}
+}
+
+func TestSpawn_ScrubsInheritedEnv(t *testing.T) {
+	t.Setenv("MCPCLIENT_CANARY_SECRET", "super-secret-value")
+	dump := filepath.Join(t.TempDir(), "env.txt")
+	spawnStub(t, 5*time.Second, SpawnConfig{}, "env", dump)
+	if got := readDump(t, dump); strings.Contains(got, "MCPCLIENT_CANARY_SECRET") || !strings.Contains(got, "PATH=") {
+		t.Errorf("unexpected child env:\n%s", got)
+	}
+}
+
 func TestSpawnWithConfig_AllowlistAndExtras(t *testing.T) {
 	t.Setenv("MCPCLIENT_CANARY_SECRET", "super-secret-value")
 	t.Setenv("MCPCLIENT_INHERITED_HOST", "hostval")
 	t.Setenv("MCPCLIENT_NOT_INHERITED", "should-vanish")
-
 	dump := filepath.Join(t.TempDir(), "env.txt")
-	stub := writeEnvDumpingStub(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	cfg := SpawnConfig{
-		Env:        []string{"MCPCLIENT_TEST_EXTRA=present"},
-		InheritEnv: []string{"MCPCLIENT_INHERITED_HOST"},
-	}
-	c, err := SpawnWithConfig(ctx, stub, []string{dump}, "", cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
-
+	spawnStub(t, 5*time.Second, SpawnConfig{Env: []string{"MCPCLIENT_TEST_EXTRA=present"}, InheritEnv: []string{"MCPCLIENT_INHERITED_HOST"}}, "env", dump)
 	got := readDump(t, dump)
-	for _, want := range []string{
-		"MCPCLIENT_TEST_EXTRA=present",
-		"MCPCLIENT_INHERITED_HOST=hostval",
-		"PATH=",
-	} {
+	for _, want := range []string{"MCPCLIENT_TEST_EXTRA=present", "MCPCLIENT_INHERITED_HOST=hostval", "PATH="} {
 		if !strings.Contains(got, want) {
-			t.Errorf("child env missing %q:\n%s", want, got)
+			t.Errorf("missing %q in:\n%s", want, got)
 		}
 	}
-	for _, banned := range []string{
-		"MCPCLIENT_CANARY_SECRET",
-		"MCPCLIENT_NOT_INHERITED",
-	} {
+	for _, banned := range []string{"MCPCLIENT_CANARY_SECRET", "MCPCLIENT_NOT_INHERITED"} {
 		if strings.Contains(got, banned) {
-			t.Errorf("child env leaked %q:\n%s", banned, got)
+			t.Errorf("leaked %q in:\n%s", banned, got)
 		}
+	}
+}
+
+func TestExplicitEnvWinsOverAllowlist(t *testing.T) {
+	t.Setenv("HOME", "/host-home")
+	dump := filepath.Join(t.TempDir(), "env.txt")
+	spawnStub(t, 10*time.Second, SpawnConfig{Env: []string{"HOME=/explicit-home"}}, "env", dump)
+	if got := readDump(t, dump); !strings.Contains(got, "HOME=/explicit-home") || strings.Contains(got, "/host-home") {
+		t.Fatalf("explicit HOME did not win:\n%s", got)
+	}
+}
+
+func TestResponseRedRefusesAmbiguousEnvelope(t *testing.T) {
+	for _, leg := range []struct{ name, mode string }{{"exact duplicate id keys", "dup"}, {"case-folded ID/id keys", "fold"}} {
+		t.Run(leg.name, func(t *testing.T) {
+			ctx, c := spawnStub(t, 8*time.Second, SpawnConfig{}, leg.mode)
+			callCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			res, err := c.Call(callCtx, "tools/call", map[string]any{"name": "echo", "arguments": nil})
+			cancel()
+			if err == nil {
+				t.Errorf("SECURITY: Call resolved ambiguous envelope (res=%.80s)", res)
+			}
+			assertBoundedClose(t, c)
+		})
+	}
+	ctx, c := spawnStub(t, 8*time.Second, SpawnConfig{})
+	if res, err := c.Call(ctx, "tools/call", map[string]any{"name": "echo", "arguments": nil}); err != nil || !strings.Contains(string(res), "hello from stub") {
+		t.Fatalf("clean response failed: (%s, %v)", res, err)
+	}
+}
+
+func TestNestedAmbiguityNeverResolvesAResult(t *testing.T) {
+	ctx, c := spawnStub(t, 8*time.Second, SpawnConfig{}, "deep")
+	lCtx, cancelL := context.WithTimeout(ctx, 2*time.Second)
+	defer cancelL()
+	if tools, err := c.ListTools(lCtx); err == nil {
+		t.Errorf("ListTools resolved duplicate keys: %+v", tools)
+	}
+	cCtx, cancelC := context.WithTimeout(ctx, 2*time.Second)
+	defer cancelC()
+	if res, err := c.CallTool(cCtx, "echo", nil); err == nil {
+		t.Errorf("CallTool resolved case-folded keys: %s", res)
+	}
+}
+
+func TestReadLoopRedDupResponseWedge(t *testing.T) {
+	ctx, c := spawnStub(t, 8*time.Second, SpawnConfig{}, "flood")
+	for i := 1; i <= 10; i++ {
+		callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		_, err := c.Call(callCtx, "tools/call", map[string]any{"name": "echo", "arguments": nil})
+		cancel()
+		if err != nil {
+			t.Errorf("SECURITY: read loop parked on round %d: %v", i, err)
+			break
+		}
+	}
+	assertBoundedClose(t, c)
+}
+
+func TestUnreadableLineFailsPendingCalls(t *testing.T) {
+	ctx, c := spawnStub(t, 20*time.Second, SpawnConfig{}, "huge")
+	if _, err := c.CallTool(ctx, "x", nil); err == nil || !strings.Contains(err.Error(), "read:") {
+		t.Fatalf("Call err = %v, want read loop error", err)
+	}
+}
+
+func TestMCPToolsAreMutating(t *testing.T) {
+	if !(&mcpTool{}).Mutating() {
+		t.Fatal("MCP tool must report Mutating true")
 	}
 }
