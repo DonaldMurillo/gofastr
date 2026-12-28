@@ -403,6 +403,7 @@ func (p page) down(id string) page {
 }
 
 func TestWiresMeetTheirPorts(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t).eq(`pixel(document.querySelector('#middle'))`, "255,0,0,255").eq(`meets()`, "true")
 	const middle = `Object.values(mid(document.querySelector('#middle')))`
 	before := p.ask(middle)
@@ -411,6 +412,7 @@ func TestWiresMeetTheirPorts(t *testing.T) {
 }
 
 func TestWiresFollowTheLayout(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t)
 	before := p.ask(`mid(document.querySelector('#middle')).y`)
 	p.do(do(`document.querySelector('#inside').style.blockSize = '200px'`), poll(`mid(document.querySelector('#middle')).y > `+before+` + 20`)).
@@ -428,6 +430,7 @@ func TestWiresFollowTheLayout(t *testing.T) {
 }
 
 func TestAnUpdateMovesANode(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t)
 	move := func(want string) {
 		p.do(do(`swap(); window.start = ''`), poll(`at('b') === '400 40'`),
@@ -440,6 +443,7 @@ func TestAnUpdateMovesANode(t *testing.T) {
 }
 
 func TestAHiddenBoardIsFittedWhenItShows(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t)
 	before := p.mid(`el('a')`)
 	p.do(do(`document.querySelector('#region').hidden = true; swap((h) => h.replaceAll('id="board', 'id="late'))`),
@@ -456,6 +460,7 @@ func TestAHiddenBoardIsFittedWhenItShows(t *testing.T) {
 }
 
 func TestMovingANode(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t)
 	from := p.mid(`el('b', '` + grip + `')`)
 	p.do(press(from), drag(from.by(20, 20)), drag(from.by(43, 58))).eq(`at('b') + ' ' + pixel(document.querySelector('#middle'))`, "440 100 255,0,0,255").
@@ -470,6 +475,7 @@ func TestMovingANode(t *testing.T) {
 }
 
 func TestTheServerPutsTheNode(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t).do(do(`el('b', '`+grip+`').focus(); for (let i = 0; i < 6; i++) type('keydown', 'ArrowRight', { shiftKey: true })`)).
 		eq(`(({ left, right }, v) => left >= v.left && right <= v.right)(el('b').getBoundingClientRect(), view().getBoundingClientRect())`, "true").
 		do(do(`type('keyup', 'ArrowRight')`), poll(`el('b').dataset.fuiBoardAt === '900 40' && `+idle)).eq(`at('b')`, "900 40").
@@ -478,6 +484,7 @@ func TestTheServerPutsTheNode(t *testing.T) {
 }
 
 func TestARefusedMoveGoesBack(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t)
 	from := p.mid(`el('stuck', '` + grip + `')`)
 	p.do(dragDrop(from, from.by(50, 50))...).do(poll(`at('stuck') === '400 240'`)).
@@ -488,6 +495,7 @@ func TestARefusedMoveGoesBack(t *testing.T) {
 }
 
 func TestADragThatEndsInNothing(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t)
 	from := p.mid(`el('b', '` + grip + `')`)
 	p.do(do(`hold()`), press(from), drag(from.by(50, 50)), chromedp.KeyEvent(kb.Escape)).eq(`at('b')`, "400 40").
@@ -497,6 +505,7 @@ func TestADragThatEndsInNothing(t *testing.T) {
 }
 
 func TestAShakyPressMovesNothing(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t)
 	from := p.mid(`el('b', '` + grip + `')`)
 	p.do(do(`hold(); swap((h) => h.replace('data-fui-board-at="400 40"', 'data-fui-board-at="404 40"'))`)).
@@ -509,6 +518,7 @@ func TestAShakyPressMovesNothing(t *testing.T) {
 }
 
 func TestADragCrossesAFrame(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t)
 	from := p.mid(`el('b', '` + grip + `')`)
 	p.do(do(`const f = document.createElement('iframe'); f.style.cssText = 'position: fixed; inset: 0 0 0 740px; height: 800px'; document.body.append(f)`),
@@ -517,6 +527,7 @@ func TestADragCrossesAFrame(t *testing.T) {
 }
 
 func TestABoardThatIsOnlyShown(t *testing.T) {
+	chromedptest.Parallel(t)
 	_, base := startHost(t)
 	p := page{t: t, tab: chromedptest.Context(t, chromedptest.Timeout(60*time.Second))}
 	p.do(chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 1000, Height: 800, DeviceScaleFactor: 1}),
@@ -540,6 +551,7 @@ func TestABoardThatIsOnlyShown(t *testing.T) {
 }
 
 func TestAnUpdateDuringADrag(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t)
 	from := p.mid(`el('b', '` + grip + `')`)
 	p.do(press(from), drag(from.by(50, 50)), do(`swap()`)).eq(`at('b')`, "450 90").
@@ -547,6 +559,7 @@ func TestAnUpdateDuringADrag(t *testing.T) {
 }
 
 func TestMovesGoInOrder(t *testing.T) {
+	chromedptest.Parallel(t)
 	openBoard(t).do(do(`hold()`)).down("a").do(poll(`gates.length === 1`)).down("b").do(chromedp.KeyEvent(kb.ArrowDown), chromedp.KeyEvent(kb.ArrowRight)).
 		eq(`[gates.length, at('a'), at('b')]`, "1,40 60,420 80").
 		do(do(`gates[0]()`), poll(`gates.length === 2`)).eq(`[at('a'), at('b')]`, "40 60,420 80").
@@ -556,6 +569,7 @@ func TestMovesGoInOrder(t *testing.T) {
 }
 
 func TestALateAnswerLeavesTheNextPageAlone(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t).do(do(`hold()`)).down("a").down("b").do(poll(`gates.length === 1`),
 		do(`window.__gofastr.navigate('/next')`), poll(`location.pathname === '/next' && !!el('a')?.style.left && at('a') === '0 0'`),
 		do(`gates[0]()`), poll(`gates.length === 2`), do(`gates[1]()`))
@@ -566,6 +580,7 @@ func TestALateAnswerLeavesTheNextPageAlone(t *testing.T) {
 }
 
 func TestMovingByKeyboard(t *testing.T) {
+	chromedptest.Parallel(t)
 	openBoard(t).do(do(`el('b', '`+grip+`').focus(); type('keydown', 'ArrowRight'); type('keydown', 'ArrowRight'); type('keydown', 'ArrowDown', { shiftKey: true });`)).
 		eq(`at('b') + ' ' + said()`, "440 140 Second is 440 across and 140 down.").logEq("").
 		do(do(`type('keyup', 'ArrowRight');`), poll(`el('b').dataset.fuiBoardAt === '440 140'`)).logEq("b to 440 140").
@@ -582,6 +597,7 @@ func TestMovingByKeyboard(t *testing.T) {
 }
 
 func TestConnecting(t *testing.T) {
+	chromedptest.Parallel(t)
 	const out, in = `[data-fui-board-out]`, `[data-fui-board-in]`
 	p := openBoard(t)
 	drawn := func(when string, a, b point) {
@@ -611,6 +627,7 @@ func TestConnecting(t *testing.T) {
 }
 
 func TestPanAndZoom(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t)
 	node := `el('b', '` + grip + `')`
 	near := func(what string, a, b point) {
@@ -644,11 +661,13 @@ func TestPanAndZoom(t *testing.T) {
 }
 
 func TestTouch(t *testing.T) {
+	chromedptest.Parallel(t)
 	openBoard(t).eq(`(el('b', 'p:not(.board-title)').dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', isPrimary: true, bubbles: true })), window.__gofastr._board.drag)`, "null").
 		eq(`[view(), el('b'), el('b', '`+grip+`'), el('b', '[data-fui-board-out]')].map((e) => getComputedStyle(e).touchAction)`, "auto,auto,none,none")
 }
 
 func TestAxe(t *testing.T) {
+	chromedptest.Parallel(t)
 	_, base := startHost(t)
 	tab, cancel := chromedp.NewContext(axetest.NewBrowser(t))
 	defer cancel()
@@ -663,6 +682,7 @@ func TestAxe(t *testing.T) {
 }
 
 func TestWithoutJavaScript(t *testing.T) {
+	chromedptest.Parallel(t)
 	_, base := startHost(t)
 	tab, cancel := nojstest.NewTab(t, axetest.NewBrowser(t))
 	defer cancel()
@@ -675,6 +695,7 @@ func TestWithoutJavaScript(t *testing.T) {
 }
 
 func TestARecordKeepsItsChanges(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t).visitRecord("1").do(do(`hold(); for (let i = 0; i < 3; i++) document.querySelector('#board-zoom-in').click()`)).
 		down("a").down("b").do(poll(`gates.length === 1`), poll(frames))
 	const place = `zoom() + ' ' + Math.round(mid(el('a')).x)`
@@ -689,6 +710,7 @@ func TestARecordKeepsItsChanges(t *testing.T) {
 }
 
 func TestTheQueueGoesOn(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t).do(do(`hold(); window.region = document.querySelector('#region'); region.dataset.cuiWidget = ''; window.home = region.parentElement`)).
 		down("a").down("b").do(poll(`gates.length === 1`), do(`region.remove(); gates[0]()`), poll(`gates.length === 2`), do(`gates[1]()`), poll(`answers === 2`), poll(idle), do(`delete region.dataset.cuiWidget; home.append(region); swap()`)).
 		logEq("a to 40 60, b to 400 60")
@@ -700,6 +722,7 @@ func TestTheQueueGoesOn(t *testing.T) {
 }
 
 func TestTheOtherControlsWait(t *testing.T) {
+	chromedptest.Parallel(t)
 	const other, more = `document.querySelector('#other')`, `document.querySelector('#more')`
 	const waits = `[gates.length, ` + other + `.inert, ` + more + `.inert]`
 	p := openBoard(t).do(do(`hold(); document.querySelector('#inside').inert = true`)).down("b")
@@ -718,6 +741,7 @@ func TestTheOtherControlsWait(t *testing.T) {
 }
 
 func TestADragOfWhatIsGone(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t).do(do(`hold()`))
 	from, port := p.mid(`el('b', '`+grip+`')`), p.mid(`el('b', '[data-fui-board-out]')`)
 	const none, renamed = `document.querySelector('#region').replaceChildren()`, `swap((h) => h.replaceAll('board-out="out"', 'board-out="o"'))`
@@ -737,6 +761,7 @@ func TestADragOfWhatIsGone(t *testing.T) {
 }
 
 func TestAnUpdateKeepsWhatIsTyped(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t)
 	flds := func(v string) string {
 		return `swap((h) => h.replace('Some text', 'Some text<input name="x" type="hidden" value="1"><input name="note" value="` + v + `"><input name="note" value="2"><input type="checkbox" name="on"><select name="pick"><option>1<option>2</select><textarea name="long"></textarea><input type="file" name="file">'))`
@@ -754,11 +779,13 @@ func TestAnUpdateKeepsWhatIsTyped(t *testing.T) {
 }
 
 func TestAnUpdateLeavesTheFocusAlone(t *testing.T) {
+	chromedptest.Parallel(t)
 	openBoard(t).do(do(`el('b', '`+grip+`').focus()`), do(`swap()`)).eq(`document.activeElement === el('b', '`+grip+`')`, "true").
 		do(do(`document.activeElement.blur()`), do(`swap()`)).eq(`document.activeElement.tagName`, "BODY")
 }
 
 func TestShowEverything(t *testing.T) {
+	chromedptest.Parallel(t)
 	const gap = `parseFloat(view().firstElementChild.style.backgroundSize)`
 	p := openBoard(t).do(do(`swap((h) => h.replaceAll('id="board', 'id="late').replace('data-fui-board-at="400 240"', 'data-fui-board-at="5000 240"'))`)).
 		eq(`[zoom(), all(), [...document.querySelectorAll('[data-fui-board] button')].filter((e) => { const r = e.getBoundingClientRect(); return Math.min(r.width, r.height) < 24; }).map((e) => e.id || e.outerHTML)]`, "0.75,2,inside").
@@ -770,6 +797,7 @@ func TestShowEverything(t *testing.T) {
 }
 
 func TestANewNodeShows(t *testing.T) {
+	chromedptest.Parallel(t)
 	const none, more = `swap((h) => h.replace('data-fui-board-node="stuck" ', 'hidden '))`, `swap((h) => h.replace('data-fui-board-at="400 240"', 'data-fui-board-at="800 240"'))`
 	p := openBoard(t).do(do(none), do(more)).eq(`all()`, "3").do(do(`document.querySelector('#board-zoom-in').click()`), do(none))
 	was := p.ask(`sizes()`)
@@ -777,6 +805,7 @@ func TestANewNodeShows(t *testing.T) {
 }
 
 func TestAWireWaitsForItsEnd(t *testing.T) {
+	chromedptest.Parallel(t)
 	const out, in, joining = `[data-fui-board-out]`, `[data-fui-board-in]`, `document.querySelector('#board').classList.contains('is-joining')`
 	p := openBoard(t)
 	empty, hdr, from, own := p.mid(`el('a')`).by(0, 200), p.mid(`document.querySelector('h1')`), p.mid(`el('b', '`+out+`')`), p.mid(`el('b')`)
@@ -793,6 +822,7 @@ func TestAWireWaitsForItsEnd(t *testing.T) {
 }
 
 func TestWhatTheBoardLeavesAlone(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t).do(do(`el('b', '` + grip + `').focus()`))
 	for _, more := range []string{"{ altKey: true }", "{ metaKey: true }", "{ isComposing: true }", "{ keyCode: 229 }"} {
 		p.eq(`[type('keydown', 'ArrowDown', `+more+`), at('b')]`, "true,400 40")
@@ -811,6 +841,7 @@ func TestWhatTheBoardLeavesAlone(t *testing.T) {
 }
 
 func TestPortsForAFinger(t *testing.T) {
+	chromedptest.Parallel(t)
 	const sz = `[matchMedia('(pointer: coarse)').matches, ...['[data-fui-board-in]', '[data-fui-board-out]'].map((s) => { const p = el('b', s).getBoundingClientRect(), n = el('b').getBoundingClientRect(); return [p.width, p.height, Math.abs(mid(el('b', s + ' > span')).x - (s.includes('in]') ? n.left : n.right)) <= 1].join(' '); })]`
 	openBoard(t).eq(sz, "false,32 32 true,32 32 true").
 		do(chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 1000, Height: 800, DeviceScaleFactor: 1, Mobile: true}),
@@ -818,6 +849,7 @@ func TestPortsForAFinger(t *testing.T) {
 }
 
 func TestAnOldBoardIsLetGo(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t)
 	port := p.mid(`el('b', '[data-fui-board-out]')`)
 	p.do(do(`window.old = ['#board', '[data-fui-board-node]', 'canvas'].map((s) => new WeakRef(document.querySelector(s)))`),
@@ -829,6 +861,7 @@ func TestAnOldBoardIsLetGo(t *testing.T) {
 }
 
 func TestABoardInTheLayout(t *testing.T) {
+	chromedptest.Parallel(t)
 	const layout = `new DOMMatrix(getComputedStyle(kept.querySelector('[data-fui-board] > div > div > :last-child')).transform).a`
 	p := openBoard(t).do(do(`swap((h) => h.replaceAll('id="board', 'id="late'))`), poll(`!!el('a').style.left`),
 		do(`window.kept = document.querySelector('#region'); kept.removeAttribute('data-cui-signal'); document.body.append(kept); document.querySelector('#late-zoom-in').click()`))
@@ -837,6 +870,7 @@ func TestABoardInTheLayout(t *testing.T) {
 }
 
 func TestTheBoardsThatAreKept(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t).visitRecord("0")
 	fitted, zoomed, others := p.ask(`zoom()`), p.ask(`(document.querySelector('#board-zoom-in').click(), zoom())`), make([]string, 20)
 	for i := range others {
@@ -873,6 +907,7 @@ func TestAnUpdateWhileTyping(t *testing.T) {
 }
 
 func TestAnUpdateKeepsWhatIsPicked(t *testing.T) {
+	chromedptest.Parallel(t)
 	openFields(t).do(do(`el('c', '[role=combobox]').focus()`), chromedp.KeyEvent(kb.ArrowDown), poll(`!el('c', '[role=listbox]').hidden`),
 		do(`window.heard = []; for (const its of ['input', 'change']) document.addEventListener(its, (e) => heard.push(its + ' ' + e.target.name)); [...el('c').querySelectorAll('[role=option]')].find((o) => o.textContent.includes('Ben')).click(); heard.length = 0; window.first = document.querySelector('#region').innerHTML`),
 		step("b", "ArrowDown"), poll(`el('b').dataset.fuiBoardAt === '400 60'`)).eq(`[`+person+`, heard]`, "Ben,2,input person,change person").
@@ -888,6 +923,7 @@ func (s swapped) check(p page) {
 }
 
 func TestAnUpdateFindsTheField(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t)
 	for _, s := range []swapped{
 		{"row above goes", `<input name="n" id="n1" value="1"><input name="n" id="n2" value="1">`, `one('#n2').value = '25'; one('#n2').focus()`, `<input name="n" id="n2" value="1">`, "25 n2"},
@@ -907,6 +943,7 @@ func TestAnUpdateFindsTheField(t *testing.T) {
 }
 
 func TestAnUpdateFindsTheChoice(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t)
 	for _, s := range []swapped{
 		{"server picks other", `<input type="radio" name="r" value="a" checked><input type="radio" name="r" value="b"><input type="radio" name="r" value="c">`, `one('[value=b]').click()`, `<input type="radio" name="r" value="a"><input type="radio" name="r" value="b"><input type="radio" name="r" value="c" checked>`, "afalse,bfalse,ctrue BODY"},
@@ -933,6 +970,7 @@ func TestAnUpdateFindsTheChoice(t *testing.T) {
 }
 
 func TestAnUpdateAfterTheFieldsWereSent(t *testing.T) {
+	chromedptest.Parallel(t)
 	const held, brd = `[...el('b').querySelectorAll('[name]')].map((e) => e.type === 'checkbox' ? e.checked : e.value).join()`, `data-cui-rpc-signal="board"`
 	p := openSent(t).do(do(`window.page = (v) => window.first.replace('Some text', '<form><input name="sent" value="' + v + '"><input name="later" value="' + v + '"><input type="checkbox" name="on"><button type="button" data-cui-rpc="/other" ' + window.more + '>Send</button></form>')`))
 	again := func(s string) string {
@@ -969,11 +1007,13 @@ func TestAnUpdateAfterTheFieldsWereSent(t *testing.T) {
 }
 
 func TestAnUpdateAfterAFileWasSent(t *testing.T) {
+	chromedptest.Parallel(t)
 	openSent(t).do(do(`hold(); window.pick = (s) => { const a = new DataTransfer(); a.items.add(new File([s], 'one.txt', { lastModified: 1 })); one('sent').files = a.files; }; window.page = () => window.first.replace('Some text', '<form><input type="file" name="sent"><button type="button" data-cui-rpc="/other" data-cui-rpc-signal="board">Send</button></form>'); put()`), poll(frames),
 		do(`pick('x'); el('b', 'button[data-cui-rpc]').click()`), poll(`gates.length === 1`), do(`pick('xy'); gates[0](reply())`), poll(frames), poll(frames)).eq(`one('sent').files[0]?.size`, "2")
 }
 
 func TestAnUpdateAfterARefusal(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openSent(t).do(do(`document.addEventListener('input', () => heard++)`))
 	for _, form := range []string{`method="post" action="/other" data-cui-spa`, `data-cui-rpc="/other" data-cui-rpc-method="POST"`} {
 		for _, tc := range [][2]string{{``, "x,0"}, {`gates[0](new Response(''))`, "x,0"}, {`gates[0](refusal())`, "x,1"}} {
@@ -984,6 +1024,7 @@ func TestAnUpdateAfterARefusal(t *testing.T) {
 }
 
 func TestARefusalAfterAnUpdate(t *testing.T) {
+	chromedptest.Parallel(t)
 	const asks = `[one('sent').value, one('later').value, !dispatchEvent(new Event('beforeunload', { cancelable: true })), heard]`
 	p := openSent(t).do(do(`document.addEventListener('input', () => heard++)`))
 	for _, form := range []string{`method="post" action="/other" data-cui-spa`, `data-cui-rpc="/other" data-cui-rpc-method="POST"`} {
@@ -1012,6 +1053,7 @@ func TestARefusalAfterAnUpdate(t *testing.T) {
 }
 
 func TestAnAnswerToAFormAroundTheBoard(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openSent(t).do(do(`hold(); const f = document.createElement('form'), r = document.querySelector('#region'); f.id = 'around'; r.before(f); f.append(r); for (const [k, v] of [['rpc', '/other'], ['rpc-method', 'POST'], ['rpc-signal', 'board'], ['rpc-success-toast', 'Sent']]) f.setAttribute('data-cui-' + k, v); window.page = (v) => window.first.replace('Some text', '<input name="sent" value="' + v + '"><button id="add" type="button" data-cui-rpc="/other" data-cui-rpc-signal="board" data-cui-rpc-success-toast="Sent">Add</button>')`))
 	for _, by := range []string{"#around", "#add"} {
 		p.do(do(`hold(); put('')`), poll(frames), do(`one('sent').value = 'x'; fire('`+by+`')`), poll(`gates.length === 1`), do(`gates[0](reply(''))`), poll(frames), poll(frames)).eq(`one('sent').value`, "")
@@ -1019,6 +1061,7 @@ func TestAnAnswerToAFormAroundTheBoard(t *testing.T) {
 }
 
 func TestAnUpdateDuringASave(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openFields(t).do(do(`hold(); el('a', 'input').focus()`), write("hel"), poll(`gates.length === 1`), do(`swap()`), poll(frames)).
 		eq(`[`+textJS+`, document.activeElement === el('a', 'input')]`, "hel,true").
 		do(write("lo"), do(`swap((h) => h.replace('name="text"', 'name="text" value="hel"'))`), poll(frames)).eq(`[`+textJS+`, el('a', 'input').defaultValue]`, "hello,hel").
@@ -1035,6 +1078,7 @@ func TestAnUpdateDuringASave(t *testing.T) {
 }
 
 func TestADroppedChangeGoesAgain(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t).do(do(`hold()`), step("b", "ArrowDown"), poll(`gates.length === 1`), do(`fire('#other')`), poll(`gates.length === 2`), do(`gates[1]()`), poll(`gates.length === 3`)).
 		eq(`[at('b'), el('b').dataset.fuiBoardAt]`, "400 60,400 40").
 		do(do(`gates[2]()`), poll(`el('b').dataset.fuiBoardAt === '400 60' && `+idle)).logEq("other, b to 400 60").
@@ -1047,6 +1091,7 @@ func TestADroppedChangeGoesAgain(t *testing.T) {
 }
 
 func TestAChangeOvertakenOnTheNextPage(t *testing.T) {
+	chromedptest.Parallel(t)
 	const toasts = `[...document.querySelectorAll('#cui-toast-fallback strong')].map((el) => el.textContent)`
 	p := openBoard(t)
 	check := func(asked, said string) {
@@ -1073,6 +1118,7 @@ func TestAChangeOvertakenOnTheNextPage(t *testing.T) {
 }
 
 func TestABoardOvertakesNothing(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t).do(do(`swap((h) => h + h.replaceAll('id="board', 'id="late'))`), poll(`!!document.querySelector('#late [data-fui-board-node]')?.style.left`),
 		do(`hold()`), step("a", "ArrowDown"), step("b", "ArrowDown"), poll(`gates.length === 1`),
 		do(`document.querySelector('#late [data-fui-board-node="stuck"] `+grip+`').focus(); type('keydown', 'ArrowDown'); type('keyup', 'ArrowDown')`), poll(frames))
@@ -1083,6 +1129,7 @@ func TestABoardOvertakesNothing(t *testing.T) {
 }
 
 func TestAChangeGoesNoMoreThanItMust(t *testing.T) {
+	chromedptest.Parallel(t)
 	const busy = `for (const s of ['lamp', '']) { const l = document.createElement('i'); l.className = 'cui-loading'; if (s) l.setAttribute('data-cui-rpc-signal', s); document.body.append(l); l.setAttribute('aria-busy', 'true'); setTimeout(() => l.remove()); }`
 	openBoard(t).do(do(`hold()`), step("b", "ArrowDown"), poll(`gates.length === 1`), do(`fire('#other')`), poll(`gates.length === 2`), do(`gates[1]()`), poll(`gates.length === 3`), do(`gates[2](refusal())`), poll(idle), poll(frames)).
 		eq(`[gates.length, at('b'), document.querySelector('#other').inert]`, "3,400 40,false").
@@ -1094,6 +1141,7 @@ func TestAChangeGoesNoMoreThanItMust(t *testing.T) {
 }
 
 func TestNewControlsWait(t *testing.T) {
+	chromedptest.Parallel(t)
 	openBoard(t).do(do(`hold()`), step("b", "ArrowDown"), poll(`gates.length === 1`), do(`swap((h) => h.replace('Some text', '<button data-cui-rpc="/other" data-cui-rpc-signal="board" name="new">New</button>'))`), poll(frames)).
 		eq(`[el('b', '[name=new]').inert, at('b')]`, "true,400 60").
 		do(do(`document.querySelector('#region').append(Object.assign(document.createElement('button'), { id: 'beside' })); document.querySelector('#beside').setAttribute('data-cui-rpc-signal', 'board'); document.querySelector('#beside').focus()`),
@@ -1104,6 +1152,7 @@ func TestNewControlsWait(t *testing.T) {
 }
 
 func TestWhatCanBeUsedMeanwhile(t *testing.T) {
+	chromedptest.Parallel(t)
 	const st = `[...document.querySelectorAll('#region form, #alone')].map((el) => Number(el.inert)).join('') + ' ' + [...el('b', 'form').elements].map((el) => Number(!!el.closest('[inert]'))).join('') + ' ' + (document.activeElement.name || '')`
 	const own = `['#region', '#inside', '#board-zoom-in'].map((id) => document.querySelector(id).closest('[inert]')?.id), !!el('a', '` + grip + `').closest('[inert]'), !!el('a', '[data-fui-board-out]').closest('[inert]')`
 	openBoard(t).do(do(`const ask = ' data-cui-rpc-signal="board" data-cui-rpc=', form = (to, more = '') => '<form' + ask + to + '><input name="one">' + more + '</form>'; window.put = () => swap((h) => h.replace(/<button(?=[^>]*id="inside")/, form('/other') + '<button').replace('Some text', form('/other', '<input name="two"><button type="button"' + ask + '/other>Remove</button>') + form('/text') + form('/other')) + form('/other') + form('/other') + form('/text') + '<button id="alone"' + ask + '/other>Alone</button>'); window.go = (f) => window.__gofastr.dispatchRPC(f); put()`), poll(frames),
@@ -1116,6 +1165,7 @@ func TestWhatCanBeUsedMeanwhile(t *testing.T) {
 }
 
 func TestARequestBeforeTheBoard(t *testing.T) {
+	chromedptest.Parallel(t)
 	h, base := startHost(t)
 	p := openPage(t, base+"/shown")
 	p.h = h
@@ -1129,11 +1179,13 @@ func TestARequestBeforeTheBoard(t *testing.T) {
 }
 
 func TestAMoveThatWaitsForItsCode(t *testing.T) {
+	chromedptest.Parallel(t)
 	openBoard(t).visitRecord("1").do(do(`window.dispatch = window.__gofastr.dispatchRPC; window.__gofastr.dispatchRPC = () => {}`), step("a", "ArrowDown"), poll(frames),
 		do(`window.__gofastr.dispatchRPC = dispatch`)).visitRecord("2").do(step("a", "ArrowRight"), poll(`el('a').dataset.fuiBoardAt === '60 40'`)).logEq("1 a to 40 60, 2 a to 60 40")
 }
 
 func TestTwoBoardsInOneRegion(t *testing.T) {
+	chromedptest.Parallel(t)
 	const seen = `[window.__gofastr._board.boardOf(document.querySelector('#late')).zoom, late('[name]').value, document.activeElement === late('[name]'), document.querySelector('#late').classList.contains('is-joining'), said()]`
 	p := openBoard(t).do(do(`window.both = () => swap((h) => { h = h.replace('Some text', '<input name="note">'); return h + h.replaceAll('id="board', 'id="late'); }); both()`), poll(`!!document.querySelector('#late [data-fui-board-node]')?.style.left`),
 		do(`window.late = (s) => document.querySelector('#late [data-fui-board-node="b"] ' + s); document.querySelector('#late-zoom-in').click(); late('[name]').value = 'typed'; late('[name]').focus(); late('[data-fui-board-out]').click(); late('[name]').focus()`))
@@ -1145,6 +1197,7 @@ func TestTwoBoardsInOneRegion(t *testing.T) {
 }
 
 func TestTheBoardSpeaksInADialog(t *testing.T) {
+	chromedptest.Parallel(t)
 	const line = `[...document.querySelectorAll('p[role=status].fui-visually-hidden')].map((e) => e.closest('dialog, #region, main, body').id || e.parentNode.tagName)`
 	openBoard(t).eq(line, "BODY").
 		do(do(`const box = document.createElement('dialog'); box.id = 'box'; document.body.append(box); box.append(document.querySelector('#region')); box.showModal()`), step("b", "ArrowDown")).
@@ -1153,6 +1206,7 @@ func TestTheBoardSpeaksInADialog(t *testing.T) {
 }
 
 func TestABoardInAPane(t *testing.T) {
+	chromedptest.Parallel(t)
 	closed := []action{do(`history.back()`), poll(`!document.querySelector('#cui-intercept') && location.pathname === '/none'`)}
 	const where = `[location.pathname + location.search, !!document.querySelector('#cui-intercept'), document.querySelectorAll('[data-fui-board-send]').length]`
 	for name, tc := range map[string]struct {
@@ -1181,6 +1235,7 @@ func TestABoardInAPane(t *testing.T) {
 }
 
 func TestALateAnswerInAPane(t *testing.T) {
+	chromedptest.Parallel(t)
 	for name, tc := range map[string]struct{ own, wait, shows, then string }{
 		"an ID": {"own", "400 60,1", "1", "2 b to 400 60"}, "a signal": {"signal", "400 60,2", "2", "2 b to 400 60, 2 a to 40 60"},
 	} {
@@ -1200,6 +1255,7 @@ func TestALateAnswerInAPane(t *testing.T) {
 }
 
 func TestEscapeInAPane(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, what := range []string{"wire", "drag"} {
 		t.Run(what, func(t *testing.T) {
 			p := openPane(t).do(click("next"), showsRecord("2"))
@@ -1220,12 +1276,14 @@ func TestEscapeInAPane(t *testing.T) {
 }
 
 func TestABoardInAnotherWidget(t *testing.T) {
+	chromedptest.Parallel(t)
 	openBoard(t).do(do(`hold(); document.querySelector('#region').replaceChildren(); window.put = (id) => { const box = document.createElement('div'), h = first.replaceAll('"/move"', '"/move?id=' + id + '"'); box.dataset.cuiWidget = 'record'; box.innerHTML = window.__gofastr._html?.(h) ?? h; document.body.append(box); return box; }; window.box = put(1)`),
 		poll(`!!el('a')?.style.left`), step("a", "ArrowDown"), step("b", "ArrowDown"), poll(`gates.length === 1`),
 		do(`box.remove(); put(2)`), poll(`!!el('a')?.style.left`), poll(frames), do(`gates[0]()`), poll(`gates.length === 2`), do(`gates[1]()`), poll(`answers === 2`)).logEq("1 a to 40 60, 1 b to 400 60")
 }
 
 func TestARefusedWireIsNotJoined(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t).do(do(`window.__gofastr.fetch = async () => refusal(); el('b', '[data-fui-board-out]').click(); el('stuck', '[data-fui-board-in]').click()`), poll(`!!document.querySelector('[data-fui-board-send]')`), poll(idle), poll(frames))
 	if strings.Contains(p.ask(`said()`), "Third") {
 		t.Error("said Third after refusal")
@@ -1234,6 +1292,7 @@ func TestARefusedWireIsNotJoined(t *testing.T) {
 }
 
 func TestAnAnswerThatBreaksOff(t *testing.T) {
+	chromedptest.Parallel(t)
 	openBoard(t).do(do(`hold(); window.cut = () => new Response(new ReadableStream({ start: (it) => { it.enqueue(new Uint8Array(9)); it.error(new Error('cut')); } }), { headers: { 'Content-Type': 'text/html' } }); el('b', '[data-fui-board-out]').click(); el('stuck', '[data-fui-board-in]').click()`),
 		step("b", "ArrowDown"), step("a", "ArrowDown"), poll(`gates.length === 1`), do(`gates[0](cut())`), poll(`gates.length === 2`), poll(frames)).eq(`[said().includes('Third'), at('b')]`, "false,400 60").
 		do(do(`gates[1](cut())`), poll(`gates.length === 3`), poll(frames)).eq(`[at('b'), at('a')]`, "400 40,40 60").
@@ -1244,6 +1303,7 @@ func TestAnAnswerThatBreaksOff(t *testing.T) {
 }
 
 func TestAPageThatWasLeftIsLetGo(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t).do(do(`window.left = []`))
 	for _, id := range []string{"1", "2", "3"} {
 		p.visitRecord(id).do(step("a", "ArrowDown"), poll(`document.querySelectorAll('[data-fui-board-send]').length === 1 && `+idle), do(`left.push(new WeakRef(document.querySelector('canvas')))`))
@@ -1256,6 +1316,7 @@ func TestAPageThatWasLeftIsLetGo(t *testing.T) {
 }
 
 func TestAnUpdateRightAfterAKey(t *testing.T) {
+	chromedptest.Parallel(t)
 	p := openBoard(t).do(do(`for (let i = 0; i < 3; i++) document.querySelector('#board-zoom-in').click(); view().scrollTo(0, 0)`), poll(frames),
 		do(`el('stuck', '`+grip+`').focus({ preventScroll: true }); type('keydown', 'ArrowDown', { shiftKey: true }); window.was = sizes(); swap()`), poll(frames))
 	if got := p.ask(`[sizes() === was, was !== '0 0', sizes(), was]`); !strings.HasPrefix(got, "true,true") {
@@ -1264,6 +1325,7 @@ func TestAnUpdateRightAfterAKey(t *testing.T) {
 }
 
 func TestAnAnswerToABoardThatIsAway(t *testing.T) {
+	chromedptest.Parallel(t)
 	const place = `zoom() + ' ' + sizes()`
 	p := openBoard(t).do(do(`for (let i = 0; i < 3; i++) document.querySelector('#board-zoom-in').click(); hold()`), step("a", "ArrowDown"), poll(`gates.length === 1`), poll(frames))
 	before := p.ask(place)
@@ -1271,10 +1333,12 @@ func TestAnAnswerToABoardThatIsAway(t *testing.T) {
 }
 
 func TestAClickBeforeTheBoardIsReady(t *testing.T) {
+	chromedptest.Parallel(t)
 	openBoard(t).do(do(`swap(); el('b').click(); el('b', '[data-fui-board-out]').click()`), poll(frames)).eq(`document.querySelector('#board').classList.contains('is-joining')`, "false")
 }
 
 func TestAControlBesideTheBoardKeepsTheFocus(t *testing.T) {
+	chromedptest.Parallel(t)
 	openBoard(t).do(do(`window.two = [1, 2].map(() => { const el = document.createElement('button'); el.setAttribute('aria-controls', 'both'); document.body.append(el); return el; }); two[1].focus(); swap()`), poll(frames)).eq(`two.indexOf(document.activeElement)`, "1").
 		do(do(`window.beside = () => swap((h) => '<button id="run">Run</button><button>Stop</button><button aria-controls="list">Menu</button>' + h); beside()`), poll(`!!el('b')?.style.left`), do(`document.querySelector('#run').focus()`), do(`beside()`), poll(frames)).eq(`document.activeElement.id`, "run").
 		do(do(`document.querySelector('[aria-controls=list]').focus(); beside()`), poll(frames)).eq(`document.activeElement.textContent`, "Menu").
