@@ -29,7 +29,7 @@ func (a pyAdapter) TestNames(rel string, src []byte) []string {
 	if !a.IsTestFile(rel) {
 		return nil
 	}
-	lines := splitLines(src)
+	lines := splitLines(scanPythonText(src, true))
 	skipped := map[string]bool{}
 	var out []string
 	for _, span := range a.FuncSpans(rel, src) {
@@ -52,10 +52,19 @@ var rePySkip = regexp.MustCompile(`^@(?:pytest\.mark\.|unittest\.)?skip\s*(?:\(|
 
 // pySkipDecorated reports an unconditional skip among the decorators above
 // the declaration at the 1-based line start. skipif and skipIf run sometimes.
+// lines has its strings and comments blanked, so a bracket in one does not
+// count. A decorator may span lines: reading upward, a line belongs to the
+// one above it until the brackets it closes are opened.
 func pySkipDecorated(lines []string, start int) bool {
-	for i := start - 2; i >= 0; i-- {
+	open := 0
+	for i := min(start-2, len(lines)-1); i >= 0; i-- {
 		line := strings.TrimSpace(lines[i])
-		if !strings.HasPrefix(line, "@") {
+		open += strings.Count(line, ")") + strings.Count(line, "]") + strings.Count(line, "}")
+		open -= strings.Count(line, "(") + strings.Count(line, "[") + strings.Count(line, "{")
+		if open > 0 || line == "" {
+			continue
+		}
+		if open < 0 || !strings.HasPrefix(line, "@") {
 			return false
 		}
 		if rePySkip.MatchString(line) {
