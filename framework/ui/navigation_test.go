@@ -32,6 +32,7 @@ import (
 )
 
 func TestAnchoredRailRendersThroughHeadlessRail(t *testing.T) {
+	t.Parallel()
 	h := string(AnchoredRail(AnchoredRailConfig{
 		Label:           "On this page",
 		Items:           []RailItem{{Anchor: "overview", Text: "Overview", Eyebrow: "01", Count: 9}},
@@ -42,12 +43,14 @@ func TestAnchoredRailRendersThroughHeadlessRail(t *testing.T) {
 }
 
 func TestAnchoredRailStaticWithoutObserver(t *testing.T) {
+	t.Parallel()
 	h := string(AnchoredRail(AnchoredRailConfig{Label: "Sections", Items: []RailItem{{Text: "A", Anchor: "a"}}}))
 	mustNotContainS(t, h, "data-hui-rail-observe")
 	mustContainS(t, h, `href="#a"`)
 }
 
 func TestAnchoredRailExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := string(AnchoredRail(AnchoredRailConfig{
 		Label:      "Sections",
 		Items:      []RailItem{{Text: "A", Anchor: "a"}},
@@ -59,6 +62,7 @@ func TestAnchoredRailExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestAnchoredRailPhoneSheet(t *testing.T) {
+	t.Parallel()
 	items := []RailItem{{Anchor: "a", Text: "A"}}
 	plain := string(AnchoredRail(AnchoredRailConfig{Label: "By intent", Items: items}))
 	mustNotContainS(t, plain, "cui-phone-sheet")
@@ -71,11 +75,13 @@ func TestAnchoredRailPhoneSheet(t *testing.T) {
 }
 
 func TestAnchoredRailCSSFlexFocusCoarseTouchAndHoverGuard(t *testing.T) {
+	t.Parallel()
 	css := anchoredRailCSS(style.Theme{})
 	mustContainS(t, css, "display: flex;", "align-items: baseline;", "margin-inline-start: auto;", "a:focus-visible", "@media (hover: hover)", "@media (pointer: coarse)", "min-block-size: var(--spacing-touch-target, 44px);")
 }
 
 func TestBackToTopTargetDocs(t *testing.T) {
+	t.Parallel()
 	source, err := parser.ParseFile(token.NewFileSet(), "backtotop.go", nil, parser.ParseComments)
 	mustNoErr(t, err)
 	var comment string
@@ -96,6 +102,7 @@ func TestBackToTopTargetDocs(t *testing.T) {
 }
 
 func TestBackToTopEncodesUnsafeTargetInHref(t *testing.T) {
+	t.Parallel()
 	for target, href := range map[string]string{`a\b`: `#a%5Cb`, "x%0ay": `#x%250ay`, "q`<t>": "#q%60%3Ct%3E"} {
 		body := string(BackToTop(BackToTopConfig{ScrollTarget: target}))
 		mustContainS(t, body, `href="`+href+`"`, `data-hui-back-to-top-target="`+stdhtml.EscapeString(target)+`"`)
@@ -103,21 +110,25 @@ func TestBackToTopEncodesUnsafeTargetInHref(t *testing.T) {
 }
 
 func TestBackToTopExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := BackToTop(BackToTopConfig{ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
 }
 
 func TestBackToTopDefaultsToBottomRight(t *testing.T) {
+	t.Parallel()
 	mustContain(t, BackToTop(BackToTopConfig{}), "fui-back-to-top--br")
 }
 
 func TestBackToTopCSSCoarseTouchAndHoverGuard(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&backToTopStyle)
 	mustContainS(t, css, "@media (hover: hover)", "@media (pointer: coarse)", "min-width: var(--spacing-touch-target, 44px);", "min-height: var(--spacing-touch-target, 44px);", "var(--ui-sticky-top, var(--fui-safe-block-start, 0px))", "@media (scripting: none)", "var(--ui-back-to-top-bg,", "var(--ui-back-to-top-fg,", "var(--ui-back-to-top-radius,", "var(--ui-back-to-top-offset,", ".fui-back-to-top--bc", ".fui-back-to-top--labelled")
 }
 
 func TestBackToTopBottomCenterShowLabelAndCustomIcon(t *testing.T) {
+	t.Parallel()
 	customSVG := render.Raw(`<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 4l6 8h-4v8h-4v-8H6z"/></svg>`)
 	out := string(BackToTop(BackToTopConfig{Position: BackToTopBottomCenter, ShowLabel: true, Label: "Top", Icon: customSVG}))
 	mustContainS(t, out, "fui-back-to-top--bc", "fui-back-to-top--labelled", `class="fui-back-to-top__label"`, ">Top<", `d="M12 4l6 8h-4v8h-4v-8H6z"`)
@@ -125,6 +136,7 @@ func TestBackToTopBottomCenterShowLabelAndCustomIcon(t *testing.T) {
 }
 
 func TestBreadcrumbsSeparatorsAreGeneratedContent(t *testing.T) {
+	t.Parallel()
 	h := string(Breadcrumbs(BreadcrumbsConfig{}, Crumb{Text: "Home", Href: "/"}, Crumb{Text: "Docs", Href: "/docs/"}, Crumb{Text: "Here"}))
 	mustNotContainS(t, h, ">/<", "fui-breadcrumbs__sep")
 	css := sheetCSS(&breadcrumbsStyle)
@@ -133,6 +145,7 @@ func TestBreadcrumbsSeparatorsAreGeneratedContent(t *testing.T) {
 }
 
 func TestPaletteFieldTriggerDraws(t *testing.T) {
+	t.Parallel()
 	trigger, _ := CommandPalette(CommandPaletteConfig{
 		Name: "admin-palette", RPCPath: "/admin/_palette", FallbackHref: "/admin/search",
 		Trigger: PaletteTriggerField, TriggerText: "Search or jump to…",
@@ -143,27 +156,32 @@ func TestPaletteFieldTriggerDraws(t *testing.T) {
 }
 
 func TestPaletteDefaultTriggerHidden(t *testing.T) {
+	t.Parallel()
 	trigger, _ := CommandPalette(CommandPaletteConfig{RPCPath: "/x", FallbackHref: "/docs"})
 	mustContain(t, trigger, `class="fui-visually-hidden"`)
 }
 
 func TestPaletteUnknownTriggerPanics(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { CommandPalette(CommandPaletteConfig{RPCPath: "/x", FallbackHref: "/docs", Trigger: "pill"}) })
 }
 
 func TestShortcutGlyphs(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{"Meta+K": "⌘K", "Shift+Meta+p": "⇧⌘P", "Ctrl+K": "Ctrl K"} {
 		mustEq(t, shortcutGlyphs(in), want)
 	}
 }
 
 func TestPaletteResultsRows(t *testing.T) {
+	t.Parallel()
 	h := string(PaletteResults(context.Background(), "admin-palette", []PaletteCommand{{Label: "<b>Ada</b>", Href: "/admin/entities/customers/1", Meta: "Customer"}, {Label: "Evil", Href: "javascript:alert(1)"}}, ""))
 	mustContainS(t, h, `<li role="none"><a class="fui-cmd-palette__option"`, `href="/admin/entities/customers/1" id="admin-palette-input-listbox-res-0" role="option" tabindex="-1"`, `id="admin-palette-input-listbox-res-1"`, `data-cui-push-state="/admin/entities/customers/1"`, "&lt;b&gt;Ada&lt;/b&gt;", "Customer")
 	mustNotContainS(t, h, "javascript:", "<b>")
 }
 
 func TestPaletteResultsEmptyRow(t *testing.T) {
+	t.Parallel()
 	h := string(PaletteResults(context.Background(), "", nil, "Nothing here"))
 	if !strings.Contains(h, `aria-disabled="true"`) || !strings.Contains(h, "Nothing here") {
 		t.Fatalf("empty results = %s", h)
@@ -177,11 +195,13 @@ func TestPaletteResultsEmptyRow(t *testing.T) {
 }
 
 func TestPaletteSheetStylesOptions(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&commandPaletteStyle)
 	mustContainS(t, css, ".fui-cmd-palette__option {", ".fui-cmd-palette__option.is-active", ".fui-cmd-palette__option[hidden]")
 }
 
 func TestCommandPaletteTrigger(t *testing.T) {
+	t.Parallel()
 	trigger, _ := CommandPalette(CommandPaletteConfig{RPCPath: "/commands/search", FallbackHref: "/search"})
 	out := string(trigger)
 	wants := []string{`data-cui-open="command-palette"`, `data-hui-shortcut-click="Meta+K"`, `aria-label="Open command palette"`, `class="fui-visually-hidden"`}
@@ -191,11 +211,13 @@ func TestCommandPaletteTrigger(t *testing.T) {
 }
 
 func TestCommandPaletteCustomShortcut(t *testing.T) {
+	t.Parallel()
 	trigger, _ := CommandPalette(CommandPaletteConfig{RPCPath: "/cmds", Shortcut: "Ctrl+/", FallbackHref: "/search"})
 	mustContain(t, trigger, `data-hui-shortcut-click="Ctrl+/"`)
 }
 
 func TestCommandPaletteSlotRendersCombobox(t *testing.T) {
+	t.Parallel()
 	_, b := CommandPalette(CommandPaletteConfig{Name: "cp", RPCPath: "/commands/search", Placeholder: "Search…", DebounceMs: 100, FallbackHref: "/search"})
 	d := b.Definition()
 	mustTrue(t, d.Role == "dialog", "expected Role=dialog, got %q", d.Role)
@@ -213,6 +235,7 @@ func TestCommandPaletteSlotRendersCombobox(t *testing.T) {
 }
 
 func TestCommandPalettePanicsWithoutRPC(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r, _ := recover().(string); !strings.Contains(r, "requires RPCPath or Commands") {
 			t.Errorf("panic %q, want the missing RPCPath or Commands named", r)
@@ -222,6 +245,7 @@ func TestCommandPalettePanicsWithoutRPC(t *testing.T) {
 }
 
 func TestCommandPaletteExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	_, b := CommandPalette(CommandPaletteConfig{RPCPath: "/search", ExtraAttrs: map[string]string{"data-test": "hook"}, FallbackHref: "/search"})
 	h := b.Definition().Slots[0].Component.Render()
 	root := string(h)[:strings.Index(string(h), ">")+1]
@@ -229,6 +253,7 @@ func TestCommandPaletteExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestCommandPaletteSlotRootIsBare(t *testing.T) {
+	t.Parallel()
 	_, b := CommandPalette(CommandPaletteConfig{RPCPath: "/search", FallbackHref: "/search"})
 	h := string(b.Definition().Slots[0].Component.Render())
 	root := h[:strings.Index(h, ">")+1]
@@ -236,6 +261,7 @@ func TestCommandPaletteSlotRootIsBare(t *testing.T) {
 }
 
 func TestCommandPaletteCloseControl(t *testing.T) {
+	t.Parallel()
 	_, b := CommandPalette(CommandPaletteConfig{Name: "cp", RPCPath: "/commands/search", FallbackHref: "/search"})
 	h := string(b.Definition().Slots[0].Component.Render())
 	mustContainS(t, h, `data-cui-action="close"`, `aria-label="Close"`, `class="fui-cmd-palette__close"`, `type="button"`, `class="fui-icon fui-cmd-palette__close-icon"`)
@@ -253,6 +279,7 @@ func TestCommandPaletteCloseControl(t *testing.T) {
 }
 
 func TestCommandPaletteFallbackHrefRefusals(t *testing.T) {
+	t.Parallel()
 	for name, href := range map[string]string{
 		"#": "#", "backslash after the leading slash": `/\evil.example`, "backslash anywhere": `/x\evil.example`,
 		"cross-origin": "//evil.example/x",
@@ -268,12 +295,14 @@ func TestCommandPaletteFallbackHrefRefusals(t *testing.T) {
 }
 
 func TestCommandPaletteCSSPadsTheInputRow(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&commandPaletteStyle)
 	mustContainS(t, css, "[data-cui-comp=\"ui-cmd-palette\"] .fui-cmd-palette__combobox:has(> .fui-cmd-palette__input) {", "padding: var(--spacing-md, 8px);", "[data-cui-comp=\"ui-cmd-palette\"] .fui-cmd-palette__input {", "min-block-size: var(--spacing-touch-target, 44px);")
 	mustNotContainS(t, css, ".combobox__")
 }
 
 func TestCommandPaletteSearchMarksListbox(t *testing.T) {
+	t.Parallel()
 	cmds := []PaletteCommand{{Label: "Docs", Href: "/docs"}}
 	_, b := CommandPalette(CommandPaletteConfig{Commands: cmds, Search: true, FallbackHref: "/docs"})
 	h := string(b.Definition().Slots[0].Component.Render())
@@ -287,10 +316,12 @@ func TestCommandPaletteSearchMarksListbox(t *testing.T) {
 }
 
 func TestCommandPaletteSearchNeedsCommands(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { CommandPalette(CommandPaletteConfig{RPCPath: "/s", Search: true, FallbackHref: "/s"}) })
 }
 
 func TestCommandPaletteSearchPageMarks(t *testing.T) {
+	t.Parallel()
 	cmds := []PaletteCommand{{Label: "Docs", Href: "/docs"}}
 	_, b := CommandPalette(CommandPaletteConfig{Commands: cmds, Search: true, SearchPage: "/search", FallbackHref: "/search"})
 	h := string(b.Definition().Slots[0].Component.Render())
@@ -300,6 +331,7 @@ func TestCommandPaletteSearchPageMarks(t *testing.T) {
 }
 
 func TestCommandPaletteSearchPageRefused(t *testing.T) {
+	t.Parallel()
 	cmds := []PaletteCommand{{Label: "Docs", Href: "/docs"}}
 	for _, c := range []struct {
 		search bool
@@ -315,12 +347,14 @@ func TestCommandPaletteSearchPageRefused(t *testing.T) {
 }
 
 func TestCommandPaletteSearchRefusesRPCPath(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() {
 		CommandPalette(CommandPaletteConfig{Commands: []PaletteCommand{{Label: "Docs", Href: "/docs"}}, Search: true, RPCPath: "/api/search", FallbackHref: "/docs"})
 	})
 }
 
 func TestCommandPaletteEmptyHTMLFallback(t *testing.T) {
+	t.Parallel()
 	emptyRow := `<li role="option" aria-disabled="true" class="fui-cmd-palette__option">Type to search…</li>`
 	_, b := CommandPalette(CommandPaletteConfig{RPCPath: "/api/search", FallbackHref: "/search", EmptyHTML: emptyRow})
 	h := string(b.Definition().Slots[0].Component.Render())
@@ -332,6 +366,7 @@ func TestCommandPaletteEmptyHTMLFallback(t *testing.T) {
 }
 
 func TestCommandPaletteFuncCommandsWithRPCPath(t *testing.T) {
+	t.Parallel()
 	type userKey struct{}
 	b := CommandPaletteFunc(func(ctx context.Context) CommandPaletteConfig {
 		who, _ := ctx.Value(userKey{}).(string)
@@ -347,6 +382,7 @@ func TestCommandPaletteFuncCommandsWithRPCPath(t *testing.T) {
 var stepTagRe = regexp.MustCompile(`<(?:a|button)[^>]*aria-label="(?:Previous|Next) record"[^>]*>`)
 
 func TestDrawerBarSteps(t *testing.T) {
+	t.Parallel()
 	both := string(DrawerBar(DrawerBarConfig{Path: "/r/2", Prev: "/r/1", Next: "/r/3", CopyURL: "http://x/r/2"}))
 	tags := stepTagRe.FindAllString(both, -1)
 	fatalIf(t, len(tags) != 2, "want two step controls, got %d:\n%s", len(tags), both)
@@ -364,28 +400,33 @@ func TestDrawerBarSteps(t *testing.T) {
 }
 
 func TestDrawerBarOpenPageUsesExternalLinkIcon(t *testing.T) {
+	t.Parallel()
 	mustContain(t, DrawerBar(DrawerBarConfig{Path: "/r/1", PageURL: "/r/1"}), `data-cui-intercept-page=""`, `M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6`)
 }
 
 func TestDropdownIsADismissablePopup(t *testing.T) {
+	t.Parallel()
 	out := string(Dropdown(DropdownConfig{ID: "f", Label: "Filters", Icon: "filter", Count: 2, Align: DropdownEnd, Content: render.HTML(`<input name="q" aria-label="q">`)}))
 	mustContainS(t, out, `data-cui-comp="ui-dropdown"`, `data-hui-disclosure-dismiss`, `fui-dropmenu fui-dropmenu--end`, `<span class="fui-dropmenu__label" data-cui-internal="">Filters</span>`, `<span class="fui-dropmenu__count" data-cui-internal="">2</span>`, `<input name="q" aria-label="q">`, `<svg`)
 	mustNotContainS(t, out, " open")
 }
 
 func TestDropdownDefaults(t *testing.T) {
+	t.Parallel()
 	out := string(Dropdown(DropdownConfig{Label: "Save view", Content: render.Text("x")}))
 	mustNotContainS(t, out, "fui-dropmenu__count")
 	mustContainS(t, out, "fui-dropmenu--start")
 }
 
 func TestDropdownOwnsOpenAndClass(t *testing.T) {
+	t.Parallel()
 	out := string(Dropdown(DropdownConfig{Label: "x", Content: render.Text("y"), Class: "mine", ExtraAttrs: html.Attrs{"open": "", "class": "theirs", "data-test": "d"}}))
 	mustNotContainS(t, out, "theirs", " open")
 	mustContainS(t, out, "fui-dropmenu--start mine", `data-test="d"`)
 }
 
 func TestDropdownRefusals(t *testing.T) {
+	t.Parallel()
 	for name, cfg := range map[string]DropdownConfig{
 		"no label":     {Content: render.Text("x")},
 		"no content":   {Label: "x"},
@@ -399,17 +440,20 @@ func TestDropdownRefusals(t *testing.T) {
 }
 
 func TestDropdownCSSFloatsInsideTheViewport(t *testing.T) {
+	t.Parallel()
 	css := dropdownStyle.Entry().CSSFor(style.DefaultTheme())
 	mustContainS(t, css, "position: absolute", "z-index: var(--z-dropdown, 100)", "calc(100vi - var(--spacing-2xl, 32px))", "prefers-reduced-motion", "@media (hover: hover)", "block-size: max-content", ".fui-dropmenu__panel[popover]::backdrop")
 }
 
 func TestListToolbarIconsRegistered(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"filter", "columns", "bookmark", "arrow-up", "arrow-down", "chevrons-up-down", "download"} {
 		mustTrue(t, IconRegistered(name), "icon %q is not registered", name)
 	}
 }
 
 func TestGlobalSearchRequiresAllCoreFields(t *testing.T) {
+	t.Parallel()
 	cases := []GlobalSearchConfig{
 		{Name: "q", Label: "Search", RPCPath: "/s", SignalName: "search", NoScriptAction: "/search"}, // no ID
 		{ID: "s", Label: "Search", RPCPath: "/s", SignalName: "search", NoScriptAction: "/search"},   // no Name
@@ -426,6 +470,7 @@ func TestGlobalSearchRequiresAllCoreFields(t *testing.T) {
 }
 
 func TestGlobalSearchEmitsCombobox(t *testing.T) {
+	t.Parallel()
 	h := string(GlobalSearch(GlobalSearchConfig{
 		ID: "global-search", Name: "q",
 		Label: "Search the site", RPCPath: "/api/search",
@@ -435,24 +480,29 @@ func TestGlobalSearchEmitsCombobox(t *testing.T) {
 }
 
 func TestGlobalSearchShortcutDefaultsToSlash(t *testing.T) {
+	t.Parallel()
 	h := string(GlobalSearch(GlobalSearchConfig{ID: "s", Name: "q", Label: "Search", RPCPath: "/s", SignalName: "x", NoScriptAction: "/s"}))
 	mustContainS(t, h, `data-hui-shortcut-focus="/"`, `data-hui-shortcut-target="#s"`)
 }
 
 func TestGlobalSearchShortcutDisabled(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, GlobalSearch(GlobalSearchConfig{ID: "s", Name: "q", Label: "Search", RPCPath: "/s", SignalName: "x", NoScriptAction: "/s", Shortcut: " "}), "data-hui-shortcut-focus")
 }
 
 func TestGlobalSearchShortcutChordCustom(t *testing.T) {
+	t.Parallel()
 	h := string(GlobalSearch(GlobalSearchConfig{ID: "s", Name: "q", Label: "Search", RPCPath: "/s", SignalName: "x", NoScriptAction: "/s", Shortcut: "k"}))
 	mustContainS(t, h, `data-hui-shortcut-focus="k"`)
 }
 
 func TestGlobalSearchStickyClass(t *testing.T) {
+	t.Parallel()
 	mustContain(t, GlobalSearch(GlobalSearchConfig{ID: "s", Name: "q", Label: "Search", RPCPath: "/s", SignalName: "x", NoScriptAction: "/s", Sticky: true}), "fui-global-search--sticky")
 }
 
 func TestGlobalSearchExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := GlobalSearch(GlobalSearchConfig{
 		ID: "s", Name: "q", Label: "Search", RPCPath: "/s", SignalName: "sig", NoScriptAction: "/s",
 		ExtraAttrs: map[string]string{"data-test": "hook"},
@@ -462,6 +512,7 @@ func TestGlobalSearchExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestGlobalSearchRowsFollowsIDAndClasses(t *testing.T) {
+	t.Parallel()
 	cfg := GlobalSearchConfig{ID: "catalog-lookup", Name: "q", Label: "Search", RPCPath: "/s", SignalName: "sig", NoScriptAction: "/search"}
 	opts := []ComboboxOption{{Label: "DatePicker", Meta: "Dates", Href: "/components/datepicker"}, {Label: "No results", Disabled: true}}
 	got := string(cfg.Rows(opts))
@@ -470,6 +521,7 @@ func TestGlobalSearchRowsFollowsIDAndClasses(t *testing.T) {
 }
 
 func TestGlobalSearchRowsRequiresID(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { GlobalSearchRows("", nil) })
 }
 
@@ -481,15 +533,18 @@ func languageMenuCtx(tag, target string) context.Context {
 }
 
 func TestLanguageMenuLinksThisPage(t *testing.T) {
+	t.Parallel()
 	out := string(LanguageMenu(LanguageMenuConfig{Ctx: languageMenuCtx("es", "/pricing?plan=pro")}))
 	mustContainS(t, out, `href="/pricing?plan=pro"`, `href="/es/pricing?plan=pro"`, `href="/fr/pricing?plan=pro"`, `hreflang="en"`, `hreflang="es"`, `hreflang="fr"`, `rel="alternate"`, ">English<", ">Español<", ">Français<")
 }
 
 func TestLanguageMenuKeepsEscapedPath(t *testing.T) {
+	t.Parallel()
 	mustContain(t, LanguageMenu(LanguageMenuConfig{Ctx: languageMenuCtx("es", "/docs/a%3Fb?x=1")}), `href="/fr/docs/a%3Fb?x=1"`)
 }
 
 func TestLanguageMenuChecksCurrent(t *testing.T) {
+	t.Parallel()
 	out := string(LanguageMenu(LanguageMenuConfig{Ctx: languageMenuCtx("es", "/about")}))
 	at := strings.Index(out, `href="/es/about"`)
 	row := out[strings.LastIndex(out[:at], "<a "):]
@@ -501,6 +556,7 @@ func TestLanguageMenuChecksCurrent(t *testing.T) {
 }
 
 func TestLanguageMenuTriggerNamesBoth(t *testing.T) {
+	t.Parallel()
 	out := string(LanguageMenu(LanguageMenuConfig{Ctx: languageMenuCtx("fr", "/")}))
 	summary := out[strings.Index(out, "<summary"):strings.Index(out, "</summary>")]
 	mustContainS(t, summary, ">Language<", `lang="fr"`, ">Français<")
@@ -508,6 +564,7 @@ func TestLanguageMenuTriggerNamesBoth(t *testing.T) {
 }
 
 func TestLanguageMenuStripsUnroutedPrefix(t *testing.T) {
+	t.Parallel()
 	out := string(LanguageMenu(LanguageMenuConfig{Ctx: languageMenuCtx("es", "/es/about")}))
 	if !strings.Contains(out, `href="/fr/about"`) || strings.Contains(out, "/es/es/") {
 		t.Fatalf("prefix kept:\n%s", out)
@@ -515,11 +572,13 @@ func TestLanguageMenuStripsUnroutedPrefix(t *testing.T) {
 }
 
 func TestLanguageMenuNamesOverride(t *testing.T) {
+	t.Parallel()
 	out := string(LanguageMenu(LanguageMenuConfig{Ctx: languageMenuCtx("en", "/"), Names: map[string]string{"es": "Castellano"}}))
 	fatalIf(t, !strings.Contains(out, ">Castellano<") || strings.Contains(out, ">Español<"), "Names not applied:\n%s", out)
 }
 
 func TestLanguageMenuEmptyWithoutPrefixes(t *testing.T) {
+	t.Parallel()
 	ctx := app.WithRequest(context.Background(), httptest.NewRequest("GET", "/", nil))
 	if out := LanguageMenu(LanguageMenuConfig{Ctx: ctx}); out != "" {
 		t.Fatalf("want nothing without path locales, got %s", out)
@@ -530,32 +589,39 @@ func TestLanguageMenuEmptyWithoutPrefixes(t *testing.T) {
 }
 
 func TestLinkRequiresHref(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { Link(LinkConfig{Text: "Go"}) })
 }
 
 func TestLinkRequiresText(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { Link(LinkConfig{Href: "/"}) })
 }
 
 func TestLinkInlineEmitsBaseClassOnly(t *testing.T) {
+	t.Parallel()
 	h := string(Link(LinkConfig{Href: "/x", Text: "Edit"}))
 	mustContainS(t, h, `class="fui-link"`)
 	mustNotContainS(t, h, `class="fui-link fui-link--action"`, `class="fui-link fui-link--muted"`)
 }
 
 func TestLinkActionEmitsActionModifier(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Link(LinkConfig{Href: "/x", Text: "Edit", Variant: LinkAction}), `class="fui-link fui-link--action"`)
 }
 
 func TestLinkMutedEmitsMutedModifier(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Link(LinkConfig{Href: "/x", Text: "Edit", Variant: LinkMuted}), `class="fui-link fui-link--muted"`)
 }
 
 func TestLinkTitleEmitsTitleModifier(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Link(LinkConfig{Href: "/x", Text: "INV-1", Variant: LinkTitle}), `class="fui-link fui-link--title"`)
 }
 
 func TestLinkRejectsUnknownVariant(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		fatalIf(t, r == nil, "Link with unknown Variant should panic")
@@ -566,20 +632,24 @@ func TestLinkRejectsUnknownVariant(t *testing.T) {
 }
 
 func TestLinkEmitsAnchorAndHref(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Link(LinkConfig{Href: "/customers/42", Text: "Edit"}), `<a `, `href="/customers/42"`, ">Edit<")
 }
 
 func TestLinkActionEmitsCompMarker(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Link(LinkConfig{Href: "/x", Text: "y", Variant: LinkAction}), `data-cui-comp="ui-link"`)
 }
 
 func TestLinkExtraAttrsCarriesWiring(t *testing.T) {
+	t.Parallel()
 	h := Link(LinkConfig{Href: "/m/mod/act", Text: "Act", ExtraAttrs: map[string]string{"data-cui-rpc": "/m/mod/act"}})
 	root := rootOpeningTag(t, string(h))
 	mustContainS(t, root, `data-cui-rpc="/m/mod/act"`)
 }
 
 func TestLinkExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := Link(LinkConfig{Href: "/real", Text: "Edit", ExtraAttrs: map[string]string{"data-test": "hook", "href": "javascript:alert(1)", "Class": "evil", "onclick": "evil()"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`, `href="/real"`)
@@ -587,6 +657,7 @@ func TestLinkExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestLinkExternalSetsBlankAndNoopenerAndOwnsTargetRel(t *testing.T) {
+	t.Parallel()
 	h := string(Link(LinkConfig{
 		Href: "https://pkg.go.dev/github.com/DonaldMurillo/gofastr/framework/ui", Text: "Package docs", External: true,
 		ExtraAttrs: map[string]string{"target": "_self", "rel": "opener"},
@@ -597,11 +668,13 @@ func TestLinkExternalSetsBlankAndNoopenerAndOwnsTargetRel(t *testing.T) {
 }
 
 func TestMenuCSSHidesClosedPanel(t *testing.T) {
+	t.Parallel()
 	css := menuCSS(style.Theme{})
 	mustContainS(t, css, `details[data-cui-comp="ui-menu"]:not([open]) .fui-menu__panel { display: none; }`)
 }
 
 func TestMenuCSSPopoverFlexColumnAndMaxContentBlockSize(t *testing.T) {
+	t.Parallel()
 	css := flatCSS(menuCSS(style.Theme{}))
 	mustContainS(t, css, "display: flex; flex-direction: column;", "block-size: max-content;", "@media (hover: hover)")
 	if !strings.Contains(css, "@media "+style.BelowMD(style.Theme{})) || !strings.Contains(css, "details.fui-menu__sub > .fui-menu__panel { position: static;") {
@@ -611,12 +684,14 @@ func TestMenuCSSPopoverFlexColumnAndMaxContentBlockSize(t *testing.T) {
 }
 
 func TestMenuIconOnlyTrigger(t *testing.T) {
+	t.Parallel()
 	h := string(Menu(MenuConfig{Label: "Actions for INV-1", IconOnly: true, Items: []MenuItem{{Label: "Open", Href: "/i/1"}}}))
 	mustContainS(t, h, `fui-menu__trigger fui-menu__trigger--icon`, `<span class="fui-visually-hidden" data-cui-internal="">Actions for INV-1</span>`, `<circle cx="5" cy="12" r="1"`)
 	mustNotContainS(t, h, "▾")
 }
 
 func TestMenuDoAndCopyRows(t *testing.T) {
+	t.Parallel()
 	del := interactive.Delete("/api/notes/n1").
 		WithConfirm("Delete this note?").
 		OnSuccess(interactive.Navigate("/notes")).
@@ -627,16 +702,19 @@ func TestMenuDoAndCopyRows(t *testing.T) {
 }
 
 func TestMenuTriggerCSSHidesClosedPanel(t *testing.T) {
+	t.Parallel()
 	css := menuCSS(style.Theme{})
 	mustContainS(t, css, `[data-cui-comp="ui-menu"] > details[data-hui-menu]:not([open]) .fui-menu__panel { display: none; }`)
 }
 
 func TestMenuTriggerCSSWrapperIsBoxless(t *testing.T) {
+	t.Parallel()
 	css := menuCSS(style.Theme{})
 	mustContainS(t, css, `[data-cui-comp="ui-menu"] > [data-hui-menu-trigger] { display: contents; }`)
 }
 
 func TestPaginationClassMapKeepsTheSheetsNames(t *testing.T) {
+	t.Parallel()
 	h := string(Pagination(PaginationConfig{Page: 5, Pages: 12}))
 	mustContainS(t, h, `<div class="pagination" data-cui-internal="">`, `class="pagination-gap"`)
 	mustNotContainS(t, h, "<nav class=")
@@ -655,16 +733,19 @@ func TestPaginationLabelsResolveThroughI18n(t *testing.T) {
 }
 
 func TestPaginationExtrasAreSanitised(t *testing.T) {
+	t.Parallel()
 	h := string(Pagination(PaginationConfig{Page: 1, Pages: 2, ExtraAttrs: map[string]string{"data-cui-rpc": "/evil", "data-hui-page": "9", "id": "x", "data-testid": "pager"}}))
 	mustNotContainS(t, h, "/evil", `data-hui-page="9"`, `id="x"`)
 	mustContainS(t, h, `data-testid="pager"`)
 }
 
 func TestPaginationClassAppendsToTheList(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Pagination(PaginationConfig{Page: 1, Pages: 2, Class: "tight"}), `class="pagination tight"`)
 }
 
 func TestPaginationTypedPropsAndIslandPosture(t *testing.T) {
+	t.Parallel()
 	h := string(Pagination(PaginationConfig{Page: 3, Pages: 9, Path: "/apps", Query: url.Values{"q": {"x"}, "p": {"7"}}}))
 	mustNotContainS(t, h, "p=7")
 	mustContainS(t, h, `href="/apps?p=2&amp;q=x"`)
@@ -674,6 +755,7 @@ func TestPaginationTypedPropsAndIslandPosture(t *testing.T) {
 }
 
 func TestDataTableSharesItsIslandWithThePager(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{Island: headless.Island{Endpoint: "/island/rows", Signal: "rows"}, Pagination: &PaginationConfig{Pages: 2, Page: 1}}, []Column{{Key: "name", Header: "Name", Sortable: true}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("a")}}}))
 	mustContainS(t, h, `data-cui-rpc="/island/rows?p=2"`, `data-hui-table-signal="rows"`)
 }
@@ -713,6 +795,7 @@ func TestPaletteTriggerRequestLocale(t *testing.T) {
 }
 
 func TestPaletteTriggerKeepsOverrides(t *testing.T) {
+	t.Parallel()
 	ctx := frenchWords(map[i18n.Phrase]string{i18nui.CommandPalettePlaceholder: "Rechercher"})
 	cfg := CommandPaletteConfig{FallbackHref: "/search", RPCPath: "/commands", Trigger: PaletteTriggerField,
 		TriggerLabel: "Find & open", TriggerText: "Search my workspace", Placeholder: "Find a page", Shortcut: "Alt+P"}
@@ -723,24 +806,29 @@ func TestPaletteTriggerKeepsOverrides(t *testing.T) {
 }
 
 func TestProgressStepsRequiresAtLeastOneStep(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { ProgressSteps(ProgressStepsConfig{}) })
 }
 
 func TestProgressStepsRendersOLWithNav(t *testing.T) {
+	t.Parallel()
 	mustContain(t, ProgressSteps(ProgressStepsConfig{Steps: []ProgressStep{{Label: "A"}, {Label: "B"}}}), "<nav", "<ol", `aria-label="Progress"`)
 }
 
 func TestProgressStepsCurrentEmitsAriaCurrent(t *testing.T) {
+	t.Parallel()
 	h := string(ProgressSteps(ProgressStepsConfig{Steps: []ProgressStep{{Label: "Done", Status: ProgressStepComplete}, {Label: "Now", Status: ProgressStepCurrent}, {Label: "Later"}}}))
 	mustContainS(t, h, `aria-current="step"`, `data-state="current"`, `data-state="done"`)
 }
 
 func TestProgressStepsCompleteWithHrefIsLink(t *testing.T) {
+	t.Parallel()
 	h := string(ProgressSteps(ProgressStepsConfig{Steps: []ProgressStep{{Label: "Done", Status: ProgressStepComplete, Href: "/back"}, {Label: "Now", Status: ProgressStepCurrent}}}))
 	mustContainS(t, h, `href="/back"`)
 }
 
 func TestProgressStepsLinksCompleteAndNextStepOnly(t *testing.T) {
+	t.Parallel()
 	h := string(ProgressSteps(ProgressStepsConfig{
 		Steps: []ProgressStep{
 			{Label: "Done", Status: ProgressStepComplete, Href: "/back"},
@@ -755,16 +843,19 @@ func TestProgressStepsLinksCompleteAndNextStepOnly(t *testing.T) {
 }
 
 func TestProgressStepsVerticalOrientation(t *testing.T) {
+	t.Parallel()
 	mustContain(t, ProgressSteps(ProgressStepsConfig{Orientation: ProgressStepsVertical, Steps: []ProgressStep{{Label: "A"}}}), "fui-progress-steps--vertical")
 }
 
 func TestProgressStepsRejectsUnknownStatus(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() {
 		ProgressSteps(ProgressStepsConfig{Steps: []ProgressStep{{Label: "x", Status: ProgressStepStatus("bogus")}}})
 	})
 }
 
 func TestProgressStepsExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := string(ProgressSteps(ProgressStepsConfig{
 		Label: "Checkout", Class: "mine",
 		Steps:      []ProgressStep{{Label: "A"}},
@@ -776,6 +867,7 @@ func TestProgressStepsExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestProgressStepsVerticalConnectorGeometry(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&progressStepsStyle)
 	i := strings.Index(css, ".fui-progress-steps--vertical .fui-progress-steps__item:not(:last-child)::after")
 	fatalIf(t, i < 0, "the vertical connector rule is gone:\n%s", css)
@@ -785,6 +877,7 @@ func TestProgressStepsVerticalConnectorGeometry(t *testing.T) {
 }
 
 func TestProgressStepsUpcomingBeforeCurrentIsTodo(t *testing.T) {
+	t.Parallel()
 	h := string(ProgressSteps(ProgressStepsConfig{Steps: []ProgressStep{{Label: "Skipped"}, {Label: "Now", Status: ProgressStepCurrent}}}))
 	first := h[:strings.Index(h, "Now")]
 	if !strings.Contains(first, `data-state="todo"`) || strings.Contains(first, `data-state="done"`) || strings.Contains(first, "✓") {
@@ -793,6 +886,7 @@ func TestProgressStepsUpcomingBeforeCurrentIsTodo(t *testing.T) {
 }
 
 func TestSearchCountFollowsLocale(t *testing.T) {
+	t.Parallel()
 	fr := i18n.WithContext(context.Background(), i18n.Locale{Tag: "fr"})
 	cfg := searchFixture()
 	cfg.Ctx, cfg.Total = fr, 1234
@@ -816,12 +910,14 @@ func searchFixture() SearchResultsConfig {
 }
 
 func TestSearchResultsRendersLinks(t *testing.T) {
+	t.Parallel()
 	out := string(SearchResults(searchFixture()))
 	mustContainS(t, out, `<search class="fui-search__landmark" data-cui-comp="ui-search-input" data-cui-internal=""><form action="/search" class="fui-search__form" data-cui-internal="" method="GET">`, `value="form"`, `href="/docs/forms"`, `Forms &lt;b&gt;`, `href="/docs/forms#validation"`, `Build a <mark>form</mark>`, `1 result for “form”`, `data-search-page="/search"`, `data-search-page-query="form"`, `data-search-page-list`, `data-search-page-status`, `autocapitalize="none"`, `autocorrect="off"`, `spellcheck="false"`)
 	mustNotContainS(t, out, "data-search-page-pager")
 }
 
 func TestSearchResultsStatusWords(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		q     string
 		total int
@@ -842,12 +938,14 @@ func TestSearchResultsStatusWords(t *testing.T) {
 }
 
 func TestSearchResultsPaginates(t *testing.T) {
+	t.Parallel()
 	cfg := searchFixture()
 	cfg.Total, cfg.PerPage, cfg.Page = 45, 20, 2
 	mustContain(t, SearchResults(cfg), "data-search-page-pager", `href="/search?page=3&amp;q=form"`)
 }
 
 func TestSearchResultsHugeTotal(t *testing.T) {
+	t.Parallel()
 	cfg := searchFixture()
 	cfg.Total, cfg.PerPage, cfg.Page = math.MaxInt, 20, 2
 	if out := string(SearchResults(cfg)); !strings.Contains(out, "data-search-page-pager") {
@@ -856,6 +954,7 @@ func TestSearchResultsHugeTotal(t *testing.T) {
 }
 
 func TestSearchResultsCleansHrefs(t *testing.T) {
+	t.Parallel()
 	cfg := searchFixture()
 	cfg.Results[0].URL = "javascript:alert(1)"
 	cfg.Results[0].Sections[0].URL = "data:text/html,x"
@@ -863,6 +962,7 @@ func TestSearchResultsCleansHrefs(t *testing.T) {
 }
 
 func TestSearchResultsKeepsHooks(t *testing.T) {
+	t.Parallel()
 	cfg := searchFixture()
 	cfg.ExtraAttrs = map[string]string{"data-test": "x", "data-search-page-query": "evil", "DATA-SEARCH-PAGE": "/evil"}
 	out := string(SearchResults(cfg))
@@ -871,10 +971,12 @@ func TestSearchResultsKeepsHooks(t *testing.T) {
 }
 
 func TestSearchResultsRequiresAction(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { SearchResults(SearchResultsConfig{}) })
 }
 
 func TestShortcutTriggerRequestLocale(t *testing.T) {
+	t.Parallel()
 	french := frenchWords(map[i18n.Phrase]string{i18nui.ShortcutSheetTitle: "Raccourcis clavier"})
 	for _, visible := range []bool{false, true} {
 		cfg := ShortcutSheetConfig{Name: "keys", Shortcut: "Alt+H", FallbackHref: "/keys",
@@ -901,6 +1003,7 @@ func TestShortcutTriggerRequestLocale(t *testing.T) {
 }
 
 func TestShortcutTriggerKeepsCallerLabel(t *testing.T) {
+	t.Parallel()
 	cfg := ShortcutSheetConfig{FallbackHref: "/keys", TriggerLabel: "Help & keys", TriggerVisible: true, Items: []ShortcutItem{{Chord: "/", Label: "Search"}}}
 	ctx := frenchWords(map[i18n.Phrase]string{i18nui.ShortcutSheetTitle: "Raccourcis clavier"})
 	trigger := string(ShortcutSheetTrigger(ctx, cfg))
@@ -910,6 +1013,7 @@ func TestShortcutTriggerKeepsCallerLabel(t *testing.T) {
 }
 
 func TestShortcutHintModK(t *testing.T) {
+	t.Parallel()
 	out := string(ShortcutHint(ShortcutHintConfig{Chord: "Mod+K"}))
 	wants := []string{
 		`<kbd `, `fui-shortcut-hint__key--mod`, `fui-shortcut-hint__mod-mac`, `fui-shortcut-hint__mod-other`, `>⌘<`, `>Ctrl<`, `>K<`, `aria-hidden="true"`,
@@ -921,6 +1025,7 @@ func TestShortcutHintModK(t *testing.T) {
 }
 
 func TestShortcutHintSlashAndEsc(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{"/": `>/<`, "Esc": `>Esc<`, "Enter": `>↵<`, "Tab": `>Tab<`, "Up": `>↑<`}
 	for chord, want := range cases {
 		out := string(ShortcutHint(ShortcutHintConfig{Chord: chord}))
@@ -929,29 +1034,35 @@ func TestShortcutHintSlashAndEsc(t *testing.T) {
 }
 
 func TestShortcutHintShiftAlt(t *testing.T) {
+	t.Parallel()
 	mustContain(t, ShortcutHint(ShortcutHintConfig{Chord: "Mod+Shift+Alt+P"}), `>⇧<`, `fui-shortcut-hint__key--alt`, `>⌥<`, `>Alt<`, `>P<`, "Shortcut: Mod-Shift-Alt-P")
 }
 
 func TestShortcutHintCustomSRLabel(t *testing.T) {
+	t.Parallel()
 	mustContain(t, ShortcutHint(ShortcutHintConfig{Chord: "Mod+K", SROnlyLabel: "Open command palette"}), "Shortcut: Open command palette")
 }
 
 func TestShortcutHintPanicsOnEmptyChord(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { ShortcutHint(ShortcutHintConfig{}) })
 }
 
 func TestShortcutHintExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := ShortcutHint(ShortcutHintConfig{Chord: "Mod+K", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "ShortcutHint root")
 }
 
 func TestShortcutHintAlwaysShow(t *testing.T) {
+	t.Parallel()
 	out := string(ShortcutHint(ShortcutHintConfig{Chord: "Alt+R", AlwaysShow: true}))
 	mustContainS(t, out, `fui-shortcut-hint--always`)
 	mustContainS(t, sheetCSS(&shortcutHintStyle), `:not(.fui-shortcut-hint--always)`)
 }
 
 func TestShortcutSheet(t *testing.T) {
+	t.Parallel()
 	trigger, b := ShortcutSheet(ShortcutSheetConfig{
 		FallbackHref: "/admin/shortcuts",
 		Items:        []ShortcutItem{{Chord: "Mod+K", Label: "Open the command palette"}, {Chord: "/", Label: "Search the list"}},
@@ -1067,6 +1178,7 @@ func TestSidebarLabelledTriggerSizesToContentOutsideCompactShell(t *testing.T) {
 }
 
 func TestSidebarDrawerSlotGroupIdsUseDrawerPrefix(t *testing.T) {
+	t.Parallel()
 	cfg := SidebarConfig{
 		DrawerName: "workspace-nav", GroupMarkup: SidebarGroupButton,
 		Items: []SidebarItem{{Label: "G", Children: []SidebarItem{{Label: "C", Href: "/c"}}}},
@@ -1076,6 +1188,7 @@ func TestSidebarDrawerSlotGroupIdsUseDrawerPrefix(t *testing.T) {
 }
 
 func TestSidebarDrawerHeaderRenders(t *testing.T) {
+	t.Parallel()
 	r := &mountRecorder{}
 	def := MountSidebar(r, SidebarConfig{DrawerTitle: "Acme Tracker", Items: []SidebarItem{{Label: "Home", Href: "/"}}})
 	chrome := string(widget.RenderChrome(&def))
@@ -1086,6 +1199,7 @@ func TestSidebarDrawerHeaderRenders(t *testing.T) {
 }
 
 func TestSidebarDrawerCloseLabel(t *testing.T) {
+	t.Parallel()
 	r := &mountRecorder{}
 	def := MountSidebar(r, SidebarConfig{DrawerTitle: "Ayuda", DrawerCloseLabel: `Cerrar "navegación"`})
 	chrome := string(widget.RenderChrome(&def))
@@ -1103,6 +1217,7 @@ func TestSidebarDrawerCloseLabel(t *testing.T) {
 }
 
 func TestSidebarDrawerHeadFollowsCompact(t *testing.T) {
+	t.Parallel()
 	def := MountSidebarFunc(&mountRecorder{}, func(ctx context.Context) SidebarConfig {
 		on, _ := ctx.Value(sectionKey{}).(string)
 		return SidebarConfig{DrawerTitle: "Help", Compact: on == "compact"}
@@ -1117,6 +1232,7 @@ func TestSidebarDrawerHeadFollowsCompact(t *testing.T) {
 }
 
 func TestSidebarDrawerCloseRendersWithoutTitle(t *testing.T) {
+	t.Parallel()
 	r := &mountRecorder{}
 	def := MountSidebar(r, SidebarConfig{Items: []SidebarItem{{Label: "Home", Href: "/"}}})
 	chrome := string(widget.RenderChrome(&def))
@@ -1125,6 +1241,7 @@ func TestSidebarDrawerCloseRendersWithoutTitle(t *testing.T) {
 }
 
 func TestSidebarDrawerTitleBeatsTitle(t *testing.T) {
+	t.Parallel()
 	r := &mountRecorder{}
 	def := MountSidebar(r, SidebarConfig{Title: "Sections", DrawerTitle: "Acme"})
 	chrome := string(widget.RenderChrome(&def))
@@ -1145,6 +1262,7 @@ func (ctxPrepend) RenderCtx(ctx context.Context) render.HTML {
 }
 
 func TestSidebarPrependRendersWithRequestCtx(t *testing.T) {
+	t.Parallel()
 	cfg := SidebarConfig{DrawerName: "docs-nav", Prepend: ctxPrepend{}, Items: []SidebarItem{{Label: "Home", Href: "/"}}}
 	ctx := context.WithValue(context.Background(), sectionKey{}, "Batteries")
 	for name, out := range map[string]string{"drawer": string(sidebarDrawerSlot{cfg: cfg}.RenderCtx(ctx)), "inline": string(sidebarComponent{cfg: cfg}.RenderCtx(ctx))} {
@@ -1155,6 +1273,7 @@ func TestSidebarPrependRendersWithRequestCtx(t *testing.T) {
 }
 
 func TestSidebarNoItemsRendersEmpty(t *testing.T) {
+	t.Parallel()
 	cfg := SidebarConfig{Title: "Sections"}
 	for name, fn := range map[string]func() render.HTML{
 		"Sidebar.Render":    func() render.HTML { return Sidebar(cfg).Render() },
@@ -1184,6 +1303,7 @@ func footerFor(ctx context.Context) SidebarConfig {
 }
 
 func TestDrawerFooterResolvesPerRequest(t *testing.T) {
+	t.Parallel()
 	r := &mountRecorder{}
 	def := MountSidebarFunc(r, footerFor)
 	ctx := context.WithValue(context.Background(), userKey{}, "ada")
@@ -1194,6 +1314,7 @@ func TestDrawerFooterResolvesPerRequest(t *testing.T) {
 }
 
 func TestSidebarDrawerHasAccessibleName(t *testing.T) {
+	t.Parallel()
 	for _, cfg := range []SidebarConfig{{DrawerTitle: "Acme", Items: []SidebarItem{{Label: "Home", Href: "/"}}}, {Items: []SidebarItem{{Label: "Home", Href: "/"}}}} {
 		def := MountSidebar(&mountRecorder{}, cfg)
 		chrome := string(widget.RenderChrome(&def))
@@ -1206,6 +1327,7 @@ func TestSidebarDrawerHasAccessibleName(t *testing.T) {
 }
 
 func TestSidebarNativeMobileWrapsMarkerOnce(t *testing.T) {
+	t.Parallel()
 	out := string(component.RenderComponent(Sidebar(SidebarConfig{NativeMobile: true, Items: []SidebarItem{{Label: "Home", Href: "/"}}})))
 	const marker = `data-cui-comp="ui-sidebar"`
 	if n := strings.Count(out, marker); n != 2 {
@@ -1217,6 +1339,7 @@ func TestSidebarNativeMobileWrapsMarkerOnce(t *testing.T) {
 }
 
 func TestSidebarPathMatchParity(t *testing.T) {
+	t.Parallel()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("running the activelink module requires Node.js")
@@ -1296,6 +1419,7 @@ func TestSidebarVisibleEntriesStillRenderForTheRightRole(t *testing.T) {
 }
 
 func TestStepRailRendersItemsAndMarksActive(t *testing.T) {
+	t.Parallel()
 	h := string(StepRail(StepRailConfig{
 		Title: "The path",
 		Items: []StepRailItem{
@@ -1316,12 +1440,14 @@ func TestStepRailRendersItemsAndMarksActive(t *testing.T) {
 }
 
 func TestStepRailEscapesTheMarkerNumber(t *testing.T) {
+	t.Parallel()
 	h := string(StepRail(StepRailConfig{Items: []StepRailItem{{Number: "<b>1</b>", Anchor: "s1", Label: "Install"}}}))
 	mustContainS(t, h, "&lt;b&gt;1&lt;/b&gt;")
 	mustNotContainS(t, h, "<b>1</b>")
 }
 
 func TestStepRailMetaHrefRendersLink(t *testing.T) {
+	t.Parallel()
 	h := string(StepRail(StepRailConfig{
 		Items:       []StepRailItem{{Number: "01", Anchor: "s1", Label: "Install"}},
 		ActiveIndex: 0, Meta: "Ask in Discussions", MetaHref: "https://example.com/discuss",
@@ -1333,12 +1459,14 @@ func TestStepRailMetaHrefRendersLink(t *testing.T) {
 }
 
 func TestStepRailDefaultsAriaLabelWhenTitleEmpty(t *testing.T) {
+	t.Parallel()
 	h := string(StepRail(StepRailConfig{Items: []StepRailItem{{Number: "01", Anchor: "a", Label: "x"}}}))
 	mustContainS(t, h, `aria-label="Page steps"`)
 	mustNotContainS(t, h, "fui-step-rail__title")
 }
 
 func TestStepRailPanicsOnOutOfRangeActiveIndex(t *testing.T) {
+	t.Parallel()
 	for _, idx := range []int{-2, 5, 999} {
 		func() {
 			defer func() {
@@ -1358,6 +1486,7 @@ func TestStepRailPanicsOnOutOfRangeActiveIndex(t *testing.T) {
 }
 
 func TestStepRailRequiresAtLeastOneItem(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("StepRail with no items should panic")
@@ -1367,12 +1496,14 @@ func TestStepRailRequiresAtLeastOneItem(t *testing.T) {
 }
 
 func TestStepRailExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := StepRail(StepRailConfig{Items: []StepRailItem{{Number: "01", Anchor: "s1", Label: "One"}}, ExtraAttrs: map[string]string{"data-test": "hook", "role": "banner"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`, `role="complementary"`)
 }
 
 func TestStepRailNumUsesMutedContrast(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&stepRailStyle)
 	i := strings.Index(css, ".fui-step-rail__num {")
 	fatalIf(t, i < 0, "missing .fui-step-rail__num rule:\n%s", css)
@@ -1382,6 +1513,7 @@ func TestStepRailNumUsesMutedContrast(t *testing.T) {
 }
 
 func TestStepRailObserveSelectorArmsHeadlessRailOnlyWhenSet(t *testing.T) {
+	t.Parallel()
 	static := string(StepRail(StepRailConfig{Items: []StepRailItem{{Number: "01", Anchor: "s1", Label: "One"}}}))
 	mustNotContainS(t, static, "data-hui-rail")
 
@@ -1390,10 +1522,12 @@ func TestStepRailObserveSelectorArmsHeadlessRailOnlyWhenSet(t *testing.T) {
 }
 
 func TestStepRailEncodesUnsafeAnchor(t *testing.T) {
+	t.Parallel()
 	mustContain(t, StepRail(StepRailConfig{Items: []StepRailItem{{Number: "1", Anchor: `a\b`, Label: "T"}}}), `href="#a%5Cb"`)
 }
 
 func TestSweepNavigationSidebarMatchPathSegmentBoundary(t *testing.T) {
+	t.Parallel()
 	draw := func(current string) string {
 		return string(Sidebar(SidebarConfig{CurrentPath: current, Items: []SidebarItem{{Label: "Customers", Href: "/customers", MatchPath: "/customers"}}}).Render())
 	}
@@ -1402,6 +1536,7 @@ func TestSweepNavigationSidebarMatchPathSegmentBoundary(t *testing.T) {
 }
 
 func TestSweepNavigationSidebarActivePrecedence(t *testing.T) {
+	t.Parallel()
 	lit := func(current string, it SidebarItem) bool {
 		out := string(Sidebar(SidebarConfig{CurrentPath: current, Items: []SidebarItem{it}}).Render())
 		return strings.Contains(out, `aria-current="page"`)
@@ -1420,6 +1555,7 @@ func TestSweepNavigationSidebarActivePrecedence(t *testing.T) {
 }
 
 func TestSweepNavigationSidebarBadBreakpointPanics(t *testing.T) {
+	t.Parallel()
 	items := []SidebarItem{{Label: "Home", Href: "/"}}
 	wantPanic(t, "Sidebar unknown StackBreakpoint", func() {
 		_ = Sidebar(SidebarConfig{Items: items, DrawerBreakpoint: "lge"}).Render()
@@ -1430,6 +1566,7 @@ func TestSweepNavigationSidebarBadBreakpointPanics(t *testing.T) {
 }
 
 func TestSweepNavigationSidebarCollapseOnlyOnCollapsible(t *testing.T) {
+	t.Parallel()
 	items := []SidebarItem{{Label: "Home", Href: "/"}}
 	for _, v := range []SidebarVariant{SidebarPersistent, SidebarOffCanvas, SidebarAutoHide} {
 		out := string(Sidebar(SidebarConfig{Variant: v, Items: items, Collapse: SidebarCollapseCollapsed}).Render())
@@ -1442,6 +1579,7 @@ func TestSweepNavigationSidebarCollapseOnlyOnCollapsible(t *testing.T) {
 }
 
 func TestSweepNavigationMountSidebarFuncKeepsMountIdentity(t *testing.T) {
+	t.Parallel()
 	func() {
 		defer func() {
 			if r := recover(); !strings.Contains(fmt.Sprint(r), "build is nil") {
@@ -1466,6 +1604,7 @@ func TestSweepNavigationMountSidebarFuncKeepsMountIdentity(t *testing.T) {
 }
 
 func TestSweepNavigationSignOutRefusesScriptAction(t *testing.T) {
+	t.Parallel()
 	out := string(SignOut(SignOutConfig{Action: "javascript:alert(1)"}))
 	if strings.Contains(out, "javascript:") || !strings.Contains(out, `action="/auth/logout"`) {
 		t.Errorf("a script action must fall back to the logout endpoint:\n%s", out)
@@ -1473,6 +1612,7 @@ func TestSweepNavigationSignOutRefusesScriptAction(t *testing.T) {
 }
 
 func TestSweepNavigationDrawerBarCopyTargetPerPath(t *testing.T) {
+	t.Parallel()
 	wantPanic(t, "DrawerBar without Path", func() { DrawerBar(DrawerBarConfig{}) })
 	id := func(path string) string {
 		out := string(DrawerBar(DrawerBarConfig{Path: path, CopyURL: "https://x" + path}))
@@ -1485,11 +1625,13 @@ func TestSweepNavigationDrawerBarCopyTargetPerPath(t *testing.T) {
 }
 
 func TestSweepNavigationSidebarDrawerHeaderCarriesMarker(t *testing.T) {
+	t.Parallel()
 	out := string(sidebarDrawerHeader{title: "Acme", labelID: "nav-label"}.Render())
 	mustContainS(t, out, `data-cui-comp="ui-sidebar"`)
 }
 
 func TestSweepNavigationSidebarDrawerBreakpointReachesEverySite(t *testing.T) {
+	t.Parallel()
 	cfg := SidebarConfig{DrawerBreakpoint: StackBelowLG, NativeMobile: true, Items: []SidebarItem{{Label: "Home", Href: "/"}}}
 	out := string(Sidebar(cfg).Render())
 	mustContainS(t, out, "fui-sidebar--drawer-below-lg", "fui-sidebar__hamburger--drawer-below-lg", "fui-sidebar-native--drawer-below-lg")
@@ -1497,12 +1639,14 @@ func TestSweepNavigationSidebarDrawerBreakpointReachesEverySite(t *testing.T) {
 }
 
 func TestSweepNavigationBackToTopDefaults(t *testing.T) {
+	t.Parallel()
 	out := string(BackToTop(BackToTopConfig{}))
 	mustContainS(t, out, `data-hui-back-to-top-threshold="400"`, "data-hui-back-to-top-smooth")
 	mustNotContainS(t, string(BackToTop(BackToTopConfig{Smooth: BackToTopInstant})), "data-hui-back-to-top-smooth")
 }
 
 func TestSweepNavigationDrawerBarHistoryHooks(t *testing.T) {
+	t.Parallel()
 	out := string(DrawerBar(DrawerBarConfig{Path: "/r/1", PageURL: "/r/1", Actions: []render.HTML{render.HTML(`<b id="act">x</b>`)}}))
 	closeAt, pageAt := strings.Index(out, `data-cui-intercept-close`), strings.Index(out, `data-cui-intercept-page`)
 	fatalIf(t, closeAt < 0 || pageAt < 0, "the close and open-as-page controls must carry the intercept hooks:\n%s", out)
@@ -1512,10 +1656,12 @@ func TestSweepNavigationDrawerBarHistoryHooks(t *testing.T) {
 }
 
 func TestSweepNavigationLanguageMenuNilCtxRendersNothing(t *testing.T) {
+	t.Parallel()
 	mustEq(t, LanguageMenu(LanguageMenuConfig{}), "")
 }
 
 func TestSweepNavigationStepRailTitleIsNotAHeading(t *testing.T) {
+	t.Parallel()
 	out := string(StepRail(StepRailConfig{Title: "The path", ActiveIndex: -1, Items: []StepRailItem{{Number: "01", Anchor: "a", Label: "A"}}}))
 	if strings.Contains(out, "<h") || !strings.Contains(out, `aria-label="The path"`) {
 		t.Errorf("the rail is named by Title and adds no heading to the outline:\n%s", out)
@@ -1523,6 +1669,7 @@ func TestSweepNavigationStepRailTitleIsNotAHeading(t *testing.T) {
 }
 
 func TestSweepNavigationMenuAvatarRefusesOtherTriggers(t *testing.T) {
+	t.Parallel()
 	items := []MenuItem{{Label: "Profile", Href: "/me"}}
 	av := &AvatarConfig{Name: "Ada"}
 	for name, cfg := range map[string]MenuConfig{
@@ -1542,16 +1689,19 @@ func TestSweepNavigationMenuAvatarRefusesOtherTriggers(t *testing.T) {
 }
 
 func TestSweepNavigationSidebarSheetIsPrewarmed(t *testing.T) {
+	t.Parallel()
 	e, ok := registry.Lookup("ui-sidebar")
 	failIf(t, !ok || e.Load != registry.LoadPrewarm, "ui-sidebar must load on demand with an idle prewarm, got %+v", e)
 }
 
 func TestSweepNavigationSidebarNativeMobileGroupIDs(t *testing.T) {
+	t.Parallel()
 	out := string(Sidebar(SidebarConfig{NativeMobile: true, GroupMarkup: SidebarGroupButton, Items: []SidebarItem{{Label: "G", Children: []SidebarItem{{Label: "C", Href: "/c"}}}}}).Render())
 	mustContainS(t, out, `id="ui-sidebar-drawer-inline-g1"`, `id="ui-sidebar-drawer-mobile-g1"`)
 }
 
 func TestSweepNavigationCompactTriggerShowsNavLabel(t *testing.T) {
+	t.Parallel()
 	cfg := SidebarConfig{Compact: true, NavLabel: "Docs", Items: []SidebarItem{{Label: "Home", Href: "/"}}}
 	for _, out := range map[string]string{"shell": string(Sidebar(cfg).Render()), "standalone": string(SidebarDrawerTrigger(cfg))} {
 		_, button, _ := strings.Cut(out, "<button")
@@ -1561,6 +1711,7 @@ func TestSweepNavigationCompactTriggerShowsNavLabel(t *testing.T) {
 }
 
 func TestTabNavEndSitsBesideTheNav(t *testing.T) {
+	t.Parallel()
 	h := string(TabNav(TabNavConfig{Label: "Views", Items: []TabNavItem{{Text: "All", Href: "/orders", Current: true}}, End: render.HTML(`<form id="save"></form>`)}))
 	if !strings.HasPrefix(h, `<div class="fui-tab-nav-row" data-cui-comp="ui-tab-nav"`) {
 		t.Fatalf("the root is not the tab row:\n%s", h)
@@ -1572,6 +1723,7 @@ func TestTabNavEndSitsBesideTheNav(t *testing.T) {
 }
 
 func TestTabNavWithoutEndIsTheNav(t *testing.T) {
+	t.Parallel()
 	h := string(TabNav(TabNavConfig{Label: "Views", Items: []TabNavItem{{Text: "All", Href: "/"}}}))
 	if !strings.HasPrefix(h, `<nav`) || strings.Contains(h, "fui-tab-nav-row") {
 		t.Errorf("a strip with no End grew a row:\n%s", h)
@@ -1579,12 +1731,14 @@ func TestTabNavWithoutEndIsTheNav(t *testing.T) {
 }
 
 func TestTabNavRendersLabelledNavOfLinks(t *testing.T) {
+	t.Parallel()
 	h := string(TabNav(TabNavConfig{Label: "Views", Items: []TabNavItem{{Text: "All", Href: "/orders"}, {Text: "Open", Href: "/orders?view=open"}}}))
 	mustContainS(t, h, `<nav`, `aria-label="Views"`, `role="navigation"`, `href="/orders"`, `href="/orders?view=open"`)
 	mustNotContainS(t, h, `aria-current`)
 }
 
 func TestTabNavMarksExactlyTheCurrentLink(t *testing.T) {
+	t.Parallel()
 	h := string(TabNav(TabNavConfig{Label: "Views", Items: []TabNavItem{{Text: "All", Href: "/orders"}, {Text: "Open", Href: "/orders?view=open", Current: true}}}))
 	if n := strings.Count(h, `aria-current="page"`); n != 1 {
 		t.Fatalf("aria-current count = %d, want 1:\n%s", n, h)
@@ -1594,6 +1748,7 @@ func TestTabNavMarksExactlyTheCurrentLink(t *testing.T) {
 }
 
 func TestTabNavBadgeIsInsideTheLinkAndHiddenFromAT(t *testing.T) {
+	t.Parallel()
 	h := string(TabNav(TabNavConfig{Label: "Views", Items: []TabNavItem{{Text: "Open", Href: "/x", Badge: "12"}}}))
 	open := strings.Index(h, "<a ")
 	closeA := strings.Index(h, "</a>")
@@ -1603,6 +1758,7 @@ func TestTabNavBadgeIsInsideTheLinkAndHiddenFromAT(t *testing.T) {
 }
 
 func TestTabNavRefusesBrokenConfiguration(t *testing.T) {
+	t.Parallel()
 	cases := map[string]func(){
 		"no label": func() { TabNav(TabNavConfig{Items: []TabNavItem{{Text: "A", Href: "/a"}}}) },
 		"no items": func() { TabNav(TabNavConfig{Label: "Views"}) },
@@ -1620,6 +1776,7 @@ func TestTabNavRefusesBrokenConfiguration(t *testing.T) {
 }
 
 func TestTabNavExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := TabNav(TabNavConfig{
 		Label:      "Views",
 		Items:      []TabNavItem{{Text: "A", Href: "/a"}},
@@ -1631,17 +1788,20 @@ func TestTabNavExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestTabNavCSSSingleRowScrollAndCoarseTouchTarget(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&tabNavStyle)
 	mustContainS(t, css, `flex-wrap: nowrap;`, `overflow: auto hidden;`, `white-space: nowrap;`, `@media (hover: hover)`, `@media (pointer: coarse)`, `min-block-size: var(--spacing-touch-target, 44px);`)
 }
 
 func TestTabsZeroValueOutputPinned(t *testing.T) {
+	t.Parallel()
 	got := string(Tabs(TabsConfig{SignalName: "t", Tabs: []TabItem{{Label: "A", Content: render.Text("alpha")}, {Label: "B", Content: render.Text("beta")}}}))
 	want := `<div class="fui-tabs" data-active="0" data-cui-signal="t" data-cui-signal-attr="data-active" data-cui-signal-mode="attr" data-hui-tabs="" data-cui-comp="fui-tabs"><nav class="fui-tabs-nav" data-cui-internal="" role="tablist"><a aria-selected="true" class="fui-tab" data-cui-signal-set="t:0" data-cui-tab-index="0" href="#t-panel-0" id="t-tab-0" role="tab" tabindex="0">A</a><a aria-selected="false" class="fui-tab" data-cui-signal-set="t:1" data-cui-tab-index="1" href="#t-panel-1" id="t-tab-1" role="tab" tabindex="-1">B</a></nav><div class="fui-tabs-content"><div aria-labelledby="t-tab-0" class="fui-tab-panel" data-cui-tab-index="0" id="t-panel-0" role="tabpanel" tabindex="0">alpha</div><div aria-labelledby="t-tab-1" class="fui-tab-panel" data-cui-tab-index="1" hidden="until-found" id="t-panel-1" role="tabpanel" tabindex="-1">beta</div></div></div>`
 	mustTrue(t, got == want, "zero-value Tabs output changed:\ngot:  %s\nwant: %s", got, want)
 }
 
 func TestTabsStateAttrsOnAndOff(t *testing.T) {
+	t.Parallel()
 	on := string(Tabs(TabsConfig{
 		SignalName: "s", StateAttrs: true,
 		Tabs: []TabItem{{Label: "A", Content: render.Text("a")}, {Label: "B", Content: render.Text("b")}, {Label: "C", Content: render.Text("c")}},
@@ -1661,6 +1821,7 @@ var (
 )
 
 func TestTabsPanelsNameTheirTabs(t *testing.T) {
+	t.Parallel()
 	const idBase = "settings"
 	out := string(Tabs(TabsConfig{
 		SignalName: "c", ID: idBase,
@@ -1688,6 +1849,7 @@ func TestTabsPanelsNameTheirTabs(t *testing.T) {
 var stashBodyRe = regexp.MustCompile(`(?s)data-hui-tabs-stash="true"[^>]*>(.*?)</script>`)
 
 func TestTabsVacateHiddenShipsStashOnly(t *testing.T) {
+	t.Parallel()
 	out := string(Tabs(TabsConfig{
 		SignalName: "v", VacateHidden: true,
 		Tabs: []TabItem{
@@ -1720,6 +1882,7 @@ func TestTabsVacateHiddenShipsStashOnly(t *testing.T) {
 }
 
 func TestTabsVacateStashEscapesScriptTerminator(t *testing.T) {
+	t.Parallel()
 	raw := `<p>alpha</p><script>alert(1)</script>`
 	out := string(Tabs(TabsConfig{SignalName: "e", VacateHidden: true, Tabs: []TabItem{{Label: "A", Content: render.HTML("safe")}, {Label: "B", Content: render.HTML(raw)}}}))
 	m := stashBodyRe.FindStringSubmatch(out)
@@ -1733,12 +1896,14 @@ func TestTabsVacateStashEscapesScriptTerminator(t *testing.T) {
 }
 
 func TestTabsVacateSingleTabNoStash(t *testing.T) {
+	t.Parallel()
 	out := string(Tabs(TabsConfig{SignalName: "one", VacateHidden: true, Tabs: []TabItem{{Label: "Only", Content: render.Text("solo")}}}))
 	mustNotContainS(t, out, "data-hui-tabs-stash")
 	mustContainS(t, out, `id="one-panel-0" role="tabpanel" tabindex="0">solo<`)
 }
 
 func TestTabsContractKnobsCompose(t *testing.T) {
+	t.Parallel()
 	out := string(Tabs(TabsConfig{
 		SignalName: "x", ID: "allthree", StateAttrs: true, VacateHidden: true,
 		Tabs: []TabItem{{Label: "A", Content: render.Text("a")}, {Label: "B", Content: render.Text("b")}},
@@ -1747,11 +1912,13 @@ func TestTabsContractKnobsCompose(t *testing.T) {
 }
 
 func TestTabsCSSCoarseTouchTargetAndInsetFocus(t *testing.T) {
+	t.Parallel()
 	css := tabsCSS(style.Theme{})
 	mustContainS(t, css, `@media (hover: hover){[data-cui-comp="fui-tabs"] .fui-tab:not([aria-disabled="true"]):hover`, `[data-cui-comp="fui-tabs"] .fui-tab[aria-disabled="true"]{opacity:var(--opacity-disabled, 0.5);cursor:not-allowed}`, `[data-cui-comp="fui-tabs"]>.fui-tabs-nav>.fui-tab[aria-disabled="true"]{color:GrayText;border-color:GrayText}`, `[data-cui-comp="fui-tabs"]>.fui-tabs-nav>.fui-tab[aria-selected="true"][aria-disabled="true"]{color:GrayText;border-color:Highlight}`, `outline-offset:calc(-1 * var(--stroke-focus-offset, 2px))`, `@media (pointer: coarse){[data-cui-comp="fui-tabs"] .fui-tab{min-block-size:var(--spacing-touch-target, 44px)}}`)
 }
 
 func TestTabsItemDisabledAndHref(t *testing.T) {
+	t.Parallel()
 	out := string(Tabs(TabsConfig{
 		SignalName: "svc", ID: "svc",
 		Tabs: []TabItem{
@@ -1765,6 +1932,7 @@ func TestTabsItemDisabledAndHref(t *testing.T) {
 }
 
 func TestTOCPhoneSheetCloseLabel(t *testing.T) {
+	t.Parallel()
 	out := string(TableOfContents(TOCConfig{Label: "Contenido", CloseLabel: "Cerrar contenido", PhoneSheet: true, Items: []TOCItem{{ID: "intro", Label: "Introducción"}}}))
 	if !strings.Contains(out, `aria-label="Cerrar contenido"`) || strings.Contains(out, `aria-label="Close"`) {
 		t.Fatalf("phone sheet did not use its localized dismiss label: %s", out)
@@ -1772,26 +1940,31 @@ func TestTOCPhoneSheetCloseLabel(t *testing.T) {
 }
 
 func TestTOCRequiresItems(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { TableOfContents(TOCConfig{Target: "main"}) })
 }
 
 func TestTOCEmitsNavAndServerRenderedList(t *testing.T) {
+	t.Parallel()
 	h := string(TableOfContents(TOCConfig{Target: "main", Items: []TOCItem{{ID: "overview", Label: "Overview"}, {ID: "details", Label: "Details", Level: 3}}}))
 	mustContainS(t, h, "<nav ", `data-cui-comp="ui-toc"`, `aria-label="On this page"`, `data-hui-toc="" data-hui-toc-target="main"`, `<a class="fui-toc__link" href="#overview">Overview</a>`, `class="fui-toc__item fui-toc__item--h3"`)
 	mustNotContainS(t, h, "data-cui-toc")
 }
 
 func TestTOCDefaultLabel(t *testing.T) {
+	t.Parallel()
 	mustContain(t, TableOfContents(TOCConfig{Items: []TOCItem{{ID: "a", Label: "A"}}}), `aria-label="On this page"`)
 }
 
 func TestTOCStickyClass(t *testing.T) {
+	t.Parallel()
 	on := string(TableOfContents(TOCConfig{Sticky: true, Items: []TOCItem{{ID: "a", Label: "A"}}}))
 	mustContainS(t, on, "fui-toc--sticky")
 	mustNotContain(t, TableOfContents(TOCConfig{Items: []TOCItem{{ID: "a", Label: "A"}}}), "fui-toc--sticky")
 }
 
 func TestTOCExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := string(TableOfContents(TOCConfig{
 		Items: []TOCItem{{ID: "a", Label: "A"}}, Label: "Contents", Sticky: true, Class: "mine",
 		ExtraAttrs: map[string]string{"data-test": "hook", "aria-label": "evil", "Class": "evil", "data-hui-toc": "forged"},
@@ -1801,6 +1974,7 @@ func TestTOCExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestTOCPhoneSheetWrapsNav(t *testing.T) {
+	t.Parallel()
 	items := []TOCItem{{ID: "a", Label: "A"}}
 	h := string(TableOfContents(TOCConfig{Items: items, Target: "main", PhoneSheet: true}))
 	mustContainS(t, h, `class="cui-phone-sheet cui-phone-sheet--swap-md"`, `popovertarget="fui-toc-sheet"`, `<span class="cui-sheet-pill__label">On this page</span>`, `<div class="cui-phone-sheet__body"><nav aria-label="On this page"`)
@@ -1810,32 +1984,38 @@ func TestTOCPhoneSheetWrapsNav(t *testing.T) {
 }
 
 func TestTOCPhoneSheetRefusesUnknownBreakpoint(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() {
 		TableOfContents(TOCConfig{Items: []TOCItem{{ID: "a", Label: "A"}}, PhoneSheet: true, Breakpoint: "xl"})
 	})
 }
 
 func TestTOCCSSStraightRailCoarseTouchAndHoverGuard(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&tocStyle)
 	mustContainS(t, css, "border-start-end-radius: var(--radii-sm);", "border-end-end-radius: var(--radii-sm);", "@media (hover: hover)", "outline-offset: calc(-1 * var(--stroke-focus));", "@media (pointer: coarse)", "min-block-size: var(--spacing-touch-target);")
 	mustNotContainS(t, css, "border-radius:")
 }
 
 func TestToolbarRequiresLabel(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { Toolbar(ToolbarConfig{Groups: []ToolbarGroup{{Children: []render.HTML{}}}}) })
 }
 
 func TestToolbarRequiresAtLeastOneGroup(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { Toolbar(ToolbarConfig{Label: "x"}) })
 }
 
 func TestToolbarEmitsLabelledGroup(t *testing.T) {
+	t.Parallel()
 	h := string(Toolbar(ToolbarConfig{Label: "Format", Groups: []ToolbarGroup{{Label: "Text", Children: []render.HTML{Button(ButtonConfig{Label: "Bold"})}}}}))
 	root := h[:strings.Index(h, ">")+1]
 	mustContainS(t, root, `role="group"`, `aria-label="Format"`)
 }
 
 func TestToolbarGroupRoleEmittedWhenLabeled(t *testing.T) {
+	t.Parallel()
 	h := string(Toolbar(ToolbarConfig{
 		Label: "x",
 		Groups: []ToolbarGroup{
@@ -1849,6 +2029,7 @@ func TestToolbarGroupRoleEmittedWhenLabeled(t *testing.T) {
 }
 
 func TestToolbarAlignVariantClass(t *testing.T) {
+	t.Parallel()
 	for _, a := range []string{"center", "end", "between"} {
 		h := string(Toolbar(ToolbarConfig{Label: "x", Align: a, Groups: []ToolbarGroup{{Children: []render.HTML{Button(ButtonConfig{Label: "Z"})}}}}))
 		mustContainS(t, h, "fui-toolbar--"+a)
@@ -1856,12 +2037,14 @@ func TestToolbarAlignVariantClass(t *testing.T) {
 }
 
 func TestToolbarRejectsUnknownAlign(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() {
 		Toolbar(ToolbarConfig{Label: "x", Align: "bogus", Groups: []ToolbarGroup{{Children: []render.HTML{Button(ButtonConfig{Label: "Z"})}}}})
 	})
 }
 
 func TestToolbarExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := string(Toolbar(ToolbarConfig{
 		Label: "Format", Class: "mine",
 		Groups:     []ToolbarGroup{{Children: []render.HTML{Button(ButtonConfig{Label: "B"})}}},
@@ -1873,6 +2056,7 @@ func TestToolbarExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestToolbarCSSBetweenSuppressesSeparatorAndGroupsWrap(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&toolbarStyle)
 	mustContainS(t, css, "flex-wrap: wrap;", "gap: var(--spacing-md, 8px);", "border-inline-start: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);", `[data-cui-comp="ui-toolbar"].fui-toolbar--between > .fui-toolbar__group:has(+ .fui-toolbar__group)::after`, "display: none;", `[data-cui-comp="ui-toolbar"][data-hui-toolbar-ready]`, "position-anchor: --hui-disclosure;")
 	btnCSS := buttonStyle.Entry().CSSFor(style.DefaultTheme())
@@ -1880,6 +2064,7 @@ func TestToolbarCSSBetweenSuppressesSeparatorAndGroupsWrap(t *testing.T) {
 }
 
 func TestToolbarCollapsibleEmitsOverflowDisclosureAndPin(t *testing.T) {
+	t.Parallel()
 	h := string(Toolbar(ToolbarConfig{
 		Label: "Formatting", Collapsible: true, OverflowLabel: "More formatting",
 		Groups: []ToolbarGroup{
