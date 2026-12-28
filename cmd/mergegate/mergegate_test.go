@@ -188,6 +188,11 @@ func ready5() fake {
 }
 
 func (f fake) check(command string) string {
+	g, payload := f.gate(command)
+	return strings.Join(g.check(payload), "\n")
+}
+
+func (f fake) gate(command string) (gate, []byte) {
 	g := gate{
 		gh: func(args ...string) ([]byte, error) {
 			out, ok := f[args[1]]
@@ -199,7 +204,41 @@ func (f fake) check(command string) string {
 		origin: func(string) string { return here },
 	}
 	payload, _ := json.Marshal(map[string]any{"cwd": ".", "tool_name": "Bash", "tool_input": map[string]string{"command": command}})
-	return strings.Join(g.check(payload), "\n")
+	return g, payload
+}
+
+func TestAdviceNamesAnUnfinishedReview(t *testing.T) {
+	const status = "repos/" + here + "/commits/abc/status?per_page=100"
+	of := func(state string) string {
+		return `{"statuses":[{"context":"other","state":"success"},{"context":"GoFastr Agent Review","state":"` + state + `","description":"Why"}]}`
+	}
+	for _, c := range []struct{ name, command, status, want string }{
+		{"approved", "gh pr merge 5", of("success"), ""},
+		{"not finished", "gh pr merge 5", `{"statuses":[{"context":"other","state":"success"}]}`, "has not finished"},
+		{"broke off", "gh pr merge 5", of("error"), `comment "@gofastr-agent-review review"`},
+		{"not approved", "gh pr merge 5", of("failure"), "did not approve this commit (Why)"},
+		{"with permission", "MERGE_PERMISSION='merge it' gh pr merge 5", of("error"), "broke off"},
+		{"a stack", "scripts/stack.sh merge 5", of("error"), "#4: the GoFastr Agent Review"},
+		{"unreadable", "gh pr merge 5", "", ""},
+		{"no merge", "gh pr view 5", of("error"), ""},
+		{"no review there", "gh pr merge 5 -R " + native, of("error"), ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := ready5()
+			f["repos/"+here+"/stacks?pull_request=5"] = `[{"pull_requests":[{"number":4,"state":"open"},{"number":5,"state":"open"}]}]`
+			f["repos/"+here+"/pulls/4"] = f["repos/"+here+"/pulls/5"]
+			f["repos/"+native+"/pulls/5"] = f["repos/"+here+"/pulls/5"]
+			if c.status != "" {
+				f[status] = c.status
+				f["repos/"+native+"/commits/abc/status?per_page=100"] = c.status
+			}
+			g, payload := f.gate(c.command)
+			got := strings.Join(g.advice(payload), "\n")
+			if (got == "") != (c.want == "") || !strings.Contains(got, c.want) {
+				t.Errorf("got %q, want %q", got, c.want)
+			}
+		})
+	}
 }
 
 func TestPullRequestState(t *testing.T) {
@@ -358,6 +397,7 @@ func TestScript(t *testing.T) {
 		{"cannot run, auto-merge tool", `{"tool_name":"mcp__github__enable_pr_auto_merge"}`, "exit 1", "", 2, "", "failed to run"},
 		{"cannot run, git merge", `{"tool_input":{"command":"git merge --abort"}}`, "exit 1", "", 0, "", ""},
 		{"cannot run, building the check", `{"tool_input":{"command":"go build ./cmd/mergegate"}}`, "exit 1", "", 0, "", ""},
+		{"advice", call, `echo '{"hookSpecificOutput":{}}'`, "", 0, `{"hookSpecificOutput":{}}`, ""},
 		{"refused as json", call, "echo why", "-json", 0, "why", ""},
 		{"cannot run as json", call, "exit 1", "-json", 0, `{"decision":"deny"`, ""},
 	} {
