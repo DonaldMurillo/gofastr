@@ -7519,3 +7519,197 @@ func SafeShadowedCopy() {
 		}
 	}
 }
+
+func TestCheckDSLSlicedRangeCallbacks(t *testing.T) {
+	files := map[string]string{
+		"pkg/a/a.go": `package a
+
+import (
+	"slices"
+	"sync"
+)
+
+var mu sync.Mutex
+
+func emit()      {}
+func authorize() {}
+func noop()      {}
+
+type Holder struct {
+	cb  func()
+	cbs []func()
+}
+
+var (
+	pkgEmitSlice = []func(){emit}
+	pkgHolder    = Holder{cbs: []func(){emit}}
+)
+
+func makeCallbacks() []func() {
+	return []func(){emit}
+}
+
+func Start() {
+	callbacks := []func(){emit}
+	mu.Lock()
+	for _, cb := range callbacks[:] {
+		cb()
+	}
+	mu.Unlock()
+}
+
+func RangeSubsliceBounds() {
+	callbacks := []func(){noop, emit}
+	mu.Lock()
+	for _, cb := range callbacks[1:2] {
+		cb()
+	}
+	mu.Unlock()
+}
+
+func RangeStructFieldSlice() {
+	s := Holder{cbs: []func(){emit}}
+	mu.Lock()
+	for _, cb := range s.cbs[:] {
+		cb()
+	}
+	mu.Unlock()
+}
+
+func RangePkgSlice() {
+	mu.Lock()
+	for _, cb := range pkgEmitSlice {
+		cb()
+	}
+	mu.Unlock()
+}
+
+func RangePkgSliceSliced() {
+	mu.Lock()
+	for _, cb := range pkgEmitSlice[:] {
+		cb()
+	}
+	mu.Unlock()
+}
+
+func RangePkgHolderFieldSliced() {
+	mu.Lock()
+	for _, cb := range pkgHolder.cbs[:] {
+		cb()
+	}
+	mu.Unlock()
+}
+
+func RangeReturnedSlice() {
+	mu.Lock()
+	for _, cb := range makeCallbacks()[:] {
+		cb()
+	}
+	mu.Unlock()
+}
+
+func RangeAppendPkgSlice() {
+	mu.Lock()
+	for _, cb := range append(pkgEmitSlice, noop)[:] {
+		cb()
+	}
+	mu.Unlock()
+}
+
+func RangeClonedPkgSlice() {
+	mu.Lock()
+	for _, cb := range slices.Clone(pkgEmitSlice) {
+		cb()
+	}
+	mu.Unlock()
+}
+
+func RangeArrayPtr() {
+	arr := [1]func(){emit}
+	mu.Lock()
+	for _, cb := range &arr {
+		cb()
+	}
+	mu.Unlock()
+}
+
+func RangeDerefArrayPtr() {
+	arr := [1]func(){emit}
+	p := &arr
+	mu.Lock()
+	for _, cb := range *p {
+		cb()
+	}
+	mu.Unlock()
+}
+
+func RangeSlicedHolders() {
+	hs := []Holder{{cb: emit}}
+	mu.Lock()
+	for _, h := range hs[:] {
+		h.cb()
+	}
+	mu.Unlock()
+}
+
+func OrderSlicedRange() {
+	callbacks := []func(){emit}
+	for _, cb := range callbacks[:] {
+		cb()
+	}
+	authorize()
+}
+
+func RequireSlicedRange() {
+	callbacks := []func(){authorize}
+	for _, cb := range callbacks[:] {
+		cb()
+	}
+}
+
+func SafeSlicedRange() {
+	callbacks := []func(){noop}
+	mu.Lock()
+	for _, cb := range callbacks[:] {
+		cb()
+	}
+	mu.Unlock()
+}
+`,
+	}
+	assertCheckDSLExprCases(t, files, []checkDSLExprCase{
+		{"no_call_under_lock(mu -> emit) func=Start", true},
+		{"no_call_under_lock(mu -> emit) func=RangeSubsliceBounds", true},
+		{"no_call_under_lock(mu -> emit) func=RangeStructFieldSlice", true},
+		{"no_call_under_lock(mu -> emit) func=RangePkgSlice", true},
+		{"no_call_under_lock(mu -> emit) func=RangePkgSliceSliced", true},
+		{"no_call_under_lock(mu -> emit) func=RangePkgHolderFieldSliced", true},
+		{"no_call_under_lock(mu -> emit) func=RangeReturnedSlice", true},
+		{"no_call_under_lock(mu -> emit) func=RangeAppendPkgSlice", true},
+		{"no_call_under_lock(mu -> emit) func=RangeClonedPkgSlice", true},
+		{"no_call_under_lock(mu -> emit) func=RangeArrayPtr", true},
+		{"no_call_under_lock(mu -> emit) func=RangeDerefArrayPtr", true},
+		{"no_call_under_lock(mu -> emit) func=RangeSlicedHolders", true},
+		{"call_order(authorize < emit) func=OrderSlicedRange", true},
+		{"require_call(authorize) func=RequireSlicedRange", false},
+		{"no_call_under_lock(mu -> emit) func=SafeSlicedRange", false},
+	})
+}
+
+type checkDSLExprCase struct {
+	expr     string
+	wantFail bool
+}
+
+func assertCheckDSLExprCases(t *testing.T, files map[string]string, cases []checkDSLExprCase) {
+	t.Helper()
+	for _, tc := range cases {
+		got := evalSpecOnMap(t, files, tc.expr, []string{"pkg/a/"})
+		if tc.wantFail && len(got) == 0 {
+			t.Errorf("%s unexpectedly passed", tc.expr)
+		}
+		if !tc.wantFail && len(got) != 0 {
+			t.Errorf("%s unexpectedly failed: %v", tc.expr, got)
+		}
+	}
+}
