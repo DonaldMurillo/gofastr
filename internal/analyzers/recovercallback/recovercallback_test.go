@@ -21,5 +21,6 @@ func TestRecoverCallback(t *testing.T) {
 		"ifacedisp", "fieldlocal", "nestedrec", "tickerloop", "helperguard",
 		"genericdisp", "accessorish", "asyncfield", "atomicslot", "crossguard", "callbackguard",
 		"leaderish", "bridgeish", "lifecycleish", "plumbingish", "runnerguard",
+		"loopthenloop", "readthenloop", "handlerplus", "handlerfields", "declaredclient",
 		"example.app/fanoutish", "example.org/depish")
 }

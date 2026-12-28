@@ -1,6 +1,8 @@
 package appspec
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -20,6 +22,17 @@ func TestDirSpecErrorNamesTheFragment(t *testing.T) {
 	}
 }
 
+func TestDirMergeFollowsASharedFragment(t *testing.T) {
+	shared := writeSpecDir(t, map[string]string{"posts.yml": "entities:\n  - name: posts\n    fields:\n      - name: title\n        type: string\n"})
+	dir := writeSpecDir(t, map[string]string{"app.yml": "app:\n  name: Shop\n  module: example.com/shop\n"})
+	if err := os.Symlink(filepath.Join(shared, "posts.yml"), filepath.Join(dir, "posts.yml")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	bp, err := LoadAppSpec(dir)
+	if err != nil || len(bp.Entities) != 1 {
+		t.Fatalf("entities=%v err=%v, want the linked file's posts", bp.Entities, err)
+	}
+}
 func TestDirMergePreservesSeedFromEveryFile(t *testing.T) {
 	dir := writeSpecDir(t, map[string]string{
 		"a.yml": "app:\n  name: Demo\n  module: ex.com/demo\nentities:\n  - name: posts\n    fields:\n      - name: title\n        type: string\nseed:\n  - entity: posts\n    rows:\n      - title: seeded post\n",

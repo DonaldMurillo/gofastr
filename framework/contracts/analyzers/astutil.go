@@ -138,7 +138,10 @@ func stringLit(e ast.Expr) (string, bool) {
 		}
 		l, okL := stringLit(v.X)
 		r, okR := stringLit(v.Y)
-		return l + r, okL && okR
+		if !okL || !okR {
+			return "", false
+		}
+		return l + r, true
 	case *ast.ParenExpr:
 		return stringLit(v.X)
 	}
@@ -507,6 +510,25 @@ func skipSQLQuote(s string, i int) int {
 	return len(s)
 }
 
+// skipSQLComment returns the last byte of the comment that starts at i, or i-1 when none does.
+func skipSQLComment(s string, i int) int {
+	const open = 2
+	end := "\n"
+	switch {
+	case strings.HasPrefix(s[i:], "--"):
+	case strings.HasPrefix(s[i:], "/*"):
+		end = "*/"
+	default:
+		return i - 1
+	}
+	at := strings.Index(s[i+open:], end)
+	if at < 0 {
+		return len(s)
+	}
+	return i + open + at + len(end) - 1
+}
+
+// sqlSplitTop splits a column or SET list at the commas outside parentheses, quotes and comments.
 func sqlSplitTop(body string) []string {
 	var out []string
 	depth, start := 0, 0
@@ -514,12 +536,14 @@ func sqlSplitTop(body string) []string {
 		switch body[i] {
 		case '\'':
 			i = skipSQLQuote(body, i)
+		case '-', '/':
+			i = max(i, skipSQLComment(body, i))
 		case '(':
 			depth++
 		case ')':
 			depth--
 		case ',':
-			if depth == 0 {
+			if depth <= 0 {
 				out = append(out, body[start:i])
 				start = i + 1
 			}

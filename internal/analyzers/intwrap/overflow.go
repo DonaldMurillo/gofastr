@@ -319,7 +319,9 @@ func isUpperBound(pass *analysis.Pass, e ast.Expr) bool {
 	ast.Inspect(e, func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.Ident:
-			found = maxNameRe.MatchString(x.Name)
+			if maxNameRe.MatchString(x.Name) {
+				found = true
+			}
 		case *ast.CallExpr:
 			if id, ok := x.Fun.(*ast.Ident); ok && (id.Name == "len" || id.Name == "cap") {
 				found = true
@@ -554,7 +556,11 @@ func isExtraction(pass *analysis.Pass, e ast.Expr) bool {
 	case *ast.IndexExpr:
 		if t := pass.TypesInfo.TypeOf(x.X); t != nil {
 			m, ok := t.Underlying().(*types.Map)
-			return ok && astx.IsEmptyInterface(m.Elem())
+			if !ok {
+				return false
+			}
+			elem, ok := m.Elem().Underlying().(*types.Interface)
+			return ok && elem.NumMethods() == 0
 		}
 	}
 	return false

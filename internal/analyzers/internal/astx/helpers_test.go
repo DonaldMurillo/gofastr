@@ -6,6 +6,8 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"maps"
+	"slices"
 	"testing"
 
 	"golang.org/x/tools/go/analysis"
@@ -100,13 +102,20 @@ func f(x int) {
 }
 `)
 	fd := f.Decls[len(f.Decls)-1].(*ast.FuncDecl)
+	var declared []string
+	for fn := range astx.EachFuncDecl(pass) {
+		declared = append(declared, fn.Name())
+	}
+	if want := []string{"g", "f"}; !slices.Equal(declared, want) {
+		t.Errorf("functions=%q want file order %q", declared, want)
+	}
 	discarded := astx.DiscardedCalls(fd.Body)
 	if len(discarded) != 3 {
 		t.Fatalf("discarded=%d want 3", len(discarded))
 	}
 	var lits, builtins, callees int
 	ast.Inspect(fd.Body, func(n ast.Node) bool {
-		if lit, ok := n.(*ast.CompositeLit); ok && len(astx.StructLitFields(pass, lit)) == 2 {
+		if lit, ok := n.(*ast.CompositeLit); ok && len(maps.Collect(astx.StructLitFields(pass, lit))) == 2 {
 			lits++
 		}
 		if call, ok := n.(*ast.CallExpr); ok {

@@ -276,8 +276,10 @@ func checkBody(pass *analysis.Pass, body *ast.BlockStmt) {
 		case *ast.FuncLit:
 			return false
 		case *ast.DeferStmt:
-			checkDeferredMutations(pass, x, dispatches, parents, report)
-			return false
+			if lit, ok := ast.Unparen(x.Call.Fun).(*ast.FuncLit); ok {
+				checkDeferredMutations(pass, x, lit, dispatches, parents, report)
+				return false
+			}
 		case *ast.CallExpr:
 			checkCallMutations(pass, x, dispatches, parents, body, report)
 		}
@@ -320,11 +322,7 @@ func makeDispatch(pass *analysis.Pass, call *ast.CallExpr, parents map[ast.Node]
 	return dispatch{call: call, stmt: st, writer: obj, alias: passThrough[obj]}, true
 }
 
-func checkDeferredMutations(pass *analysis.Pass, ds *ast.DeferStmt, dispatches []dispatch, parents map[ast.Node]ast.Node, report func(ast.Node)) {
-	lit, ok := ast.Unparen(ds.Call.Fun).(*ast.FuncLit)
-	if !ok {
-		return
-	}
+func checkDeferredMutations(pass *analysis.Pass, ds *ast.DeferStmt, lit *ast.FuncLit, dispatches []dispatch, parents map[ast.Node]ast.Node, report func(ast.Node)) {
 	muts := headerMutations(pass, lit.Body)
 	for _, d := range dispatches {
 		if parents[d.stmt] != parents[ds] || d.stmt.Pos() < ds.Pos() {

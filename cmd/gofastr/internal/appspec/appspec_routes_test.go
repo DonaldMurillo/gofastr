@@ -487,6 +487,17 @@ func TestReadGeneratedAppCleansTheAPIPrefix(t *testing.T) {
 	}
 }
 
+func TestReadGeneratedAppTakesOneAdminConfigWhole(t *testing.T) {
+	src := "package main\n\nvar a = admin.Config{PathPrefix: \"/ops\", AdminRole: \"boss\", LoginPath: \"/in\"}\nvar b = admin.Config{PathPrefix: \"/admin\", AdminRole: \"admin\", LoginPath: \"/login\"}\n"
+	f, err := parser.ParseFile(token.NewFileSet(), "main.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ReadGeneratedApp(f, f).Admin; got != (AppSpecAdmin{Enabled: true, LoginPath: "/login"}) {
+		t.Errorf("Admin = %+v, want the last literal and nothing from the first", got)
+	}
+}
+
 func frameworkRouteSpec(route string) AppSpec {
 	posts := framework.EntityDeclaration{Name: "posts", Exposure: &framework.ExposureDeclaration{CRUD: new(true)}, Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}}}
 	return AppSpec{
@@ -1794,6 +1805,9 @@ func TestSeedWeightsRespected(t *testing.T) {
 	}
 	if counts["resolved"] <= counts["open"] || counts["open"] <= counts["in_progress"] || counts["in_progress"] <= counts["urgent"] || counts["urgent"] < 1 || counts["urgent"] > 4 {
 		t.Fatalf("weights not respected: %v", counts)
+	}
+	if got := interleaveEnumValues([]string{"a", "b"}, []int{math.MinInt, 1}, 3); !slices.Equal(got, []string{"b"}) {
+		t.Fatalf("a share that overflowed still seeded rows: %v", got)
 	}
 }
 

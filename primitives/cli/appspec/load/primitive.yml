@@ -22,6 +22,10 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/appspec.TestJSONAppSpecRejectsDuplicateKeys
       - test: cmd/gofastr/internal/appspec.TestJSONAppSpecRejectsTrailingData
+  - id: directory-files-may-be-links
+    rule: A file of a directory spec may be a symlink to a file outside that directory, so several apps can share one fragment.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestDirMergeFollowsASharedFragment
   - id: merge-appends-every-section
     rule: MergeAppSpecs appends every list section of the second spec to the first and keeps the first spec's App unless it is zero.
     enforced_by:
