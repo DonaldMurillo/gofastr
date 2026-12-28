@@ -62,12 +62,14 @@ Run **`gofastr primitives`** in the app. The CLI uses the GoFastr version in you
 | List review questions | `gofastr primitives judge` |
 | Plan or run tests against changed guards | `gofastr primitives prove --plan` or `gofastr primitives prove` |
 | See how rules are verified | `gofastr primitives assurance [id]` |
+| Build a deterministic pre-edit work plan | `gofastr primitives plan <task>...` |
+| Compile plain English into a check or obligation YAML snippet | `gofastr primitives compile-rule [--primitive <id>] <english>...` |
 
 `lint`, `check` and the agent Stop hook run strict checks by default in every project. To opt out, set `strict: false` under `primitives` in [`gofastr.settings.yml`](settings.md#the-primitives-section). Add `--strict` to `lint` or `check` to override it for one run.
 
 The GoFastr checkout declares the same tool as a new app, so `gofastr primitives` runs the local checker there too. In a nested Go module, the checker, settings and CLI version warning use the nearest module with a registry. If that module sits inside a larger Git checkout, change reports use paths relative to the module and omit changes outside it. See [Using primitives in another Go module](building-with-agents.md#using-primitives-in-another-go-module) for setup, optional Go file ownership checks, custom analyzer and contract paths, and the Go API.
 
-Use `--base <ref>` with `check`, `judge` or `prove` to choose the comparison point, `origin/main` by default. They compare with the commit your branch shares with it, so commits it gained since are not counted as yours; `stop` does the same. For a committed range use `check --range <a...b>`. With `check`, pick at most one of `--staged`, `--base` and `--range`. Add `--json` to `check`, `judge` or `assurance` for a machine-readable report. The generated agent hooks send events to `gofastr primitives hook` and `gofastr primitives stop` on standard input. CLI plugin hooks receive empty standard input for those two commands.
+Use `--base <ref>` with `check`, `judge` or `prove` to choose the comparison point, `origin/main` by default. They compare with the commit your branch shares with it, so commits it gained since are not counted as yours; `stop` does the same. For a committed range use `check --range <a...b>`. With `check`, pick at most one of `--staged`, `--base` and `--range`. Add `--json` to `check`, `judge`, `assurance`, `plan` or `compile-rule` for a machine-readable report. The generated agent hooks send events to `gofastr primitives hook` and `gofastr primitives stop` on standard input. CLI plugin hooks receive empty standard input for those two commands.
 
 `check --json` reports settings errors in `problems` alongside lint findings and rule edits. If a registry file cannot be parsed, the report contains the parse findings and the review stops. Both cases exit 1.
 

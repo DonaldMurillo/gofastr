@@ -13,6 +13,9 @@ invariants:
       - test: framework/static.TestExportRefusesSymlinkInOutDir
   - id: relative-outdir-paths-checked-at-output
     rule: relUnder checks lexical OutDir containment for both writeUnder and removeUnder before either opens the root.
+    enforced_by:
+      - check: "call_order(relUnder < os.OpenRoot) in framework/static/output.go func=writeUnder"
+      - check: "call_order(relUnder < os.OpenRoot) in framework/static/output.go func=removeUnder"
     judge: Does this change add a second lexical containment check or bypass relUnder when writing or removing through OutDir?
   - id: case-twins-refused
     rule: Build fails when two files it wrote, or two directories on their paths, differ only in case.
