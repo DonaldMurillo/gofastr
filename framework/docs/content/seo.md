@@ -68,10 +68,15 @@ one page. Deferring it leaves other pages and checks in force.
 | `GOFASTR2102` · `seo/missing-description` | A non-empty meta description |
 | `GOFASTR2103` · `seo/missing-canonical` | One absolute HTTP(S) canonical matching the page path and sitemap origin when available |
 | `GOFASTR2104` · `seo/missing-sitemap` | The page appears in a URL set, including parts of a sitemap index |
-| `GOFASTR2105` · `seo/missing-robots` | Readable robots.txt with a crawler group and allow or disallow rule. Any Sitemap directive points to the site's sitemap |
+| `GOFASTR2105` · `seo/missing-robots` | Readable robots.txt with a crawler group and allow or disallow rule. Each Sitemap directive is an absolute `http` or `https` URL, and one that names `/sitemap.xml` uses the site's origin |
 | `GOFASTR2106` · `seo/indexing-conflict` | Listed URLs allow crawling and have no noindex directive in robots or googlebot meta tags or the X-Robots-Tag header |
 | `GOFASTR2107` · `seo/unreachable` | Advertised URLs serve HTML directly to an anonymous visitor |
 | `GOFASTR2108` · `seo/audit-required` | A current audit exists for a detected screen app |
+
+A page that does not load, never becomes ready or cannot be scanned is
+reported as `GOFASTR2107` and the other pages are still checked. The audit
+stops only when Chrome itself is lost. An audit that was interrupted counts
+as missing (`GOFASTR2108`) until the next full run.
 
 The first six checks and the Core Web Vitals below support
 [deferrals](contracts.md#deferring-work-until-production).

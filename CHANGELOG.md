@@ -80,7 +80,9 @@ few lines, and link the PR or the docs page for the rest.
 
 - **`gofastr audit ui` reads tinted backgrounds and hidden headings.** A
   `color-mix()` or `oklab()` color counted as opaque, so readable text was
-  reported at zero contrast. A heading kept for screen readers and a trail
+  reported at zero contrast. Text, a surface or a border colored with `lab()`,
+  `lch()` or `color()` was left out of the contrast and surface checks. A
+  heading kept for screen readers and a trail
   with `CompactMobile` on a phone were reported as clipped text. A submit button drawn
   as secondary no longer counts as a competing primary button.
 
@@ -92,9 +94,13 @@ few lines, and link the PR or the docs page for the rest.
   joined from string literals and quoted identifiers is no longer reported
   as `code.s1.raw_sql_interpolation`.
 
-- **`GOFASTR1102` sees a scope checked with `auth.HasScope`.** The coverage
-  recorder now notes it, so a test that exercises the check clears the
-  warning. Run `gofastr test` again.
+- **`GOFASTR1102` sees a scope checked with `auth.HasScope` or an embed
+  grant's `HasScope`.** The coverage recorder now notes it, so a test that
+  exercises the check clears the warning. Run `gofastr test` again.
+
+- **`gofastr dev` does not call a contract report clean when part of it was
+  not checked.** An analyzer that failed or a file that did not parse is now
+  listed as `not checked`.
 
 - **`GOFASTR2008` reports a session cookie with a camel-case name again.**
   `userSession`, `appSession` and `JWTToken` are read as words, like
@@ -110,7 +116,8 @@ few lines, and link the PR or the docs page for the rest.
 - **`GOFASTR1408`, `1415`, `1416` and `1418` read the column or assignment
   that follows a SQL comment.** `id TEXT PRIMARY KEY, -- the key` followed
   by `user_id TEXT` on the next line hid `user_id` from them, and since
-  v0.104.0 a comma inside the comment did too.
+  v0.104.0 a comma inside the comment did too. A column named in double
+  quotes with `--`, a comma or `'` in it no longer hides the columns after it.
 
 - **A password change is refused again when the account's two-factor state
   cannot be read.** Since v0.104.0 a failed lookup let the change through. It
