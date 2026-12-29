@@ -830,6 +830,21 @@ impl Secret for A {
 	if got, _ := rs.APISurface(TriggerExportedAPI, crossFileImpl); !strings.Contains(got, "impl std::fmt::Display for ExternalPub") {
 		t.Fatalf("cross-file trait impl missing from API surface: %q", got)
 	}
+
+	for _, ref := range []string{"&", "&'a ", "&mut ", "*const ", "*mut "} {
+		block := func(typ string) []byte {
+			return []byte("impl<'a> std::fmt::Display for " + ref + typ + " {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) }\n}\n")
+		}
+		if got, _ := rs.APISurface(TriggerExportedAPI, append(bytes.Clone(base), block("A")...)); got == baseAPI {
+			t.Errorf("adding a pub trait impl for %sA did not change API surface", ref)
+		}
+		if spans := rs.FuncSpans("a.rs", block("A")); len(spans) != 1 || spans[0].Name != "A.fmt" {
+			t.Errorf("impl for %sA: func spans = %v, want one named A.fmt", ref, spans)
+		}
+		if got, _ := rs.APISurface(TriggerExportedAPI, append(bytes.Clone(base), block("Hidden")...)); got != baseAPI {
+			t.Errorf("a trait impl for %sHidden, a private struct, changed API surface", ref)
+		}
+	}
 }
 
 func TestLanguageAdapterTSPrivateTypeDependencies(t *testing.T) {
