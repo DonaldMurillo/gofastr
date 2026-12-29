@@ -164,6 +164,14 @@ func TestSEOTracksLinkedHTML(t *testing.T) {
 	if before, after := fingerprint("first"), fingerprint("other"); before == "" || after == "" || before == after {
 		t.Fatal("linked HTML must be included in audit evidence")
 	}
+	for _, dest := range []string{"missing.page", filepath.Join(t.TempDir(), "external.page")} {
+		if err := os.Symlink(dest, filepath.Join(root, filepath.Base(dest)+".html")); err != nil {
+			t.Fatal(err)
+		}
+		if fingerprint("valid") == "" {
+			t.Errorf("unservable link to %q invalidated entire project", dest)
+		}
+	}
 }
 
 func TestIsolatedPublicPages(t *testing.T) {

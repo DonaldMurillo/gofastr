@@ -109,7 +109,7 @@ func publishSemantic(root, scratch string) error {
 	if err != nil {
 		return err
 	}
-	target := filepath.Join(semcov.DirFor(root), semcov.FileName)
+	target := semcov.VerificationFile(root)
 	dir := filepath.Dir(target)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err

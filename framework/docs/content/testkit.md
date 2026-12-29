@@ -100,6 +100,13 @@ evidence and publishes it after the tests pass. When several apps
 share a module, `axetest.WithCoverageDir(dir)` sends a browser scan's
 coverage to the selected app. Verification sets this automatically.
 
+In a Go workspace, ordinary tests and dev servers keep sharing the
+workspace manifest. Full verification writes an app-specific snapshot
+to `.gofastr/verified-semantic-coverage.json` under the app directory.
+Checks prefer that snapshot once it exists, including when it contains
+no hits. Rerun `gofastr verify` to refresh it. An explicit coverage
+directory override still takes precedence.
+
 The barebones starter uses `r.SetServeHook(semcov.RecordRoute)` with the
 core router and calls `semcov.Flush()` after its requests. Framework apps
 record the evaluated permissions and roles automatically.

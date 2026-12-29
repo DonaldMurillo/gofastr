@@ -57,11 +57,7 @@ func (p *Pass) SEOSource() string {
 	defer root.Close()
 	for _, rel := range p.seoAssets {
 		name := filepath.FromSlash(rel)
-		info, err := root.Stat(name)
-		if err != nil || !info.Mode().IsRegular() {
-			return ""
-		}
-		body, err := root.ReadFile(name)
+		body, err := seoAsset(root, name)
 		if err != nil {
 			return ""
 		}
@@ -69,4 +65,17 @@ func (p *Pass) SEOSource() string {
 		h.Write(body)
 	}
 	return fmt.Sprintf("%x", h.Sum(nil))
+}
+
+func seoAsset(root *os.Root, name string) ([]byte, error) {
+	info, err := root.Stat(name)
+	if err != nil || !info.Mode().IsRegular() {
+		// A link the static server cannot follow contributes only its destination.
+		link, linkErr := root.Readlink(name)
+		if linkErr != nil {
+			return nil, linkErr
+		}
+		return []byte("symlink:" + link), nil
+	}
+	return root.ReadFile(name)
 }

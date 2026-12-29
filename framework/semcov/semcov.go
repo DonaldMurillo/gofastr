@@ -277,18 +277,43 @@ func writeTo(root string, m *Manifest) error {
 // Read loads the manifest under root; a missing one is fs.ErrNotExist.
 func Read(root string) (*Manifest, error) { return readFrom(root) }
 
+// VerificationFile keeps a full app run separate from a workspace's shared test manifest.
+func VerificationFile(root string) string {
+	if d := coverageroot.Override(overrideKeys...); d != "" {
+		return filepath.Join(d, FileName)
+	}
+	if _, found := workspaceRoot(root); found {
+		return filepath.Join(root, ".gofastr", "verified-semantic-coverage.json")
+	}
+	return filepath.Join(root, FileName)
+}
+
+// ReadFor uses the latest full app run, falling back to the ordinary test manifest.
+func ReadFor(root string) (*Manifest, error) {
+	path := VerificationFile(root)
+	m, err := readManifest(path)
+	if errors.Is(err, fs.ErrNotExist) && path != filepath.Join(root, FileName) {
+		return Read(DirFor(root))
+	}
+	return m, err
+}
+
 func readFrom(root string) (*Manifest, error) {
-	data, err := os.ReadFile(filepath.Join(root, FileName))
+	return readManifest(filepath.Join(root, FileName))
+}
+
+func readManifest(path string) (*Manifest, error) {
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
 	var m Manifest
 	if err := json.Unmarshal(data, &m); err != nil {
-		return nil, fmt.Errorf("semcov: parse %s: %w", FileName, err)
+		return nil, fmt.Errorf("semcov: parse %s: %w", path, err)
 	}
 	if m.Version > Version {
 		return nil, fmt.Errorf("semcov: manifest is version %d, this build understands %d: delete %s and re-run the tests",
-			m.Version, Version, FileName)
+			m.Version, Version, path)
 	}
 	if m.Routes == nil {
 		m.Routes = map[string][]string{}
@@ -379,14 +404,17 @@ func DirFor(root string) string {
 	if v := coverageroot.Override(overrideKeys...); v != "" {
 		return v
 	}
-	start := root
-	if abs, err := filepath.Abs(root); err == nil {
-		start = abs
-	}
-	if d, ok := coverageroot.FindUp(start, "go.work"); ok {
+	if d, ok := workspaceRoot(root); ok {
 		return d
 	}
 	return root
+}
+
+func workspaceRoot(root string) (string, bool) {
+	if abs, err := filepath.Abs(root); err == nil {
+		root = abs
+	}
+	return coverageroot.FindUp(root, "go.work")
 }
 
 var overrideKeys = []string{"GOFASTR_SEMANTIC_COVERAGE_DIR", coverageroot.AxeDirEnv}

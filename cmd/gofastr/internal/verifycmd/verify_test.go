@@ -1321,6 +1321,45 @@ func TestPreviewRejectsSymlinkedAssets(t *testing.T) {
 	}
 }
 
+func TestVerifyWorkspaceKeepsSiblingCoverage(t *testing.T) {
+	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
+	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "")
+	ws := t.TempDir()
+	write := func(root, name, body string) {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(ws, "go.work", "go 1.27.5\nuse (\n ./a\n ./b\n)\n")
+	const shared = `{"version":1,"routes":{"/shared":["GET"]}}`
+	write(ws, semcov.FileName, shared)
+	for _, name := range []string{"a", "b"} {
+		root, source := filepath.Join(ws, name), t.TempDir()
+		write(root, "go.mod", "module example.org/"+name+"\ngo 1.27.5\n")
+		write(root, "main.go", deferRoutes)
+		write(source, semcov.FileName, `{"version":1,"routes":{"/orders":["GET"],"/other":["GET"]}}`)
+		if err := publishSemantic(root, source); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := publishSemantic(filepath.Join(ws, "b"), t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(ws, semcov.FileName)); err != nil || string(got) != shared {
+		t.Errorf("changed shared manifest: %s %v", got, err)
+	}
+	for name, want := range map[string]int{"a": 0, "b": 1} {
+		if out, code := captureVerify(t, []string{"--root", filepath.Join(ws, name), "--no-vet", "--rule", "GOFASTR1101"}); code != want {
+			t.Errorf("app %s exit %d: %s", name, code, out)
+		}
+	}
+}
+
 func TestAppTestsRefreshEvidenceAndPropagateFailures(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", dir)

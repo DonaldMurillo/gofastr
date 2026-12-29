@@ -64,6 +64,9 @@ func AuditInto(pass *contracts.Pass, base string, extra []string, dir string) (*
 		return nil, err
 	}
 	result := &contracts.SEOAudit{Version: contracts.SEOAuditVersion, Source: pass.SEOSource(), Pages: []contracts.SEOPage{}, Unexpanded: inv.Unexpanded}
+	if result.Source == "" {
+		return nil, fmt.Errorf("cannot record browser evidence: check source and asset access in %s", pass.Root)
+	}
 	q := pageQueue{required: map[string]bool{}}
 	if err := q.seed(pass, inv, s.listed, extra); err != nil {
 		return nil, err
