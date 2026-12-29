@@ -2545,6 +2545,19 @@ func TestEmbedSizeBudgets(t *testing.T) {
 	}
 }
 
+func TestHydrationSizeBudget(t *testing.T) {
+	js, err := HydrationJS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const budget = 12 * 1024
+	if size := gzipSize(t, js); size > budget {
+		t.Fatalf("hydration.js gzip = %d bytes, exceeds %d", size, budget)
+	} else {
+		t.Logf("hydration.js gzip = %d bytes", size)
+	}
+}
+
 // gzipSize measures at gzip level 6, the DEFAULT, and what actually
 // reaches a browser.
 //

@@ -12,6 +12,7 @@ package headless
 // itself serves.
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -59,11 +60,27 @@ func TestE2E_ModuleLoadsOnAMarkerOnly(t *testing.T) {
 }
 
 func TestE2E_RuntimeHandlerHydratesInsertedTabs(t *testing.T) {
+	t.Run("full", func(t *testing.T) {
+		checkInsertedTabs(t, widget.RuntimeHandler(), widget.RuntimeTag())
+	})
+	t.Run("hydration", func(t *testing.T) {
+		ctx := checkInsertedTabs(t, widget.HydrationHandler(), widget.HydrationTag())
+		if evalBool(t, ctx, `!!window.__gofastr.navigate || !!document.__fuiOpenDispatch`) {
+			t.Fatal("hydration took over navigation or widget dispatch")
+		}
+		if evalBool(t, ctx, `performance.getEntriesByType('resource').some(e => ['/__gofastr/widgets','/__gofastr/runtime/activelink.js'].includes(new URL(e.name).pathname))`) {
+			t.Fatal("hydration requested the widget catalog or active links")
+		}
+	})
+}
+
+func checkInsertedTabs(t *testing.T, handler http.Handler, tag string) context.Context {
+	t.Helper()
 	ctx := behaviorBrowserCtx(t)
 	mux := http.NewServeMux()
-	mux.Handle("GET /__gofastr/", widget.RuntimeHandler())
+	mux.Handle("GET /__gofastr/", handler)
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprint(w, `<!doctype html><body><main></main>`, widget.RuntimeTag())
+		fmt.Fprint(w, `<!doctype html><body><main></main><script>function loadPage(){}</script>`, tag)
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -83,6 +100,7 @@ func TestE2E_RuntimeHandlerHydratesInsertedTabs(t *testing.T) {
 			t.Fatalf("after %s insertion got %d tabs module requests, want 1", name, n)
 		}
 	}
+	return ctx
 }
 
 // The reveal button is a toggle button (the APG pattern): it retypes

@@ -34,7 +34,7 @@ Open any widget from HTML with `data-cui-open="<name>"` (and close from inside w
 <button data-cui-open="my-panel">Open panel</button>
 ```
 
-For a page on an existing `net/http` server, use [`widget.RuntimeHandler()` with `widget.RuntimeTag()`](browser-runtime.md#hydrate-a-control-in-an-existing-go-page). It serves the runtime, modules and widget catalog. Each widget still needs its own routes from `widget.Mount`.
+For overlays on an existing `net/http` server, use [`widget.RuntimeHandler()` with `widget.RuntimeTag()`](browser-runtime.md#hydrate-a-control-in-an-existing-go-page). It serves the runtime, modules and widget catalog. Each widget still needs its own routes from `widget.Mount`. For headless controls alone, use `widget.HydrationHandler()` and `widget.HydrationTag()` to leave out navigation and widget discovery.
 
 Pages served via `framework/uihost` load the widget runtime automatically; bare-router hosts call `widget.MountRuntime(r)` once and embed `widget.RuntimeTag()`. When multiple routers in one process share a widget, call `widget.MountShared(r, def)`. The runtime dispatches `gofastr:widgets-synced` on `window` (`detail.path`) after each boot or navigation catalog pass settles.
 

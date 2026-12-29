@@ -479,7 +479,6 @@
 23 core-ui/ownstyle/tokensfile.go parseProperty
 29 core-ui/registry/inject.go walkTag
 17 core-ui/runtime/fragment_composition_test.go TestComposedRuntimeIsSymbolComplete
-21 core-ui/runtime/fragment_composition_test.go TestCompositionsShareByteIdenticalFragments
 19 core-ui/runtime/internal/treegate/attrdoc_test.go registrySources
 22 core-ui/runtime/internal/treegate/attrdoc_test.go stripGoLineComments
 48 core-ui/runtime/internal/treegate/treegate.go Interactions

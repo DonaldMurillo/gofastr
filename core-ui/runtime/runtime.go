@@ -104,7 +104,24 @@ func composeFull() (string, error) {
 	return composeFragments(iifeHeader, fullFragmentOrder)
 }
 
-// RuntimeJS returns the full composition, the runtime every page ships.
+var hydrationFragmentOrder = []string{"kernel", "signals", "boot"}
+
+func composeHydration() (string, error) {
+	return composeFragments("((loadPage) => {\n  'use strict';\n", hydrationFragmentOrder)
+}
+
+var hydrationJS = sync.OnceValues(func() (string, error) {
+	raw, err := composeHydration()
+	if err != nil {
+		return "", err
+	}
+	return minify.ServedJS(raw), nil
+})
+
+// HydrationJS returns the runtime without navigation or widget discovery.
+func HydrationJS() (string, error) { return hydrationJS() }
+
+// RuntimeJS returns the full composition with navigation and widget discovery.
 func RuntimeJS() (string, error) {
 	bundleOnce.Do(func() {
 		raw, err := composeFull()
