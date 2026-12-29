@@ -34,6 +34,17 @@ few lines, and link the PR or the docs page for the rest.
   `owned_source`. Tool directives and generated files do not count. See
   [Building with agents](framework/docs/content/building-with-agents.md).
 
+### Changed
+
+- **Every package holds a coverage floor.** `scripts/coverage-floors.sh`
+  reads `scripts/coverage-floors.txt`: 481 rows, each half a point under
+  what the package measures. The script used to hold 136 rows that sat 9
+  points under on average. A package with no row must reach 80%. The gate
+  also fails when coverage is 2 points or more above its floor, so run
+  `scripts/coverage-floors.sh --rebaseline` after adding tests: it raises
+  rows and lowers none. New tests take the gated packages from 87.5% to
+  91.3% of statements. See [Contributing](docs/contributing.md).
+
 ## [0.105.0] - 2026-12-28
 
 ### Added
