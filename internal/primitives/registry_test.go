@@ -975,7 +975,7 @@ func TestSourceCommentLimits(t *testing.T) {
 	coverExample(t, root, "web", "web/quiet")
 	const rules = `primitive: web
 summary: Draws the pages.
-code: [web/]
+code: [web/, "*.ts"]
 invariants:
   - id: quiet
     rule: Rules live in the registry.
@@ -985,7 +985,8 @@ invariants:
 `
 	write(t, root, "primitives/web/primitive.yml", rules)
 	for name, body := range map[string]string{
-		"web/app.ts":              "// eslint-disable-next-line no-console -- a tool reads this\nconst url = \"http://example.test/a\"; // one\n/* two\n   three */\nconst slashes = /\\/\\//;\n/// <reference types=\"node\" />\nconst pure = /*#__PURE__*/ make();\n",
+		"web/app.ts":              "// eslint-disable-next-line no-console -- a tool reads this\nconst url = \"http://example.test/a\"; // one\n/* two\n   three */\nconst slashes = /\\/\\//;\n/// <reference types=\"node\" />\nconst pure = /*#__PURE__*/ make();\n/* eslint-disable\n\n * no-console\n */\n",
+		"root.ts":                 "export {};\n",
 		"web/app.test.ts":         "// one\ntest('draws', () => {});\n",
 		"web/types.ts":            "/* eslint-disable */\n/**\n * This file was automatically generated.\n * DO NOT MODIFY IT BY HAND.\n */\nexport type A = 1; // ignored\n",
 		"web/tool.py":             "#!/usr/bin/env python\n# type: ignore\nname = \"# not a comment\"\n",
@@ -1003,6 +1004,8 @@ invariants:
 	for _, tc := range []struct{ name, file, body, problem string }{
 		{"trailing", "web/more.ts", "export const a = 1; // more\n", "comment lines in source files (4 > 3), starting at web/app.ts:2"},
 		{"python", "web/more.py", "# why\n", "comment lines in source files (4 > 3)"},
+		{"root file", "main.ts", "// more\n", "comment lines in source files (4 > 3)"},
+		{"after a directive block", "web/more.ts", "/* eslint-disable\n no-console */ // tail\n// more\n", "comment lines in source files (4 > 3)"},
 		{"marker after code", "web/more.ts", "export {};\n// generated, do not edit\n", "comment lines in source files (4 > 3)"},
 		{"test", "web/more.spec.tsx", "/* more */\n", "comment lines in test files (2 > 1), starting at web/app.test.ts:1"},
 	} {
@@ -1040,17 +1043,27 @@ decisions:
 	if got := strings.Join(lint(t, root), "\n"); !strings.Contains(got, "name none") {
 		t.Errorf("a north star limit without owned_source must say what it counts: %s", got)
 	}
-	write(t, root, ConfigFile, projectSettings("strict: false\nowned_source: [web, other]\ndirective_prefixes: ['// another']"))
-	if got := strings.Join(lint(t, root), "\n"); !strings.Contains(got, "quiet.yml") || !strings.Contains(got, "comment lines in source files (3 > 1)") || strings.Contains(got, "name none") {
-		t.Errorf("a north star counts every owned_source root and skips configured directives: %s", got)
+	write(t, root, "cmd/main.go", "package main\n")
+	write(t, root, ConfigFile, projectSettings("strict: false\nowned_source: [web, other, cmd]\ndirective_prefixes: ['// another']"))
+	got := strings.Join(lint(t, root), "\n")
+	if !strings.Contains(got, "quiet.yml:9: too many comment lines in source files (3 > 1)") || strings.Contains(got, "name none") || strings.Contains(got, "cannot scan") {
+		t.Errorf("a north star counts every owned_source root, a root of Go alone too, and skips configured directives: %s", got)
 	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(root, "out")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, ConfigFile, projectSettings("strict: false\nowned_source: [web, other, out]\ndirective_prefixes: ['// another']"))
+	if got := strings.Join(lint(t, root), "\n"); !strings.Contains(got, `quiet.yml:9: cannot scan owned_source "out"`) {
+		t.Errorf("a root that cannot be read is a finding of the limit: %s", got)
+	}
+	write(t, root, ConfigFile, projectSettings("strict: false\nowned_source: [web, other]\ndirective_prefixes: ['// another']"))
 	write(t, root, "web/more.ts", "// more\n")
 	c, _, err := Load(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	got := fmt.Sprint(c.LintProse([]string{"web/more.ts"}))
+	got = fmt.Sprint(c.LintProse([]string{"web/more.ts"}))
 	if !strings.Contains(got, "(4 > 3)") || !strings.Contains(got, "(4 > 1)") || len(c.LintProse([]string{"docs/web.md"})) != 0 {
 		t.Errorf("a changed source file runs the source limits alone: %s", got)
 	}
