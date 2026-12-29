@@ -1,6 +1,9 @@
 package analyzers
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -14,6 +17,7 @@ func init() {
 		Doc:  "The static WCAG floor: required accessibility fields on core-ui/html elements.",
 		Rules: []string{
 			contracts.RuleMissingAlt,
+			contracts.RuleAxeViolation,
 			contracts.RuleMissingAccessibleName,
 			contracts.RuleUnnamedLandmark,
 			contracts.RuleIncompleteFormControl,
@@ -46,7 +50,7 @@ var elementRule = map[string]string{
 var reA11yElement = regexp.MustCompile(`^html\.(\w+):`)
 
 func runAccessibility(p *contracts.Pass) ([]contracts.Diagnostic, error) {
-	var out []contracts.Diagnostic
+	out := browserAccessibility(p)
 	for _, f := range p.AppFiles() {
 		res, err := check.LintA11yFile(f.Abs)
 		if err != nil {
@@ -72,4 +76,20 @@ func runAccessibility(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 		}
 	}
 	return out, nil
+}
+
+func browserAccessibility(p *contracts.Pass) []contracts.Diagnostic {
+	var out []contracts.Diagnostic
+	// The browser records the rule and scheme, never the visited DOM.
+	var audit contracts.SEOAudit
+	if data, err := os.ReadFile(filepath.Join(p.Root, contracts.SEOFile)); err == nil &&
+		json.Unmarshal(data, &audit) == nil && audit.Version == contracts.SEOAuditVersion && audit.Source == p.SEOSource() {
+		for _, page := range audit.Pages {
+			for _, issue := range page.Axe {
+				out = append(out, contracts.Diagnostic{RuleID: contracts.RuleAxeViolation, File: contracts.SEOFile,
+					Message: page.Path + ": " + issue, Evidence: map[string]string{"route": page.Path}})
+			}
+		}
+	}
+	return out
 }

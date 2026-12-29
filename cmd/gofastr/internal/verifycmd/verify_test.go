@@ -2,16 +2,21 @@ package verifycmd
 
 import (
 	"encoding/json"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
+	"github.com/DonaldMurillo/gofastr/core/settings"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
+	"github.com/DonaldMurillo/gofastr/framework/localrun"
+	"github.com/DonaldMurillo/gofastr/framework/semcov"
 	"github.com/DonaldMurillo/gofastr/internal/contractstest"
 )
 
@@ -1048,5 +1053,399 @@ func TestParseVerifyArgsRejectsAWordAfterTheRoot(t *testing.T) {
 		if last := args[len(args)-1]; !strings.Contains(err.Error(), last) && !strings.Contains(err.Error(), strconv.Quote(last)) {
 			t.Errorf("parseVerifyArgs(%q): error does not name %q: %v", args, last, err)
 		}
+	}
+}
+
+const deferRoutes = `package main
+import "github.com/DonaldMurillo/gofastr/core/router"
+func wire(r *router.Router){
+ r.Handle("GET","/orders",nil)
+ r.Handle("GET","/other",nil)
+}
+`
+
+func TestDeferredExactRuleAndBaseline(t *testing.T) {
+	dir := clitest.WriteModule(t, map[string]string{
+		"main.go": deferRoutes, "main_test.go": "package main\nconst path=\"/unrelated\"\n",
+		settings.FileName: `contracts:
+  rules:
+    GOFASTR1003: error
+  defer:
+    - rule: routing/untested-route
+      route: "GET /orders"
+      reason: Test client pending
+`,
+		contracts.BaselineFileName: `{"schema":1,"counts":{"GOFASTR1003":{"main.go":1}}}`,
+	})
+	out, code := captureVerify(t, []string{"--root", dir, "--no-vet", "--strict", "--json"})
+	var doc struct {
+		Deferred    []contracts.DeferredRequirement
+		Diagnostics []contracts.Diagnostic
+		Baselined   int
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if code != 1 || len(doc.Deferred) != 1 || doc.Deferred[0].Status != "open" || doc.Deferred[0].Location == "" || doc.Baselined != 0 {
+		t.Fatalf("must reserve the deferred slot: %s", out)
+	}
+	if len(doc.Diagnostics) == 0 || doc.Diagnostics[0].Evidence["pattern"] != "/other" {
+		t.Fatalf("other route escaped: %s", out)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main_test.go"), []byte("package main\nconst path=\"/other\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, code = captureVerify(t, []string{"--root", dir, "--no-vet", "--strict"})
+	if code != 0 || !strings.Contains(out, "Test client pending") || !strings.Contains(out, "1 blocking production") {
+		t.Fatalf("strict verify should report the obligation and pass: %d %s", code, out)
+	}
+	out, code = captureVerify(t, []string{"--root", dir, "--deferred", "--json"})
+	if code != 0 || !strings.Contains(out, `"pending":1`) {
+		t.Fatalf("deferred list: %d %s", code, out)
+	}
+	_, code = captureVerify(t, []string{"--root", dir, "--no-vet", "--strict", "--baseline-write"})
+	b, err := contracts.ReadBaseline(filepath.Join(dir, contracts.BaselineFileName))
+	if err != nil || code != 0 || b == nil || b.Total() != 0 {
+		t.Fatalf("baseline absorbed a deferral: %v %+v", err, b)
+	}
+}
+
+func TestSameLineRouteDeferral(t *testing.T) {
+	dir := clitest.WriteModule(t, map[string]string{
+		"main.go": `package main
+import "github.com/DonaldMurillo/gofastr/core/router"
+func wire(r *router.Router) { r.Get("/one", nil); r.Post("/one", nil) }`,
+		"main_test.go": "package main\nconst path=\"/another\"\n",
+		settings.FileName: `contracts:
+  defer:
+    - rule: GOFASTR1003
+      route: GET /one
+      reason: Client pending
+`})
+	if out, code := captureVerify(t, []string{"--root", dir, "--no-vet", "--strict", "--rule", "GOFASTR1003"}); code != 1 || !strings.Contains(out, "POST /one") {
+		t.Fatalf("POST hidden by GET deferral: %d %s", code, out)
+	}
+}
+
+func TestDeferConcurrentEdits(t *testing.T) {
+	dir := t.TempDir()
+	const count = 12
+	errors := make(chan error, count)
+	for i := range count {
+		go func() {
+			errors <- editDeferrals(dir, &contracts.Deferral{RuleID: "GOFASTR1101", Selector: "route", Target: "GET /orders/" + strconv.Itoa(i), Reason: "pending"})
+		}()
+	}
+	for range count {
+		if err := <-errors; err != nil {
+			t.Error(err)
+		}
+	}
+	cfg, err := contracts.LoadConfig(dir, "")
+	if err != nil || len(cfg.Deferrals) != count {
+		t.Fatalf("lost concurrent edits: %+v %v", cfg, err)
+	}
+}
+
+func TestVerifyDeferredBaselineRoundTrip(t *testing.T) {
+	dir := clitest.WriteModule(t, map[string]string{
+		"main.go": deferRoutes, "main_test.go": "package main\nconst path=\"/unrelated\"\n",
+		settings.FileName: `contracts:
+  defer:
+    - rule: GOFASTR1003
+      route: "GET /orders"
+      reason: Test client pending
+`})
+	args := []string{"--root", dir, "--no-vet", "--strict", "--rule", "GOFASTR1003"}
+	if out, code := captureVerify(t, []string{"--root", dir, "--no-vet", "--strict", "--baseline-write"}); code != 0 {
+		t.Fatalf("write: %s", out)
+	}
+	if out, code := captureVerify(t, args); code != 0 {
+		t.Fatalf("read: %s", out)
+	}
+	waived := strings.Replace(deferRoutes, " r.Handle", " //gofastr:allow(GOFASTR1003) client pending\n r.Handle", 1)
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(waived), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := captureVerify(t, args); code != 0 || !strings.Contains(out, "1 blocking production") {
+		t.Fatalf("line waiver consumed another route's baseline: %s", out)
+	}
+}
+
+func TestVerifySEOFilterRequiresAudit(t *testing.T) {
+	t.Setenv("GOFASTR_SEO_URL", "")
+	dir := clitest.WriteModule(t, map[string]string{"main.go": `package main
+import "github.com/DonaldMurillo/gofastr/framework/uihost"
+func main(){uihost.New(nil)}`})
+	for _, id := range []string{"GOFASTR2101", "seo/missing-description", "GOFASTR1207"} {
+		if out, code := captureVerifyBoth(t, []string{"--no-vet", "--root", dir, "--rule", id, "--json"}); code == 0 || !strings.Contains(out, "no public page audit") {
+			t.Errorf("%s: %d %s", id, code, out)
+		}
+	}
+}
+
+func TestDeferRejectsInvalidWithoutChangingSettings(t *testing.T) {
+	const original = "contracts:\n  strict: true\n"
+	dir := clitest.WriteModule(t, map[string]string{settings.FileName: original})
+	for _, args := range [][]string{
+		{"accessibility/missing-axe-coverage", "--route", "//never-scanned", "--reason", "later"},
+		{"GOFASTR1401", "--route", "GET /orders", "--reason", "later"},
+		{"GOFASTR1902", "--route", "POST /orders", "--reason", "later"},
+		{"GOFASTR9999", "--route", "GET /orders", "--reason", "later"},
+		{"GOFASTR1101", "--route", "GET /*", "--reason", "later"},
+		{"GOFASTR1101", "--route", "/orders", "--reason", "later"},
+		{"GOFASTR1101", "--entity", "orders", "--reason", "later"},
+		{"GOFASTR1101", "--route", "GET /orders", "--reason", "  "},
+		{"GOFASTR1101", "--route", "GET /orders", "--reason", "a\nb"},
+		{"GOFASTR1101", "--route", "GET /orders", "--role", "user", "--reason", "later"},
+		{"GOFASTR1101", "--route", "GET /orders", "--reason", "--clean"},
+		{"GOFASTR1101", "--route", "GET /orders", "--reason", "one", "--reason", "two"},
+		{"--clean", "--list"},
+	} {
+		if err := runDefer(append(args, "--root", dir)); err == nil {
+			t.Errorf("accepted %v", args)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(dir, settings.FileName))
+	if err != nil || string(data) != original {
+		t.Fatalf("settings changed: %s %v", data, err)
+	}
+}
+
+func TestDeferEditAndClean(t *testing.T) {
+	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
+	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "")
+	for _, initial := range []string{"", "version: 1\rcontracts:\r  defer: [] # keep\r  strict: true\r", "version: 1\r\ncontracts:\r  defer: [] # keep\n  strict: true\r", "contracts:\n", "version: 1\r\ncontracts:\n  strict: true\n", "contracts:\n    defer: [] # keep\n", "version: 1\r\ncontracts:\r\n  # keep\r\n  strict: true\r\ncodegen:\r\n  out: hello\r\n"} {
+		t.Run(initial, func(t *testing.T) {
+			checkDeferEdit(t, initial)
+
+		})
+	}
+}
+
+func TestFullAppSelectsOnlyRunnableRoots(t *testing.T) {
+	t.Setenv("GOFASTR_VERIFY_CHILD", "")
+	t.Setenv("GOWORK", "off")
+	dir := clitest.WriteModule(t, map[string]string{})
+	check := func(want bool) {
+		t.Helper()
+		p, err := contracts.NewPass(dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := (verifyOptions{}).fullApp(p); got != want {
+			t.Fatalf("full app = %v, want %v", got, want)
+		}
+		for _, o := range []verifyOptions{{changed: true}, {noVet: true}, {rules: []string{"GOFASTR1101"}}, {fix: true}, {baselineWrite: true}} {
+			if o.fullApp(p) {
+				t.Fatalf("unexpected execution for %+v", o)
+			}
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "generate.go"), []byte("//go:build ignore\n\npackage main\nfunc main() {}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc main() {}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("//go:build tagged\n\npackage main\nfunc main() {}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	t.Setenv("GOFLAGS", "-tags=tagged")
+	check(true)
+	t.Setenv("GOFASTR_VERIFY_CHILD", "1")
+	check(false)
+}
+
+func TestRunningAppRequiresLocalDevAndSameDirectory(t *testing.T) {
+	dir := t.TempDir()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	base := "http://" + listener.Addr().String()
+	runs := []localrun.Record{
+		{Dir: dir, Dev: true, URL: "https://example.org", PID: 17},
+		{Dir: dir, URL: base, PID: 17},
+		{Dir: t.TempDir(), Dev: true, URL: base, PID: 17},
+		{Dir: dir, Dev: true, URL: base},
+		{Dir: dir, Dev: true, URL: base, PID: 17},
+	}
+	if got := runningApp(dir, 17, runs); got != runs[4].URL {
+		t.Fatalf("wrong server %s", got)
+	}
+	if got := runningApp(dir, 17, runs[:4]); got != "" {
+		t.Fatalf("unexpected server %s", got)
+	}
+	_ = listener.Close()
+	if got := runningApp(dir, 17, runs); got != "" {
+		t.Fatalf("used dead listener %s", got)
+	}
+}
+
+func TestVerifyCommandRunsAppTests(t *testing.T) {
+	t.Setenv("GOWORK", "off")
+	t.Setenv("GOFASTR_VERIFY_CHILD", "")
+	dir := clitest.WriteModule(t, map[string]string{"main.go": "package main\nfunc main(){}",
+		"main_test.go": `package main
+import "testing"
+func TestFail(t *testing.T){t.Fatal("app regression")}`})
+	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", dir)
+	out, code := captureVerify(t, []string{"--root", dir, "--json"})
+	var result struct {
+		Schema         int
+		Passed         bool
+		AnalyzerErrors []string
+	}
+	if code != 1 || json.Unmarshal([]byte(out), &result) != nil || result.Passed || result.Schema == 0 || len(result.AnalyzerErrors) != 1 || !strings.Contains(result.AnalyzerErrors[0], "app regression") {
+		t.Fatalf("verify exit %d: %s", code, out)
+	}
+	if out, code := captureVerifyBoth(t, []string{"--root", dir, "security"}); code != 0 || strings.Contains(out, "app regression") {
+		t.Fatalf("filtered verify exit %d: %s", code, out)
+	}
+}
+
+func TestPreviewRejectsSymlinkedAssets(t *testing.T) {
+	root, dir := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "static"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(root, filepath.Join(root, "static", "data")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := copyPreviewAssets(dir, root); err == nil {
+		t.Fatal("copied symlink into verification preview")
+	}
+}
+
+func TestVerifyWorkspaceKeepsSiblingCoverage(t *testing.T) {
+	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
+	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "")
+	ws := t.TempDir()
+	write := func(root, name, body string) {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(ws, "go.work", "go 1.27.5\nuse (\n ./a\n ./b\n)\n")
+	const shared = `{"version":1,"routes":{"/shared":["GET"]}}`
+	write(ws, semcov.FileName, shared)
+	for _, name := range []string{"a", "b"} {
+		root, source := filepath.Join(ws, name), t.TempDir()
+		write(root, "go.mod", "module example.org/"+name+"\ngo 1.27.5\n")
+		write(root, "main.go", deferRoutes)
+		write(source, semcov.FileName, `{"version":1,"routes":{"/orders":["GET"],"/other":["GET"]}}`)
+		if err := publishSemantic(root, source); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := publishSemantic(filepath.Join(ws, "b"), t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(ws, semcov.FileName)); err != nil || string(got) != shared {
+		t.Errorf("changed shared manifest: %s %v", got, err)
+	}
+	for name, want := range map[string]int{"a": 0, "b": 1} {
+		if out, code := captureVerify(t, []string{"--root", filepath.Join(ws, name), "--no-vet", "--rule", "GOFASTR1101"}); code != want {
+			t.Errorf("app %s exit %d: %s", name, code, out)
+		}
+	}
+}
+
+func TestAppTestsRefreshEvidenceAndPropagateFailures(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", dir)
+	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", dir)
+	t.Setenv("GOWORK", "off")
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module example.org/sample\ngo 1.24\n")
+	write("main.go", "package main\nfunc main(){}")
+	if err := os.Mkdir(filepath.Join(dir, ".gofastr"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if args := appTestCommand(dir, t.TempDir()).Args; !slices.Equal(args, []string{"go", "test", "-count=1", "-timeout=60m", "./..."}) {
+		t.Fatalf("unexpected verification command: %q", args)
+	}
+	write(".gofastr/axe-coverage.json", `{"version":2,"pages":{"/removed":["light"]}}`)
+	write(semcov.FileName, `{"version":1,"routes":{"/removed":["GET"]}}`)
+	if err := runAppTests(dir, nil); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, ".gofastr", "axe-coverage.json")); err != nil || strings.Contains(string(data), "/removed") {
+		t.Fatalf("stale scan: %s %v", data, err)
+	}
+	if m, err := semcov.Read(dir); err != nil || len(m.Routes) != 0 {
+		t.Fatalf("old test credited %v, %v", m, err)
+	}
+	write("main_test.go", `package main
+import "testing"
+func TestFail(t *testing.T){t.Fatal("denial should return 403")}`)
+	if err := runAppTests(dir, nil); err == nil || !strings.Contains(err.Error(), "denial should return 403") {
+		t.Fatalf("lost failed test: %v", err)
+	}
+}
+
+func checkDeferEdit(t *testing.T, initial string) {
+	t.Helper()
+	dir := clitest.WriteModule(t, map[string]string{"main.go": deferRoutes, "main_test.go": "package main\nconst url=\"/orders\"\n"})
+	path := filepath.Join(dir, settings.FileName)
+	if initial != "" {
+		if err := os.WriteFile(path, []byte(initial), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(args ...string) {
+		t.Helper()
+		if err := runDefer(append(args, "--root", dir)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("GOFASTR1003", "--route", "GET /orders", "--reason", "quote \" and # comment")
+	if err := runDefer([]string{"routing/untested-route", "--route", "GET /orders", "--reason", "duplicate", "--root", dir}); err == nil {
+		t.Fatal("duplicate via slug")
+	}
+	run("--clean")
+	cfg, err := contracts.LoadConfig(dir, "")
+	if err != nil || len(cfg.Deferrals) != 0 {
+		t.Fatalf("cleanup: %+v %v", cfg, err)
+	}
+	run("GOFASTR1101", "--route", "GET /orders", "--reason", "integration tests")
+	run("seo/missing-canonical", "--route", "/pricing", "--reason", "domain")
+	run("GOFASTR1003", "--route", "GET /orders", "--reason", "tests")
+	run("--clean")
+	cfg, err = contracts.LoadConfig(dir, "")
+	if err != nil || len(cfg.Deferrals) != 2 || cfg.Deferrals[0].RuleID != "GOFASTR1101" || cfg.Deferrals[1].RuleID != contracts.RuleSEOCanonical {
+		t.Fatalf("unverified requirement lost: %+v %v", cfg, err)
+	}
+	checkSettingsPreserved(t, path, initial)
+}
+func checkSettingsPreserved(t *testing.T, path, initial string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.HasSuffix(initial, "  strict: true\r") && !strings.HasSuffix(string(data), "  strict: true\r") {
+		t.Fatalf("bare CR changed: %q", data)
+	}
+	if strings.Contains(initial, "# keep") && !strings.Contains(string(data), "# keep") {
+		t.Fatalf("comment lost: %s", data)
+	}
+	if strings.Contains(initial, "codegen:") && !strings.HasSuffix(string(data), "  strict: true\r\ncodegen:\r\n  out: hello\r\n") {
+		t.Fatalf("unrelated settings changed: %s", data)
 	}
 }

@@ -1,6 +1,6 @@
 === gofastr verify --list
 
-GoFastr contracts: 102 rules
+GoFastr contracts: 114 rules
 
 Meta
   GOFASTR0001  error    meta/suppression-without-reason    Suppression without a reason
@@ -19,7 +19,7 @@ Routing
 
 Permissions
   GOFASTR1901  error    permissions/unscoped-pii           Per-user data exposed without scoping
-  GOFASTR1902  warn     permissions/unguarded-mutation     Mutating route with no access declaration
+  GOFASTR1902  error    permissions/unguarded-mutation     Mutating route with no access declaration
   GOFASTR1903  error    permissions/auth-not-wired         Auth configured but never mounted
   GOFASTR1904  error    permissions/unregistered-permission Permission checked but never registered
   GOFASTR1905  error    permissions/tenant-misconfigured   Multi-tenant wiring or entity tenant scope is incomplete
@@ -94,6 +94,20 @@ Accessibility
   GOFASTR1204  error    accessibility/incomplete-form-control Form control missing required semantics
   GOFASTR1205  error    accessibility/implicit-heading-level Heading without an explicit level
   GOFASTR1206  error    accessibility/missing-element-metadata Element missing required metadata
+  GOFASTR1207  error    accessibility/axe-violation        Rendered page fails an accessibility check
+
+SEO
+  GOFASTR2101  error    seo/missing-title                  Missing or ambiguous page title
+  GOFASTR2102  error    seo/missing-description            Missing page description
+  GOFASTR2103  error    seo/missing-canonical              Missing or inconsistent canonical link
+  GOFASTR2104  error    seo/missing-sitemap                Public page missing from a valid sitemap
+  GOFASTR2105  error    seo/missing-robots                 Missing or invalid robots.txt
+  GOFASTR2106  error    seo/indexing-conflict              Conflicting indexing directives
+  GOFASTR2107  error    seo/unreachable                    Public URL could not be audited
+  GOFASTR2108  info     seo/audit-required                 Public pages need a current browser audit
+  GOFASTR2109  error    seo/slow-lcp                       Largest Contentful Paint exceeds the public page budget
+  GOFASTR2110  error    seo/high-cls                       Cumulative Layout Shift exceeds the public page budget
+  GOFASTR2111  error    seo/slow-inp                       Interaction to Next Paint exceeds the public page budget
 
 Performance
   GOFASTR1501  warn     performance/regexp-compile-per-call Regexp compiled inside a function
@@ -101,15 +115,15 @@ Performance
   GOFASTR1503  info     performance/reflection-per-request Reflection in a request handler
 
 Testing
-  GOFASTR1101  warn     testing/route-not-exercised        Route never reached by a test
-  GOFASTR1102  warn     testing/permission-not-exercised   Permission never checked by a test
-  GOFASTR1103  warn     testing/entity-crud-not-exercised  Entity operation never exercised
+  GOFASTR1101  error    testing/route-not-exercised        Route never reached by a test
+  GOFASTR1102  error    testing/permission-not-exercised   Permission never checked by a test
+  GOFASTR1103  error    testing/entity-crud-not-exercised  Entity operation never exercised
   GOFASTR1104  error    testing/coverage-below-minimum     Line coverage below the configured floor
   GOFASTR1105  error    testing/disabled-test              Test disabled without a stated boundary
   GOFASTR1106  info     testing/no-coverage-manifest       No semantic-coverage manifest
   GOFASTR1107  warn     testing/hook-not-fired             Lifecycle hook never ran
   GOFASTR1108  warn     testing/event-subscriber-not-exercised Event subscriber never ran
-  GOFASTR1109  warn     testing/role-not-exercised         Role never authenticated as
+  GOFASTR1109  error    testing/role-not-exercised         Role never authenticated as
   GOFASTR1110  error    testing/coverage-manifest-unreadable Semantic-coverage manifest is unreadable
   GOFASTR1111  info     testing/missing-tests              Package defines routes, screens, or entities with no tests
 
@@ -393,7 +407,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "slug": "permissions/unguarded-mutation",
       "title": "Mutating route with no access declaration",
       "capability": "permissions",
-      "severity": "warn",
+      "severity": "error",
       "summary": "A POST, PUT, PATCH, or DELETE route declares no middleware, group, or access rule.",
       "why": "A write endpoint that nothing guards is reachable by anyone who can reach the process. This is the single most common way an internal admin action becomes a public one, not by decision, but by a route added outside the group that carried the guard.",
       "fix": "Register it inside a guarded `app.Group(...)`, or wrap its handler: `framework.RequirePermission(\"users:delete\")(deleteUser)`. If it is genuinely public (a webhook receiver, a health probe), say so with `//gofastr:allow(GOFASTR1902) \u003cwhy\u003e`.",
@@ -1726,6 +1740,258 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "suppress": "//gofastr:allow(GOFASTR1206) \u003creason\u003e"
     },
     {
+      "id": "GOFASTR1207",
+      "slug": "accessibility/axe-violation",
+      "title": "Rendered page fails an accessibility check",
+      "capability": "accessibility",
+      "severity": "error",
+      "summary": "Axe found a violation in light or dark mode.",
+      "why": "The rendered document can contain accessibility problems invisible in individual components.",
+      "fix": "Fix the named axe rule on this page and run gofastr verify again.",
+      "examples": [
+        {
+          "bad": "\u003cbutton\u003e\u003c/button\u003e",
+          "good": "\u003cbutton\u003eSave\u003c/button\u003e"
+        }
+      ],
+      "doc": "accessibility",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/accessibility",
+      "docCommand": "gofastr docs accessibility",
+      "suppress": "//gofastr:allow(GOFASTR1207) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR2101",
+      "slug": "seo/missing-title",
+      "title": "Missing or ambiguous page title",
+      "capability": "seo",
+      "severity": "error",
+      "summary": "Missing or ambiguous page title during the public page audit.",
+      "why": "A title identifies the result in search and in browser tabs.",
+      "fix": "Set one descriptive title with WithTitle or ScreenTitle.",
+      "examples": [
+        {
+          "bad": "\u003ctitle\u003e\u003c/title\u003e",
+          "good": "\u003ctitle\u003eShipping prices\u003c/title\u003e"
+        }
+      ],
+      "doc": "seo",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/seo",
+      "docCommand": "gofastr docs seo",
+      "suppress": "//gofastr:allow(GOFASTR2101) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR2102",
+      "slug": "seo/missing-description",
+      "title": "Missing page description",
+      "capability": "seo",
+      "severity": "error",
+      "summary": "No non-empty description was found in the rendered head.",
+      "why": "A meaningful description helps searchers choose the right result.",
+      "fix": "Supply one non-empty meta description with ScreenDescription or WithDescription.",
+      "examples": [
+        {
+          "bad": "\u003cmeta name=\"description\" content=\"\"\u003e",
+          "good": "\u003cmeta name=\"description\" content=\"Compare shipping rates.\"\u003e"
+        }
+      ],
+      "doc": "seo",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/seo",
+      "docCommand": "gofastr docs seo",
+      "suppress": "//gofastr:allow(GOFASTR2102) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR2103",
+      "slug": "seo/missing-canonical",
+      "title": "Missing or inconsistent canonical link",
+      "capability": "seo",
+      "severity": "error",
+      "summary": "Missing or inconsistent canonical link during the public page audit.",
+      "why": "Conflicting URL signals can consolidate the page under the wrong search result.",
+      "fix": "Set one absolute ScreenCanonical URL matching the public sitemap entry.",
+      "examples": [
+        {
+          "bad": "\u003clink rel=\"canonical\" href=\"/\"\u003e",
+          "good": "\u003clink rel=\"canonical\" href=\"https://example.com/pricing\"\u003e"
+        }
+      ],
+      "doc": "seo",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/seo",
+      "docCommand": "gofastr docs seo",
+      "suppress": "//gofastr:allow(GOFASTR2103) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR2104",
+      "slug": "seo/missing-sitemap",
+      "title": "Public page missing from a valid sitemap",
+      "capability": "seo",
+      "severity": "error",
+      "summary": "Public page missing from a valid sitemap during the public page audit.",
+      "why": "Crawlers cannot rely on an invalid or incomplete public URL inventory.",
+      "fix": "Configure WithSitemap with the public origin and enumerate dynamic pages via StaticPaths.",
+      "examples": [
+        {
+          "bad": "\u003curlset/\u003e",
+          "good": "\u003curlset\u003e\u003curl\u003e\u003cloc\u003ehttps://example.com/pricing\u003c/loc\u003e\u003c/url\u003e\u003c/urlset\u003e"
+        }
+      ],
+      "doc": "seo",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/seo",
+      "docCommand": "gofastr docs seo",
+      "suppress": "//gofastr:allow(GOFASTR2104) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR2105",
+      "slug": "seo/missing-robots",
+      "title": "Missing or invalid robots.txt",
+      "capability": "seo",
+      "severity": "error",
+      "summary": "Missing or invalid robots.txt during the public page audit.",
+      "why": "Crawlers need a readable crawl policy consistent with the published sitemap.",
+      "fix": "Serve robots.txt with WithRobots and check any Sitemap directive.",
+      "examples": [
+        {
+          "bad": "\u003chtml\u003eMissing\u003c/html\u003e",
+          "good": "User-agent: *\nAllow: /"
+        }
+      ],
+      "doc": "seo",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/seo",
+      "docCommand": "gofastr docs seo",
+      "suppress": "//gofastr:allow(GOFASTR2105) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR2106",
+      "slug": "seo/indexing-conflict",
+      "title": "Conflicting indexing directives",
+      "capability": "seo",
+      "severity": "error",
+      "summary": "Conflicting indexing directives during the public page audit.",
+      "why": "A sitemap entry marked noindex or blocked by robots.txt sends conflicting signals.",
+      "fix": "Remove the crawl block or noindex directive, or exclude this page from the sitemap.",
+      "examples": [
+        {
+          "bad": "\u003cmeta name=\"robots\" content=\"noindex\"\u003e",
+          "good": "\u003cmeta name=\"robots\" content=\"index\"\u003e"
+        }
+      ],
+      "doc": "seo",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/seo",
+      "docCommand": "gofastr docs seo",
+      "suppress": "//gofastr:allow(GOFASTR2106) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR2107",
+      "slug": "seo/unreachable",
+      "title": "Public URL could not be audited",
+      "capability": "seo",
+      "severity": "error",
+      "summary": "Public URL could not be audited during the public page audit.",
+      "why": "A redirect, failed request or private page cannot prove that a public URL works.",
+      "fix": "Serve the advertised HTML page directly to anonymous visitors or correct its public URL.",
+      "examples": [
+        {
+          "bad": "HTTP 403",
+          "good": "HTTP 200 text/html"
+        }
+      ],
+      "doc": "seo",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/seo",
+      "docCommand": "gofastr docs seo",
+      "suppress": "//gofastr:allow(GOFASTR2107) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR2108",
+      "slug": "seo/audit-required",
+      "title": "Public pages need a current browser audit",
+      "capability": "seo",
+      "severity": "info",
+      "summary": "The browser audit is missing or no longer matches the source tree.",
+      "why": "Source alone cannot prove what a search crawler can read on a deployed page.",
+      "fix": "Run gofastr verify from the app directory. Set GOFASTR_SEO_URL to select a running server.",
+      "examples": [
+        {
+          "bad": "No browser audit",
+          "good": "gofastr verify"
+        }
+      ],
+      "doc": "seo",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/seo",
+      "docCommand": "gofastr docs seo",
+      "suppress": "//gofastr:allow(GOFASTR2108) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR2109",
+      "slug": "seo/slow-lcp",
+      "title": "Largest Contentful Paint exceeds the public page budget",
+      "capability": "seo",
+      "severity": "error",
+      "summary": "Chrome measured LCP above 2500 ms or could not record the largest paint.",
+      "why": "Visitors wait to see the main image or text even after the page starts to load.",
+      "fix": "Render the main content early, prioritize its image and avoid lazy-loading the hero.",
+      "examples": [
+        {
+          "bad": "LCP 3200 ms",
+          "good": "LCP 2200 ms"
+        }
+      ],
+      "doc": "seo",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/seo",
+      "docCommand": "gofastr docs seo",
+      "suppress": "//gofastr:allow(GOFASTR2109) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR2110",
+      "slug": "seo/high-cls",
+      "title": "Cumulative Layout Shift exceeds the public page budget",
+      "capability": "seo",
+      "severity": "error",
+      "summary": "Chrome measured CLS above 0.1 or could not observe layout shifts.",
+      "why": "A jumping page can move a button under a visitor's pointer and cause unintended actions.",
+      "fix": "Reserve image and embed dimensions and keep space for asynchronously loaded content.",
+      "examples": [
+        {
+          "bad": "CLS 0.18",
+          "good": "CLS 0.05"
+        }
+      ],
+      "doc": "seo",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/seo",
+      "docCommand": "gofastr docs seo",
+      "suppress": "//gofastr:allow(GOFASTR2110) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR2111",
+      "slug": "seo/slow-inp",
+      "title": "Interaction to Next Paint exceeds the public page budget",
+      "capability": "seo",
+      "severity": "error",
+      "summary": "A lab keyboard interaction took over 200 ms to paint or had no Event Timing sample.",
+      "why": "Long main-thread tasks can make navigation appear frozen after keyboard input.",
+      "fix": "Shorten event handlers, split long tasks and defer nonessential rendering until after the next paint.",
+      "examples": [
+        {
+          "bad": "INP sample 280 ms",
+          "good": "INP sample 120 ms"
+        }
+      ],
+      "doc": "seo",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/seo",
+      "docCommand": "gofastr docs seo",
+      "suppress": "//gofastr:allow(GOFASTR2111) \u003creason\u003e"
+    },
+    {
       "id": "GOFASTR1501",
       "slug": "performance/regexp-compile-per-call",
       "title": "Regexp compiled inside a function",
@@ -1793,7 +2059,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "slug": "testing/route-not-exercised",
       "title": "Route never reached by a test",
       "capability": "testing",
-      "severity": "warn",
+      "severity": "error",
       "summary": "The semantic-coverage manifest records no test request that resolved to this route.",
       "why": "Line coverage says a function ran. It does not say a request ever reached it through the real router, the real middleware chain, and the real auth check, which is where routes actually break. A route with 100% line coverage and zero requests is untested.",
       "fix": "Exercise the route in a test. `framework.TestHarness` records every request it makes into `.gofastr/semantic-coverage.json`; run `go test ./...` once to populate it. For a test that drives the built binary over HTTP instead, set GOFASTR_SEMANTIC_COVERAGE=1 on the server process.",
@@ -1814,7 +2080,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "slug": "testing/permission-not-exercised",
       "title": "Permission never checked by a test",
       "capability": "testing",
-      "severity": "warn",
+      "severity": "error",
       "summary": "A declared permission was never evaluated during the recorded test run.",
       "why": "An unexercised permission is an unproven boundary. The common failure is not that the check rejects the wrong person. It is that the check is never reached at all, which no line-coverage number can distinguish from passing.",
       "fix": "Add a test that calls the guarded surface as a principal who lacks the permission, and assert the rejection.",
@@ -1835,7 +2101,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "slug": "testing/entity-crud-not-exercised",
       "title": "Entity operation never exercised",
       "capability": "testing",
-      "severity": "warn",
+      "severity": "error",
       "summary": "An auto-generated CRUD operation was never called during the recorded test run.",
       "why": "Auto-CRUD is generated, so it is easy to assume it works. The parts that break are the app-specific ones bolted to it: hooks, validators, owner scoping, includes. None of those run until the endpoint does.",
       "fix": "Call the operation through the HTTP surface in a test: a `framework.TestHarness` request records it automatically.",
@@ -1963,7 +2229,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "slug": "testing/role-not-exercised",
       "title": "Role never authenticated as",
       "capability": "testing",
-      "severity": "warn",
+      "severity": "error",
       "summary": "A role is granted permissions but no recorded test ever ran a request holding it.",
       "why": "Granting a role permissions is a claim about who can do what, and the claim is unverified until a request arrives carrying that role. The failure mode is not a role that grants too little, which shows up as a broken feature. It is a role that grants too much, which shows up as nothing at all until someone uses it.",
       "fix": "Add a test that authenticates as the role and exercises what it should and should not reach. `TestApp.AsUser` sets the caller; the role resolver in access.Middleware maps it.",
@@ -3072,7 +3338,7 @@ Relax project-wide
 === gofastr verify --explain GOFASTR1902
 
 GOFASTR1902  Mutating route with no access declaration
-permissions · permissions/unguarded-mutation · default severity: warn
+permissions · permissions/unguarded-mutation · default severity: error
 
 What
   A POST, PUT, PATCH, or DELETE route declares no middleware, group, or access
@@ -3117,7 +3383,7 @@ Relax project-wide
       "slug": "permissions/unguarded-mutation",
       "title": "Mutating route with no access declaration",
       "capability": "permissions",
-      "severity": "warn",
+      "severity": "error",
       "summary": "A POST, PUT, PATCH, or DELETE route declares no middleware, group, or access rule.",
       "why": "A write endpoint that nothing guards is reachable by anyone who can reach the process. This is the single most common way an internal admin action becomes a public one, not by decision, but by a route added outside the group that carried the guard.",
       "fix": "Register it inside a guarded `app.Group(...)`, or wrap its handler: `framework.RequirePermission(\"users:delete\")(deleteUser)`. If it is genuinely public (a webhook receiver, a health probe), say so with `//gofastr:allow(GOFASTR1902) \u003cwhy\u003e`.",
@@ -7487,6 +7753,719 @@ Relax project-wide
   ]
 }
 
+=== gofastr verify --explain GOFASTR1207
+
+GOFASTR1207  Rendered page fails an accessibility check
+accessibility · accessibility/axe-violation · default severity: error
+
+What
+  Axe found a violation in light or dark mode.
+
+Why
+  The rendered document can contain accessibility problems invisible in
+  individual components.
+
+Fix
+  Fix the named axe rule on this page and run gofastr verify again.
+
+Example
+  ✗ <button></button>
+  ✓ <button>Save</button>
+
+Docs
+  gofastr docs accessibility
+  https://gofastr.dev/docs/accessibility
+
+Suppress once
+  //gofastr:allow(GOFASTR1207) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR1207: warn   # or off
+
+=== gofastr verify --explain GOFASTR1207 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR1207",
+      "slug": "accessibility/axe-violation",
+      "title": "Rendered page fails an accessibility check",
+      "capability": "accessibility",
+      "severity": "error",
+      "summary": "Axe found a violation in light or dark mode.",
+      "why": "The rendered document can contain accessibility problems invisible in individual components.",
+      "fix": "Fix the named axe rule on this page and run gofastr verify again.",
+      "examples": [
+        {
+          "bad": "\u003cbutton\u003e\u003c/button\u003e",
+          "good": "\u003cbutton\u003eSave\u003c/button\u003e"
+        }
+      ],
+      "doc": "accessibility",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/accessibility",
+      "docCommand": "gofastr docs accessibility",
+      "suppress": "//gofastr:allow(GOFASTR1207) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR2101
+
+GOFASTR2101  Missing or ambiguous page title
+seo · seo/missing-title · default severity: error
+
+What
+  Missing or ambiguous page title during the public page audit.
+
+Why
+  A title identifies the result in search and in browser tabs.
+
+Fix
+  Set one descriptive title with WithTitle or ScreenTitle.
+
+Example
+  ✗ <title></title>
+  ✓ <title>Shipping prices</title>
+
+Docs
+  gofastr docs seo
+  https://gofastr.dev/docs/seo
+
+Suppress once
+  //gofastr:allow(GOFASTR2101) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR2101: warn   # or off
+
+=== gofastr verify --explain GOFASTR2101 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR2101",
+      "slug": "seo/missing-title",
+      "title": "Missing or ambiguous page title",
+      "capability": "seo",
+      "severity": "error",
+      "summary": "Missing or ambiguous page title during the public page audit.",
+      "why": "A title identifies the result in search and in browser tabs.",
+      "fix": "Set one descriptive title with WithTitle or ScreenTitle.",
+      "examples": [
+        {
+          "bad": "\u003ctitle\u003e\u003c/title\u003e",
+          "good": "\u003ctitle\u003eShipping prices\u003c/title\u003e"
+        }
+      ],
+      "doc": "seo",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/seo",
+      "docCommand": "gofastr docs seo",
+      "suppress": "//gofastr:allow(GOFASTR2101) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR2102
+
+GOFASTR2102  Missing page description
+seo · seo/missing-description · default severity: error
+
+What
+  No non-empty description was found in the rendered head.
+
+Why
+  A meaningful description helps searchers choose the right result.
+
+Fix
+  Supply one non-empty meta description with ScreenDescription or
+  WithDescription.
+
+Example
+  ✗ <meta name="description" content="">
+  ✓ <meta name="description" content="Compare shipping rates.">
+
+Docs
+  gofastr docs seo
+  https://gofastr.dev/docs/seo
+
+Suppress once
+  //gofastr:allow(GOFASTR2102) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR2102: warn   # or off
+
+=== gofastr verify --explain GOFASTR2102 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR2102",
+      "slug": "seo/missing-description",
+      "title": "Missing page description",
+      "capability": "seo",
+      "severity": "error",
+      "summary": "No non-empty description was found in the rendered head.",
+      "why": "A meaningful description helps searchers choose the right result.",
+      "fix": "Supply one non-empty meta description with ScreenDescription or WithDescription.",
+      "examples": [
+        {
+          "bad": "\u003cmeta name=\"description\" content=\"\"\u003e",
+          "good": "\u003cmeta name=\"description\" content=\"Compare shipping rates.\"\u003e"
+        }
+      ],
+      "doc": "seo",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/seo",
+      "docCommand": "gofastr docs seo",
+      "suppress": "//gofastr:allow(GOFASTR2102) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR2103
+
+GOFASTR2103  Missing or inconsistent canonical link
+seo · seo/missing-canonical · default severity: error
+
+What
+  Missing or inconsistent canonical link during the public page audit.
+
+Why
+  Conflicting URL signals can consolidate the page under the wrong search
+  result.
+
+Fix
+  Set one absolute ScreenCanonical URL matching the public sitemap entry.
+
+Example
+  ✗ <link rel="canonical" href="/">
+  ✓ <link rel="canonical" href="https://example.com/pricing">
+
+Docs
+  gofastr docs seo
+  https://gofastr.dev/docs/seo
+
+Suppress once
+  //gofastr:allow(GOFASTR2103) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR2103: warn   # or off
+
+=== gofastr verify --explain GOFASTR2103 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR2103",
+      "slug": "seo/missing-canonical",
+      "title": "Missing or inconsistent canonical link",
+      "capability": "seo",
+      "severity": "error",
+      "summary": "Missing or inconsistent canonical link during the public page audit.",
+      "why": "Conflicting URL signals can consolidate the page under the wrong search result.",
+      "fix": "Set one absolute ScreenCanonical URL matching the public sitemap entry.",
+      "examples": [
+        {
+          "bad": "\u003clink rel=\"canonical\" href=\"/\"\u003e",
+          "good": "\u003clink rel=\"canonical\" href=\"https://example.com/pricing\"\u003e"
+        }
+      ],
+      "doc": "seo",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/seo",
+      "docCommand": "gofastr docs seo",
+      "suppress": "//gofastr:allow(GOFASTR2103) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR2104
+
+GOFASTR2104  Public page missing from a valid sitemap
+seo · seo/missing-sitemap · default severity: error
+
+What
+  Public page missing from a valid sitemap during the public page audit.
+
+Why
+  Crawlers cannot rely on an invalid or incomplete public URL inventory.
+
+Fix
+  Configure WithSitemap with the public origin and enumerate dynamic pages via
+  StaticPaths.
+
+Example
+  ✗ <urlset/>
+  ✓ <urlset><url><loc>https://example.com/pricing</loc></url></urlset>
+
+Docs
+  gofastr docs seo
+  https://gofastr.dev/docs/seo
+
+Suppress once
+  //gofastr:allow(GOFASTR2104) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR2104: warn   # or off
+
+=== gofastr verify --explain GOFASTR2104 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR2104",
+      "slug": "seo/missing-sitemap",
+      "title": "Public page missing from a valid sitemap",
+      "capability": "seo",
+      "severity": "error",
+      "summary": "Public page missing from a valid sitemap during the public page audit.",
+      "why": "Crawlers cannot rely on an invalid or incomplete public URL inventory.",
+      "fix": "Configure WithSitemap with the public origin and enumerate dynamic pages via StaticPaths.",
+      "examples": [
+        {
+          "bad": "\u003curlset/\u003e",
+          "good": "\u003curlset\u003e\u003curl\u003e\u003cloc\u003ehttps://example.com/pricing\u003c/loc\u003e\u003c/url\u003e\u003c/urlset\u003e"
+        }
+      ],
+      "doc": "seo",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/seo",
+      "docCommand": "gofastr docs seo",
+      "suppress": "//gofastr:allow(GOFASTR2104) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR2105
+
+GOFASTR2105  Missing or invalid robots.txt
+seo · seo/missing-robots · default severity: error
+
+What
+  Missing or invalid robots.txt during the public page audit.
+
+Why
+  Crawlers need a readable crawl policy consistent with the published sitemap.
+
+Fix
+  Serve robots.txt with WithRobots and check any Sitemap directive.
+
+Example
+  ✗ <html>Missing</html>
+  ✓ User-agent: *
+  ✓ Allow: /
+
+Docs
+  gofastr docs seo
+  https://gofastr.dev/docs/seo
+
+Suppress once
+  //gofastr:allow(GOFASTR2105) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR2105: warn   # or off
+
+=== gofastr verify --explain GOFASTR2105 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR2105",
+      "slug": "seo/missing-robots",
+      "title": "Missing or invalid robots.txt",
+      "capability": "seo",
+      "severity": "error",
+      "summary": "Missing or invalid robots.txt during the public page audit.",
+      "why": "Crawlers need a readable crawl policy consistent with the published sitemap.",
+      "fix": "Serve robots.txt with WithRobots and check any Sitemap directive.",
+      "examples": [
+        {
+          "bad": "\u003chtml\u003eMissing\u003c/html\u003e",
+          "good": "User-agent: *\nAllow: /"
+        }
+      ],
+      "doc": "seo",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/seo",
+      "docCommand": "gofastr docs seo",
+      "suppress": "//gofastr:allow(GOFASTR2105) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR2106
+
+GOFASTR2106  Conflicting indexing directives
+seo · seo/indexing-conflict · default severity: error
+
+What
+  Conflicting indexing directives during the public page audit.
+
+Why
+  A sitemap entry marked noindex or blocked by robots.txt sends conflicting
+  signals.
+
+Fix
+  Remove the crawl block or noindex directive, or exclude this page from the
+  sitemap.
+
+Example
+  ✗ <meta name="robots" content="noindex">
+  ✓ <meta name="robots" content="index">
+
+Docs
+  gofastr docs seo
+  https://gofastr.dev/docs/seo
+
+Suppress once
+  //gofastr:allow(GOFASTR2106) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR2106: warn   # or off
+
+=== gofastr verify --explain GOFASTR2106 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR2106",
+      "slug": "seo/indexing-conflict",
+      "title": "Conflicting indexing directives",
+      "capability": "seo",
+      "severity": "error",
+      "summary": "Conflicting indexing directives during the public page audit.",
+      "why": "A sitemap entry marked noindex or blocked by robots.txt sends conflicting signals.",
+      "fix": "Remove the crawl block or noindex directive, or exclude this page from the sitemap.",
+      "examples": [
+        {
+          "bad": "\u003cmeta name=\"robots\" content=\"noindex\"\u003e",
+          "good": "\u003cmeta name=\"robots\" content=\"index\"\u003e"
+        }
+      ],
+      "doc": "seo",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/seo",
+      "docCommand": "gofastr docs seo",
+      "suppress": "//gofastr:allow(GOFASTR2106) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR2107
+
+GOFASTR2107  Public URL could not be audited
+seo · seo/unreachable · default severity: error
+
+What
+  Public URL could not be audited during the public page audit.
+
+Why
+  A redirect, failed request or private page cannot prove that a public URL
+  works.
+
+Fix
+  Serve the advertised HTML page directly to anonymous visitors or correct its
+  public URL.
+
+Example
+  ✗ HTTP 403
+  ✓ HTTP 200 text/html
+
+Docs
+  gofastr docs seo
+  https://gofastr.dev/docs/seo
+
+Suppress once
+  //gofastr:allow(GOFASTR2107) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR2107: warn   # or off
+
+=== gofastr verify --explain GOFASTR2107 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR2107",
+      "slug": "seo/unreachable",
+      "title": "Public URL could not be audited",
+      "capability": "seo",
+      "severity": "error",
+      "summary": "Public URL could not be audited during the public page audit.",
+      "why": "A redirect, failed request or private page cannot prove that a public URL works.",
+      "fix": "Serve the advertised HTML page directly to anonymous visitors or correct its public URL.",
+      "examples": [
+        {
+          "bad": "HTTP 403",
+          "good": "HTTP 200 text/html"
+        }
+      ],
+      "doc": "seo",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/seo",
+      "docCommand": "gofastr docs seo",
+      "suppress": "//gofastr:allow(GOFASTR2107) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR2108
+
+GOFASTR2108  Public pages need a current browser audit
+seo · seo/audit-required · default severity: info
+
+What
+  The browser audit is missing or no longer matches the source tree.
+
+Why
+  Source alone cannot prove what a search crawler can read on a deployed page.
+
+Fix
+  Run gofastr verify from the app directory. Set GOFASTR_SEO_URL to select a
+  running server.
+
+Example
+  ✗ No browser audit
+  ✓ gofastr verify
+
+Docs
+  gofastr docs seo
+  https://gofastr.dev/docs/seo
+
+Suppress once
+  //gofastr:allow(GOFASTR2108) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR2108: warn   # or off
+
+=== gofastr verify --explain GOFASTR2108 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR2108",
+      "slug": "seo/audit-required",
+      "title": "Public pages need a current browser audit",
+      "capability": "seo",
+      "severity": "info",
+      "summary": "The browser audit is missing or no longer matches the source tree.",
+      "why": "Source alone cannot prove what a search crawler can read on a deployed page.",
+      "fix": "Run gofastr verify from the app directory. Set GOFASTR_SEO_URL to select a running server.",
+      "examples": [
+        {
+          "bad": "No browser audit",
+          "good": "gofastr verify"
+        }
+      ],
+      "doc": "seo",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/seo",
+      "docCommand": "gofastr docs seo",
+      "suppress": "//gofastr:allow(GOFASTR2108) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR2109
+
+GOFASTR2109  Largest Contentful Paint exceeds the public page budget
+seo · seo/slow-lcp · default severity: error
+
+What
+  Chrome measured LCP above 2500 ms or could not record the largest paint.
+
+Why
+  Visitors wait to see the main image or text even after the page starts to
+  load.
+
+Fix
+  Render the main content early, prioritize its image and avoid lazy-loading
+  the hero.
+
+Example
+  ✗ LCP 3200 ms
+  ✓ LCP 2200 ms
+
+Docs
+  gofastr docs seo
+  https://gofastr.dev/docs/seo
+
+Suppress once
+  //gofastr:allow(GOFASTR2109) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR2109: warn   # or off
+
+=== gofastr verify --explain GOFASTR2109 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR2109",
+      "slug": "seo/slow-lcp",
+      "title": "Largest Contentful Paint exceeds the public page budget",
+      "capability": "seo",
+      "severity": "error",
+      "summary": "Chrome measured LCP above 2500 ms or could not record the largest paint.",
+      "why": "Visitors wait to see the main image or text even after the page starts to load.",
+      "fix": "Render the main content early, prioritize its image and avoid lazy-loading the hero.",
+      "examples": [
+        {
+          "bad": "LCP 3200 ms",
+          "good": "LCP 2200 ms"
+        }
+      ],
+      "doc": "seo",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/seo",
+      "docCommand": "gofastr docs seo",
+      "suppress": "//gofastr:allow(GOFASTR2109) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR2110
+
+GOFASTR2110  Cumulative Layout Shift exceeds the public page budget
+seo · seo/high-cls · default severity: error
+
+What
+  Chrome measured CLS above 0.1 or could not observe layout shifts.
+
+Why
+  A jumping page can move a button under a visitor's pointer and cause
+  unintended actions.
+
+Fix
+  Reserve image and embed dimensions and keep space for asynchronously loaded
+  content.
+
+Example
+  ✗ CLS 0.18
+  ✓ CLS 0.05
+
+Docs
+  gofastr docs seo
+  https://gofastr.dev/docs/seo
+
+Suppress once
+  //gofastr:allow(GOFASTR2110) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR2110: warn   # or off
+
+=== gofastr verify --explain GOFASTR2110 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR2110",
+      "slug": "seo/high-cls",
+      "title": "Cumulative Layout Shift exceeds the public page budget",
+      "capability": "seo",
+      "severity": "error",
+      "summary": "Chrome measured CLS above 0.1 or could not observe layout shifts.",
+      "why": "A jumping page can move a button under a visitor's pointer and cause unintended actions.",
+      "fix": "Reserve image and embed dimensions and keep space for asynchronously loaded content.",
+      "examples": [
+        {
+          "bad": "CLS 0.18",
+          "good": "CLS 0.05"
+        }
+      ],
+      "doc": "seo",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/seo",
+      "docCommand": "gofastr docs seo",
+      "suppress": "//gofastr:allow(GOFASTR2110) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR2111
+
+GOFASTR2111  Interaction to Next Paint exceeds the public page budget
+seo · seo/slow-inp · default severity: error
+
+What
+  A lab keyboard interaction took over 200 ms to paint or had no Event Timing
+  sample.
+
+Why
+  Long main-thread tasks can make navigation appear frozen after keyboard
+  input.
+
+Fix
+  Shorten event handlers, split long tasks and defer nonessential rendering
+  until after the next paint.
+
+Example
+  ✗ INP sample 280 ms
+  ✓ INP sample 120 ms
+
+Docs
+  gofastr docs seo
+  https://gofastr.dev/docs/seo
+
+Suppress once
+  //gofastr:allow(GOFASTR2111) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR2111: warn   # or off
+
+=== gofastr verify --explain GOFASTR2111 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR2111",
+      "slug": "seo/slow-inp",
+      "title": "Interaction to Next Paint exceeds the public page budget",
+      "capability": "seo",
+      "severity": "error",
+      "summary": "A lab keyboard interaction took over 200 ms to paint or had no Event Timing sample.",
+      "why": "Long main-thread tasks can make navigation appear frozen after keyboard input.",
+      "fix": "Shorten event handlers, split long tasks and defer nonessential rendering until after the next paint.",
+      "examples": [
+        {
+          "bad": "INP sample 280 ms",
+          "good": "INP sample 120 ms"
+        }
+      ],
+      "doc": "seo",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/seo",
+      "docCommand": "gofastr docs seo",
+      "suppress": "//gofastr:allow(GOFASTR2111) \u003creason\u003e"
+    }
+  ]
+}
+
 === gofastr verify --explain GOFASTR1501
 
 GOFASTR1501  Regexp compiled inside a function
@@ -7685,7 +8664,7 @@ Relax project-wide
 === gofastr verify --explain GOFASTR1101
 
 GOFASTR1101  Route never reached by a test
-testing · testing/route-not-exercised · default severity: warn
+testing · testing/route-not-exercised · default severity: error
 
 What
   The semantic-coverage manifest records no test request that resolved to this
@@ -7729,7 +8708,7 @@ Relax project-wide
       "slug": "testing/route-not-exercised",
       "title": "Route never reached by a test",
       "capability": "testing",
-      "severity": "warn",
+      "severity": "error",
       "summary": "The semantic-coverage manifest records no test request that resolved to this route.",
       "why": "Line coverage says a function ran. It does not say a request ever reached it through the real router, the real middleware chain, and the real auth check, which is where routes actually break. A route with 100% line coverage and zero requests is untested.",
       "fix": "Exercise the route in a test. `framework.TestHarness` records every request it makes into `.gofastr/semantic-coverage.json`; run `go test ./...` once to populate it. For a test that drives the built binary over HTTP instead, set GOFASTR_SEMANTIC_COVERAGE=1 on the server process.",
@@ -7751,7 +8730,7 @@ Relax project-wide
 === gofastr verify --explain GOFASTR1102
 
 GOFASTR1102  Permission never checked by a test
-testing · testing/permission-not-exercised · default severity: warn
+testing · testing/permission-not-exercised · default severity: error
 
 What
   A declared permission was never evaluated during the recorded test run.
@@ -7790,7 +8769,7 @@ Relax project-wide
       "slug": "testing/permission-not-exercised",
       "title": "Permission never checked by a test",
       "capability": "testing",
-      "severity": "warn",
+      "severity": "error",
       "summary": "A declared permission was never evaluated during the recorded test run.",
       "why": "An unexercised permission is an unproven boundary. The common failure is not that the check rejects the wrong person. It is that the check is never reached at all, which no line-coverage number can distinguish from passing.",
       "fix": "Add a test that calls the guarded surface as a principal who lacks the permission, and assert the rejection.",
@@ -7812,7 +8791,7 @@ Relax project-wide
 === gofastr verify --explain GOFASTR1103
 
 GOFASTR1103  Entity operation never exercised
-testing · testing/entity-crud-not-exercised · default severity: warn
+testing · testing/entity-crud-not-exercised · default severity: error
 
 What
   An auto-generated CRUD operation was never called during the recorded test
@@ -7852,7 +8831,7 @@ Relax project-wide
       "slug": "testing/entity-crud-not-exercised",
       "title": "Entity operation never exercised",
       "capability": "testing",
-      "severity": "warn",
+      "severity": "error",
       "summary": "An auto-generated CRUD operation was never called during the recorded test run.",
       "why": "Auto-CRUD is generated, so it is easy to assume it works. The parts that break are the app-specific ones bolted to it: hooks, validators, owner scoping, includes. None of those run until the endpoint does.",
       "fix": "Call the operation through the HTTP surface in a test: a `framework.TestHarness` request records it automatically.",
@@ -8199,7 +9178,7 @@ Relax project-wide
 === gofastr verify --explain GOFASTR1109
 
 GOFASTR1109  Role never authenticated as
-testing · testing/role-not-exercised · default severity: warn
+testing · testing/role-not-exercised · default severity: error
 
 What
   A role is granted permissions but no recorded test ever ran a request
@@ -8242,7 +9221,7 @@ Relax project-wide
       "slug": "testing/role-not-exercised",
       "title": "Role never authenticated as",
       "capability": "testing",
-      "severity": "warn",
+      "severity": "error",
       "summary": "A role is granted permissions but no recorded test ever ran a request holding it.",
       "why": "Granting a role permissions is a claim about who can do what, and the claim is unverified until a request arrives carrying that role. The failure mode is not a role that grants too little, which shows up as a broken feature. It is a role that grants too much, which shows up as nothing at all until someone uses it.",
       "fix": "Add a test that authenticates as the role and exercises what it should and should not reach. `TestApp.AsUser` sets the caller; the role resolver in access.Middleware maps it.",

@@ -120,7 +120,7 @@ func setupServer() *framework.App {
 		uihost.WithDescription("Full-stack web apps in Go for one developer working with coding agents. Write the UI and server in plain Go and ship one binary, with no separate frontend build."),
 		uihost.WithOpenGraph(uihost.OG{Title: "GoFastr", Image: publicURL() + shareImagePath, Type: "website"}),
 		uihost.WithTwitterCard(uihost.TwitterCard{Card: "summary_large_image"}),
-		uihost.WithSitemap(uihost.SitemapConfig{BaseURL: publicURL()}),
+		uihost.WithSitemap(uihost.SitemapConfig{BaseURL: publicURL(), AutoCanonical: true, ExcludePaths: []string{"/search"}}),
 		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}),
 		uihost.WithAgentReady(uihost.AgentReadyConfig{
 			Title:              "GoFastr",

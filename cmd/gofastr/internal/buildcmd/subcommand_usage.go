@@ -14,10 +14,13 @@ the accessibility and .ui.go hydration-sandbox lints, the embed-surface
 server-action gate, the contract gate (gofastr verify), and
 go build -trimpath -ldflags="-s -w".
 
+Run gofastr verify before building a screen app to refresh public page checks.
+Set GOFASTR_SEO_URL to audit a running app during the build.
+
 --no-generate             skip the codegen step
 --no-a11y                 skip the accessibility gate (the .ui.go sandbox gate still runs)
 --no-embed-check          skip the embed server-action gate
---no-contracts            skip the contract gate
+--no-contracts            skip ordinary contract findings (pending deferrals still block)
 --allow-unverified-embeds keep proven violations fatal but downgrade a surface the analyzer cannot follow
 --pkg=<path>              package to compile (default .); e.g. --pkg ./cmd/server
 -o=<output>               binary output path (default bin/server); --output=<output> also works

@@ -27,6 +27,13 @@ func main() {
 		log.Fatal(err)
 	}
 
+	r := newRouter()
+	addr := listenAddr(getEnv("PORT", "localhost:8080"))
+	fmt.Printf("  %%s Server running at %%s\n", "✓", serverURL(addr))
+	log.Fatal(http.ListenAndServe(addr, r))
+}
+
+func newRouter() *router.Router {
 	r := router.New()
 
 	r.Get("/", render.HTMLHandler(func(req *http.Request) render.HTML {
@@ -39,10 +46,7 @@ func main() {
 	r.Get("/api/ping", handler.HandlerAdapter(func(ctx context.Context, _ struct{}) (Status, error) {
 		return Status{App: "%[1]s", Status: "ok"}, nil
 	}))
-
-	addr := listenAddr(getEnv("PORT", "localhost:8080"))
-	fmt.Printf("  %%s Server running at %%s\n", "✓", serverURL(addr))
-	log.Fatal(http.ListenAndServe(addr, r))
+	return r
 }
 
 // listenAddr turns a bare port such as "8080", the shape hosting platforms

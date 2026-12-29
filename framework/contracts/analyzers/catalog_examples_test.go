@@ -77,6 +77,19 @@ func TestNoRuleFiresOnItsOwnGoodExample(t *testing.T) {
 }
 
 var examplesNeedingMoreContext = map[string]string{
+	contracts.RuleAxeViolation:   "requires a rendered browser document",
+	contracts.RuleSEOLCP:         "requires a browser paint measurement",
+	contracts.RuleSEOCLS:         "requires browser layout shift measurements",
+	contracts.RuleSEOINP:         "requires browser Event Timing measurements",
+	contracts.RuleSEOTitle:       "needs a public screen or browser audit evidence",
+	contracts.RuleSEODescription: "needs a public screen or browser audit evidence",
+	contracts.RuleSEOCanonical:   "needs a public screen or browser audit evidence",
+	contracts.RuleSEOSitemap:     "needs a public screen or browser audit evidence",
+	contracts.RuleSEORobots:      "needs a public screen or browser audit evidence",
+	contracts.RuleSEOIndexing:    "needs a public screen or browser audit evidence",
+	contracts.RuleSEOUnreachable: "needs a public screen or browser audit evidence",
+	contracts.RuleSEOCoverage:    "needs a public screen or browser audit evidence",
+
 	contracts.RuleUnscopedPII:            "needs an entity declaration with PII-shaped columns and no scoping",
 	contracts.RuleAuthNotWired:           "needs the app's auth wiring to be absent",
 	contracts.RuleLayerViolation:         "needs a module path and a multi-package layout",
