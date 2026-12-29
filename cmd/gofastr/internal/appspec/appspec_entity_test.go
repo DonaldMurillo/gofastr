@@ -426,6 +426,16 @@ func TestAppSpecAcceptsMatchingReadScope(t *testing.T) {
 	}
 }
 
+func TestAppSpecReadScopeWithAnEmptyFilterMatchesOneWithout(t *testing.T) {
+	const with, without = "      unrestricted: posts:review\n      filter: []\n", "      unrestricted: posts:review\n"
+	for _, pair := range [][2]string{{with, without}, {without, with}} {
+		bp := mustLoad(t, readScopeYAML("    read_scope:\n"+pair[0]+"    exposure:\n      read_scope:\n  "+strings.ReplaceAll(pair[1], "\n      ", "\n        ")+readScopeFieldsYAML))
+		if got := bp.Entities[0].Exposure.ReadScope; got == nil || got.Filter != nil || got.Unrestricted != "posts:review" {
+			t.Fatalf("ReadScope = %#v, want no filter and posts:review", got)
+		}
+	}
+}
+
 func TestReadScopeRefusesNonScalarNodes(t *testing.T) {
 	for name, block := range map[string]string{
 		"unrestricted as a list": "\n    read_scope:\n      unrestricted:\n        - content:review\n      filter:\n        - field: status\n          value: published",

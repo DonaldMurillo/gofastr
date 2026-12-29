@@ -92,6 +92,10 @@ few lines, and link the PR or the docs page for the rest.
 - **`gofastr pack` refuses `nil` where a string, a bool or a schema
   constant belongs.** It read such a setting as unset.
 
+- **A spec that writes `read_scope` twice, once with `filter: []`, loads
+  again.** Since v0.105.0 the two were refused as conflicting, with a
+  message that showed the same value on both sides.
+
 - **`Idempotency` hands the handler an empty body when the request has
   none.** In v0.105.0 a request built with a nil `Body` reached the handler
   with it still nil.

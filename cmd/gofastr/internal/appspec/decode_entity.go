@@ -523,8 +523,11 @@ func decodeEntityReadScope(node *coreyaml.Node, context string) (*fwentity.ReadS
 	if err != nil {
 		return nil, err
 	}
-	if len(filter) == 0 && unrestricted == "" {
-		return nil, fmt.Errorf("%s declares no filter and no unrestricted, so it filters nothing; remove the block or add a filter", context)
+	if len(filter) == 0 {
+		filter = nil
+		if unrestricted == "" {
+			return nil, fmt.Errorf("%s declares no filter and no unrestricted, so it filters nothing; remove the block or add a filter", context)
+		}
 	}
 	return &fwentity.ReadScopeDeclaration{Filter: filter, Unrestricted: unrestricted}, nil
 }
