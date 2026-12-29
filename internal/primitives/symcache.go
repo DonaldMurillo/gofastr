@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	symIndexCacheVersion = "symindex-v1"
+	symIndexCacheVersion = "symindex-v2"
 	symIndexCacheDir     = ".gofastr/primitives-hook"
 	symIndexCacheFile    = ".gofastr/primitives-hook/symindex.gob"
 	maxSymIndexCacheSize = 64 << 20
@@ -52,6 +52,10 @@ func symIndexCacheKey(root string, langs []LanguageAdapter) (string, bool) {
 	if root == "" {
 		return "", false
 	}
+	langFP, ok := langFingerprint(langs)
+	if !ok {
+		return "", false
+	}
 	tree, prefix, ok := gitSymCacheHead(root)
 	if !ok {
 		return "", false
@@ -66,7 +70,10 @@ func symIndexCacheKey(root string, langs []LanguageAdapter) (string, bool) {
 	}
 	defer dir.Close()
 	sum := sha256.New()
-	fmt.Fprintf(sum, "v=%s\ntree=%s\nlangs=%s\n", symIndexCacheVersion, tree, langFingerprint(langs))
+	fmt.Fprintf(sum, "v=%s\ntree=%s\nlangs=%s\n", symIndexCacheVersion, tree, langFP)
+	if !hashWorkspaceTopology(sum, dir) {
+		return "", false
+	}
 	for _, entry := range dirty {
 		if !hashDirtyEntry(sum, dir, entry) {
 			return "", false
@@ -75,17 +82,39 @@ func symIndexCacheKey(root string, langs []LanguageAdapter) (string, bool) {
 	return hex.EncodeToString(sum.Sum(nil)), true
 }
 
+func gitSymCmd(root string, args ...string) *exec.Cmd {
+	cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+	cmd.Env = cleanGitEnv(os.Environ())
+	return cmd
+}
+
+func cleanGitEnv(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		switch k {
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+			"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+			"GIT_COMMON_DIR", "GIT_PREFIX", "GIT_SUPER_PREFIX",
+			"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT":
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
 func gitSymCacheHead(root string) (tree, prefix string, ok bool) {
-	pOut, err := exec.Command("git", "-C", root, "rev-parse", "--show-prefix").Output()
+	pOut, err := gitSymCmd(root, "rev-parse", "--show-prefix").Output()
 	if err != nil {
 		return "", "", false
 	}
 	prefix = strings.TrimRight(string(pOut), "\r\n")
-	tOut, err := exec.Command("git", "-C", root, "rev-parse", "--verify", "--quiet", "HEAD^{tree}").Output()
+	tOut, err := gitSymCmd(root, "rev-parse", "--verify", "--quiet", "HEAD^{tree}").Output()
 	if err == nil {
 		return strings.TrimSpace(string(tOut)), prefix, true
 	}
-	if exec.Command("git", "-C", root, "symbolic-ref", "-q", "HEAD").Run() == nil {
+	if gitSymCmd(root, "symbolic-ref", "-q", "HEAD").Run() == nil {
 		return "unborn", prefix, true
 	}
 	return "", "", false
@@ -97,7 +126,7 @@ type dirtyStatusEntry struct {
 }
 
 func gitSymCacheDirty(root, prefix string) ([]dirtyStatusEntry, bool) {
-	out, err := exec.Command("git", "-C", root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=traditional", "--no-renames", "--", ".").Output()
+	out, err := gitSymCmd(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=traditional", "--no-renames", "--", ".").Output()
 	if err != nil {
 		return nil, false
 	}
@@ -120,6 +149,38 @@ func gitSymCacheDirty(root, prefix string) ([]dirtyStatusEntry, bool) {
 		return strings.Compare(a.xy, b.xy)
 	})
 	return entries, true
+}
+
+func hashWorkspaceTopology(w io.Writer, dir *os.Root) bool {
+	err := fs.WalkDir(dir.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if p == "." {
+			return nil
+		}
+		if d.IsDir() {
+			if skipProseDir(d.Name()) {
+				return fs.SkipDir
+			}
+			fmt.Fprintf(w, "dir %s\n", p)
+			return nil
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			return hashSymlinkTarget(w, dir, p)
+		}
+		return nil
+	})
+	return err == nil
+}
+
+func hashSymlinkTarget(w io.Writer, dir *os.Root, rel string) error {
+	info, err := dir.Stat(rel)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "link %s %d %d %o\n", rel, info.Size(), info.ModTime().UnixNano(), info.Mode())
+	return nil
 }
 
 func normalizeStatusRel(rawPath, prefix string) (string, bool) {
@@ -193,17 +254,37 @@ func hashDirtyDir(w io.Writer, fsys fs.FS, xy, rootRel string) bool {
 	return err == nil
 }
 
-func langFingerprint(langs []LanguageAdapter) string {
+type cacheIdentifiableAdapter interface {
+	CacheIdentity() string
+}
+
+func langFingerprint(langs []LanguageAdapter) (string, bool) {
 	if len(langs) == 0 {
 		langs = DefaultLanguages()
 	}
 	parts := make([]string, 0, len(langs))
 	for _, ad := range langs {
-		exts := slices.Clone(ad.Extensions())
-		slices.Sort(exts)
-		parts = append(parts, ad.Name()+":"+strings.Join(exts, ","))
+		id, ok := adapterCacheID(ad)
+		if !ok {
+			return "", false
+		}
+		parts = append(parts, id)
 	}
-	return strings.Join(parts, ";")
+	return strings.Join(parts, ";"), true
+}
+
+func adapterCacheID(ad LanguageAdapter) (string, bool) {
+	exts := slices.Clone(ad.Extensions())
+	slices.Sort(exts)
+	extStr := strings.Join(exts, ",")
+	switch ad.(type) {
+	case goAdapter, jsAdapter, pyAdapter, rustAdapter:
+		return "builtin:" + ad.Name() + ":" + extStr, true
+	}
+	if ci, ok := ad.(cacheIdentifiableAdapter); ok && ci.CacheIdentity() != "" {
+		return "custom:" + ad.Name() + ":" + extStr + ":" + ci.CacheIdentity(), true
+	}
+	return "", false
 }
 
 func readSymIndexCache(root, key string) *SymbolIndex {

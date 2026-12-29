@@ -45,6 +45,18 @@ obligations:
 	})
 	want(t, run(t, options{root: root, files: []string{"f/f.go"}}), "d", "e", "f")
 	want(t, run(t, options{root: root, direct: true, files: []string{"f/f.go"}}), "f")
+
+	outside := filepath.Join(t.TempDir(), "escape.yml")
+	if err := os.WriteFile(outside, []byte("primitive: bad\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "primitives/bad"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "primitives/bad/primitive.yml")); err == nil {
+		got := run(t, options{root: root, files: []string{"f/f.go"}})
+		want(t, got, "a", "b", "c", "d", "e", "f")
+	}
 }
 
 // -direct leaves out importers and test-reads, and nothing widens it.

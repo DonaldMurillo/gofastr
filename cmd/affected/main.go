@@ -341,22 +341,27 @@ func selectPackages(o options) ([]pkg, []string, error) {
 			affected[p.ImportPath] = true
 		}
 	}
-	addPrimitiveExtraTests(o.root, files, all, affected)
+	if err := addPrimitiveExtraTests(o.root, files, all, affected); err != nil {
+		fmt.Fprintf(o.stderr, "affected: primitives load failed (%v); testing everything\n", err)
+		return keep(o, all, nil), files, nil
+	}
 	return keep(o, all, affected), files, nil
 }
 
-func addPrimitiveExtraTests(root string, files []string, all []pkg, affected map[string]bool) {
-	if _, err := os.Stat(filepath.Join(root, primitives.Dir)); err != nil {
-		return
+func addPrimitiveExtraTests(root string, files []string, all []pkg, affected map[string]bool) error {
+	if _, err := os.Stat(filepath.Join(root, primitives.Dir)); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
 	}
 	reg, _, err := primitives.Load(root)
 	if err != nil {
-		return
+		return err
 	}
 	defer reg.Close()
 	extraDirs := reg.ExtraTestPackages(files)
 	if len(extraDirs) == 0 {
-		return
+		return nil
 	}
 	want := make(map[string]bool, len(extraDirs))
 	for _, d := range extraDirs {
@@ -367,6 +372,7 @@ func addPrimitiveExtraTests(root string, files []string, all []pkg, affected map
 			affected[p.ImportPath] = true
 		}
 	}
+	return nil
 }
 
 // holders is the import paths of the packages in dirs.

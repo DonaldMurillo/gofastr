@@ -396,27 +396,37 @@ func pct(n, d int) float64 {
 	return 100 * float64(n) / float64(d)
 }
 
-func loadGold(path string) ([]goldCase, error) {
+func scanJSONLines(path string, initCap, maxCap int, fn func([]byte) error) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer f.Close()
-	var out []goldCase
 	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 1<<20), 4<<20)
+	sc.Buffer(make([]byte, 0, initCap), maxCap)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {
 			continue
 		}
+		if err := fn([]byte(line)); err != nil {
+			return err
+		}
+	}
+	return sc.Err()
+}
+
+func loadGold(path string) ([]goldCase, error) {
+	var out []goldCase
+	err := scanJSONLines(path, 1<<20, 4<<20, func(line []byte) error {
 		var gc goldCase
-		if err := json.Unmarshal([]byte(line), &gc); err != nil {
-			return nil, err
+		if err := json.Unmarshal(line, &gc); err != nil {
+			return err
 		}
 		out = append(out, gc)
-	}
-	return out, sc.Err()
+		return nil
+	})
+	return out, err
 }
 
 func writeExportedPrompts(path string, cases []goldCase) error {

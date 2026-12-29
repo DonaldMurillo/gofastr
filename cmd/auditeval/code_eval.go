@@ -37,14 +37,18 @@ type codeEvalSummary struct {
 	avgMs      int64
 }
 
+func limitCodePrompts(prompts []codeEvalPrompt, limit int) []codeEvalPrompt {
+	if limit > 0 && limit < len(prompts) {
+		return prompts[:limit]
+	}
+	return prompts
+}
+
 func runCodeEvalMode(promptsPath, ggufPath, predsPath string, limit int) {
 	prompts, err := loadCodeEvalPrompts(promptsPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "load code prompts %s: %v\n", promptsPath, err)
 		os.Exit(1)
-	}
-	if limit > 0 && limit < len(prompts) {
-		prompts = prompts[:limit]
 	}
 	if ggufPath != "" {
 		aud, err := auditgguf.OpenCodeAuditor(ggufPath)
@@ -52,7 +56,7 @@ func runCodeEvalMode(promptsPath, ggufPath, predsPath string, limit int) {
 			fmt.Fprintf(os.Stderr, "open code gguf %s: %v\n", ggufPath, err)
 			os.Exit(1)
 		}
-		sum := scoreCodeGGUF(prompts, aud)
+		sum := scoreCodeGGUF(limitCodePrompts(prompts, limit), aud)
 		printCodeEvalSummary("CodePureGoGGUF", sum)
 	}
 	if predsPath != "" {
@@ -72,26 +76,16 @@ func runCodeEvalMode(promptsPath, ggufPath, predsPath string, limit int) {
 }
 
 func loadCodeEvalPrompts(path string) ([]codeEvalPrompt, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
 	var out []codeEvalPrompt
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64<<10), 2<<20)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
-		}
+	err := scanJSONLines(path, 64<<10, 2<<20, func(line []byte) error {
 		var row codeEvalPrompt
-		if err := json.Unmarshal([]byte(line), &row); err != nil {
-			return nil, err
+		if err := json.Unmarshal(line, &row); err != nil {
+			return err
 		}
 		out = append(out, row)
-	}
-	return out, sc.Err()
+		return nil
+	})
+	return out, err
 }
 
 func scoreCodeGGUF(prompts []codeEvalPrompt, aud *auditgguf.CodeAuditor) codeEvalSummary {

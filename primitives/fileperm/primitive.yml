@@ -8,7 +8,7 @@ on_change:
 obligations:
   - kind: manual_gate
     surface: cross_os
-    instruction: Verify Restrict, RestrictDirectoryTree, RestrictOpenFile, and TightenOpenFile DACL behavior on Windows (windows-init.yml).
+    instruction: Run `go test ./internal/fileperm/...` on Windows to verify Restrict, RestrictDirectoryTree, RestrictOpenFile, and TightenOpenFile DACL behavior.
 invariants:
   - id: mode-fixed-before-the-first-byte
     rule: WriteOwnerOnly, CreateOwnerOnly and SeedOwnerOnly leave the file at 0600 whether they created it or found it looser, tightening the open handle before any data is written.

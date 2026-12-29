@@ -10,6 +10,9 @@ obligations:
   - kind: extra_tests
     targets: [examples/meridian/, examples/site/]
     why: Meridian and site CSS weight gates pin the weight measurement rules.
+  - kind: extra_tests
+    command: "go test -run TestCSSWeight ./examples/meridian ./examples/site"
+    why: CSS weight gates skip under -short, so primitives stop runs them explicitly without -short.
 invariants:
   - id: counts-inline-and-linked-once
     rule: Measure counts every <style> element and every <link> whose rel holds the stylesheet token in any letter case, a sheet linked twice once, and no other link.

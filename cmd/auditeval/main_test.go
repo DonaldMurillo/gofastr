@@ -168,4 +168,10 @@ func TestEvaluateCodePredictionsMatchesDecisions(t *testing.T) {
 	if sum2.scored != 1 || sum2.missing != 1 || sum2.tagMatched != 1 || sum2.matched != 0 {
 		t.Fatalf("expected tag match without exact recipe match, got %+v", sum2)
 	}
+	if got := limitCodePrompts(prompts, 1); len(got) != 1 || got[0].ID != "code_1" {
+		t.Fatalf("limitCodePrompts(1) = %+v, want only code_1", got)
+	}
+	if got := limitCodePrompts(prompts, 0); len(got) != 2 {
+		t.Fatalf("limitCodePrompts(0) = %d, want 2", len(got))
+	}
 }
