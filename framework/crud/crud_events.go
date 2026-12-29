@@ -589,7 +589,7 @@ func (ch *CrudHandler) emitAfterAmbientTx(ctx context.Context, tx *sql.Tx, event
 	softDelete := ch.Entity.Config.Scope.SoftDelete
 	if recordMap, ok := record.(map[string]any); ok {
 		if recordID, ok := ch.rowID(recordMap); ok {
-			softDelete = softDelete && AuditOperationFor(ctx, ch.Entity.GetName(), recordID) != "purge"
+			softDelete = ch.keepsRow(ctx, recordID)
 		}
 	}
 

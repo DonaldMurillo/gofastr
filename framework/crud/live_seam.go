@@ -43,7 +43,7 @@ func (ch *CrudHandler) stageChange(ctx context.Context, eventType string, record
 		return nil
 	}
 	ctx = ch.rowTenant(ctx, row)
-	if eventType == event.EntityDeleted {
+	if eventType == event.EntityDeleted && !ch.keepsRow(ctx, id) {
 		if err := ch.changedByDelete(ctx); err != nil {
 			return err
 		}
@@ -74,7 +74,7 @@ func (ch *CrudHandler) bulkWrite(ctx context.Context, eventType string, write fu
 		if n, err = write(ctx, ch); err != nil || n == 0 {
 			return err
 		}
-		if eventType == event.EntityDeleted {
+		if eventType == event.EntityDeleted && !ch.keepsRow(ctx, "") {
 			if err := ch.changedByDelete(ctx); err != nil {
 				return err
 			}
@@ -87,8 +87,14 @@ func (ch *CrudHandler) bulkWrite(ctx context.Context, eventType string, write fu
 	return n, nil
 }
 
+// keepsRow reports whether the delete of id only marks the row. A purge removes it.
+func (ch *CrudHandler) keepsRow(ctx context.Context, id string) bool {
+	return ch.Entity.Config.Scope.SoftDelete && AuditOperationFor(ctx, ch.Entity.GetName(), id) != "purge"
+}
+
+// changedByDelete is for a write that removes rows, whatever the entity's Scope says.
 func (ch *CrudHandler) changedByDelete(ctx context.Context) error {
-	if ch.Registry == nil || ch.Entity.Config.Scope.SoftDelete {
+	if ch.Registry == nil {
 		return nil
 	}
 	for _, name := range entitiesDeletedWith(ch.Registry, ch.Entity) {

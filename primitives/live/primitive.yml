@@ -186,8 +186,9 @@ invariants:
       - framework/crud/live_seam.go
       - framework/crud/cascade_write.go
   - id: deletes-tell-of-the-rows-they-take
-    rule: A hard delete tells the change sink about every entity whose rows the database deletes or unlinks with it by CASCADE or SET NULL, through each further CASCADE as well.
+    rule: A hard delete tells the change sink about every entity whose rows the database deletes or unlinks with it by CASCADE or SET NULL, through each further CASCADE as well; a purge and Copy.Delete are hard deletes on an entity with soft delete too, and a soft delete tells of none.
     enforced_by:
+      - test: framework/crud.TestOnlyAHardDeleteTakesRowsAlong
       - test: framework/crud.TestDeleteNamesTheEntitiesItTakesAlong
       - test: framework.TestSharedPagesFollowEveryKindOfWrite
     applies:

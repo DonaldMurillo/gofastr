@@ -962,6 +962,34 @@ func TestDeleteNamesTheEntitiesItTakesAlong(t *testing.T) {
 	mustSliceEq(t, "deleted with posts", got, []string{"folders", "marks", "posts", "replies", "votes"})
 }
 
+func TestOnlyAHardDeleteTakesRowsAlong(t *testing.T) {
+	pub := &entity.ExposureConfig{Public: true}
+	h, _, conn := newGraphHandlers(t, []entity.EntityConfig{
+		entity.EntityConfig{Name: "topics", Table: "topics", Fields: []schema.Field{strField("title")}, Scope: &entity.ScopeConfig{SoftDelete: true}, Exposure: pub}.WithTimestamps(false),
+		entity.EntityConfig{Name: "pins", Table: "pins", Fields: []schema.Field{strField("topic_id")}, Relations: []entity.Relation{entity.BelongsTo("topic", "topics", "topic_id").OnDeleteCascade()}, Exposure: pub}.WithTimestamps(false),
+	}, `CREATE TABLE topics (id TEXT PRIMARY KEY, title TEXT, deleted_at TIMESTAMP)`, `CREATE TABLE pins (id TEXT PRIMARY KEY, topic_id TEXT)`)
+	mustExec(t, conn, `INSERT INTO topics (id, title) VALUES ('a', 'a'), ('b', 'b'), ('c', 'c')`)
+	ch, ctx := h["topics"], context.Background()
+	for _, w := range []struct {
+		name  string
+		write func() error
+		want  []string
+	}{
+		{"soft delete", func() error { return ch.DeleteOne(ctx, "a") }, []string{"topics"}},
+		{"purge", func() error { return ch.PurgeOne(ctx, "a") }, []string{"pins", "topics"}},
+		{"copy delete", func() error { return ch.Copy().Delete(ctx, "b") }, []string{"pins", "topics"}},
+		{"soft delete all", func() error {
+			_, err := NewTypedQuery[map[string]any](ch).DeleteAll(ctx)
+			return err
+		}, []string{"topics"}},
+	} {
+		sink := &queueSink{}
+		ch.changes = sink
+		mustNoErr(t, w.write())
+		mustSliceEq(t, w.name, sink.heard(), w.want)
+	}
+}
+
 func TestNestedWriteDoesNotBorrowPreImage(t *testing.T) {
 	ch, sink, _ := laneCardsHandler(t)
 	ctx := ctxWithUser("alice")

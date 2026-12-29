@@ -21,7 +21,8 @@ These writes do the same:
 - `UpdateAll` and `DeleteAll` on a typed query, which drop every page that shows the
   entity
 - a delete that the database carries on to other rows. With `CASCADE` or `SET NULL`,
-  every page that shows the child entity goes as well.
+  every page that shows the child entity goes as well. For an entity with soft delete
+  that happens at the purge, since the delete before it leaves the row in place.
 - `App.EraseUserData` and `App.ImportData`, which drop every shared page and have the
   CDN drop them all
 

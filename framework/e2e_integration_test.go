@@ -1990,6 +1990,12 @@ func sharedDSN(t *testing.T) string {
 		`INSERT INTO marks VALUES ('m1', 'r2'), ('m2', 'r3')`,
 		`CREATE TABLE notes (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT)`,
 		`INSERT INTO notes VALUES ('n1', 'ana', 'one'), ('n2', 'bo', 'two')`,
+		`CREATE TABLE topics (id TEXT PRIMARY KEY, title TEXT, deleted_at TIMESTAMP)`,
+		`INSERT INTO topics VALUES ('live', 'a', NULL), ('trashed', 'b', '2026-01-02T03:04:05.000000Z')`,
+		`CREATE TABLE pins (id TEXT PRIMARY KEY, topic_id TEXT REFERENCES topics(id) ON DELETE CASCADE)`,
+		`INSERT INTO pins VALUES ('i1', 'live'), ('i2', 'trashed')`,
+		`CREATE TABLE tabs (id TEXT PRIMARY KEY, topic_id TEXT REFERENCES topics(id) ON DELETE SET NULL)`,
+		`INSERT INTO tabs VALUES ('b1', 'live'), ('b2', 'trashed')`,
 	} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
@@ -2029,12 +2035,17 @@ func newSharedSiteWith(t *testing.T, dsn string, fo fanout.Fanout, early func(*A
 		entity.BelongsTo("post", "posts", "post_id").OnDeleteCascade(), entity.BelongsTo("parent", "replies", "parent_id").OnDeleteCascade())
 	plain("marks", nil, []schema.Field{text("reply_id")}, entity.BelongsTo("reply", "replies", "reply_id").OnDeleteAction(entity.OnDeleteSetNull))
 	plain("notes", &entity.ScopeConfig{OwnerField: "user_id"}, []schema.Field{text("user_id"), text("title")})
+	plain("topics", &entity.ScopeConfig{SoftDelete: true}, []schema.Field{text("title")})
+	plain("pins", nil, []schema.Field{text("topic_id")}, entity.BelongsTo("topic", "topics", "topic_id").OnDeleteCascade())
+	plain("tabs", nil, []schema.Field{text("topic_id")}, entity.BelongsTo("topic", "topics", "topic_id").OnDeleteAction(entity.OnDeleteSetNull))
 	RegisterCrudRoutes(s.app.Router(), s.crud(t, "posts"), "/posts")
 	site := app.NewApp("shared")
 	for path, count := range map[string][2]string{
 		"/count/replies": {"replies", "SELECT count(*) FROM replies"},
 		"/count/marks":   {"marks", "SELECT count(reply_id) FROM marks"},
 		"/count/notes":   {"notes", "SELECT count(*) FROM notes"},
+		"/count/pins":    {"pins", "SELECT count(*) FROM pins"},
+		"/count/tabs":    {"tabs", "SELECT count(topic_id) FROM tabs"},
 	} {
 		site.Register(path, &sharedCount{db: db, query: count[1]}, nil, app.Shared(app.SharedPage{Entities: []string{count[0]}}))
 	}
@@ -2319,7 +2330,7 @@ func importOverEmptyPages(t *testing.T, s *sharedSite) error {
 	if err := s.app.ExportData(t.Context(), dir); err != nil {
 		return err
 	}
-	for _, table := range []string{"marks", "replies", "posts", "notes"} {
+	for _, table := range []string{"marks", "replies", "posts", "notes", "tabs", "pins", "topics"} {
 		if _, err := s.app.DB.Exec("DELETE FROM " + table); err != nil {
 			return err
 		}
@@ -2355,6 +2366,12 @@ func TestSharedPagesFollowEveryKindOfWrite(t *testing.T) {
 		"copy delete": {func(t *testing.T, s *sharedSite) error {
 			return s.crud(t, "posts").Copy().Delete(ctx, "p1")
 		}, map[string]int{"/count/replies": 1, "/count/marks": 1}},
+		"copy delete of a parent with soft delete": {func(t *testing.T, s *sharedSite) error {
+			return s.crud(t, "topics").Copy().Delete(ctx, "live")
+		}, map[string]int{"/count/pins": 1, "/count/tabs": 1}},
+		"purge": {func(t *testing.T, s *sharedSite) error {
+			return s.crud(t, "topics").PurgeOne(ctx, "trashed")
+		}, map[string]int{"/count/pins": 1, "/count/tabs": 1}},
 		"copy put": {func(t *testing.T, s *sharedSite) error {
 			_, err := s.crud(t, "posts").Copy().Put(ctx, map[string]any{"id": "p1", "title": "v6"})
 			return err
@@ -2364,7 +2381,7 @@ func TestSharedPagesFollowEveryKindOfWrite(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newSharedSite(t, sharedDSN(t), nil)
-			for _, path := range []string{"/blog", "/blog/p1", "/count/replies", "/count/marks", "/count/notes"} {
+			for _, path := range []string{"/blog", "/blog/p1", "/count/replies", "/count/marks", "/count/notes", "/count/pins", "/count/tabs"} {
 				fetch(t, s.url+path)
 			}
 			if err := tc.write(t, s); err != nil {
