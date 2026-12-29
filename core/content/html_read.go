@@ -342,19 +342,41 @@ func findCheckbox(n *html.Node) *html.Node {
 	return nil
 }
 
-func (f *flow) code(n *html.Node) {
-	src := n
-	if c := n.FirstChild; c != nil && c.DataAtom == atom.Code && c.NextSibling == nil {
-		src = c
+func plainCodeWrapper(n *html.Node) bool {
+	return !hasAttr(n, blockAttr) && !hasAttr(n, "style") && !hasAttr(n, "href")
+}
+
+// Use a lone code element's text and metadata, skipping indentation around it.
+func codeSource(pre *html.Node) *html.Node {
+	src := pre
+	for c := pre.FirstChild; c != nil; c = c.NextSibling {
+		switch {
+		case c.Type == html.CommentNode, c.Type == html.TextNode && strings.TrimSpace(c.Data) == "":
+			continue
+		case src == pre && c.DataAtom == atom.Code && plainCodeWrapper(c):
+			src = c
+		default:
+			return pre
+		}
 	}
+	return src
+}
+
+func codeLanguage(nodes ...*html.Node) string {
 	lang := ""
-	for _, node := range []*html.Node{n, src} {
+	for _, node := range nodes {
 		for _, class := range strings.Fields(attrOf(node, "class")) {
 			if l, ok := strings.CutPrefix(class, langPrefix); ok {
 				lang = l
 			}
 		}
 	}
+	return lang
+}
+
+func (f *flow) code(n *html.Node) {
+	src := codeSource(n)
+	lang := codeLanguage(n, src)
 	text := f.rawText(src)
 	if lang == blockLanguage {
 		f.custom(text)
@@ -372,7 +394,9 @@ func (f *flow) rawText(n *html.Node) string {
 			sb.WriteString(c.Data)
 		case c.DataAtom == atom.Br:
 			sb.WriteByte('\n')
-		case code && c.DataAtom == atom.Span && !hasAttr(c, blockAttr) && !hasAttr(c, "style") && !hasAttr(c, "href"):
+		case code && c.DataAtom == atom.Span && plainCodeWrapper(c):
+			continue
+		case code && c.DataAtom == atom.Code && plainCodeWrapper(c) && !hasAttr(c, "data-meta") && codeLanguage(c) == "":
 			continue
 		case c.Type == html.ElementNode:
 			f.fail("a <%s> cannot hold <%s>: %w", n.Data, c.Data, ErrUnsupported)
