@@ -96,6 +96,17 @@ few lines, and link the PR or the docs page for the rest.
   none.** In v0.105.0 a request built with a nil `Body` reached the handler
   with it still nil.
 
+## [0.106.0] - 2026-12-28
+
+### Added
+
+- **Comment limits for the languages other than Go.** A registry rule can
+  now cap comment lines in TypeScript, JavaScript, Python and Rust with
+  `max_source_comment_lines` and `max_source_test_comment_lines`. On a
+  primitive they count the files it owns, on a north star the files below
+  `owned_source`. Tool directives and generated files do not count. See
+  [Building with agents](framework/docs/content/building-with-agents.md).
+
 ## [0.105.0] - 2026-12-28
 
 ### Added
