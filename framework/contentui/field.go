@@ -179,7 +179,11 @@ func (f Field) readText(s string) (content.Document, error) {
 	if strings.TrimSpace(s) == "" {
 		return content.Document{}, nil
 	}
-	if strings.HasPrefix(s, `{"version":`) {
+	var stored struct {
+		Version *int               `json:"version"`
+		Blocks  *[]json.RawMessage `json:"blocks"`
+	}
+	if json.Unmarshal([]byte(s), &stored) == nil && stored.Version != nil && stored.Blocks != nil {
 		if d, err := content.Parse([]byte(s)); err == nil {
 			return d, nil
 		}

@@ -93,6 +93,8 @@ func TestEveryEditorIsStoredAlike(t *testing.T) {
 	for name, v := range map[string]any{
 		"the editor's own format": "Hello **you**",
 		"the stored form":         json.RawMessage(hello),
+		"the stored form as text": hello,
+		"it as text, set out":     "\n{ \"blocks\": [{\"type\": \"paragraph\", \"text\": [{\"text\": \"Hello \"}, {\"text\": \"you\", \"marks\": [{\"type\": \"bold\"}]}]}], \"version\": 1 }",
 		"named Markdown":          map[string]any{"format": "markdown", "value": "Hello **you**\n"},
 		"named HTML":              map[string]any{"format": "html", "value": "<p>Hello <b>you</b></p>"},
 		"Tiptap as JSON":          map[string]any{"format": "tiptap", "value": tiptap},
@@ -109,6 +111,19 @@ func TestEveryEditorIsStoredAlike(t *testing.T) {
 		}
 		if !strings.Contains(body, `"blocks":[`) {
 			t.Errorf("%s: the answer does not hold the document: %s", name, body)
+		}
+	}
+}
+
+func TestTextThatOnlyLooksLikeADocumentIsProse(t *testing.T) {
+	b := newBlog(t, contentui.Field{Set: article})
+	for _, text := range []string{`{}`, `{"version":1}`, `{"blocks":[]}`, `{"version":"2.28","blocks":[]}`} {
+		if code, body := b.send("POST", "/posts", map[string]any{"title": text, "mainText": text}); code != http.StatusCreated {
+			t.Errorf("%s: %d %s", text, code, body)
+			continue
+		}
+		if got := b.stored("main_text"); !strings.Contains(got, `"type":"paragraph"`) || !strings.Contains(got, strings.ReplaceAll(text, `"`, `\"`)) {
+			t.Errorf("%s is stored as %s", text, got)
 		}
 	}
 }
