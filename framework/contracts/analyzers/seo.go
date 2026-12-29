@@ -32,12 +32,12 @@ func HasScreens(p *contracts.Pass) bool {
 		return false
 	}
 	for _, r := range Routes(p).Routes {
-		if r.Screen {
+		if r.Screen && p.IncludesSEOFile(r.File) {
 			return true
 		}
 	}
 	for _, src := range p.AppFiles() {
-		if f, ok := p.AST(src.Rel); ok && hostsPages(p.Root, f) {
+		if f, ok := p.AST(src.Rel); ok && p.IncludesSEOFile(src.Rel) && hostsPages(p.Root, f) {
 			return true
 		}
 	}
@@ -53,7 +53,7 @@ type startupFunction struct {
 func nativeDesktop(p *contracts.Pass) bool {
 	funcs := map[string]startupFunction{}
 	for _, src := range p.AppFiles() {
-		if filepath.ToSlash(filepath.Dir(src.Rel)) != cmp.Or(p.SEOPackage, ".") {
+		if filepath.ToSlash(filepath.Dir(src.Rel)) != cmp.Or(p.SEOPackage, ".") || !p.IncludesSEOFile(src.Rel) {
 			continue
 		}
 		f, ok := p.AST(src.Rel)

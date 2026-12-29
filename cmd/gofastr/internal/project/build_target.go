@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/framework/contracts"
 )
 
 // PackageName returns the name of package pkg in dir, as go list reports it.
@@ -56,4 +59,29 @@ func BuildTargetDirIn(ctx context.Context, root, pkg string, env ...string) (str
 		return "", fmt.Errorf("package name is %q, want \"main\"", name)
 	}
 	return dir, nil
+}
+
+// SelectBrowserFiles restricts browser discovery to the selected program.
+// If Go cannot resolve it, retain the conservative project-wide scan.
+func SelectBrowserFiles(pass *contracts.Pass, env ...string) {
+	const files = `{{range .GoFiles}}{{$.Dir}}/{{.}}{{"\n"}}{{end}}{{range .CgoFiles}}{{$.Dir}}/{{.}}{{"\n"}}{{end}}`
+	cmd := exec.Command("go", "list", "-buildvcs=false", "-deps", "-f="+files, "./"+pass.SEOPackage)
+	cmd.Dir, cmd.Env = pass.Root, append(os.Environ(), env...)
+	data, err := cmd.Output()
+	if err != nil {
+		return
+	}
+	sources := map[string]bool{}
+	for file := range strings.SplitSeq(string(data), "\n") {
+		if file == "" {
+			continue
+		}
+		rel := pass.Rel(filepath.Clean(file))
+		if filepath.IsLocal(rel) {
+			sources[rel] = true
+		}
+	}
+	if len(sources) > 0 {
+		pass.SEOFiles = sources
+	}
 }

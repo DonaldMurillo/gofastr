@@ -15,6 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"github.com/DonaldMurillo/gofastr/core/settings"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
+	"github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
 	"github.com/DonaldMurillo/gofastr/framework/localrun"
 	"github.com/DonaldMurillo/gofastr/framework/semcov"
 	"github.com/DonaldMurillo/gofastr/internal/contractstest"
@@ -1329,6 +1330,31 @@ func TestFail(t *testing.T){t.Fatal("app regression")}`})
 	}
 	if out, code := captureVerifyBoth(t, []string{"--root", dir, "security"}); code != 0 || strings.Contains(out, "app regression") {
 		t.Fatalf("filtered verify exit %d: %s", code, out)
+	}
+}
+
+func TestVerifyPackageDetectsOnlyReachableScreens(t *testing.T) {
+	t.Setenv("GOWORK", "off")
+	t.Setenv("GOFASTR_VERIFY_CHILD", "")
+	dir := clitest.WriteModule(t, map[string]string{
+		"go.mod":             "module github.com/DonaldMurillo/gofastr\n\ngo 1.27\n",
+		"cmd/worker/main.go": "package main\nfunc main(){}",
+		"cmd/web/main.go": `package main
+import "github.com/DonaldMurillo/gofastr/pages"
+func main(){pages.Register()}`,
+		"pages/pages.go": `package pages
+import "github.com/DonaldMurillo/gofastr/framework/uihost"
+func Register(){uihost.New(nil)}`,
+		"framework/uihost/host.go": "package uihost\nfunc New(any){}",
+	})
+	for pkg, want := range map[string]bool{"./cmd/worker": false, "./cmd/web": true} {
+		v := verifyRun{opts: verifyOptions{root: dir, pkg: &pkg}}
+		if err := v.load(); err != nil {
+			t.Fatal(err)
+		}
+		if got := analyzers.HasScreens(v.pass); got != want {
+			t.Errorf("%s screens = %v, want %v", pkg, got, want)
+		}
 	}
 }
 

@@ -53,6 +53,9 @@ type Pass struct {
 
 	// SEOPackage selects the main package relative to Root for a browser audit.
 	SEOPackage string
+	// SEOFiles lists project-relative sources compiled into SEOPackage.
+	// A nil set keeps discovery project-wide.
+	SEOFiles map[string]bool
 	// RequireSEO makes missing browser evidence a failure for screen apps.
 	RequireSEO bool
 	// AllowLocalSEO permits a development origin only during automatic preview verification.

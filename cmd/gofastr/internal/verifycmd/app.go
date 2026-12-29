@@ -54,6 +54,7 @@ func (v *verifyRun) selectPackage(pkg string) error {
 		return fmt.Errorf("--pkg must be inside the project root")
 	}
 	v.pass.SEOPackage = filepath.ToSlash(rel)
+	project.SelectBrowserFiles(v.pass)
 	return nil
 }
 
@@ -65,6 +66,7 @@ func verifyApp(p *contracts.Pass, quiet bool) error {
 	}
 	if p.SEOPackage == "" {
 		p.SEOPackage = "."
+		project.SelectBrowserFiles(p)
 	}
 	info("Running go test ./...")
 	return runAppTests(p.Root, func(dir string) error { return verifyPages(p, dir, info) })

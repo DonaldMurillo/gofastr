@@ -29,7 +29,12 @@ gofastr verify --pkg ./cmd/server
 gofastr build --pkg ./cmd/server
 ```
 
-The `--pkg` flag selects the program to launch. Tests, contract checks,
+The `--pkg` flag selects the program to launch. Browser discovery uses the
+Go files compiled into the selected program and its dependencies. A sibling
+web server does not trigger Chrome for a worker. The CLI sets
+`contracts.Pass.SEOFiles` for this purpose. Without a file set,
+`IncludesSEOFile` accepts every project file.
+Tests, contract checks,
 static assets and coverage still use the project root. Passing a directory
 as a positional argument changes the root for all of those operations.
 Use `--pkg` with one main package inside the project and a full verification.

@@ -62,6 +62,11 @@ func SEOPagePath(raw string) (string, error) {
 	return u.EscapedPath(), nil
 }
 
+// IncludesSEOFile reports whether a source can supply pages in this program.
+func (p *Pass) IncludesSEOFile(rel string) bool {
+	return p.SEOFiles == nil || p.SEOFiles[rel]
+}
+
 func (p *Pass) SEOSource() string {
 	h := sha256.New()
 	for _, f := range p.files {

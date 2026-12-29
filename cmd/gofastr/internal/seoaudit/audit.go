@@ -155,7 +155,7 @@ func (q *pageQueue) seed(pass *contracts.Pass, inv inventory, listed map[string]
 	if inv.Pages == nil {
 		q.hint("/", false)
 		for _, r := range analyzers.Routes(pass).Routes {
-			if r.Screen {
+			if r.Screen && pass.IncludesSEOFile(r.File) {
 				q.hint(r.Pattern, true)
 			}
 		}
