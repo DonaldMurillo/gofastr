@@ -298,7 +298,7 @@ func main() {
 
 | Directory | Role |
 |---|---|
-| `core/` | Stdlib-first building blocks: router, typed handlers, HTML render, SQL query builder, schema, migrate, OpenAPI, MCP. Usable standalone. |
+| `core/` | Stdlib-first building blocks: router, typed handlers, HTML render, SQL query builder, schema, migrate, OpenAPI, MCP, [cache](framework/docs/content/cache.md). Usable standalone. |
 | `core-ui/` | Server-driven UI kernel: HTML builders, layouts (`NewLayout`, `RouteArea`), owned styles (`ownstyle`), islands, widgets, signals, and the vanilla JS runtime. |
 | `framework/` | Full-stack layer (`App`, UI host, styled component kit, headless primitives, CRUD/hooks/migrations, access control, contracts). |
 | `battery/` | Opt-in infrastructure: experimental AI, auth, admin, agentpermissions, cache, cdn, consent, email, log, mdns, notify, print, queue, relay, search, semantic, setup, sitesearch, storage, webhook, plus experimental desktop/localfirst/rtc/service/telemetry packages. |

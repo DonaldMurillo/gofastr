@@ -1,2 +1,2 @@
-// Package cache is part of the GoFastr framework.
+// Package cache adds HTTP middleware and framework lifecycle management to core/cache.
 package cache

@@ -1,3 +1,4 @@
+// Package cache provides memory and Redis caches with shared loads on concurrent misses.
 package cache
 
 import (
@@ -6,12 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"strconv"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/cachekey"
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
 
@@ -130,45 +130,9 @@ func GetOrSet(ctx context.Context, c Cache, key string, ttl time.Duration, dest 
 		return err
 	}
 
-	fill := func(flightCtx context.Context) (fillResult, error) {
-		// Re-check: another writer may have populated the cache while we
-		// queued for the flight. It decodes into a fresh value of dest's
-		// type, never dest itself: the fill can outlive the caller whose
-		// dest it would write, and every caller reads its own dest back
-		// below. Not into an any either: that decodes a number as float64
-		// and refuses 1e400, which dest's own type may hold. A dest that
-		// points at an interface may hold its decoding target there, which
-		// a zero value of the interface loses; any JSON fits a RawMessage.
-		var probe any
-		if targetType.Kind() == reflect.Interface {
-			probe = new(json.RawMessage)
-		} else {
-			probe = reflect.New(targetType).Interface()
-		}
-		if err := c.Get(flightCtx, key, probe); err == nil {
-			return fillResult{}, nil
-		} else if !errors.Is(err, ErrCacheMiss) {
-			return fillResult{}, err
-		}
-		val, lerr := loader(flightCtx)
-		if lerr != nil {
-			return fillResult{}, lerr
-		}
-		if err := flightCtx.Err(); err != nil {
-			return fillResult{}, err
-		}
-		if err := c.Set(flightCtx, key, val, ttl); err != nil {
-			return fillResult{}, err
-		}
-		return fillResult{val: val, loaded: true}, nil
-	}
-	var res fillResult
-	var err error
-	if flightKey, ok := cacheFlightKey(c, key); ok {
-		res, err = joinFill(ctx, flightKey, fill)
-	} else {
-		res, err = joinFill(ctx, "alone:"+strconv.FormatUint(aloneFills.Add(1), 10), fill)
-	}
+	res, err := joinFill(ctx, cachekey.Scope(c)+key, func(flightCtx context.Context) (fillResult, error) {
+		return loadMiss(flightCtx, c, key, ttl, targetType, loader)
+	})
 	if err != nil {
 		return err
 	}
@@ -189,14 +153,37 @@ func GetOrSet(ctx context.Context, c Cache, key string, ttl time.Duration, dest 
 	return err
 }
 
-var aloneFills atomic.Uint64
-
-func cacheFlightKey(c Cache, key string) (string, bool) {
-	v := reflect.ValueOf(c)
-	if !v.IsValid() || v.Kind() != reflect.Pointer || v.IsNil() {
-		return "", false
+func loadMiss(flightCtx context.Context, c Cache, key string, ttl time.Duration, targetType reflect.Type, loader Loader) (fillResult, error) {
+	// Re-check: another writer may have populated the cache while we
+	// queued for the flight. It decodes into a fresh value of dest's
+	// type, never dest itself: the fill can outlive the caller whose
+	// dest it would write, and every caller reads its own dest back
+	// below. Not into an any either: that decodes a number as float64
+	// and refuses 1e400, which dest's own type may hold. A dest that
+	// points at an interface may hold its decoding target there, which
+	// a zero value of the interface loses; any JSON fits a RawMessage.
+	var probe any
+	if targetType.Kind() == reflect.Interface {
+		probe = new(json.RawMessage)
+	} else {
+		probe = reflect.New(targetType).Interface()
 	}
-	return fmt.Sprintf("%T:%x:%s", c, v.Pointer(), key), true
+	if err := c.Get(flightCtx, key, probe); err == nil {
+		return fillResult{}, nil
+	} else if !errors.Is(err, ErrCacheMiss) {
+		return fillResult{}, err
+	}
+	val, lerr := loader(flightCtx)
+	if lerr != nil {
+		return fillResult{}, lerr
+	}
+	if err := flightCtx.Err(); err != nil {
+		return fillResult{}, err
+	}
+	if err := c.Set(flightCtx, key, val, ttl); err != nil {
+		return fillResult{}, err
+	}
+	return fillResult{val: val, loaded: true}, nil
 }
 
 type config struct {

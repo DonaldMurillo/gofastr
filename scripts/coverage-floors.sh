@@ -138,6 +138,7 @@ FLOORS="
 ./core-ui/urlsafe/ 94.1
 ./core-ui/widget/preset/ 93.5
 ./core-ui/widget/theme/ 98.5
+./core/cache/ 93.0
 ./core/config/ 82.0
 ./core/datexport/ 98.0
 ./core/dotenv/ 93.3
