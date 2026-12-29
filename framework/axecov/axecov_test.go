@@ -74,6 +74,47 @@ func TestRecordNormalizesPath(t *testing.T) {
 	}
 }
 
+func TestReplacePublishesOnlyCurrentScans(t *testing.T) {
+	dir, source := t.TempDir(), t.TempDir()
+	if err := Record(dir, "/removed", "light"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Record(source, "/current", "dark"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Replace(dir, source); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Read(dir)
+	if err != nil || len(m.Pages) != 1 || !slices.Equal(m.Pages["/current"], []string{"dark"}) {
+		t.Fatalf("replacement: %+v, %v", m, err)
+	}
+	if err := Replace(dir, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := Read(dir); err != nil || len(m.Pages) != 0 {
+		t.Fatalf("empty run retained stale proof: %+v, %v", m, err)
+	}
+}
+
+func TestReplacePreservesLastRunOnError(t *testing.T) {
+	dir := t.TempDir()
+	if err := Record(dir, "/prior", "light"); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{"{corrupt", `{"version":1}`, `{"version":99}`} {
+		if err := Replace(dir, sweepWriteManifest(t, invalid)); err == nil {
+			t.Errorf("accepted %s", invalid)
+		}
+	}
+	if m, err := Read(dir); err != nil || !slices.Equal(m.Pages["/prior"], []string{"light"}) {
+		t.Fatalf("lost prior run: %+v, %v", m, err)
+	}
+	if err := Replace(filepath.Join(dir, FileName), dir); err == nil {
+		t.Fatal("published through a regular file")
+	}
+}
+
 func TestEscapedPathRequiresFreshScan(t *testing.T) {
 	dir := sweepWriteManifest(t, `{"version":1,"pages":{"/my/article":["dark"]}}`)
 	if _, err := Read(dir); err == nil {
@@ -168,6 +209,9 @@ func TestDefaultDirPrefersEnvThenModuleRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(sub)
+	if got := DirFor(sub); got != sub {
+		t.Fatalf("explicit project root = %q, want %q", got, sub)
+	}
 	// macOS tempdirs live behind /private symlinks; compare resolved paths.
 	wantRoot, _ := filepath.EvalSymlinks(root)
 	if got, _ := filepath.EvalSymlinks(DefaultDir()); got != wantRoot {
@@ -175,6 +219,9 @@ func TestDefaultDirPrefersEnvThenModuleRoot(t *testing.T) {
 	}
 	override := t.TempDir()
 	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", override)
+	if got := DirFor(sub); got != override {
+		t.Fatalf("overridden project root = %q, want %q", got, override)
+	}
 	if got := DefaultDir(); got != override {
 		t.Fatalf("env override ignored: got %q want %q", got, override)
 	}
