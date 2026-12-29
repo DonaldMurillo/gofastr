@@ -208,6 +208,8 @@ func TestReadsWhatEditorsAndPagesWrite(t *testing.T) {
 	for name, c := range map[string]struct{ in, want string }{
 		"loose text and divs":         {`hello <div>there <b>you</b></div>`, "hello\n\nthere **you**"},
 		"Google Docs' normal bold":    {`<b style="font-weight:normal"><p><span style="font-weight:700">x</span> y</p></b>`, "**x** y"},
+		"highlighted code":            {`<pre><code class="language-go"><span class="k">func</span> main()</code></pre>`, "```go\nfunc main()\n```"},
+		"highlighted pre":             {`<pre><span class="line"><span class="k">a</span> &lt; b</span></pre>`, "```\na < b\n```"},
 		"an image in a paragraph":     {`<p>a <img src="/i.png" alt="i"> b</p>`, "a\n\n![i](/i.png)\n\nb"},
 		"a list inside a list":        {`<ul><li>a</li><ul><li>b</li></ul></ul>`, "- a\n  - b"},
 		"spaces a page does not show": {"<p>\n  a\n  b  </p>\n\n<p>&nbsp;</p>", "a b"},
@@ -288,6 +290,9 @@ func TestEditorIntegers(t *testing.T) {
 func TestReadingHTMLRefusesWhatItWouldLose(t *testing.T) {
 	for _, in := range []string{
 		`<pre><img src="/x"></pre>`, `<pre><code><a href="/x">x</a></code></pre>`,
+		`<pre>before<img src="/diagram.png">after</pre>`, `<pre><span class="k"><img src="/x"></span></pre>`,
+		`<pre><span style="font-weight:bold">x</span></pre>`, `<pre><span href="/x">x</span></pre>`,
+		`<pre><span data-content-block="{}">x</span></pre>`, `<details><summary><span class="k">x</span></summary></details>`,
 		`<details><summary><img src="/x"></summary></details>`, `<details><summary><a href="/x">x</a></summary></details>`,
 		`<div data-columns="2">lost<div>ok</div></div>`, `<div data-columns="1"><img src="/x"></div>`,
 		`<p>a</p><iframe src="https://example.com"></iframe>`, `<video src="/a.mp4"></video>`, `<svg><text>x</text></svg>`,

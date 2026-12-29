@@ -364,6 +364,7 @@ func (f *flow) code(n *html.Node) {
 }
 
 func (f *flow) rawText(n *html.Node) string {
+	code := n.DataAtom == atom.Pre || n.DataAtom == atom.Code
 	var sb strings.Builder
 	for c := range n.Descendants() {
 		switch {
@@ -371,6 +372,8 @@ func (f *flow) rawText(n *html.Node) string {
 			sb.WriteString(c.Data)
 		case c.DataAtom == atom.Br:
 			sb.WriteByte('\n')
+		case code && c.DataAtom == atom.Span && !hasAttr(c, blockAttr) && !hasAttr(c, "style") && !hasAttr(c, "href"):
+			continue
 		case c.Type == html.ElementNode:
 			f.fail("a <%s> cannot hold <%s>: %w", n.Data, c.Data, ErrUnsupported)
 			return ""
