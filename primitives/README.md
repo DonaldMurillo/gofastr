@@ -457,6 +457,19 @@ in `.claude/settings.json`).
   directives, `_test.go`, `.gen.go`,
   `_generated.go`, generated headers and the directories excluded above.
   A parse error fails the scan. Only declared limits run.
+- Exceeding a source comment limit or setting it to anything other than
+  a non-negative integer. `max_source_comment_lines` counts the lines
+  that hold any part of a comment in the files of a language other than
+  Go that the registry reads, and `max_source_test_comment_lines` counts
+  them in the test files of those languages. On a primitive both count
+  the files its `code` and the invariant's `applies` match, the files of
+  its children too. On a north star both count the files below
+  `owned_source`, and a project that names no `owned_source` gets a
+  finding. They skip a comment a tool reads (a lint or type-check switch,
+  a coverage or bundler hint, a shebang), a comment that starts with a
+  `directive_prefixes` entry, a file whose leading comment says it is
+  generated and not to be edited, and the directories `owned_source`
+  skips. A blank line inside a block comment is not counted.
 - An invariant with neither `enforced_by` nor `judge`.
 - A decision that upholds an invariant that does not exist, or a
   superseded decision that names no successor.

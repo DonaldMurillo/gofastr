@@ -205,6 +205,8 @@ func TestLintRefuses(t *testing.T) {
 		{"invalid production comment limit", "contract: RULE1", "max_go_comment_lines: -1", "max_go_comment_lines must be a non-negative integer"},
 		{"invalid internal comment limit", "contract: RULE1", "max_go_internal_comment_lines: many", "max_go_internal_comment_lines must be a non-negative integer"},
 		{"invalid doc comment limit", "contract: RULE1", "max_go_doc_comment_lines: 1.5", "max_go_doc_comment_lines must be a non-negative integer"},
+		{"invalid source comment limit", "contract: RULE1", "max_source_comment_lines: many", "max_source_comment_lines must be a non-negative integer"},
+		{"invalid test comment limit", "contract: RULE1", "max_source_test_comment_lines: -1", "max_source_test_comment_lines must be a non-negative integer"},
 		{"invalid comment limit", "contract: RULE1", "max_go_comment_percent: 101", "max_go_comment_percent must be an integer from 0 to 100"},
 		{"non-numeric comment limit", "contract: RULE1", "max_go_comment_percent: many", "max_go_comment_percent must be an integer from 0 to 100"},
 		{"too many Markdown files", "contract: RULE1", "max_markdown_files: 0", "1 Markdown file"},
@@ -965,6 +967,92 @@ var (
 				t.Errorf("missing total comment limit: %s", got)
 			}
 		})
+	}
+}
+
+func TestSourceCommentLimits(t *testing.T) {
+	root := t.TempDir()
+	coverExample(t, root, "web", "web/quiet")
+	const rules = `primitive: web
+summary: Draws the pages.
+code: [web/]
+invariants:
+  - id: quiet
+    rule: Rules live in the registry.
+    enforced_by:
+      - max_source_comment_lines: 3
+      - max_source_test_comment_lines: 1
+`
+	write(t, root, "primitives/web/primitive.yml", rules)
+	for name, body := range map[string]string{
+		"web/app.ts":              "// eslint-disable-next-line no-console -- a tool reads this\nconst url = \"http://example.test/a\"; // one\n/* two\n   three */\nconst slashes = /\\/\\//;\n/// <reference types=\"node\" />\nconst pure = /*#__PURE__*/ make();\n",
+		"web/app.test.ts":         "// one\ntest('draws', () => {});\n",
+		"web/types.ts":            "/* eslint-disable */\n/**\n * This file was automatically generated.\n * DO NOT MODIFY IT BY HAND.\n */\nexport type A = 1; // ignored\n",
+		"web/tool.py":             "#!/usr/bin/env python\n# type: ignore\nname = \"# not a comment\"\n",
+		"web/app.go":              "package web\n\n// Go has limits of its own.\n",
+		"web/node_modules/dep.ts": "// ignored\n",
+		"web/dist/app.js":         "// ignored\n",
+		"web/.cache/app.ts":       "// ignored\n",
+		"other/app.ts":            "// another owner\n",
+	} {
+		write(t, root, name, body)
+	}
+	if got := lint(t, root); len(got) != 0 {
+		t.Fatalf("at both limits: %v", got)
+	}
+	for _, tc := range []struct{ name, file, body, problem string }{
+		{"trailing", "web/more.ts", "export const a = 1; // more\n", "comment lines in source files (4 > 3), starting at web/app.ts:2"},
+		{"python", "web/more.py", "# why\n", "comment lines in source files (4 > 3)"},
+		{"marker after code", "web/more.ts", "export {};\n// generated, do not edit\n", "comment lines in source files (4 > 3)"},
+		{"test", "web/more.spec.tsx", "/* more */\n", "comment lines in test files (2 > 1), starting at web/app.test.ts:1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			write(t, root, tc.file, tc.body)
+			defer os.Remove(filepath.Join(root, filepath.FromSlash(tc.file)))
+			if got := strings.Join(lint(t, root), "\n"); !strings.Contains(got, tc.problem) {
+				t.Errorf("missing %q in %s", tc.problem, got)
+			}
+		})
+	}
+	write(t, root, "primitives/web/primitive.yml", strings.Replace(rules, "lines: 3", "lines: -1", 1))
+	if got := lint(t, root); len(got) != 1 {
+		t.Errorf("a limit that is no count is one finding: %v", got)
+	}
+	write(t, root, "primitives/web/primitive.yml", rules)
+	write(t, root, "primitives/northstars/quiet.yml", `northstar: quiet
+summary: Keep rules out of comments.
+when: [writing]
+covers: [web]
+invariants:
+  - id: no-comments
+    rule: Source carries no comments.
+    enforced_by:
+      - max_source_comment_lines: 1
+decisions:
+  - id: registry-first
+    date: 2026-12-28
+    status: accepted
+    decision: A rule goes in the registry.
+    rejected:
+      - option: A comment beside the code.
+        why: Nothing checks a comment.
+`)
+	if got := strings.Join(lint(t, root), "\n"); !strings.Contains(got, "name none") {
+		t.Errorf("a north star limit without owned_source must say what it counts: %s", got)
+	}
+	write(t, root, ConfigFile, projectSettings("strict: false\nowned_source: [web, other]\ndirective_prefixes: ['// another']"))
+	if got := strings.Join(lint(t, root), "\n"); !strings.Contains(got, "quiet.yml") || !strings.Contains(got, "comment lines in source files (3 > 1)") || strings.Contains(got, "name none") {
+		t.Errorf("a north star counts every owned_source root and skips configured directives: %s", got)
+	}
+	write(t, root, "web/more.ts", "// more\n")
+	c, _, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	got := fmt.Sprint(c.LintProse([]string{"web/more.ts"}))
+	if !strings.Contains(got, "(4 > 3)") || !strings.Contains(got, "(4 > 1)") || len(c.LintProse([]string{"docs/web.md"})) != 0 {
+		t.Errorf("a changed source file runs the source limits alone: %s", got)
 	}
 }
 

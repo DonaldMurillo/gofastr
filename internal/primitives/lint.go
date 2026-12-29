@@ -257,6 +257,10 @@ func (l *linter) checkInvariantBase(p *Primitive, inv Invariant, seen map[string
 			l.lintCheckEnforcer(e, p, inv)
 			continue
 		}
+		if isSourceCommentKind(e.Kind) {
+			l.sourceCommentLimit(e, p, inv)
+			continue
+		}
 		l.enforcer(e)
 	}
 }
