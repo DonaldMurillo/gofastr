@@ -1029,15 +1029,15 @@ type commentCeiling struct {
 func TestCommentRatioStaysUnderCeiling(t *testing.T) {
 	root := filepath.Join("..", "..")
 	ceilings := []commentCeiling{
-		{dir: ".", codeBps: 487, testBps: 451},
-		{dir: "core", codeBps: 610, testBps: 197},
-		{dir: "core-ui", codeBps: 533, testBps: 857},
-		{dir: "framework", codeBps: 578, testBps: 382},
-		{dir: "battery", codeBps: 535, testBps: 250},
-		{dir: "cmd", codeBps: 272, testBps: 420},
-		{dir: "internal", codeBps: 357, testBps: 755},
-		{dir: "kiln", codeBps: 265, testBps: 986},
-		{dir: "examples", codeBps: 340, testBps: 322},
+		{dir: ".", codeBps: 469, testBps: 414},
+		{dir: "core", codeBps: 603, testBps: 177},
+		{dir: "core-ui", codeBps: 533, testBps: 823},
+		{dir: "framework", codeBps: 578, testBps: 357},
+		{dir: "battery", codeBps: 535, testBps: 229},
+		{dir: "cmd", codeBps: 268, testBps: 394},
+		{dir: "internal", codeBps: 293, testBps: 533},
+		{dir: "kiln", codeBps: 259, testBps: 935},
+		{dir: "examples", codeBps: 340, testBps: 309},
 	}
 	for _, c := range ceilings {
 		lines, err := countGoLines(os.DirFS(filepath.Join(root, c.dir)))
