@@ -1,10 +1,14 @@
 package main
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -187,6 +191,28 @@ type packageAPI struct {
 // the API surface used by the snippet validator.
 func loadPackageAPI(t *testing.T, dir string) packageAPI {
 	t.Helper()
+	aliases := make(map[string]snippetAlias)
+	api := scanSnippetPackage(t, dir, aliases)
+	targets := map[string]packageAPI{}
+	for name, target := range aliases {
+		src, ok := targets[target.dir]
+		if !ok {
+			src = scanSnippetPackage(t, target.dir, nil)
+			targets[target.dir] = src
+		}
+		api.Exports[name] = true
+		api.TypeMethods[name] = src.TypeMethods[target.name]
+		if fields := src.TypeFields[target.name]; fields != nil {
+			api.TypeFields[name] = fields
+		}
+	}
+	return api
+}
+
+type snippetAlias struct{ dir, name string }
+
+func scanSnippetPackage(t *testing.T, dir string, aliases map[string]snippetAlias) packageAPI {
+	t.Helper()
 	api := packageAPI{
 		Exports:     map[string]bool{},
 		TypeMethods: map[string]map[string]bool{},
@@ -206,65 +232,131 @@ func loadPackageAPI(t *testing.T, dir string) packageAPI {
 			continue
 		}
 		text := string(body)
-		// Top-level type / const / var.
-		for _, m := range reTypeDecl.FindAllStringSubmatch(text, -1) {
-			api.Exports[m[1]] = true
-		}
-		for _, m := range reConstVarDecl.FindAllStringSubmatch(text, -1) {
-			api.Exports[m[1]] = true
-		}
-		// Top-level funcs + record `New<X> -> ReturnType` for ctors.
-		for _, m := range reFuncDeclWithReturn.FindAllStringSubmatch(text, -1) {
-			name, ret := m[1], strings.TrimSpace(m[2])
-			api.Exports[name] = true
-			// Record the constructor's return type so a binding like
-			// `idx := embed.Open(...)` resolves to its method set. Not
-			// limited to New*. Any exported func returning a LOCAL exported
-			// type counts (e.g. Open returning the Index interface). Returns
-			// of error/builtins/other-package types are skipped.
-			if rt := stripPointer(firstType(ret)); isLocalExportedType(rt) {
-				api.CtorReturn[name] = rt
-			}
-		}
-		// Methods: record under the receiver type, and ALSO add to
-		// Exports so package-direct lookups like `auth.HashPassword`
-		// (which is a func, not a method) still work. The method
-		// declarations don't overlap with funcs anyway.
-		for _, m := range reMethodWithReceiver.FindAllStringSubmatch(text, -1) {
-			recv, method := stripPointer(m[1]), m[2]
-			if api.TypeMethods[recv] == nil {
-				api.TypeMethods[recv] = map[string]bool{}
-			}
-			api.TypeMethods[recv][method] = true
-		}
-		// Struct fields: `type X struct { ... }`. Exported field names,
-		// including comma-grouped declarations (`Host, Port string`).
-		for _, m := range reStructDecl.FindAllStringSubmatch(text, -1) {
-			name, body := m[1], m[2]
-			if api.TypeFields[name] == nil {
-				api.TypeFields[name] = map[string]bool{}
-			}
-			for _, fm := range reStructField.FindAllStringSubmatch(body, -1) {
-				for _, f := range strings.Split(fm[1], ",") {
-					api.TypeFields[name][strings.TrimSpace(f)] = true
-				}
-			}
-		}
-		// Interface methods: `type X interface { Method(...); ... }`. The
-		// receiver regex above misses these (no func receiver), so a
-		// constructor returning an interface (e.g. Open -> Index) would
-		// otherwise resolve to an empty method set and false-fail.
-		for _, m := range reInterfaceDecl.FindAllStringSubmatch(text, -1) {
-			name, body := m[1], m[2]
-			if api.TypeMethods[name] == nil {
-				api.TypeMethods[name] = map[string]bool{}
-			}
-			for _, mm := range reInterfaceMethod.FindAllStringSubmatch(body, -1) {
-				api.TypeMethods[name][mm[1]] = true
-			}
+		api.recordSnippetExports(text)
+		api.recordSnippetMembers(text)
+		api.recordSnippetFields(text)
+		if aliases != nil {
+			recordSnippetAliases(t, body, aliases)
 		}
 	}
 	return api
+}
+
+// Resolve direct aliases to types in this module, including grouped declarations
+// and renamed imports. Only the aliased type contributes fields and methods.
+func recordSnippetAliases(t *testing.T, body []byte, aliases map[string]snippetAlias) {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), "", body, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirs := map[string]string{}
+	for _, imp := range f.Imports {
+		path, _ := strconv.Unquote(imp.Path.Value)
+		rel, ok := strings.CutPrefix(path, "github.com/DonaldMurillo/gofastr/")
+		if !ok || !filepath.IsLocal(rel) {
+			continue
+		}
+		name := filepath.Base(rel)
+		if imp.Name != nil {
+			name = imp.Name.Name
+		}
+		dirs[name] = filepath.Join("../..", rel)
+	}
+	recordAliasTypes(f, dirs, aliases)
+}
+
+func recordAliasTypes(f *ast.File, dirs map[string]string, aliases map[string]snippetAlias) {
+	for _, decl := range f.Decls {
+		group, ok := decl.(*ast.GenDecl)
+		if !ok || group.Tok != token.TYPE {
+			continue
+		}
+		for _, spec := range group.Specs {
+			typ := spec.(*ast.TypeSpec)
+			sel, ok := typ.Type.(*ast.SelectorExpr)
+			if !ok || !typ.Assign.IsValid() || !typ.Name.IsExported() {
+				continue
+			}
+			pkg, ok := sel.X.(*ast.Ident)
+			if ok && dirs[pkg.Name] != "" {
+				aliases[typ.Name.Name] = snippetAlias{dirs[pkg.Name], sel.Sel.Name}
+			}
+		}
+	}
+}
+
+func (api packageAPI) recordSnippetExports(text string) {
+	// Top-level type / const / var.
+	for _, m := range reTypeDecl.FindAllStringSubmatch(text, -1) {
+		api.Exports[m[1]] = true
+	}
+	for _, m := range reConstVarDecl.FindAllStringSubmatch(text, -1) {
+		api.Exports[m[1]] = true
+	}
+	// Top-level funcs + record `New<X> -> ReturnType` for ctors.
+	for _, m := range reFuncDeclWithReturn.FindAllStringSubmatch(text, -1) {
+		name, ret := m[1], strings.TrimSpace(m[2])
+		api.Exports[name] = true
+		// Record the constructor's return type so a binding like
+		// `idx := embed.Open(...)` resolves to its method set. Not
+		// limited to New*. Any exported func returning a LOCAL exported
+		// type counts (e.g. Open returning the Index interface). Returns
+		// of error/builtins/other-package types are skipped.
+		if rt := stripPointer(firstType(ret)); isLocalExportedType(rt) {
+			api.CtorReturn[name] = rt
+		}
+	}
+}
+
+func (api packageAPI) recordSnippetMembers(text string) {
+	for _, m := range reMethodWithReceiver.FindAllStringSubmatch(text, -1) {
+		recv, method := stripPointer(m[1]), m[2]
+		if api.TypeMethods[recv] == nil {
+			api.TypeMethods[recv] = map[string]bool{}
+		}
+		api.TypeMethods[recv][method] = true
+	}
+	// Interface methods: `type X interface { Method(...); ... }`. The
+	// receiver regex above misses these (no func receiver), so a
+	// constructor returning an interface (e.g. Open -> Index) would
+	// otherwise resolve to an empty method set and false-fail.
+	for _, m := range reInterfaceDecl.FindAllStringSubmatch(text, -1) {
+		name, body := m[1], m[2]
+		if api.TypeMethods[name] == nil {
+			api.TypeMethods[name] = map[string]bool{}
+		}
+		for _, mm := range reInterfaceMethod.FindAllStringSubmatch(body, -1) {
+			api.TypeMethods[name][mm[1]] = true
+		}
+	}
+}
+
+func (api packageAPI) recordSnippetFields(text string) {
+	// Struct fields: `type X struct { ... }`. Exported field names,
+	// including comma-grouped declarations (`Host, Port string`).
+	for _, m := range reStructDecl.FindAllStringSubmatch(text, -1) {
+		name, body := m[1], m[2]
+		if api.TypeFields[name] == nil {
+			api.TypeFields[name] = map[string]bool{}
+		}
+		for _, fm := range reStructField.FindAllStringSubmatch(body, -1) {
+			for _, f := range strings.Split(fm[1], ",") {
+				api.TypeFields[name][strings.TrimSpace(f)] = true
+			}
+		}
+	}
+}
+
+//gofastr:test-reads /battery/cache/ /core/cache/
+func TestSnippetAliasMembers(t *testing.T) {
+	api := loadPackageAPI(t, "../../battery/cache")
+	if !api.TypeMethods["MemoryCache"]["Close"] || api.TypeMethods["RedisCache"]["Close"] {
+		t.Fatal("Close belongs only to the memory cache")
+	}
+	if !api.TypeFields["Item"]["Key"] || api.Exports["Close"] {
+		t.Fatal("expected Item.Key and no package-level Close")
+	}
 }
 
 // isLocalExportedType reports whether s names an exported type declared in

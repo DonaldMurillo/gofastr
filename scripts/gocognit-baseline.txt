@@ -213,7 +213,6 @@
 16 cmd/check-embed/embedcheck/fixtures_test.go mutatedFindings
 45 cmd/gofastr/agents_snippets_test.go TestAgentsMDSnippetsReferenceRealSymbols
 22 cmd/gofastr/agents_snippets_test.go extractStructLiteralFields
-41 cmd/gofastr/agents_snippets_test.go loadPackageAPI
 50 cmd/gofastr/appspec_test.go TestAppSpecCLIGeneratesEntireWorkingAppE2E
 32 cmd/gofastr/dev_live_test.go TestLivereloadFullLifecycle
 30 cmd/gofastr/examples_appspec_test.go exerciseGeneratedApp
