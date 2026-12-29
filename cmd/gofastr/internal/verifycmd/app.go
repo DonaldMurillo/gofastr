@@ -232,6 +232,8 @@ func startPreview(root, pkg string) (string, func(), error) {
 		return "", nil, err
 	}
 	child.Env = append(child.Env, localrun.EnvDir+"="+registry)
+	child.Env = append(child.Env, previewOSEnv(dir)...)
+	stderr := capturePreviewStderr(child)
 	if err := child.Start(); err != nil {
 		return "", nil, err
 	}
@@ -241,7 +243,7 @@ func startPreview(root, pkg string) (string, func(), error) {
 		exitErr = child.Wait()
 		close(done)
 	}()
-	base, err := waitPreview(ctx, dir, child.Process.Pid, done, &exitErr)
+	base, err := waitPreview(ctx, dir, child.Process.Pid, done, func() error { return previewExit(exitErr, stderr) })
 	if err != nil {
 		return "", nil, err
 	}
@@ -284,7 +286,7 @@ func copyPreviewAssets(dir, root string) error {
 	return nil
 }
 
-func waitPreview(ctx context.Context, dir string, pid int, done <-chan struct{}, exitErr *error) (string, error) {
+func waitPreview(ctx context.Context, dir string, pid int, done <-chan struct{}, exited func() error) (string, error) {
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) && ctx.Err() == nil {
 		runs, err := localrun.List()
@@ -296,7 +298,7 @@ func waitPreview(ctx context.Context, dir string, pid int, done <-chan struct{},
 		}
 		select {
 		case <-done:
-			return "", fmt.Errorf("app exited before registering a listener (%v)", *exitErr)
+			return "", exited()
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
