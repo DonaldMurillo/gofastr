@@ -59,8 +59,8 @@ few lines, and link the PR or the docs page for the rest.
   email was shown.
 
 - **`admin.Link` has its fields in the order `Group, Label, Href, Icon`
-  again.** v0.104.0 moved them, which changed what a literal written without
-  field names means.
+  again.** v0.104.0 to v0.106.0 had them in another order, which changed what
+  a literal written without field names means.
 
 - **A SQLite table rebuild drops the unique index of a column that one step
   renames and stops declaring `Unique`.** The index kept the column's old
@@ -83,7 +83,8 @@ few lines, and link the PR or the docs page for the rest.
 
 - **`CSRFConfig`, `IdempotencyConfig`, `RateLimitConfig` and
   `SecurityHeadersConfig` have their fields in the v0.103.0 order again.**
-  v0.104.0 moved some, which changes what an unkeyed literal sets.
+  v0.104.0 to v0.106.0 had some in another order, which changes what a
+  literal written without field names sets.
 
 - **`gofastr pack` keeps the signed-in home when `app.go` has a method
   named like a function it reads.** A method called `marketingHeader`
