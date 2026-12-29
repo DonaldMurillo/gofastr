@@ -126,7 +126,7 @@ row.
 | `code` | `language`, `meta` (the options of a [code fence](ui-new-components.md)) |
 | `image` | `src`, `alt`, `title`, `width`, `height`, `href`; its text is the caption |
 | `divider` | none |
-| `table`, `table_row`, `table_cell` | `header`, `colspan`, `rowspan`, `align` on a cell |
+| `table`, `table_row`, `table_cell` | `header`, `headerAxis` (`column` or `both`, omitted for a row header), `colspan`, `rowspan`, `align` on a cell |
 | `callout` | `variant`, `title` |
 | `toggle` | `summary`, `open` |
 | `columns`, `column` | none |
@@ -135,9 +135,14 @@ The marks are `bold`, `italic`, `underline`, `strike`, `code`, `highlight`,
 `subscript`, `superscript` and `link` (`href`, `title`).
 
 A document is cleaned when it is read: neighbouring runs with the same marks are
-joined and blank paragraphs are dropped. `Document` also has `PlainText` for a
+joined and blank paragraphs are dropped. `Document` also has `Text` for a
 search column, `Excerpt` for a summary, and `Headings` for a table of contents
-whose links match the `id`s on the page.
+whose links match the `id`s on the page. Blank headings take no ID.
+
+Use JSON numbers and booleans for numeric and boolean properties. For example,
+write `{"level":4}` and `{"open":true}`. Each mark can appear once per span.
+Code blocks take plain text, and a callout needs a nonblank title or child blocks.
+The native reader rejects invalid UTF-8 and unpaired Unicode surrogate escapes.
 
 ## Use another editor
 
@@ -260,6 +265,17 @@ lists. A converter never drops such a block. The form shows the document, says w
 the editor has no place for, and leaves the field out, so saving the other fields
 does not change it. The Markdown text box can open every document.
 
+Tiptap, ProseMirror and Lexical refuse numbers outside JavaScript's safe integer
+range (−9,007,199,254,740,991 through 9,007,199,254,740,991). Use a string
+property for larger IDs that need to pass through a JavaScript editor.
+
+`Document.HTML` draws a page, while `content.HTML{}.Encode` checks that reading
+the HTML back preserves the document. A custom mark without an HTML spelling
+returns `content.ErrUnsupported`. Use plain text in a details summary and in
+preformatted code. A column group takes one `div` per column. Content imports
+reject excessive nesting, including Markdown that would render a nested block
+as literal text.
+
 ## Writing through the API
 
 The entity's routes take the field in any of these forms:
@@ -275,7 +291,9 @@ Whatever does not fit is refused with a `400` and the reason on the field, such 
 `block 2 (product_card) sku is required`. That covers a block or mark the set does
 not have, a property that fails its field's rules, a link or image address that is
 not safe, and HTML the converter has no block for, such as an `<iframe>`. An empty
-document is stored as null.
+document is stored as null. `Attach` validates a JSON field's `Default` at startup
+and panics if it fails the same checks. A create that omits the field uses the
+canonical saved form of the default.
 
 ## Options
 

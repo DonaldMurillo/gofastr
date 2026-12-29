@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/content"
@@ -95,15 +96,20 @@ type App interface {
 // What does not read, or holds something f.Set does not allow, is refused
 // with the reason on the field. An empty document is stored as null, which
 // a Required field refuses. Attach panics when the app has no such entity,
-// or the field is not a schema.JSON one.
+// the field is not a schema.JSON one, or its Default is invalid.
 func (f Field) Attach(app App, entity, field string) {
 	f = f.filled()
 	ch, err := app.CrudHandler(entity)
 	if err != nil {
 		panic("contentui: Attach: " + err.Error())
 	}
-	if def, ok := ch.Entity.Schema().FieldByName(field); !ok || def.Type != schema.JSON {
+	fields := ch.Entity.GetFields()
+	i := slices.IndexFunc(fields, func(def schema.Field) bool { return def.Name == field })
+	if i < 0 || fields[i].Type != schema.JSON {
 		panic(fmt.Sprintf("contentui: Attach: entity %q has no schema.JSON field %q", entity, field))
+	}
+	if fields[i].Default != nil {
+		f.attachDefault(&fields[i])
 	}
 	convert := func(ctx context.Context, data any) error {
 		body, _ := data.(map[string]any)
@@ -125,26 +131,53 @@ func (f Field) Attach(app App, entity, field string) {
 	app.HookRegistry(entity).RegisterConverter(convert)
 }
 
+// CRUD applies an omitted default after BeforeCreate, including on batch inserts.
+func (f Field) attachDefault(def *schema.Field) {
+	v := def.Default
+	switch s := v.(type) {
+	case string:
+		v = json.RawMessage(s)
+	case []byte:
+		v = json.RawMessage(s)
+	}
+	raw, err := f.accept(v)
+	if err != nil {
+		panic(fmt.Sprintf("contentui: Attach: invalid Default for %q: %v", def.Name, err))
+	}
+	if raw != "" {
+		def.Default = raw
+		return
+	}
+	if def.Required {
+		panic(fmt.Sprintf("contentui: Attach: empty Default for required field %q", def.Name))
+	}
+	def.Default = nil
+}
+
 // accept is the stored form of a written value, "" for an empty document.
 func (f Field) accept(v any) (string, error) {
 	d, err := f.read(v)
 	if err != nil {
 		return "", err
 	}
-	if d = d.Normalize(); d.Empty() {
-		return "", nil
-	}
 	if err := f.Set.Check(d); err != nil {
 		return "", err
 	}
-	raw, err := d.Marshal()
+	d = d.Normalize()
+	if len(d.Blocks) == 0 {
+		return "", nil
+	}
+	raw, err := d.MarshalJSON()
 	return string(raw), err
 }
 
 func (f Field) read(v any) (content.Document, error) {
 	switch t := v.(type) {
 	case content.Document:
-		return t, nil
+		// Use the JSON types of Go properties without normalizing away marks or children.
+		if err := t.Check(); err != nil {
+			return content.Document{}, err
+		}
 	case string:
 		return f.readText(t)
 	case []byte:
@@ -159,7 +192,7 @@ func (f Field) read(v any) (content.Document, error) {
 		Value  json.RawMessage `json:"value"`
 	}
 	if err := json.Unmarshal(raw, &tagged); err != nil || tagged.Format == "" {
-		return content.Parse(raw)
+		return readNative(raw)
 	}
 	format := f.format(tagged.Format)
 	if format == nil {
@@ -167,9 +200,27 @@ func (f Field) read(v any) (content.Document, error) {
 	}
 	var s string
 	if json.Unmarshal(tagged.Value, &s) == nil {
-		return format.Decode([]byte(s))
+		tagged.Value = []byte(s)
 	}
-	return format.Decode(tagged.Value)
+	return decodeInput(format, tagged.Value)
+}
+
+// Leave the original structure and marks intact until Set.Check sees them.
+func readNative(data []byte) (content.Document, error) {
+	var d content.Document
+	if len(strings.TrimSpace(string(data))) == 0 {
+		return d, nil
+	}
+	err := d.UnmarshalJSON(data)
+	return d, err
+}
+
+func decodeInput(format content.Format, data []byte) (content.Document, error) {
+	switch format.(type) {
+	case content.JSON, *content.JSON:
+		return readNative(data)
+	}
+	return format.Decode(data)
 }
 
 // readText reads the editor's format, or the stored form as text, which is
@@ -183,9 +234,9 @@ func (f Field) readText(s string) (content.Document, error) {
 		Blocks  *[]json.RawMessage `json:"blocks"`
 	}
 	if json.Unmarshal([]byte(s), &stored) == nil && stored.Version != nil && stored.Blocks != nil {
-		return content.Parse([]byte(s))
+		return readNative([]byte(s))
 	}
-	return f.Editor.Format.Decode([]byte(s))
+	return decodeInput(f.Editor.Format, []byte(s))
 }
 
 func (f Field) format(name string) content.Format {

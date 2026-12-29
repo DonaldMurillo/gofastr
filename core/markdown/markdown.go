@@ -17,16 +17,20 @@ type Document struct {
 
 	// Title is the first H1's text, else the title frontmatter key.
 	Title string
+
+	// DepthExceeded reports whether a nested block was rendered as inline text at the nesting limit.
+	DepthExceeded bool
 }
 
 // Render parses Markdown source and returns the rendered Document.
 func Render(input string) Document {
 	fm, body := splitFrontmatter(bom.Trim(input))
-	html, title := renderBody(body)
+	state := parseState{headingIDs: make(map[string]int), headingUsed: make(map[string]bool)}
+	html, title := renderBodyDepth(splitLines(body), 0, &state)
 	if title == "" {
 		title = fm["title"]
 	}
-	return Document{Frontmatter: fm, HTML: html, Title: title}
+	return Document{Frontmatter: fm, HTML: html, Title: title, DepthExceeded: state.limited}
 }
 
 // RenderHTML returns Render(input).HTML.
@@ -36,17 +40,8 @@ func RenderHTML(input string) render.HTML {
 
 const maxBlockquoteDepth = 32
 
-func renderBody(input string) (render.HTML, string) {
-	return renderBodyDepth(input, 0, make(map[string]int), make(map[string]bool))
-}
-
-func renderBodyDepth(input string, depth int, headingIDs map[string]int, headingUsed map[string]bool) (render.HTML, string) {
-	p := &parser{
-		lines:       splitLines(input),
-		depth:       depth,
-		headingIDs:  headingIDs,
-		headingUsed: headingUsed,
-	}
+func renderBodyDepth(lines []string, depth int, state *parseState) (render.HTML, string) {
+	p := &parser{lines: lines, depth: depth, parseState: state}
 	var sb strings.Builder
 	var firstH1 string
 	for !p.eof() {

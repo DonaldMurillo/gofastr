@@ -39,13 +39,18 @@ type blog struct {
 
 func newBlog(t *testing.T, field contentui.Field) *blog {
 	t.Helper()
+	return blogWithDefault(t, field, nil)
+}
+
+func blogWithDefault(t *testing.T, field contentui.Field, def any) *blog {
+	t.Helper()
 	db := sqltest.OpenMemory(t)
 	app := framework.NewApp(framework.WithConfig(framework.AppConfig{JSONCase: crud.CaseCamel}), framework.WithDB(db), framework.WithoutDefaultMiddleware())
 	app.Entity("posts", entity.EntityConfig{
 		Table: "posts",
 		Fields: []schema.Field{
 			{Name: "title", Type: schema.String, Required: true},
-			{Name: "main_text", Type: schema.JSON, Required: true},
+			{Name: "main_text", Type: schema.JSON, Required: true, Default: def},
 			{Name: "side_note", Type: schema.JSON},
 		},
 		Display:  &entity.DisplayConfig{Columns: []string{"title", "main_text"}, Fields: map[string]entity.FieldDisplay{"main_text": {Input: "article"}}},
@@ -135,16 +140,21 @@ func TestAWriteIsRefusedWithTheReasonOnTheField(t *testing.T) {
 		v    any
 		want string
 	}{
-		"a block it does not allow": {json.RawMessage(`{"blocks":[{"type":"video"}]}`), "is not a block this content allows"},
-		"a script link":             {"[x](javascript:alert)", ""},
-		"a format it does not take": {map[string]any{"format": "word", "value": "x"}, `format \"word\" is not one this field takes`},
-		"an editor's bare JSON":     {json.RawMessage(`{"type":"doc","content":[]}`), "unknown field"},
-		"a number":                  {4, "mainText"},
-		"a newer version":           {json.RawMessage(`{"version":9,"blocks":[]}`), "version"},
-		"a newer version as text":   {`{"version":9,"blocks":[]}`, "version"},
-		"a broken one as text":      {`{"version":1,"blocks":[{"text":[]}]}`, "a block name is"},
-		"nothing":                   {"  ", "is required"},
-		"only empty paragraphs":     {json.RawMessage(`{"blocks":[{"type":"paragraph"}]}`), "is required"},
+		"blank paragraph with children": {json.RawMessage(`{"blocks":[{"type":"paragraph","blocks":[{"type":"divider"}]}]}`), "holds blocks"},
+		"marked code":                   {json.RawMessage(`{"blocks":[{"type":"code","text":[{"text":"x","marks":[{"type":"underline"}]}]}]}`), "mark"},
+		"duplicate marks":               {`{"version":1,"blocks":[{"type":"paragraph","text":[{"text":"x","marks":[{"type":"bold"},{"type":"bold"}]}]}]}`, "mark"},
+		"tagged duplicate links":        {json.RawMessage(`{"format":"content","value":{"blocks":[{"type":"paragraph","text":[{"text":"x","marks":[{"type":"link","props":{"href":"/x"}},{"type":"link","props":{"href":"javascript:x"}}]}]}]}}`), "mark"},
+		"disallowed blank span":         {json.RawMessage(`{"blocks":[{"type":"paragraph","text":[{"text":" ","marks":[{"type":"underline"}]},{"text":"x"}]}]}`), "underline"},
+		"a block it does not allow":     {json.RawMessage(`{"blocks":[{"type":"video"}]}`), "is not a block this content allows"},
+		"a script link":                 {"[x](javascript:alert)", ""},
+		"a format it does not take":     {map[string]any{"format": "word", "value": "x"}, `format \"word\" is not one this field takes`},
+		"an editor's bare JSON":         {json.RawMessage(`{"type":"doc","content":[]}`), "unknown field"},
+		"a number":                      {4, "mainText"},
+		"a newer version":               {json.RawMessage(`{"version":9,"blocks":[]}`), "version"},
+		"a newer version as text":       {`{"version":9,"blocks":[]}`, "version"},
+		"a broken one as text":          {`{"version":1,"blocks":[{"text":[]}]}`, "a block name is"},
+		"nothing":                       {"  ", "is required"},
+		"only empty paragraphs":         {json.RawMessage(`{"blocks":[{"type":"paragraph"}]}`), "is required"},
 	} {
 		code, body := b.send("POST", "/posts", map[string]any{"title": "x", "mainText": c.v})
 		if c.want == "" { // reading Markdown already takes the address off
@@ -260,6 +270,17 @@ func TestADocumentTheEditorWouldLosePartOfIsNotOpened(t *testing.T) {
 	}
 }
 
+func TestLargeIDShowsReadOnlyPreview(t *testing.T) {
+	set := contentui.New(contentui.Config{Blocks: []contentui.Block{{Name: "card", Fields: []schema.Field{{Name: "id", Type: schema.Int}}, Render: func(c contentui.Context) (render.HTML, error) { return render.Text("card preview"), nil }}}})
+	for _, format := range []content.Format{lexical.New(lexical.Options{Blocks: []string{"card"}}), prosemirror.Tiptap().With("card").Format()} {
+		field := contentui.Field{Set: set, Editor: contentui.Editor{Format: format, Input: func(c contentui.EditorContext) render.HTML { return "editor input" }}}
+		form := field.Kind().Input(entityui.InputContext{Ctx: t.Context(), Value: `{"version":1,"blocks":[{"type":"card","props":{"id":9007199254740993}}]}`})
+		if !strings.Contains(string(form), "card preview") || strings.Contains(string(form), "editor input") {
+			t.Errorf("%s: %s", format.Name(), form)
+		}
+	}
+}
+
 func TestGoCodeWritesADocumentOrItsText(t *testing.T) {
 	b := newBlog(t, contentui.Field{Set: article})
 	ch, err := b.app.CrudHandler("posts")
@@ -270,6 +291,11 @@ func TestGoCodeWritesADocumentOrItsText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	type size string
+	card := content.Document{Blocks: []content.Block{{Type: "product_card", Props: map[string]any{"sku": "RYE", "size": size("large")}}}}
+	if _, err := ch.CreateOne(t.Context(), map[string]any{"title": "typed", "main_text": card}); err != nil {
+		t.Error(err)
+	}
 	for name, v := range map[string]any{"a document": d, "its text": hello, "its bytes": []byte(hello), "Markdown": "Hello **you**"} {
 		if _, err := ch.CreateOne(t.Context(), map[string]any{"title": name, "main_text": v}); err != nil {
 			t.Errorf("%s: %v", name, err)
@@ -277,6 +303,19 @@ func TestGoCodeWritesADocumentOrItsText(t *testing.T) {
 			t.Errorf("%s is stored as %s", name, got)
 		}
 	}
+}
+
+func TestAttachedDefault(t *testing.T) {
+	b := blogWithDefault(t, contentui.Field{Set: article}, strings.Replace(hello, "Hello ", " Hello   ", 1))
+	if code, body := b.send("POST", "/posts", map[string]any{"title": "default"}); code != http.StatusCreated || b.stored("main_text") != hello {
+		t.Errorf("default: %d %s", code, body)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Error("attached a forbidden default")
+		}
+	}()
+	blogWithDefault(t, contentui.Field{Set: article}, `{"version":1,"blocks":[{"type":"video"}]}`)
 }
 
 func TestAttachRefusesAFieldItCannotGuard(t *testing.T) {

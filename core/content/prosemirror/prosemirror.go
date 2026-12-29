@@ -3,14 +3,13 @@
 package prosemirror
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/content"
+	"github.com/DonaldMurillo/gofastr/core/content/internal/editorjson"
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
 
@@ -172,6 +171,9 @@ func (f *format) Decode(data []byte) (content.Document, error) {
 	if doc.Type != "doc" {
 		return content.Document{}, fmt.Errorf("content: %s data starts with a %q node, not doc", f.Schema.Name, doc.Type)
 	}
+	if err := checkDepth(doc.Content, 1); err != nil {
+		return content.Document{}, err
+	}
 	blocks, err := f.decodeBlocks(doc.Content)
 	if err != nil {
 		return content.Document{}, err
@@ -181,6 +183,20 @@ func (f *format) Decode(data []byte) (content.Document, error) {
 		return content.Document{}, err
 	}
 	return d.Normalize(), nil
+}
+
+// Check the original tree, including inline nodes and custom wrappers that
+// disappear when converted to blocks.
+func checkDepth(nodes []Node, depth int) error {
+	if depth > content.MaxDepth && len(nodes) > 0 {
+		return fmt.Errorf("content: ProseMirror nodes nest more than %d deep", content.MaxDepth)
+	}
+	for i := range nodes {
+		if err := checkDepth(nodes[i].Content, depth+1); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (f *format) decodeBlocks(nodes []Node) ([]content.Block, error) {
@@ -221,10 +237,7 @@ func (f *format) decodeBlock(n *Node) ([]content.Block, error) {
 	case content.Paragraph, content.Heading:
 		return f.decodeText(b, n.Content)
 	case content.Code:
-		for _, c := range n.Content {
-			b.Text = append(b.Text, content.Span{Text: c.Text})
-		}
-		return []content.Block{b}, nil
+		return f.decodeCode(b, n.Content)
 	}
 	if f.hasText(n) {
 		return f.decodeText(b, n.Content)
@@ -232,6 +245,16 @@ func (f *format) decodeBlock(n *Node) ([]content.Block, error) {
 	var err error
 	b.Blocks, err = f.decodeBlocks(n.Content)
 	return []content.Block{b}, err
+}
+
+func (f *format) decodeCode(b content.Block, nodes []Node) ([]content.Block, error) {
+	for _, c := range nodes {
+		if c.Type != "text" || len(c.Marks) > 0 || len(c.Content) > 0 {
+			return nil, f.unsupported("place in plain code for", c.Type)
+		}
+		b.Text = append(b.Text, content.Span{Text: c.Text})
+	}
+	return []content.Block{b}, nil
 }
 
 func (f *format) hasText(n *Node) bool {
@@ -271,9 +294,10 @@ func (f *format) decodeText(b content.Block, nodes []Node) ([]content.Block, err
 			image := content.Block{Type: content.Image, Props: map[string]any{}}
 			f.takeAttrs(&image, n, true)
 			for _, m := range marks {
-				if m.Type == content.Link {
-					image.Props["href"] = m.Props["href"]
+				if m.Type != content.Link || len(marks) > 1 {
+					return nil, f.unsupported("mark on an inline image", m.Type)
 				}
+				image.Props["href"] = m.Props["href"]
 			}
 			out = append(out, part, image)
 			part = content.Block{Type: b.Type, Props: b.Props}
@@ -304,13 +328,7 @@ func (f *format) Encode(d content.Document) ([]byte, error) {
 		return nil, err
 	}
 	doc := Node{Type: "doc", Content: f.filled(nodes)}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(doc); err != nil {
-		return nil, err
-	}
-	return bytes.TrimSpace(buf.Bytes()), nil
+	return editorjson.Encode(doc)
 }
 
 // filled is nodes, or the one empty paragraph an editor needs in place of
@@ -342,6 +360,13 @@ func (f *format) encodeBlock(b *content.Block, kind string) (Node, error) {
 			n.Type = name
 			return n, err
 		}
+	}
+	return f.encodeNode(b, kind)
+}
+
+func (f *format) encodeNode(b *content.Block, kind string) (Node, error) {
+	if len(b.Text) > 0 && len(b.Blocks) > 0 {
+		return Node{}, f.unsupported("place for both text and child blocks in", b.Type)
 	}
 	if b.Type == content.List {
 		kind, _ = b.Props["style"].(string)

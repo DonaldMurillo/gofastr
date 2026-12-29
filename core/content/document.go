@@ -11,6 +11,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
+	"github.com/DonaldMurillo/gofastr/internal/jsonstorable"
 )
 
 // Version is the version Marshal writes. Parse refuses a higher one.
@@ -32,7 +33,7 @@ const (
 	Image     = "image"      // Text is the caption; src, alt, title, width, height, href
 	Table     = "table"      // table_row blocks
 	TableRow  = "table_row"  // table_cell blocks
-	TableCell = "table_cell" // blocks; header, colspan, rowspan, align
+	TableCell = "table_cell" // blocks; header, headerAxis, colspan, rowspan, align
 	Callout   = "callout"    // blocks; variant, title
 	Toggle    = "toggle"     // blocks; summary, open
 	Columns   = "columns"    // column blocks
@@ -55,7 +56,7 @@ const (
 var standardProps = map[string][]string{
 	Paragraph: {"align"}, Heading: {"level", "align"}, List: {"style", "start"}, ListItem: {"checked"}, Quote: nil,
 	Code: {"language", "meta"}, Divider: nil, Image: {"src", "alt", "title", "width", "height", "href"},
-	Table: nil, TableRow: nil, TableCell: {"header", "colspan", "rowspan", "align"},
+	Table: nil, TableRow: nil, TableCell: {"header", "headerAxis", "colspan", "rowspan", "align"},
 	Callout: {"variant", "title"}, Toggle: {"summary", "open"}, Columns: nil, Column: nil,
 }
 
@@ -110,6 +111,9 @@ func (d Document) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON is Parse without its clean-up and Check.
 func (d *Document) UnmarshalJSON(data []byte) error {
+	if err := jsonstorable.Check(data); err != nil {
+		return fmt.Errorf("content: %w", err)
+	}
 	var w wireDocument
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
@@ -162,6 +166,7 @@ func (d Document) Equal(o Document) bool {
 
 // Check refuses a document deeper than MaxDepth, a type or property name
 // that is not a plain word, and text that is not UTF-8 or holds a NUL byte.
+// It also rejects duplicate marks on a span and marks on code blocks.
 // Which types a page can show is contentui's question.
 func (d Document) Check() error { return checkBlocks(d.Blocks, 1) }
 
@@ -192,13 +197,28 @@ func checkText(b *Block) error {
 		if !textsafe.Storable(s.Text) {
 			return fmt.Errorf("content: %s holds text that is not UTF-8 or has a NUL byte", b.Type)
 		}
-		for _, m := range s.Marks {
-			if err := checkName("mark", m.Type); err != nil {
-				return err
-			}
-			if err := checkProps(m.Type, m.Props); err != nil {
-				return err
-			}
+		if b.Type == Code && len(s.Marks) > 0 {
+			return fmt.Errorf("content: code cannot contain marks: %w", ErrUnsupported)
+		}
+		if err := checkMarks(s.Marks); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkMarks(marks []Mark) error {
+	seen := map[string]bool{}
+	for _, m := range marks {
+		if seen[m.Type] {
+			return fmt.Errorf("content: duplicate mark %q: %w", m.Type, ErrUnsupported)
+		}
+		seen[m.Type] = true
+		if err := checkName("mark", m.Type); err != nil {
+			return err
+		}
+		if err := checkProps(m.Type, m.Props); err != nil {
+			return err
 		}
 	}
 	return nil
