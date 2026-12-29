@@ -501,8 +501,6 @@ func cutSemicolon(s string) string {
 	return s
 }
 
-// skipSQLQuote returns the index of the quote that closes the one at i, or len(s) when none does.
-// A doubled quote reads as a close and a reopen, which skips the same bytes.
 func skipSQLQuote(s string, i int) int {
 	for j := i + 1; j < len(s); j++ {
 		if s[j] == s[i] {

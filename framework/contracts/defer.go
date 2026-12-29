@@ -120,8 +120,6 @@ func (r *Report) evaluateDeferrals(p *Pass, active func(Rule) bool, raw []Diagno
 	r.matchDeferrals(raw, byKey)
 }
 
-// validDeferrals records every invalid entry before any entry is assessed,
-// so a status never depends on where its entry sits in the list.
 func (r *Report) validDeferrals(defs []Deferral) []Deferral {
 	valid := make([]Deferral, 0, len(defs))
 	for _, def := range defs {
