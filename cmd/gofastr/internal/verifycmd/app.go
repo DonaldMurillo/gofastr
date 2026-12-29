@@ -72,6 +72,16 @@ func verifyPages(p *contracts.Pass, dir string, info func(string, ...any)) error
 	return nil
 }
 
+const appTestTimeout = "60m"
+
+func appTestCommand(root, scratch string) *exec.Cmd {
+	cmd := exec.Command("go", "test", "-count=1", "-timeout="+appTestTimeout, "./...")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GOFASTR_VERIFY_CHILD=1", "GOFASTR_SEMANTIC_COVERAGE=1",
+		"GOFASTR_SEMANTIC_COVERAGE_DIR="+scratch, "GOFASTR_AXE_COVERAGE_DIR="+scratch)
+	return cmd
+}
+
 // A previous run must not keep a deleted test green. Go packages merge
 // into a fresh manifest, published only when the whole suite succeeds.
 func runAppTests(root string, pages func(string) error) error {
@@ -80,10 +90,7 @@ func runAppTests(root string, pages func(string) error) error {
 		return err
 	}
 	defer os.RemoveAll(scratch)
-	cmd := exec.Command("go", "test", "-count=1", "-timeout=60m", "./...")
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "GOFASTR_VERIFY_CHILD=1", "GOFASTR_SEMANTIC_COVERAGE=1",
-		"GOFASTR_SEMANTIC_COVERAGE_DIR="+scratch, "GOFASTR_AXE_COVERAGE_DIR="+scratch)
+	cmd := appTestCommand(root, scratch)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("go test ./...: %w\n%s", err, out)
 	}

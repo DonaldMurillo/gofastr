@@ -160,28 +160,44 @@ func editDeferrals(root string, add *contracts.Deferral) error {
 // Insert block mappings at the existing indentation. Cleanup drops only
 // the item and its own scalar lines. Never reserialize unrelated YAML.
 func spliceDeferrals(doc string, section *coreyaml.Node, add *contracts.Deferral, remove map[int]bool) (string, error) {
-	newline := "\n"
-	if strings.Contains(doc, "\r\n") && !strings.Contains(strings.ReplaceAll(doc, "\r\n", ""), "\n") {
-		newline = "\r\n"
-	}
-	lines := strings.Split(strings.TrimSuffix(doc, newline), newline)
-	if doc == "" {
-		lines = nil
-	}
+	lines, newline := settingsLines(doc)
 	var list *coreyaml.Node
 	if section != nil {
 		list = section.Map["defer"]
 	}
 	var err error
 	if add != nil {
-		lines, err = insertDeferral(lines, section, list, add)
+		lines, err = insertDeferral(lines, newline, section, list, add)
 	} else {
 		lines, err = dropDeferrals(lines, list, remove)
 	}
 	if err != nil {
 		return "", err
 	}
-	return strings.Join(lines, newline) + newline, nil
+	return strings.Join(lines, ""), nil
+}
+
+// Keep each terminator with its source line. Like core/yaml, count CRLF once.
+func settingsLines(doc string) ([]string, string) {
+	var lines []string
+	newline := "\n"
+	for doc != "" {
+		i := strings.IndexAny(doc, "\r\n")
+		if i < 0 {
+			lines = append(lines, doc)
+			break
+		}
+		end := i + 1
+		if strings.HasPrefix(doc[i:], "\r\n") {
+			end++
+		}
+		if len(lines) == 0 {
+			newline = doc[i:end]
+		}
+		lines = append(lines, doc[:end])
+		doc = doc[end:]
+	}
+	return lines, newline
 }
 
 func invalidDeferMode(machine, list, clean bool, rule, selector, reason string) bool {
@@ -277,7 +293,7 @@ func writeSettings(path string, mode os.FileMode, data []byte, updated string, w
 	return nil
 }
 
-func insertDeferral(lines []string, section, list *coreyaml.Node, add *contracts.Deferral) ([]string, error) {
+func insertDeferral(lines []string, newline string, section, list *coreyaml.Node, add *contracts.Deferral) ([]string, error) {
 	pos, indent := len(lines), 2
 	var insert []string
 	switch {
@@ -311,8 +327,10 @@ func insertDeferral(lines []string, section, list *coreyaml.Node, add *contracts
 	}
 	pad := strings.Repeat(" ", indent+2)
 	insert = append(insert, pad+fmt.Sprintf("- rule: %q", add.RuleID), pad+fmt.Sprintf("  %s: %q", add.Selector, add.Target), pad+fmt.Sprintf("  reason: %q", add.Reason))
-	lines = slices.Insert(lines, pos, insert...)
-	return lines, nil
+	if pos > 0 && !strings.HasSuffix(lines[pos-1], "\r") && !strings.HasSuffix(lines[pos-1], "\n") {
+		lines[pos-1] += newline
+	}
+	return slices.Insert(lines, pos, strings.Join(insert, newline)+newline), nil
 }
 
 func dropDeferrals(lines []string, list *coreyaml.Node, remove map[int]bool) ([]string, error) {
