@@ -1026,6 +1026,9 @@ invariants:
 		{"python", "web/more.py", "# why\n", "comment lines in source files (4 > 3)"},
 		{"root file", "main.ts", "// more\n", "comment lines in source files (4 > 3)"},
 		{"after a directive", "web/more.ts", "/* eslint-disable\n no-console\n*/ // tail\n/* eslint-enable */ // more\n", "comment lines in source files (5 > 3)"},
+		{"directive after prose", "web/more.ts", "/* note */ /* eslint-disable\nno-console\n*/", "comment lines in source files (4 > 3)"},
+		{"prose continuation", "web/more.ts", "/* note\n * @ts-ignore here\n /* eslint-disable\n*/", "comment lines in source files (7 > 3)"},
+		{"late shebang", "web/more.py", "#!/usr/bin/python\n#! note", "comment lines in source files (4 > 3)"},
 		{"blank lines in a block", "web/more.ts", "/* more\r\n\t\r\n*/\r\n", "comment lines in source files (5 > 3)"},
 		{"prose that names a tool", "web/more.ts", "// global state lives here\n", "comment lines in source files (4 > 3)"},
 		{"prose that reads like a generated header", "web/more.ts", "// Tokens are generated per request; do not cache them.\nexport {};\n", "comment lines in source files (4 > 3)"},
@@ -1045,6 +1048,12 @@ invariants:
 		t.Errorf("a limit that is no count is one finding: %v", got)
 	}
 	write(t, root, "primitives/web/primitive.yml", rules)
+	write(t, root, ConfigFile, projectSettings("strict: false\ndirective_prefixes: ['/* ALLOW']"))
+	write(t, root, "web/nested.rs", "/* ALLOW /* inner */ still-in-block\n*/")
+	if got := strings.Join(lint(t, root), "\n"); got != "" {
+		t.Errorf("nested Rust directive: %s", got)
+	}
+	os.Remove(filepath.Join(root, "web/nested.rs"))
 	write(t, root, "primitives/northstars/quiet.yml", `northstar: quiet
 summary: Keep rules out of comments.
 when: [writing]
