@@ -36,6 +36,11 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestClientTypesIntID
       - test: cmd/gofastr/internal/appgen.TestEnumConstsAvoidFileNames
       - test: cmd/gofastr/internal/appgen.TestEnumConstsSkipUnnamedValues
+  - id: repository-writes-through-the-app
+    rule: A generated repository takes its handler from App.CrudHandler, so its writes reach live data, shared pages, the outbox and the hooks as a route's do.
+    enforced_by:
+      - test: internal/testapps/ecommerce/app.TestARepoWriteDropsTheSharedPage
+      - test: examples/meridian.TestGeneratedTreesMatchGenerator
   - id: no-column-for-unfilterable-fields
     rule: The typed columns leave out the generated id's duplicate and every NoQuery field, so TypedQuery cannot filter on what the HTTP surface refuses.
     enforced_by:

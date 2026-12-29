@@ -47,7 +47,7 @@ func (ds *UIHost) Mount(r *router.Router) {
 	ds.App.Router.ValidateFills()
 	ds.App.Router.ValidateRequires()
 	ds.App.Router.ValidateIntercepts()
-	ds.collectShared()
+	ds.readyShared()
 	if ds.enforceEmbedFn != nil {
 		ds.enforceEmbedFn()
 	}

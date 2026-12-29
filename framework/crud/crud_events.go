@@ -123,7 +123,9 @@ func (ch *CrudHandler) withoutCascadeChildren(record any) any {
 // StageEvent writes an entity lifecycle event to the outbox through ch.DB
 // and tells the change sink; call it inside the write's transaction.
 func (ch *CrudHandler) StageEvent(ctx context.Context, eventType string, record any) error {
-	ch.stageChange(ctx, eventType, record)
+	if err := ch.stageChange(ctx, eventType, record); err != nil {
+		return err
+	}
 	if ch.Outbox == nil {
 		return nil
 	}
@@ -587,7 +589,7 @@ func (ch *CrudHandler) emitAfterAmbientTx(ctx context.Context, tx *sql.Tx, event
 	softDelete := ch.Entity.Config.Scope.SoftDelete
 	if recordMap, ok := record.(map[string]any); ok {
 		if recordID, ok := ch.rowID(recordMap); ok {
-			softDelete = softDelete && AuditOperationFor(ctx, ch.Entity.GetName(), recordID) != "purge"
+			softDelete = ch.keepsRow(ctx, recordID)
 		}
 	}
 
