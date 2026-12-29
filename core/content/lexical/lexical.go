@@ -3,8 +3,6 @@
 package lexical
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -12,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/content"
+	"github.com/DonaldMurillo/gofastr/core/content/internal/editorjson"
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
 
@@ -63,15 +62,38 @@ func num(n Node, key string) float64 {
 	return f
 }
 
-func children(n Node) []Node {
-	list, _ := n["children"].([]any)
-	out := make([]Node, 0, len(list))
-	for _, c := range list {
-		if m, ok := c.(map[string]any); ok {
-			out = append(out, m)
-		}
+// Read and bound every child before conversion, including inline links,
+// code inside code and the rows and cells consumed by table.
+func readChildren(n Node, depth int) error {
+	if depth > content.MaxDepth {
+		return fmt.Errorf("content: lexical nodes nest more than %d deep", content.MaxDepth)
 	}
-	return out
+	raw, exists := n["children"]
+	if !exists {
+		return nil
+	}
+	list, ok := raw.([]any)
+	if !ok {
+		return unsupported("children outside an array")
+	}
+	nodes := make([]Node, len(list))
+	for i, c := range list {
+		child, ok := c.(Node)
+		if !ok || str(child, "type") == "" {
+			return unsupported("child without a node type")
+		}
+		if err := readChildren(child, depth+1); err != nil {
+			return err
+		}
+		nodes[i] = child
+	}
+	n["children"] = nodes
+	return nil
+}
+
+func children(n Node) []Node {
+	nodes, _ := n["children"].([]Node)
+	return nodes
 }
 
 func (f format) Decode(data []byte) (content.Document, error) {
@@ -83,6 +105,9 @@ func (f format) Decode(data []byte) (content.Document, error) {
 	}
 	if str(state.Root, "type") != "root" {
 		return content.Document{}, fmt.Errorf("content: lexical data has no root node")
+	}
+	if err := readChildren(state.Root, 0); err != nil {
+		return content.Document{}, err
 	}
 	r := reader{f}
 	blocks, err := r.blocks(children(state.Root))
@@ -244,7 +269,10 @@ func (r reader) spans(n Node, link []content.Mark) ([]content.Span, error) {
 		return []content.Span{{Text: "\n", Marks: link}}, nil
 	case "link", "autolink":
 		if n["isUnlinked"] != true {
-			link = append(slices.Clip(link), content.Mark{Type: content.Link, Props: map[string]any{"href": n["url"], "title": n["title"]}})
+			if len(link) != 0 {
+				return nil, unsupported("nested links")
+			}
+			link = []content.Mark{{Type: content.Link, Props: map[string]any{"href": n["url"], "title": n["title"]}}}
 		}
 		var out []content.Span
 		for _, c := range children(n) {
@@ -332,24 +360,45 @@ func (r reader) list(n Node) (content.Block, error) {
 func (r reader) table(n Node) (content.Block, error) {
 	table := content.Block{Type: content.Table}
 	for _, tr := range children(n) {
+		if str(tr, "type") != "tablerow" {
+			return table, unsupported("place in a table for %q", str(tr, "type"))
+		}
 		row := content.Block{Type: content.TableRow}
 		for _, td := range children(tr) {
-			props := alignOf(td)
-			props["header"] = num(td, "headerState") > 0
-			for from, to := range map[string]string{"colSpan": "colspan", "rowSpan": "rowspan"} {
-				if v := num(td, from); v > 1 {
-					props[to] = v
-				}
-			}
-			blocks, err := r.blocks(children(td))
+			cell, err := r.cell(td)
 			if err != nil {
 				return table, err
 			}
-			row.Blocks = append(row.Blocks, content.Block{Type: content.TableCell, Props: props, Blocks: blocks})
+			row.Blocks = append(row.Blocks, cell)
 		}
 		table.Blocks = append(table.Blocks, row)
 	}
 	return table, nil
+}
+
+func (r reader) cell(td Node) (content.Block, error) {
+	if str(td, "type") != "tablecell" {
+		return content.Block{}, unsupported("place in a table row for %q", str(td, "type"))
+	}
+	props := alignOf(td)
+	switch td["headerState"] {
+	case nil, 0.0:
+	case 1.0:
+		props["header"] = true
+	case 2.0:
+		props["header"], props["headerAxis"] = true, "column"
+	case 3.0:
+		props["header"], props["headerAxis"] = true, "both"
+	default:
+		return content.Block{}, unsupported("such table header state")
+	}
+	for from, to := range map[string]string{"colSpan": "colspan", "rowSpan": "rowspan"} {
+		if v := num(td, from); v > 1 {
+			props[to] = v
+		}
+	}
+	blocks, err := r.blocks(children(td))
+	return content.Block{Type: content.TableCell, Props: props, Blocks: blocks}, err
 }
 
 func (f format) Encode(d content.Document) ([]byte, error) {
@@ -360,13 +409,7 @@ func (f format) Encode(d content.Document) ([]byte, error) {
 	if len(nodes) == 0 {
 		nodes = []any{element("paragraph", nil)}
 	}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(map[string]any{"root": element("root", nodes)}); err != nil {
-		return nil, err
-	}
-	return bytes.TrimSpace(buf.Bytes()), nil
+	return editorjson.Encode(map[string]any{"root": element("root", nodes)})
 }
 
 func element(kind string, nodes []any, fields ...any) Node {
@@ -398,7 +441,7 @@ func (f format) encodeBlocks(blocks []content.Block) ([]any, error) {
 // sameLists reports two lists the editor would join when it opens them, so
 // an empty paragraph, which decoding drops, goes between them.
 func sameLists(a, b *content.Block) bool {
-	return a.Type == content.List && b.Type == content.List && a.Props["style"] == b.Props["style"]
+	return a.Type == content.List && b.Type == content.List && str(a.Props, "style") == str(b.Props, "style")
 }
 
 func (f format) encodeBlock(b *content.Block) (Node, error) {
@@ -498,7 +541,7 @@ func linkOf(s content.Span) map[string]any {
 }
 
 func sameLink(a, b map[string]any) bool {
-	return a != nil && a["href"] == b["href"] && a["title"] == b["title"]
+	return a != nil && str(a, "href") == str(b, "href") && str(a, "title") == str(b, "title")
 }
 
 func encodeSpan(s content.Span) ([]any, error) {
@@ -515,7 +558,13 @@ func encodeSpan(s content.Span) ([]any, error) {
 			bits |= marks[i].bit
 		case m.Type == "style":
 			style, _ = m.Props["css"].(string)
-		case m.Type != content.Link:
+		case m.Type == content.Link:
+			_, href := m.Props["href"].(string)
+			_, title := m.Props["title"].(string)
+			if !href || (!title && m.Props["title"] != nil) {
+				return nil, unsupported("link with non-string href or title")
+			}
+		default:
 			return nil, unsupported("mark %q", m.Type)
 		}
 	}
@@ -579,7 +628,11 @@ func encodeParagraphs(blocks []content.Block, where string) ([]any, error) {
 }
 
 func (f format) encodeList(b *content.Block, indent int) (Node, error) {
-	style, start, tag := b.Props["style"], b.Props["start"], "ul"
+	style, ok := b.Props["style"].(string)
+	if !ok {
+		return nil, unsupported("list with non-string style")
+	}
+	start, tag := b.Props["start"], "ul"
 	if start == nil {
 		start = 1
 	}
@@ -642,7 +695,16 @@ func (f format) encodeCell(c *content.Block) (Node, error) {
 	align, _ := c.Props["align"].(string)
 	cell := element("tablecell", nodes, "format", align, "headerState", 0, "colSpan", 1, "rowSpan", 1, "backgroundColor", nil)
 	if c.Props["header"] == true {
-		cell["headerState"] = 1
+		switch c.Props["headerAxis"] {
+		case "column":
+			cell["headerState"] = 2
+		case "both":
+			cell["headerState"] = 3
+		case nil:
+			cell["headerState"] = 1
+		default:
+			return nil, unsupported("such table header axis")
+		}
 	}
 	for from, to := range map[string]string{"colspan": "colSpan", "rowspan": "rowSpan"} {
 		if v := c.Props[from]; v != nil {

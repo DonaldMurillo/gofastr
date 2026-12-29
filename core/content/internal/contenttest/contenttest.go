@@ -110,7 +110,11 @@ func (m maker) table(depth int) content.Block {
 	for range 1 + m.IntN(3) {
 		row := content.Block{Type: content.TableRow}
 		for range 2 {
-			row.Blocks = append(row.Blocks, content.Block{Type: content.TableCell, Props: props("header", m.IntN(2) == 0), Blocks: m.blocks(depth + 2)})
+			cell := props("header", m.IntN(2) == 0)
+			if cell["header"] == true && m.IntN(3) == 0 {
+				cell["headerAxis"] = pick(m, "column", "both")
+			}
+			row.Blocks = append(row.Blocks, content.Block{Type: content.TableCell, Props: cell, Blocks: m.blocks(depth + 2)})
 		}
 		b.Blocks = append(b.Blocks, row)
 	}

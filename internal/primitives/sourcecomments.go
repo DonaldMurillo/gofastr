@@ -51,7 +51,7 @@ func (l *linter) sourceCommentLimit(e Enforcer, p *Primitive, inv Invariant) {
 			l.errf(e.Line, "cannot count comments in %s: %v", file, err)
 			continue
 		}
-		counts := countSourceComments(data, ad.BlankComments(file, data), sourceDirective[ad.Name()], l.c.config.directivePrefixes)
+		counts := countSourceComments(data, ad.BlankComments(file, data), ad.Name(), l.c.config.directivePrefixes)
 		if total == 0 && counts.lines > 0 {
 			first = fmt.Sprintf("%s:%d", file, counts.first)
 		}
@@ -104,7 +104,7 @@ func (l *linter) visitOwnedSource(e Enforcer, visit func(string)) {
 	}
 }
 
-func countSourceComments(src, blank []byte, directive *regexp.Regexp, prefixes []string) sourceFileComments {
+func countSourceComments(src, blank []byte, lang string, prefixes []string) sourceFileComments {
 	const bom = "\xef\xbb\xbf"
 	lines := bytes.Split(bytes.TrimPrefix(src, []byte(bom)), []byte("\n"))
 	blanked := bytes.Split(bytes.TrimPrefix(blank, []byte(bom)), []byte("\n"))
@@ -112,9 +112,9 @@ func countSourceComments(src, blank []byte, directive *regexp.Regexp, prefixes [
 		return sourceFileComments{}
 	}
 	var counts sourceFileComments
-	scan := directiveScan{directive: directive, prefixes: prefixes}
+	scan := directiveScan{directive: sourceDirective[lang], prefixes: prefixes, nested: lang == "rust"}
 	for i, line := range lines {
-		if !scan.counts(line, blanked[i]) {
+		if !scan.counts(line, blanked[i], i == 0) {
 			continue
 		}
 		if counts.lines == 0 {
@@ -126,32 +126,31 @@ func countSourceComments(src, blank []byte, directive *regexp.Regexp, prefixes [
 }
 
 type directiveScan struct {
-	directive *regexp.Regexp
-	prefixes  []string
-	inBlock   bool
+	directive        *regexp.Regexp
+	prefixes         []string
+	nested           bool
+	blockDepth       int
+	blockIsDirective bool
 }
 
-func (s *directiveScan) counts(line, blanked []byte) bool {
+func (s *directiveScan) counts(line, blanked []byte, first bool) bool {
+	counted := false
 	for at := 0; ; {
 		start := commentFrom(line, blanked, at)
 		if start < 0 {
-			return false
+			return counted
 		}
-		text := string(line[start:])
-		switch {
-		case s.inBlock:
-			end := strings.Index(text, "*/")
-			if end < 0 {
-				return false
+		if s.blockDepth == 0 {
+			text := string(line[start:])
+			directive := first && start == 0 && strings.HasPrefix(text, "#!") || s.isDirective(text)
+			if !strings.HasPrefix(text, "/*") {
+				return counted || !directive
 			}
-			s.inBlock, at = false, start+end+2
-		case !s.isDirective(strings.TrimSpace(text)):
-			return true
-		case !strings.HasPrefix(text, "/*"):
-			return false
-		default:
-			s.inBlock, at = true, start+2
+			s.blockDepth, s.blockIsDirective = 1, directive
+			start += 2
 		}
+		counted = counted || !s.blockIsDirective
+		at, s.blockDepth = scanBlockComment(line, start, s.blockDepth, s.nested)
 	}
 }
 
@@ -165,7 +164,7 @@ func commentFrom(line, blanked []byte, at int) int {
 }
 
 func (s *directiveScan) isDirective(text string) bool {
-	if strings.HasPrefix(text, "#!") || slices.ContainsFunc(s.prefixes, func(p string) bool { return strings.HasPrefix(text, p) }) {
+	if slices.ContainsFunc(s.prefixes, func(p string) bool { return strings.HasPrefix(text, p) }) {
 		return true
 	}
 	body := strings.TrimLeft(text, "/*#! \t")
