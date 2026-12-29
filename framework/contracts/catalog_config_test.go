@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -2749,5 +2750,165 @@ func TestDeferralsSurviveWaiversAndIncompleteAnalysis(t *testing.T) {
 	broken.evaluateDeferrals(p, func(Rule) bool { return true }, raw, true)
 	if broken.Passed() || broken.Deferred[2].Status != "unverified" {
 		t.Fatal("unknown axe manifest version counted as proof")
+	}
+}
+
+func TestDeferralsReadTheAxeManifestAndRefuseAWrongSelector(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", dir)
+	writeTemp(t, dir, "gofastr.settings.yml", "contracts:\n  defer:\n"+
+		"    - rule: accessibility/missing-axe-coverage\n      route: /orders\n      reason: Need browser\n")
+	cfg, err := LoadConfig(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := mustPass(t, dir, cfg)
+	for manifest, want := range map[string]string{
+		`{"version":2,"pages":{"/orders":["light"]}}`: "resolved",
+		`{"version":2,"pages":{"/other":["light"]}}`:  "open",
+	} {
+		writeTemp(t, dir, axecov.FileName, manifest)
+		scanned := &Report{}
+		scanned.evaluateDeferrals(p, func(Rule) bool { return true }, nil, true)
+		if got := scanned.Deferred[0].Status; got != want {
+			t.Errorf("axe deferral with manifest %s is %q, want %q", manifest, got, want)
+		}
+	}
+	fresh := mustPass(t, dir, cfg)
+	fresh.RecordCovered(RuleRouteNotExercised, "GET /orders")
+	if fresh.covered != nil {
+		t.Error("a pass outside a run recorded coverage evidence")
+	}
+	fresh.Config.Deferrals = []Deferral{{RuleID: RuleHookNotFired, Selector: "route", Target: "orders beforeCreate", Reason: "later"}}
+	handBuilt := &Report{}
+	handBuilt.evaluateDeferrals(fresh, func(Rule) bool { return true }, nil, true)
+	if len(handBuilt.Deferred) != 0 || len(handBuilt.Errors) != 1 || !strings.Contains(handBuilt.Errors[0], "invalid deferral") {
+		t.Errorf("a deferral with the wrong selector gave %+v, errors %v", handBuilt.Deferred, handBuilt.Errors)
+	}
+}
+
+func TestRunMovesADeferredFindingOutOfTheReportAndItsBaselineSlot(t *testing.T) {
+	dir := t.TempDir()
+	writeTemp(t, dir, "gofastr.settings.yml", "contracts:\n  strict: true\n  defer:\n"+
+		"    - rule: "+RuleUntestedRoute+"\n      route: GET /orders\n      reason: Need route tests\n"+
+		"    - rule: "+RuleEntityNotExercised+"\n      entity: orders\n      reason: Need entity tests\n")
+	writeTemp(t, dir, "orders.go", "package a\n\nfunc list() {}\nfunc create() {}\nfunc entity() {} //gofastr:allow("+RuleEntityNotExercised+") covered by hand\n")
+	route := func(line int, method string) Diagnostic {
+		return Diagnostic{RuleID: RuleUntestedRoute, File: "orders.go", Line: line, Message: "untested",
+			Evidence: map[string]string{"method": method, "pattern": "/orders"}}
+	}
+	registerTempAnalyzer(t, &Analyzer{
+		Name: "test-defer", Doc: "emits two route findings and one entity finding",
+		Rules: []string{RuleUntestedRoute, RuleEntityNotExercised},
+		Run: func(*Pass) ([]Diagnostic, error) {
+			return []Diagnostic{route(3, "GET"), route(4, "POST"), {
+				RuleID: RuleEntityNotExercised, File: "orders.go", Line: 5, Message: "not exercised",
+				Suggestion: "Create an order in a test.", Evidence: map[string]string{"entity": "orders"},
+			}}, nil
+		},
+	})
+	cfg, err := LoadConfig(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func() *Report {
+		t.Helper()
+		report, err := Run(mustPass(t, dir, cfg), RunOptions{Analyzers: []string{"test-defer"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return report
+	}
+	report := run()
+	if len(report.Diagnostics) != 1 || report.Diagnostics[0].Line != 4 {
+		t.Fatalf("diagnostics = %+v, want only the POST route that nobody deferred", report.Diagnostics)
+	}
+	if len(report.Deferred) != 2 || report.PendingDeferrals() != 2 {
+		t.Fatalf("deferred = %+v, want both entries open", report.Deferred)
+	}
+	if got := report.Deferred[0]; got.Status != "open" || got.Location != "orders.go:3" || got.Fix != mustRule(t, RuleUntestedRoute).Fix {
+		t.Errorf("deferred route = %+v, want it open at orders.go:3 with the rule's fix", got)
+	}
+	if got := report.Deferred[1]; got.Status != "open" || got.Location != "orders.go:5" || got.Fix != "Create an order in a test." {
+		t.Errorf("waived and deferred entity = %+v, want it open at orders.go:5 with the finding's own fix", got)
+	}
+	assertDeferredRouteBaseline(t, report, run)
+	if got := (&Report{}).FormatDeferred(); !strings.Contains(got, "No deferred requirements") {
+		t.Errorf("empty checklist = %q", got)
+	}
+}
+
+func assertDeferredRouteBaseline(t *testing.T, report *Report, run func() *Report) {
+	t.Helper()
+	want := []BaselineDeferral{{RuleUntestedRoute, "orders.go", "GET /orders"}}
+	baseline := NewBaseline(report, time.Unix(0, 0), "")
+	if !slices.Equal(baseline.Deferred, want) || baseline.Counts[RuleUntestedRoute]["orders.go"] != 1 {
+		t.Fatalf("baseline = %+v, want one accepted route and the deferred one beside it", baseline)
+	}
+	if res := run().ApplyBaseline(baseline); res.Accepted != 1 || len(res.Fixed) != 0 {
+		t.Errorf("same deferrals as the baseline: %+v, want the POST route accepted and nothing fixed", res)
+	}
+	baseline.Counts[RuleUntestedRoute]["orders.go"], baseline.Deferred = 2, nil
+	freed := []BaselineDelta{{RuleID: RuleUntestedRoute, File: "orders.go", Baseline: 2, Current: 1}}
+	if res := run().ApplyBaseline(baseline); res.Accepted != 1 || !slices.Equal(res.Fixed, freed) {
+		t.Errorf("deferred after the baseline: %+v, want its slot claimed and reported as %+v", res, freed)
+	}
+}
+
+func TestSEOSourceFollowsTheAppSourceAndItsPublicFiles(t *testing.T) {
+	dir := t.TempDir()
+	writeTemp(t, dir, "main.go", "package main\n")
+	writeTemp(t, dir, "main_test.go", "package main\n")
+	writeTemp(t, dir, "public/index.html", "<title>a</title>")
+	writeTemp(t, dir, "public/robots.txt", "User-agent: *\n")
+	link := filepath.Join(dir, "public", "moved.html")
+	if err := os.Symlink("gone.html", link); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	source := func() string { return mustPass(t, dir, DefaultConfig()).SEOSource() }
+	last := source()
+	if len(last) != 64 || last != source() {
+		t.Fatalf("fingerprint %q is not a stable SHA-256", last)
+	}
+	writeTemp(t, dir, "main_test.go", "package main\n\nvar t int\n")
+	if got := source(); got != last {
+		t.Error("a test file changed the fingerprint")
+	}
+	for name, change := range map[string]func(){
+		"a source file":         func() { writeTemp(t, dir, "main.go", "package main\n\nvar v int\n") },
+		"a page":                func() { writeTemp(t, dir, "public/index.html", "<title>b</title>") },
+		"robots.txt":            func() { writeTemp(t, dir, "public/robots.txt", "User-agent: *\nDisallow: /\n") },
+		"where a link points":   func() { retarget(t, link, "elsewhere.html") },
+		"a sitemap that is new": func() { writeTemp(t, dir, "public/sitemap.xml", "<urlset/>") },
+	} {
+		change()
+		got := source()
+		if got == last || len(got) != 64 {
+			t.Errorf("changing %s left the fingerprint at %q", name, got)
+		}
+		last = got
+	}
+	p := mustPass(t, dir, DefaultConfig())
+	if err := os.Remove(filepath.Join(dir, "public", "index.html")); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.SEOSource(); got != "" {
+		t.Errorf("a page deleted after discovery still gave the fingerprint %q", got)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.SEOSource(); got != "" {
+		t.Errorf("a deleted root still gave the fingerprint %q", got)
+	}
+}
+
+func retarget(t *testing.T, link, dest string) {
+	t.Helper()
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dest, link); err != nil {
+		t.Fatal(err)
 	}
 }

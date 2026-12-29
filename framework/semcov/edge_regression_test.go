@@ -321,6 +321,24 @@ func TestReadRejectsFutureVersion(t *testing.T) {
 	}
 }
 
+func TestReadFillsTheMapsAManifestLeavesOut(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, FileName)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"version": 1}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Routes == nil || m.Entities == nil || m.Hooks == nil {
+		t.Errorf("a manifest with only a version read back with a nil map: %+v", m)
+	}
+}
+
 func TestReadRejectsCorruptManifest(t *testing.T) {
 	// Corruption is not absence. Relaxing enforcement exactly when the
 	// record is untrustworthy would invert the guarantee.
@@ -614,6 +632,18 @@ func TestDirForFindsTheWorkspace(t *testing.T) {
 	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", ws)
 	if _, err := ReadFor(app); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestVerificationFileOutsideAWorkspaceIsTheTestManifest(t *testing.T) {
+	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
+	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "")
+	lone := t.TempDir()
+	if got := VerificationFile(lone); got != filepath.Join(lone, FileName) {
+		t.Errorf("VerificationFile = %q, want the test manifest", got)
+	}
+	if _, err := ReadFor(lone); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("nothing recorded: err = %v, want fs.ErrNotExist", err)
 	}
 }
 
