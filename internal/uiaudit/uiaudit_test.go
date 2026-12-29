@@ -1162,9 +1162,10 @@ func TestLiveReadsButtonsColorsAndHiddenHeadings(t *testing.T) {
 			body{margin:0;padding:24px;background:#fff;color:#111}
 			button{min-width:120px;min-height:44px}
 			.unseen{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%%);white-space:nowrap}
+			.sliver{inline-size:1px;block-size:24px;overflow:hidden;white-space:nowrap}
 			.fui-breadcrumbs a{display:block;inline-size:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 			.tinted{display:inline-block;padding:16px;color:%s;background:color-mix(in oklab, #1c4a38 9%%, transparent)}
-		</style></head><body><nav class="fui-breadcrumbs %s"><a href="/">Rotate the signing keys without signing anyone out</a></nav><main><h1>Sessions</h1>%s<h2 class="unseen">What was said that day</h2><p>Pick a day.</p><a class="tinted" href="/">Monday the fourth</a></main></body></html>`, text, trail, strings.Repeat(button, 4))
+		</style></head><body><nav class="fui-breadcrumbs %s"><a href="/">Rotate the signing keys without signing anyone out</a></nav><main><h1>Sessions</h1>%s<h2 class="unseen">What was said that day</h2><h2 class="sliver">What was decided that day</h2><p>Pick a day.</p><a class="tinted" href="/">Monday the fourth</a></main></body></html>`, text, trail, strings.Repeat(button, 4))
 	}))
 	defer srv.Close()
 	graph, err := uiaudit.Run(t.Context(), uiaudit.RunConfig{
@@ -1175,14 +1176,15 @@ func TestLiveReadsButtonsColorsAndHiddenHeadings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clipped := map[string]int{}
+	clipped := map[string]string{}
 	for _, f := range graph.Findings {
 		if f.Route == "/" && f.RuleID == uiaudit.RuleTextTruncationClip {
-			clipped[f.Viewport]++
+			clipped[f.Viewport], _, _ = strings.Cut(f.Summary, " ")
 		}
 	}
-	if clipped["mobile"] != 0 || clipped["desktop"] != 1 {
-		t.Errorf("clipped text = %v, want the trail on desktop only: it shortens by design on a phone, and a heading for screen readers is never clipped", clipped)
+	// The narrow heading counts everywhere, the trail only where it is not meant to shorten, the unseen heading never.
+	if clipped["desktop"] != "2" || clipped["mobile"] != "1" {
+		t.Errorf("clipped texts = %v, want 2 on desktop and 1 on mobile", clipped)
 	}
 	assertHasFindingRule(t, graph.Findings, "/faint", uiaudit.RuleTextTruncationClip, "a clipped trail that is not meant to shorten")
 	assertNoFindingRuleOnRoute(t, graph.Findings, "/", "taste.low_apca_contrast", "a 9% tint is not a solid background")

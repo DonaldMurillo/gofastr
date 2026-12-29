@@ -1773,7 +1773,7 @@ func TestE2E_TabNavStyledInBothShapes(t *testing.T) {
 	}
 }
 
-// A strip wider than its place opens slid to the current tab.
+// A strip wider than its place opens slid to the current tab, or at its start in a browser without scroll-initial-target.
 func TestE2E_TabNavOpensOnTheCurrentTab(t *testing.T) {
 	chromedptest.Parallel(t)
 	items := []ui.TabNavItem{{Text: "What you get", Href: "/a"}, {Text: "Plan and invoices", Href: "/b"}, {Text: "Agreements", Href: "/c"}, {Text: "People", Href: "/d", Current: true}, {Text: "You", Href: "/e"}}
@@ -1783,7 +1783,7 @@ func TestE2E_TabNavOpensOnTheCurrentTab(t *testing.T) {
 	defer cancel()
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)),
-		chromedp.Poll[chromedp.Void](`(() => { const s = document.getElementById('strip'), t = s.querySelector('[aria-current]').getBoundingClientRect(), r = s.getBoundingClientRect(); return s.scrollLeft > 0 && t.left >= r.left - 1 && t.right <= r.right + 1; })()`,
+		chromedp.Poll[chromedp.Void](`(() => { const s = document.getElementById('strip'), t = s.querySelector('[aria-current]').getBoundingClientRect(), r = s.getBoundingClientRect(); if (!CSS.supports('scroll-initial-target', 'nearest')) return s.scrollLeft === 0; return s.scrollLeft > 0 && t.left >= r.left - 1 && t.right <= r.right + 1; })()`,
 			chromedp.WithPollingTimeout(5*time.Second)),
 	); err != nil {
 		t.Fatalf("the current tab is out of view: %v", err)

@@ -1176,9 +1176,8 @@ var jsCollectLayoutSnapshot = `(() => {
     if (compactTrail && el.closest('.fui-breadcrumbs--compact-mobile')) continue;
     const r = el.getBoundingClientRect();
     const cs = getComputedStyle(el);
-    if (!isVisible(el, r, cs) || el.clientWidth <= 1) continue;
-    if (cs.clipPath && cs.clipPath.includes('inset(50%')) continue;
-    if (el.closest('.fui-visually-hidden, .sr-only')) continue;
+    if (!isVisible(el, r, cs) || el.clientWidth <= 0) continue;
+    if (r.width <= 1 && r.height <= 1) continue; // for screen readers only
     const clippedStyle = cs.overflowX === 'hidden' || cs.overflowX === 'clip' || cs.textOverflow === 'ellipsis';
     if (clippedStyle && el.scrollWidth > el.clientWidth + 6) {
       textClipCount++;

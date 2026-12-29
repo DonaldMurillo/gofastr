@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -368,13 +369,13 @@ func appendSQLFindings(findings []CodeFinding, mask *CodeMask, slot string, hit 
 	return findings
 }
 
-func isInterpolatedSQL(expr ast.Expr) bool {
+func isInterpolatedSQL(expr ast.Expr, queryPkg string) bool {
 	switch x := expr.(type) {
 	case *ast.BinaryExpr:
 		if x.Op != token.ADD {
 			return false
 		}
-		hasSQL, hasNonConst := inspectConcatSQL(x)
+		hasSQL, hasNonConst := inspectConcatSQL(x, queryPkg)
 		return hasSQL && hasNonConst
 	case *ast.CallExpr:
 		if sel, ok := x.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Sprintf" && len(x.Args) >= 2 {
@@ -384,25 +385,75 @@ func isInterpolatedSQL(expr ast.Expr) bool {
 	return false
 }
 
-func inspectConcatSQL(expr ast.Expr) (hasSQL, hasNonConst bool) {
+// inspectConcatSQL reads the parts of a concatenation from left to right. A name quoted by core/query,
+// imported as queryPkg, is safe unless it lands inside a quoted string.
+func inspectConcatSQL(expr ast.Expr, queryPkg string) (hasSQL, hasNonConst bool) {
+	var open rune
+	for _, part := range concatParts(expr) {
+		if lit, ok := part.(*ast.BasicLit); ok {
+			hasSQL = hasSQL || exprHasSQLKeyword(lit)
+			open = openQuote(open, lit)
+			continue
+		}
+		hasNonConst = hasNonConst || open != 0 || !isQuotedName(part, queryPkg)
+	}
+	return hasSQL, hasNonConst
+}
+
+func concatParts(expr ast.Expr) []ast.Expr {
 	switch x := expr.(type) {
 	case *ast.ParenExpr:
-		return inspectConcatSQL(x.X)
+		return concatParts(x.X)
 	case *ast.BinaryExpr:
 		if x.Op == token.ADD {
-			lSQL, lNonConst := inspectConcatSQL(x.X)
-			rSQL, rNonConst := inspectConcatSQL(x.Y)
-			return lSQL || rSQL, lNonConst || rNonConst
+			return append(concatParts(x.X), concatParts(x.Y)...)
 		}
-		return false, true
-	case *ast.BasicLit:
-		return exprHasSQLKeyword(x), false
-	case *ast.CallExpr:
-		sel, ok := x.Fun.(*ast.SelectorExpr)
-		return false, !ok || sel.Sel.Name != "QuoteIdent" && sel.Sel.Name != "QuoteFolded"
-	default:
-		return false, true
 	}
+	return []ast.Expr{expr}
+}
+
+// openQuote returns the SQL quote still open after lit, or 0.
+func openQuote(open rune, lit *ast.BasicLit) rune {
+	text, err := strconv.Unquote(lit.Value)
+	if err != nil {
+		return open
+	}
+	for _, c := range text {
+		switch {
+		case open == c:
+			open = 0
+		case open == 0 && (c == '\'' || c == '"'):
+			open = c
+		}
+	}
+	return open
+}
+
+func isQuotedName(expr ast.Expr, queryPkg string) bool {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok || queryPkg == "" {
+		return false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "QuoteIdent" && sel.Sel.Name != "QuoteFolded" {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	return ok && pkg.Name == queryPkg
+}
+
+// queryImportName is the name a file uses for core/query, or "" when it does not import it.
+func queryImportName(af *ast.File) string {
+	for _, imp := range af.Imports {
+		if path, err := strconv.Unquote(imp.Path.Value); err != nil || path != "github.com/DonaldMurillo/gofastr/core/query" {
+			continue
+		}
+		if imp.Name != nil {
+			return imp.Name.Name
+		}
+		return "query"
+	}
+	return ""
 }
 
 func exprHasSQLKeyword(expr ast.Expr) bool {
