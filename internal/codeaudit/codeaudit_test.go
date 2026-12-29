@@ -492,7 +492,7 @@ func wire(app *framework.App, authMgr *auth.Manager, r *router.Router) {
 func TestSQLFindingLocations(t *testing.T) {
 	dir := writeAppTree(t, map[string]string{"queries.go": `package main
 import "database/sql"
-import "github.com/DonaldMurillo/gofastr/framework"
+import "github.com/DonaldMurillo/gofastr/framework"; import q "github.com/DonaldMurillo/gofastr/core/query"
 func wire(app *framework.App, db *sql.DB, table string) {
 	app.Entity("notes", framework.EntityConfig{Scope:&framework.ScopeConfig{MultiTenant:true}})
 	db.Query("SELECT id FROM notes")
@@ -500,6 +500,10 @@ func wire(app *framework.App, db *sql.DB, table string) {
 	db.Query("SELECT id FROM notes WHERE tenant_id=?", 1)
 	db.QueryRow("SELECT title FROM notes")
 	db.Exec("UPDATE " + table + " SET title = ?", "test")
+	db.Exec("UPDATE " + q.QuoteFolded(table) + " SET title = ?", "test")
+	db.Exec("UPDATE " + q.QuoteIdent(table) + " SET title = 'x' WHERE id = " + q.QuoteIdent(table))
+	db.Exec("UPDATE notes SET title = '" + q.QuoteIdent(table) + "'")
+	db.Exec("UPDATE " + formatter.QuoteIdent(table) + " SET title = ?", "test")
 }
 `})
 	for _, aud := range []NeuralCodeAuditor{
@@ -517,7 +521,7 @@ func wire(app *framework.App, db *sql.DB, table string) {
 				got[f.RuleID] = append(got[f.RuleID], f.Line)
 			}
 		}
-		for id, want := range map[string][]int{"code.s1.unscoped_tenant_query": {6, 9}, "code.s1.raw_sql_interpolation": {7, 10}} {
+		for id, want := range map[string][]int{"code.s1.unscoped_tenant_query": {6, 9}, "code.s1.raw_sql_interpolation": {7, 10, 13, 14}} {
 			if !slices.Equal(got[id], want) {
 				t.Errorf("%T: %s lines = %v, want %v", aud, id, got[id], want)
 			}

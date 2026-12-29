@@ -47,7 +47,7 @@
   background: var(--ui-code-block-head-bg, var(--color-code-surface, #18181B));
   border-bottom: var(--stroke-thin, 1px) solid var(--color-code-border, #27272A);
   font-size: var(--text-xs, 12px);
-  color: color-mix(in oklab, var(--color-code-text, #E4E4E7) 62%, var(--color-code-surface, #18181B));
+  color: color-mix(in oklab, var(--color-code-text, #E4E4E7) 80%, var(--color-code-surface, #18181B));
   --ui-copy-btn-size: 32px;
   --ui-copy-btn-bg: transparent;
   --ui-copy-btn-border: transparent;
@@ -58,7 +58,7 @@
   --ui-copy-btn-active-shadow: none;
   --ui-copy-btn-hover-translate: none;
   --ui-copy-btn-active-translate: none;
-  --ui-copy-btn-color: color-mix(in oklab, var(--color-code-text, #E4E4E7) 62%, var(--color-code-surface, #18181B));
+  --ui-copy-btn-color: color-mix(in oklab, var(--color-code-text, #E4E4E7) 80%, var(--color-code-surface, #18181B));
   --ui-copy-btn-hover-bg: color-mix(in oklab, var(--color-code-text, #E4E4E7) 12%, transparent);
   --ui-copy-btn-hover-color: var(--color-code-text, #E4E4E7);
 }

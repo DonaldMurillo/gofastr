@@ -279,10 +279,8 @@ func TokenScopes(ctx context.Context) ([]string, bool) {
 // HasScope reports whether the request may use scope; an unscoped request may use any.
 func HasScope(ctx context.Context, scope string) bool {
 	held, ok := TokenScopes(ctx)
-	if !ok {
-		return true // session/JWT: unscoped by design
-	}
-	return scopeMatches(held, scope)
+	// A session or JWT is unscoped by design.
+	return access.ScopeChecked(ctx, access.Permission(scope), !ok || scopeMatches(held, scope))
 }
 
 // ScopeMatch reports whether held grants want under the resource:verb wildcard grammar of access.ScopeMatch.
