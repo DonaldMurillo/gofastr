@@ -497,25 +497,27 @@ func TestCAKeepsTheListsItWasMintedWith(t *testing.T) {
 	}
 }
 
+func freshCAHalves(t *testing.T) (cert, key string) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "ca")
+	writeCA(t, dir, caTemplate(time.Now()))
+	b, err := os.ReadFile(filepath.Join(dir, KeyFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, rest := pem.Decode(b)
+	if first == nil || first.Type != "CERTIFICATE" {
+		t.Fatalf("%s does not start with a certificate", KeyFile)
+	}
+	return string(pem.EncodeToMemory(first)), string(rest)
+}
+
 func TestOpenAndIssueNameWhatIsMissingOrDamaged(t *testing.T) {
 	if _, err := Open(""); err == nil || err.Error() != "localca: no directory" {
 		t.Errorf("Open with no directory: %v", err)
 	}
-	halves := func() (cert, key string) {
-		dir := filepath.Join(t.TempDir(), "ca")
-		writeCA(t, dir, caTemplate(time.Now()))
-		b, err := os.ReadFile(filepath.Join(dir, KeyFile))
-		if err != nil {
-			t.Fatal(err)
-		}
-		first, rest := pem.Decode(b)
-		if first == nil || first.Type != "CERTIFICATE" {
-			t.Fatalf("%s does not start with a certificate", KeyFile)
-		}
-		return string(pem.EncodeToMemory(first)), string(rest)
-	}
-	certA, keyA := halves()
-	_, keyB := halves()
+	certA, keyA := freshCAHalves(t)
+	_, keyB := freshCAHalves(t)
 	for name, tc := range map[string]struct{ file, want string }{
 		"a certificate that does not parse": {string(pemBlock("CERTIFICATE", []byte("junk"))) + keyA, "x509: malformed certificate"},
 		"a key that does not parse":         {certA + string(pemBlock("PRIVATE KEY", []byte("junk"))), "asn1: "},
