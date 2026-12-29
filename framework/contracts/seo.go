@@ -3,8 +3,11 @@ package contracts
 import (
 	"crypto/sha256"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 )
 
 // SEOFile holds the last complete anonymous audit. Tests and settings edits
@@ -24,6 +27,7 @@ type CoreWebVitals struct {
 
 type SEOAudit struct {
 	Version    int       `json:"version"`
+	Package    string    `json:"package,omitempty"`
 	Source     string    `json:"source"`
 	Pages      []SEOPage `json:"pages"`
 	Unexpanded int       `json:"unexpanded,omitempty"`
@@ -39,6 +43,28 @@ type SEOPage struct {
 	Excluded       bool            `json:"excluded,omitempty"`
 	Checks         map[string]bool `json:"checks,omitempty"`
 	Vitals         *CoreWebVitals  `json:"vitals,omitempty"`
+}
+
+var nonASCIIPath = regexp.MustCompile(`[^\x00-\x7F]+`)
+
+// SEOPagePath validates and escapes a public page path for audits and deferrals.
+func SEOPagePath(raw string) (string, error) {
+	u, err := url.Parse(nonASCIIPath.ReplaceAllStringFunc(raw, url.PathEscape))
+	if err != nil || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") ||
+		strings.ContainsAny(raw, "?#\\") || u.Host != "" || strings.Contains(u.Path, "\\") {
+		return "", fmt.Errorf("expected a page path, got %q", raw)
+	}
+	for _, segment := range strings.Split(u.Path, "/") {
+		if segment == ".." || segment == "." {
+			return "", fmt.Errorf("invalid path %q", raw)
+		}
+	}
+	return u.EscapedPath(), nil
+}
+
+// IncludesSEOFile reports whether a source can supply pages in this program.
+func (p *Pass) IncludesSEOFile(rel string) bool {
+	return p.SEOFiles == nil || p.SEOFiles[rel]
 }
 
 func (p *Pass) SEOSource() string {

@@ -143,6 +143,11 @@ or pass an explicit audit or production contract check.
 
 The latest scan replaces `.gofastr/seo-coverage.json`. Version 4 records page
 paths, check results and whether the canonical points to loopback.
+When GoFastr selects a main package, the optional `package` field records
+its directory relative to the project root. A build for a different package
+requires a fresh audit. Nested builds also reject scans without a package.
+Use the same `--pkg` for verification and build. The browser audit and
+deferrals use `contracts.SEOPagePath` to preserve escaped path separators.
 Run `gofastr verify` to refresh older results. The fingerprint follows HTML file links inside the project.
 For linked assets that the temporary preview cannot copy, run the app
 and supply its URL with `GOFASTR_SEO_URL`. Changes to discovered non-test Go, CSS, HTML,

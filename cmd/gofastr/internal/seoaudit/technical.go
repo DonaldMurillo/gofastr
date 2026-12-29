@@ -208,7 +208,25 @@ func (g *robotsGroup) directive(s *site, key, v string) bool {
 	return true
 }
 
+var robotsEscape = regexp.MustCompile(`%[0-9A-Fa-f]{2}|[^\x21-\x7e]`)
+
+// RFC 9309 section 2.2.2 compares escaped octets except for unreserved
+// ASCII. Keep escaped delimiters distinct from slashes and rule operators.
+func robotsPath(path string) string {
+	return robotsEscape.ReplaceAllStringFunc(path, func(token string) string {
+		if token[0] != '%' {
+			return url.PathEscape(token)
+		}
+		value, _ := url.PathUnescape(token)
+		if strings.Contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~", value) {
+			return value
+		}
+		return strings.ToUpper(token)
+	})
+}
+
 func (s *site) addRule(key, v string, group robotsGroup) bool {
+	v = robotsPath(v)
 	pattern := strings.ReplaceAll(regexp.QuoteMeta(strings.TrimSuffix(v, "$")), `\*`, ".*")
 	if strings.HasSuffix(v, "$") {
 		pattern += "$"
@@ -228,7 +246,8 @@ func (s *site) addRule(key, v string, group robotsGroup) bool {
 }
 
 func (s *site) allowed(path string) bool {
-	return allowsPath(s.rules, s.prefix+path) && allowsPath(s.googleRules, s.prefix+path)
+	path = robotsPath(s.prefix + path)
+	return allowsPath(s.rules, path) && allowsPath(s.googleRules, path)
 }
 
 func allowsPath(rules []crawlRule, path string) bool {
@@ -251,7 +270,34 @@ func (s *site) canonical(path string, links []string) bool {
 
 func noIndex(values []string) bool {
 	for _, v := range values {
-		for _, word := range strings.Fields(strings.ReplaceAll(strings.ToLower(v), ",", " ")) {
+		for line := range strings.SplitSeq(v, "\n") {
+			if blocksIndexing(strings.ToLower(line)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func blocksIndexing(line string) bool {
+	applies := true
+	for field := range strings.SplitSeq(line, ",") {
+		name, value, scoped := strings.Cut(field, ":")
+		if scoped {
+			switch strings.TrimSpace(name) {
+			case "max-snippet", "max-image-preview", "max-video-preview", "unavailable_after":
+				continue
+			case "googlebot", "*":
+				applies = true
+			default:
+				applies = false
+			}
+			field = value
+		}
+		if !applies || strings.Contains(field, ":") {
+			continue
+		}
+		for _, word := range strings.Fields(field) {
 			if word == "noindex" || word == "none" {
 				return true
 			}

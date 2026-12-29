@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -111,7 +112,7 @@ func passesGates(opts buildOptions, targetDir string) bool {
 		{
 			start: "Verifying contracts...", passed: "contracts verified",
 			failed: "Contract verification failed. Run `gofastr verify` for the full report",
-			run:    func() bool { return buildContractChecks(".", targetDir, opts.noContracts) },
+			run:    func() bool { return buildContractChecks(".", targetDir, opts.noContracts, opts.env()...) },
 		},
 	} {
 		if g.skip {
@@ -365,14 +366,18 @@ func buildContractsGate(root string) bool {
 	return buildContractChecks(root, root, false)
 }
 
-func buildContractChecks(root, target string, onlyDeferred bool) bool {
+func buildContractChecks(root, target string, onlyDeferred bool, env ...string) bool {
 	cfg, err := contracts.LoadConfig(root, "")
 	if err != nil {
 		cli.Fail("contracts: %v", err)
 		return false
 	}
 	if !onlyDeferred || len(cfg.Deferrals) > 0 {
-		if !checkBuildContracts(root, cfg, onlyDeferred) {
+		evidenceRoot := root
+		if len(cfg.Deferrals) > 0 {
+			evidenceRoot = filepath.Dir(cfg.Path)
+		}
+		if !checkBuildContracts(evidenceRoot, target, cfg, onlyDeferred, env...) {
 			return false
 		}
 	}
@@ -387,15 +392,25 @@ func buildContractChecks(root, target string, onlyDeferred bool) bool {
 	if local.Path == cfg.Path || len(local.Deferrals) == 0 {
 		return true
 	}
-	return checkBuildContracts(root, local, true)
+	return checkBuildContracts(root, target, local, true, env...)
 }
 
-func checkBuildContracts(root string, cfg *contracts.Config, onlyDeferred bool) bool {
+func checkBuildContracts(root, target string, cfg *contracts.Config, onlyDeferred bool, env ...string) bool {
 	pass, err := contracts.NewPass(root, cfg)
 	if err != nil {
 		cli.Fail("contracts: %v", err)
 		return false
 	}
+	pass.SEOPackage = "."
+	if root != target {
+		rel, err := filepath.Rel(pass.Root, target)
+		if err != nil {
+			cli.Fail("contracts: %v", err)
+			return false
+		}
+		pass.SEOPackage = filepath.ToSlash(rel)
+	}
+	project.SelectBrowserFiles(pass, env...)
 	pass.RequireSEO = !onlyDeferred
 	if err := seoaudit.Refresh(pass); err != nil {
 		cli.Fail("SEO audit: %v", err)
