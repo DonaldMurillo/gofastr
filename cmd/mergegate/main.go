@@ -94,8 +94,15 @@ func advise(advice []string) {
 // the review app. It never holds a stop for a reason of its own.
 func stopNudge(g gate, payload []byte, run func(name string, args ...string) ([]byte, error)) int {
 	event, err := primitives.ReadHookEvent(bytes.NewReader(payload))
-	if err != nil || event.SkipStop() {
+	if err != nil {
 		return 0
+	}
+	if event.SkipStop() {
+		return primitives.WriteStopOutput(os.Stdout, event, "")
+	}
+	status, err := run("git", "status", "--porcelain")
+	if err != nil || len(bytes.TrimSpace(status)) != 0 {
+		return primitives.WriteStopOutput(os.Stdout, event, "")
 	}
 	git := func(args ...string) string {
 		out, err := run("git", args...)

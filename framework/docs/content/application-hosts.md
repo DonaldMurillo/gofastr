@@ -70,7 +70,9 @@ still running. Shut down your own HTTP server as well. The listener’s readines
 canceling the lifetime context.
 
 Normal startup work still runs, including the process-wide
-[Go memory settings](deploy.md#memory-limits-and-garbage-collection). `WithoutAutoMigrate` skips automatic DDL.
+[Go memory settings](deploy.md#memory-limits-and-garbage-collection). `WithoutAutoMigrate` skips automatic entity DDL.
+With `WithDB`, `NewApp` still issues `CREATE TABLE IF NOT EXISTS` for
+`gofastr_modules`. That table holds module settings and survives shutdown.
 Configured versioned migrations, seeds and plugin initialization still
 run. `RoleServe` leaves worker-scoped consumers off. Mounting
 `app.Router()` by itself skips boot and server wrappers.

@@ -58,6 +58,10 @@ func TestCheckNamesWhatIsWrong(t *testing.T) {
 		t.Errorf("a good document: %v", err)
 	}
 	for name, c := range map[string]struct{ blocks, want string }{
+		"blank callout":            {`{"type":"callout","props":{"title":"  "}}`, "title"},
+		"string heading":           {`{"type":"heading","props":{"level":"4"},"text":[{"text":"x"}]}`, "level"},
+		"string open":              {`{"type":"toggle","props":{"summary":"t","open":"true"}}`, "open"},
+		"numeric open":             {`{"type":"toggle","props":{"summary":"t","open":1}}`, "open"},
 		"an unknown block":         {`{"type":"video"}`, "block 1 (video) is not a block this content allows"},
 		"a block it goes without":  {`{"type":"columns"}`, "block 1 (columns) is not a block this content allows"},
 		"a mark it goes without":   {`{"type":"paragraph","text":[{"text":"x","marks":[{"type":"underline"}]}]}`, "has underline text, which this content does not allow"},
@@ -100,6 +104,38 @@ func TestRenderPutsComponentsBetweenTheText(t *testing.T) {
 			t.Fatalf("no %q after byte %d of\n%s", want, at, out)
 		}
 		at += i
+	}
+}
+
+func FuzzCheckedRender(f *testing.F) {
+	f.Add(`{"type":"callout"}`)
+	f.Add(`{"type":"callout","blocks":[{"type":"product_card","props":{"sku":"BOOM"}}]}`)
+	f.Add(`{"type":"toggle","props":{"summary":"More"}}`)
+	f.Fuzz(func(t *testing.T, block string) {
+		var d content.Document
+		if d.UnmarshalJSON([]byte(`{"blocks":[`+block+`]}`)) == nil && article.Check(d) == nil {
+			article.Render(t.Context(), d, contentui.Options{})
+		}
+	})
+}
+
+func TestLegacyCallouts(t *testing.T) {
+	for _, tc := range []struct{ block, report string }{
+		{`{"type":"callout"}`, ""},
+		{`{"type":"callout","props":{"title":"x","variant":"old"}}`, "callout"},
+		{`{"type":"callout","blocks":[{"type":"product_card","props":{"sku":"BOOM"}}]}`, "product_card"},
+	} {
+		t.Run(tc.report, func(t *testing.T) {
+			var reports []string
+			ctx := renderdiag.WithObserver(t.Context(), func(s string) { reports = append(reports, s) })
+			d := doc(t, tc.block+`,{"type":"paragraph","text":[{"text":"after"}]}`)
+			if out := article.Render(ctx, d, contentui.Options{}); !strings.Contains(string(out), "after") {
+				t.Error(out)
+			}
+			if tc.report == "" && len(reports) != 0 || tc.report != "" && (len(reports) != 1 || !strings.Contains(reports[0], tc.report)) {
+				t.Error(reports)
+			}
+		})
 	}
 }
 
@@ -212,6 +248,7 @@ func TestNewRefusesWhatCouldNotWork(t *testing.T) {
 		"a field's API name": {Blocks: []contentui.Block{{Name: "x", Render: draw, Fields: []schema.Field{{Name: "a", WireName: "b"}}}}},
 		"two of one field":   {Blocks: []contentui.Block{{Name: "x", Render: draw, Fields: []schema.Field{{Name: "a"}, {Name: "a"}}}}},
 		"a field's name":     {Blocks: []contentui.Block{{Name: "x", Render: draw, Fields: []schema.Field{{Name: "a b"}}}}},
+		"a string integer":   {Blocks: []contentui.Block{{Name: "x", Render: draw, Fields: []schema.Field{{Name: "n", Type: schema.Int, Default: "4"}}}}},
 		"a wrong default":    {Blocks: []contentui.Block{{Name: "x", Render: draw, Fields: []schema.Field{{Name: "a", Type: schema.Int, Default: "many"}}}}},
 		"a mark's default":   {Marks: []contentui.Mark{{Name: "x", Render: draw, Fields: []schema.Field{{Name: "a", Type: schema.Enum, Values: []string{"b"}, Default: "c"}}}}},
 		"a standard mark":    {Marks: []contentui.Mark{{Name: content.Bold, Render: draw}}},

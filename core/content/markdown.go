@@ -23,6 +23,9 @@ func (Markdown) Name() string { return "markdown" }
 // Decode reads Markdown. Frontmatter is refused: it is not content.
 func (Markdown) Decode(data []byte) (Document, error) {
 	doc := markdown.Render(string(data))
+	if doc.DepthExceeded {
+		return Document{}, fmt.Errorf("content: Markdown blocks nest too deep: %w", ErrUnsupported)
+	}
 	if len(doc.Frontmatter) > 0 {
 		return Document{}, fmt.Errorf("content: Markdown for a content field has no frontmatter: %w", ErrUnsupported)
 	}
@@ -135,10 +138,16 @@ func mdList(b *Block) (string, bool) {
 
 func mdCode(b *Block) string {
 	text := b.PlainText()
-	fence := "```"
-	for strings.Contains(text, fence) {
-		fence += "`"
+	longest, run := 2, 0
+	for _, r := range text {
+		if r == '`' {
+			run++
+			longest = max(longest, run)
+		} else {
+			run = 0
+		}
 	}
+	fence := strings.Repeat("`", longest+1)
 	info := strings.TrimSpace(strProp(b.Props, "language") + " " + strProp(b.Props, "meta"))
 	return fence + info + "\n" + text + "\n" + fence
 }

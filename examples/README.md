@@ -53,12 +53,20 @@ routes before your server starts.
    check still applies. Leaving the three write permissions blank in
    that access block keeps writes out of the caller's spec. The test
    shuts down GoFastr, rebuilds the original mux over the same database
-   and checks that it still accepts writes.
+   and checks that an earlier note survived and the service still accepts writes.
 
 The last step works independently. Pass `Prepare` a context that lasts
 for the life of the service and call `Shutdown` with a fresh deadline
 before closing the database. The example declares the existing table
-unmanaged and configures no seeds. See [application hosts](../framework/docs/content/application-hosts.md)
+unmanaged and configures no seeds.
+
+**Database changes.** The first two steps leave only the original `notes`
+table. The third step uses `WithDB`. Even with `WithoutAutoMigrate`,
+`NewApp` runs `CREATE TABLE IF NOT EXISTS` for `gofastr_modules` to
+persist module settings. The table remains after shutdown. Include it in
+your migration and rollback plan. Dropping a shared module table can lose
+disabled-module settings. If your service cannot issue DDL, use the first
+two steps. See [application hosts](../framework/docs/content/application-hosts.md)
 for the lifecycle and routing rules.
 
 An operation can call the owner extractor several times. For a given
