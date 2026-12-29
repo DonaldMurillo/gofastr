@@ -524,7 +524,7 @@ func TestCompressSniffsAtFlush(t *testing.T) {
 }
 
 func TestCompressCachesOnSecondSighting(t *testing.T) {
-	body := []byte(bigHTML + "<!-- one-off -->")
+	body := []byte(bigHTML + "<!-- one-off " + rand.Text() + " -->")
 	before := compressCacheLen()
 	cachedGzip(body)
 	if compressCacheLen() != before {
