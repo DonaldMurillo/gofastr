@@ -282,7 +282,8 @@ func startAppSpecProc(t *testing.T, dir, appBin, dbPath string, extraEnv ...stri
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, appBin)
 	cmd.Dir = dir
-	cmd.Env = append(append(os.Environ(), "PORT=localhost:"+port, "DATABASE_URL=file:"+dbPath), extraEnv...)
+	cmd.Env = append(append(os.Environ(), clitest.DevTempEnv(t)...), "PORT=localhost:"+port, "DATABASE_URL=file:"+dbPath)
+	cmd.Env = append(cmd.Env, extraEnv...)
 	var out clitest.SyncBuffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	clitest.ConfigureTestProcessGroup(cmd)
