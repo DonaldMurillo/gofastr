@@ -9,6 +9,10 @@ docs:
 on_change:
   - No error, log line or bridge message from the updater carries a path or a URL; the bridge errors are fixed words and paths go through LogDetail.
   - The tests behind darwin-signature-pin run only on a Mac, and CI has no Mac step for them, so run them on a Mac before merging a change to the signature check. Those behind windows-layout-is-closed run in the Windows workflow's Desktop updater step.
+obligations:
+  - kind: manual_gate
+    surface: cross_os
+    instruction: Run darwin-signature-pin tests on macOS before merging changes to signature verification.
 invariants:
   - id: update-config-validated
     rule: New panics on an Update config whose FeedURL is not https or http to 127.0.0.1, whose PublicKey is not 64 hex characters, whose Channel is over 64 bytes or holds a control character, whose MacOSTeamID is not ten uppercase letters and digits, or that sets both MacOSTeamID and MacOSAllowAdHoc.

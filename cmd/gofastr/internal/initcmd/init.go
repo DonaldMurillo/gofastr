@@ -750,7 +750,7 @@ Flags go before or after the name; --template, --module and --db take
 their value as --module=<path> or --module <path>.
 
 New projects include a primitives/ registry, agent hooks and a local
-pre-commit check. Run go mod tidy, then gofastr primitives about <work>.
+pre-commit check. Run go mod tidy, then gofastr primitives plan <task> or gofastr primitives about <work>.
 Strict checks are on by default. Configure them under primitives in
 gofastr.settings.yml. Existing settings, registries and hooks are preserved,
 even with --force.

@@ -16,7 +16,7 @@
 //	                            else does the job of a file it changed
 //	primitives stop             Stop hook (Claude Code, Codex, Antigravity, omp): sends the
 //	                            agent back while changed packages fail vet/tests or rules
-//	primitives judge [--json] [--base <ref> | <path>...]
+//	primitives judge [--json] [--ref <ref>] [--base <ref> | <path>...]
 //	                            list the judged questions that apply to the changed files
 //	primitives prove [--base <ref>] [--plan]
 //	                            break each guard the change adds or edits and run the tests
@@ -33,6 +33,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -548,28 +549,62 @@ func reportStale(c *primitives.Registry, stale map[string]string, stderr io.Writ
 	return 1
 }
 
-func judgeArgs(root string, args []string) (base string, files []string, asJSON, ok bool) {
+func judgeArgs(root string, args []string) (base, ref string, files []string, asJSON, ok bool) {
 	for i := 0; i < len(args); i++ {
 		switch {
-		case args[i] == "--json":
+		case args[i] == "--json" && !asJSON:
 			asJSON = true
-		case args[i] == "--base" && primitives.HasRevision(args, i):
+		case args[i] == "--base" && base == "" && primitives.HasRevision(args, i):
 			i++
 			base = args[i]
+		case args[i] == "--ref" && ref == "" && primitives.HasRevision(args, i):
+			i++
+			ref = args[i]
 		case args[i] != "" && !strings.HasPrefix(args[i], "-"):
 			files = append(files, relPath(root, args[i]))
 		default:
-			return "", nil, false, false
+			return "", "", nil, false, false
 		}
 	}
-	return base, files, asJSON, base == "" || len(files) == 0
+	return base, ref, files, asJSON, base == "" || len(files) == 0
+}
+
+func gitRefReader(root, ref string) (func(string) ([]byte, error), error) {
+	if err := exec.Command("git", "-C", root, "rev-parse", "--verify", "--quiet", ref+"^{tree}").Run(); err != nil {
+		return nil, fmt.Errorf("unknown ref %q", ref)
+	}
+	type entry struct {
+		data []byte
+		err  error
+	}
+	cache := map[string]entry{}
+	return func(file string) ([]byte, error) {
+		rel := path.Clean(filepath.ToSlash(file))
+		if !fs.ValidPath(rel) || rel == "." {
+			return nil, fs.ErrInvalid
+		}
+		if e, ok := cache[rel]; ok {
+			return e.data, e.err
+		}
+		out, err := exec.Command("git", "-C", root, "cat-file", "blob", ref+":./"+rel).Output()
+		cache[rel] = entry{data: out, err: err}
+		return out, err
+	}, nil
 }
 
 func judge(c *primitives.Registry, args []string, stdout, stderr io.Writer) int {
-	base, changed, asJSON, ok := judgeArgs(c.Root, args)
+	base, ref, changed, asJSON, ok := judgeArgs(c.Root, args)
 	if !ok {
-		fmt.Fprintln(stderr, "usage: primitives judge [--json] [--base <ref> | <path>...]")
+		fmt.Fprintln(stderr, "usage: primitives judge [--json] [--ref <ref>] [--base <ref> | <path>...]")
 		return 2
+	}
+	var read func(string) ([]byte, error)
+	if ref != "" {
+		var err error
+		if read, err = gitRefReader(c.Root, ref); err != nil {
+			fmt.Fprintf(stderr, "primitives: %v\n", err)
+			return 2
+		}
 	}
 	against := ""
 	if len(changed) == 0 {
@@ -583,7 +618,7 @@ func judge(c *primitives.Registry, args []string, stdout, stderr io.Writer) int 
 			return 2
 		}
 	}
-	checks := c.Checks(changed)
+	checks := c.ChecksWithReader(changed, read)
 	if asJSON {
 		if checks == nil {
 			checks = []primitives.Check{}
