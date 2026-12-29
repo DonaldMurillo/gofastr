@@ -1251,7 +1251,11 @@ func TestSweepReportFooterListsEveryConfiguredChange(t *testing.T) {
 
 func TestReportSurfacesUnparsedCount(t *testing.T) {
 	r := &Report{FailOn: SeverityWarn, Unparsed: 2}
-	assertContainsAll(t, FormatText(r, TextOptions{}), "could not be read or parsed")
+	text := FormatText(r, TextOptions{})
+	assertContainsAll(t, text, "could not be read or parsed")
+	if strings.Contains(text, "Contracts verified") {
+		t.Errorf("a report with unparsed files reads as verified:\n%s", text)
+	}
 	blob, err := FormatJSON(r)
 	if err != nil {
 		t.Fatal(err)

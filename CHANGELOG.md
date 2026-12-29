@@ -103,7 +103,8 @@ few lines, and link the PR or the docs page for the rest.
 
 - **`gofastr dev` does not call a contract report clean when part of it was
   not checked.** An analyzer that failed or a file that did not parse is now
-  listed as `not checked`.
+  listed as `not checked`. `gofastr verify` no longer prints "Contracts
+  verified" above the count of files it could not parse.
 
 - **`GOFASTR2008` reports a session cookie with a camel-case name again.**
   `userSession`, `appSession` and `JWTToken` are read as words, like
@@ -121,6 +122,9 @@ few lines, and link the PR or the docs page for the rest.
   by `user_id TEXT` on the next line hid `user_id` from them, and since
   v0.104.0 a comma inside the comment did too. A column named in double
   quotes with `--`, a comma or `'` in it no longer hides the columns after it.
+  `GOFASTR1417` and `GOFASTR1414` skip such a name too: a column called
+  `"from"` no longer ends the `SET` list, and `and` inside a quoted name no
+  longer splits a `WHERE` predicate.
 
 - **A password change is refused again when the account's two-factor state
   cannot be read.** Since v0.104.0 a failed lookup let the change through. It
