@@ -94,6 +94,15 @@ func (c *checker) place(b *content.Block, parent, where string) {
 }
 
 func (c *checker) holds(def *Block, b *content.Block, where string) {
+	if b.Type == content.Callout {
+		title, _ := b.Props["title"].(string)
+		if strings.TrimSpace(title) == "" && (content.Document{Blocks: b.Blocks}).Empty() {
+			c.add(where, "needs a title or child blocks")
+		}
+	}
+	if b.Type == content.TableCell && b.Props["headerAxis"] != nil && b.Props["header"] != true {
+		c.add(where, "only a header has a headerAxis")
+	}
 	if len(b.Text) > 0 && !def.Text {
 		c.add(where, "holds text, which it has no place for")
 	}
@@ -124,11 +133,33 @@ func (c *checker) props(where string, fields []schema.Field, props map[string]an
 			c.add(where, "has a property %q it does not know", name)
 		}
 	}
+	for _, f := range fields {
+		if !propertyType(f, props[f.Name]) {
+			c.add(where, "%s must be a JSON %s", f.Name, schema.FieldTypeLabel(f.Type, true))
+		}
+	}
 	res := schema.ValidateAll(schema.Schema{Fields: fields}, props)
 	for _, name := range slices.Sorted(maps.Keys(res.Errors)) {
 		for _, v := range res.Errors[name] {
 			c.add(where, "%s %s", name, v.Error())
 		}
+	}
+}
+
+// Schema accepts form spellings too. A property must keep its type in JSON.
+func propertyType(f schema.Field, v any) bool {
+	if v == nil {
+		return true
+	}
+	switch f.Type {
+	case schema.Int, schema.Float:
+		_, text := v.(string)
+		return !text
+	case schema.Bool:
+		_, ok := v.(bool)
+		return ok
+	default:
+		return true
 	}
 }
 

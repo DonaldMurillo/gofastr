@@ -29,10 +29,18 @@ type Format interface {
 // error wrapping ErrUnsupported when anything went missing on the way, so
 // opening a document in an editor and saving it never loses content.
 func Open(f Format, d Document) ([]byte, error) {
+	switch f.(type) {
+	case HTML, *HTML:
+		return f.Encode(d)
+	}
 	data, err := f.Encode(d.Normalize())
 	if err != nil {
 		return nil, err
 	}
+	return verified(f, d, data)
+}
+
+func verified(f Format, d Document, data []byte) ([]byte, error) {
 	back, err := f.Decode(data)
 	if err != nil {
 		return nil, fmt.Errorf("content: %s cannot read back what it wrote: %w", f.Name(), err)
@@ -67,5 +75,13 @@ func (HTML) Name() string { return "html" }
 // Decode reads HTML.
 func (HTML) Decode(data []byte) (Document, error) { return readHTML(string(data)) }
 
-// Encode writes the document with Document.HTML.
-func (HTML) Encode(d Document) ([]byte, error) { return []byte(d.HTML(HTMLOptions{})), nil }
+// Encode refuses anything lost in the HTML, including custom marks.
+func (f HTML) Encode(d Document) ([]byte, error) {
+	if err := d.Check(); err != nil {
+		return nil, err
+	}
+	d = d.Normalize()
+	r := NewRenderer(d, HTMLOptions{})
+	r.editor = true
+	return verified(f, d, []byte(r.Blocks(d.Blocks)))
+}

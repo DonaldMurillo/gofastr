@@ -32,19 +32,15 @@ func (d Document) HTML(o HTMLOptions) render.HTML { return NewRenderer(d, o).Blo
 // Renderer writes parts of one document as HTML, so code that draws some
 // blocks itself can leave the ones between to it.
 type Renderer struct {
-	o   HTMLOptions
-	ids map[*Block]string
+	o      HTMLOptions
+	ids    map[*Block]string
+	editor bool
 }
 
 // NewRenderer returns a Renderer for d, whose blocks must not change after.
 func NewRenderer(d Document, o HTMLOptions) *Renderer {
 	r := &Renderer{o: o, ids: map[*Block]string{}}
-	refs := d.Headings(o.IDPrefix)
-	eachBlock(d.Blocks, func(b *Block) {
-		if b.Type == Heading {
-			r.ids[b], refs = refs[0].ID, refs[1:]
-		}
-	})
+	d.eachHeading(o.IDPrefix, func(b *Block, ref HeadingRef) { r.ids[b] = ref.ID })
 	return r
 }
 
@@ -114,6 +110,9 @@ func (w *htmlWriter) standard(b *Block) {
 	case Paragraph:
 		w.textBlock("p", b)
 	case Heading:
+		if w.ids[b] == "" {
+			return
+		}
 		level := min(headingLevel(b)+max(w.o.TopLevel, 1)-1, 6)
 		w.textBlock("h"+strconv.Itoa(level), b, "id", w.ids[b])
 	case List:
@@ -319,6 +318,9 @@ func (w *htmlWriter) cell(b *Block) {
 		tag = "th"
 	}
 	attrs := []string{"class", alignClass(b)}
+	if w.editor {
+		attrs = append(attrs, "data-header-axis", strProp(b.Props, "headerAxis"))
+	}
 	for _, side := range []string{"colspan", "rowspan"} {
 		if n := intProp(b.Props, side, 1); n > 1 {
 			attrs = append(attrs, side, strconv.Itoa(n))

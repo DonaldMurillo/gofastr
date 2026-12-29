@@ -4,19 +4,25 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
-type parser struct {
-	lines       []string
-	pos         int
-	depth       int
+type parseState struct {
 	headingIDs  map[string]int
 	headingUsed map[string]bool
-	closeLine   int
-	closeClean  bool
-	closeKnown  bool
+	limited     bool
+}
+
+type parser struct {
+	*parseState
+	lines      []string
+	pos        int
+	depth      int
+	closeLine  int
+	closeClean bool
+	closeKnown bool
 }
 
 func (p *parser) eof() bool    { return p.pos >= len(p.lines) }
@@ -40,7 +46,7 @@ func (p *parser) atComment() bool {
 
 func (p *parser) commentEnd() int {
 	t := p.line()
-	if indent := len(t) - len(strings.TrimLeft(t, " ")); indent > 3 {
+	if strings.HasPrefix(t, "    ") {
 		return -1
 	}
 	if !strings.HasPrefix(strings.TrimLeft(t, " "), "<!--") {
@@ -267,13 +273,20 @@ func renderBlockquote(p *parser, sb *strings.Builder) {
 		p.advance()
 	}
 	sb.WriteString("<blockquote>\n")
-	joined := strings.Join(inner, "\n")
 	if p.depth+1 >= maxBlockquoteDepth {
+		ip := parser{lines: inner}
+		for !ip.eof() {
+			if ip.atBlockStart() {
+				p.limited = true
+				break
+			}
+			ip.advance()
+		}
 		sb.WriteString("<p>")
-		sb.WriteString(renderInline(joined))
+		sb.WriteString(renderInline(strings.Join(inner, "\n")))
 		sb.WriteString("</p>\n")
 	} else {
-		sub, _ := renderBodyDepth(joined, p.depth+1, p.headingIDs, p.headingUsed)
+		sub, _ := renderBodyDepth(inner, p.depth+1, p.parseState)
 		sb.WriteString(string(sub))
 	}
 	sb.WriteString("</blockquote>\n")
@@ -312,7 +325,8 @@ func renderList(p *parser, sb *strings.Builder, ordered bool) {
 
 func (p *parser) nextText() int {
 	j := p.pos
-	for j < len(p.lines) && strings.TrimSpace(p.lines[j]) == "" {
+	// Start at the text end so nested lists do not rescan every indent.
+	for j < len(p.lines) && strings.TrimRightFunc(p.lines[j], unicode.IsSpace) == "" {
 		j++
 	}
 	return j
@@ -324,13 +338,18 @@ func (p *parser) itemLines(first string, need, width int) []string {
 	fence.read(first)
 	for {
 		j := p.nextText()
-		if j == len(p.lines) || leadingSpaces(p.lines[j]) < need {
+		if j == len(p.lines) {
+			return item
+		}
+		line := p.lines[j]
+		indent := leadingSpaces(line[:min(len(line), max(need, width))])
+		if indent < need {
 			return item
 		}
 		for ; p.pos < j; p.advance() {
 			item = append(item, "")
 		}
-		line := stripIndent(p.line(), width)
+		line = line[min(indent, width):]
 		if end := p.commentEnd(); end >= 0 && !fence.holds(leadingSpaces(line)) {
 			if fence.open {
 				fence.read(line)
@@ -351,6 +370,9 @@ func writeListItem(p *parser, sb *strings.Builder, item []string) {
 		ip.advance()
 	}
 	if ip.eof() || p.depth+1 >= maxBlockquoteDepth {
+		if !ip.eof() {
+			p.limited = true
+		}
 		sb.WriteString(renderInline(strings.Join(item, "\n")))
 		return
 	}
@@ -358,19 +380,12 @@ func writeListItem(p *parser, sb *strings.Builder, item []string) {
 		sb.WriteString(renderInline(strings.Join(item[:ip.pos], "\n")))
 		sb.WriteByte('\n')
 	}
-	sub, _ := renderBodyDepth(strings.Join(item[ip.pos:], "\n"), p.depth+1, p.headingIDs, p.headingUsed)
+	sub, _ := renderBodyDepth(item[ip.pos:], p.depth+1, p.parseState)
 	sb.WriteString(string(sub))
 }
 
 func leadingSpaces(line string) int {
 	return len(line) - len(strings.TrimLeft(line, " "))
-}
-
-func stripIndent(line string, n int) string {
-	if lead := leadingSpaces(line); lead < n {
-		n = lead
-	}
-	return line[n:]
 }
 
 func listStart(line string) (int, bool) {
