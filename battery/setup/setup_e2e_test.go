@@ -1176,7 +1176,7 @@ func TestCrossSiteArrivalIsNoTokenOracle(t *testing.T) {
 	r := buildTestRunner(t, false, &done)
 	h := r.Handler(func() {}, nil, nil)
 	good := crossSiteGet(h, "/setup?token="+r.token)
-	bad := crossSiteGet(h, "/setup?token="+strings.Repeat("0", len(r.token)))
+	bad := crossSiteGet(h, "/setup?token="+strings.Repeat("0", len(r.token))) // not-a-secret: test fixture
 	if good.Code != bad.Code {
 		t.Fatalf("good=%d bad=%d: hop tells them apart", good.Code, bad.Code)
 	}
@@ -1253,7 +1253,7 @@ func TestCrossSiteSubresourceDoesNotSpendToken(t *testing.T) {
 	if w := crossSiteGet(h, "/%5C%5Cevil.example/x?token="+r.token); w.Code != http.StatusForbidden {
 		t.Errorf("unsafe path: status=%d, want 403", w.Code)
 	}
-	tokenStillGood(t, h, "/setup?token="+r.token, "unsafe path")
+	tokenStillGood(t, h, "/setup?token="+r.token, "unsafe path") // not-a-secret: test fixture
 }
 
 func TestHopUnderLocalePrefixReloadsSamePath(t *testing.T) {

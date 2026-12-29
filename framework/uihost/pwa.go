@@ -137,6 +137,7 @@ func (ds *UIHost) resolvedPWA() PWAConfig {
 var pwaSensitivePaths = []string{
 	"/__gofastr/sse",
 	"/__gofastr/session",
+	"/__gofastr/visitor",
 	"/__gofastr/action",
 	"/__gofastr/widgets",
 	"/__gofastr/widget",

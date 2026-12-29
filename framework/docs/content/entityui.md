@@ -116,7 +116,7 @@ Pass `entityui.Extensions` to `App.EntityUI` to customize behavior without forki
 - **Custom columns and cells** for computed or formatted values
 - **Custom tabs** on record pages
 - **Named views (`Where`)** and **custom record/bulk actions** with role/permission gates
-- **Custom field widgets** and **inline editors**
+- **Custom field widgets** and **inline editors**; for an article written in Tiptap, Lexical or another editor, see [Rich content](content.md)
 - **`FilesURL`**, the path of your download route (`"/files/"`), so `Image` and `File` values draw as previews and links; see [Uploads](uploads.md#quickstart)
 
 ## Common mistakes

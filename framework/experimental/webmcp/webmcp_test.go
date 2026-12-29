@@ -711,7 +711,7 @@ func TestObserverEventsNeverCarryInputs(t *testing.T) {
 	h, rt := New(WithObserver(log.observe)), router.New()
 	must(t, h.Handle(rt, Tool{Name: "echo", Description: "Echoes.", Method: http.MethodGet, Path: "/api/echo"}, okHandler()))
 	mustMount(t, h, rt, nil)
-	serve(rt, http.MethodGet, "/api/echo?token="+secret, "", map[string]string{MarkerHeader: "1"})
+	serve(rt, http.MethodGet, "/api/echo?token="+secret, "", map[string]string{MarkerHeader: "1"}) // not-a-secret: test fixture
 	events := log.byPhase(PhaseInvoke)
 	check(t, len(events) == 1 && events[0].Path == "/api/echo", "events=%+v", events)
 	s := fmt.Sprint(log.events)

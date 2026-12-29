@@ -522,7 +522,7 @@ func TestConfirmPageSpeaksLocale(t *testing.T) {
 	cat.Set("ar", "auth.confirm_submit", i18n.Message{Text: "تسجيل الدخول"})
 	h := i18n.Middleware(i18n.NewTranslator(cat, "en"))(r)
 	tok := mintMagicToken(t, plugin.tokenStore, "a<b>@example.com", time.Hour)
-	body := serveReq(h, http.MethodGet, "/auth/magic-link/verify?token="+tok, nil, withReqHeader("Accept-Language", "ar-EG")).Body.String()
+	body := serveReq(h, http.MethodGet, "/auth/magic-link/verify?token="+tok, nil, withReqHeader("Accept-Language", "ar-EG")).Body.String() // not-a-secret: test fixture
 	for _, want := range []string{
 		`<html lang="ar" dir="rtl">`,
 		"<title>تأكيد تسجيل الدخول</title>",
@@ -579,7 +579,7 @@ var csrfInputRe = regexp.MustCompile(`name="_csrf"\s+value="([^"]*)"`)
 func TestVerifyRejectsCrossSiteTextPlain(t *testing.T) {
 	r, plugin := magicLinkCSRFRouter(t)
 	tok := mintMagicToken(t, plugin.tokenStore, "attacker@evil.example", time.Hour)
-	rec := serveReq(r, http.MethodPost, "/auth/magic-link/verify?token="+tok, strings.NewReader(""),
+	rec := serveReq(r, http.MethodPost, "/auth/magic-link/verify?token="+tok, strings.NewReader(""), // not-a-secret: test fixture
 		withContentType("text/plain;charset=UTF-8"), withOrigin("https://evil.example"),
 		withReqHeader("Sec-Fetch-Site", "cross-site"), withReqHeader("Sec-Fetch-Mode", "navigate"))
 	if got := mintedSession(rec); got != "" {
@@ -609,7 +609,7 @@ func TestVerifyAcceptsSameOriginBodylessQueryToken(t *testing.T) {
 	}
 
 	tok2 := mintMagicToken(t, plugin.tokenStore, "alice@example.com", time.Hour)
-	rec = serveReq(r, http.MethodPost, "/auth/magic-link/verify?token="+tok2, strings.NewReader("x"),
+	rec = serveReq(r, http.MethodPost, "/auth/magic-link/verify?token="+tok2, strings.NewReader("x"), // not-a-secret: test fixture
 		withReqHeader("Sec-Fetch-Site", "same-origin"))
 	wantCode(t, rec, http.StatusUnsupportedMediaType)
 }

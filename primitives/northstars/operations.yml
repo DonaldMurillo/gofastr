@@ -19,6 +19,7 @@ covers:
   - outbox
   - queue
   - cache
+  - cdn
   - notify
   - email
   - service

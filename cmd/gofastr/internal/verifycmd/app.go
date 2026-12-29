@@ -221,7 +221,7 @@ func startPreview(root, pkg string) (string, func(), error) {
 		"GOFASTR_ISOLATION=off",
 		"GOFASTR_VERIFY_CHILD=1",
 		"APP_BASE_URL=" + os.Getenv("APP_BASE_URL"),
-		"ADMIN_SEED_PASSWORD=" + rand.Text(),
+		"ADMIN_SEED_PASSWORD=" + rand.Text(), // not-a-secret: random for each preview
 		"PORT=127.0.0.1:0",
 		"GOFASTR_RUNS=on",
 	}

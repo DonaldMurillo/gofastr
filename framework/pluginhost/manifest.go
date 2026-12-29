@@ -20,6 +20,11 @@ type Manifest struct {
 	// Entry is the frame document's same-origin absolute path. Required.
 	Entry string `json:"entry"`
 
+	// Cached is set when Entry names the bytes it serves, by a hash in the
+	// path. The broker then loads it as it is, so the browser can keep it;
+	// otherwise it adds a query that differs every time.
+	Cached bool `json:"cached,omitempty"`
+
 	// ScriptHash is an optional bundle hash, not enforced.
 	ScriptHash string `json:"scriptHash,omitempty"`
 

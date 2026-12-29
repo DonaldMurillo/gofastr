@@ -262,9 +262,8 @@ count := cart.Int("count", 0)`, "signal-store"),
 }
 
 func frameworkHub() *TeachHubScreen {
-	comp := goConcept("Components", "A PageHeader has the title and the main action.",
+	comp := goConcept("Components", "PageHeader holds the title and main action.",
 		"screen.go", `ui.PageHeader(ui.PageHeaderConfig{
-    Eyebrow: "Settings",
     Title:   "Workspace settings",
     Actions: ui.Button(ui.ButtonConfig{Label: "Save", Variant: ui.ButtonPrimary}),
 })`, "")
@@ -277,9 +276,8 @@ func frameworkHub() *TeachHubScreen {
 			comp,
 			goConcept("Theming", "Primary colors every component, light and dark.",
 				"theme.go", `t := theme.Default(theme.Overrides{
-    Primary:  "oklch(0.82 0.155 78)",
-    Dark:     &theme.Overrides{Primary: "oklch(0.82 0.155 78)"},
-    RadiusMd: 6,
+    Primary: "oklch(0.82 0.155 78)",
+    Dark:    &theme.Overrides{Primary: "oklch(0.82 0.155 78)"},
 })
 site.WithTheme(t)`, "theming"),
 			goConcept("Auth", "SessionMiddleware identifies the user.",
@@ -304,17 +302,15 @@ app.Use(auth.SessionMiddleware(authMgr))`, "auth"),
         },
     },
 })`, "access-control"),
-			goConcept("Migrations", "Auto-migrate in dev; run ordered migrations in prod.",
+			goConcept("Migrations", "Auto-migrate in dev, ordered files in prod.",
 				"main.go", `if err := framework.AutoMigrate(db, app.Registry); err != nil {
     log.Fatal(err)
 }`, "migrations"),
-			goConcept("Entities", "One declaration makes the table, REST routes, validation, OpenAPI and MCP tools.",
+			goConcept("Entities", "One declaration makes the table, routes, validation, OpenAPI and MCP tools.",
 				"main.go", `app.Entity("posts", framework.EntityConfig{
     Exposure: &framework.ExposureConfig{Public: true},
     Fields: []schema.Field{
         {Name: "title", Type: schema.String, Required: true},
-        {Name: "status", Type: schema.Enum,
-            Values: []string{"draft", "published"}, Default: "draft"},
     },
 })`, "entity-declarations"),
 		},

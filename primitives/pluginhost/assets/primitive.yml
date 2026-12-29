@@ -6,6 +6,11 @@ code:
 docs:
   - framework/docs/content/plugin-platform.md
 invariants:
+  - id: inline-script-runs-by-its-hash
+    rule: A framed document runs an inline script only when WithInlineScript named its exact bytes for that one response, and an entry registered as cached loads without a cache buster, so the browser fetches it once.
+    enforced_by:
+      - test: framework/pluginhost.TestInlineScriptRunsByItsHashAlone
+      - test: framework/pluginhost.TestCachedFrameIsFetchedOnce
   - id: framed-csp-shape
     rule: A framed asset's CSP is sandbox allow-scripts, default, script, style, img, font, frame-ancestors and base-uri keyed to the request origin, connect-src 'none' and form-action 'none'.
     enforced_by:
