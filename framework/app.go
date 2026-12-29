@@ -203,6 +203,7 @@ type App struct {
 	crudMounts       map[*entity.Entity]crudMount
 	grouped          map[*entity.Entity]bool
 	trustedProxies   clientip.Proxies
+	ownerExtractor   *owner.Extractor
 
 	migrationRoutines []migrate.Routine
 	migrationViews    []migrate.View
@@ -657,6 +658,14 @@ func WithFanout(f fanout.Fanout) AppOption {
 // WithGrantStore registers the RBAC GrantStore; with WithFanout a Grant or Revoke makes every replica
 // re-read that role from the DB. Run EnsureSchema and LoadInto on it before Start.
 func WithGrantStore(gs *access.GrantStore) AppOption { return func(a *App) { a.access = gs } }
+
+// WithOwnerExtractor overrides row ownership on this app's router. A nil fn disables lookup.
+func WithOwnerExtractor(fn owner.Extractor) AppOption {
+	return func(a *App) { a.ownerExtractor = &fn }
+}
+
+// HasOwnerExtractorOverride reports whether WithOwnerExtractor was set, even to nil.
+func (a *App) HasOwnerExtractorOverride() bool { return a.ownerExtractor != nil }
 
 // WithoutDefaultMiddleware skips DefaultMiddleware, leaving the chain to Use.
 func WithoutDefaultMiddleware() AppOption { return func(a *App) { a.noDefaults = true } }
@@ -1495,6 +1504,14 @@ func (a *App) stampTrustedProxies(next http.Handler) http.Handler {
 }
 
 func (a *App) installMiddleware() {
+	if a.ownerExtractor != nil {
+		fn := *a.ownerExtractor
+		a.router.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				next.ServeHTTP(w, r.WithContext(owner.WithExtractor(r.Context(), fn)))
+			})
+		})
+	}
 	if !a.trustedProxies.Empty() {
 		a.router.Use(a.stampTrustedProxies)
 	}

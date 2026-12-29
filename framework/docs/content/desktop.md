@@ -63,7 +63,7 @@ Any local process can discover a loopback port, so every request must carry a cr
 3. The handler sets the `__gofastr_desktop_<session value>` cookie (`HttpOnly`, `SameSite=Strict`, session lifetime) and redirects to `/`. Using a unique cookie name per running instance prevents two WebView2 instances sharing loopback cookies from overwriting each other. With `RememberWindows`, it redirects to the main window's last path instead.
 4. An app-wide gate middleware armed by `Run` requires both the pinned `Host` header (blocking DNS rebinding from browser tabs) and that session cookie on every route, including pages and `/__gofastr/sse`.
 
-When `battery/auth` is not imported, `battery/desktop` installs the local owner identity from `localapp` (`["admin"]`) on authenticated window requests so `Scope.OwnerField` works seamlessly for single-user desktop apps.
+For a single-user app, `battery/desktop` adds the `localapp` owner with the `admin` role to authenticated window requests. It skips that fallback if another owner extractor is installed, including by importing `battery/auth` or setting [`framework.WithOwnerExtractor`](auth.md#use-an-existing-login-for-row-ownership).
 
 ### Local callers with no window: `OpenPrefixes`
 

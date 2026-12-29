@@ -1,5 +1,5 @@
 primitive: crud.scope.owner
-summary: The one seam for who owns a row - the process-wide owner Extractor an auth battery installs, and the server-side cross-owner bypass.
+summary: The one seam for who owns a row - the request extractor, its process default, and the server-side cross-owner bypass.
 code:
   - framework/owner/
   - framework/internal/ownertest/
@@ -14,6 +14,14 @@ invariants:
       - test: framework/owner.TestSetNilClearsSilently
       - test: framework/owner.TestRegisterAndGet
       - test: framework/owner.TestOwnerGetRejectsBlankOrNil
+  - id: local-extractor-is-authoritative
+    rule: WithExtractor applies to the current context user even after a principal refresh, never falls back to the process extractor on refusal or nil, and WithOwnerExtractor confines that choice to one app's router and suppresses the local host user.
+    enforced_by:
+      - test: framework/owner.TestContextExtractorNeverFallsBack
+      - test: framework/owner.TestContextExtractorFollowsPrincipal
+      - test: framework.TestOwnerExtractorIsAppLocal
+      - test: battery/desktop.TestAppOwnerOverrideSkipsLocalUser
+      - test: battery/service.TestAppOwnerOverrideSkipsLocalUser
   - id: replace-warns-last-wins
     rule: SetExtractor warns once when it replaces an installed extractor, not on the first install or a clear, and the last call wins.
     enforced_by:
