@@ -2677,8 +2677,26 @@ func sweepValidRule(id string) Rule {
 	}
 }
 
+func TestSEOPageDeferralMatchesBrowserPath(t *testing.T) {
+	dir := t.TempDir()
+	writeTemp(t, dir, "gofastr.settings.yml", `contracts:
+  defer:
+    - rule: seo/missing-description
+      route: /café
+      reason: Later
+    - rule: GOFASTR2101
+      route: /café/a%2Fb
+      reason: Later
+`)
+	cfg, err := LoadConfig(dir, "")
+	if err != nil || cfg.Deferrals[0].Target != "/caf%C3%A9" || cfg.Deferrals[1].Target != "/caf%C3%A9/a%2Fb" {
+		t.Fatalf("page targets: %+v %v", cfg, err)
+	}
+}
+
 func TestDeferralSettingsRejectUnsafeEntries(t *testing.T) {
 	for _, body := range []string{
+		"  defer:\n    - rule: GOFASTR2101\n      route: /café\n      reason: later\n    - rule: GOFASTR2101\n      route: /caf%C3%A9\n      reason: duplicate",
 		"  defer: true",
 		"  defer:\n    - rule: GOFASTR1902\n      route: POST /orders\n      reason: later",
 		"  defer:\n    - rule: GOFASTR1101\n      route: GET /*\n      reason: later",

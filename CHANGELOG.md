@@ -64,6 +64,9 @@ few lines, and link the PR or the docs page for the rest.
   and entity coverage in a manifest and unguarded mutations fail by default.
   Run `gofastr verify` before building a screen app. Production builds
   block unresolved entries in `contracts.defer` even with `--no-contracts`.
+  For nested apps, pass the same `--pkg ./cmd/server` to verify and build
+  from the project root. `--pkg` requires a main package directory or import
+  path. Individual Go files cannot establish which app was audited.
 
 - **Every package holds a coverage floor.** `scripts/coverage-floors.sh`
   reads `scripts/coverage-floors.txt`: 487 rows, each half a point under

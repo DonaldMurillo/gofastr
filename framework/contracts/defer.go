@@ -237,6 +237,13 @@ func parseDeferral(path string, item *coreyaml.Node) (Deferral, error) {
 	if err := checkTarget(at, id, selector, target); err != nil {
 		return Deferral{}, err
 	}
+	if rule, ok := LookupRule(id); ok && rule.Capability == CapSEO {
+		path, err := SEOPagePath(target)
+		if err != nil {
+			return Deferral{}, fmt.Errorf("%s: invalid page path: %w", at, err)
+		}
+		target = path
+	}
 	return Deferral{RuleID: id, Selector: selector, Target: target, Reason: fields["reason"], Line: item.Line}, nil
 }
 
