@@ -93,7 +93,7 @@ For TypeScript, JavaScript, Python and Rust, two more entries cap the lines that
       - max_source_test_comment_lines: 45
 ```
 
-On a primitive they count the files under its `code`, so one folder can reach zero while the others catch up. On a north star they count the files below `owned_source`. A comment that a tool reads does not count: `eslint-disable`, `@ts-expect-error`, `# type: ignore`, a coverage or bundler hint, a shebang, and anything that starts with a `directive_prefixes` entry. Neither does a file whose leading comment says it is generated and not to be edited.
+The first counts files that are no tests and the second counts test files. On a primitive they count the files its `code` matches, and the files an invariant's `applies` adds, so one folder can reach zero while the others catch up. On a north star they count the files below `owned_source`. A comment that a tool reads does not count: `eslint-disable`, `@ts-expect-error`, `# type: ignore`, a coverage or bundler hint, a shebang, and anything that starts with a `directive_prefixes` entry. Neither does a file whose leading comment says it is generated and not to be edited. Text between two JSX tags that holds `//` or `/*` counts as a comment, so write it as an expression: `{'https://example.test'}`.
 
 ### What runs automatically
 
