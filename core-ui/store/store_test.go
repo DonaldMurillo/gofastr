@@ -479,6 +479,7 @@ func TestValueStringMatchesJSNumber(t *testing.T) {
 		{math.Copysign(0, -1), "0"}, {math.Float32frombits(1 << 31), "0"}, {0.0, "0"},
 		{int64(42), "42"}, {int64(1<<53 + 1), "9007199254740992"}, {1<<53 + 1, "9007199254740992"}, {math.NaN(), "NaN"},
 		{json.Number("1e400"), "Infinity"}, {json.Number("-1e400"), "-Infinity"}, {json.Number("0.0"), "0"}, {make(chan int), ""},
+		{math.Inf(1), "Infinity"}, {math.Inf(-1), "-Infinity"}, {float32(math.Inf(1)), "Infinity"}, {float32(math.Inf(-1)), "-Infinity"}, {float32(math.NaN()), "NaN"},
 	})
 }
 
