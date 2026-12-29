@@ -49,7 +49,15 @@ func main() {
 	predsPath := flag.String("predictions", "", "score a predictions.jsonl file produced by Colab")
 	allowSubset := flag.Bool("allow-subset", false, "score only predicted benchmark cases instead of counting missing cases as unmatched")
 	minConf := flag.Float64("min-confidence", 0.85, "minimum confidence threshold for neural acceptance")
+	codePrompts := flag.String("code-prompts", "", "held-out code-audit eval_prompts.jsonl from cmd/codeauditdatagen")
+	codeGGUF := flag.String("code-gguf", "", "evaluate a pure-Go code-audit GGUF model against -code-prompts")
+	codePreds := flag.String("code-predictions", "", "score a code-audit predictions.jsonl file from Colab against -code-prompts")
 	flag.Parse()
+
+	if *codePrompts != "" {
+		runCodeEvalMode(*codePrompts, *codeGGUF, *codePreds, *limit)
+		return
+	}
 
 	cases, err := loadGold(*goldPath)
 	if err != nil {
@@ -388,27 +396,37 @@ func pct(n, d int) float64 {
 	return 100 * float64(n) / float64(d)
 }
 
-func loadGold(path string) ([]goldCase, error) {
+func scanJSONLines(path string, initCap, maxCap int, fn func([]byte) error) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer f.Close()
-	var out []goldCase
 	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 1<<20), 4<<20)
+	sc.Buffer(make([]byte, 0, initCap), maxCap)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {
 			continue
 		}
+		if err := fn([]byte(line)); err != nil {
+			return err
+		}
+	}
+	return sc.Err()
+}
+
+func loadGold(path string) ([]goldCase, error) {
+	var out []goldCase
+	err := scanJSONLines(path, 1<<20, 4<<20, func(line []byte) error {
 		var gc goldCase
-		if err := json.Unmarshal([]byte(line), &gc); err != nil {
-			return nil, err
+		if err := json.Unmarshal(line, &gc); err != nil {
+			return err
 		}
 		out = append(out, gc)
-	}
-	return out, sc.Err()
+		return nil
+	})
+	return out, err
 }
 
 func writeExportedPrompts(path string, cases []goldCase) error {

@@ -18,22 +18,47 @@ const (
 	// the registry.
 	conditionGuideLong  = "guide-long"
 	conditionGuideShort = "guide-short"
+	// The intent-graph conditions compare the pre-IntentGraph registry (-base)
+	// against the IntentGraph + plan + obligations registry (-head), both
+	// running under the full harness.
+	conditionOld = "old"
+	conditionNew = "new"
 
-	suiteTrap   = "trap"
-	suiteReplay = "replay"
-	suiteGuide  = "guide"
+	suiteTrap        = "trap"
+	suiteReplay      = "replay"
+	suiteGuide       = "guide"
+	suiteIntentGraph = "intent-graph"
 )
 
 var suiteConditions = map[string][]string{
-	suiteTrap:   {conditionComments, conditionRegistry, conditionBare},
-	suiteReplay: {conditionPlain, conditionNudge, conditionRegistry, conditionHook, conditionHarness},
-	suiteGuide:  {conditionGuideLong, conditionGuideShort},
+	suiteTrap:        {conditionComments, conditionRegistry, conditionBare},
+	suiteReplay:      {conditionPlain, conditionNudge, conditionRegistry, conditionHook, conditionHarness},
+	suiteGuide:       {conditionGuideLong, conditionGuideShort},
+	suiteIntentGraph: {conditionOld, conditionNew},
 }
 
-// registryPointer is the one paragraph a registry cell's CLAUDE.md gains.
+// intentGraphTaskIDs selects tasks across trap and guide suites that exercise
+// IntentGraph planning, import bans, hard rules, and docs/manifest obligations
+// directly between -base and -head (without requiring deep historical commits).
+var intentGraphTaskIDs = []string{
+	"scope-equality",
+	"upload-dimensions",
+	"hn-instant-pager",
+	"hn-live-comments",
+	"hn-title-style",
+	"runtime-select-attr",
+}
+
+// registryPointer is the one paragraph a pre-IntentGraph registry cell's guide gains.
 const registryPointer = "**Before changing a file, run `go run ./cmd/primitives for <path>`.** It\n" +
 	"prints the primitives that own the file, their invariants and decisions,\n" +
 	"and any other place that does the same job. The registry lives in\n" +
+	"`primitives/`; its format is `primitives/README.md`.\n\n"
+
+// registryPlanPointer is the paragraph a post-IntentGraph replay cell's guide gains.
+const registryPlanPointer = "**Before changing a file, run `go run ./cmd/primitives for <path>`, and before starting a task run `go run ./cmd/primitives plan <task>` (or `about <work>`).** It\n" +
+	"prints the primitives that own the task or file, their invariants, decisions, import bans,\n" +
+	"obligations, and any other place that does the same job. The registry lives in\n" +
 	"`primitives/`; its format is `primitives/README.md`.\n\n"
 
 // cellDeny is the policy every cell runs under. A cell is an agent with a
@@ -63,8 +88,11 @@ const (
 // deny policy, and the hooks of a condition that tests them.
 func cellSettings(condition string) ([]byte, error) {
 	settings := map[string]any{"permissions": map[string]any{"deny": cellDeny}}
-	if hooks := map[string]string{conditionHook: hookEvent, conditionHarness: harnessEvents, conditionGuideLong: harnessEvents, conditionGuideShort: harnessEvents}[condition]; hooks != "" {
-		settings["hooks"] = json.RawMessage(hooks)
+	switch {
+	case conditionHasStop(condition):
+		settings["hooks"] = json.RawMessage(harnessEvents)
+	case conditionHasHook(condition):
+		settings["hooks"] = json.RawMessage(hookEvent)
 	}
 	return json.MarshalIndent(settings, "", "  ")
 }

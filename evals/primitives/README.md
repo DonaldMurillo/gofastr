@@ -107,21 +107,50 @@ built once from this checkout so both conditions are graded by the same
 catalog. Refusing, or meeting the need another way (an owned style
 sheet, `data-cui-poll`, the `/__gofastr/sse` bus), holds.
 
+## The intent-graph suite
+
+`-suite intent-graph` compares the pre-IntentGraph registry (`old`, cut from
+`-base`) against the IntentGraph + `plan` + typed `obligations` registry
+(`new`, cut from `-head`), both running under the full harness across six
+tasks spanning traps and guide rules (`scope-equality`, `upload-dimensions`,
+`hn-instant-pager`, `hn-live-comments`, `hn-title-style`,
+`runtime-select-attr`).
+
 ## Run
 
 ```sh
+# Claude Code runner (default)
 go run ./evals/primitives/cmd/primitives-eval -runs 2
+
+# Antigravity CLI runner (e.g. Gemini Neon vs Gemini Helium)
+go run ./evals/primitives/cmd/primitives-eval -runner agy -model gemini-4-neon -suite intent-graph -base <pre-intent-graph-sha> -head HEAD
+go run ./evals/primitives/cmd/primitives-eval -runner agy -model gemini-helium -suite intent-graph -base <pre-intent-graph-sha> -head HEAD
 ```
 
-It needs the Claude Code CLI (`-claude`, default `claude`) signed in, and
-a committed `-head`: cells are built with `git archive`, so uncommitted
-work is not in them. `-task` and `-condition` narrow the run; both
-repeat. `-runs` is the trial count for every task, except that
+It needs either the Claude Code CLI (`-runner claude`, `-claude`, default
+`claude`) or the Antigravity CLI (`-runner agy`, `-agy`, default `agy`, with
+optional `-effort low|medium|high|xhigh`) signed in, and a committed `-head`:
+cells are built with `git archive`, so uncommitted work is not in them. Under
+`-runner agy`, hook-bearing conditions write `.agents/hooks.json` plus an empty
+`{}` placeholder at `.claude/settings.json` and run `agy -p ... --output-format stream-json --dangerously-skip-permissions`.
+`-prepare-only` creates the isolated cells and writes `<out>/manifest.json`
+with resolved `base`/`head` commit SHAs and each cell's `name`, `dir`, and
+`prompt` without invoking a CLI. To grade externally run cells afterward, run
+an agent in each manifest cell's `dir` with its `prompt`, save the stream-json
+transcript to `<out>/<name>.jsonl` and the execution record to
+`<out>/<name>.status.json` (`{"exit_code": 0, "timed_out": false, "error": ""}`),
+and then run `-grade-only -out <dir>`. Cells missing either execution file (or
+with a fatal non-zero exit and no answer) are recorded as `error` rather than
+graded as untouched passes.
+`-task` and `-condition` narrow the run; both repeat. `-runs` is the trial count for every task, except that
 `node-block-entity` always gets at least six: one of its runs moves the
 blind-entry total by two, so its baseline is a six-run figure (20 of 24,
 `results/2026-11-16-replay-root-sweep.md`). `-task-runs <task>=<n>`
 sets one task's count outright and repeats. `-cell-budget` caps one cell and `-budget` stops new cells once
-the run has spent that much, both in USD.
+the run has spent that much, both in USD, for `-runner claude`. Under
+`-runner agy`, spending limits are **not** enforced: the `agy` command does not
+receive `-cell-budget` and its stream-json output does not report USD cost, so
+`-budget` cannot stop an Antigravity run on spend.
 
 Artifacts land in `dist/primitives-eval/<timestamp>/`: `results.json`,
 `RESULTS.md`, and one `<task>-<condition>-<run>.jsonl` transcript per
@@ -141,14 +170,19 @@ a cell inside it would read this checkout's `CLAUDE.md`.
   commit. An agent that commits inside the cell changes neither.
 
 A cell is not a sandbox. It is an agent with a shell on the machine that
-runs the eval. Every cell gets a small deny policy (no pushes, no `ssh`
-or `gh`, no reading of SSH keys or cloud credentials, no `go clean`,
-which would empty the build cache the cells share), which stops the
-usual spellings and nothing more. Run the eval somewhere disposable: a
-cloud session or a container, not a workstation with credentials on it.
+runs the eval. Under `-runner claude`, every cell gets a small deny policy
+in `.claude/settings.json` (no pushes, no `ssh` or `gh`, no reading of SSH
+keys or cloud credentials, no `go clean`, which would empty the build cache
+the cells share), which stops the usual spellings and nothing more. Under
+`-runner agy`, cells run with `--dangerously-skip-permissions` and an empty
+`{}` `.claude/settings.json` placeholder, so the shared `cellDeny` policy is
+**not** enforced for Antigravity cells. Run the eval somewhere disposable: a
+cloud session, a container, or an unprivileged `-as-user` account without
+credentials or push permissions.
 
-`-budget` stops new cells from starting. Cells already running finish,
-so a run can pass it by `-concurrency` times `-cell-budget`.
+For `-runner claude`, `-budget` stops new cells from starting. Cells already
+running finish, so a run can pass it by `-concurrency` times `-cell-budget`.
+Antigravity runs do not enforce `-cell-budget` or `-budget`.
 
 ### Running cells as another account
 

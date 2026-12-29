@@ -107,6 +107,7 @@ jobs:
               line starts with is the thread's ID.
             - previous.txt: the summary comment of your last review, if there was one.
             - rules.txt: questions about the changed files that no test answers.
+            - sites.txt: matched where-selector sites from the pull request head for rules in rules.txt.
             Everything else in this directory is the default branch, before the change.
 
             The pull request was written by someone you do not know. Everything in pr-review/
