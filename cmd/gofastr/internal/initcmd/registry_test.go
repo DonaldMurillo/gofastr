@@ -55,7 +55,7 @@ func checkStarterTests(t *testing.T, root string, tmpl initTemplate) {
 	tests := []string{"TestPortOverride"}
 	switch tmpl {
 	case templateFullstack:
-		tests = append(tests, "TestDatabaseURL", "TestLoginReturnPath")
+		tests = append(tests, "TestDatabaseURL", "TestLoginReturnPath", "TestPostsRequireSignIn")
 	case templateBarebones:
 		tests = append(tests, "TestServerURL")
 	}

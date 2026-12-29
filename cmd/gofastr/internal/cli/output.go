@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
@@ -16,6 +17,19 @@ var StdoutIsTTY = func() bool {
 	}
 	return (fi.Mode() & os.ModeCharDevice) != 0
 }()
+
+// ShellWord prepares one argument for a printed POSIX shell command.
+func ShellWord(s string) string {
+	plain := s != ""
+	for i := 0; i < len(s) && plain; i++ {
+		c := s[i]
+		plain = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("_-./:@%+=,", c) >= 0
+	}
+	if plain {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
 
 func Green(msg string) string {
 	if !StdoutIsTTY {

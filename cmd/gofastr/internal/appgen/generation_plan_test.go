@@ -495,16 +495,17 @@ func TestGenerationRetiredFilesRemovedOnlyWithForce(t *testing.T) {
 }
 
 func TestGenerationDevCommandMatchesOutputDirectory(t *testing.T) {
-	for _, output := range []string{"", ".", "generated/app"} {
+	for output, word := range map[string]string{"": "", ".": "", "generated/app": "generated/app", "my app;echo surprise": "'my app;echo surprise'"} {
 		t.Run("output="+output, func(t *testing.T) {
 			_, spec := clitest.AddSetup(t, addTestAppSpec("example.com/addtest"))
 			out := generationRun(t, GenerateOptions{Spec: spec, outputDir: output, outputSet: true})
 			want := "gofastr dev"
-			if output == "generated/app" {
-				want += " --dir generated/app"
+			if word != "" {
+				want += " --dir " + word
+				assertContains(t, out, "gofastr verify --root "+word+" ")
 			}
 			assertContains(t, out, want+" ")
-			if strings.Contains(out, "gofastr dev --dir ") != (output == "generated/app") {
+			if strings.Contains(out, "gofastr dev --dir ") != (word != "") {
 				t.Errorf("unexpected --dir advice in output: %s", out)
 			}
 		})

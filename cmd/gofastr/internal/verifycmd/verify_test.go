@@ -1139,7 +1139,7 @@ func TestDeferRejectsInvalidWithoutChangingSettings(t *testing.T) {
 func TestDeferEditAndClean(t *testing.T) {
 	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
 	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "")
-	for _, initial := range []string{"", "contracts:\n", "contracts:\n    defer: [] # keep\n", "version: 1\r\ncontracts:\r\n  # keep\r\n  strict: true\r\ncodegen:\r\n  out: hello\r\n"} {
+	for _, initial := range []string{"", "contracts:\n", "version: 1\r\ncontracts:\n  strict: true\n", "contracts:\n    defer: [] # keep\n", "version: 1\r\ncontracts:\r\n  # keep\r\n  strict: true\r\ncodegen:\r\n  out: hello\r\n"} {
 		t.Run(initial, func(t *testing.T) {
 			checkDeferEdit(t, initial)
 
@@ -1197,6 +1197,36 @@ func TestRunningAppRequiresLocalDevAndSameDirectory(t *testing.T) {
 	_ = listener.Close()
 	if got := runningApp(dir, runs); got != "" {
 		t.Fatalf("used dead listener %s", got)
+	}
+}
+
+func TestVerifyCommandRunsAppTests(t *testing.T) {
+	t.Setenv("GOWORK", "off")
+	t.Setenv("GOFASTR_VERIFY_CHILD", "")
+	dir := clitest.WriteModule(t, map[string]string{"main.go": "package main\nfunc main(){}",
+		"main_test.go": `package main
+import "testing"
+func TestFail(t *testing.T){t.Fatal("app regression")}`})
+	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", dir)
+	out, code := captureVerifyBoth(t, []string{"--root", dir})
+	if code != 1 || !strings.Contains(out, "app regression") {
+		t.Fatalf("verify exit %d: %s", code, out)
+	}
+	if out, code := captureVerifyBoth(t, []string{"--root", dir, "security"}); code != 0 || strings.Contains(out, "app regression") {
+		t.Fatalf("filtered verify exit %d: %s", code, out)
+	}
+}
+
+func TestPreviewRejectsSymlinkedAssets(t *testing.T) {
+	root, dir := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "static"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(root, filepath.Join(root, "static", "data")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := copyPreviewAssets(dir, root); err == nil {
+		t.Fatal("copied symlink into verification preview")
 	}
 }
 

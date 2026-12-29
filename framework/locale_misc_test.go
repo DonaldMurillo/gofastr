@@ -806,7 +806,6 @@ func TestServingProcessRecordsWhenEnvIsSet(t *testing.T) {
 	app := NewApp(WithConfig(AppConfig{Name: "serving-cov"}))
 	app.Entity("orders", EntityConfig{Fields: []schema.Field{{Name: "total", Type: schema.String}}})
 	app.Router().Get("/orders/{id}", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
-	app.enableSemanticCoverageFromEnv()
 	wantStatus(t, serveReq(t, app.Router(), http.MethodGet, "/orders/42", nil), http.StatusOK)
 	exercisePolicyHookEvent(t)
 	m, err := semcov.Read(dir)
@@ -816,6 +815,20 @@ func TestServingProcessRecordsWhenEnvIsSet(t *testing.T) {
 	checkTruef(t, m.CoveredHook("orders", "beforecreate"), "hooks: %v", m.Hooks)
 	checkTruef(t, m.CoveredEvent("order.placed"), "events: %v", m.Events)
 	checkTruef(t, m.CoveredEntity("orders"), "entities: %v", m.Entities)
+}
+
+func TestPreviewListenAddressIsDevOnly(t *testing.T) {
+	t.Setenv("GOFASTR_DEV", "1")
+	t.Setenv("GOFASTR_ISOLATION", "off")
+	t.Setenv("GOFASTR_VERIFY_PREVIEW", "1")
+	for env, want := range map[string]string{"development": "127.0.0.1:0", "production": ":8080"} {
+		t.Setenv("GOFASTR_ENV", env)
+		addr := ":8080"
+		must(t, NewApp().resolveListenAddr(&addr))
+		if addr != want {
+			t.Errorf("%s listen address = %q, want %q", env, addr, want)
+		}
+	}
 }
 
 func TestServingProcessSurvivesAnUnwritableManifest(t *testing.T) {

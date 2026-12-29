@@ -258,6 +258,7 @@ func narrowedShell(r *Report) *Report {
 // as [Report.RestrictTo] does. A nil set keeps every diagnostic.
 func (r *Report) OnlyFiles(files map[string]bool) *Report {
 	out := narrowedShell(r)
+	out.Deferred = slices.Clone(r.Deferred)
 	for _, d := range r.Diagnostics {
 		if files == nil || (d.File != "" && files[d.File]) {
 			out.Diagnostics = append(out.Diagnostics, d)

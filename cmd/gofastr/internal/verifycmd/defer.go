@@ -2,7 +2,6 @@ package verifycmd
 
 import (
 	"bytes"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -31,7 +30,7 @@ Use --root <dir> to select a project. See gofastr docs contracts.`)
 		return
 	}
 	if err := runDefer(args); err != nil {
-		cli.Fail("%v", err)
+		failRun(cli.HasFlagBeforeTerminator(args, "--json"), "%v", err)
 		cli.OsExit(2)
 	}
 }
@@ -104,9 +103,9 @@ func listDeferred(root, path string, machine bool) error {
 		if r.Deferred == nil {
 			r.Deferred = []contracts.DeferredRequirement{}
 		}
-		return json.NewEncoder(os.Stdout).Encode(map[string]any{"config": cfg.Path, "pending": r.PendingDeferrals(), "deferred": r.Deferred})
+		return cli.EmitJSON(map[string]any{"config": cfg.Path, "pending": r.PendingDeferrals(), "deferred": r.Deferred})
 	}
-	fmt.Print(r.FormatDeferred())
+	cli.Print(r.FormatDeferred())
 	return nil
 }
 
@@ -148,7 +147,7 @@ func editDeferrals(root string, add *contracts.Deferral) error {
 // the item and its own scalar lines. Never reserialize unrelated YAML.
 func spliceDeferrals(doc string, section *coreyaml.Node, add *contracts.Deferral, remove map[int]bool) (string, error) {
 	newline := "\n"
-	if strings.Contains(doc, "\r\n") {
+	if strings.Contains(doc, "\r\n") && !strings.Contains(strings.ReplaceAll(doc, "\r\n", ""), "\n") {
 		newline = "\r\n"
 	}
 	lines := strings.Split(strings.TrimSuffix(doc, newline), newline)

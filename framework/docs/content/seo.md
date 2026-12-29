@@ -54,7 +54,8 @@ gofastr verify
 The command reuses a matching dev server or starts a temporary copy.
 It runs axe after measuring each page so the scan cannot inflate the
 timings. The focused `gofastr audit seo --url <origin>` command is
-available for inspecting a specific server.
+available for inspecting a specific server. It also runs axe in both color schemes
+so the shared audit keeps current accessibility results.
 
 The audit uses signed-out Chrome. It waits for the page to render and
 checks its head, HTTP response and crawl policy. Each finding identifies

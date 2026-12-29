@@ -250,6 +250,7 @@ func checkStarterCompatibility(tmpl initTemplate, tests testReferences) error {
 		{templateBarebones, "serverURL"},
 		{templateBarebones, "listenAddr"},
 		{templateFullstack, "databaseURL"},
+		{templateFullstack, "newAPI"},
 		{templateFullstack, "LoginScreen"},
 	} {
 		file := tests.usedBy[dep.helper]

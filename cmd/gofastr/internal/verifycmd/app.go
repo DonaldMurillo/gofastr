@@ -5,12 +5,14 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
@@ -20,6 +22,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/localrun"
 	"github.com/DonaldMurillo/gofastr/framework/semcov"
 	"github.com/DonaldMurillo/gofastr/internal/atomicfile"
+	"github.com/DonaldMurillo/gofastr/internal/coverageroot"
 )
 
 // An application check is intentionally scoped to one runnable directory.
@@ -48,7 +51,7 @@ func verifyApp(p *contracts.Pass, quiet bool) error {
 	if err := runAppTests(p.Root); err != nil {
 		return err
 	}
-	base := os.Getenv("GOFASTR_SEO_URL")
+	base := seoaudit.Origin()
 	if base == "" && !analyzers.HasScreens(p) {
 		return nil
 	}
@@ -71,7 +74,7 @@ func verifyApp(p *contracts.Pass, quiet bool) error {
 		defer stop()
 	}
 	info("Checking accessibility, SEO and Core Web Vitals at %s", base)
-	result, err := seoaudit.Verify(p, base)
+	result, err := seoaudit.Audit(p, base, nil)
 	if err != nil {
 		return err
 	}
@@ -91,7 +94,7 @@ func runAppTests(root string) error {
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "GOFASTR_VERIFY_CHILD=1", "GOFASTR_SEMANTIC_COVERAGE=1",
 		"GOFASTR_SEMANTIC_COVERAGE_DIR="+scratch)
-	if os.Getenv("GOFASTR_AXE_COVERAGE_DIR") == "" {
+	if coverageroot.Override(coverageroot.AxeDirEnv) == "" {
 		cmd.Env = append(cmd.Env, "GOFASTR_AXE_COVERAGE_DIR="+root)
 	}
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -150,7 +153,7 @@ func startPreview(root string) (string, func(), error) {
 	if err != nil {
 		return "", nil, err
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	var child *exec.Cmd
 	var done chan struct{}
 	stop := func() {
@@ -206,12 +209,29 @@ func buildPreview(ctx context.Context, exe, dir, root string) error {
 	if out, err := build.CombinedOutput(); err != nil {
 		return fmt.Errorf("go build: %w\n%s", err, out)
 	}
+	return copyPreviewAssets(dir, root)
+}
+
+func copyPreviewAssets(dir, root string) error {
 	for _, name := range []string{"static", "pages", "public"} {
 		src := filepath.Join(root, name)
-		if st, err := os.Lstat(src); err == nil && st.IsDir() {
-			if err := os.CopyFS(filepath.Join(dir, name), os.DirFS(src)); err != nil {
-				return err
-			}
+		st, err := os.Lstat(src)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if st.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("preview assets: refusing symlink %s", name)
+		}
+		if !st.IsDir() {
+			continue
+		}
+		// Expose only Open. Without ReadLinkFS, CopyFS rejects nested symlinks.
+		assets := struct{ fs.FS }{os.DirFS(src)}
+		if err := os.CopyFS(filepath.Join(dir, name), assets); err != nil {
+			return fmt.Errorf("copy preview assets %s: %w", name, err)
 		}
 	}
 	return nil

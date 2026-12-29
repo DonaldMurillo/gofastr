@@ -12,6 +12,7 @@ invariants:
   - id: deferred-work-blocks-production
     rule: Production builds block unresolved deferrals even with --no-contracts. The ordinary gate requires current public page evidence for screen apps.
     enforced_by:
+      - test: cmd/gofastr/internal/buildcmd.TestBuildCommandBlocksDeferredWork
       - test: cmd/gofastr/internal/buildcmd.TestBuildDeferredRequiresEvidence
       - test: cmd/gofastr/internal/buildcmd.TestBuildRequiresCurrentPublicPageAudit
   - id: gates-run-before-compile

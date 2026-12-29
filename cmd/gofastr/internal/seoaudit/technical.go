@@ -15,7 +15,6 @@ import (
 // URLs name a production host and the audit is running on localhost.
 type site struct {
 	coverageDir string
-	axe         bool
 	base        string
 	client      *http.Client
 	origin      string

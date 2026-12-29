@@ -1111,8 +1111,9 @@ func (g *appSpecGeneration) reportScaffold() {
 	verifyCmd := "gofastr verify"
 	devCmd := "gofastr dev"
 	if g.outDir != "" && g.outDir != "." {
-		verifyCmd += " " + g.outDir
-		devCmd = "gofastr dev --dir " + g.outDir
+		dir := cli.ShellWord(g.outDir)
+		verifyCmd += " --root " + dir
+		devCmd += " --dir " + dir
 	}
 	fmt.Println()
 	if modulePath, _ := project.FindEnclosingGoMod(absOrDot(".")); modulePath == "" {

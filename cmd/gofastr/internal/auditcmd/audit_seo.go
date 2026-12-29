@@ -1,11 +1,9 @@
 package auditcmd
 
 import (
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
@@ -26,13 +24,13 @@ the origin for audit, verify and build. See gofastr docs seo.`)
 	}
 	fs := flag.NewFlagSet("seo", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	base := fs.String("url", os.Getenv("GOFASTR_SEO_URL"), "HTTP(S) origin")
+	base := fs.String("url", seoaudit.Origin(), "HTTP(S) origin")
 	root := fs.String("root", ".", "project directory")
 	pages := fs.String("pages", "", "additional pages")
 	machine := fs.Bool("json", false, "JSON output")
 	fail := func(err error) {
-		if *machine {
-			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"passed": false, "error": err.Error()})
+		if cli.HasFlagBeforeTerminator(args, "--json") {
+			_ = cli.EmitJSON(map[string]any{"passed": false, "error": err.Error()})
 		} else {
 			cli.Fail("audit seo: %v", err)
 		}
@@ -88,7 +86,7 @@ func sample(value *float64, unit string) string {
 
 func printSEO(machine bool, result *contracts.SEOAudit, report *contracts.Report) error {
 	if machine {
-		if err := json.NewEncoder(os.Stdout).Encode(map[string]any{
+		if err := cli.EmitJSON(map[string]any{
 			"passed": report.Passed(), "pages": result.Pages, "unexpanded": result.Unexpanded,
 			"diagnostics": report.Diagnostics, "deferred": report.Deferred, "pending": report.PendingDeferrals(), "errors": report.Errors,
 		}); err != nil {

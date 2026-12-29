@@ -11,8 +11,8 @@ import (
 // (including recording a deferral) do not change the app source fingerprint.
 const SEOFile = ".gofastr/seo-coverage.json"
 
-// SEOAuditVersion 2 requires browser timings for each reachable page.
-const SEOAuditVersion = 2
+// SEOAuditVersion 3 requires browser timings and axe scans for reachable pages.
+const SEOAuditVersion = 3
 
 // CoreWebVitals records a single lab visit. A nil measurement means Chrome
 // provided no sample. Zero is a valid score for a stable layout.
@@ -55,6 +55,7 @@ func (p *Pass) SEOSource() string {
 			return ""
 		}
 		fmt.Fprintf(h, "%d:%s%d:", len(rel), rel, len(body))
+		h.Write(body)
 	}
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
