@@ -349,6 +349,7 @@ func TestConfigAcceptedForms(t *testing.T) {
 		{NeutralConfigFile, " \n", Options{}, true, builtin, ""},
 		{NeutralConfigFile, "# nothing yet\n", Options{}, true, builtin, ""},
 		{NeutralConfigFile, "version: \"1\"\nprimitives:\n  strict: false\n  docs_prefixes: [guides/]\n  directive_prefixes: ['/* tool:']\n", Options{}, false, "guides/", "/* tool:"},
+		{NeutralConfigFile, "version: 1\nprimitives:\n  strict: false\n", Options{}, false, builtin, ""},
 		{"custom.yml", "strict: false\n", Options{ConfigFile: "custom.yml", DocsPrefixes: []string{"manual/"}, DirectivePrefixes: []string{"//mytool:"}, ImportCheckPkg: "example.org/chk"}, false, "manual/", "//mytool:"},
 		{ConfigFile, projectSettings("strict: false"), Options{ConfigFile: ConfigFile}, false, builtin, ""},
 	} {
