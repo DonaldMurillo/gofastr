@@ -12,6 +12,11 @@ invariants:
     rule: ExecuteHooks runs a type's hooks in registration order and returns the first error without running the rest.
     enforced_by:
       - test: framework/hook.TestExecuteHooksStopsAtFirstError
+  - id: converter-runs-in-bulk-too
+    rule: RegisterConverter registers a function as a BeforeCreate and a BeforeUpdate hook, and Convert, which a bulk update calls, runs the converters alone, in order, under the same error and panic rules.
+    enforced_by:
+      - test: framework/hook.TestConverterRunsInBulkToo
+      - test: framework/contentui.TestABulkUpdateGoesThroughTheField
   - id: panic-is-a-panic-error
     rule: A panicking hook is logged via textsafe.LogRecovered and makes ExecuteHooks return a *PanicError whose Error() carries only the Go type (never the panic payload); crud treats it as a server error, never as a hook's refusal.
     enforced_by:

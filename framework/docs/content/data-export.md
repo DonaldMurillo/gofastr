@@ -30,6 +30,7 @@ therefore appears once as `id`.
 - Inserts entities in dependency order (respecting foreign-key relations) inside transactions.
 - Verifies manifest checksums and validates columns against the target entity declarations (there is no import dry-run mode — test against a scratch database first).
 - Works across database drivers (for example exporting from SQLite and importing into PostgreSQL).
+- Drops every [shared page](shared-pages.md) once the rows are saved. An error that says the rows are saved means only this step failed: call `host.BustAllPages` instead of importing again.
 
 An older archive may contain both `id` and `ID` for the same key. If the
 current registration declares only one spelling, import rejects the extra
@@ -41,6 +42,7 @@ the current version to export a fresh archive.
 `App.EraseUserData(ctx, userID, opts...)` deletes or scrubs a user's personal data across the framework in one call (pass `framework.WithEraseDryRun()` to run in a rolled-back transaction and inspect the report first):
 - Deletes rows owned by `userID` on every entity declaring `Scope.OwnerField` (including hard-purging soft-deleted rows so erased data does not linger in trash).
 - Invokes every registered battery and store eraser: auth sessions/tokens/2FA/passkeys, audit log actor references, `featureflag` SQL allowlists, `idempotency` cached responses, `search` documents tagged with `Owner`, and uploaded files.
+- Drops every [shared page](shared-pages.md), in memory and at the CDN, once the data is gone.
 - **Tenant caveat (`WithEraseTenant`):** `WithEraseTenant(tenantID)` scopes `MemberSeparator` erasers (such as allowlists), **not** entity rows — entity rows are matched by owner ID alone. Use globally unique user IDs (such as UUIDs) across tenants; if two tenants reuse the same local owner ID, erasing that ID matches rows in both.
 
 The app deletes expired erasure retry records at startup and once an hour. If you run `App.SweepErasureRetention(ctx)` from your own scheduler, cancelling `ctx` also stops the database dialect probe and its retry waits. The sweep fails closed: if the probe is cancelled or the database stays unreachable, it returns that error and deletes nothing, rather than guessing a dialect. Expired records stay until the next sweep that can reach the database.

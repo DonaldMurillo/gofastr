@@ -14,7 +14,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
-	"github.com/DonaldMurillo/gofastr/framework/internal/changesink"
 	"github.com/DonaldMurillo/gofastr/framework/internal/livehub"
 	"github.com/DonaldMurillo/gofastr/framework/live"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
@@ -26,20 +25,20 @@ type liveState struct {
 	once                 sync.Once
 	hub                  *livehub.Hub
 	handle               *live.Live
-	sink                 atomic.Pointer[changesink.Sink]
+	sink                 atomic.Pointer[livehub.Hub]
 	minWindow, maxWindow time.Duration
 	attach               sync.Once
 }
 
 type lazyLiveSink struct {
-	s *atomic.Pointer[changesink.Sink]
+	s *atomic.Pointer[livehub.Hub]
 }
 
 func (l lazyLiveSink) Active() bool { return l.s.Load() != nil }
 
 func (l lazyLiveSink) ByColumns(entity string) []string {
 	if p := l.s.Load(); p != nil {
-		return (*p).ByColumns(entity)
+		return p.ByColumns(entity)
 	}
 	return nil
 }
@@ -49,7 +48,7 @@ func (l lazyLiveSink) Changed(ctx context.Context, entity, id string, values map
 		if values == nil {
 			values = map[string]any{}
 		}
-		(*p).Changed(ctx, entity, id, values)
+		p.Changed(ctx, entity, id, values)
 	}
 }
 
@@ -81,8 +80,7 @@ func (a *App) buildLive() {
 	}
 	a.live.hub = h
 	a.live.handle = live.NewFromHub(h)
-	var s changesink.Sink = h
-	a.live.sink.Store(&s)
+	a.live.sink.Store(h)
 	if a.fanout != nil {
 		a.attachLiveFanout(h)
 	}

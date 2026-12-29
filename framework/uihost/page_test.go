@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	stdhtml "html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -24,6 +25,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core/deploy"
+	"github.com/DonaldMurillo/gofastr/core/fanout"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -1399,6 +1401,14 @@ type sharedProbe struct {
 	host   string
 	ctx    context.Context
 	child  component.Component // rendered in a boundary that contains its panic
+	head   func(ctx context.Context)
+}
+
+func (p *sharedProbe) ScreenSEO(ctx context.Context) SEO {
+	if p.head != nil {
+		p.head(ctx)
+	}
+	return SEO{}
 }
 
 type panics struct{}
@@ -1660,6 +1670,70 @@ func TestSharedStoreRefusesAnOvertakenRender(t *testing.T) {
 	}
 }
 
+// A visitor who asks once a bust has returned gets a render that began after it, also when an older
+// render has just been kept and its flight is not over yet.
+func TestSharedStoreAnswersNothingOlderThanABust(t *testing.T) {
+	var s sharedStore
+	var row, saved atomic.Uint32 // what a render reads, and the last save that was answered
+	render := func() *sharedEntry {
+		return &sharedEntry{key: "k", crc: row.Load(), tags: []string{"posts"}, expires: time.Now().Add(time.Hour)}
+	}
+	ask := func() uint32 {
+		e, overtaken := s.get("k", time.Now()), false
+		for e == nil || overtaken {
+			e, overtaken = s.build("k", render)
+		}
+		return e.crc
+	}
+	var stale, asked atomic.Int64
+	var wg sync.WaitGroup
+	var done atomic.Bool
+	crowd := func(do func()) {
+		for range 8 {
+			wg.Go(func() {
+				for !done.Load() {
+					do()
+				}
+			})
+		}
+	}
+	crowd(func() {
+		asked.Add(1)
+		if want := saved.Load(); ask() < want {
+			stale.Add(1)
+		}
+	})
+	crowd(func() { s.flights.Forget("other") }) // keeps a finished call in the flight group for longer
+	for deadline := time.Now().Add(700 * time.Millisecond); time.Now().Before(deadline); {
+		n := row.Add(1)
+		s.bust([]string{"posts"}, false)
+		saved.Store(n)
+	}
+	done.Store(true)
+	wg.Wait()
+	if stale.Load() > 0 || asked.Load() < 1000 {
+		t.Errorf("%d of %d answers were older than a bust that had returned", stale.Load(), asked.Load())
+	}
+}
+
+func TestSharedStoreCountsTagsTowardsItsBound(t *testing.T) {
+	plain, tagged := &sharedEntry{key: "k"}, &sharedEntry{key: "k"}
+	for i := range 500 {
+		tagged.tags = append(tagged.tags, fmt.Sprint("posts:", i))
+	}
+	if more := tagged.size() - plain.size(); more < 500*100 {
+		t.Errorf("500 tags count as %d bytes, less than the maps that hold them", more)
+	}
+	var many []string
+	for i := range maxPageTags + 1 {
+		many = append(many, fmt.Sprint("posts:", i))
+	}
+	page := &app.SharedPage{Entities: []string{"posts"}, Tags: []string{"nav"}}
+	if tags, unlisted := sharedTags(page, many); unlisted != "" || !slices.Equal(tags, []string{"posts", "nav"}) {
+		t.Errorf("a page of %d records is kept under %d tags (%q unlisted), want its names", len(many), len(tags), unlisted)
+	}
+}
+
 func TestSharedStoreSurvivesAPanickingRender(t *testing.T) {
 	var s sharedStore
 	func() {
@@ -1725,6 +1799,124 @@ func TestBustNeedsACommitQueueInATransaction(t *testing.T) {
 	ctx := fdb.WithTx(context.Background(), &sql.Tx{})
 	if err := ds.BustPages(ctx, "nav"); !errors.Is(err, ErrBustNeedsCommitQueue) {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestSharedPageCountsWhatItsHeadReads(t *testing.T) {
+	for tag, want := range map[string]struct{ kept, dropped bool }{"posts:7": {true, true}, "authors:1": {false, false}} {
+		t.Run(tag, func(t *testing.T) {
+			captureLog(t)
+			renders := 0
+			probe := &sharedProbe{
+				load: func(ctx context.Context) error { renders++; app.TagPage(ctx, "posts:1"); return nil },
+				head: func(ctx context.Context) { app.TagPage(ctx, tag) },
+			}
+			ds, h := sharedHost(t, probe, app.SharedPage{Entities: []string{"posts"}})
+			if got := isShared(visit(h, "/p")); got != want.kept {
+				t.Fatalf("shared = %v, want %v", got, want.kept)
+			}
+			if !want.kept {
+				return
+			}
+			before := renders
+			if err := ds.BustPages(context.Background(), "posts:7"); err != nil {
+				t.Fatal(err)
+			}
+			if visit(h, "/p"); (renders > before) != want.dropped {
+				t.Errorf("a write to the record in the head: rendered again %v, want %v", renders > before, want.dropped)
+			}
+		})
+	}
+}
+
+// A screen may be shared after Mount, and SetFanout may come before it or after.
+// lateHost shares its screen after the Mount, and joins fo on the side of it that joinFirst names.
+func lateHost(t *testing.T, fo fanout.Fanout, joinFirst bool, load func(context.Context) error) (*UIHost, http.Handler) {
+	t.Helper()
+	a, r := app.NewApp("late"), router.New()
+	ds := New(a)
+	if !joinFirst {
+		ds.Mount(r)
+	}
+	stop, err := ds.SetFanoutContext(fo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stop(context.Background()) })
+	if joinFirst {
+		ds.Mount(r)
+	}
+	a.Register("/p", &sharedProbe{load: load}, nil,
+		app.Shared(app.SharedPage{Entities: []string{"posts"}, Tags: []string{"nav"}}))
+	ds.ValidateBoot()
+	ds.ValidateBoot()
+	return ds, r
+}
+
+func TestAScreenSharedAfterMountHearsTheOtherServers(t *testing.T) {
+	for _, order := range []string{"fanout, mount", "mount, fanout"} {
+		t.Run(order, func(t *testing.T) {
+			fo, renders := fanout.NewInProcess(), atomic.Int64{}
+			load := func(context.Context) error { renders.Add(1); return nil }
+			writer, _ := lateHost(t, fo, order == "fanout, mount", load)
+			reader, h := lateHost(t, fo, order == "fanout, mount", load)
+			if got := reader.SharedEntities(); !slices.Equal(got, []string{"posts"}) {
+				t.Errorf("SharedEntities = %q", got)
+			}
+			if !isShared(visit(h, "/p")) || !isShared(visit(h, "/p")) || renders.Load() != 1 {
+				t.Fatalf("two visits rendered the page %d times", renders.Load())
+			}
+			if err := writer.BustPages(context.Background(), "nav"); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "the other server drops its copy", func() bool { visit(h, "/p"); return renders.Load() == 2 })
+		})
+	}
+}
+
+func TestStopSharedPagesLastKeepsBustsUntilThen(t *testing.T) {
+	fo := fanout.NewInProcess()
+	writer, _ := sharedHost(t, &sharedProbe{}, app.SharedPage{Tags: []string{"nav"}})
+	renders := 0
+	reader, h := sharedHost(t, &sharedProbe{load: func(context.Context) error { renders++; return nil }}, app.SharedPage{Tags: []string{"nav"}})
+	stopIslands, err := writer.SetFanoutContext(fo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.SetFanoutContext(fo); err != nil {
+		t.Fatal(err)
+	}
+	stopPages := writer.StopSharedPagesLast()
+	if err := stopIslands(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	visit(h, "/p")
+	if err := writer.BustPages(context.Background(), "nav"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "a write after the islands stopped reaches the other server", func() bool { visit(h, "/p"); return renders == 2 })
+	if err := stopPages(context.Background()); err != nil || writer.shared.bus.send != nil {
+		t.Errorf("stop = %v, still publishing: %v", err, writer.shared.bus.send != nil)
+	}
+}
+
+func TestAPageForReadingNeedsNoVisitor(t *testing.T) {
+	widget.IsolateForTest(t)
+	ds, h := sharedHost(t, &sharedProbe{}, app.SharedPage{})
+	ds.ValidateBoot() // registers the toast stack, a widget on every page
+	body := visit(h, "/p").Body.String()
+	_, rest, _ := strings.Cut(body, `data-cui-visitor="`)
+	needs, _, _ := strings.Cut(rest, `"`)
+	_, rest, _ = strings.Cut(body, `data-cui-visitor-widgets="`)
+	catalog, _, _ := strings.Cut(rest, `"`)
+	var defs []struct{ Name string }
+	if err := json.Unmarshal([]byte(stdhtml.UnescapeString(catalog)), &defs); err != nil || needs != "no-widgets" {
+		t.Fatalf("the page needs %q with the catalog %q (%v)", needs, catalog, err)
+	}
+	session := visit(h, visitorPath).Result().Cookies()[0]
+	served := visit(h, "/__gofastr/widgets", func(r *http.Request) *http.Request { r.AddCookie(session); return r }).Body.String()
+	if stdhtml.UnescapeString(catalog) != strings.TrimSpace(served) || len(defs) == 0 {
+		t.Errorf("the page holds the catalog\n%s\nand the server answers\n%s", stdhtml.UnescapeString(catalog), served)
 	}
 }
 
@@ -1951,6 +2143,10 @@ func TestOnlyAPageForEveryoneReachesTheCDN(t *testing.T) {
 		{"Vary by language", http.Header{"Vary": {"Accept-Encoding, Accept-Language"}}, "private, no-cache"},
 		{"one origin's CORS", http.Header{"Access-Control-Allow-Origin": {"https://a.example"}}, "private, no-cache"},
 		{"Vary by encoding", http.Header{"Vary": {"Accept-Encoding"}}, "public, max-age=0, s-maxage=600"},
+		{"Vary by cookie", http.Header{"Vary": {"Cookie"}}, "private, no-cache"},
+		{"no-store", http.Header{"Cache-Control": {"max-age=0, No-Store"}}, "private, no-store"},
+		{"private", http.Header{"Cache-Control": {"private, max-age=60"}}, "private, no-cache"},
+		{"a max-age", http.Header{"Cache-Control": {"max-age=60"}}, "public, max-age=0, s-maxage=600"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2000,6 +2196,15 @@ func TestSharedPageDefaults(t *testing.T) {
 	}
 	if len(ds.shared.store.entries) != 1 {
 		t.Errorf("%d copies kept, want 1", len(ds.shared.store.entries))
+	}
+}
+
+func TestAPagesOwnMaxAgeBoundsTheCDN(t *testing.T) {
+	for page, want := range map[time.Duration]string{0: "600", 2 * time.Minute: "120", app.DefaultSharedMaxAge: "300", time.Hour: "600"} {
+		_, h := sharedHost(t, &sharedProbe{}, app.SharedPage{MaxAge: page}, WithPageCDN(PageCDNConfig{CDN: &fakeCDN{}, MaxAge: 10 * time.Minute}))
+		if got := visit(h, "/p").Header().Get("Cache-Control"); got != "public, max-age=0, s-maxage="+want {
+			t.Errorf("MaxAge %v: Cache-Control = %q, want s-maxage=%s", page, got, want)
+		}
 	}
 }
 

@@ -3,6 +3,7 @@ package hook
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
@@ -29,9 +30,10 @@ type HookFunc func(ctx context.Context, data any) error
 
 // HookRegistry stores lifecycle hooks grouped by hook type, safe for concurrent use.
 type HookRegistry struct {
-	mu    sync.RWMutex
-	hooks map[HookType][]HookFunc
-	label string
+	mu         sync.RWMutex
+	hooks      map[HookType][]HookFunc
+	converters []HookFunc
+	label      string
 }
 
 // NewHookRegistry creates an empty HookRegistry.
@@ -51,6 +53,33 @@ func (hr *HookRegistry) RegisterHook(hookType HookType, fn HookFunc) {
 	hr.hooks[hookType] = append(hr.hooks[hookType], fn)
 }
 
+// RegisterConverter registers fn, which turns a value of a written body into the form its column
+// stores, as a BeforeCreate and a BeforeUpdate hook. A bulk update, which has no record, runs it too.
+func (hr *HookRegistry) RegisterConverter(fn HookFunc) {
+	hr.RegisterHook(BeforeCreate, fn)
+	hr.RegisterHook(BeforeUpdate, fn)
+	hr.mu.Lock()
+	defer hr.mu.Unlock()
+	hr.converters = append(hr.converters, fn)
+}
+
+// Convert runs the converters on body and returns the first error, a panic as *PanicError.
+func (hr *HookRegistry) Convert(ctx context.Context, body map[string]any) error {
+	hr.mu.RLock()
+	fns := slices.Clone(hr.converters)
+	hr.mu.RUnlock()
+	return runChain(ctx, fns, body)
+}
+
+func runChain(ctx context.Context, fns []HookFunc, data any) error {
+	for _, fn := range fns {
+		if err := runHookSafely(ctx, fn, data); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ExecuteHooks runs the hooks for hookType in order and returns the first error, a panic as *PanicError.
 func (hr *HookRegistry) ExecuteHooks(ctx context.Context, hookType HookType, data any) error {
 	hr.mu.RLock()
@@ -66,12 +95,7 @@ func (hr *HookRegistry) ExecuteHooks(ctx context.Context, hookType HookType, dat
 			(*fn)(Firing{Entity: label, Type: hookType})
 		}()
 	}
-	for _, fn := range fns {
-		if err := runHookSafely(ctx, fn, data); err != nil {
-			return err
-		}
-	}
-	return nil
+	return runChain(ctx, fns, data)
 }
 
 // PanicError is a hook's panic, a server error rather than a refusal; Error carries only the Go type, never Value.

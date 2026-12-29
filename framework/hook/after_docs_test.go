@@ -57,6 +57,39 @@ func TestExecuteHooksStopsAtFirstError(t *testing.T) {
 	}
 }
 
+func TestConverterRunsInBulkToo(t *testing.T) {
+	hr := NewHookRegistry()
+	var ran []string
+	say := func(what string, err error) HookFunc {
+		return func(context.Context, any) error { ran = append(ran, what); return err }
+	}
+	hr.RegisterHook(BeforeUpdate, say("hook", nil))
+	hr.RegisterConverter(say("converter", nil))
+	for _, hookType := range []HookType{BeforeCreate, BeforeUpdate} {
+		if err := hr.ExecuteHooks(t.Context(), hookType, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := hr.Convert(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(ran, " "); got != "converter hook converter converter" {
+		t.Errorf("ran %q", got)
+	}
+
+	hr.RegisterConverter(say("refuses", errors.New("veto")))
+	hr.RegisterConverter(func(context.Context, any) error { panic("never reached") })
+	if err := hr.Convert(t.Context(), nil); err == nil || err.Error() != "veto" {
+		t.Errorf("err = %v, want the second converter's", err)
+	}
+	panics := NewHookRegistry()
+	panics.RegisterConverter(func(context.Context, any) error { panic("boom") })
+	var pe *PanicError
+	if err := panics.Convert(t.Context(), nil); !errors.As(err, &pe) {
+		t.Errorf("err = %v, want a *PanicError", err)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Property: a panicking hook NEVER escapes ExecuteHooks — every panic shape
 // a third-party hook can throw is converted to an error, and the registry
