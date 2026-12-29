@@ -47,6 +47,27 @@ obligations:
 	want(t, run(t, options{root: root, files: []string{"f/f.go"}}), "d", "e", "f")
 	want(t, run(t, options{root: root, direct: true, files: []string{"f/f.go"}}), "f")
 
+	assertFallbackAll := func(label string) {
+		t.Helper()
+		pkgs, changed, err := selectPackages(options{root: root, files: []string{"f/f.go"}, stderr: io.Discard})
+		if err != nil {
+			t.Fatalf("%s: selectPackages: %v", label, err)
+		}
+		if changed != nil {
+			t.Fatalf("%s: fallback returned narrow changed set %v, want nil for GOFASTR_TEST_ALL=1", label, changed)
+		}
+		got := make([]string, len(pkgs))
+		for i, p := range pkgs {
+			got[i] = strings.TrimPrefix(p.ImportPath, "example.com/m/")
+		}
+		want(t, got, "a", "b", "c", "d", "e", "f")
+	}
+
+	treetest.Write(t, root, map[string]string{
+		"primitives/f/primitive.yml": "primitive: f\nobligations: [unterminated\n",
+	})
+	assertFallbackAll("malformed yaml")
+
 	outside := filepath.Join(t.TempDir(), "escape.yml")
 	if err := os.WriteFile(outside, []byte("primitive: bad\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -55,18 +76,7 @@ obligations:
 		t.Fatal(err)
 	}
 	if err := os.Symlink(outside, filepath.Join(root, "primitives/bad/primitive.yml")); err == nil {
-		pkgs, changed, err := selectPackages(options{root: root, files: []string{"f/f.go"}, stderr: io.Discard})
-		if err != nil {
-			t.Fatalf("selectPackages: %v", err)
-		}
-		if changed != nil {
-			t.Fatalf("primitives load fallback returned narrow changed set %v, want nil for GOFASTR_TEST_ALL=1", changed)
-		}
-		got := make([]string, len(pkgs))
-		for i, p := range pkgs {
-			got[i] = strings.TrimPrefix(p.ImportPath, "example.com/m/")
-		}
-		want(t, got, "a", "b", "c", "d", "e", "f")
+		assertFallbackAll("unreadable symlink")
 	}
 }
 

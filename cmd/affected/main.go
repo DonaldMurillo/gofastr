@@ -354,11 +354,14 @@ func addPrimitiveExtraTests(root string, files []string, all []pkg, affected map
 	} else if err != nil {
 		return err
 	}
-	reg, _, err := primitives.Load(root)
+	reg, findings, err := primitives.Load(root)
 	if err != nil {
 		return err
 	}
 	defer reg.Close()
+	if len(findings) > 0 {
+		return fmt.Errorf("%d registry load finding(s), first: %s", len(findings), findings[0])
+	}
 	extraDirs := reg.ExtraTestPackages(files)
 	if len(extraDirs) == 0 {
 		return nil
