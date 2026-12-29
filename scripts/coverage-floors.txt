@@ -10,6 +10,7 @@
 ./battery/auth/ 90.1
 ./battery/auth/authui/ 95.9
 ./battery/cache/ 96.4
+./battery/cdn/ 86.3
 ./battery/consent/ 98.4
 ./battery/desktop/ 94.0
 ./battery/desktop/aivault/ 44.6
@@ -98,6 +99,10 @@
 ./core/bom/ 99.5
 ./core/cliplugin/ 93.8
 ./core/config/ 95.0
+./core/content/ 94.0
+./core/content/internal/contenttest/ 0.0
+./core/content/lexical/ 88.6
+./core/content/prosemirror/ 90.2
 ./core/datexport/ 98.7
 ./core/deploy/ 99.5
 ./core/deploy/deploytest/ 99.5
@@ -140,6 +145,7 @@
 ./framework/access/ 91.7
 ./framework/agentsinv/ 99.5
 ./framework/axecov/ 94.2
+./framework/contentui/ 91.1
 ./framework/contracts/ 98.0
 ./framework/contracts/analyzers/ 94.2
 ./framework/contracts/internal/codetext/ 92.1
