@@ -102,12 +102,6 @@ func (q *dialectQuery) flavorName() string {
 }
 
 func (r *dialectDriftReport) recordPair(a, b *dialectQuery) {
-	if a != nil {
-		r.queries = append(r.queries, a)
-	}
-	if b != nil {
-		r.queries = append(r.queries, b)
-	}
 	if a != nil && b != nil {
 		r.branchPairs = append(r.branchPairs, [2]*dialectQuery{a, b})
 	}

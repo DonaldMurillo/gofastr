@@ -282,6 +282,13 @@ func TestDialectDriftSwitchCasesAreCompared(t *testing.T) {
 	assertOne(t, ds, contracts.RuleDialectDrift, "status = 'skipped'")
 }
 
+func TestDialectDriftSwitchIsComparedOnlyWithItsOwnArms(t *testing.T) {
+	ds := fixture1(t, "switch.go", "package migrate\nimport \"database/sql\"\ntype Dialect int\nconst (DialectSQLite Dialect = iota; DialectPostgres)\n"+
+		"func prune(db *sql.DB, d Dialect, cutoff string) error {\n\tswitch d {\n\tcase DialectPostgres: _, err := db.Exec(`DELETE FROM occurrences WHERE schedule_id = $1 AND status = 'skipped'`, \"s\"); return err\n\tcase DialectSQLite: _, err := db.Exec(`DELETE FROM occurrences WHERE schedule_id = ? AND status = 'skipped'`, \"s\"); return err\n\t}\n\treturn nil\n}\n"+
+		"func drop(db *sql.DB, d Dialect, id string) error {\n\tswitch d {\n\tcase DialectPostgres: _, err := db.Exec(`DELETE FROM occurrences WHERE id = $1`, id); return err\n\tcase DialectSQLite: _, err := db.Exec(`DELETE FROM occurrences WHERE id = ?`, id); return err\n\t}\n\treturn nil\n}\n")
+	assertNot(t, ds, contracts.RuleDialectDrift, "each switch agrees with its own arms")
+}
+
 func TestDialectDriftDifferentCatalogsAreQuiet(t *testing.T) {
 	ds := fixture(t, map[string]string{
 		"bulk.go": "package migrate\nimport (\"context\"; \"database/sql\")\n" +
