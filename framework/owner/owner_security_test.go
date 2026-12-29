@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
@@ -110,6 +111,43 @@ func ownerHandler(field string) *crud.CrudHandler {
 				Table: "notes", Scope: &entity.ScopeConfig{OwnerField: field},
 			},
 		},
+	}
+}
+
+func TestContextExtractorNeverFallsBack(t *testing.T) {
+	restoreExtractor(t)
+	owner.SetExtractor(staticExtractor("global"))
+	for _, fn := range []owner.Extractor{nil, staticExtractor(nil), staticExtractor("  "), handler.GetUser} {
+		ctx := owner.WithExtractor(t.Context(), fn)
+		if id, ok := owner.Get(ctx); ok || id != nil {
+			t.Fatalf("owner.Get = (%v, %v), want no owner", id, ok)
+		}
+	}
+	if id, ok := owner.Get(t.Context()); !ok || id != "global" {
+		t.Fatalf("parent owner = (%v, %v)", id, ok)
+	}
+}
+
+func TestContextExtractorFollowsPrincipal(t *testing.T) {
+	ctx := owner.WithExtractor(t.Context(), handler.GetUser)
+	ctx = handler.SetUser(ctx, "first")
+	ctx = handler.WithPrincipalCheck(ctx, func(c context.Context) (context.Context, bool) {
+		return handler.SetUser(c, "second"), true
+	})
+	fresh, ok := handler.RecheckPrincipal(ctx)
+	if !ok {
+		t.Fatal("recheck refused")
+	}
+	for _, tc := range []struct {
+		ctx  context.Context
+		want any
+	}{
+		{ctx, "first"}, {fresh, "second"}, {handler.SetUser(fresh, nil), nil},
+		{owner.WithExtractor(fresh, nil), nil},
+	} {
+		if got, ok := owner.Get(tc.ctx); got != tc.want || ok != (tc.want != nil) {
+			t.Errorf("owner.Get = (%v, %v), want %v", got, ok, tc.want)
+		}
 	}
 }
 

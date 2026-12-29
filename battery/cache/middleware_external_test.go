@@ -13,6 +13,9 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/cache"
+	standalone "github.com/DonaldMurillo/gofastr/core/cache"
+	"github.com/DonaldMurillo/gofastr/core/deploy"
+	"github.com/DonaldMurillo/gofastr/core/deploy/deploytest"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/framework"
@@ -24,8 +27,62 @@ func TestCacheBatteryInterface(t *testing.T) {
 	b := cache.NewBattery(c)
 	var _ framework.Battery = b
 	var _ framework.BatteryLifecycle = b
+	if err := b.Init(framework.NewApp()); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.OnStart(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	if b.Name() != "cache" {
 		t.Errorf("Name() = %q, want 'cache'", b.Name())
+	}
+}
+
+func TestBatteryStopEndsMemoryCleanup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		mc := standalone.NewMemoryCache(cache.WithCleanupInterval(5*time.Millisecond), cache.WithMaxEntries(10))
+		if err := cache.NewBattery(mc).OnStop(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := mc.Set(ctx, "k", "v", 0); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := mc.Get(ctx, "k", &got); err != nil || got != "v" {
+			t.Fatalf("Get after OnStop = (%q, %v), want v, nil", got, err)
+		}
+	})
+}
+
+func TestMemoryCacheDeployShape(t *testing.T) {
+	c := cache.NewMemoryCache(cache.WithCleanupInterval(0))
+	t.Cleanup(c.Close)
+	deploytest.Run(t, cache.NewBattery(c), []deploytest.Case{
+		{Shape: deploy.Shape{Replicas: 1, ScaleToZero: true, Disk: deploy.Ephemeral}, Want: nil},
+		{Shape: deploy.Shape{Replicas: 2}, Want: []string{deploytest.Warn}},
+	})
+}
+
+func TestCacheSharedAcrossImports(t *testing.T) {
+	var c *standalone.MemoryCache = cache.NewMemoryCache(standalone.WithTTL(time.Minute), cache.WithPrefix("cart"))
+	t.Cleanup(c.Close)
+	b := cache.NewBattery(c)
+	if b.Cache() != c {
+		t.Fatal("battery replaced standalone cache")
+	}
+	var got string
+	if err := c.Get(t.Context(), "k", &got); err != cache.ErrCacheMiss {
+		t.Fatalf("miss = %v, want shared ErrCacheMiss", err)
+	}
+	if err := cache.GetOrSet(t.Context(), b.Cache(), "k", 0, &got, func(context.Context) (any, error) {
+		return "loaded", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got = ""
+	if err := c.Get(t.Context(), "k", &got); err != nil || got != "loaded" {
+		t.Fatalf("standalone read after battery fill: %q, %v", got, err)
 	}
 }
 

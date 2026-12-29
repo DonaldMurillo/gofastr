@@ -1,15 +1,21 @@
 primitive: cache
-summary: The cache battery's Cache interface, options and lifecycle adapter, with GetOrSet, which collapses concurrent misses on a key into one detached fill.
+summary: The standalone cache and its optional battery adapter, with GetOrSet, which collapses concurrent misses on a key into one detached fill.
 code:
-  - battery/cache/cache.go
+  - core/cache/cache.go
+  - internal/cachekey/
   - battery/cache/battery.go
   - battery/cache/doc.go
+  - battery/cache/compat.go
   - battery/cache/agents.go
 docs:
   - framework/docs/content/cache.md
 on_change:
   - A change to what Set does with a TTL lands in MemoryCache and RedisCache together, and in cache.md's interface section.
 invariants:
+  - id: standalone-cache
+    rule: The production dependencies of core/cache include no framework, battery or core-ui packages.
+    enforced_by:
+      - test: framework.TestStandaloneCacheDependencies
   - id: battery-asks-its-cache
     rule: The cache Battery answers its cache's deploy shape findings.
     enforced_by:
@@ -17,33 +23,33 @@ invariants:
   - id: one-ttl-rule
     rule: MemoryCache.Set and RedisCache.Set take the TTL they store under from one function, config.ttlFor, where zero means the default and a negative result means already expired, so the key is dropped and nothing is stored.
     enforced_by:
-      - test: battery/cache.TestSetTTLRuleIsShared
+      - test: core/cache.TestSetTTLRuleIsShared
   - id: fill-is-detached-from-the-leader
     rule: GetOrSet's shared fill runs under the first caller's context values without its cancellation, so one caller leaving does not fail the fill for the others.
     enforced_by:
-      - test: battery/cache.TestGetOrSetRedWaiterKeepsOwnCtx
+      - test: core/cache.TestGetOrSetRedWaiterKeepsOwnCtx
   - id: last-waiter-cancels-the-fill
     rule: A caller whose context ends leaves at once with ctx.Err(); when the last waiter leaves, the flight is unhooked and its fill cancelled, and a fill nobody waits for stores nothing.
     enforced_by:
-      - test: battery/cache.TestGetOrSetAbandonedFillStoresNothing
-      - test: battery/cache.TestGetOrSetValueCacheStalledLoader
-      - test: battery/cache.TestGetOrSetCallerLeavesAtDeadline
+      - test: core/cache.TestGetOrSetAbandonedFillStoresNothing
+      - test: core/cache.TestGetOrSetValueCacheStalledLoader
+      - test: core/cache.TestGetOrSetCallerLeavesAtDeadline
   - id: loader-panic-is-an-error
     rule: A loader panic in the fill goroutine reaches every waiter as an error.
     enforced_by:
-      - test: battery/cache.TestGetOrSetLoaderPanicIsAnError
+      - test: core/cache.TestGetOrSetLoaderPanicIsAnError
   - id: loaded-value-survives-eviction
     rule: A value the fill loaded and stored but cannot read back reaches dest through the same JSON round trip, unless the TTL is negative.
     enforced_by:
-      - test: battery/cache.TestGetOrSetReturnsLoadedValueWhenEntryIsGone
+      - test: core/cache.TestGetOrSetReturnsLoadedValueWhenEntryIsGone
   - id: value-caches-fill-alone
     rule: A Cache that is not pointer-backed never joins another instance's fill.
     enforced_by:
-      - test: battery/cache.TestGetOrSetDoesNotJoinSeparateValueCacheInstances
+      - test: core/cache.TestGetOrSetDoesNotJoinSeparateValueCacheInstances
   - id: loader-error-is-not-cached
     rule: A loader error is returned and nothing is stored.
     enforced_by:
-      - test: battery/cache.TestGetOrSetLoaderErrorNotCached
+      - test: core/cache.TestGetOrSetLoaderErrorNotCached
 decisions:
   - id: detach-the-fill
     date: 2026-11-20

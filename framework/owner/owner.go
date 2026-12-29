@@ -1,5 +1,4 @@
-// Get returns the context's owner id, or (nil, false) with no extractor or no owner.
-// Package owner is the seam CRUD reads a row's owner through: Get, and the extractor an auth battery installs with SetExtractor.
+// Package owner resolves the current row owner for CRUD.
 package owner
 
 import (
@@ -9,7 +8,7 @@ import (
 	"sync/atomic"
 )
 
-// Extractor returns the current request's owner id, ok=false when there is none.
+// Extractor reads a stable owner ID from the verified principal on ctx, or returns false.
 type Extractor func(ctx context.Context) (id any, ok bool)
 
 type crossOwnerKey struct{}
@@ -41,7 +40,7 @@ func SetExtractor(fn Extractor) {
 	}
 }
 
-// GetExtractor returns the installed extractor, or nil.
+// GetExtractor returns the process-wide extractor, or nil.
 func GetExtractor() Extractor {
 	p := extractor.Load()
 	if p == nil {
@@ -50,15 +49,26 @@ func GetExtractor() Extractor {
 	return *p
 }
 
-// Get returns the current owner id for the given context. It returns
-// (nil, false) when no extractor is registered or when the extractor
-// reports no owner.
+type extractorKey struct{}
+
+// WithExtractor overrides the process default on ctx and its descendants, even for nil or refusal.
+func WithExtractor(ctx context.Context, fn Extractor) context.Context {
+	return context.WithValue(ctx, extractorKey{}, fn)
+}
+
+// Get returns the current owner ID, or (nil, false) when no owner is available.
 func Get(ctx context.Context) (any, bool) {
-	p := extractor.Load()
-	if p == nil {
+	if ctx == nil {
 		return nil, false
 	}
-	id, ok := (*p)(ctx)
+	fn, local := ctx.Value(extractorKey{}).(Extractor)
+	if !local {
+		fn = GetExtractor()
+	}
+	if fn == nil {
+		return nil, false
+	}
+	id, ok := fn(ctx)
 	if !ok || id == nil {
 		return nil, false
 	}

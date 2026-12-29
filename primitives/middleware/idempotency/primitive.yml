@@ -48,8 +48,8 @@ invariants:
       - test: internal/expiryheap.TestHeapDrain
       - test: core/middleware.TestMemoryIdempotencyExpiryIndexFollowsEntryRemoval
       - test: core/middleware.TestMemoryIdempotencyEvictsExpiredBeforeLive
-      - test: battery/cache.TestMemoryCacheExpiryHeapTracksEntryChanges
-      - test: battery/cache.TestMemoryCachePopsExpiredHeapEntriesAtCapacity
+      - test: core/cache.TestMemoryCacheExpiryHeapTracksEntryChanges
+      - test: core/cache.TestMemoryCachePopsExpiredHeapEntriesAtCapacity
   - id: expired-idempotency-entries-leave-both-stores
     rule: An idempotency entry past its TTL no longer answers a Begin on either store; both stores schedule a periodic reap at most once per idemReapEvery; the memory store reaps without scanning live entries for expiration.
     enforced_by:

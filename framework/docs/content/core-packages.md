@@ -26,6 +26,10 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 - **What:** Standard HTTP middleware primitives (`Pipeline`, `CORSConfig`, `CSRFConfig`, `SecurityHeadersConfig`, `RateLimitConfig`, `IdempotencyConfig`, `Metrics`, `MetricsHandler`, `RouteTimeout`, `GetRequestID`, `SpanFromRequest`).
 - **Use:** `framework.NewApp` wires recovery, request IDs, and security headers by default; `CORSConfig`, `CSRFConfig`, `RateLimitConfig`, and `IdempotencyConfig` are opt-in controls configured on the app or custom routers. See [security.md](security.md), [rate-limit.md](rate-limit.md), [idempotency.md](idempotency.md), and [observability.md](observability.md). Start at `core/middleware/middleware.go` (`Pipeline`).
 
+### `core/cache`
+- **What:** In-memory and Redis caches with concurrent load sharing.
+- **Use:** Call `GetOrSet` from an existing handler. See [cache](cache.md) for limits and lifecycle management.
+
 ### `core/mediatype`
 - **What:** Case-insensitive media-type checks for HTTP headers.
 - **Use:** Direct when checking an `Accept` or `Content-Type` header. `Fold` lowercases the value without validating it or removing parameters.

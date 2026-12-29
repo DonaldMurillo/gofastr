@@ -426,6 +426,17 @@ func TestSignedInRequestIsLocalUser(t *testing.T) {
 	}
 }
 
+func TestAppOwnerOverrideSkipsLocalUser(t *testing.T) {
+	keepOwnerExtractor(t)
+	owner.SetExtractor(nil)
+	app := framework.NewApp(framework.WithOwnerExtractor(handler.GetUser))
+	b := &Battery{gate: &gate{user: localapp.ForID("0123456789abcdef0123456789abcdef")}}
+	noErr(t, b.Init(app))
+	if b.gate.user != nil || app.AuthenticatorNoted() || owner.GetExtractor() != nil {
+		t.Fatal("local identity installed despite app owner override")
+	}
+}
+
 func TestAuthOwnedIdentityGetsNoLocalUser(t *testing.T) {
 	keepOwnerExtractor(t)
 	owner.SetExtractor(func(ctx context.Context) (any, bool) {

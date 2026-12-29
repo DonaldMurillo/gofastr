@@ -27,5 +27,5 @@ func (b *Battery) localUserMiddleware() func(next http.Handler) http.Handler {
 }
 
 func (b *Battery) installOwnerExtractor() {
-	b.authOwnsIdentity = localapp.Install()
+	b.authOwnsIdentity = (b.app != nil && b.app.HasOwnerExtractorOverride()) || localapp.Install()
 }
