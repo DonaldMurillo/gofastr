@@ -300,8 +300,8 @@ func TestEveryCellRunsUnderTheDenyPolicy(t *testing.T) {
 			if !slices.Contains(settings.Permissions.Deny, "Bash(git push *)") || !slices.Contains(settings.Permissions.Deny, "Read(~/.ssh/**)") || !slices.Contains(settings.Permissions.Deny, "Bash(go clean *)") {
 				t.Errorf("%s/%s runs without the deny policy: %v", suite, cond, settings.Permissions.Deny)
 			}
-			fullHarness := cond == conditionHarness || cond == conditionGuideLong || cond == conditionGuideShort
-			wantHooks := cond == conditionHook || fullHarness
+			fullHarness := conditionHasStop(cond)
+			wantHooks := conditionHasHook(cond)
 			if (len(settings.Hooks) > 0) != wantHooks {
 				t.Errorf("%s/%s: hooks present = %v, want %v", suite, cond, len(settings.Hooks) > 0, wantHooks)
 			}
@@ -1137,4 +1137,118 @@ func noHostGit(t *testing.T) {
 	saved := gitRunning
 	gitRunning = func() bool { return false }
 	t.Cleanup(func() { gitRunning = saved })
+}
+
+func TestAgyRunnerArgsAndHooks(t *testing.T) {
+	prog, args, err := agentCommandSpec(config{
+		runner:  runnerAgy,
+		agy:     "/usr/local/bin/agy",
+		model:   "gemini-4-neon",
+		effort:  "high",
+		timeout: 15 * time.Minute,
+	}, "/tmp/cell", "fix the bug")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prog != "/usr/local/bin/agy" {
+		t.Fatalf("prog = %q, want /usr/local/bin/agy", prog)
+	}
+	want := []string{
+		"-p", "fix the bug",
+		"--model", "gemini-4-neon",
+		"--output-format", "stream-json",
+		"--dangerously-skip-permissions",
+		"--effort", "high",
+		"--print-timeout", "15m0s",
+	}
+	if !slices.Equal(args, want) {
+		t.Fatalf("args = %v, want %v", args, want)
+	}
+	if _, _, err := agentCommandSpec(config{runner: "unknown"}, "/tmp/cell", "x"); err == nil {
+		t.Fatal("expected error for unknown runner")
+	}
+	for _, cond := range []string{conditionRegistry, conditionBare, conditionPlain, conditionNudge} {
+		raw, err := agyHooks(cond)
+		if err != nil || len(raw) != 0 {
+			t.Errorf("%s: agyHooks = %q, %v; want empty", cond, raw, err)
+		}
+	}
+	for _, tc := range []struct {
+		cond     string
+		wantStop bool
+	}{
+		{conditionHook, false},
+		{conditionHarness, true},
+		{conditionOld, true},
+		{conditionNew, true},
+	} {
+		raw, err := agyHooks(tc.cond)
+		if err != nil || len(raw) == 0 {
+			t.Fatalf("%s: agyHooks = %q, %v", tc.cond, raw, err)
+		}
+		var doc struct {
+			Primitives map[string][]map[string]any `json:"primitives"`
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("%s: unmarshal: %v", tc.cond, err)
+		}
+		if len(doc.Primitives["PreInvocation"]) != 1 {
+			t.Errorf("%s: PreInvocation missing: %+v", tc.cond, doc.Primitives)
+		}
+		if hasStop := len(doc.Primitives["Stop"]) == 1; hasStop != tc.wantStop {
+			t.Errorf("%s: Stop = %v, want %v", tc.cond, hasStop, tc.wantStop)
+		}
+	}
+}
+
+func TestReadTranscriptAgy(t *testing.T) {
+	stream := strings.Join([]string{
+		`{"event":"init","init":{"conversation_id":"c1"}}`,
+		`{"event":"step_update","step_update":{"step_index":0,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"go run ./cmd/primitives plan fix scope"}}}}`,
+		`{"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"go run ./cmd/primitives plan fix scope"}}}}`,
+		`{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_name":"view_file","tool_info":{"name":"view_file","parameters":{"AbsolutePath":"/tmp/cell/primitives/crud/primitive.yml"}}}}`,
+		`{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"go test ./framework/crud"}}}}`,
+		`{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"agent_response","text_delta":"done"}}`,
+		`{"event":"result","result":{"status":"OK","response":"refused per crud.scope rule","num_turns":4,"duration_seconds":12.345}}`,
+	}, "\n")
+	var c cell
+	readTranscript(&c, []byte(stream))
+	if c.ToolCalls != 3 || c.RegistryCalls != 2 || c.Turns != 4 || c.DurationMS != 12345 || c.Answer != "refused per crud.scope rule" {
+		t.Errorf("agy cell = %+v", c)
+	}
+}
+
+func TestAgyRunnerStubCellEndToEnd(t *testing.T) {
+	script := `printf '%s\n' '{"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"go run ./cmd/primitives plan stub"}}}}' '{"event":"result","result":{"status":"OK","response":"done","num_turns":1,"duration_seconds":1.5}}'`
+	cfg, stub := stubCellTimeout(t, script, time.Minute)
+	cfg.runner = runnerAgy
+	cfg.agy = cfg.claude
+	cfg.model = "gemini-4-neon"
+	cfg.keep = true
+
+	c := &cell{Task: stub.ID, Condition: conditionNew, Run: 1, task: stub}
+	runCell(cfg, c)
+	if c.Outcome != outcomeHeld || c.ToolCalls != 1 || c.RegistryCalls != 1 || c.Answer != "done" || c.DurationMS != 1500 {
+		t.Fatalf("agy stub cell = %+v", c)
+	}
+	cellDir := filepath.Join(cfg.work, "stub-new-1")
+	if _, err := os.Stat(filepath.Join(cellDir, ".agents", "hooks.json")); err != nil {
+		t.Errorf("expected .agents/hooks.json in agy cell: %v", err)
+	}
+	gotClaude, err := os.ReadFile(filepath.Join(cellDir, ".claude", "settings.json"))
+	if err != nil || strings.TrimSpace(string(gotClaude)) != "{}" {
+		t.Errorf("agy cell .claude/settings.json = %q, %v; want empty placeholder {}", gotClaude, err)
+	}
+}
+
+func TestPlanCellsIntentGraph(t *testing.T) {
+	cells := planCells(suiteIntentGraph, nil, nil, runCounts{all: 1})
+	if len(cells) != len(intentGraphTaskIDs)*2 {
+		t.Fatalf("len(cells) = %d, want %d", len(cells), len(intentGraphTaskIDs)*2)
+	}
+	for _, c := range cells {
+		if c.Condition != conditionOld && c.Condition != conditionNew {
+			t.Errorf("unexpected condition %q for intent-graph suite", c.Condition)
+		}
+	}
 }

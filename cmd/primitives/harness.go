@@ -105,6 +105,7 @@ type stopScope struct {
 	changed   []string
 	groups    []packageGroup
 	modules   []string
+	runGen    []primitives.RunGenCheck
 	extraCmds []string
 	gitErr    error
 }
@@ -120,11 +121,12 @@ func resolveStopScope(c *primitives.Registry) (stopScope, bool) {
 	groups := changedPackageGroups(c.Root, changed)
 	groups = addExtraTestGroups(c.Root, groups, c.ExtraTestPackages(changed))
 	modules := changedModules(c.Root, changed)
+	runGen := c.RunGenChecks(changed)
 	extraCmds := c.ExtraTestCommands(changed)
-	if len(groups) == 0 && len(modules) == 0 && len(extraCmds) == 0 && !anyRegistryOrGoverned(c, changed) {
+	if len(groups) == 0 && len(modules) == 0 && len(runGen) == 0 && len(extraCmds) == 0 && !anyRegistryOrGoverned(c, changed) {
 		return stopScope{changed: all}, false
 	}
-	return stopScope{base: base, changed: changed, groups: groups, modules: modules, extraCmds: extraCmds}, true
+	return stopScope{base: base, changed: changed, groups: groups, modules: modules, runGen: runGen, extraCmds: extraCmds}, true
 }
 
 func addExtraTestGroups(root string, groups []packageGroup, extraDirs []string) []packageGroup {
@@ -235,7 +237,7 @@ func stopCheckEvent(c *primitives.Registry, loadFindings []primitives.Finding, e
 	tested := state != "" && slices.Contains(toldFiles(c.Root, "stop-pass"), state)
 	problems := lintAndStaleProblems(c, append(loadFindings, c.Lint()...))
 	problems = append(problems, coChangeProblems(c, primitives.CheckOptions{Base: scope.base}, scope.base, scope.changed)...)
-	if !tested && (len(scope.modules) > 0 || len(scope.groups) > 0 || len(scope.extraCmds) > 0) {
+	if !tested && (len(scope.modules) > 0 || len(scope.groups) > 0 || len(scope.runGen) > 0 || len(scope.extraCmds) > 0) {
 		runProblems, warn := runStopChecks(c.Root, scope)
 		problems = append(problems, runProblems...)
 		if warn != "" {
@@ -271,14 +273,42 @@ func runStopChecks(root string, scope stopScope) ([]string, string) {
 	if warn != "" {
 		return problems, warn
 	}
-	for _, args := range [][]string{{"vet"}, {"test", "-short", "-count=1"}} {
-		p, w, failed := runGoGroupCheck(ctx, args, scope.groups)
-		problems = append(problems, p...)
-		if w != "" || failed {
-			return problems, w
-		}
+	p, w, failed := runGoGroupCheck(ctx, []string{"vet"}, scope.groups)
+	problems = append(problems, p...)
+	if w != "" || failed {
+		return problems, w
+	}
+	p, w, failed = runStopRunGenChecks(ctx, root, scope.runGen)
+	problems = append(problems, p...)
+	if w != "" || failed {
+		return problems, w
+	}
+	p, w, failed = runGoGroupCheck(ctx, []string{"test", "-short", "-count=1"}, scope.groups)
+	problems = append(problems, p...)
+	if w != "" || failed {
+		return problems, w
 	}
 	return runStopExtraCommands(ctx, root, scope.extraCmds, problems)
+}
+
+func runStopRunGenChecks(ctx context.Context, root string, checks []primitives.RunGenCheck) ([]string, string, bool) {
+	for _, chk := range checks {
+		groups := changedPackageGroups(root, []string{path.Join(chk.Dir, "extra.go")})
+		if len(groups) == 0 {
+			continue
+		}
+		g := groups[0]
+		args := append([]string{"test", "-count=1", "-run", "^" + regexp.QuoteMeta(chk.TestName) + "$"}, g.pkgs...)
+		failText, err := runGoCommand(ctx, g.dir, args...)
+		if ctx.Err() != nil {
+			warn := fmt.Sprintf("primitives stop: run_gen check %s.%s did not finish in %s; run it yourself before you call this done.", chk.Dir, chk.TestName, stopBudget)
+			return nil, warn, true
+		}
+		if err != nil {
+			return []string{fmt.Sprintf("run_gen obligation (%s.%s) failed — run `%s`:\n%s", chk.Dir, chk.TestName, chk.Command, failText)}, "", true
+		}
+	}
+	return nil, "", false
 }
 
 func runStopExtraCommands(ctx context.Context, root string, cmds, problems []string) ([]string, string) {

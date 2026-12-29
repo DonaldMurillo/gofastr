@@ -867,3 +867,43 @@ func TestSymCacheSkipsIncompleteOrMutatedBuild(t *testing.T) {
 		t.Fatalf("subsequent build should index MidBuild: %+v", idx.Symbols)
 	}
 }
+
+func TestPlanWorkTransitiveDocRunGenObligations(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "go.mod", "module example.test/docoblig\n\ngo 1.24\n")
+	write(t, root, "pkg/ui/ui.go", "package ui\nfunc Render() {}\n")
+	write(t, root, "docs/guide.md", "# Guide\n")
+	write(t, root, "docs/archive_test.go", "package docs\nimport \"testing\"\nfunc TestArchiveMatches(t *testing.T) {}\n")
+	write(t, root, "primitives/ui/primitive.yml", `primitive: ui
+summary: UI package.
+code: [pkg/ui/]
+docs: [docs/guide.md]
+`)
+	write(t, root, "primitives/docs/primitive.yml", `primitive: docs
+summary: Embedded docs.
+code: [docs/]
+obligations:
+  - kind: run_gen
+    command: go generate ./docs
+    verified_by: docs.TestArchiveMatches
+    why: Keep embedded docs archive in sync.
+`)
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("Load: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+
+	plan := c.PlanWork("Update Render in pkg/ui/ui.go", nil)
+	if !slices.Contains(plan.Docs, "docs/guide.md") {
+		t.Fatalf("expected docs/guide.md in plan.Docs, got %v", plan.Docs)
+	}
+	if !slices.Contains(plan.ExtraTests, "docs") {
+		t.Fatalf("expected transitive docs package in plan.ExtraTests, got %v", plan.ExtraTests)
+	}
+	if !slices.ContainsFunc(plan.OnChange, func(s string) bool {
+		return strings.Contains(s, "go generate ./docs") && strings.Contains(s, "docs.TestArchiveMatches")
+	}) {
+		t.Fatalf("expected transitive run_gen command in plan.OnChange, got %v", plan.OnChange)
+	}
+}

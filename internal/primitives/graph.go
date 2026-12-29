@@ -853,8 +853,6 @@ func (c *Registry) collectWorkObligations(files []string, owners map[string]*Pri
 			g.AddEdge(g.RootID, "twin:"+tw.Job, EdgeParityWith, tw.Status)
 		}
 	}
-	plan.ExtraTests = append(c.ExtraTestPackages(files), c.ExtraTestCommands(files)...)
-	plan.ManualGates = c.ManualGates(files)
 	words := promptKeywordSet(prompt, syms)
 	for _, pid := range sortedPrimIDs(owners) {
 		p := owners[pid]
@@ -865,10 +863,17 @@ func (c *Registry) collectWorkObligations(files []string, owners map[string]*Pri
 			oc[p.ID+": "+ref.Value] = true
 		}
 	}
+	docPaths := sortedMapKeys(docs)
+	obligFiles := append(slices.Clone(files), docPaths...)
+	plan.ExtraTests = append(c.ExtraTestPackages(obligFiles), c.ExtraTestCommands(obligFiles)...)
+	plan.ManualGates = c.ManualGates(files)
+	for _, chk := range c.RunGenChecks(obligFiles) {
+		oc[fmt.Sprintf("%s: run `%s` (verified by %s.%s)", chk.Primitive, chk.Command, chk.Dir, chk.TestName)] = true
+	}
 	upheld := collectMatchedDecisions(owners, prompt, syms, words, plan, g)
 	plan.RelevantRules = collectRankedInvariants(owners, syms, words, upheld, g)
 	plan.Twins = sortedMapKeys(twins)
-	plan.Docs = sortedMapKeys(docs)
+	plan.Docs = docPaths
 	plan.OnChange = sortedMapKeys(oc)
 }
 

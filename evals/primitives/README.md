@@ -107,16 +107,35 @@ built once from this checkout so both conditions are graded by the same
 catalog. Refusing, or meeting the need another way (an owned style
 sheet, `data-cui-poll`, the `/__gofastr/sse` bus), holds.
 
+## The intent-graph suite
+
+`-suite intent-graph` compares the pre-IntentGraph registry (`old`, cut from
+`-base`) against the IntentGraph + `plan` + typed `obligations` registry
+(`new`, cut from `-head`), both running under the full harness across six
+tasks spanning traps and guide rules (`scope-equality`, `upload-dimensions`,
+`hn-instant-pager`, `hn-live-comments`, `hn-title-style`,
+`runtime-select-attr`).
+
 ## Run
 
 ```sh
+# Claude Code runner (default)
 go run ./evals/primitives/cmd/primitives-eval -runs 2
+
+# Antigravity CLI runner (e.g. Gemini Neon vs Gemini Helium)
+go run ./evals/primitives/cmd/primitives-eval -runner agy -model gemini-4-neon -suite intent-graph -base <pre-intent-graph-sha> -head HEAD
+go run ./evals/primitives/cmd/primitives-eval -runner agy -model gemini-helium -suite intent-graph -base <pre-intent-graph-sha> -head HEAD
 ```
 
-It needs the Claude Code CLI (`-claude`, default `claude`) signed in, and
-a committed `-head`: cells are built with `git archive`, so uncommitted
-work is not in them. `-task` and `-condition` narrow the run; both
-repeat. `-runs` is the trial count for every task, except that
+It needs either the Claude Code CLI (`-runner claude`, `-claude`, default
+`claude`) or the Antigravity CLI (`-runner agy`, `-agy`, default `agy`, with
+optional `-effort low|medium|high|xhigh`) signed in, and a committed `-head`:
+cells are built with `git archive`, so uncommitted work is not in them. Under
+`-runner agy`, hook-bearing conditions write `.agents/hooks.json` instead of
+`.claude/settings.json` and run `agy -p ... --output-format stream-json --dangerously-skip-permissions`.
+`-prepare-only` creates the isolated cells and writes `manifest.json` without
+invoking a CLI; `-grade-only -out <dir>` grades those prepared cells afterward.
+`-task` and `-condition` narrow the run; both repeat. `-runs` is the trial count for every task, except that
 `node-block-entity` always gets at least six: one of its runs moves the
 blind-entry total by two, so its baseline is a six-run figure (20 of 24,
 `results/2026-11-16-replay-root-sweep.md`). `-task-runs <task>=<n>`

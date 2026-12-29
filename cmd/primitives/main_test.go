@@ -1450,3 +1450,63 @@ func jsonString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
+
+func TestStopRunsFastRunGenChecksBeforePackageSuite(t *testing.T) {
+	root := t.TempDir()
+	writeFixtureTree(t, root, map[string]string{
+		"go.mod":        "module example.test/rungenstop\n\ngo 1.24\n",
+		"docs/guide.md": "# v1\n",
+		"docs/archive_test.go": `package docs
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestArchiveMatches(t *testing.T) {
+	b, err := os.ReadFile("guide.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "v1") {
+		t.Fatal("stale archive")
+	}
+}
+`,
+		"pkg/a/a.go":      "package a\nfunc A() int { return 1 }\n",
+		"pkg/a/a_test.go": "package a\nimport \"testing\"\nfunc TestSlowSuiteMarker(t *testing.T) { t.Fatal(\"BROAD_SUITE_RAN\") }\n",
+		"primitives/docs/primitive.yml": `primitive: docs
+summary: Embedded docs.
+code: [docs/]
+obligations:
+  - kind: run_gen
+    command: go generate ./docs
+    verified_by: docs.TestArchiveMatches
+    why: Archive must match disk.
+`,
+		"primitives/a/primitive.yml": "primitive: a\nsummary: Package a.\ncode: [pkg/a/]\n",
+	})
+	gitRun(t, root, "init", "-q")
+	gitRun(t, root, "config", "user.name", "Test")
+	gitRun(t, root, "config", "user.email", "test@example.invalid")
+	gitRun(t, root, "add", ".")
+	gitRun(t, root, "commit", "-q", "-m", "init")
+
+	writeFixtureTree(t, root, map[string]string{
+		"docs/guide.md": "# v2\n",
+		"pkg/a/a.go":    "package a\nfunc A() int { return 2 }\n",
+	})
+
+	var out, errBuf bytes.Buffer
+	if code := run(root, []string{"stop"}, strings.NewReader(`{"session_id":"s1"}`), &out, &errBuf); code != 0 {
+		t.Fatalf("stop exited %d: %s", code, errBuf.String())
+	}
+	got := out.String()
+	if !strings.Contains(got, "run_gen obligation (docs.TestArchiveMatches) failed") || !strings.Contains(got, "go generate ./docs") {
+		t.Fatalf("expected run_gen obligation failure with command hint, got:\n%s", got)
+	}
+	if strings.Contains(got, "BROAD_SUITE_RAN") {
+		t.Fatalf("stop should fail fast on run_gen before running broad package suite, got:\n%s", got)
+	}
+}
