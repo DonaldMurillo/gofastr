@@ -150,10 +150,10 @@ func (q *pageQueue) seed(pass *contracts.Pass, inv inventory, listed map[string]
 		}
 	}
 	if inv.Pages == nil {
-		q.hint("/")
+		q.hint("/", false)
 		for _, r := range analyzers.Routes(pass).Routes {
 			if r.Screen {
-				q.hint(r.Pattern)
+				q.hint(r.Pattern, true)
 			}
 		}
 	}
@@ -173,8 +173,8 @@ func (q *pageQueue) addDeferred(pass *contracts.Pass) error {
 
 // Candidate URLs discovered outside the public inventory still need
 // an anonymous response. Do not publish or credit login redirects.
-func (q *pageQueue) hint(p string) {
-	if strings.ContainsAny(p, ":{}*") || strings.HasPrefix(p, "/__") {
+func (q *pageQueue) hint(p string, pattern bool) {
+	if strings.HasPrefix(p, "/__") || pattern && (strings.Contains(p, "/:") || strings.ContainsAny(p, "{}*")) {
 		return
 	}
 	_ = q.add(p, false)
@@ -183,12 +183,12 @@ func (q *pageQueue) hint(p string) {
 func (q *pageQueue) follow(doc document, hasInventory bool) {
 	if !hasInventory {
 		for _, route := range doc.Routes {
-			q.hint(route)
+			q.hint(route, true)
 		}
 	}
 	for _, link := range doc.Links {
 		if u, err := url.Parse(link); err == nil && u.Host == "" && !u.IsAbs() {
-			q.hint(link)
+			q.hint(link, false)
 		}
 	}
 }

@@ -144,6 +144,28 @@ func TestSEOAssetFingerprint(t *testing.T) {
 	}
 }
 
+func TestSEOTracksLinkedHTML(t *testing.T) {
+	root := browserPass(t).Root
+	target := filepath.Join(root, "index.page")
+	if err := os.Symlink("index.page", filepath.Join(root, "index.html")); err != nil {
+		t.Skip(err)
+	}
+	fingerprint := func(text string) string {
+		t.Helper()
+		if err := os.WriteFile(target, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+		p, err := contracts.NewPass(root, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.SEOSource()
+	}
+	if before, after := fingerprint("first"), fingerprint("other"); before == "" || after == "" || before == after {
+		t.Fatal("linked HTML must be included in audit evidence")
+	}
+}
+
 func TestIsolatedPublicPages(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires Chrome")
@@ -343,6 +365,11 @@ func checkBrowserFindings(t *testing.T, r *contracts.Report) {
 
 func TestAuditURLs(t *testing.T) {
 	t.Helper()
+	q := pageQueue{required: map[string]bool{}}
+	q.follow(document{Routes: []string{"/posts/:id"}, Links: []string{"/files/a:b"}}, false)
+	if len(q.queue) != 1 || q.queue[0] != "/files/a:b" {
+		t.Fatalf("unexpected crawl queue %v", q.queue)
+	}
 	for _, bad := range []string{"ftp://example.org", "http://user:secret@example.org", "https://example.org/foo", "//example.org"} {
 		if _, err := newSite(bad); err == nil {
 			t.Errorf("accepted %s", bad)

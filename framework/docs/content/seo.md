@@ -51,7 +51,8 @@ Run the full check from your app directory with Chrome installed.
 gofastr verify
 ```
 
-The command reuses a matching dev server or starts a temporary copy.
+The command builds a fresh preview unless you set `GOFASTR_SEO_URL`.
+When you set that variable, verify the server runs your latest code.
 It runs axe after measuring each page so the scan cannot inflate the
 timings. The focused `gofastr audit seo --url <origin>` command is
 available for inspecting a specific server. It also runs axe in both color schemes

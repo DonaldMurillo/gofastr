@@ -13,12 +13,12 @@ public UI screens in Chrome, runs axe in both color schemes and
 violation is an error (`GOFASTR1207`). A failed test stops the run.
 
 Only run full verification on trusted code. It can execute the app.
-GoFastr first looks for a matching loopback dev server. Otherwise it
-builds the main package and starts it in a temporary working directory
+GoFastr builds the main package and starts it in a temporary working directory
 with fresh environment settings, a temporary home and copies of
 `static/`, `pages/` and `public/` when present. This does not sandbox
 the process. Apps with special startup requirements can set
-`GOFASTR_SEO_URL` to an existing server. The URL overrides discovery.
+`GOFASTR_SEO_URL` to an existing server. When you supply the URL,
+make sure that server runs your latest code.
 
 From a monorepo root, select one app with `gofastr verify examples/site`.
 Library roots, capability and rule filters, `--changed`, `--no-vet`,

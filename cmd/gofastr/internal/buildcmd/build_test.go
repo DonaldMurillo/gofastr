@@ -1021,6 +1021,20 @@ func TestBuildPackageChecksTargetSettings(t *testing.T) {
 			t.Fatalf("build %v: %d %s", args, code, out)
 		}
 	}
+	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
+	addFile(t, root, "routes.go", `package main
+import "github.com/DonaldMurillo/gofastr/core/router"
+func wire(r *router.Router) { r.Get("/orders", nil) }
+`)
+	if err := os.MkdirAll(filepath.Join(root, ".gofastr"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	addFile(t, root, ".gofastr/semantic-coverage.json", `{"version":1,"routes":{"/orders":["GET"]}}`)
+	for _, skip := range []bool{false, true} {
+		if !buildContractChecks(root, dir, skip) {
+			t.Errorf("target deferral ignored project evidence, skip=%t", skip)
+		}
+	}
 }
 
 func TestBuildCommandBlocksDeferredWork(t *testing.T) {

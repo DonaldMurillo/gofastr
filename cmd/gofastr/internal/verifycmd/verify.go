@@ -869,8 +869,8 @@ func printVerifyUsage() {
   gofastr verify [capability...] [flags]
 
 Runs vet and contract checks. In an app directory, a full run also runs
-go test ./... and checks public screens in Chrome. It reuses gofastr dev
-or starts the app in a temporary directory. Only verify trusted apps.
+go test ./... and checks public screens in Chrome. It builds a fresh preview
+unless GOFASTR_SEO_URL selects a server. Only verify trusted apps.
 Strict by default: every rule in the catalog is enforced at its declared
 severity unless a gofastr.settings.yml relaxes it, or a
 %s directive on the line waives one instance.

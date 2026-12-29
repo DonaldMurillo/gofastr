@@ -50,8 +50,18 @@ func (p *Pass) SEOSource() string {
 			h.Write(body)
 		}
 	}
+	root, err := os.OpenRoot(p.Root)
+	if err != nil {
+		return ""
+	}
+	defer root.Close()
 	for _, rel := range p.seoAssets {
-		body, err := os.ReadFile(filepath.Join(p.Root, rel))
+		name := filepath.FromSlash(rel)
+		info, err := root.Stat(name)
+		if err != nil || !info.Mode().IsRegular() {
+			return ""
+		}
+		body, err := root.ReadFile(name)
 		if err != nil {
 			return ""
 		}

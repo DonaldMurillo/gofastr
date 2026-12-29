@@ -251,7 +251,7 @@ func checkTarget(at, id, selector, target string) error {
 			return fmt.Errorf("%s: route needs METHOD /pattern", at)
 		}
 	case selector == "route":
-		if !strings.HasPrefix(target, "/") || strings.ContainsAny(target, " #") {
+		if !strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") || strings.ContainsAny(target, " #") {
 			return fmt.Errorf("%s: expected a page path starting with /", at)
 		}
 	case selector == "hook":

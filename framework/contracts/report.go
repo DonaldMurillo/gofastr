@@ -163,10 +163,16 @@ func (r *Report) summarize() {
 	})
 }
 
-func (r *Report) noteSuppressed(ruleID string, d Diagnostic, reason string) {
-	file := d.File
+func (r *Report) noteSuppressed(d Diagnostic, reason string, deferrals []Deferral) {
+	ruleID, file := d.RuleID, d.File
 	r.Suppressed++
 	r.Waivers = append(r.Waivers, Waiver{Rule: ruleID, File: file, Line: d.Line, Message: d.Message, Reason: reason})
+	for _, def := range deferrals {
+		if ruleID == def.RuleID && diagnosticTarget(d) == def.Target {
+			r.deferredSlots = append(r.deferredSlots, BaselineDeferral{ruleID, file, def.Target})
+			return
+		}
+	}
 	r.claimSlot(ruleID, file)
 }
 func (r *Report) claimSlot(ruleID, file string) {
