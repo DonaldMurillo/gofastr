@@ -27,6 +27,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime/minify"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
+	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
@@ -1097,6 +1098,37 @@ func TestAdoptVisitorBoundedAndScopedToSharedPages(t *testing.T) {
 			t.Fatalf("POST /sign hits = %d, want 1", got)
 		}
 	})
+}
+
+func TestAdoptedVisitorScriptLeavesWidgetsToTheServer(t *testing.T) {
+	skipShortBrowser(t)
+	registry.IsolateForTest(t)
+	widget.IsolateForTest(t)
+	layout := func(name string) *app.Layout {
+		return app.NewLayout(name, app.LayoutSpec{}, func(_ context.Context, l *app.LayoutTree) render.HTML { return l.Primary() })
+	}
+	a := app.NewApp("adopted-widgets")
+	a.RegisterScreen(app.NewScreen("/open", htmlComp(`<a id="to-shared" href="/shared">Shared</a>`)).WithTitle("Open"), layout("open"))
+	a.Register("/shared", htmlComp(`<p id="shared-page">shared</p>`), layout("shared"), app.Shared(app.SharedPage{}))
+	ds, routes := New(a), router.New()
+	ds.Mount(routes)
+	ds.ValidateBoot() // registers the toast stack, a widget on every page
+	var asked atomic.Int32
+	srv := e2eServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/__gofastr/widgets" && asked.Add(1) == 1 {
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+			return
+		}
+		routes.ServeHTTP(w, r)
+	}))
+	ctx := e2eExecCtx(t)
+	chromedptest.MustDof(t, ctx, "open", chromedp.Navigate(srv.URL+"/open"),
+		e2ePoll(`!!(window.__gofastr && window.__gofastr.navigate) && !!document.getElementById('to-shared')`, 10*time.Second))
+	eventually(t, "the first page asks for its widgets", func() bool { return asked.Load() == 1 })
+	chromedptest.MustDof(t, ctx, "the shared page gets the widgets the first page missed",
+		chromedp.Click(chromedp.ID(`to-shared`)),
+		e2ePoll(`!!document.querySelector('script[data-cui-visitor]') && !!document.getElementById('shared-page')`, 10*time.Second),
+		e2ePoll(`Object.keys(window.__gofastr._widgetCatalog || {}).length > 0`, 5*time.Second))
 }
 
 func TestVisitorCancelsReplayWhenSubmitterDetaches(t *testing.T) {

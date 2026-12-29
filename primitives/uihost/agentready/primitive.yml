@@ -113,6 +113,10 @@ invariants:
       - test: framework/uihost.TestNotFoundLinkHeaderHasNoMarkdownAlternate
       - test: framework/uihost.TestLinkAlternatePathControlBytes
       - test: framework/uihost.TestSweepAgentMarkdownAlternateStripsControls
+  - id: link-alternate-keeps-the-locale
+    rule: On a page under a locale prefix the markdown alternate link names the same prefix.
+    enforced_by:
+      - test: framework/uihost.TestLinkAlternatePathControlBytes
   - id: accept-q-zero-refuses
     rule: A media range with q=0 does not select markdown or problem JSON, and */* or text/html alone never selects problem JSON.
     enforced_by:

@@ -23,6 +23,10 @@ invariants:
     rule: Every SQL write of an erasure's planes, the audit plane included, runs in one transaction, so an error at any point before the commit leaves every row as it was; the store erasers and the retry bookkeeping in gofastr_erase_identities run after the commit, and their failure returns an error without undoing it.
     enforced_by:
       - test: framework.TestEraseUserData_RollsBackOnMidFlightFailure
+  - id: erase-drops-shared-pages
+    rule: An erasure that is not a dry run drops every shared page, in memory and at the CDN, before it returns, also when it returns an error.
+    enforced_by:
+      - test: framework.TestSharedPagesFollowEveryKindOfWrite
   - id: erase-is-hard
     rule: Erasure deletes the user's rows with raw SQL, soft-deleted rows included, and a second erasure of the same user changes nothing and does not error.
     enforced_by:

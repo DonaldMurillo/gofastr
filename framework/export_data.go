@@ -27,6 +27,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/datexport"
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/framework/db"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
@@ -192,7 +193,8 @@ func sqliteWAL(ctx context.Context, db *sql.DB) bool {
 
 // ImportData restores an ExportData archive verbatim, parents first, in one
 // transaction. It refuses an archive whose format, sources, columns, keys or
-// checksums do not match the live schema, and then writes nothing.
+// checksums do not match the live schema, and then writes nothing. Once the rows
+// are saved it drops every shared page.
 func (a *App) ImportData(ctx context.Context, dir string) error {
 	if a == nil {
 		return fmt.Errorf("framework: ImportData on nil App")
@@ -200,22 +202,50 @@ func (a *App) ImportData(ctx context.Context, dir string) error {
 	if a.DB == nil {
 		return fmt.Errorf("framework: ImportData requires App.DB")
 	}
-	mb, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
-	if err != nil {
-		return fmt.Errorf("framework: import: read manifest: %w", err)
-	}
-	var manifest exportManifest
-	if err := json.Unmarshal(mb, &manifest); err != nil {
-		return fmt.Errorf("framework: import: parse manifest: %w", err)
-	}
-	if manifest.Format != exportFormatVersion && manifest.Format != exportFormatV1 {
-		return fmt.Errorf("framework: import: unsupported archive format %q (want %q)",
-			manifest.Format, exportFormatVersion)
-	}
-
-	live, err := a.collectSources(ctx)
+	manifest, err := readImportManifest(dir)
 	if err != nil {
 		return err
+	}
+	dialect := migrate.DetectDialect(a.DB)
+	plans, err := a.planImport(ctx, dir, manifest, dialect)
+	if err != nil {
+		return err
+	}
+	if err := a.writeImport(ctx, dialect, plans); err != nil {
+		return err
+	}
+	return a.dropPagesAfterImport(ctx)
+}
+
+func readImportManifest(dir string) (exportManifest, error) {
+	var manifest exportManifest
+	mb, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		return manifest, fmt.Errorf("framework: import: read manifest: %w", err)
+	}
+	if err := json.Unmarshal(mb, &manifest); err != nil {
+		return manifest, fmt.Errorf("framework: import: parse manifest: %w", err)
+	}
+	if manifest.Format != exportFormatVersion && manifest.Format != exportFormatV1 {
+		return manifest, fmt.Errorf("framework: import: unsupported archive format %q (want %q)",
+			manifest.Format, exportFormatVersion)
+	}
+	return manifest, nil
+}
+
+type importPlan struct {
+	src  exportSource
+	cols []string
+	keys []string
+	path string
+	sum  string
+	phys string
+}
+
+func (a *App) planImport(ctx context.Context, dir string, manifest exportManifest, dialect migrate.Dialect) ([]importPlan, error) {
+	live, err := a.collectSources(ctx)
+	if err != nil {
+		return nil, err
 	}
 	liveByID := make(map[string]exportSource, len(live))
 	liveOrder := make(map[string]int, len(live))
@@ -223,131 +253,133 @@ func (a *App) ImportData(ctx context.Context, dir string) error {
 		liveByID[s.name] = s
 		liveOrder[s.name] = i
 	}
-	dialect := migrate.DetectDialect(a.DB)
-
-	type planned struct {
-		src  exportSource
-		cols []string
-		keys []string
-		path string
-		sum  string
-		phys string
-	}
-	plans := make([]planned, 0, len(manifest.Entities))
+	plans := make([]importPlan, 0, len(manifest.Entities))
 	listed := make(map[string]bool, len(manifest.Entities))
 	for _, ent := range manifest.Entities {
 		src, ok := liveByID[ent.Name]
 		if !ok {
-			return fmt.Errorf("framework: import: source %q is not a live entity or registered exporter", ent.Name)
+			return nil, fmt.Errorf("framework: import: source %q is not a live entity or registered exporter", ent.Name)
 		}
 		if listed[ent.Name] {
-			return fmt.Errorf("framework: import: source %q is listed twice in the manifest", ent.Name)
+			return nil, fmt.Errorf("framework: import: source %q is listed twice in the manifest", ent.Name)
 		}
 		listed[ent.Name] = true
-		if ent.Table != src.table {
-			return fmt.Errorf("framework: import: source %q archive table %q != live table %q",
-				ent.Name, ent.Table, src.table)
-		}
-		liveCols := make(map[string]bool, len(src.columns))
-		for _, c := range src.columns {
-			liveCols[c] = true
-		}
-		cols := make([]string, 0, len(ent.Columns))
-		for _, c := range ent.Columns {
-			if !liveCols[c] {
-				return fmt.Errorf("framework: import: source %q column %q is not in the live schema", ent.Name, c)
-			}
-			cols = append(cols, c)
-		}
-		keyCols, err := archiveKeyColumns(src.primaryKey, cols)
+		p, err := a.planImportSource(ctx, ent, src, dialect)
 		if err != nil {
-			return fmt.Errorf("framework: import: source %q: %w", ent.Name, err)
+			return nil, err
 		}
-		ndjsonPath := filepath.Join(dir, ent.Name+".ndjson")
-		if _, err := os.Stat(ndjsonPath); err != nil {
-			return fmt.Errorf("framework: import: read %q: %w", ent.Name, err)
+		p.path = filepath.Join(dir, ent.Name+".ndjson")
+		if _, err := os.Stat(p.path); err != nil {
+			return nil, fmt.Errorf("framework: import: read %q: %w", ent.Name, err)
 		}
-		phys, exists, err := physicalTable(ctx, a.DB, src.table, dialect, !src.raw)
-		if err != nil {
-			return fmt.Errorf("framework: import: probe %q: %w", src.table, err)
-		}
-		if !exists {
-			return fmt.Errorf("framework: import: source %q table %q is not in the database", ent.Name, src.table)
-		}
-		plans = append(plans, planned{src: src, cols: cols, keys: keyCols, path: ndjsonPath, sum: ent.SHA256, phys: phys})
+		plans = append(plans, p)
 	}
-	slices.SortStableFunc(plans, func(x, y planned) int {
+	slices.SortStableFunc(plans, func(x, y importPlan) int {
 		return liveOrder[x.src.name] - liveOrder[y.src.name]
 	})
+	return plans, nil
+}
 
+func (a *App) planImportSource(ctx context.Context, ent manifestEntry, src exportSource, dialect migrate.Dialect) (importPlan, error) {
+	if ent.Table != src.table {
+		return importPlan{}, fmt.Errorf("framework: import: source %q archive table %q != live table %q",
+			ent.Name, ent.Table, src.table)
+	}
+	for _, c := range ent.Columns {
+		if !slices.Contains(src.columns, c) {
+			return importPlan{}, fmt.Errorf("framework: import: source %q column %q is not in the live schema", ent.Name, c)
+		}
+	}
+	cols := slices.Clone(ent.Columns)
+	keyCols, err := archiveKeyColumns(src.primaryKey, cols)
+	if err != nil {
+		return importPlan{}, fmt.Errorf("framework: import: source %q: %w", ent.Name, err)
+	}
+	phys, exists, err := physicalTable(ctx, a.DB, src.table, dialect, !src.raw)
+	if err != nil {
+		return importPlan{}, fmt.Errorf("framework: import: probe %q: %w", src.table, err)
+	}
+	if !exists {
+		return importPlan{}, fmt.Errorf("framework: import: source %q table %q is not in the database", ent.Name, src.table)
+	}
+	return importPlan{src: src, cols: cols, keys: keyCols, sum: ent.SHA256, phys: phys}, nil
+}
+
+func (a *App) writeImport(ctx context.Context, dialect migrate.Dialect, plans []importPlan) error {
 	tx, err := a.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("framework: import: begin tx: %w", err)
 	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = tx.Rollback()
-		}
-	}()
-	type heldRefs struct {
-		src  exportSource
-		phys string
-		refs []deferredRef
-	}
-	var held []heldRefs
-	for _, p := range plans {
-		data, err := os.ReadFile(p.path)
+	defer func() { _ = tx.Rollback() }()
+	held := make([][]deferredRef, len(plans))
+	for i, p := range plans {
+		rows, err := readImportRows(p)
 		if err != nil {
-			return fmt.Errorf("framework: import: read %q: %w", p.src.name, err)
+			return err
 		}
-		if sha256Hex(data) != p.sum {
-			return fmt.Errorf("framework: import: source %q checksum mismatch (archive corrupt or tampered)", p.src.name)
-		}
-		rows, err := decodeNDJSON(data)
-		if err != nil {
-			return fmt.Errorf("framework: import: parse %q: %w", p.src.name, err)
-		}
-		if err := rowsHaveKeys(rows, p.keys); err != nil {
-			return fmt.Errorf("framework: import: source %q: %w", p.src.name, err)
-		}
-		canonicalTimes(rows, p.src.timestamps, p.src.dates)
-		var deferred []deferredRef
-		if len(p.src.selfRefs) > 0 {
-			rows, deferred = parentRowsFirst(rows, p.src.primaryKey, p.src.selfRefs)
-		}
-		if len(p.src.laterRefs) > 0 {
-			var later []deferredRef
-			if rows, later, err = holdLaterRefs(rows, p.src.primaryKey, p.src.laterRefs); err != nil {
-				return fmt.Errorf("framework: import: write %q: %w", p.src.name, err)
-			}
-			held = append(held, heldRefs{src: p.src, phys: p.phys, refs: later})
-		}
-		if err := rawWriteAll(ctx, tx, p.phys, p.cols, rows); err != nil {
-			return fmt.Errorf("framework: import: write %q: %w", p.src.name, err)
-		}
-		if err := applyDeferredRefs(ctx, tx, p.phys, p.src.primaryKey, deferred); err != nil {
-			return fmt.Errorf("framework: import: write %q: %w", p.src.name, err)
-		}
-		serial := p.src.serial
-		if p.src.raw {
-			if serial, err = sequencedColumns(ctx, tx, dialect, p.phys, p.cols); err != nil {
-				return fmt.Errorf("framework: import: write %q: %w", p.src.name, err)
-			}
-		}
-		if err := resetSerialSequences(ctx, tx, dialect, p.phys, serial); err != nil {
+		if held[i], err = writeImportSource(ctx, tx, dialect, p, rows); err != nil {
 			return fmt.Errorf("framework: import: write %q: %w", p.src.name, err)
 		}
 	}
-	for _, h := range held {
-		if err := applyDeferredRefs(ctx, tx, h.phys, h.src.primaryKey, h.refs); err != nil {
-			return fmt.Errorf("framework: import: write %q: %w", h.src.name, err)
+	for i, p := range plans {
+		if err := applyDeferredRefs(ctx, tx, p.phys, p.src.primaryKey, held[i]); err != nil {
+			return fmt.Errorf("framework: import: write %q: %w", p.src.name, err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("framework: import: commit: %w", err)
 	}
-	committed = true
+	return nil
+}
+
+func readImportRows(p importPlan) ([]map[string]any, error) {
+	data, err := os.ReadFile(p.path)
+	if err != nil {
+		return nil, fmt.Errorf("framework: import: read %q: %w", p.src.name, err)
+	}
+	if sha256Hex(data) != p.sum {
+		return nil, fmt.Errorf("framework: import: source %q checksum mismatch (archive corrupt or tampered)", p.src.name)
+	}
+	rows, err := decodeNDJSON(data)
+	if err != nil {
+		return nil, fmt.Errorf("framework: import: parse %q: %w", p.src.name, err)
+	}
+	if err := rowsHaveKeys(rows, p.keys); err != nil {
+		return nil, fmt.Errorf("framework: import: source %q: %w", p.src.name, err)
+	}
+	canonicalTimes(rows, p.src.timestamps, p.src.dates)
+	return rows, nil
+}
+
+func writeImportSource(ctx context.Context, tx *sql.Tx, dialect migrate.Dialect, p importPlan, rows []map[string]any) (later []deferredRef, err error) {
+	var deferred []deferredRef
+	if len(p.src.selfRefs) > 0 {
+		rows, deferred = parentRowsFirst(rows, p.src.primaryKey, p.src.selfRefs)
+	}
+	if len(p.src.laterRefs) > 0 {
+		if rows, later, err = holdLaterRefs(rows, p.src.primaryKey, p.src.laterRefs); err != nil {
+			return nil, err
+		}
+	}
+	if err := rawWriteAll(ctx, tx, p.phys, p.cols, rows); err != nil {
+		return nil, err
+	}
+	if err := applyDeferredRefs(ctx, tx, p.phys, p.src.primaryKey, deferred); err != nil {
+		return nil, err
+	}
+	serial := p.src.serial
+	if p.src.raw {
+		if serial, err = sequencedColumns(ctx, tx, dialect, p.phys, p.cols); err != nil {
+			return nil, err
+		}
+	}
+	return later, resetSerialSequences(ctx, tx, dialect, p.phys, serial)
+}
+
+func (a *App) dropPagesAfterImport(ctx context.Context) error {
+	if err := a.pages.bustAll(db.WithoutTx(ctx)); err != nil {
+		return fmt.Errorf("framework: import: the rows are saved, but dropping the shared pages failed: %w", err)
+	}
 	return nil
 }
 
