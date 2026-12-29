@@ -244,6 +244,7 @@ func TestAdviceNamesAnUnfinishedReview(t *testing.T) {
 	}
 	for _, c := range []struct{ name, command, status, want string }{
 		{"approved", "gh pr merge 5", of("success"), ""},
+		{"pending", "gh pr merge 5", of("pending"), "has not finished"},
 		{"not finished", "gh pr merge 5", `{"statuses":[{"context":"other","state":"success"}]}`, "has not finished"},
 		{"broke off", "gh pr merge 5", of("error"), `comment "@gofastr-agent-review review"`},
 		{"not approved", "gh pr merge 5", of("failure"), "did not approve this commit"},
@@ -528,6 +529,7 @@ func main() {
 		}
 		return string(out)
 	}
+	checkSkippedStop(t, name("mergegate"))
 	const cmd = "gh pr merge 5 -R " + here
 	if got := run(cmd); !strings.Contains(got, "#5: it has the agent-working label") || !strings.Contains(got, "MERGE_PERMISSION=") {
 		t.Errorf("got %q", got)
@@ -546,6 +548,15 @@ func main() {
 	err := json.Unmarshal([]byte(run(permitted)), &advice)
 	if got := advice.HookSpecificOutput; err != nil || got.HookEventName != "PreToolUse" || !strings.Contains(got.AdditionalContext, "#5: the GoFastr Agent Review of this commit has not finished") {
 		t.Errorf("permitted: %+v, %v", got, err)
+	}
+}
+
+func checkSkippedStop(t *testing.T, binary string) {
+	t.Helper()
+	stop := exec.Command(binary, "-stop")
+	stop.Stdin = strings.NewReader(`{"hookEventName":"Stop","fullyIdle":false}`)
+	if out, err := stop.Output(); err != nil || strings.TrimSpace(string(out)) != "{}" {
+		t.Errorf("idle check returned %q, %v", out, err)
 	}
 }
 
@@ -655,6 +666,7 @@ func TestStopNudge(t *testing.T) {
 	pull := func(labels string) string {
 		return `[{"number":5,"labels":[{"name":"` + strings.ReplaceAll(labels, " ", `"},{"name":"`) + `"}],"head":{"sha":"abc"}}]`
 	}
+	full := `{"total_count":101,"check_runs":[` + strings.Repeat(`{"status":"completed","conclusion":"success"},`, 99) + `{"status":"completed","conclusion":"success"}]}`
 	green := `{"check_runs":[{"status":"completed","conclusion":"success"},{"status":"completed","conclusion":"skipped"}]}`
 	for _, c := range []struct {
 		name   string
@@ -663,6 +675,11 @@ func TestStopNudge(t *testing.T) {
 		want   string
 	}{
 		{name: "green and never handed over", want: "--remove-label agent-working --add-label ready-to-merge"},
+		{name: "draft", set: fake{pulls: `[{"number":5,"draft":true,"head":{"sha":"abc"}}]`}},
+		{name: "later check running", set: fake{runs: full, runs + "&page=2": `{"total_count":101,"check_runs":[{"status":"queued"}]}`}},
+		{name: "later check failed", set: fake{runs: full, runs + "&page=2": `{"total_count":101,"check_runs":[{"status":"completed","conclusion":"failure"}]}`}},
+		{name: "all pages passed", set: fake{runs: full, runs + "&page=2": green}, want: "ready-to-merge"},
+		{name: "missing page", set: fake{runs: full}},
 		{name: "already ready", set: fake{pulls: pull("ready-to-merge")}},
 		{name: "changes needed", set: fake{pulls: pull("agent-working changes-needed")}},
 		{name: "waits for the owner", set: fake{pulls: pull("needs-owner")}},
@@ -723,7 +740,10 @@ func TestStopNudgeSpeaksOncePerPushedCommit(t *testing.T) {
 		"repos/" + here + "/commits/abc/status?per_page=100":             `{"statuses":[]}`,
 	}.gate("")
 	git := func(_ string, args ...string) ([]byte, error) {
-		if args[len(args)-2] == "--abbrev-ref" {
+		switch args[len(args)-2] {
+		case "status":
+			return nil, nil
+		case "--abbrev-ref":
 			return []byte("a/b\n"), nil
 		}
 		return []byte("abc\n"), nil
@@ -779,5 +799,20 @@ func TestMainRefusesAMergeItCannotCheck(t *testing.T) {
 	var deny map[string]string
 	if err := json.Unmarshal([]byte(run("gh pr merge 5", "-json")), &deny); err != nil || deny["decision"] != "deny" || deny["reason"]+"\n" != refused {
 		t.Errorf("-json answer = %v (%v), want a deny carrying the same reason", deny, err)
+	}
+}
+
+func TestStopNudgeNeedsCleanTree(t *testing.T) {
+	g := gate{origin: func(string) string {
+		t.Error("looked up a pull request with unverified local changes")
+		return ""
+	}}
+	for _, err := range []error{nil, errors.New("status failed")} {
+		stopNudge(g, []byte(`{"hook_event_name":"Stop"}`), func(_ string, args ...string) ([]byte, error) {
+			if err != nil || !slices.Equal(args, []string{"status", "--porcelain"}) {
+				return nil, err
+			}
+			return []byte("?? local.go"), nil
+		})
 	}
 }

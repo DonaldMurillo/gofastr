@@ -120,18 +120,21 @@ func (g gate) afterMerge(repo, number string) string {
 		return ""
 	}
 	const start = "comment \"@gofastr-agent-review review\" on the pull request"
+	const unfinished = "the " + review + " of this commit has not finished. It goes on after the merge: read its summary comment in a few minutes, and fix what must be fixed in a new pull request. If no review is running, " + start + "."
 	for _, s := range checks.Statuses {
 		switch {
 		case s.Context != review:
 		case s.State == "success":
 			return ""
+		case s.State == "pending":
+			return unfinished
 		case s.State == "error":
 			return "the " + review + " of this commit broke off. To start it again, also after the merge, " + start + "."
 		default:
 			return "the " + review + " did not approve this commit. Read its summary comment, and fix what must be fixed in a new pull request."
 		}
 	}
-	return "the " + review + " of this commit has not finished. It goes on after the merge: read its summary comment in a few minutes, and fix what must be fixed in a new pull request. If no review is running, " + start + "."
+	return unfinished
 }
 
 func (g gate) get(into any, path string) error {
