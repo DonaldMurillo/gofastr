@@ -12,7 +12,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
+	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/internal/browserpath"
 	"github.com/DonaldMurillo/gofastr/internal/uiaudit"
@@ -1028,7 +1030,7 @@ func TestDiscoverAppAsUserFailureAndCrossOriginRedirectGuard(t *testing.T) {
 
 	var gotKey atomic.Int32
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Gofastr-Dev-Key") != "" {
+		if r.Header.Get("X-Gofastr-Dev-Key") != "" || r.Header.Get("X-API-Key") != "" {
 			gotKey.Add(1)
 		}
 		w.WriteHeader(http.StatusOK)
@@ -1096,6 +1098,99 @@ func TestLiveBrowserHTTP500AndTableClipPriority(t *testing.T) {
 		t.Fatalf("expected /boom HTTP 500 in Unreachable, got %+v", graph.Unreachable)
 	}
 	assertHasFindingRule(t, graph.Findings, "/two-tables", uiaudit.RuleDesktopTableClip, "second wider non-action table overwrote clipped-action table")
+}
+
+// An app that checks form posts for a CSRF token still answers the audit's own calls.
+func TestDiscoverAppSignsInPastCSRF(t *testing.T) {
+	guard := middleware.CSRF(middleware.CSRFConfig{Skip: middleware.SkipBearerAuth()})
+	srv := httptest.NewServer(guard(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"result":{"structuredContent":{"name":"session","value":"abc"}}}`)
+	})))
+	defer srv.Close()
+	got, err := uiaudit.DiscoverApp(t.Context(), uiaudit.IntrospectionOptions{BaseURL: srv.URL, MCPKey: "proof", AsUser: "ada@example.com", Pages: []string{"/"}})
+	if err != nil || got.Cookie == nil || got.Cookie.Value != "abc" {
+		t.Fatalf("sign in past CSRF: %+v, %v", got, err)
+	}
+}
+
+// The accessibility scan leaves the next page to open in the scheme it is audited in.
+func TestLiveScanKeepsEachScheme(t *testing.T) {
+	if _, ok := browserpath.Find(); !ok {
+		t.Skip("no Chrome/Chromium binary installed")
+	}
+	script, err := runtime.ColorSchemeJS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprintf(w, `<!doctype html><html lang="en"><head><title>Notes</title><meta name="viewport" content="width=device-width"><script>%s</script><style>
+			body{background:#fff;color:#111}
+			[data-color-scheme="dark"] body{background:#111;color:#eee}
+		</style></head><body><main><h1>Notes</h1><p>Nothing yet.</p><p>Write one.</p><p>It is saved.</p></main></body></html>`, script)
+	}))
+	defer srv.Close()
+	graph, err := uiaudit.Run(t.Context(), uiaudit.RunConfig{
+		Introspection: uiaudit.IntrospectionOptions{BaseURL: srv.URL, Pages: []string{"/"}},
+		Viewports:     []uiaudit.ViewportSpec{{Name: "desktop", Width: 1280, Height: 900}},
+		Schemes:       []string{"light", "dark"},
+		IncludeA11y:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(graph.Nodes) != 2 {
+		t.Fatalf("audited %d of 2 schemes: %+v", len(graph.Nodes), graph.Unreachable)
+	}
+	assertNoFindingRuleOnRoute(t, graph.Findings, "/", "taste.dark_bright_island", "the dark page was audited in light")
+}
+
+func TestLiveReadsButtonsColorsAndHiddenHeadings(t *testing.T) {
+	if _, ok := browserpath.Find(); !ok {
+		t.Skip("no Chrome/Chromium binary installed")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		text, trail := "#1c4a38", "fui-breadcrumbs--compact-mobile"
+		button := `<button type="submit" class="fui-button fui-button--secondary">Mark done</button>`
+		if r.URL.Path == "/faint" {
+			text, trail = "color-mix(in oklab, #1c4a38 20%, white)", ""
+			button = `<button type="submit" class="fui-button fui-button--primary">Mark done</button>`
+		}
+		fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><style>
+			body{margin:0;padding:24px;background:#fff;color:#111}
+			button{min-width:120px;min-height:44px}
+			.unseen{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%%);white-space:nowrap}
+			.sliver{inline-size:1px;block-size:24px;overflow:hidden;white-space:nowrap}
+			.fui-breadcrumbs a{display:block;inline-size:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+			.tinted{display:inline-block;padding:16px;color:%s;background:color-mix(in oklab, #1c4a38 9%%, transparent)}
+		</style></head><body><nav class="fui-breadcrumbs %s"><a href="/">Rotate the signing keys without signing anyone out</a></nav><main><h1>Sessions</h1>%s<h2 class="unseen">What was said that day</h2><h2 class="sliver">What was decided that day</h2><p>Pick a day.</p><a class="tinted" href="/">Monday the fourth</a></main></body></html>`, text, trail, strings.Repeat(button, 4))
+	}))
+	defer srv.Close()
+	graph, err := uiaudit.Run(t.Context(), uiaudit.RunConfig{
+		Introspection: uiaudit.IntrospectionOptions{BaseURL: srv.URL, Pages: []string{"/", "/faint"}},
+		Viewports:     []uiaudit.ViewportSpec{{Name: "desktop", Width: 1280, Height: 900}, {Name: "mobile", Width: 390, Height: 844}},
+		Schemes:       []string{"light"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clipped := map[string]string{}
+	for _, f := range graph.Findings {
+		if f.Route == "/" && f.RuleID == uiaudit.RuleTextTruncationClip {
+			clipped[f.Viewport], _, _ = strings.Cut(f.Summary, " ")
+		}
+	}
+	// The narrow heading counts everywhere, the trail only where it is not meant to shorten, the unseen heading never.
+	if clipped["desktop"] != "2" || clipped["mobile"] != "1" {
+		t.Errorf("clipped texts = %v, want 2 on desktop and 1 on mobile", clipped)
+	}
+	assertHasFindingRule(t, graph.Findings, "/faint", uiaudit.RuleTextTruncationClip, "a clipped trail that is not meant to shorten")
+	assertNoFindingRuleOnRoute(t, graph.Findings, "/", "taste.low_apca_contrast", "a 9% tint is not a solid background")
+	assertNoFindingRuleOnRoute(t, graph.Findings, "/", "taste.cta_competition", "four secondary buttons are not competing primary ones")
+	assertHasFindingRule(t, graph.Findings, "/faint", "taste.low_apca_contrast", "missed faint text written as color-mix()")
+	assertHasFindingRule(t, graph.Findings, "/faint", "taste.cta_competition", "missed four primary buttons")
 }
 
 // signedInApp sends a signed-in visitor away from /login, as most apps do.

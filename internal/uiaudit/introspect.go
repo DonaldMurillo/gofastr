@@ -234,6 +234,8 @@ func callMCPTool(ctx context.Context, client *http.Client, mcpURL, devKey, tool 
 	req.Header.Set("Accept", "application/json")
 	if devKey != "" {
 		req.Header.Set(devstate.KeyHeader, devKey)
+		// An app's CSRF check lets a keyed request through; no browser sends this header by itself.
+		req.Header.Set("X-API-Key", devKey)
 	}
 	resp, err := client.Do(req)
 	if err != nil {

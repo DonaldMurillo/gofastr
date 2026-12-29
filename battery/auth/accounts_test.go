@@ -31,6 +31,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/embed"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
@@ -2202,6 +2203,12 @@ func TestGrantScopesGateLikeTokenScopes(t *testing.T) {
 }
 
 func TestSessionsRemainUnscoped(t *testing.T) {
+	var seen []access.Evaluation
+	access.SetObserver(func(e access.Evaluation) { seen = append(seen, e) })
+	t.Cleanup(func() { access.SetObserver(nil) })
+	if HasScope(embed.WithGrant(t.Context(), embed.Grant{Scopes: []string{"orders:read"}}), "orders:write") || len(seen) != 1 || seen[0].Permission != "orders:write" || seen[0].Granted {
+		t.Errorf("a scope check was not reported to the observer: %+v", seen)
+	}
 	if !HasScope(t.Context(), "anything:at-all") {
 		t.Fatal("request with neither token nor grant was treated as scoped")
 	}
