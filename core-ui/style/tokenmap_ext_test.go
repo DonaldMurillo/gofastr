@@ -474,6 +474,19 @@ func TestValidateRefusesDuplicateKeys(t *testing.T) {
 	}
 }
 
+func TestValidateRefusesUnusableExtensions(t *testing.T) {
+	for name, ext := range map[string]any{"nil pointer": (*glowTokens)(nil), "nil": nil, "not a struct": 7} {
+		th := style.DefaultTheme()
+		th.Extensions = []any{&glowTokens{Glow: style.Color{Name: "glow", Value: "#123456"}}, ext}
+		if err := th.Validate(); err == nil || !strings.Contains(err.Error(), "Theme.Extensions[1]") {
+			t.Errorf("%s: Validate = %v, want an error naming Theme.Extensions[1]", name, err)
+			if got := panicText(t, func() { _, _ = style.ApplyTokens(th, nil) }); got != "" {
+				t.Errorf("%s: ApplyTokens panicked on a theme Validate accepted: %s", name, got)
+			}
+		}
+	}
+}
+
 func TestExtendReachesScopedThemes(t *testing.T) {
 	if !strings.Contains(style.ThemeOverrideCSS("x", style.DefaultTheme().Extend(brand())), "--color-brand-glow: #FF7A00;") {
 		t.Error("scoped theme missing app token")

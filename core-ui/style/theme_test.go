@@ -1001,6 +1001,11 @@ type hiddenSlotTokens struct {
 	secret Color
 }
 
+type nilSlotTokens struct {
+	Glow *cloneGlowTokens
+	More []*cloneGlowTokens
+}
+
 func TestExtensionsSkipNilBareAndUnexportedTokens(t *testing.T) {
 	hidden := &hiddenSlotTokens{Glow: Color{Value: "#123456"}, secret: Color{Value: "#654321"}}
 	th := DefaultTheme()
@@ -1013,12 +1018,16 @@ func TestExtensionsSkipNilBareAndUnexportedTokens(t *testing.T) {
 		t.Errorf("an unaddressable bare token was named %q", bare.Name)
 	}
 	th.Extensions = th.Extensions[:2]
-	if err := th.Validate(); err != nil {
-		t.Fatalf("Validate with a nil extension and an unexported slot: %v", err)
+	if err := th.Validate(); err == nil || !strings.Contains(err.Error(), "Theme.Extensions[1]: nil token set") {
+		t.Fatalf("Validate with a nil extension = %v, want an error naming Theme.Extensions[1]", err)
 	}
 	tokens := ThemeToTokens(th)
 	if tokens["color-glow"] != "#123456" || len(tokens) != len(ThemeToTokens(DefaultTheme()))+1 {
 		t.Errorf("extensions emitted %d tokens with color-glow=%q, want one extra token", len(tokens), tokens["color-glow"])
+	}
+	th.Extensions[1] = &nilSlotTokens{More: []*cloneGlowTokens{nil}}
+	if err := th.Validate(); err != nil {
+		t.Fatalf("Validate with an unexported slot and nil pointers inside a token set: %v", err)
 	}
 }
 
