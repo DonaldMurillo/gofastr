@@ -370,7 +370,11 @@ func mergeExposureFlags(name string, root, groupMap map[string]*coreyaml.Node, g
 	if node := root["crud"]; node != nil {
 		flat := boolValue(node)
 		if groupMap["crud"] != nil && (grouped.CRUD == nil || flat != *grouped.CRUD) {
-			return entityDeclarationConflict(name, "crud", "exposure.crud", flat, grouped.CRUD)
+			set := any("null")
+			if grouped.CRUD != nil {
+				set = *grouped.CRUD
+			}
+			return entityDeclarationConflict(name, "crud", "exposure.crud", flat, set)
 		}
 		grouped.CRUD = &flat
 	}
@@ -519,8 +523,11 @@ func decodeEntityReadScope(node *coreyaml.Node, context string) (*fwentity.ReadS
 	if err != nil {
 		return nil, err
 	}
-	if len(filter) == 0 && unrestricted == "" {
-		return nil, fmt.Errorf("%s declares no filter and no unrestricted, so it filters nothing; remove the block or add a filter", context)
+	if len(filter) == 0 {
+		filter = nil
+		if unrestricted == "" {
+			return nil, fmt.Errorf("%s declares no filter and no unrestricted, so it filters nothing; remove the block or add a filter", context)
+		}
 	}
 	return &fwentity.ReadScopeDeclaration{Filter: filter, Unrestricted: unrestricted}, nil
 }

@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1042,8 +1043,12 @@ func TestAuditPageNamesTheActor(t *testing.T) {
 }
 
 func TestActorNamedByTheAppsUI(t *testing.T) {
+	var ada string
+	var askedForAda atomic.Int32
 	name := func(_ context.Context, id string) string {
 		switch id {
+		case ada:
+			askedForAda.Add(1)
 		case "ghost-1":
 			return " "
 		case "boom-1":
@@ -1062,6 +1067,7 @@ func TestActorNamedByTheAppsUI(t *testing.T) {
 		return x
 	}
 	withAuth, userID := activityEnv(t, func(c *Config) { c.UI = c.UI.WithActorName(name) })
+	ada = userID
 	now := time.Now().UTC()
 	for _, x := range []*env{without(nil), without(auth.New(auth.AuthConfig{JWTSecret: "test-secret"})), withAuth} {
 		x.seedAudit("n1", "", "posts", "update", "p-1", "emp-7", now)
@@ -1075,6 +1081,9 @@ func TestActorNamedByTheAppsUI(t *testing.T) {
 	}
 	withAuth.seedAudit("n3", "", "posts", "update", "p-1", userID, now)
 	mustContain(t, get(withAuth.as(theAdmin), "/admin/audit").Body.String(), "ada@example.com")
+	if got := withAuth.b.actorName(context.Background(), userID); got != "ada@example.com" || askedForAda.Load() != 0 {
+		t.Errorf("actorName = %q after asking the app %d times, want the account's email without asking", got, askedForAda.Load())
+	}
 	_, err := withAuth.db.Exec("UPDATE users SET email = ''")
 	mustNoErr(t, err)
 	mustContain(t, get(withAuth.as(theAdmin), "/admin/audit").Body.String(), "Dispatcher "+userID)
