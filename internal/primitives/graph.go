@@ -839,7 +839,7 @@ func (c *Registry) collectWorkObligations(files []string, owners map[string]*Pri
 			g.AddEdge(g.RootID, "twin:"+tw.Job, EdgeParityWith, tw.Status)
 		}
 	}
-	plan.ExtraTests = append(c.ExtraTestPackages(files), c.extraTestCommands(files)...)
+	plan.ExtraTests = append(c.ExtraTestPackages(files), c.ExtraTestCommands(files)...)
 	plan.ManualGates = c.ManualGates(files)
 	words := promptKeywordSet(prompt, syms)
 	for _, pid := range sortedPrimIDs(owners) {

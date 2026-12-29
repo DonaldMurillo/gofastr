@@ -122,8 +122,12 @@ prepare() {
   git diff --name-only -z --no-renames refs/claude-review/base...refs/claude-review/head |
     xargs -0 printf './%s\0' |
     xargs -0 go run ./cmd/primitives judge --json |
-    jq -rs 'add // [] | unique_by([.primitive, .invariant])[]
-      | "\(.primitive)/\(.invariant)\n  rule: \(.rule)\n  ask:  \(.question)"' >>"$OUT/rules.txt"
+    jq -rs 'add // [] | group_by([.primitive, .invariant])[]
+      | (.[0] + {sites: ([.[].sites // [] | .[]] | unique_by([.file, .line, .func, .snippet]))})
+      | "\(.primitive)/\(.invariant)\n  rule: \(.rule)\n  ask:  \(.question)"
+        + (if (.sites | length) > 0 then
+            "\n" + (.sites | map("  site: \(.file):\(.line)" + (if (.func // "") != "" then " (\(.func))" else "" end) + ": \(.snippet)") | join("\n"))
+          else "" end)' >>"$OUT/rules.txt"
 
   echo "head=$(git rev-parse refs/claude-review/head)"
   echo "fork=$fork"

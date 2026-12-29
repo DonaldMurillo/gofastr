@@ -1,6 +1,9 @@
 package primitives
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -608,5 +611,64 @@ decisions:
 	symNodes := assertNoDangling(t, symConceptPlan)
 	if _, ok := symNodes["prim:cache"]; !ok {
 		t.Fatalf("expected prim:cache node in graph.Nodes, got %v", symNodes)
+	}
+}
+
+func TestLoadOrBuildSymbolIndexCacheHitAndInvalidation(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "go.mod", "module example.test/symcache\n\ngo 1.24\n")
+	write(t, root, "pkg/a/a.go", "package a\nfunc Alpha() {}\n")
+	write(t, root, "primitives/a/primitive.yml", "primitive: a\nsummary: A.\ncode: [pkg/a/]\n")
+
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit("init", "-q")
+	runGit("config", "user.name", "Test")
+	runGit("config", "user.email", "test@example.com")
+	runGit("add", ".")
+	runGit("commit", "-q", "-m", "init")
+
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("Load: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+
+	idx1 := c.LoadOrBuildSymbolIndex()
+	if !slices.Contains(idx1.Symbols["Alpha"], "pkg/a/a.go") {
+		t.Fatalf("cold index missed Alpha: %+v", idx1.Symbols)
+	}
+	cachePath := filepath.Join(root, filepath.FromSlash(symIndexCacheFile))
+	st1, err := os.Stat(cachePath)
+	if err != nil {
+		t.Fatalf("expected cache file %s: %v", cachePath, err)
+	}
+
+	idx2 := c.LoadOrBuildSymbolIndex()
+	if !slices.Contains(idx2.Symbols["Alpha"], "pkg/a/a.go") {
+		t.Fatalf("warm cache hit missed Alpha: %+v", idx2.Symbols)
+	}
+	st2, err := os.Stat(cachePath)
+	if err != nil || !st2.ModTime().Equal(st1.ModTime()) {
+		t.Fatalf("warm cache should not rewrite cache file: st1=%v st2=%v err=%v", st1.ModTime(), st2.ModTime(), err)
+	}
+
+	write(t, root, "pkg/a/a.go", "package a\nfunc Alpha() {}\nfunc Beta() {}\n")
+	idx3 := c.LoadOrBuildSymbolIndex()
+	if !slices.Contains(idx3.Symbols["Beta"], "pkg/a/a.go") {
+		t.Fatalf("dirty file change did not invalidate cache: %+v", idx3.Symbols)
+	}
+
+	if err := os.WriteFile(cachePath, []byte("not-valid-gob"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	idx4 := c.LoadOrBuildSymbolIndex()
+	if !slices.Contains(idx4.Symbols["Beta"], "pkg/a/a.go") {
+		t.Fatalf("corrupt cache did not rebuild cleanly: %+v", idx4.Symbols)
 	}
 }

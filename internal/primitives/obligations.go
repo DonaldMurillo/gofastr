@@ -83,6 +83,9 @@ func (l *linter) lintObligations(p *Primitive) {
 
 func (l *linter) lintExtraTestsOblig(ob Obligation) {
 	if ob.Command != "" {
+		if _, err := parseSafeToolCommand(ob.Command); err != nil {
+			l.errf(ob.Line, "extra_tests command: %v", err)
+		}
 		for _, ref := range ob.Targets {
 			files, err := l.expand(ref.Value)
 			if err != nil {
@@ -184,7 +187,9 @@ func (c *Registry) ExtraTestPackages(changed []string) []string {
 	return slices.Sorted(maps.Keys(dirs))
 }
 
-func (c *Registry) extraTestCommands(changed []string) []string {
+// ExtraTestCommands returns sorted command-based extra_tests obligations
+// triggered by non-test changes in their owning primitives.
+func (c *Registry) ExtraTestCommands(changed []string) []string {
 	cmds := map[string]bool{}
 	for _, p := range c.changedCodePrimitives(changed) {
 		for _, ob := range p.Obligations {

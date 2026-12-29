@@ -4,6 +4,10 @@ code:
   - internal/testapps/processmodule-demo/
 on_change:
   - framework/processmoduletest/gate_test.go and framework/processmodule_*_test.go drive this binary through its knobs; a knob renamed here is renamed there.
+obligations:
+  - kind: extra_tests
+    targets: [framework/processmoduletest/]
+    why: Process-module gate tests drive this demo binary through its env knobs.
 imports:
   - deny: framework
     from: [internal/testapps/processmodule-demo, internal/testapps/processmodule-demo/surface]

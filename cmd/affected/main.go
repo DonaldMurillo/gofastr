@@ -45,6 +45,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/internal/coverageroot"
+	"github.com/DonaldMurillo/gofastr/internal/primitives"
 	"github.com/DonaldMurillo/gofastr/internal/testscope"
 )
 
@@ -340,7 +341,32 @@ func selectPackages(o options) ([]pkg, []string, error) {
 			affected[p.ImportPath] = true
 		}
 	}
+	addPrimitiveExtraTests(o.root, files, all, affected)
 	return keep(o, all, affected), files, nil
+}
+
+func addPrimitiveExtraTests(root string, files []string, all []pkg, affected map[string]bool) {
+	if _, err := os.Stat(filepath.Join(root, primitives.Dir)); err != nil {
+		return
+	}
+	reg, _, err := primitives.Load(root)
+	if err != nil {
+		return
+	}
+	defer reg.Close()
+	extraDirs := reg.ExtraTestPackages(files)
+	if len(extraDirs) == 0 {
+		return
+	}
+	want := make(map[string]bool, len(extraDirs))
+	for _, d := range extraDirs {
+		want[filepath.Clean(filepath.Join(root, filepath.FromSlash(d)))] = true
+	}
+	for _, p := range all {
+		if want[filepath.Clean(p.Dir)] {
+			affected[p.ImportPath] = true
+		}
+	}
 }
 
 // holders is the import paths of the packages in dirs.

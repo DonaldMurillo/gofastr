@@ -136,3 +136,36 @@ func TestEvaluatePredictionsChecksIssueRuleMatch(t *testing.T) {
 		t.Fatalf("expected valid=1 matched=1 for matching issue rule, got %+v", sum2)
 	}
 }
+
+func TestEvaluateCodePredictionsMatchesDecisions(t *testing.T) {
+	prompts := []codeEvalPrompt{
+		{
+			ID:       "code_1",
+			Category: "private_route",
+			Expected: []string{"RECIPE: slot=$ROUTE0 recipe=auth reason=private route fix=wrap with RequireAuth"},
+		},
+		{
+			ID:       "code_2",
+			Category: "public_route",
+			Expected: []string{"PASS: public marketing route"},
+		},
+	}
+	preds := `{"id":"code_1","prediction":"RECIPE: slot=$ROUTE0 recipe=auth reason=needs auth fix=add middleware"}` + "\n" +
+		`{"id":"code_2","prediction":"PASS: ok"}` + "\n"
+	sum, err := evaluateCodePredictions(prompts, strings.NewReader(preds))
+	if err != nil {
+		t.Fatalf("evaluateCodePredictions: %v", err)
+	}
+	if sum.total != 2 || sum.scored != 2 || sum.valid != 2 || sum.tagMatched != 2 || sum.matched != 2 {
+		t.Fatalf("unexpected exact code eval summary: %+v", sum)
+	}
+
+	wrongRecipe := `{"id":"code_1","prediction":"RECIPE: slot=$ROUTE0 recipe=middleware reason=wrong fix=wrong"}` + "\n"
+	sum2, err := evaluateCodePredictions(prompts, strings.NewReader(wrongRecipe))
+	if err != nil {
+		t.Fatalf("evaluateCodePredictions wrong recipe: %v", err)
+	}
+	if sum2.scored != 1 || sum2.missing != 1 || sum2.tagMatched != 1 || sum2.matched != 0 {
+		t.Fatalf("expected tag match without exact recipe match, got %+v", sum2)
+	}
+}

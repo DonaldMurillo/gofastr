@@ -6,6 +6,10 @@ docs:
   - framework/docs/content/testkit.md
 on_change:
   - examples/meridian/cssweight_test.go and examples/site/cssweight_test.go are the gates in this repo; a change to how weight is counted moves their caps.
+obligations:
+  - kind: extra_tests
+    targets: [examples/meridian/, examples/site/]
+    why: Meridian and site CSS weight gates pin the weight measurement rules.
 invariants:
   - id: counts-inline-and-linked-once
     rule: Measure counts every <style> element and every <link> whose rel holds the stylesheet token in any letter case, a sheet linked twice once, and no other link.

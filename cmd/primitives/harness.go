@@ -101,11 +101,12 @@ func stopCheck(c *primitives.Registry, loadFindings []primitives.Finding, stdin 
 }
 
 type stopScope struct {
-	base    string
-	changed []string
-	groups  []packageGroup
-	modules []string
-	gitErr  error
+	base      string
+	changed   []string
+	groups    []packageGroup
+	modules   []string
+	extraCmds []string
+	gitErr    error
 }
 
 func resolveStopScope(c *primitives.Registry) (stopScope, bool) {
@@ -119,10 +120,11 @@ func resolveStopScope(c *primitives.Registry) (stopScope, bool) {
 	groups := changedPackageGroups(c.Root, changed)
 	groups = addExtraTestGroups(c.Root, groups, c.ExtraTestPackages(changed))
 	modules := changedModules(c.Root, changed)
-	if len(groups) == 0 && len(modules) == 0 && !anyRegistryOrGoverned(c, changed) {
+	extraCmds := c.ExtraTestCommands(changed)
+	if len(groups) == 0 && len(modules) == 0 && len(extraCmds) == 0 && !anyRegistryOrGoverned(c, changed) {
 		return stopScope{changed: all}, false
 	}
-	return stopScope{base: base, changed: changed, groups: groups, modules: modules}, true
+	return stopScope{base: base, changed: changed, groups: groups, modules: modules, extraCmds: extraCmds}, true
 }
 
 func addExtraTestGroups(root string, groups []packageGroup, extraDirs []string) []packageGroup {
@@ -233,9 +235,9 @@ func stopCheckEvent(c *primitives.Registry, loadFindings []primitives.Finding, e
 	tested := state != "" && slices.Contains(toldFiles(c.Root, "stop-pass"), state)
 	problems := lintAndStaleProblems(c, append(loadFindings, c.Lint()...))
 	problems = append(problems, coChangeProblems(c, primitives.CheckOptions{Base: scope.base}, scope.base, scope.changed)...)
-	if !tested && (len(scope.modules) > 0 || len(scope.groups) > 0) {
-		goProblems, warn := runStopGoChecks(scope.modules, scope.groups)
-		problems = append(problems, goProblems...)
+	if !tested && (len(scope.modules) > 0 || len(scope.groups) > 0 || len(scope.extraCmds) > 0) {
+		runProblems, warn := runStopChecks(c.Root, scope)
+		problems = append(problems, runProblems...)
 		if warn != "" {
 			if len(problems) == 0 {
 				return "", warn
@@ -260,23 +262,53 @@ func stopTreeState(root, base string, changed []string) string {
 	return treeState(root, strings.TrimSpace(string(commit)), changed)
 }
 
-func runStopGoChecks(modules []string, groups []packageGroup) ([]string, string) {
+func runStopChecks(root string, scope stopScope) ([]string, string) {
 	signalled, unhook := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer unhook()
 	ctx, cancel := context.WithTimeout(signalled, stopBudget)
 	defer cancel()
-	problems, warn := buildChangedModules(ctx, modules)
+	problems, warn := buildChangedModules(ctx, scope.modules)
 	if warn != "" {
 		return problems, warn
 	}
 	for _, args := range [][]string{{"vet"}, {"test", "-short", "-count=1"}} {
-		p, w, failed := runGoGroupCheck(ctx, args, groups)
+		p, w, failed := runGoGroupCheck(ctx, args, scope.groups)
 		problems = append(problems, p...)
 		if w != "" || failed {
 			return problems, w
 		}
 	}
+	return runStopExtraCommands(ctx, root, scope.extraCmds, problems)
+}
+
+func runStopExtraCommands(ctx context.Context, root string, cmds, problems []string) ([]string, string) {
+	for _, raw := range cmds {
+		if problem, warn := runOneStopExtraCommand(ctx, root, raw); warn != "" {
+			return problems, warn
+		} else if problem != "" {
+			return append(problems, problem), ""
+		}
+	}
 	return problems, ""
+}
+
+func runOneStopExtraCommand(ctx context.Context, root, raw string) (problem, warn string) {
+	argv, err := primitives.ParseSafeCommand(raw)
+	if err != nil {
+		return fmt.Sprintf("extra_tests command %q invalid: %v", raw, err), ""
+	}
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Dir = root
+	cmd.WaitDelay = goCommandWaitDelay
+	defer ownGoGroup(cmd)()
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		return "", fmt.Sprintf("primitives stop: extra_tests command %q did not finish in %s; run it yourself before you call this done.", raw, stopBudget)
+	}
+	if err != nil {
+		return fmt.Sprintf("extra_tests command %q failed:\n%s", raw, failures(string(out), 40)), ""
+	}
+	return "", ""
 }
 
 func buildChangedModules(ctx context.Context, modules []string) ([]string, string) {

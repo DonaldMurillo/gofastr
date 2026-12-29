@@ -1010,6 +1010,53 @@ func TestStopRunsExtraTestsAndJudgePrintsWhereSites(t *testing.T) {
 	}
 }
 
+func TestStopRunsExtraTestCommands(t *testing.T) {
+	root := t.TempDir()
+	writeFixtureTree(t, root, map[string]string{
+		".primitives.yml": "strict: false\nlanguages: [ts]\n",
+		"src/ui/card.ts":  "export function card(): string { return 'ok'; }\n",
+		"primitives/ui/primitive.yml": `primitive: ui
+summary: UI cards.
+code: [src/ui/]
+obligations:
+  - kind: extra_tests
+    command: "go __definitely_not_a_subcommand__"
+    why: Run UI checks.
+`,
+	})
+	initGitRepoWithCommit(t, root, "init")
+	if err := os.WriteFile(filepath.Join(root, "src/ui/card.ts"), []byte("export function card(): string { return 'v2'; }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errBuf bytes.Buffer
+	stopIn := `{"cwd":` + jsonString(root) + `,"session_id":"extra-cmd-stop"}`
+	if code := run(root, []string{"stop"}, strings.NewReader(stopIn), &out, &errBuf); code != 0 {
+		t.Fatalf("stop exit = %d: %s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), `"decision":"block"`) || !strings.Contains(out.String(), "extra_tests command") {
+		t.Fatalf("expected stop to block on failing extra_tests command, got:\n%s", out.String())
+	}
+
+	writeFixtureTree(t, root, map[string]string{
+		"primitives/ui/primitive.yml": `primitive: ui
+summary: UI cards.
+code: [src/ui/]
+obligations:
+  - kind: extra_tests
+    command: "go version"
+    why: Run UI checks.
+`,
+	})
+	out.Reset()
+	errBuf.Reset()
+	if code := run(root, []string{"stop"}, strings.NewReader(stopIn), &out, &errBuf); code != 0 {
+		t.Fatalf("stop exit = %d: %s", code, errBuf.String())
+	}
+	if strings.Contains(out.String(), "extra_tests command") {
+		t.Fatalf("passing extra_tests command should not fail, got:\n%s", out.String())
+	}
+}
+
 func TestStopManualGateNoticeOnceAndPlanDecisions(t *testing.T) {
 	root := initIntentGraphFixture(t)
 	primBytes, err := os.ReadFile(filepath.Join(root, "primitives/a/primitive.yml"))

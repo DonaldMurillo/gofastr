@@ -27,6 +27,26 @@ func TestTestReadsMatchSelectsOnlyTheReader(t *testing.T) {
 	want(t, run(t, options{root: root, files: []string{"README.md"}}), "w")
 }
 
+func TestPrimitiveExtraTestsObligationsSelected(t *testing.T) {
+	root := newRepo(t)
+	treetest.Write(t, root, map[string]string{
+		"primitives/f/primitive.yml": `primitive: f
+summary: F.
+code: [f/]
+obligations:
+  - kind: extra_tests
+    targets: [e/]
+    why: Downstream package E tests F.
+  - kind: run_gen
+    command: go generate ./f
+    verified_by: d.TestD
+`,
+		"d/d_test.go": "package d\n\nimport \"testing\"\n\nfunc TestD(t *testing.T) {}\n",
+	})
+	want(t, run(t, options{root: root, files: []string{"f/f.go"}}), "d", "e", "f")
+	want(t, run(t, options{root: root, direct: true, files: []string{"f/f.go"}}), "f")
+}
+
 // -direct leaves out importers and test-reads, and nothing widens it.
 func TestDirectSelectsOnlyChangedPackages(t *testing.T) {
 	root := newRepo(t)

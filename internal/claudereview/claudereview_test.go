@@ -229,6 +229,22 @@ func TestAMergedPullRequestIsReviewed(t *testing.T) {
 	}
 }
 
+func TestPrepareIncludesWhereSitesInRules(t *testing.T) {
+	_, clone, _, path := pull(t)
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "go"), `#!/bin/sh
+echo '[{"primitive":"p","invariant":"i","rule":"R.","question":"Q?","files":["a.txt"],"sites":[{"file":"a.txt","line":2,"func":"Handle","snippet":"badCall()"},{"file":"a.txt","line":9,"snippet":"topLevel()"}]}]'
+`)
+	path = strings.Replace(path, "PATH=", "PATH="+bin+string(os.PathListSeparator), 1)
+	if out, err := runScript(t, clone, "prepare", path); err != nil {
+		t.Fatalf("prepare: %v\n%s", err, out)
+	}
+	want := "p/i\n  rule: R.\n  ask:  Q?\n  site: a.txt:2 (Handle): badCall()\n  site: a.txt:9: topLevel()\n"
+	if got := read(t, filepath.Join(clone, "pr-review", "rules.txt")); got != want {
+		t.Fatalf("rules.txt =\n%s\nwant:\n%s", got, want)
+	}
+}
+
 type part struct{ Part, From, To int }
 
 // prepareFiles runs prepare on a change that adds these files, whose names come

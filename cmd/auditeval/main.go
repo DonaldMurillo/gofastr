@@ -49,7 +49,15 @@ func main() {
 	predsPath := flag.String("predictions", "", "score a predictions.jsonl file produced by Colab")
 	allowSubset := flag.Bool("allow-subset", false, "score only predicted benchmark cases instead of counting missing cases as unmatched")
 	minConf := flag.Float64("min-confidence", 0.85, "minimum confidence threshold for neural acceptance")
+	codePrompts := flag.String("code-prompts", "", "held-out code-audit eval_prompts.jsonl from cmd/codeauditdatagen")
+	codeGGUF := flag.String("code-gguf", "", "evaluate a pure-Go code-audit GGUF model against -code-prompts")
+	codePreds := flag.String("code-predictions", "", "score a code-audit predictions.jsonl file from Colab against -code-prompts")
 	flag.Parse()
+
+	if *codePrompts != "" {
+		runCodeEvalMode(*codePrompts, *codeGGUF, *codePreds, *limit)
+		return
+	}
 
 	cases, err := loadGold(*goldPath)
 	if err != nil {
