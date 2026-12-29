@@ -518,3 +518,53 @@ func TestHeatmapIntersectsDurationAndTracePreservesBoundsAndPhoneLogDetails(t *t
 		t.Fatalf("logs details cell is not in a phone-visible slot (is-phone-subtitle)")
 	}
 }
+
+func postTriage(h http.Handler, form string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/telemetry/_triage", strings.NewReader(form))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("X-Allow", "yes")
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestTriageRefusesWhatItCannotApplyThenMutesAndReopens(t *testing.T) {
+	h := newApp(t)
+	_, issuesBody := get(t, h, "/telemetry/issues", true)
+	m := regexp.MustCompile(`sel=([0-9a-f]{16})`).FindStringSubmatch(issuesBody)
+	if m == nil {
+		t.Fatal("issues page missing detail selection links")
+	}
+	id := m[1]
+	for name, c := range map[string]struct {
+		form string
+		want int
+	}{
+		"an id that is not 16 hex digits": {"issue=zz&action=resolve", http.StatusBadRequest},
+		"an action it does not know":      {"issue=" + id + "&action=delete", http.StatusBadRequest},
+		"a form that does not parse":      {"issue=%zz", http.StatusBadRequest},
+		"a form past its size cap":        {"issue=" + id + "&action=resolve&return=" + strings.Repeat("a", 5<<10), http.StatusRequestEntityTooLarge},
+	} {
+		if rec := postTriage(h, c.form); rec.Code != c.want {
+			t.Errorf("%s: status %d, want %d", name, rec.Code, c.want)
+		}
+	}
+	_, untouched := get(t, h, "/telemetry/issues?state=open&sel="+id, true)
+	has(t, "after the refused posts", untouched, []string{"Resolve", "Mute 1h"}, []string{"Reopen"})
+
+	back := "/telemetry/issues?state=muted"
+	rec := postTriage(h, url.Values{"issue": {strings.ToUpper(id)}, "action": {" Mute "}, "return": {back}}.Encode())
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != back {
+		t.Fatalf("mute redirect = %d %q, want 303 %q", rec.Code, rec.Header().Get("Location"), back)
+	}
+	_, muted := get(t, h, back+"&sel="+id, true)
+	has(t, "muted issue", muted, []string{"Muted", "Reopen"}, []string{"Mute 1h"})
+
+	rec = postTriage(h, url.Values{"issue": {id}, "action": {"reopen"}}.Encode())
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/telemetry/issues" {
+		t.Fatalf("reopen redirect = %d %q, want 303 /telemetry/issues", rec.Code, rec.Header().Get("Location"))
+	}
+	_, reopened := get(t, h, "/telemetry/issues?state=open&sel="+id, true)
+	has(t, "reopened issue", reopened, []string{"Resolve", "Mute 1h"}, []string{"Reopen"})
+}

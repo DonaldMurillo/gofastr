@@ -7,6 +7,7 @@ import (
 
 	desktopui "github.com/DonaldMurillo/gofastr/battery/desktop/ui"
 	appui "github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime/minify"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -866,3 +867,46 @@ func TestSourceListEscapesAndSanitizes(t *testing.T) {
 }
 
 var _ render.HTML = ""
+
+func TestSurfacesCarryTheirOptionalParts(t *testing.T) {
+	list := sampleList()
+	list.Sections[0].Items[0].Icon = `<svg data-icon="today"></svg>`
+	list.Footer = plain(`<a href="/account">Account</a>`)
+	skeleton := desktopui.SheetSkeleton(desktopui.SheetConfig{Title: "Rename"})
+	for name, tc := range map[string]struct {
+		out  render.HTML
+		want []string
+	}{
+		"glass": {
+			desktopui.Glass(desktopui.GlassConfig{Class: "notes-panel", ExtraAttrs: html.Attrs{"data-test": "panel", "class": "dropped"}}),
+			[]string{`class="desktopui-glass notes-panel"`, `data-test="panel"`},
+		},
+		"inspector": {
+			desktopui.Inspector(desktopui.InspectorConfig{Label: "Details", Footer: plain(`<button>Edit</button>`)}),
+			[]string{`<div class="desktopui-inspector__footer"><button>Edit</button></div>`},
+		},
+		"sheet skeleton": {
+			skeleton(map[string]render.HTML{"body": plain(`<input name="title">`), "footer": plain(`<button>Save</button>`)}),
+			[]string{`>Rename</h2><input name="title"><div class="desktopui-sheet__footer"><button>Save</button></div>`},
+		},
+		"source list": {
+			desktopui.SourceList(list),
+			[]string{
+				`<span class="desktopui-sourcelist__icon" aria-hidden="true"><svg data-icon="today"></svg></span><span class="desktopui-sourcelist__label">Today</span>`,
+				`<div class="desktopui-sourcelist__footer"><a href="/account">Account</a></div></div>`,
+			},
+		},
+	} {
+		for _, w := range tc.want {
+			if !strings.Contains(string(tc.out), w) {
+				t.Errorf("%s missing %q:\n%s", name, w, tc.out)
+			}
+		}
+	}
+	if bare := string(skeleton(nil)); strings.Contains(bare, "desktopui-sheet__footer") || strings.Count(bare, "<input") != 0 {
+		t.Errorf("a sheet with no slots drew a body or footer:\n%s", bare)
+	}
+	if n := strings.Count(string(desktopui.SourceList(list)), "desktopui-sourcelist__icon"); n != 1 {
+		t.Errorf("%d icon spans, want one for the row that has an icon", n)
+	}
+}

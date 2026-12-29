@@ -525,3 +525,42 @@ func TestFailedInitLeavesNothingBehind(t *testing.T) {
 		t.Error("a failed Init left the plugin holding closed files")
 	}
 }
+
+func TestAlertHistoryIsNewestFirstAndCappedAndRulesAreCopies(t *testing.T) {
+	rule := AlertRule{Name: "checkout", Kind: AlertFailed, AtLeast: 2, Within: time.Minute}
+	p, app := alertApp(t, Config{Alerts: []AlertRule{rule}})
+	rules := p.AlertRules()
+	if len(rules) != 1 || rules[0].Name != "checkout" || p.StartedAt().IsZero() || p.StartedAt().After(time.Now()) {
+		t.Fatalf("AlertRules = %+v, StartedAt = %v", rules, p.StartedAt())
+	}
+	rules[0].Name = "edited"
+	if p.AlertRules()[0].Name != "checkout" {
+		t.Fatal("AlertRules handed out the plugin's own slice")
+	}
+	app.SetLogger(slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	start := time.Now()
+	for round := range 51 {
+		at := start.Add(time.Duration(round) * 10 * time.Minute)
+		failRequests(p, 2, at)
+		p.checkAlerts(app, p.alerts.Load(), at)
+		p.checkAlerts(app, p.alerts.Load(), at.Add(5*time.Minute))
+	}
+	history := p.AlertHistory()
+	if len(history) != 100 || history[0].Firing || !history[1].Firing || !history[0].At.After(history[99].At) {
+		t.Fatalf("%d transitions kept, newest %+v; want the last 100, a resolve first", len(history), history[0])
+	}
+	if want := start.Add(10 * time.Minute); !history[99].At.Equal(want) || !history[99].Firing {
+		t.Fatalf("the oldest kept transition is at %v (firing %v), want the second round's firing at %v", history[99].At, history[99].Firing, want)
+	}
+}
+
+func TestAlertTextNamesSlowRequestsAndTheDefaultWindow(t *testing.T) {
+	slow := Alert{Rule: AlertRule{Name: "slow pages", Kind: AlertSlow, AtLeast: 3}, Firing: true, Count: 4}
+	if got, want := slow.Text(), "Alert: slow pages. 4 slow requests in the last 5m0s (the rule fires at 3)."; got != want {
+		t.Errorf("firing: %q, want %q", got, want)
+	}
+	slow.Firing, slow.Count, slow.Rule.Within, slow.Rule.Route = false, 1, time.Minute, "GET /reports"
+	if got, want := slow.Text(), "Resolved: slow pages. 1 slow requests on GET /reports in the last 1m0s, down from at least 3."; got != want {
+		t.Errorf("resolved: %q, want %q", got, want)
+	}
+}

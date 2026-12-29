@@ -2329,3 +2329,50 @@ func (c valueCache) Clear(ctx context.Context) error {
 	}
 	return nil
 }
+
+type unscannable struct{ *stubRedisClient }
+
+func (unscannable) Keys(context.Context, string) ([]string, error) {
+	return nil, errors.New("scan refused")
+}
+
+func TestRedisCacheClearFlushesOnlyWithoutAPrefix(t *testing.T) {
+	ctx := context.Background()
+	srv := &stubRedisClient{kv: map[string]string{"theirs": `"x"`}}
+	mustNoErr(t, NewRedisCache(srv).Clear(ctx))
+	mustIf(t, len(srv.kv) != 0, "Clear with no prefix left %v", srv.kv)
+	mustNoErrf(t, NewRedisCache(newGoRedisLikeClient()).Clear(ctx), "Clear with no prefix asked a client with no scanner to scan")
+
+	err := NewRedisCache(newGoRedisLikeClient(), WithPrefix("app")).Clear(ctx)
+	mustIf(t, err == nil || !strings.Contains(err.Error(), `"app" namespace needs a RedisClient implementing KeyScanner`), "Clear without a scanner = %v", err)
+	srv.kv = map[string]string{"theirs": `"x"`}
+	err = NewRedisCache(unscannable{srv}, WithPrefix("app")).Clear(ctx)
+	mustIf(t, err == nil || !strings.Contains(err.Error(), "scan refused") || len(srv.kv) != 1, "Clear after a failed scan = %v with %v left", err, srv.kv)
+
+	err = NewRedisCache(srv).Set(ctx, "k", make(chan int), time.Minute)
+	_, stored := srv.kv["k"]
+	mustIf(t, err == nil || stored, "Set of a value JSON cannot hold = %v, stored %t", err, stored)
+	var got string
+	miss := NewRedisCache(&stubRedisClient{getErr: fmt.Errorf("pool: %w", ErrCacheMiss)}).Get(ctx, "k", &got)
+	mustIf(t, !errors.Is(miss, ErrCacheMiss) || strings.Contains(miss.Error(), "redis get"), "a client's own miss = %v", miss)
+}
+
+type closingCache struct {
+	Cache
+	err    error
+	closed int
+}
+
+func (c *closingCache) Close() error { c.closed++; return c.err }
+
+func TestBatteryHandsOutItsCacheAndClosesOneThatCanFail(t *testing.T) {
+	ctx := context.Background()
+	inner := &closingCache{Cache: newMemCache(t), err: errors.New("flush failed")}
+	b := NewBattery(inner)
+	mustIf(t, b.Cache() != Cache(inner), "Cache() = %v, want the wrapped cache", b.Cache())
+	mustNoErr(t, b.Init(nil))
+	mustNoErr(t, b.OnStart(ctx))
+	mustIf(t, inner.closed != 0, "the cache was closed %d times before OnStop", inner.closed)
+	err := b.OnStop(ctx)
+	mustIf(t, err != inner.err || inner.closed != 1, "OnStop = %v after %d closes, want the cache's error after one", err, inner.closed)
+}

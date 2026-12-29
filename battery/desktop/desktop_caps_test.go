@@ -1137,6 +1137,29 @@ func TestForgetKeepsTheStableWindowFrames(t *testing.T) {
 	}
 }
 
+func TestWindowStoreStartsFromDefaultsWhenItsStateDoesNotDecode(t *testing.T) {
+	state := appstate.Open(filepath.Join(t.TempDir(), "state.json"), testLogger(t))
+	if err := state.Set(windowsStateKey, "not a map of windows"); err != nil {
+		t.Fatal(err)
+	}
+	logs := &swapLogCapture{}
+	s := newWindowStore(state, slog.New(logs))
+	if s.frameFor(MainWindowID) != nil || s.mainPath() != "" {
+		t.Fatalf("a state that does not decode gave frame %v and path %q", s.frameFor(MainWindowID), s.mainPath())
+	}
+	if !strings.Contains(logs.text(), "the stored window state does not decode") || !strings.Contains(logs.text(), "key=windows") {
+		t.Fatalf("log = %q", logs.text())
+	}
+	s.setFrame("", Frame{Width: 300, Height: 200})
+	if got, _, _ := appstate.Get[string](state, windowsStateKey); got != "not a map of windows" {
+		t.Fatalf("a frame for no window rewrote the state to %q", got)
+	}
+	s.setFrame(MainWindowID, Frame{Width: 300, Height: 200})
+	if f := s.frameFor(MainWindowID); f == nil || f.Width != 300 {
+		t.Fatalf("after a real frame the store holds %v", f)
+	}
+}
+
 func TestPreferencesScreenPathRefusesOffGrammar(t *testing.T) {
 	assertPanicsWith(t, func() {
 		PreferencesScreen(New(Config{ID: "prefpath.example.app", Shell: newFakeShell()}), PreferencesScreenPath("//evil.example"))
@@ -2575,6 +2598,225 @@ func TestNavigationHostDropsPathAndQuery(t *testing.T) {
 	} {
 		if got := NavigationHost(raw); got != want {
 			t.Errorf("NavigationHost(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
+func TestCapabilitiesRefuseInputTheyCannotUse(t *testing.T) {
+	b, _ := newTestBattery(t)
+	const shape = "invalid input for this method"
+	for _, tc := range []struct{ capability, method, in, code, message string }{
+		{"state", "get", `[1]`, CodeInvalidInput, shape},
+		{"state", "set", `[1]`, CodeInvalidInput, shape},
+		{"state", "delete", `[1]`, CodeInvalidInput, shape},
+		{"state", "keys", `[1]`, CodeInvalidInput, shape},
+		{"state", "get", `{"key":"page.a"}`, CodeUnsupported, "not open yet"},
+		{"state", "set", `{"key":"page.a","value":1}`, CodeUnsupported, "not open yet"},
+		{"state", "delete", `{"key":"page.a"}`, CodeUnsupported, "not open yet"},
+		{"state", "keys", `{}`, CodeUnsupported, "not open yet"},
+		{"clipboard", "writeText", `[1]`, CodeInvalidInput, shape},
+		{"clipboard", "writeText", `{"text":"` + strings.Repeat("a", clipboardTextLimit+1) + `"}`, CodeInvalidInput, "at most 1 MiB"},
+		{"dialogs", "openFile", `[1]`, CodeInvalidInput, shape},
+		{"dialogs", "saveFile", `[1]`, CodeInvalidInput, shape},
+		{"tray", "setTitle", `[1]`, CodeInvalidInput, shape},
+		{"notifications", "show", `[1]`, CodeInvalidInput, shape},
+		{"notifications", "show", `{"title":"t","subtitle":"` + strings.Repeat("s", 201) + `"}`, CodeInvalidInput, "subtitle must be at most 200"},
+		{"window", "setTitle", `[1]`, CodeInvalidInput, shape},
+		{"window", "setTitle", `{"title":"` + strings.Repeat("t", 513) + `"}`, CodeInvalidInput, "at most 512"},
+		{"window", "setTitle", `{"title":"Notes"}`, CodeUnsupported, "not open yet"},
+		{"window", "setPath", `[1]`, CodeInvalidInput, shape},
+		{"window", "setChrome", `[1]`, CodeInvalidInput, shape},
+		{"window", "setChrome", `{"sidebarWidth":10}`, CodeNotFound, "calling window is not open"},
+		{"windows", "open", `[1]`, CodeInvalidInput, shape},
+		{"windows", "open", `{"path":"/a","title":"` + strings.Repeat("t", 513) + `"}`, CodeInvalidInput, "at most 512"},
+		{"windows", "open", `{"path":"/a","width":-1}`, CodeInvalidInput, "between 0 and 100000"},
+		{"windows", "open", `{"path":"/a","height":100001}`, CodeInvalidInput, "between 0 and 100000"},
+		{"windows", "focus", `[1]`, CodeInvalidInput, shape},
+		{"windows", "focus", `{"id":""}`, CodeInvalidInput, "id is required"},
+		{"windows", "close", `{"id":"` + strings.Repeat("w", 65) + `"}`, CodeInvalidInput, "at most 64"},
+		{"windows", "post", `[1]`, CodeInvalidInput, shape},
+		{"windows", "broadcast", `[1]`, CodeInvalidInput, shape},
+	} {
+		_, err := callMethod(t, b, tc.capability, tc.method, tc.in)
+		var de *Error
+		if !errors.As(err, &de) || de.Code != tc.code || !strings.Contains(de.Message, tc.message) {
+			t.Errorf("%s.%s(%.40s) = %v, want %s %q", tc.capability, tc.method, tc.in, err, tc.code, tc.message)
+		}
+	}
+}
+
+func TestDialogsPassOnAShellFailureAndRefuseAPathTheyCannotGrant(t *testing.T) {
+	broken := errors.New("the dialog service is gone")
+	file := filepath.Join(t.TempDir(), "a-file.txt")
+	mustWrite(t, file, "x")
+	for _, tc := range []struct {
+		method string
+		set    func(*fakeShell)
+		want   error
+	}{
+		{"openFile", func(s *fakeShell) { s.openFileErr = broken }, broken},
+		{"saveFile", func(s *fakeShell) { s.saveFileErr = broken }, broken},
+		{"openFolder", func(s *fakeShell) { s.folderErr = broken }, broken},
+		{"openFile", func(s *fakeShell) { s.openFileResult = []string{"relative.txt"} }, nil},
+		{"saveFile", func(s *fakeShell) { s.saveFileResult = "relative.txt" }, nil},
+		{"openFolder", func(s *fakeShell) { s.folderResult = "relative" }, nil},
+		{"openFolder", func(s *fakeShell) { s.folderResult = file }, nil},
+		{"openFolder", func(s *fakeShell) { s.folderResult = file + ".gone" }, nil},
+	} {
+		b, shell := newTestBattery(t)
+		tc.set(shell)
+		_, err := callMethod(t, b, "dialogs", tc.method, `{}`)
+		var de *Error
+		unusable := errors.As(err, &de) && de.Code == CodeInvalidInput && de.Message == "dialog returned an unusable path"
+		if (tc.want != nil && err != tc.want) || (tc.want == nil && !unusable) {
+			t.Errorf("dialogs.%s = %v, want %v or an unusable path", tc.method, err, tc.want)
+		}
+	}
+	b, shell := newTestBattery(t)
+	res, err := callMethod(t, b, "dialogs", "openFile", `{"filters":[{"name":"Notes","extensions":["md"]}],"multiple":true}`)
+	if err != nil || res.(dialogPathsOutput).Paths == nil || len(res.(dialogPathsOutput).Paths) != 0 || shell.dialogCalls != 1 {
+		t.Fatalf("a dialog nothing was picked in = (%#v, %v) after %d calls", res, err, shell.dialogCalls)
+	}
+}
+
+func TestWindowsFocusBringsTheNamedWindowForward(t *testing.T) {
+	b, _ := newTestBattery(t)
+	main := &fakeWindow{id: MainWindowID}
+	markReadyForWindows(b, main)
+	res, err := callMethod(t, b, "windows", "open", `{"path":"/panel","style":{"chrome":"none"}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, _ := b.windowByID(res.(windowsOpenOutput).ID)
+	if _, err := callMethod(t, b, "windows", "focus", `{"id":`+quoteJSON(opened.ID())+`}`); err != nil {
+		t.Fatal(err)
+	}
+	if got := opened.(*fakeWindow).focusCount(); got != 1 || main.focusCount() != 0 {
+		t.Fatalf("focus counts = %d on the panel and %d on main, want 1 and 0", got, main.focusCount())
+	}
+	calls := b.shell.(*fakeShell).openWindowCallsList()
+	if len(calls) != 1 || calls[0].spec.Style.Chrome != ChromeNone {
+		t.Fatalf("open calls = %+v, want one with no chrome", calls)
+	}
+}
+
+func TestUnsupportedShellRefusesEveryNativeCall(t *testing.T) {
+	s := NewUnsupportedShell()
+	ctx := context.Background()
+	_, openErr := s.OpenWindow("w2", WindowSpec{Path: "/"}, "http://127.0.0.1/")
+	_, saveErr := s.Dialogs().SaveFile(ctx, SaveOptions{})
+	_, folderErr := s.Dialogs().OpenFolder(ctx)
+	for name, err := range map[string]error{
+		"OpenWindow": openErr, "SaveFile": saveErr, "OpenFolder": folderErr,
+		"WriteText": s.Clipboard().WriteText(ctx, "x"),
+	} {
+		var de *Error
+		if !errors.As(err, &de) || de.Code != CodeUnsupported || !strings.Contains(de.Message, "GOOS="+runtime.GOOS+" GOARCH="+runtime.GOARCH) {
+			t.Errorf("%s = %v, want unsupported naming this platform", name, err)
+		}
+	}
+	if s.Appearance() != (Appearance{}) {
+		t.Errorf("Appearance = %+v, want the zero value", s.Appearance())
+	}
+	s.Quit()
+}
+
+func TestShellWordsAndSmallAnswers(t *testing.T) {
+	ctx := context.Background()
+	title, body := AboutText(ctx)
+	ctrl, alt, shift := AcceleratorNames(ctx)
+	if title != "About" || body != "A desktop application built with gofastr." || ctrl+"+"+alt+"+"+shift != "Ctrl+Alt+Shift" {
+		t.Errorf("words = %q %q %q %q %q", title, body, ctrl, alt, shift)
+	}
+	if err := ValidateAppVersion("1.2.3-rc.1"); err != nil {
+		t.Errorf("ValidateAppVersion of a semantic version = %v", err)
+	}
+	if err := ValidateAppVersion("1.2"); err == nil {
+		t.Error("ValidateAppVersion accepted 1.2")
+	}
+	b, _ := newTestBattery(t)
+	if b.LocalUserID() != "" || !slices.Equal(b.ReservedEmbedPrefixes(), []string{bridgePrefix}) {
+		t.Errorf("before Init: user %q, reserved %v", b.LocalUserID(), b.ReservedEmbedPrefixes())
+	}
+	if b.windowWidth() != 1024 || b.windowHeight() != 768 {
+		t.Errorf("default size = %dx%d, want 1024x768", b.windowWidth(), b.windowHeight())
+	}
+	sized := New(Config{ID: "sized.example.app", Width: 640, Height: 480, Shell: newFakeShell()})
+	if sized.windowWidth() != 640 || sized.windowHeight() != 480 {
+		t.Errorf("configured size = %dx%d, want 640x480", sized.windowWidth(), sized.windowHeight())
+	}
+	var got string
+	report := WindowConfig{OnWindowFrame: func(id string, f Frame) { got = fmt.Sprintf("%s %d", id, f.Width) }}.WindowFrameReporter()
+	report(&fakeWindow{id: "w2"}, Frame{Width: 300})
+	if got != "w2 300" {
+		t.Errorf("OnWindowFrame saw %q, want w2 300", got)
+	}
+	app, registered := newManifestApp("Found", "found.example.app", newFakeShell())
+	if found, err := FromApp(app); err != nil || found != registered {
+		t.Errorf("FromApp = %p, %v; want %p", found, err, registered)
+	}
+	if found, err := FromApp(framework.NewApp()); err == nil || found != nil {
+		t.Errorf("FromApp of an app with no desktop battery = %v, %v", found, err)
+	}
+}
+
+type brokenWindow struct{ *fakeWindow }
+
+var errNativeGone = errors.New("the native view is gone")
+
+func (brokenWindow) Focus() error                             { return errNativeGone }
+func (brokenWindow) Close() error                             { return errNativeGone }
+func (brokenWindow) SetTitle(string) error                    { return errNativeGone }
+func (brokenWindow) SetSidebarWidth(int) error                { return errNativeGone }
+func (brokenWindow) Eval(string) error                        { return errNativeGone }
+func (brokenWindow) Snapshot(context.Context) ([]byte, error) { return nil, errNativeGone }
+
+func TestCapabilitiesPassOnAWindowThatFails(t *testing.T) {
+	b, _ := newTestBattery(t)
+	logs := &swapLogCapture{}
+	b.logger = slog.New(logs)
+	main, panel := brokenWindow{&fakeWindow{id: MainWindowID}}, brokenWindow{&fakeWindow{id: "w2"}}
+	b.windowMu.Lock()
+	b.window, b.windows["main"], b.windows["w2"], b.winOrder = main, main, panel, []string{"w2"}
+	b.windowMu.Unlock()
+	for _, tc := range []struct{ capability, method, in string }{
+		{"window", "setTitle", `{"title":"Notes"}`},
+		{"window", "setChrome", `{"sidebarWidth":10}`},
+		{"window", "snapshot", `{}`},
+		{"windows", "focus", `{"id":"w2"}`},
+		{"windows", "close", `{"id":"w2"}`},
+		{"windows", "post", `{"to":"w2","name":"ping"}`},
+	} {
+		if _, err := callMethod(t, b, tc.capability, tc.method, tc.in); err != errNativeGone {
+			t.Errorf("%s.%s = %v, want the window's own error", tc.capability, tc.method, err)
+		}
+	}
+	if _, open := b.windowByID("w2"); !open {
+		t.Error("a window whose Close failed was forgotten")
+	}
+	res, err := callMethod(t, b, "windows", "broadcast", `{"name":"ping"}`)
+	if err != nil || res.(windowsBroadcastOutput).Delivered != 0 {
+		t.Errorf("broadcast to a broken window = %+v, %v; want none delivered", res, err)
+	}
+	store := withStore(t, b)
+	if _, err := callMethod(t, b, "state", "set", `{"key":"page.a","value":1}`); err != nil {
+		t.Errorf("state.set with no window to tell = %v, want the value stored", err)
+	}
+	if found, _ := store.Get("page.a", new(int)); !found {
+		t.Error("state.set did not store the value")
+	}
+	b.deliverDeepLink(main, "notes://open/7", "/open/7")
+	b.deliverNotificationClick(main, Notification{Title: "Saved", Path: "/open/7"})
+	for _, want := range []string{
+		"broadcasting an event to a window failed window=w2",
+		"announcing a state change failed key=page.a",
+		"focusing the main window for a deep link failed",
+		"navigate eval failed path=/open/7",
+		"emitting the deep_link event failed",
+		"focusing the main window for a notification click failed",
+	} {
+		if !strings.Contains(logs.text(), want) {
+			t.Errorf("log lacks %q:\n%s", want, logs.text())
 		}
 	}
 }

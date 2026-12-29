@@ -568,3 +568,19 @@ func TestZeroMapTemplaterStoresTemplates(t *testing.T) {
 		t.Fatalf("rendered = %+v, %v", rendered, err)
 	}
 }
+
+func TestNotifierNamesItsChannelsAndNeedsATemplater(t *testing.T) {
+	logCh := &recordingChannel{name: "log"}
+	n := New(WithChannel(&recordingChannel{name: "sms"}), WithChannel(logCh))
+	if got := n.Channels(); len(got) != 2 || got[0] != "sms" || got[1] != "log" {
+		t.Fatalf("Channels = %v, want sms then log", got)
+	}
+	n.Channels()[0] = "changed"
+	if n.Channels()[0] != "sms" {
+		t.Fatal("Channels handed out the notifier's own slice")
+	}
+	err := n.Send(context.Background(), Notification{Type: "welcome", To: Recipient{UserID: "u"}})
+	if !errors.Is(err, ErrNoTemplater) || len(logCh.calls) != 0 {
+		t.Fatalf("Send with no templater = %v after %d deliveries, want ErrNoTemplater and none", err, len(logCh.calls))
+	}
+}

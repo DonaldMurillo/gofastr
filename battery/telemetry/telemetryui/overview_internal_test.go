@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"slices"
@@ -11,9 +12,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/battery/telemetry"
+	appui "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/browserzone"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/i18nui"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	itel "github.com/DonaldMurillo/gofastr/internal/telemetry"
 )
@@ -273,5 +278,212 @@ func TestScreenDrawsNothingForAnUnadmittedCaller(t *testing.T) {
 	s.allowed = func(context.Context) bool { return true }
 	if got := s.RenderCtx(context.Background()); got != "secret" {
 		t.Fatalf("an admitted caller got %q", got)
+	}
+}
+
+func TestPeriodDeltaAndNewUsersShare(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		cur, prev int64
+		want      string
+	}{{120, 100, "+20% vs prev"}, {50, 100, "−50% vs prev"}, {100, 100, "+0% vs prev"}, {5, 0, ""}, {5, -1, ""}} {
+		if got := pctDelta(ctx, c.cur, c.prev); got != c.want {
+			t.Errorf("pctDelta(%d, %d) = %q, want %q", c.cur, c.prev, got, c.want)
+		}
+	}
+	for name, vis := range map[string]itel.VisitorSummary{"no users": {NewUsers: 2}, "no new users": {Unique: 8}} {
+		if got := newUsersProgress(ctx, vis); got != "" {
+			t.Errorf("%s: drew %q", name, got)
+		}
+	}
+	bar := string(newUsersProgress(ctx, itel.VisitorSummary{Unique: 8, NewUsers: 2}))
+	withArrivals := string(newUsersProgress(ctx, itel.VisitorSummary{Unique: 8, NewUsers: 2, Arrivals: 3}))
+	if !strings.Contains(bar, `value="25"`) || !strings.Contains(bar, "25% New · 6 Returning<") || strings.Contains(bar, "Arrivals") {
+		t.Errorf("2 new of 8: %s", bar)
+	}
+	if !strings.Contains(withArrivals, "25% New · 6 Returning · 3 Arrivals<") {
+		t.Errorf("with arrivals: %s", withArrivals)
+	}
+}
+
+func TestReleaseMarkersLandOnTheirStepInsideTheChart(t *testing.T) {
+	first := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
+	at := func(min int) time.Time { return first.Add(time.Duration(min) * time.Minute) }
+	got := buildChartMarkers([]itel.ReleaseMarker{
+		{Time: at(-1), Release: "before the window"}, {Time: at(2), Release: "in the first step"},
+		{Time: at(12), Release: "v2"}, {Time: at(29), Release: "v3"}, {Time: at(30), Release: "at now"}, {Time: at(26), Release: "past the last step"},
+	}, first, at(30), 5*time.Minute, 5)
+	want := []ui.ChartMarker{{Index: 2, Label: "v2", Color: "warning"}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("markers = %+v, want %+v", got, want)
+	}
+}
+
+func TestSpanKindToneAndSelfTime(t *testing.T) {
+	attr := func(keys ...string) itel.Span {
+		var sp itel.Span
+		for _, k := range keys {
+			sp.Attrs = append(sp.Attrs, itel.Attr{Key: k, Value: "x"})
+		}
+		return sp
+	}
+	for _, c := range []struct {
+		span itel.Span
+		kind string
+		tone ui.WaterfallTone
+	}{
+		{attr("db.system"), "db", ui.WaterfallInfo},
+		{attr("messaging.system"), "queue", ui.WaterfallSuccess},
+		{attr("gofastr.queue.name"), "queue", ui.WaterfallSuccess},
+		{attr("http.route", "url.full"), "external", ui.WaterfallWarning},
+		{attr("server.address"), "external", ui.WaterfallWarning},
+		{attr("http.route"), "app", ""},
+	} {
+		if kind, tone := spanKind(c.span), waterfallToneForSpan(c.span); kind != c.kind || tone != c.tone {
+			t.Errorf("%v: kind %q tone %q, want %q %q", c.span.Attrs, kind, tone, c.kind, c.tone)
+		}
+	}
+	ms := time.Millisecond
+	parent := itel.Span{SpanID: "p", Offset: 10 * ms, Dur: 100 * ms}
+	spans := []itel.Span{parent,
+		{SpanID: "a", ParentID: "p", Offset: 20 * ms, Dur: 30 * ms},
+		{SpanID: "b", ParentID: "p", Offset: 20 * ms, Dur: 10 * ms},
+		{SpanID: "c", ParentID: "p", Offset: 40 * ms, Dur: 20 * ms},
+		{SpanID: "d", ParentID: "p", Offset: 90 * ms, Dur: 50 * ms},
+		{SpanID: "e", ParentID: "other", Offset: 60 * ms, Dur: 30 * ms},
+		{SpanID: "f", ParentID: "p", Offset: 70 * ms},
+	}
+	if got := spanSelfDuration(spans, parent); got != 40*ms {
+		t.Errorf("self time = %v, want 40ms: overlapping children counted once, the overrun clipped", got)
+	}
+	if got := spanSelfDuration(spans, itel.Span{SpanID: "p", Offset: 10 * ms}); got != 0 {
+		t.Errorf("self time of a span with no duration = %v", got)
+	}
+	if got := childCoverage(spans, "", 0, time.Second); got != 0 {
+		t.Errorf("coverage with no parent id = %v", got)
+	}
+}
+
+func TestIssueStateFilterToneAndScalarText(t *testing.T) {
+	all := []itel.IssueStatus{itel.IssueOpen, itel.IssueRegressed, itel.IssueResolved, itel.IssueMuted}
+	for filter, want := range map[string][]itel.IssueStatus{
+		"": all, "all": all, "anything else": all,
+		"open": {itel.IssueOpen, itel.IssueRegressed}, "resolved": {itel.IssueResolved}, "muted": {itel.IssueMuted},
+	} {
+		if got := slices.DeleteFunc(slices.Clone(all), func(st itel.IssueStatus) bool { return !matchesIssueState(st, filter) }); !slices.Equal(got, want) {
+			t.Errorf("state %q keeps %v, want %v", filter, got, want)
+		}
+	}
+	for _, c := range []struct {
+		st     itel.IssueStatus
+		status int
+		want   ui.RecordSummaryTone
+	}{
+		{itel.IssueResolved, 500, ui.RecordSummaryToneSuccess}, {itel.IssueMuted, 500, ui.RecordSummaryToneNeutral},
+		{itel.IssueOpen, 500, ui.RecordSummaryToneDanger}, {itel.IssueRegressed, 404, ui.RecordSummaryToneDanger},
+		{itel.IssueOpen, 404, ui.RecordSummaryToneWarning},
+	} {
+		if got := issueTone(c.st, c.status); got != c.want {
+			t.Errorf("issueTone(%s, %d) = %q, want %q", c.st, c.status, got, c.want)
+		}
+	}
+	for _, c := range []struct {
+		in   any
+		want string
+	}{{nil, ""}, {"text", "text"}, {3.5, "3.5"}, {true, "true"}, {map[string]any{"a": 1.0}, `{"a":1}`}, {[]any{"x", 2.0}, `["x",2]`}, {[]any{math.NaN()}, "?"}} {
+		if got := scalar(c.in); got != c.want {
+			t.Errorf("scalar(%#v) = %q, want %q", c.in, got, c.want)
+		}
+	}
+	early, late := time.Unix(100, 0), time.Unix(200, 0)
+	if !minTime(early, late).Equal(early) || !minTime(late, early).Equal(early) {
+		t.Error("minTime did not return the earlier time")
+	}
+}
+
+func TestScreensSayTelemetryIsNotReadyBeforeThePluginStarts(t *testing.T) {
+	s := NewScreens(telemetry.New(telemetry.Config{}), "/t", true)
+	r := httptest.NewRequest("GET", "/t/x", nil)
+	ctx := appui.WithRequest(r.Context(), r)
+	notReady := i18nui.TelemetryNotReady.Text(ctx)
+	for name, draw := range map[string]func(context.Context) render.HTML{
+		"overview": s.Overview, "requests": s.Requests, "issues": s.Issues, "logs": s.Logs, "health card": s.HealthCard,
+		"one request": func(ctx context.Context) render.HTML { return s.request(ctx, strings.Repeat("a", 32), url.Values{}) },
+	} {
+		if body := string(draw(ctx)); strings.Count(body, notReady) != 1 {
+			t.Errorf("%s: want %q said once, got %s", name, notReady, body)
+		}
+	}
+	if rows := s.OverviewRows(ctx); rows != "" {
+		t.Errorf("the overview's timer fragment before start = %q, want nothing to swap in", rows)
+	}
+}
+
+func TestHealthCardSumsTheLastHourAndLinksToTheOverview(t *testing.T) {
+	tel := telemetry.New(telemetry.Config{Dir: t.TempDir(), ExternalTracerProvider: true})
+	app := framework.NewApp(framework.WithConfig(framework.AppConfig{Name: "test"}))
+	app.RegisterPlugin(tel)
+	if err := app.InitPlugins(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Shutdown(context.Background()) })
+	s := NewScreens(tel, "/t", true)
+	at := s.now().Add(-10 * time.Minute)
+	for i := range 4 {
+		tel.LiveRollup().Observe(at, "GET /orders/{id}", 20*time.Millisecond, i == 0, false)
+	}
+	tel.LiveRollup().Observe(s.now().Add(-2*time.Hour), "GET /orders/{id}", time.Second, true, true)
+	card := string(s.HealthCard(context.Background()))
+	text := regexp.MustCompile(`<[^>]*>`).ReplaceAllString(card, "|")
+	if !strings.Contains(text, "Requests||4|") || !strings.Contains(text, "Failed||1||25%|") || !strings.Contains(card, `href="/t/overview"`) {
+		t.Fatalf("want 4 requests, 1 failed (25%%) and a link to /t/overview, got %s", card)
+	}
+}
+
+func TestLogLineIsReadIntoAMessageAndDetails(t *testing.T) {
+	for name, c := range map[string]struct{ line, msg, details string }{
+		"not JSON":                           {"plain text line", "plain text line", ""},
+		"an access line":                     {`{"msg":"http.access","method":"GET","path":"/x","status":200,"dur_ms":3}`, "GET /x → 200", "dur_ms=3"},
+		"an access line with no path":        {`{"msg":"http.access","method":"GET","status":200}`, "http.access", "status=200 method=GET"},
+		"null and empty values are left out": {`{"msg":"m","a":null,"b":"","c":"kept"}`, "m", "c=kept"},
+	} {
+		if f := readLine([]byte(c.line)); f.msg != c.msg || f.details != c.details {
+			t.Errorf("%s: msg %q details %q, want %q %q", name, f.msg, f.details, c.msg, c.details)
+		}
+	}
+	long := readLine([]byte(`{"msg":"m","blob":"` + strings.Repeat("é", 400) + `"}`))
+	if !strings.HasSuffix(long.details, "é…") || len(long.details) > maxDetails+len("…") || long.raw["blob"] != strings.Repeat("é", 400) {
+		t.Errorf("long details are not cut at a rune within %d bytes with the whole value kept aside: %d bytes ending %q", maxDetails, len(long.details), long.details[len(long.details)-8:])
+	}
+	if raw := readLine([]byte(strings.Repeat("x", 1000))); raw.msg != strings.Repeat("x", maxDetails) {
+		t.Errorf("an unreadable line is shown as %d bytes, want its first %d", len(raw.msg), maxDetails)
+	}
+}
+
+func TestTraceBreakdownSplitsExternalAndQueueTime(t *testing.T) {
+	ctx := context.Background()
+	ms := time.Millisecond
+	span := func(key string, off, dur time.Duration) itel.Span {
+		return itel.Span{SpanID: key, ParentID: "root", Offset: off, Dur: dur, Attrs: []itel.Attr{{Key: key, Value: "x"}}}
+	}
+	root := itel.Span{SpanID: "root", Dur: 100 * ms}
+	tr := itel.Trace{Dur: 100 * ms, Spans: []itel.Span{root, span("url.full", 0, 25*ms), span("messaging.system", 50*ms, 10*ms), span("db.system", 200*ms, 5*ms)}}
+	text := regexp.MustCompile(`(<[^>]*>)+`).ReplaceAllString(string(traceBreakdown(ctx, tr)), "|")
+	for _, want := range []string{
+		i18nui.TelemetryKindApp.Text(ctx) + "|65 ms (65%)", i18nui.TelemetryKindExternal.Text(ctx) + "|25 ms (25%)", i18nui.TelemetryKindQueue.Text(ctx) + "|10 ms (10%)",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in %s", want, text)
+		}
+	}
+	if strings.Contains(text, i18nui.TelemetryKindDB.Text(ctx)) {
+		t.Errorf("a span past the end of the request is drawn: %s", text)
+	}
+	if got := traceBreakdown(ctx, itel.Trace{Dur: 100 * ms, Spans: []itel.Span{root, span("http.route", 0, 25*ms)}}); got != "" {
+		t.Errorf("a request with only app time drew a breakdown: %s", got)
+	}
+	steps := waterfallSteps(itel.Trace{Dur: 100 * ms, Route: "GET /x", Spans: []itel.Span{root, {SpanID: "child", ParentID: "root", Dur: 5 * ms, Error: true}}}, "failed")
+	if len(steps) != 2 || steps[0].Label != "GET /x" || steps[1].Label != "child" || steps[1].Tone != ui.WaterfallDanger || steps[1].Note != "failed" || steps[0].Note != "" {
+		t.Errorf("steps = %+v", steps)
 	}
 }

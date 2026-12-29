@@ -562,3 +562,25 @@ func assertReservedRoutingHeadersRefused(t *testing.T) {
 		t.Errorf("valid email refused: err=%v called=%v", err, sender.called)
 	}
 }
+
+func TestEmailChannelTakesANameAndRefusesAnEnvelopeItCannotSend(t *testing.T) {
+	sender := &captureSender{}
+	named := notify.NewEmailChannel(sender, "from@example.com", notify.WithEmailChannelName("billing-email"))
+	if named.Name() != "billing-email" || notify.NewEmailChannel(sender, "from@example.com").Name() != "email" {
+		t.Fatalf("channel names = %q and %q", named.Name(), notify.NewEmailChannel(sender, "from@example.com").Name())
+	}
+	to := notify.Notification{To: notify.Recipient{Email: "alice@example.com"}}
+	for name, tc := range map[string]struct {
+		from  string
+		extra map[string]any
+		want  error
+	}{
+		"a from address with a line break":  {"from@example.com\r\nBcc: all@example.com", nil, notify.ErrUnsafeRecipient},
+		"headers that are not a string map": {"from@example.com", map[string]any{"headers": map[string]any{"X-Tag": "a"}}, notify.ErrUnsafeHeader},
+	} {
+		err := notify.NewEmailChannel(sender, tc.from).Send(context.Background(), to, notify.Rendered{Subject: "hi", TextBody: "body", Extra: tc.extra})
+		if !errors.Is(err, tc.want) || sender.called {
+			t.Errorf("%s: err = %v, sender called %t; want %v and no send", name, err, sender.called, tc.want)
+		}
+	}
+}

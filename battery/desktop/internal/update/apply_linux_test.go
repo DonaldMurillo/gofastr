@@ -247,3 +247,100 @@ func TestLinuxRelaunchNamesThePredecessor(t *testing.T) {
 		t.Fatalf("predecessor entries %q, want only %q", named, want)
 	}
 }
+
+func TestLinuxPlatformWithoutAnInstallationRefusesToApply(t *testing.T) {
+	exe := filepath.Join(t.TempDir(), "dev.gofastr.notes")
+	if err := os.WriteFile(exe, linuxbundletest.ELF(runtime.GOARCH, ""), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	started := false
+	p := NewInstalledPlatform(exe, func(string, []string) error { started = true; return nil }).(*linuxPlatform)
+	if path, ok := p.LockPath(); ok || path != "" {
+		t.Errorf("LockPath = %q, %v", path, ok)
+	}
+	if units, ok := p.Units(); ok || units != nil {
+		t.Errorf("Units = %+v, %v", units, ok)
+	}
+	stage := t.TempDir()
+	_, extractErr := p.Extract(nil, stage)
+	_, inspectErr := p.Inspect(stage)
+	for name, err := range map[string]error{"Extract": extractErr, "Inspect": inspectErr, "VerifySignature": p.VerifySignature(stage), "Relaunch": p.Relaunch(stage)} {
+		if !errors.Is(err, ErrUnsupportedApply) {
+			t.Errorf("%s = %v, want ErrUnsupportedApply", name, err)
+		}
+	}
+	if left, _ := os.ReadDir(stage); started || len(left) != 0 {
+		t.Fatalf("a refused apply started a process (%v) or staged %d entries", started, len(left))
+	}
+}
+
+func TestLinuxLockSitsBesideTheInstallationAndWarningsGoToSetWarn(t *testing.T) {
+	p, apps := installedPlatform(t, linuxbundletest.Default("1.0.0"))
+	if path, ok := p.LockPath(); !ok || path != filepath.Join(apps, linuxbundle.LockName("dev.gofastr.notes")) {
+		t.Fatalf("LockPath = %q, %v", path, ok)
+	}
+	if err := os.Chmod(apps, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	var warned []string
+	open := NewInstalledPlatform(p.exe, nil)
+	open.(interface{ SetWarn(func(string)) }).SetWarn(func(m string) { warned = append(warned, m) })
+	if _, _, ok := open.Bundle(); ok || len(warned) != 1 || !strings.Contains(warned[0], "not private to this user") {
+		t.Fatalf("Bundle ok=%v, warnings %q", ok, warned)
+	}
+}
+
+func TestLinuxExtractRefusesAnInstallationThatChanged(t *testing.T) {
+	spec := linuxbundletest.Default("1.0.0")
+	for name, change := range map[string]func(t *testing.T, apps string){
+		"a receipt for another manifest": func(t *testing.T, apps string) {
+			linuxbundletest.RewriteReceipt(t, filepath.Join(apps, spec.ID), linuxbundle.NewReceipt(spec.ID, []byte("{}"), testLauncher, testDesktop))
+		},
+		"another instance installed a newer version": func(t *testing.T, apps string) {
+			if err := os.RemoveAll(filepath.Join(apps, spec.ID)); err != nil {
+				t.Fatal(err)
+			}
+			linuxbundletest.Install(t, apps, linuxbundletest.Default("1.1.0"), testLauncher, testDesktop)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, apps := installedPlatform(t, spec)
+			if p.Version() != "1.0.0" {
+				t.Fatalf("Version = %q before the change", p.Version())
+			}
+			change(t, apps)
+			next := linuxbundletest.Default("1.2.0")
+			stage := t.TempDir()
+			if _, err := p.Extract(linuxbundletest.TarGz(t, next, linuxbundletest.Entries(next)), stage); !errors.Is(err, ErrInstallationChanged) {
+				t.Fatalf("Extract = %v, want ErrInstallationChanged", err)
+			}
+			if left, _ := os.ReadDir(stage); len(left) != 0 {
+				t.Fatalf("a refused extract staged %d entries", len(left))
+			}
+		})
+	}
+}
+
+func TestLinuxExtractNeedsAnEmptyStage(t *testing.T) {
+	for _, taken := range []string{"archive", "bundle"} {
+		p, _ := installedPlatform(t, linuxbundletest.Default("1.0.0"))
+		next := linuxbundletest.Default("1.2.0")
+		stage := t.TempDir()
+		if err := os.Mkdir(filepath.Join(stage, taken), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		_, err := p.Extract(linuxbundletest.TarGz(t, next, linuxbundletest.Entries(next)), stage)
+		if !errors.Is(err, ErrBadArchive) || !strings.HasSuffix(err.Error(), "mkdir: file exists") || strings.Contains(err.Error(), stage) {
+			t.Errorf("stage holding %s: Extract = %v, want ErrBadArchive from mkdir without the path", taken, err)
+		}
+	}
+}
+
+func TestLinuxRelaunchReportsAnExecutableItCannotStart(t *testing.T) {
+	p, _ := installedPlatform(t, linuxbundletest.Default("1.0.0"))
+	gone := filepath.Join(t.TempDir(), "gone")
+	err := p.Relaunch(gone)
+	if err == nil || err.Error() != "start the updated app: fork/exec: no such file or directory" {
+		t.Fatalf("Relaunch = %v", err)
+	}
+}
