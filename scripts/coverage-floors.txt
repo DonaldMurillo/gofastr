@@ -97,6 +97,7 @@
 ./core/backoff/ 97.1
 ./core/bodylimit/ 46.2
 ./core/bom/ 99.5
+./core/cache/ 96.3
 ./core/cliplugin/ 93.8
 ./core/config/ 95.0
 ./core/content/ 94.0
@@ -248,7 +249,7 @@
 ./framework/migrate/ 93.8
 ./framework/openapi/ 95.7
 ./framework/outbox/ 90.9
-./framework/owner/ 95.2
+./framework/owner/ 99.5
 ./framework/pagination/ 94.9
 ./framework/pluginhost/ 95.8
 ./framework/ratelimit/ 98.0
@@ -370,6 +371,7 @@
 ./internal/auditgguf/ 76.4
 ./internal/browserpath/ 43.3
 ./internal/buildoutput/ 99.5
+./internal/cachekey/ 99.5
 ./internal/cappedbuf/ 99.5
 ./internal/casing/ 99.5
 ./internal/childexit/ 99.5

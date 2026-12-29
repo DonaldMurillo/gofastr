@@ -28,7 +28,7 @@ few lines, and link the PR or the docs page for the rest.
 ### Changed
 
 - **Every package holds a coverage floor.** `scripts/coverage-floors.sh`
-  reads `scripts/coverage-floors.txt`: 488 rows, each half a point under
+  reads `scripts/coverage-floors.txt`: 490 rows, each half a point under
   what the package measures. The script used to hold 136 rows that sat 9
   points under on average. A package with no row must reach 80%. The gate
   also fails when coverage is 2 points or more above its floor, so run

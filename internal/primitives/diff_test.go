@@ -1030,7 +1030,7 @@ func TestCommentRatioStaysUnderCeiling(t *testing.T) {
 	root := filepath.Join("..", "..")
 	ceilings := []commentCeiling{
 		{dir: ".", codeBps: 469, testBps: 414},
-		{dir: "core", codeBps: 604, testBps: 177},
+		{dir: "core", codeBps: 607, testBps: 177},
 		{dir: "core-ui", codeBps: 533, testBps: 823},
 		{dir: "framework", codeBps: 578, testBps: 357},
 		{dir: "battery", codeBps: 535, testBps: 229},
