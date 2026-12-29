@@ -30,20 +30,19 @@ func (a pyAdapter) TestNames(rel string, src []byte) []string {
 		return nil
 	}
 	lines := splitLines(scanPythonText(src, true))
-	spans := a.FuncSpans(rel, src)
+	spans := a.funcSpans(src, lines, true)
 	bases := pyClassBases(lines, spans)
 	off := map[string]bool{}
 	var out []string
 	for _, span := range spans {
-		class, name, inClass := strings.Cut(span.Name, ".")
-		if !inClass {
-			name = class
-		}
-		if _, isClass := bases[span.Name]; pySkipDecorated(lines, span.Start) || isClass && !pyCollected(span.Name, bases) {
-			off[span.Name] = true
+		dot := strings.LastIndexByte(span.Name, '.')
+		class, name := span.Name[:max(dot, 0)], span.Name[dot+1:]
+		skipped := off[class] || pySkipDecorated(lines, span.Start)
+		if _, isClass := bases[span.Name]; isClass {
+			off[span.Name] = skipped || !pyCollected(span.Name, bases)
 			continue
 		}
-		if strings.HasPrefix(name, "test_") && !(inClass && off[class]) {
+		if !skipped && strings.HasPrefix(name, "test_") {
 			out = append(out, strings.ReplaceAll(span.Name, ".", "::"))
 		}
 	}
@@ -59,33 +58,33 @@ func pyClassBases(lines []string, spans []FuncSpan) map[string][]string {
 		if span.Start < 1 || span.Start > len(lines) || !rePyClass.MatchString(lines[span.Start-1]) {
 			continue
 		}
-		_, args, _ := strings.Cut(pyClassHeader(lines[span.Start-1:min(span.End, len(lines))]), "(")
-		if end := strings.LastIndex(args, ")"); end >= 0 {
-			args = args[:end]
+		header := pyClassHeader(lines[span.Start-1 : min(span.End, len(lines))])
+		var bases []string
+		for _, raw := range pyClassHeaderBases(header) {
+			base, _, _ := strings.Cut(raw, "[")
+			if !strings.Contains(base, "=") {
+				bases = append(bases, strings.TrimSpace(base))
+			}
 		}
-		out[span.Name] = slices.DeleteFunc(strings.Split(args, ","), func(base string) bool {
-			return strings.TrimSpace(base) == "" || strings.Contains(base, "=")
-		})
+		out[span.Name] = bases
 	}
 	return out
 }
 
 // pyClassHeader joins a class's lines up to the colon that ends its header.
 func pyClassHeader(body []string) string {
-	var header strings.Builder
-	for _, line := range body {
-		header.WriteString(line)
-		if strings.HasSuffix(strings.TrimSpace(line), ":") {
-			break
-		}
+	end, col, ok := pySuiteHeaderColon(body, 0, len(body))
+	if !ok {
+		return ""
 	}
-	return header.String()
+	return strings.Join(body[:end], " ") + " " + body[end][:col]
 }
 
 // pyCollected reports whether a runner collects the class: pytest one named
 // Test..., and both pytest and unittest one that descends from TestCase.
 func pyCollected(class string, bases map[string][]string) bool {
-	return strings.HasPrefix(class, "Test") || pyMayBeTestCase(class, bases, map[string]bool{})
+	name := class[strings.LastIndexByte(class, '.')+1:]
+	return strings.HasPrefix(name, "Test") || pyMayBeTestCase(class, bases, map[string]bool{})
 }
 
 // pyMayBeTestCase follows the bases declared in the file. A base from
@@ -217,6 +216,13 @@ func jsTestCallAt(text, shape []byte, start, end int) (jsTestCall, bool) {
 	}
 	call := jsTestCall{group: slices.Contains(jsTestGroups, word), off: word[0] == 'x'}
 	i, takesArgs, ok := jsTestModifiers(shape, end, &call)
+	if takesArgs && i < len(shape) && shape[i] == '<' {
+		end, balanced := scanBalancedAngle(shape, i)
+		if !balanced {
+			return jsTestCall{}, false
+		}
+		i = skipJSSpace(shape, end)
+	}
 	for ok && i < len(shape) && shape[i] == '(' {
 		closing := matchJSParen(shape, i)
 		// each(rows) and for(rows) take the rows first and the title in a second call.

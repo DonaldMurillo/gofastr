@@ -4730,3 +4730,64 @@ obligations:
 		t.Fatalf("expected companion doc update to satisfy Python overload swap, got %+v", vs)
 	}
 }
+
+func TestJSRegexContext(t *testing.T) {
+	for _, tc := range []struct{ expr, visible string }{
+		{"const s = `${x} ${/a'b/}`;", "const s =    x"},
+		{"tag`${/\\/\\//}`;", "tag"},
+		{`const x = "10" / 2;`, "/ 2;"},
+		{`if (s === "(") /\/\//.test(s);`, ".test(s);"},
+		{`while (fn(")")) /a'b/.test(s);`, ".test(s);"},
+		{"const x = `10` / 2;", "/ 2;"},
+		{`const x = /foo/ / 2;`, "/ 2;"},
+		{`const x = obj.return / 2;`, "/ 2;"},
+		{`const x = n / /a'b/.test(s);`, ".test(s);"},
+	} {
+		src := []byte(tc.expr + " // it's gone\nnext()")
+		if got := string(blankCStyleComments(src, jsCommentOpts)); !strings.HasPrefix(got, tc.expr) || strings.Contains(got, "gone") {
+			t.Errorf("comment scan of %q got %q", tc.expr, got)
+		}
+		if got := string(blankCStyleStructure(src, jsCommentOpts)); !strings.Contains(got, tc.visible) || !strings.HasSuffix(got, "\nnext()") || !strings.Contains(got, ";") || strings.ContainsAny(got, "'\\") {
+			t.Errorf("structure of %q got %q", tc.expr, got)
+		}
+	}
+}
+
+func TestPythonFStringComments(t *testing.T) {
+	for _, expr := range []string{
+		`f"color: {"#fff"}"`,
+		`rf"\{"#fff"}"`,
+		`Fr'{{{lookup['#fff']}}}'`,
+		`f"{f"{"#fff"}"}"`,
+		`f"{value:#>{widths["#fff"]}}"`,
+		`f"{ {"key": "#fff"}["key"] }"`,
+		`f"""{"""#fff"""}"""`,
+	} {
+		src := []byte(expr + " # gone\nnext()")
+		if got := string(blankHashComments(src)); !strings.HasPrefix(got, expr) || strings.Contains(got, "gone") {
+			t.Errorf("comment scan of %q got %q", expr, got)
+		}
+		if got := string(blankPythonStructure(src)); strings.ContainsAny(got, "#{}") || !strings.HasSuffix(got, "\nnext()") {
+			t.Errorf("structure of %q got %q", expr, got)
+		}
+	}
+}
+
+func TestCollectedTestNames(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{"class test_suite(unittest.TestCase): pass", ""},
+		{"def helper():\n    def test_local(): pass\ndef test_ok(): pass", "test_ok"},
+		{"@pytest.mark.skip\nclass TestOuter:\n    class TestInner:\n        def test_hidden(self): pass", ""},
+		{"class TestOuter:\n    class TestInner:\n        def test_visible(self): pass", "TestOuter::TestInner::test_visible"},
+		{"class Local: pass\nclass Helper(Local): make()\nclass Child(Helper):\n    def test_fake(self): pass", ""},
+		{"class Local: pass\nclass Helper(Local[int, str]):\n    def test_fake(self): pass", ""},
+	} {
+		if got := (pyAdapter{}).TestNames("test_suite.py", []byte(tc.src)); strings.Join(got, ",") != tc.want {
+			t.Errorf("%q lists %q, want %q", tc.src, got, tc.want)
+		}
+	}
+	src := `test.each<Pair<T>> (rows)("each", fn); test.for<() => T>(rows)("for", fn); test.skip.each<T>(rows)("skip", fn);`
+	if got := (jsAdapter{}).TestNames("a.test.ts", []byte(src)); !slices.Equal(got, []string{"each", "for"}) {
+		t.Errorf("generic test titles = %q", got)
+	}
+}

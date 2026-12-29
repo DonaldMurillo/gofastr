@@ -18,7 +18,8 @@ func (g gate) nudge(repo, branch, local string) (key, text string) {
 	}
 	owner, _, _ := strings.Cut(repo, "/")
 	var pulls []struct {
-		Number int `json:"number"`
+		Number int  `json:"number"`
+		Draft  bool `json:"draft"`
 		Labels []struct {
 			Name string `json:"name"`
 		} `json:"labels"`
@@ -30,7 +31,7 @@ func (g gate) nudge(repo, branch, local string) (key, text string) {
 		return "", ""
 	}
 	pr := pulls[0]
-	if pr.Head.SHA != local {
+	if pr.Draft || pr.Head.SHA != local {
 		return "", ""
 	}
 	for _, l := range pr.Labels {
@@ -55,21 +56,31 @@ func (g gate) nudge(repo, branch, local string) (key, text string) {
 
 // checksPassed reports that the commit has check runs, all finished, none failed.
 func (g gate) checksPassed(repo, sha string) bool {
-	var runs struct {
-		CheckRuns []struct {
-			Status     string `json:"status"`
-			Conclusion string `json:"conclusion"`
-		} `json:"check_runs"`
-	}
-	if err := g.get(&runs, "repos/"+repo+"/commits/"+sha+"/check-runs?per_page=100"); err != nil || len(runs.CheckRuns) == 0 {
-		return false
-	}
-	for _, r := range runs.CheckRuns {
-		if r.Status != "completed" || !slices.Contains([]string{"success", "skipped", "neutral"}, r.Conclusion) {
+	base := "repos/" + repo + "/commits/" + sha + "/check-runs?per_page=100"
+	path := base
+	for page, seen, total := 1, 0, 0; ; page++ {
+		var runs struct {
+			TotalCount int `json:"total_count"`
+			CheckRuns  []struct {
+				Status     string `json:"status"`
+				Conclusion string `json:"conclusion"`
+			} `json:"check_runs"`
+		}
+		if err := g.get(&runs, path); err != nil || len(runs.CheckRuns) == 0 {
 			return false
 		}
+		for _, r := range runs.CheckRuns {
+			if r.Status != "completed" || !slices.Contains([]string{"success", "skipped", "neutral"}, r.Conclusion) {
+				return false
+			}
+		}
+		seen += len(runs.CheckRuns)
+		total = max(total, runs.TotalCount)
+		if seen >= total {
+			return true
+		}
+		path = fmt.Sprintf("%s&page=%d", base, page+1)
 	}
-	return true
 }
 
 // reviewSeen reports that the review app set its check on the commit, in any
