@@ -187,7 +187,7 @@ func (b *Battery) Init(app *framework.App) error {
 	if b.gate == nil {
 		return nil
 	}
-	if localapp.Install() {
+	if app.HasOwnerExtractorOverride() || localapp.Install() {
 		b.gate.user = nil
 	} else {
 		app.NoteAuthenticator()

@@ -4,6 +4,8 @@ You'll create a GoFastr application, change its home screen, add a second page a
 
 You'll need Go 1.27.5 or newer, Git and a browser for verification. Install Chrome, Chromium or Edge. If GoFastr can't find it, set `GOFASTR_BROWSER_PATH` to the browser executable.
 
+Already have a Go service? The [adoption example](https://github.com/DonaldMurillo/gofastr/tree/main/examples/adoption) starts with an existing `http.ServeMux`, database and sign-in. Run `go test -v ./examples/adoption` from a GoFastr checkout to try a typed handler, a single owner-scoped read and an [embedded API](application-hosts.md#using-an-existing-http-server). You can skip scaffolding.
+
 ## Install GoFastr
 
 ```shell terminal

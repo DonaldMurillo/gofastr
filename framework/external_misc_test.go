@@ -118,6 +118,13 @@ func TestCoreUIDoesNotImportFramework(t *testing.T) {
 	assertNoBannedDep(t, modRoot+"/core-ui/...", modRoot+"/framework", true, nil, "core-ui sits below framework")
 }
 
+//gofastr:test-reads /core/cache/
+func TestStandaloneCacheDependencies(t *testing.T) {
+	for _, layer := range []string{"/framework", "/battery", "/core-ui"} {
+		assertNoBannedDep(t, modRoot+"/core/cache", modRoot+layer, true, nil, "keep application wiring in battery/cache")
+	}
+}
+
 func TestContractsDoesNotLinkUIStack(t *testing.T) {
 	assertNoBannedDep(t, modRoot+"/framework/contracts/...", modRoot+"/framework/ui", true, nil, "contracts sits at L3, below the UI stack")
 }

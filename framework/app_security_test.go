@@ -27,14 +27,52 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
 	fembed "github.com/DonaldMurillo/gofastr/framework/embed"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/isolation"
+	"github.com/DonaldMurillo/gofastr/framework/owner"
 	"github.com/DonaldMurillo/gofastr/framework/ratelimit"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
+
+func TestOwnerExtractorIsAppLocal(t *testing.T) {
+	db := bannerTestDB(t)
+	build := func(opts ...AppOption) *App {
+		app := newSQLApp(t, db, opts...)
+		cfg := titleCfgNoTS()
+		cfg.Scope = &ScopeConfig{OwnerField: "user_id"}
+		app.Entity("notes", cfg)
+		return app
+	}
+	a := build(WithOwnerExtractor(handler.GetUser))
+	b := build(WithOwnerExtractor(func(ctx context.Context) (any, bool) {
+		_, ok := handler.GetUser(ctx)
+		return "other", ok
+	}), WithoutDefaultMiddleware(), WithRouter(router.New()))
+	off := build(WithOwnerExtractor(handler.GetUser), WithOwnerExtractor(nil))
+	mustMigrate(t, a)
+	ctx := handler.SetUser(t.Context(), "1")
+	ctx = owner.WithExtractor(ctx, func(context.Context) (any, bool) { return "outer", true })
+	cases := []struct {
+		app        *App
+		own, other string
+	}{{a, "alpha", "bravo"}, {b, "bravo", "alpha"}}
+	for _, tc := range cases {
+		created := serveReq(t, tc.app.Router(), "POST", "/notes", map[string]any{"title": tc.own}, withReqCtx(ctx))
+		wantStatus(t, created, http.StatusCreated)
+	}
+	for _, tc := range cases {
+		list := serveReq(t, tc.app.Router(), "GET", "/notes", nil, withReqCtx(ctx))
+		wantStatus(t, list, http.StatusOK)
+		checkContains(t, list.Body.String(), tc.own)
+		checkNotContains(t, list.Body.String(), tc.other)
+	}
+	checkStatus(t, serveReq(t, off.Router(), "GET", "/notes", nil, withReqCtx(ctx)), http.StatusUnauthorized)
+	checkStatus(t, serveReq(t, a.Router(), "GET", "/notes", nil, withReqCtx(handler.SetUser(ctx, nil))), http.StatusUnauthorized)
+}
 
 func checkProblemJSON(t *testing.T, rec *httptest.ResponseRecorder, wantStatus int) map[string]any {
 	t.Helper()
@@ -279,6 +317,19 @@ func TestStartKeepsListenAddrResult(t *testing.T) {
 	bound, done := startAddrForTest(t, app, addr)
 	defer stopForTest(t, app, done)
 	checkEq(t, bound, addr)
+}
+
+func TestPrepareTreatsUnknownBindAsExposed(t *testing.T) {
+	setDevMCPEnv(t)
+	app := NewApp()
+	mustInit(t, app)
+	wantTrue(t, app.MCP.HasTool("app_module_disable"), "premise: dev tool missing before Prepare")
+	_, err := app.Prepare(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = app.Shutdown(t.Context()) }()
+	checkFalse(t, app.MCP.HasTool("app_module_disable"), "embedded server has no loopback guarantee")
 }
 
 // TestDevMCPRefusesNonLoopbackBind pins that `gofastr dev` cannot expose

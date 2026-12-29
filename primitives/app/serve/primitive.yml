@@ -41,6 +41,16 @@ invariants:
     applies:
       - battery/setup/setup.go
       - battery/setup/handler.go
+  - id: embedded-http-handler
+    rule: Prepare returns a wrapped handler after boot without taking a listener, treats the unknown bind as exposed, and drains wrappers and requests before stopping services within the shutdown deadline.
+    enforced_by:
+      - test: framework.TestPrepareOnExistingMux
+      - test: framework.TestPrepareTreatsUnknownBindAsExposed
+      - test: framework.TestPrepareRefusesTLS
+      - test: framework.TestPrepareDrainsRequests
+      - test: framework.TestPrepareWaitsForWrapper
+      - test: framework.TestPrepareFailure
+      - test: framework.TestPrepareCancelDuringBoot
   - id: run-once
     rule: Run refuses a nil context or Host before boot, an App runs once (a later Run, Start or Serve returns ErrAlreadyStarted), and a run that begins after Shutdown returns nil and starts nothing.
     enforced_by:

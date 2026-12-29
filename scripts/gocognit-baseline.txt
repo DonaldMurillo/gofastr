@@ -27,9 +27,6 @@
 18 battery/auth/webauthn.go (webauthnRP).validate
 20 battery/auth/webauthn.go parseAuthData
 26 battery/auth/webauthn.go parseCOSEKey
-25 battery/cache/cache.go GetOrSet
-16 battery/cache/memory.go (*MemoryCache).Get
-28 battery/cache/memory.go (*MemoryCache).Set
 17 battery/desktop/appstate/appstate_test.go TestFlushRacingTimerWholeFile
 33 battery/desktop/appstate/persist_security_test.go TestRacingWritesNeverPartial
 32 battery/desktop/cap_appwindows.go (*Battery).windowsCapability
@@ -216,7 +213,6 @@
 16 cmd/check-embed/embedcheck/fixtures_test.go mutatedFindings
 45 cmd/gofastr/agents_snippets_test.go TestAgentsMDSnippetsReferenceRealSymbols
 22 cmd/gofastr/agents_snippets_test.go extractStructLiteralFields
-41 cmd/gofastr/agents_snippets_test.go loadPackageAPI
 50 cmd/gofastr/appspec_test.go TestAppSpecCLIGeneratesEntireWorkingAppE2E
 32 cmd/gofastr/dev_live_test.go TestLivereloadFullLifecycle
 30 cmd/gofastr/examples_appspec_test.go exerciseGeneratedApp
@@ -548,6 +544,8 @@
 21 core/acp/server.go (*Server).Serve
 23 core/acp/server.go (*serverState).startPrompt
 18 core/acp/sessions.go (*serverState).recordSession
+16 core/cache/memory.go (*MemoryCache).Get
+28 core/cache/memory.go (*MemoryCache).Set
 62 core/cliplugin/config.go DecodeProjectPlugins
 41 core/cliplugin/config.go FormatUserConfig
 29 core/cliplugin/config.go ParseUserConfig

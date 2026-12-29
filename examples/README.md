@@ -26,6 +26,57 @@ app's default port. `TestE2E_DevLoop_Examples` in `cmd/gofastr/internal/devcmd` 
 and `site` under `gofastr dev`, and `TestExamplesAreHMRReady` here checks that
 both carry the livereload client.
 
+## Add reads to an existing service
+
+From the repository root, run `go test -v ./examples/adoption`. The
+[test](adoption/adoption_test.go) uses an in-memory SQLite database and
+sends requests straight to an `http.ServeMux`. The [original service](adoption/service.go)
+creates drafts at `POST /notes`. The test puts a verified account ID in
+the request context where your authentication middleware would put it.
+
+Choose a step in [adoption.go](adoption/adoption.go) and register its
+routes before your server starts.
+
+1. **Count your notes.** `addCount` wraps a typed function with
+   `handler.HandlerAdapter`. Your SQL still decides which rows to count.
+2. **Read one note.** `addNote` installs only `GET /notes/{id}`.
+   `owner.WithExtractor` selects the lookup that reads the account ID
+   from the request context. `Scope.OwnerField` limits reads to that
+   account. The test checks 401 for a missing session and 404 for
+   someone else's note.
+3. **Offer a read API.** `addReadAPI` boots an embedded app with
+   `WithOwnerExtractor` and mounts the notes collection and its GET
+   routes under `/v2`. The host passes the verified ID to
+   `handler.SetUser` or clears it when signed out. This keeps an unrelated
+   outer identity from granting access to `GET /openapi.json`.
+   `Read: entity.Anyone` requires no extra read permission. The owner
+   check still applies. Leaving the three write permissions blank in
+   that access block keeps writes out of the caller's spec. The test
+   shuts down GoFastr, rebuilds the original mux over the same database
+   and checks that an earlier note survived and the service still accepts writes.
+
+The last step works independently. Pass `Prepare` a context that lasts
+for the life of the service and call `Shutdown` with a fresh deadline
+before closing the database. The example declares the existing table
+unmanaged and configures no seeds.
+
+**Database changes.** The first two steps leave only the original `notes`
+table. The third step uses `WithDB`. Even with `WithoutAutoMigrate`,
+`NewApp` runs `CREATE TABLE IF NOT EXISTS` for `gofastr_modules` to
+persist module settings. The table remains after shutdown. Include it in
+your migration and rollback plan. Dropping a shared module table can lose
+disabled-module settings. If your service cannot issue DDL, use the first
+two steps. See [application hosts](../framework/docs/content/application-hosts.md)
+for the lifecycle and routing rules.
+
+An operation can call the owner extractor several times. For a given
+context, always return the same verified identity. For sessions that can
+expire during an [event stream](../framework/docs/content/events.md),
+install `handler.WithPrincipalCheck` **after** `handler.SetUser`, which
+clears earlier checks. Derive the refreshed context from the one the
+check receives and update both the host session and the GoFastr user.
+Direct SQL writes do not emit framework events.
+
 ## Check an example
 
 From the repository root, give `gofastr verify` the directory containing the app's Go code.
@@ -34,7 +85,7 @@ From the repository root, give `gofastr verify` the directory containing the app
 gofastr verify examples/site
 ```
 
-Inside any of the six directories above, run `gofastr verify`.
+Inside any app directory in the table above, run `gofastr verify`.
 Site and Meridian have public pages. Teamwork and Localfirst keep
 their sign-in pages out of search. The desktop and extension examples
 have no public website.

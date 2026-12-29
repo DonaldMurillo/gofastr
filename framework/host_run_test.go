@@ -18,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -1292,5 +1293,208 @@ func TestRunShutdownRaceInvariants(t *testing.T) {
 		if !dbClosed(t, r.data) {
 			t.Fatalf("iteration %d: database left open", i)
 		}
+	}
+}
+
+func TestPrepareOnExistingMux(t *testing.T) {
+	r := newLocalRun(t, t.TempDir(), framework.WithPublicOpenAPI(), framework.WithMCP())
+	r.app.WrapServer(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			w.Header().Set("X-App", "notes")
+			next.ServeHTTP(w, req)
+		})
+	})
+	h, err := r.app.Prepare(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !readyClosed(r.app) || !r.rec.has("onstart") || !r.rec.has("entity.seed") {
+		t.Fatalf("incomplete boot: %v", r.rec.snapshot())
+	}
+	if _, err := r.app.Prepare(t.Context()); !errors.Is(err, framework.ErrAlreadyStarted) {
+		t.Fatalf("second Prepare: %v", err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/openapi.json", h)
+	mux.Handle("/readyz", h)
+	mux.Handle("/mcp", h)
+	mux.Handle("/notes", h)
+	mux.HandleFunc("/existing", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
+	check := func(path string, want int, fragment string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		if path == "/mcp" {
+			req = httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`))
+			req.Header.Set("Content-Type", "application/json")
+		}
+		mux.ServeHTTP(w, req)
+		if w.Code != want || !strings.Contains(w.Body.String(), fragment) {
+			t.Fatalf("%s = %d %s, want %d containing %q", path, w.Code, w.Body.String(), want, fragment)
+		}
+		if got := w.Header().Get("X-App"); (got == "notes") != (want != 204 && want != 503) {
+			t.Errorf("%s: unexpected wrapper header %q", path, got)
+		}
+	}
+	check("/existing", 204, "")
+	check("/openapi.json", 200, "/notes")
+	check("/notes", 401, "")
+	check("/readyz", 200, "")
+	check("/mcp", 200, `"tools"`)
+	if err := r.app.Shutdown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	check("/notes", 503, "")
+	check("/existing", 204, "")
+	if r.rec.count("battery.stop") != 1 || r.rec.count("onstop") != 1 {
+		t.Fatal(r.rec.snapshot())
+	}
+}
+
+func TestPrepareFailure(t *testing.T) {
+	r := newLocalRun(t, t.TempDir())
+	boom := errors.New("start failed")
+	r.app.OnStart(func(context.Context) error { return boom })
+	if h, err := r.app.Prepare(t.Context()); h != nil || !errors.Is(err, boom) || r.rec.count("onstop") != 1 {
+		t.Fatalf("handler=%v err=%v events=%v", h, err, r.rec.snapshot())
+	}
+	a := framework.NewApp()
+	a.OnReady(func(string) { t.Error("no listener") })
+	if h, err := a.Prepare(t.Context()); h != nil || err == nil {
+		t.Fatalf("OnReady accepted: %v, %v", h, err)
+	}
+}
+
+func TestPrepareWrapperPanic(t *testing.T) {
+	a := framework.NewApp()
+	boom := errors.New("broken wrapper")
+	a.WrapServer(func(http.Handler) http.Handler { panic(boom) })
+	stopped := make(chan struct{})
+	a.OnStop(func() error { close(stopped); return nil })
+	defer func() {
+		if got := recover(); got != boom {
+			t.Fatalf("Prepare panic = %v, want %v", got, boom)
+		}
+		select {
+		case <-stopped:
+		default:
+			t.Error("Prepare propagated the panic before rollback")
+		}
+	}()
+	_, _ = a.Prepare(t.Context())
+}
+
+func TestPrepareDrainsRequests(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// A pooled timeout worker can outlive the synctest bubble.
+		a := framework.NewApp(framework.WithConfig(framework.AppConfig{DisableRequestTimeout: true}))
+		entered, release := make(chan struct{}), make(chan struct{})
+		stopped := make(chan struct{})
+		a.OnStop(func() error { close(stopped); return nil })
+		a.Router().Get("/busy", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			close(entered)
+			<-release
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		h, err := a.Prepare(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan int, 1)
+		go func() {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/busy", nil))
+			done <- w.Code
+		}()
+		recv(t, entered, "busy request")
+		cancel()
+		synctest.Wait()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+		if w.Code != 503 {
+			t.Errorf("still accepting requests: %d", w.Code)
+		}
+		select {
+		case <-stopped:
+			t.Error("stop hook before request finished")
+		default:
+		}
+		close(release)
+		if got := recv(t, done, "response"); got != 204 {
+			t.Errorf("request = %d", got)
+		}
+		recv(t, stopped, "stop hook")
+	})
+}
+
+func TestPrepareWaitsForWrapper(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := framework.NewApp()
+		entered, release := make(chan struct{}), make(chan struct{})
+		a.WrapServer(func(next http.Handler) http.Handler {
+			close(entered)
+			<-release
+			return next
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		stopped := make(chan struct{})
+		a.OnStop(func() error { close(stopped); return nil })
+		result := make(chan error, 1)
+		go func() { _, err := a.Prepare(ctx); result <- err }()
+		recv(t, entered, "wrapper")
+		cancel()
+		synctest.Wait()
+		select {
+		case <-stopped:
+			t.Error("teardown raced wrapper construction")
+		default:
+		}
+		close(release)
+		if err := recv(t, result, "Prepare"); !errors.Is(err, context.Canceled) {
+			t.Errorf("Prepare: %v", err)
+		}
+		recv(t, stopped, "stop hook")
+	})
+}
+
+func TestPrepareRefusesTLS(t *testing.T) {
+	t.Setenv("GOFASTR_TLS_DOMAINS", "example.org")
+	t.Setenv("GOFASTR_TLS_STAGING", "invalid")
+	if h, err := framework.NewApp().Prepare(t.Context()); h != nil || err == nil || !strings.Contains(err.Error(), "GOFASTR_TLS_STAGING") {
+		t.Fatalf("invalid environment: %v, %v", h, err)
+	}
+	a := framework.NewApp(framework.WithTLS(framework.TLSConfig{}))
+	if h, err := a.Prepare(t.Context()); h != nil || err == nil || !strings.Contains(err.Error(), "TLS") {
+		t.Fatalf("Prepare = %v, %v", h, err)
+	}
+}
+
+func TestPrepareCancelDuringBoot(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	a := framework.NewApp()
+	a.OnStart(func(ctx context.Context) error {
+		cancel()
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	if h, err := a.Prepare(ctx); h != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("Prepare = %v, %v", h, err)
+	}
+}
+
+func TestPrepareWrapperCancelsLifetime(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	a := framework.NewApp()
+	a.WrapServer(func(next http.Handler) http.Handler {
+		cancel()
+		return next
+	})
+	if h, err := a.Prepare(ctx); h != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("Prepare = %v, %v", h, err)
 	}
 }

@@ -62,8 +62,10 @@ battery's `AppOptions`).
 
 Owner-scoped CRUD (`EntityConfig.Scope.OwnerField`) needs an owner id
 even when nobody signs in. The host puts `data.User` into each request
-it serves with `handler.SetUser`. `localapp.Install()` sets the owner
-extractor that reads it back:
+it serves with `handler.SetUser`. If `app.HasOwnerExtractorOverride()` is
+true, leave identity to the app and skip the local user, as the desktop
+and service batteries do. Otherwise, `localapp.Install()` sets the
+process-wide owner extractor that reads it back:
 
 - Install sets the extractor only when none is set, and returns
   `true` when another one (battery/auth's, set from its package init)

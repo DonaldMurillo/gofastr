@@ -25,55 +25,7 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
-### Added
-
-- **Articles from the editor you choose.** People write in Tiptap, ProseMirror,
-  Lexical, an HTML or Markdown editor, or one you connect yourself. `core/content`
-  saves the result in one format that belongs to no editor, and
-  `framework/contentui` draws it in Go with the components the rest of the site
-  uses, your own blocks included. The page needs no editor code. A
-  `contentui.Field` puts it in an entity's forms and API, with a Markdown text box
-  until you connect an editor. See
-  [Rich content](framework/docs/content/content.md).
-
-- **A plugin's frame can stay in the browser's cache.** `pluginhost.WithInlineScript`
-  allows one script inside a framed document by its hash, and `cached: true` in the
-  manifest loads an entry with a hash in its name as it is. Browsers fetch a script
-  file again for every sandboxed frame, but keep the document. See
-  [Plugin platform](framework/docs/content/plugin-platform.md#let-the-browser-keep-the-frame).
-
-- **`ui.MarkdownHTML`** draws prose that is already HTML as `ui.Markdown` draws its
-  source. `ui.Markdown` tables now follow the alignment row (`|:-:|--:|`), which
-  they ignored before.
-
-- **Shared pages, in memory and at a CDN.** Mark a screen that looks the same to
-  everyone with `app.Shared(app.SharedPage{Entities: []string{"posts"}})`. The
-  server renders it once and answers every visitor from memory. A CRUD write, a bulk
-  write, a generated repository, `App.EraseUserData` or `App.ImportData` drops the
-  pages that show what it changed before the call returns. A write to an entity on such a page fails in a
-  transaction without a commit queue, so use `App.InTx` there. `uihost.WithPageCDN` with
-  `cdn.Cloudflare` or `cdn.Fastly` from the new `battery/cdn` lets the CDN keep the
-  page too, tagged and purged when it changes. Call `UIHost.BustPages` after a
-  write that does not go through CRUD. A shared page is public: its render sees no
-  user, and it cannot have a policy. See
-  [Shared pages and CDNs](framework/docs/content/shared-pages.md).
-
-- **`HookRegistry.RegisterConverter`** registers a function that turns a written
-  value into what its column stores. It runs before a create and an update, and in
-  `TypedQuery.UpdateAll`, which runs no other hook. See
-  [Converters](framework/docs/content/hooks-and-transactions.md#converters).
-
 ### Changed
-
-- **BREAKING** [Verification](framework/docs/content/contracts.md) now runs
-  tests in a trusted app directory and checks public pages in Chrome for
-  accessibility, SEO and Core Web Vitals. Missing route, role, permission
-  and entity coverage in a manifest and unguarded mutations fail by default.
-  Run `gofastr verify` before building a screen app. Production builds
-  block unresolved entries in `contracts.defer` even with `--no-contracts`.
-  For nested apps, pass the same `--pkg ./cmd/server` to verify and build
-  from the project root. `--pkg` requires a main package directory or import
-  path. Individual Go files cannot establish which app was audited.
 
 - **Every package holds a coverage floor.** `scripts/coverage-floors.sh`
   reads `scripts/coverage-floors.txt`: 488 rows, each half a point under
@@ -133,6 +85,70 @@ few lines, and link the PR or the docs page for the rest.
 
 - **`cmd/auditeval` refuses a `-gold` file with no cases.** It printed
   `NaN%` and exited 0.
+
+## [0.107.0] - 2026-12-29
+
+### Added
+
+- **Add one route to an existing Go service.** Use `owner.WithExtractor`
+  for one request or `framework.WithOwnerExtractor` for one app to reuse
+  your login for row ownership. `app.Prepare(ctx)` returns an `http.Handler`
+  for your server. See [the example and how to roll back](examples/README.md#add-reads-to-an-existing-service)
+  and [application hosts](framework/docs/content/application-hosts.md#using-an-existing-http-server).
+
+- **Use a cache on its own.** [`core/cache`](framework/docs/content/cache.md)
+  provides in-memory and Redis caches and shares concurrent loads for a key.
+  Existing `battery/cache` imports keep working.
+
+- **Articles from the editor you choose.** People write in Tiptap, ProseMirror,
+  Lexical, an HTML or Markdown editor, or one you connect yourself. `core/content`
+  saves the result in one format that belongs to no editor, and
+  `framework/contentui` draws it in Go with the components the rest of the site
+  uses, your own blocks included. The page needs no editor code. A
+  `contentui.Field` puts it in an entity's forms and API, with a Markdown text box
+  until you connect an editor. See
+  [Rich content](framework/docs/content/content.md).
+
+- **A plugin's frame can stay in the browser's cache.** `pluginhost.WithInlineScript`
+  allows one script inside a framed document by its hash, and `cached: true` in the
+  manifest loads an entry with a hash in its name as it is. Browsers fetch a script
+  file again for every sandboxed frame, but keep the document. See
+  [Plugin platform](framework/docs/content/plugin-platform.md#let-the-browser-keep-the-frame).
+
+- **`ui.MarkdownHTML`** draws prose that is already HTML as `ui.Markdown` draws its
+  source. `ui.Markdown` tables now follow the alignment row (`|:-:|--:|`), which
+  they ignored before.
+
+- **Shared pages, in memory and at a CDN.** Mark a screen that looks the same to
+  everyone with `app.Shared(app.SharedPage{Entities: []string{"posts"}})`. The
+  server renders it once and answers every visitor from memory. A CRUD write, a bulk
+  write, a generated repository, `App.EraseUserData` or `App.ImportData` drops the
+  pages that show what it changed before the call returns. A write to an entity on such a page fails in a
+  transaction without a commit queue, so use `App.InTx` there. `uihost.WithPageCDN` with
+  `cdn.Cloudflare` or `cdn.Fastly` from the new `battery/cdn` lets the CDN keep the
+  page too, tagged and purged when it changes. Call `UIHost.BustPages` after a
+  write that does not go through CRUD. A shared page is public: its render sees no
+  user, and it cannot have a policy. See
+  [Shared pages and CDNs](framework/docs/content/shared-pages.md).
+
+- **`HookRegistry.RegisterConverter`** registers a function that turns a written
+  value into what its column stores. It runs before a create and an update, and in
+  `TypedQuery.UpdateAll`, which runs no other hook. See
+  [Converters](framework/docs/content/hooks-and-transactions.md#converters).
+
+### Changed
+
+- **BREAKING** [Verification](framework/docs/content/contracts.md) now runs
+  tests in a trusted app directory and checks public pages in Chrome for
+  accessibility, SEO and Core Web Vitals. Missing route, role, permission
+  and entity coverage in a manifest and unguarded mutations fail by default.
+  Run `gofastr verify` before building a screen app. Production builds
+  block unresolved entries in `contracts.defer` even with `--no-contracts`.
+  For nested apps, pass the same `--pkg ./cmd/server` to verify and build
+  from the project root. `--pkg` requires a main package directory or import
+  path. Individual Go files cannot establish which app was audited.
+
+### Fixed
 
 - **`TypedQuery.UpdateAll` and `DeleteAll` refresh pages on live data.** Those pages
   kept the old rows until something else changed.
