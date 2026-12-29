@@ -59,13 +59,46 @@ func TestE2E_ModuleLoadsOnAMarkerOnly(t *testing.T) {
 	}
 }
 
+func TestE2E_HydrationRPCNavigation(t *testing.T) {
+	ctx := behaviorBrowserCtx(t)
+	mux := http.NewServeMux()
+	mux.Handle("GET /__gofastr/", widget.HydrationHandler())
+	mux.HandleFunc("POST /save", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `<!doctype html><body><button data-cui-rpc="/save" data-cui-rpc-method="POST" data-cui-rpc-navigate="/saved">Save</button>`, widget.HydrationTag())
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"))
+	mustPoll(t, ctx, bootSettledExpr, "runtime never started")
+	mustEval(t, ctx, `window.addEventListener('gofastr:requestnavigate', e => {
+		e.preventDefault();
+		window.hostNavigation = e.detail;
+	})`)
+	mustEval(t, ctx, `window.__gofastr.navigate('https://example.invalid/other')`)
+	if evalBool(t, ctx, `!!window.hostNavigation`) {
+		t.Fatal("passed an off-origin destination to the host")
+	}
+	mustEval(t, ctx, `document.querySelector('button').click()`)
+	mustPoll(t, ctx, `window.hostNavigation?.href === location.origin + '/saved' && window.hostNavigation.force && location.pathname === '/'`, "RPC did not hand the destination to the host router")
+}
+
 func TestE2E_RuntimeHandlerHydratesInsertedTabs(t *testing.T) {
 	t.Run("full", func(t *testing.T) {
 		checkInsertedTabs(t, widget.RuntimeHandler(), widget.RuntimeTag())
 	})
 	t.Run("hydration", func(t *testing.T) {
 		ctx := checkInsertedTabs(t, widget.HydrationHandler(), widget.HydrationTag())
-		if evalBool(t, ctx, `!!window.__gofastr.navigate || !!document.__fuiOpenDispatch`) {
+		mustEval(t, ctx, `(() => {
+			const btn = document.createElement('button');
+			btn.setAttribute('data-cui-toast', JSON.stringify({ title: 'Saved it' }));
+			document.body.appendChild(btn);
+			btn.click();
+		})()`)
+		mustPoll(t, ctx, `document.querySelector('[data-cui-toast-fallback]')?.textContent.includes('Saved it')`, "toast click lost without widget discovery")
+		if evalBool(t, ctx, `!!window.__gofastr.invalidate || !!document.__fuiOpenDispatch`) {
 			t.Fatal("hydration took over navigation or widget dispatch")
 		}
 		if evalBool(t, ctx, `performance.getEntriesByType('resource').some(e => ['/__gofastr/widgets','/__gofastr/runtime/activelink.js'].includes(new URL(e.name).pathname))`) {

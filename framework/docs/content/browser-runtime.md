@@ -84,6 +84,8 @@ Choose one pair for a page and its server. Both serve behavior modules on demand
 
 With the first pair, the Network panel shows `hydration.js` and the modules for your controls. There is no widget catalog request or idle active-link download. With the second pair, the browser also discovers widgets registered in the process. See [Widgets](widgets.md) to mount their endpoints. Mixing the pairs causes a 404 for the startup script.
 
+If a control specifies `data-cui-rpc-navigate`, connect your router to [`gofastr:requestnavigate`](runtime-contract.md) on `window`. Acknowledge the event with `preventDefault()` and route to `event.detail.href`. Without a listener, the runtime warns and leaves the current page in place.
+
 ## Delta navigation
 
 These guides share a [persistent layout](layouts.md) defined with `app.NewLayout`. The sidebar belongs to the layout. The article occupies its primary slot. Breadcrumbs, the page outline and the Previous and Next links occupy named **outlets**.

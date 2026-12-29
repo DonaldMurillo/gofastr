@@ -74,7 +74,7 @@ const iifeHeader = "// GoFastr Core-UI Runtime v0.4, ES2020+ (composed: full = k
 
 const iifeFooter = "\n})();\n"
 
-var fullFragmentOrder = []string{"kernel", "signals", "nav", "widgets-delegators", "widgets-boot", "boot"}
+var fullFragmentOrder = []string{"kernel", "signals", "nav", "toast", "widgets-delegators", "widgets-boot", "boot"}
 
 func readFragment(name string) (string, error) {
 	if name == "nav" {
@@ -104,7 +104,7 @@ func composeFull() (string, error) {
 	return composeFragments(iifeHeader, fullFragmentOrder)
 }
 
-var hydrationFragmentOrder = []string{"kernel", "signals", "boot"}
+var hydrationFragmentOrder = []string{"kernel", "signals", "toast", "boot-hydration", "boot"}
 
 func composeHydration() (string, error) {
 	return composeFragments("((loadPage) => {\n  'use strict';\n", hydrationFragmentOrder)
@@ -159,7 +159,7 @@ const staticIifeHeader = "// GoFastr Core-UI Runtime v0.4, ES2020+ (composed: st
 	"(() => {\n" +
 	"  'use strict';\n"
 
-var staticFragmentOrder = []string{"kernel", "rpc-stub", "signals", "nav", "widgets-delegators", "widgets-boot-static", "boot"}
+var staticFragmentOrder = []string{"kernel", "rpc-stub", "signals", "nav", "toast", "widgets-delegators", "widgets-boot-static", "boot"}
 
 func composeStatic() (string, error) {
 	return composeFragments(staticIifeHeader, staticFragmentOrder)
@@ -200,7 +200,7 @@ const embedIifeHeader = "// GoFastr Core-UI Runtime v0.4, ES2020+ (composed: emb
 	"(() => {\n" +
 	"  'use strict';\n"
 
-var embedFragmentOrder = []string{"kernel", "signals", "widgets-delegators", "widgets-boot", "boot", "boot-embed"}
+var embedFragmentOrder = []string{"kernel", "signals", "toast", "widgets-delegators", "widgets-boot", "boot", "boot-embed"}
 
 func composeEmbed() (string, error) {
 	return composeFragments(embedIifeHeader, embedFragmentOrder)
