@@ -132,6 +132,17 @@ func TestE2E_HydrationRoot(t *testing.T) {
 	}
 }
 
+func TestE2E_HydrationRootIsTheTabStrip(t *testing.T) {
+	strip := strings.Replace(string(tabsStrip("profile", "A", "B")), "<div", `<div id="strip"`, 1)
+	ctx := hydrationPage(t, widget.HydrationHandler(), widget.HydrationTagFor("strip"), "", strip)
+	mustPoll(t, ctx, modLoadedExpr(TabsBehaviorName), "root tab strip never hydrated")
+	mustFocus(t, ctx, "#profile-tab-0")
+	dispatchKey(t, ctx, "", "ArrowRight")
+	mustPoll(t, ctx, `document.querySelector('#strip').dataset.active === '1' &&
+		document.querySelector('#profile-panel-0').hasAttribute('hidden') &&
+		!document.querySelector('#profile-panel-1').hasAttribute('hidden')`, "root signal did not switch the visible panel")
+}
+
 func TestE2E_HydrationRootMissingOrAmbiguous(t *testing.T) {
 	for id, host := range map[string]string{"missing": "", "area": `<aside id="area"></aside>`} {
 		t.Run(id, func(t *testing.T) {

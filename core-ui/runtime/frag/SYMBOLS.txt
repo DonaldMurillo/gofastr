@@ -130,7 +130,9 @@ boot-hydration	4	url
 boot-root	2	_moduleMarkers
 boot-root	2	fetchModule
 document	2	D
+document	2	_all
 document	2	_manifest
+document	2	_one
 document	2	docEl
 kernel	10	l
 kernel	2	M
@@ -436,10 +438,13 @@ nav	8	slot
 nav	8	t
 nav	8	to
 root	2	D
+root	2	_all
 root	2	_manifest
+root	2	_one
 root	2	docEl
 root	2	rootID
 root	2	roots
+root	4	nodes
 rpc-stub	6	form
 rpc-stub	6	rpc
 signals	10	attr
