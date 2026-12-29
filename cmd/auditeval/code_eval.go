@@ -163,6 +163,7 @@ func decisionTags(decs []codeaudit.ParsedCodeDecision) []string {
 	for i, d := range decs {
 		out[i] = d.Tag
 	}
+	slices.Sort(out)
 	return out
 }
 

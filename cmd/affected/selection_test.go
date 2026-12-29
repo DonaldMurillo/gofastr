@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,7 +55,17 @@ obligations:
 		t.Fatal(err)
 	}
 	if err := os.Symlink(outside, filepath.Join(root, "primitives/bad/primitive.yml")); err == nil {
-		got := run(t, options{root: root, files: []string{"f/f.go"}})
+		pkgs, changed, err := selectPackages(options{root: root, files: []string{"f/f.go"}, stderr: io.Discard})
+		if err != nil {
+			t.Fatalf("selectPackages: %v", err)
+		}
+		if changed != nil {
+			t.Fatalf("primitives load fallback returned narrow changed set %v, want nil for GOFASTR_TEST_ALL=1", changed)
+		}
+		got := make([]string, len(pkgs))
+		for i, p := range pkgs {
+			got[i] = strings.TrimPrefix(p.ImportPath, "example.com/m/")
+		}
 		want(t, got, "a", "b", "c", "d", "e", "f")
 	}
 }

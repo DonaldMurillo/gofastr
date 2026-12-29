@@ -343,7 +343,7 @@ func selectPackages(o options) ([]pkg, []string, error) {
 	}
 	if err := addPrimitiveExtraTests(o.root, files, all, affected); err != nil {
 		fmt.Fprintf(o.stderr, "affected: primitives load failed (%v); testing everything\n", err)
-		return keep(o, all, nil), files, nil
+		return keep(o, all, nil), nil, nil
 	}
 	return keep(o, all, affected), files, nil
 }

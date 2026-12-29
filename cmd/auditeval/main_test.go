@@ -174,4 +174,20 @@ func TestEvaluateCodePredictionsMatchesDecisions(t *testing.T) {
 	if got := limitCodePrompts(prompts, 0); len(got) != 2 {
 		t.Fatalf("limitCodePrompts(0) = %d, want 2", len(got))
 	}
+
+	multi := []codeEvalPrompt{{
+		ID: "multi_1",
+		Expected: []string{
+			"PASS: slot=$ROUTE0 reason=public",
+			"RECIPE: slot=$ROUTE1 recipe=auth reason=private fix=RequireAuth",
+		},
+	}}
+	reversed := `{"id":"multi_1","prediction":"RECIPE: slot=$ROUTE1 recipe=auth reason=private fix=RequireAuth\nPASS: slot=$ROUTE0 reason=public"}` + "\n"
+	sum3, err := evaluateCodePredictions(multi, strings.NewReader(reversed))
+	if err != nil {
+		t.Fatalf("evaluateCodePredictions multi reversed: %v", err)
+	}
+	if sum3.tagMatched != 1 || sum3.matched != 1 {
+		t.Fatalf("reordered multi-decision should match both tags and exact decisions, got %+v", sum3)
+	}
 }
