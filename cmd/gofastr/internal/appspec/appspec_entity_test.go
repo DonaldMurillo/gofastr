@@ -414,6 +414,10 @@ func TestAppSpecRejectsConflictingReadScope(t *testing.T) {
 	refuseReadScope(t, "    read_scope:\n      filter:\n        - field: approved\n          value: \"true\"\n    exposure:\n      read_scope:\n        filter:\n          - field: status\n            value: published\n"+readScopeFieldsYAML, "conflicting values for read_scope and exposure.read_scope")
 }
 
+func TestAppSpecConflictingCRUDNamesBothValues(t *testing.T) {
+	refuseReadScope(t, "    crud: true\n    exposure:\n      crud: false\n"+readScopeFieldsYAML, "conflicting values for crud and exposure.crud (true != false)")
+}
+
 func TestAppSpecAcceptsMatchingReadScope(t *testing.T) {
 	bp := mustLoad(t, readScopeYAML("    read_scope:\n      filter:\n        - field: status\n          value: published\n    exposure:\n      read_scope:\n        filter:\n          - field: status\n            value: published\n"+readScopeFieldsYAML))
 	want := &entity.ReadScopeDeclaration{Filter: []entity.RowPredicateDeclaration{{Field: "status", Value: "published"}}}
