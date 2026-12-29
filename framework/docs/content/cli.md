@@ -102,7 +102,8 @@ For a nested main package, run `gofastr verify --pkg ./cmd/server` and
 `gofastr build --pkg ./cmd/server` from the same project root. Both use
 project-wide evidence. Browser discovery follows the selected program's
 Go dependencies, so a worker can share a project with a web app without
-starting Chrome. Pass a main package directory or import path to
+starting Chrome. Entering the project through a symlink preserves the same
+package identity. Pass a main package directory or import path to
 `--pkg`. Individual Go files cannot identify the whole program for a browser
 audit. Use `gofastr verify cmd/server` only when
 `cmd/server` itself is the project you want to check.

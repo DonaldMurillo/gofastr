@@ -1228,6 +1228,14 @@ func TestInheritedDeferralUsesOwnerCoverage(t *testing.T) {
 	if code != 0 || !strings.Contains(out, `"pending":1`) {
 		t.Errorf("inherited checklist: %d %s", code, out)
 	}
+	out, code = captureVerify(t, []string{"--root", child, "--config", filepath.Join(dir, settings.FileName), "--deferred", "--json"})
+	if code != 0 || !strings.Contains(out, `"pending":0`) || !strings.Contains(out, `"status":"resolved"`) {
+		t.Errorf("explicit config should use selected root: %d %s", code, out)
+	}
+	out, code = captureVerify(t, []string{"--root", t.TempDir(), "--deferred", "--json"})
+	if code != 0 || !strings.Contains(out, `"deferred":[]`) {
+		t.Errorf("empty checklist: %d %s", code, out)
+	}
 	if err := runDefer([]string{"--root", child, "--clean"}); err != nil {
 		t.Fatal(err)
 	}
@@ -1347,6 +1355,12 @@ import "github.com/DonaldMurillo/gofastr/framework/uihost"
 func Register(){uihost.New(nil)}`,
 		"framework/uihost/host.go": "package uihost\nfunc New(any){}",
 	})
+	alias := filepath.Join(t.TempDir(), "app")
+	if err := os.Symlink(dir, alias); err == nil {
+		t.Chdir(alias)
+		t.Setenv("PWD", alias)
+		dir = alias
+	}
 	for pkg, want := range map[string]bool{"./cmd/worker": false, "./cmd/web": true} {
 		v := verifyRun{opts: verifyOptions{root: dir, pkg: &pkg}}
 		if err := v.load(); err != nil {
@@ -1374,6 +1388,16 @@ func TestFail(t *testing.T){t.Fatal("project regression")}`,
 	for _, pkg := range []string{"./lib", "./missing", "./...", "-help", ""} {
 		if out, code := captureVerify(t, []string{"--root", dir, "--pkg=" + pkg}); code != 2 {
 			t.Errorf("invalid --pkg %q: %d %s", pkg, code, out)
+		}
+	}
+}
+
+func TestVerifyPackageRequiresFullRun(t *testing.T) {
+	dir := clitest.WriteModule(t, map[string]string{"main.go": "package main\nfunc main(){}"})
+	for _, flags := range [][]string{{"--list"}, {"--deferred"}, {"--explain", "GOFASTR1101"}, {"--no-vet"}, {"--rule", "GOFASTR1101"}} {
+		out, code := captureVerifyBoth(t, append([]string{"--root", dir, "--pkg", "."}, flags...))
+		if code != 2 || !strings.Contains(out, "--pkg") {
+			t.Errorf("flags %v: %d %.140s", flags, code, out)
 		}
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -20,7 +19,8 @@ func PackageName(ctx context.Context, dir, pkg string, waitDelay time.Duration, 
 
 func listPackage(ctx context.Context, dir, pkg, format string, waitDelay time.Duration, env ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "go", "list", "-buildvcs=false", "-f="+format, pkg)
-	cmd.Dir, cmd.Env = dir, append(os.Environ(), env...)
+	cmd.Dir = dir
+	cmd.Env = append(cmd.Environ(), env...)
 	cmd.WaitDelay = waitDelay
 	out, err := cmd.Output()
 	if err != nil {
@@ -58,7 +58,7 @@ func BuildTargetDirIn(ctx context.Context, root, pkg string, env ...string) (str
 	if !ok || name != "main" || dir == "" || strings.Contains(dir, "\n") {
 		return "", fmt.Errorf("package name is %q, want \"main\"", name)
 	}
-	return dir, nil
+	return filepath.EvalSymlinks(dir)
 }
 
 // SelectBrowserFiles restricts browser discovery to the selected program.
@@ -66,7 +66,8 @@ func BuildTargetDirIn(ctx context.Context, root, pkg string, env ...string) (str
 func SelectBrowserFiles(pass *contracts.Pass, env ...string) {
 	const files = `{{range .GoFiles}}{{$.Dir}}/{{.}}{{"\n"}}{{end}}{{range .CgoFiles}}{{$.Dir}}/{{.}}{{"\n"}}{{end}}`
 	cmd := exec.Command("go", "list", "-buildvcs=false", "-deps", "-f="+files, "./"+pass.SEOPackage)
-	cmd.Dir, cmd.Env = pass.Root, append(os.Environ(), env...)
+	cmd.Dir = pass.Root
+	cmd.Env = append(cmd.Environ(), env...)
 	data, err := cmd.Output()
 	if err != nil {
 		return

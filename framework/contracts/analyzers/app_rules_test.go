@@ -1159,6 +1159,11 @@ func main(){ uihost.New(nil); `+entry+` }`)
 			t.Errorf("main entry %q, HasScreens=%v", entry, got)
 		}
 		checkForeignAudit(t, p, want)
+		p.SEOFiles = map[string]bool{"main.go": true}
+		if !analyzers.HasScreens(p) {
+			t.Error("excluded desktop helper suppressed web app")
+		}
+		p.SEOFiles = nil
 		p.SEOPackage = "web"
 		if !analyzers.HasScreens(p) {
 			t.Error("desktop root suppressed web app audit")

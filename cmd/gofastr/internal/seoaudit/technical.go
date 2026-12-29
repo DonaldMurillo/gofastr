@@ -270,7 +270,34 @@ func (s *site) canonical(path string, links []string) bool {
 
 func noIndex(values []string) bool {
 	for _, v := range values {
-		for _, word := range strings.Fields(strings.NewReplacer(",", " ", ":", " ").Replace(strings.ToLower(v))) {
+		for line := range strings.SplitSeq(v, "\n") {
+			if blocksIndexing(strings.ToLower(line)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func blocksIndexing(line string) bool {
+	applies := true
+	for field := range strings.SplitSeq(line, ",") {
+		name, value, scoped := strings.Cut(field, ":")
+		if scoped {
+			switch strings.TrimSpace(name) {
+			case "max-snippet", "max-image-preview", "max-video-preview", "unavailable_after":
+				continue
+			case "googlebot", "*":
+				applies = true
+			default:
+				applies = false
+			}
+			field = value
+		}
+		if !applies || strings.Contains(field, ":") {
+			continue
+		}
+		for _, word := range strings.Fields(field) {
 			if word == "noindex" || word == "none" {
 				return true
 			}

@@ -312,8 +312,9 @@ when a manifest is missing or a route has moved. Re-run the browser
 audit after an SEO change. A baseline, line waiver or `--no-contracts`
 cannot clear these obligations. After running tests or audits, use
 `gofastr defer --clean` to remove only entries marked `resolved`.
-If a subdirectory inherits the checklist, listing and cleaning it use
-evidence from the directory that owns the settings. SEO page targets
+If a subdirectory inherits the checklist, listing, cleaning and building
+use evidence from the directory that owns the settings. An explicit
+`verify --deferred --config <file>` uses the selected root for evidence. SEO page targets
 such as `/café` match the browser path `/caf%C3%A9`.
 Resolved entries already allow the build to proceed.
 

@@ -1017,6 +1017,37 @@ func checkAuditPackage(t *testing.T, dir string, audit *contracts.SEOAudit, save
 	audit.Package = ""
 }
 
+func TestBuildInheritsProjectEvidence(t *testing.T) {
+	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
+	t.Setenv("GOFASTR_SEO_URL", "")
+	const covered = `{"version":1,"routes":{"/orders":["GET"]}}`
+	dir := clitest.WriteModule(t, map[string]string{
+		"cmd/server/main.go": `package main
+import "github.com/DonaldMurillo/gofastr/core/router"
+func wire(r *router.Router){r.Get("/orders",nil)}
+func main(){}`,
+		settings.FileName: `contracts:
+  defer:
+    - rule: GOFASTR1101
+      route: GET /orders
+      reason: Pending test
+`,
+		".gofastr/semantic-coverage.json":            `{"version":1,"routes":{}}`,
+		"cmd/server/.gofastr/semantic-coverage.json": covered,
+	})
+	child := filepath.Join(dir, "cmd", "server")
+	t.Chdir(child)
+	for _, skip := range []bool{false, true} {
+		if buildContractChecks(".", child, skip) {
+			t.Errorf("child evidence cleared parent obligation, skip=%t", skip)
+		}
+	}
+	addFile(t, dir, ".gofastr/semantic-coverage.json", covered)
+	if !buildContractChecks(".", child, true) {
+		t.Fatal("parent coverage ignored")
+	}
+}
+
 func TestBuildPackageChecksTargetSettings(t *testing.T) {
 	root := covT_tinyModule(t)
 	dir := filepath.Join(root, "cmd", "server")

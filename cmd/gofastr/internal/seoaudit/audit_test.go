@@ -85,7 +85,12 @@ func TestCrawlerEncodings(t *testing.T) {
 			t.Errorf("allowed(%q) = %v, want %v", path, got, want)
 		}
 	}
-	for _, tag := range []string{"googlebot:noindex", "Googlebot:NONE, follow"} {
+	for _, tag := range []string{"otherbot:noindex", "otherbot: noindex, nofollow", "max-image-preview:none", "max-image-preview: none"} {
+		if noIndex([]string{tag}) {
+			t.Errorf("misread %q as noindex", tag)
+		}
+	}
+	for _, tag := range []string{"googlebot:noindex", "Googlebot:NONE, follow", "max-image-preview:none,noindex", "otherbot:follow\ngooglebot:noindex"} {
 		if !noIndex([]string{tag}) {
 			t.Errorf("missed %q", tag)
 		}

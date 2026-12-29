@@ -373,7 +373,11 @@ func buildContractChecks(root, target string, onlyDeferred bool, env ...string) 
 		return false
 	}
 	if !onlyDeferred || len(cfg.Deferrals) > 0 {
-		if !checkBuildContracts(root, target, cfg, onlyDeferred, env...) {
+		evidenceRoot := root
+		if len(cfg.Deferrals) > 0 {
+			evidenceRoot = filepath.Dir(cfg.Path)
+		}
+		if !checkBuildContracts(evidenceRoot, target, cfg, onlyDeferred, env...) {
 			return false
 		}
 	}
