@@ -26,7 +26,8 @@ func (c *Registry) LintProse(changed []string) []Finding {
 			kinds[KindMaxGoDocCommentLines] = true
 		case strings.HasSuffix(strings.ToLower(file), ".md"):
 			kinds[KindMaxMarkdownFiles] = true
-		case adapterForPath(c.languages, file) != nil:
+		}
+		if ad := adapterForPath(c.languages, file); ad != nil && ad.Name() != "go" {
 			kinds[KindMaxSourceCommentLines] = true
 			kinds[KindMaxSourceTestCommentLines] = true
 		}
