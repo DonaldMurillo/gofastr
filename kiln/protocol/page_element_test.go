@@ -1389,3 +1389,131 @@ func TestToolsListAndDescribe(t *testing.T) {
 		}
 	}
 }
+
+func wantRefusal(t *testing.T, what string, r protocol.Result, kind, says string) {
+	t.Helper()
+	if r.OK || r.Kind != kind || !strings.Contains(r.Error, says) {
+		t.Errorf("%s: answered %+v, want %s saying %q", what, r, kind, says)
+	}
+}
+
+func seedWorld(t *testing.T, tools *protocol.Tools) {
+	t.Helper()
+	ctx := t.Context()
+	posts := &world.Entity{Name: "posts", Fields: []world.Field{{Name: "title", Type: "string"}, {Name: "slug", Type: "string", Unique: true}, {Name: "body", Type: "text"}}}
+	for what, r := range map[string]protocol.Result{
+		"add_entity": tools.AddEntity(ctx, protocol.AddEntityArgs{Entity: posts}),
+		"add_page":   tools.AddPage(ctx, protocol.AddPageArgs{Page: &world.Page{Path: "/about", Tree: world.Node{Kind: "div"}}}),
+		"add_hook":   tools.AddHook(ctx, protocol.AddHookArgs{Hook: &world.Hook{ID: "h1", Entity: "posts", When: "before_create", Action: world.Action{Kind: world.ActionNoop}}}),
+		"add_route":  tools.AddRoute(ctx, protocol.AddRouteArgs{Route: &world.Route{Method: "GET", Path: "/ping", Action: world.Action{Kind: world.ActionNoop}}}),
+	} {
+		if !r.OK {
+			t.Fatalf("%s: %+v", what, r)
+		}
+	}
+}
+
+func TestDestructiveEditsAreGatedThenApplied(t *testing.T) {
+	tools := newTools(t)
+	ctx := t.Context()
+	seedWorld(t, tools)
+	ops := []struct {
+		target journal.PlanTarget
+		absent protocol.Result
+		run    func(plan string) protocol.Result
+		left   func(w *world.World) int
+	}{
+		{journal.PlanTarget{Op: "delete_field", Name: "posts.body"}, tools.DeleteField(ctx, protocol.DeleteFieldArgs{Entity: "posts", Field: "ghost"}),
+			func(plan string) protocol.Result {
+				return tools.DeleteField(ctx, protocol.DeleteFieldArgs{Entity: "posts", Field: "body", PlanID: plan})
+			}, func(w *world.World) int { return len(w.Entities["posts"].Fields) - 2 }},
+		{journal.PlanTarget{Op: "delete_page", Name: "/about"}, tools.DeletePage(ctx, protocol.DeletePageArgs{Path: "/ghost"}),
+			func(plan string) protocol.Result {
+				return tools.DeletePage(ctx, protocol.DeletePageArgs{Path: "/about", PlanID: plan})
+			}, func(w *world.World) int { return len(w.Pages) }},
+		{journal.PlanTarget{Op: "delete_hook", Name: "h1"}, tools.DeleteHook(ctx, protocol.DeleteHookArgs{ID: "ghost"}),
+			func(plan string) protocol.Result {
+				return tools.DeleteHook(ctx, protocol.DeleteHookArgs{ID: "h1", PlanID: plan})
+			},
+			func(w *world.World) int { return len(w.Hooks) }},
+		{journal.PlanTarget{Op: "delete_route", Name: "GET /ping"}, tools.DeleteRoute(ctx, protocol.DeleteRouteArgs{Method: "GET", Path: "/ghost"}),
+			func(plan string) protocol.Result {
+				return tools.DeleteRoute(ctx, protocol.DeleteRouteArgs{Method: "GET", Path: "/ping", PlanID: plan})
+			}, func(w *world.World) int { return len(w.Routes) }},
+	}
+	var targets []journal.PlanTarget
+	for _, op := range ops {
+		targets = append(targets, op.target)
+		wantRefusal(t, op.target.Op+" of something absent", op.absent, "not_found", "not found")
+		wantRefusal(t, op.target.Op+" without a plan", op.run(""), "needs_plan", "needs an approved plan")
+	}
+	if r := tools.ProposePlan(ctx, protocol.ProposePlanArgs{PlanID: "p1", Steps: []string{"tidy"}, Targets: targets}); !r.OK {
+		t.Fatalf("propose: %+v", r)
+	}
+	for _, op := range ops {
+		wantRefusal(t, op.target.Op+" before the plan is approved", op.run("p1"), "needs_plan", "needs an approved plan")
+	}
+	if r := tools.ApprovePlan(ctx, protocol.ApprovePlanArgs{PlanID: "p1"}); !r.OK {
+		t.Fatalf("approve: %+v", r)
+	}
+	for _, op := range ops {
+		if r := op.run("p1"); !r.OK {
+			t.Errorf("%s under an approved plan: %+v", op.target.Op, r)
+		}
+		w := tools.WorldGet(ctx, protocol.WorldGetArgs{}).Result.(*world.World)
+		if n := op.left(w); n != 0 {
+			t.Errorf("%s: %d left in the world, want 0", op.target.Op, n)
+		}
+	}
+}
+
+func TestEditRefusalsSayWhatIsWrong(t *testing.T) {
+	tools := newTools(t)
+	ctx := t.Context()
+	nothingToUndo := tools.Undo(ctx, protocol.UndoArgs{})
+	seedWorld(t, tools)
+	nav := func(items ...world.NavItem) protocol.Result {
+		return tools.SetScaffold(ctx, protocol.SetScaffoldArgs{Nav: items})
+	}
+	seed := func(rows ...map[string]any) protocol.Result {
+		return tools.AddSeed(ctx, protocol.AddSeedArgs{Seed: &world.Seed{Entity: "posts", Rows: rows}})
+	}
+	hook := world.Hook{ID: "h1", Entity: "posts", When: "after_create", Action: world.Action{Kind: world.ActionNoop}}
+	badHook := hook
+	badHook.When = "on_save"
+	for _, tc := range []struct {
+		name       string
+		r          protocol.Result
+		kind, says string
+	}{
+		{"undo on an empty journal", nothingToUndo, "validation", "nothing to undo"},
+		{"seed without entity", tools.AddSeed(ctx, protocol.AddSeedArgs{}), "validation", "seed.entity required"},
+		{"seed for unknown entity", tools.AddSeed(ctx, protocol.AddSeedArgs{Seed: &world.Seed{Entity: "ghosts"}}), "validation", `seed entity "ghosts" not found: add_entity first`},
+		{"seed with unknown column", seed(map[string]any{"title": "a", "colour": "red"}), "validation", `seed row 1 for entity "posts" sets "colour", which is not a field of posts`},
+		{"seed repeating a unique value", seed(map[string]any{"title": "a", "slug": "same"}, map[string]any{"title": "b", "slug": "same"}), "validation", "rows repeat a value in posts.slug, which must be unique"},
+		{"hook missing", tools.AddHook(ctx, protocol.AddHookArgs{}), "validation", "missing hook or hook.id"},
+		{"hook with unknown event", tools.AddHook(ctx, protocol.AddHookArgs{Hook: &badHook}), "validation", `unknown hook event "on_save"`},
+		{"hook twice", tools.AddHook(ctx, protocol.AddHookArgs{Hook: &hook}), "conflict", `hook "h1" already exists`},
+		{"route missing", tools.AddRoute(ctx, protocol.AddRouteArgs{Route: &world.Route{Method: "GET"}}), "validation", "route.method and route.path required"},
+		{"route twice", tools.AddRoute(ctx, protocol.AddRouteArgs{Route: &world.Route{Method: "GET", Path: "/ping"}}), "conflict", "route GET /ping already exists"},
+		{"nav item without href", nav(world.NavItem{Label: "Docs"}), "validation", "navigation: every item requires label and href"},
+		{"nested nav item without label", nav(world.NavItem{Label: "Docs", Href: "/docs", Items: []world.NavItem{{Href: "/x"}}}), "validation", "navigation: every item requires label and href"},
+		{"endpoint stub without path", tools.SetScaffold(ctx, protocol.SetScaffoldArgs{Endpoints: []*world.EndpointStub{{Method: "GET"}}}), "validation", "every endpoint requires method and path"},
+		{"middleware stub without name", tools.SetScaffold(ctx, protocol.SetScaffoldArgs{Middleware: []world.NamedStub{{}}}), "validation", "every middleware stub requires name"},
+		{"helper stub without name", tools.SetScaffold(ctx, protocol.SetScaffoldArgs{Helpers: []world.NamedStub{{}}}), "validation", "every plugin and helper stub requires name"},
+		{"field without name", tools.AddField(ctx, protocol.AddFieldArgs{Entity: "posts"}), "validation", "missing field.name"},
+		{"field repeated in another case", tools.AddField(ctx, protocol.AddFieldArgs{Entity: "posts", Field: world.Field{Name: "TITLE", Type: "string"}}), "conflict", "posts.title already exists"},
+		{"field of unknown type", tools.AddField(ctx, protocol.AddFieldArgs{Entity: "posts", Field: world.Field{Name: "x", Type: "nope"}}), "validation", `entity "posts": field "x"`},
+		{"field clashing in JSON", tools.AddField(ctx, protocol.AddFieldArgs{Entity: "posts", Field: world.Field{Name: "createdAt", Type: "string"}}), "conflict", `are both "createdAt" in JSON`},
+		{"update without entity", tools.UpdateEntity(ctx, protocol.UpdateEntityArgs{}), "validation", "missing entity or entity.name"},
+		{"update of unknown entity", tools.UpdateEntity(ctx, protocol.UpdateEntityArgs{Entity: simpleEntity("ghosts")}), "not_found", `entity "ghosts" not found`},
+		{"update to multi_tenant", tools.UpdateEntity(ctx, protocol.UpdateEntityArgs{Entity: &world.Entity{Name: "posts", MultiTenant: true}}), "validation", "sets multi_tenant"},
+		{"update to an invalid entity", tools.UpdateEntity(ctx, protocol.UpdateEntityArgs{Entity: &world.Entity{Name: "posts", SearchFields: []string{"ghost"}}}), "validation", `search_fields names "ghost"`},
+		{"reject of an unknown plan", tools.RejectPlan(ctx, protocol.RejectPlanArgs{PlanID: "ghost"}), "not_found", `plan "ghost" not found`},
+	} {
+		wantRefusal(t, tc.name, tc.r, tc.kind, tc.says)
+	}
+	if r := seed(map[string]any{"title": "a", "slug": "one"}); !r.OK {
+		t.Fatalf("a valid seed was refused: %+v", r)
+	}
+}
