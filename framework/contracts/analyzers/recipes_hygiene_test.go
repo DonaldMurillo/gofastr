@@ -1765,3 +1765,27 @@ func TestWebhookVerificationFollowsMethodAndImportedHandlers(t *testing.T) {
 		t.Errorf("unverified webhooks = %v, want %v", got, want)
 	}
 }
+
+func TestWebhookVerificationFollowsAWrappedHandler(t *testing.T) {
+	const verified = "import (\"crypto/hmac\"; \"net/http\")\nvar _ = hmac.Equal\n"
+	ds := fixture(t, map[string]string{
+		"routes.go": "package main\nimport (\"net/http\"; \"github.com/DonaldMurillo/gofastr/core/router\")\n" +
+			"func wire(r *router.Router) {\n" +
+			"\tr.Post(\"/webhooks/wrapped\", logged(receive))\n" +
+			"\tr.Post(\"/webhooks/converted\", http.HandlerFunc(receive))\n" +
+			"\tr.Post(\"/webhooks/signed-wrapper\", signed(plain))\n" +
+			"\tr.Post(\"/webhooks/wrapped-plain\", logged(plain))\n}\n",
+		"logged.go":  "package main\nimport \"net/http\"\nfunc logged(h http.HandlerFunc) http.HandlerFunc { return h }\n",
+		"signed.go":  "package main\n" + verified + "func signed(h http.HandlerFunc) http.HandlerFunc { return h }\n",
+		"receive.go": "package main\n" + verified + "func receive(w http.ResponseWriter, r *http.Request) {}\n",
+		"plain.go":   "package main\nimport \"net/http\"\nfunc plain(w http.ResponseWriter, r *http.Request) {}\n",
+	})
+	var got []string
+	for _, d := range countRule(t, ds, contracts.RuleUnverifiedWebhook) {
+		got = append(got, d.Evidence["pattern"])
+	}
+	slices.Sort(got)
+	if want := []string{"/webhooks/wrapped-plain"}; !slices.Equal(got, want) {
+		t.Errorf("unverified webhooks = %v, want %v", got, want)
+	}
+}
