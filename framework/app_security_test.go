@@ -319,6 +319,19 @@ func TestStartKeepsListenAddrResult(t *testing.T) {
 	checkEq(t, bound, addr)
 }
 
+func TestPrepareTreatsUnknownBindAsExposed(t *testing.T) {
+	setDevMCPEnv(t)
+	app := NewApp()
+	mustInit(t, app)
+	wantTrue(t, app.MCP.HasTool("app_module_disable"), "premise: dev tool missing before Prepare")
+	_, err := app.Prepare(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = app.Shutdown(t.Context()) }()
+	checkFalse(t, app.MCP.HasTool("app_module_disable"), "embedded server has no loopback guarantee")
+}
+
 // TestDevMCPRefusesNonLoopbackBind pins that `gofastr dev` cannot expose
 // its MUTATING MCP surface to the network.
 //

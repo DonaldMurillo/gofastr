@@ -6,10 +6,74 @@ Every `framework.App` shares one boot engine, rollback sequence, and `Shutdown` 
 | --- | --- | --- |
 | `app.Start(addr)` | Built-in HTTP | Binds `addr`, handles `SIGINT`/`SIGTERM`, prints banner, fires `OnReady` |
 | `app.Serve(ln)` | Built-in HTTP | Serves a caller-owned `net.Listener` (e.g. in-process WebView listener); closes `ln` on return |
+| `app.Prepare(ctx)` | Embedded HTTP | Returns an HTTP handler to mount in your server |
 | `app.Run(ctx, framework.ServicesHost())` | Services only | No listener or `http.Server`; entities, hooks, cron, queues, and DB run in-process |
 | `app.Run(ctx, customHost)` | Custom | Any custom lifecycle (native desktop/mobile shell, terminal UI) |
 
 An `App` runs once (`framework.ErrAlreadyStarted` on a second start).
+
+## Using an existing HTTP server
+
+Call `app.Prepare(ctx)` once to get an `http.Handler` after boot. The
+handler includes role restrictions, server wrappers, locale negotiation,
+middleware and finalized routes. Your server owns its listener, TLS,
+timeouts, OS signals and connections. Prepare refuses `WithTLS`, listener
+callbacks (`OnReady`) and interactive setup. Development tools and live
+reload follow the rules for a non-loopback listener because the app cannot
+see where your server listens.
+
+<!-- gofastr:compile
+var ctx context.Context
+var db *sql.DB
+var mux *http.ServeMux
+func registerEntities(*framework.App) {}
+-->
+```go
+import (
+    "context"
+    "database/sql"
+    "log"
+    "net/http"
+
+    "github.com/DonaldMurillo/gofastr/framework"
+)
+
+app := framework.NewApp(
+    framework.WithDB(db),
+    framework.WithoutAutoMigrate(),
+    framework.WithRole(framework.RoleServe),
+    framework.WithAPIPrefix("/records"),
+)
+registerEntities(app)
+h, err := app.Prepare(ctx)
+if err != nil {
+    log.Fatal(err)
+}
+mux.Handle("/records/", h)
+mux.Handle("/openapi.json", h)
+```
+
+Mount paths explicitly. `WithAPIPrefix` moves the entity routes. Other
+routes such as `/openapi.json`, `/readyz` and an enabled `/mcp` keep their
+own paths. The outer mux decides which requests reach the app. The spec
+describes the app's routes, including any the outer mux leaves out.
+Apply authorization inside the app for operations also reachable through
+MCP. Those calls go through the app router without visiting the outer mux.
+
+Use an application-lifetime context. Cancel it or call
+`app.Shutdown(shutdownCtx)` with a fresh deadline. Shutdown refuses new
+requests with 503, ends streams and waits up to that deadline for calls to
+the returned handler before stopping batteries and hooks. Routes must honor
+request cancellation. Timeout middleware can return while route code is
+still running. Shut down your own HTTP server as well. The listener’s readiness grace belongs to that server, so
+`WithReadinessDrain` does not delay embedded shutdown. To observe teardown errors directly, call Shutdown before
+canceling the lifetime context.
+
+Normal startup work still runs, including the process-wide
+[Go memory settings](deploy.md#memory-limits-and-garbage-collection). `WithoutAutoMigrate` skips automatic DDL.
+Configured versioned migrations, seeds and plugin initialization still
+run. `RoleServe` leaves worker-scoped consumers off. Mounting
+`app.Router()` by itself skips boot and server wrappers.
 
 ## Running with no HTTP listener (`ServicesHost`)
 
