@@ -1060,17 +1060,34 @@ decisions:
 		t.Errorf("a root that cannot be read is a finding of the limit: %s", got)
 	}
 	write(t, root, ConfigFile, projectSettings("strict: false\nowned_source: [web, other]\ndirective_prefixes: ['// another']"))
+	stopHookRunsSourceLimits(t, root)
+}
+
+func stopHookRunsSourceLimits(t *testing.T, root string) {
+	t.Helper()
 	write(t, root, "web/more.ts", "// more\n")
 	c, _, err := Load(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	got = fmt.Sprint(c.LintProse([]string{"web/more.ts"}))
+	got := fmt.Sprint(c.LintProse([]string{"web/more.ts"}))
 	if !strings.Contains(got, "(4 > 3)") || !strings.Contains(got, "(4 > 1)") || len(c.LintProse([]string{"docs/web.md"})) != 0 {
 		t.Errorf("a changed source file runs the source limits alone: %s", got)
 	}
+	notes, _, err := LoadWithOptions(root, Options{Languages: []LanguageAdapter{notesTestAdapter{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer notes.Close()
+	if got := fmt.Sprint(notes.LintProse([]string{"web/notes.md"})); !strings.Contains(got, "(4 > 3)") {
+		t.Errorf("a changed file that a custom adapter reads runs the source limits, whatever its suffix: %s", got)
+	}
 }
+
+type notesTestAdapter struct{ sqlTestAdapter }
+
+func (notesTestAdapter) Extensions() []string { return []string{".md"} }
 
 func TestExportedAnonymousTypeDocs(t *testing.T) {
 	const prelude = "package app\ntype Box[T any] struct{ Value T }\ntype Pair[K, V any] struct{ First K; Second V }\n"
