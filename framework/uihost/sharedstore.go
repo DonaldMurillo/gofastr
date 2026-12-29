@@ -28,8 +28,20 @@ type sharedEntry struct {
 	styles, scripts []string
 }
 
+// tagOverhead is about what the slot in tags and the two map entries in byTag cost for one tag.
+const tagOverhead = 256
+
 func (e *sharedEntry) size() int64 {
-	return int64(len(e.body) + len(e.flate) + len(e.key) + 1024)
+	n := len(e.body) + len(e.flate) + len(e.key) + 1024
+	for _, list := range [][]string{e.styles, e.scripts} {
+		for _, s := range list {
+			n += len(s)
+		}
+	}
+	for _, t := range e.tags {
+		n += len(t) + tagOverhead
+	}
+	return int64(n)
 }
 
 type sharedRender struct {
@@ -76,10 +88,12 @@ func (s *sharedStore) build(key string, render func() *sharedEntry) (e *sharedEn
 		e         *sharedEntry
 		overtaken bool
 	}
+	// Ended only once Do has let go of the call: a bust in between must still forget it.
+	var r *sharedRender
+	defer func() { s.end(r) }()
 	v, _, _ := s.flights.Do(key, func() (any, error) {
-		r, res := s.begin(key), result{}
-		// Deferred for a render that panics, or r would stay in renders.
-		defer func() { s.end(r) }()
+		r = s.begin(key)
+		var res result
 		res.e = render()
 		res.overtaken = !s.keep(r, res.e)
 		return res, nil

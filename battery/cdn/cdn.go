@@ -2,6 +2,7 @@
 package cdn
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -29,7 +30,8 @@ type CDN struct {
 	base      string
 	client    *http.Client
 	request   func(ctx context.Context, base string, tags []string) (*http.Request, error)
-	refused   func(body []byte) string // what an answer of 200 says went wrong, or ""
+	token     string
+	refused   func(body []byte, tags []string) string // what an answer of 200 says went wrong, or ""
 }
 
 // Option changes how a [CDN] reaches its API.
@@ -40,9 +42,17 @@ func WithBaseURL(url string) Option {
 	return func(c *CDN) { c.base = strings.TrimSuffix(url, "/") }
 }
 
-// WithHTTPClient sends the purges through client. The default gives up after 15 seconds and follows
-// no redirect, which would carry the token along.
-func WithHTTPClient(client *http.Client) Option { return func(c *CDN) { c.client = client } }
+// WithHTTPClient sends the purges through a copy of client, for its transport and timeout. The copy
+// gives up after 15 seconds when client has no timeout, and follows no redirect whatever client
+// does, since a redirect would carry the token along. A nil client is the default one.
+func WithHTTPClient(client *http.Client) Option {
+	return func(c *CDN) {
+		if client == nil {
+			client = &http.Client{Timeout: requestTimeout}
+		}
+		c.client = client
+	}
+}
 
 // Cloudflare returns the CDN for one Cloudflare zone. apiToken needs the zone's Cache Purge
 // permission. It panics when either is empty.
@@ -50,7 +60,7 @@ func Cloudflare(zoneID, apiToken string, opts ...Option) *CDN {
 	mustHave("Cloudflare", "zone id", zoneID)
 	mustHave("Cloudflare", "API token", apiToken)
 	return build(&CDN{
-		name: "Cloudflare", tagHeader: "Cache-Tag", separator: ",", base: "https://api.cloudflare.com/client/v4",
+		name: "Cloudflare", token: apiToken, tagHeader: "Cache-Tag", separator: ",", base: "https://api.cloudflare.com/client/v4",
 		request: func(ctx context.Context, base string, tags []string) (*http.Request, error) {
 			body, err := json.Marshal(map[string][]string{"tags": tags})
 			if err != nil {
@@ -74,7 +84,7 @@ func Fastly(serviceID, apiToken string, opts ...Option) *CDN {
 	mustHave("Fastly", "service id", serviceID)
 	mustHave("Fastly", "API token", apiToken)
 	return build(&CDN{
-		name: "Fastly", tagHeader: "Surrogate-Key", separator: " ", base: "https://api.fastly.com",
+		name: "Fastly", token: apiToken, tagHeader: "Surrogate-Key", separator: " ", base: "https://api.fastly.com",
 		request: func(ctx context.Context, base string, tags []string) (*http.Request, error) {
 			req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/service/"+url.PathEscape(serviceID)+"/purge", nil)
 			if err != nil {
@@ -85,7 +95,7 @@ func Fastly(serviceID, apiToken string, opts ...Option) *CDN {
 			req.Header.Set("Accept", "application/json")
 			return req, nil
 		},
-		refused: func([]byte) string { return "" },
+		refused: fastlyRefusal,
 	}, opts)
 }
 
@@ -96,13 +106,16 @@ func mustHave(cdn, what, value string) {
 }
 
 func build(c *CDN, opts []Option) *CDN {
-	c.client = &http.Client{
-		Timeout:       requestTimeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	c.client = &http.Client{Timeout: requestTimeout}
 	for _, opt := range opts {
 		opt(c)
 	}
+	client := *c.client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if client.Timeout <= 0 {
+		client.Timeout = requestTimeout
+	}
+	c.client = &client
 	return c
 }
 
@@ -126,7 +139,7 @@ func (c *CDN) Purge(ctx context.Context, tags []string) error {
 	if err != nil {
 		return fmt.Errorf("cdn: %s: read the answer: %w", c.name, err)
 	}
-	refused := c.refused(body)
+	refused := c.refused(body, tags)
 	if resp.StatusCode == http.StatusOK && refused == "" {
 		return nil
 	}
@@ -134,7 +147,7 @@ func (c *CDN) Purge(ctx context.Context, tags []string) error {
 		refused = string(body)
 	}
 	return &Error{
-		CDN: c.name, Status: resp.StatusCode, Message: shorten(refused),
+		CDN: c.name, Status: resp.StatusCode, Message: c.message(refused),
 		retryAfter: retryAfter(resp.Header.Get("Retry-After"), time.Now()),
 	}
 }
@@ -165,7 +178,7 @@ func retryAfter(v string, now time.Time) time.Duration {
 	return 0
 }
 
-func cloudflareRefusal(body []byte) string {
+func cloudflareRefusal(body []byte, _ []string) string {
 	var answer struct {
 		Success bool `json:"success"`
 		Errors  []struct {
@@ -184,8 +197,30 @@ func cloudflareRefusal(body []byte) string {
 	return ""
 }
 
-func shorten(s string) string {
+// fastlyRefusal is "" when the answer holds the id of a purge for every tag.
+func fastlyRefusal(body []byte, tags []string) string {
+	var answer map[string]any
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	if err := dec.Decode(&answer); err != nil {
+		return "the answer is not a JSON object: " + string(body)
+	}
+	for _, t := range tags {
+		if id, _ := answer[t].(string); id != "" {
+			continue
+		}
+		if msg, _ := answer["msg"].(string); msg != "" {
+			return msg
+		}
+		return "the answer names no purge of " + t
+	}
+	return ""
+}
+
+// message is the CDN's answer s as an error may show it: an answer can echo the token.
+func (c *CDN) message(s string) string {
 	s = textsafe.SanitizeControlBytes(strings.ToValidUTF8(s, ""))
+	s = strings.ReplaceAll(s, c.token, "[redacted]")
 	if len(s) > maxMessageLen {
 		s = strings.ToValidUTF8(s[:maxMessageLen], "") + "..."
 	}

@@ -195,6 +195,7 @@ func newSite(t *testing.T) *site {
 	ui.Register("/push", &screen{db: db, html: `<div id="news" data-island="news" data-cui-push>old news</div>`}, nil, shared)
 	s.host = uihost.New(ui, uihost.WithPageCDN(uihost.PageCDNConfig{CDN: cdn.Cloudflare("z", "tok", cdn.WithBaseURL(api.URL))}))
 	a.Mount(s.host)
+	s.host.ValidateBoot() // as App.Start does: it registers the toast stack
 	t.Cleanup(func() { _ = s.host.StopPageCDN(context.Background()) })
 	s.edge.origin = a.Router()
 	srv := httptest.NewServer(s.edge)
@@ -310,6 +311,18 @@ func TestE2E_SharedPagesWorkFromTheEdge(t *testing.T) {
 	}
 	if n := s.edge.count("/__gofastr/visitor") + s.edge.count("/__gofastr/widgets") + s.edge.count("/__gofastr/sse"); n != 0 {
 		t.Errorf("a page with nothing to act on made %d requests for its visitor", n)
+	}
+
+	do("the widgets the page came with", until(`!!(window.__gofastr._widgetCatalog || {})['gofastr-toasts']`))
+	var toast string
+	do("a toast on a page to read", chromedp.Evaluate[chromedp.Void](`window.__gofastr.toast({title: 'Hello', ttl: 0})`),
+		until(`(e => !!e && getComputedStyle(e).position === 'fixed')(document.querySelector('[data-cui-widget="gofastr-toasts"]'))`),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-widget="gofastr-toasts"]').innerText`, &toast))
+	if !strings.Contains(toast, "Hello") {
+		t.Errorf("the toast stack shows %q", toast)
+	}
+	if n := s.edge.count("/__gofastr/widgets"); n != 0 {
+		t.Errorf("a toast asked for the widget catalog %d times", n)
 	}
 
 	do("mark the document", chromedp.Evaluate[chromedp.Void](`window.__kept = true`))

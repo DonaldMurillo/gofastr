@@ -16,6 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/event"
 	"github.com/DonaldMurillo/gofastr/internal/casing"
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
@@ -414,7 +415,8 @@ func (q *TypedQuery[T]) Exists(ctx context.Context) (bool, error) {
 // tenant and owner scopes but not read scopes, ignoring Limit, Offset and
 // Order, and returns the rows touched. fields is keyed as CreateOne reads
 // a body and is not modified. A body that sets no writable field is an
-// error. Replaced stored objects are released after commit.
+// error. It runs no hook but those of [hook.HookRegistry.RegisterConverter].
+// Replaced stored objects are released after commit.
 func (q *TypedQuery[T]) UpdateAll(ctx context.Context, fields map[string]any) (int, error) {
 	if err := q.requireTenantCtx(ctx); err != nil {
 		return 0, err
@@ -430,16 +432,18 @@ func (q *TypedQuery[T]) UpdateAll(ctx context.Context, fields map[string]any) (i
 	if err != nil {
 		return 0, err
 	}
-	if q.handler.Storage != nil && setsMediaColumn(q.handler.mediaFields(), body) {
-		return q.handler.updateReturningObjects(ctx, ub)
-	}
+	return q.handler.bulkWrite(ctx, event.EntityUpdated, func(ctx context.Context, ch *CrudHandler) (int, error) {
+		if ch.Storage != nil && setsMediaColumn(ch.mediaFields(), body) {
+			return ch.updateReturningObjects(ctx, ub)
+		}
+		return ch.execBulk(ctx, ub)
+	})
+}
+
+func (ch *CrudHandler) execBulk(ctx context.Context, ub *query.UpdateBuilder) (int, error) {
 	sqlStr, args := ub.Build()
-	res, err := q.exec(ctx).ExecContext(ctx, sqlStr, args...)
-	if err != nil {
-		return 0, err
-	}
-	n, _ := res.RowsAffected()
-	return int(n), nil
+	n, err := ch.execAffected(ctx, sqlStr, args)
+	return int(n), err
 }
 
 func (q *TypedQuery[T]) prepareUpdateBody(ctx context.Context, fields map[string]any) (map[string]any, func(schema.Field) bool, error) {
@@ -452,6 +456,11 @@ func (q *TypedQuery[T]) prepareUpdateBody(ctx context.Context, fields map[string
 	body := maps.Clone(fields)
 	if err := q.handler.bodyColumns(body); err != nil {
 		return nil, nil, err
+	}
+	if hooks := q.handler.Hooks; hooks != nil {
+		if err := hooks.Convert(hookCtx(WithoutElevation(ctx)), body); err != nil {
+			return nil, nil, &beforeHookError{err: err}
+		}
 	}
 	if err := q.handler.checkStateBulk(body); err != nil {
 		return nil, nil, err
@@ -542,13 +551,9 @@ func (q *TypedQuery[T]) DeleteAll(ctx context.Context) (int, error) {
 		ub.Where("deleted_at IS NULL")
 		q.handler.ApplyTenantScopeUpdate(ub, req)
 		q.handler.ApplyOwnerScopeUpdate(ub, req)
-		sqlStr, args := ub.Build()
-		res, err := q.exec(ctx).ExecContext(ctx, sqlStr, args...)
-		if err != nil {
-			return 0, err
-		}
-		n, _ := res.RowsAffected()
-		return int(n), nil
+		return q.handler.bulkWrite(ctx, event.EntityDeleted, func(ctx context.Context, ch *CrudHandler) (int, error) {
+			return ch.execBulk(ctx, ub)
+		})
 	}
 
 	db := query.Delete(q.handler.Entity.GetTable())
@@ -557,7 +562,9 @@ func (q *TypedQuery[T]) DeleteAll(ctx context.Context) (int, error) {
 	}
 	q.handler.ApplyTenantScopeDelete(db, req)
 	q.handler.ApplyOwnerScopeDelete(db, req)
-	return q.handler.deleteReturningObjects(ctx, db)
+	return q.handler.bulkWrite(ctx, event.EntityDeleted, func(ctx context.Context, ch *CrudHandler) (int, error) {
+		return ch.deleteReturningObjects(ctx, db)
+	})
 }
 
 // IsNotFound reports whether err is sql.ErrNoRows or a typed update or

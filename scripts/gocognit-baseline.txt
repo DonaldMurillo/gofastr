@@ -698,7 +698,6 @@
 47 framework/erase_data.go (*erasePlan).eraseBatteries
 17 framework/erase_data.go readObjectKeys
 24 framework/export_data.go (*App).ExportData
-64 framework/export_data.go (*App).ImportData
 34 framework/export_data.go (*App).collectSources
 24 framework/export_data.go canonicalTimes
 30 framework/export_data.go holdLaterRefs
@@ -849,7 +848,6 @@
 22 framework/ui/theme/options_test.go TestComponentOptionsStringParseRoundTrip
 24 framework/ui/theme/options_test.go TestOptionsCatalogueCoversTheFlattenedVocabulary
 19 framework/ui/toast.go AddToast
-16 framework/uihost/agentready.go (*UIHost).writeAgentLinkHeaders
 32 framework/uihost/agentready.go readAcceptPreferences
 32 framework/uihost/agentready.go renderLLMsTxt
 26 framework/uihost/asset_revision_linux_test.go TestAssetURLRewriteKeepingModTime

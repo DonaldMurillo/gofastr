@@ -42,10 +42,39 @@ invariants:
     enforced_by:
       - test: framework.TestSharedPageIsStaleForNobodyAfterASave
       - test: framework.TestSharedPageBustWaitsForTheCommit
+  - id: every-framework-write-drops-its-pages
+    rule: A bulk write, a generated repository's write, a delete that the database carries on to other entities by CASCADE or SET NULL, an erased user and an imported archive drop the pages that show what they changed, as a single CRUD write does.
+    enforced_by:
+      - test: framework.TestSharedPagesFollowEveryKindOfWrite
+      - test: internal/testapps/ecommerce/app.TestARepoWriteDropsTheSharedPage
+  - id: savepoint-keeps-its-own-drops
+    rule: What a savepoint drops joins its parent's drops when it is released and is forgotten when it is rolled back, and neither touches what the rest of the transaction drops.
+    enforced_by:
+      - test: framework.TestSharedPageOutlivesARolledBackSavepoint
+  - id: write-it-cannot-follow-is-refused
+    rule: A framework write in a transaction with no commit queue fails with ErrBustNeedsCommitQueue when a shared page shows an entity it changes, and is left alone when none does.
+    enforced_by:
+      - test: framework.TestSharedPageRefusesAWriteItCannotFollow
+  - id: late-screens-count
+    rule: A shared screen registered after Mount, or a host given its fanout before Mount, has its entities checked, its pages dropped by local writes and its drops carried between servers as any other.
+    enforced_by:
+      - test: framework.TestSharedScreenAddedAfterMountIsDropped
+      - test: framework/uihost.TestAScreenSharedAfterMountHearsTheOtherServers
+  - id: last-writes-are-heard
+    rule: The fanout of drops and the CDN purger stop after every queue, cron and relay of the app, so a write of their last job still drops its pages everywhere.
+    enforced_by:
+      - test: framework.TestSharedPagesHearTheLastWriteOfAShutdown
+      - test: framework/uihost.TestStopSharedPagesLastKeepsBustsUntilThen
+  - id: copy-counts-all-it-read
+    rule: A copy is kept under every tag its whole document named, the head included, those tags count toward the store's bound, and a copy with more than maxPageTags is kept under the names its SharedPage lists instead.
+    enforced_by:
+      - test: framework/uihost.TestSharedPageCountsWhatItsHeadReads
+      - test: framework/uihost.TestSharedStoreCountsTagsTowardsItsBound
   - id: overtaken-render-is-not-kept
     rule: A render that was running when one of its tags was dropped is neither kept nor answered, and nobody who comes after the drop waits on it.
     enforced_by:
       - test: framework/uihost.TestSharedStoreRefusesAnOvertakenRender
+      - test: framework/uihost.TestSharedStoreAnswersNothingOlderThanABust
   - id: other-servers-drop-too
     rule: A drop reaches the other servers through the app's fanout, which a host joins when it is given one and not at its first drop; without a fanout the deploy-shape check warns above one replica.
     enforced_by:
@@ -60,6 +89,14 @@ invariants:
     enforced_by:
       - test: framework/uihost.TestOnlyAPageForEveryoneReachesTheCDN
       - test: battery/cdn.TestE2E_SharedPagesWorkFromTheEdge
+  - id: middleware-refusal-outranks-the-cdn
+    rule: A shared answer on which middleware already set Cache-Control private or no-store keeps that word, and is neither tagged nor public.
+    enforced_by:
+      - test: framework/uihost.TestOnlyAPageForEveryoneReachesTheCDN
+  - id: own-max-age-bounds-the-cdn
+    rule: A page whose SharedPage sets MaxAge leaves with an s-maxage of at most that.
+    enforced_by:
+      - test: framework/uihost.TestAPagesOwnMaxAgeBoundsTheCDN
   - id: purge-until-it-lands
     rule: A purge is repeated until the CDN takes it and is then sent once more, for a page that was on its way; a write never puts off a purge that already waits; while purges fail a page leaves with an s-maxage of at most a minute; and every page is purged when the app starts and when it stops.
     enforced_by:
@@ -74,6 +111,12 @@ invariants:
   - id: shared-page-works-in-a-browser
     rule: From a CDN's copy, an RPC, a native form post and a pushed update work as on any page, and a page that needs none of them never asks for its visitor.
     enforced_by:
+      - test: battery/cdn.TestE2E_SharedPagesWorkFromTheEdge
+  - id: page-to-read-carries-its-catalog
+    rule: When every registered widget is on every page for everyone, a shared page holds the widget catalog and its visitor script answers the runtime's request for it; when any widget is not, the page holds no catalog and asks; a visitor script whose own tag holds no catalog, as after a navigation adopts it, answers for none and asks too.
+    enforced_by:
+      - test: framework/uihost.TestAdoptedVisitorScriptLeavesWidgetsToTheServer
+      - test: framework/uihost.TestAPageForReadingNeedsNoVisitor
       - test: battery/cdn.TestE2E_SharedPagesWorkFromTheEdge
 decisions:
   - id: shared-page-is-public
