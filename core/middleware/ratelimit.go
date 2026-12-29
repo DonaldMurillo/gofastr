@@ -14,19 +14,19 @@ import (
 
 // RateLimitConfig controls the in-memory token-bucket rate limiter.
 type RateLimitConfig struct {
-	KeyFunc                        func(*http.Request) string
-	Capacity, RefillBy, StatusCode int
-	RefillEvery                    time.Duration
+	KeyFunc              func(*http.Request) string
+	Capacity             int
+	RefillEvery          time.Duration
+	RefillBy, StatusCode int
 	// Message is the refusal body; zero means "rate limit exceeded" (error.rate_limited).
 	Message i18n.Phrase
 
 	// TrustProxyHeaders keys on X-Forwarded-For (read from the right) or X-Real-IP, only when the TCP peer is in TrustedProxies.
 	TrustProxyHeaders bool
-	// OmitBudgetHeaders drops the RateLimit-Limit, -Remaining and -Reset headers; Retry-After on a refusal stays.
-	OmitBudgetHeaders bool
-
 	// TrustedProxies lists the peer IPs or CIDRs whose forwarding headers are trusted; empty trusts none.
 	TrustedProxies []string
+	// OmitBudgetHeaders drops the RateLimit-Limit, -Remaining and -Reset headers; Retry-After on a refusal stays.
+	OmitBudgetHeaders bool
 	// MaxKeys caps the buckets held at once, shedding the fullest first; zero means 100_000.
 	MaxKeys int
 }

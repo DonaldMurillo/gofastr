@@ -28,6 +28,10 @@ invariants:
     enforced_by:
       - test: core/middleware.TestChainOrder
       - test: core/middleware.TestPipelineBuild
+  - id: config-field-order-is-api
+    rule: CSRFConfig, IdempotencyConfig, RateLimitConfig and SecurityHeadersConfig keep their fields in the order they shipped in and gain new ones at the end, because a host's unkeyed literal assigns by position.
+    enforced_by:
+      - test: core/middleware.TestConfigFieldOrderIsPartOfTheAPI
   - id: request-id-is-bounded
     rule: RequestID reuses an inbound X-Request-ID only when it is at most MaxRequestIDLen bytes of letters, digits, dot, dash and underscore, and otherwise generates a UUID.
     enforced_by:

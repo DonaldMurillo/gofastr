@@ -59,8 +59,9 @@ type IdempotencyConfig struct {
 	TTL                            time.Duration
 	MaxBodyBytes, MaxResponseBytes int64
 	Methods                        []string
-	Required, FailOpen             bool
+	Required                       bool
 	Principal, Tenant, Scope       func(r *http.Request) string
+	FailOpen                       bool
 	Logger                         *slog.Logger
 	// MaxStoreEntries caps the default memory store's entries; 0 means 100_000. Ignored when Store is set.
 	MaxStoreEntries int
