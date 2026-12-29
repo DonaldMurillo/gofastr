@@ -183,27 +183,42 @@ func gitSymCacheFlagged(root string) ([]dirtyStatusEntry, bool) {
 	return entries, true
 }
 
+var errNestedGitRepo = errors.New("nested git repository or submodule")
+
 func hashWorkspaceTopology(w io.Writer, dir *os.Root) bool {
 	err := fs.WalkDir(dir.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if p == "." {
-			return nil
-		}
-		if d.IsDir() {
-			if skipProseDir(d.Name()) {
-				return fs.SkipDir
-			}
-			fmt.Fprintf(w, "dir %s\n", p)
-			return nil
-		}
-		if d.Type()&fs.ModeSymlink != 0 {
-			return hashSymlinkTarget(w, dir, p)
-		}
-		return nil
+		return visitTopologyEntry(w, dir, p, d)
 	})
 	return err == nil
+}
+
+func visitTopologyEntry(w io.Writer, dir *os.Root, p string, d fs.DirEntry) error {
+	if p == "." {
+		return nil
+	}
+	if d.Name() == ".git" {
+		if p != ".git" {
+			return errNestedGitRepo
+		}
+		if d.IsDir() {
+			return fs.SkipDir
+		}
+		return nil
+	}
+	if d.IsDir() {
+		if skipProseDir(d.Name()) {
+			return fs.SkipDir
+		}
+		fmt.Fprintf(w, "dir %s\n", p)
+		return nil
+	}
+	if d.Type()&fs.ModeSymlink != 0 {
+		return hashSymlinkTarget(w, dir, p)
+	}
+	return nil
 }
 
 func hashSymlinkTarget(w io.Writer, dir *os.Root, rel string) error {

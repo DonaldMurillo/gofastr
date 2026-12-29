@@ -866,6 +866,22 @@ func TestSymCacheSkipsIncompleteOrMutatedBuild(t *testing.T) {
 	if idx := c.LoadOrBuildSymbolIndex(); !slices.Contains(idx.Symbols["MidBuild"], "pkg/a/b.go") {
 		t.Fatalf("subsequent build should index MidBuild: %+v", idx.Symbols)
 	}
+
+	// A nested .git file (submodule) disables disk caching so edits to files
+	// ignored inside the submodule never serve stale symbols.
+	_ = os.Remove(cachePath)
+	write(t, root, "pkg/dep/.git", "gitdir: ../../.git/modules/dep\n")
+	write(t, root, "pkg/dep/gen/sub.go", "package gen\nfunc SubAlpha() {}\n")
+	if idx := c.LoadOrBuildSymbolIndex(); !slices.Contains(idx.Symbols["SubAlpha"], "pkg/dep/gen/sub.go") {
+		t.Fatalf("expected submodule symbol SubAlpha: %+v", idx.Symbols)
+	}
+	if _, err := os.Stat(cachePath); !os.IsNotExist(err) {
+		t.Fatalf("nested .git submodule should disable disk cache: err=%v", err)
+	}
+	write(t, root, "pkg/dep/gen/sub.go", "package gen\nfunc SubBeta() {}\n")
+	if idx := c.LoadOrBuildSymbolIndex(); !slices.Contains(idx.Symbols["SubBeta"], "pkg/dep/gen/sub.go") {
+		t.Fatalf("expected updated submodule symbol SubBeta without cache staleness: %+v", idx.Symbols)
+	}
 }
 
 func TestPlanWorkTransitiveDocRunGenObligations(t *testing.T) {

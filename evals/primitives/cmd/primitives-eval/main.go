@@ -323,6 +323,9 @@ func runPrepareOnly(cfg config, stamp string, cells []*cell) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
+		if err := cfg.as.own(dir); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
 		manifest.Cells = append(manifest.Cells, preparedCell{
 			Name:      name,
 			Dir:       dir,
@@ -362,6 +365,11 @@ func runGradeOnly(cfg config, concurrency int) error {
 		return fmt.Errorf("manifest.json: %w", err)
 	}
 	cfg.base, cfg.head, cfg.work = manifest.Base, manifest.Head, manifest.Work
+	if cfg.asUser != "" {
+		if cfg.as, cfg.work, err = lookupRunAs(cfg.asUser, cfg.work); err != nil {
+			return err
+		}
+	}
 	if manifest.Runner != "" {
 		cfg.runner = manifest.Runner
 	}

@@ -1252,3 +1252,26 @@ func TestPlanCellsIntentGraph(t *testing.T) {
 		}
 	}
 }
+
+func TestGradeOnlyEnforcesAsUser(t *testing.T) {
+	out := t.TempDir()
+	work := t.TempDir()
+	manifest := preparedManifest{
+		Runner: runnerAgy,
+		Model:  "gemini-4-neon",
+		Base:   "HEAD",
+		Head:   "HEAD",
+		Work:   work,
+	}
+	raw, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(out, "manifest.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = run(config{gradeOnly: true, out: out, asUser: "nobody"}, suiteIntentGraph, nil, nil, runCounts{all: 1}, 1, 0)
+	if err == nil || !strings.Contains(err.Error(), "-as-user") {
+		t.Fatalf("run(-grade-only -as-user nobody) = %v, want -as-user enforcement error", err)
+	}
+}
