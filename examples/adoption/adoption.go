@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -69,7 +70,7 @@ func signedInUser(next http.Handler) http.Handler {
 	})
 }
 
-func addReadAPI(ctx context.Context, mux *http.ServeMux, db *sql.DB) (*framework.App, error) {
+func addReadAPI(ctx context.Context, mux *http.ServeMux, db *sql.DB) (func() error, error) {
 	app := framework.NewApp(
 		framework.WithRole(framework.RoleServe),
 		framework.WithDB(db),
@@ -86,5 +87,9 @@ func addReadAPI(ctx context.Context, mux *http.ServeMux, db *sql.DB) (*framework
 	mux.Handle("GET /v2/notes", reads)
 	mux.Handle("GET /v2/notes/", reads)
 	mux.Handle("GET /openapi.json", reads)
-	return app, nil
+	return func() error {
+		drain, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		return app.Shutdown(drain)
+	}, nil
 }

@@ -10,6 +10,11 @@ import (
 
 type sessionKey struct{}
 
+// withAccount carries the account ID from a verified session. An empty ID clears the login.
+func withAccount(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, sessionKey{}, id)
+}
+
 func accountID(ctx context.Context) (string, bool) {
 	id, ok := ctx.Value(sessionKey{}).(string)
 	return id, ok && id != ""
