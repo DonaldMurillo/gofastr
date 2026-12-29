@@ -20,6 +20,9 @@ func Enabled() bool {
 	return !ProductionLike() && config.EnvBool("GOFASTR_DEV")
 }
 
+// VerifyPreview reports whether the process is the temporary app gofastr verify starts for its browser checks.
+func VerifyPreview() bool { return Enabled() && os.Getenv("GOFASTR_VERIFY_PREVIEW") == "1" }
+
 // ProductionLike reports whether GOFASTR_ENV names an environment where every dev feature stays off.
 func ProductionLike() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("GOFASTR_ENV"))) {

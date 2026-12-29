@@ -66,6 +66,10 @@ invariants:
       - test: framework/contracts.TestSweepReportFooterAdmitsWhatItDidNotReport
       - test: framework/contracts.TestReportSurfacesUnparsedCount
       - test: framework/contracts.TestTextFooterCannotForgeLines
+  - id: verified-line-needs-a-whole-check
+    rule: FormatText prints "Contracts verified" only for a report with no findings, no deferrals, no analyzer errors and no unparsed file.
+    enforced_by:
+      - test: framework/contracts.TestReportSurfacesUnparsedCount
   - id: json-carries-the-whole-rule
     rule: Every JSON diagnostic carries its full rule, and diagnostics and summary are arrays, never null.
     enforced_by:
