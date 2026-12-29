@@ -242,7 +242,7 @@ access.ScopeMatch(nil, "posts:read")                            // false (deny b
 
 `ScopeMatch` is purely syntactic—it does not consult a capability registry. `auth.HasScope` and `auth.ScopeMatch` delegate directly to it.
 
-`auth.HasScope` also reports the check to the observer that test tooling installs with `access.SetObserver`, with `Evaluation.Path` set to `"scope"`. If you check a scope yourself, wrap the verdict: `access.ScopeChecked(ctx, "posts:read", ok)` reports it and returns `ok` unchanged. It decides nothing.
+`auth.HasScope` and an embed grant's `HasScope` also report the check to the observer that test tooling installs with `access.SetObserver`, with `Evaluation.Path` set to `"scope"`. If you check a scope yourself, wrap the verdict: `access.ScopeChecked(ctx, "posts:read", ok)` reports it and returns `ok` unchanged. It decides nothing.
 
 ## Common mistakes
 

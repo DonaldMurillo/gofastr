@@ -65,6 +65,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/routegroup"
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
 	"github.com/DonaldMurillo/gofastr/internal/credheader"
+	"github.com/DonaldMurillo/gofastr/internal/devmode"
 	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
 	"github.com/DonaldMurillo/gofastr/internal/retired"
 )
@@ -2612,7 +2613,7 @@ func tcpNetwork(network string) bool {
 func (a *App) resolveListenAddr(addrp *string) error {
 	// A verification preview must stay local even when the app hardcodes
 	// a wildcard address instead of reading PORT.
-	if dev.Enabled() && os.Getenv("GOFASTR_VERIFY_PREVIEW") == "1" {
+	if devmode.VerifyPreview() {
 		*addrp = "127.0.0.1:0"
 		return nil
 	}

@@ -225,6 +225,26 @@ func TestWatcherPrintsAReportOnceAndAnnouncesClean(t *testing.T) {
 	}
 }
 
+func TestWatcherNeverCallsAnIncompleteReportClean(t *testing.T) {
+	for name, tc := range map[string]struct{ file, body, want string }{
+		"analyzer error": {contracts.SEOFile, `{"version":99}`, "not checked: seo: invalid " + contracts.SEOFile},
+		"unparsed file":  {"broken.go", "package main\nfunc {", "not checked: 1 file(s) could not be read or parsed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := writeWatchTree(t, nil)
+			w := NewDevContractWatch(dir)
+			if out := captureWatch(t, w); !strings.Contains(out, "GOFASTR1002") {
+				t.Fatalf("no finding:\n%s", out)
+			}
+			writeDevFile(t, filepath.Join(dir, "main.go"), cleanMain)
+			writeDevFile(t, filepath.Join(dir, tc.file), tc.body)
+			if out := captureWatch(t, w); strings.Contains(out, "contracts: clean") || !strings.Contains(out, "did not finish") || !strings.Contains(out, tc.want) {
+				t.Errorf("incomplete report:\n%s", out)
+			}
+		})
+	}
+}
+
 func TestWatcherNarrowsToChangedFiles(t *testing.T) {
 	dir := writeWatchTree(t, nil)
 	git := func(args ...string) {

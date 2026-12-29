@@ -1247,7 +1247,7 @@ func TestInheritedDeferralUsesOwnerCoverage(t *testing.T) {
 func TestDeferEditAndClean(t *testing.T) {
 	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
 	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "")
-	for _, initial := range []string{"", "version: 1\rcontracts:\r  defer: [] # keep\r  strict: true\r", "version: 1\r\ncontracts:\r  defer: [] # keep\n  strict: true\r", "contracts:\n", "version: 1\r\ncontracts:\n  strict: true\n", "contracts:\n    defer: [] # keep\n", "version: 1\r\ncontracts:\r\n  # keep\r\n  strict: true\r\ncodegen:\r\n  out: hello\r\n"} {
+	for _, initial := range []string{"", "version: 1\rcontracts:\r  defer: [] # keep\r  strict: true\r", "version: 1\r\ncontracts:\r  defer: [] # keep\n  strict: true\r", "contracts:\n", "version: 1\r\ncontracts:\n  strict: true\n", "contracts:\n    defer: [] # keep\n", "contracts: # keep {}\n", "version: 1\r\ncontracts:\r\n  # keep\r\n  strict: true\r\ncodegen:\r\n  out: hello\r\n"} {
 		t.Run(initial, func(t *testing.T) {
 			checkDeferEdit(t, initial)
 
@@ -1412,6 +1412,36 @@ func TestPreviewRejectsSymlinkedAssets(t *testing.T) {
 	}
 	if err := copyPreviewAssets(dir, root); err == nil {
 		t.Fatal("copied symlink into verification preview")
+	}
+}
+
+func TestPreviewEnvCarriesWindowsNames(t *testing.T) {
+	host := map[string]string{"SYSTEMROOT": `C:\Windows`, "SYSTEMDRIVE": "C:", "WINDIR": `C:\Windows`,
+		"COMSPEC": `C:\Windows\cmd.exe`, "PATHEXT": "", "DATABASE_URL": "postgres://db"}
+	get := func(key string) string { return host[key] }
+	if env := previewEnvFor("linux", "/scratch", get); env != nil {
+		t.Fatalf("linux preview env = %q", env)
+	}
+	want := []string{`TEMP=D:\scratch`, `TMP=D:\scratch`, `USERPROFILE=D:\scratch`, `APPDATA=D:\scratch`, `LOCALAPPDATA=D:\scratch`,
+		`SYSTEMROOT=C:\Windows`, "SYSTEMDRIVE=C:", `WINDIR=C:\Windows`, `COMSPEC=C:\Windows\cmd.exe`}
+	if got := previewEnvFor("windows", `D:\scratch`, get); !slices.Equal(got, want) {
+		t.Fatalf("windows preview env = %q, want %q", got, want)
+	}
+}
+
+func TestPreviewExitShowsStderrTail(t *testing.T) {
+	t.Setenv("GOWORK", "off")
+	t.Setenv(localrun.EnvDir, t.TempDir())
+	dir := clitest.WriteModule(t, map[string]string{"main.go": `package main
+import ("fmt";"os";"strings")
+func main(){ fmt.Fprint(os.Stderr, "first line\n", strings.Repeat("x", 8192), "\nboot refused: no manifest\n"); os.Exit(3) }`})
+	_, _, err := startPreview(dir, ".")
+	if err == nil {
+		t.Fatal("preview that exits at boot started")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "exit status 3") || !strings.Contains(msg, "boot refused: no manifest") || strings.Contains(msg, "first line") || len(msg) > previewStderrTail+200 {
+		t.Fatalf("preview exit error = %.300q (%d bytes)", msg, len(msg))
 	}
 }
 

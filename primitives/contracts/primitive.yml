@@ -121,6 +121,10 @@ invariants:
     rule: The text and JSON output of `gofastr verify --list` and of `--explain` for every rule match a committed golden file byte for byte, so a change to how the catalog is written cannot change what it says.
     enforced_by:
       - test: cmd/gofastr/internal/verifycmd.TestVerifyCatalogOutputMatchesGolden
+  - id: deferral-status-ignores-order
+    rule: Every invalid deferral is recorded as an error before any deferral is assessed, so none reads resolved beside an invalid entry wherever that entry sits in the list.
+    enforced_by:
+      - test: framework/contracts.TestDeferralsSurviveWaiversAndIncompleteAnalysis
 decisions:
   - id: cli-and-mcp-runner-is-internal
     date: 2026-11-19
