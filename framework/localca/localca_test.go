@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"encoding/pem"
 	"errors"
 	"io"
 	"log/slog"
@@ -507,8 +508,11 @@ func TestOpenAndIssueNameWhatIsMissingOrDamaged(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cert, key, _ = strings.Cut(string(b), "-----BEGIN PRIVATE KEY-----")
-		return cert, "-----BEGIN PRIVATE KEY-----" + key
+		first, rest := pem.Decode(b)
+		if first == nil || first.Type != "CERTIFICATE" {
+			t.Fatalf("%s does not start with a certificate", KeyFile)
+		}
+		return string(pem.EncodeToMemory(first)), string(rest)
 	}
 	certA, keyA := halves()
 	_, keyB := halves()
