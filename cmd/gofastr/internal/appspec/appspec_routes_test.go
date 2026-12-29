@@ -1509,6 +1509,7 @@ func checkSeedFirstStartMatrix(t *testing.T, driver string, open func(*testing.T
 		{"moments apart", "type: timestamp; unique: true", `"2026-01-15T10:00"`, `"2026-01-15T10:00:01Z"`},
 		{"text in two cases", "type: string; unique: true", "a", "A"},
 		{"text that reads as numbers", "type: string; unique: true", `"1"`, `"1.0"`},
+		{"empty value of a required enum", `type: enum; values: ["", loud]; required: true`, `""`, "loud"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			spec := strings.Replace(seedBootSpec("", "      - name: v; "+tc.field+"\n",
