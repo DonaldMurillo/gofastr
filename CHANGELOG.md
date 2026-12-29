@@ -25,6 +25,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+## [0.106.0] - 2026-12-28
+
 ### Added
 
 - **Comment limits for the languages other than Go.** A registry rule can
