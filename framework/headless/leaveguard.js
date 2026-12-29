@@ -159,7 +159,9 @@
     if (!f) return true;
     if (asking) return false;
     if (!retry || !NS.loadModule || !document.querySelector('template[data-cui-confirm-dialog]')) {
-      return window.confirm?.(messageOf(f)) ?? true;
+      const yes = window.confirm?.(messageOf(f)) ?? true;
+      if (yes) for (let d; (d = dirtyIn(scope));) mark(d, false);
+      return yes;
     }
     asking = true;
     NS.loadModule('confirm')
@@ -267,7 +269,8 @@
       if (to !== here) {
         const delta = t && pos !== null && t.i !== pos ? t.i - pos : 0;
         const dest = to + location.hash;
-        const move = () => { delta ? history.go(delta) : NS.navigate?.(dest); };
+        const seq = numbering;
+        const move = () => { delta && numbering === seq ? history.go(delta) : NS.navigate?.(dest); };
         if (!ask(document, () => { repair === null ? move() : again = move; })) {
           if (delta) {
             repair = pos;

@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -869,4 +870,318 @@ func TestRuntimeSwapsUnderTrustedTypes(t *testing.T) {
 		t.Errorf("Trusted Types violations/errors:\n%s", strings.Join(got.Problems, "\n"))
 	}
 	wantEqual(t, e2eEval[string](t, ctx, `(() => { try { document.createElement('div').innerHTML = '<i>x</i>'; return 'accepted'; } catch (e) { return 'refused'; } })()`), "refused", "raw innerHTML refused")
+}
+
+type sharedCSRFHarness struct {
+	srv             *httptest.Server
+	sharedNavHeader atomic.Int32
+	signHits        atomic.Int32
+	lastSignStatus  atomic.Int32
+}
+
+func newSharedCSRFHarness(t *testing.T) *sharedCSRFHarness {
+	t.Helper()
+	aside := app.NewOutlet("aside", app.OutletOptions{Default: htmlComp(`<p>aside</p>`)})
+	envLayout := app.NewLayout("private-env", app.LayoutSpec{Outlets: []*app.Outlet{aside}},
+		func(_ context.Context, l *app.LayoutTree) render.HTML {
+			return render.Join(l.Primary(), l.Place(aside))
+		})
+	plainLayout := app.NewLayout("private-plain", app.LayoutSpec{},
+		func(_ context.Context, l *app.LayoutTree) render.HTML { return l.Primary() })
+	sharedLayout := app.NewLayout("public-shared", app.LayoutSpec{},
+		func(_ context.Context, l *app.LayoutTree) render.HTML { return l.Primary() })
+
+	a := app.NewApp("shared-csrf")
+	a.RegisterScreen(app.NewScreen("/private", htmlComp(`<a id="to-shared" href="/shared">Shared</a>`)).WithTitle("Private"), plainLayout)
+	a.RegisterScreen(app.NewScreen("/open", htmlComp(`<a id="to-shared" href="/shared">Shared</a>`)).WithTitle("Open"), plainLayout)
+	a.RegisterScreen(app.NewScreen("/private-env", htmlComp(`<a id="to-shared" href="/shared">Shared</a>`)).WithTitle("PrivateEnv"), envLayout)
+	a.Register("/shared-a", htmlComp(`<a id="to-shared" href="/shared">Shared</a>`), plainLayout, app.Shared(app.SharedPage{}))
+	a.Register("/shared", htmlComp(
+		`<form id="sign" method="post" action="/sign"><input name="name" value="ana"><button id="send" type="submit" name="how" value="ink">Sign</button></form>`,
+	), sharedLayout, app.Shared(app.SharedPage{}))
+
+	h := &sharedCSRFHarness{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /sign", func(w http.ResponseWriter, r *http.Request) {
+		n := h.signHits.Add(1)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprintf(w, `<!doctype html><html><body><p id="signed">signed %d by %s with %s</p></body></html>`, n, r.FormValue("name"), r.FormValue("how"))
+	})
+	ds := New(a)
+	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/shared" && r.Header.Get("X-Gofastr-Navigate") != "" {
+			h.sharedNavHeader.Add(1)
+		}
+		ds.ServeHTTP(w, r)
+	}))
+	csrfHandler := middleware.CSRF(middleware.CSRFConfig{
+		SecretKey: []byte("0123456789abcdef0123456789abcdef"),
+		Skip:      func(r *http.Request) bool { return r.URL.Path == "/open" },
+	})(mux)
+	h.srv = e2eServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/sign" {
+			csrfHandler.ServeHTTP(w, r)
+			return
+		}
+		sw := &statusCaptureWriter{ResponseWriter: w, code: http.StatusOK}
+		csrfHandler.ServeHTTP(sw, r)
+		h.lastSignStatus.Store(int32(sw.code))
+	}))
+	return h
+}
+
+func (h *sharedCSRFHarness) runCase(t *testing.T, name, start string) {
+	t.Helper()
+	beforeHits := h.signHits.Load()
+	h.lastSignStatus.Store(0)
+	ctx := e2eExecCtx(t)
+	wait := func(js string) chromedp.Action[chromedp.Void] { return e2ePoll(js, 10*time.Second) }
+	var got struct {
+		Soft   bool
+		Signed string
+	}
+	chromedptest.MustDof(t, ctx, name+" nav",
+		chromedp.Navigate(h.srv.URL+start),
+		wait(`!!(window.__gofastr && window.__gofastr.navigate) && !!document.getElementById('to-shared')`),
+		chromedp.Evaluate[chromedp.Void](`window.__sameDoc = 1`),
+		chromedp.Click(chromedp.ID(`to-shared`)),
+		wait(`location.pathname === '/shared' && !!document.getElementById('send')`),
+		chromedptest.EvalInto(`window.__sameDoc === 1`, &got.Soft),
+		chromedp.Click(chromedp.ID(`send`)),
+	)
+	for deadline := time.Now().Add(10 * time.Second); h.lastSignStatus.Load() == 0 && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if code := h.lastSignStatus.Load(); code != http.StatusOK {
+		t.Fatalf("POST /sign status = %d, want 200", code)
+	}
+	chromedptest.MustDof(t, ctx, name+" result",
+		chromedp.WaitVisible(chromedp.ID(`signed`)),
+		chromedptest.EvalInto(`document.getElementById('signed').textContent`, &got.Signed),
+	)
+	wantEqual(t, got.Soft, true, "cross-layout nav stayed soft")
+	if !strings.Contains(got.Signed, "by ana with ink") {
+		t.Fatalf("signed = %q, want 'by ana with ink'", got.Signed)
+	}
+	if hits := h.signHits.Load() - beforeHits; hits != 1 {
+		t.Fatalf("POST /sign hit %d times, want 1", hits)
+	}
+}
+
+func TestCrossShellToSharedNativeFormSubmitsWithCSRF(t *testing.T) {
+	skipShortBrowser(t)
+	registry.IsolateForTest(t)
+	h := newSharedCSRFHarness(t)
+
+	warmResp, err := http.Get(h.srv.URL + "/shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	warmResp.Body.Close()
+	if warmResp.Header.Get("ETag") == "" {
+		t.Fatal("/shared did not serve a shared cached document (missing ETag)")
+	}
+
+	for _, tc := range []struct {
+		name, start string
+	}{
+		{"core nav from non-shared page with CSRF meta", "/private"},
+		{"envelope nav from non-shared page with CSRF meta", "/private-env"},
+		{"core nav from non-shared page without CSRF meta hydrates via visitor", "/open"},
+		{"core nav from shared page with visitor.js loaded does not double submit", "/shared-a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) { h.runCase(t, tc.name, tc.start) })
+	}
+	if n := h.sharedNavHeader.Load(); n != 0 {
+		t.Fatalf("/shared received X-Gofastr-Navigate %d times; GET must stay CDN-cacheable", n)
+	}
+}
+
+func TestAdoptVisitorBoundedAndScopedToSharedPages(t *testing.T) {
+	skipShortBrowser(t)
+	registry.IsolateForTest(t)
+
+	plainA := app.NewLayout("adopt-a", app.LayoutSpec{}, func(_ context.Context, l *app.LayoutTree) render.HTML { return l.Primary() })
+	plainB := app.NewLayout("adopt-b", app.LayoutSpec{}, func(_ context.Context, l *app.LayoutTree) render.HTML { return l.Primary() })
+	sharedL := app.NewLayout("adopt-shared", app.LayoutSpec{}, func(_ context.Context, l *app.LayoutTree) render.HTML { return l.Primary() })
+
+	a := app.NewApp("adopt-visitor-bounded")
+	a.RegisterScreen(app.NewScreen("/start", htmlComp(
+		`<a id="to-shared" href="/shared">Shared</a><a id="to-other" href="/other">Other</a>`,
+	)).WithTitle("Start"), plainA)
+	a.RegisterScreen(app.NewScreen("/other", htmlComp(
+		`<p id="other-page">other ok</p><a id="back-start" href="/start">Start</a>`,
+	)).WithTitle("Other"), plainB)
+	a.Register("/shared", htmlComp(
+		`<p id="shared-page">shared ok</p><a id="to-start" href="/start">Start</a><form id="sign" method="post" action="/sign"><input name="name" value="ana"><button id="send" type="submit">Sign</button></form>`,
+	), sharedL, app.Shared(app.SharedPage{}))
+
+	var visitorHits atomic.Int32
+	var signHits atomic.Int32
+	stallHit := make(chan struct{}, 4)
+	releaseStall := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseStall) }) }
+	t.Cleanup(release)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /sign", func(w http.ResponseWriter, r *http.Request) {
+		signHits.Add(1)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprintf(w, `<!doctype html><html><body><p id="signed">signed %s</p></body></html>`, r.FormValue("name"))
+	})
+	ds := New(a)
+	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == visitorScriptPath && visitorHits.Add(1) == 1 {
+			select {
+			case stallHit <- struct{}{}:
+			default:
+			}
+			select {
+			case <-releaseStall:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		ds.ServeHTTP(w, r)
+	}))
+	srv := e2eServer(t, middleware.CSRF(middleware.CSRFConfig{
+		SecretKey: []byte("0123456789abcdef0123456789abcdef"),
+	})(mux))
+
+	t.Run("non-shared navigation does not wait on stalled visitor.js", func(t *testing.T) {
+		ctx := e2eExecCtx(t)
+		wait := func(js string, d time.Duration) chromedp.Action[chromedp.Void] { return e2ePoll(js, d) }
+		chromedptest.MustDof(t, ctx, "start stall",
+			chromedp.Navigate(srv.URL+"/start"),
+			wait(`!!(window.__gofastr && window.__gofastr.navigate) && !!document.getElementById('to-shared')`, 10*time.Second),
+			chromedp.Click(chromedp.ID(`to-shared`)),
+		)
+		select {
+		case <-stallHit:
+		case <-time.After(10 * time.Second):
+			t.Fatal("timed out waiting for stalled /__gofastr/visitor.js request")
+		}
+		// While visitor.js is still stalled, navigating to /other (non-shared) must complete promptly (< 3s).
+		chromedptest.MustDof(t, ctx, "non-shared bypasses stalled visitor",
+			chromedp.Click(chromedp.ID(`to-other`)),
+			wait(`location.pathname === '/other' && !!document.getElementById('other-page')`, 3*time.Second),
+		)
+	})
+
+	t.Run("stalled visitor.js times out and retries cleanly on next shared navigation", func(t *testing.T) {
+		visitorHits.Store(0)
+		signHits.Store(0)
+		ctx := e2eExecCtx(t)
+		wait := func(js string, d time.Duration) chromedp.Action[chromedp.Void] { return e2ePoll(js, d) }
+		chromedptest.MustDof(t, ctx, "stalled shared nav completes after bounded timeout",
+			chromedp.Navigate(srv.URL+"/start"),
+			wait(`!!(window.__gofastr && window.__gofastr.navigate) && !!document.getElementById('to-shared')`, 10*time.Second),
+			chromedp.Click(chromedp.ID(`to-shared`)),
+			wait(`location.pathname === '/shared' && !!document.getElementById('shared-page')`, 9*time.Second),
+		)
+		// Stalled script element must have been removed so a later navigation can retry cleanly.
+		if has := e2eEval[bool](t, ctx, `!!document.querySelector('script[data-cui-visitor]')`); has {
+			t.Fatal("timed-out script[data-cui-visitor] was left in document.head")
+		}
+		release()
+		chromedptest.MustDof(t, ctx, "retry loads visitor.js and submits form",
+			chromedp.Click(chromedp.ID(`to-start`)),
+			wait(`location.pathname === '/start' && !!document.getElementById('to-shared')`, 10*time.Second),
+			chromedp.Click(chromedp.ID(`to-shared`)),
+			wait(`location.pathname === '/shared' && !!document.querySelector('script[data-cui-visitor]')`, 10*time.Second),
+			chromedp.Click(chromedp.ID(`send`)),
+			chromedp.WaitVisible(chromedp.ID(`signed`)),
+		)
+		if got := signHits.Load(); got != 1 {
+			t.Fatalf("POST /sign hits = %d, want 1", got)
+		}
+	})
+}
+
+func TestVisitorCancelsReplayWhenSubmitterDetaches(t *testing.T) {
+	skipShortBrowser(t)
+	registry.IsolateForTest(t)
+
+	sharedL := app.NewLayout("detach-shared", app.LayoutSpec{}, func(_ context.Context, l *app.LayoutTree) render.HTML { return l.Primary() })
+	a := app.NewApp("visitor-detach-submitter")
+	a.Register("/shared", htmlComp(
+		`<form id="sign" method="post" action="/default-action"><input name="name" value="ana"><button id="alt" type="submit" formaction="/alt-action" name="how" value="alt">Alt</button></form>`,
+	), sharedL, app.Shared(app.SharedPage{}))
+
+	var defaultHits, altHits atomic.Int32
+	visitorEntered := make(chan struct{}, 2)
+	releaseVisitor := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseVisitor) }) }
+	t.Cleanup(release)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /default-action", func(w http.ResponseWriter, r *http.Request) {
+		defaultHits.Add(1)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprint(w, `<!doctype html><html><body><p id="done">default</p></body></html>`)
+	})
+	mux.HandleFunc("POST /alt-action", func(w http.ResponseWriter, r *http.Request) {
+		altHits.Add(1)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprint(w, `<!doctype html><html><body><p id="done">alt</p></body></html>`)
+	})
+	ds := New(a)
+	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == visitorPath {
+			select {
+			case visitorEntered <- struct{}{}:
+			default:
+			}
+			select {
+			case <-releaseVisitor:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		ds.ServeHTTP(w, r)
+	}))
+	srv := e2eServer(t, middleware.CSRF(middleware.CSRFConfig{
+		SecretKey: []byte("0123456789abcdef0123456789abcdef"),
+	})(mux))
+
+	ctx := e2eExecCtx(t)
+	chromedptest.MustDof(t, ctx, "click submitter on cold shared page",
+		chromedp.Navigate(srv.URL+"/shared"),
+		e2ePoll(`!!document.getElementById('alt')`, 10*time.Second),
+		chromedp.Click(chromedp.ID(`alt`)),
+	)
+	select {
+	case <-visitorEntered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for /__gofastr/visitor")
+	}
+	chromedptest.MustDof(t, ctx, "detach submitter before visitor responds",
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('alt').remove()`),
+	)
+	release()
+	chromedptest.MustDof(t, ctx, "wait for visitor csrf meta hydration",
+		e2ePoll(`!!document.querySelector('meta[name="csrf-token"]')?.content`, 10*time.Second),
+	)
+	time.Sleep(300 * time.Millisecond)
+	if got := defaultHits.Load(); got != 0 {
+		t.Fatalf("POST /default-action hit %d times after submitter detached, want 0", got)
+	}
+	if got := altHits.Load(); got != 0 {
+		t.Fatalf("POST /alt-action hit %d times after submitter detached, want 0", got)
+	}
+	if got := e2eEval[string](t, ctx, `location.pathname`); got != "/shared" {
+		t.Fatalf("path = %q, want /shared (replay should have been cancelled)", got)
+	}
+}
+
+type statusCaptureWriter struct {
+	http.ResponseWriter
+	code int
+}
+
+func (w *statusCaptureWriter) WriteHeader(code int) {
+	w.code = code
+	w.ResponseWriter.WriteHeader(code)
 }
