@@ -276,9 +276,8 @@ func frameworkHub() *TeachHubScreen {
 			comp,
 			goConcept("Theming", "Primary colors every component, light and dark.",
 				"theme.go", `t := theme.Default(theme.Overrides{
-    Primary:  "oklch(0.82 0.155 78)",
-    Dark:     &theme.Overrides{Primary: "oklch(0.82 0.155 78)"},
-    RadiusMd: 6,
+    Primary: "oklch(0.82 0.155 78)",
+    Dark:    &theme.Overrides{Primary: "oklch(0.82 0.155 78)"},
 })
 site.WithTheme(t)`, "theming"),
 			goConcept("Auth", "SessionMiddleware identifies the user.",
@@ -312,8 +311,6 @@ app.Use(auth.SessionMiddleware(authMgr))`, "auth"),
     Exposure: &framework.ExposureConfig{Public: true},
     Fields: []schema.Field{
         {Name: "title", Type: schema.String, Required: true},
-        {Name: "status", Type: schema.Enum,
-            Values: []string{"draft", "published"}, Default: "draft"},
     },
 })`, "entity-declarations"),
 		},
