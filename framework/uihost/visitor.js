@@ -62,6 +62,7 @@
   // A native form was rendered without its hidden token. It posts once more
   // with one, after every other submit listener has had its say.
   const E = (m, el, a) => (el instanceof Element ? Element.prototype[m] : null)?.call(el, a);
+  const conn = (n) => Object.getOwnPropertyDescriptor(Node.prototype, 'isConnected').get.call(n);
   const cleared = new WeakSet();
   window.addEventListener('submit', (e) => {
     const form = e.target instanceof HTMLFormElement ? e.target : null;
@@ -83,12 +84,12 @@
     if (tok) return add(tok);
     e.preventDefault();
     visitor().then(({ csrf }) => setTimeout(() => {
-      if (!Object.getOwnPropertyDescriptor(Node.prototype, 'isConnected').get.call(form)) return;
+      if (!conn(form) || (by && (!conn(by) || by.form !== form))) return;
       add(csrf);
       cleared.add(form);
       const ok = window.__gofastr?._ok;
       ok?.add(form);
-      try { HTMLFormElement.prototype.requestSubmit.call(form, by && by.form === form ? by : undefined); }
+      try { HTMLFormElement.prototype.requestSubmit.call(form, by || undefined); }
       finally { ok?.delete(form); }
     }));
   });

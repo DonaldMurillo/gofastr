@@ -2119,3 +2119,50 @@ func TestCoalescedRefreshLeaderCancelSetsBackoff(t *testing.T) {
 		t.Fatalf("origin hit %d times after negativeTTL elapsed, want 2", got)
 	}
 }
+
+func TestRefreshFetchTimeoutSetsBackoff(t *testing.T) {
+	const dirBody = `{"keys":[{"kty":"OKP","crv":"Ed25519","x":"JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs","use":"sig"}]}`
+	now := time.Unix(1735689600, 0)
+	res, _ := directoryServer(t, "bot.example", dirBody)
+	res.now = func() time.Time { return now }
+
+	ref, err := parseAgentRef(context.Background(), "https://bot.example", discoveryDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := res.resolve(context.Background(), ref); err != nil {
+		t.Fatal(err)
+	}
+
+	now = now.Add(25 * time.Hour)
+	var hits atomic.Int32
+	res.client = &http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+		hits.Add(1)
+		return nil, context.DeadlineExceeded
+	})}
+
+	// Active caller whose upstream fetch times out must receive held keys and install retryAt backoff.
+	if set, err := res.resolve(context.Background(), ref); err != nil || set == nil {
+		t.Fatalf("timed-out refresh = (%v, %v), want held keys", set != nil, err)
+	}
+	if set, err := res.resolve(context.Background(), ref); err != nil || set == nil {
+		t.Fatalf("post-timeout resolve = (%v, %v), want held keys", set != nil, err)
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("origin hit %d times within negativeTTL after fetch timeout, want 1", got)
+	}
+
+	// After negativeTTL passes, an abandoned caller (caller's own deadline already expired) must not install retryAt.
+	now = now.Add(defaultNegativeTTL + time.Second)
+	expiredCtx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	if _, err := res.resolve(expiredCtx, ref); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expired caller resolve err = %v, want context.DeadlineExceeded", err)
+	}
+	if set, err := res.resolve(context.Background(), ref); err != nil || set == nil {
+		t.Fatalf("retry after abandoned refresh = (%v, %v), want held keys", set != nil, err)
+	}
+	if got := hits.Load(); got != 2 {
+		t.Fatalf("origin hit %d times after negativeTTL + abandoned caller, want 2", got)
+	}
+}

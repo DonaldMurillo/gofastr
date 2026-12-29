@@ -763,7 +763,7 @@ const (
 	// seed merge, and the html paint and the computed module ask that set
 	// (TestFedSignalIsUntrustedOnEverySeedPath): +111 when it landed; the
 	// merged tree measures 18620 under a line of 18623 (2026-12-18).
-	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30 + 24 + 605 + 546 + 126 + 79 + 42 + 25 + 111 + 1017 + 328 + 74
+	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30 + 24 + 605 + 546 + 126 + 79 + 42 + 25 + 111 + 1017 + 328 + 126
 	// The window is still the constraint that matters, and the artifact still
 	// fits inside it in every deployment: nothing in the framework compresses
 	// runtime.js, so the bytes a browser receives are compressed by nginx, a
@@ -1341,9 +1341,10 @@ const (
 	// in nav.js, prefetch transition pick pass-through, fallback error toast
 	// role="alert", and _toastOrFallback fast-path in kernel.js: measured
 	// 23135 at level 1 (+2 clearance = 23137; cliff fixture re-run).
-	// Adopting visitor.js on cross-shell / full-doc shared-page nav in nav.js
-	// measured 23135 at level 1 (+0 bytes; cliff fixture re-run).
-	coreCongestionWindowGZ = 21365 + 148 + 1221 + 403
+	// Adopting visitor.js on cross-shell / full-doc shared-page nav with a 5s
+	// bounded timeout in nav.js measured 23198 at level 1 (+2 clearance =
+	// 23200; cliff fixture re-run).
+	coreCongestionWindowGZ = 21365 + 148 + 1221 + 403 + 63
 )
 
 // TestCoreBudgetAtPreLayout pins the opt-in budget derivation
@@ -1564,12 +1565,14 @@ func TestCoreBudgetAtPreLayout(t *testing.T) {
 		// and _toastOrFallback short-circuit when NS.toast is already set
 		// or document.createElement is absent.
 		"client-side entry.redirect rewrite, prefetch transition pick and fallback alert role": 328,
-		// Measured 20040 (+2 clearance = 20042): adoptVisitor(pdoc) in nav.js
-		// loads /__gofastr/visitor.js on demand during cross-shell or full-doc
-		// SPA nav into an app.Shared page whose visitor.js never executed,
-		// reusing visitor.js for native POST _csrf hydration instead of
-		// duplicating it in core (TestCrossShellToSharedNativeFormSubmitsWithCSRF).
-		"adoptVisitor loads visitor.js on SPA nav into app.Shared pages": 74,
+		// Measured 20092 (+2 clearance = 20094): adoptVisitor(pdoc) in nav.js
+		// loads /__gofastr/visitor.js on demand with a 5s bounded timeout
+		// during cross-shell or full-doc SPA nav into an app.Shared page
+		// whose visitor.js never executed, reusing visitor.js for native POST
+		// _csrf hydration instead of duplicating it in core
+		// (TestCrossShellToSharedNativeFormSubmitsWithCSRF,
+		// TestAdoptVisitorBoundedAndScopedToSharedPages).
+		"adoptVisitor loads visitor.js on SPA nav into app.Shared pages": 126,
 	}
 	sum := preLayoutCoreGZ + clearanceGZ
 	for _, v := range itemised {
@@ -2450,8 +2453,8 @@ func TestTypicalPagePayloadBudget(t *testing.T) {
 	// +335: client-side entry.redirect rewrite with query merge in nav.js +
 	// fallback error role="alert" & _toastOrFallback fast-path in kernel.js +
 	// Object.hasOwn signal guard in widgets.js; measured 24264 (+8 clearance).
-	// +74: adoptVisitor(pdoc) in nav.js; measured 24338 (+8 clearance).
-	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85 + 246 + 161 + 80 + 42 + 25 + 110 + 1018 + 168 + 335 + 74
+	// +126: adoptVisitor(pdoc) with bounded 5s timeout in nav.js; measured 24390 (+8 clearance).
+	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85 + 246 + 161 + 80 + 42 + 25 + 110 + 1018 + 168 + 335 + 126
 
 	core, err := RuntimeJS()
 	if err != nil {

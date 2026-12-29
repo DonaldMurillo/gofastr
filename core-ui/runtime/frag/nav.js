@@ -338,17 +338,25 @@
 
   let _visitorLoad;
   const adoptVisitor = (pdoc) => {
-    if (_visitorLoad) return _visitorLoad;
     const vs = pdoc?.querySelector('script[data-cui-visitor]');
     const src = vs?.getAttribute('src');
-    if (!vs || !src || document.querySelector('script[data-cui-visitor]') ||
-        !/^\/__gofastr\/visitor\.js(\?[^"'<>]*)?$/.test(src)) return;
+    if (!vs || !src || !/^\/__gofastr\/visitor\.js(\?[^"'<>]*)?$/.test(src)) return;
+    if (_visitorLoad) return _visitorLoad;
+    if (document.querySelector('script[data-cui-visitor]')) return;
     return (_visitorLoad = new Promise((done) => {
       const s = document.createElement('script');
+      const fin = (ok) => {
+        if (!tm) return;
+        clearTimeout(tm); tm = 0;
+        if (!ok) s.remove();
+        _visitorLoad = null;
+        done();
+      };
+      let tm = setTimeout(fin, 5000);
       s.setAttribute('data-cui-visitor', vs.getAttribute('data-cui-visitor') || '');
       s.src = _scriptURL(src);
-      s.onload = () => done();
-      s.onerror = () => { s.remove(); _visitorLoad = null; done(); };
+      s.onload = () => fin(1);
+      s.onerror = () => fin();
       document.head.appendChild(s);
     }));
   };
