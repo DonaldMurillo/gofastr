@@ -71,12 +71,17 @@ func (f *flow) children(n *html.Node, marks []Mark) {
 
 // inside reads n's children as a container of their own.
 func (f *flow) inside(n *html.Node, marks []Mark) []Block {
+	return f.nested(func(sub *flow) { sub.children(n, marks) })
+}
+
+// nested is the blocks read finds one level down.
+func (f *flow) nested(read func(sub *flow)) []Block {
 	if f.depth >= maxHTMLDepth {
 		f.fail("the HTML nests more than %d deep", maxHTMLDepth)
 		return nil
 	}
 	sub := flow{depth: f.depth + 1}
-	sub.children(n, marks)
+	read(&sub)
 	sub.flush()
 	if sub.err != nil && f.err == nil {
 		f.err = sub.err
@@ -285,15 +290,12 @@ func (f *flow) list(n *html.Node, marks []Mark) Block {
 // strayInList puts what sits straight inside a list, such as another list,
 // in the item before it.
 func (f *flow) strayInList(list *Block, n *html.Node, marks []Mark) {
-	sub := flow{depth: f.depth + 1}
-	sub.walk(n, marks)
-	sub.flush()
-	f.err = sub.err
+	stray := f.nested(func(sub *flow) { sub.walk(n, marks) })
 	if len(list.Blocks) == 0 {
 		list.Blocks = []Block{{Type: ListItem}}
 	}
 	last := &list.Blocks[len(list.Blocks)-1]
-	last.Blocks = append(last.Blocks, sub.blocks...)
+	last.Blocks = append(last.Blocks, stray...)
 }
 
 func (f *flow) item(n *html.Node, marks []Mark) (item Block, check bool) {

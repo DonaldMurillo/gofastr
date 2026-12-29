@@ -231,8 +231,13 @@ func TestReadingHTMLRefusesWhatItWouldLose(t *testing.T) {
 			t.Errorf("%s = %+v, %v", in, d, err)
 		}
 	}
-	if _, err := (content.HTML{}).Decode([]byte(strings.Repeat("<blockquote>", 100000) + "x")); err == nil {
-		t.Error("100000 nested quotes were accepted")
+	for _, tag := range []string{"<blockquote>", "<ul>", "<ul><li>", "<details>"} {
+		if _, err := (content.HTML{}).Decode([]byte(strings.Repeat(tag, 200) + "x")); err == nil || !strings.Contains(err.Error(), "the HTML nests more than") {
+			t.Errorf("200 nested %s: %v, want the reader to stop on the way down", tag, err)
+		}
+		if _, err := (content.HTML{}).Decode([]byte(strings.Repeat(tag, 100000) + "x")); err == nil {
+			t.Errorf("100000 nested %s were accepted", tag)
+		}
 	}
 	if _, err := (content.Markdown{}).Decode([]byte("---\ntitle: x\n---\nbody")); !errors.Is(err, content.ErrUnsupported) {
 		t.Errorf("frontmatter: %v", err)
