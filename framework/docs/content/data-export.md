@@ -30,6 +30,7 @@ therefore appears once as `id`.
 - Inserts entities in dependency order (respecting foreign-key relations) inside transactions.
 - Verifies manifest checksums and validates columns against the target entity declarations (there is no import dry-run mode — test against a scratch database first).
 - Works across database drivers (for example exporting from SQLite and importing into PostgreSQL).
+- Drops every [shared page](shared-pages.md) once the rows are saved. An error that says the rows are saved means only this step failed: call `host.BustAllPages` instead of importing again.
 
 An older archive may contain both `id` and `ID` for the same key. If the
 current registration declares only one spelling, import rejects the extra

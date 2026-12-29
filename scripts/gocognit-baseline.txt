@@ -700,7 +700,6 @@
 47 framework/erase_data.go (*erasePlan).eraseBatteries
 17 framework/erase_data.go readObjectKeys
 24 framework/export_data.go (*App).ExportData
-64 framework/export_data.go (*App).ImportData
 34 framework/export_data.go (*App).collectSources
 24 framework/export_data.go canonicalTimes
 30 framework/export_data.go holdLaterRefs

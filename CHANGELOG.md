@@ -49,8 +49,8 @@ few lines, and link the PR or the docs page for the rest.
 - **Shared pages, in memory and at a CDN.** Mark a screen that looks the same to
   everyone with `app.Shared(app.SharedPage{Entities: []string{"posts"}})`. The
   server renders it once and answers every visitor from memory. A CRUD write, a bulk
-  write, a generated repository or `App.EraseUserData` drops the pages that show what
-  it changed before the call returns. A write to an entity on such a page fails in a
+  write, a generated repository, `App.EraseUserData` or `App.ImportData` drops the
+  pages that show what it changed before the call returns. A write to an entity on such a page fails in a
   transaction without a commit queue, so use `App.InTx` there. `uihost.WithPageCDN` with
   `cdn.Cloudflare` or `cdn.Fastly` from the new `battery/cdn` lets the CDN keep the
   page too, tagged and purged when it changes. Call `UIHost.BustPages` after a

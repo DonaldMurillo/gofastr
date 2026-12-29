@@ -2314,6 +2314,24 @@ func eraseAna(t *testing.T, s *sharedSite) error {
 	return err
 }
 
+func importOverEmptyPages(t *testing.T, s *sharedSite) error {
+	dir := t.TempDir()
+	if err := s.app.ExportData(t.Context(), dir); err != nil {
+		return err
+	}
+	for _, table := range []string{"marks", "replies", "posts", "notes"} {
+		if _, err := s.app.DB.Exec("DELETE FROM " + table); err != nil {
+			return err
+		}
+	}
+	if err := s.host.BustAllPages(t.Context()); err != nil {
+		return err
+	}
+	s.show(t, []string{"/blog"}, -1)
+	s.show(t, []string{"/count/replies", "/count/notes"}, 0)
+	return s.app.ImportData(t.Context(), dir)
+}
+
 func TestSharedPagesFollowEveryKindOfWrite(t *testing.T) {
 	ctx := context.Background()
 	for name, tc := range map[string]struct {
@@ -2341,7 +2359,8 @@ func TestSharedPagesFollowEveryKindOfWrite(t *testing.T) {
 			_, err := s.crud(t, "posts").Copy().Put(ctx, map[string]any{"id": "p1", "title": "v6"})
 			return err
 		}, map[string]int{"/blog/p1": 6}},
-		"erase": {eraseAna, map[string]int{"/count/notes": 1}},
+		"erase":  {eraseAna, map[string]int{"/count/notes": 1}},
+		"import": {importOverEmptyPages, map[string]int{"/blog": 0, "/count/replies": 3, "/count/notes": 2}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newSharedSite(t, sharedDSN(t), nil)

@@ -43,7 +43,7 @@ invariants:
       - test: framework.TestSharedPageIsStaleForNobodyAfterASave
       - test: framework.TestSharedPageBustWaitsForTheCommit
   - id: every-framework-write-drops-its-pages
-    rule: A bulk write, a generated repository's write, a delete that the database carries on to other entities by CASCADE or SET NULL, and an erased user drop the pages that show what they changed, as a single CRUD write does.
+    rule: A bulk write, a generated repository's write, a delete that the database carries on to other entities by CASCADE or SET NULL, an erased user and an imported archive drop the pages that show what they changed, as a single CRUD write does.
     enforced_by:
       - test: framework.TestSharedPagesFollowEveryKindOfWrite
       - test: internal/testapps/ecommerce/app.TestARepoWriteDropsTheSharedPage

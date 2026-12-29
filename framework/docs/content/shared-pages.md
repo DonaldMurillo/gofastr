@@ -22,7 +22,8 @@ These writes do the same:
   entity
 - a delete that the database carries on to other rows. With `CASCADE` or `SET NULL`,
   every page that shows the child entity goes as well.
-- `App.EraseUserData`, which drops every shared page and has the CDN drop them all
+- `App.EraseUserData` and `App.ImportData`, which drop every shared page and have the
+  CDN drop them all
 
 ## A shared page is public
 
@@ -112,8 +113,10 @@ with more than 1000 tags is dropped by any write to the entities it names.
 
 ## Data written another way
 
-Raw SQL, an import job or a value from another service changes nothing the CRUD
-layer can see. Say so yourself:
+Raw SQL, an import job of your own or a value from another service changes nothing
+the CRUD layer can see. Neither does a write through a handler you build with
+`framework.NewCrudHandler`, which knows no app: get one from `app.CrudHandler`
+instead. For the rest, say so yourself:
 
 ```go
 if err := host.BustPages(ctx, "posts"); err != nil { // every page that shows posts
