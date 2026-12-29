@@ -30,6 +30,8 @@ The full escalation ladder, client signals → RPC → poll → SSE push, is
 are signed tokens, state lives in the DB or the client signal store), so
 any replica serves any request.
 
+An existing HTTP server can [hydrate headless controls](browser-runtime.md#hydrate-a-control-in-an-existing-go-page) with `widget.RuntimeHandler()` and one `widget.RuntimeTag()` per document. The tag includes the inline module and behavior manifests. The handler serves `/__gofastr/runtime.js`, `/__gofastr/runtime/{name}` and `/__gofastr/widgets`. The runtime scans the whole document and observes inserted HTML. The host keeps its page routes and supplies its own CSS.
+
 ---
 
 ## First-paint CSS caching

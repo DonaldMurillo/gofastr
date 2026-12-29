@@ -28,6 +28,55 @@ To check, open the Network panel and filter for `headless-datepicker.js`. Start 
 
 There’s no separate frontend build to configure.
 
+## Hydrate a control in an existing Go page
+
+Keep your HTTP server, templates and CSS. Mount `widget.RuntimeHandler()` once on your mux and put `widget.RuntimeTag()` near the end of each page that uses GoFastr controls. This example adds two tabs with the unstyled `framework/headless` package.
+
+<!-- gofastr:compile
+-->
+```go
+package main
+
+import (
+	"html/template"
+	"log"
+	"net/http"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/widget"
+	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/headless"
+)
+
+func main() {
+	mux := http.NewServeMux()
+	mux.Handle("GET /__gofastr/", widget.RuntimeHandler())
+
+	page := template.Must(template.New("account").Parse(
+		`<!doctype html><title>Account</title><main>{{.Tabs}}</main>{{.Runtime}}`))
+	mux.HandleFunc("GET /account", func(w http.ResponseWriter, r *http.Request) {
+		tabs := headless.Tabs(headless.TabsProps{
+			Name: "account",
+			Tabs: []headless.Tab{
+				{Label: "Profile", Panel: render.Text("Your profile")},
+				{Label: "Settings", Panel: render.Text("Your settings")},
+			},
+		}, nil)
+		if err := page.Execute(w, struct{ Tabs, Runtime template.HTML }{
+			template.HTML(tabs), template.HTML(widget.RuntimeTag()),
+		}); err != nil {
+			log.Print(err)
+		}
+	})
+	log.Fatal(http.ListenAndServe("localhost:8080", mux))
+}
+```
+
+Open `/account`, focus the first tab and press **Right Arrow**. The browser loads `headless-tabs.js` for the control. You can also start with an empty `main` and insert the tabs later from an HTML response. Send only the control in each fragment. The runtime watches the document for new markers and reuses the module.
+
+Keep the full `/__gofastr/` path when mounting the handler. Stripping the prefix breaks script requests. Only mark trusted component and runtime output as `template.HTML`. Pass user text through `render.Text` or let `html/template` escape it.
+
+This loads the shared runtime, including widget discovery and the active-link module. The widget catalog is shared across the process. The handler leaves application routes, widget endpoints and stylesheets to the host. See [Widgets](widgets.md) to mount overlays and their endpoints.
+
 ## Delta navigation
 
 These guides share a [persistent layout](layouts.md) defined with `app.NewLayout`. The sidebar belongs to the layout. The article occupies its primary slot. Breadcrumbs, the page outline and the Previous and Next links occupy named **outlets**.

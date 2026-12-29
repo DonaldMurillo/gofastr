@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/chromedp/chromedp"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
@@ -53,6 +55,33 @@ func TestE2E_ModuleLoadsOnAMarkerOnly(t *testing.T) {
 			t.Fatalf("a page with no marker fetched headless.js %d times: a marker is matching markup it cannot bind", n)
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func TestE2E_RuntimeHandlerHydratesInsertedTabs(t *testing.T) {
+	ctx := behaviorBrowserCtx(t)
+	mux := http.NewServeMux()
+	mux.Handle("GET /__gofastr/", widget.RuntimeHandler())
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `<!doctype html><body><main></main>`, widget.RuntimeTag())
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/legacy"))
+	mustPoll(t, ctx, bootSettledExpr, "runtime never started")
+	const requests = `performance.getEntriesByType('resource').filter(e => new URL(e.name).pathname === '/__gofastr/runtime/headless-tabs.js').length`
+	if evalInt(t, ctx, requests) != 0 {
+		t.Fatal("tabs module fetched on a page without tabs")
+	}
+	for _, name := range []string{"first", "second"} {
+		mustEval(t, ctx, fmt.Sprintf(`document.querySelector('main').insertAdjacentHTML('beforeend', %q)`, tabsStrip(name, "A", "B")))
+		mustPoll(t, ctx, modLoadedExpr(TabsBehaviorName), "tabs module never loaded")
+		mustFocus(t, ctx, "#"+name+"-tab-0")
+		dispatchKey(t, ctx, "", "ArrowRight")
+		mustPoll(t, ctx, fmt.Sprintf(`document.activeElement.matches('#%s-tab-1[aria-selected="true"]')`, name), "tabs did not hydrate")
+		if n := evalInt(t, ctx, requests); n != 1 {
+			t.Fatalf("after %s insertion got %d tabs module requests, want 1", name, n)
+		}
 	}
 }
 

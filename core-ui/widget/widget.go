@@ -576,6 +576,14 @@ func RuntimeTag() string {
 		`<script src="/__gofastr/runtime.js?v=` + runtimeHash() + `"></script>`
 }
 
+// RuntimeHandler serves the runtime script, behavior modules and shared widget
+// catalog for RuntimeTag. Mount it at "GET /__gofastr/" without stripping the prefix.
+func RuntimeHandler() http.Handler {
+	r := router.New()
+	MountRuntime(r)
+	return r
+}
+
 // MountRuntime registers the framework runtime endpoints on r.
 func MountRuntime(r *router.Router) {
 	r.Get("/__gofastr/runtime.js", http.HandlerFunc(serveRuntime))
