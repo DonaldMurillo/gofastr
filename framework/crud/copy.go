@@ -85,7 +85,9 @@ func (c Copy) Put(ctx context.Context, row map[string]any) (map[string]any, erro
 	if err != nil {
 		return nil, fmt.Errorf("copy %s: %w", ch.Entity.GetName(), err)
 	}
-	c.changed(ctx, id)
+	if err := c.changed(ctx, id); err != nil {
+		return nil, err
+	}
 	return stored, nil
 }
 
@@ -128,16 +130,21 @@ func (c Copy) Delete(ctx context.Context, id string) error {
 	if _, err := ch.conn(ctx).ExecContext(ctx, sqlStr, args...); err != nil {
 		return fmt.Errorf("copy %s: %w", ch.Entity.GetName(), err)
 	}
-	c.changed(ctx, id)
-	return nil
+	if c.ch.listening() {
+		if err := c.ch.changedByDelete(ctx); err != nil {
+			return err
+		}
+	}
+	return c.changed(ctx, id)
 }
 
 // changed tells the App's live data; no column is known, so every channel fed
 // by the entity refreshes.
-func (c Copy) changed(ctx context.Context, id string) {
-	if c.ch.changes != nil {
-		c.ch.changes.Changed(ctx, c.ch.Entity.GetName(), id, map[string]any{})
+func (c Copy) changed(ctx context.Context, id string) error {
+	if !c.ch.listening() {
+		return nil
 	}
+	return c.ch.changes.Changed(ctx, c.ch.Entity.GetName(), id, map[string]any{})
 }
 
 type givenKeyKey struct{}

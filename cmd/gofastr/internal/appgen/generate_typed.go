@@ -421,21 +421,13 @@ type %[1]sRepo struct {
 }
 
 // New%[1]sRepo wires a typed repo against the App's %[2]q entity. Panics if the
-// entity hasn't been registered yet.
+// entity hasn't been registered yet. Its writes are the app's own: they reach
+// live pages, shared pages, the outbox and nested entities' hooks.
 func New%[1]sRepo(app *framework.App) *%[1]sRepo {
-	entity, err := app.Registry.Get(%[2]q)
+	h, err := app.CrudHandler(%[2]q)
 	if err != nil {
 		panic("entities: %[2]s not registered: " + err.Error())
 	}
-	// WithJSONCase, not a field assignment: the wire-key snapshot is
-	// keyed under the case (crud's fieldcache rebuilds when they differ,
-	// but the chain is the spelling framework/app.go's wireCrudHandler
-	// fixed, and the one a generated repo should read the same way).
-	h := framework.NewCrudHandler(entity, app.DB).WithJSONCase(app.JSONCasing())
-	h.Hooks = app.HookRegistry(%[2]q)
-	h.Storage = app.Storage
-	h.Events = app.Events()
-	h.Registry = app.Registry
 	return &%[1]sRepo{handler: h}
 }
 

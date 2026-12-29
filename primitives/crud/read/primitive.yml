@@ -153,6 +153,10 @@ invariants:
       - test: framework/crud.TestUpdateAllRefusesInexactInt
       - test: framework/crud.TestTypedQuery_UpdateAllBelongsToScopeEnforced
       - test: framework/crud.TestDeleteAllRemovesStoredFiles
+  - id: bulk-writes-tell-the-sink
+    rule: UpdateAll and DeleteAll that changed a row tell the change sink, inside their transaction and with no id, that records of the entity changed, and a sink that refuses rolls the write back.
+    enforced_by:
+      - test: framework/crud.TestBulkWritesTellTheSink
   - id: update-all-stamps-like-update-one
     rule: UpdateAll restamps updated_at unless the body supplies it, and a body that sets nothing but the stamp is refused.
     enforced_by:

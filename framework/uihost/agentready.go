@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/mediatype"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
@@ -622,9 +623,13 @@ func (ds *UIHost) writeAgentLinkHeaders(ctx context.Context, w http.ResponseWrit
 	}
 	if ds.pageDocsOn() && !routeMetaOff(ctx) {
 		if scr, _, ok := ds.App.Router.Resolve(routePath(req)); ok && !scr.NoLLMMD {
-			links = append(links, fmt.Sprintf(`<%s%s>; rel="alternate"; type="text/markdown"`, base, markdownAlternate(req.URL.EscapedPath())))
+			links = append(links, fmt.Sprintf(`<%s%s>; rel="alternate"; type="text/markdown"`, base+i18n.PathPrefix(ctx), markdownAlternate(req.URL.EscapedPath())))
 		}
 	}
+	ds.addLinks(w, links)
+}
+
+func (ds *UIHost) addLinks(w http.ResponseWriter, links []string) {
 	if len(links) == 0 {
 		return
 	}

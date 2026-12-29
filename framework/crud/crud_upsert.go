@@ -288,7 +288,8 @@ func (ch *CrudHandler) upsertExecStatement(ctx context.Context, req *http.Reques
 	stmt, vals := ch.buildUpsertSQL(cols, vals, setParts, imageSources, visFields)
 	res, err := ch.scanOne(ch.conn(ctx).QueryRowContext(ctx, stmt, vals...), visFields)
 	if errors.Is(err, sql.ErrNoRows) {
-		if res, err = ch.handleUpsertNoRows(ctx, req, body, setParts, imageSources, visFields); err != nil && len(setParts) > 0 {
+		res, err = ch.handleUpsertNoRows(ctx, req, body, setParts, imageSources, visFields)
+		if err != nil {
 			return nil, 0, err
 		}
 	}
@@ -443,7 +444,17 @@ func (ch *CrudHandler) handleUpsertNoRows(ctx context.Context, req *http.Request
 	applyOwnerScope(ch, selQB, req, true)
 	applySoftDelete(ch, selQB, nil, ctx)
 	selSQL, selArgs := selQB.Build()
-	return ch.scanOne(ch.conn(ctx).QueryRowContext(ctx, selSQL, selArgs...), visFields)
+	res, err := ch.scanOne(ch.conn(ctx).QueryRowContext(ctx, selSQL, selArgs...), visFields)
+	if errors.Is(err, sql.ErrNoRows) {
+		if perr := ch.upsertPreflight(ctx, body); perr != nil {
+			return nil, perr
+		}
+		return nil, errUpsertForeignRow
+	}
+	if err != nil {
+		return nil, fmt.Errorf("upsert: %w", err)
+	}
+	return res, nil
 }
 
 func (ch *CrudHandler) upsertFinish(ctx context.Context, req *http.Request, body map[string]any, u *upsertRun) error {

@@ -186,12 +186,14 @@ func (ds *UIHost) validateBootStrict() {
 }
 
 // ValidateBoot runs the boot checks that need the complete route and screen
-// tables: it compiles late screens' actions, refuses server actions on
+// tables: it compiles late screens' actions, takes in the late
+// [app.Shared] ones, refuses server actions on
 // embeddable screens, builds the behaviour registry and, under [WithStrict],
 // checks chrome links. framework.App.Start calls it after the last route
 // registration; it panics on a finding.
 func (ds *UIHost) ValidateBoot() {
 	ds.ensureToastStack()
+	ds.readyShared()
 	ds.AutoCompileActions()
 	if ds.enforceEmbedFn != nil {
 		ds.enforceEmbedFn()

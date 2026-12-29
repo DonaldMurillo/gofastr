@@ -5,7 +5,9 @@
 // once on a page that takes pushes (data-cui-visitor="stream").
 (() => {
   'use strict';
-  const needs = (document.currentScript?.getAttribute('data-cui-visitor') || '').split(' ');
+  const own = (name) => document.currentScript?.getAttribute(name) || '';
+  const needs = own('data-cui-visitor').split(' ');
+  const widgets = own('data-cui-visitor-widgets');
   const host = window.__gofastr_transport;
   const hostFetch = (u, i) => ((window.__gofastr && window.__gofastr.fetch) || fetch)(u, i);
   // Sends below hold. The slot is as it was before hold for the length of the
@@ -25,11 +27,10 @@
       return r.json();
     })
     .then((v) => {
-      if (v.csrf && !meta('csrf-token')) {
-        const m = document.createElement('meta');
-        m.name = 'csrf-token';
-        m.content = v.csrf;
-        document.head.append(m);
+      if (v.csrf) {
+        const m = meta('csrf-token') || Object.assign(document.createElement('meta'), { name: 'csrf-token' });
+        if (!m.content) m.content = v.csrf;
+        if (!m.isConnected) document.head.append(m);
       }
       const sse = meta('gofastr-sse');
       if (v.sse && sse && !sse.content) {
@@ -47,8 +48,8 @@
     const url = new URL(input?.url || input, location.href);
     if (url.origin !== location.origin) return send(input, init);
     const headers = new Headers(init?.headers || input?.headers);
-    if (needs.includes('no-widgets') && headers.has('X-Gofastr-Widget-Discovery')) {
-      return new Response('[]', { headers: { 'Content-Type': 'application/json', 'X-Gofastr-Widgets-Global': '1' } });
+    if (widgets && needs.includes('no-widgets') && headers.has('X-Gofastr-Widget-Discovery')) {
+      return new Response(widgets, { headers: { 'Content-Type': 'application/json', 'X-Gofastr-Widgets-Global': '1' } });
     }
     const { csrf } = await visitor();
     const method = (init?.method || input?.method || 'GET').toUpperCase();
@@ -56,31 +57,44 @@
     // A Headers object marks a write the live module has already dressed.
     return send(input, { ...init, headers });
   };
-  window.__gofastr_transport = hold;
+  if (!meta('csrf-token')?.content || (meta('gofastr-sse') && !meta('gofastr-sse').content)) {
+    window.__gofastr_transport = hold;
+  }
 
   // A native form was rendered without its hidden token. It posts once more
   // with one, after every other submit listener has had its say.
+  const E = (m, el, a) => (el instanceof Element ? Element.prototype[m] : null)?.call(el, a);
+  const conn = (n) => Object.getOwnPropertyDescriptor(Node.prototype, 'isConnected').get.call(n);
   const cleared = new WeakSet();
   window.addEventListener('submit', (e) => {
-    const form = e.target;
+    const form = e.target instanceof HTMLFormElement ? e.target : null;
     const by = e.submitter;
-    const attr = (name) => by?.getAttribute('form' + name) || form.getAttribute(name) || '';
-    if (e.defaultPrevented || cleared.delete(form) || attr('method').toLowerCase() != 'post' ||
-      form.querySelector('input[name="_csrf"]') ||
+    const attr = (name) => (by?.hasAttribute('form' + name) ? by.getAttribute('form' + name) : E('getAttribute', form, name)) || '';
+    if (!form || e.defaultPrevented || document.__fuiStaticDispatch || cleared.delete(form) ||
+      attr('method').toLowerCase() != 'post' ||
+      E('querySelector', form, 'input[name="_csrf"]') ||
       new URL(attr('action') || location.href, location.href).origin != location.origin) return;
+    const add = (tok) => {
+      if (!tok) return;
+      const field = document.createElement('input');
+      field.type = 'hidden';
+      field.name = '_csrf';
+      field.value = tok;
+      E('append', form, field);
+    };
+    const tok = meta('csrf-token')?.content;
+    if (tok) return add(tok);
     e.preventDefault();
-    visitor().then(({ csrf }) => {
-      if (csrf) {
-        const field = document.createElement('input');
-        field.type = 'hidden';
-        field.name = '_csrf';
-        field.value = csrf;
-        form.append(field);
-      }
+    visitor().then(({ csrf }) => setTimeout(() => {
+      if (!conn(form) || (by && (!conn(by) || by.form !== form))) return;
+      add(csrf);
       cleared.add(form);
-      HTMLFormElement.prototype.requestSubmit.call(form, by);
-    });
+      const ok = window.__gofastr?._ok;
+      ok?.add(form);
+      try { HTMLFormElement.prototype.requestSubmit.call(form, by || undefined); }
+      finally { ok?.delete(form); }
+    }));
   });
 
-  if (needs.includes('stream')) visitor();
+  if (needs.includes('stream') && (!meta('gofastr-sse')?.content || !meta('csrf-token')?.content)) visitor();
 })();

@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=7ca05670dba95a45
+//gofastr:generated generator=app kind=scaffold version=dev sum=4c4c00b9e0f01481
 
 package entities
 
@@ -115,21 +115,13 @@ type ProductsRepo struct {
 }
 
 // NewProductsRepo wires a typed repo against the App's "products" entity. Panics if the
-// entity hasn't been registered yet.
+// entity hasn't been registered yet. Its writes are the app's own: they reach
+// live pages, shared pages, the outbox and nested entities' hooks.
 func NewProductsRepo(app *framework.App) *ProductsRepo {
-	entity, err := app.Registry.Get("products")
+	h, err := app.CrudHandler("products")
 	if err != nil {
 		panic("entities: products not registered: " + err.Error())
 	}
-	// WithJSONCase, not a field assignment: the wire-key snapshot is
-	// keyed under the case (crud's fieldcache rebuilds when they differ,
-	// but the chain is the spelling framework/app.go's wireCrudHandler
-	// fixed, and the one a generated repo should read the same way).
-	h := framework.NewCrudHandler(entity, app.DB).WithJSONCase(app.JSONCasing())
-	h.Hooks = app.HookRegistry("products")
-	h.Storage = app.Storage
-	h.Events = app.Events()
-	h.Registry = app.Registry
 	return &ProductsRepo{handler: h}
 }
 

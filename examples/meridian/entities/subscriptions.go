@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=31a556d322846fe0
+//gofastr:generated generator=app kind=scaffold version=dev sum=8a1624a85dbeb8ca
 
 package entities
 
@@ -93,21 +93,13 @@ type SubscriptionsRepo struct {
 }
 
 // NewSubscriptionsRepo wires a typed repo against the App's "subscriptions" entity. Panics if the
-// entity hasn't been registered yet.
+// entity hasn't been registered yet. Its writes are the app's own: they reach
+// live pages, shared pages, the outbox and nested entities' hooks.
 func NewSubscriptionsRepo(app *framework.App) *SubscriptionsRepo {
-	entity, err := app.Registry.Get("subscriptions")
+	h, err := app.CrudHandler("subscriptions")
 	if err != nil {
 		panic("entities: subscriptions not registered: " + err.Error())
 	}
-	// WithJSONCase, not a field assignment: the wire-key snapshot is
-	// keyed under the case (crud's fieldcache rebuilds when they differ,
-	// but the chain is the spelling framework/app.go's wireCrudHandler
-	// fixed, and the one a generated repo should read the same way).
-	h := framework.NewCrudHandler(entity, app.DB).WithJSONCase(app.JSONCasing())
-	h.Hooks = app.HookRegistry("subscriptions")
-	h.Storage = app.Storage
-	h.Events = app.Events()
-	h.Registry = app.Registry
 	return &SubscriptionsRepo{handler: h}
 }
 

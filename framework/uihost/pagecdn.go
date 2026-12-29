@@ -79,7 +79,8 @@ func WithPageCDN(cfg PageCDNConfig) Option {
 
 // setSharedCacheHeaders lets the CDN keep the answer, unless something on it belongs to one visitor.
 func (ds *UIHost) setSharedCacheHeaders(h http.Header, scr *app.Screen, e *sharedEntry) {
-	if len(h.Values("Set-Cookie")) > 0 {
+	noStore, private := cacheDenied(h)
+	if noStore || len(h.Values("Set-Cookie")) > 0 {
 		h.Set("Cache-Control", "private, no-store")
 	} else {
 		h.Set("Cache-Control", "private, no-cache")
@@ -88,13 +89,28 @@ func (ds *UIHost) setSharedCacheHeaders(h http.Header, scr *app.Screen, e *share
 	if p.cdn == nil {
 		return
 	}
-	if why := edgeRefusal(h); why != "" {
+	why := edgeRefusal(h)
+	if noStore || private {
+		why = "middleware set Cache-Control to private or no-store"
+	}
+	if why != "" {
 		p.warnOnce("edge "+scr.Path+why, "uihost: the CDN may not keep a shared page", "screen", scr.Path, "because", why)
 		return
 	}
-	h.Set("Cache-Control", "public, max-age=0, s-maxage="+seconds(p.cdn.maxAge(p.edge)))
+	h.Set("Cache-Control", "public, max-age=0, s-maxage="+seconds(scr.Shared.EdgeMaxAge(p.cdn.maxAge(p.edge))))
 	name, value := p.cdn.cdn.TagHeader(edgeTags(p.cdn.cdn, e.tags))
 	h.Set(name, value)
+}
+
+func cacheDenied(h http.Header) (noStore, private bool) {
+	for _, line := range h.Values("Cache-Control") {
+		for d := range strings.SplitSeq(line, ",") {
+			name, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(d)), "=")
+			noStore = noStore || name == "no-store"
+			private = private || name == "private"
+		}
+	}
+	return noStore, private
 }
 
 var edgeSafeVary = map[string]bool{
@@ -337,9 +353,13 @@ func (p *cdnPurger) flush(ctx context.Context) error {
 // StartPageCDN purges every shared page from the CDN, for a build that may render them differently.
 // framework.App calls it when it starts.
 func (ds *UIHost) StartPageCDN() {
-	if ds.shared.cdn != nil {
-		ds.shared.cdn.purge(nil, true)
+	if ds.shared.cdn == nil {
+		return
 	}
+	if len(ds.sharedDecls()) == 0 {
+		slog.Default().Warn("uihost: WithPageCDN does nothing: no screen is app.Shared")
+	}
+	ds.shared.cdn.purge(nil, true)
 }
 
 // StopPageCDN purges every shared page once more and stops. framework.App calls it when it shuts
