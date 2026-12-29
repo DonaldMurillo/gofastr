@@ -1167,10 +1167,13 @@ var jsCollectLayoutSnapshot = `(() => {
     }
   }
 
+  // The trail shortens on purpose only where its own CSS does.
+  const compactTrail = matchMedia('(max-width: 47.99rem)').matches;
   let textClipCount = 0;
   let firstTextClipIdx = -1;
   for (const el of document.querySelectorAll('main h1, main h2, .fui-breadcrumbs a, .fui-breadcrumbs span, .fui-detail-list dd')) {
-    if (el.closest('.is-truncate, .fui-json-viewer--ellipsis, .fui-breadcrumbs--compact-mobile, code, pre, [aria-hidden="true"]')) continue;
+    if (el.closest('.is-truncate, .fui-json-viewer--ellipsis, code, pre, [aria-hidden="true"]')) continue;
+    if (compactTrail && el.closest('.fui-breadcrumbs--compact-mobile')) continue;
     const r = el.getBoundingClientRect();
     const cs = getComputedStyle(el);
     if (!isVisible(el, r, cs) || el.clientWidth <= 1) continue;

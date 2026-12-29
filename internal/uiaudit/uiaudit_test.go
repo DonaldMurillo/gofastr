@@ -1169,13 +1169,21 @@ func TestLiveReadsButtonsColorsAndHiddenHeadings(t *testing.T) {
 	defer srv.Close()
 	graph, err := uiaudit.Run(t.Context(), uiaudit.RunConfig{
 		Introspection: uiaudit.IntrospectionOptions{BaseURL: srv.URL, Pages: []string{"/", "/faint"}},
-		Viewports:     []uiaudit.ViewportSpec{{Name: "desktop", Width: 1280, Height: 900}},
+		Viewports:     []uiaudit.ViewportSpec{{Name: "desktop", Width: 1280, Height: 900}, {Name: "mobile", Width: 390, Height: 844}},
 		Schemes:       []string{"light"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertNoFindingRuleOnRoute(t, graph.Findings, "/", uiaudit.RuleTextTruncationClip, "a heading for screen readers and a trail that shortens on a phone are not clipped text")
+	clipped := map[string]int{}
+	for _, f := range graph.Findings {
+		if f.Route == "/" && f.RuleID == uiaudit.RuleTextTruncationClip {
+			clipped[f.Viewport]++
+		}
+	}
+	if clipped["mobile"] != 0 || clipped["desktop"] != 1 {
+		t.Errorf("clipped text = %v, want the trail on desktop only: it shortens by design on a phone, and a heading for screen readers is never clipped", clipped)
+	}
 	assertHasFindingRule(t, graph.Findings, "/faint", uiaudit.RuleTextTruncationClip, "a clipped trail that is not meant to shorten")
 	assertNoFindingRuleOnRoute(t, graph.Findings, "/", "taste.low_apca_contrast", "a 9% tint is not a solid background")
 	assertNoFindingRuleOnRoute(t, graph.Findings, "/", "taste.cta_competition", "four secondary buttons are not competing primary ones")

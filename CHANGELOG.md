@@ -50,7 +50,7 @@ few lines, and link the PR or the docs page for the rest.
 - **`gofastr audit ui` reads tinted backgrounds and hidden headings.** A
   `color-mix()` or `oklab()` color counted as opaque, so readable text was
   reported at zero contrast. A heading kept for screen readers and a trail
-  with `CompactMobile` were reported as clipped text. A submit button drawn
+  with `CompactMobile` on a phone were reported as clipped text. A submit button drawn
   as secondary no longer counts as a competing primary button.
 
 - **`gofastr audit ui --a11y --schemes light,dark` audits each page in its own
