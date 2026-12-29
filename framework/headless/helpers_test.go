@@ -710,6 +710,38 @@ func TestLeaveGuardUntaggedBackDiscardNavigates(t *testing.T) {
 	mustPoll(t, ctx, `location.pathname === '/'`, "Discard did not navigate to Back target")
 }
 
+func TestLeaveGuardConfirmDiscardClearsDirty(t *testing.T) {
+	ctx := openBehavior(t, leaveGuardBody(`<form id="gf" data-hui-leave-guard><input id="gf-name" name="name"></form>`), "headless-leaveguard")
+	var dirtyAfter, unloadAfter string
+	var asks int
+	chromedptest.MustDo(t, ctx,
+		chromedp.Evaluate[chromedp.Void](leaveGuardStub+`window.__confirmRet = true;`),
+		leaveGuardEdit(`#gf-name`, "typed"),
+		chromedp.Evaluate[chromedp.Void](`window.__ok1 = window.__gofastr._leaveGuard.ok(document); window.__ok2 = window.__gofastr._leaveGuard.ok(document);`),
+		chromedptest.EvalInto(`String(document.getElementById('gf').hasAttribute('data-hui-dirty'))`, &dirtyAfter),
+		chromedptest.EvalInto(unloadPrevented, &unloadAfter),
+		chromedptest.EvalInto(`window.__confirms.length`, &asks),
+	)
+	if dirtyAfter != "false" || unloadAfter != "false" || asks != 1 {
+		t.Fatalf("after window.confirm Discard: dirty=%s beforeunload=%s asks=%d, want false false 1", dirtyAfter, unloadAfter, asks)
+	}
+}
+
+func TestLeaveGuardPopstateDiscardAfterPushBackNavigates(t *testing.T) {
+	ctx := openBehavior(t, leaveGuardBody(leaveDialogForm)+leaveDialogTemplate, "headless-leaveguard")
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](leaveNavCount), chromedp.Click(chromedp.ID(`go`)))
+	mustPoll(t, ctx, `window.__navs > 0 && location.pathname === '/away'`, "clean page never navigated")
+	chromedptest.MustDo(t, ctx,
+		chromedp.Evaluate[chromedp.Void](leaveGuardYes+`history.replaceState(null, '', location.href);`),
+		leaveGuardEdit(`#gf-name`, "typed"),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('gf-name').dispatchEvent(new Event('input', {bubbles: true}))`),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
+	)
+	mustPoll(t, ctx, `!!document.querySelector('body > dialog[open]') && location.pathname === '/away'`, "Back never opened dialog")
+	chromedptest.MustDo(t, ctx, leaveDialogClick("accept-danger"))
+	mustPoll(t, ctx, `location.pathname === '/'`, "Discard after pushBack did not navigate to /")
+}
+
 func carryServer(t *testing.T, page, back string) *behaviorServer {
 	return startBehaviorServer(t, page, func(mux *http.ServeMux) {
 		mux.HandleFunc("/save", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, back, http.StatusSeeOther) })

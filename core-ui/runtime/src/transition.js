@@ -115,27 +115,35 @@
   // click during the animation reaches no element. Capture-phase,
   let _held = [], _press;
   const _at = (e) => document.elementFromPoint(e.clientX, e.clientY);
+  const _hit = (c, press) => {
+    let el = _at(c);
+    const from = press && _at(press);
+    while (from && el && !el.contains(from)) el = el.parentElement;
+    return el && el !== document.documentElement ? el : null;
+  };
   const _deliverHeld = () => {
     for (const [c, press] of _held.splice(0)) {
-      let el = _at(c);
-      const from = press && _at(press);
-      while (from && el && !el.contains(from)) el = el.parentElement;
-      if (!el || el === document.documentElement) continue;
+      const el = _hit(c, press);
+      if (!el) continue;
       // A dispatched MouseEvent carries the real click's modality
       // (detail 1, the pointer shape) and its coordinates; el.click()
       el.dispatchEvent(new MouseEvent('click', {
         bubbles: true, cancelable: true,
         detail: c.detail || 1, clientX: c.clientX, clientY: c.clientY,
+        ctrlKey: c.ctrlKey, metaKey: c.metaKey, shiftKey: c.shiftKey, altKey: c.altKey,
+        button: c.button, buttons: c.buttons,
       }));
     }
   };
   document.addEventListener('pointerdown', (e) => { _press = document.activeViewTransition && e; }, true);
+  document.addEventListener('pointercancel', () => { _press = null; }, true);
   document.addEventListener('click', (e) => {
-    const vt = document.activeViewTransition;
-    if ((vt || _press) && e.target === document.documentElement) {
+    const vt = document.activeViewTransition, press = _press;
+    _press = null;
+    if ((vt || press) && e.target === document.documentElement && (vt || _hit(e, press))) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      _held.push([e, _press]);
+      _held.push([e, press]);
       if (vt) {
         vt.skipTransition();
         vt.finished.finally(_deliverHeld);
