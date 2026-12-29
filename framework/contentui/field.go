@@ -89,7 +89,8 @@ type App interface {
 //   - {"format": "<name>", "value": …} in the editor's format, one of
 //     Formats, "markdown", "html" or "content";
 //   - the stored form itself, {"version": 1, "blocks": […]}, as JSON or as
-//     its text, or in Go a content.Document.
+//     its text, or in Go a content.Document. Text that is JSON with a whole
+//     number as version and a list as blocks is always read as this form.
 //
 // What does not read, or holds something f.Set does not allow, is refused
 // with the reason on the field. An empty document is stored as null, which
@@ -184,9 +185,7 @@ func (f Field) readText(s string) (content.Document, error) {
 		Blocks  *[]json.RawMessage `json:"blocks"`
 	}
 	if json.Unmarshal([]byte(s), &stored) == nil && stored.Version != nil && stored.Blocks != nil {
-		if d, err := content.Parse([]byte(s)); err == nil {
-			return d, nil
-		}
+		return content.Parse([]byte(s))
 	}
 	return f.Editor.Format.Decode([]byte(s))
 }

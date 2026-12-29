@@ -140,6 +140,8 @@ func TestAWriteIsRefusedWithTheReasonOnTheField(t *testing.T) {
 		"an editor's bare JSON":     {json.RawMessage(`{"type":"doc","content":[]}`), "unknown field"},
 		"a number":                  {4, "mainText"},
 		"a newer version":           {json.RawMessage(`{"version":9,"blocks":[]}`), "version"},
+		"a newer version as text":   {`{"version":9,"blocks":[]}`, "version"},
+		"a broken one as text":      {`{"version":1,"blocks":[{"text":[]}]}`, "a block name is"},
 		"nothing":                   {"  ", "is required"},
 		"only empty paragraphs":     {json.RawMessage(`{"blocks":[{"type":"paragraph"}]}`), "is required"},
 	} {
