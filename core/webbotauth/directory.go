@@ -283,11 +283,14 @@ func (d *directoryResolver) resolve(ctx context.Context, ref *agentRef) (*jwkSet
 }
 
 // refresh refetches a lapsed entry. A refetch that ran and failed keeps
-// serving the held keys.
+// serving the held keys, unless the host resolved to an internal target.
 func (d *directoryResolver) refresh(ctx context.Context, ref *agentRef, e *cacheEntry) (*jwkSet, error) {
 	set, err := d.fetchCoalesced(ctx, ref)
 	if err == nil {
 		return set, nil
+	}
+	if errors.Is(err, netguard.ErrInternalTarget) {
+		return nil, err
 	}
 	if errors.Is(err, ErrResolverBusy) || contextEnded(ctx) {
 		return d.heldIfChecked(ref, err)
@@ -407,15 +410,21 @@ func (d *directoryResolver) leadFetch(ctx context.Context, ref *agentRef, call *
 	case call.err == nil:
 		d.neg.delete(ref.identifier)
 		d.pos.put(ref.identifier, &cacheEntry{keys: call.set.keys, expiresAt: d.now().Add(call.set.ttl)})
+	case errors.Is(call.err, netguard.ErrInternalTarget):
+		d.pos.delete(ref.identifier)
+		d.neg.put(ref.identifier, &negativeEntry{
+			reason:    call.err.Error(),
+			internal:  true,
+			expiresAt: d.now().Add(d.negativeTTL),
+		})
 	case held && errors.Is(call.err, ErrResolverBusy):
 		// Never tried: the held keys stay, and the next request tries again.
-	case held && !contextEnded(ctx):
+	case held && !call.abandoned:
 		e := v.(*cacheEntry)
 		d.pos.put(ref.identifier, &cacheEntry{keys: e.keys, expiresAt: e.expiresAt, retryAt: d.now().Add(d.negativeTTL)})
 	case !held && !ended && !errors.Is(call.err, ErrResolverBusy):
 		d.neg.put(ref.identifier, &negativeEntry{
 			reason:    call.err.Error(),
-			internal:  errors.Is(call.err, netguard.ErrInternalTarget),
 			expiresAt: d.now().Add(d.negativeTTL),
 		})
 	}
