@@ -1,11 +1,15 @@
 package main
 
 {{if .Fullstack}}import (
+	"database/sql"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/framework"
+	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 ){{else}}import "testing"{{end}}
 
 func TestPortOverride(t *testing.T) {
@@ -19,6 +23,17 @@ func TestPortOverride(t *testing.T) {
 	}
 }
 {{if .Fullstack}}
+func TestPostsRequireSignIn(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	client := framework.TestHarness(t, newAPI(db))
+	client.Get("/api/posts").AssertStatus(t, http.StatusUnauthorized)
+	client.Post("/api/posts", map[string]string{"title": "Draft"}).AssertStatus(t, http.StatusUnauthorized)
+}
+
 func TestDatabaseURL(t *testing.T) {
 	t.Setenv("DATABASE_URL", "configured")
 	if got, err := databaseURL(); err != nil || got != "configured" {

@@ -1126,6 +1126,32 @@ func TestPermissionOnlyPackageRequiresCoverage(t *testing.T) {
 	assertHas(t, ds, contracts.RulePermissionNotExercised)
 }
 
+func TestNativeDesktopEntryPoint(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, src string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("window.go", `package main
+import desktop "github.com/DonaldMurillo/gofastr/battery/desktop/native"
+func openWindow(){ desktop.New() }
+func start(){ openWindow() }`)
+	for entry, want := range map[string]bool{"start()": false, "": true} {
+		write("main.go", `package main
+import "github.com/DonaldMurillo/gofastr/framework/uihost"
+func main(){ uihost.New(nil); `+entry+` }`)
+		p, err := contracts.NewPass(dir, contracts.DefaultConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := analyzers.HasScreens(p); got != want {
+			t.Errorf("main entry %q, HasScreens=%v", entry, got)
+		}
+	}
+}
+
 func TestVitalsThresholdsAndExactDeferral(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main"), 0600); err != nil {
@@ -1170,8 +1196,15 @@ func TestVitalsThresholdsAndExactDeferral(t *testing.T) {
 		t.Fatalf("missing measurements passed: %+v", r)
 	}
 	p.RequireSEO = true
-	if r := run(1, good); r.Passed() || r.PendingDeferrals() != 1 || len(r.Errors) == 0 {
-		t.Fatalf("pre-vitals evidence passed: %+v", r)
+	checkOutdatedAudit(t, run, good)
+}
+
+func checkOutdatedAudit(t *testing.T, run func(int, ...contracts.SEOPage) *contracts.Report, page contracts.SEOPage) {
+	t.Helper()
+	for _, old := range []int{1, 2} {
+		if r := run(old, page); r.Passed() || r.PendingDeferrals() != 1 || len(r.Errors) == 0 {
+			t.Fatalf("v%d evidence passed: %+v", old, r)
+		}
 	}
 }
 

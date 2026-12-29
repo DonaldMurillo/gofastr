@@ -16,7 +16,7 @@ import (
 // missing or deliberately excludes them. Never use the caller's session.
 func (ds *UIHost) handleAuditPages(w http.ResponseWriter, r *http.Request) {
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if !dev.Enabled() || !net.ParseIP(host).IsLoopback() {
+	if !dev.Enabled() || !net.ParseIP(host).IsLoopback() || forwardedAuditRequest(r) {
 		http.NotFound(w, r)
 		return
 	}
@@ -47,6 +47,15 @@ func (ds *UIHost) handleAuditPages(w http.ResponseWriter, r *http.Request) {
 		Unexpanded int      `json:"unexpanded"`
 		BasePath   string   `json:"basePath,omitempty"`
 	}{pages, unexpanded, basePath})
+}
+
+func forwardedAuditRequest(r *http.Request) bool {
+	for _, key := range []string{"Forwarded", "X-Forwarded-For", "X-Real-IP", "X-Forwarded-Host", "X-Forwarded-Proto"} {
+		if len(r.Header.Values(key)) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (ds *UIHost) auditPaths(pattern string) ([]string, bool) {

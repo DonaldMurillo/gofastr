@@ -114,6 +114,27 @@ func browserPass(t *testing.T) *contracts.Pass {
 	return p
 }
 
+func TestSEOAssetFingerprint(t *testing.T) {
+	pass := browserPass(t)
+	for _, file := range []string{"index.html", "robots.txt", "sitemap.xml"} {
+		path := filepath.Join(pass.Root, file)
+		source := func(content string) string {
+			t.Helper()
+			if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+				t.Fatal(err)
+			}
+			p, err := contracts.NewPass(pass.Root, contracts.DefaultConfig())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return p.SEOSource()
+		}
+		if source("first") == source("other") {
+			t.Errorf("same-length edit of %s kept stale evidence", file)
+		}
+	}
+}
+
 func TestVerifyMountedExample(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires Chrome")
@@ -139,7 +160,7 @@ func TestVerifyMountedExample(t *testing.T) {
 	defer srv.Close()
 	pass := browserPass(t)
 	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", pass.Root)
-	audit, err := Verify(pass, srv.URL)
+	audit, err := Audit(pass, srv.URL, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,6 +171,9 @@ func TestVerifyMountedExample(t *testing.T) {
 		if !ok {
 			t.Errorf("failed %s", id)
 		}
+	}
+	if _, err := Audit(pass, srv.URL, nil); err != nil {
+		t.Fatal(err)
 	}
 	report, err := contracts.Run(pass, contracts.RunOptions{Analyzers: []string{"accessibility"}})
 	if err != nil || report.Only(contracts.RuleAxeViolation).Passed() {
@@ -173,7 +197,7 @@ func TestBrowserVitals(t *testing.T) {
 		fmt.Fprint(w, `<!doctype html><html><head><title>Demo</title>
 <meta name="robots" content="noindex">
 <style>body{margin:0} main{height:45vh;background:navy;color:white}</style></head>
-<body><main><button>Example</button></main>
+<body><main><h1>Demo</h1><p>Try a keyboard interaction.</p><button>Example</button></main>
 <script>
 requestAnimationFrame(()=>requestAnimationFrame(()=>{
   document.querySelector('main').style.marginTop='40vh';
@@ -249,7 +273,7 @@ func browserFixture(fixed *atomic.Bool) http.Handler {
 		} else if p != "/articles/a" || fixed.Load() {
 			fmt.Fprint(w, `<meta name="description" content="Details">`)
 		}
-		fmt.Fprint(w, `</head><body><a href="/linked">Details</a><a href="/private">Dashboard</a><a href="https://external.invalid">Away</a></body></html>`)
+		fmt.Fprint(w, `</head><body><main><h1>Welcome</h1><a href="/linked">Details</a><a href="/private">Dashboard</a><a href="https://external.invalid">Away</a></main></body></html>`)
 	})
 	return mux
 }

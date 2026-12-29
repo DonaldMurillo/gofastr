@@ -695,6 +695,10 @@ func TestOnlyFilesTreatsNilAsNoRestriction(t *testing.T) {
 	if len(r.OnlyFiles(nil).Diagnostics) != 2 || len(r.OnlyFiles(map[string]bool{}).Diagnostics) != 0 {
 		t.Fatal("nil vs empty file set mismatch")
 	}
+	r.Deferred = []DeferredRequirement{{Status: "pending"}}
+	if got := r.OnlyFiles(nil); len(got.Deferred) != 1 || &got.Deferred[0] == &r.Deferred[0] {
+		t.Fatal("file filtering must preserve an independent production checklist")
+	}
 	got := r.OnlyFiles(map[string]bool{"a.go": true})
 	if len(got.Diagnostics) != 1 || got.Diagnostics[0].File != "a.go" || got.Counts.Errors != 1 || len(r.Diagnostics) != 2 {
 		t.Errorf("OnlyFiles mismatch: %+v", got)

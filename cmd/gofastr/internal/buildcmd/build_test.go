@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/appgen"
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/wasmcmd"
 	"github.com/DonaldMurillo/gofastr/codegen"
@@ -92,7 +93,7 @@ endpoints:
 	if _, err := os.Stat(appgen.AppEndpointsPath); !os.IsNotExist(err) {
 		t.Errorf("endpoints were generated before refusal: stat error = %v", err)
 	}
-	for _, want := range []string{"GOFASTR_CODEGEN_ALLOW_COMMANDS=1", "gofastr generate --config " + shellWord(configPath) + " and then gofastr build --no-generate", "report: ./tools/report-generator"} {
+	for _, want := range []string{"GOFASTR_CODEGEN_ALLOW_COMMANDS=1", "gofastr generate --config " + cli.ShellWord(configPath) + " and then gofastr build --no-generate", "report: ./tools/report-generator"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the refusal lacks %q:\n%s", want, out)
 		}
@@ -128,6 +129,8 @@ func TestBuildExtRefusalQuotesPath(t *testing.T) {
 // (GOFASTR1002, a `:id` route pattern).
 func writeContractFixture(t *testing.T) string {
 	t.Helper()
+	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
+	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "")
 	dir := t.TempDir()
 	files := map[string]string{
 		"go.mod": "module example.com/app\n\ngo 1.26\n",
@@ -979,6 +982,25 @@ func wire() { app.NewScreen("/pricing",nil) }`,
 	save()
 	if checkBuildContracts(dir, cfg, true) {
 		t.Fatal("unverified entry bypassed the gate")
+	}
+}
+
+func TestBuildCommandBlocksDeferredWork(t *testing.T) {
+	dir := covT_tinyModule(t)
+	t.Setenv("GOFASTR_SEO_URL", "")
+	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", dir)
+	addFile(t, dir, settings.FileName, `contracts:
+  defer:
+    - rule: seo/missing-canonical
+      route: "/pricing"
+      reason: Domain pending
+`)
+	code, out := runBuild(t, "--no-contracts", "-o=server")
+	if code != 1 || !strings.Contains(out, "Domain pending") {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "server")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected binary: %v", err)
 	}
 }
 

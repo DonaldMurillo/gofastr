@@ -43,24 +43,51 @@ func HasScreens(p *contracts.Pass) bool {
 	return false
 }
 
+type startupFunction struct {
+	body    *ast.BlockStmt
+	aliases map[string]string
+}
+
 // A native desktop window uses UIHost internally but has no public browser origin.
 func nativeDesktop(p *contracts.Pass) bool {
+	funcs := map[string]startupFunction{}
 	for _, src := range p.AppFiles() {
 		if filepath.Dir(src.Rel) != "." {
 			continue
 		}
 		f, ok := p.AST(src.Rel)
-		if !ok || !importsAny(f, "battery/desktop/native") {
+		if !ok || f.Name.Name != "main" {
 			continue
 		}
+		aliases := importAliases(f)
 		for _, decl := range f.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if ok && fn.Name.Name == "main" && callsNew(fn, importAliases(f), "battery/desktop/native") {
-				return true
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Body != nil {
+				funcs[fn.Name.Name] = startupFunction{fn.Body, aliases}
 			}
 		}
 	}
-	return false
+	return startsNative(funcs, "main")
+}
+
+func startsNative(funcs map[string]startupFunction, name string) bool {
+	fn, ok := funcs[name]
+	if !ok {
+		return false
+	}
+	delete(funcs, name)
+	if callsNew(fn.body, fn.aliases, "battery/desktop/native") {
+		return true
+	}
+	found := false
+	ast.Inspect(fn.body, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok && !found {
+			if id, ok := call.Fun.(*ast.Ident); ok {
+				found = startsNative(funcs, id.Name)
+			}
+		}
+		return !found
+	})
+	return found
 }
 
 func hostsPages(root string, f *ast.File) bool {
@@ -102,6 +129,9 @@ func runSEO(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 	}
 	if audit.Version == 1 {
 		return missingSEO(p, "browser audit predates Core Web Vitals checks")
+	}
+	if audit.Version == 2 {
+		return missingSEO(p, "browser audit lacks proof of accessibility scans")
 	}
 	if audit.Version != contracts.SEOAuditVersion || audit.Source == "" || audit.Pages == nil {
 		return nil, fmt.Errorf("invalid %s, rerun gofastr verify", contracts.SEOFile)

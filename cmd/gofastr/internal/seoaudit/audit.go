@@ -15,13 +15,17 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
 	"github.com/DonaldMurillo/gofastr/internal/atomicfile"
+	"github.com/DonaldMurillo/gofastr/internal/coverageroot"
 )
+
+// Origin returns the optional running app URL shared by audit, build and verify.
+func Origin() string { return os.Getenv("GOFASTR_SEO_URL") }
 
 // Refresh runs against an explicitly supplied, running app. Building a
 // package must not start its main function or run its database migrations.
 func Refresh(pass *contracts.Pass) error {
-	if base := os.Getenv("GOFASTR_SEO_URL"); base != "" {
-		_, err := Verify(pass, base)
+	if base := Origin(); base != "" {
+		_, err := Audit(pass, base, nil)
 		return err
 	}
 	return nil
@@ -36,21 +40,11 @@ type inventory struct {
 // Audit replaces the previous result. Invalidate it before navigation so
 // an interrupted Chrome session cannot leave a prior green run in effect.
 func Audit(pass *contracts.Pass, base string, extra []string) (*contracts.SEOAudit, error) {
-	return audit(pass, base, extra, false)
-}
-
-// Verify shares the signed-out page visit with axe after the timing probe.
-func Verify(pass *contracts.Pass, base string) (*contracts.SEOAudit, error) {
-	return audit(pass, base, nil, true)
-}
-
-func audit(pass *contracts.Pass, base string, extra []string, axe bool) (*contracts.SEOAudit, error) {
 	s, err := newSite(base)
 	if err != nil {
 		return nil, err
 	}
-	s.axe = axe
-	s.coverageDir = os.Getenv("GOFASTR_AXE_COVERAGE_DIR")
+	s.coverageDir = coverageroot.Override(coverageroot.AxeDirEnv)
 	if s.coverageDir == "" {
 		s.coverageDir = pass.Root
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	coreyaml "github.com/DonaldMurillo/gofastr/core/yaml"
 	"github.com/DonaldMurillo/gofastr/framework/axecov"
+	"github.com/DonaldMurillo/gofastr/internal/coverageroot"
 )
 
 // Deferral records one explicit production requirement. Selector and Target
@@ -126,7 +127,7 @@ func (r *Report) evaluateDeferrals(p *Pass, active func(Rule) bool, raw []Diagno
 
 func (r *Report) readAxe(root string) *axecov.Manifest {
 	var axe *axecov.Manifest
-	dir := os.Getenv("GOFASTR_AXE_COVERAGE_DIR")
+	dir := coverageroot.Override(coverageroot.AxeDirEnv)
 	if dir == "" {
 		dir = root
 	}

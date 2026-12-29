@@ -393,7 +393,7 @@ func checkBuildContracts(root string, cfg *contracts.Config, onlyDeferred bool) 
 		return false
 	}
 	if onlyDeferred {
-		fmt.Print(report.FormatDeferred())
+		cli.Print(report.FormatDeferred())
 		for _, msg := range report.Errors {
 			cli.Fail("%s", msg)
 		}
@@ -419,17 +419,5 @@ func buildCommandExtRefusal(d codegen.Discovery) string {
 	return fmt.Sprintf("%s: %s\n"+
 		"Set GOFASTR_CODEGEN_ALLOW_COMMANDS=1 to allow commands from a discovered config, "+
 		"or run gofastr generate --config %s and then gofastr build --no-generate",
-		codegen.ErrCommandExtensionNotAllowed, d.CommandExtensionDetails(), shellWord(d.Path))
-}
-
-func shellWord(s string) string {
-	plain := s != ""
-	for i := 0; i < len(s) && plain; i++ {
-		c := s[i]
-		plain = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("_-./:@%+=,", c) >= 0
-	}
-	if plain {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+		codegen.ErrCommandExtensionNotAllowed, d.CommandExtensionDetails(), cli.ShellWord(d.Path))
 }

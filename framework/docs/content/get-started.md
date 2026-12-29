@@ -2,7 +2,7 @@
 
 You'll create a GoFastr application, change its home screen, add a second page and give both pages a shared layout.
 
-You'll need Go 1.27.5 or newer and Git.
+You'll need Go 1.27.5 or newer, Git and a browser for verification. Install Chrome, Chromium or Edge. If GoFastr can't find it, set `GOFASTR_BROWSER_PATH` to the browser executable.
 
 ## Install GoFastr
 

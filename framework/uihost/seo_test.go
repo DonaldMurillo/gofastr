@@ -1775,8 +1775,11 @@ func TestAuditPagesAnonymousDevInventory(t *testing.T) {
 	}}, nil)
 	a.RegisterScreen(app.NewScreen("/private", &plainComp{}).WithPolicy(app.PolicyFunc(func(context.Context) app.Decision { return decide.Block(403) })), nil)
 	ds := New(a)
-	request := func(addr string) *httptest.ResponseRecorder {
+	request := func(addr string, forwarded ...string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", "/__gofastr/audit/pages", nil)
+		for _, key := range forwarded {
+			r.Header.Set(key, "192.0.2.5")
+		}
 		r.RemoteAddr = addr
 		w := httptest.NewRecorder()
 		ds.ServeHTTP(w, r)
@@ -1789,6 +1792,11 @@ func TestAuditPagesAnonymousDevInventory(t *testing.T) {
 	for _, p := range []string{"/unlinked", "/p/alpha", "/p/beta"} {
 		if !strings.Contains(w.Body.String(), p) {
 			t.Errorf("missing %s in %s", p, w.Body.String())
+		}
+	}
+	for _, key := range []string{"Forwarded", "X-Forwarded-For", "X-Real-IP"} {
+		if request("127.0.0.1:5555", key).Code != 404 {
+			t.Errorf("accepted proxy with %s", key)
 		}
 	}
 	if request("192.0.2.2:8888").Code != 404 {
@@ -1811,6 +1819,13 @@ func TestSitemapAutoCanonical(t *testing.T) {
 		seoCanon
 	}{seoCanon: "https://example.com/canonical-path"}, nil)
 	a.Register("/login", &plainComp{}, nil)
+	for _, base := range []string{"https://example.com", "https://example.com/docs/"} {
+		mounted := New(a, WithSitemap(SitemapConfig{BaseURL: base, AutoCanonical: true}))
+		head := mounted.screenHeadHTML(WithStaticBasePath(context.Background(), "/docs"), "/help/alpha", nil)
+		if !strings.Contains(head, `href="https://example.com/docs/help/alpha"`) {
+			t.Errorf("static mount %s: %s", base, head)
+		}
+	}
 	host := New(a, WithSitemap(SitemapConfig{BaseURL: "https://example.com/docs/", AutoCanonical: true, ExcludePaths: []string{"/login"}}))
 	for path, want := range map[string]string{"/": "https://example.com/docs/", "/help/alpha": "https://example.com/docs/help/alpha", "/about": "https://example.com/canonical-path", "/login": ""} {
 		head := host.screenHeadHTML(context.Background(), path, nil)

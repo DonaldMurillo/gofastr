@@ -168,14 +168,12 @@ func (s *site) checkDocument(page *contracts.SEOPage, doc document, headers netw
 
 func (s *site) scanAxe(ctx context.Context, page *contracts.SEOPage) error {
 	path := page.Path
-	if s.axe {
-		violations, err := axetest.ScanSchemes(ctx, axetest.Schemes, nil, axetest.WithCoverageDir(s.coverageDir))
-		if err != nil {
-			return fmt.Errorf("accessibility on %s: %w", path, err)
-		}
-		for _, v := range violations {
-			page.Axe = append(page.Axe, fmt.Sprintf("%s (%s): %s", v.ID, v.Scheme, v.Help))
-		}
+	violations, err := axetest.ScanSchemes(ctx, axetest.Schemes, nil, axetest.WithCoverageDir(s.coverageDir))
+	if err != nil {
+		return fmt.Errorf("accessibility on %s: %w", path, err)
+	}
+	for _, v := range violations {
+		page.Axe = append(page.Axe, fmt.Sprintf("%s (%s): %s", v.ID, v.Scheme, v.Help))
 	}
 	return nil
 }
