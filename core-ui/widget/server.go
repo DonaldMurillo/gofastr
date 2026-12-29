@@ -365,11 +365,16 @@ func serveWidgetList(w http.ResponseWriter, r *http.Request) {
 	} else {
 		defs = allWidgets()
 	}
+	defs = slices.DeleteFunc(defs, func(d *Definition) bool { return !d.OfferedTo(r) })
+	w.Header().Set("Content-Type", "application/json")
+	if err := writeCatalog(w, defs); err != nil {
+		slog.DebugContext(r.Context(), "widget catalog write failed", "err", err)
+	}
+}
+
+func writeCatalog(w io.Writer, defs []*Definition) error {
 	out := make([]catalogEntry, 0, len(defs))
 	for _, d := range defs {
-		if !d.OfferedTo(r) {
-			continue
-		}
 		cfg := catalogConfig{
 			Name:           d.Name,
 			Position:       d.Position,
@@ -388,12 +393,23 @@ func serveWidgetList(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, catalogEntry{Cfg: cfg, Hidden: d.Hidden})
 	}
-	w.Header().Set("Content-Type", "application/json")
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(out); err != nil {
-		slog.DebugContext(r.Context(), "widget catalog write failed", "err", err)
+	return enc.Encode(out)
+}
+
+// GlobalCatalog returns what /__gofastr/widgets answers on every page to everyone, or false when
+// [AllGlobal] is false and the answer depends on the page or on who asks.
+func GlobalCatalog() (string, bool) {
+	defs := allWidgets()
+	if !allGlobal(defs) {
+		return "", false
 	}
+	var b strings.Builder
+	if err := writeCatalog(&b, defs); err != nil {
+		return "", false
+	}
+	return strings.TrimSpace(b.String()), true
 }
 
 func chromePathFor(d *Definition) string {

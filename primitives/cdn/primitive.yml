@@ -16,8 +16,18 @@ invariants:
     rule: The API token goes to the vendor's host only. No redirect is followed, no error text holds the token, and an empty credential panics when the CDN is built.
     enforced_by:
       - test: battery/cdn.TestPurgeFollowsNoRedirect
+      - test: battery/cdn.TestWithHTTPClientKeepsTheClientAsItWas
       - test: battery/cdn.TestRefusedPurgeIsAnError
       - test: battery/cdn.TestMissingCredentialPanics
+  - id: fastly-names-every-purge
+    rule: A Fastly 200 that does not hold a purge id for every tag that was sent is a refusal.
+    enforced_by:
+      - test: battery/cdn.TestRefusedPurgeIsAnError
+  - id: given-client-is-copied
+    rule: WithHTTPClient leaves the client it is given as it was, and purges through a copy that follows no redirect and always has a timeout.
+    enforced_by:
+      - test: battery/cdn.TestPurgeFollowsNoRedirect
+      - test: battery/cdn.TestWithHTTPClientKeepsTheClientAsItWas
   - id: tag-header-and-purge-agree
     rule: The header that tags a page and the purge call spell a tag the same way, each in the vendor's own separator.
     enforced_by:

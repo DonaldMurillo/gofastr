@@ -217,7 +217,7 @@ transaction has already committed.
 | Operation | Hooks behavior |
 |---|---|
 | `_batch` requests | One transaction; per-item `Before*`/`After*` fire in order; any error rolls back the entire batch; events publish after commit. |
-| `TypedQuery.UpdateAll` / `DeleteAll` | Skips `Before*`/`After*` hooks and lifecycle events (bulk SQL), joins the ambient transaction, and enforces tenant and owner scoping (failing closed when `ctx` has no owner on an `OwnerField` entity unless wrapped with `owner.AllowCrossOwner(ctx)`). |
+| `TypedQuery.UpdateAll` / `DeleteAll` | Skips `Before*`/`After*` hooks and lifecycle events (bulk SQL), joins the ambient transaction, and enforces tenant and owner scoping (failing closed when `ctx` has no owner on an `OwnerField` entity unless wrapped with `owner.AllowCrossOwner(ctx)`). `UpdateAll` does run the converters below. Pages on live data refresh and shared pages are dropped. |
 | `UpsertOne` | **Refuses entities with any `BeforeUpdate` hook** (prevents TOCTOU—use `CreateOne` or `UpdateOne`). Without `BeforeUpdate`: `BeforeCreate` prepares the body; inserts run `AfterCreate`, conflict updates run `AfterUpdate`, no-op conflicts run no after-hooks. |
 | `CrudHandler.Copy()`: `Get`, `Put`, `Delete` | Skips hooks, validation, permissions, scopes and lifecycle events, and keeps the ids and timestamps it is given. For a second copy of rows that were accepted elsewhere, as [`battery/localfirst`](local-first.md) keeps. Pages on live data still refresh. |
 | `?include=` children | Runs the child entity's `BeforeList`/`AfterList` (and `BeforeGet`/`AfterGet` for to-one relations). |
@@ -229,6 +229,24 @@ transaction has already committed.
 name. For example, with default casing, `total_cents` and `totalCents`
 select the same field. With read hooks enabled, aggregating a masked field
 or a collection with an `AfterList` hook returns `crud.ErrAggregateMasked`.
+
+## Converters
+
+A converter turns a value of the written body into what its column stores, as
+`contentui.Field` does. Register it with `RegisterConverter` in place of a
+`BeforeCreate` and a `BeforeUpdate` hook. It runs as both, and `UpdateAll`, which
+runs no other hook, runs it too. It gets the body alone, so it must not depend on
+the row or on which operation is running.
+
+```go
+app.HookRegistry("posts").RegisterConverter(func(ctx context.Context, data any) error {
+	body, _ := data.(map[string]any)
+	if s, ok := body["slug"].(string); ok {
+		body["slug"] = strings.ToLower(s)
+	}
+	return nil
+})
+```
 
 ## Typed hooks
 

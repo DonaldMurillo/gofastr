@@ -34,15 +34,25 @@ const (
 )
 
 type sharedPages struct {
-	store sharedStore
-	bus   bustBus
-	cdn   *cdnPurger
-	edge  time.Duration
-	// names is every entity and tag a shared screen lists, fixed at Mount.
-	names    map[string]bool
+	store  sharedStore
+	bus    bustBus
+	cdn    *cdnPurger
+	edge   time.Duration
+	lists  atomic.Pointer[sharedLists]
+	warned sync.Map
+	adds   []func(context.Context) context.Context
+}
+
+type sharedLists struct {
+	names    map[string]bool // every entity and tag
 	entities []string
-	warned   sync.Map
-	adds     []func(context.Context) context.Context
+}
+
+func (p *sharedPages) listed() *sharedLists {
+	if l := p.lists.Load(); l != nil {
+		return l
+	}
+	return &sharedLists{}
 }
 
 func (p *sharedPages) warnOnce(key, msg string, args ...any) {
@@ -51,19 +61,25 @@ func (p *sharedPages) warnOnce(key, msg string, args ...any) {
 	}
 }
 
-func (ds *UIHost) collectShared() {
+func (ds *UIHost) collectShared() *sharedLists {
 	ds.App.Router.ValidateShared()
-	names, entities := map[string]bool{}, []string(nil)
+	l := &sharedLists{names: map[string]bool{}}
 	for _, p := range ds.sharedDecls() {
 		for _, name := range p.Names() {
-			names[name] = true
+			l.names[name] = true
 		}
-		entities = append(entities, p.Entities...)
+		l.entities = append(l.entities, p.Entities...)
 	}
-	slices.Sort(entities)
-	ds.shared.names, ds.shared.entities = names, slices.Compact(entities)
-	if ds.shared.cdn != nil && len(ds.sharedDecls()) == 0 {
-		slog.Default().Warn("uihost: WithPageCDN does nothing: no screen is app.Shared")
+	slices.Sort(l.entities)
+	l.entities = slices.Compact(l.entities)
+	ds.shared.lists.Store(l)
+	return l
+}
+
+func (ds *UIHost) readyShared() {
+	ds.collectShared()
+	if err := ds.joinPageBusts(); err != nil {
+		panic(err.Error())
 	}
 }
 
@@ -84,8 +100,8 @@ func (ds *UIHost) AddSharedContext(add func(context.Context) context.Context) {
 	ds.shared.adds = append(ds.shared.adds, add)
 }
 
-// SharedEntities returns the entities the host's shared screens list, sorted.
-func (ds *UIHost) SharedEntities() []string { return slices.Clone(ds.shared.entities) }
+// SharedEntities returns the entities the shared screens registered so far list, sorted.
+func (ds *UIHost) SharedEntities() []string { return slices.Clone(ds.collectShared().entities) }
 
 // sharedScreen returns the shared screen r's page shows, false when r is answered per visitor.
 func (ds *UIHost) sharedScreen(r *http.Request, path string) (*app.Screen, bool) {
@@ -239,7 +255,7 @@ func (ds *UIHost) renderShared(outer http.Header, r *http.Request, scr *app.Scre
 	res, err := ds.App.RenderPageResult(ctx, path)
 	var unlisted string
 	e.tags, unlisted = sharedTags(scr.Shared, tagged())
-	switch {
+	switch { // each entry that only says why is dropped by the tags so far
 	case errors.Is(err, app.ErrNotFound):
 		e.why = whyNotOK
 		return e
@@ -261,6 +277,7 @@ func (ds *UIHost) renderShared(outer http.Header, r *http.Request, scr *app.Scre
 	if failed.Load() {
 		return nil
 	}
+	e.tags, unlisted = sharedTags(scr.Shared, tagged()) // again: the head may read more records
 	if e.why = perVisitor(rec.buf.String(), unlisted, declaredTopics(ctx, res.Component)); e.why != "" {
 		ds.shared.warnOnce("page "+scr.Path, "uihost: a shared screen is rendered for each visitor", "screen", scr.Path, "because", e.why)
 		return e
@@ -296,6 +313,9 @@ func perVisitor(html, unlisted string, topics []string) string {
 	return ""
 }
 
+// maxPageTags is how many tags one copy is kept under before any write to its names drops it.
+const maxPageTags = 1000
+
 // sharedTags is what drops a copy: each name p lists, or for a name whose records the render
 // tagged, those records and the tag every record page of the name has.
 func sharedTags(p *app.SharedPage, tagged []string) (tags []string, unlisted string) {
@@ -319,6 +339,9 @@ func sharedTags(p *app.SharedPage, tagged []string) (tags []string, unlisted str
 			continue
 		}
 		tags = append(append(tags, name+":"), records[name]...)
+	}
+	if len(tags) > maxPageTags {
+		return names, ""
 	}
 	return tags, ""
 }

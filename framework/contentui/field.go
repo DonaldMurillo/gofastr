@@ -128,9 +128,7 @@ func (f Field) Attach(app App, entity, field string) {
 		body[field] = raw
 		return nil
 	}
-	hooks := app.HookRegistry(entity)
-	hooks.RegisterHook(hook.BeforeCreate, convert)
-	hooks.RegisterHook(hook.BeforeUpdate, convert)
+	app.HookRegistry(entity).RegisterConverter(convert)
 }
 
 // CRUD applies an omitted default after BeforeCreate, including on batch inserts.
