@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=88905f18f385bafd
+//gofastr:generated generator=app kind=scaffold version=dev sum=f0f905439e4f1486
 
 package entities
 
@@ -70,21 +70,13 @@ type ReviewsRepo struct {
 }
 
 // NewReviewsRepo wires a typed repo against the App's "reviews" entity. Panics if the
-// entity hasn't been registered yet.
+// entity hasn't been registered yet. Its writes are the app's own: they reach
+// live pages, shared pages, the outbox and nested entities' hooks.
 func NewReviewsRepo(app *framework.App) *ReviewsRepo {
-	entity, err := app.Registry.Get("reviews")
+	h, err := app.CrudHandler("reviews")
 	if err != nil {
 		panic("entities: reviews not registered: " + err.Error())
 	}
-	// WithJSONCase, not a field assignment: the wire-key snapshot is
-	// keyed under the case (crud's fieldcache rebuilds when they differ,
-	// but the chain is the spelling framework/app.go's wireCrudHandler
-	// fixed, and the one a generated repo should read the same way).
-	h := framework.NewCrudHandler(entity, app.DB).WithJSONCase(app.JSONCasing())
-	h.Hooks = app.HookRegistry("reviews")
-	h.Storage = app.Storage
-	h.Events = app.Events()
-	h.Registry = app.Registry
 	return &ReviewsRepo{handler: h}
 }
 

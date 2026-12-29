@@ -194,19 +194,14 @@ func AvailableOn(path string) []*Definition {
 	return out
 }
 
-// Registered reports whether any widget is mounted.
-func Registered() bool {
-	registryMu.Lock()
-	defer registryMu.Unlock()
-	return len(registry) > 0
-}
-
 // AllGlobal reports whether every registered widget is globally available on
 // every page with no per-request listing or authentication gate. When true,
 // the browser catalog fetched at boot is identical for every route and soft
 // navigations need not re-fetch /__gofastr/widgets.
-func AllGlobal() bool {
-	for _, d := range allWidgets() {
+func AllGlobal() bool { return allGlobal(allWidgets()) }
+
+func allGlobal(defs []*Definition) bool {
+	for _, d := range defs {
 		if len(d.Routes) > 0 || d.ListedFor != nil || d.RequireAuthenticated || d.RequireSession {
 			return false
 		}

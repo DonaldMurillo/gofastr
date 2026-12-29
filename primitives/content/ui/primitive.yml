@@ -11,6 +11,7 @@ invariants:
       - test: framework/contentui.TestEveryEditorIsStoredAlike
       - test: framework/contentui.TestAWriteIsRefusedWithTheReasonOnTheField
       - test: framework/contentui.TestABatchGoesThroughTheSameCheck
+      - test: framework/contentui.TestABulkUpdateGoesThroughTheField
       - test: framework/contentui.TestCheckNamesWhatIsWrong
       - test: framework/contentui.TestGoCodeWritesADocumentOrItsText
       - test: framework/contentui.TestAttachRefusesAFieldItCannotGuard
