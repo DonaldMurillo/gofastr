@@ -336,6 +336,23 @@
     return slot;
   };
 
+  let _visitorLoad;
+  const adoptVisitor = (pdoc) => {
+    if (_visitorLoad) return _visitorLoad;
+    const vs = pdoc?.querySelector('script[data-cui-visitor]');
+    const src = vs?.getAttribute('src');
+    if (!vs || !src || document.querySelector('script[data-cui-visitor]') ||
+        !/^\/__gofastr\/visitor\.js(\?[^"'<>]*)?$/.test(src)) return;
+    return (_visitorLoad = new Promise((done) => {
+      const s = document.createElement('script');
+      s.setAttribute('data-cui-visitor', vs.getAttribute('data-cui-visitor') || '');
+      s.src = _scriptURL(src);
+      s.onload = () => done();
+      s.onerror = () => { s.remove(); _visitorLoad = null; done(); };
+      document.head.appendChild(s);
+    }));
+  };
+
   const shellEl = (d) => (d || document).querySelector('[data-cui-layout-key], [data-cui-screen-group]');
   const swapShell = (newRoot) => {
     const cur = shellEl() || mainEl();
@@ -488,6 +505,8 @@
         if (to) { _pushPub(dest, { replace: true }); currentPath = dest; }
         const t = pdoc.querySelector('title')?.textContent || document.title;
         _G._viewer(fr, pdoc);
+        await adoptVisitor(pdoc);
+        if (!_navLive(myEpoch)) return;
         const nm = pdoc.querySelector('main');
         await _swapCommit(myEpoch, prevPath, dest, () => {
           const sourceRoot = shellEl(pdoc) || nm;
@@ -537,6 +556,8 @@
         body = html;
       } else {
         const pdoc = parseDoc(html);
+        await adoptVisitor(pdoc);
+        if (!_navLive(myEpoch)) return;
         const nm = pdoc.querySelector('main');
         title = pdoc.querySelector('title')?.textContent || document.title;
         body = docCarrier(pdoc) + docSeed(pdoc) + (nm?.innerHTML ?? '');
@@ -724,7 +745,7 @@
     _restoreKeyed,
     _navLive,
     _navCore: {
-      domChainKeys, findSlot, sharedDepth, mainEl, shellEl,
+      domChainKeys, findSlot, sharedDepth, mainEl, shellEl, adoptVisitor,
       swapKeyOf, applyPartialSeed, announceRoute, swapAtSlot, swapShell, finishNav, _navFail,
     },
 
