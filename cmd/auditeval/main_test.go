@@ -187,6 +187,13 @@ func TestLoadGoldReadsEveryNonBlankLine(t *testing.T) {
 	if got, err := loadGold(bad); !errors.As(err, &syn) || got != nil {
 		t.Fatalf("malformed line: want syntax error and no cases, got %v, %v", got, err)
 	}
+	blank := filepath.Join(t.TempDir(), "blank.jsonl")
+	if err := os.WriteFile(blank, []byte("\n  \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := loadGold(blank); err == nil || !strings.Contains(err.Error(), "no benchmark cases") || got != nil {
+		t.Fatalf("file without cases: want a no-cases error and no cases, got %v, %v", got, err)
+	}
 }
 
 func TestExportPromptsWritesOneGoPromptPerCase(t *testing.T) {
@@ -353,6 +360,14 @@ func TestScoringHelpers(t *testing.T) {
 	}
 	if pct(1, 4) != 25 || pct(3, 0) != 0 {
 		t.Errorf("pct(1,4)=%v pct(3,0)=%v, want 25 and 0", pct(1, 4), pct(3, 0))
+	}
+	for name, fn := range map[string]func(){
+		"pipeline": func() { scorePipeline(nil, nil, 0.85) },
+		"raw gguf": func() { scoreRawGGUF(nil, nil) },
+	} {
+		if out := outputtest.Stdout(t, fn); !strings.Contains(out, "total=0 ") || !strings.Contains(out, "0.0%") || strings.Contains(out, "NaN") {
+			t.Errorf("%s summary of no cases = %q, want total=0 and 0.0%%, never NaN", name, out)
+		}
 	}
 	bloat := []uiaudit.AuditFinding{{RuleID: uiaudit.RuleFilterChromeBloat}}
 	if got := findingRules(bloat); len(got) != 1 || got[0] != uiaudit.RuleFilterChromeBloat {
