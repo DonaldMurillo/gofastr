@@ -1493,6 +1493,14 @@ func TestStrictConfigManifestMissingCanBeEnforced(t *testing.T) {
 	wantContains(t, mountPanic(t, ds), "manifest")
 }
 
+func TestStrictAxeCoverageSkippedInVerifyPreview(t *testing.T) {
+	devAxeTempDir(t)
+	t.Setenv("GOFASTR_VERIFY_PREVIEW", "1")
+	ds := strictHost(routeMap{"/": &describedScreen{}})
+	applyOption(ds, WithStrict(StrictConfig{AxeManifestMissing: StrictAbsenceEnforce}))
+	wantMountOK(t, ds)
+}
+
 func TestStrictAxeCoverageSkipsScreenlessApp(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("GOFASTR_DEV", "1")
