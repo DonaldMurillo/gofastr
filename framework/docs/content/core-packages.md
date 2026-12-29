@@ -89,10 +89,10 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 
 ### `core/markdown`
 - **What:** CommonMark-subset renderer with no third-party Markdown library, emitting `render.HTML` with all raw HTML escaped, safe URL filtering (`core-ui/urlsafe`), frontmatter stripping, table `\|` escapes, list items that may start with any block (``- ```go``), link and image titles (`[a](https://x.y "title")`) as an escaped `title` attribute, and `ParseFenceInfo` (`Lang` + `Meta` on `data-meta`, consumed by `ui.Markdown` / `CodeBlock`).
-- **Use:** Direct. Start at `core/markdown/markdown.go` (`Render`).
+- **Use:** Direct. Start at `core/markdown/markdown.go` (`Render`). `Document.DepthExceeded` reports when the renderer fell back to inline text because blocks nested too deeply.
 
 ### `core/content`
-- **What:** The saved form of an article: a versioned `Document` of blocks and marked text that belongs to no editor, its HTML (`Document.HTML`), `PlainText`, `Excerpt` and `Headings`, and a `Format` for each way in and out: `HTML`, `Markdown`, `JSON`, `core/content/prosemirror` (ProseMirror and Tiptap) and `core/content/lexical`. A converter refuses what it has no place for (`ErrUnsupported`) instead of dropping it.
+- **What:** The saved form of an article: a versioned `Document` of blocks and marked text that belongs to no editor, its HTML (`Document.HTML`), `Document.Text`, `Excerpt` and `Headings`, and a `Format` for each way in and out: `HTML`, `Markdown`, `JSON`, `core/content/prosemirror` (ProseMirror and Tiptap) and `core/content/lexical`. A converter refuses what it has no place for (`ErrUnsupported`) instead of dropping it.
 - **Use:** Mostly through `framework/contentui`, which adds your own blocks and the entity field; see [Rich content](content.md). Direct for an import or export script. Start at `core/content/document.go` (`Document`) or `core/content/format.go` (`Format`).
 
 ### `core/static`

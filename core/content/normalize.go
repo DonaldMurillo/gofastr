@@ -36,7 +36,7 @@ func normalizeBlocks(blocks []Block) []Block {
 	var out []Block
 	for _, b := range blocks {
 		n := normalizeBlock(b)
-		if (n.Type == Paragraph || n.Type == Heading) && strings.TrimSpace(n.PlainText()) == "" {
+		if len(b.Blocks) == 0 && (n.Type == Paragraph || n.Type == Heading) && strings.TrimSpace(n.PlainText()) == "" {
 			continue
 		}
 		out = append(out, n)
@@ -189,10 +189,12 @@ func normalizeMarks(marks []Mark) []Mark {
 		return nil
 	}
 	var out []Mark
+	seen := map[string]bool{}
 	for _, m := range marks {
-		if slices.ContainsFunc(out, func(o Mark) bool { return o.Type == m.Type }) {
+		if seen[m.Type] {
 			continue
 		}
+		seen[m.Type] = true
 		out = append(out, Mark{Type: m.Type, Props: normalizeProps(m.Type, m.Props)})
 	}
 	slices.SortStableFunc(out, func(a, b Mark) int {

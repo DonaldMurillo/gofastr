@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"maps"
+	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/content"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -98,10 +99,19 @@ func (w *drawer) component(b *content.Block) render.HTML {
 	if def.Render != nil {
 		return w.own(def, b, w.blocks(b.Blocks))
 	}
-	c := Context{Props: withDefaults(def.Fields, b.Props)}
+	return w.contained("block "+def.Name, func(c Context) (render.HTML, error) {
+		return w.standard(b, c), nil
+	}, Context{Props: withDefaults(def.Fields, b.Props)})
+}
+
+func (w *drawer) standard(b *content.Block, c Context) render.HTML {
 	switch b.Type {
 	case content.Callout:
-		return ui.Callout(ui.CalloutConfig{Variant: ui.StatusVariant(c.String("variant")), Title: c.String("title"), Standing: true}, w.blocks(b.Blocks))
+		body := w.blocks(b.Blocks)
+		if strings.TrimSpace(c.String("title")) == "" && body == "" {
+			return ""
+		}
+		return ui.Callout(ui.CalloutConfig{Variant: ui.StatusVariant(c.String("variant")), Title: c.String("title"), Standing: true}, body)
 	case content.Toggle:
 		if c.String("summary") == "" {
 			return w.blocks(b.Blocks)
@@ -145,7 +155,7 @@ func withDefaults(fields []schema.Field, props map[string]any) map[string]any {
 	return out
 }
 
-// contained runs an app's draw function. A failure costs the page that one
+// contained runs a draw function. A failure costs the page that one
 // block, and reporting it keeps a shared page from being kept without it.
 func (w *drawer) contained(name string, draw func(Context) (render.HTML, error), c Context) (out render.HTML) {
 	defer func() {
