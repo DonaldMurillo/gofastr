@@ -38,6 +38,11 @@ few lines, and link the PR or the docs page for the rest.
   base. See
   [the registry format](primitives/README.md#tests-in-other-languages).
 
+- **`GOFASTR1408`, `1415`, `1416` and `1418` read the column or assignment
+  that follows a SQL comment.** `id TEXT PRIMARY KEY, -- the key` followed
+  by `user_id TEXT` on the next line hid `user_id` from them, and since
+  v0.105.0 a comma inside the comment did too.
+
 - **A password change is refused again when the account's two-factor state
   cannot be read.** In v0.105.0 a failed lookup let the change through. It
   answers 500 again and the password stays as it was.

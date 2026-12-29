@@ -163,8 +163,10 @@ func TestEraseCoverWiderColumns(t *testing.T) {
 		"\tdb.Exec(\"CREATE TABLE IF NOT EXISTS a (id TEXT PRIMARY KEY, uid TEXT)\")\n"+
 		"\tdb.Exec(\"CREATE TABLE IF NOT EXISTS b (id TEXT PRIMARY KEY, member_id TEXT)\")\n"+
 		"\tdb.Exec(\"CREATE TABLE IF NOT EXISTS c (id TEXT PRIMARY KEY, data BLOB)\")\n"+
-		"\tdb.Exec(\"CREATE TABLE IF NOT EXISTS d (id TEXT PRIMARY KEY, content TEXT)\")\n}\n")
-	assertCount(t, ds, contracts.RuleEraseCover, 4)
+		"\tdb.Exec(\"CREATE TABLE IF NOT EXISTS d (id TEXT PRIMARY KEY, content TEXT)\")\n"+
+		"\tdb.Exec(`CREATE TABLE IF NOT EXISTS e (id TEXT PRIMARY KEY, -- the key, as issued\n owner_id TEXT)`)\n"+
+		"\tdb.Exec(`CREATE TABLE IF NOT EXISTS f (id TEXT PRIMARY KEY, /* the key */ owner_id TEXT)`)\n}\n")
+	assertCount(t, ds, contracts.RuleEraseCover, 6)
 }
 
 func TestAlterAddColumnIsSeen(t *testing.T) {
@@ -621,6 +623,9 @@ func TestNullableKeyRuleMatchesSQLite(t *testing.T) {
 		{"apostrophe in a line comment", "CREATE TABLE t (v TEXT, -- the row's note\n w TEXT, id TEXT PRIMARY KEY)", `INSERT INTO t (id) VALUES (NULL)`, "id", true, "column id "},
 		{"apostrophe in a block comment", "CREATE TABLE t (v TEXT /* it's */, id TEXT PRIMARY KEY)", `INSERT INTO t (id) VALUES (NULL)`, "id", true, "column id "},
 		{"quoted key column", `CREATE TABLE t ("Key" TEXT, v TEXT, PRIMARY KEY ("Key"))`, `INSERT INTO t ("Key") VALUES (NULL)`, `"Key"`, true, "column key "},
+		{"key after a line comment", "CREATE TABLE t (v TEXT, -- a note\n id TEXT PRIMARY KEY)", `INSERT INTO t (id) VALUES (NULL)`, "id", true, "column id "},
+		{"comma and NOT NULL in a comment", "CREATE TABLE t (v TEXT, -- a note, NOT NULL upstream\n id TEXT PRIMARY KEY)", `INSERT INTO t (id) VALUES (NULL)`, "id", true, "column id "},
+		{"key after a block comment", "CREATE TABLE t (v TEXT, /* a, b */ id TEXT PRIMARY KEY)", `INSERT INTO t (id) VALUES (NULL)`, "id", true, "column id "},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) { checkNullableKeyCase(t, c) })
