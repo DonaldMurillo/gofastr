@@ -469,7 +469,8 @@ in `.claude/settings.json`).
   no `owned_source` gets a finding. They skip a comment a tool reads (a
   lint or type-check switch, a coverage or bundler hint, a shebang), a
   comment that starts with a `directive_prefixes` entry, a file whose
-  leading comment says it is generated and not to be edited, and the
+  leading comment holds `@generated`, or says it is generated and says
+  "do not edit" or "do not modify", and the
   directories `owned_source` skips. A line of a block comment that holds
   only whitespace is not counted. The JavaScript scanner does not know
   JSX text, so `//` or `/*` written as text between two tags counts as a

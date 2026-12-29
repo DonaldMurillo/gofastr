@@ -18,7 +18,7 @@ type sourceFileComments struct {
 }
 
 var (
-	genSourceHeader = regexp.MustCompile(`(?i)@generated\b|\bgenerated\b.*\bdo not\b|\bdo not\b.*\bgenerated\b`)
+	genSourceHeader = regexp.MustCompile(`(?i)@generated\b|\bgenerated\b.*\bdo not (edit|modify|make direct changes)\b|\bdo not (edit|modify)\b.*\bgenerated\b`)
 	sourceDirective = map[string]*regexp.Regexp{
 		"js":     regexp.MustCompile(`^(eslint-(disable|enable|env)|@ts-(expect-error|ignore|nocheck|check)\b|prettier-ignore|biome-ignore|oxlint-(disable|enable)|deno-(lint|fmt)-ignore|(v8|c8|istanbul) ignore|@(vitest|jest)-environment\b|@vite-ignore|webpack[A-Z]\w*:|turbopackIgnore:|@?__(PURE|NO_SIDE_EFFECTS)__|<(reference|amd-module|amd-dependency) |@jsx(ImportSource|Runtime|Frag)?\b|@? ?sourceMappingURL=)`),
 		"python": regexp.MustCompile(`^(type:|noqa\b|pragma:|pylint:|mypy:|ruff:|fmt:|isort:|pyright:|nosec\b|-\*- coding|(en)?coding[:=])`),
