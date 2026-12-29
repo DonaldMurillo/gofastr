@@ -209,7 +209,9 @@ two strings joined or a template that takes a value. In Python it refuses a
 function under `@pytest.mark.skip` or `@unittest.skip`, and every test of
 a class under one; `skipif` and `skipIf` run sometimes and count. It also
 refuses a method of a class that no runner collects: one whose name does
-not start with `Test` and that names no `TestCase` base. A Rust
+not start with `Test` and that cannot descend from `TestCase`. A base
+declared in the same file is followed; one from another module counts,
+since lint cannot read it. A Rust
 test file can be named, but not a test in it. `test_file` ranks in the `example`
 tier. Lint checks that the test exists and would run; running it is the
 job of the project's own test command, and `prove` breaks Go guards only.

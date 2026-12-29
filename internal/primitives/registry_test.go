@@ -612,6 +612,8 @@ func TestATestFileEnforcerNamesATestThatRuns(t *testing.T) {
 		"web/test_billing.py::test_rows",
 		"web/test_billing.py::Suite::test_case",
 		"web/test_billing.py::WrappedSuite::test_wrapped",
+		"web/test_billing.py::BillingSuite::test_inherited",
+		"web/test_billing.py::Borrowed::test_from_elsewhere",
 		"web/tests/billing.rs",
 	} {
 		cases[ref] = ""
@@ -642,6 +644,7 @@ func TestATestFileEnforcerNamesATestThatRuns(t *testing.T) {
 		"web/billing.test.ts::inside a fixme group":   "does not run",
 		"web/billing.test.ts::a broken page":          "does not run",
 		"web/test_billing.py::Helpers::test_never":    "does not run",
+		"web/test_billing.py::Tools::test_tool":       "does not run",
 		"web/test_billing.py::test_never":             "does not run",
 		"web/billing.test.ts::":                       "does not run",
 		"web/test_billing.py::helper":                 "does not run",
@@ -666,7 +669,10 @@ func TestATestFileEnforcerNamesATestThatRuns(t *testing.T) {
 			"x = call(\n    1,\n)\n@pytest.mark.parametrize(\n    \"n\", [1],\n)\ndef test_rows():\n    pass\n\n"+
 			"@pytest.mark.skipif(WINDOWS, reason=\"posix\")\ndef test_sometimes():\n    pass\n\n@unittest.skip(\"off\")\nclass TestOff:\n    def test_inside(self):\n        pass\n\n"+
 			"class Helpers:\n    def test_never(self):\n        pass\n\nclass Suite(unittest.TestCase):\n    def test_case(self):\n        pass\n\n"+
-			"class WrappedSuite(\n    Mixin,\n    unittest.TestCase,\n):\n    def test_wrapped(self):\n        pass\n")
+			"class WrappedSuite(\n    Mixin,\n    unittest.TestCase,\n):\n    def test_wrapped(self):\n        pass\n\n"+
+			"class Base(unittest.TestCase):\n    pass\n\nclass BillingSuite(Base):\n    def test_inherited(self):\n        pass\n\n"+
+			"class Borrowed(shared.Suite, metaclass=Meta):\n    def test_from_elsewhere(self):\n        pass\n\n"+
+			"class Tools(Helpers, object):\n    def test_tool(self):\n        pass\n")
 		write(t, root, "web/tests/billing.rs", "#[test]\nfn refunds() {}\n")
 		got := strings.Join(lint(t, root), "\n")
 		if tc.want == "" && got != "" {
