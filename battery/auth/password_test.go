@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/datexport"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/query"
@@ -1478,14 +1479,23 @@ func TestEraseRemovesLoginLimitRows(t *testing.T) {
 	}
 }
 
+func initLoginLimitManager(t *testing.T, rig *eraseRig, cfg *RateLimiterConfig) {
+	t.Helper()
+	mgrCfg := rig.config()
+	mgrCfg.LoginRateLimitPerAccount = cfg
+	t.Cleanup(func() {
+		datexport.UnregisterEraser("auth_login_limits")
+		datexport.UnregisterEraser("auth_login_limit_attempts")
+	})
+	initAuthManager(t, mgrCfg, NewCorePlugin())
+}
+
 func eraseLoginLimitRows(t *testing.T, scope string) {
 	t.Helper()
 	ctx, rig := context.Background(), newEraseRig(t)
 	ensureSchemas(t, rig.users, rig.sessions)
 	cfg := RateLimiterConfig{MaxAttempts: 1, Window: time.Hour, BlockDuration: time.Hour, Store: NewSQLRateLimitStore(rig.db, "login_limits"), Scope: scope}
-	mgrCfg := rig.config()
-	mgrCfg.LoginRateLimitPerAccount = &cfg
-	initAuthManager(t, mgrCfg, NewCorePlugin())
+	initLoginLimitManager(t, rig, &cfg)
 
 	const email, other = "erase-limit@example.com", "keep-limit@example.com"
 	u := seedUser(t, rig.users, email, "password123")
@@ -1517,9 +1527,7 @@ func TestEraseRemovesFoldedLoginLimit(t *testing.T) {
 	ctx, rig := context.Background(), newEraseRig(t)
 	ensureSchemas(t, rig.users, rig.sessions)
 	cfg := RateLimiterConfig{MaxAttempts: 1, Window: time.Hour, BlockDuration: time.Hour, Store: NewSQLRateLimitStore(rig.db, "login_limits")}
-	mgrCfg := rig.config()
-	mgrCfg.LoginRateLimitPerAccount = &cfg
-	initAuthManager(t, mgrCfg, NewCorePlugin())
+	initLoginLimitManager(t, rig, &cfg)
 
 	email := strings.Repeat("a", 237) + "@example.com"
 	u := seedUser(t, rig.users, email, "password123")
