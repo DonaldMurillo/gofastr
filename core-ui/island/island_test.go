@@ -1447,6 +1447,73 @@ func TestPresenceIdentityNoUserAnonymous(t *testing.T) {
 	}
 }
 
+type idOnlyUser string
+
+func (u idOnlyUser) GetID() string { return string(u) }
+
+type panicCtxComp struct{ twoSections }
+
+func (panicCtxComp) RenderCtx(context.Context) render.HTML { panic("boom") }
+
+func TestIdentityAndShellFallbacks(t *testing.T) {
+	bg := context.Background()
+	for _, tc := range []struct {
+		user           any
+		wantID, wantPI string
+	}{
+		{&fakeAuthUser{id: "u1", email: "u1@test.com"}, "u1", "u1"},
+		{idOnlyUser("u2"), "u2", ""},
+		{&fakeAuthUser{email: "ghost@test.com"}, "", ""},
+		{"not a user", "", ""},
+		{nil, "", ""},
+	} {
+		ctx := handler.SetUser(bg, tc.user)
+		if got, pi := UserIDFromContext(ctx), PresenceIdentityFromContext(ctx); got != tc.wantID || pi.UserID != tc.wantPI {
+			t.Errorf("%#v: UserIDFromContext = %q, presence identity %+v; want %q and %q", tc.user, got, pi, tc.wantID, tc.wantPI)
+		}
+	}
+	if got := UserIDFromContext(bg); got != "" {
+		t.Errorf("UserIDFromContext without a user = %q", got)
+	}
+	var none *Island
+	if none.Render() != "" || none.RenderCtx(bg) != "" {
+		t.Error("a nil island renders nothing")
+	}
+	const shell = `<div data-island="a&quot;b"></div>`
+	if got := NewIsland(`a"b`, nil).RenderCtx(bg); got != shell {
+		t.Errorf("island without a component = %s, want %s", got, shell)
+	}
+	if got := NewIsland(`a"b`, panicCtxComp{}).RenderCtx(bg); got != shell {
+		t.Errorf("island whose component panics = %s, want the empty shell %s", got, shell)
+	}
+}
+
+func TestManagerCallbacksCanBeRemoved(t *testing.T) {
+	m := NewManager()
+	var events []string
+	m.SetOnPresenceChange(func(topic string) { events = append(events, topic) })
+	m.SetOnPresenceChange(nil)
+	m.PresenceJoin("s1", PresenceIdentity{UserID: "u1"}, []string{"doc:1"}).Leave()
+	if len(events) != 0 {
+		t.Errorf("a removed presence callback still fired: %v", events)
+	}
+	topics := PresenceTopics{Declared: []string{"doc:1"}, Requested: []string{"doc:2"}}
+	m.SetAuthorizeTopic(func(_ context.Context, topic string) bool { return topic == "doc:2" })
+	if got := m.admitTopics(context.Background(), topics); !slices.Equal(got, []string{"doc:2"}) {
+		t.Errorf("gated topics = %v, want [doc:2]", got)
+	}
+	m.SetAuthorizeTopic(nil)
+	if got := m.admitTopics(context.Background(), topics); !slices.Equal(got, []string{"doc:1"}) {
+		t.Errorf("ungated topics = %v, want the declared [doc:1]", got)
+	}
+	if got := m.PresenceSessions(""); got != nil {
+		t.Errorf("PresenceSessions(\"\") = %v, want nil", got)
+	}
+	if stop, err := m.SetFanout(nil); stop != nil || err == nil || err.Error() != "island: SetFanout: nil fanout" {
+		t.Errorf("SetFanout(nil) = %v, want the nil-fanout refusal", err)
+	}
+}
+
 func TestPresenceRosterSorted(t *testing.T) {
 	m := NewManager()
 	_ = m.PresenceJoin("s1", PresenceIdentity{UserID: "charlie", DisplayName: "C"}, []string{"t"})

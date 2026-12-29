@@ -150,6 +150,8 @@ func TestInjectAttribute(t *testing.T) {
 		{"an empty comment before the root", `<!--><div>x</div>`, "data-cui-scope", "b", `<!--><div data-cui-scope="b">x</div>`, ""},
 		{"a dash-only comment before the root", `<!---><div>x</div>`, "data-cui-scope", "b", `<!---><div data-cui-scope="b">x</div>`, ""},
 		{"bad attribute name", `<div></div>`, `a"b`, "x", "", "not a valid attribute name"},
+		{"unterminated comment", `<!-- never closed <div>x</div>`, "data-cui-scope", "b", "", "unterminated <!-- comment"},
+		{"long fragment is cut in the error", strings.Repeat("h", 40), "data-cui-scope", "b", "", `got "` + strings.Repeat("h", 32) + `…"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := InjectAttribute(render.HTML(tc.html), tc.attr, tc.value)
@@ -377,4 +379,27 @@ func FuzzAttributeSpliceMatchesABrowser(f *testing.F) {
 	}
 	f.Add("<A>", "\x00")
 	f.Fuzz(checkSpliceMatchesABrowser)
+}
+
+func TestAppendAttributes(t *testing.T) {
+	two := map[string]string{"data-b": "2", "aria-label": `a"b`}
+	for _, tc := range []struct {
+		name, html string
+		attrs      map[string]string
+		want       string
+	}{
+		{"sorted and escaped", `<div class="x">b</div>`, two, `<div class="x" aria-label="a&quot;b" data-b="2">b</div>`},
+		{"no attributes yet", `<main></main>`, map[string]string{"data-b": "2"}, `<main data-b="2"></main>`},
+		{"self-closing keeps spacing", `<br />`, two, `<br aria-label="a&quot;b" data-b="2" />`},
+		{"self-closing tight", `<br/>`, map[string]string{"data-b": "2"}, `<br data-b="2"/>`},
+		{"a bare = gets an empty value first", `<div title=>x</div>`, map[string]string{"data-b": "2"}, `<div title="" data-b="2">x</div>`},
+		{"nothing to add", `<div></div>`, nil, `<div></div>`},
+		{"refused names add nothing", `<div></div>`, map[string]string{"onclick": "x", `a"b`: "y"}, `<div></div>`},
+		{"a refused name beside a good one", `<div></div>`, map[string]string{"onclick": "x", "data-b": "2"}, `<div data-b="2"></div>`},
+		{"no root element", `hello`, two, `hello`},
+	} {
+		if got := AppendAttributes(render.HTML(tc.html), tc.attrs); string(got) != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
 }

@@ -1,7 +1,9 @@
 package treegate
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -778,6 +780,39 @@ func TestMarkersInTheTreeUseDocumentedDataFuiAttrs(t *testing.T) {
 	got := undocumentedDataFuiMarkers(sel, doc)
 	if len(got) != 1 || got[0] != "[data-cui-not-in-the-table-probe]" {
 		t.Fatalf("the check missed the undocumented marker or flagged a documented one: %v", got)
+	}
+}
+
+func TestRegistryScannersNameWhatTheyCannotRead(t *testing.T) {
+	const head = "package p\nimport reg \"" + RegistryImportPath + "\"\n"
+	names, non := Requires(head + `var b = reg.RegisterBehavior("x", js, reg.Requires("dialog", "popover"), reg.Requires(dep))`)
+	if !reflect.DeepEqual(names, []string{"dialog", "popover"}) || !reflect.DeepEqual(non, []string{"requirement is not a string literal"}) {
+		t.Errorf("Requires = %v, unreadable %v", names, non)
+	}
+	specs, non := Interactions(head + `var b = reg.RegisterBehavior("x", js, reg.Interactions(
+		shared,
+		reg.Interaction{"click"},
+		reg.Interaction{Event: "keydown", Keys: allKeys},
+		reg.Interaction{Event: "keyup", Scope: "[data-hui-p]", Keys: []string{"Enter", esc}},
+	))`)
+	wantNon := []string{"shared", `"click"`, "Keys: allKeys", "Keys: esc"}
+	if !reflect.DeepEqual(non, wantNon) || len(specs) != 3 || specs[2].Scope != "[data-hui-p]" || !reflect.DeepEqual(specs[2].Keys, []string{"Enter"}) {
+		t.Errorf("Interactions = %+v, unreadable %v, want unreadable %v", specs, non, wantNon)
+	}
+	for _, scan := range []func(string) []string{
+		func(src string) []string { _, non := Requires(src); return non },
+		func(src string) []string { _, non := Interactions(src); return non },
+		func(src string) []string { _, non := MarkerSelectors(src); return non },
+	} {
+		if non := scan("package p\nfunc {"); len(non) != 1 || !strings.HasPrefix(non[0], "unparseable source: ") {
+			t.Errorf("a file that does not parse should be reported once, got %v", non)
+		}
+		if non := scan(`package p; var b = registry.Requires(dep, registry.Interactions(x), registry.Markers(y))`); len(non) != 0 {
+			t.Errorf("a file that does not import the registry has no registry calls, got %v", non)
+		}
+	}
+	if _, err := RuntimeJSAttrs(t.TempDir()); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("RuntimeJSAttrs without src/ and frag/ = %v, want fs.ErrNotExist", err)
 	}
 }
 

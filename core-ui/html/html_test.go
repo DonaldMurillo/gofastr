@@ -715,6 +715,54 @@ func TestNodeBuildersMatchHTMLBuilders(t *testing.T) {
 	}
 }
 
+func TestBuildersNameTheMissingRequiredField(t *testing.T) {
+	for want, fn := range map[string]func(){
+		"html: Link requires Href":       func() { Link(LinkConfig{Text: "x"}) },
+		"html: Link requires Text":       func() { Link(LinkConfig{Href: "/x"}) },
+		"html: LinkHTML requires Href":   func() { LinkHTML(LinkHTMLConfig{Content: "<b>x</b>"}) },
+		"html: Form requires Method":     func() { Form(FormConfig{Action: "/x"}) },
+		"html: Input requires Type":      func() { Input(InputConfig{Name: "q"}) },
+		"html: Input requires Name":      func() { Input(InputConfig{Type: "text"}) },
+		"html: Label requires For":       func() { Label(LabelConfig{Text: "Name"}) },
+		"html: Label requires Text":      func() { Label(LabelConfig{For: "name"}) },
+		"html: Select requires Name":     func() { Select(SelectConfig{}) },
+		"html: TextArea requires Name":   func() { TextArea(TextAreaConfig{}) },
+		"html: FieldSet requires Legend": func() { FieldSet(FieldSetConfig{}) },
+		"html: Source requires Src":      func() { Source(SourceConfig{Type: "video/mp4"}) },
+		"html: Source requires Type":     func() { Source(SourceConfig{Src: "/v.mp4"}) },
+		"html: Group requires Role":      func() { Group(GroupConfig{AriaLabel: "x"}) },
+		"html: Abbr requires Title":      func() { Abbr(AbbrConfig{}) },
+		"html: Time requires Datetime":   func() { Time(TimeConfig{}) },
+		"html: ButtonHTML requires visible": func() {
+			ButtonHTML(ButtonHTMLConfig{Content: `<svg aria-hidden="true"></svg>`, ExtraAttrs: Attrs{"ARIA-LABEL": " "}})
+		},
+	} {
+		t.Run(want, func(t *testing.T) { mustPanic(t, want, fn) })
+	}
+}
+
+func TestOptionalAttributesAreWrittenOnlyWhenSet(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		got, want render.HTML
+	}{
+		{"open details", Details(DetailsConfig{Open: true}, render.Text("more")), `<details open="">more</details>`},
+		{"labelled button group", ButtonGroup(ButtonGroupConfig{AriaLabel: `Text "style"`}), `<div aria-label="Text &quot;style&quot;" role="group"></div>`},
+		{"mixed-case aria-label", ButtonHTML(ButtonHTMLConfig{Content: "<i></i>", ExtraAttrs: Attrs{"Aria-Label": "Close", "ARIA-LABEL": "Shut"}}),
+			`<button aria-label="Shut" type="button"><i></i></button>`},
+		{"bound input", Input(InputConfig{Type: "text", Name: "q", ExtraAttrs: Bind("search.q")}), `<input data-bind="search.q" name="q" type="text">`},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("%s:\n got %s\nwant %s", tc.name, tc.got, tc.want)
+		}
+	}
+	long := string(Heading(HeadingConfig{Level: 2}, render.Text(strings.Repeat("abcdefg ", 9))))
+	slug, _, _ := strings.Cut(strings.TrimPrefix(long, `<h2 id="heading-`), `"`)
+	if want := strings.Repeat("abcdefg-", 7) + "abcdefg"; !strings.HasPrefix(slug, want) || len(slug) > 64 {
+		t.Errorf("a long heading keeps a slug of at most 64 bytes, got %d: %s", len(slug), long)
+	}
+}
+
 func TestNodeBuildersPanicOnMissingRequiredFields(t *testing.T) {
 	for _, tc := range []struct {
 		name string

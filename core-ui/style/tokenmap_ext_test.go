@@ -35,6 +35,10 @@ type strayDark struct{ Ink style.Color }
 
 func (strayDark) DarkTokens() map[string]string { return map[string]string{"nope": "#fff"} }
 
+type badDark struct{ Ink style.Color }
+
+func (badDark) DarkTokens() map[string]string { return map[string]string{"ink": "red;} body{"} }
+
 type aliasA struct{ AliasOne style.Color }
 type aliasB struct{ AliasTwo style.Color }
 type aliasC struct{ AliasThree style.Color }
@@ -148,6 +152,9 @@ func TestApplyTokens_TypeValidation(t *testing.T) {
 			t.Errorf("ApplyTokens(%q=%q) accepted", c.key, c.invalid)
 		}
 	}
+	if _, err := style.ApplyTokens(base, map[string]string{"spacing-md": "abcpx"}); err == nil {
+		t.Error("a spacing value with a unit but no number was accepted")
+	}
 }
 
 func TestApplyTokens_ColorGrammar(t *testing.T) {
@@ -162,7 +169,7 @@ func TestApplyTokens_ColorGrammar(t *testing.T) {
 			t.Errorf("color %q rejected: %v", v, err)
 		}
 	}
-	for _, v := range []string{"", "not-a-color", "red more", "#GGG", "#12", "12345", "rgb()", "var()", "expression(alert(1))", "rgb(0,0,0", "red)"} {
+	for _, v := range []string{"", "not-a-color", "red more", "#GGG", "#12", "12345", "rgb()", "var()", "expression(alert(1))", "rgb(0,0,0", "red)", "rgb(0,0,0) rgb(1,1,1)"} {
 		if _, err := style.ApplyTokens(base, map[string]string{"color-primary": v}); err == nil {
 			t.Errorf("color %q accepted", v)
 		}
@@ -193,7 +200,7 @@ func TestApplyTokens_RejectsDeclarationBreakers(t *testing.T) {
 
 func TestApplyTokens_UnknownKeyErrors(t *testing.T) {
 	base := style.DefaultTheme()
-	for _, key := range []string{"color-nonexistent", "spacing-huge", "random-key", "dark.color-imaginary", "dark.something", "primary", "--color-primary", "color-primary: red"} {
+	for _, key := range []string{"color-nonexistent", "spacing-huge", "random-key", "dark.color-imaginary", "dark.tk-imaginary", "dark.something", "primary", "--color-primary", "color-primary: red"} {
 		if _, err := style.ApplyTokens(base, map[string]string{key: "#000000"}); err == nil {
 			t.Errorf("ApplyTokens(%q) accepted unknown key", key)
 		}
@@ -232,6 +239,33 @@ func TestApplyTokens_DarkOverrideAcceptsValidRejectsInjection(t *testing.T) {
 	for _, p := range []string{"red; }", "url(x)", "red{}"} {
 		if _, err := style.ApplyTokens(base, map[string]string{"dark.color-primary": p}); err == nil {
 			t.Errorf("dark.color-primary accepted %q", p)
+		}
+	}
+	base.DarkColors = map[string]string{"ghost": "#000000"}
+	if out, err = style.ApplyTokens(base, map[string]string{"dark.color-ghost": "#111111"}); err != nil || out.DarkColors["ghost"] != "#111111" {
+		t.Errorf("a dark-only colour should stay overridable: err=%v val=%q", err, out.DarkColors["ghost"])
+	}
+}
+
+func TestUnnamedTokensAreNotExposed(t *testing.T) {
+	var th style.Theme
+	th.Colors.Primary.Value, th.Spacing.MD.Value, th.Fonts.Body.Value = "#ffffff", 8, "Inter"
+	tokens := style.ThemeToTokens(th)
+	for k := range tokens {
+		if strings.HasSuffix(k, "-") {
+			t.Errorf("an unnamed token was emitted as %q", k)
+		}
+	}
+	for key, val := range map[string]string{
+		"color-primary": "#000000", "spacing-md": "8px", "radii-md": "4px", "font-body": "Inter", "breakpoint-md": "768px",
+		"shadow-md": "none", "z-modal": "10", "duration-fast": "150ms", "easing-spring": "ease", "text-base": "1rem",
+		"size-page-width": "60rem", "font-weight-bold": "700", "tk-kw": "#C792EA",
+	} {
+		if _, ok := tokens[key]; ok {
+			t.Errorf("%s exposed by a theme whose tokens have no names", key)
+		}
+		if _, err := style.ApplyTokens(th, map[string]string{key: val}); err == nil || !strings.Contains(err.Error(), "unknown token") {
+			t.Errorf("ApplyTokens(%s) on an unnamed theme = %v, want unknown token", key, err)
 		}
 	}
 }
@@ -472,6 +506,8 @@ func TestParseTokenTypes(t *testing.T) {
 		{"duration-unroll", "260ms", style.Duration{Name: "unroll", Value: 260 * time.Millisecond}},
 		{"easing-unroll", "cubic-bezier(0.2, 0, 0, 1)", style.Easing{Name: "unroll", Value: "cubic-bezier(0.2, 0, 0, 1)"}},
 		{"text-hero", "clamp(2.5rem, 6vw, 4.5rem)", style.FontSize{Name: "hero", Value: "clamp(2.5rem, 6vw, 4.5rem)"}},
+		{"tracking-wide", "0.02em", style.LetterSpacing{Name: "wide", Value: "0.02em"}},
+		{"opacity-ghost", "0.4", style.Opacity{Name: "ghost", Value: "0.4"}},
 	} {
 		if got, err := style.ParseToken(tc.key, tc.value); err != nil || got != tc.want {
 			t.Errorf("%s: got=%#v err=%v want=%#v", tc.key, got, err, tc.want)
@@ -516,6 +552,15 @@ func TestExtendRefusesDarkValueForUnknownColor(t *testing.T) {
 	if msg := panicText(t, func() { base.Extend(strayDark{style.Color{Value: "#000"}}) }); !strings.Contains(msg, "nope") {
 		t.Errorf("panic %q should name stray dark key", msg)
 	}
+	if msg := panicText(t, func() { base.Extend(badDark{style.Color{Value: "#000"}}) }); !strings.Contains(msg, `badDark: dark value for "ink"`) {
+		t.Errorf("panic %q should name the colour whose dark value is not a colour", msg)
+	}
+	if msg := panicText(t, func() { base.Extend((*strayDark)(nil)) }); msg != "style: Theme.Extend: nil token set" {
+		t.Errorf("nil token set panic = %q", msg)
+	}
+	if style.ValidateColorValue("#0F766E") != nil || style.ValidateColorValue("red;} body{") == nil {
+		t.Error("ValidateColorValue should accept a hex colour and refuse a declaration breaker")
+	}
 }
 
 func TestPageTokensOnRoot(t *testing.T) {
@@ -553,6 +598,8 @@ func TestValidateRejectsBadSizeAndWeight(t *testing.T) {
 		"weight 1001":  func(th *style.Theme) { th.FontWeights.Bold.Value = 1001 },
 		"bare word":    func(th *style.Theme) { th.Layout.HeaderHeight.Value = "tall" },
 		"decl breaker": func(th *style.Theme) { th.Layout.HeaderHeight.Value = "56px;}" },
+		"foreign func": func(th *style.Theme) { th.Layout.HeaderHeight.Value = "calc(attr(x) + 1px)" },
+		"open paren":   func(th *style.Theme) { th.Layout.HeaderHeight.Value = "calc(1px" },
 	} {
 		th := style.DefaultTheme()
 		mutate(&th)

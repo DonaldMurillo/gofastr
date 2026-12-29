@@ -292,6 +292,41 @@ func TestLintNoInlineStyles_AllowMarkerOtherRule(t *testing.T) {
 	}
 }
 
+func TestStyleKeyValueShapes(t *testing.T) {
+	const pre = "var css, on = \"gap:0\", true\nvar cfg struct{ Style string }\nvar list []string\n"
+	for value, want := range map[string]int{
+		`"display:flex"`: 1, `css`: 1, `(css)`: 1, `css + ";"`: 1, `cfg.Style`: 1, `list[0]`: 1, `string(css)`: 1,
+		`true`: 0, `nil`: 0, `!on`: 0, `(false)`: 0, `struct{}{}`: 0,
+	} {
+		res := lintStyles(t, pre+"var attrs = map[string]any{\"STYLE\": "+value+"}\n")
+		if len(res.Violations) != want || (want == 1 && (res.Violations[0].Line != 6 || !strings.HasPrefix(res.Violations[0].Message, `"style" key in HTML attrs forbidden`))) {
+			t.Errorf("style: %s gave %d findings, want %d: %s", value, len(res.Violations), want, res.Error())
+		}
+	}
+}
+
+func TestScanInlineStylesInHonoursTheIgnoreDirective(t *testing.T) {
+	scan := func(src string) *Result {
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, "fixture.go", src, parser.ParseComments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ScanInlineStylesIn(fset, file, "fixture.go", []byte(src))
+	}
+	const body = "package fixture\n\nvar x = \"<div style=\\\"color:red\\\">hi</div>\"\n"
+	res := scan(body)
+	if len(res.Violations) != 1 || res.Violations[0].File != "fixture.go" || res.Violations[0].Line != 3 {
+		t.Errorf("inline style finding = %+v", res.Violations)
+	}
+	if got := scan("// check-csp:ignore-file\n" + body); got != nil {
+		t.Errorf("the ignore directive should skip the file, got %+v", got)
+	}
+	if ScanInlineStylesIn(nil, nil, "fixture.go", nil) != nil {
+		t.Error("a file that was not parsed has no result")
+	}
+}
+
 func TestLintNoInlineStyles_FlagsAttrsMapKey(t *testing.T) {
 	if !lintStyles(t, `var attrs = map[string]string{"style": "display:flex"}`).HasErrors() {
 		t.Fatal("expected violation for style map key")

@@ -937,6 +937,120 @@ func TestDefaultScreenTypeViaRegister(t *testing.T) {
 	}
 }
 
+type describedDrawer struct{}
+
+func (describedDrawer) Render() render.HTML                      { return render.Raw("<p>edit form</p>") }
+func (describedDrawer) ScreenTitle(context.Context) string       { return "Edit order" }
+func (describedDrawer) ScreenDescription(context.Context) string { return "Change one order" }
+func (describedDrawer) ScreenType() ScreenType                   { return ScreenDrawer }
+func (describedDrawer) SetParams(map[string]string)              {}
+
+func loadingRoutesApp() (*App, *Layout) {
+	a := NewApp("t")
+	shell := bareShell("shell")
+	a.SetDefaultLayout(shell)
+	g := NewScreenGroup("/admin", nil).WithLoading(&Loading{
+		Show: LoadingComponent(render.Raw("<p>group wait</p>")), After: 300 * time.Millisecond, Min: 80 * time.Millisecond,
+	})
+	g.Screen(NewScreen("/admin/users", &stubComponent{html: "USERS"}).WithDescription("All users").WithNoScreenCache(), nil)
+	g.Screen(NewScreen("/admin/audit", &stubComponent{html: "AUDIT"}).WithLoading(&Loading{Show: ssrBoomScreen{}}), nil)
+	a.Router.ScreenGroup(g)
+	a.Register("/orders/:id/edit", describedDrawer{}, nil)
+	a.RedirectPattern("/o/:id", "/orders/:id/edit")
+	return a, shell
+}
+
+func TestRoutesCarryLoadingDescriptionAndPatternRedirects(t *testing.T) {
+	a, _ := loadingRoutesApp()
+	routes := map[string]RouteEntry{}
+	for _, e := range a.Routes() {
+		routes[e.Path] = e
+	}
+	ctx := context.Background()
+	users, audit := routes["/admin/users"], routes["/admin/audit"]
+	if users.Description != "All users" || !users.NoScreenCache || users.Loading == nil ||
+		users.Loading.After != 300 || users.Loading.Min != 80 || users.Loading.HTML(ctx) != "<p>group wait</p>" {
+		t.Errorf("users entry = %+v, loading %+v", users, users.Loading)
+	}
+	if audit.NoScreenCache || audit.Loading == nil || audit.Loading.After != 120 || audit.Loading.Min != 0 || audit.Loading.HTML(ctx) != "" {
+		t.Errorf("audit entry = %+v, loading %+v", audit, audit.Loading)
+	}
+	var none *LoadingManifest
+	if none.HTML(ctx) != "" || routes["/orders/:id/edit"].Loading != nil {
+		t.Error("a route without a Loading declaration should carry no manifest")
+	}
+	if e := routes["/orders/:id/edit"]; e.Title != "Edit order" || e.Description != "Change one order" {
+		t.Errorf("drawer entry = %+v", e)
+	}
+	if e := routes["/o/:id"]; e.RedirectTo != "/orders/:id/edit" {
+		t.Errorf("pattern redirect entry = %+v", e)
+	}
+}
+
+func TestRouterHandsBackItsScreensAndRendersThemRaw(t *testing.T) {
+	a, shell := loadingRoutesApp()
+	if a.Router.GetDefaultLayout() != shell || a.Router.Screens()["/admin/users"].RoutePath() != "/admin/users" {
+		t.Error("the router should hand back the registered default layout and screens")
+	}
+	if !RouteHasParams("/orders/{id}/edit") || RouteHasParams("/admin/users") {
+		t.Error("RouteHasParams misreads the patterns")
+	}
+	raw, err := a.RenderScreenRaw("/orders/7/edit")
+	if err != nil || string(raw) != `<div aria-label="Edit order" role="complementary"><p>edit form</p></div>` {
+		t.Errorf("RenderScreenRaw = %q, %v", raw, err)
+	}
+	if _, err := a.RenderScreenRaw("/nope"); err == nil || err.Error() != `app: no screen registered for path "/nope"` {
+		t.Errorf("unregistered path error = %v", err)
+	}
+}
+
+func TestPolicyChainsSkipNilAndRunOutermostFirst(t *testing.T) {
+	var order []string
+	named := func(name string, kind DecisionKind) Policy {
+		return PolicyFunc(func(context.Context) Decision {
+			order = append(order, name)
+			return Decision{Kind: kind}
+		})
+	}
+	outer := NewScreenGroup("/a", nil).WithPolicy(nil).WithPolicy(named("outer", DecisionAllow))
+	inner := outer.SubGroup("/b", nil, named("inner", DecisionAllow))
+	scr := NewScreen("/a/b/c", &stubComponent{html: "C"}).WithPolicy(nil).WithPolicy(named("screen", DecisionBlock)).WithPolicy(named("late", DecisionAllow))
+	inner.Screen(scr, nil)
+	own := scr.PolicyChain()
+	if len(own) != 2 || len(EffectivePolicies(scr)) != 4 || EffectivePolicies(nil) != nil || NewScreen("/x", nil).PolicyChain() != nil {
+		t.Fatalf("own chain %d, effective %d", len(own), len(EffectivePolicies(scr)))
+	}
+	own[0] = nil
+	if d := ResolvePolicy(context.Background(), scr); d.Kind != DecisionBlock || !slices.Equal(order, []string{"outer", "inner", "screen"}) {
+		t.Errorf("decision %v after running %v", d.Kind, order)
+	}
+	a := NewApp("t")
+	if d := a.PatternPolicy(context.Background(), nil); d.Kind != DecisionBlock {
+		t.Errorf("PatternPolicy(nil) = %v, want a block", d.Kind)
+	}
+}
+
+func TestInterceptOverlayCSSAndContextComponent(t *testing.T) {
+	assertContainsAll(t, InterceptOverlayCSS(),
+		"[data-cui-intercept-overlay] {\n  position: fixed;\n  inset: 0;",
+		"z-index: var(--z-modal, 300);",
+		"[data-cui-intercept-overlay] > [data-cui-intercept-as=\"drawer\"] {\n  inset-block: 0;\n  inset-inline-end: 0;",
+		"border-inline-start: "+style.OverlayBorder+";",
+		"[data-cui-intercept-overlay] > * { animation: cui-intercept-in "+style.OverlayEnterDuration+" "+style.OverlayEnterEasing+"; }",
+	)
+	type who struct{}
+	greet := NewContextComponent(func(ctx context.Context) render.HTML {
+		name, _ := ctx.Value(who{}).(string)
+		return render.Text("hello " + name)
+	})
+	if got := greet.Render(); got != "hello " {
+		t.Errorf("Render without a context = %q", got)
+	}
+	if got, err := component.SafeRenderCtx(context.WithValue(context.Background(), who{}, "<ada>"), greet); err != nil || got != "hello &lt;ada&gt;" {
+		t.Errorf("RenderCtx = %q, %v", got, err)
+	}
+}
+
 func TestDefaultScreenTypeRenderPage(t *testing.T) {
 	a := NewApp("DefaultTypeApp")
 	a.Register("/minimal", &minimalScreenSpec{title: "Minimal"}, nil)
