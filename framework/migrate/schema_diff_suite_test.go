@@ -347,6 +347,19 @@ func TestSweepConstraintsBootRefusesPopulatedKeyChange(t *testing.T) {
 	}
 }
 
+func TestSweepConstraintsBootRefusesKeyingAPopulatedKeylessTable(t *testing.T) {
+	ent := sweepEnt("nokey_rows", entity.EntityConfig{Fields: []schema.Field{{Name: "code", Type: schema.String, Required: true}}, PrimaryKey: []string{"code"}})
+	db := sweepMemDB(t, `CREATE TABLE nokey_rows (code TEXT NOT NULL)`, `INSERT INTO nokey_rows VALUES ('x')`)
+	if err := AutoMigrate(db, testReg{"nokey_rows": ent}); err == nil || !strings.Contains(err.Error(), "table nokey_rows has rows and no primary key, and the entity declares (code)") {
+		t.Fatalf("boot keyed a populated table: %v", err)
+	}
+	empty := sweepMemDB(t, `CREATE TABLE nokey_rows (code TEXT NOT NULL)`)
+	mustOK(t, AutoMigrate(empty, testReg{"nokey_rows": ent}))
+	if key, err := readSQLiteKey(context.Background(), empty, "nokey_rows"); err != nil || !slices.Equal(key, []string{"code"}) {
+		t.Fatalf("an empty table was not keyed: %v %v", key, err)
+	}
+}
+
 func TestSweepConstraintsDefaultPKName(t *testing.T) {
 	if got := defaultPKName("Aux." + strings.Repeat("t", 70)); got != strings.Repeat("t", 58)+"_pkey" {
 		t.Errorf("defaultPKName = %q", got)
@@ -1848,6 +1861,9 @@ func TestDDLWithoutForeignKeyOnEdgeCases(t *testing.T) {
 		{"a column named self_references", `CREATE TABLE tasks (id TEXT, self_references TEXT, user_id TEXT, FOREIGN KEY (user_id) REFERENCES users(id))`, true, []string{"self_references TEXT"}, nil, false},
 		{"no key on the owner column", `CREATE TABLE tasks (id TEXT, user_id TEXT, project_id TEXT, FOREIGN KEY (project_id) REFERENCES projects(id))`, false, nil, nil, false},
 		{"not a column list at all", `CREATE TABLE tasks`, false, nil, nil, true},
+		{"an unbalanced column list", `CREATE TABLE tasks (id TEXT, user_id TEXT`, false, nil, nil, true},
+		{"bracket-quoted column with deferral clauses", `CREATE TABLE tasks (id TEXT, [user_id] TEXT REFERENCES users(id) NOT DEFERRABLE INITIALLY IMMEDIATE MATCH SIMPLE DEFERRABLE ON UPDATE CASCADE, n INT DEFAULT 0)`, true, []string{"[user_id] TEXT", "n INT DEFAULT 0"}, []string{"REFERENCES", "DEFERRABLE", "INITIALLY", "MATCH", "CASCADE"}, false},
+		{"bracket-quoted column in the key", `CREATE TABLE tasks (id TEXT, user_id TEXT, FOREIGN KEY ([user_id]) REFERENCES users(id))`, true, []string{"user_id TEXT"}, []string{"FOREIGN KEY"}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1886,11 +1902,84 @@ func checkDDLRewriteCase(t *testing.T, ddl string, want, wantErr bool, mustKeep,
 	}
 }
 
+func TestDestructiveDropsReadsOnlyLiveUpStatements(t *testing.T) {
+	content := "DROP TABLE before_marker;\n-- +migrate Up\n" +
+		"DROP TABLE IF EXISTS \"old one\", app.legacy;\n" +
+		"ALTER TABLE \"app\".users DROP COLUMN IF EXISTS \"nick\";\n" +
+		"-- DROP COLUMN tasks.owner by table rebuild\n" +
+		"-- DROP TABLE commented;\n" +
+		"/* DROP TABLE blocked; /* nested */ DROP TABLE still_blocked; */\n" +
+		"INSERT INTO notes VALUES ('it''s; DROP TABLE quoted;', E'esc\\'; DROP TABLE escaped;');\n" +
+		"CREATE FUNCTION f() RETURNS void AS $fn$ DROP TABLE in_body; $fn$ LANGUAGE sql;\n" +
+		"SELECT 1 AS \"x; DROP TABLE ident;\" WHERE id = $1;\n" +
+		"DROP TABLE last_one\n" +
+		"-- +migrate Down\nDROP TABLE down_only;\n"
+	want := []string{"DROP TABLE old one", "DROP TABLE app.legacy", "DROP COLUMN app.users.nick", "DROP COLUMN tasks.owner", "DROP TABLE last_one"}
+	if got := DestructiveDrops(content); !slices.Equal(got, want) {
+		t.Errorf("drops = %q\nwant    %q", got, want)
+	}
+	for name, quiet := range map[string]string{
+		"no Up section":            "DROP TABLE loose;\n",
+		"an unterminated string":   "-- +migrate Up\nSELECT 'open; DROP TABLE a;\n",
+		"an unterminated body":     "-- +migrate Up\nDO $x$ DROP TABLE a;\n",
+		"an unterminated comment":  "-- +migrate Up\n/* DROP TABLE a;\n",
+		"only whitespace after Up": "-- +migrate Up\n  \n",
+	} {
+		if got := DestructiveDrops(quiet); got != nil {
+			t.Errorf("%s: drops = %q, want none", name, got)
+		}
+	}
+}
+
+func TestDialectNamesProbesAndGeneratedPivots(t *testing.T) {
+	for driver, want := range map[string]Dialect{" SQLite ": DialectSQLite, "sqlite3": DialectSQLite, "Postgres": DialectPostgres, "postgresql": DialectPostgres, "PGX": DialectPostgres, "mysql": "", "": ""} {
+		if got, ok := ParseDialect(driver); got != want || ok != (want != "") {
+			t.Errorf("ParseDialect(%q) = %q, %v; want %q", driver, got, ok, want)
+		}
+	}
+	db := sweepMemDB(t)
+	if d := DetectDialect(db); d != DialectSQLite {
+		t.Errorf("DetectDialect on SQLite = %q", d)
+	}
+	ent := sweepEnt("probe_notes", entity.EntityConfig{Fields: []schema.Field{{Name: "title", Type: schema.String}}})
+	mustOK(t, MigrateEntity(db, ent))
+	if cols := sweepColumns(t, db, "probe_notes"); cols["title"] == "" || cols["id"] == "" {
+		t.Errorf("MigrateEntity created columns %v", cols)
+	}
+	logs := captureMigrateSlog(t)
+	mustOK(t, db.Close())
+	if d := DetectDialect(db); d != DialectSQLite || !strings.Contains(logs.String(), "dialect probe failed") {
+		t.Errorf("DetectDialect on a closed pool = %q, log %q", d, logs)
+	}
+	if err := MigrateEntity(db, ent); err == nil || !strings.HasPrefix(err.Error(), "migrate: ") {
+		t.Errorf("MigrateEntity on a closed pool: %v", err)
+	}
+
+	reg := pivotDriftPlan("post_id", "tag_id", schema.String).Registry
+	want := []PivotTable{{Table: "post_tags", LocalKey: "post_id", SourceTable: "posts", SourceKey: "id", TargetFK: "tag_id", TargetTable: "tags", TargetKey: "id"}}
+	if got := GeneratedPivotTables(reg); !slices.Equal(got, want) {
+		t.Errorf("generated pivots = %+v, want %+v", got, want)
+	}
+	owned := maps.Clone(reg.(testReg))
+	owned["post_tags"] = sweepEnt("post_tags", entity.EntityConfig{Fields: []schema.Field{{Name: "post_id", Type: schema.String}, {Name: "tag_id", Type: schema.String}}})
+	if got := GeneratedPivotTables(owned); got != nil || GeneratedPivotTables(nil) != nil {
+		t.Errorf("a pivot an entity owns was listed as generated: %+v", got)
+	}
+
+	refused := &DestructiveChangeError{Summaries: []string{"drop column a.b", "drop table c"}}
+	stale := StaleOwnerFK{Entity: "tasks", Table: "tasks", Column: "user_id", References: "users(id)"}
+	if refused.Error() != "refusing 2 destructive change(s) without explicit opt-in: drop column a.b; drop table c" ||
+		stale.String() != `tasks.user_id → users(id) (entity "tasks", owner column)` {
+		t.Errorf("texts: %q, %q", refused, stale)
+	}
+}
+
 func TestRewrittenDDLIsValidSQLite(t *testing.T) {
 	ddls := []string{
 		`CREATE TABLE tasks (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT DEFAULT 'x', FOREIGN KEY (user_id) REFERENCES users(id))`,
 		`CREATE TABLE tasks (id TEXT PRIMARY KEY, user_id TEXT REFERENCES users(id) ON UPDATE CASCADE ON DELETE NO ACTION, n INTEGER)`,
 		`CREATE TABLE tasks (id TEXT PRIMARY KEY, kind TEXT CHECK (kind IN ('a,b','c')), user_id TEXT, CONSTRAINT fk FOREIGN KEY (user_id) REFERENCES users(id)) WITHOUT ROWID`,
+		`CREATE TABLE tasks (id TEXT PRIMARY KEY, [user_id] TEXT REFERENCES users(id) NOT DEFERRABLE INITIALLY IMMEDIATE MATCH SIMPLE DEFERRABLE ON UPDATE CASCADE, n INT DEFAULT 0)`,
 	}
 	db := legacyDB(t, `CREATE TABLE users (id TEXT PRIMARY KEY)`)
 	for i, ddl := range ddls {
