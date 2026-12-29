@@ -866,7 +866,11 @@ func TestSymCacheSkipsIncompleteOrMutatedBuild(t *testing.T) {
 	if idx := c.LoadOrBuildSymbolIndex(); !slices.Contains(idx.Symbols["MidBuild"], "pkg/a/b.go") {
 		t.Fatalf("subsequent build should index MidBuild: %+v", idx.Symbols)
 	}
+	assertSymCacheSkipsNestedGitSubmodule(t, root, cachePath, c)
+}
 
+func assertSymCacheSkipsNestedGitSubmodule(t *testing.T, root, cachePath string, c *Registry) {
+	t.Helper()
 	// A nested .git file (submodule) disables disk caching so edits to files
 	// ignored inside the submodule never serve stale symbols.
 	_ = os.Remove(cachePath)
