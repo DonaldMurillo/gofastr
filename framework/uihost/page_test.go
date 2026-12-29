@@ -1591,6 +1591,37 @@ func TestSharedScreenFallsBackToAPagePerVisitor(t *testing.T) {
 	}
 }
 
+// A page that is not shared is made for its visitor however the visitor asks for it.
+func TestUnsharedPageKnowsItsVisitorOnEveryRoute(t *testing.T) {
+	for name, load := range map[string]func(context.Context) error{
+		"not kept": func(ctx context.Context) error { app.TagPage(ctx, "authors:1"); return nil },
+		"needs its user": func(ctx context.Context) error {
+			if _, ok := handler.GetUser(ctx); !ok {
+				return errors.New("nobody is signed in")
+			}
+			return nil
+		},
+	} {
+		for route, to := range map[string][3]string{
+			"document":   {"/p", "X-None", "1"},
+			"navigation": {"/p", "X-Gofastr-Navigate", "1"},
+			"markdown":   {"/p", "Accept", "text/markdown"},
+			"llm.md":     {"/p/llm.md", "X-None", "1"},
+		} {
+			_, h := sharedHost(t, &sharedProbe{load: load}, app.SharedPage{}, WithPublicLLMMD(), WithMarkdownNegotiation())
+			for _, user := range []string{"ana", "bo"} {
+				rec := visit(h, to[0], asUser(user), func(r *http.Request) *http.Request {
+					r.Header.Set(to[1], to[2])
+					return r
+				})
+				if rec.Code != 200 || !strings.Contains(rec.Body.String(), "user="+user) || !strings.Contains(rec.Header().Get("Cache-Control"), "no-store") {
+					t.Errorf("%s, %s, %s: %d, %q\n%s", name, route, user, rec.Code, rec.Header().Get("Cache-Control"), rec.Body)
+				}
+			}
+		}
+	}
+}
+
 func TestSharedStoreRefusesAnOvertakenRender(t *testing.T) {
 	var s sharedStore
 	entry := func(body string) *sharedEntry {
