@@ -4741,6 +4741,9 @@ func TestJSRegexContext(t *testing.T) {
 		{"const x = `10` / 2;", "/ 2;"},
 		{`const x = /foo/ / 2;`, "/ 2;"},
 		{`const x = obj.return / 2;`, "/ 2;"},
+		{`const x = π / 2;`, "/ 2;"},
+		{`const x = πreturn / 2;`, "/ 2;"},
+		{"const x = cafe\u0301 / 2;", "/ 2;"},
 		{`const x = n / /a'b/.test(s);`, ".test(s);"},
 	} {
 		src := []byte(tc.expr + " // it's gone\nnext()")
@@ -4779,6 +4782,11 @@ func TestCollectedTestNames(t *testing.T) {
 		{"def helper():\n    def test_local(): pass\ndef test_ok(): pass", "test_ok"},
 		{"@pytest.mark.skip\nclass TestOuter:\n    class TestInner:\n        def test_hidden(self): pass", ""},
 		{"class TestOuter:\n    class TestInner:\n        def test_visible(self): pass", "TestOuter::TestInner::test_visible"},
+		{"class TestOuter:\n    class Local: pass\n    class Helper(Local):\n        def test_fake(self): pass", ""},
+		{"class TestOuter:\n    class TestMid:\n        class Local: pass\n        class Helper(Local):\n            def test_fake(self): pass", ""},
+		{"class Local: pass\nclass TestOuter:\n    class Helper(Local):\n        def test_fake(self): pass", ""},
+		{"class Local(unittest.TestCase): pass\nclass TestOuter:\n    class Local: pass\n    class Helper(Local):\n        def test_fake(self): pass", ""},
+		{"class Local: pass\nclass TestOuter:\n    class Local(unittest.TestCase): pass\n    class Suite(Local):\n        def test_real(self): pass", "TestOuter::Suite::test_real"},
 		{"class Local: pass\nclass Helper(Local): make()\nclass Child(Helper):\n    def test_fake(self): pass", ""},
 		{"class Local: pass\nclass Helper(Local[int, str]):\n    def test_fake(self): pass", ""},
 	} {

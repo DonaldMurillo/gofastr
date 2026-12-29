@@ -99,8 +99,18 @@ func pyMayBeTestCase(class string, bases map[string][]string, seen map[string]bo
 	}
 	seen[class] = true
 	return slices.ContainsFunc(own, func(base string) bool {
-		return strings.Contains(base, "TestCase") || pyMayBeTestCase(strings.TrimSpace(base), bases, seen)
+		return pyMayBeTestCase(pyResolveBase(class, base, bases), bases, seen)
 	})
+}
+
+func pyResolveBase(class, base string, bases map[string][]string) string {
+	for dot := strings.LastIndexByte(class, '.'); dot >= 0; dot = strings.LastIndexByte(class[:dot], '.') {
+		name := class[:dot+1] + base
+		if _, ok := bases[name]; ok && name != class {
+			return name
+		}
+	}
+	return base
 }
 
 var rePySkip = regexp.MustCompile(`^@(?:pytest\.mark\.|unittest\.)?skip\s*(?:\(|$)`)

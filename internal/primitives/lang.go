@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -7786,12 +7787,26 @@ func writeNextAPIToken(out *strings.Builder, b []byte, i int, mode apiSpaceMode,
 	return next
 }
 
-func (s *jsASIState) stepToken(b []byte, i int) int {
-	if isJSWordByte(b[i]) {
-		j := i + 1
-		for j < len(b) && isJSWordByte(b[j]) {
-			j++
+func jsWordEnd(b []byte, i int) int {
+	for i < len(b) {
+		if isJSWordByte(b[i]) {
+			i++
+			continue
 		}
+		if b[i] < utf8.RuneSelf {
+			break
+		}
+		r, size := utf8.DecodeRune(b[i:])
+		if !unicode.In(r, unicode.L, unicode.Nl, unicode.Mn, unicode.Mc, unicode.Nd, unicode.Pc, unicode.Other_ID_Start, unicode.Other_ID_Continue) {
+			break
+		}
+		i += size
+	}
+	return i
+}
+
+func (s *jsASIState) stepToken(b []byte, i int) int {
+	if j := jsWordEnd(b, i); j > i {
 		s.stepWord(string(b[i:j]))
 		return j
 	}
