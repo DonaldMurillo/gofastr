@@ -241,6 +241,7 @@ type restoredBody struct {
 
 func readBodyCapped(r *http.Request, limit int64) ([]byte, bool, error) {
 	if r.Body == nil {
+		r.Body = http.NoBody
 		return nil, false, nil
 	}
 	orig := r.Body

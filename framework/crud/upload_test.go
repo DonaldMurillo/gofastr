@@ -507,7 +507,11 @@ func TestImageDerivedSourceRaceRefused(t *testing.T) {
 					t.Errorf("owned stale refusal = %v, want 409 conflict", err)
 				}
 			}},
-			{"upsert-foreign", `UPDATE cln SET owner_id = 'bob' WHERE id = 'a'`, ups, func(t *testing.T, err error) { wantErrIs(t, err, errUpsertForeignRow) }},
+			{"upsert-foreign", `UPDATE cln SET owner_id = 'bob' WHERE id = 'a'`, ups, func(t *testing.T, err error) {
+				if wantErrIs(t, err, errUpsertForeignRow); err.Error() != errUpsertForeignRow.Error() {
+					t.Errorf("refusal reads %q, want %q", err, errUpsertForeignRow)
+				}
+			}},
 			{"upsert-deleted", `UPDATE cln SET deleted_at = '2026-11-04' WHERE id = 'a'`, ups, func(t *testing.T, err error) { wantErrIs(t, err, errSoftDeletedResurrection) }},
 		}
 		for _, tc := range cases {

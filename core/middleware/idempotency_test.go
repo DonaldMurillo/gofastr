@@ -210,6 +210,11 @@ func TestIdempotency_MaxInt64BodyCapKeepsBody(t *testing.T) {
 	if got != `{"amount":42}` || sentinelLimit(math.MaxInt64) != math.MaxInt64 {
 		t.Fatalf("got=%q sentinel=%d", got, sentinelLimit(math.MaxInt64))
 	}
+	bare := idemPostReq("/orders", "bare-key", "")
+	bare.Body = nil
+	if rec := serveReq(h, bare); rec.Code != http.StatusCreated || got != "" {
+		t.Fatalf("a request with no Body: code=%d body=%q", rec.Code, got)
+	}
 }
 
 func TestIdempotency_TooLongKeyRejected(t *testing.T) {

@@ -161,10 +161,10 @@ func (ds *UIHost) setOGArticleTags(art *OGArticle) {
 func WithTwitterCard(tc TwitterCard) Option {
 	return func(ds *UIHost) {
 		ds.setSocialPairs("name", [][2]string{
-			{"twitter:card", tc.Card}, {"twitter:title", tc.Title},
-			{"twitter:description", tc.Description}, {"twitter:site", tc.Site},
+			{"twitter:card", tc.Card}, {"twitter:title", tc.Title}, {"twitter:description", tc.Description},
 		})
 		ds.setSocialURLPairs("name", [][2]string{{"twitter:image", tc.Image}})
+		ds.setSocialPairs("name", [][2]string{{"twitter:site", tc.Site}})
 	}
 }
 

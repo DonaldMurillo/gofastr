@@ -2916,3 +2916,31 @@ func rebuildKeepsHandIndexes(t *testing.T, table, master string) {
 		t.Error("a second row took an email the hand-made unique index covers")
 	}
 }
+
+// The unique index of a column that was Unique keeps the column's old name
+// when one step renames the column and stops declaring it Unique.
+func TestLiveRebuildDropsTheUniqueIndexOfARenamedColumn(t *testing.T) {
+	for _, unique := range []bool{false, true} {
+		db := testdb.Open(t, migrate.DialectSQLite)
+		fkExec(t, db, "CREATE TABLE posts (id TEXT PRIMARY KEY NOT NULL, title TEXT)",
+			"CREATE UNIQUE INDEX "+entity.UniqueKeyName("posts", "title")+" ON posts(title)",
+			"CREATE UNIQUE INDEX hand_title ON posts(title, id)")
+		cfg := childRowsConfig("posts", schema.Field{Name: "head", Type: schema.Int, Unique: unique})
+		cfg.Renames = map[string]string{"title": "head"}
+		changes, err := migrate.DiffSchema(t.Context(), db, fkReg{entity.Define("posts", cfg)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := migrate.ApplySchemaDiffWithOptions(t.Context(), db, changes, migrate.ApplyOptions{AllowDestructive: true}); err != nil {
+			t.Fatal(err)
+		}
+		var left string
+		if err := db.QueryRow("SELECT coalesce(group_concat(name), '') FROM (SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL AND tbl_name = 'posts' ORDER BY name)").Scan(&left); err != nil {
+			t.Fatal(err)
+		}
+		_, err = db.Exec("INSERT INTO posts (id, head) VALUES ('1', 7), ('2', 7)")
+		if left != "hand_title" || (err != nil) != unique {
+			t.Errorf("unique %v: indexes made by CREATE INDEX = %q, want hand_title alone; two rows with one head: %v", unique, left, err)
+		}
+	}
+}
