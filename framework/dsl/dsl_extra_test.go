@@ -1121,3 +1121,68 @@ func TestParseSortRefuses(t *testing.T) {
 		}
 	}
 }
+
+func TestPredicateNumbersKeepTheirSpellingAndBadOnesNameTheOffset(t *testing.T) {
+	fields := append(predTestFields(), schema.Field{Name: "score", Type: schema.Float})
+	for _, num := range []string{"-12", "+3", "1.5e-3", "2E+4", "7e2"} {
+		if p, err := ParsePredicate("score = "+num, fields); err != nil || p.Value != num {
+			t.Errorf("score = %s parsed as %+v, %v", num, p, err)
+		}
+	}
+	for _, tc := range []struct{ in, want string }{
+		{"score = -", "offset 8: expected a number"},
+		{"score = 1.", "offset 8: expected digits after the decimal point"},
+		{"score = 1e", "offset 9: expected digits in the exponent"},
+		{"score = 1e+", "offset 9: expected digits in the exponent"},
+		{"score = 1.5.2", "offset 11: unexpected input after expression"},
+		{`status = "a\`, "offset 11: unterminated escape in string"},
+		{`status = "abc`, "offset 13: unterminated string"},
+		{"(status = )", "offset 10: expected a value"},
+		{"status = @", "offset 9: expected a value"},
+		{"status in [@]", "offset 11: expected a value"},
+		{"\x01", `offset 0: expected field name (near "start of input")`},
+	} {
+		if p, err := ParsePredicate(tc.in, fields); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("ParsePredicate(%q) = %+v, %v; want %q", tc.in, p, err, tc.want)
+		}
+	}
+}
+
+func TestBuildDSLNamesWhatItRefusedAndFindsFieldRelations(t *testing.T) {
+	reg := postsRegistry(t, func(c *entity.EntityConfig) {
+		c.Fields = append(c.Fields, schema.Field{Name: "parent_post_id", Type: schema.Relation})
+	})
+	for _, tc := range []struct{ in, want string }{
+		{"ghost", "no such entity"},
+		{"posts.", `dsl: expected call in "posts."`},
+		{".where(x=1)", "dsl: entity is required"},
+		{"posts.(x)", `dsl: expected call in "(x)"`},
+		{"posts.where(=x)", `dsl: invalid filter "=x"`},
+		{"posts.where(status)", `dsl: invalid filter "status"`},
+		{"posts.order(a b c)", `dsl: invalid order "a b c"`},
+		{"posts.order()", `dsl: invalid order ""`},
+		{"posts.order(nope ASC)", `dsl: field "nope" not found on posts`},
+		{"posts.include(parent)", `dsl: relation "parent" not found on posts`},
+		{"posts.where(seq in [1,x])", `filter value for "seq" is not a valid int`},
+	} {
+		if qb, err := BuildDSLQuery(reg, tc.in); err == nil || qb != nil || err.Error() != tc.want {
+			t.Errorf("BuildDSLQuery(%q) = %v, %v; want %q", tc.in, qb, err, tc.want)
+		}
+	}
+	if _, err := BuildDSLQuery(reg, "posts.include(parentPost)"); err != nil {
+		t.Errorf("include of the relation field parent_post_id by its camel-case name: %v", err)
+	}
+	for in, want := range map[string]string{"author_id": "author", "parent-post_id": "parentPost", "owner": "owner"} {
+		if got := relationNameFromField(in); got != want {
+			t.Errorf("relationNameFromField(%q) = %q, want %q", in, got, want)
+		}
+	}
+	status := schema.Field{Name: "status", Type: schema.String}
+	if _, _, err := dslCondition(status, "~", "x"); err == nil || err.Error() != `dsl: unsupported operator "~"` {
+		t.Errorf("dslCondition with an unknown operator = %v", err)
+	}
+	clause, args, err := dslCondition(status, "in", "[a,b]")
+	if err != nil || clause != "status IN ($1, $2)" || len(args) != 2 || args[0] != "a" || args[1] != "b" {
+		t.Errorf("dslCondition in = %q %v, %v", clause, args, err)
+	}
+}

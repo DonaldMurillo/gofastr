@@ -666,3 +666,43 @@ func TestDefaultRedactorIsTheSharedList(t *testing.T) {
 		}
 	}
 }
+
+func TestKeyOperationsNameTheKeyOrFileThatIsWrong(t *testing.T) {
+	dir, kek, recipient := t.TempDir(), makeKey(), makeKey()
+	dbPath, out := filepath.Join(dir, "sessions.db"), filepath.Join(dir, "export.dek")
+	garbled, future, stub := filepath.Join(dir, "garbled.dek"), filepath.Join(dir, "future.dek"), filepath.Join(dir, "stub.db")
+	_, _, err := LoadOrCreateDEK(dbPath, kek)
+	must(t, err)
+	must(t, ExportDEK(dbPath, kek, recipient, out))
+	must(t, os.WriteFile(garbled, []byte("not a header"), 0o600))
+	must(t, os.WriteFile(future, []byte(`{"version":2}`), 0o600))
+	must(t, os.WriteFile(stub+".enc", []byte("short"), 0o600))
+	for _, tc := range []struct {
+		name string
+		run  func() error
+		want string
+	}{
+		{"short KEK", func() error { _, _, err := LoadOrCreateDEK(dbPath, kek[:16]); return err }, "sqlite: KEK must be 32 bytes"},
+		{"rotate from a short KEK", func() error { return RotateKEK(dbPath, kek[:16], makeKey()) }, "sqlite: KEK must be 32 bytes"},
+		{"rotate from the wrong KEK", func() error { return RotateKEK(dbPath, makeKey(), makeKey()) }, "message authentication failed"},
+		{"export to a short recipient key", func() error { return ExportDEK(dbPath, kek, recipient[:8], out) }, "sqlite: recipient key must be 32 bytes"},
+		{"export under the wrong KEK", func() error { return ExportDEK(dbPath, makeKey(), recipient, out) }, "message authentication failed"},
+		{"import a missing file", func() error { return ImportDEK(dbPath, filepath.Join(dir, "absent.dek"), recipient, kek) }, "absent.dek"},
+		{"import with the wrong recipient key", func() error { return ImportDEK(dbPath, out, makeKey(), kek) }, "sqlite: ImportDEK unwrap: cipher: message authentication failed"},
+		{"import a file that is no header", func() error { return ImportDEK(dbPath, garbled, recipient, kek) }, "sqlite: ImportDEK unwrap: invalid character"},
+		{"import a newer header", func() error { return ImportDEK(dbPath, future, recipient, kek) }, "sqlite: DEK header version 2 not supported"},
+		{"unknown mode", func() error { _, err := OpenEncrypted(stub, EncryptionMode(9), kek); return err }, "sqlite: unknown encryption mode 9"},
+		{"truncated ciphertext", func() error { _, err := OpenEncrypted(stub, EncryptionAtRest, kek); return err }, "stub.db.enc: sqlite: encrypted file too short"},
+	} {
+		if err := tc.run(); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want one holding %q", tc.name, err, tc.want)
+		}
+	}
+	dek, _, err := LoadOrCreateDEK(dbPath, kek)
+	if err != nil || len(dek) != 32 {
+		t.Errorf("after every refusal the KEK unwraps %d bytes, %v", len(dek), err)
+	}
+	if _, err := os.Stat(stub); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a refused open left a database behind: %v", err)
+	}
+}

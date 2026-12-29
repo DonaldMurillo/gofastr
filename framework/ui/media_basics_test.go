@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/ui/icons"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/searchmode"
 )
 
 func TestAvatarNoStatusByDefault(t *testing.T) {
@@ -2806,4 +2808,35 @@ func TestVideoPanicsOnMissingRequiredFields(t *testing.T) {
 			mustPanic(t, func() { Video(cfg) })
 		})
 	}
+}
+
+func TestHighlightMarksLiteralsTypesAndCallsPerLanguage(t *testing.T) {
+	t.Parallel()
+	kw, typ, fn := func(s string) string { return spanOf("tk-kw", s) }, func(s string) string { return spanOf("tk-type", s) }, func(s string) string { return spanOf("tk-fn", s) }
+	for _, tc := range []struct {
+		lang, code string
+		want       []string
+	}{
+		{"go", "x := true || nil == iota", []string{kw("true"), kw("nil"), kw("iota")}},
+		{"ts", "const p: Promise<Record<string, Array<Foo>>> = new Widget()", []string{typ("Promise"), typ("Record"), typ("Array"), kw("new") + " " + fn("Widget")}},
+		{"ts", "class Box extends Base {}", []string{kw("class") + " " + typ("Box"), kw("extends") + " " + typ("Base")}},
+		{"sql", "CREATE TABLE t (id bigserial, n serial); SELECT count(x) FROM t", []string{typ("bigserial"), typ("serial"), fn("count") + "(x)"}},
+		{"bash", "export A=1\nlocal b\nfunction f { return; }\nunset A", []string{kw("export"), kw("local"), kw("function"), kw("return"), kw("unset")}},
+		{"go", `s := "a\"b` + "\n" + `t := "open`, []string{spanOf("tk-str", `&quot;a\&quot;b`), spanOf("tk-str", `&quot;open`)}},
+	} {
+		mustContainS(t, highlightJoined(tc.code, tc.lang), tc.want...)
+	}
+}
+
+func TestContentOnlyMarkdownKeepsCodeAsWrittenUnderItsFilename(t *testing.T) {
+	t.Parallel()
+	const src = "```go title=\"main.go\"\nx := 1\n```\n\n```\nplain\n```\n"
+	full := string(Markdown(MarkdownConfig{Source: src}))
+	mustContainS(t, full, `<span class="fui-code-block__file">main.go</span>`, "fui-copy-btn", `<span class="tk-num">1</span>`)
+	bare := string(Markdown(MarkdownConfig{Source: src, Ctx: searchmode.WithContentOnly(context.Background())}))
+	mustContainS(t, bare, `<span>main.go</span> <pre tabindex="0"><code class="language-go"`, "x := 1\n</code></pre>", "<pre tabindex=\"0\"><code>plain\n</code></pre>")
+	mustNotContainS(t, bare, "fui-code-block", "fui-copy-btn", "tk-num")
+	untitled := string(Markdown(MarkdownConfig{Source: "```\nplain\n```\n", Ctx: searchmode.WithContentOnly(context.Background())}))
+	mustContainS(t, untitled, "<pre tabindex=\"0\"><code>plain\n</code></pre>")
+	mustNotContainS(t, untitled, "<span>")
 }

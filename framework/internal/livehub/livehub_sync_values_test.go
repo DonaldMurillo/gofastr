@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"html"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -805,5 +806,283 @@ func jsShapeCheck(t *testing.T, src string) func([]string) []bool {
 		var res []bool
 		req(t, json.Unmarshal(out, &res) == nil && len(res) == len(texts), "node=%q", out)
 		return res
+	}
+}
+
+type mutationWorld struct {
+	h    *Hub
+	ent  string
+	name string
+	fail error
+	got  Change
+}
+
+func newMutationWorld(t *testing.T) *mutationWorld {
+	t.Helper()
+	s := newMemStore()
+	w := &mutationWorld{h: newTestHub(s), ent: uniq("ent"), name: uniq("mut")}
+	s.put(w.ent, map[string]any{"id": "1", "val": "old", "note": "n1", "lock": 4})
+	w.h.RegisterVersionColumn(w.ent, "lock")
+	f := valField(w.h, w.ent)
+	w.h.RegisterField(&FieldSpec{Entity: w.ent, Column: "note", Render: func(_ context.Context, row map[string]any) render.HTML {
+		return render.HTML(fmt.Sprint(row["note"]))
+	}})
+	w.h.RegisterMutation(&MutationSpec{Name: w.name, Field: f, Fn: func(_ context.Context, c Change) error {
+		w.got = c
+		if w.fail == nil && c.ID == "1" {
+			s.put(w.ent, map[string]any{"id": "1", "val": c.Value, "note": "n1", "lock": 5})
+		}
+		return w.fail
+	}})
+	return w
+}
+
+type mutationPost struct {
+	method, ctype, query, body string
+	header                     [2]string
+	mutation                   string
+}
+
+func (w *mutationWorld) post(p mutationPost) *httptest.ResponseRecorder {
+	method, name := cmpOr(p.method, http.MethodPost), cmpOr(p.mutation, w.name)
+	query := strings.ReplaceAll(p.query, "ENT", w.ent)
+	r := httptest.NewRequest(method, "http://example.com"+MutationPath(name)+"?"+query, strings.NewReader(strings.ReplaceAll(p.body, "ENT", w.ent))).WithContext(asUser("u1"))
+	r.Header.Set("Content-Type", cmpOr(p.ctype, "application/json"))
+	if p.header[0] != "" {
+		r.Header.Set(p.header[0], p.header[1])
+	}
+	rec := httptest.NewRecorder()
+	w.h.ServeMutation(rec, r, name)
+	return rec
+}
+
+func cmpOr(v, def string) string {
+	if v == "" {
+		return def
+	}
+	return v
+}
+
+const (
+	formType     = "application/x-www-form-urlencoded"
+	mutationAddr = "e=ENT&id=1&field=val&v=w4"
+)
+
+func TestMutationAnswersByRequestShape(t *testing.T) {
+	multipart := "--B\r\nContent-Disposition: form-data; name=\"value\"\r\n\r\nnew\r\n--B--\r\n"
+	for _, tc := range []struct {
+		name   string
+		post   mutationPost
+		status int
+		want   string
+		value  string
+	}{
+		{"json body", mutationPost{body: `{"e":"ENT","id":"1","field":"val","value":"new","v":"w4","fs":["note","val","ghost"]}`},
+			200, `{"v":"w5","cur":{"v":"w5","f":{"note":"n1","val":"new"}}}`, "new"},
+		{"json value, address in the query", mutationPost{query: mutationAddr, body: `{"value":"q"}`}, 200, `"val":"q"`, "q"},
+		{"entity-qualified field", mutationPost{query: "id=1&field=ENT.val", body: `{"value":"dot"}`}, 200, `"val":"dot"`, "dot"},
+		{"record unreadable after the write", mutationPost{query: "e=ENT&id=9&field=val", body: `{"value":"x"}`}, 200, `{"v":""}`, "x"},
+		{"form with a same-origin referer", mutationPost{ctype: formType, query: mutationAddr, body: "value=f", header: [2]string{"Referer", "http://example.com/page?x=1"}}, 303, "/page?x=1", "f"},
+		{"form with a foreign referer", mutationPost{ctype: formType, query: mutationAddr, body: "value=f", header: [2]string{"Referer", "http://evil.test/page"}}, 303, "/", "f"},
+		{"form with a backslash referer", mutationPost{ctype: formType, query: mutationAddr, body: "value=f", header: [2]string{"Referer", `http://example.com/\evil.test`}}, 303, "/", "f"},
+		{"multipart form", mutationPost{ctype: "multipart/form-data; boundary=B", query: mutationAddr, body: multipart}, 303, "/", "new"},
+		{"GET", mutationPost{method: http.MethodGet}, 405, `"code":405`, ""},
+		{"cross-site", mutationPost{header: [2]string{"Sec-Fetch-Site", "cross-site"}, body: `{}`}, 403, `"code":403`, ""},
+		{"unknown mutation", mutationPost{mutation: "ghost", body: `{}`}, 404, `"code":404`, ""},
+		{"text body", mutationPost{ctype: "text/plain", body: "x"}, 415, `"code":415`, ""},
+		{"malformed json", mutationPost{body: `{"id":`}, 400, `"code":400`, ""},
+		{"malformed form", mutationPost{ctype: formType, query: mutationAddr, body: "value=%zz"}, 400, "<!doctype html>", ""},
+		{"malformed multipart", mutationPost{ctype: "multipart/form-data; boundary=B", query: mutationAddr, body: "--B\r\nbroken"}, 400, "<!doctype html>", ""},
+		{"another entity", mutationPost{body: `{"e":"other","id":"1","field":"val"}`}, 400, `"code":400`, ""},
+		{"another field", mutationPost{body: `{"e":"ENT","id":"1","field":"note"}`}, 400, `"code":400`, ""},
+		{"no id", mutationPost{body: `{"e":"ENT","field":"val"}`}, 400, `"code":400`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newMutationWorld(t)
+			rec := w.post(tc.post)
+			got := rec.Body.String()
+			if rec.Code == http.StatusSeeOther {
+				got = rec.Header().Get("Location")
+			}
+			chk(t, rec.Code == tc.status && strings.Contains(got, tc.want), "answered %d %q, want %d containing %q", rec.Code, got, tc.status, tc.want)
+			chk(t, w.got.Value == tc.value && (tc.value == "") == (w.got.Entity == ""), "mutation ran with %+v, want value %q", w.got, tc.value)
+		})
+	}
+}
+
+type teapotError struct{}
+
+func (teapotError) Error() string   { return "teapot" }
+func (teapotError) StatusCode() int { return http.StatusTeapot }
+
+func TestMutationFailureAnswersTheErrorsStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		fail   error
+		post   mutationPost
+		status int
+		want   string
+	}{
+		{"conflict", ErrConflict, mutationPost{body: `{"fs":["note"]}`}, 409, `{"v":"w4","f":{"note":"n1","val":"old"},"error":"Updated elsewhere"}`},
+		{"conflict on a form", ErrConflict, mutationPost{ctype: formType, body: "value=x"}, 409, "<title>Updated elsewhere</title>"},
+		{"conflict on a record now gone", ErrConflict, mutationPost{query: "e=ENT&id=9&field=val", body: `{}`}, 404, `"code":404`},
+		{"forbidden", fmt.Errorf("no: %w", crud.ErrForbidden), mutationPost{body: `{}`}, 403, `"code":403`},
+		{"gone", errGone, mutationPost{body: `{}`}, 404, `"code":404`},
+		{"gone on a form", sql.ErrNoRows, mutationPost{ctype: formType, body: "value=x"}, 404, "<!doctype html>"},
+		{"validation", &crud.ValidationError{}, mutationPost{body: `{}`}, 400, `"code":400`},
+		{"state", &crud.StateError{}, mutationPost{body: `{}`}, 422, `"code":422`},
+		{"status error", teapotError{}, mutationPost{body: `{}`}, 418, `"code":418`},
+		{"anything else", errors.New("disk on fire"), mutationPost{body: `{}`}, 500, `"code":500`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newMutationWorld(t)
+			w.fail = tc.fail
+			if tc.post.query == "" {
+				tc.post.query = mutationAddr
+			}
+			rec := w.post(tc.post)
+			body := rec.Body.String()
+			chk(t, rec.Code == tc.status && strings.Contains(body, tc.want), "answered %d %q, want %d containing %q", rec.Code, body, tc.status, tc.want)
+			chk(t, !strings.Contains(body, "disk on fire") && rec.Header().Get("Cache-Control") == "no-store", "failure leaked its cause or may be cached: %q", body)
+		})
+	}
+}
+
+func TestSyncRefusesByRequestShape(t *testing.T) {
+	h := newTestHub(newMemStore())
+	for _, tc := range []struct {
+		method, ctype string
+		header        [2]string
+		want          int
+	}{
+		{http.MethodGet, "application/json", [2]string{"X-None", ""}, http.StatusMethodNotAllowed},
+		{http.MethodPost, "application/json", [2]string{"Sec-Fetch-Site", "cross-site"}, http.StatusForbidden},
+		{http.MethodPost, "text/plain", [2]string{"X-None", ""}, http.StatusUnsupportedMediaType},
+	} {
+		r := httptest.NewRequest(tc.method, SyncPath, strings.NewReader(`{}`)).WithContext(asUser("u1"))
+		r.Header.Set("Content-Type", tc.ctype)
+		r.Header.Set(tc.header[0], tc.header[1])
+		w := httptest.NewRecorder()
+		h.ServeSync(w, r)
+		chk(t, w.Code == tc.want && strings.Contains(w.Body.String(), fmt.Sprintf(`"code":%d`, tc.want)), "%s %s %v = %d %s", tc.method, tc.ctype, tc.header, w.Code, w.Body)
+		chk(t, (tc.want == http.StatusMethodNotAllowed) == (w.Header().Get("Allow") == http.MethodPost), "Allow = %q on a %d", w.Header().Get("Allow"), tc.want)
+	}
+}
+
+func TestVersionPrefersTheCounterThenTheTimestampThenAHash(t *testing.T) {
+	h := newTestHub(newMemStore())
+	h.RegisterVersionColumn("docs", "lock")
+	at := time.UnixMicro(42).UTC()
+	for _, tc := range []struct {
+		row  map[string]any
+		want string
+	}{
+		{map[string]any{"lock": int64(3)}, "w3"},
+		{map[string]any{"lock": 3}, "w3"},
+		{map[string]any{"lock": int32(3)}, "w3"},
+		{map[string]any{"lock": uint64(3)}, "w3"},
+		{map[string]any{"lock": float64(3)}, "w3"},
+		{map[string]any{"lock": []byte("3")}, "w3"},
+		{map[string]any{"lock": "3"}, "w3"},
+		{map[string]any{"lock": -1, "updated_at": at}, "v42"},
+		{map[string]any{"lock": 1.5, "updatedAt": &at}, "v42"},
+		{map[string]any{"lock": "x", "updated_at": "1970-01-01T00:00:00.000042Z"}, "v42"},
+		{map[string]any{"lock": true, "updated_at": "1970-01-01 00:00:00.000042"}, "v42"},
+		{map[string]any{"updated_at": (*time.Time)(nil)}, "h"},
+		{map[string]any{"updated_at": "yesterday"}, "h"},
+		{map[string]any{"fn": func() {}}, "h"},
+	} {
+		got := h.Version("docs", tc.row)
+		exact := tc.want != "h" && got == tc.want
+		hashed := tc.want == "h" && len(got) == 17 && got[0] == 'h' && got == h.Version("docs", tc.row)
+		chk(t, exact || hashed, "Version(%v) = %q, want %q", tc.row, got, tc.want)
+	}
+	chk(t, h.Version("docs", map[string]any{"a": 1}) != h.Version("docs", map[string]any{"a": 2}), "two different rows hash to one version")
+	chk(t, h.Version("other", map[string]any{"lock": 3})[0] == 'h', "an entity with no version column read the counter")
+	mustPanic(t, "a second version column", func() { h.RegisterVersionColumn("docs", "rev") })
+}
+
+func TestFieldAndOptionMarkupBindTheRecord(t *testing.T) {
+	h := newTestHub(newMemStore())
+	h.RegisterVersionColumn("issues", "lock")
+	f := valField(h, "issues")
+	m := &MutationSpec{Name: "setval", Field: f, Fn: func(context.Context, Change) error { return nil }}
+	h.RegisterMutation(m)
+	row := map[string]any{"id": 7, "val": "open", "lock": 2}
+	ctx := inTenant(asUser("u1"), "t1")
+	got := string(h.RenderField(ctx, f, row))
+	want := fmt.Sprintf(`<span data-cui-live-field="issues.val" data-cui-live-id="7" data-cui-live-rt="%s" data-cui-live-version="w2">open</span>`, h.tag("t1", "issues", "7"))
+	chk(t, got == want, "RenderField = %s\nwant %s", got, want)
+	bare := string(h.RenderField(ctx, f, nil))
+	chk(t, bare == `<span data-cui-live-field="issues.val"><nil></span>`, "RenderField(nil row) = %s, want a span bound to no record", bare)
+
+	attrs := h.OptionAttrs(ctx, f, row, m, "done")
+	wantAttrs := map[string]string{
+		"type": "submit", "name": "value", "value": "done", "formmethod": "post",
+		"formaction":        "/__gofastr/live/m/setval?e=issues&field=val&id=7&v=w2",
+		"data-cui-live-set": "issues.val", "data-cui-live-id": "7", "data-cui-live-value": "done",
+		"data-cui-live-version": "w2", "data-cui-live-m": "setval", "data-cui-live-html": "done",
+	}
+	chk(t, maps.Equal(attrs, wantAttrs), "OptionAttrs = %v\nwant %v", attrs, wantAttrs)
+	chk(t, row["val"] == "open", "OptionAttrs changed the row it predicts from: %v", row)
+
+	keyed := New(Env{KeyColumn: func(entity string) string { return map[string]string{"users": "uuid"}[entity] }})
+	chk(t, keyed.keyColumn("users") == "uuid" && keyed.keyColumn("issues") == "id" && keyed.recordKey("issues") == "", "KeyColumn answers not passed through")
+	plain := New(Env{})
+	chk(t, plain.keyColumn("users") == "id" && plain.recordKey("users") == "id" && plain.env.Logger != nil, "a hub with no KeyColumn does not key by id")
+}
+
+func TestStagedColumnValuesBumpTheAddressesTheyName(t *testing.T) {
+	h, _ := projectHub(t, nil)
+	_, mb, _ := admit(t, h, asUser("u1"), "project/7", "project/8", "project/7.5", "project/1099511627776", "project/1073741824")
+	for _, tc := range []struct {
+		value any
+		want  []string
+	}{
+		{"7", []string{"project/7"}},
+		{7, []string{"project/7"}},
+		{float64(7), []string{"project/7"}},
+		{float32(8), []string{"project/8"}},
+		{float64(1 << 40), []string{"project/1099511627776"}},
+		{float32(1 << 30), []string{"project/1073741824"}},
+		{7.5, []string{"project/7.5"}},
+		{float32(7.5), []string{"project/7.5"}},
+		{[]byte("8"), []string{"project/8"}},
+		{[]any{float64(7), "8"}, []string{"project/7", "project/8"}},
+		{[]string{"8", "7"}, []string{"project/7", "project/8"}},
+		{[]int{7, 8}, []string{"project/7", "project/8"}},
+		{[1]int64{8}, []string{"project/8"}},
+		{"9", nil},
+	} {
+		noErr(t, h.Stage(context.Background(), "issues", "1", map[string]any{"project_id": tc.value}))
+		got := mb.bumped()
+		chk(t, slices.Equal(got, tc.want), "project_id %#v bumped %v, want %v", tc.value, got, tc.want)
+	}
+	chk(t, slices.Equal(h.ByColumns("issues"), []string{"project_id"}) && h.ByColumns("ghosts") == nil, "ByColumns = %v", h.ByColumns("issues"))
+}
+
+func TestRegistrationRefusesDuplicatesAndBadNames(t *testing.T) {
+	h := newTestHub(newMemStore())
+	f := valField(h, "issues")
+	region := &RegionSpec{Name: "box", Render: func(context.Context, map[string]string) (render.HTML, error) { return "", nil }}
+	h.RegisterRegion(region)
+	fn := func(context.Context, Change) error { return nil }
+	h.RegisterMutation(&MutationSpec{Name: "set", Field: f, Fn: fn})
+	for _, tc := range []struct {
+		what     string
+		register func()
+	}{
+		{"region box registered twice", func() { h.RegisterRegion(&RegionSpec{Name: "box"}) }},
+		{"field issues.val registered twice", func() { h.RegisterField(&FieldSpec{Entity: "issues", Column: "val"}) }},
+		{"mutation set registered twice", func() { h.RegisterMutation(&MutationSpec{Name: "set", Field: f, Fn: fn}) }},
+		{"needs a field", func() { h.RegisterMutation(&MutationSpec{Name: "orphan", Fn: fn}) }},
+		{"this App registered", func() {
+			h.RegisterMutation(&MutationSpec{Name: "stray", Field: &FieldSpec{Entity: "issues", Column: "val"}, Fn: fn})
+		}},
+		{`name "a.b" must be`, func() { h.RegisterField(&FieldSpec{Entity: "a.b", Column: "val"}) }},
+		{`name "" must be`, func() { h.RegisterRecheckOn("issues", "") }},
+	} {
+		msg := panicOf(tc.register)
+		chk(t, strings.Contains(msg, tc.what), "panic %q, want it to name %q", msg, tc.what)
 	}
 }

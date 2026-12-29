@@ -1,7 +1,10 @@
 package exif
 
 import (
+	"bytes"
 	"encoding/binary"
+	"image"
+	"image/draw"
 	"testing"
 )
 
@@ -41,6 +44,39 @@ func TestParseTIFFOrientation(t *testing.T) {
 	} {
 		if got := ParseTIFFOrientation(tc.data); got != tc.want {
 			t.Errorf("%s: got %d, want %d", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestOrientBakesEachOrientationIntoThePixels(t *testing.T) {
+	src := image.NewGray(image.Rect(10, 20, 12, 23))
+	copy(src.Pix, []uint8{1, 2, 3, 4, 5, 6})
+	newDst := func(r image.Rectangle) draw.Image { return image.NewGray(r) }
+	for orient, want := range map[int][]uint8{
+		2: {2, 1, 4, 3, 6, 5},
+		3: {6, 5, 4, 3, 2, 1},
+		4: {5, 6, 3, 4, 1, 2},
+		5: {1, 3, 5, 2, 4, 6},
+		6: {5, 3, 1, 6, 4, 2},
+		7: {6, 4, 2, 5, 3, 1},
+		8: {2, 4, 6, 1, 3, 5},
+	} {
+		got := Orient(src, orient, newDst).(*image.Gray)
+		wantBounds := image.Rect(0, 0, 2, 3)
+		if orient >= 5 {
+			wantBounds = image.Rect(0, 0, 3, 2)
+		}
+		if got.Bounds() != wantBounds || !bytes.Equal(got.Pix, want) {
+			t.Errorf("orientation %d: bounds %v pixels %v, want %v %v", orient, got.Bounds(), got.Pix, wantBounds, want)
+		}
+	}
+	for _, orient := range []int{0, 1, 9} {
+		got := Orient(src, orient, func(image.Rectangle) draw.Image {
+			t.Errorf("orientation %d allocated a destination", orient)
+			return nil
+		})
+		if got != image.Image(src) {
+			t.Errorf("orientation %d did not return the image itself", orient)
 		}
 	}
 }
