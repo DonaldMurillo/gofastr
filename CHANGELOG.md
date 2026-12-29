@@ -36,6 +36,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`ui.TabNav` opens on its current tab.** A strip wider than the phone
+  started at its first tab, with the current one cut off or out of view. A
+  browser without `scroll-initial-target` still starts at the first.
+
 - **`gofastr audit ui --as` signs in to an app that mounts `auth.CSRF`.**
   The app refused the audit's `dev_session` call with a 403.
 

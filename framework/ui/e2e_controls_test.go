@@ -1773,6 +1773,23 @@ func TestE2E_TabNavStyledInBothShapes(t *testing.T) {
 	}
 }
 
+// A strip wider than its place opens slid to the current tab.
+func TestE2E_TabNavOpensOnTheCurrentTab(t *testing.T) {
+	chromedptest.Parallel(t)
+	items := []ui.TabNavItem{{Text: "What you get", Href: "/a"}, {Text: "Plan and invoices", Href: "/b"}, {Text: "Agreements", Href: "/c"}, {Text: "People", Href: "/d", Current: true}, {Text: "You", Href: "/e"}}
+	srv := menuTriggerAxeServer(t, `<div style="inline-size:240px">`+string(ui.TabNav(ui.TabNavConfig{ID: "strip", Label: "Account", Items: items}))+`</div>`)
+	browser := axetest.NewBrowser(t)
+	ctx, cancel := axetest.NewTab(t, browser)
+	defer cancel()
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`(() => { const s = document.getElementById('strip'), t = s.querySelector('[aria-current]').getBoundingClientRect(), r = s.getBoundingClientRect(); return s.scrollLeft > 0 && t.left >= r.left - 1 && t.right <= r.right + 1; })()`,
+			chromedp.WithPollingTimeout(5*time.Second)),
+	); err != nil {
+		t.Fatalf("the current tab is out of view: %v", err)
+	}
+}
+
 func TestNestedTabsKeepTheirOwnPanel(t *testing.T) {
 	chromedptest.Parallel(t)
 	if testing.Short() {
