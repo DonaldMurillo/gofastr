@@ -21,7 +21,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/settings"
 )
 
-const staticMount = `fwApp.Mount(uihost.New(site, uihost.WithStaticDir("static")))`
+const staticMount = `fwApp.Mount(uihost.New(site, uihost.WithStaticDir("static"),`
 
 type templateFileSetCase struct {
 	name               string
@@ -50,7 +50,7 @@ func TestInitTemplateFileSets(t *testing.T) {
 		{name: "ui_space_form", flags: []string{"--template", "ui"}, want: ui,
 			mainHas: []string{`site.Register("/interactive", &InteractiveScreen{}, nil)`}, mainLacks: []string{"WithDB"}},
 		{name: "minimal", flags: []string{"--template=minimal"}, want: minimal,
-			mainHas:   []string{`site.Register("/", &HomeScreen{}, nil)`, "fwApp.Mount(uihost.New(site))"},
+			mainHas:   []string{`site.Register("/", &HomeScreen{}, nil)`, "fwApp.Mount(uihost.New(site,"},
 			mainLacks: []string{"SetDefaultLayout", "/interactive", "pingIsland", "WithDB", "battery/auth"}},
 		{name: "no_entity", flags: []string{"--no-entity"}, want: minimal,
 			mainHas: []string{`site.Register("/", &HomeScreen{}, nil)`}, mainLacks: []string{"SetDefaultLayout", "/interactive"}},
@@ -69,6 +69,7 @@ func TestInitTemplateFileSets(t *testing.T) {
 			checkInitEnv(t, root, want["entities/entities.go"])
 			checkGofmtClean(t, root)
 			if want["screens.go"] {
+				assertContainsAll(t, "main.go", mainGo, "uihost.WithRobots(", "uihost.WithSitemap(", "AutoCanonical: true")
 				assertLacksAll(t, "screens.go", clitest.ReadFile(t, root, "screens.go"), "DESIGN.md")
 			}
 		})

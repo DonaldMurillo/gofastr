@@ -930,8 +930,8 @@ func TestE2E_HeadInjection_CanonicalOnSEOPage(t *testing.T) {
 		t.Errorf("/seo canonical = %q, want %q", c, publicURL()+"/seo")
 	}
 	collectHeadHTML(t, ctx, base+"/")
-	if c := evalStr(t, ctx, `document.head.querySelector('link[rel="canonical"]')?.href || ""`); c != "" {
-		t.Errorf("home page should NOT emit a canonical link, got %q", c)
+	if c := evalStr(t, ctx, `document.head.querySelector('link[rel="canonical"]')?.href || ""`); c != publicURL()+"/" {
+		t.Errorf("home canonical = %q, want %q", c, publicURL()+"/")
 	}
 }
 

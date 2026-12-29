@@ -118,8 +118,11 @@ func heroSection() render.HTML {
 			ui.LinkButton(ui.LinkButtonConfig{Label: "Get started", Href: "/get-started"}),
 			ui.LinkButton(ui.LinkButtonConfig{Label: "Why GoFastr?", Href: "/philosophy", Variant: ui.ButtonGhost}),
 		},
-		Footer: ui.CodeBlock(ui.CodeBlockConfig{Code: installCommand(), Language: "shell", Filename: "terminal", ShowCopy: true, Wrap: true}),
-		Media:  html.Image(html.ImageConfig{Src: "/flight.svg", Alt: "", ExtraAttrs: html.Attrs{"width": "1200", "height": "200"}}),
+		Footer: ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+			ui.CodeBlock(ui.CodeBlockConfig{Code: installCommand(), Language: "shell", Filename: "terminal", ShowCopy: true, Wrap: true}),
+			html.Paragraph(html.TextConfig{}, render.Text("Before you push, run "), codeText("gofastr verify"), render.Text(" to check tests, permissions, accessibility, SEO and Core Web Vitals. "), ui.Link(ui.LinkConfig{Href: "/docs/contracts", Text: "See what gets checked"})),
+		),
+		Media: html.Image(html.ImageConfig{Src: "/flight.svg", Alt: "", ExtraAttrs: html.Attrs{"width": "1200", "height": "200"}}),
 	})
 }
 
@@ -160,6 +163,7 @@ func tourNavigation() render.HTML {
 
 func tourDevelopment() render.HTML {
 	return tourStep("tour-dev", "Working with agents",
+		html.Paragraph(html.TextConfig{}, render.Text("Still deciding what to ship? Record a test gap or SEO decision and its reason in "), codeText("gofastr.settings.yml"), render.Text(". Production builds block until the check passes.")),
 		html.Paragraph(html.TextConfig{}, render.Text("An agent reading these docs can fetch "), ui.Link(ui.LinkConfig{Href: "/philosophy", Text: "Why GoFastr?"}), render.Text(" as "), ui.Link(ui.LinkConfig{Href: "/philosophy/llm.md", Text: "Markdown", ExtraAttrs: html.Attrs{"target": "_blank", "rel": "noopener"}}), render.Text(". An agent editing this site can inspect the routes and logs through "), codeText("gofastr dev"), render.Text(" and check its changes with "), codeText("gofastr verify"), render.Text(".")),
 		ui.Cluster(ui.ClusterConfig{Gap: ui.GapXL}, tourLink("Working with coding agents →", "/docs/building-with-agents"), tourLink("Build your first app →", "/get-started")),
 		ui.Collapsible(ui.CollapsibleConfig{Summary: "Go examples: core, framework, full-stack"}, ui.CodeTabs(

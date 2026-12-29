@@ -577,6 +577,28 @@ func TestDirForFindsTheWorkspace(t *testing.T) {
 	if got := DirFor(filepath.Join(ws, "lone")); got != ws {
 		t.Errorf("DirFor under the workspace = %q, want %q", got, ws)
 	}
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(ws, FileName)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeTo(ws, newManifest()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadFor(app); err != nil {
+		t.Fatalf("missing shared test evidence: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(VerificationFile(app)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(VerificationFile(app), []byte("{bad"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadFor(app); err == nil {
+		t.Fatal("corrupt app evidence fell back to shared tests")
+	}
+	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", ws)
+	if _, err := ReadFor(app); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestSweepEnableTwiceKeepsUnflushedData(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/appgen"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/seoaudit"
 	"github.com/DonaldMurillo/gofastr/codegen"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 	"github.com/DonaldMurillo/gofastr/internal/contractsrun"
@@ -38,7 +39,8 @@ func RunBuild(args []string) {
 		cli.OsExit(1)
 		return
 	}
-	if err := project.ValidateBuildTarget(context.Background(), opts.pkg, opts.env()...); err != nil {
+	targetDir, err := project.BuildTargetDir(context.Background(), opts.pkg, opts.env()...)
+	if err != nil {
 		cli.Fail("Build target %q is invalid: %v", opts.pkg, err)
 		cli.OsExit(1)
 		return
@@ -49,7 +51,7 @@ func RunBuild(args []string) {
 		}
 		return
 	}
-	if !passesGates(opts) || !compile(opts) {
+	if !passesGates(opts, targetDir) || !compile(opts) {
 		cli.OsExit(1)
 		return
 	}
@@ -80,7 +82,7 @@ type gate struct {
 	run                   func() bool
 }
 
-func passesGates(opts buildOptions) bool {
+func passesGates(opts buildOptions, targetDir string) bool {
 	for _, g := range []gate{
 		{
 			skip: opts.target == "", start: "Checking that every package compiles for WebAssembly...", passed: "every package compiles",
@@ -107,9 +109,9 @@ func passesGates(opts buildOptions) bool {
 			run:    func() bool { return buildEmbedGate(opts.allowUnverifiedEmbeds, opts.env(), opts.packages()...) },
 		},
 		{
-			skip: opts.noContracts, start: "Verifying contracts...", passed: "contracts verified",
-			failed: "Contract verification failed. Run `gofastr verify` for the full report, or skip once with --no-contracts",
-			run:    func() bool { return buildContractsGate(".") },
+			start: "Verifying contracts...", passed: "contracts verified",
+			failed: "Contract verification failed. Run `gofastr verify` for the full report",
+			run:    func() bool { return buildContractChecks(".", targetDir, opts.noContracts) },
 		},
 	} {
 		if g.skip {
@@ -360,16 +362,62 @@ func runGo(args ...string) bool {
 }
 
 func buildContractsGate(root string) bool {
-	report, err := contractsrun.RunPipeline(root, "", contracts.RunOptions{}, true)
+	return buildContractChecks(root, root, false)
+}
+
+func buildContractChecks(root, target string, onlyDeferred bool) bool {
+	cfg, err := contracts.LoadConfig(root, "")
+	if err != nil {
+		cli.Fail("contracts: %v", err)
+		return false
+	}
+	if !onlyDeferred || len(cfg.Deferrals) > 0 {
+		if !checkBuildContracts(root, cfg, onlyDeferred) {
+			return false
+		}
+	}
+	if root == target {
+		return true
+	}
+	local, err := contracts.LoadConfig(target, "")
+	if err != nil {
+		cli.Fail("contracts: %v", err)
+		return false
+	}
+	if local.Path == cfg.Path || len(local.Deferrals) == 0 {
+		return true
+	}
+	return checkBuildContracts(root, local, true)
+}
+
+func checkBuildContracts(root string, cfg *contracts.Config, onlyDeferred bool) bool {
+	pass, err := contracts.NewPass(root, cfg)
+	if err != nil {
+		cli.Fail("contracts: %v", err)
+		return false
+	}
+	pass.RequireSEO = !onlyDeferred
+	if err := seoaudit.Refresh(pass); err != nil {
+		cli.Fail("SEO audit: %v", err)
+		return false
+	}
+	report, err := contractsrun.RunPass(pass, "", contracts.RunOptions{}, !onlyDeferred)
 	if err != nil {
 		cli.Fprintf(os.Stderr, "contracts: %v\n", err)
 		return false
 	}
-	if report.Passed() && report.Counts.Warnings == 0 {
+	if onlyDeferred {
+		cli.Print(report.FormatDeferred())
+		for _, msg := range report.Errors {
+			cli.Fail("%s", msg)
+		}
+		return report.PendingDeferrals() == 0 && len(report.Errors) == 0
+	}
+	if report.Passed() && report.Counts.Warnings == 0 && len(report.Deferred) == 0 {
 		return true
 	}
 	fmt.Print(contracts.FormatText(report, contracts.TextOptions{Color: cli.StdoutIsTTY}))
-	return report.Passed()
+	return report.Passed() && report.PendingDeferrals() == 0
 }
 
 func buildEmbedGate(allowUnverified bool, env []string, patterns ...string) bool {
@@ -385,17 +433,5 @@ func buildCommandExtRefusal(d codegen.Discovery) string {
 	return fmt.Sprintf("%s: %s\n"+
 		"Set GOFASTR_CODEGEN_ALLOW_COMMANDS=1 to allow commands from a discovered config, "+
 		"or run gofastr generate --config %s and then gofastr build --no-generate",
-		codegen.ErrCommandExtensionNotAllowed, d.CommandExtensionDetails(), shellWord(d.Path))
-}
-
-func shellWord(s string) string {
-	plain := s != ""
-	for i := 0; i < len(s) && plain; i++ {
-		c := s[i]
-		plain = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("_-./:@%+=,", c) >= 0
-	}
-	if plain {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+		codegen.ErrCommandExtensionNotAllowed, d.CommandExtensionDetails(), cli.ShellWord(d.Path))
 }

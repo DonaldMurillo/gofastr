@@ -51,11 +51,16 @@ func TestJSONStdoutParity(t *testing.T) {
 			{name: "compile-rule-success", args: []string{"compile-rule", "--json", "--primitive", "app", "never call fmt.Println"}, setup: jsonParityPrimitives},
 			{name: "compile-rule-failure", args: []string{"compile-rule", "--json", "--primitive", "missing", "never call fmt.Println"}, code: 2, setup: jsonParityPrimitives},
 		},
+		"defer": {
+			{name: "list", args: []string{"--list", "--json"}},
+			{name: "bad-mode", args: []string{"--clean", "--json"}, code: 2},
+		},
 		"verify": {
 			{name: "failure", args: []string{"--json", "--unknown-json-parity"}, code: 2},
 			{name: "success", args: []string{"--json", "--list"}},
 			{name: "explain-success", args: []string{"--json", "--explain", "GOFASTR1002"}},
 			{name: "explain-failure", args: []string{"--json", "--explain", "GOFASTR0000"}, code: 2},
+			{name: "deferred", args: []string{"--deferred", "--json"}},
 			{name: "report", args: []string{"--json", "--report", "--no-vet"}, setup: jsonParityProject},
 		},
 		"semantic": {
@@ -73,6 +78,7 @@ func TestJSONStdoutParity(t *testing.T) {
 			{name: "doctor-missing", args: []string{"doctor", "missing-plugin", "--json"}, code: 1},
 		},
 		"audit": {
+			{name: "seo-bad-flag", args: []string{"seo", "--invalid", "--json"}, code: 2},
 			{name: "code-recipes-success", args: []string{"code", "recipes", "--json"}},
 			{name: "code-unknown-flag", args: []string{"code", "--json", "--unknown-json-parity"}, code: 2},
 			{name: "taste-profile-success", args: []string{"taste", "profile", "--json"}},
@@ -290,6 +296,8 @@ func jsonParityPrimitives(t *testing.T) {
 
 func jsonParityProject(t *testing.T) {
 	t.Helper()
+	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
+	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "")
 	clitest.WriteTestFile(t, "go.mod", "module example.com/jsonparity\n\ngo 1.26\n")
 	clitest.WriteTestFile(t, "gofastr.yml", `app:
   name: JSONParity
@@ -450,6 +458,7 @@ func TestJSONModeDecisions(t *testing.T) {
 		{"plugin", []string{"doctor", "--json"}, true},
 		{"plugin", []string{"list"}, false},
 		{"plugin", []string{"add", "tool", "/bin/tool", "--", "--json"}, false},
+		{"audit", []string{"seo", "--json"}, true},
 		{"audit", []string{"code", "--json"}, true},
 		{"audit", []string{"code", "recipes", "--json"}, true},
 		{"audit", []string{"code", "hook", "--json"}, false},

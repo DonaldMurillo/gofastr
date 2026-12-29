@@ -8,6 +8,12 @@ docs:
 on_change:
   - A new flag goes in printVerifyUsage and framework/docs/content/contracts.md.
 invariants:
+  - id: full-app-verification
+    rule: Full verification of a runnable application runs tests with fresh coverage. Filtered checks and library roots do not launch applications.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestFullAppSelectsOnlyRunnableRoots
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyCommandRunsAppTests
+      - test: cmd/gofastr/internal/verifycmd.TestAppTestsRefreshEvidenceAndPropagateFailures
   - id: audit-findings-set-the-exit-code
     rule: With --audit, a blocking code audit finding makes verify exit 1 with passed false in the JSON, and a code_audit config that cannot be read makes it exit 2.
     enforced_by:

@@ -214,7 +214,7 @@ func JSONMode(args []string) bool {
 		return false
 	}
 	switch args[0] {
-	case "ui":
+	case "ui", "seo":
 		return true
 	case "code":
 		return len(args) < 2 || args[1] != "hook"
@@ -238,6 +238,8 @@ func RunAudit(args []string) {
 	switch args[0] {
 	case "deps":
 		runAuditDeps(args[1:])
+	case "seo":
+		runAuditSEO(args[1:])
 	case "a11y":
 		runAuditA11y(args[1:])
 	case "ui":
@@ -274,6 +276,7 @@ func printAuditUsage() {
 	fmt.Println()
 	fmt.Println("Subcommands:")
 	fmt.Println("  deps    Find candidate global registration calls in a source tree")
+	fmt.Println("  seo     Audit public pages and Core Web Vitals with --url")
 	fmt.Println("  a11y    Accessibility audit: static lint of core-ui/html usage, or a full")
 	fmt.Println("          axe-core scan of a running app with --url (see `gofastr audit a11y --help`)")
 	fmt.Println("  ui      3-tier UI/UX layout & interaction audit (horizontal overflow, feedback")

@@ -25,6 +25,15 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING** [Verification](framework/docs/content/contracts.md) now runs
+  tests in a trusted app directory and checks public pages in Chrome for
+  accessibility, SEO and Core Web Vitals. Missing route, role, permission
+  and entity coverage in a manifest and unguarded mutations fail by default.
+  Run `gofastr verify` before building a screen app. Production builds
+  block unresolved entries in `contracts.defer` even with `--no-contracts`.
+
 ### Fixed
 
 - **`GOFASTR2008` reports a session cookie with a camel-case name again.**

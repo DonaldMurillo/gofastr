@@ -17,6 +17,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/seoaudit"
 	"github.com/DonaldMurillo/gofastr/core/settings"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 	_ "github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
@@ -38,6 +39,17 @@ func RunVerify(args []string) {
 	case opts.help:
 		printVerifyUsage()
 		return
+	case opts.deferred:
+		if opts.list || opts.explain != "" || opts.fix || opts.audit || opts.report || opts.baselineWrite || opts.baselineSet || opts.changed || opts.sarifPath != "" || len(opts.rules)+len(opts.capabilities)+len(opts.analyzers) > 0 {
+			failRun(opts.json, "--deferred lists the whole project's deferred requirements and cannot be combined with other actions or filters")
+			cli.OsExit(2)
+			return
+		}
+		if err := listDeferred(opts.root, opts.configPath, opts.json); err != nil {
+			failRun(opts.json, "%v", err)
+			cli.OsExit(2)
+		}
+		return
 	case opts.explain != "":
 		explainRule(opts.explain, opts.json)
 		return
@@ -55,6 +67,7 @@ func RunVerify(args []string) {
 
 // verifyRun is one run over a tree: each step reads what the one before left.
 type verifyRun struct {
+	fullApp   bool
 	opts      verifyOptions
 	cfg       *contracts.Config
 	pass      *contracts.Pass
@@ -68,6 +81,22 @@ type verifyRun struct {
 	fixed   []contracts.FixedDiagnostic
 }
 
+func (v *verifyRun) checkApp() bool {
+	v.fullApp = v.opts.fullApp(v.pass)
+	if !v.fullApp {
+		return true
+	}
+	if err := verifyApp(v.pass, v.opts.json); err != nil {
+		if v.opts.json {
+			v.failedReport(err.Error())
+		} else {
+			cli.Fail("%v", err)
+		}
+		return false
+	}
+	return true
+}
+
 // run returns the exit code, or the error that stopped the run.
 func (v *verifyRun) run() (int, error) {
 	if err := v.opts.conflict(); err != nil {
@@ -76,7 +105,7 @@ func (v *verifyRun) run() (int, error) {
 	if err := v.load(); err != nil {
 		return 0, err
 	}
-	if !v.runVet() {
+	if !v.runVet() || !v.checkApp() {
 		return 1, nil
 	}
 	if err := v.analyze(); err != nil {
@@ -283,7 +312,11 @@ func (v *verifyRun) vetFailed(out string) {
 		return
 	}
 	v.vet.Output = out
-	data, err := contracts.FormatJSON(&contracts.Report{
+	v.failedReport()
+}
+
+func (v *verifyRun) failedReport(problems ...string) {
+	data, err := contracts.FormatJSON(&contracts.Report{Errors: problems,
 		Root: v.pass.Root, ConfigPath: v.cfg.Path, FailOn: v.cfg.FailOn,
 		Vet: v.vet, Notices: v.notices, Fixed: v.fixed,
 	})
@@ -294,7 +327,23 @@ func (v *verifyRun) vetFailed(out string) {
 	emitVerifyJSON(data)
 }
 
+func (o verifyOptions) requiresSEO() bool {
+	for _, id := range o.rules {
+		if rule, ok := contracts.LookupRule(id); ok && (rule.Capability == contracts.CapSEO || rule.ID == contracts.RuleAxeViolation) {
+			return true
+		}
+	}
+	return slices.Contains(o.capabilities, contracts.CapSEO) || slices.Contains(o.analyzers, "seo")
+}
+
 func (v *verifyRun) analyze() (err error) {
+	seo := v.opts.requiresSEO()
+	if !v.fullApp && (seo || len(v.opts.capabilities)+len(v.opts.analyzers) == 0) {
+		v.pass.RequireSEO = seo
+		if err := seoaudit.Refresh(v.pass); err != nil {
+			return fmt.Errorf("SEO audit: %w", err)
+		}
+	}
 	v.report, err = contracts.Run(v.pass, contracts.RunOptions{
 		Capabilities: v.opts.capabilities,
 		Analyzers:    v.opts.analyzers,
@@ -720,6 +769,7 @@ type verifyOptions struct {
 	baselinePath  string
 	baselineSet   bool
 	baselineWrite bool
+	deferred      bool
 	changedRef    string
 	changed       bool
 	json          bool
@@ -764,7 +814,7 @@ func parseVerifyArgs(args []string) (verifyOptions, error) {
 
 func (o *verifyOptions) switches() map[string]*bool {
 	return map[string]*bool{
-		"--help": &o.help, "-h": &o.help, "--json": &o.json, "--list": &o.list, "--fix": &o.fix,
+		"--help": &o.help, "-h": &o.help, "--json": &o.json, "--list": &o.list, "--deferred": &o.deferred, "--fix": &o.fix,
 		"--strict": &o.strict, "--verbose": &o.verbose, "-v": &o.verbose, "--timings": &o.timings,
 		"--no-vet": &o.noVet, "--baseline-write": &o.baselineWrite, "--changed": &o.changed,
 		"--report": &o.report, "--audit": &o.audit,
@@ -818,18 +868,23 @@ func printVerifyUsage() {
 %s:
   gofastr verify [capability...] [flags]
 
-Runs go vet and GoFastr's type-aware analyzers, then every contract
-analyzer, and reports what does not hold.
+Runs vet and contract checks. In an app directory, a full run also runs
+go test ./... and checks public screens in Chrome. It builds a fresh preview
+unless GOFASTR_SEO_URL selects a server. Only verify trusted apps.
 Strict by default: every rule in the catalog is enforced at its declared
 severity unless a gofastr.settings.yml relaxes it, or a
 %s directive on the line waives one instance.
 
 %s:
   meta  routing  permissions  security  data  entities
-  architecture  rendering  accessibility  performance  testing  ai
+  architecture  rendering  accessibility  performance  testing  seo  ai
+
+Set GOFASTR_SEO_URL to select an existing server. Filtered runs and
+--no-vet use existing coverage unless a URL is supplied.
 
 %s:
   --list             Print the rule catalog and exit
+  --deferred         List production obligations and exit (inspection only)
   --explain <rule>   Print one rule in full: why it matters and how to fix it
   --json             Machine-readable report (every diagnostic carries its rule)
   --report           Show what the project uses, ask why about each part it writes

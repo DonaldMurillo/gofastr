@@ -162,10 +162,11 @@ func buildApp() (*framework.App, string, error) {
 		uihost.WithDescription("Meridian is the revenue console for modern SaaS: customers, subscriptions, invoices, and live MRR in one calm place."),
 		uihost.WithOpenGraph(uihost.OG{Title: "Meridian: billing that runs itself", URL: siteOrigin, Type: "website"}),
 		uihost.WithSitemap(uihost.SitemapConfig{
-			BaseURL:      siteOrigin,
-			ExcludePaths: []string{"/app", "/admin", "/login", "/signup"},
+			AutoCanonical: true,
+			BaseURL:       siteOrigin,
+			ExcludePaths:  []string{"/app", "/admin", "/login", "/signup"},
 		}),
-		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/app", "/admin", "/__gofastr/"}}),
+		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/app", "/admin", "/login", "/signup", "/__gofastr/"}}),
 	)
 	fwApp.Mount(siteHost)
 	// Public SDK docs + downloads at /docs/api. The artifacts come from

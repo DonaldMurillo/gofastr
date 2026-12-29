@@ -105,7 +105,7 @@ func writeWasm(c *wasmcmd.Compiled) bool {
 	case "browser":
 		cli.Printf("  Serve it from the root of an https origin, or from localhost, with any static file server.\n")
 	case "cloudflare":
-		cli.Printf("  Deploy it: cd %s && npx wrangler deploy\n", shellWord(c.Output))
+		cli.Printf("  Deploy it: cd %s && npx wrangler deploy\n", cli.ShellWord(c.Output))
 	}
 	return true
 }

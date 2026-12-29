@@ -12,7 +12,11 @@ import (
 
 // PackageName returns the name of package pkg in dir, as go list reports it.
 func PackageName(ctx context.Context, dir, pkg string, waitDelay time.Duration, env ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "go", "list", "-buildvcs=false", "-f={{.Name}}", pkg)
+	return listPackage(ctx, dir, pkg, "{{.Name}}", waitDelay, env...)
+}
+
+func listPackage(ctx context.Context, dir, pkg, format string, waitDelay time.Duration, env ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "go", "list", "-buildvcs=false", "-f="+format, pkg)
 	cmd.Dir, cmd.Env = dir, append(os.Environ(), env...)
 	cmd.WaitDelay = waitDelay
 	out, err := cmd.Output()
@@ -28,12 +32,19 @@ func PackageName(ctx context.Context, dir, pkg string, waitDelay time.Duration, 
 }
 
 func ValidateBuildTarget(ctx context.Context, pkg string, env ...string) error {
-	name, err := PackageName(ctx, "", pkg, 0, env...)
+	_, err := BuildTargetDir(ctx, pkg, env...)
+	return err
+}
+
+// BuildTargetDir resolves the main package exactly as go build will.
+func BuildTargetDir(ctx context.Context, pkg string, env ...string) (string, error) {
+	info, err := listPackage(ctx, "", pkg, "{{.Name}}\t{{.Dir}}", 0, env...)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if name != "main" {
-		return fmt.Errorf("package name is %q, want \"main\"", name)
+	name, dir, ok := strings.Cut(info, "\t")
+	if !ok || name != "main" || dir == "" || strings.Contains(dir, "\n") {
+		return "", fmt.Errorf("package name is %q, want \"main\"", name)
 	}
-	return nil
+	return dir, nil
 }

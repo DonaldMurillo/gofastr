@@ -34,7 +34,14 @@ func buildApp() (*framework.App, string, error) {
 
 	fwApp.Router().Get(pingIslandPath, pingIslandHandler)
 	// static/ is served at the site root: static/logo.svg is /logo.svg.
-	fwApp.Mount(uihost.New(site, uihost.WithStaticDir("static")))
+	fwApp.Mount(uihost.New(site, uihost.WithStaticDir("static"),
+		uihost.WithDescription("Welcome to %[2]s."),
+		uihost.WithSitemap(uihost.SitemapConfig{
+			BaseURL:       getEnv("APP_BASE_URL", "http://localhost:8080"),
+			AutoCanonical: true,
+		}),
+		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}),
+	))
 
 	addr, err := runtimeIsolation.Addr(getEnv("PORT", "localhost:8080"))
 	if err != nil {

@@ -23,6 +23,10 @@ import (
 
 // SitemapConfig configures the /sitemap.xml endpoint.
 type SitemapConfig struct {
+	// AutoCanonical uses BaseURL and the concrete route path for a
+	// screen without its own canonical. Excluded routes stay unlisted.
+	AutoCanonical bool
+
 	// BaseURL is the required absolute origin of every <loc>; it may end in a static export's mount path.
 	BaseURL string
 	// LastMod is every page's <lastmod>; zero means the time the option ran.

@@ -179,7 +179,7 @@ func TestGetStartedGoBlocksCompile(t *testing.T) {
 		cmd := exec.CommandContext(t.Context(), name, args...)
 		cmd.WaitDelay = 5 * time.Second
 		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "GOWORK=off")
+		cmd.Env = append(os.Environ(), "GOWORK=off", "APP_BASE_URL=https://writing.example")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%s: %v\n%s", cmd, err, out)
 		}
@@ -209,7 +209,7 @@ func TestGetStartedGoBlocksCompile(t *testing.T) {
 	edit("screens.go", `Title:    "myapp",`, next("screens.go"))
 	check()
 	write("screens.go")
-	const home, mount = `site.Register("/", &HomeScreen{}, nil)`, "fwApp.Mount(uihost.New(site))"
+	const home, mount = `site.Register("/", &HomeScreen{}, nil)`, "fwApp.Mount(uihost.New(site,"
 	edit("main.go", home, home+"\n"+next("main.go"))
 	check()
 	write("layout.go")
@@ -241,7 +241,7 @@ func TestGetStartedGoBlocksCompile(t *testing.T) {
 func gsTryApp(t *testing.T, project string) {
 	server := exec.Command(filepath.Join(project, "bin", "server"))
 	server.Dir = project
-	server.Env = append(os.Environ(), "PORT=127.0.0.1:0")
+	server.Env = append(os.Environ(), "PORT=127.0.0.1:0", "APP_BASE_URL=https://writing.example")
 	base, err := servertest.Start(t, server)
 	if err != nil {
 		t.Fatal(err)

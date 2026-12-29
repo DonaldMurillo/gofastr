@@ -180,10 +180,11 @@ func checkUntested(p *contracts.Pass, table *RouteTable) []contracts.Diagnostic 
 	var out []contracts.Diagnostic
 	for _, r := range table.Routes {
 		if routeMentioned(r.Pattern, literals) {
+			p.RecordCovered(contracts.RuleUntestedRoute, r.Method+" "+r.Pattern)
 			continue
 		}
-		d := diag(p, contracts.RuleUntestedRoute, r.File, r.Pos, fmt.Sprintf("no test file mentions %s", r.Pattern))
-		d.Suggestion = fmt.Sprintf("add a test that requests %s: framework.TestHarness(t, app) gives you an in-process client", r.Pattern)
+		d := diag(p, contracts.RuleUntestedRoute, r.File, r.Pos, fmt.Sprintf("no test file mentions %s for %s", r.Pattern, r.Method))
+		d.Suggestion = fmt.Sprintf("add a test that requests %s %s: framework.TestHarness(t, app) gives you an in-process client", r.Method, r.Pattern)
 		d.Evidence = map[string]string{"pattern": r.Pattern, "method": r.Method}
 		out = append(out, d)
 	}

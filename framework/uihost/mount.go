@@ -138,6 +138,11 @@ func (ds *UIHost) mountDiscoveryAndPWA(r *router.Router) {
 	if ds.App != nil && ds.mountLLMMDFn != nil {
 		ds.mountLLMMDFn(r)
 	}
+	// Local browser audits need an inventory independent of sitemap omissions.
+	if dev.Enabled() && ds.App != nil {
+		r.Get("/__gofastr/audit/pages", http.HandlerFunc(ds.handleAuditPages))
+	}
+
 	if ds.mountSitemapFn != nil {
 		ds.mountSitemapFn(r)
 	}
