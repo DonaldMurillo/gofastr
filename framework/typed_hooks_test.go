@@ -676,6 +676,22 @@ func TestSnapshotDeepCopyKeysPointersByType(t *testing.T) {
 	wantFalse(t, cp.P == p || cp.X == &p.X || cp.P.X != 7 || *cp.X != 7, "pointers sharing address")
 }
 
+func TestSnapshotDeepCopyCopiesArrayElements(t *testing.T) {
+	type gridHolder struct {
+		Cells [2]*int
+		Tags  [1]map[string]string
+		Done  chan struct{}
+	}
+	one, two := 1, 2
+	src := gridHolder{Cells: [2]*int{&one, &two}, Tags: [1]map[string]string{{"k": "v"}}}
+	cp := snapshotDeepCopy(src)
+	wantFalse(t, cp.Cells[0] == &one || cp.Cells[1] == &two || *cp.Cells[0] != 1 || *cp.Cells[1] != 2, "array of pointers not copied")
+	cp.Tags[0]["k"] = "changed"
+	*cp.Cells[1] = 9
+	checkEq(t, src.Tags[0]["k"], "v")
+	checkEq(t, two, 2)
+}
+
 type embeddedMeta struct {
 	Meta map[string]string `json:"meta,omitempty"`
 }
@@ -1345,6 +1361,19 @@ func TestUCP_ServesDiscovery(t *testing.T) {
 	}
 }
 
+func TestUCP_ServesOptionalSectionsOnlyWhenSet(t *testing.T) {
+	full := getOKJSON(t, startedApp(t, NewApp(WithUCP(UCPConfig{
+		ProtocolVersion: "0.1", Capabilities: []map[string]any{{"name": "checkout"}},
+		Endpoints: []map[string]any{{"url": "/pay"}}, SpecURLs: []string{"https://ucp.example/spec"},
+	}))), "/.well-known/ucp")
+	checkEq(t, fmt.Sprint(full["capabilities"], full["endpoints"], full["specs"], full["services"]), "[map[name:checkout]] [map[url:/pay]] [https://ucp.example/spec] []")
+	bare := getOKJSON(t, startedApp(t, NewApp(WithUCP(UCPConfig{ProtocolVersion: "0.1"}))), "/.well-known/ucp")
+	for _, absent := range []string{"capabilities", "endpoints", "specs"} {
+		_, has := bare[absent]
+		checkFalse(t, has, "an unset UCP section was served: "+absent)
+	}
+}
+
 func TestACP_ServesDiscovery(t *testing.T) {
 	a := startedApp(t, NewApp(WithACP(ACPConfig{ProtocolVersion: "0.1", APIBaseURL: "https://shop.test/api", Transports: []string{"https"}, CapabilitiesServices: []map[string]any{{"name": "catalog"}}})))
 	body := getOK(t, a, "/.well-known/acp.json").Body.String()
@@ -1838,6 +1867,7 @@ func TestOAuthResourceMetadataPathsRefuseNonLiteralPaths(t *testing.T) {
 		"https://api.example.com": 1, "https://api.example.com/": 1, "https://api.example.com/mcp/": 2,
 		"https://api.example.com/v1/mcp": 2, "https://api.example.com/{id}": 1, "https://api.example.com/a/../b": 1,
 		"https://api.example.com/a%2Fb": 1, "https://api.example.com/a b": 1, "https://api.example.com//double": 1,
+		"https://api.example.com/a:b": 1, "https://api.example.com/%zz": 1,
 	} {
 		checkEq(t, len((&OAuthProtectedResourceConfig{Resource: res}).metadataPaths()), want, res)
 	}

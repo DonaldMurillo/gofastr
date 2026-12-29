@@ -2296,6 +2296,14 @@ func TestModuleToolDigest_schemaChangeAltersDigest(t *testing.T) {
 	checkFalse(t, ModuleToolDigest(base) == ModuleToolDigest(alt))
 }
 
+func TestModuleToolDigest_unencodableToolHasNoDigestAndNamelessModuleIsRefused(t *testing.T) {
+	checkEq(t, ModuleToolDigest(moduleproto.Tool{ID: "x", Name: "X", InputSchema: json.RawMessage(`{"type":`)}), "")
+	srv := mcp.NewServer()
+	err := NewModuleToolRegistry(srv, nil).RegisterTools("", []moduleproto.Tool{{ID: "x", Name: "X"}})
+	wantErrContains(t, err, "empty module name")
+	wantEq(t, len(srv.ListTools()), 0)
+}
+
 func TestGateForModule_nilSupervisorErrors(t *testing.T) {
 	checkErr(t, NewModuleToolRegistry(mcp.NewServer(), nil).GateForModule("demo"))
 }

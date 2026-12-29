@@ -28,6 +28,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/cron"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
+	"github.com/DonaldMurillo/gofastr/internal/contractsrun"
 	"github.com/DonaldMurillo/gofastr/internal/contractstest"
 	"github.com/DonaldMurillo/gofastr/internal/devstate"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
@@ -814,10 +815,54 @@ func TestOneReadStatement(t *testing.T) {
 		{"UPDATE t SET a = 1", false, false},
 		{"'x'; SELECT 1", false, false},
 		{"", false, false},
+		{"SELECT 1 -- ; COMMIT", true, true},
+		{"SELECT [a;b", true, false},
+		{"SELECT $x$ ; COMMIT", false, true},
+		{"1; SELECT 1", false, false},
+		{") SELECT 1", false, false},
 	} {
 		checkEq(t, oneReadStatement(tc.sql, false) == nil, tc.sqlite, "sqlite "+tc.sql)
 		checkEq(t, oneReadStatement(tc.sql, true) == nil, tc.onPostgres, "postgres "+tc.sql)
 	}
+}
+
+type sourcedHandler struct{}
+
+func (sourcedHandler) ServeHTTP(http.ResponseWriter, *http.Request) {}
+
+func TestDevToolsShowBinaryAsSizeAndNameWhereCodeLives(t *testing.T) {
+	a := devApp(t, func(a *App) {
+		a.Router().Post("/mirror", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sent, _ := io.ReadAll(r.Body)
+			_, _ = w.Write(append([]byte(r.Method+" "+r.Header.Get("Content-Type")+" "), sent...))
+		}))
+		a.Router().Get("/bin", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte{0xff, 0xfe, 0x00}) }))
+	})
+	checkEq(t, callDev(t, a, "dev_request", map[string]any{"path": "/mirror", "json": map[string]any{"a": []any{1, "b"}}}, nil).text(), "body:\nPOST application/json {\"a\":[1,\"b\"]}")
+	var got struct {
+		BodyBytes int `json:"body_bytes"`
+	}
+	checkEq(t, callDev(t, a, "dev_request", map[string]any{"path": "/bin"}, &got).text(), "body:\n(not text)")
+	checkEq(t, got.BodyBytes, 3)
+	rows := mustVal(a.devQuery(t.Context(), "SELECT NULL AS gone, x'fffe' AS raw, x'6f6b' AS body, 'tok' AS api_token", nil, 5))(t)["rows"]
+	checkEq(t, fmt.Sprint(rows), "[[<nil> (2 bytes) ok hidden]]")
+
+	name, source := handlerSource(sourcedHandler{})
+	checkEq(t, name, "framework.sourcedHandler")
+	checkTruef(t, strings.HasPrefix(source, "mcp_dev_test.go:"), "a struct handler's source = %q", source)
+	name, source = handlerSource(http.HandlerFunc(http.NotFound))
+	checkTruef(t, name == "net/http.NotFound" && strings.Contains(source, "server.go:"), "a function handler is %q at %q", name, source)
+	checkEq(t, methodSource(sourcedHandler{}, "Close", "String"), "")
+
+	disk := errors.New("disk gone")
+	for stage, want := range map[string]string{
+		contractsrun.PipelineLoadConfig: "load contracts config: disk gone", contractsrun.PipelineScan: "scan /srv/app: disk gone",
+		contractsrun.PipelineReadBaseline: "read baseline: disk gone", contractsrun.PipelineRun: "disk gone",
+	} {
+		err := pipelineErrWithStage("/srv/app", &contractsrun.PipelineError{Stage: stage, Err: disk})
+		checkTruef(t, err.Error() == want && errors.Is(err, disk), "%s: %v", stage, err)
+	}
+	wantErrIs(t, pipelineErrWithStage("/srv/app", disk), disk)
 }
 
 func TestDevSchemaListsNoTriggerAsAnIndex(t *testing.T) {

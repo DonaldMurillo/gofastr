@@ -2417,6 +2417,26 @@ func TestSweepServeReexportsDelegate(t *testing.T) {
 	checkFalse(t, reflect.DeepEqual(Not(c), c), "Not unchanged")
 }
 
+func TestSweepServeReexportedKeysContextsAndLabels(t *testing.T) {
+	key, ok := RowKey(map[string]any{"tenant": "t1", "id": 7}, []string{"tenant", "id"}, nil)
+	checkTruef(t, ok && key == JoinKey([]string{"t1", "7"}) && key == entity.JoinKey([]string{"t1", "7"}), "row key = %q %v", key, ok)
+	dialect, ok := ParseDialect(" PostgreSQL ")
+	checkTruef(t, ok && dialect == migrate.DialectPostgres, "ParseDialect = %v %v", dialect, ok)
+	drops := DestructiveDrops("-- +migrate Up\nDROP TABLE posts;\n-- +migrate Down\nDROP TABLE kept;\n")
+	checkTruef(t, len(drops) == 1 && strings.Contains(drops[0], "posts"), "drops = %v", drops)
+	type phase string
+	checkTrue(t, reflect.DeepEqual(NewEnumColumn[phase]("stage").Eq("open"), entity.NewEnumColumn[phase]("stage").Eq("open")), "enum column differs from entity's")
+	ctx := WithStateOverride(t.Context(), "  legal hold ")
+	checkEq(t, crud.StateOverrideReason(ctx), "legal hold")
+	checkEq(t, TransitionFromContext(ctx), "")
+	checkTrue(t, WithUploadedKeys(ctx) == ctx && WithUploadedKeys(ctx, "media/a.png") != ctx, "uploaded keys wrap only when a key is given")
+
+	checkEq(t, autoGenName(schema.AutoGenerate(99)), "AutoGenerate(99)")
+	checkEq(t, relTypeLabel(entity.RelationType(99)), "RelationType(99)")
+	checkEq(t, indexDedupName(entity.Index{}, "posts"), "")
+	checkEq(t, describeColumnSchema(schema.Field{Name: "id", Type: schema.UUID, AutoGenerate: schema.AutoUUID}, true), "TEXT PRIMARY KEY auto=uuid")
+}
+
 func TestSweepServeStreamStartedDuringDrainEnds(t *testing.T) {
 	set, cancelled := &openStreams{}, false
 	set.endAll(t.Context())
@@ -2424,6 +2444,46 @@ func TestSweepServeStreamStartedDuringDrainEnds(t *testing.T) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.WriteHeader(http.StatusOK)
 	wantTrue(t, cancelled, "event stream started during drain not ended")
+}
+
+func TestSweepServeStreamWriterCopiesFlushesAndNamesItsConn(t *testing.T) {
+	life := func() *longLived { return &longLived{cancel: func() {}, set: &openStreams{}} }
+	rf := &readFromRecorder{ResponseRecorder: httptest.NewRecorder()}
+	n, err := (&streamWriter{ResponseWriter: rf, life: life()}).ReadFrom(strings.NewReader("body"))
+	wantFalsef(t, err != nil || n != 4 || !rf.used || rf.Body.String() != "body", "ReadFrom through a ReaderFrom: %d %v used=%v", n, err, rf.used)
+	rec := httptest.NewRecorder()
+	w := &streamWriter{ResponseWriter: rec, life: life()}
+	n, err = w.ReadFrom(strings.NewReader("plain"))
+	wantFalsef(t, err != nil || n != 5 || rec.Body.String() != "plain", "ReadFrom by copy: %d %v %q", n, err, rec.Body)
+	w.Flush()
+	wantTrue(t, rec.Flushed, "Flush did not reach the writer underneath")
+	near, far := net.Pipe()
+	defer far.Close()
+	released := 0
+	sc := &streamConn{Conn: near, release: func() { released++ }}
+	wantTrue(t, sc.NetConn() == near, "NetConn hides the connection")
+	must(t, sc.Close())
+	_ = sc.Close()
+	wantEq(t, released, 1)
+}
+
+func TestSweepAppSmallContractsHold(t *testing.T) {
+	app := NewApp()
+	err := app.callShutdownHook("flush cache", func() error { panic("boom") })
+	wantFalsef(t, err == nil || err.Error() != "panic in flush cache", "a panicking shutdown hook: %v", err)
+	wantErrIs(t, app.callShutdownHook("close", func() error { return errFlushFailed }), errFlushFailed)
+	wantFalsef(t, app.WrapServer(nil) != app || len(app.serverWrappers) != 0, "a nil wrapper was kept: %d", len(app.serverWrappers))
+	_, err = NewApp(WithDB(sqliteDB(t))).CrudHandlerForEntity(nil)
+	wantFalsef(t, err == nil || !strings.Contains(err.Error(), "entity is nil"), "nil entity: %v", err)
+	checkFalse(t, app.AuthenticatorNoted(), "a fresh app noted an authenticator")
+	t.Setenv("APP_ENV", "staging")
+	wantTruef(t, slices.Equal(DefaultDotEnvPaths(), []string{".env.local", ".env.staging", ".env"}), "dotenv paths = %v", DefaultDotEnvPaths())
+
+	custom := event.Event{Type: "billing.settled", Data: 7}
+	got, ok := app.ProjectEvent(t.Context(), custom)
+	wantFalsef(t, !ok || got.Type != custom.Type || got.Data != 7, "a non-entity event was changed: %+v %v", got, ok)
+	_, ok = app.ProjectEvent(t.Context(), event.Event{Type: event.EntityCreated, Data: map[string]any{"id": "1"}})
+	wantFalse(t, ok, "an entity event naming no entity was delivered")
 }
 
 func TestSweepServeTLSKeepsLastGoodPair(t *testing.T) {

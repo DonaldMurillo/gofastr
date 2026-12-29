@@ -48,6 +48,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/event"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
+	"github.com/DonaldMurillo/gofastr/framework/internal/changesink"
 	"github.com/DonaldMurillo/gofastr/framework/internal/livehub"
 	"github.com/DonaldMurillo/gofastr/framework/internal/ownertest"
 	"github.com/DonaldMurillo/gofastr/framework/live"
@@ -1474,6 +1475,41 @@ func TestReceiptWriterForwardsCopyAndFlush(t *testing.T) {
 	wantFalsef(t, err != nil || !rec.Flushed || !w.headed || rec.Code != http.StatusOK, "flush: %v %v %d", err, rec.Flushed, rec.Code)
 	w = &receiptWriter{ResponseWriter: failingFlusher{httptest.NewRecorder()}, r: req, rc: rc}
 	wantErrIs(t, http.NewResponseController(w).Flush(), errFlushFailed)
+}
+
+func TestReceiptWriterStartsTheAnswerOnWriteAndFlush(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	rc, ok := livehub.NewReceipt(req.Context(), livehub.EncodeJoin([]string{"a/1"}))
+	wantTrue(t, ok, "receipt refused")
+	rec := httptest.NewRecorder()
+	w := &receiptWriter{ResponseWriter: rec, r: req, rc: rc}
+	n, err := w.Write([]byte("hi"))
+	wantFalsef(t, err != nil || n != 2 || !w.headed || rec.Code != http.StatusOK || rec.Body.String() != "hi", "write: %d %v %q", n, err, rec.Body)
+	rec = httptest.NewRecorder()
+	w = &receiptWriter{ResponseWriter: rec, r: req, rc: rc}
+	w.Flush()
+	wantFalsef(t, !rec.Flushed || !w.headed || w.Unwrap() != http.ResponseWriter(rec), "flush: flushed=%v headed=%v", rec.Flushed, w.headed)
+
+	var sink atomic.Pointer[changesink.Sink]
+	lazy := lazyLiveSink{s: &sink}
+	wantFalsef(t, lazy.Active() || lazy.ByColumns("notes") != nil, "an unset sink answered %v", lazy.ByColumns("notes"))
+	lazy.Changed(req.Context(), "notes", "1", nil)
+	seen := &recordingSink{}
+	var set changesink.Sink = seen
+	sink.Store(&set)
+	lazy.Changed(req.Context(), "notes", "1", nil)
+	wantFalsef(t, !lazy.Active() || seen.values == nil || len(seen.values) != 0 || seen.id != "notes/1" || !slices.Equal(lazy.ByColumns("notes"), []string{"owner_id"}),
+		"a set sink saw %q %v", seen.id, seen.values)
+}
+
+type recordingSink struct {
+	id     string
+	values map[string]any
+}
+
+func (s *recordingSink) ByColumns(string) []string { return []string{"owner_id"} }
+func (s *recordingSink) Changed(_ context.Context, entity, id string, values map[string]any) {
+	s.id, s.values = entity+"/"+id, values
 }
 
 type readFromRecorder struct {
