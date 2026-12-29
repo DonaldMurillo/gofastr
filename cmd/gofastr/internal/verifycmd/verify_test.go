@@ -15,6 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"github.com/DonaldMurillo/gofastr/core/settings"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
+	"github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
 	"github.com/DonaldMurillo/gofastr/framework/localrun"
 	"github.com/DonaldMurillo/gofastr/framework/semcov"
 	"github.com/DonaldMurillo/gofastr/internal/contractstest"
@@ -1212,6 +1213,37 @@ func TestDeferRejectsInvalidWithoutChangingSettings(t *testing.T) {
 	}
 }
 
+func TestInheritedDeferralUsesOwnerCoverage(t *testing.T) {
+	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
+	dir := clitest.WriteModule(t, map[string]string{
+		"cmd/server/main.go":                         deferRoutes,
+		".gofastr/semantic-coverage.json":            `{"version":1,"routes":{}}`,
+		"cmd/server/.gofastr/semantic-coverage.json": `{"version":1,"routes":{"/orders":["GET"]}}`,
+	})
+	if err := runDefer([]string{"GOFASTR1101", "--root", dir, "--route", "GET /orders", "--reason", "Pending orders test"}); err != nil {
+		t.Fatal(err)
+	}
+	child := filepath.Join(dir, "cmd", "server")
+	out, code := captureVerify(t, []string{"--root", child, "--deferred", "--json"})
+	if code != 0 || !strings.Contains(out, `"pending":1`) {
+		t.Errorf("inherited checklist: %d %s", code, out)
+	}
+	out, code = captureVerify(t, []string{"--root", child, "--config", filepath.Join(dir, settings.FileName), "--deferred", "--json"})
+	if code != 0 || !strings.Contains(out, `"pending":0`) || !strings.Contains(out, `"status":"resolved"`) {
+		t.Errorf("explicit config should use selected root: %d %s", code, out)
+	}
+	out, code = captureVerify(t, []string{"--root", t.TempDir(), "--deferred", "--json"})
+	if code != 0 || !strings.Contains(out, `"deferred":[]`) {
+		t.Errorf("empty checklist: %d %s", code, out)
+	}
+	if err := runDefer([]string{"--root", child, "--clean"}); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := contracts.LoadConfig(dir, ""); err != nil || len(cfg.Deferrals) != 1 {
+		t.Fatalf("child cleanup lost the parent's open deferral: %+v %v", cfg, err)
+	}
+}
+
 func TestDeferEditAndClean(t *testing.T) {
 	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
 	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "")
@@ -1309,6 +1341,67 @@ func TestFail(t *testing.T){t.Fatal("app regression")}`})
 	}
 }
 
+func TestVerifyPackageDetectsOnlyReachableScreens(t *testing.T) {
+	t.Setenv("GOWORK", "off")
+	t.Setenv("GOFASTR_VERIFY_CHILD", "")
+	dir := clitest.WriteModule(t, map[string]string{
+		"go.mod":             "module github.com/DonaldMurillo/gofastr\n\ngo 1.27\n",
+		"cmd/worker/main.go": "package main\nfunc main(){}",
+		"cmd/web/main.go": `package main
+import "github.com/DonaldMurillo/gofastr/pages"
+func main(){pages.Register()}`,
+		"pages/pages.go": `package pages
+import "github.com/DonaldMurillo/gofastr/framework/uihost"
+func Register(){uihost.New(nil)}`,
+		"framework/uihost/host.go": "package uihost\nfunc New(any){}",
+	})
+	alias := filepath.Join(t.TempDir(), "app")
+	if err := os.Symlink(dir, alias); err == nil {
+		t.Chdir(alias)
+		t.Setenv("PWD", alias)
+		dir = alias
+	}
+	for pkg, want := range map[string]bool{"./cmd/worker": false, "./cmd/web": true} {
+		v := verifyRun{opts: verifyOptions{root: dir, pkg: &pkg}}
+		if err := v.load(); err != nil {
+			t.Fatal(err)
+		}
+		if got := analyzers.HasScreens(v.pass); got != want {
+			t.Errorf("%s screens = %v, want %v", pkg, got, want)
+		}
+	}
+}
+
+func TestVerifyPackageRunsProjectTests(t *testing.T) {
+	t.Setenv("GOWORK", "off")
+	t.Setenv("GOFASTR_VERIFY_CHILD", "")
+	dir := clitest.WriteModule(t, map[string]string{
+		"cmd/server/main.go": "package main\nfunc main(){}",
+		"lib/lib_test.go": `package lib
+import "testing"
+func TestFail(t *testing.T){t.Fatal("project regression")}`,
+	})
+	args := []string{"--root", dir, "--pkg", "./cmd/server", "--json"}
+	if out, code := captureVerify(t, args); code != 1 || !strings.Contains(out, "project regression") {
+		t.Fatalf("nested app missed project tests: %d %s", code, out)
+	}
+	for _, pkg := range []string{"./lib", "./missing", "./...", "-help", ""} {
+		if out, code := captureVerify(t, []string{"--root", dir, "--pkg=" + pkg}); code != 2 {
+			t.Errorf("invalid --pkg %q: %d %s", pkg, code, out)
+		}
+	}
+}
+
+func TestVerifyPackageRequiresFullRun(t *testing.T) {
+	dir := clitest.WriteModule(t, map[string]string{"main.go": "package main\nfunc main(){}"})
+	for _, flags := range [][]string{{"--list"}, {"--deferred"}, {"--explain", "GOFASTR1101"}, {"--no-vet"}, {"--rule", "GOFASTR1101"}} {
+		out, code := captureVerifyBoth(t, append([]string{"--root", dir, "--pkg", "."}, flags...))
+		if code != 2 || !strings.Contains(out, "--pkg") {
+			t.Errorf("flags %v: %d %.140s", flags, code, out)
+		}
+	}
+}
+
 func TestPreviewRejectsSymlinkedAssets(t *testing.T) {
 	root, dir := t.TempDir(), t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, "static"), 0700); err != nil {
@@ -1342,7 +1435,7 @@ func TestPreviewExitShowsStderrTail(t *testing.T) {
 	dir := clitest.WriteModule(t, map[string]string{"main.go": `package main
 import ("fmt";"os";"strings")
 func main(){ fmt.Fprint(os.Stderr, "first line\n", strings.Repeat("x", 8192), "\nboot refused: no manifest\n"); os.Exit(3) }`})
-	_, _, err := startPreview(dir)
+	_, _, err := startPreview(dir, ".")
 	if err == nil {
 		t.Fatal("preview that exits at boot started")
 	}
