@@ -118,6 +118,9 @@ func agentCommandSpec(cfg config, dir, prompt string) (string, []string, error) 
 		if prog == "" {
 			prog = "agy"
 		}
+		// Antigravity cells do not read Claude's Permissions.Deny rules; only
+		// .agents/hooks.json applies. Keep runs in a disposable environment or
+		// under -as-user.
 		args := []string{
 			"-p", prompt,
 			"--model", cfg.model,

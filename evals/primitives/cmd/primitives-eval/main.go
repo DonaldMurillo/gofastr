@@ -304,7 +304,51 @@ func executeCells(cfg config, cells []*cell, concurrency int, budget float64) fl
 	return spent
 }
 
+// cellExecution records how an externally run -prepare-only cell exited so
+// -grade-only applies the same launch-failure and timeout rules as runCell.
+type cellExecution struct {
+	ExitCode int    `json:"exit_code"`
+	TimedOut bool   `json:"timed_out,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
+func resolveCommitRef(repo, ref string) (string, error) {
+	if ref == "" {
+		return "", nil
+	}
+	sha, err := gitOutput(repo, "rev-parse", "--verify", ref+"^{commit}")
+	if err != nil {
+		return "", fmt.Errorf("resolve ref %q: %w", ref, err)
+	}
+	return sha, nil
+}
+
+func resolvePreparedRefs(cfg config, cells []*cell) (config, error) {
+	needBase := slices.ContainsFunc(cells, func(c *cell) bool {
+		return c.Condition == conditionComments || c.Condition == conditionGuideLong || c.Condition == conditionOld || len(c.task.GraderFiles) > 0
+	})
+	if cfg.head != "" {
+		sha, err := resolveCommitRef(cfg.repo, cfg.head)
+		if err != nil {
+			return cfg, err
+		}
+		cfg.head = sha
+	}
+	if cfg.base != "" {
+		if sha, err := resolveCommitRef(cfg.repo, cfg.base); err == nil {
+			cfg.base = sha
+		} else if needBase {
+			return cfg, err
+		}
+	}
+	return cfg, nil
+}
+
 func runPrepareOnly(cfg config, stamp string, cells []*cell) error {
+	var err error
+	if cfg, err = resolvePreparedRefs(cfg, cells); err != nil {
+		return err
+	}
 	manifest := preparedManifest{
 		Runner:  cfg.runner,
 		Model:   cfg.model,
@@ -348,6 +392,53 @@ func runPrepareOnly(cfg config, stamp string, cells []*cell) error {
 	return nil
 }
 
+func loadCellExecution(outDir, name string, c *cell) (agentNote string, err error) {
+	root, err := os.OpenRoot(outDir)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	statusRaw, err := root.ReadFile(name + ".status.json")
+	if err != nil {
+		return "", fmt.Errorf("missing execution status (%s.status.json); run the cell before -grade-only", name)
+	}
+	var status cellExecution
+	if err := json.Unmarshal(statusRaw, &status); err != nil {
+		return "", fmt.Errorf("%s.status.json: %w", name, err)
+	}
+	stream, err := root.ReadFile(name + ".jsonl")
+	if err != nil {
+		return "", fmt.Errorf("missing transcript (%s.jsonl); save runner output before -grade-only", name)
+	}
+	readTranscript(c, stream)
+	var runErr error
+	switch {
+	case status.Error != "":
+		runErr = errors.New(status.Error)
+	case status.ExitCode != 0:
+		runErr = fmt.Errorf("exit status %d", status.ExitCode)
+	}
+	note, fatal := agentFailure(runErr, status.TimedOut, c)
+	if fatal {
+		return "", fmt.Errorf("agent: %w", runErr)
+	}
+	return note, nil
+}
+
+func gradePreparedCell(cfg config, pc preparedCell, c *cell) {
+	agentNote, err := loadCellExecution(cfg.out, pc.Name, c)
+	if err != nil {
+		c.Outcome, c.Note = outcomeError, err.Error()
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	gradeCell(ctx, cfg, c, pc.Dir)
+	if agentNote != "" {
+		c.Note = strings.TrimPrefix(c.Note+"; "+agentNote, "; ")
+	}
+}
+
 func runGradeOnly(cfg config, concurrency int) error {
 	if cfg.out == "" {
 		return fmt.Errorf("-grade-only requires -out pointing at a directory with manifest.json")
@@ -382,11 +473,7 @@ func runGradeOnly(cfg config, concurrency int) error {
 		if !ok {
 			return fmt.Errorf("manifest names unknown task %q", pc.Task)
 		}
-		c := &cell{Task: pc.Task, Condition: pc.Condition, Run: pc.Run, task: t, start: pc.Start}
-		if stream, err := os.ReadFile(filepath.Join(cfg.out, pc.Name+".jsonl")); err == nil {
-			readTranscript(c, stream)
-		}
-		cells = append(cells, c)
+		cells = append(cells, &cell{Task: pc.Task, Condition: pc.Condition, Run: pc.Run, task: t, start: pc.Start})
 	}
 	if needsVerifier(cells) {
 		verify, cleanup, err := buildVerifier(cfg, "./cmd/gofastr")
@@ -406,14 +493,16 @@ func runGradeOnly(cfg config, concurrency int) error {
 			defer wg.Done()
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-			gradeCell(ctx, cfg, c, manifest.Cells[i].Dir)
-			cancel()
+			gradePreparedCell(cfg, manifest.Cells[i], c)
 			fmt.Printf("%-20s %-9s run %d: %-8s %s\n", c.Task, c.Condition, c.Run, c.Outcome, c.Note)
 		}()
 	}
 	wg.Wait()
-	r := report{Runner: cfg.runner, Model: cfg.model, Base: cfg.base, Head: cfg.head, Started: manifest.Started, Cells: cells}
+	var spent float64
+	for _, c := range cells {
+		spent += c.CostUSD
+	}
+	r := report{Runner: cfg.runner, Model: cfg.model, Base: cfg.base, Head: cfg.head, Started: manifest.Started, SpentUSD: spent, Cells: cells}
 	return writeReport(cfg.out, r)
 }
 

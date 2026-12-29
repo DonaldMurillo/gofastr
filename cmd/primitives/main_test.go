@@ -1095,6 +1095,31 @@ obligations:
 	if strings.Contains(out.String(), "extra_tests command") {
 		t.Fatalf("passing extra_tests command should not fail, got:\n%s", out.String())
 	}
+
+	// Go extra_tests commands must apply ProjectEnv just like runGoCommand so
+	// cross-compilation GOOS/GOARCH env vars do not break host `go test` checks.
+	writeFixtureTree(t, root, map[string]string{
+		"go.mod":        "module example.test/extracmd\n\ngo 1.24\n",
+		"smoke_test.go": "package extracmd\n\nimport \"testing\"\n\nfunc TestSmoke(t *testing.T) {}\n",
+		"primitives/ui/primitive.yml": `primitive: ui
+summary: UI cards.
+code: [src/ui/]
+obligations:
+  - kind: extra_tests
+    command: "go test -count=1 ."
+    why: Run host Go tests.
+`,
+	})
+	t.Setenv("GOOS", "js")
+	t.Setenv("GOARCH", "wasm")
+	out.Reset()
+	errBuf.Reset()
+	if code := run(root, []string{"stop"}, strings.NewReader(stopIn), &out, &errBuf); code != 0 {
+		t.Fatalf("stop exit under GOOS=js GOARCH=wasm = %d: %s", code, errBuf.String())
+	}
+	if strings.Contains(out.String(), "extra_tests command") {
+		t.Fatalf("Go extra_tests command should ignore cross-compile GOOS/GOARCH, got:\n%s", out.String())
+	}
 }
 
 func TestStopManualGateNoticeOnceAndPlanDecisions(t *testing.T) {

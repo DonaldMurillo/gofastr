@@ -327,16 +327,25 @@ func runOneStopExtraCommand(ctx context.Context, root, raw string) (problem, war
 	if err != nil {
 		return fmt.Sprintf("extra_tests command %q invalid: %v", raw, err), ""
 	}
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.Dir = root
-	cmd.WaitDelay = goCommandWaitDelay
-	defer ownGoGroup(cmd)()
-	out, err := cmd.CombinedOutput()
+	var failText string
+	if argv[0] == "go" {
+		failText, err = runGoCommand(ctx, root, argv[1:]...)
+	} else {
+		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+		cmd.Dir = root
+		cmd.WaitDelay = goCommandWaitDelay
+		defer ownGoGroup(cmd)()
+		var out []byte
+		out, err = cmd.CombinedOutput()
+		if err != nil {
+			failText = failures(string(out), 40)
+		}
+	}
 	if ctx.Err() != nil {
 		return "", fmt.Sprintf("primitives stop: extra_tests command %q did not finish in %s; run it yourself before you call this done.", raw, stopBudget)
 	}
 	if err != nil {
-		return fmt.Sprintf("extra_tests command %q failed:\n%s", raw, failures(string(out), 40)), ""
+		return fmt.Sprintf("extra_tests command %q failed:\n%s", raw, failText), ""
 	}
 	return "", ""
 }

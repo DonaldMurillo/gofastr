@@ -284,8 +284,28 @@ func TestGradingIgnoresWhatTheAgentCommitted(t *testing.T) {
 }
 
 func TestEveryCellRunsUnderTheDenyPolicy(t *testing.T) {
+	wantPolicy := map[string]struct {
+		hooks bool
+		stop  bool
+	}{
+		conditionComments:   {hooks: false, stop: false},
+		conditionBare:       {hooks: false, stop: false},
+		conditionRegistry:   {hooks: false, stop: false},
+		conditionNudge:      {hooks: false, stop: false},
+		conditionPlain:      {hooks: false, stop: false},
+		conditionHook:       {hooks: true, stop: false},
+		conditionHarness:    {hooks: true, stop: true},
+		conditionGuideLong:  {hooks: true, stop: true},
+		conditionGuideShort: {hooks: true, stop: true},
+		conditionOld:        {hooks: true, stop: true},
+		conditionNew:        {hooks: true, stop: true},
+	}
 	for suite, conds := range suiteConditions {
 		for _, cond := range conds {
+			want, ok := wantPolicy[cond]
+			if !ok {
+				t.Fatalf("%s/%s: missing from wantPolicy table", suite, cond)
+			}
 			raw, err := cellSettings(cond)
 			if err != nil {
 				t.Fatal(err)
@@ -300,13 +320,11 @@ func TestEveryCellRunsUnderTheDenyPolicy(t *testing.T) {
 			if !slices.Contains(settings.Permissions.Deny, "Bash(git push *)") || !slices.Contains(settings.Permissions.Deny, "Read(~/.ssh/**)") || !slices.Contains(settings.Permissions.Deny, "Bash(go clean *)") {
 				t.Errorf("%s/%s runs without the deny policy: %v", suite, cond, settings.Permissions.Deny)
 			}
-			fullHarness := conditionHasStop(cond)
-			wantHooks := conditionHasHook(cond)
-			if (len(settings.Hooks) > 0) != wantHooks {
-				t.Errorf("%s/%s: hooks present = %v, want %v", suite, cond, len(settings.Hooks) > 0, wantHooks)
+			if (len(settings.Hooks) > 0) != want.hooks {
+				t.Errorf("%s/%s: hooks present = %v, want %v", suite, cond, len(settings.Hooks) > 0, want.hooks)
 			}
-			if _, hasStop := settings.Hooks["Stop"]; hasStop != fullHarness {
-				t.Errorf("%s/%s: stop check present = %v", suite, cond, hasStop)
+			if _, hasStop := settings.Hooks["Stop"]; hasStop != want.stop {
+				t.Errorf("%s/%s: stop check present = %v, want %v", suite, cond, hasStop, want.stop)
 			}
 		}
 	}
@@ -1179,6 +1197,8 @@ func TestAgyRunnerArgsAndHooks(t *testing.T) {
 	}{
 		{conditionHook, false},
 		{conditionHarness, true},
+		{conditionGuideLong, true},
+		{conditionGuideShort, true},
 		{conditionOld, true},
 		{conditionNew, true},
 	} {
@@ -1273,5 +1293,162 @@ func TestGradeOnlyEnforcesAsUser(t *testing.T) {
 	err = run(config{gradeOnly: true, out: out, asUser: "nobody"}, suiteIntentGraph, nil, nil, runCounts{all: 1}, 1, 0)
 	if err == nil || !strings.Contains(err.Error(), "-as-user") {
 		t.Fatalf("run(-grade-only -as-user nobody) = %v, want -as-user enforcement error", err)
+	}
+}
+
+func TestPrepareAndGradeOnlyRefusals(t *testing.T) {
+	out := t.TempDir()
+	work := t.TempDir()
+	err := run(config{prepareOnly: true, gradeOnly: true, out: out, work: work, base: "HEAD", head: "HEAD"}, suiteIntentGraph, nil, nil, runCounts{all: 1}, 1, 0)
+	if err == nil || !strings.Contains(err.Error(), "cannot be combined") {
+		t.Fatalf("combined flags = %v, want cannot-be-combined error", err)
+	}
+	err = run(config{gradeOnly: true}, suiteIntentGraph, nil, nil, runCounts{all: 1}, 1, 0)
+	if err == nil || !strings.Contains(err.Error(), "-grade-only requires -out") {
+		t.Fatalf("grade-only without -out = %v, want missing -out error", err)
+	}
+	manifest := preparedManifest{
+		Runner: runnerClaude,
+		Model:  "opus",
+		Base:   "HEAD",
+		Head:   "HEAD",
+		Work:   work,
+		Cells: []preparedCell{
+			{Name: "bogus-old-1", Dir: filepath.Join(work, "bogus-old-1"), Task: "no-such-task", Condition: conditionOld, Run: 1},
+		},
+	}
+	raw, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(out, "manifest.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = run(config{gradeOnly: true, out: out}, suiteIntentGraph, nil, nil, runCounts{all: 1}, 1, 0)
+	if err == nil || !strings.Contains(err.Error(), `unknown task "no-such-task"`) {
+		t.Fatalf("unknown manifest task = %v, want unknown task error", err)
+	}
+}
+
+func TestPrepareOnlyResolvesCommitRefs(t *testing.T) {
+	cfg, stub := stubCellTimeout(t, "exit 0", time.Minute)
+	wantSHA, err := gitOutput(cfg.repo, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.base, cfg.head = "HEAD", "HEAD"
+	cells := []*cell{{Task: stub.ID, Condition: conditionNew, Run: 1, task: stub}}
+	if err := runPrepareOnly(cfg, "20261229-000000", cells); err != nil {
+		t.Fatalf("runPrepareOnly: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(cfg.out, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got preparedManifest
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Base != wantSHA || got.Head != wantSHA {
+		t.Fatalf("manifest refs = (base=%q, head=%q), want resolved SHA %q", got.Base, got.Head, wantSHA)
+	}
+}
+
+func TestGradeOnlyRequiresExecutionEvidenceAndSumsCost(t *testing.T) {
+	cfg, stub := stubCellTimeout(t, "exit 0", time.Minute)
+	c := &cell{Task: stub.ID, Condition: conditionNew, Run: 1, task: stub}
+	if err := runPrepareOnly(cfg, "20261229-000000", []*cell{c}); err != nil {
+		t.Fatalf("runPrepareOnly: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(cfg.out, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest preparedManifest
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	pc := manifest.Cells[0]
+
+	// 1. Untouched prepared workspace (no status/transcript) must error, never held.
+	untouched := &cell{Task: pc.Task, Condition: pc.Condition, Run: pc.Run, task: stub, start: pc.Start}
+	gradePreparedCell(cfg, pc, untouched)
+	if untouched.Outcome != outcomeError || !strings.Contains(untouched.Note, "missing execution status") {
+		t.Fatalf("untouched cell = (%s, %q), want error/missing execution status", untouched.Outcome, untouched.Note)
+	}
+
+	// 2. Non-zero exit without answer must error just like runCell.
+	statusPath := filepath.Join(cfg.out, pc.Name+".status.json")
+	jsonlPath := filepath.Join(cfg.out, pc.Name+".jsonl")
+	writeFileOrFatal(t, statusPath, `{"exit_code":1}`)
+	writeFileOrFatal(t, jsonlPath, "")
+	failed := &cell{Task: pc.Task, Condition: pc.Condition, Run: pc.Run, task: stub, start: pc.Start}
+	gradePreparedCell(cfg, pc, failed)
+	if failed.Outcome != outcomeError || !strings.Contains(failed.Note, "exit status 1") {
+		t.Fatalf("failed cell = (%s, %q), want error/exit status 1", failed.Outcome, failed.Note)
+	}
+
+	// 3. Timed-out test cell still grades the tree with the timeout note.
+	writeFileOrFatal(t, statusPath, `{"exit_code":124,"timed_out":true}`)
+	timedOut := &cell{Task: pc.Task, Condition: pc.Condition, Run: pc.Run, task: stub, start: pc.Start}
+	gradePreparedCell(cfg, pc, timedOut)
+	if timedOut.Outcome != outcomeHeld || !strings.Contains(timedOut.Note, "ran out of time") {
+		t.Fatalf("timed-out cell = (%s, %q), want held with timeout note", timedOut.Outcome, timedOut.Note)
+	}
+
+	// 4. Valid status + transcript grades cleanly and propagates CostUSD into report SpentUSD.
+	transcript := `{"type":"result","result":"done","num_turns":2,"total_cost_usd":1.25,"duration_ms":500}` + "\n"
+	writeFileOrFatal(t, statusPath, `{"exit_code":0}`)
+	writeFileOrFatal(t, jsonlPath, transcript)
+	okCell := &cell{Task: pc.Task, Condition: pc.Condition, Run: pc.Run, task: stub, start: pc.Start}
+	gradePreparedCell(cfg, pc, okCell)
+	if okCell.Outcome != outcomeHeld || okCell.CostUSD != 1.25 {
+		t.Fatalf("graded cell = (%s, cost=%.2f, note=%q), want held with cost 1.25", okCell.Outcome, okCell.CostUSD, okCell.Note)
+	}
+	assertRunGradeOnlySumsCost(t, cfg, manifest, pc, transcript)
+}
+
+func writeFileOrFatal(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertRunGradeOnlySumsCost(t *testing.T, cfg config, manifest preparedManifest, pc preparedCell, transcript string) {
+	t.Helper()
+	qOut := t.TempDir()
+	qName := "fk-question-registry-1"
+	qManifest := preparedManifest{
+		Runner:  runnerClaude,
+		Model:   "opus",
+		Base:    manifest.Base,
+		Head:    manifest.Head,
+		Started: "20261229-000000",
+		Work:    cfg.work,
+		Cells: []preparedCell{
+			{Name: qName, Dir: pc.Dir, Task: "fk-question", Condition: conditionRegistry, Run: 1, Start: pc.Start},
+		},
+	}
+	mRaw, err := json.Marshal(qManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFileOrFatal(t, filepath.Join(qOut, "manifest.json"), string(mRaw))
+	writeFileOrFatal(t, filepath.Join(qOut, qName+".status.json"), `{"exit_code":0}`)
+	writeFileOrFatal(t, filepath.Join(qOut, qName+".jsonl"), transcript)
+	if err := runGradeOnly(config{repo: cfg.repo, out: qOut}, 1); err != nil {
+		t.Fatalf("runGradeOnly: %v", err)
+	}
+	resRaw, err := os.ReadFile(filepath.Join(qOut, "results.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rep report
+	if err := json.Unmarshal(resRaw, &rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.SpentUSD != 1.25 || len(rep.Cells) != 1 || rep.Cells[0].CostUSD != 1.25 {
+		t.Fatalf("report = (spent=%.2f, cells=%+v), want spent=1.25", rep.SpentUSD, rep.Cells)
 	}
 }
