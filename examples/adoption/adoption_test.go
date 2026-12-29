@@ -38,6 +38,14 @@ func request(t *testing.T, mux http.Handler, route, user string, want int) strin
 	return w.Body.String()
 }
 
+func checkTables(t *testing.T, db *sql.DB, want string) {
+	t.Helper()
+	var got string
+	if err := db.QueryRowContext(t.Context(), "SELECT group_concat(name, ',' ORDER BY name) FROM sqlite_schema WHERE type = 'table'").Scan(&got); err != nil || got != want {
+		t.Fatalf("tables = %q, want %q, error %v", got, want, err)
+	}
+}
+
 func TestOneRouteAtATime(t *testing.T) {
 	mux, db := service(t)
 	request(t, mux, "POST /notes", "alice", 201)
@@ -53,11 +61,13 @@ func TestOneRouteAtATime(t *testing.T) {
 	request(t, mux, "GET /notes/1", "alice", 200)
 	request(t, mux, "PATCH /notes/1", "alice", 405)
 	request(t, mux, "GET /v2/notes", "alice", 404)
+	checkTables(t, db, "notes")
 }
 
 func TestEmbeddedReads(t *testing.T) {
 	mux, db := service(t)
 	request(t, mux, "POST /notes", "alice", 201)
+	checkTables(t, db, "notes")
 	app, err := addReadAPI(t.Context(), mux, db)
 	if err != nil {
 		t.Fatal(err)
@@ -91,6 +101,7 @@ func TestEmbeddedReads(t *testing.T) {
 	if err := app.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
+	checkTables(t, db, "gofastr_modules,notes")
 	var owner string
 	if err := db.QueryRowContext(t.Context(), "SELECT user_id FROM notes WHERE id = 1").Scan(&owner); err != nil || owner != "alice" {
 		t.Fatalf("original note after rollback: owner %q, error %v", owner, err)
