@@ -27,6 +27,8 @@ A web framework for one developer working with coding agents. Write the UI and s
 
 Coding agents can write more code than one person can afford to read, verify, and maintain. GoFastr keeps an entire web app—HTML, CSS, interactive behavior, database, auth, and MCP tools—in ordinary Go files you own. You can start small, run everything on a spare machine or small VM with SQLite, or add Postgres and optional packages only when you need them.
 
+Already have a Go service? [Add one route to your existing mux](examples/README.md#add-reads-to-an-existing-service) while keeping your login, database and writes. Run `go test -v ./examples/adoption` from a clone to try it.
+
 ## Quickstart
 
 Requires Go 1.27.5+ and Git. Install the CLI:
@@ -301,7 +303,7 @@ func main() {
 | `framework/` | Full-stack layer (`App`, UI host, styled component kit, headless primitives, CRUD/hooks/migrations, access control, contracts). |
 | `battery/` | Opt-in infrastructure: experimental AI, auth, admin, agentpermissions, cache, cdn, consent, email, log, mdns, notify, print, queue, relay, search, semantic, setup, sitesearch, storage, webhook, plus experimental desktop/localfirst/rtc/service/telemetry packages. |
 | `cmd/gofastr` | CLI for scaffolding (`init`, `new`, `generate`), project rules and hooks (`primitives`), dev server (`dev`), a browser DevTools panel (`devtools`), verification and a report of what a project writes by hand and why (`verify`, `verify --report`), migrations, SDK/CLI generation, releases, WebAssembly builds for the browser and Cloudflare (`build --target`, experimental, not supported yet), CLI plugins (`plugin`), and offline docs (`docs`). |
-| `examples/` | Reference apps: [`meridian`](examples/meridian) (SaaS app) and [`site`](examples/site) (docs site and component gallery). |
+| `examples/` | [`adoption`](examples/adoption) (add routes to an existing service), [`meridian`](examples/meridian) (SaaS app) and [`site`](examples/site) (docs site and component gallery). |
 
 ## Live examples
 

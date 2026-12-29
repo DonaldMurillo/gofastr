@@ -45,6 +45,9 @@ complete CRUD app into the same plain Go.)
    production users yet. Recruit and evaluate one through the
    [external pilot program](docs/pilot-program.md); this is the part the code
    cannot prove for itself.
+5. **Gradual adoption.** Keep [the existing-service example](examples/adoption)
+   green and collect evidence from a team adding one route to a running
+   service. Record what the team had to change and how it rolled back.
 
 **`v1.0.0` gate** (what must be true to drop `v0.x`)
 
@@ -54,3 +57,6 @@ complete CRUD app into the same plain Go.)
 - The declaration→surfaces proof (#2) stays green in CI, and the
   remaining roadmap items are closed or consciously scoped out.
 - At least one non-author app runs on GoFastr in a real setting (#4).
+- An existing service adds a route while keeping its own server, login,
+  writes and migrations, and demonstrates rollback (#5). The same
+  [external pilot](docs/pilot-program.md) can satisfy both requirements.
