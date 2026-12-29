@@ -1134,10 +1134,19 @@ func TestNativeDesktopEntryPoint(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := os.Mkdir(filepath.Join(dir, "web"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	write("web/main.go", `package main
+import "github.com/DonaldMurillo/gofastr/framework/uihost"
+func main(){ uihost.New(nil) }`)
 	write("window.go", `package main
 import desktop "github.com/DonaldMurillo/gofastr/battery/desktop/native"
 func openWindow(){ desktop.New() }
 func start(){ openWindow() }`)
+	if err := os.Mkdir(filepath.Join(dir, ".gofastr"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	for entry, want := range map[string]bool{"start()": false, "": true} {
 		write("main.go", `package main
 import "github.com/DonaldMurillo/gofastr/framework/uihost"
@@ -1149,7 +1158,35 @@ func main(){ uihost.New(nil); `+entry+` }`)
 		if got := analyzers.HasScreens(p); got != want {
 			t.Errorf("main entry %q, HasScreens=%v", entry, got)
 		}
+		checkForeignAudit(t, p, want)
+		p.SEOFiles = map[string]bool{"main.go": true}
+		if !analyzers.HasScreens(p) {
+			t.Error("excluded desktop helper suppressed web app")
+		}
+		p.SEOFiles = nil
+		p.SEOPackage = "web"
+		if !analyzers.HasScreens(p) {
+			t.Error("desktop root suppressed web app audit")
+		}
 	}
+}
+
+func checkForeignAudit(t *testing.T, p *contracts.Pass, want bool) {
+	t.Helper()
+	p.SEOPackage = "."
+	p.RequireSEO = true
+	data, err := json.Marshal(contracts.SEOAudit{Version: contracts.SEOAuditVersion, Package: "web", Source: p.SEOSource(), Pages: []contracts.SEOPage{{Path: "/", Axe: []string{"color-contrast"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(p.Root, contracts.SEOFile), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	report, err := contracts.Run(p, contracts.RunOptions{Analyzers: []string{"seo", "accessibility"}})
+	if err != nil || (len(report.Errors) > 0) != want {
+		t.Fatalf("expected browser checks=%v, foreign audit errors: %v %v", want, report.Errors, err)
+	}
+	assertNot(t, report.Diagnostics, contracts.RuleAxeViolation, "web evidence belongs to a different package")
 }
 
 func TestVitalsThresholdsAndExactDeferral(t *testing.T) {

@@ -1,6 +1,7 @@
 package analyzers
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,12 +32,12 @@ func HasScreens(p *contracts.Pass) bool {
 		return false
 	}
 	for _, r := range Routes(p).Routes {
-		if r.Screen {
+		if r.Screen && p.IncludesSEOFile(r.File) {
 			return true
 		}
 	}
 	for _, src := range p.AppFiles() {
-		if f, ok := p.AST(src.Rel); ok && hostsPages(p.Root, f) {
+		if f, ok := p.AST(src.Rel); ok && p.IncludesSEOFile(src.Rel) && hostsPages(p.Root, f) {
 			return true
 		}
 	}
@@ -52,7 +53,7 @@ type startupFunction struct {
 func nativeDesktop(p *contracts.Pass) bool {
 	funcs := map[string]startupFunction{}
 	for _, src := range p.AppFiles() {
-		if filepath.Dir(src.Rel) != "." {
+		if filepath.ToSlash(filepath.Dir(src.Rel)) != cmp.Or(p.SEOPackage, ".") || !p.IncludesSEOFile(src.Rel) {
 			continue
 		}
 		f, ok := p.AST(src.Rel)
@@ -112,6 +113,10 @@ func callsNew(node ast.Node, aliases map[string]string, pkg string) bool {
 	return found
 }
 
+func auditMatchesPackage(p *contracts.Pass, audit *contracts.SEOAudit) bool {
+	return p.SEOPackage == "" || p.SEOPackage == cmp.Or(audit.Package, ".")
+}
+
 func runSEO(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 	data, err := os.ReadFile(filepath.Join(p.Root, contracts.SEOFile))
 	if errors.Is(err, os.ErrNotExist) {
@@ -138,6 +143,12 @@ func runSEO(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 	}
 	if audit.Version != contracts.SEOAuditVersion || audit.Source == "" || audit.Pages == nil {
 		return nil, fmt.Errorf("invalid %s, rerun gofastr verify", contracts.SEOFile)
+	}
+	if !auditMatchesPackage(p, &audit) {
+		if !HasScreens(p) {
+			return nil, nil
+		}
+		return missingSEO(p, "the public page audit covers a different main package")
 	}
 	if audit.Source != p.SEOSource() {
 		return missingSEO(p, "app source changed after the public page audit")
@@ -202,6 +213,9 @@ func checkVitals(p *contracts.Pass, page contracts.SEOPage) []contracts.Diagnost
 
 func missingSEO(p *contracts.Pass, reason string) ([]contracts.Diagnostic, error) {
 	if p.RequireSEO {
+		if p.SEOPackage != "" && p.SEOPackage != "." {
+			return nil, fmt.Errorf("%s. Run gofastr verify --pkg ./%s from the project root", reason, p.SEOPackage)
+		}
 		return nil, fmt.Errorf("%s. Run gofastr verify from the app directory or set GOFASTR_SEO_URL", reason)
 	}
 	return []contracts.Diagnostic{{RuleID: contracts.RuleSEOCoverage, File: contracts.SEOFile, Message: reason}}, nil

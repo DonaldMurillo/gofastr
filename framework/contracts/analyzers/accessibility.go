@@ -83,7 +83,8 @@ func browserAccessibility(p *contracts.Pass) []contracts.Diagnostic {
 	// The browser records the rule and scheme, never the visited DOM.
 	var audit contracts.SEOAudit
 	if data, err := os.ReadFile(filepath.Join(p.Root, contracts.SEOFile)); err == nil &&
-		json.Unmarshal(data, &audit) == nil && audit.Version == contracts.SEOAuditVersion && audit.Source == p.SEOSource() {
+		json.Unmarshal(data, &audit) == nil && audit.Version == contracts.SEOAuditVersion &&
+		auditMatchesPackage(p, &audit) && audit.Source == p.SEOSource() {
 		for _, page := range audit.Pages {
 			for _, issue := range page.Axe {
 				out = append(out, contracts.Diagnostic{RuleID: contracts.RuleAxeViolation, File: contracts.SEOFile,
