@@ -302,5 +302,5 @@ func (a *App) RunReadinessChecks(ctx context.Context) ReadinessResponse {
 func redactError(msg string, verbose bool) string { return boolLabel(verbose, msg, "check failed") }
 
 func dbReadinessCheck(a *App) ReadinessCheck {
-	return ReadinessCheck{Name: "db", Check: a.DB.PingContext}
+	return ReadinessCheck{Name: "db", Check: func(ctx context.Context) error { return a.DB.PingContext(ctx) }}
 }

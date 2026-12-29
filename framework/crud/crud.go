@@ -807,7 +807,7 @@ func (ch *CrudHandler) Get() http.HandlerFunc {
 		if !ok {
 			return
 		}
-		q, includes, cols, ok := ch.parseGetQuery(w, r)
+		q, includes, ok := ch.parseGetQuery(w, r)
 		if !ok {
 			return
 		}
@@ -818,6 +818,11 @@ func (ch *CrudHandler) Get() http.HandlerFunc {
 				writeErrJSON(w, r, http.StatusBadRequest, err, i18n.Phrase{})
 				return
 			}
+		}
+		cols, err := ch.projectFromRequestQ(q)
+		if err != nil {
+			writeBadQuery(w, r, err)
+			return
 		}
 		result, ok := ch.queryGetRow(ctx, w, r, id, q, cols, getPayload.Where)
 		if !ok {
@@ -836,23 +841,18 @@ func (ch *CrudHandler) requirePathID(w http.ResponseWriter, r *http.Request) (st
 	return id, true
 }
 
-func (ch *CrudHandler) parseGetQuery(w http.ResponseWriter, r *http.Request) (url.Values, []*IncludeNode, []string, bool) {
+func (ch *CrudHandler) parseGetQuery(w http.ResponseWriter, r *http.Request) (url.Values, []*IncludeNode, bool) {
 	q, err := ch.readQuery(r)
 	if err != nil {
 		writeBadQuery(w, r, err)
-		return nil, nil, nil, false
+		return nil, nil, false
 	}
 	includes, err := parseIncludeTreeQ(q, ch.Entity, ch.Registry)
 	if err != nil {
 		writeBadQuery(w, r, err)
-		return nil, nil, nil, false
+		return nil, nil, false
 	}
-	cols, err := ch.projectFromRequestQ(q)
-	if err != nil {
-		writeBadQuery(w, r, err)
-		return nil, nil, nil, false
-	}
-	return q, includes, cols, true
+	return q, includes, true
 }
 
 func (ch *CrudHandler) queryGetRow(ctx context.Context, w http.ResponseWriter, r *http.Request, id string, q url.Values, cols []string, hookWhere []hook.WhereClause) (map[string]any, bool) {

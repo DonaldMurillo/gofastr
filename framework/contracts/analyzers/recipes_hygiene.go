@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 	"github.com/DonaldMurillo/gofastr/internal/piicheck"
@@ -1498,8 +1499,26 @@ func sessionCookieName(arg ast.Expr) (string, bool) {
 }
 
 func namesASession(cookie string) bool {
-	words := strings.FieldsFunc(strings.ToLower(cookie), func(r rune) bool { return strings.ContainsRune("_-.", r) })
-	return slices.ContainsFunc(words, func(w string) bool { return sessionCookieWords[w] })
+	words := strings.FieldsFunc(spaceCamelWords(cookie), func(r rune) bool { return strings.ContainsRune("_-. ", r) })
+	return slices.ContainsFunc(words, func(w string) bool { return sessionCookieWords[strings.ToLower(w)] })
+}
+
+// spaceCamelWords puts a space where a camel-case name starts a word:
+// userSession, JWTToken. A name in one case, such as PHPSESSID, is one word.
+func spaceCamelWords(name string) string {
+	rs := []rune(name)
+	var b strings.Builder
+	for i, r := range rs {
+		if i > 0 && unicode.IsUpper(r) {
+			afterLower := unicode.IsLower(rs[i-1]) || unicode.IsDigit(rs[i-1])
+			startsWord := unicode.IsUpper(rs[i-1]) && i+1 < len(rs) && unicode.IsLower(rs[i+1])
+			if afterLower || startsWord {
+				b.WriteByte(' ')
+			}
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func checkHandrolledLoginRoute(p *contracts.Pass, rel string) (contracts.Diagnostic, bool) {

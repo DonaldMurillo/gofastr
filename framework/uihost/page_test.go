@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -260,15 +261,19 @@ func TestWithOpenGraph(t *testing.T) {
 }
 
 func TestWithTwitterCard(t *testing.T) {
-	page := serveHomeWithOpts(t, "TwitterTest", WithTwitterCard(TwitterCard{
-		Card: "summary_large_image", Title: "My Site", Description: "Best site", Image: "https://example.com/card.png",
-	}))
-	wantHeadContains(t, page,
+	card := TwitterCard{Card: "summary_large_image", Title: "My Site", Description: "Best site", Image: "https://example.com/card.png", Site: "@mysite"}
+	wantHeadContains(t, serveHomeWithOpts(t, "TwitterTest", WithTwitterCard(card)),
 		`<meta name="twitter:card" content="summary_large_image">`,
 		`<meta name="twitter:title" content="Home — TwitterTest">`,
 		`<meta name="twitter:description" content="Best site">`,
 		`<meta name="twitter:image" content="https://example.com/card.png">`,
+		`<meta name="twitter:site" content="@mysite">`,
 	)
+	host := &UIHost{}
+	WithTwitterCard(card)(host)
+	if !slices.Equal(host.socialTags, twitterTags(card)) {
+		t.Errorf("the app's card is %q, a screen's own is %q", host.socialTags, twitterTags(card))
+	}
 }
 
 func TestWithCanonicalURL(t *testing.T) {
