@@ -1062,7 +1062,11 @@ func TestBeforeListHookError_MapTo400(t *testing.T) {
 func TestBeforeGetHookError_MapTo400(t *testing.T) {
 	ch, _ := covNotesHandler(t)
 	covHook(ch, hook.BeforeGet, func(context.Context, any) error { return errors.New("get denied") })
-	wantStatus(t, doHTTP(t, ch.Get(), "GET", "/notes/x", nil, asUser("u1"), withPathID("x")), http.StatusBadRequest)
+	for _, target := range []string{"/notes/x", "/notes/x?fields=bogus"} {
+		if rec := doHTTP(t, ch.Get(), "GET", target, nil, asUser("u1"), withPathID("x")); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "get denied") {
+			t.Errorf("%s: got %d %s, want the hook's refusal", target, rec.Code, rec.Body.String())
+		}
+	}
 }
 
 func TestBodyTooLarge(t *testing.T) {

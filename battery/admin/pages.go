@@ -73,16 +73,14 @@ type Card struct {
 
 // Link is an extra sidebar link.
 type Link struct {
-
 	// Group is the nav group key; "" is the default group.
 	Group string
+	// Label is the link's text, in the request's language.
+	Label i18n.Phrase
 	// Href is a same-origin path.
 	Href string
 	// Icon is a registered kit icon name, or "".
 	Icon string
-
-	// Label is the link's text, in the request's language.
-	Label i18n.Phrase
 }
 
 func reservedPagePath(p string) bool {

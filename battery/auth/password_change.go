@@ -85,8 +85,17 @@ func (c *CorePlugin) changePasswordSession(w http.ResponseWriter, r *http.Reques
 	if !c.mgr.requireSessionUser(w, r, sess.UserID) {
 		return nil, false
 	}
-	if status, reason, ok := c.mgr.checkSecondFactor(ctx, sess, reasonTwoFactorStateLookupFailed); !ok {
-		writeAuthError(w, r, status, reason)
+	if sess.PendingTwoFactor {
+		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
+		return nil, false
+	}
+	twoFA, err := c.mgr.TwoFactorEnabled(ctx, sess.UserID)
+	if err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonTwoFactorStateLookupFailed)
+		return nil, false
+	}
+	if twoFA && !sess.TwoFactorVerified {
+		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
 		return nil, false
 	}
 	return sess, true
