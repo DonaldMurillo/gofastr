@@ -49,11 +49,12 @@ invariants:
       - scripts/claude-review.sh
       - .github/workflows/claude-review-run.yml
   - id: prepare-includes-where-sites
-    rule: prepare forwards matched where-selector sites from primitives judge --json --ref refs/claude-review/head into rules.txt alongside each rule and question, reading PR head blobs from git without checking out PR files.
+    rule: prepare writes matched where-selector sites from primitives judge --json --ref refs/claude-review/head into untrusted sites.txt (scrubbing control characters) while keeping trusted rules.txt free of PR-authored text, reading PR head blobs from git without checking out PR files.
     enforced_by:
       - test: internal/claudereview.TestPrepareIncludesWhereSitesInRules
     applies:
       - scripts/claude-review.sh
+      - .github/workflows/claude-review-run.yml
   - id: findings-decide-the-verdict
     rule: The script approves only a pull request from this repository's own branch with no must-fix finding, no unread file and no commit newer than the one reviewed. A must-fix finding requests changes and adds changes-needed, anything else is a comment, a fork only ever gets a comment, and an empty review fails the run.
     enforced_by:
