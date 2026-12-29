@@ -26,7 +26,7 @@ func FormatText(r *Report, opts TextOptions) string {
 	var b strings.Builder
 	c := colorizer{on: opts.Color}
 	if len(r.Diagnostics) == 0 {
-		if len(r.Deferred) == 0 && len(r.Errors) == 0 {
+		if len(r.Deferred) == 0 && len(r.Errors) == 0 && r.Unparsed == 0 {
 			fmt.Fprintf(&b, "  %s %s\n", c.green("✓"), "Contracts verified: no findings.")
 		}
 		writeQuietFooter(&b, r, c)

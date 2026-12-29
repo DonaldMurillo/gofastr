@@ -1232,8 +1232,28 @@ func TestVitalsThresholdsAndExactDeferral(t *testing.T) {
 	if r := run(version, good); r.Passed() || r.PendingDeferrals() != 1 || r.Counts.Errors != 2 {
 		t.Fatalf("missing measurements passed: %+v", r)
 	}
+	checkInterruptedAudit(t, dir, p)
 	p.RequireSEO = true
 	checkOutdatedAudit(t, run, good)
+}
+
+func checkInterruptedAudit(t *testing.T, dir string, p *contracts.Pass) {
+	t.Helper()
+	for body, unreadable := range map[string]bool{`{"incomplete":true}`: false, `{"version":99,"source":"x","pages":[]}`: true, `{"incomplete":`: true} {
+		if err := os.WriteFile(filepath.Join(dir, contracts.SEOFile), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		r, err := contracts.Run(p, contracts.RunOptions{Analyzers: []string{"seo"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (len(r.Errors) != 0) != unreadable {
+			t.Fatalf("audit file %s: analyzer errors %v", body, r.Errors)
+		}
+		if !unreadable && !strings.Contains(assertHas(t, r.Diagnostics, contracts.RuleSEOCoverage).Message, "did not finish") {
+			t.Fatalf("interrupted audit: %+v", r.Diagnostics)
+		}
+	}
 }
 
 func checkOutdatedAudit(t *testing.T, run func(int, ...contracts.SEOPage) *contracts.Report, page contracts.SEOPage) {

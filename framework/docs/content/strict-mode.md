@@ -27,7 +27,7 @@ host := uihost.New(ui,
 | `InternalLinks` | Layout chrome (at boot) | Every internal `href` in header/sidebar/footer resolves to a registered screen, static asset, or router path once `App.Start` finishes building routes |
 | `AxeCoverage` | Every page screen (**dev only**) | Covered by `.gofastr/axe-coverage.json` written by `axetest.Scan` (`GOFASTR_AXE_COVERAGE_DIR` overrides root) |
 
-Drawers, sheets, dialogs, and battery-registered screens (like `/admin`) are exempt from screen metadata checks. In dev mode, a missing axe manifest warns loudly on fresh clones (`StrictAbsenceWarn`), while an existing manifest that misses a newly added screen fails boot.
+Drawers, sheets, dialogs, and battery-registered screens (like `/admin`) are exempt from screen metadata checks. In dev mode, a missing axe manifest warns loudly on fresh clones (`StrictAbsenceWarn`), while an existing manifest that misses a newly added screen fails boot. The temporary app `gofastr verify` starts for Chrome skips the axe coverage check, because that run is what records the scans.
 
 ## Tuning individual checks
 

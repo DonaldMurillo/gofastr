@@ -80,6 +80,16 @@ invariants:
     enforced_by:
       - test: framework/contracts/analyzers.TestRawSQLAgainstADeclaredEntityIsReported
       - test: framework/contracts/analyzers.TestSweepCoreTableNameOutsideATablePositionIsClean
+  - id: column-split-skips-quoted-identifiers
+    rule: sqlSplitTop reads a double-quoted identifier as one token, a doubled quote inside it included, so a comma, a quote or a comment marker in the name never splits or hides a column; the settle-stamp SET scan and the dialect-drift WHERE scans skip it the same way, so a keyword or a paren in the name never ends or splits a clause.
+    enforced_by:
+      - test: framework/contracts/analyzers.TestEraseCoverWiderColumns
+      - test: framework/contracts/analyzers.TestSettleStampQuotedColumns
+      - test: framework/contracts/analyzers.TestDialectDriftSwitchCasesAreCompared
+  - id: interrupted-audit-is-a-missing-audit
+    rule: A browser audit file marked incomplete reads as a missing audit (GOFASTR2108, or the required-audit error), while a file that does not parse or carries an unknown version stays an analyzer error.
+    enforced_by:
+      - test: framework/contracts/analyzers.TestVitalsThresholdsAndExactDeferral
 decisions:
   - id: ast-not-types
     date: 2026-11-17
