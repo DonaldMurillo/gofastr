@@ -25,7 +25,19 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+## [0.107.0] - 2026-12-29
+
 ### Added
+
+- **Add one route to an existing Go service.** Use `owner.WithExtractor`
+  for one request or `framework.WithOwnerExtractor` for one app to reuse
+  your login for row ownership. `app.Prepare(ctx)` returns an `http.Handler`
+  for your server. See [the example and how to roll back](examples/README.md#add-reads-to-an-existing-service)
+  and [application hosts](framework/docs/content/application-hosts.md#using-an-existing-http-server).
+
+- **Use a cache on its own.** [`core/cache`](framework/docs/content/cache.md)
+  provides in-memory and Redis caches and shares concurrent loads for a key.
+  Existing `battery/cache` imports keep working.
 
 - **Articles from the editor you choose.** People write in Tiptap, ProseMirror,
   Lexical, an HTML or Markdown editor, or one you connect yourself. `core/content`
