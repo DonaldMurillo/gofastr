@@ -750,7 +750,6 @@ func GuardsPath(pass *analysis.Pass, body *ast.BlockStmt, pathArg ast.Expr, boun
 		return false
 	}
 	r := Resolve(pass, pathArg, bound, 0)
-	rs := types.ExprString(r)
 	parents := dominance.Parents(body)
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -759,7 +758,7 @@ func GuardsPath(pass *analysis.Pass, body *ast.BlockStmt, pathArg ast.Expr, boun
 			return !found
 		}
 		for _, a := range call.Args {
-			if sameExpr(Resolve(pass, a, bound, 0), r, rs) || ArgTouchesPath(pass, a, bound, r) {
+			if ArgTouchesPath(pass, a, bound, r) {
 				found = true
 				return false
 			}
@@ -771,6 +770,7 @@ func GuardsPath(pass *analysis.Pass, body *ast.BlockStmt, pathArg ast.Expr, boun
 
 func LstatLeafCheck(pass *analysis.Pass, body *ast.BlockStmt, pathArg ast.Expr, bound map[types.Object]ast.Expr, sink ast.Node) bool {
 	r := Resolve(pass, pathArg, bound, 0)
+	rs := types.ExprString(r)
 	parents := dominance.Parents(body)
 	var touching *ast.CallExpr
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -779,7 +779,7 @@ func LstatLeafCheck(pass *analysis.Pass, body *ast.BlockStmt, pathArg ast.Expr, 
 			return touching == nil
 		}
 		for _, a := range call.Args {
-			if ArgTouchesPath(pass, a, bound, r) {
+			if sameExpr(Resolve(pass, a, bound, 0), r, rs) {
 				touching = call
 				return false
 			}

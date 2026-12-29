@@ -567,6 +567,25 @@ func lstatOfOtherPath(root, name, second string) error {
 	return os.WriteFile(p, nil, 0o600) // want `<joins>`
 }
 
+func lstatOfParentDir(root, name string) error {
+	p := filepath.Join(root, name)
+	info, err := os.Lstat(filepath.Dir(p))
+	if err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return errEscape
+	}
+	return os.WriteFile(p, nil, 0o600) // want `<joins>`
+}
+
+func lstatOfLocalParentDir(root, name string) error {
+	p := filepath.Join(root, name)
+	dir := filepath.Dir(p)
+	info, err := os.Lstat(dir)
+	if err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return errEscape
+	}
+	return os.WriteFile(p, nil, 0o600) // want `<joins>`
+}
+
 func lstatAfterWrite(root, name string) error {
 	p := filepath.Join(root, name)
 	err := os.WriteFile(p, nil, 0o600) // want `<joins>`
