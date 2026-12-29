@@ -75,14 +75,23 @@ Open `/account`, focus the first tab and press **Right Arrow**. The browser load
 
 Keep the full `/__gofastr/` path when mounting the handler. Stripping the prefix breaks script requests. Only mark trusted component and runtime output as `template.HTML`. Pass user text through `render.Text` or let `html/template` escape it.
 
-Choose one pair for a page and its server. Both serve behavior modules on demand and leave application routes and stylesheets to the host.
+Choose one pair for a page and its server. All three serve behavior modules on demand and leave application routes and stylesheets to the host.
 
 | What you need | Mount on the mux | Include once per document |
 | --- | --- | --- |
-| Controls inside an existing page | `widget.HydrationHandler()` | `widget.HydrationTag()` |
+| Signals and tabs inside one container | `widget.HydrationHandler()` | `widget.HydrationTagFor("account")` |
+| Controls across an existing page | `widget.HydrationHandler()` | `widget.HydrationTag()` |
 | GoFastr navigation and widget discovery | `widget.RuntimeHandler()` | `widget.RuntimeTag()` |
 
-With the first pair, the Network panel shows `hydration.js` and the modules for your controls. There is no widget catalog request or idle active-link download. With the second pair, the browser also discovers widgets registered in the process. See [Widgets](widgets.md) to mount their endpoints. Mixing the pairs causes a 404 for the startup script.
+The document-wide hydration tag loads `hydration.js` and the modules for your controls. There is no widget catalog request or idle active-link download. The full runtime also discovers widgets registered in the process. See [Widgets](widgets.md) to mount their endpoints. Mixing handlers and tags causes a 404 for the startup script.
+
+### Keep hydration inside one container
+
+If another part of the page already uses matching markup, give the GoFastr controls a stable parent. In the example above, use `<main id="account">{{.Tabs}}</main>` and replace `widget.HydrationTag()` with `widget.HydrationTagFor("account")`. Pass the element ID without a leading `#`. Keep the script after the container. A missing or duplicate ID leaves the page alone.
+
+The browser loads `hydration-root.js`. Signals and tab keyboard controls work inside the container, including on fragments inserted later. The host can replace the contents while keeping the parent in place. A tab strip elsewhere on the page neither requests the module nor responds to its handlers. Use the document-wide tag if you need other built-in controls, RPC forms or GoFastr actions.
+
+Use a single hydration root and a single runtime tag per document. The runtime still publishes `window.__gofastr`. Custom behaviors opt in with [`registry.RootScoped()`](runtime-contract.md) and must keep their listeners and DOM changes inside the root.
 
 If a control specifies `data-cui-rpc-navigate`, connect your router to [`gofastr:requestnavigate`](runtime-contract.md) on `window`. Acknowledge the event with `preventDefault()` and route to `event.detail.href`. Without a listener, the runtime warns and leaves the current page in place.
 

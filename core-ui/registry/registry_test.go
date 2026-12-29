@@ -405,6 +405,9 @@ func TestRegisterBehaviorRules(t *testing.T) {
 		{"", "x", "must match", []BehaviorOption{Markers("[data-x]")}},
 		{"../evil", "x", "must match", []BehaviorOption{Markers("[data-x]")}},
 		{"empty", "  \n", "source is empty", []BehaviorOption{Markers("[data-x]")}},
+		{"root-api", "x", "RootScoped", []BehaviorOption{OnRequest(), RootScoped()}},
+		{"root-dep", "x", "RootScoped", []BehaviorOption{Markers("[data-x]"), Requires("rpc"), RootScoped()}},
+		{"root-replay", "x", "RootScoped", []BehaviorOption{Markers("[data-x]"), Interactions(Interaction{Event: "click", Selector: "[data-x]"}), RootScoped()}},
 		{"nomarker", "x", "no Markers", nil},
 		{"cls", "x", "attribute selector", []BehaviorOption{Markers(".a-class")}},
 		{"role", "x", "attribute selector", []BehaviorOption{Markers(`[role="tree"]`)}},
@@ -430,6 +433,7 @@ func TestRegisterBehaviorRules(t *testing.T) {
 func TestRegisterBehaviorDuplicates(t *testing.T) {
 	IsolateForTest(t)
 	a := RegisterBehavior("dup", "(()=>{})()", Markers("[data-x]"))
+	mustPanic(t, "duplicate name", func() { RegisterBehavior("dup", "(()=>{})()", Markers("[data-x]"), RootScoped()) })
 	if RegisterBehavior("dup", "(()=>{})()", Markers("[data-x]")).Entry() != a.Entry() {
 		t.Fatal("identical re-registration did not return existing entry")
 	}

@@ -28,14 +28,14 @@ type BehaviorEntry struct {
 	// Interactions are what the kernel's bridge retains while the module fetches.
 	Interactions []Interaction
 	// OnRequest marks an API module that loads only through loadModule or Requires.
-	OnRequest bool
+	OnRequest  bool
+	RootScoped bool
 
 	sourceHash string
 	markerSubs []string
 }
 
-// Interaction is one click or keydown the bridge retains and replays; the JSON
-// tags are the wire shape the kernel reads.
+// Interaction describes a click or keydown the kernel retains and replays.
 type Interaction struct {
 	Event    string   `json:"event"`
 	Selector string   `json:"selector,omitempty"`
@@ -56,6 +56,9 @@ type BehaviorOption func(*BehaviorEntry)
 func Markers(selectors ...string) BehaviorOption {
 	return func(e *BehaviorEntry) { e.Markers = append(e.Markers, selectors...) }
 }
+
+// RootScoped opts a self-contained behavior into hydration within window.__gofastr.root.
+func RootScoped() BehaviorOption { return func(e *BehaviorEntry) { e.RootScoped = true } }
 
 // OnRequest registers an API module, loaded only by loadModule or another behaviour's Requires.
 func OnRequest() BehaviorOption { return func(e *BehaviorEntry) { e.OnRequest = true } }
@@ -189,6 +192,9 @@ func RegisterBehavior(name, js string, opts ...BehaviorOption) *Behavior {
 	e := &BehaviorEntry{Name: name, Source: js}
 	for _, o := range opts {
 		o(e)
+	}
+	if e.RootScoped && (e.OnRequest || len(e.Interactions) != 0 || len(e.Requires) != 0) {
+		panic("registry.RegisterBehavior(" + name + "): RootScoped requires a standalone marker behavior without OnRequest, Requires or Interactions")
 	}
 	validateBehaviorMarkers(name, e)
 	validateBehaviorInteractions(name, e.Interactions)
@@ -418,7 +424,7 @@ func MarkerSubstring(selector string) string {
 }
 
 func sameBehavior(a, b *BehaviorEntry) bool {
-	return a.Name == b.Name && a.sourceHash == b.sourceHash && a.Idle == b.Idle && a.OnRequest == b.OnRequest && slices.Equal(a.Markers, b.Markers) && slices.Equal(a.Requires, b.Requires) && sameInteractions(a.Interactions, b.Interactions)
+	return a.Name == b.Name && a.sourceHash == b.sourceHash && a.Idle == b.Idle && a.OnRequest == b.OnRequest && a.RootScoped == b.RootScoped && slices.Equal(a.Markers, b.Markers) && slices.Equal(a.Requires, b.Requires) && sameInteractions(a.Interactions, b.Interactions)
 }
 
 func sameInteractions(a, b []Interaction) bool {

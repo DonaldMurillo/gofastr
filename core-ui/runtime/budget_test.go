@@ -2546,15 +2546,17 @@ func TestEmbedSizeBudgets(t *testing.T) {
 }
 
 func TestHydrationSizeBudget(t *testing.T) {
-	js, err := HydrationJS()
-	if err != nil {
-		t.Fatal(err)
-	}
-	const budget = 12 * 1024
-	if size := gzipSize(t, js); size > budget {
-		t.Fatalf("hydration.js gzip = %d bytes, exceeds %d", size, budget)
-	} else {
-		t.Logf("hydration.js gzip = %d bytes", size)
+	for name, source := range map[string]func() (string, error){"hydration.js": HydrationJS, "hydration-root.js": RootJS} {
+		js, err := source()
+		if err != nil {
+			t.Fatal(err)
+		}
+		const budget = 12 * 1024
+		size := gzipSize(t, js)
+		t.Logf("%s gzip = %d bytes", name, size)
+		if size > budget {
+			t.Errorf("%s gzip = %d bytes, exceeds %d", name, size, budget)
+		}
 	}
 }
 

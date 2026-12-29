@@ -11,10 +11,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime/minify"
 )
 
-// reservedEmbeddedModuleNames mirrors the .js files in src/ so package init
-// reserves every embedded module name without referencing modulesFS (letting
-// non-UI binaries dead-code-eliminate the embedded JS bundle). Guarded against
-// drift by TestReservedEmbeddedModuleNamesMatchesSrcFS.
+// reservedEmbeddedModuleNames mirrors src/ without linking modulesFS in non-UI binaries.
+// TestReservedEmbeddedModuleNamesMatchesSrcFS checks the list.
 var reservedEmbeddedModuleNames = []string{
 	"action",
 	"actionloader",
@@ -187,7 +185,27 @@ type behaviorManifest struct {
 
 // BehaviorsJSON returns the behaviours block the kernel reads, or nil when none is registered.
 func BehaviorsJSON() []byte {
-	all := resolveRequiredBehaviors(registry.Behaviors())
+	return behaviorsJSON(resolveRequiredBehaviors(registry.Behaviors()))
+}
+
+// RootManifests returns module hashes and behavior descriptors for a hydration root.
+func RootManifests() ([]byte, []byte) {
+	var scoped []*registry.BehaviorEntry
+	hashes := make(map[string]string)
+	for _, entry := range registry.Behaviors() {
+		if entry.RootScoped {
+			scoped = append(scoped, entry)
+			hashes[entry.Name] = behaviorModuleHash(entry)
+		}
+	}
+	data, err := json.Marshal(hashes)
+	if err != nil {
+		panic(err)
+	}
+	return data, behaviorsJSON(scoped)
+}
+
+func behaviorsJSON(all []*registry.BehaviorEntry) []byte {
 	if len(all) == 0 {
 		return nil
 	}

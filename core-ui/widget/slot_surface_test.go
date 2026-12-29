@@ -867,6 +867,29 @@ func TestHydrationHandler(t *testing.T) {
 	}
 }
 
+func TestHydrationTagFor(t *testing.T) {
+	registry.IsolateForTest(t)
+	registry.RegisterBehavior("scoped", "(()=>{})()", registry.Markers("[data-in]"), registry.RootScoped())
+	registry.RegisterBehavior("global", "(()=>{})()", registry.Markers("[data-out]"))
+	id := `a" onload="alert(1)`
+	tag := widget.HydrationTagFor(id)
+	assertContainsAll(t, "root tag", tag, `data-cui-hydration-root="`+render.Escape(id)+`"`, `gofastr-root-runtime-modules`, `gofastr-root-behaviors`, `"scoped"`, `[data-in]`, `src="/__gofastr/hydration-root.js?v=`)
+	for _, forbidden := range []string{id, `"global"`, `[data-out]`, `"poll"`} {
+		if strings.Contains(tag, forbidden) {
+			t.Errorf("root tag contains %q", forbidden)
+		}
+	}
+	js, err := runtime.RootJS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	widget.HydrationHandler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/__gofastr/hydration-root.js", nil))
+	if w.Code != http.StatusOK || w.Body.String() != js {
+		t.Error("root runtime not served")
+	}
+}
+
 func TestRuntimeTagEmbedsModuleManifest(t *testing.T) {
 	tag := widget.RuntimeTag()
 	assertContainsAll(t, "RuntimeTag", tag, `<script src="/__gofastr/runtime.js?v=`, `gofastr-runtime-modules`, `type="application/json"`)

@@ -25,7 +25,7 @@
       for (const fn of s.listeners) {
         try { fn(value); } catch (_) {}
       }
-      document.querySelectorAll('[data-cui-signal="' + CSS.escape(String(name)) + '"]').forEach((node) => {
+      D.querySelectorAll('[data-cui-signal="' + CSS.escape(String(name)) + '"]').forEach((node) => {
         if (!this._renderSignal(node, s, value)) return;
         if (node.hasAttribute('data-cui-flash-on-update') && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
           const dur = parseInt(node.getAttribute('data-cui-flash-duration-ms') || '600', 10);
@@ -37,7 +37,7 @@
         if (node.hasAttribute('data-cui-scroll-bottom-on-update')) {
           const sel = node.getAttribute('data-cui-scroll-bottom-on-update');
           let target = node;
-          if (sel) { try { target = node.querySelector(sel) || document.querySelector(sel) || node; } catch (_) {} }
+          if (sel) { try { target = node.querySelector(sel) || D.querySelector(sel) || node; } catch (_) {} }
           Promise.resolve().then(() => { try { target.scrollTop = target.scrollHeight; } catch (_) {} });
         }
       });
@@ -83,7 +83,7 @@
     // Mark every slot named by [data-cui-live-feed] as untrusted (text-only on every seed path).
     _fedScan() {
       const S = this._signals, old = this._fed, f = this._fed = new Set();
-      for (const el of document.querySelectorAll('[data-cui-live-feed]')) f.add(_json(el.getAttribute('data-cui-live-feed'))?.s);
+      for (const el of D.querySelectorAll('[data-cui-live-feed]')) f.add(_json(el.getAttribute('data-cui-live-feed'))?.s);
       for (const k of [...old, ...f]) own(S, k) && (S[k].untrusted = 1);
     },
 
@@ -92,9 +92,9 @@
   });
 
   // Delegated signal mutations (tabs, counters, toggles work before any demand module loads).
-  document.addEventListener('click', (e) => {
+  D.addEventListener('click', (e) => {
     const node = _E('closest', e.target, '[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]');
-    if (!node) return;
+    if (!node || !D.contains(node)) return;
     e._cuiSig = !e.defaultPrevented;
     e.preventDefault();
 
