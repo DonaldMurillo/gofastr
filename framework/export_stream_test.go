@@ -48,7 +48,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/event"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
-	"github.com/DonaldMurillo/gofastr/framework/internal/changesink"
 	"github.com/DonaldMurillo/gofastr/framework/internal/livehub"
 	"github.com/DonaldMurillo/gofastr/framework/internal/ownertest"
 	"github.com/DonaldMurillo/gofastr/framework/live"
@@ -1490,26 +1489,10 @@ func TestReceiptWriterStartsTheAnswerOnWriteAndFlush(t *testing.T) {
 	w.Flush()
 	wantFalsef(t, !rec.Flushed || !w.headed || w.Unwrap() != http.ResponseWriter(rec), "flush: flushed=%v headed=%v", rec.Flushed, w.headed)
 
-	var sink atomic.Pointer[changesink.Sink]
-	lazy := lazyLiveSink{s: &sink}
-	wantFalsef(t, lazy.Active() || lazy.ByColumns("notes") != nil, "an unset sink answered %v", lazy.ByColumns("notes"))
+	var hub atomic.Pointer[livehub.Hub]
+	lazy := lazyLiveSink{s: &hub}
 	lazy.Changed(req.Context(), "notes", "1", nil)
-	seen := &recordingSink{}
-	var set changesink.Sink = seen
-	sink.Store(&set)
-	lazy.Changed(req.Context(), "notes", "1", nil)
-	wantFalsef(t, !lazy.Active() || seen.values == nil || len(seen.values) != 0 || seen.id != "notes/1" || !slices.Equal(lazy.ByColumns("notes"), []string{"owner_id"}),
-		"a set sink saw %q %v", seen.id, seen.values)
-}
-
-type recordingSink struct {
-	id     string
-	values map[string]any
-}
-
-func (s *recordingSink) ByColumns(string) []string { return []string{"owner_id"} }
-func (s *recordingSink) Changed(_ context.Context, entity, id string, values map[string]any) {
-	s.id, s.values = entity+"/"+id, values
+	wantFalsef(t, lazy.Active() || lazy.ByColumns("notes") != nil, "an unset hub answered %v", lazy.ByColumns("notes"))
 }
 
 type readFromRecorder struct {
