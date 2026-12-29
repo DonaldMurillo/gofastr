@@ -1009,6 +1009,7 @@ invariants:
 		{"after a directive", "web/more.ts", "/* eslint-disable\n no-console\n*/ // tail\n/* eslint-enable */ // more\n", "comment lines in source files (5 > 3)"},
 		{"blank lines in a block", "web/more.ts", "/* more\r\n\t\r\n*/\r\n", "comment lines in source files (5 > 3)"},
 		{"prose that names a tool", "web/more.ts", "// global state lives here\n", "comment lines in source files (4 > 3)"},
+		{"prose that reads like a generated header", "web/more.ts", "// Tokens are generated per request; do not cache them.\nexport {};\n", "comment lines in source files (4 > 3)"},
 		{"marker after code", "web/more.ts", "export {};\n// generated, do not edit\n", "comment lines in source files (4 > 3)"},
 		{"test", "web/more.spec.tsx", "/* more */\n", "comment lines in test files (2 > 1), starting at web/app.test.ts:1"},
 	} {
