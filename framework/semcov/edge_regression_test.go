@@ -171,8 +171,24 @@ func TestRecordingIsOffUntilEnabled(t *testing.T) {
 	RecordRoute("GET", "/x")
 	RecordPermission("users:read")
 	RecordEntityOp("users", "list")
+	RecordRole("admin")
+	RecordEvent("user.created")
+	RecordHook("users", "before_create")
 	if err := Flush(); err != nil {
 		t.Fatalf("Flush with recording off: %v", err)
+	}
+	dir := t.TempDir()
+	Enable(dir)
+	RecordRole("editor")
+	if err := Flush(); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.CoveredRole("editor") || m.CoveredRole("admin") || m.CoveredEvent("user.created") || m.CoveredHook("users", "before_create") || m.CoveredRoute("GET", "/x") {
+		t.Fatalf("manifest holds what was recorded before Enable: %+v", m)
 	}
 }
 
