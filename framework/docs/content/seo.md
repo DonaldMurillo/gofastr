@@ -143,7 +143,9 @@ or pass an explicit audit or production contract check.
 
 The latest scan replaces `.gofastr/seo-coverage.json`. Version 4 records page
 paths, check results and whether the canonical points to loopback.
-Run `gofastr verify` to refresh older results. Changes to discovered non-test Go, CSS, HTML,
+Run `gofastr verify` to refresh older results. The fingerprint follows HTML file links inside the project.
+For linked assets that the temporary preview cannot copy, run the app
+and supply its URL with `GOFASTR_SEO_URL`. Changes to discovered non-test Go, CSS, HTML,
 JavaScript, sitemap.xml or robots.txt files invalidate the scan. Content stored in a database,
 deployment settings and external templates can change independently.
 For CI, run the current app with its public origin configured and set `GOFASTR_SEO_URL` to refresh the

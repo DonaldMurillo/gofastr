@@ -61,7 +61,7 @@ func (ds *UIHost) localizeSEO(ctx context.Context, pagePath string, s SEO) SEO {
 	if len(s.Hreflangs) == 0 {
 		s.Hreflangs = ds.localeAlternates(ctx, pagePath)
 	}
-	if cfg := ds.sitemapConfig; cfg != nil && cfg.AutoCanonical && cfg.BaseURL != "" && s.Canonical == "" && !shouldExcludePath(pagePath, cfg.ExcludePaths) {
+	if cfg := ds.sitemapConfig; cfg != nil && cfg.AutoCanonical && cfg.BaseURL != "" && s.Canonical == "" && !isDynamicScreenPath(pagePath) && !shouldExcludePath(pagePath, cfg.ExcludePaths) {
 		basePath, _ := ctx.Value(staticBasePathKey{}).(string)
 		path := app.EscapeRoutePath(pagePath)
 		if set, tag, ok := i18n.PathLocale(ctx); ok {

@@ -58,7 +58,7 @@ func semanticCoverage(p *contracts.Pass) []contracts.Diagnostic {
 		len(subs) == 0 && len(roles) == 0 && len(permissions) == 0 {
 		return nil
 	}
-	manifest, err := semcov.Read(semcov.DirFor(p.Root))
+	manifest, err := semcov.ReadFor(p.Root)
 	if err != nil {
 		return unreadManifest(err)
 	}
