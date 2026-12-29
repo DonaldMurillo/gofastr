@@ -134,12 +134,12 @@ bucket_cov() {
   ' "$prof"
 }
 
-# verdict COV FLOOR → "below|ok|stale <coverage - SLACK>", compared in tenths.
+# verdict COV FLOOR → "below|ok|stale <coverage - SLACK> <1 if that is above FLOOR>", compared in tenths.
 verdict() {
   awk -v c="$1" -v f="$2" -v s="$SLACK" -v st="$STALE" 'BEGIN {
-    c10 = int(c*10 + 0.5); f10 = int(f*10 + 0.5)
+    c10 = int(c*10 + 0.5); f10 = int(f*10 + 0.5); w10 = c10 - int(s*10 + 0.5)
     v = (c10 < f10) ? "below" : (c10 - f10 >= int(st*10 + 0.5)) ? "stale" : "ok"
-    printf "%s %.1f", v, (c10 - int(s*10 + 0.5)) / 10
+    printf "%s %.1f %d", v, w10 / 10, (w10 > f10)
   }'
 }
 
@@ -189,10 +189,10 @@ while read -r pkg floor filter; do
   if [ -z "$cov" ] || [ "$cov" = "NA" ]; then
     echo "FAIL  $label — could not compute a coverage percentage"; fail=1; continue
   fi
-  read -r state want <<< "$(verdict "$cov" "$floor")"
+  read -r state want higher <<< "$(verdict "$cov" "$floor")"
   if [ "$state" = below ]; then
     echo "FAIL  $label — coverage ${cov}% is below floor ${floor}%"; fail=1
-  elif [ "$rebaseline" = 1 ] && [ "$want" != "$floor" ]; then
+  elif [ "$rebaseline" = 1 ] && [ "$higher" = 1 ]; then
     echo "raise $label — floor ${floor}% -> ${want}% (coverage ${cov}%)"
     printf '%s\t%s\t%s\n' "$pkg" "$filter" "$want" >> "$profdir/raises.txt"
   elif [ "$state" = stale ]; then
@@ -209,7 +209,7 @@ if [ -n "${COVERPROFILE:-}" ]; then
     [[ "$listed" == *$'\n'"$pkg"$'\n'* ]] && continue
     [[ "$pkg" =~ $EXEMPT ]] && continue
     is_affected "$pkg" || continue
-    read -r state want <<< "$(verdict "$cov" "$DEFAULT")"
+    read -r state want _ <<< "$(verdict "$cov" "$DEFAULT")"
     if [ "$state" = below ]; then
       echo "FAIL  $pkg — no row, and coverage ${cov}% is below the default floor ${DEFAULT}%"; fail=1
     elif [ "$rebaseline" = 1 ]; then

@@ -209,10 +209,11 @@ func TestCoverageGate(t *testing.T) {
 			not: []string{"examples/x"},
 		},
 		"a rebaseline raises, adds and drops, and lowers nothing": {
-			table: coverageTable + "./gone/ 50.0\n", env: profile, args: []string{"--rebaseline"}, code: 1,
-			want: []string{"FAIL  ./a/", "FAIL  ./f/", "FAIL  ./d/", "4 raised, 1 added, 1 dropped"},
+			table: strings.Replace(coverageTable, "./g/ 59.0", "./g/ 59.8", 1) + "./gone/ 50.0\n",
+			env:   profile, args: []string{"--rebaseline"}, code: 1,
+			want: []string{"FAIL  ./a/", "FAIL  ./f/", "FAIL  ./d/", "3 raised, 1 added, 1 dropped"},
 			after: "# a comment the rebaseline keeps\n./a/ 90.0\n./b/ 91.4\n./c/ 91.5\n./e/ 79.5\n./f/ 50.0\n" +
-				"./g/ 59.5 match:/proc\n./g/ 90.5 nomatch:/proc\n",
+				"./g/ 59.8 match:/proc\n./g/ 90.5 nomatch:/proc\n",
 		},
 		"a prepared scope": {
 			table: coverageTable, env: []string{"GOFASTR_TEST_ALL=0", "COVERPROFILE=cover.out"},
