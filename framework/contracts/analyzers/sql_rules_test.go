@@ -276,6 +276,28 @@ func TestDialectDriftBranchArmsAreCompared(t *testing.T) {
 	assertOne(t, ds, contracts.RuleDialectDrift, "attempts")
 }
 
+func TestDialectDriftBranchLabelsFollowTheCondition(t *testing.T) {
+	const rich = "`UPDATE deliveries SET status = 'done' WHERE id = ? AND attempts < 5`"
+	const poor = "`UPDATE deliveries SET status = 'done' WHERE id = ?`"
+	head := "package store\nimport \"database/sql\"\ntype Store struct{ dialect string }\nfunc (s *Store) settle(db *sql.DB, id string) error {\n"
+	for name, tc := range map[string]struct{ body, want string }{
+		"sqlite then, return":     {"\tif s.dialect == \"sqlite\" { _, err := db.Exec(" + rich + ", id); return err }\n\t_, err := db.Exec(" + poor + ", id); return err\n}\n", "dialect branch's other arm's WHERE lacks the predicate its SQLite twin dialect branch enforces"},
+		"not postgres then, else": {"\tvar err error\n\tif s.dialect != \"postgres\" { _, err = db.Exec(" + rich + ", id) } else { _, err = db.Exec(" + poor + ", id) }\n\treturn err\n}\n", "dialect branch's other arm's WHERE lacks the predicate its SQLite twin dialect branch enforces"},
+		"sqlite then, rich else":  {"\tvar err error\n\tif s.dialect == \"sqlite\" { _, err = db.Exec(" + poor + ", id) } else { _, err = db.Exec(" + rich + ", id) }\n\treturn err\n}\n", "dialect branch's WHERE lacks the predicate its Postgres twin dialect branch's other arm enforces"},
+		"not sqlite then, else":   {"\tvar err error\n\tif s.dialect != \"sqlite\" { _, err = db.Exec(" + poor + ", id) } else { _, err = db.Exec(" + rich + ", id) }\n\treturn err\n}\n", "dialect branch's WHERE lacks the predicate its SQLite twin dialect branch's other arm enforces"},
+		"postgres then, return":   {"\tif s.dialect == \"postgres\" { _, err := db.Exec(" + rich + ", id); return err }\n\t_, err := db.Exec(" + poor + ", id); return err\n}\n", "dialect branch's other arm's WHERE lacks the predicate its Postgres twin dialect branch enforces"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assertOne(t, fixture1(t, "branch.go", head+tc.body), contracts.RuleDialectDrift, tc.want)
+		})
+	}
+	t.Run("two branches of opposite sense are not paired with each other", func(t *testing.T) {
+		ds := fixture1(t, "branch.go", head+"\tif s.dialect == \"postgres\" { _, err := db.Exec("+rich+", id); return err }\n\t_, err := db.Exec("+rich+", id); return err\n}\n"+
+			"func (s *Store) reopen(db *sql.DB, id string) error {\n\tif s.dialect == \"sqlite\" { _, err := db.Exec("+poor+", id); return err }\n\t_, err := db.Exec("+poor+", id); return err\n}\n")
+		assertNot(t, ds, contracts.RuleDialectDrift, "each branch agrees with its own other arm")
+	})
+}
+
 func TestDialectDriftSwitchCasesAreCompared(t *testing.T) {
 	ds := fixture1(t, "switch.go", "package migrate\nimport \"database/sql\"\ntype Dialect int\nconst (DialectSQLite Dialect = iota; DialectPostgres)\n"+
 		"func prune(db *sql.DB, d Dialect, cutoff string) error {\n\tswitch d {\n\tcase DialectPostgres: _, err := db.Exec(`DELETE FROM occurrences WHERE schedule_id = $1 AND status = 'skipped' AND created_at < $2`, \"s\", cutoff); return err\n\tcase DialectSQLite: _, err := db.Exec(`DELETE FROM occurrences WHERE schedule_id = ? AND created_at < ?`, \"s\", cutoff); return err\n\t}\n\treturn nil\n}\n")
