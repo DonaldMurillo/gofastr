@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -1214,7 +1215,7 @@ func TestDeferRejectsInvalidWithoutChangingSettings(t *testing.T) {
 func TestDeferEditAndClean(t *testing.T) {
 	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
 	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "")
-	for _, initial := range []string{"", "contracts:\n", "version: 1\r\ncontracts:\n  strict: true\n", "contracts:\n    defer: [] # keep\n", "version: 1\r\ncontracts:\r\n  # keep\r\n  strict: true\r\ncodegen:\r\n  out: hello\r\n"} {
+	for _, initial := range []string{"", "version: 1\rcontracts:\r  defer: [] # keep\r  strict: true\r", "version: 1\r\ncontracts:\r  defer: [] # keep\n  strict: true\r", "contracts:\n", "version: 1\r\ncontracts:\n  strict: true\n", "contracts:\n    defer: [] # keep\n", "version: 1\r\ncontracts:\r\n  # keep\r\n  strict: true\r\ncodegen:\r\n  out: hello\r\n"} {
 		t.Run(initial, func(t *testing.T) {
 			checkDeferEdit(t, initial)
 
@@ -1376,6 +1377,9 @@ func TestAppTestsRefreshEvidenceAndPropagateFailures(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, ".gofastr"), 0700); err != nil {
 		t.Fatal(err)
 	}
+	if args := appTestCommand(dir, t.TempDir()).Args; !slices.Equal(args, []string{"go", "test", "-count=1", "-timeout=60m", "./..."}) {
+		t.Fatalf("unexpected verification command: %q", args)
+	}
 	write(".gofastr/axe-coverage.json", `{"version":2,"pages":{"/removed":["light"]}}`)
 	write(semcov.FileName, `{"version":1,"routes":{"/removed":["GET"]}}`)
 	if err := runAppTests(dir, nil); err != nil {
@@ -1434,6 +1438,9 @@ func checkSettingsPreserved(t *testing.T, path, initial string) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if strings.HasSuffix(initial, "  strict: true\r") && !strings.HasSuffix(string(data), "  strict: true\r") {
+		t.Fatalf("bare CR changed: %q", data)
 	}
 	if strings.Contains(initial, "# keep") && !strings.Contains(string(data), "# keep") {
 		t.Fatalf("comment lost: %s", data)
