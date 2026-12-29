@@ -10,6 +10,7 @@ invariants:
       - test: framework.TestBrokerGrantScopeMatchDenies
       - test: framework.TestBrokerEntityOutsideGrantDenies
       - test: framework.TestBrokerIgnoresChildCapability
+      - test: framework.TestBrokerMutationNeedsItsGrant
       - test: framework.TestBrokerSearchOutsideGrantDenies
       - test: framework.TestBrokerTopicOutsideGrantDenies
   - id: non-grantable-view-denies
