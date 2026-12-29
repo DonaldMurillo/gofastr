@@ -424,12 +424,13 @@ func TestLateTransitionLayoutWarns(t *testing.T) {
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	defer slog.SetDefault(prev)
-	late := app.NewLayout("late", app.LayoutSpec{Primary: app.PrimaryConfig{Transition: app.Slide(app.Right, 230*time.Millisecond)}}, build)
+	name := uniqueName("late")
+	late := app.NewLayout(name, app.LayoutSpec{Primary: app.PrimaryConfig{Transition: app.Slide(app.Right, 230*time.Millisecond)}}, build)
 	site.RegisterScreen(app.NewScreen("/late", htmlComp("page")), late)
 	after, _ := ds.appCSSCached()
 	ds.appCSSCached()
 	wantEqual(t, after, before, "app.css unchanged")
-	wantEqual(t, strings.Count(logs.String(), "layout=late"), 1, "late layout warning count")
+	wantEqual(t, strings.Count(logs.String(), "layout="+name), 1, "late layout warning count")
 }
 
 // --- Boot-time dark palette & contrast warnings ---
