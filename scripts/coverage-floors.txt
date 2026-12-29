@@ -50,7 +50,7 @@
 ./battery/webhook/webhookapi/ 96.4
 ./cmd/affected/ 93.0
 ./cmd/auditdatagen/ 92.6
-./cmd/auditeval/ 62.3
+./cmd/auditeval/ 65.0
 ./cmd/bench-resources/ 71.9
 ./cmd/check-csp/ 52.1
 ./cmd/check-embed/ 69.5
@@ -139,8 +139,8 @@
 ./framework/ 95.0 nomatch:/processmodule
 ./framework/access/ 91.7
 ./framework/agentsinv/ 99.5
-./framework/axecov/ 94.1
-./framework/contracts/ 97.8
+./framework/axecov/ 94.2
+./framework/contracts/ 98.0
 ./framework/contracts/analyzers/ 94.2
 ./framework/contracts/internal/codetext/ 92.1
 ./framework/cron/ 95.4
@@ -249,13 +249,13 @@
 ./framework/sdk/ 93.1
 ./framework/sdkdocs/ 96.0
 ./framework/sdkdocs/internal/docpage/ 0.0
-./framework/semcov/ 93.3
+./framework/semcov/ 94.2
 ./framework/slowquery/ 94.6
 ./framework/softdelete/ 99.5
 ./framework/static/ 91.1
 ./framework/tenant/ 99.5
 ./framework/testkit/ 47.6
-./framework/testkit/axetest/ 85.8
+./framework/testkit/axetest/ 89.9
 ./framework/testkit/cssweight/ 92.2
 ./framework/testkit/nojstest/ 67.2
 ./framework/ui/ 97.8
@@ -412,7 +412,7 @@
 ./internal/panicstack/ 99.5
 ./internal/pgtest/ 45.3
 ./internal/piicheck/ 99.5
-./internal/primitives/ 91.4
+./internal/primitives/ 91.5
 ./internal/procalive/ 86.6
 ./internal/procgroup/ 82.3
 ./internal/redirecturl/ 99.5
@@ -474,8 +474,8 @@
 ./kiln/internal/toolargs/ 61.4
 ./kiln/journal/ 79.7
 ./kiln/live/ 85.4
-./kiln/protocol/ 92.8
-./kiln/render/ 80.8
+./kiln/protocol/ 92.9
+./kiln/render/ 81.3
 ./kiln/world/ 94.9
 ./primitives/ 99.5
 ./sqlite/guard/ 99.5
