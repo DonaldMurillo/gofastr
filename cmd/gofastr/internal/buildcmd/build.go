@@ -111,7 +111,7 @@ func passesGates(opts buildOptions, targetDir string) bool {
 		{
 			start: "Verifying contracts...", passed: "contracts verified",
 			failed: "Contract verification failed. Run `gofastr verify` for the full report",
-			run:    func() bool { return checkTargetContracts(targetDir, opts.noContracts) },
+			run:    func() bool { return buildContractChecks(".", targetDir, opts.noContracts) },
 		},
 	} {
 		if g.skip {
@@ -362,36 +362,32 @@ func runGo(args ...string) bool {
 }
 
 func buildContractsGate(root string) bool {
-	return buildContractChecks(root, false)
+	return buildContractChecks(root, root, false)
 }
 
-func checkTargetContracts(target string, onlyDeferred bool) bool {
-	cwd, err := os.Stat(".")
-	if err != nil {
-		cli.Fail("contracts: %v", err)
-		return false
-	}
-	dir, err := os.Stat(target)
-	if err != nil {
-		cli.Fail("contracts: %v", err)
-		return false
-	}
-	if !os.SameFile(cwd, dir) && !buildContractChecks(".", true) {
-		return false
-	}
-	return buildContractChecks(target, onlyDeferred)
-}
-
-func buildContractChecks(root string, onlyDeferred bool) bool {
+func buildContractChecks(root, target string, onlyDeferred bool) bool {
 	cfg, err := contracts.LoadConfig(root, "")
 	if err != nil {
 		cli.Fail("contracts: %v", err)
 		return false
 	}
-	if onlyDeferred && len(cfg.Deferrals) == 0 {
+	if !onlyDeferred || len(cfg.Deferrals) > 0 {
+		if !checkBuildContracts(root, cfg, onlyDeferred) {
+			return false
+		}
+	}
+	if root == target {
 		return true
 	}
-	return checkBuildContracts(root, cfg, onlyDeferred)
+	local, err := contracts.LoadConfig(target, "")
+	if err != nil {
+		cli.Fail("contracts: %v", err)
+		return false
+	}
+	if local.Path == cfg.Path || len(local.Deferrals) == 0 {
+		return true
+	}
+	return checkBuildContracts(target, local, true)
 }
 
 func checkBuildContracts(root string, cfg *contracts.Config, onlyDeferred bool) bool {
