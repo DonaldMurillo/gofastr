@@ -1928,7 +1928,7 @@ func TestEmailVerification_RequiresSteppedUpSessionOn2FAAccount(t *testing.T) {
 		return serveReq(r, http.MethodPost, "/auth/send-verification", nil, withReqHeader("Sec-Fetch-Site", "same-origin"), sessionCookieOpt(cookie))
 	}
 	verifyReq := func(cookie string) *httptest.ResponseRecorder {
-		return serveReq(r, http.MethodGet, "/auth/verify-email?token="+url.QueryEscape(signedTok), nil, withReqHeader("Sec-Fetch-Site", "same-origin"), sessionCookieOpt(cookie))
+		return serveReq(r, http.MethodGet, "/auth/verify-email?token="+url.QueryEscape(signedTok), nil, withReqHeader("Sec-Fetch-Site", "same-origin"), sessionCookieOpt(cookie)) // not-a-secret: test fixture
 	}
 
 	wantCode(t, sendReq(preEnroll.Token), http.StatusForbidden)

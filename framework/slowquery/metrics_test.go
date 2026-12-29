@@ -164,7 +164,7 @@ func TestSlowQueryLineMasksLiteral(t *testing.T) {
 // reading at once.
 func TestTrimSQLMasksEveryDialectsLiterals(t *testing.T) {
 	cases := []struct{ in, secret string }{
-		{`SELECT * FROM t WHERE token = "secret-dq"`, "secret-dq"},
+		{`SELECT * FROM t WHERE token = "secret-dq"`, "secret-dq"}, // not-a-secret: test fixture
 		{`SELECT * FROM t WHERE a = 'a\'secret-tail' AND b = 1`, "secret-tail"},
 		{`/* a /* b */ it's */ SELECT 'secret2'`, "secret2"},
 		{"SELECT 1 # it's\nFROM t WHERE a = 'secret-hash'", "secret-hash"},
@@ -176,7 +176,7 @@ func TestTrimSQLMasksEveryDialectsLiterals(t *testing.T) {
 	}
 	// Named, each engine masks its own spelling.
 	for _, c := range []struct{ dialect, in, secret string }{
-		{"sqlite3", `SELECT * FROM t WHERE token = "secret-dq"`, "secret-dq"},
+		{"sqlite3", `SELECT * FROM t WHERE token = "secret-dq"`, "secret-dq"}, // not-a-secret: test fixture
 		{"mysql", `SELECT * FROM t WHERE a = 'a\'secret-tail' AND b = 1`, "secret-tail"},
 		{"mysql", "SELECT 1 # it's\nFROM t WHERE a = 'secret-hash'", "secret-hash"},
 		{"postgres", `/* a /* b */ it's */ SELECT 'secret2'`, "secret2"},

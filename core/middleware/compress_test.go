@@ -1936,7 +1936,7 @@ func TestCSRF_FormBodyMaxSizeDefault(t *testing.T) {
 }
 
 func TestCSRFConfigCarries(t *testing.T) {
-	const token = "signed.token"
+	const token = "signed.token" // not-a-secret: test fixture
 	form := func(v string) string { return "a=1&_csrf=" + v }
 	large := "a=" + strings.Repeat("x", 1<<20) + "&_csrf=" + token
 	var cfg CSRFConfig

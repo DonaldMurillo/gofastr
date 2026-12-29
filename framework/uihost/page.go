@@ -123,7 +123,7 @@ func (ds *UIHost) dispatchPage(w http.ResponseWriter, r *http.Request) {
 	if ds.redirectRegistered(w, r, path) {
 		return
 	}
-	if ds.answerPageMarkdown(w, r) {
+	if ds.answerPageMarkdown(w, r) || ds.serveShared(w, r, path) {
 		return
 	}
 
@@ -272,20 +272,34 @@ func pageStatus(res app.RenderResult, recorded int) int {
 }
 
 func (ds *UIHost) finishPageDocument(w http.ResponseWriter, r *http.Request, ctx context.Context, html render.HTML, path string, comp component.Component, status int) {
-	page := scrubTitleInvisibles(string(html))
-
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Add("Vary", "Cookie")
-	sessionID, live := ds.verifySessionToken(readSessionCookieWith(r, ds.trustedFor(r)))
-	switch {
-	case !live && mintRefused(ctx):
-		sessionID = ""
-	case !live:
-		sess := ds.CreateSession()
-		sessionID = sess.ID
-		setSessionCookieWith(w, r, sess.Token, ds.trustedFor(r))
-	}
+	who := documentViewer{sessionID: ds.documentSession(w, r, ctx), presence: boundedPresenceParam(r)}
+	ds.writeDocument(w, r, ctx, html, path, who, comp, status)
+}
 
+// documentSession returns the id of the session r's cookie holds, or of a fresh one it sets, or ""
+// where ctx refuses to mint.
+func (ds *UIHost) documentSession(w http.ResponseWriter, r *http.Request, ctx context.Context) string {
+	id, live := ds.verifySessionToken(readSessionCookieWith(r, ds.trustedFor(r)))
+	switch {
+	case live:
+		return id
+	case mintRefused(ctx):
+		return ""
+	}
+	sess := ds.CreateSession()
+	setSessionCookieWith(w, r, sess.Token, ds.trustedFor(r))
+	return sess.ID
+}
+
+type documentViewer struct {
+	sessionID, presence string
+	shared              bool // the document is one copy for every visitor
+}
+
+func (ds *UIHost) writeDocument(w http.ResponseWriter, r *http.Request, ctx context.Context, html render.HTML, path string, who documentViewer, comp component.Component, status int) {
+	page := scrubTitleInvisibles(string(html))
 	tplCtx := render.WithIDScopeFrom(ctx, context.Background())
 	widgets, toastSheets := widgetSSRHTMLCtx(tplCtx, r)
 	confirmTpl := string(preset.ConfirmTemplateHTML(tplCtx))
@@ -295,12 +309,23 @@ func (ds *UIHost) finishPageDocument(w http.ResponseWriter, r *http.Request, ctx
 		confirmTpl += string(preset.DictateButtonTemplateHTML(tplCtx))
 	}
 	inline := &inlineHead{
-		allow:      func(styles, scripts []string) bool { return allowInlineHashes(w.Header(), styles, scripts) },
+		allow: func(styles, scripts []string) bool {
+			if !allowInlineHashes(w.Header(), styles, scripts) {
+				return false
+			}
+			if rec, ok := w.(*sharedRecorder); ok {
+				rec.styles, rec.scripts = styles, scripts
+			}
+			return true
+		},
 		markup:     widgets,
 		sheets:     toastSheets,
 		confirmTpl: confirmTpl,
 	}
-	parts := ds.buildChromeParts(ctx, page, path, sessionID, boundedPresenceParam(r), true, comp, inline, status)
+	parts := ds.buildChromeParts(ctx, page, path, who.sessionID, who.presence, true, comp, inline, status)
+	if who.shared {
+		ds.writeVisitorChrome(parts, confirmTpl+widgets)
+	}
 	headData := headDataBlock(ctx, parts.page, parts.headOpenInsert, parts.headMeta.String(), parts.headAfterComp.String(), confirmTpl, widgets)
 
 	if ds.writeAgentLinksFn != nil {

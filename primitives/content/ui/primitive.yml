@@ -1,0 +1,46 @@
+primitive: content.ui
+summary: What an app does with a Document - the blocks authors may use, written in Go, the page drawn through framework/ui, and the entity field that takes one from whichever editor the app picks.
+code:
+  - framework/contentui/
+docs:
+  - framework/docs/content/content.md
+invariants:
+  - id: writes-go-through-the-set
+    rule: Every create, update and batch write of an attached field, in any format, is stored in the content package's own form, and a block, mark, property or address the Set does not allow is refused with a 400 and the reason on the field. Attach panics on an entity or field it cannot guard.
+    enforced_by:
+      - test: framework/contentui.TestEveryEditorIsStoredAlike
+      - test: framework/contentui.TestAWriteIsRefusedWithTheReasonOnTheField
+      - test: framework/contentui.TestABatchGoesThroughTheSameCheck
+      - test: framework/contentui.TestCheckNamesWhatIsWrong
+      - test: framework/contentui.TestGoCodeWritesADocumentOrItsText
+      - test: framework/contentui.TestAttachRefusesAFieldItCannotGuard
+  - id: editor-never-opens-what-it-would-lose
+    rule: A form whose editor has no place for part of the stored document shows the document and sends no control for the field, so saving the other fields leaves it alone.
+    enforced_by:
+      - test: framework/contentui.TestADocumentTheEditorWouldLosePartOfIsNotOpened
+      - test: framework/contentui.TestAnUpdateConvertsAndAnotherFieldLeavesTheDocument
+  - id: failing-block-costs-itself
+    rule: A block whose Render errors or panics is left out of the page and reported through renderdiag, so a shared page drawn meanwhile is not kept; a block the Set no longer has is left out and logged.
+    enforced_by:
+      - test: framework/contentui.TestAFailingBlockCostsOnlyItself
+      - test: framework/contentui.TestASharedPageWithAFailedBlockIsNotKept
+      - test: framework/contentui.TestABlockTheCodeNoLongerHasIsLeftOut
+  - id: a-default-reads-as-a-stored-value
+    rule: Render sees a property the same way whether it is stored, the field's Default, or set by Go code, whole numbers of 2^53 and more and string types of the app's own included.
+    enforced_by:
+      - test: framework/contentui.TestABlockReadsADefaultAsItReadsAStoredValue
+  - id: bad-set-panics-at-start
+    rule: New panics on a Set that could not work, such as two blocks of one name, a name no document can hold, a field whose Default breaks its own rules, or a block without a Render.
+    enforced_by:
+      - test: framework/contentui.TestNewRefusesWhatCouldNotWork
+decisions:
+  - id: the-app-brings-the-editor
+    date: 2026-12-28
+    status: accepted
+    decision: A Field takes any content.Format with any form control, and ships only a Markdown text box; the framework bundles no JavaScript editor.
+    rejected:
+      - option: Bundle one rich editor.
+        why: It adds a JavaScript build and over 100 KB of compressed script to the framework, and picks for everyone; the saved format makes the choice safe to leave to the app.
+      - option: Load an editor from a public CDN.
+        why: The default security policy allows scripts from the app's own origin only.
+    revisit_if: The gofastr-plugins editor can be plugged in as a Field.Editor.

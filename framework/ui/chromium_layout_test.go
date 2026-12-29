@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/chromedp"
-
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/chromedp"
 )
 
 func TestCardFooterPinsToBottomInGrid(t *testing.T) {
@@ -793,4 +793,34 @@ func TestImageStaysInsideANarrowRow(t *testing.T) {
 	m := geometryOf(t, css, page, `(() => ({ row: document.querySelector('[data-row]').getBoundingClientRect().width, img: document.querySelector('.fui-image').getBoundingClientRect().width, page: document.querySelector('[data-row]').scrollWidth}))()`)
 	fatalIf(t, m["row"] != 300 || m["img"] == 0, "row or image not laid out: %v", m)
 	mustTrue(t, m["img"] <= 300 && m["page"] <= 300, "a 1200px image is %.0fpx wide in a 300px row that scrolls to %.0fpx", m["img"], m["page"])
+}
+
+// The alignment, checklist, caption and opening-heading rules lose to the
+// element rules above them if their specificity drops, which only a browser
+// shows.
+func TestMarkdownProseRulesWin(t *testing.T) {
+	page := Markdown(MarkdownConfig{Source: "| a | b | c |\n|---|:-:|--:|\n| 1 | 2 | 3 |\n"}) +
+		MarkdownHTML(MarkdownConfig{Continues: true}, `<h2>After a card</h2><ul class="fui-markdown__checks"><li><label><input type="checkbox" disabled> bake</label></li></ul><figure><img alt=""><figcaption>A loaf</figcaption></figure>`)
+	var css strings.Builder
+	for _, e := range registry.All() {
+		css.WriteString(e.CSSFor(theme.Default()))
+	}
+	url := serveChromiumHTML(t, "<!doctype html><meta charset=utf-8><style>"+css.String()+"</style>"+string(page))
+
+	var got map[string]string
+	if err := chromedp.Do(chromiumCtx(t), chromedp.Navigate(url), chromedptest.EvalInto(`(() => {
+		const s = (q, p) => getComputedStyle(document.querySelector(q))[p];
+		return {
+			middle: s('td:nth-child(2)', 'textAlign'), last: s('td:nth-child(3)', 'textAlign'),
+			bullets: s('.fui-markdown__checks', 'listStyleType'), figure: s('figure', 'marginInlineStart'),
+			heading: String(parseFloat(s('h2', 'marginBlockStart')) > 0),
+		};
+	})()`, &got)); err != nil {
+		t.Fatal(err)
+	}
+	for k, want := range map[string]string{"middle": "center", "last": "end", "bullets": "none", "figure": "0px", "heading": "true"} {
+		if got[k] != want {
+			t.Errorf("%s = %q, want %q", k, got[k], want)
+		}
+	}
 }

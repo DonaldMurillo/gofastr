@@ -74,6 +74,8 @@ With `uihost.WithPublicLLMMD()`, every screen serves a per-URL markdown view (`/
 
 Concrete `/llm.md` URLs and negotiated Markdown use the page's error response when a screen fails. An ordinary `Load` error answers `404`. A panic in `Load` or an unhandled panic in `Render` answers `500`. Route resolver failures answer `404` for not-found and `500` for other errors.
 
+The Markdown of a [shared page](shared-pages.md) is rendered without the visitor, like its HTML, but is not kept. A CDN that ignores `Vary: Accept` answers a request for Markdown with the HTML it kept, so point agents at the `/llm.md` URL.
+
 #### Markdown content negotiation
 
 Add `uihost.WithMarkdownNegotiation()` (or `AgentReadyConfig.ContentNegotiation`) alongside `WithPublicLLMMD()` so any page URL serves markdown directly when a client sends `Accept: text/markdown` with weight at least as high as HTML. Both HTML and markdown variants emit `Vary: Accept` so shared caches never mix them.

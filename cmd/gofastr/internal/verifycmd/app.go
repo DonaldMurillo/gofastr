@@ -186,7 +186,7 @@ func startPreview(root string) (string, func(), error) {
 	child.Dir = dir
 	child.Env = []string{"HOME=" + dir, "TMPDIR=" + dir, "GOFASTR_SERVICE_DATA_DIR=" + dir,
 		"GOFASTR_VERIFY_PREVIEW=1", "GOFASTR_DOTENV=off", "GOFASTR_DEV=1", "GOFASTR_DEV_MCP=0", "GOFASTR_ISOLATION=off", "GOFASTR_VERIFY_CHILD=1",
-		"APP_BASE_URL=" + os.Getenv("APP_BASE_URL"), "ADMIN_SEED_PASSWORD=" + rand.Text(), "PORT=127.0.0.1:0", "GOFASTR_RUNS=on"}
+		"APP_BASE_URL=" + os.Getenv("APP_BASE_URL"), "ADMIN_SEED_PASSWORD=" + rand.Text(), "PORT=127.0.0.1:0", "GOFASTR_RUNS=on"} // not-a-secret: random for each preview
 	// Look up the bound port by the child PID. Never scan for open ports
 	// or race another server between picking a free port and binding it.
 	registry, err := localrun.Dir()

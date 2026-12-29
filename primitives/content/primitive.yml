@@ -1,0 +1,56 @@
+primitive: content
+summary: The document an editor's work is saved as, blocks of marked text that belong to no editor, with the converters to and from Tiptap, ProseMirror, Lexical, HTML and Markdown and the HTML writer.
+code:
+  - core/content/
+docs:
+  - framework/docs/content/content.md
+on_change:
+  - A new standard block or property goes in standardProps, in the HTML writer and reader, in contentui's standardBlocks, in each converter that has a place for it, and in contenttest.Document and content.md.
+  - After changing a converter, load random documents into the real editor in a browser and read them back; the Go tests cannot see what an editor drops or joins when it opens a document.
+invariants:
+  - id: every-editor-gives-the-same-page
+    rule: The same article written in Tiptap, ProseMirror, Lexical, HTML or Markdown decodes to a Document whose HTML is the same bytes.
+    enforced_by:
+      - test: core/content.TestTheSameArticleFromEveryEditorIsTheSamePage
+  - id: converters-lose-nothing-silently
+    rule: A converter reads back exactly what it writes, and answers an error that wraps ErrUnsupported for a block, mark, property or HTML element it has no place for.
+    enforced_by:
+      - test: core/content.TestRandomDocumentsSurviveEveryFormatHere
+      - test: core/content/prosemirror.TestRandomDocumentsSurvive
+      - test: core/content/prosemirror.TestEncodeRefusesWhatTheEditorWouldDrop
+      - test: core/content/lexical.TestRandomDocumentsSurvive
+      - test: core/content/lexical.TestNeighbouringListsStayApart
+      - test: core/content.TestReadingHTMLRefusesWhatItWouldLose
+      - test: core/content.TestOpenRefusesAFormatThatLosesContent
+  - id: one-content-one-byte-form
+    rule: Marshal writes a normalized Document, so content that reads the same is stored as the same bytes, and normalizing twice changes nothing.
+    enforced_by:
+      - test: core/content.TestSameContentIsTheSameBytes
+      - test: core/content.TestNormalizeIsStable
+  - id: html-holds-no-author-markup
+    rule: Document.HTML escapes every text and property and drops a link or image address the URL policy refuses.
+    enforced_by:
+      - test: core/content.TestHTMLNeverWritesTheAuthorsMarkup
+  - id: reading-is-bounded
+    rule: Every converter refuses nesting past MaxDepth, takes time in proportion to its input, and panics on no input.
+    enforced_by:
+      - test: core/content.TestParseRefuses
+      - test: core/content.TestReadingTimeGrowsWithTheText
+      - property: core/content.FuzzDecode
+  - id: heading-ids-match-the-page
+    rule: Document.Headings gives the ids Document.HTML writes for the same IDPrefix, and each heading's level as saved, before TopLevel lowers it.
+    enforced_by:
+      - test: core/content.TestHeadingsMatchTheHTML
+decisions:
+  - id: saved-in-a-format-of-its-own
+    date: 2026-12-28
+    status: accepted
+    decision: An editor's work is converted to one versioned block format when it is saved and back when the editor opens it.
+    rejected:
+      - option: Store the editor's own JSON and render each kind.
+        why: The rows would belong to the editor. Changing it, or its next major version, would mean migrating them, and every reader (search, export, the page) would need a reader for each editor.
+      - option: Store HTML.
+        why: It has no place for the properties of a block written in Go, and every read would parse and clean it again.
+      - option: Store Markdown.
+        why: It has no underline, paragraph alignment or merged table cells, so most editors would lose content on save.
+    revisit_if: An editor has to keep data a block's properties cannot hold.

@@ -192,7 +192,7 @@ func newTestServer(t *testing.T) *themecmd.ThemeEditServer {
 	a.Register("/preview", &themecmd.GalleryPreviewScreen{}, nil)
 	return &themecmd.ThemeEditServer{
 		Host: uihost.New(a), Base: base, Working: base, OutPath: filepath.Join(outDir, "theme.go"),
-		Hosts: []string{"127.0.0.1:0"}, Origins: []string{"http://127.0.0.1:0"}, Token: "test-token",
+		Hosts: []string{"127.0.0.1:0"}, Origins: []string{"http://127.0.0.1:0"}, Token: "test-token", // not-a-secret: test fixture
 	}
 }
 

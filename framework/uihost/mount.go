@@ -47,6 +47,7 @@ func (ds *UIHost) Mount(r *router.Router) {
 	ds.App.Router.ValidateFills()
 	ds.App.Router.ValidateRequires()
 	ds.App.Router.ValidateIntercepts()
+	ds.collectShared()
 	if ds.enforceEmbedFn != nil {
 		ds.enforceEmbedFn()
 	}
@@ -62,6 +63,8 @@ func (ds *UIHost) Mount(r *router.Router) {
 	r.Get("/__gofastr/sse", http.HandlerFunc(ds.handleSSE))
 	r.Post("/__gofastr/session", http.HandlerFunc(ds.handleCreateSession))
 	r.Get("/__gofastr/session", http.HandlerFunc(methodNotAllowed))
+	r.Get(visitorPath, http.HandlerFunc(ds.handleVisitor))
+	r.Get(visitorScriptPath, ScriptHandler([]byte(visitorScript())))
 	r.Post("/__gofastr/action", http.HandlerFunc(ds.handleServerAction))
 	r.Get("/__gofastr/action", http.HandlerFunc(methodNotAllowed))
 	r.Get("/__gofastr/widget/{id}", http.HandlerFunc(ds.handleWidgetJS))
@@ -361,7 +364,7 @@ func (ds *UIHost) servePageLLMMD(w http.ResponseWriter, r *http.Request, base st
 		decoded = base
 	}
 	pr.URL.Path, pr.URL.RawPath = decoded, esc
-	ctx, recorded := app.TrackStatus(ds.requestCtx(r.Context(), pr))
+	ctx, recorded := app.TrackStatus(ds.pageCtx(pr, base))
 	res, ok := app.ScreenLLMMDForPath(ctx, ds.App, base)
 	if res.Err != nil {
 		setPageMarkdownHeaders(w)

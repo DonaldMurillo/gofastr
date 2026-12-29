@@ -153,7 +153,7 @@ func TestEnsureDatabaseReadsTheNameAsTheDriver(t *testing.T) {
 	for _, dsn := range []string{
 		"host=h user=u dbname='app'", "host=h user=u dbname = app", "dbname= app host=h user=u",
 		`host=h user=u dbname=a\pp`, "host=h user=u dbname=old dbname=app", "host=h user=u dbname=old database=app",
-		"host=h user=u password='a dbname=old b' dbname=app", `host=h user=u password='it\'s dbname=old' dbname=app`,
+		"host=h user=u password='a dbname=old b' dbname=app", `host=h user=u password='it\'s dbname=old' dbname=app`, // not-a-secret: test fixture
 		"postgres://u:p@h?dbname=app", "postgres://u:p@h/?dbname=app&sslmode=disable",
 		"postgres://u:p@h/old?dbname=zapp", "postgres://u:p@h/zapp?dbname=old",
 		"postgres://u:p@h/zapp?database=app", "postgres://u:p@h/app?dbname=", "postgres://u:p@h/%61pp",
