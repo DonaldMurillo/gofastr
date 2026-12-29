@@ -174,7 +174,7 @@
 ./framework/experimental/harness/control/ 95.3
 ./framework/experimental/harness/control/auth/ 97.6
 ./framework/experimental/harness/control/gate/ 98.1
-./framework/experimental/harness/control/inproc/ 87.3
+./framework/experimental/harness/control/inproc/ 99.5
 ./framework/experimental/harness/control/mcpserver/ 94.7
 ./framework/experimental/harness/control/multiplex/ 98.6
 ./framework/experimental/harness/control/resources/ 99.5
