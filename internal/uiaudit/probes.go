@@ -1167,8 +1167,8 @@ var jsCollectLayoutSnapshot = `(() => {
     }
   }
 
-  // The trail shortens on purpose only where its own CSS does.
-  const compactTrail = matchMedia('(max-width: 47.99rem)').matches;
+  // The trail shortens on purpose only where its own CSS does, below 48rem.
+  const compactTrail = innerWidth < 768;
   let textClipCount = 0;
   let firstTextClipIdx = -1;
   for (const el of document.querySelectorAll('main h1, main h2, .fui-breadcrumbs a, .fui-breadcrumbs span, .fui-detail-list dd')) {
