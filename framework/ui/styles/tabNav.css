@@ -38,6 +38,7 @@
   color: var(--color-text, #09090B);
   font-weight: var(--font-weight-semibold, 600);
   border-block-end-color: var(--color-primary, #18181B);
+  scroll-initial-target: nearest; /* a strip wider than a phone opens on the current tab */
 }
 @media (pointer: coarse) {
   [data-cui-comp="ui-tab-nav"] .fui-tab-nav__link {
