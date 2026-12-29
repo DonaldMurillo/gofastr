@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -372,7 +373,7 @@ func buildContractChecks(root, target string, onlyDeferred bool) bool {
 		return false
 	}
 	if !onlyDeferred || len(cfg.Deferrals) > 0 {
-		if !checkBuildContracts(root, cfg, onlyDeferred) {
+		if !checkBuildContracts(root, target, cfg, onlyDeferred) {
 			return false
 		}
 	}
@@ -387,14 +388,23 @@ func buildContractChecks(root, target string, onlyDeferred bool) bool {
 	if local.Path == cfg.Path || len(local.Deferrals) == 0 {
 		return true
 	}
-	return checkBuildContracts(root, local, true)
+	return checkBuildContracts(root, target, local, true)
 }
 
-func checkBuildContracts(root string, cfg *contracts.Config, onlyDeferred bool) bool {
+func checkBuildContracts(root, target string, cfg *contracts.Config, onlyDeferred bool) bool {
 	pass, err := contracts.NewPass(root, cfg)
 	if err != nil {
 		cli.Fail("contracts: %v", err)
 		return false
+	}
+	pass.SEOPackage = "."
+	if root != target {
+		rel, err := filepath.Rel(pass.Root, target)
+		if err != nil {
+			cli.Fail("contracts: %v", err)
+			return false
+		}
+		pass.SEOPackage = filepath.ToSlash(rel)
 	}
 	pass.RequireSEO = !onlyDeferred
 	if err := seoaudit.Refresh(pass); err != nil {

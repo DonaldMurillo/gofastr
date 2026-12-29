@@ -140,6 +140,9 @@ func TestValidateBuildTargetWantsPackageMain(t *testing.T) {
 		t.Fatalf("ValidateBuildTarget on package lib = %v; want an error naming lib", err)
 	}
 	write("lib.go", "package main\n\nfunc main() {}\n")
+	if _, err := BuildTargetDir(context.Background(), "./lib.go"); err == nil {
+		t.Fatal("single-file build shares identity with the whole package")
+	}
 	if err := ValidateBuildTarget(context.Background(), "."); err != nil {
 		t.Fatalf("ValidateBuildTarget on package main = %v", err)
 	}

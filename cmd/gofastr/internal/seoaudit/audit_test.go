@@ -72,6 +72,26 @@ func wire(){ app.NewScreen("/unlinked",nil) }
 	}
 }
 
+func TestCrawlerEncodings(t *testing.T) {
+	body := "User-agent: *\nDisallow: /café*$\nDisallow: /%7Enews\nDisallow: /a%2fb$\nDisallow: /x%2A$\n"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) }))
+	defer server.Close()
+	encoded, _ := newSite(server.URL)
+	if !encoded.robots() {
+		t.Fatal("invalid robots directives")
+	}
+	for path, want := range map[string]bool{"/caf%C3%A9": false, "/caf%c3%a9/menu": false, "/~news": false, "/%7enews": false, "/a%2Fb": false, "/a/b": true, "/x%2A": false, "/xy": true} {
+		if got := encoded.allowed(path); got != want {
+			t.Errorf("allowed(%q) = %v, want %v", path, got, want)
+		}
+	}
+	for _, tag := range []string{"googlebot:noindex", "Googlebot:NONE, follow"} {
+		if !noIndex([]string{tag}) {
+			t.Errorf("missed %q", tag)
+		}
+	}
+}
+
 func TestTechnicalSEO(t *testing.T) {
 	body := "User-agent: BadBot\nDisallow: /\nUser-agent: *\nDisallow: /shop*\nAllow: /shop/public$\n"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) }))
@@ -183,13 +203,17 @@ func TestIsolatedPublicPages(t *testing.T) {
 	mux.HandleFunc("/{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: "session", Value: "demo", Path: "/"})
 		w.Header().Set("Content-Type", "text/html")
-		fmt.Fprint(w, `<!doctype html><html lang="en"><head><title>Home</title></head><body><main><h1>Home</h1><p>Public</p><div><a href="/file.zip">Download</a></div></main></body></html>`)
+		fmt.Fprint(w, `<!doctype html><html lang="en"><head><title>Home</title></head><body><main><h1>Home</h1><p>Public</p><div><a href="/file.zip">Download</a><a href="/archive.zip">Archive</a></div></main></body></html>`)
 	})
 	mux.HandleFunc("/private", func(w http.ResponseWriter, r *http.Request) {
 		if _, err := r.Cookie("session"); err == nil {
 			t.Error("cookie crossed page boundary")
 		}
 		http.Error(w, "private", 403)
+	})
+	mux.HandleFunc("/archive.zip", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/zip")
+		fmt.Fprint(w, "content")
 	})
 	mux.HandleFunc("/file.zip", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", "attachment; filename=file.zip")
@@ -384,7 +408,7 @@ func TestAuditURLs(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"//away.invalid", "/../outside", "/p#heading", "https://away.invalid"} {
-		if _, err := cleanPath(bad); err == nil {
+		if _, err := contracts.SEOPagePath(bad); err == nil {
 			t.Errorf("accepted %s", bad)
 		}
 	}

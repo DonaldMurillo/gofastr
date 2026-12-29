@@ -96,6 +96,9 @@ func listDeferred(root, path string, machine bool) error {
 	if err != nil {
 		return err
 	}
+	if path == "" && cfg.Path != "" {
+		root = filepath.Dir(cfg.Path)
+	}
 	r, err := scanDeferred(root, cfg)
 	if err != nil {
 		return err
@@ -130,7 +133,7 @@ func editDeferrals(root string, add *contracts.Deferral) error {
 	if err != nil {
 		return err
 	}
-	remove, err := resolvedLines(root, cfg, add)
+	remove, err := resolvedLines(filepath.Dir(path), cfg, add)
 	if err != nil {
 		return err
 	}

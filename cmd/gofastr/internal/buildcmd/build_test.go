@@ -978,6 +978,7 @@ func wire() { app.NewScreen("/pricing",nil) }`,
 	if !buildContractsGate(dir) {
 		t.Fatal("resolved page still blocked")
 	}
+	checkAuditPackage(t, dir, &audit, save)
 	audit.Pages[0].LocalCanonical = true
 	save()
 	if buildContractsGate(dir) {
@@ -998,9 +999,22 @@ func wire() { app.NewScreen("/pricing",nil) }`,
 	delete(checks, contracts.RuleSEORobots)
 	audit.Source = "invalid"
 	save()
-	if checkBuildContracts(dir, cfg, true) {
+	if checkBuildContracts(dir, dir, cfg, true) {
 		t.Fatal("unverified entry bypassed the gate")
 	}
+}
+
+func checkAuditPackage(t *testing.T, dir string, audit *contracts.SEOAudit, save func()) {
+	t.Helper()
+	if buildContractChecks(dir, filepath.Join(dir, "cmd", "server"), false) {
+		t.Fatal("an audit without package identity cannot cover a nested app")
+	}
+	audit.Package = "cmd/server"
+	save()
+	if buildContractsGate(dir) || !buildContractChecks(dir, filepath.Join(dir, "cmd", "server"), false) {
+		t.Fatal("production evidence must match the selected app")
+	}
+	audit.Package = ""
 }
 
 func TestBuildPackageChecksTargetSettings(t *testing.T) {
@@ -1081,7 +1095,7 @@ func wire(r *router.Router){ r.Handle("GET","/orders",nil) }
 	check := func(want bool) {
 		t.Helper()
 		for _, skip := range []bool{true, false} {
-			if got := checkBuildContracts(dir, cfg, skip); got != want {
+			if got := checkBuildContracts(dir, dir, cfg, skip); got != want {
 				t.Fatalf("skip=%v got %v want %v", skip, got, want)
 			}
 		}
@@ -1102,7 +1116,7 @@ func wire(r *router.Router){ r.Handle("GET","/orders",nil) }
 func checkBlockedSEO(t *testing.T, dir string, cfg *contracts.Config) {
 	t.Helper()
 	for _, skip := range []bool{true, false} {
-		if checkBuildContracts(dir, cfg, skip) {
+		if checkBuildContracts(dir, dir, cfg, skip) {
 			t.Fatal("deferring a production error unblocked the build")
 		}
 	}

@@ -51,6 +51,8 @@ type Pass struct {
 	// Config is the resolved configuration for this run.
 	Config *Config
 
+	// SEOPackage selects the main package relative to Root for a browser audit.
+	SEOPackage string
 	// RequireSEO makes missing browser evidence a failure for screen apps.
 	RequireSEO bool
 	// AllowLocalSEO permits a development origin only during automatic preview verification.

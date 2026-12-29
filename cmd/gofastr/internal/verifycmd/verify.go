@@ -39,6 +39,10 @@ func RunVerify(args []string) {
 	case opts.help:
 		printVerifyUsage()
 		return
+	case opts.pkg != nil && (opts.list || opts.deferred || opts.explain != ""):
+		failRun(opts.json, "--pkg requires full verification")
+		cli.OsExit(2)
+		return
 	case opts.deferred:
 		if opts.list || opts.explain != "" || opts.fix || opts.audit || opts.report || opts.baselineWrite || opts.baselineSet || opts.changed || opts.sarifPath != "" || len(opts.rules)+len(opts.capabilities)+len(opts.analyzers) > 0 {
 			failRun(opts.json, "--deferred lists the whole project's deferred requirements and cannot be combined with other actions or filters")
@@ -82,7 +86,7 @@ type verifyRun struct {
 }
 
 func (v *verifyRun) checkApp() bool {
-	v.fullApp = v.opts.fullApp(v.pass)
+	v.fullApp = v.pass.SEOPackage != "" || v.opts.fullApp(v.pass)
 	if !v.fullApp {
 		return true
 	}
@@ -279,7 +283,10 @@ func (v *verifyRun) load() (err error) {
 		v.cfg.FailOn = contracts.SeverityWarn
 	}
 	v.pass, err = contracts.NewPass(v.opts.root, v.cfg)
-	return err
+	if err != nil || v.opts.pkg == nil {
+		return err
+	}
+	return v.selectPackage(*v.opts.pkg)
 }
 
 func (v *verifyRun) runVet() (passed bool) {
@@ -759,6 +766,7 @@ func listRules(asJSON bool, capabilities []contracts.Capability) {
 
 type verifyOptions struct {
 	root          string
+	pkg           *string
 	rootSet       bool
 	configPath    string
 	capabilities  []contracts.Capability
@@ -828,6 +836,7 @@ func (o *verifyOptions) valued() map[string]func(string) {
 		"--sarif":    func(v string) { o.sarifPath = v },
 		"--changed":  func(v string) { o.changed, o.changedRef = true, v },
 		"--baseline": func(v string) { o.baselinePath, o.baselineSet = v, true },
+		"--pkg":      func(v string) { o.pkg = &v },
 		"--root":     func(v string) { o.root, o.rootSet = v, true },
 		"--rule":     func(v string) { o.rules = append(o.rules, listedNames(v)...) },
 		"--analyzer": func(v string) { o.analyzers = append(o.analyzers, listedNames(v)...) },
@@ -883,6 +892,7 @@ Set GOFASTR_SEO_URL to select an existing server. Filtered runs and
 --no-vet use existing coverage unless a URL is supplied.
 
 %s:
+  --pkg <pkg>        Preview this main package while verifying the whole project
   --list             Print the rule catalog and exit
   --deferred         List production obligations and exit (inspection only)
   --explain <rule>   Print one rule in full: why it matters and how to fix it

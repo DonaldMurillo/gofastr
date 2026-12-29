@@ -1212,6 +1212,29 @@ func TestDeferRejectsInvalidWithoutChangingSettings(t *testing.T) {
 	}
 }
 
+func TestInheritedDeferralUsesOwnerCoverage(t *testing.T) {
+	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
+	dir := clitest.WriteModule(t, map[string]string{
+		"cmd/server/main.go":                         deferRoutes,
+		".gofastr/semantic-coverage.json":            `{"version":1,"routes":{}}`,
+		"cmd/server/.gofastr/semantic-coverage.json": `{"version":1,"routes":{"/orders":["GET"]}}`,
+	})
+	if err := runDefer([]string{"GOFASTR1101", "--root", dir, "--route", "GET /orders", "--reason", "Pending orders test"}); err != nil {
+		t.Fatal(err)
+	}
+	child := filepath.Join(dir, "cmd", "server")
+	out, code := captureVerify(t, []string{"--root", child, "--deferred", "--json"})
+	if code != 0 || !strings.Contains(out, `"pending":1`) {
+		t.Errorf("inherited checklist: %d %s", code, out)
+	}
+	if err := runDefer([]string{"--root", child, "--clean"}); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := contracts.LoadConfig(dir, ""); err != nil || len(cfg.Deferrals) != 1 {
+		t.Fatalf("child cleanup lost the parent's open deferral: %+v %v", cfg, err)
+	}
+}
+
 func TestDeferEditAndClean(t *testing.T) {
 	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
 	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "")
@@ -1306,6 +1329,26 @@ func TestFail(t *testing.T){t.Fatal("app regression")}`})
 	}
 	if out, code := captureVerifyBoth(t, []string{"--root", dir, "security"}); code != 0 || strings.Contains(out, "app regression") {
 		t.Fatalf("filtered verify exit %d: %s", code, out)
+	}
+}
+
+func TestVerifyPackageRunsProjectTests(t *testing.T) {
+	t.Setenv("GOWORK", "off")
+	t.Setenv("GOFASTR_VERIFY_CHILD", "")
+	dir := clitest.WriteModule(t, map[string]string{
+		"cmd/server/main.go": "package main\nfunc main(){}",
+		"lib/lib_test.go": `package lib
+import "testing"
+func TestFail(t *testing.T){t.Fatal("project regression")}`,
+	})
+	args := []string{"--root", dir, "--pkg", "./cmd/server", "--json"}
+	if out, code := captureVerify(t, args); code != 1 || !strings.Contains(out, "project regression") {
+		t.Fatalf("nested app missed project tests: %d %s", code, out)
+	}
+	for _, pkg := range []string{"./lib", "./missing", "./...", "-help", ""} {
+		if out, code := captureVerify(t, []string{"--root", dir, "--pkg=" + pkg}); code != 2 {
+			t.Errorf("invalid --pkg %q: %d %s", pkg, code, out)
+		}
 	}
 }
 

@@ -38,11 +38,20 @@ func ValidateBuildTarget(ctx context.Context, pkg string, env ...string) error {
 
 // BuildTargetDir resolves the main package exactly as go build will.
 func BuildTargetDir(ctx context.Context, pkg string, env ...string) (string, error) {
-	info, err := listPackage(ctx, "", pkg, "{{.Name}}\t{{.Dir}}", 0, env...)
+	return BuildTargetDirIn(ctx, "", pkg, env...)
+}
+
+// BuildTargetDirIn resolves a main package relative to the selected project.
+func BuildTargetDirIn(ctx context.Context, root, pkg string, env ...string) (string, error) {
+	info, err := listPackage(ctx, root, pkg, "{{.ImportPath}}\t{{.Name}}\t{{.Dir}}", 0, env...)
 	if err != nil {
 		return "", err
 	}
-	name, dir, ok := strings.Cut(info, "\t")
+	path, fields, _ := strings.Cut(info, "\t")
+	if path == "command-line-arguments" {
+		return "", fmt.Errorf("--pkg requires a main package, use its directory instead of individual Go files")
+	}
+	name, dir, ok := strings.Cut(fields, "\t")
 	if !ok || name != "main" || dir == "" || strings.Contains(dir, "\n") {
 		return "", fmt.Errorf("package name is %q, want \"main\"", name)
 	}

@@ -51,7 +51,7 @@ func AuditInto(pass *contracts.Pass, base string, extra []string, dir string) (*
 	}
 	s.coverageDir = dir
 	for _, path := range extra {
-		if _, err := cleanPath(path); err != nil {
+		if _, err := contracts.SEOPagePath(path); err != nil {
 			return nil, err
 		}
 	}
@@ -63,7 +63,7 @@ func AuditInto(pass *contracts.Pass, base string, extra []string, dir string) (*
 	if err != nil {
 		return nil, err
 	}
-	result := &contracts.SEOAudit{Version: contracts.SEOAuditVersion, Source: pass.SEOSource(), Pages: []contracts.SEOPage{}, Unexpanded: inv.Unexpanded}
+	result := &contracts.SEOAudit{Version: contracts.SEOAuditVersion, Source: pass.SEOSource(), Package: pass.SEOPackage, Pages: []contracts.SEOPage{}, Unexpanded: inv.Unexpanded}
 	if result.Source == "" {
 		return nil, fmt.Errorf("cannot record browser evidence: check source and asset access in %s", pass.Root)
 	}
@@ -117,7 +117,7 @@ func (s *site) inventory() (inventory, error) {
 	}
 	if inv.BasePath != "" {
 		var err error
-		s.prefix, err = cleanPath(inv.BasePath)
+		s.prefix, err = contracts.SEOPagePath(inv.BasePath)
 		if err != nil {
 			return inv, err
 		}
@@ -133,7 +133,7 @@ type pageQueue struct {
 }
 
 func (q *pageQueue) add(raw string, must bool) error {
-	path, err := cleanPath(raw)
+	path, err := contracts.SEOPagePath(raw)
 	if err != nil {
 		return err
 	}
