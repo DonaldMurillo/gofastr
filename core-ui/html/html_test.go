@@ -801,6 +801,14 @@ func TestHeadingAutoIDIsCappedAndUnescaped(t *testing.T) {
 		t.Fatalf("auto id %q is %d bytes, want 1..64", id, len(id))
 	}
 	assertContains(t, Heading(HeadingConfig{Level: 2}, render.Text("Don't panic")), `id="heading-don-t-panic"`)
+	for text, want := range map[string]string{
+		strings.Repeat("abcdefg ", 9):       strings.Repeat("abcdefg-", 7) + "abcdefg",
+		strings.Repeat("a", 63) + " b":      strings.Repeat("a", 63),
+		strings.Repeat("a", 62) + " bc":     strings.Repeat("a", 62) + "-b",
+		strings.Repeat("a", 63) + "é" + "b": strings.Repeat("a", 63),
+	} {
+		assertContains(t, Heading(HeadingConfig{Level: 2}, render.Text(text)), `id="heading-`+want+`"`)
+	}
 }
 
 func TestMainIsAFocusableSkipTarget(t *testing.T) {
