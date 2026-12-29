@@ -1,6 +1,7 @@
 package embed
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -11,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/framework/access"
 )
 
 // Token prefixes, which mark a leaked string as an embed credential.
@@ -78,7 +81,7 @@ type Grant struct {
 
 // HasScope reports whether the grant carries scope.
 func (g Grant) HasScope(scope string) bool {
-	return slices.Contains(g.Scopes, scope)
+	return access.ScopeChecked(context.Background(), access.Permission(scope), slices.Contains(g.Scopes, scope))
 }
 
 var b64 = base64.RawURLEncoding

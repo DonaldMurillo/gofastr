@@ -609,6 +609,15 @@ const jsCollectTasteTelemetry = `(() => {
     return { r: parseFloat(m[1]), g: parseFloat(m[2]), b: parseFloat(m[3]), a: m[4] === undefined ? 1 : parseFloat(m[4]) };
   }
 
+  // toRGBA writes a color in the rgb() form the Go side reads, as Chrome reports lab(), lch() and color() the way they were written.
+  function toRGBA(col) {
+    if (!col || /^rgba?\(/i.test(col)) return col || '';
+    const p = paintedRGBA(col);
+    if (!p) return col;
+    const rgb = p.r + ', ' + p.g + ', ' + p.b;
+    return p.a >= 1 ? 'rgb(' + rgb + ')' : 'rgba(' + rgb + ', ' + p.a + ')';
+  }
+
   function effectiveBG(el) {
     const layers = [];
     let base = null;
@@ -665,8 +674,8 @@ const jsCollectTasteTelemetry = `(() => {
   const rootCS = getComputedStyle(document.documentElement);
   const bodyCS = document.body ? getComputedStyle(document.body) : rootCS;
   const pageBG = effectiveBG(document.body || document.documentElement);
-  const pageText = bodyCS.color || '';
-  const primaryColorCSS = (rootCS.getPropertyValue('--color-primary') || rootCS.getPropertyValue('--fui-primary') || '').trim();
+  const pageText = toRGBA(bodyCS.color);
+  const primaryColorCSS = toRGBA((rootCS.getPropertyValue('--color-primary') || rootCS.getPropertyValue('--fui-primary') || '').trim());
 
   // 1. Typography & rhythm
   let h1Size = 0, h1Weight = 0, h1LH = 0;
@@ -748,7 +757,7 @@ const jsCollectTasteTelemetry = `(() => {
       const isMuted = cls.includes('muted') || cls.includes('subtle') || cls.includes('caption') || cls.includes('meta') || cls.includes('hint') || fs <= bodySize * 0.88;
       texts.push({
         selector: cssPath(el),
-        fg: cs.color,
+        fg: toRGBA(cs.color),
         bg: effectiveBG(el),
         font_size: fs,
         is_muted: isMuted,
@@ -839,9 +848,9 @@ const jsCollectTasteTelemetry = `(() => {
     if (surfaces.length < 30 && r.top < vh * 2 && (!isTransparent(cs.backgroundColor) || bw >= 0.5 || (cs.boxShadow && cs.boxShadow !== 'none'))) {
       surfaces.push({
         selector: cssPath(el),
-        bg: cs.backgroundColor,
+        bg: toRGBA(cs.backgroundColor),
         parent_bg: el.parentElement ? effectiveBG(el.parentElement) : pageBG,
-        border_color: cs.borderTopColor || '',
+        border_color: toRGBA(cs.borderTopColor),
         border_width: bw,
         has_shadow: Boolean(cs.boxShadow && cs.boxShadow !== 'none'),
         shadow: cs.boxShadow || '',

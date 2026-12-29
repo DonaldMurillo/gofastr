@@ -77,7 +77,9 @@ func (w *devContractWatch) analyse() {
 		report.RestrictTo(files)
 	}
 
-	if len(report.Diagnostics) == 0 && len(report.Deferred) == 0 {
+	unchecked := notChecked(report)
+	found := len(report.Diagnostics) != 0 || len(report.Deferred) != 0
+	if !found && unchecked == "" {
 		w.mu.Lock()
 		hadFindings := w.lastSummary != ""
 		w.lastSummary = ""
@@ -87,7 +89,26 @@ func (w *devContractWatch) analyse() {
 		}
 		return
 	}
-	w.printOnce(note + w.Summarise(report))
+	switch {
+	case unchecked == "":
+		w.printOnce("contracts: findings in what you changed:", note+w.Summarise(report))
+	case found:
+		w.printOnce("contracts: the check did not finish:", note+unchecked+w.Summarise(report))
+	default:
+		w.printOnce("contracts: the check did not finish:", note+unchecked+"    full report: gofastr verify")
+	}
+}
+
+// notChecked lists what the run could not analyse, one line each, or "" for a complete report.
+func notChecked(r *contracts.Report) string {
+	var b strings.Builder
+	for _, failure := range r.Errors {
+		fmt.Fprintf(&b, "    not checked: %s\n", textsafe.ScrubTerminal(failure))
+	}
+	if r.Unparsed > 0 {
+		fmt.Fprintf(&b, "    not checked: %d file(s) could not be read or parsed\n", r.Unparsed)
+	}
+	return b.String()
 }
 
 func (w *devContractWatch) printErrOnce(err error) {
@@ -136,7 +157,7 @@ func firstFixableRule(r *contracts.Report) (string, bool) {
 
 const devContractMaxLines = 8
 
-func (w *devContractWatch) printOnce(summary string) {
+func (w *devContractWatch) printOnce(heading, summary string) {
 	w.mu.Lock()
 	if summary == w.lastSummary {
 		w.mu.Unlock()
@@ -146,6 +167,6 @@ func (w *devContractWatch) printOnce(summary string) {
 	w.mu.Unlock()
 
 	fmt.Println()
-	cli.Warn("contracts: findings in what you changed:")
+	cli.Warn("%s", heading)
 	cli.Println(summary)
 }
