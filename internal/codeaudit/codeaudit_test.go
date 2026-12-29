@@ -500,6 +500,7 @@ func wire(app *framework.App, db *sql.DB, table string) {
 	db.Query("SELECT id FROM notes WHERE tenant_id=?", 1)
 	db.QueryRow("SELECT title FROM notes")
 	db.Exec("UPDATE " + table + " SET title = ?", "test")
+	db.Exec("UPDATE " + query.QuoteFolded(table) + " SET title = ?", "test")
 }
 `})
 	for _, aud := range []NeuralCodeAuditor{

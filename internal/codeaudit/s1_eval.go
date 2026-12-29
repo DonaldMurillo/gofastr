@@ -397,6 +397,9 @@ func inspectConcatSQL(expr ast.Expr) (hasSQL, hasNonConst bool) {
 		return false, true
 	case *ast.BasicLit:
 		return exprHasSQLKeyword(x), false
+	case *ast.CallExpr:
+		sel, ok := x.Fun.(*ast.SelectorExpr)
+		return false, !ok || sel.Sel.Name != "QuoteIdent" && sel.Sel.Name != "QuoteFolded"
 	default:
 		return false, true
 	}

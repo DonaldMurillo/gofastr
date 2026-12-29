@@ -13,8 +13,8 @@ type Evaluation struct {
 	Permission Permission
 	// Granted is the verdict.
 	Granted bool
-	// Path names the entrypoint: "can", "can-resource", "can-resource-exact"
-	// or "require-permission".
+	// Path names the entrypoint: "can", "can-resource", "can-resource-exact",
+	// "require-permission" or "scope".
 	Path string
 	// Roles are the caller's roles at the check.
 	Roles []string
@@ -30,6 +30,11 @@ func SetObserver(fn func(Evaluation)) {
 		return
 	}
 	observer.Store(&fn)
+}
+
+// ScopeChecked reports a scope check that ran outside this package to the observer and returns granted.
+func ScopeChecked(ctx context.Context, scope Permission, granted bool) bool {
+	return observe(ctx, scope, granted, "scope")
 }
 
 func observe(ctx context.Context, permission Permission, granted bool, path string) bool {
