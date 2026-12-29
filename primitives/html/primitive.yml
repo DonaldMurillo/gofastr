@@ -36,6 +36,10 @@ invariants:
     enforced_by:
       - test: core-ui/html.TestHeadingAutoIDDeterministic
       - test: core-ui/html.TestHeadingAutoIDIsCappedAndUnescaped
+  - id: heading-slug-ends-on-a-letter-or-digit
+    rule: A heading slug cut at the 64-byte cap does not end in a hyphen.
+    enforced_by:
+      - test: core-ui/html.TestHeadingAutoIDIsCappedAndUnescaped
   - id: textarea-keeps-content
     rule: TextArea escapes its content and adds one newline before content that opens on a CR or LF, through TextAreaContent, which framework/headless.Textarea calls too.
     enforced_by:

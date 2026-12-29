@@ -56,6 +56,10 @@ invariants:
       - test: core-ui/style.TestThemeValidate_RefusesLowContrastInkPairs
       - test: core-ui/style.TestThemeValidate_RefusesLowContrastDarkPairs
       - test: core-ui/style.TestDefaultTheme_WCAGContrast
+  - id: validate-refuses-unusable-extensions
+    rule: Validate refuses a nil or non-struct entry in Theme.Extensions and names its index, so ApplyTokens never meets one.
+    enforced_by:
+      - test: core-ui/style.TestValidateRefusesUnusableExtensions
   - id: theme-hash-is-identity
     rule: ThemeHash covers the token CSS and the flat component options without the options compiler, so two themes that differ in any token or option hash apart in every binary.
     enforced_by:
