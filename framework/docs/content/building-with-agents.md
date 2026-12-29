@@ -85,6 +85,16 @@ These three checks parse production Go files. They count trailing and block comm
 
 Directives, tests and generated files are excluded. A generated-file marker must start a comment line before the package clause. A marker inside a template string leaves the file subject to the limits. Try the limits against your current code before adopting them.
 
+For TypeScript, JavaScript, Python and Rust, two more entries cap the lines that hold a comment. Set each to today's count and lower it as rules move into the registry.
+
+```yaml
+    enforced_by:
+      - max_source_comment_lines: 310
+      - max_source_test_comment_lines: 45
+```
+
+The first counts files that are no tests and the second counts test files. On a primitive they count the files its `code` matches, and the files an invariant's `applies` adds, so one folder can reach zero while the others catch up. On a north star they count the files below `owned_source`. A comment that a tool reads does not count: `eslint-disable`, `@ts-expect-error`, `# type: ignore`, a coverage or bundler hint, a shebang, and anything that starts with a `directive_prefixes` entry. Neither does a file whose leading comment says it is generated and not to be edited. Text between two JSX tags that holds `//` or `/*` counts as a comment, so write it as an expression: `{'https://example.test'}`.
+
 ### What runs automatically
 
 The local `.git/hooks/pre-commit` runs `gofastr primitives check --staged` on the files Git will commit. The CLI takes one snapshot of the index and finds the nearest registry in it. It uses the staged `go.mod`, `go.sum`, vendored dependencies and local replacements inside the checkout. Replacements outside the checkout still use the path specified in `go.mod`. The checker ignores local `go.work` overrides. Stage the module files, registry and referenced files together on the first commit. Invalid rules, stale generated files and exceeded limits block the commit. Review questions are advisory.

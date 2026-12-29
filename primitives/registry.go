@@ -157,6 +157,8 @@ const (
 	KindMaxGoCommentLines         = registry.KindMaxGoCommentLines
 	KindMaxGoInternalCommentLines = registry.KindMaxGoInternalCommentLines
 	KindMaxGoDocCommentLines      = registry.KindMaxGoDocCommentLines
+	KindMaxSourceCommentLines     = registry.KindMaxSourceCommentLines
+	KindMaxSourceTestCommentLines = registry.KindMaxSourceTestCommentLines
 	TierJudged                    = registry.TierJudged
 	TierExample                   = registry.TierExample
 	TierProperty                  = registry.TierProperty
