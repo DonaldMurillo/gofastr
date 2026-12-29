@@ -114,7 +114,7 @@ func standardBlocks() []Block {
 		{Name: content.Paragraph, Text: true, Fields: []schema.Field{alignField("justify")}},
 		{Name: content.Heading, Text: true, Fields: []schema.Field{must(whole("level", &six)), alignField("justify")}},
 		{Name: content.List, Blocks: true, Fields: []schema.Field{
-			{Name: "style", Type: schema.Enum, Values: []string{"bullet", "number", "check"}, Required: true}, {Name: "start", Type: schema.Int},
+			{Name: "style", Type: schema.Enum, Values: []string{"bullet", "number", "check"}, Required: true, Default: "bullet"}, {Name: "start", Type: schema.Int},
 		}},
 		{Name: content.ListItem, Blocks: true, Fields: []schema.Field{{Name: "checked", Type: schema.Bool}}},
 		{Name: content.Quote, Blocks: true},
@@ -126,7 +126,7 @@ func standardBlocks() []Block {
 		{Name: content.Table, Blocks: true},
 		{Name: content.TableRow, Blocks: true},
 		{Name: content.TableCell, Blocks: true, Fields: []schema.Field{
-			{Name: "header", Type: schema.Bool}, whole("colspan", &maxSpan), whole("rowspan", &maxSpan), alignField("justify"),
+			{Name: "header", Type: schema.Bool}, {Name: "headerAxis", Type: schema.Enum, Values: []string{"column", "both"}}, whole("colspan", &maxSpan), whole("rowspan", &maxSpan), alignField("justify"),
 		}},
 		{Name: content.Callout, Blocks: true, Fields: []schema.Field{
 			{Name: "variant", Type: schema.Enum, Values: []string{"info", "success", "warning", "danger", "neutral"}, Default: "info"}, text("title"),
@@ -233,6 +233,9 @@ func checkFields(owner string, fields []schema.Field) []schema.Field {
 			continue
 		}
 		f.Default = probe.Normalize().Blocks[0].Props[f.Name]
+		if !propertyType(f, f.Default) {
+			panic(fmt.Sprintf("contentui: %s field %q has a Default of the wrong JSON type", owner, f.Name))
+		}
 		if err := schema.Validate(f, f.Default); err != nil {
 			panic(fmt.Sprintf("contentui: %s field %q has a Default its own rules refuse: %v", owner, f.Name, err))
 		}

@@ -80,17 +80,30 @@ async function runPrimitives(
   });
 }
 
-// mergeRefusal resolves to why the call must not run, or "" to let it run.
-// A check that cannot run refuses too.
-async function mergeRefusal(event: ToolCallEvent, cwd: string): Promise<string> {
+function hookContext(raw: string): { additionalContext: string } | undefined {
+  if (!raw) return undefined;
+  try {
+    const additionalContext = JSON.parse(raw)?.hookSpecificOutput?.additionalContext;
+    if (typeof additionalContext === "string" && additionalContext) return { additionalContext };
+  } catch {
+    // Unparseable advice has no effect on the tool call.
+  }
+  return undefined;
+}
+
+async function mergeCheck(
+  event: ToolCallEvent,
+  cwd: string,
+): Promise<{ block: true; reason: string } | { additionalContext: string } | undefined> {
   const root = await resolveRepoRoot(cwd);
   return new Promise((resolve) => {
     const child = execFile(
       "bash",
       ["scripts/merge-gate.sh"],
       { cwd: root, timeout: 120_000 },
-      (err, _stdout, stderr) => {
-        resolve(err ? stderr.trim() || "The merge check could not run." : "");
+      (err, stdout, stderr) => {
+        if (err) resolve({ block: true, reason: stderr.trim() || "The merge check could not run." });
+        else resolve(hookContext(stdout));
       },
     );
     child.stdin?.on("error", () => {});
@@ -139,8 +152,7 @@ export default function primitivesExtension(pi: ExtensionAPI): void {
 
   pi.on("tool_call", async (event: ToolCallEvent, ctx: HookCtx) => {
     if (event.toolName !== "bash" && !/merge/i.test(event.toolName)) return;
-    const reason = await mergeRefusal(event, ctx.cwd);
-    if (reason) return { block: true, reason };
+    return mergeCheck(event, ctx.cwd);
   });
 
   pi.on("tool_result", async (event: ToolResultEvent, ctx: HookCtx) => {
@@ -154,18 +166,7 @@ export default function primitivesExtension(pi: ExtensionAPI): void {
       },
       30_000,
     );
-    if (!raw) return;
-    try {
-      const parsed = JSON.parse(raw) as {
-        hookSpecificOutput?: { additionalContext?: string };
-      };
-      const additionalContext = parsed.hookSpecificOutput?.additionalContext;
-      if (additionalContext) {
-        return { additionalContext };
-      }
-    } catch {
-      // Fail open on unparseable hook output.
-    }
+    return hookContext(raw);
   });
 
   pi.on("session_stop", async (event: SessionStopEvent, ctx: HookCtx) => {
