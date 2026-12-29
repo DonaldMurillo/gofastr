@@ -80,7 +80,7 @@ invariants:
       - test: framework/contracts/analyzers.TestAbsoluteAttemptsIgnoresCommentedOutSQL
       - test: framework/contracts/analyzers.TestNamedSprintfFormatCountsVerbs
   - id: sql-lists-split-outside-quotes-and-comments
-    rule: The rules split a column list or a SET list at the commas outside parentheses, quoted text and SQL comments, and read each item with its comments blanked, so neither an apostrophe in a comment nor the comment itself hides the columns or assignments after it.
+    rule: The rules split a column list or a SET list at the commas outside parentheses, quoted text and SQL comments, so an apostrophe in a comment never hides the columns or assignments after it.
     enforced_by:
       - test: framework/contracts/analyzers.TestNullableKeyRuleMatchesSQLite
       - test: framework/contracts/analyzers.TestAbsoluteAttemptsWrappedIsReported
