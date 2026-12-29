@@ -41,26 +41,26 @@ few lines, and link the PR or the docs page for the rest.
 - **`GOFASTR1408`, `1415`, `1416` and `1418` read the column or assignment
   that follows a SQL comment.** `id TEXT PRIMARY KEY, -- the key` followed
   by `user_id TEXT` on the next line hid `user_id` from them, and since
-  v0.105.0 a comma inside the comment did too.
+  v0.104.0 a comma inside the comment did too.
 
 - **A password change is refused again when the account's two-factor state
-  cannot be read.** In v0.105.0 a failed lookup let the change through. It
+  cannot be read.** Since v0.104.0 a failed lookup let the change through. It
   answers 500 again and the password stays as it was.
 
-- **A `BeforeGet` hook runs before `?fields=` is checked.** In v0.105.0 a
+- **A `BeforeGet` hook runs before `?fields=` is checked.** Since v0.104.0 a
   GET that named an unknown field answered `unknown_projection_field`
   without running the hook, so a hook that refuses the request was skipped.
 
 - **An upsert refused because its row changed mid-write says `upsert:`
-  once.** v0.105.0 wrote `upsert: upsert: ...`.
+  once.** Since v0.104.0 it read `upsert: upsert: ...`.
 
 - **The admin activity feed asks `UI.ActorName` only for an account Auth
-  cannot name.** In v0.105.0 the hook ran for every actor, also one whose
+  cannot name.** Since v0.104.0 the hook ran for every actor, also one whose
   email was shown.
 
 - **`admin.Link` has its fields in the order `Group, Label, Href, Icon`
-  again.** v0.105.0 moved them, which changed what a literal written without
-  field names means.
+  again.** v0.104.0 to v0.106.0 had them in another order, which changed what
+  a literal written without field names means.
 
 - **A SQLite table rebuild drops the unique index of a column that one step
   renames and stops declaring `Unique`.** The index kept the column's old
@@ -71,7 +71,7 @@ few lines, and link the PR or the docs page for the rest.
   safety check makes and removes.
 
 - **The `db` readiness check pings the database `App.DB` holds when it
-  runs.** In v0.105.0 it kept the handle from boot, so a host that swapped
+  runs.** Since v0.104.0 it kept the handle from boot, so a host that swapped
   `App.DB` and closed the old one got 503 from `/readyz` from then on.
 
 - **`gofastr generate app` writes the same files on every run for a node
@@ -82,8 +82,9 @@ few lines, and link the PR or the docs page for the rest.
   values.** The message showed a memory address in place of the second one.
 
 - **`CSRFConfig`, `IdempotencyConfig`, `RateLimitConfig` and
-  `SecurityHeadersConfig` have their fields in the v0.104.0 order again.**
-  v0.105.0 moved some, which changes what an unkeyed literal sets.
+  `SecurityHeadersConfig` have their fields in the v0.103.0 order again.**
+  v0.104.0 to v0.106.0 had some in another order, which changes what a
+  literal written without field names sets.
 
 - **`gofastr pack` keeps the signed-in home when `app.go` has a method
   named like a function it reads.** A method called `marketingHeader`
@@ -93,11 +94,11 @@ few lines, and link the PR or the docs page for the rest.
   constant belongs.** It read such a setting as unset.
 
 - **A spec that writes `read_scope` twice, once with `filter: []`, loads
-  again.** Since v0.105.0 the two were refused as conflicting, with a
+  again.** Since v0.104.0 the two were refused as conflicting, with a
   message that showed the same value on both sides.
 
 - **`Idempotency` hands the handler an empty body when the request has
-  none.** In v0.105.0 a request built with a nil `Body` reached the handler
+  none.** Since v0.104.0 a request built with a nil `Body` reached the handler
   with it still nil.
 
 ## [0.106.0] - 2026-12-28
