@@ -2,7 +2,7 @@
 
 You'll create a GoFastr application, change its home screen, add a second page and give both pages a shared layout.
 
-You'll need Go 1.27.5 or newer and Git.
+You'll need Go 1.27.5 or newer, Git and a browser for verification. Install Chrome, Chromium or Edge. If GoFastr can't find it, set `GOFASTR_BROWSER_PATH` to the browser executable.
 
 ## Install GoFastr
 
@@ -184,7 +184,7 @@ func writingPrompt() render.HTML {
 }
 ```
 
-In `main.go`, register the handler immediately before `fwApp.Mount(uihost.New(site))`:
+In `main.go`, register the handler immediately before the call to `fwApp.Mount`:
 
 ```go main.go
 fwApp.Router().Get(promptPath, nextPrompt)
@@ -209,11 +209,12 @@ Follow the [entity guide](entity-declarations.md) to declare a `writing_sessions
 Stop the development server with Ctrl+C. From your project directory, check the project and build the application:
 
 ```shell terminal
+export APP_BASE_URL=https://writing.example
 gofastr verify
 gofastr build
 ```
 
-The first command checks your code against GoFastr's rules. The second produces a deployable binary. Run `./bin/server` and open the address it prints to try both screens without the development server.
+Replace `https://writing.example` with your public origin. Set the same `APP_BASE_URL` when running the deployed server. Verification runs tests and checks public pages in Chrome for accessibility, SEO and Core Web Vitals. Record any [deferred test or SEO decisions](contracts.md#deferring-work-until-production) in `gofastr.settings.yml`. The build produces a deployable binary once all required checks pass. Run `./bin/server` and open the address it prints to try both screens without the development server.
 
 ## Where next
 

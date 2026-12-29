@@ -534,10 +534,17 @@ func TestPasswordChangeRefusesOverlongPassword(t *testing.T) {
 }
 
 func TestPasswordChangeTwoFALookupErrorRefuses(t *testing.T) {
-	h := newChangeHarness(t, nil)
-	h.mgr.Use(&fixedTwoFAChecker{err: errors.New("2fa store down")})
-	if w := h.changePW(h.sess.Token, "oldpw123", "brandnewpw1"); w.Code != http.StatusInternalServerError || !h.passwordIs("oldpw123") {
-		t.Fatalf("failed 2FA lookup let change through: %d", w.Code)
+	for name, verified := range map[string]bool{"session without a second step": false, "session past its second step": true} {
+		t.Run(name, func(t *testing.T) {
+			h := newChangeHarness(t, nil)
+			if verified {
+				okErr(t, h.mgr.SessionStore().(SessionTwoFAMarker).MarkTwoFactorVerified(context.Background(), h.sess.Token))
+			}
+			h.mgr.Use(&fixedTwoFAChecker{err: errors.New("2fa store down")})
+			if w := h.changePW(h.sess.Token, "oldpw123", "brandnewpw1"); w.Code != http.StatusInternalServerError || !h.passwordIs("oldpw123") {
+				t.Fatalf("failed 2FA lookup let change through: %d", w.Code)
+			}
+		})
 	}
 }
 
@@ -1222,7 +1229,7 @@ func TestMagicLinkSendDefaultThrottle(t *testing.T) {
 func TestMagicLinkVerifyDefaultThrottle(t *testing.T) {
 	rig := setupDefaultMagicRig(t)
 	expectThrottled(t, 100, func() *httptest.ResponseRecorder {
-		return rig.do(http.MethodPost, "/auth/magic-link/verify", strings.NewReader("token="+deadToken), withContentType("application/x-www-form-urlencoded")) // not-a-secret: test fixture
+		return rig.do(http.MethodPost, "/auth/magic-link/verify", strings.NewReader("token="+deadToken), withContentType("application/x-www-form-urlencoded")) // not-a-secret: the fixture token in a form body
 	}, http.StatusUnauthorized)
 }
 

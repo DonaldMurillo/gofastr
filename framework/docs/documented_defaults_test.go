@@ -14,6 +14,7 @@ import (
 // changes alone: correct the other side, then the row and the test.
 //
 //gofastr:test-reads /battery/
+//gofastr:test-reads /cmd/gofastr/internal/verifycmd/
 //gofastr:test-reads /core/middleware/
 //gofastr:test-reads /core-ui/island/
 //gofastr:test-reads /core-ui/live/
@@ -24,6 +25,7 @@ func TestDocumentedDefaultsMatchTheCode(t *testing.T) {
 	space := regexp.MustCompile(`\s+`)
 	squash := func(s string) string { return space.ReplaceAllString(s, " ") }
 	for _, c := range []struct{ page, says, file, code, test string }{
+		{"contracts", "go test -count=1 -timeout=60m ./...", "cmd/gofastr/internal/verifycmd/app.go", `const appTestTimeout = "60m"`, "cmd/gofastr/internal/verifycmd.TestAppTestsRefreshEvidenceAndPropagateFailures"},
 		{"auth", "`auth.Argon2Hasher{}` (64 MiB, t=3, p=2)", "battery/auth/password.go", "if time == 0 { time = 3 } if memory == 0 { memory = 64 * 1024 } if threads == 0 { threads = 2 }", "battery/auth.TestDefaultArgon2Cost"},
 		{"auth", "`ChallengeTTL` (5m)", "battery/auth/passkey.go", "cfg.ChallengeTTL = 5 * time.Minute", "battery/auth.TestDefaultPasskeyChallengeLasts5Minutes"},
 		{"auth", "`MaxPerUser` (20,", "battery/auth/passkey.go", "cfg.MaxPerUser = 20", "battery/auth.TestDefaultPasskeyCapIs20"},

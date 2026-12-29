@@ -12,28 +12,29 @@ import (
 const JSONSchemaVersion = 1
 
 type jsonReport struct {
-	Schema        int                 `json:"schema"`
-	Tool          string              `json:"tool"`
-	Root          string              `json:"root"`
-	Config        string              `json:"config,omitempty"`
-	Passed        bool                `json:"passed"`
-	FailOn        Severity            `json:"failOn"`
-	Capabilities  []Capability        `json:"capabilities,omitempty"`
-	Counts        jsonCounts          `json:"counts"`
-	Vet           *VetResult          `json:"vet,omitempty"`
-	Summary       []CapabilitySummary `json:"summary"`
-	Diagnostics   []Diagnostic        `json:"diagnostics"`
-	Suppressed    int                 `json:"suppressed"`
-	Baselined     int                 `json:"baselined,omitempty"`
-	BaselineFixed int                 `json:"baselineFixed,omitempty"`
-	Notices       []string            `json:"notices,omitempty"`
-	Fixed         []FixedDiagnostic   `json:"fixed,omitempty"`
-	Unparsed      int                 `json:"unparsed,omitempty"`
-	OutsideChange int                 `json:"outsideChange,omitempty"`
-	Relaxations   []string            `json:"relaxations,omitempty"`
-	Errors        []string            `json:"analyzerErrors,omitempty"`
-	Timings       []AnalyzerTiming    `json:"timings,omitempty"`
-	DurationMS    float64             `json:"durationMs"`
+	Deferred      []DeferredRequirement `json:"deferred,omitempty"`
+	Schema        int                   `json:"schema"`
+	Tool          string                `json:"tool"`
+	Root          string                `json:"root"`
+	Config        string                `json:"config,omitempty"`
+	Passed        bool                  `json:"passed"`
+	FailOn        Severity              `json:"failOn"`
+	Capabilities  []Capability          `json:"capabilities,omitempty"`
+	Counts        jsonCounts            `json:"counts"`
+	Vet           *VetResult            `json:"vet,omitempty"`
+	Summary       []CapabilitySummary   `json:"summary"`
+	Diagnostics   []Diagnostic          `json:"diagnostics"`
+	Suppressed    int                   `json:"suppressed"`
+	Baselined     int                   `json:"baselined,omitempty"`
+	BaselineFixed int                   `json:"baselineFixed,omitempty"`
+	Notices       []string              `json:"notices,omitempty"`
+	Fixed         []FixedDiagnostic     `json:"fixed,omitempty"`
+	Unparsed      int                   `json:"unparsed,omitempty"`
+	OutsideChange int                   `json:"outsideChange,omitempty"`
+	Relaxations   []string              `json:"relaxations,omitempty"`
+	Errors        []string              `json:"analyzerErrors,omitempty"`
+	Timings       []AnalyzerTiming      `json:"timings,omitempty"`
+	DurationMS    float64               `json:"durationMs"`
 }
 
 type jsonCounts struct {
@@ -64,6 +65,7 @@ func FormatJSON(r *Report) ([]byte, error) {
 		Summary:       r.Summary,
 		Diagnostics:   r.Diagnostics,
 		Suppressed:    r.Suppressed,
+		Deferred:      r.Deferred,
 		Baselined:     r.Baselined,
 		BaselineFixed: r.BaselineFixed,
 		Notices:       r.Notices,
@@ -179,6 +181,7 @@ func FormatSARIF(r *Report, version string) ([]byte, error) {
 		Driver sarifDriver `json:"driver"`
 	}
 	type sarifRun struct {
+		Properties         map[string]any          `json:"properties,omitempty"`
 		Tool               sarifTool               `json:"tool"`
 		OriginalUriBaseIds map[string]sarifUriBase `json:"originalUriBaseIds,omitempty"`
 		Results            []sarifResult           `json:"results"`
@@ -243,6 +246,7 @@ func FormatSARIF(r *Report, version string) ([]byte, error) {
 		Schema:  "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
 		Version: "2.1.0",
 		Runs: []sarifRun{{
+			Properties: r.sarifProperties(),
 			Tool: sarifTool{Driver: sarifDriver{
 				Name:           "gofastr verify",
 				Version:        version,
@@ -256,4 +260,11 @@ func FormatSARIF(r *Report, version string) ([]byte, error) {
 		}},
 	}
 	return json.MarshalIndent(log, "", "  ")
+}
+
+func (r *Report) sarifProperties() map[string]any {
+	if len(r.Deferred) == 0 {
+		return nil
+	}
+	return map[string]any{"deferred": r.Deferred}
 }

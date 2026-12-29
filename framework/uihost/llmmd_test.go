@@ -317,6 +317,15 @@ func TestSitemapPolicyReadsResolver(t *testing.T) {
 	wantAbsent(t, doc, "/private</loc>", "/broken</loc>")
 }
 
+func TestDynamicMarkdownAutoCanonical(t *testing.T) {
+	ds := newTestHost(map[string]component.Component{"/help/{slug}": &paramSEOComp{tkSEO{htmlComp: "help"}}},
+		WithPublicLLMMD(), WithSitemap(SitemapConfig{BaseURL: "https://x.test", AutoCanonical: true}))
+	r := router.New()
+	ds.Mount(r)
+	wantContains(t, getOK(t, r, "/help/alpha/llm.md"), "https://x.test/help/alpha")
+	wantAbsent(t, getOK(t, r, "/help/:slug/llm.md"), "canonical:")
+}
+
 func TestPatternLLMMDFollowsLocale(t *testing.T) {
 	comp := &paramSEOComp{tkSEO{htmlComp: `<a href="/about">about</a>`, seo: SEO{Description: "Catalog", Canonical: "/catalog"}}}
 	ds := newTestHost(map[string]component.Component{"/p/:id": comp}, WithPublicLLMMD(), WithSitemap(SitemapConfig{BaseURL: "https://x.test"}))

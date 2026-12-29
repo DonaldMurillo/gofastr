@@ -27,11 +27,19 @@ invariants:
     rule: Use DATABASE_URL when set. Otherwise use a local SQLite file or report the missing setting before opening a connection.
     enforced_by:
       - test: ..TestDatabaseURL
+  - id: posts-require-sign-in
+    rule: Anonymous requests to list or create posts receive HTTP 401.
+    enforced_by:
+      - test: ..TestPostsRequireSignIn
   - id: login-return-path
     rule: Sign-in keeps the return path, defaults to home and confirms a successful registration.
     enforced_by:
       - test: ..TestLoginReturnPath
 {{- else if not .UI}}
+  - id: starter-routes
+    rule: The home and ping routes respond to GET with HTTP 200.
+    enforced_by:
+      - test: ..TestStarterRoutes
   - id: server-url
     rule: A bare port opens on localhost and an explicit host stays in the printed URL.
     enforced_by:

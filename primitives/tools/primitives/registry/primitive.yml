@@ -45,6 +45,12 @@ invariants:
       - test: internal/primitives.TestExportedAnonymousTypeDocs
       - test: primitives.TestProductionCommentEnforcers
       - test: cmd/primitives.TestStopChecksProjectProse
+  - id: source-comment-limits
+    rule: Optional comment line limits for the languages other than Go count the lines that hold a comment, apart for source files and test files, in the files of the primitive that declares them or below owned_source for a north star. They skip tool directives, generated files and comment markers in strings.
+    enforced_by:
+      - test: internal/primitives.TestSourceCommentLimits
+      - test: internal/primitives.TestLintRefuses
+      - test: primitives.TestProductionCommentEnforcers
   - id: portable-registry
     rule: External Go tests can load the same registry as the CLI, resolve ownership and north stars, and generate import checks without copying internal packages or declaring the CLI tool in library-only modules.
     enforced_by:

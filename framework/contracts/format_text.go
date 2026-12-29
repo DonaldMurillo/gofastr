@@ -26,7 +26,9 @@ func FormatText(r *Report, opts TextOptions) string {
 	var b strings.Builder
 	c := colorizer{on: opts.Color}
 	if len(r.Diagnostics) == 0 {
-		fmt.Fprintf(&b, "  %s %s\n", c.green("✓"), "Contracts verified: no findings.")
+		if len(r.Deferred) == 0 && len(r.Errors) == 0 {
+			fmt.Fprintf(&b, "  %s %s\n", c.green("✓"), "Contracts verified: no findings.")
+		}
 		writeQuietFooter(&b, r, c)
 		if opts.Timings {
 			writeTimings(&b, r, c)
@@ -132,6 +134,9 @@ func writeSummary(b *strings.Builder, r *Report, c colorizer) {
 }
 
 func writeQuietFooter(b *strings.Builder, r *Report, c colorizer) {
+	if len(r.Deferred) > 0 {
+		b.WriteString(r.FormatDeferred())
+	}
 	if r.Suppressed > 0 {
 		fmt.Fprintf(b, "\n  %s %d finding%s suppressed by //gofastr:allow directives\n", c.dim("·"), r.Suppressed, plural(r.Suppressed))
 	}

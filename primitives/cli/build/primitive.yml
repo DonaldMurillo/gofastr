@@ -9,6 +9,12 @@ on_change:
   - A new step or skip flag goes in printBuildUsage and framework/docs/content/cli.md, and runs before go build so a failing gate never leaves a binary.
   - buildEmbedGate shares embedcheck.CheckAll with cmd/check-embed; the verdict is still written in both, so a change to what fails one changes the other (the tools.check-embed twin).
 invariants:
+  - id: deferred-work-blocks-production
+    rule: Production builds block unresolved deferrals even with --no-contracts. The ordinary gate requires current public page evidence for screen apps.
+    enforced_by:
+      - test: cmd/gofastr/internal/buildcmd.TestBuildCommandBlocksDeferredWork
+      - test: cmd/gofastr/internal/buildcmd.TestBuildDeferredRequiresEvidence
+      - test: cmd/gofastr/internal/buildcmd.TestBuildRequiresCurrentPublicPageAudit
   - id: gates-run-before-compile
     rule: A failing sandbox or embed gate makes gofastr build exit 1 before go build runs, so no binary is written.
     enforced_by:

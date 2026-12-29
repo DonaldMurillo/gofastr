@@ -49,7 +49,7 @@ unmounted:      # written by gofastr unmount and gofastr remount
 | --- | --- | --- |
 | `codegen` | `gofastr generate`, `gofastr build`, `gofastr generate --watch` | [Codegen](codegen.md) |
 | `endpoints` | `gofastr generate`, `gofastr build`, `gofastr generate --watch`, `gofastr pack`; `gofastr generate app` writes it from an app spec | [Custom endpoints](endpoints.md) |
-| `contracts` | `gofastr verify`, `gofastr build`, `gofastr dev`, the MCP contracts tools | [Contracts](contracts.md) |
+| `contracts` | `gofastr defer`, `gofastr verify`, `gofastr build`, `gofastr dev`, the MCP contracts tools | [Contracts](contracts.md) |
 | `isolation` | `framework/isolation`: `App.Start`, `gofastr dev`, generated `main.go` | [Worktree isolation](isolation.md) |
 | `plugins` | `gofastr plugin`, CLI plugin discovery and trust | [CLI plugins](cli-plugins.md) |
 | `primitives` | `gofastr primitives`, Git and agent hooks, the Go registry package | [Project rules](building-with-agents.md#project-rules) |

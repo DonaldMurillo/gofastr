@@ -132,13 +132,16 @@ const (
 	KindMaxGoCommentLines         = "max_go_comment_lines"
 	KindMaxGoInternalCommentLines = "max_go_internal_comment_lines"
 	KindMaxGoDocCommentLines      = "max_go_doc_comment_lines"
+	KindMaxSourceCommentLines     = "max_source_comment_lines"
+	KindMaxSourceTestCommentLines = "max_source_test_comment_lines"
 )
 
 // EnforcerKinds names the supported registry checks in assurance report order.
 func EnforcerKinds() []string {
 	return []string{KindExhaustive, KindAnalyzer, KindContract, KindCheck, KindProperty, KindModel, KindTest, KindTestFile,
 		KindMaxMarkdownFiles, KindMaxGoCommentPercent, KindMaxAgentsLines,
-		KindMaxGoCommentLines, KindMaxGoInternalCommentLines, KindMaxGoDocCommentLines}
+		KindMaxGoCommentLines, KindMaxGoInternalCommentLines, KindMaxGoDocCommentLines,
+		KindMaxSourceCommentLines, KindMaxSourceTestCommentLines}
 }
 
 func (e Enforcer) IsGoTest() bool {

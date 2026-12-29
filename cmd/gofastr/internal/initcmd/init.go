@@ -702,6 +702,7 @@ func printInitNextSteps(name string, tmpl initTemplate) {
 	fmt.Printf("  %s:\n", cli.Bold("Next steps"))
 	cli.Printf("    cd %s\n", name)
 	fmt.Println("    go mod tidy          : Resolve dependencies")
+	fmt.Println("    gofastr verify       : Check tests, contracts and any public pages")
 	fmt.Println("    gofastr primitives for main.go  : Show the rules for your first edit")
 	if tmpl == templateBarebones {
 		fmt.Println("    go run .             : Start the server")

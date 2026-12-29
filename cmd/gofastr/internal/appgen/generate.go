@@ -1108,9 +1108,12 @@ func (g *appSpecGeneration) reportScaffold() {
 	if pin.version != "" {
 		cli.Info("Pinned %s %s in go.mod, matching this CLI.", project.GofastrModule, pin.version)
 	}
+	verifyCmd := "gofastr verify"
 	devCmd := "gofastr dev"
 	if g.outDir != "" && g.outDir != "." {
-		devCmd = "gofastr dev --dir " + g.outDir
+		dir := cli.ShellWord(g.outDir)
+		verifyCmd += " --root " + dir
+		devCmd += " --dir " + dir
 	}
 	fmt.Println()
 	if modulePath, _ := project.FindEnclosingGoMod(absOrDot(".")); modulePath == "" {
@@ -1125,6 +1128,7 @@ func (g *appSpecGeneration) reportScaffold() {
 		}
 		printFrameworkGetStep(project.InstalledFrameworkVersion())
 		fmt.Println("    go mod tidy          : the generated code pulls new imports")
+		cli.Printf("    %-20s : tests, contracts and public page checks\n", verifyCmd)
 		cli.Printf("    %-20s : dev server with hot-reload\n", devCmd)
 		return
 	}
@@ -1133,6 +1137,7 @@ func (g *appSpecGeneration) reportScaffold() {
 		printFrameworkGetStep("")
 	}
 	fmt.Println("    go mod tidy          : the generated code pulls new imports")
+	cli.Printf("    %-20s : tests, contracts and public page checks\n", verifyCmd)
 	cli.Printf("    %-20s : dev server with hot-reload\n", devCmd)
 }
 

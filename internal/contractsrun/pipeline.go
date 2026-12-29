@@ -41,6 +41,11 @@ func RunPipeline(root, baselinePath string, opts contracts.RunOptions, applyBase
 	if err != nil {
 		return nil, &PipelineError{Stage: PipelineScan, Err: err}
 	}
+	return RunPass(pass, baselinePath, opts, applyBaseline)
+}
+
+// RunPass runs the shared contract and baseline stages after a caller has prepared evidence.
+func RunPass(pass *contracts.Pass, baselinePath string, opts contracts.RunOptions, applyBaseline bool) (*contracts.Report, error) {
 	report, err := contracts.Run(pass, opts)
 	if err != nil {
 		return nil, &PipelineError{Stage: PipelineRun, Err: err}
@@ -49,7 +54,7 @@ func RunPipeline(root, baselinePath string, opts contracts.RunOptions, applyBase
 		return report, nil
 	}
 	if baselinePath == "" {
-		baselinePath = filepath.Join(root, contracts.BaselineFileName)
+		baselinePath = filepath.Join(pass.Root, contracts.BaselineFileName)
 	}
 	if _, err := ReadAndApplyBaseline(report, baselinePath); err != nil {
 		return nil, &PipelineError{Stage: PipelineReadBaseline, Err: err}

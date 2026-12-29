@@ -30,7 +30,14 @@ func buildApp() (*framework.App, string, error) {
 	site := app.NewApp("%[2]s").WithTheme(uitheme.Default())
 	site.Register("/", &HomeScreen{}, nil)
 
-	fwApp.Mount(uihost.New(site))
+	fwApp.Mount(uihost.New(site,
+		uihost.WithDescription("Welcome to %[2]s."),
+		uihost.WithSitemap(uihost.SitemapConfig{
+			BaseURL:       getEnv("APP_BASE_URL", "http://localhost:8080"),
+			AutoCanonical: true,
+		}),
+		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}),
+	))
 
 	addr, err := runtimeIsolation.Addr(getEnv("PORT", "localhost:8080"))
 	if err != nil {

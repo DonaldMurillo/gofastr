@@ -161,7 +161,7 @@ func (c *literalCheck) config(e ast.Expr) {
 }
 
 func (c *literalCheck) value(path string, t reflect.Type, e ast.Expr) {
-	if isNilIdent(e) {
+	if isNilIdent(e) && slices.Contains([]reflect.Kind{reflect.Pointer, reflect.Slice, reflect.Map, reflect.Interface, reflect.Func}, t.Kind()) {
 		return
 	}
 	if read, ok := scalarReads[t]; ok {

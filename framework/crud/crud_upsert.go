@@ -288,7 +288,9 @@ func (ch *CrudHandler) upsertExecStatement(ctx context.Context, req *http.Reques
 	stmt, vals := ch.buildUpsertSQL(cols, vals, setParts, imageSources, visFields)
 	res, err := ch.scanOne(ch.conn(ctx).QueryRowContext(ctx, stmt, vals...), visFields)
 	if errors.Is(err, sql.ErrNoRows) {
-		res, err = ch.handleUpsertNoRows(ctx, req, body, setParts, imageSources, visFields)
+		if res, err = ch.handleUpsertNoRows(ctx, req, body, setParts, imageSources, visFields); err != nil && len(setParts) > 0 {
+			return nil, 0, err
+		}
 	}
 	if err != nil {
 		return nil, 0, fmt.Errorf("upsert: %w", err)

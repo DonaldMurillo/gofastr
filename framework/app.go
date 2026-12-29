@@ -25,6 +25,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"testing"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/hostenv"
@@ -1295,6 +1296,9 @@ func NewApp(opts ...AppOption) *App {
 	dev.MaybeRegisterLiveReload(a.router)
 	dev.MaybeRegisterLayoutLayer(a.router)
 	a.applyDevMCP()
+	if testing.Testing() && os.Getenv(semanticCoverageOptOut) == "" {
+		a.enableSemanticCoverageFromEnv()
+	}
 	return a
 }
 
@@ -2589,6 +2593,12 @@ func tcpNetwork(network string) bool {
 }
 
 func (a *App) resolveListenAddr(addrp *string) error {
+	// A verification preview must stay local even when the app hardcodes
+	// a wildcard address instead of reading PORT.
+	if dev.Enabled() && os.Getenv("GOFASTR_VERIFY_PREVIEW") == "1" {
+		*addrp = "127.0.0.1:0"
+		return nil
+	}
 	addr := *addrp
 	runtimeIsolation, err := isolation.Resolve(".")
 	if err != nil {

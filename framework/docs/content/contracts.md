@@ -6,6 +6,25 @@
 gofastr verify
 ```
 
+In a runnable app directory, the unfiltered command runs vet and
+`go test -count=1 -timeout=60m ./...` before evaluating contracts. It also opens
+public UI screens in Chrome, runs axe in both color schemes and
+[checks SEO and Core Web Vitals](seo.md#browser-audit). A rendered axe
+violation is an error (`GOFASTR1207`). A failed test stops the run.
+
+Only run full verification on trusted code. It can execute the app.
+GoFastr builds the main package and starts it in a temporary working directory
+with fresh environment settings, a temporary home and copies of
+`static/`, `pages/` and `public/` when present. This does not sandbox
+the process. Apps with special startup requirements can set
+`GOFASTR_SEO_URL` to an existing server. When you supply the URL,
+make sure that server runs your latest code.
+
+From a monorepo root, select one app with `gofastr verify examples/site`.
+Library roots, capability and rule filters, `--changed`, `--no-vet`,
+`--fix` and `--baseline-write` skip test execution and automatic startup.
+Use the full command after a fix to refresh browser evidence.
+
 ## Capabilities & CLI flags
 
 Run all rules, or pass one or more capabilities (or short aliases like `a11y`, `sec`, `perf`, `arch`, `test`, `tests`, `coverage`, `perms`, `authz`, `entity`, `route`, `routes`, `render`, `ui`, `db`, `guidance`, `idiomatic`, plus `meta`):
@@ -31,6 +50,7 @@ gofastr verify --report                   # what the project uses, and why it wr
 | `entities` | MCP tools on non-CRUD entities, public anonymous entities, exposed CRUD with no auth wired |
 | `architecture` | Upward layer imports and forbidden package edges |
 | `rendering` | Ownerless CSS files (`GOFASTR1809`), stale `*.style.css` / `*_style.gen.go` pairs (`GOFASTR1814`), unknown or duplicated theme tokens and other style rules (`GOFASTR1806`–`1826`), `location.href` hard navigation (`GOFASTR1802`), bespoke `EventSource` (`GOFASTR1803`), inline `style=` / `<script>`, physical CSS directions in kit code (`GOFASTR1824`) |
+| `seo` | [public page audits](seo.md#browser-audit) covering rendered metadata, reachability, sitemap membership, crawler directives and Core Web Vitals |
 | `accessibility` | Static WCAG floor: missing alt text, unnamed controls/landmarks, broken form wiring, skipped heading levels |
 | `performance` | Per-call `regexp.Compile`, N+1 queries, reflection on the request path |
 | `testing` | Routes, permissions, roles, entity ops, hooks, and event subscribers unexercised by tests; coverage floor |
@@ -57,9 +77,9 @@ For `GOFASTR1905`, you can install `tenant.ResolveMiddleware` or `tenant.TenantM
 
 A sensitive path segment such as `admin`, `users` or `billing` is reported unless `docs`, `health`, `metrics`, `public`, `register` or `signup` comes before it: `/docs/admin` is quiet, `/admin/docs` is not. `login`, `signin` and `logout` make a path quiet wherever they stand, because `/admin/login` has to be open.
 
-`GOFASTR2008` reads a cookie's name as words split at `_`, `-` and `.`, and reports it when one word names a session or token, such as `session`, `sid`, `auth` or `sessionid`. `app_session` is reported; `sidebar_collapsed` and `author_filter` are not.
+`GOFASTR2008` reads a cookie's name as words split at `_`, `-`, `.` and where a camel-case name starts a word, and reports it when one word names a session or token, such as `session`, `sid`, `auth` or `sessionid`. `app_session` and `userSession` are reported; `sidebar_collapsed` and `author_filter` are not.
 
-`gofastr build` also runs contracts and fails on error-severity findings (`--no-contracts` skips it).
+`gofastr build` applies the configured threshold and baseline. It blocks unresolved deferrals even with `--no-contracts`.
 
 `GOFASTR1812` checks raw viewport widths in owned styles and in kit CSS.
 For kit CSS assembled with Go string concatenation or `fmt.Sprintf`, it checks
@@ -190,6 +210,11 @@ gofastr verify --strict --baseline-write
 
 This atomically writes `.gofastr-contracts-baseline.json` (keyed by `(rule, file)`, not line numbers, so formatting edits don't churn it). Commit it to the repo—`gofastr verify`, `gofastr build`, `gofastr dev`, and MCP `contracts_verify` all read that conventional path. When you fix baselined debt, verify nudges you to re-record so the ratchet tightens. (`--baseline-write` refuses `--sarif`, `--report`, and `--rule` / capability / `--analyzer` filters so you never accidentally drop accepted debt; `--changed` is not refused and is ignored during `--baseline-write`, which always writes the full-tree baseline before change narrowing.)
 
+When a rule has both accepted debt and a deferred finding in the same
+file, the baseline records the deferred target separately in `deferred`.
+This keeps the accepted count stable across runs. A new deferral cannot
+free up an existing baseline slot for an unrelated finding.
+
 ## Owned-style rules (`*.style.css`)
 
 `gofastr verify` shares `core-ui/ownstyle` with `gofastr generate styles` so CSS checks never disagree with code generation:
@@ -203,6 +228,73 @@ This atomically writes `.gofastr-contracts-baseline.json` (keyed by `(rule, file
 - **MCP tools:** With `framework.WithMCPIntrospection()`, agents can query `contracts_list`, `contracts_explain`, and `contracts_capabilities`. Under `gofastr dev`, `contracts_verify` (honors the baseline; skips `go vet` since the dev loop compiles) and `contracts_fix` (one rule at a time) let agents check and fix without shelling out. Those two need the analyzers in the binary: `gofastr dev` builds the app with `-tags gofastr_dev`, which links them, and a plain `go build` leaves them out. To get the tools without `gofastr dev`, run `GOFASTR_DEV=1 go run -tags gofastr_dev .`. An analyzer of your own does not turn them on without the tag.
 - **`--json` output:** Emits a single schema-versioned JSON object (`schema`, `passed`, `vet`, `counts`, `diagnostics` with embedded `ruleDoc`, `baselined`, `outsideChange`, `unparsed`, `relaxations`). Gate CI on `passed`.
 
+## Deferring work until production
+
+`gofastr defer` and `gofastr defer --clean` serialize settings edits with the
+project settings lock. If the file changes outside the lock during an edit,
+the command stops so you can review the file and retry.
+
+Use `contracts.defer` in `gofastr.settings.yml` when a test or page
+decision needs to wait. Each entry names one rule, one exact target and
+the reason. Commit the settings with the change so reviewers see both.
+
+```yaml
+contracts:
+  defer:
+    - rule: testing/route-not-exercised
+      route: "POST /api/payments"
+      reason: Waiting for the payment sandbox
+    - rule: testing/entity-crud-not-exercised
+      entity: invoices
+      reason: Invoice fixtures are being migrated
+    - rule: seo/missing-canonical
+      route: /pricing
+      reason: Launch domain pending
+```
+
+You can also manage the list from the project root.
+
+```sh
+gofastr defer GOFASTR1102 --permission invoices:read --reason "Waiting for the billing test account"
+gofastr defer --list
+gofastr verify --deferred --json
+gofastr defer --clean
+```
+
+| Rule | Target field | What resolves the entry |
+|---|---|---|
+| `GOFASTR1003` | `route` | The route exists and a test mentions its path |
+| `GOFASTR1101` | `route` | A recorded request matches the method and pattern |
+| `GOFASTR1102` | `permission` | A recorded permission check evaluates the permission |
+| `GOFASTR1103` | `entity` | A recorded request exercises a CRUD operation on the entity |
+| `GOFASTR1107` | `hook` | The named hook fires, using the target format `entity hookType` |
+| `GOFASTR1108` | `event` | A test publishes the subscribed event type |
+| `GOFASTR1109` | `role` | A caller holds the role during a recorded permission check |
+| `accessibility/missing-axe-coverage` | `route` | The axe manifest includes a scan of the exact page path |
+| `seo/missing-title`, `seo/missing-description`, `seo/missing-canonical` | `route` | The [browser audit](seo.md#browser-audit) finds the required metadata on that page |
+| `seo/missing-sitemap`, `seo/missing-robots`, `seo/indexing-conflict` | `route` | The audit verifies the corresponding crawl check for that page |
+| `seo/slow-lcp`, `seo/high-cls`, `seo/slow-inp` | `route` | Chrome measures a value within the [public page limit](seo.md#core-web-vitals) for that metric |
+
+Use `METHOD /pattern` for route tests and just the path for accessibility
+and SEO. Catalog slugs and IDs are interchangeable. Wildcards, duplicate
+targets for the same rule, blank reasons and other rules are rejected.
+For example, you can defer testing a permission, but an unguarded write
+route (`GOFASTR1902`) still fails verification.
+
+`gofastr verify` and `gofastr dev` keep these items visible. Even with
+`--strict`, only the exact deferred finding leaves the ordinary verdict.
+`gofastr verify --deferred` and `gofastr defer --list` inspect the whole
+checklist. Both support `--json` and exit successfully when the list can
+be read, even with work pending.
+
+**Production builds block on every unresolved entry.** An `open` item
+still lacks coverage. An `unverified` item lacks evidence, for example
+when a manifest is missing or a route has moved. Re-run the browser
+audit after an SEO change. A baseline, line waiver or `--no-contracts`
+cannot clear these obligations. After running tests or audits, use
+`gofastr defer --clean` to remove only entries marked `resolved`.
+Resolved entries already allow the build to proceed.
+
 ## Semantic coverage
 
 Line coverage doesn't prove a route was reached through your real router and middleware, or that a hook or event subscriber actually fired. `framework/semcov` records six runtime dimensions into `.gofastr/semantic-coverage.json` (routes `GOFASTR1101`, permissions `GOFASTR1102`, entity ops `GOFASTR1103`, registered hooks `GOFASTR1107`, event subscribers `GOFASTR1108`, roles `GOFASTR1109`):
@@ -210,7 +302,7 @@ Line coverage doesn't prove a route was reached through your real router and mid
 - `framework.TestHarness` records automatically, screens as well as API routes; for custom in-process tests call `framework.RecordSemanticCoverage(t, app)`.
 - For subprocess E2E tests, pass `GOFASTR_SEMANTIC_COVERAGE=1` in the server's environment.
 - Disable with `GOFASTR_NO_SEMANTIC_COVERAGE=1`; override directory with `GOFASTR_SEMANTIC_COVERAGE_DIR`.
-- Missing manifest on a fresh clone reports `info` only; an existing manifest missing a route warns (`GOFASTR1101`), and fails under `--strict`.
+- Without a manifest, `GOFASTR1106` reports missing evidence. With a manifest, missing route, permission, entity or role coverage fails by default. Unguarded writes (`GOFASTR1902`) fail independently of coverage.
 
 ## Writing your own rules
 

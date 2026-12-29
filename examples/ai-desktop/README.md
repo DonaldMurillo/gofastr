@@ -156,3 +156,7 @@ the existing app login. Disconnect before changing app ID or replacing
 the protected storage backend. Do not copy token files between versions.
 A future Native host could implement the Host methods after OS testing.
 No Native dependency or browser-only support is implied.
+
+## Verification
+
+From the repository root, run `gofastr verify examples/ai-desktop` to run tests and contract checks. This example has no public website.
