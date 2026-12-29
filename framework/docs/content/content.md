@@ -196,7 +196,6 @@ const own = block => Node.create({
 function mount(el) {
   if (el.dataset.mounted) return
   el.dataset.mounted = '1'
-  el.style.whiteSpace = 'pre-wrap'
   const input = el.querySelector('input')
   const blocks = JSON.parse(el.dataset.catalog).blocks.filter(block => block.own)
   new Editor({
@@ -218,6 +217,12 @@ app.loadedModules['article-editor'] = true
 app._moduleScanners = app._moduleScanners || {}
 app._moduleScanners['article-editor'] = scan
 scan()
+```
+
+And one rule in an [owned style sheet](layouts.md#owned-styles-stylecss) of your app:
+
+```css
+[data-editor] { white-space: pre-wrap; }
 ```
 
 `Set.CatalogJSON` is everything the set allows: `blocks` and `marks`, each with its
