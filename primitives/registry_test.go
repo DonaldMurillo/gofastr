@@ -51,7 +51,8 @@ func TestFindRootCheckoutBoundary(t *testing.T) {
 }
 
 func TestProductionCommentEnforcers(t *testing.T) {
-	for _, kind := range []string{primitives.KindMaxGoCommentLines, primitives.KindMaxGoInternalCommentLines, primitives.KindMaxGoDocCommentLines} {
+	for _, kind := range []string{primitives.KindMaxGoCommentLines, primitives.KindMaxGoInternalCommentLines, primitives.KindMaxGoDocCommentLines,
+		primitives.KindMaxSourceCommentLines, primitives.KindMaxSourceTestCommentLines} {
 		if !slices.Contains(primitives.EnforcerKinds(), kind) || (primitives.Enforcer{Kind: kind}).Tier() != primitives.TierFormal {
 			t.Errorf("missing formal enforcer %q", kind)
 		}

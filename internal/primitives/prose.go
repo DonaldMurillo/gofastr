@@ -27,25 +27,33 @@ func (c *Registry) LintProse(changed []string) []Finding {
 		case strings.HasSuffix(strings.ToLower(file), ".md"):
 			kinds[KindMaxMarkdownFiles] = true
 		}
+		if ad := adapterForPath(c.languages, file); ad != nil && ad.Name() != "go" {
+			kinds[KindMaxSourceCommentLines] = true
+			kinds[KindMaxSourceTestCommentLines] = true
+		}
 	}
 	if len(kinds) == 0 {
 		return nil
 	}
 	l := c.newLinter()
 	for _, p := range c.Primitives {
-		l.proseLimits(p.File, p.Invariants, kinds)
+		l.proseLimits(p, p.File, p.Invariants, kinds)
 	}
 	for _, ns := range c.NorthStars {
-		l.proseLimits(ns.File, ns.Invariants, kinds)
+		l.proseLimits(nil, ns.File, ns.Invariants, kinds)
 	}
 	return l.out
 }
 
-func (l *linter) proseLimits(file string, invs []Invariant, kinds map[string]bool) {
+func (l *linter) proseLimits(p *Primitive, file string, invs []Invariant, kinds map[string]bool) {
 	l.file = file
 	for _, inv := range invs {
 		for _, e := range inv.EnforcedBy {
-			if kinds[e.Kind] {
+			switch {
+			case !kinds[e.Kind]:
+			case isSourceCommentKind(e.Kind):
+				l.sourceCommentLimit(e, p, inv)
+			default:
 				l.enforcer(e)
 			}
 		}
