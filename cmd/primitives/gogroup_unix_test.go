@@ -167,7 +167,7 @@ func TestARelativeTempDirThroughASymlinkIsUsedAndCleaned(t *testing.T) {
 
 func TestCutOffExtraTestCommandWarnsAndKillsDescendants(t *testing.T) {
 	root := t.TempDir()
-	pidFile := filepath.Join(t.TempDir(), "child.pid")
+	pidFile := filepath.Join(root, "child.pid")
 	script := "#!/bin/sh\nsleep 60 &\nprintf '%s' \"$!\" > \"$1.new\"\nmv \"$1.new\" \"$1\"\nwait\n"
 	if err := os.WriteFile(filepath.Join(root, "spawn.sh"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
@@ -179,7 +179,7 @@ func TestCutOffExtraTestCommandWarnsAndKillsDescendants(t *testing.T) {
 		defer cancel()
 		found <- waitForPid(pidFile)
 	}()
-	problems, warn := runStopExtraCommands(ctx, root, []string{"sh spawn.sh " + pidFile}, nil)
+	problems, warn := runStopExtraCommands(ctx, root, []string{"sh spawn.sh child.pid"}, nil)
 	if len(problems) != 0 {
 		t.Fatalf("cut-off extra_tests command should warn, not block: problems=%v", problems)
 	}

@@ -43,8 +43,12 @@ func (c *Registry) LoadOrBuildSymbolIndex() *SymbolIndex {
 	if idx := readSymIndexCache(c.Root, key); idx != nil {
 		return idx
 	}
-	idx := BuildSymbolIndexWithLanguages(c.fsys, c.languages)
-	writeSymIndexCache(c.Root, key, idx)
+	idx, complete := buildSymbolIndexWithLanguages(c.fsys, c.languages)
+	if complete {
+		if afterKey, afterOK := symIndexCacheKey(c.Root, c.languages); afterOK && afterKey == key {
+			writeSymIndexCache(c.Root, key, idx)
+		}
+	}
 	return idx
 }
 
@@ -142,12 +146,40 @@ func gitSymCacheDirty(root, prefix string) ([]dirtyStatusEntry, bool) {
 		}
 		entries = append(entries, dirtyStatusEntry{xy: xy, rel: rel})
 	}
+	flagged, ok := gitSymCacheFlagged(root)
+	if !ok {
+		return nil, false
+	}
+	entries = append(entries, flagged...)
 	slices.SortFunc(entries, func(a, b dirtyStatusEntry) int {
 		if c := strings.Compare(a.rel, b.rel); c != 0 {
 			return c
 		}
 		return strings.Compare(a.xy, b.xy)
 	})
+	return entries, true
+}
+
+func gitSymCacheFlagged(root string) ([]dirtyStatusEntry, bool) {
+	out, err := gitSymCmd(root, "ls-files", "-v", "-z", "--", ".").Output()
+	if err != nil {
+		return nil, false
+	}
+	var entries []dirtyStatusEntry
+	for rec := range strings.SplitSeq(string(out), "\x00") {
+		if len(rec) < 3 {
+			continue
+		}
+		tag := rec[0]
+		if tag != 'h' && tag != 'S' && tag != 's' {
+			continue
+		}
+		rel, ok := normalizeStatusRel(rec[2:], "")
+		if !ok {
+			continue
+		}
+		entries = append(entries, dirtyStatusEntry{xy: string(rec[:2]), rel: rel})
+	}
 	return entries, true
 }
 

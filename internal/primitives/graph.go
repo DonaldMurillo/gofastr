@@ -158,6 +158,11 @@ func BuildSymbolIndex(fsys fs.FS) *SymbolIndex {
 // BuildSymbolIndexWithLanguages walks fsys and indexes files, dirs, declarations,
 // and tests using the supplied language adapters.
 func BuildSymbolIndexWithLanguages(fsys fs.FS, langs []LanguageAdapter) *SymbolIndex {
+	idx, _ := buildSymbolIndexWithLanguages(fsys, langs)
+	return idx
+}
+
+func buildSymbolIndexWithLanguages(fsys fs.FS, langs []LanguageAdapter) (*SymbolIndex, bool) {
 	if len(langs) == 0 {
 		langs = DefaultLanguages()
 	}
@@ -168,8 +173,13 @@ func BuildSymbolIndexWithLanguages(fsys fs.FS, langs []LanguageAdapter) *SymbolI
 		Symbols: map[string][]string{},
 		Tests:   map[string][]string{},
 	}
-	_ = fs.WalkDir(fsys, ".", func(rel string, d fs.DirEntry, err error) error {
-		if err != nil || rel == "." {
+	complete := true
+	err := fs.WalkDir(fsys, ".", func(rel string, d fs.DirEntry, err error) error {
+		if err != nil {
+			complete = false
+			return nil
+		}
+		if rel == "." {
 			return nil
 		}
 		if d.IsDir() {
@@ -181,18 +191,21 @@ func BuildSymbolIndexWithLanguages(fsys fs.FS, langs []LanguageAdapter) *SymbolI
 		}
 		idx.Files[rel] = true
 		idx.ByBase[path.Base(rel)] = append(idx.ByBase[path.Base(rel)], rel)
-		if ad := adapterForPath(langs, rel); ad != nil {
-			idx.indexAdapterFile(fsys, ad, rel)
+		if ad := adapterForPath(langs, rel); ad != nil && !idx.indexAdapterFile(fsys, ad, rel) {
+			complete = false
 		}
 		return nil
 	})
-	return idx
+	if err != nil {
+		complete = false
+	}
+	return idx, complete
 }
 
-func (idx *SymbolIndex) indexAdapterFile(fsys fs.FS, ad LanguageAdapter, rel string) {
+func (idx *SymbolIndex) indexAdapterFile(fsys fs.FS, ad LanguageAdapter, rel string) bool {
 	src, err := fs.ReadFile(fsys, rel)
 	if err != nil {
-		return
+		return false
 	}
 	dir := path.Dir(rel)
 	for _, sym := range ad.IndexSymbols(rel, src) {
@@ -205,6 +218,7 @@ func (idx *SymbolIndex) indexAdapterFile(fsys fs.FS, ad LanguageAdapter, rel str
 			idx.addUnique(idx.Symbols, sym.Name, rel)
 		}
 	}
+	return true
 }
 
 func (idx *SymbolIndex) addUnique(m map[string][]string, k, v string) {

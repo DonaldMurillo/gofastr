@@ -104,6 +104,7 @@ func scoreCodeGGUF(prompts []codeEvalPrompt, aud *auditgguf.CodeAuditor) codeEva
 	if sum.scored > 0 {
 		sum.avgMs = totalMs / int64(sum.scored)
 	}
+	sum.missing = sum.total - sum.scored
 	return sum
 }
 

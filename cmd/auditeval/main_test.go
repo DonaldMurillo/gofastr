@@ -174,6 +174,9 @@ func TestEvaluateCodePredictionsMatchesDecisions(t *testing.T) {
 	if got := limitCodePrompts(prompts, 0); len(got) != 2 {
 		t.Fatalf("limitCodePrompts(0) = %d, want 2", len(got))
 	}
+	if got := limitCodePrompts(prompts, 3); len(got) != 2 {
+		t.Fatalf("limitCodePrompts(3) = %d, want 2", len(got))
+	}
 
 	multi := []codeEvalPrompt{{
 		ID: "multi_1",

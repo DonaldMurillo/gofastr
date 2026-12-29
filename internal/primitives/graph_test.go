@@ -767,4 +767,19 @@ func TestSymCacheHandlesGitEnvEmptyDirsSymlinksAndCustomAdapters(t *testing.T) {
 	if idx := cCustom.LoadOrBuildSymbolIndex(); !slices.Contains(idx.Symbols["OtherLocalBeta"], "pkg/a/a.go") {
 		t.Fatalf("custom adapter without CacheIdentity reused stale cache: %+v", idx.Symbols)
 	}
+
+	runGit(root, "add", "pkg/a/a.go")
+	runGit(root, "commit", "-q", "-m", "commit beta")
+	runGit(root, "update-index", "--assume-unchanged", "pkg/a/a.go")
+	_ = c.LoadOrBuildSymbolIndex()
+	write(t, root, "pkg/a/a.go", "package a\nfunc AssumeGamma() {}\n")
+	if idx := c.LoadOrBuildSymbolIndex(); !slices.Contains(idx.Symbols["AssumeGamma"], "pkg/a/a.go") {
+		t.Fatalf("assume-unchanged edit did not invalidate cache: %+v", idx.Symbols)
+	}
+	runGit(root, "update-index", "--no-assume-unchanged", "--skip-worktree", "pkg/a/a.go")
+	_ = c.LoadOrBuildSymbolIndex()
+	write(t, root, "pkg/a/a.go", "package a\nfunc SkipDelta() {}\n")
+	if idx := c.LoadOrBuildSymbolIndex(); !slices.Contains(idx.Symbols["SkipDelta"], "pkg/a/a.go") {
+		t.Fatalf("skip-worktree edit did not invalidate cache: %+v", idx.Symbols)
+	}
 }
