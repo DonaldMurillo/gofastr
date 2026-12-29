@@ -505,7 +505,6 @@
 20 core-ui/runtime/runtime_security_test.go scanCookieConcat
 23 core-ui/runtime/runtime_security_test.go scanModuleURLShape
 32 core-ui/store/slice.go jsKeyOrder
-22 core-ui/store/slice.go valueString
 32 core-ui/style/classes.go resolveUtilityClass
 16 core-ui/style/component_sheet.go scopeSelector
 19 core-ui/style/component_sheet.go splitTopLevelCommas
