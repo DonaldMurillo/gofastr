@@ -132,16 +132,19 @@ func TestNormalizeIsStable(t *testing.T) {
 func TestParseRefuses(t *testing.T) {
 	deep := strings.Repeat(`{"type":"quote","blocks":[`, content.MaxDepth+1) + strings.Repeat(`]}`, content.MaxDepth+1)
 	for name, in := range map[string]string{
-		"a newer version":      `{"version":2,"blocks":[]}`,
-		"a misspelled key":     `{"blocks":[{"type":"paragraph","txt":[]}]}`,
-		"a missing type":       `{"blocks":[{"text":[{"text":"x"}]}]}`,
-		"a type with markup":   `{"blocks":[{"type":"a b"}]}`,
-		"a property name":      `{"blocks":[{"type":"x","props":{"a\"b":1}}]}`,
-		"a mark with markup":   `{"blocks":[{"type":"paragraph","text":[{"text":"x","marks":[{"type":"<b>"}]}]}]}`,
-		"a NUL byte":           `{"blocks":[{"type":"paragraph","text":[{"text":"a\u0000b"}]}]}`,
-		"blocks nested 49":     `{"blocks":[` + deep + `]}`,
-		"something after it":   `{"blocks":[]} {}`,
-		"an editor's own JSON": `{"type":"doc","content":[]}`,
+		"a lone high surrogate": `{"blocks":[{"type":"x","props":{"a":"\ud800"}}]}`,
+		"a lone low surrogate":  `{"blocks":[{"type":"x","props":{"a":"\udc00"}}]}`,
+		"invalid UTF-8":         "{\"blocks\":[{\"type\":\"x\",\"props\":{\"a\":\"\xff\"}}]}",
+		"a newer version":       `{"version":2,"blocks":[]}`,
+		"a misspelled key":      `{"blocks":[{"type":"paragraph","txt":[]}]}`,
+		"a missing type":        `{"blocks":[{"text":[{"text":"x"}]}]}`,
+		"a type with markup":    `{"blocks":[{"type":"a b"}]}`,
+		"a property name":       `{"blocks":[{"type":"x","props":{"a\"b":1}}]}`,
+		"a mark with markup":    `{"blocks":[{"type":"paragraph","text":[{"text":"x","marks":[{"type":"<b>"}]}]}]}`,
+		"a NUL byte":            `{"blocks":[{"type":"paragraph","text":[{"text":"a\u0000b"}]}]}`,
+		"blocks nested 49":      `{"blocks":[` + deep + `]}`,
+		"something after it":    `{"blocks":[]} {}`,
+		"an editor's own JSON":  `{"type":"doc","content":[]}`,
 	} {
 		if _, err := content.Parse([]byte(in)); err == nil {
 			t.Errorf("%s was accepted", name)
@@ -189,7 +192,7 @@ func TestHeadingsMatchTheHTML(t *testing.T) {
 	h := func(level float64, s string) content.Block {
 		return content.Block{Type: content.Heading, Props: props("level", level), Text: []content.Span{text(s)}}
 	}
-	d := content.Document{Blocks: []content.Block{h(1, "One"), h(2, "Same"), {Type: content.Quote, Blocks: []content.Block{h(2, "Same")}}, h(3, "!!!"), h(6, "日本")}}
+	d := content.Document{Blocks: []content.Block{h(1, "One"), h(2, "  "), h(2, "Same"), {Type: content.Quote, Blocks: []content.Block{h(2, "Same")}}, h(3, "!!!"), h(6, "日本")}}
 	out := string(d.HTML(content.HTMLOptions{TopLevel: 2, IDPrefix: "a-"}))
 	for i, want := range []string{`<h2 id="a-one">`, `<h3 id="a-same">`, `<h3 id="a-same-2">`, `<h4 id="a-section">`, `<h6 id="a-日本">`} {
 		if !strings.Contains(out, want) {
@@ -222,8 +225,71 @@ func TestReadsWhatEditorsAndPagesWrite(t *testing.T) {
 	}
 }
 
+func TestRepeatedInlineMarks(t *testing.T) {
+	src := strings.Repeat("<sub>", 80) + "x"
+	d, err := (content.HTML{}).Decode([]byte(src))
+	if err != nil || !d.Equal(content.Document{Blocks: []content.Block{para(text("x", content.Subscript))}}) {
+		t.Errorf("%+v %v", d, err)
+	}
+}
+
+func TestDecoderDepthLimits(t *testing.T) {
+	for _, tag := range []string{"div", "span", "sub", "sup", "mark"} {
+		src := strings.Repeat("<"+tag+">", 200) + "x"
+		if _, err := (content.HTML{}).Decode([]byte(src)); err == nil || !strings.Contains(err.Error(), "nests") {
+			t.Errorf("nested %s: %v", tag, err)
+		}
+	}
+	src := "<ul><li>" + strings.Repeat("<span>", 200) + `<input type="checkbox">x`
+	if _, err := (content.HTML{}).Decode([]byte(src)); err == nil {
+		t.Error("deep checkbox accepted")
+	}
+	for _, marker := range []string{"> ", "- "} {
+		if _, err := (content.Markdown{}).Decode([]byte(strings.Repeat(marker, 100) + "x")); err == nil || !strings.Contains(err.Error(), "deep") {
+			t.Errorf("nested %s: %v", marker, err)
+		}
+	}
+}
+
+func TestBlankParentKeepsChildrenForValidation(t *testing.T) {
+	d := content.Document{Blocks: []content.Block{{Type: content.Paragraph, Blocks: []content.Block{para(text("child"))}}}}
+	if got := d.Normalize().Text(); got != "child" {
+		t.Errorf("normalized text = %q", got)
+	}
+}
+
+func TestHTMLFormatRefusesLossyPresentation(t *testing.T) {
+	for _, b := range []content.Block{para(text("x", "term")), {Type: content.Paragraph, Props: props("extra", true), Text: []content.Span{text("x")}}} {
+		d := content.Document{Blocks: []content.Block{b}}
+		if _, err := (content.HTML{}).Encode(d); !errors.Is(err, content.ErrUnsupported) {
+			t.Errorf("%v: %v", b, err)
+		}
+		if !strings.Contains(string(d.HTML(content.HTMLOptions{})), "x") {
+			t.Error("lost presentation text")
+		}
+	}
+}
+
+func TestEditorIntegers(t *testing.T) {
+	for _, f := range []content.Format{lexical.New(lexical.Options{Blocks: []string{"own"}}), prosemirror.Basic().With("own").Format()} {
+		for _, sign := range []int64{-1, 1} {
+			d := content.Document{Blocks: []content.Block{{Type: "own", Props: props("id", sign*(1<<53-1))}}}
+			mustOpen(t, f, d)
+			for _, v := range []any{sign << 53, []any{props("nested", sign*(1<<53+1))}} {
+				d.Blocks[0].Props["id"] = v
+				if _, err := f.Encode(d); !errors.Is(err, content.ErrUnsupported) {
+					t.Errorf("%s accepted %v: %v", f.Name(), v, err)
+				}
+			}
+		}
+	}
+}
+
 func TestReadingHTMLRefusesWhatItWouldLose(t *testing.T) {
 	for _, in := range []string{
+		`<pre><img src="/x"></pre>`, `<pre><code><a href="/x">x</a></code></pre>`,
+		`<details><summary><img src="/x"></summary></details>`, `<details><summary><a href="/x">x</a></summary></details>`,
+		`<div data-columns="2">lost<div>ok</div></div>`, `<div data-columns="1"><img src="/x"></div>`,
 		`<p>a</p><iframe src="https://example.com"></iframe>`, `<video src="/a.mp4"></video>`, `<svg><text>x</text></svg>`,
 		`<p><input value="x"></p>`, `<button>Buy</button>`, `<figure><img src="/a.png"><figcaption><ul><li>x</li></ul></figcaption></figure>`,
 	} {

@@ -1,6 +1,7 @@
 package content
 
 import (
+	"encoding/json"
 	"strconv"
 	"strings"
 
@@ -80,27 +81,29 @@ type HeadingRef struct {
 // The ids are the ones HTML gives the elements under the same prefix.
 func (d Document) Headings(idPrefix string) []HeadingRef {
 	var out []HeadingRef
-	taken := map[string]bool{}
-	eachBlock(d.Blocks, func(b *Block) {
-		if b.Type == Heading {
-			text := strings.Join(strings.Fields(b.PlainText()), " ")
-			out = append(out, HeadingRef{ID: headingID(idPrefix, text, taken), Text: text, Level: headingLevel(b)})
-		}
-	})
+	d.eachHeading(idPrefix, func(_ *Block, ref HeadingRef) { out = append(out, ref) })
 	return out
 }
 
-func headingID(prefix, text string, taken map[string]bool) string {
-	base := idslug.Make(text)
-	if base == "" {
-		base = "section"
-	}
-	id := prefix + base
-	for n := 2; taken[id]; n++ {
-		id = prefix + base + "-" + strconv.Itoa(n)
-	}
-	taken[id] = true
-	return id
+func (d Document) eachHeading(prefix string, visit func(*Block, HeadingRef)) {
+	next := map[string]int{}
+	eachBlock(d.Blocks, func(b *Block) {
+		if b.Type != Heading {
+			return
+		}
+		text := strings.Join(strings.Fields(b.PlainText()), " ")
+		if text == "" {
+			return
+		}
+		base := prefix + orStr(idslug.Make(text), "section")
+		id := base
+		for next[id] != 0 {
+			id = base + "-" + strconv.Itoa(next[base])
+			next[base]++
+		}
+		next[id] = 2
+		visit(b, HeadingRef{ID: id, Text: text, Level: headingLevel(b)})
+	})
 }
 
 func headingLevel(b *Block) int { return min(max(intProp(b.Props, "level", 2), 1), 6) }
@@ -109,6 +112,10 @@ func intProp(props map[string]any, name string, def int) int {
 	switch v := props[name].(type) {
 	case float64:
 		return int(v)
+	case json.Number:
+		if n, err := v.Int64(); err == nil {
+			return int(n)
+		}
 	case int:
 		return v
 	}

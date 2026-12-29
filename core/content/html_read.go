@@ -15,8 +15,11 @@ func readHTML(src string) (Document, error) {
 	if err != nil {
 		return Document{}, fmt.Errorf("content: %w", err)
 	}
-	f := &flow{depth: 1}
+	f := &flow{}
 	for _, n := range nodes {
+		if !withinDepth(n, 0) {
+			return Document{}, fmt.Errorf("content: the HTML nests more than %d deep", maxHTMLDepth)
+		}
 		f.walk(n, nil)
 	}
 	f.flush()
@@ -36,7 +39,6 @@ type flow struct {
 	blocks []Block
 	text   []Span
 	as     *Block
-	depth  int
 	err    error
 }
 
@@ -76,11 +78,7 @@ func (f *flow) inside(n *html.Node, marks []Mark) []Block {
 
 // nested is the blocks read finds one level down.
 func (f *flow) nested(read func(sub *flow)) []Block {
-	if f.depth >= maxHTMLDepth {
-		f.fail("the HTML nests more than %d deep", maxHTMLDepth)
-		return nil
-	}
-	sub := flow{depth: f.depth + 1}
+	var sub flow
 	read(&sub)
 	sub.flush()
 	if sub.err != nil && f.err == nil {
@@ -90,6 +88,22 @@ func (f *flow) nested(read func(sub *flow)) []Block {
 }
 
 const maxHTMLDepth = 2 * MaxDepth
+
+// Bound the whole tree before any walk, including checkbox and plain text searches.
+func withinDepth(n *html.Node, depth int) bool {
+	if n.Type != html.ElementNode {
+		return true
+	}
+	if depth >= maxHTMLDepth {
+		return false
+	}
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if !withinDepth(c, depth+1) {
+			return false
+		}
+	}
+	return true
+}
 
 // Elements that hold no content of the page.
 var skippedTags = map[atom.Atom]bool{
@@ -341,7 +355,7 @@ func (f *flow) code(n *html.Node) {
 			}
 		}
 	}
-	text := rawText(src)
+	text := f.rawText(src)
 	if lang == blockLanguage {
 		f.custom(text)
 		return
@@ -349,7 +363,7 @@ func (f *flow) code(n *html.Node) {
 	f.push(Block{Type: Code, Props: propsOf("language", lang, "meta", attrOf(src, "data-meta")), Text: []Span{{Text: text}}})
 }
 
-func rawText(n *html.Node) string {
+func (f *flow) rawText(n *html.Node) string {
 	var sb strings.Builder
 	for c := range n.Descendants() {
 		switch {
@@ -357,6 +371,9 @@ func rawText(n *html.Node) string {
 			sb.WriteString(c.Data)
 		case c.DataAtom == atom.Br:
 			sb.WriteByte('\n')
+		case c.Type == html.ElementNode:
+			f.fail("a <%s> cannot hold <%s>: %w", n.Data, c.Data, ErrUnsupported)
+			return ""
 		}
 	}
 	return sb.String()
@@ -388,7 +405,7 @@ func (f *flow) row(n *html.Node, marks []Mark) Block {
 		if c.DataAtom != atom.Td && c.DataAtom != atom.Th {
 			continue
 		}
-		props := withProp(propsOf("align", alignOf(c)), "header", c.DataAtom == atom.Th)
+		props := withProp(propsOf("align", alignOf(c), "headerAxis", attrOf(c, "data-header-axis")), "header", c.DataAtom == atom.Th)
 		for _, side := range []string{"colspan", "rowspan"} {
 			if v, err := strconv.Atoi(attrOf(c, side)); err == nil && v > 1 {
 				props[side] = float64(v)
@@ -403,7 +420,7 @@ func (f *flow) toggle(n *html.Node, marks []Mark) {
 	b := Block{Type: Toggle, Props: map[string]any{"open": hasAttr(n, "open"), "summary": ""}}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
 		if c.DataAtom == atom.Summary {
-			b.Props["summary"] = strings.Join(strings.Fields(rawText(c)), " ")
+			b.Props["summary"] = strings.Join(strings.Fields(f.rawText(c)), " ")
 			n.RemoveChild(c)
 			break
 		}
@@ -415,14 +432,23 @@ func (f *flow) toggle(n *html.Node, marks []Mark) {
 func (f *flow) columns(n *html.Node, marks []Mark) {
 	b := Block{Type: Columns}
 	for c := n.FirstChild; c != nil && f.err == nil; c = c.NextSibling {
-		if c.Type == html.ElementNode {
+		switch {
+		case c.Type == html.CommentNode, c.Type == html.TextNode && strings.TrimSpace(c.Data) == "":
+		case c.DataAtom == atom.Div:
 			b.Blocks = append(b.Blocks, Block{Type: Column, Blocks: f.inside(c, marks)})
+		default:
+			f.fail("columns hold only div elements: %w", ErrUnsupported)
 		}
 	}
 	f.push(b)
 }
 
-func addMark(marks []Mark, m Mark) []Mark { return append(slices.Clip(marks), m) }
+func addMark(marks []Mark, m Mark) []Mark {
+	if slices.ContainsFunc(marks, func(old Mark) bool { return old.Type == m.Type }) {
+		return marks
+	}
+	return append(slices.Clip(marks), m)
+}
 
 // styleMarks adds the marks an editor writes as inline styles.
 func styleMarks(n *html.Node, marks []Mark) []Mark {
