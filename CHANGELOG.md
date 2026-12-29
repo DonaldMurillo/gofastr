@@ -34,8 +34,8 @@ few lines, and link the PR or the docs page for the rest.
 
 - **A `test_file` rule cannot name a test its runner never runs.** Lint now
   refuses a Playwright test or group marked `fixme`, and a `test_` method of
-  a Python class that is named neither `Test...` nor after a `TestCase`
-  base. See
+  a Python class that is not named `Test...` and cannot descend from
+  `TestCase`. See
   [the registry format](primitives/README.md#tests-in-other-languages).
 
 - **`GOFASTR1408`, `1415`, `1416` and `1418` read the column or assignment

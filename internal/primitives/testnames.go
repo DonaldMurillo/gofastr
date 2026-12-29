@@ -24,21 +24,22 @@ func namesTest(names []string, ref string) bool {
 
 // TestNames lists the test_ functions of a Python test file, with their
 // class. It leaves out one that a skip decorator switches off, on the
-// function or on its class, and a method of a class the runner does not
-// collect: one named neither Test... nor after a TestCase base.
+// function or on its class, and a method of a class no runner collects.
 func (a pyAdapter) TestNames(rel string, src []byte) []string {
 	if !a.IsTestFile(rel) {
 		return nil
 	}
 	lines := splitLines(scanPythonText(src, true))
+	spans := a.FuncSpans(rel, src)
+	bases := pyClassBases(lines, spans)
 	off := map[string]bool{}
 	var out []string
-	for _, span := range a.FuncSpans(rel, src) {
+	for _, span := range spans {
 		class, name, inClass := strings.Cut(span.Name, ".")
 		if !inClass {
 			name = class
 		}
-		if pySkipDecorated(lines, span.Start) || pyClassNotCollected(lines, span) {
+		if _, isClass := bases[span.Name]; pySkipDecorated(lines, span.Start) || isClass && !pyCollected(span.Name, bases) {
 			off[span.Name] = true
 			continue
 		}
@@ -49,25 +50,58 @@ func (a pyAdapter) TestNames(rel string, src []byte) []string {
 	return out
 }
 
-// pyClassNotCollected reports a class whose methods pytest and unittest
-// leave alone: its name does not start with Test and its header, up to the
-// colon that ends it, names no TestCase base.
-func pyClassNotCollected(lines []string, span FuncSpan) bool {
-	if span.Start < 1 || span.Start > len(lines) || !rePyClass.MatchString(lines[span.Start-1]) {
-		return false
-	}
-	if strings.HasPrefix(span.Name, "Test") {
-		return false
-	}
-	for _, line := range lines[span.Start-1 : min(span.End, len(lines))] {
-		if strings.Contains(line, "TestCase") {
-			return false
+// pyClassBases gives, for each class among spans, the bases its header
+// names: the text between its brackets, split at the commas, without the
+// keyword arguments.
+func pyClassBases(lines []string, spans []FuncSpan) map[string][]string {
+	out := map[string][]string{}
+	for _, span := range spans {
+		if span.Start < 1 || span.Start > len(lines) || !rePyClass.MatchString(lines[span.Start-1]) {
+			continue
 		}
+		_, args, _ := strings.Cut(pyClassHeader(lines[span.Start-1:min(span.End, len(lines))]), "(")
+		if end := strings.LastIndex(args, ")"); end >= 0 {
+			args = args[:end]
+		}
+		out[span.Name] = slices.DeleteFunc(strings.Split(args, ","), func(base string) bool {
+			return strings.TrimSpace(base) == "" || strings.Contains(base, "=")
+		})
+	}
+	return out
+}
+
+// pyClassHeader joins a class's lines up to the colon that ends its header.
+func pyClassHeader(body []string) string {
+	var header strings.Builder
+	for _, line := range body {
+		header.WriteString(line)
 		if strings.HasSuffix(strings.TrimSpace(line), ":") {
 			break
 		}
 	}
-	return true
+	return header.String()
+}
+
+// pyCollected reports whether a runner collects the class: pytest one named
+// Test..., and both pytest and unittest one that descends from TestCase.
+func pyCollected(class string, bases map[string][]string) bool {
+	return strings.HasPrefix(class, "Test") || pyMayBeTestCase(class, bases, map[string]bool{})
+}
+
+// pyMayBeTestCase follows the bases declared in the file. A base from
+// another module may descend from TestCase, so it counts.
+func pyMayBeTestCase(class string, bases map[string][]string, seen map[string]bool) bool {
+	own, inFile := bases[class]
+	if !inFile {
+		return class != "object"
+	}
+	if seen[class] {
+		return false
+	}
+	seen[class] = true
+	return slices.ContainsFunc(own, func(base string) bool {
+		return strings.Contains(base, "TestCase") || pyMayBeTestCase(strings.TrimSpace(base), bases, seen)
+	})
 }
 
 var rePySkip = regexp.MustCompile(`^@(?:pytest\.mark\.|unittest\.)?skip\s*(?:\(|$)`)
