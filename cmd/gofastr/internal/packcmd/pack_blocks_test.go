@@ -2105,6 +2105,10 @@ func TestAppHomeSkipsSymlinkedAppGo(t *testing.T) {
 	if got := packReadAppHome(dir); got != "/linked" {
 		t.Fatalf("regular app.go: home = %q, want /linked", got)
 	}
+	mustWriteFile(t, filepath.Join(dir, "app.go"), strings.Replace(src, "package main\n", "package main\nfunc (kind) marketingHeader() string { return \"\" }\n", 1))
+	if got := packReadAppHome(dir); got != "/linked" {
+		t.Fatalf("a method named marketingHeader above the function: home = %q, want /linked", got)
+	}
 	if err := os.Remove(filepath.Join(dir, "app.go")); err != nil {
 		t.Fatal(err)
 	}

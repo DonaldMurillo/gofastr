@@ -29,7 +29,8 @@ type MigrationReport struct {
 // DestructiveDrops returns every DROP TABLE and DROP COLUMN statement in the
 // Up section of a rendered migration file, including SQLite table-rebuild
 // column-drop notes. Drops inside string literals, quoted identifiers,
-// comments, dollar-quoted routine bodies and the Down section are ignored.
+// comments, dollar-quoted routine bodies and the Down section are ignored,
+// and so is the drop of a rebuild guard's own temporary table.
 func DestructiveDrops(content string) []string {
 	up, ok := upSection(content)
 	if !ok {
@@ -40,7 +41,9 @@ func DestructiveDrops(content string) []string {
 		stmt = strings.TrimSpace(stmt)
 		if m := dropTableRe.FindStringSubmatch(stmt); m != nil {
 			for _, t := range qualNameRe.FindAllString(m[1], -1) {
-				drops = append(drops, "DROP TABLE "+unquoteQualIdent(t))
+				if name := unquoteQualIdent(t); name != rebuildGuardTable {
+					drops = append(drops, "DROP TABLE "+name)
+				}
 			}
 		} else if m := dropColumnRe.FindStringSubmatch(stmt); m != nil {
 			drops = append(drops, "DROP COLUMN "+unquoteQualIdent(m[1])+"."+unquoteQualIdent(m[2]))

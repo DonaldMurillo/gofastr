@@ -402,6 +402,10 @@ func TestCovDBReadinessCheck(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		mustf(t, c.Check(ctx), "db readiness ping failed")
+		was := app.DB
+		app.DB = openMemDB(t)
+		mustf(t, was.Close(), "close the first handle")
+		mustf(t, c.Check(ctx), "db readiness pinged the handle App.DB held when the check was made")
 	})
 }
 

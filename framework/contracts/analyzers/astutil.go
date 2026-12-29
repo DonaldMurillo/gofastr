@@ -529,27 +529,35 @@ func skipSQLComment(s string, i int) int {
 }
 
 // sqlSplitTop splits a column or SET list at the commas outside parentheses, quotes and comments.
+// A comment comes back as spaces, so each item starts at its own first word and keeps its offset.
 func sqlSplitTop(body string) []string {
+	text := []byte(body)
 	var out []string
 	depth, start := 0, 0
-	for i := 0; i < len(body); i++ {
-		switch body[i] {
+	for i := 0; i < len(text); i++ {
+		switch text[i] {
 		case '\'':
 			i = skipSQLQuote(body, i)
 		case '-', '/':
-			i = max(i, skipSQLComment(body, i))
+			end := min(skipSQLComment(body, i), len(text)-1)
+			for j := i; j <= end; j++ {
+				if text[j] != '\n' {
+					text[j] = ' '
+				}
+			}
+			i = max(i, end)
 		case '(':
 			depth++
 		case ')':
 			depth--
 		case ',':
 			if depth <= 0 {
-				out = append(out, body[start:i])
+				out = append(out, string(text[start:i]))
 				start = i + 1
 			}
 		}
 	}
-	return append(out, body[start:])
+	return append(out, string(text[start:]))
 }
 
 func sqlBalancedEnd(s string, open int) (int, bool) {
