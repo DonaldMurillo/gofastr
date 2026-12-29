@@ -3,6 +3,7 @@ package uihost
 import (
 	_ "embed"
 	"encoding/json"
+	stdhtml "html"
 	"net/http"
 	"slices"
 	"strings"
@@ -35,11 +36,13 @@ func (ds *UIHost) writeVisitorChrome(parts chromeParts, extra string) {
 			needs = append(needs, "stream")
 		}
 	}
-	if !widget.Registered() {
+	var widgets string
+	if catalog, ok := widget.GlobalCatalog(); ok {
 		needs = append(needs, "no-widgets")
+		widgets = ` data-cui-visitor-widgets="` + stdhtml.EscapeString(catalog) + `"`
 	}
 	parts.headTail.WriteString(`<script defer src="` + ScriptURL(visitorScriptPath, []byte(visitorScript())) +
-		`" data-cui-visitor="` + strings.Join(needs, " ") + `"></script>` + "\n")
+		`" data-cui-visitor="` + strings.Join(needs, " ") + `"` + widgets + `></script>` + "\n")
 }
 
 type visitorAnswer struct {

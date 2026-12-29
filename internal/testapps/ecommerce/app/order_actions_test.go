@@ -11,15 +11,19 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/needs"
+	"github.com/DonaldMurillo/gofastr/framework/uihost"
 	"github.com/DonaldMurillo/gofastr/internal/testapps/ecommerce/app/entities"
 	"github.com/DonaldMurillo/gofastr/internal/testapps/ecommerce/app/orderactions"
 	"github.com/DonaldMurillo/gofastr/internal/testapps/ecommerce/app/ordertotals"
@@ -645,6 +649,36 @@ func TestOrderResponseCarriesTheNewTotal(t *testing.T) {
 	row := s.must(http.StatusOK, "PATCH", "/api/orders/"+id, `{"tax":"7.25"}`)
 	if got := s.money(row["total"]); got.Cmp(s.money("9.75")) != 0 {
 		t.Errorf("the response to a tax change says the total is %s, want 9.75", got.FloatString(2))
+	}
+}
+
+type categoryCount struct{ n int }
+
+func (c *categoryCount) Load(ctx context.Context) error {
+	db, _ := framework.DBFromContext(ctx)
+	return db.QueryRowContext(ctx, "SELECT count(*) FROM categories").Scan(&c.n)
+}
+
+func (c *categoryCount) Render() render.HTML { return render.Text(fmt.Sprint(c.n, " categories")) }
+
+func TestARepoWriteDropsTheSharedPage(t *testing.T) {
+	shop, db := entitiesOnly(t)
+	if err := framework.AutoMigrate(db, shop.Registry); err != nil {
+		t.Fatal(err)
+	}
+	site := app.NewApp("shop")
+	site.Register("/shelves", &categoryCount{}, nil, app.Shared(app.SharedPage{Entities: []string{"categories"}}))
+	shop.Mount(uihost.New(site))
+	h := framework.TestHandler(t, shop)
+	for _, want := range []string{"0 categories", "1 categories"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/shelves", nil))
+		if rec.Header().Get("ETag") == "" || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("want a shared page with %q, got %d (ETag %q)", want, rec.Code, rec.Header().Get("ETag"))
+		}
+		if _, err := entities.NewCategoriesRepo(shop).Create(t.Context(), entities.CategoriesInput{Name: want, Slug: want[:1]}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

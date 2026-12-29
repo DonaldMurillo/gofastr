@@ -1,6 +1,7 @@
 package seoaudit
 
 import (
+	"cmp"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -9,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/netguard"
 )
 
 // All requests stay on the supplied origin, even when the site's canonical
@@ -308,5 +311,16 @@ func blocksIndexing(line string) bool {
 
 func (s *site) validMapURL(v string) bool {
 	u, err := url.Parse(v)
-	return err == nil && webURL(u) && pathOf(u) == s.prefix+"/sitemap.xml" && (s.origin == "" || strings.EqualFold(u.Scheme+"://"+u.Host, s.origin))
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+		return false
+	}
+	own, err := url.Parse(cmp.Or(s.origin, s.base))
+	if err != nil {
+		return false
+	}
+	sameOrigin := strings.EqualFold(u.Scheme+"://"+u.Host, own.Scheme+"://"+own.Host)
+	if strings.EqualFold(u.Hostname(), own.Hostname()) && pathOf(u) == s.prefix+"/sitemap.xml" {
+		return sameOrigin && webURL(u)
+	}
+	return sameOrigin || !netguard.IsLoopbackAuthority(u.Host)
 }

@@ -48,13 +48,20 @@ few lines, and link the PR or the docs page for the rest.
 
 - **Shared pages, in memory and at a CDN.** Mark a screen that looks the same to
   everyone with `app.Shared(app.SharedPage{Entities: []string{"posts"}})`. The
-  server renders it once and answers every visitor from memory. A CRUD write drops
-  the pages that show the row before the save is answered. `uihost.WithPageCDN` with
+  server renders it once and answers every visitor from memory. A CRUD write, a bulk
+  write, a generated repository, `App.EraseUserData` or `App.ImportData` drops the
+  pages that show what it changed before the call returns. A write to an entity on such a page fails in a
+  transaction without a commit queue, so use `App.InTx` there. `uihost.WithPageCDN` with
   `cdn.Cloudflare` or `cdn.Fastly` from the new `battery/cdn` lets the CDN keep the
   page too, tagged and purged when it changes. Call `UIHost.BustPages` after a
   write that does not go through CRUD. A shared page is public: its render sees no
   user, and it cannot have a policy. See
   [Shared pages and CDNs](framework/docs/content/shared-pages.md).
+
+- **`HookRegistry.RegisterConverter`** registers a function that turns a written
+  value into what its column stores. It runs before a create and an update, and in
+  `TypedQuery.UpdateAll`, which runs no other hook. See
+  [Converters](framework/docs/content/hooks-and-transactions.md#converters).
 
 ### Changed
 
@@ -127,6 +134,19 @@ few lines, and link the PR or the docs page for the rest.
 - **`cmd/auditeval` refuses a `-gold` file with no cases.** It printed
   `NaN%` and exited 0.
 
+- **`TypedQuery.UpdateAll` and `DeleteAll` refresh pages on live data.** Those pages
+  kept the old rows until something else changed.
+
+- **A delete refreshes live pages that show the rows it takes along.** A row the
+  database deleted by `CASCADE`, or unlinked by `SET NULL`, stayed on open pages.
+
+- **A generated repository writes like the entity's own routes.** Its handler came
+  from `NewCrudHandler`, so its writes did not reach live data or the outbox. Run
+  `gofastr generate app` again to get the new repositories.
+
+- **The `Link` header of a page under a locale prefix names the markdown of that
+  locale.** `/es/about` pointed to the markdown of `/about`.
+
 - **The code block's language label and copy button are easier to read.** In
   the default dark palette they sat at APCA Lc 41, below the 60 `audit ui`
   asks for; they now reach 62.
@@ -140,7 +160,9 @@ few lines, and link the PR or the docs page for the rest.
 
 - **`gofastr audit ui` reads tinted backgrounds and hidden headings.** A
   `color-mix()` or `oklab()` color counted as opaque, so readable text was
-  reported at zero contrast. A heading kept for screen readers and a trail
+  reported at zero contrast. Text, a surface or a border colored with `lab()`,
+  `lch()` or `color()` was left out of the contrast and surface checks. A
+  heading kept for screen readers and a trail
   with `CompactMobile` on a phone were reported as clipped text. A submit button drawn
   as secondary no longer counts as a competing primary button.
 
@@ -152,9 +174,14 @@ few lines, and link the PR or the docs page for the rest.
   joined from string literals and quoted identifiers is no longer reported
   as `code.s1.raw_sql_interpolation`.
 
-- **`GOFASTR1102` sees a scope checked with `auth.HasScope`.** The coverage
-  recorder now notes it, so a test that exercises the check clears the
-  warning. Run `gofastr test` again.
+- **`GOFASTR1102` sees a scope checked with `auth.HasScope` or an embed
+  grant's `HasScope`.** The coverage recorder now notes it, so a test that
+  exercises the check clears the warning. Run `gofastr test` again.
+
+- **`gofastr dev` does not call a contract report clean when part of it was
+  not checked.** An analyzer that failed or a file that did not parse is now
+  listed as `not checked`. `gofastr verify` no longer prints "Contracts
+  verified" above the count of files it could not parse.
 
 - **`GOFASTR2008` reports a session cookie with a camel-case name again.**
   `userSession`, `appSession` and `JWTToken` are read as words, like
@@ -170,7 +197,11 @@ few lines, and link the PR or the docs page for the rest.
 - **`GOFASTR1408`, `1415`, `1416` and `1418` read the column or assignment
   that follows a SQL comment.** `id TEXT PRIMARY KEY, -- the key` followed
   by `user_id TEXT` on the next line hid `user_id` from them, and since
-  v0.104.0 a comma inside the comment did too.
+  v0.104.0 a comma inside the comment did too. A column named in double
+  quotes with `--`, a comma or `'` in it no longer hides the columns after it.
+  `GOFASTR1417` and `GOFASTR1414` skip such a name too: a column called
+  `"from"` no longer ends the `SET` list, and `and` inside a quoted name no
+  longer splits a `WHERE` predicate.
 
 - **A password change is refused again when the account's two-factor state
   cannot be read.** Since v0.104.0 a failed lookup let the change through. It

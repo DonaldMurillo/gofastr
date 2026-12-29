@@ -36,7 +36,7 @@ primitives:
       match: '(?i)\b(bold|muted gr[ae]y|font[- ]size|color|spacing|restyl\w*|stylesheet)\b'
       rule: ui.styling/one-styling-surface
       severity: guard
-      instead: "Compose an existing framework/ui component or add rules to an owned style sheet using var(--*) tokens; never add inline styles."
+      instead: "Compose an existing framework/ui component, extend it upstream with a --ui-* theme knob or config option in framework/ui/styles/ (repacking styles.tar.gz), or add rules to an owned style sheet using var(--*) tokens; never add inline styles or override kit classes."
       primitives: [ui.styling, ui]
     - effect: ephemeral_url_state
       surface: ui

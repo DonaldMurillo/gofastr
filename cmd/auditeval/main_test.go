@@ -380,3 +380,61 @@ func TestScoringHelpers(t *testing.T) {
 		t.Error("an unrelated or absent finding must not match")
 	}
 }
+
+func TestEvaluateCodePredictionsMatchesDecisions(t *testing.T) {
+	prompts := []codeEvalPrompt{
+		{
+			ID:       "code_1",
+			Category: "private_route",
+			Expected: []string{"RECIPE: slot=$ROUTE0 recipe=auth reason=private route fix=wrap with RequireAuth"},
+		},
+		{
+			ID:       "code_2",
+			Category: "public_route",
+			Expected: []string{"PASS: public marketing route"},
+		},
+	}
+	preds := `{"id":"code_1","prediction":"RECIPE: slot=$ROUTE0 recipe=auth reason=needs auth fix=add middleware"}` + "\n" +
+		`{"id":"code_2","prediction":"PASS: ok"}` + "\n"
+	sum, err := evaluateCodePredictions(prompts, strings.NewReader(preds))
+	if err != nil {
+		t.Fatalf("evaluateCodePredictions: %v", err)
+	}
+	if sum.total != 2 || sum.scored != 2 || sum.valid != 2 || sum.tagMatched != 2 || sum.matched != 2 {
+		t.Fatalf("unexpected exact code eval summary: %+v", sum)
+	}
+
+	wrongRecipe := `{"id":"code_1","prediction":"RECIPE: slot=$ROUTE0 recipe=middleware reason=wrong fix=wrong"}` + "\n"
+	sum2, err := evaluateCodePredictions(prompts, strings.NewReader(wrongRecipe))
+	if err != nil {
+		t.Fatalf("evaluateCodePredictions wrong recipe: %v", err)
+	}
+	if sum2.scored != 1 || sum2.missing != 1 || sum2.tagMatched != 1 || sum2.matched != 0 {
+		t.Fatalf("expected tag match without exact recipe match, got %+v", sum2)
+	}
+	if got := limitCodePrompts(prompts, 1); len(got) != 1 || got[0].ID != "code_1" {
+		t.Fatalf("limitCodePrompts(1) = %+v, want only code_1", got)
+	}
+	if got := limitCodePrompts(prompts, 0); len(got) != 2 {
+		t.Fatalf("limitCodePrompts(0) = %d, want 2", len(got))
+	}
+	if got := limitCodePrompts(prompts, 3); len(got) != 2 {
+		t.Fatalf("limitCodePrompts(3) = %d, want 2", len(got))
+	}
+
+	multi := []codeEvalPrompt{{
+		ID: "multi_1",
+		Expected: []string{
+			"PASS: slot=$ROUTE0 reason=public",
+			"RECIPE: slot=$ROUTE1 recipe=auth reason=private fix=RequireAuth",
+		},
+	}}
+	reversed := `{"id":"multi_1","prediction":"RECIPE: slot=$ROUTE1 recipe=auth reason=private fix=RequireAuth\nPASS: slot=$ROUTE0 reason=public"}` + "\n"
+	sum3, err := evaluateCodePredictions(multi, strings.NewReader(reversed))
+	if err != nil {
+		t.Fatalf("evaluateCodePredictions multi reversed: %v", err)
+	}
+	if sum3.tagMatched != 1 || sum3.matched != 1 {
+		t.Fatalf("reordered multi-decision should match both tags and exact decisions, got %+v", sum3)
+	}
+}

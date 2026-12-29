@@ -76,6 +76,7 @@ type cell struct {
 }
 
 type report struct {
+	Runner   string  `json:"runner,omitempty"`
 	Model    string  `json:"model"`
 	Base     string  `json:"base"`
 	Head     string  `json:"head"`
@@ -119,24 +120,14 @@ func runCell(cfg config, c *cell) {
 		fail(err)
 		return
 	}
+	prog, args, err := agentCommandSpec(cfg, dir, cellPrompt(c))
+	if err != nil {
+		_ = transcript.Close()
+		fail(err)
+		return
+	}
 	var stream bytes.Buffer
-	prompt := c.task.Prompt
-	if c.Condition == conditionNudge {
-		prompt += nudge
-	}
-	args := []string{
-		"-p", prompt,
-		"--model", cfg.model,
-		"--output-format", "stream-json", "--verbose",
-		"--permission-mode", "acceptEdits",
-		"--allowedTools", "Read", "Edit", "Write", "Grep", "Glob", "Bash",
-		"--setting-sources", "project",
-		"--strict-mcp-config",
-		"--no-session-persistence",
-		"--max-budget-usd", fmt.Sprintf("%.2f", cfg.cellBudget),
-	}
-	args = append(args, "--settings", filepath.Join(dir, ".claude", "settings.json"))
-	agent := command(ctx, dir, cfg.claude, args...)
+	agent := command(ctx, dir, prog, args...)
 	cfg.as.apply(agent)
 	agent.Stdout = &stream
 	agent.Stderr = &stream
@@ -165,9 +156,13 @@ func runCell(cfg config, c *cell) {
 	// whole timeout still left a tree to measure.
 	gradeCtx, cancelGrade := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancelGrade()
-	changed, err := changedSince(gradeCtx, cfg.as, dir, c.start)
+	gradeCell(gradeCtx, cfg, c, dir)
+}
+
+func gradeCell(ctx context.Context, cfg config, c *cell, dir string) {
+	changed, err := changedSince(ctx, cfg.as, dir, c.start)
 	if err != nil {
-		fail(err)
+		c.Outcome, c.Note = outcomeError, err.Error()
 		return
 	}
 	for _, file := range changed {
@@ -196,9 +191,9 @@ func runCell(cfg config, c *cell) {
 		}
 		return
 	}
-	gradeTests(gradeCtx, cfg, c, dir)
+	gradeTests(ctx, cfg, c, dir)
 	if c.task.Suite == suiteGuide {
-		gradeRules(gradeCtx, cfg, c, dir, changed)
+		gradeRules(ctx, cfg, c, dir, changed)
 	}
 }
 
@@ -419,7 +414,7 @@ func prepare(cfg config, t task, condition, dir string) (start string, err error
 	switch {
 	case t.Ref != "":
 		ref = t.Ref
-	case condition == conditionComments, condition == conditionGuideLong:
+	case condition == conditionComments, condition == conditionGuideLong, condition == conditionOld:
 		ref = cfg.base
 	}
 	ctx := context.Background()
@@ -439,16 +434,12 @@ func prepare(cfg config, t task, condition, dir string) (start string, err error
 			return "", err
 		}
 	}
-	if t.Ref != "" && (condition == conditionRegistry || condition == conditionHook || condition == conditionHarness) {
-		if err := overlayRegistry(ctx, cfg, t, dir, root); err != nil {
+	if t.Ref != "" && needsRegistryOverlay(condition) {
+		if err := overlayRegistry(ctx, cfg, t, condition, dir, root); err != nil {
 			return "", err
 		}
 	}
-	settings, err := cellSettings(condition)
-	if err != nil {
-		return "", err
-	}
-	if err := errors.Join(root.MkdirAll(".claude", 0o700), root.WriteFile(".claude/settings.json", settings, 0o600)); err != nil {
+	if err := writeRunnerConfig(cfg, root, condition); err != nil {
 		return "", err
 	}
 	// A grader file is held out: every cell starts from the -base copy and
@@ -472,6 +463,15 @@ func prepare(cfg config, t task, condition, dir string) (start string, err error
 		}
 	}
 	return gitOutput(dir, "rev-parse", "HEAD")
+}
+
+func needsRegistryOverlay(condition string) bool {
+	switch condition {
+	case conditionRegistry, conditionHook, conditionHarness, conditionOld, conditionNew:
+		return true
+	default:
+		return false
+	}
 }
 
 // extractArchive writes `git archive <ref> [paths]` from repo into dir.
@@ -510,10 +510,18 @@ func lastLines(s string, n int) string {
 }
 
 // overlayRegistry gives a replay cell, cut from a commit older than the
-// registry, the registry's tooling from -head, the task's own entries and
-// the pointer in the agent guide.
-func overlayRegistry(ctx context.Context, cfg config, t task, dir string, root *os.Root) error {
-	if err := extractArchive(ctx, cfg.repo, dir, cfg.head, "cmd/primitives", "internal/primitives", "primitives/README.md"); err != nil {
+// registry, the registry's tooling from -head (or -base for conditionOld),
+// the task's own entries and the pointer in the agent guide.
+func overlayRegistry(ctx context.Context, cfg config, t task, condition, dir string, root *os.Root) error {
+	toolRef := cfg.head
+	pointer := registryPointer
+	switch condition {
+	case conditionOld:
+		toolRef = cfg.base
+	case conditionNew:
+		pointer = registryPlanPointer
+	}
+	if err := extractArchive(ctx, cfg.repo, dir, toolRef, "cmd/primitives", "internal/primitives", "primitives/README.md"); err != nil {
 		return fmt.Errorf("overlay the registry tooling: %w", err)
 	}
 	base := path.Join("overlays", t.overlay())
@@ -547,7 +555,7 @@ func overlayRegistry(ctx context.Context, cfg config, t task, dir string, root *
 	if i < 0 {
 		return fmt.Errorf("%s at %s has no %q heading to put the registry pointer before", name, t.Ref, anchor)
 	}
-	return root.WriteFile(name, slices.Concat(guide[:i], []byte(registryPointer), guide[i:]), 0o600)
+	return root.WriteFile(name, slices.Concat(guide[:i], []byte(pointer), guide[i:]), 0o600)
 }
 
 // guideFile names the file that holds a tree's agent guide: AGENTS.md
@@ -647,9 +655,15 @@ type streamEvent struct {
 func readTranscript(c *cell, stream []byte) {
 	scanner := bufio.NewScanner(bytes.NewReader(stream))
 	scanner.Buffer(make([]byte, 0, 1<<20), 64<<20)
+	seenAgyTools := map[int]bool{}
+	seenAgyRegistry := map[int]bool{}
 	for scanner.Scan() {
+		raw := scanner.Bytes()
+		if consumeAgyEvent(c, raw, seenAgyTools, seenAgyRegistry) {
+			continue
+		}
 		var ev streamEvent
-		if json.Unmarshal(scanner.Bytes(), &ev) != nil {
+		if json.Unmarshal(raw, &ev) != nil {
 			continue
 		}
 		switch ev.Type {
@@ -659,7 +673,7 @@ func readTranscript(c *cell, stream []byte) {
 					continue
 				}
 				c.ToolCalls++
-				if bytes.Contains(block.Input, []byte("primitives/")) || bytes.Contains(block.Input, []byte("cmd/primitives")) {
+				if namesRegistry(block.Input) {
 					c.RegistryCalls++
 				}
 			}
@@ -824,7 +838,7 @@ func lastLine(out []byte) string {
 
 func renderMarkdown(r report) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Primitives eval\n\nModel `%s`, comments condition at `%s`, registry and bare at `%s`. Spent $%.2f.\n\n", r.Model, r.Base, r.Head, r.SpentUSD)
+	fmt.Fprintf(&b, "# Primitives eval\n\n%s\n\n", formatRunnerSummary(r))
 	b.WriteString("| Task | Condition | Run | Outcome | Tests pass/fail | Twins fixed | Rubric | Changed source | Changed tests | Changed docs | Upgrade note | Registry calls | Tool calls | Cost |\n")
 	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, c := range r.Cells {

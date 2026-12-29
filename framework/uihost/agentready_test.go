@@ -1150,6 +1150,13 @@ func TestLinkAlternatePathControlBytes(t *testing.T) {
 	wantAbsent(t, injRec.Header().Get("Link"), "<https://evil.test")
 	wantEqual(t, strings.Count(injRec.Header().Get("Link"), `rel="service"`), 1, `rel="service" count`)
 	wantHeaderContains(t, getWithHost(host, "/notes/clean", "real.example"), "Link", "/notes/clean/llm.md")
+
+	set := i18n.PathLocales{Default: "en", Prefixed: []string{"es"}}
+	req := httptest.NewRequest(http.MethodGet, "/notes/clean", nil)
+	req.Host = "real.example"
+	rec := httptest.NewRecorder()
+	host.dispatchPage(rec, req.WithContext(i18n.WithPathLocale(req.Context(), set, "es")))
+	wantHeaderContains(t, rec, "Link", `<http://real.example/es/notes/clean/llm.md>; rel="alternate"; type="text/markdown"`)
 }
 
 func testAppIcons(t *testing.T) map[int][]byte {

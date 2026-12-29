@@ -46,6 +46,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/internal/coverageroot"
+	"github.com/DonaldMurillo/gofastr/internal/primitives"
 	"github.com/DonaldMurillo/gofastr/internal/testscope"
 )
 
@@ -349,7 +350,41 @@ func selectPackages(o options) ([]pkg, []string, error) {
 			affected[p.ImportPath] = true
 		}
 	}
+	if err := addPrimitiveExtraTests(o.root, files, all, affected); err != nil {
+		fmt.Fprintf(o.stderr, "affected: primitives load failed (%v); testing everything\n", err)
+		return keep(o, all, nil), nil, nil
+	}
 	return keep(o, all, affected), files, nil
+}
+
+func addPrimitiveExtraTests(root string, files []string, all []pkg, affected map[string]bool) error {
+	if _, err := os.Stat(filepath.Join(root, primitives.Dir)); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	reg, findings, err := primitives.Load(root)
+	if err != nil {
+		return err
+	}
+	defer reg.Close()
+	if len(findings) > 0 {
+		return fmt.Errorf("%d registry load finding(s), first: %s", len(findings), findings[0])
+	}
+	extraDirs := reg.ExtraTestPackages(files)
+	if len(extraDirs) == 0 {
+		return nil
+	}
+	want := make(map[string]bool, len(extraDirs))
+	for _, d := range extraDirs {
+		want[filepath.Clean(filepath.Join(root, filepath.FromSlash(d)))] = true
+	}
+	for _, p := range all {
+		if want[filepath.Clean(p.Dir)] {
+			affected[p.ImportPath] = true
+		}
+	}
+	return nil
 }
 
 // holders is the import paths of the packages in dirs.

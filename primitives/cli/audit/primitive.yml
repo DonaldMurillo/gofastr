@@ -18,6 +18,14 @@ invariants:
       - test: cmd/gofastr/internal/seoaudit.TestBrowserSEO
       - test: cmd/gofastr/internal/seoaudit.TestBrowserVitals
       - test: cmd/gofastr/internal/seoaudit.TestVerifyMountedExample
+  - id: failed-page-is-a-finding
+    rule: A page that fails to load, to become ready or to be scanned is recorded with its Problem and the crawl goes on to the next page; only a lost browser stops the crawl with an error.
+    enforced_by:
+      - test: cmd/gofastr/internal/seoaudit.TestFailedPageIsAFinding
+  - id: robots-sitemap-lines
+    rule: The robots check reads a Sitemap line as an absolute http or https URL without credentials or a fragment; one on the site's own hostname at the audited /sitemap.xml must use the site's exact origin and carry no query, and any other line is accepted unless its host is loopback and not the site's own origin, where the site's origin is the one its sitemap lists or, when it lists none, the audited one.
+    enforced_by:
+      - test: cmd/gofastr/internal/seoaudit.TestTechnicalSEO
   - id: calls-matched-by-import-path
     rule: A tracked call is found under the name its file imports it by, the package name, an explicit alias or a dot import, and never by a selector whose name matches an untracked import.
     enforced_by:

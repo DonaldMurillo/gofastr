@@ -408,6 +408,12 @@ func (d decoder) decodeDirectivePrefixes(root *coreyaml.Node) []string {
 	return out
 }
 
+// ParseSafeCommand splits a shell-free command line into argv tokens,
+// rejecting shell metacharacters and control characters.
+func ParseSafeCommand(raw string) ([]string, error) {
+	return parseSafeToolCommand(raw)
+}
+
 func parseSafeToolCommand(raw string) ([]string, error) {
 	if strings.ContainsAny(raw, ";|&$`()<>'\"\\*?[]~#{}\n\r\t") {
 		return nil, errors.New("must not contain shell metacharacters or control characters")

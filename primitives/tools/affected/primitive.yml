@@ -174,6 +174,10 @@ invariants:
     rule: -direct selects only the packages that hold or embed a changed file, with no importer or test-reads reader, and no changed file widens it to every package.
     enforced_by:
       - test: cmd/affected.TestDirectSelectsOnlyChangedPackages
+  - id: primitive-extra-tests-selected
+    rule: Outside -direct mode, affected also selects Go packages declared in extra_tests and run_gen.verified_by obligations of primitives whose non-test code changed.
+    enforced_by:
+      - test: cmd/affected.TestPrimitiveExtraTestsObligationsSelected
 decisions:
   - id: doubt-degrades-to-full-run
     date: 2026-11-26

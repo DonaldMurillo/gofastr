@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"flag"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,6 +28,58 @@ func TestTestReadsMatchSelectsOnlyTheReader(t *testing.T) {
 		"y/y.go":      "package y\n\nimport \"example.com/m/w\"\n\nvar Y = w.W()\n",
 	})
 	want(t, run(t, options{root: root, files: []string{"README.md"}}), "w")
+}
+
+func TestPrimitiveExtraTestsObligationsSelected(t *testing.T) {
+	root := newRepo(t)
+	treetest.Write(t, root, map[string]string{
+		"primitives/f/primitive.yml": `primitive: f
+summary: F.
+code: [f/]
+obligations:
+  - kind: extra_tests
+    targets: [e/]
+    why: Downstream package E tests F.
+  - kind: run_gen
+    command: go generate ./f
+    verified_by: d.TestD
+`,
+		"d/d_test.go": "package d\n\nimport \"testing\"\n\nfunc TestD(t *testing.T) {}\n",
+	})
+	want(t, run(t, options{root: root, files: []string{"f/f.go"}}), "d", "e", "f")
+	want(t, run(t, options{root: root, direct: true, files: []string{"f/f.go"}}), "f")
+
+	assertFallbackAll := func(label string) {
+		t.Helper()
+		pkgs, changed, err := selectPackages(options{root: root, files: []string{"f/f.go"}, stderr: io.Discard})
+		if err != nil {
+			t.Fatalf("%s: selectPackages: %v", label, err)
+		}
+		if changed != nil {
+			t.Fatalf("%s: fallback returned narrow changed set %v, want nil for GOFASTR_TEST_ALL=1", label, changed)
+		}
+		got := make([]string, len(pkgs))
+		for i, p := range pkgs {
+			got[i] = strings.TrimPrefix(p.ImportPath, "example.com/m/")
+		}
+		want(t, got, "a", "b", "c", "d", "e", "f")
+	}
+
+	treetest.Write(t, root, map[string]string{
+		"primitives/f/primitive.yml": "primitive: f\nobligations: [unterminated\n",
+	})
+	assertFallbackAll("malformed yaml")
+
+	outside := filepath.Join(t.TempDir(), "escape.yml")
+	if err := os.WriteFile(outside, []byte("primitive: bad\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "primitives/bad"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "primitives/bad/primitive.yml")); err == nil {
+		assertFallbackAll("unreadable symlink")
+	}
 }
 
 // -direct leaves out importers and test-reads, and nothing widens it.

@@ -351,7 +351,7 @@ func whereClauseAt(stmt string, w int) (string, int) {
 	depth := startDepth
 	for i := w; i < len(stmt); i++ {
 		switch stmt[i] {
-		case '\'':
+		case '\'', '"':
 			i = skipSQLQuote(stmt, i)
 			continue
 		case '(':
@@ -394,7 +394,7 @@ func splitTopLevel(where string) []atomSpan {
 	}
 	for i := 0; i < len(where); i++ {
 		switch where[i] {
-		case '\'':
+		case '\'', '"':
 			i = skipSQLQuote(where, i)
 			continue
 		case '(':

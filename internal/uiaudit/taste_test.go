@@ -16,7 +16,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
 	"github.com/DonaldMurillo/gofastr/internal/browserpath"
+	"github.com/DonaldMurillo/gofastr/internal/csscolor"
+	"github.com/chromedp/chromedp"
 )
 
 func makeTestPNG(t *testing.T, w, h int, bg color.RGBA, paint func(img *image.RGBA)) []byte {
@@ -532,6 +535,51 @@ func TestLiveBrowserTasteEngineCleanVsSlopAdvisoryOnly(t *testing.T) {
 	report := FormatReport(slopGraph)
 	if !strings.Contains(report, "Taste Summary (advisory, profile=default-product)") {
 		t.Fatalf("expected Taste Summary in report:\n%s", report)
+	}
+}
+
+func TestTasteScriptReadsCSSColor4(t *testing.T) {
+	if _, ok := browserpath.Find(); !ok {
+		t.Skip("no Chrome/Chromium binary installed")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<!doctype html><html lang="en"><head><style>
+			:root { --color-primary: color(display-p3 0.1 0.4 0.9); }
+			body { margin: 0; padding: 24px; background: #fff; color: lab(20 5 -10); }
+			p { color: color-mix(in srgb, #1c4a38 60%, white); }
+			.fui-card { padding: 24px; background: color(srgb 0.95 0.96 0.97); border: 2px solid lch(60 30 250 / 0.5); }
+		</style></head><body><main><h1>Ledger</h1><p>Entries reconciled.</p><div class="fui-card" data-cui-comp="ui-card">Recent activity</div></main></body></html>`))
+	}))
+	defer srv.Close()
+	browser, cancel, err := axetest.NewBrowserContext(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+	if err := chromedp.Do(browser, chromedp.Navigate(srv.URL)); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := evalString(browser, jsCollectTasteTelemetry, false)
+	var p tasteDOMPayload
+	if err != nil || json.Unmarshal([]byte(raw), &p) != nil || len(p.Texts) == 0 || len(p.Surfaces) == 0 {
+		t.Fatalf("taste payload: %v %s", err, raw)
+	}
+	colors := map[string]string{"page text": p.PageTextCSS, "primary": p.PrimaryColorCSS}
+	for _, text := range p.Texts {
+		colors["text "+text.Selector] = text.FG
+	}
+	for _, surface := range p.Surfaces {
+		colors["surface "+surface.Selector] = surface.BG
+		colors["border "+surface.Selector] = surface.BorderCol
+	}
+	for name, value := range colors {
+		if _, _, _, _, ok := csscolor.Parse(value); !ok {
+			t.Errorf("%s color %q cannot be read", name, value)
+		}
+	}
+	if _, _, _, alpha, _ := csscolor.Parse(p.Surfaces[len(p.Surfaces)-1].BorderCol); alpha < 0.45 || alpha > 0.55 {
+		t.Errorf("border alpha = %v, want 0.5", alpha)
 	}
 }
 

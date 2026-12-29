@@ -84,6 +84,10 @@ invariants:
       - test: internal/uiaudit.TestContactSheetBuilderAndTier2CriticVerifierSplit
       - test: internal/uiaudit.TestHTTPVisionEmbedderAndLateFusionDisagreementEscalate
       - test: internal/uiaudit.TestLiveBrowserTasteEngineCleanVsSlopAdvisoryOnly
+  - id: taste-colors-reach-go-as-rgb
+    rule: The taste script reports a text color, a surface background, a border color, the page text color and the primary color as rgb() or rgba(), painting any other form Chrome reports (lab(), lch(), color()) to a canvas pixel first, so csscolor.Parse reads every sample.
+    enforced_by:
+      - test: internal/uiaudit.TestTasteScriptReadsCSSColor4
   - id: audit-code-exits-one-on-a-blocking-finding
     rule: gofastr audit code exits 1 on any blocking finding, with no flag to ask for it, and 0 when every finding is advisory.
     enforced_by:

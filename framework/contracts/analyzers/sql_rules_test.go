@@ -165,8 +165,11 @@ func TestEraseCoverWiderColumns(t *testing.T) {
 		"\tdb.Exec(\"CREATE TABLE IF NOT EXISTS c (id TEXT PRIMARY KEY, data BLOB)\")\n"+
 		"\tdb.Exec(\"CREATE TABLE IF NOT EXISTS d (id TEXT PRIMARY KEY, content TEXT)\")\n"+
 		"\tdb.Exec(`CREATE TABLE IF NOT EXISTS e (id TEXT PRIMARY KEY, -- the key, as issued\n owner_id TEXT)`)\n"+
-		"\tdb.Exec(`CREATE TABLE IF NOT EXISTS f (id TEXT PRIMARY KEY, /* the key */ owner_id TEXT)`)\n}\n")
-	assertCount(t, ds, contracts.RuleEraseCover, 6)
+		"\tdb.Exec(`CREATE TABLE IF NOT EXISTS f (id TEXT PRIMARY KEY, /* the key */ owner_id TEXT)`)\n"+
+		"\tdb.Exec(`CREATE TABLE IF NOT EXISTS g (id TEXT PRIMARY KEY, \"note--1\" TEXT, owner_id TEXT)`)\n"+
+		"\tdb.Exec(`CREATE TABLE IF NOT EXISTS h (id TEXT PRIMARY KEY, \"user's\" TEXT, owner_id TEXT)`)\n"+
+		"\tdb.Exec(`CREATE TABLE IF NOT EXISTS i (id TEXT PRIMARY KEY, \"a\"\"b,--c\" TEXT, owner_id TEXT)`)\n}\n")
+	assertCount(t, ds, contracts.RuleEraseCover, 9)
 }
 
 func TestAlterAddColumnIsSeen(t *testing.T) {
@@ -304,6 +307,9 @@ func TestDialectDriftSwitchCasesAreCompared(t *testing.T) {
 	ds := fixture1(t, "switch.go", "package migrate\nimport \"database/sql\"\ntype Dialect int\nconst (DialectSQLite Dialect = iota; DialectPostgres)\n"+
 		"func prune(db *sql.DB, d Dialect, cutoff string) error {\n\tswitch d {\n\tcase DialectPostgres: _, err := db.Exec(`DELETE FROM occurrences WHERE schedule_id = $1 AND status = 'skipped' AND created_at < $2`, \"s\", cutoff); return err\n\tcase DialectSQLite: _, err := db.Exec(`DELETE FROM occurrences WHERE schedule_id = ? AND created_at < ?`, \"s\", cutoff); return err\n\t}\n\treturn nil\n}\n")
 	assertOne(t, ds, contracts.RuleDialectDrift, "status = 'skipped'")
+	quoted := fixture1(t, "sweep.go", "package schedule\nimport \"database/sql\"\n"+
+		"func prune(db *sql.DB, d Dialect) error {\n\tswitch d {\n\tcase DialectPostgres: _, err := db.Exec(`DELETE FROM occurrences WHERE created_at < $1 AND \"sold and shipped\" = $2`); return err\n\tcase DialectSQLite: _, err := db.Exec(`DELETE FROM occurrences WHERE created_at < ?`); return err\n\t}\n\treturn nil\n}\n")
+	assertOne(t, quoted, contracts.RuleDialectDrift, "sold and shipped")
 }
 
 func TestDialectDriftSwitchIsComparedOnlyWithItsOwnArms(t *testing.T) {
@@ -600,8 +606,13 @@ func TestSettleStampQuotedColumns(t *testing.T) {
 	if hs, _ := ssFixture(t, `UPDATE %s SET status='failed', "last_error"=$2, "updated_at"=now() WHERE id=$3`); len(hs) != 0 {
 		t.Fatalf("want quiet, got %v", hs)
 	}
-	if hs, _ := ssFixture(t, `UPDATE %s SET "status"='failed' WHERE id=$1`); len(hs) != 1 {
-		t.Fatalf("want 1 finding, got %v", hs)
+	for _, sql := range []string{
+		`UPDATE %s SET "status"='failed' WHERE id=$1`,
+		`UPDATE %s SET "from"=$1, status='failed' WHERE id=$2`,
+	} {
+		if hs, _ := ssFixture(t, sql); len(hs) != 1 {
+			t.Fatalf("want 1 finding for %s, got %v", sql, hs)
+		}
 	}
 }
 

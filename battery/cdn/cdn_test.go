@@ -82,6 +82,13 @@ func TestRefusedPurgeIsAnError(t *testing.T) {
 		{"rate limit", Cloudflare, 429, http.Header{"Retry-After": {"12"}}, `{"success":false,"errors":[{"code":10000,"message":"slow down"}]}`, "slow down (code 10000)", 12 * time.Second},
 		{"a 200 that is no success", Cloudflare, 200, nil, `{"success":false}`, "does not say success", 0},
 		{"a proxy's page", Cloudflare, 200, nil, "<h1>hello\r\nthere</h1>", "not JSON", 0},
+		{"an answer that echoes the token", Cloudflare, 403, nil, strings.Repeat("x", maxMessageLen-31) + " secret-token", " [redac", 0},
+		{"an error that echoes the token", Fastly, 400, nil, `{"msg":"no service for secret-token"}`, "no service for [redacted]", 0},
+		{"a proxy's page for Fastly", Fastly, 200, nil, "<h1>sign in</h1>", "not a JSON object", 0},
+		{"broken JSON", Fastly, 200, nil, `{"a":"1-2"`, "not a JSON object", 0},
+		{"a list", Fastly, 200, nil, `["a"]`, "not a JSON object", 0},
+		{"no purge at all", Fastly, 200, nil, `{}`, "names no purge of a", 0},
+		{"a purge of something else", Fastly, 200, nil, `{"b":"1-2","a":""}`, "names no purge of a", 0},
 		{"bad token", Fastly, 401, nil, `{"msg":"Provided credentials are missing or invalid"}`, "credentials are missing", 0},
 	}
 	for _, tc := range cases {
@@ -95,8 +102,8 @@ func TestRefusedPurgeIsAnError(t *testing.T) {
 			if refused.Status != tc.status || refused.RetryAfter() != tc.wait || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("status %d wait %v err %q", refused.Status, refused.RetryAfter(), err)
 			}
-			if strings.ContainsAny(err.Error(), "\r\n") || strings.Contains(err.Error(), "secret-token") {
-				t.Errorf("err = %q holds a line break or the token", err)
+			if strings.ContainsAny(err.Error(), "\r\n") || strings.Contains(err.Error(), "secret") {
+				t.Errorf("err = %q holds a line break or part of the token", err)
 			}
 		})
 	}
@@ -104,14 +111,38 @@ func TestRefusedPurgeIsAnError(t *testing.T) {
 
 func TestPurgeFollowsNoRedirect(t *testing.T) {
 	reached := false
-	elsewhere := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached = true
+		_, _ = io.WriteString(w, `{"a":"1-2"}`)
+	}))
 	defer elsewhere.Close()
 	base, _ := fakeAPI(t, 307, http.Header{"Location": {elsewhere.URL}}, "")
-	if err := Fastly("svc", "tok", WithBaseURL(base)).Purge(context.Background(), []string{"a"}); err == nil {
-		t.Error("a redirect passed for a purge")
+	for name, opts := range map[string][]Option{
+		"default":           nil,
+		"a client":          {WithHTTPClient(&http.Client{})},
+		"a client that may": {WithHTTPClient(&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return nil }})},
+		"nil":               {WithHTTPClient(nil)},
+	} {
+		if err := Fastly("svc", "tok", append(opts, WithBaseURL(base))...).Purge(context.Background(), []string{"a"}); err == nil {
+			t.Errorf("%s: a redirect passed for a purge", name)
+		}
+		if reached {
+			t.Fatalf("%s: the redirect was followed, with the Fastly-Key header on it", name)
+		}
 	}
-	if reached {
-		t.Error("the redirect was followed, with the Fastly-Key header on it")
+}
+
+func TestWithHTTPClientKeepsTheClientAsItWas(t *testing.T) {
+	mine := &http.Client{Transport: &http.Transport{}}
+	c := Cloudflare("z", "tok", WithHTTPClient(mine))
+	if c.client == mine || c.client.Transport != mine.Transport || c.client.Timeout != requestTimeout {
+		t.Errorf("purges go through %+v", c.client)
+	}
+	if mine.Timeout != 0 || mine.CheckRedirect != nil {
+		t.Errorf("the client handed in was changed: %+v", mine)
+	}
+	if got := Cloudflare("z", "tok", WithHTTPClient(&http.Client{Timeout: time.Second})).client.Timeout; got != time.Second {
+		t.Errorf("a client's own timeout became %v", got)
 	}
 }
 

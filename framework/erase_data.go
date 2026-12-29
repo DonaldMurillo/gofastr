@@ -15,6 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/framework/db"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/file"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
@@ -140,6 +141,9 @@ func (a *App) EraseUserData(ctx context.Context, userID string, opts ...EraseOpt
 	rep, werr := a.eraseWrite(ctx, dialect, user, cfg, plan, resolved, cfg.dryRun)
 	if werr == nil {
 		rep.Skipped = skipped
+	}
+	if !cfg.dryRun { // whatever failed: the rows, or a store a page reads, may be gone
+		werr = errors.Join(werr, a.pages.bustAll(db.WithoutTx(ctx)))
 	}
 	return rep, werr
 }
