@@ -340,7 +340,15 @@ func selectPackages(o options) ([]pkg, []string, error) {
 		fmt.Fprintf(o.stderr, "affected: %s changed; testing everything\n", trigger)
 		return keep(o, all, nil), nil, nil
 	}
+	affected, err := affectedBy(o, all, base, files, rows)
+	if err != nil {
+		fmt.Fprintf(o.stderr, "affected: primitives load failed (%v); testing everything\n", err)
+		return keep(o, all, nil), nil, nil
+	}
+	return keep(o, all, affected), files, nil
+}
 
+func affectedBy(o options, all []pkg, base string, files []string, rows map[string]bool) (map[string]bool, error) {
 	owners := ownerDirs(o.root, files, all)
 	affected := closure(all, owners, dirImportPaths(o.root, files, all))
 	maps.Copy(affected, holders(all, rows))
@@ -350,11 +358,7 @@ func selectPackages(o options) ([]pkg, []string, error) {
 			affected[p.ImportPath] = true
 		}
 	}
-	if err := addPrimitiveExtraTests(o.root, files, all, affected); err != nil {
-		fmt.Fprintf(o.stderr, "affected: primitives load failed (%v); testing everything\n", err)
-		return keep(o, all, nil), nil, nil
-	}
-	return keep(o, all, affected), files, nil
+	return affected, addPrimitiveExtraTests(o.root, files, all, affected)
 }
 
 func addPrimitiveExtraTests(root string, files []string, all []pkg, affected map[string]bool) error {

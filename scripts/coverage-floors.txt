@@ -10,7 +10,7 @@
 ./battery/auth/ 90.1
 ./battery/auth/authui/ 95.9
 ./battery/cache/ 96.4
-./battery/cdn/ 86.3
+./battery/cdn/ 91.4
 ./battery/consent/ 98.4
 ./battery/desktop/ 94.0
 ./battery/desktop/aivault/ 44.6

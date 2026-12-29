@@ -438,3 +438,38 @@ func TestEvaluateCodePredictionsMatchesDecisions(t *testing.T) {
 		t.Fatalf("reordered multi-decision should match both tags and exact decisions, got %+v", sum3)
 	}
 }
+
+func TestCodeEvalModeScoresAPredictionsFileAgainstItsPrompts(t *testing.T) {
+	dir := t.TempDir()
+	file := func(name, body string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	prompts := file("eval_prompts.jsonl", `{"id":"code_1","category":"private_route","expected":["RECIPE: slot=$ROUTE0 recipe=auth reason=private route fix=wrap with RequireAuth"]}`+
+		"\n\n"+`{"id":"code_2","category":"public_route","expected":["PASS: public marketing route"]}`+"\n")
+	preds := file("predictions.jsonl", `{"id":"code_1","prediction":"RECIPE: slot=$ROUTE0 recipe=auth reason=needs auth fix=add middleware"}`+"\n"+
+		`{"id":"not_in_the_prompts","prediction":"PASS: ok"}`+"\n")
+	out := outputtest.Stdout(t, func() { runCodeEvalMode(prompts, "", preds, 0) })
+	if want := "[CodePredictions] total=2 scored=1 missing=1 parsed_valid=1 (50.0%) tag_match=1 (50.0%) exact_match=1 (50.0%) avg_ms=0\n"; out != want {
+		t.Errorf("code eval printed %q, want %q", out, want)
+	}
+	if out := outputtest.Stdout(t, func() { printCodeEvalSummary("Empty", codeEvalSummary{}) }); !strings.Contains(out, "total=0 ") || strings.Contains(out, "NaN") {
+		t.Errorf("an empty summary printed %q", out)
+	}
+	if _, err := loadCodeEvalPrompts(filepath.Join(dir, "missing.jsonl")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a missing prompts file: err = %v", err)
+	}
+	if got, err := loadCodeEvalPrompts(file("bad.jsonl", `{"id":"code_1"}`+"\n{not json\n")); err == nil {
+		t.Errorf("a prompts file with a bad line loaded %d prompts and no error", len(got))
+	}
+	twice := `{"id":"code_1","prediction":"PASS: ok"}` + "\n" + `{"id":"code_1","prediction":"PASS: ok"}` + "\n"
+	for name, body := range map[string]string{"a repeated id": twice, "a bad line": "{not json\n"} {
+		if sum, err := evaluateCodePredictions([]codeEvalPrompt{{ID: "code_1"}}, strings.NewReader(body)); err == nil || sum != (codeEvalSummary{}) {
+			t.Errorf("%s: summary %+v, err %v; want an error and no summary", name, sum, err)
+		}
+	}
+}
