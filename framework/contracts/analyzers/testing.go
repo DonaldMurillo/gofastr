@@ -58,7 +58,7 @@ func semanticCoverage(p *contracts.Pass) []contracts.Diagnostic {
 		len(subs) == 0 && len(roles) == 0 && len(permissions) == 0 {
 		return nil
 	}
-	manifest, err := semcov.Read(semcov.DirFor(p.Root))
+	manifest, err := semcov.ReadFor(p.Root)
 	if err != nil {
 		return unreadManifest(err)
 	}
@@ -68,7 +68,9 @@ func semanticCoverage(p *contracts.Pass) []contracts.Diagnostic {
 func collectUncovered(p *contracts.Pass, cfg contracts.CoverageConfig, manifest *semcov.Manifest, table *RouteTable, entities []EntityInfo, hooks []HookDecl, subs []EventSub, roles []RoleGrant, permissions map[string]permUse) []contracts.Diagnostic {
 	var out []contracts.Diagnostic
 	if cfg.Routes {
-		out = append(out, uncovered(table.Routes, func(r Route) bool { return coveredRoute(manifest, r) }, func(r Route) contracts.Diagnostic {
+		out = append(out, uncovered(table.Routes, func(r Route) bool {
+			return recordCoverage(p, contracts.RuleRouteNotExercised, r.Method+" "+r.Pattern, coveredRoute(manifest, r))
+		}, func(r Route) contracts.Diagnostic {
 			return unexercised(p, contracts.RuleRouteNotExercised, r.File, r.Pos,
 				fmt.Sprintf("no recorded test request reached %s %s", r.Method, r.Pattern),
 				map[string]string{"method": r.Method, "pattern": r.Pattern})
@@ -79,7 +81,9 @@ func collectUncovered(p *contracts.Pass, cfg contracts.CoverageConfig, manifest 
 	}
 	if cfg.Permissions {
 		out = append(out, uncoveredPermissions(p, manifest, permissions)...)
-		out = append(out, uncovered(roles, func(r RoleGrant) bool { return manifest.CoveredRole(r.Role) }, func(r RoleGrant) contracts.Diagnostic {
+		out = append(out, uncovered(roles, func(r RoleGrant) bool {
+			return recordCoverage(p, contracts.RuleRoleNotExercised, r.Role, manifest.CoveredRole(r.Role))
+		}, func(r RoleGrant) contracts.Diagnostic {
 			return unexercised(p, contracts.RuleRoleNotExercised, r.File, r.Pos,
 				fmt.Sprintf("no recorded test request carried the %q role", r.Role),
 				map[string]string{"role": r.Role})
@@ -89,17 +93,23 @@ func collectUncovered(p *contracts.Pass, cfg contracts.CoverageConfig, manifest 
 }
 
 func uncoveredEntities(p *contracts.Pass, manifest *semcov.Manifest, entities []EntityInfo, hooks []HookDecl, subs []EventSub) []contracts.Diagnostic {
-	out := uncovered(entities, func(e EntityInfo) bool { return !e.Exposed() || manifest.CoveredEntity(e.Name) }, func(e EntityInfo) contracts.Diagnostic {
+	out := uncovered(entities, func(e EntityInfo) bool {
+		return !e.Exposed() || recordCoverage(p, contracts.RuleEntityNotExercised, e.Name, manifest.CoveredEntity(e.Name))
+	}, func(e EntityInfo) contracts.Diagnostic {
 		return unexercised(p, contracts.RuleEntityNotExercised, e.File, e.Pos,
 			fmt.Sprintf("no recorded test exercised any CRUD operation on entity %q", e.Name),
 			map[string]string{"entity": e.Name})
 	})
-	out = append(out, uncovered(hooks, func(h HookDecl) bool { return manifest.CoveredHook(h.Entity, h.Type) }, func(h HookDecl) contracts.Diagnostic {
+	out = append(out, uncovered(hooks, func(h HookDecl) bool {
+		return recordCoverage(p, contracts.RuleHookNotFired, h.Entity+" "+h.Type, manifest.CoveredHook(h.Entity, h.Type))
+	}, func(h HookDecl) contracts.Diagnostic {
 		return unexercised(p, contracts.RuleHookNotFired, h.File, h.Pos,
 			fmt.Sprintf("the %s hook on %q never ran during the recorded test run", h.Type, h.Entity),
 			map[string]string{"entity": h.Entity, "hook": h.Type})
 	})...)
-	return append(out, uncovered(subs, func(s EventSub) bool { return manifest.CoveredEvent(s.Type) }, func(s EventSub) contracts.Diagnostic {
+	return append(out, uncovered(subs, func(s EventSub) bool {
+		return recordCoverage(p, contracts.RuleEventNotEmitted, s.Type, manifest.CoveredEvent(s.Type))
+	}, func(s EventSub) contracts.Diagnostic {
 		return unexercised(p, contracts.RuleEventNotEmitted, s.File, s.Pos,
 			fmt.Sprintf("nothing published %q during the recorded test run, so this subscriber never ran", s.Type),
 			map[string]string{"event": s.Type})
@@ -131,6 +141,13 @@ func coveredRoute(m *semcov.Manifest, r Route) bool {
 	return m.CoveredRoute(r.Method, r.Pattern)
 }
 
+func recordCoverage(p *contracts.Pass, rule, target string, covered bool) bool {
+	if covered {
+		p.RecordCovered(rule, target)
+	}
+	return covered
+}
+
 func uncovered[T any](items []T, covered func(T) bool, finding func(T) contracts.Diagnostic) []contracts.Diagnostic {
 	var out []contracts.Diagnostic
 	for _, item := range items {
@@ -151,6 +168,7 @@ func uncoveredPermissions(p *contracts.Pass, manifest *semcov.Manifest, declared
 	var out []contracts.Diagnostic
 	for _, name := range sortedKeys(declared) {
 		if manifest.CoveredPermission(name) {
+			p.RecordCovered(contracts.RulePermissionNotExercised, name)
 			continue
 		}
 		site := declared[name]

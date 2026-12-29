@@ -75,6 +75,8 @@ type Config struct {
 
 	Coverage     CoverageConfig
 	Architecture ArchitectureConfig
+	// Deferrals are temporary obligations checked again by gofastr build.
+	Deferrals []Deferral
 
 	capSeverity  map[Capability]Severity
 	capExempt    map[Capability][]string
@@ -109,6 +111,12 @@ func LoadConfig(root, explicit string) (*Config, error) {
 	if !ok {
 		return DefaultConfig(), nil
 	}
+	return ConfigFromSettings(f)
+}
+
+// ConfigFromSettings checks a parsed document, including proposed edits
+// that have not yet been written to disk.
+func ConfigFromSettings(f settings.File) (*Config, error) {
 	cfg := DefaultConfig()
 	cfg.Path = f.Path
 	if err := cfg.applyContractsSection(f); err != nil {
@@ -117,6 +125,11 @@ func LoadConfig(root, explicit string) (*Config, error) {
 	if codeAuditSec := f.Section("code_audit"); codeAuditSec != nil {
 		if err := cfg.applyCodeAuditLanes(f.Path, codeAuditSec); err != nil {
 			return nil, err
+		}
+	}
+	for _, d := range cfg.Deferrals {
+		if rule, ok := LookupRule(d.RuleID); ok && !cfg.Enabled(rule) {
+			return nil, fmt.Errorf("%s:%d: cannot defer disabled rule %s", f.Path, d.Line, d.RuleID)
 		}
 	}
 	return cfg, nil
@@ -193,6 +206,10 @@ func (c *Config) applyNode(path string, root *coreyaml.Node) error {
 
 func (c *Config) applyRootKey(path, key string, node *coreyaml.Node) error {
 	switch key {
+	case "defer":
+		defs, err := parseDeferrals(path, node)
+		c.Deferrals = defs
+		return err
 	case "exempt", "exclude":
 		list, err := stringList(path, node)
 		c.Exempt = list

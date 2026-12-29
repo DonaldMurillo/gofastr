@@ -63,6 +63,7 @@ invariants:
       - test: core-ui/island.TestDefaultPresenceTimes
       - test: core-ui/live.TestLiveRecordsPerSyncAreBoundedAcrossEntities
       - test: core-ui/live.TestLiveRecordsTakeUpTo30KiB
+      - test: cmd/gofastr/internal/verifycmd.TestAppTestsRefreshEvidenceAndPropagateFailures
       - test: core/middleware.TestDefaultIdempotencyLimits
       - test: core/middleware.TestDefaultIdempotencyStoreHolds100000Entries
       - test: core/middleware.TestDefaultIdempotencyStoreKeeps1MiBFor24Hours

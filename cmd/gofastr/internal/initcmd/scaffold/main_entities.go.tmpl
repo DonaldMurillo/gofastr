@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 
@@ -29,6 +30,21 @@ func databaseURL() (string, error) {
 	return dsn, nil
 }
 
+func newAPI(db *sql.DB) *framework.App {
+	fwApp := framework.NewApp(
+		framework.WithConfig(framework.AppConfig{Name: "%[2]s"}),
+		framework.WithDB(db),
+		framework.WithMigrations(entities.RegisterMigrations),
+		framework.WithAPIPrefix("/api"),
+		// Review Exposure.MCP on each entity before opening /mcp to untrusted callers.
+		framework.WithMCP(),
+		framework.WithMCPTools(mcptools.Register),
+	)
+
+	entities.RegisterAll(fwApp)
+	return fwApp
+}
+
 func buildApp() (*framework.App, string, error) {
 	// Load the same .env files as NewApp before reading DATABASE_URL.
 	if err := dotenv.LoadAndApply(framework.DefaultDotEnvPaths()...); err != nil {
@@ -52,17 +68,7 @@ func buildApp() (*framework.App, string, error) {
 		return nil, "", err
 	}
 
-	fwApp := framework.NewApp(
-		framework.WithConfig(framework.AppConfig{Name: "%[2]s"}),
-		framework.WithDB(db),
-		framework.WithMigrations(entities.RegisterMigrations),
-		framework.WithAPIPrefix("/api"),
-		// Review Exposure.MCP on each entity before opening /mcp to untrusted callers.
-		framework.WithMCP(),
-		framework.WithMCPTools(mcptools.Register),
-	)
-
-	entities.RegisterAll(fwApp)
+	fwApp := newAPI(db)
 
 	// Outside gofastr dev, set JWT_SECRET and serve over HTTPS for Secure cookies.
 	authMgr := auth.New(auth.AuthConfig{
@@ -88,7 +94,14 @@ func buildApp() (*framework.App, string, error) {
 
 	fwApp.Router().Get(pingIslandPath, pingIslandHandler)
 	// static/ is served at the site root: static/logo.svg is /logo.svg.
-	fwApp.Mount(uihost.New(site, uihost.WithStaticDir("static")))
+	fwApp.Mount(uihost.New(site, uihost.WithStaticDir("static"),
+		uihost.WithDescription("Welcome to %[2]s."),
+		uihost.WithSitemap(uihost.SitemapConfig{
+			BaseURL:       getEnv("APP_BASE_URL", "http://localhost:8080"),
+			AutoCanonical: true, ExcludePaths: []string{"/login", "/register"},
+		}),
+		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/login", "/register", "/__gofastr/"}}),
+	))
 
 	addr, err := runtimeIsolation.Addr(getEnv("PORT", "localhost:8080"))
 	if err != nil {

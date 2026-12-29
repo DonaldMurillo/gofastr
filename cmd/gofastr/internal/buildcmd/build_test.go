@@ -3,6 +3,7 @@
 package buildcmd
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -13,9 +14,11 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/appgen"
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/wasmcmd"
 	"github.com/DonaldMurillo/gofastr/codegen"
+	"github.com/DonaldMurillo/gofastr/core/settings"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 	_ "github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
@@ -90,7 +93,7 @@ endpoints:
 	if _, err := os.Stat(appgen.AppEndpointsPath); !os.IsNotExist(err) {
 		t.Errorf("endpoints were generated before refusal: stat error = %v", err)
 	}
-	for _, want := range []string{"GOFASTR_CODEGEN_ALLOW_COMMANDS=1", "gofastr generate --config " + shellWord(configPath) + " and then gofastr build --no-generate", "report: ./tools/report-generator"} {
+	for _, want := range []string{"GOFASTR_CODEGEN_ALLOW_COMMANDS=1", "gofastr generate --config " + cli.ShellWord(configPath) + " and then gofastr build --no-generate", "report: ./tools/report-generator"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the refusal lacks %q:\n%s", want, out)
 		}
@@ -126,6 +129,8 @@ func TestBuildExtRefusalQuotesPath(t *testing.T) {
 // (GOFASTR1002, a `:id` route pattern).
 func writeContractFixture(t *testing.T) string {
 	t.Helper()
+	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
+	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "")
 	dir := t.TempDir()
 	files := map[string]string{
 		"go.mod": "module example.com/app\n\ngo 1.26\n",
@@ -171,6 +176,15 @@ func TestBuildContractsGateBlocksZeroSourceFiles(t *testing.T) {
 // only way out a user finds is --no-contracts, which turns everything off.
 func TestBuildContractsGateHonoursTheBaseline(t *testing.T) {
 	dir := writeContractFixture(t)
+	t.Chdir(dir)
+	target := filepath.Join(dir, "cmd", "server")
+	if err := os.MkdirAll(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	addFile(t, target, "main.go", "package main\nfunc main(){}")
+	if buildContractChecks(".", target, false) {
+		t.Error("nested package bypassed a project finding")
+	}
 
 	cfg, err := contracts.LoadConfig(dir, "")
 	if err != nil {
@@ -192,6 +206,9 @@ func TestBuildContractsGateHonoursTheBaseline(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if !buildContractChecks(".", target, false) {
+		t.Error("nested package ignored the project baseline")
+	}
 	if !buildContractsGate(dir) {
 		t.Error("the build gate ignored a recorded baseline; adopting one fixes verify and leaves build red")
 	}
@@ -901,5 +918,192 @@ func TestAWasmBuildChecksWhatItCompiles(t *testing.T) {
 	addFile(t, dir, "say_js.go", "package main\n\nimport \"fmt\"\n\nfunc init() { fmt.Printf(\"%d\", \"x\") }\n")
 	if code, output := runBuild(t, "--target=browser"); code != 1 || !strings.Contains(output, "say_js.go") || !strings.Contains(output, "go vet found issues") {
 		t.Errorf("a mistake only this build has: exit %d\n%s", code, output)
+	}
+}
+
+func TestBuildRequiresCurrentPublicPageAudit(t *testing.T) {
+	t.Setenv("GOFASTR_SEO_URL", "")
+	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
+	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "")
+	dir := clitest.WriteModule(t, map[string]string{
+		"main.go": `package main
+import "github.com/DonaldMurillo/gofastr/core-ui/app"
+func wire() { app.NewScreen("/pricing",nil) }`,
+	})
+	if buildContractsGate(dir) {
+		t.Fatal("screen app passed without an audit")
+	}
+	write := func(file, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pass, err := contracts.NewPass(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, ".gofastr"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	checks := map[string]bool{contracts.RuleSEOTitle: true, contracts.RuleSEODescription: true,
+		contracts.RuleSEOCanonical: true, contracts.RuleSEOSitemap: true, contracts.RuleSEORobots: false, contracts.RuleSEOIndexing: true}
+	lcp, cls, inp := 2500.0, 0.1, 200.0
+	vitals := &contracts.CoreWebVitals{LCPMillis: &lcp, CLS: &cls, INPMillis: &inp}
+	audit := contracts.SEOAudit{Version: contracts.SEOAuditVersion, Source: pass.SEOSource(), Pages: []contracts.SEOPage{{Path: "/pricing", Checks: checks, Vitals: vitals}}}
+	save := func() {
+		b, err := json.Marshal(audit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(contracts.SEOFile, string(b))
+	}
+	save()
+	if buildContractsGate(dir) {
+		t.Fatal("invalid robots.txt should block an ordinary build")
+	}
+	write("gofastr.settings.yml", `contracts:
+  defer:
+    - rule: seo/missing-robots
+      route: /pricing
+      reason: Crawler policy pending
+`)
+	cfg, err := contracts.LoadConfig(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkBlockedSEO(t, dir, cfg)
+	checks[contracts.RuleSEORobots] = true
+	save()
+	if !buildContractsGate(dir) {
+		t.Fatal("resolved page still blocked")
+	}
+	audit.Pages[0].LocalCanonical = true
+	save()
+	if buildContractsGate(dir) {
+		t.Fatal("loopback canonical should block production")
+	}
+	audit.Pages[0].LocalCanonical = false
+	inp = 208
+	save()
+	if buildContractsGate(dir) {
+		t.Fatal("over-budget public page passed production")
+	}
+	inp = 200
+	save()
+	write("other.go", "package main\n")
+	if buildContractsGate(dir) {
+		t.Fatal("app changed after audit")
+	}
+	delete(checks, contracts.RuleSEORobots)
+	audit.Source = "invalid"
+	save()
+	if checkBuildContracts(dir, cfg, true) {
+		t.Fatal("unverified entry bypassed the gate")
+	}
+}
+
+func TestBuildPackageChecksTargetSettings(t *testing.T) {
+	root := covT_tinyModule(t)
+	dir := filepath.Join(root, "cmd", "server")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	addFile(t, dir, "main.go", "package main\nfunc main(){}")
+	addFile(t, dir, settings.FileName, `contracts:
+  defer:
+    - rule: GOFASTR1101
+      route: GET /orders
+      reason: Pending orders test
+`)
+	for _, args := range [][]string{{"--pkg", "./cmd/server"}, {"--pkg", "buildtest/cmd/server", "--no-contracts"}} {
+		if code, out := runBuild(t, args...); code != 1 || !strings.Contains(out, "Pending orders test") {
+			t.Fatalf("build %v: %d %s", args, code, out)
+		}
+	}
+	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
+	addFile(t, root, "routes.go", `package main
+import "github.com/DonaldMurillo/gofastr/core/router"
+func wire(r *router.Router) { r.Get("/orders", nil) }
+`)
+	if err := os.MkdirAll(filepath.Join(root, ".gofastr"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	addFile(t, root, ".gofastr/semantic-coverage.json", `{"version":1,"routes":{"/orders":["GET"]}}`)
+	for _, skip := range []bool{false, true} {
+		if !buildContractChecks(root, dir, skip) {
+			t.Errorf("target deferral ignored project evidence, skip=%t", skip)
+		}
+	}
+}
+
+func TestBuildCommandBlocksDeferredWork(t *testing.T) {
+	dir := covT_tinyModule(t)
+	t.Setenv("GOFASTR_SEO_URL", "")
+	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", dir)
+	addFile(t, dir, settings.FileName, `contracts:
+  defer:
+    - rule: seo/missing-canonical
+      route: "/pricing"
+      reason: Domain pending
+`)
+	code, out := runBuild(t, "--no-contracts", "-o=server")
+	if code != 1 || !strings.Contains(out, "Domain pending") {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "server")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected binary: %v", err)
+	}
+}
+
+func TestBuildDeferredRequiresEvidence(t *testing.T) {
+	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
+	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "")
+	dir := clitest.WriteModule(t, map[string]string{
+		"main.go": `package main
+import "github.com/DonaldMurillo/gofastr/core/router"
+func wire(r *router.Router){ r.Handle("GET","/orders",nil) }
+`,
+		settings.FileName: `contracts:
+  rules:
+    GOFASTR1101: info
+  defer:
+    - rule: testing/route-not-exercised
+      route: "GET /orders"
+      reason: Need integration coverage
+`,
+		contracts.BaselineFileName: `{"schema":1,"counts":{"GOFASTR1101":{"main.go":1}}}`,
+	})
+	cfg, err := contracts.LoadConfig(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want bool) {
+		t.Helper()
+		for _, skip := range []bool{true, false} {
+			if got := checkBuildContracts(dir, cfg, skip); got != want {
+				t.Fatalf("skip=%v got %v want %v", skip, got, want)
+			}
+		}
+	}
+	check(false)
+	if err := os.MkdirAll(filepath.Join(dir, ".gofastr"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, method := range []string{"POST", "GET"} {
+		body := `{"version":1,"routes":{"/orders":["` + method + `"]}}`
+		if err := os.WriteFile(filepath.Join(dir, ".gofastr", "semantic-coverage.json"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		check(method == "GET")
+	}
+}
+
+func checkBlockedSEO(t *testing.T, dir string, cfg *contracts.Config) {
+	t.Helper()
+	for _, skip := range []bool{true, false} {
+		if checkBuildContracts(dir, cfg, skip) {
+			t.Fatal("deferring a production error unblocked the build")
+		}
 	}
 }

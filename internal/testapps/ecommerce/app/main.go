@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=fab02fcacd8c2e3f
+//gofastr:generated generator=app kind=scaffold version=dev sum=5138c006a1328a71
 
 package main
 
@@ -109,7 +109,7 @@ func buildApp() (*framework.App, string, error) {
 	}
 	fwApp.WithSeed(func(ctx context.Context) error { return seedDemoData(ctx, fwApp, db) })
 	// Add app styles in owned .style.css sheets with gofastr gen styles.
-	fwApp.Mount(uihost.New(site, uihost.WithCustomCSS(fontFaceCSS), uihost.WithDescription("ShopFront: manage categories, products, orders, order_items, and reviews."), uihost.WithAppIcons(fwimage.AppIcons(appIconPNG())), uihost.WithSitemap(uihost.SitemapConfig{BaseURL: appBaseURL()}), uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}), uihost.WithStrict()))
+	fwApp.Mount(uihost.New(site, uihost.WithCustomCSS(fontFaceCSS), uihost.WithDescription("ShopFront: manage categories, products, orders, order_items, and reviews."), uihost.WithAppIcons(fwimage.AppIcons(appIconPNG())), uihost.WithSitemap(uihost.SitemapConfig{BaseURL: appBaseURL(), AutoCanonical: true}), uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}), uihost.WithStrict()))
 	addr, err := runtimeIsolation.Addr(getEnv("PORT", "localhost:8080"))
 	if err != nil {
 		return nil, "", err

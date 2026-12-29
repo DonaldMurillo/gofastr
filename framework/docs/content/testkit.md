@@ -91,3 +91,27 @@ Because `core-ui/registry` is process-global, call `registry.IsolateForTest(t)` 
 - **Blank-importing a second driver for `NewIsolatedDB`:** `testkit` already registers `lib/pq` as `postgres`.
 - **Calling `t.Parallel()` alongside `registry.IsolateForTest(t)`:** silently swaps the global registry out from under sibling parallel tests.
 - **Opening extra `*sql.DB` pools to the carved DB without closing them before cleanup:** races with `DROP DATABASE`.
+
+## Verification from an app directory
+
+`gofastr verify` enables semantic coverage in Go tests, including tests
+serving `app.Router()` through `httptest`. Each full run collects fresh
+evidence and publishes it after the tests pass. When several apps
+share a module, `axetest.WithCoverageDir(dir)` sends a browser scan's
+coverage to the selected app. Verification sets this automatically.
+
+In a Go workspace, ordinary tests and dev servers keep sharing the
+workspace manifest. Full verification writes an app-specific snapshot
+to `.gofastr/verified-semantic-coverage.json` under the app directory.
+Checks prefer that snapshot once it exists, including when it contains
+no hits. Rerun `gofastr verify` to refresh it. An explicit coverage
+directory override still takes precedence.
+
+The barebones starter uses `r.SetServeHook(semcov.RecordRoute)` with the
+core router and calls `semcov.Flush()` after its requests. Framework apps
+record the evaluated permissions and roles automatically.
+
+Full verification replaces previous axe coverage even when no pages
+were scanned. Version 2 identifies pages by escaped path, so scanning
+`/a/b` cannot satisfy a deferral for `/a%2Fb`. Rerun verification to refresh
+older manifests.

@@ -2,6 +2,7 @@ package analyzers_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,8 +12,10 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/codegen"
+	"github.com/DonaldMurillo/gofastr/framework/axecov"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 	"github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
+	"github.com/DonaldMurillo/gofastr/framework/semcov"
 )
 
 // --- permission names (GOFASTR1305) ---
@@ -1033,4 +1036,232 @@ func TestSweepCoreReportingQueryMarkerIsHonoured(t *testing.T) {
 }
 func TestSweepCoreLegacyAnnotationStopsAtAFunction(t *testing.T) {
 	assertHas(t, fixture(t, map[string]string{"entities.go": sweepPostsEntity, "report.go": "package main\nimport \"database/sql\"\nfunc a() {\n\t// safe-sql: belongs to a\n}\nfunc f(db *sql.DB) { _, _ = db.Query(\"SELECT * FROM posts\") }\n"}), contracts.RuleRawSQLOverRepo)
+}
+
+func TestProductionDefaults(t *testing.T) {
+	for _, id := range []string{"GOFASTR1101", "GOFASTR1102", "GOFASTR1103", "GOFASTR1109", "GOFASTR1902"} {
+		rule, ok := contracts.LookupRule(id)
+		if !ok || contracts.DefaultConfig().SeverityFor(rule) != contracts.SeverityError {
+			t.Errorf("%s must fail at the default threshold", id)
+		}
+	}
+}
+
+func TestDeferralEvidenceIsExactAndRunScoped(t *testing.T) {
+	dir := t.TempDir()
+	write := func(file, data string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module example.com/app\n\ngo 1.26\n")
+	write("main.go", entitySource+`
+var check = framework.AccessControl{Read:"orders:read"}
+`)
+	write("gofastr.settings.yml", `contracts:
+  defer:
+    - rule: GOFASTR1103
+      entity: orders
+      reason: Waiting on fixtures
+    - rule: GOFASTR1102
+      permission: orders:read
+      reason: Waiting on auth tests
+    - rule: accessibility/missing-axe-coverage
+      route: /pricing
+      reason: Browser tests pending
+    - rule: seo/missing-description
+      route: /pricing
+      reason: Copy review
+`)
+	cfg, err := contracts.LoadConfig(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pass, err := contracts.NewPass(dir, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want ...string) *contracts.Report {
+		t.Helper()
+		return checkRequirements(t, pass, want)
+
+	}
+	check("unverified", "unverified", "unverified", "unverified")
+	if err := axecov.Record(dir, "/other", "light"); err != nil {
+		t.Fatal(err)
+	}
+	write(semcov.FileName, `{"version":1,"permissions":["orders:write"]}`)
+	r := check("open", "open", "open", "unverified")
+	if d := assertHas(t, r.Diagnostics, contracts.RuleEntityNotExercised); d.Evidence["entity"] != "posts" || d.Severity != contracts.SeverityError {
+		t.Fatalf("unrelated entity must still fail: %+v", d)
+	}
+	for _, d := range r.Diagnostics {
+		if d.RuleID == contracts.RulePermissionNotExercised || d.RuleID == contracts.RuleEntityNotExercised && d.Evidence["entity"] == "orders" {
+			t.Fatalf("unexpected ordinary finding %+v", d)
+		}
+	}
+	write(semcov.FileName, `{"version":1,"permissions":["orders:read"],"entities":{"orders":["create"]}}`)
+	if err := axecov.Record(dir, "/pricing", "light"); err != nil {
+		t.Fatal(err)
+	}
+	r = check("resolved", "resolved", "resolved", "unverified")
+	if r.PendingDeferrals() != 1 {
+		t.Fatal("Missing SEO audit must remain pending")
+	}
+	checkDeferredSARIF(t, r)
+	cfg.Coverage.Entities = false
+	check("unverified", "resolved", "resolved", "unverified")
+	if err := os.Remove(filepath.Join(dir, semcov.FileName)); err != nil {
+		t.Fatal(err)
+	}
+	check("unverified", "unverified", "resolved", "unverified")
+}
+
+func TestPermissionOnlyPackageRequiresCoverage(t *testing.T) {
+	ds := testingRun(t, contracts.DefaultConfig(), map[string]string{
+		"main.go":       "package main\nimport \"github.com/DonaldMurillo/gofastr/framework/access\"\nfunc check() { access.Can(nil,\"orders:read\") }\n",
+		semcov.FileName: `{"version":1}`,
+	})
+	assertHas(t, ds, contracts.RulePermissionNotExercised)
+}
+
+func TestNativeDesktopEntryPoint(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, src string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("window.go", `package main
+import desktop "github.com/DonaldMurillo/gofastr/battery/desktop/native"
+func openWindow(){ desktop.New() }
+func start(){ openWindow() }`)
+	for entry, want := range map[string]bool{"start()": false, "": true} {
+		write("main.go", `package main
+import "github.com/DonaldMurillo/gofastr/framework/uihost"
+func main(){ uihost.New(nil); `+entry+` }`)
+		p, err := contracts.NewPass(dir, contracts.DefaultConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := analyzers.HasScreens(p); got != want {
+			t.Errorf("main entry %q, HasScreens=%v", entry, got)
+		}
+	}
+}
+
+func TestVitalsThresholdsAndExactDeferral(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := contracts.DefaultConfig()
+	cfg.Deferrals = []contracts.Deferral{{RuleID: contracts.RuleSEOLCP, Selector: "route", Target: "/plans", Reason: "New hero image pending"}}
+	p, err := contracts.NewPass(dir, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, ".gofastr"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	page := func(path string, lcp, cls, inp float64) contracts.SEOPage {
+		return contracts.SEOPage{Path: path, Checks: map[string]bool{
+			contracts.RuleSEOTitle: true, contracts.RuleSEODescription: true, contracts.RuleSEOCanonical: true,
+			contracts.RuleSEOIndexing: true, contracts.RuleSEOSitemap: true, contracts.RuleSEORobots: true,
+		}, Vitals: &contracts.CoreWebVitals{LCPMillis: &lcp, CLS: &cls, INPMillis: &inp}}
+	}
+	run := func(version int, pages ...contracts.SEOPage) *contracts.Report {
+		t.Helper()
+		return runVitals(t, dir, p, version, pages)
+
+	}
+	const version = contracts.SEOAuditVersion
+	good := page("/plans", 2500, 0.1, 200)
+	if r := run(version, good); !r.Passed() || r.PendingDeferrals() != 0 || len(r.Deferred) != 1 {
+		t.Fatalf("at threshold: %+v", r)
+	}
+	slow := page("/plans", 2500.01, 0, 0)
+	if r := run(version, slow); !r.Passed() || r.PendingDeferrals() != 1 || r.Deferred[0].Status != "open" {
+		t.Fatalf("deferred page: %+v", r)
+	}
+	r := run(version, slow, page("/other", 2501, 0.10001, 201))
+	if r.Passed() || r.Counts.Errors != 3 {
+		t.Fatalf("unrelated page escaped: %+v", r)
+	}
+	checkVitalEvidence(t, r)
+	good.Vitals = nil
+	if r := run(version, good); r.Passed() || r.PendingDeferrals() != 1 || r.Counts.Errors != 2 {
+		t.Fatalf("missing measurements passed: %+v", r)
+	}
+	p.RequireSEO = true
+	checkOutdatedAudit(t, run, good)
+}
+
+func checkOutdatedAudit(t *testing.T, run func(int, ...contracts.SEOPage) *contracts.Report, page contracts.SEOPage) {
+	t.Helper()
+	for _, old := range []int{1, 2} {
+		if r := run(old, page); r.Passed() || r.PendingDeferrals() != 1 || len(r.Errors) == 0 {
+			t.Fatalf("v%d evidence passed: %+v", old, r)
+		}
+	}
+}
+
+func checkDeferredSARIF(t *testing.T, r *contracts.Report) {
+	t.Helper()
+	data, err := contracts.FormatSARIF(r, "test")
+	var doc struct {
+		Runs []struct {
+			Properties struct {
+				Deferred []contracts.DeferredRequirement
+			}
+		}
+	}
+	if err != nil || json.Unmarshal(data, &doc) != nil || len(doc.Runs) != 1 || len(doc.Runs[0].Properties.Deferred) != 4 {
+		t.Fatalf("missing SARIF checklist: %v %s", err, data)
+	}
+}
+
+func checkRequirements(t *testing.T, pass *contracts.Pass, want []string) *contracts.Report {
+	t.Helper()
+	r, err := contracts.Run(pass, contracts.RunOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Errors) != 0 || len(r.Deferred) != len(want) {
+		t.Fatalf("errors %v, deferred %+v", r.Errors, r.Deferred)
+	}
+	for i, status := range want {
+		if r.Deferred[i].Status != status {
+			t.Fatalf("want %s for %+v", status, r.Deferred[i])
+		}
+	}
+	return r
+}
+
+func runVitals(t *testing.T, dir string, p *contracts.Pass, version int, pages []contracts.SEOPage) *contracts.Report {
+	t.Helper()
+	data, err := json.Marshal(contracts.SEOAudit{Version: version, Source: p.SEOSource(), Pages: pages})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, contracts.SEOFile), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := contracts.Run(p, contracts.RunOptions{Analyzers: []string{"seo"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func checkVitalEvidence(t *testing.T, r *contracts.Report) {
+	t.Helper()
+	for _, id := range []string{contracts.RuleSEOLCP, contracts.RuleSEOCLS, contracts.RuleSEOINP} {
+		d := assertHas(t, r.Diagnostics, id)
+		if d.Evidence["route"] != "/other" || d.Evidence["limit"] == "" || d.Evidence["value"] == "" || d.Severity != contracts.SeverityError {
+			t.Fatalf("bad evidence: %+v", d)
+		}
+	}
 }

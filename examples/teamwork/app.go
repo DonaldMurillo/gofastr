@@ -65,6 +65,7 @@ func build(cfg config) (*framework.App, error) {
 	site := uiapp.NewApp(appName).WithTheme(uitheme.Default())
 	registerScreens(site)
 	host := uihost.New(site,
+		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/"}}),
 		uihost.WithDescription("Teamwork: projects, issues and boards scoped to the teams you belong to."),
 	)
 	app.Mount(host)

@@ -57,7 +57,7 @@ func TestHomeKeepsCopyAndLinks(t *testing.T) {
 		"Progressive hydration", "runtime tree shaking", "Shared layouts", "delta navigation", measuredRuntimeGz(),
 		"A shared layout keeps surrounding controls mounted while navigation swaps only the screen inside tree.Primary().",
 		"NewLayout", "layout.go", "watch the counter keep its value",
-		"Working with agents", "gofastr dev", "gofastr verify", `href="/philosophy/llm.md"`,
+		"Working with agents", "gofastr dev", "gofastr verify", "Core Web Vitals", "gofastr.settings.yml", `href="/docs/contracts"`, `href="/philosophy/llm.md"`,
 		`href="/tour/counter/#tour-navigation"`, "Try the shared layout demo →", "Read layouts guide →", `src="/flight.svg"`,
 		"core", "framework", "full-stack", "go install github.com/DonaldMurillo/gofastr/cmd/gofastr@")
 	mustNotContain(t, "/", out, "Meridian", "meridian.local", "Built with GoFastr.", "Numbers you can check.", `href="/docs/states"`, "fui-counter")

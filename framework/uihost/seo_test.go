@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"fmt"
+	xhtml "golang.org/x/net/html"
 	stdhtml "html"
 	"log/slog"
 	"maps"
@@ -30,7 +31,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework/axecov"
-	xhtml "golang.org/x/net/html"
 )
 
 type plainComp struct{}
@@ -1762,5 +1762,87 @@ func TestExtractChromeHrefs(t *testing.T) {
 		`<svg xlink:href="/d"></svg><a href="/a">dup</a><a href="">empty</a></div>`)
 	if want := []string{"/a", "/b"}; !slices.Equal(got, want) {
 		t.Fatalf("extractChromeHrefs = %v, want %v", got, want)
+	}
+}
+
+func TestAuditPagesAnonymousDevInventory(t *testing.T) {
+	t.Setenv("GOFASTR_DEV", "1")
+	t.Setenv("GOFASTR_ENV", "development")
+	a := app.NewApp("x")
+	a.Register("/unlinked", &plainComp{}, nil)
+	a.Register("/p/:slug", &staticPathsComp{fn: func(context.Context) []map[string]string {
+		return []map[string]string{{"slug": "alpha"}, {"slug": "beta"}}
+	}}, nil)
+	a.RegisterScreen(app.NewScreen("/private", &plainComp{}).WithPolicy(app.PolicyFunc(func(context.Context) app.Decision { return decide.Block(403) })), nil)
+	ds := New(a)
+	request := func(addr string, forwarded ...string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "/__gofastr/audit/pages", nil)
+		for _, key := range forwarded {
+			r.Header.Set(key, "192.0.2.5")
+		}
+		r.RemoteAddr = addr
+		w := httptest.NewRecorder()
+		ds.ServeHTTP(w, r)
+		return w
+	}
+	w := request("127.0.0.1:5555")
+	if w.Code != 200 || strings.Contains(w.Body.String(), "/private") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	for _, p := range []string{"/unlinked", "/p/alpha", "/p/beta"} {
+		if !strings.Contains(w.Body.String(), p) {
+			t.Errorf("missing %s in %s", p, w.Body.String())
+		}
+	}
+	for _, key := range []string{"Forwarded", "X-Forwarded-For", "X-Real-IP"} {
+		if request("127.0.0.1:5555", key).Code != 404 {
+			t.Errorf("accepted proxy with %s", key)
+		}
+	}
+	if request("192.0.2.2:8888").Code != 404 {
+		t.Error("non-local access to dev inventory")
+	}
+	t.Setenv("GOFASTR_ENV", "production")
+	if request("127.0.0.1:5555").Code != 404 {
+		t.Error("production access to dev inventory")
+	}
+}
+
+func TestSitemapAutoCanonical(t *testing.T) {
+	a := app.NewApp("docs")
+	a.Register("/", &plainComp{}, nil)
+	a.Register("/help/{slug}", &staticPathsComp{fn: func(context.Context) []map[string]string {
+		return []map[string]string{{"slug": "alpha"}, {"slug": "beta"}}
+	}}, nil)
+	a.Register("/about", &struct {
+		plainComp
+		seoCanon
+	}{seoCanon: "https://example.com/canonical-path"}, nil)
+	a.Register("/login", &plainComp{}, nil)
+	for _, base := range []string{"https://example.com", "https://example.com/docs/"} {
+		mounted := New(a, WithSitemap(SitemapConfig{BaseURL: base, AutoCanonical: true}))
+		head := mounted.screenHeadHTML(WithStaticBasePath(context.Background(), "/docs"), "/help/alpha", nil)
+		if !strings.Contains(head, `href="https://example.com/docs/help/alpha"`) {
+			t.Errorf("static mount %s: %s", base, head)
+		}
+	}
+	locales := i18n.PathLocales{Default: "en", Prefixed: []string{"es"}}
+	translated := New(a, WithSitemap(SitemapConfig{BaseURL: "https://example.com", AutoCanonical: true}))
+	translated.SetPathLocales(locales)
+	ctx := i18n.WithPathLocale(WithStaticBasePath(context.Background(), "/docs"), locales, "es")
+	if head := translated.screenHeadHTML(ctx, "/help/alpha", nil); !strings.Contains(head, `rel="canonical" href="https://example.com/docs/es/help/alpha"`) {
+		t.Errorf("locale canonical: %s", head)
+	}
+	host := New(a, WithSitemap(SitemapConfig{BaseURL: "https://example.com/docs/", AutoCanonical: true, ExcludePaths: []string{"/login"}}))
+	for path, want := range map[string]string{"/": "https://example.com/docs/", "/help/alpha": "https://example.com/docs/help/alpha", "/about": "https://example.com/canonical-path", "/login": ""} {
+		head := host.screenHeadHTML(context.Background(), path, nil)
+		link := `rel="canonical"`
+		if want == "" {
+			if strings.Contains(head, link) {
+				t.Errorf("excluded %s: %s", path, head)
+			}
+		} else if strings.Count(head, link) != 1 || !strings.Contains(head, `href="`+want+`"`) {
+			t.Errorf("%s: %s, want %s", path, head, want)
+		}
 	}
 }

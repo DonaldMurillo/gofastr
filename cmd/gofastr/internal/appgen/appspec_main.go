@@ -337,7 +337,7 @@ func writeAppSpecMainMount(sb *strings.Builder, bp appspec.AppSpec, p appSpecMai
 		sitemapExclude = fmt.Sprintf(", ExcludePaths: []string{%q}", adminPath)
 		robotsDisallow += fmt.Sprintf(", %q", adminPath)
 	}
-	extraUIOpts += fmt.Sprintf(", uihost.WithSitemap(uihost.SitemapConfig{BaseURL: appBaseURL()%s})", sitemapExclude)
+	extraUIOpts += fmt.Sprintf(", uihost.WithSitemap(uihost.SitemapConfig{BaseURL: appBaseURL(), AutoCanonical: true%s})", sitemapExclude)
 	extraUIOpts += fmt.Sprintf(", uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{%s}})", robotsDisallow)
 	if bp.App.PWA.Enabled {
 		extraUIOpts += ", " + appSpecPWAOptionLiteral(bp)

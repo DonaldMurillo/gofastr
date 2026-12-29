@@ -129,3 +129,7 @@ Run these against an app that calls the helpers, with synthetic data.
 - The lab binds `127.0.0.1`, refuses non-loopback `Host` headers and has no OAuth. Do not deploy it. A public integration needs its own authentication; OAuth for `/mcp` is #832.
 - The stack is #1030 to #1032 and #1036 to #1039, each based on the one before. Merge it in order.
 - Fill in the host results table before closing #1029.
+
+## Verification
+
+From the repository root, run `gofastr verify examples/extension-lab` to run tests and contract checks. This example has no public website.
