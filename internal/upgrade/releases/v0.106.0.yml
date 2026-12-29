@@ -1,6 +1,0 @@
-version: v0.106.0
-notes:
-  - change: "Full app verification runs tests and checks public pages in Chrome. Production builds require current browser evidence for screen apps. Missing semantic coverage and unguarded writes now fail by default."
-    breaking: true
-    nodetect: "The affected coverage, browser state and build steps depend on the app and CI environment."
-    guidance: "Install Chrome in CI and run gofastr verify in the trusted application directory before gofastr build. Set GOFASTR_SEO_URL to use a running server. Review missing route, permission, entity and role coverage and guard mutating routes. Use contracts.defer for a specific pending test or SEO decision and resolve it before building."

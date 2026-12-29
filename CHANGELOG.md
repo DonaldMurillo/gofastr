@@ -25,15 +25,6 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
-### Added
-
-- **Comment limits for the languages other than Go.** A registry rule can
-  now cap comment lines in TypeScript, JavaScript, Python and Rust with
-  `max_source_comment_lines` and `max_source_test_comment_lines`. On a
-  primitive they count the files it owns, on a north star the files below
-  `owned_source`. Tool directives and generated files do not count. See
-  [Building with agents](framework/docs/content/building-with-agents.md).
-
 ### Changed
 
 - **BREAKING** [Verification](framework/docs/content/contracts.md) now runs
@@ -42,6 +33,17 @@ few lines, and link the PR or the docs page for the rest.
   and entity coverage in a manifest and unguarded mutations fail by default.
   Run `gofastr verify` before building a screen app. Production builds
   block unresolved entries in `contracts.defer` even with `--no-contracts`.
+
+## [0.106.0] - 2026-12-28
+
+### Added
+
+- **Comment limits for the languages other than Go.** A registry rule can
+  now cap comment lines in TypeScript, JavaScript, Python and Rust with
+  `max_source_comment_lines` and `max_source_test_comment_lines`. On a
+  primitive they count the files it owns, on a north star the files below
+  `owned_source`. Tool directives and generated files do not count. See
+  [Building with agents](framework/docs/content/building-with-agents.md).
 
 ## [0.105.0] - 2026-12-28
 
