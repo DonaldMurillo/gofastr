@@ -58,10 +58,11 @@ invariants:
       - test: framework/uihost.TestOnlyAPageForEveryoneReachesTheCDN
       - test: battery/cdn.TestE2E_SharedPagesWorkFromTheEdge
   - id: purge-until-it-lands
-    rule: A purge is repeated until the CDN takes it and is then sent once more, for a page that was on its way; while purges fail a page leaves with an s-maxage of at most a minute; and every page is purged when the app starts and when it stops.
+    rule: A purge is repeated until the CDN takes it and is then sent once more, for a page that was on its way; a write never puts off a purge that already waits; while purges fail a page leaves with an s-maxage of at most a minute; and every page is purged when the app starts and when it stops.
     enforced_by:
       - test: framework/uihost.TestPageCDNPurgesTwiceAndRetries
       - test: framework/uihost.TestPageCDNPurgeThatPanicsIsTriedAgain
+      - test: framework/uihost.TestPurgerDoesNotWaitForQuiet
       - test: framework/uihost.TestPageCDNPurgesEverythingAtStartAndStop
   - id: visitor-endpoint-is-same-origin
     rule: GET /__gofastr/visitor answers no-store, and answers 403 with no cookie to another origin and to an embed.

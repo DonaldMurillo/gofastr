@@ -1852,6 +1852,36 @@ func TestPurgerCollapsesAFlood(t *testing.T) {
 	}
 }
 
+// A page written to more often than purges are gathered would otherwise never be purged.
+func TestPurgerDoesNotWaitForQuiet(t *testing.T) {
+	p := newCDNPurger(&fakeCDN{})
+	p.running = true // drive it by hand
+	for _, write := range []struct {
+		tag   string
+		purge func()
+	}{
+		{"posts:1", func() { p.purge([]string{"posts:1"}, false) }},
+		{tagEveryPage, func() { p.purge(nil, true) }},
+	} {
+		write.purge()
+		first := p.held[write.tag].at
+		time.Sleep(2 * time.Millisecond)
+		write.purge()
+		if got := p.held[write.tag].at; !got.Equal(first) {
+			t.Errorf("%s: a second write moved the purge by %v", write.tag, got.Sub(first))
+		}
+		batch, _ := p.due(first)
+		time.Sleep(2 * time.Millisecond)
+		write.purge() // while the first purge is on its way
+		if err := p.send(context.Background(), batch); err != nil {
+			t.Fatal(err)
+		}
+		if h := p.held[write.tag]; !h.first || !h.at.After(first) {
+			t.Errorf("%s: a write during a purge is held as %+v, want a purge of its own", write.tag, h)
+		}
+	}
+}
+
 func TestEdgeTagsFitEveryCDN(t *testing.T) {
 	cdn := &fakeCDN{}
 	got := edgeTags(cdn, []string{"posts:1", "posts:ü, x", "posts:" + strings.Repeat("9", 200)})

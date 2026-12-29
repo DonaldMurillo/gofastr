@@ -151,6 +151,15 @@ func edgeTag(tag string) string {
 type heldPurge struct {
 	at    time.Time
 	first bool // the purge after this one is still to come
+	sent  bool // a purge took this change; the next one needs a purge of its own
+}
+
+// changed is h after one more change: it joins the purge that waits, or a purge at at.
+func (h heldPurge) changed(at time.Time) heldPurge {
+	if h.first && !h.sent {
+		at = h.at
+	}
+	return heldPurge{at: at, first: true}
 }
 
 // cdnPurger sends purges from one goroutine: gathered into batches, retried until they succeed, and
@@ -194,12 +203,13 @@ func (p *cdnPurger) purge(tags []string, all bool) {
 		return
 	}
 	if all || len(p.held)+len(tags) > maxPurgeHeld {
-		p.held = map[string]heldPurge{tagEveryPage: {at: at, first: true}}
+		p.held = map[string]heldPurge{tagEveryPage: p.held[tagEveryPage].changed(at)}
 	} else {
 		for _, t := range tags {
-			p.held[edgeTag(t)] = heldPurge{at: at, first: true}
+			t = edgeTag(t)
+			p.held[t] = p.held[t].changed(at)
 		}
-		p.held[tagManyTags] = heldPurge{at: at, first: true}
+		p.held[tagManyTags] = p.held[tagManyTags].changed(at)
 	}
 	if !p.running {
 		p.running = true
@@ -223,7 +233,8 @@ func (p *cdnPurger) due(now time.Time) (batch map[string]heldPurge, wait time.Du
 		case h.at.After(now):
 			wait = min(wait, h.at.Sub(now))
 		case len(batch) < MaxPurgeTags:
-			batch[t] = h
+			h.sent = true
+			p.held[t], batch[t] = h, h
 		}
 	}
 	return batch, wait
