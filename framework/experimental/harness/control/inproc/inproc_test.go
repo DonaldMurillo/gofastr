@@ -80,3 +80,17 @@ func TestClosedClientRefusesSendAndEndsSubscribe(t *testing.T) {
 		t.Fatal("Subscribe channel stayed open after Close")
 	}
 }
+
+func TestQueuedDeliversWhatArrivedBeforeItsSourceClosed(t *testing.T) {
+	in := make(chan control.EventEnvelope, 2)
+	in <- control.EventEnvelope{ID: 1}
+	in <- control.EventEnvelope{ID: 2}
+	close(in)
+	var got []uint64
+	for env := range queued(context.Background(), in) {
+		got = append(got, env.ID)
+	}
+	if len(got) != 2 || got[0] != 1 || got[1] != 2 {
+		t.Fatalf("delivered %v, want [1 2]", got)
+	}
+}
