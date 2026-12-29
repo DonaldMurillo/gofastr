@@ -100,11 +100,11 @@ func (ds *UIHost) sharedScreen(r *http.Request, path string) (*app.Screen, bool)
 	return scr, true
 }
 
-// pageCtx is the context a page of path renders under: the request's own, or for a shared screen
-// one that knows no visitor.
-func (ds *UIHost) pageCtx(r *http.Request, path string) context.Context {
-	scr, ok := ds.sharedScreen(r, path)
-	if !ok {
+// pageCtx is the context a part or another form of path's page renders under: one that knows no
+// visitor when the page itself is shared, else the request's own.
+func (ds *UIHost) pageCtx(w http.ResponseWriter, r *http.Request, path string) context.Context {
+	scr, e := ds.sharedCopy(w.Header(), r, path)
+	if e == nil {
 		return ds.requestCtx(r.Context(), r)
 	}
 	middleware.NoteRoute(r.Context(), scr.Path)
@@ -171,29 +171,34 @@ func (ds *UIHost) sharedKey(r *http.Request, scr *app.Screen) string {
 // serveShared answers r with the kept copy of a shared screen, rendering it when there is none. It
 // reports false, having written nothing, when the page has to be rendered for this visitor.
 func (ds *UIHost) serveShared(w http.ResponseWriter, r *http.Request, path string) bool {
-	scr, ok := ds.sharedScreen(r, path)
-	if !ok || r.Method != http.MethodGet && r.Method != http.MethodHead || opensWidget(r) {
-		return false
-	}
-	e := ds.sharedCopy(w.Header(), r, scr, path)
-	return e != nil && e.why == "" && ds.writeShared(w, r, scr, e)
+	scr, e := ds.sharedCopy(w.Header(), r, path)
+	return e != nil && ds.writeShared(w, r, scr, e)
 }
 
-// sharedCopy returns the kept copy of scr's page, or renders one. A render that a change overtook is
-// answered to nobody: it is done again, and after sharedTries nil sends each visitor a page of their
-// own.
-func (ds *UIHost) sharedCopy(outer http.Header, r *http.Request, scr *app.Screen, path string) *sharedEntry {
+// sharedCopy returns the shared screen r's page shows and the copy of it everyone gets, or nil when
+// the page is made for each visitor. A page, its parts and its markdown all ask it, so they agree. A
+// render that a change overtook is answered to nobody: it is done again, and given
+// up after sharedTries.
+func (ds *UIHost) sharedCopy(outer http.Header, r *http.Request, path string) (*app.Screen, *sharedEntry) {
+	scr, ok := ds.sharedScreen(r, path)
+	if !ok || r.Method != http.MethodGet && r.Method != http.MethodHead || opensWidget(r) {
+		return nil, nil
+	}
 	key := ds.sharedKey(r, scr)
 	for range sharedTries {
-		if e := ds.shared.store.get(key, time.Now()); e != nil {
-			return e
+		e, overtaken := ds.shared.store.get(key, time.Now()), false
+		if e == nil {
+			e, overtaken = ds.shared.store.build(key, func() *sharedEntry { return ds.renderShared(outer, r, scr, path, key) })
 		}
-		e, overtaken := ds.shared.store.build(key, func() *sharedEntry { return ds.renderShared(outer, r, scr, path, key) })
-		if !overtaken {
-			return e
+		switch {
+		case overtaken:
+			continue
+		case e == nil || e.why != "":
+			return nil, nil
 		}
+		return scr, e
 	}
-	return nil
+	return nil, nil
 }
 
 // opensWidget reports whether r's query opens a deep-linked widget, which its page inlines.
