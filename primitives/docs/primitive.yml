@@ -9,6 +9,11 @@ docs:
   - framework/docs/content/cli.md
 on_change:
   - After adding, removing, or editing any markdown file in framework/docs/content/, run go generate ./framework/docs to repack content.tar.gz.
+obligations:
+  - kind: run_gen
+    command: go generate ./framework/docs
+    verified_by: framework/docs.TestContentArchiveMatchesDisk
+    why: Embedded docs archive content.tar.gz must stay current with framework/docs/content/*.md.
 invariants:
   - id: list-is-sorted-by-name
     rule: List returns every embedded topic sorted by Name.

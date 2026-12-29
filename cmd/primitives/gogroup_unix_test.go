@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -127,9 +128,20 @@ func waitForPid(file string) int {
 
 func gone(pid int) bool {
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+		if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) || isZombie(pid) {
 			return true
 		}
+	}
+	return false
+}
+
+func isZombie(pid int) bool {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return false
+	}
+	if _, after, ok := strings.Cut(string(data), ") "); ok && strings.HasPrefix(after, "Z") {
+		return true
 	}
 	return false
 }
@@ -161,5 +173,36 @@ func TestARelativeTempDirThroughASymlinkIsUsedAndCleaned(t *testing.T) {
 	}
 	if len(left) != 0 {
 		t.Errorf("left behind: %v", left)
+	}
+}
+
+func TestCutOffExtraTestCommandWarnsAndKillsDescendants(t *testing.T) {
+	root := t.TempDir()
+	pidFile := filepath.Join(root, "child.pid")
+	script := "#!/bin/sh\nsleep 60 &\nprintf '%s' \"$!\" > \"$1.new\"\nmv \"$1.new\" \"$1\"\nwait\n"
+	if err := os.WriteFile(filepath.Join(root, "spawn.sh"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	found := make(chan int, 1)
+	go func() {
+		defer cancel()
+		found <- waitForPid(pidFile)
+	}()
+	problems, warn := runStopExtraCommands(ctx, root, []string{"sh spawn.sh child.pid"}, nil)
+	if len(problems) != 0 {
+		t.Fatalf("cut-off extra_tests command should warn, not block: problems=%v", problems)
+	}
+	if !strings.Contains(warn, "did not finish") {
+		t.Fatalf("expected timeout warning, got %q", warn)
+	}
+	pid := <-found
+	if pid == 0 {
+		t.Fatal("descendant process never started")
+	}
+	if !gone(pid) {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		t.Errorf("descendant process (pid %d) outlived cut-off extra_tests command", pid)
 	}
 }

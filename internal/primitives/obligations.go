@@ -83,6 +83,9 @@ func (l *linter) lintObligations(p *Primitive) {
 
 func (l *linter) lintExtraTestsOblig(ob Obligation) {
 	if ob.Command != "" {
+		if _, err := parseSafeToolCommand(ob.Command); err != nil {
+			l.errf(ob.Line, "extra_tests command: %v", err)
+		}
 		for _, ref := range ob.Targets {
 			files, err := l.expand(ref.Value)
 			if err != nil {
@@ -184,7 +187,9 @@ func (c *Registry) ExtraTestPackages(changed []string) []string {
 	return slices.Sorted(maps.Keys(dirs))
 }
 
-func (c *Registry) extraTestCommands(changed []string) []string {
+// ExtraTestCommands returns sorted command-based extra_tests obligations
+// triggered by non-test changes in their owning primitives.
+func (c *Registry) ExtraTestCommands(changed []string) []string {
 	cmds := map[string]bool{}
 	for _, p := range c.changedCodePrimitives(changed) {
 		for _, ob := range p.Obligations {
@@ -194,6 +199,64 @@ func (c *Registry) extraTestCommands(changed []string) []string {
 		}
 	}
 	return slices.Sorted(maps.Keys(cmds))
+}
+
+// RunGenCheck is a targeted Go test verifying a run_gen obligation.
+type RunGenCheck struct {
+	Primitive string
+	Command   string
+	Dir       string
+	TestName  string
+}
+
+// RunGenChecks returns targeted Go verification tests for run_gen obligations
+// triggered by non-test changes in their owning primitives.
+func (c *Registry) RunGenChecks(changed []string) []RunGenCheck {
+	type runGenKey struct {
+		dir, testName, command string
+	}
+	seen := map[runGenKey]bool{}
+	var out []RunGenCheck
+	for _, p := range c.changedCodePrimitives(changed) {
+		for _, ob := range p.Obligations {
+			chk, ok := runGenCheckFor(c.languages, p.ID, ob)
+			if !ok {
+				continue
+			}
+			key := runGenKey{dir: chk.Dir, testName: chk.TestName, command: chk.Command}
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, chk)
+		}
+	}
+	slices.SortFunc(out, func(a, b RunGenCheck) int {
+		if d := strings.Compare(a.Dir, b.Dir); d != 0 {
+			return d
+		}
+		if d := strings.Compare(a.TestName, b.TestName); d != 0 {
+			return d
+		}
+		return strings.Compare(a.Command, b.Command)
+	})
+	return out
+}
+
+func runGenCheckFor(langs []LanguageAdapter, primID string, ob Obligation) (RunGenCheck, bool) {
+	if ob.Kind != ObligRunGen || ob.VerifiedBy.Value == "" || isNonGoAdapterFile(langs, ob.VerifiedBy.Value) {
+		return RunGenCheck{}, false
+	}
+	i := strings.LastIndex(ob.VerifiedBy.Value, ".")
+	if i <= 0 || i >= len(ob.VerifiedBy.Value)-1 {
+		return RunGenCheck{}, false
+	}
+	return RunGenCheck{
+		Primitive: primID,
+		Command:   ob.Command,
+		Dir:       path.Clean(ob.VerifiedBy.Value[:i]),
+		TestName:  ob.VerifiedBy.Value[i+1:],
+	}, true
 }
 
 func collectObligTestDirs(langs []LanguageAdapter, ob Obligation, dirs map[string]bool) {

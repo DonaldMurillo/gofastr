@@ -57,22 +57,30 @@ The order of work across packages is in `primitives/PLAN.md`.
    scope carefully" cannot be false. "A read-scope operator the renderer
    does not know matches no row" can.
 
-4. **Name the enforcer and prove it.** Find the test, analyzer or
-   contract rule that pins the invariant. Then break the code and run
-   it. If nothing fails, the mapping is wrong or the rule is unenforced:
-   write the test, watch it fail, fix the code back. A test name that
-   merely sounds right is not an enforcer. Record each proof in the PR
-   description as `mutation -> failing test`.
+4. **Name the enforcer and prove it.** Find the test, analyzer, contract rule,
+   or declarative `check:` enforcer (`forbid_call`, `require_call`,
+   `forbid_type_assert`, `call_order`, `lock_order`, `no_call_under_lock`,
+   `symbol_pin`, `forbid_pattern`, `file_parity`) that pins the invariant.
+   Run `go run ./cmd/primitives compile-rule --primitive <id> "<english>"`
+   to lower plain English into a verified `check:` or typed `obligations:`
+   (`extra_tests`, `co_change`, `run_gen`, `manual_gate`) snippet. Then break
+   the code and run it. If nothing fails, the mapping is wrong or the rule is
+   unenforced: write the test or check, watch it fail, fix the code back. A
+   test name that merely sounds right is not an enforcer. Record each proof
+   in the PR description as `mutation -> failing test`.
 
    Spend this effort where it pays. A rule that already had a test, one
    you have now watched fail, can lose its comment without a registry
    entry. A rule that had no test gets the test and an entry. So does a
    rule a contributor could break while every nearby test still passes.
 
-5. **Reach for `judge` last.** Use it alone only when no test or
-   analyzer can state the rule, and write it as a yes/no question where
-   yes means a violation. Pair it with a test when the rule is "these
-   two sites must change together".
+5. **Reach for `judge` last.** Use it alone only when no test, analyzer, or
+   `check:` op can state the rule, and write it as a yes/no question where
+   yes means a violation. Add a `where: "<re2>"` selector whenever only
+   specific code sites can violate the rule so `judge` and PR review narrow
+   to exact `file:line (Func): snippet` matches. Prefer typed `obligations:`
+   (`co_change`, `extra_tests`, `run_gen`, `manual_gate`) over free-form
+   `on_change:` prose whenever the post-change duty is checkable.
 
 6. **Record a decision only where something lost.** One sentence for
    what was chosen, one `rejected` entry per alternative with the reason
