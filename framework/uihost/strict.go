@@ -394,10 +394,7 @@ func InvalidSitemapBaseURL(base string) string {
 	return ""
 }
 
-func (ds *UIHost) strictAxeCoverageFindings(cfg StrictConfig) []strictFinding {
-	if cfg.level(strictCheckAxeCoverage) == StrictOff {
-		return nil
-	}
+func (ds *UIHost) axePageRoutes(cfg StrictConfig) []string {
 	var pageRoutes, invisible []string
 	for _, path := range ds.App.Router.Paths() {
 		screen, ok := ds.App.Router.ScreenByPattern(path)
@@ -418,6 +415,14 @@ func (ds *UIHost) strictAxeCoverageFindings(cfg StrictConfig) []strictFinding {
 		slog.Warn("uihost strict: dynamic screens whose StaticPaths returns no instances (or is not implemented) are invisible to the sitemap and the axe gate: return concrete instances to bring them under coverage",
 			"routes", strings.Join(invisible, ", "))
 	}
+	return pageRoutes
+}
+
+func (ds *UIHost) strictAxeCoverageFindings(cfg StrictConfig) []strictFinding {
+	if cfg.level(strictCheckAxeCoverage) == StrictOff {
+		return nil
+	}
+	pageRoutes := ds.axePageRoutes(cfg)
 	if len(pageRoutes) == 0 {
 		return nil
 	}
