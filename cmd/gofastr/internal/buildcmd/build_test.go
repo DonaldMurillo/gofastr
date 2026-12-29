@@ -1018,6 +1018,7 @@ func checkAuditPackage(t *testing.T, dir string, audit *contracts.SEOAudit, save
 }
 
 func TestBuildInheritsProjectEvidence(t *testing.T) {
+	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "")
 	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
 	t.Setenv("GOFASTR_SEO_URL", "")
 	const covered = `{"version":1,"routes":{"/orders":["GET"]}}`
@@ -1049,6 +1050,7 @@ func main(){}`,
 }
 
 func TestBuildPackageChecksTargetSettings(t *testing.T) {
+	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "")
 	root := covT_tinyModule(t)
 	dir := filepath.Join(root, "cmd", "server")
 	if err := os.MkdirAll(dir, 0700); err != nil {
