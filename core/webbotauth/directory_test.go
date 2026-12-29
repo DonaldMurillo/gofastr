@@ -1990,3 +1990,179 @@ func TestBusyRefreshDoesNotDeferNext(t *testing.T) {
 		t.Error("with the slots free again, the next request did not fetch the rotated key")
 	}
 }
+
+func TestReboundRefreshFailsClosed(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := base64.RawURLEncoding.EncodeToString(pub)
+	thumb := okpThumbprint("Ed25519", "OKP", x)
+	dirBody := fmt.Sprintf(`{"keys":[{"kty":"OKP","crv":"Ed25519","x":%q,"use":"sig"}]}`, x)
+
+	now := time.Unix(1735689600, 0)
+	res, _ := directoryServer(t, "bot.example", dirBody)
+	res.now = func() time.Time { return now }
+	ver := New(false, nil)
+	ver.resolver, ver.now = res, func() time.Time { return now }
+
+	makeReq := func(ts time.Time) *http.Request {
+		params := fmt.Sprintf(`created=%d;expires=%d;keyid=%q;alg="ed25519";tag="web-bot-auth"`, ts.Unix(), ts.Unix()+60, thumb)
+		covered := `"@authority" "signature-agent";key="sig1"`
+		base := fmt.Sprintf("\"@authority\": app.example\n\"signature-agent\";key=\"sig1\": \"https://bot.example\"\n\"@signature-params\": (%s);%s", covered, params)
+		r := httptest.NewRequest(http.MethodGet, "/orders", nil)
+		r.Host = "app.example"
+		r.Header.Set("Signature-Agent", `sig1="https://bot.example"`)
+		r.Header.Set("Signature-Input", fmt.Sprintf("sig1=(%s);%s", covered, params))
+		r.Header.Set("Signature", "sig1=:"+base64.StdEncoding.EncodeToString(ed25519.Sign(priv, []byte(base)))+":")
+		return r
+	}
+
+	if got := ver.VerifyRequest(makeReq(now)); got.Outcome != OutcomeVerified {
+		t.Fatalf("initial verify: %s (%s)", got.Outcome, got.Reason)
+	}
+
+	ref, err := parseAgentRef(context.Background(), "https://bot.example", discoveryDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(25 * time.Hour)
+	var checkCalls atomic.Int32
+	res.checkHost = func(_ context.Context, host string) error {
+		checkCalls.Add(1)
+		return fmt.Errorf("webbotauth: loopback 127.0.0.1 not allowed (via %q): %w", host, netguard.ErrInternalTarget)
+	}
+
+	if got := ver.VerifyRequest(makeReq(now)); got.Outcome != OutcomeInvalid {
+		t.Fatalf("rebound refresh outcome = %s (%s), want invalid", got.Outcome, got.Reason)
+	}
+	if _, ok := res.pos.get(ref.identifier); ok {
+		t.Fatal("stale positive entry was kept after DNS rebinding to an internal target")
+	}
+	if _, err := res.resolve(context.Background(), ref); !errors.Is(err, netguard.ErrInternalTarget) {
+		t.Fatalf("cached rebound resolve err = %v, want netguard.ErrInternalTarget", err)
+	}
+	if got := ver.VerifyRequest(makeReq(now)); got.Outcome != OutcomeInvalid {
+		t.Fatalf("cached rebound verify outcome = %s (%s), want invalid", got.Outcome, got.Reason)
+	}
+	if calls := checkCalls.Load(); calls != 1 {
+		t.Fatalf("checkHost called %d times within negativeTTL, want 1", calls)
+	}
+}
+
+func TestCoalescedRefreshLeaderCancelSetsBackoff(t *testing.T) {
+	const dirBody = `{"keys":[{"kty":"OKP","crv":"Ed25519","x":"JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs","use":"sig"}]}`
+	now := time.Unix(1735689600, 0)
+	res, _ := directoryServer(t, "bot.example", dirBody)
+	res.now = func() time.Time { return now }
+
+	ref, err := parseAgentRef(context.Background(), "https://bot.example", discoveryDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := res.resolve(context.Background(), ref); err != nil {
+		t.Fatal(err)
+	}
+
+	now = now.Add(25 * time.Hour)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var hits atomic.Int32
+	res.client = &http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+		if hits.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+		return &http.Response{
+			StatusCode: http.StatusInternalServerError,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader("upstream down")),
+		}, nil
+	})}
+
+	leaderCtx, cancelLeader := context.WithCancel(context.Background())
+	leaderDone := make(chan error, 1)
+	go func() {
+		_, err := res.resolve(leaderCtx, ref)
+		leaderDone <- err
+	}()
+	<-entered
+
+	joinerDone := make(chan error, 1)
+	go func() {
+		_, err := res.resolve(context.Background(), ref)
+		joinerDone <- err
+	}()
+	time.Sleep(20 * time.Millisecond)
+	cancelLeader()
+	close(release)
+
+	<-leaderDone
+	if err := <-joinerDone; err != nil {
+		t.Fatalf("coalesced joiner failed: %v", err)
+	}
+
+	// Subsequent requests within negativeTTL must honor retryAt backoff and not hammer the failing origin.
+	if set, err := res.resolve(context.Background(), ref); err != nil || set == nil {
+		t.Fatalf("post-failure resolve = (%v, %v), want held keys", set != nil, err)
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("origin hit %d times within negativeTTL after leader cancel, want 1", got)
+	}
+
+	// Once negativeTTL passes, the resolver retries.
+	now = now.Add(defaultNegativeTTL + time.Second)
+	if set, err := res.resolve(context.Background(), ref); err != nil || set == nil {
+		t.Fatalf("post-backoff resolve = (%v, %v), want held keys", set != nil, err)
+	}
+	if got := hits.Load(); got != 2 {
+		t.Fatalf("origin hit %d times after negativeTTL elapsed, want 2", got)
+	}
+}
+
+func TestRefreshFetchTimeoutSetsBackoff(t *testing.T) {
+	const dirBody = `{"keys":[{"kty":"OKP","crv":"Ed25519","x":"JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs","use":"sig"}]}`
+	now := time.Unix(1735689600, 0)
+	res, _ := directoryServer(t, "bot.example", dirBody)
+	res.now = func() time.Time { return now }
+
+	ref, err := parseAgentRef(context.Background(), "https://bot.example", discoveryDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := res.resolve(context.Background(), ref); err != nil {
+		t.Fatal(err)
+	}
+
+	now = now.Add(25 * time.Hour)
+	var hits atomic.Int32
+	res.client = &http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+		hits.Add(1)
+		return nil, context.DeadlineExceeded
+	})}
+
+	// Active caller whose upstream fetch times out must receive held keys and install retryAt backoff.
+	if set, err := res.resolve(context.Background(), ref); err != nil || set == nil {
+		t.Fatalf("timed-out refresh = (%v, %v), want held keys", set != nil, err)
+	}
+	if set, err := res.resolve(context.Background(), ref); err != nil || set == nil {
+		t.Fatalf("post-timeout resolve = (%v, %v), want held keys", set != nil, err)
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("origin hit %d times within negativeTTL after fetch timeout, want 1", got)
+	}
+
+	// After negativeTTL passes, an abandoned caller (caller's own deadline already expired) must not install retryAt.
+	now = now.Add(defaultNegativeTTL + time.Second)
+	expiredCtx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	if _, err := res.resolve(expiredCtx, ref); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expired caller resolve err = %v, want context.DeadlineExceeded", err)
+	}
+	if set, err := res.resolve(context.Background(), ref); err != nil || set == nil {
+		t.Fatalf("retry after abandoned refresh = (%v, %v), want held keys", set != nil, err)
+	}
+	if got := hits.Load(); got != 2 {
+		t.Fatalf("origin hit %d times after negativeTTL + abandoned caller, want 2", got)
+	}
+}
