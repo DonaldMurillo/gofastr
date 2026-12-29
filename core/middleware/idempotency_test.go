@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -2052,6 +2053,27 @@ func TestBoundedMapsShedToLowWater(t *testing.T) {
 		}
 		if got, want := len(idem.entries), limit*9/10+1; got != want {
 			t.Errorf("idempotency cap %d: got %d, want %d", limit, got, want)
+		}
+	}
+}
+
+func TestConfigFieldOrderIsPartOfTheAPI(t *testing.T) {
+	for _, tc := range []struct {
+		cfg  any
+		want string
+	}{
+		{CSRFConfig{}, "CookieName HeaderName CookiePath CookieSecure TrustedProxies NoHostPrefix SecretKey AdditionalKeys Skip FormField MaxFormBytes"},
+		{IdempotencyConfig{}, "Store TTL MaxBodyBytes MaxResponseBytes Methods Required Principal Tenant Scope FailOpen Logger MaxStoreEntries MaxStoreEntryBytes"},
+		{RateLimitConfig{}, "KeyFunc Capacity RefillEvery RefillBy StatusCode Message TrustProxyHeaders TrustedProxies OmitBudgetHeaders MaxKeys"},
+		{SecurityHeadersConfig{}, "ContentSecurityPolicy ReferrerPolicy FrameOptions PermissionsPolicy CrossOriginResourcePolicy CrossOriginOpenerPolicy HSTSMaxAge HSTSIncludeSub HSTSPreload Secure TrustedProxies CSPReportURI TrustedTypesPolicies NoTrustedTypes MediaSources ConnectSources"},
+	} {
+		typ := reflect.TypeOf(tc.cfg)
+		var got []string
+		for i := range typ.NumField() {
+			got = append(got, typ.Field(i).Name)
+		}
+		if strings.Join(got, " ") != tc.want {
+			t.Errorf("%s fields are %v, want %s: a host's unkeyed literal assigns by position, and new fields go last", typ.Name(), got, tc.want)
 		}
 	}
 }

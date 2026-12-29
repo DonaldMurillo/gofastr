@@ -81,6 +81,10 @@ few lines, and link the PR or the docs page for the rest.
 - **A spec whose `crud` and `exposure.crud` disagree is refused with both
   values.** The message showed a memory address in place of the second one.
 
+- **`CSRFConfig`, `IdempotencyConfig`, `RateLimitConfig` and
+  `SecurityHeadersConfig` have their fields in the v0.104.0 order again.**
+  v0.105.0 moved some, which changes what an unkeyed literal sets.
+
 - **`Idempotency` hands the handler an empty body when the request has
   none.** In v0.105.0 a request built with a nil `Body` reached the handler
   with it still nil.
