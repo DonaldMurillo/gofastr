@@ -124,6 +124,28 @@ func TestUnmountedSettingsWithNoFileNamesTheRootFile(t *testing.T) {
 	}
 }
 
+func TestBuildTargetFromSymlink(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{"go.mod": "module example.com/app\n\ngo 1.24\n", "main.go": "package main\nfunc main(){}"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(dir, alias); err != nil {
+		t.Skip(err)
+	}
+	t.Chdir(alias)
+	t.Setenv("PWD", alias)
+	want, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := BuildTargetDir(context.Background(), "."); err != nil || got != want {
+		t.Fatalf("build target %q, want %q: %v", got, want, err)
+	}
+}
+
 func TestValidateBuildTargetWantsPackageMain(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, body string) {
@@ -140,6 +162,9 @@ func TestValidateBuildTargetWantsPackageMain(t *testing.T) {
 		t.Fatalf("ValidateBuildTarget on package lib = %v; want an error naming lib", err)
 	}
 	write("lib.go", "package main\n\nfunc main() {}\n")
+	if _, err := BuildTargetDir(context.Background(), "./lib.go"); err == nil {
+		t.Fatal("single-file build shares identity with the whole package")
+	}
 	if err := ValidateBuildTarget(context.Background(), "."); err != nil {
 		t.Fatalf("ValidateBuildTarget on package main = %v", err)
 	}
