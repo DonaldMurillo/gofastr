@@ -223,6 +223,10 @@ invariants:
       - test: internal/primitives.TestPlanWorkSiblingsSplitAndNeedsInfo
       - test: internal/primitives.TestCompileRuleChecks
       - test: internal/primitives.TestCompileRuleObligationsAndJudge
+  - id: symbol-index-disk-cache
+    rule: LoadOrBuildSymbolIndex caches the repository SymbolIndex atomically under .gofastr/primitives-hook/symindex.gob keyed by Git tree, dirty file stats, and language adapters, invalidating on edits and rebuilding on corruption.
+    enforced_by:
+      - test: internal/primitives.TestLoadOrBuildSymbolIndexCacheHitAndInvalidation
 decisions:
   - id: a-twin-is-marked-apart-by-status
     date: 2026-11-29

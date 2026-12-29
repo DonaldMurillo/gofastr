@@ -16,7 +16,7 @@ func planCmd(c *primitives.Registry, args []string, stdout, stderr io.Writer) in
 		fmt.Fprintln(stderr, "usage: primitives plan [--json] <task>...")
 		return 2
 	}
-	plan := c.PlanWork(prompt, nil)
+	plan := c.PlanWork(prompt, c.LoadOrBuildSymbolIndex())
 	if asJSON {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
@@ -161,7 +161,7 @@ func compileRuleCmd(c *primitives.Registry, args []string, stdout, stderr io.Wri
 		fmt.Fprintf(stderr, "primitives: unknown primitive %q\n", primID)
 		return 2
 	}
-	res := c.CompileRule(english, primID, nil)
+	res := c.CompileRule(english, primID, c.LoadOrBuildSymbolIndex())
 	if asJSON {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")

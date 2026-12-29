@@ -137,3 +137,7 @@ invariants:
       - test: cmd/primitives.TestPlanAndCompileRuleCLI
       - test: cmd/primitives.TestCheckStagedBlocksCheckDSLAndCoChange
       - test: cmd/primitives.TestStopRunsExtraTestsAndJudgePrintsWhereSites
+  - id: stop-runs-extra-test-commands
+    rule: stop executes command-based extra_tests obligations directly without a shell and blocks when a command fails.
+    enforced_by:
+      - test: cmd/primitives.TestStopRunsExtraTestCommands

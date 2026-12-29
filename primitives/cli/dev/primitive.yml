@@ -13,6 +13,7 @@ invariants:
       - test: cmd/gofastr/internal/devcmd.TestDevGoCommandsRunNoGit
   - id: one-dev-build-command
     rule: BuildCommand is the one go build of the gofastr dev and gofastr desktop watch loops; neither builds its own.
+    where: 'exec\.Command(?:Context)?\(|"build"|BuildCommand'
     judge: Does this change make the gofastr dev or gofastr desktop watch loop run a go build of its own instead of calling devcmd.BuildCommand?
     applies:
       - cmd/gofastr/internal/desktopcmd/desktop.go

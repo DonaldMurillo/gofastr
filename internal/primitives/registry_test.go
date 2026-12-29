@@ -255,6 +255,7 @@ func TestLintRefuses(t *testing.T) {
 		{"co_change with missing target", "decisions:\n", "obligations:\n  - kind: co_change\n    when: any_code_changed\n    targets: [docs/gone.md]\ndecisions:\n", `co_change target "docs/gone.md" matches no file`},
 		{"run_gen without verified_by", "decisions:\n", "obligations:\n  - kind: run_gen\n    command: go generate ./...\ndecisions:\n", "run_gen obligation requires verified_by"},
 		{"manual_gate with bad surface", "decisions:\n", "obligations:\n  - kind: manual_gate\n    surface: fax\n    instruction: Check it.\ndecisions:\n", `manual_gate surface "fax" must be`},
+		{"extra_tests command with shell metacharacters", "decisions:\n", "obligations:\n  - kind: extra_tests\n    command: \"npm test; rm -rf /\"\ndecisions:\n", "extra_tests command: must not contain shell metacharacters"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if !strings.Contains(validPrimitive, tc.old) {
