@@ -23,6 +23,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/a2a"
 	"github.com/DonaldMurillo/gofastr/core/fanout"
+	"github.com/DonaldMurillo/gofastr/core/featureflag"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/query"
@@ -1928,6 +1929,27 @@ func (p *sharedList) Render() render.HTML {
 	return render.HTML("<ul><li>[" + strings.Join(p.titles, "]</li><li>[") + "]</li></ul>")
 }
 
+// sharedFromContext takes everything it needs from its context.
+type sharedFromContext struct{ text string }
+
+func (p *sharedFromContext) Load(ctx context.Context) error {
+	db, ok := DBFromContext(ctx)
+	if !ok {
+		return errors.New("no DB on context")
+	}
+	var title string
+	if err := db.QueryRowContext(ctx, "SELECT title FROM posts WHERE id = 'p1'").Scan(&title); err != nil {
+		return err
+	}
+	_, user := handler.GetUser(ctx)
+	p.text = fmt.Sprintf("[%s] flag=%v region=%v user=%v", title, featureflag.Bool(ctx, "banner"), ctx.Value(regionKey{}), user)
+	return nil
+}
+
+func (p *sharedFromContext) Render() render.HTML { return render.HTML("<main>" + p.text + "</main>") }
+
+type regionKey struct{}
+
 type sharedSite struct {
 	app   *App
 	host  *uihost.UIHost
@@ -2145,6 +2167,43 @@ func TestSharedPageHoldsNothingOfAVisitor(t *testing.T) {
 	}
 	if missing, _ := fetch(t, s.url+"/blog/none"); missing.StatusCode != 404 || missing.Header.Get("ETag") != "" {
 		t.Errorf("a missing post got %d with ETag %q", missing.StatusCode, missing.Header.Get("ETag"))
+	}
+}
+
+func TestSharedPageHasWhatTheAppGivesEveryRequest(t *testing.T) {
+	db, err := sql.Open("sqlite", sharedDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	a := NewApp(WithDB(db), WithSecret("shared-pages-secret-shared-pages-0123456789"))
+	flags := featureflag.NewMemoryStore()
+	if err := flags.Set(featureflag.Flag{Key: "banner", Enabled: true, Rollout: 100}); err != nil {
+		t.Fatal(err)
+	}
+	a.SetFlagStore(flags)
+	was := featureflag.Default()
+	t.Cleanup(func() { featureflag.SetDefault(was) })
+	NewApp().SetFlagStore(featureflag.NewMemoryStore()) // another app in the process, now the default
+	a.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(handler.SetUser(r.Context(), "ana")))
+		})
+	})
+	site := app.NewApp("shared")
+	site.Register("/home", &sharedFromContext{}, nil, app.Shared(app.SharedPage{Tags: []string{"home"}}))
+	host := uihost.New(site)
+	host.AddSharedContext(func(ctx context.Context) context.Context { return context.WithValue(ctx, regionKey{}, "eu") })
+	a.Mount(host)
+	srv := httptest.NewServer(a.Router())
+	t.Cleanup(srv.Close)
+	const want = "[v0] flag=true region=eu user=false"
+	page, body := fetch(t, srv.URL+"/home")
+	if page.StatusCode != 200 || !strings.Contains(body, want) || page.Header.Get("ETag") == "" {
+		t.Errorf("the page got %d with ETag %q, want a shared one with %q in\n%s", page.StatusCode, page.Header.Get("ETag"), want, body)
+	}
+	if part, body := fetch(t, srv.URL+"/home", "X-Gofastr-Navigate", "1"); part.StatusCode != 200 || !strings.Contains(body, want) {
+		t.Errorf("navigation got %d %s", part.StatusCode, body)
 	}
 }
 

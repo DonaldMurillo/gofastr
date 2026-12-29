@@ -21,7 +21,9 @@ One copy goes to every visitor, signed in or not. Nothing on it may depend on
 who asks:
 
 - `Load` and `Render` see no user, session, cookie, header or CSRF token. They
-  see the path, the locale and the query parameters you list.
+  see the path, the locale, the query parameters you list, and the app's own
+  database (`framework.DBFromContext`) and [feature flags](feature-flags.md), which
+  are evaluated for nobody in particular.
 - A screen with a policy cannot be shared. `Mount` panics.
 - The page itself sets no cookie. A script on it, `/__gofastr/visitor.js`, asks
   `GET /__gofastr/visitor` for the session, the CSRF token and the stream address
@@ -30,6 +32,24 @@ who asks:
 
 Load what belongs to one visitor, such as a name in the header or a cart count,
 into the page afterwards. Use an RPC or a [poll](reactivity.md).
+
+Nothing else a middleware puts on the request is there. Give the screen what it
+needs in a field, or add a value that is the same for everyone:
+
+<!-- gofastr:compile
+import "context"
+import "github.com/DonaldMurillo/gofastr/framework/uihost"
+type regionKey struct{}
+var host *uihost.UIHost
+-->
+```go
+host.AddSharedContext(func(ctx context.Context) context.Context {
+	return context.WithValue(ctx, regionKey{}, "eu")
+})
+```
+
+A screen that fails without its visitor is not shared. The server logs why, once,
+and renders the page for each visitor.
 
 If your app turns visitors away in a middleware instead of a policy, do not share
 the pages behind it. The CDN never runs your middleware.
@@ -89,7 +109,8 @@ _ = host.BustAllPages(ctx)          // every shared page
 ```
 
 Called inside `App.InTx`, it runs after the commit, and not at all after a
-rollback. `BustPages` returns an error for a name no shared screen lists.
+rollback. `BustPages` returns an error for a name no shared screen lists. A feature
+flag that changes drops no page either, so call `BustAllPages` when one does.
 
 ## Put a CDN in front
 

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/DonaldMurillo/gofastr/core/featureflag"
 	"github.com/DonaldMurillo/gofastr/framework/internal/changesink"
 	"github.com/DonaldMurillo/gofastr/framework/lifecycle"
 )
@@ -15,6 +16,7 @@ import (
 // sharedPageHost is what the App needs of a mounted host with app.Shared screens.
 type sharedPageHost interface {
 	SharedEntities() []string
+	AddSharedContext(func(context.Context) context.Context)
 	BustPages(ctx context.Context, tags ...string) error
 	StartPageCDN()
 	StopPageCDN(ctx context.Context) error
@@ -61,6 +63,7 @@ func (a *App) wireMountSharedPages(m Mountable) {
 	if !ok {
 		return
 	}
+	h.AddSharedContext(a.sharedContext)
 	entities := h.SharedEntities()
 	if len(entities) > 0 {
 		a.pages.add(h, entities)
@@ -75,6 +78,13 @@ func (a *App) wireMountSharedPages(m Mountable) {
 		return nil
 	})
 	a.lc.PrependDrainer(lifecycle.DrainFunc(h.StopPageCDN))
+}
+
+// sharedContext puts on ctx what the default middleware gives every request alike.
+func (a *App) sharedContext(ctx context.Context) context.Context {
+	a.flagMu.Lock()
+	defer a.flagMu.Unlock()
+	return featureflag.WithEvaluator(WithDBContext(ctx, a.DB), a.flagEval)
 }
 
 func (s *pageSink) add(h sharedPageHost, entities []string) {

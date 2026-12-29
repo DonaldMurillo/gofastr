@@ -1575,6 +1575,12 @@ func TestSharedScreenFallsBackToAPagePerVisitor(t *testing.T) {
 		{"an unlisted tag", &sharedProbe{load: func(ctx context.Context) error { app.TagPage(ctx, "authors:1"); return nil }}, nil, "authors:1"},
 		{"a panic", &sharedProbe{render: func() render.HTML { panic("boom") }}, nil, ""},
 		{"a contained panic", &sharedProbe{child: panics{}}, nil, ""},
+		{"a value only a request has", &sharedProbe{load: func(ctx context.Context) error {
+			if _, ok := handler.GetUser(ctx); !ok {
+				return errors.New("nobody is signed in")
+			}
+			return nil
+		}}, asUser("ana"), "nobody is signed in"},
 		{"a status", &sharedProbe{load: func(ctx context.Context) error { app.SetStatus(ctx, 404); return nil }}, nil, ""},
 		{"a tenant", &sharedProbe{}, func(r *http.Request) *http.Request {
 			return r.WithContext(tenant.SetTenantID(r.Context(), "acme"))

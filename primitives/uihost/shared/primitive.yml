@@ -12,19 +12,21 @@ docs:
 on_change:
   - Something new that a page document carries for one visitor also goes in perVisitor, or in what /__gofastr/visitor answers.
   - A new value a render reads from the request goes in viewerless and in sharedKey together, or two visitors get one copy.
+  - A new value the default middleware puts on every request alike also goes in App.sharedContext, or a shared screen that reads it fails.
 invariants:
   - id: shared-render-knows-no-visitor
-    rule: A shared screen renders, for a document, a partial and its markdown alike, under a context that holds the locale, the origin, the path and the query parameters its SharedPage lists, and no user, cookie, header, session or other part of the request line, such as a scheme or a user name in an absolute address.
+    rule: A shared screen renders, for a document, a partial and its markdown alike, under a context that holds the locale, the origin, the path the query parameters its SharedPage lists and what AddSharedContext adds, which is the app's own database and flag evaluator from framework.App, and no user, cookie, header, session or other part of the request line, such as a scheme or a user name in an absolute address.
     enforced_by:
       - test: framework/uihost.TestSharedRenderSeesNoVisitor
       - test: framework/uihost.TestSharedCopyIsNotPoisonedByTheFirstRequest
       - test: framework/uihost.TestSharedCopiesAreKeptApart
+      - test: framework.TestSharedPageHasWhatTheAppGivesEveryRequest
   - id: shared-page-holds-no-visitor
     rule: A shared document is the same bytes for every visitor, with no CSRF token, session or stream address in it and no session or CSRF cookie on its answer.
     enforced_by:
       - test: framework.TestSharedPageHoldsNothingOfAVisitor
   - id: per-visitor-output-is-not-shared
-    rule: A render that holds live data, a presence topic, a freshly made form value or an unlisted tag, that contained a panic, or that does not answer 200 is kept for nobody, and each visitor gets a page of their own. So does a request with a tenant or an embed grant.
+    rule: A render that holds live data, a presence topic, a freshly made form value or an unlisted tag, that contained a panic, or that does not answer 200 is kept for nobody, and each visitor gets a page of their own. A render that fails is kept for nobody either, and the first failure of a screen is logged with its error. So does a request with a tenant or an embed grant.
     enforced_by:
       - test: framework/uihost.TestSharedScreenFallsBackToAPagePerVisitor
   - id: shared-screen-has-no-policy

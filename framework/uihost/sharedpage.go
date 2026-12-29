@@ -42,6 +42,7 @@ type sharedPages struct {
 	names    map[string]bool
 	entities []string
 	warned   sync.Map
+	adds     []func(context.Context) context.Context
 }
 
 func (p *sharedPages) warnOnce(key, msg string, args ...any) {
@@ -74,6 +75,13 @@ func (ds *UIHost) sharedDecls() []*app.SharedPage {
 		}
 	}
 	return out
+}
+
+// AddSharedContext adds to the context every shared page renders under, which holds nothing a
+// middleware put on the request. add gives it only what is the same for every visitor. Call it
+// before the app starts.
+func (ds *UIHost) AddSharedContext(add func(context.Context) context.Context) {
+	ds.shared.adds = append(ds.shared.adds, add)
 }
 
 // SharedEntities returns the entities the host's shared screens list, sorted.
@@ -112,11 +120,14 @@ type valuesOf struct {
 // Value reads the values context, so nothing the request carries shows through.
 func (c valuesOf) Value(key any) any { return c.values.Value(key) }
 
-// viewerless builds the context of a render that knows no visitor: r's locale and origin, its path,
-// and the query parameters scr lists.
+// viewerless builds the context of a render that knows no visitor: what AddSharedContext added, r's
+// locale and origin, its path, and the query parameters scr lists.
 func (ds *UIHost) viewerless(r *http.Request, scr *app.Screen) context.Context {
-	from := r.Context()
-	ctx := i18n.WithContext(context.Background(), i18n.FromContext(from))
+	from, ctx := r.Context(), context.Background()
+	for _, add := range ds.shared.adds {
+		ctx = add(ctx)
+	}
+	ctx = i18n.WithContext(ctx, i18n.FromContext(from))
 	if tr := i18n.TranslatorFrom(from); tr != nil {
 		ctx = i18n.WithTranslator(ctx, tr)
 	}
@@ -227,7 +238,10 @@ func (ds *UIHost) renderShared(outer http.Header, r *http.Request, scr *app.Scre
 	case errors.Is(err, app.ErrNotFound):
 		e.why = whyNotOK
 		return e
-	case err != nil || len(res.FillFailures) > 0:
+	case err != nil:
+		ds.shared.warnOnce("failed "+scr.Path, "uihost: a shared screen failed to render without a visitor, so each visitor gets a page of their own; its context holds what AddSharedContext adds and nothing a middleware put on the request", "screen", scr.Path, "err", err)
+		return nil
+	case len(res.FillFailures) > 0:
 		return nil
 	case res.Kind != app.DecisionAllow || pageStatus(res, status()) != 0:
 		e.why = whyNotOK
