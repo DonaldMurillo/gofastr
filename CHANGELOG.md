@@ -85,6 +85,13 @@ few lines, and link the PR or the docs page for the rest.
   `SecurityHeadersConfig` have their fields in the v0.104.0 order again.**
   v0.105.0 moved some, which changes what an unkeyed literal sets.
 
+- **`gofastr pack` keeps the signed-in home when `app.go` has a method
+  named like a function it reads.** A method called `marketingHeader`
+  above the function hid it, so the home screen lost `layout: app`.
+
+- **`gofastr pack` refuses `nil` where a string, a bool or a schema
+  constant belongs.** It read such a setting as unset.
+
 - **`Idempotency` hands the handler an empty body when the request has
   none.** In v0.105.0 a request built with a nil `Body` reached the handler
   with it still nil.
