@@ -39,9 +39,7 @@ func (ds *UIHost) writeVisitorChrome(parts chromeParts, extra string) {
 	var widgets string
 	if catalog, ok := widget.GlobalCatalog(); ok {
 		needs = append(needs, "no-widgets")
-		if catalog != "[]" {
-			widgets = ` data-cui-visitor-widgets="` + stdhtml.EscapeString(catalog) + `"`
-		}
+		widgets = ` data-cui-visitor-widgets="` + stdhtml.EscapeString(catalog) + `"`
 	}
 	parts.headTail.WriteString(`<script defer src="` + ScriptURL(visitorScriptPath, []byte(visitorScript())) +
 		`" data-cui-visitor="` + strings.Join(needs, " ") + `"` + widgets + `></script>` + "\n")

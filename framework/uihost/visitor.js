@@ -7,7 +7,7 @@
   'use strict';
   const own = (name) => document.currentScript?.getAttribute(name) || '';
   const needs = own('data-cui-visitor').split(' ');
-  const widgets = own('data-cui-visitor-widgets') || '[]';
+  const widgets = own('data-cui-visitor-widgets');
   const host = window.__gofastr_transport;
   const hostFetch = (u, i) => ((window.__gofastr && window.__gofastr.fetch) || fetch)(u, i);
   // Sends below hold. The slot is as it was before hold for the length of the
@@ -48,7 +48,7 @@
     const url = new URL(input?.url || input, location.href);
     if (url.origin !== location.origin) return send(input, init);
     const headers = new Headers(init?.headers || input?.headers);
-    if (needs.includes('no-widgets') && headers.has('X-Gofastr-Widget-Discovery')) {
+    if (widgets && needs.includes('no-widgets') && headers.has('X-Gofastr-Widget-Discovery')) {
       return new Response(widgets, { headers: { 'Content-Type': 'application/json', 'X-Gofastr-Widgets-Global': '1' } });
     }
     const { csrf } = await visitor();

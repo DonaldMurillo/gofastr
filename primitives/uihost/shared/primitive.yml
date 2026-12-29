@@ -113,8 +113,9 @@ invariants:
     enforced_by:
       - test: battery/cdn.TestE2E_SharedPagesWorkFromTheEdge
   - id: page-to-read-carries-its-catalog
-    rule: When every registered widget is on every page for everyone, a shared page holds the widget catalog and its visitor script answers the runtime's request for it; when any widget is not, the page holds no catalog and asks.
+    rule: When every registered widget is on every page for everyone, a shared page holds the widget catalog and its visitor script answers the runtime's request for it; when any widget is not, the page holds no catalog and asks; a visitor script whose own tag holds no catalog, as after a navigation adopts it, answers for none and asks too.
     enforced_by:
+      - test: framework/uihost.TestAdoptedVisitorScriptLeavesWidgetsToTheServer
       - test: framework/uihost.TestAPageForReadingNeedsNoVisitor
       - test: battery/cdn.TestE2E_SharedPagesWorkFromTheEdge
 decisions:
