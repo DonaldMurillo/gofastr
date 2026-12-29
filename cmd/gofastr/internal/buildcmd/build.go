@@ -387,7 +387,7 @@ func buildContractChecks(root, target string, onlyDeferred bool) bool {
 	if local.Path == cfg.Path || len(local.Deferrals) == 0 {
 		return true
 	}
-	return checkBuildContracts(target, local, true)
+	return checkBuildContracts(root, local, true)
 }
 
 func checkBuildContracts(root string, cfg *contracts.Config, onlyDeferred bool) bool {

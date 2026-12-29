@@ -54,13 +54,6 @@ func verifyPages(p *contracts.Pass, dir string, info func(string, ...any)) error
 	}
 	p.RequireSEO = true
 	if base == "" {
-		runs, err := localrun.List()
-		if err != nil {
-			return err
-		}
-		base = runningApp(p.Root, runs)
-	}
-	if base == "" {
 		info("Starting a temporary copy of the app for Chrome...")
 		var stop func()
 		var err error
@@ -127,12 +120,15 @@ func publishSemantic(root, scratch string) error {
 	return atomicfile.WriteFile(target, body, atomicfile.Mode(0600))
 }
 
-func runningApp(root string, runs []localrun.Record) string {
+func runningApp(root string, pid int, runs []localrun.Record) string {
 	dir, err := os.Stat(root)
 	if err != nil {
 		return ""
 	}
 	for _, r := range runs {
+		if r.PID != pid {
+			continue
+		}
 		u, err := url.Parse(r.URL)
 		if err != nil || !r.Dev || u.User != nil || !net.ParseIP(u.Hostname()).IsLoopback() {
 			continue
@@ -250,13 +246,8 @@ func waitPreview(ctx context.Context, dir string, pid int, done <-chan struct{},
 		if err != nil {
 			return "", err
 		}
-		for _, r := range runs {
-			if r.PID == pid {
-				if base := runningApp(dir, []localrun.Record{r}); base != "" {
-
-					return base, nil
-				}
-			}
+		if base := runningApp(dir, pid, runs); base != "" {
+			return base, nil
 		}
 		select {
 		case <-done:

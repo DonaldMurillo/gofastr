@@ -141,7 +141,7 @@ func (p *Pass) discoverEntry(path string, d fs.DirEntry, err error) error {
 		return nil
 	}
 	if strings.HasSuffix(path, ".html") || d.Name() == "robots.txt" || d.Name() == "sitemap.xml" {
-		if rel, err := filepath.Rel(p.Root, path); err == nil && d.Type().IsRegular() {
+		if rel, err := filepath.Rel(p.Root, path); err == nil && (d.Type().IsRegular() || d.Type()&fs.ModeSymlink != 0) {
 			p.seoAssets = append(p.seoAssets, filepath.ToSlash(rel))
 		}
 		return nil

@@ -48,7 +48,7 @@ have no public website.
 | Core Web Vitals | Lab LCP up to 2.5 s, CLS up to 0.1 and a keyboard INP sample up to 200 ms. Missing samples fail too |
 
 A full run executes the app's tests. For web screens it uses Chrome and
-reuses a matching local dev server or runs a temporary copy. Large sites
+runs a fresh copy unless you set `GOFASTR_SEO_URL`. Large sites
 can take time because Chrome visits every discovered page. A decision that needs to wait goes in `gofastr.settings.yml` under
 [`contracts.defer`](../framework/docs/content/contracts.md#deferring-work-until-production).
 Unresolved entries block production builds.

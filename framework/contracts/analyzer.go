@@ -249,7 +249,7 @@ func (s settlement) keep(d Diagnostic) (Diagnostic, bool) {
 func (s settlement) waived(d Diagnostic, rule Rule) bool {
 	reason, ok := s.sup.waive(d, rule)
 	if ok {
-		s.report.noteSuppressed(rule.ID, d, reason)
+		s.report.noteSuppressed(d, reason, s.pass.Config.Deferrals)
 	}
 	return ok
 }

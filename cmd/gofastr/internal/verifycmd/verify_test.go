@@ -1162,6 +1162,13 @@ func TestVerifyDeferredBaselineRoundTrip(t *testing.T) {
 	if out, code := captureVerify(t, args); code != 0 {
 		t.Fatalf("read: %s", out)
 	}
+	waived := strings.Replace(deferRoutes, " r.Handle", " //gofastr:allow(GOFASTR1003) client pending\n r.Handle", 1)
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(waived), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := captureVerify(t, args); code != 0 || !strings.Contains(out, "1 blocking production") {
+		t.Fatalf("line waiver consumed another route's baseline: %s", out)
+	}
 }
 
 func TestVerifySEOFilterRequiresAudit(t *testing.T) {
@@ -1180,6 +1187,7 @@ func TestDeferRejectsInvalidWithoutChangingSettings(t *testing.T) {
 	const original = "contracts:\n  strict: true\n"
 	dir := clitest.WriteModule(t, map[string]string{settings.FileName: original})
 	for _, args := range [][]string{
+		{"accessibility/missing-axe-coverage", "--route", "//never-scanned", "--reason", "later"},
 		{"GOFASTR1401", "--route", "GET /orders", "--reason", "later"},
 		{"GOFASTR1902", "--route", "POST /orders", "--reason", "later"},
 		{"GOFASTR9999", "--route", "GET /orders", "--reason", "later"},
@@ -1260,19 +1268,20 @@ func TestRunningAppRequiresLocalDevAndSameDirectory(t *testing.T) {
 	defer listener.Close()
 	base := "http://" + listener.Addr().String()
 	runs := []localrun.Record{
-		{Dir: dir, Dev: true, URL: "https://example.org"},
-		{Dir: dir, URL: base},
-		{Dir: t.TempDir(), Dev: true, URL: base},
+		{Dir: dir, Dev: true, URL: "https://example.org", PID: 17},
+		{Dir: dir, URL: base, PID: 17},
+		{Dir: t.TempDir(), Dev: true, URL: base, PID: 17},
 		{Dir: dir, Dev: true, URL: base},
+		{Dir: dir, Dev: true, URL: base, PID: 17},
 	}
-	if got := runningApp(dir, runs); got != runs[3].URL {
+	if got := runningApp(dir, 17, runs); got != runs[4].URL {
 		t.Fatalf("wrong server %s", got)
 	}
-	if got := runningApp(dir, runs[:3]); got != "" {
+	if got := runningApp(dir, 17, runs[:4]); got != "" {
 		t.Fatalf("unexpected server %s", got)
 	}
 	_ = listener.Close()
-	if got := runningApp(dir, runs); got != "" {
+	if got := runningApp(dir, 17, runs); got != "" {
 		t.Fatalf("used dead listener %s", got)
 	}
 }
