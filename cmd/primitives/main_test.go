@@ -1010,6 +1010,118 @@ func TestStopRunsExtraTestsAndJudgePrintsWhereSites(t *testing.T) {
 	}
 }
 
+func TestJudgeRefReadsSitesFromCommitWithoutCheckout(t *testing.T) {
+	root := initIntentGraphFixture(t)
+	gitRun(t, root, "checkout", "-qb", "pr-head")
+	if err := os.WriteFile(filepath.Join(root, "pkg/a/a.go"), []byte("package a\nfunc Clean() int { return 1 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "pkg/a/added.go"), []byte("package a\n\nfunc NewEntry() int {\n\treturn trustedMarker()\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", "pkg/a/a.go", "pkg/a/added.go")
+	gitRun(t, root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "pr head")
+	prHead := strings.TrimSpace(gitOut(t, root, "rev-parse", "HEAD"))
+	gitRun(t, root, "checkout", "-q", "-")
+	if _, err := os.Stat(filepath.Join(root, "pkg/a/added.go")); !os.IsNotExist(err) {
+		t.Fatalf("base checkout should not contain pkg/a/added.go: %v", err)
+	}
+
+	var out, errBuf bytes.Buffer
+	if code := run(root, []string{"judge", "--json", "--ref", prHead, "pkg/a/a.go", "pkg/a/added.go"}, strings.NewReader(""), &out, &errBuf); code != 0 {
+		t.Fatalf("judge --ref exit = %d: %s", code, errBuf.String())
+	}
+	var checks []primitives.Check
+	if err := json.Unmarshal(out.Bytes(), &checks); err != nil {
+		t.Fatalf("decode judge json: %v\n%s", err, out.String())
+	}
+	if len(checks) != 1 || len(checks[0].Sites) != 1 {
+		t.Fatalf("want 1 check with 1 site from pr-head added.go, got %+v", checks)
+	}
+	site := checks[0].Sites[0]
+	if site.File != "pkg/a/added.go" || site.Line != 4 || site.Func != "NewEntry" {
+		t.Fatalf("unexpected site from pr-head: %+v", site)
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := run(root, []string{"judge", "--json", "--ref", "refs/heads/does-not-exist", "pkg/a/a.go"}, strings.NewReader(""), &out, &errBuf); code != 2 {
+		t.Fatalf("unknown --ref exit = %d, want 2: %s", code, errBuf.String())
+	}
+}
+
+func TestStopRunsExtraTestCommands(t *testing.T) {
+	root := t.TempDir()
+	writeFixtureTree(t, root, map[string]string{
+		".primitives.yml": "strict: false\nlanguages: [ts]\n",
+		"src/ui/card.ts":  "export function card(): string { return 'ok'; }\n",
+		"primitives/ui/primitive.yml": `primitive: ui
+summary: UI cards.
+code: [src/ui/]
+obligations:
+  - kind: extra_tests
+    command: "go __definitely_not_a_subcommand__"
+    why: Run UI checks.
+`,
+	})
+	initGitRepoWithCommit(t, root, "init")
+	if err := os.WriteFile(filepath.Join(root, "src/ui/card.ts"), []byte("export function card(): string { return 'v2'; }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errBuf bytes.Buffer
+	stopIn := `{"cwd":` + jsonString(root) + `,"session_id":"extra-cmd-stop"}`
+	if code := run(root, []string{"stop"}, strings.NewReader(stopIn), &out, &errBuf); code != 0 {
+		t.Fatalf("stop exit = %d: %s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), `"decision":"block"`) || !strings.Contains(out.String(), "extra_tests command") {
+		t.Fatalf("expected stop to block on failing extra_tests command, got:\n%s", out.String())
+	}
+
+	writeFixtureTree(t, root, map[string]string{
+		"primitives/ui/primitive.yml": `primitive: ui
+summary: UI cards.
+code: [src/ui/]
+obligations:
+  - kind: extra_tests
+    command: "go version"
+    why: Run UI checks.
+`,
+	})
+	out.Reset()
+	errBuf.Reset()
+	if code := run(root, []string{"stop"}, strings.NewReader(stopIn), &out, &errBuf); code != 0 {
+		t.Fatalf("stop exit = %d: %s", code, errBuf.String())
+	}
+	if strings.Contains(out.String(), "extra_tests command") {
+		t.Fatalf("passing extra_tests command should not fail, got:\n%s", out.String())
+	}
+
+	// Go extra_tests commands must apply ProjectEnv just like runGoCommand so
+	// cross-compilation GOOS/GOARCH env vars do not break host `go test` checks.
+	writeFixtureTree(t, root, map[string]string{
+		"go.mod":        "module example.test/extracmd\n\ngo 1.24\n",
+		"smoke_test.go": "package extracmd\n\nimport \"testing\"\n\nfunc TestSmoke(t *testing.T) {}\n",
+		"primitives/ui/primitive.yml": `primitive: ui
+summary: UI cards.
+code: [src/ui/]
+obligations:
+  - kind: extra_tests
+    command: "go test -count=1 ."
+    why: Run host Go tests.
+`,
+	})
+	t.Setenv("GOOS", "js")
+	t.Setenv("GOARCH", "wasm")
+	out.Reset()
+	errBuf.Reset()
+	if code := run(root, []string{"stop"}, strings.NewReader(stopIn), &out, &errBuf); code != 0 {
+		t.Fatalf("stop exit under GOOS=js GOARCH=wasm = %d: %s", code, errBuf.String())
+	}
+	if strings.Contains(out.String(), "extra_tests command") {
+		t.Fatalf("Go extra_tests command should ignore cross-compile GOOS/GOARCH, got:\n%s", out.String())
+	}
+}
+
 func TestStopManualGateNoticeOnceAndPlanDecisions(t *testing.T) {
 	root := initIntentGraphFixture(t)
 	primBytes, err := os.ReadFile(filepath.Join(root, "primitives/a/primitive.yml"))
@@ -1362,4 +1474,64 @@ func assertCLIFlagsAndGitEdgeCasesRound3(t *testing.T, root string) {
 func jsonString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+func TestStopRunsFastRunGenChecksBeforePackageSuite(t *testing.T) {
+	root := t.TempDir()
+	writeFixtureTree(t, root, map[string]string{
+		"go.mod":        "module example.test/rungenstop\n\ngo 1.24\n",
+		"docs/guide.md": "# v1\n",
+		"docs/archive_test.go": `package docs
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestArchiveMatches(t *testing.T) {
+	b, err := os.ReadFile("guide.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "v1") {
+		t.Fatal("stale archive")
+	}
+}
+`,
+		"pkg/a/a.go":      "package a\nfunc A() int { return 1 }\n",
+		"pkg/a/a_test.go": "package a\nimport \"testing\"\nfunc TestSlowSuiteMarker(t *testing.T) { t.Fatal(\"BROAD_SUITE_RAN\") }\n",
+		"primitives/docs/primitive.yml": `primitive: docs
+summary: Embedded docs.
+code: [docs/]
+obligations:
+  - kind: run_gen
+    command: go generate ./docs
+    verified_by: docs.TestArchiveMatches
+    why: Archive must match disk.
+`,
+		"primitives/a/primitive.yml": "primitive: a\nsummary: Package a.\ncode: [pkg/a/]\n",
+	})
+	gitRun(t, root, "init", "-q")
+	gitRun(t, root, "config", "user.name", "Test")
+	gitRun(t, root, "config", "user.email", "test@example.invalid")
+	gitRun(t, root, "add", ".")
+	gitRun(t, root, "commit", "-q", "-m", "init")
+
+	writeFixtureTree(t, root, map[string]string{
+		"docs/guide.md": "# v2\n",
+		"pkg/a/a.go":    "package a\nfunc A() int { return 2 }\n",
+	})
+
+	var out, errBuf bytes.Buffer
+	if code := run(root, []string{"stop"}, strings.NewReader(`{"session_id":"s1"}`), &out, &errBuf); code != 0 {
+		t.Fatalf("stop exited %d: %s", code, errBuf.String())
+	}
+	got := out.String()
+	if !strings.Contains(got, "run_gen obligation (docs.TestArchiveMatches) failed") || !strings.Contains(got, "go generate ./docs") {
+		t.Fatalf("expected run_gen obligation failure with command hint, got:\n%s", got)
+	}
+	if strings.Contains(got, "BROAD_SUITE_RAN") {
+		t.Fatalf("stop should fail fast on run_gen before running broad package suite, got:\n%s", got)
+	}
 }

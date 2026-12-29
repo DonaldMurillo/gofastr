@@ -14,6 +14,8 @@
 #   previous.txt     the summary comment of the last review
 #   rules.txt        the registry's review questions for the changed files, after
 #                    a line that says so if the checkout has the merged change in it
+#   sites.txt        matched where-selector sites from the pull request head
+#                    (untrusted review material, kept out of rules.txt)
 #   lines.tsv        path and number of every line that can take a comment, and
 #                    its row in diff.patch, once for each row of a long line
 #   parts.json       the line ranges of diff.patch that one session each reads
@@ -115,15 +117,32 @@ prepare() {
       >"$OUT/parts.json"
 
   : >"$OUT/rules.txt"
+  : >"$OUT/sites.txt"
   if [ -n "$merged" ] && git merge-base --is-ancestor "$merged" HEAD; then
     echo "This pull request is merged already: the checkout here is not from before the change, it has the change in it." >"$OUT/rules.txt"
   fi
-  # This checkout's tool and registry, asked about the changed paths by name.
-  git diff --name-only -z --no-renames refs/claude-review/base...refs/claude-review/head |
+  # This checkout's tool and registry, reading changed file contents from the PR head without checking them out.
+  # Trusted registry questions go to rules.txt; PR-derived site lines go to untrusted sites.txt with control bytes scrubbed.
+  local judge_json
+  judge_json=$(mktemp)
+  if ! git diff --name-only -z --no-renames refs/claude-review/base...refs/claude-review/head |
     xargs -0 printf './%s\0' |
-    xargs -0 go run ./cmd/primitives judge --json |
-    jq -rs 'add // [] | unique_by([.primitive, .invariant])[]
-      | "\(.primitive)/\(.invariant)\n  rule: \(.rule)\n  ask:  \(.question)"' >>"$OUT/rules.txt"
+    xargs -0 go run ./cmd/primitives judge --json --ref refs/claude-review/head >"$judge_json"; then
+    rm -f "$judge_json"
+    return 1
+  fi
+  jq -rs 'add // [] | unique_by([.primitive, .invariant])[]
+    | "\(.primitive)/\(.invariant)\n  rule: \(.rule)\n  ask:  \(.question)"' "$judge_json" >>"$OUT/rules.txt"
+  jq -rs 'def clean: gsub("[[:cntrl:]]+"; " ");
+    add // [] | group_by([.primitive, .invariant])[]
+    | {primitive: .[0].primitive, invariant: .[0].invariant,
+       sites: ([.[].sites // [] | .[]] | unique_by([.file, .line, .func, .snippet]))}
+    | select((.sites | length) > 0)
+    | "\(.primitive)/\(.invariant)\n"
+      + (.sites | map("  site: \(.file | clean):\(.line)"
+        + (if (.func // "") != "" then " (\(.func | clean))" else "" end)
+        + ": \(.snippet | clean)") | join("\n"))' "$judge_json" >>"$OUT/sites.txt"
+  rm -f "$judge_json"
 
   echo "head=$(git rev-parse refs/claude-review/head)"
   echo "fork=$fork"
