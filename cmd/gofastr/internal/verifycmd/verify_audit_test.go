@@ -78,6 +78,47 @@ func handler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func TestVerifyAuditLocalModelFallback(t *testing.T) {
+	dir := writeVerifyAuditFixture(t)
+	model := filepath.Join(dir, "broken.gguf")
+	if err := os.WriteFile(model, []byte("invalid model"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "query.go"), []byte(`package main
+import "database/sql"
+func query(db *sql.DB, id string) { db.Query("SELECT name FROM users WHERE id=" + id) }
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, spec := range []string{model, "off"} {
+		t.Setenv("GOFASTR_CODE_AUDIT_MODEL", spec)
+		out, code := captureVerify(t, []string{"--no-vet", "--audit", "--json", "--root", dir})
+		var result struct {
+			Audit struct {
+				Traces []struct{ Stage, Model, Decision string }
+			} `json:"code_audit"`
+		}
+		if err := json.Unmarshal([]byte(out), &result); err != nil || code != 0 {
+			t.Fatalf("verify --audit exit %d, JSON error %v: %s", code, err, out)
+		}
+		var neural, local bool
+		for _, tr := range result.Audit.Traces {
+			switch tr.Stage {
+			case "neural_gguf":
+				neural = true
+				if tr.Model != "gguf:broken" || tr.Decision != "FALLBACK(error)" {
+					t.Fatalf("unexpected model trace: %+v", tr)
+				}
+			case "calibrated_s1":
+				local = true
+			}
+		}
+		if neural != (spec == model) || !local || !strings.Contains(out, "code.s1.raw_sql_interpolation") {
+			t.Fatalf("model %q: expected local SQL check and fallback only with broken model: %s", spec, out)
+		}
+	}
+}
+
 func writeVerifyAuditFixture(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()

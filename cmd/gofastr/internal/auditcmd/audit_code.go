@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	_ "github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
@@ -78,8 +79,8 @@ func resolveCodeNeuralAuditor(opts codeArgs) codeaudit.NeuralCodeAuditor {
 	if opts.noS1 {
 		return nil
 	}
-	if modelPath := auditgguf.ResolveCodeModelPath(opts.model); modelPath != "" {
-		return auditgguf.NewLazyCodeAuditor(modelPath)
+	if auditor := auditgguf.ResolveCodeAuditor(opts.model); auditor != nil {
+		return auditor
 	}
 	if isExplicitModelPath(opts.model) {
 		auditFail(2, "audit code: --model %q not found or unreadable", opts.model)
@@ -174,18 +175,9 @@ func runAuditCodeHook(stdin io.Reader, stdout io.Writer, fallbackRoot string) {
 		_ = primitives.WriteHookOutput(stdout, payload.HookEvent, "")
 		return
 	}
-	var allTargets []string
-	var notes []string
-	for _, grp := range groups {
-		graph, err := codeaudit.Run(context.Background(), codeaudit.RunConfig{Root: grp.root})
-		if err != nil {
-			continue
-		}
-		allTargets = append(allTargets, grp.targets...)
-		for _, relEdited := range grp.targets {
-			notes = append(notes, collectHookNotes(graph, relEdited)...)
-		}
-	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	allTargets, notes := auditHookGroups(ctx, groups, auditgguf.ResolveCodeAuditor(""))
 	if len(notes) == 0 {
 		_ = primitives.WriteHookOutput(stdout, payload.HookEvent, "")
 		return
@@ -195,6 +187,20 @@ func runAuditCodeHook(stdin io.Reader, stdout io.Writer, fallbackRoot string) {
 	}
 	msg := "GoFastr recipe & hygiene check on " + strings.Join(allTargets, ", ") + ":\n" + strings.Join(notes, "\n")
 	_ = primitives.WriteHookOutput(stdout, payload.HookEvent, msg)
+}
+
+func auditHookGroups(ctx context.Context, groups []hookAuditGroup, auditor codeaudit.NeuralCodeAuditor) (targets, notes []string) {
+	for _, grp := range groups {
+		graph, err := codeaudit.Run(ctx, codeaudit.RunConfig{Root: grp.root, NeuralAuditor: auditor})
+		if err != nil {
+			continue
+		}
+		targets = append(targets, grp.targets...)
+		for _, relEdited := range grp.targets {
+			notes = append(notes, collectHookNotes(graph, relEdited)...)
+		}
+	}
+	return targets, notes
 }
 
 func readAuditHookPayload(stdin io.Reader) (auditHookPayload, bool) {
@@ -386,7 +392,7 @@ func printAuditCodeHelp() {
 	fmt.Println("  --demote <ID,...>        Temporarily demote verify rule(s) into the advisory audit lane")
 	fmt.Println("  --strict                 Treat warn-level rules as blocking too")
 	fmt.Println("  --no-s1                  Disable Tier 1 calibrated Local S1 semantic triage")
-	fmt.Println("  --model <auto|gguf|off|path>  Pass 2 local model (default: auto = instant calibrated S1; gguf or path = pure-Go GGUF)")
+	fmt.Println("  --model <auto|gguf|off|path>  auto checks GOFASTR_CODE_AUDIT_MODEL then the cache, with Local S1 fallback")
 	fmt.Println("  --llm-url <url>          Optional Tier 2 BYO-LLM endpoint for ESCALATE items only")
 	fmt.Println("  --llm-model <name>       Optional Tier 2 BYO-LLM model name")
 	fmt.Println("  --llm-key-env <VAR>      Env var holding BYO-LLM API key (default: GOFASTR_AUDIT_LLM_API_KEY)")

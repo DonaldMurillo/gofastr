@@ -20,6 +20,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/core/netguard"
 	_ "github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
+	"github.com/DonaldMurillo/gofastr/internal/auditgguf"
 	"github.com/DonaldMurillo/gofastr/internal/codeaudit"
 	"github.com/DonaldMurillo/gofastr/internal/devstate"
 )
@@ -91,12 +92,13 @@ func runDevMCP(args []string) {
 // devBridge is the stdio MCP server of `gofastr dev mcp`: the record's tools, answered from disk, and the tools of
 // the app that is up, forwarded to its /mcp.
 type devBridge struct {
-	dir     string
-	srv     *mcp.Server
-	out     *lockedWriter
-	client  *http.Client
-	browser *devbrowser.Browser
-	own     map[string]bool
+	dir         string
+	srv         *mcp.Server
+	out         *lockedWriter
+	client      *http.Client
+	browser     *devbrowser.Browser
+	codeAuditor codeaudit.NeuralCodeAuditor
+	own         map[string]bool
 
 	ready chan struct{}
 
@@ -132,6 +134,7 @@ func newDevBridge(dir string, out io.Writer) (*devBridge, error) {
 	b := &devBridge{
 		dir: dir, srv: mcp.NewServer(), out: &lockedWriter{w: out}, ready: make(chan struct{}), tools: map[string]appTool{},
 		browser: devbrowser.New(), own: map[string]bool{devstate.SessionTool: true},
+		codeAuditor: auditgguf.ResolveCodeAuditor(""),
 		// The app is on this machine; a proxy from the environment must not see its traffic.
 		client: &http.Client{
 			Transport:     &http.Transport{Proxy: nil, DisableKeepAlives: true},
@@ -189,7 +192,7 @@ func (b *devBridge) ownTools() []bridgeTool {
 		handler: b.recipes,
 	}, bridgeTool{
 		name:        devstate.VerifyTool,
-		description: "Run GoFastr's combined static contract check (`gofastr verify` blocking errors) AND 3-tier code/recipe/hygiene audit (`gofastr audit code` optional best practices + Local S1 triage for hand-rolled HTML/auth/middleware, missing tenant scope, unguarded sensitive GET routes, and missing tests).",
+		description: "Check blocking GoFastr contracts and suggest recipes and hygiene fixes for hand-rolled HTML/auth/middleware, missing tenant scope, unguarded sensitive GET routes, and missing tests. Uses the optional local GGUF model with Local S1 fallback.",
 		schema: object(nil, map[string]any{
 			"strict": field("boolean", "Also treat warn-level contract rules as blocking verify errors."),
 		}),
@@ -240,8 +243,9 @@ func (b *devBridge) verifyCode(ctx context.Context, params map[string]any) (any,
 		return nil, err
 	}
 	graph, err := codeaudit.Run(ctx, codeaudit.RunConfig{
-		Root:   b.projectRoot(),
-		Strict: strict,
+		Root:          b.projectRoot(),
+		Strict:        strict,
+		NeuralAuditor: b.codeAuditor,
 	})
 	if err != nil {
 		return nil, err

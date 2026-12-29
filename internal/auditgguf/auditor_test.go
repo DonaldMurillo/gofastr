@@ -276,6 +276,40 @@ func TestLazyAuditorCancelledContextRetryable(t *testing.T) {
 	}
 }
 
+func TestResolveCodeAuditor(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("LOCALAPPDATA", dir)
+	t.Setenv("XDG_CACHE_HOME", dir)
+	t.Setenv(EnvCodeModelPath, "")
+	if aud := ResolveCodeAuditor(""); aud != nil {
+		t.Fatalf("empty cache selected %v", aud)
+	}
+	path, err := DefaultCodeModelPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeSyntheticGGUF(t, path)
+	aud, ok := ResolveCodeAuditor("").(*LazyCodeAuditor)
+	if !ok || aud.path != path || aud.Loaded() {
+		t.Fatalf("expected deferred cached code model, got %v", aud)
+	}
+	res, err := aud.AuditCode(t.Context(), "code-audit-prompt-v1\nSLOT $FILE0 kind=file")
+	if err != nil || res.ModelName != aud.Name() || !aud.Loaded() {
+		t.Fatalf("cached model inference: %+v, %v", res, err)
+	}
+	t.Setenv(EnvCodeModelPath, "off")
+	if got := ResolveCodeAuditor(""); got != nil {
+		t.Fatalf("disabled model selected %v", got)
+	}
+	if got := ResolveCodeAuditor(path); got == nil || got.Name() != aud.Name() {
+		t.Fatalf("explicit path did not override environment: %v", got)
+	}
+}
+
 func TestResolveModelPathAutoEnvAndDisable(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

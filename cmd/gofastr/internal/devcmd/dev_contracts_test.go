@@ -2177,6 +2177,11 @@ func TestBrowserTasteProfileResolvesFromProjectRoot(t *testing.T) {
 
 func TestDevVerifyResolvesProjectRootFromDevStateDir(t *testing.T) {
 	project := t.TempDir()
+	model := filepath.Join(project, "unused.gguf")
+	if err := os.WriteFile(model, []byte("must not load on a clean project"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOFASTR_CODE_AUDIT_MODEL", model)
 	if err := os.WriteFile(filepath.Join(project, "go.mod"), []byte("module example.com/devverify\n\ngo 1.26\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -2197,7 +2202,12 @@ func TestDevVerifyResolvesProjectRootFromDevStateDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dev_verify failed when initialized from devstate.Dir(project): %v", err)
 	}
-	if ans == nil {
-		t.Fatal("dev_verify returned nil answer")
+	result, ok := ans.(mcp.ToolResult)
+	if !ok || len(result.Content) == 0 {
+		t.Fatalf("dev_verify returned no graph: %+v", ans)
+	}
+	facts := result.Content[0].Text
+	if !strings.Contains(facts, "gguf:unused") || !strings.Contains(facts, "SKIPPED(0_candidates)") {
+		t.Fatalf("expected lazy local model on a clean project: %s", facts)
 	}
 }

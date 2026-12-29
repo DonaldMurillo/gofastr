@@ -119,3 +119,12 @@ func DefaultCodeModelPath() (string, error) {
 func ResolveCodeModelPath(flagVal string) string {
 	return resolveModelPath(flagVal, EnvCodeModelPath, DefaultCodeModelFilenames)
 }
+
+// ResolveCodeAuditor selects the local model without loading weights. An empty
+// spec uses the environment and cache. A nil auditor leaves Local S1 in charge.
+func ResolveCodeAuditor(spec string) codeaudit.NeuralCodeAuditor {
+	if path := ResolveCodeModelPath(spec); path != "" {
+		return NewLazyCodeAuditor(path)
+	}
+	return nil
+}

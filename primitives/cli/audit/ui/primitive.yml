@@ -96,6 +96,14 @@ invariants:
       - test: internal/codeaudit.TestCodeAuditYAMLCustomRulesAndStrictRejection
       - test: internal/codeaudit.TestTier1EscalationAndBYOLLMVerifierRejectsHallucinations
       - test: internal/codeaudit.TestMatchRecipesLookup
+  - id: local-code-model-across-entry-points
+    rule: Audit code, verify --audit, dev_verify and post-edit hooks share lazy local GGUF selection. Local S1 covers unresolved candidates and model failure. Only the standalone audit command can escalate code findings to an external LLM.
+    enforced_by:
+      - test: internal/auditgguf.TestResolveCodeAuditor
+      - test: internal/codeaudit.TestPass2NeuralOverflowCandidatesFallBackToLocalS1
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyAuditLocalModelFallback
+      - test: cmd/gofastr/internal/devcmd.TestDevVerifyResolvesProjectRootFromDevStateDir
+      - test: cmd/gofastr/internal/auditcmd.TestAuditHookGroupsLocalModel
   - id: audit-refuses-half-set-options
     rule: audit ui, audit code, audit taste and audit model refuse with exit 2 a color scheme other than light or dark, one of the LLM URL and model without the other, a vision head without a vision URL and a model install without --file or --url.
     enforced_by:
