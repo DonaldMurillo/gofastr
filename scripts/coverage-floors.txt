@@ -101,8 +101,9 @@
 ./core/config/ 95.0
 ./core/content/ 94.0
 ./core/content/internal/contenttest/ 0.0
-./core/content/lexical/ 88.6
-./core/content/prosemirror/ 90.2
+./core/content/internal/editorjson/ 93.3
+./core/content/lexical/ 90.0
+./core/content/prosemirror/ 92.2
 ./core/datexport/ 98.7
 ./core/deploy/ 99.5
 ./core/deploy/deploytest/ 99.5
