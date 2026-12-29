@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/DonaldMurillo/gofastr/primitives"
 )
@@ -171,5 +172,66 @@ func TestPublicIntentGraphConstants(t *testing.T) {
 	}
 	if slices.Contains(kinds, "") || slices.Contains(statuses, "") || slices.Contains(edges, "") {
 		t.Fatalf("empty graph constant exported: kinds=%v statuses=%v edges=%v", kinds, statuses, edges)
+	}
+}
+
+func TestPublicChecksAndSymbolIndex(t *testing.T) {
+	fsys := fstest.MapFS{
+		"api/api.go":  {Data: []byte("package api\n\nimport \"os\"\n\nfunc Open() { _, _ = os.Create(\"x\") }\n")},
+		"web/app.ts":  {Data: []byte("// eval(1)\nexport function render(): void { eval(2) }\n")},
+		"tool/run.py": {Data: []byte("# eval(1)\neval(2)\n")},
+		"lib/lib.rs":  {Data: []byte("// eval(1)\nfn run() { eval(2) }\n")},
+	}
+	call, err := primitives.ParseCheckSpec("forbid_call(os.Create)")
+	if got := primitives.EvaluateCheck(fsys, call, []string{"api/"}); err != nil || len(got) != 1 || !strings.Contains(got[0], "api/api.go:5") {
+		t.Errorf("forbid_call found %v, %v", got, err)
+	}
+	pattern, err := primitives.ParseCheckSpec(`forbid_pattern("eval\(")`)
+	for _, tc := range []struct {
+		lang primitives.LanguageAdapter
+		file string
+	}{{primitives.JSAdapter(), "web/app.ts"}, {primitives.PythonAdapter(), "tool/run.py"}, {primitives.RustAdapter(), "lib/lib.rs"}} {
+		got := primitives.EvaluateCheckWithLanguages(fsys, pattern, []string{tc.file}, []primitives.LanguageAdapter{tc.lang})
+		if err != nil || len(got) != 1 || !strings.HasPrefix(got[0], tc.file+":2:") {
+			t.Errorf("forbid_pattern read as %s found %v, %v; want the call outside the comment", tc.lang.Name(), got, err)
+		}
+	}
+	all := primitives.BuildSymbolIndex(fsys)
+	goOnly := primitives.BuildSymbolIndexWithLanguages(fsys, []primitives.LanguageAdapter{primitives.GoAdapter()})
+	if !slices.Equal(all.Symbols["Open"], []string{"api/api.go"}) || !slices.Equal(all.Symbols["render"], []string{"web/app.ts"}) {
+		t.Errorf("default index holds %v", all.Symbols)
+	}
+	if !slices.Equal(goOnly.Symbols["Open"], []string{"api/api.go"}) || len(goOnly.Symbols["render"]) != 0 || !goOnly.Files["web/app.ts"] {
+		t.Errorf("Go-only index holds %v of files %v", goOnly.Symbols, goOnly.Files)
+	}
+	var names []string
+	for _, lang := range primitives.DefaultLanguages() {
+		names = append(names, lang.Name())
+	}
+	if !slices.Equal(names, []string{"go", "js", "python", "rust"}) {
+		t.Errorf("default languages = %v", names)
+	}
+}
+
+func TestPublicRuleFilesGraphAndOptions(t *testing.T) {
+	const rule = "primitives/api/primitive.yml"
+	if got := primitives.RuleFiles([]string{rule, "api/api.go", primitives.NeutralConfigFile}); !slices.Equal(got, []string{rule, primitives.NeutralConfigFile}) || primitives.IsRuleFile("api/api.go") {
+		t.Errorf("rule files = %v", got)
+	}
+	before := []byte("primitive: api\ninvariants:\n  - id: returns-errors\n    rule: Operations return errors.\n")
+	edits := primitives.DiffRules(rule, before, []byte("primitive: api\n"))
+	if want := []primitives.RuleEdit{{File: rule, Owner: "api", Kind: "invariant", ID: "returns-errors", Change: "removed"}}; !slices.Equal(edits, want) {
+		t.Errorf("rule edits = %+v", edits)
+	}
+	if g := primitives.NewIntentGraph("add a route"); g.Version != primitives.GraphVersion || len(g.Nodes) != 1 || g.Nodes[0].Label != "add a route" || g.Nodes[0].Kind != primitives.NodeTask {
+		t.Errorf("new graph = %+v", g)
+	}
+	reg, parse, err := primitives.LoadWithOptions(consumerProject(t), primitives.Options{ToolCommand: "mytool rules"})
+	if err != nil || len(parse) != 0 {
+		t.Fatal(err, parse)
+	}
+	defer reg.Close()
+	if got := reg.ToolCommand(); got != "mytool rules" {
+		t.Errorf("tool command option gave %q", got)
 	}
 }

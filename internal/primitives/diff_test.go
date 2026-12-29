@@ -9,6 +9,7 @@
 package primitives
 
 import (
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -593,6 +594,70 @@ func TestWorkspaceLookupSkipsDirectories(t *testing.T) {
 	}
 }
 
+func lastWorkspaceSetting(env []string) string {
+	for _, entry := range slices.Backward(env) {
+		if work, ok := strings.CutPrefix(entry, "GOWORK="); ok {
+			return work
+		}
+	}
+	return "unset"
+}
+
+func TestProjectEnvPicksTheWorkspace(t *testing.T) {
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := filepath.Join(parent, "app")
+	write(t, parent, "app/go.mod", "module example.test/app\n")
+	write(t, parent, "go.work", "go 1.27\nuse ./app\n")
+	write(t, parent, "abs.work", "go 1.27\nuse "+filepath.ToSlash(app)+"\n")
+	write(t, parent, "other.work", "go 1.27\nuse ./elsewhere\n")
+	write(t, parent, "broken.work", "use (\n")
+	for _, tc := range []struct{ gowork, want string }{
+		{"off", "off"},
+		{"auto", filepath.Join(parent, "go.work")},
+		{filepath.Join(parent, "abs.work"), filepath.Join(parent, "abs.work")},
+		{filepath.Join(parent, "other.work"), "off"},
+		{filepath.Join(parent, "broken.work"), filepath.Join(parent, "broken.work")},
+		{filepath.Join(parent, "missing.work"), filepath.Join(parent, "missing.work")},
+		{"relative.work", "relative.work"},
+	} {
+		t.Setenv("GOWORK", tc.gowork)
+		cmd := exec.Command("go")
+		cmd.Dir = app
+		if got := lastWorkspaceSetting(ProjectEnv(cmd)); got != tc.want {
+			t.Errorf("GOWORK=%s gave the project GOWORK=%s, want %s", tc.gowork, got, tc.want)
+		}
+	}
+}
+
+func TestMatchingAncestorKeepsTheCallersSpelling(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	physical, link := filepath.Join(base, "real"), filepath.Join(base, "link")
+	write(t, physical, "app/go.mod", "module example.test/app\n")
+	if err := os.Symlink(physical, link); err != nil {
+		t.Skip(err)
+	}
+	for _, tc := range []struct{ start, target, want string }{
+		{filepath.Join(physical, "app"), physical, physical},
+		{filepath.Join(link, "app"), physical, link},
+		{filepath.Join(link, "app"), filepath.Join(base, "missing"), filepath.Join(base, "missing")},
+		{base, physical, physical},
+	} {
+		if got := matchingAncestor(tc.start, tc.target); got != tc.want {
+			t.Errorf("matchingAncestor(%s, %s) = %s, want %s", tc.start, tc.target, got, tc.want)
+		}
+	}
+	t.Setenv("GOWORK", filepath.Join(physical, "go.work"))
+	if got := workspaceFile(filepath.Join(link, "app")); got != filepath.Join(link, "go.work") {
+		t.Errorf("workspace for a linked checkout = %s", got)
+	}
+}
+
 const validNorthStar = `northstar: security
 summary: Trust boundaries and fail-closed defaults.
 when:
@@ -689,6 +754,61 @@ func TestNorthStarOwnershipAndAbout(t *testing.T) {
 	}
 	if len(res.Primitives) != 1 || res.Primitives[0].Primitive.ID != "store" {
 		t.Fatalf("About primitives = %+v, want [store] via north-star fallback", res.Primitives)
+	}
+}
+
+func aboutScores(res AboutResult) string {
+	var out []string
+	for _, m := range res.NorthStars {
+		out = append(out, fmt.Sprintf("star:%s=%d", m.NorthStar.ID, m.Score))
+	}
+	for _, m := range res.Primitives {
+		out = append(out, fmt.Sprintf("prim:%s=%d", m.Primitive.ID, m.Score))
+	}
+	for _, m := range res.Decisions {
+		out = append(out, fmt.Sprintf("dec:%s/%s=%d", m.Primitive.ID, m.Decision.ID, m.Score))
+	}
+	return strings.Join(out, " ")
+}
+
+func TestAboutRanksAndTrims(t *testing.T) {
+	accepted := func(id, text string) Decision { return Decision{ID: id, Status: StatusAccepted, Decision: text} }
+	c := &Registry{NorthStars: []*NorthStar{
+		{ID: "zeta", Summary: "Token."},
+		{ID: "lexer", Summary: "Tokenizer internals."},
+		{ID: "crypto", Summary: "Token signing.", Covers: []Ref{{Value: "signer"}}},
+		{ID: "audit", Summary: "Token trails.", Decisions: []Decision{{ID: "old", Status: StatusSuperseded, Decision: "Log every token."}}},
+		{ID: "expiry", Summary: "Token expiry.", Covers: []Ref{{Value: "vault"}}, Decisions: []Decision{accepted("rotate", "Rotate each token.")}},
+		{ID: "empty", Summary: "Orphan rules."},
+	}, Primitives: []*Primitive{
+		{ID: "vault", Summary: "Holds secrets.", Decisions: []Decision{accepted("v1", "One token store.")}},
+		{ID: "signer", Summary: "Signs a token.", Decisions: []Decision{{ID: "s0", Status: StatusSuperseded, Decision: "Any token."}, accepted("s1", "Tokenizer stays.")}},
+		{ID: "signer.keys", Summary: "Token keys."},
+		{ID: "misc", Summary: "Parses a token."},
+	}}
+	for i := range 12 {
+		c.Primitives = append(c.Primitives, &Primitive{ID: fmt.Sprintf("p%02d", i), Summary: "Token."})
+	}
+	for i := range 7 {
+		c.Primitives[3].Decisions = append(c.Primitives[3].Decisions, accepted(fmt.Sprintf("d%d", i), "Keep the token."))
+	}
+	for _, tc := range []struct{ query, want string }{
+		{"the a of", ""},
+		{"orphan", "star:empty=14"},
+		{"expiry token", "star:expiry=134 prim:misc=46 prim:vault=38 prim:signer=28 prim:p00=26"},
+		{"token", "star:expiry=20 star:audit=14 star:crypto=14 prim:misc=46 prim:vault=38 prim:signer=36 prim:p00=26 prim:p01=26"},
+	} {
+		got := aboutScores(c.About(tc.query))
+		if !strings.HasPrefix(got, tc.want) || tc.want == "" && got != "" {
+			t.Errorf("About(%q) = %s, want it to start %s", tc.query, got, tc.want)
+		}
+	}
+	got := aboutScores(c.About("token"))
+	if strings.Count(got, "prim:") != 12 || strings.Contains(got, "signer.keys") || strings.Contains(got, "p09") {
+		t.Errorf("primitives were not cut to the best twelve: %s", got)
+	}
+	if want := " dec:misc/d0=8 dec:misc/d1=8 dec:misc/d2=8 dec:misc/d3=8 dec:misc/d4=8 dec:misc/d5=8 dec:misc/d6=8 dec:vault/v1=8"; !strings.HasSuffix(got, want) {
+		t.Errorf("decisions = %s, want the best eight: %s", got, want)
 	}
 }
 
