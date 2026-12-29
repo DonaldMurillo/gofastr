@@ -277,6 +277,7 @@ func (h countingHasher) Verify(p, hash string) bool    { return BcryptHasher{}.V
 
 func TestCustomHasherDummyCachedOnce(t *testing.T) {
 	withDefaultBcryptCost(t)
+	t.Cleanup(func() { dummyHashes.Delete(hasherKey(countingHasher{})) })
 	n := 0
 	if a, b := dummyHashFor(countingHasher{calls: &n}), dummyHashFor(countingHasher{calls: new(int)}); a != b || n != 1 {
 		t.Errorf("dummy derived %d times (same=%v), want 1", n, a == b)
