@@ -682,3 +682,57 @@ func BenchmarkSearchFirstPage(b *testing.B) {
 		return len(es), err
 	})
 }
+
+func refCountLogs(logs []refLog, inRange func(time.Time) (int, bool), want []telemetry.LogBucket) {
+	for _, l := range logs {
+		i, ok := inRange(l.Time)
+		if !ok || l.Level < slog.LevelInfo {
+			continue
+		}
+		want[i].Total++
+		if l.Level >= slog.LevelError {
+			want[i].Errors++
+		} else if l.Level >= slog.LevelWarn {
+			want[i].Warns++
+		}
+	}
+}
+
+func TestHistogramAndHeatmapMatchTheReferenceCounts(t *testing.T) {
+	fx := newFixtureSealed(t, 1)
+	const cols = 6
+	from, to := fx.stats.First.Add(time.Hour), fx.stats.Last.Add(-time.Hour)
+	step := to.Sub(from) / cols
+	inRange := func(at time.Time) (int, bool) { return int(at.Sub(from) / step), !at.Before(from) && at.Before(to) }
+
+	wantLogs := make([]telemetry.LogBucket, cols)
+	for i := range wantLogs {
+		wantLogs[i].Time = from.Add(time.Duration(i) * step)
+	}
+	refCountLogs(fx.logs, inRange, wantLogs)
+	gotLogs := must(fx.store.LogHistogram(telemetry.LogQuery{MinLevel: slog.LevelInfo}, from, to, cols, 0))(t)
+	assert(t, slices.Equal(gotLogs, wantLogs) && wantLogs[0].Total > 0 && wantLogs[cols-1].Total > 0, "histogram\n got %+v\nwant %+v", gotLogs, wantLogs)
+
+	wantGrid := make([][]float64, len(telemetry.HeatmapBands))
+	for r := range wantGrid {
+		wantGrid[r] = make([]float64, cols)
+	}
+	for _, tr := range fx.traces {
+		c, ok := inRange(tr.Time)
+		if !ok {
+			continue
+		}
+		dur := time.Duration(tr.DurUS) * time.Microsecond
+		r := slices.IndexFunc(telemetry.HeatmapBands, func(b telemetry.LatencyBand) bool { return dur >= b.Min && (b.Max == 0 || dur < b.Max) })
+		wantGrid[r][c]++
+	}
+	gotGrid, gotStep, err := fx.store.TraceHeatmap(telemetry.TraceQuery{}, from, to, cols, 0)
+	noErr(t, err)
+	assert(t, gotStep == step && fmt.Sprint(gotGrid) == fmt.Sprint(wantGrid), "heatmap step %v\n got %v\nwant %v", gotStep, gotGrid, wantGrid)
+
+	none, _ := fx.store.LogHistogram(telemetry.LogQuery{}, to, from, cols, 0)
+	grid, _, _ := fx.store.TraceHeatmap(telemetry.TraceQuery{}, from, to, 0, 0)
+	assert(t, none == nil && grid == nil, "an empty range or no columns must yield no buckets")
+	skipped := must(fx.store.LogHistogram(telemetry.LogQuery{Text: "no-line-holds-this-word"}, from, to, cols, 0))(t)
+	assert(t, len(skipped) == cols && !slices.ContainsFunc(skipped, func(b telemetry.LogBucket) bool { return b.Total > 0 }), "a word no line holds still counted lines")
+}
