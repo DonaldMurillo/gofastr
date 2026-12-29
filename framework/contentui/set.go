@@ -56,7 +56,19 @@ type Context struct {
 func (c Context) String(name string) string { s, _ := c.Props[name].(string); return s }
 
 // Int is the property name as a whole number, 0 when it is not set.
-func (c Context) Int(name string) int { f, _ := c.Props[name].(float64); return int(f) }
+func (c Context) Int(name string) int {
+	switch v := c.Props[name].(type) {
+	case float64:
+		return int(v)
+	case json.Number: // 2^53 or more
+		if n, err := v.Int64(); err == nil {
+			return int(n)
+		}
+	case int:
+		return v
+	}
+	return 0
+}
 
 // Bool is the property name, false when it is not set.
 func (c Context) Bool(name string) bool { b, _ := c.Props[name].(bool); return b }
@@ -175,7 +187,7 @@ func (s *Set) addBlock(b Block) {
 		panic(fmt.Sprintf("contentui: block %q has no Render", b.Name))
 	}
 	if _, standard := content.StandardBlock(b.Name); !standard {
-		checkFields("block "+b.Name, b.Fields)
+		b.Fields = checkFields("block "+b.Name, b.Fields)
 		s.blocks[b.Name], s.order = &b, append(s.order, b.Name)
 		return
 	}
@@ -197,13 +209,15 @@ func (s *Set) addMark(m Mark) {
 	if m.Render == nil || content.StandardMark(m.Name) || s.marks[m.Name] != nil {
 		panic(fmt.Sprintf("contentui: mark %q needs a Render and a name of its own", m.Name))
 	}
-	checkFields("mark "+m.Name, m.Fields)
+	m.Fields = checkFields("mark "+m.Name, m.Fields)
 	s.marks[m.Name], s.markOrder = &m, append(s.markOrder, m.Name)
 }
 
-func checkFields(owner string, fields []schema.Field) {
+// checkFields returns fields with each Default as a stored document holds it.
+func checkFields(owner string, fields []schema.Field) []schema.Field {
 	seen := map[string]bool{}
-	for _, f := range fields {
+	fields = slices.Clone(fields)
+	for i, f := range fields {
 		if f.Name == "" || seen[f.Name] {
 			panic(fmt.Sprintf("contentui: %s has a field without a name or two named %q", owner, f.Name))
 		}
@@ -211,7 +225,20 @@ func checkFields(owner string, fields []schema.Field) {
 		if f.Hidden || f.ReadOnly || f.AutoGenerate != schema.AutoNone || f.Unique || f.Many || f.WireName != "" {
 			panic(fmt.Sprintf("contentui: %s field %q sets an option that does nothing in a block: Hidden, ReadOnly, AutoGenerate, Unique, Many or WireName", owner, f.Name))
 		}
+		probe := content.Document{Blocks: []content.Block{{Type: "x", Props: map[string]any{f.Name: f.Default}}}}
+		if err := probe.Check(); err != nil {
+			panic(fmt.Sprintf("contentui: %s: %v", owner, err))
+		}
+		if f.Default == nil {
+			continue
+		}
+		f.Default = probe.Normalize().Blocks[0].Props[f.Name]
+		if err := schema.Validate(f, f.Default); err != nil {
+			panic(fmt.Sprintf("contentui: %s field %q has a Default its own rules refuse: %v", owner, f.Name, err))
+		}
+		fields[i] = f
 	}
+	return fields
 }
 
 // Catalog is the content authors may write, for an editor to make its menus

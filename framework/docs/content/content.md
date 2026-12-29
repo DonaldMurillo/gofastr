@@ -292,7 +292,7 @@ document is stored as null.
 | Field | What it does |
 |---|---|
 | `Name`, `Label` | The type in the saved document, and its name in an editor's menu. |
-| `Fields` | Its properties, checked with the same rules as an entity's fields. |
+| `Fields` | Its properties, checked with the same rules as an entity's fields. `Render` gets a field's `Default` where the author left it out, and `New` panics on one that breaks the field's own rules. |
 | `Text` | It holds formatted text, handed to `Render` as `Context.Text`. |
 | `Blocks` | It holds other blocks, handed over as `Context.Blocks`. |
 | `Render` | Draws it. |

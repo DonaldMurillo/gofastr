@@ -1,9 +1,12 @@
 package content
 
 import (
+	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
 
 var markOrder = []string{Link, Highlight, Bold, Italic, Underline, Strike, Superscript, Subscript, InlineCode}
@@ -24,8 +27,9 @@ var defaults = map[string]map[string]any{
 
 // Normalize returns the document in the one spelling its content has. Runs
 // of spaces a page would show as one become one, spans under the same marks
-// join, marks take a fixed order, a property at its default goes, and so
-// does a paragraph with no text, which a page does not show.
+// join, marks take a fixed order, a property is the type Parse gives it,
+// one at its default goes, and so does a paragraph with no text, which a
+// page does not show.
 func (d Document) Normalize() Document { return Document{Blocks: normalizeBlocks(d.Blocks)} }
 
 func normalizeBlocks(blocks []Block) []Block {
@@ -64,16 +68,28 @@ func withProp(props map[string]any, name string, v any) map[string]any {
 func normalizeProps(owner string, props map[string]any) map[string]any {
 	var out map[string]any
 	for name, v := range props {
-		if v == nil {
+		if v = plain(v); v == nil {
 			continue
-		}
-		if i, ok := v.(int); ok {
-			v = float64(i)
 		}
 		if def, ok := defaults[owner][name]; ok && def == v {
 			continue
 		}
 		out = withProp(out, name, v)
+	}
+	return out
+}
+
+// plain is v as Parse gives it: a Go integer or a string type of the app's
+// own becomes the float64, json.Number or string its JSON is read as.
+func plain(v any) any {
+	switch v.(type) {
+	case nil, string, float64, bool, json.Number, []any, map[string]any:
+		return v
+	}
+	var out any
+	raw, err := json.Marshal(v)
+	if err != nil || jsonexact.Unmarshal(raw, &out) != nil {
+		return v // Marshal reports it
 	}
 	return out
 }

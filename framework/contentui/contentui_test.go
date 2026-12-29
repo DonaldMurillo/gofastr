@@ -3,6 +3,7 @@ package contentui_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -134,6 +135,44 @@ func TestDrawingAStandardBlockAnotherWay(t *testing.T) {
 	}
 }
 
+func TestABlockReadsADefaultAsItReadsAStoredValue(t *testing.T) {
+	type size string
+	var seen contentui.Context
+	fields := []schema.Field{
+		{Name: "count", Type: schema.Int, Default: 3},
+		{Name: "id", Type: schema.Int, Default: int64(1<<60 + 1)},
+		{Name: "size", Type: schema.Enum, Values: []string{"small", "large"}, Default: size("large")},
+		{Name: "open", Type: schema.Bool, Default: true},
+	}
+	set := contentui.New(contentui.Config{Blocks: []contentui.Block{{Name: "x", Fields: fields, Render: func(c contentui.Context) (render.HTML, error) {
+		seen = c
+		return "", nil
+	}}}})
+	if fields[0].Default != 3 {
+		t.Errorf("New changed the app's own field to %#v", fields[0].Default)
+	}
+	var props []map[string]any
+	for name, d := range map[string]content.Document{
+		"left out":    doc(t, `{"type":"x"}`),
+		"stored":      doc(t, `{"type":"x","props":{"count":3,"id":1152921504606846977,"size":"large","open":true}}`),
+		"built in Go": {Blocks: []content.Block{{Type: "x", Props: map[string]any{"count": int64(3), "id": int64(1<<60 + 1), "size": size("large")}}}},
+	} {
+		if err := set.Check(d.Normalize()); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		set.Render(context.Background(), d, contentui.Options{})
+		if seen.Int("count") != 3 || int64(seen.Int("id")) != 1<<60+1 || seen.String("size") != "large" || !seen.Bool("open") {
+			t.Errorf("%s: %#v", name, seen.Props)
+		}
+		if props = append(props, seen.Props); !reflect.DeepEqual(props[0], seen.Props) {
+			t.Errorf("%s: %#v is not %#v", name, seen.Props, props[0])
+		}
+	}
+	if n := (contentui.Context{Props: map[string]any{"count": 3}}).Int("count"); n != 3 {
+		t.Errorf("a Context made by hand reads %d", n)
+	}
+}
+
 func TestCatalogDescribesTheBlocksAndMarks(t *testing.T) {
 	blocks, marks := map[string]contentui.BlockInfo{}, map[string]contentui.MarkInfo{}
 	catalog := article.Catalog()
@@ -172,6 +211,9 @@ func TestNewRefusesWhatCouldNotWork(t *testing.T) {
 		"a hidden field":     {Blocks: []contentui.Block{{Name: "x", Render: draw, Fields: []schema.Field{{Name: "a", Hidden: true}}}}},
 		"a field's API name": {Blocks: []contentui.Block{{Name: "x", Render: draw, Fields: []schema.Field{{Name: "a", WireName: "b"}}}}},
 		"two of one field":   {Blocks: []contentui.Block{{Name: "x", Render: draw, Fields: []schema.Field{{Name: "a"}, {Name: "a"}}}}},
+		"a field's name":     {Blocks: []contentui.Block{{Name: "x", Render: draw, Fields: []schema.Field{{Name: "a b"}}}}},
+		"a wrong default":    {Blocks: []contentui.Block{{Name: "x", Render: draw, Fields: []schema.Field{{Name: "a", Type: schema.Int, Default: "many"}}}}},
+		"a mark's default":   {Marks: []contentui.Mark{{Name: "x", Render: draw, Fields: []schema.Field{{Name: "a", Type: schema.Enum, Values: []string{"b"}, Default: "c"}}}}},
 		"a standard mark":    {Marks: []contentui.Mark{{Name: content.Bold, Render: draw}}},
 	} {
 		func() {

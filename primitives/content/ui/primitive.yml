@@ -25,8 +25,12 @@ invariants:
       - test: framework/contentui.TestAFailingBlockCostsOnlyItself
       - test: framework/contentui.TestASharedPageWithAFailedBlockIsNotKept
       - test: framework/contentui.TestABlockTheCodeNoLongerHasIsLeftOut
+  - id: a-default-reads-as-a-stored-value
+    rule: Render sees a property the same way whether it is stored, the field's Default, or set by Go code, whole numbers of 2^53 and more and string types of the app's own included.
+    enforced_by:
+      - test: framework/contentui.TestABlockReadsADefaultAsItReadsAStoredValue
   - id: bad-set-panics-at-start
-    rule: New panics on a Set that could not work, such as two blocks of one name, a name no document can hold, or a block without a Render.
+    rule: New panics on a Set that could not work, such as two blocks of one name, a name no document can hold, a field whose Default breaks its own rules, or a block without a Render.
     enforced_by:
       - test: framework/contentui.TestNewRefusesWhatCouldNotWork
 decisions:
