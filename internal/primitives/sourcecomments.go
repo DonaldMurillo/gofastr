@@ -2,6 +2,7 @@ package primitives
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -69,7 +70,7 @@ func (l *linter) sourceAdapter(file string) LanguageAdapter {
 func (l *linter) sourceCommentScope(e Enforcer, p *Primitive, inv Invariant) []string {
 	seen := map[string]bool{}
 	visit := func(file string) {
-		if !slices.ContainsFunc(strings.Split(path.Dir(file), "/"), skipOwnedDir) {
+		if dir := path.Dir(file); dir == "." || !slices.ContainsFunc(strings.Split(dir, "/"), skipOwnedDir) {
 			seen[file] = true
 		}
 	}
@@ -94,7 +95,7 @@ func (l *linter) visitOwnedSource(e Enforcer, visit func(string)) {
 	}
 	isSource := func(file string) bool { return l.sourceAdapter(file) != nil }
 	for _, ref := range l.c.config.ownedSource {
-		if err := walkSources(l.c.fsys, ref.Value, skipOwnedDir, isSource, visit); err != nil {
+		if err := walkSources(l.c.fsys, ref.Value, skipOwnedDir, isSource, visit); err != nil && !errors.Is(err, errNoSource) {
 			l.errf(e.Line, "cannot scan owned_source %q: %v", ref.Value, err)
 		}
 	}
@@ -106,15 +107,21 @@ func countSourceComments(src, blank []byte, directive *regexp.Regexp, prefixes [
 		return sourceFileComments{}
 	}
 	var counts sourceFileComments
+	inDirective := false
 	for i, line := range lines {
 		text, ok := commentOnLine(line, blanked[i])
-		if !ok || isSourceDirective(text, directive, prefixes) {
-			continue
+		switch {
+		case !ok:
+		case inDirective:
+			inDirective = !strings.Contains(text, "*/")
+		case isSourceDirective(text, directive, prefixes):
+			inDirective = strings.HasPrefix(text, "/*") && !strings.Contains(text, "*/")
+		default:
+			if counts.lines == 0 {
+				counts.first = i + 1
+			}
+			counts.lines++
 		}
-		if counts.lines == 0 {
-			counts.first = i + 1
-		}
-		counts.lines++
 	}
 	return counts
 }
