@@ -21,7 +21,26 @@ the process. Apps with special startup requirements can set
 make sure that server runs your latest code.
 
 From a monorepo root, select one app with `gofastr verify examples/site`.
-Library roots, capability and rule filters, `--changed`, `--no-vet`,
+For a nested main package in a shared project, run both commands at the
+project root.
+
+```bash
+gofastr verify --pkg ./cmd/server
+gofastr build --pkg ./cmd/server
+```
+
+The `--pkg` flag selects the program to launch. Browser discovery uses the
+Go files compiled into the selected program and its dependencies. A sibling
+web server does not trigger Chrome for a worker. The CLI sets
+`contracts.Pass.SEOFiles` for this purpose. Without a file set,
+`IncludesSEOFile` accepts every project file.
+Tests, contract checks,
+static assets and coverage still use the project root. Passing a directory
+as a positional argument changes the root for all of those operations.
+Use `--pkg` with one main package inside the project and a full verification.
+
+Without `--pkg`, library roots skip test execution and automatic startup.
+Capability and rule filters, `--changed`, `--no-vet`,
 `--fix` and `--baseline-write` skip test execution and automatic startup.
 Use the full command after a fix to refresh browser evidence.
 
@@ -293,6 +312,10 @@ when a manifest is missing or a route has moved. Re-run the browser
 audit after an SEO change. A baseline, line waiver or `--no-contracts`
 cannot clear these obligations. After running tests or audits, use
 `gofastr defer --clean` to remove only entries marked `resolved`.
+If a subdirectory inherits the checklist, listing, cleaning and building
+use evidence from the directory that owns the settings. An explicit
+`verify --deferred --config <file>` uses the selected root for evidence. SEO page targets
+such as `/café` match the browser path `/caf%C3%A9`.
 Resolved entries already allow the build to proceed.
 
 ## Semantic coverage

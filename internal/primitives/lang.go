@@ -1,6 +1,7 @@
 package primitives
 
 import (
+	"bytes"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -8,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -250,6 +252,7 @@ type cStyleScanner struct {
 	opts         cCommentOpts
 	blankStrings bool
 	noCloseBrkAt int
+	js           jsASIState
 }
 
 func blankCStyleComments(src []byte, opts cCommentOpts) []byte {
@@ -265,6 +268,7 @@ func blankCStyleStructure(src []byte, opts cCommentOpts) []byte {
 }
 
 func (s *cStyleScanner) scanRange(start, end int) {
+	s.js.regexAllowed = true
 	for i := start; i < end; {
 		i = s.step(i)
 	}
@@ -281,17 +285,23 @@ func (s *cStyleScanner) step(i int) int {
 		return s.finishStringSpan(i, skipQuoted(s.out, i, '"'))
 	case '`':
 		if s.opts.backtickStrings {
-			return s.scanJSTemplate(i)
+			end := s.scanJSTemplate(i)
+			s.js.stepLiteral()
+			return end
 		}
 	case '\'':
 		return s.stepSingleQuote(i)
 	case '/':
 		return s.stepSlash(i)
 	}
+	if s.opts.jsRegexLiterals && !isSpaceByte(s.out[i]) {
+		return s.js.stepToken(s.out, i)
+	}
 	return i + 1
 }
 
 func (s *cStyleScanner) finishStringSpan(start, end int) int {
+	s.js.stepLiteral()
 	if s.blankStrings {
 		blankSpanKeepNewlines(s.out, start, end)
 	}
@@ -347,25 +357,22 @@ func (s *cStyleScanner) advanceTemplateEscape(i int) int {
 }
 
 func (s *cStyleScanner) scanTemplateExpr(start int) int {
+	s.js.stepByte('{')
 	depth := 1
-	i := start
-	for i < len(s.out) && depth > 0 {
-		if s.out[i] == '{' {
+	for i := start; i < len(s.out); {
+		switch s.out[i] {
+		case '{':
 			depth++
-			i++
-			continue
-		}
-		if s.out[i] == '}' {
+		case '}':
 			depth--
 			if depth == 0 {
 				s.blankByte(i)
+				return i + 1
 			}
-			i++
-			continue
 		}
 		i = s.step(i)
 	}
-	return i
+	return len(s.out)
 }
 
 func (s *cStyleScanner) stepSlash(i int) int {
@@ -378,17 +385,17 @@ func (s *cStyleScanner) stepSlash(i int) int {
 		}
 	}
 	if s.opts.jsRegexLiterals {
-		if next, ok := s.skipJSRegex(i); ok {
-			return s.finishStringSpan(i, next)
+		if s.js.regexAllowed {
+			if next, ok := s.skipJSRegex(i); ok {
+				return s.finishStringSpan(i, next)
+			}
 		}
+		s.js.stepByte('/')
 	}
 	return i + 1
 }
 
 func (s *cStyleScanner) skipJSRegex(start int) (int, bool) {
-	if !canStartJSRegex(s.out, start) {
-		return 0, false
-	}
 	inClass := false
 	for i := start + 1; i < len(s.out); i++ {
 		switch s.out[i] {
@@ -473,62 +480,6 @@ var jsRegexPrevKeywords = []string{
 	"await", "yield", "new", "else", "do", "export", "default",
 }
 
-func canStartJSRegex(b []byte, pos int) bool {
-	if pos > 0 && b[pos-1] == '<' {
-		return false
-	}
-	i := pos - 1
-	for i >= 0 && (b[i] == ' ' || b[i] == '\t' || b[i] == '\r' || b[i] == '\n') {
-		i--
-	}
-	if i < 0 {
-		return true
-	}
-	if isPostfixIncDec(b, i) {
-		return false
-	}
-	if b[i] == ')' {
-		return isControlParenClose(b, i)
-	}
-	if strings.ContainsRune("=(,[{:;!&|?+-*%^~<>", rune(b[i])) {
-		return true
-	}
-	end := i + 1
-	for i >= 0 && isIdentByte(b[i]) {
-		i--
-	}
-	return slices.Contains(jsRegexPrevKeywords, string(b[i+1:end]))
-}
-
-func isPostfixIncDec(b []byte, i int) bool {
-	return i > 0 && ((b[i] == '+' && b[i-1] == '+') || (b[i] == '-' && b[i-1] == '-'))
-}
-
-func isControlParenClose(b []byte, closeIdx int) bool {
-	depth := 1
-	i := closeIdx - 1
-	for i >= 0 && depth > 0 {
-		if b[i] == ')' {
-			depth++
-		} else if b[i] == '(' {
-			depth--
-		}
-		i--
-	}
-	if depth != 0 {
-		return false
-	}
-	for i >= 0 && (b[i] == ' ' || b[i] == '\t' || b[i] == '\r' || b[i] == '\n') {
-		i--
-	}
-	end := i + 1
-	for i >= 0 && isIdentByte(b[i]) {
-		i--
-	}
-	kw := string(b[i+1 : end])
-	return kw == "if" || kw == "while" || kw == "for" || kw == "with"
-}
-
 func isIdentByte(c byte) bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$'
 }
@@ -578,28 +529,26 @@ func blankLineComment(b []byte, start int) int {
 }
 
 func blankBlockComment(b []byte, start int, nested bool) int {
-	b[start], b[start+1] = ' ', ' '
-	depth := 1
-	i := start + 2
-	for i < len(b) && depth > 0 {
-		if nested && b[i] == '/' && i+1 < len(b) && b[i+1] == '*' {
-			b[i], b[i+1] = ' ', ' '
-			depth++
-			i += 2
-			continue
-		}
-		if b[i] == '*' && i+1 < len(b) && b[i+1] == '/' {
-			b[i], b[i+1] = ' ', ' '
+	end, _ := scanBlockComment(b, start+2, 1, nested)
+	blankSpanKeepNewlines(b, start, end)
+	return end
+}
+
+func scanBlockComment(b []byte, at, depth int, nested bool) (int, int) {
+	for i := at; i+1 < len(b); i++ {
+		switch {
+		case b[i] == '*' && b[i+1] == '/':
 			depth--
-			i += 2
-			continue
+			if depth == 0 {
+				return i + 2, 0
+			}
+			i++
+		case nested && b[i] == '/' && b[i+1] == '*':
+			depth++
+			i++
 		}
-		if b[i] != '\n' {
-			b[i] = ' '
-		}
-		i++
 	}
-	return i
+	return len(b), depth
 }
 
 func blankHashComments(src []byte) []byte {
@@ -628,22 +577,93 @@ func scanPythonText(src []byte, blankStrings bool) []byte {
 }
 
 func scanPythonQuoted(out []byte, i int, quote byte, blankStrings bool) int {
+	width := 1
 	if i+2 < len(out) && out[i+1] == quote && out[i+2] == quote {
-		next := skipTripleQuoted(out, i, quote)
-		if blankStrings {
-			blankSpanKeepNewlines(out, i+3, max(i+3, next-3))
-		}
-		return next
+		width = 3
 	}
-	next := skipQuoted(out, i, quote)
+	var next int
+	switch {
+	case isPythonFString(out, i):
+		next = scanPythonFString(out, i+width, out[i:i+width])
+	case width == 3:
+		next = skipTripleQuoted(out, i, quote)
+	default:
+		next = skipQuoted(out, i, quote)
+	}
 	if blankStrings {
 		end := next
-		if end > i+1 && out[end-1] == quote {
-			end--
+		if end >= i+2*width && bytes.HasSuffix(out[:end], out[i:i+width]) {
+			end -= width
 		}
-		blankSpanKeepNewlines(out, i+1, max(i+1, end))
+		blankSpanKeepNewlines(out, i+width, end)
 	}
 	return next
+}
+
+func isPythonFString(src []byte, quote int) bool {
+	start := quote
+	for start > 0 && isIdentByte(src[start-1]) {
+		start--
+	}
+	switch strings.ToLower(string(src[start:quote])) {
+	case "f", "fr", "rf":
+		return true
+	}
+	return false
+}
+
+func scanPythonFString(out []byte, start int, delim []byte) int {
+	for i := start; i < len(out); i++ {
+		switch {
+		case bytes.HasPrefix(out[i:], delim):
+			return i + len(delim)
+		case out[i] == '\\' && i+1 < len(out) && out[i+1] != '{':
+			i++
+		case out[i] == '{' || out[i] == '}':
+			if i+1 < len(out) && out[i+1] == out[i] {
+				i++
+			} else if out[i] == '{' {
+				i = scanPythonField(out, i+1) - 1
+			}
+		}
+	}
+	return len(out)
+}
+
+func scanPythonField(out []byte, start int) int {
+	depth := 0
+	for i := start; i < len(out); i++ {
+		switch out[i] {
+		case '"', '\'':
+			i = scanPythonQuoted(out, i, out[i], false) - 1
+		case '#':
+			i = blankLineComment(out, i) - 1
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth == 0 {
+				return i + 1
+			}
+			depth--
+		case ':':
+			if depth == 0 {
+				return scanPythonFormat(out, i+1)
+			}
+		}
+	}
+	return len(out)
+}
+
+func scanPythonFormat(out []byte, start int) int {
+	for i := start; i < len(out); i++ {
+		switch out[i] {
+		case '{':
+			i = scanPythonField(out, i+1) - 1
+		case '}':
+			return i + 1
+		}
+	}
+	return len(out)
 }
 
 func skipTripleQuoted(b []byte, start int, quote byte) int {
@@ -3535,13 +3555,16 @@ func scanJSBalancedParen(s string, start int) (int, int, int, int) {
 	return len(s), p, b, br
 }
 
-func scanBalancedAngle(s string, start int) (int, bool) {
+func scanBalancedAngle[T string | []byte](s T, start int) (int, bool) {
 	depth := 0
 	for i := start; i < len(s); i++ {
 		switch s[i] {
 		case '<':
 			depth++
 		case '>':
+			if i > start && s[i-1] == '=' {
+				continue
+			}
 			depth--
 			if depth == 0 {
 				return i + 1, true
@@ -3876,31 +3899,46 @@ func pyHeaderAndEnd(lines, structLines []string, start, baseIndent int) (string,
 }
 
 func (a pyAdapter) FuncSpans(_ string, src []byte) []FuncSpan {
+	return a.funcSpans(src, splitLines(blankPythonStructure(src)), false)
+}
+
+func (a pyAdapter) funcSpans(src []byte, structLines []string, forTests bool) []FuncSpan {
 	lines := splitLines(a.BlankComments("", src))
-	structLines := splitLines(blankPythonStructure(src))
 	var out, classes []FuncSpan
 	for i := 0; i < len(lines); i++ {
 		line := structLines[i]
-		for len(classes) > 0 && i >= classes[len(classes)-1].End {
-			classes = classes[:len(classes)-1]
-		}
+		var prefix string
+		classes, prefix = pyClassScope(classes, i)
 		if m := rePyClass.FindStringSubmatch(line); m != nil {
 			_, headerEnd, end := pyHeaderAndEnd(lines, structLines, i, len(m[1]))
 			class := FuncSpan{Name: m[2], Start: i + 1, End: end}
+			if forTests {
+				class.Name = prefix + class.Name
+			}
 			out, classes = append(out, class), append(classes, class)
 			i = headerEnd
 			continue
 		}
 		if defIndent, nm, ok := matchPyDef(line); ok {
-			if len(classes) > 0 {
-				nm = classes[len(classes)-1].Name + "." + nm
-			}
 			_, headerEnd, end := pyHeaderAndEnd(lines, structLines, i, len(defIndent))
-			out = append(out, FuncSpan{Name: nm, Start: i + 1, End: end})
+			out = append(out, FuncSpan{Name: prefix + nm, Start: i + 1, End: end})
 			i = headerEnd
+			if forTests {
+				i = end - 1
+			}
 		}
 	}
 	return out
+}
+
+func pyClassScope(classes []FuncSpan, line int) ([]FuncSpan, string) {
+	for len(classes) > 0 && line >= classes[len(classes)-1].End {
+		classes = classes[:len(classes)-1]
+	}
+	if len(classes) == 0 {
+		return classes, ""
+	}
+	return classes, classes[len(classes)-1].Name + "."
 }
 
 func (a pyAdapter) IndexSymbols(rel string, src []byte) []IndexedSymbol {
@@ -7620,6 +7658,7 @@ type jsASIState struct {
 	prevExprEnd  bool
 	afterDot     bool
 	parenIsCond  []bool
+	regexAllowed bool
 }
 
 func (s *jsASIState) needsSemiBefore(b []byte, i int) bool {
@@ -7638,6 +7677,7 @@ func (s *jsASIState) stepLiteral() {
 	s.prevWord = ""
 	s.prevAfterDot = false
 	s.prevExprEnd = true
+	s.regexAllowed = false
 	s.afterDot = false
 }
 
@@ -7645,6 +7685,7 @@ func (s *jsASIState) stepWord(word string) {
 	s.prevWord = word
 	s.prevAfterDot = s.afterDot
 	s.prevExprEnd = s.afterDot || !isJSNonExprEndKeyword(word)
+	s.regexAllowed = !s.afterDot && slices.Contains(jsRegexPrevKeywords, word)
 	s.afterDot = false
 }
 
@@ -7663,6 +7704,7 @@ func (s *jsASIState) stepByte(ch byte) {
 	s.prevWord = ""
 	s.prevAfterDot = false
 	s.prevExprEnd = exprEnd
+	s.regexAllowed = !exprEnd && ch != '}' && ch != '.'
 	s.afterDot = ch == '.'
 }
 
@@ -7694,7 +7736,7 @@ func normalizeAPISpace(s string, mode apiSpaceMode) string {
 	b := []byte(s)
 	var out strings.Builder
 	out.Grow(len(b))
-	var asi jsASIState
+	asi := jsASIState{regexAllowed: true}
 	for i := 0; i < len(b); {
 		next, sawNL := skipAPISpaceRun(b, i)
 		if next > i {
@@ -7731,7 +7773,7 @@ func writeAPISpace(out *strings.Builder, b []byte, i int, mode apiSpaceMode, saw
 }
 
 func writeNextAPIToken(out *strings.Builder, b []byte, i int, mode apiSpaceMode, asi *jsASIState) int {
-	if next, ok := skipAPILiteral(b, i, mode); ok {
+	if next, ok := skipAPILiteral(b, i, mode, asi.regexAllowed); ok {
 		out.Write(b[i:next])
 		asi.stepLiteral()
 		return next
@@ -7740,26 +7782,46 @@ func writeNextAPIToken(out *strings.Builder, b []byte, i int, mode apiSpaceMode,
 		out.WriteByte(b[i])
 		return i + 1
 	}
-	if isJSWordByte(b[i]) {
-		j := i + 1
-		for j < len(b) && isJSWordByte(b[j]) {
-			j++
+	next := asi.stepToken(b, i)
+	out.Write(b[i:next])
+	return next
+}
+
+func jsWordEnd(b []byte, i int) int {
+	for i < len(b) {
+		if isJSWordByte(b[i]) {
+			i++
+			continue
 		}
-		out.Write(b[i:j])
-		asi.stepWord(string(b[i:j]))
+		if b[i] < utf8.RuneSelf {
+			break
+		}
+		r, size := utf8.DecodeRune(b[i:])
+		if !unicode.In(r, unicode.L, unicode.Nl, unicode.Mn, unicode.Mc, unicode.Nd, unicode.Pc, unicode.Other_ID_Start, unicode.Other_ID_Continue) {
+			break
+		}
+		i += size
+	}
+	return i
+}
+
+func (s *jsASIState) stepToken(b []byte, i int) int {
+	if j := jsWordEnd(b, i); j > i {
+		s.stepWord(string(b[i:j]))
 		return j
 	}
 	if isJSUpdateOpAt(b, i) {
-		out.Write(b[i : i+2])
-		asi.stepLiteral()
+		s.stepLiteral()
 		return i + 2
 	}
-	out.WriteByte(b[i])
-	asi.stepByte(b[i])
+	s.stepByte(b[i])
+	if b[i] == '<' && i+1 < len(b) && b[i+1] == '/' {
+		s.regexAllowed = false
+	}
 	return i + 1
 }
 
-func skipAPILiteral(b []byte, i int, mode apiSpaceMode) (int, bool) {
+func skipAPILiteral(b []byte, i int, mode apiSpaceMode, regexAllowed bool) (int, bool) {
 	if mode == apiSpaceRust {
 		if next, ok := skipRustRawString(b, i); ok {
 			return next, true
@@ -7779,7 +7841,7 @@ func skipAPILiteral(b []byte, i int, mode apiSpaceMode) (int, bool) {
 			return sc.scanJSTemplate(i), true
 		}
 	case '/':
-		if mode == apiSpaceJS {
+		if mode == apiSpaceJS && regexAllowed {
 			sc := cStyleScanner{out: b, opts: jsCommentOpts, noCloseBrkAt: -1}
 			return sc.skipJSRegex(i)
 		}

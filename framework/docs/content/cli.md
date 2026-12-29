@@ -98,6 +98,16 @@ If the checker cannot start, for example after a broken `go.mod` edit, `stop` as
 
 In a trusted app directory, `gofastr verify` runs tests and checks public pages in Chrome for accessibility, SEO and Core Web Vitals. [Builds](contracts.md#deferring-work-until-production) require current browser evidence for screen apps and block unresolved deferrals even with `--no-contracts`.
 
+For a nested main package, run `gofastr verify --pkg ./cmd/server` and
+`gofastr build --pkg ./cmd/server` from the same project root. Both use
+project-wide evidence. Browser discovery follows the selected program's
+Go dependencies, so a worker can share a project with a web app without
+starting Chrome. Entering the project through a symlink preserves the same
+package identity. Pass a main package directory or import path to
+`--pkg`. Individual Go files cannot identify the whole program for a browser
+audit. Use `gofastr verify cmd/server` only when
+`cmd/server` itself is the project you want to check.
+
 With `gofastr verify --json`, a failed app test or browser run returns a
 report with `passed: false` and the failure in `analyzerErrors`. The command
 exits with status 1.
