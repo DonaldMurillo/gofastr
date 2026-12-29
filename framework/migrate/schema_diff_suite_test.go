@@ -1931,7 +1931,7 @@ func TestDestructiveDropsReadsOnlyLiveUpStatements(t *testing.T) {
 	}
 }
 
-func TestDialectNamesProbesAndGeneratedPivots(t *testing.T) {
+func TestDialectNamesAndProbes(t *testing.T) {
 	for driver, want := range map[string]Dialect{" SQLite ": DialectSQLite, "sqlite3": DialectSQLite, "Postgres": DialectPostgres, "postgresql": DialectPostgres, "PGX": DialectPostgres, "mysql": "", "": ""} {
 		if got, ok := ParseDialect(driver); got != want || ok != (want != "") {
 			t.Errorf("ParseDialect(%q) = %q, %v; want %q", driver, got, ok, want)
@@ -1954,7 +1954,9 @@ func TestDialectNamesProbesAndGeneratedPivots(t *testing.T) {
 	if err := MigrateEntity(db, ent); err == nil || !strings.HasPrefix(err.Error(), "migrate: ") {
 		t.Errorf("MigrateEntity on a closed pool: %v", err)
 	}
+}
 
+func TestGeneratedPivotsSkipOwnedTablesAndRefusalsReadPlainly(t *testing.T) {
 	reg := pivotDriftPlan("post_id", "tag_id", schema.String).Registry
 	want := []PivotTable{{Table: "post_tags", LocalKey: "post_id", SourceTable: "posts", SourceKey: "id", TargetFK: "tag_id", TargetTable: "tags", TargetKey: "id"}}
 	if got := GeneratedPivotTables(reg); !slices.Equal(got, want) {
