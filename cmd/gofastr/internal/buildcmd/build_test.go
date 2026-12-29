@@ -176,6 +176,15 @@ func TestBuildContractsGateBlocksZeroSourceFiles(t *testing.T) {
 // only way out a user finds is --no-contracts, which turns everything off.
 func TestBuildContractsGateHonoursTheBaseline(t *testing.T) {
 	dir := writeContractFixture(t)
+	t.Chdir(dir)
+	target := filepath.Join(dir, "cmd", "server")
+	if err := os.MkdirAll(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	addFile(t, target, "main.go", "package main\nfunc main(){}")
+	if buildContractChecks(".", target, false) {
+		t.Error("nested package bypassed a project finding")
+	}
 
 	cfg, err := contracts.LoadConfig(dir, "")
 	if err != nil {
@@ -197,6 +206,9 @@ func TestBuildContractsGateHonoursTheBaseline(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if !buildContractChecks(".", target, false) {
+		t.Error("nested package ignored the project baseline")
+	}
 	if !buildContractsGate(dir) {
 		t.Error("the build gate ignored a recorded baseline; adopting one fixes verify and leaves build red")
 	}
