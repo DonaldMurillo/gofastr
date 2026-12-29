@@ -518,8 +518,10 @@ only specific code sites can violate it. `go run ./cmd/primitives judge --json`
 lists the questions that apply to the files changed against the default base,
 or to the paths you name instead (`judge <path>...`), each with its rule,
 files, and matched `sites` (skipping language comments via `LanguageAdapter`),
-for a reviewer model to answer. It asks nothing itself and costs nothing:
-questions are limited to changed files on judged invariants.
+for a reviewer model to answer. Pass `--ref <ref>` to read file contents for
+`where` site matching directly from a Git revision without checking it out. It
+asks nothing itself and costs nothing: questions are limited to changed files
+on judged invariants.
 
 ## Proving the named tests
 

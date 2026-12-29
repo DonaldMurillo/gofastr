@@ -106,7 +106,7 @@ case "$*" in
 esac
 `)
 	write(t, filepath.Join(bin, "go"), `#!/bin/sh
-[ "$*" = "run ./cmd/primitives judge --json ./CLAUDE.md ./a.txt" ] || exit 1
+[ "$*" = "run ./cmd/primitives judge --json --ref refs/claude-review/head ./CLAUDE.md ./a.txt" ] || exit 1
 echo '[{"primitive":"p","invariant":"i","rule":"R.","question":"Q?","files":["a.txt"]}]'
 `)
 	return origin, clone, head, "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")
@@ -233,6 +233,7 @@ func TestPrepareIncludesWhereSitesInRules(t *testing.T) {
 	_, clone, _, path := pull(t)
 	bin := t.TempDir()
 	write(t, filepath.Join(bin, "go"), `#!/bin/sh
+[ "$*" = "run ./cmd/primitives judge --json --ref refs/claude-review/head ./CLAUDE.md ./a.txt" ] || exit 1
 echo '[{"primitive":"p","invariant":"i","rule":"R.","question":"Q?","files":["a.txt"],"sites":[{"file":"a.txt","line":2,"func":"Handle","snippet":"badCall()"},{"file":"a.txt","line":9,"snippet":"topLevel()"}]}]'
 `)
 	path = strings.Replace(path, "PATH=", "PATH="+bin+string(os.PathListSeparator), 1)
@@ -253,7 +254,7 @@ func prepareFiles(t *testing.T, files map[string]string, env ...string) (dir str
 	t.Helper()
 	origin, clone, _, path := pull(t)
 	git(t, origin, "checkout", "-q", "change")
-	asked := "run ./cmd/primitives judge --json ./CLAUDE.md ./a.txt"
+	asked := "run ./cmd/primitives judge --json --ref refs/claude-review/head ./CLAUDE.md ./a.txt"
 	for _, name := range slices.Sorted(maps.Keys(files)) {
 		write(t, filepath.Join(origin, name), files[name])
 		asked += " ./" + name

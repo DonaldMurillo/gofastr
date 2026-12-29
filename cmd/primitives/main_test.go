@@ -1010,6 +1010,46 @@ func TestStopRunsExtraTestsAndJudgePrintsWhereSites(t *testing.T) {
 	}
 }
 
+func TestJudgeRefReadsSitesFromCommitWithoutCheckout(t *testing.T) {
+	root := initIntentGraphFixture(t)
+	gitRun(t, root, "checkout", "-qb", "pr-head")
+	if err := os.WriteFile(filepath.Join(root, "pkg/a/a.go"), []byte("package a\nfunc Clean() int { return 1 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "pkg/a/added.go"), []byte("package a\n\nfunc NewEntry() int {\n\treturn trustedMarker()\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", "pkg/a/a.go", "pkg/a/added.go")
+	gitRun(t, root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "pr head")
+	prHead := strings.TrimSpace(gitOut(t, root, "rev-parse", "HEAD"))
+	gitRun(t, root, "checkout", "-q", "-")
+	if _, err := os.Stat(filepath.Join(root, "pkg/a/added.go")); !os.IsNotExist(err) {
+		t.Fatalf("base checkout should not contain pkg/a/added.go: %v", err)
+	}
+
+	var out, errBuf bytes.Buffer
+	if code := run(root, []string{"judge", "--json", "--ref", prHead, "pkg/a/a.go", "pkg/a/added.go"}, strings.NewReader(""), &out, &errBuf); code != 0 {
+		t.Fatalf("judge --ref exit = %d: %s", code, errBuf.String())
+	}
+	var checks []primitives.Check
+	if err := json.Unmarshal(out.Bytes(), &checks); err != nil {
+		t.Fatalf("decode judge json: %v\n%s", err, out.String())
+	}
+	if len(checks) != 1 || len(checks[0].Sites) != 1 {
+		t.Fatalf("want 1 check with 1 site from pr-head added.go, got %+v", checks)
+	}
+	site := checks[0].Sites[0]
+	if site.File != "pkg/a/added.go" || site.Line != 4 || site.Func != "NewEntry" {
+		t.Fatalf("unexpected site from pr-head: %+v", site)
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := run(root, []string{"judge", "--json", "--ref", "refs/heads/does-not-exist", "pkg/a/a.go"}, strings.NewReader(""), &out, &errBuf); code != 2 {
+		t.Fatalf("unknown --ref exit = %d, want 2: %s", code, errBuf.String())
+	}
+}
+
 func TestStopRunsExtraTestCommands(t *testing.T) {
 	root := t.TempDir()
 	writeFixtureTree(t, root, map[string]string{

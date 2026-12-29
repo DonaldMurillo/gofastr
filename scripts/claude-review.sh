@@ -118,10 +118,10 @@ prepare() {
   if [ -n "$merged" ] && git merge-base --is-ancestor "$merged" HEAD; then
     echo "This pull request is merged already: the checkout here is not from before the change, it has the change in it." >"$OUT/rules.txt"
   fi
-  # This checkout's tool and registry, asked about the changed paths by name.
+  # This checkout's tool and registry, reading changed file contents from the PR head without checking them out.
   git diff --name-only -z --no-renames refs/claude-review/base...refs/claude-review/head |
     xargs -0 printf './%s\0' |
-    xargs -0 go run ./cmd/primitives judge --json |
+    xargs -0 go run ./cmd/primitives judge --json --ref refs/claude-review/head |
     jq -rs 'add // [] | group_by([.primitive, .invariant])[]
       | (.[0] + {sites: ([.[].sites // [] | .[]] | unique_by([.file, .line, .func, .snippet]))})
       | "\(.primitive)/\(.invariant)\n  rule: \(.rule)\n  ask:  \(.question)"

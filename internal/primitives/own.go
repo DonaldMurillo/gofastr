@@ -124,30 +124,36 @@ type Check struct {
 // the file, with its files grouped. When an invariant sets where, only
 // files with a matching site, or that cannot be read, are included.
 func (c *Registry) Checks(changed []string) []Check {
+	return c.ChecksWithReader(changed, nil)
+}
+
+// ChecksWithReader is like Checks, but reads file contents for where-selector
+// matching via read when non-nil instead of c.fsys.
+func (c *Registry) ChecksWithReader(changed []string, read func(string) ([]byte, error)) []Check {
 	index := map[string]int{}
 	var out []Check
 	for _, file := range changed {
 		for _, p := range c.Chain(file) {
 			for _, inv := range p.Invariants {
-				c.addCheckSite(p.ID, inv, file, index, &out)
+				c.addCheckSite(p.ID, inv, file, read, index, &out)
 			}
 		}
 		for _, a := range c.AppliedTo(file) {
-			c.addCheckSite(a.OwnerID(), a.Invariant, file, index, &out)
+			c.addCheckSite(a.OwnerID(), a.Invariant, file, read, index, &out)
 		}
 	}
 	return out
 }
 
-func (c *Registry) addCheckSite(ownerID string, inv Invariant, file string, index map[string]int, out *[]Check) {
+func (c *Registry) addCheckSite(ownerID string, inv Invariant, file string, read func(string) ([]byte, error), index map[string]int, out *[]Check) {
 	if inv.Judge == "" {
 		return
 	}
 	var sites []MatchedSite
 	if inv.Where != "" {
-		var read bool
-		sites, read = c.matchWhereSites(file, inv.Where)
-		if read && len(sites) == 0 {
+		var ok bool
+		sites, ok = c.matchWhereSites(file, inv.Where, read)
+		if ok && len(sites) == 0 {
 			return
 		}
 	}
@@ -164,12 +170,20 @@ func (c *Registry) addCheckSite(ownerID string, inv Invariant, file string, inde
 
 // matchWhereSites reports read=false when pattern could not be tried on
 // file, as for a file the change deletes.
-func (c *Registry) matchWhereSites(file, pattern string) (sites []MatchedSite, read bool) {
+func (c *Registry) matchWhereSites(file, pattern string, read func(string) ([]byte, error)) (sites []MatchedSite, ok bool) {
 	re, err := regexp.Compile(pattern)
-	if err != nil || c.fsys == nil {
+	if err != nil {
 		return nil, false
 	}
-	src, err := fs.ReadFile(c.fsys, file)
+	var src []byte
+	if read != nil {
+		src, err = read(file)
+	} else {
+		if c.fsys == nil {
+			return nil, false
+		}
+		src, err = fs.ReadFile(c.fsys, file)
+	}
 	if err != nil {
 		return nil, false
 	}

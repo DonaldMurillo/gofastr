@@ -49,7 +49,7 @@ invariants:
       - scripts/claude-review.sh
       - .github/workflows/claude-review-run.yml
   - id: prepare-includes-where-sites
-    rule: prepare forwards matched where-selector sites from primitives judge --json into rules.txt alongside each rule and question.
+    rule: prepare forwards matched where-selector sites from primitives judge --json --ref refs/claude-review/head into rules.txt alongside each rule and question, reading PR head blobs from git without checking out PR files.
     enforced_by:
       - test: internal/claudereview.TestPrepareIncludesWhereSitesInRules
     applies:
