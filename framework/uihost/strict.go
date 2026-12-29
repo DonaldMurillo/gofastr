@@ -21,6 +21,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/axecov"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
 	"github.com/DonaldMurillo/gofastr/internal/chromehref"
+	"github.com/DonaldMurillo/gofastr/internal/devmode"
 )
 
 // StrictLevel is the posture of one strict check. The zero value is
@@ -171,7 +172,7 @@ func (ds *UIHost) enforceStrict() {
 	var findings []strictFinding
 	findings = append(findings, ds.strictScreenFindings(cfg)...)
 	findings = append(findings, ds.strictSiteFindings()...)
-	if dev.Enabled() {
+	if dev.Enabled() && !devmode.VerifyPreview() {
 		findings = append(findings, ds.strictAxeCoverageFindings(cfg)...)
 	}
 	ds.enforceFindings(findings)
