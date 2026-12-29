@@ -85,7 +85,8 @@ type Report struct {
 	// Capabilities is the requested filter, empty when everything ran.
 	Capabilities []Capability `json:"capabilities,omitempty"`
 	// Diagnostics is every surviving finding, worst first.
-	Diagnostics []Diagnostic `json:"diagnostics"`
+	Diagnostics []Diagnostic          `json:"diagnostics"`
+	Deferred    []DeferredRequirement `json:"deferred,omitempty"`
 	// Suppressed counts findings silenced by a `//gofastr:allow` directive.
 	Suppressed int `json:"suppressed"`
 
@@ -93,6 +94,7 @@ type Report struct {
 	// gave, in the order [Run] met them. FormatJSON leaves them out.
 	Waivers []Waiver `json:"-"`
 
+	deferredSlots   []BaselineDeferral
 	suppressedAt    map[string]map[string]int
 	baselineApplied bool
 	// Baselined counts findings absorbed by a recorded baseline:
@@ -161,10 +163,19 @@ func (r *Report) summarize() {
 	})
 }
 
-func (r *Report) noteSuppressed(ruleID string, d Diagnostic, reason string) {
-	file := d.File
+func (r *Report) noteSuppressed(d Diagnostic, reason string, deferrals []Deferral) {
+	ruleID, file := d.RuleID, d.File
 	r.Suppressed++
 	r.Waivers = append(r.Waivers, Waiver{Rule: ruleID, File: file, Line: d.Line, Message: d.Message, Reason: reason})
+	for _, def := range deferrals {
+		if ruleID == def.RuleID && diagnosticTarget(d) == def.Target {
+			r.deferredSlots = append(r.deferredSlots, BaselineDeferral{ruleID, file, def.Target})
+			return
+		}
+	}
+	r.claimSlot(ruleID, file)
+}
+func (r *Report) claimSlot(ruleID, file string) {
 	if r.suppressedAt == nil {
 		r.suppressedAt = map[string]map[string]int{}
 	}
@@ -229,6 +240,11 @@ func (r *Report) Only(rules ...string) *Report {
 			out.Diagnostics = append(out.Diagnostics, d)
 		}
 	}
+	for _, d := range r.Deferred {
+		if want[d.RuleID] {
+			out.Deferred = append(out.Deferred, d)
+		}
+	}
 	out.summarize()
 	return out
 }
@@ -249,6 +265,7 @@ func narrowedShell(r *Report) *Report {
 // as [Report.RestrictTo] does. A nil set keeps every diagnostic.
 func (r *Report) OnlyFiles(files map[string]bool) *Report {
 	out := narrowedShell(r)
+	out.Deferred = slices.Clone(r.Deferred)
 	for _, d := range r.Diagnostics {
 		if files == nil || (d.File != "" && files[d.File]) {
 			out.Diagnostics = append(out.Diagnostics, d)

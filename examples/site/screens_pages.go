@@ -296,7 +296,7 @@ func exHero() render.HTML {
 			render.Text("Each app’s full source is under "), ui.InlineCode("examples/"),
 			render.Text(" in the repo. Run it with "), ui.InlineCode("gofastr dev"),
 			render.Text(" for rebuild-on-save, livereload, and the dev MCP tools; plain "), ui.InlineCode("go run ."),
-			render.Text(" works too. The in-site demo apps and the theme-layer showcases are in the menu."),
+			render.Text(" works too. Before pushing, run "), ui.InlineCode("gofastr verify"), render.Text(" in the app directory to check tests, permissions and public pages."),
 		),
 		AriaLabel: "Examples",
 	})

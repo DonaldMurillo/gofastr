@@ -1703,6 +1703,8 @@ func set(w http.ResponseWriter, r *http.Request) {
 		"sid": true, "connect.sid": true, "session_id": true, "app-session": true, "access_token": true,
 		"refresh_token": true, "auth": true, "my.JWT": true, "__Host-session": true, "Auth-Token": true,
 		"sessionid": true, "PHPSESSID": true, "JSESSIONID": true, "authToken": true, "sessionToken": true,
+		"userSession": true, "appSession": true, "authSession": true, "JWTToken": true, "JSessionID": true,
+		"sideNav": false, "isAuthor": false, "TokenizerMode": false, "sessionsSeen": false,
 	} {
 		ds := fixture(t, map[string]string{"main.go": cookie(name)})
 		if want {

@@ -105,7 +105,12 @@ for p in axe_sources:
     if not data:
         continue
     axe_found = True
-    axe_version = max(axe_version, int(data.get("version", 1)))
+    version = int(data.get("version", 1))
+    if version < axe_version:
+        continue
+    if version > axe_version:
+        axe_pages.clear()
+        axe_version = version
     for page, schemes in (data.get("pages") or {}).items():
         axe_pages.setdefault(page, set()).update(schemes or [])
 if axe_found:

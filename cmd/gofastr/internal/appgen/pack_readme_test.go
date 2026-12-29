@@ -105,7 +105,7 @@ func registerLedger(app *framework.App) {
 	})
 }
 `
-	flags, texts := []string{"flagConst", "flagVar", "!flagVar", "enabled()"}, []string{"textConst", "textVar", `"team" + "_id"`, "column()"}
+	flags, texts := []string{"flagConst", "flagVar", "!flagVar", "enabled()", "nil"}, []string{"textConst", "textVar", `"team" + "_id"`, "column()", "nil"}
 	for _, tc := range []struct {
 		setting string
 		values  []string

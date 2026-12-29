@@ -64,7 +64,7 @@ func ReadRegularSource(root *os.Root, name string) ([]byte, error) {
 // FuncBody returns the statements of the named top-level func, or nil.
 func FuncBody(file *ast.File, name string) []ast.Stmt {
 	for _, d := range file.Decls {
-		if fn, ok := d.(*ast.FuncDecl); ok && fn.Name.Name == name && fn.Body != nil {
+		if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.Name == name && fn.Body != nil {
 			return fn.Body.List
 		}
 	}

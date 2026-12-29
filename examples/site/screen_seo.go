@@ -42,6 +42,7 @@ func (*SEOScreen) Render() render.HTML {
 			Eyebrow: "Demo · SEO", Title: "SEO",
 			Subtitle: "Per-page SEO is wired through four small interfaces. Implement the ones you need, skip the rest. The uihost auto-emits the right tags in <head>. View-source on this page to see them.",
 		}),
+		ui.Section(ui.SectionConfig{Heading: "Check public pages", Compact: true}, html.Paragraph(html.TextConfig{}, render.Text("Run "), codeText("gofastr verify"), render.Text(" to check metadata, crawl rules and sitemap coverage in Chrome. Public pages fail above 2.5 s LCP, 0.1 CLS or 200 ms keyboard INP. Missing lab measurements also fail. "), ui.Link(ui.LinkConfig{Href: "/docs/seo#browser-audit", Text: "Read the audit guide"}))),
 		ui.Section(ui.SectionConfig{Heading: "Per-page interfaces", Compact: true}, html.UnorderedList(html.ListConfig{},
 			li(codeText("app.ScreenDescriber"), render.Text(" → "), codeText(`<meta name="description">`), render.Text(". The most-forgotten SEO tag.")),
 			li(codeText("uihost.ScreenCanonical"), render.Text(" → "), codeText(`<link rel="canonical">`), render.Text(". Stops query-string variants fragmenting ranking.")),

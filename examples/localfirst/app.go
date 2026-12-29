@@ -69,7 +69,8 @@ func newApp(cfg config) (*framework.App, error) {
 
 	site := uiapp.NewApp(appName).WithTheme(theme.Default())
 	registerScreens(app, site, app.EntityUI(entityui.Extensions{}), offline)
-	app.Mount(uihost.New(site, uihost.WithDescription("Tasks that are there without a connection.")))
+	app.Mount(uihost.New(site, uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/"}}),
+		uihost.WithDescription("Tasks that are there without a connection.")))
 	app.RegisterBattery(offline)
 	return app, nil
 }

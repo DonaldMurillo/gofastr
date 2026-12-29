@@ -21,6 +21,7 @@ Before building anything a battery might ship:
    (`battery/queue`, `framework/ui`, `framework/headless`, …)
 3. Copy the shape from the scaffold's own files (`main.go`; in `fullstack`
    also `entities/` and `screens_auth.go`) or `gofastr new component <slug>`.
+   Run verification in the trusted app directory to run tests and check public pages in Chrome. Record a specific test gap or SEO decision with its reason in `contracts.defer` in `gofastr.settings.yml`. Production builds block unresolved entries.
 4. Finish with `gofastr verify`, `gofastr audit code` (or MCP `dev_verify`),
    `gofastr audit ui --dir .` (or MCP `browser_audit_ui`) until 0 blocking
    findings, and a look at desktop and phone renders.

@@ -115,13 +115,15 @@ func printHelp() {
                         --list  list every topic; --grep <term> search across docs
   verify [capability]   Check the app against the GoFastr contract: routing, permissions,
                         security, data, entities, architecture, rendering, accessibility,
-                        performance, testing, ai. Strict by default; relax in
+                        performance, testing, seo, ai. Strict by default; relax in
                         gofastr.settings.yml or waive a line with //gofastr:allow(RULE).
                         --list catalog · --explain <rule> · --json · --sarif <file> · --fix
                         --report: what the project uses, and why it writes the
                         rest by hand or turns a protection off
+  defer <rule>          Record unfinished work with a reason. Production builds block until resolved.
   audit <sub>           Inspect the project for security- and accessibility-relevant patterns
                         deps  list packages that perform init-time global registrations
+                        seo   check public SEO and Core Web Vitals in Chrome with --url <origin>
                         a11y  guided accessibility lint; --url <base> runs the full
                               axe-core scan against a running app (both color schemes)
   deploy <user@host>    Put the app on a Linux server over SSH as a systemd service:
@@ -238,6 +240,7 @@ var commands = []commandSpec{
 	{names: []string{"audit"}, run: auditcmd.RunAudit, ownsHelp: true, versionChecked: true, json: auditcmd.JSONMode},
 	{names: []string{"telemetry"}, run: telemetrycmd.RunTelemetry, ownsHelp: true},
 	{names: []string{"deploy"}, run: deploycmd.RunDeploy, ownsHelp: true, versionChecked: true},
+	{names: []string{"defer"}, run: verifycmd.RunDefer, ownsHelp: true, versionChecked: true, json: func(args []string) bool { return slices.Contains(args, "--json") }},
 	{names: []string{"verify"}, run: verifycmd.RunVerify, ownsHelp: true, versionChecked: true, json: func(args []string) bool {
 		return slices.Contains(args, "--json")
 	}},

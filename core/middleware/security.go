@@ -28,19 +28,11 @@ type SecurityHeadersConfig struct {
 	CrossOriginResourcePolicy string
 	// CrossOriginOpenerPolicy defaults to "same-origin"; "unsafe-none" opts out.
 	CrossOriginOpenerPolicy string
-	// CSPReportURI, when set, is where browsers send policy violation reports: it is named
-	// CSPReportEndpoint in Reporting-Endpoints (beside any endpoints already set), each policy
-	// that names neither report-to nor report-uri gains both, and the default policy gains
-	// 'report-sample'.
-	CSPReportURI string
-
 	// HSTSMaxAge is the Strict-Transport-Security max-age: zero means one year, -1 disables the header.
 	HSTSMaxAge int
 
 	HSTSIncludeSub bool
 	HSTSPreload    bool
-	// NoTrustedTypes drops require-trusted-types-for and trusted-types from the default policy.
-	NoTrustedTypes bool
 
 	// Secure sends HSTS on plain HTTP too; false keeps auto-detection (direct TLS or X-Forwarded-Proto: https from a trusted proxy), and HSTSMaxAge: -1 is the off switch.
 	Secure bool
@@ -50,9 +42,16 @@ type SecurityHeadersConfig struct {
 	// the request context (clientip.TrustedFrom) and trusts no proxy when
 	// neither is configured.
 	TrustedProxies []string
+	// CSPReportURI, when set, is where browsers send policy violation reports: it is named
+	// CSPReportEndpoint in Reporting-Endpoints (beside any endpoints already set), each policy
+	// that names neither report-to nor report-uri gains both, and the default policy gains
+	// 'report-sample'.
+	CSPReportURI string
 	// TrustedTypesPolicies names more Trusted Types policies the default policy lets page
 	// scripts create, beside TrustedTypesPolicy; "default" names the browser's catch-all one.
 	TrustedTypesPolicies []string
+	// NoTrustedTypes drops require-trusted-types-for and trusted-types from the default policy.
+	NoTrustedTypes bool
 	// MediaSources names more sources the default policy lets audio and video load from, beside
 	// 'self'. Setting it beside ContentSecurityPolicy panics.
 	MediaSources []string

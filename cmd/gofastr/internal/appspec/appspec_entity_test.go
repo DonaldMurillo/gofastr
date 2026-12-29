@@ -414,11 +414,25 @@ func TestAppSpecRejectsConflictingReadScope(t *testing.T) {
 	refuseReadScope(t, "    read_scope:\n      filter:\n        - field: approved\n          value: \"true\"\n    exposure:\n      read_scope:\n        filter:\n          - field: status\n            value: published\n"+readScopeFieldsYAML, "conflicting values for read_scope and exposure.read_scope")
 }
 
+func TestAppSpecConflictingCRUDNamesBothValues(t *testing.T) {
+	refuseReadScope(t, "    crud: true\n    exposure:\n      crud: false\n"+readScopeFieldsYAML, "conflicting values for crud and exposure.crud (true != false)")
+}
+
 func TestAppSpecAcceptsMatchingReadScope(t *testing.T) {
 	bp := mustLoad(t, readScopeYAML("    read_scope:\n      filter:\n        - field: status\n          value: published\n    exposure:\n      read_scope:\n        filter:\n          - field: status\n            value: published\n"+readScopeFieldsYAML))
 	want := &entity.ReadScopeDeclaration{Filter: []entity.RowPredicateDeclaration{{Field: "status", Value: "published"}}}
 	if got := bp.Entities[0].Exposure.ReadScope; got == nil || !reflect.DeepEqual(*got, *want) {
 		t.Fatalf("ReadScope = %#v, want %#v", got, want)
+	}
+}
+
+func TestAppSpecReadScopeWithAnEmptyFilterMatchesOneWithout(t *testing.T) {
+	const with, without = "      unrestricted: posts:review\n      filter: []\n", "      unrestricted: posts:review\n"
+	for _, pair := range [][2]string{{with, without}, {without, with}} {
+		bp := mustLoad(t, readScopeYAML("    read_scope:\n"+pair[0]+"    exposure:\n      read_scope:\n  "+strings.ReplaceAll(pair[1], "\n      ", "\n        ")+readScopeFieldsYAML))
+		if got := bp.Entities[0].Exposure.ReadScope; got == nil || got.Filter != nil || got.Unrestricted != "posts:review" {
+			t.Fatalf("ReadScope = %#v, want no filter and posts:review", got)
+		}
 	}
 }
 

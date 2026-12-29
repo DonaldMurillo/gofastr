@@ -25,6 +25,93 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING** [Verification](framework/docs/content/contracts.md) now runs
+  tests in a trusted app directory and checks public pages in Chrome for
+  accessibility, SEO and Core Web Vitals. Missing route, role, permission
+  and entity coverage in a manifest and unguarded mutations fail by default.
+  Run `gofastr verify` before building a screen app. Production builds
+  block unresolved entries in `contracts.defer` even with `--no-contracts`.
+
+### Fixed
+
+- **`GOFASTR2008` reports a session cookie with a camel-case name again.**
+  `userSession`, `appSession` and `JWTToken` are read as words, like
+  `user_session`. Since v0.104.0 only names split at `_`, `-` or `.` were.
+  See [Contracts](framework/docs/content/contracts.md).
+
+- **A `test_file` rule cannot name a test its runner never runs.** Lint now
+  refuses a Playwright test or group marked `fixme`, and a `test_` method of
+  a Python class that is not named `Test...` and cannot descend from
+  `TestCase`. See
+  [the registry format](primitives/README.md#tests-in-other-languages).
+
+- **`GOFASTR1408`, `1415`, `1416` and `1418` read the column or assignment
+  that follows a SQL comment.** `id TEXT PRIMARY KEY, -- the key` followed
+  by `user_id TEXT` on the next line hid `user_id` from them, and since
+  v0.104.0 a comma inside the comment did too.
+
+- **A password change is refused again when the account's two-factor state
+  cannot be read.** Since v0.104.0 a failed lookup let the change through. It
+  answers 500 again and the password stays as it was.
+
+- **A `BeforeGet` hook runs before `?fields=` is checked.** Since v0.104.0 a
+  GET that named an unknown field answered `unknown_projection_field`
+  without running the hook, so a hook that refuses the request was skipped.
+
+- **An upsert refused because its row changed mid-write says `upsert:`
+  once.** Since v0.104.0 it read `upsert: upsert: ...`.
+
+- **The admin activity feed asks `UI.ActorName` only for an account Auth
+  cannot name.** Since v0.104.0 the hook ran for every actor, also one whose
+  email was shown.
+
+- **`admin.Link` has its fields in the order `Group, Label, Href, Icon`
+  again.** v0.104.0 to v0.106.0 had them in another order, which changed what
+  a literal written without field names means.
+
+- **A SQLite table rebuild drops the unique index of a column that one step
+  renames and stops declaring `Unique`.** The index kept the column's old
+  name, came back after the rebuild and went on refusing duplicates.
+
+- **`migrate generate` no longer lists `DROP TABLE gofastr_rebuild_guard`
+  as a destructive drop.** That is the temporary table a SQLite rebuild's
+  safety check makes and removes.
+
+- **The `db` readiness check pings the database `App.DB` holds when it
+  runs.** Since v0.104.0 it kept the handle from boot, so a host that swapped
+  `App.DB` and closed the old one got 503 from `/readyz` from then on.
+
+- **`gofastr generate app` writes the same files on every run for a node
+  with several text props.** Its phrases were numbered in map order, so a
+  second run could swap them.
+
+- **A spec whose `crud` and `exposure.crud` disagree is refused with both
+  values.** The message showed a memory address in place of the second one.
+
+- **`CSRFConfig`, `IdempotencyConfig`, `RateLimitConfig` and
+  `SecurityHeadersConfig` have their fields in the v0.103.0 order again.**
+  v0.104.0 to v0.106.0 had some in another order, which changes what a
+  literal written without field names sets.
+
+- **`gofastr pack` keeps the signed-in home when `app.go` has a method
+  named like a function it reads.** A method called `marketingHeader`
+  above the function hid it, so the home screen lost `layout: app`.
+
+- **`gofastr pack` refuses `nil` where a string, a bool or a schema
+  constant belongs.** It read such a setting as unset.
+
+- **A spec that writes `read_scope` twice, once with `filter: []`, loads
+  again.** Since v0.104.0 the two were refused as conflicting, with a
+  message that showed the same value on both sides.
+
+- **`Idempotency` hands the handler an empty body when the request has
+  none.** Since v0.104.0 a request built with a nil `Body` reached the handler
+  with it still nil.
+
+## [0.106.0] - 2026-12-28
+
 ### Added
 
 - **Comment limits for the languages other than Go.** A registry rule can

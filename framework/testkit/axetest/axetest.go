@@ -255,6 +255,7 @@ func ScanSchemes(ctx context.Context, schemes []string, ruleAllowlist map[string
 type ScanOption func(*scanConfig)
 
 type scanConfig struct {
+	coverageDir   string
 	disabledRules []string
 	enabledRules  []string
 }
@@ -337,11 +338,14 @@ func Scan(ctx context.Context, scheme string, ruleAllowlist map[string]string, o
 		v.Scheme = scheme
 		kept = append(kept, v)
 	}
-	recordCoverage(ctx, scheme)
+	recordCoverage(ctx, scheme, cfg.coverageDir)
 	return kept, nil
 }
 
-func recordCoverage(ctx context.Context, scheme string) {
+// WithCoverageDir records coverage for one app inside a larger Go module.
+func WithCoverageDir(dir string) ScanOption { return func(c *scanConfig) { c.coverageDir = dir } }
+
+func recordCoverage(ctx context.Context, scheme, dir string) {
 	if os.Getenv("GOFASTR_AXE_COVERAGE") == "0" {
 		return
 	}
@@ -350,7 +354,10 @@ func recordCoverage(ctx context.Context, scheme string) {
 		log.Printf("axetest: coverage: read page location: %v", err)
 		return
 	}
-	if err := axecov.Record(axecov.DefaultDir(), loc, scheme); err != nil {
+	if dir == "" {
+		dir = axecov.DefaultDir()
+	}
+	if err := axecov.Record(dir, loc, scheme); err != nil {
 		log.Printf("axetest: coverage: %v", err)
 	}
 }

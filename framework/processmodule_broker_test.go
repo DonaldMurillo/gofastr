@@ -102,6 +102,29 @@ func TestBrokerGrantScopeMatchDenies(t *testing.T) {
 	assertDeniedQuery(t, brokerRegistry(brokerEntity("articles", "articles", nil)), []access.Permission{"articles:write"}, moduleproto.EntityQueryParams{Entity: "articles"})
 }
 
+// A module's grant decides which of create, update and delete reach the router.
+func TestBrokerMutationNeedsItsGrant(t *testing.T) {
+	reg := brokerRegistry(brokerEntity("articles", "articles", nil))
+	for _, tc := range []struct {
+		op    entityOp
+		grant access.Permission
+		ok    bool
+	}{
+		{opCreate, "articles:read", false}, {opUpdate, "articles:read", false}, {opDelete, "articles:read", false},
+		{opDelete, "articles:write", false}, {opCreate, "articles:delete", false}, {opUpdate, "articles:delete", false},
+		{opCreate, "secrets:write", false}, {opCreate, "", false},
+		{opCreate, "articles:write", true}, {opUpdate, "articles:write", true}, {opDelete, "articles:delete", true},
+	} {
+		var hit atomic.Bool
+		view := ModuleGrantView{Name: "m", Grants: []access.Permission{tc.grant}}
+		_, err := callReverse(t, NewBroker(fakeSuccessRouter(&hit), reg, nil, "").entityMutationHandler(view, tc.op),
+			moduleproto.EntityMutationParams{Entity: "articles", IDs: []string{"a1"}, Payload: json.RawMessage(`{}`)})
+		if hit.Load() != tc.ok || (!tc.ok && moduleproto.AsError(err) == nil) {
+			t.Errorf("op %d under grant %q: reached the router %v, want %v (err %v)", tc.op, tc.grant, hit.Load(), tc.ok, err)
+		}
+	}
+}
+
 func TestBrokerIgnoresChildCapability(t *testing.T) {
 	assertDeniedQuery(t, brokerRegistry(brokerEntity("articles", "articles", nil)), []access.Permission{"unrelated:read"}, moduleproto.EntityQueryParams{Entity: "articles"})
 }

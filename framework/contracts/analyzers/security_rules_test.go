@@ -290,8 +290,9 @@ func TestAbsoluteAttemptsWrappedIsReported(t *testing.T) {
 		"\t`UPDATE jobs SET \"attempts\" = $1 WHERE id = $2`,\n"+
 		"\t\"UPDATE jobs SET attempts = $1::int WHERE id = $2\",\n"+
 		"\t`UPDATE jobs SET attempts = $1 -- the worker's count\n, note = attempts WHERE id = $3`,\n"+
+		"\t`UPDATE jobs SET status = $1, attempts = $2 -- reset, attempts start over\n WHERE id = $3`,\n"+
 		"\t`WITH c AS (UPDATE jobs SET attempts = $1), d AS (SELECT attempts FROM jobs) SELECT 1`,\n}\n")
-	assertCount(t, ds, contracts.RuleAbsoluteAttempts, 7)
+	assertCount(t, ds, contracts.RuleAbsoluteAttempts, 8)
 }
 
 func TestAbsoluteAttemptsWrappedRelativeQuiet(t *testing.T) {

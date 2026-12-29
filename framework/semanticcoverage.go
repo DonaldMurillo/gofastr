@@ -50,31 +50,34 @@ func (a *App) enableSemanticCoverageFromEnv() {
 		"manifest", semcov.FileName, "dir", semcov.DefaultDir())
 }
 
-// installSemanticCoverage turns recording on and installs every observer; afterRoute runs after each served route or screen is recorded.
-func (a *App) installSemanticCoverage(afterRoute func()) {
+// installSemanticCoverage turns recording on and installs every observer; afterRecord runs after each observation.
+func (a *App) installSemanticCoverage(afterRecord func()) {
 	semcov.Enable("")
 	a.router.SetServeHook(func(method, pattern string) {
 		semcov.RecordRoute(method, pattern)
 		if name := a.entityForPattern(pattern); name != "" {
 			semcov.RecordEntityOp(name, entityOpFor(method, pattern))
 		}
-		afterRoute()
+		afterRecord()
 	})
 	semcov.SetScreenObserver(func(pattern string) {
 		semcov.RecordRoute(http.MethodGet, pattern)
-		afterRoute()
+		afterRecord()
 	})
 	access.SetObserver(func(e access.Evaluation) {
 		semcov.RecordPermission(string(e.Permission))
 		for _, role := range e.Roles {
 			semcov.RecordRole(role)
 		}
+		afterRecord()
 	})
 	hook.SetObserver(func(f hook.Firing) {
 		semcov.RecordHook(f.Entity, f.Type.String())
+		afterRecord()
 	})
 	event.SetObserver(func(e event.Emission) {
 		semcov.RecordEvent(e.Type)
+		afterRecord()
 	})
 }
 

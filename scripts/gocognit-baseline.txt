@@ -858,7 +858,6 @@
 27 framework/uihost/firstpaint.go patchPolicy
 16 framework/uihost/llmmd_seo.go screenSEOFrontMatter
 49 framework/uihost/seo.go (*UIHost).sitemapEntries
-23 framework/uihost/strict.go (*UIHost).strictAxeCoverageFindings
 51 framework/uihost/uinoderender/renderer_escape_inventory_test.go TestEscapeInventoryMatchesSchema
 140 framework/uihost/uinoderender/renderer_escape_inventory_test.go parseUIPackage
 35 framework/uihost/uinoderender/renderer_escape_inventory_test.go probeFieldPaths

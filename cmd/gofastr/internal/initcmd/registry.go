@@ -247,9 +247,11 @@ func checkStarterCompatibility(tmpl initTemplate, tests testReferences) error {
 		starter initTemplate
 		helper  string
 	}{
+		{templateBarebones, "newRouter"},
 		{templateBarebones, "serverURL"},
 		{templateBarebones, "listenAddr"},
 		{templateFullstack, "databaseURL"},
+		{templateFullstack, "newAPI"},
 		{templateFullstack, "LoginScreen"},
 	} {
 		file := tests.usedBy[dep.helper]

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/framework/axecov"
 	"github.com/DonaldMurillo/gofastr/internal/atomicfile"
 )
 
@@ -594,13 +595,13 @@ func TestStrictLowersTheFailFloor(t *testing.T) {
 }
 
 func TestConfigCanEscalateNotOnlyRelax(t *testing.T) {
-	cfg := mustLoadSettings(t, "contracts:\n  rules:\n    GOFASTR1902: error\n  routing: error\n")
-	unguarded, untested := mustRule(t, RuleUnguardedMutation), mustRule(t, RuleUntestedRoute)
-	if unguarded.Severity != SeverityWarn {
-		t.Fatalf("premise broken: %s defaults to %v", unguarded.ID, unguarded.Severity)
+	cfg := mustLoadSettings(t, "contracts:\n  rules:\n    GOFASTR1502: error\n  routing: error\n")
+	loop, untested := mustRule(t, RuleQueryInLoop), mustRule(t, RuleUntestedRoute)
+	if loop.Severity != SeverityWarn {
+		t.Fatalf("premise broken: %s defaults to %v", loop.ID, loop.Severity)
 	}
-	if cfg.SeverityFor(unguarded) != SeverityError || cfg.SeverityFor(untested) != SeverityError || len(cfg.Relaxations()) == 0 {
-		t.Errorf("escalation failed: unguarded=%v untested=%v relaxations=%v", cfg.SeverityFor(unguarded), cfg.SeverityFor(untested), cfg.Relaxations())
+	if cfg.SeverityFor(loop) != SeverityError || cfg.SeverityFor(untested) != SeverityError || len(cfg.Relaxations()) == 0 {
+		t.Errorf("escalation failed: loop=%v untested=%v relaxations=%v", cfg.SeverityFor(loop), cfg.SeverityFor(untested), cfg.Relaxations())
 	}
 }
 
@@ -824,6 +825,10 @@ func TestOnlyFilesTreatsNilAsNoRestriction(t *testing.T) {
 	r.summarize()
 	if len(r.OnlyFiles(nil).Diagnostics) != 2 || len(r.OnlyFiles(map[string]bool{}).Diagnostics) != 0 {
 		t.Fatal("nil vs empty file set mismatch")
+	}
+	r.Deferred = []DeferredRequirement{{Status: "pending"}}
+	if got := r.OnlyFiles(nil); len(got.Deferred) != 1 || &got.Deferred[0] == &r.Deferred[0] {
+		t.Fatal("file filtering must preserve an independent production checklist")
 	}
 	got := r.OnlyFiles(map[string]bool{"a.go": true})
 	if len(got.Diagnostics) != 1 || got.Diagnostics[0].File != "a.go" || got.Counts.Errors != 1 || len(r.Diagnostics) != 2 {
@@ -2668,5 +2673,81 @@ func sweepValidRule(id string) Rule {
 		ID: id, Slug: "data/sweep-" + strings.ToLower(id), Title: "t", Capability: CapData,
 		Severity: SeverityWarn, Summary: "s", Why: "w", Fix: "f", Doc: "entity-declarations",
 		Examples: []Example{{Bad: "b", Good: "g"}},
+	}
+}
+
+func TestDeferralSettingsRejectUnsafeEntries(t *testing.T) {
+	for _, body := range []string{
+		"  defer: true",
+		"  defer:\n    - rule: GOFASTR1902\n      route: POST /orders\n      reason: later",
+		"  defer:\n    - rule: GOFASTR1101\n      route: GET /*\n      reason: later",
+		"  defer:\n    - rule: GOFASTR1101\n      route: /orders\n      reason: later",
+		"  defer:\n    - rule: GOFASTR1103\n      entity: orders",
+		"  defer:\n    - rule: GOFASTR1103\n      entity: orders\n      reason: false",
+		"  defer:\n    - rule: GOFASTR1107\n      hook: orders\n      reason: later",
+		"  defer:\n    - rule: seo/missing-robots\n      route: https://example.com\n      reason: later",
+		"  rules:\n    GOFASTR1101: off\n  defer:\n    - rule: GOFASTR1101\n      route: GET /orders\n      reason: later",
+		"  defer:\n    - rule: GOFASTR1109\n      role: admin\n      reason: later\n    - rule: testing/role-not-exercised\n      role: admin\n      reason: duplicate",
+	} {
+		dir := t.TempDir()
+		writeTemp(t, dir, "gofastr.settings.yml", "contracts:\n"+body+"\n")
+		if _, err := LoadConfig(dir, ""); err == nil || !strings.Contains(err.Error(), "defer") {
+			t.Errorf("expected deferral error for %s, got %v", body, err)
+		}
+	}
+}
+
+func TestDeferralsSurviveWaiversAndIncompleteAnalysis(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", dir)
+	writeTemp(t, dir, "gofastr.settings.yml", `contracts:
+  defer:
+    - rule: GOFASTR1107
+      hook: orders beforeCreate
+      reason: Need hook tests
+    - rule: GOFASTR1101
+      route: GET /orders
+      reason: Need route tests
+    - rule: accessibility/missing-axe-coverage
+      route: /orders
+      reason: Need browser
+    - rule: seo/missing-sitemap
+      route: /orders
+      reason: Check public links
+`)
+	cfg, err := LoadConfig(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := mustPass(t, dir, cfg)
+	p.covered = make(map[deferKey]bool)
+	p.RecordCovered(RuleRouteNotExercised, "GET /orders")
+	// A line waiver removed the hook diagnostic from the ordinary report.
+	raw := []Diagnostic{{RuleID: RuleHookNotFired, File: "orders.go", Line: 12, Evidence: map[string]string{"entity": "orders", "hook": "beforeCreate"}}}
+	active := func(r Rule) bool { return r.ID == RuleRouteNotExercised }
+	scoped := &Report{Unparsed: 1}
+	scoped.evaluateDeferrals(p, active, raw, false)
+	if len(scoped.Deferred) != 1 || scoped.PendingDeferrals() != 1 || scoped.Deferred[0].Status != "unverified" {
+		t.Fatalf("incomplete scoped report: %+v", scoped.Deferred)
+	}
+	r := &Report{ConfigPath: cfg.Path}
+	r.evaluateDeferrals(p, func(Rule) bool { return true }, raw, true)
+	if r.PendingDeferrals() != 3 || r.Deferred[0].Status != "open" {
+		t.Fatalf("lost deferred work: %+v", r.Deferred)
+	}
+	text := FormatText(r, TextOptions{})
+	for _, s := range []string{"orders.go:12", "Need hook tests", "[resolved]", "defer --clean", "[unverified]", "Need browser", "gofastr verify to recheck this public page", "WithSitemap"} {
+		if !strings.Contains(text, s) {
+			t.Errorf("missing %q in %s", s, text)
+		}
+	}
+	if only := r.Only("testing/route-not-exercised"); len(only.Deferred) != 1 || only.PendingDeferrals() != 0 {
+		t.Fatalf("wrong filtered report: %+v", only.Deferred)
+	}
+	writeTemp(t, dir, axecov.FileName, `{"version":99,"pages":{"/orders":["light"]}}`)
+	broken := &Report{}
+	broken.evaluateDeferrals(p, func(Rule) bool { return true }, raw, true)
+	if broken.Passed() || broken.Deferred[2].Status != "unverified" {
+		t.Fatal("unknown axe manifest version counted as proof")
 	}
 }
