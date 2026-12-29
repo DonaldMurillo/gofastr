@@ -206,7 +206,7 @@ func TestGofastrLookalikePrefixIsALegalCustomPrefix(t *testing.T) {
 	}()
 	r := sweepValidRule("GOFASTRA123")
 	r.Slug = "data/lookalike-prefix"
-	RegisterRules(r)
+	registerRuleForTest(t, r)
 }
 
 func TestCustomPrefixSkipsTheBlockCheckGofastrKeepsIt(t *testing.T) {
@@ -218,11 +218,11 @@ func TestCustomPrefixSkipsTheBlockCheckGofastrKeepsIt(t *testing.T) {
 				t.Error("GOFASTR ID outside capability block accepted")
 			}
 		}()
-		RegisterRules(out)
+		registerRuleForTest(t, out)
 	}()
 	ok := sweepValidRule("ACME999")
 	ok.Slug = "data/x-rule-ok"
-	RegisterRules(ok)
+	registerRuleForTest(t, ok)
 }
 
 func TestAnalyzerCapabilitiesDerivedFromRules(t *testing.T) {
@@ -2650,6 +2650,17 @@ func relPaths(fs []SourceFile) []string {
 		out[i] = f.Rel
 	}
 	return out
+}
+
+func registerRuleForTest(t *testing.T, r Rule) {
+	t.Helper()
+	RegisterRules(r)
+	t.Cleanup(func() {
+		ruleMu.Lock()
+		defer ruleMu.Unlock()
+		delete(rulesByID, r.ID)
+		delete(rulesBySlug, r.Slug)
+	})
 }
 
 func sweepValidRule(id string) Rule {
