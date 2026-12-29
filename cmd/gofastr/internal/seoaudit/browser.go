@@ -51,11 +51,18 @@ func (s *site) visit(browser context.Context, path string, required bool) (contr
 	defer closeTab()
 	ctx, cancel := context.WithTimeout(tab, 30*time.Second)
 	defer cancel()
-	var doc document
-	page := contracts.SEOPage{Path: path}
 	if err := s.prepareTab(ctx); err != nil {
+		return contracts.SEOPage{Path: path}, document{}, err
+	}
+	page, doc, err := s.load(ctx, path, required)
+	if err == nil || browser.Err() != nil {
 		return page, doc, err
 	}
+	return contracts.SEOPage{Path: path, Problem: err.Error()}, document{}, nil
+}
+
+func (s *site) load(ctx context.Context, path string, required bool) (contracts.SEOPage, document, error) {
+	var doc document
 	res, page, err := s.navigate(ctx, path, required)
 	if res == nil {
 		return page, doc, err

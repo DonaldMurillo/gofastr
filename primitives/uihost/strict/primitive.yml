@@ -27,6 +27,10 @@ invariants:
       - test: framework/uihost.TestStrictAxeCoverageEnforcedInDevOnly
       - test: framework/uihost.TestStrictConfigManifestMissingCanBeEnforced
       - test: framework/uihost.TestSweepEmbedStrictManifestMissingOffIsSilent
+  - id: verify-preview-skips-axe-coverage
+    rule: A host booted as the gofastr verify preview (GOFASTR_VERIFY_PREVIEW=1) runs no axe coverage check, since that preview's crawl is what records the manifest and its scratch directory never holds one.
+    enforced_by:
+      - test: framework/uihost.TestStrictAxeCoverageSkippedInVerifyPreview
   - id: exempt-matching
     rule: An ExemptScreens entry matches its route exactly, or as "/prefix/*" the prefix itself and every route below a slash after it, and it exempts chrome links pointing there too.
     enforced_by:
