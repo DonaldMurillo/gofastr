@@ -2375,3 +2375,30 @@ func TestAuthFieldErrorIsTheHandlerEnvelope(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeTokenRefusesWellSignedMalformedTokens(t *testing.T) {
+	const secret, issuer = "0123456789abcdef0123456789abcdef", "gofastr"
+	enc := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+	sign := func(header, payload string) string {
+		return header + "." + payload + "." + signHMAC(secret, header+"."+payload)
+	}
+	header, payload := enc(`{"alg":"HS256","typ":"JWT"}`), enc(`{"sub":"u1","iss":"gofastr","exp":1700000000}`)
+	if c, err := decodeToken(secret, issuer, sign(header, payload)); err != nil || c.UserID != "u1" || c.ExpiresAt.Unix() != 1700000000 {
+		t.Fatalf("well-formed token: %+v %v", c, err)
+	}
+	for _, c := range []struct{ want, token string }{
+		{"invalid token format", header + "." + payload},
+		{"invalid signature", header + "." + payload + "." + signHMAC("another-secret", header+"."+payload)},
+		{"decode header", sign("!!", payload)},
+		{"unmarshal header", sign(enc("{"), payload)},
+		{"unexpected token type", sign(enc(`{"alg":"none","typ":"JWT"}`), payload)},
+		{"unexpected token type", sign(enc(`{"alg":"HS256","typ":"at+jwt"}`), payload)},
+		{"decode payload", sign(header, "!!")},
+		{"unmarshal payload", sign(header, enc(`["u1"]`))},
+		{"invalid issuer", sign(header, enc(`{"sub":"u1","iss":"another-app"}`))},
+	} {
+		if got, err := decodeToken(secret, issuer, c.token); err == nil || !strings.Contains(err.Error(), c.want) || got.UserID != "" {
+			t.Errorf("decodeToken = %+v, %v; want %q", got, err, c.want)
+		}
+	}
+}

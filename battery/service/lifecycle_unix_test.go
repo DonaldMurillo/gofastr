@@ -3,18 +3,24 @@
 package service
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"log/slog"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/internal/procalive"
 )
 
@@ -384,4 +390,298 @@ func TestControlServerSurvivesAcceptError(t *testing.T) {
 	go s.serve()
 	t.Cleanup(s.Close)
 	must(callControl(path, "status"))(t)
+}
+
+var readyDaemon = controlResponse{OK: true, PID: 4242, Addr: "127.0.0.1:47811", Version: "v1.2.3", Started: "2026-01-02T03:04:05Z"}
+
+func answerReady(string) controlResponse { return readyDaemon }
+
+func linuxBattery(t *testing.T) (*Battery, *fakeTools, *bytes.Buffer) {
+	t.Helper()
+	setHome(t)
+	bootedSystemd(t, true)
+	return testBattery(t, "linux", Config{})
+}
+
+func runService(t *testing.T, b *Battery, args ...string) error {
+	t.Helper()
+	return b.Run(t.Context(), append([]string{"service"}, args...), nil)
+}
+
+func TestLifecycleVerbsDriveTheManager(t *testing.T) {
+	b, ft, out := linuxBattery(t)
+	for _, verb := range []string{"start", "stop", "restart"} {
+		if err := runService(t, b, verb); err == nil || !strings.Contains(err.Error(), "svctest is not installed") || len(ft.got()) != 0 {
+			t.Fatalf("%s before install: err=%v argv=%q", verb, err, ft.got())
+		}
+	}
+	noErr(t, (systemdUser{}).install(b, "/opt/hello", 47811))
+	serveLayoutControl(t, b, false, answerReady)
+	for _, c := range []struct{ verb, out string }{
+		{"start", "running at http://127.0.0.1:47811 (pid 4242)\n"},
+		{"restart", "running at http://127.0.0.1:47811 (pid 4242)\n"},
+		{"stop", "stopped svctest\n"},
+	} {
+		out.Reset()
+		noErr(t, runService(t, b, c.verb))
+		argv := ft.got()
+		if out.String() != c.out || argv[len(argv)-1] != "systemctl --user "+c.verb+" dev.gofastr.svctest.service" {
+			t.Errorf("%s: out=%q last argv=%q", c.verb, out.String(), argv[len(argv)-1])
+		}
+	}
+	for _, verb := range []string{"start", "stop", "restart"} {
+		ft.fail["systemctl --user "+verb] = errors.New("exit status 5")
+		out.Reset()
+		if err := runService(t, b, verb); err == nil || !strings.Contains(err.Error(), "exit status 5") || out.Len() != 0 {
+			t.Errorf("%s with a failing systemctl: err=%v out=%q", verb, err, out.String())
+		}
+	}
+}
+
+func TestStatusReportsInstallAndBothRuns(t *testing.T) {
+	b, _, out := linuxBattery(t)
+	inst := mustLayout(t, b, false)
+	noErr(t, runService(t, b, "status"))
+	if want := "installed:  no\nrunning:    no\ndata:       " + inst.dir + "\n"; out.String() != want {
+		t.Fatalf("idle status = %q, want %q", out.String(), want)
+	}
+	noErr(t, (systemdUser{}).install(b, "/opt/hello", 47811))
+	serveLayoutControl(t, b, false, answerReady)
+	serveLayoutControl(t, b, true, func(string) controlResponse { return controlResponse{OK: true, PID: 77, Addr: "127.0.0.1:5000"} })
+	out.Reset()
+	noErr(t, runService(t, b, "status"))
+	want := "installed:  yes (systemd --user)\nrunning:    yes, pid 4242 since 2026-01-02T03:04:05Z\n" +
+		"address:    http://127.0.0.1:47811\nversion:    v1.2.3\ndata:       " + inst.dir + "\ndev run:    pid 77 at http://127.0.0.1:5000\n"
+	if out.String() != want {
+		t.Fatalf("running status = %q, want %q", out.String(), want)
+	}
+}
+
+func TestCommandsSurfaceADaemonRefusal(t *testing.T) {
+	b, ft, out := linuxBattery(t)
+	serveLayoutControl(t, b, false, func(string) controlResponse { return controlResponse{Error: "busy"} })
+	for _, c := range [][2]string{{"status", `refused "status": busy`}, {"open", `refused "token": busy`}, {"mcp", `refused "mcp": this daemon serves no MCP`}} {
+		if err := runService(t, b, c[0]); err == nil || !strings.Contains(err.Error(), c[1]) || len(ft.got()) != 0 {
+			t.Errorf("%s: err=%v argv=%q", c[0], err, ft.got())
+		}
+	}
+	if strings.Contains(out.String(), "running:") {
+		t.Fatalf("status reported a run state for a refusing daemon: %q", out.String())
+	}
+}
+
+func TestInstallCopiesBinaryAndReportsAddress(t *testing.T) {
+	b, ft, out := linuxBattery(t)
+	serveLayoutControl(t, b, false, answerReady)
+	noErr(t, runService(t, b, "install", "--port", "47900"))
+	exe := must(b.installedExe())(t)
+	self := must(os.Stat(must(os.Executable())(t)))(t)
+	if fi := must(os.Stat(exe))(t); fi.Size() != self.Size() || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("installed copy: size %d mode %v, want size %d mode 0700", fi.Size(), fi.Mode().Perm(), self.Size())
+	}
+	if leftovers := must(filepath.Glob(filepath.Join(filepath.Dir(exe), ".svctest-*")))(t); len(leftovers) != 0 {
+		t.Fatalf("temp copies left behind: %q", leftovers)
+	}
+	want := "installed svctest with systemd --user: " + exe + "\nrunning at http://127.0.0.1:47811 (pid 4242)\n" +
+		"sign in with: svctest service open\nto keep it running while you are logged out: loginctl enable-linger\n"
+	if out.String() != want {
+		t.Fatalf("install printed %q, want %q", out.String(), want)
+	}
+	unit := string(must(os.ReadFile(must((systemdUser{}).unitPath(b))(t)))(t))
+	if !strings.Contains(unit, `ExecStart="`+exe+`" "service" "daemon" "--port" "47900"`) {
+		t.Fatalf("unit does not start the installed copy on the asked port:\n%s", unit)
+	}
+	noErr(t, os.Remove(exe))
+	ft.fail["systemctl --user stop"] = errors.New("exit status 1")
+	if err := b.install(47900); err == nil || !strings.Contains(err.Error(), "stop the installed copy before replacing it") || fileExists(exe) {
+		t.Fatalf("reinstall over a copy that will not stop: err=%v copied=%v", err, fileExists(exe))
+	}
+}
+
+func TestUninstallKeepsDataUnlessPurged(t *testing.T) {
+	b, ft, out := linuxBattery(t)
+	inst, bin := mustEnsureLayout(t, b, false), makeBinDir(t, b)
+	noErr(t, runService(t, b, "uninstall"))
+	if want := "uninstalled svctest\ndata kept in " + inst.dir + " (uninstall --purge deletes it)\n"; fileExists(bin) || !fileExists(inst.dir) || out.String() != want {
+		t.Fatalf("uninstall: bin=%v data=%v out=%q", fileExists(bin), fileExists(inst.dir), out.String())
+	}
+	out.Reset()
+	noErr(t, runService(t, b, "uninstall", "--purge"))
+	if want := "uninstalled svctest\ndeleted " + inst.dir + "\n"; fileExists(inst.dir) || out.String() != want {
+		t.Fatalf("uninstall --purge: data=%v out=%q", fileExists(inst.dir), out.String())
+	}
+	assertArgv(t, ft.got(), []string{"systemctl --user daemon-reload", "systemctl --user daemon-reload"})
+}
+
+func TestRotateRestartsTheInstalledDaemon(t *testing.T) {
+	b, ft, out := linuxBattery(t)
+	noErr(t, (systemdUser{}).install(b, "/opt/hello", 47811))
+	inst := mustLayout(t, b, false)
+	writeFile(t, inst.secretPath(), []byte(strings.Repeat("o", 43)))
+	serveLayoutControl(t, b, false, answerReady)
+	out.Reset()
+	noErr(t, runService(t, b, "rotate-secret"))
+	argv := ft.got()
+	secret := string(must(os.ReadFile(inst.secretPath()))(t))
+	if len(secret) != 43 || strings.Contains(secret, "ooo") || argv[len(argv)-1] != "systemctl --user restart dev.gofastr.svctest.service" ||
+		out.String() != "rotated the secret in "+inst.dir+"\nrunning at http://127.0.0.1:47811 (pid 4242)\n" {
+		t.Fatalf("secret=%q argv=%q out=%q", secret, argv, out.String())
+	}
+	dev := mustLayout(t, b, true)
+	serveLayoutControl(t, b, true, answerReady)
+	out.Reset()
+	noErr(t, runService(t, b, "rotate-secret", "--dev"))
+	if out.String() != "rotated the secret in "+dev.dir+"\nrestart the dev run to apply it\n" || len(ft.got()) != len(argv) {
+		t.Fatalf("dev rotate: out=%q argv=%q", out.String(), ft.got())
+	}
+}
+
+func TestOpenFallsBackToNamingThePage(t *testing.T) {
+	b, ft, out := testBattery(t, "windows", Config{})
+	serveLayoutControl(t, b, false, func(string) controlResponse {
+		return controlResponse{OK: true, Addr: "127.0.0.1:47811", Token: "tok-123"}
+	})
+	login := mustLayout(t, b, false).loginDir()
+	noErr(t, os.MkdirAll(filepath.Join(login, "old.html"), 0o700))
+	old := time.Now().Add(-2 * loginPageMaxAge)
+	for _, name := range []string{"stale.html", "notes.txt", "old.html"} {
+		if name != "old.html" {
+			writeFile(t, filepath.Join(login, name), nil)
+		}
+		noErr(t, os.Chtimes(filepath.Join(login, name), old, old))
+	}
+	writeFile(t, filepath.Join(login, "fresh.html"), nil)
+	ft.fail["rundll32"] = errors.New("exit status 1")
+	noErr(t, runService(t, b, "open"))
+	argv := ft.got()
+	if len(argv) != 1 || !strings.HasPrefix(argv[0], "rundll32 url.dll,FileProtocolHandler "+login) {
+		t.Fatalf("launch argv = %q", argv)
+	}
+	page := strings.TrimPrefix(argv[0], "rundll32 url.dll,FileProtocolHandler ")
+	if !strings.Contains(out.String(), "could not open a browser") || !strings.HasSuffix(out.String(), "open this file within a minute: "+page+"\n") {
+		t.Fatalf("fallback message = %q", out.String())
+	}
+	for name, want := range map[string]bool{"stale.html": false, "notes.txt": true, "old.html": true, "fresh.html": true} {
+		if fileExists(filepath.Join(login, name)) != want {
+			t.Errorf("%s exists = %v, want %v", name, !want, want)
+		}
+	}
+}
+
+func exitStatus(t *testing.T, code string) error {
+	t.Helper()
+	err := exec.Command("sh", "-c", "exit "+code).Run()
+	if err == nil {
+		t.Fatalf("sh exit %s reported success", code)
+	}
+	return err
+}
+
+func TestTaskSchedulerInstalledReadsQueryExitCode(t *testing.T) {
+	b, ft, _ := testBattery(t, "windows", Config{})
+	if ok := must((taskScheduler{}).installed(b))(t); !ok {
+		t.Fatal("a task schtasks finds is not installed")
+	}
+	ft.fail["schtasks /Query"] = exitStatus(t, "1")
+	if ok, err := (taskScheduler{}).installed(b); ok || err != nil {
+		t.Fatalf("exit 1 from /Query: installed=%v err=%v, want false, nil", ok, err)
+	}
+	ft.fail["schtasks /Query"] = exitStatus(t, "2")
+	if ok, err := (taskScheduler{}).installed(b); ok || err == nil || !strings.Contains(err.Error(), "schtasks /Query /TN dev.gofastr.svctest-S-1-5-21-7") {
+		t.Fatalf("exit 2 from /Query: installed=%v err=%v", ok, err)
+	}
+	if got := exitCode(errors.New("schtasks: not found")); got != -1 {
+		t.Fatalf("exitCode of a non-exit error = %d, want -1", got)
+	}
+}
+
+func TestTaskSchedulerInstallArgv(t *testing.T) {
+	b, ft, _ := testBattery(t, "windows", Config{})
+	inst := mustLayout(t, b, false)
+	var definition []byte
+	var xmlPath string
+	ft.hook["schtasks /Create"] = func() {
+		calls := ft.got()
+		xmlPath = strings.Fields(calls[len(calls)-1])[5]
+		definition, _ = os.ReadFile(xmlPath)
+	}
+	noErr(t, (taskScheduler{}).install(b, `C:\hello.exe`, 47811))
+	const name = "dev.gofastr.svctest-S-1-5-21-7"
+	assertArgv(t, ft.got(), []string{"schtasks /End /TN " + name, "schtasks /Create /TN " + name + " /XML " + xmlPath + " /F", "schtasks /Run /TN " + name})
+	want := encodeUTF16((taskScheduler{}).taskXML(b, daemonArgs(`C:\hello.exe`, 47811, os.Getenv(dataDirEnv)), `PC\tester`))
+	if filepath.Dir(xmlPath) != inst.dir || !bytes.Equal(definition, want) || fileExists(xmlPath) {
+		t.Fatalf("task definition at %s: matches=%v left behind=%v", xmlPath, bytes.Equal(definition, want), fileExists(xmlPath))
+	}
+	ft.calls = nil
+	noErr(t, (taskScheduler{}).restart(b))
+	assertArgv(t, ft.got(), []string{"schtasks /End /TN " + name, "schtasks /Run /TN " + name})
+	ft.fail["schtasks /Create"] = errors.New("exit status 1")
+	if err := (taskScheduler{}).install(b, `C:\hello.exe`, 47811); err == nil || slices.Contains(ft.got()[2:], "schtasks /Run /TN "+name) {
+		t.Fatalf("install after a failed /Create: err=%v argv=%q", err, ft.got())
+	}
+}
+
+func TestSdNotifyWritesToTheNotifySocket(t *testing.T) {
+	path := filepath.Join(shortTempDir(t), "notify.sock")
+	conn := must(net.ListenUnixgram("unixgram", &net.UnixAddr{Name: path, Net: "unixgram"}))(t)
+	defer conn.Close()
+	t.Setenv("NOTIFY_SOCKET", path)
+	noErr(t, sdNotify("READY=1"))
+	noErr(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+	buf := make([]byte, 64)
+	if n := must(conn.Read(buf))(t); string(buf[:n]) != "READY=1" {
+		t.Fatalf("notify datagram = %q", buf[:n])
+	}
+	t.Setenv("NOTIFY_SOCKET", path+".gone")
+	if sdNotify("READY=1") == nil {
+		t.Fatal("a notify socket nobody listens on reported success")
+	}
+	t.Setenv("NOTIFY_SOCKET", "relative.sock")
+	noErr(t, sdNotify("READY=1"))
+}
+
+func TestDaemonServesTheInstalledLayoutAndWarnsOfOpenings(t *testing.T) {
+	disableIsolationEnv(t)
+	b, _, _ := testBattery(t, runtime.GOOS, Config{AllowHosts: []string{"proxy.internal"}, OpenPrefixes: []string{"/api"}, InsecureTokenInURL: true})
+	probe := must(net.Listen("tcp", "127.0.0.1:0"))(t)
+	port := strconv.Itoa(probe.Addr().(*net.TCPAddr).Port)
+	noErr(t, probe.Close())
+	base, done := shortTempDir(t), make(chan error, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var log lockedBuf
+	go func() {
+		done <- b.Run(ctx, []string{"service", "daemon", "--port", port, "--base-dir", base}, func(rt Runtime) (*framework.App, error) {
+			opts, err := rt.AppOptions()
+			return framework.NewApp(append(opts, framework.WithLogger(slog.New(slog.NewTextHandler(&log, nil))))...), err
+		})
+	}()
+	sock := layout{dir: filepath.Join(base, "dev.gofastr.svctest")}.socketPath()
+	if resp := waitForStatus(t, sock, done, 20*time.Second); resp.Dev || resp.Addr != "127.0.0.1:"+port {
+		t.Fatalf("daemon status = %+v, want the installed layout on port %s", resp, port)
+	}
+	cancel()
+	noErr(t, waitChan(t, done, 15*time.Second, "daemon stop"))
+	for _, want := range []string{"Config.AllowHosts", "Config.OpenPrefixes", "Config.InsecureTokenInURL", "sign_in=\"`svctest service open`\""} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("daemon log lacks %s:\n%s", want, log.String())
+		}
+	}
+	if strings.Contains(log.String(), "listening beyond") {
+		t.Errorf("loopback daemon warned of a wider bind:\n%s", log.String())
+	}
+}
+
+func TestToolStreamAndBareToolError(t *testing.T) {
+	var out bytes.Buffer
+	noErr(t, (execTools{}).stream(&out, "sh", "-c", "echo line; echo warn >&2"))
+	if out.String() != "line\nwarn\n" {
+		t.Fatalf("stream wrote %q", out.String())
+	}
+	if (execTools{}).stream(&out, "sh", "-c", "exit 3") == nil {
+		t.Fatal("stream hid a failing tool")
+	}
+	if got := toolError("schtasks", []string{"/Run", "/TN", "x"}, []byte(" \n"), errors.New("exit status 1")).Error(); got != "service: schtasks /Run /TN x: exit status 1" {
+		t.Fatalf("toolError with no output = %q", got)
+	}
 }
