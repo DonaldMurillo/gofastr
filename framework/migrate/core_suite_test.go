@@ -2464,6 +2464,28 @@ func TestSnapshotValidatesNameLine(t *testing.T) {
 	}
 }
 
+func TestRebuildGuardSQLQuotesConstraintIdent(t *testing.T) {
+	const why = `child "quoted" \ path already holds rows`
+	db := openMigrateSQLite(t)
+
+	passGuard := guardChange("empty guard", why, "SELECT 0")
+	if strings.Contains(passGuard.SQL, `\"`) || strings.Contains(passGuard.SQL, `\\`) {
+		t.Fatalf("guard DDL used Go escapes instead of SQL identifier quoting:\n%s", passGuard.SQL)
+	}
+	if _, err := db.Exec(passGuard.SQL); err != nil {
+		t.Fatalf("guard with count=0 failed to execute: %v\nSQL:\n%s", err, passGuard.SQL)
+	}
+
+	failGuard := guardChange("non-empty guard", why, "SELECT 1")
+	_, err := db.Exec(failGuard.SQL)
+	if err == nil {
+		t.Fatalf("guard with count=1 unexpectedly succeeded:\n%s", failGuard.SQL)
+	}
+	if !strings.Contains(err.Error(), why) {
+		t.Fatalf("guard error = %q, want CHECK constraint name containing %q", err.Error(), why)
+	}
+}
+
 func mustOK(t testing.TB, err error) {
 	t.Helper()
 	if err != nil {

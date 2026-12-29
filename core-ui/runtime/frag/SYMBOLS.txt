@@ -254,8 +254,10 @@ nav	2	_statefulParams
 nav	2	_swapCommit
 nav	2	_userIntent
 nav	2	_userScrolls
+nav	2	_visitorLoad
 nav	2	_warmEnv
 nav	2	_who
+nav	2	adoptVisitor
 nav	2	announceRoute
 nav	2	applyDocShell
 nav	2	applyPartialSeed
@@ -346,6 +348,7 @@ nav	4	s
 nav	4	set
 nav	4	skip
 nav	4	skip
+nav	4	src
 nav	4	srcs
 nav	4	stateful
 nav	4	store
@@ -354,6 +357,7 @@ nav	4	t
 nav	4	t
 nav	4	to
 nav	4	tocHref
+nav	4	vs
 nav	4	x
 nav	6	av
 nav	6	cached
@@ -365,6 +369,7 @@ nav	6	d
 nav	6	d
 nav	6	data
 nav	6	e
+nav	6	fin
 nav	6	followed
 nav	6	fromPath
 nav	6	h
@@ -389,12 +394,14 @@ nav	6	rawHtml
 nav	6	redirectTo
 nav	6	resp
 nav	6	s
+nav	6	s
 nav	6	same
 nav	6	slot
 nav	6	slot
 nav	6	swapKey
 nav	6	t
 nav	6	title
+nav	6	tm
 nav	6	to
 nav	6	to
 nav	6	u
