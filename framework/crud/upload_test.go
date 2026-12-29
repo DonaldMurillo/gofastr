@@ -408,8 +408,9 @@ func TestImageChangeClearsDerivedColumns(t *testing.T) {
 
 type imageRaceExecutor struct {
 	DBExecutor
-	beforeWrite func()
-	writes      []string
+	beforeWrite  func()
+	beforeSelect func()
+	writes       []string
 }
 
 func (e *imageRaceExecutor) QueryRowContext(ctx context.Context, stmt string, args ...any) *sql.Row {
@@ -417,6 +418,11 @@ func (e *imageRaceExecutor) QueryRowContext(ctx context.Context, stmt string, ar
 		e.writes = append(e.writes, stmt)
 		if cb := e.beforeWrite; cb != nil {
 			e.beforeWrite = nil
+			cb()
+		}
+	} else if len(e.writes) > 0 && strings.HasPrefix(stmt, "SELECT ") {
+		if cb := e.beforeSelect; cb != nil {
+			e.beforeSelect = nil
 			cb()
 		}
 	}
@@ -517,6 +523,84 @@ func TestImageDerivedSourceRaceRefused(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(tc.name+"/"+fmt.Sprint(initial), func(t *testing.T) { runImageRaceCase(t, ctx, initial, tc.sql, tc.write, tc.check) })
 		}
+	}
+}
+
+func TestUpsertDoNothingConcurrentConflict(t *testing.T) {
+	installSecurityOwnerExtractor(t)
+	ctx := upsertSecurityContext("alice", "")
+	cases := []struct {
+		name       string
+		ownerField string
+		pk         []string
+		raceSQL    string
+		afterWrite string
+		wantErr    error
+		wantRow    string
+	}{
+		{
+			name:    "soft-deleted",
+			pk:      []string{"id"},
+			raceSQL: `INSERT INTO cln (id, title, deleted_at) VALUES ('a', 'deleted row', '2026-11-04')`,
+			wantErr: errSoftDeletedResurrection,
+		},
+		{
+			name:       "owner-composite-pk-soft-deleted",
+			ownerField: "owner_id",
+			pk:         []string{"id", "owner_id"},
+			raceSQL:    `INSERT INTO cln (id, owner_id, title, deleted_at) VALUES ('a', 'alice', 'deleted row', '2026-11-04')`,
+			wantErr:    errSoftDeletedResurrection,
+		},
+		{
+			name:       "vanished-after-conflict",
+			pk:         []string{"id"},
+			raceSQL:    `INSERT INTO cln (id, title, deleted_at) VALUES ('a', 'gone row', NULL)`,
+			afterWrite: `DELETE FROM cln WHERE id = 'a'`,
+			wantErr:    errUpsertForeignRow,
+		},
+		{
+			name:    "same-visible",
+			pk:      []string{"id"},
+			raceSQL: `INSERT INTO cln (id, title, deleted_at) VALUES ('a', 'live row', NULL)`,
+			wantRow: "live row",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fields := []schema.Field{strField("id"), strField("title")}
+			ddl := `CREATE TABLE cln (id TEXT PRIMARY KEY, owner_id TEXT, title TEXT, deleted_at TEXT)`
+			if tc.ownerField != "" {
+				fields = append(fields, strField(tc.ownerField))
+				ddl = `CREATE TABLE cln (id TEXT, owner_id TEXT, title TEXT, deleted_at TEXT, PRIMARY KEY (id, owner_id))`
+			}
+			cfg := entity.EntityConfig{
+				Name: "cln", Table: "cln", PrimaryKey: tc.pk,
+				Fields:   fields,
+				Scope:    &entity.ScopeConfig{OwnerField: tc.ownerField, SoftDelete: true},
+				Exposure: &entity.ExposureConfig{Public: true},
+			}.WithTimestamps(false)
+			ch, conn := newTestHandler(t, cfg, ddl)
+			exec := &imageRaceExecutor{DBExecutor: conn, beforeWrite: func() {
+				mustExec(t, conn, tc.raceSQL)
+			}, beforeSelect: func() {
+				if tc.afterWrite != "" {
+					mustExec(t, conn, tc.afterWrite)
+				}
+			}}
+			ch.DB = exec
+			row, err := ch.UpsertOne(ctx, map[string]any{"id": "a"})
+			mustEq(t, "captured writes", len(exec.writes), 1)
+			wantContains(t, exec.writes[0], "DO NOTHING")
+			if tc.wantErr != nil {
+				wantErrIs(t, err, tc.wantErr)
+				if err.Error() != tc.wantErr.Error() {
+					t.Errorf("err = %q, want unwrapped %q", err.Error(), tc.wantErr.Error())
+				}
+				return
+			}
+			mustNoErr(t, err)
+			mustEq(t, "title", row["title"], any(tc.wantRow))
+		})
 	}
 }
 

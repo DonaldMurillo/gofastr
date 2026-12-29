@@ -388,10 +388,12 @@ func handMadeReferrerGuard(parent string, declared []string) SchemaChange {
 const rebuildGuardTable = "gofastr_rebuild_guard"
 
 func guardChange(summary, why, count string) SchemaChange {
+	//gofastr:allow(quoteident) why is a human-readable SQLite CHECK constraint message, not a folded DB identifier
+	constraint := query.QuoteIdent(why)
 	return SchemaChange{
 		Summary: summary,
 		SQL: joinStatements([]string{
-			fmt.Sprintf("CREATE TEMP TABLE %s (n INTEGER CONSTRAINT %q CHECK (n = 0))", rebuildGuardTable, why),
+			fmt.Sprintf("CREATE TEMP TABLE %s (n INTEGER CONSTRAINT %s CHECK (n = 0))", rebuildGuardTable, constraint),
 			"INSERT INTO " + rebuildGuardTable + " " + count,
 			"DROP TABLE " + rebuildGuardTable,
 		}),
