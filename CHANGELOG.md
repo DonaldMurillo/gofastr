@@ -74,6 +74,13 @@ few lines, and link the PR or the docs page for the rest.
   runs.** In v0.105.0 it kept the handle from boot, so a host that swapped
   `App.DB` and closed the old one got 503 from `/readyz` from then on.
 
+- **`gofastr generate app` writes the same files on every run for a node
+  with several text props.** Its phrases were numbered in map order, so a
+  second run could swap them.
+
+- **A spec whose `crud` and `exposure.crud` disagree is refused with both
+  values.** The message showed a memory address in place of the second one.
+
 - **`Idempotency` hands the handler an empty body when the request has
   none.** In v0.105.0 a request built with a nil `Body` reached the handler
   with it still nil.

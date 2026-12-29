@@ -370,7 +370,11 @@ func mergeExposureFlags(name string, root, groupMap map[string]*coreyaml.Node, g
 	if node := root["crud"]; node != nil {
 		flat := boolValue(node)
 		if groupMap["crud"] != nil && (grouped.CRUD == nil || flat != *grouped.CRUD) {
-			return entityDeclarationConflict(name, "crud", "exposure.crud", flat, grouped.CRUD)
+			set := any("null")
+			if grouped.CRUD != nil {
+				set = *grouped.CRUD
+			}
+			return entityDeclarationConflict(name, "crud", "exposure.crud", flat, set)
 		}
 		grouped.CRUD = &flat
 	}
