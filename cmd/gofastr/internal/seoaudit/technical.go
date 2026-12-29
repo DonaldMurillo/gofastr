@@ -23,12 +23,17 @@ type site struct {
 	sitemapOK   bool
 	robotsOK    bool
 	rules       []crawlRule
+	googleRules []crawlRule
 }
 
 func newSite(raw string) (*site, error) {
 	u, err := url.Parse(raw)
 	if err != nil || !webURL(u) || u.Path != "" && u.Path != "/" {
 		return nil, fmt.Errorf("use an HTTP(S) origin without credentials, path, query or fragment")
+	}
+	u.Host = strings.ToLower(u.Host)
+	if u.Scheme == "https" && u.Port() == "443" || u.Scheme == "http" && u.Port() == "80" {
+		u.Host = strings.TrimSuffix(u.Host, ":"+u.Port())
 	}
 	return &site{base: u.Scheme + "://" + u.Host, listed: map[string]bool{}, client: &http.Client{
 		Timeout:       15 * time.Second,
@@ -173,7 +178,7 @@ func (s *site) robots() bool {
 	return group.valid
 }
 
-type robotsGroup struct{ directives, wildcard, valid, hasAgent bool }
+type robotsGroup struct{ directives, wildcard, google, valid, hasAgent bool }
 
 func (g *robotsGroup) directive(s *site, key, v string) bool {
 	switch strings.ToLower(strings.TrimSpace(key)) {
@@ -184,25 +189,26 @@ func (g *robotsGroup) directive(s *site, key, v string) bool {
 			return false
 		}
 		if g.directives {
-			g.wildcard = false
+			g.wildcard, g.google = false, false
 			g.directives = false
 		}
 		g.hasAgent = true
 		g.wildcard = g.wildcard || v == "*"
+		g.google = g.google || strings.EqualFold(v, "googlebot")
 	case "allow", "disallow":
 		if !g.hasAgent || v != "" && !strings.HasPrefix(v, "/") {
 			return false
 		}
 		g.directives, g.valid = true, true
-		if !g.wildcard || v == "" {
+		if (!g.wildcard && !g.google) || v == "" {
 			return true
 		}
-		return s.addRule(key, v)
+		return s.addRule(key, v, *g)
 	}
 	return true
 }
 
-func (s *site) addRule(key, v string) bool {
+func (s *site) addRule(key, v string, group robotsGroup) bool {
 	pattern := strings.ReplaceAll(regexp.QuoteMeta(strings.TrimSuffix(v, "$")), `\*`, ".*")
 	if strings.HasSuffix(v, "$") {
 		pattern += "$"
@@ -211,14 +217,24 @@ func (s *site) addRule(key, v string) bool {
 	if err != nil {
 		return false
 	}
-	s.rules = append(s.rules, crawlRule{re, len(v), strings.EqualFold(strings.TrimSpace(key), "allow")})
+	rule := crawlRule{re, len(v), strings.EqualFold(strings.TrimSpace(key), "allow")}
+	if group.wildcard {
+		s.rules = append(s.rules, rule)
+	}
+	if group.google {
+		s.googleRules = append(s.googleRules, rule)
+	}
 	return true
 }
 
 func (s *site) allowed(path string) bool {
+	return allowsPath(s.rules, s.prefix+path) && allowsPath(s.googleRules, s.prefix+path)
+}
+
+func allowsPath(rules []crawlRule, path string) bool {
 	best, allowed := 0, true
-	for _, r := range s.rules {
-		if (r.length > best || r.length == best && r.allow) && r.re.MatchString(s.prefix+path) {
+	for _, r := range rules {
+		if (r.length > best || r.length == best && r.allow) && r.re.MatchString(path) {
 			best, allowed = r.length, r.allow
 		}
 	}

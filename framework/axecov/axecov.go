@@ -13,6 +13,9 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/coverageroot"
 )
 
+// Version 2 keys pages by escaped URL path, preserving encoded separators.
+const Version = 2
+
 // FileName is the manifest's path under the coverage root.
 const FileName = ".gofastr/axe-coverage.json"
 
@@ -29,7 +32,7 @@ const lockName = ".gofastr/axe-coverage.lock"
 
 // Record merges one scanned page, a URL or a path, into dir's manifest.
 func Record(dir, path, scheme string) error {
-	p := normalizePath(path)
+	p := NormalizePath(path)
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -41,11 +44,14 @@ func Record(dir, path, scheme string) error {
 	defer lock.Close()
 
 	m, err := readLocked(dir)
-	if err != nil {
-		if !os.IsNotExist(err) {
-			return err
-		}
-		m = &Manifest{Version: 1, Pages: map[string][]string{}}
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if m == nil || m.Version == 1 {
+		m = &Manifest{Version: Version, Pages: map[string][]string{}}
+	}
+	if m.Version != Version {
+		return fmt.Errorf("unsupported axe coverage version %d", m.Version)
 	}
 	if !slices.Contains(m.Pages[p], scheme) {
 		m.Pages[p] = append(m.Pages[p], scheme)
@@ -55,11 +61,41 @@ func Record(dir, path, scheme string) error {
 	return coverageroot.WriteManifest(filepath.Join(dir, FileName), "axecov", m, nil)
 }
 
+// Replace publishes only the scans collected by the completed verification run.
+func Replace(dir, source string) error {
+	m, err := Read(source)
+	if os.IsNotExist(err) {
+		m = &Manifest{Version: Version, Pages: map[string][]string{}}
+	} else if err != nil {
+		return err
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	lock, err := coverageroot.LockManifest(filepath.Join(dir, lockName), "axecov")
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	return coverageroot.WriteManifest(filepath.Join(dir, FileName), "axecov", m, nil)
+}
+
+// DirFor resolves an explicit project root with the coverage directory override.
+func DirFor(root string) string {
+	if d := coverageroot.Override(coverageroot.AxeDirEnv); d != "" {
+		return d
+	}
+	return root
+}
+
 // Read loads dir's manifest; a missing one is fs.ErrNotExist.
 func Read(dir string) (*Manifest, error) {
 	mu.Lock()
 	defer mu.Unlock()
-	return readLocked(dir)
+	m, err := readLocked(dir)
+	if err == nil && m.Version != Version {
+		return nil, fmt.Errorf("unsupported axe coverage version %d, rerun gofastr verify", m.Version)
+	}
+	return m, err
 }
 
 func readLocked(dir string) (*Manifest, error) {
@@ -77,10 +113,11 @@ func readLocked(dir string) (*Manifest, error) {
 	return &m, nil
 }
 
-func normalizePath(raw string) string {
+// NormalizePath returns the escaped path used to identify a scan.
+func NormalizePath(raw string) string {
 	if u, err := url.Parse(raw); err == nil {
 		if u.Path != "" {
-			return u.Path
+			return u.EscapedPath()
 		}
 		if u.Host != "" {
 			return "/"

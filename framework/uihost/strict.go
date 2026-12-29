@@ -432,7 +432,7 @@ func (ds *UIHost) strictAxeCoverageFindings(cfg StrictConfig) []strictFinding {
 	}
 	covered := map[string]bool{}
 	for scanned := range m.Pages {
-		if screen, _, ok := ds.App.Router.Resolve(scanned); ok {
+		if screen, _, ok := ds.App.Router.Resolve(app.RoutePath(scanned)); ok {
 			covered[screen.Path] = true
 		}
 	}

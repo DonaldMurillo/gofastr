@@ -5,10 +5,13 @@ package seoaudit
 import (
 	"context"
 	"fmt"
+	"mime"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/netguard"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
 
@@ -44,7 +47,9 @@ const readDocument = `(() => {
 // login-protected screens or route aliases. A URL advertised as public by
 // the site or explicitly requested must instead produce auditable HTML.
 func (s *site) visit(browser context.Context, path string, required bool) (contracts.SEOPage, document, error) {
-	ctx, cancel := axetest.NewTabContext(browser, 30*time.Second)
+	tab, closeTab := chromedp.NewContext(browser, chromedp.WithNewBrowserContext())
+	defer closeTab()
+	ctx, cancel := context.WithTimeout(tab, 30*time.Second)
 	defer cancel()
 	var doc document
 	page := contracts.SEOPage{Path: path}
@@ -122,9 +127,26 @@ func (s *site) prepareTab(ctx context.Context) error {
 	return nil
 }
 
+func (s *site) attachment(ctx context.Context, path string) bool {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.base+path, nil)
+	if err != nil {
+		return false
+	}
+	response, err := s.client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer response.Body.Close()
+	disposition, _, _ := mime.ParseMediaType(response.Header.Get("Content-Disposition"))
+	return response.StatusCode == http.StatusOK && disposition == "attachment"
+}
+
 func (s *site) navigate(ctx context.Context, path string, required bool) (*network.Response, contracts.SEOPage, error) {
 	page := contracts.SEOPage{Path: path}
 	res, err := chromedp.RunResponse(ctx, chromedp.Navigate(s.base+path))
+	if !required && err != nil && strings.Contains(err.Error(), "ERR_ABORTED") && s.attachment(ctx, path) {
+		return nil, contracts.SEOPage{}, nil
+	}
 	if err != nil && strings.Contains(err.Error(), "ERR_BLOCKED_BY_CLIENT") {
 		if !required {
 			return nil, contracts.SEOPage{}, nil
@@ -153,6 +175,11 @@ func (s *site) checkDocument(page *contracts.SEOPage, doc document, headers netw
 		}
 	}
 	indexable := !noIndex(doc.Robots) && s.allowed(path)
+	if len(doc.Canonicals) == 1 {
+		if u, err := url.Parse(strings.TrimSpace(doc.Canonicals[0])); err == nil {
+			page.LocalCanonical = netguard.IsLoopbackAuthority(u.Host)
+		}
+	}
 	page.Checks = map[string]bool{
 		contracts.RuleSEOTitle:       doc.Title,
 		contracts.RuleSEODescription: doc.Description,

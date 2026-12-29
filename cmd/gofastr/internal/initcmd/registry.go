@@ -247,6 +247,7 @@ func checkStarterCompatibility(tmpl initTemplate, tests testReferences) error {
 		starter initTemplate
 		helper  string
 	}{
+		{templateBarebones, "newRouter"},
 		{templateBarebones, "serverURL"},
 		{templateBarebones, "listenAddr"},
 		{templateFullstack, "databaseURL"},

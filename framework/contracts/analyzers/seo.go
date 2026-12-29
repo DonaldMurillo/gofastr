@@ -133,6 +133,9 @@ func runSEO(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 	if audit.Version == 2 {
 		return missingSEO(p, "browser audit lacks proof of accessibility scans")
 	}
+	if audit.Version == 3 {
+		return missingSEO(p, "browser audit predates isolated anonymous visits")
+	}
 	if audit.Version != contracts.SEOAuditVersion || audit.Source == "" || audit.Pages == nil {
 		return nil, fmt.Errorf("invalid %s, rerun gofastr verify", contracts.SEOFile)
 	}
@@ -204,6 +207,10 @@ func missingSEO(p *contracts.Pass, reason string) ([]contracts.Diagnostic, error
 	return []contracts.Diagnostic{{RuleID: contracts.RuleSEOCoverage, File: contracts.SEOFile, Message: reason}}, nil
 }
 
+func indexingOnly(id string) bool {
+	return id == contracts.RuleSEODescription || id == contracts.RuleSEOCanonical || id == contracts.RuleSEOSitemap
+}
+
 func pageFindings(p *contracts.Pass, page contracts.SEOPage) ([]contracts.Diagnostic, error) {
 	var out []contracts.Diagnostic
 	finding := func(id, msg string) {
@@ -221,15 +228,20 @@ func pageFindings(p *contracts.Pass, page contracts.SEOPage) ([]contracts.Diagno
 		if !checked {
 			return nil, fmt.Errorf("incomplete SEO audit for %q, rerun gofastr verify", page.Path)
 		}
-		if page.Excluded && (id == contracts.RuleSEODescription || id == contracts.RuleSEOCanonical || id == contracts.RuleSEOSitemap) {
+		if page.Excluded && indexingOnly(id) {
 			// An intentional exclusion proves none of these checks.
 			continue
 		}
-		if passed {
-			p.RecordCovered(id, page.Path)
-		} else {
+		switch {
+		case !passed:
 			rule, _ := contracts.LookupRule(id)
 			finding(id, rule.Title)
+		case id == contracts.RuleSEOCanonical && page.LocalCanonical:
+			if !p.AllowLocalSEO {
+				finding(id, "loopback canonical cannot be published. Set APP_BASE_URL to the public origin and rerun gofastr verify")
+			}
+		default:
+			p.RecordCovered(id, page.Path)
 		}
 	}
 	return out, nil

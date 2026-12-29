@@ -15,6 +15,7 @@ import (
 	coreyaml "github.com/DonaldMurillo/gofastr/core/yaml"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 	"github.com/DonaldMurillo/gofastr/internal/atomicfile"
+	"github.com/DonaldMurillo/gofastr/internal/settingslock"
 )
 
 // RunDefer records one decision or inspects the existing production checklist.
@@ -112,7 +113,20 @@ func listDeferred(root, path string, machine bool) error {
 // editDeferrals validates the complete candidate before replacing the original.
 // Keep source lines for all unrelated settings, including comments and secrets.
 func editDeferrals(root string, add *contracts.Deferral) error {
-	path, mode, data, f, cfg, err := readSettings(root)
+	f, ok, err := settings.Find(root, "contracts")
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(root, settings.FileName)
+	if ok {
+		path = f.Path
+	}
+	lock, err := settingslock.Acquire(path)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	mode, data, f, cfg, err := readSettings(path)
 	if err != nil {
 		return err
 	}
@@ -186,37 +200,29 @@ func registerSelectors(fs *flag.FlagSet, selector, target *string) {
 	}
 }
 
-func readSettings(root string) (path string, mode os.FileMode, data []byte, f settings.File, cfg *contracts.Config, err error) {
-	f, ok, err := settings.Find(root, "contracts")
-	if err != nil {
-		return "", 0, nil, f, nil, err
-	}
-	path = filepath.Join(root, settings.FileName)
-	if ok {
-		path = f.Path
-	}
+func readSettings(path string) (mode os.FileMode, data []byte, f settings.File, cfg *contracts.Config, err error) {
 	mode = os.FileMode(0o600)
 	if info, err := os.Lstat(path); err == nil {
 		if !info.Mode().IsRegular() {
-			return "", 0, nil, f, nil, fmt.Errorf("%s: refusing to edit a symlink or non-regular file", path)
+			return 0, nil, f, nil, fmt.Errorf("%s: refusing to edit a symlink or non-regular file", path)
 		}
 		mode = info.Mode().Perm()
 	} else if !os.IsNotExist(err) {
-		return "", 0, nil, f, nil, err
+		return 0, nil, f, nil, err
 	}
 	data, err = os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
-		return "", 0, nil, f, nil, err
+		return 0, nil, f, nil, err
 	}
 	f, err = settings.Parse(path, data)
 	if err != nil {
-		return "", 0, nil, f, nil, err
+		return 0, nil, f, nil, err
 	}
 	cfg, err = contracts.ConfigFromSettings(f)
 	if err != nil {
-		return "", 0, nil, f, nil, err
+		return 0, nil, f, nil, err
 	}
-	return path, mode, data, f, cfg, nil
+	return mode, data, f, cfg, nil
 }
 
 func resolvedLines(root string, cfg *contracts.Config, add *contracts.Deferral) (map[int]bool, error) {
@@ -254,6 +260,9 @@ func writeSettings(path string, mode os.FileMode, data []byte, updated string, w
 
 	if len(next.Deferrals) != want {
 		return fmt.Errorf("could not safely edit contracts.defer in %s", path)
+	}
+	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular settings file", path)
 	}
 	current, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {

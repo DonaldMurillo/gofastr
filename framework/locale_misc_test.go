@@ -556,7 +556,6 @@ func exercisePolicyHookEvent(t *testing.T) {
 	reg.RegisterHook(hook.BeforeCreate, func(context.Context, any) error { return nil })
 	must(t, reg.ExecuteHooks(context.Background(), hook.BeforeCreate, nil))
 	must(t, event.NewEventBus().Emit(context.Background(), event.Event{Type: "order.placed"}))
-	must(t, semcov.Flush())
 }
 
 // Drives the whole semantic coverage loop: exercise routes, flush the manifest, and run the testing analyzer.
@@ -661,6 +660,7 @@ func clearCoverageObservers() {
 func assertRecordsEveryKind(t *testing.T, dir string) {
 	t.Helper()
 	exercisePolicyHookEvent(t)
+	must(t, semcov.Flush())
 	m, err := semcov.Read(dir)
 	must(t, err)
 	for kind, ok := range map[string]bool{
@@ -805,9 +805,11 @@ func TestServingProcessRecordsWhenEnvIsSet(t *testing.T) {
 	t.Setenv(semanticCoverageEnv, "1")
 	app := NewApp(WithConfig(AppConfig{Name: "serving-cov"}))
 	app.Entity("orders", EntityConfig{Fields: []schema.Field{{Name: "total", Type: schema.String}}})
-	app.Router().Get("/orders/{id}", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	app.Router().Get("/orders/{id}", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		exercisePolicyHookEvent(t)
+		w.WriteHeader(http.StatusOK)
+	}))
 	wantStatus(t, serveReq(t, app.Router(), http.MethodGet, "/orders/42", nil), http.StatusOK)
-	exercisePolicyHookEvent(t)
 	m, err := semcov.Read(dir)
 	mustf(t, err, "manifest not written during serving")
 	checkTruef(t, m.CoveredRoute("GET", "/orders/{id}"), "routes: %v", m.Routes)

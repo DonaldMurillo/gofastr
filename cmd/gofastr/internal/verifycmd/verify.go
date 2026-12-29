@@ -67,6 +67,7 @@ func RunVerify(args []string) {
 
 // verifyRun is one run over a tree: each step reads what the one before left.
 type verifyRun struct {
+	fullApp   bool
 	opts      verifyOptions
 	cfg       *contracts.Config
 	pass      *contracts.Pass
@@ -80,6 +81,22 @@ type verifyRun struct {
 	fixed   []contracts.FixedDiagnostic
 }
 
+func (v *verifyRun) checkApp() bool {
+	v.fullApp = v.opts.fullApp(v.pass)
+	if !v.fullApp {
+		return true
+	}
+	if err := verifyApp(v.pass, v.opts.json); err != nil {
+		if v.opts.json {
+			v.failedReport(err.Error())
+		} else {
+			cli.Fail("%v", err)
+		}
+		return false
+	}
+	return true
+}
+
 // run returns the exit code, or the error that stopped the run.
 func (v *verifyRun) run() (int, error) {
 	if err := v.opts.conflict(); err != nil {
@@ -88,14 +105,8 @@ func (v *verifyRun) run() (int, error) {
 	if err := v.load(); err != nil {
 		return 0, err
 	}
-	if !v.runVet() {
+	if !v.runVet() || !v.checkApp() {
 		return 1, nil
-	}
-	if v.opts.fullApp(v.pass) {
-		if err := verifyApp(v.pass, v.opts.json); err != nil {
-			failRun(v.opts.json, "%v", err)
-			return 1, nil
-		}
 	}
 	if err := v.analyze(); err != nil {
 		return 0, err
@@ -301,7 +312,11 @@ func (v *verifyRun) vetFailed(out string) {
 		return
 	}
 	v.vet.Output = out
-	data, err := contracts.FormatJSON(&contracts.Report{
+	v.failedReport()
+}
+
+func (v *verifyRun) failedReport(problems ...string) {
+	data, err := contracts.FormatJSON(&contracts.Report{Errors: problems,
 		Root: v.pass.Root, ConfigPath: v.cfg.Path, FailOn: v.cfg.FailOn,
 		Vet: v.vet, Notices: v.notices, Fixed: v.fixed,
 	})
@@ -312,9 +327,18 @@ func (v *verifyRun) vetFailed(out string) {
 	emitVerifyJSON(data)
 }
 
+func (o verifyOptions) requiresSEO() bool {
+	for _, id := range o.rules {
+		if rule, ok := contracts.LookupRule(id); ok && (rule.Capability == contracts.CapSEO || rule.ID == contracts.RuleAxeViolation) {
+			return true
+		}
+	}
+	return slices.Contains(o.capabilities, contracts.CapSEO) || slices.Contains(o.analyzers, "seo")
+}
+
 func (v *verifyRun) analyze() (err error) {
-	seo := slices.Contains(v.opts.capabilities, contracts.CapSEO) || slices.Contains(v.opts.analyzers, "seo")
-	if !v.opts.fullApp(v.pass) && (seo || len(v.opts.capabilities)+len(v.opts.analyzers) == 0) {
+	seo := v.opts.requiresSEO()
+	if !v.fullApp && (seo || len(v.opts.capabilities)+len(v.opts.analyzers) == 0) {
 		v.pass.RequireSEO = seo
 		if err := seoaudit.Refresh(v.pass); err != nil {
 			return fmt.Errorf("SEO audit: %w", err)

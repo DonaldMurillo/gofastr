@@ -1826,6 +1826,13 @@ func TestSitemapAutoCanonical(t *testing.T) {
 			t.Errorf("static mount %s: %s", base, head)
 		}
 	}
+	locales := i18n.PathLocales{Default: "en", Prefixed: []string{"es"}}
+	translated := New(a, WithSitemap(SitemapConfig{BaseURL: "https://example.com", AutoCanonical: true}))
+	translated.SetPathLocales(locales)
+	ctx := i18n.WithPathLocale(WithStaticBasePath(context.Background(), "/docs"), locales, "es")
+	if head := translated.screenHeadHTML(ctx, "/help/alpha", nil); !strings.Contains(head, `rel="canonical" href="https://example.com/docs/es/help/alpha"`) {
+		t.Errorf("locale canonical: %s", head)
+	}
 	host := New(a, WithSitemap(SitemapConfig{BaseURL: "https://example.com/docs/", AutoCanonical: true, ExcludePaths: []string{"/login"}}))
 	for path, want := range map[string]string{"/": "https://example.com/docs/", "/help/alpha": "https://example.com/docs/help/alpha", "/about": "https://example.com/canonical-path", "/login": ""} {
 		head := host.screenHeadHTML(context.Background(), path, nil)

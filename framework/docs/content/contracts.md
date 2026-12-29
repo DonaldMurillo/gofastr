@@ -210,6 +210,11 @@ gofastr verify --strict --baseline-write
 
 This atomically writes `.gofastr-contracts-baseline.json` (keyed by `(rule, file)`, not line numbers, so formatting edits don't churn it). Commit it to the repo—`gofastr verify`, `gofastr build`, `gofastr dev`, and MCP `contracts_verify` all read that conventional path. When you fix baselined debt, verify nudges you to re-record so the ratchet tightens. (`--baseline-write` refuses `--sarif`, `--report`, and `--rule` / capability / `--analyzer` filters so you never accidentally drop accepted debt; `--changed` is not refused and is ignored during `--baseline-write`, which always writes the full-tree baseline before change narrowing.)
 
+When a rule has both accepted debt and a deferred finding in the same
+file, the baseline records the deferred target separately in `deferred`.
+This keeps the accepted count stable across runs. A new deferral cannot
+free up an existing baseline slot for an unrelated finding.
+
 ## Owned-style rules (`*.style.css`)
 
 `gofastr verify` shares `core-ui/ownstyle` with `gofastr generate styles` so CSS checks never disagree with code generation:
@@ -224,6 +229,10 @@ This atomically writes `.gofastr-contracts-baseline.json` (keyed by `(rule, file
 - **`--json` output:** Emits a single schema-versioned JSON object (`schema`, `passed`, `vet`, `counts`, `diagnostics` with embedded `ruleDoc`, `baselined`, `outsideChange`, `unparsed`, `relaxations`). Gate CI on `passed`.
 
 ## Deferring work until production
+
+`gofastr defer` and `gofastr defer --clean` serialize settings edits with the
+project settings lock. If the file changes outside the lock during an edit,
+the command stops so you can review the file and retry.
 
 Use `contracts.defer` in `gofastr.settings.yml` when a test or page
 decision needs to wait. Each entry names one rule, one exact target and

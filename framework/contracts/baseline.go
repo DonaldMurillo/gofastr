@@ -28,7 +28,15 @@ type Baseline struct {
 	// Note is free text explaining why this debt is accepted.
 	Note string `json:"note,omitempty"`
 	// Counts maps rule ID → file → number of accepted findings.
-	Counts map[string]map[string]int `json:"counts"`
+	Counts   map[string]map[string]int `json:"counts"`
+	Deferred []BaselineDeferral        `json:"deferred,omitempty"`
+}
+
+// BaselineDeferral identifies a finding already excluded when the baseline was recorded.
+type BaselineDeferral struct {
+	RuleID string `json:"rule"`
+	File   string `json:"file"`
+	Target string `json:"target"`
 }
 
 // NewBaseline accepts waivable diagnostics at or above the report's fail-on severity.
@@ -45,6 +53,11 @@ func NewBaseline(r *Report, now time.Time, note string) *Baseline {
 			b.Counts[d.RuleID] = map[string]int{}
 		}
 		b.Counts[d.RuleID][d.File]++
+	}
+	for _, d := range r.deferredSlots {
+		if b.Counts[d.RuleID][d.File] > 0 {
+			b.Deferred = append(b.Deferred, d)
+		}
 	}
 	return b
 }
@@ -132,6 +145,17 @@ func (r *Report) ApplyBaseline(b *Baseline) BaselineResult {
 	}
 	r.baselineApplied = true
 	remaining := cloneBaselineCounts(b.Counts)
+	prior := map[BaselineDeferral]int{}
+	for _, d := range b.Deferred {
+		prior[d]++
+	}
+	for _, d := range r.deferredSlots {
+		if prior[d] > 0 {
+			prior[d]--
+			continue
+		}
+		r.claimSlot(d.RuleID, d.File)
+	}
 	claimed := claimSuppressedSlots(r.suppressedAt, remaining)
 
 	kept := r.Diagnostics[:0]

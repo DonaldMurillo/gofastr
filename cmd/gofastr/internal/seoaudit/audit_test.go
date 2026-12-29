@@ -80,6 +80,15 @@ func TestTechnicalSEO(t *testing.T) {
 	if !s.robots() || !s.allowed("/") || s.allowed("/shop") || !s.allowed("/shop/public") || s.allowed("/shop/public/test") {
 		t.Fatal("crawler rules")
 	}
+	body = "User-agent: *\nAllow: /\nUser-agent: Googlebot\nDisallow: /hidden"
+	specific, _ := newSite(server.URL)
+	if !specific.robots() || specific.allowed("/hidden") || !specific.allowed("/other") {
+		t.Fatal("Googlebot-specific exclusion ignored")
+	}
+	normalized, err := newSite("http://LOCALHOST:80")
+	if err != nil || normalized.base != "http://localhost" {
+		t.Fatalf("origin: %v %v", normalized, err)
+	}
 	for _, invalid := range []string{"<html>fallback</html>", "User-agent: *", "User-agent: *\nDisallow: /\nSitemap: not-a-url"} {
 		body = invalid
 		if s.robots() {
@@ -132,6 +141,37 @@ func TestSEOAssetFingerprint(t *testing.T) {
 		if source("first") == source("other") {
 			t.Errorf("same-length edit of %s kept stale evidence", file)
 		}
+	}
+}
+
+func TestIsolatedPublicPages(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires Chrome")
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/__gofastr/audit/pages", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"pages":["/","/private"]}`) })
+	mux.HandleFunc("/{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "session", Value: "demo", Path: "/"})
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<!doctype html><html lang="en"><head><title>Home</title></head><body><main><h1>Home</h1><p>Public</p><div><a href="/file.zip">Download</a></div></main></body></html>`)
+	})
+	mux.HandleFunc("/private", func(w http.ResponseWriter, r *http.Request) {
+		if _, err := r.Cookie("session"); err == nil {
+			t.Error("cookie crossed page boundary")
+		}
+		http.Error(w, "private", 403)
+	})
+	mux.HandleFunc("/file.zip", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Disposition", "attachment; filename=file.zip")
+		w.Header().Set("Content-Type", "application/octet-stream")
+		fmt.Fprint(w, "content")
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	p := browserPass(t)
+	a, err := AuditInto(p, srv.URL, nil, t.TempDir())
+	if err != nil || len(a.Pages) != 2 || a.Pages[1].Problem == "" {
+		t.Fatalf("anonymous audit: %+v %v", a, err)
 	}
 }
 

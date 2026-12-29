@@ -39,7 +39,8 @@ func RunBuild(args []string) {
 		cli.OsExit(1)
 		return
 	}
-	if err := project.ValidateBuildTarget(context.Background(), opts.pkg, opts.env()...); err != nil {
+	targetDir, err := project.BuildTargetDir(context.Background(), opts.pkg, opts.env()...)
+	if err != nil {
 		cli.Fail("Build target %q is invalid: %v", opts.pkg, err)
 		cli.OsExit(1)
 		return
@@ -50,7 +51,7 @@ func RunBuild(args []string) {
 		}
 		return
 	}
-	if !passesGates(opts) || !compile(opts) {
+	if !passesGates(opts, targetDir) || !compile(opts) {
 		cli.OsExit(1)
 		return
 	}
@@ -81,7 +82,7 @@ type gate struct {
 	run                   func() bool
 }
 
-func passesGates(opts buildOptions) bool {
+func passesGates(opts buildOptions, targetDir string) bool {
 	for _, g := range []gate{
 		{
 			skip: opts.target == "", start: "Checking that every package compiles for WebAssembly...", passed: "every package compiles",
@@ -110,7 +111,7 @@ func passesGates(opts buildOptions) bool {
 		{
 			start: "Verifying contracts...", passed: "contracts verified",
 			failed: "Contract verification failed. Run `gofastr verify` for the full report",
-			run:    func() bool { return buildContractChecks(".", opts.noContracts) },
+			run:    func() bool { return checkTargetContracts(targetDir, opts.noContracts) },
 		},
 	} {
 		if g.skip {
@@ -362,6 +363,23 @@ func runGo(args ...string) bool {
 
 func buildContractsGate(root string) bool {
 	return buildContractChecks(root, false)
+}
+
+func checkTargetContracts(target string, onlyDeferred bool) bool {
+	cwd, err := os.Stat(".")
+	if err != nil {
+		cli.Fail("contracts: %v", err)
+		return false
+	}
+	dir, err := os.Stat(target)
+	if err != nil {
+		cli.Fail("contracts: %v", err)
+		return false
+	}
+	if !os.SameFile(cwd, dir) && !buildContractChecks(".", true) {
+		return false
+	}
+	return buildContractChecks(target, onlyDeferred)
 }
 
 func buildContractChecks(root string, onlyDeferred bool) bool {

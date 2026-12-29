@@ -966,6 +966,12 @@ func wire() { app.NewScreen("/pricing",nil) }`,
 	if !buildContractsGate(dir) {
 		t.Fatal("resolved page still blocked")
 	}
+	audit.Pages[0].LocalCanonical = true
+	save()
+	if buildContractsGate(dir) {
+		t.Fatal("loopback canonical should block production")
+	}
+	audit.Pages[0].LocalCanonical = false
 	inp = 208
 	save()
 	if buildContractsGate(dir) {
@@ -982,6 +988,26 @@ func wire() { app.NewScreen("/pricing",nil) }`,
 	save()
 	if checkBuildContracts(dir, cfg, true) {
 		t.Fatal("unverified entry bypassed the gate")
+	}
+}
+
+func TestBuildPackageChecksTargetSettings(t *testing.T) {
+	root := covT_tinyModule(t)
+	dir := filepath.Join(root, "cmd", "server")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	addFile(t, dir, "main.go", "package main\nfunc main(){}")
+	addFile(t, dir, settings.FileName, `contracts:
+  defer:
+    - rule: GOFASTR1101
+      route: GET /orders
+      reason: Pending orders test
+`)
+	for _, args := range [][]string{{"--pkg", "./cmd/server"}, {"--pkg", "buildtest/cmd/server", "--no-contracts"}} {
+		if code, out := runBuild(t, args...); code != 1 || !strings.Contains(out, "Pending orders test") {
+			t.Fatalf("build %v: %d %s", args, code, out)
+		}
 	}
 }
 

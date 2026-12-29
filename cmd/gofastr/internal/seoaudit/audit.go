@@ -11,11 +11,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/framework/axecov"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 	"github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
 	"github.com/DonaldMurillo/gofastr/internal/atomicfile"
-	"github.com/DonaldMurillo/gofastr/internal/coverageroot"
 )
 
 // Origin returns the optional running app URL shared by audit, build and verify.
@@ -40,14 +40,16 @@ type inventory struct {
 // Audit replaces the previous result. Invalidate it before navigation so
 // an interrupted Chrome session cannot leave a prior green run in effect.
 func Audit(pass *contracts.Pass, base string, extra []string) (*contracts.SEOAudit, error) {
+	return AuditInto(pass, base, extra, axecov.DirFor(pass.Root))
+}
+
+// AuditInto stages browser coverage alongside a full verification's test scans.
+func AuditInto(pass *contracts.Pass, base string, extra []string, dir string) (*contracts.SEOAudit, error) {
 	s, err := newSite(base)
 	if err != nil {
 		return nil, err
 	}
-	s.coverageDir = coverageroot.Override(coverageroot.AxeDirEnv)
-	if s.coverageDir == "" {
-		s.coverageDir = pass.Root
-	}
+	s.coverageDir = dir
 	for _, path := range extra {
 		if _, err := cleanPath(path); err != nil {
 			return nil, err
