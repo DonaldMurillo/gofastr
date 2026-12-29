@@ -72,6 +72,8 @@ Attach `framework.WithFanout(...)` and presence rosters merge automatically acro
 - Panics inside `SetOnPresenceChange` are recovered and logged per topic so one bad callback never breaks other topics.
 - Without a fanout, presence stays single-replica with zero background goroutines.
 
+A screen marked [`app.Shared`](shared-pages.md) that declares topics is rendered for each visitor, because the topics are signed for one session.
+
 ## Common mistakes
 
 - **Trusting client-supplied names or topics.** Identities always come from auth context; requested `?presence=` topics require `SetAuthorizeTopic`.

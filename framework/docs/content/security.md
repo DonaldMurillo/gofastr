@@ -306,6 +306,8 @@ middleware.RateLimit(middleware.RateLimitConfig{
 
 RFC 9111 restricts shared caching for `Authorization` headers, **not** cookie-authenticated responses. GoFastr therefore stamps `Cache-Control: no-store` (plus `Vary: Cookie` on pages) on authenticated CRUD responses, `uihost` pages and guarded recovery screens (`uihost.UIHost.RenderScreen`), auth listings, and A2A responses unless a handler explicitly sets its own `Cache-Control`.
 
+The exception is a screen marked `app.Shared`. Its page is rendered with no user, session, cookie or CSRF token in reach, holds none of them, and goes to every visitor alike. With `uihost.WithPageCDN` it leaves with `Cache-Control: public, max-age=0, s-maxage=N`, and only when nothing has set a cookie on it. A screen with a policy cannot be shared. See [Shared pages](shared-pages.md#a-shared-page-is-public).
+
 For guarded recovery screens:
 - Never cache per-user failure screens in shared proxies.
 - Return the same status/screen for expired and missing sessions so callers can't probe session existence.

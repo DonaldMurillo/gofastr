@@ -65,6 +65,11 @@ func TokenFromContext(ctx context.Context) string {
 	return v
 }
 
+// WithToken returns ctx carrying token as the request's CSRF token, for a page rendered under a context other than the request's own.
+func WithToken(ctx context.Context, token string) context.Context {
+	return context.WithValue(ctx, csrfTokenCtxKey{}, token)
+}
+
 // VerifiedCSRFSubmission returns the header name and raw token an unsafe request passed CSRF with, or ok false when no check passed it; never render the token.
 func VerifiedCSRFSubmission(ctx context.Context) (header, token string, ok bool) {
 	s, ok := ctx.Value(csrfSubmissionKey{}).(csrfSubmission)

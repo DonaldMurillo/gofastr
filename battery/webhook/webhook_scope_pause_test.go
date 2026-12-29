@@ -362,7 +362,7 @@ func TestScopedSubscriberExportImportRoundTrip(t *testing.T) {
 	mustOK(t, err)
 	m := New(store, Options{Scoped: true})
 	sub, err := m.SubscribeIn(ctx, Scope{Owner: "u1", Tenant: "t1"}, Subscriber{
-		URL: "https://example.com/h", Secret: "round-trip-old", Events: []string{"order.*"}, Auth: Auth{Kind: AuthBearer, Token: "round-trip-token"},
+		URL: "https://example.com/h", Secret: "round-trip-old", Events: []string{"order.*"}, Auth: Auth{Kind: AuthBearer, Token: "round-trip-token"}, // not-a-secret: test fixture
 	})
 	mustOK(t, err)
 	sub, err = m.RotateSecret(ctx, sub.ID, "round-trip-secret", time.Hour)
@@ -550,7 +550,7 @@ func TestEraseRemovesOwnedSubscribers(t *testing.T) {
 	mustOK(t, err)
 	ctx := context.Background()
 	m := New(store, Options{Scoped: true})
-	victim, err := m.SubscribeIn(ctx, Scope{Owner: "victim"}, Subscriber{URL: "https://example.com/v", Secret: "victim-secret", Auth: Auth{Kind: AuthBearer, Token: "victim-token"}})
+	victim, err := m.SubscribeIn(ctx, Scope{Owner: "victim"}, Subscriber{URL: "https://example.com/v", Secret: "victim-secret", Auth: Auth{Kind: AuthBearer, Token: "victim-token"}}) // not-a-secret: test fixture
 	mustOK(t, err)
 	bystander, err := m.SubscribeIn(ctx, Scope{Owner: "bystander"}, Subscriber{URL: "https://example.com/b", Secret: "x"})
 	mustOK(t, err)

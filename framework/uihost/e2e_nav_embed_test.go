@@ -1775,7 +1775,7 @@ func (c *embedSubjectComp) RenderCtx(ctx context.Context) render.HTML {
 	}
 	return render.HTML("<p>viewer:" + viewer + "</p><p>cookie:" + presentHeader(r, "Cookie") +
 		"</p><p>authorization:" + presentHeader(r, "Authorization") +
-		"</p><p>x-api-key:" + presentHeader(r, "X-API-Key") +
+		"</p><p>x-api-key:" + presentHeader(r, "X-API-Key") + // not-a-secret: test fixture
 		"</p><p>grant:" + grant + "</p>") // not-a-secret: echoes request headers into test HTML so assertions see what survived the strip
 }
 

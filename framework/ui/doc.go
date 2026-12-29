@@ -16,7 +16,7 @@
 // FormSection, Fullscreen, Gallery, Gauge, GlobalSearch, Grid, GridNode, Heatmap, Hero,
 // HeroNode, HeroSplit, InlineEdit, InputGroup, JSONViewer, LanguageMenu,
 // Lightbox, LineChart, Link, LinkButton, ListDetail, ListDetailPlaceholder,
-// Markdown, MarkdownNode, Menu, MetricBand, MultiSelect, Muted,
+// Markdown, MarkdownHTML, MarkdownNode, Menu, MetricBand, MultiSelect, Muted,
 // NetworkRetryBanner, Notification, NotificationBell, NumberField,
 // NumberInput, OneTimeCode, OptimisticAction, OptimizedImage, PageHeader,
 // Pagination, PaneHost, PasswordInput, Picker, PieChart, PipelineImage,

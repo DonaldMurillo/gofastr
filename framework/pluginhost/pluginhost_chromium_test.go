@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -244,6 +245,38 @@ func TestBrokerInjectedAfterDOMContentLoaded(t *testing.T) {
 		chromedp.Poll[chromedp.Void](`window.brokerBooted === true`, brokerQuick),
 	); err != nil {
 		t.Fatalf("late broker failed to boot: %v", err)
+	}
+}
+
+func TestCachedFrameIsFetchedOnce(t *testing.T) {
+	ctx := newChromiumCtx(t, 30*time.Second)
+	const js = `parent.postMessage("up", "*")`
+	assets := NewAssetServer(fstest.MapFS{}, "/__p", nil)
+	assets.AddBytes("/__p/frame.abc.html", "text/html; charset=utf-8", true, []byte("<!doctype html><title>Frame</title><script>"+js+"</script>"),
+		WithInlineScript([]byte(js)), WithCache(CachePublicImmutable))
+	rt := router.New()
+	assets.Register(rt)
+	var fetched atomic.Int32
+	mux := brokerAdapterMux(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/__p/") {
+			fetched.Add(1)
+			rt.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<!doctype html><script>addEventListener("message", (e) => { if (e.data === "up") window.up = true; });</script><script defer src="/broker.js"></script><script defer src="/cached.js"></script><div data-fui-plugin="cached"></div>`)
+	})
+	mux.HandleFunc("/cached.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		fmt.Fprint(w, `window.__gofastrPluginHost.register("cached", {manifest: {entry: "/__p/frame.abc.html", cached: true}});`)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	for _, page := range []string{"/one", "/two", "/three"} {
+		chromedptest.MustDof(t, ctx, "open "+page, chromedp.Navigate(srv.URL+page), chromedp.Poll[chromedp.Void](`window.up === true`, brokerQuick))
+	}
+	if n := fetched.Load(); n != 1 {
+		t.Errorf("three pages fetched the frame %d times", n)
 	}
 }
 
