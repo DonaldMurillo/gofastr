@@ -716,7 +716,7 @@ func TestMagicLink_DevModeDoesNotLogLiveURL(t *testing.T) {
 		BaseURL: "http://localhost:8080", OnSuccessURL: "/dashboard", TokenTTL: 15 * time.Minute, DevMode: true,
 	})))
 	wantCode(t, r.postJSON("/auth/magic-link/send", map[string]string{"email": "alice@example.com"}), http.StatusOK)
-	if logs := buf.String(); strings.Contains(logs, "token=") || strings.Contains(logs, "http://localhost:8080") {
+	if logs := buf.String(); strings.Contains(logs, "token=") || strings.Contains(logs, "http://localhost:8080") { // not-a-secret: test fixture
 		t.Fatalf("SECURITY: [auth-log] magic-link dev mode logged live takeover URL: %q", logs)
 	}
 }
@@ -727,7 +727,7 @@ func TestPasswordReset_DevModeDoesNotLogLiveURL(t *testing.T) {
 		rigPlugins(NewPasswordResetPlugin(PasswordResetConfig{BaseURL: "http://localhost", TokenTTL: time.Hour, DevMode: true})))
 	r.seedUser("reset@example.com", "oldpw123")
 	wantCode(t, r.postJSON("/auth/forgot-password", map[string]string{"email": "reset@example.com"}), http.StatusOK)
-	if logs := buf.String(); strings.Contains(logs, "token=") || strings.Contains(logs, "http://localhost/auth/reset-password") {
+	if logs := buf.String(); strings.Contains(logs, "token=") || strings.Contains(logs, "http://localhost/auth/reset-password") { // not-a-secret: test fixture
 		t.Fatalf("SECURITY: [auth-log] password-reset dev mode logged live takeover URL: %q", logs)
 	}
 }
@@ -739,7 +739,7 @@ func TestEmailVerification_DevModeDoesNotLogLiveURL(t *testing.T) {
 	r.seedUser("verify@example.com", "pwlong123")
 	c := r.loginCookie("verify@example.com", "pwlong123")
 	wantCode(t, r.do(http.MethodPost, "/auth/send-verification", nil, withCookie(c)), http.StatusOK)
-	if logs := buf.String(); strings.Contains(logs, "token=") || strings.Contains(logs, "http://localhost/auth/verify-email") {
+	if logs := buf.String(); strings.Contains(logs, "token=") || strings.Contains(logs, "http://localhost/auth/verify-email") { // not-a-secret: test fixture
 		t.Fatalf("SECURITY: [auth-log] email-verification dev mode logged live takeover URL: %q", logs)
 	}
 }
@@ -1442,7 +1442,7 @@ func (u *testUser) GetEmail() string   { return u.email }
 func (u *testUser) GetRoles() []string { return u.roles }
 
 func TestHashAndCheckPassword(t *testing.T) {
-	const password = "super-secret-123!"
+	const password = "super-secret-123!" // not-a-secret: test fixture
 	hash, err := HashPassword(password)
 	if err != nil || hash == "" || hash == password {
 		t.Fatalf("HashPassword = (%q, %v)", hash, err)

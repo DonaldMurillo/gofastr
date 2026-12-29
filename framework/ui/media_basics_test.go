@@ -14,6 +14,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
+	"github.com/DonaldMurillo/gofastr/core/markdown"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/file"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -2076,6 +2077,18 @@ func TestMarkdownMeasureCapsLineLength(t *testing.T) {
 func TestMarkdownRequiresSource(t *testing.T) {
 	t.Parallel()
 	mustPanic(t, func() { Markdown(MarkdownConfig{}) })
+}
+
+func TestMarkdownHTMLDrawsProseAsMarkdownDoes(t *testing.T) {
+	source := "# Bread\n\n```go title=\"main.go\"\nx := 1\n```\n\n| a | b |\n|---|--:|\n| 1 | 2 |\n"
+	want := Markdown(MarkdownConfig{Source: source, Measure: true})
+	ids := regexp.MustCompile(`ui-code-block-\d+`)
+	got := MarkdownHTML(MarkdownConfig{Measure: true}, markdown.RenderHTML(source))
+	if ids.ReplaceAllString(string(got), "id") != ids.ReplaceAllString(string(want), "id") {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	mustPanic(t, func() { MarkdownHTML(MarkdownConfig{}, "") })
+	mustPanic(t, func() { MarkdownHTML(MarkdownConfig{Source: "x"}, "<p>x</p>") })
 }
 
 func TestMarkdownRendersHeadingsAndParas(t *testing.T) {

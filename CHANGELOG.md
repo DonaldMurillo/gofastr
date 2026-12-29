@@ -25,6 +25,37 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Added
+
+- **Articles from the editor you choose.** People write in Tiptap, ProseMirror,
+  Lexical, an HTML or Markdown editor, or one you connect yourself. `core/content`
+  saves the result in one format that belongs to no editor, and
+  `framework/contentui` draws it in Go with the components the rest of the site
+  uses, your own blocks included. The page needs no editor code. A
+  `contentui.Field` puts it in an entity's forms and API, with a Markdown text box
+  until you connect an editor. See
+  [Rich content](framework/docs/content/content.md).
+
+- **A plugin's frame can stay in the browser's cache.** `pluginhost.WithInlineScript`
+  allows one script inside a framed document by its hash, and `cached: true` in the
+  manifest loads an entry with a hash in its name as it is. Browsers fetch a script
+  file again for every sandboxed frame, but keep the document. See
+  [Plugin platform](framework/docs/content/plugin-platform.md#let-the-browser-keep-the-frame).
+
+- **`ui.MarkdownHTML`** draws prose that is already HTML as `ui.Markdown` draws its
+  source. `ui.Markdown` tables now follow the alignment row (`|:-:|--:|`), which
+  they ignored before.
+
+- **Shared pages, in memory and at a CDN.** Mark a screen that looks the same to
+  everyone with `app.Shared(app.SharedPage{Entities: []string{"posts"}})`. The
+  server renders it once and answers every visitor from memory. A CRUD write drops
+  the pages that show the row before the save is answered. `uihost.WithPageCDN` with
+  `cdn.Cloudflare` or `cdn.Fastly` from the new `battery/cdn` lets the CDN keep the
+  page too, tagged and purged when it changes. Call `UIHost.BustPages` after a
+  write that does not go through CRUD. A shared page is public: its render sees no
+  user, and it cannot have a policy. See
+  [Shared pages and CDNs](framework/docs/content/shared-pages.md).
+
 ### Changed
 
 - **BREAKING** [Verification](framework/docs/content/contracts.md) now runs

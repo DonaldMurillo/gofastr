@@ -140,6 +140,9 @@ type Screen struct {
 	// per-tab screen cache, so every navigation to it fetches fresh server state.
 	NoScreenCache bool
 
+	// Shared, when set by [Shared], lets the host answer every visitor with one kept copy.
+	Shared *SharedPage
+
 	// Intercept, when set, makes this screen present as an overlay for a soft navigation that started
 	// on the declared origin route.
 	Intercept *Intercept

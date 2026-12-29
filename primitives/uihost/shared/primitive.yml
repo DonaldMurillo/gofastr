@@ -1,0 +1,105 @@
+primitive: uihost.shared
+summary: Shared pages - the pages of app.Shared screens, rendered once for no visitor, kept in memory, dropped when their data changes, and tagged and purged at a CDN.
+code:
+  - framework/uihost/shared*.go
+  - framework/uihost/pagebust.go
+  - framework/uihost/pagecdn.go
+  - framework/uihost/visitor.go
+  - framework/uihost/visitor.js
+  - framework/shared_pages.go
+docs:
+  - framework/docs/content/shared-pages.md
+on_change:
+  - Something new that a page document carries for one visitor also goes in perVisitor, or in what /__gofastr/visitor answers.
+  - A new value a render reads from the request goes in viewerless and in sharedKey together, or two visitors get one copy.
+  - A new value the default middleware puts on every request alike also goes in App.sharedContext, or a shared screen that reads it fails.
+invariants:
+  - id: shared-render-knows-no-visitor
+    rule: A shared screen renders, for a document, a partial and its markdown alike, under a context that holds the locale, the origin, the path the query parameters its SharedPage lists and what AddSharedContext adds, which is the app's own database and flag evaluator from framework.App, and no user, cookie, header, session or other part of the request line, such as a scheme or a user name in an absolute address.
+    enforced_by:
+      - test: framework/uihost.TestSharedRenderSeesNoVisitor
+      - test: framework/uihost.TestSharedCopyIsNotPoisonedByTheFirstRequest
+      - test: framework/uihost.TestSharedCopiesAreKeptApart
+      - test: framework.TestSharedPageHasWhatTheAppGivesEveryRequest
+  - id: shared-page-holds-no-visitor
+    rule: A shared document is the same bytes for every visitor, with no CSRF token, session or stream address in it and no session or CSRF cookie on its answer.
+    enforced_by:
+      - test: framework.TestSharedPageHoldsNothingOfAVisitor
+  - id: per-visitor-output-is-not-shared
+    rule: A render that holds live data, a presence topic, a freshly made form value or an unlisted tag, that contained a panic, or that does not answer 200 is kept for nobody, and each visitor gets a page of their own. A render that fails is kept for nobody either, and the first failure of a screen is logged with its error. So does a request with a tenant or an embed grant.
+    enforced_by:
+      - test: framework/uihost.TestSharedScreenFallsBackToAPagePerVisitor
+  - id: shared-screen-has-no-policy
+    rule: Mount panics when an app.Shared screen has a policy of its own or of a group.
+    enforced_by:
+      - test: core-ui/app.TestSharedScreenHasNoPolicy
+      - test: framework/uihost.TestMountRefusesASharedScreenWithAPolicy
+    applies:
+      - core-ui/app/shared.go
+  - id: saved-is-never-stale
+    rule: Once a CRUD write is answered, the server that took it answers nobody with a shared page that shows the row as it was, and a transaction that rolls back drops nothing.
+    enforced_by:
+      - test: framework.TestSharedPageIsStaleForNobodyAfterASave
+      - test: framework.TestSharedPageBustWaitsForTheCommit
+  - id: overtaken-render-is-not-kept
+    rule: A render that was running when one of its tags was dropped is neither kept nor answered, and nobody who comes after the drop waits on it.
+    enforced_by:
+      - test: framework/uihost.TestSharedStoreRefusesAnOvertakenRender
+  - id: other-servers-drop-too
+    rule: A drop reaches the other servers through the app's fanout, which a host joins when it is given one and not at its first drop; without a fanout the deploy-shape check warns above one replica.
+    enforced_by:
+      - test: framework.TestSharedPageDropsOnTheOtherServer
+      - test: framework/uihost.TestSharedPagesSayTheyNeedAFanout
+  - id: listed-entity-is-registered
+    rule: An app does not start when a shared screen lists an entity that is not registered, since no write would drop its page.
+    enforced_by:
+      - test: framework.TestSharedScreenListsARegisteredEntity
+  - id: only-a-page-for-everyone-reaches-the-cdn
+    rule: A shared answer is public only when nothing set a cookie on it, named one origin that may read it, or made it vary by a header a CDN ignores; every other answer of the host stays private.
+    enforced_by:
+      - test: framework/uihost.TestOnlyAPageForEveryoneReachesTheCDN
+      - test: battery/cdn.TestE2E_SharedPagesWorkFromTheEdge
+  - id: purge-until-it-lands
+    rule: A purge is repeated until the CDN takes it and is then sent once more, for a page that was on its way; a write never puts off a purge that already waits; while purges fail a page leaves with an s-maxage of at most a minute; and every page is purged when the app starts and when it stops.
+    enforced_by:
+      - test: framework/uihost.TestPageCDNPurgesTwiceAndRetries
+      - test: framework/uihost.TestPageCDNPurgeThatPanicsIsTriedAgain
+      - test: framework/uihost.TestPurgerDoesNotWaitForQuiet
+      - test: framework/uihost.TestPageCDNPurgesEverythingAtStartAndStop
+  - id: visitor-endpoint-is-same-origin
+    rule: GET /__gofastr/visitor answers no-store, and answers 403 with no cookie to another origin and to an embed.
+    enforced_by:
+      - test: framework/uihost.TestVisitorEndpointAnswersItsOwnOriginOnly
+  - id: shared-page-works-in-a-browser
+    rule: From a CDN's copy, an RPC, a native form post and a pushed update work as on any page, and a page that needs none of them never asks for its visitor.
+    enforced_by:
+      - test: battery/cdn.TestE2E_SharedPagesWorkFromTheEdge
+decisions:
+  - id: shared-page-is-public
+    date: 2026-12-28
+    status: accepted
+    decision: A shared page is one copy for signed-in and signed-out visitors alike. It is a document of its own kind, opted into per screen, that mints no session and carries no token; a script on it gets both from /__gofastr/visitor. Every other page keeps the rules of uihost.page and uihost.session.
+    rejected:
+      - option: Share with signed-out visitors only and render for the rest.
+        why: The CDN would have to tell the two apart, and whether it can look at a cookie depends on the vendor and the plan; a mistake there hands out the wrong page.
+      - option: Keep the page body in memory and write each visitor's tokens into it.
+        why: The answer is then private, so no CDN can keep it.
+    upholds: [shared-page-holds-no-visitor, only-a-page-for-everyone-reaches-the-cdn]
+  - id: drop-in-the-commit-queue
+    date: 2026-12-28
+    status: accepted
+    decision: A CRUD write drops its pages from the commit queue, after the commit and before the write is answered.
+    rejected:
+      - option: Drop them from an entity event.
+        why: Events run after the answer, and a reader got the old page up to 4 ms later when it was measured.
+    upholds: [saved-is-never-stale]
+  - id: cdn-pulls-and-is-purged
+    date: 2026-12-28
+    status: accepted
+    decision: The CDN fetches a page from the app and the app purges it by tag, from a queue in memory.
+    rejected:
+      - option: Upload rendered pages to the CDN's storage.
+        why: The app would have to know every page there is and which ones a write adds or removes; a pull needs neither.
+      - option: Keep the purges in a database table.
+        why: Every write would pay for a second one. A lost purge is made up by the purge of everything at the next start, and bounded by PageCDNConfig.MaxAge.
+    upholds: [purge-until-it-lands]

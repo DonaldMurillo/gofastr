@@ -844,7 +844,7 @@ func TestAccountClaimFailsWhenTokensSurvive(t *testing.T) {
 	uid := mustSquatCorp(t, c)
 	withClaimTokenStore(t, c, failingDeleteTokens{tokens})
 	wantCode(t, c.json("/auth/magic-link/send", map[string]string{"email": "victim@example.com"}, ""), http.StatusOK)
-	if w := c.do(http.MethodPost, "/auth/magic-link/verify", "token="+c.links.last(t), "application/x-www-form-urlencoded", ""); w.Code == http.StatusFound || c.verified(uid) {
+	if w := c.do(http.MethodPost, "/auth/magic-link/verify", "token="+c.links.last(t), "application/x-www-form-urlencoded", ""); w.Code == http.StatusFound || c.verified(uid) { // not-a-secret: test fixture
 		t.Errorf("SECURITY: claim succeeded/verified=%v despite surviving tokens (code=%d)", c.verified(uid), w.Code)
 	}
 }

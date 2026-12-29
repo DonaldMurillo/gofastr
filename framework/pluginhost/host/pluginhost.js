@@ -282,7 +282,7 @@
       marker.appendChild(frame);
       return frame;
     }
-    frame.setAttribute("src", entry + (entry.indexOf("?") === -1 ? "?" : "&") + "v=" + cacheBust());
+    frame.setAttribute("src", manifest.cached === true ? entry : entry + (entry.indexOf("?") === -1 ? "?" : "&") + "v=" + cacheBust());
     // SECURITY: "allow-scripts" ONLY — the same-origin token is never added.
     frame.setAttribute("sandbox", sandboxFor(manifest));
     frame.setAttribute("referrerpolicy", "no-referrer");

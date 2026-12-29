@@ -1,6 +1,11 @@
 package pluginhost
 
-import "fmt"
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
+)
 
 // WorkerCSP is the CSP of a trusted worker's own script response.
 type WorkerCSP struct {
@@ -105,6 +110,7 @@ func (c CacheProfile) valid() bool {
 
 type assetOptions struct {
 	worker *WorkerCSP
+	inline []string
 	cache  CacheProfile
 }
 
@@ -114,6 +120,23 @@ type AssetOption func(*assetOptions)
 // WithWorkerCSP marks the asset as a trusted worker with profile p.
 func WithWorkerCSP(p WorkerCSP) AssetOption {
 	return func(o *assetOptions) { o.worker = &p }
+}
+
+// WithInlineScript lets a framed document run js, the exact text of a
+// <script> in it. A browser fetches a script file again for every sandboxed
+// frame, but it keeps the document, so a script inside one is cached with it.
+// It panics on text that an HTML parser would end early or change.
+func WithInlineScript(js []byte) AssetOption {
+	low := bytes.ToLower(js)
+	for _, bad := range []string{"</script", "<!--", "\r"} {
+		if bytes.Contains(low, []byte(bad)) {
+			panic(fmt.Sprintf("pluginhost: WithInlineScript: the script contains %q", bad))
+		}
+	}
+	sum := sha256.Sum256(js)
+	return func(o *assetOptions) {
+		o.inline = append(o.inline, "sha256-"+base64.StdEncoding.EncodeToString(sum[:]))
+	}
 }
 
 // WithCache sets the asset's cache posture; the default is [CacheDefault].
