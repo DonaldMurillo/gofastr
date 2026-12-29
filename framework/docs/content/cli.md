@@ -33,7 +33,7 @@ Run `gofastr help` for an overview or `gofastr <command> --help` for every flag.
     - `fullstack` (default): shared layout, progressive hydration, signal, server island, SQLite/Postgres, `posts` entity, auth screens, and MCP.
     - `ui`: shared layout, progressive hydration, signal, and server island without database, entities, or auth.
     - `minimal`: blank framework + UIHost `HomeScreen` with no database, entities, auth, or layout (used in [Get started](get-started.md)).
-    - `barebones` (alias `core`): standalone `core/` router, typed JSON handler, and HTML rendering in a single `main.go`.
+    - `barebones` (alias `core`): standalone `core/` router, typed JSON handler, and HTML rendering in a single `main.go`. The generated test exercises both routes and records coverage.
   - `--no-entity`: alias for `--template=minimal` (omits the sample `posts` entity, auth screens, database wiring, and starter layout).
   - `--no-git`: skip running `git init` and installing the local pre-commit hook (`init` also automatically skips creating a nested `.git` repository when the target directory is already inside an existing Git worktree).
   - `--db=sqlite|postgres`: pick the database driver for `fullstack` (default `sqlite`).
@@ -85,6 +85,7 @@ If the checker cannot start, for example after a broken `go.mod` edit, `stop` as
   - On Unix, interruptible dev and desktop builds keep a process-group holder until cleanup finishes. Shutdown kills compiler/linker descendants, and cleanup cannot signal an unrelated group that reused the build process ID.
 - **`gofastr devtools [dir]`** / **`gofastr devtools --zip=<file.zip> [--version=<v>]`**: write the browser extension that adds a GoFastr tab to Chrome's DevTools, with the page's islands, signals, requests and events, and, under `gofastr dev`, the server's log and the app's pages. The default directory is `$XDG_DATA_HOME/gofastr/devtools` or `~/.local/share/gofastr/devtools`. `--zip` packs it into one file to hand out or upload to an extension store ([Browser DevTools panel](devtools.md)).
 - **`gofastr build`**: run codegen, `go vet`, accessibility checks, embed checks, contract verification, and `go build -trimpath -ldflags="-s -w"` (merged with any `-ldflags` in `GOFLAGS`, default output `bin/server`).
+  - For a nested `--pkg`, the build checks the selected main package and enforces pending deferrals in both that directory and the working directory.
   - Flags: `-o`/`--output`, `--pkg`, `--ldflags` (native builds only; incompatible with `--target` and `--check`), `--no-generate`, `--no-a11y`, `--no-embed-check`, `--no-contracts`, `--allow-unverified-embeds`.
   - `--target=browser` or `--target=cloudflare`: compile the app to WebAssembly and write the files that run it there (default `dist/browser` or `dist/cloudflare`). Both are experiments and not supported yet. The build names each package that cannot work there and stops if one does not compile ([WebAssembly builds](wasm.md)).
   - `--check` with `--target`: only run that package check, and for Cloudflare the check of the app's size. `--env-file <path>` with `--target=browser`: the app's environment, which anyone can read.
@@ -96,6 +97,10 @@ If the checker cannot start, for example after a broken `go.mod` edit, `stop` as
 ## Verification & audits
 
 In a trusted app directory, `gofastr verify` runs tests and checks public pages in Chrome for accessibility, SEO and Core Web Vitals. [Builds](contracts.md#deferring-work-until-production) require current browser evidence for screen apps and block unresolved deferrals even with `--no-contracts`.
+
+With `gofastr verify --json`, a failed app test or browser run returns a
+report with `passed: false` and the failure in `analyzerErrors`. The command
+exits with status 1.
 
 - **`gofastr defer <rule> --route <path> --reason <text>`** records a specific decision in `gofastr.settings.yml`. Inspect with `gofastr verify --deferred` and remove verified fixes with `gofastr defer --clean`.
 - **`gofastr audit seo --url <origin>`** runs the [public page audit](seo.md#browser-audit) against one server.

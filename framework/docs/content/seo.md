@@ -112,6 +112,11 @@ Only that page's LCP is deferred. Production still blocks until a new
 audit measures a passing value. Rerun audits saved before these checks
 were added to collect the required timings.
 
+Each navigation starts in a fresh browser context. A login cookie or
+local storage from another page cannot make a protected page appear
+public. The audit checks both the default crawler policy and rules for
+Googlebot. Links to file attachments do not add public HTML pages.
+
 ### How pages are discovered
 
 The local dev server lists public screen paths to loopback clients,
@@ -128,11 +133,19 @@ reports a count of dynamic routes without concrete instances.
 
 ### Verification and production
 
-The latest scan replaces `.gofastr/seo-coverage.json`. It records page
-paths and check results. Changes to discovered non-test Go, CSS, HTML,
+Set `APP_BASE_URL` to the public origin (for example, `https://writing.example`)
+before running `gofastr verify` with the starter app. Use the same value
+when serving production. If you supply your own canonical URLs, use the
+public origin there too. An automatic local preview can use a loopback
+canonical while you work. That URL cannot resolve a canonical deferral
+or pass an explicit audit or production contract check.
+
+The latest scan replaces `.gofastr/seo-coverage.json`. Version 4 records page
+paths, check results and whether the canonical points to loopback.
+Run `gofastr verify` to refresh older results. Changes to discovered non-test Go, CSS, HTML,
 JavaScript, sitemap.xml or robots.txt files invalidate the scan. Content stored in a database,
 deployment settings and external templates can change independently.
-For CI, run the current app and set `GOFASTR_SEO_URL` to refresh the
+For CI, run the current app with its public origin configured and set `GOFASTR_SEO_URL` to refresh the
 evidence on each verification or build.
 
 ```sh

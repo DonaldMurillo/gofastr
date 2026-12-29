@@ -11,7 +11,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	coreyaml "github.com/DonaldMurillo/gofastr/core/yaml"
 	"github.com/DonaldMurillo/gofastr/framework/axecov"
-	"github.com/DonaldMurillo/gofastr/internal/coverageroot"
 )
 
 // Deferral records one explicit production requirement. Selector and Target
@@ -126,21 +125,10 @@ func (r *Report) evaluateDeferrals(p *Pass, active func(Rule) bool, raw []Diagno
 }
 
 func (r *Report) readAxe(root string) *axecov.Manifest {
-	var axe *axecov.Manifest
-	dir := coverageroot.Override(coverageroot.AxeDirEnv)
-	if dir == "" {
-		dir = root
-	}
-	var err error
-	axe, err = axecov.Read(dir)
+	axe, err := axecov.Read(axecov.DirFor(root))
 	if err != nil && !os.IsNotExist(err) {
 		r.Errors = append(r.Errors, err.Error())
 	}
-	if axe != nil && axe.Version != 1 {
-		r.Errors = append(r.Errors, fmt.Sprintf("unsupported axe coverage version %d", axe.Version))
-		axe = nil
-	}
-
 	return axe
 }
 
@@ -150,7 +138,7 @@ func (r *Report) assessDeferral(def Deferral, rule Rule, covered bool, axe *axec
 		req.Fix = "Run axetest.Scan against this exact path."
 		if axe != nil {
 			req.Status = "open"
-			covered = len(axe.Pages[def.Target]) > 0
+			covered = len(axe.Pages[axecov.NormalizePath(def.Target)]) > 0
 		}
 	} else {
 		req.Fix = "Check the target and run the relevant tests. " + rule.Fix
@@ -182,7 +170,7 @@ func (r *Report) matchDeferrals(raw []Diagnostic, byKey map[deferKey]int) {
 	kept := r.Diagnostics[:0]
 	for _, d := range r.Diagnostics {
 		if _, ok := byKey[deferKey{d.RuleID, diagnosticTarget(d)}]; ok {
-			r.claimSlot(d.RuleID, d.File)
+			r.deferredSlots = append(r.deferredSlots, BaselineDeferral{d.RuleID, d.File, diagnosticTarget(d)})
 			continue
 		}
 		kept = append(kept, d)

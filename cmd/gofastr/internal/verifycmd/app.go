@@ -16,13 +16,14 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/seoaudit"
+	"github.com/DonaldMurillo/gofastr/framework/axecov"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 	"github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
 	"github.com/DonaldMurillo/gofastr/framework/localrun"
 	"github.com/DonaldMurillo/gofastr/framework/semcov"
 	"github.com/DonaldMurillo/gofastr/internal/atomicfile"
-	"github.com/DonaldMurillo/gofastr/internal/coverageroot"
 )
 
 // An application check is intentionally scoped to one runnable directory.
@@ -31,14 +32,8 @@ func (o verifyOptions) fullApp(p *contracts.Pass) bool {
 	if o.noVet || o.changed || o.fix || o.baselineWrite || len(o.rules)+len(o.capabilities)+len(o.analyzers) != 0 || os.Getenv("GOFASTR_VERIFY_CHILD") == "1" {
 		return false
 	}
-	for _, f := range p.AppFiles() {
-		if filepath.Dir(f.Rel) == "." {
-			if file, ok := p.AST(f.Rel); ok && file.Name.Name == "main" {
-				return true
-			}
-		}
-	}
-	return false
+	name, err := project.PackageName(context.Background(), p.Root, ".", 5*time.Second)
+	return err == nil && name == "main"
 }
 
 func verifyApp(p *contracts.Pass, quiet bool) error {
@@ -48,10 +43,12 @@ func verifyApp(p *contracts.Pass, quiet bool) error {
 		}
 	}
 	info("Running go test ./...")
-	if err := runAppTests(p.Root); err != nil {
-		return err
-	}
+	return runAppTests(p.Root, func(dir string) error { return verifyPages(p, dir, info) })
+}
+
+func verifyPages(p *contracts.Pass, dir string, info func(string, ...any)) error {
 	base := seoaudit.Origin()
+	p.AllowLocalSEO = base == ""
 	if base == "" && !analyzers.HasScreens(p) {
 		return nil
 	}
@@ -74,7 +71,7 @@ func verifyApp(p *contracts.Pass, quiet bool) error {
 		defer stop()
 	}
 	info("Checking accessibility, SEO and Core Web Vitals at %s", base)
-	result, err := seoaudit.Audit(p, base, nil)
+	result, err := seoaudit.AuditInto(p, base, nil, dir)
 	if err != nil {
 		return err
 	}
@@ -84,7 +81,7 @@ func verifyApp(p *contracts.Pass, quiet bool) error {
 
 // A previous run must not keep a deleted test green. Go packages merge
 // into a fresh manifest, published only when the whole suite succeeds.
-func runAppTests(root string) error {
+func runAppTests(root string, pages func(string) error) error {
 	scratch, err := os.MkdirTemp("", "gofastr-test-coverage-")
 	if err != nil {
 		return err
@@ -93,13 +90,22 @@ func runAppTests(root string) error {
 	cmd := exec.Command("go", "test", "-count=1", "-timeout=60m", "./...")
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "GOFASTR_VERIFY_CHILD=1", "GOFASTR_SEMANTIC_COVERAGE=1",
-		"GOFASTR_SEMANTIC_COVERAGE_DIR="+scratch)
-	if coverageroot.Override(coverageroot.AxeDirEnv) == "" {
-		cmd.Env = append(cmd.Env, "GOFASTR_AXE_COVERAGE_DIR="+root)
-	}
+		"GOFASTR_SEMANTIC_COVERAGE_DIR="+scratch, "GOFASTR_AXE_COVERAGE_DIR="+scratch)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("go test ./...: %w\n%s", err, out)
 	}
+	if pages != nil {
+		if err := pages(scratch); err != nil {
+			return err
+		}
+	}
+	if err := publishSemantic(root, scratch); err != nil {
+		return err
+	}
+	return axecov.Replace(axecov.DirFor(root), scratch)
+}
+
+func publishSemantic(root, scratch string) error {
 	manifest, err := semcov.Read(scratch)
 	if os.IsNotExist(err) {
 		manifest = &semcov.Manifest{Version: semcov.Version}
@@ -177,7 +183,7 @@ func startPreview(root string) (string, func(), error) {
 	child.Dir = dir
 	child.Env = []string{"HOME=" + dir, "TMPDIR=" + dir, "GOFASTR_SERVICE_DATA_DIR=" + dir,
 		"GOFASTR_VERIFY_PREVIEW=1", "GOFASTR_DOTENV=off", "GOFASTR_DEV=1", "GOFASTR_DEV_MCP=0", "GOFASTR_ISOLATION=off", "GOFASTR_VERIFY_CHILD=1",
-		"ADMIN_SEED_PASSWORD=" + rand.Text(), "PORT=127.0.0.1:0", "GOFASTR_RUNS=on"}
+		"APP_BASE_URL=" + os.Getenv("APP_BASE_URL"), "ADMIN_SEED_PASSWORD=" + rand.Text(), "PORT=127.0.0.1:0", "GOFASTR_RUNS=on"}
 	// Look up the bound port by the child PID. Never scan for open ports
 	// or race another server between picking a free port and binding it.
 	registry, err := localrun.Dir()

@@ -99,3 +99,12 @@ serving `app.Router()` through `httptest`. Each full run collects fresh
 evidence and publishes it after the tests pass. When several apps
 share a module, `axetest.WithCoverageDir(dir)` sends a browser scan's
 coverage to the selected app. Verification sets this automatically.
+
+The barebones starter uses `r.SetServeHook(semcov.RecordRoute)` with the
+core router and calls `semcov.Flush()` after its requests. Framework apps
+record the evaluated permissions and roles automatically.
+
+Full verification replaces previous axe coverage even when no pages
+were scanned. Version 2 identifies pages by escaped path, so scanning
+`/a/b` cannot satisfy a deferral for `/a%2Fb`. Rerun verification to refresh
+older manifests.

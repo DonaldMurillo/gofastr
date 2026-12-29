@@ -94,6 +94,7 @@ type Report struct {
 	// gave, in the order [Run] met them. FormatJSON leaves them out.
 	Waivers []Waiver `json:"-"`
 
+	deferredSlots   []BaselineDeferral
 	suppressedAt    map[string]map[string]int
 	baselineApplied bool
 	// Baselined counts findings absorbed by a recorded baseline:

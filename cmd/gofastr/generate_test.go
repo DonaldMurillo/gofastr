@@ -538,7 +538,7 @@ func TestInitGeneratedProjectsBuild(t *testing.T) {
 		{name: "template_fullstack", args: []string{"init", "fsapp", "--module=example.com/fsapp", "--template=fullstack"}, verify: true},
 		{name: "template_ui", args: []string{"init", "storyapp", "--module=example.com/storyapp", "--template=ui"}, verify: true},
 		{name: "template_minimal", args: []string{"init", "minapp", "--module=example.com/minapp", "--template=minimal"}},
-		{name: "template_barebones", args: []string{"init", "coreapp", "--module=example.com/coreapp", "--template=barebones"}},
+		{name: "template_barebones", args: []string{"init", "coreapp", "--module=example.com/coreapp", "--template=barebones"}, verify: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) { checkInitBuildCase(t, bin, repoRoot, tc) })
 	}

@@ -36,6 +36,10 @@ invariants:
     enforced_by:
       - test: ..TestLoginReturnPath
 {{- else if not .UI}}
+  - id: starter-routes
+    rule: The home and ping routes respond to GET with HTTP 200.
+    enforced_by:
+      - test: ..TestStarterRoutes
   - id: server-url
     rule: A bare port opens on localhost and an explicit host stays in the printed URL.
     enforced_by:

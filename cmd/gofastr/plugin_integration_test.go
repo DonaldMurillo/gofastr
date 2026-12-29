@@ -1143,6 +1143,8 @@ func TestMergeTestShardsCombinesCoverageManifestsAndCache(t *testing.T) {
 	cacheDir := filepath.Join(root, "go-build")
 	outCover := filepath.Join(root, "cover.out")
 
+	writeShardFile(t, filepath.Join(covDir, ".gofastr", "axe-coverage.json"),
+		`{"version":1,"pages":{"/old":["dark"]}}`)
 	replayedPath := seedTestShardFixtures(t, shardsDir, cacheDir)
 
 	cmd := exec.Command("bash", script, shardsDir, outCover, covDir, "--merge-go-cache", cacheDir)
@@ -1164,9 +1166,9 @@ func seedTestShardFixtures(t *testing.T, shardsDir, cacheDir string) string {
 	writeShardFile(t, filepath.Join(shardsDir, "test-shard-2", "meta.txt"), "shard=2\n")
 
 	writeShardFile(t, filepath.Join(shardsDir, "test-shard-0", "gofastr-coverage", ".gofastr", "axe-coverage.json"),
-		`{"version":1,"pages":{"/a":["dark"]}}`)
+		`{"version":2,"pages":{"/a":["dark"]}}`)
 	writeShardFile(t, filepath.Join(shardsDir, "test-shard-1", "gofastr-coverage", ".gofastr", "axe-coverage.json"),
-		`{"version":1,"pages":{"/a":["light"],"/b":["dark"]}}`)
+		`{"version":2,"pages":{"/a":["light"],"/b":["dark"]}}`)
 	writeShardFile(t, filepath.Join(shardsDir, "test-shard-0", "gofastr-coverage", ".gofastr", "semantic-coverage.json"),
 		`{"version":1,"routes":{"/items":["GET"]},"permissions":["items.read"],"entities":{"item":["list"]}}`)
 	writeShardFile(t, filepath.Join(shardsDir, "test-shard-1", "gofastr-coverage", ".gofastr", "semantic-coverage.json"),
@@ -1199,7 +1201,7 @@ func assertMergedCoverAndManifests(t *testing.T, outCover, covDir string) {
 		Pages map[string][]string `json:"pages"`
 	}
 	readShardJSON(t, filepath.Join(covDir, ".gofastr", "axe-coverage.json"), &axe)
-	if !slices.Equal(axe.Pages["/a"], []string{"dark", "light"}) || !slices.Equal(axe.Pages["/b"], []string{"dark"}) {
+	if len(axe.Pages) != 2 || !slices.Equal(axe.Pages["/a"], []string{"dark", "light"}) || !slices.Equal(axe.Pages["/b"], []string{"dark"}) {
 		t.Fatalf("merged axe pages = %+v", axe.Pages)
 	}
 

@@ -1535,3 +1535,41 @@ func aiRules() []Rule {
 			`err := store.Save(ctx, key, f)`),
 	}}
 }
+
+func seoRules() []Rule {
+	return []Rule{
+		{ID: RuleSEOTitle, Slug: "seo/missing-title", Title: "Missing or ambiguous page title", Severity: SeverityError,
+			Summary: "Missing or ambiguous page title during the public page audit.", Why: "A title identifies the result in search and in browser tabs.", Fix: "Set one descriptive title with WithTitle or ScreenTitle.", Doc: "seo",
+			Examples: example("<title></title>", "<title>Shipping prices</title>")},
+		{ID: RuleSEODescription, Slug: "seo/missing-description", Title: "Missing page description", Severity: SeverityError,
+			Summary: "No non-empty description was found in the rendered head.", Why: "A meaningful description helps searchers choose the right result.", Fix: "Supply one non-empty meta description with ScreenDescription or WithDescription.", Doc: "seo",
+			Examples: example("<meta name=\"description\" content=\"\">", "<meta name=\"description\" content=\"Compare shipping rates.\">")},
+		{ID: RuleSEOCanonical, Slug: "seo/missing-canonical", Title: "Missing or inconsistent canonical link", Severity: SeverityError,
+			Summary: "Missing or inconsistent canonical link during the public page audit.", Why: "Conflicting URL signals can consolidate the page under the wrong search result.", Fix: "Set one absolute ScreenCanonical URL matching the public sitemap entry.", Doc: "seo",
+			Examples: example("<link rel=\"canonical\" href=\"/\">", "<link rel=\"canonical\" href=\"https://example.com/pricing\">")},
+		{ID: RuleSEOSitemap, Slug: "seo/missing-sitemap", Title: "Public page missing from a valid sitemap", Severity: SeverityError,
+			Summary: "Public page missing from a valid sitemap during the public page audit.", Why: "Crawlers cannot rely on an invalid or incomplete public URL inventory.", Fix: "Configure WithSitemap with the public origin and enumerate dynamic pages via StaticPaths.", Doc: "seo",
+			Examples: example("<urlset/>", "<urlset><url><loc>https://example.com/pricing</loc></url></urlset>")},
+		{ID: RuleSEORobots, Slug: "seo/missing-robots", Title: "Missing or invalid robots.txt", Severity: SeverityError,
+			Summary: "Missing or invalid robots.txt during the public page audit.", Why: "Crawlers need a readable crawl policy consistent with the published sitemap.", Fix: "Serve robots.txt with WithRobots and check any Sitemap directive.", Doc: "seo",
+			Examples: example("<html>Missing</html>", "User-agent: *\nAllow: /")},
+		{ID: RuleSEOIndexing, Slug: "seo/indexing-conflict", Title: "Conflicting indexing directives", Severity: SeverityError,
+			Summary: "Conflicting indexing directives during the public page audit.", Why: "A sitemap entry marked noindex or blocked by robots.txt sends conflicting signals.", Fix: "Remove the crawl block or noindex directive, or exclude this page from the sitemap.", Doc: "seo",
+			Examples: example("<meta name=\"robots\" content=\"noindex\">", "<meta name=\"robots\" content=\"index\">")},
+		{ID: RuleSEOUnreachable, Slug: "seo/unreachable", Title: "Public URL could not be audited", Severity: SeverityError,
+			Summary: "Public URL could not be audited during the public page audit.", Why: "A redirect, failed request or private page cannot prove that a public URL works.", Fix: "Serve the advertised HTML page directly to anonymous visitors or correct its public URL.", Doc: "seo",
+			Examples: example("HTTP 403", "HTTP 200 text/html")},
+		{ID: RuleSEOLCP, Slug: "seo/slow-lcp", Title: "Largest Contentful Paint exceeds the public page budget", Severity: SeverityError,
+			Summary: "Chrome measured LCP above 2500 ms or could not record the largest paint.", Why: "Visitors wait to see the main image or text even after the page starts to load.", Fix: "Render the main content early, prioritize its image and avoid lazy-loading the hero.", Doc: "seo",
+			Examples: example("LCP 3200 ms", "LCP 2200 ms")},
+		{ID: RuleSEOCLS, Slug: "seo/high-cls", Title: "Cumulative Layout Shift exceeds the public page budget", Severity: SeverityError,
+			Summary: "Chrome measured CLS above 0.1 or could not observe layout shifts.", Why: "A jumping page can move a button under a visitor's pointer and cause unintended actions.", Fix: "Reserve image and embed dimensions and keep space for asynchronously loaded content.", Doc: "seo",
+			Examples: example("CLS 0.18", "CLS 0.05")},
+		{ID: RuleSEOINP, Slug: "seo/slow-inp", Title: "Interaction to Next Paint exceeds the public page budget", Severity: SeverityError,
+			Summary: "A lab keyboard interaction took over 200 ms to paint or had no Event Timing sample.", Why: "Long main-thread tasks can make navigation appear frozen after keyboard input.", Fix: "Shorten event handlers, split long tasks and defer nonessential rendering until after the next paint.", Doc: "seo",
+			Examples: example("INP sample 280 ms", "INP sample 120 ms")},
+		{ID: RuleSEOCoverage, Slug: "seo/audit-required", Title: "Public pages need a current browser audit", Severity: SeverityInfo,
+			Summary: "The browser audit is missing or no longer matches the source tree.", Why: "Source alone cannot prove what a search crawler can read on a deployed page.", Fix: "Run gofastr verify from the app directory. Set GOFASTR_SEO_URL to select a running server.", Doc: "seo",
+			Examples: example("No browser audit", "gofastr verify")},
+	}
+}

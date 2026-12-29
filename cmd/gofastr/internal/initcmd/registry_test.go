@@ -57,7 +57,7 @@ func checkStarterTests(t *testing.T, root string, tmpl initTemplate) {
 	case templateFullstack:
 		tests = append(tests, "TestDatabaseURL", "TestLoginReturnPath", "TestPostsRequireSignIn")
 	case templateBarebones:
-		tests = append(tests, "TestServerURL")
+		tests = append(tests, "TestServerURL", "TestStarterRoutes")
 	}
 	code, rules := clitest.ReadFile(t, root, "main_test.go"), clitest.ReadFile(t, root, "primitives/app/primitive.yml")
 	for _, name := range tests {
@@ -229,11 +229,14 @@ func TestProjectLookupWithExistingSums(t *testing.T) {
 func TestProjectLookupWithLocalReplaceOnly(t *testing.T) {
 	root := scaffoldApp(t, "app", "--template=barebones")
 	clitest.UseLocalGoFastr(t, root)
-	_, helpers, found := strings.Cut(clitest.ReadFile(t, root, "main.go"), "func listenAddr(")
+	_, helper, found := strings.Cut(clitest.ReadFile(t, root, "main.go"), "func getEnv(")
 	if !found {
-		t.Fatal("missing barebones helpers")
+		t.Fatal("missing port helper")
 	}
-	clitest.WriteTestFile(t, filepath.Join(root, "main.go"), "package main\nimport (\n\"os\"\n\"strconv\"\n\"strings\"\n)\nfunc listenAddr("+helpers)
+	clitest.WriteTestFile(t, filepath.Join(root, "main.go"), "package main\nimport \"os\"\nfunc getEnv("+helper)
+	writePortOnlyStarter(t, root)
+	clitest.WriteTestFile(t, filepath.Join(root, "gofastr.settings.yml"), "version: 1\n")
+	clitest.WriteFileAll(t, filepath.Join(root, "static/index.html"), "<title>Home</title>")
 	runProjectCommand(t, root, true, "go", "mod", "edit", "-droprequire="+project.GofastrModule)
 	before := clitest.ReadFile(t, root, "go.mod")
 	runProjectCommand(t, root, true, "git", "add", "-A")
@@ -243,6 +246,18 @@ func TestProjectLookupWithLocalReplaceOnly(t *testing.T) {
 	assertContainsAll(t, "prove", runProjectCommand(t, root, true, bin, "primitives", "prove"), "1 proven")
 	if before != clitest.ReadFile(t, root, "go.mod") || clitest.FileExists(root, "go.sum") {
 		t.Error("looking up a locally replaced checker modified the project")
+	}
+}
+
+// The UI starter's port test and its registry need only the standard library.
+func writePortOnlyStarter(t *testing.T, root string) {
+	t.Helper()
+	for _, name := range []string{"main_test.go", "primitives/app/primitive.yml"} {
+		file, err := renderStarter(name, templateUI, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		clitest.WriteTestFile(t, filepath.Join(root, name), file.body)
 	}
 }
 
@@ -739,11 +754,8 @@ func TestInitProtectsCustomizedStarterTests(t *testing.T) {
 			t.Fatal("incompatible template changed the project")
 		}
 	}
-	portTest, _, ok := strings.Cut(original, "func TestServerURL")
-	if !ok {
-		t.Fatal("missing barebones server test")
-	}
-	adapted := portTest + "func TestServerURL(t *testing.T) { t.Setenv(\"PORT\", \"9010\") }\nfunc TestLocal(t *testing.T) {}\n"
+	writePortOnlyStarter(t, root)
+	adapted := clitest.ReadFile(t, root, "main_test.go") + "func TestServerURL(t *testing.T) { t.Setenv(\"PORT\", \"9010\") }\nfunc TestLocal(t *testing.T) {}\n"
 	clitest.WriteTestFile(t, file, adapted)
 	if code := runInitCode(t, ".", "--template=ui", "--force"); code != -1 || clitest.ReadFile(t, root, "main_test.go") != adapted {
 		t.Fatalf("template switch should keep independently adapted tests, exit %d", code)

@@ -53,6 +53,8 @@ type Pass struct {
 
 	// RequireSEO makes missing browser evidence a failure for screen apps.
 	RequireSEO bool
+	// AllowLocalSEO permits a development origin only during automatic preview verification.
+	AllowLocalSEO bool
 
 	*passCache
 	covered map[deferKey]bool
