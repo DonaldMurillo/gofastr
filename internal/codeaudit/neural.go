@@ -199,6 +199,7 @@ type sqlCallSignal struct {
 func fileSQLSignals(af *ast.File, src string, hasTenant bool) []sqlCallSignal {
 	lowFile := strings.ToLower(src)
 	checkTenant := hasTenant && !strings.Contains(lowFile, "applytenantfilter") && !strings.Contains(lowFile, "allowcrosstenant")
+	queryPkg := queryImportName(af)
 	var hits []sqlCallSignal
 	for n := range ast.Preorder(af) {
 		call, name, ok := sqlExecOrQueryCall(n)
@@ -207,7 +208,7 @@ func fileSQLSignals(af *ast.File, src string, hasTenant bool) []sqlCallSignal {
 		}
 		hit := sqlCallSignal{pos: call.Pos(), method: name}
 		for _, arg := range call.Args {
-			hit.interpolated = hit.interpolated || isInterpolatedSQL(arg)
+			hit.interpolated = hit.interpolated || isInterpolatedSQL(arg, queryPkg)
 			if checkTenant && hit.unscoped == "" {
 				hit.unscoped = isUnscopedTenantSelectArg(arg)
 			}

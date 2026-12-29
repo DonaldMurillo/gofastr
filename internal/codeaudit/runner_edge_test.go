@@ -37,14 +37,14 @@ func TestIsInterpolatedSQLHandlesThreePartConcatAndIgnoresConstantConcat(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !isInterpolatedSQL(threePart) {
+	if !isInterpolatedSQL(threePart, "") {
 		t.Fatal("expected three-part SQL string concatenation with variable to be flagged")
 	}
 	constOnly, err := parser.ParseExpr(`"SELECT * FROM users " + "WHERE active = 1"`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if isInterpolatedSQL(constOnly) {
+	if isInterpolatedSQL(constOnly, "") {
 		t.Fatal("expected pure string-literal SQL concatenation not to be flagged")
 	}
 }
