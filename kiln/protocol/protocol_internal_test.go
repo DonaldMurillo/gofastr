@@ -175,6 +175,7 @@ func TestEntityInvalidWordsEachRefusal(t *testing.T) {
 		{"index without columns", with(func(e *world.Entity) { e.Indices = []world.Index{{Name: "ix"}} }), `index "ix" names no columns`},
 		{"index column missing", with(func(e *world.Entity) { e.Indices = []world.Index{{Columns: []string{"ghost"}}} }), `indices names "ghost", which is not one of its fields`},
 		{"index column repeated", with(func(e *world.Entity) { e.Indices = []world.Index{{Name: "ix", Columns: []string{"title", "title"}}} }), `index "ix" names "title" twice`},
+		{"index column repeated in another case", with(func(e *world.Entity) { e.Indices = []world.Index{{Name: "ix", Columns: []string{"title", "TITLE"}}} }), `index "ix" names "TITLE" twice`},
 	} {
 		r := entityInvalid(tc.e)
 		if r.OK != (tc.want == "") || !strings.Contains(r.Error, tc.want) || (!r.OK && (r.Hint == "" || r.Kind == "")) {

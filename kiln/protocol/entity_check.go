@@ -271,8 +271,9 @@ func (c columns) indicesInvalid(e *world.Entity) Result {
 			if !c.has(col) {
 				return c.missing("indices", col)
 			}
-			if slices.Contains(ix.Columns[:i], col) {
-				return invalid("entity %q: index %q names %q twice", c.entity, ix.Name, col).withHint("name each field once")
+			if slices.ContainsFunc(ix.Columns[:i], func(prev string) bool { return asciicase.EqualFold(prev, col) }) {
+				return invalid("entity %q: index %q names %q twice", c.entity, ix.Name, col).
+					withHint("name each field once; an index's field names are compared without case")
 			}
 		}
 	}
