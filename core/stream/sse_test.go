@@ -681,3 +681,31 @@ func TestSSE_ControlOnlyIDEmitsNoIDField(t *testing.T) {
 		})
 	}
 }
+
+type noFlushWriter struct{ header http.Header }
+
+func (w noFlushWriter) Header() http.Header       { return w.header }
+func (noFlushWriter) Write(p []byte) (int, error) { return len(p), nil }
+func (noFlushWriter) WriteHeader(int)             {}
+
+func TestWritersRefuseAResponseThatCannotFlush(t *testing.T) {
+	for name, build := range map[string]func(http.ResponseWriter){
+		"sse":     func(w http.ResponseWriter) { NewSSEWriter(w) },
+		"chunked": func(w http.ResponseWriter) { NewChunkedWriter(w) },
+	} {
+		build(httptest.NewRecorder())
+		func() {
+			defer func() {
+				if got, _ := recover().(string); got != "stream: http.ResponseWriter does not implement http.Flusher" {
+					t.Errorf("%s writer on a non-flushing response: recovered %q", name, got)
+				}
+			}()
+			build(noFlushWriter{http.Header{}})
+		}()
+	}
+	for kind, want := range map[EventType]string{Message: "message", Error: "error", Done: "done", Custom: "custom", EventType(42): "unknown(42)"} {
+		if kind.String() != want {
+			t.Errorf("EventType(%d).String() = %q, want %q", int(kind), kind.String(), want)
+		}
+	}
+}

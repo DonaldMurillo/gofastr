@@ -109,6 +109,9 @@ func TestEndpointsRefuseBadEntries(t *testing.T) {
 		{"public string", buildEndpointEntry(map[string]string{"public": `"true"`}), "public must be true or false"},
 		{"description newline", buildEndpointEntry(map[string]string{"description": `"one\ntwo"`}), "one line of text"},
 		{"name not string", buildEndpointEntry(map[string]string{"name": "12"}), "name must be a string"},
+		{"camel entity", buildEndpointEntry(map[string]string{"entity": "orderLines"}), `entity "orderLines" must be an entity name`},
+		{"camel param", buildEndpointEntry(map[string]string{"path": `"{orderID}/refund"`}), `parameter "{orderID}" must be a snake_case name`},
+		{"scalar entry", "endpoints:\n  - refund\n", "endpoints[0] must be a map with name, entity"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -204,6 +207,14 @@ func TestEndpointHintsDecodeAndRoundTrip(t *testing.T) {
 	want := EndpointHints{Title: "Refund an order", Destructive: HintTrue, OpenWorld: HintTrue}
 	if len(got) != 1 || got[0].Hints != want {
 		t.Fatalf("hints = %+v, want %+v", got, want)
+	}
+	explicit, err := parseEndpoints(t, hintedEntry+"      read_only: false\n      idempotent: false\n")
+	want.ReadOnly, want.Idempotent = HintFalse, HintFalse
+	if err != nil || len(explicit) != 1 || explicit[0].Hints != want {
+		t.Fatalf("explicit false hints = %+v, %v; want %+v", explicit, err, want)
+	}
+	if FormatEndpoints(nil) != "" {
+		t.Fatalf("FormatEndpoints(nil) = %q, want no section at all", FormatEndpoints(nil))
 	}
 	p := filepath.Join(t.TempDir(), FileName)
 	writeFile(t, p, "version: 1\n")

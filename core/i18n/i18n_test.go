@@ -2,7 +2,11 @@ package i18n
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
@@ -527,5 +531,118 @@ func TestLanguageNameIsEndonym(t *testing.T) {
 func TestLanguageNameSplitsRegionTwins(t *testing.T) {
 	if got := LanguageName("en-xa"); got == LanguageName("en") {
 		t.Fatalf("LanguageName(en-xa) = %q, same as en", got)
+	}
+}
+
+func TestHTTPErrorForNeverSendsTheErrorsOwnText(t *testing.T) {
+	phrased := NewError(ReasonInvalidForm)
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"plain error", errors.New("pq: password leaked"), http.StatusText(http.StatusBadRequest)},
+		{"phrased error", phrased, ReasonInvalidForm.English()},
+		{"wrapped phrased error", fmt.Errorf("decode: %w", phrased), ReasonInvalidForm.English()},
+		{"phrased error with no phrase", &Error{}, http.StatusText(http.StatusBadRequest)},
+		{"nil error", nil, http.StatusText(http.StatusBadRequest)},
+	} {
+		rec := httptest.NewRecorder()
+		HTTPErrorFor(rec, httptest.NewRequest(http.MethodGet, "/", nil), http.StatusBadRequest, tc.err)
+		if rec.Code != http.StatusBadRequest || rec.Body.String() != tc.want+"\n" {
+			t.Errorf("%s: wrote %d %q, want 400 %q", tc.name, rec.Code, rec.Body.String(), tc.want)
+		}
+	}
+}
+
+func TestContextHelpersAndNilReceivers(t *testing.T) {
+	var nilCtx context.Context
+	var nilTr *Translator
+	_, tr := testTranslator("EN", [3]string{"fr", "k", "v"}, [3]string{"de", "k", "v"})
+	if nilTr.Fallback() != "" || nilTr.Locales() != nil || NewTranslator(nil, "en").Locales() != nil {
+		t.Error("a translator without a catalog reported locales or a fallback")
+	}
+	if tr.Fallback() != "en" || !slices.Equal(tr.Locales(), []string{"de", "fr"}) || (Locale{Tag: "es"}).String() != "es" {
+		t.Errorf("fallback=%q locales=%v", tr.Fallback(), tr.Locales())
+	}
+	if TranslatorFrom(nilCtx) != nil || TranslatorFrom(context.Background()) != nil || TranslatorFrom(WithTranslator(nilCtx, tr)) != tr {
+		t.Error("TranslatorFrom did not return exactly the translator WithTranslator attached")
+	}
+	set := PathLocales{Default: "en", Prefixed: []string{"es", "fr"}}
+	if !slices.Equal(set.All(), []string{"en", "es", "fr"}) {
+		t.Errorf("All() = %v", set.All())
+	}
+	if _, _, ok := PathLocale(nilCtx); ok {
+		t.Error("PathLocale(nil) reported a path locale")
+	}
+	if PathLocaleStripped(nilCtx) || PathLocaleStripped(context.Background()) || !PathLocaleStripped(WithPathLocaleStripped(context.Background())) {
+		t.Error("PathLocaleStripped is true only for a context marked by WithPathLocaleStripped")
+	}
+}
+
+func TestLoadJSONCatalogFlattensAndRefusesBadInput(t *testing.T) {
+	good := fstest.MapFS{
+		"EN.json":    {Data: []byte(`{"hi":"Hello","n":{"one":"1 item","other":"{{count}} items"},"empty":{},"num":{"one":1},"mixed":{"one":"x","deep":{"k":"y"}}}`)},
+		"notes.txt":  {Data: []byte("not a catalog")},
+		"sub/x.json": {Data: []byte(`{"hi":"nested dir"}`)},
+	}
+	cat, err := LoadJSONCatalog(good, "")
+	if err != nil || !slices.Equal(cat.Locales(), []string{"en"}) {
+		t.Fatalf("LoadJSONCatalog = %v, %v; want only locale en", cat, err)
+	}
+	for key, want := range map[string]string{"hi": "Hello", "mixed.one": "x", "mixed.deep.k": "y"} {
+		if m, ok := cat.Get("en", key); !ok || m.Text != want || m.Plural != nil {
+			t.Errorf("Get(en, %s) = %+v, %v; want text %q", key, m, ok, want)
+		}
+	}
+	if m, ok := cat.Get("en", "n"); !ok || m.Plural["one"] != "1 item" || m.Plural["other"] != "{{count}} items" {
+		t.Errorf("plural message n = %+v, %v", m, ok)
+	}
+	for _, key := range []string{"empty", "num", "num.one", "mixed"} {
+		if m, ok := cat.Get("en", key); ok {
+			t.Errorf("Get(en, %s) = %+v, want no message", key, m)
+		}
+	}
+	for wantErr, load := range map[string]func() (*MapCatalog, error){
+		"i18n: nil FS":            func() (*MapCatalog, error) { return LoadJSONCatalog(nil, ".") },
+		`i18n: read dir "absent"`: func() (*MapCatalog, error) { return LoadJSONCatalog(good, "absent") },
+		"i18n: parse es.json":     func() (*MapCatalog, error) { return LoadJSONCatalog(fstest.MapFS{"es.json": {Data: []byte("{")}}, ".") },
+	} {
+		if cat, err := load(); cat != nil || err == nil || !strings.HasPrefix(err.Error(), wantErr) {
+			t.Errorf("LoadJSONCatalog = %v, %v; want error %q", cat, err, wantErr)
+		}
+	}
+}
+
+func TestPluralConditionsParseAndMatch(t *testing.T) {
+	for cond, wantRel := range map[string]string{
+		"x = 1": "x=1", "n % = 1": "n%=1", "n % 0 = 1": "n%0=1", "n % a = 1": "n%a=1", "n > 1": "n>1",
+		"n = a": "n=a", "n = 1..b": "n=1..b", "n = 3..1": "n=3..1", "n = 1 or ": "", "n = 1 and i =": "i=",
+	} {
+		c, err := parsePluralCond(cond)
+		if c != nil || err == nil || err.Error() != "i18n: plural relation "+strconv.Quote(wantRel) {
+			t.Errorf("parsePluralCond(%q) = %v, %v; want it to refuse relation %q", cond, c, err, wantRel)
+		}
+		if compiledPlural(cond).match(operands{i: 1}) {
+			t.Errorf("malformed condition %q matched", cond)
+		}
+	}
+	for _, tc := range []struct {
+		cond string
+		ops  operands
+		want bool
+	}{
+		{"w = 1", operands{w: 1}, true},
+		{"w = 1", operands{w: 2}, false},
+		{"n = 1", operands{i: 1, f: 5}, false},
+		{"n != 1", operands{i: 1, f: 5}, true},
+		{"i % 10 = 2..4 and v = 0 or t != 0", operands{i: 23}, true},
+		{"i % 10 = 2..4 and v = 0 or t != 0", operands{i: 25}, false},
+		{"i % 10 = 2..4 and v = 0 or t != 0", operands{i: 25, v: 1, t: 7}, true},
+	} {
+		c, err := parsePluralCond(tc.cond)
+		if err != nil || c.match(tc.ops) != tc.want {
+			t.Errorf("%q on %+v: match=%v err=%v, want %v", tc.cond, tc.ops, c.match(tc.ops), err, tc.want)
+		}
 	}
 }

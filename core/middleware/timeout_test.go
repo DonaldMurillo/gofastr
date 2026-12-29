@@ -1131,3 +1131,17 @@ func TestTimeoutStillAbandonsAnOverrunHandler(t *testing.T) {
 		t.Errorf("hung handler returned %d, want 504", rec.Code)
 	}
 }
+
+func TestTimeoutKeepsContextValuesAndBuffersStringWrites(t *testing.T) {
+	type ctxKey struct{}
+	var got any
+	h := Timeout(time.Minute)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Context().Value(ctxKey{})
+		_, _ = io.WriteString(w, "hello")
+	}))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil).WithContext(context.WithValue(context.Background(), ctxKey{}, "caller")))
+	if got != "caller" || rec.Code != http.StatusOK || rec.Body.String() != "hello" {
+		t.Fatalf("value=%v status=%d body=%q", got, rec.Code, rec.Body.String())
+	}
+}
