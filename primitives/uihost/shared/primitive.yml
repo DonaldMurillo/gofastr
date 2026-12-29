@@ -15,7 +15,7 @@ on_change:
   - A new value the default middleware puts on every request alike also goes in App.sharedContext, or a shared screen that reads it fails.
 invariants:
   - id: shared-render-knows-no-visitor
-    rule: A shared screen renders, for a document, a partial and its markdown alike, under a context that holds the locale, the origin, the path the query parameters its SharedPage lists and what AddSharedContext adds, which is the app's own database and flag evaluator from framework.App, and no user, cookie, header, session or other part of the request line, such as a scheme or a user name in an absolute address.
+    rule: A page that is shared renders, for a document, a partial and its markdown alike, under a context that holds the locale, the origin, the path, the query parameters its SharedPage lists and what AddSharedContext adds, which is the app's own database and flag evaluator from framework.App, and no user, cookie, header, session or other part of the request line, such as a scheme or a user name in an absolute address.
     enforced_by:
       - test: framework/uihost.TestSharedRenderSeesNoVisitor
       - test: framework/uihost.TestSharedCopyIsNotPoisonedByTheFirstRequest
@@ -26,9 +26,10 @@ invariants:
     enforced_by:
       - test: framework.TestSharedPageHoldsNothingOfAVisitor
   - id: per-visitor-output-is-not-shared
-    rule: A render that holds live data, a presence topic, a freshly made form value or an unlisted tag, that contained a panic, or that does not answer 200 is kept for nobody, and each visitor gets a page of their own. A render that fails is kept for nobody either, and the first failure of a screen is logged with its error. So does a request with a tenant or an embed grant.
+    rule: A render that holds live data, a presence topic, a freshly made form value or an unlisted tag, that contained a panic, or that does not answer 200 is kept for nobody, and each visitor gets a page of their own, rendered with that visitor for a document, a partial and its markdown alike. A render that fails is kept for nobody either, and the first failure of a screen is logged with its error. So does a request with a tenant or an embed grant.
     enforced_by:
       - test: framework/uihost.TestSharedScreenFallsBackToAPagePerVisitor
+      - test: framework/uihost.TestUnsharedPageKnowsItsVisitorOnEveryRoute
   - id: shared-screen-has-no-policy
     rule: Mount panics when an app.Shared screen has a policy of its own or of a group.
     enforced_by:

@@ -49,7 +49,8 @@ host.AddSharedContext(func(ctx context.Context) context.Context {
 ```
 
 A screen that fails without its visitor is not shared. The server logs why, once,
-and renders the page for each visitor.
+and renders the page for each visitor. `Load` then sees that visitor, on a full
+load and after a click on a link alike.
 
 If your app turns visitors away in a middleware instead of a policy, do not share
 the pages behind it. The CDN never runs your middleware.
