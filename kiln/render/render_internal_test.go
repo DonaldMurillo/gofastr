@@ -305,6 +305,24 @@ func TestThemeRejectsCSSInjection(t *testing.T) {
 	}
 }
 
+func TestThemeErrorNamesALowContrastPair(t *testing.T) {
+	clash := map[string]string{"primary": "#ab00cd", "primary-fg": "#ab01cd"}
+	for name, tc := range map[string]struct {
+		cfg  world.AppConfig
+		want string
+	}{
+		"no theme":   {world.AppConfig{}, ""},
+		"clear pair": {world.AppConfig{Theme: map[string]string{"primary": "#22D3EE", "primary-fg": "#0B1220"}}, ""},
+		"light pair": {world.AppConfig{Theme: clash}, "Theme.Colors: primary × primary-fg contrast is 1.00:1"},
+		"dark pair":  {world.AppConfig{ThemeDark: clash}, "Theme.DarkColors: primary × primary-fg contrast is 1.00:1"},
+	} {
+		err := ThemeError(tc.cfg)
+		if (err == nil) != (tc.want == "") || (err != nil && !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%s: ThemeError = %v, want %q", name, err, tc.want)
+		}
+	}
+}
+
 func checkUnsafeHrefNode(t *testing.T, kind, href string) {
 	t.Helper()
 	defer func() {

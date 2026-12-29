@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -667,6 +668,32 @@ func TestSetThemeUpdatesWorldAppTheme(t *testing.T) {
 func TestUnsafeThemeValueIsAValidationError(t *testing.T) {
 	if res := newTools(t).SetTheme(t.Context(), protocol.SetThemeArgs{Theme: map[string]string{"primary": "red;}"}}); res.OK || res.Kind != "validation" || !strings.Contains(res.Error, "primary") {
 		t.Errorf("refusal = %+v, want kind validation naming primary", res)
+	}
+}
+
+func TestLowContrastThemeIsAValidationError(t *testing.T) {
+	tools := newTools(t)
+	kept := map[string]string{"primary": "#22D3EE", "primary-fg": "#0B1220"}
+	if res := tools.SetTheme(t.Context(), protocol.SetThemeArgs{Theme: kept}); !res.OK {
+		t.Fatalf("first theme: %+v", res)
+	}
+	clash := map[string]string{"primary": "#ab00cd", "primary-fg": "#ab01cd"}
+	light := tools.Live().Session().World.App
+	light.Name, light.Theme = "kiln-proto", clash
+	dark := light
+	dark.Theme, dark.ThemeDark = kept, clash
+	for name, res := range map[string]protocol.Result{
+		"set_theme":                 tools.SetTheme(t.Context(), protocol.SetThemeArgs{Theme: clash}),
+		"set_app_config theme":      tools.SetAppConfig(t.Context(), protocol.SetAppConfigArgs{Config: light}),
+		"set_app_config theme_dark": tools.SetAppConfig(t.Context(), protocol.SetAppConfigArgs{Config: dark}),
+	} {
+		if res.OK || res.Kind != "validation" || !strings.Contains(res.Error, "contrast is 1.00:1") ||
+			!strings.Contains(res.Error, "primary-fg") || res.Hint == "" {
+			t.Errorf("%s = %+v, want kind validation naming the primary-fg contrast, with a hint", name, res)
+		}
+	}
+	if got := tools.Live().Session().World.App.Theme; !maps.Equal(got, kept) {
+		t.Errorf("refused theme changed the world: %v, want %v", got, kept)
 	}
 }
 
