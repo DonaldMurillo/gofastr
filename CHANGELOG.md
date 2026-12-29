@@ -70,6 +70,10 @@ few lines, and link the PR or the docs page for the rest.
   as a destructive drop.** That is the temporary table a SQLite rebuild's
   safety check makes and removes.
 
+- **The `db` readiness check pings the database `App.DB` holds when it
+  runs.** In v0.105.0 it kept the handle from boot, so a host that swapped
+  `App.DB` and closed the old one got 503 from `/readyz` from then on.
+
 - **`Idempotency` hands the handler an empty body when the request has
   none.** In v0.105.0 a request built with a nil `Body` reached the handler
   with it still nil.
