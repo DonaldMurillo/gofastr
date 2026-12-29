@@ -600,6 +600,125 @@ func TestPressDuringATransitionStillClicks(t *testing.T) {
 	}
 }
 
+func TestHeldClickPreservesModifiersAndClearsPress(t *testing.T) {
+	chromedptest.Parallel(t)
+	base := heldClickURL(t)
+	t.Run("modified held click forwards modifiers and does not hijack link", func(t *testing.T) {
+		checkHeldClickModifiers(t, base)
+	})
+	t.Run("pointercancel clears press and html click keeps click-outside alive", func(t *testing.T) {
+		checkHeldClickPressAndOutside(t, base)
+	})
+}
+
+func checkHeldClickModifiers(t *testing.T, base string) {
+	t.Helper()
+	tab, x, y := openInTransition(t, base)
+	tab.eval(`(() => {
+		window.__mod = null;
+		document.querySelector('#goA').addEventListener('click', (e) => {
+			window.__mod = { ctrl: e.ctrlKey, meta: e.metaKey, shift: e.shiftKey, alt: e.altKey, button: e.button, buttons: e.buttons };
+			e.preventDefault();
+		});
+		document.documentElement.dispatchEvent(new MouseEvent('click', {
+			bubbles: true, cancelable: true, detail: 1,
+			clientX: ` + fmt.Sprintf("%v", x) + `, clientY: ` + fmt.Sprintf("%v", y) + `,
+			ctrlKey: true, metaKey: true, shiftKey: true, altKey: true, button: 0, buttons: 1,
+		}));
+		window.__release();
+	})(); 1`)
+	if !pollTrue(tab.ctx, `window.__mod !== null`) {
+		t.Fatal("re-dispatched modified click never reached #goA")
+	}
+	time.Sleep(300 * time.Millisecond)
+	var got struct {
+		Ctrl, Meta, Shift, Alt bool
+		Button, Buttons        int
+		Path                   string
+	}
+	tab.evalJSON(`({ ...window.__mod, path: window.__gofastr.currentPath })`, &got)
+	if !got.Ctrl || !got.Meta || !got.Shift || !got.Alt || got.Button != 0 || got.Buttons != 1 {
+		t.Fatalf("modifier/button fields lost on held click: %+v", got)
+	}
+	if got.Path != "/" {
+		t.Fatalf("modified held click hijacked SPA navigation to %q", got.Path)
+	}
+}
+
+func checkHeldClickPressAndOutside(t *testing.T, base string) {
+	t.Helper()
+	tab, x, y := openInTransition(t, base)
+	// Press during transition, then cancel it before the transition ends.
+	tab.eval(`(() => {
+		window.__outside = 0;
+		document.addEventListener('click', () => { window.__outside++; });
+		document.documentElement.dispatchEvent(new PointerEvent('pointerdown', {
+			bubbles: true, cancelable: true, clientX: ` + fmt.Sprintf("%v", x) + `, clientY: ` + fmt.Sprintf("%v", y) + `,
+		}));
+		document.documentElement.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true }));
+		window.__release();
+	})(); 1`)
+	if !pollTrue(tab.ctx, `!document.activeViewTransition`) {
+		t.Fatal("transition never ended")
+	}
+	dispatchHTMLClick(tab, x, y)
+	time.Sleep(300 * time.Millisecond)
+	if got := tab.evalStr(`window.__gofastr.currentPath`); got != "/" {
+		t.Fatalf("cancelled press leaked into later html click and navigated to %q", got)
+	}
+	if n := tab.evalInt(`window.__outside`); n != 1 {
+		t.Fatalf("document click-outside count after pointercancel = %d, want 1", n)
+	}
+	checkHTMLOutsideAndStalePress(t, tab, x, y)
+}
+
+func dispatchHTMLClick(tab *e2eTab, x, y float64) {
+	tab.eval(fmt.Sprintf(`document.documentElement.dispatchEvent(new MouseEvent('click', {
+		bubbles: true, cancelable: true, detail: 1, clientX: %v, clientY: %v,
+	})); 1`, x, y))
+}
+
+func checkHTMLOutsideAndStalePress(t *testing.T, tab *e2eTab, x, y float64) {
+	t.Helper()
+	tab.eval(`(() => {
+		document.body.style.height = '80px';
+		document.body.style.margin = '0';
+		document.startViewTransition({ update: () => new Promise((r) => { window.__release2 = r; }) });
+	})(); 1`)
+	if !pollTrue(tab.ctx, `typeof window.__release2 === 'function'`) {
+		t.Fatal("second transition update never ran")
+	}
+	tab.eval(`(() => {
+		const hy = window.innerHeight - 5;
+		window.__htmlPoint = document.elementFromPoint(5, hy) === document.documentElement;
+		document.documentElement.dispatchEvent(new PointerEvent('pointerdown', {
+			bubbles: true, cancelable: true, clientX: 5, clientY: hy,
+		}));
+		window.__release2();
+	})(); 1`)
+	if !pollTrue(tab.ctx, `!document.activeViewTransition`) {
+		t.Fatal("second transition never ended")
+	}
+	if !tab.evalBool(`window.__htmlPoint`) {
+		t.Fatal("test point did not hit document.documentElement")
+	}
+	tab.eval(`(() => {
+		window.__outside = 0;
+		const hy = window.innerHeight - 5;
+		document.documentElement.dispatchEvent(new MouseEvent('click', {
+			bubbles: true, cancelable: true, detail: 1, clientX: 5, clientY: hy,
+		}));
+	})(); 1`)
+	if n := tab.evalInt(`window.__outside`); n != 1 {
+		t.Fatalf("document click-outside count when !vt and _at(e)===html = %d, want 1", n)
+	}
+	dispatchHTMLClick(tab, x, y)
+	time.Sleep(300 * time.Millisecond)
+	if got := tab.evalStr(`window.__gofastr.currentPath`); got != "/" {
+		t.Fatalf("stale _press was not cleared after click and navigated to %q", got)
+	}
+}
+
 func heldClickRing(t *testing.T, ctx context.Context) bool {
 	t.Helper()
 	if !pollTrue(ctx, `document.activeElement && document.activeElement.id === 'main'`) {

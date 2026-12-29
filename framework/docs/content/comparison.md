@@ -14,7 +14,7 @@ MCP support by itself is table stakes today (Supabase, FastAPI-MCP, and communit
 
 **Next.js** is a TypeScript and React framework with server rendering, file-based routing, a large library of third-party React components, and a Node build step.
 
-**The trade-off:** Next.js gives you React, npm packages, and complex client-side state when most of your application runs in the browser. GoFastr trades React and npm for plain Go components, a ~19 KB gzipped shared browser runtime that loads small behavior modules per control, and one compiled binary with SQLite or Postgres, auth, and MCP built in.
+**The trade-off:** Next.js gives you React, npm packages, and complex client-side state when most of your application runs in the browser. GoFastr trades React and npm for plain Go components, a ~20 KB gzipped shared browser runtime that loads small behavior modules per control, and one compiled binary with SQLite or Postgres, auth, and MCP built in.
 
 - **Choose Next.js** when your app needs heavy client-side interaction, third-party React libraries, or a team that already works in TypeScript.
 - **Choose GoFastr** when you want to write the UI and backend in Go, skip the JS bundler, and ship one binary to a small server.
