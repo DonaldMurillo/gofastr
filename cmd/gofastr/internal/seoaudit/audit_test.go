@@ -141,17 +141,32 @@ func TestTechnicalSEO(t *testing.T) {
 
 func checkRobotsSitemapLines(t *testing.T, s *site, body *string) {
 	t.Helper()
-	for sitemaps, want := range map[string]bool{
-		"Sitemap: https://example.org/sitemap.xml\nSitemap: https://example.org/news.xml": true,
-		"Sitemap: https://cdn.example.net/maps/index.xml?site=1":                          true,
-		"Sitemap: http://localhost:8080/sitemap.xml":                                      false,
-		"Sitemap: https://example.org/sitemap.xml?stale=1":                                false,
-		"Sitemap: https://user:pass@example.org/news.xml":                                 false,
-		"Sitemap: /news.xml": false,
+	const prod, local = "https://example.org", "http://127.0.0.1:8080"
+	for _, c := range []struct {
+		origin, lines string
+		want          bool
+	}{
+		{prod, "Sitemap: https://example.org/sitemap.xml\nSitemap: https://example.org/news.xml", true},
+		{prod, "Sitemap: https://cdn.example.net/maps/index.xml?site=1", true},
+		{prod, "Sitemap: https://news.example.com/sitemap.xml", true},
+		{prod, "Sitemap: https://news.example.com/sitemap.xml?edition=1", true},
+		{prod, "Sitemap: http://localhost:8080/sitemap.xml", false},
+		{prod, "Sitemap: http://localhost:8080/sitemap-index.xml", false},
+		{prod, "Sitemap: http://[::1]/news.xml", false},
+		{prod, "Sitemap: https://example.org/sitemap.xml?stale=1", false},
+		{prod, "Sitemap: http://example.org/sitemap.xml", false},
+		{prod, "Sitemap: https://EXAMPLE.org:8443/sitemap.xml", false},
+		{prod, "Sitemap: https://user:pass@example.org/news.xml", false},
+		{prod, "Sitemap: /news.xml", false},
+		{local, "Sitemap: http://127.0.0.1:8080/sitemap.xml\nSitemap: http://127.0.0.1:8080/news.xml", true},
+		{local, "Sitemap: http://127.0.0.1:9090/news.xml", false},
+		{local, "Sitemap: https://127.0.0.1:8080/sitemap.xml", false},
+		{"", "Sitemap: " + s.base + "/news.xml", true},
+		{"", "Sitemap: http://localhost:1/news.xml", false},
 	} {
-		*body = "User-agent: *\nAllow: /\n" + sitemaps
-		if got := s.robots(); got != want {
-			t.Errorf("robots with %q valid = %v, want %v", sitemaps, got, want)
+		s.origin, *body = c.origin, "User-agent: *\nAllow: /\n"+c.lines
+		if got := s.robots(); got != c.want {
+			t.Errorf("origin %q, robots with %q valid = %v, want %v", c.origin, c.lines, got, c.want)
 		}
 	}
 }

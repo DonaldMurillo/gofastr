@@ -68,7 +68,7 @@ one page. Deferring it leaves other pages and checks in force.
 | `GOFASTR2102` · `seo/missing-description` | A non-empty meta description |
 | `GOFASTR2103` · `seo/missing-canonical` | One absolute HTTP(S) canonical matching the page path and sitemap origin when available |
 | `GOFASTR2104` · `seo/missing-sitemap` | The page appears in a URL set, including parts of a sitemap index |
-| `GOFASTR2105` · `seo/missing-robots` | Readable robots.txt with a crawler group and allow or disallow rule. Each Sitemap directive is an absolute `http` or `https` URL, and one that names `/sitemap.xml` uses the site's origin |
+| `GOFASTR2105` · `seo/missing-robots` | Readable robots.txt with a crawler group and allow or disallow rule. Each Sitemap directive is an absolute `http` or `https` URL. One on the site's own host at `/sitemap.xml` uses the site's exact origin with no query. A sitemap on another host is accepted, but not one on `localhost` or a loopback address unless that is the site's origin |
 | `GOFASTR2106` · `seo/indexing-conflict` | Listed URLs allow crawling and have no noindex directive in robots or googlebot meta tags or the X-Robots-Tag header |
 | `GOFASTR2107` · `seo/unreachable` | Advertised URLs serve HTML directly to an anonymous visitor |
 | `GOFASTR2108` · `seo/audit-required` | A current audit exists for a detected screen app |
