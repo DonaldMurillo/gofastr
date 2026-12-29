@@ -803,17 +803,19 @@ type sinkCall struct {
 	inTx       bool
 }
 type recordingSink struct {
-	by    []string
-	mu    sync.Mutex
-	calls []sinkCall
+	by     []string
+	mu     sync.Mutex
+	calls  []sinkCall
+	refuse error
 }
 
 func (s *recordingSink) ByColumns(string) []string { return s.by }
-func (s *recordingSink) Changed(ctx context.Context, ent, id string, values map[string]any) {
+func (s *recordingSink) Changed(ctx context.Context, ent, id string, values map[string]any) error {
 	_, inTx := db.CommitQueueFromContext(ctx)
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.calls = append(s.calls, sinkCall{ent, id, values, inTx})
-	s.mu.Unlock()
+	return s.refuse
 }
 func (s *recordingSink) last(t *testing.T) sinkCall {
 	t.Helper()
@@ -829,12 +831,12 @@ func (s *recordingSink) last(t *testing.T) sinkCall {
 
 type queueSink struct{ recordingSink }
 
-func (s *queueSink) Changed(ctx context.Context, ent, id string, values map[string]any) {
+func (s *queueSink) Changed(ctx context.Context, ent, id string, values map[string]any) error {
 	if q, ok := db.CommitQueueFromContext(ctx); ok {
-		q.Add(func() { s.recordingSink.Changed(ctx, ent, id, values) })
-	} else {
-		s.recordingSink.Changed(ctx, ent, id, values)
+		q.Add(func() { _ = s.recordingSink.Changed(ctx, ent, id, values) })
+		return nil
 	}
+	return s.recordingSink.Changed(ctx, ent, id, values)
 }
 func (s *queueSink) heard() []string {
 	s.mu.Lock()
@@ -905,12 +907,67 @@ func TestWritesTellTheSinkOldAndNewByValues(t *testing.T) {
 	mustSliceEq(t, "delete lane", held(c.values["lane"]), []string{"done"})
 }
 
+func TestBulkWritesTellTheSink(t *testing.T) {
+	ch, sink, _ := laneCardsHandler(t)
+	ctx := ctxWithUser("alice")
+	for _, lane := range []string{"a", "b"} {
+		mustVal(ch.CreateOne(ctx, map[string]any{"lane": lane}))(t)
+	}
+	all := NewTypedQuery[map[string]any](ch)
+	none := NewTypedQuery[map[string]any](ch).Where(entity.NewStringColumn("lane").Eq("gone"))
+	for name, write := range map[string]func(q *TypedQuery[map[string]any]) (int, error){
+		"UpdateAll": func(q *TypedQuery[map[string]any]) (int, error) { return q.UpdateAll(ctx, map[string]any{"lane": "c"}) },
+		"DeleteAll": func(q *TypedQuery[map[string]any]) (int, error) { return q.DeleteAll(ctx) },
+	} {
+		sink.calls = nil
+		if n := mustVal(write(none))(t); n != 0 || len(sink.calls) != 0 {
+			t.Errorf("%s of no row wrote %d and told %+v", name, n, sink.calls)
+		}
+		sink.refuse = errors.New("refused")
+		if n, err := write(all); !errors.Is(err, sink.refuse) || n != 0 {
+			t.Errorf("%s with a sink that refuses = %d (%v)", name, n, err)
+		}
+		mustEq(t, name+" left the rows", rowCount(t, ch.DB.(*sql.DB), "cards", "lane <> 'gone'"), 2)
+		sink.refuse = nil
+		sink.calls = nil
+	}
+	mustEq(t, "UpdateAll", mustVal(all.UpdateAll(ctx, map[string]any{"lane": "c"}))(t), 2)
+	if c := sink.last(t); c.entity != "cards" || c.id != "" || len(c.values) != 0 || !c.inTx {
+		t.Errorf("UpdateAll told %+v", c)
+	}
+	mustEq(t, "DeleteAll", mustVal(all.DeleteAll(ctx))(t), 2)
+	if c := sink.last(t); c.entity != "cards" || c.id != "" || !c.inTx {
+		t.Errorf("DeleteAll told %+v", c)
+	}
+}
+
+func TestDeleteNamesTheEntitiesItTakesAlong(t *testing.T) {
+	belongs := func(name, table string, action entity.OnDeleteAction, target string) *entity.Entity {
+		return entity.Define(name, entity.EntityConfig{Table: table, Fields: []schema.Field{strField("up_id")}, Relations: []entity.Relation{
+			entity.BelongsTo("up", target, "up_id").OnDeleteAction(action),
+		}}.WithTimestamps(false))
+	}
+	reg := versionedStubRegistry{ents: []*entity.Entity{
+		belongs("posts", "posts", entity.OnDeleteCascade, "folders"),
+		belongs("replies", "replies", entity.OnDeleteCascade, "posts"),
+		belongs("votes", "votes", entity.OnDeleteCascade, "replies"),
+		belongs("marks", "marks", entity.OnDeleteSetNull, "replies"),
+		belongs("mark_logs", "mark_logs", entity.OnDeleteCascade, "marks"),
+		belongs("locks", "locks", entity.OnDeleteRestrict, "posts"),
+		belongs("folders", "folders", entity.OnDeleteCascade, "votes"), // closes a cycle
+	}}
+	posts := mustVal(reg.Get("posts"))(t)
+	got := entitiesDeletedWith(reg, posts)
+	slices.Sort(got)
+	mustSliceEq(t, "deleted with posts", got, []string{"folders", "marks", "posts", "replies", "votes"})
+}
+
 func TestNestedWriteDoesNotBorrowPreImage(t *testing.T) {
 	ch, sink, _ := laneCardsHandler(t)
 	ctx := ctxWithUser("alice")
 	a := mustVal(ch.CreateOne(ctx, map[string]any{"lane": "x"}))(t)
 	sink.last(t)
-	ch.stageChange(WithAuditPreImage(ctx, map[string]any{"id": fmt.Sprint(a["id"]), "lane": "outer"}), "entity.updated", map[string]any{"id": "other", "lane": "y"})
+	mustNoErr(t, ch.stageChange(WithAuditPreImage(ctx, map[string]any{"id": fmt.Sprint(a["id"]), "lane": "outer"}), "entity.updated", map[string]any{"id": "other", "lane": "y"}))
 	mustEq(t, "nested lane", sink.last(t).values["lane"], any(nil))
 }
 

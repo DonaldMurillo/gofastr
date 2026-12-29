@@ -15,8 +15,11 @@ type SharedPage struct {
 	Entities, Tags []string
 	// Query lists the query parameters the render sees. Each set of values is a copy of its own.
 	Query []string
-	// MaxAge bounds how long a copy nothing dropped is kept. Zero is [DefaultSharedMaxAge].
+	// MaxAge bounds how long a copy nothing dropped is kept. Zero is [DefaultSharedMaxAge]. One set
+	// here bounds how long a CDN may keep the page too.
 	MaxAge time.Duration
+
+	ownMaxAge bool
 }
 
 // DefaultSharedMaxAge is the [SharedPage] MaxAge of a screen that names none.
@@ -28,7 +31,7 @@ func Shared(p SharedPage) ScreenOption {
 	if p.MaxAge < 0 {
 		panic("app: SharedPage.MaxAge is negative")
 	}
-	if p.MaxAge == 0 {
+	if p.ownMaxAge = p.MaxAge > 0; !p.ownMaxAge {
 		p.MaxAge = DefaultSharedMaxAge
 	}
 	for _, name := range slices.Concat(p.Entities, p.Tags) {
@@ -42,6 +45,14 @@ func Shared(p SharedPage) ScreenOption {
 	slices.Sort(p.Query)
 	p.Query = slices.Compact(p.Query)
 	return func(s *Screen) { s.Shared = &p }
+}
+
+// EdgeMaxAge is how long a CDN that may keep pages for host may keep this one.
+func (p *SharedPage) EdgeMaxAge(host time.Duration) time.Duration {
+	if p.ownMaxAge {
+		return min(host, p.MaxAge)
+	}
+	return host
 }
 
 func (p *SharedPage) Names() []string { return slices.Concat(p.Entities, p.Tags) }

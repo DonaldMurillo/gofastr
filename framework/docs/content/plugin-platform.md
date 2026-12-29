@@ -39,19 +39,28 @@ Describe the client half with `pluginhost.NewClientModule(name, manifest, assets
 
 Build the asset server from the module with `ClientModule.AssetServer(prefix, specs)`. It is `pluginhost.NewAssetServer(module.Assets, prefix, specs).WithCSP(manifest.CSP)`, so the framed script-src keywords in `Manifest.CSP` reach the frame. `Manifest.CSP` accepts only `'wasm-unsafe-eval'`. Use `NewAssetServer` directly only for assets that belong to no module.
 
+A framed document has `connect-src 'none'`, so it cannot fetch anything, a `.wasm` file included. Serve the file unframed and compile it in a worker that the host page starts:
+
 ```go
 mod, err := pluginhost.NewClientModule("diagram", pluginhost.Manifest{
 	Entry: "/plugins/diagram/frame.html",
-	CSP:   []string{"'wasm-unsafe-eval'"},
 }, assetsFS)
 if err != nil {
 	return err
 }
-mod.AssetServer("/plugins/diagram", []pluginhost.AssetSpec{
+assets := mod.AssetServer("/plugins/diagram", []pluginhost.AssetSpec{
 	{Name: "frame.html", Framed: true},
-	{Name: "diagram.wasm", Framed: true},
-}).Register(app.Router())
+	{Name: "diagram.wasm", Framed: false},
+})
+assets.AddBytes("/plugins/diagram/worker.js", "text/javascript", false, workerJS,
+	pluginhost.WithWorkerCSP(pluginhost.WorkerCSP{
+		WASM:           true,
+		ConnectSources: []string{"'self'"}, // to fetch diagram.wasm
+	}))
+assets.Register(app.Router())
 ```
+
+The adapter script starts the worker and passes messages between it and the frame. A frame that has to run WebAssembly itself needs `CSP: []string{"'wasm-unsafe-eval'"}` in its manifest, and gets the bytes in a message from the adapter.
 
 Bytes built at startup go in with `AssetServer.AddBytes(route, contentType, framed, b, opts...)`. Three options apply per asset:
 
@@ -86,6 +95,14 @@ assets.AddBytes(entry, "text/html; charset=utf-8", true, page,
 The adapter script then registers `manifest: {entry: "/plugins/diagram/frame.….html",
 cached: true}`. Without `cached` the broker adds a query that differs every time, so
 an entry with a fixed name is always read fresh.
+
+**Do not use `CachePublicImmutable` on a framed asset when one CDN serves several host
+names from the same cache entry.** The frame's policy names the origin that asked for
+it, so the copy made for one host is blocked on the others. The response says
+`Vary: Host, X-Forwarded-Proto`, but many CDNs ignore `Vary`. Use
+`CachePrivateRevalidate` there, which keeps the frame out of the CDN, or make the host
+name part of the CDN's cache key. Assets that are not framed carry no origin and can
+stay public.
 
 ### Host-page permissions
 

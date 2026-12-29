@@ -89,16 +89,25 @@ func (ds *UIHost) SetFanout(f fanout.Fanout) (stop func(), err error) {
 // page busts between the servers on f.
 func (ds *UIHost) SetFanoutContext(f fanout.Fanout) (stop func(context.Context) error, err error) {
 	stopIslands, err := ds.Islands.SetFanoutContext(f)
-	if err != nil || len(ds.sharedDecls()) == 0 {
-		return stopIslands, err
-	}
-	stopBusts, err := ds.joinPageBusts(f)
 	if err != nil {
+		return nil, err
+	}
+	b := &ds.shared.bus
+	b.mu.Lock()
+	b.fan = f
+	b.mu.Unlock()
+	if err := ds.joinPageBusts(); err != nil {
+		b.leave()
 		_ = stopIslands(context.Background())
 		return nil, err
 	}
 	return func(ctx context.Context) error {
-		stopBusts()
+		b.mu.RLock()
+		last := b.last
+		b.mu.RUnlock()
+		if !last {
+			b.leave()
+		}
 		return stopIslands(ctx)
 	}, nil
 }

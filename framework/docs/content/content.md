@@ -334,7 +334,8 @@ has it.
   request holds at most 1 MiB, so [upload](uploads.md) the file and store its
   address.
 - **Sending the field through [upsert](hooks-and-transactions.md).** Upsert refuses an
-  entity that has a `BeforeUpdate` hook, and `Attach` adds one.
+  entity that has a `BeforeUpdate` hook, and `Attach` adds one. `UpdateAll` works, and
+  checks and converts the value like any other write.
 - **Leaving out `white-space: pre-wrap` around a ProseMirror editor.** The security
   policy blocks the style tag Tiptap adds. Without the rule the browser types
   non-breaking spaces, and they are saved.

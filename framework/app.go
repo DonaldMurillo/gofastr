@@ -2785,6 +2785,9 @@ func (a *App) finalizeRoutes() (hasAPI, hasLLMMD bool, err error) {
 		a.checkLocaleRoutesFn()
 	}
 	a.validateMountables()
+	if err := a.syncSharedEntities(); err != nil {
+		return false, false, err
+	}
 	a.routesFinalized = true
 	a.routesFinalizedHasAPI = hasAPI
 	a.routesFinalizedHasLLMMD = hasLLMMD

@@ -24,6 +24,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
+	"github.com/DonaldMurillo/gofastr/framework/hook"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
@@ -195,6 +196,36 @@ func (b *blog) screens(value string) (form, detail string) {
 		return string(component.RenderComponentCtx(context.Background(), c))
 	}
 	return draw(b.ui.Record("posts", id)), draw(b.ui.List("posts"))
+}
+
+// UpdateAll runs no hook, and still stores a document as every other write does.
+func TestABulkUpdateGoesThroughTheField(t *testing.T) {
+	b := newBlog(t, contentui.Field{Set: article})
+	for _, title := range []string{"one", "two"} {
+		if code, body := b.send("POST", "/posts", map[string]any{"title": title, "mainText": "old"}); code != http.StatusCreated {
+			t.Fatal(code, body)
+		}
+	}
+	ch, err := b.app.CrudHandler("posts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := 0
+	b.app.HookRegistry("posts").RegisterHook(hook.BeforeUpdate, func(context.Context, any) error { ran++; return nil })
+	all := crud.NewTypedQuery[map[string]any](ch)
+	fields := map[string]any{"mainText": "Hello **you**", "side_note": ""}
+	if n, err := all.UpdateAll(context.Background(), fields); err != nil || n != 2 || fields["mainText"] != "Hello **you**" {
+		t.Fatalf("UpdateAll = %d (%v), and the body handed in is %v", n, err, fields)
+	}
+	if got := b.stored("main_text"); got != hello {
+		t.Errorf("stored as %s", got)
+	}
+	if n, err := all.UpdateAll(context.Background(), map[string]any{"main_text": map[string]any{"format": "none", "value": "x"}}); err == nil || n != 0 {
+		t.Errorf("a document the field does not take: %d (%v)", n, err)
+	}
+	if got := b.stored("main_text"); got != hello || ran != 0 {
+		t.Errorf("after the refusal the row holds %s; other hooks ran %d times", got, ran)
+	}
 }
 
 func TestTheFormOpensTheEditor(t *testing.T) {

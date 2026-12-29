@@ -122,9 +122,7 @@ func (f Field) Attach(app App, entity, field string) {
 		body[field] = raw
 		return nil
 	}
-	hooks := app.HookRegistry(entity)
-	hooks.RegisterHook(hook.BeforeCreate, convert)
-	hooks.RegisterHook(hook.BeforeUpdate, convert)
+	app.HookRegistry(entity).RegisterConverter(convert)
 }
 
 // accept is the stored form of a written value, "" for an empty document.

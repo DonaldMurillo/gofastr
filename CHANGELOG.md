@@ -48,13 +48,20 @@ few lines, and link the PR or the docs page for the rest.
 
 - **Shared pages, in memory and at a CDN.** Mark a screen that looks the same to
   everyone with `app.Shared(app.SharedPage{Entities: []string{"posts"}})`. The
-  server renders it once and answers every visitor from memory. A CRUD write drops
-  the pages that show the row before the save is answered. `uihost.WithPageCDN` with
+  server renders it once and answers every visitor from memory. A CRUD write, a bulk
+  write, a generated repository or `App.EraseUserData` drops the pages that show what
+  it changed before the call returns. A write to an entity on such a page fails in a
+  transaction without a commit queue, so use `App.InTx` there. `uihost.WithPageCDN` with
   `cdn.Cloudflare` or `cdn.Fastly` from the new `battery/cdn` lets the CDN keep the
   page too, tagged and purged when it changes. Call `UIHost.BustPages` after a
   write that does not go through CRUD. A shared page is public: its render sees no
   user, and it cannot have a policy. See
   [Shared pages and CDNs](framework/docs/content/shared-pages.md).
+
+- **`HookRegistry.RegisterConverter`** registers a function that turns a written
+  value into what its column stores. It runs before a create and an update, and in
+  `TypedQuery.UpdateAll`, which runs no other hook. See
+  [Converters](framework/docs/content/hooks-and-transactions.md#converters).
 
 ### Changed
 
@@ -69,6 +76,19 @@ few lines, and link the PR or the docs page for the rest.
   path. Individual Go files cannot establish which app was audited.
 
 ### Fixed
+
+- **`TypedQuery.UpdateAll` and `DeleteAll` refresh pages on live data.** Those pages
+  kept the old rows until something else changed.
+
+- **A delete refreshes live pages that show the rows it takes along.** A row the
+  database deleted by `CASCADE`, or unlinked by `SET NULL`, stayed on open pages.
+
+- **A generated repository writes like the entity's own routes.** Its handler came
+  from `NewCrudHandler`, so its writes did not reach live data or the outbox. Run
+  `gofastr generate app` again to get the new repositories.
+
+- **The `Link` header of a page under a locale prefix names the markdown of that
+  locale.** `/es/about` pointed to the markdown of `/about`.
 
 - **The code block's language label and copy button are easier to read.** In
   the default dark palette they sat at APCA Lc 41, below the 60 `audit ui`

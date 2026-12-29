@@ -851,7 +851,6 @@
 22 framework/ui/theme/options_test.go TestComponentOptionsStringParseRoundTrip
 24 framework/ui/theme/options_test.go TestOptionsCatalogueCoversTheFlattenedVocabulary
 19 framework/ui/toast.go AddToast
-16 framework/uihost/agentready.go (*UIHost).writeAgentLinkHeaders
 32 framework/uihost/agentready.go readAcceptPreferences
 32 framework/uihost/agentready.go renderLLMsTxt
 26 framework/uihost/asset_revision_linux_test.go TestAssetURLRewriteKeepingModTime
