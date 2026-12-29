@@ -31,8 +31,10 @@ err := cache.GetOrSet(context.Background(), c, "product:42", 0, &name,
 ### Add framework lifecycle management
 
 Existing `battery/cache` imports keep working. To adopt a framework app,
-pass the standalone cache to its lifecycle adapter during setup. The app
-closes the memory cache on shutdown, so you can remove the deferred close.
+pass the standalone cache to its lifecycle adapter during setup. Keep
+`defer c.Close()` in the function that owns the cache for the app's lifetime.
+Startup can fail before the battery's shutdown hook runs. On normal shutdown
+the battery closes the cache, and calling `MemoryCache.Close` again is safe.
 
 <!-- gofastr:compile
 import "github.com/DonaldMurillo/gofastr/framework"
@@ -69,7 +71,7 @@ type Cache interface {
 
 ## Backends
 
-- **`MemoryCache`:** goroutine-safe in-process LRU cache. Always set `WithTTL` and/or `WithMaxEntries` (building one with neither logs a WARN because unbounded keys leak memory) and close it via `defer c.Close()` or `cachebattery.NewBattery(c)`.
+- **`MemoryCache`:** goroutine-safe in-process LRU cache. Always set `WithTTL` and/or `WithMaxEntries` (building one with neither logs a WARN because unbounded keys leak memory) and keep `defer c.Close()` in the host.
   When inserting a new key at the `WithMaxEntries` cap, it first removes expired entries. If the cache is still full, it evicts the least recently used live entry.
   A bounded cache keeps TTL entries in a min-heap, so it can check for expired entries without scanning the cache.
 - **`RedisCache`:** wraps any 5-method `cache.RedisClient` (`Get`, `Set`, `Del`, `Exists`, `FlushDB`). Map driver miss errors to `redis: nil` or `cache.ErrCacheMiss` (other errors surface as backend failures). Implement optional `cache.KeyScanner` (`Keys(ctx, pattern)`) when calling `Clear` on a prefixed Redis cache so `Clear` never flushes unrelated keys.
@@ -114,7 +116,7 @@ once after this change.
 
 ## Common mistakes
 
-- **Forgetting `Close()` on `MemoryCache`:** leaks the cleanup goroutine. Use `defer c.Close()` in the host or register `cachebattery.NewBattery(c)` with the app.
+- **Forgetting `Close()` on `MemoryCache`:** leaks the cleanup goroutine. Keep `defer c.Close()` in the host even when registering `cachebattery.NewBattery(c)`.
 - **Caching untrusted keys without `WithMaxEntries`:** enables unbounded memory growth (OOM/DoS).
 - **Expecting `CacheMiddleware` to cache logged-in pages:** authenticated requests (`Cookie`, `Authorization`, `X-API-Key`, `X-Gofastr-Embed`) always bypass the shared cache by design.
 - **Hand-rolling check-then-load under concurrency:** use `cache.GetOrSet` to prevent thundering herds.

@@ -20,7 +20,7 @@ type (
 
 var ErrCacheMiss = standalone.ErrCacheMiss
 
-// NewMemoryCache creates an in-process cache. Close it or register it with NewBattery.
+// NewMemoryCache creates an in-process cache. Defer Close even with NewBattery.
 func NewMemoryCache(opts ...Option) *MemoryCache { return standalone.NewMemoryCache(opts...) }
 
 // NewRedisCache creates a Redis-backed cache.
