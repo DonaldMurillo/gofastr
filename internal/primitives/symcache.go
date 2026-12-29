@@ -97,7 +97,7 @@ type dirtyStatusEntry struct {
 }
 
 func gitSymCacheDirty(root, prefix string) ([]dirtyStatusEntry, bool) {
-	out, err := exec.Command("git", "-C", root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--", ".").Output()
+	out, err := exec.Command("git", "-C", root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=traditional", "--no-renames", "--", ".").Output()
 	if err != nil {
 		return nil, false
 	}
@@ -107,15 +107,8 @@ func gitSymCacheDirty(root, prefix string) ([]dirtyStatusEntry, bool) {
 			continue
 		}
 		xy, rawPath := rec[:2], rec[3:]
-		rel := rawPath
-		if prefix != "" {
-			var found bool
-			if rel, found = strings.CutPrefix(rawPath, prefix); !found {
-				continue
-			}
-		}
-		rel = path.Clean(filepath.ToSlash(rel))
-		if rel == ".gofastr" || strings.HasPrefix(rel, ".gofastr/") {
+		rel, ok := normalizeStatusRel(rawPath, prefix)
+		if !ok {
 			continue
 		}
 		entries = append(entries, dirtyStatusEntry{xy: xy, rel: rel})
@@ -129,6 +122,36 @@ func gitSymCacheDirty(root, prefix string) ([]dirtyStatusEntry, bool) {
 	return entries, true
 }
 
+func normalizeStatusRel(rawPath, prefix string) (string, bool) {
+	isDir := strings.HasSuffix(rawPath, "/")
+	rel := rawPath
+	if prefix != "" {
+		var found bool
+		if rel, found = strings.CutPrefix(rawPath, prefix); !found {
+			return "", false
+		}
+	}
+	rel = path.Clean(filepath.ToSlash(rel))
+	if hasSkippedDirSegment(rel, isDir) {
+		return "", false
+	}
+	return rel, true
+}
+
+func hasSkippedDirSegment(rel string, isDir bool) bool {
+	if rel == "." {
+		return false
+	}
+	check := rel
+	if !isDir {
+		check = path.Dir(rel)
+		if check == "." {
+			return false
+		}
+	}
+	return slices.ContainsFunc(strings.Split(check, "/"), skipProseDir)
+}
+
 func hashDirtyEntry(w io.Writer, dir *os.Root, entry dirtyStatusEntry) bool {
 	info, err := dir.Lstat(entry.rel)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -138,8 +161,36 @@ func hashDirtyEntry(w io.Writer, dir *os.Root, entry dirtyStatusEntry) bool {
 	if err != nil {
 		return false
 	}
+	if info.IsDir() {
+		if hasSkippedDirSegment(entry.rel, true) {
+			return true
+		}
+		return hashDirtyDir(w, dir.FS(), entry.xy, entry.rel)
+	}
 	fmt.Fprintf(w, "%s %s %d %d %o\n", entry.xy, entry.rel, info.Size(), info.ModTime().UnixNano(), info.Mode())
 	return true
+}
+
+func hashDirtyDir(w io.Writer, fsys fs.FS, xy, rootRel string) bool {
+	err := fs.WalkDir(fsys, rootRel, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if p != "." && skipProseDir(d.Name()) {
+				return fs.SkipDir
+			}
+			fmt.Fprintf(w, "%s dir %s\n", xy, p)
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "%s %s %d %d %o\n", xy, p, info.Size(), info.ModTime().UnixNano(), info.Mode())
+		return nil
+	})
+	return err == nil
 }
 
 func langFingerprint(langs []LanguageAdapter) string {

@@ -36,6 +36,35 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **The code block's language label and copy button are easier to read.** In
+  the default dark palette they sat at APCA Lc 41, below the 60 `audit ui`
+  asks for; they now reach 62.
+
+- **`ui.TabNav` opens on its current tab.** A strip wider than the phone
+  started at its first tab, with the current one cut off or out of view. A
+  browser without `scroll-initial-target` still starts at the first.
+
+- **`gofastr audit ui --as` signs in to an app that mounts `auth.CSRF`.**
+  The app refused the audit's `dev_session` call with a 403.
+
+- **`gofastr audit ui` reads tinted backgrounds and hidden headings.** A
+  `color-mix()` or `oklab()` color counted as opaque, so readable text was
+  reported at zero contrast. A heading kept for screen readers and a trail
+  with `CompactMobile` on a phone were reported as clipped text. A submit button drawn
+  as secondary no longer counts as a competing primary button.
+
+- **`gofastr audit ui --a11y --schemes light,dark` audits each page in its own
+  scheme.** The accessibility scan saved its scheme in the browser, and the
+  next page opened in it.
+
+- **`gofastr audit code` accepts a name quoted by `query.QuoteFolded`.** SQL
+  joined from string literals and quoted identifiers is no longer reported
+  as `code.s1.raw_sql_interpolation`.
+
+- **`GOFASTR1102` sees a scope checked with `auth.HasScope`.** The coverage
+  recorder now notes it, so a test that exercises the check clears the
+  warning. Run `gofastr test` again.
+
 - **`GOFASTR2008` reports a session cookie with a camel-case name again.**
   `userSession`, `appSession` and `JWTToken` are read as words, like
   `user_session`. Since v0.104.0 only names split at `_`, `-` or `.` were.

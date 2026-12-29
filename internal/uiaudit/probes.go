@@ -405,6 +405,10 @@ func (s *ProbeSession) probeA11yViolations(ctx context.Context, scheme string) (
 	if err := chromedp.Do(ctx, axetest.Prepare(scheme)); err != nil {
 		return nil, fmt.Errorf("prepare a11y scan: %w", err)
 	}
+	// Prepare saves the scheme as the visitor's choice, which every later page would open in.
+	if _, err := evalString(ctx, `(() => { try { localStorage.removeItem('gofastr.colorScheme'); } catch (_) {} return ''; })()`, false); err != nil {
+		return nil, fmt.Errorf("reset color scheme: %w", err)
+	}
 	viols, err := axetest.Scan(ctx, scheme, nil)
 	if err != nil {
 		return nil, fmt.Errorf("a11y scan: %w", err)
@@ -1163,13 +1167,17 @@ var jsCollectLayoutSnapshot = `(() => {
     }
   }
 
+  // The trail shortens on purpose only where its own CSS does, below 48rem.
+  const compactTrail = innerWidth < 768;
   let textClipCount = 0;
   let firstTextClipIdx = -1;
   for (const el of document.querySelectorAll('main h1, main h2, .fui-breadcrumbs a, .fui-breadcrumbs span, .fui-detail-list dd')) {
     if (el.closest('.is-truncate, .fui-json-viewer--ellipsis, code, pre, [aria-hidden="true"]')) continue;
+    if (compactTrail && el.closest('.fui-breadcrumbs--compact-mobile')) continue;
     const r = el.getBoundingClientRect();
     const cs = getComputedStyle(el);
     if (!isVisible(el, r, cs) || el.clientWidth <= 0) continue;
+    if (r.width <= 1 && r.height <= 1) continue; // for screen readers only
     const clippedStyle = cs.overflowX === 'hidden' || cs.overflowX === 'clip' || cs.textOverflow === 'ellipsis';
     if (clippedStyle && el.scrollWidth > el.clientWidth + 6) {
       textClipCount++;

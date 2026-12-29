@@ -639,36 +639,50 @@ func TestLoadOrBuildSymbolIndexCacheHitAndInvalidation(t *testing.T) {
 	}
 	defer c.Close()
 
-	idx1 := c.LoadOrBuildSymbolIndex()
-	if !slices.Contains(idx1.Symbols["Alpha"], "pkg/a/a.go") {
-		t.Fatalf("cold index missed Alpha: %+v", idx1.Symbols)
-	}
 	cachePath := filepath.Join(root, filepath.FromSlash(symIndexCacheFile))
-	st1, err := os.Stat(cachePath)
-	if err != nil {
-		t.Fatalf("expected cache file %s: %v", cachePath, err)
+	assertSymbol := func(label, sym, wantFile string) {
+		t.Helper()
+		idx := c.LoadOrBuildSymbolIndex()
+		if !slices.Contains(idx.Symbols[sym], wantFile) {
+			t.Fatalf("%s: missing %s in %s: %+v", label, sym, wantFile, idx.Symbols)
+		}
+	}
+	cacheModTime := func() int64 {
+		t.Helper()
+		st, statErr := os.Stat(cachePath)
+		if statErr != nil {
+			t.Fatalf("expected cache file %s: %v", cachePath, statErr)
+		}
+		return st.ModTime().UnixNano()
 	}
 
-	idx2 := c.LoadOrBuildSymbolIndex()
-	if !slices.Contains(idx2.Symbols["Alpha"], "pkg/a/a.go") {
-		t.Fatalf("warm cache hit missed Alpha: %+v", idx2.Symbols)
-	}
-	st2, err := os.Stat(cachePath)
-	if err != nil || !st2.ModTime().Equal(st1.ModTime()) {
-		t.Fatalf("warm cache should not rewrite cache file: st1=%v st2=%v err=%v", st1.ModTime(), st2.ModTime(), err)
+	assertSymbol("cold index", "Alpha", "pkg/a/a.go")
+	mt1 := cacheModTime()
+	assertSymbol("warm hit", "Alpha", "pkg/a/a.go")
+	if mt2 := cacheModTime(); mt2 != mt1 {
+		t.Fatalf("warm cache should not rewrite cache file: mt1=%d mt2=%d", mt1, mt2)
 	}
 
 	write(t, root, "pkg/a/a.go", "package a\nfunc Alpha() {}\nfunc Beta() {}\n")
-	idx3 := c.LoadOrBuildSymbolIndex()
-	if !slices.Contains(idx3.Symbols["Beta"], "pkg/a/a.go") {
-		t.Fatalf("dirty file change did not invalidate cache: %+v", idx3.Symbols)
-	}
+	assertSymbol("dirty file invalidation", "Beta", "pkg/a/a.go")
 
 	if err := os.WriteFile(cachePath, []byte("not-valid-gob"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	idx4 := c.LoadOrBuildSymbolIndex()
-	if !slices.Contains(idx4.Symbols["Beta"], "pkg/a/a.go") {
-		t.Fatalf("corrupt cache did not rebuild cleanly: %+v", idx4.Symbols)
+	assertSymbol("corrupt cache rebuild", "Beta", "pkg/a/a.go")
+
+	write(t, root, ".gitignore", "gen/\n.gofastr/\n")
+	_ = c.LoadOrBuildSymbolIndex()
+	write(t, root, "gen/gen.go", "package gen\nfunc GenAlpha() {}\n")
+	assertSymbol("gitignored dir creation", "GenAlpha", "gen/gen.go")
+
+	mt5 := cacheModTime()
+	write(t, root, ".gofastr/scratch.txt", "ignored-by-walk\n")
+	assertSymbol("warm hit after .gofastr edit", "GenAlpha", "gen/gen.go")
+	if mt6 := cacheModTime(); mt6 != mt5 {
+		t.Fatalf("skipped .gofastr/ edit should not rewrite cache: mt5=%d mt6=%d", mt5, mt6)
 	}
+
+	write(t, root, "gen/gen.go", "package gen\nfunc GenAlpha() {}\nfunc GenBeta() {}\n")
+	assertSymbol("gitignored file edit", "GenBeta", "gen/gen.go")
 }
