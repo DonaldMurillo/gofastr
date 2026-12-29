@@ -1,6 +1,7 @@
 package primitives
 
 import (
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -781,5 +782,88 @@ func TestSymCacheHandlesGitEnvEmptyDirsSymlinksAndCustomAdapters(t *testing.T) {
 	write(t, root, "pkg/a/a.go", "package a\nfunc SkipDelta() {}\n")
 	if idx := c.LoadOrBuildSymbolIndex(); !slices.Contains(idx.Symbols["SkipDelta"], "pkg/a/a.go") {
 		t.Fatalf("skip-worktree edit did not invalidate cache: %+v", idx.Symbols)
+	}
+}
+
+type hookOpenFS struct {
+	fs.FS
+	onOpen func(name string) error
+}
+
+func (h hookOpenFS) Open(name string) (fs.File, error) {
+	if h.onOpen != nil {
+		if err := h.onOpen(name); err != nil {
+			return nil, err
+		}
+	}
+	return h.FS.Open(name)
+}
+
+func initSymCacheGitRepo(t *testing.T, root string) {
+	t.Helper()
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"config", "user.name", "Test"},
+		{"config", "user.email", "test@example.com"},
+		{"add", "."},
+		{"commit", "-q", "-m", "init"},
+	} {
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		cmd.Env = cleanGitEnv(os.Environ())
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+}
+
+func TestSymCacheSkipsIncompleteOrMutatedBuild(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "go.mod", "module example.test/symguard\n\ngo 1.24\n")
+	write(t, root, "pkg/a/a.go", "package a\nfunc Alpha() {}\n")
+	write(t, root, "primitives/a/primitive.yml", "primitive: a\nsummary: A.\ncode: [pkg/a/]\n")
+	initSymCacheGitRepo(t, root)
+
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("Load: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+
+	baseFS := c.fsys
+	cachePath := filepath.Join(root, filepath.FromSlash(symIndexCacheFile))
+
+	failedOnce := false
+	c.fsys = hookOpenFS{FS: baseFS, onOpen: func(name string) error {
+		if name == "pkg/a/a.go" && !failedOnce {
+			failedOnce = true
+			return fs.ErrPermission
+		}
+		return nil
+	}}
+	if idx := c.LoadOrBuildSymbolIndex(); slices.Contains(idx.Symbols["Alpha"], "pkg/a/a.go") {
+		t.Fatalf("expected injected read failure to omit Alpha")
+	}
+	if _, err := os.Stat(cachePath); !os.IsNotExist(err) {
+		t.Fatalf("incomplete build should not publish cache file: err=%v", err)
+	}
+	if idx := c.LoadOrBuildSymbolIndex(); !slices.Contains(idx.Symbols["Alpha"], "pkg/a/a.go") {
+		t.Fatalf("recovered build should find Alpha: %+v", idx.Symbols)
+	}
+
+	_ = os.Remove(cachePath)
+	mutatedOnce := false
+	c.fsys = hookOpenFS{FS: baseFS, onOpen: func(name string) error {
+		if name == "pkg/a/a.go" && !mutatedOnce {
+			mutatedOnce = true
+			write(t, root, "pkg/a/b.go", "package a\nfunc MidBuild() {}\n")
+		}
+		return nil
+	}}
+	_ = c.LoadOrBuildSymbolIndex()
+	if _, err := os.Stat(cachePath); !os.IsNotExist(err) {
+		t.Fatalf("mid-build workspace mutation should not publish stale cache file: err=%v", err)
+	}
+	if idx := c.LoadOrBuildSymbolIndex(); !slices.Contains(idx.Symbols["MidBuild"], "pkg/a/b.go") {
+		t.Fatalf("subsequent build should index MidBuild: %+v", idx.Symbols)
 	}
 }

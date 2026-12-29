@@ -130,7 +130,7 @@ type dirtyStatusEntry struct {
 }
 
 func gitSymCacheDirty(root, prefix string) ([]dirtyStatusEntry, bool) {
-	out, err := gitSymCmd(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=traditional", "--no-renames", "--", ".").Output()
+	out, err := gitSymCmd(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=traditional", "--ignore-submodules=none", "--no-renames", "--", ".").Output()
 	if err != nil {
 		return nil, false
 	}

@@ -128,9 +128,20 @@ func waitForPid(file string) int {
 
 func gone(pid int) bool {
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+		if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) || isZombie(pid) {
 			return true
 		}
+	}
+	return false
+}
+
+func isZombie(pid int) bool {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return false
+	}
+	if _, after, ok := strings.Cut(string(data), ") "); ok && strings.HasPrefix(after, "Z") {
+		return true
 	}
 	return false
 }
