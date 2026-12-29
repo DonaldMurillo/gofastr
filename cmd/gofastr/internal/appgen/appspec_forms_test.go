@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -402,6 +403,18 @@ func TestNodeTextIsAPhrase(t *testing.T) {
 	files := nodeScreenFiles(t)
 	assertFileContains(t, files, "screen_home.go", `"Read the child copy")`)
 	assertFileNotContains(t, files, "screen_home.go", `"text": "Read the child copy"`)
+	worded := appspec.AppSpec{
+		App: appspec.AppSpecApp{Name: "Nodes", Module: "example.com/nodes"},
+		Screens: []appspec.AppSpecScreen{{Name: "home", Route: "/", Title: "Home", Body: []appspec.AppSpecBlock{{Type: "img", Text: "One", Props: map[string]any{
+			"label": "Two", "title": "Three", "alt": "Four", "placeholder": "Five", "aria-label": "Six",
+		}}}}},
+	}
+	first := mustRenderAppSpecFiles(t, worded)
+	for range 20 {
+		if again := mustRenderAppSpecFiles(t, worded); !reflect.DeepEqual(first, again) {
+			t.Fatal("one spec rendered two different apps: a node's phrases are numbered in map order")
+		}
+	}
 }
 
 var formEntities = []framework.EntityDeclaration{

@@ -385,13 +385,15 @@ func handMadeReferrerGuard(parent string, declared []string) SchemaChange {
 			" AND upper(f.on_delete) IN ('CASCADE', 'SET NULL', 'SET DEFAULT') AND lower(m.name) NOT IN ("+strings.Join(known, ", ")+")")
 }
 
+const rebuildGuardTable = "gofastr_rebuild_guard"
+
 func guardChange(summary, why, count string) SchemaChange {
 	return SchemaChange{
 		Summary: summary,
 		SQL: joinStatements([]string{
-			fmt.Sprintf("CREATE TEMP TABLE gofastr_rebuild_guard (n INTEGER CONSTRAINT %q CHECK (n = 0))", why),
-			"INSERT INTO gofastr_rebuild_guard " + count,
-			"DROP TABLE gofastr_rebuild_guard",
+			fmt.Sprintf("CREATE TEMP TABLE %s (n INTEGER CONSTRAINT %q CHECK (n = 0))", rebuildGuardTable, why),
+			"INSERT INTO " + rebuildGuardTable + " " + count,
+			"DROP TABLE " + rebuildGuardTable,
 		}),
 		irreversible: true,
 	}

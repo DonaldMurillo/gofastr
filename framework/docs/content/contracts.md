@@ -77,7 +77,7 @@ For `GOFASTR1905`, you can install `tenant.ResolveMiddleware` or `tenant.TenantM
 
 A sensitive path segment such as `admin`, `users` or `billing` is reported unless `docs`, `health`, `metrics`, `public`, `register` or `signup` comes before it: `/docs/admin` is quiet, `/admin/docs` is not. `login`, `signin` and `logout` make a path quiet wherever they stand, because `/admin/login` has to be open.
 
-`GOFASTR2008` reads a cookie's name as words split at `_`, `-` and `.`, and reports it when one word names a session or token, such as `session`, `sid`, `auth` or `sessionid`. `app_session` is reported; `sidebar_collapsed` and `author_filter` are not.
+`GOFASTR2008` reads a cookie's name as words split at `_`, `-`, `.` and where a camel-case name starts a word, and reports it when one word names a session or token, such as `session`, `sid`, `auth` or `sessionid`. `app_session` and `userSession` are reported; `sidebar_collapsed` and `author_filter` are not.
 
 `gofastr build` applies the configured threshold and baseline. It blocks unresolved deferrals even with `--no-contracts`.
 

@@ -197,6 +197,7 @@ func TestDestructiveDropsReadsRebuildNote(t *testing.T) {
 	file := "-- +migrate Up\n" +
 		"-- DROP COLUMN posts.slug by table rebuild: SQLite cannot drop it in place\n" +
 		"-- DROP COLUMN archive.posts.\"order\" by table rebuild: SQLite cannot drop it in place\n" +
+		"CREATE TEMP TABLE gofastr_rebuild_guard (n INTEGER);\nDROP TABLE gofastr_rebuild_guard;\n" +
 		"CREATE TABLE posts__rebuild (id TEXT);\nDROP TABLE posts;\n" +
 		"ALTER TABLE posts ADD COLUMN note TEXT DEFAULT '\n-- DROP COLUMN posts.fake by table rebuild\n';\n" +
 		"-- +migrate Down\n-- DROP COLUMN posts.down by table rebuild\n"

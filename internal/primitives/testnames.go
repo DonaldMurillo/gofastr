@@ -24,28 +24,84 @@ func namesTest(names []string, ref string) bool {
 
 // TestNames lists the test_ functions of a Python test file, with their
 // class. It leaves out one that a skip decorator switches off, on the
-// function or on its class.
+// function or on its class, and a method of a class no runner collects.
 func (a pyAdapter) TestNames(rel string, src []byte) []string {
 	if !a.IsTestFile(rel) {
 		return nil
 	}
 	lines := splitLines(scanPythonText(src, true))
-	skipped := map[string]bool{}
+	spans := a.FuncSpans(rel, src)
+	bases := pyClassBases(lines, spans)
+	off := map[string]bool{}
 	var out []string
-	for _, span := range a.FuncSpans(rel, src) {
+	for _, span := range spans {
 		class, name, inClass := strings.Cut(span.Name, ".")
 		if !inClass {
 			name = class
 		}
-		if pySkipDecorated(lines, span.Start) {
-			skipped[span.Name] = true
+		if _, isClass := bases[span.Name]; pySkipDecorated(lines, span.Start) || isClass && !pyCollected(span.Name, bases) {
+			off[span.Name] = true
 			continue
 		}
-		if strings.HasPrefix(name, "test_") && !(inClass && skipped[class]) {
+		if strings.HasPrefix(name, "test_") && !(inClass && off[class]) {
 			out = append(out, strings.ReplaceAll(span.Name, ".", "::"))
 		}
 	}
 	return out
+}
+
+// pyClassBases gives, for each class among spans, the bases its header
+// names: the text between its brackets, split at the commas, without the
+// keyword arguments.
+func pyClassBases(lines []string, spans []FuncSpan) map[string][]string {
+	out := map[string][]string{}
+	for _, span := range spans {
+		if span.Start < 1 || span.Start > len(lines) || !rePyClass.MatchString(lines[span.Start-1]) {
+			continue
+		}
+		_, args, _ := strings.Cut(pyClassHeader(lines[span.Start-1:min(span.End, len(lines))]), "(")
+		if end := strings.LastIndex(args, ")"); end >= 0 {
+			args = args[:end]
+		}
+		out[span.Name] = slices.DeleteFunc(strings.Split(args, ","), func(base string) bool {
+			return strings.TrimSpace(base) == "" || strings.Contains(base, "=")
+		})
+	}
+	return out
+}
+
+// pyClassHeader joins a class's lines up to the colon that ends its header.
+func pyClassHeader(body []string) string {
+	var header strings.Builder
+	for _, line := range body {
+		header.WriteString(line)
+		if strings.HasSuffix(strings.TrimSpace(line), ":") {
+			break
+		}
+	}
+	return header.String()
+}
+
+// pyCollected reports whether a runner collects the class: pytest one named
+// Test..., and both pytest and unittest one that descends from TestCase.
+func pyCollected(class string, bases map[string][]string) bool {
+	return strings.HasPrefix(class, "Test") || pyMayBeTestCase(class, bases, map[string]bool{})
+}
+
+// pyMayBeTestCase follows the bases declared in the file. A base from
+// another module may descend from TestCase, so it counts.
+func pyMayBeTestCase(class string, bases map[string][]string, seen map[string]bool) bool {
+	own, inFile := bases[class]
+	if !inFile {
+		return class != "object"
+	}
+	if seen[class] {
+		return false
+	}
+	seen[class] = true
+	return slices.ContainsFunc(own, func(base string) bool {
+		return strings.Contains(base, "TestCase") || pyMayBeTestCase(strings.TrimSpace(base), bases, seen)
+	})
 }
 
 var rePySkip = regexp.MustCompile(`^@(?:pytest\.mark\.|unittest\.)?skip\s*(?:\(|$)`)
@@ -77,7 +133,7 @@ func pySkipDecorated(lines []string, start int) bool {
 var (
 	jsTestCallers  = []string{"it", "test", "describe", "suite", "fit", "fdescribe", "xit", "xtest", "xdescribe"}
 	jsTestGroups   = []string{"describe", "suite", "fdescribe", "xdescribe"}
-	jsTestSkips    = []string{"skip", "todo"}
+	jsTestSkips    = []string{"skip", "todo", "fixme"}
 	jsTestArgument = []string{"each", "for", "skipIf", "runIf"}
 )
 
@@ -88,9 +144,9 @@ type jsTestCall struct {
 }
 
 // TestNames lists the titles a JavaScript or TypeScript test file passes to
-// it, test, describe and suite. It leaves out a call spelled skip, todo or
-// with a leading x, every test inside such a group, and a title that is not
-// one plain string.
+// it, test, describe and suite. It leaves out a call spelled skip, todo,
+// fixme or with a leading x, every test inside such a group, and a title
+// that is not one plain string.
 func (jsAdapter) TestNames(_ string, src []byte) []string {
 	calls := jsTestCalls(blankCStyleComments(src, jsCommentOpts), blankCStyleStructure(src, jsCommentOpts))
 	off := make([]bool, len(calls))

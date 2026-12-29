@@ -2,6 +2,8 @@ package appgen
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -371,8 +373,8 @@ func buildAppSpecNodeProps(bp appspec.AppSpec, block appspec.AppSpecBlock) map[s
 	}
 	applyNodeActionProps(props, block.Actions)
 	if bp.PhraseCollector() != nil {
-		for k, v := range props {
-			if s, ok := v.(string); ok && s != "" && appSpecNodeTextProps[k] {
+		for _, k := range slices.Sorted(maps.Keys(props)) {
+			if s, ok := props[k].(string); ok && s != "" && appSpecNodeTextProps[k] {
 				props[k] = goExpr(appSpecTx(bp, s))
 			}
 		}

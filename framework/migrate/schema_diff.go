@@ -34,6 +34,7 @@ type SchemaChange struct {
 	sqliteRebuildOf string
 	rebuiltTable    string
 	clearedUniques  []string // the columns whose unique-alone index a rebuild is there to drop
+	renamedFrom     map[string]string
 	deferredFKs     []SchemaChange
 	pgRetypes       []string
 	irreversible    bool
@@ -808,7 +809,7 @@ func (d *entityDiff) rebuildSQLite() error {
 		return err
 	}
 	rebuild.SQL = d.rebuildDropNotes + rebuild.SQL
-	rebuild.clearedUniques = d.uniqueCleared
+	rebuild.clearedUniques, rebuild.renamedFrom = d.uniqueCleared, d.renameOldByNew
 	d.changes = append(d.changes, rebuild)
 	return nil
 }
@@ -1046,13 +1047,23 @@ type handIndex struct {
 }
 
 // frameworkNamed reports an index under the name the migrator gives a
-// declared index or unique field on those columns.
-func (x handIndex) frameworkNamed(table string) bool {
+// declared index or unique field on those columns, or gave it under the
+// names renamedFrom holds for them.
+func (x handIndex) frameworkNamed(table string, renamedFrom map[string]string) bool {
 	if slices.Contains(x.cols, "") {
 		return false
 	}
-	return strings.EqualFold(x.name, defaultIndexName(table, x.cols)) ||
-		(len(x.cols) == 1 && strings.EqualFold(x.name, entity.UniqueKeyName(table, x.cols[0])))
+	was := make([]string, len(x.cols))
+	for i, col := range x.cols {
+		was[i] = cmp.Or(renamedFrom[strings.ToLower(col)], col)
+	}
+	for _, cols := range [][]string{x.cols, was} {
+		if strings.EqualFold(x.name, defaultIndexName(table, cols)) ||
+			(len(cols) == 1 && strings.EqualFold(x.name, entity.UniqueKeyName(table, cols[0]))) {
+			return true
+		}
+	}
+	return false
 }
 
 // sqliteTableIndexes reads the indexes a CREATE INDEX made on table. The ones
@@ -1164,7 +1175,7 @@ func (x handIndex) comesBack(c SchemaChange, cols []string) bool {
 	if x.unique && len(x.cols) == 1 && keyHas(c.clearedUniques, x.cols[0]) {
 		return false
 	}
-	if x.frameworkNamed(c.rebuiltTable) {
+	if x.frameworkNamed(c.rebuiltTable, c.renamedFrom) {
 		return false // the app declared it once and no longer does
 	}
 	return !slices.ContainsFunc(x.cols, func(col string) bool { return col != "" && !slices.Contains(cols, strings.ToLower(col)) })

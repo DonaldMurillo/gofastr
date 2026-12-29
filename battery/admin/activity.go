@@ -1,7 +1,6 @@
 package admin
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"strings"
@@ -34,7 +33,10 @@ func (b *Battery) actorNames(ctx context.Context, rows []auditRow) map[string]ac
 }
 
 func (b *Battery) actorName(ctx context.Context, id string) string {
-	return cmp.Or(b.accountEmail(ctx, id), b.cfg.UI.ActorName(ctx, id))
+	if email := b.accountEmail(ctx, id); email != "" {
+		return email
+	}
+	return b.cfg.UI.ActorName(ctx, id)
 }
 
 func (b *Battery) accountEmail(ctx context.Context, id string) string {

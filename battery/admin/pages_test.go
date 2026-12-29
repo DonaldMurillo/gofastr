@@ -251,7 +251,7 @@ func TestLinksMustBeSameOrigin(t *testing.T) {
 			t.Errorf("accepted link %q", href)
 		}
 	}
-	mustContain(t, get(setup(t, nil, Config{Links: []Link{{Label: testPhrase("Docs"), Href: "/docs", Group: "help"}}}, nil).as(theAdmin), "/admin").Body.String(), `href="/docs"`)
+	mustContain(t, get(setup(t, nil, Config{Links: []Link{{"help", testPhrase("Docs"), "/docs", ""}}}, nil).as(theAdmin), "/admin").Body.String(), `href="/docs"`)
 }
 
 func TestPagePartIsServedAloneBehindTheSameGates(t *testing.T) {
