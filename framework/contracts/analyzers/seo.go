@@ -127,6 +127,9 @@ func runSEO(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 	if err := json.Unmarshal(data, &audit); err != nil {
 		return nil, fmt.Errorf("read %s: %w", contracts.SEOFile, err)
 	}
+	if audit.Incomplete {
+		return missingSEO(p, "the last browser audit did not finish")
+	}
 	if audit.Version == 1 {
 		return missingSEO(p, "browser audit predates Core Web Vitals checks")
 	}

@@ -165,8 +165,11 @@ func TestEraseCoverWiderColumns(t *testing.T) {
 		"\tdb.Exec(\"CREATE TABLE IF NOT EXISTS c (id TEXT PRIMARY KEY, data BLOB)\")\n"+
 		"\tdb.Exec(\"CREATE TABLE IF NOT EXISTS d (id TEXT PRIMARY KEY, content TEXT)\")\n"+
 		"\tdb.Exec(`CREATE TABLE IF NOT EXISTS e (id TEXT PRIMARY KEY, -- the key, as issued\n owner_id TEXT)`)\n"+
-		"\tdb.Exec(`CREATE TABLE IF NOT EXISTS f (id TEXT PRIMARY KEY, /* the key */ owner_id TEXT)`)\n}\n")
-	assertCount(t, ds, contracts.RuleEraseCover, 6)
+		"\tdb.Exec(`CREATE TABLE IF NOT EXISTS f (id TEXT PRIMARY KEY, /* the key */ owner_id TEXT)`)\n"+
+		"\tdb.Exec(`CREATE TABLE IF NOT EXISTS g (id TEXT PRIMARY KEY, \"note--1\" TEXT, owner_id TEXT)`)\n"+
+		"\tdb.Exec(`CREATE TABLE IF NOT EXISTS h (id TEXT PRIMARY KEY, \"user's\" TEXT, owner_id TEXT)`)\n"+
+		"\tdb.Exec(`CREATE TABLE IF NOT EXISTS i (id TEXT PRIMARY KEY, \"a\"\"b,--c\" TEXT, owner_id TEXT)`)\n}\n")
+	assertCount(t, ds, contracts.RuleEraseCover, 9)
 }
 
 func TestAlterAddColumnIsSeen(t *testing.T) {

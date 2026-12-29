@@ -27,6 +27,7 @@ type SEOAudit struct {
 	Source     string    `json:"source"`
 	Pages      []SEOPage `json:"pages"`
 	Unexpanded int       `json:"unexpanded,omitempty"`
+	Incomplete bool      `json:"incomplete,omitempty"`
 }
 
 // SEOPage stores only the checked path and results, never response bodies,

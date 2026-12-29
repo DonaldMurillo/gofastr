@@ -1,16 +1,19 @@
 package seoaudit
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
+	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
 )
 
 func TestBrowserSEO(t *testing.T) {
@@ -108,6 +111,24 @@ func TestTechnicalSEO(t *testing.T) {
 			t.Errorf("accepted %q", invalid)
 		}
 	}
+	checkRobotsSitemapLines(t, s, &body)
+}
+
+func checkRobotsSitemapLines(t *testing.T, s *site, body *string) {
+	t.Helper()
+	for sitemaps, want := range map[string]bool{
+		"Sitemap: https://example.org/sitemap.xml\nSitemap: https://example.org/news.xml": true,
+		"Sitemap: https://cdn.example.net/maps/index.xml?site=1":                          true,
+		"Sitemap: http://localhost:8080/sitemap.xml":                                      false,
+		"Sitemap: https://example.org/sitemap.xml?stale=1":                                false,
+		"Sitemap: https://user:pass@example.org/news.xml":                                 false,
+		"Sitemap: /news.xml": false,
+	} {
+		*body = "User-agent: *\nAllow: /\n" + sitemaps
+		if got := s.robots(); got != want {
+			t.Errorf("robots with %q valid = %v, want %v", sitemaps, got, want)
+		}
+	}
 }
 
 func browserPass(t *testing.T) *contracts.Pass {
@@ -202,6 +223,58 @@ func TestIsolatedPublicPages(t *testing.T) {
 	a, err := AuditInto(p, srv.URL, nil, t.TempDir())
 	if err != nil || len(a.Pages) != 2 || a.Pages[1].Problem == "" {
 		t.Fatalf("anonymous audit: %+v %v", a, err)
+	}
+}
+
+func TestFailedPageIsAFinding(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires Chrome")
+	}
+	html := func(open, body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, `<!doctype html>`+open+`<head><title>Page</title></head><body><main><h1>Page</h1>`+body+`</main></body></html>`)
+		}
+	}
+	status := func(code int) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(code) }
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/__gofastr/audit/pages", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"pages":["/","/empty","/nocontent","/busy"]}`)
+	})
+	mux.HandleFunc("/{$}", html(`<html lang="en">`, `<p>Public</p><div><a href="/gone">Gone</a></div>`))
+	mux.HandleFunc("/empty", status(http.StatusInternalServerError))
+	mux.HandleFunc("/nocontent", status(http.StatusNoContent))
+	mux.HandleFunc("/gone", status(http.StatusNotFound))
+	mux.HandleFunc("/busy", html(`<html lang="en" aria-busy="true">`, ""))
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	a, err := AuditInto(browserPass(t), srv.URL, nil, t.TempDir())
+	if err != nil {
+		t.Fatalf("one failed page stopped the crawl: %v", err)
+	}
+	got := map[string]string{}
+	for _, page := range a.Pages {
+		got[page.Path] = page.Problem
+	}
+	if len(got) != 5 || got["/"] != "" {
+		t.Fatalf("pages = %q", got)
+	}
+	for path, want := range map[string]string{"/empty": "ERR_HTTP_RESPONSE_CODE_FAILURE", "/nocontent": "ERR_ABORTED", "/gone": "ERR_HTTP_RESPONSE_CODE_FAILURE", "/busy": "page ready not reached"} {
+		if !strings.Contains(got[path], want) {
+			t.Errorf("%s problem = %q, want %q", path, got[path], want)
+		}
+	}
+	browser, lose, err := axetest.NewBrowserContext(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lose()
+	mux.HandleFunc("/lost", func(w http.ResponseWriter, r *http.Request) { lose() })
+	site, _ := newSite(srv.URL)
+	if page, _, err := site.visit(browser, "/lost", true); err == nil {
+		t.Fatalf("a lost browser was recorded as a page problem: %+v", page)
 	}
 }
 

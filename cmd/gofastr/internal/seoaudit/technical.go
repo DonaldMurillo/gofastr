@@ -262,5 +262,11 @@ func noIndex(values []string) bool {
 
 func (s *site) validMapURL(v string) bool {
 	u, err := url.Parse(v)
-	return err == nil && webURL(u) && pathOf(u) == s.prefix+"/sitemap.xml" && (s.origin == "" || strings.EqualFold(u.Scheme+"://"+u.Host, s.origin))
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+		return false
+	}
+	if pathOf(u) != s.prefix+"/sitemap.xml" {
+		return true
+	}
+	return webURL(u) && (s.origin == "" || strings.EqualFold(u.Scheme+"://"+u.Host, s.origin))
 }

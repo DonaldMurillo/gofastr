@@ -501,9 +501,11 @@ func cutSemicolon(s string) string {
 	return s
 }
 
+// skipSQLQuote returns the index of the quote that closes the one at i, or len(s) when none does.
+// A doubled quote reads as a close and a reopen, which skips the same bytes.
 func skipSQLQuote(s string, i int) int {
 	for j := i + 1; j < len(s); j++ {
-		if s[j] == '\'' {
+		if s[j] == s[i] {
 			return j
 		}
 	}
@@ -528,7 +530,7 @@ func skipSQLComment(s string, i int) int {
 	return i + open + at + len(end) - 1
 }
 
-// sqlSplitTop splits a column or SET list at the commas outside parentheses, quotes and comments.
+// sqlSplitTop splits a column or SET list at the commas outside parentheses, quoted strings and identifiers, and comments.
 // A comment comes back as spaces, so each item starts at its own first word and keeps its offset.
 func sqlSplitTop(body string) []string {
 	text := []byte(body)
@@ -536,7 +538,7 @@ func sqlSplitTop(body string) []string {
 	depth, start := 0, 0
 	for i := 0; i < len(text); i++ {
 		switch text[i] {
-		case '\'':
+		case '\'', '"':
 			i = skipSQLQuote(body, i)
 		case '-', '/':
 			end := min(skipSQLComment(body, i), len(text)-1)

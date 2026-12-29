@@ -108,11 +108,7 @@ func (r *Report) evaluateDeferrals(p *Pass, active func(Rule) bool, raw []Diagno
 	if full && slices.ContainsFunc(p.Config.Deferrals, func(d Deferral) bool { return d.RuleID == "accessibility/missing-axe-coverage" }) {
 		axe = r.readAxe(p.Root)
 	}
-	for _, def := range p.Config.Deferrals {
-		if selector, ok := deferSelectors[def.RuleID]; !ok || selector != def.Selector || def.Target == "" || strings.TrimSpace(def.Reason) == "" {
-			r.Errors = append(r.Errors, fmt.Sprintf("invalid deferral for %q", def.RuleID))
-			continue
-		}
+	for _, def := range r.validDeferrals(p.Config.Deferrals) {
 		rule, ok := LookupRule(def.RuleID)
 		if !full && (!ok || !active(rule)) {
 			continue
@@ -122,6 +118,20 @@ func (r *Report) evaluateDeferrals(p *Pass, active func(Rule) bool, raw []Diagno
 		r.Deferred = append(r.Deferred, r.assessDeferral(def, rule, p.covered[key], axe))
 	}
 	r.matchDeferrals(raw, byKey)
+}
+
+// validDeferrals records every invalid entry before any entry is assessed,
+// so a status never depends on where its entry sits in the list.
+func (r *Report) validDeferrals(defs []Deferral) []Deferral {
+	valid := make([]Deferral, 0, len(defs))
+	for _, def := range defs {
+		if selector, ok := deferSelectors[def.RuleID]; !ok || selector != def.Selector || def.Target == "" || strings.TrimSpace(def.Reason) == "" {
+			r.Errors = append(r.Errors, fmt.Sprintf("invalid deferral for %q", def.RuleID))
+			continue
+		}
+		valid = append(valid, def)
+	}
+	return valid
 }
 
 func (r *Report) readAxe(root string) *axecov.Manifest {

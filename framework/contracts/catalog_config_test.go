@@ -2332,4 +2332,19 @@ func TestDeferralsSurviveWaiversAndIncompleteAnalysis(t *testing.T) {
 	if broken.Passed() || broken.Deferred[2].Status != "unverified" {
 		t.Fatal("unknown axe manifest version counted as proof")
 	}
+	checkDeferralOrder(t, p)
+}
+
+func checkDeferralOrder(t *testing.T, p *Pass) {
+	t.Helper()
+	covered := Deferral{RuleID: RuleRouteNotExercised, Selector: "route", Target: "GET /orders", Reason: "later"}
+	invalid := Deferral{RuleID: RuleRouteNotExercised, Selector: "route", Reason: "later"}
+	for i, order := range [][]Deferral{{invalid, covered}, {covered, invalid}} {
+		p.Config.Deferrals = order
+		mixed := &Report{}
+		mixed.evaluateDeferrals(p, func(Rule) bool { return true }, nil, false)
+		if len(mixed.Errors) != 1 || len(mixed.Deferred) != 1 || mixed.Deferred[0].Status != "unverified" {
+			t.Fatalf("invalid entry at index %d: errors %v, deferred %+v", i, mixed.Errors, mixed.Deferred)
+		}
+	}
 }
