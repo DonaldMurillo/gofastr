@@ -5,6 +5,8 @@
   }
   _installToastDelegator();
 
+  _G._nativeGET = true;
+
   // The host router owns explicit destinations when the SPA router is absent.
   _G.navigate = (path, { replace = false, force = false } = {}) => {
     const url = new URL(path, document.baseURI);

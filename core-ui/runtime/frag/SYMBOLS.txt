@@ -90,6 +90,7 @@ boot	6	sub
 boot	6	target
 boot	6	url
 boot	6	v
+boot	8	a
 boot	8	enctype
 boot	8	form
 boot	8	g
@@ -99,7 +100,6 @@ boot	8	method
 boot	8	node
 boot	8	rm
 boot	8	s
-boot	8	target
 boot-embed	10	r
 boot-embed	10	r
 boot-embed	10	r
