@@ -26,6 +26,8 @@ func TestDocumentedDefaultsMatchTheCode(t *testing.T) {
 	squash := func(s string) string { return space.ReplaceAllString(s, " ") }
 	for _, c := range []struct{ page, says, file, code, test string }{
 		{"contracts", "go test -count=1 -timeout=60m ./...", "cmd/gofastr/internal/verifycmd/app.go", `const appTestTimeout = "60m"`, "cmd/gofastr/internal/verifycmd.TestAppTestsRefreshEvidenceAndPropagateFailures"},
+		{"contracts", "max: 15", "framework/contracts/config.go", "const DefaultMaxComplexity = 15", "framework/contracts/analyzers.TestCognitiveComplexityRules"},
+		{"contracts", "tokens: 80", "framework/contracts/config.go", "const DefaultDuplicationTokens = 80", "framework/contracts/analyzers.TestDuplicateCodeRules"},
 		{"auth", "`auth.Argon2Hasher{}` (64 MiB, t=3, p=2)", "battery/auth/password.go", "if time == 0 { time = 3 } if memory == 0 { memory = 64 * 1024 } if threads == 0 { threads = 2 }", "battery/auth.TestDefaultArgon2Cost"},
 		{"auth", "`ChallengeTTL` (5m)", "battery/auth/passkey.go", "cfg.ChallengeTTL = 5 * time.Minute", "battery/auth.TestDefaultPasskeyChallengeLasts5Minutes"},
 		{"auth", "`MaxPerUser` (20,", "battery/auth/passkey.go", "cfg.MaxPerUser = 20", "battery/auth.TestDefaultPasskeyCapIs20"},

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"maps"
 	"sort"
 	"strings"
 
@@ -14,14 +15,16 @@ import (
 )
 
 type suppression struct {
-	File     string
-	Comment  codetext.Comment
-	Scope    int
-	ScopeEnd int
-	IsFile   bool
-	Rules    []string
-	Reason   string
-	used     bool
+	File       string
+	Comment    codetext.Comment
+	EndComment *codetext.Comment
+	Directive  string
+	Scope      int
+	ScopeEnd   int
+	IsFile     bool
+	Rules      []string
+	Reason     string
+	used       bool
 }
 
 func (s *suppression) covers(rule Rule, line int) bool {
@@ -41,6 +44,12 @@ type suppressionSet struct {
 	issues []Diagnostic
 }
 
+type openRange struct {
+	sup      *suppression
+	rawRules []string
+	line     int
+}
+
 func collectSuppressions(p *Pass) *suppressionSet {
 	set := &suppressionSet{byFile: map[string][]*suppression{}}
 	for _, f := range p.files {
@@ -48,28 +57,157 @@ func collectSuppressions(p *Pass) *suppressionSet {
 		if !ok {
 			continue
 		}
-		source := string(body)
-		for _, c := range commentRanges(p, f, source) {
-			if marker, ok := names.ParseMarker(c.Text); ok {
-				set.add(p, buildSuppression(p, f, source, c, marker), marker.Rules)
-			}
-		}
+		set.collectFile(p, f, string(body))
 	}
 	return set
 }
 
-func buildSuppression(p *Pass, f SourceFile, source string, c codetext.Comment, marker names.Marker) *suppression {
-	sup := &suppression{File: f.Rel, Comment: c, IsFile: marker.File, Reason: marker.Reason}
+func (s *suppressionSet) collectFile(p *Pass, f SourceFile, source string) {
+	var open []*openRange
+	for _, c := range commentRanges(p, f, source) {
+		marker, ok := names.ParseMarker(c.Text)
+		if !ok {
+			continue
+		}
+		switch {
+		case marker.Begin:
+			open = s.handleBegin(p, f, c, marker, open)
+		case marker.End:
+			open = s.handleEnd(p, f, c, marker, open)
+		default:
+			s.handleSingle(p, f, source, c, marker)
+		}
+	}
+	for _, o := range open {
+		if o.sup == nil {
+			continue
+		}
+		s.issues = append(s.issues, Diagnostic{
+			RuleID: RuleSuppressionMalformed, File: f.Rel, Line: o.line,
+			Message: fmt.Sprintf("`//gofastr:allow-begin(%s)` is never closed by `//gofastr:allow-end`", strings.Join(o.rawRules, ",")),
+			Snippet: p.Line(f.Rel, o.line),
+		})
+	}
+}
+
+func (s *suppressionSet) handleSingle(p *Pass, f SourceFile, source string, c codetext.Comment, marker names.Marker) {
+	sup := &suppression{
+		File:      f.Rel,
+		Comment:   c,
+		Directive: marker.DirectiveName(),
+		IsFile:    marker.File,
+		Reason:    marker.Reason,
+	}
+	if !s.validateMarker(p, sup, marker) {
+		return
+	}
+	if len(sup.Rules) == 0 {
+		return
+	}
+	if !assignSingleScope(p, f, source, c, marker, sup) {
+		s.issues = append(s.issues, Diagnostic{
+			RuleID: RuleSuppressionMalformed, File: f.Rel, Line: c.Line,
+			Message: fmt.Sprintf("`//gofastr:allow-block(%s)` must precede or sit on a Go declaration or block; use `//gofastr:allow-begin` / `//gofastr:allow-end` for arbitrary line ranges", strings.Join(marker.Rules, ",")),
+			Snippet: p.Line(f.Rel, c.Line),
+		})
+		return
+	}
+	s.byFile[sup.File] = append(s.byFile[sup.File], sup)
+}
+
+func (s *suppressionSet) handleBegin(p *Pass, f SourceFile, c codetext.Comment, marker names.Marker, open []*openRange) []*openRange {
+	sup := &suppression{
+		File:      f.Rel,
+		Comment:   c,
+		Directive: marker.DirectiveName(),
+		Scope:     c.Line,
+		Reason:    marker.Reason,
+	}
+	if !s.validateMarker(p, sup, marker) {
+		return append(open, &openRange{rawRules: marker.Rules, line: c.Line})
+	}
+	return append(open, &openRange{sup: sup, rawRules: marker.Rules, line: c.Line})
+}
+
+func (s *suppressionSet) handleEnd(p *Pass, f SourceFile, c codetext.Comment, marker names.Marker, open []*openRange) []*openRange {
+	idx := matchOpenRange(open, marker.Rules)
+	if idx < 0 {
+		msg := "`//gofastr:allow-end` has no matching `//gofastr:allow-begin`"
+		if len(marker.Rules) > 0 {
+			msg = fmt.Sprintf("`//gofastr:allow-end(%s)` has no matching `//gofastr:allow-begin`", strings.Join(marker.Rules, ","))
+		}
+		s.issues = append(s.issues, Diagnostic{
+			RuleID: RuleSuppressionMalformed, File: f.Rel, Line: c.Line,
+			Message: msg,
+			Snippet: p.Line(f.Rel, c.Line),
+		})
+		return open
+	}
+	matched := open[idx]
+	open = append(open[:idx], open[idx+1:]...)
+	if matched.sup != nil && len(matched.sup.Rules) > 0 {
+		endCopy := c
+		matched.sup.ScopeEnd = c.Line
+		matched.sup.EndComment = &endCopy
+		s.byFile[f.Rel] = append(s.byFile[f.Rel], matched.sup)
+	}
+	return open
+}
+
+func matchOpenRange(open []*openRange, endRules []string) int {
+	if len(open) == 0 {
+		return -1
+	}
+	if len(endRules) == 0 {
+		return len(open) - 1
+	}
+	for i := len(open) - 1; i >= 0; i-- {
+		if sameRuleSet(open[i].rawRules, endRules) {
+			return i
+		}
+	}
+	return -1
+}
+
+func sameRuleSet(a, b []string) bool {
+	return maps.Equal(canonicalRuleSet(a), canonicalRuleSet(b))
+}
+
+func canonicalRuleSet(rules []string) map[string]bool {
+	out := make(map[string]bool, len(rules))
+	for _, r := range rules {
+		if rule, ok := LookupRule(r); ok {
+			out[rule.ID] = true
+		} else {
+			out[strings.ToLower(r)] = true
+		}
+	}
+	return out
+}
+
+func assignSingleScope(p *Pass, f SourceFile, source string, c codetext.Comment, marker names.Marker, sup *suppression) bool {
 	if sup.IsFile {
-		return sup
+		return true
 	}
 	sup.Scope = c.Line
+	scopeLine := scopeLineFor(source, c)
+	if marker.Block {
+		if f.IsCSS || f.IsScript {
+			return false
+		}
+		end, ok := blockScopeEndFor(p, f.Rel, c.Line, scopeLine)
+		if !ok {
+			return false
+		}
+		sup.ScopeEnd = end
+		return true
+	}
 	if f.IsCSS {
 		sup.ScopeEnd = ownstyle.CSSWaiverScopeEnd(source, c.Start, c.End, c.Line)
-	} else {
-		sup.ScopeEnd = scopeEndFor(p, f.Rel, scopeLineFor(source, c))
+		return true
 	}
-	return sup
+	sup.ScopeEnd = scopeEndFor(p, f.Rel, c.Line, scopeLine)
+	return true
 }
 
 func commentRanges(p *Pass, f SourceFile, source string) []codetext.Comment {
@@ -140,12 +278,17 @@ func scopeLineFor(source string, c codetext.Comment) int {
 	return c.Line + strings.Count(source[c.Start:off], "\n")
 }
 
-func scopeEndFor(p *Pass, rel string, scope int) int {
+func scopeEndFor(p *Pass, rel string, commentLine, scope int) int {
 	file, ok := p.AST(rel)
 	if !ok {
 		return scope
 	}
 	end := scope
+	if fn, hit := funcDocDecl(p, file, commentLine); hit {
+		if fnLine := p.Position(fn.Pos()).Line; fnLine > end {
+			end = fnLine
+		}
+	}
 	ast.Inspect(file, func(n ast.Node) bool {
 		lit, isLit := n.(*ast.BasicLit)
 		if !isLit || lit.Kind != token.STRING {
@@ -161,12 +304,65 @@ func scopeEndFor(p *Pass, rel string, scope int) int {
 	return end
 }
 
-func (s *suppressionSet) add(p *Pass, sup *suppression, rules []string) {
-	file, line := sup.File, sup.Comment.Line
-	directive := "gofastr:allow"
-	if sup.IsFile {
-		directive = "gofastr:allow-file"
+// funcDocDecl returns the top-level FuncDecl whose attached Doc comment group
+// contains commentLine.
+func funcDocDecl(p *Pass, file *ast.File, commentLine int) (*ast.FuncDecl, bool) {
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Doc == nil {
+			continue
+		}
+		start := p.Position(fn.Doc.Pos()).Line
+		end := p.Position(fn.Doc.End()).Line
+		if commentLine >= start && commentLine <= end {
+			return fn, true
+		}
 	}
+	return nil, false
+}
+
+// blockScopeEndFor resolves the end line of the declaration or block targeted
+// by a `//gofastr:allow-block(...)` directive in a Go file.
+func blockScopeEndFor(p *Pass, rel string, commentLine, scopeLine int) (int, bool) {
+	file, ok := p.AST(rel)
+	if !ok {
+		return 0, false
+	}
+	if fn, hit := funcDocDecl(p, file, commentLine); hit {
+		return p.Position(fn.End()).Line, true
+	}
+	best := 0
+	ast.Inspect(file, func(n ast.Node) bool {
+		if !isBlockTargetNode(n) {
+			return true
+		}
+		start := p.Position(n.Pos()).Line
+		if start == scopeLine || start == commentLine {
+			if end := p.Position(n.End()).Line; end > best {
+				best = end
+			}
+		}
+		return true
+	})
+	return best, best > 0
+}
+
+func isBlockTargetNode(n ast.Node) bool {
+	switch n.(type) {
+	case *ast.FuncDecl, *ast.GenDecl, *ast.BlockStmt, *ast.LabeledStmt,
+		*ast.IfStmt, *ast.ForStmt, *ast.RangeStmt,
+		*ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt,
+		*ast.CaseClause, *ast.CommClause, *ast.FuncLit:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *suppressionSet) validateMarker(p *Pass, sup *suppression, marker names.Marker) bool {
+	file, line := sup.File, sup.Comment.Line
+	directive := sup.Directive
+	rules := marker.Rules
 
 	if len(rules) == 0 {
 		s.issues = append(s.issues, Diagnostic{
@@ -174,7 +370,7 @@ func (s *suppressionSet) add(p *Pass, sup *suppression, rules []string) {
 			Message: fmt.Sprintf("`//%s()` names no rule", directive),
 			Snippet: p.Line(file, line),
 		})
-		return
+		return false
 	}
 
 	for _, r := range rules {
@@ -184,7 +380,7 @@ func (s *suppressionSet) add(p *Pass, sup *suppression, rules []string) {
 				Message: fmt.Sprintf("`//%s(%s)` is not allowed: name each rule explicitly", directive, r),
 				Snippet: p.Line(file, line),
 			})
-			return
+			return false
 		}
 	}
 
@@ -194,23 +390,21 @@ func (s *suppressionSet) add(p *Pass, sup *suppression, rules []string) {
 			Message: fmt.Sprintf("`//%s(%s)` has no reason", directive, strings.Join(rules, ",")),
 			Snippet: p.Line(file, line),
 		})
-		return
+		return false
 	}
 
-	s.addRules(p, sup, directive, rules)
-	if len(sup.Rules) > 0 {
-		s.byFile[file] = append(s.byFile[file], sup)
-	}
+	s.addRules(p, sup, directive, marker)
+	return true
 }
 
-func (s *suppressionSet) addRules(p *Pass, sup *suppression, directive string, rules []string) {
+func (s *suppressionSet) addRules(p *Pass, sup *suppression, directive string, marker names.Marker) {
 	file, line := sup.File, sup.Comment.Line
-	for _, r := range rules {
+	for _, r := range marker.Rules {
 		if names.Known(r) {
-			if sup.IsFile {
+			if !marker.LineScoped() {
 				s.issues = append(s.issues, Diagnostic{
 					RuleID: RuleSuppressionMalformed, File: file, Line: line,
-					Message: fmt.Sprintf("`//gofastr:allow-file(%s)` is not supported: vet analyzer %q only honors line-level `//gofastr:allow(%s)`", r, r, r),
+					Message: fmt.Sprintf("`//%s(%s)` is not supported: vet analyzer %q only honors line-level `//gofastr:allow(%s)`", directive, r, r, r),
 					Snippet: p.Line(file, line),
 				})
 			}
@@ -289,16 +483,34 @@ func (s *suppression) staleDiagnostic(p *Pass) Diagnostic {
 
 func (s *suppression) deletion(p *Pass) *SuggestedFix {
 	body, ok := p.Source(s.File)
-	c := s.Comment
-	if !ok || c.Start < 0 || c.End <= c.Start || c.End > len(body) || string(body[c.Start:c.End]) != c.Text {
+	if !ok {
 		return nil
+	}
+	first, ok := commentDeleteEdit(s.File, body, s.Comment)
+	if !ok {
+		return nil
+	}
+	edits := []TextEdit{first}
+	if s.EndComment != nil {
+		second, ok := commentDeleteEdit(s.File, body, *s.EndComment)
+		if !ok {
+			return nil
+		}
+		edits = append(edits, second)
+	}
+	return &SuggestedFix{
+		Description: "delete the stale suppression",
+		Edits:       edits,
+	}
+}
+
+func commentDeleteEdit(file string, body []byte, c codetext.Comment) (TextEdit, bool) {
+	if c.Start < 0 || c.End <= c.Start || c.End > len(body) || string(body[c.Start:c.End]) != c.Text {
+		return TextEdit{}, false
 	}
 	start, end := c.Start, c.End
 	if lineStart, lineEnd, standalone := commentLineBounds(string(body), c); standalone {
 		start, end = lineStart, min(lineEnd+1, len(body))
 	}
-	return &SuggestedFix{
-		Description: "delete the stale suppression",
-		Edits:       []TextEdit{{File: s.File, Start: start, End: end, Old: string(body[start:end])}},
-	}
+	return TextEdit{File: file, Start: start, End: end, Old: string(body[start:end])}, true
 }

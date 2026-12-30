@@ -676,7 +676,7 @@ func printCreatedFiles(tmpl initTemplate) {
 	}
 	fmt.Println("    .env                 : Environment configuration")
 	if tmpl.hasUI() {
-		fmt.Println("    gofastr.settings.yml : Project settings (primitives and process isolation)")
+		fmt.Println("    gofastr.settings.yml : Project settings (primitives, contracts, and process isolation)")
 	}
 	fmt.Println("    .gitignore           : Git ignore rules")
 	fmt.Println("    primitives/          : Project north stars, rules and review questions")
@@ -880,6 +880,13 @@ func initializeSettings(name string) error {
 	const defaults = `version: 1
 primitives:
   strict: true
+contracts:
+  complexity:
+    max: 15
+    include_tests: true
+  duplication:
+    tokens: 80
+    include_tests: true
 isolation:
   enabled: true
   mode: worktree
