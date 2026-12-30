@@ -843,6 +843,30 @@ func TestServeRuntimeModuleStaleVersionIsNotImmutable(t *testing.T) {
 	}
 }
 
+func TestHydrationHandler(t *testing.T) {
+	h := widget.HydrationHandler()
+	js, err := runtime.HydrationJS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertContainsAll(t, "HydrationTag", widget.HydrationTag(), `<script src="/__gofastr/hydration.js?v=`, `gofastr-runtime-modules`)
+	for path, status := range map[string]int{
+		"/__gofastr/hydration.js":    http.StatusOK,
+		"/__gofastr/runtime/poll.js": http.StatusOK,
+		"/__gofastr/runtime.js":      http.StatusNotFound,
+		"/__gofastr/widgets":         http.StatusNotFound,
+	} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != status {
+			t.Errorf("%s returned %d, want %d", path, w.Code, status)
+		}
+		if path == "/__gofastr/hydration.js" && w.Body.String() != js {
+			t.Error("served the wrong hydration script")
+		}
+	}
+}
+
 func TestRuntimeTagEmbedsModuleManifest(t *testing.T) {
 	tag := widget.RuntimeTag()
 	assertContainsAll(t, "RuntimeTag", tag, `<script src="/__gofastr/runtime.js?v=`, `gofastr-runtime-modules`, `type="application/json"`)

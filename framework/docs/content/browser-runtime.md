@@ -30,7 +30,7 @@ There’s no separate frontend build to configure.
 
 ## Hydrate a control in an existing Go page
 
-Keep your HTTP server, templates and CSS. Mount `widget.RuntimeHandler()` once on your mux and put `widget.RuntimeTag()` near the end of each page that uses GoFastr controls. This example adds two tabs with the unstyled `framework/headless` package.
+Keep your HTTP server, templates and CSS. Mount `widget.HydrationHandler()` once on your mux and put `widget.HydrationTag()` near the end of each page that uses GoFastr controls. This example adds two tabs with the unstyled `framework/headless` package.
 
 <!-- gofastr:compile
 -->
@@ -49,7 +49,7 @@ import (
 
 func main() {
 	mux := http.NewServeMux()
-	mux.Handle("GET /__gofastr/", widget.RuntimeHandler())
+	mux.Handle("GET /__gofastr/", widget.HydrationHandler())
 
 	page := template.Must(template.New("account").Parse(
 		`<!doctype html><title>Account</title><main>{{.Tabs}}</main>{{.Runtime}}`))
@@ -62,7 +62,7 @@ func main() {
 			},
 		}, nil)
 		if err := page.Execute(w, struct{ Tabs, Runtime template.HTML }{
-			template.HTML(tabs), template.HTML(widget.RuntimeTag()),
+			template.HTML(tabs), template.HTML(widget.HydrationTag()),
 		}); err != nil {
 			log.Print(err)
 		}
@@ -75,7 +75,16 @@ Open `/account`, focus the first tab and press **Right Arrow**. The browser load
 
 Keep the full `/__gofastr/` path when mounting the handler. Stripping the prefix breaks script requests. Only mark trusted component and runtime output as `template.HTML`. Pass user text through `render.Text` or let `html/template` escape it.
 
-This loads the shared runtime, including widget discovery and the active-link module. The widget catalog is shared across the process. The handler leaves application routes, widget endpoints and stylesheets to the host. See [Widgets](widgets.md) to mount overlays and their endpoints.
+Choose one pair for a page and its server. Both serve behavior modules on demand and leave application routes and stylesheets to the host.
+
+| What you need | Mount on the mux | Include once per document |
+| --- | --- | --- |
+| Controls inside an existing page | `widget.HydrationHandler()` | `widget.HydrationTag()` |
+| GoFastr navigation and widget discovery | `widget.RuntimeHandler()` | `widget.RuntimeTag()` |
+
+With the first pair, the Network panel shows `hydration.js` and the modules for your controls. There is no widget catalog request or idle active-link download. With the second pair, the browser also discovers widgets registered in the process. See [Widgets](widgets.md) to mount their endpoints. Mixing the pairs causes a 404 for the startup script.
+
+If a control specifies `data-cui-rpc-navigate`, connect your router to [`gofastr:requestnavigate`](runtime-contract.md) on `window`. Acknowledge the event with `preventDefault()` and route to `event.detail.href`. Without a listener, the runtime warns and leaves the current page in place.
 
 ## Delta navigation
 

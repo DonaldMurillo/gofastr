@@ -571,13 +571,19 @@ func MountBuilder(r *router.Router, b *Builder) {
 }
 
 // RuntimeTag returns the markup that loads the runtime and mounts every registered widget.
-func RuntimeTag() string {
-	return RuntimeModuleManifestScript() +
-		`<script src="/__gofastr/runtime.js?v=` + runtimeHash() + `"></script>`
+func RuntimeTag() string { return fullRuntime.tag() }
+
+// HydrationTag loads signals and demand modules once per document with HydrationHandler.
+func HydrationTag() string { return hydrationRuntime.tag() }
+
+// HydrationHandler serves only the scripts for HydrationTag at "GET /__gofastr/".
+func HydrationHandler() http.Handler {
+	r := router.New()
+	mountScripts(r, hydrationRuntime)
+	return r
 }
 
-// RuntimeHandler serves the runtime script, behavior modules and shared widget
-// catalog for RuntimeTag. Mount it at "GET /__gofastr/" without stripping the prefix.
+// RuntimeHandler serves scripts and the shared widget catalog at "GET /__gofastr/".
 func RuntimeHandler() http.Handler {
 	r := router.New()
 	MountRuntime(r)
@@ -586,7 +592,11 @@ func RuntimeHandler() http.Handler {
 
 // MountRuntime registers the framework runtime endpoints on r.
 func MountRuntime(r *router.Router) {
-	r.Get("/__gofastr/runtime.js", http.HandlerFunc(serveRuntime))
+	mountScripts(r, fullRuntime)
 	r.Get("/__gofastr/widgets", http.HandlerFunc(serveWidgetList))
+}
+
+func mountScripts(r *router.Router, asset runtimeAsset) {
+	r.Get(asset.path, asset)
 	r.Get("/__gofastr/runtime/{name}", http.HandlerFunc(serveRuntimeModule))
 }
