@@ -84,9 +84,6 @@
     const s = _says[k];
     return (typeof s == 'string' ? s : en).replace(/\{\{(?:[^\S\ufeff]|\x85)*([\s\S]*?)(?:[^\S\ufeff]|\x85)*\}\}/g, (m, n) => (p && own(p, n) ? p[n] : m));
   };
-  const formatNumber = (n) => {
-    try { return n.toLocaleString(docEl.lang || undefined); } catch (_) { return n.toLocaleString(); }
-  };
   const closestAttr = (el, attr) => {
     const node = _E('closest', el, `[${CSS.escape(attr)}]`);
     return _E('getAttribute', node, attr) ?? null;
@@ -135,7 +132,9 @@
     /** Global document state module (DOC_MANIFEST governed). */
     doc,
     say,
-    formatNumber,
+    formatNumber(n) {
+      try { return n.toLocaleString(closestAttr(docEl, 'lang') || undefined); } catch (_) { return n.toLocaleString(); }
+    },
     _lp,
     _unlocalize,
     _localeOf,

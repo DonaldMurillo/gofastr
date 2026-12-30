@@ -162,6 +162,29 @@ func TestE2E_HydrationRootIsTheTabStrip(t *testing.T) {
 		!document.querySelector('#profile-panel-1').hasAttribute('hidden')`, "root signal did not switch the visible panel")
 }
 
+func TestE2E_HydrationRootNumbers(t *testing.T) {
+	const output = `<output id="total" data-cui-signal="amount" data-cui-signal-mode="number"></output>`
+	const host = `<output id="foreign" data-cui-signal="amount" data-cui-signal-mode="number">host</output>`
+	ctx := hydrationPage(t, widget.HydrationHandler(), widget.HydrationTagFor("area"), host, "")
+	mustPoll(t, ctx, bootSettledExpr, "runtime never started")
+	if evalBool(t, ctx, modLoadedExpr(NumbersBehaviorName)) {
+		t.Fatal("host binding loaded the numbers module")
+	}
+	mustEval(t, ctx, `document.documentElement.lang = 'de'; window.__gofastr.setSignal('amount', 4821);
+		document.querySelector('#area').insertAdjacentHTML('beforeend', '`+output+`')`)
+	mustPoll(t, ctx, `document.querySelector('#total').textContent === '4.821'`, "late binding missed the existing signal or inherited language")
+	mustEval(t, ctx, `document.querySelector('#area').lang = 'en'; window.__gofastr.setSignal('amount', 4822)`)
+	mustPoll(t, ctx, `document.querySelector('#total').textContent === '4,822'`, "signal update missed the root language")
+	if !evalBool(t, ctx, `document.querySelector('#foreign').textContent === 'host'`) {
+		t.Error("number formatting escaped the hydration root")
+	}
+
+	ctx = hydrationPage(t, widget.HydrationHandler(), widget.HydrationTagFor("total"), host, output)
+	mustPoll(t, ctx, modLoadedExpr(NumbersBehaviorName), "root binding did not load the numbers module")
+	mustEval(t, ctx, `document.documentElement.lang = 'de'; window.__gofastr.setSignal('amount', 4823)`)
+	mustPoll(t, ctx, `document.querySelector('#total').textContent === '4.823'`, "root binding missed the update")
+}
+
 func TestE2E_HydrationRootMissingOrAmbiguous(t *testing.T) {
 	for id, host := range map[string]string{"missing": "", "area": `<aside id="area"></aside>`} {
 		t.Run(id, func(t *testing.T) {
