@@ -105,20 +105,26 @@ func TestModelInstallDefaultsToPinnedReleaseAndRefusesConflictingSources(t *test
 		{name: "ui", forCode: false, setSpec: func(s auditgguf.ReleaseModelSpec) { auditgguf.DefaultReleaseModel = s }},
 		{name: "code", forCode: true, setSpec: func(s auditgguf.ReleaseModelSpec) { auditgguf.DefaultCodeReleaseModel = s }},
 	} {
-		tc.setSpec(auditgguf.ReleaseModelSpec{Name: "test-" + tc.name, URL: srv.URL + "/" + tc.name + ".gguf", SHA256: wantHex})
-		okDest := filepath.Join(t.TempDir(), tc.name+"-ok.gguf")
-		gotHex, err := installModelArtifact("", "", okDest, "", tc.forCode)
-		if err != nil || gotHex != wantHex {
-			t.Fatalf("%s matching pin = (%q, %v), want (%q, nil)", tc.name, gotHex, err, wantHex)
-		}
+		assertDefaultReleasePinEnforcement(t, tc.name, tc.forCode, srv.URL, wantHex, wrongHex, tc.setSpec)
+	}
+}
 
-		tc.setSpec(auditgguf.ReleaseModelSpec{Name: "test-" + tc.name, URL: srv.URL + "/" + tc.name + ".gguf", SHA256: wrongHex})
-		badDest := filepath.Join(t.TempDir(), tc.name+"-bad.gguf")
-		if _, err := installModelArtifact("", "", badDest, "", tc.forCode); err == nil || !strings.Contains(err.Error(), "sha256 mismatch") {
-			t.Fatalf("%s mismatched pin = %v, want sha256 mismatch error", tc.name, err)
-		}
-		if _, err := os.Stat(badDest); !os.IsNotExist(err) {
-			t.Fatalf("%s mismatched pin left installed file at %s (stat err=%v)", tc.name, badDest, err)
-		}
+func assertDefaultReleasePinEnforcement(t *testing.T, name string, forCode bool, srvURL, wantHex, wrongHex string, setSpec func(auditgguf.ReleaseModelSpec)) {
+	t.Helper()
+	url := srvURL + "/" + name + ".gguf"
+	setSpec(auditgguf.ReleaseModelSpec{Name: "test-" + name, URL: url, SHA256: wantHex})
+	okDest := filepath.Join(t.TempDir(), name+"-ok.gguf")
+	gotHex, err := installModelArtifact("", "", okDest, "", forCode)
+	if err != nil || gotHex != wantHex {
+		t.Fatalf("%s matching pin = (%q, %v), want (%q, nil)", name, gotHex, err, wantHex)
+	}
+
+	setSpec(auditgguf.ReleaseModelSpec{Name: "test-" + name, URL: url, SHA256: wrongHex})
+	badDest := filepath.Join(t.TempDir(), name+"-bad.gguf")
+	if _, err := installModelArtifact("", "", badDest, "", forCode); err == nil || !strings.Contains(err.Error(), "sha256 mismatch") {
+		t.Fatalf("%s mismatched pin = %v, want sha256 mismatch error", name, err)
+	}
+	if _, err := os.Stat(badDest); !os.IsNotExist(err) {
+		t.Fatalf("%s mismatched pin left installed file at %s (stat err=%v)", name, badDest, err)
 	}
 }
