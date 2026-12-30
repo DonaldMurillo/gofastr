@@ -379,6 +379,16 @@ func TestCommandPaletteFuncCommandsWithRPCPath(t *testing.T) {
 	mustContainS(t, h, `data-value="Ada home"`, `data-cui-rpc="/hub/search"`, `data-cui-signal="hub-results"`)
 }
 
+func TestCommandPaletteAutoHighlightAndFetchOnFocus(t *testing.T) {
+	t.Parallel()
+	_, b := CommandPalette(CommandPaletteConfig{RPCPath: "/api/commands", FallbackHref: "/search", AutoHighlight: true, FetchOnFocus: true})
+	h := string(b.Definition().Slots[0].Component.Render())
+	mustContainS(t, h, `data-hui-combobox-auto-highlight`, `data-hui-combobox-fetch-on-focus`)
+	mustPanic(t, func() {
+		CommandPalette(CommandPaletteConfig{Commands: []PaletteCommand{{Label: "Home", Href: "/"}}, FetchOnFocus: true, FallbackHref: "/search"})
+	})
+}
+
 var stepTagRe = regexp.MustCompile(`<(?:a|button)[^>]*aria-label="(?:Previous|Next) record"[^>]*>`)
 
 func TestDrawerBarSteps(t *testing.T) {

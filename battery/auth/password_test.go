@@ -2076,7 +2076,9 @@ func TestExternalSessionMiddleware(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	guard := RequireSession()(RequireRole("editor")(final))
-	h := ExternalSessionMiddleware(source)(guard)
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	h := ExternalSessionMiddleware(source, WithSessionLogger(logger))(guard)
 	outer := withCtx(func(ctx context.Context) context.Context {
 		ctx = handler.SetTenantID(ctx, "origin")
 		ctx = handler.SetUser(ctx, &BasicUser{ID: "outer", Roles: []string{"editor"}})
@@ -2099,6 +2101,15 @@ func TestExternalSessionMiddleware(t *testing.T) {
 		t.Fatal("refresh lost the current user, credential or downstream tenant")
 	}
 	mustStatus(t, serveReq(h, "GET", "/", nil, outer), http.StatusForbidden)
+	lookupErr = errors.New("provider unavailable for issuer/login-1")
+	if _, ok := handler.RecheckPrincipal(fresh); ok {
+		t.Error("provider error retained stream access")
+	}
+	mustStatus(t, serveReq(h, "GET", "/", nil, outer), http.StatusServiceUnavailable)
+	if out := logs.String(); !strings.Contains(out, "recheck") || !strings.Contains(out, "lookup") || strings.Contains(out, "login-1") {
+		t.Errorf("expected safe lookup and recheck diagnostics, got %q", out)
+	}
+	lookupErr = nil
 	user = &BasicUser{ID: "bob"}
 	if _, ok := handler.RecheckPrincipal(fresh); ok {
 		t.Error("stream changed owners")
@@ -2108,8 +2119,6 @@ func TestExternalSessionMiddleware(t *testing.T) {
 		t.Error("revoked session retained stream access")
 	}
 	mustStatus(t, serveReq(h, "GET", "/", nil, outer), http.StatusUnauthorized)
-	lookupErr = errors.New("provider unavailable")
-	mustStatus(t, serveReq(h, "GET", "/", nil, outer), http.StatusServiceUnavailable)
 }
 
 func TestExternalSessionSource(t *testing.T) {

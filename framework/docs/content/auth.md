@@ -232,6 +232,9 @@ user ID as your owner columns. Return an empty session for absent or
 invalid credentials and `(nil, nil)` from the resolver for expired or
 revoked sessions. A provider error or incomplete session returns HTTP 503.
 A stream stops on revocation, lookup failure or a change of user.
+Use `auth.WithSessionLogger(logger)` to direct warnings to your logger.
+Warnings identify the failed step and omit session IDs and raw provider
+errors. Pass `auth.WithSessionLogger(nil)` to disable them.
 GoFastr does not infer two-factor assurance from the external session.
 
 ### A link from another site into a guarded page
