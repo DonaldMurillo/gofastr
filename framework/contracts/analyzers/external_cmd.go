@@ -115,7 +115,7 @@ func prepareExternalInvocation(command []string, req externalAnalyzerRequest) ([
 }
 
 func safeArgFile(rel string) string {
-	if strings.HasPrefix(rel, "-") {
+	if len(rel) > 0 && rel[0] == '-' {
 		return "./" + rel
 	}
 	return rel
@@ -501,11 +501,11 @@ func relativizeExternalPath(root, s string) (string, bool) {
 	if !filepath.IsAbs(s) {
 		return "", false
 	}
-	if rel, err := filepath.Rel(root, s); err == nil && !strings.HasPrefix(rel, "..") && rel != ".." {
+	if rel, err := filepath.Rel(root, s); err == nil && filepath.IsLocal(rel) {
 		return rel, true
 	}
 	if resolved, err := filepath.EvalSymlinks(s); err == nil {
-		if rel, err := filepath.Rel(root, resolved); err == nil && !strings.HasPrefix(rel, "..") && rel != ".." {
+		if rel, err := filepath.Rel(root, resolved); err == nil && filepath.IsLocal(rel) {
 			return rel, true
 		}
 	}
