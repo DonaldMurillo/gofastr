@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
@@ -330,9 +331,14 @@ func (p *Plugin) save(ctx context.Context, tx *sql.Tx, v View, user string, c Ch
 	if _, err = tx.ExecContext(ctx, `DELETE FROM agent_allow WHERE company=$1 AND agent=$2 AND owner=$3 AND generation=$4 AND resource=$5`, v.Company, v.AgentID, v.Owner, v.Generation, v.Resource); err != nil {
 		return err
 	}
-	for _, action := range selected {
-		if _, err = tx.ExecContext(ctx, `INSERT INTO agent_allow(company,agent,owner,generation,resource,action)
- VALUES($1,$2,$3,$4,$5,$6)`, v.Company, v.AgentID, v.Owner, v.Generation, v.Resource, action); err != nil {
+	if len(selected) > 0 {
+		args := []any{v.Company, v.AgentID, v.Owner, v.Generation, v.Resource}
+		rows := make([]string, len(selected))
+		for i, action := range selected {
+			args = append(args, action)
+			rows[i] = fmt.Sprintf("($1,$2,$3,$4,$5,$%d)", len(args))
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO agent_allow(company,agent,owner,generation,resource,action) VALUES `+strings.Join(rows, ","), args...); err != nil {
 			return err
 		}
 	}
