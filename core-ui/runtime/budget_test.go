@@ -1630,11 +1630,11 @@ func TestCoreBudgetRejectsCliffOverflow(t *testing.T) {
 		filler += "\n" + extra
 	}
 
-	const replacedTailBytes = 12288
+	// Replacing 16 KiB gives the fixture enough level-6 headroom to
+	// cross the level-1 limit even when the core meets its goal exactly.
+	// With the shared hydration loader, 12 KiB stayed under both limits.
+	const replacedTailBytes = 16 * 1024
 	grown := core[:len(core)-replacedTailBytes]
-	// Replacing a tail gives the fixture enough level-6 headroom to
-	// build a level-1 cliff even when the real core sits two bytes
-	// below its goal. Both size assertions below remain mandatory.
 	const step = 64
 	chunk := step
 	for i := 0; i+chunk <= len(filler); {
