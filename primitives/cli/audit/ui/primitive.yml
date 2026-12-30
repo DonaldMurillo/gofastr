@@ -101,12 +101,12 @@ invariants:
       - test: internal/codeaudit.TestTier1EscalationAndBYOLLMVerifierRejectsHallucinations
       - test: internal/codeaudit.TestMatchRecipesLookup
   - id: audit-refuses-half-set-options
-    rule: audit ui, audit code, audit taste and audit model refuse with exit 2 a color scheme other than light or dark, one of the LLM URL and model without the other, a vision head without a vision URL and a model install without --file or --url.
+    rule: audit ui, audit code, audit taste and audit model refuse with exit 2 a color scheme other than light or dark, one of the LLM URL and model without the other, a vision head without a vision URL, and a model install passing both --file and --url; bare model install downloads only a SHA-256-pinned default release.
     enforced_by:
       - test: cmd/gofastr/internal/auditcmd.TestAuditUISchemesAreLightOrDark
       - test: cmd/gofastr/internal/auditcmd.TestAuditLLMNeedsURLAndModel
       - test: cmd/gofastr/internal/auditcmd.TestVisionHeadNeedsVisionURL
-      - test: cmd/gofastr/internal/auditcmd.TestModelInstallNeedsFileOrURL
+      - test: cmd/gofastr/internal/auditcmd.TestModelInstallDefaultsToPinnedReleaseAndRefusesConflictingSources
   - id: cli-flags-and-help-exit-codes
     rule: audit ui, audit code, audit taste, and audit model print help with exit 0, refuse missing values or invalid URLs with exit 2, and accept both space and equals flag forms.
     enforced_by:

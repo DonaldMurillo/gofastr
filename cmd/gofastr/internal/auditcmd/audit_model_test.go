@@ -1,6 +1,8 @@
 package auditcmd
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,11 +11,12 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
+	"github.com/DonaldMurillo/gofastr/internal/auditgguf"
 )
 
 func assertInvalidInstallPreservesDest(t *testing.T, srcFile, srcURL, dest string, existing []byte) {
 	t.Helper()
-	_, _, err := installAndVerifyModel(srcFile, srcURL, dest, "")
+	_, _, err := installAndVerifyModel(srcFile, srcURL, dest, "", false)
 	if err == nil || !strings.Contains(err.Error(), "GGUF verification") {
 		t.Fatalf("expected GGUF verification error, got %v", err)
 	}
@@ -47,18 +50,52 @@ func TestInstallAndVerifyModelPreservesExistingDestOnInvalidGGUF(t *testing.T) {
 	assertInvalidInstallPreservesDest(t, "", srv.URL+"/bad.gguf", dest, existing)
 }
 
-func TestModelInstallNeedsFileOrURL(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_CACHE_HOME", "")
-	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1") // a download attempt fails fast instead of reaching GitHub
-	for _, args := range [][]string{
-		nil,
-		{"--code"},
-		{"--sha256", strings.Repeat("a", 64)},
+func TestModelInstallDefaultsToPinnedReleaseAndRefusesConflictingSources(t *testing.T) {
+	for _, spec := range []auditgguf.ReleaseModelSpec{
+		auditgguf.DefaultReleaseModel,
+		auditgguf.DefaultCodeReleaseModel,
 	} {
-		code, out := clitest.CovT_capUsage(t, func() { runAuditModelInstall(args) })
-		if code != 2 || !strings.Contains(out, "no default model is published yet") {
-			t.Errorf("audit model install %v: exit %d, output %q; want exit 2 and the plain reason", args, code, out)
+		if !strings.HasPrefix(spec.URL, "https://github.com/DonaldMurillo/gofastr/releases/download/audit-s1-v1/") {
+			t.Errorf("default release %s URL = %q, want audit-s1-v1 GitHub release URL", spec.Name, spec.URL)
 		}
+		if len(spec.SHA256) != 64 {
+			t.Errorf("default release %s SHA256 len = %d, want 64 hex chars", spec.Name, len(spec.SHA256))
+		}
+	}
+
+	// Conflicting --file and --url must exit 2.
+	code, out := clitest.CovT_capUsage(t, func() {
+		runAuditModelInstall([]string{"--file", "local.gguf", "--url", "https://example.invalid/m.gguf"})
+	})
+	if code != 2 || !strings.Contains(out, "pass either --file or --url, not both") {
+		t.Fatalf("conflicting sources: exit %d, output %q; want exit 2", code, out)
+	}
+
+	// Unpinned default release must be refused without making a network request.
+	origUI := auditgguf.DefaultReleaseModel
+	t.Cleanup(func() { auditgguf.DefaultReleaseModel = origUI })
+	auditgguf.DefaultReleaseModel.SHA256 = ""
+	if _, err := installModelArtifact("", "", filepath.Join(t.TempDir(), "m.gguf"), "", false); err == nil || !strings.Contains(err.Error(), "no pinned URL/SHA-256") {
+		t.Fatalf("unpinned default release = %v, want pinned refusal", err)
+	}
+
+	// Default install downloads from DefaultReleaseModel.URL and enforces its pinned SHA-256.
+	payload := []byte("verified-release-bytes")
+	sum := sha256.Sum256(payload)
+	wantHex := hex.EncodeToString(sum[:])
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(payload)
+	}))
+	defer srv.Close()
+
+	auditgguf.DefaultReleaseModel = auditgguf.ReleaseModelSpec{
+		Name:   "test-default",
+		URL:    srv.URL + "/gofastr-audit-s1-q4_0.gguf",
+		SHA256: wantHex,
+	}
+	dest := filepath.Join(t.TempDir(), "installed.gguf")
+	gotHex, err := installModelArtifact("", "", dest, "", false)
+	if err != nil || gotHex != wantHex {
+		t.Fatalf("default installModelArtifact = (%q, %v), want (%q, nil)", gotHex, err, wantHex)
 	}
 }
