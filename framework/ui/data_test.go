@@ -291,6 +291,16 @@ func TestDataTableRendersHeadersAndRows(t *testing.T) {
 		{Cells: map[string]render.HTML{"name": render.Text("Bob"), "email": render.Text("b@x.com")}},
 	}))
 	mustContainS(t, h, `role="table"`, `role="rowgroup"`, `role="row"`, `role="cell"`, `scope="col"`, `>Name<`, `>Email<`, `>Alice<`, `>b@x.com<`)
+	mustNotContainS(t, h, `data-hui-table-row-click`)
+}
+
+func TestDataTableRowClick(t *testing.T) {
+	t.Parallel()
+	h := string(DataTableRows(DataTableConfig{RowClick: true}, []Column{{Key: "name", Header: "Name", RowHeader: true}}, []Row{
+		{Cells: map[string]render.HTML{"name": Link(LinkConfig{Href: "/p/1", Text: "Harbor"})}},
+	}))
+	mustContainS(t, h, `data-hui-table-row-click`)
+	mustContainS(t, dataTableStyle.Entry().CSSFor(style.DefaultTheme()), `[data-hui-table-row-click] > .fui-data-table__scroll > .fui-data-table__table > tbody > tr:has(> :is(th[scope="row"], td) > a[href], > :is(th[scope="row"], td) > :not(table, [data-hui-table]) a[href])`)
 }
 
 func TestDataTableSortableColumnRendersClickableLink(t *testing.T) {

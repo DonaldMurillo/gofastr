@@ -36,7 +36,9 @@ type CommandPaletteConfig struct {
 	// TriggerText is the field trigger's visible text. Default: the placeholder.
 	TriggerText string
 	// EmptyHTML is the fallback listbox HTML rendered at first paint when Commands is empty.
-	EmptyHTML string
+	EmptyHTML     string
+	AutoHighlight bool
+	FetchOnFocus  bool
 	// Commands is the initial list shown on open. Without RPCPath it is
 	// filtered client-side; with RPCPath it renders at first paint until
 	// the reader types.
@@ -92,6 +94,9 @@ func CommandPaletteFunc(build func(ctx context.Context) CommandPaletteConfig) *w
 func checkCommandPalette(cfg CommandPaletteConfig) {
 	if cfg.RPCPath == "" && len(cfg.Commands) == 0 {
 		panic("ui: CommandPalette requires RPCPath or Commands")
+	}
+	if cfg.FetchOnFocus && cfg.RPCPath == "" {
+		panic("ui: CommandPalette FetchOnFocus requires RPCPath")
 	}
 	if cfg.Search && len(cfg.Commands) == 0 {
 		panic("ui: CommandPalette Search requires Commands — they are the list a reader sees before typing")
@@ -183,6 +188,8 @@ func commandPalette(cfg CommandPaletteConfig, build func(context.Context) Comman
 			placeholder:   palettePlaceholder(ctx, c),
 			debounceMs:    debounce,
 			emptyHTML:     c.EmptyHTML,
+			autoHighlight: c.AutoHighlight,
+			fetchOnFocus:  c.FetchOnFocus,
 			search:        c.Search,
 			options:       paletteCommandsToOptions(c.Commands),
 			title:         i18nui.CommandPaletteTitle.Text(ctx),
@@ -276,6 +283,8 @@ type commandPaletteSlot struct {
 	placeholder   string
 	debounceMs    int
 	emptyHTML     string
+	autoHighlight bool
+	fetchOnFocus  bool
 	search        bool
 	options       []headless.ComboboxOption
 	title         string
@@ -343,6 +352,8 @@ func (s *commandPaletteSlot) Render() render.HTML {
 		Options:        opts,
 		EmptyHTML:      render.HTML(s.emptyHTML),
 		Inline:         true,
+		AutoHighlight:  s.autoHighlight,
+		FetchOnFocus:   s.fetchOnFocus,
 		Parts:          parts,
 		Strings:        s.words,
 	}, paletteComboboxClasses.get())
