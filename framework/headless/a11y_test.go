@@ -2591,6 +2591,20 @@ func TestE2E_ComboboxAutoHighlightAndFetchOnFocus(t *testing.T) {
 	mustPoll(t, ctx, `document.getElementById('cmd').getAttribute('aria-activedescendant') === 'cmd-b' && document.getElementById('cmd-b')?.classList.contains('is-active')`, "batched signal swap desynchronized aria-activedescendant")
 	dispatchKey(t, ctx, `#cmd`, "Enter")
 	mustPoll(t, ctx, `document.getElementById('cmd').value === 'Beta'`, "Enter did not pick auto-highlighted option")
+	// Tab away while RPC is pending, let fresh results land while dismissed, then refocus.
+	mustEval(t, ctx, `(() => {
+		const i = document.getElementById('cmd');
+		i.focus();
+		i.value = 'tab';
+		i.dispatchEvent(new Event('input', {bubbles: true}));
+		i.dispatchEvent(new KeyboardEvent('keydown', {key: 'Tab', bubbles: true, cancelable: true}));
+		i.blur();
+	})()`)
+	time.Sleep(40 * time.Millisecond)
+	mustEval(t, ctx, `window.__gofastr.setSignal('cmd-res', '<li role="option" id="cmd-fresh" data-value="Fresh">Fresh</li>')`)
+	mustPoll(t, ctx, `!!document.getElementById('cmd-fresh')`, "fresh signal never painted")
+	mustClick(t, ctx, `#cmd`)
+	mustPoll(t, ctx, `document.getElementById('cmd').getAttribute('aria-activedescendant') === 'cmd-fresh'`, "refocus after dismissed pending RPC did not highlight fresh result")
 	// Static filtering skips disabled matches and highlights the next enabled option.
 	mustClick(t, ctx, `#st`)
 	mustSendKeys(t, ctx, `#st`, "s")

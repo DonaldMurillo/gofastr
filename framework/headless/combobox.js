@@ -314,9 +314,10 @@
       if (typeof value === 'string') queueMicrotask(() => {
         for (const list of doc.querySelectorAll(LIST + '[data-cui-signal="' + CSS.escape(name) + '"]')) {
           const input = inputOf(list);
-          if (!input || dismissed.has(input)) continue;
-          input.setAttribute('aria-activedescendant', '');
+          if (!input) continue;
           if (!wait.has(input)) stale.delete(input);
+          if (dismissed.has(input)) continue;
+          input.setAttribute('aria-activedescendant', '');
           announce(list);
           if (!list.hasAttribute('data-search') && doc.activeElement === input) {
             list.scrollTop = 0;
