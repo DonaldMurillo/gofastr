@@ -90,6 +90,75 @@ func SessionMiddleware(mgr *AuthManager, opts ...SessionMiddlewareOption) middle
 	}
 }
 
+// ExternalSession identifies one host-owned sign-in. ID is a stable, unique
+// sign-in identifier scoped to its issuer. Resolve verifies that same session
+// and returns its current user, (nil, nil) when signed out, or an error when
+// verification is unavailable. It must be safe to call after the initial
+// request, without retaining the request or its body.
+type ExternalSession struct {
+	ID      string
+	Resolve func(context.Context) (User, error)
+}
+
+// ExternalSessionMiddleware adapts a host's session verifier to GoFastr's
+// session, role and ownership checks. Use it as the sole session authority.
+// A zero ExternalSession means no credentials. Provider errors fail closed.
+func ExternalSessionMiddleware(source func(*http.Request) (ExternalSession, error)) middleware.Middleware {
+	if source == nil {
+		panic("auth: ExternalSessionMiddleware requires a session source")
+	}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx := r.Context()
+			if _, embedded := embed.GrantFromContext(ctx); embedded || framework.IsInProcessRequest(r) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			session, err := source(r)
+			if err == nil {
+				ctx, err = session.bind(ctx)
+			}
+			if err != nil {
+				writeAuthError(w, r, http.StatusServiceUnavailable, reasonTryAgainShortly)
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+}
+
+func (s ExternalSession) bind(ctx context.Context) (context.Context, error) {
+	ctx = context.WithValue(ctx, sessionAssuranceKey{}, false)
+	if s.ID == "" && s.Resolve == nil {
+		return handler.SetUser(ctx, nil), nil
+	}
+	if strings.TrimSpace(s.ID) == "" || s.Resolve == nil {
+		return ctx, errors.New("auth: incomplete external session")
+	}
+	tenant := handler.GetTenantID(ctx)
+	user, err := s.Resolve(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	if embed.IsNilValue(user) {
+		return handler.SetUser(ctx, nil), nil
+	}
+	id := user.GetID()
+	if strings.TrimSpace(id) == "" {
+		return ctx, errors.New("auth: external session returned an empty user ID")
+	}
+	digest := credentialDigest([]string{"external", s.ID})
+	ctx = handler.SetCredential(handler.SetUser(ctx, user), digest)
+	return handler.WithPrincipalCheck(ctx, func(current context.Context) (context.Context, bool) {
+		fresh, err := s.Resolve(handler.SetTenantID(current, tenant))
+		if err != nil || embed.IsNilValue(fresh) || fresh.GetID() != id {
+			return current, false
+		}
+		refreshed := handler.SetCredential(handler.SetUser(current, fresh), digest)
+		return context.WithValue(refreshed, sessionAssuranceKey{}, false), true
+	}), nil
+}
+
 // SessionManager returns the manager whose SessionMiddleware found the request's user, nil when none did,
 // and whether that session passed the two-factor challenge.
 func SessionManager(ctx context.Context) (mgr *AuthManager, twoFactor bool) {

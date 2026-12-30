@@ -179,6 +179,61 @@ There is no retry with the process-wide extractor. Requests and calls without
 an override keep using the process default. Change that default only at
 startup with `owner.SetExtractor`.
 
+### Keep sessions with your identity provider
+
+Use `auth.ExternalSessionMiddleware` on routes where the host owns the
+session. Install it before `RequireSession`, role checks and the app
+handler. Use one session authority per route. Keep sign-in, sign-out,
+MFA, cookie policy and CSRF protection with the host. GoFastr installs
+no login endpoints and mints no local session in this setup.
+
+The source identifies a single sign-in. Its resolver checks the session
+and loads the current user and roles, both for the initial request and
+when a stream rechecks its principal. Capture an immutable session
+reference in the closure. Verify the provider credentials using your
+existing integration. Never trust a client-supplied user ID or roles.
+
+<!-- gofastr:compile
+-->
+```go
+package example
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/DonaldMurillo/gofastr/battery/auth"
+)
+
+type HostSessions interface {
+	VerifiedSessionID(*http.Request) (string, error)
+	CurrentUser(context.Context, string) (auth.User, error)
+}
+
+func members(s HostSessions, next http.Handler) http.Handler {
+	sessions := auth.ExternalSessionMiddleware(func(r *http.Request) (auth.ExternalSession, error) {
+		id, err := s.VerifiedSessionID(r)
+		if err != nil || id == "" {
+			return auth.ExternalSession{}, err
+		}
+		return auth.ExternalSession{
+			ID: id,
+			Resolve: func(ctx context.Context) (auth.User, error) {
+				return s.CurrentUser(ctx, id)
+			},
+		}, nil
+	})
+	return sessions(auth.RequireSession()(next))
+}
+```
+
+Use a stable issuer-specific sign-in ID. Map the account to the same
+user ID as your owner columns. Return an empty session for absent or
+invalid credentials and `(nil, nil)` from the resolver for expired or
+revoked sessions. A provider error or incomplete session returns HTTP 503.
+A stream stops on revocation, lookup failure or a change of user.
+GoFastr does not infer two-factor assurance from the external session.
+
 ### A link from another site into a guarded page
 
 Because session cookies use `SameSite=Strict`, top-level links from email or chat omit the cookie. When a cross-site `GET`/`HEAD` document navigation arrives with no session cookie and would hit a `401` or a login redirect, `SessionMiddleware` responds with a `200` (`Cache-Control: no-store`) same-origin hop page (`Refresh: 0;url=<path>` + Continue link, customizable via `AuthConfig.Pages.Hop`). The browser reloads same-site with the cookie attached. A navigation that a service worker passes on, which arrives with `Sec-Fetch-Dest: empty`, gets the hop too. Non-navigation requests (`fetch`, islands, `POST`, `curl`) are untouched.
