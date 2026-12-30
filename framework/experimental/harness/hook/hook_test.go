@@ -169,3 +169,28 @@ func TestRunPreservesHolderStartError(t *testing.T) {
 		t.Fatalf("res=%+v logs=%s", res, logs.String())
 	}
 }
+
+func TestResultSummaryAndTrimmedOutput(t *testing.T) {
+	for _, tc := range []struct {
+		r    Result
+		want string
+	}{
+		{Result{Event: "PreToolUse", Duration: 2 * time.Second, TimedOut: true, ExitCode: -1}, "hook PreToolUse timed out after 2s"},
+		{Result{Event: "PreToolUse", Duration: 30 * time.Millisecond, ExitCode: 3}, "hook PreToolUse exit 3 after 30ms"},
+		{Result{Event: "Stop", Duration: time.Millisecond}, "hook Stop ok in 1ms"},
+	} {
+		if got := tc.r.Summary(); got != tc.want {
+			t.Errorf("Summary = %q, want %q", got, tc.want)
+		}
+	}
+	r := Result{Output: "abcdef"}
+	if r.TrimOutput(6) != "abcdef" || r.TrimOutput(3) != "abc…" || r.TrimOutput(0) != "…" {
+		t.Errorf("TrimOutput = %q, %q, %q", r.TrimOutput(6), r.TrimOutput(3), r.TrimOutput(0))
+	}
+	runner := New()
+	for _, h := range []Hook{{Command: "true"}, {Event: "Stop"}} {
+		if err := runner.Register(h); err == nil || err.Error() != "hook: Event and Command are required" || len(runner.HooksFor(h.Event)) != 0 {
+			t.Errorf("Register(%+v) = %v, want it refused and nothing registered", h, err)
+		}
+	}
+}

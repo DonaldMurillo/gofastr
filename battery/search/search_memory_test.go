@@ -1786,3 +1786,52 @@ func TestSQLiteCaseVariantKeepsPrefixIndex(t *testing.T) {
 		t.Errorf("score after reopening as Docs = %v, want %v", got, before)
 	}
 }
+
+var sqlBackends = map[string]func(*testing.T) Backend{
+	"sqlite":   func(t *testing.T) Backend { return newSQLiteFTS(t) },
+	"postgres": func(t *testing.T) Backend { return newSearchIndex(t, nil) },
+}
+
+func TestListingPagesWithoutAQuery(t *testing.T) {
+	for name, open := range sqlBackends {
+		t.Run(name, func(t *testing.T) {
+			b := open(t)
+			for _, id := range []string{"1", "2", "3", "4"} {
+				mustIndex(t, b, Document{ID: id, Type: "note", Text: "entry " + id})
+			}
+			mustIndex(t, b, Document{ID: "0", Type: "other", Text: "entry 0"})
+			for _, c := range []struct {
+				limit, offset int
+				want          []string
+			}{
+				{0, 1, []string{"2", "3", "4"}}, {2, 1, []string{"2", "3"}}, {0, 9, nil}, {1, -5, []string{"1"}},
+			} {
+				got := resultIDs(mustSearch(t, b, Query{Type: "note", Limit: c.limit, Offset: c.offset}))
+				if !slices.Equal(got, c.want) {
+					t.Errorf("limit %d offset %d: got %v, want %v", c.limit, c.offset, got, c.want)
+				}
+			}
+		})
+	}
+}
+
+func TestSQLBackendsWrapACancelledStatement(t *testing.T) {
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	for name, open := range sqlBackends {
+		t.Run(name, func(t *testing.T) {
+			b := open(t)
+			mustIndex(t, b, Document{ID: "kept", Text: "hello world"})
+			_, searchErr := b.Search(gone, Query{Text: "hello"})
+			_, listErr := b.Search(gone, Query{})
+			for op, err := range map[string]error{
+				"index": b.Index(gone, Document{ID: "new", Text: "hello again"}), "delete": b.Delete(gone, "kept"), "search": searchErr, "list": listErr,
+			} {
+				if err == nil || !strings.HasPrefix(err.Error(), "search: ") || !errors.Is(err, context.Canceled) {
+					t.Errorf("%s under a cancelled context = %v", op, err)
+				}
+			}
+			assertSingleID(t, b, Query{Text: "hello"}, "kept")
+		})
+	}
+}

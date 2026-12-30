@@ -5956,6 +5956,7 @@ func rustImplTarget(line string) string {
 	if afterFor, ok := splitTopLevelFor(s); ok {
 		s = afterFor
 	}
+	s = stripRustRefPrefix(s)
 	if idx := strings.IndexByte(s, '<'); idx >= 0 {
 		s = s[:idx]
 	}

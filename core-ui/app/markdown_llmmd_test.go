@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
@@ -116,6 +117,22 @@ func assertLacksAll(t *testing.T, got string, banned ...string) {
 		if strings.Contains(got, b) {
 			t.Errorf("unexpected %q in:\n%s", b, got)
 		}
+	}
+}
+
+func TestMarkdownEscapesLineMarkersAndSkipsUnusableTags(t *testing.T) {
+	for in, want := range map[string]string{
+		`<p>![not an image](x)</p>`:                             `\![not an image](x)`,
+		`<p>1) first</p>`:                                       `1\) first`,
+		`<p>12. twelfth</p>`:                                    `12\. twelfth`,
+		`<p>3 apples</p>`:                                       `3 apples`,
+		`<p>before <img alt="no source"> after</p>`:             `before  after`,
+		"<pre>\r\ncode</pre>":                                   `code`,
+		`<p>the word hidden is only text</p>`:                   `the word hidden is only text`,
+		"<p>shown</p><div hidden>secret</div><pre>\nkeep</pre>": "shown\nkeep",
+		`<table><caption>Totals</caption><tr></tr><tr><th>A</th><th>B</th></tr><tr><td>1|2</td><td><img alt="x"> <a name="n">anchor</a></td></tr></table>`: "Totals\n\n| A | B |\n| --- | --- |\n| 1\\|2 | anchor |",
+	} {
+		assertMDEq(t, in, want)
 	}
 }
 
@@ -771,6 +788,83 @@ func TestAppLLMMDKeepsLocalePrefix(t *testing.T) {
 	assertContainsAll(t, AppLLMMDCtx(i18n.WithPathLocale(context.Background(), set, "en"), a), "(/about/llm.md)")
 }
 
+func TestLLMMDStaticExportLinksAndIndex(t *testing.T) {
+	a := newIndexApp()
+	exported := WithExportedDocs(WithLinkBase(context.Background(), "/site/"), map[string][]string{
+		"/about": {"/about"}, "/products/:slug": {"/products/red oak", "/products/b"},
+	})
+	index := AppLLMMDCtx(exported, a)
+	assertContainsAll(t, index,
+		"| / |  | — |\n",
+		"| [/about](/site/about/llm.md) |  | — |\n",
+		"| /products/:slug: [/products/red oak](/site/products/red%20oak/llm.md), [/products/b](/site/products/b/llm.md) |  | ``slug`` | — |\n",
+		"| /confirm |  | dialog | — |\n")
+	served := AppLLMMDCtx(WithoutAPIIndex(context.Background()), NewApp(""))
+	if strings.Contains(index, "/api/llm.md") || strings.Contains(served, "/api/llm.md") || !strings.HasPrefix(served, "# Application: Page Reference\n") {
+		t.Errorf("an export or a server without the API index must not link it:\n%s\n%s", index, served)
+	}
+
+	links := NewScreen("/links", NewStaticComponent(
+		`<p><a href="/about">About</a> <a href="/files/x.pdf">File</a> <a href="//cdn.example/x">CDN</a> <img src="/logo.png" alt="Logo"></p>`))
+	es := i18n.WithPathLocale(context.Background(), i18n.PathLocales{Default: "en", Prefixed: []string{"es"}}, "es")
+	es = WithLinkKeep(es, func(p string) bool { return p == "/files/x.pdf" })
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		want string
+	}{
+		{"base", WithLinkBase(context.Background(), "/site"), "[About](/site/about) [File](/site/files/x.pdf) [CDN](//cdn.example/x) ![Logo](/site/logo.png)\n"},
+		{"locale keep", es, "[About](/es/about) [File](/files/x.pdf) [CDN](//cdn.example/x) ![Logo](/logo.png)\n"},
+		{"base and locale", WithLinkBase(es, "/site"), "[About](/site/es/about) [File](/site/files/x.pdf) [CDN](//cdn.example/x) ![Logo](/site/logo.png)\n"},
+	} {
+		if got := ScreenLLMMD(tc.ctx, links); !strings.HasSuffix(got, "## Page Content\n\n"+tc.want) {
+			t.Errorf("%s: document ends\n%s\nwant %s", tc.name, got, tc.want)
+		}
+	}
+	if got := ScreenLLMMD(context.Background(), NewScreen("/empty", NewStaticComponent(""))); !strings.HasSuffix(got, "## Page Content\n\n_(Screen renders no static content.)_\n") {
+		t.Errorf("empty screen document:\n%s", got)
+	}
+}
+
+func TestResultsCarryResolversPastTheRender(t *testing.T) {
+	user, runs := NewKey[string]("user"), 0
+	owner := user.From(func(ctx context.Context) (string, error) {
+		runs++
+		m, _ := MatchFromContext(ctx)
+		return "u-" + m.Param("id"), nil
+	})
+	a := NewApp("r")
+	a.RegisterScreen(NewScreen("/me/:id", &catchScreen{}).Resolve(owner), nil)
+	a.RegisterScreen(NewScreen("/who", NewContextComponent(func(ctx context.Context) render.HTML {
+		v, _ := user.Get(ctx)
+		return render.Text("is " + v)
+	})).Resolve(owner), nil)
+	ctx := context.Background()
+
+	doc, ok := ScreenLLMMDForPath(ctx, a, "/me/7")
+	if v, err := user.Get(doc.WithResolvers(ctx)); !ok || !doc.Allowed || err != nil || v != "u-7" || runs != 1 {
+		t.Errorf("after the document: %q, %v, %d runs", v, err, runs)
+	}
+	page, err := a.RenderPageResult(ctx, "/who")
+	if err != nil || !strings.Contains(string(page.HTML), "is u-") || runs != 2 {
+		t.Fatalf("page render: %v, %d runs, %s", err, runs, page.HTML)
+	}
+	if v, err := user.Get(page.WithResolvers(ctx)); err != nil || v != "u-" || runs != 2 {
+		t.Errorf("after the page the value should be reused: %q, %v, %d runs", v, err, runs)
+	}
+	if _, err := user.Get(ctx); !errors.Is(err, ErrNoResolver) || err.Error() != `app: "user" read outside a render: app: no such resolver` || user.Name() != "user" {
+		t.Errorf("read outside a render = %v", err)
+	}
+	if (ScreenLLMMDResult{}).WithResolvers(ctx) != ctx || (RenderResult{}).WithResolvers(ctx) != ctx {
+		t.Error("a result that ran no resolvers must hand ctx back unchanged")
+	}
+	overlay, err := ixCreateApp(t).RenderOverlayResult(ctx, "/new-product", "/products/9?tab=related", ScreenDrawer)
+	if as, isOverlay := OverlayFromContext(overlay.WithResolvers(ctx)); err != nil || !isOverlay || as != ScreenDrawer ||
+		OverlayOriginFromContext(overlay.WithResolvers(ctx)) != "/products/9" {
+		t.Errorf("overlay result context: %v %v origin %q, err %v", as, isOverlay, OverlayOriginFromContext(overlay.WithResolvers(ctx)), err)
+	}
+}
+
 func TestAppLLMMD_Empty(t *testing.T) {
 	assertContainsAll(t, AppLLMMD(NewApp("Empty")), "No pages registered", "/api/llm.md")
 }
@@ -1303,6 +1397,91 @@ func TestNewNodeLayoutStreamsFullAndPartial(t *testing.T) {
 	if len(pres.Fills) == 0 {
 		t.Errorf("partial /stream did not collect route area fills")
 	}
+}
+
+type nodeDetailScreen struct {
+	component.ContextOnly
+	id   string
+	fail error
+}
+
+func (s *nodeDetailScreen) SetParams(p map[string]string)      { s.id = p["id"] }
+func (s *nodeDetailScreen) Load(context.Context) error         { return s.fail }
+func (s *nodeDetailScreen) ScreenTitle(context.Context) string { return "Item " + s.id }
+func (s *nodeDetailScreen) RenderNode(context.Context) render.Node {
+	return render.El("p", map[string]string{"id": "item"}, render.TextNode("item <"+s.id+">"))
+}
+
+func TestNodePageHonorsPoliciesParamsAndLoadErrors(t *testing.T) {
+	a := NewApp("NodeApp")
+	shell := NewNodeLayout("shell", LayoutSpec{
+		Primary: PrimaryConfig{Transition: Crossfade(150 * time.Millisecond)},
+	}, func(_ context.Context, l *LayoutTree) render.Node { return l.PrimaryNode() })
+	a.SetDefaultLayout(shell)
+	decided := func(d Decision) Policy { return PolicyFunc(func(context.Context) Decision { return d }) }
+	membersOnly := i18n.Define("app_test.members_only", "Members only")
+	a.RegisterScreen(NewScreen("/items/:id", &nodeDetailScreen{}).WithTitle("Item"), nil)
+	a.RegisterScreen(NewScreen("/broken/:id", &nodeDetailScreen{fail: errors.New("store down")}), nil)
+	a.RegisterScreen(NewScreen("/moved", testNodeScreen{}).WithPolicy(decided(Decision{Kind: DecisionRedirect, URL: "/items/1"})), nil)
+	a.RegisterScreen(NewScreen("/secret", testNodeScreen{}).WithPolicy(decided(Decision{
+		Kind: DecisionBlock, Status: http.StatusForbidden, Reason: membersOnly, Params: map[string]any{"plan": "pro"},
+	})), nil)
+	a.RegisterScreen(NewScreen("/gone", testNodeScreen{}).WithPolicy(decided(Decision{Kind: DecisionBlock, Status: http.StatusNotFound, NotFound: true})), nil)
+	ctx := context.Background()
+
+	res, err := a.RenderPageResult(ctx, "/items/a&b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertContainsAll(t, string(res.HTML),
+		`<html dir="ltr" lang="en">`,
+		`data-cui-comp="`+shell.TransitionSheet()+`" data-cui-dir="ltr"`,
+		`<title>Item a&amp;b — NodeApp</title>`,
+		`data-cui-vt="vt-shell-primary"`,
+		`<p id="item">item &lt;a&amp;b&gt;</p>`)
+	var none *Layout
+	if res.Title != "Item a&b" || !strings.HasPrefix(shell.TransitionSheet(), "cui-vt-") || none.TransitionSheet() != "" {
+		t.Errorf("Title = %q", res.Title)
+	}
+	if moved, err := a.RenderPageResult(ctx, "/moved"); err != nil || moved.Kind != DecisionRedirect || moved.URL != "/items/1" || moved.HTML != "" {
+		t.Errorf("redirect policy: %+v, %v", moved, err)
+	}
+	secret, err := a.RenderPageResult(ctx, "/secret")
+	if err != nil || secret.Kind != DecisionBlock || secret.Status != http.StatusForbidden || secret.Reason != membersOnly || secret.Params["plan"] != "pro" || secret.HTML != "" {
+		t.Errorf("block policy: %+v, %v", secret, err)
+	}
+	var pe *PageError
+	if _, err := a.RenderPageResult(ctx, "/gone"); !errors.As(err, &pe) || !pe.NotFound || !pe.Policy || pe.Path != "/gone" {
+		t.Errorf("not-found policy error = %v", err)
+	}
+	if _, err := a.RenderPageResult(ctx, "/broken/9"); err == nil || err.Error() != `app: load failed for "/broken/9": store down` {
+		t.Errorf("load error = %v", err)
+	}
+}
+
+func TestNodeLayoutPlaceNodeWritesTheOutletCell(t *testing.T) {
+	aside := NewOutlet("aside", OutletOptions{
+		Default: NewStaticComponent("<p>help</p>"), Transition: Crossfade(100 * time.Millisecond),
+		Loading: &Loading{Show: LoadingComponent("<i>wait</i>"), After: 200 * time.Millisecond},
+	})
+	stray := NewOutlet("stray")
+	NewLayout("other", LayoutSpec{Outlets: []*Outlet{stray}}, func(_ context.Context, l *LayoutTree) render.HTML { return l.Primary() })
+	a := NewApp("NodeApp")
+	a.SetDefaultLayout(NewNodeLayout("shell", LayoutSpec{Outlets: []*Outlet{aside}}, func(_ context.Context, l *LayoutTree) render.Node {
+		return render.Group(l.PrimaryNode(), l.PlaceNode(aside), l.PlaceNode(stray), l.PlaceNode(nil))
+	}))
+	a.RegisterScreen(NewScreen("/", testNodeScreen{}), nil)
+	a.RegisterScreen(NewScreen("/own", testNodeScreen{}).Fill(aside, NewStaticComponent("<p>own aside</p>")), nil)
+
+	home := renderPageOK(t, a, context.Background(), "/")
+	assertContainsAll(t, home,
+		`<div data-cui-outlet="l:shell#aside" data-cui-vt="vt-shell-aside"><p>help</p></div>`+
+			`<template data-cui-after="200" data-cui-loading="l:shell#aside" data-cui-min="0"><i>wait</i></template>`)
+	if strings.Contains(home, "#stray") || strings.Count(home, "data-cui-outlet=") != 1 {
+		t.Errorf("an outlet another layout owns, or a nil handle, must place nothing: %s", home)
+	}
+	assertContainsAll(t, renderPageOK(t, a, context.Background(), "/own"), `data-cui-vt="vt-shell-aside"><p>own aside</p></div>`)
+	assertPanicContains(t, func() { NewNodeLayout("x", LayoutSpec{}, nil) }, "app: NewNodeLayout requires a non-nil build function")
 }
 
 func TestNodePagePanicRollsBackAndHonorsErrorBoundary(t *testing.T) {

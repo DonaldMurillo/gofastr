@@ -1741,3 +1741,70 @@ func TestRecoveryKeepsReaderFrom(t *testing.T) {
 	}()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 }
+
+type capableRecorder struct {
+	*httptest.ResponseRecorder
+	hijacks int
+	pushed  []string
+}
+
+var (
+	errHijackReached = errors.New("hijack reached the connection")
+	errNotOffered    = errors.New("writer does not offer the interface")
+)
+
+func (c *capableRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	c.hijacks++
+	return nil, nil, errHijackReached
+}
+
+func (c *capableRecorder) Push(target string, _ *http.PushOptions) error {
+	c.pushed = append(c.pushed, target)
+	return nil
+}
+
+func flushHijackPushThrough(mw Middleware, under http.ResponseWriter) (hijackErr, pushErr error) {
+	hijackErr, pushErr = errNotOffered, errNotOffered
+	mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.(http.Flusher).Flush()
+		if hj, ok := w.(http.Hijacker); ok {
+			_, _, hijackErr = hj.Hijack()
+		}
+		if pu, ok := w.(http.Pusher); ok {
+			pushErr = pu.Push("/app.css", nil)
+		}
+	})).ServeHTTP(under, httptest.NewRequest(http.MethodGet, "/", nil))
+	return hijackErr, pushErr
+}
+
+func TestWrappersForwardFlushHijackAndPush(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		mw                   Middleware
+		pushes               bool
+		bareHijack, barePush error
+	}{
+		{"logging", LoggingFn(discardLogger), true, errNotOffered, errNotOffered},
+		{"sampled logging", SampledLogging(2, time.Hour), true, errNotOffered, errNotOffered},
+		{"discard logging", DiscardLogging(), true, errNotOffered, errNotOffered},
+		{"recovery", discardRecovery(), true, http.ErrNotSupported, http.ErrNotSupported},
+		{"metrics", MetricsMiddleware(NewMetrics()), true, http.ErrNotSupported, http.ErrNotSupported},
+		{"cors", CORS(CORSConfig{}), false, errNoHijacker, errNotOffered},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			under := &capableRecorder{ResponseRecorder: httptest.NewRecorder()}
+			hijackErr, pushErr := flushHijackPushThrough(tc.mw, under)
+			if !under.Flushed || under.hijacks != 1 || !errors.Is(hijackErr, errHijackReached) {
+				t.Errorf("flushed=%v hijacks=%d hijackErr=%v; want the flush and hijack to reach the connection", under.Flushed, under.hijacks, hijackErr)
+			}
+			if tc.pushes && (pushErr != nil || len(under.pushed) != 1 || under.pushed[0] != "/app.css") {
+				t.Errorf("push: err=%v reached=%v", pushErr, under.pushed)
+			}
+			bare := httptest.NewRecorder()
+			hijackErr, pushErr = flushHijackPushThrough(tc.mw, bare)
+			if !bare.Flushed || !errors.Is(hijackErr, tc.bareHijack) || !errors.Is(pushErr, tc.barePush) {
+				t.Errorf("over a flush-only writer: flushed=%v hijack=%v push=%v; want %v, %v", bare.Flushed, hijackErr, pushErr, tc.bareHijack, tc.barePush)
+			}
+		})
+	}
+}

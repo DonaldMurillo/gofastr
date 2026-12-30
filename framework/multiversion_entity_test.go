@@ -424,6 +424,7 @@ func TestDisplayShowWhenRefused(t *testing.T) {
 		{"value", `status = "void"`, `"void" is not one of`, nil},
 		{"listvalue", `status in ["paid", "void"]`, `"void" is not one of`, nil},
 		{"self", `paid_on = "x"`, "cannot depend on itself", nil},
+		{"blank", "  ", "is blank", nil},
 		{"omit", `status = "paid"`, "not an editable form field", map[string]entity.FieldDisplay{"status": {Omit: true}}},
 		{"locked", `status = "paid"`, "not an editable form field", map[string]entity.FieldDisplay{"status": {Locked: true}}},
 	} {

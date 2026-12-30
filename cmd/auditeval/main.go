@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -155,9 +156,9 @@ func scoreRawGGUF(cases []goldCase, aud *auditgguf.Auditor) {
 		avgMs = totalMs / int64(len(cases))
 	}
 	fmt.Printf("[RawPureGoGGUF] total=%d tag_match=%d/%d (%.1f%%) verifier_valid=%d (%.1f%%) matched=%d (%.1f%%) avg_ms=%d\n",
-		len(cases), tagMatched, len(cases), 100*float64(tagMatched)/float64(len(cases)),
-		valid, 100*float64(valid)/float64(len(cases)),
-		matched, 100*float64(matched)/float64(len(cases)), avgMs)
+		len(cases), tagMatched, len(cases), pct(tagMatched, len(cases)),
+		valid, pct(valid, len(cases)),
+		matched, pct(matched, len(cases)), avgMs)
 }
 
 func evalRawGGUFCase(gc goldCase, aud *auditgguf.Auditor) rawGGUFOutcome {
@@ -222,8 +223,8 @@ func scorePipeline(cases []goldCase, neural uiaudit.NeuralAuditor, minConf float
 	}
 	fmt.Printf("[%s] total=%d tag_acc=%.1f%% (%d/%d) rule_acc=%.1f%% (%d/%d) FP=%d FN=%d\n",
 		mode, len(cases),
-		100*float64(correctTag)/float64(len(cases)), correctTag, len(cases),
-		100*float64(correctRule)/float64(len(cases)), correctRule, len(cases),
+		pct(correctTag, len(cases)), correctTag, len(cases),
+		pct(correctRule, len(cases)), correctRule, len(cases),
 		falsePos, falseNeg)
 }
 
@@ -426,7 +427,13 @@ func loadGold(path string) ([]goldCase, error) {
 		out = append(out, gc)
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return nil, errors.New("the file holds no benchmark cases")
+	}
+	return out, nil
 }
 
 func writeExportedPrompts(path string, cases []goldCase) error {

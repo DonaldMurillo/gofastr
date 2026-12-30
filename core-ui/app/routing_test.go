@@ -877,6 +877,36 @@ func TestRedirectKeepsParamBoundaries(t *testing.T) {
 	assertRedirect(t, a, RoutePath("/docs/red%2Foak/leaf"), "/archive/red%2Foak/leaf", true)
 }
 
+func TestRedirectPatternRefusesShadowsAndDuplicates(t *testing.T) {
+	build := func() *App {
+		a := NewApp("redir")
+		a.Register("/orders/:id", &catchScreen{}, nil)
+		a.Register("/files/{rest...}", &catchScreen{}, nil)
+		a.Register("/about", &stubComponent{html: "about"}, nil)
+		a.RedirectPattern("/o/{id:int}", "/orders/{id}")
+		a.RedirectPattern("/d/{rest...}", "/files/{rest...}")
+		return a
+	}
+	for _, tc := range []struct{ from, to, want string }{
+		{"/o/{n:int}", "/about", "app: duplicate redirect from /o/:n:int"},
+		{"/d/{more...}", "/about", "app: duplicate redirect from /d/:more*"},
+		{"/orders/{id}", "/about", "app: redirect from /orders/:id overlaps registered screen /orders/:id"},
+		{"/files/a/{rest...}", "/about", "app: redirect from /files/a/:rest* overlaps registered screen /files/:rest*."},
+		{"/{page}", "/orders/1", "app: redirect from /:page overlaps registered screen /about. Redirects are consulted before screens"},
+		{"/x/{id}", "/orders/{other}", "app: redirect target /orders/:other references param :other not declared in from /x/:id"},
+	} {
+		assertPanicContains(t, func() { build().RedirectPattern(tc.from, tc.to) }, tc.want)
+	}
+	a := build()
+	a.RedirectPattern("/o/{id}/print", "/orders/{id}")
+	a.RedirectPattern("/o/{slug:alpha}", "/about")
+	a.RedirectPattern("/d", "/about")
+	assertRedirect(t, a, "/o/7", "/orders/7", true)
+	assertRedirect(t, a, "/o/7/print", "/orders/7", true)
+	assertRedirect(t, a, "/o/seven", "/about", true)
+	assertRedirect(t, a, "/d", "/about", true)
+}
+
 func TestRedirectCarriesSlashKey(t *testing.T) {
 	a := NewApp("redir")
 	a.Register("/orders/:id", &catchScreen{}, nil)

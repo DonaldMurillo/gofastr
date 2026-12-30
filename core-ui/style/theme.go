@@ -260,6 +260,9 @@ func camelToKebab(s string) string {
 // Validate walks every typed token field of the theme and ensures each has a
 // non-empty Name + a non-zero Value.
 func (t Theme) Validate() error {
+	if err := validateExtensions(t.Extensions); err != nil {
+		return err
+	}
 	if err := validateTokens(reflect.ValueOf(t), "Theme"); err != nil {
 		return err
 	}

@@ -83,6 +83,13 @@ text ids.
 `EntityConfig` in `kiln/render` is what the tools read an entity with: it
 returns the `framework.EntityConfig` a world entity becomes.
 
+`set_theme` and `set_app_config` check the theme before they apply it. The
+text colour of a filled button needs a contrast of 4.5:1 or more against its
+fill: `primary-fg` on `primary` and `danger-fg` on `danger`, in `theme` and in
+`theme_dark`. A pair of hex colours below that is answered with a `validation`
+error that names the pair and its ratio, and the theme stays as it was. A
+colour the call leaves out keeps its default, so send both colours of a pair.
+
 `add_route` rejects a numeric `respond_json` status that is not an integer
 from 200 to 999 after JSON decoding. If decoding rounds a number to an integer,
 Kiln uses that integer both when adding the route and when serving it. For

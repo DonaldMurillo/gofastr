@@ -1832,3 +1832,107 @@ func TestAddedNoticeSkipsUnverifiedAddress(t *testing.T) {
 		t.Fatalf("notice mailed to unverified %q", to)
 	}
 }
+
+func TestOIDCVerifyClaimsNamesTheDefect(t *testing.T) {
+	f := &fakeIdP{issuer: "https://idp.example", clientID: "test-client", clientSecret: "test-secret"}
+	p := newTestProvider(t, f)
+	later := time.Now().Add(time.Hour).Unix()
+	for _, c := range []struct {
+		want string
+		mut  func(map[string]any)
+	}{
+		{"", func(map[string]any) {}},
+		{"", func(c map[string]any) { c["exp"], c["iat"], c["nbf"] = int(later), float64(later-3600), later-3600 }},
+		{"missing aud", func(c map[string]any) { delete(c, "aud") }},
+		{"missing exp", func(c map[string]any) { delete(c, "exp") }},
+		{"invalid exp", func(c map[string]any) { c["exp"] = "tomorrow" }},
+		{"invalid nbf", func(c map[string]any) { c["nbf"] = "now" }},
+		{"invalid iat", func(c map[string]any) { c["iat"] = true }},
+		{"missing sub", func(c map[string]any) { delete(c, "sub") }},
+		{"missing sub", func(c map[string]any) { c["sub"] = 42 }},
+	} {
+		claims := baseClaims(f)
+		c.mut(claims)
+		if err := p.verifyClaims(claims); (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
+			t.Errorf("verifyClaims = %v, want %q", err, c.want)
+		}
+	}
+}
+
+func TestOIDCVerifyIDTokenRefusesMalformedParts(t *testing.T) {
+	f := newFakeIdP(t)
+	p := newTestProvider(t, f)
+	header := b64u(mustJSONMarshal(t, f.defaultHeader()))
+	signed := func(payload string) string {
+		return header + "." + payload + "." + b64u(signRS256(t, f.rsaKey, []byte(header+"."+payload)))
+	}
+	mint := func(setup func()) string {
+		f.header, f.sign, f.transform, f.signAlg = nil, nil, nil, "RS256"
+		setup()
+		return f.mintIDToken(t)
+	}
+	good := mint(func() {})
+	if claims, err := p.verifyIDToken(ctxBg(), good, f.issuer+"/jwks"); err != nil || claims["sub"] != "user-123" {
+		t.Fatalf("baseline token: %v %v", claims, err)
+	}
+	_, payload, _ := strings.Cut(good, ".")
+	for _, c := range []struct{ want, token string }{
+		{"malformed id_token header", "!" + good},
+		{"malformed id_token header", b64u([]byte("not json")) + "." + payload},
+		{"malformed id_token signature", good + "!"},
+		{"malformed id_token payload", signed("!bad!")},
+		{"malformed id_token payload", signed(b64u([]byte("not json")))},
+		{"alg/key type mismatch (ES256 token, non-EC key)", mint(func() { f.header = map[string]any{"alg": "ES256"} })},
+		{"signature verification failed", mint(func() { f.signAlg, f.sign = "ES256", func([]byte) []byte { return make([]byte, 64) } })},
+		{`no signing key found for kid "rotated-away"`, mint(func() { f.header = map[string]any{"kid": "rotated-away"} })},
+	} {
+		if claims, err := p.verifyIDToken(ctxBg(), c.token, f.issuer+"/jwks"); err == nil || claims != nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("verifyIDToken = %v, %v; want %q", claims, err, c.want)
+		}
+	}
+}
+
+func TestParseJWKRefusesUnusableKeys(t *testing.T) {
+	n := new(big.Int).Lsh(big.NewInt(1), 2047)
+	nB64, eB64 := b64u(n.SetBit(n, 0, 1).Bytes()), b64u(big.NewInt(65537).Bytes())
+	ec := ecJWKMap("ec-1", &mustECKey(t).PublicKey)
+	x, y := ec["x"].(string), ec["y"].(string)
+	if k, ok := parseJWK(rawJWK{Kty: "RSA", Kid: "r", N: nB64, E: eB64}); !ok || k.alg != "RS256" || k.kid != "r" || k.rsa.E != 65537 {
+		t.Fatalf("RSA key: %+v %v", k, ok)
+	}
+	if k, ok := parseJWK(rawJWK{Kty: "EC", Use: "sig", Alg: "ES256", Crv: "P-256", X: x, Y: y}); !ok || k.alg != "ES256" || k.ec == nil {
+		t.Fatalf("EC key: %+v %v", k, ok)
+	}
+	for name, k := range map[string]rawJWK{
+		"encryption key":       {Kty: "RSA", Use: "enc", N: nB64, E: eB64},
+		"RSA key for ES256":    {Kty: "RSA", Alg: "ES256", N: nB64, E: eB64},
+		"RSA n not base64url":  {Kty: "RSA", N: "+/==", E: eB64},
+		"RSA e not base64url":  {Kty: "RSA", N: nB64, E: "+/=="},
+		"RSA exponent past 31": {Kty: "RSA", N: nB64, E: b64u(big.NewInt(1<<32 + 1).Bytes())},
+		"EC key for RS256":     {Kty: "EC", Alg: "RS256", Crv: "P-256", X: x, Y: y},
+		"EC P-384":             {Kty: "EC", Crv: "P-384", X: x, Y: y},
+		"EC x not base64url":   {Kty: "EC", Crv: "P-256", X: "+/==", Y: y},
+		"EC y not base64url":   {Kty: "EC", Crv: "P-256", X: x, Y: "+/=="},
+		"symmetric key":        {Kty: "oct"},
+	} {
+		if got, ok := parseJWK(k); ok {
+			t.Errorf("%s accepted as %+v", name, got)
+		}
+	}
+}
+
+func TestOrderedCacheReplacesAndEvictsOldestFirst(t *testing.T) {
+	c := newOrderedCache(2)
+	c.put("a", map[string]any{"v": 1})
+	c.put("a", map[string]any{"v": 2})
+	c.put("b", nil)
+	if got, ok := c.get("a"); !ok || got["v"] != 2 || c.l.Len() != 2 {
+		t.Fatalf("a = %v %v with %d entries", got, ok, c.l.Len())
+	}
+	c.put("c", nil)
+	_, a := c.get("a")
+	_, b := c.get("b")
+	if _, cOK := c.get("c"); a || !b || !cOK || len(c.m) != 2 {
+		t.Fatalf("after eviction a=%v b=%v c=%v size=%d", a, b, cOK, len(c.m))
+	}
+}

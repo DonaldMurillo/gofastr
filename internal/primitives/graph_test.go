@@ -615,6 +615,24 @@ decisions:
 	}
 }
 
+func TestPreferDocHitPicksOneFile(t *testing.T) {
+	store := &Primitive{Code: []Ref{{Value: "web/"}, {Value: "pkg/store/"}}}
+	for _, tc := range []struct {
+		hits string
+		prim *Primitive
+		want string
+	}{
+		{"pkg/store/readme.md docs/store.md", nil, "docs/store.md"},
+		{"docs/a.md docs/b.md", nil, ""},
+		{"docs/a.md docs/b.md pkg/store/readme.md", store, "pkg/store/readme.md"},
+		{"cmd/a.md cmd/b.md", store, ""},
+	} {
+		if got := preferDocHit(strings.Fields(tc.hits), tc.prim, []string{"", "docs/"}); got != tc.want {
+			t.Errorf("preferDocHit(%s) = %q, want %q", tc.hits, got, tc.want)
+		}
+	}
+}
+
 func TestLoadOrBuildSymbolIndexCacheHitAndInvalidation(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "go.mod", "module example.test/symcache\n\ngo 1.24\n")

@@ -6,10 +6,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	"github.com/DonaldMurillo/gofastr/kiln/render"
 	"github.com/DonaldMurillo/gofastr/kiln/world"
@@ -582,5 +584,73 @@ func TestPageResponseHasStrictCSP(t *testing.T) {
 	}
 	if !strings.Contains(csp, "default-src 'self'") || strings.Contains(csp, "unsafe-inline") {
 		t.Errorf("CSP unexpected: %q", csp)
+	}
+}
+
+func TestLayoutPropsMapToDesignSystemTokens(t *testing.T) {
+	stack := func(prop, value string) string {
+		return string(render.RenderNode(world.Node{Kind: "stack", Props: map[string]any{prop: value}}))
+	}
+	for value, want := range map[string]ui.Gap{"none": ui.GapNone, "xs": ui.GapXS, "sm": ui.GapSM, "md": ui.GapMD, "lg": ui.GapLG, "xl": ui.GapXL, "2xl": ui.Gap2XL, "huge": ui.GapMD} {
+		if got := stack("gap", value); got != string(ui.Stack(ui.StackConfig{Gap: want, Align: ui.AlignStretch, Justify: ui.JustifyStart})) {
+			t.Errorf("gap %q rendered %s", value, got)
+		}
+	}
+	for value, want := range map[string]ui.Align{"start": ui.AlignStart, "center": ui.AlignCenter, "end": ui.AlignEnd, "baseline": ui.AlignBaseline, "sideways": ui.AlignStretch} {
+		if got := stack("align", value); got != string(ui.Stack(ui.StackConfig{Gap: ui.GapMD, Align: want, Justify: ui.JustifyStart})) {
+			t.Errorf("align %q rendered %s", value, got)
+		}
+	}
+	for value, want := range map[string]ui.Justify{"center": ui.JustifyCenter, "end": ui.JustifyEnd, "between": ui.JustifyBetween, "around": ui.JustifyAround, "sideways": ui.JustifyStart} {
+		if got := stack("justify", value); got != string(ui.Stack(ui.StackConfig{Gap: ui.GapMD, Align: ui.AlignStretch, Justify: want})) {
+			t.Errorf("justify %q rendered %s", value, got)
+		}
+	}
+	for value, want := range map[string]ui.StatusVariant{"success": ui.StatusSuccess, "warning": ui.StatusWarning, "danger": ui.StatusDanger, "neutral": ui.StatusNeutral, "loud": ui.StatusInfo} {
+		got := render.RenderNode(world.Node{Kind: "callout", Props: map[string]any{"title": "T", "variant": value}})
+		if got != ui.Callout(ui.CalloutConfig{Title: "T", Variant: want}, "") {
+			t.Errorf("callout variant %q rendered %s", value, got)
+		}
+	}
+	if stack("gap", "xs") == stack("gap", "xl") || stack("align", "start") == stack("align", "end") || stack("justify", "end") == stack("justify", "around") {
+		t.Error("distinct layout values rendered the same markup")
+	}
+}
+
+func TestEntityConfigCarriesRelationsIndicesAndAccess(t *testing.T) {
+	e := &world.Entity{
+		Name:   "posts",
+		Fields: []world.Field{{Name: "title", Type: "string"}, {Name: "author_id", Type: "uuid"}},
+		Relations: []world.Relation{
+			{Name: "author", To: "users", ForeignKey: "author_id"},
+			{Name: "cover", Type: "Has_One", Entity: "images"},
+			{Name: "comments", Type: "has_many", Entity: "comments"},
+			{Name: "tags", Type: " many_to_many ", Entity: "tags", Through: "post_tags", LocalKey: "post_id", ForeignKeyTarget: "tag_id"},
+		},
+		Indices: []world.Index{{Name: "by_title", Columns: []string{"title"}, Unique: true}},
+		Access:  &world.AccessDeclaration{Read: "public", Delete: "admin"},
+	}
+	cfg, err := render.EntityConfig(e)
+	if err != nil {
+		t.Fatalf("EntityConfig: %v", err)
+	}
+	want := []framework.Relation{
+		{Type: framework.RelManyToOne, Name: "author", Entity: "users", ForeignKey: []string{"author_id"}},
+		{Type: framework.RelHasOne, Name: "cover", Entity: "images"},
+		{Type: framework.RelHasMany, Name: "comments", Entity: "comments"},
+		{Type: framework.RelManyToMany, Name: "tags", Entity: "tags", Through: "post_tags", LocalKey: "post_id", ForeignKeyTarget: "tag_id"},
+	}
+	if !reflect.DeepEqual(cfg.Relations, want) {
+		t.Errorf("relations = %+v\nwant %+v", cfg.Relations, want)
+	}
+	if len(cfg.Indices) != 1 || cfg.Indices[0].Name != "by_title" || !cfg.Indices[0].Unique || !reflect.DeepEqual(cfg.Indices[0].Columns, []string{"title"}) {
+		t.Errorf("indices = %+v", cfg.Indices)
+	}
+	if got := cfg.Exposure.Access; got.Read != "public" || got.Delete != "admin" || got.Create != "" {
+		t.Errorf("access = %+v", got)
+	}
+	e.Relations = []world.Relation{{Name: "x", Type: "sideways"}}
+	if _, err := render.EntityConfig(e); err == nil || err.Error() != `unknown relation type "sideways"` {
+		t.Errorf("unknown relation type: %v", err)
 	}
 }

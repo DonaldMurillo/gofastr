@@ -1628,3 +1628,28 @@ func TestPickerGrantDocsAreExact(t *testing.T) {
 		}
 	}
 }
+
+func TestSQLGrantStoreNamesTheStepAClosedDatabaseFailed(t *testing.T) {
+	db, err := localapp.OpenDB(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newSQLGrantStore(db)
+	ctx := context.Background()
+	if err := errors.Join(s.ensureSchema(ctx), db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	_, found, getErr := s.Get(ctx, "fs", "fs:read")
+	for want, err := range map[string]error{
+		"desktop: read grant: ":   getErr,
+		"desktop: write grant: ":  s.Set(ctx, "fs", "fs:read", grantAllow),
+		"desktop: reset grants: ": s.Reset(ctx),
+	} {
+		if err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("err = %v, want it to start %q", err, want)
+		}
+	}
+	if found {
+		t.Error("a failed read reported a grant")
+	}
+}

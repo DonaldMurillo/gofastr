@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"go/ast"
 	"go/format"
-	"go/parser"
 	"go/token"
 	"maps"
 	"path"
@@ -1666,7 +1665,8 @@ type handlerRef struct {
 }
 
 func handlerHasWebhookVerification(p *contracts.Pass, r Route, regFile *ast.File) bool {
-	refs := parseHandlerRefs(r.Handler)
+	var refs []handlerRef
+	collectHandlerRefs(r.handlerExpr, &refs)
 	if len(refs) == 0 {
 		return false
 	}
@@ -1678,16 +1678,6 @@ func handlerHasWebhookVerification(p *contracts.Pass, r Route, regFile *ast.File
 		}
 	}
 	return false
-}
-
-func parseHandlerRefs(handler string) []handlerRef {
-	expr, err := parser.ParseExpr(strings.TrimSpace(handler))
-	if err != nil {
-		return nil
-	}
-	var refs []handlerRef
-	collectHandlerRefs(expr, &refs)
-	return refs
 }
 
 func collectHandlerRefs(e ast.Expr, refs *[]handlerRef) {

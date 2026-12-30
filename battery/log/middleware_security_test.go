@@ -2045,3 +2045,174 @@ func assertDevImpliedLogToolsWithdrawn(t *testing.T, app *framework.App) {
 	}
 	mustLogIf(t, callLogTool(app, anon, "log_metrics", `{}`) == nil, "SECURITY: log_metrics answered after withdraw")
 }
+
+func TestLogFilterWindowAndLevelNarrowEntries(t *testing.T) {
+	entry := map[string]any{"time": "2026-05-20T12:00:00Z", "level": "WARN", "msg": "payment failed", "path": "/pay", "request_id": "r1"}
+	for name, c := range map[string]struct {
+		params map[string]any
+		entry  map[string]any
+		want   bool
+	}{
+		"no filter":                  {map[string]any{}, entry, true},
+		"since before the entry":     {map[string]any{"since_ts": "2026-05-20T11:59:59Z"}, entry, true},
+		"since after the entry":      {map[string]any{"since_ts": "2026-05-20T12:00:01Z"}, entry, false},
+		"until after the entry":      {map[string]any{"until_ts": "2026-05-20T12:00:00.5Z"}, entry, true},
+		"until before the entry":     {map[string]any{"until_ts": "2026-05-20T11:00:00Z"}, entry, false},
+		"an empty since is no bound": {map[string]any{"since_ts": ""}, map[string]any{"msg": "no time"}, true},
+		"a window and no time":       {map[string]any{"since_ts": "2026-05-20T11:00:00Z"}, map[string]any{"msg": "no time"}, false},
+		"a window and a bad time":    {map[string]any{"until_ts": "2026-05-21T00:00:00Z"}, map[string]any{"time": "noon"}, false},
+		"level at the entry's":       {map[string]any{"level": "warning"}, entry, true},
+		"level above the entry's":    {map[string]any{"level": "error"}, entry, false},
+		"a level it does not know":   {map[string]any{"level": "loud"}, entry, true},
+		"another request":            {map[string]any{"request_id": "r2"}, entry, false},
+		"a path it does not hold":    {map[string]any{"path": "/refund"}, entry, false},
+	} {
+		f, err := entryFilterFrom(c.params)
+		mustNoErr(t, err)
+		mustLogIf(t, f.match(c.entry) != c.want, "%s: match = %v, want %v", name, !c.want, c.want)
+	}
+}
+
+type failingBody struct {
+	*httptest.ResponseRecorder
+	keep int
+}
+
+func (f failingBody) Write(p []byte) (int, error) {
+	if f.keep < 0 {
+		return 0, io.ErrClosedPipe
+	}
+	return f.keep, nil
+}
+
+type dataWithErr struct {
+	data string
+	err  error
+}
+
+func (d *dataWithErr) Read(p []byte) (int, error) {
+	n := copy(p, d.data)
+	d.data = d.data[n:]
+	return n, d.err
+}
+
+func TestAccessWriterReadFromCountsWhatReachedTheClient(t *testing.T) {
+	for name, c := range map[string]struct {
+		keep   int
+		status int
+		src    io.Reader
+		n      int64
+		err    error
+	}{
+		"after a status the copy is counted": {0, http.StatusCreated, strings.NewReader("made"), 4, nil},
+		"a reader that fails at once":        {0, 0, &dataWithErr{err: io.ErrUnexpectedEOF}, 0, io.ErrUnexpectedEOF},
+		"data that ends with its last read":  {0, 0, &dataWithErr{data: "tail", err: io.EOF}, 4, nil},
+		"data cut off by an error":           {0, 0, &dataWithErr{data: "part", err: io.ErrUnexpectedEOF}, 4, io.ErrUnexpectedEOF},
+		"a client that is gone":              {-1, 0, strings.NewReader("lost"), 0, io.ErrClosedPipe},
+		"a client that takes less":           {3, 0, strings.NewReader("lost"), 3, io.ErrShortWrite},
+	} {
+		rec := httptest.NewRecorder()
+		rw := &countingResponseWriter{ResponseWriter: rec, status: http.StatusOK}
+		if c.keep != 0 {
+			rw.ResponseWriter = failingBody{rec, c.keep}
+		}
+		if c.status != 0 {
+			rw.WriteHeader(c.status)
+		}
+		n, err := rw.ReadFrom(c.src)
+		mustLogIf(t, n != c.n || err != c.err || rw.bytes != c.n, "%s: ReadFrom = %d, %v with %d bytes counted; want %d, %v", name, n, err, rw.bytes, c.n, c.err)
+	}
+}
+
+type pushingWriter struct {
+	http.ResponseWriter
+	pushed string
+}
+
+func (p *pushingWriter) Push(target string, _ *http.PushOptions) error { p.pushed = target; return nil }
+
+func TestAccessWriterPushAndHijackNeedAWriterThatCan(t *testing.T) {
+	plain := &countingResponseWriter{ResponseWriter: httptest.NewRecorder()}
+	conn, buf, err := plain.Hijack()
+	mustIf(t, conn != nil || buf != nil || !errors.Is(err, http.ErrNotSupported), "Hijack on a recorder = %v, %v, %v", conn, buf, err)
+	mustIf(t, !errors.Is(plain.Push("/app.css", nil), http.ErrNotSupported), "Push on a recorder did not report ErrNotSupported")
+	under := &pushingWriter{ResponseWriter: httptest.NewRecorder()}
+	mustNoErr(t, (&countingResponseWriter{ResponseWriter: under}).Push("/app.css", nil))
+	mustIf(t, under.pushed != "/app.css", "the writer was pushed %q", under.pushed)
+}
+
+func TestRemoteAddrReadsForwardingHeadersOnlyWhenTrusted(t *testing.T) {
+	for name, c := range map[string]struct {
+		trust       bool
+		header, val string
+		want        string
+	}{
+		"untrusted X-Real-IP":       {false, "X-Real-IP", "203.0.113.9", "10.0.0.1:5555"},
+		"trusted X-Real-IP":         {true, "X-Real-IP", "203.0.113.9", "203.0.113.9"},
+		"trusted X-Real-IP, junk":   {true, "X-Real-IP", "not an address", "10.0.0.1:5555"},
+		"trusted X-Forwarded, junk": {true, "X-Forwarded-For", "203.0.113.7, not an address", "10.0.0.1:5555"},
+		"trusted, no header":        {true, "X-Unrelated", "203.0.113.9", "10.0.0.1:5555"},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.RemoteAddr = "10.0.0.1:5555"
+		r.Header.Set(c.header, c.val)
+		mustLogIf(t, remoteAddr(r, c.trust) != c.want, "%s: remote = %q, want %q", name, remoteAddr(r, c.trust), c.want)
+	}
+}
+
+func TestStateDirAndFileSinksNameWhatTheyNeed(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", "")
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir, err := stateDir("notes")
+	mustIf(t, err != nil || dir != filepath.Join(home, ".local", "state", "notes"), "stateDir = %q, %v", dir, err)
+	_, err = stateDir("")
+	mustIf(t, err == nil || !strings.Contains(err.Error(), "non-empty app name"), "stateDir of no app = %v", err)
+	sink, err := DefaultFileSink("", FileOpts{})
+	mustIf(t, sink != nil || err == nil || !strings.Contains(err.Error(), "non-empty app name"), "DefaultFileSink of no app = %v, %v", sink, err)
+
+	blocker := filepath.Join(home, "a-file")
+	mustNoErr(t, os.WriteFile(blocker, nil, 0o600))
+	under := filepath.Join(blocker, "logs", "server.log")
+	sink, err = FileSink(under, FileOpts{})
+	mustIf(t, sink != nil || err == nil || !strings.HasPrefix(err.Error(), "log: mkdir "), "FileSink under a file = %v, %v", sink, err)
+	defer func() {
+		err, _ := recover().(error)
+		mustIf(t, err == nil || !strings.HasPrefix(err.Error(), "log: mkdir "), "MustFileSink under a file panicked with %v", err)
+	}()
+	MustFileSink(under, FileOpts{})
+}
+
+func TestSlogErrorReporterDefaultsItsMessageAndNamesTheRoute(t *testing.T) {
+	sink := &memSink{}
+	logger := slog.New(newFanoutHandler([]Sink{sink}, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	SlogErrorReporter{Logger: logger}.Report(ErrorReport{Error: "explode", Route: "GET /things/{id}"})
+	SlogErrorReporter{Logger: logger}.Report(ErrorReport{Message: "job.panic", Error: "explode"})
+	SlogErrorReporter{}.Report(ErrorReport{Error: "nowhere to go"})
+	lines := sink.lines()
+	mustIf(t, len(lines) != 2, "%d lines logged, want 2", len(lines))
+	var first, second map[string]any
+	mustNoErr(t, json.Unmarshal(lines[0], &first))
+	mustNoErr(t, json.Unmarshal(lines[1], &second))
+	mustIf(t, first["msg"] != "http.panic" || first["route"] != "GET /things/{id}" || first["level"] != "ERROR", "first = %v", first)
+	_, hasRoute := second["route"]
+	mustIf(t, second["msg"] != "job.panic" || hasRoute, "second = %v", second)
+	var none *HTTPErrorReporter
+	mustNoErr(t, none.Close())
+	stack := CaptureStack()
+	mustIf(t, !strings.Contains(stack, "TestSlogErrorReporterDefaultsItsMessageAndNamesTheRoute") || len(stack) > maxStackLen, "CaptureStack = %d bytes without this test's frame", len(stack))
+}
+
+func TestConsoleSinkFallsBackOnWhatIsNotARecord(t *testing.T) {
+	for _, line := range []string{`[1,2]`, `{"msg":"cut`, `{"msg":"x",`, `{"msg":}`} {
+		var buf bytes.Buffer
+		mustNoErr(t, sinkFor(&buf, false).Write([]byte(line)))
+		mustLogIf(t, buf.String() != line+"\n", "%s rendered as %q", line, buf.String())
+	}
+	var buf bytes.Buffer
+	mustNoErr(t, sinkFor(&buf, false).Write([]byte(`{"time":"2026-06-17T14:32:07.412Z","level":7,"msg":"m","empty":"","eq":"a=b"}`)))
+	for _, want := range []string{" 7 ", `empty=""`, `eq="a=b"`} {
+		mustLogIf(t, !strings.Contains(buf.String(), want), "missing %q in %q", want, buf.String())
+	}
+}

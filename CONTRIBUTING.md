@@ -55,9 +55,12 @@ SHORT=1 ./scripts/test-all.sh          # -short, skips the slow suites
 Quick iteration: `go test ./path/to/pkg/` on the packages you touched, plus
 `make test` (`-short`, the packages your change affects) for a fast sweep.
 
-`scripts/coverage-floors.sh` fails closed when a successful test run emits
-no coverage percentage (for example, `[no test files]`). It names the
-package and continues checking subsequent floors, then exits nonzero.
+`scripts/coverage-floors.sh` holds each package's coverage to its row in
+`scripts/coverage-floors.txt`. It fails when coverage is below a row, when
+it is 2.0 or more above one (run it with `--rebaseline`), and when a
+successful test run emits no coverage percentage (for example,
+`[no test files]`). It names the package and continues checking
+subsequent floors, then exits nonzero.
 
 `make test` and CI run through `cmd/affected`, which
 records the axe and semantic-coverage manifests in a per-checkout

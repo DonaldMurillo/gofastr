@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/datexport"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/query"
@@ -276,6 +277,7 @@ func (h countingHasher) Verify(p, hash string) bool    { return BcryptHasher{}.V
 
 func TestCustomHasherDummyCachedOnce(t *testing.T) {
 	withDefaultBcryptCost(t)
+	t.Cleanup(func() { dummyHashes.Delete(hasherKey(countingHasher{})) })
 	n := 0
 	if a, b := dummyHashFor(countingHasher{calls: &n}), dummyHashFor(countingHasher{calls: new(int)}); a != b || n != 1 {
 		t.Errorf("dummy derived %d times (same=%v), want 1", n, a == b)
@@ -1485,14 +1487,23 @@ func TestEraseRemovesLoginLimitRows(t *testing.T) {
 	}
 }
 
+func initLoginLimitManager(t *testing.T, rig *eraseRig, cfg *RateLimiterConfig) {
+	t.Helper()
+	mgrCfg := rig.config()
+	mgrCfg.LoginRateLimitPerAccount = cfg
+	t.Cleanup(func() {
+		datexport.UnregisterEraser("auth_login_limits")
+		datexport.UnregisterEraser("auth_login_limit_attempts")
+	})
+	initAuthManager(t, mgrCfg, NewCorePlugin())
+}
+
 func eraseLoginLimitRows(t *testing.T, scope string) {
 	t.Helper()
 	ctx, rig := context.Background(), newEraseRig(t)
 	ensureSchemas(t, rig.users, rig.sessions)
 	cfg := RateLimiterConfig{MaxAttempts: 1, Window: time.Hour, BlockDuration: time.Hour, Store: NewSQLRateLimitStore(rig.db, "login_limits"), Scope: scope}
-	mgrCfg := rig.config()
-	mgrCfg.LoginRateLimitPerAccount = &cfg
-	initAuthManager(t, mgrCfg, NewCorePlugin())
+	initLoginLimitManager(t, rig, &cfg)
 
 	const email, other = "erase-limit@example.com", "keep-limit@example.com"
 	u := seedUser(t, rig.users, email, "password123")
@@ -1524,9 +1535,7 @@ func TestEraseRemovesFoldedLoginLimit(t *testing.T) {
 	ctx, rig := context.Background(), newEraseRig(t)
 	ensureSchemas(t, rig.users, rig.sessions)
 	cfg := RateLimiterConfig{MaxAttempts: 1, Window: time.Hour, BlockDuration: time.Hour, Store: NewSQLRateLimitStore(rig.db, "login_limits")}
-	mgrCfg := rig.config()
-	mgrCfg.LoginRateLimitPerAccount = &cfg
-	initAuthManager(t, mgrCfg, NewCorePlugin())
+	initLoginLimitManager(t, rig, &cfg)
 
 	email := strings.Repeat("a", 237) + "@example.com"
 	u := seedUser(t, rig.users, email, "password123")
@@ -2697,4 +2706,88 @@ func checkMagicLinkExpiredAndCleanup(t *testing.T, s MagicLinkTokenStore) {
 	wantIs(t, err, ErrTokenNotFound)
 	_, err = s.RedeemToken(ctx, "unknown")
 	wantIs(t, err, ErrTokenNotFound)
+}
+
+func TestParseArgon2PHCRefusesMalformedHashes(t *testing.T) {
+	salt, key := base64.RawStdEncoding.EncodeToString([]byte("0123456789abcdef")), base64.RawStdEncoding.EncodeToString(make([]byte, 32))
+	p, ok := parseArgon2PHC("$argon2id$v=19$m=65536,t=3,p=2$" + salt + "$" + key)
+	if !ok || p.memory != 65536 || p.time != 3 || p.threads != 2 || string(p.salt) != "0123456789abcdef" || len(p.key) != 32 {
+		t.Fatalf("well-formed hash parsed as %+v, %v", p, ok)
+	}
+	for name, hash := range map[string]string{
+		"five fields":       "$argon2id$v=19$m=65536,t=3,p=2$" + salt,
+		"argon2i":           "$argon2i$v=19$m=65536,t=3,p=2$" + salt + "$" + key,
+		"no version":        "$argon2id$19$m=65536,t=3,p=2$" + salt + "$" + key,
+		"bare parameter":    "$argon2id$v=19$m65536,t=3,p=2$" + salt + "$" + key,
+		"non-numeric value": "$argon2id$v=19$m=lots,t=3,p=2$" + salt + "$" + key,
+		"salt not base64":   "$argon2id$v=19$m=65536,t=3,p=2$!!$" + key,
+		"key not base64":    "$argon2id$v=19$m=65536,t=3,p=2$" + salt + "$!!",
+		"zero time cost":    "$argon2id$v=19$m=65536,t=0,p=2$" + salt + "$" + key,
+		"no memory cost":    "$argon2id$v=19$t=3,p=2$" + salt + "$" + key,
+		"empty salt":        "$argon2id$v=19$m=65536,t=3,p=2$$" + key,
+	} {
+		if got, ok := parseArgon2PHC(hash); ok {
+			t.Errorf("%s parsed as %+v", name, got)
+		}
+		if (Argon2Hasher{}).Verify("password", hash) {
+			t.Errorf("%s verified a password", name)
+		}
+	}
+}
+
+type brokenHasher struct{ BcryptHasher }
+
+func (brokenHasher) Hash(string) (string, error) { return "", errors.New("hasher down") }
+
+func TestHashHelpersFallBackToBcrypt(t *testing.T) {
+	prev := DefaultHasher
+	t.Cleanup(func() { DefaultHasher = prev })
+	if _, err := (BcryptHasher{}).Hash(""); !errors.Is(err, ErrPasswordEmpty) {
+		t.Fatalf("empty password hashed: %v", err)
+	}
+	if dummyHashFor(nil) != dummyBcryptHash || dummyHashFor(brokenHasher{}) != dummyBcryptHash {
+		t.Fatal("a missing or failing hasher did not fall back to the bcrypt timing hash")
+	}
+	for _, h := range []PasswordHasher{nil, brokenHasher{}} {
+		DefaultHasher = h
+		if placeholderPasswordHash() != passwordPlaceholderHash {
+			t.Fatalf("placeholder under %T is not the bcrypt placeholder", h)
+		}
+	}
+	if _, err := newPlaceholderHash(); err == nil {
+		t.Fatal("a failing default hasher minted a placeholder")
+	}
+	DefaultHasher = nil
+	if hash, err := newPlaceholderHash(); err != nil || !strings.HasPrefix(hash, "$2") || (BcryptHasher{}).Verify("", hash) {
+		t.Fatalf("placeholder with no default hasher = %q, %v", hash, err)
+	}
+}
+
+func TestArrivalWriterPassesThroughUntilItHops(t *testing.T) {
+	rec := httptest.NewRecorder()
+	w := &arrivalHopWriter{ResponseWriter: rec, refused: func() bool { return true }}
+	n, err := w.ReadFrom(strings.NewReader("streamed"))
+	w.WriteHeader(http.StatusUnauthorized)
+	if n != 8 || err != nil || rec.Body.String() != "streamed" || !w.wrote || w.hopped || rec.Code != http.StatusOK || w.Unwrap() != http.ResponseWriter(rec) {
+		t.Fatalf("pass-through copied %d, %v: body %q, status %d, hopped %v", n, err, rec.Body, rec.Code, w.hopped)
+	}
+	rec = httptest.NewRecorder()
+	w = &arrivalHopWriter{ResponseWriter: rec, hopped: true}
+	w.WriteHeader(http.StatusTeapot)
+	n, err = w.ReadFrom(strings.NewReader("discarded"))
+	if n != 9 || err != nil || rec.Body.Len() != 0 || rec.Code != http.StatusOK || w.wrote {
+		t.Fatalf("after the hop: copied %d, %v into %q with status %d", n, err, rec.Body, rec.Code)
+	}
+	ring, err := newAEADKeyRing([]byte("current"), [][]byte{[]byte("old"), {}})
+	if err == nil || err.Error() != "PreviousEncryptionKeys[1] is empty" || ring.primary != nil {
+		t.Fatalf("key ring with an empty previous key = %+v, %v", ring, err)
+	}
+	old, _ := newAEADSealer([]byte("old"))
+	sealed, _ := old.seal("refresh-token")
+	ring, _ = newAEADKeyRing([]byte("current"), [][]byte{[]byte("old")})
+	for in, want := range map[string][3]any{sealed: {"refresh-token", true, true}, "": {"", false, true}, "!!": {"", false, false}, "AAAA": {"", false, false}} {
+		if plain, viaPrevious, ok := ring.open(in); [3]any{plain, viaPrevious, ok} != want {
+			t.Errorf("open(%q) = %q, %v, %v; want %v", in, plain, viaPrevious, ok, want)
+		}
+	}
 }

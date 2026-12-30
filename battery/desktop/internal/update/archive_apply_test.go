@@ -594,6 +594,7 @@ func TestLogDetailDropsPaths(t *testing.T) {
 		"link error":         {renameErr, "rename"},
 		"wrapped path error": {fmt.Errorf("desktop: create data dir %s: %w", dir, statErr), pe.Op},
 		"MoveTree fixed":     {errMoveDestExists, errMoveDestExists.Error()},
+		"syscall error":      {os.NewSyscallError("flock", fs.ErrPermission), "flock: permission denied"},
 		"other error":        {fmt.Errorf("must be absolute, got %q", dir), "not a file-system error"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1423,7 +1424,7 @@ func TestAllowedURLSchemeRules(t *testing.T) {
 			t.Errorf("AllowedURL(%q) = false", u)
 		}
 	}
-	for _, u := range []string{"http://localhost/manifest.json", "http://example.com/manifest.json", "ftp://example.com/x", "file:///etc/passwd", "https://", "not a url", ""} {
+	for _, u := range []string{"http://localhost/manifest.json", "http://example.com/manifest.json", "ftp://example.com/x", "file:///etc/passwd", "https://", "not a url", "", "https://example.com/%zz"} {
 		if AllowedURL(u) {
 			t.Errorf("AllowedURL(%q) = true", u)
 		}
@@ -1454,6 +1455,8 @@ func TestFetchErrorsCarryNoURL(t *testing.T) {
 	closed.Close()
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
+	expired, stop := context.WithDeadline(context.Background(), time.Now().Add(-time.Minute))
+	defer stop()
 	for name, c := range map[string]struct {
 		ctx       context.Context
 		url, want string
@@ -1461,6 +1464,7 @@ func TestFetchErrorsCarryNoURL(t *testing.T) {
 		"status":    {context.Background(), srv.URL + "/secret-feed/manifest.json", "status 404"},
 		"transport": {context.Background(), closedURL, "transport error"},
 		"cancelled": {cancelled, srv.URL + "/secret-feed/manifest.json", "cancelled"},
+		"timed out": {expired, srv.URL + "/secret-feed/manifest.json", "timed out"},
 	} {
 		_, err := Fetch(c.ctx, srv.Client(), c.url, 10)
 		if !errors.Is(err, ErrFetch) || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), "127.0.0.1") || strings.Contains(err.Error(), "secret-feed") {
@@ -1536,7 +1540,7 @@ func TestParseVersionAccepts(t *testing.T) {
 }
 
 func TestParseVersionRefuses(t *testing.T) {
-	for _, s := range []string{"", "1", "1.2", "1.2.3.4", "01.2.3", "1.02.3", "1.2.03", "1.2.x", "v1.2.3", "1.2.3-", "1.2.3-.", "1.2.3-01", "1.2.3-a..b", "1.2.3+a", "1.2.3-a+b", " 1.2.3", "1.2.3 ", "1.2.-3"} {
+	for _, s := range []string{"", "1", "1.2", "1.2.3.4", "01.2.3", "1.02.3", "1.2.03", "1.2.x", "v1.2.3", "1.2.3-", "1.2.3-.", "1.2.3-01", "1.2.3-a..b", "1.2.3+a", "1.2.3-a+b", " 1.2.3", "1.2.3 ", "1.2.-3", "18446744073709551616.0.0"} {
 		if _, err := ParseVersion(s); !errors.Is(err, ErrBadVersion) {
 			t.Errorf("ParseVersion(%q) = %v", s, err)
 		}
@@ -1682,5 +1686,259 @@ func TestRelaunchEnvReplacesEveryPredecessorEntry(t *testing.T) {
 	}
 	if env[1] != PredecessorEnv+"=7" {
 		t.Fatal("relaunchEnv mutated input")
+	}
+}
+
+func TestUnitSidePathsAndAbsence(t *testing.T) {
+	for _, c := range []struct {
+		unit        Unit
+		old, staged string
+	}{
+		{Unit{Current: "Notes.app"}, "Notes.app.old", "Notes.app.new"},
+		{Unit{Current: "dev.gofastr.notes", Sep: "~"}, "dev.gofastr.notes~old", "dev.gofastr.notes~new"},
+	} {
+		if c.unit.Old() != c.old || c.unit.New() != c.staged {
+			t.Errorf("%+v: Old %q New %q, want %q %q", c.unit, c.unit.Old(), c.unit.New(), c.old, c.staged)
+		}
+	}
+	missing := fmt.Errorf("stat: %w", fs.ErrNotExist)
+	for _, c := range []struct {
+		optional bool
+		err      error
+		want     bool
+	}{{true, missing, true}, {false, missing, false}, {true, fs.ErrPermission, false}} {
+		if got := (Unit{Optional: c.optional}).Absent(c.err); got != c.want {
+			t.Errorf("Unit{Optional: %v}.Absent(%v) = %v, want %v", c.optional, c.err, got, c.want)
+		}
+	}
+	if got := PlatformKey(); got != runtime.GOOS+"-"+runtime.GOARCH || !rePlatformKey.MatchString(got) {
+		t.Errorf("PlatformKey() = %q, not this host's GOOS-GOARCH feed key", got)
+	}
+}
+
+func TestExecRunnerOutputTellsAnExitFromAFailureToRun(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix command test")
+	}
+	if out, err := (ExecRunner{}).Output("sh", "-c", "printf ok"); err != nil || string(out) != "ok" {
+		t.Fatalf("Output = %q, %v", out, err)
+	}
+	_, err := (ExecRunner{}).Output("sh", "-c", "echo why >&2; exit 3")
+	var exit *ExitError
+	if !errors.As(err, &exit) || *exit != (ExitError{Name: "sh", Code: 3, Stderr: "why\n"}) || err.Error() != "sh exited 3" {
+		t.Fatalf("non-zero exit = %#v", err)
+	}
+	missing := filepath.Join(t.TempDir(), "no-such-tool")
+	var none *ExitError
+	if _, err := (ExecRunner{}).Output(missing); err == nil || errors.As(err, &none) || err.Error() != missing+" could not run" {
+		t.Fatalf("missing tool = %v", err)
+	}
+	err = (ExecRunner{}).Run("sh", "-c", "printf 'HEAD%0600d' 0; exit 1")
+	if err == nil || strings.Contains(err.Error(), "HEAD") || !strings.HasSuffix(err.Error(), ": "+strings.Repeat("0", 512)) {
+		t.Fatalf("a long failure output is not cut to its last 512 bytes: %v", err)
+	}
+}
+
+func TestMoveTreeOfAMissingSourceMovesNothing(t *testing.T) {
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "dst")
+	if err := MoveTree(filepath.Join(dir, "absent"), dst); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("MoveTree = %v, want fs.ErrNotExist", err)
+	}
+	if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+		t.Fatalf("a destination appeared: %v", err)
+	}
+}
+
+func TestCopyTreeRefusesALink(t *testing.T) {
+	src := t.TempDir()
+	if err := os.Symlink("target", filepath.Join(src, "link")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	dst := filepath.Join(t.TempDir(), "copy")
+	if err := copyTree(src, dst); !errors.Is(err, errNotRegular) {
+		t.Fatalf("copyTree = %v, want errNotRegular", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dst, "link")); !os.IsNotExist(err) {
+		t.Fatalf("the link was copied: %v", err)
+	}
+}
+
+func TestParseInfoPlistNamesWhatIsMalformed(t *testing.T) {
+	good := string(testInfoPlist("dev.gofastr.notes", "1.2.0"))
+	cut := func(after string) string { return good[:strings.Index(good, after)+len(after)] }
+	for name, c := range map[string]struct{ body, want string }{
+		"oversize":          {good + strings.Repeat(" ", maxInfoPlistSize), "larger than"},
+		"mismatched tags":   {strings.Replace(good, "</dict>\n</plist>", "</plist>", 1), "not well-formed XML"},
+		"another root":      {strings.NewReplacer("<plist version=\"1.0\">", "<root>", "</plist>", "</root>").Replace(good), "the root element is not <plist>"},
+		"key after key":     {strings.Replace(good, "<key>CFBundleName</key>", "<key>Stray</key><key>CFBundleName</key>", 1), "a <key> has no value"},
+		"empty key":         {strings.Replace(good, "<key>CFBundleName</key>", "<key></key>", 1), "an empty <key>"},
+		"value before key":  {strings.Replace(good, "<key>CFBundleName</key>", "<true/><key>CFBundleName</key>", 1), "a value has no <key>"},
+		"cut in a key":      {cut("<key>CFBundleName"), "unreadable <key>"},
+		"cut in the id":     {cut("<string>dev.gofastr"), "unreadable CFBundleIdentifier"},
+		"cut in a skipped":  {cut("<string>Not"), "not well-formed XML"},
+		"version in a dict": {strings.Replace(good, "<string>1.2.0</string>", "<dict><key>a</key><string>1.2.0</string></dict>", 1), "is not a <string>"},
+	} {
+		if info, err := ParseInfoPlist([]byte(c.body)); !errors.Is(err, ErrBadBundleInfo) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: info=%+v err=%v, want ErrBadBundleInfo naming %q", name, info, err, c.want)
+		}
+	}
+}
+
+func TestZipBundleInfoRefusesAnAmbiguousOrOversizePlist(t *testing.T) {
+	plist := testInfoPlist("dev.gofastr.notes", "1.2.0")
+	if _, err := zipBundleInfo([]byte("not a zip"), "Notes.app"); !errors.Is(err, ErrBadArchive) {
+		t.Errorf("not a zip: %v, want ErrBadArchive", err)
+	}
+	for name, c := range map[string]struct {
+		entries zipEntries
+		want    string
+	}{
+		"twice":    {zipEntries{"Notes.app/Contents/Info.plist": {plist, 0o644}, "Notes.app/Contents/./Info.plist": {plist, 0o644}}, "twice"},
+		"oversize": {zipEntries{"Notes.app/Contents/Info.plist": {append(plist, make([]byte, maxInfoPlistSize)...), 0o644}}, "larger than"},
+	} {
+		if info, err := zipBundleInfo(buildZip(t, c.entries), "Notes.app"); !errors.Is(err, ErrBadBundleInfo) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: info=%+v err=%v, want ErrBadBundleInfo naming %q", name, info, err, c.want)
+		}
+	}
+}
+
+func TestZipRootNameRefusesAnEscapeAndWantsAnAppOnlyWhenAsked(t *testing.T) {
+	plain := buildZip(t, zipEntries{"Notes/Notes.exe": {[]byte("x"), 0o755}})
+	if root, err := zipRootName(plain, false); err != nil || root != "Notes" {
+		t.Fatalf("zipRootName = %q, %v, want Notes", root, err)
+	}
+	for name, c := range map[string]struct {
+		data []byte
+		want string
+	}{
+		"a plain root where an app is required": {plain, `top-level directory "Notes" is not a .app bundle`},
+		"an entry above the root":               {buildZip(t, zipEntries{"Notes.app/x": {[]byte("x"), 0o644}, "../evil": {[]byte("x"), 0o644}}), "entry escapes the root"},
+	} {
+		if root, err := zipRootName(c.data, true); !errors.Is(err, ErrBadArchive) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %q, %v, want ErrBadArchive naming %q", name, root, err, c.want)
+		}
+	}
+}
+
+func TestExtractZipRefusesAnEmptyArchiveOrABadBundleName(t *testing.T) {
+	dest := t.TempDir()
+	if _, err := ExtractZip(buildZip(t, zipEntries{}), dest, "Notes.app"); !errors.Is(err, ErrBadArchive) || !strings.Contains(err.Error(), "archive is empty") {
+		t.Errorf("empty archive: %v", err)
+	}
+	for _, name := range []string{"", ".", "..", "Notes.app/Contents", "a/../.."} {
+		if _, err := ExtractZip(bundleZip(t), dest, name); !errors.Is(err, ErrBadArchive) || !strings.Contains(err.Error(), "bad bundle name") {
+			t.Errorf("bundle name %q: %v", name, err)
+		}
+	}
+	if left, _ := os.ReadDir(dest); len(left) != 0 {
+		t.Fatalf("refused extractions wrote %d entries", len(left))
+	}
+}
+
+func TestParseFeedRefusesASignedManifestThatIsNotJSON(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	manifest := []byte("version: 1.2.0\n")
+	sig := []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(priv, manifest)))
+	if f, err := ParseFeed(manifest, sig, pub, time.Now()); f != nil || !errors.Is(err, ErrBadManifest) || !strings.Contains(err.Error(), "not JSON") {
+		t.Fatalf("ParseFeed = %+v, %v", f, err)
+	}
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{{"ab", "ab", true}, {"ab", "ac", false}, {"ab", "abc", false}, {"", "", true}} {
+		if got := constantTimeEqualString(c.a, c.b); got != c.want {
+			t.Errorf("constantTimeEqualString(%q, %q) = %v", c.a, c.b, got)
+		}
+	}
+}
+
+func TestFetchReportsABodyCutShort(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "10")
+		_, _ = w.Write([]byte("short"))
+	}))
+	defer srv.Close()
+	body, err := Fetch(context.Background(), srv.Client(), srv.URL+"/x", 10)
+	if body != nil || !errors.Is(err, ErrFetch) || !strings.Contains(err.Error(), "reading the body failed") {
+		t.Fatalf("Fetch = %q, %v", body, err)
+	}
+}
+
+func windowsArchive(t *testing.T, dir string, extra zipEntries) string {
+	t.Helper()
+	exe, err := os.ReadFile(filepath.Join(windowsBundle(t, ""), "Notes.exe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := zipEntries{"Notes/": {nil, 0o755 | fs.ModeDir}, "Notes/Notes.exe": {exe, 0o755}, "Notes/" + WebView2LoaderName: {[]byte("loader"), 0o644}}
+	for name, e := range extra {
+		entries[name] = e
+	}
+	return writeZipFile(t, filepath.Join(dir, fmt.Sprintf("Notes-%d.zip", len(extra))), entries)
+}
+
+func TestWriteFeedChecksAWindowsArchive(t *testing.T) {
+	dir := t.TempDir()
+	keyPath, _, pub, _ := writeKeyFile(t, dir)
+	archive := windowsArchive(t, dir, nil)
+	out := filepath.Join(dir, "feed")
+	if err := WriteFeed(out, keyPath, "1.2.0", "", "windows-amd64", archive, "https://example.com/Notes.zip", 0); err != nil {
+		t.Fatal(err)
+	}
+	e, err := parseWrittenFeed(t, out, pub).Select("").Entry("windows-amd64")
+	data, _ := os.ReadFile(archive)
+	if err != nil || VerifyArchive(data, e) != nil {
+		t.Fatalf("entry %+v does not pin the archive: %v", e, err)
+	}
+	if err := WriteFeed(filepath.Join(dir, "newer"), keyPath, "1.3.0", "", "windows-amd64", archive, "https://example.com/Notes.zip", 0); err == nil || !strings.Contains(err.Error(), `says ProductVersion "1.2.0"`) {
+		t.Fatalf("version mismatch err = %v", err)
+	}
+	stray := windowsArchive(t, dir, zipEntries{"Notes/README.txt": {[]byte("x"), 0o644}})
+	if err := WriteFeed(filepath.Join(dir, "stray"), keyPath, "1.2.0", "", "windows-amd64", stray, "https://example.com/Notes.zip", 0); !errors.Is(err, ErrBadArchive) {
+		t.Fatalf("stray file err = %v, want ErrBadArchive", err)
+	}
+	for _, refused := range []string{"newer", "stray"} {
+		if _, err := os.Stat(filepath.Join(dir, refused, "manifest.json")); !os.IsNotExist(err) {
+			t.Errorf("%s: a refused feed wrote manifest.json", refused)
+		}
+	}
+}
+
+func TestWriteFeedRefusesAnOutputItCannotUse(t *testing.T) {
+	dir := t.TempDir()
+	keyPath, _, _, _ := writeKeyFile(t, dir)
+	archive := writeArchive(t, dir)
+	asDir := filepath.Join(dir, "manifest-is-a-directory")
+	if err := os.MkdirAll(filepath.Join(asDir, "manifest.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFeed(asDir, keyPath, "1.2.0", "", "darwin-arm64", archive, "https://example.com/a.zip", 0); err == nil || !strings.HasPrefix(err.Error(), "existing manifest: ") {
+		t.Errorf("manifest.json a directory: %v", err)
+	}
+	for _, out := range []string{archive, filepath.Join(archive, "feed")} {
+		err := WriteFeed(out, keyPath, "1.2.0", "", "darwin-arm64", archive, "https://example.com/a.zip", 0)
+		var pe *fs.PathError
+		if !errors.As(err, &pe) || pe.Op != "mkdir" {
+			t.Errorf("output under a file: %v, want a mkdir error", err)
+		}
+	}
+}
+
+func TestWindowsBundleNeedsAReadableRootAndIdentity(t *testing.T) {
+	if err := CheckWindowsBundle(filepath.Join(t.TempDir(), "absent"), "Notes"); !errors.Is(err, ErrBadArchive) || !strings.Contains(err.Error(), "bundle root unreadable") {
+		t.Errorf("absent root: %v", err)
+	}
+	for name, exe := range map[string][]byte{
+		"no version resource": []byte("MZ not an executable"),
+		"no app id":           winversiontest.PE(0x20b, winversion.Render(winversion.Info{Name: "Notes", Version: "1.2.0"}), 0),
+	} {
+		dir := windowsBundle(t, "")
+		if err := os.WriteFile(filepath.Join(dir, "Notes.exe"), exe, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if info, err := checkBundle(dir); !errors.Is(err, ErrBadBundleInfo) {
+			t.Errorf("%s: %+v, %v, want ErrBadBundleInfo", name, info, err)
+		}
 	}
 }

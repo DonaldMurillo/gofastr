@@ -1147,6 +1147,40 @@ func TestVTRegionNilWithoutNarrow(t *testing.T) {
 	assertNoSub(t, renderPath(t, a, "/"), "data-cui-vt-when")
 }
 
+func TestNewLayoutNamesTheInvalidDeclaration(t *testing.T) {
+	fade := app.Fade(time.Millisecond)
+	owned := app.NewOutlet("owned")
+	app.NewLayout("first", app.LayoutSpec{Outlets: []*app.Outlet{owned}}, func(_ context.Context, l *app.LayoutTree) render.HTML { return l.Primary() })
+	pick := func(context.Context) string { return "a" }
+	for _, tc := range []struct {
+		spec app.LayoutSpec
+		want string
+	}{
+		{app.LayoutSpec{Primary: app.PrimaryConfig{Transition: app.Transition{Name: "9lives"}}}, `primary: Transition.Name "9lives" is not a valid view-transition name`},
+		{app.LayoutSpec{Primary: app.PrimaryConfig{TransitionFor: pick}}, `primary: TransitionFor with an empty Transitions set has nothing to pick`},
+		{app.LayoutSpec{Primary: app.PrimaryConfig{Transitions: map[string]app.Transition{"a b": {Enter: fade}}}}, `primary: Transition.Name "a b" is not a valid view-transition name`},
+		{app.LayoutSpec{Primary: app.PrimaryConfig{Transitions: map[string]app.Transition{"back": {Enter: fade}}}}, `transition name "back" is a direction type (forward/back/reload) and cannot be reused`},
+		{app.LayoutSpec{Primary: app.PrimaryConfig{Transitions: map[string]app.Transition{"a": {Name: "x y"}}}}, `primary a: Transition.Name "x y" is not a valid view-transition name`},
+		{app.LayoutSpec{Primary: app.PrimaryConfig{Transitions: map[string]app.Transition{"a": {Enter: fade, Narrow: "1.px"}}}}, `primary a: Transition.Narrow "1.px" is not a plain CSS length`},
+		{app.LayoutSpec{Outlets: []*app.Outlet{nil}}, `app: layout "l" declares a nil outlet handle`},
+		{app.LayoutSpec{Outlets: []*app.Outlet{app.NewOutlet("o"), app.NewOutlet("o")}}, `declares outlet "o" twice: an address must name one region`},
+		{app.LayoutSpec{Outlets: []*app.Outlet{owned}}, `cannot declare outlet "owned": the handle is already bound to layout "first"`},
+		{app.LayoutSpec{Outlets: []*app.Outlet{app.NewOutlet("o", app.OutletOptions{Transition: app.Transition{Enter: fade, Narrow: "rem"}})}}, `outlet o: Transition.Narrow "rem" is not a plain CSS length`},
+		{app.LayoutSpec{Areas: []app.AreaSpec{{Name: "a b"}}}, `area name "a b" is invalid (allowed: letters, digits, '-', '_')`},
+		{app.LayoutSpec{Areas: []app.AreaSpec{{Name: "a"}, {Name: "a"}}}, `declares area "a" twice: an address must name one region`},
+		{app.LayoutSpec{Areas: []app.AreaSpec{{Name: "a", Transition: app.Transition{Name: "inherit"}}}}, `area a: Transition.Name "inherit" is not a valid view-transition name`},
+		{app.LayoutSpec{Areas: []app.AreaSpec{{Name: "a", Transition: app.Transition{Enter: fade, Narrow: "1.5.2em"}}}}, `area a: Transition.Narrow "1.5.2em" is not a plain CSS length`},
+	} {
+		assertPanicSub(t, func() {
+			app.NewLayout("l", tc.spec, func(_ context.Context, _ *app.LayoutTree) render.HTML { return "" })
+		}, tc.want)
+	}
+	assertPanicSub(t, func() { app.NewLayout("a b", app.LayoutSpec{}, nil) }, `app: layout name "a b" is invalid`)
+	ok := app.NewLayout("l", app.LayoutSpec{Primary: app.PrimaryConfig{Transition: app.Transition{Enter: fade, Narrow: "48.5rem"}}},
+		func(_ context.Context, l *app.LayoutTree) render.HTML { return l.Primary() })
+	assertSub(t, ok.TransitionCSS(), `@media (width >= 48.5rem) { [data-cui-vt="vt-l-primary"][data-cui-vt-when="(width >= 48.5rem)"] { view-transition-name: vt-l-primary; } }`)
+}
+
 func TestNewLayoutRefusesBadNarrowWidth(t *testing.T) {
 	for _, bad := range []string{"920", "100%", "wide", "920 PX"} {
 		mustPanicLike(t, func() {

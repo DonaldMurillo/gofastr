@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -54,6 +55,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/renderdiag"
 	"github.com/DonaldMurillo/gofastr/internal/retired"
 	"github.com/DonaldMurillo/gofastr/internal/retired/names"
+	"github.com/DonaldMurillo/gofastr/internal/searchmode"
 )
 
 // --- Shared sweep helpers ---
@@ -1567,4 +1569,167 @@ func TestSweepCoreStaticPageLinksEachComponentSheet(t *testing.T) {
 	page, err := newTestUIHostForMany(registerTestStyle(t, "sweep-a"), registerTestStyle(t, "sweep-b")).RenderStaticPage(context.Background(), "/")
 	mustNilErr(t, err)
 	wantCond(t, !strings.Contains(page, "comp-bundle.css"), "static page links bundle: "+excerpt(page, "comp-bundle"))
+}
+
+func TestSweepHostAccessorsReportTheConfiguredValues(t *testing.T) {
+	bare := sweepHost(nil)
+	dir := t.TempDir()
+	cssPath := filepath.Join(dir, "extra.css")
+	mustNilErr(t, os.WriteFile(cssPath, []byte(".x{color:red}"), 0o600))
+	fsys := fstest.MapFS{"a.txt": {Data: []byte("a")}}
+	ds := sweepHost(nil, WithCustomCSS(".y{}"), WithStaticDir(dir), WithPWA(PWAConfig{Name: "P"}))
+	ds.SetStaticFS(fsys)
+	_, bareLocales := bare.PathLocales()
+	_, bareSitemap := bare.SitemapXML("")
+	_, bareRobots := bare.RobotsTXT("")
+	for _, c := range []struct {
+		label string
+		ok    bool
+	}{
+		{"CustomCSS", ds.CustomCSS() == ".y{}" && bare.CustomCSS() == ""},
+		{"StaticDir", ds.StaticDir() == dir && bare.StaticDir() == ""},
+		{"HasStaticFS", ds.HasStaticFS() && !bare.HasStaticFS()},
+		{"StaticFS", reflect.DeepEqual(ds.StaticFS(), fs.FS(fsys)) && bare.StaticFS() == nil},
+		{"PWAEnabled", ds.PWAEnabled() && !bare.PWAEnabled()},
+		{"EmbedHost", bare.EmbedHost() == nil},
+		{"UIApp", ds.UIApp() == ds.App && ds.UIApp().Name == "x"},
+		{"PathLocales unset", !bareLocales},
+		{"SitemapXML unset", !bareSitemap},
+		{"RobotsTXT unset", !bareRobots},
+		{"ReadCustomCSSFile", ReadCustomCSSFile(cssPath) == ".x{color:red}"},
+		{"ReadCustomCSSFile of a missing file", ReadCustomCSSFile(filepath.Join(dir, "missing.css")) == ""},
+	} {
+		wantCond(t, c.ok, c.label+" does not report what the host was configured with")
+	}
+}
+
+func TestSweepStaticRenderErrorsNameThePathAndTheCause(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want []string
+	}{
+		{&NotFoundOutletError{Path: "/a"}, []string{`static render "/a"`, "FallbackNotFound outlet had no fill", "404"}},
+		{&StatusPageError{Path: "/b", Status: 410}, []string{`static render "/b"`, "answers 410, not 200"}},
+		{&PolicyBlockedError{Path: "/c", Decision: "block status 403"}, []string{`static render "/c"`, "policy returned block status 403"}},
+	} {
+		wantContains(t, tc.err.Error(), tc.want...)
+	}
+}
+
+func TestSweepUnconfiguredDocumentHandlersAnswer404(t *testing.T) {
+	bare := sweepHost(nil)
+	agent := newAgentReadyHost(WithAgentReady(AgentReadyConfig{BaseURL: "https://ok.example"}))
+	for _, c := range []struct {
+		name string
+		h    http.HandlerFunc
+	}{
+		{"pwa manifest", bare.handlePWAManifest},
+		{"pwa service worker", bare.handlePWAServiceWorker},
+		{"jwks", bare.handleJWKS},
+		{"jwks unsigned", agent.handleJWKS},
+		{"llms.txt", agent.handleLLMsTxt},
+		{"llms-full.txt", agent.handleLLMsFullTxt},
+	} {
+		rec := httptest.NewRecorder()
+		c.h(rec, httptest.NewRequest(http.MethodGet, "/x", nil))
+		wantEqual(t, rec.Code, http.StatusNotFound, c.name+" status")
+	}
+}
+
+func TestSweepAgentSigningJOSESignatureVerifiesOnEveryCurve(t *testing.T) {
+	input := []byte("protected.payload")
+	for _, curve := range []elliptic.Curve{elliptic.P256(), elliptic.P384(), elliptic.P521()} {
+		key := newECKey(t, curve)
+		rk, err := resolveSigningKey(AgentCardSigningKey{KeyID: "k", Signer: key})
+		mustNilErr(t, err)
+		sig, err := signJWSInput(rk, input)
+		mustNilErr(t, err)
+		wantCond(t, verifyRawJWS(t, key.Public(), rk.alg, input, sig), rk.alg+" signature does not verify")
+		rk.alg = "ES999"
+		_, err = signJWSInput(rk, input)
+		wantCond(t, err != nil && strings.Contains(err.Error(), `alg "ES999" on EC key`), fmt.Sprintf("unknown alg err = %v", err))
+	}
+}
+
+func chromePartsFor(page string) chromeParts {
+	p := chromeParts{page: page, headOpenInsert: "<!--open-->", headMeta: borrowBuilder(), headAfterComp: borrowBuilder(), headTail: borrowBuilder(), scripts: borrowBuilder()}
+	p.headMeta.WriteString("<!--meta-->")
+	p.headAfterComp.WriteString("<!--after-->")
+	p.headTail.WriteString("<!--tail-->")
+	p.scripts.WriteString("<!--scripts-->")
+	p.inlined = &firstPaintPlan{comp: &bundleBlock{names: []string{"a", "b"}, href: "/c.css?x=1&y=2"}}
+	p.inlined.comp.body = ".a{}"
+	p.inlined.app.body = ".app{}"
+	return p
+}
+
+func TestSweepDocumentStreamInjectsByMarkerWhenTheHeadIsUnusual(t *testing.T) {
+	logs := captureSlogBuf(t)
+	const viewport = `<meta content="width=device-width, initial-scale=1.0" name="viewport">`
+	for _, tc := range []struct{ name, page, want string }{
+		{"no head at all", "<html><body>x</body></html>", "<html><body>x<!--confirm--><!--widgets--></body></html>"},
+		{"head with attributes", `<head lang="en">` + viewport + "</head><body>x</body>",
+			`<head lang="en"><meta content="width=device-width, initial-scale=1.0, viewport-fit=cover" name="viewport">` +
+				`<!--meta--><style data-cui-bundle="a,b" data-cui-bundle-href="/c.css?x=1&amp;y=2">.a{}</style>` + "\n" +
+				`<!--after--><style id="cui-app-css">.app{}</style>` + "\n" +
+				"<!--tail--><!--scripts--><!--data-->\n</head><body>x<!--confirm--><!--widgets--></body>"},
+		{"plain head, no body close", "<head></head><body>x",
+			`<head><!--open--><!--meta--><style data-cui-bundle="a,b" data-cui-bundle-href="/c.css?x=1&amp;y=2">.a{}</style>` + "\n" +
+				`<!--after--><style id="cui-app-css">.app{}</style>` + "\n" + "<!--tail--><!--scripts--><!--data-->\n</head><body>x"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs.Reset()
+			parts := chromePartsFor(tc.page)
+			defer parts.release()
+			var out strings.Builder
+			writeDocumentStream(&out, parts, "<!--data-->", "<!--confirm-->", "<!--widgets-->")
+			wantEqual(t, out.String(), tc.want, "document")
+			if !strings.Contains(tc.want, "<!--confirm-->") {
+				wantContains(t, logs.String(), `injecting="confirm dialog"`, `injecting="widget chrome"`)
+			}
+		})
+	}
+}
+
+type robotsHeadComp struct{ seoTestComp }
+
+func (robotsHeadComp) ScreenSEO(context.Context) SEO { return SEO{Robots: `noindex, "nofollow"`} }
+
+func TestSweepContentOnlyStaticRenderKeepsOnlySearchHeadTags(t *testing.T) {
+	head := `<title>Own title</title><meta name="keywords" content="k"><script>alert(1)</script>`
+	a := app.NewApp("x")
+	a.Register("/", &robotsHeadComp{seoTestComp{headHTML: head}}, nil)
+	a.Register("/plain", &seoTestComp{headHTML: `<meta name="keywords" content="k">`}, nil)
+	ds := New(a)
+	ctx := searchmode.WithContentOnly(context.Background())
+	page, err := ds.RenderStaticPage(ctx, "/")
+	mustNilErr(t, err)
+	wantContains(t, page, `<meta name="robots" content="noindex, &#34;nofollow&#34;" data-cui-page-meta="">`, "<title>Own title</title>")
+	wantAbsent(t, page, "alert(1)", "/__gofastr/runtime", `id="cui-app-css"`)
+	full, err := ds.RenderStaticPage(context.Background(), "/")
+	mustNilErr(t, err)
+	wantContains(t, full, "/__gofastr/")
+	plain, err := ds.RenderStaticPage(ctx, "/plain")
+	mustNilErr(t, err)
+	wantAbsent(t, plain, "data-cui-page-meta", "keywords", "/__gofastr/")
+	wantEqual(t, ds.injectSearchHeadMeta(withoutRouteMeta(ctx), "<head></head>", "/", nil), "<head></head>", "route meta off")
+	wantEqual(t, ds.injectSearchHeadMeta(ctx, "<head></head>", "/nope", nil), "<head></head>", "unknown route")
+}
+
+func TestSweepHeadScrubRebuildsTheTitleFromDecodedText(t *testing.T) {
+	got := stripInlineScripts(`<title lang="en" onclick="x()">Tom &amp; <b>Jerry</b></title><meta name="a" content="b">`)
+	wantEqual(t, got, `<title lang="en">Tom &amp; &lt;b&gt;Jerry&lt;/b&gt;</title><meta name="a" content="b">`, "scrubbed head")
+}
+
+func TestSweepModulePreloadsMergeThePageAndItsChromeMarkup(t *testing.T) {
+	const page, chrome = `<div data-cui-reveal></div>`, `<div data-cui-poll="5s"></div><div data-cui-reveal></div>`
+	pageOnly := mergeNeededModules(page, "")
+	wantCond(t, len(pageOnly) > 0 && slices.Equal(pageOnly, mergeNeededModules(page, "<p>plain</p>")), "chrome with no marker changed the module list")
+	both := mergeNeededModules(page, chrome)
+	wantCond(t, slices.Equal(both, mergeNeededModules(page+chrome, "")) && slices.IsSorted(both) && len(both) > len(pageOnly),
+		fmt.Sprintf("merged = %v, want the sorted union of %v and the chrome's modules", both, pageOnly))
+	links := runtimeModulePreloadLinksExtra(page, chrome, pageOnly[0])
+	wantAbsent(t, links, "/runtime/"+pageOnly[0]+".js")
+	wantEqual(t, strings.Count(links, `<link rel="preload"`), len(both)-1, "preload links after skipping one module")
+	wantEqual(t, runtimeModulePreloadLinksExtra("<p>plain</p>", ""), "", "links for a page with no marker")
 }

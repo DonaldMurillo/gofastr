@@ -561,3 +561,48 @@ func TestRestrictToNilIsANoOp(t *testing.T) {
 		t.Errorf("nil file set narrowed the report")
 	}
 }
+
+func TestNewPassRefusesAMissingOrNonDirectoryRoot(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := NewPass(filepath.Join(dir, "absent"), nil); err == nil || !strings.Contains(err.Error(), "read root") {
+		t.Errorf("NewPass(missing) err = %v", err)
+	}
+	if _, err := NewPass(writeTemp(t, dir, "a.go", "package a\n"), nil); err == nil || !strings.Contains(err.Error(), "is not a directory") {
+		t.Errorf("NewPass(file) err = %v", err)
+	}
+}
+
+func TestPassLineAccessorsAndRelativePaths(t *testing.T) {
+	dir := t.TempDir()
+	writeTemp(t, dir, "a.go", "package a\n\n\tvar X = 1  \n")
+	writeTemp(t, dir, "legacy/x.css", ".a{}\n")
+	writeTemp(t, dir, "ui/y.css", ".b{}\n")
+	cfg := DefaultConfig()
+	cfg.Exempt = []string{"legacy/**"}
+	p := mustPass(t, dir, cfg)
+	if got := p.Line("a.go", 3); got != "var X = 1" {
+		t.Errorf("Line(a.go, 3) = %q", got)
+	}
+	if p.Line("a.go", 0) != "" || p.Line("a.go", 99) != "" || p.Line("absent.go", 1) != "" || p.Lines("absent.go") != nil {
+		t.Error("an out-of-range line or an undiscovered file returned text")
+	}
+	if got := relPaths(p.ExemptStyleFiles()); len(got) != 1 || got[0] != "legacy/x.css" {
+		t.Errorf("ExemptStyleFiles = %v", got)
+	}
+	if got := p.Rel(filepath.Join(p.Root, "ui", "y.css")); got != "ui/y.css" {
+		t.Errorf("Rel = %q", got)
+	}
+	if got := ImportPathFor("", dir, filepath.Join(dir, "pkg", "sub")); got != "pkg/sub" {
+		t.Errorf("ImportPathFor without a module = %q", got)
+	}
+}
+
+func TestChangedFilesReportsAnUnresolvableRef(t *testing.T) {
+	dir, _ := sweepGitRepo(t)
+	if files, err := ChangedFiles(dir, "no-such-ref"); err == nil || !strings.Contains(err.Error(), "git diff") || files != nil {
+		t.Errorf("ChangedFiles(bad ref) = %v, %v", files, err)
+	}
+	if got := SortedFiles(map[string]bool{"b.go": true, "a.go": true}); len(got) != 2 || got[0] != "a.go" || got[1] != "b.go" {
+		t.Errorf("SortedFiles = %v", got)
+	}
+}

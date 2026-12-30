@@ -80,3 +80,37 @@ func TestMatchFollowsThePreRouteHookAndRedirects(t *testing.T) {
 		t.Errorf("SECURITY: [route-disclosure] gated redirect = %+v", m)
 	}
 }
+
+func TestRegistrationOwnerGatesItsMiddlewareOnEveryMethodFunc(t *testing.T) {
+	r := router.New()
+	enabled := true
+	r.SetRegistrationOwner(func() string { return "billing" }, func(name string) bool { return name != "billing" || enabled })
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			w.Header().Set("X-Billing", "on")
+			next.ServeHTTP(w, req)
+		})
+	})
+	r.SetRegistrationOwner(nil, nil)
+	echo := func(w http.ResponseWriter, req *http.Request) { _, _ = w.Write([]byte(req.Method)) }
+	r.PostFunc("/item", echo)
+	r.PutFunc("/item", echo)
+	r.DeleteFunc("/item", echo)
+	r.PatchFunc("/item", echo)
+	for _, wantHeader := range []string{"on", ""} {
+		enabled = wantHeader != ""
+		for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch} {
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, httptest.NewRequest(method, "/item", nil))
+			if rec.Body.String() != method || rec.Header().Get("X-Billing") != wantHeader {
+				t.Errorf("%s with owner enabled=%t: body %q, X-Billing %q", method, enabled, rec.Body.String(), rec.Header().Get("X-Billing"))
+			}
+		}
+	}
+	defer func() {
+		if recover() == nil {
+			t.Error("SetRegistrationOwner accepted one callback without the other")
+		}
+	}()
+	r.SetRegistrationOwner(func() string { return "x" }, nil)
+}

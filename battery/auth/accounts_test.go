@@ -2213,3 +2213,91 @@ func TestSessionsRemainUnscoped(t *testing.T) {
 		t.Fatal("request with neither token nor grant was treated as scoped")
 	}
 }
+
+type scriptedAccounts struct {
+	ServiceAccountStore
+	sa  *ServiceAccount
+	err error
+}
+
+func (s scriptedAccounts) Get(context.Context, string) (*ServiceAccount, error) { return s.sa, s.err }
+
+func TestResolveTokenOwnerFailsClosed(t *testing.T) {
+	down := errors.New("db down")
+	users := func(u User, err error) UserStore {
+		s := newHookUserStore()
+		s.onFindByID = func(context.Context, string) (User, error) { return u, err }
+		return s
+	}
+	alice, bot := &BasicUser{ID: "u1", Email: "alice@example.com"}, &ServiceAccount{ID: "sa1", Roles: []string{"ci"}}
+	for name, c := range map[string]struct {
+		kind     string
+		users    UserStore
+		accounts ServiceAccountStore
+		wantID   string
+		reason   string
+	}{
+		"user":                      {OwnerKindUser, users(alice, nil), nil, "u1", ""},
+		"user, no user store":       {OwnerKindUser, nil, scriptedAccounts{sa: bot}, "", "owner_missing"},
+		"user lookup fails":         {OwnerKindUser, users(alice, down), nil, "", "owner_missing"},
+		"user gone":                 {OwnerKindUser, users(nil, nil), nil, "", "owner_missing"},
+		"service account":           {OwnerKindService, nil, scriptedAccounts{sa: bot}, "sa1", ""},
+		"service, no account store": {OwnerKindService, users(alice, nil), nil, "", "owner_missing"},
+		"service lookup fails":      {OwnerKindService, nil, scriptedAccounts{sa: bot, err: down}, "", "owner_missing"},
+		"service account gone":      {OwnerKindService, nil, scriptedAccounts{}, "", "owner_missing"},
+		"service account disabled":  {OwnerKindService, nil, scriptedAccounts{sa: &ServiceAccount{ID: "sa1", Disabled: true}}, "", "owner_disabled"},
+		"unknown owner kind":        {"team", users(alice, nil), scriptedAccounts{sa: bot}, "", "owner_missing"},
+	} {
+		got, reason := resolveTokenOwner(context.Background(), &APIToken{OwnerKind: c.kind, OwnerID: "id"}, c.users, c.accounts, nil)
+		if reason != c.reason || (got == nil) != (c.wantID == "") || got != nil && got.GetID() != c.wantID {
+			t.Errorf("%s: principal %v, reason %q; want id %q, reason %q", name, got, reason, c.wantID, c.reason)
+		}
+	}
+	sa, _ := resolveTokenOwner(context.Background(), &APIToken{OwnerKind: OwnerKindService}, nil, scriptedAccounts{sa: bot}, nil)
+	if sa.GetEmail() != "" || strings.Join(sa.GetRoles(), ",") != "ci" || !sa.(interface{ IsServiceAccount() bool }).IsServiceAccount() {
+		t.Errorf("service principal = %+v", sa)
+	}
+}
+
+type swapStore struct {
+	*memoryUserStore
+	swapped bool
+	err     error
+	calls   int
+}
+
+func (s *swapStore) SwapRoles(context.Context, string, []string, []string) (bool, error) {
+	s.calls++
+	return s.swapped, s.err
+}
+
+func TestSwapUserRolesAuditsOnlyAnAppliedSwap(t *testing.T) {
+	store, down := &swapStore{memoryUserStore: newMemoryUserStore()}, errors.New("db down")
+	rig := newAuthRig(t, rigUserStore(store), rigAudit(), rigCore())
+	for _, c := range []struct {
+		id      string
+		swapped bool
+		err     error
+		wantErr error
+		events  int
+		calls   int
+	}{
+		{"u1", true, nil, nil, 1, 1}, {"u1", false, nil, nil, 0, 1}, {"u1", false, down, down, 0, 1}, {"u\x001", true, nil, ErrUserNotFound, 0, 0},
+	} {
+		store.swapped, store.err, store.calls = c.swapped, c.err, 0
+		before := rig.audit.count("roles.updated")
+		got, err := rig.mgr.SwapUserRoles(context.Background(), c.id, []string{"user"}, []string{"admin"})
+		if got != (c.swapped && c.wantErr == nil) || !errors.Is(err, c.wantErr) || rig.audit.count("roles.updated")-before != c.events || store.calls != c.calls {
+			t.Errorf("%q swapped=%v err=%v: got %v, %v after %d store calls", c.id, c.swapped, c.err, got, err, store.calls)
+		}
+	}
+	if ev, _ := rig.audit.find("roles.updated"); ev.UserID != "u1" || ev.Meta["roles"] != "admin" {
+		t.Errorf("audit event = %+v", ev)
+	}
+	if ok, err := newAuthRig(t).mgr.SwapUserRoles(context.Background(), "u1", nil, nil); ok || err == nil || !strings.Contains(err.Error(), "does not support conditional role updates") {
+		t.Errorf("store without SwapRoles: %v, %v", ok, err)
+	}
+	if p, err := PluginAs[*TwoFAPlugin](rig.mgr, "core"); p != nil || err == nil || !strings.Contains(err.Error(), `plugin "core" is not *auth.TwoFAPlugin`) {
+		t.Errorf("PluginAs with the wrong type = %v, %v", p, err)
+	}
+}

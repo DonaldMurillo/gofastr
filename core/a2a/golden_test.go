@@ -1974,3 +1974,49 @@ func TestInvalidMessages32002(t *testing.T) {
 		t.Fatalf("missing message: err = %+v, want -32602", e.Error)
 	}
 }
+
+func TestExtendedCardFailuresAreMappedToJSONRPCErrors(t *testing.T) {
+	var card map[string]any
+	var cardErr error
+	h := newHarness(t, func(c *Config) {
+		c.ExtendedCard = func(context.Context, string) (map[string]any, error) { return card, cardErr }
+	})
+	for _, tc := range []struct {
+		name     string
+		card     map[string]any
+		err      error
+		params   any
+		wantCode int
+		wantMsg  string
+	}{
+		{"protocol error passes through", nil, Errorf(CodeInvalidRequest, "card refused"), struct{}{}, CodeInvalidRequest, "card refused"},
+		{"other errors are hidden", nil, errors.New("db password leaked"), struct{}{}, CodeInternalError, "internal error"},
+		{"unencodable card is hidden", map[string]any{"bad": make(chan int)}, nil, struct{}{}, CodeInternalError, "internal error"},
+		{"params must be an object", map[string]any{"name": "x"}, nil, []int{1}, CodeInvalidParams, ""},
+	} {
+		card, cardErr = tc.card, tc.err
+		_, e, raw := h.call("alice", MethodGetExtendedAgentCard, tc.params)
+		if e.Error == nil || e.Error.Code != tc.wantCode || (tc.wantMsg != "" && e.Error.Message != tc.wantMsg) || e.Result != nil || bytes.Contains(raw, []byte("password")) {
+			t.Errorf("%s: body=%s, want error %d %q", tc.name, raw, tc.wantCode, tc.wantMsg)
+		}
+	}
+}
+
+func TestHandlerSeesItsRequestAndCanFail(t *testing.T) {
+	h := newHarness(t, nil)
+	var viaTask, viaCtx string
+	h.setHandler(func(ctx context.Context, tc TaskContext) error {
+		viaTask = tc.Request().Header.Get("X-Owner")
+		if r, ok := RequestFromContext(ctx); ok {
+			viaCtx = r.Header.Get("X-Owner")
+		}
+		return tc.Fail(TextPart("could not do it"))
+	})
+	task := h.send("carol")
+	if task.Status.State != TaskStateFailed || statusText(task) != "could not do it" || viaTask != "carol" || viaCtx != "carol" {
+		t.Fatalf("state=%s text=%q request owner via task=%q via ctx=%q", task.Status.State, statusText(task), viaTask, viaCtx)
+	}
+	if r, ok := RequestFromContext(context.Background()); ok || r != nil {
+		t.Fatalf("RequestFromContext on a bare context = %v, %v", r, ok)
+	}
+}

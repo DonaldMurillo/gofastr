@@ -19,18 +19,21 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/internal/fileperm/filepermtest"
+	"github.com/DonaldMurillo/gofastr/internal/outputtest"
 	"github.com/DonaldMurillo/gofastr/kiln/chat"
 	"github.com/DonaldMurillo/gofastr/kiln/db"
 	"github.com/DonaldMurillo/gofastr/kiln/journal"
@@ -1615,5 +1618,179 @@ func assertWindowsWorkDirSwapBlocked(t *testing.T, tools *protocol.Tools, plante
 	}
 	if entries, _ := os.ReadDir(victim); len(entries) != 0 {
 		t.Errorf("wrote %d entries into victim", len(entries))
+	}
+}
+
+func runInProcess(t *testing.T, stdin string, mcpStdio, acpStdio bool, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	path := filepath.Join(home, "stdin")
+	if err := os.WriteFile(path, []byte(stdin), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	in, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldIn, loopback, custom := os.Stdin, kilnLoopbackBound, allowCustomAgent
+	os.Stdin = in
+	defer func() {
+		os.Stdin, kilnLoopbackBound, allowCustomAgent = oldIn, loopback, custom
+		in.Close()
+		signal.Reset(os.Interrupt, syscall.SIGTERM)
+	}()
+	stderr = outputtest.Stderr(t, func() {
+		stdout = outputtest.Stdout(t, func() { code = run(args, mcpStdio, acpStdio) })
+	})
+	return code, stdout, stderr
+}
+
+func TestRunInProcess(t *testing.T) {
+	initialize := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}` + "\n"
+	journalFile := filepath.Join(t.TempDir(), "s.jsonl")
+	notAFile := t.TempDir()
+	for _, tc := range []struct {
+		name     string
+		mcp, acp bool
+		stdin    string
+		args     []string
+		code     int
+		stdout   string
+		stderr   []string
+	}{
+		{"mcp answers initialize without http", true, false, initialize, []string{"--no-http", "--journal", ":memory:", "--agent", "some-agent -p"}, 0,
+			`"serverInfo"`, []string{"journal:   (in-memory", "custom: some-agent -p not started: an agent works over HTTP, which is off"}},
+		{"acp over a journal file", false, true, "", []string{"--no-http", "--journal", journalFile}, 0, "", []string{"journal:   " + journalFile}},
+		{"stdio with http starts the agent watcher", true, false, "", []string{"--addr", "127.0.0.1:0", "--journal", ":memory:", "--agent", "some-agent -p"}, 0,
+			"", []string{"Kiln runtime ready", "stdio transport active", "SKILL.md (synced)", "agent:     custom: some-agent -p"}},
+		{"stdio survives a busy port", false, true, "", []string{"--addr", busyAddr(t), "--journal", ":memory:"}, 0, "", []string{"http:      off, and the panel with it"}},
+		{"serve ends on a busy port", false, false, "", []string{"--addr", busyAddr(t), "--journal", ":memory:"}, 1, "", []string{"pass another --addr"}},
+		{"journal that cannot be opened", true, false, initialize, []string{"--no-http", "--journal", notAFile}, 1, "", []string{"open journal " + notAFile}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, stdout, stderr := runInProcess(t, tc.stdin, tc.mcp, tc.acp, tc.args...)
+			if code != tc.code || !strings.Contains(stdout, tc.stdout) || (tc.stdout == "") != (stdout == "") {
+				t.Errorf("exit %d with stdout %q, want exit %d and stdout containing %q\n%s", code, stdout, tc.code, tc.stdout, stderr)
+			}
+			for _, want := range tc.stderr {
+				if !strings.Contains(stderr, want) {
+					t.Errorf("stderr lacks %q:\n%s", want, stderr)
+				}
+			}
+			checkStdioJSONRPC(t, tc.name, stdout)
+		})
+	}
+}
+
+func TestAnnounceAgentSaysWhyNoAgentRuns(t *testing.T) {
+	for agentCmd, want := range map[string]string{
+		"":          "(none: pass --agent auto to pick an installed CLI,",
+		"auto":      "auto-detect found nothing on PATH (omp, claude-code, pi, codex)",
+		"none":      "(none: explicit)",
+		"bogus-cli": `"bogus-cli" is not a known adapter and its binary isn't on PATH`,
+	} {
+		var served, stdio bytes.Buffer
+		if !announceAgent(log.New(&served, "", 0), agentCmd, Adapter{}, false, false, true) || !strings.Contains(served.String(), want) {
+			t.Errorf("--agent %q over HTTP: log %q lacks %q, or the watcher was not started", agentCmd, served.String(), want)
+		}
+		if announceAgent(log.New(&stdio, "", 0), agentCmd, Adapter{}, false, true, true) || stdio.Len() != 0 {
+			t.Errorf("--agent %q in a stdio mode must stay silent and start no watcher, logged %q", agentCmd, stdio.String())
+		}
+	}
+}
+
+func TestMainHelpAndAgentWithoutOMP(t *testing.T) {
+	args := os.Args
+	t.Cleanup(func() { os.Args = args })
+	os.Args = []string{"kiln", "--help"}
+	help := outputtest.Stderr(t, main)
+	for _, want := range []string{"kiln agent [omp-args…]", "kiln serve [flags]", "kiln mcp   [flags]", "kiln acp   [flags]", "kiln freeze [flags]", "--journal path"} {
+		if !strings.Contains(help, want) {
+			t.Errorf("usage lacks %q", want)
+		}
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("PATH", home)
+	var code int
+	out := outputtest.Stderr(t, func() { code = runAgent(nil) })
+	if code != 1 || !strings.Contains(out, "omp not found in PATH") {
+		t.Fatalf("runAgent without omp = %d, stderr %q", code, out)
+	}
+	if got, err := os.ReadFile(filepath.Join(home, ".claude", "skills", "kiln", "SKILL.md")); err != nil || string(got) != kilnSkillContent {
+		t.Fatalf("runAgent must sync the skill before it looks for omp: %v", err)
+	}
+}
+
+func TestResolveAdapterNeedsTheCLIInstalled(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	for _, value := range []string{"auto", "omp", "claude-code", "--", "   "} {
+		if a, ok := resolveAdapter(value); ok {
+			t.Errorf("resolveAdapter(%q) = %q with nothing installed, want none", value, a.Name)
+		}
+	}
+	name := "claude"
+	if runtime.GOOS == "windows" {
+		name += ".bat"
+	}
+	if err := os.WriteFile(filepath.Join(bin, name), []byte("exit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"auto", "claude-code"} {
+		if a, ok := resolveAdapter(value); !ok || a.Name != "claude-code" {
+			t.Errorf("resolveAdapter(%q) = %q, %v with only claude installed, want claude-code", value, a.Name, ok)
+		}
+	}
+	if got := spawnPrefix(nil); len(got) != 0 {
+		t.Errorf("spawnPrefix(nil) = %v", got)
+	}
+}
+
+func TestRunFreezeWritesTheAppSpecAndReportsRefusals(t *testing.T) {
+	dir := t.TempDir()
+	journalOf := func(name, body string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	edit := func(id, op, payload string) string {
+		return `{"id":"` + id + `","ts":"2026-01-01T00:00:00Z","kind":"world_edit","op":"` + op + `","payload":` + payload + "}\n"
+	}
+	good := journalOf("good.jsonl", edit("1", "set_app_config", `{"config":{"name":"blog","api_prefix":"api","debug_endpoints":true,"auth":{},"admin":{},"pwa":{}}}`)+
+		edit("2", "add_entity", `{"entity":{"name":"posts","fields":[{"name":"title","type":"string","required":true}]}}`))
+	out := filepath.Join(dir, "build")
+	for _, tc := range []struct {
+		name string
+		args []string
+		code int
+		want []string
+	}{
+		{"writes", []string{"--journal", good, "--dir", out}, 0, []string{"[kiln freeze] warning: ", "[kiln freeze] wrote to " + out + "/", "  entities: 1  pages: 0  hooks: 0  routes: 0", "gofastr validate " + out + "/gofastr.yml"}},
+		{"missing journal", []string{"--journal", filepath.Join(dir, "absent.jsonl")}, 1, []string{"absent.jsonl not found"}},
+		{"corrupt journal", []string{"--journal", journalOf("corrupt.jsonl", "{not json}\n"+edit("2", "add_entity", `{"entity":{"name":"posts"}}`))}, 1, []string{"[kiln freeze] read: "}},
+		{"unreplayable journal", []string{"--journal", journalOf("replay.jsonl", edit("1", "add_field", `{"entity":"ghosts","field":{"name":"a","type":"string"}}`))}, 1, []string{"[kiln freeze] replay: journal: apply entry 1"}},
+		{"unwritable dir", []string{"--journal", good, "--dir", good}, 1, []string{"[kiln freeze] write: "}},
+	} {
+		var code int
+		stderr := outputtest.Stderr(t, func() { code = runFreeze(tc.args) })
+		if code != tc.code {
+			t.Errorf("%s: exit %d, want %d\n%s", tc.name, code, tc.code, stderr)
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(stderr, want) {
+				t.Errorf("%s: stderr lacks %q:\n%s", tc.name, want, stderr)
+			}
+		}
+	}
+	for _, name := range []string{"gofastr.yml", "world.json"} {
+		if body, err := os.ReadFile(filepath.Join(out, name)); err != nil || !strings.Contains(string(body), "posts") {
+			t.Errorf("%s: %v, want the posts entity in it", name, err)
+		}
 	}
 }

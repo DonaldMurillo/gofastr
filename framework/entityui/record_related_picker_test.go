@@ -1535,6 +1535,49 @@ func TestOverridePOSTOnly(t *testing.T) {
 	assertInvoiceUntouched(t, w)
 }
 
+func TestOverrideRefusalAnswersEachErrorWithItsStatus(t *testing.T) {
+	x := newInvoiceUI(t)
+	m, err := x.ui.meta("invoices")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]struct {
+		err    error
+		code   int
+		reason i18n.Phrase
+	}{
+		"unaudited":    {crud.ErrStateOverrideUnaudited, http.StatusConflict, reasonOverrideNoAudit},
+		"blank reason": {fmt.Errorf("wrapped: %w", crud.ErrStateOverrideNoReason), http.StatusBadRequest, reasonOverrideBlank},
+		"forbidden":    {crud.ErrForbidden, http.StatusForbidden, reasonOverrideDenied},
+		"invalid":      {&crud.ValidationError{}, http.StatusUnprocessableEntity, reasonOverrideFailed},
+		"unexpected":   {errors.New("disk full at /var/db"), http.StatusInternalServerError, reasonOverrideFailed},
+	}
+	for name, tc := range cases {
+		for _, ct := range []string{"application/json", "application/x-www-form-urlencoded"} {
+			req := httptest.NewRequest(http.MethodPost, "/api/invoices/inv-1/_override", nil)
+			req.Header.Set("Content-Type", ct)
+			rec := httptest.NewRecorder()
+			writeOverrideRefusal(rec, req, req.Context(), m, tc.err)
+			want := tc.reason.Text(req.Context(), map[string]any{"entity": m.singular(req.Context())})
+			got := html.UnescapeString(rec.Body.String())
+			if rec.Code != tc.code || !strings.Contains(got, want) || strings.Contains(got, "disk full") {
+				t.Errorf("%s (%s): status %d body %q, want %d %q", name, ct, rec.Code, got, tc.code, want)
+			}
+			if isJSON := strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json"); isJSON != (ct == "application/json") {
+				t.Errorf("%s (%s): answered as %q", name, ct, rec.Header().Get("Content-Type"))
+			}
+		}
+	}
+	for path, want := range map[string]string{
+		"/api/invoices/inv-1/_override": "inv-1", "/api/invoices/inv-1/_override/": "inv-1",
+		"/api/invoices/inv-1": "", "/_override": "", "/_override/_override": "",
+	} {
+		if got := overrideID(httptest.NewRequest(http.MethodPost, path, nil)); got != want {
+			t.Errorf("overrideID(%s) = %q, want %q", path, got, want)
+		}
+	}
+}
+
 func TestOverrideSuccessOneAuditRow(t *testing.T) {
 	w := newOverrideWorld(t, nil)
 	rec := postOverride(t, w, overrideCtx(overridePolicy(t, "invoices:override_state"), "boss"), "application/json", `{"state":"paid","reason":"caller paid by wire"}`)

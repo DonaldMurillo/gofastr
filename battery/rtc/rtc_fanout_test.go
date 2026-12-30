@@ -2429,3 +2429,40 @@ func TestOfferOnJoinReachesNewcomer(t *testing.T) {
 	mustIf(t, snapB.Sequence >= js, "newcomer snapshot seq %d >= join seq %d", snapB.Sequence, js)
 	b.expectSignal(t, "pA", "pB", "offer")
 }
+
+func TestConfigRefusalsAndLogScrubbing(t *testing.T) {
+	turn := []string{"turn:turn.example:3478"}
+	for name, cfg := range map[string]Config{
+		"TURN without a secret":   {TURN: &TURN{URLs: turn}},
+		"negative TURN TTL":       {TURN: &TURN{URLs: turn, Secret: "k", TTL: -time.Second}},
+		"unknown anonymous seats": {AnonymousSeats: AnonymousSeatPolicy(7)},
+	} {
+		mustPanic(t, name, func() { New(cfg) })
+	}
+	for raw, want := range map[string]bool{
+		"stun:[::1]:3478": true, "stun:[::1": false, "stun:[::1]x": false, "stun:[::1]:": false, "stun:[1.2.3.4]:3478": false,
+		"stun:[fe80::1%25eth0]:3478": false, "stun:host.example:0": false, "stun:host.example:65536": false, "stun:host.example:65535": true,
+	} {
+		mustLogIf(t, validICEURLs([]string{raw}) != want, "validICEURLs(%q) != %v", raw, want)
+	}
+	for in, want := range map[string]string{"room-1": "room-1", "a\x00b\x7fc\r\nd\x1b[31m": "abcd[31m", "\n": ""} {
+		mustLogIf(t, scrubLogField(in) != want, "scrubLogField(%q) = %q, want %q", in, scrubLogField(in), want)
+	}
+	refusal := &HTTPError{Status: http.StatusGone, Reason: testReasonSessionEnded, Params: map[string]any{"room": "r1"}}
+	reason, params := refusal.Phrased()
+	mustIf(t, refusal.Error() != testReasonSessionEnded.English() || reason != testReasonSessionEnded || params["room"] != "r1", "HTTPError = %q, %v, %v", refusal.Error(), reason, params)
+}
+
+func TestHostOriginCheckDecidesTheJoin(t *testing.T) {
+	for allow, want := range map[bool]int{false: http.StatusForbidden, true: http.StatusBadRequest} {
+		cfg := Config{Authorize: func(*http.Request) (Join, error) { return Join{Room: "room1", User: "u"}, nil }}
+		cfg.WS.CheckOrigin = func(r *http.Request) bool { return allow && r.Header.Get("Origin") == "https://other.example" }
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, startRawSignaler(t, New(cfg))+"/ws/room1", nil)
+		mustNoErr(t, err)
+		req.Header.Set("Origin", "https://other.example")
+		res, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+		mustNoErr(t, err)
+		res.Body.Close()
+		mustIf(t, res.StatusCode != want, "CheckOrigin=%v: status %d, want %d", allow, res.StatusCode, want)
+	}
+}

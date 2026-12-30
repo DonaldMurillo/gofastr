@@ -87,6 +87,11 @@ invariants:
     rule: A conflict hint that sends an agent to read the world again names world_get, with the page's path when the page still exists, and no URL, because an agent on kiln mcp --no-http has the tools and no address.
     enforced_by:
       - test: kiln/protocol.TestConflictHintsNameAReadThatAnswers
+  - id: low-contrast-theme-answers-validation
+    rule: set_theme and set_app_config answer a validation error that names the pair and its ratio for a theme or dark theme the design system's contrast check refuses, and leave the world as it was.
+    enforced_by:
+      - test: kiln/protocol.TestLowContrastThemeIsAValidationError
+      - test: kiln/render.TestThemeErrorNamesALowContrastPair
 decisions:
   - id: preserve-element-id-on-replace-subtree
     date: 2026-12-19

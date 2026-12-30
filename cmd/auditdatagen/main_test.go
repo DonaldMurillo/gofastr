@@ -3,10 +3,15 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"flag"
+	"fmt"
 	"math/rand"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/outputtest"
 )
 
 //gofastr:test-reads /ml/audit/benchmark.jsonl
@@ -101,6 +106,33 @@ func TestRecordRowPromptHashesPreventsTrainValOverlap(t *testing.T) {
 	for _, r := range valRows {
 		if trainPrompts[r.Messages[1].Content] {
 			t.Fatalf("validation row duplicated a training prompt")
+		}
+	}
+}
+
+func TestMainWritesGoldThenLeakFreeSplits(t *testing.T) {
+	oldArgs, oldFlags := os.Args, flag.CommandLine
+	t.Cleanup(func() { os.Args, flag.CommandLine = oldArgs, oldFlags })
+	dir := t.TempDir()
+	gold, out := filepath.Join(dir, "gold.jsonl"), filepath.Join(dir, "data")
+	os.Args = []string{"auditdatagen", "-out-dir", out, "-gold", gold, "-write-gold", "-train", "12", "-val", "4", "-seed", "7"}
+	flag.CommandLine = flag.NewFlagSet("auditdatagen", flag.ExitOnError)
+	stdout := outputtest.Stdout(t, main)
+	goldHashes, err := loadGoldPromptHashes(gold)
+	if err != nil || len(goldHashes) == 0 {
+		t.Fatalf("gold benchmark was not written: %d hashes, %v", len(goldHashes), err)
+	}
+	want := fmt.Sprintf("Wrote curated gold benchmark to %s\nGenerated 12 train and 4 val verified rows in %s (excluded %d gold prompt hashes)\n", gold, out, len(goldHashes)+12)
+	if stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	for name, rows := range map[string]int{"train.jsonl": 12, "val.jsonl": 4} {
+		body, err := os.ReadFile(filepath.Join(out, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Count(string(body), "\n"); got != rows {
+			t.Errorf("%s holds %d rows, want %d", name, got, rows)
 		}
 	}
 }

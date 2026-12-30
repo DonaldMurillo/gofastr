@@ -319,9 +319,7 @@ func TestUnmatchableTestReadsIsAnError(t *testing.T) {
 func TestModuleFilesWidenToEverything(t *testing.T) {
 	root := newRepo(t)
 	all := []string{"a", "b", "c", "d", "e", "f"}
-	// The coverage-floor table lives in its script and owns no package, so
-	// without the trigger a PR that only edits a floor checked none.
-	for _, f := range []string{"go.mod", "go.sum", "cmd/affected/main.go", "scripts/coverage-floors.sh"} {
+	for _, f := range []string{"go.mod", "go.sum", "cmd/affected/main.go", "scripts/coverage-floors.sh", floorTable} {
 		t.Run(f, func(t *testing.T) {
 			var errb bytes.Buffer
 			want(t, run(t, options{root: root, files: []string{f}, stderr: &errb}), all...)
@@ -341,6 +339,41 @@ func TestModuleFilesWidenToEverything(t *testing.T) {
 	t.Run("-all", func(t *testing.T) {
 		want(t, run(t, options{root: root, files: []string{"README.md"}, all: true}), all...)
 	})
+}
+
+func TestFloorTableRowsSelectTheirPackages(t *testing.T) {
+	root := newRepo(t)
+	write := func(body string) {
+		t.Helper()
+		table := filepath.Join(root, filepath.FromSlash(floorTable))
+		if err := os.MkdirAll(filepath.Dir(table), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(table, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("# floors\n./c/ 90.0\n./f/ 90.0\n")
+	want(t, run(t, options{root: root, base: "main"}), "c", "f")
+	git(t, root, "add", ".")
+	git(t, root, "commit", "-q", "-m", "floors")
+	git(t, root, "checkout", "-q", "-b", "feature")
+	for _, tc := range []struct {
+		name, table string
+		want        []string
+	}{
+		{"a raised row selects its package and not its importers", "# floors\n./c/ 91.0\n./f/ 90.0\n", []string{"c"}},
+		{"a new row", "# floors\n./c/ 90.0\n./e/ 80.0\n./f/ 90.0\n", []string{"e"}},
+		{"a dropped row", "# floors\n./c/ 90.0\n", []string{"f"}},
+		{"a bucket row", "# floors\n./c/ 90.0\n./f/ 90.0\n./f/ 50.0 match:/x\n", []string{"f"}},
+		{"a comment", "# other words\n\n./f/ 90.0\n./c/  90.0\n", nil},
+		{"a row of no package", "# floors\n./c/ 90.0\n./f/ 90.0\n./gone/ 1.0\n", nil},
+	} {
+		write(tc.table)
+		if got := run(t, options{root: root, base: "main"}); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: affected = %v, want %v", tc.name, got, tc.want)
+		}
+	}
 }
 
 func TestExcludeAndDirFormat(t *testing.T) {

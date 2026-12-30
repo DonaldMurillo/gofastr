@@ -1802,6 +1802,165 @@ func TestBustNeedsACommitQueueInATransaction(t *testing.T) {
 	}
 }
 
+func countedSharedHost(t *testing.T, loads *atomic.Int32) (*UIHost, http.Handler) {
+	t.Helper()
+	probe := &sharedProbe{load: func(context.Context) error { loads.Add(1); return nil }}
+	return sharedHost(t, probe, app.SharedPage{Tags: []string{"nav"}})
+}
+
+func TestBustInATransactionWaitsForItsCommit(t *testing.T) {
+	var loads atomic.Int32
+	ds, h := countedSharedHost(t, &loads)
+	visit(h, "/p")
+	ctx, q := fdb.WithTxQueue(context.Background(), &sql.Tx{})
+	for range 2 {
+		if err := ds.BustPages(ctx, "nav"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if visit(h, "/p"); loads.Load() != 1 {
+		t.Fatalf("%d renders before the commit, want the kept copy served", loads.Load())
+	}
+	q.RunAfterCommit()
+	if visit(h, "/p"); loads.Load() != 2 {
+		t.Errorf("%d renders after the commit, want one new render", loads.Load())
+	}
+	if err := ds.BustPages(context.Background(), "ghost:1"); err == nil || !strings.Contains(err.Error(), `no shared screen lists "ghost"`) {
+		t.Errorf("a tag no screen lists: %v", err)
+	}
+	if err := ds.BustPages(context.Background()); err != nil {
+		t.Errorf("no tags: %v", err)
+	}
+	if visit(h, "/p"); loads.Load() != 2 {
+		t.Errorf("a refused bust and an empty one dropped the page: %d renders", loads.Load())
+	}
+}
+
+func TestBustReachesAnotherServerThroughTheFanout(t *testing.T) {
+	f := fanout.NewInProcess()
+	var loads, own atomic.Int32
+	writer, _ := countedSharedHost(t, &own)
+	reader, h := countedSharedHost(t, &loads)
+	stopWriter, err := writer.SetFanout(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopReader, err := reader.SetFanoutContext(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reader.CheckDeployShape(deploy.Shape{Replicas: 2}); len(got) != 0 {
+		t.Errorf("two replicas on a fanout: %+v", got)
+	}
+	visit(h, "/p")
+	rendersAfterVisit := func(n int32) func() bool {
+		return func() bool { visit(h, "/p"); return loads.Load() == n }
+	}
+	if err := writer.BustPages(context.Background(), "nav"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the other server drops the page for a tag", rendersAfterVisit(2))
+	if err := writer.BustAllPages(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the other server drops every page", rendersAfterVisit(3))
+	stopWriter()
+	if err := stopReader(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.BustAllPages(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := reader.CheckDeployShape(deploy.Shape{Replicas: 2}); len(got) != 1 {
+		t.Errorf("two replicas after leaving the fanout: %+v", got)
+	}
+}
+
+func TestBustMessageStaysUnderTheNotifyLimit(t *testing.T) {
+	var sent []bustMessage
+	b := bustBus{nodeID: "a", send: func(raw []byte) {
+		_, body, ok := fanout.UnwrapForeign("b", raw)
+		var m bustMessage
+		if !ok || len(body) > maxBustBytes || json.Unmarshal(body, &m) != nil {
+			t.Errorf("sent %d bytes that another server cannot take", len(body))
+		}
+		sent = append(sent, m)
+	}}
+	var records, names []string
+	for i := range 900 {
+		records = append(records, fmt.Sprint("posts:", i))
+		names = append(names, fmt.Sprint("collection-", i))
+	}
+	b.publish([]string{"posts:1"}, false)
+	b.publish(records, false)
+	b.publish(names, false)
+	want := []bustMessage{{Tags: []string{"posts:1"}}, {Tags: []string{"posts", "posts:"}}, {All: true}}
+	if !slices.EqualFunc(sent, want, func(a, b bustMessage) bool { return a.All == b.All && slices.Equal(a.Tags, b.Tags) }) {
+		t.Errorf("sent %+v, want one record, then all records of the name, then every page", sent)
+	}
+}
+
+type noBustTopic struct{ fanout.Fanout }
+
+func (f noBustTopic) Subscribe(topic string, fn func([]byte)) (func(), error) {
+	if topic == bustTopic {
+		return nil, errors.New("topic refused")
+	}
+	return f.Fanout.Subscribe(topic, fn)
+}
+
+func TestSharedHostRefusesAFanoutThatCannotCarryBusts(t *testing.T) {
+	ds, _ := sharedHost(t, &sharedProbe{}, app.SharedPage{Tags: []string{"nav"}})
+	stop, err := ds.SetFanout(noBustTopic{fanout.NewInProcess()})
+	if stop != nil || err == nil || !strings.Contains(err.Error(), "subscribe to page busts: topic refused") {
+		t.Errorf("SetFanout = %v, want the subscribe error", err)
+	}
+	if got := ds.CheckDeployShape(deploy.Shape{Replicas: 2}); len(got) != 1 {
+		t.Errorf("a host that joined nothing reports %+v", got)
+	}
+}
+
+func TestSharedPageAnswersItsETagAndReadsTheSharedContext(t *testing.T) {
+	type siteKey struct{}
+	probe := &sharedProbe{}
+	probe.load = func(ctx context.Context) error {
+		if ctx.Value(siteKey{}) != "docs" {
+			return errors.New("the shared context is missing")
+		}
+		return nil
+	}
+	ds, h := sharedHost(t, probe, app.SharedPage{Entities: []string{"posts", "authors", "posts"}})
+	ds.AddSharedContext(func(ctx context.Context) context.Context { return context.WithValue(ctx, siteKey{}, "docs") })
+	if got := ds.SharedEntities(); !slices.Equal(got, []string{"authors", "posts"}) {
+		t.Errorf("SharedEntities = %q", got)
+	}
+	first := visit(h, "/p")
+	if !isShared(first) {
+		t.Fatalf("the page was not shared: %d\n%s", first.Code, first.Body)
+	}
+	again := visit(h, "/p", func(r *http.Request) *http.Request {
+		r.Header.Set("If-None-Match", first.Header().Get("ETag"))
+		return r
+	})
+	if again.Code != http.StatusNotModified || again.Body.Len() != 0 || again.Header().Get("ETag") != first.Header().Get("ETag") {
+		t.Errorf("a visit with the page's ETag got %d and %d bytes", again.Code, again.Body.Len())
+	}
+}
+
+func TestSharedAnswerDropsOnlyTheCSRFCookie(t *testing.T) {
+	h := http.Header{}
+	h.Add("Set-Cookie", "csrf=tok123; Path=/; SameSite=Lax")
+	h.Add("Set-Cookie", "theme=dark; Path=/")
+	dropCSRFCookie(h, "")
+	if got := h.Values("Set-Cookie"); len(got) != 2 {
+		t.Fatalf("no token: cookies = %q", got)
+	}
+	dropCSRFCookie(h, "tok123")
+	if got := h.Values("Set-Cookie"); !slices.Equal(got, []string{"theme=dark; Path=/"}) {
+		t.Errorf("cookies = %q, want only the theme cookie", got)
+	}
+}
+
 func TestSharedPageCountsWhatItsHeadReads(t *testing.T) {
 	for tag, want := range map[string]struct{ kept, dropped bool }{"posts:7": {true, true}, "authors:1": {false, false}} {
 		t.Run(tag, func(t *testing.T) {

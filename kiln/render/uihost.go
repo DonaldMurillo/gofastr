@@ -184,6 +184,13 @@ func safeThemeKey(k string) bool {
 	return true
 }
 
+// ThemeError reports why the design system refuses the theme c asks for.
+func ThemeError(c world.AppConfig) error {
+	t := worldTheme(c)
+	style.AutoFillNames(&t)
+	return t.Validate()
+}
+
 func worldTheme(c world.AppConfig) style.Theme {
 	t := uitheme.Default()
 	for key, value := range c.Theme {

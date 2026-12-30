@@ -1153,3 +1153,60 @@ func TestDatabaseErrorHidesTheAddress(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsOfTheWrongShapeAreRefusedByKey(t *testing.T) {
+	clearIsolationEnv(t)
+	for _, tc := range []struct{ body, want string }{
+		{"isolation: 3\n", "isolation"},
+		{"isolation:\n  enabled: maybe\n", "isolation.enabled"},
+		{"isolation:\n  port: 3\n", "isolation.port"},
+		{"isolation:\n  port:\n    offset: [1]\n", "isolation.port.offset must be an integer"},
+		{"isolation:\n  port:\n    range:\n      a: 1\n", "isolation.port.range must be an integer"},
+		{"isolation:\n  port:\n    scan: [1]\n", "isolation.port.scan must be an integer"},
+		{"isolation:\n  port:\n    offset: soon\n", `"soon"`},
+		{"isolation:\n  database: 3\n", "isolation.database"},
+		{"isolation:\n  services: 3\n", "isolation.services"},
+		{"isolation:\n  services:\n    redis: [1]\n", "isolation.services.redis must be an integer"},
+		{"isolation:\n  env: 3\n", "isolation.env"},
+	} {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "gofastr.settings.yml"), tc.body)
+		if rt, err := Resolve(dir); err == nil || rt != nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("Resolve with %q = %v, %v; want an error naming %s", tc.body, rt, err, tc.want)
+		}
+	}
+}
+
+func TestPortAndDatabaseStrategiesFromSettings(t *testing.T) {
+	const dsn = "postgres://user:pass@localhost:5432/app?sslmode=disable"
+	off := activeWorktree(t, "isolation:\n  enabled: true\n  port:\n    strategy: \"off\"\n  database:\n    strategy: none\n")
+	if got := mustAddr(t, off, ":8080"); got != ":8080" {
+		t.Errorf("port strategy off moved :8080 to %s", got)
+	}
+	if driver, got, err := off.Database("postgres", dsn); err != nil || driver != "postgres" || got != dsn {
+		t.Errorf("database strategy none rewrote the DSN: %q %q %v", driver, got, err)
+	}
+	if got := mustAddr(t, off, ""); got != "" {
+		t.Errorf("an empty address became %q", got)
+	}
+	var none *Runtime
+	if none.ID() != "" || none.Active() {
+		t.Errorf("a nil runtime reported id %q, active %v", none.ID(), none.Active())
+	}
+
+	portTables.Clear()
+	shifted := activeWorktree(t, "isolation:\n  enabled: true\n  port:\n    offset: \"2000\"\n    range: 50\n    scan: -1\n")
+	want := 8080 + 2000 + hashInt(shifted.id+":8080", 50)
+	if got := mustAddr(t, shifted, ":8080"); got != ":"+strconv.Itoa(want) {
+		t.Errorf(":8080 with offset 2000 and range 50 = %s, want :%d", got, want)
+	}
+	if _, err := shifted.Addr("localhost:http"); err == nil {
+		t.Error("an address with a non-numeric port was accepted")
+	}
+
+	portTables.Clear()
+	wrapped := activeWorktree(t, "isolation:\n  enabled: true\n  port:\n    offset: 70000\n    range: 1\n    scan: 0\n")
+	if got := mustAddr(t, wrapped, "8080"); got != ":"+strconv.Itoa(1024+(78080%(65535-1024))) {
+		t.Errorf("a port past 65535 wrapped to %s, want :%d", got, 1024+(78080%(65535-1024)))
+	}
+}

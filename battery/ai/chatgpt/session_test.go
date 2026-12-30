@@ -9,11 +9,13 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -334,4 +336,175 @@ type countingTransport struct {
 func (c countingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	*c.calls++
 	return c.next.RoundTrip(r)
+}
+
+type failingSlot struct {
+	*fixture
+	id            string
+	read, written error
+}
+
+func (s *failingSlot) HostID() string        { return s.id }
+func (s *failingSlot) Read() ([]byte, error) { return s.raw, s.read }
+func (s *failingSlot) Write(b []byte) error {
+	if s.written != nil {
+		return s.written
+	}
+	return s.fixture.Write(b)
+}
+
+type replies map[string]string
+
+func (r replies) RoundTrip(q *http.Request) (*http.Response, error) {
+	body, ok := r[q.URL.String()]
+	if !ok {
+		return nil, errors.New("no route")
+	}
+	if code, err := strconv.Atoi(body); err == nil {
+		return &http.Response{StatusCode: code, Body: http.NoBody}, nil
+	}
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+func TestNewRefusesAnUnusableSlot(t *testing.T) {
+	down := errors.New("keychain locked")
+	slot := func(raw string) *failingSlot { return &failingSlot{fixture: &fixture{raw: []byte(raw)}, id: "h"} }
+	for name, c := range map[string]struct {
+		name string
+		host Host
+		want error
+	}{
+		"no name":             {"", slot(`{"HostID":"h"}`), ai.ErrInvalid},
+		"no host":             {"Test", nil, ai.ErrInvalid},
+		"no host id":          {"Test", &failingSlot{fixture: &fixture{}}, ai.ErrInvalid},
+		"unreadable":          {"Test", &failingSlot{fixture: &fixture{}, id: "h", read: down}, ai.ErrUnavailable},
+		"unwritable":          {"Test", &failingSlot{fixture: &fixture{}, id: "h", written: down}, ai.ErrUnavailable},
+		"not JSON":            {"Test", slot(`{`), ai.ErrUnavailable},
+		"another host":        {"Test", slot(`{"HostID":"other"}`), ai.ErrUnavailable},
+		"malformed client":    {"Test", slot(`{"HostID":"h","Client":"two words"}`), ai.ErrUnavailable},
+		"token with no owner": {"Test", slot(`{"HostID":"h","Client":"assigned","Access":"a","Refresh":"r"}`), ai.ErrUnavailable},
+		"bound record":        {"Test", slot(`{"HostID":"h","Client":"assigned","Subject":"alice","Access":"a","Refresh":"r"}`), nil},
+	} {
+		if s, err := New(c.name, c.host); err != c.want || (s == nil) != (c.want != nil) {
+			t.Errorf("%s: New = %v, %v; want %v", name, s, err, c.want)
+		}
+	}
+}
+
+func TestSessionFailsClosedWhileItsSlotRefusesWrites(t *testing.T) {
+	f := &failingSlot{fixture: &fixture{t: t}, id: "h"}
+	s, err := New("Test", f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.api.Transport = replies{}
+	f.written = errors.New("keychain locked")
+	_, statusErr := s.Status(t.Context())
+	if err := s.Disconnect(t.Context()); err != ai.ErrUnavailable || statusErr != nil {
+		t.Fatalf("status %v, then disconnect %v", statusErr, err)
+	}
+	_, statusErr = s.Status(t.Context())
+	_, modelsErr := s.Models(t.Context())
+	if connectErr := s.Connect(t.Context()); statusErr != ai.ErrUnavailable || modelsErr != ai.ErrUnauthorized || connectErr != ai.ErrUnavailable {
+		t.Fatalf("blocked session: status %v, models %v, connect %v", statusErr, modelsErr, connectErr)
+	}
+	f.written = nil
+	if err := s.Disconnect(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := s.Status(t.Context()); err != nil || st.Connected {
+		t.Fatalf("after the slot recovered: %+v, %v", st, err)
+	}
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, statusErr = s.Status(gone)
+	_, modelsErr = s.Models(gone)
+	for name, err := range map[string]error{"status": statusErr, "models": modelsErr, "connect": s.Connect(gone), "disconnect": s.Disconnect(gone)} {
+		if err != context.Canceled {
+			t.Errorf("%s under a cancelled context = %v", name, err)
+		}
+	}
+	if err := s.Stream(t.Context(), ai.Request{Model: "demo", Input: "hi", Schema: &ai.Schema{Name: "s", Definition: []byte(`{}`)}}, func(string) error { return nil }); err != ai.ErrUnsupported {
+		t.Fatalf("schema request = %v", err)
+	}
+	s.record = record{HostID: "h", Client: "assigned", Subject: "alice", Access: "a", Refresh: "r", RefreshAfter: time.Now().Unix() + 600}
+	if _, err := s.Models(t.Context()); err != ai.ErrUnauthorized {
+		t.Fatalf("expired token before its refresh window = %v", err)
+	}
+}
+
+func TestRequestMapsEveryFailureToASentinel(t *testing.T) {
+	s, err := New("Test", &failingSlot{fixture: &fixture{}, id: "h"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.api.Transport = replies{
+		issuer + "/401": "401", issuer + "/400": "400", issuer + "/503": "503", issuer + "/302": "302", issuer + "/text": "not json",
+		issuer + "/twice": `{"issuer":"a","issuer":"b"}`, issuer + "/ok": `{"issuer":"a"}`,
+		issuer + "/.well-known/openid-configuration": `{"issuer":"https://auth.openai.com.evil.example","jwks_uri":"https://auth.openai.com/keys","authorization_endpoint":"https://auth.openai.com/a","token_endpoint":"https://auth.openai.com/t"}`,
+	}
+	for endpoint, want := range map[string]error{
+		issuer + "/401": ai.ErrUnauthorized, issuer + "/400": ai.ErrUnauthorized, issuer + "/503": ai.ErrUnavailable, issuer + "/302": ai.ErrUnavailable,
+		issuer + "/text": ai.ErrUnavailable, issuer + "/twice": ai.ErrUnavailable, issuer + "/unrouted": ai.ErrUnavailable,
+		"https://auth.openai.com.evil.example/ok": ai.ErrUnavailable, "https://auth.openai.com/ok?x=1": ai.ErrUnavailable, "https://auth.openai.com": ai.ErrUnavailable, issuer + "/ok": nil,
+	} {
+		var d discovery
+		if err := s.request(t.Context(), endpoint, nil, &d); err != want || (want != nil && d != discovery{}) {
+			t.Errorf("%s: %v with %+v, want %v", endpoint, err, d, want)
+		}
+	}
+	if err := s.request(t.Context(), issuer+"/text", url.Values{"token": {"r"}}, nil); err != nil {
+		t.Errorf("a 200 with nothing to decode = %v", err)
+	}
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := s.request(gone, issuer+"/unrouted", nil, nil); err != context.Canceled {
+		t.Errorf("cancelled request = %v", err)
+	}
+	if d, err := s.discover(t.Context()); err != ai.ErrUnavailable || d != (discovery{}) {
+		t.Errorf("discovery from another issuer = %+v, %v", d, err)
+	}
+}
+
+func TestVerifyRefusesUnusableSigningKeys(t *testing.T) {
+	s, f := mockSession(t)
+	weakKey, err := rsa.GenerateKey(rand.Reader, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	weak := &fixture{key: weakKey, t: t}
+	n, keys := enc(f.key.N.Bytes()), replies{}
+	s.api.Transport = keys
+	jwk := func(fields string) string { return `{"kid":"one","kty":"RSA","e":"AQAB",` + fields + `}` }
+	good := jwk(`"n":"` + n + `"`)
+	header, rest, _ := strings.Cut(f.sign(nil), ".")
+	for name, c := range map[string]struct {
+		keys, token string
+		want        error
+	}{
+		"accepted":           {good, f.sign(nil), nil},
+		"key listed twice":   {good + "," + good, f.sign(nil), ai.ErrUnauthorized},
+		"elliptic key":       {`{"kid":"one","kty":"EC","e":"AQAB","n":"` + n + `"}`, f.sign(nil), ai.ErrUnauthorized},
+		"encryption key":     {jwk(`"use":"enc","n":"` + n + `"`), f.sign(nil), ai.ErrUnauthorized},
+		"another exponent":   {`{"kid":"one","kty":"RSA","e":"Aw","n":"` + n + `"}`, f.sign(nil), ai.ErrUnauthorized},
+		"modulus not base64": {jwk(`"n":"+/+/"`), f.sign(nil), ai.ErrUnauthorized},
+		"oversized modulus":  {jwk(`"n":"` + enc(bytes.Repeat([]byte{0xff}, 1025)) + `"`), f.sign(nil), ai.ErrUnauthorized},
+		"another key id":     {`{"kid":"two","kty":"RSA","e":"AQAB","n":"` + n + `"}`, f.sign(nil), ai.ErrUnauthorized},
+		"1024-bit key":       {jwk(`"n":"` + enc(weakKey.N.Bytes()) + `"`), weak.sign(nil), ai.ErrUnauthorized},
+		"unsigned algorithm": {good, enc([]byte(`{"alg":"none","kid":"one"}`)) + "." + rest, ai.ErrUnauthorized},
+		"no key id":          {good, enc([]byte(`{"alg":"RS256"}`)) + "." + rest, ai.ErrUnauthorized},
+		"critical header":    {good, enc([]byte(`{"alg":"RS256","kid":"one","crit":["b64"]}`)) + "." + rest, ai.ErrUnauthorized},
+		"header not base64":  {good, "!" + header + "." + rest, ai.ErrUnauthorized},
+		"header not JSON":    {good, enc([]byte(`{"alg":"RS256","alg":"RS256","kid":"one"}`)) + "." + rest, ai.ErrUnauthorized},
+		"two segments":       {good, header + "." + enc([]byte(`{}`)), ai.ErrUnauthorized},
+		"key set down":       {"", f.sign(nil), ai.ErrUnavailable},
+	} {
+		keys[issuer+"/keys"] = `{"keys":[` + c.keys + `]}`
+		if c.keys == "" {
+			keys[issuer+"/keys"] = "503"
+		}
+		if id, err := s.verify(t.Context(), issuer+"/keys", c.token, "assigned", ""); err != c.want || (id.Sub == "alice") != (c.want == nil) {
+			t.Errorf("%s: verify = %+v, %v; want %v", name, id, err, c.want)
+		}
+	}
 }

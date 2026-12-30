@@ -1,6 +1,7 @@
 package primitives
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"strings"
@@ -297,5 +298,81 @@ func TestConfigAdversarialExplicitFileAndImportAlias(t *testing.T) {
 	}
 	if src := string(out["pkg/store/"+ImportsTestFile]); !strings.Contains(src, `importcheck "example.org/app/customchk"`) {
 		t.Fatalf("generated test missing importcheck alias:\n%s", src)
+	}
+}
+
+func TestConfigRefusesBadOptionsAndNeutralFiles(t *testing.T) {
+	for _, tc := range []struct {
+		file, body string
+		opts       Options
+		want       string
+	}{
+		{file: NeutralConfigFile, body: "strict: [\n", want: NeutralConfigFile + ":"},
+		{file: NeutralConfigFile, body: "version: 2\nprimitives:\n  strict: false\n", want: "version must be 1"},
+		{file: NeutralConfigFile, body: "- strict\n", want: "primitives must be a mapping"},
+		{file: NeutralConfigFile, body: "directive_prefixes: ['/*x']\n", want: `entry "/*x" is too broad`},
+		{file: NeutralConfigFile, body: "directive_prefixes: ['tool:']\n", want: `entry "tool:" is too broad`},
+		{file: NeutralConfigFile, body: "import_check_pkg: 'bad pkg'\n", want: "must be a valid Go import path"},
+		{file: NeutralConfigFile, body: "concepts:\n  - nope\n", want: "concept must be a mapping"},
+		{file: NeutralConfigFile, body: "path_aliases:\n  - nope\n", want: "path_alias must be a mapping"},
+		{file: NeutralConfigFile + "/keep", want: NeutralConfigFile + ":1: expected a regular file"},
+		{file: "conf/keep", opts: Options{ConfigFile: "conf"}, want: "conf:1: expected a regular file"},
+		{opts: Options{DirectivePrefixes: []string{" //tool:"}}, want: `entry " //tool:" is too broad`},
+		{opts: Options{ImportCheckPkg: "bad\x01pkg"}, want: "must be a valid Go import path"},
+		{opts: Options{ToolCommand: " "}, want: "tool_command: cannot be empty"},
+		{opts: Options{ToolCommand: "a\x01b"}, want: "tool_command: must not contain control characters"},
+		{opts: Options{Concepts: []ConceptRule{{Match: "x"}}}, want: "concept requires effect"},
+		{opts: Options{Concepts: []ConceptRule{{Effect: "e"}}}, want: `concept "e" requires match`},
+		{opts: Options{PathAliases: []PathAlias{{Paths: []string{"pkg"}}}}, want: "path_alias requires match"},
+	} {
+		root := fixture(t, validPrimitive)
+		write(t, root, cmp.Or(tc.file, "unused.txt"), tc.body)
+		c, findings, err := LoadWithOptions(root, tc.opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Close()
+		if got := strings.Join(findingStrings(findings), "\n"); len(findings) != 1 || !strings.Contains(got, tc.want) {
+			t.Errorf("%s %q with %+v: findings %q, want one with %q", tc.file, tc.body, tc.opts, got, tc.want)
+		}
+	}
+}
+
+func TestConfigAcceptedForms(t *testing.T) {
+	const builtin = "docs/ framework/docs/content/"
+	for _, tc := range []struct {
+		file, body       string
+		opts             Options
+		strict           bool
+		docs, directives string
+	}{
+		{NeutralConfigFile, " \n", Options{}, true, builtin, ""},
+		{NeutralConfigFile, "# nothing yet\n", Options{}, true, builtin, ""},
+		{NeutralConfigFile, "version: \"1\"\nprimitives:\n  strict: false\n  docs_prefixes: [guides/]\n  directive_prefixes: ['/* tool:']\n", Options{}, false, "guides/", "/* tool:"},
+		{NeutralConfigFile, "version: 1\nprimitives:\n  strict: false\n", Options{}, false, builtin, ""},
+		{"custom.yml", "strict: false\n", Options{ConfigFile: "custom.yml", DocsPrefixes: []string{"manual/"}, DirectivePrefixes: []string{"//mytool:"}, ImportCheckPkg: "example.org/chk"}, false, "manual/", "//mytool:"},
+		{ConfigFile, projectSettings("strict: false"), Options{ConfigFile: ConfigFile}, false, builtin, ""},
+	} {
+		root := fixture(t, validPrimitive)
+		write(t, root, tc.file, tc.body)
+		c, findings, err := LoadWithOptions(root, tc.opts)
+		if err != nil || len(findings) != 0 {
+			t.Fatalf("%s %q: %v, %v", tc.file, tc.body, err, findings)
+		}
+		c.Close()
+		if docs, directives := strings.Join(c.config.docsPrefixes, " "), strings.Join(c.DirectivePrefixes(), " "); c.Strict() != tc.strict || docs != tc.docs || directives != tc.directives {
+			t.Errorf("%s %q: strict %t, docs %q, directives %q", tc.file, tc.body, c.Strict(), docs, directives)
+		}
+		if want := tc.opts.ImportCheckPkg; want != "" && c.config.importCheckPkg != want {
+			t.Errorf("import check package = %q, want %q", c.config.importCheckPkg, want)
+		}
+	}
+	registry := []Finding{{File: retiredConfigFile}, {File: ConfigFile}, {File: "pkg/store/store.go"}}
+	if HasRegistryErrors(registry) || !HasRegistryErrors(append(registry, Finding{File: "primitives/store/primitive.yml"})) {
+		t.Error("only a finding in a rule file is a registry error")
+	}
+	concept, alias := ConceptRule{Match: "^tok"}, PathAlias{Match: "["}
+	if !concept.compiledRegex().MatchString("token") || alias.compiledRegex() != nil {
+		t.Error("a rule built in code did not compile its match lazily")
 	}
 }

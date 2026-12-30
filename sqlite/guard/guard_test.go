@@ -612,3 +612,77 @@ func TestRowsOutliveTheGuard(t *testing.T) {
 		t.Errorf("left %v, read %d rows, %v", left, n, rows.Err())
 	}
 }
+
+type broken struct {
+	open, connect error
+	conn          driver.Conn
+}
+
+func (b broken) OpenConnector(string) (driver.Connector, error) { return b, b.open }
+func (b broken) Connect(context.Context) (driver.Conn, error)   { return b.conn, b.connect }
+func (b broken) Driver() driver.Driver                          { return nil }
+
+type closing struct {
+	driver.Conn
+	driver.Stmt
+	closed *int
+}
+
+func (c closing) Close() error { *c.closed++; return nil }
+
+type bareStatements struct {
+	guard.Conn
+	stmt driver.Stmt
+}
+
+func (b bareStatements) PrepareContext(context.Context, string) (driver.Stmt, error) {
+	return b.stmt, nil
+}
+
+func TestOpenRefusesADriverItCannotGuard(t *testing.T) {
+	closed := 0
+	const unguarded = "sqlite/guard: the driver's connections are not a guard.Conn"
+	for _, tc := range []struct {
+		d    broken
+		want string
+	}{{broken{open: errNo}, "no"}, {broken{connect: errNo}, "no"}, {broken{conn: closing{closed: &closed}}, unguarded}} {
+		if c, err := guard.Driver(tc.d).Open(""); c != nil || err == nil || err.Error() != tc.want {
+			t.Errorf("Open = %v, %v; want %q", c, err, tc.want)
+		}
+	}
+	if closed != 1 {
+		t.Errorf("the connection that could not be guarded was closed %d times, want once", closed)
+	}
+	c, err := guard.Driver(fake(func() guard.Conn { return bareStatements{stmt: closing{closed: &closed}} })).Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, err := c.(driver.Conn).Prepare("SELECT 1"); s != nil || err == nil || err.Error() != "sqlite/guard: the driver's statements take no context" || closed != 2 {
+		t.Errorf("Prepare = %v, %v with %d closed; want the refusal and the statement closed", s, err, closed)
+	}
+}
+
+func TestOpenAndPrepareReachTheDatabase(t *testing.T) {
+	c, err := sqltest.GuardedSQLite().Open(filepath.Join(t.TempDir(), "app.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := c.Prepare("SELECT nothing FROM"); err == nil {
+		t.Error("a statement SQLite cannot parse was prepared")
+	}
+	s, err := c.Prepare("SELECT 41 + 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	rows, err := s.(driver.StmtQueryContext).QueryContext(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := make([]driver.Value, 1)
+	if err := rows.Next(got); err != nil || got[0] != int64(42) {
+		t.Errorf("row = %v, %v; want 42", got, err)
+	}
+}

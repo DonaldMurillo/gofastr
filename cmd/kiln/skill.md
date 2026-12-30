@@ -177,6 +177,9 @@ curl -sS -X POST "$KILN_URL/kiln/tool/add_hook" \
 `border`, `accent`, `success`, `warning`, `danger`, `danger-fg`, and `info`.
 Prefer the default adaptive theme unless the user requested a brand
 palette. Dark tokens are part of `set_app_config.config.theme_dark`.
+`primary-fg` on `primary` and `danger-fg` on `danger` need a contrast of
+4.5:1 or more. A pair of hex colours below that is refused with a
+`validation` error, so send both colours of a pair.
 
 ## Freeze boundary
 

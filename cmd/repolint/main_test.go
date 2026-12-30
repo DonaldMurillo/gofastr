@@ -3,10 +3,12 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/internal/fileperm/filepermtest"
+	"github.com/DonaldMurillo/gofastr/internal/outputtest"
 )
 
 func TestLintRepoAcceptsCleanTree(t *testing.T) {
@@ -792,4 +794,102 @@ func hasRule(findings []finding, rule string) bool {
 		}
 	}
 	return false
+}
+
+func TestMainReportsACleanTree(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, dir, "go.mod", "module example.com/clean\n\ngo 1.26.3\n")
+	writeTestFile(t, dir, "main.go", "package main\n\nfunc main() {}\n")
+	args := os.Args
+	t.Cleanup(func() { os.Args = args })
+	os.Args = []string{"repolint", dir}
+	if out := outputtest.Stdout(t, main); out != "  ok repo lint clean\n" {
+		t.Fatalf("explicit root: stdout = %q", out)
+	}
+	t.Chdir(dir)
+	os.Args = []string{"repolint"}
+	if out := outputtest.Stdout(t, main); out != "  ok repo lint clean\n" {
+		t.Fatalf("default root: stdout = %q", out)
+	}
+}
+
+func writeTruthFiles(t *testing.T, dir, changelog, security string) {
+	t.Helper()
+	if changelog != "" {
+		writeTestFile(t, dir, "CHANGELOG.md", changelog)
+	}
+	if security != "" {
+		writeTestFile(t, dir, "SECURITY.md", security)
+	}
+}
+
+func TestRepositoryTruthComparesSecurityWithTheLatestRelease(t *testing.T) {
+	const released = "# Changelog\n\n## [Unreleased]\n\n## [1.4.2] - 2026-01-01\n\n## [1.3.0]\n"
+	for _, tc := range []struct {
+		name, changelog, security string
+		line                      int
+	}{
+		{"security names an older minor", released, "# Security\n\nSupported: currently `1.3.x`\n", 3},
+		{"security names no version", released, "# Security\n", 1},
+		{"security is current", released, "currently `1.4.x`\n", 0},
+		{"nothing released yet", "# Changelog\n\n## [Unreleased]\n\n## [1.4.2 - unclosed\n", "currently `0.1.x`\n", 0},
+		{"no security policy", released, "", 0},
+		{"no changelog", "", "currently `0.1.x`\n", 0},
+	} {
+		dir := t.TempDir()
+		writeTruthFiles(t, dir, tc.changelog, tc.security)
+		var want []finding
+		if tc.line > 0 {
+			want = []finding{{File: "SECURITY.md", Line: tc.line, Rule: "supported-version-drift", Message: "supported release must match latest CHANGELOG release (want 1.4.x)"}}
+		}
+		if findings, err := lintRepositoryTruth(dir); err != nil || !slices.Equal(findings, want) {
+			t.Errorf("%s: %+v, %v; want %+v", tc.name, findings, err, want)
+		}
+	}
+	for _, unreadable := range []string{"CHANGELOG.md", "SECURITY.md"} {
+		dir := t.TempDir()
+		writeTruthFiles(t, dir, released, "")
+		if err := os.RemoveAll(filepath.Join(dir, unreadable)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(filepath.Join(dir, unreadable), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := lintRepo(dir); err == nil {
+			t.Errorf("%s is a directory: lintRepo reported no error", unreadable)
+		}
+	}
+}
+
+func TestBuildTagAndTestFileHelpers(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want bool
+	}{
+		{"//go:build chromium\n\npackage x\n", true},
+		{"// about\n\n//go:build linux && chromium\n\npackage x\n", true},
+		{"//go:build linux || chromium\n\npackage x\n", true},
+		{"//go:build !(windows || !chromium)\n\npackage x\n", true},
+		{"//go:build !chromium\n\npackage x\n", false},
+		{"//go:build linux && !chromium\n\npackage x\n", false},
+		{"//go:build chromiumx\n\npackage x\n", false},
+		{"//go:build (\n\npackage x\n", false},
+		{"package x\n\n//go:build chromium\n", false},
+		{"", false},
+	} {
+		if got := namesBuildTag([]byte(tc.body), "chromium"); got != tc.want {
+			t.Errorf("namesBuildTag(%q) = %v, want %v", tc.body, got, tc.want)
+		}
+	}
+	for body, want := range map[string]int{"": 0, "a\n": 1, "a\nb": 2, "\n\n": 2} {
+		if got := countLines([]byte(body)); got != want {
+			t.Errorf("countLines(%q) = %d, want %d", body, got, want)
+		}
+	}
+	if got := testPackageName("x_test.go", []byte("package x_test\n\nfunc broken(")); got != "x_test" {
+		t.Errorf("package clause of a file that does not parse past it = %q, want x_test", got)
+	}
+	if got := testPackageName("x_test.go", []byte("not go")); got != "" {
+		t.Errorf("package of a file with no package clause = %q, want none", got)
+	}
 }

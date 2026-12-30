@@ -215,7 +215,11 @@ func TestSweepAxeRulesJSKeepsDefaultsAndForcesOverrides(t *testing.T) {
 	if got := axeRulesJS(scanConfig{}); got != "{}" {
 		t.Errorf("no options = %s, want {}", got)
 	}
-	got := axeRulesJS(scanConfig{enabledRules: []string{"target-size"}, disabledRules: []string{"region"}})
+	var cfg scanConfig
+	for _, opt := range []ScanOption{WithEnabledRules("target-size"), WithDisabledRules("region")} {
+		opt(&cfg)
+	}
+	got := axeRulesJS(cfg)
 	want := `{ "target-size": { enabled: true }, "region": { enabled: false } }`
 	if got != want {
 		t.Errorf("rules = %s, want %s", got, want)
@@ -348,6 +352,16 @@ func TestSweepScanRecordsCoverageUnlessDisabled(t *testing.T) {
 		}
 	})
 	t.Run("unwritable", func(t *testing.T) { scanSurvivesUnwritableCoverage(t, browser, url) })
+	t.Run("option names the directory", func(t *testing.T) {
+		own := t.TempDir()
+		shared := scanLightIntoTempDir(t, browser, url, WithCoverageDir(own))
+		if _, err := axecov.Read(shared); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("WithCoverageDir still wrote to the shared directory (err %v)", err)
+		}
+		if m, err := axecov.Read(own); err != nil || len(m.Pages["/"]) != 1 {
+			t.Errorf("manifest in the named directory = %+v, %v; want / scanned once", m, err)
+		}
+	})
 	t.Run("disabled", func(t *testing.T) {
 		t.Setenv("GOFASTR_AXE_COVERAGE", "0")
 		if _, err := axecov.Read(scanLightIntoTempDir(t, browser, url)); !errors.Is(err, fs.ErrNotExist) {
@@ -358,7 +372,7 @@ func TestSweepScanRecordsCoverageUnlessDisabled(t *testing.T) {
 
 // scanLightIntoTempDir scans url under light with the coverage
 // directory set to a fresh temp dir, and returns that dir.
-func scanLightIntoTempDir(t *testing.T, browser context.Context, url string) string {
+func scanLightIntoTempDir(t *testing.T, browser context.Context, url string, opts ...ScanOption) string {
 	dir := t.TempDir()
 	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", dir)
 	ctx, cancel := NewTab(t, browser)
@@ -366,7 +380,7 @@ func scanLightIntoTempDir(t *testing.T, browser context.Context, url string) str
 	if err := chromedp.Do(ctx, chromedp.Navigate(url), WaitReady(), Prepare("light")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Scan(ctx, "light", nil); err != nil {
+	if _, err := Scan(ctx, "light", nil, opts...); err != nil {
 		t.Fatal(err)
 	}
 	return dir

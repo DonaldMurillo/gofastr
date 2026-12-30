@@ -666,3 +666,68 @@ func TestWSBadOpcodeRefusedBeforePayload(t *testing.T) {
 		})
 	}
 }
+
+func TestWSUpgradeAnswersWhatItCannotServe(t *testing.T) {
+	e := newWSEnv(t, nil, func(h *Handler) { h.Seats = control.NewSeatTable() })
+	upgrade := func(h *Handler, query string) *httptest.ResponseRecorder {
+		r, rec := httptest.NewRequest("GET", "/v1/ws?"+query, nil), httptest.NewRecorder()
+		for k, v := range map[string]string{"Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Version": "13"} {
+			r.Header.Set(k, v)
+		}
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+	for _, tc := range []struct {
+		name  string
+		h     *Handler
+		query string
+		code  int
+	}{
+		{"no encoder to verify with", &Handler{Mux: e.mux}, "session=" + string(e.sess) + "&token=" + e.tok, 500},
+		{"malformed session id", e.h, "session=nope&token=" + e.tok, 400},
+	} {
+		if rec := upgrade(tc.h, tc.query); rec.Code != tc.code || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: %d %q, want %d", tc.name, rec.Code, rec.Body.String(), tc.code)
+		}
+	}
+	for i := range 20 {
+		if rec := upgrade(e.h, "session="+string(e.sess)+"&token="+e.tok); rec.Code != 500 {
+			t.Fatalf("upgrade %d on a writer that cannot be hijacked: %d %q, want 500 with its seat given back", i, rec.Code, rec.Body.String())
+		}
+	}
+	conn := dialWS(t, e.host, e.sess, e.tok)
+	_, _ = conn.Write(clientFrame(true, opcodeClose, nil))
+	if got := readStream(conn, 2*time.Second, "\x88\x00"); got != "\x88\x00" {
+		t.Errorf("a close frame was answered with %q, want an empty close", got)
+	}
+}
+
+func TestWSCommandRefusalsNameTheCause(t *testing.T) {
+	e := newWSEnv(t, nil, nil)
+	other, _ := e.addSession(t, nil)
+	wide, _ := e.mint(t, auth.Claims{IdentityClass: control.IdentityHuman})
+	conn := dialWS(t, e.host, e.sess, wide)
+	for _, tc := range []struct{ frame, want string }{
+		{`{"frame":"command","body":{"kind":"NoSuchCommand"}}`, "decode: "},
+		{string(marshalCmdFrame(t, control.CancelTurn{SessionID: other})), fmt.Sprintf("command names session %s but this connection is attached to %s", other, e.sess)},
+	} {
+		_, _ = conn.Write(maskedFrame([]byte(tc.frame)))
+		if got := readStream(conn, 2*time.Second, tc.want); !strings.Contains(got, tc.want) || !strings.Contains(got, `"reason":"InvalidCommand"`) {
+			t.Errorf("%s answered %q, want %q", tc.frame, got, tc.want)
+		}
+	}
+	stub := &Conn{}
+	if _, open := <-stub.Subscribe(t.Context()); open || stub.Send(t.Context(), control.CancelTurn{}) != nil {
+		t.Error("the socket's client stub delivered an event or failed a no-op send")
+	}
+}
+
+func TestWriteFrameOnAClosedSocketBuffersNothing(t *testing.T) {
+	server, client := net.Pipe()
+	_ = client.Close()
+	_ = server.Close()
+	c := &Conn{netConn: server, writer: bufio.NewWriter(server)}
+	if err := c.writeFrame(opcodeText, []byte("late")); !errors.Is(err, io.ErrClosedPipe) || c.writer.Buffered() != 0 {
+		t.Errorf("writeFrame after close = %v with %d bytes buffered, want the closed-pipe error and nothing queued", err, c.writer.Buffered())
+	}
+}

@@ -8641,3 +8641,82 @@ func SafeResetGlobal() {
 		{"no_call_under_lock(mu -> emit) func=SafeResetGlobal", false},
 	})
 }
+
+func TestCheckDSLFuncValuesSelectLoopsAndShadowedHeaders(t *testing.T) {
+	const head = "package a\nimport (\n\t\"crypto/subtle\"\n\t\"net\"\n\t\"os\"\n)\nfunc compare() bool { return subtle.ConstantTimeCompare(nil, nil) == 1 }\nfunc noop() bool { return true }\nfunc issueToken() {}\n"
+	const lit, eq = "func() bool { return subtle.ConstantTimeCompare(nil, nil) == 1 }", "func() int { return subtle.ConstantTimeEq(1, 1) }"
+	const anywhere, verify = "require_call(subtle.ConstantTimeEq)", "require_call(subtle.ConstantTimeCompare) func=Verify"
+	const order, start = "call_order(issueToken < net.Listen) func=Start", "\nfunc Start() { mint(); _, _ = net.Listen(\"tcp\", \":0\") }"
+	const forbid, dead = "forbid_call(os.OpenFile) func=Run", "\t\tif false {\n\t\t\t_, _ = os.OpenFile(\"x\", 0, 0)\n\t\t}\n\t}\n}"
+	sel := func(pre, clauses string) string {
+		return "func Verify(ch chan bool) bool {\n\tf := " + pre + "\n\tselect {\n" + clauses + "\n\t}\n\treturn f()\n}"
+	}
+	for _, tc := range []struct {
+		name, expr, body string
+		want             int
+	}{
+		{"initializer calls it", anywhere, "var one = subtle.ConstantTimeEq(1, 1)", 0},
+		{"literal nobody calls", anywhere, "var check = " + eq, 1},
+		{"discarded literal", anywhere, "var _ = " + eq, 1},
+		{"local literal left unused", anywhere, "var ready = func() bool {\n\tunused := " + eq + "\n\t_ = unused\n\treturn true\n}()", 1},
+		{"local literal discarded", anywhere, "var ready = func() bool {\n\t_ = " + eq + "\n\treturn true\n}()", 1},
+		{"local literal called", anywhere, "var ready = func() bool {\n\tused := " + eq + "\n\treturn used() == 1\n}()", 0},
+		{"local literal called by alias", anywhere, "var ready = func() bool {\n\tinner := " + eq + "\n\trun := inner\n\treturn run() == 1\n}()", 0},
+		{"local alias left unused", anywhere, "var ready = func() bool {\n\tinner := " + eq + "\n\trun := inner\n\t_ = run\n\treturn true\n}()", 1},
+		{"var holds a literal", verify, "var check = " + lit + "\nfunc Verify() bool { return check() }", 0},
+		{"var holds an empty literal", verify, "var check = func() bool { return true }\nfunc Verify() bool { return check() }", 1},
+		{"var holds a helper", verify, "var check = compare\nfunc Verify() bool { return check() }", 0},
+		{"var holds another helper", verify, "var check = noop\nfunc Verify() bool { return check() }", 1},
+		{"var holds the import", verify, "var check = subtle.ConstantTimeCompare\nfunc Verify() bool { return check(nil, nil) == 1 }", 0},
+		{"vars hold each other", verify, "var check = check2\nvar check2 = check\nfunc Verify() bool { return check() }", 1},
+		{"ordered literal", order, "var mint = func() { issueToken() }" + start, 0},
+		{"ordered empty literal", order, "var mint = func() {}" + start, 1},
+		{"ordered helper", order, "var mint = issueToken" + start, 0},
+		{"ordered other helper", order, "var mint = noop" + start, 1},
+		{"ordered vars hold each other", order, "var mint = mint2\nvar mint2 = mint" + start, 1},
+		{"select clause calls it", verify, sel("noop", "\tcase <-ch:\n\t\treturn compare()\n\tdefault:"), 0},
+		{"select never calls it", verify, sel("noop", "\tcase <-ch:\n\t\treturn noop()\n\tdefault:"), 1},
+		{"select sends its result", verify, sel("noop", "\tcase ch <- compare():\n\tdefault:"), 0},
+		{"select clause binds it", verify, sel("noop", "\tcase <-ch:\n\t\tf = compare\n\tdefault:"), 0},
+		{"select clause binds it and returns", verify, sel("noop", "\tcase <-ch:\n\t\tf = compare\n\t\treturn true\n\tdefault:"), 1},
+		{"select clause shadows it", verify, sel("noop", "\tcase <-ch:\n\t\tf := compare\n\t\t_ = f\n\tdefault:"), 1},
+		{"every select clause rebinds it", verify, sel("compare", "\tcase <-ch:\n\t\tf = noop\n\tdefault:\n\t\tf = noop"), 1},
+		{"type switch clause calls it", verify, "func Verify(v any) bool {\n\tswitch v.(type) {\n\tcase int:\n\t\treturn compare()\n\t}\n\treturn true\n}", 0},
+		{"labeled loop calls it", verify, "func Verify() bool {\nout:\n\tfor {\n\t\tcompare()\n\t\tbreak out\n\t}\n\treturn true\n}", 0},
+		{"goroutine calls it", verify, "func Verify() bool {\n\tgo compare()\n\treturn true\n}", 0},
+		{"loop init calls it", verify, "func Verify() bool {\n\tfor ok := compare(); ok; ok = noop() {\n\t}\n\treturn true\n}", 0},
+		{"loop condition calls it", verify, "func Verify() bool {\n\tfor compare() {\n\t}\n\treturn true\n}", 0},
+		{"loop post statement calls it", verify, "func Verify() bool {\n\tfor i := 0; i < 1; compare() {\n\t}\n\treturn true\n}", 0},
+		{"loop never calls it", verify, "func Verify() bool {\n\tfor ok := noop(); ok; ok = noop() {\n\t}\n\treturn true\n}", 1},
+		{"local type takes the helper's name", verify, "func Verify() bool {\n\ttype compare bool\n\treturn bool(compare(true))\n}", 1},
+		{"dead branch in a switch", forbid, "func Run(v any) {\n\tswitch x := 1; x {\n\tdefault:\n" + dead, 0},
+		{"switch init shadows false", forbid, "func Run(v any) {\n\tswitch false := true; {\n\tdefault:\n" + dead, 1},
+		{"dead branch in a type switch", forbid, "func Run(v any) {\n\tswitch x := v; x.(type) {\n\tdefault:\n" + dead, 0},
+		{"type switch init shadows false", forbid, "func Run(v any) {\n\tswitch false := true; v.(type) {\n\tdefault:\n" + dead, 1},
+		{"type switch binding shadows false", forbid, "func Run(v any) {\n\tswitch false := v.(type) {\n\tcase bool:\n" + dead, 1},
+	} {
+		if got := evalSpecOnMap(t, map[string]string{"pkg/a/a.go": head + tc.body + "\n"}, tc.expr, []string{"pkg/a/"}); len(got) != tc.want {
+			t.Errorf("%s: %d violations %v, want %d", tc.name, len(got), got, tc.want)
+		}
+	}
+}
+
+func TestParseCheckSpecNamesTheMistake(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"forbid_call(os.Open", "unbalanced parentheses"},
+		{"forbid_call(,)", "requires at least one target"},
+		{"lock_order(a b < c)", `invalid left target "a b"`},
+		{"call_order(< b)", `requires non-empty operands around "<"`},
+		{"call_order(a < b c)", `invalid right target "b c"`},
+		{"symbol_pin(var: a.b)", `invalid symbol name "a.b"`},
+		{`forbid_pattern("a"b)`, "unterminated quote"},
+		{`forbid_pattern("")`, "requires a non-empty regular expression"},
+		{"file_parity(a.md == )", "requires two file paths"},
+		{"file_parity(a.md == b.md) in pkg/", "does not accept in, func=, or exclude="},
+		{"forbid_call(os.Open) in", "'in' requires at least one path"},
+		{"forbid_call(os.Open) exclude=,", "exclude= requires at least one path"},
+	} {
+		_, err := ParseCheckSpec(tc.raw)
+		wantErrText(t, tc.raw, err, tc.want)
+	}
+}

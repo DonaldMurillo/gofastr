@@ -1,0 +1,76 @@
+primitive: tools.coverage
+summary: The coverage gate - scripts/coverage-floors.sh holds each package's own-package statement coverage to its row in scripts/coverage-floors.txt, a package with no row to a default floor, and each row to within a band of what is measured.
+code:
+  - scripts/coverage-floors.sh
+  - scripts/coverage-floors.txt
+docs:
+  - docs/contributing.md
+on_change:
+  - A floor is lowered only by hand, in a commit that says what lowered the coverage (a Go release that counts statements differently, a suite moved to another package); --rebaseline never lowers one, and lost tests are restored instead.
+  - A package under the default floor gets its row by hand, at its coverage less SLACK, in the change that adds the package; tests come before a row.
+  - CI measures with Postgres up (TEST_POSTGRES_DSN) and every row is written from such a run; a rebaseline without it leaves the Postgres packages' rows where they are and reports them below their floors.
+  - A package whose coverage depends on the run's scope cannot hold one floor on both a pull request and main, so it joins EXEMPT with the reason recorded here.
+invariants:
+  - id: coverage-holds-its-floor
+    rule: The gate fails on a listed package, or a file bucket of one (match or nomatch on the file path), whose covered statements over total statements is below its row, on an affected row with no statements in the profile, on a package whose tests fail and on one that reports no percentage, and still judges every other row.
+    enforced_by:
+      - test: cmd/gofastr.TestCoverageGate
+  - id: a-stale-floor-fails
+    rule: The gate fails on a row whose coverage is STALE (2.0) points or more above its floor and names the floor to write, so a floor follows its coverage up.
+    enforced_by:
+      - test: cmd/gofastr.TestCoverageGate
+  - id: an-unlisted-package-holds-the-default
+    rule: Reading a merged profile, the gate holds every affected package in it that has no row to DEFAULT (80.0), except the trees EXEMPT names - examples, benchmarks, evals, internal/testapps, _scratch and cmd/gofastr.
+    enforced_by:
+      - test: cmd/gofastr.TestCoverageGate
+  - id: a-row-outlives-no-package
+    rule: A row whose package directory is gone fails the gate whatever the scope.
+    enforced_by:
+      - test: cmd/gofastr.TestCoverageGate
+  - id: rebaseline-only-raises
+    rule: --rebaseline writes each row at its coverage less SLACK (0.5) where that differs and the row is not below its floor, adds a row for an unlisted package at or above the default, drops the row of a package that is gone, keeps comment lines and sorts the rows, and a row below its floor keeps its number and still fails.
+    enforced_by:
+      - test: cmd/gofastr.TestCoverageGate
+  - id: scope-is-the-affected-set
+    rule: Outside GOFASTR_TEST_ALL=1 the gate judges only the rows and unlisted packages of the affected set, read from --affected-file when given and from cmd/affected otherwise, and fails when that file cannot be read.
+    enforced_by:
+      - test: cmd/gofastr.TestCoverageGate
+decisions:
+  - id: half-a-point-under-and-a-stale-band
+    date: 2026-12-28
+    status: accepted
+    decision: A row sits 0.5 under the coverage CI measures, and the gate fails once coverage is 2.0 or more above the row.
+    rejected:
+      - option: Rows about 2 points under coverage, raised by hand when someone re-measures.
+        why: Nothing raised them, so on 2026-12-28 the 136 rows sat 9.0 points under CI's coverage on average and one sat 60.7 under; a package could lose a tenth of its tests and pass.
+      - option: Fail on any gap between a row and its coverage.
+        why: Coverage moved a tenth between CI runs of the same commit on battery/queue and battery/webhook, so a row at the measured value would fail by chance, and every added test would have to edit the table.
+    revisit_if: A package's coverage moves more than half a point between runs of one commit.
+    upholds: [coverage-holds-its-floor, a-stale-floor-fails, rebaseline-only-raises]
+  - id: every-package-is-held
+    date: 2026-12-28
+    status: accepted
+    decision: Every package in the Test step's profile is held, by a row at its own coverage however low, or by the 80% default when it has none.
+    rejected:
+      - option: Leave a package under 70% with no row.
+        why: It was said that a floor under weak coverage pins the weakness, but a package with no row could fall to nothing unseen, and packages added after the 2026-08-16 sweep had no row at any coverage.
+      - option: Require a row for every package.
+        why: A new package would fail until someone wrote its row, though its tests already hold it above the default; --rebaseline writes the row the next time it runs.
+    upholds: [an-unlisted-package-holds-the-default]
+  - id: table-beside-the-script
+    date: 2026-12-28
+    status: accepted
+    decision: The rows live in scripts/coverage-floors.txt, beside the script that reads them.
+    rejected:
+      - option: A table inside the script.
+        why: --rebaseline would rewrite the script while it runs, and the gate's test could not hand the real script a table of its own.
+    upholds: [rebaseline-only-raises]
+  - id: scope-dependent-packages-are-exempt
+    date: 2026-12-28
+    status: accepted
+    decision: cmd/gofastr and the packages under it have no rows and hold no default.
+    rejected:
+      - option: Floor them from the Test step's profile like any other package.
+        why: clitest.VariantBuild builds every generated-app variant only under GOFASTR_TEST_ALL=1 or when a pull request touches a variant's inputs, so the same commit measures differently on a pull request and on main and one floor cannot hold on both.
+    revisit_if: The variant builds move to a package of their own, leaving the rest of cmd/gofastr measuring the same in every scope.
+    upholds: [an-unlisted-package-holds-the-default]

@@ -93,6 +93,9 @@ func openGCM(key, nonce, ct []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(nonce) != gcm.NonceSize() {
+		return nil, fmt.Errorf("sqlite: nonce is %d bytes, want %d", len(nonce), gcm.NonceSize())
+	}
 	return gcm.Open(nil, nonce, ct, nil)
 }
 

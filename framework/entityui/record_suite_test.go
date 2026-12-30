@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html"
 	"log/slog"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -24,6 +25,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/access"
@@ -1924,6 +1926,40 @@ func TestDeleteViewRemovesAndRedirects(t *testing.T) {
 	}
 }
 
+func TestSavedViewErrorsAndJSONDeleteAnswers(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		code   int
+		reason i18n.Phrase
+	}{
+		{ErrSavedViewBlank, http.StatusBadRequest, reasonViewNameRequired},
+		{ErrSavedViewExists, http.StatusConflict, reasonViewNameTaken},
+		{ErrSavedViewCap, http.StatusConflict, reasonTooManySavedViews},
+		{ErrSavedViewTooLong, http.StatusBadRequest, reasonViewTooLong},
+		{fmt.Errorf("lookup: %w", ErrSavedViewNotFound), http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound)},
+		{errors.New("pq: connection refused"), http.StatusInternalServerError, reasonSaveFailed},
+	} {
+		rec := httptest.NewRecorder()
+		writeSavedViewError(rec, httptest.NewRequest(http.MethodPost, "/api/orders/_views", nil), tc.err)
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != tc.code || out["reason"] != tc.reason.Code() || out["error"] != tc.reason.English() {
+			t.Errorf("%v: status %d body %v (%v), want %d %s", tc.err, rec.Code, out, err, tc.code, tc.reason.Code())
+		}
+	}
+	x, store := savedUI(t)
+	saved := mustCreateView(t, x, store, "u1", SavedView{Entity: "orders", Name: "Mine", Filter: `status = "open"`})
+	w := sendSavedViews(t, x, "u1", "/api/orders/_views/_delete?id="+saved.ID, "application/json", `{}`, nil)
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"ok":true}` || !strings.Contains(w.Header().Get("X-Gofastr-Toast"), i18nui.EntitySavedDeleted.English()) {
+		t.Errorf("JSON delete = %d %s toast=%q", w.Code, w.Body.String(), w.Header().Get("X-Gofastr-Toast"))
+	}
+	if _, err := store.Get(asUser(context.Background(), "u1"), "orders", saved.ID); !errors.Is(err, ErrSavedViewNotFound) {
+		t.Errorf("view survived a JSON delete: %v", err)
+	}
+	if w := sendSavedViews(t, x, "u1", "/api/orders/_views", "application/json", `{"name":`, nil); w.Code != http.StatusBadRequest {
+		t.Errorf("truncated JSON body answered %d", w.Code)
+	}
+}
+
 func TestSavedViewJSONAnswer(t *testing.T) {
 	x, store := savedUI(t)
 	w := sendSavedViews(t, x, "u1", "/api/orders/_views", "application/json", `{"name":"Open only","filter":"status = \"open\""}`, nil)
@@ -2350,6 +2386,91 @@ func TestCountIntMatchesCount(t *testing.T) {
 	if n, ok := x.ui.CountInt(x.ctx("/dash", ""), "invoices", ""); ok {
 		t.Fatalf("SECURITY: anonymous count = %d", n)
 	}
+}
+
+func TestRecordActivityNamesEachOperation(t *testing.T) {
+	x := newInvoiceUI(t, withAudit(fakeAudit{entries: []AuditEntry{
+		{Operation: "delete"}, {Actor: "u9", Operation: "restore"}, {Operation: "state_override", Reason: "customer asked"},
+		{Operation: "transition:send"}, {Operation: "export"},
+	}}))
+	assertContains(t, activityBody(t, x),
+		`fui-timeline__dot--danger"`, `<strong>System</strong> deleted this invoice`,
+		`fui-timeline__dot--success"`, `<strong>u9</strong> restored this invoice`,
+		`fui-timeline__dot--warn"`, `<strong>System</strong> overrode the status`, `<p>Reason: customer asked</p>`,
+		`fui-timeline__dot--info"`, `<strong>System</strong> ran Send`,
+		`<span aria-hidden="true" class="fui-timeline__dot">`, `<strong>System</strong>: export`)
+
+	failed := activityBody(t, newInvoiceUI(t, withAudit(fakeAudit{err: errors.New("audit store down")})))
+	assertContains(t, failed, render.Escape(i18nui.EntitySlotFailed.English()))
+	assertNotContains(t, failed, "audit store down", "fui-timeline")
+	if badge, shown := tabBadges(failed)["Activity"]; !shown || badge != "" {
+		t.Errorf("a failed trail read shows the count %q (tab shown: %v)", badge, shown)
+	}
+	assertContains(t, activityBody(t, newInvoiceUI(t, withAudit(nullAudit{}))), i18nui.EntityNoActivity.English())
+	full := activityBody(t, newInvoiceUI(t, withAudit(fakeAudit{entries: make([]AuditEntry, activityCap+1)})))
+	if got := tabBadges(full)["Activity"]; got != "50+" {
+		t.Errorf("badge past the cap = %q", got)
+	}
+}
+
+func TestCountViewCountsADeclaredViewOnly(t *testing.T) {
+	ents := invoiceEntities()
+	ents["invoices"].Display.Views = []entity.ListView{{Key: "drafts", Where: `status = "draft"`}, {Key: "hidden", Where: `status = "open"`}}
+	ext := Extensions{Entities: map[string]Extension{"invoices": {Views: map[string]ViewFunc{"hidden": {Show: func(context.Context) bool { return false }}}}}}
+	x := newTestUIExt(t, ents, invoiceRows(), ext, withAPI(map[string]string{"invoices": "/api/invoices"}))
+	seedInvoiceRows(t, x, "n", 3, "1.00")
+	ctx := x.userCtx("/dash", "", "u1")
+	var drafts int
+	if err := x.db.QueryRow(`SELECT COUNT(*) FROM invoices WHERE status = 'draft'`).Scan(&drafts); err != nil || drafts == 0 {
+		t.Fatalf("premise: drafts = %d, %v", drafts, err)
+	}
+	if n, ok, err := x.ui.CountView(ctx, "invoices", "drafts"); err != nil || !ok || n != drafts {
+		t.Errorf("CountView(drafts) = %d %v %v, want %d", n, ok, err, drafts)
+	}
+	for _, view := range []string{"", "ghost", "hidden"} {
+		if n, ok, err := x.ui.CountView(ctx, "invoices", view); ok || n != 0 || err != nil {
+			t.Errorf("CountView(%q) = %d %v %v", view, n, ok, err)
+		}
+	}
+	if n, ok, _ := x.ui.CountView(x.ctx("/dash", ""), "invoices", "drafts"); ok || n != 0 {
+		t.Errorf("SECURITY: anonymous view count = %d", n)
+	}
+}
+
+func TestRecordBuilderRefusalsNameTheMistake(t *testing.T) {
+	build := func(TabContext) (component.Component, error) { return staticComp("<p>extra-tab-body</p>"), nil }
+	form := func(main ...entity.FormItem) func(*RecordBuilder) {
+		return func(b *RecordBuilder) { b.Form(&entity.EntityForm{Main: main}) }
+	}
+	nested := entity.FormItem{Section: "a", Items: []entity.FormItem{{Section: "b", Items: []entity.FormItem{{Section: "c"}}}}}
+	x := newTestUIExt(t, invoiceEntities(), invoiceRows(), Extensions{Entities: map[string]Extension{"invoices": {Tabs: []Tab{{Key: "notes", Build: build}}}}},
+		withAPI(map[string]string{"invoices": "/api/invoices"}))
+	cases := map[string]func(*RecordBuilder){
+		`Omit names unknown field \"ghost\"`:               func(b *RecordBuilder) { b.Omit("ghost") },
+		`tab key \"Bad Key\" is not a key`:                 func(b *RecordBuilder) { b.Tab("Bad Key", build) },
+		`tab key \"activity\" is built in`:                 func(b *RecordBuilder) { b.Tab("activity", build) },
+		`tab key \"extra\" repeats`:                        func(b *RecordBuilder) { b.Tab("extra", build).Tab("extra", build) },
+		`tab key \"notes\" collides with an extension tab`: func(b *RecordBuilder) { b.Tab("notes", build) },
+		`row repeats field \"memo\"`:                       form(entity.FormItem{Row: []string{"memo", "memo"}}),
+		`row holds 4 fields, at most 3`:                    form(entity.FormItem{Row: []string{"memo", "number", "amount", "status"}}),
+		`row names unknown or Hidden field \"ghost\"`:      form(entity.FormItem{Row: []string{"ghost"}}),
+		`field \"memo\" appears twice`:                     form(entity.FormItem{Field: "memo"}, entity.FormItem{Row: []string{"memo"}}),
+		`section \"c\" nests past two deep`:                form(nested),
+		`section key \"Bad Key\" is not a key`:             form(entity.FormItem{Section: "Bad Key"}),
+		`an item sets none of Field, Row or Section`:       form(entity.FormItem{Help: "orphan help"}),
+		`field ghost names unknown or Hidden field \"ghost\"`: func(b *RecordBuilder) {
+			b.Form(&entity.EntityForm{Side: []entity.FormItem{{Field: "ghost"}}})
+		},
+	}
+	for _, want := range slices.Sorted(maps.Keys(cases)) {
+		logs := captureLogs(t, slog.LevelError)
+		body := renderRecord(t, x, "inv-1", cases[want])
+		if !strings.Contains(body, render.Escape(i18nui.EntitySlotFailed.English())) || strings.Contains(body, "INV-1") || !strings.Contains(logs.String(), want) {
+			t.Errorf("want log %q, got %q with body:\n%s", want, logs.String(), body)
+		}
+	}
+	shown := string(x.ui.Record("invoices", "inv-1").Base("/rec/invoices").Tab("extra", build).RenderCtx(x.userCtx("/rec/invoices/inv-1", "?tab=extra", "u1")))
+	assertContains(t, shown, "<p>extra-tab-body</p>", `href="/rec/invoices/inv-1?tab=extra"`)
 }
 
 func TestStatSumPassesAfterListHooks(t *testing.T) {

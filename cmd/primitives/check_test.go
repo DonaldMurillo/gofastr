@@ -552,6 +552,174 @@ type errWriter struct{}
 
 func (errWriter) Write([]byte) (int, error) { return 0, os.ErrClosed }
 
+func layeredFixture(t *testing.T) string {
+	t.Helper()
+	root := initCheckFixture(t)
+	const manifest, star = "primitives/a/primitive.yml", "primitives/northstars/architecture.yml"
+	putFixture(t, root, manifest, mustRead(t, filepath.Join(root, manifest))+`imports:
+  - deny: b
+    from: [a]
+    why: Keep A standalone.
+    instead: Pass values in.
+obligations:
+  - kind: extra_tests
+    command: go test ./a/
+    targets: [a/]
+  - kind: extra_tests
+    targets: [b/]
+  - kind: run_gen
+    command: go generate ./a/
+    verified_by: a.TestA
+  - kind: manual_gate
+    surface: visual_browser
+    instruction: Look at the page.
+`)
+	putFixture(t, root, star, strings.Replace(mustRead(t, filepath.Join(root, star)), "  - a\n", "  - a\n  - b\n", 1)+`  - id: let-them-drift
+    date: 2026-12-01
+    status: superseded
+    superseded_by: keep-a-clean
+    decision: Let A and B drift.
+    rejected:
+      - option: Lock them.
+        why: Too strict at the time.
+invariants:
+  - id: in-step
+    rule: A and B move together.
+    judge: Did B move too?
+    applies: [b/]
+`)
+	putFixture(t, root, "primitives/b/primitive.yml", "primitive: b\nsummary: Package B.\ncode: [b/]\n")
+	putFixture(t, root, "a/shared.go", "package a\n\nfunc SharedHelper() {}\n")
+	putFixture(t, root, "b/shared.go", "package b\n\nfunc SharedHelper() {}\n")
+	return root
+}
+
+func TestSubcommandsPrintWhatTheRegistryHolds(t *testing.T) {
+	root := layeredFixture(t)
+	const usage = "usage: primitives "
+	for _, tc := range []struct {
+		args   string
+		code   int
+		want   []string
+		absent string
+	}{
+		{"lint", 0, []string{"1 north stars, 2 primitives, 3 invariants (2 judged only), 2 decisions", ": clean\n"}, "finding"},
+		{"about zzzunmatched", 0, []string{`No north star or primitive matched "zzzunmatched".`, "\nNorth stars:\n  architecture: Architecture north star.\n"}, "ALREADY BUILT"},
+		{"about architecture", 0, []string{"  invariant in-step: A and B move together.\n    judge: Did B move too?\n", "decision keep-a-clean"}, "let-them-drift"},
+		{"about package", 0, []string{"ALREADY BUILT (reuse before building)\n  a: Package A. [a/]\n  b: Package B. [b/]\n"}, "NORTH STARS"},
+		{"show architecture", 0, []string{"    applies: b/\n", "  decision let-them-drift (superseded by keep-a-clean): Let A and B drift.\n"}, usage},
+		{"show a", 0, []string{"  obligation extra_tests: go test ./a/ (a/)\n  obligation extra_tests: b/\n  obligation run_gen: go generate ./a/ (verified by a.TestA)\n  obligation manual_gate [visual_browser]: Look at the page.\n"}, usage},
+		{"show", 2, []string{usage + "show <id>"}, "Package A"},
+		{"gen extra", 2, []string{usage + "gen [--check]"}, "fixed"},
+		{"gen --check", 1, []string{"a/primitives_imports_test.go: missing\nprimitives: generated files are stale; run `gofastr primitives gen`\n"}, "fixed"},
+		{"judge --json a/a.go", 0, []string{`"invariant": "a-reviewed"`, `"a/a.go"`}, "in-step"},
+		{"judge --json docs/a.md", 0, []string{"[]\n"}, "null"},
+		{"check --json --base HEAD", 1, []string{`"id": "keep-a-clean"`, `"owner": "architecture/in-step"`}, "let-them-drift"},
+		{"assurance --bogus", 2, []string{usage + "assurance [id] [--json]"}, "invariants"},
+		{"assurance a b", 2, []string{usage + "assurance [id] [--json]"}, "invariants"},
+		{"compile-rule --primitive nope Some rule", 2, []string{`primitives: unknown primitive "nope"`}, "COMPILED"},
+		{"compile-rule --bogus x", 2, []string{usage + "compile-rule"}, "COMPILED"},
+		{"compile-rule -- --json stays text", 0, []string{`    rule: "--json stays text"`}, "{"},
+		{"plan Fix it", 0, []string{"WORK PLAN [needs_info]", "OPEN QUESTIONS:\n  - [who] Which package, file path, or symbol is this task changing?\n"}, "WHO ("},
+		{"plan Rename SharedHelper", 1, []string{"WHO (cross-package sibling symbols):\n  - SharedHelper -> primitives [a, b] (a/shared.go, b/shared.go)\n"}, "OPEN QUESTIONS"},
+	} {
+		out := commandOutput(t, root, tc.code, strings.Fields(tc.args)...)
+		for _, want := range tc.want {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: output lacks %q:\n%s", tc.args, want, out)
+			}
+		}
+		if strings.Contains(out, tc.absent) {
+			t.Errorf("%s: output holds %q:\n%s", tc.args, tc.absent, out)
+		}
+	}
+}
+
+func TestJSONCommandsReportAFailedWrite(t *testing.T) {
+	root := layeredFixture(t)
+	for _, args := range []string{"judge --json a/a.go", "plan --json Fix it", "compile-rule --json Some rule", "assurance --json"} {
+		var stderr bytes.Buffer
+		code := run(root, strings.Fields(args), strings.NewReader(""), errWriter{}, &stderr)
+		if code != 2 || !strings.Contains(stderr.String(), "primitives: "+os.ErrClosed.Error()) {
+			t.Errorf("%s on a closed stdout exited %d: %q", args, code, stderr.String())
+		}
+	}
+}
+
+func TestStopGovernanceAndDirectiveComments(t *testing.T) {
+	root := layeredFixture(t)
+	c, _, err := primitives.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	checked := &primitives.Primitive{Invariants: []primitives.Invariant{{EnforcedBy: []primitives.Enforcer{{Kind: primitives.KindCheck}}}}}
+	tested := &primitives.Primitive{Invariants: []primitives.Invariant{{EnforcedBy: []primitives.Enforcer{{Kind: primitives.KindTest}}}}}
+	for _, tc := range []struct {
+		name string
+		p    *primitives.Primitive
+		file string
+		want bool
+	}{
+		{"no rules", &primitives.Primitive{}, "a/a.go", false},
+		{"a static check over a data file", checked, "docs/a.md", true},
+		{"a test over a data file", tested, "docs/a.md", false},
+		{"a test over a source file", tested, "a/a.go", true},
+	} {
+		if got := primitiveGovernedForStop(c, tc.p, tc.file); got != tc.want {
+			t.Errorf("%s: governed = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	putFixture(t, root, "a/a.go", "package a\n\n//lint:ignore U1000 kept\nfunc A() int { return 1 }\n")
+	if !commentOnly(root, "HEAD", "a/a.go", "") || commentOnly(root, "HEAD", "a/a.go", "", "//lint:") {
+		t.Error("a //lint: comment changes the code only for a project that names the prefix")
+	}
+}
+
+func TestRunCLIFindsTheProjectAndPinsTheStagedIndex(t *testing.T) {
+	root := initCheckFixture(t)
+	index := filepath.Join(root, ".git", "index")
+	t.Chdir(filepath.Join(root, "a"))
+	t.Setenv("GIT_INDEX_FILE", index)
+	t.Setenv("GIT_NO_REPLACE_OBJECTS", "")
+	sink, err := os.Create(filepath.Join(t.TempDir(), "output"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sink.Close()
+	stdout, stderr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = sink, sink
+	defer func() { os.Stdout, os.Stderr = stdout, stderr }()
+	for _, tc := range []struct {
+		args   string
+		code   int
+		pinned bool
+		want   string
+	}{
+		{"check --staged --bogus", 2, false, "usage: primitives check"},
+		{"for a.go", 0, false, "a: Package A."},
+		{"check --staged", 0, true, ""},
+		{"show nope", 2, true, "usage: primitives show <id>"},
+	} {
+		if err := sink.Truncate(0); err != nil {
+			t.Fatal(err)
+		}
+		code := runCLI(strings.Fields(tc.args))
+		out := mustRead(t, sink.Name())
+		pinned := os.Getenv("GIT_INDEX_FILE") != index && os.Getenv("GIT_NO_REPLACE_OBJECTS") == "1"
+		if code != tc.code || pinned != tc.pinned || !strings.Contains(out, tc.want) {
+			t.Errorf("%s exited %d with the index pinned = %v:\n%s", tc.args, code, pinned, out)
+		}
+	}
+	if _, err := os.Stat(os.Getenv("GIT_INDEX_FILE")); !os.IsNotExist(err) {
+		t.Errorf("the pinned index outlived its command: %v", err)
+	}
+	t.Chdir(t.TempDir())
+	if code := runCLI([]string{"list"}); code != 2 || !strings.Contains(mustRead(t, sink.Name()), "primitives: no primitives/ directory") {
+		t.Errorf("list outside a project exited %d", code)
+	}
+}
+
 func TestOMPExtensionGuards(t *testing.T) {
 	bunBin, err := exec.LookPath("bun")
 	if err != nil {

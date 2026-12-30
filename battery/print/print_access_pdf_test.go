@@ -245,6 +245,8 @@ func TestPDFFilenameParamCounts(t *testing.T) {
 		{"flat", "/flat", "/print/flat/pdf", `filename="flat.pdf"`},
 		{"inv", "/inv/{id}", "/print/inv/9/pdf", `filename="inv-9.pdf"`},
 		{"multi", "/m/{a}/{b}", "/print/m/1/2/pdf", `filename="multi.pdf"`},
+		{"-.-", "/dashes", "/print/dashes/pdf", `filename="document.pdf"`},
+		{".notes-", "/n/{id}", "/print/n/.7./pdf", `filename="notes-7.pdf"`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			b := New(Config{DefaultAccess: Public, PDFRenderer: &fakeRenderer{}}).Document(Document{Name: c.name, Path: c.path, Build: docBuild("x")})
@@ -471,6 +473,15 @@ func TestMountsHTMLRoute(t *testing.T) {
 	}
 }
 
+func TestConfiguredBaseCSSReplacesTheBuiltInOne(t *testing.T) {
+	doc := Document{Name: "doc", Path: "/doc", Build: docBuild("<h1>Hi</h1>")}
+	own := get(t, mount(t, New(Config{DefaultAccess: Public, PrintBaseCSS: "h1{letter-spacing:3px}"}).Document(doc)), "/print/doc").Body.String()
+	builtIn := get(t, publicDocHandler(t, doc), "/print/doc").Body.String()
+	if !strings.Contains(own, "h1{letter-spacing:3px}") || strings.Contains(own, printBaseCSS) || !strings.Contains(builtIn, printBaseCSS) {
+		t.Fatalf("configured base CSS not used alone:\n%s", own)
+	}
+}
+
 func TestMountsPDFRoute(t *testing.T) {
 	b := New(Config{DefaultAccess: Public, PDFRenderer: &fakeRenderer{}}).Document(Document{Name: "doc", Path: "/doc", Build: docBuild("<p>x</p>")})
 	rec := get(t, mount(t, b), "/print/doc/pdf")
@@ -648,6 +659,13 @@ func TestDocumentPathCollisionPanics(t *testing.T) {
 			New(Config{}).Document(Document{Name: "a", Path: "/same", Build: docBuild("x")}).
 				Document(Document{Name: "b", Path: "/same", Build: docBuild("y")})
 		}},
+		{"no name", func() { New(Config{}).Document(Document{Path: "/x", Build: docBuild("x")}) }},
+		{"duplicate name", func() {
+			New(Config{}).Document(Document{Name: "a", Path: "/one", Build: docBuild("x")}).
+				Document(Document{Name: "a", Path: "/two", Build: docBuild("y")})
+		}},
+		{"relative path", func() { New(Config{}).Document(Document{Name: "x", Path: "x", Build: docBuild("x")}) }},
+		{"no build", func() { New(Config{}).Document(Document{Name: "x", Path: "/x"}) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defer func() {
@@ -825,6 +843,8 @@ func TestPageCSSFromConfig(t *testing.T) {
 		{"legal landscape", PageConfig{Size: Legal, Orientation: Landscape, Margin: MM(5)}, "@page { size: Legal landscape; margin: 5mm 5mm 5mm 5mm; }"},
 		{"custom", PageConfig{Size: Custom, CustomWidth: "80mm", CustomHeight: "auto", Margin: MM(2)}, "@page { size: 80mm auto; margin: 2mm 2mm 2mm 2mm; }"},
 		{"asymmetric margins", PageConfig{Size: A4, Margin: Margins{Top: "1in", Right: "2cm", Bottom: "10pt", Left: "5px"}}, "@page { size: A4; margin: 1in 2cm 10pt 5px; }"},
+		{"no size", PageConfig{Margin: MM(12)}, "@page { size: A4; margin: 12mm 12mm 12mm 12mm; }"},
+		{"an unknown size, landscape", PageConfig{Size: "Tabloid", Orientation: Landscape, Margin: MM(12)}, "@page { size: A4 landscape; margin: 12mm 12mm 12mm 12mm; }"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := pageCSS(c.page); got != c.want {
@@ -883,6 +903,10 @@ func TestEffectivePageInherits(t *testing.T) {
 	got := effectivePage(&PageConfig{Margin: MM(20)}, PageConfig{Size: A4, Orientation: Portrait, Margin: MM(12)})
 	if got.Size != A4 || got.Orientation != Portrait || got.Margin.Top != "20mm" {
 		t.Errorf("effectivePage = %+v", got)
+	}
+	label := effectivePage(&PageConfig{Size: Custom, CustomWidth: "80mm", CustomHeight: "40mm"}, PageConfig{Size: A4, CustomWidth: "1mm", Margin: MM(12)})
+	if label.Size != Custom || label.CustomWidth != "80mm" || label.CustomHeight != "40mm" || label.Margin.Top != "12mm" {
+		t.Errorf("effectivePage of a custom size = %+v", label)
 	}
 }
 

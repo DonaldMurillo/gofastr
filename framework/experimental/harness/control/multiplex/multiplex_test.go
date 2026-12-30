@@ -366,3 +366,43 @@ func TestSlotFreeWhenTurnEndedArrives(t *testing.T) {
 		turnEnd(t, sub)
 	}
 }
+
+func TestUnknownSessionsAndCommandsAreRefusedByName(t *testing.T) {
+	m, human, agent := New(), newStub(control.IdentityHuman, ""), newStub(control.IdentityAgent, "")
+	e, ghost, ctx := registerWith(t, m, okProv()), ids.NewSessionID(), context.Background()
+	if m.EngineFor(e.Session) != e || m.EngineFor(ghost) != nil {
+		t.Errorf("EngineFor = %p and %p, want the registered engine and nil", m.EngineFor(e.Session), m.EngineFor(ghost))
+	}
+	if err := m.Attach(ghost, human); !errors.Is(err, ErrUnknownSession) || m.HasHumanAttached(ghost) {
+		t.Errorf("Attach to an unknown session = %v", err)
+	}
+	if err := m.Attach(e.Session, agent); err != nil || m.HasHumanAttached(e.Session) {
+		t.Errorf("an attached agent counted as a human (Attach = %v)", err)
+	}
+	if err := m.Attach(e.Session, agent); err == nil || err.Error() != "multiplex: client already attached" {
+		t.Errorf("second Attach of one client = %v", err)
+	}
+	if err := m.Dispatch(ctx, human, control.SetModel{SessionID: e.Session}); !errors.Is(err, ErrUnhandledCommand) {
+		t.Errorf("Dispatch(SetModel) = %v, want ErrUnhandledCommand", err)
+	}
+	if err := m.Dispatch(ctx, human, control.CancelTurn{SessionID: ghost}); !errors.Is(err, ErrUnknownSession) {
+		t.Errorf("Dispatch to an unknown session = %v, want ErrUnknownSession", err)
+	}
+	if err := m.Dispatch(ctx, human, control.CancelTurn{SessionID: e.Session}); err != nil {
+		t.Errorf("CancelTurn with no turn running = %v, want nil", err)
+	}
+	ch, unsub := m.Subscribe(ghost, ids.NewCallID())
+	assertClosedCh(t, ch)
+	unsub()
+
+	callID, full := ids.NewCallID(), make(chan engine.PermissionAnswer)
+	m.engines[e.Session].pendingPerms[callID] = &pendingPermission{principal: "someone-else", answerCh: full}
+	answer := control.AnswerPermission{SessionID: e.Session, CallID: callID, Decision: control.DecisionAllow}
+	if err := m.Dispatch(ctx, human, answer); !errors.Is(err, ErrAnswerChannelFull) {
+		t.Errorf("answer nobody is waiting to read = %v, want ErrAnswerChannelFull", err)
+	}
+	m.UnregisterEngine(e.Session)
+	if err := m.Dispatch(ctx, human, answer); !errors.Is(err, ErrUnknownSession) || m.EngineFor(e.Session) != nil {
+		t.Errorf("Dispatch after UnregisterEngine = %v, want ErrUnknownSession", err)
+	}
+}
