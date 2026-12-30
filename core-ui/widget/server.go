@@ -30,28 +30,44 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
-var (
-	runtimeHashOnce sync.Once
-	runtimeHashVal  string
-)
+type runtimeAsset struct {
+	path   string
+	source func() (string, error)
+	hash   func() string
+}
 
-func runtimeHash() string {
-	runtimeHashOnce.Do(func() {
-		js, err := runtime.RuntimeJS()
+func newRuntimeAsset(path string, source func() (string, error)) runtimeAsset {
+	return runtimeAsset{path, source, sync.OnceValue(func() string {
+		js, err := source()
 		if err != nil {
-			runtimeHashVal = "dev"
-			return
+			return "dev"
 		}
 		sum := sha256.Sum256([]byte(js))
-		runtimeHashVal = hex.EncodeToString(sum[:8])
-	})
-	return runtimeHashVal
+		return hex.EncodeToString(sum[:8])
+	})}
+}
+
+var fullRuntime = newRuntimeAsset("/__gofastr/runtime.js", runtime.RuntimeJS)
+var rootRuntime = newRuntimeAsset("/__gofastr/hydration-root.js", runtime.RootJS)
+var hydrationRuntime = newRuntimeAsset("/__gofastr/hydration.js", runtime.HydrationJS)
+
+func rootTag(rootID string) string {
+	hashes, behaviors := runtime.RootManifests()
+	return inlineManifest("gofastr-root-runtime-modules", hashes) + inlineManifest("gofastr-root-behaviors", behaviors) +
+		rootRuntime.script(` data-cui-hydration-root="`+render.Escape(rootID)+`"`)
+}
+
+func (a runtimeAsset) tag() string {
+	return RuntimeModuleManifestScript() + a.script("")
+}
+
+func (a runtimeAsset) script(attrs string) string {
+	return `<script src="` + a.path + `?v=` + a.hash() + `"` + attrs + `></script>`
 }
 
 // RuntimeHash returns the core runtime's content hash, its ?v= value.
-func RuntimeHash() string { return runtimeHash() }
+func RuntimeHash() string { return fullRuntime.hash() }
 
-// Per-module content-addressed hashes for the split runtime modules.
 func RuntimeModuleHash(name string) string { return runtime.ModuleHash(name) }
 
 // RuntimeModuleManifestJSON maps every runtime module to its hash, or is nil.
@@ -73,24 +89,20 @@ func RuntimeModuleManifestJSON() []byte {
 
 // RuntimeModuleManifestScript renders the module manifest as an inert JSON script.
 func RuntimeModuleManifestScript() string {
-	var script string
-	if buf := RuntimeModuleManifestJSON(); buf != nil {
-		script = `<script type="application/json" id="gofastr-runtime-modules">` +
-			escapeJSONForScript(buf) +
-			`</script>`
-	}
-	return script + BehaviorsManifestScript() + ComputeManifestScript() + uiregistry.DataBlocksHTML()
+	return inlineManifest("gofastr-runtime-modules", RuntimeModuleManifestJSON()) +
+		BehaviorsManifestScript() + ComputeManifestScript() + uiregistry.DataBlocksHTML()
 }
 
 // BehaviorsManifestScript renders the behaviours block as an inert JSON script.
 func BehaviorsManifestScript() string {
-	buf := runtime.BehaviorsJSON()
+	return inlineManifest("gofastr-behaviors", runtime.BehaviorsJSON())
+}
+
+func inlineManifest(id string, buf []byte) string {
 	if buf == nil {
 		return ""
 	}
-	return `<script type="application/json" id="gofastr-behaviors">` +
-		escapeJSONForScript(buf) +
-		`</script>`
+	return `<script type="application/json" id="` + id + `">` + escapeJSONForScript(buf) + `</script>`
 }
 
 // ComputeManifestScript renders the compute asset hashes as an inert JSON script.
@@ -311,12 +323,12 @@ type server struct {
 	def Definition
 }
 
-func serveRuntime(w http.ResponseWriter, r *http.Request) {
+func (a runtimeAsset) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
 	w.Header().Set("Pragma", "no-cache")
 	w.Header().Set("Expires", "0")
-	rt, err := runtime.RuntimeJS()
+	rt, err := a.source()
 	if err != nil {
 		log.Printf("widget: runtime unavailable: %v", err)
 		i18n.HTTPError(w, r, http.StatusInternalServerError, reasonRuntimeUnavailable)
@@ -398,8 +410,7 @@ func writeCatalog(w io.Writer, defs []*Definition) error {
 	return enc.Encode(out)
 }
 
-// GlobalCatalog returns what /__gofastr/widgets answers on every page to everyone, or false when
-// [AllGlobal] is false and the answer depends on the page or on who asks.
+// GlobalCatalog returns the shared /__gofastr/widgets response or false for a page-specific or personal catalog.
 func GlobalCatalog() (string, bool) {
 	defs := allWidgets()
 	if !allGlobal(defs) {

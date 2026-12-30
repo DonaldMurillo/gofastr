@@ -74,7 +74,7 @@ const iifeHeader = "// GoFastr Core-UI Runtime v0.4, ES2020+ (composed: full = k
 
 const iifeFooter = "\n})();\n"
 
-var fullFragmentOrder = []string{"kernel", "signals", "nav", "widgets-delegators", "widgets-boot", "boot"}
+var fullFragmentOrder = []string{"document", "kernel", "loader", "signals", "nav", "toast", "widgets-delegators", "widgets-boot", "boot"}
 
 func readFragment(name string) (string, error) {
 	if name == "nav" {
@@ -104,7 +104,38 @@ func composeFull() (string, error) {
 	return composeFragments(iifeHeader, fullFragmentOrder)
 }
 
-// RuntimeJS returns the full composition, the runtime every page ships.
+var hydrationFragmentOrder = []string{"document", "kernel", "loader", "signals", "toast", "boot-hydration", "boot"}
+
+func composeHydration() (string, error) {
+	return composeFragments("((loadPage) => {\n  'use strict';\n", hydrationFragmentOrder)
+}
+
+var rootFragmentOrder = []string{"root", "kernel", "loader", "signals", "boot-root"}
+
+func composeRoot() (string, error) {
+	return composeFragments("(() => {\n  'use strict';\n", rootFragmentOrder)
+}
+
+func cachedComposition(compose func() (string, error)) func() (string, error) {
+	return sync.OnceValues(func() (string, error) {
+		raw, err := compose()
+		if err != nil {
+			return "", err
+		}
+		return minify.ServedJS(raw), nil
+	})
+}
+
+var hydrationJS = cachedComposition(composeHydration)
+var rootJS = cachedComposition(composeRoot)
+
+// RootJS returns the runtime for a single hydration root.
+func RootJS() (string, error) { return rootJS() }
+
+// HydrationJS returns the runtime without navigation or widget discovery.
+func HydrationJS() (string, error) { return hydrationJS() }
+
+// RuntimeJS returns the full composition with navigation and widget discovery.
 func RuntimeJS() (string, error) {
 	bundleOnce.Do(func() {
 		raw, err := composeFull()
@@ -142,7 +173,7 @@ const staticIifeHeader = "// GoFastr Core-UI Runtime v0.4, ES2020+ (composed: st
 	"(() => {\n" +
 	"  'use strict';\n"
 
-var staticFragmentOrder = []string{"kernel", "rpc-stub", "signals", "nav", "widgets-delegators", "widgets-boot-static", "boot"}
+var staticFragmentOrder = []string{"document", "kernel", "rpc-stub", "loader", "signals", "nav", "toast", "widgets-delegators", "widgets-boot-static", "boot"}
 
 func composeStatic() (string, error) {
 	return composeFragments(staticIifeHeader, staticFragmentOrder)
@@ -183,7 +214,7 @@ const embedIifeHeader = "// GoFastr Core-UI Runtime v0.4, ES2020+ (composed: emb
 	"(() => {\n" +
 	"  'use strict';\n"
 
-var embedFragmentOrder = []string{"kernel", "signals", "widgets-delegators", "widgets-boot", "boot", "boot-embed"}
+var embedFragmentOrder = []string{"document", "kernel", "loader", "signals", "toast", "widgets-delegators", "widgets-boot", "boot", "boot-embed"}
 
 func composeEmbed() (string, error) {
 	return composeFragments(embedIifeHeader, embedFragmentOrder)
@@ -245,8 +276,7 @@ func MustEmbedLoaderJS() string {
 	return js
 }
 
-// ColorSchemeJS returns the first-paint bootstrap that applies the stored
-// colour scheme and page theme before the page renders.
+// ColorSchemeJS applies the stored colour scheme and page theme before first paint.
 func ColorSchemeJS() (string, error) {
 	colorSchemeOnce.Do(func() {
 		data, err := fs.ReadFile(runtimeAssetsFS, "colorscheme.js")

@@ -16,6 +16,7 @@
   NS.loadedModules = NS.loadedModules || {};
   NS.loadedModules[NAME] = true;
 
+  const root = NS.root || document;
   function within(root, sel) {
     const out = [];
     if (root.matches && root.matches(sel)) out.push(root);
@@ -196,26 +197,26 @@
   }
 
   function wire(w) {
-    if (wired.has(w) || !w.isConnected) return;
+    if (wired.has(w) || !w.isConnected || !root.contains(w)) return;
     wired.add(w);
     settleSignal(w);
     adoptRevealed(w);
-    const obs = new MutationObserver(function () { apply(w); });
+    const obs = new MutationObserver(function () { if (root.contains(w)) apply(w); });
     obs.observe(w, { attributes: true, attributeFilter: ['data-active'] });
     apply(w);
   }
 
   function scan(scope) {
-    for (const w of within(scope || document, '[data-hui-tabs]')) wire(w);
+    for (const w of within(scope || root, '[data-hui-tabs]')) wire(w);
   }
 
   // ─── the keyboard contract ───────────────────────────────────────
 
-  document.addEventListener('keydown', function (e) {
+  root.addEventListener('keydown', function (e) {
     const tab = e.target && e.target.closest && e.target.closest('[data-hui-tabs] [role="tab"]');
     if (!tab) return;
     const wrapper = tab.closest('[data-hui-tabs]');
-    if (!wrapper) return;
+    if (!wrapper || !root.contains(wrapper)) return;
     const all = own(wrapper, '[role="tab"]');
     const idx = all.indexOf(tab);
     if (idx < 0) return;
@@ -251,11 +252,11 @@
   // data-cui-signal-set); the module updates the roving tabindex and
   // the aria mirror so the strip stays coherent even before the signal
   // fanout lands.
-  document.addEventListener('click', function (e) {
+  root.addEventListener('click', function (e) {
     const tab = e.target && e.target.closest && e.target.closest('[data-hui-tabs] [role="tab"]');
     if (!tab || tab.getAttribute('aria-disabled') === 'true') return;
     const wrapper = tab.closest('[data-hui-tabs]');
-    if (!wrapper) return;
+    if (!wrapper || !root.contains(wrapper)) return;
     const all = own(wrapper, '[role="tab"]');
     if (!all.includes(tab)) return;
     for (const t of all) {
@@ -272,11 +273,11 @@
   // find-in-page or a fragment link is about to reveal it, then drops
   // the attribute itself. Selecting the panel's tab keeps the strip,
   // the signal and the other panels in step with what is now shown.
-  document.addEventListener('beforematch', function (e) {
+  root.addEventListener('beforematch', function (e) {
     const panel = e.target;
     if (!panel || !panel.matches || !panel.matches('[data-hui-tabs] [role="tabpanel"]')) return;
     const wrapper = panel.closest('[data-hui-tabs]');
-    if (!wrapper || !own(wrapper, '[role="tabpanel"]').includes(panel)) return;
+    if (!wrapper || !root.contains(wrapper) || !own(wrapper, '[role="tabpanel"]').includes(panel)) return;
     const i = panel.getAttribute('data-cui-tab-index');
     const tab = own(wrapper, '[role="tab"]').find(function (t, k) {
       return tabIdx(t, k) === i;
@@ -287,11 +288,11 @@
 
   // Focus follows the roving tabindex: focusing a tab with the arrows
   // updates it; Tab leaves naturally (nothing to do).
-  document.addEventListener('focusin', function (e) {
+  root.addEventListener('focusin', function (e) {
     const tab = e.target && e.target.closest && e.target.closest('[data-hui-tabs] [role="tab"]');
     if (!tab) return;
     const wrapper = tab.closest('[data-hui-tabs]');
-    if (!wrapper) return;
+    if (!wrapper || !root.contains(wrapper)) return;
     const all = own(wrapper, '[role="tab"]');
     if (!all.includes(tab)) return;
     for (const t of all) {
@@ -300,7 +301,7 @@
     }
   });
 
-  scan(document);
+  scan(root);
   NS._moduleScanners = NS._moduleScanners || {};
   NS._moduleScanners[NAME] = scan;
 })();

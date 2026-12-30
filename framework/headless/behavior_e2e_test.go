@@ -12,10 +12,12 @@ package headless
 // itself serves.
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -23,6 +25,7 @@ import (
 
 	"github.com/chromedp/chromedp"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
@@ -53,6 +56,160 @@ func TestE2E_ModuleLoadsOnAMarkerOnly(t *testing.T) {
 			t.Fatalf("a page with no marker fetched headless.js %d times: a marker is matching markup it cannot bind", n)
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func TestE2E_HydrationLeavesGETFormsToHost(t *testing.T) {
+	ctx := behaviorBrowserCtx(t)
+	mux := http.NewServeMux()
+	mux.Handle("GET /__gofastr/", widget.HydrationHandler())
+	mux.HandleFunc("GET /search", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "Results for ", r.URL.Query().Get("q"))
+	})
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `<!doctype html><body><form data-cui-spa action="/search" method="get">
+			<input name="q" value="red hat"><button>Find</button></form>`, widget.HydrationTag())
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"))
+	mustPoll(t, ctx, bootSettledExpr, "runtime never started")
+	mustEval(t, ctx, `document.querySelector('button').click()`)
+	mustPoll(t, ctx, `location.pathname === '/search' && document.body.textContent === 'Results for red hat'`, "host did not receive the native query")
+}
+
+func TestE2E_HydrationRPCNavigation(t *testing.T) {
+	ctx := behaviorBrowserCtx(t)
+	mux := http.NewServeMux()
+	mux.Handle("GET /__gofastr/", widget.HydrationHandler())
+	mux.HandleFunc("POST /save", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `<!doctype html><body><button data-cui-rpc="/save" data-cui-rpc-method="POST" data-cui-rpc-navigate="/saved">Save</button>`, widget.HydrationTag())
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"))
+	mustPoll(t, ctx, bootSettledExpr, "runtime never started")
+	mustEval(t, ctx, `window.addEventListener('gofastr:requestnavigate', e => {
+		e.preventDefault();
+		window.hostNavigation = e.detail;
+	})`)
+	mustEval(t, ctx, `window.__gofastr.navigate('https://example.invalid/other')`)
+	if evalBool(t, ctx, `!!window.hostNavigation`) {
+		t.Fatal("passed an off-origin destination to the host")
+	}
+	mustEval(t, ctx, `document.querySelector('button').click()`)
+	mustPoll(t, ctx, `window.hostNavigation?.href === location.origin + '/saved' && window.hostNavigation.force && location.pathname === '/'`, "RPC did not hand the destination to the host router")
+}
+
+func TestE2E_RuntimeHandlerHydratesInsertedTabs(t *testing.T) {
+	t.Run("full", func(t *testing.T) {
+		checkInsertedTabs(t, widget.RuntimeHandler(), widget.RuntimeTag())
+	})
+	t.Run("hydration", func(t *testing.T) {
+		ctx := checkInsertedTabs(t, widget.HydrationHandler(), widget.HydrationTag())
+		mustEval(t, ctx, `(() => {
+			const btn = document.createElement('button');
+			btn.setAttribute('data-cui-toast', JSON.stringify({ title: 'Saved it' }));
+			document.body.appendChild(btn);
+			btn.click();
+		})()`)
+		mustPoll(t, ctx, `document.querySelector('[data-cui-toast-fallback]')?.textContent.includes('Saved it')`, "toast click lost without widget discovery")
+		if evalBool(t, ctx, `!!window.__gofastr.invalidate || !!document.__fuiOpenDispatch`) {
+			t.Fatal("hydration took over navigation or widget dispatch")
+		}
+		if evalBool(t, ctx, `performance.getEntriesByType('resource').some(e => ['/__gofastr/widgets','/__gofastr/runtime/activelink.js'].includes(new URL(e.name).pathname))`) {
+			t.Fatal("hydration requested the widget catalog or active links")
+		}
+	})
+}
+
+func TestE2E_HydrationRoot(t *testing.T) {
+	host := string(tabsStrip("host", "A", "B")) + `
+		<button id="outside" data-cui-signal-set="count:9">Host</button>
+		<output id="foreign" data-cui-signal="count">untouched</output>
+		<script>window.__gofastr_behaviors = {poll:{s:['[data-cui-poll]']}}</script>`
+	inside := `<button id="increment" data-cui-signal-inc="count">Add</button>
+		<output id="count" data-cui-signal="count">0</output><div data-cui-poll></div>`
+	ctx := hydrationPage(t, widget.HydrationHandler(), widget.HydrationTagFor("area"), host, inside)
+	checkTabInsertions(t, ctx)
+	mustFocus(t, ctx, "#host-tab-0")
+	dispatchKey(t, ctx, "", "ArrowRight")
+	if !evalBool(t, ctx, `document.activeElement.id === 'host-tab-0' && document.querySelector('#host-tab-0').getAttribute('aria-selected') === 'true'`) {
+		t.Error("host tabs reacted to the hydration root's keyboard handler")
+	}
+	mustEval(t, ctx, `document.querySelector('#increment').click(); document.querySelector('#outside').click()`)
+	if !evalBool(t, ctx, `document.querySelector('#count').textContent === '1' && document.querySelector('#foreign').textContent === 'untouched'`) {
+		t.Error("signal click or update crossed the hydration root")
+	}
+	mustEval(t, ctx, `void window.__gofastr.loadModule("poll").catch(() => { window.pollRejected = true; })`)
+	mustPoll(t, ctx, `window.pollRejected === true`, "explicit load bypassed the scoped manifest")
+	if evalBool(t, ctx, `performance.getEntriesByType('resource').some(e => new URL(e.name).pathname === '/__gofastr/runtime/poll.js')`) {
+		t.Error("document-wide module loaded inside the root")
+	}
+}
+
+func TestE2E_HydrationRootIsTheTabStrip(t *testing.T) {
+	strip := strings.Replace(string(tabsStrip("profile", "A", "B")), "<div", `<div id="strip"`, 1)
+	ctx := hydrationPage(t, widget.HydrationHandler(), widget.HydrationTagFor("strip"), "", strip)
+	mustPoll(t, ctx, modLoadedExpr(TabsBehaviorName), "root tab strip never hydrated")
+	mustFocus(t, ctx, "#profile-tab-0")
+	dispatchKey(t, ctx, "", "ArrowRight")
+	mustPoll(t, ctx, `document.querySelector('#strip').dataset.active === '1' &&
+		document.querySelector('#profile-panel-0').hasAttribute('hidden') &&
+		!document.querySelector('#profile-panel-1').hasAttribute('hidden')`, "root signal did not switch the visible panel")
+}
+
+func TestE2E_HydrationRootMissingOrAmbiguous(t *testing.T) {
+	for id, host := range map[string]string{"missing": "", "area": `<aside id="area"></aside>`} {
+		t.Run(id, func(t *testing.T) {
+			ctx := hydrationPage(t, widget.HydrationHandler(), widget.HydrationTagFor(id), host, "")
+			if evalBool(t, ctx, `!!window.__gofastr`) {
+				t.Fatal("missing or ambiguous root started a document runtime")
+			}
+		})
+	}
+}
+
+func checkInsertedTabs(t *testing.T, handler http.Handler, tag string) context.Context {
+	t.Helper()
+	ctx := hydrationPage(t, handler, tag, "", "")
+	checkTabInsertions(t, ctx)
+	return ctx
+}
+
+func hydrationPage(t *testing.T, handler http.Handler, tag, host, inside string) context.Context {
+	t.Helper()
+	ctx := behaviorBrowserCtx(t)
+	mux := http.NewServeMux()
+	mux.Handle("GET /__gofastr/", handler)
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `<!doctype html><body>`, host, `<main id="area">`, inside, `</main><script>function loadPage(){}</script>`, tag)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/legacy"))
+	return ctx
+}
+
+func checkTabInsertions(t *testing.T, ctx context.Context) {
+	t.Helper()
+	mustPoll(t, ctx, bootSettledExpr, "runtime never started")
+	const requests = `performance.getEntriesByType('resource').filter(e => new URL(e.name).pathname === '/__gofastr/runtime/headless-tabs.js').length`
+	if evalInt(t, ctx, requests) != 0 {
+		t.Fatal("tabs module fetched before any tabs appeared in the hydration scope")
+	}
+	for _, name := range []string{"first", "second"} {
+		mustEval(t, ctx, fmt.Sprintf(`document.querySelector('main').insertAdjacentHTML('beforeend', %q)`, tabsStrip(name, "A", "B")))
+		mustPoll(t, ctx, modLoadedExpr(TabsBehaviorName), "tabs module never loaded")
+		mustFocus(t, ctx, "#"+name+"-tab-0")
+		dispatchKey(t, ctx, "", "ArrowRight")
+		mustPoll(t, ctx, fmt.Sprintf(`document.activeElement.matches('#%s-tab-1[aria-selected="true"]')`, name), "tabs did not hydrate")
+		if n := evalInt(t, ctx, requests); n != 1 {
+			t.Fatalf("after %s insertion got %d tabs module requests, want 1", name, n)
+		}
 	}
 }
 

@@ -795,7 +795,12 @@ func TestServeRuntimeModuleServesRegisteredBehavior(t *testing.T) {
 	if !ok {
 		t.Fatal("runtime.Module missing serve-probe")
 	}
-	srv := mountAndServe(t, true)
+	mux := http.NewServeMux()
+	mux.Handle("GET /__gofastr/", widget.RuntimeHandler())
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	httpGetOK(t, srv.URL+"/__gofastr/runtime.js")
+	httpGetOK(t, srv.URL+"/__gofastr/widgets?page=/legacy")
 	resp, body := httpGetOK(t, srv.URL+"/__gofastr/runtime/serve-probe.js?v="+runtime.ModuleHash("serve-probe"))
 	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/javascript") || resp.Header.Get("Cache-Control") != "public, max-age=31536000, immutable" || body != served {
 		t.Fatalf("unexpected module response: ct=%q cc=%q len=%d", resp.Header.Get("Content-Type"), resp.Header.Get("Cache-Control"), len(body))
@@ -835,6 +840,53 @@ func TestServeRuntimeModuleStaleVersionIsNotImmutable(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNotModified {
 		t.Errorf("conditional status=%d, want 304", resp.StatusCode)
+	}
+}
+
+func TestHydrationHandler(t *testing.T) {
+	h := widget.HydrationHandler()
+	js, err := runtime.HydrationJS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertContainsAll(t, "HydrationTag", widget.HydrationTag(), `<script src="/__gofastr/hydration.js?v=`, `gofastr-runtime-modules`)
+	for path, status := range map[string]int{
+		"/__gofastr/hydration.js":    http.StatusOK,
+		"/__gofastr/runtime/poll.js": http.StatusOK,
+		"/__gofastr/runtime.js":      http.StatusNotFound,
+		"/__gofastr/widgets":         http.StatusNotFound,
+	} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != status {
+			t.Errorf("%s returned %d, want %d", path, w.Code, status)
+		}
+		if path == "/__gofastr/hydration.js" && w.Body.String() != js {
+			t.Error("served the wrong hydration script")
+		}
+	}
+}
+
+func TestHydrationTagFor(t *testing.T) {
+	registry.IsolateForTest(t)
+	registry.RegisterBehavior("scoped", "(()=>{})()", registry.Markers("[data-in]"), registry.RootScoped())
+	registry.RegisterBehavior("global", "(()=>{})()", registry.Markers("[data-out]"))
+	id := `a" onload="alert(1)`
+	tag := widget.HydrationTagFor(id)
+	assertContainsAll(t, "root tag", tag, `data-cui-hydration-root="`+render.Escape(id)+`"`, `gofastr-root-runtime-modules`, `gofastr-root-behaviors`, `"scoped"`, `[data-in]`, `src="/__gofastr/hydration-root.js?v=`)
+	for _, forbidden := range []string{id, `"global"`, `[data-out]`, `"poll"`} {
+		if strings.Contains(tag, forbidden) {
+			t.Errorf("root tag contains %q", forbidden)
+		}
+	}
+	js, err := runtime.RootJS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	widget.HydrationHandler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/__gofastr/hydration-root.js", nil))
+	if w.Code != http.StatusOK || w.Body.String() != js {
+		t.Error("root runtime not served")
 	}
 }
 

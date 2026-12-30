@@ -2207,7 +2207,6 @@ func TestFragmentNamesValid(t *testing.T) {
 	for frag := range fragmentAttrs {
 		if _, ok := fragments[frag]; !ok {
 			t.Errorf("fragmentAttrs key %q is not in the declared fragment set `fragments` "+
-				"(valid names: kernel, signals, nav, widgets-delegators, widgets-boot, widgets-boot-static, compute, boot-embed) "+
 				"— fix the typo or add the fragment to `fragments`.", frag)
 		}
 	}
