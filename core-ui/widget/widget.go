@@ -576,10 +576,19 @@ func RuntimeTag() string { return fullRuntime.tag() }
 // HydrationTag loads signals and demand modules once per document with HydrationHandler.
 func HydrationTag() string { return hydrationRuntime.tag() }
 
-// HydrationHandler serves only the scripts for HydrationTag at "GET /__gofastr/".
+// HydrationTagFor hydrates signals and root-aware controls inside the element with this ID.
+func HydrationTagFor(rootID string) string {
+	if strings.TrimSpace(rootID) == "" {
+		panic("widget.HydrationTagFor: missing root ID")
+	}
+	return rootTag(rootID)
+}
+
+// HydrationHandler serves scripts for HydrationTag and HydrationTagFor at "GET /__gofastr/".
 func HydrationHandler() http.Handler {
 	r := router.New()
 	mountScripts(r, hydrationRuntime)
+	r.Get(rootRuntime.path, rootRuntime)
 	return r
 }
 

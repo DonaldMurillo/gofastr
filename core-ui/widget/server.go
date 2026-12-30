@@ -48,16 +48,26 @@ func newRuntimeAsset(path string, source func() (string, error)) runtimeAsset {
 }
 
 var fullRuntime = newRuntimeAsset("/__gofastr/runtime.js", runtime.RuntimeJS)
+var rootRuntime = newRuntimeAsset("/__gofastr/hydration-root.js", runtime.RootJS)
 var hydrationRuntime = newRuntimeAsset("/__gofastr/hydration.js", runtime.HydrationJS)
 
+func rootTag(rootID string) string {
+	hashes, behaviors := runtime.RootManifests()
+	return inlineManifest("gofastr-root-runtime-modules", hashes) + inlineManifest("gofastr-root-behaviors", behaviors) +
+		rootRuntime.script(` data-cui-hydration-root="`+render.Escape(rootID)+`"`)
+}
+
 func (a runtimeAsset) tag() string {
-	return RuntimeModuleManifestScript() + `<script src="` + a.path + `?v=` + a.hash() + `"></script>`
+	return RuntimeModuleManifestScript() + a.script("")
+}
+
+func (a runtimeAsset) script(attrs string) string {
+	return `<script src="` + a.path + `?v=` + a.hash() + `"` + attrs + `></script>`
 }
 
 // RuntimeHash returns the core runtime's content hash, its ?v= value.
 func RuntimeHash() string { return fullRuntime.hash() }
 
-// Per-module content-addressed hashes for the split runtime modules.
 func RuntimeModuleHash(name string) string { return runtime.ModuleHash(name) }
 
 // RuntimeModuleManifestJSON maps every runtime module to its hash, or is nil.
@@ -79,24 +89,20 @@ func RuntimeModuleManifestJSON() []byte {
 
 // RuntimeModuleManifestScript renders the module manifest as an inert JSON script.
 func RuntimeModuleManifestScript() string {
-	var script string
-	if buf := RuntimeModuleManifestJSON(); buf != nil {
-		script = `<script type="application/json" id="gofastr-runtime-modules">` +
-			escapeJSONForScript(buf) +
-			`</script>`
-	}
-	return script + BehaviorsManifestScript() + ComputeManifestScript() + uiregistry.DataBlocksHTML()
+	return inlineManifest("gofastr-runtime-modules", RuntimeModuleManifestJSON()) +
+		BehaviorsManifestScript() + ComputeManifestScript() + uiregistry.DataBlocksHTML()
 }
 
 // BehaviorsManifestScript renders the behaviours block as an inert JSON script.
 func BehaviorsManifestScript() string {
-	buf := runtime.BehaviorsJSON()
+	return inlineManifest("gofastr-behaviors", runtime.BehaviorsJSON())
+}
+
+func inlineManifest(id string, buf []byte) string {
 	if buf == nil {
 		return ""
 	}
-	return `<script type="application/json" id="gofastr-behaviors">` +
-		escapeJSONForScript(buf) +
-		`</script>`
+	return `<script type="application/json" id="` + id + `">` + escapeJSONForScript(buf) + `</script>`
 }
 
 // ComputeManifestScript renders the compute asset hashes as an inert JSON script.
@@ -404,8 +410,7 @@ func writeCatalog(w io.Writer, defs []*Definition) error {
 	return enc.Encode(out)
 }
 
-// GlobalCatalog returns what /__gofastr/widgets answers on every page to everyone, or false when
-// [AllGlobal] is false and the answer depends on the page or on who asks.
+// GlobalCatalog returns the shared /__gofastr/widgets response or false for a page-specific or personal catalog.
 func GlobalCatalog() (string, bool) {
 	defs := allWidgets()
 	if !allGlobal(defs) {

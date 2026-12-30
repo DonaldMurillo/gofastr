@@ -34,6 +34,7 @@ var (
 		"gofastr-signals": true, "gofastr-signals-partial": true,
 		"gofastr-signals-page":    true,
 		"gofastr-runtime-modules": true, "gofastr-behaviors": true,
+		"gofastr-root-runtime-modules": true, "gofastr-root-behaviors": true,
 		"gofastr-compute-assets": true, "gofastr-catalog": true,
 		"gofastr-routes": true, "gofastr-embed-root": true,
 		"gofastr-embed-navigation-error": true, "gofastr-strings": true,

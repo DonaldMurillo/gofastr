@@ -743,7 +743,10 @@ helpful pre-flight read for human reviewers.
 9. **Behaviour registers like style**: when a module is warranted, it
    lives in your package, embedded beside the Go, and registers with
    its markers: `registry.RegisterBehavior("<name>", js,
-   registry.Markers("[data-<prefix>-x]"))`. It may also
+   registry.Markers("[data-<prefix>-x]"))`. For a standalone behavior
+   that keeps all scans and listeners within `window.__gofastr.root || document`,
+   add [`registry.RootScoped()`](runtime-contract.md) and test a matching
+   control outside the container. For document-wide behaviors you can add
    `registry.Requires("action")` (or any embedded module or registered
    behaviour): the loader has the requirement registered before the
    module's script runs, on every load path. The host serves it at
