@@ -422,7 +422,7 @@
       return;
     }
     for (const d of open) {
-      if (d.hasAttribute('data-hui-disclosure-dismiss')) d.removeAttribute('open');
+      if (d.hasAttribute('data-hui-disclosure-dismiss') && !d.closest('[inert]')) d.removeAttribute('open');
     }
   });
 

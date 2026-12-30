@@ -1110,8 +1110,14 @@ func TestResizableVerticalSplitAndCustomHandle(t *testing.T) {
 func TestResizableWithoutBar(t *testing.T) {
 	t.Parallel()
 	h := string(Resizable(ResizableConfig{}, render.Text("Bare")))
-	mustNotContainS(t, h, "fui-resizable__bar")
+	mustNotContainS(t, h, "fui-resizable__bar", "data-hui-resizable-persist")
 	mustContainS(t, h, `data-hui-resizable-handle=""`)
+}
+
+func TestResizablePersistKey(t *testing.T) {
+	t.Parallel()
+	h := string(Resizable(ResizableConfig{ID: "split", Min: 180, Max: 340, PersistKey: "nav.split", Secondary: render.Text("Body")}, render.Text("Nav")))
+	mustContainS(t, h, `data-hui-resizable-persist="nav.split"`)
 }
 
 func TestResponsiveEmitsBothVariants(t *testing.T) {
