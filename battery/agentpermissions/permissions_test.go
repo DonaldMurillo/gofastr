@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
+	"github.com/DonaldMurillo/gofastr/internal/pgtest"
 	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
@@ -38,6 +40,7 @@ const (
 type testDirectory struct {
 	admin string
 	agent Agent
+	found func() // runs when an agent is looked up
 }
 
 func (d *testDirectory) Viewer(ctx context.Context, tx *sql.Tx, user string) (Viewer, error) {
@@ -46,6 +49,9 @@ func (d *testDirectory) Viewer(ctx context.Context, tx *sql.Tx, user string) (Vi
 func (d *testDirectory) ActiveAgent(ctx context.Context, tx *sql.Tx, company, id string) (Agent, error) {
 	if company != "Acme" || id != d.agent.ID {
 		return Agent{}, sql.ErrNoRows
+	}
+	if d.found != nil {
+		d.found()
 	}
 	return d.agent, nil
 }
@@ -61,6 +67,9 @@ type rig struct {
 	who                 Principal
 }
 
+// openDB is the database a test runs on. TestPostgres swaps it.
+var openDB = func(t *testing.T) *sql.DB { return sqltest.OpenMemory(t) }
+
 func setup(t *testing.T) *rig {
 	t.Helper()
 	return setupWithAuth(t, nil)
@@ -68,7 +77,7 @@ func setup(t *testing.T) *rig {
 
 func setupWithAuth(t *testing.T, initGenerated func(*Plugin, *auth.AuthManager) http.Handler) *rig {
 	t.Helper()
-	db := sqltest.OpenMemory(t)
+	db := openDB(t)
 	users := auth.NewEntityUserStore(db, "users")
 	m := auth.New(auth.AuthConfig{DevMode: true, UserStore: users})
 	d := &testDirectory{}
@@ -151,6 +160,54 @@ func (g *rig) check(t *testing.T, action string, want bool) {
 	got, err := g.p.Check(t.Context(), g.who, action)
 	if err != nil || got != want {
 		t.Fatalf("action %s got %v want %v err %v", action, got, want, err)
+	}
+}
+
+// Every test that keeps anything runs on Postgres too.
+func TestPostgres(t *testing.T) {
+	before := openDB
+	t.Cleanup(func() { openDB = before })
+	openDB = func(t *testing.T) *sql.DB {
+		db := pgtest.DB(t)
+		db.SetMaxOpenConns(8) // saves meet in the database, not in the pool
+		return db
+	}
+	for name, test := range map[string]func(*testing.T){
+		"caps": TestCompanyCapsAndAudit, "forms": TestAutomaticForms, "generation": TestControllerAndGeneration, "rollback": TestAuditFailureRollsBack,
+		"concurrent": TestConcurrentChoices, "isolation": TestCompanyIsolationAndCurrentAuthority, "revoke": TestRevokeUnavailableGrants,
+		"transaction": TestCheckInAppTransaction, "history": TestHistoryBound, "export": TestExportAndErasePermissions,
+		"admin": TestAdminPolicyAndActivity, "record": TestAgentRecordTab, "saves wait": testSavesWait,
+	} {
+		t.Run(name, test)
+	}
+}
+
+// Two saves are held until both read the version they change, or one waits for the other. One is saved.
+func testSavesWait(t *testing.T) {
+	g := setup(t)
+	g.admin.choose(t, policy, "all")
+	v := g.owner.view(t, permissionsPath)
+	var arrived atomic.Int32
+	both := make(chan struct{})
+	g.dir.found = func() {
+		if arrived.Add(1) == 2 {
+			close(both)
+		}
+		select {
+		case <-both:
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+	errs := make(chan error, 2)
+	for _, action := range []string{read, rotate} {
+		go func() {
+			_, err := g.p.apply(context.Background(), g.dir.agent.Owner, "builder", false, &Choice{v.Version, "custom", []string{action}})
+			errs <- err
+		}()
+	}
+	a, b := <-errs, <-errs
+	if (a == nil) == (b == nil) || !errors.Is(errors.Join(a, b), stale) {
+		t.Fatalf("both were made on one version: %v, %v", a, b)
 	}
 }
 
@@ -244,7 +301,11 @@ func TestAuditFailureRollsBack(t *testing.T) {
 	g := setup(t)
 	g.admin.choose(t, policy, "all")
 	v := g.owner.view(t, permissionsPath)
-	if _, err := g.p.DB.Exec("CREATE TRIGGER reject_event BEFORE INSERT ON agent_events BEGIN SELECT RAISE(ABORT,'audit offline'); END"); err != nil {
+	offline := "CREATE TRIGGER reject_event BEFORE INSERT ON agent_events BEGIN SELECT RAISE(ABORT,'audit offline'); END"
+	if g.p.postgres {
+		offline = "CREATE FUNCTION offline() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'audit offline'; END $$; CREATE TRIGGER reject_event BEFORE INSERT ON agent_events EXECUTE FUNCTION offline()"
+	}
+	if _, err := g.p.DB.Exec(offline); err != nil {
 		t.Fatal(err)
 	}
 	g.owner.request(t, permissionsPath, Choice{v.Version, "all", nil}, true, 503)
@@ -360,7 +421,7 @@ func TestCheckInAppTransaction(t *testing.T) {
 			t.Fatalf("check %v, %v", allowed, err)
 		}
 		var count int
-		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM agent_events WHERE decision=?", "allow "+read).Scan(&count); err != nil || count != 1 {
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM agent_events WHERE decision=$1", "allow "+read).Scan(&count); err != nil || count != 1 {
 			t.Fatalf("missing decision in transaction %v %d", err, count)
 		}
 		return rollback
@@ -423,7 +484,7 @@ func TestExportAndErasePermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	var events, remaining, policyRows int
-	if err := g.p.DB.QueryRow("SELECT COUNT(*), COUNT(CASE WHEN owner=? OR actor=? THEN 1 END) FROM agent_events", owner, owner).Scan(&events, &remaining); err != nil {
+	if err := g.p.DB.QueryRow("SELECT COUNT(*), COUNT(CASE WHEN owner=$1 OR actor=$1 THEN 1 END) FROM agent_events", owner).Scan(&events, &remaining); err != nil {
 		t.Fatal(err)
 	}
 	if err := g.p.DB.QueryRow("SELECT COUNT(*) FROM agent_allow WHERE agent=''").Scan(&policyRows); err != nil {

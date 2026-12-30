@@ -14,8 +14,10 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/battery/auth/authui"
+	coremigrate "github.com/DonaldMurillo/gofastr/core/migrate"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/migrate"
 )
 
 // Action is a stable permission key (for example "builds:read") and its display label.
@@ -45,7 +47,7 @@ type Directory interface {
 }
 
 // Plugin adds browser permission screens and JSON endpoints to an auth manager.
-// Configure once at startup with a SQLite DB, UI host, directory and catalog.
+// Configure once at startup with a SQLite or Postgres DB, UI host, directory and catalog.
 type Plugin struct {
 	DB        *sql.DB
 	Host      authui.Host
@@ -53,6 +55,7 @@ type Plugin struct {
 	Actions   []Action
 	manager   *auth.AuthManager
 	catalog   []Action
+	postgres  bool
 }
 
 // Option describes one action and whether it can be selected and is enabled.
@@ -119,26 +122,57 @@ func (p *Plugin) Init(m *auth.AuthManager) error {
 	}
 	p.catalog = slices.Clone(p.Actions)
 	p.manager = m
-	for _, stmt := range []string{
-		`CREATE TABLE IF NOT EXISTS agent_allow (
-    company TEXT NOT NULL, agent TEXT NOT NULL, owner TEXT NOT NULL, generation INTEGER NOT NULL,
-    resource TEXT NOT NULL, action TEXT NOT NULL,
-    PRIMARY KEY(company,agent,owner,generation,resource,action))`,
-		`CREATE TABLE IF NOT EXISTS agent_events(
-    id INTEGER PRIMARY KEY AUTOINCREMENT, company TEXT NOT NULL, agent TEXT NOT NULL, owner TEXT NOT NULL,
-    generation INTEGER NOT NULL, resource TEXT NOT NULL, actor TEXT NOT NULL, decision TEXT NOT NULL,
-    created TEXT NOT NULL, previous TEXT NOT NULL, current TEXT NOT NULL)`,
-		`CREATE INDEX IF NOT EXISTS agent_history ON agent_events(company,agent,id)`,
-		`CREATE INDEX IF NOT EXISTS agent_company_history ON agent_events(company,id)`,
-		`CREATE INDEX IF NOT EXISTS agent_revisions ON agent_events(company,agent,id)
-		 WHERE decision IN ('policy','custom','all','revoke')`,
-	} {
-		if _, err := p.DB.Exec(stmt); err != nil {
-			return err
-		}
+	if err := p.createTables(); err != nil {
+		return err
 	}
 	registerData()
 	return nil
+}
+
+func (p *Plugin) createTables() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	dialect, err := migrate.DetectDialectStrictContext(ctx, p.DB)
+	if err != nil {
+		return err
+	}
+	p.postgres = dialect == migrate.DialectPostgres
+	id := "INTEGER PRIMARY KEY AUTOINCREMENT"
+	if p.postgres {
+		id = "BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY"
+	}
+	return coremigrate.WithAdvisoryLock(ctx, p.DB, dialect, func(conn *sql.Conn) error {
+		for _, stmt := range []string{
+			`CREATE TABLE IF NOT EXISTS agent_allow (
+    company TEXT NOT NULL, agent TEXT NOT NULL, owner TEXT NOT NULL, generation BIGINT NOT NULL,
+    resource TEXT NOT NULL, action TEXT NOT NULL,
+    PRIMARY KEY(company,agent,owner,generation,resource,action))`,
+			`CREATE TABLE IF NOT EXISTS agent_events(
+    id ` + id + `, company TEXT NOT NULL, agent TEXT NOT NULL, owner TEXT NOT NULL,
+    generation BIGINT NOT NULL, resource TEXT NOT NULL, actor TEXT NOT NULL, decision TEXT NOT NULL,
+    created TEXT NOT NULL, previous TEXT NOT NULL, current TEXT NOT NULL)`,
+			`CREATE INDEX IF NOT EXISTS agent_history ON agent_events(company,agent,id)`,
+			`CREATE INDEX IF NOT EXISTS agent_company_history ON agent_events(company,id)`,
+			`CREATE INDEX IF NOT EXISTS agent_revisions ON agent_events(company,agent,id)
+		 WHERE decision IN ('policy','custom','all','revoke')`,
+		} {
+			if _, err := conn.ExecContext(ctx, stmt); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// lockCompany makes changes to one company's permissions wait for each other,
+// so the version a change was made on is still current when it is saved.
+// SQLite refuses the second writer by itself.
+func (p *Plugin) lockCompany(ctx context.Context, tx *sql.Tx, company string) error {
+	if !p.postgres {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('agent-permissions/' || $1, 0))`, company)
+	return err
 }
 
 func (p *Plugin) load(ctx context.Context, tx *sql.Tx, company, id string) (View, error) {
@@ -168,8 +202,8 @@ func (p *Plugin) load(ctx context.Context, tx *sql.Tx, company, id string) (View
 }
 
 func (p *Plugin) options(ctx context.Context, tx *sql.Tx, v *View, eligible []string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT agent,action FROM agent_allow WHERE company=? AND
- (agent='' OR (agent=? AND owner=? AND generation=? AND resource=?))`, v.Company, v.AgentID, v.Owner, v.Generation, v.Resource)
+	rows, err := tx.QueryContext(ctx, `SELECT agent,action FROM agent_allow WHERE company=$1 AND
+ (agent='' OR (agent=$2 AND owner=$3 AND generation=$4 AND resource=$5))`, v.Company, v.AgentID, v.Owner, v.Generation, v.Resource)
 	if err != nil {
 		return err
 	}
@@ -223,7 +257,7 @@ func (p *Plugin) formView(ctx context.Context, tx *sql.Tx, company, id string) (
 		return v, err
 	}
 	var revision int64
-	err = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0) FROM agent_events WHERE company=? AND agent IN ('',?) AND decision IN ('policy','custom','all','revoke')`, company, id).Scan(&revision)
+	err = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0) FROM agent_events WHERE company=$1 AND agent IN ('',$2) AND decision IN ('policy','custom','all','revoke')`, company, id).Scan(&revision)
 	if err != nil {
 		return v, err
 	}
@@ -281,7 +315,7 @@ func logEvent(ctx context.Context, tx *sql.Tx, v View, actor, decision string, b
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO agent_events(company,agent,owner,generation,resource,actor,decision,created,previous,current)
- VALUES(?,?,?,?,?,?,?,?,?,?)`, v.Company, v.AgentID, v.Owner, v.Generation, v.Resource, actor, decision, time.Now().UTC().Format(time.RFC3339Nano), string(prev), string(next))
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, v.Company, v.AgentID, v.Owner, v.Generation, v.Resource, actor, decision, time.Now().UTC().Format(time.RFC3339Nano), string(prev), string(next))
 	return err
 }
 
@@ -293,29 +327,27 @@ func (p *Plugin) save(ctx context.Context, tx *sql.Tx, v View, user string, c Ch
 	if err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM agent_allow WHERE company=? AND agent=? AND owner=? AND generation=? AND resource=?`, v.Company, v.AgentID, v.Owner, v.Generation, v.Resource); err != nil {
+	if _, err = tx.ExecContext(ctx, `DELETE FROM agent_allow WHERE company=$1 AND agent=$2 AND owner=$3 AND generation=$4 AND resource=$5`, v.Company, v.AgentID, v.Owner, v.Generation, v.Resource); err != nil {
 		return err
 	}
-	actions, err := json.Marshal(selected)
-	if err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO agent_allow(company,agent,owner,generation,resource,action)
- SELECT ?,?,?,?,?,value FROM json_each(?)`, v.Company, v.AgentID, v.Owner, v.Generation, v.Resource, string(actions)); err != nil {
-		return err
+	for _, action := range selected {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO agent_allow(company,agent,owner,generation,resource,action)
+ VALUES($1,$2,$3,$4,$5,$6)`, v.Company, v.AgentID, v.Owner, v.Generation, v.Resource, action); err != nil {
+			return err
+		}
 	}
 	if v.AgentID == "" {
 		c.Mode = "policy"
 		// Attribute each withdrawn permission to the administrator who changed the policy.
 		_, err = tx.ExecContext(ctx, `INSERT INTO agent_events(company,agent,owner,generation,resource,actor,decision,created,previous,current)
- SELECT company,agent,owner,generation,resource,?,'withdraw ' || action,?,'null','null'
- FROM agent_allow WHERE company=? AND agent<>'' AND action NOT IN
- (SELECT action FROM agent_allow WHERE company=? AND agent='')`, user, time.Now().UTC().Format(time.RFC3339Nano), v.Company, v.Company)
+ SELECT company,agent,owner,generation,resource,$1,'withdraw ' || action,$2,'null','null'
+ FROM agent_allow WHERE company=$3 AND agent<>'' AND action NOT IN
+ (SELECT action FROM agent_allow WHERE company=$3 AND agent='')`, user, time.Now().UTC().Format(time.RFC3339Nano), v.Company)
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM agent_allow WHERE company=? AND agent<>'' AND action NOT IN
-   (SELECT action FROM agent_allow WHERE company=? AND agent='')`, v.Company, v.Company)
+		_, err = tx.ExecContext(ctx, `DELETE FROM agent_allow WHERE company=$1 AND agent<>'' AND action NOT IN
+   (SELECT action FROM agent_allow WHERE company=$1 AND agent='')`, v.Company)
 		if err != nil {
 			return err
 		}
@@ -325,7 +357,7 @@ func (p *Plugin) save(ctx context.Context, tx *sql.Tx, v View, user string, c Ch
 
 func history(ctx context.Context, tx *sql.Tx, v View) ([]Event, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id,created,actor,agent,owner,resource,generation,decision,previous,current
- FROM agent_events WHERE company=? AND (?='' OR (agent=? AND owner=? AND resource=? AND generation=?)) ORDER BY id DESC LIMIT 50`, v.Company, v.AgentID, v.AgentID, v.Owner, v.Resource, v.Generation)
+ FROM agent_events WHERE company=$1 AND ($2='' OR (agent=$2 AND owner=$3 AND resource=$4 AND generation=$5)) ORDER BY id DESC LIMIT 50`, v.Company, v.AgentID, v.Owner, v.Resource, v.Generation)
 	if err != nil {
 		return nil, err
 	}

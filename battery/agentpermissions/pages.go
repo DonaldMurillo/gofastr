@@ -218,6 +218,11 @@ func (p *Plugin) apply(ctx context.Context, user, id string, activity bool, c *C
 	if id == "" && !viewer.Admin {
 		return s, hidden
 	}
+	if c != nil {
+		if err = p.lockCompany(ctx, tx, viewer.Company); err != nil {
+			return s, err
+		}
+	}
 	s.View, err = p.formView(ctx, tx, viewer.Company, id)
 	if err != nil {
 		return s, err
