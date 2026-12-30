@@ -45,8 +45,16 @@
       return Math.round(vertical ? r.height : r.width);
     }
 
-    function bounds() {
+    function stageSizeOf() {
       const stage = pane.parentElement || root;
+      return vertical ? stage.clientHeight : stage.clientWidth;
+    }
+
+    function stageReady() {
+      return (vertical && !split) || stageSizeOf() > 0;
+    }
+
+    function bounds() {
       const hr = handle.getBoundingClientRect();
       const handleSize = vertical ? (hr.height || 0) : (hr.width || 0);
       if (vertical && !split) {
@@ -54,9 +62,9 @@
         const lower = Math.min(minCfg, upper);
         return { lower, upper };
       }
-      const stageSize = vertical ? stage.clientHeight : stage.clientWidth;
+      const stageSize = stageSizeOf();
       if (stageSize <= 0) {
-        const upper = maxCfg > 0 ? maxCfg : Math.max(minCfg, initCfg || 960);
+        const upper = maxCfg > 0 ? maxCfg : Math.max(minCfg, 960);
         return { lower: Math.min(minCfg, upper), upper };
       }
       const avail = Math.max(1, Math.floor(stageSize - handleSize));
@@ -74,6 +82,7 @@
     }
 
     let selected = null;
+    let pending = 0;
 
     function sync() {
       const { lower, upper } = bounds();
@@ -93,10 +102,16 @@
 
     function apply(px, preset = null, save = true) {
       selected = preset;
+      if (save) pending = 0;
       if (!px || px <= 0) {
+        pending = 0;
         pane.style.removeProperty('--hui-resizable-size');
         if (save && storeKey) { try { localStorage.removeItem(storeKey); } catch {} }
+      } else if (!stageReady()) {
+        pending = Math.round(px);
+        return;
       } else {
+        pending = 0;
         const { lower, upper } = bounds();
         const clamped = Math.max(lower, Math.min(upper, Math.round(px)));
         pane.style.setProperty('--hui-resizable-size', clamped + 'px');
@@ -197,8 +212,13 @@
           ro.disconnect();
           return;
         }
-        if (selected) apply(Number(selected.dataset.huiResizablePreset), selected, false);
-        else sync();
+        if (pending > 0 && stageReady()) {
+          const px = pending;
+          pending = 0;
+          apply(px, presets.find(btn => Number(btn.dataset.huiResizablePreset) === px), false);
+        } else if (selected) {
+          apply(Number(selected.dataset.huiResizablePreset), selected, false);
+        } else sync();
       });
       ro.observe(pane);
       ro.observe(pane.parentElement);

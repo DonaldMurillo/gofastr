@@ -2186,7 +2186,7 @@ func TestInterceptTabTrapIncludesContentEditable(t *testing.T) {
 		chromedp.Poll[chromedp.Void](`!!window.__gofastr?._overlay`),
 		chromedp.Evaluate[chromedp.Void](`(() => {
 			const rec = document.getElementById('rec-a');
-			rec.insertAdjacentHTML('beforeend', '<input id="ce-before"><div id="ce-editor" contenteditable="true">body</div><div id="ce-readonly" contenteditable="false">locked</div><button id="ce-after" type="button">Done</button>');
+			rec.insertAdjacentHTML('beforeend', '<input id="ce-before"><div id="ce-editor" contenteditable="true">body <span id="ce-nested" contenteditable="true">inner</span></div><div id="ce-readonly" contenteditable="false">locked</div><button id="ce-after" type="button">Done</button>');
 			document.getElementById('ce-before').focus();
 		})()`),
 	)
@@ -2195,16 +2195,18 @@ func TestInterceptTabTrapIncludesContentEditable(t *testing.T) {
 		const layer = document.getElementById('rec-a').closest('[data-cui-intercept-as]');
 		return window.__gofastr._overlay.tabbables(layer).map(el => el.id).filter(Boolean);
 	})()`, &ids))
-	if !idListHas(ids, "ce-editor") || idListHas(ids, "ce-readonly") {
-		t.Fatalf("overlay.tabbables = %v, want ce-editor included and ce-readonly excluded", ids)
+	if !idListHas(ids, "ce-editor") || idListHas(ids, "ce-nested") || idListHas(ids, "ce-readonly") {
+		t.Fatalf("overlay.tabbables = %v, want ce-editor included and ce-nested/ce-readonly excluded", ids)
 	}
-	var landed string
+	var landed, afterEditor string
 	chromedptest.MustDo(t, ctx,
 		chromedp.KeyEvent(kb.Tab),
 		chromedptest.EvalInto(`document.activeElement?.id || ''`, &landed),
+		chromedp.KeyEvent(kb.Tab),
+		chromedptest.EvalInto(`document.activeElement?.id || ''`, &afterEditor),
 	)
-	if landed != "ce-editor" {
-		t.Fatalf("Tab from #ce-before landed on %q, want ce-editor", landed)
+	if landed != "ce-editor" || afterEditor != "ce-after" {
+		t.Fatalf("Tab sequence = (%q, %q), want (ce-editor, ce-after)", landed, afterEditor)
 	}
 }
 

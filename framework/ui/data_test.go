@@ -300,7 +300,7 @@ func TestDataTableRowClick(t *testing.T) {
 		{Cells: map[string]render.HTML{"name": Link(LinkConfig{Href: "/p/1", Text: "Harbor"})}},
 	}))
 	mustContainS(t, h, `data-hui-table-row-click`)
-	mustContainS(t, dataTableStyle.Entry().CSSFor(style.DefaultTheme()), `[data-hui-table-row-click] .fui-data-table__table tbody tr:has(a[href])`)
+	mustContainS(t, dataTableStyle.Entry().CSSFor(style.DefaultTheme()), `[data-hui-table-row-click] > .fui-data-table__scroll > .fui-data-table__table > tbody > tr:has(a[href])`)
 }
 
 func TestDataTableSortableColumnRendersClickableLink(t *testing.T) {

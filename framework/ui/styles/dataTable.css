@@ -122,7 +122,7 @@
 [data-cui-comp="ui-data-table"] .fui-data-table__table tbody tr:hover {
   background: color-mix(in oklab, var(--color-surface-soft) 50%, transparent);
 }
-[data-cui-comp="ui-data-table"][data-hui-table-row-click] .fui-data-table__table tbody tr:has(a[href]) {
+[data-cui-comp="ui-data-table"][data-hui-table-row-click] > .fui-data-table__scroll > .fui-data-table__table > tbody > tr:has(a[href]) {
   cursor: pointer;
 }
 [data-cui-comp="ui-data-table"] .fui-data-table__table .is-align-end   { text-align: end; }

@@ -63,29 +63,37 @@
 
   const showing = lb => lb && (!lb.hidden || partOf(lb, EMPTY)?.hidden === false);
   function autoHi(input, lb) {
-    if (!lb.hidden && input.hasAttribute('data-hui-combobox-auto-highlight') && !lb.querySelector('.is-active')) {
-      const first = options(lb)[0];
-      if (first) highlight(lb, first);
-    }
+    if (lb.hidden || !input.hasAttribute('data-hui-combobox-auto-highlight')) return;
+    const cur = input.getAttribute('aria-activedescendant'), opts = options(lb);
+    if (cur && opts.some(o => o.id === cur)) return;
+    if (opts[0]) highlight(lb, opts[0]);
+    else clearActive(lb);
   }
   function openFocus(input, lb, load) {
+    if (load && input.hasAttribute('data-hui-combobox-fetch-on-focus') && !options(lb).length) {
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
     if (lb.querySelector('[role="option"]') || (input.hasAttribute('data-hui-combobox-inline') && lb.firstChild)) {
       setPanel(input, lb, 1);
       autoHi(input, lb);
-    } else if (load && input.hasAttribute('data-hui-combobox-fetch-on-focus')) {
-      input.dispatchEvent(new Event('input', { bubbles: true }));
     }
   }
   function syncPanel(input, lb, all) {
     if (all) {
-      let first, q = input.value.toLowerCase().trim();
+      let first, shown = 0, q = input.value.toLowerCase().trim();
       for (const opt of lb.querySelectorAll('[role="option"]')) {
         const match = !q || opt.textContent.toLowerCase().includes(q);
         opt.hidden = !match;
-        if (match && !first) first = opt;
+        if (match) {
+          shown = 1;
+          if (!first && opt.getAttribute('aria-disabled') !== 'true') first = opt;
+        }
       }
-      if (first) { setPanel(input, lb, 1); highlight(lb, first); }
-      else setPanel(input, lb, 2);
+      if (shown) {
+        setPanel(input, lb, 1);
+        if (first) highlight(lb, first);
+        else { clearActive(lb); input.setAttribute('aria-activedescendant', ''); }
+      } else setPanel(input, lb, 2);
       return announce(lb);
     }
     setPanel(input, lb, lb.querySelector('[role="option"]:not([hidden])') ? 1 : input.value.trim() ? 2 : 0);
@@ -277,6 +285,9 @@
     dismissed.delete(input);
     const loader = input.closest('[data-hui-combobox-loader]');
     if (loader) {
+      const lb = lbOf(input);
+      if (lb) clearActive(lb);
+      input.setAttribute('aria-activedescendant', '');
       const status = partOf(loader, STATUS);
       if (status) status.textContent = loader.dataset.huiComboboxLoading || '';
       return;

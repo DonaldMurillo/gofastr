@@ -11,14 +11,25 @@
 
   const INTERACTIVE = 'a,button,input,select,textarea,summary,label,[role="button"],[role="link"],[contenteditable]:not([contenteditable="false"])';
 
+  function rowLink(row, sel) {
+    for (const a of row.querySelectorAll(sel)) {
+      if (a.closest('tr') === row) return a;
+    }
+    return null;
+  }
+
   document.addEventListener('click', (e) => {
     if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     if (window.getSelection?.().toString()) return;
     const t = e.target;
     if (!t?.closest) return;
-    const row = t.closest('[data-hui-table-row-click] tbody tr');
-    if (!row || t.closest(INTERACTIVE)) return;
-    const target = row.querySelector('th[scope="row"] a[href]') || row.querySelector('td a[href]');
+    const row = t.closest('tr');
+    const tbody = row?.parentElement;
+    const table = tbody?.tagName === 'TBODY' && tbody.parentElement;
+    const scroll = table?.tagName === 'TABLE' && table.parentElement;
+    const root = scroll?.hasAttribute?.('data-hui-table-scroll') ? scroll.parentElement : null;
+    if (!root?.hasAttribute('data-hui-table-row-click') || t.closest(INTERACTIVE)) return;
+    const target = rowLink(row, 'th[scope="row"] a[href]') || rowLink(row, 'td a[href]');
     if (target) target.click();
   });
 })();

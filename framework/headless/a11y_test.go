@@ -2527,13 +2527,23 @@ func TestE2E_ComboboxAutoHighlightAndFetchOnFocus(t *testing.T) {
 	})
 	box := Combobox(ComboboxProps{
 		ID: "cmd", Name: "q", Label: "Quick open", Inline: true,
-		AutoHighlight: true, FetchOnFocus: true, DebounceMS: 10,
-		Island: &Island{Endpoint: "/cmd/search", Signal: "cmd-res"}, NoScriptAction: "/search",
+		AutoHighlight: true, FetchOnFocus: true, DebounceMS: 20,
+		EmptyHTML: render.HTML(`<li role="option" aria-disabled="true" id="cmd-empty">Loading…</li>`),
+		Island:    &Island{Endpoint: "/cmd/search", Signal: "cmd-res"}, NoScriptAction: "/search",
+	}, nil)
+	staticBox := Combobox(ComboboxProps{
+		ID: "st", Name: "sq", Label: "Static", AutoHighlight: true,
+		Options: []ComboboxOption{{Label: "Docs", Disabled: true}, {Label: "Examples"}},
 	}, nil)
 	var hits atomic.Int32
-	_, ctx := openBehaviorMux(t, string(box), func(mux *http.ServeMux) {
+	hold := make(chan struct{})
+	var holdNext atomic.Bool
+	_, ctx := openBehaviorMux(t, string(box)+string(staticBox), func(mux *http.ServeMux) {
 		mux.HandleFunc("/cmd/search", func(w http.ResponseWriter, r *http.Request) {
 			hits.Add(1)
+			if holdNext.Load() {
+				<-hold
+			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write([]byte(ComboboxRows("cmd-listbox", []ComboboxOption{
 				{Label: "Section header", Disabled: true},
@@ -2542,38 +2552,83 @@ func TestE2E_ComboboxAutoHighlightAndFetchOnFocus(t *testing.T) {
 			}, nil)))
 		})
 	}, ComboboxBehaviorName)
+	// FetchOnFocus fetches even with EmptyHTML and highlights first enabled option.
 	mustClick(t, ctx, `#cmd`)
 	mustPoll(t, ctx, `document.getElementById('cmd').getAttribute('aria-activedescendant') === 'cmd-listbox-opt-1' && document.getElementById('cmd-listbox-opt-1')?.classList.contains('is-active')`, "focus did not fetch and auto-highlight first enabled option")
 	if hits.Load() == 0 {
 		t.Fatal("FetchOnFocus never requested the island")
 	}
+	// Typing a new query clears the stale highlight immediately while request is pending.
+	holdNext.Store(true)
+	mustSendKeys(t, ctx, `#cmd`, "bil")
+	if got := evalString(t, ctx, `document.getElementById('cmd').getAttribute('aria-activedescendant')`); got != "" {
+		t.Fatalf("stale active descendant remained during query: %q", got)
+	}
 	dispatchKey(t, ctx, `#cmd`, "Enter")
-	mustPoll(t, ctx, `document.getElementById('cmd').value === 'Settings'`, "Enter did not pick auto-highlighted option")
+	if got := evalString(t, ctx, `document.getElementById('cmd').value`); got != "bil" {
+		t.Fatalf("Enter picked stale option during query: %q", got)
+	}
+	close(hold)
+	mustPoll(t, ctx, `document.getElementById('cmd').getAttribute('aria-activedescendant') === 'cmd-listbox-opt-1'`, "completed query did not re-highlight")
+	// Two synchronous signal swaps keep .is-active and aria-activedescendant in sync.
+	mustEval(t, ctx, `(() => {
+		window.__gofastr.setSignal('cmd-res', '<li role="option" id="cmd-a" data-value="Alpha">Alpha</li>');
+		window.__gofastr.setSignal('cmd-res', '<li role="option" id="cmd-b" data-value="Beta">Beta</li>');
+	})()`)
+	mustPoll(t, ctx, `document.getElementById('cmd').getAttribute('aria-activedescendant') === 'cmd-b' && document.getElementById('cmd-b')?.classList.contains('is-active')`, "batched signal swap desynchronized aria-activedescendant")
+	dispatchKey(t, ctx, `#cmd`, "Enter")
+	mustPoll(t, ctx, `document.getElementById('cmd').value === 'Beta'`, "Enter did not pick auto-highlighted option")
+	// Static filtering skips disabled matches and highlights the next enabled option.
+	mustClick(t, ctx, `#st`)
+	mustSendKeys(t, ctx, `#st`, "s")
+	mustPoll(t, ctx, `document.getElementById('st').getAttribute('aria-activedescendant') === 'st-listbox-opt-1'`, "static filter highlighted disabled option")
 }
 
 func TestE2E_TableRowClickDelegatesToPrimaryLink(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}
+	nested := Table(TableProps{
+		Caption: "Subitems",
+		Columns: []Column{{Key: "sub", Header: "Sub", RowHeader: true}, {Key: "note", Header: "Note"}},
+		Rows: []Row{{ID: "s1", Cells: map[string]render.HTML{
+			"sub":  render.HTML(`<a id="nested-link" href="/sub/1">Sub</a>`),
+			"note": render.HTML(`<span id="nested-cell">Detail</span>`),
+		}}},
+	}, nil)
 	tbl := Table(TableProps{
 		Caption: "Projects", RowClick: true,
-		Columns: []Column{{Key: "name", Header: "Name", RowHeader: true}, {Key: "status", Header: "Status"}, {Key: "act", Header: "Actions"}},
+		Columns: []Column{{Key: "sub", Header: "Sub"}, {Key: "name", Header: "Name", RowHeader: true}, {Key: "status", Header: "Status"}, {Key: "act", Header: "Actions"}},
 		Rows: []Row{{ID: "p1", Cells: map[string]render.HTML{
+			"sub":    nested,
 			"name":   render.HTML(`<a id="row-link" href="/projects/1">Harbor</a>`),
 			"status": render.HTML(`<span id="row-cell">Active</span>`),
 			"act":    render.HTML(`<button id="row-btn" type="button">Edit</button>`),
 		}}},
 	}, nil)
 	ctx := openBehavior(t, string(tbl), BehaviorName, RowClickBehaviorName)
-	mustEval(t, ctx, `window.__clicks = []; document.getElementById('row-link').addEventListener('click', e => { e.preventDefault(); window.__clicks.push(e.currentTarget.getAttribute('href')); });`)
+	mustEval(t, ctx, `window.__clicks = []; for (const id of ['row-link', 'nested-link']) document.getElementById(id).addEventListener('click', e => { e.preventDefault(); window.__clicks.push(e.currentTarget.getAttribute('href')); });`)
 	mustClick(t, ctx, `#row-btn`)
+	mustClick(t, ctx, `#nested-cell`)
 	if n := evalInt(t, ctx, `window.__clicks.length`); n != 0 {
-		t.Fatalf("button click triggered row link %d times", n)
+		t.Fatalf("button or nested-table cell click triggered link %d times", n)
 	}
 	mustEval(t, ctx, `document.getElementById('row-cell').dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, metaKey: true}))`)
 	if n := evalInt(t, ctx, `window.__clicks.length`); n != 0 {
 		t.Fatalf("modified click triggered row link %d times", n)
 	}
 	mustClick(t, ctx, `#row-cell`)
-	mustPoll(t, ctx, `window.__clicks.length === 1 && window.__clicks[0] === '/projects/1'`, "row cell click did not delegate to row-header link")
+	mustPoll(t, ctx, `window.__clicks.length === 1 && window.__clicks[0] === '/projects/1'`, "row cell click did not delegate to owning row-header link")
+}
+
+func TestE2E_DisclosureEscapeIgnoresInertBackground(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser test")
+	}
+	bg := Disclosure(DisclosureProps{ID: "bg-menu", Summary: render.Text("Page menu"), Content: render.Text("Page item"), Open: true, Dismiss: true}, nil)
+	fg := Disclosure(DisclosureProps{ID: "fg-menu", Summary: render.Text("Layer menu"), Content: render.Text("Layer item"), Open: true, Dismiss: true}, nil)
+	ctx := openBehavior(t, `<div inert>`+string(bg)+`</div><div id="layer">`+string(fg)+`<button id="layer-btn" type="button">OK</button></div>`, DisclosureBehaviorName)
+	mustEval(t, ctx, `document.getElementById('layer-btn').focus()`)
+	dispatchKey(t, ctx, `#layer-btn`, "Escape")
+	mustPoll(t, ctx, `!document.getElementById('fg-menu').open && document.getElementById('bg-menu').open`, "Escape closed inert background disclosure instead of only active layer disclosure")
 }
