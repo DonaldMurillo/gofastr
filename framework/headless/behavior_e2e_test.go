@@ -274,6 +274,14 @@ func TestE2E_HydrationRootValidity(t *testing.T) {
 	ctx := hydrationPage(t, widget.HydrationHandler(), widget.HydrationTagFor("signup"), host,
 		`<form id="signup">`+string(summary)+body+`</form>`)
 	mustPoll(t, ctx, modLoadedExpr(ValidityBehaviorName), "validation did not hydrate")
+	mustEval(t, ctx, `document.querySelector('#signup').checkValidity();
+		document.querySelector('#email').checkValidity();
+		setTimeout(() => { window.checked = true }, 0)`)
+	mustPoll(t, ctx, `window.checked === true`, "scripted validity checks did not settle")
+	if !evalBool(t, ctx, `document.querySelector('#errors').hidden &&
+		!document.querySelector('#email').hasAttribute('aria-invalid') && document.activeElement.id !== 'errors'`) {
+		t.Error("scripted checks marked an untouched field or focused the summary")
+	}
 	mustEval(t, ctx, `document.querySelector('#signup').requestSubmit()`)
 	mustPoll(t, ctx, `!!document.querySelector('#errors a[href="#email"]')`, "local invalid field missing from summary")
 	if !evalBool(t, ctx, `!document.querySelector('#errors a[href="#external"]') &&

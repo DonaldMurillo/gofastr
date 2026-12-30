@@ -66,16 +66,12 @@ func TestEmbeddedReads(t *testing.T) {
 	mux, db := service(t)
 	request(t, mux, "POST /notes", "alice", 201)
 	// The host owns migrations. Even startup must work on a read-only connection.
-	if _, err := db.ExecContext(t.Context(), "PRAGMA query_only = ON"); err != nil {
-		t.Fatal(err)
-	}
+	checkValue(t, db, "PRAGMA query_only = ON; PRAGMA query_only", "1")
 	shutdown, err := addReadAPI(t.Context(), mux, db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(t.Context(), "PRAGMA query_only = OFF"); err != nil {
-		t.Fatal(err)
-	}
+	checkValue(t, db, "PRAGMA query_only = OFF; PRAGMA query_only", "0")
 	request(t, mux, "POST /notes", "bob", 201)
 	request(t, mux, "GET /v2/notes", "", 401)
 	request(t, mux, "GET /v2/notes/1", "bob", 404)
