@@ -73,29 +73,52 @@ func TestModelInstallDefaultsToPinnedReleaseAndRefusesConflictingSources(t *test
 
 	// Unpinned default release must be refused without making a network request.
 	origUI := auditgguf.DefaultReleaseModel
-	t.Cleanup(func() { auditgguf.DefaultReleaseModel = origUI })
+	origCode := auditgguf.DefaultCodeReleaseModel
+	t.Cleanup(func() {
+		auditgguf.DefaultReleaseModel = origUI
+		auditgguf.DefaultCodeReleaseModel = origCode
+	})
 	auditgguf.DefaultReleaseModel.SHA256 = ""
 	if _, err := installModelArtifact("", "", filepath.Join(t.TempDir(), "m.gguf"), "", false); err == nil || !strings.Contains(err.Error(), "no pinned URL/SHA-256") {
 		t.Fatalf("unpinned default release = %v, want pinned refusal", err)
 	}
 
-	// Default install downloads from DefaultReleaseModel.URL and enforces its pinned SHA-256.
+	// Default installs for both UI and Code must forward spec.SHA256 to InstallFromURL:
+	// a matching pin installs cleanly and a mismatched pin fails without leaving a file.
 	payload := []byte("verified-release-bytes")
 	sum := sha256.Sum256(payload)
 	wantHex := hex.EncodeToString(sum[:])
+	wrongHex := strings.Repeat("0", 64)
+	if wrongHex == wantHex {
+		wrongHex = strings.Repeat("1", 64)
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write(payload)
 	}))
 	defer srv.Close()
 
-	auditgguf.DefaultReleaseModel = auditgguf.ReleaseModelSpec{
-		Name:   "test-default",
-		URL:    srv.URL + "/gofastr-audit-s1-q4_0.gguf",
-		SHA256: wantHex,
-	}
-	dest := filepath.Join(t.TempDir(), "installed.gguf")
-	gotHex, err := installModelArtifact("", "", dest, "", false)
-	if err != nil || gotHex != wantHex {
-		t.Fatalf("default installModelArtifact = (%q, %v), want (%q, nil)", gotHex, err, wantHex)
+	for _, tc := range []struct {
+		name    string
+		forCode bool
+		setSpec func(spec auditgguf.ReleaseModelSpec)
+	}{
+		{name: "ui", forCode: false, setSpec: func(s auditgguf.ReleaseModelSpec) { auditgguf.DefaultReleaseModel = s }},
+		{name: "code", forCode: true, setSpec: func(s auditgguf.ReleaseModelSpec) { auditgguf.DefaultCodeReleaseModel = s }},
+	} {
+		tc.setSpec(auditgguf.ReleaseModelSpec{Name: "test-" + tc.name, URL: srv.URL + "/" + tc.name + ".gguf", SHA256: wantHex})
+		okDest := filepath.Join(t.TempDir(), tc.name+"-ok.gguf")
+		gotHex, err := installModelArtifact("", "", okDest, "", tc.forCode)
+		if err != nil || gotHex != wantHex {
+			t.Fatalf("%s matching pin = (%q, %v), want (%q, nil)", tc.name, gotHex, err, wantHex)
+		}
+
+		tc.setSpec(auditgguf.ReleaseModelSpec{Name: "test-" + tc.name, URL: srv.URL + "/" + tc.name + ".gguf", SHA256: wrongHex})
+		badDest := filepath.Join(t.TempDir(), tc.name+"-bad.gguf")
+		if _, err := installModelArtifact("", "", badDest, "", tc.forCode); err == nil || !strings.Contains(err.Error(), "sha256 mismatch") {
+			t.Fatalf("%s mismatched pin = %v, want sha256 mismatch error", tc.name, err)
+		}
+		if _, err := os.Stat(badDest); !os.IsNotExist(err) {
+			t.Fatalf("%s mismatched pin left installed file at %s (stat err=%v)", tc.name, badDest, err)
+		}
 	}
 }

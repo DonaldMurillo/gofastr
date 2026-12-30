@@ -70,6 +70,39 @@ jobs:
             esac
           done
 
+          UI_SHA_LC=$(printf '%s' "$UI_SHA256" | tr 'A-F' 'a-f')
+          CODE_SHA_LC=$(printf '%s' "$CODE_SHA256" | tr 'A-F' 'a-f')
+
+          # Read the compiled default release tag and SHA-256 pins from internal/auditgguf.
+          PIN_INFO=$(python3 - <<'PY'
+          import re, pathlib
+          ui_src = pathlib.Path("internal/auditgguf/auditor.go").read_text()
+          code_src = pathlib.Path("internal/auditgguf/code_auditor.go").read_text()
+          def extract(src, var):
+              m = re.search(rf"var {var} = ReleaseModelSpec\{{([^}}]+)\}}", src)
+              if not m:
+                  raise SystemExit(f"missing {var}")
+              block = m.group(1)
+              url = re.search(r'URL:\s*"([^"]+)"', block).group(1)
+              sha = re.search(r'SHA256:\s*"([^"]+)"', block).group(1).lower()
+              tag = re.search(r"/releases/download/([^/]+)/", url).group(1)
+              return tag, sha
+          ui_tag, ui_sha = extract(ui_src, "DefaultReleaseModel")
+          code_tag, code_sha = extract(code_src, "DefaultCodeReleaseModel")
+          print(f"{ui_tag} {ui_sha} {code_tag} {code_sha}")
+          PY
+          )
+          read -r PIN_UI_TAG PIN_UI_SHA PIN_CODE_TAG PIN_CODE_SHA <<< "$PIN_INFO"
+
+          if [ "$TAG" = "$PIN_UI_TAG" ] && [ "$UI_SHA_LC" != "$PIN_UI_SHA" ]; then
+            echo "::error::UI_SHA256 ($UI_SHA_LC) does not match compiled DefaultReleaseModel.SHA256 ($PIN_UI_SHA) for pinned tag $TAG"
+            exit 1
+          fi
+          if [ "$TAG" = "$PIN_CODE_TAG" ] && [ "$CODE_SHA_LC" != "$PIN_CODE_SHA" ]; then
+            echo "::error::CODE_SHA256 ($CODE_SHA_LC) does not match compiled DefaultCodeReleaseModel.SHA256 ($PIN_CODE_SHA) for pinned tag $TAG"
+            exit 1
+          fi
+
           STAGE=$(mktemp -d)
           trap 'rm -rf "$STAGE"' EXIT
 
@@ -81,27 +114,38 @@ jobs:
           curl -fsSL "$CODE_URL" -o "$CODE_FILE"
 
           {
-            printf '%s  gofastr-audit-s1-q4_0.gguf\n' "$(printf '%s' "$UI_SHA256" | tr 'A-F' 'a-f')"
-            printf '%s  gofastr-code-audit-s1-q8_0.gguf\n' "$(printf '%s' "$CODE_SHA256" | tr 'A-F' 'a-f')"
+            printf '%s  gofastr-audit-s1-q4_0.gguf\n' "$UI_SHA_LC"
+            printf '%s  gofastr-code-audit-s1-q8_0.gguf\n' "$CODE_SHA_LC"
           } > "$SUMS_FILE"
 
           (cd "$STAGE" && sha256sum -c SHA256SUMS.txt)
-          go run ./cmd/gofastr audit model verify --path "$UI_FILE" --sha256 "$UI_SHA256"
-          go run ./cmd/gofastr audit model verify --code --path "$CODE_FILE" --sha256 "$CODE_SHA256"
+          go run ./cmd/gofastr audit model verify --path "$UI_FILE" --sha256 "$UI_SHA_LC"
+          go run ./cmd/gofastr audit model verify --code --path "$CODE_FILE" --sha256 "$CODE_SHA_LC"
+
+          if [ "$TAG" = "$PIN_UI_TAG" ]; then
+            UI_INSTALL_CMD="gofastr audit model install"
+          else
+            UI_INSTALL_CMD="gofastr audit model install --url https://github.com/$REPO/releases/download/$TAG/gofastr-audit-s1-q4_0.gguf --sha256 $UI_SHA_LC"
+          fi
+          if [ "$TAG" = "$PIN_CODE_TAG" ]; then
+            CODE_INSTALL_CMD="gofastr audit model install --code"
+          else
+            CODE_INSTALL_CMD="gofastr audit model install --code --url https://github.com/$REPO/releases/download/$TAG/gofastr-code-audit-s1-q8_0.gguf --sha256 $CODE_SHA_LC"
+          fi
 
           NOTES_FILE="$STAGE/NOTES.md"
           cat > "$NOTES_FILE" <<EOF
           Optional pure-Go GGUF models for GoFastr offline auditing (SmolLM2-360M-Instruct fine-tunes, zero CGo).
 
           ### UI Audit S1 (\`gofastr-audit-s1-q4_0.gguf\`)
-          - **Install:** \`gofastr audit model install\`
+          - **Install:** \`$UI_INSTALL_CMD\`
           - **Format:** hybrid Q4_0 / Q8_0 embeddings (~218.5 MB)
-          - **SHA-256:** \`$(printf '%s' "$UI_SHA256" | tr 'A-F' 'a-f')\`
+          - **SHA-256:** \`$UI_SHA_LC\`
 
           ### Code Audit S1 (\`gofastr-code-audit-s1-q8_0.gguf\`)
-          - **Install:** \`gofastr audit model install --code\`
+          - **Install:** \`$CODE_INSTALL_CMD\`
           - **Format:** Q8_0 (~368.5 MB, preserves full FP16/BF16 parity)
-          - **SHA-256:** \`$(printf '%s' "$CODE_SHA256" | tr 'A-F' 'a-f')\`
+          - **SHA-256:** \`$CODE_SHA_LC\`
           EOF
 
           if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
