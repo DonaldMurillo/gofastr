@@ -185,6 +185,35 @@ func TestE2E_HydrationRootNumbers(t *testing.T) {
 	mustPoll(t, ctx, `document.querySelector('#total').textContent === '4.823'`, "root binding missed the update")
 }
 
+func TestE2E_HydrationRootWhen(t *testing.T) {
+	const host = `<input id="foreign" form="settings" name="plan" value="pro">
+		<section id="host" data-hui-when="other" data-hui-when-value="yes"><input id="untouched"></section>`
+	region := ConditionalField(ConditionalFieldProps{When: "plan", Value: "pro", ID: "details"}, nil,
+		Input(InputProps{Name: "detail", ID: "detail"}, nil))
+	ctx := hydrationPage(t, widget.HydrationHandler(), widget.HydrationTagFor("settings"), host,
+		`<form id="settings">`+string(region)+`</form>`)
+	const hidden = `document.querySelector('#details').hidden && document.querySelector('#detail').disabled`
+	const visible = `!document.querySelector('#details').hidden && !document.querySelector('#detail').disabled`
+	mustPoll(t, ctx, modLoadedExpr(WhenBehaviorName), "conditional field did not hydrate")
+	mustPoll(t, ctx, hidden, "external form member drove the condition")
+	mustEval(t, ctx, `const outer = document.querySelector('#area');
+		outer.dataset.huiWhen = 'other'; outer.dataset.huiWhenValue = 'yes'; outer.hidden = true;
+		document.querySelector('#settings').insertAdjacentHTML('afterbegin', '<input id="plan" name="plan" value="pro">')`)
+	mustPoll(t, ctx, visible, "late control did not reveal the field inside the root")
+	mustEval(t, ctx, `document.querySelector('#plan').value = 'free';
+		document.querySelector('#foreign').dispatchEvent(new Event('input', {bubbles:true}))`)
+	if !evalBool(t, ctx, visible) {
+		t.Error("host input triggered conditional fields inside the root")
+	}
+	mustEval(t, ctx, `document.querySelector('#plan').dispatchEvent(new Event('change', {bubbles:true}))`)
+	mustPoll(t, ctx, hidden, "change did not disable the field")
+	mustEval(t, ctx, `document.querySelector('#settings').reset()`)
+	mustPoll(t, ctx, visible, "reset did not restore the field")
+	if !evalBool(t, ctx, `!document.querySelector('#host').hidden && !document.querySelector('#untouched').disabled && document.querySelector('#area').hidden`) {
+		t.Error("conditional fields changed a host region")
+	}
+}
+
 func TestE2E_HydrationRootMissingOrAmbiguous(t *testing.T) {
 	for id, host := range map[string]string{"missing": "", "area": `<aside id="area"></aside>`} {
 		t.Run(id, func(t *testing.T) {

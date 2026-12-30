@@ -79,7 +79,7 @@ Choose one pair for a page and its server. All three serve behavior modules on d
 
 | What you need | Mount on the mux | Include once per document |
 | --- | --- | --- |
-| Signals, localized numbers and tabs inside one container | `widget.HydrationHandler()` | `widget.HydrationTagFor("account")` |
+| Signals, localized numbers, tabs and conditional fields inside one container | `widget.HydrationHandler()` | `widget.HydrationTagFor("account")` |
 | Controls across an existing page | `widget.HydrationHandler()` | `widget.HydrationTag()` |
 | GoFastr navigation and widget discovery | `widget.RuntimeHandler()` | `widget.RuntimeTag()` |
 
@@ -97,6 +97,8 @@ For a live count, put both elements inside the container. The number module load
 <button type="button" data-cui-signal-inc="orders">Add order</button>
 <output data-cui-signal="orders" data-cui-signal-mode="number">0</output>
 ```
+
+For a [conditional field](runtime-contract.md), put the form, the watched control and the `headless.ConditionalField` region inside the container. The form itself can be the root. For example, a region with `When: "plan", Value: "pro"` follows the plan selected in that form on input, change and reset. An input outside the container cannot drive it, even with a matching `form` attribute. Without JavaScript, all fields stay visible.
 
 Use a single hydration root and a single runtime tag per document. The runtime still publishes `window.__gofastr`. Custom behaviors opt in with [`registry.RootScoped()`](runtime-contract.md) and must keep their listeners and DOM changes inside the root.
 
