@@ -60,12 +60,6 @@
     }
   };
 
-  function _runScanners(root) {
-    for (const name in _G._moduleScanners) {
-      if (_isModuleLoaded(name)) try { _G._moduleScanners[name](root); } catch (_) {}
-    }
-  }
-
   // Shared demand-module element scanner and detach-observer set.
   const _each = (root, sel, fn) => {
     const s = root?.querySelectorAll ? root : document;
@@ -74,55 +68,7 @@
   };
   const _detach = new Set();
 
-  // Module loader: caches Promise per name, loads declared requirements first,
-  // resolves only on registration (loadedModules[name] own truthy).
-  const _moduleManifest = window.__gofastr_runtime_modules || _readInlineJSON('gofastr-runtime-modules') || {};
-  const _modulePromises = new Map();
-  function _isModuleLoaded(name) {
-    const lm = _G.loadedModules;
-    return lm && own(lm, name) && lm[name];
-  }
-  function loadModule(name) {
-    if (_isModuleLoaded(name)) return Promise.resolve();
-    const cached = _modulePromises.get(name);
-    if (cached) return cached;
-    const modPromise = new Promise((resolve, reject) => {
-      if (!/^[\w-]+$/.test(name)) return reject(new Error('module failed'));
-      const v = _moduleManifest[name] || '';
-      const url = '/__gofastr/runtime/' + name + '.js' + (v ? '?v=' + v : '');
-      const reqs = _registered.find((m) => m.name === name)?.requires || [];
-      let pl;
-      if (reqs.length) {
-        pl = document.createElement('link');
-        pl.rel = 'preload';
-        pl.as = 'script';
-        pl.href = url;
-        document.head.appendChild(pl);
-      }
-      const failed = () => {
-        pl?.remove();
-        _modulePromises.delete(name);
-        reject(new Error('module failed'));
-      };
-      Promise.all(reqs.map(loadModule)).then(() => {
-        const s = document.createElement('script');
-        s.src = _scriptURL(url);
-        s.onload = () => {
-          pl?.remove();
-          if (_isModuleLoaded(name)) return resolve();
-          _modulePromises.delete(name);
-          reject(new Error('module failed to register'));
-        };
-        s.onerror = failed;
-        document.head.appendChild(s);
-      }, failed);
-    });
-    _modulePromises.set(name, modPromise);
-    return modPromise;
-  }
-
   // Prototype-safe DOM/form helpers (immune to named-control clobbering) + RPC delegation bridge.
-  const _E = (m, el, a, b) => (typeof Element === 'function' ? (el instanceof Element ? Element.prototype[m] : null) : el?.[m])?.call(el, a, b);
   const _isF = (n) => typeof HTMLFormElement === 'function' ? n instanceof HTMLFormElement : n?.tagName === 'FORM';
   const _conn = (n) => Object.getOwnPropertyDescriptor(Node.prototype, 'isConnected').get.call(n);
   const _els = (f) => Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get.call(f);
@@ -213,12 +159,12 @@
         return;
       }
       if (!_E('matches', form, '[data-cui-rpc],[data-kiln-tool]')) {
-        const target = _formAttr(form, sub, 'target') ?? document.querySelector('base[target]')?.getAttribute('target');
-        const method = (_formAttr(form, sub, 'method') || '').toLowerCase();
-        const enctype = (_formAttr(form, sub, 'enctype') || '').toLowerCase();
+        const a = _formAttrs(form, sub), target = a[6];
+        const method = (a[1] || '').toLowerCase();
+        const enctype = a[2].toLowerCase();
         if ((target && target.toLowerCase() !== '_self') || method === 'dialog' ||
-            sub?.type === 'image' || (method !== 'get' && enctype === 'text/plain')) return;
-        if (!_G._sameOrigin(new URL(_formAttr(form, sub, 'action') || location.href, document.baseURI))) return;
+            sub?.type === 'image' || (method === 'get' ? _G._nativeGET : enctype === 'text/plain')) return;
+        if (!_G._sameOrigin(new URL(a[0], document.baseURI))) return;
         if (enctype !== 'application/json' && !_E('hasAttribute', form, 'data-cui-spa')) return;
       }
       e.preventDefault();
@@ -270,22 +216,6 @@
     { name: 'transition', selector: '[data-cui-vt-kinds],[data-cui-vt]' },
   ];
 
-  // Registered behaviour descriptors from /__gofastr/manifest.js or inline #gofastr-behaviors.
-  const _registered = (() => {
-    try {
-      const o = window.__gofastr_behaviors || _readInlineJSON('gofastr-behaviors') || {};
-      return Object.entries(o).map(([n, v]) => ({
-        name: n,
-        selector: v.s.join(','),
-        idle: !!v.i,
-        requires: v.r || [],
-        interactions: (v.x || []).filter((y) => y?.event),
-      }));
-    } catch (_) {
-      return [];
-    }
-  })();
-
   // Metadata-driven interaction retention/replay across cold demand-module loads.
   const _interactionReplay = new WeakSet();
   const _warnModuleUnavailable = (name) => console.warn('[gofastr] ' + name + ' module unavailable');
@@ -328,16 +258,6 @@
           _warnModuleUnavailable(marker.name);
         }
       });
-    }
-  }
-  function _scanForModules(root) {
-    const scope = root?.querySelectorAll ? root : document;
-    for (const { name, selector, idle } of _moduleMarkers.concat(_registered)) {
-      if (name === 'rpc' && document.__fuiStaticDispatch) continue;
-      if (_isModuleLoaded(name)) continue;
-      if (!(scope.matches?.(selector) || scope.querySelector(selector))) continue;
-      const load = () => loadModule(name).catch(() => {});
-      idle ? (window.requestIdleCallback || setTimeout)(load) : load();
     }
   }
   addEventListener('gofastr:navigate', (e) => {

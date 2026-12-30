@@ -25,6 +25,26 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Fixed
+
+- **[Agent permissions](framework/docs/content/agent-permissions.md) work on
+  Postgres.** The plugin created and read its tables with SQLite syntax, so an
+  app on Postgres stopped at start. Changes to one company's permissions wait
+  for each other there.
+
+## [0.108.0] - 2026-12-30
+
+### Added
+
+- **Hydrate controls in an existing Go page.** Mount `widget.HydrationHandler()`
+  on your HTTP mux. Use `widget.HydrationTagFor("account")` for signals and
+  tabs in one container, or `widget.HydrationTag()` for controls across the
+  page. Both load behavior modules on demand and leave routing to your app.
+  Custom behaviors can opt into scoped hydration with `registry.RootScoped()`.
+- **Add navigation and widget discovery** with `widget.RuntimeHandler()` and
+  `widget.RuntimeTag()`. See [the adoption guide](framework/docs/content/browser-runtime.md#hydrate-a-control-in-an-existing-go-page)
+  to choose a runtime and mount it on `net/http`.
+
 ### Changed
 
 - **Every package holds a coverage floor.** `scripts/coverage-floors.sh`
@@ -37,11 +57,6 @@ few lines, and link the PR or the docs page for the rest.
   91.3% of statements. See [Contributing](docs/contributing.md).
 
 ### Fixed
-
-- **[Agent permissions](framework/docs/content/agent-permissions.md) work on
-  Postgres.** The plugin created and read its tables with SQLite syntax, so an
-  app on Postgres stopped at start. Changes to one company's permissions wait
-  for each other there.
 
 - **A harness key file with a damaged nonce is refused with an error.**
   A `.dek` header or escrow file whose nonce was not 12 bytes panicked the

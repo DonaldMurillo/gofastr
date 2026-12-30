@@ -7,7 +7,6 @@
   // runtime-contract.md and pinned by doc_manifest_test.go. lockScroll refcounts
   // by owner on <html> (never <body>, which breaks position:sticky). reattach()
   // restores body singletons if a full-shell swap replaced [data-cui-layout].
-  const docEl = document.documentElement;
   const M = Object.freeze({
     htmlAttrs: Object.freeze('aria-busy data-color-scheme data-cui-os data-cui-static lang'.split(' ')),
     bodyClasses: Object.freeze('cui-sse-down cui-sse-up'.split(' ')),
@@ -181,13 +180,13 @@
     setState(k, v) { state[k] = v; },
 
     // DOM helpers
-    updateText(s, t) { const e = document.querySelector(s); if (e) e.textContent = t; },
-    updateHTML(s, h) { const e = document.querySelector(s); if (e) e.innerHTML = _html(h); },
-    setAttr(s, a, v) { const e = document.querySelector(s); if (e) e.setAttribute(a, v); },
-    getValue(s) { return document.querySelector(s)?.value ?? ''; },
-    addClass(s, c) { document.querySelector(s)?.classList.add(c); },
-    removeClass(s, c) { document.querySelector(s)?.classList.remove(c); },
-    toggleClass(s, c) { document.querySelector(s)?.classList.toggle(c); },
+    updateText(s, t) { const e = _one(s); if (e) e.textContent = t; },
+    updateHTML(s, h) { const e = _one(s); if (e) e.innerHTML = _html(h); },
+    setAttr(s, a, v) { const e = _one(s); if (e) e.setAttribute(a, v); },
+    getValue(s) { return _one(s)?.value ?? ''; },
+    addClass(s, c) { _one(s)?.classList.add(c); },
+    removeClass(s, c) { _one(s)?.classList.remove(c); },
+    toggleClass(s, c) { _one(s)?.classList.toggle(c); },
 
     /** Fetch partial HTML from server and inject into selector (3xx refused). */
     async fetchPage(url, s) {
@@ -196,7 +195,7 @@
       if (!r || r.redirected) return '';
       const html = await r.text();
       if (s) {
-        const el = document.querySelector(s);
+        const el = _one(s);
         if (el) el.innerHTML = _html(html);
       }
       return html;
@@ -204,7 +203,7 @@
 
     /** Sync all [data-bind] elements from current state */
     syncBindings() {
-      document.querySelectorAll('[data-bind]').forEach(el => {
+      _all('[data-bind]').forEach(el => {
         const k = el.getAttribute('data-bind');
         if (k && own(state, k) && state[k] !== undefined) el.value = state[k];
       });

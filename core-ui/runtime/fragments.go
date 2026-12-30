@@ -16,10 +16,16 @@ type fragmentDef struct {
 }
 
 var fragments = map[string]fragmentDef{
+	"document":            {name: "document", class: bootClass},
+	"root":                {name: "root", class: bootClass},
+	"loader":              {name: "loader", class: bootClass, deps: []string{"kernel"}},
+	"toast":               {name: "toast", class: bootClass, deps: []string{"kernel", "loader"}},
+	"boot-hydration":      {name: "boot-hydration", class: bootClass, deps: []string{"toast"}},
+	"boot-root":           {name: "boot-root", class: bootClass, deps: []string{"root", "loader", "signals"}},
 	"kernel":              {name: "kernel", class: bootClass, deps: nil},
 	"signals":             {name: "signals", class: markerClass, deps: []string{"kernel"}},
 	"nav":                 {name: "nav", class: bootClass, deps: []string{"kernel", "signals"}},
-	"widgets-delegators":  {name: "widgets-delegators", class: bootClass, deps: []string{"kernel"}},
+	"widgets-delegators":  {name: "widgets-delegators", class: bootClass, deps: []string{"kernel", "toast"}},
 	"widgets-boot":        {name: "widgets-boot", class: bootClass, deps: []string{"kernel", "widgets-delegators"}},
 	"widgets-boot-static": {name: "widgets-boot-static", class: bootClass, deps: []string{"kernel", "widgets-delegators"}},
 	"compute":             {name: "compute", class: markerClass, deps: []string{"kernel"}},
@@ -27,6 +33,8 @@ var fragments = map[string]fragmentDef{
 }
 
 var fragmentAttrs = map[string][]string{
+	"root":  {"data-cui-hydration-root"},
+	"toast": {"data-cui-toast"},
 	"kernel": {
 		"data-cui-os",
 		"data-cui-bundle",
@@ -70,7 +78,6 @@ var fragmentAttrs = map[string][]string{
 	},
 	"widgets-delegators": {
 		"data-cui-open",
-		"data-cui-toast",
 		"data-cui-deeplink",
 	},
 	"boot-embed": {

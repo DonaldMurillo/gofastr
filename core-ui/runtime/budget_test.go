@@ -1630,11 +1630,11 @@ func TestCoreBudgetRejectsCliffOverflow(t *testing.T) {
 		filler += "\n" + extra
 	}
 
-	const replacedTailBytes = 12288
+	// Replacing 16 KiB gives the fixture enough level-6 headroom to
+	// cross the level-1 limit even when the core meets its goal exactly.
+	// With the shared hydration loader, 12 KiB stayed under both limits.
+	const replacedTailBytes = 16 * 1024
 	grown := core[:len(core)-replacedTailBytes]
-	// Replacing a tail gives the fixture enough level-6 headroom to
-	// build a level-1 cliff even when the real core sits two bytes
-	// below its goal. Both size assertions below remain mandatory.
 	const step = 64
 	chunk := step
 	for i := 0; i+chunk <= len(filler); {
@@ -2542,6 +2542,21 @@ func TestEmbedSizeBudgets(t *testing.T) {
 	}
 	if gzipSize(t, frame) >= gzipSize(t, full) {
 		t.Errorf("embed runtime (%d gz) is not smaller than the full runtime (%d gz) — embed omits nav, so it must be", gzipSize(t, frame), gzipSize(t, full))
+	}
+}
+
+func TestHydrationSizeBudget(t *testing.T) {
+	for name, source := range map[string]func() (string, error){"hydration.js": HydrationJS, "hydration-root.js": RootJS} {
+		js, err := source()
+		if err != nil {
+			t.Fatal(err)
+		}
+		const budget = 12 * 1024
+		size := gzipSize(t, js)
+		t.Logf("%s gzip = %d bytes", name, size)
+		if size > budget {
+			t.Errorf("%s gzip = %d bytes, exceeds %d", name, size, budget)
+		}
 	}
 }
 

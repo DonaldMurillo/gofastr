@@ -258,9 +258,11 @@ func TestBootToleratesAMissingNav(t *testing.T) {
 // inert RPC control never requests a server-only module.
 func TestRPCIsDemandLoaded(t *testing.T) {
 	for name, order := range map[string][]string{
-		"full":   fullFragmentOrder,
-		"embed":  embedFragmentOrder,
-		"static": staticFragmentOrder,
+		"full":      fullFragmentOrder,
+		"hydration": hydrationFragmentOrder,
+		"root":      rootFragmentOrder,
+		"embed":     embedFragmentOrder,
+		"static":    staticFragmentOrder,
 	} {
 		if slices.Contains(order, "rpc") {
 			t.Errorf("%s composition still embeds rpc instead of demand-loading it", name)
@@ -295,48 +297,31 @@ func TestRPCIsDemandLoaded(t *testing.T) {
 // composition ever grew a per-bundle transform, the substring check below stops
 // being true and the divergence surfaces here rather than in production.
 func TestCompositionsShareByteIdenticalFragments(t *testing.T) {
-	compositions := map[string][]string{
-		"full":   fullFragmentOrder,
-		"static": staticFragmentOrder,
-		"embed":  embedFragmentOrder,
-	}
-	built := map[string]string{}
-	var err error
-	if built["full"], err = composeFull(); err != nil {
-		t.Fatalf("composeFull: %v", err)
-	}
-	if built["static"], err = composeStatic(); err != nil {
-		t.Fatalf("composeStatic: %v", err)
-	}
-	if built["embed"], err = composeEmbed(); err != nil {
-		t.Fatalf("composeEmbed: %v", err)
-	}
-
-	for name, order := range compositions {
-		for _, frag := range order {
+	for name, bundle := range map[string]struct {
+		order   []string
+		compose func() (string, error)
+	}{
+		"full":      {fullFragmentOrder, composeFull},
+		"hydration": {hydrationFragmentOrder, composeHydration},
+		"root":      {rootFragmentOrder, composeRoot},
+		"static":    {staticFragmentOrder, composeStatic},
+		"embed":     {embedFragmentOrder, composeEmbed},
+	} {
+		js, err := bundle.compose()
+		if err != nil {
+			t.Fatalf("compose %s: %v", name, err)
+		}
+		for _, frag := range bundle.order {
 			data, err := readFragment(frag)
 			if err != nil {
 				t.Fatalf("read fragment %q: %v", frag, err)
 			}
-			body := strings.TrimRight(data, "\n")
-			if !strings.Contains(built[name], body) {
-				t.Errorf("composition %q does not contain fragment %q verbatim — the bundles have started to diverge", name, frag)
+			if !strings.Contains(js, strings.TrimRight(data, "\n")) {
+				t.Errorf("composition %q does not contain fragment %q verbatim", name, frag)
 			}
 		}
-	}
-
-	// Live and static widget boots are mutually exclusive. rpc-stub is no
-	// longer paired with a core rpc fragment; live bundles demand-load rpc.
-	exclusive := [][2]string{{"widgets-boot", "widgets-boot-static"}}
-	for name, order := range compositions {
-		has := map[string]bool{}
-		for _, f := range order {
-			has[f] = true
-		}
-		for _, pair := range exclusive {
-			if has[pair[0]] && has[pair[1]] {
-				t.Errorf("composition %q includes both %q and %q, which are mutually exclusive", name, pair[0], pair[1])
-			}
+		if slices.Contains(bundle.order, "widgets-boot") && slices.Contains(bundle.order, "widgets-boot-static") {
+			t.Errorf("composition %q includes both live and static widget boot", name)
 		}
 	}
 }
