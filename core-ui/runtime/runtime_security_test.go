@@ -367,7 +367,7 @@ func skipSpaceBack(s string, pos int) int {
 // anchored allow-list rejects nothing legitimate.
 //
 // Surfaces: loadModule in the composed runtime.js AND its fragment
-// source frag/boot.js (the composition gate keeps them byte-identical;
+// source frag/loader.js (the composition gate keeps them byte-identical;
 // both are asserted so the pin holds at whichever a fix lands on
 // first). Dominance is approximated lexically: the guard counts when
 // it appears between function entry and the URL build, the same
@@ -376,7 +376,7 @@ func skipSpaceBack(s string, pos int) int {
 // Behavioural proof: TestPrefetchAttrRejectsForeignModule
 // (gadget_e2e_test.go).
 func TestModuleSrcValidatesNameShape(t *testing.T) {
-	for _, rel := range []string{"runtime.js", "frag/boot.js"} {
+	for _, rel := range []string{"runtime.js", "frag/loader.js"} {
 		src := readSrc(t, rel)
 
 		fnIdx := strings.Index(src, "function loadModule(name)")
@@ -400,16 +400,20 @@ func TestModuleSrcValidatesNameShape(t *testing.T) {
 			t.Errorf("SECURITY: [module-src] %s: loadModule builds '/__gofastr/runtime/'+name+'.js' with no name-shape guard — data-cui-prefetch is DOM input, a ../../../evil token normalizes past the runtime serve route onto an arbitrary same-origin JS path (sibling data-behavior gate: boot.js hydrate)", rel)
 			continue
 		}
-		cls := m[1]
-		letters := strings.Contains(cls, "A-Za-z") || strings.Contains(cls, "a-zA-Z") || strings.Contains(cls, "a-z") || strings.Contains(cls, `\w`)
-		digits := strings.Contains(cls, "0-9") || strings.Contains(cls, `\w`)
-		if !letters || !digits {
-			t.Errorf("SECURITY: [module-src] %s: loadModule name guard class [%s] no longer covers the emitted module-name alphabet (letters+digits)", rel, cls)
-		}
-		for _, bad := range []string{".", ":", "%", " ", `\s`} {
-			if strings.Contains(cls, bad) {
-				t.Errorf("SECURITY: [module-src] %s: loadModule name guard class [%s] admits %q — traversal or scheme characters must not be allow-listed", rel, cls, bad)
-			}
+		checkModuleNameClass(t, rel, m[1])
+	}
+}
+
+func checkModuleNameClass(t *testing.T, rel, cls string) {
+	t.Helper()
+	letters := strings.Contains(cls, "A-Za-z") || strings.Contains(cls, "a-zA-Z") || strings.Contains(cls, "a-z") || strings.Contains(cls, `\w`)
+	digits := strings.Contains(cls, "0-9") || strings.Contains(cls, `\w`)
+	if !letters || !digits {
+		t.Errorf("SECURITY: [module-src] %s: loadModule name guard class [%s] no longer covers the emitted module-name alphabet (letters+digits)", rel, cls)
+	}
+	for _, bad := range []string{".", ":", "%", " ", `\s`} {
+		if strings.Contains(cls, bad) {
+			t.Errorf("SECURITY: [module-src] %s: loadModule name guard class [%s] admits %q — traversal or scheme characters must not be allow-listed", rel, cls, bad)
 		}
 	}
 }
@@ -1175,7 +1179,7 @@ var reNameShapeGate = regexp.MustCompile(
 // literal while no anchored name-shape gate on that identifier precedes
 // it in the file: the browser normalizes '../' segments in a script src
 // and re-targets the load onto any same-origin route. loadModule
-// (frag/boot.js) is the pinned control — its /^[\w-]+$/ gate is the
+// (frag/loader.js) is the pinned control — its /^[\w-]+$/ gate is the
 // parity actionloader now carries for its dotted ids.
 func scanModuleURLShape(file, src string) []int {
 	borne := attrBorneIdents(src)

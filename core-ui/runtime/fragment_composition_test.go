@@ -260,6 +260,7 @@ func TestRPCIsDemandLoaded(t *testing.T) {
 	for name, order := range map[string][]string{
 		"full":      fullFragmentOrder,
 		"hydration": hydrationFragmentOrder,
+		"root":      rootFragmentOrder,
 		"embed":     embedFragmentOrder,
 		"static":    staticFragmentOrder,
 	} {
@@ -302,6 +303,7 @@ func TestCompositionsShareByteIdenticalFragments(t *testing.T) {
 	}{
 		"full":      {fullFragmentOrder, composeFull},
 		"hydration": {hydrationFragmentOrder, composeHydration},
+		"root":      {rootFragmentOrder, composeRoot},
 		"static":    {staticFragmentOrder, composeStatic},
 		"embed":     {embedFragmentOrder, composeEmbed},
 	} {
