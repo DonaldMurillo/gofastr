@@ -153,6 +153,33 @@ Open `/seats` and click **+**. The stepper loads `headless-controls.js` and move
 
 The CSS scan uses the HTML you pass to `ui.ComponentCSS`. Include any additional components you plan to insert later in that scan or serve their styles with the fragment. The hydration runtime discovers their JavaScript automatically.
 
+### Refresh an island from a host endpoint
+
+Keep the host's request code and bind the result to a signal inside the hydration root. For example, render this region inside `#booking` and have `GET /booking/options` return just its contents as HTML. The server can render a tab strip or a number input with the same Go functions as the initial page.
+
+```html
+<section data-island="booking-options" data-cui-signal="options" data-cui-signal-mode="html"></section>
+```
+
+In the host's JavaScript, call this function after the scoped runtime has loaded. Pass the host's abort signal so it can cancel a superseded request.
+
+```js
+async function refreshOptions(signal) {
+  const runtime = window.__gofastr;
+  const response = await runtime.fetch("/booking/options", {
+    mode: "same-origin", redirect: "error", signal
+  });
+  const type = response.headers.get("Content-Type") || "";
+  if (!response.ok || type.split(";")[0].trim().toLowerCase() !== "text/html") {
+    throw new Error("Could not load booking options");
+  }
+  const html = await response.text();
+  if (!signal.aborted && runtime.root.isConnected) runtime.setSignal("options", html);
+}
+```
+
+Use HTML mode only with trusted server markup. Escape user values at render time. Use a text binding for plain text. The host handles authentication, errors and styles. The scoped runtime hydrates the returned controls and leaves matching signals elsewhere alone. No widget catalog or SSE subscription is needed. For automatic `data-cui-rpc` form handling, use document hydration.
+
 ## Delta navigation
 
 These guides share a [persistent layout](layouts.md) defined with `app.NewLayout`. The sidebar belongs to the layout. The article occupies its primary slot. Breadcrumbs, the page outline and the Previous and Next links occupy named **outlets**.
