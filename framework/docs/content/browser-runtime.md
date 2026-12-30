@@ -79,7 +79,7 @@ Choose one pair for a page and its server. All three serve behavior modules on d
 
 | What you need | Mount on the mux | Include once per document |
 | --- | --- | --- |
-| Signals and tabs inside one container | `widget.HydrationHandler()` | `widget.HydrationTagFor("account")` |
+| Signals, localized numbers, tabs and conditional fields inside one container | `widget.HydrationHandler()` | `widget.HydrationTagFor("account")` |
 | Controls across an existing page | `widget.HydrationHandler()` | `widget.HydrationTag()` |
 | GoFastr navigation and widget discovery | `widget.RuntimeHandler()` | `widget.RuntimeTag()` |
 
@@ -90,6 +90,15 @@ The document-wide hydration tag loads `hydration.js` and the modules for your co
 If another part of the page already uses matching markup, give the GoFastr controls a stable parent. In the example above, use `<main id="account">{{.Tabs}}</main>` and replace `widget.HydrationTag()` with `widget.HydrationTagFor("account")`. Pass the element ID without a leading `#`. Keep the script after the container. A missing or duplicate ID leaves the page alone.
 
 The browser loads `hydration-root.js`. Signals and tab keyboard controls work inside the container, including on fragments inserted later. The host can replace the contents while keeping the parent in place. A tab strip elsewhere on the page neither requests the module nor responds to its handlers. Use the document-wide tag if you need other built-in controls, RPC forms or GoFastr actions.
+
+For a live count, put both elements inside the container. The number module loads when the output appears. It uses the nearest `lang` on the container or its ancestors when the signal changes. A matching output elsewhere on the page keeps its own text.
+
+```html
+<button type="button" data-cui-signal-inc="orders">Add order</button>
+<output data-cui-signal="orders" data-cui-signal-mode="number">0</output>
+```
+
+For a [conditional field](runtime-contract.md), put the form, the watched control and the `headless.ConditionalField` region inside the container. The form itself can be the root. For example, a region with `When: "plan", Value: "pro"` follows the plan selected in that form on input, change and reset. An input outside the container cannot drive it, even with a matching `form` attribute. Without JavaScript, all fields stay visible.
 
 Use a single hydration root and a single runtime tag per document. The runtime still publishes `window.__gofastr`. Custom behaviors opt in with [`registry.RootScoped()`](runtime-contract.md) and must keep their listeners and DOM changes inside the root.
 
