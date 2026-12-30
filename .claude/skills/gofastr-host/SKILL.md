@@ -24,7 +24,7 @@ Check batteries first.
 | Task | Use |
 | --- | --- |
 | Existing server and login | `app.Prepare(ctx)`, `framework.WithOwnerExtractor` |
-| Scoped signals and tabs | `widget.HydrationHandler()`, `widget.HydrationTagFor(id)` after the container |
+| Scoped signals, numbers, tabs and conditional fields | `widget.HydrationHandler()`, `widget.HydrationTagFor(id)` after the container |
 | Page-wide hydration | `widget.HydrationHandler()`, `widget.HydrationTag()` |
 | Navigation and widgets | `widget.RuntimeHandler()`, `widget.RuntimeTag()` |
 | Standalone cache | `core/cache` |

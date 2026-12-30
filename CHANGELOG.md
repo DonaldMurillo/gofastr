@@ -25,6 +25,19 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+## [0.109.0] - 2026-12-30
+
+### Added
+
+- **Localize live numbers inside one container.** With
+  `widget.HydrationTagFor(id)`, number bindings use the nearest `lang` on
+  the container or its ancestors. A binding inserted later picks up the
+  current signal value. See [the example](framework/docs/content/browser-runtime.md#keep-hydration-inside-one-container).
+- **Adopt conditional fields one form at a time.** Keep the form, watched
+  controls and `headless.ConditionalField` inside the hydration root.
+  Input, change and reset events update the fields there. Controls outside
+  the root cannot drive them, even if associated with the same form.
+
 ## [0.108.0] - 2026-12-30
 
 ### Added
