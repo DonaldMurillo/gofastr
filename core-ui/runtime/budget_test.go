@@ -2047,7 +2047,10 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// dragdismiss demand-loads for bottom-docked sheets, skips the
 		// handle on fallback focus, and exposes _closeInterceptTop
 		// (TestInterceptSheetHandleResizeAndDismiss). Measured plus 2.
-		"intercept": 4275,
+		// 4279 measured (+6): Escape defers to an open non-inert disclosure
+		// inside the active layer before closing the drawer
+		// (TestInterceptEscapeClosesOpenDisclosureBeforeDrawer). Measured plus 2.
+		"intercept": 4281,
 
 		// loading 1367 measured after the area-address lookup
 		// (2026-09-26, "Areas take loading content"): the scheduler

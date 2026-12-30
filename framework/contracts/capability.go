@@ -39,6 +39,8 @@ const (
 	CapAI Capability = "ai"
 	// CapSEO checks the anonymous, browser-rendered public surface.
 	CapSEO Capability = "seo"
+	// CapQuality checks code maintainability: cognitive complexity and duplicate code.
+	CapQuality Capability = "quality"
 )
 
 var allCapabilities = []Capability{
@@ -55,6 +57,7 @@ var allCapabilities = []Capability{
 	CapPerformance,
 	CapTesting,
 	CapAI,
+	CapQuality,
 }
 
 // Capabilities returns every capability in report order.
@@ -127,6 +130,8 @@ func ParseCapability(s string) (Capability, error) {
 		return CapAI, nil
 	case "seo":
 		return CapSEO, nil
+	case "quality", "maintainability":
+		return CapQuality, nil
 	case "meta":
 		return CapMeta, nil
 	}

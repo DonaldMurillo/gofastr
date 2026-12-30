@@ -63,6 +63,8 @@ func resolveBuiltinBehavior(name string) bool {
 		ensureReadyBehavior()
 	case ResizableBehaviorName:
 		ensureResizableBehavior()
+	case RowClickBehaviorName:
+		ensureRowClickBehavior()
 	case SelectionCopyBehaviorName:
 		ensureSelectionCopyBehavior()
 	case SidebarBehaviorName:
@@ -151,6 +153,7 @@ func registerBuiltins() {
 	ensureRailBehavior()
 	ensureReadyBehavior()
 	ensureResizableBehavior()
+	ensureRowClickBehavior()
 	ensureSelectionCopyBehavior()
 	ensureSidebarBehavior()
 	ensureSortableDragBehavior()
