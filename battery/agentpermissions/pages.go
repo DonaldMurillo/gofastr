@@ -206,7 +206,12 @@ func (p *Plugin) page(w http.ResponseWriter, r *http.Request, id string, activit
 
 func (p *Plugin) apply(ctx context.Context, user, id string, activity bool, c *Choice) (screen, error) {
 	var s screen
-	tx, err := p.DB.BeginTx(ctx, nil)
+	var opts *sql.TxOptions
+	if p.postgres && c != nil {
+		// What is read after the wait for the lock must be current.
+		opts = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
+	}
+	tx, err := p.DB.BeginTx(ctx, opts)
 	if err != nil {
 		return s, err
 	}

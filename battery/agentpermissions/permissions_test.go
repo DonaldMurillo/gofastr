@@ -177,7 +177,7 @@ func TestPostgres(t *testing.T) {
 		"caps": TestCompanyCapsAndAudit, "forms": TestAutomaticForms, "generation": TestControllerAndGeneration, "rollback": TestAuditFailureRollsBack,
 		"concurrent": TestConcurrentChoices, "isolation": TestCompanyIsolationAndCurrentAuthority, "revoke": TestRevokeUnavailableGrants,
 		"transaction": TestCheckInAppTransaction, "history": TestHistoryBound, "export": TestExportAndErasePermissions,
-		"admin": TestAdminPolicyAndActivity, "record": TestAgentRecordTab, "saves wait": testSavesWait,
+		"admin": TestAdminPolicyAndActivity, "record": TestAgentRecordTab, "saves wait": testSavesWait, "saves wait at repeatable read": testSavesWaitRepeatableRead,
 	} {
 		t.Run(name, test)
 	}
@@ -210,6 +210,35 @@ func testSavesWait(t *testing.T) {
 	if (a == nil) == (b == nil) || !errors.Is(errors.Join(a, b), stale) {
 		t.Fatalf("both were made on one version: %v, %v", a, b)
 	}
+}
+
+// A server may start every transaction at REPEATABLE READ, where a save that
+// waited would still read the version from before the wait.
+func testSavesWaitRepeatableRead(t *testing.T) {
+	plain := openDB
+	defer func() { openDB = plain }()
+	openDB = func(t *testing.T) *sql.DB {
+		db := plain(t)
+		db.SetMaxIdleConns(8)
+		held := make([]*sql.Conn, 8)
+		for i := range held {
+			c, err := db.Conn(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.ExecContext(t.Context(), "SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ"); err != nil {
+				t.Fatal(err)
+			}
+			held[i] = c
+		}
+		for _, c := range held {
+			if err := c.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return db
+	}
+	testSavesWait(t)
 }
 
 func TestCompanyCapsAndAudit(t *testing.T) {
