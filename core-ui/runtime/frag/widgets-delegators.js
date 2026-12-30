@@ -1,6 +1,6 @@
 // widgets-delegators.js (spec fragment `widgets-delegators`, boot class; deps: kernel).
 // Shared by full, static, and embed compositions: catalog readiness Promise,
-// catalog bootstrap helper, and eager data-cui-open / data-cui-toast click delegators.
+// catalog bootstrap helper, and eager data-cui-open dispatch after the shared toast handler.
 
   let _wcr;
   const _wready = new Promise((resolve) => { _wcr = resolve; });
@@ -17,17 +17,11 @@
   }
 
   // Installed at boot before catalog fetch settles so early clicks queue on _wready.
-  function _installEagerWidgetDelegators() {
-    if (document.__fuiOpenDispatch) return;
+  if (!document.__fuiOpenDispatch) {
     document.__fuiOpenDispatch = true;
     document.addEventListener('click', (e) => {
-      const toastBtn = e.target.closest && e.target.closest('[data-cui-toast]');
-      if (toastBtn) {
-        e.preventDefault();
-        try { _G._toastOrFallback(JSON.parse(toastBtn.getAttribute('data-cui-toast'))); } catch (_) {}
-        return;
-      }
-      const btn = e.target.closest && e.target.closest('[data-cui-open]');
+      if (_toastClick(e)) return;
+      const btn = _E('closest', e.target, '[data-cui-open]');
       if (!btn) return;
       const name = btn.getAttribute('data-cui-open');
       if (!name) return;
@@ -53,4 +47,3 @@
       })();
     });
   }
-  _installEagerWidgetDelegators();

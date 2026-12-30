@@ -30,26 +30,32 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
-var (
-	runtimeHashOnce sync.Once
-	runtimeHashVal  string
-)
+type runtimeAsset struct {
+	path   string
+	source func() (string, error)
+	hash   func() string
+}
 
-func runtimeHash() string {
-	runtimeHashOnce.Do(func() {
-		js, err := runtime.RuntimeJS()
+func newRuntimeAsset(path string, source func() (string, error)) runtimeAsset {
+	return runtimeAsset{path, source, sync.OnceValue(func() string {
+		js, err := source()
 		if err != nil {
-			runtimeHashVal = "dev"
-			return
+			return "dev"
 		}
 		sum := sha256.Sum256([]byte(js))
-		runtimeHashVal = hex.EncodeToString(sum[:8])
-	})
-	return runtimeHashVal
+		return hex.EncodeToString(sum[:8])
+	})}
+}
+
+var fullRuntime = newRuntimeAsset("/__gofastr/runtime.js", runtime.RuntimeJS)
+var hydrationRuntime = newRuntimeAsset("/__gofastr/hydration.js", runtime.HydrationJS)
+
+func (a runtimeAsset) tag() string {
+	return RuntimeModuleManifestScript() + `<script src="` + a.path + `?v=` + a.hash() + `"></script>`
 }
 
 // RuntimeHash returns the core runtime's content hash, its ?v= value.
-func RuntimeHash() string { return runtimeHash() }
+func RuntimeHash() string { return fullRuntime.hash() }
 
 // Per-module content-addressed hashes for the split runtime modules.
 func RuntimeModuleHash(name string) string { return runtime.ModuleHash(name) }
@@ -311,12 +317,12 @@ type server struct {
 	def Definition
 }
 
-func serveRuntime(w http.ResponseWriter, r *http.Request) {
+func (a runtimeAsset) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
 	w.Header().Set("Pragma", "no-cache")
 	w.Header().Set("Expires", "0")
-	rt, err := runtime.RuntimeJS()
+	rt, err := a.source()
 	if err != nil {
 		log.Printf("widget: runtime unavailable: %v", err)
 		i18n.HTTPError(w, r, http.StatusInternalServerError, reasonRuntimeUnavailable)
