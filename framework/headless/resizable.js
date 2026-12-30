@@ -12,6 +12,7 @@
   NS.loadedModules[NAME] = true;
 
   const armed = new WeakSet();
+  const STORAGE_PREFIX = 'gofastr.resizable.';
 
   function within(root, sel) {
     const out = [];
@@ -36,14 +37,24 @@
     const maxCfg = Math.max(0, parseInt(root.dataset.huiResizableMax, 10) || 0);
     const step = Math.max(1, parseInt(root.dataset.huiResizableStep, 10) || 24);
     const initCfg = Math.max(0, parseInt(root.dataset.huiResizableInitial, 10) || 0);
+    const persistKey = root.dataset.huiResizablePersist;
+    const storeKey = persistKey ? STORAGE_PREFIX + encodeURIComponent(persistKey) : '';
 
     function measurePane() {
       const r = pane.getBoundingClientRect();
       return Math.round(vertical ? r.height : r.width);
     }
 
-    function bounds() {
+    function stageSizeOf() {
       const stage = pane.parentElement || root;
+      return vertical ? stage.clientHeight : stage.clientWidth;
+    }
+
+    function stageReady() {
+      return (vertical && !split) || stageSizeOf() > 0;
+    }
+
+    function bounds() {
       const hr = handle.getBoundingClientRect();
       const handleSize = vertical ? (hr.height || 0) : (hr.width || 0);
       if (vertical && !split) {
@@ -51,7 +62,11 @@
         const lower = Math.min(minCfg, upper);
         return { lower, upper };
       }
-      const stageSize = vertical ? stage.clientHeight : stage.clientWidth;
+      const stageSize = stageSizeOf();
+      if (stageSize <= 0) {
+        const upper = maxCfg > 0 ? maxCfg : Math.max(minCfg, 960);
+        return { lower: Math.min(minCfg, upper), upper };
+      }
       const avail = Math.max(1, Math.floor(stageSize - handleSize));
       if (split) {
         const half = Math.max(1, Math.floor(avail / 2));
@@ -67,6 +82,7 @@
     }
 
     let selected = null;
+    let pending = 0;
 
     function sync() {
       const { lower, upper } = bounds();
@@ -84,14 +100,22 @@
       for (const btn of presets) btn.setAttribute('aria-pressed', String(btn === active));
     }
 
-    function apply(px, preset = null) {
+    function apply(px, preset = null, save = true) {
       selected = preset;
+      if (save) pending = 0;
       if (!px || px <= 0) {
+        pending = 0;
         pane.style.removeProperty('--hui-resizable-size');
+        if (save && storeKey) { try { localStorage.removeItem(storeKey); } catch {} }
+      } else if (!stageReady()) {
+        pending = Math.round(px);
+        return;
       } else {
+        pending = 0;
         const { lower, upper } = bounds();
         const clamped = Math.max(lower, Math.min(upper, Math.round(px)));
         pane.style.setProperty('--hui-resizable-size', clamped + 'px');
+        if (save && storeKey) { try { localStorage.setItem(storeKey, String(clamped)); } catch {} }
       }
       sync();
     }
@@ -188,14 +212,34 @@
           ro.disconnect();
           return;
         }
-        if (selected) apply(Number(selected.dataset.huiResizablePreset), selected);
-        else sync();
+        if (pending > 0 && stageReady()) {
+          const px = pending;
+          pending = 0;
+          apply(px, presets.find(btn => Number(btn.dataset.huiResizablePreset) === px), false);
+        } else if (selected) {
+          apply(Number(selected.dataset.huiResizablePreset), selected, false);
+        } else if (stageReady()) {
+          const explicit = parseInt(pane.style.getPropertyValue('--hui-resizable-size'), 10);
+          if (explicit > 0) {
+            const { lower, upper } = bounds();
+            if (explicit < lower || explicit > upper) apply(explicit, null, false);
+            else sync();
+          } else sync();
+        } else sync();
       });
       ro.observe(pane);
       ro.observe(pane.parentElement);
     }
 
-    if (initCfg > 0) apply(initCfg, presets.find(btn => Number(btn.dataset.huiResizablePreset) === initCfg));
+    let saved = 0;
+    if (storeKey) {
+      try {
+        const n = parseInt(localStorage.getItem(storeKey), 10);
+        if (n > 0) saved = n;
+      } catch {}
+    }
+    const start = saved || initCfg;
+    if (start > 0) apply(start, presets.find(btn => Number(btn.dataset.huiResizablePreset) === start), false);
     else sync();
   }
 

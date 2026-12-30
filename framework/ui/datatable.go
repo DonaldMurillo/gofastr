@@ -123,7 +123,8 @@ type DataTableConfig struct {
 	// Responsive selects the narrow-container behaviour.
 	Responsive ResponsiveMode
 	// Flush drops the table's frame, for rows inside a card.
-	Flush bool
+	Flush    bool
+	RowClick bool
 	// FooterTools sit under the rows, before the pager.
 	FooterTools render.HTML
 	// Note is a line of small print under the rows.
@@ -303,6 +304,7 @@ func DataTableRows(cfg DataTableConfig, columns []Column, rows []Row) render.HTM
 		SortParam:  cfg.SortParam,
 		DirParam:   cfg.DirParam,
 		Island:     cfg.Island,
+		RowClick:   cfg.RowClick,
 		Empty:      dataTableEmpty(ctx, cfg, empty),
 		Footer:     dataTableFooter(ctx, cfg),
 		ID:         cfg.ID,

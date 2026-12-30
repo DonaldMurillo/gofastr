@@ -85,6 +85,7 @@ var moduleSources = []string{
 	behaviorsFS.MustString("toolbar.js"),
 	behaviorsFS.MustString("otp.js"),
 	behaviorsFS.MustString("resizable.js"),
+	behaviorsFS.MustString("rowclick.js"),
 	behaviorsFS.MustString("fullscreen.js"),
 	behaviorsFS.MustString("overlay.js"),
 }
@@ -516,6 +517,7 @@ var behaviorMarkerCases = []struct {
 	{CarouselBehaviorName, []string{"[data-hui-carousel]"}},
 	{PaneHostBehaviorName, []string{"[data-hui-panehost]"}},
 	{ResizableBehaviorName, []string{"[data-hui-resizable]"}},
+	{RowClickBehaviorName, []string{"[data-hui-table-row-click]"}},
 	{FullscreenBehaviorName, []string{"[data-hui-fullscreen]"}},
 	{OverlayBehaviorName, []string{"[data-hui-overlay]"}},
 	{SidebarBehaviorName, []string{"[data-hui-sidebar]", "[data-hui-sidebar-group-toggle]"}},
