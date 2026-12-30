@@ -63,10 +63,7 @@ type TableProps struct {
 	SortParam string     // "sort" by default
 	DirParam  string     // "dir" by default
 
-	Island Island // set when the table is embedded in a region: sort anchors carry the RPC contract
-
-	// RowClick lets primary clicks on non-interactive parts of a body row
-	// activate its row-header link (falling back to the first cell link).
+	Island   Island // set when the table is embedded in a region: sort anchors carry the RPC contract
 	RowClick bool
 
 	Empty   render.HTML // the one body cell spanning every column when there are no rows

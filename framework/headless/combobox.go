@@ -82,15 +82,9 @@ type ComboboxProps struct {
 	DebounceMS int
 
 	// Inline lays the listbox out in flow, and Escape goes on to the surface around it.
-	Inline bool
-
-	// AutoHighlight makes the first enabled option active whenever the listbox
-	// opens or receives island results, so Enter activates the top match.
+	Inline        bool
 	AutoHighlight bool
-
-	// FetchOnFocus dispatches input when the input gains focus with an empty
-	// listbox, asking the island endpoint for initial suggestions. Requires Island.
-	FetchOnFocus bool
+	FetchOnFocus  bool
 
 	// EmptyText is the non-clickable message shown when filtering or searching
 	// yields no matches. Empty falls back to Strings.ComboboxNoResults ("No matches").

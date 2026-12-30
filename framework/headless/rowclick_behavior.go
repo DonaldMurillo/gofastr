@@ -6,8 +6,6 @@ import (
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-// RowClickBehaviorName is the runtime module behind clickable Table rows:
-// it delegates non-interactive body row clicks to the row's primary anchor.
 const RowClickBehaviorName = "headless-row-click"
 
 var ensureRowClickBehaviorOnce sync.Once

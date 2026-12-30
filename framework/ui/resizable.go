@@ -35,9 +35,7 @@ type ResizableConfig struct {
 	Handle       render.HTML
 	Presets      []ResizablePreset
 	ShowSize     bool
-	// PersistKey stores the dragged size in localStorage under a namespaced
-	// key and restores it on load, clamped to the current bounds.
-	PersistKey string
+	PersistKey   string
 
 	Class      string
 	ExtraAttrs html.Attrs

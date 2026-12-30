@@ -36,13 +36,9 @@ type CommandPaletteConfig struct {
 	// TriggerText is the field trigger's visible text. Default: the placeholder.
 	TriggerText string
 	// EmptyHTML is the fallback listbox HTML rendered at first paint when Commands is empty.
-	EmptyHTML string
-	// AutoHighlight makes the first enabled option active whenever the listbox
-	// opens or receives remote results, so Enter activates the top match.
+	EmptyHTML     string
 	AutoHighlight bool
-	// FetchOnFocus asks RPCPath for initial suggestions when the palette opens
-	// with an empty listbox. Requires RPCPath.
-	FetchOnFocus bool
+	FetchOnFocus  bool
 	// Commands is the initial list shown on open. Without RPCPath it is
 	// filtered client-side; with RPCPath it renders at first paint until
 	// the reader types.

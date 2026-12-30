@@ -123,9 +123,7 @@ type DataTableConfig struct {
 	// Responsive selects the narrow-container behaviour.
 	Responsive ResponsiveMode
 	// Flush drops the table's frame, for rows inside a card.
-	Flush bool
-	// RowClick lets primary clicks on non-interactive parts of a body row
-	// activate its row-header link (falling back to the first cell link).
+	Flush    bool
 	RowClick bool
 	// FooterTools sit under the rows, before the pager.
 	FooterTools render.HTML
