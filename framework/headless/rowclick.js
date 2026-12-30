@@ -29,7 +29,7 @@
     const scroll = table?.tagName === 'TABLE' && table.parentElement;
     const root = scroll?.hasAttribute?.('data-hui-table-scroll') ? scroll.parentElement : null;
     if (!root?.hasAttribute('data-hui-table-row-click') || t.closest('table') !== table || t.closest('[data-hui-table]') !== root || t.closest(INTERACTIVE)) return;
-    const target = rowLink(row, table, root, 'th[scope="row"] a[href]') || rowLink(row, table, root, 'td a[href]');
+    const target = rowLink(row, table, root, ':scope > th[scope="row"] a[href]') || rowLink(row, table, root, ':scope > td a[href]');
     if (target) target.click();
   });
 })();

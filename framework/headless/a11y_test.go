@@ -2575,6 +2575,12 @@ func TestE2E_ComboboxAutoHighlightAndFetchOnFocus(t *testing.T) {
 	if got := evalString(t, ctx, `document.getElementById('cmd').value`); got != "bil" {
 		t.Fatalf("Enter picked stale option during debounce: %q", got)
 	}
+	// After debounce expires while the RPC is still pending, blur+refocus must not restore the stale highlight.
+	time.Sleep(40 * time.Millisecond)
+	mustEval(t, ctx, `(() => { const i = document.getElementById('cmd'); i.blur(); i.focus(); })()`)
+	if got := evalString(t, ctx, `document.getElementById('cmd').getAttribute('aria-activedescendant')`); got != "" {
+		t.Fatalf("blur+refocus during pending RPC restored stale highlight: %q", got)
+	}
 	close(hold)
 	mustPoll(t, ctx, `document.getElementById('cmd').getAttribute('aria-activedescendant') === 'cmd-listbox-opt-1'`, "completed query did not re-highlight")
 	// Two synchronous signal swaps keep .is-active and aria-activedescendant in sync.
@@ -2604,13 +2610,22 @@ func TestE2E_TableRowClickDelegatesToPrimaryLink(t *testing.T) {
 			"note": render.HTML(`<span id="nested-cell">Detail</span>`),
 		}}},
 	}, nil)
+	nestedClickable := Table(TableProps{
+		Caption: "Inner clickable", RowClick: true,
+		Columns: []Column{{Key: "act", Header: "Act"}, {Key: "sub", Header: "Sub", RowHeader: true}, {Key: "note", Header: "Note"}},
+		Rows: []Row{{ID: "ic1", Cells: map[string]render.HTML{
+			"act":  render.HTML(`<a id="ic-action" href="/ic/act">Act</a>`),
+			"sub":  render.HTML(`<a id="ic-header" href="/ic/1">Inner</a>`),
+			"note": render.HTML(`<span id="ic-cell">Note</span>`),
+		}}},
+	}, nil)
 	tbl := Table(TableProps{
 		Caption: "Projects", RowClick: true,
 		Columns: []Column{{Key: "sub", Header: "Sub"}, {Key: "name", Header: "Name", RowHeader: true}, {Key: "status", Header: "Status"}, {Key: "act", Header: "Actions"}},
 		Rows: []Row{
 			{ID: "p1", Cells: map[string]render.HTML{
 				"sub":    nested,
-				"name":   render.HTML(`<a id="row-link" href="/projects/1">Harbor</a>`),
+				"name":   render.HTML(`<a id="row-link" href="/projects/1">Harbor</a>`) + nestedClickable,
 				"status": render.HTML(`<span id="row-cell">Active</span>`),
 				"act":    render.HTML(`<button id="row-btn" type="button">Edit</button>`),
 			}},
@@ -2623,7 +2638,7 @@ func TestE2E_TableRowClickDelegatesToPrimaryLink(t *testing.T) {
 		},
 	}, nil)
 	ctx := openBehavior(t, string(tbl), BehaviorName, RowClickBehaviorName)
-	mustEval(t, ctx, `window.__clicks = []; for (const id of ['row-link', 'nested-link', 'nested-page', 'inner-page']) document.getElementById(id).addEventListener('click', e => { e.preventDefault(); window.__clicks.push(e.currentTarget.getAttribute('href')); });`)
+	mustEval(t, ctx, `window.__clicks = []; for (const id of ['row-link', 'nested-link', 'nested-page', 'inner-page', 'ic-action', 'ic-header']) document.getElementById(id).addEventListener('click', e => { e.preventDefault(); window.__clicks.push(e.currentTarget.getAttribute('href')); });`)
 	mustClick(t, ctx, `#row-btn`)
 	mustClick(t, ctx, `#nested-cell`)
 	mustClick(t, ctx, `#p2-cell`)
@@ -2631,6 +2646,9 @@ func TestE2E_TableRowClickDelegatesToPrimaryLink(t *testing.T) {
 	if n := evalInt(t, ctx, `window.__clicks.length`); n != 0 {
 		t.Fatalf("button, nested cell, caption, or linkless outer row triggered link %d times", n)
 	}
+	mustClick(t, ctx, `#ic-cell`)
+	mustPoll(t, ctx, `window.__clicks.length === 1 && window.__clicks[0] === '/ic/1'`, "nested clickable table row did not delegate to its own row-header link")
+	mustEval(t, ctx, `window.__clicks = []`)
 	mustEval(t, ctx, `document.getElementById('row-cell').dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, metaKey: true}))`)
 	if n := evalInt(t, ctx, `window.__clicks.length`); n != 0 {
 		t.Fatalf("modified click triggered row link %d times", n)

@@ -1155,8 +1155,8 @@ func TestBehaviorModuleSizeBudgets(t *testing.T) {
 		{MultiSelectBehaviorName, "multiselect.js", 1024},
 		{CopyBehaviorName, "copy.js", 1024},
 		{DatePickerBehaviorName, "datepicker.js", 2944},
-		// AutoHighlight + FetchOnFocus + static disabled skip + stale/debounce clear (TestE2E_ComboboxAutoHighlightAndFetchOnFocus): 2902 measured + 2.
-		{ComboboxBehaviorName, "combobox.js", 2904},
+		// AutoHighlight + FetchOnFocus + static disabled skip + stale/pending RPC clear (TestE2E_ComboboxAutoHighlightAndFetchOnFocus): 2927 measured + 2.
+		{ComboboxBehaviorName, "combobox.js", 2929},
 	} {
 		got := behaviorGzipSize(t, tc.file)
 		t.Logf("%s (%s) gzip = %d bytes (budget %d)", tc.name, tc.file, got, tc.budget)
