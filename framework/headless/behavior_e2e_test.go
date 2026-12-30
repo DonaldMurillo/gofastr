@@ -59,6 +59,25 @@ func TestE2E_ModuleLoadsOnAMarkerOnly(t *testing.T) {
 	}
 }
 
+func TestE2E_HydrationLeavesGETFormsToHost(t *testing.T) {
+	ctx := behaviorBrowserCtx(t)
+	mux := http.NewServeMux()
+	mux.Handle("GET /__gofastr/", widget.HydrationHandler())
+	mux.HandleFunc("GET /search", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "Results for ", r.URL.Query().Get("q"))
+	})
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `<!doctype html><body><form data-cui-spa action="/search" method="get">
+			<input name="q" value="red hat"><button>Find</button></form>`, widget.HydrationTag())
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"))
+	mustPoll(t, ctx, bootSettledExpr, "runtime never started")
+	mustEval(t, ctx, `document.querySelector('button').click()`)
+	mustPoll(t, ctx, `location.pathname === '/search' && document.body.textContent === 'Results for red hat'`, "host did not receive the native query")
+}
+
 func TestE2E_HydrationRPCNavigation(t *testing.T) {
 	ctx := behaviorBrowserCtx(t)
 	mux := http.NewServeMux()

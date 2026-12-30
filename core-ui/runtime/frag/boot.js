@@ -159,12 +159,12 @@
         return;
       }
       if (!_E('matches', form, '[data-cui-rpc],[data-kiln-tool]')) {
-        const target = _formAttr(form, sub, 'target') ?? document.querySelector('base[target]')?.getAttribute('target');
-        const method = (_formAttr(form, sub, 'method') || '').toLowerCase();
-        const enctype = (_formAttr(form, sub, 'enctype') || '').toLowerCase();
+        const a = _formAttrs(form, sub), target = a[6];
+        const method = (a[1] || '').toLowerCase();
+        const enctype = a[2].toLowerCase();
         if ((target && target.toLowerCase() !== '_self') || method === 'dialog' ||
-            sub?.type === 'image' || (method !== 'get' && enctype === 'text/plain')) return;
-        if (!_G._sameOrigin(new URL(_formAttr(form, sub, 'action') || location.href, document.baseURI))) return;
+            sub?.type === 'image' || (method === 'get' ? _G._nativeGET : enctype === 'text/plain')) return;
+        if (!_G._sameOrigin(new URL(a[0], document.baseURI))) return;
         if (enctype !== 'application/json' && !_E('hasAttribute', form, 'data-cui-spa')) return;
       }
       e.preventDefault();

@@ -93,6 +93,8 @@ The browser loads `hydration-root.js`. Signals and tab keyboard controls work in
 
 Use a single hydration root and a single runtime tag per document. The runtime still publishes `window.__gofastr`. Custom behaviors opt in with [`registry.RootScoped()`](runtime-contract.md) and must keep their listeners and DOM changes inside the root.
 
+With `widget.HydrationTag()`, the browser submits a `data-cui-spa` search form with `method="get"` directly to its action. No navigation listener is needed for that form.
+
 If a control specifies `data-cui-rpc-navigate`, connect your router to [`gofastr:requestnavigate`](runtime-contract.md) on `window`. Acknowledge the event with `preventDefault()` and route to `event.detail.href`. Without a listener, the runtime warns and leaves the current page in place.
 
 ## Delta navigation
