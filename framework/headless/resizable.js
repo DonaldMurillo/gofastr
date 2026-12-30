@@ -12,6 +12,7 @@
   NS.loadedModules[NAME] = true;
 
   const armed = new WeakSet();
+  const STORAGE_PREFIX = 'gofastr.resizable.';
 
   function within(root, sel) {
     const out = [];
@@ -36,6 +37,8 @@
     const maxCfg = Math.max(0, parseInt(root.dataset.huiResizableMax, 10) || 0);
     const step = Math.max(1, parseInt(root.dataset.huiResizableStep, 10) || 24);
     const initCfg = Math.max(0, parseInt(root.dataset.huiResizableInitial, 10) || 0);
+    const persistKey = root.dataset.huiResizablePersist;
+    const storeKey = persistKey ? STORAGE_PREFIX + encodeURIComponent(persistKey) : '';
 
     function measurePane() {
       const r = pane.getBoundingClientRect();
@@ -52,6 +55,10 @@
         return { lower, upper };
       }
       const stageSize = vertical ? stage.clientHeight : stage.clientWidth;
+      if (stageSize <= 0) {
+        const upper = maxCfg > 0 ? maxCfg : Math.max(minCfg, initCfg || 960);
+        return { lower: Math.min(minCfg, upper), upper };
+      }
       const avail = Math.max(1, Math.floor(stageSize - handleSize));
       if (split) {
         const half = Math.max(1, Math.floor(avail / 2));
@@ -84,14 +91,16 @@
       for (const btn of presets) btn.setAttribute('aria-pressed', String(btn === active));
     }
 
-    function apply(px, preset = null) {
+    function apply(px, preset = null, save = true) {
       selected = preset;
       if (!px || px <= 0) {
         pane.style.removeProperty('--hui-resizable-size');
+        if (save && storeKey) { try { localStorage.removeItem(storeKey); } catch {} }
       } else {
         const { lower, upper } = bounds();
         const clamped = Math.max(lower, Math.min(upper, Math.round(px)));
         pane.style.setProperty('--hui-resizable-size', clamped + 'px');
+        if (save && storeKey) { try { localStorage.setItem(storeKey, String(clamped)); } catch {} }
       }
       sync();
     }
@@ -188,14 +197,22 @@
           ro.disconnect();
           return;
         }
-        if (selected) apply(Number(selected.dataset.huiResizablePreset), selected);
+        if (selected) apply(Number(selected.dataset.huiResizablePreset), selected, false);
         else sync();
       });
       ro.observe(pane);
       ro.observe(pane.parentElement);
     }
 
-    if (initCfg > 0) apply(initCfg, presets.find(btn => Number(btn.dataset.huiResizablePreset) === initCfg));
+    let saved = 0;
+    if (storeKey) {
+      try {
+        const n = parseInt(localStorage.getItem(storeKey), 10);
+        if (n > 0) saved = n;
+      } catch {}
+    }
+    const start = saved || initCfg;
+    if (start > 0) apply(start, presets.find(btn => Number(btn.dataset.huiResizablePreset) === start), false);
     else sync();
   }
 

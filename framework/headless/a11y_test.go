@@ -2517,3 +2517,63 @@ func TestE2E_FullscreenDetachReleasesScrollLock(t *testing.T) {
 		t.Fatal("detaching open fullscreen panel leaked scroll lock")
 	}
 }
+
+func TestE2E_ComboboxAutoHighlightAndFetchOnFocus(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser test")
+	}
+	mustRefuse(t, "FetchOnFocus without Island", func() {
+		Combobox(ComboboxProps{ID: "bad", Name: "q", Label: "Search", FetchOnFocus: true, Options: []ComboboxOption{{Label: "One"}}}, nil)
+	})
+	box := Combobox(ComboboxProps{
+		ID: "cmd", Name: "q", Label: "Quick open", Inline: true,
+		AutoHighlight: true, FetchOnFocus: true, DebounceMS: 10,
+		Island: &Island{Endpoint: "/cmd/search", Signal: "cmd-res"}, NoScriptAction: "/search",
+	}, nil)
+	var hits atomic.Int32
+	_, ctx := openBehaviorMux(t, string(box), func(mux *http.ServeMux) {
+		mux.HandleFunc("/cmd/search", func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(ComboboxRows("cmd-listbox", []ComboboxOption{
+				{Label: "Section header", Disabled: true},
+				{Label: "Settings"},
+				{Label: "Billing"},
+			}, nil)))
+		})
+	}, ComboboxBehaviorName)
+	mustClick(t, ctx, `#cmd`)
+	mustPoll(t, ctx, `document.getElementById('cmd').getAttribute('aria-activedescendant') === 'cmd-listbox-opt-1' && document.getElementById('cmd-listbox-opt-1')?.classList.contains('is-active')`, "focus did not fetch and auto-highlight first enabled option")
+	if hits.Load() == 0 {
+		t.Fatal("FetchOnFocus never requested the island")
+	}
+	dispatchKey(t, ctx, `#cmd`, "Enter")
+	mustPoll(t, ctx, `document.getElementById('cmd').value === 'Settings'`, "Enter did not pick auto-highlighted option")
+}
+
+func TestE2E_TableRowClickDelegatesToPrimaryLink(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser test")
+	}
+	tbl := Table(TableProps{
+		Caption: "Projects", RowClick: true,
+		Columns: []Column{{Key: "name", Header: "Name", RowHeader: true}, {Key: "status", Header: "Status"}, {Key: "act", Header: "Actions"}},
+		Rows: []Row{{ID: "p1", Cells: map[string]render.HTML{
+			"name":   render.HTML(`<a id="row-link" href="/projects/1">Harbor</a>`),
+			"status": render.HTML(`<span id="row-cell">Active</span>`),
+			"act":    render.HTML(`<button id="row-btn" type="button">Edit</button>`),
+		}}},
+	}, nil)
+	ctx := openBehavior(t, string(tbl), BehaviorName, RowClickBehaviorName)
+	mustEval(t, ctx, `window.__clicks = []; document.getElementById('row-link').addEventListener('click', e => { e.preventDefault(); window.__clicks.push(e.currentTarget.getAttribute('href')); });`)
+	mustClick(t, ctx, `#row-btn`)
+	if n := evalInt(t, ctx, `window.__clicks.length`); n != 0 {
+		t.Fatalf("button click triggered row link %d times", n)
+	}
+	mustEval(t, ctx, `document.getElementById('row-cell').dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, metaKey: true}))`)
+	if n := evalInt(t, ctx, `window.__clicks.length`); n != 0 {
+		t.Fatalf("modified click triggered row link %d times", n)
+	}
+	mustClick(t, ctx, `#row-cell`)
+	mustPoll(t, ctx, `window.__clicks.length === 1 && window.__clicks[0] === '/projects/1'`, "row cell click did not delegate to row-header link")
+}

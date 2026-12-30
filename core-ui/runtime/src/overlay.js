@@ -6,13 +6,18 @@
 (function () {
   'use strict';
   const G = window.__gofastr = window.__gofastr || {};
-  const FALLBACK_FOCUS = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+  const EDITABLE = '[contenteditable]:not([contenteditable="false"])';
+  const FALLBACK_FOCUS = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"]),' + EDITABLE;
 
   function tabbables(root) {
     if (!root || !root.querySelectorAll) return [];
-    const sel = G._focusSel || FALLBACK_FOCUS;
+    const base = G._focusSel || FALLBACK_FOCUS;
+    const sel = base.includes('[contenteditable]') ? base : base + ',' + EDITABLE;
     const isStop = G._isTabStop || (() => true);
-    return Array.from(root.querySelectorAll(sel)).filter(isStop);
+    const rendered = G._rendered || (() => true);
+    return Array.from(root.querySelectorAll(sel)).filter(el =>
+      isStop(el) || (el.isContentEditable && el.getAttribute('tabindex') !== '-1' && rendered(el))
+    );
   }
 
   function focusFirst(root, last) {

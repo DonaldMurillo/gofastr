@@ -124,6 +124,9 @@ type DataTableConfig struct {
 	Responsive ResponsiveMode
 	// Flush drops the table's frame, for rows inside a card.
 	Flush bool
+	// RowClick lets primary clicks on non-interactive parts of a body row
+	// activate its row-header link (falling back to the first cell link).
+	RowClick bool
 	// FooterTools sit under the rows, before the pager.
 	FooterTools render.HTML
 	// Note is a line of small print under the rows.
@@ -303,6 +306,7 @@ func DataTableRows(cfg DataTableConfig, columns []Column, rows []Row) render.HTM
 		SortParam:  cfg.SortParam,
 		DirParam:   cfg.DirParam,
 		Island:     cfg.Island,
+		RowClick:   cfg.RowClick,
 		Empty:      dataTableEmpty(ctx, cfg, empty),
 		Footer:     dataTableFooter(ctx, cfg),
 		ID:         cfg.ID,

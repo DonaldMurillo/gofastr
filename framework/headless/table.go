@@ -65,6 +65,10 @@ type TableProps struct {
 
 	Island Island // set when the table is embedded in a region: sort anchors carry the RPC contract
 
+	// RowClick lets primary clicks on non-interactive parts of a body row
+	// activate its row-header link (falling back to the first cell link).
+	RowClick bool
+
 	Empty   render.HTML // the one body cell spanning every column when there are no rows
 	Summary string      // the caller's sentence about the result window, appended to the announcement
 	Footer  render.HTML // rendered after the scroll region, never inside the table
@@ -80,6 +84,9 @@ type TableProps struct {
 // table, the footer, and a status the behaviour announces through.
 func Table(p TableProps, s Classes) render.HTML {
 	ensureBehavior()
+	if p.RowClick {
+		ensureRowClickBehavior()
+	}
 	b, w := p.Parts.Box(s), p.Strings.readOnly()
 	validateTableProps(p)
 	hasContent := tableHasContent(p)
@@ -166,7 +173,7 @@ func tableScrollAttrs(hasContent bool, capID string) html.Attrs {
 }
 
 func tableRootAttrs(p TableProps, w *Strings) html.Attrs {
-	own := Mark(rootAttrs(p.ExtraAttrs, p.ID), "data-hui-table")
+	own := Flag(Mark(rootAttrs(p.ExtraAttrs, p.ID), "data-hui-table"), "data-hui-table-row-click", p.RowClick)
 	if !p.Island.zero() {
 		own["data-hui-table-signal"] = p.Island.Signal
 	}
@@ -442,7 +449,7 @@ func tableBodyCell(b Box, col Column, content render.HTML, hasContent bool) rend
 func registerSpec_table_1() {
 	registerBuiltin(Spec{
 		Name: "Table", Anatomy: []Part{PartRoot, PartScroll, PartTable, PartCaption, PartHead, PartRow, PartHeader, PartSort, PartBody, PartCell, PartEmpty, PartStatus, PartTableSelect, PartControl},
-		Hooks: []string{"data-hui-table", "data-hui-table-signal", "data-hui-table-sort", "data-hui-table-scroll", "data-hui-table-status", "data-hui-table-announcement", "data-hui-table-select-all"},
+		Hooks: []string{"data-hui-table", "data-hui-table-signal", "data-hui-table-sort", "data-hui-table-scroll", "data-hui-table-status", "data-hui-table-announcement", "data-hui-table-select-all", "data-hui-table-row-click"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Table(TableProps{
 				Caption: "Applications", Path: "/apps", SortBy: "name", SortDir: SortAsc, Parts: parts,
@@ -488,6 +495,13 @@ func registerSpec_table_1() {
 						Caption: "Deployments", Columns: []Column{{Key: "app", Header: "Application"}, {Key: "when", Header: "Deployed"}},
 						Rows:   []Row{{Cells: map[string]render.HTML{"app": render.Text("blog"), "when": render.Text("2 minutes ago")}}},
 						Footer: render.HTML(`<nav aria-label="Deployment pages">Page 1 of 2</nav>`),
+					}, s)),
+				specCase("clickable rows",
+					"RowClick delegates non-interactive body row clicks to the row's primary link while leaving keyboard and assistive technology semantics on the real anchor",
+					Table(TableProps{
+						Caption: "Projects", RowClick: true,
+						Columns: []Column{{Key: "name", Header: "Name", RowHeader: true}, {Key: "status", Header: "Status"}},
+						Rows:    []Row{{ID: "proj-1", Cells: map[string]render.HTML{"name": Button(ButtonProps{Label: "Harbor", Href: "/projects/1"}, k.For("Button")), "status": render.Text("Active")}}},
 					}, s)),
 				specCase("bare, nothing to click",
 					"a read-only table is still a table: the caption is its name, the roles and scope are all that assistive technology is given, the header-less actions column is hidden rather than announced empty, and the scroll region is focusable even though this table has nothing to click — overflow is the viewport's decision, not the caller's",

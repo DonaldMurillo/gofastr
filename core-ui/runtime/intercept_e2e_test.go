@@ -2174,3 +2174,75 @@ func TestSweepRestoresUnfilledRegion(t *testing.T) {
 		t.Errorf("aside original nodes did not come back (aside %q, was %q)", aside, before)
 	}
 }
+
+func TestInterceptTabTrapIncludesContentEditable(t *testing.T) {
+	chromedptest.Parallel(t)
+	server := startInterceptStackServer(t)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
+	chromedptest.MustDo(t, ctx,
+		chromedp.Navigate(server.srv.URL+"/list"),
+		chromedp.Click("#to-a"),
+		chromedp.WaitVisible("#rec-a"),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr?._overlay`),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const rec = document.getElementById('rec-a');
+			rec.insertAdjacentHTML('beforeend', '<input id="ce-before"><div id="ce-editor" contenteditable="true">body</div><div id="ce-readonly" contenteditable="false">locked</div><button id="ce-after" type="button">Done</button>');
+			document.getElementById('ce-before').focus();
+		})()`),
+	)
+	var ids []string
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`(() => {
+		const layer = document.getElementById('rec-a').closest('[data-cui-intercept-as]');
+		return window.__gofastr._overlay.tabbables(layer).map(el => el.id).filter(Boolean);
+	})()`, &ids))
+	if !idListHas(ids, "ce-editor") || idListHas(ids, "ce-readonly") {
+		t.Fatalf("overlay.tabbables = %v, want ce-editor included and ce-readonly excluded", ids)
+	}
+	var landed string
+	chromedptest.MustDo(t, ctx,
+		chromedp.KeyEvent(kb.Tab),
+		chromedptest.EvalInto(`document.activeElement?.id || ''`, &landed),
+	)
+	if landed != "ce-editor" {
+		t.Fatalf("Tab from #ce-before landed on %q, want ce-editor", landed)
+	}
+}
+
+func TestInterceptEscapeClosesOpenDisclosureBeforeDrawer(t *testing.T) {
+	chromedptest.Parallel(t)
+	server := startInterceptStackServer(t)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
+	chromedptest.MustDo(t, ctx,
+		chromedp.Navigate(server.srv.URL+"/list"),
+		chromedp.Click("#to-a"),
+		chromedp.WaitVisible("#rec-a"),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const rec = document.getElementById('rec-a');
+			rec.insertAdjacentHTML('beforeend',
+				'<details id="d-menu" data-hui-disclosure="" data-hui-disclosure-dismiss="" open><summary id="d-menu-s">Menu</summary><div><button id="d-menu-item" type="button">Copy</button></div></details>' +
+				'<details id="d-multi" data-hui-disclosure="" open><summary id="d-multi-s">Labels</summary><div><input id="d-multi-chk" type="checkbox"></div></details>');
+			window.__gofastr.loadedModules['headless-disclosure'] = true;
+			window.addEventListener('keydown', (e) => {
+				if (e.key !== 'Escape' || e.defaultPrevented) return;
+				const open = document.querySelectorAll('[data-hui-disclosure][open]');
+				let deepest = null;
+				for (const d of open) if (d.contains(document.activeElement) && (!deepest || deepest.contains(d))) deepest = d;
+				if (deepest) { e.preventDefault(); deepest.removeAttribute('open'); deepest.querySelector('summary')?.focus(); return; }
+				for (const d of open) if (d.hasAttribute('data-hui-disclosure-dismiss')) d.removeAttribute('open');
+			});
+			document.getElementById('d-multi-chk').focus();
+		})()`),
+		chromedp.KeyEvent(kb.Escape),
+	)
+	if !interceptWait(ctx, `!document.getElementById('d-multi').open && !!document.getElementById('rec-a')`) {
+		t.Fatalf("first Escape did not close focused disclosure while keeping drawer open: %+v", readStack(ctx))
+	}
+	chromedptest.MustDo(t, ctx, chromedp.KeyEvent(kb.Escape))
+	if !interceptWait(ctx, `!document.getElementById('d-menu').open && !!document.getElementById('rec-a')`) {
+		t.Fatalf("second Escape did not close open dismiss disclosure while keeping drawer open: %+v", readStack(ctx))
+	}
+	chromedptest.MustDo(t, ctx, chromedp.KeyEvent(kb.Escape))
+	if !interceptWait(ctx, `!document.getElementById('rec-a')`) {
+		t.Fatalf("third Escape did not close drawer after disclosures closed: %+v", readStack(ctx))
+	}
+}

@@ -37,6 +37,9 @@ type ResizableProps struct {
 	HandleContent render.HTML
 	Presets       []ResizablePreset
 	ShowSize      bool
+	// PersistKey stores the dragged size in localStorage under a namespaced
+	// key and restores it on load, clamped to the current bounds.
+	PersistKey string
 
 	ExtraAttrs html.Attrs
 	Parts      Parts
@@ -189,6 +192,10 @@ func Resizable(p ResizableProps, s Classes, children ...render.HTML) render.HTML
 	if p.Initial > 0 {
 		root["data-hui-resizable-initial"] = strconv.Itoa(p.Initial)
 	}
+	if p.PersistKey != "" {
+		checkStorageKey("Resizable", p.PersistKey)
+		root["data-hui-resizable-persist"] = p.PersistKey
+	}
 
 	var kids []render.HTML
 	if bar := resizableBar(b, p, w); bar != "" {
@@ -218,7 +225,7 @@ func registerSpec_resizable_1() {
 		Hooks: []string{
 			"data-hui-resizable", "data-hui-resizable-axis", "data-hui-resizable-split",
 			"data-hui-resizable-min", "data-hui-resizable-min-secondary", "data-hui-resizable-max",
-			"data-hui-resizable-initial", "data-hui-resizable-step", "data-hui-resizable-preset",
+			"data-hui-resizable-initial", "data-hui-resizable-step", "data-hui-resizable-persist", "data-hui-resizable-preset",
 			"data-hui-resizable-size", "data-hui-resizable-pane", "data-hui-resizable-secondary",
 			"data-hui-resizable-handle",
 		},
@@ -240,7 +247,7 @@ func registerSpec_resizable_1() {
 					Resizable(ResizableProps{Axis: "vertical", Min: 120, Initial: 220, ShowSize: true}, s, render.HTML("<p>Vertical resizable body.</p>"))),
 				specCase("split view with custom handle",
 					"passing Secondary renders two panes separated by the draggable handle while HandleContent replaces the default grip markup",
-					Resizable(ResizableProps{Min: 160, MinSecondary: 160, Secondary: render.HTML("<p>Inspector pane.</p>"), HandleContent: render.Text("⋮")}, s, render.HTML("<p>Editor pane.</p>"))),
+					Resizable(ResizableProps{Min: 160, MinSecondary: 160, PersistKey: "split.inspector", Secondary: render.HTML("<p>Inspector pane.</p>"), HandleContent: render.Text("⋮")}, s, render.HTML("<p>Editor pane.</p>"))),
 			}
 		},
 	})

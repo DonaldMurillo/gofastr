@@ -62,6 +62,20 @@
   }
 
   const showing = lb => lb && (!lb.hidden || partOf(lb, EMPTY)?.hidden === false);
+  function autoHi(input, lb) {
+    if (!lb.hidden && input.hasAttribute('data-hui-combobox-auto-highlight') && !lb.querySelector('.is-active')) {
+      const first = options(lb)[0];
+      if (first) highlight(lb, first);
+    }
+  }
+  function openFocus(input, lb, load) {
+    if (lb.querySelector('[role="option"]') || (input.hasAttribute('data-hui-combobox-inline') && lb.firstChild)) {
+      setPanel(input, lb, 1);
+      autoHi(input, lb);
+    } else if (load && input.hasAttribute('data-hui-combobox-fetch-on-focus')) {
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
   function syncPanel(input, lb, all) {
     if (all) {
       let first, q = input.value.toLowerCase().trim();
@@ -75,6 +89,7 @@
       return announce(lb);
     }
     setPanel(input, lb, lb.querySelector('[role="option"]:not([hidden])') ? 1 : input.value.trim() ? 2 : 0);
+    autoHi(input, lb);
   }
 
   // sameOriginDest for the pre-boot pick path: a javascript: or data:
@@ -219,7 +234,7 @@
     const lb = lbOf(input);
     if (!lb) return;
     if (lb.hasAttribute('data-hui-combobox-static')) syncPanel(input, lb);
-    else if (lb.querySelector('[role="option"]') || (input.hasAttribute('data-hui-combobox-inline') && lb.firstChild)) setPanel(input, lb, 1);
+    else openFocus(input, lb, 1);
   });
 
   // A picker's input leaving focus keeps the value it shows: typed
@@ -287,7 +302,10 @@
           if (!input || dismissed.has(input)) continue;
           input.setAttribute('aria-activedescendant', '');
           announce(list);
-          if (!list.hasAttribute('data-search') && doc.activeElement === input) syncPanel(input, list);
+          if (!list.hasAttribute('data-search') && doc.activeElement === input) {
+            list.scrollTop = 0;
+            syncPanel(input, list);
+          }
         }
       });
     });
@@ -302,17 +320,16 @@
   function scan(root) {
     const list = root.matches?.(LIST) ? [root] : root.querySelectorAll(LIST);
     for (const lb of list) {
-      const input = inputOf(lb);
+      const input = inputOf(lb), first = !watched.has(lb);
+      watched.add(lb);
       if (lb.hasAttribute('data-hui-combobox-static')) {
-        const first = !watched.has(lb);
-        watched.add(lb);
         if (input && !dismissed.has(input) && doc.activeElement === input) syncPanel(input, lb, first && input.value.trim());
         announce(lb);
         continue;
       }
       watchIsland(lb);
       if (options(lb).length) announce(lb);
-      if (input && !dismissed.has(input) && doc.activeElement === input && (lb.querySelector('[role="option"]') || (input.hasAttribute('data-hui-combobox-inline') && lb.firstChild))) setPanel(input, lb, 1);
+      if (input && !dismissed.has(input) && doc.activeElement === input) openFocus(input, lb, first);
     }
   }
 

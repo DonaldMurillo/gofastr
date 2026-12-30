@@ -84,6 +84,14 @@ type ComboboxProps struct {
 	// Inline lays the listbox out in flow, and Escape goes on to the surface around it.
 	Inline bool
 
+	// AutoHighlight makes the first enabled option active whenever the listbox
+	// opens or receives island results, so Enter activates the top match.
+	AutoHighlight bool
+
+	// FetchOnFocus dispatches input when the input gains focus with an empty
+	// listbox, asking the island endpoint for initial suggestions. Requires Island.
+	FetchOnFocus bool
+
 	// EmptyText is the non-clickable message shown when filtering or searching
 	// yields no matches. Empty falls back to Strings.ComboboxNoResults ("No matches").
 	EmptyText string
@@ -115,6 +123,9 @@ func checkComboboxSources(p ComboboxProps) {
 		}
 		requireNonEmpty("Combobox Pick", "Name", p.Pick.Name, "the hidden input submits the picked value under it")
 	}
+	if p.Island == nil && p.FetchOnFocus {
+		panic("headless: Combobox FetchOnFocus requires Island — a static combobox already has its options")
+	}
 	if p.Island == nil && len(p.Options) == 0 {
 		panic("headless: Combobox requires Island or Options — a combobox whose results come from nowhere is a text field")
 	}
@@ -127,12 +138,14 @@ func checkComboboxSources(p ComboboxProps) {
 }
 
 func comboboxInputAttrs(p ComboboxProps, listboxID string) html.Attrs {
-	attrs := Flag(Mark(kv(
+	attrs := Flag(Flag(Flag(Mark(kv(
 		"type", "text", "id", p.ID, "name", p.Name, "role", "combobox",
 		"aria-autocomplete", "list", "aria-controls", listboxID, "aria-expanded", "false",
 		"autocomplete", "off", "spellcheck", "false",
 		"placeholder", scrubControlBytes(p.Placeholder),
-	), "data-hui-combobox-input"), "data-hui-combobox-inline", p.Inline)
+	), "data-hui-combobox-input"), "data-hui-combobox-inline", p.Inline),
+		"data-hui-combobox-auto-highlight", p.AutoHighlight),
+		"data-hui-combobox-fetch-on-focus", p.FetchOnFocus)
 	applyComboboxControl(attrs, p.ID, p.Control)
 	if p.Pick != nil {
 		attrs["form"] = p.ID + "-search"
@@ -299,7 +312,8 @@ func registerSpec_combobox_1() {
 			"data-hui-combobox-loader", "data-hui-combobox-empty", "data-hui-combobox-status",
 			"data-hui-combobox-count", "data-hui-combobox-no-results",
 			"data-hui-combobox-loading", "data-hui-combobox-pick",
-			"data-hui-combobox-value", "data-hui-combobox-inline"},
+			"data-hui-combobox-value", "data-hui-combobox-inline",
+			"data-hui-combobox-auto-highlight", "data-hui-combobox-fetch-on-focus"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Combobox(ComboboxProps{ID: "q", Name: "q", Label: "Search", Options: []ComboboxOption{{Label: "Docs"}, {Label: "Examples"}}, Parts: parts}, s)
 		},
@@ -314,6 +328,8 @@ func registerSpec_combobox_1() {
 					Combobox(ComboboxProps{ID: "f-customer", Name: "q", Label: "Customer", Island: &Island{Endpoint: "/api/invoices/_options/customer_id", Signal: "pick-customer"}, Pick: &ComboboxPick{Name: "customer_id", Value: "c1", Label: "Ada"}, Options: []ComboboxOption{{Value: "c1", Label: "Ada"}}}, s)),
 				specCase("an inline combobox", "the listbox is the surface's own content, a command palette's result list, so Escape goes on to close the dialog instead of stopping at the list",
 					Combobox(ComboboxProps{ID: "cmd", Name: "q", Label: "Commands", Inline: true, Options: []ComboboxOption{{Label: "New invoice"}}}, s)),
+				specCase("an auto-highlighted island combobox", "FetchOnFocus asks the island for initial suggestions on focus and AutoHighlight makes the first enabled option active on each result set",
+					Combobox(ComboboxProps{ID: "quick", Name: "q", Label: "Quick open", Inline: true, AutoHighlight: true, FetchOnFocus: true, Island: &Island{Endpoint: "/island/quick", Signal: "quick"}, NoScriptAction: "/search"}, s)),
 			}
 		},
 	})
