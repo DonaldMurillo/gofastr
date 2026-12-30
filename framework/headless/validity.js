@@ -8,23 +8,29 @@
   NS.loadedModules[NAME] = true;
   try { document.documentElement.matches(':user-invalid'); } catch (_) { return; }
 
-  const said = (n) => !!n && n.matches('[data-hui-field-error]') && n.textContent.trim() !== '';
-  const told = (el) => {
-    if (el.matches('[data-hui-otp][data-invalid] [data-hui-otp-cell]')) return true;
-    if ((el.getAttribute('aria-describedby') || '').split(/\s+/).some((id) => said(id && document.getElementById(id)))) return true;
+  const boundary = NS.root || document;
+  const inside = (el) => !!el && boundary.contains(el);
+  const field = (el) => {
     const f = el.closest('[data-hui-field]');
+    return inside(f) ? f : null;
+  };
+  const said = (n) => inside(n) && n.matches('[data-hui-field-error]') && n.textContent.trim() !== '';
+  const told = (el) => {
+    if (el.matches('[data-hui-otp-cell]') && inside(el.closest('[data-hui-otp][data-invalid]'))) return true;
+    if ((el.getAttribute('aria-describedby') || '').split(/\s+/).some((id) => said(id && document.getElementById(id)))) return true;
+    const f = field(el);
     if (f) return [...f.querySelectorAll('[data-hui-field-error]')].some(said);
     const c = el.closest('[data-hui-choice]');
-    return said(c && c.nextElementSibling);
+    return inside(c) && said(c.nextElementSibling);
   };
 
-  const group = (el) => el.type !== 'radio' || !el.name ? [el]
-    : [...(el.form ? Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get.call(el.form) : document.querySelectorAll('input[type="radio"]'))].filter((r) => r.type === 'radio' && r.name === el.name);
-
   const getElements = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get;
-  const formEls = (f) => [...getElements.call(f)];
+  const formEls = (f) => [...getElements.call(f)].filter(inside);
+  const group = (el) => el.type !== 'radio' || !el.name ? [el]
+    : (el.form ? formEls(el.form) : [...boundary.querySelectorAll('input[type="radio"]')])
+      .filter((r) => r.type === 'radio' && r.name === el.name && r.form === el.form);
   const fieldLabel = (el) => {
-    const lbl = (el.labels && el.labels[0]) || (el.closest('[data-hui-field]') && el.closest('[data-hui-field]').querySelector('label, legend'));
+    const lbl = (el.labels && [...el.labels].find(inside)) || field(el)?.querySelector('label, legend');
     if (lbl && lbl.textContent.trim()) return lbl.textContent.trim().replace(/\s*\*$/, '');
     return el.getAttribute('aria-label') || el.name || '';
   };
@@ -37,12 +43,16 @@
       if (f && !f.hasAttribute('novalidate')) Element.prototype.setAttribute.call(f, 'novalidate', '');
     }
   };
-  armLiveForms(document);
-  NS._moduleScanners = NS._moduleScanners || {};
-  NS._moduleScanners[NAME] = armLiveForms;
+  // An external control may belong to a scoped form. Leave native validation
+  // active so the browser still checks those controls before submission.
+  if (!NS.root) {
+    armLiveForms(document);
+    NS._moduleScanners = NS._moduleScanners || {};
+    NS._moduleScanners[NAME] = armLiveForms;
+  }
 
   function syncSummary(form, fromSubmit) {
-    if (!form) return false;
+    if (!inside(form)) return false;
     const summary = Element.prototype.querySelector.call(form, '[data-hui-validation-live]');
     if (!summary) return false;
     const list = summary.querySelector('ul');
@@ -54,7 +64,7 @@
     const seenRadio = new Set();
     let clientCount = 0;
     for (const el of formEls(form)) {
-      if (!el || !el.willValidate || !el.matches('input,select,textarea')) continue;
+      if (!el.willValidate || !el.matches('input,select,textarea')) continue;
       if (el.type === 'radio' && el.name) {
         if (seenRadio.has(el.name)) continue;
         seenRadio.add(el.name);
@@ -88,9 +98,9 @@
 
   // mirror copies the browser's verdict, and only once it has one.
   function mirror(el) {
-    if (!el || !el.willValidate || !el.matches('input,select,textarea')) return;
+    if (!inside(el) || !el.willValidate || !el.matches('input,select,textarea')) return;
     // Only a control in a Field or a Choice, the markup that loaded this.
-    if (!el.closest('[data-hui-field],[data-hui-choice]')) return;
+    if (!inside(el.closest('[data-hui-field],[data-hui-choice]'))) return;
     const all = group(el);
     const bad = all.some((r) => r.matches(':user-invalid'));
     if (!bad && (!all.some((r) => r.matches(':user-valid')) || all.some(told))) {
@@ -101,19 +111,23 @@
     syncSummary(el.form, false);
   }
 
-  for (const type of ['change', 'input']) document.addEventListener(type, (e) => mirror(e.target), true);
+  for (const type of ['change', 'input']) boundary.addEventListener(type, (e) => mirror(e.target), true);
   // focusout fires before the browser flips :user-invalid on the control
   // losing focus, so read on the next turn as well.
-  document.addEventListener('focusout', (e) => { const el = e.target; mirror(el); setTimeout(() => mirror(el), 0); }, true);
+  boundary.addEventListener('focusout', (e) => { const el = e.target; mirror(el); setTimeout(() => mirror(el), 0); }, true);
   // A blocked submit marks every refused control at once; the browser
   // sets their user validity in the same task, so the read waits a turn.
-  document.addEventListener('invalid', (e) => { const el = e.target; setTimeout(() => mirror(el), 0); }, true);
+  boundary.addEventListener('invalid', (e) => {
+    const el = e.target;
+    if (NS.root) syncSummary(el.form, true);
+    setTimeout(() => mirror(el), 0);
+  }, true);
   // Capture-phase submit on forms carrying a Live ValidationSummary:
   // block submission when native client constraints fail and populate
   // all errors into the summary with zero server round-trip.
-  document.addEventListener('submit', (e) => {
+  boundary.addEventListener('submit', (e) => {
     const form = e.target;
-    if (!form || form.tagName !== 'FORM') return;
+    if (NS.root || !form || form.tagName !== 'FORM') return;
     if (!Element.prototype.querySelector.call(form, '[data-hui-validation-live]')) return;
     if (syncSummary(form, true)) {
       e.preventDefault();
