@@ -957,6 +957,39 @@ func TestDuplicateCodeRules(t *testing.T) {
 	waivedA := strings.Replace(srcA, "func scoreOrders", "//gofastr:allow(GOFASTR2202) independent domain formulas\nfunc scoreOrders", 1)
 	waivedB := strings.Replace(srcB, "func scoreInvoices", "//gofastr:allow(GOFASTR2202) independent domain formulas\nfunc scoreInvoices", 1)
 	assertNot(t, qualityFixture(t, "", map[string]string{"a.go": waivedA, "b.go": waivedB}, "duplication"), contracts.RuleDuplicateCode, "inline waiver")
+
+	assertDefaultDuplicationBoundary80(t)
+}
+
+func dupBoundarySource(fnName string, adds, incs int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "package main\n\nfunc %s(x int) int {\n", fnName)
+	for range adds {
+		b.WriteString("\tx = x + 1\n")
+	}
+	for range incs {
+		b.WriteString("\tx++\n")
+	}
+	b.WriteString("\treturn x\n}\n")
+	return b.String()
+}
+
+func assertDefaultDuplicationBoundary80(t *testing.T) {
+	t.Helper()
+	// 11 base nodes (FuncType+BlockStmt+ReturnStmt) + 12*5 + 4*2 = 79; 11 + 13*5 + 2*2 = 80.
+	files79 := map[string]string{"a.go": dupBoundarySource("fnA", 12, 4), "b.go": dupBoundarySource("fnB", 12, 4)}
+	files80 := map[string]string{"a.go": dupBoundarySource("fnA", 13, 2), "b.go": dupBoundarySource("fnB", 13, 2)}
+	// Confirm files79 is exactly 79 nodes (flagged at tokens: 79, clean at default 80).
+	d79 := assertCount(t, qualityFixture(t, "contracts:\n  duplication:\n    tokens: 79\n", files79, "duplication"), contracts.RuleDuplicateCode, 2)
+	if d79[0].Evidence["tokens"] != "79" {
+		t.Fatalf("expected 79-node fixture, got tokens=%q", d79[0].Evidence["tokens"])
+	}
+	assertNot(t, qualityFixture(t, "", files79, "duplication"), contracts.RuleDuplicateCode, "79 nodes below default 80")
+	// Confirm files80 is exactly 80 nodes and flagged at default threshold 80.
+	d80 := assertCount(t, qualityFixture(t, "", files80, "duplication"), contracts.RuleDuplicateCode, 2)
+	if d80[0].Evidence["tokens"] != "80" {
+		t.Fatalf("expected 80-node fixture at default threshold, got tokens=%q", d80[0].Evidence["tokens"])
+	}
 }
 
 func runExternalFixture(t *testing.T, allow bool, settingsYML string, files map[string]string, analyzer string) *contracts.Report {

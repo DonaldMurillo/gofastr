@@ -1159,7 +1159,6 @@
 33 internal/testapps/ecommerce/app/order_prices_security_test.go TestOrderPricesComeFromProducts
 34 internal/testapps/ecommerce/app/orderitem_relwrite_security_test.go TestOrderItemRelOwnTargetOnly
 51 internal/testapps/ecommerce/app/orders_total_security_test.go TestOrdersTotalServerDerived
-17 internal/testapps/ecommerce/app/view_stubs.go fillViewStubs
 18 internal/testapps/ecommerce/appspec_gate_test.go TestCommittedAppMatchesGeneratorOutput
 19 internal/testapps/ecommerce/flagship_test.go TestOrdersOwnerScoped
 20 internal/testapps/ecommerce/flagship_test.go assertOpenAPIEntityRouteParity
