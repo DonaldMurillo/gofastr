@@ -1020,14 +1020,17 @@ func TestExternalQualityAnalyzers(t *testing.T) {
 	}
 	assertOne(t, cognitRep.Diagnostics, contracts.RuleCognitiveComplexity, "(*S).Work", "complexity 19", "max 10")
 
-	// dupl -plumbing and default clone-block formats + -files stdin list.
+	// Real `dupl -plumbing` (`file:start-end: duplicate of file2:start2-end2`) and colon-free variant.
 	plumbingCmd := `contracts:
   duplication:
     tokens: 50
-    command: ["/bin/sh", "-c", "printf 'a.go:4-18 duplicate of b.go:10-24\\n'"]
+    command: ["/bin/sh", "-c", "printf 'a.go:4-18: duplicate of b.go:10-24\\nb.go:10-24 duplicate of a.go:4-18\\n'"]
 `
 	pRep := runExternalFixture(t, true, plumbingCmd, map[string]string{"a.go": "package main\nfunc a() {}\n", "b.go": "package main\nfunc b() {}\n"}, "duplication")
-	assertOne(t, pRep.Diagnostics, contracts.RuleDuplicateCode, "lines 4-18", "b.go:10-24")
+	assertCount(t, pRep.Diagnostics, contracts.RuleDuplicateCode, 2)
+	if len(pRep.Diagnostics) == 2 && (!strings.Contains(pRep.Diagnostics[0].Message, "lines 4-18") || pRep.Diagnostics[0].Evidence["matches"] != "b.go:10-24") {
+		t.Fatalf("unexpected real dupl -plumbing diagnostic: %+v", pRep.Diagnostics[0])
+	}
 
 	blockCmd := `contracts:
   duplication:

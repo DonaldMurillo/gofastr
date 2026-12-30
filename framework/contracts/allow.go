@@ -230,28 +230,32 @@ func (e AllowEntry) relaxationSummary() string {
 }
 
 // AllowFor reports whether any entry in Config.Allow suppresses diagnostic d
-// for rule, returning the entry's reason when matched.
+// for rule, returning the entry's reason when matched. When Config.Path lives
+// in an ancestor directory of p.Root, diagnostic and peer paths are rebased
+// relative to filepath.Dir(Config.Path) so entries work consistently from both
+// the config root and any subdirectory.
 func (c *Config) AllowFor(p *Pass, d Diagnostic, rule Rule) (string, bool) {
 	if c == nil || len(c.Allow) == 0 {
 		return "", false
 	}
+	prefix := allowPathPrefix(c.Path, p)
 	for _, entry := range c.Allow {
-		if entry.matches(p, d, rule) {
+		if entry.matches(p, d, rule, prefix) {
 			return entry.Reason, true
 		}
 	}
 	return "", false
 }
 
-func (e AllowEntry) matches(p *Pass, d Diagnostic, rule Rule) bool {
+func (e AllowEntry) matches(p *Pass, d Diagnostic, rule Rule, prefix string) bool {
 	if !allowRuleMatches(e.Rule, rule) || !e.hasSelector() {
 		return false
 	}
-	file := filepath.ToSlash(d.File)
+	file := rebaseDiagPath(prefix, d.File)
 	if e.File != "" && (file == "" || !matchGlob(e.File, file)) {
 		return false
 	}
-	if len(e.Files) > 0 && !allowFilesMatch(e.Files, d) {
+	if len(e.Files) > 0 && !allowFilesMatch(e.Files, d, prefix) {
 		return false
 	}
 	if e.Function != "" && !MatchFuncName(e.Function, DiagnosticFuncName(p, d)) {
@@ -264,6 +268,36 @@ func (e AllowEntry) matches(p *Pass, d Diagnostic, rule Rule) bool {
 		return false
 	}
 	return true
+}
+
+func allowPathPrefix(configPath string, p *Pass) string {
+	if configPath == "" || p == nil || p.Root == "" {
+		return ""
+	}
+	cfgDir, err1 := filepath.Abs(filepath.Dir(configPath))
+	passRoot, err2 := filepath.Abs(p.Root)
+	if err1 != nil || err2 != nil {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(cfgDir); err == nil {
+		cfgDir = resolved
+	}
+	if resolved, err := filepath.EvalSymlinks(passRoot); err == nil {
+		passRoot = resolved
+	}
+	rel, err := filepath.Rel(cfgDir, passRoot)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return ""
+	}
+	return filepath.ToSlash(rel)
+}
+
+func rebaseDiagPath(prefix, rel string) string {
+	rel = strings.TrimPrefix(filepath.ToSlash(rel), "./")
+	if rel == "" || prefix == "" {
+		return rel
+	}
+	return prefix + "/" + rel
 }
 
 func allowRuleMatches(entryRule string, rule Rule) bool {
@@ -307,13 +341,13 @@ func DiagnosticPeerSites(d Diagnostic) []PeerSite {
 	return out
 }
 
-func allowFilesMatch(patterns []string, d Diagnostic) bool {
-	file := filepath.ToSlash(d.File)
+func allowFilesMatch(patterns []string, d Diagnostic, prefix string) bool {
+	file := rebaseDiagPath(prefix, d.File)
 	if file == "" || !matchAnyGlob(patterns, file) {
 		return false
 	}
 	for _, peer := range DiagnosticPeerSites(d) {
-		if !matchAnyGlob(patterns, peer.File) {
+		if !matchAnyGlob(patterns, rebaseDiagPath(prefix, peer.File)) {
 			return false
 		}
 	}

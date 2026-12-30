@@ -7,14 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/cliplugin"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 	"github.com/DonaldMurillo/gofastr/internal/cappedbuf"
@@ -127,7 +126,7 @@ func execExternalCommand(dir string, argv []string, stdin io.Reader) (*cappedbuf
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = dir
-	cmd.Env = externalAnalyzerEnv()
+	cmd.Env = cliplugin.BuildExecEnv(cliplugin.EnvOptions{})
 	cmd.WaitDelay = externalAnalyzerWaitDelay
 	cmd.Stdin = stdin
 	stdout := &cappedbuf.Buffer{Limit: maxExternalStdout}
@@ -334,12 +333,14 @@ func parseCognitLine(root string, allowed map[string]bool, ruleID string, thresh
 }
 
 // parseDuplPlumbingLine parses `dupl -plumbing` lines:
-// `<file>:<start>-<end> duplicate of <file2>:<start2>-<end2>`.
+// `<file>:<start>-<end>: duplicate of <file2>:<start2>-<end2>` (and the
+// colon-free variant `<file>:<start>-<end> duplicate of <file2>:<start2>-<end2>`).
 func parseDuplPlumbingLine(root string, allowed map[string]bool, ruleID, line string) (contracts.Diagnostic, bool) {
 	left, right, ok := strings.Cut(line, " duplicate of ")
 	if !ok {
 		return contracts.Diagnostic{}, false
 	}
+	left = strings.TrimSuffix(strings.TrimSpace(left), ":")
 	rel, start, end, ok := parseFileLineRange(root, allowed, left, "-")
 	if !ok {
 		return contracts.Diagnostic{}, false
@@ -513,44 +514,4 @@ func relativizeExternalPath(root, s string) (string, bool) {
 
 func hasWindowsDrivePrefix(s string) bool {
 	return len(s) >= 2 && s[1] == ':' && ((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z'))
-}
-
-var externalEnvAllowlist = map[string]bool{
-	"PATH": true, "HOME": true, "TMPDIR": true, "TMP": true, "TEMP": true,
-	"USER": true, "LOGNAME": true, "SHELL": true, "LANG": true, "LC_ALL": true,
-	"LC_CTYPE": true, "TERM": true, "XDG_CACHE_HOME": true, "XDG_CONFIG_HOME": true,
-	"GOROOT": true, "GOPATH": true, "GOBIN": true, "GOCACHE": true,
-	"GOMODCACHE": true, "GOTMPDIR": true, "GOFLAGS": true, "GOPROXY": true,
-	"GOPRIVATE": true, "GONOPROXY": true, "GONOSUMDB": true, "GOSUMDB": true,
-	"GONOSUMCHECK": true, "GOOS": true, "GOARCH": true, "GOARM": true,
-	"GOAMD64": true, "GOEXPERIMENT": true, "GOTOOLCHAIN": true, "GOWORK": true,
-	"GOENV": true, "GODEBUG": true, "CGO_ENABLED": true, "CC": true, "CXX": true,
-}
-
-var externalEnvAllowlistWindows = map[string]bool{
-	"SYSTEMROOT": true, "SYSTEMDRIVE": true, "WINDIR": true, "PATHEXT": true,
-	"COMSPEC": true, "USERPROFILE": true, "APPDATA": true, "LOCALAPPDATA": true,
-	"PROCESSOR_ARCHITECTURE": true, "NUMBER_OF_PROCESSORS": true,
-}
-
-func externalAnalyzerEnv() []string {
-	out := []string{}
-	for _, entry := range os.Environ() {
-		key, _, ok := strings.Cut(entry, "=")
-		if !ok {
-			continue
-		}
-		if externalEnvAllowed(key) {
-			out = append(out, entry)
-		}
-	}
-	return out
-}
-
-func externalEnvAllowed(key string) bool {
-	if runtime.GOOS == "windows" {
-		upper := strings.ToUpper(key)
-		return externalEnvAllowlist[upper] || externalEnvAllowlistWindows[upper]
-	}
-	return externalEnvAllowlist[key]
 }

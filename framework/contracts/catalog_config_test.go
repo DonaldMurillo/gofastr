@@ -3232,6 +3232,14 @@ contracts:
 	if _, ok := cfg.AllowFor(pass, Diagnostic{RuleID: RuleHTMLConcat, File: "pkg/a/a.go", Line: 6, Message: "has legacy snippet here"}, mustRule(t, RuleHTMLConcat)); !ok {
 		t.Fatal("AllowFor match substring did not match")
 	}
+	// When gofastr.settings.yml sits in a parent directory of pass.Root, AllowFor rebases d.File and peers relative to the settings directory.
+	subPass := mustPass(t, filepath.Join(dir, "pkg"), cfg)
+	if _, ok := cfg.AllowFor(subPass, Diagnostic{RuleID: RuleCognitiveComplexity, File: "a/a.go", Line: 5}, mustRule(t, RuleCognitiveComplexity)); !ok {
+		t.Fatal("AllowFor ancestor-config single-file entry did not match subdir pass")
+	}
+	if _, ok := cfg.AllowFor(subPass, Diagnostic{RuleID: RuleDuplicateCode, File: "a/a.go", Line: 6, Evidence: map[string]string{"matches": "b/b.go:3-5"}}, dupRule); !ok {
+		t.Fatal("AllowFor ancestor-config multi-file entry did not match subdir pass")
+	}
 }
 
 func assertConfigAllowValidation(t *testing.T) {

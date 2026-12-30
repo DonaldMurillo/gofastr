@@ -508,6 +508,33 @@ func complexFn(xs []int, flag bool) int {
 		t.Fatalf("post-suppress GOFASTR2202 should pass: code=%d\n%s", code, out)
 	}
 	assertSuppressWriterGuards(t)
+	assertAncestorConfigSuppressRoundTrip(t, src)
+}
+
+func assertAncestorConfigSuppressRoundTrip(t *testing.T, src string) {
+	t.Helper()
+	parent := t.TempDir()
+	sub := filepath.Join(parent, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	clitest.WriteTestFile(t, filepath.Join(parent, "go.mod"), "module example.com/ancestor\n\ngo 1.27\n")
+	clitest.WriteTestFile(t, filepath.Join(parent, "gofastr.settings.yml"), "version: 1\ncontracts:\n  complexity:\n    max: 15\n")
+	clitest.WriteTestFile(t, filepath.Join(sub, "a.go"), src)
+	clitest.WriteTestFile(t, filepath.Join(sub, "b.go"), strings.Replace(src, "complexFn", "complexCopy", 1))
+
+	if out, code := captureVerify(t, []string{"quality", "--no-vet", "--root", sub}); code != 1 {
+		t.Fatalf("pre-suppress ancestor sub run: code=%d, want 1\n%s", code, out)
+	}
+	if out, code := captureVerify(t, []string{"quality", "--no-vet", "--suppress", "--reason", "ancestor subdir waiver", "--root", sub}); code != 0 || !strings.Contains(out, "recorded 3 suppression") {
+		t.Fatalf("--suppress from sub into ancestor settings: code=%d\n%s", code, out)
+	}
+	if out, code := captureVerify(t, []string{"quality", "--no-vet", "--root", sub}); code != 0 {
+		t.Fatalf("post-suppress sub run must pass: code=%d\n%s", code, out)
+	}
+	if out, code := captureVerify(t, []string{"quality", "--no-vet", "--root", parent}); code != 0 {
+		t.Fatalf("post-suppress parent run must pass: code=%d\n%s", code, out)
+	}
 }
 
 func assertSuppressWriterGuards(t *testing.T) {

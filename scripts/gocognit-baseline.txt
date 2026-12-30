@@ -258,7 +258,6 @@
 16 cmd/gofastr/internal/appgen/pack.go packFindEntityCall
 25 cmd/gofastr/internal/appgen/project_app.go projectShell
 30 cmd/gofastr/internal/appgen/unmount.go BuildUnmountCopy
-17 cmd/gofastr/internal/appgen/view_stubs_impl.go fillViewStubs
 18 cmd/gofastr/internal/appspec/casing.go ToSnakeCase
 17 cmd/gofastr/internal/appspec/lint_pii.go LintUnscopedPII
 18 cmd/gofastr/internal/appspec/screenroute.go screenRouteOnFrameworkRoute
