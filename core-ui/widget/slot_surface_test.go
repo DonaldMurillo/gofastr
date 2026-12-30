@@ -795,7 +795,12 @@ func TestServeRuntimeModuleServesRegisteredBehavior(t *testing.T) {
 	if !ok {
 		t.Fatal("runtime.Module missing serve-probe")
 	}
-	srv := mountAndServe(t, true)
+	mux := http.NewServeMux()
+	mux.Handle("GET /__gofastr/", widget.RuntimeHandler())
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	httpGetOK(t, srv.URL+"/__gofastr/runtime.js")
+	httpGetOK(t, srv.URL+"/__gofastr/widgets?page=/legacy")
 	resp, body := httpGetOK(t, srv.URL+"/__gofastr/runtime/serve-probe.js?v="+runtime.ModuleHash("serve-probe"))
 	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/javascript") || resp.Header.Get("Cache-Control") != "public, max-age=31536000, immutable" || body != served {
 		t.Fatalf("unexpected module response: ct=%q cc=%q len=%d", resp.Header.Get("Content-Type"), resp.Header.Get("Cache-Control"), len(body))
