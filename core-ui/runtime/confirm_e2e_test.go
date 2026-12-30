@@ -145,6 +145,75 @@ func TestConfirmDialogEscapeDeclines(t *testing.T) {
 	}
 }
 
+func TestConfirmDialogKeyboardNavigation(t *testing.T) {
+	chromedptest.Parallel(t)
+	var hits atomic.Int32
+	base := newRuntimeSite(t,
+		pageRoute("/", `<button id="b" data-cui-rpc="/act" data-cui-rpc-method="POST" data-cui-confirm="Discard edits?" data-cui-confirm-accept="Discard" data-cui-confirm-cancel="Keep editing" data-cui-confirm-tone="danger">Close</button>`+confirmTemplate),
+		route("/act", func(w http.ResponseWriter, r *http.Request) { hits.Add(1); okJSON(w, r) }),
+	)
+	tab, opened := openConfirmDialog(t, base)
+	if opened["focused"] != true {
+		t.Fatalf("expected cancel focused on open: %v", opened)
+	}
+	activePart := func() string {
+		return tab.evalStr(`document.activeElement?.getAttribute?.('data-cui-confirm-part') || ''`)
+	}
+	tab.eval(`window.__tabPrevented = 0; document.addEventListener('keydown', (e) => { if (e.key === 'Tab' && e.defaultPrevented) window.__tabPrevented++; });`)
+	// Tab must explicitly preventDefault and move focus so WebKit/WKWebView
+	// (which skips <button> on native Tab by default) can reach Discard.
+	tab.do(chromedp.KeyEvent(kb.Tab))
+	if got := activePart(); got != "accept-danger" {
+		t.Fatalf("after Tab: active part = %q, want accept-danger", got)
+	}
+	if n := tab.evalInt(`window.__tabPrevented`); n != 1 {
+		t.Fatalf("Tab was not defaultPrevented (count=%d)", n)
+	}
+	// Tab wraps back to cancel instead of escaping the modal dialog.
+	tab.do(chromedp.KeyEvent(kb.Tab))
+	if got := activePart(); got != "cancel" {
+		t.Fatalf("after second Tab: active part = %q, want cancel", got)
+	}
+	// Shift+Tab wraps backward to accept-danger.
+	tab.do(
+		chromedptest.Send(input.DispatchKeyEvent, input.DispatchKeyEventParams{Type: input.DispatchKeyEventTypeKeyDown, Key: "Tab", Code: "Tab", WindowsVirtualKeyCode: 9, NativeVirtualKeyCode: 9, Modifiers: 8}),
+		chromedptest.Send(input.DispatchKeyEvent, input.DispatchKeyEventParams{Type: input.DispatchKeyEventTypeKeyUp, Key: "Tab", Code: "Tab", WindowsVirtualKeyCode: 9, NativeVirtualKeyCode: 9, Modifiers: 8}),
+	)
+	if got := activePart(); got != "accept-danger" {
+		t.Fatalf("after Shift+Tab: active part = %q, want accept-danger", got)
+	}
+	// Arrow keys move between confirm dialog buttons.
+	tab.do(chromedp.KeyEvent(kb.ArrowLeft))
+	if got := activePart(); got != "cancel" {
+		t.Fatalf("after ArrowLeft: active part = %q, want cancel", got)
+	}
+	tab.do(chromedp.KeyEvent(kb.ArrowRight))
+	if got := activePart(); got != "accept-danger" {
+		t.Fatalf("after ArrowRight: active part = %q, want accept-danger", got)
+	}
+	// Focus dropped to the dialog body still recovers cleanly via Tab.
+	tab.eval(`document.querySelector('body > dialog').focus(); document.activeElement.blur();`)
+	tab.do(chromedp.KeyEvent(kb.Tab))
+	if got := activePart(); got != "cancel" {
+		t.Fatalf("after blur + Tab: active part = %q, want cancel", got)
+	}
+	// Move to Discard with ArrowRight and confirm with Enter.
+	tab.do(chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.Enter))
+	tab.waitJS(`!document.querySelector('body > dialog')`)
+	for deadline := time.Now().Add(3 * time.Second); hits.Load() == 0 && time.Now().Before(deadline); {
+		time.Sleep(25 * time.Millisecond)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("Enter on focused accept-danger did not confirm (hits=%d)", hits.Load())
+	}
+	// Listener must be removed after close so Tab works normally on the page.
+	tab.eval(`window.__tabPrevented = 0;`)
+	tab.do(chromedp.KeyEvent(kb.Tab))
+	if n := tab.evalInt(`window.__tabPrevented`); n != 0 {
+		t.Fatalf("confirm keydown listener leaked after close (tabPrevented=%d)", n)
+	}
+}
+
 func TestConfirmDialogGatesRPCForm(t *testing.T) {
 	chromedptest.Parallel(t)
 	var hits atomic.Int32

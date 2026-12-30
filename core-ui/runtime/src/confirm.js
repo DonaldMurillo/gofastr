@@ -67,6 +67,14 @@
     return Promise.all(waits);
   }
 
+  const FALLBACK_FOCUS = 'a[href],button:not([disabled]):not([aria-disabled="true"]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])';
+
+  function focusables(root) {
+    const sel = NS._focusSel || FALLBACK_FOCUS;
+    const isStop = NS._isTabStop || ((el) => el.tabIndex >= 0 && !el.matches(':disabled') && !el.closest('[hidden],[inert]') && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden');
+    return [...root.querySelectorAll(sel)].filter(isStop);
+  }
+
   // askWords: {message, title, accept, cancel, danger}; an empty title,
   // accept or cancel keeps the template's own. live reports whether the question
   function askWords(w, live = () => true) {
@@ -102,6 +110,56 @@
         answer = v;
         if (dlg.open) dlg.close();
       };
+      const onKey = (e) => {
+        if (!mine.opened) return;
+        if (!dlg.isConnected || !dlg.open) {
+          document.removeEventListener('keydown', onKey, true);
+          return;
+        }
+        if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey) return;
+        let top = dlg;
+        try {
+          const modals = document.querySelectorAll('dialog:modal');
+          if (modals.length) top = modals[modals.length - 1];
+        } catch (_) {}
+        if (top !== dlg) return;
+        if (e.key === 'Tab') {
+          const items = focusables(dlg);
+          e.preventDefault();
+          if (!items.length) return;
+          const active = document.activeElement;
+          const idx = items.indexOf(active);
+          let next;
+          if (idx < 0) {
+            const target = dlg.contains(active) && (e.shiftKey
+              ? items.findLast((el) => el.compareDocumentPosition(active) & 4)
+              : items.find((el) => el.compareDocumentPosition(active) & 2));
+            next = target || items[e.shiftKey ? items.length - 1 : 0];
+          } else {
+            next = items[(idx + (e.shiftKey ? -1 : 1) + items.length) % items.length];
+          }
+          next.focus();
+          return;
+        }
+        if (e.shiftKey) return;
+        const active = document.activeElement;
+        if (active && dlg.contains(active) && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName))) return;
+        const btns = focusables(dlg).filter((el) => el.tagName === 'BUTTON');
+        if (btns.length < 2) return;
+        const rtl = getComputedStyle(dlg).direction === 'rtl';
+        let step = 0, edge = -1;
+        if (e.key === 'ArrowRight') step = rtl ? -1 : 1;
+        else if (e.key === 'ArrowLeft') step = rtl ? 1 : -1;
+        else if (e.key === 'ArrowDown') step = 1;
+        else if (e.key === 'ArrowUp') step = -1;
+        else if (e.key === 'Home') edge = 0;
+        else if (e.key === 'End') edge = btns.length - 1;
+        else return;
+        e.preventDefault();
+        const idx = btns.indexOf(active);
+        const next = edge >= 0 ? edge : idx < 0 ? (step > 0 ? 0 : btns.length - 1) : (idx + step + btns.length) % btns.length;
+        btns[next].focus();
+      };
       if (ok) ok.addEventListener('click', (e) => { e.preventDefault(); finish(true); });
       if (cancel) cancel.addEventListener('click', (e) => { e.preventDefault(); finish(false); });
       // A click on the backdrop lands on the dialog element itself.
@@ -110,6 +168,7 @@
       const gone = new MutationObserver(() => {
         if (!mine.opened || dlg.open) return;
         gone.disconnect();
+        document.removeEventListener('keydown', onKey, true);
         if (pending === mine) pending = null;
         dlg.remove();
         if (back && back.isConnected && typeof back.focus === 'function') back.focus();
@@ -127,6 +186,7 @@
         }
         document.body.appendChild(dlg);
         mine.opened = true;
+        document.addEventListener('keydown', onKey, true);
         dlg.showModal();
         // Cancel takes focus: Enter on an open confirm must never be
         // the destructive answer.
