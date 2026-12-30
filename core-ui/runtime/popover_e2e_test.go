@@ -1417,3 +1417,70 @@ window.IntersectionObserver = class {
 		chromedp.Poll[chromedp.Void](`window.__observedLinks.size === 0`, chromedp.WithPollingTimeout(time.Second)),
 	)
 }
+
+// slowAnchorServer serves the bell page with a slow popover sheet, and without the popover module when broken.
+func slowAnchorServer(t *testing.T, broken bool) *httptest.Server {
+	t.Helper()
+	var fetches atomic.Int32
+	real := openAnchorServer(t, &fetches).Config.Handler
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/style/notes.css":
+			time.Sleep(600 * time.Millisecond)
+		case broken && r.URL.Path == "/__gofastr/runtime/popover.js":
+			http.NotFound(w, r)
+			return
+		}
+		real.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// A popover is not drawn before it is placed: no frame shows it in its corner first.
+func TestPopoverIsNotDrawnBeforeItIsPlaced(t *testing.T) {
+	chromedptest.Parallel(t)
+	srv := slowAnchorServer(t, false)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
+	var seen struct{ Waiting, Early, Places int }
+	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), until(runtimeReady), chromedp.Evaluate[chromedp.Void](`(() => {
+			const s = window.__seen = { Waiting: 0, Early: 0, Places: 0 }, at = new Set();
+			const look = () => {
+				const w = `+notesRoot+`;
+				if (w) {
+					const drawn = getComputedStyle(w).visibility === 'visible', b = w.getBoundingClientRect();
+					if (!drawn) s.Waiting++;
+					else if (!w.hasAttribute('data-cui-popover-side')) s.Early++;
+					if (drawn) { at.add(Math.round(b.x) + ',' + Math.round(b.y)); s.Places = at.size; }
+				}
+				requestAnimationFrame(look);
+			};
+			look(); })()`), chromedp.Click(chromedp.ID(`bell`)), until(notesDrawn), frames(), chromedptest.EvalInto(`window.__seen`, &seen))
+	if seen.Waiting == 0 || seen.Early != 0 || seen.Places != 1 {
+		t.Fatalf("frames waiting unseen %d (want some), drawn before placed %d (want 0), places drawn at %d (want 1)", seen.Waiting, seen.Early, seen.Places)
+	}
+}
+
+// A popover whose placement module does not load still shows, in its corner.
+func TestPopoverWithoutItsModuleIsStillDrawn(t *testing.T) {
+	chromedptest.Parallel(t)
+	srv := slowAnchorServer(t, true)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
+	chromedptest.MustDof(t, ctx, "chromedp: %v (the popover stayed unseen)", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), until(runtimeReady), chromedp.Click(chromedp.ID(`bell`)), until(`!!`+notesRoot+` && getComputedStyle(`+notesRoot+`).visibility === 'visible'`))
+}
+
+// The button a popover hangs from closes it, and opens it again; another button takes it over.
+func TestPopoverTriggerClosesWhatItOpened(t *testing.T) {
+	chromedptest.Parallel(t)
+	ctx := openNotes(t, `#bell-page`)
+	const closed = notesRoot + `.hasAttribute('hidden') && !window.__gofastr._widgets.notes`
+	var expanded string
+	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Click(chromedp.ID(`bell-page`)), until(closed), frames(), until(closed),
+		chromedptest.EvalInto(`document.getElementById('bell-page').getAttribute('aria-expanded')`, &expanded),
+		chromedp.Click(chromedp.ID(`bell-page`)), until(notesDrawn),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('bell-box').click()`), until(notesDrawn+` && window.__gofastr._widgets.notes.anchorTrigger.id === 'bell-box'`),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('bell-box').click()`), until(closed))
+	if expanded != "false" {
+		t.Fatalf("aria-expanded after closing by its button is %q, want false", expanded)
+	}
+}

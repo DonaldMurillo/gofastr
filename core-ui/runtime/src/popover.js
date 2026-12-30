@@ -155,6 +155,7 @@
       }
     };
     if (place() === false) return;
+    root.style.visibility = ''; // mountWidget hid it until here
     // Reposition on viewport resize AND on scroll, the popover is
     // position:fixed, so without these the trigger moves under the
     let rafPending = false;

@@ -25,6 +25,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A popover no longer jumps the first time it opens.** One anchored to its
+  button stays unseen until it is placed, and a second click on that button
+  closes it.
+
 ## [0.108.0] - 2026-12-30
 
 ### Added
