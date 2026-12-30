@@ -372,3 +372,203 @@ func TestReportUnmountedNoGoMod(t *testing.T) {
 		t.Errorf("warnings: %v", warns)
 	}
 }
+
+func TestVerifyQualityFlagsTuneAndSkip(t *testing.T) {
+	dir := t.TempDir()
+	clitest.WriteTestFile(t, filepath.Join(dir, "go.mod"), "module example.com/app\n\ngo 1.27\n")
+	src := `package app
+
+func complexFn(xs []int, flag bool) int {
+	total := 0
+	for idx, x := range xs {
+		if x > 0 {
+			if flag {
+				for i := 0; i < x; i++ {
+					if i%2 == 0 {
+						if i > 10 {
+							total += i + idx
+						}
+					} else {
+						total -= i
+					}
+				}
+			} else {
+				total += x * 2
+			}
+		} else {
+			total -= x
+		}
+	}
+	if total < 0 {
+		total = -total
+	}
+	return total
+}
+`
+	clitest.WriteTestFile(t, filepath.Join(dir, "a.go"), src)
+	clitest.WriteTestFile(t, filepath.Join(dir, "b.go"), strings.Replace(src, "complexFn", "complexCopy", 1))
+
+	if out, code := captureVerify(t, []string{"quality", "--no-vet", "--root", dir}); code != 1 || !strings.Contains(out, "GOFASTR2201") || !strings.Contains(out, "GOFASTR2202") {
+		t.Fatalf("default quality run: code=%d\n%s", code, out)
+	}
+	if out, code := captureVerify(t, []string{"quality", "--no-vet", "--no-complexity", "--root", dir}); code != 1 || strings.Contains(out, "GOFASTR2201") || !strings.Contains(out, "GOFASTR2202") {
+		t.Fatalf("--no-complexity run: code=%d\n%s", code, out)
+	}
+	if out, code := captureVerify(t, []string{"quality", "--no-vet", "--no-dupl", "--root", dir}); code != 1 || !strings.Contains(out, "GOFASTR2201") || strings.Contains(out, "GOFASTR2202") {
+		t.Fatalf("--no-dupl run: code=%d\n%s", code, out)
+	}
+	if out, code := captureVerify(t, []string{"quality", "--no-vet", "--no-complexity", "--no-dupl", "--root", dir}); code != 0 {
+		t.Fatalf("both skipped: code=%d\n%s", code, out)
+	}
+	if out, code := captureVerify(t, []string{"quality", "--no-vet", "--max-complexity", "30", "--dupl-tokens=500", "--root", dir}); code != 0 {
+		t.Fatalf("tuned thresholds: code=%d\n%s", code, out)
+	}
+	if _, code := captureVerify(t, []string{"--no-vet", "--max-complexity", "nope", "--root", dir}); code != 2 {
+		t.Fatalf("bad --max-complexity exited %d, want 2", code)
+	}
+	if _, code := captureVerify(t, []string{"--no-vet", "--baseline-write", "--no-complexity", "--root", dir}); code != 2 {
+		t.Fatalf("--baseline-write --no-complexity exited %d, want 2", code)
+	}
+}
+
+func TestVerifyExternalQualityCommandOptIn(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("/bin/sh unavailable")
+	}
+	dir := t.TempDir()
+	clitest.WriteTestFile(t, filepath.Join(dir, "go.mod"), "module example.com/app\n\ngo 1.27\n")
+	clitest.WriteTestFile(t, filepath.Join(dir, "a.go"), "package app\nfunc F() {}\n")
+	settingsPath := filepath.Join(dir, "gofastr.settings.yml")
+	clitest.WriteTestFile(t, settingsPath, `version: 1
+contracts:
+  complexity:
+    command: ["/bin/sh", "-c", "printf 'a.go:2:1: plugged complexity finding\\n'; exit 1"]
+`)
+	if out, code := captureVerify(t, []string{"quality", "--no-vet", "--root", dir}); code != 1 || !strings.Contains(out, "discovered config declares an external analyzer command") {
+		t.Fatalf("discovered without opt-in: code=%d\n%s", code, out)
+	}
+	if out, code := captureVerify(t, []string{"quality", "--no-vet", "--allow-commands", "--root", dir}); code != 1 || !strings.Contains(out, "plugged complexity finding") {
+		t.Fatalf("--allow-commands run: code=%d\n%s", code, out)
+	}
+	if out, code := captureVerify(t, []string{"quality", "--no-vet", "--config", settingsPath, "--root", dir}); code != 1 || !strings.Contains(out, "plugged complexity finding") {
+		t.Fatalf("--config run: code=%d\n%s", code, out)
+	}
+}
+
+func TestVerifySuppressCLI(t *testing.T) {
+	dir := t.TempDir()
+	clitest.WriteTestFile(t, filepath.Join(dir, "go.mod"), "module example.com/app\n\ngo 1.27\n")
+	src := `package app
+
+func complexFn(xs []int, flag bool) int {
+	total := 0
+	for idx, x := range xs {
+		if x > 0 {
+			if flag {
+				for i := 0; i < x; i++ {
+					if i%2 == 0 {
+						if i > 10 {
+							total += i + idx
+						}
+					} else {
+						total -= i
+					}
+				}
+			} else {
+				total += x * 2
+			}
+		} else {
+			total -= x
+		}
+	}
+	if total < 0 {
+		total = -total
+	}
+	return total
+}
+`
+	clitest.WriteTestFile(t, filepath.Join(dir, "a.go"), src)
+	clitest.WriteTestFile(t, filepath.Join(dir, "b.go"), strings.Replace(src, "complexFn", "complexCopy", 1))
+
+	assertVerifySuppressFlagErrors(t, dir)
+
+	// Suppress GOFASTR2201 only for complexFn.
+	if out, code := captureVerify(t, []string{"quality", "--no-vet", "--suppress", "--rule", "GOFASTR2201", "--function", "complexFn", "--reason", "mirrors spec", "--root", dir}); code != 0 || !strings.Contains(out, "recorded 1 suppression") {
+		t.Fatalf("--suppress GOFASTR2201: code=%d\n%s", code, out)
+	}
+	// complexFn is now waived (listed in relaxations with root-anchored /a.go), while complexCopy still fails GOFASTR2201.
+	if out, code := captureVerify(t, []string{"quality", "--no-vet", "--rule", "GOFASTR2201", "--root", dir}); code != 1 || strings.Contains(out, "a.go:3:1") || !strings.Contains(out, "b.go:3:1") || !strings.Contains(out, "allow GOFASTR2201 (file=/a.go, function=complexFn)") {
+		t.Fatalf("post-suppress GOFASTR2201: code=%d\n%s", code, out)
+	}
+	// Suppress GOFASTR2202 across the clone pair in JSON mode.
+	if out, code := captureVerify(t, []string{"quality", "--no-vet", "--suppress", "--rule", "GOFASTR2202", "--file", "a.go", "--reason", "intentional twin", "--json", "--root", dir}); code != 0 || !strings.Contains(out, `"added":1`) {
+		t.Fatalf("--suppress GOFASTR2202 json: code=%d\n%s", code, out)
+	}
+	if out, code := captureVerify(t, []string{"quality", "--no-vet", "--rule", "GOFASTR2202", "--root", dir}); code != 0 {
+		t.Fatalf("post-suppress GOFASTR2202 should pass: code=%d\n%s", code, out)
+	}
+	assertSuppressWriterGuards(t)
+}
+
+func assertSuppressWriterGuards(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	e := contracts.AllowEntry{Rule: contracts.RuleCognitiveComplexity, File: "/main.go", Function: "main", Reason: "grammar"}
+	if _, err := allowEntryFromDiagnostic(nil, contracts.Diagnostic{RuleID: contracts.RuleHTMLConcat, File: "a.go", Unwaivable: true}, "why", ""); err == nil {
+		t.Fatal("expected error for unwaivable diagnostic")
+	}
+	if rb, err := rebaseAllowEntry(e, filepath.Join(dir, "sub"), dir); err != nil || rb.File != "sub/main.go" {
+		t.Fatalf("rebaseAllowEntry = (%+v, %v)", rb, err)
+	}
+	if _, err := rebaseAllowEntry(e, dir, filepath.Join(dir, "sub")); err == nil {
+		t.Fatal("expected error rebasing outside settings dir")
+	}
+	assertSuppressWriterFileSafety(t, dir, e)
+}
+
+func assertSuppressWriterFileSafety(t *testing.T, dir string, e contracts.AllowEntry) {
+	t.Helper()
+	p := filepath.Join(dir, "crlf.yml")
+	if err := os.WriteFile(p, []byte("\xef\xbb\xbfversion: 1\r\ncontracts:\r\n  allow: [] # managed\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := appendAllowEntries(p, []contracts.AllowEntry{e}); err != nil || n != 1 {
+		t.Fatalf("append into allow: [] # comment: n=%d err=%v", n, err)
+	}
+	if info, err := os.Stat(p); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("file mode = %o (err=%v), want 0600", info.Mode().Perm(), err)
+	}
+	raw, _ := os.ReadFile(p)
+	if !strings.HasPrefix(string(raw), "\xef\xbb\xbf") || !strings.Contains(string(raw), "\r\n") {
+		t.Fatalf("lost BOM or CRLF: %q", raw)
+	}
+	link := filepath.Join(dir, "link.yml")
+	if err := os.Symlink(p, link); err == nil {
+		if _, err := appendAllowEntries(link, []contracts.AllowEntry{e}); err == nil || !strings.Contains(err.Error(), "symlink") {
+			t.Fatalf("expected symlink refusal, got %v", err)
+		}
+	}
+	if _, err := appendAllowEntries(dir, []contracts.AllowEntry{e}); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("expected non-regular refusal, got %v", err)
+	}
+}
+
+func assertVerifySuppressFlagErrors(t *testing.T, dir string) {
+	t.Helper()
+	for _, args := range [][]string{
+		{"--no-vet", "--suppress", "--root", dir},
+		{"--no-vet", "--reason", "why", "--root", dir},
+		{"--no-vet", "--reason=", "--root", dir},
+		{"--no-vet", "--file", "a.go", "--root", dir},
+		{"--no-vet", "--suppress", "--fix", "--reason", "why", "--root", dir},
+		{"--no-vet", "--suppress", "--baseline-write", "--reason", "why", "--root", dir},
+		{"--no-vet", "--baseline-write", "--max-complexity", "0", "--root", dir},
+		{"--no-vet", "--list", "--suppress", "--reason", "why"},
+		{"--no-vet", "--explain", "GOFASTR2201", "--suppress", "--reason", "why"},
+		{"quality", "--no-vet", "--suppress", "--file", "nonexistent.go", "--reason", "why", "--root", dir},
+	} {
+		if _, code := captureVerify(t, args); code != 2 {
+			t.Errorf("args %v exited %d, want 2", args, code)
+		}
+	}
+}

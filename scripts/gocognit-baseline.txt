@@ -859,7 +859,6 @@
 25 framework/uihost/uinoderender/renderer_kinds_parity_test.go TestRendererCoversEveryComponentKind
 17 framework/uihost/uinoderender/renderer_security_test.go TestModuleStringsEscapeAtEveryProp
 64 internal/actionscan/actionscan.go scanCode
-24 internal/analyzers/allow/allow.go collect
 20 internal/analyzers/allow/scope_parity_test.go TestAllowScopeParity
 80 internal/analyzers/asciifold/asciifold.go asciiPinned
 25 internal/analyzers/asciifold/asciifold.go asciiPolarity

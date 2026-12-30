@@ -2387,3 +2387,30 @@ func TestSameScaleValueFoldsASCIIOnly(t *testing.T) {
 		t.Error("a Unicode look-alike compared equal to an ASCII value")
 	}
 }
+
+func TestSuppressedCSSRangesAndBlock(t *testing.T) {
+	src := strings.Join([]string{
+		"/* gofastr:allow-begin(GOFASTR1811) legacy grid */",
+		".a { color: red; }",
+		".b { color: blue; }",
+		"/* gofastr:allow-end(GOFASTR1811) done */",
+		".c { color: green; }",
+		"/* gofastr:allow-block(GOFASTR1811) not supported in css */",
+		".d { color: yellow; }",
+		"/* gofastr:allow-begin(GOFASTR1811) bare end */",
+		".e { color: pink; }",
+		"/* gofastr:allow-end */",
+	}, "\n")
+	if !Suppressed(src, Diagnostic{Rule: "GOFASTR1811", Line: 2}) || !Suppressed(src, Diagnostic{Rule: "GOFASTR1811", Line: 3}) {
+		t.Error("allow-begin/end did not waive lines inside range")
+	}
+	if Suppressed(src, Diagnostic{Rule: "GOFASTR1811", Line: 5}) {
+		t.Error("allow-end must not waive line after range")
+	}
+	if Suppressed(src, Diagnostic{Rule: "GOFASTR1811", Line: 7}) {
+		t.Error("allow-block must not waive CSS line")
+	}
+	if !Suppressed(src, Diagnostic{Rule: "GOFASTR1811", Line: 9}) {
+		t.Error("bare allow-end did not close allow-begin")
+	}
+}

@@ -223,6 +223,14 @@ contracts:
         - examples/**
         - internal/testapps/**
 
+    # This repository already enforces cognitive complexity and clone
+    # detection through scripts/gocognit.sh (with its per-function edit
+    # ratchet in scripts/gocognit-baseline.txt) and scripts/dupl.sh (with
+    # per-group reasons in scripts/dupl-baseline.txt), so the built-in app
+    # contract rules stay off here rather than duplicating those baselines.
+    GOFASTR2201: off # quality/cognitive-complexity
+    GOFASTR2202: off # quality/duplicate-code
+
   coverage:
     # Route, permission, and entity coverage read
     # .gofastr/semantic-coverage.json, which `go test ./...` writes.

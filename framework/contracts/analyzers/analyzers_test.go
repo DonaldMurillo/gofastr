@@ -839,3 +839,330 @@ func mergeFiles(maps ...map[string]string) map[string]string {
 	}
 	return out
 }
+
+func qualityFixture(t *testing.T, settingsYML string, files map[string]string, analyzer string) []contracts.Diagnostic {
+	t.Helper()
+	dir := t.TempDir()
+	all := mergeFiles(map[string]string{"go.mod": testGoMod}, files)
+	if settingsYML != "" {
+		all["gofastr.settings.yml"] = settingsYML
+	}
+	seedFixture(t, dir, all)
+	cfg, err := contracts.LoadConfig(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return runFixtureWith(t, dir, cfg, contracts.RunOptions{Analyzers: []string{analyzer}})
+}
+
+const complexFuncSrc = `package main
+
+type worker struct{}
+
+func (w *worker) Run(items []int, flag bool) int {
+	total := 0
+outer:
+	for _, x := range items {
+		if x > 0 && flag || x == -1 {
+			for i := 0; i < x; i++ {
+				if i%2 == 0 {
+					if i > 10 {
+						break outer
+					}
+				} else if i == 3 {
+					total += w.Run(nil, false)
+				} else {
+					total += i
+				}
+			}
+		}
+	}
+	return total
+}
+`
+
+func TestCognitiveComplexityRules(t *testing.T) {
+	ds := qualityFixture(t, "", map[string]string{"a.go": complexFuncSrc}, "complexity")
+	d := assertOne(t, ds, contracts.RuleCognitiveComplexity, "(*worker).Run", "max 15")
+	if d.Line != lineOf(complexFuncSrc, "func (w *worker) Run") {
+		t.Errorf("line = %d, want func decl line", d.Line)
+	}
+
+	// Tunable threshold clears the finding when raised above the score.
+	assertNot(t, qualityFixture(t, "contracts:\n  complexity:\n    max: 40\n", map[string]string{"a.go": complexFuncSrc}, "complexity"), contracts.RuleCognitiveComplexity, "raised max")
+	// Skippable via max: 0 or off.
+	assertNot(t, qualityFixture(t, "contracts:\n  complexity:\n    max: 0\n", map[string]string{"a.go": complexFuncSrc}, "complexity"), contracts.RuleCognitiveComplexity, "max 0")
+	assertNot(t, qualityFixture(t, "contracts:\n  quality: off\n", map[string]string{"a.go": complexFuncSrc}, "complexity"), contracts.RuleCognitiveComplexity, "quality off")
+
+	// *_test.go files are scanned by default and skipped when include_tests: false.
+	assertOne(t, qualityFixture(t, "", map[string]string{"a_test.go": complexFuncSrc}, "complexity"), contracts.RuleCognitiveComplexity, "(*worker).Run")
+	assertNot(t, qualityFixture(t, "contracts:\n  complexity:\n    include_tests: false\n", map[string]string{"a_test.go": complexFuncSrc}, "complexity"), contracts.RuleCognitiveComplexity, "include_tests false")
+
+	// Inline waiver above func declaration suppresses cleanly.
+	waived := strings.Replace(complexFuncSrc, "func (w *worker) Run", "//gofastr:allow(GOFASTR2201) state-machine dispatcher\nfunc (w *worker) Run", 1)
+	assertNot(t, qualityFixture(t, "", map[string]string{"a.go": waived}, "complexity"), contracts.RuleCognitiveComplexity, "inline waiver")
+}
+
+func dupFuncSource(fnName, v1, v2 string) string {
+	return fmt.Sprintf(`package main
+
+func %s(%s []int, %s int) int {
+	sum := 0
+	for idx, val := range %s {
+		if val > %s {
+			sum += val * 2
+		} else if val < 0 {
+			sum -= val
+		} else {
+			sum += idx + 1
+		}
+		if sum > 1000 {
+			sum = sum - 500
+		}
+		if idx%%3 == 0 && val != 0 {
+			sum += val + idx
+		}
+	}
+	if sum < 0 {
+		sum = -sum
+	}
+	return sum + %s
+}
+`, fnName, v1, v2, v1, v2, v2)
+}
+
+func TestDuplicateCodeRules(t *testing.T) {
+	srcA := dupFuncSource("scoreOrders", "orders", "floor")
+	srcB := dupFuncSource("scoreInvoices", "invoices", "minVal")
+
+	ds := qualityFixture(t, "", map[string]string{"a.go": srcA, "b.go": srcB}, "duplication")
+	found := assertCount(t, ds, contracts.RuleDuplicateCode, 2)
+	if found[0].File != "a.go" || !strings.Contains(found[0].Message, "b.go:") {
+		t.Errorf("unexpected first clone finding: %+v", found[0])
+	}
+	if found[1].File != "b.go" || !strings.Contains(found[1].Message, "a.go:") {
+		t.Errorf("unexpected second clone finding: %+v", found[1])
+	}
+
+	// Tunable threshold clears when raised above clone size, or disabled via tokens: 0 / off.
+	assertNot(t, qualityFixture(t, "contracts:\n  duplication:\n    tokens: 500\n", map[string]string{"a.go": srcA, "b.go": srcB}, "duplication"), contracts.RuleDuplicateCode, "raised tokens")
+	assertNot(t, qualityFixture(t, "contracts:\n  duplication:\n    tokens: 0\n", map[string]string{"a.go": srcA, "b.go": srcB}, "duplication"), contracts.RuleDuplicateCode, "tokens 0")
+	assertNot(t, qualityFixture(t, "contracts:\n  duplication:\n    exempt: [\"b.go\"]\n", map[string]string{"a.go": srcA, "b.go": srcB}, "duplication"), contracts.RuleDuplicateCode, "exempt peer")
+
+	// *_test.go files are scanned by default and skipped when include_tests: false.
+	assertCount(t, qualityFixture(t, "", map[string]string{"a_test.go": srcA, "b_test.go": srcB}, "duplication"), contracts.RuleDuplicateCode, 2)
+	assertNot(t, qualityFixture(t, "contracts:\n  duplication:\n    include_tests: false\n", map[string]string{"a_test.go": srcA, "b_test.go": srcB}, "duplication"), contracts.RuleDuplicateCode, "include_tests false")
+
+	// Inline waiver on each site suppresses cleanly.
+	waivedA := strings.Replace(srcA, "func scoreOrders", "//gofastr:allow(GOFASTR2202) independent domain formulas\nfunc scoreOrders", 1)
+	waivedB := strings.Replace(srcB, "func scoreInvoices", "//gofastr:allow(GOFASTR2202) independent domain formulas\nfunc scoreInvoices", 1)
+	assertNot(t, qualityFixture(t, "", map[string]string{"a.go": waivedA, "b.go": waivedB}, "duplication"), contracts.RuleDuplicateCode, "inline waiver")
+}
+
+func runExternalFixture(t *testing.T, allow bool, settingsYML string, files map[string]string, analyzer string) *contracts.Report {
+	t.Helper()
+	dir := t.TempDir()
+	all := mergeFiles(map[string]string{"go.mod": testGoMod, "gofastr.settings.yml": settingsYML}, files)
+	seedFixture(t, dir, all)
+	cfg, err := contracts.LoadConfig(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.AllowCommands = allow
+	pass, err := contracts.NewPass(dir, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := contracts.Run(pass, contracts.RunOptions{Analyzers: []string{analyzer}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rep
+}
+
+func TestExternalQualityAnalyzers(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("/bin/sh unavailable")
+	}
+	t.Setenv("GOFASTR_SECRET", "super-secret-signing-key-value")
+
+	// Discovered config without opt-in refuses to run the command.
+	denied := runExternalFixture(t, false, "contracts:\n  complexity:\n    command: [\"/bin/sh\", \"-c\", \"echo ran\"]\n",
+		map[string]string{"a.go": "package main\nfunc f() {}\n"}, "complexity")
+	if len(denied.Errors) == 0 || !strings.Contains(denied.Errors[0], "discovered config declares an external analyzer command") {
+		t.Fatalf("expected opt-in refusal, got errors=%v", denied.Errors)
+	}
+
+	// JSON stdin/stdout + secret isolation + path traversal filtering + inline waiver.
+	jsonCmd := `contracts:
+  complexity:
+    max: 12
+    command: ["/bin/sh", "-c", "cat >/dev/null; if [ -n \"$GOFASTR_SECRET\" ]; then echo secret-leaked >&2; exit 2; fi; printf '%s' '{\"diagnostics\":[{\"file\":\"a.go\",\"line\":2,\"message\":\"custom complexity 22\"},{\"file\":\"../escape.go\",\"line\":1,\"message\":\"escaped\"}]}'"]
+`
+	rep := runExternalFixture(t, true, jsonCmd, map[string]string{"a.go": "package main\nfunc f() {}\n"}, "complexity")
+	if len(rep.Errors) != 0 {
+		t.Fatalf("unexpected analyzer errors: %v", rep.Errors)
+	}
+	assertOne(t, rep.Diagnostics, contracts.RuleCognitiveComplexity, "custom complexity 22")
+	waivedRep := runExternalFixture(t, true, jsonCmd, map[string]string{"a.go": "package main\n//gofastr:allow(GOFASTR2201) external waiver\nfunc f() {}\n"}, "complexity")
+	// Diagnostic on line 2 matches the standalone allow marker on line 2.
+	assertNot(t, waivedRep.Diagnostics, contracts.RuleCognitiveComplexity, "waived external")
+
+	// gocognit line format with exit code 1 + {threshold} and {files} expansion.
+	cognitCmd := `contracts:
+  complexity:
+    max: 10
+    command: ["/bin/sh", "-c", "printf '19 main (*S).Work %s:3:1\\n' \"$2\"; exit 1", "_", "{threshold}", "{files}"]
+`
+	cognitRep := runExternalFixture(t, true, cognitCmd, map[string]string{"a.go": "package main\n\nfunc f() {}\n"}, "complexity")
+	if len(cognitRep.Errors) != 0 {
+		t.Fatalf("gocognit-style exit 1 failed: %v", cognitRep.Errors)
+	}
+	assertOne(t, cognitRep.Diagnostics, contracts.RuleCognitiveComplexity, "(*S).Work", "complexity 19", "max 10")
+
+	// dupl -plumbing and default clone-block formats + -files stdin list.
+	plumbingCmd := `contracts:
+  duplication:
+    tokens: 50
+    command: ["/bin/sh", "-c", "printf 'a.go:4-18 duplicate of b.go:10-24\\n'"]
+`
+	pRep := runExternalFixture(t, true, plumbingCmd, map[string]string{"a.go": "package main\nfunc a() {}\n", "b.go": "package main\nfunc b() {}\n"}, "duplication")
+	assertOne(t, pRep.Diagnostics, contracts.RuleDuplicateCode, "lines 4-18", "b.go:10-24")
+
+	blockCmd := `contracts:
+  duplication:
+    command: ["/bin/sh", "-c", "files=$(cat); if ! printf '%s' \"$files\" | grep -q 'a.go'; then echo missing-stdin >&2; exit 2; fi; printf 'found 2 clones:\\n  a.go:1,10\\n  b.go:5,14\\nFound total 1 clone groups.\\n'", "-files"]
+`
+	bRep := runExternalFixture(t, true, blockCmd, map[string]string{"a.go": "package main\nfunc a() {}\n", "b.go": "package main\nfunc b() {}\n"}, "duplication")
+	assertCount(t, bRep.Diagnostics, contracts.RuleDuplicateCode, 2)
+
+	assertExternalCommandHardening(t)
+}
+
+func assertExternalCommandHardening(t *testing.T) {
+	t.Helper()
+	// Verify stdin JSON payload, {threshold} expansion, Evidence scrubbing, and colon format.
+	colonCmd := `contracts:
+  complexity:
+    max: 9
+    command: ["/bin/sh", "-c", "if [ \"$1\" != \"9\" ]; then echo bad-thresh >&2; exit 2; fi; printf '%s:2:4: custom colon finding\\n' \"$2\"; exit 1", "_", "{threshold}", "{files}"]
+`
+	cRep := runExternalFixture(t, true, colonCmd, map[string]string{"a.go": "package main\nfunc f() {}\n"}, "complexity")
+	assertOne(t, cRep.Diagnostics, contracts.RuleCognitiveComplexity, "custom colon finding")
+
+	// Unrecognized text stdout and wrong JSON schema fail closed instead of passing silently.
+	for _, tc := range []struct {
+		name, script, want string
+	}{
+		{"unrecognized text", `printf 'not a valid diagnostic line\n'`, "unrecognized output format"},
+		{"wrong json key", `printf '{"issues":[{"file":"a.go","line":1,"message":"x"}]}'`, "unknown field"},
+		{"missing diagnostics", `printf '{}'`, `must contain a "diagnostics" array`},
+		{"trailing json", `printf '[] {}'`, "trailing JSON"},
+		{"nonzero exit 2", `echo boom >&2; exit 2`, "boom"},
+	} {
+		cmd := fmt.Sprintf("contracts:\n  complexity:\n    command: [\"/bin/sh\", \"-c\", %q]\n", tc.script)
+		rep := runExternalFixture(t, true, cmd, map[string]string{"a.go": "package main\nfunc f() {}\n"}, "complexity")
+		if len(rep.Errors) == 0 || !strings.Contains(rep.Errors[0], tc.want) {
+			t.Errorf("%s: got errors=%v, want %q", tc.name, rep.Errors, tc.want)
+		}
+	}
+
+	// End-to-end checks for {files} in command[0], dash-prefixed filenames, path rejection, absolute root path, and Evidence scrubbing.
+	badCmd0 := "contracts:\n  complexity:\n    command: [\"{files}\"]\n"
+	if rep := runExternalFixture(t, true, badCmd0, map[string]string{"a.go": "package main\nfunc f() {}\n"}, "complexity"); len(rep.Errors) == 0 || !strings.Contains(rep.Errors[0], "command[0]") {
+		t.Errorf("expected command[0] error, got %v", rep.Errors)
+	}
+	dashCmd := "contracts:\n  complexity:\n    command: [\"/bin/sh\", \"-c\", \"for a in \\\"$@\\\"; do case \\\"$a\\\" in ./-flag.go) printf '%s:2:1: dash file ok\\n' \\\"$a\\\"; exit 1;; esac; done; echo missing-dash >&2; exit 2\", \"_\", \"{files}\"]\n"
+	dashRep := runExternalFixture(t, true, dashCmd, map[string]string{"-flag.go": "package main\nfunc f() {}\n"}, "complexity")
+	assertOne(t, dashRep.Diagnostics, contracts.RuleCognitiveComplexity, "dash file ok")
+
+	evCmd := `contracts:
+  complexity:
+    command: ["/bin/sh", "-c", "printf '%s' '[{\"file\":\"C:\\\\Windows\\\\cmd.exe\",\"line\":1,\"message\":\"win\"},{\"file\":\"unlisted.go\",\"line\":1,\"message\":\"unlisted\"},{\"file\":\"a.go\",\"line\":2,\"message\":\"scrubbed\",\"evidence\":{\"k\":\"v\\u001b[31m\"}}]'"]
+`
+	evRep := runExternalFixture(t, true, evCmd, map[string]string{"a.go": "package main\nfunc f() {}\n"}, "complexity")
+	assertOne(t, evRep.Diagnostics, contracts.RuleCognitiveComplexity, "scrubbed")
+	if len(evRep.Diagnostics) == 1 && strings.Contains(evRep.Diagnostics[0].Evidence["k"], "\x1b") {
+		t.Errorf("evidence not scrubbed: %+v", evRep.Diagnostics[0].Evidence)
+	}
+	absCmd := "contracts:\n  complexity:\n    command: [\"/bin/sh\", \"-c\", \"printf '%s/a.go:2:1: abs path ok\\n' \\\"$1\\\"; exit 1\", \"_\", \"{root}\"]\n"
+	absRep := runExternalFixture(t, true, absCmd, map[string]string{"a.go": "package main\nfunc f() {}\n"}, "complexity")
+	assertOne(t, absRep.Diagnostics, contracts.RuleCognitiveComplexity, "abs path ok")
+}
+
+func TestQualityAnalyzerEdgeCases(t *testing.T) {
+	// Method calling same-named method on OTHER receivers must NOT add recursion; generic recursion DOES add +1.
+	src := `package main
+
+type closer interface{ Close() error }
+type Server struct{ a, b closer }
+
+func (s *Server) Close() error {
+	_ = s.a.Close()
+	_ = s.b.Close()
+	return nil
+}
+
+func walk[T any](x T, ch chan int, v any) {
+	switch v.(type) {
+	case int:
+		select {
+		case <-ch:
+		default:
+		}
+	}
+	fn := func() {
+	outer:
+		for i := 0; i < 3; i++ {
+			break outer
+		}
+	}
+	fn()
+	walk[T](x, ch, v)
+}
+`
+	diags := qualityFixture(t, "contracts:\n  complexity:\n    max: 1\n", map[string]string{"a.go": src}, "complexity")
+	assertOne(t, diags, contracts.RuleCognitiveComplexity, "function walk")
+	for _, d := range diags {
+		if strings.Contains(d.Message, "Close") {
+			t.Errorf("Close falsely flagged with recursion penalty: %+v", d)
+		}
+	}
+
+	// 3-site duplicate with nested statements + two-statement block extension exercises extendRight, subsumption, and multi-peer formatting.
+	dupBody := `
+	total := 0
+	for i := 0; i < len(xs); i++ {
+		if xs[i] > 10 {
+			total += xs[i] * 3
+		} else if xs[i] > 0 {
+			total += xs[i] + 1
+		} else {
+			total -= xs[i]
+		}
+		if total > 1000 {
+			total = 1000
+		}
+	}
+	total = total + 7
+	total = total * 2
+	total = total - 3
+	return total
+`
+	f1 := "package main\nfunc f1(xs []int) int {" + dupBody + "}\n"
+	f2 := "package main\nfunc f2(xs []int) int {" + dupBody + "}\n"
+	f3 := "package main\nfunc f3(xs []int) int {\n\tprefix := 1\n\t_ = prefix\n" + dupBody + "}\n"
+	dupDiags := qualityFixture(t, "contracts:\n  duplication:\n    tokens: 20\n", map[string]string{"f1.go": f1, "f2.go": f2, "f3.go": f3}, "duplication")
+	if len(dupDiags) < 3 {
+		t.Fatalf("expected >= 3 duplicate findings, got %d: %+v", len(dupDiags), dupDiags)
+	}
+	foundMulti := false
+	for _, d := range dupDiags {
+		if strings.Contains(d.Message, "+1 other") {
+			foundMulti = true
+		}
+	}
+	if !foundMulti {
+		t.Errorf("expected multi-peer summary in %+v", dupDiags)
+	}
+}

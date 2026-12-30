@@ -1,6 +1,6 @@
 === gofastr verify --list
 
-GoFastr contracts: 114 rules
+GoFastr contracts: 116 rules
 
 Meta
   GOFASTR0001  error    meta/suppression-without-reason    Suppression without a reason
@@ -141,6 +141,10 @@ AI guidance
   GOFASTR2011  info     ai/handrolled-background-job       Unmanaged background goroutine or ticker where battery/queue or framework/cron fits
   GOFASTR2012  info     ai/handrolled-sse-endpoint         Hand-rolled text/event-stream SSE endpoint bypassing polling and /__gofastr/sse
   GOFASTR2013  info     ai/handrolled-file-upload          Raw multipart file upload written to local disk bypassing battery/storage
+
+Quality
+  GOFASTR2201  error    quality/cognitive-complexity       Function exceeds the cognitive complexity budget
+  GOFASTR2202  error    quality/duplicate-code             Duplicate Go code block exceeds the token threshold
 
 gofastr verify --explain <id>   full description, why it matters, and the fix
 
@@ -2560,6 +2564,48 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "docUrl": "https://gofastr.dev/docs/overview",
       "docCommand": "gofastr docs overview",
       "suppress": "//gofastr:allow(GOFASTR2013) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR2201",
+      "slug": "quality/cognitive-complexity",
+      "title": "Function exceeds the cognitive complexity budget",
+      "capability": "quality",
+      "severity": "error",
+      "summary": "A Go function scores above `contracts.complexity.max` (default 15).",
+      "why": "Deeply nested branches, loops, and mixed boolean chains force readers to hold many conditions in working memory at once, which makes bugs harder to spot and changes riskier to review.",
+      "fix": "Flatten nesting with early returns and extract cohesive helpers that each do one job. Tune `contracts.complexity.max` (or `include_tests: false`, or `0` to disable) in `gofastr.settings.yml`, or pass `--no-complexity`.",
+      "examples": [
+        {
+          "bad": "func process(items []int, flag bool) int {\n\ttotal := 0\n\tfor _, x := range items {\n\t\tif x \u003e 0 {\n\t\t\tif flag {\n\t\t\t\tfor i := 0; i \u003c x; i++ {\n\t\t\t\t\tif i%2 == 0 {\n\t\t\t\t\t\tif i \u003e 10 {\n\t\t\t\t\t\t\ttotal += i\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n\treturn total\n}",
+          "good": "func process(items []int, flag bool) int {\n\tif !flag {\n\t\treturn 0\n\t}\n\ttotal := 0\n\tfor _, x := range items {\n\t\ttotal += sumEvenAboveTen(x)\n\t}\n\treturn total\n}"
+        }
+      ],
+      "doc": "contracts",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/contracts",
+      "docCommand": "gofastr docs contracts",
+      "suppress": "//gofastr:allow(GOFASTR2201) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR2202",
+      "slug": "quality/duplicate-code",
+      "title": "Duplicate Go code block exceeds the token threshold",
+      "capability": "quality",
+      "severity": "error",
+      "summary": "Two or more Go code blocks share the same AST structure across at least `contracts.duplication.tokens` nodes (default 80).",
+      "why": "Copied logic drifts over time: a bug fix or security check applied to one copy silently misses the other.",
+      "fix": "Extract the shared logic by composition into a single helper function or type. If two sites genuinely cannot share code, waive with `//gofastr:allow(GOFASTR2202) \u003creason\u003e`, tune `contracts.duplication.tokens` (or `include_tests: false`, or `0` to disable) in `gofastr.settings.yml`, or pass `--no-dupl`.",
+      "examples": [
+        {
+          "bad": "// orders.go and invoices.go repeat the same 20-line validation \u0026 normalization block\nfunc validateOrder(in OrderInput) error { /* ... 80+ AST tokens ... */ }\nfunc validateInvoice(in InvoiceInput) error { /* ... same 80+ AST tokens ... */ }",
+          "good": "// shared helper called by both sites\nfunc validateLineItems(items []LineItem) error { /* ... one implementation ... */ }"
+        }
+      ],
+      "doc": "contracts",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/contracts",
+      "docCommand": "gofastr docs contracts",
+      "suppress": "//gofastr:allow(GOFASTR2202) \u003creason\u003e"
     }
   ]
 }
@@ -10218,6 +10264,160 @@ Relax project-wide
       "docUrl": "https://gofastr.dev/docs/overview",
       "docCommand": "gofastr docs overview",
       "suppress": "//gofastr:allow(GOFASTR2013) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR2201
+
+GOFASTR2201  Function exceeds the cognitive complexity budget
+quality · quality/cognitive-complexity · default severity: error
+
+What
+  A Go function scores above `contracts.complexity.max` (default 15).
+
+Why
+  Deeply nested branches, loops, and mixed boolean chains force readers to
+  hold many conditions in working memory at once, which makes bugs harder to
+  spot and changes riskier to review.
+
+Fix
+  Flatten nesting with early returns and extract cohesive helpers that each do
+  one job. Tune `contracts.complexity.max` (or `include_tests: false`, or `0`
+  to disable) in `gofastr.settings.yml`, or pass `--no-complexity`.
+
+Example
+  ✗ func process(items []int, flag bool) int {
+  ✗ 	total := 0
+  ✗ 	for _, x := range items {
+  ✗ 		if x > 0 {
+  ✗ 			if flag {
+  ✗ 				for i := 0; i < x; i++ {
+  ✗ 					if i%2 == 0 {
+  ✗ 						if i > 10 {
+  ✗ 							total += i
+  ✗ 						}
+  ✗ 					}
+  ✗ 				}
+  ✗ 			}
+  ✗ 		}
+  ✗ 	}
+  ✗ 	return total
+  ✗ }
+  ✓ func process(items []int, flag bool) int {
+  ✓ 	if !flag {
+  ✓ 		return 0
+  ✓ 	}
+  ✓ 	total := 0
+  ✓ 	for _, x := range items {
+  ✓ 		total += sumEvenAboveTen(x)
+  ✓ 	}
+  ✓ 	return total
+  ✓ }
+
+Docs
+  gofastr docs contracts
+  https://gofastr.dev/docs/contracts
+
+Suppress once
+  //gofastr:allow(GOFASTR2201) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR2201: warn   # or off
+
+=== gofastr verify --explain GOFASTR2201 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR2201",
+      "slug": "quality/cognitive-complexity",
+      "title": "Function exceeds the cognitive complexity budget",
+      "capability": "quality",
+      "severity": "error",
+      "summary": "A Go function scores above `contracts.complexity.max` (default 15).",
+      "why": "Deeply nested branches, loops, and mixed boolean chains force readers to hold many conditions in working memory at once, which makes bugs harder to spot and changes riskier to review.",
+      "fix": "Flatten nesting with early returns and extract cohesive helpers that each do one job. Tune `contracts.complexity.max` (or `include_tests: false`, or `0` to disable) in `gofastr.settings.yml`, or pass `--no-complexity`.",
+      "examples": [
+        {
+          "bad": "func process(items []int, flag bool) int {\n\ttotal := 0\n\tfor _, x := range items {\n\t\tif x \u003e 0 {\n\t\t\tif flag {\n\t\t\t\tfor i := 0; i \u003c x; i++ {\n\t\t\t\t\tif i%2 == 0 {\n\t\t\t\t\t\tif i \u003e 10 {\n\t\t\t\t\t\t\ttotal += i\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n\treturn total\n}",
+          "good": "func process(items []int, flag bool) int {\n\tif !flag {\n\t\treturn 0\n\t}\n\ttotal := 0\n\tfor _, x := range items {\n\t\ttotal += sumEvenAboveTen(x)\n\t}\n\treturn total\n}"
+        }
+      ],
+      "doc": "contracts",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/contracts",
+      "docCommand": "gofastr docs contracts",
+      "suppress": "//gofastr:allow(GOFASTR2201) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR2202
+
+GOFASTR2202  Duplicate Go code block exceeds the token threshold
+quality · quality/duplicate-code · default severity: error
+
+What
+  Two or more Go code blocks share the same AST structure across at least
+  `contracts.duplication.tokens` nodes (default 80).
+
+Why
+  Copied logic drifts over time: a bug fix or security check applied to one
+  copy silently misses the other.
+
+Fix
+  Extract the shared logic by composition into a single helper function or
+  type. If two sites genuinely cannot share code, waive with
+  `//gofastr:allow(GOFASTR2202) <reason>`, tune `contracts.duplication.tokens`
+  (or `include_tests: false`, or `0` to disable) in `gofastr.settings.yml`, or
+  pass `--no-dupl`.
+
+Example
+  ✗ // orders.go and invoices.go repeat the same 20-line validation & normalization block
+  ✗ func validateOrder(in OrderInput) error { /* ... 80+ AST tokens ... */ }
+  ✗ func validateInvoice(in InvoiceInput) error { /* ... same 80+ AST tokens ... */ }
+  ✓ // shared helper called by both sites
+  ✓ func validateLineItems(items []LineItem) error { /* ... one implementation ... */ }
+
+Docs
+  gofastr docs contracts
+  https://gofastr.dev/docs/contracts
+
+Suppress once
+  //gofastr:allow(GOFASTR2202) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR2202: warn   # or off
+
+=== gofastr verify --explain GOFASTR2202 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR2202",
+      "slug": "quality/duplicate-code",
+      "title": "Duplicate Go code block exceeds the token threshold",
+      "capability": "quality",
+      "severity": "error",
+      "summary": "Two or more Go code blocks share the same AST structure across at least `contracts.duplication.tokens` nodes (default 80).",
+      "why": "Copied logic drifts over time: a bug fix or security check applied to one copy silently misses the other.",
+      "fix": "Extract the shared logic by composition into a single helper function or type. If two sites genuinely cannot share code, waive with `//gofastr:allow(GOFASTR2202) \u003creason\u003e`, tune `contracts.duplication.tokens` (or `include_tests: false`, or `0` to disable) in `gofastr.settings.yml`, or pass `--no-dupl`.",
+      "examples": [
+        {
+          "bad": "// orders.go and invoices.go repeat the same 20-line validation \u0026 normalization block\nfunc validateOrder(in OrderInput) error { /* ... 80+ AST tokens ... */ }\nfunc validateInvoice(in InvoiceInput) error { /* ... same 80+ AST tokens ... */ }",
+          "good": "// shared helper called by both sites\nfunc validateLineItems(items []LineItem) error { /* ... one implementation ... */ }"
+        }
+      ],
+      "doc": "contracts",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/contracts",
+      "docCommand": "gofastr docs contracts",
+      "suppress": "//gofastr:allow(GOFASTR2202) \u003creason\u003e"
     }
   ]
 }

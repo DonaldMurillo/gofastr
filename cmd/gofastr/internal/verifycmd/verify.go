@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,30 +36,7 @@ func RunVerify(args []string) {
 		cli.OsExit(2)
 		return
 	}
-	switch {
-	case opts.help:
-		printVerifyUsage()
-		return
-	case opts.pkg != nil && (opts.list || opts.deferred || opts.explain != ""):
-		failRun(opts.json, "--pkg requires full verification")
-		cli.OsExit(2)
-		return
-	case opts.deferred:
-		if opts.list || opts.explain != "" || opts.fix || opts.audit || opts.report || opts.baselineWrite || opts.baselineSet || opts.changed || opts.sarifPath != "" || len(opts.rules)+len(opts.capabilities)+len(opts.analyzers) > 0 {
-			failRun(opts.json, "--deferred lists the whole project's deferred requirements and cannot be combined with other actions or filters")
-			cli.OsExit(2)
-			return
-		}
-		if err := listDeferred(opts.root, opts.configPath, opts.json); err != nil {
-			failRun(opts.json, "%v", err)
-			cli.OsExit(2)
-		}
-		return
-	case opts.explain != "":
-		explainRule(opts.explain, opts.json)
-		return
-	case opts.list:
-		listRules(opts.json, opts.capabilities)
+	if handled := runVerifyQuery(opts); handled {
 		return
 	}
 	code, err := (&verifyRun{opts: opts}).run()
@@ -67,6 +45,53 @@ func RunVerify(args []string) {
 		code = 2
 	}
 	cli.OsExit(code)
+}
+
+func runVerifyQuery(opts verifyOptions) bool {
+	if opts.help {
+		printVerifyUsage()
+		return true
+	}
+	if opts.pkg != nil && (opts.list || opts.deferred || opts.explain != "") {
+		failRun(opts.json, "--pkg requires full verification")
+		cli.OsExit(2)
+		return true
+	}
+	if opts.deferred {
+		runDeferredList(opts)
+		return true
+	}
+	if opts.explain != "" {
+		if opts.hasSuppressFlags() || opts.hasQualityFlags() {
+			failRun(opts.json, "--explain cannot be combined with --suppress or quality override flags")
+			cli.OsExit(2)
+			return true
+		}
+		explainRule(opts.explain, opts.json)
+		return true
+	}
+	if opts.list {
+		if opts.hasSuppressFlags() || opts.hasQualityFlags() {
+			failRun(opts.json, "--list cannot be combined with --suppress or quality override flags")
+			cli.OsExit(2)
+			return true
+		}
+		listRules(opts.json, opts.capabilities)
+		return true
+	}
+	return false
+}
+
+func runDeferredList(opts verifyOptions) {
+	if opts.list || opts.explain != "" || opts.fix || opts.audit || opts.report || opts.baselineWrite || opts.baselineSet || opts.hasSuppressFlags() || opts.hasQualityFlags() || opts.changed || opts.sarifPath != "" || len(opts.rules)+len(opts.capabilities)+len(opts.analyzers) > 0 {
+		failRun(opts.json, "--deferred lists the whole project's deferred requirements and cannot be combined with other actions or filters")
+		cli.OsExit(2)
+		return
+	}
+	if err := listDeferred(opts.root, opts.configPath, opts.json); err != nil {
+		failRun(opts.json, "%v", err)
+		cli.OsExit(2)
+	}
 }
 
 // verifyRun is one run over a tree: each step reads what the one before left.
@@ -129,6 +154,9 @@ func (v *verifyRun) run() (int, error) {
 		return 0, err
 	}
 	v.narrow()
+	if v.opts.suppress {
+		return v.writeSuppressions()
+	}
 	if v.opts.audit {
 		if err := v.runCodeAudit(); err != nil {
 			return 0, fmt.Errorf("--audit: %w", err)
@@ -244,17 +272,54 @@ func (v *verifyRun) filterCodeEscalations(in []codeaudit.CodeEscalation) []codea
 }
 
 func (o verifyOptions) conflict() error {
-	switch {
-	case !o.baselineWrite:
+	if err := o.suppressConflict(); err != nil {
+		return err
+	}
+	if !o.baselineWrite {
 		return nil
+	}
+	switch {
 	case o.sarifPath != "":
 		return errors.New("--baseline-write and --sarif cannot be combined; record the baseline and export SARIF in separate runs")
 	case o.report:
 		return errors.New("--baseline-write and --report cannot be combined; record the baseline and read the report in separate runs")
 	case o.audit:
 		return errors.New("--baseline-write and --audit cannot be combined; record the baseline and run the code audit in separate runs")
-	case len(o.rules) > 0 || len(o.capabilities) > 0 || len(o.analyzers) > 0:
-		return errors.New("--baseline-write records the whole tree's accepted debt; combined with --rule or a capability filter it would erase every other rule's entries. Run it without filters")
+	case len(o.rules) > 0 || len(o.capabilities) > 0 || len(o.analyzers) > 0 || o.noComplexity || o.noDupl || o.maxComplexity != "" || o.duplTokens != "":
+		return errors.New("--baseline-write records the whole tree's accepted debt; combined with --rule, a capability filter, or complexity/duplication overrides it would alter or erase other rules' entries. Run it without filters")
+	}
+	return nil
+}
+
+func (o verifyOptions) hasSuppressFlags() bool {
+	return o.suppress || o.reasonSet || o.fileSet || o.funcSet || o.matchSet
+}
+
+func (o verifyOptions) hasQualityFlags() bool {
+	return o.noComplexity || o.noDupl || o.maxComplexity != "" || o.duplTokens != "" || o.allowCommands
+}
+
+func (o verifyOptions) suppressConflict() error {
+	hasSubFlag := o.reasonSet || o.fileSet || o.funcSet || o.matchSet
+	if !o.suppress {
+		if hasSubFlag {
+			return errors.New("--reason, --file, --function, and --match require --suppress")
+		}
+		return nil
+	}
+	switch {
+	case strings.TrimSpace(o.reason) == "":
+		return errors.New("--suppress requires --reason <why>")
+	case o.baselineWrite:
+		return errors.New("--suppress and --baseline-write cannot be combined")
+	case o.fix:
+		return errors.New("--suppress and --fix cannot be combined")
+	case o.sarifPath != "":
+		return errors.New("--suppress and --sarif cannot be combined")
+	case o.report:
+		return errors.New("--suppress and --report cannot be combined")
+	case o.audit:
+		return errors.New("--suppress and --audit cannot be combined")
 	}
 	return nil
 }
@@ -279,6 +344,9 @@ func (v *verifyRun) load() (err error) {
 	if v.cfg, err = contracts.LoadConfig(v.opts.root, v.opts.configPath); err != nil {
 		return err
 	}
+	if err := v.applyQualityFlags(); err != nil {
+		return err
+	}
 	if v.opts.strict {
 		v.cfg.FailOn = contracts.SeverityWarn
 	}
@@ -287,6 +355,33 @@ func (v *verifyRun) load() (err error) {
 		return err
 	}
 	return v.selectPackage(*v.opts.pkg)
+}
+
+func (v *verifyRun) applyQualityFlags() error {
+	if v.opts.maxComplexity != "" {
+		n, err := parseNonNegFlag("--max-complexity", v.opts.maxComplexity)
+		if err != nil {
+			return err
+		}
+		v.cfg.Complexity.Max = n
+	}
+	if v.opts.duplTokens != "" {
+		n, err := parseNonNegFlag("--dupl-tokens", v.opts.duplTokens)
+		if err != nil {
+			return err
+		}
+		v.cfg.Duplication.Tokens = n
+	}
+	if v.opts.noComplexity {
+		v.cfg.Complexity.Max = 0
+	}
+	if v.opts.noDupl {
+		v.cfg.Duplication.Tokens = 0
+	}
+	if v.opts.allowCommands {
+		v.cfg.AllowCommands = true
+	}
+	return nil
 }
 
 func (v *verifyRun) runVet() (passed bool) {
@@ -787,6 +882,20 @@ type verifyOptions struct {
 	verbose       bool
 	timings       bool
 	noVet         bool
+	noComplexity  bool
+	noDupl        bool
+	allowCommands bool
+	maxComplexity string
+	duplTokens    string
+	suppress      bool
+	reason        string
+	reasonSet     bool
+	files         []string
+	fileSet       bool
+	functions     []string
+	funcSet       bool
+	match         string
+	matchSet      bool
 	report        bool
 	audit         bool
 	help          bool
@@ -820,26 +929,42 @@ func parseVerifyArgs(args []string) (verifyOptions, error) {
 	return opts, nil
 }
 
+func parseNonNegFlag(flag, raw string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("%s expects a non-negative integer, got %q", flag, raw)
+	}
+	return n, nil
+}
+
 func (o *verifyOptions) switches() map[string]*bool {
 	return map[string]*bool{
 		"--help": &o.help, "-h": &o.help, "--json": &o.json, "--list": &o.list, "--deferred": &o.deferred, "--fix": &o.fix,
 		"--strict": &o.strict, "--verbose": &o.verbose, "-v": &o.verbose, "--timings": &o.timings,
-		"--no-vet": &o.noVet, "--baseline-write": &o.baselineWrite, "--changed": &o.changed,
+		"--no-vet": &o.noVet, "--no-complexity": &o.noComplexity, "--no-dupl": &o.noDupl,
+		"--allow-commands": &o.allowCommands, "--suppress": &o.suppress,
+		"--baseline-write": &o.baselineWrite, "--changed": &o.changed,
 		"--report": &o.report, "--audit": &o.audit,
 	}
 }
 
 func (o *verifyOptions) valued() map[string]func(string) {
 	return map[string]func(string){
-		"--config":   func(v string) { o.configPath = v },
-		"--explain":  func(v string) { o.explain = v },
-		"--sarif":    func(v string) { o.sarifPath = v },
-		"--changed":  func(v string) { o.changed, o.changedRef = true, v },
-		"--baseline": func(v string) { o.baselinePath, o.baselineSet = v, true },
-		"--pkg":      func(v string) { o.pkg = &v },
-		"--root":     func(v string) { o.root, o.rootSet = v, true },
-		"--rule":     func(v string) { o.rules = append(o.rules, listedNames(v)...) },
-		"--analyzer": func(v string) { o.analyzers = append(o.analyzers, listedNames(v)...) },
+		"--config":         func(v string) { o.configPath = v },
+		"--explain":        func(v string) { o.explain = v },
+		"--sarif":          func(v string) { o.sarifPath = v },
+		"--changed":        func(v string) { o.changed, o.changedRef = true, v },
+		"--baseline":       func(v string) { o.baselinePath, o.baselineSet = v, true },
+		"--pkg":            func(v string) { o.pkg = &v },
+		"--root":           func(v string) { o.root, o.rootSet = v, true },
+		"--rule":           func(v string) { o.rules = append(o.rules, listedNames(v)...) },
+		"--analyzer":       func(v string) { o.analyzers = append(o.analyzers, listedNames(v)...) },
+		"--max-complexity": func(v string) { o.maxComplexity = v },
+		"--dupl-tokens":    func(v string) { o.duplTokens = v },
+		"--reason":         func(v string) { o.reason, o.reasonSet = v, true },
+		"--file":           func(v string) { o.files, o.fileSet = append(o.files, listedNames(v)...), true },
+		"--function":       func(v string) { o.functions, o.funcSet = append(o.functions, listedFuncNames(v)...), true },
+		"--match":          func(v string) { o.match, o.matchSet = v, true },
 	}
 }
 
@@ -849,6 +974,34 @@ func listedNames(list string) []string {
 		if name = strings.TrimSpace(name); name != "" {
 			out = append(out, name)
 		}
+	}
+	return out
+}
+
+// listedFuncNames splits comma-separated function names without splitting on
+// commas inside generic type parameter lists like `(*Map[K,V]).Get`.
+func listedFuncNames(list string) []string {
+	var out []string
+	depth, start := 0, 0
+	for i := 0; i < len(list); i++ {
+		switch list[i] {
+		case '[':
+			depth++
+		case ']':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				if item := strings.TrimSpace(list[start:i]); item != "" {
+					out = append(out, item)
+				}
+				start = i + 1
+			}
+		}
+	}
+	if item := strings.TrimSpace(list[start:]); item != "" {
+		out = append(out, item)
 	}
 	return out
 }
@@ -886,7 +1039,7 @@ severity unless a gofastr.settings.yml relaxes it, or a
 
 %s:
   meta  routing  permissions  security  data  entities
-  architecture  rendering  accessibility  performance  testing  seo  ai
+  architecture  rendering  accessibility  performance  testing  seo  ai  quality
 
 Set GOFASTR_SEO_URL to select an existing server. Filtered runs and
 --no-vet use existing coverage unless a URL is supplied.
@@ -910,6 +1063,13 @@ Set GOFASTR_SEO_URL to select an existing server. Filtered runs and
   --baseline-write   Write current gating findings as accepted debt to the
                      baseline file. Commit the file to share it with the team.
   --baseline <file>  Use a baseline other than .gofastr-contracts-baseline.json
+  --suppress         Record matched findings under contracts.allow in
+                     gofastr.settings.yml (requires --reason). Pair with --rule,
+                     --file, --function, --match, or --changed to narrow targets.
+  --reason <text>    Why the suppressed finding(s) are accepted (used with --suppress)
+  --file <glob>      Narrow --suppress to findings in matching file(s), comma-separated
+  --function <name>  Narrow --suppress to findings in matching Go function(s)
+  --match <text>     Narrow --suppress to findings whose message contains <text>
   --changed[=<ref>]  Report only findings in files this change touched.
                      Bare form = uncommitted work; with a ref = everything
                      since the fork point with it (e.g. --changed=main).
@@ -924,6 +1084,12 @@ Set GOFASTR_SEO_URL to select an existing server. Filtered runs and
                      time, so the edits stay reviewable.
   --root <dir>       Project root (default: .)
   --no-vet           Skip the vet stage (go vet and the GoFastr analyzers)
+  --no-complexity    Skip cognitive complexity checks (GOFASTR2201) for this run
+  --no-dupl          Skip duplicate-code checks (GOFASTR2202) for this run
+  --max-complexity <n>
+                     Override the cognitive complexity limit for this run (0 disables)
+  --dupl-tokens <n>  Override the duplicate-code AST token threshold (0 disables)
+  --allow-commands   Allow external analyzer commands from a discovered settings file
   --timings          Show per-analyzer wall time
   --verbose, -v      Show the full explanation under every finding; with
                      --report, every place and not the first five
@@ -936,6 +1102,7 @@ Set GOFASTR_SEO_URL to select an existing server. Filtered runs and
   gofastr verify --json | jq '.diagnostics[] | select(.severity=="error")'
   gofastr verify --sarif verify.sarif
   gofastr verify --report --no-vet
+  gofastr verify --suppress --rule GOFASTR2201 --file parse.go --reason "parser mirrors grammar"
 
 %s: 0 clean · 1 findings at or above the fail-on severity · 2 bad usage
 `,
