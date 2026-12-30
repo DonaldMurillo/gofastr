@@ -25,6 +25,19 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+## [0.108.0] - 2026-12-30
+
+### Added
+
+- **Hydrate controls in an existing Go page.** Mount `widget.HydrationHandler()`
+  on your HTTP mux. Use `widget.HydrationTagFor("account")` for signals and
+  tabs in one container, or `widget.HydrationTag()` for controls across the
+  page. Both load behavior modules on demand and leave routing to your app.
+  Custom behaviors can opt into scoped hydration with `registry.RootScoped()`.
+- **Add navigation and widget discovery** with `widget.RuntimeHandler()` and
+  `widget.RuntimeTag()`. See [the adoption guide](framework/docs/content/browser-runtime.md#hydrate-a-control-in-an-existing-go-page)
+  to choose a runtime and mount it on `net/http`.
+
 ### Changed
 
 - **Every package holds a coverage floor.** `scripts/coverage-floors.sh`
