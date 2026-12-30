@@ -16,6 +16,8 @@
   NS.loadedModules = NS.loadedModules || {};
   NS.loadedModules[NAME] = true;
 
+  const boundary = NS.root || document;
+
   function within(root, sel) {
     const out = [];
     if (root.matches && root.matches(sel)) out.push(root);
@@ -28,7 +30,7 @@
   // carry a "plan" control, and a region inside one form must follow
   // that form's plan, not whichever control the document happens to
   // offer first. A region with no form of its own — or one whose form
-  // holds no control of that name — reads the document, preferring
+  // holds no control of that name — reads the hydration scope, preferring
   // controls no form owns: a form-less control is a page-level switch
   // a region outside the forms can belong to, where the first form's
   // control of the same name is that form's business. Among several
@@ -36,9 +38,9 @@
   // deterministic.
   function watchedControls(region, name) {
     const sel = '[name="' + CSS.escape(name) + '"]';
-    const all = document.querySelectorAll(sel);
+    const all = within(boundary, sel);
     const form = region.closest('form');
-    if (form) {
+    if (form && boundary.contains(form)) {
       // The form's controls are the ones it owns, not the ones inside
       // it: a control outside the element with form="id" belongs to
       // it, and one inside with form= pointing elsewhere does not.
@@ -111,7 +113,7 @@
   // outer region's condition meant to keep out of the page and out of
   // the submit.
   function insideHiddenWhen(el) {
-    for (let anc = el.parentElement; anc; anc = anc.parentElement) {
+    for (let anc = el.parentElement; anc && boundary.contains(anc); anc = anc.parentElement) {
       if (anc.matches && anc.matches('[data-hui-when]') && anc.hidden) return true;
     }
     return false;
@@ -150,7 +152,13 @@
   }
 
   function scan(root) {
-    const scope = root && root.querySelectorAll ? root : document;
+    const scope = root && root.querySelectorAll ? root : boundary;
+    if (NS.root && !boundary.contains(scope)) return;
+    // A newly inserted field can drive an existing region in a sibling subtree.
+    if (NS.root && (scope.matches('[name]') || scope.querySelector('[name]'))) {
+      sync();
+      return;
+    }
     let regions = within(scope, '[data-hui-when]');
     // A subtree inserted inside a region arrives with no region of its
     // own above it: sync every enclosing region as well, so a control
@@ -161,9 +169,9 @@
     // the region around it must un-hide that region before the regions
     // inside the swap look up, or they read the stale hidden and stay
     // buried until the next input.
-    if (scope !== document && scope.closest) {
+    if (scope !== boundary && scope.closest) {
       const enclosing = [];
-      for (let r = scope.closest('[data-hui-when]'); r; r = r.parentElement && r.parentElement.closest('[data-hui-when]')) {
+      for (let r = scope.closest('[data-hui-when]'); r && boundary.contains(r); r = r.parentElement && r.parentElement.closest('[data-hui-when]')) {
         if (regions.indexOf(r) === -1) enclosing.unshift(r);
       }
       regions = enclosing.concat(regions);
@@ -171,24 +179,16 @@
     if (regions.length) syncWhenRegions(regions);
   }
 
-  // Delegated from the document, bound once at load: the watched
-  // controls change through the document, and a region may watch a
-  // control outside its own form (and one outside every form may watch
-  // a control inside one), so no smaller scope holds.
-  document.addEventListener('input', function () {
-    syncWhenRegions(document.querySelectorAll('[data-hui-when]'));
-  });
-  document.addEventListener('change', function () {
-    syncWhenRegions(document.querySelectorAll('[data-hui-when]'));
-  });
-  // A form reset puts the watched controls back with no input or change
-  // event, and the reset event fires BEFORE the values move: the regions
-  // follow once the reset has run.
-  document.addEventListener('reset', function () {
-    setTimeout(function () { syncWhenRegions(document.querySelectorAll('[data-hui-when]')); }, 0);
-  });
+  function sync() {
+    syncWhenRegions(within(boundary, '[data-hui-when]'));
+  }
 
-  scan(document);
+  boundary.addEventListener('input', sync);
+  boundary.addEventListener('change', sync);
+  // Reset fires before the browser restores the form's values.
+  boundary.addEventListener('reset', function () { setTimeout(sync, 0); });
+
+  sync();
   NS._moduleScanners = NS._moduleScanners || {};
   NS._moduleScanners[NAME] = scan;
 })();
