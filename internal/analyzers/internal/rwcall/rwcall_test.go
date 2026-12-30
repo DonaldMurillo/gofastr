@@ -2,6 +2,7 @@ package rwcall_test
 
 import (
 	"go/ast"
+	"go/types"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/rwcall"
@@ -30,4 +31,24 @@ func TestResponseWriteTargets(t *testing.T) {
 			analysistest.Run(t, analysistest.TestData(), analyzer, fixture)
 		})
 	}
+}
+
+func TestWritersFollowHelpersThatWriteAParameter(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), &analysis.Analyzer{
+		Name: "rwcallwriters",
+		Doc:  "check response writes through local helpers",
+		Run: func(pass *analysis.Pass) (any, error) {
+			writers := rwcall.Writers(pass, func(*types.Func) []int { return nil })
+			for _, file := range pass.Files {
+				ast.Inspect(file, func(node ast.Node) bool {
+					call, ok := node.(*ast.CallExpr)
+					if ok && rwcall.Target(pass, call, func(fn *types.Func) []int { return writers[fn] }) != nil {
+						pass.Reportf(call.Pos(), "response write")
+					}
+					return true
+				})
+			}
+			return nil, nil
+		},
+	}, "helpers")
 }

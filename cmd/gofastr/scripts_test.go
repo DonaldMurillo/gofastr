@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -88,38 +89,159 @@ func TestRedScriptRunsAllWhenAffectedFails(t *testing.T) {
 	}
 }
 
-//gofastr:test-reads scripts/coverage-floors.sh
-func TestCoverageReportsMissingAndContinues(t *testing.T) {
-	t.Parallel()
+const coverageModule = "example.com/m"
+
+const coverageFakeGo = `#!/bin/bash
+[ "$1" = list ] && { echo ` + coverageModule + `; exit 0; }
+for arg in "$@"; do case "$arg" in -coverprofile=*) printf 'mode: set\n` + coverageModule + `/g/main.go:1.1,2.2 91 1\n` + coverageModule + `/g/main.go:3.1,4.2 9 0\n' > "${arg#-coverprofile=}";; esac; done
+case "$*" in
+*none*) echo '? package [no test files]' ;;
+*broken*) echo '--- FAIL: TestBroken'; exit 1 ;;
+*) echo 'ok package coverage: 91.0% of statements' ;;
+esac
+`
+
+const coverageTable = `# a comment the rebaseline keeps
+./a/ 90.0
+./b/ 90.0
+./c/ 90.0
+./f/ 50.0
+./g/ 59.0 match:/proc
+./g/ 90.0 nomatch:/proc
+`
+
+func coverRows(file string, covered, total int) string {
+	return fmt.Sprintf("%[1]s/%[2]s:1.1,2.2 %[3]d 1\n%[1]s/%[2]s:3.1,4.2 %[4]d 0\n", coverageModule, file, covered, total-covered)
+}
+
+func coverageProfile() string {
+	return "mode: set\n" + coverRows("a/a.go", 899, 1000) + coverRows("b/b.go", 919, 1000) +
+		coverRows("c/c.go", 920, 1000) + coverRows("d/d.go", 799, 1000) + coverRows("e/e.go", 800, 1000) +
+		coverRows("examples/x/x.go", 0, 10) + coverRows("g/proc.go", 60, 100) + coverRows("g/main.go", 91, 100)
+}
+
+// runCoverageGate runs the real gate in a repository holding table, one
+// directory per name in dirs, the profile as cover.out and a scope of ./b
+// and ./e as scope.txt, with a go that answers `list -m` and `test`.
+func runCoverageGate(t *testing.T, table, dirs string, env []string, args ...string) (out string, code int, after string) {
+	t.Helper()
 	bash := findCoverageBash(t)
 	source, err := os.ReadFile(filepath.Join("..", "..", "scripts", "coverage-floors.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "scripts"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	writeFixture(t, filepath.Join(dir, "scripts", "coverage-floors.sh"), string(source))
-	body := "#!/bin/bash\nif [[ \"$*\" == *'./battery/admin/'* || \"$*\" == *'./battery/cache/'* ]]; then echo '? package [no test files]'; exit 0; fi\nfor arg in \"$@\"; do case \"$arg\" in -coverprofile=*) printf 'mode: set\\nexample/file.go:1.1,2.2 1 1\\n' > \"${arg#-coverprofile=}\";; esac; done\necho 'ok package coverage: 100.0% of statements'\n"
-	if err := os.WriteFile(filepath.Join(dir, "go"), []byte(body), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	command := exec.Command(bash, "scripts/coverage-floors.sh")
-	command.Dir = dir
-	command.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "GOFASTR_TEST_ALL=1", "COVERPROFILE=")
-	output, err := command.CombinedOutput()
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
-		t.Fatalf("exit=%v out=%s", err, output)
-	}
-	for _, pkg := range []string{"./battery/admin/", "./battery/cache/"} {
-		if !strings.Contains(string(output), "FAIL  "+pkg+" — could not compute a coverage percentage") {
-			t.Errorf("missing diagnostic for %s", pkg)
+	for _, d := range strings.Fields(dirs + " scripts") {
+		if err := os.MkdirAll(filepath.Join(dir, filepath.FromSlash(d)), 0o700); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if !strings.Contains(string(output), "ok    ./battery/auth/") || !strings.Contains(string(output), "ok    ./battery/log/") {
-		t.Errorf("stopped early: %s", output)
+	tablePath := filepath.Join(dir, "scripts", "coverage-floors.txt")
+	writeFixture(t, filepath.Join(dir, "scripts", "coverage-floors.sh"), string(source))
+	writeFixture(t, tablePath, table)
+	writeFixture(t, filepath.Join(dir, "cover.out"), coverageProfile())
+	writeFixture(t, filepath.Join(dir, "scope.txt"), "./b\n./e\n")
+	if err := os.WriteFile(filepath.Join(dir, "go"), []byte(coverageFakeGo), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bash, append([]string{"scripts/coverage-floors.sh"}, args...)...)
+	cmd.Dir = dir
+	cmd.Env = append(append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH")), env...)
+	output, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		t.Fatalf("%v: %s", err, output)
+	}
+	written, err := os.ReadFile(tablePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(output), cmd.ProcessState.ExitCode(), string(written)
+}
+
+type coverageRun struct {
+	table string
+	env   []string
+	args  []string
+	code  int
+	want  []string
+	not   []string
+	after string
+}
+
+func (tc coverageRun) check(t *testing.T, dirs string) {
+	t.Helper()
+	out, code, after := runCoverageGate(t, tc.table, dirs, tc.env, tc.args...)
+	if code != tc.code || after != tc.after {
+		t.Errorf("exit %d, want %d; table:\n%s\nwant:\n%s\noutput:\n%s", code, tc.code, after, tc.after, out)
+	}
+	for _, want := range tc.want {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	for _, not := range tc.not {
+		if strings.Contains(out, not) {
+			t.Errorf("output holds %q:\n%s", not, out)
+		}
+	}
+}
+
+//gofastr:test-reads scripts/coverage-floors.sh
+func TestCoverageGate(t *testing.T) {
+	t.Parallel()
+	const dirs = "a b c d e f g examples/x none broken z"
+	profile := []string{"GOFASTR_TEST_ALL=1", "COVERPROFILE=cover.out"}
+	for name, tc := range map[string]coverageRun{
+		"a merged profile": {
+			table: coverageTable + "./gone/ 50.0\n", env: profile, code: 1, after: coverageTable + "./gone/ 50.0\n",
+			want: []string{
+				"FAIL  ./a/ — coverage 89.9% is below floor 90.0%",
+				"ok    ./b/ — 91.9% (floor 90.0%)",
+				"FAIL  ./c/ — floor 90.0% is stale: coverage is 92.0%, raise the floor to 91.5",
+				"FAIL  ./f/ — affected, but no statements",
+				"ok    ./g/ [match:/proc] — 60.0% (floor 59.0%)",
+				"ok    ./g/ [nomatch:/proc] — 91.0% (floor 90.0%)",
+				"FAIL  ./gone/ — the package is gone",
+				"FAIL  ./d/ — no row, and coverage 79.9% is below the default floor 80.0%",
+				"ok    ./e/ — 80.0% (no row: default floor 80.0%)",
+			},
+			not: []string{"examples/x"},
+		},
+		"a rebaseline raises, adds and drops, and lowers nothing": {
+			table: strings.Replace(coverageTable, "./g/ 59.0", "./g/ 59.8", 1) + "./gone/ 50.0\n",
+			env:   profile, args: []string{"--rebaseline"}, code: 1,
+			want: []string{"FAIL  ./a/", "FAIL  ./f/", "FAIL  ./d/", "3 raised, 1 added, 1 dropped"},
+			after: "# a comment the rebaseline keeps\n./a/ 90.0\n./b/ 91.4\n./c/ 91.5\n./e/ 79.5\n./f/ 50.0\n" +
+				"./g/ 59.8 match:/proc\n./g/ 90.5 nomatch:/proc\n",
+		},
+		"a prepared scope": {
+			table: coverageTable, env: []string{"GOFASTR_TEST_ALL=0", "COVERPROFILE=cover.out"},
+			args: []string{"--affected-file", "scope.txt"}, after: coverageTable,
+			want: []string{"ok    ./b/", "ok    ./e/", "5 unaffected floor(s) skipped"}, not: []string{"./a/", "./c/", "./d/", "FAIL"},
+		},
+		"a scope file that is missing": {
+			table: coverageTable, env: []string{"GOFASTR_TEST_ALL=0", "COVERPROFILE=cover.out"},
+			args: []string{"--affected-file", "affected.txt"}, code: 1, after: coverageTable,
+			want: []string{"affected.txt"}, not: []string{"floors hold"},
+		},
+		"no profile": {
+			table: "./a/ 90.0\n./none/ 90.0\n./broken/ 90.0\n./g/ 90.0 nomatch:/proc\n./z/ 89.1\n",
+			env:   []string{"GOFASTR_TEST_ALL=1", "COVERPROFILE="}, code: 1,
+			after: "./a/ 90.0\n./none/ 90.0\n./broken/ 90.0\n./g/ 90.0 nomatch:/proc\n./z/ 89.1\n",
+			want: []string{
+				"ok    ./a/ — 91.0% (floor 90.0%)",
+				"FAIL  ./none/ — could not compute a coverage percentage",
+				"FAIL  ./broken/ — tests failed",
+				"ok    ./g/ [nomatch:/proc] — 91.0% (floor 90.0%)",
+				"ok    ./z/ — 91.0% (floor 89.1%)",
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tc.check(t, dirs)
+		})
 	}
 }
 

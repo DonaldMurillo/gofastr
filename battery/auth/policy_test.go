@@ -10,6 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
@@ -356,5 +357,26 @@ func TestSessionPolicy_NextPathBeforeFragment(t *testing.T) {
 				t.Errorf("URL = %q, want %q", res.URL, tc.want)
 			}
 		})
+	}
+}
+
+func TestSessionPolicy_WithBlockAnswersTheStatusAndReason(t *testing.T) {
+	gone := i18n.Define("auth_test.gone", "This page moved")
+	for _, c := range []struct {
+		opts   []auth.PolicyOption
+		status int
+		reason i18n.Phrase
+	}{
+		{[]auth.PolicyOption{auth.WithBlock(403)}, 403, i18n.Phrase{}},
+		{[]auth.PolicyOption{auth.WithBlockReason(410, gone)}, 410, gone},
+		{[]auth.PolicyOption{auth.WithRenderAlt(func() component.Component { return &stubComp{tag: "alt"} }), auth.WithBlock(0)}, 401, i18n.Phrase{}},
+	} {
+		a := app.NewApp("t")
+		a.RegisterScreen(app.NewScreen("/dash", &stubComp{tag: "dash"}).WithPolicy(auth.SessionPolicy(c.opts...)), nil)
+		r := httptest.NewRequest("GET", "/dash", nil)
+		res, err := a.RenderPageResult(app.WithRequest(r.Context(), r), "/dash")
+		if err != nil || res.Kind != app.DecisionBlock || res.Status != c.status || res.Reason != c.reason || res.URL != "" || strings.Contains(string(res.HTML), "dash") {
+			t.Errorf("block %d: %+v, %v", c.status, res, err)
+		}
 	}
 }

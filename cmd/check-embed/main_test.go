@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/cmd/check-embed/embedcheck"
+	"github.com/DonaldMurillo/gofastr/internal/outputtest"
 )
 
 func buildCheckEmbedBinary(t *testing.T) string {
@@ -103,5 +105,25 @@ func TestCLIPrintsOneLinePerNoteBeforeTheVerdict(t *testing.T) {
 	}
 	if printed != len(notes) {
 		t.Errorf("printed %d note lines for %d notes\n%s", printed, len(notes), output)
+	}
+}
+
+func TestMainPrintsTheTickAndCountsUnfollowedPlaces(t *testing.T) {
+	t.Chdir("testdata")
+	args := os.Args
+	t.Cleanup(func() { os.Args = args })
+	for pattern, want := range map[string]string{
+		"./src/clean":      "  ✓ no embeddable surface registers a server action\n",
+		"./src/unresolved": "  ✓ no embeddable surface registers a server action (1 place(s) not statically followable: see above)\n",
+	} {
+		os.Args = []string{"check-embed", pattern}
+		var stdout string
+		notes := outputtest.Stderr(t, func() { stdout = outputtest.Stdout(t, main) })
+		if stdout != want {
+			t.Errorf("%s: stdout = %q, want %q", pattern, stdout, want)
+		}
+		if strings.Contains(notes, "interface-typed") != (pattern == "./src/unresolved") {
+			t.Errorf("%s: stderr notes = %q", pattern, notes)
+		}
 	}
 }

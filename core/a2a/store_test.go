@@ -860,3 +860,34 @@ func TestStoreWriteFailureSettlesGeneric(t *testing.T) {
 		}
 	}
 }
+
+func TestTrimPushConfigsKeepsTheNewest(t *testing.T) {
+	for _, c := range storeConstructors(t) {
+		t.Run(c.name, func(t *testing.T) {
+			st, ctx, base := c.new(t), context.Background(), time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC)
+			pfx := fmt.Sprintf("tp%d-", time.Now().UnixNano())
+			owner, other, task := pfx+"alice", pfx+"bob", pfx+"t1"
+			add := func(owner, id string, minute int) {
+				t.Helper()
+				mustOK(t, st.CreatePushConfig(ctx, &PushConfigRecord{Config: PushNotificationConfig{ID: id, TaskID: task, URL: "https://example.com/hook"}, Owner: owner, CreatedAt: base.Add(time.Duration(minute) * time.Minute)}))
+			}
+			for id, minute := range map[string]int{"c3": 0, "c1": 1, "c4": 2, "c2": 2} {
+				add(owner, id, minute)
+			}
+			add(other, "c0", 0)
+			trim := st.(RetentionTrimmer)
+			for _, keep := range []int{-1, 4, 9} {
+				mustOK(t, trim.TrimPushConfigs(ctx, owner, task, keep))
+				assertPushConfigCount(t, st, ctx, owner, task, 4)
+			}
+			mustOK(t, trim.TrimPushConfigs(ctx, owner, task, 2))
+			left, err := st.ListPushConfigs(ctx, owner, task)
+			if err != nil || len(left) != 2 || left[0].Config.ID != "c2" || left[1].Config.ID != "c4" {
+				t.Fatalf("configs after trim = %+v, %v; want the newest two, c2 then c4", left, err)
+			}
+			assertPushConfigCount(t, st, ctx, other, task, 1)
+			mustOK(t, trim.TrimPushConfigs(ctx, owner, task, 0))
+			assertPushConfigCount(t, st, ctx, owner, task, 0)
+		})
+	}
+}

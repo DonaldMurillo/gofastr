@@ -654,6 +654,28 @@ func TestValidateDescriptor_rejectsDuplicateRouteID(t *testing.T) {
 	wantErr(t, err2(ValidateProcessModuleDescriptor(d, nil)))
 }
 
+func TestValidateDescriptor_namesTheBrokenField(t *testing.T) {
+	for _, c := range []struct {
+		field, rule string
+		mod         func(*ProcessModuleDescriptor)
+	}{
+		{"name", "empty", func(d *ProcessModuleDescriptor) { d.Name = "" }},
+		{"name", "pattern", func(d *ProcessModuleDescriptor) { d.Name = "9lives" }},
+		{"version", "empty", func(d *ProcessModuleDescriptor) { d.Version = "" }},
+		{"artifact_path", "empty", func(d *ProcessModuleDescriptor) { d.ArtifactPath = "" }},
+		{"routes[1].id", "pattern", func(d *ProcessModuleDescriptor) { d.Routes[1].ID = "has space" }},
+		{"tools[0].id", "pattern", func(d *ProcessModuleDescriptor) { d.Tools = []ToolDigest{{ID: "", SHA256: hex256("c3")}} }},
+		{"tools[1].id", "duplicate", func(d *ProcessModuleDescriptor) {
+			d.Tools = []ToolDigest{{ID: "find", SHA256: hex256("c3")}, {ID: "find", SHA256: hex256("c3")}}
+		}},
+		{"tools[0].sha256", "", func(d *ProcessModuleDescriptor) { d.Tools = []ToolDigest{{ID: "find", SHA256: "short"}} }},
+	} {
+		d := validDescriptor()
+		c.mod(&d)
+		checkDescErr(t, err2(ValidateProcessModuleDescriptor(d, nil)), c.field, c.rule)
+	}
+}
+
 func TestComputeSurfaceSHA256_stable(t *testing.T) {
 	d := validDescriptor()
 	h1, err := ComputeSurfaceSHA256(d)

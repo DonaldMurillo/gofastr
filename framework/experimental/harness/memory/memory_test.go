@@ -133,3 +133,42 @@ func TestEntryOverwriteTightened(t *testing.T) {
 	must(t, s.Save(Entry{Name: "user_role", Description: "d", Type: TypeUser, Body: "b"}))
 	filepermtest.AssertOwnerOnly(t, p, 0o600)
 }
+
+func TestStoreLoadsHandWrittenEntriesAndRefusesBrokenOnes(t *testing.T) {
+	dir := t.TempDir()
+	const hand = "---\n# written by hand\n\nname: \"style\"\ndescription: 'Prefer short names'\nstray line without a colon\nmetadata:\n\ttype: feedback\n  owner: me\n---\nUse i, not index.\n"
+	must(t, os.WriteFile(filepath.Join(dir, "style.md"), []byte(hand), 0o600))
+	must(t, os.WriteFile(filepath.Join(dir, "MEMORY.md"), []byte("- not an entry\n"), 0o600))
+	must(t, os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("ignored"), 0o600))
+	must(t, os.Mkdir(filepath.Join(dir, "archive.md"), 0o700))
+	s, err := New(dir)
+	must(t, err)
+	e, ok := s.Get("style")
+	if !ok || len(s.All()) != 1 || e.Description != "Prefer short names" || e.Type != TypeFeedback || e.Body != "Use i, not index.\n" || e.Path != filepath.Join(dir, "style.md") {
+		t.Fatalf("loaded %+v (ok=%v) of %d entries", e, ok, len(s.All()))
+	}
+	if s.Relevant("", 3) != nil || s.Relevant("names", 0) != nil || len(s.Relevant("unrelated words", 3)) != 0 {
+		t.Error("Relevant returned entries for an empty query, a zero limit or no overlap")
+	}
+	if picks := s.Relevant("index", 3); len(picks) != 1 || picks[0].Name != "style" {
+		t.Errorf("a body-only match was not found: %+v", picks)
+	}
+	if err := s.Delete("never-saved"); err != nil {
+		t.Errorf("Delete of an unknown name = %v, want nil", err)
+	}
+
+	for _, tc := range []struct{ raw, want string }{
+		{"name: x\n", "missing frontmatter"},
+		{"---\nname: x\ndescription: d\n", "unterminated frontmatter"},
+		{"---\nname: x\ndescription: d\ntype: user\n---\n", `invalid type ""`},
+	} {
+		bad := t.TempDir()
+		must(t, os.WriteFile(filepath.Join(bad, "broken.md"), []byte(tc.raw), 0o600))
+		if _, err := New(bad); err == nil || !strings.Contains(err.Error(), "broken.md: ") || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("New over %q = %v, want the file named and %q", tc.raw, err, tc.want)
+		}
+	}
+	if _, err := New(filepath.Join(dir, "style.md", "sub")); err == nil {
+		t.Error("New under a regular file succeeded")
+	}
+}

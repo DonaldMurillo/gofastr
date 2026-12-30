@@ -1,12 +1,17 @@
 package primitives
 
 import (
+	"bufio"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -193,6 +198,12 @@ func TestLintRefuses(t *testing.T) {
 		{"invariant id not kebab", "id: rows-keep-order", "id: Rows_Keep", "must be kebab-case"},
 		{"missing rule", "    rule: Rows keep their order.\n", "", "missing rule"},
 		{"test does not exist", "TestOrder", "TestGone", "test TestGone does not exist in pkg/store"},
+		{"no code", "code:\n  - pkg/store/\n", "", "missing code: a primitive owns at least one path"},
+		{"imports without from", "    from: [pkg/store]\n", "", "missing from: name the packages the ban applies to"},
+		{"analyzer outside its root", "analyzer: orderly", "analyzer: ../orderly", `analyzer "../orderly" must be a package relative to internal/analyzers`},
+		{"parity of a missing file", "contract: RULE1", "check: file_parity(pkg/gone.go == pkg/store/store.go)", `check file_parity: "pkg/gone.go" is not a file`},
+		{"parity with a missing file", "contract: RULE1", "check: file_parity(pkg/store/store.go == pkg/gone.go)", `check file_parity: "pkg/gone.go" is not a file`},
+		{"parity of files that differ", "contract: RULE1", "check: file_parity(pkg/store/store.go == pkg/heavy/heavy.go)", "check file_parity failed: pkg/store/store.go and pkg/heavy/heavy.go differ in content"},
 		{"test without package", "pkg/store.TestOrder", "TestOrder", "must be <package dir>.<TestName>"},
 		{"property does not exist", "      - test: pkg/store.TestOrder\n", "      - property: pkg/store.FuzzGone\n", "property FuzzGone does not exist in pkg/store"},
 		{"property without package", "      - test: pkg/store.TestOrder\n", "      - property: FuzzOrder\n", "must be <package dir>.<TestName|FuzzName>"},
@@ -320,6 +331,17 @@ func TestLoaderRefusals(t *testing.T) {
 		{"a dot in a directory name", "primitives/shop.till/primitive.yml", "primitive: shop.till\nsummary: Takes money.\ncode:\n  - docs/store.md\n", `directory "shop.till" is not a kebab-case primitive name`},
 		{"a blank list entry", "primitives/blank/primitive.yml", "primitive: blank\nsummary: Is blank.\ncode:\n  - docs/store.md\ndocs:\n  - \"\"\n", "docs entry is empty"},
 		{"a list where a string belongs", "primitives/listy/primitive.yml", "primitive: listy\nsummary: [a, b]\ncode:\n  - docs/store.md\n", "summary must be a string"},
+		{"a primitive at the registry root", "primitives/primitive.yml", "primitive: root\nsummary: Sits too high.\n", "sits at the registry root"},
+		{"a list where a primitive belongs", "primitives/listy/primitive.yml", "- primitive: listy\n", "primitive must be a mapping"},
+		{"an empty summary", "primitives/blank/primitive.yml", "primitive: blank\nsummary: ''\ncode:\n  - docs/store.md\n", "summary is empty"},
+		{"an obligation that is no mapping", "primitives/bad/primitive.yml", "primitive: bad\nobligations:\n  - nope\n", "obligations entry must be a mapping"},
+		{"an import rule that is no mapping", "primitives/bad/primitive.yml", "primitive: bad\nimports:\n  - nope\n", "imports entry must be a mapping"},
+		{"a twin that is no mapping", "primitives/bad/primitive.yml", "primitive: bad\ntwins:\n  - nope\n", "twins entry must be a mapping"},
+		{"a site that is no mapping", "primitives/bad/primitive.yml", "primitive: bad\ntwins:\n  - job: Sorting\n    sites:\n      - nope\n", "primitive.yml:5: site must be a mapping"},
+		{"an invariant that is no mapping", "primitives/bad/primitive.yml", "primitive: bad\ninvariants:\n  - nope\n", "primitive.yml:3: invariant must be a mapping"},
+		{"an enforcer that is no mapping", "primitives/bad/primitive.yml", "primitive: bad\ninvariants:\n  - id: x\n    enforced_by:\n      - nope\n", "enforced_by entry must be a mapping"},
+		{"a decision that is no mapping", "primitives/bad/primitive.yml", "primitive: bad\ndecisions:\n  - nope\n", "primitive.yml:3: decision must be a mapping"},
+		{"a rejected option that is no mapping", "primitives/bad/primitive.yml", "primitive: bad\ndecisions:\n  - id: x\n    rejected:\n      - nope\n", "rejected entry must be a mapping"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := fixture(t, validPrimitive)
@@ -1271,5 +1293,593 @@ invariants:
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in %s", want, got)
 		}
+	}
+}
+
+func TestParseCheckArgs(t *testing.T) {
+	for _, tc := range []struct {
+		args string
+		want CheckOptions
+		ok   bool
+	}{
+		{"", CheckOptions{}, true},
+		{"--strict --json", CheckOptions{Strict: true, AsJSON: true}, true},
+		{"--staged", CheckOptions{Staged: true}, true},
+		{"--base main --strict", CheckOptions{Base: "main", Strict: true}, true},
+		{"--base=main", CheckOptions{Base: "main"}, true},
+		{"--range a...b", CheckOptions{DiffSpec: "a...b"}, true},
+		{"--range=a...b --json", CheckOptions{DiffSpec: "a...b", AsJSON: true}, true},
+		{"--staged --base main", CheckOptions{}, false},
+		{"--base a --range b...c", CheckOptions{}, false},
+		{"--strict --strict", CheckOptions{}, false},
+		{"--json --json", CheckOptions{}, false},
+		{"--base", CheckOptions{}, false},
+		{"--base --json", CheckOptions{}, false},
+		{"--base=", CheckOptions{}, false},
+		{"--range=-x", CheckOptions{}, false},
+		{"lint", CheckOptions{}, false},
+	} {
+		if got, ok := ParseCheckArgs(strings.Fields(tc.args)); got != tc.want || ok != tc.ok {
+			t.Errorf("check %q = %+v, %t", tc.args, got, ok)
+		}
+	}
+	for _, tc := range []struct {
+		args string
+		want bool
+	}{{"hook", true}, {"stop now", true}, {"", false}, {"check hook", false}} {
+		if IsAgentCommand(strings.Fields(tc.args)) != tc.want {
+			t.Errorf("agent command %q != %t", tc.args, tc.want)
+		}
+	}
+}
+
+type brokenWriter struct{}
+
+func (brokenWriter) Write([]byte) (int, error) { return 0, errors.New("closed") }
+
+func hookOutputs(t *testing.T, event HookEvent) [4]string {
+	t.Helper()
+	var got [4]string
+	for i, text := range []string{"ctx", ""} {
+		var hook, stop strings.Builder
+		if WriteHookOutput(&hook, event, text) != 0 || WriteStopOutput(&stop, event, strings.Replace(text, "ctx", "why", 1)) != 0 {
+			t.Errorf("writing %q for %+v failed", text, event)
+		}
+		got[i], got[i+2] = hook.String(), stop.String()
+	}
+	if WriteHookOutput(brokenWriter{}, event, "ctx") != 2 || WriteStopOutput(brokenWriter{}, event, "why") != 2 {
+		t.Errorf("a failed write for %+v did not exit 2", event)
+	}
+	return got
+}
+
+func TestHookEventsAndOutput(t *testing.T) {
+	claude := [4]string{"{\"hookSpecificOutput\":{\"additionalContext\":\"ctx\",\"hookEventName\":\"Stop\"}}\n", "", "{\"decision\":\"block\",\"reason\":\"why\"}\n", ""}
+	agy := [4]string{"{\"injectSteps\":[{\"systemMessage\":{\"systemMessage\":\"ctx\"}}]}\n", "{}\n", "{\"decision\":\"continue\",\"reason\":\"why\"}\n", "{}\n"}
+	for _, tc := range []struct {
+		in, session string
+		skip        bool
+		out         [4]string
+	}{
+		{`{"hook_event_name":"Stop","session_id":"s1"}`, "s1", false, claude},
+		{`{"hook_event_name":"Stop","stop_hook_active":true}`, "", true, claude},
+		{`{"hook_event_name":"Stop","terminationReason":"ERROR","fullyIdle":false}`, "", false, claude},
+		{`{"hookEventName":"Stop","conversationId":"c1"}`, "c1", false, agy},
+		{`{"conversationId":"c1","continuationActive":true}`, "c1", true, agy},
+		{`{"conversationId":"c1","fullyIdle":false}`, "c1", true, agy},
+		{`{"conversationId":"c1","fullyIdle":true,"terminationReason":"NO_TOOL_CALL"}`, "c1", false, agy},
+		{`{"hookEventName":"Stop","terminationReason":"ERROR"}`, "", true, agy},
+	} {
+		event, err := ReadHookEvent(strings.NewReader(tc.in))
+		if err != nil || event.SessionID() != tc.session || event.SkipStop() != tc.skip {
+			t.Errorf("%s: session %q, skip %t, err %v", tc.in, event.SessionID(), event.SkipStop(), err)
+		}
+		if got := hookOutputs(t, event); got != tc.out {
+			t.Errorf("%s wrote %q", tc.in, got)
+		}
+	}
+	if _, err := ReadHookEvent(strings.NewReader("{")); err == nil {
+		t.Error("a truncated hook event was accepted")
+	}
+	if got := hookOutputs(t, HookEvent{Session: "s1"})[0]; !strings.Contains(got, `"hookEventName":""`) {
+		t.Errorf("an unnamed event wrote %q", got)
+	}
+	if got := StopBlock([]string{"a.go: bad", "b.go: worse"}); !strings.HasSuffix(got, "finish.\n\na.go: bad\nb.go: worse") {
+		t.Errorf("stop block = %q", got)
+	}
+}
+
+func TestCopyModuleFiles(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	read := func(name string) string {
+		data, _ := os.ReadFile(filepath.Join(dst, name))
+		return string(data)
+	}
+	if err := CopyModuleFiles(src, dst); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a project without go.mod: %v", err)
+	}
+	write(t, src, "go.mod", "module example.test/m\n")
+	if err := CopyModuleFiles(src, dst); err != nil || read("go.mod") != "module example.test/m\n" || read("go.sum") != "" {
+		t.Fatalf("without go.sum: %v, go.mod %q, go.sum %q", err, read("go.mod"), read("go.sum"))
+	}
+	write(t, src, "go.sum", "example.test/dep v1.0.0 h1:abc\n")
+	if err := CopyModuleFiles(src, dst); err != nil || read("go.sum") != "example.test/dep v1.0.0 h1:abc\n" {
+		t.Errorf("with go.sum: %v, %q", err, read("go.sum"))
+	}
+	if CopyModuleFiles(filepath.Join(src, "missing"), dst) == nil || CopyModuleFiles(src, filepath.Join(dst, "missing")) == nil {
+		t.Error("a missing project or target directory was accepted")
+	}
+	for _, msg := range []string{"missing go.sum entry for module", "updates to go.mod needed", "example.test/dep is replaced but not required"} {
+		if !MissingDependencies(msg) || MissingDependencies("undefined: store.Open") {
+			t.Errorf("%q was not told apart from a compile error", msg)
+		}
+	}
+}
+
+func gitRepo(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(root))
+	git(t, root, "init", "-q")
+	return root
+}
+
+func git(t *testing.T, root string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func wantErrText(t *testing.T, name string, err error, want string) {
+	t.Helper()
+	if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+		t.Errorf("%s: error %v, want %q", name, err, want)
+	}
+}
+
+func nestedProject(t *testing.T) (top, project, deep string) {
+	t.Helper()
+	top, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	deep = filepath.Join("project", "deep", "dir")
+	write(t, top, ".git", "gitdir: elsewhere\n")
+	write(t, top, filepath.Join(deep, "keep.txt"), "")
+	return top, filepath.Join(top, "project"), deep
+}
+
+func TestFindRootNeedsRulesBesideAProjectFile(t *testing.T) {
+	top, project, deep := nestedProject(t)
+	t.Chdir(filepath.Join(top, deep))
+	for _, step := range []struct {
+		file, body string
+		found      bool
+	}{
+		{"primitives/store/notes.txt", "", false},
+		{NeutralConfigFile, "strict: false\n", true},
+		{"primitives/types.go", "package primitives\n", false},
+		{"primitives/store/primitive.yml", "primitive: store\n", true},
+	} {
+		write(t, project, step.file, step.body)
+		got, err := FindRoot()
+		if step.found && (err != nil || got != project) || !step.found && !errors.Is(err, ErrNoRegistry) {
+			t.Errorf("after adding %s: %q, %v", step.file, got, err)
+		}
+	}
+	if _, _, err := CommandRoot([]string{"check", "--bogus"}); !errors.Is(err, ErrCheckUsage) {
+		t.Errorf("bad check flags: %v", err)
+	}
+}
+
+func TestCommandRootKeepsTheCallersSpellingWhereGitIsNotAsked(t *testing.T) {
+	top, project, deep := nestedProject(t)
+	write(t, project, NeutralConfigFile, "strict: false\n")
+	write(t, project, "primitives/store/primitive.yml", "primitive: store\n")
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(top, alias); err != nil {
+		t.Skip(err)
+	}
+	t.Chdir(filepath.Join(alias, deep))
+	for _, tc := range []struct{ args, want string }{
+		{"about work", project}, {"check --json", project}, {"prove", filepath.Join(alias, "project")}, {"stop", filepath.Join(alias, "project")},
+	} {
+		if got, tree, err := CommandRoot(strings.Fields(tc.args)); got != tc.want || tree != "" || err != nil {
+			t.Errorf("%s runs in %q (tree %q, %v), want %q", tc.args, got, tree, err, tc.want)
+		}
+	}
+	for _, tc := range []struct{ arg, want string }{
+		{filepath.Join(alias, deep), filepath.Join(top, deep)},
+		{filepath.Join(alias, deep, "new", "file.go"), filepath.Join(top, deep, "new", "file.go")},
+	} {
+		if got, err := CallerPath(tc.arg); got != tc.want || err != nil {
+			t.Errorf("CallerPath(%s) = %q, %v", tc.arg, got, err)
+		}
+	}
+}
+
+func TestHasProjectRules(t *testing.T) {
+	dir := t.TempDir()
+	for _, step := range []struct {
+		project, file, wantErr string
+		want                   bool
+	}{
+		{"app", "README.md", "", false},
+		{"app", "primitives/notes.md", "", false},
+		{"app", "primitives/northstars/security.yml", "", true},
+		{"broken", "primitives", "must be a directory", false},
+	} {
+		write(t, dir, step.project+"/"+step.file, "")
+		root, err := os.OpenRoot(filepath.Join(dir, step.project))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := HasProjectRules(root)
+		root.Close()
+		wantErrText(t, step.file, err, step.wantErr)
+		if got != step.want {
+			t.Errorf("after adding %s: rules = %t", step.file, got)
+		}
+	}
+}
+
+func TestInstallHook(t *testing.T) {
+	root := gitRepo(t)
+	hook, hooks := filepath.Join(root, ".git", "hooks", "pre-commit"), filepath.Join(root, ".git", "hooks")
+	drop := func(names ...string) {
+		for _, name := range names {
+			if err := os.RemoveAll(filepath.Join(root, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	const tool = "module example.test/m\n\ntool " + ToolPath + "\n"
+	const script = "#!/bin/sh\nexec gofastr primitives check --staged\n"
+	for _, step := range []struct {
+		name          string
+		prep          func()
+		wantErr, want string
+	}{
+		{"no project file", func() {}, "go.mod", ""},
+		{"go.mod without the tool", func() { write(t, root, "go.mod", "module example.test/m\n") }, "must declare tool", ""},
+		{"first install", func() { write(t, root, "go.mod", tool) }, "", script},
+		{"second install", func() {}, "", script},
+		{"another hook", func() { write(t, root, ".git/hooks/pre-commit", "#!/bin/sh\nexit 0\n") }, "keeping the existing", "#!/bin/sh\nexit 0\n"},
+		{"hook that is not executable", func() { drop(".git/hooks/pre-commit"); write(t, root, ".git/hooks/pre-commit", script) }, "keeping the existing", script},
+		{"hook of the same size", func() {
+			drop(".git/hooks/pre-commit")
+			if err := os.WriteFile(hook, []byte(strings.ToUpper(script)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, "keeping the existing", strings.ToUpper(script)},
+		{"configured hooks path", func() { drop(".git/hooks/pre-commit"); git(t, root, "config", "core.hooksPath", "elsewhere") }, "core.hooksPath", ""},
+		{"hooks is a file", func() {
+			git(t, root, "config", "--unset", "core.hooksPath")
+			drop(".git/hooks")
+			write(t, root, ".git/hooks", "")
+		}, "must be a directory", ""},
+		{"no hooks directory", func() { drop(".git/hooks") }, "", script},
+		{"settings typo", func() { drop(".git/hooks/pre-commit"); write(t, root, ConfigFile, projectSettings("typo: true")) }, "invalid " + ConfigFile, ""},
+		{"settings command", func() { write(t, root, ConfigFile, projectSettings("tool_command: ./bin/rules")) }, "", "#!/bin/sh\nexec ./bin/rules check --staged\n"},
+		{"neutral typo", func() {
+			drop(".git/hooks/pre-commit", ConfigFile, "go.mod")
+			write(t, root, NeutralConfigFile, "typo: true\n")
+		}, "invalid " + NeutralConfigFile, ""},
+		{"neutral project", func() { write(t, root, NeutralConfigFile, "strict: false\n") }, "", "#!/bin/sh\nexec primitives check --staged\n"},
+		{"not a checkout", func() { drop(".git") }, "main checkout", ""},
+	} {
+		step.prep()
+		wantErrText(t, step.name, InstallHook(root), step.wantErr)
+		if got, _ := os.ReadFile(hook); string(got) != step.want {
+			t.Errorf("%s: hook is %q, want %q", step.name, got, step.want)
+		}
+	}
+	if _, err := os.Stat(hooks); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("hooks directory outside a checkout: %v", err)
+	}
+}
+
+func TestHookCommand(t *testing.T) {
+	root := gitRepo(t)
+	write(t, root, "it's here/go.mod", "module example.test/m\n")
+	write(t, root, "neutral/"+NeutralConfigFile, "tool_command: mytool run\n")
+	write(t, root, "settings/"+ConfigFile, projectSettings("tool_command: ./bin/rules"))
+	write(t, root, "badneutral/"+NeutralConfigFile, "typo: true\n")
+	write(t, root, "badsettings/"+ConfigFile, projectSettings("typo: true"))
+	write(t, root, "badsettings/go.mod", "module example.test/m\n")
+	for _, tc := range []struct{ dir, want string }{
+		{"", "primitives check --staged"},
+		{"it's here", `(cd './it'\''s here' && gofastr primitives check --staged)`},
+		{"neutral", "(cd './neutral' && mytool run check --staged)"},
+		{"settings", "(cd './settings' && ./bin/rules check --staged)"},
+		{"badneutral", "(cd './badneutral' && primitives check --staged)"},
+		{"badsettings", "(cd './badsettings' && gofastr primitives check --staged)"},
+		{"missing", "primitives check --staged"},
+	} {
+		if got := HookCommand(filepath.Join(root, tc.dir)); got != tc.want {
+			t.Errorf("hook command in %q = %s, want %s", tc.dir, got, tc.want)
+		}
+	}
+}
+
+func stagedApp(t *testing.T) (root, app string) {
+	t.Helper()
+	root = gitRepo(t)
+	app = filepath.Join(root, "app")
+	write(t, app, "go.mod", "module example.test/app\n")
+	write(t, app, "primitives/store/primitive.yml", "primitive: store\n")
+	write(t, app, "tool/go.mod", "module example.test/tool\n")
+	write(t, app, "tool/primitives/types.go", "package primitives\n")
+	t.Chdir(filepath.Join(app, "tool"))
+	return root, app
+}
+
+func TestStagedProjectRoot(t *testing.T) {
+	root, app := stagedApp(t)
+	staged := []string{"check", "--staged"}
+	git(t, root, "add", "app/tool")
+	_, _, err := CommandRoot(staged)
+	wantErrText(t, "a staged Go package named primitives", err, "no staged go.mod")
+	git(t, root, "add", ".")
+	dir, tree, err := CommandRoot(staged)
+	if err != nil || dir != app || tree != git(t, root, "write-tree") {
+		t.Fatalf("staged project = %q at tree %q, %v", dir, tree, err)
+	}
+	if top, sub, err := CheckoutPaths(filepath.Join(app, "tool")); top != root || sub != filepath.Join(app, "tool") || err != nil {
+		t.Errorf("checkout paths = %q, %q, %v", top, sub, err)
+	}
+	if err := os.Remove(filepath.Join(app, "go.mod")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("tool/go.mod", filepath.Join(app, "go.mod")); err != nil {
+		t.Skip(err)
+	}
+	git(t, root, "add", ".")
+	_, _, err = CommandRoot(staged)
+	wantErrText(t, "a staged go.mod link", err, "staged go.mod: expected a regular file")
+}
+
+func TestStagedTreeOutsideACheckout(t *testing.T) {
+	plain := gitRepo(t)
+	if err := os.RemoveAll(filepath.Join(plain, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(plain)
+	_, _, err := CommandRoot([]string{"check", "--staged"})
+	wantErrText(t, "staged check", err, "locate checkout")
+	_, err = IndexTree(plain)
+	wantErrText(t, "index tree", err, "resolve commit index")
+	_, err = indexEntries(plain, "HEAD", nil)
+	wantErrText(t, "staged entries", err, "read staged entries")
+	_, _, err = PinIndex(plain, "HEAD")
+	wantErrText(t, "pinned index", err, "pin staged project")
+	wantErrText(t, "export", ExportIndex(plain, "HEAD", plain), "read staged entries")
+}
+
+func TestExportIndexWritesTheStagedProject(t *testing.T) {
+	root, app := stagedApp(t)
+	linked := os.Symlink("store/primitive.yml", filepath.Join(app, "primitives", "alias.yml")) == nil
+	git(t, root, "add", ".")
+	write(t, app, "go.mod", "module example.test/unstaged\n")
+	tree, err := IndexTree(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, cleanup, err := PinIndex(app, tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := exec.Command("git", "-C", root, "ls-files")
+	list.Env = append(list.Environ(), "GIT_INDEX_FILE="+index)
+	if out, err := list.Output(); err != nil || !strings.Contains(string(out), "app/primitives/store/primitive.yml") {
+		t.Errorf("pinned index lists %q, %v", out, err)
+	}
+	cleanup()
+	if _, err := os.Stat(index); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("cleanup kept the pinned index: %v", err)
+	}
+	dst := t.TempDir()
+	if err := ExportIndex(app, tree, dst, "go.mod", Dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, want string }{
+		{"go.mod", "module example.test/app\n"}, {"primitives/store/primitive.yml", "primitive: store\n"},
+	} {
+		if got, err := os.ReadFile(filepath.Join(dst, tc.name)); string(got) != tc.want || err != nil {
+			t.Errorf("exported %s = %q, %v", tc.name, got, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dst, "tool")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a path that was not asked for was exported: %v", err)
+	}
+	if target, err := os.Readlink(filepath.Join(dst, "primitives", "alias.yml")); linked && (target != "store/primitive.yml" || err != nil) {
+		t.Errorf("exported link points at %q, %v", target, err)
+	}
+	wantErrText(t, "export over an existing copy", ExportIndex(app, tree, dst, "go.mod"), "staged go.mod")
+	wantErrText(t, "export into a missing directory", ExportIndex(app, tree, filepath.Join(dst, "missing"), "go.mod"), "missing")
+}
+
+func TestParseIndexEntries(t *testing.T) {
+	got, err := ParseIndexEntries([]byte("100644 blob aaa\tgo.mod\x00160000 commit bbb\tvendor/sub\x00120000 blob ccc\tlink\x00"))
+	if want := []IndexEntry{{"100644", "aaa", "go.mod"}, {"120000", "ccc", "link"}}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("entries = %v, %v", got, err)
+	}
+	for _, bad := range []string{"100644 blob\tgo.mod", "100644 blob aaa\t../escape", "100644 blob aaa"} {
+		_, err := ParseIndexEntries([]byte(bad))
+		wantErrText(t, bad, err, "invalid commit-tree entry")
+	}
+}
+
+func TestExportIndexBlobsRefusesAMalformedStream(t *testing.T) {
+	for _, tc := range []struct{ name, stream, want string }{
+		{"dir/file.txt", "", "EOF"},
+		{"dir/file.txt", "bbb blob 2\nhi\n", "invalid staged blob header"},
+		{"dir/file.txt", "aaa tree 2\nhi\n", "invalid staged blob header"},
+		{"dir/file.txt", "aaa blob -1\n", "invalid staged blob size"},
+		{"dir/file.txt", "aaa blob two\n", "invalid staged blob size"},
+		{"dir/file.txt", "aaa blob 5\nhi\n", "staged dir/file.txt"},
+		{"dir/file.txt", "aaa blob 2\nhi!", "invalid staged blob terminator"},
+		{"dir/file.txt", "aaa blob 2\nhi", "invalid staged blob terminator"},
+		{"taken/file.txt", "aaa blob 2\nhi\n", "taken"},
+		{"dir/file.txt", "aaa blob 2\nhi\n", ""},
+	} {
+		base := t.TempDir()
+		write(t, base, "taken", "a file where a directory is needed")
+		dir, err := os.OpenRoot(base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = ExportIndexBlobs(dir, bufio.NewReader(strings.NewReader(tc.stream)), []IndexEntry{{"100644", "aaa", tc.name}})
+		dir.Close()
+		wantErrText(t, tc.stream, err, tc.want)
+		if got, _ := os.ReadFile(filepath.Join(base, "dir", "file.txt")); tc.want == "" && string(got) != "hi" {
+			t.Errorf("exported blob = %q", got)
+		}
+	}
+}
+
+func TestExportIndexLinkWithoutSymlinkPrivilege(t *testing.T) {
+	base := t.TempDir()
+	dir, err := os.OpenRoot(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	denied := func(string, string) error { return syscall.Errno(1314) }
+	other := func(string, string) error { return fs.ErrPermission }
+	if err := ExportIndexLink(dir, "link.md", "target.md", "linux", denied); !errors.Is(err, syscall.Errno(1314)) {
+		t.Errorf("a failed link outside Windows: %v", err)
+	}
+	if err := ExportIndexLink(dir, "link.md", "target.md", "windows", other); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("another link failure on Windows: %v", err)
+	}
+	if entries, err := os.ReadDir(base); len(entries) != 0 || err != nil {
+		t.Fatalf("a refused link left %v, %v", entries, err)
+	}
+	for _, tc := range []struct{ name, content string }{{"link.md", "target.md"}, {ConfigFile, ""}, {NeutralConfigFile, ""}} {
+		if err := ExportIndexLink(dir, tc.name, "target.md", "windows", denied); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := os.ReadFile(filepath.Join(base, tc.name))
+		if info, err := os.Stat(filepath.Join(base, tc.name)); err != nil || info.IsDir() != (tc.content == "") || string(got) != tc.content {
+			t.Errorf("stand-in for a linked %s: content %q, %v", tc.name, got, err)
+		}
+	}
+}
+
+func TestLintProseChecksOnlyTheLimitsAChangeTouches(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "primitives/app/primitive.yml", `primitive: app
+summary: Handles requests.
+code: ["*.go"]
+invariants:
+  - id: short-guide
+    rule: Keep rules in the registry.
+    enforced_by:
+      - max_markdown_files: 0
+      - max_go_comment_percent: 10
+`)
+	write(t, root, "primitives/northstars/architecture.yml", strings.Replace(validNorthStar, "test: pkg/store.TestOrder", "max_agents_lines: 1", 1))
+	write(t, root, "main.go", "package main\n\n// Prose.\nfunc main() {}\n")
+	write(t, root, "AGENTS.md", "first\nsecond\n")
+	c, _, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	const markdown, comments, guide = "Markdown files (limit 0)", "over 10%", "AGENTS.md has 2 lines (limit 1)"
+	for _, tc := range []struct {
+		changed string
+		want    []string
+	}{
+		{"notes.txt Makefile", nil},
+		{"docs/Guide.MD", []string{markdown}},
+		{"pkg/a.go", []string{comments}},
+		{"AGENTS.md pkg/a.go", []string{markdown, comments, guide}},
+	} {
+		got := c.LintProse(strings.Fields(tc.changed))
+		text := findingStrings(got)
+		if len(got) != len(tc.want) {
+			t.Errorf("changing %s: %d findings %v, want %d", tc.changed, len(got), text, len(tc.want))
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(strings.Join(text, "\n"), want) {
+				t.Errorf("changing %s: missing %q in %v", tc.changed, want, text)
+			}
+		}
+	}
+}
+
+func TestRegistryAccessors(t *testing.T) {
+	root := fixture(t, validPrimitive)
+	write(t, root, "primitives/store/rows/primitive.yml", "primitive: store.rows\nsummary: One row.\ncode:\n  - pkg/store/store.go\n")
+	write(t, root, NeutralConfigFile, "directive_prefixes: ['//mytool:']\n")
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatal(err, findings)
+	}
+	defer c.Close()
+	for _, tc := range []struct{ parent, want string }{{"", "store"}, {"store", "store.rows"}, {"store.rows", ""}} {
+		var ids []string
+		for _, p := range c.Children(tc.parent) {
+			ids = append(ids, p.ID)
+		}
+		if got := strings.Join(ids, " "); got != tc.want {
+			t.Errorf("children of %q = %q, want %q", tc.parent, got, tc.want)
+		}
+	}
+	c.DirectivePrefixes()[0], c.Languages()[0] = "//other:", nil
+	if got := c.DirectivePrefixes(); !slices.Equal(got, []string{"//mytool:"}) || c.Languages()[0] == nil {
+		t.Errorf("a caller changed the registry's prefixes %q or languages", got)
+	}
+	if !c.IsTestFile("web/app.test.ts") || !c.IsTestFile("pkg/store/store_test.go") || c.IsTestFile("pkg/store/store.go") || c.IsTestFile("docs/store.md") {
+		t.Error("test files are not told apart from sources and docs")
+	}
+	for kind, want := range map[string]bool{KindTest: true, KindProperty: true, KindExhaustive: true, KindModel: true, KindTestFile: false, KindCheck: false} {
+		if (Enforcer{Kind: kind}).IsGoTest() != want {
+			t.Errorf("%s enforcer: IsGoTest != %t", kind, want)
+		}
+	}
+}
+
+func TestRunProofCommand(t *testing.T) {
+	self := func() *exec.Cmd { return exec.Command(os.Args[0], "-test.run=^$") }
+	quiet := make(chan os.Signal)
+	if err := RunProofCommand(self(), quiet); err != nil {
+		t.Errorf("a passing command: %v", err)
+	}
+	if err := RunProofCommand(exec.Command(filepath.Join(t.TempDir(), "missing")), quiet); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a command that cannot start: %v", err)
+	}
+	if _, ok := errors.AsType[*exec.ExitError](RunProofCommand(exec.Command(os.Args[0], "-test.no-such-flag"), quiet)); !ok {
+		t.Error("a failing command did not report its exit")
+	}
+	sigs, stop := NotifySignals()
+	defer stop()
+	if proc, _ := os.FindProcess(os.Getpid()); proc.Signal(os.Interrupt) != nil {
+		t.Skip("this platform cannot signal a process")
+	}
+	pending, unstarted := make(chan os.Signal, 1), self()
+	pending <- <-sigs
+	if err := RunProofCommand(unstarted, pending); !errors.Is(err, ErrProveInterrupted) || unstarted.Process != nil {
+		t.Errorf("an interrupt before the start: %v, started %t", err, unstarted.Process != nil)
+	}
+	waiting := exec.Command("git", "hash-object", "--stdin")
+	stdin, err := waiting.StdinPipe()
+	if err != nil || waiting.Start() != nil {
+		t.Fatal("cannot start a command that waits for input")
+	}
+	defer stdin.Close()
+	go func() { quiet <- os.Interrupt }()
+	if got, err := WaitForwarding(waiting, quiet); got != os.Interrupt || err == nil || waiting.ProcessState.ExitCode() != -1 {
+		t.Errorf("a relayed interrupt: got %v, %v, exit %d", got, err, waiting.ProcessState.ExitCode())
 	}
 }

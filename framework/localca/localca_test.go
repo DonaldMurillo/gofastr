@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"encoding/pem"
 	"errors"
 	"io"
 	"log/slog"
@@ -493,5 +494,52 @@ func TestCAKeepsTheListsItWasMintedWith(t *testing.T) {
 	_, _ = s.want()
 	if n := strings.Count(log.String(), "leaves out"); n != 1 {
 		t.Errorf("warned %d times about one unchanged address, across a failed scan:\n%s", n, log.String())
+	}
+}
+
+func freshCAHalves(t *testing.T) (cert, key string) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "ca")
+	writeCA(t, dir, caTemplate(time.Now()))
+	b, err := os.ReadFile(filepath.Join(dir, KeyFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, rest := pem.Decode(b)
+	if first == nil || first.Type != "CERTIFICATE" {
+		t.Fatalf("%s does not start with a certificate", KeyFile)
+	}
+	return string(pem.EncodeToMemory(first)), string(rest)
+}
+
+func TestOpenAndIssueNameWhatIsMissingOrDamaged(t *testing.T) {
+	if _, err := Open(""); err == nil || err.Error() != "localca: no directory" {
+		t.Errorf("Open with no directory: %v", err)
+	}
+	certA, keyA := freshCAHalves(t)
+	_, keyB := freshCAHalves(t)
+	for name, tc := range map[string]struct{ file, want string }{
+		"a certificate that does not parse": {string(pemBlock("CERTIFICATE", []byte("junk"))) + keyA, "x509: malformed certificate"},
+		"a key that does not parse":         {certA + string(pemBlock("PRIVATE KEY", []byte("junk"))), "asn1: "},
+		"another CA's key":                  {certA + keyB, "the key does not match the CA certificate"},
+		"only a certificate":                {certA, "no certificate and private key"},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, KeyFile), []byte(tc.file), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Open(dir); err == nil || !strings.Contains(err.Error(), "is damaged ("+tc.want) || !strings.Contains(err.Error(), "to mint a new CA") {
+			t.Errorf("%s: Open = %v, want damaged with %q", name, err, tc.want)
+		}
+		if _, err := os.Stat(filepath.Join(dir, CertFile)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: Open published a certificate for a damaged CA: %v", name, err)
+		}
+	}
+	ca, _ := openCA(t)
+	if cert, err := ca.Issue(nil, time.Now()); err == nil || err.Error() != "localca: no hosts to issue for" || cert != nil {
+		t.Errorf("Issue for no hosts = %v, %v", cert, err)
+	}
+	if got := Dedupe([]string{"Dev.LOCAL.", "", "dev.local", "::ffff:10.0.0.7", "10.0.0.7", "."}); !slices.Equal(got, []string{"dev.local", "10.0.0.7"}) {
+		t.Errorf("Dedupe = %q", got)
 	}
 }

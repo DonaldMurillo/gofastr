@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -476,7 +477,59 @@ func TestValueStringMatchesJSNumber(t *testing.T) {
 		{1e-7, "1e-7"}, {1.23e23, "1.23e+23"}, {1e21, "1e+21"}, {123456.5, "123456.5"},
 		{0.000001, "0.000001"}, {float32(1e-7), "1e-7"}, {float32(0.1), "0.1"}, {-2.5, "-2.5"},
 		{math.Copysign(0, -1), "0"}, {math.Float32frombits(1 << 31), "0"}, {0.0, "0"},
+		{int64(42), "42"}, {int64(1<<53 + 1), "9007199254740992"}, {1<<53 + 1, "9007199254740992"}, {math.NaN(), "NaN"},
+		{json.Number("1e400"), "Infinity"}, {json.Number("-1e400"), "-Infinity"}, {json.Number("0.0"), "0"}, {make(chan int), ""},
+		{math.Inf(1), "Infinity"}, {math.Inf(-1), "-Infinity"}, {float32(math.Inf(1)), "Infinity"}, {float32(math.Inf(-1)), "-Infinity"}, {float32(math.NaN()), "NaN"},
 	})
+}
+
+func TestBooleanAttrFollowsJSTruthiness(t *testing.T) {
+	for _, tc := range []struct {
+		in   any
+		want bool
+	}{
+		{nil, false}, {false, false}, {true, true}, {"false", false}, {"", false}, {"x", true}, {0, false}, {1.5, true},
+		{[]int{}, true}, {map[string]int{}, true}, {make(chan int), false}, {json.Number("1e400"), true}, {json.Number("0e5"), false},
+	} {
+		if got := booleanAttrOn(tc.in); got != tc.want {
+			t.Errorf("booleanAttrOn(%#v) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+	st := New("boolattr")
+	open := st.Bool("open", true)
+	if got := string(open.BindAttr(context.Background(), "details", "open", nil)); !strings.Contains(got, ` open=""`) {
+		t.Errorf("a true slice stamps the boolean attribute: %s", got)
+	}
+	if open.Scope() != ScopePage || ScopeOf(open.Name()) != ScopePage || ScopeOf("boolattr.undeclared") != ScopePage {
+		t.Errorf("scopes = %v, %v, %v; want page for all three", open.Scope(), ScopeOf(open.Name()), ScopeOf("boolattr.undeclared"))
+	}
+}
+
+func TestSeedForFragmentsReadsEveryFragmentAndTheRoute(t *testing.T) {
+	st := New("fragseed")
+	open, label := st.Bool("open", false), st.String("label", "hi")
+	ctx := WithValues(context.Background())
+	SeedRoute(ctx, "/x/7", "/x/{id}", "X", map[string]string{"id": "7"}, map[string]string{"tab": "open"})
+	if tab, id := Route.Query("tab").Value(ctx), Route.Param("id").Value(ctx); tab != "open" || id != "7" {
+		t.Errorf("route seeds: tab %q id %q", tab, id)
+	}
+	if SeedRouteQueryFrom(nil) != nil {
+		t.Error("an empty query should seed nothing")
+	}
+	got := SeedForFragments(ctx, "", `<p data-cui-signal="`+open.Name()+`"></p>`, `<i data-cui-signal="`+label.Name()+`"></i>`)
+	for name, want := range map[string]any{open.Name(): false, label.Name(): "hi", "route.path": "/x/7", "route.pattern": "/x/{id}", "route.title": "X"} {
+		if got[name] != want {
+			t.Errorf("seed[%s] = %#v, want %#v", name, got[name], want)
+		}
+	}
+	htm, list := JSON(st, "html", render.HTML("")), JSON(st, "list", []string(nil))
+	scoped := render.WithIDScope(WithValues(context.Background()))
+	htm.Seed(scoped, render.HTML("<b>static</b>"))
+	list.Seed(scoped, []string{"a", "b"})
+	settled := ResolveSeed(scoped, []string{htm.Name(), list.Name()})
+	if settled[htm.Name()] != render.HTML("<b>static</b>") || !slices.Equal(settled[list.Name()].([]string), []string{"a", "b"}) {
+		t.Errorf("seeds that name no id should come back as seeded: %#v", settled)
+	}
 }
 
 func TestValueStringMatchesJSStringify(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"slices"
@@ -12,8 +13,11 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/term"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/inproc"
@@ -906,5 +910,128 @@ func TestSearchLeavesTheQuitKeysWorking(t *testing.T) {
 	tui.handleKey([]byte{0x12})
 	if !tui.handleKey([]byte{0x04}) {
 		t.Error("with Ctrl-R search open, Ctrl-D on an empty buffer should exit")
+	}
+}
+
+func TestNewBindsTheClientAndStdio(t *testing.T) {
+	c := inproc.New(ids.NewClientID(), control.IdentityHuman, nil, &recordingDispatcher{})
+	tui := New(c, "sess-1")
+	if tui.Client != c || tui.ClientID != c.ID() || tui.Session != "sess-1" || tui.out != os.Stdout || tui.in != os.Stdin {
+		t.Errorf("New(client) = client %v id %q session %q, want the client's id on stdio", tui.Client, tui.ClientID, tui.Session)
+	}
+	if bare := New(nil, "sess-2"); bare.ClientID != "" || bare.Client != nil {
+		t.Errorf("New(nil) carries client id %q", bare.ClientID)
+	}
+}
+
+func TestRunRefusesAStdinThatIsNoTerminal(t *testing.T) {
+	if term.IsTerminal(int(os.Stdin.Fd())) {
+		t.Skip("stdin is a terminal; Run would take it over")
+	}
+	tui, out := newRenderTestTUI(t)
+	err := tui.Run(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "stdin is not a terminal") || out.Len() != 0 {
+		t.Fatalf("Run = %v after writing %q, want a refusal before any output", err, out.String())
+	}
+}
+
+func TestLoopServesEverySourceUntilTheKeysClose(t *testing.T) {
+	tui, out := newRenderTestTUI(t)
+	events, keys := make(chan control.EventEnvelope), make(chan []byte)
+	winch, spin := make(chan os.Signal), make(chan time.Time)
+	done := make(chan error, 1)
+	go func() { done <- tui.loop(context.Background(), events, keys, nil, winch, spin) }()
+
+	spin <- time.Time{}
+	env, err := control.EncodeEvent(1, control.TurnStarted{Turn: 1, Content: []control.ContentBlock{{Type: "text", Text: "hello"}}}, tui.Session, ids.NewClientID(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	events <- env
+	spin <- time.Time{}
+	spin <- time.Time{}
+	winch <- syscall.SIGINT
+	keys <- []byte("héllo")
+	keys <- nil
+	close(keys)
+	if err := <-done; err != nil {
+		t.Fatalf("loop = %v, want nil once the keys close", err)
+	}
+	if tui.spinnerFrame != 2 || string(tui.input) != "héllo" || !hasLine(tui.scrollback, "→ hello") {
+		t.Errorf("spinner at frame %d, input %q, scrollback %q; want frame 2, the pasted input and the turn's text", tui.spinnerFrame, string(tui.input), tui.scrollback)
+	}
+	if tui.width == 120 && tui.height == 10 {
+		t.Error("a resize signal did not re-read the terminal size")
+	}
+	if !strings.Contains(stripANSI(out.String()), "working…") {
+		t.Errorf("the spinner line was never drawn: %q", stripANSI(out.String()))
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := tui.loop(ctx, nil, nil, nil, nil, nil); err != context.Canceled {
+		t.Errorf("loop under a cancelled context = %v, want context.Canceled", err)
+	}
+}
+
+type readFunc func([]byte) (int, error)
+
+func (f readFunc) Read(p []byte) (int, error) { return f(p) }
+
+func TestReadKeysForwardsEachReadAndClosesAtTheEnd(t *testing.T) {
+	collect := func(ctx context.Context, in io.Reader) []string {
+		tui, keys := &TUI{in: in}, make(chan []byte, 4)
+		tui.readKeys(ctx, keys)
+		var got []string
+		for bs := range keys {
+			got = append(got, string(bs))
+		}
+		return got
+	}
+	if got := collect(context.Background(), iotest.OneByteReader(strings.NewReader("ab"))); !slices.Equal(got, []string{"a", "b"}) {
+		t.Errorf("keys = %q, want one send per read until EOF", got)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := collect(ctx, strings.NewReader("ab")); got != nil {
+		t.Errorf("a cancelled reader still forwarded %q", got)
+	}
+
+	ctx, cancel = context.WithCancel(context.Background())
+	tui, unread := &TUI{in: readFunc(func(p []byte) (int, error) { cancel(); return copy(p, "x"), nil })}, make(chan []byte)
+	tui.readKeys(ctx, unread)
+	if _, open := <-unread; open {
+		t.Error("readKeys sent a key after its context ended")
+	}
+}
+
+func TestQuietInputsLeaveTheScreenAlone(t *testing.T) {
+	tui, _ := newRenderTestTUI(t)
+	pushEvent(t, tui, 1, control.TurnStarted{Turn: 1})
+	before := slices.Clone(tui.scrollback)
+	tui.renderEvent(control.EventEnvelope{Kind: "no-such-event"})
+	if tui.handleKey(nil) || !slices.Equal(tui.scrollback, before) || !tui.hasActiveSpinner() {
+		t.Fatalf("an undecodable event or an empty key changed the scrollback from %q to %q", before, tui.scrollback)
+	}
+	pushEvent(t, tui, 2, control.ThinkingDelta{Block: json.RawMessage("null")})
+	pushThinking(t, tui, 3, "\x07\x1b")
+	if tui.hasActiveSpinner() || tui.spinnerIdx != -1 || len(tui.scrollback) != 0 {
+		t.Fatalf("empty thinking left the spinner or wrote a line: %q", tui.scrollback)
+	}
+	pushText(t, tui, 4, "answer")
+	if !slices.Equal(tui.scrollback, []string{"← answer"}) {
+		t.Errorf("scrollback = %q, want only the answer", tui.scrollback)
+	}
+
+	tui.searchActive, tui.searchQuery = true, "answex"
+	tui.handleKey([]byte{0x7f})
+	tui.handleKey([]byte{0x08})
+	tui.handleKey([]byte{'e'})
+	if tui.searchQuery != "answe" || len(tui.searchHits) != 1 {
+		t.Errorf("search query %q with hits %v, want answe matching the one answer line", tui.searchQuery, tui.searchHits)
+	}
+	long := strings.Repeat("a", 81)
+	if got := summarizeArgs([]byte(long)); got != long[:77]+"…" || summarizeArgs([]byte(long[:80])) != long[:80] {
+		t.Errorf("summarizeArgs of 81 bytes = %q", got)
 	}
 }

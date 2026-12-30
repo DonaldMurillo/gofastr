@@ -547,3 +547,134 @@ func TestMetricsCollectorOrdersConsumersAndHidesErrors(t *testing.T) {
 		t.Fatalf("collector wrote %q after error, want empty", out)
 	}
 }
+
+func captureDefaultLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return &buf
+}
+
+func renameTable(t *testing.T, db *sql.DB, from, to string) {
+	t.Helper()
+	if _, err := db.ExecContext(context.Background(), "ALTER TABLE "+from+" RENAME TO "+to); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRelayLogsAStallOnceThenItsRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name, stage string
+		consume     bool
+	}{
+		{"with a consumer", "relay expand deliveries failed", true},
+		{"with no consumer", "relay sweep parents failed", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := captureDefaultLog(t)
+			db, o := openOutbox(t)
+			ctx := context.Background()
+			if tc.consume {
+				o.Consume("c", "evt", noopHandler)
+			}
+			renameTable(t, db, "event_outbox_delivery", "parked")
+			if o.pump(ctx)+o.pump(ctx) != 0 || strings.Count(buf.String(), tc.stage) != 1 || strings.Count(buf.String(), "level=ERROR") != 1 {
+				t.Fatalf("two stalled pumps logged %q, want %q once", buf.String(), tc.stage)
+			}
+			renameTable(t, db, "parked", "event_outbox_delivery")
+			if o.pump(ctx)+o.pump(ctx) != 0 || strings.Count(buf.String(), "relay recovered; delivery resumed") != 1 {
+				t.Fatalf("after the table came back the relay logged %q, want one recovery line", buf.String())
+			}
+		})
+	}
+}
+
+func TestRelayStartLogsAFailedTimestampNormalization(t *testing.T) {
+	buf := captureDefaultLog(t)
+	db, o := openOutbox(t, WithPollInterval(time.Millisecond))
+	for _, stmt := range []string{"ALTER TABLE event_outbox RENAME TO parked", "CREATE TABLE event_outbox (id TEXT)"} {
+		if _, err := db.ExecContext(context.Background(), stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o.StartRelay(context.Background())()
+	if got := buf.String(); strings.Count(got, "legacy timestamp normalization failed") != 1 || strings.Count(got, "level=ERROR") != 1 {
+		t.Fatalf("relay over a table with no time columns logged %q, want the normalization failure and no second stall line", got)
+	}
+}
+
+func TestClosedDatabaseFailsEveryReadAndLogsEverySettle(t *testing.T) {
+	buf := captureDefaultLog(t)
+	db, o := openOutbox(t, WithRetention(time.Hour))
+	o.Consume("c", "evt", noopHandler)
+	ctx := context.Background()
+	if _, err := o.Append(ctx, db, "evt", make(chan int)); err == nil || !strings.Contains(err.Error(), "outbox: marshal payload") {
+		t.Fatalf("Append of an unencodable payload: %v", err)
+	}
+	db.Close()
+
+	for _, op := range []struct {
+		name string
+		run  func() error
+	}{
+		{"Append", func() error { _, err := o.Append(ctx, db, "evt", 1); return err }},
+		{"List", func() error { _, err := o.List(ctx, "pending", 0); return err }},
+		{"ListDeliveries", func() error { _, err := o.ListDeliveries(ctx, "r"); return err }},
+		{"Replay", func() error { return o.Replay(ctx, "r") }},
+		{"ReplayConsumer", func() error { return o.ReplayConsumer(ctx, "r", "c") }},
+		{"sweepParents", func() error { return o.sweepParents(ctx) }},
+		{"purgeExpired", func() error { return o.purgeExpired(ctx) }},
+		{"claimDeliveries", func() error { _, err := o.claimDeliveries(ctx); return err }},
+	} {
+		if err := op.run(); err == nil || !strings.Contains(err.Error(), "closed") {
+			t.Errorf("%s on a closed database = %v, want the database error", op.name, err)
+		}
+	}
+
+	d := claimedDelivery{RowID: "r1", Consumer: "c", Type: "evt", Attempts: 1}
+	spent := d
+	spent.Attempts = o.maxAttempts
+	for _, s := range []struct {
+		want string
+		run  func()
+	}{
+		{"mark delivery dispatched failed", func() { o.markDeliveryDispatched(ctx, d) }},
+		{"requeue failed delivery failed", func() { o.markDeliveryFailure(ctx, d, errors.New("boom")) }},
+		{"mark delivery dead failed", func() { o.markDeliveryFailure(ctx, spent, errors.New("boom")) }},
+		{"abandon unhandled delivery failed", func() { o.requeueNoHandler(ctx, d) }},
+		{"release unstarted delivery failed", func() { o.releaseUnstarted(ctx, []claimedDelivery{d}) }},
+		{"complete parent failed", func() { o.completeParent(ctx, d.RowID, d.Type) }},
+	} {
+		buf.Reset()
+		s.run()
+		if got := buf.String(); strings.Count(got, "level=ERROR") != 1 || !strings.Contains(got, s.want) || !strings.Contains(got, "row_id=r1") {
+			t.Errorf("logged %q, want one error line saying %q for row r1", got, s.want)
+		}
+	}
+}
+
+type cancelOnLog struct {
+	slog.Handler
+	cancel context.CancelFunc
+}
+
+func (h cancelOnLog) Handle(ctx context.Context, r slog.Record) error {
+	h.cancel()
+	return h.Handler.Handle(ctx, r)
+}
+
+func TestIdleRelayStopsWhenItsContextEndsWithoutPumpingAgain(t *testing.T) {
+	buf := captureDefaultLog(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	slog.SetDefault(slog.New(cancelOnLog{slog.NewTextHandler(buf, nil), cancel}))
+	db, o := openOutbox(t, WithPollInterval(time.Hour))
+	o.Consume("c", "evt", noopHandler)
+	renameTable(t, db, "event_outbox_delivery", "parked")
+	o.relayLoop(ctx, nil)
+	if got := buf.String(); ctx.Err() == nil || strings.Count(got, "relay expand deliveries failed") != 1 || strings.Count(got, "level=ERROR") != 1 {
+		t.Fatalf("the relay returned with ctx.Err()=%v after logging %q, want one stalled pump and then a stop", ctx.Err(), got)
+	}
+}

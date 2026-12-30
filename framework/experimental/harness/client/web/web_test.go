@@ -252,3 +252,53 @@ func TestWebInputRejectsDuplicateKeys(t *testing.T) {
 func TestWebInputRejectsCaseFoldedKeys(t *testing.T) {
 	assertStrictInputRejects(t, `{"TEXT":"hello"}`, "case-folded top-level key")
 }
+
+type noFlushWriter struct{ rec *httptest.ResponseRecorder }
+
+func (w noFlushWriter) Header() http.Header         { return w.rec.Header() }
+func (w noFlushWriter) Write(p []byte) (int, error) { return w.rec.Write(p) }
+func (w noFlushWriter) WriteHeader(code int)        { w.rec.WriteHeader(code) }
+
+func TestInputAnswersByMethodBodyAndClientState(t *testing.T) {
+	s := newWiredServer(t)
+	send := func(method, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "/input", strings.NewReader(body))
+		req.Host = "127.0.0.1:8901"
+		rec := httptest.NewRecorder()
+		s.handleInput(rec, req)
+		return rec
+	}
+	if rec := send(http.MethodGet, ""); rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("GET /input = %d, want 405", rec.Code)
+	}
+	if rec := send(http.MethodPost, `{"text":""}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "empty text") {
+		t.Errorf("empty text = %d %q, want 400 naming the empty text", rec.Code, rec.Body)
+	}
+	must(t, s.Client.Close())
+	rec := send(http.MethodPost, `{"text":"hi"}`)
+	if rec.Code != http.StatusConflict || rec.Header().Get("Content-Type") != "application/json" ||
+		!strings.Contains(rec.Body.String(), `"reason":"send_failed"`) || !strings.Contains(rec.Body.String(), control.ErrClientClosed.Error()) {
+		t.Errorf("send through a closed client = %d %q, want 409 with the reason code and cause", rec.Code, rec.Body)
+	}
+}
+
+func TestIndexPageEventStreamAndStopEdges(t *testing.T) {
+	s := newWiredServer(t)
+	if err := s.Stop(context.Background()); err != nil {
+		t.Errorf("Stop before Start = %v, want nil", err)
+	}
+	rec := httptest.NewRecorder()
+	s.handleIndex(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	h := rec.Header()
+	if h.Get("Content-Type") != "text/html; charset=utf-8" || h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Referrer-Policy") != "no-referrer" ||
+		!strings.HasPrefix(rec.Body.String(), "<!doctype html>") || !strings.Contains(rec.Body.String(), `<form id="form">`) {
+		t.Errorf("index = headers %v body %.80q", h, rec.Body)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/events", nil)
+	req.Host = "127.0.0.1:8901"
+	plain := httptest.NewRecorder()
+	s.handleSSE(noFlushWriter{plain}, req)
+	if plain.Code != http.StatusInternalServerError || strings.Contains(plain.Body.String(), "data:") {
+		t.Errorf("/events to a writer that cannot flush = %d %q, want 500 and no stream", plain.Code, plain.Body)
+	}
+}

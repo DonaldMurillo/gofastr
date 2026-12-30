@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -448,4 +449,22 @@ func assertAppStopRecorded(t *testing.T, dir string) {
 		}
 	}
 	t.Fatalf("app.stop was dropped during shutdown; got %d lines", len(lines))
+}
+
+func TestAPluginNotYetStartedCountsTheLinesItCannotWrite(t *testing.T) {
+	tel := telemetry.New(telemetry.Config{QuietPaths: []string{"/internal/"}})
+	if err := tel.LogSink().Write([]byte(`{"msg":"early"}`)); err != nil {
+		t.Fatalf("a line before Init = %v, want it dropped without an error", err)
+	}
+	if st := tel.Stats(); st.LinesDropped != 1 || st.LogLines != 0 {
+		t.Fatalf("stats %+v: want the early line counted as dropped", st)
+	}
+	quiet := tel.QuietPaths()
+	if !slices.Contains(quiet, "/internal/") || !slices.Contains(quiet, "/__gofastr/") {
+		t.Fatalf("QuietPaths = %v, want the framework's prefixes and the app's", quiet)
+	}
+	quiet[0] = "/edited/"
+	if slices.Contains(tel.QuietPaths(), "/edited/") || !tel.StartedAt().IsZero() {
+		t.Fatalf("QuietPaths handed out its own slice, or StartedAt %v is set before Init", tel.StartedAt())
+	}
 }

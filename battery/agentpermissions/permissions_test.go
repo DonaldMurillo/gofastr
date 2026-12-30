@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/battery/admin"
 	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/router"
@@ -493,5 +494,135 @@ func TestExportAndErasePermissions(t *testing.T) {
 	if remaining != 0 || events != 3 || policyRows != len(g.p.Actions) {
 		t.Fatalf("retained identifiers %d, events %d, policy rows %d", remaining, events, policyRows)
 	}
+	g.check(t, read, false)
+}
+
+func TestChoiceRefusalsAnswerTheRightStatus(t *testing.T) {
+	const form = "application/x-www-form-urlencoded"
+	for name, c := range map[string]struct {
+		typ, body string
+		status    int
+	}{
+		"plain text":       {"text/plain", "mode=all", 415},
+		"no media type":    {"", "mode=all", 415},
+		"two modes":        {form, "version=v1&mode=all&mode=revoke", 400},
+		"no version":       {form, "mode=all", 400},
+		"NUL in the mode":  {form, "version=v1&mode=a%00ll", 400},
+		"malformed escape": {form, "version=v1&mode=%zz", 400},
+		"oversized JSON":   {"application/json", `{"mode":"` + strings.Repeat("a", 2<<20) + `"}`, 413},
+		"form choice":      {form, "version=v1&mode=custom&actions=" + url.QueryEscape(read) + "&actions=" + url.QueryEscape(start), 0},
+	} {
+		req := httptest.NewRequest(http.MethodPost, permissionsPath, strings.NewReader(c.body))
+		req.Header.Set("Content-Type", c.typ)
+		w := httptest.NewRecorder()
+		got, err := readChoice(w, req)
+		if err != nil {
+			choiceError(w, req, err)
+		}
+		if (err == nil) != (c.status == 0) || err != nil && w.Code != c.status {
+			t.Errorf("%s: %v answered %d, want %d", name, err, w.Code, c.status)
+		}
+		if err == nil && (got.Version != "v1" || got.Mode != "custom" || !slices.Equal(got.Actions, []string{read, start})) {
+			t.Errorf("%s: decoded %+v", name, got)
+		}
+	}
+}
+
+func TestViewResolveRefusesWhatTheViewDoesNotOffer(t *testing.T) {
+	v := View{Version: "v1", Options: []Option{{Action: Action{Key: read}, Allowed: true}, {Action: Action{Key: start}, Allowed: true}, {Action: Action{Key: deploy}}}}
+	for name, c := range map[string]struct {
+		choice Choice
+		want   []string
+		err    error
+	}{
+		"stale version":        {Choice{"v0", "all", nil}, nil, stale},
+		"all with a list":      {Choice{"v1", "all", []string{read}}, nil, invalid},
+		"revoke with a list":   {Choice{"v1", "revoke", []string{read}}, nil, invalid},
+		"unknown mode":         {Choice{"v1", "everything", nil}, nil, invalid},
+		"action not allowed":   {Choice{"v1", "custom", []string{read, deploy}}, nil, invalid},
+		"action not offered":   {Choice{"v1", "custom", []string{"builds:delete"}}, nil, invalid},
+		"all allowed actions":  {Choice{"v1", "all", nil}, []string{read, start}, nil},
+		"one allowed action":   {Choice{"v1", "custom", []string{start}}, []string{start}, nil},
+		"revoke":               {Choice{"v1", "revoke", nil}, []string{}, nil},
+		"custom with no picks": {Choice{"v1", "custom", nil}, []string{}, nil},
+	} {
+		if got, err := v.resolve(c.choice); err != c.err || !slices.Equal(got, c.want) || (got == nil) != (c.err != nil) {
+			t.Errorf("%s: resolve = %v, %v; want %v, %v", name, got, err, c.want, c.err)
+		}
+	}
+}
+
+func TestInitAndMountRefuseAnIncompleteSetup(t *testing.T) {
+	g := setup(t)
+	fresh := func(actions ...Action) *Plugin {
+		return &Plugin{DB: g.p.DB, Host: g.p.Host, Directory: g.dir, Actions: actions}
+	}
+	missing := "permissions: missing manager, DB, directory, UI host or actions"
+	for name, c := range map[string]struct {
+		p    *Plugin
+		mgr  *auth.AuthManager
+		want string
+	}{
+		"no manager":      {fresh(Action{read, "Read"}), nil, missing},
+		"no actions":      {fresh(), g.p.manager, missing},
+		"no directory":    {&Plugin{DB: g.p.DB, Host: g.p.Host, Actions: g.p.Actions}, g.p.manager, missing},
+		"repeated action": {fresh(Action{read, "Read"}, Action{read, "Read again"}), g.p.manager, `invalid or repeated action "builds:read"`},
+		"malformed key":   {fresh(Action{"Builds.Read", "Read"}), g.p.manager, `invalid or repeated action "Builds.Read"`},
+		"no label":        {fresh(Action{start, ""}), g.p.manager, `invalid or repeated action "builds:start"`},
+	} {
+		if err := c.p.Init(c.mgr); err == nil || err.Error() != c.want || c.p.manager != nil {
+			t.Errorf("%s: Init = %v with manager %v, want %q", name, err, c.p.manager, c.want)
+		}
+	}
+	fw, cfg := framework.NewApp(framework.WithDB(g.p.DB)), &admin.Config{DB: g.p.DB}
+	generated := "permissions: generated integration requires an app, auth manager, admin database and fresh plugin"
+	for name, c := range map[string]struct {
+		err  error
+		want string
+	}{
+		"no app":            {fresh(Action{read, "Read"}).MountGenerated(nil, g.p.manager, cfg), generated},
+		"no admin DB":       {fresh(Action{read, "Read"}).MountGenerated(fw, g.p.manager, &admin.Config{}), generated},
+		"used plugin":       {g.p.MountGenerated(fw, g.p.manager, cfg), generated},
+		"already with auth": {fresh(Action{read, "Read"}).MountGenerated(fw, g.p.manager, cfg), "permissions: already registered with auth, use ConfigureAdmin"},
+		"no UI host":        {(&Plugin{Directory: g.dir, Actions: g.p.Actions}).MountGenerated(fw, auth.New(auth.AuthConfig{DevMode: true}), cfg), "permissions: mount the UI host first"},
+	} {
+		if c.err == nil || c.err.Error() != c.want {
+			t.Errorf("%s: MountGenerated = %v, want %q", name, c.err, c.want)
+		}
+	}
+	if adminPrefix(&admin.Config{}) != "/admin" || adminPrefix(&admin.Config{PathPrefix: "/ops/"}) != "/ops" {
+		t.Error("admin prefix is not defaulted and trimmed")
+	}
+}
+
+type countingDirectory struct {
+	Directory
+	lookups *int
+}
+
+func (d countingDirectory) ActiveAgent(ctx context.Context, tx *sql.Tx, company, id string) (Agent, error) {
+	*d.lookups++
+	return d.Directory.ActiveAgent(ctx, tx, company, id)
+}
+
+func TestAgentRoutesRefuseMalformedIDsAndOtherCallers(t *testing.T) {
+	g, lookups := setup(t), 0
+	g.p.Directory = countingDirectory{g.dir, &lookups}
+	g.owner.request(t, "/auth/agents/bad.id/permissions", nil, true, 404)
+	g.owner.request(t, "/auth/agents/"+strings.Repeat("a", 129)+"/activity", nil, true, 404)
+	if lookups != 0 {
+		t.Fatalf("a malformed agent id reached the directory %d times", lookups)
+	}
+	(&browser{h: g.owner.h}).request(t, permissionsPath, nil, true, 401)
+	r, _ := newRequest(t, permissionsPath, nil)
+	r.AddCookie(g.owner.session)
+	r.Header.Set("Authorization", "Bearer anything")
+	w := httptest.NewRecorder()
+	g.owner.h.ServeHTTP(w, r)
+	if w.Code != 401 || w.Header().Get("Cache-Control") != "private, no-store" || w.Body.Len() != 0 {
+		t.Fatalf("session with an Authorization header: %d %q %q", w.Code, w.Header().Get("Cache-Control"), w.Body)
+	}
+	g.owner.view(t, permissionsPath)
+	g.owner.request(t, permissionsPath, Choice{"stale", "all", nil}, true, 409)
 	g.check(t, read, false)
 }

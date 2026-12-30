@@ -1,7 +1,10 @@
 package check
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -650,6 +653,95 @@ var (
 	declKeywordTail  = regexp.MustCompile(`\b(?:const|let|var)\s*$`)
 	listedBinding    = regexp.MustCompile(`^\s*([A-Za-z_$][\w$]*)\s*=`)
 )
+
+func TestJSLintsRefuseAMissingRoot(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "absent")
+	lints := map[string]func(...string) (*Result, error){
+		"adopted": LintAdoptedStylesSinks, "clipboard": LintClipboardAwait, "date": LintDateUTCYear, "form": LintFormClobber,
+		"keyguard": LintKeyGuard, "layer": LintLayerPrefixJS, "legacy": LintLegacyIdioms, "number": LintNumberFill,
+		"replace": LintReplaceFill, "prose": LintRuntimeProse, "selector": LintSelectorInterpolation, "registry": LintRegistryOwnProps,
+		"response": LintResponseMountedAfterOK, "attribute": LintAttributePathSegments, "bare": LintSelectorBareArgGuarded,
+		"cookie": LintCookieConcat, "module": LintModuleURLShape, "storage": LintStorageKeyRaw, "decode": LintDecodeURIRaw,
+		"proto": LintProtoKeyWrite, "trusted": LintTrustedTypesSinks,
+	}
+	for _, name := range slices.Sorted(maps.Keys(lints)) {
+		res, err := lints[name](missing)
+		if res != nil || !errors.Is(err, fs.ErrNotExist) || !strings.HasPrefix(err.Error(), "runtime-shape lint: ") {
+			t.Errorf("%s: got %v, %v; want a runtime-shape lint error wrapping fs.ErrNotExist", name, res, err)
+		}
+	}
+}
+
+func TestGoAndDirLintsNameWhatTheyCouldNotRead(t *testing.T) {
+	root, write := scratchTree(t)
+	write("bad.ui.go", "package broken\nfunc {\n")
+	missing := filepath.Join(root, "absent")
+	for _, tc := range []struct {
+		name, path, prefix string
+		lint               func(string) (*Result, error)
+	}{
+		{"novar", missing, "read dir: ", LintNoVarJS},
+		{"novar recursive", missing, "", LintNoVarJSRecursive},
+		{"scripts", missing, "read dir: ", LintNoInlineScripts},
+		{"styles", missing, "read dir: ", LintNoInlineStyles},
+		{"package", missing, "read dir: ", LintPackage},
+		{"file", missing, "parse error: ", LintFile},
+		{"a11y", missing, "parse error: ", LintA11yFile},
+		{"css header", missing, "", LintPartialCSSHeaderWriter},
+		{"novar files", missing, "read " + missing + ": ", func(p string) (*Result, error) { return LintNoVarJSFiles(p) }},
+		{"layer go", missing, "layer-prefix lint: ", func(p string) (*Result, error) { return LintLayerPrefixGo(p) }},
+	} {
+		res, err := tc.lint(tc.path)
+		if res != nil || !errors.Is(err, fs.ErrNotExist) || !strings.HasPrefix(err.Error(), tc.prefix) {
+			t.Errorf("%s: got %v, %v; want prefix %q wrapping fs.ErrNotExist", tc.name, res, err, tc.prefix)
+		}
+	}
+	bad := filepath.Join(root, "bad.ui.go")
+	for _, tc := range []struct {
+		name, prefix string
+		lint         func(string) (*Result, error)
+	}{
+		{"scripts", "parse " + bad + ": ", LintNoInlineScripts},
+		{"scripts recursive", "parse " + bad + ": ", LintNoInlineScriptsRecursive},
+		{"styles recursive", "parse " + bad + ": ", LintNoInlineStylesRecursive},
+		{"package", "parse error in bad.ui.go: ", LintPackage},
+		{"layer go", "layer-prefix lint: " + bad + ":2:6: ", func(p string) (*Result, error) { return LintLayerPrefixGo(p) }},
+	} {
+		res, err := tc.lint(root)
+		if res != nil || err == nil || !strings.HasPrefix(err.Error(), tc.prefix) {
+			t.Errorf("%s on a file that does not parse: got %v, %v; want prefix %q", tc.name, res, err, tc.prefix)
+		}
+	}
+	if scripts, styles, err := LintNoInlineRecursive(root); scripts != nil || styles != nil || err == nil || !strings.HasPrefix(err.Error(), "parse "+bad+": ") {
+		t.Errorf("LintNoInlineRecursive = %v, %v, %v", scripts, styles, err)
+	}
+}
+
+func TestLoadJSSourcesPrefersSrcAndFragAndSkipsVendoredTrees(t *testing.T) {
+	root, write := scratchTree(t)
+	for _, rel := range []string{
+		"top.js", "src/b.js", "src/a.js", "src/notes.md", "frag/c.js", "src/vendor/v.js", "src/node_modules/n.js",
+		"src/testdata/t.js", "src/.cache/h.js", "src/_gen/g.js", "src/deep/d.js", "flat/one.js", "flat/two.txt",
+	} {
+		write(rel, "let x = 1;\nlet y = 2;\n")
+	}
+	one := filepath.Join(root, "flat", "one.js")
+	files, err := loadJSSources(root, one, one, filepath.Join(root, "flat", "two.txt"), filepath.Join(root, "flat"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range files {
+		rel, _ := filepath.Rel(root, f.Path)
+		got = append(got, filepath.ToSlash(rel))
+	}
+	if want := []string{"flat/one.js", "frag/c.js", "src/a.js", "src/b.js", "src/deep/d.js"}; !slices.Equal(got, want) {
+		t.Errorf("loaded %v, want %v", got, want)
+	}
+	if f := files[0]; f.lineOf(0) != 1 || f.lineOf(11) != 2 || f.lineOf(len(f.Src)+50) != 3 {
+		t.Errorf("lineOf = %d, %d, %d", f.lineOf(0), f.lineOf(11), f.lineOf(len(f.Src)+50))
+	}
+}
 
 func topConstBindings(blank string, m []int) (names []string, offs []int) {
 	names, offs = []string{blank[m[2]:m[3]]}, []int{m[2]}

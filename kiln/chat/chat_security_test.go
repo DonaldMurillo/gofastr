@@ -1662,3 +1662,181 @@ func TestWorldMasksCredentialedDSN(t *testing.T) {
 		t.Errorf("SECURITY: [kiln-world-dsn-unredacted] credential-free DSN %q is absent from GET /kiln/status?fields=app — masking must distinguish credentialed DSNs from local file paths, not blank the field: %.600s", "file:blog.db", rec.Body.String())
 	}
 }
+
+func TestPanelTextFormatters(t *testing.T) {
+	failed := &journal.ToolResultPayload{Kind: "validation", Error: "bad name", Hint: "rename it"}
+	call := &journal.ToolCallPayload{Name: "add_page", Args: map[string]any{"page": map[string]any{"path": "/a"}}}
+	two := &world.World{Entities: map[string]*world.Entity{"posts": {}, "authors": {}}, Pages: map[string]*world.Page{"/": {}},
+		Routes: []*world.Route{{}}, Hooks: []*world.Hook{{}, {}}}
+	for name, tc := range map[string][2]string{
+		"entity icon":            {toolIcon("delete_field"), "▢"},
+		"page icon":              {toolIcon("add_page"), "◇"},
+		"hook icon":              {toolIcon("delete_hook"), "⌖"},
+		"route icon":             {toolIcon("add_route"), "⚙"},
+		"seed icon":              {toolIcon("add_seed"), "✿"},
+		"plan icon":              {toolIcon("approve_plan"), "❘"},
+		"read icon":              {toolIcon("world_get"), "◈"},
+		"config icon":            {toolIcon("set_theme"), "✦"},
+		"undo icon":              {toolIcon("reset_session"), "↶"},
+		"chat icon":              {toolIcon("chat"), "💬"},
+		"unknown tool icon":      {toolIcon("launch"), "→"},
+		"sub-millisecond":        {formatElapsed(999 * time.Microsecond), "<1ms"},
+		"milliseconds":           {formatElapsed(250 * time.Millisecond), "250ms"},
+		"seconds":                {formatElapsed(2500 * time.Millisecond), "2.50s"},
+		"long":                   {formatElapsed(75 * time.Second), "75s"},
+		"future time":            {formatRelTime(time.Now().Add(time.Hour)), "just now"},
+		"minutes ago":            {formatRelTime(time.Now().Add(-150 * time.Second)), "2m ago"},
+		"hours ago":              {formatRelTime(time.Now().Add(-330 * time.Minute)), "5h ago"},
+		"days ago":               {formatRelTime(time.Now().Add(-50 * time.Hour)), "2d ago"},
+		"ok result":              {formatToolResultText(&journal.ToolResultPayload{OK: true}, nil), "← ok"},
+		"ok named result":        {formatToolResultText(&journal.ToolResultPayload{OK: true}, call), "← ok · add_page"},
+		"failed result":          {formatToolResultText(failed, nil), "✗ validation: bad name — rename it"},
+		"failed named result":    {formatToolResultText(failed, call), "✗ add_page · validation: bad name — rename it"},
+		"no retry without call":  {formatToolRetryButton(failed, nil), ""},
+		"no args":                {summarizeArgs(nil), "{}"},
+		"entity args":            {summarizeArgs(map[string]any{"entity": map[string]any{"name": "posts", "fields": []any{1, 2}}}), "name=posts fields=2"},
+		"route args":             {summarizeArgs(map[string]any{"route": map[string]any{"method": "GET", "path": "/x"}}), "GET /x"},
+		"hook args":              {summarizeArgs(map[string]any{"hook": map[string]any{"id": "h1", "entity": "posts", "when": "before_create"}}), "id=h1 posts/before_create"},
+		"seed args":              {summarizeArgs(map[string]any{"seed": map[string]any{"entity": "posts", "rows": []any{1}}}), "entity=posts rows=1"},
+		"other args":             {summarizeArgs(map[string]any{"path": "pages./a<b>"}), `{"path":"pages./a<b>"}`},
+		"unencodable args":       {summarizeArgs(map[string]any{"x": make(chan int)}), "args=?"},
+		"edit summary":           {summarizeWorldEdit(json.RawMessage(`{"page":{"path":"/a"}}`)), "path=/a"},
+		"empty edit summary":     {summarizeWorldEdit(nil), ""},
+		"malformed edit summary": {summarizeWorldEdit(json.RawMessage(`{`)), ""},
+		"page prefix":            {stripPagePrefix("[page=/posts el=3] make it blue"), "make it blue"},
+		"no page prefix":         {stripPagePrefix("make it blue"), "make it blue"},
+		"unclosed page prefix":   {stripPagePrefix("[page=/posts make it blue"), "[page=/posts make it blue"},
+		"lead for nil world":     {leadForWorld(nil), defaultEmptyLead},
+		"lead for empty world":   {leadForWorld(world.New()), defaultEmptyLead},
+		"lead for built world":   {leadForWorld(two), "2 entities · 1 page · 1 custom route live. Open the floating panel to keep building, or visit /kiln/world for the IR."},
+		"snapshot":               {worldSnapshotTextLocked(two), "2 entities (authors, posts) · 1 page · 1 route · 2 hooks"},
+		"snapshot of nil":        {worldSnapshotTextLocked(nil), "empty world"},
+		"tooltip":                {worldSnapshotTooltipLocked(two), "Entities (2): authors, posts\nPages (1): /\nRoutes: 1\nHooks: 2\nClick to open /kiln/world (JSON)"},
+		"thinking":               {thinkingRowHTMLLocked(0, 0, 0), `<li class="kiln-msg kiln-msg-assistant kiln-msg-thinking" role="status" aria-live="polite"><span class="kiln-thinking">agent thinking<span class="kiln-thinking-dots">…</span></span></li>`},
+	} {
+		if tc[0] != tc[1] {
+			t.Errorf("%s: got %q, want %q", name, tc[0], tc[1])
+		}
+	}
+	if got := formatRelTime(time.Now().Add(-30 * time.Second)); !strings.HasSuffix(got, "s ago") {
+		t.Errorf("seconds ago: got %q", got)
+	}
+	if got := formatToolRetryButton(failed, call); !strings.Contains(got, `data-cui-fill-text="retry the failed add_page call (path=/a): "`) {
+		t.Errorf("retry button = %q", got)
+	}
+	if got := thinkingRowHTMLLocked(3, 1, 1700); !strings.Contains(got, `agent thinking · <span data-cui-tick-elapsed="1700">…</span> · 3 tools (2 done · 1 running)<span`) {
+		t.Errorf("thinking row = %q", got)
+	}
+}
+
+func TestToolCountsFollowTheLastUserMessage(t *testing.T) {
+	at := time.UnixMilli(1700000000000)
+	callEv := func(id string) journal.ChatEvent {
+		return journal.ChatEvent{Kind: journal.KindToolCall, Call: &journal.ToolCallPayload{CallID: id}}
+	}
+	done := func(id string) journal.ChatEvent {
+		return journal.ChatEvent{Kind: journal.KindToolResult, Result: &journal.ToolResultPayload{CallID: id, OK: true}}
+	}
+	chat := []journal.ChatEvent{callEv("old"), {Kind: journal.KindChatUser, Timestamp: at}, callEv("a"), done("a"), callEv("b"), {Kind: journal.KindChatAssistant}}
+	if calls, pending := toolCountsLocked(chat); calls != 2 || pending != 1 {
+		t.Errorf("toolCountsLocked = %d calls, %d pending; want 2 and 1", calls, pending)
+	}
+	if calls, pending := toolCountsLocked(chat[:1]); calls != 1 || pending != 1 {
+		t.Errorf("with no user message: %d calls, %d pending; want 1 and 1", calls, pending)
+	}
+	if got := lastUserMessageMillisLocked(chat); got != at.UnixMilli() {
+		t.Errorf("lastUserMessageMillisLocked = %d, want %d", got, at.UnixMilli())
+	}
+	if got := lastUserMessageMillisLocked(chat[:1]); got != 0 {
+		t.Errorf("with no user message: %d, want 0", got)
+	}
+}
+
+func TestAgentPanelReadsTheRegistrySnapshot(t *testing.T) {
+	state := map[string]any{
+		"current":   map[string]any{"name": "omp"},
+		"in_flight": true,
+		"available": []map[string]any{{"name": "omp", "display": "omp <glm>", "installed": true}, {"name": "pi", "display": "pi -p", "installed": false}},
+	}
+	pe := &panelEnv{agentState: func() any { return state }}
+	list := pe.agentListHTML()
+	for _, want := range []string{
+		"A turn is running.",
+		`<input type="radio" name="name" value="none" class="kiln-adapter-radio">`,
+		`<label class="kiln-adapter-row" data-installed="true"><input type="radio" name="name" value="omp" class="kiln-adapter-radio" checked>`,
+		`<div class="kiln-adapter-display">omp &lt;glm&gt;</div>`,
+		`<label class="kiln-adapter-row kiln-adapter-row-disabled" data-installed="false"><input type="radio" name="name" value="pi" class="kiln-adapter-radio" disabled>`,
+		`pi -p: not installed</div>`,
+	} {
+		if !strings.Contains(list, want) {
+			t.Errorf("agent list lacks %q:\n%s", want, list)
+		}
+	}
+	if pe.agentLabel() != "omp" || !pe.isInFlight() || strings.Contains(list, "No agent CLIs detected") {
+		t.Errorf("label %q, in flight %v", pe.agentLabel(), pe.isInFlight())
+	}
+	state["current"], state["in_flight"] = map[string]any{"name": "none"}, false
+	state["available"] = []map[string]any{{"name": "pi", "installed": false}}
+	if list = pe.agentListHTML(); !strings.Contains(list, "No agent CLIs detected on PATH.") || !strings.Contains(list, `value="none" class="kiln-adapter-radio" checked>`) {
+		t.Errorf("nothing installed:\n%s", list)
+	}
+	for name, env := range map[string]*panelEnv{"no registry": {}, "registry of another shape": {agentState: func() any { return 7 }}, "no current agent": {agentState: func() any { return map[string]any{} }}, "agent none": pe} {
+		if env.agentLabel() != "no agent" || env.isInFlight() {
+			t.Errorf("%s: label %q, in flight %v", name, env.agentLabel(), env.isInFlight())
+		}
+	}
+	if got := (&panelEnv{}).agentListHTML(); got != `<p class="kiln-modal-sub">No agent registry mounted.</p>` {
+		t.Errorf("no registry: %q", got)
+	}
+}
+
+func TestPageCSSTakesOnlySafeKnownOverrides(t *testing.T) {
+	theme := map[string]string{}
+	for i, key := range []string{"primary", "primary-fg", "secondary", "background", "surface", "surface-soft", "text", "text-muted", "text-subtle",
+		"border", "border-strong", "accent", "success", "warning", "danger", "danger-fg", "info"} {
+		theme[key] = fmt.Sprintf("#ab%02dcd", i)
+	}
+	app := &world.AppConfig{Theme: map[string]string{"primary": "url(evil)", "unknown-token": "#facade"}}
+	if css := pageCSSFor(app); css != pageCSS() || strings.Contains(css, "evil") || strings.Contains(css, "#facade") {
+		t.Error("an unsafe value or unknown token changed the page CSS")
+	}
+	css := pageCSSFor(&world.AppConfig{Theme: theme})
+	for key, value := range theme {
+		if !strings.Contains(css, value) {
+			t.Errorf("page CSS lacks the %s override %s", key, value)
+		}
+	}
+}
+
+func TestThemeAndPanelEndpoints(t *testing.T) {
+	l, tools := newCSRFTestServer(t)
+	accent := map[string]string{"accent": "#123456"}
+	if r := tools.SetTheme(t.Context(), protocol.SetThemeArgs{Theme: accent}); !r.OK {
+		t.Fatalf("SetTheme: %+v", r)
+	}
+	get := func(path string) string {
+		rec := httptest.NewRecorder()
+		l.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://localhost:8765"+path, nil))
+		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "text/css; charset=utf-8" || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("GET %s: %d %v", path, rec.Code, rec.Header())
+		}
+		return rec.Body.String()
+	}
+	if served := get("/kiln/theme.css"); served != pageCSSFor(&world.AppConfig{Theme: accent}) || !strings.Contains(served, "#123456") {
+		t.Error("theme.css is not the page CSS with the app's overrides")
+	}
+	if get("/kiln/chat/base.css") != baseCSS() {
+		t.Error("base.css is not baseCSS()")
+	}
+	for _, path := range []string{"/kiln/panel/undo", "/kiln/panel/reset"} {
+		if rec := localJSONPost(t, l, path, ""); rec.Body.String() != `{"ok":true}` || rec.Header().Get("Content-Type") != "application/json" {
+			t.Errorf("POST %s: %d %q", path, rec.Code, rec.Body)
+		}
+		var themed int
+		l.ReadSession(func(s *journal.Session) { themed = len(s.World.App.Theme) })
+		if themed != 0 {
+			t.Errorf("after %s the theme still has %d overrides", path, themed)
+		}
+		tools.SetTheme(t.Context(), protocol.SetThemeArgs{Theme: accent})
+	}
+}

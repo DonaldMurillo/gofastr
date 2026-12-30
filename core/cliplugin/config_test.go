@@ -2,12 +2,14 @@ package cliplugin
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -263,18 +265,23 @@ func TestGoPackageRequiresConcreteImportPath(t *testing.T) {
 	}
 }
 
+func decodeProjectDoc(t *testing.T, doc string) ([]ProjectPlugin, error) {
+	t.Helper()
+	root, err := coreyaml.Parse(doc)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	m, err := coreyaml.ExpectMap(root, "settings")
+	if err != nil {
+		t.Fatalf("settings: %v", err)
+	}
+	return DecodeProjectPlugins(m["plugins"])
+}
+
 func TestDecodeProjectPluginsRejectsBadGoPackageAndConfig(t *testing.T) {
 	decode := func(t *testing.T, doc string) error {
 		t.Helper()
-		root, err := coreyaml.Parse(doc)
-		if err != nil {
-			t.Fatalf("parse: %v", err)
-		}
-		m, err := coreyaml.ExpectMap(root, "settings")
-		if err != nil {
-			t.Fatalf("settings: %v", err)
-		}
-		_, err = DecodeProjectPlugins(m["plugins"])
+		_, err := decodeProjectDoc(t, doc)
 		return err
 	}
 	if err := decode(t, "plugins:\n  - name: helper\n    go_package: example.com/project/cmd/helper\n    config:\n      level: 2\n"); err != nil {
@@ -333,6 +340,10 @@ func TestManifestValidate(t *testing.T) {
 		{"protected override version", func(m *Manifest) { m.Overrides = []string{"version"} }, ErrProtectedBuiltin},
 		{"protected override plugin", func(m *Manifest) { m.Overrides = []string{"plugin"} }, ErrProtectedBuiltin},
 		{"dup override", func(m *Manifest) { m.Overrides = []string{"deploy", "deploy"} }, ErrInvalidManifest},
+		{"bad subcommand name", func(m *Manifest) { m.Subcommands[0].Name = "Bad Cmd" }, ErrInvalidManifest},
+		{"multiline subcommand summary", func(m *Manifest) { m.Subcommands[1].Summary = "a\nb" }, ErrInvalidManifest},
+		{"dup hook", func(m *Manifest) { m.Hooks = append(m.Hooks, HookSpec{Phase: HookPre, Command: "build"}) }, ErrInvalidManifest},
+		{"bad override name", func(m *Manifest) { m.Overrides = []string{"Bad Cmd"} }, ErrInvalidManifest},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -484,5 +495,292 @@ func TestInvocationFromEnv(t *testing.T) {
 	t.Setenv(EnvOverrideCommand, "deploy")
 	if got := InvocationFromEnv(); got.Mode != ModeOverride || got.TargetCommand != "deploy" {
 		t.Fatalf("override invocation: %+v", got)
+	}
+}
+
+func wantErrContaining(t *testing.T, err error, wantSub string) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), wantSub) {
+		t.Fatalf("error = %v, want it to contain %q", err, wantSub)
+	}
+}
+
+const (
+	regEntry     = "plugins:\n  - name: a\n    command: [\"/bin/true\"]\n    "
+	trustEntry   = "trusted_projects:\n  - project_dir: \"/work/app\"\n    name: tool\n    command: [\"/work/app/tool\"]\n    "
+	projectEntry = "plugins:\n  - name: helper\n    "
+)
+
+var userConfigEntryErrors = []struct{ name, yaml, wantSub string }{
+	{"root is a list", "- a\n", "plugins config"},
+	{"plugins is a scalar", "plugins: nope\n", "plugins must be a list"},
+	{"trusted_projects is a scalar", "trusted_projects: nope\n", "trusted_projects must be a list"},
+	{"version is a string", "version: \"1\"\n", "is not supported (expected 1)"},
+	{"plugin is a scalar", "plugins:\n  - justastring\n", "plugins[0]"},
+	{"plugin unknown key", regEntry + "bogus: 1\n", `unknown key "bogus" in plugins[0]`},
+	{"plugin name missing", "plugins:\n  - command: [\"/bin/true\"]\n", "plugins[0].name is required"},
+	{"plugin name is a list", "plugins:\n  - name: [a]\n", "plugins[0].name must be a string"},
+	{"plugin name invalid", "plugins:\n  - name: Bad_Name\n    command: [\"/bin/true\"]\n", "plugins[0].name: " + ErrInvalidManifest.Error()},
+	{"plugin command missing", "plugins:\n  - name: a\n", "plugins[0].command must be a non-empty list of strings"},
+	{"plugin command is a scalar", "plugins:\n  - name: a\n    command: /bin/true\n", "plugins[0].command must be a list of strings"},
+	{"plugin command holds a number", "plugins:\n  - name: a\n    command: [1]\n", "plugins[0].command[0] must be a string"},
+	{"plugin command holds a list", "plugins:\n  - name: a\n    command:\n      - [x]\n", "plugins[0].command[0] must be a string"},
+	{"plugin summary is a number", regEntry + "summary: 5\n", "plugins[0].summary must be a string"},
+	{"plugin allow_env is a scalar", regEntry + "allow_env: X\n", "plugins[0].allow_env must be a list of strings"},
+	{"plugin allow_env_flags is a scalar", regEntry + "allow_env_flags: x\n", "plugins[0].allow_env_flags must be a list of strings"},
+	{"plugin allow_env_flags invalid", regEntry + "allow_env_flags: [\"-k\"]\n", "plugins[0].allow_env_flags: invalid env_from_flags entry"},
+	{"plugin allow_hooks is a scalar", regEntry + "allow_hooks: x\n", "plugins[0].allow_hooks must be a list of strings"},
+	{"plugin allow_hooks invalid", regEntry + "allow_hooks: [\"build\"]\n", "plugins[0].allow_hooks: " + ErrInvalidManifest.Error()},
+	{"plugin allow_overrides is a scalar", regEntry + "allow_overrides: x\n", "plugins[0].allow_overrides must be a list of strings"},
+	{"plugin allow_overrides invalid", regEntry + "allow_overrides: [\"Bad Cmd\"]\n", `invalid command "Bad Cmd"`},
+	{"trust is a scalar", "trusted_projects:\n  - justastring\n", "trusted_projects[0]"},
+	{"trust unknown key", trustEntry + "bogus: 1\n", `unknown key "bogus" in trusted_projects[0]`},
+	{"trust project_dir missing", "trusted_projects:\n  - name: tool\n", "trusted_projects[0].project_dir is required"},
+	{"trust name missing", "trusted_projects:\n  - project_dir: \"/w\"\n", "trusted_projects[0].name is required"},
+	{"trust name invalid", "trusted_projects:\n  - project_dir: \"/w\"\n    name: Bad_Name\n", "trusted_projects[0].name: " + ErrInvalidManifest.Error()},
+	{"trust command missing", "trusted_projects:\n  - project_dir: \"/w\"\n    name: tool\n", "trusted_projects[0].command must be a non-empty list of strings"},
+	{"trust sha256 is a number", trustEntry + "sha256: 5\n", "trusted_projects[0].sha256 must be a string"},
+	{"trust summary is a list", trustEntry + "summary: [a]\n", "trusted_projects[0].summary must be a string"},
+	{"trust allow_env is a scalar", trustEntry + "allow_env: X\n", "trusted_projects[0].allow_env must be a list of strings"},
+	{"trust allow_env blocked", trustEntry + "allow_env: [\"GOFASTR_SECRET\"]\n", "trusted_projects[0].allow_env: env key"},
+	{"trust allow_env_flags is a scalar", trustEntry + "allow_env_flags: x\n", "trusted_projects[0].allow_env_flags must be a list of strings"},
+	{"trust allow_env_flags invalid", trustEntry + "allow_env_flags: [\"-k\"]\n", "trusted_projects[0].allow_env_flags: invalid env_from_flags entry"},
+	{"trust allow_hooks is a scalar", trustEntry + "allow_hooks: x\n", "trusted_projects[0].allow_hooks must be a list of strings"},
+	{"trust allow_hooks invalid", trustEntry + "allow_hooks: [\"during:build\"]\n", "trusted_projects[0].allow_hooks: " + ErrInvalidManifest.Error()},
+	{"trust allow_overrides is a scalar", trustEntry + "allow_overrides: x\n", "trusted_projects[0].allow_overrides must be a list of strings"},
+	{"trust allow_overrides invalid", trustEntry + "allow_overrides: [\"Bad Cmd\"]\n", `invalid command "Bad Cmd"`},
+	{"trust allow_overrides protected", trustEntry + "allow_overrides: [\"help\"]\n", "trusted_projects[0].allow_overrides: " + ErrProtectedBuiltin.Error()},
+}
+
+func TestParseUserConfigNamesTheOffendingField(t *testing.T) {
+	for _, tc := range userConfigEntryErrors {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseUserConfig("plugins.yml", []byte(tc.yaml))
+			wantErrContaining(t, err, "plugins.yml: ")
+			wantErrContaining(t, err, tc.wantSub)
+		})
+	}
+	if _, err := ParseUserConfig("plugins.yml", []byte("plugins: [unterminated\n")); err == nil || !strings.HasPrefix(err.Error(), "plugins.yml: ") {
+		t.Fatalf("malformed YAML error = %v, want it prefixed with the config path", err)
+	}
+}
+
+var projectPluginErrors = []struct{ name, yaml, wantSub string }{
+	{"plugins is a scalar", "plugins: nope\n", "plugins must be a list"},
+	{"entry is a scalar", "plugins:\n  - justastring\n", "plugins[0]"},
+	{"unknown key", projectEntry + "bogus: 1\n", `unknown key "bogus" in plugins[0]`},
+	{"name missing", "plugins:\n  - description: x\n", "plugins[0].name is required"},
+	{"name invalid", "plugins:\n  - name: Bad_Name\n", "plugins[0].name: " + ErrInvalidManifest.Error()},
+	{"duplicate name", projectEntry + "install: x\n  - name: helper\n", ErrDuplicatePlugin.Error() + `: "helper" in project settings`},
+	{"description is a list", projectEntry + "description: [a]\n", "plugins[0].description must be a string"},
+	{"install is a number", projectEntry + "install: 5\n", "plugins[0].install must be a string"},
+	{"command is a scalar", projectEntry + "command: ./x\n", "plugins[0].command must be a list of strings"},
+	{"go_package is a list", projectEntry + "go_package: [a]\n", "plugins[0].go_package must be a string"},
+	{"allow_env is a scalar", projectEntry + "allow_env: X\n", "plugins[0].allow_env must be a list of strings"},
+	{"allow_env blocked", projectEntry + "allow_env: [\"GOFASTR_SECRET\"]\n", "plugins[0].allow_env: env key"},
+	{"allow_env_flags is a scalar", projectEntry + "allow_env_flags: x\n", "plugins[0].allow_env_flags must be a list of strings"},
+	{"allow_env_flags invalid", projectEntry + "allow_env_flags: [\"-k\"]\n", "plugins[0].allow_env_flags: invalid env_from_flags entry"},
+	{"hooks is a scalar", projectEntry + "hooks: x\n", "plugins[0].hooks must be a list of strings"},
+	{"hooks invalid", projectEntry + "hooks: [\"pre:plugin\"]\n", "plugins[0].hooks: " + ErrProtectedBuiltin.Error()},
+	{"overrides is a scalar", projectEntry + "overrides: x\n", "plugins[0].overrides must be a list of strings"},
+	{"overrides invalid", projectEntry + "overrides: [\"Bad Cmd\"]\n", `plugins[0].overrides: ` + ErrInvalidManifest.Error() + `: invalid command "Bad Cmd"`},
+	{"overrides protected", projectEntry + "overrides: [\"version\"]\n", "plugins[0].overrides: " + ErrProtectedBuiltin.Error()},
+}
+
+func TestDecodeProjectPluginsNamesTheOffendingField(t *testing.T) {
+	for _, tc := range projectPluginErrors {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := decodeProjectDoc(t, tc.yaml)
+			wantErrContaining(t, err, tc.wantSub)
+		})
+	}
+	got, err := decodeProjectDoc(t, projectEntry+"description: Helper\n    install: go install x\n    go_package: example.com/p/cmd/helper\n"+
+		"    allow_env: [\"HELPER_*\"]\n    allow_env_flags: [\"--pass-env\"]\n    hooks: [\"pre:build\"]\n    overrides: [\"deploy\"]\n")
+	want := []ProjectPlugin{{
+		Name: "helper", Description: "Helper", Install: "go install x", Command: []string{"./.gofastr/plugins/helper.exe"},
+		GoPackage: "example.com/p/cmd/helper", AllowEnv: []string{"HELPER_*"}, AllowEnvFlags: []string{"--pass-env"},
+		Hooks: []string{"pre:build"}, Overrides: []string{"deploy"},
+	}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("DecodeProjectPlugins = %+v, %v\nwant %+v", got, err, want)
+	}
+}
+
+func TestDiscoverProjectConfigKeepsTheFilePathOnADecodeError(t *testing.T) {
+	proj := t.TempDir()
+	mustWriteMode(t, filepath.Join(proj, "go.mod"), "module example.com/myapp\n\ngo 1.26\n", 0o600)
+	mustWriteMode(t, filepath.Join(proj, "gofastr.settings.yml"), "version: 1\nplugins:\n  - name: Bad_Name\n", 0o600)
+	got, err := DiscoverProjectConfig(proj)
+	if got.Found || got.ProjectDir == "" || got.Path != filepath.Join(got.ProjectDir, "gofastr.settings.yml") || got.Plugins != nil {
+		t.Fatalf("config after decode error = %+v", got)
+	}
+	wantErrContaining(t, err, got.Path+": plugins[0].name")
+}
+
+func TestDefaultUserConfigPathPrecedence(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv(EnvConfigPath, "  /explicit/plugins.yml ")
+	t.Setenv("XDG_CONFIG_HOME", " /xdg ")
+	steps := []struct{ clear, want string }{
+		{"", "/explicit/plugins.yml"},
+		{EnvConfigPath, filepath.Join("/xdg", "gofastr", "plugins.yml")},
+		{"XDG_CONFIG_HOME", filepath.Join(home, ".config", "gofastr", "plugins.yml")},
+	}
+	for _, step := range steps {
+		if step.clear != "" {
+			t.Setenv(step.clear, " ")
+		}
+		if got, err := DefaultUserConfigPath(); err != nil || got != step.want {
+			t.Fatalf("DefaultUserConfigPath() = %q, %v; want %q", got, err, step.want)
+		}
+	}
+	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
+	if got, err := DefaultUserConfigPath(); got != "" || err == nil || !strings.Contains(err.Error(), "resolve home directory") {
+		t.Fatalf("DefaultUserConfigPath() without a home = %q, %v", got, err)
+	}
+}
+
+func TestUserConfigLoadAndUpdateFailures(t *testing.T) {
+	requireTrustedPluginConfigDir(t)
+	dir := t.TempDir()
+	huge := filepath.Join(dir, "huge.yml")
+	mustWriteMode(t, huge, "version: 1\n#"+strings.Repeat("x", maxConfigBytes), 0o600)
+	_, err := LoadUserConfig(huge)
+	wantErrContaining(t, err, "plugin config exceeds 1048576 byte limit")
+
+	if got, err := LoadUserConfig(filepath.Join(dir, "absent.yml")); err != nil || !reflect.DeepEqual(got, UserConfig{Version: ConfigVersion}) {
+		t.Fatalf("LoadUserConfig(missing) = %+v, %v", got, err)
+	}
+
+	path := filepath.Join(dir, "plugins.yml")
+	before := UserConfig{Version: 1, Plugins: []RegisteredPlugin{{Name: "alpha", Command: []string{"/bin/echo"}}}}
+	if err := SaveUserConfig(path, before); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := errors.New("mutation refused")
+	err = UpdateUserConfig(path, func(cfg *UserConfig) error { cfg.Plugins = nil; return sentinel })
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("UpdateUserConfig = %v, want the mutation error", err)
+	}
+	if got, err := LoadUserConfig(path); err != nil || !reflect.DeepEqual(got, before) {
+		t.Fatalf("config after refused mutation = %+v, %v", got, err)
+	}
+
+	corrupt := filepath.Join(dir, "corrupt.yml")
+	mustWriteMode(t, corrupt, "version: 2\n", 0o600)
+	called := false
+	err = UpdateUserConfig(corrupt, func(*UserConfig) error { called = true; return nil })
+	wantErrContaining(t, err, "version 2 is not supported")
+	if called {
+		t.Fatal("UpdateUserConfig ran the mutation on an unreadable config")
+	}
+
+	err = SaveUserConfig(filepath.Join(huge, "sub", "plugins.yml"), before)
+	wantErrContaining(t, err, "create plugin config dir")
+}
+
+func TestFormatUserConfigIsSortedAndDeduplicated(t *testing.T) {
+	got := string(FormatUserConfig(UserConfig{
+		Plugins: []RegisteredPlugin{{Name: "abc", Command: []string{"/bin/abc", "--fast"}, AllowOverrides: []string{"dev", "build", "dev"}}},
+		TrustedProjects: []TrustedProjectPlugin{
+			{ProjectDir: "/p", Name: "two", Command: []string{"/p/two"}},
+			{ProjectDir: "/p", Name: "one", Command: []string{"/p/one"}, AllowEnvFlags: []string{"--z-env", "--a-env", "--z-env"}},
+			{ProjectDir: "/a", Name: "zzz", Command: []string{"/a/zzz"}},
+		},
+	}))
+	want := "version: 1\nplugins:\n" +
+		"  - name: \"abc\"\n    command:\n      - \"/bin/abc\"\n      - \"--fast\"\n    allow_overrides:\n      - \"build\"\n      - \"dev\"\n" +
+		"trusted_projects:\n" +
+		"  - project_dir: \"/a\"\n    name: \"zzz\"\n    command:\n      - \"/a/zzz\"\n" +
+		"  - project_dir: \"/p\"\n    name: \"one\"\n    command:\n      - \"/p/one\"\n    allow_env_flags:\n      - \"--a-env\"\n      - \"--z-env\"\n" +
+		"  - project_dir: \"/p\"\n    name: \"two\"\n    command:\n      - \"/p/two\"\n"
+	if got != want {
+		t.Fatalf("FormatUserConfig =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestEnvPatternValidationAndMatching(t *testing.T) {
+	for pattern, wantSub := range map[string]string{
+		"":                      "must not be empty",
+		"a*":                    "invalid env prefix pattern",
+		"GOFASTR_HARNESS_X*":    "overlaps blocked secret prefix",
+		"lower":                 "invalid env key",
+		EnvCLIBin:               "reserved by the gofastr plugin protocol",
+		"GOFASTR_HARNESS_OTHER": "protected secret",
+	} {
+		wantErrContaining(t, ValidateEnvPattern(pattern), wantSub)
+	}
+	for _, tc := range []struct {
+		pattern, key string
+		want         bool
+	}{
+		{"JAVA_HOME", "JAVA_HOME", true},
+		{"JAVA_HOME", "JAVA_HOME2", false},
+		{"ANDROID_*", "ANDROID_HOME", true},
+		{"ANDROID_*", "IOS_HOME", false},
+		{"GOFASTR_*", "GOFASTR_SECRET", false},
+		{"GOFASTR_*", EnvPluginName, false},
+	} {
+		if got := EnvPatternMatches(tc.pattern, tc.key); got != tc.want {
+			t.Errorf("EnvPatternMatches(%q, %q) = %v, want %v", tc.pattern, tc.key, got, tc.want)
+		}
+	}
+	for val, want := range map[string]bool{
+		"direct": false, "off": false, "https://proxy.golang.org,direct": false, "https://proxy.example|direct": false,
+		"https://u:p@proxy.example": true, "direct, ,https://u@proxy.example": true,
+		"http://[bad@host": true, "http://[bad": false,
+	} {
+		if got := hasAuthenticatedProxyURL(val); got != want {
+			t.Errorf("hasAuthenticatedProxyURL(%q) = %v, want %v", val, got, want)
+		}
+	}
+	t.Setenv("CLIPLUGIN_AMBIENT_VAR", "from-process")
+	if env := BuildExecEnv(EnvOptions{AllowEnv: []string{"CLIPLUGIN_AMBIENT_VAR"}}); !slices.Contains(env, "CLIPLUGIN_AMBIENT_VAR=from-process") {
+		t.Errorf("BuildExecEnv with no Environ did not read the process environment: %v", env)
+	}
+	env := buildExecEnv(EnvOptions{Environ: []string{"MALFORMED", "=novalue", "JAVA_HOME=/jdk"}, AllowEnv: []string{"JAVA_HOME"}}, false)
+	if !slices.Equal(env, []string{"JAVA_HOME=/jdk"}) {
+		t.Errorf("buildExecEnv kept malformed entries: %v", env)
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("pipe closed") }
+
+func TestHookTargetsManifestServingAndBuiltinCommand(t *testing.T) {
+	if spec, err := ParseHookTarget("post:deploy"); err != nil || spec != (HookSpec{Phase: HookPost, Command: "deploy"}) || spec.Target() != "post:deploy" {
+		t.Fatalf("ParseHookTarget(post:deploy) = %+v, %v", spec, err)
+	}
+	for raw, want := range map[string]error{"build": ErrInvalidManifest, "during:build": ErrInvalidManifest, "pre:Bad Cmd": ErrInvalidManifest, "pre:help": ErrProtectedBuiltin} {
+		if _, err := ParseHookTarget(raw); !errors.Is(err, want) {
+			t.Errorf("ParseHookTarget(%q) = %v, want %v", raw, err, want)
+		}
+	}
+	valid := Manifest{Name: "native", Version: "v0.1.0", Summary: "Mobile CLI"}
+	if err := valid.CheckCLIVersion("not-a-version"); err != nil {
+		t.Errorf("CheckCLIVersion(non-semver host) = %v, want nil", err)
+	}
+	var buf bytes.Buffer
+	if handled, err := MaybeServeManifest([]string{HandshakeFlag}, &buf, Manifest{Name: "Bad"}); !handled || !errors.Is(err, ErrInvalidManifest) || buf.Len() != 0 {
+		t.Fatalf("invalid manifest: handled=%v err=%v out=%q", handled, err, buf.String())
+	}
+	handled, err := MaybeServeManifest([]string{HandshakeFlag}, failingWriter{}, valid)
+	if !handled {
+		t.Fatal("handshake with a failing writer was not handled")
+	}
+	wantErrContaining(t, err, "encode plugin manifest: pipe closed")
+
+	t.Setenv(EnvCLIBin, "")
+	if cmd, err := BuiltinCommand(context.Background(), "build"); cmd != nil || err == nil || !strings.Contains(err.Error(), "GOFASTR_CLI_BIN is not set") {
+		t.Fatalf("BuiltinCommand outside gofastr = %v, %v", cmd, err)
+	}
+	t.Setenv(EnvCLIBin, "/opt/gofastr")
+	cmd, err := BuiltinCommand(context.Background(), "build", "--prod")
+	if err != nil || cmd.Path != "/opt/gofastr" || !slices.Equal(cmd.Args, []string{"/opt/gofastr", "--builtin", "build", "--prod"}) || !slices.Contains(cmd.Env, EnvBypassPlugins+"=1") {
+		t.Fatalf("BuiltinCommand = %+v, %v", cmd, err)
 	}
 }

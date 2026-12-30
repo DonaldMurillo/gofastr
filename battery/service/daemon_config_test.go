@@ -2278,3 +2278,256 @@ func TestToolOutputAndLogsAreScrubbedForTheTerminal(t *testing.T) {
 		t.Errorf("tailFile = %q", out.String())
 	}
 }
+
+func TestUnsupportedManagerRefusesEveryVerb(t *testing.T) {
+	b, ft, _ := testBattery(t, "plan9", Config{})
+	for verb, err := range map[string]error{
+		"uninstall": b.mgr.uninstall(b), "start": b.mgr.start(b), "stop": b.mgr.stop(b), "restart": b.mgr.restart(b), "logs": b.mgr.logs(b, 1, false),
+	} {
+		if err == nil || !strings.Contains(err.Error(), "not supported on plan9") {
+			t.Errorf("%s = %v", verb, err)
+		}
+	}
+	if ok, err := b.mgr.installed(b); ok || err != nil || len(ft.got()) != 0 {
+		t.Fatalf("installed=%v err=%v argv=%q", ok, err, ft.got())
+	}
+}
+
+func TestEveryVerbRefusesAnUnknownFlag(t *testing.T) {
+	b, ft, out := testBattery(t, "darwin", Config{})
+	build := func(Runtime) (*framework.App, error) { t.Error("the app was built"); return nil, nil }
+	cmds := [][]string{{"--addr=127.0.0.1:0", "--bogus"}}
+	for _, verb := range []string{"install", "uninstall", "start", "logs", "open", "mcp", "run", "daemon", "rotate-secret"} {
+		cmds = append(cmds, []string{"service", verb, "--bogus"})
+	}
+	for _, args := range cmds {
+		if err := b.Run(t.Context(), args, build); err == nil || !strings.Contains(err.Error(), "flag provided but not defined: -bogus") || len(ft.got()) != 0 {
+			t.Errorf("%q: err=%v argv=%q", args, err, ft.got())
+		}
+	}
+	if fileExists(mustLayout(t, b, false).dir) || fileExists(mustLayout(t, b, true).dir) {
+		t.Fatal("a refused command created a state directory")
+	}
+	out.Reset()
+	noErr(t, b.Run(t.Context(), []string{"service", "help"}, build))
+	if !strings.HasPrefix(out.String(), "usage: svctest ") || !strings.Contains(out.String(), "with the OS service manager (launchd)") {
+		t.Fatalf("help printed %q", out.String())
+	}
+}
+
+func TestRunRefusesAnUnusableApp(t *testing.T) {
+	disableIsolationEnv(t)
+	foreign := New(Config{ID: "dev.gofastr.other", Port: 47812})
+	for want, build := range map[string]Builder{
+		"returned a nil *framework.App": func(Runtime) (*framework.App, error) { return nil, nil },
+		"different service battery": func(rt Runtime) (*framework.App, error) {
+			opts, err := rt.AppOptions()
+			if err != nil {
+				return nil, err
+			}
+			app := framework.NewApp(opts...)
+			app.RegisterBattery(foreign)
+			return app, nil
+		},
+	} {
+		b, _, _ := testBattery(t, runtime.GOOS, Config{})
+		if err := b.Run(t.Context(), []string{"service", "run"}, build); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Run = %v, want %q", err, want)
+		}
+		if _, err := callControl(mustLayout(t, b, true).socketPath(), "status"); !errors.Is(err, errNotRunning) {
+			t.Errorf("%s: control channel still answers: %v", want, err)
+		}
+	}
+}
+
+func TestWindowsInstallLocation(t *testing.T) {
+	b, _, _ := testBattery(t, "windows", Config{})
+	for _, local := range []string{"", "relative"} {
+		t.Setenv("LOCALAPPDATA", local)
+		if _, err := b.installedExe(); err == nil || !strings.Contains(err.Error(), "LOCALAPPDATA% is unset or relative") {
+			t.Fatalf("LOCALAPPDATA=%q: %v", local, err)
+		}
+	}
+	local := t.TempDir()
+	t.Setenv("LOCALAPPDATA", local)
+	if got, want := must(b.installedExe())(t), filepath.Join(local, "Programs", "dev.gofastr.svctest", "svctest.exe"); got != want {
+		t.Fatalf("installedExe = %s, want %s", got, want)
+	}
+	currentOS = "linux"
+	if got, want := must(b.installedExe())(t), filepath.Join(mustLayout(t, b, false).dir, "bin", "svctest"); got != want {
+		t.Fatalf("installedExe = %s, want %s", got, want)
+	}
+}
+
+func TestBaseDirFallsBackToUserConfigDir(t *testing.T) {
+	b, _, _ := testBattery(t, "linux", Config{})
+	setHome(t)
+	t.Setenv(dataDirEnv, "")
+	if got, want := mustLayout(t, b, false).dir, filepath.Join(must(os.UserConfigDir())(t), "dev.gofastr.svctest"); got != want {
+		t.Fatalf("layout = %s, want %s", got, want)
+	}
+	for _, k := range []string{"HOME", "XDG_CONFIG_HOME", "AppData"} {
+		t.Setenv(k, "")
+	}
+	if _, err := b.installedExe(); err == nil || !strings.Contains(err.Error(), "resolve user config dir") {
+		t.Fatalf("installedExe with no config dir = %v", err)
+	}
+	if err := b.install(b.cfg.Port); err == nil || !strings.Contains(err.Error(), "resolve user config dir") {
+		t.Fatalf("install with no config dir = %v", err)
+	}
+}
+
+func TestStateFilesReportWhatBlocksThem(t *testing.T) {
+	dir := t.TempDir()
+	blocker := filepath.Join(dir, "file")
+	writeFile(t, blocker, nil)
+	if err := ensurePrivateDir(filepath.Join(blocker, "state")); err == nil || !strings.Contains(err.Error(), "service: create ") {
+		t.Fatalf("ensurePrivateDir under a file = %v", err)
+	}
+	if err := (layout{dir: filepath.Join(blocker, "state")}).ensure(); err == nil {
+		t.Fatal("layout under a file ensured")
+	}
+	if _, err := loadOrMintSecret(dir); err == nil || !strings.Contains(err.Error(), "read secret file") {
+		t.Fatalf("secret path that is a directory = %v", err)
+	}
+	if _, err := loadOrMintSecret(filepath.Join(dir, "missing", "secret")); err == nil || !strings.Contains(err.Error(), "write secret file") {
+		t.Fatalf("secret in a missing directory = %v", err)
+	}
+	if err := rotateSecret(filepath.Join(dir, "missing", "secret")); err == nil || !strings.Contains(err.Error(), "write secret file") {
+		t.Fatalf("rotate in a missing directory = %v", err)
+	}
+	sock := filepath.Join(shortTempDir(t), "control.sock")
+	noErr(t, os.Mkdir(sock, 0o700))
+	if _, err := listenControl(sock); err == nil || !strings.Contains(err.Error(), "is a directory") || !fileExists(sock) {
+		t.Fatalf("listenControl on a directory = %v", err)
+	}
+}
+
+func TestIsolationIDFollowsTheProjectSettings(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "gofastr.settings.yml"), []byte("isolation:\n  enabled: true\n  mode: always\n"))
+	t.Chdir(dir)
+	disableIsolationEnv(t)
+	t.Setenv("GOFASTR_ISOLATION_ID", "wt_x")
+	if got := isolationID(); got != "" {
+		t.Fatalf("isolationID with isolation off = %q", got)
+	}
+	t.Setenv("GOFASTR_ISOLATION", "")
+	if got := isolationID(); got != "wt_x" {
+		t.Fatalf("isolationID = %q, want wt_x", got)
+	}
+	t.Setenv("GOFASTR_ISOLATION_ID", "../escape")
+	if got := isolationID(); got != pathSegment("../escape") || strings.ContainsAny(got, "./") {
+		t.Fatalf("isolationID kept an unsafe id: %q", got)
+	}
+}
+
+func TestLoopbackAndBoundHostChecks(t *testing.T) {
+	for in, want := range map[string]bool{"127.0.0.1": true, "127.8.9.1": true, "::1": true, "0.0.0.0": false, "192.168.1.20": false, "localhost": false, "": false} {
+		if got := isLoopbackIP(in); got != want {
+			t.Errorf("isLoopbackIP(%q) = %v, want %v", in, got, want)
+		}
+	}
+	loop := &Battery{}
+	if !loop.boundHostOK("::ffff:127.0.0.1") || loop.boundHostOK("localhost") || loop.boundHostOK("") || (&Battery{cfg: Config{BindAddress: "nope"}}).boundHostOK("127.0.0.1") {
+		t.Fatal("boundHostOK accepted a host that is not the bind address, or refused its IPv4-mapped form")
+	}
+}
+
+func TestLaunchdRestartAndFailedBootstrap(t *testing.T) {
+	home := setHome(t)
+	b, ft, _ := testBattery(t, "darwin", Config{})
+	withLaunchdUID(t)
+	noErr(t, (launchd{}).restart(b))
+	assertArgv(t, ft.got(), []string{"launchctl kickstart gui/501/dev.gofastr.svctest"})
+	ft.fail["launchctl bootstrap"] = errors.New("exit status 5")
+	if err := (launchd{}).install(b, "/opt/hello", 47811); err == nil || !strings.Contains(err.Error(), "exists only while you are logged in") {
+		t.Fatalf("install with a refused bootstrap = %v", err)
+	}
+	ft.calls = nil
+	prefs := filepath.Join(home, launchServicesPrefs)
+	noErr(t, os.MkdirAll(filepath.Dir(prefs), 0o700))
+	writeFile(t, prefs, nil)
+	ft.out["plutil"] = []byte(`[{"LSHandlerURLScheme":"http","LSHandlerRoleAll":"-a /evil"}]`)
+	noErr(t, b.launchBrowser("/s/p.html"))
+	assertArgv(t, ft.got(), []string{"plutil -extract LSHandlers json -o - " + prefs, "open /s/p.html"})
+}
+
+func TestTaskSchedulerNeedsTheAccount(t *testing.T) {
+	b, ft, _ := testBattery(t, "windows", Config{})
+	want := errors.New("no such account")
+	currentAccount = func() (string, string, error) { return "", "", want }
+	ts := taskScheduler{}
+	_, installedErr := ts.installed(b)
+	for verb, err := range map[string]error{
+		"install": ts.install(b, `C:\hello.exe`, 47811), "uninstall": ts.uninstall(b), "start": ts.start(b), "stop": ts.stop(b), "restart": ts.restart(b), "installed": installedErr,
+	} {
+		if !errors.Is(err, want) {
+			t.Errorf("%s = %v, want %v", verb, err, want)
+		}
+	}
+	assertArgv(t, ft.got(), nil)
+}
+
+func TestTailSkipsTheLineCutByTheWindow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "service.log")
+	long := bytes.Repeat([]byte("x"), tailBytes)
+	for content, want := range map[string]string{string(long) + "\nlast\n": "last\n", string(long) + "xx": "", "": ""} {
+		writeFile(t, path, []byte(content))
+		var out bytes.Buffer
+		noErr(t, tailFile(&out, path, 10, false))
+		if out.String() != want {
+			t.Errorf("tail of a %d-byte log = %q, want %q", len(content), out.String()[:min(out.Len(), 40)], want)
+		}
+	}
+	noErr(t, trimLog(path+".absent"))
+	if fileExists(path + ".absent.1") {
+		t.Fatal("trimLog archived a log that does not exist")
+	}
+}
+
+func TestRunningFromSeesOnlyTheExecutableDir(t *testing.T) {
+	exe := must(os.Executable())(t)
+	if !runningFrom(filepath.Dir(exe)) || runningFrom(t.TempDir()) || runningFrom(exe+"-sibling") {
+		t.Fatalf("runningFrom misjudged %s", exe)
+	}
+}
+
+func TestLaunchdNeedsAHomeDir(t *testing.T) {
+	b, ft, _ := testBattery(t, "darwin", Config{})
+	withLaunchdUID(t)
+	for _, k := range []string{"HOME", "USERPROFILE"} {
+		t.Setenv(k, "")
+	}
+	ft.fail["launchctl kickstart"] = errors.New("exit status 113")
+	l := launchd{}
+	_, installedErr := l.installed(b)
+	for verb, err := range map[string]error{"install": l.install(b, "/opt/hello", 47811), "uninstall": l.uninstall(b), "start": l.start(b), "installed": installedErr} {
+		if err == nil || !strings.Contains(err.Error(), "resolve home dir") {
+			t.Errorf("%s = %v", verb, err)
+		}
+	}
+	assertArgv(t, ft.got(), []string{"launchctl kickstart gui/501/dev.gofastr.svctest"})
+}
+
+func TestControlHandlerOps(t *testing.T) {
+	b, _, _ := testBattery(t, "darwin", Config{})
+	g, stop := newTestGate(t, false), make(chan struct{}, 1)
+	h := b.controlHandler(g, "127.0.0.1:47811", true, time.Now(), stop)
+	if resp := h("reboot"); resp.OK || resp.Error != "unknown op" {
+		t.Fatalf("unknown op = %+v", resp)
+	}
+	if first, second := h("stop"), h("stop"); !first.OK || !second.OK || len(stop) != 1 {
+		t.Fatalf("two stops: %+v, %+v, %d queued", first, second, len(stop))
+	}
+	tok := h("token")
+	if !tok.OK || tok.Addr != "127.0.0.1:47811" || !g.redeem(tok.Token) {
+		t.Fatalf("token = %+v", tok)
+	}
+	for range maxPendingTokens {
+		must(g.mintToken())(t)
+	}
+	if resp := h("token"); resp.OK || resp.Token != "" || resp.Error != errTooManyTokens.Error() {
+		t.Fatalf("token past the cap = %+v", resp)
+	}
+}

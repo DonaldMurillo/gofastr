@@ -215,3 +215,18 @@ func TestLinuxStaleCleanupWaitsForTheInstallLock(t *testing.T) {
 		t.Fatalf("cleanup with the lock free kept the leftover: %v", err)
 	}
 }
+
+func TestInstallOutsideABundleIsUnsupported(t *testing.T) {
+	feed := newUpdateFeedServer(t, "1.2.0")
+	b := New(Config{
+		ID: "update.test.app", Shell: newFakeShell(), Logger: testLogger(t),
+		Update: &UpdateConfig{FeedURL: feed.srv.URL + "/manifest.json", PublicKey: feed.pubHex},
+	})
+	b.dataDir = t.TempDir()
+	if err := b.InstallUpdate(context.Background()); err != errUpdateNeedsBundle {
+		t.Fatalf("install from a test binary = %v, want %v", err, errUpdateNeedsBundle)
+	}
+	if b.updaterFor().platformOrDefault() != b.updaterFor().platformOrDefault() {
+		t.Fatal("the default platform was built twice")
+	}
+}

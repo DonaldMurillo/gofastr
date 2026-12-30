@@ -59,10 +59,11 @@ The registry paragraph that opened this list is still in `AGENTS.md`.
   `origin/main` (staged, unstaged, untracked and deleted files; a file
   under testdata or an embedded asset marks its owning package) and
   prints the closure, or runs the command after `--` with it appended.
-  Changing go.mod, go.sum, cmd/affected or the coverage-floor table
-  (scripts/coverage-floors.sh) widens to everything, as does a base ref
-  that cannot be resolved: the tool degrades to the full run,
-  never to a skipped one. A test that reads files outside its package
+  Changing go.mod, go.sum, cmd/affected or the coverage gate
+  (scripts/coverage-floors.sh) widens to everything; a changed row of its
+  table (scripts/coverage-floors.txt) selects that row's package. A base
+  ref that cannot be resolved also widens to everything: the tool degrades
+  to the full run, never to a skipped one. A test that reads files outside its package
   (a repo walk, a doc, another package's source) declares them with
   `//gofastr:test-reads <pattern>` in the test file, or the selection
   never picks it up when those files change: `dir/`, a base name like
@@ -125,6 +126,18 @@ The registry paragraph that opened this list is still in `AGENTS.md`.
   An analyzer package that is written but not registered must say why
   in `internal/analyzers/suite/suite.go` — `TestEveryAnalyzerIsWiredOrExplained`
   fails on one that is neither registered nor explained.
+- **Check coverage floors**: `scripts/coverage-floors.sh` holds each
+  package's own statement coverage to its row in
+  `scripts/coverage-floors.txt`. A row sits 0.5 under what CI measures.
+  The gate fails when coverage falls below a row, and also when it is
+  2.0 or more above one: run `scripts/coverage-floors.sh --rebaseline`
+  and commit the table. A package with no row must hold 80%.
+  `--rebaseline` raises rows, adds rows for packages at 80% or more and
+  drops rows of deleted packages. It never lowers a floor: do that by
+  hand, with the reason in the commit. CI reads the merged profile its
+  Test step wrote (`COVERPROFILE=<file>`), measured with Postgres up.
+  Without `TEST_POSTGRES_DSN` the Postgres suites skip and their
+  packages measure lower than their rows. Rules: `tools.coverage`.
 - **Run the adversarial red probes**: `make red-tests` (or
   `scripts/red-tests.sh Red` to run only the probes). Red probes are
   `*_red_test.go` files tagged `//go:build red` that assert the SECURE

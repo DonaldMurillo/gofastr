@@ -3,6 +3,7 @@ package static
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -2228,5 +2229,79 @@ func TestBuildKeepsUserSuppliedManifest(t *testing.T) {
 	}
 	if !strings.Contains(string(b), "user-owned") {
 		t.Errorf("generated manifest clobbered the user-supplied one: %s", b)
+	}
+}
+
+func TestExportHelpersRefuseWhatTheyCannotPlace(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]bool{
+		"index.html": true, "COMA.txt": true, "COM10": true, "LPT": true,
+		"COM1.txt": false, "com¹": false, "lpt9.html": false, "aux.css": false, "trailing.": false, "a?b": false,
+	} {
+		if got := portableFilename(name); got != want {
+			t.Errorf("portableFilename(%q) = %v, want %v", name, got, want)
+		}
+	}
+	out := filepath.Join(t.TempDir(), "out")
+	for dst, want := range map[string]string{
+		filepath.Join(out, "..", "elsewhere"): "escapes",
+		filepath.Dir(out):                     "escapes",
+		"relative/path":                       "under",
+	} {
+		if _, err := relUnder(out, dst); err == nil || !strings.Contains(err.Error(), "static: refusing to write outside OutDir") || !strings.Contains(err.Error(), want) {
+			t.Errorf("relUnder(%q) error = %v, want one saying it %s", dst, err, want)
+		}
+	}
+	if rel, err := relUnder(out, filepath.Join(out, "a", "b.html")); err != nil || rel != filepath.Join("a", "b.html") {
+		t.Errorf("relUnder inside OutDir = %q, %v", rel, err)
+	}
+	for in, want := range map[string]string{
+		"/docs/__gofastr/runtime.js": "/docs/__gofastr/runtime.js", "/guide": "/docs/guide",
+		"//cdn.example/x.js": "//cdn.example/x.js", "guide": "guide",
+	} {
+		if got := prefixRoot(in, "/docs"); got != want {
+			t.Errorf("prefixRoot(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := prefixRouteGraph(`[{"path":"/a"},`, "/docs"); got != `[{"path":"/docs/a"},` {
+		t.Errorf("an unparsable route graph was prefixed as %q", got)
+	}
+}
+
+func TestRouteGraphAndCatalogFiltersLeaveBrokenEntriesAlone(t *testing.T) {
+	t.Parallel()
+	b := &Builder{BasePath: "/docs"}
+	exported, pages := map[string]bool{"/guide": true}, map[string]bool{"/guide": true}
+	for raw, want := range map[string]bool{
+		`{"path":"/docs/guide"}`: true, `{"path":"/guide"}`: false, `{"path":"/docs/other"}`: false, `{"path":7}`: false,
+	} {
+		if got := b.routeEntryExported(json.RawMessage(raw), exported); got != want {
+			t.Errorf("routeEntryExported(%s) = %v, want %v", raw, got, want)
+		}
+	}
+	for raw, want := range map[string]string{
+		`{"path":"/docs/old","redirect":"/docs/guide"}`:   `{"path":"/docs/old","redirect":"/docs/guide/"}`,
+		`{"path":"/docs/old","redirect":"/docs/guide/"}`:  `{"path":"/docs/old","redirect":"/docs/guide/"}`,
+		`{"path":"/docs/old","redirect":"/docs/absent"}`:  `{"path":"/docs/old","redirect":"/docs/absent"}`,
+		`{"path":"/docs/old","redirect":["/docs/guide"]}`: `{"path":"/docs/old","redirect":["/docs/guide"]}`,
+		`{"path":"/docs/old","redirect":""}`:              `{"path":"/docs/old","redirect":""}`,
+		`{"path":"/docs/plain"}`:                          `{"path":"/docs/plain"}`,
+		`["not an entry"]`:                                `["not an entry"]`,
+	} {
+		if got := string(b.slashRouteEntryRedirect(json.RawMessage(raw), pages)); got != want {
+			t.Errorf("slashRouteEntryRedirect(%s) = %s, want %s", raw, got, want)
+		}
+	}
+	if got := string(b.slashRouteEntryRedirect(json.RawMessage(`{"redirect":"/docs/guide"}`), nil)); got != `{"redirect":"/docs/guide"}` {
+		t.Errorf("with no exported pages the redirect became %s", got)
+	}
+	kept, err := filterWidgetCatalog([]byte(`[{"cfg":{"name":"cart"},"html":"<b>"},{"cfg":{"name":"chat"}}]`), map[string]bool{"cart": true})
+	if err != nil || string(kept) != `[{"cfg":{"name":"cart"},"html":"<b>"}]`+"\n" {
+		t.Errorf("filterWidgetCatalog kept %q, %v", kept, err)
+	}
+	for _, raw := range []string{`{"cfg":{}}`, `[{"cfg":{"name":"cart"}},"loose"]`} {
+		if out, err := filterWidgetCatalog([]byte(raw), map[string]bool{"cart": true}); err == nil {
+			t.Errorf("filterWidgetCatalog(%s) = %q, want an error", raw, out)
+		}
 	}
 }

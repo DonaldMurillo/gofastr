@@ -33,6 +33,7 @@ import (
 	"go/scanner"
 	"go/token"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -50,6 +51,8 @@ import (
 )
 
 var alwaysAll = []string{"go.mod", "go.sum", "go.work", "go.work.sum", "cmd/affected/", "scripts/coverage-floors.sh"}
+
+const floorTable = "scripts/coverage-floors.txt"
 
 type options struct {
 	root         string   // repository root (absolute)
@@ -328,24 +331,34 @@ func selectPackages(o options) ([]pkg, []string, error) {
 	if o.direct {
 		return keep(o, all, holders(all, ownerDirs(o.root, files, all))), files, nil
 	}
-	if trigger := widensToAll(files, o.allIfChanged); trigger != "" {
+	trigger := widensToAll(files, o.allIfChanged)
+	rows, known := floorRowDirs(o.root, base, files)
+	if trigger == "" && !known {
+		trigger = floorTable
+	}
+	if trigger != "" {
 		fmt.Fprintf(o.stderr, "affected: %s changed; testing everything\n", trigger)
 		return keep(o, all, nil), nil, nil
 	}
+	affected, err := affectedBy(o, all, base, files, rows)
+	if err != nil {
+		fmt.Fprintf(o.stderr, "affected: primitives load failed (%v); testing everything\n", err)
+		return keep(o, all, nil), nil, nil
+	}
+	return keep(o, all, affected), files, nil
+}
 
+func affectedBy(o options, all []pkg, base string, files []string, rows map[string]bool) (map[string]bool, error) {
 	owners := ownerDirs(o.root, files, all)
 	affected := closure(all, owners, dirImportPaths(o.root, files, all))
+	maps.Copy(affected, holders(all, rows))
 	named := namedImports(o.root, base, files, owners, all)
 	for _, p := range all {
 		if p.reads.matches(files, owners, all, named) {
 			affected[p.ImportPath] = true
 		}
 	}
-	if err := addPrimitiveExtraTests(o.root, files, all, affected); err != nil {
-		fmt.Fprintf(o.stderr, "affected: primitives load failed (%v); testing everything\n", err)
-		return keep(o, all, nil), nil, nil
-	}
-	return keep(o, all, affected), files, nil
+	return affected, addPrimitiveExtraTests(o.root, files, all, affected)
 }
 
 func addPrimitiveExtraTests(root string, files []string, all []pkg, affected map[string]bool) error {
@@ -387,6 +400,35 @@ func holders(all []pkg, dirs map[string]bool) map[string]bool {
 		}
 	}
 	return set
+}
+
+// floorRowDirs is the directories of the packages whose rows in the
+// coverage-floor table differ between base and the working tree. known is
+// false when the table changed and there is no base to compare it with.
+func floorRowDirs(root, base string, files []string) (dirs map[string]bool, known bool) {
+	if !slices.Contains(files, floorTable) {
+		return nil, true
+	}
+	if base == "" {
+		return nil, false
+	}
+	before, _ := gitOutput(root, "show", base+":"+floorTable)
+	now, _ := os.ReadFile(filepath.Join(root, filepath.FromSlash(floorTable)))
+	sides := map[string]int{}
+	for side, text := range []string{before, string(now)} {
+		for _, line := range splitLines(text) {
+			if row := strings.Fields(line); len(row) > 0 {
+				sides[strings.Join(row, " ")] |= 1 << side
+			}
+		}
+	}
+	dirs = map[string]bool{}
+	for row, seen := range sides {
+		if seen != 3 {
+			dirs[filepath.Join(root, filepath.FromSlash(strings.Fields(row)[0]))] = true
+		}
+	}
+	return dirs, true
 }
 
 func widensToAll(files []string, extra []string) string {

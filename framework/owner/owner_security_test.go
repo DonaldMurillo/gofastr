@@ -162,6 +162,13 @@ func TestRegisterAndGet(t *testing.T) {
 	if owner.GetExtractor() == nil {
 		t.Fatal("GetExtractor returned nil after SetExtractor")
 	}
+	var none context.Context
+	if id, ok := owner.Get(none); ok || id != nil {
+		t.Fatalf("Get on a nil context = (%v, %v), want no owner", id, ok)
+	}
+	if ctx := context.Background(); owner.IsCrossOwner(ctx) || !owner.IsCrossOwner(owner.AllowCrossOwner(ctx)) {
+		t.Fatal("only a context from AllowCrossOwner may read as cross-owner")
+	}
 }
 
 func TestGetWithoutExtractor(t *testing.T) {

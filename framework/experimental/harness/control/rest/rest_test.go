@@ -19,6 +19,7 @@ import (
 	"testing/iotest"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/stream"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/auth"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/gate"
@@ -718,5 +719,88 @@ func TestSessionListHonoursTokenScope(t *testing.T) {
 		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &rows) != nil || len(rows) != 1 || rows[0].Live+rows[0].Past != sessA {
 			t.Errorf("SECURITY: GET %s with token bound to %s returned %d %s", path, sessA, rec.Code, rec.Body)
 		}
+	}
+}
+
+type failingPastStore struct{ session.Store }
+
+func (failingPastStore) ListPastSessions(context.Context, int, []ids.SessionID) ([]session.PastSession, error) {
+	return nil, errors.New("dsn=secret unreachable")
+}
+
+type plainWriter struct{ rec *httptest.ResponseRecorder }
+
+func (w plainWriter) Header() http.Header         { return w.rec.Header() }
+func (w plainWriter) Write(p []byte) (int, error) { return w.rec.Write(p) }
+func (w plainWriter) WriteHeader(code int)        { w.rec.WriteHeader(code) }
+
+func TestRoutesAnswerByMethodTokenAndPath(t *testing.T) {
+	s, sess, eng, tok := newWiredTestServer(t)
+	s.Catalog.RegisterEngine(eng)
+	s.SessionStore = failingPastStore{}
+	ghost := string(ids.NewSessionID())
+	unscoped, _ := mintToken(t, s, auth.Claims{})
+	elsewhere, _ := mintToken(t, s, auth.Claims{Sessions: []ids.SessionID{ids.NewSessionID()}})
+	cancelOnly, _ := mintToken(t, s, auth.Claims{Sessions: []ids.SessionID{sess}, Commands: []string{"CancelTurn"}})
+	item := "/v1/sessions/" + string(sess)
+	for _, tc := range []struct {
+		method, path, tok, body string
+		code                    int
+		want                    string
+	}{
+		{"POST", "/v1/sessions", tok, "", 405, "MethodNotAllowed"},
+		{"GET", "/v1/sessions?past=true", tok, "", 500, `"message":"store operation failed"`},
+		{"GET", "/v1/sessions/", tok, "", 400, "InvalidPath"},
+		{"GET", "/v1/sessions/not-a-session", tok, "", 400, "InvalidSessionID"},
+		{"GET", item, elsewhere, "", 403, "token not bound to session"},
+		{"GET", item, tok, "", 200, `"session":"` + string(sess) + `"`},
+		{"GET", "/v1/sessions/" + ghost, unscoped, "", 404, "UnknownSession"},
+		{"GET", "/v1/sessions/" + ghost + "/events", unscoped, "", 404, "UnknownSession"},
+		{"GET", item + "/nope", tok, "", 404, "GET " + item + "/nope"},
+		{"DELETE", item, tok, "", 404, "UnknownRoute"},
+		{"POST", item + "/input", cancelOnly, `{}`, 403, "token not permitted for command SendInput"},
+		{"POST", item + "/model", tok, `{"bogus":1}`, 400, "InvalidBody"},
+		{"POST", item + "/cancel", cancelOnly, "", 202, ""},
+		{"GET", "/v1/tools", unscoped, "", 200, "null"},
+		{"GET", "/v1/skills", unscoped, "", 200, "null"},
+		{"GET", "/v1/providers", unscoped, "", 200, "[]"},
+	} {
+		rec := doReq(s, tc.method, tc.path, tc.tok, tc.body)
+		if rec.Code != tc.code || !strings.Contains(rec.Body.String(), tc.want) || strings.Contains(rec.Body.String(), "dsn=secret") {
+			t.Errorf("%s %s = %d %q, want %d containing %q", tc.method, tc.path, rec.Code, rec.Body, tc.code, tc.want)
+		}
+	}
+}
+
+func TestEventStreamRefusalsAndThePostClientStub(t *testing.T) {
+	s, sess, _, tok := newWiredTestServer(t)
+	events := "/v1/sessions/" + string(sess) + "/events"
+	req := httptest.NewRequest("GET", events, nil)
+	req.Header.Set("X-Harness-Token", tok)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(plainWriter{rec}, req)
+	if rec.Code != 500 || !strings.Contains(rec.Body.String(), "NoFlusher") {
+		t.Errorf("stream to a writer that cannot flush = %d %q", rec.Code, rec.Body)
+	}
+
+	claims, err := s.Encoder.Decode(tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Seats = control.NewSeatTable()
+	for {
+		if _, ok := s.Seats.AcquireSeat(string(claims.JTI), 0, stream.SeatOverflowRefuse); !ok {
+			break
+		}
+	}
+	full := doReq(s, "GET", events, tok, "")
+	if full.Code != 429 || !strings.Contains(full.Body.String(), "TooManyStreams") || full.Header().Get("Retry-After") != "1" {
+		t.Errorf("stream past the seat cap = %d %q Retry-After %q", full.Code, full.Body, full.Header().Get("Retry-After"))
+	}
+
+	c := &restClient{id: "c1", principal: "p1", class: control.IdentityAgent}
+	_, open := <-c.Subscribe(context.Background())
+	if open || c.Send(context.Background(), control.CancelTurn{}) != nil || c.Close() != nil || c.ID() != "c1" || c.Principal() != "p1" || c.IdentityClass() != control.IdentityAgent {
+		t.Errorf("the POST client is not an identity-only stub: %+v, subscribed open=%v", c, open)
 	}
 }

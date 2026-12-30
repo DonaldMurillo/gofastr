@@ -37,6 +37,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
+	"github.com/DonaldMurillo/gofastr/internal/searchmode"
 )
 
 type htmlScreen string
@@ -1321,5 +1322,29 @@ func TestSiteNoindexKeepsAPageWithoutHeadTags(t *testing.T) {
 	const page = `<!doctype html><title>T</title><meta name="robots" content="noindex"><p>b</p>`
 	if _, ok, err := extractHosted("/p", strings.NewReader(page)); err != nil || !ok {
 		t.Errorf("indexed = %v, %v; the site-wide robots tag dropped the page", ok, err)
+	}
+}
+
+func TestSearchIndexesNonASCIIWords(t *testing.T) {
+	idx := Build([]Page{
+		{URL: "/menu", Title: "Menü", Sections: []Section{{Text: "Zoë serves café crème — naïve, über-fresh «señor» 東京 ÉcoleNormale."}}},
+		{URL: "/plain", Title: "Plain", Sections: []Section{{Text: "Nothing accented here."}}},
+	})
+	for _, q := range []string{"café", "CAFÉ", "über", "zoë", "señor", "menü", "crème", "東京", "naï", "école", "normale", "fresh"} {
+		expect(t, urls(idx.Search(q, 5)) == "/menu", "%q found %q", q, urls(idx.Search(q, 5)))
+	}
+	expect(t, idx.Search("cafe", 5) == nil && idx.Search("«»", 5) == nil, "an unaccented or punctuation-only query matched")
+	expect(t, strings.Join(indexTerms("ÉcoleNormale"), ",") == "écolenormale,école,normale", "ÉcoleNormale = %v", indexTerms("ÉcoleNormale"))
+}
+
+func TestScreenPathIndexingAndClamp(t *testing.T) {
+	expect(t, Screen(nil).path == "/search" && Screen(nil, ScreenPath("/find")).path == "/find", "ScreenPath does not replace the default path")
+	func() {
+		defer func() { expect(t, recover() != nil, "ScreenPath accepted a scheme-relative path") }()
+		ScreenPath("//evil.example/search")
+	}()
+	expect(t, !Indexing(context.Background()) && Indexing(searchmode.WithContentOnly(context.Background())), "Indexing does not follow the crawl context")
+	for in, want := range map[int]uint16{-1: 0, 0: 0, 7: 7, 65535: 65535, 65536: 65535, 1 << 30: 65535} {
+		expect(t, clampUint16(in) == want, "clampUint16(%d) = %d", in, clampUint16(in))
 	}
 }

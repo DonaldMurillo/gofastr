@@ -247,3 +247,17 @@ func lstatElsewhere(spoolDir, id string, payload []byte) error {
 	}
 	return os.WriteFile(filepath.Join(spoolDir, id), payload, 0o600) // want `write under a root with lexical containment only`
 }
+
+// lstatParent: an Lstat of the directory the leaf sits in says nothing
+// about the leaf itself.
+func lstatParent(spoolDir, id string, payload []byte) error {
+	p := filepath.Join(spoolDir, id)
+	fi, err := os.Lstat(filepath.Dir(p))
+	if err != nil {
+		return err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return errors.New("spool dir is a symlink")
+	}
+	return os.WriteFile(p, payload, 0o600) // want `write under a root with lexical containment only`
+}

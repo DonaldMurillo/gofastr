@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/node"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
@@ -117,6 +118,50 @@ func TestRenderNodeBasicElements(t *testing.T) {
 		{Kind: "paragraph", Props: map[string]any{"text": "body"}},
 	}}))
 	assertContainsAll(t, got, `class="card"`, "<h2", "Title", "<p", "body")
+}
+
+func TestRenderNodeKindsWriteTheirElement(t *testing.T) {
+	kid := []node.Node{{Kind: "text", Props: map[string]any{"text": "a<b"}}}
+	for _, tc := range []struct {
+		n    node.Node
+		want string
+	}{
+		{node.Node{Kind: "text", Children: kid}, `a&lt;b`},
+		{node.Node{Kind: "article", Props: map[string]any{"id": "a1", "class": "c", "lang": "es"}, Children: kid}, `<article class="c" id="a1" lang="es">a&lt;b</article>`},
+		{node.Node{Kind: "main", Props: map[string]any{"id": "m"}, Children: kid}, `<main id="m" role="main" tabindex="-1">a&lt;b</main>`},
+		{node.Node{Kind: "header", Props: map[string]any{"class": "h"}, Children: kid}, `<header class="h">a&lt;b</header>`},
+		{node.Node{Kind: "footer", Props: map[string]any{"class": "f"}, Children: kid}, `<footer class="f">a&lt;b</footer>`},
+		{node.Node{Kind: "nav", Children: kid}, `<nav aria-label="Main" role="navigation">a&lt;b</nav>`},
+		{node.Node{Kind: "nav", Props: map[string]any{"aria-label": "Docs", "id": "n"}, Children: kid}, `<nav aria-label="Docs" id="n" role="navigation">a&lt;b</nav>`},
+		{node.Node{Kind: "aside", Children: kid}, `<aside aria-label="Aside" role="complementary">a&lt;b</aside>`},
+		{node.Node{Kind: "aside", Props: map[string]any{"labelledby": "h1"}, Children: kid}, `<aside aria-labelledby="h1" role="complementary">a&lt;b</aside>`},
+		{node.Node{Kind: "span", Props: map[string]any{"text": "x&y"}, Children: kid}, `<span>x&amp;ya&lt;b</span>`},
+		{node.Node{Kind: "em", Props: map[string]any{"text": "e"}}, `<em>e</em>`},
+		{node.Node{Kind: "code", Props: map[string]any{"text": "c<d"}}, `<code>c&lt;d</code>`},
+		{node.Node{Kind: "pre", Props: map[string]any{"text": " p\n"}}, "<pre> p\n</pre>"},
+		{node.Node{Kind: "small", Props: map[string]any{"text": "s"}}, `<small>s</small>`},
+		{node.Node{Kind: "blockquote", Props: map[string]any{"text": "q"}}, `<blockquote>q</blockquote>`},
+		{node.Node{Kind: "label", Props: map[string]any{"for": "f1", "text": "Name", "id": "l1", "class": "lab"}}, `<label class="lab" for="f1" id="l1">Name</label>`},
+		{node.Node{Kind: "label", Props: map[string]any{"for": "f1", "text": "Name", "id": "l1", "class": "lab", "title": "t"}, Children: kid},
+			`<label class="lab" for="f1" id="l1" title="t">Namea&lt;b</label>`},
+		{node.Node{Kind: "textarea"}, `<textarea name="field"></textarea>`},
+		{node.Node{Kind: "fieldset", Props: map[string]any{"legend": "Address", "id": "fs"}, Children: kid}, `<fieldset id="fs"><legend>Address</legend>a&lt;b</fieldset>`},
+		{node.Node{Kind: "list", Props: map[string]any{"ordered": true, "id": "l"}, Children: kid}, `<ol id="l" role="list"><li>a&lt;b</li></ol>`},
+		{node.Node{Kind: "list", Props: map[string]any{"ordered": "yes"}, Children: kid}, `<ul role="list"><li>a&lt;b</li></ul>`},
+		{node.Node{Kind: "ul", Props: map[string]any{"class": "u"}, Children: kid}, `<ul class="u" role="list"><li>a&lt;b</li></ul>`},
+		{node.Node{Kind: "ol", Props: map[string]any{"class": "o"}, Children: kid}, `<ol class="o" role="list"><li>a&lt;b</li></ol>`},
+		{node.Node{Kind: "heading", Props: map[string]any{"level": int64(3), "text": "h"}}, `<h3 id="heading-h">h</h3>`},
+		{node.Node{Kind: "heading", Props: map[string]any{"level": float64(4), "text": "h"}}, `<h4 id="heading-h">h</h4>`},
+		{node.Node{Kind: "heading", Props: map[string]any{"level": float32(5), "text": "h"}}, `<h5 id="heading-h">h</h5>`},
+		{node.Node{Kind: "heading", Props: map[string]any{"level": "6", "text": "h"}}, `<h1 id="heading-h">h</h1>`},
+		{node.Node{Kind: "heading", Props: map[string]any{"level": nil, "text": "h"}}, `<h1 id="heading-h">h</h1>`},
+		{node.Node{Kind: "heading"}, `<h1></h1>`},
+		{node.Node{Kind: "paragraph", Props: map[string]any{"text": 2 * time.Second, "id": 7, "title": nil, "onclick": "x()"}}, `<p id="7">2s</p>`},
+	} {
+		if got := string(RenderNode(tc.n)); got != tc.want {
+			t.Errorf("%s %v\n got %s\nwant %s", tc.n.Kind, tc.n.Props, got, tc.want)
+		}
+	}
 }
 
 func TestRenderNodeUnknownKindLeavesTrace(t *testing.T) {

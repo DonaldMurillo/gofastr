@@ -26,6 +26,8 @@ type Route struct {
 	Guarded bool
 	// Handler is the handler expression, for evidence.
 	Handler string
+	// handlerExpr is the handler as written, nil when the route has none.
+	handlerExpr ast.Expr
 	// Screen marks an app.NewScreen route, matched by core-ui's router, where :id is native.
 	Screen bool
 	// Package is the import path of the registering package.
@@ -939,7 +941,7 @@ func collectRoute(p *contracts.Pass, table *RouteTable, src contracts.SourceFile
 		return
 	}
 	guarded = guarded || wrappedInGuard(uses.imports, args[1:]) || uses.covers(recv)
-	appendRoute(p, table, src.Rel, src.Package, call, name, verb, pattern, prefix, guarded, handlerText(args[1:]))
+	appendRoute(p, table, src.Rel, src.Package, call, name, verb, pattern, prefix, guarded, args[1:])
 }
 
 // guardConstructors return middleware that refuses a caller who is not
@@ -1022,21 +1024,25 @@ func handlerText(afterPattern []ast.Expr) string {
 	return exprText(afterPattern[0])
 }
 
-func appendRoute(p *contracts.Pass, table *RouteTable, rel, pkg string, call *ast.CallExpr, group, verb, pattern, prefix string, guarded bool, handler string) {
+func appendRoute(p *contracts.Pass, table *RouteTable, rel, pkg string, call *ast.CallExpr, group, verb, pattern, prefix string, guarded bool, afterPattern []ast.Expr) {
 	pos := p.Position(call.Pos())
-	table.Routes = append(table.Routes, Route{
+	r := Route{
 		Method:     verb,
 		Pattern:    joinPath(prefix, pattern),
 		RawPattern: pattern,
 		Group:      group,
 		Guarded:    guarded,
-		Handler:    handler,
+		Handler:    handlerText(afterPattern),
 		Package:    pkg,
 		File:       rel,
 		Line:       pos.Line,
 		Col:        pos.Column,
 		Pos:        call.Pos(),
-	})
+	}
+	if len(afterPattern) > 0 {
+		r.handlerExpr = afterPattern[0]
+	}
+	table.Routes = append(table.Routes, r)
 	table.Registered = true
 }
 

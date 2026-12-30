@@ -3,12 +3,14 @@ package builtins
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -17,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/tool"
 )
 
@@ -350,5 +353,109 @@ func mustOK(t testing.TB, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func wantClosedSchema(t *testing.T, tl tool.Tool) {
+	t.Helper()
+	var schema struct {
+		Type                 string
+		Properties           map[string]json.RawMessage
+		Required             []string
+		AdditionalProperties *bool `json:"additionalProperties"`
+	}
+	if err := json.Unmarshal(tl.InputSchema(), &schema); err != nil || schema.Type != "object" || len(schema.Properties) == 0 ||
+		schema.AdditionalProperties == nil || *schema.AdditionalProperties {
+		t.Errorf("%s: schema %s is not a closed object (%v)", tl.Name(), tl.InputSchema(), err)
+	}
+	for _, name := range schema.Required {
+		if _, ok := schema.Properties[name]; !ok {
+			t.Errorf("%s: requires %q, which its schema does not describe", tl.Name(), name)
+		}
+	}
+}
+
+func TestEveryBuiltinPublishesAClosedSchemaAndNamesItselfOnBadInput(t *testing.T) {
+	tools, err := Source{}.Tools(t.Context())
+	mustOK(t, err)
+	ctx := tool.WithSession(t.Context(), ids.NewSessionID())
+	for _, tl := range tools {
+		wantClosedSchema(t, tl)
+		if len(strings.Fields(tl.Description())) < 3 {
+			t.Errorf("%s: description %q tells the model nothing", tl.Name(), tl.Description())
+		}
+		res, err := tl.Run(ctx, tool.ToolCall{Input: []byte(`{"path":`)}, nil)
+		if res != nil || err == nil || !strings.HasPrefix(err.Error(), tl.Name()+": invalid arguments: ") {
+			t.Errorf("%s on cut-off JSON = %+v, %v; want its own invalid-arguments error", tl.Name(), res, err)
+		}
+	}
+	pack := PackTools("search")
+	if (Source{}).Name() != "builtin" || !slices.Equal(pack, []string{"Grep", "Glob"}) || PackTools("nope") != nil {
+		t.Errorf("source %q, search pack %v, unknown pack %v", Source{}.Name(), pack, PackTools("nope"))
+	}
+	pack[0] = "Bash"
+	if PackTools("search")[0] != "Grep" {
+		t.Error("PackTools handed out the pack table itself")
+	}
+}
+
+func TestBuiltinRefusalsThatNeedAContextOrAClient(t *testing.T) {
+	cut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "64")
+		_, _ = w.Write([]byte("short"))
+	}))
+	defer cut.Close()
+	plain := func(*http.Request) (*http.Response, error) { return nil, errors.New("never dialled") }
+	ctx := tool.WithSession(t.Context(), ids.NewSessionID())
+	for _, tc := range []struct {
+		name string
+		tool tool.Tool
+		args M
+		want string
+	}{
+		{"task without content", TaskList{}, M{"tasks": []M{{"content": "", "status": "pending"}}}, "TaskList: tasks[0].content is required"},
+		{"opaque transport", WebFetch{HTTPClient: &http.Client{Transport: roundTripFunc(plain), Timeout: time.Second}}, M{"url": "http://example.invalid/"}, "cannot carry the dial-time address check"},
+		{"proxying transport", WebFetch{HTTPClient: &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(nil)}, Timeout: time.Second}}, M{"url": "http://example.invalid/"}, "has its own proxy or dialer"},
+		{"body cut short", WebFetch{HTTPClient: cut.Client(), AllowPrivateHosts: true}, M{"url": cut.URL}, "WebFetch: read body: "},
+	} {
+		if res := runTool(t, ctx, tc.tool, tc.args); !res.IsError || !strings.Contains(res.Content[0].Text, tc.want) {
+			t.Errorf("%s: %+v, want an error result containing %q", tc.name, res, tc.want)
+		}
+	}
+	if res, err := (WebFetch{}).Run(ctx, mustCall(t, M{}), nil); res != nil || err == nil || err.Error() != "WebFetch: url is required" {
+		t.Errorf("WebFetch with no url = %+v, %v", res, err)
+	}
+	r := tool.NewRegistry()
+	mustOK(t, r.Register(ctx, staticToolSrc{tools: []tool.Tool{Read{}, Write{}, Edit{}, Ls{}}}))
+	res := runTool(t, tool.WithRegistry(ctx, r), ToolSearch{}, M{"query": "file", "limit": 1})
+	if text := res.Content[0].Text; res.IsError || !strings.HasPrefix(text, "Found 1 tool matching \"file\":") || strings.Count(text, `"name":`) != 1 {
+		t.Errorf("ToolSearch limited to 1 = %+v", res)
+	}
+}
+
+func TestBashEnvSandboxAndCancellation(t *testing.T) {
+	skipNonUnix(t)
+	if res := runBG(t, Bash{}, M{"cmd": `printf '%s' "$GREETING"`, "env": M{"GREETING": "from env"}}); res.IsError || res.Content[0].Text != "from env" {
+		t.Errorf("env was not passed to the command: %+v", res)
+	}
+	var wrapped string
+	boxed := Bash{SandboxFn: func(c *exec.Cmd) *exec.Cmd {
+		wrapped = strings.Join(c.Args, " ")
+		return exec.CommandContext(t.Context(), "/bin/sh", "-c", "echo boxed")
+	}}
+	if res := runBG(t, boxed, M{"cmd": "echo raw"}); res.IsError || res.Content[0].Text != "boxed\n" || wrapped != "/bin/sh -c echo raw" {
+		t.Errorf("sandbox saw %q and the tool returned %+v", wrapped, res)
+	}
+	if res, err := (Bash{}).Run(t.Context(), mustCall(t, M{}), nil); res != nil || err == nil || err.Error() != "Bash: cmd is required" {
+		t.Errorf("Bash with no cmd = %+v, %v", res, err)
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	res, err := bashResult(cancelled, cancelled, false, context.Canceled, time.Minute, 3*time.Second, "half")
+	if err != nil || !res.IsError || !strings.HasPrefix(res.Content[0].Text, "Bash: cancelled mid-command after 3s.") || !strings.HasSuffix(res.Content[0].Text, "Partial output:\nhalf") {
+		t.Errorf("cancelled command = %+v, %v", res, err)
+	}
+	if got := leadingCommand("rm\t-rf /"); got != "rm" {
+		t.Errorf("leadingCommand of a tab-separated command = %q, want rm", got)
 	}
 }

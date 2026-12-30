@@ -2604,3 +2604,14 @@ func TestDrawerBarCloseAtInlineEnd(t *testing.T) {
 		}
 	}
 }
+
+func TestCardNodeStreamsPlainCardsAndFallsBackForLinkedOnes(t *testing.T) {
+	t.Parallel()
+	plain := string(render.Render(CardNode(CardNodeConfig{Heading: "Plan", Article: true, Variant: CardOutlined, Footer: render.Text("foot")}, render.Text("body"))))
+	fatalIf(t, plain != `<article class="fui-card fui-card--outlined" data-cui-comp="ui-card"><div class="fui-card__header" data-cui-internal=""><h3 class="fui-card__heading">Plan</h3></div><div class="fui-card__body">body</div><div class="fui-card__footer">foot</div></article>`, "plain card = %s", plain)
+	linked := render.Render(CardNode(CardNodeConfig{Heading: "Plan", Href: "/plan", Footer: render.Text("foot")}, render.Text("body")))
+	fatalIf(t, linked != Card(CardConfig{Heading: "Plan", Href: "/plan", Footer: "foot"}, "body"), "a linked CardNode drew %s, not what Card draws", linked)
+	mustContain(t, linked, `<a class="fui-card fui-card--interactive" href="/plan"`)
+	bare := string(render.Render(CardNode(CardNodeConfig{}, render.Text("body"))))
+	mustNotContainS(t, bare, "fui-card__header", "fui-card__footer")
+}

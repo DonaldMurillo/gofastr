@@ -559,3 +559,76 @@ func TestSweepTracingDriverNameToSystem(t *testing.T) {
 		}
 	}
 }
+
+type checkingConn struct {
+	legacyConn
+	pingErr error
+}
+
+func (c *checkingConn) Ping(context.Context) error { return c.pingErr }
+func (c *checkingConn) CheckNamedValue(nv *driver.NamedValue) error {
+	nv.Value = "checked"
+	return nil
+}
+
+func TestLegacyStatementsRunThroughTheTracedWrappers(t *testing.T) {
+	rec := recordSpans(t)
+	inner := &legacyConn{}
+	c := &tracedConn{inner: inner}
+	st, err := c.Prepare("UPDATE t SET a = ?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := st.(*tracedStmt)
+	if res, err := ts.Exec([]driver.Value{int64(1)}); err != nil || res != driver.RowsAffected(1) {
+		t.Fatalf("Exec = %v, %v", res, err)
+	}
+	if _, err := ts.Query(nil); err != nil || inner.calls != 2 {
+		t.Fatalf("Query err=%v, driver calls=%d, want 2", err, inner.calls)
+	}
+	named := []driver.NamedValue{{Name: "a", Ordinal: 1, Value: int64(1)}}
+	if _, err := ts.ExecContext(t.Context(), named); err == nil || !strings.Contains(err.Error(), "named parameters") || inner.calls != 2 {
+		t.Fatalf("a named parameter reached a positional-only driver: err=%v calls=%d", err, inner.calls)
+	}
+	spans := rec.Ended()
+	if len(spans) != 3 || spans[0].Name() != "UPDATE" || spans[1].Status().Code == codes.Error || spans[2].Status().Code != codes.Error {
+		t.Fatalf("want three UPDATE spans with only the refused one in error, got %d", len(spans))
+	}
+	tx, err := c.Begin()
+	if err != nil || tx.Rollback() != nil || !inner.rolledBack {
+		t.Fatalf("Begin/Rollback err=%v rolledBack=%t", err, inner.rolledBack)
+	}
+}
+
+func TestOptionalDriverInterfacesAreForwarded(t *testing.T) {
+	plain := &tracedConn{inner: &legacyConn{}}
+	nv := driver.NamedValue{Value: "raw"}
+	if plain.Ping(t.Context()) != nil || plain.CheckNamedValue(&nv) != driver.ErrSkip || nv.Value != "raw" {
+		t.Error("a driver without Pinger or NamedValueChecker must answer nil and ErrSkip")
+	}
+	down := errors.New("db down")
+	checking := &tracedConn{inner: &checkingConn{pingErr: down}}
+	st, err := checking.Prepare("SELECT 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(checking.Ping(t.Context()), down) || st.(*tracedStmt).CheckNamedValue(&nv) != nil || nv.Value != "checked" {
+		t.Errorf("Ping or CheckNamedValue did not reach the driver: nv=%v", nv.Value)
+	}
+	conv, err := (&tracedConn{inner: &convConn{}}).Prepare("SELECT 1")
+	if err != nil || conv.(driver.ColumnConverter).ColumnConverter(0) != driver.DefaultParameterConverter {
+		t.Errorf("ColumnConverter was not the statement's own (err=%v)", err)
+	}
+	d := &cancelingDriver{}
+	wrapped := WrapConnector(dsnConnector{driver: d}, "legacy")
+	if wrapped.Driver() != driver.Driver(d) || wrapped.(io.Closer).Close() != nil {
+		t.Error("the wrapped connector must report its driver and close cleanly without a Closer")
+	}
+	base := &stubRT{status: 200}
+	if got := Transport(base).(interface{ Unwrap() http.RoundTripper }).Unwrap(); got != http.RoundTripper(base) {
+		t.Errorf("Unwrap = %v, want the base transport", got)
+	}
+	if db, err := OpenDB("gofastr-no-such-driver", "postgres://u:hunter2@db/app"); db != nil || err == nil || strings.Contains(err.Error(), "hunter2") {
+		t.Errorf("OpenDB(unknown driver) = %v, %v", db, err)
+	}
+}

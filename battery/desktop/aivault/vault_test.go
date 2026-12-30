@@ -4,7 +4,10 @@ package aivault
 
 import (
 	"bytes"
+	"errors"
 	"github.com/DonaldMurillo/gofastr/battery/desktop"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -58,5 +61,67 @@ func TestHostIdentity(t *testing.T) {
 	defer b.Close()
 	if a.HostID() != b.HostID() || a.id == b.id || !hostPattern.MatchString(a.HostID()) {
 		t.Fatal("installation and profile scopes")
+	}
+}
+
+func openVault(t *testing.T) *Vault {
+	t.Helper()
+	t.Setenv(desktop.DataDirEnv, t.TempDir())
+	v, err := Open("dev.example.ai", "owner", "workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { v.Close() })
+	return v
+}
+
+func TestOpenRefusesWithoutAScopeOrIdentity(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv(desktop.DataDirEnv, base)
+	for _, c := range []struct{ name, app, owner, workspace string }{
+		{"empty owner", "dev.example.ai", "", "w"},
+		{"empty workspace", "dev.example.ai", "o", ""},
+		{"app id that is no directory name", "..", "o", "w"},
+	} {
+		if v, err := Open(c.app, c.owner, c.workspace); v != nil || !errors.Is(err, ErrVault) {
+			t.Errorf("%s: Open = %v, %v, want nil, ErrVault", c.name, v, err)
+		}
+	}
+	if entries, _ := os.ReadDir(base); len(entries) != 0 {
+		t.Fatalf("refused opens left %d entries in the data dir", len(entries))
+	}
+	dir := filepath.Join(base, "dev.example.ai")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ai-host"), []byte("urn:uuid:forged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := Open("dev.example.ai", "o", "w"); v != nil || !errors.Is(err, ErrVault) {
+		t.Fatalf("Open over a malformed ai-host = %v, %v, want nil, ErrVault", v, err)
+	}
+}
+
+func TestReadIsEmptyForAnAbsentSlotAndRefusedAfterClose(t *testing.T) {
+	v := openVault(t)
+	if data, err := v.Read(); data != nil || err != nil {
+		t.Fatalf("Read of an absent slot = %v, %v, want nil, nil", data, err)
+	}
+	if err := v.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := v.Read(); data != nil || !errors.Is(err, ErrVault) {
+		t.Fatalf("Read after Close = %v, %v, want nil, ErrVault", data, err)
+	}
+	if err := v.Close(); err != nil {
+		t.Fatalf("second Close = %v, want nil", err)
+	}
+}
+
+func TestCryptRefusesAKeyOfTheWrongLength(t *testing.T) {
+	for _, encrypt := range []bool{true, false} {
+		if out, err := crypt(make([]byte, 31), []byte("record"), []byte("profile"), encrypt); out != nil || !errors.Is(err, ErrVault) {
+			t.Errorf("crypt(encrypt=%v) with a 31 byte key = %v, %v, want ErrVault", encrypt, out, err)
+		}
 	}
 }

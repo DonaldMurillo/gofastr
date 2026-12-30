@@ -16,6 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/searchmode"
 )
 
 func rawBtn(attrs map[string]string, label string) render.HTML {
@@ -611,6 +612,84 @@ func TestClosePaneOnClickEmptyClosesTopmost(t *testing.T) {
 func TestClosePaneOnClickRejectsBadPane(t *testing.T) {
 	defer expectPanic(t, "bad pane name")
 	ClosePaneOnClick(rawBtn(nil, "x"), "fourth")
+}
+
+func TestSwapPaneAndPaneKeyWriteTheirAttribute(t *testing.T) {
+	if got := string(SwapPaneOnClick(rawBtn(nil, "x"), "tertiary")); got != `<button data-hui-pane-swap="tertiary">x</button>` {
+		t.Errorf("SwapPaneOnClick = %s", got)
+	}
+	if got := string(PaneKey(rawBtn(nil, "x"), `t"1`)); got != `<button data-hui-pane-key="t&quot;1">x</button>` {
+		t.Errorf("PaneKey = %s", got)
+	}
+	defer expectPanic(t, "a swap needs a named pane")
+	SwapPaneOnClick(rawBtn(nil, "x"), "")
+}
+
+func TestActionVisitAttrsStreamsBuiltinEffectsInKeyOrder(t *testing.T) {
+	act := Post("/api/items/1/archive").WithBody(`{"force":true}`).
+		WithConfirmDialog(Confirm{Title: "Archive item?", Message: "This cannot be undone.", Accept: "Archive", Cancel: "Keep", If: "#note", Danger: true}).
+		OnSuccessToast("Archived").OnSuccessToastAction("Undo", Post("/api/items/1/restore")).OnErrorToast("Archive failed").
+		OnSuccess(SetSignal("archived"), OpenWidget("confirm-done"), CloseWidget(), ResetForm(), Navigate("/catalog"),
+			AfterText("Done"), AfterDisable(), ScrollTo("#top"), PushState("/catalog?archived=1"))
+	var got, keys []string
+	act.VisitAttrs(func(k, v string) { got, keys = append(got, k+"="+v), append(keys, k) })
+	want := []string{
+		"data-cui-confirm=This cannot be undone.", "data-cui-confirm-accept=Archive", "data-cui-confirm-cancel=Keep",
+		"data-cui-confirm-if=#note", "data-cui-confirm-title=Archive item?", "data-cui-confirm-tone=danger",
+		"data-cui-push-state=/catalog?archived=1", "data-cui-rpc=/api/items/1/archive", "data-cui-rpc-after-disable=",
+		"data-cui-rpc-after-text=Done", `data-cui-rpc-body={"force":true}`, "data-cui-rpc-close=true",
+		"data-cui-rpc-error-toast=Archive failed", "data-cui-rpc-method=POST", "data-cui-rpc-navigate=/catalog",
+		"data-cui-rpc-open=confirm-done", "data-cui-rpc-reset=true", "data-cui-rpc-scroll-to=#top", "data-cui-rpc-signal=archived",
+		`data-cui-rpc-success-action={"label":"Undo","attrs":{"data-cui-rpc":"/api/items/1/restore","data-cui-rpc-method":"POST"}}`,
+		"data-cui-rpc-success-toast=Archived",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("VisitAttrs =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if sorted := slices.Sorted(maps.Keys(act.Attrs())); !slices.Equal(keys, sorted) {
+		t.Errorf("streamed keys %v differ from the sorted Attrs() keys %v", keys, sorted)
+	}
+}
+
+func TestSectionMenuOriginNormalizesTheHostLikeTheBrowser(t *testing.T) {
+	for host, want := range map[string]string{
+		"0x7f.1": "https://127.0.0.1", "127.1": "https://127.0.0.1", "0177.0.0.1": "https://127.0.0.1", "0x": "https://0.0.0.0",
+		"bücher.example": "https://xn--bcher-kva.example", "example.com.": "https://example.com.",
+		"1.2.3.4.5": "", "256.1.1.1": "", "1.2.3.256": "", "4294967296": "", "08.1": "", "099": "", "1..2": "", "1.a.2": "",
+		"ex%20ample.com": "", "%": "",
+	} {
+		if got := sectionMenuOrigin("https", host); got != want {
+			t.Errorf("sectionMenuOrigin(https, %q) = %q, want %q", host, got, want)
+		}
+	}
+	for path, want := range map[string]string{"/a/..": "/", "/a/.": "/a/", "/a/b/../c": "/a/c", "/a/%2E%2e/b": "/b", "/..": "/", "/a/./b": "/a/b"} {
+		if got := sectionMenuRemoveDots(path); got != want {
+			t.Errorf("sectionMenuRemoveDots(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
+
+func TestSectionMenuMarksTheLeadAndLeavesTheCallersConfig(t *testing.T) {
+	lead := &SectionItem{Label: "Home", Href: "/"}
+	cfg := SectionMenuConfig{CurrentPath: "/", Lead: lead, Groups: []SectionGroup{{Label: "G", Items: []SectionItem{{Label: "A", Href: "/a"}}}}}
+	if got := activeLabel(cfg); got != "Home" || lead.Active {
+		t.Errorf("active = %q, caller's lead mutated = %v; want Home and an untouched lead", got, lead.Active)
+	}
+	out := string(SectionMenu(cfg))
+	assertContainsAll(t, out, `<a aria-current="page" class="cui-section-menu__lead is-active" data-cui-activelink="" href="/">Home</a>`,
+		`<a class="cui-section-menu__link" data-cui-activelink="" href="/a">A</a>`)
+	cfg.Ctx = searchmode.WithContentOnly(context.Background())
+	if got := SectionMenu(cfg); got != "" {
+		t.Errorf("a content-only render should drop the menu, got %s", got)
+	}
+	for _, name := range []string{"sectionmenu", "phonesheet"} {
+		if !resolveBuiltinBehavior(name) {
+			t.Errorf("resolveBuiltinBehavior(%q) = false", name)
+		}
+	}
+	if resolveBuiltinBehavior("carousel") {
+		t.Error("resolveBuiltinBehavior claimed a behavior this package does not own")
+	}
 }
 
 func TestBindHTMLByteIdenticalToSortedMap(t *testing.T) {

@@ -467,3 +467,43 @@ func TestSingleQuotedPragmaSuppressesDefault(t *testing.T) {
 		})
 	}
 }
+
+type recordingDriver struct{ dsns *[]string }
+
+func (d recordingDriver) Open(dsn string) (driver.Conn, error) {
+	*d.dsns = append(*d.dsns, dsn)
+	return nil, driver.ErrBadConn
+}
+
+type refusingDriver struct{ recordingDriver }
+
+func (refusingDriver) OpenConnector(string) (driver.Connector, error) {
+	return nil, driver.ErrSkip
+}
+
+func TestCompatDriverGivesEveryDSNTheDefaults(t *testing.T) {
+	const dsn = "file:app.db?_txlock=deferred"
+	var seen []string
+	inner := recordingDriver{&seen}
+	d := compatDriver{inner: inner}
+	if _, err := d.Open(dsn); err != driver.ErrBadConn {
+		t.Fatalf("Open = %v, want the inner driver's answer", err)
+	}
+	c, err := d.OpenConnector(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Connect(t.Context()); err != driver.ErrBadConn {
+		t.Fatalf("Connect = %v, want the inner driver's answer", err)
+	}
+	want := withCompatDefaults(dsn)
+	if len(seen) != 2 || seen[0] != want || seen[1] != want || !strings.Contains(want, foreignKeysParam) || !strings.Contains(want, "_txlock=deferred") {
+		t.Errorf("the inner driver was opened with %q, want %q twice", seen, want)
+	}
+	if c.Driver() != driver.Driver(d) || c.(compatConnector).Connector.Driver() != driver.Driver(inner) {
+		t.Error("the connector names the bare driver, which loses the defaults on a second handle")
+	}
+	if c, err := (compatDriver{inner: refusingDriver{inner}}).OpenConnector(dsn); c != nil || err != driver.ErrSkip {
+		t.Errorf("OpenConnector = %v, %v; want the inner driver's refusal", c, err)
+	}
+}

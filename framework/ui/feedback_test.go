@@ -1504,3 +1504,20 @@ func TestTooltipCSSNoHiddenOverflowAndPopoverBackdropNone(t *testing.T) {
 	css := sheetCSS(&tooltipStyle)
 	mustContainS(t, css, "display: none;", "display: block;", "block-size: max-content;", ".fui-tooltip__pop[popover]::backdrop {\n  display: none;")
 }
+
+func TestNotificationRowsLinkOnlyWhenTheyHaveSomewhereToGo(t *testing.T) {
+	t.Parallel()
+	h := string((&notificationBellSlot{name: "bell", label: "Inbox", items: []NotificationItem{
+		{Title: "Build failed", Body: "main is red", Time: "2m ago", Href: "/b/1", Unread: true}, {Title: "Deployed"},
+	}}).Render())
+	mustContainS(t, h, `<ul class="fui-notification-bell__list"><li class="fui-notification-bell__row is-unread"><a class="fui-notification-bell__row-link" href="/b/1">`,
+		`<span class="fui-notification-bell__row-time">2m ago</span></div><p class="fui-notification-bell__row-body">main is red</p></a></li>`,
+		`<li class="fui-notification-bell__row"><div class="fui-notification-bell__row-link"><div class="fui-notification-bell__row-header"><span class="fui-notification-bell__row-title">Deployed</span></div></div></li>`)
+	mustNotContainS(t, h, "fui-notification-bell__empty")
+	fatalIf(t, strings.Count(h, "<a ") != 1 || strings.Count(h, "row-body") != 1, "rows = %s", h)
+	mustPanicSub(t, "ui: NotificationItem requires Title", func() {
+		(&notificationBellSlot{name: "bell", label: "Inbox", items: []NotificationItem{{Body: "untitled"}}}).Render()
+	})
+	_, popover := NotificationBell(NotificationBellConfig{Name: "bell", Href: "/inbox", Label: "Inbox", Pages: []string{"/app"}})
+	fatalIf(t, popover == nil, "NotificationBell returned no popover")
+}

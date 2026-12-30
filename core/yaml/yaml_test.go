@@ -500,3 +500,62 @@ func TestListItemKeyColumnLineIsSibling(t *testing.T) {
 		t.Fatalf("a = %#v", a)
 	}
 }
+
+func TestParseErrorsNameLineAndColumn(t *testing.T) {
+	for doc, want := range map[string]string{
+		"a: 1\n- b\n":            "yaml:2:1: unexpected indentation",
+		"- a\nb: 1\n":            "yaml:2:1: unexpected indentation",
+		"a:\n    b: 1\n  c: 2\n": "yaml:3:3: unexpected indentation",
+		"\ta: 1\n":               "yaml:1:1: tabs are not supported for indentation",
+		"\" pad \": 1\n":         `yaml:1:1: invalid quoted mapping key "\" pad \""`,
+		"a:\n  \"\": 1\n":        `yaml:2:3: invalid quoted mapping key "\"\""`,
+		"-\n  : 1\n":             "yaml:2:3: expected key: value",
+		"- a:\n    : 1\n":        "yaml:2:5: expected key: value",
+		"a: [x, y\n":             "yaml:1:4: unterminated inline list",
+		"a: [[x]]\n":             "yaml:1:5: inline lists may only contain scalar values",
+		"a: \"\n":                "yaml:1:4: unterminated quoted scalar",
+		"a: \"x\"y\"\n":          "yaml:1:4: unescaped quote in scalar",
+	} {
+		if node, err := Parse(doc); node != nil || err == nil || err.Error() != want {
+			t.Errorf("Parse(%q) = %v, %v; want error %q", doc, node, err, want)
+		}
+	}
+}
+
+func TestScalarsThatOnlyLookNumericStayStrings(t *testing.T) {
+	for raw, want := range map[string]any{".": ".", "1e": "1e", "e5": "e5", "1e+": "1e+", "-.e1": "-.e1", "1e5": 100000.0, ".5": 0.5, "1.": 1.0} {
+		root, err := Parse("a: " + raw + "\n")
+		if err != nil || root.Map["a"].Value != want {
+			t.Errorf("a: %s parsed as %#v (%v), want %#v", raw, root.Map["a"].Value, err, want)
+		}
+	}
+	list, err := Parse("-\n- a\n")
+	if err != nil || len(list.List) != 2 || list.List[0].Kind != Map || len(list.List[0].Map) != 0 || list.List[1].Value != "a" {
+		t.Fatalf("a bare dash is an empty map item: %+v, %v", list, err)
+	}
+}
+
+func TestBoolValueAndExpectMapNameTheField(t *testing.T) {
+	root, err := Parse("on: true\noff: false\nword: \"true\"\nnested:\n  k: v\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]bool{"on": true, "off": false} {
+		if got, err := BoolValue(root.Map[key], key); err != nil || got != want {
+			t.Errorf("BoolValue(%s) = %v, %v", key, got, err)
+		}
+	}
+	for _, key := range []string{"word", "nested", "absent"} {
+		if got, err := BoolValue(root.Map[key], "cfg."+key); got || err == nil || err.Error() != "cfg."+key+" must be a boolean" {
+			t.Errorf("BoolValue(%s) = %v, %v", key, got, err)
+		}
+	}
+	for _, key := range []string{"word", "on", "absent"} {
+		if m, err := ExpectMap(root.Map[key], "cfg."+key); m != nil || err == nil || err.Error() != "cfg."+key+" must be a map" {
+			t.Errorf("ExpectMap(%s) = %v, %v", key, m, err)
+		}
+	}
+	if m, err := ExpectMap(root.Map["nested"], "cfg.nested"); err != nil || m["k"].Value != "v" {
+		t.Errorf("ExpectMap(nested) = %v, %v", m, err)
+	}
+}

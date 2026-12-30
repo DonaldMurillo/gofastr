@@ -281,6 +281,28 @@ func TestDialectDriftBranchArmsAreCompared(t *testing.T) {
 	assertOne(t, ds, contracts.RuleDialectDrift, "attempts")
 }
 
+func TestDialectDriftBranchLabelsFollowTheCondition(t *testing.T) {
+	const rich = "`UPDATE deliveries SET status = 'done' WHERE id = ? AND attempts < 5`"
+	const poor = "`UPDATE deliveries SET status = 'done' WHERE id = ?`"
+	head := "package store\nimport \"database/sql\"\ntype Store struct{ dialect string }\nfunc (s *Store) settle(db *sql.DB, id string) error {\n"
+	for name, tc := range map[string]struct{ body, want string }{
+		"sqlite then, return":     {"\tif s.dialect == \"sqlite\" { _, err := db.Exec(" + rich + ", id); return err }\n\t_, err := db.Exec(" + poor + ", id); return err\n}\n", "dialect branch's other arm's WHERE lacks the predicate its SQLite twin dialect branch enforces"},
+		"not postgres then, else": {"\tvar err error\n\tif s.dialect != \"postgres\" { _, err = db.Exec(" + rich + ", id) } else { _, err = db.Exec(" + poor + ", id) }\n\treturn err\n}\n", "dialect branch's other arm's WHERE lacks the predicate its SQLite twin dialect branch enforces"},
+		"sqlite then, rich else":  {"\tvar err error\n\tif s.dialect == \"sqlite\" { _, err = db.Exec(" + poor + ", id) } else { _, err = db.Exec(" + rich + ", id) }\n\treturn err\n}\n", "dialect branch's WHERE lacks the predicate its Postgres twin dialect branch's other arm enforces"},
+		"not sqlite then, else":   {"\tvar err error\n\tif s.dialect != \"sqlite\" { _, err = db.Exec(" + poor + ", id) } else { _, err = db.Exec(" + rich + ", id) }\n\treturn err\n}\n", "dialect branch's WHERE lacks the predicate its SQLite twin dialect branch's other arm enforces"},
+		"postgres then, return":   {"\tif s.dialect == \"postgres\" { _, err := db.Exec(" + rich + ", id); return err }\n\t_, err := db.Exec(" + poor + ", id); return err\n}\n", "dialect branch's other arm's WHERE lacks the predicate its Postgres twin dialect branch enforces"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assertOne(t, fixture1(t, "branch.go", head+tc.body), contracts.RuleDialectDrift, tc.want)
+		})
+	}
+	t.Run("two branches of opposite sense are not paired with each other", func(t *testing.T) {
+		ds := fixture1(t, "branch.go", head+"\tif s.dialect == \"postgres\" { _, err := db.Exec("+rich+", id); return err }\n\t_, err := db.Exec("+rich+", id); return err\n}\n"+
+			"func (s *Store) reopen(db *sql.DB, id string) error {\n\tif s.dialect == \"sqlite\" { _, err := db.Exec("+poor+", id); return err }\n\t_, err := db.Exec("+poor+", id); return err\n}\n")
+		assertNot(t, ds, contracts.RuleDialectDrift, "each branch agrees with its own other arm")
+	})
+}
+
 func TestDialectDriftSwitchCasesAreCompared(t *testing.T) {
 	ds := fixture1(t, "switch.go", "package migrate\nimport \"database/sql\"\ntype Dialect int\nconst (DialectSQLite Dialect = iota; DialectPostgres)\n"+
 		"func prune(db *sql.DB, d Dialect, cutoff string) error {\n\tswitch d {\n\tcase DialectPostgres: _, err := db.Exec(`DELETE FROM occurrences WHERE schedule_id = $1 AND status = 'skipped' AND created_at < $2`, \"s\", cutoff); return err\n\tcase DialectSQLite: _, err := db.Exec(`DELETE FROM occurrences WHERE schedule_id = ? AND created_at < ?`, \"s\", cutoff); return err\n\t}\n\treturn nil\n}\n")
@@ -288,6 +310,13 @@ func TestDialectDriftSwitchCasesAreCompared(t *testing.T) {
 	quoted := fixture1(t, "sweep.go", "package schedule\nimport \"database/sql\"\n"+
 		"func prune(db *sql.DB, d Dialect) error {\n\tswitch d {\n\tcase DialectPostgres: _, err := db.Exec(`DELETE FROM occurrences WHERE created_at < $1 AND \"sold and shipped\" = $2`); return err\n\tcase DialectSQLite: _, err := db.Exec(`DELETE FROM occurrences WHERE created_at < ?`); return err\n\t}\n\treturn nil\n}\n")
 	assertOne(t, quoted, contracts.RuleDialectDrift, "sold and shipped")
+}
+
+func TestDialectDriftSwitchIsComparedOnlyWithItsOwnArms(t *testing.T) {
+	ds := fixture1(t, "switch.go", "package migrate\nimport \"database/sql\"\ntype Dialect int\nconst (DialectSQLite Dialect = iota; DialectPostgres)\n"+
+		"func prune(db *sql.DB, d Dialect, cutoff string) error {\n\tswitch d {\n\tcase DialectPostgres: _, err := db.Exec(`DELETE FROM occurrences WHERE schedule_id = $1 AND status = 'skipped'`, \"s\"); return err\n\tcase DialectSQLite: _, err := db.Exec(`DELETE FROM occurrences WHERE schedule_id = ? AND status = 'skipped'`, \"s\"); return err\n\t}\n\treturn nil\n}\n"+
+		"func drop(db *sql.DB, d Dialect, id string) error {\n\tswitch d {\n\tcase DialectPostgres: _, err := db.Exec(`DELETE FROM occurrences WHERE id = $1`, id); return err\n\tcase DialectSQLite: _, err := db.Exec(`DELETE FROM occurrences WHERE id = ?`, id); return err\n\t}\n\treturn nil\n}\n")
+	assertNot(t, ds, contracts.RuleDialectDrift, "each switch agrees with its own arms")
 }
 
 func TestDialectDriftDifferentCatalogsAreQuiet(t *testing.T) {
@@ -318,6 +347,18 @@ func TestDialectDriftSkipsLeadingProse(t *testing.T) {
 func TestDialectDriftSQLite3NamesPair(t *testing.T) {
 	ds := fixture1(t, "claim.go", "package jobs\nconst claimJobsPostgreSQL = \"SELECT id FROM jobs WHERE status = 'pending' AND (next_at IS NULL OR next_at <= $1)\"\nconst claimJobsSQLite3 = \"SELECT id FROM jobs WHERE status = 'pending'\"\n")
 	assertOne(t, ds, contracts.RuleDialectDrift, "claimJobsSQLite3")
+}
+
+func TestDialectDriftNegatedBranchAndSQLiteOnlyPredicate(t *testing.T) {
+	ds := fixture1(t, "branch.go", "package store\nimport \"database/sql\"\ntype Store struct{ dialect string }\n"+
+		"func (s *Store) settle(db *sql.DB, id string) error {\n\tif s.dialect != \"postgres\" { _, err := db.Exec(`UPDATE deliveries SET status = 'done' WHERE id = ? AND attempts < 5`, id); return err } else { _, err := db.Exec(`UPDATE deliveries SET status = 'done' WHERE id = $1`, id); return err }\n}\n")
+	if d := assertOne(t, ds, contracts.RuleDialectDrift, "attempts < 5"); d.Line != 5 {
+		t.Errorf("negated branch reported on line %d, want 5", d.Line)
+	}
+	ds = fixture1(t, "claim.go", "package jobs\nconst claimJobsPostgres = \"SELECT id FROM jobs WHERE status = 'pending'\"\nconst claimJobsSQLite = \"SELECT id FROM jobs WHERE status = 'pending' AND (next_at IS NULL OR next_at <= ?)\"\n")
+	if d := assertOne(t, ds, contracts.RuleDialectDrift, "claimJobsPostgres's WHERE", "its SQLite twin claimJobsSQLite"); d.Line != 2 {
+		t.Errorf("the Postgres side is the one missing the predicate, reported line %d", d.Line)
+	}
 }
 
 func TestDialectDriftAliasedUpdate(t *testing.T) {

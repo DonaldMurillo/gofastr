@@ -68,7 +68,7 @@ t := theme.Default().Extend(brandTokens{
 t.DarkColors["brand-glow"] = "#FFB066"
 ```
 
-`Extend` returns a copy, emits your tokens everywhere built-in tokens go (`:root`, `ui.Themed`, `ThemeHash`, `ThemeToTokens`/`ApplyTokens`), and panics if a name collides with an existing token.
+`Extend` returns a copy, emits your tokens everywhere built-in tokens go (`:root`, `ui.Themed`, `ThemeHash`, `ThemeToTokens`/`ApplyTokens`), and panics if a name collides with an existing token. The sets it adds are kept in `Theme.Extensions`. `Validate` returns an error naming the entry, for example `Theme.Extensions[1]`, when one written there by hand is nil or is not a struct of tokens.
 
 ### App tokens in CSS: `<name>.tokens.css`
 

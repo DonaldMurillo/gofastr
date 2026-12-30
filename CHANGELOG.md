@@ -25,12 +25,71 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Changed
+
+- **Every package holds a coverage floor.** `scripts/coverage-floors.sh`
+  reads `scripts/coverage-floors.txt`: 490 rows, each half a point under
+  what the package measures. The script used to hold 136 rows that sat 9
+  points under on average. A package with no row must reach 80%. The gate
+  also fails when coverage is 2 points or more above its floor, so run
+  `scripts/coverage-floors.sh --rebaseline` after adding tests: it raises
+  rows and lowers none. New tests take the gated packages from 87.5% to
+  91.3% of statements. See [Contributing](docs/contributing.md).
+
 ### Fixed
 
 - **[Agent permissions](framework/docs/content/agent-permissions.md) work on
   Postgres.** The plugin created and read its tables with SQLite syntax, so an
   app on Postgres stopped at start. Changes to one company's permissions wait
   for each other there.
+
+- **A harness key file with a damaged nonce is refused with an error.**
+  A `.dek` header or escrow file whose nonce was not 12 bytes panicked the
+  process. `ImportDEK`, `LoadOrCreateDEK`, `RotateKEK`, `ExportDEK` and
+  `OpenWithKEK` now return `sqlite: nonce is N bytes, want 12`.
+
+- **Kiln's `set_theme` and `set_app_config` refuse a low-contrast theme
+  with a `validation` error.** They answered `internal error` when
+  filled-button text had less than 4.5:1 contrast against its fill. The
+  answer names the pair and its ratio, and the theme stays as it was.
+
+- **Kiln refuses an index that names one field in two cases**, such as
+  `title` and `TITLE`, like an exact repeat.
+
+- **`style.Theme.Validate` refuses a nil or non-struct entry in
+  `Theme.Extensions`.** `ApplyTokens` panicked on one. The error names the
+  entry, such as `Theme.Extensions[1]`.
+
+- **A heading's auto id no longer ends in a hyphen when its slug is cut at
+  64 bytes.** Only ids that ended in a hyphen at the cap change.
+
+- **`core-ui/store` stamps a non-finite float as `Infinity`, `-Infinity`
+  or `NaN`.** `Bind` and `BindAttr` wrote `+Inf` for a float64 and an
+  empty string for a float32, and the runtime then painted another value.
+
+- **`GOFASTR1414` names each dialect arm by the dialect its condition
+  selects.** The arms of `if dialect == "sqlite"` were labelled the wrong
+  way round. An arm is also compared only with the other arm of its own
+  statement: two unrelated dialect switches over one table were reported
+  against each other.
+
+- **`GOFASTR1907` follows a wrapped webhook handler.**
+  `r.Post("/webhooks/x", wrap(handler))` was reported as unverified when
+  the handler checked the signature in another file.
+
+- **The `rootwrite` analyzer no longer takes `os.Lstat(filepath.Dir(p))`
+  for a symlink check of `p`.**
+
+- **`primitives.yml` accepts an unquoted `version: 1` beside a
+  `primitives:` section.** It was refused with "version must be 1", so
+  settings such as `strict: false` were not applied.
+
+- **The registry tool reads `impl Trait for &T`, `&mut T`, `*const T` and
+  `*mut T` in Rust as impl blocks**, so adding or removing one counts as
+  an API change.
+
+- **`cmd/auditeval` refuses a `-gold` file with no cases.** It printed
+  `NaN%` and exited 0.
 
 ## [0.107.0] - 2026-12-29
 

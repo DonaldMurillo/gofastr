@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -535,5 +536,440 @@ func TestResolveInvalidPaths(t *testing.T) {
 				t.Fatalf("ResolveExecutable(%q) = %v, want ErrInvalidPath", tc.cmd, err)
 			}
 		})
+	}
+}
+
+const modalPluginSrc = `package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+const manifest = ` + "`" + `{"protocol_version":%d,"name":"modal","version":"v0.1.0","summary":"%s","min_gofastr_version":"%s","hooks":[{"phase":"pre","command":"build"}],"overrides":["deploy"]}` + "`" + `
+
+func main() {
+	switch os.Args[1] {
+	case "--silent":
+	case "--junk":
+		fmt.Print("not json")
+	case "--trailing":
+		fmt.Printf(manifest+"{}", 1, "Modal", "v0.1.0")
+	case "--future":
+		fmt.Printf(manifest, 99, "Modal", "v0.1.0")
+	case "--needs-v9":
+		fmt.Printf(manifest, 1, "Modal", "v9.0.0")
+	case "--fail":
+		os.Exit(3)
+	case "--cwd":
+		wd, _ := os.Getwd()
+		fmt.Printf(manifest, 1, filepath.Base(wd), "v0.1.0")
+	default:
+		fmt.Printf(manifest, 1, "Modal", "v0.1.0")
+	}
+}
+`
+
+func wantErrIs(t *testing.T, err, want error, wantSub string) {
+	t.Helper()
+	if !errors.Is(err, want) || (err != nil && !strings.Contains(err.Error(), wantSub)) {
+		t.Fatalf("error = %v, want %v containing %q", err, want, wantSub)
+	}
+}
+
+func TestProbeRejectsUnusableManifestOutput(t *testing.T) {
+	bin := buildTestPlugin(t, modalPluginSrc)
+	ctx := context.Background()
+	for _, tc := range []struct{ mode, wantSub string }{
+		{"--silent", "plugin returned empty manifest"},
+		{"--junk", "decode manifest JSON"},
+		{"--trailing", "trailing content after manifest JSON"},
+		{"--fail", "manifest probe failed: exit status 3"},
+	} {
+		_, err := Probe(ctx, []string{bin, tc.mode}, "")
+		wantErrIs(t, err, ErrInvalidManifest, tc.wantSub)
+	}
+	_, err := Probe(ctx, []string{filepath.Join(t.TempDir(), "absent")}, "")
+	wantErrIs(t, err, ErrInvalidManifest, "manifest probe failed: ")
+	_, err = Probe(ctx, nil, "")
+	wantErrIs(t, err, ErrInvalidPath, "empty plugin command")
+
+	workDir := t.TempDir()
+	if m, err := Probe(ctx, []string{bin, "--cwd"}, workDir); err != nil || m.Summary != filepath.Base(workDir) {
+		t.Fatalf("Probe did not run in workDir %q: m=%+v err=%v", workDir, m, err)
+	}
+	_, err = VerifyLiveCommand(ctx, []string{bin, "--needs-v9"}, "v1.0.0", "")
+	wantErrIs(t, err, ErrIncompatibleVersion, "requires gofastr >= v9.0.0")
+	_, err = VerifyLiveCommand(ctx, []string{bin, "--junk"}, "v1.0.0", "")
+	wantErrIs(t, err, ErrInvalidManifest, "decode manifest JSON")
+}
+
+func TestDiagnoseReportsLiveManifestHealth(t *testing.T) {
+	bin := buildTestPlugin(t, modalPluginSrc)
+	proj := t.TempDir()
+	body, err := os.ReadFile(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := makeDummyExecutable(t, filepath.Join(proj, "tools", filepath.Base(bin)), string(body))
+	realLocal, err := filepath.EvalSymlinks(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := ResolveOptions{
+		UserConfig: UserConfig{Version: 1, Plugins: []RegisteredPlugin{
+			{Name: "solo", Command: []string{bin}, AllowHooks: []string{"pre:build"}},
+			{Name: "good", Command: []string{bin}, AllowOverrides: []string{"deploy"}},
+			{Name: "twin", Command: []string{bin}, AllowOverrides: []string{"deploy"}},
+			{Name: "future", Command: []string{bin, "--future"}},
+			{Name: "old", Command: []string{bin, "--needs-v9"}},
+			{Name: "junk", Command: []string{bin, "--junk"}},
+			{Name: "build", Command: []string{bin}},
+		}, TrustedProjects: []TrustedProjectPlugin{
+			{ProjectDir: CanonicalProjectDir(proj), Name: "local", Command: []string{realLocal}, SHA256: "00"},
+		}},
+		ProjectConfig: ProjectConfig{ProjectDir: proj, Found: true, Plugins: []ProjectPlugin{{Name: "local", Command: []string{"./tools/" + filepath.Base(bin)}}}},
+		Builtins:      testBuiltins(),
+		SkipDigests:   true,
+	}
+	byName := map[string]Diagnostic{}
+	for _, d := range Diagnose(context.Background(), opts, "v1.0.0", "", "") {
+		byName[d.Name] = d
+	}
+	for name, want := range map[string]struct {
+		status  PluginStatus
+		wantSub string
+	}{
+		"solo":   {StatusReady, ""},
+		"good":   {StatusConflict, ErrDuplicateOverride.Error() + ": built-in command(s) deploy overridden by multiple plugins"},
+		"twin":   {StatusConflict, "overridden by multiple plugins"},
+		"future": {StatusIncompatible, ErrProtocolMismatch.Error()},
+		"old":    {StatusIncompatible, ErrIncompatibleVersion.Error()},
+		"junk":   {StatusInvalid, "decode manifest JSON"},
+		"build":  {StatusConflict, ErrBuiltinCollision.Error()},
+		"local":  {StatusUntrusted, ErrTrustMismatch.Error()},
+	} {
+		d, ok := byName[name]
+		if !ok || d.Status != want.status || !strings.Contains(d.Error, want.wantSub) || (want.wantSub == "") != (d.Error == "") {
+			t.Errorf("diagnostic %q = %+v (found %v), want status %s with error containing %q", name, d, ok, want.status, want.wantSub)
+		}
+	}
+	solo := byName["solo"]
+	if solo.Version != "v0.1.0" || solo.ProtocolVersion != 1 || solo.Summary != "Modal" || !slices.Equal(solo.DeclaredOverr, []string{"deploy"}) ||
+		len(solo.DeclaredHooks) != 1 || solo.DeclaredHooks[0].Target() != "pre:build" || !slices.Equal(solo.AllowHooks, []string{"pre:build"}) || solo.Source != SourceGlobal {
+		t.Errorf("ready diagnostic lost manifest details: %+v", solo)
+	}
+	if byName["junk"].Version != "" || byName["local"].ProjectDir != CanonicalProjectDir(proj) {
+		t.Errorf("failed diagnostics carry wrong details: junk=%+v local=%+v", byName["junk"], byName["local"])
+	}
+	if only := Diagnose(context.Background(), opts, "v1.0.0", "", "junk"); len(only) != 1 || only[0].Name != "junk" {
+		t.Errorf("Diagnose filtered by name = %+v", only)
+	}
+}
+
+func TestResolveProjectDeclarationsAndGrantValidation(t *testing.T) {
+	proj := t.TempDir()
+	exe := makeDummyExecutable(t, filepath.Join(proj, "tools", "custom"), "#!/bin/sh\n")
+	realExe, err := filepath.EvalSymlinks(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha, err := HashFile(realExe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := Resolve(ResolveOptions{
+		UserConfig: UserConfig{Version: 1, Plugins: []RegisteredPlugin{
+			{Name: "native", Command: []string{exe}},
+			{Name: "badhook", Command: []string{exe}, AllowHooks: []string{"pre:nosuch"}},
+			{Name: "gone", Command: []string{filepath.Join(proj, "absent")}},
+		}, TrustedProjects: []TrustedProjectPlugin{
+			{ProjectDir: CanonicalProjectDir(proj), Name: "custom", Command: []string{realExe}, SHA256: sha, Summary: "Trusted helper", AllowEnvFlags: []string{"--pass-env"}},
+		}},
+		ProjectConfig: ProjectConfig{ProjectDir: proj, Found: true, Plugins: []ProjectPlugin{
+			{Name: "native", Description: "Mobile", Install: "go install native"},
+			{Name: "wanted", Description: "Wanted", Install: "go install wanted"},
+			{Name: "bare"},
+			{Name: "gen", Install: "x"},
+			{Name: "dev", Command: []string{"./tools/custom"}},
+			{Name: "badov", Command: []string{"./tools/custom"}, Overrides: []string{"nosuch"}},
+			{Name: "gopkg", Command: []string{"./.gofastr/plugins/gopkg.exe"}, GoPackage: "example.com/p/cmd/gopkg", AllowEnvFlags: []string{"--pass-env"}},
+			{Name: "custom", Command: []string{"./tools/custom"}, AllowEnvFlags: []string{"--pass-env"}},
+		}},
+		Builtins: testBuiltins(),
+	})
+	for _, want := range []struct {
+		name    string
+		source  PluginSource
+		status  PluginStatus
+		err     error
+		wantSub string
+	}{
+		{"native", SourceGlobal, StatusReady, nil, ""},
+		{"badhook", SourceGlobal, StatusInvalid, ErrInvalidManifest, `hook target "pre:nosuch" does not name a canonical built-in command`},
+		{"gone", SourceGlobal, StatusInvalid, ErrInvalidPath, "absent"},
+		{"wanted", SourceProject, StatusMissing, ErrPluginNotFound, "declared by this project but not registered; install with: go install wanted"},
+		{"bare", SourceProject, StatusMissing, ErrPluginNotFound, `plugin "bare" is declared by this project but not registered`},
+		{"gen", SourceProject, StatusConflict, ErrBuiltinCollision, `"gen" collides with built-in command "generate"`},
+		{"dev", SourceProject, StatusConflict, ErrBuiltinCollision, `"dev" collides with built-in command "dev"`},
+		{"badov", SourceProject, StatusInvalid, ErrInvalidManifest, `override target "nosuch"`},
+		{"gopkg", SourceProject, StatusUntrusted, ErrUntrustedPlugin, `"gopkg" (example.com/p/cmd/gopkg) [requests: allow_env_flags=--pass-env] is not trusted`},
+		{"custom", SourceProject, StatusReady, nil, ""},
+	} {
+		rp, ok := FindResolved(res, want.name)
+		if !ok || rp.Source != want.source || rp.Status != want.status || !errors.Is(rp.Err, want.err) || !strings.Contains(rp.ErrorMessage, want.wantSub) {
+			t.Errorf("resolved %q = %+v (found %v), want %s/%s err %v containing %q", want.name, rp, ok, want.source, want.status, want.err, want.wantSub)
+		}
+	}
+	if native, _ := FindResolved(res, "native"); native.Summary != "Mobile" || native.InstallHint != "go install native" {
+		t.Errorf("project declaration did not document the global plugin: %+v", native)
+	}
+	if custom, _ := FindResolved(res, "custom"); custom.Summary != "Trusted helper" || custom.SHA256 != sha || !slices.Equal(custom.AllowEnvFlags, []string{"--pass-env"}) || !custom.ProjectLocalBin {
+		t.Errorf("trusted project plugin lost its trust record: %+v", custom)
+	}
+	if _, ok := FindResolved(res, "nosuch"); ok {
+		t.Error("FindResolved reported a plugin that is not configured")
+	}
+	if len(res) != 10 {
+		t.Errorf("Resolve returned %d entries, want 10 (a declaration of a global plugin adds none)", len(res))
+	}
+}
+
+func TestVerifyProjectTrustNamesWhatChanged(t *testing.T) {
+	exe := makeDummyExecutable(t, filepath.Join(t.TempDir(), "custom"), "#!/bin/sh\n")
+	sha, err := HashFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		mutate  func(tr *TrustedProjectPlugin, pp *ProjectPlugin)
+		want    error
+		wantSub string
+	}{
+		{"unchanged", func(*TrustedProjectPlugin, *ProjectPlugin) {}, nil, ""},
+		{"command", func(tr *TrustedProjectPlugin, _ *ProjectPlugin) { tr.Command = []string{exe + ".old"} }, ErrTrustMismatch, "command changed (trusted"},
+		{"no digest", func(tr *TrustedProjectPlugin, _ *ProjectPlugin) { tr.SHA256 = "" }, ErrTrustMismatch, "missing its SHA-256 digest"},
+		{"digest", func(tr *TrustedProjectPlugin, _ *ProjectPlugin) { tr.SHA256 = "00" }, ErrTrustMismatch, "executable changed since it was trusted"},
+		{"env", func(_ *TrustedProjectPlugin, pp *ProjectPlugin) { pp.AllowEnv = []string{"B", "A", "B"} }, ErrTrustMismatch, "unapproved env vars (B)"},
+		{"env flags", func(_ *TrustedProjectPlugin, pp *ProjectPlugin) { pp.AllowEnvFlags = []string{"--b-env"} }, ErrTrustMismatch, "unapproved env flags (--b-env)"},
+		{"hooks", func(_ *TrustedProjectPlugin, pp *ProjectPlugin) { pp.Hooks = []string{"post:dev", "pre:build"} }, ErrTrustMismatch, "unapproved hooks (post:dev)"},
+		{"overrides", func(_ *TrustedProjectPlugin, pp *ProjectPlugin) { pp.Overrides = []string{"dev"} }, ErrTrustMismatch, "unapproved overrides (dev)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			trust := TrustedProjectPlugin{Name: "custom", Command: []string{exe}, SHA256: strings.ToUpper(sha), AllowEnv: []string{"A"}, AllowEnvFlags: []string{"--a-env"}, AllowHooks: []string{"pre:build"}, AllowOverrides: []string{"deploy"}}
+			pp := ProjectPlugin{Name: "custom", AllowEnv: []string{"A"}, AllowEnvFlags: []string{"--a-env"}, Hooks: []string{"pre:build"}, Overrides: []string{"deploy"}}
+			tc.mutate(&trust, &pp)
+			wantErrIs(t, verifyProjectTrust(trust, pp, []string{exe}, true), tc.want, tc.wantSub)
+		})
+	}
+	gone := []string{exe + ".gone"}
+	err = verifyProjectTrust(TrustedProjectPlugin{Name: "custom", Command: gone, SHA256: sha}, ProjectPlugin{Name: "custom"}, gone, true)
+	wantErrIs(t, err, ErrInvalidPath, "hash ")
+	if err := verifyProjectTrust(TrustedProjectPlugin{Name: "custom", Command: gone, SHA256: sha}, ProjectPlugin{Name: "custom"}, gone, false); err != nil {
+		t.Fatalf("digest check ran although it was skipped: %v", err)
+	}
+}
+
+func TestGrantLookupsOnResolvedPlugins(t *testing.T) {
+	b := testBuiltins()
+	for _, tc := range []struct {
+		hooks, overrides []string
+		builtins         map[string]string
+		want             error
+		wantSub          string
+	}{
+		{[]string{"pre:nosuch"}, []string{"nosuch"}, nil, nil, ""},
+		{[]string{"post:build"}, []string{"deploy"}, b, nil, ""},
+		{[]string{"nocolon"}, nil, b, ErrInvalidManifest, "must be pre:<command> or post:<command>"},
+		{[]string{"pre:gen"}, nil, b, ErrInvalidManifest, `hook target "pre:gen" does not name a canonical built-in command`},
+		{nil, []string{"help"}, b, ErrProtectedBuiltin, `"help"`},
+		{nil, []string{"m"}, b, ErrInvalidManifest, `override target "m" does not name a canonical built-in command`},
+	} {
+		wantErrIs(t, validateGrantsAgainstBuiltins(tc.hooks, tc.overrides, tc.builtins), tc.want, tc.wantSub)
+	}
+
+	plugins := []ResolvedPlugin{
+		{Name: "zeta", Status: StatusReady, AllowHooks: []string{"pre:build"}, AllowOverrides: []string{"deploy", "help"}, ConflictedOverrides: []string{"deploy"}},
+		{Name: "alpha", Status: StatusReady, AllowHooks: []string{"pre:build", "pre:help"}},
+		{Name: "off", Status: StatusUntrusted, AllowHooks: []string{"pre:build"}, AllowOverrides: []string{"dev"}},
+	}
+	for _, builtin := range []string{"help", "dev", "generate"} {
+		if ov, err := ResolveOverride(plugins, builtin); ov != nil || err != nil {
+			t.Errorf("ResolveOverride(%q) = %+v, %v; want no override", builtin, ov, err)
+		}
+	}
+	_, err := ResolveOverride(plugins, "deploy")
+	wantErrIs(t, err, ErrDuplicateOverride, `built-in command "deploy" is overridden by multiple plugins`)
+	if hooks := ResolveHooks(plugins, HookPre, "help"); hooks != nil {
+		t.Errorf("protected built-in got hooks: %+v", hooks)
+	}
+	if hooks := ResolveHooks(plugins, HookPre, "build"); len(hooks) != 2 || hooks[0].Name != "alpha" || hooks[1].Name != "zeta" {
+		t.Errorf("ResolveHooks(pre:build) = %+v, want alpha then zeta", hooks)
+	}
+
+}
+
+func TestEffectiveEnvGrantsAndManifestCapabilities(t *testing.T) {
+	m := Manifest{EnvFromFlags: []string{"--pass-env", "-bad"}, Hooks: []HookSpec{{Phase: HookPre, Command: "build"}}, Overrides: []string{"deploy"}}
+	rp := ResolvedPlugin{AllowEnv: []string{"JAVA_HOME", "GOFASTR_SECRET", "ANDROID_*", "JAVA_HOME"}, AllowEnvFlags: []string{"--pass-env", "--undeclared-env", "-bad"}}
+	env, flags := EffectiveEnvGrants(rp, m)
+	if !slices.Equal(env, []string{"ANDROID_*", "JAVA_HOME"}) || !slices.Equal(flags, []string{"--pass-env"}) {
+		t.Errorf("EffectiveEnvGrants = %v, %v", env, flags)
+	}
+	if env, flags := EffectiveEnvGrants(ResolvedPlugin{}, m); env != nil || flags != nil {
+		t.Errorf("EffectiveEnvGrants with no approvals = %v, %v", env, flags)
+	}
+	if !ManifestSupportsHook(m, "pre:build") || ManifestSupportsHook(m, "post:build") || !ManifestSupportsOverride(m, "deploy") || ManifestSupportsOverride(m, "build") {
+		t.Errorf("manifest capability lookups disagree with %+v", m)
+	}
+	absent := filepath.Join(t.TempDir(), "absent")
+	if CanonicalProjectDir("") != "" || CanonicalProjectDir(absent) != absent {
+		t.Errorf("CanonicalProjectDir: empty=%q absent=%q", CanonicalProjectDir(""), CanonicalProjectDir(absent))
+	}
+}
+
+func TestPrepareVerifiedExecRefusesUnverifiablePlugins(t *testing.T) {
+	exe := makeDummyExecutable(t, filepath.Join(t.TempDir(), "custom.bin"), "#!/bin/sh\necho hi\n")
+	sha, err := HashFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		rp      ResolvedPlugin
+		want    error
+		wantSub string
+	}{
+		{ResolvedPlugin{Status: StatusInvalid, Err: ErrPluginNotFound}, ErrPluginNotFound, ""},
+		{ResolvedPlugin{Status: StatusReady}, ErrInvalidPath, "empty plugin command"},
+		{ResolvedPlugin{Name: "x", Status: StatusReady, Source: SourceProject, Command: []string{exe}}, ErrTrustMismatch, `project plugin "x" has no SHA-256 trust digest`},
+		{ResolvedPlugin{Status: StatusReady, Source: SourceProject, Command: []string{exe + ".gone"}, SHA256: sha}, ErrInvalidPath, "open "},
+		{ResolvedPlugin{Name: "x", Status: StatusReady, Source: SourceProject, Command: []string{exe}, SHA256: "00"}, ErrTrustMismatch, "executable changed since it was trusted"},
+	} {
+		cmd, cleanup, err := PrepareVerifiedExec(tc.rp)
+		wantErrIs(t, err, tc.want, tc.wantSub)
+		if cmd != nil || cleanup != nil {
+			t.Errorf("refused plugin %+v still returned a command %v", tc.rp, cmd)
+		}
+	}
+	_, _, err = PrepareVerifiedExec(ResolvedPlugin{Name: "x", Status: StatusMissing})
+	wantErrContaining(t, err, `plugin "x" is not ready (missing)`)
+
+	global := ResolvedPlugin{Status: StatusReady, Source: SourceGlobal, Command: []string{exe, "--flag"}}
+	cmd, cleanup, err := PrepareVerifiedExec(global)
+	if err != nil || !slices.Equal(cmd, global.Command) {
+		t.Fatalf("unpinned global plugin: cmd=%v err=%v", cmd, err)
+	}
+	cleanup()
+
+	global.SHA256 = strings.ToUpper(sha)
+	cmd, cleanup, err = PrepareVerifiedExec(global)
+	if err != nil || len(cmd) != 2 || cmd[0] == exe || filepath.Ext(cmd[0]) != ".bin" || cmd[1] != "--flag" {
+		t.Fatalf("pinned plugin was not snapshotted: cmd=%v err=%v", cmd, err)
+	}
+	if got, err := os.ReadFile(cmd[0]); err != nil || string(got) != "#!/bin/sh\necho hi\n" {
+		t.Fatalf("snapshot content = %q, %v", got, err)
+	}
+	cleanup()
+	if _, err := os.Stat(cmd[0]); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("cleanup left the snapshot behind: %v", err)
+	}
+}
+
+func TestResolveExecutableLookupRules(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe := makeDummyExecutable(t, filepath.Join(dir, "pathtool.exe"), "#!/bin/sh\n")
+	for _, tc := range []struct {
+		name    string
+		cmd     []string
+		base    string
+		confine bool
+		wantSub string
+	}{
+		{"no command", nil, dir, false, "command must not be empty"},
+		{"blank command", []string{"  "}, dir, false, "command must not be empty"},
+		{"NUL in argument", []string{exe, "a\x00b"}, dir, false, "command[1] contains NUL byte"},
+		{"empty global argument", []string{exe, ""}, dir, false, "command[1] must not be empty"},
+		{"project PATH launcher", []string{"pathtool.exe"}, dir, true, "must be a direct path inside the project root, not a PATH launcher"},
+		{"missing project root", []string{exe}, filepath.Join(dir, "absent"), true, "resolve project root"},
+		{"not on PATH", []string{"gofastr-no-such-tool"}, "", false, `executable "gofastr-no-such-tool" not found`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := ResolveExecutable(tc.cmd, tc.base, tc.confine)
+			wantErrIs(t, err, ErrInvalidPath, tc.wantSub)
+		})
+	}
+	t.Setenv("PATH", dir)
+	if got, local, err := ResolveExecutable([]string{"pathtool.exe", "--flag"}, "", false); err != nil || local || !slices.Equal(got, []string{exe, "--flag"}) {
+		t.Fatalf("PATH lookup = %v, local=%v, %v", got, local, err)
+	}
+	t.Chdir(dir)
+	if got, local, err := ResolveExecutable([]string{"./pathtool.exe"}, "", false); err != nil || !local || !slices.Equal(got, []string{exe}) {
+		t.Fatalf("cwd-relative lookup = %v, local=%v, %v", got, local, err)
+	}
+}
+
+func runInspect(t *testing.T, bin string, req ExecRequest) map[string]string {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	req.Command, req.Args, req.Stdin, req.Stdout, req.Stderr = []string{bin}, []string{"inspect"}, strings.NewReader(""), &stdout, &stderr
+	if code, err := Run(context.Background(), req); err != nil || code != 0 {
+		t.Fatalf("Run: code=%d err=%v stderr=%s", code, err, stderr.String())
+	}
+	var got struct {
+		Env map[string]string `json:"env"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatalf("decode inspect output: %v\nraw: %s", err, stdout.String())
+	}
+	return got.Env
+}
+
+func TestRunTellsThePluginHowItWasInvoked(t *testing.T) {
+	bin := buildTestPlugin(t, standardPluginSrc)
+	hook := runInspect(t, bin, ExecRequest{PluginName: "echo", Mode: ModeHook, HookPhase: HookPost, TargetCommand: "build"})
+	if _, isOverride := hook[EnvOverrideCommand]; hook[EnvHookPhase] != "post" || hook[EnvHookCommand] != "build" || isOverride {
+		t.Errorf("hook invocation env = %v", hook)
+	}
+	withDB := runInspect(t, bin, ExecRequest{PluginName: "echo", Mode: ModeOverride, TargetCommand: "deploy", Environ: append(os.Environ(), "DATABASE_URL=postgres://x")})
+	if _, leaked := withDB["DATABASE_URL"]; withDB[EnvOverrideCommand] != "deploy" || withDB[EnvFilteredDB] != "1" || withDB[EnvHookPhase] != "" || leaked {
+		t.Errorf("override invocation env = %v", withDB)
+	}
+	blankDB := runInspect(t, bin, ExecRequest{PluginName: "echo", Mode: ModeOverride, TargetCommand: "deploy", Environ: append(os.Environ(), "DATABASE_URL=  ")})
+	if _, flagged := blankDB[EnvFilteredDB]; flagged || blankDB[EnvOverrideCommand] != "deploy" {
+		t.Errorf("override with a blank DATABASE_URL env = %v", blankDB)
+	}
+
+	code, err := Run(context.Background(), ExecRequest{PluginName: "echo"})
+	if code != 1 {
+		t.Errorf("Run with no command returned code %d, want 1", code)
+	}
+	wantErrIs(t, err, ErrInvalidPath, "empty plugin command")
+	var out bytes.Buffer
+	code, err = Run(context.Background(), ExecRequest{PluginName: "ghost", Command: []string{filepath.Join(t.TempDir(), "absent")}, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &out})
+	if code != 1 || err == nil || !strings.Contains(err.Error(), `start plugin "ghost"`) {
+		t.Errorf("Run of a missing binary = %d, %v", code, err)
+	}
+
+	exitWith := func(code string) error { return exec.Command(bin, "exit", code).Run() }
+	for _, tc := range []struct {
+		err         error
+		interrupted bool
+		want        int
+	}{
+		{nil, false, 0},
+		{errors.New("wait failed"), false, 1},
+		{errors.New("wait failed"), true, 130},
+		{exitWith("1"), true, 130},
+		{exitWith("7"), true, 7},
+		{exitWith("7"), false, 7},
+	} {
+		if got := exitCodeFromWait(tc.err, tc.interrupted); got != tc.want {
+			t.Errorf("exitCodeFromWait(%v, interrupted=%v) = %d, want %d", tc.err, tc.interrupted, got, tc.want)
+		}
 	}
 }

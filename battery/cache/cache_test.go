@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -937,3 +938,64 @@ func serveTwice(t *testing.T, h http.Handler, req func() *http.Request) string {
 }
 
 // stubRedisClient stands in for one Redis server shared by several RedisCache instances.
+
+type closingCache struct {
+	Cache
+	err    error
+	closed int
+}
+
+func (c *closingCache) Close() error { c.closed++; return c.err }
+
+func TestBatteryHandsOutItsCacheAndClosesOneThatCanFail(t *testing.T) {
+	ctx := context.Background()
+	inner := &closingCache{Cache: newMemCache(t), err: errors.New("flush failed")}
+	b := NewBattery(inner)
+	mustIf(t, b.Cache() != Cache(inner), "Cache() = %v, want the wrapped cache", b.Cache())
+	mustNoErr(t, b.Init(nil))
+	mustNoErr(t, b.OnStart(ctx))
+	mustIf(t, inner.closed != 0, "the cache was closed %d times before OnStop", inner.closed)
+	err := b.OnStop(ctx)
+	mustIf(t, err != inner.err || inner.closed != 1, "OnStop = %v after %d closes, want the cache's error after one", err, inner.closed)
+}
+
+type twoCallRedis struct {
+	RedisClient
+	held map[string]string
+}
+
+func (r twoCallRedis) Get(_ context.Context, k string) (string, error) {
+	v, ok := r.held[k]
+	if !ok {
+		return "", ErrCacheMiss
+	}
+	return v, nil
+}
+
+func (r twoCallRedis) Set(_ context.Context, k, v string, _ time.Duration) error {
+	r.held[k] = v
+	return nil
+}
+
+func TestRedisCacheFromThisPackageKeepsItsOptions(t *testing.T) {
+	ctx := context.Background()
+	srv := twoCallRedis{held: map[string]string{}}
+	c := NewRedisCache(srv, WithPrefix("app"))
+	mustNoErr(t, c.Set(ctx, "k", "v", time.Minute))
+	var got string
+	mustNoErr(t, c.Get(ctx, "k", &got))
+	var keys []string
+	for k := range srv.held {
+		keys = append(keys, k)
+	}
+	mustIf(t, got != "v" || len(keys) != 1 || !strings.HasPrefix(keys[0], "app") || keys[0] == "k", "read %q back from keys %v, want v under the app prefix", got, keys)
+}
+
+func TestCachedHandlerMayFlushThroughTheFlusherInterface(t *testing.T) {
+	h := CacheMiddleware(newMemCache(t), time.Minute)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("first"))
+		w.(http.Flusher).Flush()
+	}))
+	rec := serveReq(h, plainGet())
+	mustIf(t, !rec.Flushed || rec.Body.String() != "first", "flushed = %t, body %q", rec.Flushed, rec.Body.String())
+}

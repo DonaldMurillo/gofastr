@@ -314,6 +314,9 @@ func TestScanSkipsInertTemplates(t *testing.T) {
 		{"held empty comment with a dash", `<template><!---><i data-cui-comp="a"></i></template><i data-cui-comp="c"></i><!-- end -->`, "c", "a"},
 		{"comment closed by --!>", `<!-- x --!><template><i data-cui-comp="a"></i></template><i data-cui-comp="c"></i><!-- end -->`, "c", "a"},
 		{"held comment closed by --!>", `<template><!-- x --!><i data-cui-comp="a"></i></template><i data-cui-comp="c"></i><!-- end -->`, "c", "a"},
+		{"a less-than before a digit is text", `1 <3 2 <template><i data-cui-comp="a"></i></template>`, "", "a"},
+		{"unterminated script", `<i data-cui-comp="c"></i><script>var t = "<template>"`, "c", ""},
+		{"unterminated script tag", `<i data-cui-comp="c"></i><script title="<template>"`, "c", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := strings.Join(Scan(c.html), ","); got != c.want {
@@ -506,7 +509,7 @@ func TestMarkerSubstring(t *testing.T) {
 	for in, want := range map[string]string{
 		"[data-x]": "data-x", `[data-x="v w"]`: `data-x="v w"`,
 		`[data-x="a&b"]`: `data-x="a&amp;b"`, `[data-x="<v>"]`: `data-x="&lt;v&gt;"`,
-		".class": "", "data-x": "",
+		".class": "", "data-x": "", `[role="tree"]`: "", `[data-="v"]`: "",
 	} {
 		if got := MarkerSubstring(in); got != want {
 			t.Errorf("MarkerSubstring(%q) = %q, want %q", in, got, want)
@@ -917,5 +920,87 @@ func TestRegisterBuiltinsOnceRunsOncePastTheFreeze(t *testing.T) {
 	}
 	if runs != 1 {
 		t.Errorf("ran %d times, want 1", runs)
+	}
+}
+
+func TestUnlayeredSheetIsServedBareAndCached(t *testing.T) {
+	IsolateForTest(t)
+	calls := 0
+	fn := func(style.Theme) string { calls++; return ".a { color: red; }" }
+	bare := RegisterStyle("bare-sheet", fn, WithUnlayeredCSS()).Entry()
+	kit := RegisterStyle("kit-sheet", func(style.Theme) string { return ".a { color: red; }" }).Entry()
+	mustPanic(t, "StyleFn must be non-nil", func() { RegisterStyle("nil-fn", nil) })
+	th := style.DefaultTheme()
+	h := style.ThemeHash(th)
+	if bare.HasCachedTheme(h) || !bare.IsUnlayered() || kit.IsUnlayered() || strings.Join(names(All()), ",") != "bare-sheet,kit-sheet" {
+		t.Fatalf("fresh entries: cached=%v unlayered=%v/%v all=%v", bare.HasCachedTheme(h), bare.IsUnlayered(), kit.IsUnlayered(), names(All()))
+	}
+	served := bare.ServedCSSFor(th)
+	if strings.Contains(served, "@layer") || !strings.Contains(served, "color:") || !strings.Contains(kit.ServedCSSFor(th), "@layer "+kitLayer) {
+		t.Errorf("unlayered sheet served %q, layered sheet served %q", served, kit.ServedCSSFor(th))
+	}
+	if again := bare.ServedCSSFor(th); again != served || calls != 1 || !bare.HasCachedTheme(h) {
+		t.Errorf("second serve re-ran the style fn: calls=%d cached=%v", calls, bare.HasCachedTheme(h))
+	}
+	EvictTheme("")
+	if !bare.HasCachedTheme(h) {
+		t.Error("EvictTheme with an empty hash dropped a cached theme")
+	}
+	EvictTheme(h)
+	if bare.HasCachedTheme(h) {
+		t.Error("EvictTheme left the served sheet cached")
+	}
+	if bare.CSSFor(th); !bare.HasCachedTheme(h) {
+		t.Error("the raw CSS cache does not count as a cached theme")
+	}
+}
+
+func TestLazyResolversAndPreparers(t *testing.T) {
+	IsolateForTest(t)
+	prepared := 0
+	OnPrepare(nil)
+	OnPrepare(func() { prepared++ })
+	OnResolveBehavior(nil)
+	OnResolveBehavior(func(name string) bool {
+		if name != "lazy" {
+			return false
+		}
+		RegisterBehavior("lazy", "x", Markers("[data-lazy]"))
+		return true
+	})
+	if _, ok := LookupBehavior("ghost"); ok || ResolveBehavior("ghost") {
+		t.Fatal("an unknown behaviour resolved")
+	}
+	e, ok := LookupBehavior("lazy")
+	if !ok || e.Name != "lazy" || prepared != 1 {
+		t.Fatalf("lazy lookup: ok=%v entry=%+v prepared=%d", ok, e, prepared)
+	}
+}
+
+func TestBehaviorMarkerIndexAndCaches(t *testing.T) {
+	IsolateForTest(t)
+	good := RegisterBehavior("good", "x", Markers("[data-x]", `[data-y="a&b"]`)).Entry()
+	RegisterBehavior("other", "x", Markers(`[data-x="v"]`))
+	RegisterStyle("eager", func(style.Theme) string { return ".a{}" }, WithLoad(LoadAlways))
+	if got := good.MarkerSubstrings(); !slices.Equal(got, []string{"data-x", `data-y="a&amp;b"`}) {
+		t.Fatalf("MarkerSubstrings = %q", got)
+	}
+	idx := BehaviorMarkerIndex()
+	x := idx["data-x"]
+	slices.SortFunc(x, func(a, b BehaviorMarkerMatch) int { return strings.Compare(a.Name, b.Name) })
+	if want := []BehaviorMarkerMatch{{Sub: "data-x", Name: "good"}, {Sub: `data-x="v"`, Name: "other"}}; !slices.Equal(x, want) ||
+		!slices.Equal(idx["data-y"], []BehaviorMarkerMatch{{Sub: `data-y="a&amp;b"`, Name: "good"}}) || len(idx) != 2 {
+		t.Fatalf("marker index = %v", idx)
+	}
+	if again := BehaviorMarkerIndex(); len(again) != 2 || &again["data-y"][0] != &idx["data-y"][0] {
+		t.Error("the second BehaviorMarkerIndex call rebuilt the index")
+	}
+	first, eager := Behaviors(), EagerNames()
+	first[0], eager[0] = nil, "scribbled"
+	if second := Behaviors(); len(second) != 2 || second[0] == nil || second[0].Name != "good" {
+		t.Errorf("Behaviors handed out its cache: %v", second)
+	}
+	if got := EagerNames(); !slices.Equal(got, []string{"eager"}) {
+		t.Errorf("EagerNames handed out its cache: %v", got)
 	}
 }

@@ -1207,6 +1207,17 @@ func TestMainMigrateGenerateAcceptsPostgresql(t *testing.T) {
 	wantEq(t, len(sqlFiles(t, dir)), 1)
 }
 
+func TestMainMigrateGenerateWritesTheSnapshotWhereAsked(t *testing.T) {
+	dir := t.TempDir()
+	snap := filepath.Join(dir, "posts.snapshot.json")
+	mustExecMain(t, newGenApp(t), "", "app", "migrate", "generate", "init", "--driver=sqlite", "--migrations="+filepath.Join(dir, "sql"), "-snapshot="+snap)
+	wantEq(t, len(sqlFiles(t, filepath.Join(dir, "sql"))), 1)
+	wantContains(t, string(mustVal(os.ReadFile(snap))(t)), "posts")
+	_, err := os.Stat(filepath.Join(dir, "sql", "schema.snapshot.json"))
+	wantErrIs(t, err, os.ErrNotExist)
+	mustPanicContains(t, "nil register function", func() { WithMigrations(nil) })
+}
+
 func TestMainMigrateGenerateUnchangedIsUpToDate(t *testing.T) {
 	t.Chdir(t.TempDir())
 	for _, want := range []string{"generated", "schema is up to date"} {

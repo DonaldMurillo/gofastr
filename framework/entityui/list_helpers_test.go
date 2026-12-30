@@ -556,6 +556,30 @@ func TestBadBuilderNamesFailSlot(t *testing.T) {
 	}
 }
 
+func TestUIOptionsIgnoreNilAndListBuilderOptionsApply(t *testing.T) {
+	if _, err := New(nil, Extensions{}); err == nil || !strings.Contains(err.Error(), "New needs a Host") {
+		t.Errorf("New(nil) err = %v", err)
+	}
+	x := ordersUI(t, withAPI(map[string]string{"orders": "/api/orders"}))
+	u := x.ui
+	if u.WithRecordPath(nil) != u || u.WithCreatePath(nil) != u || u.WithSavedViews(nil) != u || u.WithActorName(nil) != u {
+		t.Error("a nil option returned a different UI")
+	}
+	if p, ok := u.WritePath(mustEntity(t, x, "orders")); !ok || p != "/api/orders" {
+		t.Errorf("WritePath = %q %v", p, ok)
+	}
+	if p, ok := u.WritePath(nil); ok || p != "" {
+		t.Errorf("WritePath(nil) = %q %v", p, ok)
+	}
+	plain := listHTML(t, u.List("orders"), x.ctx("/orders", ""))
+	assertNotContains(t, plain, "fui-data-table--flush", "probe-action")
+	tuned := listHTML(t, u.List("orders").Flush().Actions(render.HTML(`<a id="probe-action">Import</a>`)), x.ctx("/orders", ""))
+	assertContains(t, tuned, "fui-data-table--flush", `<a id="probe-action">Import</a><a class="fui-button fui-button--primary" href="/orders/create"`)
+	empty := newTestUI(t, map[string]entity.EntityConfig{"orders": ordersConfig()}, nil)
+	assertContains(t, listHTML(t, empty.ui.List("orders").Empty("Nothing booked yet"), empty.ctx("/orders", "")),
+		`<p class="fui-empty-state__description" data-cui-internal="">Nothing booked yet</p>`)
+}
+
 // Columns menu tests.
 
 func TestColsParamReordersAndHides(t *testing.T) {

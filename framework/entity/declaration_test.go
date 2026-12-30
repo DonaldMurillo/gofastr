@@ -155,3 +155,20 @@ func TestTypedLikePatternParity(t *testing.T) {
 		}
 	})
 }
+
+func TestEntityDeclarationRefusesMalformedGroups(t *testing.T) {
+	for raw, want := range map[string]string{
+		`{"name":"logs","owner_field":7}`:                               "owner_field",
+		`{"name":"logs","scope":{"owner_field":"a"},"owner_field":"b"}`: "owner_field",
+		`[]`: "",
+	} {
+		var d entity.EntityDeclaration
+		if err := json.Unmarshal([]byte(raw), &d); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want %q", raw, err, want)
+		}
+	}
+	names := entity.FieldTypeNames()
+	if len(names) < 10 || names[0] != "string" || !slices.Contains(names, "timestamp") || slices.Contains(names, "datetime") {
+		t.Errorf("FieldTypeNames = %v", names)
+	}
+}

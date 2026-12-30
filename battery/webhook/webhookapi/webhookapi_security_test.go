@@ -899,3 +899,56 @@ func checkOperationsCreateAndMutate(t *testing.T, e *env, api *API, s webhook.Sc
 		t.Errorf("replay wrong webhook = %v", err)
 	}
 }
+
+func TestEveryRouteAsksWhoIsCallingBeforeItActs(t *testing.T) {
+	e := newEnv(t, nil)
+	id := e.create(alice, "/webhooks", hookPaidJSON)["id"].(string)
+	e.seedDead("d1", id, "alice")
+	anonymous := caller{tenant: "t1"}
+	for _, route := range []struct{ method, path, body string }{
+		{http.MethodGet, "/webhooks/" + id, ""},
+		{http.MethodPatch, "/webhooks/" + id, `{"paused":true}`},
+		{http.MethodDelete, "/webhooks/" + id, ""},
+		{http.MethodPost, "/webhooks/" + id + "/test", ""},
+		{http.MethodPost, "/webhooks/" + id + "/rotate-secret", ""},
+		{http.MethodGet, "/webhooks/" + id + "/deliveries", ""},
+		{http.MethodPost, "/webhooks/" + id + "/deliveries/d1/replay", ""},
+		{http.MethodGet, "/tenant-webhooks", ""},
+	} {
+		if got := e.do(anonymous, route.method, route.path, route.body); got.code != http.StatusUnauthorized {
+			t.Errorf("anonymous %s %s = %d, want 401", route.method, route.path, got.code)
+		}
+	}
+	sub, err := e.mgr.SubscriberIn(context.Background(), webhook.Scope{Owner: "alice", Tenant: "t1"}, id)
+	if err != nil || !sub.Active || sub.URL != "https://example.com/h" {
+		t.Fatalf("anonymous calls left the webhook as %+v, %v", sub, err)
+	}
+	if ds, _ := e.store.ListDeliveries(context.Background(), id, 0); len(ds) != 1 || ds[0].Status != webhook.StatusDead {
+		t.Errorf("anonymous calls changed the deliveries: %+v", ds)
+	}
+}
+
+func TestDeliveriesLimitAndPatchedURLAndCatalogCopy(t *testing.T) {
+	e := newEnv(t, nil)
+	id := e.create(alice, "/webhooks", hookPaidJSON)["id"].(string)
+	for _, limit := range []string{"0", "101", "ten", "-1"} {
+		if got := e.do(alice, http.MethodGet, "/webhooks/"+id+"/deliveries?limit="+limit, ""); got.code != http.StatusBadRequest {
+			t.Errorf("limit=%s = %d, want 400", limit, got.code)
+		}
+	}
+	moved := e.do(alice, http.MethodPatch, "/webhooks/"+id, `{"url":"https://example.com/moved"}`)
+	if moved.code != http.StatusOK || moved.data()["url"] != "https://example.com/moved" || len(moved.data()["events"].([]any)) != 1 {
+		t.Fatalf("patch of the URL alone = %d %s", moved.code, moved.raw)
+	}
+	if _, err := New(Config{Events: catalog}); err == nil || !strings.Contains(err.Error(), "Config.Manager is required") {
+		t.Errorf("New with no manager = %v", err)
+	}
+	api, err := New(Config{Manager: e.mgr, Events: catalog})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.Events()[0].Name = "changed"
+	if got := api.Events(); len(got) != len(catalog) || got[0].Name != "order.created" {
+		t.Errorf("Events after a caller edited its copy = %+v", got)
+	}
+}

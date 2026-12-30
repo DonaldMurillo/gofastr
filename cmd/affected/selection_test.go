@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"io"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/internal/coverageroot"
+	"github.com/DonaldMurillo/gofastr/internal/outputtest"
 	"github.com/DonaldMurillo/gofastr/internal/treetest"
 
 	"github.com/DonaldMurillo/gofastr/internal/testscope"
@@ -254,4 +256,56 @@ func TestFilesDifferFromCountsCgoFiles(t *testing.T) {
 	t.Setenv("GOARCH", "amd64")
 	t.Setenv("CGO_ENABLED", "0")
 	want(t, run(t, options{root: root, all: true, differFrom: []string{"CGO_ENABLED=1"}}), "k")
+}
+
+func mainInProcess(t *testing.T, stdin string, args ...string) (stdout, stderr string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "stdin")
+	if err := os.WriteFile(path, []byte(stdin), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	in, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldIn, oldArgs, oldFlags := os.Stdin, os.Args, flag.CommandLine
+	defer func() {
+		os.Stdin, os.Args, flag.CommandLine = oldIn, oldArgs, oldFlags
+		in.Close()
+	}()
+	os.Stdin, os.Args = in, append([]string{"affected"}, args...)
+	flag.CommandLine = flag.NewFlagSet("affected", flag.ExitOnError)
+	stderr = outputtest.Stderr(t, func() { stdout = outputtest.Stdout(t, main) })
+	return stdout, stderr
+}
+
+func TestMainSpellsTheSelectionOrRunsTheCommand(t *testing.T) {
+	t.Chdir(newRepo(t))
+	t.Setenv(coverageroot.AxeDirEnv, "/elsewhere")
+	const m = "example.com/m/"
+	for _, tc := range []struct {
+		name, stdin  string
+		args         []string
+		stdout, note string
+	}{
+		{"files flag", "", []string{"-files", "a/a.go,f/f.go"}, m + "a\n" + m + "b\n" + m + "e\n" + m + "f\n", ""},
+		{"files on stdin", "  c/c.go \n\n  \n", []string{"-files", "-"}, m + "c\n" + m + "d\n", ""},
+		{"dir format without an excluded path", "", []string{"-files", "c/c.go", "-format", "dir", "-exclude", "/d$"}, "./c\n", ""},
+		{"match", "", []string{"-files", "c/c.go", "-match", "/d$"}, m + "d\n", ""},
+		{"all-if-changed widens", "", []string{"-files", "scripts/run.sh", "-all-if-changed", "scripts/", "-match", "/[af]$"}, m + "a\n" + m + "f\n", ""},
+		{"coverage dir", "", []string{"-coverage-dir"}, "/elsewhere\n", ""},
+		{"no package differs from its own environment", "", []string{"-all", "-files-differ-from", "GOOS=" + runtime.GOOS}, "", ""},
+		{"wrapped command", "", []string{"-files", "f/f.go", "go", "list", "-f", "{{.Name}}"}, "f\n", "affected: 1 package(s)\n"},
+		{"wrapped command with nothing selected", "", []string{"-base", "HEAD", "go", "list"}, "", "affected: no packages affected, skipping: go list\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, stderr := mainInProcess(t, tc.stdin, tc.args...)
+			if stdout != tc.stdout || !strings.Contains(stderr, tc.note) {
+				t.Errorf("stdout %q, stderr %q; want stdout %q and stderr containing %q", stdout, stderr, tc.stdout, tc.note)
+			}
+		})
+	}
+	if runtime.GOOS != "windows" && defaultMaxLine() != 0 {
+		t.Errorf("defaultMaxLine = %d off Windows, want no limit", defaultMaxLine())
+	}
 }

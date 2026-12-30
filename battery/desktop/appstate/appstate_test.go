@@ -176,6 +176,17 @@ func TestBadKeyRefused(t *testing.T) {
 	}
 }
 
+func TestValueJSONCannotHoldIsRefused(t *testing.T) {
+	s := Open(filepath.Join(t.TempDir(), "state.json"), nil)
+	err := s.Set("page.reply", make(chan int))
+	if err == nil || !strings.Contains(err.Error(), `appstate: encode "page.reply": `) || errors.Is(err, ErrKey) || errors.Is(err, ErrTooLarge) {
+		t.Fatalf("Set of a channel = %v, want an encode error naming the key", err)
+	}
+	if found, _ := s.Get("page.reply", new(any)); found || len(s.Keys("")) != 0 {
+		t.Fatalf("a value that did not encode was stored: keys %v", s.Keys(""))
+	}
+}
+
 func TestOversizeValueRefused(t *testing.T) {
 	s := Open(filepath.Join(t.TempDir(), "state.json"), nil)
 	// The quotes JSON adds push a MaxValueBytes string over the cap.

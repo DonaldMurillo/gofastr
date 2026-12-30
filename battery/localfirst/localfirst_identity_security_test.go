@@ -2025,3 +2025,46 @@ func TestAnOpenStreamDoesNotHoldUpASignOut(t *testing.T) {
 	reopen := try(d.gate.shut(short, time.Minute, time.Minute))(t)
 	reopen()
 }
+
+func TestKeepWriterDropsWhatWouldEmptyTheBrowserCopy(t *testing.T) {
+	for name, tc := range map[string]struct {
+		sent       []string
+		write      func(*keepWriter)
+		want, body string
+	}{
+		"storage beside cookies, on Write": {[]string{`"storage", "cookies"`}, func(w *keepWriter) { _, _ = w.Write([]byte("ok")) }, `"cookies"`, "ok"},
+		"everything, on ReadFrom":          {[]string{`"*"`}, func(w *keepWriter) { _, _ = w.ReadFrom(strings.NewReader("copied")) }, "", "copied"},
+		"two header lines, on WriteHeader": {[]string{`"cache"`, `"executionContexts"`}, func(w *keepWriter) { w.WriteHeader(http.StatusAccepted) }, `"cache"`, ""},
+	} {
+		rec := httptest.NewRecorder()
+		for _, v := range tc.sent {
+			rec.Header().Add("Clear-Site-Data", v)
+		}
+		w := &keepWriter{ResponseWriter: rec}
+		tc.write(w)
+		if got := rec.Header().Get("Clear-Site-Data"); got != tc.want || rec.Body.String() != tc.body || w.Unwrap() != http.ResponseWriter(rec) {
+			t.Errorf("%s: Clear-Site-Data %q with body %q, want %q with %q", name, got, rec.Body.String(), tc.want, tc.body)
+		}
+	}
+}
+
+func TestRefusalsAndTheUnreadWriterSayWhatTheyAre(t *testing.T) {
+	for want, err := range map[string]error{
+		"localfirst: unknown field colour":                                                                   unknownField("colour"),
+		"localfirst: 3 changes are only in this browser":                                                     &unsentError{count: 3},
+		"localfirst: you can read more than 500 rows of {{entity}}, which is more than a browser copy holds": &tooMuch{reasonTooManyRows, 500},
+	} {
+		if err.Error() != want {
+			t.Errorf("Error() = %q, want %q", err.Error(), want)
+		}
+	}
+	u := unread{http.Header{}}
+	u.WriteHeader(http.StatusInternalServerError)
+	u.Header().Set("X-Seen", "yes")
+	if n, err := u.Write([]byte("abc")); n != 3 || err != nil || u.header.Get("X-Seen") != "yes" {
+		t.Errorf("unread.Write = %d, %v with header %v", n, err, u.header)
+	}
+	if New(Config{Entities: []string{"tasks"}, SignInPath: "/in", ChangesPath: "/changes", SignOutPath: "/out"}).InBrowser() {
+		t.Error("a test process reported itself as the copy in a browser")
+	}
+}

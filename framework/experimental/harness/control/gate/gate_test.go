@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -97,5 +98,69 @@ func TestStreamEventsWithoutASeatOpensNothing(t *testing.T) {
 	StreamEvents(context.Background(), rec, rec, nil, ch, nil)
 	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" || rec.Header().Get("Content-Type") == "text/event-stream" {
 		t.Fatalf("seatless stream answered %d Content-Type %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+}
+
+func TestStreamEventsWritesEnvelopesUntilTheCheckFailsOrAStopCloses(t *testing.T) {
+	table := control.NewSeatTable()
+	rec := httptest.NewRecorder()
+	seat, release, ok := Seat(rec, table, "p")
+	if !ok {
+		t.Fatal("first seat refused")
+	}
+	ch := make(chan control.EventEnvelope, 3)
+	ch <- control.EventEnvelope{ID: 7, Kind: "TextDelta", Payload: []byte(`{"text":"one"}`)}
+	ch <- control.EventEnvelope{Kind: "Notice", Payload: []byte(`{"text":"two"}`)}
+	ch <- control.EventEnvelope{ID: 9, Kind: "TextDelta", Payload: []byte(`{"text":"three"}`)}
+	checks := 0
+	StreamEvents(t.Context(), rec, rec, seat, ch, func() bool { checks++; return checks < 3 })
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "text/event-stream" || rec.Header().Get("Cache-Control") != NoStore || !rec.Flushed {
+		t.Errorf("stream opened with %d %v flushed=%v", rec.Code, rec.Header(), rec.Flushed)
+	}
+	if strings.Count(body, "id: 7\n") != 1 || !strings.Contains(body, "event: TextDelta\n") || !strings.Contains(body, `"payload":{"text":"one"}`) ||
+		!strings.Contains(body, "event: Notice\n") || strings.Contains(body, "three") || strings.Contains(body, "id: 9") {
+		t.Errorf("stream body = %q, want events one and two and nothing after the failed check", body)
+	}
+
+	stopped, stop := httptest.NewRecorder(), make(chan struct{})
+	close(stop)
+	StreamEvents(t.Context(), stopped, stopped, seat, make(chan control.EventEnvelope), nil, stop)
+	if stopped.Code != http.StatusOK || strings.Contains(stopped.Body.String(), "event:") {
+		t.Errorf("stopped stream = %d %q, want an opened stream with no events", stopped.Code, stopped.Body)
+	}
+	release()
+	if _, again, ok := Seat(httptest.NewRecorder(), table, "p"); !ok {
+		t.Error("a released seat was not free to take again")
+	} else {
+		again()
+	}
+}
+
+func TestSeatAndVerifyRefusals(t *testing.T) {
+	table := control.NewSeatTable()
+	for range control.DefaultStreamSeats {
+		if _, _, ok := Seat(httptest.NewRecorder(), table, "p"); !ok {
+			t.Fatal("seat under the cap refused")
+		}
+	}
+	rec := httptest.NewRecorder()
+	seat, release, ok := Seat(rec, table, "p")
+	release()
+	if ok || seat != nil || rec.Header().Get("Retry-After") != "1" {
+		t.Errorf("seat past the cap = %v, %v with Retry-After %q", seat, ok, rec.Header().Get("Retry-After"))
+	}
+	if _, free, ok := Seat(httptest.NewRecorder(), nil, "gate-test-"+t.Name()); !ok {
+		t.Error("the default table refused a fresh principal")
+	} else {
+		free()
+	}
+	req := httptest.NewRequest(http.MethodGet, "/v1/sessions", nil)
+	if _, err := Verify(req, nil, nil); !errors.Is(err, ErrNoToken) {
+		t.Errorf("Verify with no token = %v, want ErrNoToken", err)
+	}
+	req.Header.Set("X-Harness-Token", "tok")
+	if _, err := Verify(req, nil, nil); !errors.Is(err, ErrNoEncoder) {
+		t.Errorf("Verify with no encoder = %v, want ErrNoEncoder", err)
 	}
 }

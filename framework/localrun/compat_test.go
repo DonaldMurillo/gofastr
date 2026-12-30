@@ -553,3 +553,47 @@ func TestForcedSpellings(t *testing.T) {
 		}
 	}
 }
+
+func TestForcedAndMCPURLFollowTheEnvironmentAndRecord(t *testing.T) {
+	for _, tc := range []struct{ url, path, want string }{
+		{"http://127.0.0.1:8080", "/mcp", "http://127.0.0.1:8080/mcp"},
+		{"http://127.0.0.1:8080/", "/mcp", "http://127.0.0.1:8080/mcp"},
+		{"http://127.0.0.1:8080", "", ""},
+	} {
+		if got := (Record{URL: tc.url, MCPPath: tc.path}).MCPURL(); got != tc.want {
+			t.Errorf("MCPURL of %q + %q = %q, want %q", tc.url, tc.path, got, tc.want)
+		}
+	}
+	for value, want := range map[string]bool{"on": true, " YES ": true, "1": true, "True": true, "off": false, "": false, "maybe": false} {
+		t.Setenv(EnvRuns, value)
+		if Forced() != want {
+			t.Errorf("Forced with %s=%q = %v, want %v", EnvRuns, value, !want, want)
+		}
+	}
+}
+
+func TestDirAndRegisterNameTheDirectoryOrRecordTheyCannotUse(t *testing.T) {
+	t.Setenv(EnvRuns, "")
+	t.Setenv(EnvDir, "")
+	home := t.TempDir()
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "AppData", "home"} {
+		t.Setenv(key, home)
+	}
+	if dir, err := Dir(); err != nil || !strings.HasPrefix(dir, home) || !strings.HasSuffix(dir, filepath.Join("gofastr", "runs")) {
+		t.Errorf("Dir with no override = %q, %v, want gofastr/runs under the config dir in %s", dir, err, home)
+	}
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "AppData", "home"} {
+		t.Setenv(key, "")
+	}
+	if dir, err := Dir(); err == nil || !strings.HasPrefix(err.Error(), "localrun: ") {
+		t.Errorf("Dir with no config dir = %q, %v, want a localrun error", dir, err)
+	}
+	if _, err := Register(Record{URL: "http://127.0.0.1:1"}); err == nil || !strings.HasPrefix(err.Error(), "localrun: ") {
+		t.Errorf("Register with no directory to write in: %v, want Dir's error", err)
+	}
+	t.Setenv(EnvDir, t.TempDir())
+	_, err := Register(Record{URL: "http://127.0.0.1:1", Name: strings.Repeat("n", maxRecordBytes)})
+	if want := fmt.Sprintf("over the %d List reads", maxRecordBytes); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Register of an oversized record: %v, want %q", err, want)
+	}
+}

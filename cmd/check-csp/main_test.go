@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/outputtest"
 )
 
 func buildCSPCommand(t *testing.T) string {
@@ -67,5 +69,23 @@ func TestCLIExitsTwoWhenTheWalkFails(t *testing.T) {
 	output, _ := command.CombinedOutput()
 	if code := command.ProcessState.ExitCode(); code != 2 {
 		t.Fatalf("exit %d, want 2\n%s", code, output)
+	}
+}
+
+func TestMainPrintsTheTickForACleanTree(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "page.go"), []byte("package app\nvar markup = `<p class=\"x\">hi</p>`\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := os.Args
+	t.Cleanup(func() { os.Args = args })
+	os.Args = []string{"check-csp", root}
+	if out := outputtest.Stdout(t, main); out != "  ✓ no inline <script> blocks or style=\"…\" attributes\n" {
+		t.Fatalf("explicit root: stdout = %q", out)
+	}
+	t.Chdir(root)
+	os.Args = []string{"check-csp"}
+	if out := outputtest.Stdout(t, main); !strings.HasPrefix(out, "  ✓ no inline") {
+		t.Fatalf("default root: stdout = %q", out)
 	}
 }

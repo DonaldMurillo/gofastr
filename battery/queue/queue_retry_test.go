@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -2542,4 +2543,38 @@ func TestSQLiteQueueKeepsReleasedIndexNames(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("index names = %q, want the ones earlier releases created, %q", got, want)
 	}
+}
+
+func TestQueueOptionsAndErrorsAnswerTheirEdges(t *testing.T) {
+	wantTrue(t, Permanent(nil) == ErrPermanent, "Permanent(nil) is not ErrPermanent itself")
+	wantEq(t, (&RetryAfterError{Delay: 90 * time.Second}).Error(), "queue: retry after 1m30s")
+	wantEq(t, scrubErr(nil), "")
+	scrubbed := scrubErr(errors.New("lost\x1b[2Jline"))
+	wantTrue(t, !strings.Contains(scrubbed, "\x1b") && strings.HasPrefix(scrubbed, "lost") && strings.HasSuffix(scrubbed, "line"), "scrubErr = %q", scrubbed)
+	wantEq(t, mustVal(intReply(int64(3)))(t)+mustVal(intReply(4))(t), 7)
+	wantContains(t, err2(intReply("3")).Error(), "replied string, want an integer")
+	early, late := time.Unix(100, 0), time.Unix(200, 0)
+	wantTrue(t, earliestTime(early, late).Equal(early) && earliestTime(late, early).Equal(early), "earliestTime did not pick %v", early)
+	wantTrue(t, !isDuplicateColumnErr(nil) && isDuplicateColumnErr(errors.New("Duplicate column name: lane")), "isDuplicateColumnErr misread nil or a duplicate")
+
+	for name, option := range map[string]func(){
+		"memory lane with no workers": func() { WithLaneWorkers("high", 0) },
+		"memory lane with no name":    func() { WithLaneWorkers("", 1) },
+		"db lane with no workers":     func() { WithDBLaneWorkers("high", 0) },
+		"db lane with no name":        func() { WithDBLaneWorkers("", 1) },
+	} {
+		func() {
+			defer func() { wantTrue(t, recover() != nil, "%s did not panic", name) }()
+			option()
+		}()
+	}
+
+	mem := NewMemoryQueue(0, WithLogger(nil))
+	wantTrue(t, mem.logger == slog.Default(), "WithLogger(nil) left the memory queue without the default logger")
+	db := mustVal(NewDBQueue(sqltest.OpenMemory(t), WithWorkers(0), WithDBLogger(nil)))(t)
+	wantTrue(t, db.logger == slog.Default(), "WithDBLogger(nil) left the DB queue without the default logger")
+	quiet := NewSchedulerWithLogger(mem, nil)
+	plain := NewInMemoryScheduler(mem, db)
+	wantTrue(t, quiet.logger == slog.Default() && len(quiet.queues) == 1 && len(plain.queues) == 2, "schedulers hold %d and %d queues", len(quiet.queues), len(plain.queues))
+	must(t, errors.Join(quiet.Close(), plain.Close(), db.Close(), mem.Close()))
 }

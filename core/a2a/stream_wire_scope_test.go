@@ -1438,6 +1438,18 @@ func TestA2AServerRejectsForeignOrigin(t *testing.T) {
 	})
 }
 
+func TestA2AServerKeepsItsOwnCopyOfOriginsAllowedLater(t *testing.T) {
+	th, allowed := newHarness(t, nil), []string{"https://late.example"}
+	th.srv.SetAllowedOrigins(allowed)
+	allowed[0] = "https://evil.example"
+	if _, _, ran, has := postOriginHeaders(t, th, []string{"https://late.example"}, nil); !ran || !has {
+		t.Fatal("origin allowed by SetAllowedOrigins refused")
+	}
+	if _, _, ran, has := postOriginHeaders(t, th, []string{"https://evil.example"}, nil); ran || has {
+		t.Fatal("SECURITY: [origin] caller's later edit of the slice widened the allow-list")
+	}
+}
+
 func TestA2ARefusesCrossSiteFetchMetadata(t *testing.T) {
 	h := newHarness(t, nil)
 	u, _ := url.Parse(h.ts.URL)

@@ -2277,3 +2277,95 @@ func TestUnsubscribeKeepsOtherCallers(t *testing.T) {
 		t.Fatalf("got %q", method)
 	}
 }
+
+func TestListenFilterEncodesOnlyWhatItSubscribedTo(t *testing.T) {
+	all := &listenFilter{id: "sub-1", tools: true, prompts: true, resources: true, uris: map[string]bool{"r://a": true}}
+	none := &listenFilter{id: "sub-2"}
+	for _, tc := range []struct {
+		method  string
+		params  any
+		wantURI string
+		deliver bool
+	}{
+		{"notifications/tools/list_changed", nil, "", true},
+		{"notifications/prompts/list_changed", nil, "", true},
+		{"notifications/resources/list_changed", nil, "", true},
+		{"notifications/resources/updated", resourceUpdatedParams{URI: "r://a"}, "r://a", true},
+		{"notifications/resources/updated", resourceUpdatedParams{URI: "r://other"}, "", false},
+		{"notifications/resources/updated", "not params", "", false},
+		{"notifications/message", nil, "", false},
+	} {
+		n := sseNotification{method: tc.method, params: tc.params}
+		data, ok := all.encode(n)
+		if ok != tc.deliver || all.accepts(n) != tc.deliver {
+			t.Errorf("%s %v: encode ok=%t accepts=%t, want %t", tc.method, tc.params, ok, all.accepts(n), tc.deliver)
+		}
+		if skipped, ok := none.encode(n); ok || skipped != nil || none.accepts(n) {
+			t.Errorf("%s: a filter that subscribed to nothing delivered %s", tc.method, skipped)
+		}
+		if !tc.deliver {
+			continue
+		}
+		var got struct {
+			Method string
+			Params struct {
+				URI  string
+				Meta map[string]any `json:"_meta"`
+			}
+		}
+		if err := json.Unmarshal(data, &got); err != nil || got.Method != tc.method || got.Params.URI != tc.wantURI || got.Params.Meta[MetaSubscriptionID] != "sub-1" {
+			t.Errorf("%s encoded as %s (%v)", tc.method, data, err)
+		}
+	}
+}
+
+func TestSmallPublicHelpersReturnWhatTheyWereGiven(t *testing.T) {
+	if got := AudioContent([]byte{1, 2, 3}, "audio/wav"); got.Type != "audio" || got.Data != "AQID" || got.MimeType != "audio/wav" {
+		t.Errorf("AudioContent = %+v", got)
+	}
+	versions := HandshakeProtocolVersions()
+	versions[0] = "mutated"
+	if again := HandshakeProtocolVersions(); again[0] != LatestHandshakeVersion || !slices.Contains(SupportedProtocolVersions(), again[len(again)-1]) {
+		t.Errorf("HandshakeProtocolVersions = %v after a caller changed its copy", again)
+	}
+	denied := errors.New("sign in first")
+	if ShowRefusal(nil) != nil || !errors.Is(ShowRefusal(denied), denied) || !refusalShown(fmt.Errorf("gate: %w", ShowRefusal(denied))) || refusalShown(denied) {
+		t.Error("ShowRefusal must mark and wrap a non-nil error only")
+	}
+	meta := map[string]any{"trace": map[string]any{"id": "t1"}}
+	ctx := ContextWithRequestMeta(context.Background(), meta)
+	meta["trace"].(map[string]any)["id"] = "changed"
+	if got := RequestMeta(ctx); got["trace"].(map[string]any)["id"] != "t1" || RequestMeta(ContextWithRequestMeta(ctx, nil)) != nil {
+		t.Errorf("RequestMeta = %v, want the copy taken at ContextWithRequestMeta", got)
+	}
+	var tpl ResourceTemplate
+	WithResourceTemplateMeta(map[string]any{"ui": "card"})(&tpl)
+	srv := NewServer()
+	srv.SetServerInfo("demo", "1.2.3")
+	if name, version := srv.ServerInfo(); name != "demo" || version != "1.2.3" || tpl.Meta["ui"] != "card" {
+		t.Errorf("ServerInfo = %q %q, template meta = %v", name, version, tpl.Meta)
+	}
+}
+
+func TestValidateTypeAndMaxBytesLookup(t *testing.T) {
+	var tooBig *http.MaxBytesError
+	wrapped := fmt.Errorf("read: %w", &http.MaxBytesError{Limit: 9})
+	if !errorAsMaxBytes(wrapped, &tooBig) || tooBig.Limit != 9 || errorAsMaxBytes(errors.New("eof"), &tooBig) || errorAsMaxBytes(nil, &tooBig) {
+		t.Error("errorAsMaxBytes must find a wrapped *http.MaxBytesError and nothing else")
+	}
+	for _, tc := range []struct {
+		schemaType, value any
+		wantErr           string
+	}{
+		{[]string{"string", "null"}, nil, ""},
+		{[]any{"integer", 7, "string"}, "x", ""},
+		{[]any{"integer", 7, "boolean"}, "x", "args.n: expected type integer or boolean, got string"},
+		{"number", json.Number("3"), ""},
+		{"integer", json.Number("3.5"), "args.n: expected type integer, got number"},
+		{42, "anything", ""},
+	} {
+		if err := validateType(tc.schemaType, tc.value, "args.n"); (err == nil) != (tc.wantErr == "") || (err != nil && err.Error() != tc.wantErr) {
+			t.Errorf("validateType(%v, %v) = %v, want %q", tc.schemaType, tc.value, err, tc.wantErr)
+		}
+	}
+}

@@ -1145,6 +1145,29 @@ func TestCascadeChildUnusableIDIsNotFound(t *testing.T) {
 	}
 }
 
+func TestCascadeRefusesMisshapenRelationValues(t *testing.T) {
+	ch, conn := cascadeNotesHandler(t, CaseSnake, "")
+	for body, want := range map[string][2]string{
+		`{"title":"x","notes":{"body":"b"}}`:                             {"notes", "not_array"},
+		`{"title":"x","tagged":"abc"}`:                                   {"tagged", "not_array"},
+		`{"title":"x","tagged":[true]}`:                                  {"tagged.0", "not_object_or_id"},
+		`{"title":"x","tagged":[{"body":"b","status":"published"},[1]]}`: {"tagged.1", "not_object_or_id"},
+		`{"title":"x","note":[1]}`:                                       {"note", "not_object"},
+	} {
+		rec := doHTTP(t, ch.Create(), http.MethodPost, "/posts", body)
+		wantStatus(t, rec, http.StatusBadRequest)
+		reasons := decodeJSON[struct {
+			FieldReasons map[string][]string `json:"field_reasons"`
+		}](t, rec).FieldReasons
+		if len(reasons) != 1 || !slices.Equal(reasons[want[0]], []string{want[1]}) {
+			t.Errorf("%s: field reasons = %v, want %s: %s", body, reasons, want[0], want[1])
+		}
+	}
+	if n := rowCount(t, conn, "posts") + rowCount(t, conn, "notes") + rowCount(t, conn, "post_notes"); n != 0 {
+		t.Errorf("a refused cascade left %d rows behind", n)
+	}
+}
+
 func TestCascadeChildBlankIDIsCreated(t *testing.T) {
 	for engine, pg := range map[string]bool{"sqlite": false, "postgres": true} {
 		t.Run(engine, func(t *testing.T) {

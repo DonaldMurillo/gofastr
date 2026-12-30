@@ -171,8 +171,24 @@ func TestRecordingIsOffUntilEnabled(t *testing.T) {
 	RecordRoute("GET", "/x")
 	RecordPermission("users:read")
 	RecordEntityOp("users", "list")
+	RecordRole("admin")
+	RecordEvent("user.created")
+	RecordHook("users", "before_create")
 	if err := Flush(); err != nil {
 		t.Fatalf("Flush with recording off: %v", err)
+	}
+	dir := t.TempDir()
+	Enable(dir)
+	RecordRole("editor")
+	if err := Flush(); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.CoveredRole("editor") || m.CoveredRole("admin") || m.CoveredEvent("user.created") || m.CoveredHook("users", "before_create") || m.CoveredRoute("GET", "/x") {
+		t.Fatalf("manifest holds what was recorded before Enable: %+v", m)
 	}
 }
 
@@ -302,6 +318,24 @@ func TestReadRejectsFutureVersion(t *testing.T) {
 	}
 	if _, err := Read(dir); err == nil {
 		t.Fatal("a newer manifest was parsed as if this build understood it")
+	}
+}
+
+func TestReadFillsTheMapsAManifestLeavesOut(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, FileName)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"version": 1}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Routes == nil || m.Entities == nil || m.Hooks == nil {
+		t.Errorf("a manifest with only a version read back with a nil map: %+v", m)
 	}
 }
 
@@ -598,6 +632,18 @@ func TestDirForFindsTheWorkspace(t *testing.T) {
 	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", ws)
 	if _, err := ReadFor(app); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestVerificationFileOutsideAWorkspaceIsTheTestManifest(t *testing.T) {
+	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
+	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "")
+	lone := t.TempDir()
+	if got := VerificationFile(lone); got != filepath.Join(lone, FileName) {
+		t.Errorf("VerificationFile = %q, want the test manifest", got)
+	}
+	if _, err := ReadFor(lone); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("nothing recorded: err = %v, want fs.ErrNotExist", err)
 	}
 }
 

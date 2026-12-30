@@ -426,3 +426,74 @@ var (
 	_ Sender = (*SMTPSender)(nil)
 	_ Sender = (*LogSender)(nil)
 )
+
+func TestExecuteNamesTheBodyThatFailed(t *testing.T) {
+	data := map[string]any{"Items": []string{"one"}}
+	for want, tmpl := range map[string]Template{
+		"email: render subject: ":   {Subject: "Hi {{", TextBody: "ok"},
+		"email: render text body: ": {Subject: "Hi", TextBody: "{{index .Items 5}}"},
+		"email: render html body: ": {Subject: "Hi", TextBody: "ok", HTMLBody: "<p>{{.Items | nosuchfunc}}</p>"},
+	} {
+		if got, err := Execute(tmpl, data); err == nil || !strings.HasPrefix(err.Error(), want) || got.Subject != "" || got.TextBody != "" {
+			t.Errorf("Execute = %+v, %v; want %q", got, err, want)
+		}
+	}
+}
+
+func TestAttachmentBase64IsWrappedAt76Columns(t *testing.T) {
+	content := bytes.Repeat([]byte("gofastr!"), 20)
+	var log bytes.Buffer
+	mail := simpleMail()
+	mail.Attachments = []Attachment{{Filename: "blob.bin", Content: content}}
+	if err := NewLogSender(&log).Send(context.Background(), mail); err != nil || !strings.Contains(log.String(), "  - blob.bin (application/octet-stream, 160 bytes)\n") {
+		t.Fatalf("log of an untyped attachment: %v\n%s", err, log.String())
+	}
+	encoded := base64.StdEncoding.EncodeToString(content)
+	wrapped := insertLineBreaks(encoded, 76)
+	if !bytes.Contains(mustBuild(t, mail), []byte(wrapped+"\r\n")) || strings.ReplaceAll(wrapped, "\r\n", "") != encoded {
+		t.Fatalf("message does not carry the wrapped attachment:\n%s", wrapped)
+	}
+	for _, line := range strings.Split(wrapped, "\r\n") {
+		if len(line) > 76 || line == "" {
+			t.Fatalf("wrapped line of %d octets", len(line))
+		}
+	}
+	if got := insertLineBreaks("abcdef", 3); got != "abc\r\ndef" || insertLineBreaks("abc", 3) != "abc" {
+		t.Fatalf("insertLineBreaks = %q", got)
+	}
+}
+
+func TestAddressHelpersKeepGroupsAndRefuseControlBytes(t *testing.T) {
+	for in, want := range map[string]string{
+		"a@example.com":                               "a@example.com",
+		"Zoë <z@example.com>, b@example.com":          "=?utf-8?q?Zo=C3=AB?= <z@example.com>, <b@example.com>",
+		"Équipe: Zoë <z@example.com>, b@example.com;": "=?utf-8?b?w4lxdWlwZQ==?=: =?utf-8?q?Zo=C3=AB?= <z@example.com>, <b@example.com>;",
+		`"Équipe \"A\"": a@example.com;`:              `=?utf-8?b?w4lxdWlwZSAiQSI=?=: <a@example.com>;`,
+		"Zoë <not an address":                         "Zoë <not an address",
+		"Team: Zoë (a, b; c) <z@example.com>;":        "Team: =?utf-8?q?Zo=C3=AB?= <z@example.com>;",
+	} {
+		if got := encodeAddrHeader(in); got != want {
+			t.Errorf("encodeAddrHeader(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestEnvelopeAddressesRefuseControlBytes(t *testing.T) {
+	if (SMTPConfig{Host: "[::1]"}).hostname() != "::1" || (SMTPConfig{Host: "mail.example.com"}).hostname() != "mail.example.com" {
+		t.Error("hostname does not strip IPv6 brackets only")
+	}
+	for name, err := range map[string]error{
+		"sender":     func() error { _, err := scrubSingleMailbox("From", "a\x01@example.com"); return err }(),
+		"recipients": func() error { _, err := scrubEnvelopeAddrs("To", "a@example.com,\x7fb@example.com"); return err }(),
+	} {
+		if err == nil || !strings.Contains(err.Error(), "contains illegal control byte 0x") {
+			t.Errorf("%s with a control byte: %v", name, err)
+		}
+	}
+	for raw, want := range map[string]string{"not an address": "is not a valid address", "a@example.com": ""} {
+		specs, err := scrubEnvelopeAddrs("To", raw)
+		if (err == nil) != (want == "") || err != nil && !strings.Contains(err.Error(), want) || err == nil && (len(specs) != 1 || specs[0] != raw) {
+			t.Errorf("scrubEnvelopeAddrs(%q) = %v, %v", raw, specs, err)
+		}
+	}
+}
