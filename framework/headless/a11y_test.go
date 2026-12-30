@@ -2558,15 +2558,22 @@ func TestE2E_ComboboxAutoHighlightAndFetchOnFocus(t *testing.T) {
 	if hits.Load() == 0 {
 		t.Fatal("FetchOnFocus never requested the island")
 	}
-	// Typing a new query clears the stale highlight immediately while request is pending.
+	// Typing a new query clears the stale highlight immediately while request is pending,
+	// and an earlier RPC arriving during the debounce window cannot restore it.
 	holdNext.Store(true)
-	mustSendKeys(t, ctx, `#cmd`, "bil")
+	mustEval(t, ctx, `(() => {
+		const i = document.getElementById('cmd');
+		i.value = 'bil';
+		i.dispatchEvent(new Event('input', {bubbles: true}));
+		window.__gofastr.setSignal('cmd-res', '<li role="option" id="cmd-stale" data-value="Earlier">Earlier</li>');
+	})()`)
+	mustPoll(t, ctx, `!!document.getElementById('cmd-stale')`, "stale signal never painted")
 	if got := evalString(t, ctx, `document.getElementById('cmd').getAttribute('aria-activedescendant')`); got != "" {
-		t.Fatalf("stale active descendant remained during query: %q", got)
+		t.Fatalf("stale active descendant restored during debounce: %q", got)
 	}
 	dispatchKey(t, ctx, `#cmd`, "Enter")
 	if got := evalString(t, ctx, `document.getElementById('cmd').value`); got != "bil" {
-		t.Fatalf("Enter picked stale option during query: %q", got)
+		t.Fatalf("Enter picked stale option during debounce: %q", got)
 	}
 	close(hold)
 	mustPoll(t, ctx, `document.getElementById('cmd').getAttribute('aria-activedescendant') === 'cmd-listbox-opt-1'`, "completed query did not re-highlight")
@@ -2590,6 +2597,7 @@ func TestE2E_TableRowClickDelegatesToPrimaryLink(t *testing.T) {
 	}
 	nested := Table(TableProps{
 		Caption: "Subitems",
+		Footer:  render.HTML(`<nav><a id="nested-page" href="/sub?p=2">2</a></nav>`),
 		Columns: []Column{{Key: "sub", Header: "Sub", RowHeader: true}, {Key: "note", Header: "Note"}},
 		Rows: []Row{{ID: "s1", Cells: map[string]render.HTML{
 			"sub":  render.HTML(`<a id="nested-link" href="/sub/1">Sub</a>`),
@@ -2599,19 +2607,29 @@ func TestE2E_TableRowClickDelegatesToPrimaryLink(t *testing.T) {
 	tbl := Table(TableProps{
 		Caption: "Projects", RowClick: true,
 		Columns: []Column{{Key: "sub", Header: "Sub"}, {Key: "name", Header: "Name", RowHeader: true}, {Key: "status", Header: "Status"}, {Key: "act", Header: "Actions"}},
-		Rows: []Row{{ID: "p1", Cells: map[string]render.HTML{
-			"sub":    nested,
-			"name":   render.HTML(`<a id="row-link" href="/projects/1">Harbor</a>`),
-			"status": render.HTML(`<span id="row-cell">Active</span>`),
-			"act":    render.HTML(`<button id="row-btn" type="button">Edit</button>`),
-		}}},
+		Rows: []Row{
+			{ID: "p1", Cells: map[string]render.HTML{
+				"sub":    nested,
+				"name":   render.HTML(`<a id="row-link" href="/projects/1">Harbor</a>`),
+				"status": render.HTML(`<span id="row-cell">Active</span>`),
+				"act":    render.HTML(`<button id="row-btn" type="button">Edit</button>`),
+			}},
+			{ID: "p2", Cells: map[string]render.HTML{
+				"sub":    Table(TableProps{Caption: "Inner only", Footer: render.HTML(`<nav><a id="inner-page" href="/inner?p=2">2</a></nav>`), Columns: []Column{{Key: "k", Header: "K"}}, Rows: []Row{{Cells: map[string]render.HTML{"k": render.Text("v")}}}}, nil),
+				"name":   render.Text("No link"),
+				"status": render.HTML(`<span id="p2-cell">Plain</span>`),
+				"act":    render.Text(""),
+			}},
+		},
 	}, nil)
 	ctx := openBehavior(t, string(tbl), BehaviorName, RowClickBehaviorName)
-	mustEval(t, ctx, `window.__clicks = []; for (const id of ['row-link', 'nested-link']) document.getElementById(id).addEventListener('click', e => { e.preventDefault(); window.__clicks.push(e.currentTarget.getAttribute('href')); });`)
+	mustEval(t, ctx, `window.__clicks = []; for (const id of ['row-link', 'nested-link', 'nested-page', 'inner-page']) document.getElementById(id).addEventListener('click', e => { e.preventDefault(); window.__clicks.push(e.currentTarget.getAttribute('href')); });`)
 	mustClick(t, ctx, `#row-btn`)
 	mustClick(t, ctx, `#nested-cell`)
+	mustClick(t, ctx, `#p2-cell`)
+	mustEval(t, ctx, `document.querySelector('#p1 caption').click()`)
 	if n := evalInt(t, ctx, `window.__clicks.length`); n != 0 {
-		t.Fatalf("button or nested-table cell click triggered link %d times", n)
+		t.Fatalf("button, nested cell, caption, or linkless outer row triggered link %d times", n)
 	}
 	mustEval(t, ctx, `document.getElementById('row-cell').dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, metaKey: true}))`)
 	if n := evalInt(t, ctx, `window.__clicks.length`); n != 0 {

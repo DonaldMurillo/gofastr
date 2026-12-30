@@ -16,7 +16,7 @@
     const isStop = G._isTabStop || (() => true);
     const rendered = G._rendered || (() => true);
     return Array.from(root.querySelectorAll(sel)).filter(el =>
-      isStop(el) || (el.isContentEditable && !el.parentElement?.isContentEditable && el.getAttribute('tabindex') !== '-1' && rendered(el))
+      isStop(el) || (el.isContentEditable && !el.parentElement?.isContentEditable && !(el.hasAttribute('tabindex') && parseInt(el.getAttribute('tabindex'), 10) < 0) && rendered(el))
     );
   }
 

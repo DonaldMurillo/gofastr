@@ -521,7 +521,7 @@
     // open disclosure that headless-disclosure will close on window keydown.
     const l = top().el, a = document.activeElement;
     if (modalOwnsKeys() || document.querySelector('[data-cui-dropdown-open],[data-hui-pane-mode="overlay"]')
-      || NS.loadedModules?.['headless-disclosure'] && (l.querySelector('[data-hui-disclosure][open][data-hui-disclosure-dismiss]') || l.contains(a) && a?.closest?.('[data-hui-disclosure][open]'))) return;
+      || NS.loadedModules?.['headless-disclosure'] && (l.querySelector('[data-hui-disclosure][open][data-hui-disclosure-dismiss]:not([inert],[inert] *)') || l.contains(a) && a?.closest?.('[data-hui-disclosure][open]'))) return;
     e.preventDefault();
     closeTopDirect();
   });

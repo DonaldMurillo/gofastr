@@ -1155,8 +1155,8 @@ func TestBehaviorModuleSizeBudgets(t *testing.T) {
 		{MultiSelectBehaviorName, "multiselect.js", 1024},
 		{CopyBehaviorName, "copy.js", 1024},
 		{DatePickerBehaviorName, "datepicker.js", 2944},
-		// AutoHighlight + FetchOnFocus + static disabled skip + stale-query clear (TestE2E_ComboboxAutoHighlightAndFetchOnFocus): 2817 measured + 2.
-		{ComboboxBehaviorName, "combobox.js", 2819},
+		// AutoHighlight + FetchOnFocus + static disabled skip + stale/debounce clear (TestE2E_ComboboxAutoHighlightAndFetchOnFocus): 2902 measured + 2.
+		{ComboboxBehaviorName, "combobox.js", 2904},
 	} {
 		got := behaviorGzipSize(t, tc.file)
 		t.Logf("%s (%s) gzip = %d bytes (budget %d)", tc.name, tc.file, got, tc.budget)
@@ -2147,6 +2147,9 @@ func TestE2E_ResizablePersistKeyRestoresAndResets(t *testing.T) {
 	mustEval(t, ctx, `document.getElementById('hid-narrow').style.display = 'block'; document.getElementById('hid-wide').style.display = 'block';`)
 	mustPoll(t, ctx, `document.querySelector('#rz-hn [data-hui-resizable-pane]').style.getPropertyValue('--hui-resizable-size') === '224px' && Math.round(document.querySelector('#rz-hn [data-hui-resizable-secondary]').getBoundingClientRect().width) >= 150`, "hidden narrow split did not clamp to measurable stage bounds")
 	mustPoll(t, ctx, `document.querySelector('#rz-hw [data-hui-resizable-pane]').style.getPropertyValue('--hui-resizable-size') === '600px'`, "hidden wide split clamped to Initial instead of restoring 600px")
+	// Shrinking an already-restored split container reclamps the non-preset width without losing the secondary minimum.
+	mustEval(t, ctx, `document.querySelector('#hid-wide .r-root').style.width = '388px';`)
+	mustPoll(t, ctx, `document.querySelector('#rz-hw [data-hui-resizable-pane]').style.getPropertyValue('--hui-resizable-size') === '218px' && Math.round(document.querySelector('#rz-hw [data-hui-resizable-secondary]').getBoundingClientRect().width) >= 150`, "shrinking restored split did not reclamp width")
 	mustEval(t, ctx, `document.querySelector('#rz-p [data-hui-resizable-handle]').dispatchEvent(new MouseEvent('dblclick', {bubbles: true}))`)
 	mustPoll(t, ctx, `localStorage.getItem('gofastr.resizable.split.nav') === null && document.querySelector('#rz-p [data-hui-resizable-pane]').style.getPropertyValue('--hui-resizable-size') === ''`, "dblclick reset did not clear persisted width")
 }

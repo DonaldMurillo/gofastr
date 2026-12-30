@@ -11,9 +11,9 @@
 
   const INTERACTIVE = 'a,button,input,select,textarea,summary,label,[role="button"],[role="link"],[contenteditable]:not([contenteditable="false"])';
 
-  function rowLink(row, sel) {
+  function rowLink(row, table, root, sel) {
     for (const a of row.querySelectorAll(sel)) {
-      if (a.closest('tr') === row) return a;
+      if (a.closest('tr') === row && a.closest('table') === table && a.closest('[data-hui-table]') === root) return a;
     }
     return null;
   }
@@ -28,8 +28,8 @@
     const table = tbody?.tagName === 'TBODY' && tbody.parentElement;
     const scroll = table?.tagName === 'TABLE' && table.parentElement;
     const root = scroll?.hasAttribute?.('data-hui-table-scroll') ? scroll.parentElement : null;
-    if (!root?.hasAttribute('data-hui-table-row-click') || t.closest(INTERACTIVE)) return;
-    const target = rowLink(row, 'th[scope="row"] a[href]') || rowLink(row, 'td a[href]');
+    if (!root?.hasAttribute('data-hui-table-row-click') || t.closest('table') !== table || t.closest('[data-hui-table]') !== root || t.closest(INTERACTIVE)) return;
+    const target = rowLink(row, table, root, 'th[scope="row"] a[href]') || rowLink(row, table, root, 'td a[href]');
     if (target) target.click();
   });
 })();

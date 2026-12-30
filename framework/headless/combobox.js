@@ -16,7 +16,7 @@
   NS.loadedModules[NAME] = true;
 
   const LIST = '[data-hui-combobox-listbox]';
-  const doc = document, INPUT = '[data-hui-combobox-input]', STATUS = '[data-hui-combobox-status]', EMPTY = '[data-hui-combobox-empty]', dismissed = new WeakSet(), openedAt = new WeakMap();
+  const doc = document, INPUT = '[data-hui-combobox-input]', STATUS = '[data-hui-combobox-status]', EMPTY = '[data-hui-combobox-empty]', dismissed = new WeakSet(), openedAt = new WeakMap(), wait = new WeakMap();
   const closest = (t, sel) => t?.closest?.(sel),
     eventInput = e => closest(e.target, INPUT),
     partOf = (lb, sel) => lb.closest('[data-hui-combobox]')?.querySelector(sel),
@@ -63,7 +63,7 @@
 
   const showing = lb => lb && (!lb.hidden || partOf(lb, EMPTY)?.hidden === false);
   function autoHi(input, lb) {
-    if (lb.hidden || !input.hasAttribute('data-hui-combobox-auto-highlight')) return;
+    if (lb.hidden || wait.has(input) || !input.hasAttribute('data-hui-combobox-auto-highlight')) return;
     const cur = input.getAttribute('aria-activedescendant'), opts = options(lb);
     if (cur && opts.some(o => o.id === cur)) return;
     if (opts[0]) highlight(lb, opts[0]);
@@ -285,7 +285,10 @@
     dismissed.delete(input);
     const loader = input.closest('[data-hui-combobox-loader]');
     if (loader) {
-      const lb = lbOf(input);
+      const lb = lbOf(input), ms = parseInt(loader.dataset.cuiRpcDebounceMs, 10) || 0;
+      clearTimeout(wait.get(input));
+      if (ms > 0) wait.set(input, setTimeout(() => wait.delete(input), ms));
+      else wait.delete(input);
       if (lb) clearActive(lb);
       input.setAttribute('aria-activedescendant', '');
       const status = partOf(loader, STATUS);

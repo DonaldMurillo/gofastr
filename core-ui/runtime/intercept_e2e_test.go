@@ -2186,7 +2186,7 @@ func TestInterceptTabTrapIncludesContentEditable(t *testing.T) {
 		chromedp.Poll[chromedp.Void](`!!window.__gofastr?._overlay`),
 		chromedp.Evaluate[chromedp.Void](`(() => {
 			const rec = document.getElementById('rec-a');
-			rec.insertAdjacentHTML('beforeend', '<input id="ce-before"><div id="ce-editor" contenteditable="true">body <span id="ce-nested" contenteditable="true">inner</span></div><div id="ce-readonly" contenteditable="false">locked</div><button id="ce-after" type="button">Done</button>');
+			rec.insertAdjacentHTML('beforeend', '<input id="ce-before"><div id="ce-editor" contenteditable="true">body <span id="ce-nested" contenteditable="true">inner</span></div><div id="ce-readonly" contenteditable="false">locked</div><div id="ce-neg" contenteditable="true" tabindex="-7">neg</div><div id="ce-pad" contenteditable="true" tabindex=" -1 ">pad</div><button id="ce-after" type="button">Done</button>');
 			document.getElementById('ce-before').focus();
 		})()`),
 	)
@@ -2195,8 +2195,8 @@ func TestInterceptTabTrapIncludesContentEditable(t *testing.T) {
 		const layer = document.getElementById('rec-a').closest('[data-cui-intercept-as]');
 		return window.__gofastr._overlay.tabbables(layer).map(el => el.id).filter(Boolean);
 	})()`, &ids))
-	if !idListHas(ids, "ce-editor") || idListHas(ids, "ce-nested") || idListHas(ids, "ce-readonly") {
-		t.Fatalf("overlay.tabbables = %v, want ce-editor included and ce-nested/ce-readonly excluded", ids)
+	if !idListHas(ids, "ce-editor") || idListHas(ids, "ce-nested") || idListHas(ids, "ce-readonly") || idListHas(ids, "ce-neg") || idListHas(ids, "ce-pad") {
+		t.Fatalf("overlay.tabbables = %v, want ce-editor included and nested/readonly/negative-tabindex excluded", ids)
 	}
 	var landed, afterEditor string
 	chromedptest.MustDo(t, ctx,
@@ -2221,6 +2221,7 @@ func TestInterceptEscapeClosesOpenDisclosureBeforeDrawer(t *testing.T) {
 		chromedp.Evaluate[chromedp.Void](`(() => {
 			const rec = document.getElementById('rec-a');
 			rec.insertAdjacentHTML('beforeend',
+				'<div inert><details id="d-inert" data-hui-disclosure="" data-hui-disclosure-dismiss="" open><summary>Inert</summary><div>Hidden</div></details></div>' +
 				'<details id="d-menu" data-hui-disclosure="" data-hui-disclosure-dismiss="" open><summary id="d-menu-s">Menu</summary><div><button id="d-menu-item" type="button">Copy</button></div></details>' +
 				'<details id="d-multi" data-hui-disclosure="" open><summary id="d-multi-s">Labels</summary><div><input id="d-multi-chk" type="checkbox"></div></details>');
 			window.__gofastr.loadedModules['headless-disclosure'] = true;
@@ -2230,7 +2231,7 @@ func TestInterceptEscapeClosesOpenDisclosureBeforeDrawer(t *testing.T) {
 				let deepest = null;
 				for (const d of open) if (d.contains(document.activeElement) && (!deepest || deepest.contains(d))) deepest = d;
 				if (deepest) { e.preventDefault(); deepest.removeAttribute('open'); deepest.querySelector('summary')?.focus(); return; }
-				for (const d of open) if (d.hasAttribute('data-hui-disclosure-dismiss')) d.removeAttribute('open');
+				for (const d of open) if (d.hasAttribute('data-hui-disclosure-dismiss') && !d.closest('[inert]')) d.removeAttribute('open');
 			});
 			document.getElementById('d-multi-chk').focus();
 		})()`),

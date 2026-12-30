@@ -218,6 +218,13 @@
           apply(px, presets.find(btn => Number(btn.dataset.huiResizablePreset) === px), false);
         } else if (selected) {
           apply(Number(selected.dataset.huiResizablePreset), selected, false);
+        } else if (stageReady()) {
+          const explicit = parseInt(pane.style.getPropertyValue('--hui-resizable-size'), 10);
+          if (explicit > 0) {
+            const { lower, upper } = bounds();
+            if (explicit < lower || explicit > upper) apply(explicit, null, false);
+            else sync();
+          } else sync();
         } else sync();
       });
       ro.observe(pane);
