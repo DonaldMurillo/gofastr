@@ -480,6 +480,15 @@ func TestExportAndErasePermissions(t *testing.T) {
 			t.Errorf("missing owner in %s: %v", file, err)
 		}
 	}
+	for _, table := range []string{"agent_allow", "agent_events", "users"} {
+		if _, err := g.p.DB.Exec("DELETE FROM " + table); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := app.ImportData(t.Context(), dir); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	g.check(t, read, true)
 	owner := g.dir.agent.Owner
 	if _, err := app.EraseUserData(t.Context(), owner); err != nil {
 		t.Fatal(err)
@@ -491,7 +500,7 @@ func TestExportAndErasePermissions(t *testing.T) {
 	if err := g.p.DB.QueryRow("SELECT COUNT(*) FROM agent_allow WHERE agent=''").Scan(&policyRows); err != nil {
 		t.Fatal(err)
 	}
-	if remaining != 0 || events != 3 || policyRows != len(g.p.Actions) {
+	if remaining != 0 || events != 4 || policyRows != len(g.p.Actions) {
 		t.Fatalf("retained identifiers %d, events %d, policy rows %d", remaining, events, policyRows)
 	}
 	g.check(t, read, false)

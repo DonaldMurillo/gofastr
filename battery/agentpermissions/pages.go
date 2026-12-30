@@ -218,26 +218,9 @@ func (p *Plugin) apply(ctx context.Context, user, id string, activity bool, c *C
 	if id == "" && !viewer.Admin {
 		return s, hidden
 	}
-	if c != nil {
-		if err = p.lockCompany(ctx, tx, viewer.Company); err != nil {
-			return s, err
-		}
-	}
-	s.View, err = p.formView(ctx, tx, viewer.Company, id)
+	s.View, err = p.review(ctx, tx, viewer.Company, user, id, c)
 	if err != nil {
 		return s, err
-	}
-	if id != "" && s.View.Owner != user {
-		return s, hidden
-	}
-	if c != nil {
-		if err = p.save(ctx, tx, s.View, user, *c); err != nil {
-			return s, err
-		}
-		s.View, err = p.formView(ctx, tx, viewer.Company, id)
-		if err != nil {
-			return s, err
-		}
 	}
 	if activity {
 		s.Events, err = history(ctx, tx, s.View)
@@ -246,6 +229,30 @@ func (p *Plugin) apply(ctx context.Context, user, id string, activity bool, c *C
 		}
 	}
 	return s, tx.Commit()
+}
+
+// review loads the permissions the user may see, with their choice saved when
+// they made one.
+func (p *Plugin) review(ctx context.Context, tx *sql.Tx, company, user, id string, c *Choice) (View, error) {
+	if c != nil {
+		if err := p.lockCompany(ctx, tx, company); err != nil {
+			return View{}, err
+		}
+	}
+	v, err := p.formView(ctx, tx, company, id)
+	if err != nil {
+		return v, err
+	}
+	if id != "" && v.Owner != user {
+		return v, hidden
+	}
+	if c == nil {
+		return v, nil
+	}
+	if err = p.save(ctx, tx, v, user, *c); err != nil {
+		return v, err
+	}
+	return p.formView(ctx, tx, company, id)
 }
 
 func (s screen) ScreenTitle(ctx context.Context) string {
