@@ -100,7 +100,10 @@
   function mirror(el) {
     if (!inside(el) || !el.willValidate || !el.matches('input,select,textarea')) return;
     // Only a control in a Field or a Choice, the markup that loaded this.
-    if (!inside(el.closest('[data-hui-field],[data-hui-choice]'))) return;
+    if (!inside(el.closest('[data-hui-field],[data-hui-choice]'))) {
+      if (NS.root) syncSummary(el.form, false);
+      return;
+    }
     const all = group(el);
     const bad = all.some((r) => r.matches(':user-invalid'));
     if (!bad && (!all.some((r) => r.matches(':user-valid')) || all.some(told))) {
@@ -119,7 +122,8 @@
   // sets their user validity in the same task, so the read waits a turn.
   boundary.addEventListener('invalid', (e) => {
     const el = e.target;
-    if (NS.root) syncSummary(el.form, true);
+    // A scripted checkValidity also fires invalid. Let the browser decide
+    // whether the control should show an error before updating the summary.
     setTimeout(() => mirror(el), 0);
   }, true);
   // Capture-phase submit on forms carrying a Live ValidationSummary:
