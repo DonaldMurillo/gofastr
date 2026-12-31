@@ -103,12 +103,12 @@ func pyMayBeTestCase(class string, bases map[string][]string, seen map[string]bo
 	})
 }
 
+// pyResolveBase looks in the class body that holds the class, then in the
+// module. Python does not search the class bodies further out.
 func pyResolveBase(class, base string, bases map[string][]string) string {
-	for dot := strings.LastIndexByte(class, '.'); dot >= 0; dot = strings.LastIndexByte(class[:dot], '.') {
-		name := class[:dot+1] + base
-		if _, ok := bases[name]; ok && name != class {
-			return name
-		}
+	name := class[:strings.LastIndexByte(class, '.')+1] + base
+	if _, ok := bases[name]; ok && name != class {
+		return name
 	}
 	return base
 }

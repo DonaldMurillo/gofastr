@@ -4863,6 +4863,8 @@ func TestCollectedTestNames(t *testing.T) {
 		{"class Local: pass\nclass TestOuter:\n    class Helper(Local):\n        def test_fake(self): pass", ""},
 		{"class Local(unittest.TestCase): pass\nclass TestOuter:\n    class Local: pass\n    class Helper(Local):\n        def test_fake(self): pass", ""},
 		{"class Local: pass\nclass TestOuter:\n    class Local(unittest.TestCase): pass\n    class Suite(Local):\n        def test_real(self): pass", "TestOuter::Suite::test_real"},
+		{"class Local: pass\nclass TestOuter:\n    class Local(unittest.TestCase): pass\n    class TestMid:\n        class Helper(Local):\n            def test_fake(self): pass", ""},
+		{"class Local(unittest.TestCase): pass\nclass TestOuter:\n    class Local: pass\n    class TestMid:\n        class Suite(Local):\n            def test_real(self): pass", "TestOuter::TestMid::Suite::test_real"},
 		{"class Local: pass\nclass Helper(Local): make()\nclass Child(Helper):\n    def test_fake(self): pass", ""},
 		{"class Local: pass\nclass Helper(Local[int, str]):\n    def test_fake(self): pass", ""},
 	} {
