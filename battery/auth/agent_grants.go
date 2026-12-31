@@ -99,6 +99,7 @@ func (p *AgentPlugin) cleanupGrants(ctx context.Context, now int64) error {
 	if err := p.revokeAborted(ctx, now); err != nil {
 		return err
 	}
+	//gofastr:allow(txmultiwrite) abort marker must commit before out-of-band token revocation and final purge
 	_, err := p.DB.ExecContext(ctx, "DELETE FROM auth_agent_grants WHERE expires_at <= $1 AND resource IN ('',$2) AND status NOT IN ('issuing','aborted')", now, p.Resource)
 	return err
 }

@@ -160,6 +160,24 @@ var countRuleGrounders = map[string]countRuleGroundSpec{
 		evFmt:    "%d visible <img> element(s) failed to load (naturalWidth === 0; first=%s)",
 		fixHint:  "Verify static asset routes, embed static files via //go:embed so the binary is CWD-independent, and confirm every image URL returns HTTP 200 with a valid image payload.",
 	},
+	RuleFocusRingClipped: {
+		count:    func(h HierarchyMeasurement) int { return h.FocusRingClipCount },
+		fallback: "control",
+		evFmt:    "%d focusable control(s) sit within <2px of an overflow-x:hidden/clip ancestor edge, shaving off focus rings (first=%s)",
+		fixHint:  "Add at least 2–4px horizontal padding inside overflow-x:hidden/clip containers or remove unnecessary overflow clipping around focusable controls.",
+	},
+	RuleViewportDVHOverlay: {
+		count:    func(h HierarchyMeasurement) int { return h.DVHOverlayCount },
+		fallback: "overlay",
+		evFmt:    "%d fixed/sticky full-viewport overlay(s) use 100dvh height, which bounces when mobile Safari toggles its address bar (first=%s)",
+		fixHint:  "Anchor full-viewport overlays/drawers with `inset: 0` or `height: 100svh` / `100%` instead of `100dvh`.",
+	},
+	RuleErrorRecoveryWedge: {
+		count:    func(h HierarchyMeasurement) int { return h.ErrorRecoveryWedgeCount },
+		fallback: "form",
+		evFmt:    "%d interactive form/RPC control(s) left the page wedged (disabled button or blocking overlay without error feedback) after a simulated HTTP 500 failure (first=%s)",
+		fixHint:  "Clear loading overlays and re-enable submit controls in a finally block and display an accessible error alert when an RPC or form request returns 5xx.",
+	},
 }
 
 var customGeometryGrounders = map[string]geometryGrounder{
@@ -371,6 +389,12 @@ func defaultSummaryForRule(ruleID string) string {
 		return "Sibling card grid images stagger vertically out of alignment"
 	case RuleBrokenMedia:
 		return "Visible image failed to load (broken image asset)"
+	case RuleFocusRingClipped:
+		return "Focusable control's focus ring is clipped by an overflow-x:hidden/clip ancestor"
+	case RuleViewportDVHOverlay:
+		return "Fixed or sticky full-viewport overlay uses 100dvh, causing mobile Safari height bounce"
+	case RuleErrorRecoveryWedge:
+		return "Simulated HTTP 500 failure left the UI wedged without recovering controls or showing error feedback"
 	default:
 		return strings.ReplaceAll(ruleID, "_", " ")
 	}

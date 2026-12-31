@@ -1316,3 +1316,93 @@ func TestLiveSmoothScrollAndLazyImages(t *testing.T) {
 		t.Errorf("an image that never finished loading is not listed as not checked: %+v", g.AllNotChecked())
 	}
 }
+
+func TestTier0FocusClipDVHAndErrorRecovery(t *testing.T) {
+	t.Parallel()
+	snap := &uiaudit.PageSnapshot{
+		Context:  uiaudit.PageContext{Path: "/settings"},
+		Viewport: uiaudit.ViewportSpec{Name: "mobile", Width: 390, Height: 844, Mobile: true},
+		Scheme:   "light",
+		Nodes: []uiaudit.LayoutNode{
+			{Selector: "#save-btn", Tag: "button", Kind: "button", Rect: uiaudit.DOMRect{X: 0, Y: 40, Width: 80, Height: 44}},
+			{Selector: "#drawer", Tag: "aside", Kind: "overlay", Rect: uiaudit.DOMRect{X: 0, Y: 0, Width: 300, Height: 844}},
+			{Selector: "#submit-form", Tag: "button", Kind: "button", Rect: uiaudit.DOMRect{X: 16, Y: 120, Width: 100, Height: 44}},
+		},
+		Hierarchy: uiaudit.HierarchyMeasurement{
+			FocusRingClipCount:      1,
+			FirstFocusRingClipIdx:   0,
+			DVHOverlayCount:         1,
+			FirstDVHOverlayIdx:      1,
+			ErrorRecoveryWedgeCount: 1,
+			FirstErrorWedgeIdx:      2,
+		},
+	}
+	_, mask := uiaudit.MaskLayoutSnapshot(snap)
+	findings := uiaudit.EvaluateTier0InvariantsWithConfig(snap, mask, uiaudit.AuditThresholds{})
+	got := map[string]bool{}
+	for _, f := range findings {
+		got[f.RuleID] = true
+	}
+	for _, want := range []string{
+		uiaudit.RuleFocusRingClipped,
+		uiaudit.RuleViewportDVHOverlay,
+		uiaudit.RuleErrorRecoveryWedge,
+	} {
+		if !got[want] {
+			t.Errorf("expected Tier-0 finding %s, got %+v", want, findings)
+		}
+		if !uiaudit.ValidRuleID(want) {
+			t.Errorf("ValidRuleID(%q) = false", want)
+		}
+	}
+}
+
+func TestLiveFocusClipDVHAndErrorRecovery(t *testing.T) {
+	if _, ok := browserpath.Find(); !ok {
+		t.Skip("no Chrome/Chromium binary installed")
+	}
+	const doc = `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><style>body{margin:0;font:16px sans-serif}%s</style></head><body>%s</body></html>`
+	bodies := map[string]string{
+		"/broken": fmt.Sprintf(doc,
+			`.clip{overflow-x:hidden;width:120px;padding:0}.drawer{position:fixed;inset:0;width:320px;height:100dvh;background:#eee}`,
+			`<main><div class="clip"><button id="b" style="width:120px;height:44px">Save</button></div><aside class="drawer">Drawer</aside><form data-cui-rpc="/api/save"><button id="go" type="submit" style="height:44px" onclick="event.preventDefault();this.disabled=true;fetch('/api/save',{method:'POST'})">Go</button></form></main>`),
+		"/clean": fmt.Sprintf(doc,
+			`.safe{overflow-x:hidden;width:140px;padding:0 8px}.drawer{position:fixed;inset:0;width:320px;height:100svh;background:#eee}`,
+			`<main><div class="safe"><button id="b" style="width:120px;height:44px">Save</button></div><aside class="drawer">Drawer</aside><form data-cui-rpc="/api/save"><button id="go" type="submit" style="height:44px" onclick="event.preventDefault();const btn=this;btn.disabled=true;fetch('/api/save',{method:'POST'}).finally(()=>{btn.disabled=false})">Go</button></form></main>`),
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if body, ok := bodies[r.URL.Path]; ok {
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, body)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	g, err := uiaudit.Run(context.Background(), uiaudit.RunConfig{
+		Introspection:  uiaudit.IntrospectionOptions{BaseURL: srv.URL, Pages: []string{"/broken", "/clean"}},
+		Viewports:      []uiaudit.ViewportSpec{{Name: "mobile", Width: 390, Height: 844, Mobile: true}},
+		ProbeMutations: true,
+		DisableTaste:   true,
+		DisableS1:      true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]bool{}
+	for _, f := range g.Findings {
+		found[f.Route+" "+f.RuleID] = true
+	}
+	for key, want := range map[string]bool{
+		"/broken " + uiaudit.RuleFocusRingClipped:   true,
+		"/broken " + uiaudit.RuleViewportDVHOverlay: true,
+		"/broken " + uiaudit.RuleErrorRecoveryWedge: true,
+		"/clean " + uiaudit.RuleFocusRingClipped:    false,
+		"/clean " + uiaudit.RuleViewportDVHOverlay:  false,
+		"/clean " + uiaudit.RuleErrorRecoveryWedge:  false,
+	} {
+		if found[key] != want {
+			t.Errorf("%s reported=%t, want %t (findings=%+v)", key, found[key], want, g.Findings)
+		}
+	}
+}

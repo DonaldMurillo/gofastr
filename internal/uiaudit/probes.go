@@ -173,6 +173,9 @@ func (s *ProbeSession) ProbePage(pctx PageContext, vp ViewportSpec, scheme strin
 	if err := s.probeFeedbackShifts(ctx, snap); err != nil {
 		return nil, nil, err
 	}
+	if s.opts.ProbeMutations {
+		_ = s.probeErrorRecovery(ctx, snap)
+	}
 	return snap, axeViols, nil
 }
 
@@ -390,6 +393,59 @@ func (s *ProbeSession) probeFeedbackShifts(ctx context.Context, snap *PageSnapsh
 	return nil
 }
 
+func (s *ProbeSession) probeErrorRecovery(ctx context.Context, snap *PageSnapshot) error {
+	hasTrigger, err := evalString(ctx, jsHasErrorRecoveryTrigger, false)
+	if err != nil || hasTrigger != "1" {
+		return err
+	}
+	if snap.FinalURL != "" {
+		if err := chromedp.Do(ctx, chromedp.Navigate(snap.FinalURL), axetest.WaitReady(), chromedp.Sleep(100*time.Millisecond)); err != nil {
+			return err
+		}
+	}
+	raw, err := evalString(ctx, jsProbeErrorRecovery, true)
+	if err != nil || raw == "" {
+		return err
+	}
+	var res struct {
+		Wedged   bool   `json:"wedged"`
+		Selector string `json:"selector"`
+	}
+	if err := json.Unmarshal([]byte(raw), &res); err != nil || !res.Wedged {
+		return err
+	}
+	snap.Hierarchy.ErrorRecoveryWedgeCount = 1
+	snap.Hierarchy.FirstErrorWedgeIdx = findNodeIndexBySelector(snap.Nodes, res.Selector)
+	return nil
+}
+
+const jsHasErrorRecoveryTrigger = `(() => document.querySelector('form[data-cui-rpc] button[type="submit"], form[data-cui-action] button[type="submit"], button[data-cui-rpc]') ? '1' : '0')()`
+
+const jsProbeErrorRecovery = `(async () => {
+  const trigger = document.querySelector('form[data-cui-rpc] button[type="submit"], form[data-cui-action] button[type="submit"], button[data-cui-rpc]');
+  if (!trigger || trigger.disabled) return JSON.stringify({ wedged: false });
+  const r = trigger.getBoundingClientRect();
+  if (r.width <= 0 || r.height <= 0) return JSON.stringify({ wedged: false });
+  const origFetch = window.fetch;
+  let intercepted = false;
+  window.fetch = async (...args) => {
+    intercepted = true;
+    return new Response('Internal Server Error', { status: 500, headers: { 'Content-Type': 'text/plain' } });
+  };
+  try {
+    trigger.click();
+    await new Promise(res => setTimeout(res, 350));
+  } finally {
+    window.fetch = origFetch;
+  }
+  if (!intercepted) return JSON.stringify({ wedged: false });
+  const hasAlert = Array.from(document.querySelectorAll('[role="alert"], .fui-alert, [data-cui-error], [data-cui-flash]'))
+    .some(el => { const er = el.getBoundingClientRect(); return er.height > 0 && (el.innerText || '').trim().length > 0; });
+  const bodyBlocked = document.body.style.pointerEvents === 'none' || document.body.hasAttribute('inert');
+  const stuckDisabled = trigger.disabled && !hasAlert;
+  return JSON.stringify({ wedged: bodyBlocked || stuckDisabled, selector: trigger.id ? ('#' + trigger.id) : trigger.tagName.toLowerCase() });
+})()`
+
 func isNavigationAbortError(err error) bool {
 	if err == nil {
 		return false
@@ -580,6 +636,18 @@ func evalTier0LayoutInvariants(snap *PageSnapshot, mask *NodeMask, thresholds Au
 	if h.TextClipCount > 0 {
 		add(RuleTextTruncationClip, mask.IndexToSlot[h.FirstTextClipIdx], SeverityLow,
 			fmt.Sprintf("%d heading, breadcrumb, or detail value(s) clipped horizontally", h.TextClipCount))
+	}
+	if h.FocusRingClipCount > 0 {
+		add(RuleFocusRingClipped, mask.IndexToSlot[h.FirstFocusRingClipIdx], SeverityMedium,
+			fmt.Sprintf("%d focusable control(s) have focus rings clipped by an overflow-x:hidden/clip ancestor", h.FocusRingClipCount))
+	}
+	if h.DVHOverlayCount > 0 {
+		add(RuleViewportDVHOverlay, mask.IndexToSlot[h.FirstDVHOverlayIdx], SeverityMedium,
+			fmt.Sprintf("%d fixed/sticky full-viewport overlay(s) use 100dvh height (mobile Safari bounce)", h.DVHOverlayCount))
+	}
+	if h.ErrorRecoveryWedgeCount > 0 {
+		add(RuleErrorRecoveryWedge, mask.IndexToSlot[h.FirstErrorWedgeIdx], SeverityHigh,
+			fmt.Sprintf("%d control(s) wedged UI state after simulated HTTP 500 error", h.ErrorRecoveryWedgeCount))
 	}
 }
 
@@ -1264,6 +1332,62 @@ var jsCollectLayoutSnapshot = `(() => {
     }
   }
 
+  let focusRingClipCount = 0;
+  let firstFocusRingClipIdx = -1;
+  for (const el of Array.from(document.querySelectorAll('a[href], button:not([disabled]), input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'))) {
+    if (el.closest('[aria-hidden="true"], details:not([open]) > :not(summary), table, [data-cui-scroll-strip]')) continue;
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    if (!isVisible(el, r, cs) || r.width < 12 || r.height < 12) continue;
+    let anc = el.parentElement;
+    while (anc && anc !== document.body && anc !== document.documentElement) {
+      const acs = getComputedStyle(anc);
+      if (acs.overflowX === 'hidden' || acs.overflowX === 'clip') {
+        const ar = anc.getBoundingClientRect();
+        if (ar.width > 0 && r.right > ar.left && r.left < ar.right) {
+          const leftGap = r.left - ar.left;
+          const rightGap = ar.right - r.right;
+          if ((leftGap >= -1 && leftGap < 2) || (rightGap >= -1 && rightGap < 2)) {
+            focusRingClipCount++;
+            if (firstFocusRingClipIdx === -1) firstFocusRingClipIdx = ensureNodeIdx(el, 'focus_clip');
+            break;
+          }
+        }
+      }
+      anc = anc.parentElement;
+    }
+  }
+
+  let dvhOverlayCount = 0;
+  let firstDVHOverlayIdx = -1;
+  const dvhSelectors = [];
+  for (const sheet of Array.from(document.styleSheets || [])) {
+    try {
+      for (const rule of Array.from(sheet.cssRules || [])) {
+        if (!rule.selectorText || !rule.style) continue;
+        const hval = (rule.style.height || '') + ' ' + (rule.style.minHeight || '') + ' ' + (rule.style.maxHeight || '');
+        if (/dvh\b/i.test(hval)) dvhSelectors.push(rule.selectorText);
+      }
+    } catch (_) {}
+  }
+  for (const el of Array.from(document.querySelectorAll('div, aside, nav, dialog, section, [role="dialog"], [popover]'))) {
+    const cs = getComputedStyle(el);
+    if (cs.position !== 'fixed' && cs.position !== 'sticky') continue;
+    const r = el.getBoundingClientRect();
+    if (!isVisible(el, r, cs) || r.height < vh * 0.85 || r.width < vw * 0.5) continue;
+    const inlineH = (el.style.height || '') + ' ' + (el.style.minHeight || '') + ' ' + (el.style.maxHeight || '');
+    let usesDVH = /dvh\b/i.test(inlineH);
+    if (!usesDVH) {
+      for (const sel of dvhSelectors) {
+        try { if (el.matches(sel)) { usesDVH = true; break; } } catch (_) {}
+      }
+    }
+    if (usesDVH) {
+      dvhOverlayCount++;
+      if (firstDVHOverlayIdx === -1) firstDVHOverlayIdx = ensureNodeIdx(el, 'overlay');
+    }
+  }
+
   return JSON.stringify({
     title: document.title || '',
     nodes,
@@ -1312,7 +1436,11 @@ var jsCollectLayoutSnapshot = `(() => {
       card_media_stagger_count: cardMediaStaggerCount,
       first_card_media_stagger_idx: firstCardMediaStaggerIdx,
       broken_media_count: brokenMediaCount,
-      first_broken_media_idx: firstBrokenMediaIdx
+      first_broken_media_idx: firstBrokenMediaIdx,
+      focus_ring_clip_count: focusRingClipCount,
+      first_focus_ring_clip_idx: firstFocusRingClipIdx,
+      dvh_overlay_count: dvhOverlayCount,
+      first_dvh_overlay_idx: firstDVHOverlayIdx
     }
   });
 })()`
