@@ -53,18 +53,42 @@ func ConflictMarkerLines(_ string, body []byte) []int {
 	return out
 }
 
+var conventionalAllCapsDocs = map[string]bool{
+	"RELEASE_NOTES":   true,
+	"RELEASE-NOTES":   true,
+	"UPGRADE_NOTES":   true,
+	"UPGRADE-NOTES":   true,
+	"MIGRATION_NOTES": true,
+	"MIGRATION-NOTES": true,
+	"SECURITY_AUDIT":  true,
+	"SECURITY-AUDIT":  true,
+}
+
+var processArtifactTokens = map[string]bool{
+	"AUDIT":    true,
+	"FINDINGS": true,
+	"NOTES":    true,
+	"JOURNAL":  true,
+	"HANDOFF":  true,
+	"LEDGER":   true,
+}
+
 // IsProcessArtifactMarkdown reports whether a filename is an all-caps process
-// ledger/journal/audit/handoff Markdown artifact.
+// ledger/journal/audit/handoff Markdown artifact while exempting conventional
+// shipped docs such as RELEASE_NOTES.md, UPGRADE_NOTES.md, and SECURITY_AUDIT.md.
 func IsProcessArtifactMarkdown(name string) bool {
 	if !strings.HasSuffix(name, ".md") {
 		return false
 	}
 	stem := strings.TrimSuffix(name, ".md")
-	if stem == "" || stem != strings.ToUpper(stem) {
+	if stem == "" || stem != strings.ToUpper(stem) || conventionalAllCapsDocs[stem] {
 		return false
 	}
-	for _, tok := range []string{"AUDIT", "FINDINGS", "NOTES", "JOURNAL", "HANDOFF", "LEDGER", "FRAMEWORK-FEEDBACK"} {
-		if strings.Contains(stem, tok) {
+	if strings.Contains(stem, "FRAMEWORK-FEEDBACK") || strings.Contains(stem, "FRAMEWORK_FEEDBACK") {
+		return true
+	}
+	for _, seg := range strings.FieldsFunc(stem, func(r rune) bool { return r == '_' || r == '-' }) {
+		if processArtifactTokens[seg] {
 			return true
 		}
 	}
