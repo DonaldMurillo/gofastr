@@ -230,6 +230,12 @@ invariants:
     applies:
       - framework/headless/feedback.js
       - framework/headless/disclosure.js
+  - id: anchored-popover-is-first-seen-in-place
+    rule: An anchored popover is not drawn until the popover module has placed it beside its trigger, however late the module loads, and is drawn where it is when the module cannot load; a click on the trigger it hangs from closes it.
+    enforced_by:
+      - test: core-ui/runtime.TestPopoverIsNotDrawnBeforeItIsPlaced
+      - test: core-ui/runtime.TestPopoverWithoutItsModuleIsStillDrawn
+      - test: core-ui/runtime.TestPopoverTriggerClosesWhatItOpened
   - id: anchored-popover-goes-with-its-trigger
     rule: A trigger inside an open auto popover (a phone sheet) holds the anchored popover inside that popover, so a click in it neither light-dismisses the sheet nor drops focus behind it, and the anchored popover closes when the sheet does and goes back to <body>, even when the sheet closed while the popover was still loading; a modal dialog nearer the trigger keeps the root the widget runtime mounted inside it, live; opened again from outside any auto popover, a root a closed one still holds goes back to <body>. The screen cache never saves a root the sheet holds, and after a navigation a trigger that is not an open popover's anchor loses its open marks, so a Back to the page brings back neither a copy of the popover nor a trigger drawn as open; a trigger the navigation kept on the page (shared chrome) keeps its open popover and its marks. After a client navigation, an anchored popover whose trigger left the page closes. While open, an anchored popover is hidden while its trigger is scrolled out of view or clipped by a box that scrolls, and shown again when the trigger comes back, unless it holds focus, which keeps it drawn until focus has settled outside it (a window switch keeps it; the root takes focus on a click on its text); hidden, it still closes on Escape or a click outside. A trigger removed from the page or no longer laid out closes it at once, without a scroll, also when it was already out of view. Closing or anchoring it to another trigger stops watching the old trigger, and closing clears the hidden state.
     enforced_by:
