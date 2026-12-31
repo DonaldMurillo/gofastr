@@ -47,6 +47,12 @@ few lines, and link the PR or the docs page for the rest.
   get the camera and microphone, other sites do not. Tab also stops on links. A
   download replaces an existing file only once it is complete. See
   [the desktop guide](framework/docs/content/desktop.md#links-downloads-uploads-and-the-camera-on-macos).
+- **A new app's MCP manifest and server card use `APP_BASE_URL`.** Behind a
+  proxy that ends TLS they named `http://<host>/mcp`, which often answers a
+  POST with a redirect; gofastr.dev had the same fault. In an existing app,
+  add `BaseURL: os.Getenv("APP_BASE_URL")` to `framework.AppConfig`, or list
+  the proxy in `AppConfig.TrustedProxies`. See
+  [Base URL and proxy trust](framework/docs/content/agent-ready.md).
 
 ## [0.108.0] - 2026-12-30
 
