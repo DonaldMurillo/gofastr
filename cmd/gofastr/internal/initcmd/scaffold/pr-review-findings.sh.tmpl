@@ -43,8 +43,8 @@ name="${REPO##*/}"
 head_sha=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
 
 echo "== line comments (pulls/$PR/comments) =="
-gh api --paginate "repos/$REPO/pulls/$PR/comments" --jq \
-  '.[] | "• [\(.user.login)] \(.path):\(.line // .original_line // "?")\n  \(.body | split("\n") | map(select(length > 0)) | first // "" | .[0:200])"'
+line_comments_json=$(gh api --paginate "repos/$REPO/pulls/$PR/comments" | jq -s 'add // []')
+jq -r '.[] | "• [\(.user.login)] \(.path):\(.line // .original_line // "?")\n  \(.body | split("\n") | map(select(length > 0)) | first // "" | .[0:200])"' <<<"$line_comments_json"
 
 echo
 echo "== review bodies (pulls/$PR/reviews) =="
@@ -104,13 +104,29 @@ body_mustfix=$(jq -r --arg sha "$head_sha" '
 body_mustfix_count=$(printf '%s\n' "$body_mustfix" | grep -c '^  ! ' || true)
 
 # Detect zero substantive review coverage when bots only posted quota/rate-limit/skip notices.
-substantive_reviews=$(jq -r '
+skip_re='usage limit|rate limit|review skipped|review limit reached|file limit|skipped review|not enough credits'
+substantive_pr_reviews=$(jq -r --arg skip "$skip_re" '
   map(select(
     .state == "APPROVED" or .state == "CHANGES_REQUESTED" or
-    ((.body // "") | length > 0 and (test("usage limit|rate limit|review skipped|file limit|skipped review|not enough credits"; "i") | not))
+    ((.body // "") | length > 0 and (test($skip; "i") | not))
   )) | length' <<<"$reviews_json")
-skipped_bot_notices=$(jq -r '
-  map(select((.body // "") | test("usage limit|rate limit|review skipped|file limit|skipped review|not enough credits"; "i"))) | length' <<<"$issue_comments_json")
+substantive_line_comments=$(jq -r '
+  map(select((.body // "") | length > 0)) | length' <<<"$line_comments_json")
+substantive_bot_summaries=$(jq -r --arg skip "$skip_re" '
+  map(select(
+    .user.type == "Bot" and (
+      ((.body // "") | startswith("<!-- gofastr-agent-review summary -->")) or
+      (((.body // "") | test("<!-- codex-pull-request-review-summary -->|<!-- This is an auto-generated comment: summarize by coderabbit")) and
+       ((.body // "") | test($skip; "i") | not))
+    )
+  )) | length' <<<"$issue_comments_json")
+substantive_reviews=$((substantive_pr_reviews + substantive_line_comments + substantive_bot_summaries))
+skipped_bot_notices=$(jq -r --arg skip "$skip_re" '
+  map(select(
+    .user.type == "Bot" and
+    (((.body // "") | startswith("<!-- gofastr-agent-review summary -->")) | not) and
+    ((.body // "") | test($skip; "i"))
+  )) | length' <<<"$issue_comments_json")
 
 if [ "$GATE" = "1" ]; then
   failed=0

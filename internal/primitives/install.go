@@ -199,8 +199,12 @@ func InstallHook(dir string) error {
 	if err := checkInstallPrereq(root); err != nil {
 		return err
 	}
-	if handled, err := installTrackedHooks(root, dir); handled || err != nil {
-		return err
+	// Prefer tracked .githooks/ when safe, but fall back to installing
+	// .git/hooks/pre-commit when an unrelated local hook (e.g. git-lfs pre-push)
+	// blocks switching core.hooksPath. Competing core.hooksPath and custom
+	// pre-commit hooks are still rejected by checkHooksDir and checkInstalledHook.
+	if handled, err := installTrackedHooks(root, dir); handled && err == nil {
+		return nil
 	}
 	if err := checkHooksDir(root, dir); err != nil {
 		return err

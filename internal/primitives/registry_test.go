@@ -1946,13 +1946,26 @@ func TestEnableTrackedHooksUpgradesOwnPreCommit(t *testing.T) {
 		t.Fatalf("core.hooksPath = %q, want .githooks", got)
 	}
 
-	// Legacy gofastr pre-commit + another custom hook still refuses to override core.hooksPath.
+	// Legacy gofastr pre-commit + another custom hook still refuses to override core.hooksPath,
+	// while InstallHook falls back to keeping/installing .git/hooks/pre-commit alongside it.
 	withOther := gitRepo(t)
 	write(t, withOther, "go.mod", goMod)
-	if err := InstallHook(withOther); err != nil {
-		t.Fatalf("legacy InstallHook: %v", err)
-	}
 	write(t, withOther, ".git/hooks/pre-push", "#!/bin/sh\nexit 0\n")
 	write(t, withOther, ".githooks/pre-commit", "#!/bin/sh\nexit 0\n")
 	assertTrackedHooksState(t, withOther, ".git/hooks/pre-push")
+	if err := InstallHook(withOther); err != nil {
+		t.Fatalf("InstallHook fallback with unrelated pre-push: %v", err)
+	}
+	if err := InstallHook(withOther); err != nil {
+		t.Fatalf("idempotent InstallHook fallback with unrelated pre-push: %v", err)
+	}
+	if out, cfgErr := exec.Command("git", "-C", withOther, "config", "--get", "core.hooksPath").Output(); cfgErr == nil {
+		t.Fatalf("InstallHook fallback unexpectedly set core.hooksPath=%q", strings.TrimSpace(string(out)))
+	}
+	if _, err := os.Stat(filepath.Join(withOther, ".git", "hooks", "pre-commit")); err != nil {
+		t.Fatalf("InstallHook fallback did not install .git/hooks/pre-commit: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(withOther, ".git", "hooks", "pre-push")); err != nil || !strings.Contains(string(data), "exit 0") {
+		t.Fatalf("InstallHook fallback altered .git/hooks/pre-push: data=%q err=%v", string(data), err)
+	}
 }
