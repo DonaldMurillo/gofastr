@@ -1052,12 +1052,68 @@ func TestJWTSessionKeyFetchStaysOnItsURL(t *testing.T) {
 // The fetch runs outside the request, where nothing else would catch a panic.
 func TestJWTSessionKeyFetchPanicIsAnOutage(t *testing.T) {
 	f, cfg := clerkIdP(t)
-	cfg.HTTPClient = &http.Client{Transport: jwksTransport(func(*http.Request) (*http.Response, error) { panic("broken transport") })}
-	s := jwtSessions(t, cfg)
-	for range 2 {
-		if code, _ := hostedVisit(s, "org:admin", withBearer(f.mintIDToken(t))); code != http.StatusServiceUnavailable {
-			t.Errorf("answered %d, want 503", code)
+	var out bytes.Buffer
+	var asked atomic.Int32
+	cfg.Logger = slog.New(slog.NewTextHandler(&out, nil))
+	cfg.HTTPClient = &http.Client{Transport: jwksTransport(func(*http.Request) (*http.Response, error) {
+		asked.Add(1)
+		panic("broken transport")
+	})}
+	s, advance := clockedSessions(t, cfg)
+	for want := range int32(2) {
+		_, err := s.Verify(ctxBg(), f.mintIDToken(t))
+		if err == nil || errors.Is(err, ErrSessionTokenRefused) || strings.Contains(err.Error(), "broken transport") {
+			t.Errorf("Verify returned %v", err)
 		}
+		if n := asked.Load(); n != want+1 {
+			t.Errorf("%d fetches, want %d", n, want+1)
+		}
+		advance(jwksColdRetryBackoff)
+	}
+	if n := strings.Count(out.String(), "broken transport"); n != 2 {
+		t.Errorf("two panics logged %d times in %s", n, out.String())
+	}
+}
+
+// Known keys hide an outage from the visitors, so the operator has to hear of it before they run out.
+func TestJWTSessionWarnsOfAFailedRefresh(t *testing.T) {
+	f, cfg := clerkIdP(t)
+	f.claims["exp"] = time.Now().Add(time.Hour).Unix()
+	var out bytes.Buffer
+	cfg.Logger = slog.New(slog.NewTextHandler(&out, nil))
+	s, advance := clockedSessions(t, cfg)
+	token := withBearer(f.mintIDToken(t))
+	_, _ = hostedVisit(s, "org:admin", token)
+	f.jwksFn = func(int) []map[string]any { return nil }
+	advance(defaultSessionJWKSTTL)
+	for range 3 {
+		if code, _ := hostedVisit(s, "org:admin", token); code != http.StatusNoContent {
+			t.Errorf("answered %d", code)
+		}
+	}
+	if err := s.keys.awaitInFlight(ctxBg()); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(out.String(), "level=WARN"); n != 1 || strings.Contains(out.String(), "user_1") {
+		t.Errorf("%d warnings for one failed refresh: %s", n, out.String())
+	}
+}
+
+// A key can reach the end of its stale time while its refresh is still under way: nobody can tell then.
+func TestJWTSessionKeyRunsOutDuringTheRefresh(t *testing.T) {
+	f, cfg := clerkIdP(t)
+	f.claims["exp"] = time.Now().Add(24 * time.Hour).Unix()
+	s, advance := clockedSessions(t, cfg)
+	token := withBearer(f.mintIDToken(t))
+	_, _ = hostedVisit(s, "org:admin", token)
+	entered, _ := slowKeys(t, f)
+	advance(defaultSessionJWKSTTL + jwksMaxStale - time.Minute)
+	answer := make(chan int, 1)
+	go func() { code, _ := hostedVisit(s, "org:admin", token); answer <- code }()
+	entered()
+	advance(2 * time.Minute)
+	if code := <-answer; code != http.StatusServiceUnavailable {
+		t.Errorf("answered %d, want 503", code)
 	}
 }
 

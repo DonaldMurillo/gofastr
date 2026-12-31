@@ -124,8 +124,9 @@ invariants:
       - test: battery/auth.TestJWTSessionKeyRotation
       - test: battery/auth.TestJWTSessionMapUser
   - id: hosted-refusal-logs-no-token
-    rule: JWTSessions logs why a token was refused, never the token or a claim's value; it warns when the keys cannot be read or the service signed the token for another app.
+    rule: JWTSessions logs why a token was refused, never the token or a claim's value; it warns when the keys cannot be read or the service signed the token for another app, and once for each failed fetch of the keys, also while known keys still work.
     enforced_by:
+      - test: battery/auth.TestJWTSessionWarnsOfAFailedRefresh
       - test: battery/auth.TestJWTSessionLogsWhyNotWhat
   - id: verify-tells-refused-from-unknown
     rule: JWTSessions.Verify answers ErrSessionTokenRefused for a token that proves nothing and another error when the keys cannot be read, so a caller can answer 401 or 503.

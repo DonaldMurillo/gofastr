@@ -376,9 +376,9 @@ for another app.
 **Key rotation** needs no restart. The keys are fetched again after
 `JWKSCacheTTL` (5 minutes), and when a token names an unknown key, at most
 every 10 seconds. A request with a known key waits for that at most a second.
-After a failed fetch the next one waits a minute. Meanwhile known keys work for
-up to one more hour. Without a usable key requests get 503, and a fetch is
-tried at most every 5 seconds.
+A failed fetch is logged as a warning, and the next one waits a minute.
+Meanwhile known keys work for up to one more hour. Without a usable key
+requests get 503, and a fetch is tried at most every 5 seconds.
 
 **Signing out.** The token is proof until it expires: one minute with Clerk,
 and as set in the dashboard with WorkOS. A session revoked at the service lasts

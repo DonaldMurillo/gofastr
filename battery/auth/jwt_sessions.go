@@ -78,7 +78,7 @@ type JWTSessionConfig struct {
 	JWKSCacheTTL time.Duration
 	// HTTPClient replaces the default 10-second client; redirects are never followed.
 	HTTPClient *http.Client
-	// Logger gets the reason a token was refused, never the token (default slog.Default).
+	// Logger gets the reason a token was refused, never the token, and each failed fetch of the keys (default slog.Default).
 	Logger *slog.Logger
 	// ReadClaims fills in email, organization and roles. By default it reads email, email_verified, org_id and roles.
 	ReadClaims func(claims map[string]any, user *ExternalUser)
@@ -111,10 +111,11 @@ func NewJWTSessions(cfg JWTSessionConfig) (*JWTSessions, error) {
 		cfg.ReadClaims = readStandardClaims
 	}
 	client := oidcNoRedirect(cmp.Or(cfg.HTTPClient, defaultOAuthHTTPClient))
+	log := cmp.Or(cfg.Logger, slog.Default()).With("provider", cfg.Provider)
 	return &JWTSessions{
 		cfg:  cfg,
-		log:  cmp.Or(cfg.Logger, slog.Default()),
-		keys: &jwksCache{httpClient: client, ttl: cmp.Or(cfg.JWKSCacheTTL, defaultSessionJWKSTTL)},
+		log:  log,
+		keys: &jwksCache{httpClient: client, ttl: cmp.Or(cfg.JWKSCacheTTL, defaultSessionJWKSTTL), log: log},
 	}, nil
 }
 
@@ -212,7 +213,7 @@ func (s *JWTSessions) tokens(r *http.Request) []string {
 func (s *JWTSessions) verify(ctx context.Context, raw string) (*ExternalUser, error) {
 	token, level, err := s.check(ctx, raw)
 	if err != nil {
-		s.log.Log(ctx, level, "auth: external session token refused", "provider", s.cfg.Provider, "reason", err)
+		s.log.Log(ctx, level, "auth: external session token refused", "reason", err)
 		return nil, err
 	}
 	user := &ExternalUser{

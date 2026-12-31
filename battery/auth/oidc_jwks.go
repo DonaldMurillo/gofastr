@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"strings"
@@ -63,11 +64,13 @@ func (s *jwksSet) lookup(kid string) (oidcKey, bool) {
 type jwksCache struct {
 	httpClient *http.Client
 	ttl        time.Duration
+	log        *slog.Logger // requestKey needs it
 
 	mu          sync.Mutex
 	set         *jwksSet
 	fetchedAt   time.Time
 	retryAt     time.Time
+	coldRetryAt time.Time // retryAt for requestKey while no key is usable
 	gen         uint64
 	lastErr     error
 	fetchSlot   chan struct{}
@@ -82,26 +85,6 @@ func (c *jwksCache) clock() time.Time {
 		return c.now()
 	}
 	return time.Now()
-}
-
-func (c *jwksCache) acquireSlot(ctx context.Context, slot chan struct{}, wait bool) (bool, error) {
-	select {
-	case slot <- struct{}{}:
-		return true, nil
-	default:
-	}
-	if !wait {
-		return false, nil
-	}
-	if c.waiting != nil {
-		c.waiting()
-	}
-	select {
-	case slot <- struct{}{}:
-		return true, nil
-	case <-ctx.Done():
-		return false, ctx.Err()
-	}
 }
 
 const maxForcedKids = 128
@@ -171,14 +154,15 @@ func (c *jwksCache) requestKey(ctx context.Context, jwksURI, kid string) (oidcKe
 	key, known, due := c.heldKey(kid)
 	if due {
 		c.loadForRequest(ctx, jwksURI, kid, known)
-		key, known, _ = c.heldKey(kid)
+		key, known, due = c.heldKey(kid)
 	}
 	if known {
 		return key, nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.set == nil || c.lastErr != nil || ctx.Err() != nil {
+	// Still due means the fetch has not ended.
+	if due || c.lastErr != nil || ctx.Err() != nil {
 		return oidcKey{}, errors.Join(errJWKSUnread, c.lastErr, ctx.Err())
 	}
 	return oidcKey{}, errUnknownJWKSKid
@@ -191,7 +175,7 @@ func (c *jwksCache) heldKey(kid string) (key oidcKey, known, due bool) {
 	now := c.clock()
 	age := now.Sub(c.fetchedAt)
 	if c.set == nil || age > c.ttl+jwksMaxStale {
-		return oidcKey{}, false, !now.Before(c.retryAt.Add(jwksColdRetryBackoff - jwksRetryBackoff))
+		return oidcKey{}, false, !now.Before(c.coldRetryAt)
 	}
 	gap := requestRefetchGap
 	if key, known = c.set.lookup(kid); known {
@@ -218,7 +202,9 @@ func (c *jwksCache) loadForRequest(ctx context.Context, jwksURI, kid string, kno
 		defer release()
 		defer cancel()
 		set, err := c.fetchRecovered(fetchCtx, jwksURI)
-		_ = c.record(fetchCtx, set, err)
+		if err := c.record(fetchCtx, set, err); err != nil {
+			c.log.WarnContext(fetchCtx, "auth: signing keys could not be fetched", "reason", err)
+		}
 	}()
 	waitCtx := ctx
 	if known {
@@ -236,7 +222,8 @@ func (c *jwksCache) loadForRequest(ctx context.Context, jwksURI, kid string, kno
 func (c *jwksCache) fetchRecovered(ctx context.Context, jwksURI string) (set *jwksSet, err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
-			set, err = nil, fmt.Errorf("oidc: jwks fetch panicked: %s", textsafe.Recovered(rec))
+			textsafe.LogRecovered(ctx, c.log, "auth: jwks fetch panicked", rec, nil)
+			set, err = nil, fmt.Errorf("oidc: jwks fetch panicked (%T)", rec)
 		}
 	}()
 	return c.fetch(ctx, jwksURI)
@@ -259,14 +246,24 @@ func (c *jwksCache) turn(ctx context.Context, wait bool) (release func(), err er
 	}
 	slot := c.fetchSlot
 	c.mu.Unlock()
-	held, err := c.acquireSlot(ctx, slot, wait)
-	if err != nil {
-		return nil, err
+	release = func() { <-slot }
+	select {
+	case slot <- struct{}{}:
+		return release, nil
+	default:
 	}
-	if !held {
+	if !wait {
 		return nil, errJWKSFetchBusy
 	}
-	return func() { <-slot }, nil
+	if c.waiting != nil {
+		c.waiting()
+	}
+	select {
+	case slot <- struct{}{}:
+		return release, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func (c *jwksCache) refresh(ctx context.Context, jwksURI string, wait, reuse bool) error {
@@ -286,15 +283,11 @@ func (c *jwksCache) refresh(ctx context.Context, jwksURI string, wait, reuse boo
 		return err
 	}
 	c.mu.Unlock()
-	return c.load(ctx, jwksURI)
-}
-
-// load fetches the set and records the outcome. The caller holds the turn.
-func (c *jwksCache) load(ctx context.Context, jwksURI string) error {
 	set, err := c.fetch(ctx, jwksURI)
 	return c.record(ctx, set, err)
 }
 
+// record keeps the outcome of a fetch. The caller holds the turn.
 func (c *jwksCache) record(ctx context.Context, set *jwksSet, err error) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -304,14 +297,15 @@ func (c *jwksCache) record(ctx context.Context, set *jwksSet, err error) error {
 		}
 		c.gen++
 		c.lastErr = err
-		c.retryAt = c.clock().Add(jwksRetryBackoff)
+		now := c.clock()
+		c.retryAt, c.coldRetryAt = now.Add(jwksRetryBackoff), now.Add(jwksColdRetryBackoff)
 		return err
 	}
 	c.gen++
 	c.lastErr = nil
 	c.set = set
 	c.fetchedAt = c.clock()
-	c.retryAt = time.Time{}
+	c.retryAt, c.coldRetryAt = time.Time{}, time.Time{}
 	return nil
 }
 
