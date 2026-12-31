@@ -1100,7 +1100,7 @@ func TestTestToProdRatioStaysUnderCeiling(t *testing.T) {
 }
 
 const (
-	nonWebsiteMarkdownCeiling = 81
+	nonWebsiteMarkdownCeiling = 71
 	docsDirMarkdownCeiling    = 8
 )
 
@@ -1117,7 +1117,7 @@ func TestNonWebsiteDocsStayUnderCeiling(t *testing.T) {
 
 func countNonWebsiteMarkdown(t *testing.T, root string) (total, docsCount int) {
 	t.Helper()
-	files, err := markdownFiles(os.DirFS(root), "evals", "framework/docs/content", "examples/site")
+	files, err := markdownFiles(os.DirFS(root), "evals", "framework/docs/content", "examples/site", "changelog")
 	if err != nil {
 		t.Fatal(err)
 	}
