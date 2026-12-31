@@ -380,9 +380,8 @@ func (v *verifyRun) applyQualityFlags() error {
 	if v.opts.noDupl {
 		v.cfg.Duplication.Tokens = 0
 	}
-	if v.opts.allowCommands {
-		v.cfg.AllowCommands = true
-	}
+	v.cfg.AllowCommands = v.cfg.AllowCommands || v.opts.allowCommands
+	v.cfg.CommandFlags = []string{"--allow-commands", "--config " + cli.ShellWord(v.cfg.Path)}
 	return nil
 }
 

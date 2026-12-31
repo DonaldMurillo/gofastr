@@ -116,6 +116,10 @@ type Config struct {
 	// AllowCommands permits executing external analyzer commands declared in
 	// a discovered config (set via --allow-commands or programmatically).
 	AllowCommands bool
+	// CommandFlags are the flags of the running command that permit external
+	// analyzer commands, as an operator would type them. A refusal names them
+	// beside AllowCommandsEnv; leave it empty when the command has none.
+	CommandFlags []string
 	// Exempt are path globs no analyzer looks at.
 	Exempt []string
 	// FailOn is the severity floor that makes a run fail. Default
@@ -787,8 +791,16 @@ func (c *Config) CheckExternalCommands() error {
 	if len(named) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%w: %s runs\n  %s\nPass --allow-commands, --config %s, or set %s=1 to allow commands from a discovered config",
-		ErrExternalCommandNotAllowed, c.Path, strings.Join(named, "\n  "), c.Path, AllowCommandsEnv)
+	return c.refuseCommands(named)
+}
+
+func (c *Config) refuseCommands(named []string) error {
+	remedy := "Set "
+	if len(c.CommandFlags) > 0 {
+		remedy = "Pass " + strings.Join(c.CommandFlags, ", ") + ", or set "
+	}
+	return fmt.Errorf("%w: %s runs %s. %s%s=1 to allow commands from a discovered config",
+		ErrExternalCommandNotAllowed, c.Path, strings.Join(named, "; "), remedy, AllowCommandsEnv)
 }
 
 // CheckRuleCommand reports whether an external command configured for ruleID
@@ -808,8 +820,7 @@ func (c *Config) CheckRuleCommand(ruleID string) error {
 	if len(cmd) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%w: %s runs\n  %s: %s\nPass --allow-commands, --config %s, or set %s=1 to allow commands from a discovered config",
-		ErrExternalCommandNotAllowed, c.Path, label, scrubCommand(cmd), c.Path, AllowCommandsEnv)
+	return c.refuseCommands([]string{label + ": " + scrubCommand(cmd)})
 }
 
 func scrubCommand(argv []string) string {

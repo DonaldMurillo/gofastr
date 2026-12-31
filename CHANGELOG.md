@@ -26,6 +26,18 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A refused analyzer command names only the opt-ins you can use** ([#1328](https://github.com/DonaldMurillo/gofastr/issues/1328)).
+  When `contracts.complexity.command` or `contracts.duplication.command` comes
+  from a discovered settings file, `gofastr build`, `dev` and `defer` told you
+  to pass `--allow-commands` or `--config`, which only `gofastr verify` takes.
+  They now name `GOFASTR_CONTRACTS_ALLOW_COMMANDS=1` alone.
+- **`gofastr primitives` finds Python base classes the way Python does** ([#1328](https://github.com/DonaldMurillo/gofastr/issues/1328)).
+  A nested test class took its base from any enclosing class body, so a cited
+  test could be missed or accepted wrongly. Only the class body directly around
+  it, then the module, is searched now.
+
 ## [0.111.0] - 2026-12-31
 
 ### Added
