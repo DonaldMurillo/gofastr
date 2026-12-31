@@ -5,6 +5,7 @@
 package allow
 
 import (
+	"go/ast"
 	"go/token"
 	"os"
 	"slices"
@@ -57,29 +58,34 @@ func collect(pass *analysis.Pass, name string) map[lineKey]bool {
 	for _, f := range pass.Files {
 		var src []byte
 		for _, cg := range f.Comments {
-			for _, c := range cg.List {
-				m, ok := names.ParseMarker(c.Text)
-				if !ok || m.File || m.Reason == "" || !slices.Contains(m.Rules, name) {
-					continue
-				}
-				pos := pass.Fset.Position(c.Pos())
-				out[lineKey{pos.Filename, pos.Line}] = true
-				tf := pass.Fset.File(c.Pos())
-				if src == nil {
-					src = readFile(pass, tf.Name())
-				}
-				start, end := tf.Offset(c.Pos()), tf.Offset(c.End())
-				if !names.MarkerAlone(string(src), start, end) {
-					continue
-				}
-				if off, ok := names.NextTextLine(string(src), end); ok && off <= tf.Size() {
-					next := pass.Fset.Position(tf.Pos(off))
-					out[lineKey{next.Filename, next.Line}] = true
-				}
-			}
+			src = collectCommentGroup(pass, name, cg.List, src, out)
 		}
 	}
 	return out
+}
+
+func collectCommentGroup(pass *analysis.Pass, name string, comments []*ast.Comment, src []byte, out map[lineKey]bool) []byte {
+	for _, c := range comments {
+		m, ok := names.ParseMarker(c.Text)
+		if !ok || !m.LineScoped() || m.Reason == "" || !slices.Contains(m.Rules, name) {
+			continue
+		}
+		pos := pass.Fset.Position(c.Pos())
+		out[lineKey{pos.Filename, pos.Line}] = true
+		tf := pass.Fset.File(c.Pos())
+		if src == nil {
+			src = readFile(pass, tf.Name())
+		}
+		start, end := tf.Offset(c.Pos()), tf.Offset(c.End())
+		if !names.MarkerAlone(string(src), start, end) {
+			continue
+		}
+		if off, ok := names.NextTextLine(string(src), end); ok && off <= tf.Size() {
+			next := pass.Fset.Position(tf.Pos(off))
+			out[lineKey{next.Filename, next.Line}] = true
+		}
+	}
+	return src
 }
 
 func readFile(pass *analysis.Pass, name string) []byte {

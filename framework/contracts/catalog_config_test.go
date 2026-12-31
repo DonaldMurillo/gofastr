@@ -3,6 +3,7 @@ package contracts
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -116,6 +117,7 @@ GOFASTR1825 rendering/owned-statement-at-rule GOFASTR1826 rendering/flex-reverse
 GOFASTR1901 permissions/unscoped-pii GOFASTR1902 permissions/unguarded-mutation GOFASTR1903 permissions/auth-not-wired GOFASTR1904 permissions/unregistered-permission
 GOFASTR2001 ai/handrolled-crud GOFASTR2002 ai/handrolled-battery GOFASTR2003 ai/raw-sql-over-repository GOFASTR2004 ai/entity-route-by-hand
 GOFASTR2005 ai/handrolled-component GOFASTR2006 ai/handrolled-script
+GOFASTR2201 quality/cognitive-complexity GOFASTR2202 quality/duplicate-code
 `
 
 // sweepRetiredRuleIDs holds deleted IDs; none may be issued again.
@@ -2948,4 +2950,467 @@ func retarget(t *testing.T, link, dest string) {
 	if err := os.Symlink(dest, link); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func assertQualityRelaxations(t *testing.T, tuned *Config) {
+	t.Helper()
+	if tuned.Complexity.Max != 25 || tuned.Complexity.IncludeTests {
+		t.Fatalf("complexity config = %+v", tuned.Complexity)
+	}
+	if tuned.Duplication.Tokens != 120 || tuned.Duplication.IncludeTests {
+		t.Fatalf("duplication config = %+v", tuned.Duplication)
+	}
+	cRule, _ := LookupRule(RuleCognitiveComplexity)
+	dRule, _ := LookupRule(RuleDuplicateCode)
+	if tuned.SeverityFor(cRule) != SeverityWarn || !tuned.ExemptFor(cRule, "legacy/a.go") || !tuned.ExemptFor(dRule, "fixtures/b.go") {
+		t.Fatalf("unexpected severity/exempt: sev=%v cEx=%v dEx=%v", tuned.SeverityFor(cRule), tuned.ExemptFor(cRule, "legacy/a.go"), tuned.ExemptFor(dRule, "fixtures/b.go"))
+	}
+	rels := strings.Join(tuned.Relaxations(), "\n")
+	for _, want := range []string{"complexity max → 25", "complexity include_tests → false", "duplication tokens → 120", "duplication include_tests → false"} {
+		if !strings.Contains(rels, want) {
+			t.Errorf("Relaxations() missing %q:\n%s", want, rels)
+		}
+	}
+}
+
+func TestQualityConfigTuningAndDisabling(t *testing.T) {
+	def := DefaultConfig()
+	if def.Complexity.Max != DefaultMaxComplexity || !def.Complexity.IncludeTests ||
+		def.Duplication.Tokens != DefaultDuplicationTokens || !def.Duplication.IncludeTests || len(def.Relaxations()) != 0 {
+		t.Fatalf("unexpected quality defaults: %+v %+v %v", def.Complexity, def.Duplication, def.Relaxations())
+	}
+	tuned := mustLoadSettings(t, `contracts:
+  complexity:
+    max: 25
+    include_tests: false
+    severity: warn
+    exempt: ["legacy/**"]
+  dupl:
+    threshold: 120
+    include-tests: false
+    exempt: ["fixtures/**"]
+`)
+	assertQualityRelaxations(t, tuned)
+
+	cRule, _ := LookupRule(RuleCognitiveComplexity)
+	dRule, _ := LookupRule(RuleDuplicateCode)
+	for name, yml := range map[string]string{
+		"max 0":           "contracts:\n  complexity:\n    max: 0\n  duplication:\n    tokens: 0\n",
+		"enabled false":   "contracts:\n  complexity:\n    enabled: false\n  duplication:\n    enabled: false\n",
+		"scalar off":      "contracts:\n  complexity: off\n  duplication: false\n",
+		"quality cap off": "contracts:\n  quality: off\n",
+		"rules off":       "contracts:\n  rules:\n    GOFASTR2201: off\n    GOFASTR2202: off\n",
+	} {
+		cfg := mustLoadSettings(t, yml)
+		if cfg.Enabled(cRule) || cfg.Enabled(dRule) {
+			t.Errorf("%s: expected both quality rules disabled", name)
+		}
+	}
+	for _, tc := range []struct{ name, yml, sub string }{
+		{"negative max", "contracts:\n  complexity:\n    max: -1\n", "non-negative integer"},
+		{"negative tokens", "contracts:\n  duplication:\n    tokens: -5\n", "non-negative integer"},
+		{"non-int max", "contracts:\n  complexity:\n    max: high\n", "non-negative integer"},
+		{"bad include_tests", "contracts:\n  duplication:\n    include_tests: maybe\n", "expected true or false"},
+		{"unknown complexity key", "contracts:\n  complexity:\n    bogus: 1\n", `unknown key "bogus" under complexity`},
+		{"unknown duplication key", "contracts:\n  duplication:\n    bogus: 1\n", `unknown key "bogus" under duplication`},
+		{"scalar command", "contracts:\n  complexity:\n    command: gocognit\n", "must be a non-empty list of strings"},
+		{"empty command", "contracts:\n  complexity:\n    command: []\n", "must not be empty"},
+		{"non-string command arg", "contracts:\n  duplication:\n    command: [dupl, 80]\n", "must be a string"},
+		{"blank command bin", "contracts:\n  complexity:\n    command: [\"  \"]\n", "must not be empty"},
+	} {
+		mustRejectSettings(t, tc.yml, tc.sub)
+	}
+}
+
+func TestReplaceAnalyzerAndCommandConfig(t *testing.T) {
+	// Replace swaps a registered analyzer by name without panicking.
+	const testName = "test-replaceable-quality"
+	first := &Analyzer{Name: testName, Doc: "first", Rules: []string{RuleCognitiveComplexity}, Run: func(*Pass) ([]Diagnostic, error) { return nil, nil }}
+	second := &Analyzer{Name: testName, Doc: "second", Rules: []string{RuleCognitiveComplexity}, Run: func(*Pass) ([]Diagnostic, error) { return nil, nil }}
+	Replace(first)
+	Replace(second)
+	t.Cleanup(func() {
+		analyzerMu.Lock()
+		delete(analyzers, testName)
+		analyzerMu.Unlock()
+	})
+	analyzerMu.RLock()
+	got := analyzers[testName]
+	analyzerMu.RUnlock()
+	if got != second {
+		t.Fatalf("Replace did not swap analyzer %q", testName)
+	}
+
+	dir := t.TempDir()
+	yml := `contracts:
+  complexity:
+    command: ["gocognit", "-over", "{threshold}", "{files}"]
+  duplication:
+    command: ["dupl", "-t", "{threshold}", "-files"]
+`
+	writeTemp(t, dir, "gofastr.settings.yml", yml)
+	cfg, err := LoadConfig(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Discovered || len(cfg.Complexity.Command) != 4 || len(cfg.Duplication.Command) != 4 {
+		t.Fatalf("unexpected discovered command config: %+v %+v", cfg.Complexity, cfg.Duplication)
+	}
+	rels := strings.Join(cfg.Relaxations(), "\n")
+	if !strings.Contains(rels, "complexity command → gocognit") || !strings.Contains(rels, "duplication command → dupl") {
+		t.Errorf("Relaxations() missing commands:\n%s", rels)
+	}
+	if err := cfg.CheckExternalCommands(); !errors.Is(err, ErrExternalCommandNotAllowed) {
+		t.Fatalf("CheckExternalCommands() = %v, want ErrExternalCommandNotAllowed", err)
+	}
+	cfg.AllowCommands = true
+	if err := cfg.CheckExternalCommands(); err != nil {
+		t.Fatalf("CheckExternalCommands() with AllowCommands=true: %v", err)
+	}
+	explicit, err := LoadConfig(dir, filepath.Join(dir, "gofastr.settings.yml"))
+	if err != nil || explicit.Discovered || explicit.CheckExternalCommands() != nil {
+		t.Fatalf("explicit LoadConfig: err=%v discovered=%v check=%v", err, explicit.Discovered, explicit.CheckExternalCommands())
+	}
+	t.Setenv(AllowCommandsEnv, "1")
+	discovered, err := LoadConfig(dir, "")
+	if err != nil || discovered.CheckExternalCommands() != nil {
+		t.Fatalf("env opt-in: err=%v check=%v", err, discovered.CheckExternalCommands())
+	}
+}
+
+func TestScopedAndRangeSuppressions(t *testing.T) {
+	ruleComplex := mustRule(t, RuleCognitiveComplexity)
+	ruleHTML := mustRule(t, RuleHTMLConcat)
+
+	// 1. //gofastr:allow inside a func doc comment covers `func Foo()` only, not body lines.
+	_, sup := probePass(t, map[string]string{"doc.go": strings.Join([]string{
+		"package a",
+		"",
+		"//gofastr:allow(GOFASTR2201) parser state machine",
+		"// Foo documents the parser.",
+		"func Foo() {",
+		"\t_ = 1",
+		"}",
+	}, "\n") + "\n"})
+	if !sup.suppressed(Diagnostic{File: "doc.go", Line: 5}, ruleComplex) {
+		t.Error("doc-comment //gofastr:allow did not cover func declaration line")
+	}
+	if sup.suppressed(Diagnostic{File: "doc.go", Line: 6}, ruleComplex) {
+		t.Error("plain //gofastr:allow in func doc comment must not widen into body")
+	}
+
+	// 2. //gofastr:allow-block covers the whole func or block, not lines after it.
+	_, supBlock := probePass(t, map[string]string{"blk.go": strings.Join([]string{
+		"package a",
+		"",
+		"//gofastr:allow-block(GOFASTR1403) legacy builder",
+		"// Build builds HTML.",
+		"func Build() {",
+		"\t_ = 1",
+		"\t_ = 2",
+		"}",
+		"func Other() { _ = 3 }",
+	}, "\n") + "\n"})
+	if !supBlock.suppressed(Diagnostic{File: "blk.go", Line: 6}, ruleHTML) || !supBlock.suppressed(Diagnostic{File: "blk.go", Line: 7}, ruleHTML) {
+		t.Error("allow-block did not cover func body")
+	}
+	if supBlock.suppressed(Diagnostic{File: "blk.go", Line: 9}, ruleHTML) {
+		t.Error("allow-block leaked past end of func")
+	}
+
+	// 3. //gofastr:allow-begin / //gofastr:allow-end covers range and autofixes stale pair.
+	rangeSrc := strings.Join([]string{
+		"package a",
+		"",
+		"func f() {",
+		"\t//gofastr:allow-begin(GOFASTR1403) legacy section",
+		"\t_ = 1",
+		"\t_ = 2",
+		"\t//gofastr:allow-end(GOFASTR1403)",
+		"\t_ = 3",
+		"}",
+	}, "\n") + "\n"
+	passRange, supRange := probePass(t, map[string]string{"r.go": rangeSrc})
+	if len(supRange.issues) != 0 {
+		t.Fatalf("unexpected issues on valid range: %+v", supRange.issues)
+	}
+	if !supRange.suppressed(Diagnostic{File: "r.go", Line: 5}, ruleHTML) || !supRange.suppressed(Diagnostic{File: "r.go", Line: 6}, ruleHTML) {
+		t.Error("allow-begin/end did not cover inner lines")
+	}
+	if supRange.suppressed(Diagnostic{File: "r.go", Line: 8}, ruleHTML) {
+		t.Error("allow-begin/end leaked past allow-end")
+	}
+	assertStaleRangeAutofix(t, passRange)
+	assertMalformedScopedDirectives(t)
+}
+
+func assertStaleRangeAutofix(t *testing.T, pass *Pass) {
+	t.Helper()
+	stale := collectSuppressions(pass).stale(func(Rule) bool { return true })
+	if len(stale) != 1 {
+		t.Fatalf("want 1 stale range suppression, got %d", len(stale))
+	}
+	fix := stale[0].deletion(pass)
+	if fix == nil || len(fix.Edits) != 2 {
+		t.Fatalf("want 2 edits deleting begin+end, got %+v", fix)
+	}
+}
+
+func assertMalformedScopedDirectives(t *testing.T) {
+	t.Helper()
+	for _, tc := range []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"unclosed begin", "package a\nfunc f() {\n\t//gofastr:allow-begin(GOFASTR1403) forgot end\n\t_ = 1\n}\n", "never closed"},
+		{"unmatched end", "package a\nfunc f() {\n\t//gofastr:allow-end\n}\n", "no matching"},
+		{"block on non-block", "package a\nfunc f() {\n\t//gofastr:allow-block(GOFASTR1403) not a block\n\t_ = 1\n}\n", "must precede or sit on a Go declaration or block"},
+		{"vet analyzer in block", "package a\n//gofastr:allow-block(mapwriter) bad\nfunc f() {}\n", "only honors line-level"},
+		{"vet analyzer in begin", "package a\nfunc f() {\n\t//gofastr:allow-begin(mapwriter) bad\n\t//gofastr:allow-end\n}\n", "only honors line-level"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, sup := probePass(t, map[string]string{"bad.go": tc.src})
+			if len(sup.issues) == 0 || !strings.Contains(sup.issues[0].Message, tc.want) {
+				t.Fatalf("got issues %+v, want substring %q", sup.issues, tc.want)
+			}
+		})
+	}
+}
+
+func TestConfigAllowEntriesAndWriter(t *testing.T) {
+	assertConfigAllowMatching(t)
+	assertConfigAllowValidation(t)
+	assertAppendAllowEntriesRoundTrip(t)
+}
+
+func assertConfigAllowMatching(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	writeTemp(t, dir, "go.mod", "module example.com/app\n\ngo 1.27\n")
+	writeTemp(t, dir, "pkg/a/a.go", "package a\n\ntype Parser struct{}\n\nfunc (p *Parser) ParseExpr() {\n\t_ = 1\n}\n")
+	writeTemp(t, dir, "pkg/b/b.go", "package b\n\nfunc CopyExpr() {\n\t_ = 1\n}\n")
+	writeTemp(t, dir, "gofastr.settings.yml", `version: 1
+contracts:
+  allow:
+    - rule: quality/cognitive-complexity
+      file: pkg/a/a.go
+      function: ParseExpr
+      reason: recursive descent mirrors grammar
+    - rule: GOFASTR2202
+      files:
+        - pkg/a/*.go
+        - pkg/b/*.go
+      functions:
+        - "(*Parser).ParseExpr"
+        - CopyExpr
+      reason: separate microservices share wire schema
+    - rule: GOFASTR1403
+      file: pkg/a/a.go
+      match: "legacy snippet"
+      reason: static legacy template
+`)
+	cfg, err := LoadConfig(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pass := mustPass(t, dir, cfg)
+	if !strings.Contains(strings.Join(cfg.Relaxations(), "\n"), "allow GOFASTR2201") {
+		t.Errorf("Relaxations() missing allow entry: %v", cfg.Relaxations())
+	}
+	reason, ok := cfg.AllowFor(pass, Diagnostic{RuleID: RuleCognitiveComplexity, File: "pkg/a/a.go", Line: 5}, mustRule(t, RuleCognitiveComplexity))
+	if !ok || reason != "recursive descent mirrors grammar" {
+		t.Fatalf("AllowFor complexity = (%q, %v), want matched", reason, ok)
+	}
+	dupRule := mustRule(t, RuleDuplicateCode)
+	if _, ok := cfg.AllowFor(pass, Diagnostic{RuleID: RuleDuplicateCode, File: "pkg/a/a.go", Line: 6, Evidence: map[string]string{"matches": "pkg/b/b.go:3-5"}}, dupRule); !ok {
+		t.Fatal("AllowFor duplicate pair did not match")
+	}
+	if _, ok := cfg.AllowFor(pass, Diagnostic{RuleID: RuleDuplicateCode, File: "pkg/a/a.go", Line: 6, Evidence: map[string]string{"matches": "pkg/c/c.go:3-5"}}, dupRule); ok {
+		t.Fatal("AllowFor duplicate pair must not match unlisted third file")
+	}
+	if _, ok := cfg.AllowFor(pass, Diagnostic{RuleID: RuleHTMLConcat, File: "pkg/a/a.go", Line: 6, Message: "has legacy snippet here"}, mustRule(t, RuleHTMLConcat)); !ok {
+		t.Fatal("AllowFor match substring did not match")
+	}
+	// When gofastr.settings.yml sits in a parent directory of pass.Root, AllowFor rebases d.File and peers relative to the settings directory.
+	subPass := mustPass(t, filepath.Join(dir, "pkg"), cfg)
+	if _, ok := cfg.AllowFor(subPass, Diagnostic{RuleID: RuleCognitiveComplexity, File: "a/a.go", Line: 5}, mustRule(t, RuleCognitiveComplexity)); !ok {
+		t.Fatal("AllowFor ancestor-config single-file entry did not match subdir pass")
+	}
+	if _, ok := cfg.AllowFor(subPass, Diagnostic{RuleID: RuleDuplicateCode, File: "a/a.go", Line: 6, Evidence: map[string]string{"matches": "b/b.go:3-5"}}, dupRule); !ok {
+		t.Fatal("AllowFor ancestor-config multi-file entry did not match subdir pass")
+	}
+}
+
+func assertConfigAllowValidation(t *testing.T) {
+	t.Helper()
+	for _, tc := range []struct{ yml, sub string }{
+		{"contracts:\n  allow:\n    - rule: all\n      file: a.go\n      reason: no\n", "not allowed"},
+		{"contracts:\n  allow:\n    - rule: GOFASTR2201\n      file: a.go\n", "non-empty reason"},
+		{"contracts:\n  allow:\n    - rule: GOFASTR2201\n      reason: too broad\n", "at least one selector"},
+		{"contracts:\n  allow:\n    - rule: GOFASTR9999\n      file: a.go\n      reason: bad\n", "unknown rule"},
+		{"contracts:\n  allow:\n    - rule: GOFASTR2201\n      file: a.go\n      reason: ok\n      bogus: 1\n", "unknown key"},
+	} {
+		mustRejectSettings(t, tc.yml, tc.sub)
+	}
+}
+
+func assertAppendAllowEntriesRoundTrip(t *testing.T) {
+	t.Helper()
+	assertAllowEdgeCases(t)
+	assertAllowNonMatchesAndReceivers(t)
+	assertReplaceAndCheckRuleCommandGuards(t, t.TempDir())
+}
+
+func assertAllowEdgeCases(t *testing.T) {
+	t.Helper()
+	// Pointer-receiver * must NOT act as a glob wildcard; generics normalize cleanly.
+	if MatchFuncName("(*Store).Save", "(*CacheStore).Save") {
+		t.Fatal("pointer-receiver * acted as glob wildcard")
+	}
+	if !MatchFuncName("(*Store[T]).Save", "(*Store).Save") || !MatchFuncName("(*Store).Save", "(*Store[K,V]).Save") || !MatchFuncName("Store.Save", "(*Store).Save") || !MatchFuncName("Save*", "(*Store).SaveAll") {
+		t.Fatal("generic/receiver/glob MatchFuncName mismatch")
+	}
+	if !MatchFuncName("*Parser*", "(*Parser).Run") || !MatchFuncName("*Parser.Run", "(*Parser).Run") || MatchFuncName("", "a") {
+		t.Fatal("glob/empty MatchFuncName mismatch")
+	}
+	// Canonical allow-begin(ID) closed by allow-end(slug) + LabeledStmt allow-block + CSS allow-block refusal.
+	_, sup := probePass(t, map[string]string{
+		"a.go":  "package a\nfunc f() {\n\t//gofastr:allow-begin(GOFASTR2202) why\n\t_ = 1\n\t//gofastr:allow-end(quality/duplicate-code)\n\t//gofastr:allow-block(GOFASTR1403) why\nloop:\n\tfor { break loop }\n}\n",
+		"b.css": "/* gofastr:allow-block(GOFASTR1811) bad */\n.x { color: red; }\n",
+	})
+	if len(sup.issues) != 1 || sup.issues[0].File != "b.css" {
+		t.Fatalf("expected only CSS allow-block issue, got %+v", sup.issues)
+	}
+	_, edgeSup := probePass(t, map[string]string{
+		"edge.go": "package a\nfunc f() {\n\t//gofastr:allow-end(GOFASTR1403)\n\t//gofastr:allow-begin(GOFASTR1403)\n\t//gofastr:allow-end(GOFASTR1403)\n\t//gofastr:allow-begin(GOFASTR2201) why\n\t//gofastr:allow-end(NOPE9999)\n}\n",
+	})
+	if len(edgeSup.issues) < 3 {
+		t.Fatalf("expected >= 3 suppression issues, got %+v", edgeSup.issues)
+	}
+}
+
+func assertAllowNonMatchesAndReceivers(t *testing.T) {
+	t.Helper()
+	sub := t.TempDir()
+	writeTemp(t, sub, "go.mod", "module example.com/app\n\ngo 1.27\n")
+	writeTemp(t, sub, "a.go", "package a\ntype G[T any] struct{}\ntype M[K comparable, V any] struct{}\nfunc (g *G[T]) Run() {\n\t_ = 1\n}\nfunc (m *M[K, V]) Get() {\n\t_ = 2\n}\n")
+	writeTemp(t, sub, "b.go", "package a\nvar Top = 1\nfunc Twin() {\n\t_ = 1\n}\n")
+	pass := mustPass(t, sub, DefaultConfig())
+	if EnclosingFuncName(pass, "a.go", 5) != "(*G).Run" || EnclosingFuncName(pass, "a.go", 8) != "(*M).Get" {
+		t.Fatalf("generic EnclosingFuncName failed: %q %q", EnclosingFuncName(pass, "a.go", 5), EnclosingFuncName(pass, "a.go", 8))
+	}
+	if EnclosingFuncName(nil, "a.go", 5) != "" || EnclosingFuncName(pass, "missing.go", 5) != "" || FuncDisplayName(nil) != "" {
+		t.Fatal("nil/missing EnclosingFuncName or FuncDisplayName failed")
+	}
+	dup := Diagnostic{RuleID: RuleDuplicateCode, File: "a.go", Line: 5, Evidence: map[string]string{"matches": "b.go:4-5"}}
+	if got := DiagnosticGroupFiles(dup); len(got) != 2 || got[0] != "a.go" || got[1] != "b.go" {
+		t.Fatalf("DiagnosticGroupFiles = %v", got)
+	}
+	if got := DiagnosticGroupFunctions(pass, dup); len(got) != 2 {
+		t.Fatalf("DiagnosticGroupFunctions = %v", got)
+	}
+	assertAllowEntryRejectsAndMisses(t, pass)
+}
+
+func assertAllowEntryRejectsAndMisses(t *testing.T, pass *Pass) {
+	t.Helper()
+	cfg := DefaultConfig()
+	cfg.Allow = []AllowEntry{
+		{Rule: RuleCognitiveComplexity, File: "a.go", Function: "(*G).Run", Match: "score", Reason: "ok"},
+		{Rule: RuleDuplicateCode, Files: []string{"a.go", "b.go"}, Functions: []string{"(*G).Run", "Twin"}, Reason: "ok"},
+	}
+	for _, tc := range []struct {
+		d Diagnostic
+		r Rule
+	}{
+		{Diagnostic{RuleID: RuleHTMLConcat, File: "a.go", Line: 5}, mustRule(t, RuleHTMLConcat)},
+		{Diagnostic{RuleID: RuleCognitiveComplexity, File: "other.go", Line: 5, Message: "score"}, mustRule(t, RuleCognitiveComplexity)},
+		{Diagnostic{RuleID: RuleCognitiveComplexity, File: "a.go", Line: 8, Message: "score"}, mustRule(t, RuleCognitiveComplexity)},
+		{Diagnostic{RuleID: RuleCognitiveComplexity, File: "a.go", Line: 5, Message: "other"}, mustRule(t, RuleCognitiveComplexity)},
+		{Diagnostic{RuleID: RuleDuplicateCode, File: "", Line: 5}, mustRule(t, RuleDuplicateCode)},
+		{Diagnostic{RuleID: RuleDuplicateCode, File: "a.go", Line: 1}, mustRule(t, RuleDuplicateCode)},
+		{Diagnostic{RuleID: RuleDuplicateCode, File: "a.go", Line: 5, Evidence: map[string]string{"matches": "badentry, a.go:0-0"}}, mustRule(t, RuleDuplicateCode)},
+		{Diagnostic{RuleID: RuleDuplicateCode, File: "a.go", Line: 5, Evidence: map[string]string{"matches": "b.go:2-2"}}, mustRule(t, RuleDuplicateCode)},
+		{Diagnostic{RuleID: RuleDuplicateCode, File: "a.go", Line: 5, Evidence: map[string]string{"matches": "a.go:8-8"}}, mustRule(t, RuleDuplicateCode)},
+	} {
+		if _, ok := cfg.AllowFor(pass, tc.d, tc.r); ok {
+			t.Errorf("AllowFor unexpectedly matched %+v", tc.d)
+		}
+	}
+	if got := DiagnosticFuncName(pass, Diagnostic{Evidence: map[string]string{"function": "ExplicitFn"}}); got != "ExplicitFn" {
+		t.Fatalf("DiagnosticFuncName evidence = %q", got)
+	}
+	e := AllowEntry{Rule: "quality/cognitive-complexity", Files: []string{" ./a.go "}, Functions: []string{" (*G).Run "}, Reason: " ok "}
+	if err := e.Validate(); err != nil || e.Rule != RuleCognitiveComplexity || e.Key() == "" {
+		t.Fatalf("AllowEntry.Validate = (%+v, %v)", e, err)
+	}
+	for _, bad := range []AllowEntry{
+		{Rule: RuleCognitiveComplexity, Files: []string{""}, Reason: "ok"},
+		{Rule: RuleCognitiveComplexity, Functions: []string{""}, Reason: "ok"},
+		{Rule: "", File: "a.go", Reason: "ok"},
+	} {
+		if err := bad.Validate(); err == nil {
+			t.Errorf("AllowEntry(%+v).Validate() = nil, want error", bad)
+		}
+	}
+	slugCfg := DefaultConfig()
+	slugCfg.Allow = []AllowEntry{{Rule: "quality/cognitive-complexity", File: "a.go", Reason: "ok"}}
+	if _, ok := slugCfg.AllowFor(pass, Diagnostic{RuleID: RuleCognitiveComplexity, File: "a.go", Line: 5}, mustRule(t, RuleCognitiveComplexity)); !ok {
+		t.Fatal("AllowFor did not match rule slug entry")
+	}
+	for _, tc := range []struct{ yml, sub string }{
+		{"contracts:\n  allow: bad\n", "must be a list"},
+		{"contracts:\n  allow:\n    - scalar\n", "must be a map"},
+		{"contracts:\n  allow:\n    - rule: GOFASTR2201\n      files: []\n      reason: ok\n", "must not be empty"},
+		{"contracts:\n  allow:\n    - rule: GOFASTR2201\n      files: [\"\"]\n      reason: ok\n", "must not be empty"},
+		{"contracts:\n  allow:\n    - rule: GOFASTR2201\n      functions:\n        a: 1\n      reason: ok\n", "expected a string or a list of strings"},
+		{"contracts:\n  allow:\n    - rule: GOFASTR2201\n      functions: [\"\"]\n      reason: ok\n", "must not be empty"},
+		{"contracts:\n  allow:\n    - file: a.go\n      reason: ok\n", "requires a rule"},
+	} {
+		mustRejectSettings(t, tc.yml, tc.sub)
+	}
+}
+
+func assertReplaceAndCheckRuleCommandGuards(t *testing.T, dir string) {
+	t.Helper()
+	yml := "version: 1\ncontracts:\n  complexity:\n    command: [\"gocognit\"]\n  duplication:\n    command: [\"dupl\"]\n"
+	writeTemp(t, dir, "cmd.yml", yml)
+	cfg, err := LoadConfig(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Path = filepath.Join(dir, "cmd.yml")
+	cfg.Discovered = true
+	cfg.Complexity.Command = []string{"gocognit"}
+	cfg.Duplication.Command = []string{"dupl"}
+	if err := cfg.CheckRuleCommand(RuleCognitiveComplexity); !errors.Is(err, ErrExternalCommandNotAllowed) {
+		t.Fatalf("CheckRuleCommand(2201) = %v", err)
+	}
+	if err := cfg.CheckRuleCommand(RuleDuplicateCode); !errors.Is(err, ErrExternalCommandNotAllowed) {
+		t.Fatalf("CheckRuleCommand(2202) = %v", err)
+	}
+	if err := cfg.CheckRuleCommand(RuleHTMLConcat); err != nil {
+		t.Fatalf("CheckRuleCommand(non-quality) = %v, want nil", err)
+	}
+	cfg.AllowCommands = true
+	if err := cfg.CheckRuleCommand(RuleCognitiveComplexity); err != nil {
+		t.Fatalf("CheckRuleCommand(allowed) = %v, want nil", err)
+	}
+	const sentinel = "test-atomic-replace-sentinel"
+	defer func() {
+		if r := recover(); r == nil {
+			t.Fatal("expected Replace panic on slug rule ID")
+		}
+		analyzerMu.RLock()
+		_, leaked := analyzers[sentinel]
+		analyzerMu.RUnlock()
+		if leaked {
+			t.Fatal("Replace partially mutated registry before panicking")
+		}
+	}()
+	Replace(
+		&Analyzer{Name: sentinel, Doc: "ok", Rules: []string{RuleCognitiveComplexity}, Run: func(*Pass) ([]Diagnostic, error) { return nil, nil }},
+		&Analyzer{Name: "bad-slug", Doc: "bad", Rules: []string{"quality/cognitive-complexity"}, Run: func(*Pass) ([]Diagnostic, error) { return nil, nil }},
+	)
 }
