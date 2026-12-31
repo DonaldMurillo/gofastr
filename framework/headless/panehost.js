@@ -271,11 +271,13 @@
   let detachWatcher = null;
   function lock(host) {
     lockers.add(host);
+    host.addEventListener('keydown', trapPane);
     if (NS.doc) NS.doc.lockScroll(scrollOwner(host));
     syncDetachWatcher();
   }
   function unlock(host) {
     lockers.delete(host);
+    host.removeEventListener('keydown', trapPane);
     if (NS.doc) NS.doc.unlockScroll(scrollOwner(host));
     syncDetachWatcher();
   }
@@ -339,23 +341,18 @@
     const all = document.querySelectorAll('[data-hui-pane-mode="overlay"]');
     return all.length === 1 ? all[0] : null;
   }
+  function trapPane(e, host = e.currentTarget) {
+    if (e.key !== 'Tab' || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+    NS._overlay?.trapTab(e, paneOf(host, topmost(host)));
+  }
   document.addEventListener('keydown', function (e) {
-    if (e.isComposing || e.keyCode === 229) return;
+    if (e.isComposing || e.keyCode === 229 || NS._modalStack?.length) return;
     const host = keyHost();
     if (!host) return;
     if (e.key === 'Escape') {
-      if (NS._modalStack && NS._modalStack.length > 0) return;
       const slot = topmost(host);
       if (slot) { e.preventDefault(); closePane(host, slot); }
-      return;
-    }
-    if (e.key !== 'Tab') return;
-    if (NS._modalStack && NS._modalStack.length > 0) return;
-    const slot = topmost(host);
-    if (!slot) return;
-    const pane = paneOf(host, slot);
-    if (!pane) return;
-    NS._overlay?.trapTab(e, pane);
+    } else trapPane(e, host);
   });
 
   // Programmatic API mirroring openWidget / closeWidget: the host by

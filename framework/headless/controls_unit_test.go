@@ -2025,6 +2025,44 @@ func TestE2E_OverlayOpenTrapEscapeAndFocusRestore(t *testing.T) {
 	}
 }
 
+func TestE2E_OverlayNestedPaneTrap(t *testing.T) {
+	menu := Disclosure(DisclosureProps{
+		ID: "menu", Trap: true, Summary: render.Text("Options"),
+		Content: render.HTML(`<button id="option">Option</button>`),
+	}, nil)
+	panes := PaneHost(PaneHostProps{
+		Primary: render.HTML(`<button id="show" data-hui-pane-open-control="secondary">Show</button>`),
+		Secondary: render.Join(render.HTML(`<a id="first" href="#x">Details</a>`), menu,
+			render.HTML(`<button id="last" data-hui-pane-close="secondary">Done</button>`)),
+	}, nil)
+	page := Overlay(OverlayProps{Title: "Details", TriggerLabel: "Open"}, nil, panes, render.HTML(`<button id="after">Next</button>`))
+	ctx := openBehavior(t, string(page), OverlayBehaviorName, PaneHostBehaviorName, DisclosureBehaviorName)
+	chromedptest.MustDo(t, ctx, setViewport(390, 800))
+	mustClick(t, ctx, "[data-hui-overlay-trigger]")
+	mustClick(t, ctx, "#show")
+	mustPoll(t, ctx, `document.querySelector('[data-hui-pane-mode="overlay"]') && document.activeElement.id === 'first'`, "drawer did not take focus")
+	mustEval(t, ctx, `window.addEventListener('keydown', e => window.stepped = e.defaultPrevented)`)
+	step := func(key chromedp.Action[chromedp.Void], want string) {
+		t.Helper()
+		chromedptest.MustDo(t, ctx, key)
+		if !evalBool(t, ctx, fmt.Sprintf("window.stepped && document.activeElement.matches(%q)", want)) {
+			t.Fatalf("expected explicit Tab step to %s, got %s", want, evalString(t, ctx, "document.activeElement.outerHTML"))
+		}
+	}
+	tab, back := dpKey(kb.Tab), dpShiftKey(kb.Tab)
+	step(back, "#last")
+	step(tab, "#first")
+	step(tab, "#menu > summary")
+	mustClick(t, ctx, "#menu > summary")
+	step(back, "#option")
+	step(tab, "#menu > summary")
+	mustClick(t, ctx, "#menu > summary")
+	step(tab, "#last")
+	mustClick(t, ctx, "#last")
+	step(tab, "#after")
+	step(back, "#show")
+}
+
 func TestE2E_OverlayReopenBeforeCloseEvent(t *testing.T) {
 	ctx := overlayPage(t)
 	var failure string
