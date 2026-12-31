@@ -25,6 +25,28 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Added
+
+- **Say why a macOS app wants the microphone or camera** with
+  `gofastr desktop build --mic-usage="..." --camera-usage="..."`. A notarized
+  build also needs `--entitlements`; the build names the ones missing.
+- **`desktop.MenuItem.Checked`** draws a check mark beside a menu item on
+  macOS. Custom shells get `WindowConfig.AppOrigin`, which tells the app's own
+  pages from others a window may show.
+- **Standard macOS menu items:** Hide, Hide Others and Show All, and a Window
+  menu with Minimize and Close. ⌘H, ⌥⌘H, ⌘M and ⌘W no longer reach the page,
+  and ⌘W on the main window quits the app unless `Tray.CloseHidesWindow` is
+  set. A menu item of yours with the same `Key` keeps it.
+
+### Fixed
+
+- **macOS desktop windows handle file inputs, downloads, new windows, and the
+  camera and microphone.** File inputs, downloads and new windows did nothing
+  before. A link to another site that opens a new window now goes to the
+  default browser; one in the same tab is still refused. The app's own pages
+  get the camera and microphone, other sites do not. Tab also stops on links. See
+  [the desktop guide](framework/docs/content/desktop.md#links-downloads-uploads-and-the-camera-on-macos).
+
 ## [0.108.0] - 2026-12-30
 
 ### Added

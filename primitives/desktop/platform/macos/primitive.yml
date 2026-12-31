@@ -67,7 +67,32 @@ invariants:
     enforced_by:
       - test: battery/desktop/internal/dockclick.TestDockClickShowsOnlyAnAbsentMainWindow
       - test: battery/desktop/macos.TestDockClickBringsTheMainWindowBack
+  - id: webkit-handlers-answered-once
+    rule: Every WebKit question the bridge takes (navigation, response, new window, file panel, media permission, download destination) goes through answerWebKit, which calls the handler exactly once, with the refusal when no shell runs or the Go code panics, because WebKit raises an exception for a handler dropped or called twice.
+    enforced_by:
+      - test: battery/desktop/macos.TestWebKitAlwaysGetsAnAnswer
+  - id: new-window-never-made
+    rule: A page's request for a new window makes no web view. A GET for an app URL from an app frame loads in the same web view, a GET for another http or https URL opens in the default browser, and everything else is refused; a script with no click gets no window at all, because setPagePreferences turns javaScriptCanOpenWindowsAutomatically off.
+    enforced_by:
+      - test: battery/desktop/macos.TestPageRequestsReachTheShell
+  - id: downloads-stay-on-the-app
+    rule: A download starts only from an http or https URL, or a blob URL of one, that AllowNavigation accepts, writes only where the save panel says, and is retained from didBecomeDownload until it finishes, fails or is cancelled.
+    enforced_by:
+      - test: battery/desktop/macos.TestPageRequestsReachTheShell
+      - test: battery/desktop/macos.TestWebKitAlwaysGetsAnAnswer
+  - id: media-granted-to-the-app-only
+    rule: The camera and microphone are granted only when both the asking origin and its frame are WindowConfig.AppOrigin, are put to the person when AllowNavigation accepts both, and are denied otherwise.
+    enforced_by:
+      - test: battery/desktop/macos.TestWebKitAlwaysGetsAnAnswer
 decisions:
+  - id: only-new-windows-reach-the-browser
+    date: 2026-12-30
+    status: accepted
+    decision: An off-origin link that asks for a new window opens in the default browser, and one that navigates in place stays refused.
+    rejected:
+      - option: Hand every refused in-place link click to the browser.
+        why: WebKit's public API does not tell a person's click from a script's a.click(), so a page could open the browser on its own.
+    upholds: [new-window-never-made]
   - id: one-package-per-platform
     date: 2026-11-20
     status: accepted
