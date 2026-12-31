@@ -53,6 +53,13 @@ var (
 	menuPaste     = i18n.Define("desktop.menu_paste", "Paste")
 	menuSelectAll = i18n.Define("desktop.menu_select_all", "Select All")
 
+	menuHide       = i18n.Define("desktop.menu_hide", "Hide {{app}}")
+	menuHideOthers = i18n.Define("desktop.menu_hide_others", "Hide Others")
+	menuShowAll    = i18n.Define("desktop.menu_show_all", "Show All")
+	menuWindow     = i18n.Define("desktop.menu_window", "Window")
+	menuMinimize   = i18n.Define("desktop.menu_minimize", "Minimize")
+	menuClose      = i18n.Define("desktop.menu_close", "Close")
+
 	permissionAsks   = i18n.Define("desktop.permission_asks", "{{capability}}.{{method}} wants permission {{permission}}")
 	permissionTitle  = i18n.Define("desktop.permission_title", "Permission required")
 	permissionUse    = i18n.Define("desktop.permission_use", "Allow this app to use {{capability}}.")

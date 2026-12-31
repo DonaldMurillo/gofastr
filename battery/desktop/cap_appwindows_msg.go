@@ -24,9 +24,10 @@ func (b *Battery) inAppJS(js string) string {
 }
 
 func (b *Battery) allowNavigation(raw string) bool {
-	if b.cfg.DangerouslyAllowForeignNavigation || raw == "about:blank" {
-		return true
-	}
+	return b.cfg.DangerouslyAllowForeignNavigation || raw == "about:blank" || b.onAppOrigin(raw)
+}
+
+func (b *Battery) onAppOrigin(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return false

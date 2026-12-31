@@ -55,5 +55,6 @@ invariants:
     judge: Does this change open a native file dialog without first running its filters and default name through desktop.CheckFileDialog?
     applies:
       - battery/desktop/macos/shell_darwin_caps.go
+      - battery/desktop/macos/shell_darwin_webview.go
       - battery/desktop/windows/caps_windows.go
       - battery/desktop/linux/caps_linux.go
