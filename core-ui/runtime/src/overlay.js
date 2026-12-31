@@ -10,6 +10,22 @@
   const MEDIA = 'audio[controls],video[controls]';
   const nativeTab = new WeakSet(), guards = new WeakSet(), guarded = new WeakMap();
 
+  function isInert(el) {
+    const i = el?.closest('[inert]'), m = el?.closest('dialog:modal');
+    return !!(i && (!m || m.contains(i)));
+  }
+
+  const origRendered = G._rendered;
+  if (origRendered && !origRendered._modalAware) {
+    G._rendered = el => {
+      if (isInert(el)) return false;
+      if (!el.closest('[inert]')) return origRendered(el);
+      if (el.checkVisibility) return el.checkVisibility({ visibilityProperty: true });
+      return !!el.getClientRects().length && getComputedStyle(el).visibility === 'visible';
+    };
+    G._rendered._modalAware = true;
+  }
+
   function deepActive() {
     let el = document.activeElement;
     while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
@@ -163,8 +179,7 @@
   }
 
   function trapTab(e, root) {
-    const inert = root?.closest('[inert]'), modal = root?.closest('dialog:modal');
-    if (!root || e.defaultPrevented || nativeTab.has(e) || (inert && (!modal || modal.contains(inert)))) return false;
+    if (!root || e.defaultPrevented || nativeTab.has(e) || isInert(root)) return false;
     step(root, deepActive(), e.shiftKey, e);
     return true;
   }
