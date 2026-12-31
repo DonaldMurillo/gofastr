@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1009,6 +1010,21 @@ func TestTheWorkflowFeedsTheScript(t *testing.T) {
 	} {
 		if !strings.Contains(claude.With["claude_args"], fields) {
 			t.Errorf("the reviewer may leave a field out of %s", fields)
+		}
+	}
+}
+
+// The prompt counts these as read, so a renamed one must not linger there.
+func TestArchivesCountedAsReadExist(t *testing.T) {
+	_, reader, _ := run(t)
+	_, claude := reader.uses(t, "anthropics/claude-code-action")
+	archives := regexp.MustCompile(`[\w./-]+\.tar\.gz`).FindAllString(claude.With["prompt"], -1)
+	if len(archives) == 0 {
+		t.Error("the prompt names no generated archive that counts as read")
+	}
+	for _, name := range archives {
+		if _, err := os.Stat(filepath.Join("..", "..", filepath.FromSlash(name))); err != nil {
+			t.Errorf("the prompt counts an archive as read that is gone: %v", err)
 		}
 	}
 }

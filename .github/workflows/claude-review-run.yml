@@ -162,6 +162,12 @@ jobs:
             - earlier: the ID of the thread that already reports this problem, otherwise 0.
             - unread: every file whose diff in your lines you did not read to the end. Empty only
               when you read all your lines; your part counts as an approval then.
+              These archives are generated, and diff.patch only says that they differ. Once you
+              have read that line, they are read: a CI test compares each with its source files.
+              This goes for no other file.
+              core-ui/runtime/assets.tar.gz, framework/docs/content.tar.gz,
+              framework/headless/behaviors.tar.gz, framework/ui/dictate_assets.tar.gz,
+              framework/ui/styles.tar.gz, internal/upgrade/registry.tar.gz
           claude_args: |
             --model opus
             --restricted

@@ -254,6 +254,8 @@ ask at any other time, or on a fork's PR, comment
 reads the whole diff, however many files change: the diff is split into parts of
 up to 150,000 characters, one session reads each, and their answers become one
 review. Only a diff over about 38 MB (256 parts, the most GitHub runs) fails.
+The generated `.tar.gz` archives named in the workflow count as read, since a CI
+test compares each with its source files.
 The GoFastr Agent Review app then posts:
 
 - **One summary comment**, which every later review rewrites: the risk if the
