@@ -71,8 +71,12 @@ canceling the lifetime context.
 
 Normal startup work still runs, including the process-wide
 [Go memory settings](deploy.md#memory-limits-and-garbage-collection). `WithoutAutoMigrate` skips automatic entity DDL.
-With `WithDB`, `NewApp` still issues `CREATE TABLE IF NOT EXISTS` for
+By default with `WithDB`, `NewApp` still issues `CREATE TABLE IF NOT EXISTS` for
 `gofastr_modules`. That table holds module settings and survives shutdown.
+If the host owns the schema and uses no modules, add `framework.WithoutModules()`.
+This skips the settings table and module fanout subscription. Registering an
+in-process or process module then panics. The [existing-service example](https://github.com/DonaldMurillo/gofastr/tree/main/examples/adoption)
+combines both options and starts on a read-only connection.
 Configured versioned migrations, seeds and plugin initialization still
 run. `RoleServe` leaves worker-scoped consumers off. Mounting
 `app.Router()` by itself skips boot and server wrappers.
