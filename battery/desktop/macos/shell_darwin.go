@@ -229,6 +229,9 @@ type darwinShell struct {
 	menuNames           map[objc.ID]menuName
 	onWindowClosed      func(id string)
 	allowNavigation     func(url string) bool
+	appOrigin           func(url string) bool
+	browse              func(url objc.ID)   // nil opens the default browser
+	panelOpens          func(panel objc.ID) // set by tests to point a file panel at their folder
 	onWindowFrame       func(desktop.Window, desktop.Frame)
 	onWindowFocus       func(id string)
 	onWindowBlur        func(id string)
@@ -240,8 +243,11 @@ type darwinShell struct {
 	windows      map[objc.ID]*darwinWindow
 	windowsByID  map[string]*darwinWindow
 	windowsByUCC map[objc.ID]*darwinWindow
-	closeHides   bool
-	hideDock     bool
+	// newWindowLoads marks the web views loading a page asked for in a new window.
+	newWindowLoads map[objc.ID]bool
+	downloads      map[objc.ID]stagedDownload
+	closeHides     bool
+	hideDock       bool
 
 	statusItem  objc.ID
 	trayTitle   string
@@ -311,7 +317,7 @@ func (s *darwinShell) Run(ctx context.Context, cfg desktop.WindowConfig, ready f
 
 	hasSettings := cfg.Settings != nil
 	textCtx := desktop.ShellContext(ctx, preferredLanguages())
-	plans, actionIDs := desktop.PlanMenuBar(textCtx, cfg.Title, cfg.Menu, hasSettings)
+	plans, actionIDs := desktop.PlanMacMenuBar(textCtx, cfg.Title, cfg.Menu, hasSettings)
 	trayRows := desktop.PlanTrayMenu(textCtx, cfg.Tray, cfg.Title, &actionIDs)
 	s.keepConfig(cfg)
 	evalBlock := objc.NewBlock(ffi.NewCallback(s.onEvalCompletion))
@@ -348,6 +354,7 @@ func (s *darwinShell) Run(ctx context.Context, cfg desktop.WindowConfig, ready f
 	s.buildMenuBar(plans)
 
 	config := objc.ID(objc.Send(objc.ID(objc.Send(objc.Class("WKWebViewConfiguration"), objc.Sel("alloc"))), objc.Sel("init")))
+	setPagePreferences(config)
 	ucc := objc.ID(objc.Send(config, objc.Sel("userContentController")))
 	objc.Send(ucc, objc.Sel("addScriptMessageHandler:name:"), uintptr(bridge), uintptr(objc.NSString(bridgeMessageHandlerName)))
 
@@ -372,7 +379,7 @@ func (s *darwinShell) Run(ctx context.Context, cfg desktop.WindowConfig, ready f
 	objc.Send(window, objc.Sel("setTitle:"), uintptr(objc.NSString(cfg.Title)))
 	objc.Send(window, objc.Sel("setContentView:"), uintptr(webView))
 	objc.Send(window, objc.Sel("setDelegate:"), uintptr(bridge))
-	objc.Send(webView, objc.Sel("setNavigationDelegate:"), uintptr(bridge))
+	setPageDelegates(webView, bridge)
 	applyWindowStyle(window, webView, cfg.Style, cfg.Height, nativeStylePlacement())
 	mainChrome := applyWindowMaterial(window, webView, cfg.Style, cfg.SidebarWidth, s.reduceTransparency.Load(), s.logger)
 	applyRememberedFrame(window, cfg.Frame)
@@ -400,6 +407,7 @@ func (s *darwinShell) Run(ctx context.Context, cfg desktop.WindowConfig, ready f
 	s.running = false
 	s.mu.Unlock()
 
+	s.abandonDownloads()
 	s.closeAllWindows()
 	activeShell.Store(nil)
 	return nil
@@ -416,6 +424,7 @@ func (s *darwinShell) keepConfig(cfg desktop.WindowConfig) {
 	s.onSettings = cfg.OnSettings
 	s.onWindowClosed = cfg.OnWindowClosed
 	s.allowNavigation = cfg.AllowNavigation
+	s.appOrigin = cfg.AppOrigin
 	s.onWindowFrame = cfg.WindowFrameReporter()
 	s.onWindowFocus = cfg.OnWindowFocus
 	s.onWindowBlur = cfg.OnWindowBlur
@@ -504,12 +513,17 @@ func (s *darwinShell) stopLoop() {
 	}
 	_ = s.onMain(func() {
 		objc.Send(nsApp, objc.Sel("stop:"), 0)
-		ev := objc.SendF(objc.Class("NSEvent"),
-			objc.Sel("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"),
-			[]uintptr{15 /* NSEventTypeApplicationDefined */, 0, 0, 0, 0, 0, 0},
-			[]float64{0, 0, 0 /* location + timestamp */})
-		objc.Send(nsApp, objc.Sel("postEvent:atStart:"), ev, 1)
+		wakeLoop(nsApp)
 	})
+}
+
+// wakeLoop posts an empty event, so a loop told to stop notices now.
+func wakeLoop(nsApp objc.ID) {
+	ev := objc.SendF(objc.Class("NSEvent"),
+		objc.Sel("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"),
+		[]uintptr{15 /* NSEventTypeApplicationDefined */, 0, 0, 0, 0, 0, 0},
+		[]float64{0, 0, 0 /* location + timestamp */})
+	objc.Send(nsApp, objc.Sel("postEvent:atStart:"), ev, 1)
 }
 
 func (s *darwinShell) Quit() { s.stopLoop() }
@@ -993,6 +1007,7 @@ func (s *darwinShell) OpenWindow(id string, spec desktop.WindowSpec, url string)
 
 		store := objc.Send(mainConfig, objc.Sel("websiteDataStore"))
 		config := objc.ID(objc.Send(objc.ID(objc.Send(objc.Class("WKWebViewConfiguration"), objc.Sel("alloc"))), objc.Sel("init")))
+		setPagePreferences(config)
 		objc.Send(config, objc.Sel("setWebsiteDataStore:"), store)
 		ucc := objc.ID(objc.Send(objc.ID(objc.Send(objc.Class("WKUserContentController"), objc.Sel("alloc"))), objc.Sel("init")))
 		objc.Send(config, objc.Sel("setUserContentController:"), uintptr(ucc))
@@ -1014,7 +1029,7 @@ func (s *darwinShell) OpenWindow(id string, spec desktop.WindowSpec, url string)
 		objc.Send(window, objc.Sel("setTitle:"), uintptr(objc.NSString(title)))
 		objc.Send(window, objc.Sel("setContentView:"), uintptr(webView))
 		objc.Send(window, objc.Sel("setDelegate:"), uintptr(bridge))
-		objc.Send(webView, objc.Sel("setNavigationDelegate:"), uintptr(bridge))
+		setPageDelegates(webView, bridge)
 		applyWindowStyle(window, webView, spec.Style, height, nativeStylePlacement())
 		chrome := applyWindowMaterial(window, webView, spec.Style, spec.SidebarWidth, s.reduceTransparency.Load(), s.logger)
 		applyRememberedFrame(window, spec.Frame)
@@ -1090,7 +1105,8 @@ func releaseSecondaryWindow(w *darwinWindow) {
 		objc.Send(ucc, objc.Sel("release"))
 	}
 	if wv != 0 {
-		objc.Send(wv, objc.Sel("setNavigationDelegate:"), 0)
+		setPageDelegates(wv, 0)
+		w.shell.endNewWindowLoad(wv)
 		objc.Send(wv, objc.Sel("release"))
 	}
 	if win != 0 {

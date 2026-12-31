@@ -633,6 +633,10 @@ func TestWindowsStayOnTheAppOrigin(t *testing.T) {
 		if got := h.AllowsNavigation(raw); got != want {
 			t.Errorf("AllowsNavigation(%q) = %v, want %v", raw, got, want)
 		}
+		cfg, _ := h.Shell.Config()
+		if got := cfg.AppOrigin(raw); got != (want && raw != "about:blank") {
+			t.Errorf("AppOrigin(%q) = %v", raw, got)
+		}
 	}
 }
 
@@ -640,6 +644,9 @@ func TestForeignNavigationOptIn(t *testing.T) {
 	h, _ := chromeApp(t, desktop.Config{Title: "Nav", DangerouslyAllowForeignNavigation: true})
 	if !h.AllowsNavigation("https://example.com/") {
 		t.Fatal("opt-in refused foreign navigation")
+	}
+	if cfg, _ := h.Shell.Config(); cfg.AppOrigin("https://example.com/") || !cfg.AppOrigin(h.URL("/")) {
+		t.Fatal("opt-in changed which pages are the app's own")
 	}
 }
 

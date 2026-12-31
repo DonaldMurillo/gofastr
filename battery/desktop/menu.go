@@ -39,7 +39,9 @@ type MenuItem struct {
 	// Navigate is a same-origin absolute path; exclusive with Handler.
 	Navigate string
 	// Handler runs on a goroutine with a 30 s context.
-	Handler  func(ctx context.Context) error
+	Handler func(ctx context.Context) error
+	// Checked draws a check mark beside the row (macOS; other shells ignore it). It is fixed when New runs.
+	Checked  bool
 	Children []MenuItem
 }
 
