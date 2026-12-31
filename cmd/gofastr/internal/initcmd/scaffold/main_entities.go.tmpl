@@ -32,7 +32,7 @@ func databaseURL() (string, error) {
 
 func newAPI(db *sql.DB) *framework.App {
 	fwApp := framework.NewApp(
-		framework.WithConfig(framework.AppConfig{Name: "%[2]s"}),
+		framework.WithConfig(framework.AppConfig{Name: "%[2]s", BaseURL: os.Getenv("APP_BASE_URL")}),
 		framework.WithDB(db),
 		framework.WithMigrations(entities.RegisterMigrations),
 		framework.WithAPIPrefix("/api"),
