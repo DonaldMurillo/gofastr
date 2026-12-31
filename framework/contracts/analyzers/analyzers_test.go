@@ -1376,7 +1376,7 @@ func main() {
 		t.Errorf("expected zero diagnostics when uihost.WithTrustedProxies is called, got %+v", withOptDiags)
 	}
 
-	// Unrelated TrustedProxies reads, unrelated structs, and local no-op WithTrustedProxies must NOT silence GOFASTR1420.
+	// Unrelated TrustedProxies reads, assignments, structs, and local no-op WithTrustedProxies must NOT silence GOFASTR1420.
 	decoyDiags := runHygieneFixture(t, map[string]string{
 		"go.mod": "module example.com/decoy\n\ngo 1.26\n",
 		"main.go": `package main
@@ -1392,6 +1392,7 @@ func WithTrustedProxies(cidrs ...string) {}
 
 func main() {
 	o := otherCfg{TrustedProxies: []string{"10.0.0.0/8"}}
+	o.TrustedProxies = []string{"10.0.0.0/8"}
 	_ = o.TrustedProxies
 	WithTrustedProxies("10.0.0.0/8")
 	_ = framework.NewApp()
@@ -1401,7 +1402,7 @@ func main() {
 		"fly.toml": "app = \"demo\"\n",
 	})
 	if len(decoyDiags) != 1 || decoyDiags[0].RuleID != contracts.RuleDeployMissingProxyTrust {
-		t.Errorf("expected GOFASTR1420 despite unrelated TrustedProxies read/struct/local func, got %+v", decoyDiags)
+		t.Errorf("expected GOFASTR1420 despite unrelated TrustedProxies read/assign/struct/local func, got %+v", decoyDiags)
 	}
 
 	// Field assignment to AppConfig.TrustedProxies configures proxy trust cleanly.
@@ -1414,9 +1415,15 @@ import (
 	fw "github.com/DonaldMurillo/gofastr/framework"
 )
 
+func configureProxy(cfg *fw.AppConfig) {
+	cfg.TrustedProxies = []string{"10.0.0.0/8"}
+}
+
 func main() {
 	var cfg fw.AppConfig
-	cfg.TrustedProxies = []string{"10.0.0.0/8"}
+	ptr := &fw.AppConfig{}
+	ptr.TrustedProxies = []string{"10.0.0.0/8"}
+	configureProxy(&cfg)
 	_ = fw.NewApp(fw.WithConfig(cfg))
 	_ = auth.New(auth.AuthConfig{})
 }

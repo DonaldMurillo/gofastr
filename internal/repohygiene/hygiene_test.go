@@ -71,6 +71,8 @@ func TestLocalPathLeak(t *testing.T) {
 		{"allowed makefile comment with reason", "Makefile", "DIR=/Users/dom/app # gofastr:allow(GOFASTR2206) example\n", 0},
 		{"allowed html comment with reason", "page.html", "<p>/Users/dom/app</p> <!-- gofastr:allow(GOFASTR2206) docs -->\n", 0},
 		{"unquoted yaml slash value rejected", "config.yaml", "path: /Users/dom/app//gofastr:allow(GOFASTR2206) example\n", 1},
+		{"yaml block scalar hash not a comment", "config.yaml", "path: |\n  /Users/dom/app # gofastr:allow(GOFASTR2206) example\n", 2},
+		{"yaml comment after block scalar allowed", "config.yaml", "note: |-\n  clean line\npath: /Users/dom/app # gofastr:allow(GOFASTR2206) example\n", 0},
 		{"json slash waiver rejected", "config.json", "{\"path\": \"/Users/dom/app\"} // gofastr:allow(GOFASTR2206) fake\n", 1},
 		{"html slash waiver rejected", "page.html", "<p>/Users/dom/app // gofastr:allow(GOFASTR2206) fake</p>\n", 1},
 		{"reasonless yaml waiver rejected", "config.yaml", "path: /Users/dom/app # gofastr:allow(GOFASTR2206)\n", 1},
