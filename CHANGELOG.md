@@ -35,6 +35,17 @@ few lines, and link the PR or the docs page for the rest.
   code audit model** when one is installed, as `gofastr audit code` does. Set
   `GOFASTR_CODE_AUDIT_MODEL=off` to keep the built-in checks only.
 
+### Fixed
+
+- **A popover no longer jumps the first time it opens.** One anchored to its
+  button stays unseen until it is placed, and a second click on that button
+  closes it.
+- **[Agent permissions](framework/docs/content/agent-permissions.md) work on
+  Postgres.** The plugin created and read its tables with SQLite syntax, so an
+  app on Postgres stopped at start. Changes to one company's permissions wait
+  for each other there.
+- **Overlay Tab containment and background isolation** ([#1371](https://github.com/DonaldMurillo/gofastr/pull/1371)) — `Tab` and `Shift+Tab` inside modals, intercepted drawers, pane overlays, and trapped disclosures now step explicitly across every control (including buttons, links, checkboxes, radio groups, open shadow roots, iframes, and media controls on WebKit) while preserving native segment navigation in date/time inputs and inner drawer traps. Intercepted drawers and sheets now isolate the page behind them with shared `inert` ownership until the last layer closes, allowing modal dialogs to escape cleanly. See [Runtime Contract](framework/docs/content/runtime-contract.md).
+
 ## [0.109.0] - 2026-12-31
 
 ### Added

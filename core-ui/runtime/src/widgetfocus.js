@@ -58,7 +58,7 @@
       if (G._overlay) { G._overlay.trapTab(e, root); return; }
       e.preventDefault();
       G.loadModule?.('overlay')?.catch(() => {});
-    }, true);
+    });
   }
 
   // Document-level handlers read the live modal/popover stacks, so no
