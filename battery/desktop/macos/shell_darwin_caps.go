@@ -142,20 +142,12 @@ func (s *darwinShell) OpenFile(ctx context.Context, opts desktop.OpenOptions) ([
 		return nil, err
 	}
 	var paths []string
-	if err := s.onMainWithTimeout(modalTimeout, func() {
-		panel := objc.ID(objc.Send(objc.ID(objc.Send(objc.Class("NSOpenPanel"), objc.Sel("alloc"))), objc.Sel("init")))
-		objc.Send(panel, objc.Sel("setCanChooseFiles:"), 1)
-		objc.Send(panel, objc.Sel("setCanChooseDirectories:"), 0)
-		if opts.Multiple {
-			objc.Send(panel, objc.Sel("setAllowsMultipleSelection:"), 1)
-		}
+	if err := s.runOpenPanel(func(panel objc.ID) {
+		objc.Send(panel, objc.Sel("setAllowsMultipleSelection:"), boolArg(opts.Multiple))
 		if types := allowedContentTypes(opts.Filters); types != 0 {
 			objc.Send(panel, objc.Sel("setAllowedContentTypes:"), types)
 		}
-		if objc.Send(panel, objc.Sel("runModal")) != nsModalOK {
-			return
-		}
-		urls := objc.ID(objc.Send(panel, objc.Sel("URLs")))
+	}, func(urls objc.ID) {
 		n := objc.Send(urls, objc.Sel("count"))
 		for i := uintptr(0); i < n; i++ {
 			if p := urlPath(objc.ID(objc.Send(urls, objc.Sel("objectAtIndex:"), i))); p != "" {
@@ -171,6 +163,22 @@ func (s *darwinShell) OpenFile(ctx context.Context, opts desktop.OpenOptions) ([
 	return paths, nil
 }
 
+// runOpenPanel shows a file panel set up by configure and hands picked its URLs, both on the main thread; a cancelled panel picks nothing.
+func (s *darwinShell) runOpenPanel(configure, picked func(objc.ID)) error {
+	return s.onMainWithTimeout(modalTimeout, func() {
+		panel := objc.ID(objc.Send(objc.ID(objc.Send(objc.Class("NSOpenPanel"), objc.Sel("alloc"))), objc.Sel("init")))
+		objc.Send(panel, objc.Sel("setCanChooseFiles:"), 1)
+		objc.Send(panel, objc.Sel("setCanChooseDirectories:"), 0)
+		configure(panel)
+		if s.panelOpens != nil {
+			s.panelOpens(panel)
+		}
+		if objc.Send(panel, objc.Sel("runModal")) == nsModalOK {
+			picked(objc.ID(objc.Send(panel, objc.Sel("URLs"))))
+		}
+	})
+}
+
 func (s *darwinShell) SaveFile(ctx context.Context, opts desktop.SaveOptions) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", desktop.ErrCancelled
@@ -178,12 +186,19 @@ func (s *darwinShell) SaveFile(ctx context.Context, opts desktop.SaveOptions) (s
 	if _, err := desktop.CheckFileDialog(desktop.OpenOptions{}, opts.DefaultName); err != nil {
 		return "", err
 	}
+	return s.runSavePanel(opts.DefaultName)
+}
+
+func (s *darwinShell) runSavePanel(name string) (string, error) {
 	var path string
 	ok := false
 	if err := s.onMainWithTimeout(modalTimeout, func() {
 		panel := objc.ID(objc.Send(objc.ID(objc.Send(objc.Class("NSSavePanel"), objc.Sel("alloc"))), objc.Sel("init")))
-		if opts.DefaultName != "" {
-			objc.Send(panel, objc.Sel("setNameFieldStringValue:"), uintptr(objc.NSString(opts.DefaultName)))
+		if name != "" {
+			objc.Send(panel, objc.Sel("setNameFieldStringValue:"), uintptr(objc.NSString(name)))
+		}
+		if s.panelOpens != nil {
+			s.panelOpens(panel)
 		}
 		if objc.Send(panel, objc.Sel("runModal")) != nsModalOK {
 			return

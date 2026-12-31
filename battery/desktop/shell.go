@@ -239,6 +239,10 @@ type WindowConfig struct {
 	// AllowNavigation is asked, on the UI thread, before any window's
 	// main frame navigates to url; false cancels the navigation.
 	AllowNavigation func(url string) bool
+	// AppOrigin reports whether url is on the app's own origin, whatever
+	// AllowNavigation lets a window show. A shell grants a page the camera
+	// or microphone only there; nil grants none.
+	AppOrigin func(url string) bool
 	// OnWindowClosed is called by the shell (on a goroutine) when a
 	// secondary window the user closed goes away, with the id OpenWindow
 	// assigned.
