@@ -116,11 +116,13 @@ func TestInterceptNativeTabStops(t *testing.T) {
 	// Chromium exposes several segments per date. Count visits instead of
 	// assuming a particular locale, picker button or time precision.
 	tab.eval(`
+		document.head.insertAdjacentHTML('beforeend', '<style>.cui-visually-hidden{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:clip;clip-path:inset(50%);white-space:nowrap;border:0}.grid-field{display:grid;gap:16px}</style>');
 		document.getElementById('rec-a').innerHTML =
-			'<button id="start">Start</button><input id="day" type="date"><input id="when" type="datetime-local">' +
+			'<button id="start">Start</button><div class="grid-field"><label for="day">Day</label><input id="day" type="date"><input id="when" type="datetime-local"></div>' +
 			'<audio id="sound" controls></audio><video id="movie" controls></video>';
 		document.getElementById('start').focus();
 	`)
+	dayBefore, whenBefore := elementRect(tab, "day"), elementRect(tab, "when")
 	for _, tc := range []struct {
 		mod   chromedp.Modifier
 		order string
@@ -128,22 +130,42 @@ func TestInterceptNativeTabStops(t *testing.T) {
 		{chromedp.ModifierNone, "day when sound movie start"},
 		{chromedp.ModifierShift, "movie sound when day start"},
 	} {
-		var order []string
-		visits := make(map[string]int)
-		for range 32 {
-			tab.do(chromedp.KeyEvent(kb.Tab, chromedp.KeyModifiers(tc.mod)))
-			got := tab.evalStr("document.activeElement.id")
-			if len(order) == 0 || order[len(order)-1] != got {
-				order = append(order, got)
-			}
-			visits[got]++
-			if got == "start" {
-				break
-			}
+		checkNativeTabCycle(t, tab, tc.mod, tc.order, dayBefore, whenBefore)
+	}
+	assertGridAligned(t, tab, dayBefore, whenBefore, "after guards cleared")
+}
+
+func elementRect(tab *e2eTab, id string) string {
+	return tab.evalStr(`(() => { const r = document.getElementById('` + id + `').getBoundingClientRect(); return Math.round(r.left) + ',' + Math.round(r.top) + ',' + Math.round(r.width) + ',' + Math.round(r.height); })()`)
+}
+
+func assertGridAligned(t *testing.T, tab *e2eTab, dayBefore, whenBefore, phase string) {
+	t.Helper()
+	if gotDay, gotWhen := elementRect(tab, "day"), elementRect(tab, "when"); gotDay != dayBefore || gotWhen != whenBefore {
+		t.Fatalf("grid field shifted %s: day %q->%q, when %q->%q", phase, dayBefore, gotDay, whenBefore, gotWhen)
+	}
+}
+
+func checkNativeTabCycle(t *testing.T, tab *e2eTab, mod chromedp.Modifier, wantOrder, dayBefore, whenBefore string) {
+	t.Helper()
+	var order []string
+	visits := make(map[string]int)
+	for range 32 {
+		tab.do(chromedp.KeyEvent(kb.Tab, chromedp.KeyModifiers(mod)))
+		got := tab.evalStr("document.activeElement.id")
+		if got == "day" || got == "when" {
+			assertGridAligned(t, tab, dayBefore, whenBefore, "while guards active")
 		}
-		if strings.Join(order, " ") != tc.order || visits["day"] < 3 || visits["when"] < 3 {
-			t.Fatalf("Tab (modifier %v) visited %v (%v), want %s with date segments", tc.mod, order, visits, tc.order)
+		if len(order) == 0 || order[len(order)-1] != got {
+			order = append(order, got)
 		}
+		visits[got]++
+		if got == "start" {
+			break
+		}
+	}
+	if strings.Join(order, " ") != wantOrder || visits["day"] < 3 || visits["when"] < 3 {
+		t.Fatalf("Tab (modifier %v) visited %v (%v), want %s with date segments", mod, order, visits, wantOrder)
 	}
 }
 

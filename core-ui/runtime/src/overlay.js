@@ -111,6 +111,8 @@
     function guard(el, back) {
       const span = document.createElement('span');
       guards.add(span);
+      span.className = 'cui-visually-hidden';
+      span.setAttribute('aria-hidden', 'true');
       span.tabIndex = Math.max(0, el.tabIndex);
       if (el.slot) span.slot = el.slot;
       if (back) el.before(span);
