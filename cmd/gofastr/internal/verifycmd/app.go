@@ -38,7 +38,7 @@ func (o verifyOptions) fullApp(p *contracts.Pass) bool {
 }
 
 func (o verifyOptions) canRunApp() bool {
-	return !o.noVet && !o.changed && !o.fix && !o.baselineWrite && len(o.rules)+len(o.capabilities)+len(o.analyzers) == 0 && os.Getenv("GOFASTR_VERIFY_CHILD") != "1"
+	return !o.noVet && !o.changed && !o.fix && !o.baselineWrite && !o.suppress && len(o.rules)+len(o.capabilities)+len(o.analyzers) == 0 && os.Getenv("GOFASTR_VERIFY_CHILD") != "1"
 }
 
 func (v *verifyRun) selectPackage(pkg string) error {
